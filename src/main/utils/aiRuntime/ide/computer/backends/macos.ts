@@ -15,6 +15,7 @@ import {
 } from '../commandRunner';
 import {
   absoluteRect,
+  findDisplayForRect,
   normalizeRegion,
   parseDisplays,
   resolveDisplay,
@@ -187,24 +188,32 @@ export class MacDesktopBackend implements DesktopBackend {
       },
     }));
     const target = displayId ? resolveDisplay(displays, displayId) : null;
-    return windows
-      .filter((item) => item.handle !== 0)
-      .map((item) => {
-        const display = target ?? displays[0]!;
-        return {
-          id: String(item.handle),
-          handle: item.handle,
-          displayId: display.id,
-          title: item.title,
-          className: '',
-          processId: item.processId,
-          processName: item.processName,
-          processPath: null,
-          bounds: item.bounds,
-          minimized: false,
-          active: false,
-        } satisfies DesktopWindow;
+    const mapped: DesktopWindow[] = [];
+    for (const item of windows) {
+      if (item.handle === 0) {
+        continue;
+      }
+      const owner = findDisplayForRect(displays, item.bounds);
+      const display = target ?? owner ?? displays[0]!;
+      // info 显式选择显示器时不回退到其他显示器，避免跨屏误用
+      if (target && owner?.id !== target.id) {
+        continue;
+      }
+      mapped.push({
+        id: String(item.handle),
+        handle: item.handle,
+        displayId: display.id,
+        title: item.title,
+        className: '',
+        processId: item.processId,
+        processName: item.processName,
+        processPath: null,
+        bounds: item.bounds,
+        minimized: false,
+        active: false,
       });
+    }
+    return mapped;
   }
 
   /** 读取运行中应用 */
