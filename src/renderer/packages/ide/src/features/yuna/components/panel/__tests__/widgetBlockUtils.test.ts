@@ -171,7 +171,7 @@ it('buildWidgetSrcDoc 引导脚本包含 sendPrompt shim', () => {
 	expect(doc).toContain("type:'sendPrompt'");
 });
 
-/** 动效基线兜底：无标记 HTML 注入基线 CSS（含 dui-enter/dui-fade keyframes） */
+/** 动效基线兜底：无标记 HTML 注入基线 CSS（含 dui-enter/dui-fade/dui-grow keyframes 与内容级选择器） */
 it('ensureWidgetMotionBaseline 无标记时在 style 尾部注入动效基线', () => {
 	const html = '<style>.widget{color:red;}</style><div class="widget" data-dynamic-ui-widget>x</div>';
 	const out = ensureWidgetMotionBaseline(html);
@@ -179,6 +179,8 @@ it('ensureWidgetMotionBaseline 无标记时在 style 尾部注入动效基线', 
 	expect(out).toContain('motion-baseline-injected');
 	expect(out).toContain('@keyframes dui-enter');
 	expect(out).toContain('@keyframes dui-fade');
+	expect(out).toContain('@keyframes dui-grow');
+	expect(out).toContain('[class*="fill"]');
 	expect(out).toContain('@media (prefers-reduced-motion: no-preference)');
 	// info 基线插入到最后一个 </style> 之前（级联后置生效），模型原样式保留
 	expect(out).toContain('<style>.widget{color:red;}');

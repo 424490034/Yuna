@@ -255,7 +255,7 @@ window.addEventListener('message',function(ev){
 })();</script>`;
 }
 
-/** 动效兜底基线 CSS：root 子元素错峰入场（dui-enter）+ SVG 图形淡入（dui-fade），系统偏好减弱动效时不启用 */
+/** 动效兜底基线 CSS：root 子元素错峰入场（dui-enter）+ SVG 图形淡入（dui-fade）+ 条形图填充生长（dui-grow）+ 进度/计数内容错峰浮现，系统偏好减弱动效时不启用 */
 const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
 @media (prefers-reduced-motion: no-preference) {
   [data-dynamic-ui-widget] > * {
@@ -272,6 +272,29 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
   [data-dynamic-ui-widget] svg polygon {
     animation: dui-fade 320ms ease both;
   }
+  [data-dynamic-ui-widget] [class*="fill"],
+  [data-dynamic-ui-widget] [class*="bar"],
+  [data-dynamic-ui-widget] [class*="track"] > *,
+  [data-dynamic-ui-widget] progress {
+    transform-origin: left center;
+    animation: dui-grow 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 180ms;
+  }
+  [data-dynamic-ui-widget] [class*="group"] > *,
+  [data-dynamic-ui-widget] [class*="row"],
+  [data-dynamic-ui-widget] [class*="item"],
+  [data-dynamic-ui-widget] li {
+    animation: dui-enter 240ms ease both;
+  }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(2),
+  [data-dynamic-ui-widget] li:nth-child(2),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(2) { animation-delay: 60ms; }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(3),
+  [data-dynamic-ui-widget] li:nth-child(3),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(3) { animation-delay: 120ms; }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(n+4),
+  [data-dynamic-ui-widget] li:nth-child(n+4),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(n+4) { animation-delay: 180ms; }
 }
 @keyframes dui-enter {
   from { opacity: 0; transform: translateY(6px); }
@@ -280,6 +303,10 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
 @keyframes dui-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes dui-grow {
+  from { transform: scaleX(0); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
 }`;
 
 /**
