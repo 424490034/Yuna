@@ -12,6 +12,10 @@ import { spawn } from 'node:child_process';
 import { createServer as netCreateServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { startDapSession, type DapHostSession } from './dapHost';
 import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
+import {
+  recordConnectionFailure,
+  recordConnectionRecovery,
+} from '../observability/connectionObservabilityCore';
 
 /** 回连会话启动输入 */
 export interface DapSocketSessionInput {
@@ -114,6 +118,9 @@ function listenDapBackchannel(): Promise<DapBackchannel> {
  * @param input 启动输入
  * @returns 调试会话宿主
  */
+/** 上一次 socket 建连是否失败（用于恢复归因） */
+let socketFailed = false;
+
 export async function startDapSocketSession(input: DapSocketSessionInput): Promise<DapHostSession> {
   const backchannel = await listenDapBackchannel();
   const args = [...(input.args ?? []), `--client-addr=127.0.0.1:${backchannel.port}`];
@@ -173,8 +180,15 @@ export async function startDapSocketSession(input: DapSocketSessionInput): Promi
       backchannel.close();
     };
     adapterSocket.once('close', teardown);
+    // info 先失败后成功视为重连恢复：只统计真实恢复，首连不计入
+    if (socketFailed) {
+      socketFailed = false;
+      recordConnectionRecovery({ surface: 'dap' });
+    }
     return session;
   } catch (error) {
+    socketFailed = true;
+    recordConnectionFailure({ surface: 'dap', error, stage: 'socket-connect' });
     try {
       adapter.kill();
     } catch {

@@ -567,9 +567,9 @@ import { parseTurnPrewalkConfig, runTurnPrewalk } from './prewalk/prewalkCore';
 // info 实现即交接：写实现判定 → 下一轮切换实现档（默认关闭，与轮内步骤检查共存）
 import {
   createPrewalkImplementationTracker,
-  derivePrewalkTouchesNoFiles,
   parsePrewalkImplementationConfig,
 } from './prewalk/prewalkImplementationGateCore';
+import { buildPrewalkObservations } from './prewalk/prewalkObservationCore';
 import {
   consumePrewalkImplementationHandoff,
   markPrewalkImplementationHandoff,
@@ -23356,26 +23356,9 @@ export async function runIdeChatTurn(
         // info 实现即交接判定（默认关闭）：仅 write 档位设备与直接 edit/write 文件算实现，
         // info exec/进程 stdin/代理消息/未触碰文件均不触发；命中后登记下一轮切换实现档
         if (implementationTracker && step.toolResults && step.toolResults.length > 0) {
-          const observations = step.toolResults.map((result) => {
-            const toolName = result.toolName ?? '';
-            const input =
-              result.input && typeof result.input === 'object' && !Array.isArray(result.input)
-                ? (result.input as Record<string, unknown>)
-                : undefined;
-            return {
-              toolName,
-              ...(result.toolCallId ? { toolCallId: result.toolCallId } : {}),
-              ...(input ? { input } : {}),
-              // info 计划/协调类工具与 agent/proc 目标不落文件，显式标记避免误判为实现
-              touchesNoFiles: derivePrewalkTouchesNoFiles({ toolName, ...(input ? { input } : {}) }),
-              isError: isToolResultFailure(result.output),
-              ...(result.toolCallId
-                ? (() => {
-                    const meta = takePrewalkXdevDispatch(result.toolCallId);
-                    return meta ? { xdev: meta } : {};
-                  })()
-                : {}),
-            };
+          const observations = buildPrewalkObservations(step.toolResults, {
+            isError: isToolResultFailure,
+            takeXdev: takePrewalkXdevDispatch,
           });
           const verdict = implementationTracker.observe(observations);
           if (verdict.handoff) {

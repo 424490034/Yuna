@@ -291,6 +291,8 @@ import { recordTurnUsage, writeRuntimeDebugBundle } from '../../../aiRuntime/ide
 import { readMetricsCounters } from '../../../aiRuntime/ide/stats/metricsCountersCore';
 // info 浏览器命令指标（只读进程内窗口）
 import { readBrowserCommandMetrics } from '../../../aiRuntime/ide/browser/browserMetricsCore';
+// info LSP/SSH/DAP 连接错误归因与重连/降级指标（只读进程内窗口）
+import { readConnectionObservabilitySnapshot } from '../../../aiRuntime/ide/observability/connectionObservabilityCore';
 // info 指标核对纯函数（账本/事实/延迟/运行时事件）
 import { buildMetricsAudit } from '../../../aiRuntime/ide/stats/metricsAuditCore';
 // info 批准计划落盘（工作区 .yuna/plans）
@@ -11345,7 +11347,8 @@ async function dispatchChatRpcAction(
         counters: readMetricsCounters(),
         browser: readBrowserCommandMetrics(),
       });
-      return { ok: report.ok, report };
+      // info 连接面（LSP/SSH/DAP）错误归因与重连/降级指标：随指标核对一并暴露
+      return { ok: report.ok, report, connections: readConnectionObservabilitySnapshot() };
     }
     // info 轮次耗时只读查询：last/recent（默认关闭时返回 null/空数组，不报错）
     case 'chat:latencyMetrics': {
