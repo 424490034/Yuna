@@ -26555,10 +26555,10 @@ export async function runIdeChatTurn(
     void clearTurnCheckpoint(threadId);
     // info 轮内回退收口：中止收敛后执行待执行回退（落库与视图重写由存储层执行器完成）
     await settleInTurnRewind(threadId);
+    // info 轮次结束先释放显示持有，再做文件清理；输入 worker 与会话状态保留供后续轮次复用
+    endComputerDisplayTurn(threadId);
     // info 轮终态清理本轮电脑操作截图，避免工作区目录膨胀；失败不影响收尾
     await cleanupComputerCaptures(workspaceRoot, threadId).catch(() => undefined);
-    // info 轮次结束立即释放显示持有；输入 worker 与会话状态保留供后续轮次复用
-    endComputerDisplayTurn(threadId);
   }
 }
 
