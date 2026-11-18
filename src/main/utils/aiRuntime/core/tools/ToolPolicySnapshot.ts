@@ -85,6 +85,7 @@ const WRITE_TOOLS = new Set([
   'browserDownloadCaptured',
   'generateDailyReport',
   // info 桌面输入注入：默认逐次审批，独立审批键为 computer.control
+  // info desktopControl 仅为历史持久化规则兼容保留，线上工具名为 computer
   'desktopControl',
   'computer',
 ]);
