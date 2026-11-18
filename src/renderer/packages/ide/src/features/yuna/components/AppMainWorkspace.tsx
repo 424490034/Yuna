@@ -29,8 +29,10 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { CleanseStatusCard } from './panel/CleanseStatusCard';
 import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
+import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
@@ -7122,12 +7124,39 @@ function AppMainWorkspaceInner() {
     void onSend('/loop stop').finally(() => setLoopStopping(false));
   }, [loopStopping, onSend]);
 
+  // info 清理修复运行态订阅（CL5）：进度/完成事件写入外部 store，状态卡与完成卡在此订阅
+  const cleanseRunStatus = useCleanseRunStatus(currentId);
+  // info 清理停止请求进行中（按钮禁用防重复提交）
+  const [cleanseStopping, setCleanseStopping] = useState(false);
+  /** 停止清理修复：发送 /cleanse stop（主进程命令），请求期间禁用按钮 */
+  const handleCleanseStop = useCallback(() => {
+    if (cleanseStopping) {
+      return;
+    }
+    setCleanseStopping(true);
+    void onSend('/cleanse stop').finally(() => setCleanseStopping(false));
+  }, [cleanseStopping, onSend]);
+  /** 关闭清理完成卡/失败卡（仅清除当前线程快照） */
+  const handleCleanseDismiss = useCallback(() => {
+    if (currentId) {
+      clearCleanseRunState(currentId);
+    }
+  }, [currentId]);
+
   // 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
   const sharedComposerProps = useMemo(
     () => ({
       // info 循环运行状态行（AK5）：无循环时组件渲染 null 零痕迹
       topSlot: (
-        <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+        <>
+          <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+          <CleanseStatusCard
+            cleanse={cleanseRunStatus}
+            onStop={handleCleanseStop}
+            onDismiss={handleCleanseDismiss}
+            stopping={cleanseStopping}
+          />
+        </>
       ),
       composerRichHeroRef,
       composerRichBottomRef,
@@ -7175,6 +7204,10 @@ function AppMainWorkspaceInner() {
       loopRunStatus,
       handleLoopStop,
       loopStopping,
+      cleanseRunStatus,
+      handleCleanseStop,
+      handleCleanseDismiss,
+      cleanseStopping,
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,

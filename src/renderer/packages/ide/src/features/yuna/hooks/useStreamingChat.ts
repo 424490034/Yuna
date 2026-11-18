@@ -62,6 +62,13 @@ import {
 } from '../utils/acpStreamStore';
 import { useCodeCliAcpDeleteSession } from '../apis/codeCliAcp';
 import { clearLoopRunState, setLoopRunState } from './loopRunStore';
+import { readCleanseRunState, setCleanseRunState } from './cleanseRunStore';
+import {
+	completeCleanseSnapshot,
+	createCleanseSnapshot,
+	failCleanseSnapshot,
+	reduceCleanseProgress,
+} from '../utils/cleanseProgressCore';
 import { applyDebugResultEvent, applyIdeDapStateEvent } from '../utils/debugStateStore';
 // info ACP prompt 直连 nodeServer（绑定线程发送分流；不走 shell.invoke ide-chat RPC）
 import { axiosInstance } from '../../../config/setupAxios';
@@ -1301,6 +1308,33 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						maxRounds: payload.maxRounds ?? 0,
 					});
 				}
+				return;
+			}
+			if (payload.type === 'cleanse_started') {
+				// info 清理修复启动：初始化线程运行态（状态卡数据源）
+				setCleanseRunState(payload.threadId, createCleanseSnapshot(payload.runId));
+				return;
+			}
+			if (payload.type === 'cleanse_progress') {
+				// info 清理进度：轮次/批次/已修复/未修复按事件归约，状态卡实时刷新
+				const snapshot = readCleanseRunState(payload.threadId) ?? createCleanseSnapshot(payload.runId);
+				setCleanseRunState(payload.threadId, reduceCleanseProgress(snapshot, payload.event));
+				return;
+			}
+			if (payload.type === 'cleanse_report') {
+				// info 清理完成：收敛为完成卡（已修复/未修复/跳过/失败上下文）
+				const snapshot = readCleanseRunState(payload.threadId) ?? createCleanseSnapshot(payload.runId);
+				setCleanseRunState(payload.threadId, completeCleanseSnapshot(snapshot, payload.report, payload.skipped));
+				return;
+			}
+			if (payload.type === 'cleanse_failed') {
+				// info 清理失败：保留失败原因，完成卡切换失败态
+				const snapshot = readCleanseRunState(payload.threadId) ?? createCleanseSnapshot(payload.runId);
+				setCleanseRunState(payload.threadId, failCleanseSnapshot(snapshot, payload.error));
+				return;
+			}
+			if (payload.type === 'cleanse_conflict') {
+				// info 文件所有权冲突由主进程按转交/重派处理，渲染层无需额外状态
 				return;
 			}
 			if (payload.type === 'ide_dap_state') {
