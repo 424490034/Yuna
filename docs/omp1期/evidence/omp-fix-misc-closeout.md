@@ -1,6 +1,6 @@
 # 六期审计缺口补齐证据（CL2/CL4/CL6、DG1/DG2/DG4、ST1、MD5、PL9）
 
-- 分支：`port/omp-fix-misc`
+- 分支：`port/omp-fix-misc`（已并入 `port/omp-phase6-7`）
 - 基线：`0feffc90e`
 - 日期：2026-11-18
 - 口径：只登记本轮实跑结果；缺少运行时环境的检查器明确标注 skipped/partial。
@@ -36,8 +36,10 @@
 | TypeScript | `tsc --noEmit --pretty false` | 实跑通过（解析出类型错误 ≥1） | `checkersRealMatrix.test.ts` |
 | Python | `ruff check --output-format=json .` | 实跑通过（解析出未使用导入 ≥1） | `checkersRealMatrix.test.ts` |
 | Java | `javac -Xlint:all -d .cleanse-out <sources>` | 实跑通过（解析出类型错误 ≥1） | `checkersRealMatrix.test.ts` |
-| Go | `go vet -json ./...` | skipped（本机无 go） | 验收表降级 partial |
-| Rust | `cargo clippy --message-format=json` | skipped（本机无 cargo） | 验收表降级 partial |
+| Go | `go vet -json ./...` | 用例已补，本机缺 `go` 显式 `it.skip`（便携二进制可用则真跑） | `checkersRealMatrix.test.ts` |
+| Rust | `cargo clippy --message-format=json` | 用例已补，本机缺 `cargo`/clippy 显式 `it.skip`（便携二进制可用则真跑） | `checkersRealMatrix.test.ts` |
+
+> CL6 验收表为 **partial**：TS/Python/Java 实跑通过；Go/Rust 用例存在且可复现，但本机无工具链，按显式 `it.skip` 标记为未执行，不以缺工具 `return` 冒充通过。
 
 扩展：
 
@@ -55,10 +57,10 @@
 
 ## 5. DG2 / DG4 安全修复白名单
 
-| 修复 | 白名单类型 | 落点 | 回滚/复探 |
+| 修复 | 白名单类型 | 落点 | 回滚/复探（`reversible=false`） |
 | --- | --- | --- | --- |
-| 托管二进制重装 | `binary-install` | `runtime-managed-tools:reinstall` → `BinaryManager.installTool` | 版本化安装槽，失败保留旧版本；服务层修复后复探 |
-| 系统技能导入 | `skill-install` | `runtime-skills-health:import-system-skill` → `SkillService.importSystem` | 导入失败不写库；服务层修复后复探 |
+| 托管二进制重装 | `binary-install` | `runtime-managed-tools:reinstall` → `BinaryManager.installTool` | 失败保留旧安装槽，不可回滚；服务层修复后复探 |
+| 系统技能导入 | `skill-install` | `runtime-skills-health:import-system-skill` → `SkillService.importSystem` | 导入失败不写入，无可回滚动作；服务层修复后复探 |
 
 - loading 沿用诊断对话框 `fixingId`（既有实现）。
 - 新增检查 `runtime-skills-health` 只提示“可导入”，避免把正常未导入技能误判为故障。
@@ -83,8 +85,10 @@
 
 ## 8. PL9 真实市场包生命周期
 
-- 新增 `pluginEcosystemPackagedLifecycle.test.ts`：本地打包（插件目录 + 市场清单）→ 安装 → 运行时贡献 → `listMarketplaceUpdates` → `runMarketplaceUpdates({mode:'auto'})` 自动升级 → 禁用/启用 → 卸载。
-- 与既有 fixture 用例并存；本轮用例走真实安装/升级/启停/卸载服务。
+- `pluginEcosystemPackagedLifecycle.test.ts` 先生成真实 zip 打包产物：插件目录 + `plugin.sig`（Ed25519 真实签名）+ 带 `sha256` 摘要的市场清单，再解压到独立市场目录。
+- 随后走真实安装 → 运行时贡献 → `listMarketplaceUpdates` → `runMarketplaceUpdates({mode:'auto'})` 自动升级 → 禁用/启用 → 卸载；签名校验命中可信密钥并写入 `signatureStatus=verified`。
+- 自动升级使用默认可信密钥来源；测试注入内存可信密钥表，Ed25519 校验仍走真实实现。
+- 与既有 fixture 用例并存；本轮用例不再手写目录充当打包产物。
 
 ## 9. 验证命令与结果
 
@@ -96,7 +100,7 @@ pnpm exec jest src/main/utils/aiRuntime/ide/cleanse/__tests__/executorAdapter.te
 # 通过
 
 pnpm exec jest src/main/utils/diagnostics/doctor --runInBand
-# 10 suites / 56 tests 通过
+# 11 suites / 62 tests 通过
 
 pnpm exec jest src/main/utils/aiRuntime/ide/chat/__tests__/generatedImageStoreService.test.ts \
   src/main/utils/aiRuntime/ide/chat/__tests__/subagentUsagePurposeCore.test.ts \
@@ -113,6 +117,6 @@ pnpm run typecheck                # 通过
 
 ## 10. 未实测 / 阻塞
 
-1. Go/Rust 真实检查器：本机无 `go` / `cargo`，保持 skipped，CL6 验收表为 partial。
+1. Go/Rust 真实检查器：本机无 `go` / `cargo`，用例以显式 `it.skip` 标记未执行（便携二进制可用时真跑），CL6 验收表为 partial。
 2. DG2 二进制重装与技能导入未在真实网络/真实系统技能目录下触发：只验证白名单、判定与修复接线；需要联网环境时再补一次实机修复演练。
 3. 未启动 Electron 实机核对诊断对话框与插件面板视觉；本批仅改文案键与服务逻辑，无新增视觉结构。

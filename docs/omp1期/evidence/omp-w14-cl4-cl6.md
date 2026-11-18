@@ -33,11 +33,11 @@
 | --- | --- | --- | --- |
 | TypeScript | `tsc --noEmit --pretty false` | 实跑 | 退出码 2，诊断 1 条：`bad.ts:1 TS2322 Type 'string' is not assignable to type 'number'.` |
 | Python | `ruff check --output-format=json .` | 实跑 | 退出码 1，诊断 1 条：`bad.py:1 F401 os imported but unused` |
-| Go | `go vet -json ./...` / `golangci-lint run` | skipped | `executable not found: go` |
-| Rust | `cargo clippy --message-format=json -- -D warnings` | skipped | `executable not found: cargo` |
-| Java | `Gradle check` / `Maven verify` | skipped | `executable not found: gradle`（本机同时缺少 `mvn`） |
+| Go | `go vet -json ./...` | 用例已补；本机缺 `go` 显式 `it.skip` | `checkersRealMatrix.test.ts` |
+| Rust | `cargo clippy --message-format=json -- -D warnings` | 用例已补；本机缺 `cargo`/clippy 显式 `it.skip` | `checkersRealMatrix.test.ts` |
+| Java | `javac -Xlint:all -d .cleanse-out <sources>` | 实跑 | 退出码 1，诊断 1 条：`Bad.java:1 incompatible types: String cannot be converted to int` |
 
-> 缺失检查器均进入 skipped 清单并在报告与会话文本中明文提示，不静默丢弃。
+> 缺失检查器均进入 skipped 清单并在报告与会话文本中明文提示，不静默丢弃。Go/Rust 用例在工具可用（含项目内便携二进制）时真跑，本机缺工具按显式 `it.skip` 处理，CL6 验收为 **partial**。
 
 ## 4. 验证命令
 
@@ -59,4 +59,4 @@ pnpm exec jest src/main/utils/aiRuntime/ide/cleanse/__tests__/repairClosureCore.
 
 - CL2：迟到诊断经 sendCleanseFollowUp 入队原代理（详见 omp-fix-misc-closeout.md §1）。
 - CL4：新增 epairDiffGuard，只允许诊断行变更；越界即停（§2）。
-- CL6：新增 javac 真实路径与项目内便携二进制；本机 TS/Python/Java 实跑，Go/Rust 因缺 go/cargo 仍 skipped，验收为 partial（§3）。
+- CL6：新增 javac 真实路径与项目内便携二进制；TS/Python/Java 实跑，Go/Rust 用例已补且工具可用（含便携二进制）即真跑，本机缺 go/cargo 按显式 `it.skip` 标记，验收为 partial（§3）。
