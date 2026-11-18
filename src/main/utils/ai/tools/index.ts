@@ -11,8 +11,6 @@ import { openPowerShell } from './basics/openPowerShell';
 import { openProjectTerminal } from './basics/openProjectTerminal';
 import { downloadFile } from './basics/downloadFile';
 import { takeScreenshot } from './basics/takeScreenshot';
-import { desktopInspect } from './computer/desktopInspect';
-import { desktopControl } from './computer/desktopControl';
 import {
   browserClose,
   browserDownloadCaptured,
@@ -135,8 +133,6 @@ const baseTools = {
   openProjectTerminal,
   downloadFile,
   takeScreenshot,
-  desktopInspect,
-  desktopControl,
   browserOpen,
   browserNavigate,
   browserStartNetworkCapture,

@@ -10,6 +10,25 @@ export {
   type LinuxSessionType,
 } from './backend';
 export { createCommandRunner, type CommandResult, type CommandRunner } from './commandRunner';
+export {
+  createDesktopClipboard,
+  CLIPBOARD_READ_MAX_CHARS,
+  type DesktopClipboard,
+  type DesktopClipboardRead,
+  type DesktopClipboardWrite,
+} from './clipboard';
+export {
+  createLocalComputerRuntime,
+  executeComputerToolAction,
+  getLocalDesktopBackend,
+  getLocalDesktopClipboard,
+  resetLocalComputerRuntimeForTests,
+  runComputerInvocation,
+  type ComputerCallStep,
+  type ComputerToolRequest,
+  type ComputerToolResult,
+  type LocalComputerRuntime,
+} from './localToolRuntime';
 export { parseXrandrDisplays, parseWmctrlWindows } from './backends/linux';
 export { parseMacWindows } from './backends/macos';
 export { readPngSize } from './pngSize';

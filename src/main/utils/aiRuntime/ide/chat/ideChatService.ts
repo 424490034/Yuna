@@ -194,7 +194,15 @@ import { cleanupComputerCaptures, relocateComputerCaptures } from './computerCap
 import {
   beginComputerDisplayTurn,
   endComputerDisplayTurn,
+  noteComputerActivity,
 } from '../computer/displayLifecycle';
+// info 电脑工具统一入口：线上 computer 直接调用本地桌面后端，禁止回退到 worker 双轨
+import {
+  executeComputerToolAction,
+  type ComputerToolRequest,
+} from '../computer/localToolRuntime';
+import { getRequestContextValue } from '../../core/requestContext';
+import { getGlobalPolicySnapshot } from '../../core/toolAdapter';
 // info blob 内容寻址存储（AB6 发送装配）：发送路径还原 blob:// 引用为真实内容块
 import {
   BlobRegistry,
@@ -7568,6 +7576,22 @@ function closeMcpToolViewSessionsForThread(threadId: string): void {
       resolveMcpSessionViewKey({ threadId, agentId: task.id }),
     );
   }
+}
+
+/** 当前会话是否处于只读模式（请求上下文或计划权限模式） */
+function isComputerReadOnlySession(): boolean {
+  if (getRequestContextValue<boolean>('readOnly') === true) {
+    return true;
+  }
+  return getGlobalPolicySnapshot()?.getPermissionMode() === 'plan';
+}
+
+/** 当前会话是否缺少可交互界面（无头渠道/子窗口） */
+function isComputerHeadlessSession(): boolean {
+  return (
+    getRequestContextValue<boolean>('headless') === true ||
+    getRequestContextValue<boolean>('noInteractiveUI') === true
+  );
 }
 
 export async function buildIdeToolSet(
@@ -15426,23 +15450,52 @@ export async function buildIdeToolSet(
   }
   if (capabilityPlan.computerTool) {
     set['computer'] = declareToolTiers(aiTool({
-      // info 工具描述取提示词目录条目（可由用户在提示词面板覆盖），回落内置描述
+      // info 工具描述取自提示词目录，用户可在设置中覆盖；此处只承载本地桌面后端入口
       description: catalogPromptText('tool.computer', COMPUTER_CAPABILITY_DESCRIPTION),
       inputSchema: computerCapabilityInputSchema,
       execute: async (input: unknown) => {
-        // info 桌面操作审批门：只读动作直接放行，执行类按权限规则判定（默认逐次询问）
-        if (!isReadOnlyCapabilityCall('computer', input)) {
-          // info 无交互上下文时无法取得批准：按拒绝处理（桌面控制不可静默放行）
-          if (!interaction) {
-            return 'error: 当前会话缺少交互上下文，无法执行桌面操作。';
+        const request = (input ?? {}) as ComputerToolRequest;
+        const readOnly = isComputerReadOnlySession();
+        const headless = isComputerHeadlessSession();
+        // info 无头会话只允许只读能力探测，其余动作一律拒绝，避免无 UI 时静默执行
+        if (headless && request.action !== 'capabilities') {
+          return toModelToolContent({
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: '当前为无头会话，仅允许只读能力探测，桌面控制已被拒绝',
+              },
+            ],
+          });
+        }
+        const controlAction = !isReadOnlyCapabilityCall('computer', input);
+        if (controlAction) {
+          // info 只读模式拒绝控制动作，仅保留截图/AX 等只读方法
+          if (readOnly) {
+            return toModelToolContent({
+              isError: true,
+              content: [{ type: 'text', text: '当前会话为只读模式，禁止桌面控制动作' }],
+            });
           }
-          // info 审批门携带真实调用入参：带 ruleContent 的能力规则可按动作 / 窗口内容命中
+          // info 无交互界面（无 interaction / 子代理 / 无头）无法取得用户批准，fail-closed
+          if (!interaction || interaction.safety.shouldAvoidPermissionPrompts === true) {
+            return toModelToolContent({
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: '当前会话缺少可交互界面，无法请求用户批准桌面控制',
+                },
+              ],
+            });
+          }
+          // info 控制动作进入 computer.control 审批门，默认 always-ask；allow 规则可放行
           const gate = resolveToolGateDecision(interaction, 'computer', toGateCallArgs(input));
           const approved =
             gate.action !== 'ask'
               ? gate.action === 'pass'
-              : // info 续跑注入命中：按恢复响应决策放行/拒绝，跳过二次挂起（SP-1 两段式续跑）
-                consumeGateResumeApproval(interaction) ??
+              : consumeGateResumeApproval(interaction) ??
                 (await waitToolApproval({
                   threadId: interaction.threadId,
                   signal: interaction.signal,
@@ -15450,53 +15503,48 @@ export async function buildIdeToolSet(
                     pushIdeChatEvent(interaction.yunaWinId, {
                       type: 'tool_approval_request',
                       threadId: interaction.threadId,
-                      // info 子任务审批携带 agentId 标识（主轮为 undefined 不下发，载荷形状兼容）
-                      ...(interaction.agentId
-                        ? { agentId: interaction.agentId }
-                        : {}),
+                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
                       ...req,
                     }),
-                    toolName: 'computer',
-                    // info 可读动作摘要：审批卡展示「点击」「输入文本」等语义，而非原始工具名
-                    detail: describeCapabilityAction('computer', input),
-                    // info 子任务审批标识透传等待器（跨线程恢复审批卡时按子任务路由）
-                    ...(interaction.agentId
-                      ? { agentId: interaction.agentId }
-                      : {}),
-                    decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
-                  }));
+                  toolName: 'computer',
+                  detail: describeCapabilityAction('computer', input),
+                  ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                  decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+                }));
           if (!approved) {
-            // info 用户拒绝计入连续失败（错误上限门数据源）
             interaction.notifyUserRejection?.();
-            return `error: ${gate.reason ?? '用户未批准此次桌面操作。'}`;
+            return `error: ${gate.reason ?? '用户未批准此次电脑控制动作'}`;
           }
         }
+        const ownerId = interaction?.threadId ?? threadId;
+        const shouldHoldDisplay =
+          request.action !== 'capabilities' && request.action !== 'close';
+        // info 执行前后登记显示活动，确保 online computer 真正续持显示断言
+        if (shouldHoldDisplay) {
+          noteComputerActivity(ownerId);
+        }
         try {
-          const output = await getIdeToolWorkerClient().call({
-            sessionKey: resolveCapabilitySessionKey(threadId, interaction),
-            cwd: workspaceRoot ?? process.cwd(),
-            tool: 'computer',
-            params: input,
-            // info 显式超时：主进程收口晚于能力包动作预算（缺省 120s / 上限 300s），防合法长动作被提前判超时
-            timeoutMs: resolveCapabilityRpcTimeoutMs(input),
+          const output = await executeComputerToolAction(request, {
+            readOnly,
+            interactiveUi: interaction !== undefined && !headless,
           });
-          // info 截图从系统临时目录复制进工作区，避免后续读取被工作区守卫拒绝
+          // info 截图从系统临时目录迁入工作区，避免模型引用越界路径
           const localized = await relocateComputerCaptures(output, {
             workspaceRoot,
             threadId: threadId ?? '',
           });
           return toModelToolContent(localized);
-        } catch (error) {
-          // info 工具级失败转可读结果（对模型即真实结果），其余错误码保持上抛
-          const errorPayload = toCapabilityToolErrorPayload(error);
-          if (errorPayload) {
-            return toModelToolContent(errorPayload);
+        } finally {
+          if (shouldHoldDisplay) {
+            noteComputerActivity(ownerId);
           }
-          throw error;
+          if (request.action === 'close') {
+            endComputerDisplayTurn(ownerId);
+          }
         }
       },
     }), {
-      // info xd:// 设备写按动作分档：capabilities/只读链/read_only run 免审批，执行类走审批卡
+      // info xd:// 设备写入分类：capabilities/只读链/read_only run 归只读，其余执行类
       loadMode: 'discoverable',
       approvalTier: (args) => (isReadOnlyCapabilityCall('computer', args) ? 'read' : 'exec'),
     });
