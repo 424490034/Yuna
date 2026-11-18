@@ -7,7 +7,7 @@
  * - 调用方负责传入已脱敏的主消息与脱敏函数。
  */
 
-import { mkdir, open, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import * as path from 'node:path';
 
 import {
@@ -19,6 +19,7 @@ import {
 } from './htmlSessionCollectCore';
 import type { HtmlSessionMessage } from './htmlSessionCore';
 import { writeSessionHtmlStream } from './htmlStreamCore';
+import { verifySessionHtml } from './htmlVerifyCore';
 
 /** 导出请求 */
 export interface ExportSessionHtmlFileInput {
@@ -52,6 +53,8 @@ export interface ExportSessionHtmlFileResult {
   subSessionCount: number;
   /** 附件数量 */
   attachmentCount: number;
+  /** 是否通过回读校验 */
+  verified: boolean;
 }
 
 /**
@@ -96,15 +99,21 @@ export async function exportSessionHtmlFile(
         },
       },
     });
+    await handle.close();
+    const html = await readFile(input.filePath, 'utf8');
+    const report = verifySessionHtml(html, { maxBytes: input.maxBytes });
+    if (!report.ok) {
+      throw new Error(`HTML 导出校验失败：${report.errors.join('; ')}`);
+    }
     return {
       ...result,
       subSessionCount: subSessions.length,
       attachmentCount: attachments.length,
+      verified: true,
     };
   } catch (error) {
+    await handle.close().catch(() => undefined);
     await rm(input.filePath, { force: true }).catch(() => undefined);
     throw error;
-  } finally {
-    await handle.close().catch(() => undefined);
   }
 }

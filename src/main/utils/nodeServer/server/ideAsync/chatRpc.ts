@@ -242,7 +242,7 @@ import {
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
 import { exportSessionHtmlFile } from '../../../aiRuntime/ide/docs/htmlExportService';
-import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
+import { exportSessionEpubFile } from '../../../aiRuntime/ide/docs/epubExportService';
 // info 会话片段装配（脱敏、截断、有效期）
 import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
 // info 自定义分享脚本（受控目录加载，失败回退默认分享）
@@ -7423,14 +7423,34 @@ function interceptExportCommand(
       );
       return;
     }
+    if (parsed.format === 'epub') {
+      // info EPUB 与 HTML 共用附件/子会话收集与体积上限，落盘后回读校验
+      const result = await exportSessionEpubFile({
+        filePath: file,
+        title: safeTitle,
+        messages: toHtmlSessionMessages(safeExportable),
+        subSessionDirectory: resolveThreadArtifactsDir(threadId),
+        workspaceRoot: thread.workspaceRoot ?? undefined,
+        maxBytes: resolveHtmlExportMaxBytes(),
+        sanitizeText: anonymizeText,
+      });
+      const extras = [
+        result.chapterCount > 0 ? `${result.chapterCount} 章` : '',
+        result.resources > 0 ? `${result.resources} 个内联资源` : '',
+      ].filter((item) => item.length > 0);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已导出 ${exportable.length} 条消息${extras.length > 0 ? `（${extras.join('、')}）` : ''}：${file}`,
+      );
+      return;
+    }
     const buffer =
       parsed.format === 'docx'
         ? buildSessionDocx(safeExportable, safeTitle)
         : parsed.format === 'xlsx'
           ? buildSessionXlsx(safeExportable, safeTitle)
-          : parsed.format === 'pptx'
-            ? buildSessionPptx(safeExportable, safeTitle)
-            : buildSessionEpub(safeExportable, safeTitle);
+          : buildSessionPptx(safeExportable, safeTitle);
     await fs.writeFile(file, buffer);
     appendCompactCommandResult(
       yunaWinId,

@@ -55,8 +55,8 @@ export const YUNA_BUILTIN_SLASH_COMMANDS: readonly YunaBuiltinSlashCommandDefini
   {
     name: 'export',
     aliases: ['导出'],
-    description: '导出当前会话（md/json/docx/xlsx/pptx）',
-    inlineHint: '[md|json|docx|xlsx|pptx]',
+    description: '导出当前会话（md/json/docx/xlsx/pptx/html/epub）',
+    inlineHint: '[md|json|docx|xlsx|pptx|html|epub]',
   },
   { name: 'share', aliases: ['分享'], description: '生成脱敏会话片段并复制路径', inlineHint: '[title]' },
   { name: 'speak', aliases: ['朗读'], description: '朗读最近一条助手回复' },
