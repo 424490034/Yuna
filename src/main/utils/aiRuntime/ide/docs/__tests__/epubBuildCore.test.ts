@@ -53,6 +53,17 @@ describe('buildSessionEpub', () => {
     expect(buffer.toString('utf8')).toContain('体积上限');
   });
 
+  it('单条超长消息在上限内截断而非报错', () => {
+    const buffer = buildSessionEpub([{ role: 'user', content: 'B'.repeat(200_000) }], '单条超长', {
+      maxBytes: 8_000,
+    });
+    const report = readEpubPackage(buffer);
+
+    expect(buffer.length).toBeLessThanOrEqual(8_000);
+    expect(report.ok).toBe(true);
+    expect(buffer.toString('utf8')).toContain('首条消息已截断');
+  });
+
   it('默认体积上限为 2 MiB', () => {
     expect(EPUB_MAX_BYTES).toBe(2 * 1024 * 1024);
   });

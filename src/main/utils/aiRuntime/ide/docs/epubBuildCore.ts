@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { truncateTextToChars } from './htmlEscapeCore';
+import { truncateTextToBytes, truncateTextToChars } from './htmlEscapeCore';
 import { escapeXml, xmlDeclaration } from './ooxmlXmlCore';
 import { buildStoredZip } from './zipStoreCore';
 
@@ -270,6 +270,27 @@ export function buildSessionEpub(
   let included = capped.length;
   let includeResources = true;
   for (let attempt = 0; attempt < 64; attempt += 1) {
+    // info 单条超长消息放不下时，截断首条正文后再尝试
+    if (included === 0 && capped.length > 0) {
+      const truncatedFirst = {
+        ...capped[0],
+        content: truncateTextToBytes(
+          capped[0].content,
+          Math.max(1024, Math.floor(maxBytes * 0.6)),
+          '\n…（内容超限，已截断）',
+        ).text,
+      };
+      const notice = `导出已达体积上限 ${maxBytes} 字节，首条消息已截断。`;
+      const buffer = assembleEpub(
+        buildChapters([truncatedFirst], perChapter, [], notice),
+        [],
+        safeTitle,
+      );
+      if (buffer.length <= maxBytes) {
+        return buffer;
+      }
+      break;
+    }
     const subset = capped.slice(0, included);
     const notice =
       included < capped.length
