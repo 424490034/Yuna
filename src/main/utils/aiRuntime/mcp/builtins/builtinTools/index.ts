@@ -3,6 +3,9 @@
 // info 让 Claude Code 等外部 Agent 能通过 MCP 协议调用本平台已有的工具核心逻辑
 // info 工具命名与审批白名单保持一致,便于策略统一管理
 
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { aiLogger } from '../../../../logger';
@@ -14,6 +17,7 @@ import { reindexItem } from '../../../../ai/tools/repository/ReindexService';
 import { KnowledgeLockManager } from '../../../core/KnowledgeLockManager';
 import { catalogToolDesc } from '../../../core/tools/builtins/catalogToolDesc';
 import { AIControlModel } from '../../../../nodeServer/store/ai/control';
+import { persistGeneratedImage } from '../../../ide/chat/generatedImageStoreService';
 import {
   WEB_SCRAPE_TOOL_NAME,
   executeWebScrape,
@@ -610,6 +614,27 @@ interface GenerateImageErrorOutput {
   error: string;
 }
 
+// info 生成图片落盘目录（与内置 PaintingTool 一致，统一放系统临时目录）
+function generatedImageDir(): string {
+  return path.join(os.tmpdir(), 'yuna-generated-images');
+}
+
+// info 把生成结果 URL 落盘为本地文件；失败保留原始 URL，不让落盘失败吞掉生成结果
+async function persistGeneratedImages(images: readonly string[]): Promise<string[]> {
+  const dir = generatedImageDir();
+  const stamp = Date.now();
+  return Promise.all(
+    images.map(async (image, index) => {
+      const result = await persistGeneratedImage({
+        source: image,
+        dir,
+        id: `mcp-image-${stamp}-${index + 1}`,
+      });
+      return result.ok ? result.path : image;
+    }),
+  );
+}
+
 // info 执行 generate_image 工具
 // info 复用 yuan-platform 的 SeedreamImageAgent 核心逻辑
 // info 当 AIControl.imageModelId 未配置时返回明确错误
@@ -641,13 +666,16 @@ export async function executeGenerateImage(args: {
       `[yunaBuiltinTools:generate_image] 生成成功: prompt="${args.prompt}"`,
     );
 
-    // info 从响应中提取图像 URL 列表
-    const images = extractImageUrls(result);
+    // info 从响应中提取图像 URL 列表，并落盘为本地路径（IDE 侧模型可直接读取）
+    const remoteImages = extractImageUrls(result);
+    const images = await persistGeneratedImages(remoteImages);
 
+    // info 任一路径落盘成功即标注，便于模型区分本地文件与远程 URL
+    const persisted = images.some((item) => path.isAbsolute(item));
     const output: GenerateImageSuccessOutput = {
       success: true,
       images,
-      message: `已生成 ${images.length} 张图像`,
+      message: `已生成 ${images.length} 张图像${persisted ? '（已落盘）' : ''}`,
     };
     return { content: [{ type: 'text', text: JSON.stringify(output) }] };
   } catch (error) {
