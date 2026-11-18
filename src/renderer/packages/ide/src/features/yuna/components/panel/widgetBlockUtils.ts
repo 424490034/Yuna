@@ -151,6 +151,16 @@ export type WidgetOverflowMessage = {
 	type: 'overflow';
 };
 
+/** 宿主 → iframe 的动效重播消息（iframe 首次进入视口时下发，getAnimations 从头重播） */
+export type WidgetReplayMessage = {
+	/** 消息来源标识 */
+	source: 'dynamic-ui-host';
+	/** 挂载实例 nonce（防跨组件消息串扰） */
+	nonce: string;
+	/** 消息类型 */
+	type: 'replay';
+};
+
 /**
  * IDE 主题色板：从 documentElement 的 --void-* 设计令牌读取，
  * 键为模型侧 token 名（去 -- 前缀），值为解析后的颜色字符串。
@@ -268,6 +278,15 @@ window.addEventListener('message',function(ev){
   if(d.type==='theme'){applyTheme(d.theme,d.palette||null);return;}
   // info 超限滚动恢复：宿主高度达上限夹取时通知 iframe 放开内部滚动（body 可滚，html 仍 hidden 防双滚动条）
   if(d.type==='overflow'){try{document.body.style.overflow='auto';}catch(e){}}
+  // info 可见性重播：iframe 挂载瞬间常处于视口外，动画时钟冻结/突进致用户必然错过；
+  // 宿主 IntersectionObserver 检测首次进入视口后下发 replay，getAnimations 强制从头重播
+  if(d.type==='replay'){
+    try{
+      if(document.getAnimations){
+        document.getAnimations().forEach(function(a){a.cancel();a.play();});
+      }
+    }catch(e){}
+  }
 });
 })();</script>`;
 }

@@ -12,6 +12,7 @@ import {
 	WIDGET_HEIGHT_INITIAL,
 	WIDGET_HEIGHT_MAX,
 	type WidgetOverflowMessage,
+	type WidgetReplayMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
 
@@ -119,6 +120,8 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 	const [loaded, setLoaded] = useState(false);
 	// info 内容超限标记：上报高度被上限夹取时置位，恢复 iframe 内部滚动并展示提示
 	const [overflowed, setOverflowed] = useState(false);
+	// info 动效重播标记：iframe 首次进入视口后置位（防重复下发）
+	const replaySentRef = useRef(false);
 	// info iframe 元素引用（主题下发用）
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -196,6 +199,34 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 		const message: WidgetOverflowMessage = { source: 'dynamic-ui-host', nonce, type: 'overflow' };
 		win.postMessage(message, '*');
 	}, [loaded, overflowed, nonce]);
+
+	// info 可见性重播：iframe 挂载瞬间常处于视口外，动画时钟冻结/突进致用户必然错过；
+	// IntersectionObserver 检测首次进入视口（已加载）后下发 replay，iframe 内 getAnimations 从头重播
+	useEffect(() => {
+		const frame = frameRef.current;
+		// info jsdom 等测试环境无 IntersectionObserver，防御跳过（Electron 运行时恒存在）
+		if (!frame || !loaded || typeof IntersectionObserver === 'undefined') {
+			return;
+		}
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const visible = entries.some((entry) => entry.isIntersecting);
+				if (!visible || replaySentRef.current) {
+					return;
+				}
+				replaySentRef.current = true;
+				const win = frame.contentWindow;
+				if (!win) {
+					return;
+				}
+				const message: WidgetReplayMessage = { source: 'dynamic-ui-host', nonce, type: 'replay' };
+				win.postMessage(message, '*');
+			},
+			{ threshold: 0.1 }
+		);
+		observer.observe(frame);
+		return () => observer.disconnect();
+	}, [loaded, nonce]);
 
 	// info iframe 加载完成回调：隐藏遮罩
 	const onFrameLoad = useCallback(() => setLoaded(true), []);

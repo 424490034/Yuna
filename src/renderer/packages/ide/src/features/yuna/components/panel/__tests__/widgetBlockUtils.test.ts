@@ -171,6 +171,13 @@ it('buildWidgetSrcDoc 引导脚本包含 sendPrompt shim', () => {
 	expect(doc).toContain("type:'sendPrompt'");
 });
 
+/** 动效重播通道：引导脚本监听 replay 消息并经 getAnimations 从头重播（修复视口外挂载动画时钟冻结） */
+it('buildWidgetSrcDoc 引导脚本包含可见性重播监听', () => {
+	const doc = buildWidgetSrcDoc({ html: '<div>x</div>', theme: 'light', nonce: 'n1' });
+	expect(doc).toContain("d.type==='replay'");
+	expect(doc).toContain('getAnimations');
+});
+
 /** 动效基线兜底：无标记 HTML 注入基线 CSS（含 dui-enter/dui-fade/dui-grow keyframes 与内容级选择器） */
 it('ensureWidgetMotionBaseline 无标记时在 style 尾部注入动效基线', () => {
 	const html = '<style>.widget{color:red;}</style><div class="widget" data-dynamic-ui-widget>x</div>';
