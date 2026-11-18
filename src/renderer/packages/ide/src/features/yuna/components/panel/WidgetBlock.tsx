@@ -10,7 +10,6 @@ import {
 	isWidgetSendPromptMessage,
 	readHostPalette,
 	WIDGET_HEIGHT_INITIAL,
-	WIDGET_HEIGHT_MAX,
 	type WidgetOverflowMessage,
 	type WidgetReplayMessage,
 	type WidgetThemeMessage,
@@ -28,13 +27,12 @@ function readHostTheme(): 'light' | 'dark' {
 	return document.documentElement.getAttribute('data-color-scheme') === 'dark' ? 'dark' : 'light';
 }
 
-// info 容器：卡片壳，与代码块视觉一致（明暗主题经设计令牌自适应）；入场带轻微上浮渐显动效
+// info 容器：只承载间距与圆角裁切，无背景无边框——widget 卡片视觉由模板 root 自带
+// info（root 圆角 12px > wrapper 10px，双层壳会在四角月牙缝隙透出 wrapper 底色形成白边）
 const Wrapper = styled.div`
 	margin: 8px 0;
 	position: relative;
-	background: var(--void-bg-1);
-	border: 1px solid var(--void-border-soft);
-	border-radius: ${Radius.Large};
+	border-radius: ${Radius.XLarge};
 	overflow: hidden;
 	animation: widget-block-enter 200ms ease both;
 
