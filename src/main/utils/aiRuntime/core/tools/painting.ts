@@ -25,6 +25,10 @@ Notes:
 export interface PaintingFile {
   // info 图像 URL（由生成服务返回）
   url: string;
+  // info 本地落盘路径（成功落盘时提供）
+  path?: string;
+  // info 落盘失败原因（失败时提供）
+  saveError?: string;
 }
 
 // info 成功时返回图像文件数组
@@ -71,8 +75,18 @@ export function paintingModelOutput(output: PaintingResult): {
     return { type: 'text', value: 'Image generation returned no images.' };
   }
 
-  // info 列出所有生成的图像 URL
-  const list = output.map((file) => file.url).join(', ');
+  // info 列出所有生成的图像 URL 与本地落盘位置
+  const list = output
+    .map((file) => {
+      if (file.path) {
+        return `${file.url}（本地：${file.path}）`;
+      }
+      if (file.saveError) {
+        return `${file.url}（落盘失败：${file.saveError}）`;
+      }
+      return file.url;
+    })
+    .join(', ');
   return {
     type: 'text',
     value: `Generated ${output.length} image(s): ${list}`,

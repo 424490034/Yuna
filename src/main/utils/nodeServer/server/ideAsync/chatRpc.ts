@@ -247,9 +247,20 @@ import {
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
 import { exportSessionHtmlFile } from '../../../aiRuntime/ide/docs/htmlExportService';
-import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
-// info 会话片段装配（脱敏、截断、有效期）
-import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
+import { exportSessionEpubFile } from '../../../aiRuntime/ide/docs/epubExportService';
+// info 会话片段装配（脱敏、截断、有效期、定位锚点）与文件库
+import {
+  createClipPayload,
+  createClipStore,
+  formatClipLocator,
+  type ClipAnchor,
+} from '../../../aiRuntime/ide/docs/sessionClipCore';
+import { parseSessionClipCommand } from '../../../aiRuntime/ide/docs/sessionClipCommandCore';
+import {
+  readSessionClip,
+  sweepSessionClips,
+  writeSessionClip,
+} from '../../../aiRuntime/ide/docs/sessionClipStoreService';
 // info 自定义分享脚本（受控目录加载，失败回退默认分享）
 import {
   CUSTOM_SHARE_DIR_NAME,
@@ -7461,14 +7472,34 @@ function interceptExportCommand(
       );
       return;
     }
+    if (parsed.format === 'epub') {
+      // info EPUB 与 HTML 共用附件/子会话收集与体积上限，落盘后回读校验
+      const result = await exportSessionEpubFile({
+        filePath: file,
+        title: safeTitle,
+        messages: toHtmlSessionMessages(safeExportable),
+        subSessionDirectory: resolveThreadArtifactsDir(threadId),
+        workspaceRoot: thread.workspaceRoot ?? undefined,
+        maxBytes: resolveHtmlExportMaxBytes(),
+        sanitizeText: anonymizeText,
+      });
+      const extras = [
+        result.chapterCount > 0 ? `${result.chapterCount} 章` : '',
+        result.resources > 0 ? `${result.resources} 个内联资源` : '',
+      ].filter((item) => item.length > 0);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已导出 ${exportable.length} 条消息${extras.length > 0 ? `（${extras.join('、')}）` : ''}：${file}`,
+      );
+      return;
+    }
     const buffer =
       parsed.format === 'docx'
         ? buildSessionDocx(safeExportable, safeTitle)
         : parsed.format === 'xlsx'
           ? buildSessionXlsx(safeExportable, safeTitle)
-          : parsed.format === 'pptx'
-            ? buildSessionPptx(safeExportable, safeTitle)
-            : buildSessionEpub(safeExportable, safeTitle);
+          : buildSessionPptx(safeExportable, safeTitle);
     await fs.writeFile(file, buffer);
     appendCompactCommandResult(
       yunaWinId,
@@ -7555,22 +7586,54 @@ function interceptDebugBundleCommand(
 /**
  * /share 内置命令：生成脱敏会话片段并复制文件路径（本地分享，不进 LLM 流）
  */
-/** 清理超过有效期的会话片段文件 */
+/** 进程内片段库（文件写入失败时仍可按定位地址读回） */
+const sessionClipStore = createClipStore();
+
+/** 清理超过有效期的会话片段文件与索引项 */
 async function sweepExpiredClipFiles(dir: string): Promise<void> {
-  const ttlMs = 60 * 60 * 1000;
-  const now = Date.now();
-  const names = await fs.readdir(dir).catch(() => []);
-  await Promise.all(
-    names
-      .filter((name) => name.endsWith('.md'))
-      .map(async (name) => {
-        const file = path.join(dir, name);
-        const info = await fs.stat(file).catch(() => null);
-        if (info && now - info.mtimeMs > ttlMs) {
-          await fs.rm(file, { force: true }).catch(() => undefined);
-        }
-      }),
-  );
+  await sweepSessionClips({ dir });
+}
+
+/** 从历史消息构造片段来源锚点 */
+function buildClipAnchor(
+  threadId: string,
+  history: readonly { id: string; role: string }[],
+): ClipAnchor {
+  const ids = history
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .map((message) => message.id);
+  return {
+    threadId,
+    messageIds: ids,
+    startIndex: 0,
+    endIndex: Math.max(0, ids.length - 1),
+  };
+}
+
+/**
+ * 读取已创建的会话片段（优先内存，其次文件库）
+ *
+ * @param dir 片段目录
+ * @param id 片段编号
+ * @returns 展示文本
+ */
+async function readClipForShare(dir: string, id: string): Promise<string> {
+  const memory = sessionClipStore.get(id);
+  if (memory) {
+    return `已读取内存片段：${formatClipLocator(memory.id)}\n\n${memory.text}`;
+  }
+  const disk = await readSessionClip({ dir, id });
+  if (disk.ok) {
+    sessionClipStore.put(disk.payload);
+    return `已读取片段：${formatClipLocator(disk.payload.id)}\n路径：${disk.filePath}\n\n${disk.text}`;
+  }
+  if (disk.kind === 'expired') {
+    return `片段已过期：${formatClipLocator(id)}（${disk.filePath}）`;
+  }
+  if (disk.kind === 'read-failed') {
+    return `片段读取失败：${disk.detail}`;
+  }
+  return `片段不存在：${formatClipLocator(id)}`;
 }
 
 /**
@@ -7608,14 +7671,33 @@ function interceptShareCommand(
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
 
+  // info 片段定位地址读回：/share session-clip://<id>
+  const command = parseSessionClipCommand(text) ?? { kind: 'create' as const };
+  if (command.kind === 'read') {
+    const dir = path.join(app.getPath('userData'), 'yuna-clips');
+    void readClipForShare(dir, command.id)
+      .then((message) => appendCompactCommandResult(yunaWinId, threadId, message))
+      .catch((err) => {
+        aiLogger.warn(
+          `[ide-chat] /share 读取失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        appendCompactCommandResult(
+          yunaWinId,
+          threadId,
+          `/share 读取失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    return { ok: true };
+  }
+
   if (shareable.length === 0) {
     appendCompactCommandResult(yunaWinId, threadId, '当前会话暂无可分享的消息');
     return { ok: true };
   }
 
-  // info 密封包模式：/share seal [口令] 生成 AES-GCM 加密包；口令缺省时自动生成
-  const sealMatch = /^\/share\s+seal(?:\s+([\s\S]+))?$/i.exec(text.trim());
-  const sealRequested = sealMatch !== null;
+  // info 密封模式：/share seal [口令] 走 AES-GCM 加密包（缺省时自动生成）
+  const sealRequested = command.kind === 'seal';
+  const sealPassphrase = command.kind === 'seal' ? command.passphrase : undefined;
 
   void (async () => {
     // info 片段正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
@@ -7623,14 +7705,17 @@ function interceptShareCommand(
       title: thread.title,
       redact: (value) => anonymizeExport(value).text,
       maxChars: 20000,
+      anchor: buildClipAnchor(threadId, history),
     });
+    // info 先入内存库：文件写入失败时仍可按定位地址读回
+    sessionClipStore.put(payload);
     const dir = path.join(app.getPath('userData'), 'yuna-clips');
     await fs.mkdir(dir, { recursive: true });
-    // info 写入前清理过期片段，避免文件永久留存
+    // info 写前清理过期片段，避免文件无限增长
     await sweepExpiredClipFiles(dir);
     if (sealRequested) {
       // info 密封包按字段类型脱敏后用 AES-GCM 加密；未给口令时生成一次性口令
-      const passphrase = sealMatch?.[1]?.trim() || randomBytes(18).toString('base64url');
+      const passphrase = sealPassphrase || randomBytes(18).toString('base64url');
       const sealed = createSharePackage(
         {
           schema: 'yuna-session-share',
@@ -7675,12 +7760,27 @@ function interceptShareCommand(
       );
       return;
     }
-    const file = path.join(dir, `${payload.id}.md`);
-    const header =
-      `# ${payload.title}\n\n` +
-      `> 片段 ${payload.id} · ${new Date(payload.createdAt).toISOString()} · ` +
-      `过期 ${new Date(payload.expiresAt).toISOString()}\n\n`;
-    await fs.writeFile(file, `${header}${payload.text}`, 'utf8');
+    // info 原子写入片段文件与索引：失败时保留内存副本，仍可按定位地址读回
+    let written: Awaited<ReturnType<typeof writeSessionClip>> | null = null;
+    let writeError: string | undefined;
+    try {
+      written = await writeSessionClip({ dir, payload, text: payload.text });
+    } catch (error) {
+      writeError = error instanceof Error ? error.message : String(error);
+      aiLogger.warn(`[ide-chat] /share 片段落盘失败，已保留内存副本: ${writeError}`);
+    }
+    if (!written) {
+      const locator = formatClipLocator(payload.id);
+      clipboard.writeText(locator);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `会话片段已保留在内存（定位地址）：${locator}` +
+          (writeError ? `\n落盘失败：${writeError}` : ''),
+      );
+      return;
+    }
+    const file = written.filePath;
     // info 自定义分享脚本优先：仅从受控目录加载，失败回退默认本地分享
     const custom = await runCustomShare({
       dir: path.join(app.getPath('userData'), CUSTOM_SHARE_DIR_NAME),
@@ -7704,7 +7804,8 @@ function interceptShareCommand(
     appendCompactCommandResult(
       yunaWinId,
       threadId,
-      `已生成会话片段（${payload.messageCount} 条${payload.truncated ? '，已截断' : ''}）并复制路径：${file}`,
+      `已生成会话片段（${payload.messageCount} 条${payload.truncated ? '，已截断' : ''}）并复制路径：${file}\n` +
+        `定位地址：${written.locator}${written.indexUpdated ? '' : '（索引未更新，可按文件名定位）'}`,
     );
   })().catch((err) => {
     aiLogger.warn(
