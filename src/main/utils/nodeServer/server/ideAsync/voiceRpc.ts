@@ -3,6 +3,10 @@ import { aiLogger } from '../../../logger';
 import { setSystemOutputGain, systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
 import { resolveTtsDuckGain } from '../../../aiRuntime/ide/voice/voiceSettingsCore';
+import {
+  setPcmStreamGain,
+  stopPcmStream,
+} from '../../../aiRuntime/ide/voice/pcmStreamHub';
 import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
@@ -192,13 +196,14 @@ export async function ideVoiceDuck(
     ? body.gain
     : resolveTtsDuckGain();
   try {
-    // info 流式链路走队列增益；手动朗读链路直接调整活动播放进程
+    // info 连续 PCM 链路在渲染层调整 GainNode；流式/系统链路仍调整播放队列或进程
+    const pcmApplied = setPcmStreamGain(gain);
     if (streamingVocalizer.isSpeaking()) {
       streamingVocalizer.duck(gain);
       return { ok: true, applied: true };
     }
     const applied = await setSystemOutputGain(gain);
-    return { ok: true, applied };
+    return { ok: true, applied: applied || pcmApplied };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };
   }
@@ -207,12 +212,13 @@ export async function ideVoiceDuck(
 /** 恢复当前朗读增益 */
 export async function ideVoiceUnduck(): Promise<IdeVoiceRpcResp> {
   try {
+    const pcmApplied = setPcmStreamGain(1);
     if (streamingVocalizer.isSpeaking()) {
       streamingVocalizer.unduck();
       return { ok: true, applied: true };
     }
     const applied = await setSystemOutputGain(1);
-    return { ok: true, applied };
+    return { ok: true, applied: applied || pcmApplied };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };
   }
@@ -225,6 +231,8 @@ export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
     cancelStreamingReadAloud();
     // info 普通（非流式）朗读队列同样停止，保证停止按钮对两条链路都生效
     systemTtsHost.stop();
+    // info 连续 PCM 流清空渲染层队列
+    stopPcmStream();
     return { ok: true };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };

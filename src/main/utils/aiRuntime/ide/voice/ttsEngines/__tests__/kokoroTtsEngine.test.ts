@@ -212,3 +212,62 @@ describe('Kokoro 引擎', () => {
     ).rejects.toMatchObject({ code: 'LOCAL_TTS_FAILED' });
   });
 });
+
+describe('Kokoro 连续 PCM 流', () => {
+  it('有订阅者时按分片推送连续 PCM，不再写 WAV', async () => {
+    const pipeline = jest
+      .fn()
+      .mockResolvedValueOnce(makeAudio(0.1))
+      .mockResolvedValueOnce(makeAudio(0.2));
+    const play = jest.fn().mockResolvedValue(undefined);
+    const pcmStream = {
+      hasClient: jest.fn(() => true),
+      start: jest.fn(() => true),
+      push: jest.fn((_samples: Float32Array) => true),
+      end: jest.fn(),
+      stop: jest.fn(),
+    };
+    const engine = createKokoroTtsEngine({
+      isReady: () => true,
+      loadPipeline: jest.fn().mockResolvedValue(pipeline),
+      play,
+      pcmStream,
+      tempDir: () => os.tmpdir(),
+    });
+
+    await engine.speak({
+      text: 'First sentence.\nSecond sentence!',
+      profile: makeProfile({ volume: 50 }),
+    });
+
+    expect(play).not.toHaveBeenCalled();
+    expect(pcmStream.start).toHaveBeenCalledWith(24_000);
+    expect(pcmStream.push).toHaveBeenCalledTimes(2);
+    expect(pcmStream.end).toHaveBeenCalledTimes(1);
+    // info 音量在入流前缩放：0.1 * 0.5
+    const firstChunk = pcmStream.push.mock.calls[0][0] as Float32Array;
+    expect(firstChunk[0]).toBeCloseTo(0.05);
+  });
+
+  it('PCM 流启动失败时回退 WAV 分片', async () => {
+    const play = jest.fn().mockResolvedValue(undefined);
+    const pcmStream = {
+      hasClient: jest.fn(() => true),
+      start: jest.fn(() => false),
+      push: jest.fn((_samples: Float32Array) => true),
+      end: jest.fn(),
+      stop: jest.fn(),
+    };
+    const engine = createKokoroTtsEngine({
+      isReady: () => true,
+      loadPipeline: jest.fn().mockResolvedValue(jest.fn().mockResolvedValue(makeAudio())),
+      play,
+      pcmStream,
+      tempDir: () => os.tmpdir(),
+    });
+
+    await engine.speak({ text: 'Fallback sentence.', profile: makeProfile() });
+    expect(pcmStream.push).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+});
