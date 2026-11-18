@@ -1,7 +1,7 @@
 // info 检查：语言服务器可用性（总开关关闭跳过；启用但安装失败的服务器告警）
 
 import { getLspStatus } from '../../../nodeServer/server/ideAsync/lspControlCore';
-import type { DoctorProbeOutcome } from '../types';
+import type { DoctorContext, DoctorProbeOutcome } from '../types';
 
 type LspHealthOutcome = DoctorProbeOutcome<'lsp-servers-health'>;
 
@@ -10,7 +10,7 @@ function isBroken(status: string): boolean {
   return status === 'failed' || status === 'not-installed';
 }
 
-async function run(): Promise<LspHealthOutcome> {
+async function run(_ctx: DoctorContext): Promise<LspHealthOutcome> {
   const state = await getLspStatus();
   if (!state.enabled) {
     return { status: 'skip', detail: { variant: 'disabled' }, devMessage: '语言支持总开关已关闭' };
