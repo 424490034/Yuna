@@ -184,7 +184,8 @@ export function createCommandVerifyRunner(deps: CleanseVerifyRunnerDeps): Cleans
       // info 按检查器名/别名命中清单：验证只重跑已发现且可执行的检查器
       const entry = findVerifyTarget(discovered, checker.checker);
       if (!entry) {
-        return [];
+        // info 验证不可用不能伪装成「无残留」：上抛由循环记录失败上下文并停止重试
+        throw new Error(`验证检查器不可用：${checker.checker || '未知检查器'}`);
       }
       try {
         const result = await deps.runCommand(
@@ -202,9 +203,9 @@ export function createCommandVerifyRunner(deps: CleanseVerifyRunnerDeps): Cleans
         });
         // info 验证语言透传：loopCore 按语言分流验证检查器的回填依据
         return parsed.map((diagnostic) => ({ ...diagnostic, language: checker.language || diagnostic.language }));
-      } catch {
-        // 验证通道失败回空集：本轮按「无新诊断」结算，不阻断修复循环
-        return [];
+      } catch (error) {
+        // info 命令失败同样上抛：验证结果不可信时不得当作已修复
+        throw error instanceof Error ? error : new Error(String(error));
       }
     },
   };

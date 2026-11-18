@@ -100,6 +100,16 @@ export function getCleanseRunSnapshot(runId: string): CleanseRunSnapshot | null 
   return snapshot ? { ...snapshot } : null;
 }
 
+/**
+ * 查询线程当前在跑的清理运行 id
+ *
+ * @param threadId 线程 id
+ * @returns 运行 id；无线程运行返回 null
+ */
+export function getActiveCleanseRunId(threadId: string): string | null {
+  return runningByThread.get(threadId) ?? null;
+}
+
 /** 构建会话流报告文案（转发文本通道构造，含缺失检查器提示） */
 export { buildCleanseReportText };
 
@@ -195,6 +205,8 @@ export async function startCleanseRun(
       const report = summarizeReport({
         initialDiagnostics: initial ?? summary.initialDiagnostics,
         rounds: summary.rounds,
+        unlocatableDiagnostics: summary.unlocatableDiagnostics,
+        aborted: summary.status === 'aborted',
       });
       const manifest = buildCleanseManifest({ checks, skipped, diagnostics: report.remainingDiagnostics });
       putRun({ runId, threadId: params.threadId, workspaceRoot, status: 'done', summary, skipped, manifest, startedAt: runs.get(runId)?.startedAt ?? Date.now(), finishedAt: Date.now() });

@@ -95,6 +95,87 @@ describe('summarizeReport', () => {
     expect(report.status).toBe('unresolved');
   });
 
+  it('中止运行优先标记 aborted（不误报全部通过）', () => {
+    const report = summarizeReport({ initialDiagnostics: [], rounds: [], aborted: true });
+    expect(report.status).toBe('aborted');
+  });
+
+  it('不可定位诊断进入未修复清单并计入跳过统计', () => {
+    const locatable = makeDiagnostic({ file: 'a.ts', line: 1, rule: 'r1', message: 'm1' });
+    const unlocatable = makeDiagnostic({ rule: 'no-line', message: '项目级无行号' });
+    const report = summarizeReport({
+      initialDiagnostics: [locatable, unlocatable],
+      rounds: [makeRound({ round: 1, remaining: [], repaired: [locatable] })],
+      unlocatableDiagnostics: [unlocatable],
+    });
+    expect(report.status).toBe('unresolved');
+    expect(report.totalInitial).toBe(2);
+    expect(report.totalRepaired).toBe(1);
+    expect(report.totalRemaining).toBe(1);
+    expect(report.unlocatableDiagnostics.map((item) => item.rule)).toEqual(['no-line']);
+    expect(report.totalSkipped).toBe(1);
+    expect(report.remainingDiagnostics.map((item) => item.rule)).toEqual(['no-line']);
+  });
+
+  it('修复批次失败保留批次诊断与输出上下文', () => {
+    const diagnostic = makeDiagnostic({ file: 'a.ts', line: 1, rule: 'r1', message: 'm1' });
+    const batch = {
+      index: 2,
+      groups: [{ file: 'a.ts', diagnostics: [diagnostic], weight: 1 }],
+      diagnostics: [diagnostic],
+      diagnosticCount: 1,
+      bytes: 10,
+      weight: 1,
+    };
+    const report = summarizeReport({
+      initialDiagnostics: [diagnostic],
+      rounds: [
+        makeRound({
+          round: 1,
+          dispatched: [batch],
+          remaining: [diagnostic],
+          dispatch: {
+            outcomes: [{ batchIndex: 2, success: false, output: '子代理输出片段', error: '子代理失败' }],
+            failedBatches: [2],
+            aborted: false,
+          },
+        }),
+      ],
+    });
+    expect(report.failureContexts).toHaveLength(1);
+    expect(report.failureContexts[0]).toMatchObject({
+      stage: 'repair',
+      batchIndex: 2,
+      error: '子代理失败',
+      output: '子代理输出片段',
+    });
+    expect(report.failureContexts[0].diagnostics.map((item) => item.rule)).toEqual(['r1']);
+    expect(report.status).toBe('unresolved');
+  });
+
+  it('验证失败保留检查器与诊断上下文', () => {
+    const diagnostic = makeDiagnostic({ file: 'a.ts', line: 1, rule: 'r1', message: 'm1' });
+    const report = summarizeReport({
+      initialDiagnostics: [diagnostic],
+      rounds: [
+        makeRound({
+          round: 1,
+          remaining: [diagnostic],
+          verificationFailures: [
+            { checker: 'tsc', language: 'typescript', error: '验证进程崩溃', diagnostics: [diagnostic] },
+          ],
+        }),
+      ],
+    });
+    expect(report.failureContexts).toHaveLength(1);
+    expect(report.failureContexts[0]).toMatchObject({
+      stage: 'verify',
+      checker: 'tsc',
+      error: '验证进程崩溃',
+    });
+    expect(report.failureContexts[0].diagnostics).toHaveLength(1);
+  });
+
   it('批次进度快照按事件还原当前批/轮次', () => {
     const events: CleanseProgressEvent[] = [
       { type: 'round-start', round: 1, totalDiagnostics: 4 },

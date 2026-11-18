@@ -60,7 +60,9 @@ export function buildRepairPrompt(diagnostics: readonly CleanseDiagnostic[]): st
   const languages = collectLanguages(diagnostics);
   const hints = languages.length > 0 ? languages.map((language) => LANGUAGE_REPAIR_HINTS[language] ?? FALLBACK_REPAIR_HINT) : [FALLBACK_REPAIR_HINT];
   lines.push(...hints);
+  lines.push('- 只修改诊断指明的行及其必要局部上下文，禁止无关重构');
   lines.push('- 同文件多处问题一次性修复，修完自检不引入新诊断');
+  lines.push('- 禁止执行任何提交动作（git add / git commit / git push / 创建分支），修复结果交由上层验证');
   return lines.join('\n');
 }
 

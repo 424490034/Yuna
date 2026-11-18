@@ -174,6 +174,52 @@ describe('runRepairLoop 闭环', () => {
     expect(events[events.length - 1]).toMatchObject({ type: 'round-finish', round: 1, remaining: 0, repaired: 1 });
   });
 
+  it('不可定位诊断不进入修复派发，单独保留在汇总清单', async () => {
+    const dispatched: number[] = [];
+    const { runner } = makeVerifyRunner([[[]]]);
+    const result = await runRepairLoop({
+      initialDiagnostics: [
+        makeDiagnostic({ file: 'a.ts', line: 1, rule: 'r1', message: '可定位' }),
+        makeDiagnostic({ rule: 'no-line', message: '项目级无行号' }),
+      ],
+      executor: {
+        run: async (batch) => {
+          dispatched.push(batch.index);
+          return { batchIndex: batch.index, success: true, output: '' };
+        },
+      },
+      verify: runner,
+    });
+    expect(dispatched).toHaveLength(1);
+    expect(result.unlocatableDiagnostics.map((item) => item.rule)).toEqual(['no-line']);
+    expect(result.remainingDiagnostics.map((item) => item.rule)).toEqual(['no-line']);
+    expect(result.status).toBe('unresolved');
+  });
+
+  it('验证执行器失败即停止重试并保留失败上下文', async () => {
+    const calls: CleanseVerifyChecker[] = [];
+    const result = await runRepairLoop({
+      initialDiagnostics: [makeDiagnostic({ file: 'a.ts', line: 1, rule: 'r1', message: 'm' })],
+      executor: makePassExecutor(),
+      verify: {
+        run: async (checker) => {
+          calls.push(checker);
+          throw new Error('验证进程崩溃');
+        },
+      },
+      maxRounds: 5,
+    });
+    expect(calls).toHaveLength(1);
+    expect(result.rounds).toHaveLength(1);
+    expect(result.rounds[0].verificationFailures?.[0]).toMatchObject({
+      checker: 'tsc',
+      error: '验证进程崩溃',
+    });
+    expect(result.rounds[0].verificationFailures?.[0].diagnostics).toHaveLength(1);
+    expect(result.status).toBe('unresolved');
+    expect(result.remainingDiagnostics).toHaveLength(1);
+  });
+
   it('执行器返回的批次账目计入轮次结算', async () => {
     const { runner } = makeVerifyRunner([[[]]]);
     const result = await runRepairLoop({

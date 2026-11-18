@@ -59,6 +59,10 @@ describe('createCleanseRepairExecutor（子代理修复执行器）', () => {
     expect(dispatched[0].prompt).toContain('src/a.ts');
     expect(dispatched[0].prompt).toContain('TS2322');
     expect(dispatched[0].prompt).toContain('TypeScript');
+    // info 修复闭环不自动提交：任务书必须显式禁止提交动作
+    expect(dispatched[0].prompt).toContain('禁止');
+    expect(dispatched[0].prompt).toContain('提交');
+    expect(dispatched[0].prompt).toContain('行');
   });
 
   it('子代理派发失败回收为失败结算并带原因', async () => {
@@ -143,7 +147,7 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
     });
   });
 
-  it('检查器目录未命中时返回空诊断（不执行命令）', async () => {
+  it('检查器目录未命中时明确失败（不执行命令，不伪装成已清零）', async () => {
     let called = 0;
     const runner = createCommandVerifyRunner({
       projectCwd: 'D:/proj',
@@ -153,9 +157,8 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
         return { stdout: '', stderr: '', exitCode: 0 };
       },
     });
-    // info cargo-clippy 不在已发现清单中：直接空返回
-    const diagnostics = await runner.run({ checker: 'cargo-clippy', language: 'rust' });
-    expect(diagnostics).toHaveLength(0);
+    // info cargo-clippy 不在已发现清单中：验证不可用必须上抛失败上下文
+    await expect(runner.run({ checker: 'cargo-clippy', language: 'rust' })).rejects.toThrow('验证检查器不可用');
     expect(called).toBe(0);
   });
 
@@ -174,7 +177,7 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
     expect(diagnostics).toHaveLength(0);
   });
 
-  it('命令执行失败回收为空诊断不外泄异常', async () => {
+  it('命令执行失败上抛失败原因（保留可诊断上下文）', async () => {
     const runner = createCommandVerifyRunner({
       projectCwd: 'D:/proj',
       discovered: [checkerDef],
@@ -182,8 +185,7 @@ describe('createCommandVerifyRunner（检查器命令验证执行器）', () => 
         throw new Error('spawn 失败');
       },
     });
-    const diagnostics = await runner.run({ checker: 'tsc', language: 'typescript' });
-    expect(diagnostics).toHaveLength(0);
+    await expect(runner.run({ checker: 'tsc', language: 'typescript' })).rejects.toThrow('spawn 失败');
   });
 
 });
