@@ -105,3 +105,4 @@
 
 - 第四批建议：W4/W5/W6、BR2~BR5、T1 余项与 T6、U3~U7、V2~V7。
 - 需要补真实链路证据：W3 唤醒延迟、C1 真实 provider 命中率、BR1 卡死页恢复、T5 截止部分返回、U2 网关耗尽冷却。
+- W3 实测 p95 已补：见 [omp-mainline-audit-closure.md](./omp-mainline-audit-closure.md) §4（p95=0.0439ms / 50 次）。

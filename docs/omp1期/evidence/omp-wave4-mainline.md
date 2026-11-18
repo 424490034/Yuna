@@ -117,7 +117,7 @@
 - W6：任务标签可能包含命令文本，但不泄露内部 id；默认工具输出仍为英文。
 - BR2：CDP 附着页 `viewportSize()` 可能为 null，旧截图尺寸失效依赖 `resized()`；坐标映射只覆盖新增/坐标动作。
 - BR3：本仓无外部 Chromium compiled launcher，映射为缓存/唯一页面复用等价能力。
-- BR4：Relay 陈旧空白标签只识别与上报，实际关闭由驱动方/`closeTab` 完成。
+- BR4：Relay 陈旧空白标签已补真实关闭与重新探活校验，见 [omp-mainline-audit-closure.md](./omp-mainline-audit-closure.md) §6；本文早期仅识别上报的结论不再适用。
 - BR5：执行中才弹出的 dialog 仍可能等到自身超时；无 `tabId` 命令按窗口级共享占用槽处理。
 - U3：相关性为词面门控，语义相近但无词面重合的记忆可能被丢弃；失败暂停为模块级全局状态。
 - U5：未做真实 p95 墙钟基准，性能证据为结构性；缓存等价性依赖凭据模式运行时不变。

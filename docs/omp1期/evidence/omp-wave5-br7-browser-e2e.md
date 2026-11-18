@@ -38,6 +38,8 @@
 | `pnpm run typecheck` | 通过（exit 0） |
 | `pnpm run rules:check` | 通过，注释溯源扫描 10691 文件无违规 |
 
+> 真实 Playwright/本机浏览器与真实卡死页补测见 [omp-mainline-audit-closure.md](./omp-mainline-audit-closure.md) §7；本文的受控页面替身用例保留为确定性回归。
+
 ## 5. 残余风险
 
 - 端到端验收运行在确定性控制通道与受控页面替身上，不启动真实 Electron 窗口；真实设备上的渲染层差异仍需实机回归。
