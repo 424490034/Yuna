@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { buildStdioTransport } from '../transport/index';
+import { McpClientRuntime } from '../McpClientRuntime';
 import type { McpServerConfig } from '../types';
 
 /** 夹具服务器路径 */
@@ -74,4 +75,25 @@ describe('E12 真实 MCP stdio server 验收', () => {
     await client.close();
     expect(await waitForProcessGone(pid as number, 5_000)).toBe(true);
   }, 20_000);
+});
+
+describe('E12 生产 MCP 运行时建连验收', () => {
+  it('经 McpClientRuntime.connect 连接真实 stdio server，发现并调用 echo 工具', async () => {
+    const config = { ...buildConfig(), id: 'ide.e12-runtime' };
+    McpClientRuntime.registerEphemeralServer(config);
+    try {
+      const info = await McpClientRuntime.connect(config.id);
+      expect(info.status).toBe('connected');
+      expect(info.toolCount).toBe(1);
+      expect(McpClientRuntime.listToolsFromCache(config.id).map((tool) => tool.name)).toContain('echo');
+
+      const result = await McpClientRuntime.callTool(config.id, 'echo', { text: 'ok' });
+      const content = result.content as Array<{ type: string; text?: string }>;
+      expect(content[0]?.text).toBe('echo:ok');
+    } finally {
+      await McpClientRuntime.disconnect(config.id);
+      await McpClientRuntime.removeEphemeralServer(config.id);
+    }
+    expect(McpClientRuntime.getRuntimeInfo(config.id).status).toBe('disconnected');
+  }, 30_000);
 });

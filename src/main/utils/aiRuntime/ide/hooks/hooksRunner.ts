@@ -22,7 +22,11 @@ export function createChildProcessHookExecutor(): HookExecutor {
   return async (request: HookExecRequest): Promise<HookExecOutcome> => {
     const isWindows = process.platform === 'win32';
     const shellCommand = isWindows ? (process.env.ComSpec ?? 'cmd.exe') : '/bin/sh';
-    const shellArgs = isWindows ? ['/d', '/s', '/c', request.command] : ['-c', request.command];
+    // info Windows 下命令整体再加一层引号：cmd /s /c 只剥离最外层引号，
+    // info 否则命令里自带的引号（如带空格的可执行文件路径）会被错误拆分
+    const shellArgs = isWindows
+      ? ['/d', '/s', '/c', `"${request.command}"`]
+      : ['-c', request.command];
     return new Promise<HookExecOutcome>((resolve) => {
       let stdout = '';
       let stderr = '';
