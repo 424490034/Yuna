@@ -341,3 +341,59 @@ describe('GoalModeRuntime 提示词构建', () => {
     expect(rt.buildContinuationPrompt()).toContain('complete');
   });
 });
+
+describe('GoalModeRuntime 非法迁移与多目标', () => {
+  it('resumeGoal：dropped 态拒绝', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    const created = await rt.createGoal({ objective: 'x' });
+    h.host.setState({
+      ...created,
+      enabled: false,
+      goal: { ...created.goal, status: 'dropped' },
+    });
+    await expect(rt.resumeGoal()).rejects.toThrow(
+      'illegal goal transition: dropped -> active',
+    );
+  });
+
+  it('pauseGoal：complete 态拒绝', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x' });
+    await rt.completeGoalFromTool();
+    await expect(rt.pauseGoal()).rejects.toThrow(
+      'illegal goal transition: complete -> paused',
+    );
+  });
+
+  it('dropGoal：complete 态拒绝', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x' });
+    await rt.completeGoalFromTool();
+    await expect(rt.dropGoal()).rejects.toThrow(
+      'illegal goal transition: complete -> dropped',
+    );
+  });
+
+  it('complete 后可创建新目标（多目标顺序推进）', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'first' });
+    await rt.completeGoalFromTool();
+    const second = await rt.createGoal({ objective: 'second' });
+    expect(second.goal.objective).toBe('second');
+    expect(second.goal.status).toBe('active');
+  });
+
+  it('drop 后可创建新目标（无幽灵目标）', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'first' });
+    await rt.dropGoal();
+    expect(h.getState()).toBeUndefined();
+    const second = await rt.createGoal({ objective: 'second' });
+    expect(second.goal.objective).toBe('second');
+  });
+});

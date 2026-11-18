@@ -176,11 +176,18 @@ export async function upsertGoalState(
       page: 1,
       pageSize: 100,
     });
+    // info 中止为终态：清线程挂载并落 dropped，避免 /goal list 出现 paused 幽灵目标
+    const finishedAt = Date.now();
     for (const row of rows.list) {
       await KnexDatabase.updateSql({
         name: GOALS_TABLE,
         id: String(row.id),
-        data: { thread_id: null, status: 'paused', updated_at: Date.now() },
+        data: {
+          thread_id: null,
+          status: 'dropped',
+          updated_at: finishedAt,
+          finished_at: finishedAt,
+        },
       });
     }
     return;

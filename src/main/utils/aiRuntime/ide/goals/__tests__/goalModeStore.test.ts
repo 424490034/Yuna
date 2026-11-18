@@ -164,6 +164,17 @@ describe('goalModeStore DAO', () => {
     const cleared = rows.filter((r) => r.thread_id === 'thread-clear');
     expect(cleared).toHaveLength(0);
   });
+
+  it('中止落库为 dropped 且不再按线程恢复（无幽灵目标）', async () => {
+    const state = makeState({ goal: { ...makeState().goal, id: 'goal-abort-1' } });
+    await upsertGoalState('ws-abort', 'thread-abort', state);
+    await upsertGoalState('ws-abort', 'thread-abort', null);
+    const row = (tables.get('goals') ?? []).find((r) => r.id === 'goal-abort-1');
+    expect(row?.status).toBe('dropped');
+    expect(row?.thread_id).toBeNull();
+    expect(row?.finished_at).toBeTruthy();
+    expect(await findThreadGoalState('thread-abort')).toBeNull();
+  });
 });
 
 describe('migrateLegacyGoalRows 旧数据迁移', () => {
