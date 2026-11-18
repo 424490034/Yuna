@@ -62,7 +62,7 @@ async function buildRuntimePersonaSection(): Promise<string> {
  * 注入顺序（优先级从高到低）：
  * 1. **personality** — 用户配置的性格人设（SOUL.md / AGENTS.md / USER.md），优先级最高
  * 2. **basePrompt** — 静态基础提示词（.md 文件导入的能力/安全/输出规范）
- * 3. **pythonEnv** — Python 环境约束（优先使用内置 uv，紧贴基础规则层）
+ * 3. **pythonEnv** — Python 环境指引（python_execute 与 uv 工具链的推荐性选择，紧贴基础规则层）
  * 4. **skills** — 可用技能提示词片段（按 feature 过滤）
  * 5. **memory** — 长期记忆使用指引 + 动态召回片段
  *
@@ -96,8 +96,8 @@ export async function assembleSystemPrompt(
   // info 2. 静态基础提示词（能力/安全/输出规范）
   parts.push(basePrompt);
 
-  // info 3. Python 环境约束（紧贴基础规则层，约束 agent 优先使用内置 uv 而非裸 python/pip）
-  // info 放在 skills/memory 之前，因为它属于"环境工具链约束"而非动态扩展能力
+  // info 3. Python 环境指引（紧贴基础规则层，告知 python_execute 与 uv 工具链的选择建议）
+  // info 放在 skills/memory 之前，因为它属于"环境工具链指引"而非动态扩展能力
   parts.push(buildPythonEnvGuidance());
 
   // info 4. Skills 技能片段（含 MCP 工具同步）

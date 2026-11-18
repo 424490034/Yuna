@@ -133,6 +133,18 @@ export const BUILTIN_TOOL_CARDS: BuiltinToolCard[] = [
     // info 外部 HTTP 拉取能力按需启用后才挂载到会话
     enableSwitch: true,
   },
+  {
+    builtinId: 'builtin.filee',
+    name: 'filee',
+    displayName: '文件转换',
+    description:
+      '文件转换工具族（依托 filee-cli）：263+ 格式离线转换（图片/PDF/Office 文档/电子书/音视频/压缩包/字体/3D/地理数据），' +
+      '含 PDF 合并/拆分/压缩、压缩包解压/打包、文件夹监听自动转换；CLI 引擎需经设置面板或 filee_install 下载',
+    autoStart: false,
+    configFields: [],
+    // info 本地转换能力按需启用后才挂载到会话（CLI 引擎需另行下载）
+    enableSwitch: true,
+  },
 ];
 
 // info GitHub CLI 内置 server 稳定 id（面板启用开关按此定位）
