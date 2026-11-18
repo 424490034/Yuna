@@ -234,7 +234,7 @@
 | WS-ST | 统计 / 用量 / 成本 | 已交付 | [ST4~ST6](./evidence/omp-w14-st-st4-st6.md)、[R8](./evidence/omp-w15-r8-stats.md) | 未在真实 Electron 内核对 worker 数据面 |
 | WS-GL | 目标 / 长程任务 | 已交付 | [GL1~GL4](./evidence/omp-w15-gl.md) | 实机状态条视觉未走查 |
 | WS-DG | Doctor / 运行时诊断 | 已交付 | [DG1~DG4](./evidence/omp-w15-dg-doctor.md) | 未做 Electron 实机错误页/对话框走查 |
-| WS-CU | 电脑控制 / Computer Use | 已交付 | [CU4~CU6](./evidence/omp-ws-cu-cu4-cu6.md)、[CU7~CU9](./evidence/omp-ws-cu-cu7-cu9.md) | 仅 Windows 11 实机；macOS/Linux 后端与输入注入 `skipped` |
+| WS-CU | 电脑控制 / Computer Use | 已交付 | [CU4~CU6](./evidence/omp-ws-cu-cu4-cu6.md) / [统一入口](./evidence/omp-ws-cu-unified-entry.md)、[CU7~CU9](./evidence/omp-ws-cu-cu7-cu9.md) | 仅 Windows 11 实机；macOS/Linux 后端与输入注入 `skipped` |
 | WS-PL | 插件生态 / Plugin Runtime | 已交付 | [PL7~PL9](./evidence/omp-pl7-pl9.md) | 明暗主题实机视觉走查未做；远程 git/github 安装受网络影响 |
 
 ### 8.2 六期证据文件索引
@@ -258,6 +258,7 @@
 | [omp-wave6-cm4-cm5.md](./evidence/omp-wave6-cm4-cm5.md) | CM4/CM5 选择性提交 |
 | [omp-ws-cu-cu4-cu6.md](./evidence/omp-ws-cu-cu4-cu6.md) | CU4~CU6 桌面输入/审批/监督 |
 | [omp-ws-cu-cu7-cu9.md](./evidence/omp-ws-cu-cu7-cu9.md) | CU7~CU9 显示/跨平台/全链路 |
+| [omp-ws-cu-unified-entry.md](./evidence/omp-ws-cu-unified-entry.md) | CU1~CU9 统一入口接线与审计缺口补齐 |
 | [omp-pl7-pl9.md](./evidence/omp-pl7-pl9.md) | PL7~PL9 插件生态 |
 | [omp-w12-ap4-ap7.md](./evidence/omp-w12-ap4-ap7.md) | AP4~AP7 ACP/Headless |
 | [omp-w14-cl4-cl6.md](./evidence/omp-w14-cl4-cl6.md) | CL4~CL6 Cleanse |
