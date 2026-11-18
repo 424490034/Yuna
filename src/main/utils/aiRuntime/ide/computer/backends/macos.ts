@@ -2,7 +2,6 @@
 // info 控件树未接入时明确拒绝并提示授权路径，不做空结果或假成功
 
 import { randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,20 +12,13 @@ import {
   parseCommandJson,
   type CommandRunner,
 } from '../commandRunner';
-import {
-  absoluteRect,
-  findDisplayForRect,
-  normalizeRegion,
-  parseDisplays,
-  resolveDisplay,
-} from '../coordinates';
+import { absoluteRect, normalizeRegion, parseDisplays, resolveDisplay } from '../coordinates';
 import { DesktopError } from '../errors';
-import { readPngSize } from '../pngSize';
-import {
-  MAC_AX_PROBE_OSA,
-  MAC_DISPLAYS_JXA,
-  MAC_WINDOWS_JXA,
-} from '../scripts/macos';
+import { MAC_DISPLAYS_JXA, MAC_WINDOWS_JXA } from '../scripts/macos';
+import { captureMacImage, probeMacAx, probeMacCapture } from './macosCapture';
+import { mapMacWindows, parseMacWindows } from './macosWindows';
+
+export { parseMacWindows } from './macosWindows';
 import type {
   DesktopApplication,
   DesktopAxNode,
@@ -68,25 +60,6 @@ async function runScript(
   return parseCommandJson<unknown>(result, hint);
 }
 
-/** 解析 macOS 窗口原始数据 */
-export function parseMacWindows(raw: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
-}
-
-/** 读取截图文件尺寸 */
-async function captureSize(path: string): Promise<{ width: number; height: number }> {
-  const buffer = await fs.readFile(path);
-  const size = readPngSize(buffer);
-  if (!size) {
-    throw new DesktopError(
-      'CAPTURE_FAILED',
-      '截图文件不是有效 PNG',
-      '请确认屏幕录制权限已授予，并重新截图。',
-    );
-  }
-  return size;
-}
-
 /** macOS 桌面只读后端 */
 export class MacDesktopBackend implements DesktopBackend {
   /** 后端种类 */
@@ -108,8 +81,10 @@ export class MacDesktopBackend implements DesktopBackend {
     const hints: string[] = [
       'macOS 输入注入后端未接入：电脑控制默认拒绝，只允许截图与窗口读取。',
     ];
-    const capturePermission = await this.#probeCapture();
-    const axPermission = await this.#probeAx();
+    const [capturePermission, axPermission] = await Promise.all([
+      probeMacCapture(this.#runner),
+      probeMacAx(this.#runner),
+    ]);
     let displayCount = 0;
     try {
       displayCount = (await this.listDisplays()).length;
@@ -175,45 +150,7 @@ export class MacDesktopBackend implements DesktopBackend {
       MAC_WINDOWS_JXA,
       '请确认屏幕录制权限已授予；未授权时无法读取窗口标题。',
     );
-    const windows = parseMacWindows(raw).map((item) => ({
-      handle: Number(item.handle) || 0,
-      title: String(item.title ?? ''),
-      processId: Number(item.processId) || 0,
-      processName: String(item.processName ?? ''),
-      bounds: {
-        x: Number(item.x) || 0,
-        y: Number(item.y) || 0,
-        width: Number(item.width) || 0,
-        height: Number(item.height) || 0,
-      },
-    }));
-    const target = displayId ? resolveDisplay(displays, displayId) : null;
-    const mapped: DesktopWindow[] = [];
-    for (const item of windows) {
-      if (item.handle === 0) {
-        continue;
-      }
-      const owner = findDisplayForRect(displays, item.bounds);
-      const display = target ?? owner ?? displays[0]!;
-      // info 显式选择显示器时不回退到其他显示器，避免跨屏误用
-      if (target && owner?.id !== target.id) {
-        continue;
-      }
-      mapped.push({
-        id: String(item.handle),
-        handle: item.handle,
-        displayId: display.id,
-        title: item.title,
-        className: '',
-        processId: item.processId,
-        processName: item.processName,
-        processPath: null,
-        bounds: item.bounds,
-        minimized: false,
-        active: false,
-      });
-    }
-    return mapped;
+    return mapMacWindows(parseMacWindows(raw), displays, displayId);
   }
 
   /** 读取运行中应用 */
@@ -229,21 +166,16 @@ export class MacDesktopBackend implements DesktopBackend {
     const absolute = region ? absoluteRect(display, region) : display.bounds;
     const scale = display.scaleFactor > 0 ? display.scaleFactor : 1;
     const outputPath = request.outputPath ?? join(tmpdir(), `yuna-computer-${randomUUID()}.png`);
-    const rect = [
-      Math.round(absolute.x / scale),
-      Math.round(absolute.y / scale),
-      Math.round(absolute.width / scale),
-      Math.round(absolute.height / scale),
-    ].join(',');
-    const result = await this.#runner.run('screencapture', ['-x', '-R', rect, outputPath]);
-    if (result.exitCode !== 0 || result.spawnError) {
-      throw commandFailure(
-        result,
-        'macOS 截图失败',
-        '请授予屏幕录制权限，并确认当前显示器已唤醒。',
-      );
-    }
-    const size = await captureSize(outputPath);
+    const size = await captureMacImage(
+      this.#runner,
+      {
+        x: Math.round(absolute.x / scale),
+        y: Math.round(absolute.y / scale),
+        width: Math.round(absolute.width / scale),
+        height: Math.round(absolute.height / scale),
+      },
+      outputPath,
+    );
     return {
       displayId: display.id,
       path: outputPath,
@@ -304,26 +236,6 @@ export class MacDesktopBackend implements DesktopBackend {
       processId: null,
       note: '已发起启动；窗口出现需要短暂等待，可用 windows 动作确认。',
     };
-  }
-
-  /** 探测截图权限 */
-  async #probeCapture(): Promise<'granted' | 'denied' | 'unavailable'> {
-    const path = join(tmpdir(), `yuna-capture-probe-${randomUUID()}.png`);
-    const result = await this.#runner.run('screencapture', ['-x', '-R', '0,0,16,16', path]);
-    await fs.unlink(path).catch(() => undefined);
-    if (result.spawnError) {
-      return 'unavailable';
-    }
-    return result.exitCode === 0 ? 'granted' : 'denied';
-  }
-
-  /** 探测辅助功能权限 */
-  async #probeAx(): Promise<'granted' | 'denied' | 'unavailable'> {
-    const result = await this.#runner.run('osascript', ['-e', MAC_AX_PROBE_OSA]);
-    if (result.spawnError) {
-      return 'unavailable';
-    }
-    return result.exitCode === 0 ? 'granted' : 'denied';
   }
 
   /** 统一拒绝控件树读取 */

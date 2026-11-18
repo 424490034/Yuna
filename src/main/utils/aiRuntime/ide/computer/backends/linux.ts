@@ -7,19 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { groupApplications } from '../applications';
-import { buildReadOnlyCapabilities } from '../capabilities';
 import {
   commandFailure,
-  isMissingCommand,
-  type CommandResult,
   type CommandRunner,
 } from '../commandRunner';
-import {
-  defaultDisplay,
-  findDisplayForRect,
-  normalizeRegion,
-  resolveDisplay,
-} from '../coordinates';
+import { normalizeRegion, resolveDisplay } from '../coordinates';
 import { DesktopError } from '../errors';
 import { readPngSize } from '../pngSize';
 import type {
@@ -42,6 +34,11 @@ import type {
   AxSnapshotRequest,
   DesktopBackend,
 } from './types';
+import { runLinuxCapture } from './linuxCapture';
+import { probeLinuxCapabilities } from './linuxCapabilities';
+import { parseWmctrlWindows, parseXrandrDisplays } from './linuxParsers';
+
+export { parseWmctrlWindows, parseXrandrDisplays };
 
 /** 辅助功能说明 */
 const AX_HINT =
@@ -51,123 +48,6 @@ const AX_HINT =
 export interface LinuxDesktopBackendOptions {
   runner: CommandRunner;
   platform?: DesktopPlatform;
-}
-
-/** 解析 xrandr 显示器几何 */
-export function parseXrandrDisplays(stdout: string): DesktopDisplay[] {
-  const pattern = /^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/;
-  const displays: DesktopDisplay[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(pattern);
-    if (!match) {
-      continue;
-    }
-    const [, device, primaryMark, width, height, x, y] = match;
-    const bounds = {
-      x: Number(x),
-      y: Number(y),
-      width: Number(width),
-      height: Number(height),
-    };
-    if (bounds.width <= 0 || bounds.height <= 0) {
-      continue;
-    }
-    const index = displays.length;
-    const primary = Boolean(primaryMark);
-    displays.push({
-      id: device!,
-      index,
-      label: `显示器 ${index + 1}${primary ? '（主）' : ''}`,
-      primary,
-      bounds,
-      workArea: { ...bounds },
-      scaleFactor: 1,
-    });
-  }
-  displays.sort((left, right) => {
-    if (left.primary !== right.primary) {
-      return left.primary ? -1 : 1;
-    }
-    return left.bounds.x - right.bounds.x;
-  });
-  return displays.map((display, index) => ({
-    ...display,
-    index,
-    label: `显示器 ${index + 1}${display.primary ? '（主）' : ''}`,
-  }));
-}
-
-/** 解析 wmctrl 窗口行 */
-export function parseWmctrlWindows(
-  stdout: string,
-  displays: DesktopDisplay[],
-  displayId?: string,
-): DesktopWindow[] {
-  const pattern =
-    /^(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/i;
-  const target = displayId ? resolveDisplay(displays, displayId) : null;
-  const fallback = displays.length > 0 ? defaultDisplay(displays) : null;
-  const windows: DesktopWindow[] = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(pattern);
-    if (!match) {
-      continue;
-    }
-    const [, rawId, , rawPid, rawX, rawY, rawWidth, rawHeight, className, rest] = match;
-    const handle = Number.parseInt(rawId!, 16);
-    const bounds = {
-      x: Number(rawX),
-      y: Number(rawY),
-      width: Number(rawWidth),
-      height: Number(rawHeight),
-    };
-    if (!Number.isFinite(handle) || bounds.width <= 0 || bounds.height <= 0) {
-      continue;
-    }
-    const owner = findDisplayForRect(displays, bounds);
-    const display = target ?? owner ?? fallback;
-    if (!display) {
-      continue;
-    }
-    if (target && owner?.id !== target.id) {
-      continue;
-    }
-    windows.push({
-      id: String(handle),
-      handle,
-      displayId: display.id,
-      title: (rest ?? '').trim(),
-      className: className ?? '',
-      processId: Number(rawPid),
-      processName: className ?? '',
-      processPath: null,
-      bounds,
-      minimized: false,
-      active: false,
-    });
-  }
-  return windows;
-}
-
-/** 截图命令结果 */
-interface CaptureAttempt {
-  file: 'import' | 'scrot';
-  result: CommandResult;
-}
-
-/** 执行截图命令 */
-function captureCommand(
-  file: 'import' | 'scrot',
-  rect: { x: number; y: number; width: number; height: number },
-  outputPath: string,
-): { file: string; args: string[] } {
-  if (file === 'import') {
-    return {
-      file,
-      args: ['-window', 'root', '-crop', `${rect.width}x${rect.height}+${rect.x}+${rect.y}`, outputPath],
-    };
-  }
-  return { file, args: ['-o', '-a', `${rect.x},${rect.y},${rect.width},${rect.height}`, outputPath] };
 }
 
 /** Linux X11 桌面只读后端 */
@@ -187,31 +67,8 @@ export class LinuxDesktopBackend implements DesktopBackend {
   }
 
   /** 读取能力 */
-  async capabilities(): Promise<DesktopCapabilities> {
-    const hints: string[] = [
-      'Linux 输入注入后端未接入：电脑控制默认拒绝，只允许截图与窗口读取。',
-      AX_HINT,
-    ];
-    const [capturePermission, windowPermission, displayCount] = await Promise.all([
-      this.#probeCapture(),
-      this.#probeWindowTool(),
-      this.#probeDisplayCount(),
-    ]);
-    if (capturePermission !== 'granted') {
-      hints.push('截图工具不可用：请安装 ImageMagick（import）或 scrot 后重试。');
-    }
-    if (windowPermission !== 'granted') {
-      hints.push('窗口枚举不可用：请安装 wmctrl（X11）后重试。');
-    }
-    return buildReadOnlyCapabilities({
-      backend: 'linux',
-      platform: this.platform,
-      capturePermission,
-      windowPermission,
-      axPermission: 'unsupported',
-      displayCount,
-      hints,
-    });
+  capabilities(): Promise<DesktopCapabilities> {
+    return probeLinuxCapabilities(this.#runner, this.platform);
   }
 
   /** 读取显示器 */
@@ -262,11 +119,16 @@ export class LinuxDesktopBackend implements DesktopBackend {
     const displays = await this.listDisplays();
     const display = resolveDisplay(displays, request.displayId);
     const region = normalizeRegion(display, request.region);
-    const absolute = region
-      ? { x: display.bounds.x + region.x, y: display.bounds.y + region.y, width: region.width, height: region.height }
+    const rect = region
+      ? {
+          x: display.bounds.x + region.x,
+          y: display.bounds.y + region.y,
+          width: region.width,
+          height: region.height,
+        }
       : display.bounds;
     const outputPath = request.outputPath ?? join(tmpdir(), `yuna-computer-${randomUUID()}.png`);
-    const attempt = await this.#runCapture(absolute, outputPath);
+    const attempt = await runLinuxCapture(this.#runner, rect, outputPath);
     if (attempt.result.exitCode !== 0 || attempt.result.spawnError) {
       throw commandFailure(
         attempt.result,
@@ -302,11 +164,11 @@ export class LinuxDesktopBackend implements DesktopBackend {
 
   /** 控件树未接入 */
   async axSnapshot(request: AxSnapshotRequest): Promise<DesktopAxSnapshot> {
-    return this.#rejectAx(request.windowId ?? '');
+    return this.#rejectAx(request.windowId);
   }
 
   async axQuery(request: AxQueryRequest): Promise<DesktopAxSnapshot> {
-    return this.#rejectAx(request.windowId ?? '');
+    return this.#rejectAx(request.windowId);
   }
 
   async axNode(request: AxRefRequest): Promise<DesktopAxNode> {
@@ -327,7 +189,9 @@ export class LinuxDesktopBackend implements DesktopBackend {
     if (target === '') {
       throw new DesktopError('INVALID_ARGUMENT', '打开应用需要非空目标', '请提供应用名或文档路径。');
     }
-    const command = request.app ? { file: 'gtk-launch', args: [request.app, target] } : { file: 'xdg-open', args: [target] };
+    const command = request.app
+      ? { file: 'gtk-launch', args: [request.app, target] }
+      : { file: 'xdg-open', args: [target] };
     const result = await this.#runner.run(command.file, command.args);
     if (result.exitCode !== 0 || result.spawnError) {
       throw commandFailure(
@@ -343,47 +207,6 @@ export class LinuxDesktopBackend implements DesktopBackend {
       processId: null,
       note: '已发起启动；窗口出现需要短暂等待，可用 windows 动作确认。',
     };
-  }
-
-  /** 依次尝试 import 与 scrot */
-  async #runCapture(
-    rect: { x: number; y: number; width: number; height: number },
-    outputPath: string,
-  ): Promise<CaptureAttempt> {
-    const first = captureCommand('import', rect, outputPath);
-    const importResult = await this.#runner.run(first.file, first.args);
-    if (!isMissingCommand(importResult)) {
-      return { file: 'import', result: importResult };
-    }
-    const second = captureCommand('scrot', rect, outputPath);
-    const scrotResult = await this.#runner.run(second.file, second.args);
-    return { file: 'scrot', result: scrotResult };
-  }
-
-  /** 探测截图工具 */
-  async #probeCapture(): Promise<'granted' | 'denied' | 'unavailable'> {
-    const path = join(tmpdir(), `yuna-capture-probe-${randomUUID()}.png`);
-    const attempt = await this.#runCapture({ x: 0, y: 0, width: 16, height: 16 }, path);
-    await fs.unlink(path).catch(() => undefined);
-    if (attempt.result.spawnError && attempt.file === 'scrot') {
-      return 'unavailable';
-    }
-    return attempt.result.exitCode === 0 ? 'granted' : 'denied';
-  }
-
-  /** 探测窗口工具 */
-  async #probeWindowTool(): Promise<'granted' | 'unavailable'> {
-    const result = await this.#runner.run('which', ['wmctrl']);
-    return result.exitCode === 0 && !result.spawnError ? 'granted' : 'unavailable';
-  }
-
-  /** 探测显示器数量 */
-  async #probeDisplayCount(): Promise<number> {
-    try {
-      return (await this.listDisplays()).length;
-    } catch {
-      return 0;
-    }
   }
 
   /** 统一拒绝控件树读取 */
