@@ -66,6 +66,24 @@ function stripAnsiAndControls(text: string): string {
 }
 
 /**
+ * 脱敏键值形态的口令与密钥（redactCredentials 未覆盖 password= 等形态）
+ *
+ * @param text 原文
+ * @returns 键值凭据已替换为占位符的文本
+ */
+function redactKeyValueSecrets(text: string): string {
+  return text
+    .replace(
+      /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      '$1=***',
+    )
+    .replace(
+      /\b(authorization|proxy-authorization)\s*[:=]\s*(bearer|basic)?\s*[^\s,;]+/gi,
+      '$1: ***',
+    );
+}
+
+/**
  * 清洗失败文本：去控制字符、折叠空白、凭据脱敏、按字符数截断
  *
  * @param text 原始失败文本
@@ -78,7 +96,7 @@ export function sanitizeRecallErrorText(
 ): string {
   const flattened = stripAnsiAndControls(text).replace(/\s+/g, ' ').trim();
   // info 先脱敏再截断：截断可能切断凭据形态，导致后半段绕过脱敏
-  const redacted = redactCredentials(flattened).text;
+  const redacted = redactKeyValueSecrets(redactCredentials(flattened).text);
   const bounded = Math.max(1, maxChars);
   return redacted.length > bounded ? `${redacted.slice(0, bounded - 1)}…` : redacted;
 }
