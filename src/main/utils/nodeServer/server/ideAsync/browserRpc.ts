@@ -13,7 +13,7 @@ export type IdeBrowserRpcResp = Record<string, unknown>;
 
 type Props = LogicFuncProps<IdeBrowserRpcReq, IdeBrowserRpcResp>;
 
-/** 打开设置页导航白名单（与渲染层 ALL_SETTINGS_NAV_IDS 的 14 项一级导航同步） */
+/** 打开设置页导航白名单（与渲染层 ALL_SETTINGS_NAV_IDS 的 15 项一级导航同步） */
 const SETTINGS_NAV_WHITELIST = new Set([
   'general',
   'knowledge',
@@ -29,6 +29,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'pet',
   'persona',
   'diagnostics',
+  'sessionTransfer',
 ]);
 
 /** 打开设置页 tab 白名单（与渲染层 SettingsNavTabId 同步，仅接受 `?tab=` 深链） */

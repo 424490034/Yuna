@@ -89,6 +89,13 @@ describe('startAcpMcpStartup ACP 会话 MCP 启动窗口', () => {
     expect(runtimeMock.disconnect).not.toHaveBeenCalled();
   });
 
+  it('只等待客户端声明下发的 server', async () => {
+    runtimeMock.connect.mockResolvedValue({ status: 'connected' });
+    await startAcpMcpStartup('thread-declared', undefined, ['srv-a']);
+    expect(runtimeMock.connect).toHaveBeenCalledTimes(1);
+    expect(runtimeMock.connect).toHaveBeenCalledWith('srv-a');
+  });
+
   it('同一会话重复启动只执行一次', async () => {
     const slow = deferred<{ status: string }>();
     runtimeMock.connect.mockReturnValueOnce(slow.promise);

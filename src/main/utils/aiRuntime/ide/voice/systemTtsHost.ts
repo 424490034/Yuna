@@ -19,7 +19,10 @@ import {
 import { resolveTtsProfileForEntry } from './voiceSettingsCore';
 import { createTtsDispatcher, type RemoteTtsEngineId, type TtsFallbackEvent } from './ttsEngines/engineDispatch';
 import { createSystemTtsEngine, type SystemSpeakParams } from './ttsEngines/systemTtsEngine';
+import { getActiveWavPlaybackPid } from './ttsEngines/playAudio';
 import type { TtsEngine, TtsSpeakOptions } from './ttsEngines/types';
+import { setProcessAudioGain } from './audioSessionGain';
+import { stopPcmStream } from './pcmStreamHub';
 
 /** 单段朗读参数（音色 / 语速） */
 export type TtsSegmentOptions = TtsSpeakOptions;
@@ -39,6 +42,8 @@ export interface SystemTtsHost {
   speak(text: string, priority?: number, options?: TtsSegmentOptions): Promise<void>;
   /** 中断并清空队列 */
   stop(): void;
+  /** 调整当前播放增益（0-1），不打断当前段 */
+  setGain(gain: number): Promise<boolean>;
   /** 播放队列（只读用途） */
   readonly queue: TtsPlaybackQueue;
 }
@@ -63,6 +68,43 @@ const WINDOWS_SPEAK_SCRIPT = [
 
 /** 当前正在朗读的子进程（stop 时杀掉） */
 let activeTtsChild: ChildProcess | null = null;
+
+/** 当前输出增益（0-1，新进程启动后沿用） */
+let currentOutputGain = 1;
+
+/** 读取当前系统朗读进程 id（无播放时返回 null） */
+export function getActiveSystemTtsPid(): number | null {
+  const pid = activeTtsChild?.pid;
+  return typeof pid === 'number' && pid > 0 ? pid : null;
+}
+
+/** 归一化输出增益（0-1） */
+function normalizeOutputGain(gain: number): number {
+  return Math.max(0, Math.min(1, Number.isFinite(gain) ? gain : 1));
+}
+
+/** 对指定进程应用当前输出增益（进程未就绪时跳过） */
+function applyGainToPid(pid: number | null): void {
+  if (pid === null || currentOutputGain >= 1) {
+    return;
+  }
+  void setProcessAudioGain(pid, currentOutputGain);
+}
+
+/** 设置系统朗读/WAV 播放的输出增益（返回是否应用到活动进程） */
+export async function setSystemOutputGain(gain: number): Promise<boolean> {
+  currentOutputGain = normalizeOutputGain(gain);
+  const pids = [getActiveSystemTtsPid(), getActiveWavPlaybackPid()].filter(
+    (pid): pid is number => pid !== null,
+  );
+  if (pids.length === 0) {
+    return false;
+  }
+  const results = await Promise.all(
+    pids.map((pid) => setProcessAudioGain(pid, currentOutputGain)),
+  );
+  return results.some(Boolean);
+}
 
 /** 杀掉当前朗读进程 */
 function killActiveTtsChild(): void {
@@ -90,6 +132,8 @@ function waitForExit(
       ...(env ? { env } : {}),
     });
     activeTtsChild = child;
+    // info 避让状态跨段沿用：新进程启动后立即应用当前增益
+    applyGainToPid(typeof child.pid === 'number' ? child.pid : null);
     child.once('error', (error) => {
       activeTtsChild = null;
       reject(error);
@@ -309,11 +353,14 @@ export function createSystemTtsHost(
     stop(): void {
       queue.stop();
       runner.stop?.();
+      // info 新一段朗读开始时同步清空渲染层连续 PCM 队列，避免上一段残留
+      stopPcmStream();
       for (const waiter of waiters.values()) {
         waiter.resolve();
       }
       waiters.clear();
     },
+    setGain: (gain: number) => setSystemOutputGain(gain),
     queue,
   };
 }

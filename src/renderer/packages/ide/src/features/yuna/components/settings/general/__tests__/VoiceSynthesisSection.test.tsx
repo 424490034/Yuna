@@ -23,6 +23,7 @@ describe('VoiceSynthesisSection', () => {
     // info 「语音朗读」仅作为入口覆盖卡片标题出现
     expect(screen.getByText('语音朗读')).toBeInTheDocument();
     expect(screen.getByText('播放音量')).toBeInTheDocument();
+    expect(screen.getByText('避让音量')).toBeInTheDocument();
     expect(screen.getByText('入口定制')).toBeInTheDocument();
     expect(screen.getByText('桌宠播报')).toBeInTheDocument();
     expect(screen.getByText('QQ 语音回复')).toBeInTheDocument();

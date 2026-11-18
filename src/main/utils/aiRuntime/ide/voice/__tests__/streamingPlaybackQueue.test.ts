@@ -99,16 +99,23 @@ describe('StreamingPlaybackQueue', () => {
     expect(queue.isSpeaking()).toBe(false);
   });
 
-  it('让位后恢复会重播当前段', async () => {
+  it('让位只降低增益，当前段不重播，恢复后还原增益', async () => {
     const { sink, calls } = createControlledSink();
-    const queue = new StreamingPlaybackQueue({ sink });
+    const setGain = jest.fn();
+    const queue = new StreamingPlaybackQueue({ sink: { ...sink, setGain } });
     queue.begin();
     queue.enqueue(['第一段', '第二段']);
-    queue.duck();
-    expect(queue.pendingCount).toBe(2);
+    expect(calls).toEqual(['第一段']);
+    expect(queue.pendingCount).toBe(1);
+
+    queue.duck(0.2);
+    expect(setGain).toHaveBeenLastCalledWith(0.2);
+    expect(calls).toEqual(['第一段']);
+    expect(queue.pendingCount).toBe(1);
+
     queue.unduck();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(calls).toEqual(['第一段', '第一段']);
+    expect(setGain).toHaveBeenLastCalledWith(1);
+    expect(calls).toEqual(['第一段']);
     queue.clear();
   });
 });

@@ -24,6 +24,12 @@ let activePlaybackChild: ChildProcess | null = null;
 /** 播放期间是否被主动中断 */
 let playbackAborted = false;
 
+/** 读取当前 WAV 播放进程 id（无播放时返回 null） */
+export function getActiveWavPlaybackPid(): number | null {
+  const pid = activePlaybackChild?.pid;
+  return typeof pid === 'number' && pid > 0 ? pid : null;
+}
+
 /** 终止当前播放子进程 */
 export function stopWavPlayback(): void {
   playbackAborted = true;
@@ -57,12 +63,19 @@ function resolvePlayCommand(filePath: string): {
   return { command: 'aplay', args: ['-q', filePath], env: process.env };
 }
 
+/** 播放回调（首包测量用） */
+export interface PlayWavOptions {
+  /** 播放进程启动（第一包音频可开始下发）时回调 */
+  onStart?: () => void;
+}
+
 /**
  * 播放 WAV 文件
  * @param filePath WAV 绝对路径
+ * @param options 播放回调
  * @returns 播放完成后 resolve
  */
-export function playWavFile(filePath: string): Promise<void> {
+export function playWavFile(filePath: string, options: PlayWavOptions = {}): Promise<void> {
   return new Promise((resolve, reject) => {
     playbackAborted = false;
     const { command, args, env } = resolvePlayCommand(filePath);
@@ -74,6 +87,9 @@ export function playWavFile(filePath: string): Promise<void> {
       return;
     }
     activePlaybackChild = child;
+    child.once('spawn', () => {
+      options.onStart?.();
+    });
     child.once('error', (error) => {
       if (activePlaybackChild === child) {
         activePlaybackChild = null;

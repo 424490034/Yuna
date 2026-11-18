@@ -315,9 +315,9 @@ describe('createAcpConnection', () => {
     expect(JSON.parse(response ?? '{}').result).toEqual({ action: 'accept', content: { replicas: 3 } });
   }, 10_000);
 
-  // info 无法投影（url 模式）时回传 cancel，宿主不永久等待
-  it('url elicitation 回传 cancel', async () => {
-    const { conn, childStdout, stdinChunks } = makeConnection({ handshakeTimeoutMs: 500 });
+  // info 无法投影（url 模式）时保留文案转为文本回退，用户可提交补充说明
+  it('url elicitation 转为文本回退并可应答', async () => {
+    const { conn, childStdout, stdinChunks, events } = makeConnection({ handshakeTimeoutMs: 500 });
     await handshakeWithSession(conn, childStdout, stdinChunks, 'sid-url');
     writeLine(childStdout, {
       jsonrpc: '2.0',
@@ -326,8 +326,15 @@ describe('createAcpConnection', () => {
       params: { mode: 'url', message: '打开授权链接' },
     });
     await new Promise((r) => setTimeout(r, 20));
+    const request = events.elicitationRequests[0];
+    expect(request?.form.message).toBe('打开授权链接');
+    request?.respond({ action: 'accept', content: { response: '已完成授权' } });
+    await new Promise((r) => setTimeout(r, 20));
     const response = stdinChunks.find((chunk) => chunk.includes('"id":78'));
-    expect(JSON.parse(response ?? '{}').result).toEqual({ action: 'cancel' });
+    expect(JSON.parse(response ?? '{}').result).toEqual({
+      action: 'accept',
+      content: { response: '已完成授权' },
+    });
   }, 10_000);
 
   // info 方言 absorb：命中行不进 jsonrpc 解析（不崩溃不产生事件）
@@ -344,4 +351,24 @@ describe('createAcpConnection', () => {
     // info 无异常且未崩溃（连接对象仍可调用）
     expect(typeof conn.sendPrompt).toBe('function');
   }, 10_000);
+});
+
+describe('elicitation 文本回退', () => {
+  it('非表单请求保留完整文案与地址，不静默丢弃', async () => {
+    const { conn, childStdout, stdinChunks, events } = makeConnection({ handshakeTimeoutMs: 500 });
+    await handshake(conn, childStdout, stdinChunks);
+    writeLine(childStdout, {
+      jsonrpc: '2.0',
+      id: 'el-1',
+      method: 'elicitation/create',
+      params: { mode: 'url', message: '请在浏览器完成授权', url: 'https://auth.example/start' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const request = events.elicitationRequests[0];
+    expect(request?.form.message).toBe('请在浏览器完成授权\n\n链接：https://auth.example/start');
+    expect(request?.form.fields).toEqual([
+      { name: 'response', title: '补充说明', type: 'string', required: false, other: false },
+    ]);
+    request?.respond({ action: 'cancel' });
+  });
 });

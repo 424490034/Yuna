@@ -10,6 +10,7 @@ import type {
   AcpElicitationResponsePayload,
   AcpElicitationValue,
   AcpModelInfo,
+  AcpMcpServer,
   AcpModeInfo,
   AcpPermissionOption,
   AcpPromptBlock,
@@ -74,6 +75,8 @@ export interface CreateAcpConnectionInput {
   spec: CliSpawnSpec;
   // info 握手超时（ms，按 CLI preset）
   handshakeTimeoutMs: number;
+  // info 随 session/new|load 下发的平台 MCP server 声明
+  mcpServers?: AcpMcpServer[];
   // info 测试注入：判定 npx 包缓存条目是否已存在（缺省不可判定 → 稳态预算）
   isNpxPackageCached?: (spec: { command: string; args: string[] }) => boolean | undefined;
   // info 测试注入：委托终端 spawn（缺省走真实 child_process 实现）
@@ -471,6 +474,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
           message: typeof params.message === 'string' ? params.message : '',
           requestedSchema: params.requestedSchema,
           timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+          url: typeof params.url === 'string' ? params.url : undefined,
         });
         const handler =
           self?.onElicitationRequest ?? input.events.onElicitationRequest ?? null;
@@ -543,7 +547,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     forkSession: async (sessionId: string, cwd: string) => {
       const result = await request<{ sessionId?: string }>(
         'session/fork',
-        { sessionId, cwd, mcpServers: [] },
+        { sessionId, cwd, mcpServers: input.mcpServers ?? [] },
         input.handshakeTimeoutMs,
       );
       return { acpSessionId: String(result.sessionId ?? '') };
@@ -561,7 +565,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     newSession: async (cwd, resumeMeta) => {
       const params: Record<string, unknown> = {
         cwd,
-        mcpServers: [],
+        mcpServers: input.mcpServers ?? [],
         ...(resumeMeta !== undefined ? { _meta: resumeMeta } : {}),
       };
       const result = await request<unknown>('session/new', params, input.handshakeTimeoutMs);
@@ -574,14 +578,22 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       if (mode === 'meta') {
         const init = await request<unknown>(
           'session/new',
-          { cwd, mcpServers: [], _meta: { claudeCode: { options: { resume: true, forkSession: true, sessionId } } } },
+          {
+            cwd,
+            mcpServers: input.mcpServers ?? [],
+            _meta: { claudeCode: { options: { resume: true, forkSession: true, sessionId } } },
+          },
           input.handshakeTimeoutMs,
         );
         const folded = foldSessionInit(init);
         currentSessionId = folded.acpSessionId;
         return folded;
       }
-      await request<unknown>('session/load', { sessionId, cwd, mcpServers: [] }, input.handshakeTimeoutMs);
+      await request<unknown>(
+        'session/load',
+        { sessionId, cwd, mcpServers: input.mcpServers ?? [] },
+        input.handshakeTimeoutMs,
+      );
       currentSessionId = sessionId;
       return null;
     },

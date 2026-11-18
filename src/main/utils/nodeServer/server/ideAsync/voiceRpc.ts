@@ -1,7 +1,12 @@
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
-import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+import { setSystemOutputGain, systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
+import { resolveTtsDuckGain } from '../../../aiRuntime/ide/voice/voiceSettingsCore';
+import {
+  setPcmStreamGain,
+  stopPcmStream,
+} from '../../../aiRuntime/ide/voice/pcmStreamHub';
 import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
@@ -34,12 +39,20 @@ export interface IdeVoiceStreamEndReq {
   awaitCompletion?: boolean;
 }
 
+/** 避让请求体 */
+export interface IdeVoiceDuckReq {
+  /** 目标增益（0-1；缺省读设置中的避让音量） */
+  gain?: number;
+}
+
 /** 朗读接口响应 */
 export interface IdeVoiceRpcResp {
   /** 是否受理成功 */
   ok: boolean;
   /** 失败原因 */
   error?: string;
+  /** 是否有活动播放进程实际应用了增益 */
+  applied?: boolean;
 }
 
 type VoiceProps = LogicFuncProps<IdeVoiceSpeakReq, IdeVoiceRpcResp>;
@@ -116,8 +129,9 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
     systemTtsHost.speak(chunk, 0, options);
-  // info 手动朗读抢占：先取消流式自动朗读，避免两路语音叠加
+  // info 手动朗读抢占：先取消流式自动朗读与旧 PCM 队列，避免两路语音叠加
   cancelStreamingReadAloud();
+  stopPcmStream();
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {
@@ -145,6 +159,7 @@ export async function ideVoiceStreamStart(
 ): Promise<IdeVoiceRpcResp> {
   const body = props?.requestBody?.body ?? {};
   const entry = isTtsEntryId(body.entry) ? body.entry : undefined;
+  stopPcmStream();
   streamingVocalizer.begin(entry ? { entry } : {});
   return { ok: true };
 }
@@ -174,6 +189,43 @@ export async function ideVoiceStreamEnd(
   return { ok: true };
 }
 
+/** 避让当前朗读：降低播放增益，不打断当前段 */
+export async function ideVoiceDuck(
+  props: LogicFuncProps<IdeVoiceDuckReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const gain = typeof body.gain === 'number' && Number.isFinite(body.gain)
+    ? body.gain
+    : resolveTtsDuckGain();
+  try {
+    // info 连续 PCM 链路在渲染层调整 GainNode；流式/系统链路仍调整播放队列或进程
+    const pcmApplied = setPcmStreamGain(gain);
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.duck(gain);
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(gain);
+    return { ok: true, applied: applied || pcmApplied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+/** 恢复当前朗读增益 */
+export async function ideVoiceUnduck(): Promise<IdeVoiceRpcResp> {
+  try {
+    const pcmApplied = setPcmStreamGain(1);
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.unduck();
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(1);
+    return { ok: true, applied: applied || pcmApplied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
 /** 停止当前朗读并清空队列（含流式朗读） */
 export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
   try {
@@ -181,6 +233,8 @@ export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
     cancelStreamingReadAloud();
     // info 普通（非流式）朗读队列同样停止，保证停止按钮对两条链路都生效
     systemTtsHost.stop();
+    // info 连续 PCM 流清空渲染层队列
+    stopPcmStream();
     return { ok: true };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };

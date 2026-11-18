@@ -24,6 +24,13 @@ import { splitKokoroChunks } from './kokoroChunks';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import { encodeWav, extractRawAudio } from './ttsWav';
 import {
+  endPcmStream,
+  hasPcmStreamClient,
+  pushPcmStreamChunk,
+  startPcmStream,
+  stopPcmStream,
+} from '../pcmStreamHub';
+import {
   TtsEngineError,
   createAbortError,
   toErrorMessage,
@@ -49,6 +56,19 @@ export interface KokoroTtsEngineDeps {
   stopPlayback?: () => void;
   /** 临时目录 */
   tempDir?: () => string;
+  /** PCM 连续流能力（缺省使用进程级中枢） */
+  pcmStream?: {
+    /** 是否存在订阅者 */
+    hasClient?: () => boolean;
+    /** 开始流 */
+    start?: (sampleRate: number) => boolean;
+    /** 推送分片 */
+    push?: (samples: Float32Array) => boolean;
+    /** 结束流 */
+    end?: () => void;
+    /** 停止流 */
+    stop?: () => void;
+  };
 }
 
 /** 已入队未播完的分片上限（控制临时文件与播放进程数） */
@@ -76,6 +96,13 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
   const play = deps.play ?? playWavFile;
   const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
   const tempDir = deps.tempDir ?? (() => os.tmpdir());
+  const pcmStream = {
+    hasClient: deps.pcmStream?.hasClient ?? hasPcmStreamClient,
+    start: deps.pcmStream?.start ?? startPcmStream,
+    push: deps.pcmStream?.push ?? pushPcmStreamChunk,
+    end: deps.pcmStream?.end ?? endPcmStream,
+    stop: deps.pcmStream?.stop ?? stopPcmStream,
+  };
   /** 停止序号：仅 stop 递增，用于丢弃在途与已排队的任务 */
   let stopEpoch = 0;
   /** 串行链：保证同一时刻只有一次合成与播放 */
@@ -127,6 +154,25 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     const pendingPlays: Promise<void>[] = [];
     /** 已产出的分片数 */
     let produced = 0;
+    /** 是否使用连续 PCM 流（有订阅者时优先） */
+    let usePcm = pcmStream.hasClient();
+    /** 连续流是否已开始 */
+    let streamStarted = false;
+
+    /** 推送一个分片到连续 PCM 流（返回是否成功） */
+    const pushChunk = (samples: Float32Array, sampleRate: number): boolean => {
+      if (!streamStarted) {
+        if (!pcmStream.start(sampleRate)) {
+          return false;
+        }
+        streamStarted = true;
+      }
+      // info 音量在送入流前缩放，避让增益由渲染层单独处理
+      const scale = Math.max(0, Math.min(100, profile.volume)) / 100;
+      const scaled = scale === 1 ? samples : samples.map((value) => value * scale);
+      produced += 1;
+      return pcmStream.push(scaled instanceof Float32Array ? scaled : Float32Array.from(scaled));
+    };
 
     /** 写入一个分片并排入播放链 */
     const enqueueChunk = async (
@@ -161,41 +207,61 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
       pendingPlays.push(playback.catch(() => undefined));
     };
 
-    for (const chunk of splitKokoroChunks(context.text)) {
-      if (epoch !== stopEpoch) {
-        throw createAbortError();
-      }
-      // info 播放积压达到上限时先等最早一片播完，避免分片无限堆积
-      if (pendingPlays.length >= MAX_PENDING_CHUNKS) {
-        const oldest = pendingPlays.shift();
-        if (oldest) {
-          await oldest;
-        }
-      }
-      let result: unknown;
-      try {
-        result = await pipeline(chunk, { voice, speed });
-      } catch (error) {
+    try {
+      for (const chunk of splitKokoroChunks(context.text)) {
         if (epoch !== stopEpoch) {
           throw createAbortError();
         }
-        if (error instanceof TtsEngineError) {
-          throw error;
+        // info 播放积压达到上限时先等最早一片播完，避免分片无限堆积
+        if (!usePcm && pendingPlays.length >= MAX_PENDING_CHUNKS) {
+          const oldest = pendingPlays.shift();
+          if (oldest) {
+            await oldest;
+          }
         }
-        throw new TtsEngineError(
-          'LOCAL_TTS_FAILED',
-          `Kokoro 合成失败：${toErrorMessage(error)}`,
-          error,
-        );
+        let result: unknown;
+        try {
+          result = await pipeline(chunk, { voice, speed });
+        } catch (error) {
+          if (epoch !== stopEpoch) {
+            throw createAbortError();
+          }
+          if (error instanceof TtsEngineError) {
+            throw error;
+          }
+          throw new TtsEngineError(
+            'LOCAL_TTS_FAILED',
+            `Kokoro 合成失败：${toErrorMessage(error)}`,
+            error,
+          );
+        }
+        if (epoch !== stopEpoch) {
+          throw createAbortError();
+        }
+        const audio = extractRawAudio(result);
+        // info 有订阅者时走连续 PCM；推送失败立即回退 WAV 分片
+        if (usePcm && pushChunk(audio.samples, audio.sampleRate)) {
+          continue;
+        }
+        usePcm = false;
+        if (streamStarted) {
+          pcmStream.end();
+          streamStarted = false;
+        }
+        await enqueueChunk(audio.samples, audio.sampleRate);
       }
-      if (epoch !== stopEpoch) {
-        throw createAbortError();
+    } catch (error) {
+      if (streamStarted) {
+        pcmStream.stop();
       }
-      const audio = extractRawAudio(result);
-      await enqueueChunk(audio.samples, audio.sampleRate);
+      throw error;
     }
     if (produced === 0) {
       throw new TtsEngineError('LOCAL_TTS_FAILED', 'Kokoro 未返回音频');
+    }
+    if (usePcm) {
+      pcmStream.end();
+      return;
     }
     try {
       await playback;
@@ -228,6 +294,7 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     stop(): void {
       stopEpoch += 1;
       stopPlayback();
+      pcmStream.stop();
     },
   };
 }

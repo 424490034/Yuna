@@ -23,6 +23,31 @@ export interface CodeCliAcpBinding {
   yoloAutoAnswer?: boolean;
 }
 
+// info ACP MCP server 声明（随 session/new / session/load 下发）
+export type AcpMcpServer =
+  | {
+      // info server 名称
+      name: string;
+      // info 本地进程传输
+      type: 'stdio';
+      // info 可执行命令
+      command: string;
+      // info 命令参数
+      args: string[];
+      // info 环境变量
+      env?: Record<string, string>;
+    }
+  | {
+      // info server 名称
+      name: string;
+      // info 远程传输
+      type: 'http' | 'sse';
+      // info 服务地址
+      url: string;
+      // info 请求头
+      headers?: Record<string, string>;
+    };
+
 // info ACP 会话状态机：idle 未建连 / connecting 握手中 / active 已连接 / suspending 挂起执行中
 // info dormant 已挂起（进程已杀 sid 保留）/ recovering 意外退出自动重启窗口 / error 失败态
 export type AcpSessionState =

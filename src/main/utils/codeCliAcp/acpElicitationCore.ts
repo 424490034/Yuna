@@ -24,10 +24,12 @@ export type {
 
 /** 表单归一结果 */
 export interface AcpElicitationNormalizeResult {
-  /** 表单；非 form 模式或字段全部非法时为 null */
+  /** 表单；非 form 模式或字段全部非法时为 null（有文案时转为文本回退表单） */
   form: AcpElicitationForm | null;
   /** 丢弃的字段/问题说明（诊断用） */
   errors: string[];
+  /** 是否为不可投影请求的文本回退表单 */
+  fallback: boolean;
 }
 
 /** 原始 elicitation 请求（兼容 form/url 两种模式） */
@@ -42,6 +44,8 @@ export interface AcpElicitationRawRequest {
   timeoutMs?: number;
   /** 会话 id */
   sessionId?: string;
+  /** 非 form 模式的目标地址（url 等） */
+  url?: string;
 }
 
 /** 判断是否为普通对象 */
@@ -165,19 +169,66 @@ export function dedupeElicitationMessage(message: string, fieldTexts: readonly s
 }
 
 /**
+ * 构造不可投影请求的文本回退表单（保留完整文案与地址）
+ *
+ * @param message 原始文案
+ * @param url 非 form 模式地址
+ * @returns 可编辑文本表单；无任何可保留内容时为 null
+ */
+export function createElicitationFallbackForm(
+  message: string,
+  url?: string,
+): AcpElicitationForm | null {
+  const text = message.trim();
+  const address = typeof url === 'string' ? url.trim() : '';
+  if (!text && !address) {
+    return null;
+  }
+  const fallbackMessage = [text, address ? `链接：${address}` : ''].filter(Boolean).join('\n\n');
+  return {
+    message: fallbackMessage,
+    fields: [
+      {
+        name: 'response',
+        title: '补充说明',
+        type: 'string',
+        required: false,
+        other: false,
+      },
+    ],
+    required: [],
+    schema: {
+      type: 'object',
+      properties: {
+        response: { type: 'string', title: '补充说明' },
+      },
+      required: [],
+    },
+  };
+}
+
+/**
  * 归一 elicitation 请求为可渲染表单
  * @param raw 原始请求
  */
 export function normalizeAcpElicitation(raw: AcpElicitationRawRequest): AcpElicitationNormalizeResult {
   const errors: string[] = [];
   const message = typeof raw.message === 'string' ? raw.message : '';
-  // info 非 form 模式（url 等）不投影字段，保留完整文案
+  // info 非 form 模式（url 等）不投影字段，但有文案/地址时转文本回退，避免静默丢文本
   if (raw.mode !== undefined && raw.mode !== 'form') {
-    return { form: null, errors };
+    const fallback = createElicitationFallbackForm(message, raw.url);
+    if (fallback) {
+      errors.push('非表单请求已转为文本回退');
+    }
+    return { form: fallback, errors, fallback: fallback !== null };
   }
   if (!isRecord(raw.requestedSchema) || raw.requestedSchema.type !== 'object' || !isRecord(raw.requestedSchema.properties)) {
     errors.push('requestedSchema 不是 object 表单');
-    return { form: null, errors };
+    const fallback = createElicitationFallbackForm(message, raw.url);
+    if (fallback) {
+      errors.push('不可投影表单已转为文本回退');
+    }
+    return { form: fallback, errors, fallback: fallback !== null };
   }
   const schema = raw.requestedSchema;
   const properties = schema.properties as Record<string, unknown>;
@@ -204,7 +255,11 @@ export function normalizeAcpElicitation(raw: AcpElicitationRawRequest): AcpElici
   }
   if (fields.length === 0) {
     errors.push('表单没有可渲染字段');
-    return { form: null, errors };
+    const fallback = createElicitationFallbackForm(message, raw.url);
+    if (fallback) {
+      errors.push('空表单已转为文本回退');
+    }
+    return { form: fallback, errors, fallback: fallback !== null };
   }
   const required = [...requiredNames].filter((name) => fields.some((field) => field.name === name));
   return {
@@ -215,6 +270,7 @@ export function normalizeAcpElicitation(raw: AcpElicitationRawRequest): AcpElici
       schema: { ...schema, properties: dedupedProperties, required },
     },
     errors,
+    fallback: false,
   };
 }
 

@@ -273,10 +273,22 @@ function getService(): CodeCliAcpService {
         const { normalizeSessionUpdate } = require('../../../codeCliAcp/normalize') as typeof import('../../../codeCliAcp/normalize');
         // info 对话框模型驱动启动：按 threadId 取一次性凭证覆盖（handler 设置，ensureSession 结束后清理）
         const spec = await getSpawnSpecInternal(cliId, mode, pendingCredentialOverrides.get(threadId));
+        // info 客户端声明的平台 MCP server 随 session/new|load 下发，并与启动超时窗口共用同一批配置
+        let mcpServers: import('../../../../../shared/types/codeCliAcp').AcpMcpServer[] = [];
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { McpServerStore } = require('../../store/ai/mcp') as typeof import('../../store/ai/mcp');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { buildAcpMcpServers } = require('../../../codeCliAcp/acpMcpServersCore') as typeof import('../../../codeCliAcp/acpMcpServersCore');
+          mcpServers = buildAcpMcpServers(await McpServerStore.getAll());
+        } catch {
+          // info 存储层不可用时不下发 MCP 声明，不阻塞会话创建
+        }
         const conn = createAcpConnection({
           cliId: String(cliId),
           spec,
           handshakeTimeoutMs: preset.handshakeTimeoutMs,
+          mcpServers,
           dialect: createCliDialect(),
           normalize: normalizeSessionUpdate,
           events: {
@@ -712,7 +724,19 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { startAcpMcpStartup } = require('../../../aiRuntime/mcp/acpMcpStartup') as typeof import('../../../aiRuntime/mcp/acpMcpStartup');
-        await startAcpMcpStartup(threadId);
+        // info 启动窗口与 session/new 下发使用同一批声明，慢 server 在窗口内完成或转后台
+        let declaredServerIds: string[] | undefined;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { McpServerStore } = require('../../store/ai/mcp') as typeof import('../../store/ai/mcp');
+          const servers = await McpServerStore.getAll();
+          declaredServerIds = servers
+            .filter((server) => server.isActive && !server.isBuiltin)
+            .map((server) => server.id);
+        } catch {
+          // info 存储层不可用时沿用全部启用项
+        }
+        await startAcpMcpStartup(threadId, undefined, declaredServerIds);
       } catch {
         // info MCP 启动窗口不可用时不影响 ACP 会话创建
       }

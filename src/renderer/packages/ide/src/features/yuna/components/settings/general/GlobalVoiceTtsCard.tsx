@@ -156,6 +156,26 @@ export function GlobalVoiceTtsCard({
 				<FieldHint>{t('settings.general.ttsVolumeHint')}</FieldHint>
 			</FieldRow>
 
+			<FieldRow>
+				<FieldLabel htmlFor="ref-settings-tts-duck-gain">
+					{t('settings.general.ttsDuckGain')}
+				</FieldLabel>
+				<SliderRow>
+					<VolumeSlider
+						id="ref-settings-tts-duck-gain"
+						type="range"
+						min={TTS_VOLUME_MIN}
+						max={TTS_VOLUME_MAX}
+						step={1}
+						value={settings.duckGain}
+						aria-label={t('settings.general.ttsDuckGain')}
+						onChange={(event) => onPatch({ duckGain: Number(event.target.value) })}
+					/>
+					<SliderValue>{settings.duckGain}%</SliderValue>
+				</SliderRow>
+				<FieldHint>{t('settings.general.ttsDuckGainHint')}</FieldHint>
+			</FieldRow>
+
 			<SwitchRow>
 				<SwitchTextCol>
 					<SwitchTitle>{t('settings.general.streamReadAloud')}</SwitchTitle>

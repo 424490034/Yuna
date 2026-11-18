@@ -16,6 +16,7 @@ describe('normalizeVoiceTtsSettings 全局字段', () => {
     expect(settings.systemVoice).toBe('');
     expect(settings.rate).toBeNull();
     expect(settings.volume).toBe(DEFAULT_TTS_VOLUME);
+    expect(settings.duckGain).toBe(25);
     expect(settings.streamReadAloud).toBe(false);
     expect(settings.overrides).toEqual({});
   });
