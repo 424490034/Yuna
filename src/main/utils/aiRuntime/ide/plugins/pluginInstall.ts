@@ -271,6 +271,9 @@ export function loadMarketplaceManifestFile(manifestPath: string): {
   return { manifest, plugins: parsed.plugins, errors: parsed.errors };
 }
 
+/** 安装阶段（提交前可取消，供进度展示） */
+export type PluginInstallStage = 'resolving' | 'materializing' | 'verifying' | 'writing';
+
 /** 市场安装参数（对象入参） */
 export interface InstallMarketplacePluginParams {
   /** 市场名 */
@@ -287,6 +290,10 @@ export interface InstallMarketplacePluginParams {
   trustedKeys?: readonly PluginTrustedKey[];
   /** 是否强制要求签名 */
   requireSignature?: boolean;
+  /** 阶段回调（安装进度） */
+  onStage?: (stage: PluginInstallStage) => void;
+  /** 取消信号（阶段边界生效；提交前取消不触碰旧安装） */
+  signal?: AbortSignal;
 }
 
 /** 市场插件源物化入参 */
@@ -299,6 +306,8 @@ interface MaterializePluginSourceParams {
   entry: MarketplacePluginEntry;
   /** 市场清单文件路径 */
   marketplaceManifestPath: string;
+  /** 取消信号 */
+  signal?: AbortSignal;
 }
 
 /** 校验自有格式清单字段（双生态清单保持宽松兼容） */
@@ -329,12 +338,14 @@ async function materializeRemotePluginSource(
   const tempRoot = makeTempDir('yuna-plugin');
   const cleanup = (): void => safeRemove(tempRoot);
   try {
+    throwIfAborted(params.signal);
     const repoDir = path.join(tempRoot, 'repo');
     if (remote.kind === 'github') {
       await cloneRepo({ kind: 'github', repo: remote.repo, ref: remote.ref }, repoDir);
     } else {
       await cloneRepo({ kind: 'git', url: remote.url, ref: remote.ref }, repoDir);
     }
+    throwIfAborted(params.signal);
     assertInstallablePluginDir(repoDir, params, `Plugin "${String(params.entry.name ?? '')}"`);
     return { stageDir: repoDir, cleanup };
   } catch (error) {
@@ -390,8 +401,10 @@ async function materializePluginSourceToTemp(params: MaterializePluginSourcePara
       const tempRoot = makeTempDir('yuna-plugin');
       const cleanup = (): void => safeRemove(tempRoot);
       try {
+        throwIfAborted(params.signal);
         const repoDir = path.join(tempRoot, 'repo');
         await cloneRepo({ kind: 'git', url, ref }, repoDir);
+        throwIfAborted(params.signal);
         const stageDir = path.resolve(repoDir, subdir);
         if (!isPathInsideRoot(stageDir, repoDir)) {
           throw new Error(`Plugin "${String(params.entry.name ?? '')}" subdirectory resolves outside the repository.`);
@@ -435,6 +448,22 @@ async function resolvePluginInstallRoot(scope: 'user' | 'project', workspaceRoot
 /** 写安装元数据 */
 function writeInstallMeta(targetDir: string, meta: YunaPluginInstallMeta): void {
   writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), meta);
+}
+
+/** 已取消安装时的错误码（任务层识别为 cancelled） */
+export const PLUGIN_INSTALL_CANCELLED = 'install-cancelled';
+
+/** 取消检查：已中止直接抛出统一错误码 */
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error(PLUGIN_INSTALL_CANCELLED);
+  }
+}
+
+/** 上报阶段并检查取消（阶段回调先执行，便于 UI 及时反映） */
+function reportStage(params: InstallMarketplacePluginParams, stage: PluginInstallStage): void {
+  params.onStage?.(stage);
+  throwIfAborted(params.signal);
 }
 
 /** 市场插件安装上下文（清单、条目、目标根与目标目录） */
@@ -601,6 +630,7 @@ function verifyPluginDirectoryForInstall(params: {
 
 /** 安装市场插件（完整性校验 → 原子替换 → 合成元数据 → 写 meta → 递增发现版本） */
 export async function installMarketplacePlugin(params: InstallMarketplacePluginParams): Promise<{ installDir: string; disabled: boolean }> {
+  reportStage(params, 'resolving');
   const context = await loadMarketplaceInstallContext(params);
   const targetDir = context.targetDir;
   const targetRoot = context.targetRoot;
@@ -608,11 +638,13 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
   // info 重装/升级沿用原停用状态，避免升级把已停用插件重新启用
   const previousMeta = readYunaPluginInstallMetaSync(targetDir);
   const disabled = previousMeta?.disabled === true;
+  reportStage(params, 'materializing');
   const staged = await materializePluginSourceToTemp({
     marketplaceName: params.marketplaceName,
     manifest: context.manifest,
     entry: pluginEntry,
     marketplaceManifestPath: context.manifestPath,
+    ...(params.signal ? { signal: params.signal } : {}),
   });
   try {
     if (!isRecognizedPluginDirectorySync(staged.stageDir) && !canSynthesizePluginMetadata(pluginEntry)) {
@@ -629,6 +661,7 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       stagedDir: staged.stageDir,
     }).version;
     // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
+    reportStage(params, 'verifying');
     const expectedDigest = resolveEntryIntegrity(pluginEntry);
     const trustedKeys = params.trustedKeys ?? loadTrustedPluginKeys();
     const verifiedResults: PluginIntegrityResult[] = [];
@@ -647,6 +680,8 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       verifiedResults.push(result);
     };
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
+      // info 落位提交前最后检查：已取消则丢弃新副本，旧安装保持不变
+      reportStage(params, 'writing');
       copyPathReplacingWithValidation(staged.stageDir, targetDir, validateStaged);
     } else {
       validateStaged(targetDir);

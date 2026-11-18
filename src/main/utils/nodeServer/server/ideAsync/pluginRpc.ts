@@ -14,22 +14,33 @@ import { broadcastToYunaWindows, getYunaWindowById } from '../../../routerWin/id
 import {
   addLocalMarketplace,
   buildPluginRuntimeState,
+  getMarketplaceAutoUpdateMode,
+  getMarketplaceAutoUpdateStatus,
   getPluginPanelState,
   getProjectPluginsRoot,
   getUserPluginsRoot,
   installFromMarketplace,
   installPluginFromDirectoryWithTrust,
+  listMarketplaceUpdates,
   previewPluginUpgrade,
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
   reloadPluginRuntime,
+  runMarketplaceUpdates,
+  setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
   setUserPluginsRoot,
   uninstallPlugin,
   upgradeMarketplacePlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
+import {
+  cancelPluginInstallJob,
+  getPluginInstallJob,
+  listPluginInstallJobs,
+  startPluginInstallJob,
+} from '../../../aiRuntime/ide/plugins/pluginInstallJobs';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
@@ -162,6 +173,40 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, imported: result.imported, failed: result.failed };
     }
 
+    // info 市场自动更新配置与最近一次执行状态
+    case 'plugins:getAutoUpdate': {
+      return { ok: true, mode: getMarketplaceAutoUpdateMode(), status: getMarketplaceAutoUpdateStatus() };
+    }
+
+    // info 设置市场自动更新模式（off/notify/auto）
+    case 'plugins:setAutoUpdate': {
+      const mode = String(payloadField(payload, 'mode') ?? '');
+      if (mode !== 'off' && mode !== 'notify' && mode !== 'auto') {
+        return { ok: false, error: 'invalid-auto-update-mode' };
+      }
+      setMarketplaceAutoUpdateMode(mode);
+      broadcastPluginsChanged();
+      return { ok: true, mode };
+    }
+
+    // info 检查市场插件更新（只读；不落盘）
+    case 'plugins:checkUpdates': {
+      const rows = await listMarketplaceUpdates(yunaWinId);
+      return { ok: true, rows };
+    }
+
+    // info 立即执行自动更新（按当前配置模式；auto 时会真实升级）
+    case 'plugins:upgradeAll': {
+      const result = await runMarketplaceUpdates({
+        yunaWinId,
+        workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+      });
+      if (result.upgraded.length > 0) {
+        broadcastPluginsChanged();
+      }
+      return { ok: true, ...result };
+    }
+
     // info 刷新市场（按名刷新：本地重定位清单；远程重新物化；名称变更自动迁移记录）
     case 'plugins:refreshMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
@@ -241,6 +286,60 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 启动安装任务（市场安装或本地目录直装；返回可轮询/可取消的 jobId）
+    case 'plugins:startInstall': {
+      const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '').trim();
+      const pluginName = String(payloadField(payload, 'pluginName') ?? '').trim();
+      const scope = String(payloadField(payload, 'scope') ?? 'user') === 'project' ? 'project' : 'user';
+      if (!pluginName) {
+        return { ok: false, error: 'invalid-install-payload' };
+      }
+      if (scope === 'project' && !(await getProjectPluginsRoot(yunaWinId))) {
+        return { ok: false, error: 'project-scope-requires-workspace' };
+      }
+      try {
+        const job = startPluginInstallJob({
+          ...(marketplaceName ? { marketplaceName } : {}),
+          pluginName,
+          scope,
+          workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+          ...(yunaWinId ? { yunaWinId } : {}),
+          ...(payloadField(payload, 'trust') === true ? { allowUntrusted: true } : {}),
+        });
+        return { ok: true, job };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
+    // info 查询单个安装任务状态（轮询进度/终态）
+    case 'plugins:installJob': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const job = getPluginInstallJob(jobId);
+      if (!job) {
+        return { ok: false, error: 'install-job-not-found' };
+      }
+      return { ok: true, job };
+    }
+
+    // info 列出安装任务（新任务在前）
+    case 'plugins:listInstallJobs': {
+      return { ok: true, jobs: listPluginInstallJobs() };
+    }
+
+    // info 取消运行中的安装任务（阶段边界生效，提交前取消不覆盖旧版本）
+    case 'plugins:cancelInstall': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const accepted = cancelPluginInstallJob(jobId);
+      return accepted ? { ok: true } : { ok: false, error: 'install-job-not-running' };
     }
 
     // info 升级预览（dry-run：作用域解析 + 版本变更分类，不落盘）
