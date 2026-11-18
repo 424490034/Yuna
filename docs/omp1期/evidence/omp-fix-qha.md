@@ -169,3 +169,4 @@ pnpm exec jest <本次相关测试> --runInBand --forceExit
 | `5d6b2c5d9` | AP7 真实外部 CLI 宿主验收 |
 | `1c9bc39cd` | H2 连续分片时间线修正 |
 | `b8e32600f` | 设置导航白名单数量断言同步 |
+| `0d6cfe058` | 复审残余：`.ypack` 还原、duck 接线、AP1 规则收敛、M5 稳定键、L4/P10/M8/E12 证据 |
