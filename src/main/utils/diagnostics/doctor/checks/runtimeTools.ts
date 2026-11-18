@@ -64,7 +64,7 @@ async function toProbeOutcome(old: CodeCliDoctorCheckResult): Promise<ManagedToo
 }
 
 /**
- * 重装/修复单个托管二进制：安装到版本化槽位，失败时旧版本保留（可回退）
+ * 重装/修复单个托管二进制：安装到版本化槽位，失败时旧安装槽保留（不可回滚）
  *
  * @param ctx 修复上下文（target 为工具名）
  * @returns 修复结论
@@ -78,7 +78,7 @@ async function reinstallManagedTool(ctx: DoctorFixContext): Promise<DoctorFixOut
   if (!result.ok) {
     return {
       status: 'failed',
-      message: `${result.message ?? '重装失败'}（旧版本安装槽保留，可回退）`,
+      message: `${result.message ?? '重装失败'}（旧安装槽保留，不可回滚）`,
     };
   }
   return { status: 'fixed' };

@@ -42,12 +42,13 @@ describe('runtime-managed-tools:reinstall', () => {
     expect(mockInstallTool).toHaveBeenCalledWith('claude-code');
   });
 
-  it('安装失败返回 failed 且提示旧版本保留', async () => {
+  it('安装失败返回 failed 且提示旧安装槽保留且不可回滚', async () => {
     mockInstallTool.mockResolvedValue({ ok: false, message: '下载失败' });
     const outcome = await managedToolsCheck.fixes.reinstall(makeCtx('claude-code'));
     expect(outcome).toMatchObject({ status: 'failed' });
     if (outcome.status === 'failed') {
-      expect(outcome.message).toContain('旧版本');
+      expect(outcome.message).toContain('旧安装槽');
+      expect(outcome.message).toContain('不可回滚');
     }
   });
 });
