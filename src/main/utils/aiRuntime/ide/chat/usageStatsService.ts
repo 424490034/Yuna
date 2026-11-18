@@ -22,6 +22,7 @@ import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
 import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
 import { classifyUsageEventKind } from '../stats/usageEventClassCore';
+import { purgeSessionStats } from '../stats/sessionStatsPurgeCore';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
 import { buildUsageErrorFields } from './usageErrorCore';
 import {
@@ -506,6 +507,40 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   usagePersistCadence.schedule();
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/**
+ * 清理被删除会话的全部用量事件（含子代理/后台/团队归集事件）。
+ *
+ * 删除成功后调用：事件移除、受影响小时标脏并立即落盘重建 rollup，
+ * 让统计与看板不残留已删会话；无命中时不写盘。
+ * @param threadId 被删除的会话线程 id
+ * @returns 移除事件数
+ */
+export function purgeThreadUsage(threadId: string): number {
+  const normalized = threadId.trim();
+  if (!normalized || resolveStorageTarget().mode === 'disabled') {
+    return 0;
+  }
+  const shape = readUsageSnapshot();
+  const purged = purgeSessionStats({
+    tokenEvents: shape.tokenEvents,
+    rollupState: rollupStateOf(shape),
+    threadId: normalized,
+  });
+  if (purged.removedEvents === 0) {
+    return 0;
+  }
+  pendingShape = {
+    tokenEvents: purged.tokenEvents,
+    agentLineByDay: shape.agentLineByDay,
+    rollupState: purged.rollupState,
+  };
+  // info 删除提交不等防抖窗口：立即落盘并由 flush 重建脏小时 rollup
+  usagePersistCadence.schedule();
+  usagePersistCadence.flushNow();
+  notifyUsageStatsChanged();
+  return purged.removedEvents;
 }
 
 /** 侧调用失败落账入参 */

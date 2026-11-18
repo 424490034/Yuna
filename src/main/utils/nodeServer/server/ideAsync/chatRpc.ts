@@ -640,6 +640,7 @@ import {
 } from '../../../aiRuntime/ide/chat/sessionSearchCore';
 import {
   computeThreadCacheMetrics,
+  purgeThreadUsage,
   readAgentLineByDay,
   readThreadTurnContextMetrics,
   readUsageStatsRange,
@@ -1480,19 +1481,29 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
   };
 }
 
-/** 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默） */
-function removeThreadSessionFiles(threadId: string): void {
+/**
+ * 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默）。
+ * @param threadId 线程 id
+ * @returns 会话文件是否删除成功（失败时调用方不得清理统计）
+ */
+async function removeThreadSessionFiles(threadId: string): Promise<boolean> {
   // info 线程删除联动：清空日期/工作目录 journal 与空闲维护调度器
   resetDateCwdJournalState(threadId);
   disposeSessionIdleMaintenance(threadId);
   const ctx = sessionStoreContext(threadId);
-  if (!ctx) return;
+  // info 无会话文件可删时视为删除成功：仅清理统计，避免残留孤儿行
+  if (!ctx) return true;
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+  let removed = false;
+  try {
+    await fs.rm(file, { force: true });
+    removed = true;
+  } catch {
+    removed = false;
+  }
   // info 会话文件删除完成后立即回收无引用 blob（写保护窗口内的新内容延迟）
-  void fs
-    .rm(file, { force: true })
-    .catch(() => undefined)
-    .finally(() => scheduleSessionBlobCleanup(ctx.root, { force: true }));
+  scheduleSessionBlobCleanup(ctx.root, { force: true });
+  return removed;
 }
 
 /** 统一 append 入口：把线程当前消息镜像到 JSONL（追加缺失、幂等、后台串行） */
@@ -9546,7 +9557,8 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       chatSnapshotPersist.flush();
       // info 再删 JSONL 会话文件（线程元信息仍在快照内，路径可解析；缺失/失败静默）
-      removeThreadSessionFiles(threadId);
+      // info 删除成功后才清统计：失败保留事件，避免会话文件仍在但统计被提前抹掉
+      const sessionRemoval = removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
@@ -9593,6 +9605,14 @@ async function dispatchChatRpcAction(
       dropFollowUpsForThread(threadId);
       // info 其余清理结果二次落盘（线程条目与消息等联动数据移除）
       writeSnapshot(snapshot);
+      // info 历史删除成功后清统计（history → stats → rollup）；失败保留原统计
+      void sessionRemoval
+        .then((removed) => {
+          if (removed) {
+            purgeThreadUsage(threadId);
+          }
+        })
+        .catch(() => undefined);
       return { ok: true };
     }
     // info 读取线程消息
