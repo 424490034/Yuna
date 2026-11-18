@@ -1,6 +1,6 @@
 # WS-CU 第二批 CU4~CU6 验收记录
 
-> 统一入口补齐见 [omp-ws-cu-unified-entry.md](./omp-ws-cu-unified-entry.md)；孤儿 `desktopInspect`/`desktopControl` 已移除。
+> 统一入口补齐见 [omp-ws-cu-unified-entry.md](./omp-ws-cu-unified-entry.md)；历史孤儿桌面工具已移除，现统一使用 `computer` 工具入口。
 
 > 日期：2026-11-18
 > 范围：桌面输入动作、安全门、输入 worker 监督
@@ -15,7 +15,7 @@
 | `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__ --runInBand` | PASS（真实用例默认跳过） |
 | 全部相关套件（computer + 审批 + 工具） | PASS（16 套件 / 100 用例，1 个真实用例默认跳过） |
 | `pnpm exec jest src/main/utils/aiRuntime/core/tools/__tests__/ToolPolicySnapshot.computerControl.test.ts` | PASS |
-| `pnpm exec jest src/main/utils/ai/tools/computer/__tests__ --runInBand` | PASS |
+| `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__/clipboard.test.ts --runInBand` | PASS（新增剪贴板独立用例，真机开关默认跳过） |
 | `pnpm run rules:check` | PASS |
 
 ## 真实桌面实测

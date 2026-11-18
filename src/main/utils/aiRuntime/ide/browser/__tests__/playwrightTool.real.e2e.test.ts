@@ -44,8 +44,13 @@ const CHROME_CANDIDATES = [
   ),
 ];
 
+/** 真实浏览器验收开关：未显式开启时整体 skip，避免无环境时空跑计通过 */
+const REAL_ACCEPT = process.env.YUAN_OMP_BROWSER_REAL_ACCEPT === '1';
+
 const chromePath = CHROME_CANDIDATES.find((candidate) => candidate && existsSync(candidate)) ?? '';
-const realIt = chromePath ? it : it.skip;
+
+/** 真实用例入口：同时要求开关与本机 Chromium，否则显式 skip */
+const realIt = REAL_ACCEPT && chromePath ? it : it.skip;
 
 /** 工作区根（截图落盘） */
 let workspaceRoot = '';
@@ -134,7 +139,8 @@ function payload(result: { content: string }): Record<string, unknown> {
 
 describe('BR7 真实 Playwright 本地页面验收', () => {
   beforeAll(async () => {
-    if (!chromePath) {
+    // info 未开启真实验收时 hook 不做任何准备，用例由 realIt 显式 skip
+    if (!REAL_ACCEPT || !chromePath) {
       return;
     }
     workspaceRoot = mkdtempSync(path.join(os.tmpdir(), 'br7-real-'));
@@ -160,7 +166,8 @@ describe('BR7 真实 Playwright 本地页面验收', () => {
     if (!ready) {
       chromiumProcess.kill();
       chromiumProcess = undefined;
-      return;
+      // info 已显式开启真实验收却未起 CDP：直接失败，不允许空跑计通过
+      throw new Error(`[BR7] 真实浏览器环境未就绪：CDP ${cdpUrl} 在超时内未响应`);
     }
     browser = await chromium.connectOverCDP(cdpUrl, { timeout: 15_000 });
     context = browser.contexts()[0] ?? (await browser.newContext({ viewport: { width: 2400, height: 1200 } }));
@@ -194,9 +201,9 @@ describe('BR7 真实 Playwright 本地页面验收', () => {
   });
 
   realIt('真实页面：截图缩放、点击/拖拽坐标与快照一致', async () => {
+    // info 已通过 realIt 环境门禁；这里只做类型收窄，缺失连接直接失败
     if (!chromiumProcess || !context) {
-      console.warn('[BR7] skipped: 本机 Chromium CDP 端点未就绪');
-      return;
+      throw new Error('[BR7] 真实浏览器连接缺失，用例不再空跑');
     }
     const shotStarted = Date.now();
     const shot = await run({ action: 'screenshot', file_path: 'real.png' });
@@ -234,9 +241,9 @@ describe('BR7 真实 Playwright 本地页面验收', () => {
   }, 60_000);
 
   realIt('真实卡死页：observe 快速失败并返回 unresponsive 恢复指引', async () => {
+    // info 已通过 realIt 环境门禁；这里只做类型收窄，缺失连接直接失败
     if (!chromiumProcess || !context) {
-      console.warn('[BR7] skipped: 本机 Chromium CDP 端点未就绪');
-      return;
+      throw new Error('[BR7] 真实浏览器连接缺失，用例不再空跑');
     }
     const stuckPage = await context.newPage();
     const address = server?.address() as AddressInfo;

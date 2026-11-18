@@ -32,8 +32,13 @@ const CHROME_CANDIDATES = [
   ),
 ];
 
+/** 真实浏览器验收开关：未显式开启时整体 skip，避免无环境时空跑计通过 */
+const REAL_ACCEPT = process.env.YUAN_OMP_BROWSER_REAL_ACCEPT === '1';
+
 const chromePath = CHROME_CANDIDATES.find((candidate) => candidate && existsSync(candidate)) ?? '';
-const realIt = chromePath ? it : it.skip;
+
+/** 真实用例入口：同时要求开关与本机 Chromium，否则显式 skip */
+const realIt = REAL_ACCEPT && chromePath ? it : it.skip;
 
 const userDataDir = path.join(os.tmpdir(), `yuna-relay-reclaim-${process.pid}`);
 
@@ -115,7 +120,8 @@ async function listTabUrls(): Promise<string[]> {
 
 describe('BR4 Relay 陈旧空白标签真实关闭', () => {
   beforeAll(async () => {
-    if (!chromePath) {
+    // info 未开启真实验收时 hook 不做任何准备，用例由 realIt 显式 skip
+    if (!REAL_ACCEPT || !chromePath) {
       return;
     }
     cdpPort = await reservePort();
@@ -141,7 +147,8 @@ describe('BR4 Relay 陈旧空白标签真实关闭', () => {
     if (!ready) {
       chromium.kill();
       chromium = undefined;
-      return;
+      // info 已显式开启真实验收却未起 CDP：直接失败，不允许空跑计通过
+      throw new Error(`[BR4] 真实浏览器环境未就绪：CDP ${relayUrl} 在超时内未响应`);
     }
     // info 额外保留一个真实页面，关闭空白页后仍可重新探活确认归零
     try {
@@ -170,9 +177,9 @@ describe('BR4 Relay 陈旧空白标签真实关闭', () => {
   });
 
   realIt('状态链路真实关闭 about:blank 并重新探活归零', async () => {
+    // info 已通过 realIt 环境门禁；这里只做类型收窄，缺失进程直接失败
     if (!chromium) {
-      console.warn('[BR4] skipped: 本机 Chromium CDP 端点未就绪');
-      return;
+      throw new Error('[BR4] 真实浏览器进程缺失，用例不再空跑');
     }
     const before = await listTabUrls();
     expect(before.some((url) => url === 'about:blank' || url.startsWith('about:blank#'))).toBe(

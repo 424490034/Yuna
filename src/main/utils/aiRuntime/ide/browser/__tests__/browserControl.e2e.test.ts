@@ -1,5 +1,6 @@
-// info 浏览器控制端到端验收：本地页面全链路、卡死页 fail-fast 与恢复、
-// info 取消后无孤儿、重启后指标连续、20 次开关无残留；渲染层用脚本化替身自动回执
+// info 浏览器控制通道端到端验收：本地页面链路、卡死页 fail-fast 与恢复、
+// info 取消后无孤儿、重启后指标连续、100 次开关/取消/重启压测；
+// info 渲染层使用脚本化替身，因此本套件只证明控制通道与指标语义，不代表真实浏览器行为
 
 /** 子窗口查询 mock */
 const getChildWindowMock = jest.fn<unknown, [string, string]>();
@@ -198,7 +199,7 @@ describe('浏览器控制端到端验收', () => {
     });
   });
 
-  it('100 次打开/关闭后孤儿与待回执归零', async () => {
+  it('控制通道 mock：100 次打开/关闭后孤儿与待回执归零', async () => {
     const page = makeScriptedWindow(7);
     page.setDelay(1);
     page.setReply('navigate', { ok: true });
@@ -227,7 +228,7 @@ describe('浏览器控制端到端验收', () => {
     });
   }, 30_000);
 
-  it('100 次取消/重启后待回执、绑定与孤儿全零', async () => {
+  it('控制通道 mock：100 次取消/重启后待回执、绑定与孤儿全零', async () => {
     for (let index = 0; index < 100; index += 1) {
       const hanging = makeScriptedWindow(1000 + index * 2);
       hanging.setReply('readPage', 'hang');

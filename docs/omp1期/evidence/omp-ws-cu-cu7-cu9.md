@@ -12,7 +12,7 @@
 |---|---|---|
 | CU7 显示生命周期 | `computer/displayAwake`、`computer/displayKeeper`、`computer/displayLifecycle` | 完成 |
 | CU8 跨平台后端 | `computer/backends/{windows,macos,linux,unsupported}`、`computer/commandRunner` | 完成 |
-| CU9 全链路验收 | `computerUseE2E`、`desktopToolsE2E`、`computerUse.real` 与本记录 | 完成 |
+| CU9 全链路验收 | `computerUseE2E`、`ideComputerToolE2E`、`ideComputerTool.real`、`computerUse.real` 与本记录 | 完成 |
 
 审计结论：CU1~CU6 已合并的能力（能力探测、截图/窗口/应用、AX/ref、输入动作、审批门、worker 监督）全部复用，本批只补显示生命周期、跨平台后端与端到端接线，未重复实现既有能力。
 
@@ -22,7 +22,7 @@
 |---|---|
 | `pnpm run typecheck` | PASS |
 | `pnpm exec eslint <本批改动文件>` | PASS（`computer/scripts` 目录被仓库忽略规则排除） |
-| `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__ src/main/utils/ai/tools/computer/__tests__ src/main/utils/aiRuntime/ide/chat/__tests__/agentInteractionDisplay.test.ts --runInBand` | PASS：21 套件 / 140 用例，3 个真实用例默认跳过 |
+| `pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__ src/main/utils/aiRuntime/ide/chat/__tests__/agentInteractionDisplay.test.ts --runInBand` | PASS：21 套件 / 146 用例，4 个真实用例默认跳过 |
 | `pnpm run rules:check` | PASS |
 
 ## CU7 显示生命周期
@@ -39,7 +39,7 @@
 
 - `runIdeChatTurn` 开始调用 `beginComputerDisplayTurn(threadId)`，`finally` 调用 `endComputerDisplayTurn(threadId)`。
 - `waitToolApproval` 展示审批卡时暂停显示，回答/超时/中止后恢复。
-- `desktopInspect` 除能力探测外的只读动作、`desktopControl` 输入与打开应用会登记显示活动。
+- `computer` 工具除能力探测与关闭外的只读动作、输入与打开应用会登记显示活动。
 
 真实实测（Windows）：
 
@@ -60,7 +60,7 @@ YUAN_OMP_DISPLAY_HOLD_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/compu
 | 其他平台 | `unsupported` | 无 | 全部读取与输入，说明平台未接入 |
 
 - 所有平台在能力结果中保留真实后端种类、平台与权限状态；输入注入仍仅 Windows 可用，其余平台 `controlPolicy.controlAllowed=false` 且给出只读原因。
-- `desktopControl` 新增 `open_application`（需 `computer.control` 审批、只读与无 UI 拒绝）与 `close_session`（免审批止损，停止 worker 并释放显示）。
+- `computer` 工具新增 `apps.open`（需 `computer.control` 审批、只读与无 UI 拒绝）与 `close`（释放会话并结束显示持有）。
 - 命令缺失（如未安装 `wmctrl`、`import`、`scrot`）返回带安装提示的错误，不回退为空结果。
 
 单元覆盖：平台选择、Wayland/未知平台拒绝、macOS 显示器/窗口/截图/打开、Linux xrandr/wmctrl 解析、import→scrot 回退、xdg-open、能力结果、PNG 尺寸解析。
@@ -73,7 +73,7 @@ YUAN_OMP_DISPLAY_HOLD_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/compu
   打开应用→读窗口/应用→点击→输入（结果不含原文）→截图→只读 AX→停止→再次输入重建 worker。
 - 覆盖拒绝与恢复路径：只读、无交互 UI、锁屏/安全桌面拒绝且不拉起 worker；Escape 停止后拒绝输入、确认恢复；worker 崩溃拒绝在途动作并重启。
 - 覆盖显示释放：暂停/恢复/结束只影响断言进程，输入 worker 保持 `ready`，会话可继续使用。
-- `desktopToolsE2E.test.ts`：工具层只读动作、能力探测不持有显示、打开应用审批分类与只读/无 UI 拒绝、关闭会话停止 worker 并释放显示。
+- `ideComputerToolE2E.test.ts`：工具层只读动作、能力探测不持有显示、打开应用审批分类与只读/无 UI 拒绝、关闭会话停止 worker 并释放显示。
 
 ### 真实链路（不注入输入）
 
@@ -111,7 +111,14 @@ YUAN_OMP_COMPUTER_REAL_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/comp
 
 结论：真实启动记事本、按窗口归属显示器截图（尺寸与窗口一致）、读取 27 个只读控件节点、关闭本次启动的进程；全程未注入任何输入。
 
-输入动作的真实注入能力沿用第二批 CU4 的显式测试开关用例与记录，本批未新增绕过产品审批链的输入注入测试；产品侧审批/拒绝链由自动化用例覆盖。
+新增 opt-in 真实剪贴板全链路（默认 skip，设置 `YUAN_OMP_COMPUTER_TOOL_IO_REAL_ACCEPT=1` 且处于 Windows 时执行）：
+
+```
+YUAN_OMP_COMPUTER_TOOL_IO_REAL_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/chat/__tests__/ideComputerTool.real.test.ts --runInBand
+```
+
+- 经 `buildIdeToolSet` 的 `computer` 工具执行 `clipboard.write → clipboard.read`，校验读回一致、写入不回显原文，结束后恢复原剪贴板文本。
+- 真实输入注入仍沿用第二批 CU4 的 `inputWorker.real.test.ts` 显式开关用例（`YUAN_OMP_DESKTOP_INPUT_ACCEPT=1`）；本批未新增经产品审批链的全链路真实输入注入，该项明确降级为 worker 层真机覆盖。
 
 ## 未实测项与阻塞
 

@@ -11,9 +11,9 @@
 | 本地 `ide/computer` 不可达，线上 `computer` 走 vendor worker | `buildIdeToolSet` 的 `computer` 工具改为直接调用本地 `executeComputerToolAction`；控制/读取/截图/剪贴板/关闭全部经本地后端分派，不再落到 worker |
 | CU2/3/4/6/8/9 仅 core + 单测 | 新增本地方法链分派：`capabilities`、`call`、`close`；`call` 支持 `window/display/ref` 句柄与截图、AX、应用、剪贴板、点击/输入等动作 |
 | CU4 缺剪贴板 | 新增 `computer/clipboard.ts`：Windows PowerShell 读写，读取限 64K 字符；写入只回字符数，不回显原文 |
-| CU5 安全门只作用于孤儿 `desktopControl` | 线上 `computer` 控制动作统一默认 `always-ask`；只读模式、无交互 UI、无头上下文、锁屏/安全桌面一律拒绝；`ToolPolicySnapshot` 增加 `computer -> computer.control` 别名；`channelHeadlessGateCore` 纳入 `computer`（无头仅放行 `capabilities/close`） |
+| CU5 安全门只作用于历史孤儿桌面工具 | 线上 `computer` 控制动作统一默认 `always-ask`；只读模式、无交互 UI、无头上下文、锁屏/安全桌面一律拒绝；`ToolPolicySnapshot` 增加 `computer -> computer.control` 别名；`channelHeadlessGateCore` 与 `ideChatService` 的无头放行语义一致，仅放行 `capabilities/close`（`close` 只释放会话，不执行桌面控制） |
 | CU7 线上 `computer` 不触发 display hold | 线上 `computer` 除能力探测与关闭外的动作执行前后调用 `noteComputerActivity`；`close` 结束轮次显示持有 |
-| 证据测孤儿 core | 删除 `src/main/utils/ai/tools/computer/*` 孤儿工具与其测试；端到端验收改从 `buildIdeToolSet` 驱动 |
+| 证据测孤儿 core | 删除历史孤儿桌面工具与其测试；端到端验收改从 `buildIdeToolSet` 驱动 |
 
 ## 可达链路
 
