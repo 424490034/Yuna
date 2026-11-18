@@ -55,7 +55,7 @@ describe('WS-AH 模型提及接线', () => {
   });
 
   it('@model 委派说明块注入易变段（无新增授权时 null 不注入）', () => {
-    const volatileIdx = indexOfOrThrow('const volatileBlocks: string[] = [];');
+    const volatileIdx = indexOfOrThrow('const volatileInput: string[] = [];');
     const block = chatServiceSource.slice(volatileIdx, volatileIdx + 1800);
     expect(block).toContain('if (prep.modelMentionBlock)');
   });

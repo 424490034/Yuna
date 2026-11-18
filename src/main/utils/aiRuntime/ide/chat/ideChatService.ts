@@ -1241,7 +1241,6 @@ import {
 } from './threadTitleCore';
 import {
   detectMagicKeywords,
-  enforceSystemPromptBudget,
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   normalizeUserSkillsRaw,
@@ -1250,7 +1249,6 @@ import {
   prepareAgentUserTurn,
   collectDirContextEntries,
   renderAlwaysRuleBlocks,
-  renderDirContextBlock,
   renderDiskAlwaysRulesBlock,
   renderMagicKeywordNotice,
   stripFrontmatter,
@@ -1259,6 +1257,7 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+import { assembleSystemPromptBlocks } from '../../prompt/systemPromptAssembly';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
   buildContextBudgetNotice,
@@ -4566,6 +4565,37 @@ export async function generateIdeThreadTitle(
   }
 }
 
+/** 切分支 LLM 摘要输出预算（与标题生成同为 aux 小请求；摘要体量略放宽） */
+const BRANCH_SUMMARY_MAX_OUTPUT_TOKENS = 512;
+
+/** 切分支 LLM 摘要超时（非关键路径 60s 自动放弃，失败回退静态摘要） */
+const BRANCH_SUMMARY_TIMEOUT_MS = 60_000;
+
+/**
+ * 切分支 LLM 摘要回调（#33 注入面）：走 aux 辅助模型通道生成被离开分支摘要，
+ * 供 branchTreeCore.generateBranchSummary 注入消费；失败抛错由核心转 error 结果。
+ * @param promptText 完整提示（会话序列化文本 + 摘要指令）
+ * @returns 摘要正文
+ */
+export async function generateBranchSummaryText(promptText: string): Promise<string> {
+  // info 暂停期间不发起后台摘要调用
+  await waitBeforeModelCall({});
+  // info 摘要角色模型优先（设置页 roleModels），未配置回退全局默认解析链
+  const resolution = resolveIdeModelRuntimeConfig(resolveIdeAuxiliaryModelId('title'));
+  if (!resolution.ok) {
+    throw new Error('aux-model-unavailable');
+  }
+  const res = await generateText({
+    model: createLanguageModel(resolution.config),
+    prompt: promptText,
+    maxOutputTokens: BRANCH_SUMMARY_MAX_OUTPUT_TOKENS,
+    // info 摘要确定性输出（与历史摘要同口径 temp 0）
+    temperature: 0,
+    abortSignal: AbortSignal.timeout(BRANCH_SUMMARY_TIMEOUT_MS),
+  });
+  return res.text;
+}
+
 /** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULE_FILE_MAX_CHARS = 120_000;
@@ -5865,90 +5895,79 @@ async function buildTurnSystemAppend(
     ];
     // info syncProcessRules 已透传 filePath/description 全字段（单次写入即完整元数据）
     syncProcessRules(urlRuleMetas);
-    // info 稳定块（技能/规则/子代理清单索引；输入不变时字节恒定）→ 并入缓存头，跨轮命中
-    const stableBlocks: string[] = [];
-    // info 易变块（本轮显式触发正文 / glob 命中）→ 动态尾，不破坏缓存头
-    const volatileBlocks: string[] = [];
-    // info 轮次易变块（git 快照 + 记忆召回）：每轮必变，注入 user 消息而非 system，防前缀缓存逐轮失效
-    const turnContextBlocks: string[] = [];
-    // info 显式触发段（技能 ./slug / 斜杠命令）最优先：用户本轮指令正文，系统提示预算裁剪永不丢弃
+    // info #14 组装面：块级产物统一交组装总入口收敛（稳定/易变分列 + 轮次块序 + 预算断路）
+    // info 显式触发段（技能 ./slug / 斜杠命令）与委派说明归易变段：用户本轮指令正文，预算裁剪永不丢弃
+    const volatileInput: string[] = [];
     if (prep.skillSystemBlock) {
-      volatileBlocks.push(prep.skillSystemBlock);
-    }
-    // info inline_body 技能全文注入本轮 user 消息（turnContextBlocks 通道）：
-    // 正文进对话而非 system——system 每轮请求恒定重复计费且无法被压缩老化，
-    // user 消息随历史自然裁剪；配合 system 侧触发头指引语义闭环
-    if (prep.skillPromptMessage) {
-      turnContextBlocks.push(prep.skillPromptMessage);
+      volatileInput.push(prep.skillSystemBlock);
     }
     if (prep.slashSystemBlock) {
-      volatileBlocks.push(prep.slashSystemBlock);
+      volatileInput.push(prep.slashSystemBlock);
     }
     // info 委派说明块：本轮新增模型授权说明（仅新增轮发射；随提及漂移归易变段防缓存头失效）
     if (prep.modelMentionBlock) {
-      volatileBlocks.push(prep.modelMentionBlock);
+      volatileInput.push(prep.modelMentionBlock);
     }
     // info 技能索引块：未显式触发轮注入（显式触发轮互斥）；受限模式门禁跳过（与剥离工具集同口径判定）
+    const stableInput: string[] = [];
     if (prep.skillsIndexBlock && !isRestrictedModeForSkillsIndex(mode)) {
-      stableBlocks.push(prep.skillsIndexBlock);
+      stableInput.push(prep.skillsIndexBlock);
     }
     if (prep.rulesSystemBlock) {
-      stableBlocks.push(prep.rulesSystemBlock);
+      stableInput.push(prep.rulesSystemBlock);
     }
     // info 设置域规则块（always 恒注入 → glob @ 路径命中 → manual @rule 调用）
     for (const ruleBlock of prep.configuredRuleBlocks) {
       if (ruleBlock.trim()) {
-        stableBlocks.push(ruleBlock);
+        stableInput.push(ruleBlock);
       }
     }
     // info 磁盘 glob 规则命中块（frontmatter 显式非恒注入、@ 路径命中时全文注入）→ 易变（随文件命中漂移）
     for (const ruleBlock of prep.diskGlobRuleBlocks) {
       if (ruleBlock.trim()) {
-        volatileBlocks.push(ruleBlock);
+        volatileInput.push(ruleBlock);
       }
     }
     // info 规则可见性清单（manual / glob 未命中 / 磁盘按需规则），补齐模型对非恒注入规则的感知
     if (prep.rulesIndexBlock) {
-      stableBlocks.push(prep.rulesIndexBlock);
+      stableInput.push(prep.rulesIndexBlock);
     }
-    // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
-    if (gitBlock) {
-      turnContextBlocks.push(gitBlock);
-    }
-    // info 子目录规则指针（深层 AGENTS.md/CLAUDE.md/GEMINI.md 清单，文件派生）→ 归入轮次易变块：
-    // info 工作区文件增删会使其漂移，若留在 system 尾部会令整个 system 前缀缓存失效
-    // info （DeepSeek/OpenAI 单一 system 串 provider 尤甚）；注入末条 user 后只影响本轮尾部字节
-    if (workspaceFiles) {
-      const dirBlock = renderDirContextBlock(collectDirContextEntries(workspaceFiles));
-      if (dirBlock) {
-        turnContextBlocks.push(dirBlock);
-      }
-    }
+    // info 组装总入口：块序收敛 + 上下文文件承载 + 预算断路（稳定段并入缓存头、易变段挂动态尾）
     // info 魔法关键词隐藏提示（ultrathink/orchestrate 独立词形命中；仅当轮生效；默认开启与 IDE 语义一致）
     const magicNotice = renderMagicKeywordNotice(detectMagicKeywords(userText));
-    if (magicNotice) {
-      turnContextBlocks.push(magicNotice);
-    }
+    const assembled = assembleSystemPromptBlocks({
+      stableBlocks: stableInput,
+      volatileBlocks: volatileInput,
+      turnContext: {
+        // info inline_body 技能全文注入本轮 user 消息（轮次块通道）：
+        // 正文进对话而非 system——system 每轮请求恒定重复计费且无法被压缩老化，
+        // user 消息随历史自然裁剪；配合 system 侧触发头指引语义闭环
+        skillPromptMessage: prep.skillPromptMessage,
+        // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
+        gitBlock,
+        // info 魔法关键词隐藏提示（仅当轮生效）
+        magicNotice,
+        // info 记忆 developer 块注入（线程召回精选经共享预算注入面渲染；空召回零注入）→ 轮次易变块
+        memoryDeveloperBlock: prep.memoryDeveloperBlock,
+      },
+      // info 子目录规则指针（深层 AGENTS.md/CLAUDE.md/GEMINI.md 清单，文件派生）→ 归入轮次易变块：
+      // info 工作区文件增删会使其漂移，若留在 system 尾部会令整个 system 前缀缓存失效
+      // info （DeepSeek/OpenAI 单一 system 串 provider 尤甚）；注入末条 user 后只影响本轮尾部字节
+      dirContextEntries: workspaceFiles ? collectDirContextEntries(workspaceFiles) : [],
+    });
+    const stableBlocks = assembled.systemAppendStable ? [assembled.systemAppendStable] : [];
+    const volatileBlocks = assembled.systemAppend ? [assembled.systemAppend] : [];
+    const { turnContextBlocks } = assembled;
     // info 子代理目录（omp 同款：随 TaskCreate 工具描述下发，不进入 system 固定前缀）
     const subagentsCatalog = buildSubagentsToolCatalog(subagentPool);
     aiLogger.debug(
       `[ide-agent] prep aux: subagentsTool=${subagentsCatalog.length} pool=${subagentPool.length}`,
     );
-    // info 记忆 developer 块注入（线程召回精选经共享预算注入面渲染；空召回零注入）→ 轮次易变块
-    if (prep.memoryDeveloperBlock) {
-      turnContextBlocks.push(prep.memoryDeveloperBlock);
-    }
     return {
       // info 易变尾（显式触发正文 / glob 命中）挂动态尾；稳定索引块并入缓存头（systemAppendStable）
-      // info 端到端总断路器约束（规则/技能索引块聚合防线）
-      systemAppend:
-        volatileBlocks.length > 0
-          ? enforceSystemPromptBudget(volatileBlocks).join('\n\n')
-          : null,
-      systemAppendStable:
-        stableBlocks.length > 0
-          ? enforceSystemPromptBudget(stableBlocks).join('\n\n')
-          : null,
+      // info 预算断路已在组装总入口收敛（规则/技能索引块聚合防线）
+      systemAppend: volatileBlocks.length > 0 ? volatileBlocks.join('\n\n') : null,
+      systemAppendStable: stableBlocks.length > 0 ? stableBlocks.join('\n\n') : null,
       subagentsCatalog,
       turnContextBlocks,
       preparedUserText: prep.userText,

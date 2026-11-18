@@ -314,6 +314,11 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 分支树等价层（#33）：切分支收集 + LLM 摘要生成（注入回调走 aux 通道）
+import {
+  collectEntriesForBranchSummary,
+  generateBranchSummary,
+} from '../../../aiRuntime/ide/session/branchTreeCore';
 // info 日期/工作目录 journal：仅变化时注入，恢复后沿用历史记录
 import {
   DATE_CWD_JOURNAL_CUSTOM_TYPE,
@@ -596,6 +601,7 @@ import {
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
 import {
   closeSubAgentTask,
+  generateBranchSummaryText,
   generateIdeThreadTitle,
   getSubAgentTaskStatus,
   hasRunningIdeTurn,
@@ -2040,13 +2046,33 @@ async function rewindThreadToMessage(
   // info 先镜像当前快照，保证 JSONL 含完整历史后再追加分支
   await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
   // info 回退前 leaf：镜像后的完整历史末条（撤销回退时以它为分支父节点恢复全量视图）
-  const leafEntryId = inferLeaf(await readSessionEntries(file));
+  const fullEntries = await readSessionEntries(file);
+  const leafEntryId = inferLeaf(fullEntries);
+  // info #33 切分支摘要：被离开分支经分支树核心收集 + LLM 摘要（含读取/修改文件清单），
+  // info 失败/中止回退既有静态摘要文案（回退主流程不因摘要失败中断）
+  let branchSummaryText = options?.summary?.trim() || '';
+  if (!branchSummaryText) {
+    const collected = collectEntriesForBranchSummary(
+      fullEntries,
+      leafEntryId ?? null,
+      plan.anchorEntryId,
+    );
+    if (collected.entries.length > 0) {
+      const summaryResult = await generateBranchSummary(collected.entries, {
+        summarize: generateBranchSummaryText,
+      });
+      if (summaryResult.summary && !summaryResult.aborted && !summaryResult.error) {
+        branchSummaryText = summaryResult.summary;
+      }
+    }
+  }
   const branch = await appendBranchEntry({
     root: ctx.root,
     meta: ctx.meta,
     threadId,
     fromEntryId: plan.anchorEntryId,
-    summary: options?.summary?.trim() || buildRewindSummary(plan),
+    // info LLM 摘要优先（含文件清单尾段）；空缺回退既有静态摘要文案
+    summary: branchSummaryText || buildRewindSummary(plan),
   });
   if (!branch.ok) {
     return { ok: false, error: 'branch-failed' };
