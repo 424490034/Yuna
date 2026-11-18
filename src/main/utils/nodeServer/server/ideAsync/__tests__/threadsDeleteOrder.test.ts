@@ -12,6 +12,7 @@ import './helpers/chatRpcMockEnv';
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { app } from 'electron';
@@ -24,10 +25,7 @@ import {
   BlobRegistry,
   blobStoreDirForSessionsRoot,
 } from '../../../../aiRuntime/ide/chat/blobRegistryCore';
-import {
-  resetBlobCleanupSchedulerForTest,
-  waitForBlobCleanupIdleForTest,
-} from '../../../../aiRuntime/ide/chat/blobGcService';
+import { resetBlobCleanupSchedulerForTest } from '../../../../aiRuntime/ide/chat/blobGcService';
 import { StoreStorageKey } from '../../../../../consts';
 
 /** chatRpc 调用参数形状（只保留本用例所需字段） */
@@ -155,8 +153,11 @@ async function until(cond: () => boolean, timeoutMs = 30000): Promise<void> {
   }
 }
 
-beforeEach(async () => {
-  await waitForBlobCleanupIdleForTest();
+let userDataRoot = '';
+
+beforeEach(() => {
+  userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'threads-delete-order-'));
+  jest.spyOn(app, 'getPath').mockReturnValue(userDataRoot);
   clearIdeChatStore();
   clearWindowRootsForTest();
   resetBlobCleanupSchedulerForTest();
@@ -174,6 +175,8 @@ afterEach(() => {
   }
   seededFiles.length = 0;
   jest.restoreAllMocks();
+  fs.rmSync(userDataRoot, { recursive: true, force: true });
+  userDataRoot = '';
 });
 
 describe('threads:delete 焦点切换与文件删除顺序', () => {
