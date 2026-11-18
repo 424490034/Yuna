@@ -154,7 +154,7 @@ pnpm exec jest <本次相关测试> --runInBand --forceExit
 - 全量类型检查通过。
 - `rules:check` 通过（规范源、依赖放置、注释脱敏）。
 - `docs:lint` 通过。
-- 本轮相关 29 个测试套件 / 179 个用例通过，1 个 advisor 真实模型用例因无本机模型显式跳过；另有 Windows CoreAudio 真机用例在 `YUNA_AUDIO_GAIN_E2E=1` 下通过。
+- 本轮相关 28 个测试套件 / 178 个用例通过，1 个 advisor 真实模型用例因无本机模型显式跳过；另有 Windows CoreAudio 真机用例在 `YUNA_AUDIO_GAIN_E2E=1` 下 1 套 / 1 条通过。
 - 改动文件 ESLint 无告警。
 
 ## 9. 提交
