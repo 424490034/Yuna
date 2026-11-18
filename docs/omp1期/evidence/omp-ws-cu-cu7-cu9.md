@@ -79,7 +79,7 @@ YUAN_OMP_DISPLAY_HOLD_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/compu
 YUAN_OMP_COMPUTER_REAL_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__/computerUse.real.test.ts --runInBand
 ```
 
-实测输出：
+实测输出（窗口标题与进程号随环境变化，下列为其中一次真实运行结果）：
 
 ```json
 {
