@@ -49,4 +49,9 @@
 - 只读模式、无交互 UI、锁屏、安全桌面、无人值守、桌面状态未知均拒绝输入并给出原因与操作提示。
 - 文本输入结果只返回字符数，不记录原文。
 - Escape 停止后由监督器拒绝后续输入，`resume` 本身也进入审批链，必须经用户确认后恢复。
+
+## 剪贴板真机补充（2026-11-18）
+
+- `YUAN_OMP_CLIPBOARD_REAL_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/ide/computer/__tests__/clipboard.test.ts --runInBand`：6/6 通过，真机写入后读回一致并恢复原文，耗时 949ms。
+- 覆盖读取超限 64K 截断、写入只返回字符数、写入失败不回显原文、非 Windows 明确拒绝。
 - 停止/取消/强制终止均等待进程退出；超时使用进程树强制终止，避免孤儿 worker。

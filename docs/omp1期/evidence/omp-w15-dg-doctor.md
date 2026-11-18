@@ -66,7 +66,7 @@
 ```text
 pnpm exec jest src/main/utils/diagnostics/doctor src/main/utils/aiRuntime/core/__tests__/debugBundleArchive.test.ts src/main/utils/aiRuntime/core/__tests__/debugBundleRedaction.test.ts --runInBand
 Test Suites: 11 passed, 11 total
-Tests:       60 passed, 60 total
+Tests:       62 passed, 62 total
 
 pnpm run typecheck
 （通过，无输出）

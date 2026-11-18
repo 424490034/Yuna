@@ -119,6 +119,7 @@ YUAN_OMP_COMPUTER_TOOL_IO_REAL_ACCEPT=1 pnpm exec jest src/main/utils/aiRuntime/
 
 - 经 `buildIdeToolSet` 的 `computer` 工具执行 `clipboard.write → clipboard.read`，校验读回一致、写入不回显原文，结束后恢复原剪贴板文本。
 - 真实输入注入仍沿用第二批 CU4 的 `inputWorker.real.test.ts` 显式开关用例（`YUAN_OMP_DESKTOP_INPUT_ACCEPT=1`）；本批未新增经产品审批链的全链路真实输入注入，该项明确降级为 worker 层真机覆盖。
+- 2026-11-18 真机补充执行：`YUAN_OMP_COMPUTER_TOOL_IO_REAL_ACCEPT=1` 用例 1/2 通过（1 skip），经 `buildIdeToolSet` 完成剪贴板写入→读回→恢复原文，耗时 2319ms。
 
 ## 未实测项与阻塞
 

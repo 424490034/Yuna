@@ -190,7 +190,7 @@
 | [37-六期对照矩阵](./37-六期对照矩阵.md) | **全量裁决**：649 提交按能力聚合；扩展包两批逐项审计；五期遗留三层登记；76 目录 + 14 根文件全目录对账与落点索引 |
 | [38-七期计划](./38-七期计划.md) | **全功能对等收口**：剩余 18 目录 + 7 根文件；9 工作流 / 72 任务 / ≈127 人日；目标加权 ≥96%，最低 90% |
 | [39-七期对照矩阵](./39-七期对照矩阵.md) | **25 单元逐项处置 + 覆盖率计分**：CLI/TUI/Headless、Eval、WebKit/Tern、专业工具、Downloads/Launch/Subprocess、Graph/Stream、AutoResearch/Predict/Tiny、OVNFS 与验收 |
-| [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5 真实链路数值） |
+| [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5；S5 浏览器调用未验证） |
 | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S4/S6 同环境配对重跑对比；S5 浏览器调用未验证说明 |
 
 ## 8. 六期交付索引（WS-X）
@@ -209,14 +209,14 @@
 
 | 工作流 | 名称 | 状态 | 证据 | 未实测 / 边界 |
 |---|---|---|---|---|
-| WS-S | 子代理与任务编排效率 | 已交付 | [首批](./evidence/omp-wave1-swd-t.md)、[第二批](./evidence/omp-wave2-s4-t2-c-v1.md)、[第五批](./evidence/omp-wave5-mainline.md)、[S10](./evidence/omp-wave6-s10-subagent-e2e.md) | S10 在 provider 流式边界注入 dispatch，未接真实 provider 流 |
+| WS-S | 子代理与任务编排效率 | 已交付 | [首批](./evidence/omp-wave1-swd-t.md)、[第二批](./evidence/omp-wave2-s4-t2-c-v1.md)、[第五批](./evidence/omp-wave5-mainline.md)、[S10](./evidence/omp-wave6-s10-subagent-e2e.md) | S10 已补真实 worker + 真实流式 provider（`YUNA_S10_REAL=1`），默认跳过 |
 | WS-W | 等待与异步唤醒 | 已交付 | [首批](./evidence/omp-wave1-swd-t.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[W4~W6](./evidence/omp-wave4-mainline.md) | X4 S3 使用本地 12s 后台脚本，300s 长窗未复现 |
-| WS-C | 缓存 / 压缩 / 上下文 | 已交付 | [C3/C4](./evidence/omp-wave2-s4-t2-c-v1.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[C2/C5~C7](./evidence/omp-wave5-mainline.md)、[C8](./evidence/omp-wave6-c8-cache-compaction.md) | C8 改为真实长会话压缩采集（真实 `/compact` + 主进程事件循环采样）；>128k 缓存归零待 provider 侧确认 |
+| WS-C | 缓存 / 压缩 / 上下文 | 已交付 | [C3/C4](./evidence/omp-wave2-s4-t2-c-v1.md)、[W3/C1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[C2/C5~C7](./evidence/omp-wave5-mainline.md)、[C8](./evidence/omp-wave6-c8-cache-compaction.md) | C8 为单次真实长会话压缩采集（真实 `/compact` + 主进程事件循环采样）；>128k 缓存归零待 provider 侧确认 |
 | WS-D | 会话存储与空闲维护 | 已交付 | [D1/D2](./evidence/omp-wave1-swd-t.md)、[D3~D7](./evidence/omp-wave6-d357.md)、[第五批](./evidence/omp-wave5-mainline.md) | 无外部环境阻塞（内核/RPC 验证） |
 | WS-T | 工具 / 读取 / 检索 | 已交付 | [T1/T4](./evidence/omp-wave1-swd-t.md)、[T2](./evidence/omp-wave2-s4-t2-c-v1.md)、[T3/T5](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[T6](./evidence/omp-wave4-mainline.md)、[T7~T9](./evidence/omp-wave6-t789.md) | 无外部环境阻塞（jest/集成验证） |
 | WS-U | 辅助服务治理 | 已交付 | [U1/U2](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[U3~U7](./evidence/omp-wave4-mainline.md)、[U6/U7](./evidence/omp-wave3-u6-u7-v23.md) | S6 判官失败/超时由本地探针端点触发，非远端真实故障 |
 | WS-V | Provider / 传输效率 | 已交付 | [V1](./evidence/omp-wave2-s4-t2-c-v1.md)、[V2/V3](./evidence/omp-wave3-u6-u7-v23.md)、[V4~V7](./evidence/omp-wave4-mainline.md) | 以 jest 传输核用例为证据；逐 provider 真实端点未纳入本轮证据 |
-| WS-BR | 浏览器执行效率 | 已交付 | [BR1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[BR2~BR5](./evidence/omp-wave4-mainline.md)、[BR6](./evidence/omp-wave5-br6-browser-metrics.md)、[BR7](./evidence/omp-wave5-br7-browser-e2e.md) | BR7 为本地页面真实 Playwright，公网反爬页未覆盖 |
+| WS-BR | 浏览器执行效率 | 已交付 | [BR1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[BR2~BR5](./evidence/omp-wave4-mainline.md)、[BR6](./evidence/omp-wave5-br6-browser-metrics.md)、[BR7](./evidence/omp-wave5-br7-browser-e2e.md) | BR4 为控制通道 mock 100 次 + Relay 真实关闭空白页；BR7 为本地页面真实 Playwright，公网反爬页未覆盖 |
 | WS-X | 观测与验收 | 已交付（环境受限） | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | S1~S4/S6 同环境配对重跑；TTFT 5% 无回归线受 provider 波动限制未通过判定；S5 浏览器调用未验证 |
 | WS-E | 扩展 / MCP / 技能 | 已交付 | [E11/E12](./evidence/omp-w15-e12.md) | E1~E10 以合并提交与 jest 套件为证据；E12 已用真实 Hook 子进程、`McpClientRuntime.connect` 与本地市场安装/升级/禁用；外部网络 MCP 与第三方市场未实测 |
 | WS-L | LSP / SSH / DAP / 终端 | 已交付 | [L12](./evidence/omp-w15-l12.md) | 本机 `ssh2` 协议服务器覆盖真实 SSH 登录/exec 与生产 SFTP 读写；ControlMaster/ProxyJump 在 Windows `skipped`；LSP 拉取诊断与 watcher 已端到端实测 |
@@ -234,7 +234,7 @@
 | WS-ST | 统计 / 用量 / 成本 | 已交付 | [ST4~ST6](./evidence/omp-w14-st-st4-st6.md)、[R8](./evidence/omp-w15-r8-stats.md) | 未在真实 Electron 内核对 worker 数据面 |
 | WS-GL | 目标 / 长程任务 | 已交付 | [GL1~GL4](./evidence/omp-w15-gl.md) | 实机状态条视觉未走查 |
 | WS-DG | Doctor / 运行时诊断 | 已交付 | [DG1~DG4](./evidence/omp-w15-dg-doctor.md) | 未做 Electron 实机错误页/对话框走查 |
-| WS-CU | 电脑控制 / Computer Use | 已交付 | [CU4~CU6](./evidence/omp-ws-cu-cu4-cu6.md) / [统一入口](./evidence/omp-ws-cu-unified-entry.md)、[CU7~CU9](./evidence/omp-ws-cu-cu7-cu9.md) | 仅 Windows 11 实机；macOS/Linux 后端与输入注入 `skipped` |
+| WS-CU | 电脑控制 / Computer Use | 已交付 | [CU4~CU6](./evidence/omp-ws-cu-cu4-cu6.md) / [统一入口](./evidence/omp-ws-cu-unified-entry.md)、[CU7~CU9](./evidence/omp-ws-cu-cu7-cu9.md) | Windows 11 实机含剪贴板；真实输入注入仅 worker 层 opt-in；macOS/Linux 后端与输入 `skipped` |
 | WS-PL | 插件生态 / Plugin Runtime | 已交付 | [PL7~PL9](./evidence/omp-pl7-pl9.md) | 明暗主题实机视觉走查未做；远程 git/github 安装受网络影响 |
 
 ### 8.2 六期证据文件索引

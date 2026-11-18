@@ -49,7 +49,7 @@
 ### BR4 孤儿回收
 
 - 窗口重建/关闭/渲染进程崩溃/主框架导航后的挂起命令回收并记录失败日志。
-- 100 次开/关/取消后 pending、windowBindings、stale、unresponsive、busy 全部归零。
+- 控制通道 mock 100 次开/关/取消后 pending、windowBindings、stale、unresponsive、busy 全部归零（真实 Relay 关闭空白页另见 mainline-audit-closure）。
 - 陈旧空白标签快速失败并给出 reload/navigate 恢复；Relay 状态暴露 stale 计数。
 
 ### BR5 busy/dialog 快速失败
@@ -134,4 +134,4 @@
 
 - 第五批建议：S2/S5/S8、C2/C5/C6/C7、D3~D7、T7/T8/T9、BR6/BR7、X2~X5。
 - 之后进入扩展包 WS-E/WS-L/WS-M/WS-P/WS-G/WS-H/WS-Q/WS-R/WS-AG/WS-CM 等。
-- 需补真实链路证据：W4/W5 重启对账、BR2 坐标点击、BR4 100 次孤儿、V2/V3 真实传输、V4 流内 stale 重放。
+- 需补真实链路证据：W4/W5 重启对账、BR2 坐标点击、BR4 真实浏览器 100 次孤儿、V2/V3 真实传输、V4 流内 stale 重放。

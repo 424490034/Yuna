@@ -34,7 +34,7 @@ function approvalParams(threadId: string, signal: AbortSignal) {
     threadId,
     signal,
     emit: jest.fn(),
-    toolName: 'desktopControl',
+    toolName: 'computer',
     detail: '允许前台电脑控制？',
   };
 }
