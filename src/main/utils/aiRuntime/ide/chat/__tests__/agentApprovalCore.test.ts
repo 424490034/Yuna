@@ -425,7 +425,7 @@ describe('resolveCapabilityToolGateAction', () => {
   it('always 档放行能力工具', () => {
     const safety = makeSafety({ shellPermissionMode: 'always' });
     expect(resolveCapabilityToolGateAction(safety, 'browser')).toBe('pass');
-    expect(resolveCapabilityToolGateAction(safety, 'computer')).toBe('pass');
+    expect(resolveCapabilityToolGateAction(safety, 'computer')).toBe('ask');
   });
 
   it('rules 与 ask_every_time 档逐次询问能力工具', () => {
@@ -470,13 +470,13 @@ describe('resolveCapabilityToolGateDecision', () => {
     expect(decision.action).toBe('pass');
   });
 
-  it('always 档放行桌面操作', () => {
+  it('always 档桌面操作仍需逐次审批', () => {
     const decision = resolveCapabilityToolGateDecision({
       safety: makeSafety({ shellPermissionMode: 'always' }),
       toolName: 'computer',
       call: makeCall('computer'),
     });
-    expect(decision.action).toBe('pass');
+    expect(decision.action).toBe('ask');
   });
 
   it('ask_every_time 档逐次询问浏览器操作', () => {
