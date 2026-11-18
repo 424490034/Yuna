@@ -18,6 +18,7 @@ import { runRepairLoop } from './loopCore';
 import { buildCleanseManifest, formatCleanseManifestText, type CleanseCheckResult, type CleanseManifest } from './manifestCore';
 import { summarizeReport } from './reportCore';
 import { createCleanseRepairExecutor, createCommandVerifyRunner, runCheckerCommand } from './executorAdapter';
+import { createFileDiffGuard } from './repairDiffGuard';
 import { resolveCheckerStreamCollector, type CleanseCheckerStreamOverride } from './checkerStreamResolve';
 import type { CleanseDiscoveryResult, CleanseSkippedChecker, DiscoveredChecker } from './cleanseTypes';
 import type {
@@ -169,7 +170,17 @@ export async function startCleanseRun(
       const initial = params.initialDiagnostics;
       const executor = deps.buildExecutor
         ? deps.buildExecutor({ workspaceRoot, threadId: params.threadId, discovered })
-        : createCleanseRepairExecutor({ workspaceRoot, threadId: params.threadId, dispatchSubagent: dispatchSubagentViaTaskTool });
+        : createCleanseRepairExecutor({
+            workspaceRoot,
+            threadId: params.threadId,
+            dispatchSubagent: dispatchSubagentViaTaskTool,
+            sendFollowUp: sendCleanseFollowUpViaBridge,
+            diffGuard: createFileDiffGuard({ projectCwd: workspaceRoot }),
+          });
+      // info 同文件迟到诊断粘原代理：仅在执行器暴露真实子代理消息通道时启用
+      const followUp = executor.followUp
+        ? (worker: number, diagnostics: readonly CleanseDiagnostic[]) => executor.followUp!(worker, diagnostics)
+        : undefined;
       const verify = deps.buildVerifyRunner
         ? deps.buildVerifyRunner({ projectCwd: workspaceRoot, discovered })
         : createCommandVerifyRunner({ projectCwd: workspaceRoot, discovered, runCommand: runCheckerCommand });
@@ -178,6 +189,7 @@ export async function startCleanseRun(
         executor,
         verify,
         maxRounds: params.maxRounds,
+        ...(followUp ? { followUp } : {}),
         // info 未注入初始诊断时走流式收集：检查器边跑边派发，不等待全部结束
         ...(initial
           ? {}
@@ -251,12 +263,30 @@ export async function startCleanseRun(
  * @param request 派发请求
  * @returns 派发结论
  */
-async function dispatchSubagentViaTaskTool(request: {
-  prompt: string;
-  workspaceRoot: string;
-  threadId: string;
-  batchIndex: number;
-}): Promise<{ ok: boolean; output?: string; taskId?: string; error?: string }> {
+async function dispatchSubagentViaTaskTool(
+  request: {
+    prompt: string;
+    workspaceRoot: string;
+    threadId: string;
+    batchIndex: number;
+  },
+  hooks?: { onTaskCreated?: (taskId: string) => void },
+): Promise<{ ok: boolean; output?: string; taskId?: string; error?: string }> {
   const { dispatchCleanseSubagent } = await import('./cleanseSubagentBridge');
-  return dispatchCleanseSubagent(request);
+  return dispatchCleanseSubagent(request, hooks);
+}
+
+/**
+ * 真实子代理消息通道：向原代理投递迟到诊断（动态 import 防测试环境加载重依赖链）
+ *
+ * @param taskId 原代理任务 id
+ * @param diagnostics 迟到诊断
+ * @returns 是否成功入队
+ */
+async function sendCleanseFollowUpViaBridge(
+  taskId: string,
+  diagnostics: readonly CleanseDiagnostic[],
+): Promise<boolean> {
+  const { sendCleanseFollowUp } = await import('./cleanseSubagentBridge');
+  return sendCleanseFollowUp(taskId, diagnostics);
 }

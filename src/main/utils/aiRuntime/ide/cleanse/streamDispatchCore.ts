@@ -147,7 +147,7 @@ export function createCleanseStreamDispatcher(options: CleanseStreamDispatchOpti
       activeAfter: inFlight.size + 1,
     });
     const task = options.executor
-      .run(batch)
+      .run(batch, worker)
       .catch(
         (error: unknown): CleanseDispatchResult['outcomes'][number] => ({
           batchIndex: batch.index,
