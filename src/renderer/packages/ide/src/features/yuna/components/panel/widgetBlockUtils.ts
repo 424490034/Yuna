@@ -255,9 +255,63 @@ window.addEventListener('message',function(ev){
 })();</script>`;
 }
 
+/** 动效兜底基线 CSS：root 子元素错峰入场（dui-enter）+ SVG 图形淡入（dui-fade），系统偏好减弱动效时不启用 */
+const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
+@media (prefers-reduced-motion: no-preference) {
+  [data-dynamic-ui-widget] > * {
+    animation: dui-enter 240ms ease both;
+  }
+  [data-dynamic-ui-widget] > *:nth-child(2) { animation-delay: 60ms; }
+  [data-dynamic-ui-widget] > *:nth-child(3) { animation-delay: 120ms; }
+  [data-dynamic-ui-widget] > *:nth-child(4) { animation-delay: 180ms; }
+  [data-dynamic-ui-widget] > *:nth-child(n+5) { animation-delay: 240ms; }
+  [data-dynamic-ui-widget] svg rect,
+  [data-dynamic-ui-widget] svg circle,
+  [data-dynamic-ui-widget] svg path,
+  [data-dynamic-ui-widget] svg ellipse,
+  [data-dynamic-ui-widget] svg polygon {
+    animation: dui-fade 320ms ease both;
+  }
+}
+@keyframes dui-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dui-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}`;
+
+/**
+ * 动效基线兜底注入：模型 fallback 自写 widget HTML 绕过模板动效基线时，
+ * 由宿主在渲染出口补齐 SKILL.md MANDATORY 动效契约（root 子元素错峰入场 + SVG 淡入）。
+ * 已含基线标记的 HTML 原样返回，保证幂等。
+ * @param html 围栏 body（模型输出的 widget HTML）
+ * @returns 注入基线 CSS 后的 HTML
+ */
+export function ensureWidgetMotionBaseline(html: string): string {
+	// info 已带基线标记：模板或模型自带动效基线，原样返回保证幂等
+	if (html.includes('motion-baseline-injected')) {
+		return html;
+	}
+	// info 已有 style 标签：基线插入到最后一个 </style> 前（级联后置生效），大小写不敏感定位
+	const lowered = html.toLowerCase();
+	const styleCloseIndex = lowered.lastIndexOf('</style>');
+	if (styleCloseIndex !== -1) {
+		return html.slice(0, styleCloseIndex) + WIDGET_MOTION_BASELINE_CSS + html.slice(styleCloseIndex);
+	}
+	// info 无 style 但有 head：基线以独立 style 块嵌入 </head> 前
+	const headCloseIndex = lowered.lastIndexOf('</head>');
+	if (headCloseIndex !== -1) {
+		return `${html.slice(0, headCloseIndex)}<style>${WIDGET_MOTION_BASELINE_CSS}</style>${html.slice(headCloseIndex)}`;
+	}
+	// info 纯片段（无 style 无 head）：基线以独立 style 块前置到片段开头
+	return `<style>${WIDGET_MOTION_BASELINE_CSS}</style>${html}`;
+}
+
 /**
  * 组装沙箱 iframe 的 srcDoc：
- * CSP 优先声明（拦非白名单外部脚本）→ 宿主样式隔离基线 → widget HTML → 引导脚本。
+ * CSP 优先声明（拦非白名单外部脚本）→ 宿主样式隔离基线 → widget HTML（含动效基线兜底）→ 引导脚本。
  * @param args.html 围栏 body（模型输出的 widget HTML）
  * @param args.theme 初始主题
  * @param args.nonce 挂载实例 nonce
@@ -270,7 +324,9 @@ export function buildWidgetSrcDoc(args: {
 	nonce: string;
 	palette?: WidgetHostPalette;
 }): string {
-	const { html, theme, nonce, palette } = args;
+	const { theme, nonce, palette } = args;
+	// info 动效基线兜底：模型 fallback 自写 widget 绕过模板基线时由宿主补齐（已带标记时幂等透传）
+	const html = ensureWidgetMotionBaseline(args.html);
 	// info CSP：脚本仅允许内联与白名单 CDN；base/form 封死防跳转
 	const csp = [
 		`script-src 'unsafe-inline' ${WIDGET_SCRIPT_CDN_ALLOWLIST.join(' ')}`,
