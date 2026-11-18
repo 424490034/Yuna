@@ -13,9 +13,27 @@
  */
 
 import { truncateApproxTokens } from './memoryScopeSettings';
+import { createLearnedLessonsStore, type LearnedLessonsStoreOptions } from './learnedLessonsStore';
 
 /** 记忆摘要注入共享 token 预算缺省值 */
 export const DEFAULT_SUMMARY_INJECTION_TOKEN_LIMIT = 5000;
+
+/**
+ * 从记忆根构建 learned 槽位独立数据源快照（K6 偏差②收口接线）：
+ * learned.md 沉淀教训经二次中立化后作为 learned 槽位数据，
+ * 摘要缺失时教训独占共享预算（renderMemoryDeveloperBlock 预算语义承接）。
+ * @param memoryRoot 记忆根目录
+ * @param storeOptions 存储上限配置（可注入）
+ * @returns 快照（summary 恒缺省由调用方填充；learned 为中立化文本，空为无教训）
+ */
+export async function readLearnedSnapshotFromRoot(
+  memoryRoot: string,
+  storeOptions?: LearnedLessonsStoreOptions,
+): Promise<{ summary?: string; learned?: string }> {
+  const store = createLearnedLessonsStore(memoryRoot, storeOptions);
+  const learned = await store.readLessonsNeutralized();
+  return learned ? { learned } : {};
+}
 
 /** 会话记忆快照（摘要与沉淀教训两槽位） */
 export interface MemoryDeveloperSnapshot {

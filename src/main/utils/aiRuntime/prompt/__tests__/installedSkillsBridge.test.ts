@@ -30,7 +30,8 @@ describe('buildSkillsIndexFragment 技能索引桥接', () => {
       makeSkill({ slug: 'beta', name: 'beta', description: 'B 描述', systemPromptFragment: 'B 正文' }),
     ]);
     expect(out).toContain('MUST');
-    expect(out).toContain('read skill://');
+    // info S8 契约句逐字等价：MUST read `skill://<name>` first.
+    expect(out).toContain('Matching skill → MUST read `skill://<name>` first.');
     expect(out).toContain('<skills>');
     expect(out).toContain('- alpha: A 描述');
     expect(out).toContain('- beta: B 描述');

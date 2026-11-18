@@ -240,12 +240,14 @@ describe('securityScanRunner', () => {
 	it('超时落 failed 并停止子代理', async () => {
 		deps.timeoutMs = 40;
 		deps.waitSubagent = jest.fn(() => new Promise<never>(() => undefined));
+		// info 停止子代理在失败终态落盘之后异步执行，等待条件需同时覆盖两者消除竞态
+		const stop = deps.stopSubagent as jest.MockedFunction<NonNullable<SecurityScanToolDeps['stopSubagent']>>;
 		const started = await startSecurityScan(deps, {
 			target: normalizeSecurityScanTarget({}),
 		});
 		const failed = await waitFor(
 			() => getSecurityScanStatus(deps, { operationId: started.operationId }),
-			(status) => status.operation?.phase === 'failed',
+			(status) => status.operation?.phase === 'failed' && stop.mock.calls.length > 0,
 		);
 		expect(failed.operation?.error).toContain('超时');
 		expect(deps.stopSubagent).toHaveBeenCalledWith('ta-42');

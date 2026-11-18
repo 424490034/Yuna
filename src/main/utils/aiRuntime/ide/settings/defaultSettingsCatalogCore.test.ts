@@ -159,4 +159,27 @@ describe('defaultSettingsCatalogCore', () => {
     expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
     expect(() => tiers?.definition.validate?.(['x'])).toThrow();
   });
+
+  it('memoryScope.* 限额组注册且默认值与 resolveMemoryInjectionLimits 缺省一致', () => {
+    registerCoreSettings();
+    expect(lookupSetting('memoryScope.summaryInjectionTokenLimit')?.default).toBe(5000);
+    expect(lookupSetting('memoryScope.injectionTokenLimit')?.default).toBe(5000);
+    expect(lookupSetting('memoryScope.recallLimit')?.default).toBe(8);
+    expect(lookupSetting('memoryScope.recallContextTurns')?.default).toBe(3);
+    expect(lookupSetting('memoryScope.recallMaxQueryChars')?.default).toBe(4000);
+    expect(lookupSetting('memoryScope.retainEveryNTurns')?.default).toBe(4);
+  });
+
+  it('memoryScope.* 限额组写入归一：正整数/非负整数钳制，非法回退不进注册值', () => {
+    registerCoreSettings();
+    const recallLimit = lookupSetting('memoryScope.recallLimit');
+    // info normalizePositiveInt：0/负数钳为 1，小数向下取整后钳下限
+    expect(recallLimit?.definition.normalize?.(0)).toBe(1);
+    expect(recallLimit?.definition.normalize?.(2.4)).toBe(2);
+    expect(recallLimit?.definition.normalize?.(-3)).toBe(1);
+    const tokenLimit = lookupSetting('memoryScope.summaryInjectionTokenLimit');
+    // info normalizeNonNegativeInt：0 合法保留，小数向下取整
+    expect(tokenLimit?.definition.normalize?.(0)).toBe(0);
+    expect(tokenLimit?.definition.normalize?.(100.9)).toBe(100);
+  });
 });

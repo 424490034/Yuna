@@ -28,10 +28,10 @@ export interface TtsrManagerLike {
 }
 
 /**
- * 创建空 TTSR 管理器（本项目首版适配）：
+ * 创建空 TTSR 管理器（TTSR 关闭时的兜底形态）：
  * addRule 恒返回 false（不注册）、replaceRules 恒返回空集。
- * 效果：TTSR 桶恒空，condition/question 规则按原序落入 alwaysApply/rulebook 桶；
- * 六桶结构保留，作为后续条件匹配运行时的预留位。
+ * 效果：TTSR 桶恒空，condition/question 规则按原序落入 alwaysApply/rulebook 桶。
+ * 正式条件匹配运行时见 ide/chat/ttsrManager（#29 已落地），本退化形态保留作关闭开关。
  */
 export function createNoopTtsrManager(): TtsrManagerLike {
   return {

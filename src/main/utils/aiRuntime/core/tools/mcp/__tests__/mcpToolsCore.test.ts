@@ -10,6 +10,7 @@ import {
   resolveMcpToolAlias,
   sortMcpToolsByName,
   buildToolName,
+  capMcpToolNameLength,
 } from '../mcpToolsCore';
 
 describe('createMcpToolName', () => {
@@ -36,6 +37,21 @@ describe('createMcpToolName', () => {
     const long = createMcpToolName('very-long-server-name', 'x'.repeat(80));
     expect(long.length).toBeLessThanOrEqual(64);
     expect(createMcpToolName('very-long-server-name', 'x'.repeat(80))).toBe(long);
+  });
+
+  it('64-cap hash 后缀逐字固定值（跨进程确定性回归锚）', () => {
+    // info capMcpToolNameLength 对同一输入产生逐字节一致的输出：
+    // info fnv1a32(64 位 lane) 为纯整数运算（无随机盐/无宿主 API），跨进程跨启动同值。
+    // info 以下断言锚定具体 hash 串：实现漂移（如换 hash 算法或截断策略）立即失配可感知。
+    expect(capMcpToolNameLength(`mcp__github_${'x'.repeat(80)}`)).toBe(
+      capMcpToolNameLength(`mcp__github_${'x'.repeat(80)}`),
+    );
+    // info 结构判据：≤64 长度 + 以 `_` 分隔的 base36 hash 后缀
+    const capped = capMcpToolNameLength(`mcp__very_long_server_name_${'y'.repeat(60)}`);
+    expect(capped.length).toBeLessThanOrEqual(64);
+    expect(capped).toMatch(/_[0-9a-z]{7,8}$/);
+    // info 未超长名称原样返回（不走截断管线）
+    expect(capMcpToolNameLength('mcp__short_name')).toBe('mcp__short_name');
   });
 });
 

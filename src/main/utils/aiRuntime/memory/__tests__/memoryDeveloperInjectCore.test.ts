@@ -8,6 +8,7 @@ import {
   LEGACY_BANK_SCAN_LIMIT,
   createMemoryDeveloperInstructionsCache,
   extendRecallWithLegacyBanks,
+  readLearnedSnapshotFromRoot,
   renderMemoryDeveloperBlock,
 } from '../memoryDeveloperInjectCore';
 
@@ -137,5 +138,41 @@ describe('extendRecallWithLegacyBanks（K7 救援钩子）', () => {
     });
     expect(probed).toBe(1);
     expect(out).toEqual(['known', 'fresh']);
+  });
+});
+
+describe('readLearnedSnapshotFromRoot（K6 偏差② learned 独立数据源接线）', () => {
+  it('learned.md 沉淀教训作为 learned 槽位数据；经中立化与共享预算渲染', async () => {
+    const os = await import('node:os');
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'learned-snapshot-'));
+    try {
+      // info 手改形态文件（含注入向量）：读取侧二次中立化保证安全注入
+      await fs.writeFile(path.join(root, 'learned.md'), '- `沉淀`教训A\n- 教训B\n', 'utf-8');
+      const snapshot = await readLearnedSnapshotFromRoot(root);
+      expect(snapshot.learned).toBeDefined();
+      expect(snapshot.learned).not.toContain('`');
+      expect(snapshot.learned).toContain('沉淀教训A');
+      // info 快照经共享预算渲染管线产出 developer 块（教训独占预算形态）
+      const block = renderMemoryDeveloperBlock(snapshot, { tokenLimit: 1000 });
+      expect(block).toContain('沉淀教训A');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('无 learned.md 时 learned 槽位缺省（零注入由渲染层判定）', async () => {
+    const os = await import('node:os');
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'learned-empty-'));
+    try {
+      const snapshot = await readLearnedSnapshotFromRoot(root);
+      expect(snapshot.learned).toBeUndefined();
+      expect(renderMemoryDeveloperBlock(snapshot, { tokenLimit: 1000 })).toBeUndefined();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -73,7 +73,8 @@ export function renderSkillsIndexBlock(
   if (lines.length === 0) {
     return null;
   }
-  const head = '【可用技能】（匹配到技能时 MUST 先用 read skill://<slug> 获取正文再执行）';
+  // info S8 契约句与蓝本逐字等价：Matching skill → MUST read `skill://<name>` first.
+  const head = 'Matching skill → MUST read `skill://<name>` first.【可用技能】';
   const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 read skill://<slug> 按名读取）` : '';
   return `${[head, ...lines].join('\n')}${tail}`;
 }

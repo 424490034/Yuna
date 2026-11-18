@@ -54,7 +54,8 @@ export function buildSkillsIndexFragment(skills: readonly BridgeSkill[]): string
   if (indexLines.length > 0) {
     sections.push(
       [
-        '【可用技能】匹配技能 MUST 先经 read skill://<slug> 读取正文（skill://<slug>/<path> 读子资源）再执行。',
+        // info S8 契约句与蓝本逐字等价：Matching skill → MUST read `skill://<name>` first.
+        'Matching skill → MUST read `skill://<name>` first.【可用技能】（skill://<slug>/<path> 读子资源）',
         '<skills>',
         ...indexLines,
         '</skills>',

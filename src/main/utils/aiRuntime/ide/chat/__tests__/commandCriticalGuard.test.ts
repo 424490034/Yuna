@@ -18,6 +18,18 @@ describe('detectCriticalShellCommand', () => {
     expect(detectCriticalShellCommand('cryptsetup luksFormat /dev/sdb')).toMatch(/cryptsetup/);
   });
 
+  it('dd 只写伪设备 sink 放行（#36 蓝本 21 条对照补差：读吞吐惯用式不拦）', () => {
+    expect(detectCriticalShellCommand('dd if=disk.img of=/dev/null bs=1m')).toBeNull();
+    expect(detectCriticalShellCommand('dd if=x of=/dev/zero')).toBeNull();
+    expect(detectCriticalShellCommand('dd if=x of=/dev/stdout')).toBeNull();
+    expect(detectCriticalShellCommand('dd if=x of=/dev/stderr')).toBeNull();
+    expect(detectCriticalShellCommand('dd if=x of=/dev/tty')).toBeNull();
+    expect(detectCriticalShellCommand('dd if=x of=/dev/fd/1')).toBeNull();
+    // info 真实设备仍命中
+    expect(detectCriticalShellCommand('dd if=x of=/dev/nullx')).toMatch(/dd/);
+    expect(detectCriticalShellCommand('dd if=x of=/dev/sda')).toMatch(/dd/);
+  });
+
   it('命中系统配置覆写与关机类', () => {
     expect(detectCriticalShellCommand('echo x > /etc/passwd')).toMatch(/账号/);
     expect(detectCriticalShellCommand('tee /etc/sudoers < patch')).toMatch(/账号|授权/);
