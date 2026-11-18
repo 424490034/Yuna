@@ -230,6 +230,42 @@ describe('DoctorService', () => {
     expect(result.status).toBe('fixed');
   });
 
+  it('fix 拒绝白名单外的修复组合（fix_not_allowed）', async () => {
+    mockOpencodeWarnWithFix();
+    const run = await service.run();
+    if (run.status !== 'completed') throw new Error('run should complete');
+    const result = await service.fix({
+      runId: run.report.runId,
+      checkId: 'mcp-servers-connected',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(result).toEqual({ status: 'stale', reason: 'fix_not_allowed' });
+    expect(mockFixes['opencode-boot-health:cleanup-legacy-plugins']).not.toHaveBeenCalled();
+  });
+
+  it('fix 成功后重复调用按结论已变化拒绝（幂等）', async () => {
+    mockOpencodeWarnWithFix();
+    const run = await service.run();
+    if (run.status !== 'completed') throw new Error('run should complete');
+    mockFixes['opencode-boot-health:cleanup-legacy-plugins'].mockImplementation(async () => {
+      mockRuns['opencode-boot-health'].mockResolvedValue({ status: 'pass' });
+      return { status: 'fixed' };
+    });
+    const first = await service.fix({
+      runId: run.report.runId,
+      checkId: 'opencode-boot-health',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(first.status).toBe('fixed');
+    const second = await service.fix({
+      runId: run.report.runId,
+      checkId: 'opencode-boot-health',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(second).toMatchObject({ status: 'stale' });
+    expect(mockFixes['opencode-boot-health:cleanup-legacy-plugins']).toHaveBeenCalledTimes(1);
+  });
+
   it('fix 执行失败：透传 failed 与失败原因', async () => {
     mockOpencodeWarnWithFix();
     const run = await service.run();

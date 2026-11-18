@@ -19,6 +19,7 @@ import {
   type DoctorTier,
 } from '../../../../shared/types/doctor';
 
+import { findDoctorFixAllowance } from './fixWhitelist';
 import { DoctorExecution } from './execution';
 import { doctorCheckRegistry } from './registry';
 import type { DoctorContextBase, DoctorEngineDefinition, DoctorFixOutcome } from './types';
@@ -167,6 +168,10 @@ export class DoctorService {
     }
     if (Date.now() > this.record.expiresAt) return { status: 'stale', reason: 'report_expired' };
     if (this.activeRun) return { status: 'stale', reason: 'run_superseded' };
+    // info 白名单前置：未登记安全类型的修复组合绝不执行
+    if (!findDoctorFixAllowance(request.checkId, request.fixId)) {
+      return { status: 'stale', reason: 'fix_not_allowed' };
+    }
     const definition = doctorCheckRegistry[request.checkId] as unknown as DoctorEngineDefinition;
     const handler = definition.fixes[request.fixId];
     if (!handler) return { status: 'stale', reason: 'finding_changed' };

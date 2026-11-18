@@ -273,6 +273,6 @@ export type DoctorFixResult =
   | { readonly status: 'failed'; readonly message: string; readonly result: DoctorCheckResult }
   | {
       readonly status: 'stale';
-      readonly reason: 'run_superseded' | 'report_expired' | 'finding_changed';
+      readonly reason: 'run_superseded' | 'report_expired' | 'finding_changed' | 'fix_not_allowed';
       readonly result?: DoctorCheckResult;
     };
