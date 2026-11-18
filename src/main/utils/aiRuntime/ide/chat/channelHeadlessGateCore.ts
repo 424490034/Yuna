@@ -14,7 +14,11 @@ import {
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
 import { resolveShellPermissionFromRules } from './shellPermissionRuleCore';
-import { isShellExecutionToolName } from './shellSegmentCore';
+import { analyzeShellCommand, isShellExecutionToolName } from './shellSegmentCore';
+
+/** 破坏性命令拒绝文案（无交互场景无法升级为审批） */
+const CRITICAL_SHELL_REJECTION =
+  '命令包含高危操作，当前机器人会话无法确认，已拒绝执行。';
 
 /** 渠道权限策略（strict/readonly_auto/permissive 三档） */
 export type ChannelPermissionPolicy = 'strict' | 'readonly_auto' | 'permissive';
@@ -145,6 +149,10 @@ export function resolveChannelHeadlessDecision(args: {
   if (isShellExecutionToolName(toolName)) {
     const mode = safety.shellPermissionMode;
     const command = String(input?.command ?? '').trim();
+    // info 破坏性命令保守裁决：无交互不能弹审批，任何档位与 allow 规则都不放行
+    if (analyzeShellCommand(command).critical) {
+      return { proceed: false, rejectionMessage: CRITICAL_SHELL_REJECTION };
+    }
     if (permission === 'allow') {
       return mode === 'ask_every_time'
         ? { proceed: false, rejectionMessage: '当前机器人会话无法处理 shell 执行确认。' }

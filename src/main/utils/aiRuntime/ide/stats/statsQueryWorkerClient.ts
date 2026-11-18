@@ -46,6 +46,9 @@ let core: StatsQueryCore<CostDashboardResult> | null = null;
 /** 测试注入的执行器 */
 let executorOverride: CostDashboardExecutor | null = null;
 
+/** 测试注入的 worker 入口路径（null 恢复默认产物解析） */
+let workerEntryOverride: string | null = null;
+
 /** worker 是否已判定不可用（首次失败后回退同进程，避免反复拉起崩溃线程） */
 let workerUnavailable = false;
 
@@ -62,6 +65,10 @@ function getCore(): StatsQueryCore<CostDashboardResult> {
  * @returns 入口路径；不存在时返回 null
  */
 export function resolveStatsQueryWorkerEntryPath(): string | null {
+  // info 测试注入优先：直接使用指定入口，缺失时继续默认产物解析
+  if (workerEntryOverride && existsSync(workerEntryOverride)) {
+    return workerEntryOverride;
+  }
   const direct = path.join(__dirname, STATS_QUERY_WORKER_ENTRY_FILE);
   if (existsSync(direct)) {
     return direct;
@@ -206,6 +213,12 @@ export function overrideCostDashboardExecutorForTest(
   workerUnavailable = false;
   core?.dispose();
   core = null;
+}
+
+/** 测试注入 worker 入口（null 恢复默认产物解析） */
+export function overrideStatsQueryWorkerEntryForTest(entry: string | null): void {
+  workerEntryOverride = entry;
+  workerUnavailable = false;
 }
 
 /** 退出清理：中止全部在途查询并释放缓存 */

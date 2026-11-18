@@ -110,6 +110,33 @@ describe('resolveShellPermissionFromRules 复合命令', () => {
   });
 });
 
+/** 规则记录覆盖常用命令：单条 glob 规则命中同族命令与参数变体 */
+describe('规则记录覆盖常用命令', () => {
+  it('一条 git * 规则覆盖同族常用命令', () => {
+    const rules = [rule('allow', 'git *')];
+    for (const command of ['git status', 'git diff --stat', 'git log --oneline -5']) {
+      expect(resolveShellPermissionFromRules(shellCall(command), rules)).toBe('allow');
+    }
+  });
+
+  it('同族命令的复合链在每段命中时放行', () => {
+    expect(
+      resolveShellPermissionFromRules(shellCall('git status && git diff --stat'), [
+        rule('allow', 'git *'),
+      ]),
+    ).toBe('allow');
+  });
+
+  it('一条 rm * 规则覆盖参数变体且拒绝优先', () => {
+    expect(
+      resolveShellPermissionFromRules(shellCall('git status && rm -rf build'), [
+        rule('allow', 'git *'),
+        rule('deny', 'rm *'),
+      ]),
+    ).toBe('deny');
+  });
+});
+
 /** 段级 ask 规则识别 */
 describe('hasShellAskRule', () => {
   it('finds an ask rule on a compound segment', () => {
