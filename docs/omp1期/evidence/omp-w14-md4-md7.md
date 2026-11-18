@@ -39,7 +39,7 @@
 |---|---|---|
 | 格式识别 | data URL 声明 JPEG、文件名 `.jpg`，实际 PNG 字节仍识别为 `image/png` 并落盘 `.png` | 通过 |
 | 远程生成结果 | 注入下载器后按文件头识别并原子写入 | 通过 |
-| 错误明确 | 下载 403、未知格式、超限分别返回 `fetch-failed`/`unsupported-format`/`too-large`，不残留临时文件 | 通过 |
+| 错误明确 | 下载 403、下载超时、未知格式、超限分别返回 `fetch-failed`/`unsupported-format`/`too-large`，不残留临时文件 | 通过 |
 | 生成可落盘 | `generate_image` 成功后写入系统临时目录，结果携带本地路径 | 通过 |
 | 缩放正确 | 3000×1000 PNG 预处理后长边不超过 2048，宽高比保持 3:1 | 通过 |
 | AVIF/HEIC | AVIF `ftyp` 识别为 `image/avif`，落盘扩展名 `.avif` | 通过 |
@@ -93,7 +93,7 @@ pnpm exec jest \
   --runInBand --testTimeout=60000
 ```
 
-结果：37 个测试文件通过；219 条测试通过，1 条跳过。
+结果：37 个测试文件通过；220 条测试通过，1 条跳过。
 
 ```bash
 pnpm exec eslint <本批改动文件>

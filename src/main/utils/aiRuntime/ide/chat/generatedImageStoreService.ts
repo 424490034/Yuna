@@ -17,7 +17,7 @@ import {
 } from './generatedImageStoreCore';
 
 /** 下载函数（测试可注入） */
-export type GeneratedImageFetch = (url: string) => Promise<Response>;
+export type GeneratedImageFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** 落盘入参 */
 export interface PersistGeneratedImageInput {
@@ -85,19 +85,33 @@ async function downloadImage(
   input: PersistGeneratedImageInput,
   maxBytes: number,
 ): Promise<{ ok: true; data: Buffer } | PersistGeneratedImageFailure> {
-  const fetchImpl = input.fetchImpl ?? ((url: string) => fetch(url));
+  const fetchImpl = input.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  // info 超时与外部取消都转为中止信号，避免下载悬挂占用生成结果落盘
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = (): void => controller.abort();
+  input.signal?.addEventListener('abort', onAbort, { once: true });
+  /** 释放超时与取消监听 */
+  const cleanup = (): void => {
+    clearTimeout(timer);
+    input.signal?.removeEventListener('abort', onAbort);
+  };
   let response: Response;
   try {
-    response = await fetchImpl(input.source.trim());
+    response = await fetchImpl(input.source.trim(), { signal: controller.signal });
   } catch (error) {
+    cleanup();
     return {
       ok: false,
       kind: 'fetch-failed',
-      detail: `生成图片下载失败：${error instanceof Error ? error.message : String(error)}`,
+      detail: controller.signal.aborted
+        ? `生成图片下载超时或已取消（${timeoutMs}ms）`
+        : `生成图片下载失败：${error instanceof Error ? error.message : String(error)}`,
     };
   }
   if (!response.ok) {
+    cleanup();
     return {
       ok: false,
       kind: 'fetch-failed',
@@ -106,6 +120,7 @@ async function downloadImage(
   }
   const declared = Number(response.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
+    cleanup();
     return {
       ok: false,
       kind: 'too-large',
@@ -114,12 +129,14 @@ async function downloadImage(
   }
   try {
     const data = Buffer.from(await response.arrayBuffer());
+    cleanup();
     return { ok: true, data };
   } catch (error) {
+    cleanup();
     return {
       ok: false,
       kind: 'fetch-failed',
-      detail: `生成图片读取失败：${error instanceof Error ? error.message : String(error)}超时 ${timeoutMs}ms`,
+      detail: `生成图片读取失败：${error instanceof Error ? error.message : String(error)}`,
     };
   }
 }

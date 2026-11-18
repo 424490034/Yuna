@@ -88,6 +88,29 @@ describe('persistGeneratedImage', () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  it('下载超时按中止信号返回错误', async () => {
+    const dir = await makeTempDir();
+    const fetchImpl = jest.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const result = await persistGeneratedImage({
+      source: 'https://cdn.example.com/slow.png',
+      dir,
+      id: 'slow',
+      timeoutMs: 10,
+      fetchImpl,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.kind).toBe('fetch-failed');
+      expect(result.detail).toContain('超时');
+    }
+  });
+
   it('未知格式返回明确错误且不落盘', async () => {
     const dir = await makeTempDir();
     const result = await persistGeneratedImage({
