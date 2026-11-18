@@ -10,6 +10,9 @@ jest.mock('electron', () => ({ app: { getVersion: () => '9.9.9-test' } }));
 const mockRuns = {
   'runtime-managed-tools': jest.fn(),
   'runtime-claude-login': jest.fn(),
+  'runtime-node-version': jest.fn(),
+  'runtime-dependencies': jest.fn(),
+  'lsp-servers-health': jest.fn(),
   'opencode-boot-health': jest.fn(),
   'mcp-servers-connected': jest.fn(),
   'install-update-available': jest.fn(),
@@ -34,6 +37,21 @@ jest.mock('../registry', () => ({
     'runtime-claude-login': {
       id: 'runtime-claude-login',
       run: (...args: unknown[]) => mockRuns['runtime-claude-login'](...args),
+      fixes: {},
+    },
+    'runtime-node-version': {
+      id: 'runtime-node-version',
+      run: (...args: unknown[]) => mockRuns['runtime-node-version'](...args),
+      fixes: {},
+    },
+    'runtime-dependencies': {
+      id: 'runtime-dependencies',
+      run: (...args: unknown[]) => mockRuns['runtime-dependencies'](...args),
+      fixes: {},
+    },
+    'lsp-servers-health': {
+      id: 'lsp-servers-health',
+      run: (...args: unknown[]) => mockRuns['lsp-servers-health'](...args),
       fixes: {},
     },
     'opencode-boot-health': {
@@ -100,8 +118,8 @@ describe('DoctorService', () => {
     const result = await service.run();
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
-    expect(result.report.results).toHaveLength(8);
-    expect(result.report.summary.pass).toBe(8);
+    expect(result.report.results).toHaveLength(11);
+    expect(result.report.summary.pass).toBe(11);
     expect(result.report.basics.version).toBe('9.9.9-test');
     expect(Date.parse(result.report.expiresAt)).toBeGreaterThan(Date.now());
     expect(service.getState().status).toBe('completed');
@@ -184,7 +202,7 @@ describe('DoctorService', () => {
     if (state.status !== 'completed') throw new Error('state should be completed');
     const opencode = state.report.results.find((item) => item.id === 'opencode-boot-health');
     expect(opencode?.status).toBe('pass');
-    expect(state.report.summary.pass).toBe(8);
+    expect(state.report.summary.pass).toBe(11);
   });
 
   it('定向修复：target 透传处理器，结论变化时按新结论回写', async () => {
