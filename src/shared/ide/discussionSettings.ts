@@ -1,0 +1,147 @@
+// info 语音讨论会话契约类型（讨论深度 / 状态机 / Rail / Brief / SSE 事件域：discussion）
+// info 主进程与渲染层共用本文件，避免两侧形状漂移
+
+/** 讨论深度 */
+export type DiscussionDepth = 1 | 2 | 3;
+
+/** 讨论状态机阶段 */
+export type DiscussionPhase =
+  | 'idle'
+  | 'listening'
+  | 'finalizing'
+  | 'agent-speaking'
+  | 'converging'
+  | 'brief-ready'
+  | 'closed';
+
+/** 讨论会话消息 */
+export interface DiscussionMessage {
+  /** 消息 id */
+  id: string;
+  /** 角色 */
+  role: 'user' | 'assistant';
+  /** 类型：文本 / 附件 */
+  kind: 'text' | 'file';
+  /** 文本（file 时为文件名） */
+  text: string;
+  /** 附件内容 */
+  attachment?: { name: string; content: string };
+  /** AI 消息已播到的句子边界（打断记录） */
+  spokenUntilSentence?: number;
+  /** 被打断残句标记（不进 LLM 上下文） */
+  discarded?: boolean;
+}
+
+/** Rail 状态（主进程 LLM 回合末提取） */
+export interface DiscussionRail {
+  /** 当前工作焦点 */
+  focus: string;
+  /** 根问题（未锁定时为'未锁定'） */
+  rootQuestion: string;
+  /** 用户已明确（决定/否定项/非目标/评价标准） */
+  you: string;
+  /** 当前理解（候选方案与证据） */
+  understanding: string;
+  /** 建议与下一步 */
+  advice: string;
+  /** 落盘状态 */
+  persisted: boolean;
+}
+
+/** Pending 根问题变更 */
+export interface PendingFrameChange {
+  /** 变更 id */
+  id: string;
+  /** 旧根问题 */
+  oldQuestion: string;
+  /** 新根问题 */
+  newQuestion: string;
+  /** 状态 */
+  status: 'pending' | 'accepted' | 'rejected';
+}
+
+/** Design Brief（收敛产物） */
+export interface DesignBrief {
+  /** 会话 id */
+  sessionId: string;
+  /** 8 节完整 Markdown */
+  markdown: string;
+  /** 根问题 */
+  rootQuestion: string;
+  /** 根问题变更次数 */
+  changeCount: number;
+  /** 是否已注入 */
+  injected: boolean;
+  /** 检查点路径 */
+  checkpointPath: string;
+}
+
+/** 渲染层会话快照（SSE 首帧全量） */
+export interface DiscussionSnapshot {
+  /** 会话 id */
+  sessionId: string;
+  /** 当前阶段 */
+  phase: DiscussionPhase;
+  /** 讨论深度 */
+  depth: DiscussionDepth;
+  /** 已过秒数 */
+  elapsedSec: number;
+  /** 消息历史 */
+  messages: DiscussionMessage[];
+  /** Rail 状态 */
+  rail: DiscussionRail;
+  /** Pending 变更（无则为 null） */
+  pending: PendingFrameChange | null;
+  /** 当前打断世代 */
+  epoch: number;
+  /** 当前打断世代对应 TTS epoch */
+  ttsEpoch: number;
+  /** Brief（brief-ready 后） */
+  brief: DesignBrief | null;
+  /** 麦克风静音 */
+  muted: boolean;
+  /** 生效模型名（Rail 芯片只读展示） */
+  modelLabel: string;
+}
+
+/** SSE 单通道事件 union */
+export type DiscussionEvent =
+  | { type: 'snapshot'; state: DiscussionSnapshot }
+  | { type: 'state'; phase: DiscussionPhase; elapsedSec: number }
+  | { type: 'asr-final'; segmentId: string; text: string }
+  | { type: 'asr-error'; segmentId: string; message: string }
+  | { type: 'llm-delta'; turnId: string; delta: string }
+  | { type: 'tts-frame'; epoch: number; sentenceId: number; seq: number; final: boolean; audio: string; mime: string }
+  | { type: 'tts-skip'; sentenceId: number }
+  | { type: 'interrupted'; epoch: number }
+  | { type: 'rail'; rail: DiscussionRail }
+  | { type: 'pending-change'; change: PendingFrameChange }
+  | { type: 'message'; message: DiscussionMessage }
+  | { type: 'brief-ready'; brief: DesignBrief }
+  | { type: 'error'; code: string; message: string };
+
+/** SSE 事件的合法 type 字面量集合 */
+const DISCUSSION_EVENT_TYPES: readonly string[] = [
+  'snapshot',
+  'state',
+  'asr-final',
+  'asr-error',
+  'llm-delta',
+  'tts-frame',
+  'tts-skip',
+  'interrupted',
+  'rail',
+  'pending-change',
+  'message',
+  'brief-ready',
+  'error',
+];
+
+/** 判断未知值是否为指定 type 的事件（渲染层 SSE 解析守卫） */
+export function isDiscussionEvent(raw: unknown): raw is DiscussionEvent {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return false;
+  }
+  const type = (raw as { type?: unknown }).type;
+  return typeof type === 'string' && DISCUSSION_EVENT_TYPES.includes(type);
+}
