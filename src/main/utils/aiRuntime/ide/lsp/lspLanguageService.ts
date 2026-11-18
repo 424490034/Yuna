@@ -55,11 +55,14 @@ export class LspLanguageService {
 	private readonly diagnosticsListeners = new Set<(serverId: string, params: PublishDiagnosticsParams) => void>();
 	/** 拉取诊断协调器 */
 	private readonly pulls: LspPullCoordinator;
+	/** 文档空闲关闭与磁盘对账巡检间隔（毫秒，0 关闭周期巡检） */
+	private readonly maintenanceIntervalMs: number | undefined;
 
 	constructor(options: LspLanguageServiceOptions) {
 		this.serverResolver = options.resolveServers;
 		this.createSession = options.createSession ?? createLspSessionStarter({ onDiagnostics: (id, p) => this.ingestDiagnostics(id, p) });
 		this.pulls = new LspPullCoordinator(options.pull);
+		this.maintenanceIntervalMs = options.documentMaintenanceIntervalMs;
 	}
 
 	/** 订阅诊断（供流式推送场景挂接；查询式场景可直接取 getDiagnostics） */
@@ -233,6 +236,9 @@ export class LspLanguageService {
 			servers,
 			workspaceRoot,
 			startSession: this.createSession,
+			...(this.maintenanceIntervalMs !== undefined
+				? { documentMaintenanceIntervalMs: this.maintenanceIntervalMs }
+				: {}),
 		});
 		this.bindEntry(entry, workspaceRoot);
 	}

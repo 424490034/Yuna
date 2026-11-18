@@ -24,6 +24,8 @@ export interface LspLanguageServiceOptions {
 	createSession?: LspSessionStarter;
 	/** 拉取诊断策略（缺省 3 秒超时、1 次重试） */
 	pull?: LspPullPolicy;
+	/** 文档空闲关闭与磁盘对账巡检间隔（毫秒，缺省 60 秒；0 关闭周期巡检） */
+	documentMaintenanceIntervalMs?: number;
 }
 
 /** 热重载选项 */
