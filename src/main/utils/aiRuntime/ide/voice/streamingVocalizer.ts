@@ -125,9 +125,9 @@ export class StreamingVocalizer {
     this.#queue.skip();
   }
 
-  /** 让位：停止当前段并放回队首，恢复后重播 */
-  duck(): void {
-    this.#queue.duck();
+  /** 让位：降低输出增益，当前段继续播放（不重播） */
+  duck(gain?: number): void {
+    this.#queue.duck(gain);
   }
 
   /** 恢复播放 */
@@ -168,6 +168,9 @@ export class StreamingVocalizer {
 const systemSink: PlaybackSink = {
   speak: (text, options) => systemTtsHost.speak(text, 0, options),
   stop: () => systemTtsHost.stop(),
+  setGain: (gain) => {
+    void systemTtsHost.setGain(gain);
+  },
 };
 
 /** 进程级流式朗读器（朗读入口共用） */

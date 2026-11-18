@@ -38,7 +38,9 @@ import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
 import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
 import ideVoiceSpeak, {
+  ideVoiceDuck,
   ideVoiceStop,
+  ideVoiceUnduck,
   ideVoiceStreamEnd,
   ideVoiceStreamPush,
   ideVoiceStreamStart,
@@ -96,6 +98,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
+  [NodeIPCServerUrl.IdeVoiceDuck]: ideVoiceDuck,
+  [NodeIPCServerUrl.IdeVoiceUnduck]: ideVoiceUnduck,
   [NodeIPCServerUrl.IdeVoiceStreamStart]: ideVoiceStreamStart,
   [NodeIPCServerUrl.IdeVoiceStreamPush]: ideVoiceStreamPush,
   [NodeIPCServerUrl.IdeVoiceStreamEnd]: ideVoiceStreamEnd,

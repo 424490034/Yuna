@@ -10,6 +10,7 @@ import {
   normalizeVoiceSttSettings,
   normalizeVoiceTtsSettings,
   resolveStreamReadAloudEnabled,
+  resolveTtsDuckGain,
   resolveTtsEngine,
   resolveTtsProfileForEntry,
   resolveVoiceSttLanguageCode,
@@ -80,6 +81,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: '',
       rate: null,
       volume: 100,
+      duckGain: 25,
       streamReadAloud: false,
       overrides: {},
     });
@@ -108,6 +110,7 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: 'Microsoft Huihui',
       rate: 3,
       volume: 60,
+      duckGain: 25,
       streamReadAloud: false,
       overrides: {},
     });
@@ -131,6 +134,12 @@ describe('voiceSettingsCore 语音合成设置', () => {
     expect(resolveVoiceTtsSettings({ settingsRoot: { voice: [] } })).toEqual(
       DEFAULT_VOICE_TTS_SETTINGS,
     );
+  });
+
+  it('避让增益按百分比换算为 0-1 增益', () => {
+    expect(resolveTtsDuckGain({ settingsRoot: {} })).toBeCloseTo(0.25);
+    expect(resolveTtsDuckGain({ settingsRoot: { voice: { duckGain: 40 } } })).toBeCloseTo(0.4);
+    expect(resolveTtsDuckGain({ settingsRoot: { voice: { duckGain: 180 } } })).toBeCloseTo(1);
   });
 
   it('流式朗读开关默认关闭且仅显式 true 生效', () => {

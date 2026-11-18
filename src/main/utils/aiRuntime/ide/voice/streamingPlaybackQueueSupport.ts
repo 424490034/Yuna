@@ -7,6 +7,16 @@ import type { PlaybackSink } from './streamingPlaybackQueue';
 /** 默认待播片段上限 */
 export const DEFAULT_MAX_PENDING_SEGMENTS = 24;
 
+/** 默认避让增益（用户说话时降低到原音量 25%） */
+export const DEFAULT_DUCK_GAIN = 0.25;
+
+/** 归一化避让增益（0-1） */
+export function normalizeDuckGain(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value)
+    ? Math.max(0, Math.min(1, value))
+    : DEFAULT_DUCK_GAIN;
+}
+
 /**
  * 归一化待播片段上限（至少保留一段）
  *

@@ -1,7 +1,8 @@
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
-import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+import { setSystemOutputGain, systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
+import { resolveTtsDuckGain } from '../../../aiRuntime/ide/voice/voiceSettingsCore';
 import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
@@ -34,12 +35,20 @@ export interface IdeVoiceStreamEndReq {
   awaitCompletion?: boolean;
 }
 
+/** 避让请求体 */
+export interface IdeVoiceDuckReq {
+  /** 目标增益（0-1；缺省读设置中的避让音量） */
+  gain?: number;
+}
+
 /** 朗读接口响应 */
 export interface IdeVoiceRpcResp {
   /** 是否受理成功 */
   ok: boolean;
   /** 失败原因 */
   error?: string;
+  /** 是否有活动播放进程实际应用了增益 */
+  applied?: boolean;
 }
 
 type VoiceProps = LogicFuncProps<IdeVoiceSpeakReq, IdeVoiceRpcResp>;
@@ -172,6 +181,41 @@ export async function ideVoiceStreamEnd(
     await done;
   }
   return { ok: true };
+}
+
+/** 避让当前朗读：降低播放增益，不打断当前段 */
+export async function ideVoiceDuck(
+  props: LogicFuncProps<IdeVoiceDuckReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const gain = typeof body.gain === 'number' && Number.isFinite(body.gain)
+    ? body.gain
+    : resolveTtsDuckGain();
+  try {
+    // info 流式链路走队列增益；手动朗读链路直接调整活动播放进程
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.duck(gain);
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(gain);
+    return { ok: true, applied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+/** 恢复当前朗读增益 */
+export async function ideVoiceUnduck(): Promise<IdeVoiceRpcResp> {
+  try {
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.unduck();
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(1);
+    return { ok: true, applied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
 }
 
 /** 停止当前朗读并清空队列（含流式朗读） */

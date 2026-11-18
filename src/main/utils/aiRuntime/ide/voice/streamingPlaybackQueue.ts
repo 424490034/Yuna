@@ -8,6 +8,7 @@
 import type { TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 import type { TtsSegmentOptions } from './systemTtsHost';
 import {
+  normalizeDuckGain,
   normalizeMaxPendingSegments,
   runPlaybackFallback,
   stopPlaybackSink,
@@ -19,6 +20,8 @@ export interface PlaybackSink {
   speak(text: string, options?: TtsSegmentOptions): Promise<void>;
   /** 停止当前播放并清空宿主队列 */
   stop(): void;
+  /** 降低/恢复当前播放增益（不打断当前段） */
+  setGain?(gain: number): void | Promise<void>;
 }
 /** 播放队列依赖 */
 export interface StreamingPlaybackQueueDeps {
@@ -60,6 +63,8 @@ export class StreamingPlaybackQueue {
   #cancelCurrent = false;
   /** 是否处于让位状态 */
   #ducked = false;
+  /** 当前应用增益 */
+  #gain = 1;
   /** 输入是否已结束 */
   #inputClosed = false;
   /** 因背压丢弃的片段数 */
@@ -105,6 +110,10 @@ export class StreamingPlaybackQueue {
     this.#pending = [];
     this.#current = null;
     this.#cancelCurrent = false;
+    // info 新流从正常音量开始，避免沿用上一轮的避让增益
+    if (this.#ducked) {
+      this.#applyGain(1);
+    }
     this.#ducked = false;
     this.#inputClosed = false;
     this.#dropped = 0;
@@ -141,6 +150,9 @@ export class StreamingPlaybackQueue {
     this.#pending = [];
     this.#current = null;
     this.#cancelCurrent = true;
+    if (this.#ducked) {
+      this.#applyGain(1);
+    }
     this.#ducked = false;
     this.#inputClosed = false;
     stopPlaybackSink(this.#sink);
@@ -154,22 +166,15 @@ export class StreamingPlaybackQueue {
     this.#cancelCurrent = true;
     stopPlaybackSink(this.#sink);
   }
-  /** 让位：停止当前段并放回队首，恢复后重播 */
-  duck(): void {
+  /** 让位：降低播放增益，当前段继续播放（不重播） */
+  duck(gain?: number): void {
     this.#ducked = true;
-    const current = this.#current;
-    if (!current) {
-      return;
-    }
-    this.#cancelCurrent = true;
-    stopPlaybackSink(this.#sink);
-    this.#pending.unshift(current);
-    this.#current = null;
+    this.#applyGain(normalizeDuckGain(gain));
   }
-  /** 恢复播放 */
+  /** 恢复播放增益 */
   unduck(): void {
     this.#ducked = false;
-    this.#drain();
+    this.#applyGain(1);
   }
   /** 等待当前流全部播完 */
   idle(): Promise<void> {
@@ -181,7 +186,7 @@ export class StreamingPlaybackQueue {
   }
   /** 启动排空任务（串行播放） */
   #drain(): void {
-    if (this.#drainToken || this.#ducked) {
+    if (this.#drainToken) {
       return;
     }
     const token: object = {};
@@ -191,7 +196,7 @@ export class StreamingPlaybackQueue {
   /** 串行播放待播片段 */
   async #runDrain(token: object, generation: number): Promise<void> {
     try {
-      while (generation === this.#generation && !this.#ducked) {
+      while (generation === this.#generation) {
         const text = this.#pending.shift();
         if (!text) {
           break;
@@ -214,7 +219,7 @@ export class StreamingPlaybackQueue {
     } finally {
       if (this.#drainToken === token) {
         this.#drainToken = null;
-        if (generation === this.#generation && !this.#ducked) {
+        if (generation === this.#generation) {
           if (this.#pending.length === 0) {
             if (this.#inputClosed) {
               this.#resolveDone();
@@ -226,6 +231,19 @@ export class StreamingPlaybackQueue {
       }
     }
   }
+  /** 应用播放增益（宿主不支持时保持原音量） */
+  #applyGain(gain: number): void {
+    if (this.#gain === gain) {
+      return;
+    }
+    this.#gain = gain;
+    try {
+      void this.#sink.setGain?.(gain);
+    } catch {
+      // info 增益调整失败不阻断播放
+    }
+  }
+
   /** 重建排空完成器 */
   #resetDone(): void {
     let resolve: () => void = () => undefined;

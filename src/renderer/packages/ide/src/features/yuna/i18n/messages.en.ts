@@ -2779,6 +2779,8 @@ export const messagesEn: Record<string, string> = {
   'settings.general.voiceVolumeShort': 'Volume',
   'settings.general.ttsVolume': 'Playback volume',
   'settings.general.ttsVolumeHint': 'Range 0–100; applies to every TTS entry. Entries without a custom override use this volume.',
+  'settings.general.ttsDuckGain': 'Duck volume',
+  'settings.general.ttsDuckGainHint': 'Percentage of the original volume kept while ducking for user speech; only the current segment gain changes and nothing is replayed.',
   'settings.general.streamReadAloud': 'Streaming read-aloud',
   'settings.general.streamReadAloudHint': 'Read assistant replies as they are generated, starting with the first ready segment. Off by default; manual read-aloud is unchanged.',
   'settings.general.ttsOverrideTitle': 'Per-entry overrides',
