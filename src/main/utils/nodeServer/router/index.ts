@@ -95,6 +95,8 @@ import ComposerRouter from './ai/composer';
 import SkillManagerRouter from './ai/skillManager';
 // info MCP 管理器 - 子路由
 import McpRouter from './ai/mcp';
+// info 语音讨论 - 子路由
+import { discussionRouter } from './ai/discussion';
 // info Feature 设置 - 子路由
 import FeatureRouter from './ai/feature';
 // info 编码 CLI 配置管理 - 子路由
@@ -503,6 +505,9 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info MCP 连接状态 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧全量快照 + 后续增量
   [NodeIPCServerUrl.McpStatusEvents]: RequestRequestEnum.Get,
 
+  // info 语音讨论 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧快照 + 经事件总线推增量
+  [NodeIPCServerUrl.AiDiscussionEvents]: RequestRequestEnum.Get,
+
   // info 协作 guest 事件流：仅 GET（EventSource 只支持 GET），首帧补发 + 后续增量
   [NodeIPCServerUrl.IdeCollabEvents]: RequestRequestEnum.Get,
 
@@ -564,6 +569,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...ComposerRouter,
   ...SkillManagerRouter,
   ...McpRouter,
+  // info 语音讨论 - 子路由
+  ...discussionRouter,
   ...FeatureRouter,
   ...CodeCliRouter,
   ...DoctorRouter,
