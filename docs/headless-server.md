@@ -1,6 +1,6 @@
 # Headless Server / Docker / NAS / Web UI（Phase 2-B）
 
-本阶段目标是在不依赖 Electron 主进程的前提下，提供可运行的下载服务骨架：Express HTTP、健康检查、任务列表/详情/添加/取消、下载目录策略、配置读取，以及无构建依赖的 Web UI。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
+本阶段目标是在不依赖 Electron 主进程的前提下，提供可运行的 Headless 下载服务：Express HTTP、健康检查、任务/媒体/历史/通知/设置/Tracker/NAT/GeoIP/限速/插件 API，以及无构建依赖的 Web UI。服务直接对接 aria2 JSON-RPC，不使用 mock 数据。
 
 Phase 2-B 补齐任务详情与 BT 文件选择能力；Phase 2-C 增加全局代理、Tracker 列表与已停止任务历史：设置通过 `aria2.changeGlobalOption` 实时生效，并以原子方式持久化到 JSON 文件，服务启动时自动重新应用。
 
@@ -41,13 +41,20 @@ src/server/
 │   ├── taskMapper.ts            # aria2 原始任务 -> 稳定 DTO
 │   ├── taskQuery.ts             # 分页与状态校验
 │   ├── fileSelection.ts         # BT 文件序号校验与去重
-│   ├── settings.ts              # 代理/Tracker 类型与校验
+│   ├── settings.ts              # 代理/Tracker/黑名单/探测选项类型与校验
 │   ├── history.ts               # 历史记录类型、合并与持久化接口
 │   ├── trackerSync.ts           # 远程 Tracker 列表拉取（10s / 1MB）
+│   ├── tracker/                 # 健康探测（HTTP/UDP BEP 15）、有效列表、状态持久化与定时同步
 │   ├── uriPolicy.ts             # 协议白名单与地址校验
 │   ├── nat/                     # NAT 状态/诊断/映射刷新（注入 settings/engine/persist/remap）
 │   ├── geoip/                   # GeoIP 数据库加载、按 IP 查询、更新与缺失/损坏回退
-│   └── speedLimit/              # 全局/双档/日程/turtle 限速与 aria2 changeGlobalOption 下发
+│   ├── speedLimit/              # 全局/双档/日程/turtle 限速与 aria2 changeGlobalOption 下发
+│   ├── btStorage/               # 持久化种子、存储操作 journal 与 move/locate/recheck 服务
+│   ├── media/                   # HLS/DASH 媒体任务、分片下载、AES-128 解密与 FFmpeg 合并
+│   ├── plugins/                 # 外部插件清单、签名、生命周期、QuickJS 沙箱与命令
+│   ├── tuning/                  # 全局下载调优参数校验、基线合并与确定性建议
+│   ├── taskInspector.ts         # 任务检查器 DTO、限额与脱敏
+│   └── finalizeRename.ts        # beforeFinalize 改名落盘与 journal 恢复
 ├── settings/
 │   └── settingsStore.ts         # 设置 JSON 原子读写与权限控制
 ├── history/
@@ -58,6 +65,7 @@ src/server/
 │   └── types.ts                 # 历史与通知查询契约
 ├── notice/
 │   ├── policy.ts                # 通知开关、静默与任务通知内容构建
+│   ├── preferences.ts           # 静默时段、未读策略与环境默认值
 │   ├── noticeSink.ts            # 通知 sink，隔离写入失败
 │   ├── sqliteNotificationRepository.ts # 通知表、去重台账与已读
 │   └── text.ts                  # 文案截断
@@ -74,8 +82,14 @@ src/server/
 │   └── audit.ts                 # 审计写入、脱敏与分页查询
 ├── utils/
 │   └── atomicFile.ts            # 通用原子文件写入
+├── backup/                      # 离线备份、检查与恢复命令
+├── bridgeSecure/                # 远程扩展 WSS 桥、准入、协议与升级限流
+├── http/                        # HTTP 关闭编排（含 SSE 连接收尾）
+├── mdxp/                        # MDXP JSON-RPC 方法、SSE 与错误映射
+├── platform/                    # NAS 平台运行时（nas/synology/fnos）
+├── lifecycle.ts                 # 关闭编排与就绪状态
 ├── middleware/                  # 鉴权、角色校验、安全头、错误处理、异步包装
-├── routes/                      # health / config / stats / settings / history / notifications / tasks / auth / users / audit / nat / geoip / speedLimit
+├── routes/                      # health/config/stats/settings/trackers/history/notifications/tasks/taskCreate/taskStorage/torrentUpload/auth/users/audit/nat/geoip/speedLimit/media/plugins
 └── web/                         # 无构建依赖 HTML/CSS/JS
 ```
 
@@ -85,6 +99,8 @@ src/server/
 
 机器可读契约见 [`docs/openapi/headless-server.yaml`](./openapi/headless-server.yaml)。修改接口后需执行 `pnpm run docs:openapi:check` 校验 OpenAPI 3.1 结构、operationId 唯一性、路径参数、responses 与本地 `$ref`。
 
+当前 `/api` 无版本前缀，按 v1 处理；v1 内只做加法兼容，弃用周期、旧客户端兼容窗口与 `Deprecation`/`Sunset` 约定见 [`docs/api-versioning.md`](./api-versioning.md)。本文只描述接口行为，不重复版本策略。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 服务与 aria2 可达性，含 `live`、`ready` |
@@ -92,9 +108,16 @@ src/server/
 | GET | `/api/health/ready` | 就绪探针，引擎可达且未关闭返回 200，否则 503 |
 | GET | `/api/config` | 脱敏配置快照 |
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
-| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速与通知偏好 |
-| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, nat?, geoip?, speedLimit?, notifications? }` |
-| POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` |
+| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速、调优与通知偏好 |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
+| GET | `/api/settings/tuning` | 读取全局下载调优参数 |
+| PUT | `/api/settings/tuning` | 更新调优参数，body：`{ tuning }`，支持部分字段并返回 `{ settings, tuning }` |
+| GET | `/api/settings/tuning/recommendation` | 基于引擎统计、下载目录磁盘空间与当前设置返回确定性调优建议 |
+| GET | `/api/trackers` | Tracker 配置、有效列表、黑名单、健康记录、最近同步时间与设置 |
+| PUT | `/api/trackers/blacklist` | 更新黑名单并下发引擎，body：`{ blacklist }` |
+| PUT | `/api/trackers/settings` | 更新源地址/探测开关/自动同步间隔/成功率阈值 |
+| POST | `/api/trackers/probe` | 探测当前 Tracker，持久化健康状态并下发有效列表 |
+| POST | `/api/trackers/sync` | 从远程地址同步 Tracker，body：`{ url }` 或 `{ sourceUrl }` |
 | GET | `/api/nat/status` | NAT 设置、引擎端口、映射状态与能力声明 |
 | GET | `/api/nat/diagnostics` | NAT 诊断快照，含最近 20 条历史 |
 | POST | `/api/nat/diagnostics/run` | 执行一次 NAT 诊断（STUN/端口可达性/类型分类） |
@@ -123,7 +146,9 @@ src/server/
 | GET | `/api/tasks?status=all&offset=0&limit=100` | 任务分页列表，status 支持 `all/active/waiting/stopped`，返回 `{ tasks, total, query }` |
 | GET | `/api/tasks/events?status=all&offset=0&limit=100` | 任务 SSE 事件流，推送 `tasks` 分页快照 |
 | GET | `/api/tasks/:gid` | 单个任务详情，含 BT 字段 |
-| POST | `/api/tasks` | 添加任务，body：`{ uris?, torrent?, metalink?, dir?, out?, options?, duplicatePolicy? }`，三种来源互斥（torrent 可附带 uris 作为补充地址） |
+| GET | `/api/tasks/:gid/inspector` | 任务检查器详情，含 Tracker、节点、服务器、选项、地址与分片位图 |
+| POST | `/api/tasks` | 添加任务，body：`{ uris?, torrent?, metalink?, dir?, out?, options?, duplicatePolicy? }`，三种来源互斥（torrent 可附带 uris 作为补充地址）；支持 `Idempotency-Key` 请求头，同键同请求返回首次结果，同键不同请求返回 409 |
+| POST | `/api/tasks/torrent` | 原始种子二进制上传通道，`Content-Type: application/x-bittorrent` 或 `application/octet-stream`；查询参数 `dir/paused/options/name`；支持 `Idempotency-Key`；超限返回 413 |
 | POST | `/api/tasks/batch/pause` | 批量暂停，body：`{ gids }` |
 | POST | `/api/tasks/batch/resume` | 批量恢复，body：`{ gids }` |
 | POST | `/api/tasks/batch/remove` | 批量删除任务记录，body：`{ gids }` |
@@ -162,6 +187,9 @@ src/server/
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
 | POST | `/api/tasks/:gid/pause` | 暂停活动或等待任务 |
 | POST | `/api/tasks/:gid/resume` | 恢复已暂停任务 |
+| POST | `/api/tasks/:gid/storage` | 创建 BT 存储操作，body：`{ mode, directory?, name?, resume? }`，mode 支持 `move/locate/recheck`，返回 202 与操作快照 |
+| GET | `/api/tasks/:gid/storage/:operationId` | 查询存储操作阶段、进度、校验结果与错误 |
+| POST | `/api/tasks/:gid/storage/:operationId/cancel` | 取消运行中的存储操作并回滚 |
 | DELETE | `/api/tasks/:gid` | 删除活动/等待任务，或清理已停止任务记录 |
 
 鉴权头支持：
@@ -292,9 +320,12 @@ node tools/download-cli/bin/yuna-download.js list --remote --host nas.local --po
 ```bash
 YUNA_REMOTE_EXTENSION_ENABLED=1 \
 YUNA_REMOTE_EXTENSION_PUBLIC_URL=wss://nas.example.com \
+YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS=chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
 YUNA_BRIDGE_DATA_DIR=/config/bridge \
 pnpm server:start
 ```
+
+`YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 为可选精确白名单，逗号分隔；为空时不启用额外限制以保持兼容，生产环境建议显式配置。仅接受 32 位 `[a-p]` 的 `chrome-extension://` 与标准 UUID 的 `moz-extension://`，带路径、查询、片段、端口或用户信息的来源会被拒绝。
 
 操作员先创建一次性配对码：
 
@@ -329,6 +360,26 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `verifiedLength` | `number` | 已校验长度（字节） |
 | `verifyIntegrityPending` | `boolean` | 是否正在等待完整性校验 |
 
+### 任务检查器
+
+`GET /api/tasks/:gid/inspector` 返回 `{ task }`，在基础任务字段之上追加检查器数据，复用与任务详情一致的鉴权、归属与 NAS 访问校验：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `trackers` | `Array<{ uri, tier }>` | Tracker 列表，最多 100 条 |
+| `peers` | `Array<{ peerId, ip, port, amChoking, peerChoking, downloadSpeed, uploadSpeed, seeder }>` | 对等节点列表，最多 100 条 |
+| `servers` | `Array<{ index, uri, currentUri, downloadSpeed }>` | 下载服务器列表，最多 100 条 |
+| `options` | `Record<string, string>` | 安全处理后的任务选项，最多 200 条、值最多 512 字符 |
+| `uris` | `Array<{ uri, status }>` | 任务地址列表，最多 100 条 |
+| `pieces` | `{ pieceLength, numPieces, bitfield, bitfieldTruncated, completedPieces? }` | 分片位图，位图最多展示 4096 字符 |
+
+检查器会调用 `aria2.getOption`、`aria2.getPeers`、`aria2.getServers`、`aria2.getUris` 并在 `tellStatus` 中读取 Tracker 与分片信息。可选方法不可用或任务不支持时，对应字段返回空列表或省略，不影响基础任务字段。选项中的请求头、账号密码、密钥与文件路径类字段会被过滤；地址中的账号密码会被移除。列表接口不返回检查器字段，继续按基础任务 DTO 输出。
+
+```bash
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  "http://127.0.0.1:17800/api/tasks/0123456789abcdef/inspector"
+```
+
 `POST /api/tasks/:gid/select-files` 用于 BT/Magnet 任务选择要下载的文件。`indexes` 为 aria2 文件序号（从 1 开始），服务端会校验为正整数、去重后通过 `aria2.changeOption` 的 `select-file` 下发，单次最多 10000 项；空数组、0、负数、非整数均返回 400，任务不存在返回 404。
 
 ```bash
@@ -351,7 +402,25 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - `torrent`：种子文件 base64；可同时携带 `uris` 作为补充下载地址。
 - `metalink`：Metalink 文件 base64。
 
-`torrent` / `metalink` 支持可选的 `data:...;base64,` 前缀。服务端会做严格 base64 校验、空值检查和解码后体积限制（当前 64 KiB）；非法输入返回 400，超限返回 413。由于 Express 全局 JSON 体积上限为 100KB，解码后更大的种子需要后续引入专用上传通道。
+`torrent` / `metalink` 支持可选的 `data:...;base64,` 前缀。服务端会做严格 base64 校验、空值检查和解码后体积限制（当前 64 KiB）；非法输入返回 400，超限返回 413。该 JSON 通道保留 100KB 请求体上限以兼容既有客户端。
+
+大种子请使用独立二进制上传通道 `POST /api/tasks/torrent`：
+
+- `Content-Type` 仅接受 `application/x-bittorrent` 或 `application/octet-stream`（可带 charset），其他类型返回 415。
+- 请求体为 `.torrent` 原始字节；超过 `YUNA_MAX_TORRENT_UPLOAD_BYTES` 返回 413 `PAYLOAD_TOO_LARGE`，响应消息包含当前上限字节数。
+- 查询参数：`dir` 目标目录、`paused` 布尔值（映射 aria2 `pause`）、`options` JSON 对象字符串（经服务端选项策略过滤）、`name` 单文件种子输出名称。
+- 支持 `Idempotency-Key`：请求指纹由二进制摘要与查询元数据共同生成，同键同内容重放返回首次结果，同键不同内容返回 409。
+- 认证、任务归属、允许目录与 `beforeCreate` 插件语义与 `POST /api/tasks` 一致。
+
+```bash
+# 原始种子二进制上传
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/x-bittorrent" \
+  --data-binary @demo.torrent \
+  "http://127.0.0.1:17800/api/tasks/torrent?dir=/downloads&paused=true"
+```
+
+反向代理需同步放行大请求体，例如 Nginx 配置 `client_max_body_size 32m;`（或与 `YUNA_MAX_TORRENT_UPLOAD_BYTES` 对齐），并避免对上传路径做请求体缓冲以外的额外大小限制。
 
 种子任务会解析 `infoHash`，并对活动、等待、已停止任务做去重检查；`duplicatePolicy` 支持 `reuse`（默认）、`create-copy`、`use-existing`：
 
@@ -359,7 +428,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - `reuse` 且同目录、同文件选择：直接返回已有任务 GID，响应 `reused: true`。
 - 同目录已有同名输出文件或 `.aria2` 控制文件：返回 409 `BT_OUTPUT_CONFLICT`；`create-copy` 会生成 `name (copy N)` 目录。
 
-种子添加成功后会写入进程内存种子缓存（最多 200 条，不持久化），供 `batch/re-add` 在重启前复用。磁力链接继续走 `addUri`；当磁力链接包含可解析的 v1 info hash 时同样执行去重。Headless 不虚构元数据事件：客户端轮询 `GET /api/tasks/:gid`，以 `metadataReady` 变为 `true`（或 `bittorrentName` 出现）作为元数据就绪信号，并自行控制超时。
+种子添加成功后会原子写入 `$YUNA_DATA_DIR/aria2/torrents/<infoHash>.torrent`，同时保留最多 200 条进程内存缓存作为快速路径；重启后按 info hash 按需从磁盘加载，供 `batch/re-add` 与存储操作复用。单个种子文件受 `YUNA_MAX_TORRENT_UPLOAD_BYTES` 限制，超过上限拒绝写入。磁力链接继续走 `addUri`；当磁力链接包含可解析的 v1 info hash 时同样执行去重。Headless 不虚构元数据事件：客户端轮询 `GET /api/tasks/:gid`，以 `metadataReady` 变为 `true`（或 `bittorrentName` 出现）作为元数据就绪信号，并自行控制超时。
 
 批量接口统一返回逐项结果：
 
@@ -397,16 +466,67 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   http://127.0.0.1:17800/api/tasks/batch/delete-files
 ```
 
+### BT 任务存储操作
+
+Headless 支持对已完成 BT 任务执行存储变更，接口为 `/api/tasks/:gid/storage`，异步返回操作快照，通过 `GET /api/tasks/:gid/storage/:operationId` 轮询进度：
+
+| 模式 | 目标目录 | 行为 |
+| --- | --- | --- |
+| `move` | 必填 | 校验源文件完整性后搬移到目标目录，重建任务并移除旧任务；失败时回滚文件 |
+| `locate` | 必填 | 复用目标目录中已有文件，校验通过后重建任务指向新位置 |
+| `recheck` | 不需要 | 对当前文件重新做分片校验，必要时重建任务并恢复 |
+
+请求体字段：
+
+- `mode`：`move`、`locate` 或 `recheck`，其他值返回 400 `INVALID_STORAGE_MODE`。
+- `directory`：目标父目录，`move/locate` 必填并受 `YUNA_ALLOWED_DIRS` 与真实路径校验；不在白名单返回 400 `DIRECTORY_NOT_ALLOWED`。
+- `name`：可选目标任务根名称，仍会做路径分隔符、控制字符与保留名校验。
+- `resume`：可选，操作完成后是否恢复任务；缺省沿用原任务是否处于活动/等待状态。
+
+操作阶段依次为 `prepared → checking → moving → rebinding → resuming → completed`，失败为 `failed`，取消为 `cancelling → cancelled`。`state` 取 `running/success/error/cancelled`。快照包含校验分片数、搬移文件数、目标路径、新任务 GID、校验结果与错误信息。
+
+安全与状态语义：
+
+- 鉴权、任务归属与 NAS 输出权限校验与任务路由一致；只读角色返回 403。
+- 同一任务同时只允许一个运行中操作，重复创建返回 409 `STORAGE_OPERATION_CONFLICT`；任务不存在返回 404 `TASK_NOT_FOUND`。
+- 任务非 BT、状态不支持或未下载完成时返回 400/409；缺少持久化种子元数据返回 409 `TORRENT_METADATA_MISSING`。
+- 目标路径已被其他任务占用、目标已存在或存在同名控制文件时返回 409。
+- 引擎重加失败、校验失败或取消时，已搬移文件会回滚到源位置并尽力恢复原任务；种子字节在操作前后始终保留。
+- 操作 journal 原子写入 `$YUNA_DATA_DIR/aria2/storage-journal.json`；服务启动时恢复未完成操作：优先保留新任务，否则回滚文件并按需从种子重建原任务。
+
+```bash
+# 创建移动操作
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"move","directory":"/downloads/archive","resume":true}' \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/storage
+
+# 查询进度
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/storage/<operationId>
+
+# 取消操作
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/storage/<operationId>/cancel
+```
+
 ### 代理、Tracker 与历史记录
 
-`GET /api/settings` 返回 `{ settings: { proxyUrl, trackers } }`。`PUT /api/settings` 支持只提交需要修改的字段：
+`GET /api/settings` 返回 `{ settings: { proxyUrl, trackers, blacklist, sourceUrl, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications } }`。`PUT /api/settings` 支持只提交需要修改的字段：
 
 - `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`、`socks5://`、`socks5h://`。
 - `trackers`：仅允许 `udp://`、`http://`、`https://`，自动去空、去重，最多 1000 条，拒绝控制字符与换行。
+- `blacklist`：与 `trackers` 同规则校验，命中的 Tracker 不参与下发。
+- `sourceUrl`：Tracker 订阅源，仅允许 `http/https` 且不能携带账号信息。
+- `probeEnabled`：默认开启健康探测；`autoSyncHours` 默认 0（关闭），最大 720；`minSuccessRate` 默认 0.5。
 
-服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "bt-tracker": trackers.join(",") }`，aria2 应用成功后才写入设置文件；aria2 不可用时返回 502 且不会持久化。设置文件采用“临时文件 + rename”的原子写入方式，文件不存在时返回 `{ proxyUrl: "", trackers: [] }`，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
+服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "bt-tracker": 有效列表, "bt-exclude-tracker": blacklist }`，aria2 应用成功后才写入设置文件；aria2 不可用时返回 502 且不会持久化。有效列表为 `trackers` 去掉 `blacklist`，健康样本足够且成功率低于阈值时也会被过滤；全部被过滤时回退为最佳候选，避免空列表。设置文件采用“临时文件 + rename”的原子写入方式，文件不存在时返回默认设置，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
 
-`POST /api/trackers/sync` 仅接受 `http/https` 源地址，请求超时 10 秒、响应上限 1MB，按换行或逗号解析后去重校验，再走与 `PUT /api/settings` 相同的应用与持久化流程。网络失败或非 2xx 返回 502，源地址非法、响应超限或没有有效条目返回 400。
+健康状态独立写入 `$YUNA_DATA_DIR/tracker-state.json`，保存每个 Tracker 的最近样本、成功率、最近探测时间与最近同步时间；文件损坏时回退空状态。HTTP/HTTPS 探测使用 5 秒超时、最多 5 次重定向并限制读取体积；UDP 使用 BEP 15 `connect` 请求，3 秒超时，环境不支持 UDP 时记录错误但不影响进程。批量探测并发上限 8，按地址去重并受 1000 条上限约束，拒绝账号信息与 `http/https/udp` 之外的协议。
+
+`POST /api/trackers/sync` 仅接受 `http/https` 源地址，请求超时 10 秒、响应上限 1MB，按换行或逗号解析后去重校验，再走与 `PUT /api/settings` 相同的应用与持久化流程。网络失败或非 2xx 返回 502，源地址非法、响应超限或没有有效条目返回 400。`autoSyncHours > 0` 且配置 `sourceUrl` 时，服务在引擎就绪后执行首轮同步，并按间隔同步、探测与下发；关闭服务时清理定时器，失败只记录日志。
+
+`GET /api/trackers` 返回 `{ trackers, effective, blacklist, health, lastSyncAt, settings }`；`PUT /api/trackers/blacklist`、`PUT /api/trackers/settings` 与 `POST /api/trackers/probe` 均在成功后返回同一结构。
 
 `GET /api/history` 返回已停止任务，支持 `offset`/`limit`、`status` 与 `from`/`to` 时间范围；`limit` 受 `YUNA_MAX_TASK_QUERY` 限制。服务启动后按 `YUNA_HISTORY_POLL_MS` 周期采集 aria2 `tellStopped`，与持久化记录按 GID 合并并保留首次采集时间，aria2 不可用时直接返回持久化记录。
 
@@ -430,7 +550,7 @@ pnpm run server:restore -- /config/backups/yuna-backup.tar.gz --yes
 
 归档包含 `manifest.json` 与 `payload/`，逐文件记录 SHA-256；默认导出设置、历史、通知、媒体、插件、NAT、GeoIP 与 NAS 目录配置，默认排除认证状态、插件 secrets、桥接凭据、审计日志与下载文件。恢复默认只输出计划，`--yes` 才写入；恢复后需要重启服务。
 
-通知在任务进入 `complete`/`error` 终态时生成，幂等键为 `task:<gid>:<category>`；重复采集不会重复写入。通知默认不展示 `silent` 记录（`silence=exclude`），可通过 `silence=include/only` 查询。`YUNA_NOTICE_*` 提供初始默认值，Web UI 的持久化偏好会覆盖启用、完成、失败与静默开关；分类关闭时不写入新通知，静默记录保留但不计入未读数。通知写入异常只记录日志，不阻断下载主流程。通知 SSE 复用现有事件流帧格式，按 1 秒轮询通知表增量推送。
+通知在任务进入 `complete`/`error` 终态时生成，幂等键为 `task:<gid>:<category>`；重复采集不会重复写入。通知默认不展示 `silent` 记录（`silence=exclude`），可通过 `silence=include/only` 查询。`YUNA_NOTICE_*` 提供初始默认值，Web UI 的持久化偏好会覆盖启用、完成、失败、系统、插件、静默、聚合时长、静默时段与未读策略；分类关闭时不写入新通知，静默记录保留但不计入未读数。静默时段按服务器本地时间生效，支持 `start > end` 跨越午夜，开始等于结束视为未配置窗口；静默窗口只抑制系统通知展示，通知记录仍按未读策略保留。未读策略中 `unreadPolicy.byDefault=false` 时新通知直接标记已读，`unreadPolicy.silentUnread=false` 时静默通知不保留未读状态。系统分类覆盖 `engine`/`tracker`/`task-add`，插件分类覆盖 `plugin`；`durationSec` 用于系统与插件重复通知的聚合去重窗口。通知写入异常只记录日志，不阻断下载主流程。通知 SSE 复用现有事件流帧格式，按 1 秒轮询通知表增量推送。
 
 调用 `POST /api/tasks/clear-stopped` 或删除已停止任务时，会同步清理对应历史任务；通知与终态事件去重台账独立保留。
 
@@ -472,7 +592,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 ### NAT / GeoIP / 限速
 
-NAT、GeoIP 与限速模块已抽离到 `src/server/core/{nat,geoip,speedLimit}`，路由分别由 `createNatRouter`、`createGeoIpRouter`、`createSpeedLimitRouter` 导出。三者只依赖注入接口，不引用 Electron、`Aria2Application` 或 nodeServer 单例；服务装配层挂载到 `/api` 后即可使用上表接口。
+NAT、GeoIP 与限速模块位于 `src/server/core/{nat,geoip,speedLimit}`，路由分别由 `createNatRouter`、`createGeoIpRouter`、`createSpeedLimitRouter` 导出。三者只依赖注入接口，不引用 Electron、`Aria2Application` 或 nodeServer 单例；启动装配在 `src/server/index.ts` 中创建服务，`createApp` 在认证与 `operator/admin` 守卫之后把路由挂载到 `/api`，`YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS` 分别透传给对应服务。
 
 ```bash
 # NAT 状态与一次诊断
@@ -509,6 +629,20 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - 限速：`getSettings`、`saveSettings`、`rpc.changeGlobalOption`、`isEngineReady`，可选 `isVideoAppRunning`/`now`/`tickMs`；双档、日程、`turtle` 与自适应语义直接复用桌面 `SpeedLimitController`。
 
 `PUT /api/speed-limit` 的 body 支持 `{ base?, alt?, turtle?, auto? }`；`auto` 支持 `schedule`（`enabled/from/to/days`）、`videoApp`（`enabled/processNames`）与 `adaptive`（`enabled/linkDown/linkUp/headroomPercent`）。非法字段返回 `400 INVALID_SPEED_LIMIT`。
+
+### 全局下载调优
+
+`tuning` 覆盖全局并发、分段、连接、缓存、文件分配、BT 节点、做种与全局限速基线，默认值采用 aria2 的默认取值：`maxConcurrentDownloads=5`、`split=5`、`maxConnectionPerServer=1`、`minSplitSize=20MiB`、`diskCache=16MiB`、`fileAllocation=prealloc`、`btMaxPeers=55`、`btRequestPeerSpeedLimit=50KiB/s`、`seedRatio=1`、`seedTime=0`、`maxOverallDownloadLimit=0`、`maxOverallUploadLimit=0`。旧设置文件缺失 `tuning` 时自动补默认值；字段越界或类型错误返回 `400 INVALID_TUNING`。
+
+`PUT /api/settings/tuning` 接受 `{ tuning }` 部分补丁；也兼容 `PUT /api/settings` 的 `tuning` 字段。服务端校验后通过 `aria2.changeGlobalOption` 下发全部调优项，引擎成功后才持久化，失败返回 502 且不写入设置文件。
+
+限速优先级：`speedLimit` 的 `max-overall-download-limit` / `max-overall-upload-limit` 是即时生效值；`tuning` 的同名项是基线。某个方向存在生效限速时，设置更新不会覆盖该方向的即时值；限速为 0（不限速）时由限速下发逻辑补入调优基线。
+
+`GET /api/settings/tuning/recommendation` 返回 `{ tuning, stats, disk, recommendations, generatedAt }`。建议仅由当前统计、磁盘空间与设置确定：等待队列超过并发上限时建议提高并发；`split` 大于每服务器连接上限时建议提高上限；活动任务较多时建议提高磁盘缓存与 BT 节点上限；做种比例与时长为 0 时建议设置做种比例。引擎不可用时 `stats` 为 `null`，仅返回设置与磁盘层面的建议，不使用随机值。
+
+`disk` 由服务端对 `downloadDir` 执行磁盘空间探测得到，结构为 `{ path, totalBytes, freeBytes, freeRatio }`。探测只读取目标目录所在文件系统的容量信息，不写入、不创建目录；目录不存在、权限不足或当前平台不支持时 `disk` 为 `null`，接口仍返回 200，其他建议照常生成。
+
+磁盘建议为确定性规则且同一时刻只给出一条：可用比例低于 5% 或可用空间低于 2 GiB 视为低空间，若当前文件分配模式不是 `none`，建议改为 `none`，原因包含剩余空间大小与百分比；可用空间不低于 50 GiB 且可用比例不低于 20% 视为空间充足，若当前分配模式为 `none`，建议改为 `prealloc`。低空间优先且不会与空间充足建议同时出现；磁盘缓存属于内存缓存，不受磁盘空间阈值约束。Web UI 的“下载调优”面板可编辑并保存全部字段，展示下载目录的剩余/总空间与比例，逐条展示建议原因并支持一键应用；探测失败时显示“磁盘探测不可用”，不影响其他建议。
 
 ## 4. 环境变量
 
@@ -558,9 +692,10 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_TLS_KEY_FILE` | 空 | TLS 私钥；与证书必须同时配置 |
 | `YUNA_TRUST_PROXY` | `false` | 可信代理，支持 `loopback` 或逗号分隔 IP |
 | `YUNA_REQUIRE_AUTH` | 空 | 设为 `1` 时本机回环也强制操作员令牌 |
-| YUNA_REMOTE_EXTENSION_ENABLED | alse | 是否启用远程浏览器扩展 WSS 安全桥 |
-| YUNA_REMOTE_EXTENSION_PUBLIC_URL | 空 | 公开 ws/wss 地址；启用远程桥时必填 |
-| YUNA_BRIDGE_DATA_DIR | $YUNA_DATA_DIR/bridge | 远程桥实例与凭据目录 |
+| `YUNA_REMOTE_EXTENSION_ENABLED` | `false` | 是否启用远程浏览器扩展 WSS 安全桥 |
+| `YUNA_REMOTE_EXTENSION_PUBLIC_URL` | 空 | 公开 ws/wss 地址；启用远程桥时必填 |
+| `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` | 空 | 扩展来源精确白名单，逗号分隔；为空时不启用额外限制 |
+| `YUNA_BRIDGE_DATA_DIR` | `$YUNA_DATA_DIR/bridge` | 远程桥实例与凭据目录 |
 | `YUNA_DOWNLOAD_DIR` | `./downloads` | 默认下载目录 |
 | `YUNA_ALLOWED_DIRS` | 默认目录 | 允许写入的目录白名单，逗号分隔 |
 | `YUNA_ARIA2_RPC_URL` | `http://127.0.0.1:6800/jsonrpc` | aria2 JSON-RPC 地址 |
@@ -568,6 +703,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_ARIA2_TIMEOUT_MS` | `5000` | RPC 超时 |
 | `YUNA_MAX_TASKS_PER_ADD` | `50` | 单次添加任务上限 |
 | `YUNA_MAX_TASK_QUERY` | `200` | 单次查询上限 |
+| `YUNA_MAX_TORRENT_UPLOAD_BYTES` | `33554432` | 原始种子上传上限（字节），区间 1 MiB ~ 256 MiB，非法值回退默认 |
 | `YUNA_ALLOW_URL_SCHEMES` | `http,https,ftp,magnet` | 允许的下载协议 |
 | `YUNA_DATA_DIR` | `./data` | 数据目录 |
 | `YUNA_SETTINGS_FILE` | `$YUNA_DATA_DIR/server-settings.json` | 代理/Tracker 设置文件路径 |
@@ -578,12 +714,20 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_NOTICE_ENABLED` | `true` | 任务通知总开关 |
 | `YUNA_NOTICE_TASK_COMPLETE` | `true` | 任务完成通知开关 |
 | `YUNA_NOTICE_TASK_ERROR` | `true` | 任务失败通知开关 |
+| `YUNA_NOTICE_SYSTEM` | `true` | 系统通知开关（engine/tracker/task-add） |
+| `YUNA_NOTICE_PLUGIN` | `true` | 插件通知开关 |
 | `YUNA_NOTICE_SILENT` | `false` | 通知静默模式：保留记录但不计入未读、默认不展示 |
+| `YUNA_NOTICE_DURATION_SEC` | `5` | 系统与插件通知默认聚合去重时长（秒） |
+| `YUNA_NOTICE_SILENT_HOURS_ENABLED` | `false` | 初始静默时段开关，Web UI 持久化偏好可覆盖 |
+| `YUNA_NOTICE_SILENT_HOURS_START` | `22:00` | 初始静默时段开始时间 `HH:mm` |
+| `YUNA_NOTICE_SILENT_HOURS_END` | `07:00` | 初始静默时段结束时间 `HH:mm`，支持跨越午夜 |
+| `YUNA_NOTICE_UNREAD_BY_DEFAULT` | `true` | 新通知默认未读；关闭后新通知直接标记已读 |
+| `YUNA_NOTICE_SILENT_UNREAD` | `true` | 静默通知保留未读状态 |
 | `YUNA_NOTIFICATION_LIMIT` | `500` | 通知最大保留条数 |
 | `YUNA_NOTIFICATION_RETENTION_DAYS` | `90` | 通知保留天数 |
-| `YUNA_NAT_DIAGNOSTICS_FILE` | `$YUNA_DATA_DIR/nat-diagnostics.json` | NAT 诊断持久化文件；由服务装配层注入 `NatDiagnosticsStore` |
+| `YUNA_NAT_DIAGNOSTICS_FILE` | `$YUNA_DATA_DIR/nat-diagnostics.json` | NAT 诊断持久化文件；启动装配注入 `NatDiagnosticsStore` |
 | `YUNA_GEOIP_DB_FILE` | `$YUNA_DATA_DIR/geoip-database.txt` | GeoIP 本地数据库路径；缺失或损坏时查询回退为 `none` |
-| `YUNA_SPEED_LIMIT_TICK_MS` | `60000` | 限速日程重算周期；装配层作为 `tickMs` 注入 |
+| `YUNA_SPEED_LIMIT_TICK_MS` | `60000` | 限速日程重算周期；启动装配作为 `tickMs` 注入 |
 | `YUNA_FFMPEG_PATH` | 自动探测 | Headless 媒体合并使用的 FFmpeg 路径；未设置时依次查找 PATH 与常见安装目录 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
 
@@ -673,7 +817,7 @@ docker compose up --build
 - 卷：`./downloads` 映射下载目录，`./data/aria2` 保存 aria2 会话文件，`./data/server` 保存代理/Tracker 设置与下载历史。
 - 架构：ARM64/x86_64 均可使用 `node:24-bookworm-slim`，aria2 由 Debian 包提供。
 - 反向代理：如需 HTTPS，在 NAS 网关或反向代理中终止 TLS，并把 `17800` 作为上游。
-- 权限：容器内以 root 运行以便写入挂载目录；如 NAS 需要指定 UID/GID，可在 compose 中增加 `user: "1000:1000"` 并调整目录权限。
+- 权限：`Dockerfile` 以 `node` 用户运行，通常对应 UID/GID `1000:1000`；宿主机需把 `downloads`、`data/aria2`、`data/server` 调整为该用户可写，或在 compose 中为 `server` 与 `aria2` 覆盖 `user: "<uid>:<gid>"`。
 
 ### 7.1 NAS 认证模式
 
@@ -711,16 +855,16 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 
 目录与文件校验会规范化绝对路径、拒绝 `..`、校验真实路径、拒绝符号链接，并叠加平台 ACL；平台 API 失败时拒绝访问。Synology/fnOS 原生的安装、权限、健康检查、卸载与回滚边界见 `deploy/nas/synology/README.md` 与 `deploy/nas/fnos/README.md`。
 
-## 8. 已知阻塞与下一阶段
+## 8. 已知限制与下一阶段
 
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
-2. **BT/Magnet 全链路已补齐主链路**：当前支持种子/Metalink 添加、infoHash 去重、输出冲突拒绝、批量暂停/恢复/删除、等待队列移动、重加/重下、停止做种与受目录白名单约束的文件删除。仍未迁移：磁力元数据预取事件流（Headless 仅提供轮询就绪信号）、持久化种子缓存（当前为进程内存）、BT 存储操作日志与桌面端通知；外部插件运行时已在第 10 节落地。种子/Metalink 载荷受全局 100KB JSON 上限约束，解码后上限 64KiB。
-3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。通知偏好 UI 已支持启用、完成、失败与静默；尚未迁移：桌面端系统通知通道、系统/插件分类开关、静默时段、完整下载元数据（tracker/peer/文件级统计）与跨进程通知总线。NAT 诊断、GeoIP 与限速核心已抽离为 Headless 可注入服务，但路由注册、环境变量解析与装配层接线仍待统一接入。
+2. **BT/Magnet 主链路与存储操作已落地**：当前支持种子/Metalink 添加、infoHash 去重、输出冲突拒绝、批量暂停/恢复/删除、等待队列移动、重加/重下、停止做种、受目录白名单约束的文件删除，以及 `move/locate/recheck` 存储操作、JSON 操作 journal 与启动恢复；种子按 infoHash 原子写入 `$YUNA_DATA_DIR/aria2/torrents/`，重启后按需加载。仍未迁移：磁力元数据预取事件流（Headless 仅提供轮询就绪信号）与桌面端通知；外部插件运行时已在第 10 节落地。JSON 通道仍受全局 100KB 请求体与 64KiB 解码上限约束；大种子改走 `POST /api/tasks/torrent` 原始二进制通道（默认 32 MiB，可配置）。
+3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。通知偏好 UI 已支持启用、完成、失败、系统、插件、静默、聚合时长、静默时段与未读策略，并接入插件通知与 Tracker 同步失败的系统通知；尚未迁移：桌面端系统通知通道与跨进程通知总线。NAT 诊断、GeoIP 与限速服务已在启动装配中创建、注入并挂载到 `/api`，环境变量由 `config.ts` 解析。
 4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计、任务/历史/通知归属隔离，以及 Web UI 登录门与 operator/admin 管理页。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token。
 5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
 6. **MDXP**：已实现自有协议的任务管理子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 
-下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 补齐 NAT/GeoIP/限速装配层接线 → 增加筛选与文件级历史、系统/插件通知分类与静默时段、多用户令牌与 MDXP 媒体能力。
+下一阶段建议顺序：先抽出配置与路径接口 → 让现有 handler 依赖 `DownloadCore` → 增加历史筛选、活动明细与 MDXP 媒体能力。
 
 ## 9. 媒体能力（Headless P2）
 
@@ -776,10 +920,10 @@ curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 `createMediaService` 接收 `directoryPolicy`，并可注入以下依赖：`taskStore`、`segmentEngine`、`ffmpegPath`、`ffmpegRunner`、`now`、`probeManifest`、`resolvePlan`、`allowPrivateHosts`、`resolveHost`、`limits`、`onFinished`。
 
 - `directoryPolicy`：复用 `src/server/core/directoryPolicy` 的目录白名单与真实路径校验。
-- `taskStore`：JSON 任务持久化；未注入时仅内存保存。装配层可使用 `createJsonMediaTaskStore(path)`，建议路径 `$YUNA_DATA_DIR/media-tasks.json`。重启后未结束任务会标记为 `failed` 且 `interrupted: true`，可手动重试。
+- `taskStore`：JSON 任务持久化；未注入时仅内存保存。启动装配使用 `createJsonMediaTaskStore($YUNA_DATA_DIR/media-tasks.json)`。重启后未结束任务会标记为 `failed` 且 `interrupted: true`，可手动重试。
 - `segmentEngine`：默认 HTTP 分段引擎，支持 Range、超时、取消与单分片大小限制；测试可注入假实现。
 - `ffmpegPath` / `ffmpegRunner`：显式传 `null` 表示 FFmpeg 缺失；缺省时按 `YUNA_FFMPEG_PATH`、PATH、常见目录解析。
-- `allowPrivateHosts` / `resolveHost`：默认拒绝私网与 DNS 解析到私网的地址；仅在可信内网部署时由装配层显式开启。
+- `allowPrivateHosts` / `resolveHost`：默认拒绝私网与 DNS 解析到私网的地址；仅在可信内网部署时通过构造选项显式开启，当前启动装配未开启。
 
 ### 9.3 能力边界
 
@@ -811,7 +955,9 @@ pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "s
 
 - 支持目录、`.zip`、`.yunaext` 安装；包内必须有 `plugin.json`，清单基础字段与桌面外部插件一致（`apiVersion: 2`、`id`、`version`、`hooks`、`permissions`、`optionalPermissions`、`config`、`engines`、`hostPermissions`、`main`、`rules`、`commands`）。非 `.zip`/`.yunaext` 的插件包扩展名直接拒绝。
 - `commands` 在桌面字段基础上扩展 `public`、`params`、`result`：`public` 默认 `false`；`params`/`result` 为受控 JSON Schema 子集（object/array/string/number/integer/boolean、required、additionalProperties、items、min/max、enum），拒绝未知关键字与危险属性名。
-- 安装包默认必须提供 Ed25519 签名 `plugin.sig`，签名载荷绑定 `keyId + id + version + digest`，摘要排除 `plugin.sig` 本身。仅测试或显式迁移场景可通过管理器构造参数 `allowUnsigned: true` 或环境变量 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放开。
+- 新安装与更新默认必须提供 Ed25519 签名 `plugin.sig`，签名载荷绑定 `keyId + id + version + digest`，摘要排除 `plugin.sig` 本身。仅测试或显式迁移场景可通过管理器构造参数 `allowUnsigned: true` 或环境变量 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放开。
+- 签名策略只作用于安装与更新；升级前已持久化且带未签名记录的插件仍会加载，并在诊断中标记为未签名，便于逐步迁移。
+- Headless 安装入口只接受服务器本地 `sourcePath`（目录、`.zip`、`.yunaext`），不提供远程市场索引、URL 下载或注册表安装入口。
 - 信任根默认只使用代码内置只读锚（`BUILTIN_TRUST_ANCHOR`），不读取文件、环境变量或 cwd；管理器可通过 `trustedKeys` 或 `trustAnchor` 显式注入可信公钥，属于显式部署/测试注入而非路径回退。
 - `engines` 只允许 `yuna`：非 Yuna 引擎字段或缺少 `yuna` 的清单在解析阶段直接拒绝并返回 `PLUGIN_ENGINE_UNSUPPORTED`，不提供别名或静默兼容；`engines.yuna` 在清单校验阶段验证 semver 范围，安装/更新时按宿主版本复核，不满足返回 `PLUGIN_ENGINE_INCOMPATIBLE`。
 - `hostPermissions` 在清单阶段解析并在 `http` 能力调用时强制执行；`<all_urls>`、通配协议/主机被视为高风险，诊断中返回 `hostPermissionRisk`。
@@ -848,12 +994,23 @@ pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "s
 - `dispatchOnError(context)`：执行 `onError`。
 - `handleTaskSnapshot(task, previousStatus?)`：任务状态从未终态进入 `complete`/`error` 时自动分发；相同状态不会重复触发。
 
-各方法均返回被隔离的 `errors`，调用方无需 `try/catch` 单个插件。装配层可在 `DownloadCore.addTasks` 前后以及任务终态采集处调用分发器；`src/server/core/downloadCore` 不包含任何插件硬编码。
+各方法均返回被隔离的 `errors`，调用方无需 `try/catch` 单个插件。当前启动装配中，任务路由在 `core.addTasks` 前调用 `dispatchBeforeCreate`；`src/server/index.ts` 的终态回调在任务进入 `complete`/`error` 时调用 `dispatchAfterComplete`/`dispatchOnError`，再经 finalize journal 应用改名；`handleTaskSnapshot` 作为统一入口供其他装配复用，当前启动装配未使用。`src/server/core/downloadCore` 不包含任何插件硬编码。
 
 ```ts
 const manager = createHeadlessPluginManager({
   baseDir: path.join(config.dataDir, 'plugins'),
-  notify: (pluginId, event) => noticeSink.publish(pluginId, event),
+  notify: (pluginId, event) => {
+    const now = Date.now();
+    historyStore.emitNotification({
+      sourceKey: `plugin:${pluginId}:${event.title}:${now}`,
+      category: 'plugin',
+      severity: event.level ?? 'info',
+      title: event.title,
+      body: event.body,
+      gid: '',
+      createTime: now,
+    });
+  },
 });
 
 const before = await manager.dispatchBeforeCreate({
@@ -864,7 +1021,7 @@ const before = await manager.dispatchBeforeCreate({
 });
 const gids = await core.addTasks({ ...before.request, uris: before.request.uris });
 
-// 任务进入终态后
+// 若使用统一入口，可在任务进入终态后调用；当前启动装配直接调用 dispatchAfterComplete/dispatchOnError
 await manager.handleTaskSnapshot(task, previousStatus);
 ```
 
@@ -886,11 +1043,7 @@ yuna.commands.register('echo', function (payload) {
 
 ### 10.5 路由契约
 
-路由工厂只导出 `createPluginsRouter(deps)` 与 `PluginsRouteService`/`PluginsRouteDeps` 接口，不修改全局 `app`。装配时必须挂载在既有鉴权之后，例如：
-
-```ts
-app.use('/api', auth, createPluginsRouter({ plugins: manager }));
-```
+路由工厂只导出 `createPluginsRouter(deps)` 与 `PluginsRouteService`/`PluginsRouteDeps` 接口，不修改全局 `app`。当前装配由 `createApp` 在 `app.use('/api', auth)` 之后把插件路由加入受保护路由，并对 `/api/plugins` 施加 `operator/admin` 守卫；路由工厂本身不负责鉴权。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -924,9 +1077,9 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 ### 10.6 边界与测试
 
-- 当前不包含远程插件市场自动更新、跨插件命令调用宿主操作或插件级定时器；命令只通过 `yuna.commands.register` 暴露。
+- 当前不包含远程插件市场浏览、自动更新或市场索引安装，也不包含跨插件命令调用宿主操作或插件级定时器；安装只接受服务器本地路径，命令只通过 `yuna.commands.register` 暴露。
 - `http` 能力不会绕过 `hostPermissions`；未声明网络作用域时拒绝访问。
-- 签名校验、完整性复核、权限差异与可选权限语义复用桌面纯逻辑；Electron 专属的 `safeStorage`、用户数据目录、系统通知与 FFmpeg 管理器已替换为 Headless 实现。
+- 签名校验、完整性复核、权限差异与可选权限语义复用桌面纯逻辑；Electron 专属的 `safeStorage`、用户数据目录与 FFmpeg 管理器已替换为 Headless 实现；插件通知转发到 Headless 通知 sink（写入 Web UI 通知），不接桌面系统通知通道。
 - 定向测试：
 
 ```bash

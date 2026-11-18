@@ -10,6 +10,11 @@ info:
     `Authorization: Bearer <token>` 或 `x-yuna-token` 请求头。
     使用会话 Cookie 发起写请求时需要满足同源校验，CSRF 拒绝返回 `403 CSRF_REJECTED`。
     统一错误结构为 `{ "error": { "code": string, "message": string } }`。
+
+    版本策略：当前 `/api` 无版本前缀，按 v1 处理；v1 内只做加法兼容，
+    破坏性变更通过 `/api/v2` 或新的协议版本发布；弃用周期、旧客户端兼容窗口与
+    `Deprecation`/`Sunset` 约定见 `docs/api-versioning.md`。
+    `info.version` 表示 API 契约版本，与应用版本相互独立。
 servers:
   - url: http://127.0.0.1:17800
     description: 本地默认监听地址
@@ -650,8 +655,10 @@ paths:
     post:
       tags: [tasks]
       operationId: createTask
-      summary: 添加下载任务
-      description: torrent、metalink、uris 三种来源互斥；torrent 可附带 uris 作为补充地址。
+      summary: 创建下载任务
+      description: torrent、metalink、uris 三种来源互斥；torrent 可附加 uris 作为备用地址。传入 Idempotency-Key 后，同键同请求返回首次结果，同键不同请求返回 409。
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 }, description: 创建任务幂等键，缓存 10 分钟 }
       requestBody:
         required: true
         content:
@@ -670,6 +677,48 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 相同 Idempotency-Key 对应了不同请求内容
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/tasks/torrent:
+    post:
+      tags: [tasks]
+      operationId: uploadTorrentTask
+      summary: 上传原始种子文件创建任务
+      description: |
+        以原始二进制提交 .torrent 文件，绕过全局 JSON 100KB 限制，默认上限 32 MiB。
+        仅接受 application/x-bittorrent 与 application/octet-stream；其他类型返回 415，
+        超过上限返回 413 PAYLOAD_TOO_LARGE。查询参数 options 需为 JSON 对象字符串，
+        并经由服务端选项策略过滤；paused=true 时映射为 aria2 pause 选项。
+        支持 Idempotency-Key，指纹由请求体二进制摘要与查询元数据组成。
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 }, description: 创建任务幂等键，缓存 10 分钟 }
+        - { name: dir, in: query, required: false, schema: { type: string }, description: 目标目录，受服务端允许目录校验 }
+        - { name: paused, in: query, required: false, schema: { type: boolean }, description: 是否以暂停状态添加 }
+        - { name: options, in: query, required: false, schema: { type: string }, description: JSON 对象字符串，受限的 aria2 选项 }
+        - { name: name, in: query, required: false, schema: { type: string }, description: 单文件种子的可选输出名称 }
+      requestBody:
+        required: true
+        content:
+          application/x-bittorrent:
+            schema: { type: string, format: binary }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: 种子任务创建结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskCreateTorrentResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/InternalError' }
   /api/tasks/events:
     get:
@@ -727,6 +776,28 @@ paths:
                 properties:
                   gid: { type: string }
                   removed: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{gid}/inspector:
+    get:
+      tags: [tasks]
+      operationId: getTaskInspector
+      summary: 读取任务检查器详情
+      description: 返回基础任务字段以及 Tracker、对等节点、下载服务器、安全选项、任务地址与分片位图；可选数据缺失时返回空列表或省略字段。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+      responses:
+        '200':
+          description: 任务检查器详情
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [task]
+                properties:
+                  task: { $ref: '#/components/schemas/TaskInspector' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1000,6 +1071,74 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{gid}/storage:
+    post:
+      tags: [tasks]
+      operationId: createTaskStorageOperation
+      summary: 创建 BT 任务存储操作
+      description: |
+        为已完成的 BT 任务创建 move、locate 或 recheck 操作。move 将选中文件搬到目标目录并重建任务；
+        locate 复用目标目录中已有文件并重建任务；recheck 重新校验当前文件。操作异步执行，
+        返回 202 与操作快照，通过查询接口轮询 phase/state。同一任务只允许一个运行中操作。
+        目标目录必须位于允许目录白名单内；种子元数据缺失、目标冲突或任务状态不支持时返回 409。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskStorageCreateRequest' }
+      responses:
+        '202':
+          description: 操作已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskStorageStartResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+  /api/tasks/{gid}/storage/{operationId}:
+    get:
+      tags: [tasks]
+      operationId: getTaskStorageOperation
+      summary: 查询 BT 存储操作
+      description: 返回操作阶段、进度、校验结果、新任务 GID 或错误信息。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+        - { name: operationId, in: path, required: true, schema: { type: string, pattern: '^[0-9a-zA-Z-]{1,128}$' } }
+      responses:
+        '200':
+          description: 操作快照
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskStorageOperationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/tasks/{gid}/storage/{operationId}/cancel:
+    post:
+      tags: [tasks]
+      operationId: cancelTaskStorageOperation
+      summary: 取消 BT 存储操作
+      description: 请求取消运行中的操作；取消后执行器回滚已搬移文件并恢复原任务。已结束操作返回 409。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+        - { name: operationId, in: path, required: true, schema: { type: string, pattern: '^[0-9a-zA-Z-]{1,128}$' } }
+      responses:
+        '200':
+          description: 取消结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskStorageCancelResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/history:
     get:
       tags: [history]
@@ -1241,6 +1380,12 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ServerSettingsPatch' }
+            examples:
+              notificationPreferences:
+                value:
+                  notifications:
+                    silentHours: { enabled: true, start: '22:30', end: '07:00' }
+                    unreadPolicy: { byDefault: true, silentUnread: false }
       responses:
         '200':
           description: 更新后的设置
@@ -1254,6 +1399,64 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '502': { $ref: '#/components/responses/BadGateway' }
+  /api/settings/tuning:
+    get:
+      tags: [settings]
+      operationId: getTuningSettings
+      summary: 获取全局下载调优参数
+      description: 仅操作员或管理员可调用。
+      responses:
+        '200':
+          description: 调优参数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tuning]
+                properties: { tuning: { $ref: '#/components/schemas/TuningSettings' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [settings]
+      operationId: updateTuningSettings
+      summary: 更新全局下载调优参数
+      description: 支持部分字段更新，越界参数返回 400。调优值作为限速基线，限速服务生效时即时值优先。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tuning: { $ref: '#/components/schemas/TuningSettingsPatch' }
+      responses:
+        '200':
+          description: 更新后的设置与调优参数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settings, tuning]
+                properties:
+                  settings: { $ref: '#/components/schemas/ServerSettings' }
+                  tuning: { $ref: '#/components/schemas/TuningSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+  /api/settings/tuning/recommendation:
+    get:
+      tags: [settings]
+      operationId: getTuningRecommendation
+      summary: 获取调优建议
+      description: 基于当前引擎统计、下载目录磁盘空间与调优设置生成确定性建议；引擎或磁盘探测不可用时对应字段为 null，其余建议照常返回。
+      responses:
+        '200':
+          description: 调优建议
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/TuningRecommendationList' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/settings/directories:
     get:
       tags: [settings]
@@ -1278,15 +1481,19 @@ paths:
       tags: [settings]
       operationId: syncTrackers
       summary: 从远程地址同步 Tracker
-      description: 仅操作员或管理员可调用；源地址仅支持 http/https。
+      description: 仅操作员或管理员可调用；源地址仅支持 http/https，可使用 url 或 sourceUrl 字段。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [url]
-              properties: { url: { type: string, format: uri } }
+              properties:
+                url: { type: string, format: uri }
+                sourceUrl: { type: string, format: uri }
+              anyOf:
+                - required: [url]
+                - required: [sourceUrl]
       responses:
         '200':
           description: 同步后的设置
@@ -1300,6 +1507,72 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '502': { $ref: '#/components/responses/BadGateway' }
+  /api/trackers:
+    get:
+      tags: [settings]
+      operationId: getTrackerStatus
+      summary: 查询 Tracker 状态
+      description: 仅操作员或管理员可调用；返回配置、有效列表、黑名单与健康记录。
+      responses:
+        '200':
+          description: Tracker 状态
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/TrackerStatus' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/trackers/blacklist:
+    put:
+      tags: [settings]
+      operationId: updateTrackerBlacklist
+      summary: 更新 Tracker 黑名单
+      description: 仅操作员或管理员可调用；写入后立即下发引擎。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackerBlacklistPatch' }
+      responses:
+        '200':
+          description: 更新后的 Tracker 状态
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/TrackerStatus' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+  /api/trackers/settings:
+    put:
+      tags: [settings]
+      operationId: updateTrackerSettings
+      summary: 更新 Tracker 选项
+      description: 仅操作员或管理员可调用；支持源地址、探测开关、自动同步间隔与成功率阈值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackerOptionsPatch' }
+      responses:
+        '200':
+          description: 更新后的 Tracker 状态
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/TrackerStatus' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+  /api/trackers/probe:
+    post:
+      tags: [settings]
+      operationId: probeTrackers
+      summary: 探测 Tracker 健康
+      description: 仅操作员或管理员可调用；探测结果持久化并下发有效列表。
+      responses:
+        '200':
+          description: 探测后的 Tracker 状态
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/TrackerStatus' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/media:
     get:
       tags: [media]
@@ -2121,6 +2394,14 @@ components:
       description: 请求参数非法
       content:
         application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    PayloadTooLarge:
+      description: 请求体超过服务端上限
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    UnsupportedMediaType:
+      description: 请求内容类型不受支持
+      content:
+        application/json: { schema: { $ref: '#/components/schemas/Error' } }
     Unauthorized:
       description: 认证缺失或失败
       content:
@@ -2269,12 +2550,18 @@ components:
             pollMs: { type: integer }
         notifications:
           type: object
-          required: [enabled, taskComplete, taskError, silent, limit, retentionDays]
+          required:
+            [enabled, taskComplete, taskError, system, plugin, silent, durationSec, limit, retentionDays]
           properties:
             enabled: { type: boolean }
             taskComplete: { type: boolean }
             taskError: { type: boolean }
+            system: { type: boolean }
+            plugin: { type: boolean }
             silent: { type: boolean }
+            durationSec: { type: integer, minimum: 1, maximum: 86400 }
+            silentHours: { $ref: '#/components/schemas/NotificationSilentHours' }
+            unreadPolicy: { $ref: '#/components/schemas/NotificationUnreadPolicy' }
             limit: { type: integer }
             retentionDays: { type: integer }
         auth:
@@ -2457,6 +2744,58 @@ components:
         errorCode: { type: string }
         errorMessage: { type: string }
         files: { type: array, items: { $ref: '#/components/schemas/TaskFile' } }
+    TaskTracker:
+      type: object
+      required: [uri, tier]
+      properties:
+        uri: { type: string }
+        tier: { type: integer }
+    TaskPeer:
+      type: object
+      required: [peerId, ip, port, amChoking, peerChoking, downloadSpeed, uploadSpeed, seeder]
+      properties:
+        peerId: { type: string }
+        ip: { type: string }
+        port: { type: integer }
+        amChoking: { type: boolean }
+        peerChoking: { type: boolean }
+        downloadSpeed: { type: integer, format: int64 }
+        uploadSpeed: { type: integer, format: int64 }
+        seeder: { type: boolean }
+    TaskServer:
+      type: object
+      required: [index, uri, currentUri, downloadSpeed]
+      properties:
+        index: { type: integer }
+        uri: { type: string }
+        currentUri: { type: string }
+        downloadSpeed: { type: integer, format: int64 }
+    TaskUri:
+      type: object
+      required: [uri, status]
+      properties:
+        uri: { type: string }
+        status: { type: string }
+    TaskPieces:
+      type: object
+      required: [pieceLength, numPieces, bitfield, bitfieldTruncated]
+      properties:
+        pieceLength: { type: integer, format: int64 }
+        numPieces: { type: integer }
+        bitfield: { type: string }
+        bitfieldTruncated: { type: boolean }
+        completedPieces: { type: integer }
+    TaskInspector:
+      allOf:
+        - $ref: '#/components/schemas/Task'
+        - type: object
+          properties:
+            trackers: { type: array, items: { $ref: '#/components/schemas/TaskTracker' } }
+            peers: { type: array, items: { $ref: '#/components/schemas/TaskPeer' } }
+            servers: { type: array, items: { $ref: '#/components/schemas/TaskServer' } }
+            options: { type: object, additionalProperties: { type: string } }
+            uris: { type: array, items: { $ref: '#/components/schemas/TaskUri' } }
+            pieces: { $ref: '#/components/schemas/TaskPieces' }
     BtDuplicatePolicy:
       type: string
       enum: [reuse, create-copy, use-existing]
@@ -2577,6 +2916,71 @@ components:
         successCount: { type: integer }
         failedCount: { type: integer }
         deletedFileCount: { type: integer }
+    TaskStorageMode:
+      type: string
+      enum: [move, locate, recheck]
+    TaskStoragePhase:
+      type: string
+      enum: [prepared, checking, moving, rebinding, resuming, completed, failed, cancelling, cancelled]
+    TaskStorageState:
+      type: string
+      enum: [running, success, error, cancelled]
+    TaskStorageVerification:
+      type: object
+      required: [complete, checkedPieces, totalPieces, validPieces, missingFiles, invalidFiles]
+      properties:
+        complete: { type: boolean }
+        checkedPieces: { type: integer }
+        totalPieces: { type: integer }
+        validPieces: { type: integer }
+        missingFiles: { type: array, items: { type: string } }
+        invalidFiles: { type: array, items: { type: string } }
+    TaskStorageOperation:
+      type: object
+      required: [id, taskId, mode, phase, state, checkedPieces, totalPieces, validPieces, movedFiles, totalFiles, path, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        taskId: { type: string }
+        mode: { $ref: '#/components/schemas/TaskStorageMode' }
+        phase: { $ref: '#/components/schemas/TaskStoragePhase' }
+        state: { $ref: '#/components/schemas/TaskStorageState' }
+        checkedPieces: { type: integer }
+        totalPieces: { type: integer }
+        validPieces: { type: integer }
+        movedFiles: { type: integer }
+        totalFiles: { type: integer }
+        path: { type: string }
+        newGid: { type: string }
+        verification: { $ref: '#/components/schemas/TaskStorageVerification' }
+        error: { type: string }
+        resumeFailed: { type: boolean }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+    TaskStorageCreateRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: '#/components/schemas/TaskStorageMode' }
+        directory: { type: string, description: '目标目录，move/locate 必填，受允许目录校验' }
+        name: { type: string, description: '可选目标任务根名称，仅对根名称生效' }
+        resume: { type: boolean, description: '操作完成后是否恢复任务，缺省沿用原状态' }
+    TaskStorageStartResult:
+      type: object
+      required: [operationId, operation]
+      properties:
+        operationId: { type: string }
+        operation: { $ref: '#/components/schemas/TaskStorageOperation' }
+    TaskStorageOperationResult:
+      type: object
+      required: [operation]
+      properties:
+        operation: { $ref: '#/components/schemas/TaskStorageOperation' }
+    TaskStorageCancelResult:
+      type: object
+      required: [operationId, cancelled]
+      properties:
+        operationId: { type: string }
+        cancelled: { type: boolean }
     HistoryStatusFilter:
       type: string
       enum: [all, complete, error, removed]
@@ -2639,7 +3043,7 @@ components:
         updatedAt: { type: [integer, 'null'], format: int64 }
     NotificationCategory:
       type: string
-      enum: [task-complete, task-error, task-add, engine, tracker]
+      enum: [task-complete, task-error, task-add, engine, tracker, plugin]
     NotificationSeverity:
       type: string
       enum: [info, warning, error]
@@ -2822,33 +3226,213 @@ components:
         alt: { $ref: '#/components/schemas/SpeedLimitProfilePatch' }
         turtle: { $ref: '#/components/schemas/TurtleState' }
         auto: { $ref: '#/components/schemas/SpeedLimitAutoPatch' }
+    NotificationSilentHours:
+      type: object
+      description: |
+        静默时段按服务器本地时间生效，区间为左闭右开。
+        `start` 大于 `end` 表示跨越午夜；`start` 等于 `end` 视为未配置静默窗口。
+      required: [enabled, start, end]
+      properties:
+        enabled: { type: boolean }
+        start: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' }
+        end: { type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' }
+    NotificationUnreadPolicy:
+      type: object
+      description: |
+        `byDefault=false` 时新通知直接标记已读；`silentUnread=false` 时静默通知不保留未读状态。
+      required: [byDefault, silentUnread]
+      properties:
+        byDefault: { type: boolean }
+        silentUnread: { type: boolean }
     NotificationSettings:
       type: object
-      required: [enabled, taskComplete, taskError, silent]
+      required:
+        [enabled, taskComplete, taskError, system, plugin, silent, durationSec, silentHours, unreadPolicy]
       properties:
         enabled: { type: boolean }
         taskComplete: { type: boolean }
         taskError: { type: boolean }
+        system: { type: boolean }
+        plugin: { type: boolean }
         silent: { type: boolean }
+        durationSec: { type: integer, minimum: 1, maximum: 86400 }
+        silentHours: { $ref: '#/components/schemas/NotificationSilentHours' }
+        unreadPolicy: { $ref: '#/components/schemas/NotificationUnreadPolicy' }
+    NotificationSettingsPatch:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        taskComplete: { type: boolean }
+        taskError: { type: boolean }
+        system: { type: boolean }
+        plugin: { type: boolean }
+        silent: { type: boolean }
+        durationSec: { type: integer, minimum: 1, maximum: 86400 }
+        silentHours: { $ref: '#/components/schemas/NotificationSilentHours' }
+        unreadPolicy: { $ref: '#/components/schemas/NotificationUnreadPolicy' }
+    TrackerProbeSample:
+      type: object
+      required: [at, ok, latencyMs]
+      properties:
+        at: { type: integer, minimum: 0 }
+        ok: { type: boolean }
+        latencyMs: { type: integer, minimum: 0 }
+    TrackerHealthEntry:
+      type: object
+      required:
+        [url, transport, reachable, status, latencyMs, lastError, lastProbeAt, successRate, samples]
+      properties:
+        url: { type: string }
+        transport: { type: string, enum: [http, https, udp] }
+        reachable: { type: boolean }
+        status: { type: integer, minimum: 0 }
+        latencyMs: { type: integer, minimum: 0 }
+        lastError: { type: string }
+        lastProbeAt: { type: integer, minimum: 0 }
+        successRate: { type: number, minimum: 0, maximum: 1 }
+        samples:
+          type: array
+          items: { $ref: '#/components/schemas/TrackerProbeSample' }
+    TrackerStatus:
+      type: object
+      required: [trackers, effective, blacklist, health, lastSyncAt, settings]
+      properties:
+        trackers: { type: array, maxItems: 1000, items: { type: string } }
+        effective: { type: array, maxItems: 1000, items: { type: string } }
+        blacklist: { type: array, maxItems: 1000, items: { type: string } }
+        health:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/TrackerHealthEntry' }
+        lastSyncAt: { type: [integer, 'null'], minimum: 0 }
+        settings: { $ref: '#/components/schemas/ServerSettings' }
+    TrackerBlacklistPatch:
+      type: object
+      required: [blacklist]
+      properties:
+        blacklist: { type: array, maxItems: 1000, items: { type: string } }
+    TrackerOptionsPatch:
+      type: object
+      properties:
+        sourceUrl: { type: string, format: uri }
+        probeEnabled: { type: boolean }
+        autoSyncHours: { type: integer, minimum: 0, maximum: 720 }
+        minSuccessRate: { type: number, minimum: 0, maximum: 1 }
+    TuningSettings:
+      type: object
+      required:
+        [maxConcurrentDownloads, split, maxConnectionPerServer, minSplitSize, diskCache, fileAllocation, btMaxPeers, btRequestPeerSpeedLimit, seedRatio, seedTime, maxOverallDownloadLimit, maxOverallUploadLimit]
+      properties:
+        maxConcurrentDownloads: { type: integer, minimum: 1, maximum: 128 }
+        split: { type: integer, minimum: 1, maximum: 64 }
+        maxConnectionPerServer: { type: integer, minimum: 1, maximum: 64 }
+        minSplitSize: { type: integer, minimum: 1048576, maximum: 1073741824 }
+        diskCache: { type: integer, minimum: 0, maximum: 1073741824 }
+        fileAllocation: { type: string, enum: [none, prealloc, trunc, falloc] }
+        btMaxPeers: { type: integer, minimum: 0, maximum: 2048 }
+        btRequestPeerSpeedLimit: { type: integer, minimum: 0, maximum: 104857600 }
+        seedRatio: { type: number, minimum: 0, maximum: 100 }
+        seedTime: { type: integer, minimum: 0, maximum: 525600 }
+        maxOverallDownloadLimit: { type: integer, minimum: 0, maximum: 1073741824 }
+        maxOverallUploadLimit: { type: integer, minimum: 0, maximum: 1073741824 }
+    TuningSettingsPatch:
+      type: object
+      properties:
+        maxConcurrentDownloads: { type: integer, minimum: 1, maximum: 128 }
+        split: { type: integer, minimum: 1, maximum: 64 }
+        maxConnectionPerServer: { type: integer, minimum: 1, maximum: 64 }
+        minSplitSize: { type: integer, minimum: 1048576, maximum: 1073741824 }
+        diskCache: { type: integer, minimum: 0, maximum: 1073741824 }
+        fileAllocation: { type: string, enum: [none, prealloc, trunc, falloc] }
+        btMaxPeers: { type: integer, minimum: 0, maximum: 2048 }
+        btRequestPeerSpeedLimit: { type: integer, minimum: 0, maximum: 104857600 }
+        seedRatio: { type: number, minimum: 0, maximum: 100 }
+        seedTime: { type: integer, minimum: 0, maximum: 525600 }
+        maxOverallDownloadLimit: { type: integer, minimum: 0, maximum: 1073741824 }
+        maxOverallUploadLimit: { type: integer, minimum: 0, maximum: 1073741824 }
+    TuningRecommendation:
+      type: object
+      required: [field, currentValue, recommendedValue, reason]
+      properties:
+        field:
+          type: string
+          enum:
+            [maxConcurrentDownloads, split, maxConnectionPerServer, minSplitSize, diskCache, fileAllocation, btMaxPeers, btRequestPeerSpeedLimit, seedRatio, seedTime, maxOverallDownloadLimit, maxOverallUploadLimit]
+        currentValue:
+          oneOf:
+            - { type: number }
+            - { type: string }
+        recommendedValue:
+          oneOf:
+            - { type: number }
+            - { type: string }
+        reason: { type: string }
+    TuningStats:
+      type: object
+      required: [downloadSpeed, uploadSpeed, numActive, numWaiting, numStopped, numStoppedTotal]
+      properties:
+        downloadSpeed: { type: integer, format: int64 }
+        uploadSpeed: { type: integer, format: int64 }
+        numActive: { type: integer }
+        numWaiting: { type: integer }
+        numStopped: { type: integer }
+        numStoppedTotal: { type: integer }
+    DiskSpace:
+      type: object
+      required: [path, totalBytes, freeBytes, freeRatio]
+      properties:
+        path: { type: string }
+        totalBytes: { type: integer, format: int64 }
+        freeBytes: { type: integer, format: int64 }
+        freeRatio: { type: number, minimum: 0, maximum: 1 }
+    TuningRecommendationList:
+      type: object
+      required: [tuning, disk, recommendations, generatedAt]
+      properties:
+        tuning: { $ref: '#/components/schemas/TuningSettings' }
+        stats:
+          oneOf:
+            - { $ref: '#/components/schemas/TuningStats' }
+            - { type: 'null' }
+        disk:
+          oneOf:
+            - { $ref: '#/components/schemas/DiskSpace' }
+            - { type: 'null' }
+        recommendations:
+          type: array
+          items: { $ref: '#/components/schemas/TuningRecommendation' }
+        generatedAt: { type: integer, format: int64 }
     ServerSettings:
       type: object
-      required: [proxyUrl, trackers, nat, geoip, speedLimit, notifications]
+      required:
+        [proxyUrl, trackers, blacklist, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications]
       properties:
         proxyUrl: { type: string }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
+        blacklist: { type: array, maxItems: 1000, items: { type: string } }
+        sourceUrl: { type: string, format: uri }
+        probeEnabled: { type: boolean }
+        autoSyncHours: { type: integer, minimum: 0, maximum: 720 }
+        minSuccessRate: { type: number, minimum: 0, maximum: 1 }
         nat: { $ref: '#/components/schemas/NatSettings' }
         geoip: { $ref: '#/components/schemas/GeoIpSettings' }
         speedLimit: { $ref: '#/components/schemas/SpeedLimitSettings' }
+        tuning: { $ref: '#/components/schemas/TuningSettings' }
         notifications: { $ref: '#/components/schemas/NotificationSettings' }
     ServerSettingsPatch:
       type: object
       properties:
         proxyUrl: { type: string }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
+        blacklist: { type: array, maxItems: 1000, items: { type: string } }
+        sourceUrl: { type: string, format: uri }
+        probeEnabled: { type: boolean }
+        autoSyncHours: { type: integer, minimum: 0, maximum: 720 }
+        minSuccessRate: { type: number, minimum: 0, maximum: 1 }
         nat: { type: object, additionalProperties: true }
         geoip: { type: object, additionalProperties: true }
         speedLimit: { $ref: '#/components/schemas/SpeedLimitSettingsPatch' }
-        notifications: { $ref: '#/components/schemas/NotificationSettings' }
+        tuning: { $ref: '#/components/schemas/TuningSettingsPatch' }
+        notifications: { $ref: '#/components/schemas/NotificationSettingsPatch' }
     DirectoryEntry:
       type: object
       required: [name, path, kind]

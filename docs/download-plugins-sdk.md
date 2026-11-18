@@ -118,6 +118,64 @@ Headless 命令支持 `public`、`params` 与 `result`：
 
 `params`/`result` 使用受控 JSON Schema 子集；未知关键字、`__proto__`/`constructor`/`prototype`、超深嵌套会被拒绝。
 
+### 4.1 任务操作（operations）
+
+清单可声明 `operations`，桌面端会将其展示在下载任务右键菜单的「插件操作」子菜单中。每个操作必须引用已声明的 `commands[].id`；`id` 在插件内唯一，只允许小写字母、数字、`.`、`_`、`-`。
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `id` | 是 | 操作标识，插件内唯一 |
+| `title` | 是 | 菜单展示标题 |
+| `description` | 否 | 操作说明 |
+| `command` | 是 | 关联的命令标识，必须存在于 `commands` |
+| `statuses` | 否 | 可应用的任务状态；缺省表示全部状态 |
+| `params` | 否 | 参数约束；缺省时点击立即执行 |
+
+`statuses` 取值：`active`、`waiting`、`paused`、`complete`、`error`、`removed`。
+
+`params` 仅支持对象子集：`type` 固定为 `object`，`properties` 内字段类型为 `string` / `number` / `integer` / `boolean`，可声明 `enum`、`default`、`minimum`、`maximum`、`minLength`、`maxLength`；`required` 引用已声明字段；`additionalProperties` 可选。嵌套对象、数组与未知关键字会被拒绝。
+
+```json
+{
+  "id": "inspect-task",
+  "title": "Inspect task",
+  "description": "Return a short summary of the selected task.",
+  "command": "inspect",
+  "statuses": ["active", "waiting", "paused", "complete", "error"],
+  "params": {
+    "type": "object",
+    "properties": {
+      "note": { "type": "string", "title": "Note", "maxLength": 120 }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}
+```
+
+执行时命令处理器收到的载荷为：
+
+```ts
+interface PluginOperationPayload {
+  task: {
+    gid: string;
+    name: string;
+    status: string;
+    dir: string;
+    filePath: string;
+    infoHash: string;
+    totalLength: number;
+    completedLength: number;
+    errorCode: string;
+    errorMessage: string;
+    createdAt: number;
+  };
+  params: Record<string, string | number | boolean>;
+}
+```
+
+无 `params` 的操作点击后直接执行；有 `params` 时先弹出参数表单，校验通过后执行。桌面端仅展示启用插件中命令仍存在的操作，执行期间会显示加载状态并在结束后刷新任务列表。
+
 ## 5. 安装与验证
 
 Headless 默认只接受受信任密钥签名的包；开发环境可通过 `allowUnsigned` 或 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放行未签名包。桌面与 Headless 共用同一份清单、包格式、摘要与签名载荷。

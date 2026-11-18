@@ -34,16 +34,20 @@
 
 - 媒体下载默认拒绝私网与回环主机，客户端解析结果参与校验；本地开发可显式开启。
 - 插件 HTTP 能力按 `hostPermissions` 与私网拦截执行。
-- 远程市场索引要求 HTTPS，限制大小、重定向、超时与回滚；索引与包均校验签名与密钥生命周期。
+- 桌面端远程市场索引要求 HTTPS，限制大小、重定向、超时与回滚；索引与包均校验签名与密钥生命周期。Headless 不提供远程市场或 URL/注册表安装入口，插件只从服务器本地路径安装。
 - 下载 URL 允许用户配置的私网地址，这是自建 NAS/内网下载的既有能力；部署方应通过网络 ACL 与认证限制入口。
 - Tracker 源地址允许内网地址，供私有 Tracker 分发；仅 operator/admin 可写。
 - `X-Forwarded-For` 只在显式配置 `YUNA_TRUST_PROXY` 时生效；未配置时忽略客户端伪造头，避免限流与审计 IP 污染。
+- 远程扩展桥校验扩展来源格式：Chromium 必须为 32 位 `[a-p]` 扩展 ID，Firefox 必须为标准 UUID 形式的 `moz-extension` 主机名；带路径、查询、片段、端口或用户信息的来源一律拒绝。
+- `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 可配置准入白名单（逗号分隔），仅放行精确匹配的 `chrome-extension://<id>` 或 `moz-extension://<uuid>` 来源，其余返回 `403 origin-not-allowed`。默认空值表示不启用额外白名单以保持既有部署兼容，生产环境建议显式配置。
+- 远程扩展桥在 WebSocket 升级最前执行预认证限流：按 socket `remoteAddress` 维护滑动窗口，单 IP 每分钟 30 次、全局每分钟 300 次；单 IP 超限锁定 60 秒、全局超限锁定 30 秒，被拒绝时返回 `429 Too Many Requests` 与 `Retry-After`，不进入准入与握手。
+- 升级限流只使用 socket 的 `remoteAddress`，不读取 `X-Forwarded-For`，避免客户端伪造绕过；反向代理部署时该地址通常是代理地址，所有客户端共享同一配额，需要在代理层单独限流或保证来源地址透传。
 
 ## 5. 插件与市场
 
-- 外部插件默认必须签名；签名缺失、无效、不受信任、密钥撤销或过期均拒绝加载。
+- 外部插件的新安装与更新默认必须签名；签名缺失、无效、不受信任、密钥撤销或过期均拒绝安装/更新。升级前已持久化的未签名插件仍可加载，并由诊断标记，便于逐步迁移。
 - 信任锚只读，打包环境不读取环境变量或 cwd；轮换通过发布新版本完成。
-- 市场索引、缓存与插件包统一使用 `notBefore`/`notAfter`/`revokedAt` 生命周期。
+- 桌面端市场索引、缓存与插件包统一使用 `notBefore`/`notAfter`/`revokedAt` 生命周期；Headless 只在安装/更新本地插件包时执行签名校验，不含市场索引与远程包下载。
 - 插件运行在 QuickJS 沙箱，能力声明、授权、HTTP 私网拦截与 FFmpeg 参数校验仍然生效。
 
 ## 6. 日志与审计
@@ -60,7 +64,7 @@
 | Tracker 源可为内网地址 | 私有 Tracker 列表分发 | 仅 operator/admin；超时与大小限制 |
 | 未配置可信代理时忽略转发头 | 防止伪造 IP | 反向代理部署时显式配置可信代理 |
 | 历史签名与读取存在本地 TOCTOU | 本地文件系统能力 | 受控安装目录与操作系统 ACL |
-| 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记 `Unsigned`；新安装与更新默认拒绝 |
+| 未签名历史插件仍可加载 | 兼容迁移 | 诊断标记未签名（Headless 为 `missing`）；新安装与更新默认拒绝 |
 | 依赖审计中危项 | 官方 registry 快照 `2026-11-17`：critical 0、high 0、moderate 23、low 2 | 中危按发布节奏继续升级；每次发布执行 `pnpm run security:audit` 并归档，出现 critical/high 时阻断 |
 
 ### 7.1 依赖治理
@@ -81,6 +85,7 @@
 - `src/server/__tests__/csrf.test.ts`、`authRoutes.test.ts`：Cookie 会话与 CSRF。
 - `src/server/__tests__/plugins.signature.test.ts`、`pluginCli.test.ts`：签名、撤销、离线市场。
 - `src/server/__tests__/backupService.test.ts`：备份排除秘密与恢复校验。
+- `src/server/bridgeSecure/__tests__/upgradeRateLimiter.test.ts`：升级预认证限流窗口、锁定、全局配额与地址归一化。
 
 ## 9. 发布前检查
 

@@ -211,7 +211,7 @@ docker tag yuna-headless-server:pre-<时间戳> yuna-headless-server:local
 docker compose up -d --force-recreate
 ```
 
-- 当前没有自动数据库迁移与版本校验；升级前必须备份 `data/` 与 `downloads/`。
+- 当前没有跨版本数据目录迁移与镜像版本校验；升级前必须备份 `data/` 与 `downloads/`。
 - 回滚到旧版本时不要混用新版本写入的数据目录。
 
 ## 4. 群晖与 fnOS
@@ -437,7 +437,8 @@ Headless 主机目录与容器路径：
 
 | 文件 | 说明 |
 | --- | --- |
-| `server-settings.json` | 代理、Tracker、NAT、GeoIP、限速设置 |
+| `server-settings.json` | 代理、Tracker、黑名单、探测选项、NAT、GeoIP、限速设置 |
+| `tracker-state.json` | Tracker 健康样本、成功率、最近探测与同步时间 |
 | `server-history.json` / `server-history.db` | 历史 JSON 镜像与 SQLite 库 |
 | `operator-token` | 操作员令牌 |
 | `device-tokens.json` | 设备令牌摘要 |
@@ -627,8 +628,9 @@ df -h .
 - 群晖/fnOS 真实设备、网关字段与 ACL 仍需实机验证（backlog `DC-MIG-005`）。
 - 备份恢复、数据库结构版本与损坏恢复已实现，跨大版本仍要求先升级服务再恢复（`DC-MIG-096`）。
 - 日志轮转、诊断包与指标接口未实现（`DC-MIG-098`）。
-- API 版本与兼容策略未落地（`DC-MIG-119`）；升级前先备份，避免跨版本复用数据目录。
+- API 版本与兼容策略见 [`docs/api-versioning.md`](./api-versioning.md)（`DC-MIG-119`）；升级前先备份，避免跨版本复用数据目录。
 - 插件只支持 Yuna 自有生态与 `engines.yuna`，不承诺外部插件格式互通。
+- Headless 插件安装只接受服务器本地路径（目录、`.zip`、`.yunaext`），不提供远程市场、URL 下载或注册表安装；新安装与更新默认要求签名，升级前已存在的未签名记录仍会加载并在诊断中标记。
 - 桌面安装包未签名/未公证，Docker 镜像未附 SBOM；见 [`docs/download-center-release.md`](./download-center-release.md) 第 8 节。
 - Docker 镜像不含 FFmpeg，媒体合并需自行提供。
 - NAS 模式不启用内置 TLS，由平台网关终止。
@@ -642,6 +644,8 @@ df -h .
 
 ## 11. 相关文档
 
+- 常见问题与排障：[`docs/download-center-faq.md`](./download-center-faq.md)
+- API 版本与弃用策略：[`docs/api-versioning.md`](./api-versioning.md)
 - 发布物料与合规：[`docs/download-center-release.md`](./download-center-release.md)
 - Headless API、环境变量、安全模型与限制：[`docs/headless-server.md`](./headless-server.md)
 - 剩余任务、验收门禁与范围外说明：[`docs/download-center-migration-backlog.md`](./download-center-migration-backlog.md)
