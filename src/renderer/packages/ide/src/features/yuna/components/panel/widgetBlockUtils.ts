@@ -430,7 +430,7 @@ export function buildWidgetSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
 }
 
 /**
@@ -520,7 +520,7 @@ export function buildStreamingSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:var(--surface,transparent);}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
 }
 
 /**
