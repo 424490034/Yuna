@@ -64,10 +64,19 @@ jest.mock('../../../../filee/EngineManager', () => ({
   cancelFileeEngineInstall: jest.fn(() => true),
   removeFileeEngine: jest.fn(async () => undefined),
 }));
+// info 设置响应会按需读取格式化补全模型，此处只关心目录字段，桩为空选择避免拉入完整 IDE 会话闭包
+jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
+  resolveIdeAuxiliaryModelSelection: jest.fn(() => null),
+}));
 // info electron shell 桩：记录在文件夹中显示调用
 jest.mock('electron', () => ({
   shell: { showItemInFolder: jest.fn() },
-  app: { getPath: jest.fn(() => '/tmp'), isPackaged: false },
+  app: {
+    getPath: jest.fn(() => '/tmp'),
+    isPackaged: false,
+    // bootstrapUserData 在非打包态会重定向 userData，桩需提供 setPath
+    setPath: jest.fn(),
+  },
 }));
 
 import { assertInstallDirUsable, updateFileeSettings } from '../../../../filee/fileeSettings';

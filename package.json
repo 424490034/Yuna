@@ -215,7 +215,8 @@
       "__tests__/helpers/",
       "ci/superpowers/",
       "build/",
-      "release/"
+      "release/",
+      "tools/download-cli/tests/"
     ],
     "transform": {
       "\\.(ts|tsx|js|jsx)$": [
