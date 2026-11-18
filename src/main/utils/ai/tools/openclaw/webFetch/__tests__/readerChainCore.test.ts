@@ -240,14 +240,14 @@ describe('runReaderChain 远端超时有界', () => {
       ...baseOptions,
       firecrawlEnabled: true,
       remoteTimeoutMs: 500,
-      overallTimeoutMs: 10,
+      overallTimeoutMs: 5,
     };
     const result = await runReaderChain(
       options,
       deps({
         // 本地首级耗时超过整体预算，把剩余预算压到 0
         readability: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          await new Promise((resolve) => setTimeout(resolve, 50));
           return null;
         },
         firecrawl: async () => ok('firecrawl', 'remote text'),
