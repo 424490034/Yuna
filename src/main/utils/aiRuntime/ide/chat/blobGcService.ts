@@ -316,3 +316,17 @@ export function resetBlobCleanupSchedulerForTest(): void {
   runningSessionsRoots.clear();
   pendingForcedRuns.clear();
 }
+
+/**
+ * 等待在途清理结束（测试用，避免跨用例并发清扫干扰）
+ * @param timeoutMs 等待上限
+ */
+export async function waitForBlobCleanupIdleForTest(timeoutMs = 10000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (runningSessionsRoots.size > 0) {
+    if (Date.now() > deadline) {
+      throw new Error('blob 清理等待超时');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}

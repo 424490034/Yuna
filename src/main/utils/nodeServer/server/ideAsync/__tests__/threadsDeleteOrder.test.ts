@@ -24,7 +24,10 @@ import {
   BlobRegistry,
   blobStoreDirForSessionsRoot,
 } from '../../../../aiRuntime/ide/chat/blobRegistryCore';
-import { resetBlobCleanupSchedulerForTest } from '../../../../aiRuntime/ide/chat/blobGcService';
+import {
+  resetBlobCleanupSchedulerForTest,
+  waitForBlobCleanupIdleForTest,
+} from '../../../../aiRuntime/ide/chat/blobGcService';
 import { StoreStorageKey } from '../../../../../consts';
 
 /** chatRpc 调用参数形状（只保留本用例所需字段） */
@@ -152,7 +155,8 @@ async function until(cond: () => boolean, timeoutMs = 30000): Promise<void> {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await waitForBlobCleanupIdleForTest();
   clearIdeChatStore();
   clearWindowRootsForTest();
   resetBlobCleanupSchedulerForTest();
