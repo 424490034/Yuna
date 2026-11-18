@@ -157,6 +157,10 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
   // info 开机动画闸门：本次应用运行仅首个 IDE 窗口携带放行参数，其余窗口不再播放
   url.searchParams.set(BOOT_ANIM_URL_PARAM, claimBootAnimPlayback() ? '1' : '0');
   ideWin.loadURL(url.toString());
+  // info 启动后台市场刷新/更新检查（off 模式跳过，失败静默；不阻塞窗口显示）
+  void import('../../aiRuntime/ide/plugins/PluginManagerService')
+    .then((mod) => mod.scheduleMarketplaceAutoUpdate())
+    .catch(() => undefined);
   ideWin.once('ready-to-show', () => {
     ideWin.show();
     ideWin.focus();

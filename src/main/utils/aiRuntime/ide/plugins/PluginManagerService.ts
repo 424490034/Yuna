@@ -42,6 +42,7 @@ import {
   pluginViewFromEntry,
   validateMarketplacePluginInstall,
   type MarketplaceManifestData,
+  type PluginInstallStage,
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
@@ -57,10 +58,19 @@ import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signatu
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import {
   buildUpgradePreviewRows,
+  classifyVersionChange,
   resolveUpgradeScopes,
   type InstalledPluginRef,
   type UpgradePreviewRow,
 } from './pluginUpgradeCore';
+import {
+  runMarketplaceAutoUpdate,
+  selectStaleMarketplaceNames,
+  type MarketplaceAutoUpdateMode,
+  type MarketplaceAutoUpdateResult,
+  type MarketplaceUpdateRow,
+} from './marketplaceAutoUpdate';
+import { configurePluginInstallJobProviders } from './pluginInstallJobs';
 import { configurePluginHookEntriesProvider } from '../hooks/hooksService';
 import { toHookConfigEntries } from './pluginHooksProvider';
 import { configurePluginMcpToolDelegate } from './pluginToolRuntime';
@@ -71,6 +81,7 @@ import {
   loadKnownMarketplaces,
   migrateLegacyMarketplaces,
   refreshAllMarketplaces,
+  refreshMarketplaceByName,
   removeMarketplaceByName,
   type KnownMarketplaceEntry,
   type LegacyMarketplaceRecord,
@@ -208,6 +219,36 @@ export function setPluginMcpOverride(serverId: string, override: PluginMcpOverri
   pluginStore.set(StoreStorageKey.IdeYunaPluginMcpOverrides, map as unknown as Record<string, unknown>);
 }
 
+/** 读取市场自动更新模式（缺省 notify：启动检查并提示） */
+export function getMarketplaceAutoUpdateMode(): MarketplaceAutoUpdateMode {
+  const raw = pluginStore.get(StoreStorageKey.IdeYunaPluginAutoUpdate);
+  return raw === 'off' || raw === 'auto' ? raw : 'notify';
+}
+
+/** 写入市场自动更新模式 */
+export function setMarketplaceAutoUpdateMode(mode: MarketplaceAutoUpdateMode): void {
+  pluginStore.set(StoreStorageKey.IdeYunaPluginAutoUpdate, mode);
+}
+
+/** 最近一次自动更新执行状态（无记录返回 null） */
+let lastMarketplaceAutoUpdateStatus: {
+  /** 执行模式 */
+  mode: MarketplaceAutoUpdateMode;
+  /** 完成时间 */
+  checkedAt: number;
+  /** 探测到的更新 */
+  updates: MarketplaceUpdateRow[];
+  /** 已升级条目 */
+  upgraded: MarketplaceUpdateRow[];
+  /** 失败条数 */
+  failedCount: number;
+} | null = null;
+
+/** 读取最近一次自动更新状态 */
+export function getMarketplaceAutoUpdateStatus(): typeof lastMarketplaceAutoUpdateStatus {
+  return lastMarketplaceAutoUpdateStatus;
+}
+
 /** 用户插件根（自定义优先，回落默认） */
 export function getUserPluginsRoot(): string {
   const snapshot = readSnapshot();
@@ -308,6 +349,67 @@ configurePluginHookEntriesProvider((workspaceRoot) => toHookConfigEntries(worksp
 configurePluginMcpToolDelegate(async ({ server, tool, args }) => {
   const result = await McpClientRuntime.callTool(server, tool, args);
   return result.content;
+});
+// info 安装任务接入真实安装管线（市场安装带阶段/取消；本地目录直装复用同一任务表）
+configurePluginInstallJobProviders({
+  runner: async (params, ctx) => {
+    if (params.marketplaceName) {
+      const result = await installFromMarketplace({
+        marketplaceName: params.marketplaceName,
+        pluginName: params.pluginName,
+        scope: params.scope,
+        workspaceRoot: params.workspaceRoot ?? null,
+        ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+        ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+        signal: ctx.signal,
+        onStage: ctx.onPhase,
+      });
+      if (!result.ok) {
+        throw new Error(result.error ?? 'plugin-install-failed');
+      }
+      return;
+    }
+    const result = await installPluginFromDirectoryWithTrust({
+      sourceDir: params.pluginName,
+      scope: params.scope,
+      ...(params.yunaWinId ? { yunaWinId: params.yunaWinId } : {}),
+      ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+    });
+    if (!result.ok) {
+      throw new Error(result.error ?? 'plugin-install-failed');
+    }
+  },
+  hasPreviousInstall: async (params) => {
+    if (params.marketplaceName) {
+      const installed = await scanInstalledPlugins(params.yunaWinId);
+      return installed.some(
+        (item) =>
+          item.marketplaceName === params.marketplaceName &&
+          item.pluginName === params.pluginName &&
+          item.scope === params.scope,
+      );
+    }
+    const root =
+      params.scope === 'project' ? await getProjectPluginsRoot(params.yunaWinId) : getUserPluginsRoot();
+    if (!root) {
+      return false;
+    }
+    try {
+      const stat = await fs.stat(path.join(root, path.basename(params.pluginName)));
+      return stat.isDirectory();
+    } catch {
+      return false;
+    }
+  },
+  onSettled: (job) => {
+    bumpPluginDiscoveryVersion();
+    if (job.status === 'succeeded') {
+      // info 安装成功广播面板刷新（多窗口同步），失败/取消由调用窗口自行更新
+      void import('../../../routerWin/ide/yunaAppWindow')
+        .then((mod) => mod.broadcastToYunaWindows('yuna-shell:pluginsChanged'))
+        .catch(() => undefined);
+    }
+  },
 });
 
 /** 目录内读取插件摘要（多形态清单；不可识别返回 null） */
@@ -832,6 +934,7 @@ export async function upgradeMarketplacePlugin(params: {
   workspaceRoot: string | null;
   yunaWinId?: string;
   allowUntrusted?: boolean;
+  trustedKeys?: readonly PluginTrustedKey[];
 }): Promise<{ ok: boolean; error?: string; installDir?: string }> {
   const installed = await scanInstalledPlugins(params.yunaWinId);
   const resolved = resolveUpgradeScopes({
@@ -850,6 +953,7 @@ export async function upgradeMarketplacePlugin(params: {
       scope,
       workspaceRoot: params.workspaceRoot,
       ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
+      ...(params.trustedKeys ? { trustedKeys: params.trustedKeys } : {}),
     });
     if (!result.ok) {
       return result;
@@ -957,6 +1061,8 @@ export async function installFromMarketplace(params: {
   allowUntrusted?: boolean;
   trustedKeys?: readonly PluginTrustedKey[];
   requireSignature?: boolean;
+  onStage?: (stage: PluginInstallStage) => void;
+  signal?: AbortSignal;
 }): Promise<{ ok: boolean; error?: string; installDir?: string }> {
   try {
     const r = await installMarketplacePlugin({
@@ -967,6 +1073,8 @@ export async function installFromMarketplace(params: {
       ...(params.allowUntrusted === true ? { allowUntrusted: true } : {}),
       ...(params.trustedKeys ? { trustedKeys: params.trustedKeys } : {}),
       ...(params.requireSignature === true ? { requireSignature: true } : {}),
+      ...(params.onStage ? { onStage: params.onStage } : {}),
+      ...(params.signal ? { signal: params.signal } : {}),
     });
     // info 项目域安装登记项目根索引（跨项目引用保护数据源）
     if (params.scope === 'project') {
@@ -1040,6 +1148,139 @@ async function renameMarketplaceInstallMeta(fromName: string, toName: string): P
     }
   }
   bumpPluginDiscoveryVersion();
+}
+
+/**
+ * 刷新超过时效的市场（默认 24 小时；单个市场失败不阻断）。
+ * @param options 时效窗口与当前时间（测试注入）
+ * @returns 实际刷新数量
+ */
+export async function refreshStaleMarketplaces(options: { staleMs?: number; now?: number } = {}): Promise<number> {
+  const entries = Object.values(loadKnownMarketplaces()).map((entry) => ({
+    name: entry.name,
+    lastSyncedAt: entry.lastSyncedAt,
+  }));
+  const names = selectStaleMarketplaceNames(entries, options);
+  let refreshed = 0;
+  for (const name of names) {
+    try {
+      await refreshMarketplaceByName(name);
+      refreshed += 1;
+    } catch {
+      // info 单个市场刷新失败保持旧缓存，下次再试
+    }
+  }
+  if (refreshed > 0) {
+    bumpPluginDiscoveryVersion();
+  }
+  return refreshed;
+}
+
+/**
+ * 列出当前可升级的市场插件（目录版本高于已安装版本）。
+ * @param yunaWinId 调用窗口 id（项目插件根按窗口解析）
+ * @returns 升级行（市场 + 插件 + 域 + 版本）
+ */
+export async function listMarketplaceUpdates(yunaWinId?: string): Promise<MarketplaceUpdateRow[]> {
+  const installed = await scanInstalledPlugins(yunaWinId);
+  const marketplaces = loadKnownMarketplaces();
+  const rows: MarketplaceUpdateRow[] = [];
+  const seen = new Set<string>();
+  for (const record of installed) {
+    if (!record.marketplaceName || !record.version) {
+      continue;
+    }
+    const entry = marketplaces[record.marketplaceName];
+    if (!entry) {
+      continue;
+    }
+    const loaded = loadMarketplaceManifestFile(entry.manifestPath);
+    if (!loaded) {
+      continue;
+    }
+    const item = loaded.plugins.find(
+      (plugin) => typeof plugin?.name === 'string' && String(plugin.name).trim() === record.pluginName,
+    );
+    if (!item) {
+      continue;
+    }
+    const resolved = resolveCatalogVersionForEntry({
+      manifestPath: entry.manifestPath,
+      manifest: loaded.manifest,
+      entry: item,
+    });
+    if (!resolved.version || classifyVersionChange(record.version, resolved.version) !== 'upgrade') {
+      continue;
+    }
+    const key = `${record.marketplaceName}:${record.pluginName}:${record.scope}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    rows.push({
+      marketplaceName: record.marketplaceName,
+      pluginName: record.pluginName,
+      scope: record.scope,
+      from: record.version,
+      to: resolved.version,
+    });
+  }
+  return rows;
+}
+
+/**
+ * 执行一次市场自动更新（默认读取用户配置模式）。
+ * @param options 模式/窗口/工作区覆盖
+ * @returns 自动更新结果
+ */
+export async function runMarketplaceUpdates(options: {
+  mode?: MarketplaceAutoUpdateMode;
+  yunaWinId?: string;
+  workspaceRoot?: string | null;
+} = {}): Promise<MarketplaceAutoUpdateResult> {
+  const mode = options.mode ?? getMarketplaceAutoUpdateMode();
+  const result = await runMarketplaceAutoUpdate({
+    mode,
+    deps: {
+      refreshStale: async () => {
+        await refreshStaleMarketplaces();
+        return 0;
+      },
+      listUpdates: () => listMarketplaceUpdates(options.yunaWinId),
+      upgrade: async (row) => {
+        const upgraded = await upgradeMarketplacePlugin({
+          marketplaceName: row.marketplaceName,
+          pluginName: row.pluginName,
+          scope: row.scope,
+          workspaceRoot: options.workspaceRoot ?? null,
+          ...(options.yunaWinId ? { yunaWinId: options.yunaWinId } : {}),
+        });
+        if (!upgraded.ok) {
+          throw new Error(upgraded.error ?? 'plugin-upgrade-failed');
+        }
+      },
+    },
+  });
+  lastMarketplaceAutoUpdateStatus = {
+    mode,
+    checkedAt: Date.now(),
+    updates: result.updates,
+    upgraded: result.upgraded,
+    failedCount: result.failed.length,
+  };
+  return result;
+}
+
+/** 启动后自动更新调度（仅执行一次；off 模式直接跳过） */
+let marketplaceAutoUpdateScheduled = false;
+
+/** 启动后台市场自动更新（不阻塞启动，失败静默） */
+export function scheduleMarketplaceAutoUpdate(): void {
+  if (marketplaceAutoUpdateScheduled || getMarketplaceAutoUpdateMode() === 'off') {
+    return;
+  }
+  marketplaceAutoUpdateScheduled = true;
+  void runMarketplaceUpdates().catch(() => undefined);
 }
 
 /** 面板状态组装（getState 数据源） */

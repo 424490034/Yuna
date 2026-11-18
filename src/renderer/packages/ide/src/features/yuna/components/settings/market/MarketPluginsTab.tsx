@@ -11,6 +11,8 @@ import { MarketChips, MarketEmpty, MarketGrid, MarketGridCard, MarketGridSkeleto
 import type { MarketChipOption } from './MarketGridCard';
 import { MarketFeaturedSection } from './MarketFeaturedSection';
 import type { MarketPanelTabBaseProps } from './marketTabTypes';
+import { PluginInstallProgressCard } from '../plugins/PluginInstallProgressCard';
+import { usePluginInstallJob } from '../plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -99,6 +101,19 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		}
 	}, [shell, showBanner, t]);
 
+	// info 安装任务（进度/取消/失败原因；成功后刷新市场状态）
+	const installJob = usePluginInstallJob({
+		shell,
+		onSucceeded: () => {
+			showBanner('success', t('settings.plugins.pluginInstalled'));
+			void loadState();
+		},
+	});
+
+	// info 稳定发起引用（供 effect 使用，避免依赖每次渲染变化的回调）
+	const startInstallRef = useRef(installJob.start);
+	startInstallRef.current = installJob.start;
+
 	// info 挂载加载 + 订阅插件变更
 	useEffect(() => {
 		void loadState();
@@ -141,26 +156,9 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		if (!dropDir || !shell) {
 			return;
 		}
-		const install = async () => {
-			setBusyKey('drop-install');
-			try {
-				const result = (await shell.invoke('plugins:install', {
-					pluginName: dropDir,
-					scope: 'user',
-				})) as { ok?: boolean; error?: string };
-				if (!result?.ok) {
-					showBanner('error', result?.error || t('market.plugins.installFailed'));
-				} else {
-					showBanner('success', t('settings.plugins.pluginInstalled'));
-					void loadState();
-				}
-			} finally {
-				setBusyKey(null);
-				onClearDropDir();
-			}
-		};
-		void install();
-	}, [dropDir, shell, loadState, onClearDropDir, showBanner, t]);
+		void startInstallRef.current({ pluginName: dropDir, scope: 'user' });
+		onClearDropDir();
+	}, [dropDir, shell, onClearDropDir]);
 
 	// info 页头「本地安装」按钮信号：目录选择器 → 直装
 	useEffect(() => {
@@ -178,17 +176,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				if (!picked?.ok || !picked.path) {
 					return;
 				}
-				setBusyKey('drop-install');
-				const result = (await shell.invoke('plugins:install', {
-					pluginName: picked.path,
-					scope: 'user',
-				})) as { ok?: boolean; error?: string };
-				if (!result?.ok) {
-					showBanner('error', result?.error || t('market.plugins.installFailed'));
-				} else {
-					showBanner('success', t('settings.plugins.pluginInstalled'));
-					void loadState();
-				}
+				await startInstallRef.current({ pluginName: picked.path, scope: 'user' });
 			} catch {
 				// info 用户取消或通道失败：静默
 			} finally {
@@ -196,7 +184,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 			}
 		};
 		void pick();
-	}, [localInstallSignal, shell, loadState, showBanner, t]);
+	}, [localInstallSignal, shell]);
 
 	// info 行内搜索过滤（保留市场页快速定位能力）
 	const query = search.trim().toLowerCase();
@@ -256,32 +244,15 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 		[filter, t],
 	);
 
-	/** 安装插件（plugins:install，per-item loading + 失败横幅） */
+	/** 安装插件（任务式：进度/取消/失败原因由进度卡片承担） */
 	const handleInstall = useCallback(
 		async (marketplaceName: string, pluginName: string) => {
-			if (!shell || busyKey) {
+			if (!shell || installJob.running) {
 				return;
 			}
-			setBusyKey(`install:${marketplaceName}:${pluginName}`);
-			try {
-				const result = (await shell.invoke('plugins:install', {
-					marketplaceName,
-					pluginName,
-					scope: installScope,
-				})) as { ok?: boolean; error?: string };
-				if (!result?.ok) {
-					showBanner('error', result?.error || t('market.plugins.installFailed'));
-					return;
-				}
-				showBanner('success', t('settings.plugins.pluginInstalled'));
-				void loadState();
-			} catch (error) {
-				showBanner('error', error instanceof Error ? error.message : t('market.plugins.installFailed'));
-			} finally {
-				setBusyKey(null);
-			}
+			await installJob.start({ marketplaceName, pluginName, scope: installScope });
 		},
-		[shell, busyKey, installScope, showBanner, loadState, t],
+		[installJob, installScope, shell],
 	);
 
 	/** 刷新全部可刷新市场（plugins:refreshMarketplace 串行） */
@@ -352,6 +323,13 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				/>
 			</label>
 			{banner ? <div className="ref-market-error-banner">{banner.text}</div> : null}
+			<PluginInstallProgressCard
+				job={installJob.job}
+				starting={installJob.starting}
+				cancelling={installJob.cancelling}
+				onCancel={() => void installJob.cancel()}
+				onRetry={() => void installJob.retry()}
+			/>
 			<MarketFeaturedSection tab="plugins" shell={shell} />
 			{loading && !state ? (
 				<MarketGridSkeleton />
@@ -363,7 +341,10 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 						<MarketGrid>
 							{filtered.map((entry) => {
 								const installed = isInstalled(entry.plugin.installs);
-								const installing = busyKey === `install:${entry.marketplace.name}:${entry.plugin.name}`;
+								const installing =
+									installJob.running &&
+									installJob.activeParams?.marketplaceName === entry.marketplace.name &&
+									installJob.activeParams?.pluginName === entry.plugin.name;
 								return (
 									<MarketGridCard
 										key={`${entry.marketplace.name}:${entry.plugin.name}`}
@@ -380,7 +361,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 											<button
 												type="button"
 												className={`ref-market-install-btn ${installed ? 'is-installed' : ''}`}
-												disabled={installed || installing || busyKey !== null}
+												disabled={installed || busyKey !== null || installJob.running}
 												onClick={() => void handleInstall(entry.marketplace.name, entry.plugin.name)}
 											>
 												{installed
