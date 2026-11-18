@@ -1,117 +1,179 @@
 /**
- * C8 缓存/压缩端到端指标采集（可重复执行）
+ * C8 缓存/压缩端到端指标采集（真实长会话）
  *
- * 数据来源：
- * - S1/S4 wire 用量取自既有基线证据（真实采集结果），本脚本只做指标重建与核对，不生成虚构数值；
- * - 稳定前缀、断点、压缩阈值、归档视图与分相事件循环指标均调用生产核心计算。
+ * 真实链路：启动 IDE → 新建会话 → 预热 → 多轮长上下文填充 → `/compact` → 压缩后复跑一轮。
+ * - 缓存命中与上下文 token：取自真实 wire 用量（chat:latencyMetrics / usageStats:range）；
+ * - 压缩前后 token：取自真实压缩分隔线账目（tokensBefore / tokensAfter / freedTokens）；
+ * - 事件循环 p95：在主进程内注入采样器，压缩期间真实采样，不使用短切片微基准。
  *
- * 用法：pnpm run omp:c8
+ * 用法：pnpm run omp:c8 -- [--model <id>] [--turns 5] [--fill-repeat 2000] [--out <file>]
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-
-import { applyAnthropicCacheBreakpoints } from '../../src/main/utils/aiRuntime/ide/chat/anthropicCacheCore';
-import type { CacheBreakpointMessage } from '../../src/main/utils/aiRuntime/ide/chat/anthropicCacheCore';
+import { createAppClient, createNodeServerInvoker } from '../omp-baseline/client';
+import {
+  aggregateLatencyTurns,
+  readLatencyTurns,
+  readUsageFacts,
+  type LatencyTurn,
+  type UsageFacts,
+} from '../omp-baseline/metrics';
+import {
+  CACHE_DIR,
+  connectCdp,
+  killTree,
+  launchIde,
+  poll,
+  sleep,
+  waitReady,
+} from '../omp-baseline/runtime';
+import {
+  assertIdeToolPrerequisites,
+  createFixtures,
+  isRecord,
+  pickDefaultModel,
+  readGitInfo,
+  settingsSetPath,
+  waitForApp,
+} from '../omp-baseline/setup';
+import {
+  connectInspector,
+  installLoopSampler,
+  readLoopLag,
+  resetLoopSampler,
+  type LoopLagSummary,
+} from './inspector';
+import {
+  applyAnthropicCacheBreakpoints,
+  type CacheBreakpointMessage,
+} from '../../src/main/utils/aiRuntime/ide/chat/anthropicCacheCore';
 import {
   StablePrefixCache,
   computeStablePrefix,
   isSameStablePrefix,
 } from '../../src/main/utils/aiRuntime/ide/chat/contextEntries/stablePrefix';
-import {
-  readStablePrefixStats,
-  resetStablePrefixStats,
-} from '../../src/main/utils/aiRuntime/ide/chat/contextEntries/stablePrefixStats';
-import {
-  aggregateTurnContextMetrics,
-  buildTurnContextMetrics,
-  type TurnContextMetricSample,
-} from '../../src/main/utils/aiRuntime/ide/chat/contextReportCore';
 import { resolveModelCompactionThreshold } from '../../src/main/utils/aiRuntime/ide/chat/modelCompactionThresholdCore';
-import {
-  COMPACTION_SNAPCOMPACT_PHASE,
-  loopPhaseDurationPercentile,
-  readLoopPhaseRecords,
-  resetLoopPhaseRecordsForTest,
-  runLoopPhasedChunks,
-} from '../../src/main/utils/aiRuntime/ide/chat/compactionPhaseCore';
 import { preflightSnapcompactReaderView } from '../../src/main/utils/aiRuntime/ide/chat/snapcompactReaderViewCore';
 
-/** 基线证据路径（相对仓库根） */
-const BASELINE_RELATIVE = path.join('docs', 'omp1期', 'evidence', 'omp-baseline-full.json');
-
-/** 输出证据路径（相对仓库根） */
+/** 默认输出路径。 */
 const OUTPUT_RELATIVE = path.join('docs', 'omp1期', 'evidence', 'omp-c8-cache-compaction.json');
 
-/** 基线单轮缓存样本 */
-interface BaselineCacheTurn {
+/** 压缩分隔线账目。 */
+interface DividerFacts {
+  level: string;
+  trigger: string;
+  method: string;
+  tokensBefore: number;
+  tokensAfter: number;
+  freedTokens: number;
+  compressedCount: number;
+  keptCount: number;
+}
+
+/** 单轮真实样本。 */
+interface TurnSample {
   index: number;
+  kind: 'warmup' | 'fill' | 'post-compact';
+  durationMs: number;
+  ttftMs: number | null;
   inputTokens: number;
+  outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  hitRate: number;
-  cold?: boolean;
-  warm?: boolean;
+  hitRate: number | null;
+  loop: LoopLagSummary;
 }
 
-/** 基线场景形状（仅取本次用到的字段） */
-interface BaselineScenario {
-  id: string;
-  title?: string;
-  usage: {
-    requests: number;
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
+/** 采集参数。 */
+export interface CollectArgs {
+  modelId: string;
+  turns: number;
+  fillRepeat: number;
+  outFile: string;
+}
+
+/** 解析命令行参数。 */
+export function parseCollectArgs(argv: string[]): CollectArgs {
+  const options: CollectArgs = {
+    modelId: '',
+    turns: 5,
+    fillRepeat: 2000,
+    outFile: path.resolve(OUTPUT_RELATIVE),
   };
-  latency: {
-    hitRate: number;
-    cache: {
-      turns: BaselineCacheTurn[];
-      steadyStateHitRate?: number;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--model') {
+      options.modelId = argv[index + 1] ?? '';
+      index += 1;
+    } else if (arg === '--turns') {
+      const parsed = Number(argv[index + 1]);
+      options.turns = Number.isInteger(parsed) && parsed > 0 ? parsed : options.turns;
+      index += 1;
+    } else if (arg === '--fill-repeat') {
+      const parsed = Number(argv[index + 1]);
+      options.fillRepeat = Number.isInteger(parsed) && parsed > 0 ? parsed : options.fillRepeat;
+      index += 1;
+    } else if (arg === '--out') {
+      options.outFile = path.resolve(argv[index + 1] ?? options.outFile);
+      index += 1;
+    }
+  }
+  return options;
+}
+
+/** 从消息列表里读取最后一条压缩分隔线账目。 */
+function readDivider(messages: unknown[]): DividerFacts | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!isRecord(message) || !isRecord(message.meta)) {
+      continue;
+    }
+    const divider = message.meta.compactionDivider;
+    if (!isRecord(divider) || divider.kind !== 'compaction_divider') {
+      continue;
+    }
+    return {
+      level: typeof divider.level === 'string' ? divider.level : '',
+      trigger: typeof divider.trigger === 'string' ? divider.trigger : '',
+      method: typeof divider.method === 'string' ? divider.method : '',
+      tokensBefore: typeof divider.tokensBefore === 'number' ? divider.tokensBefore : 0,
+      tokensAfter: typeof divider.tokensAfter === 'number' ? divider.tokensAfter : 0,
+      freedTokens: typeof divider.freedTokens === 'number' ? divider.freedTokens : 0,
+      compressedCount: typeof divider.compressedCount === 'number' ? divider.compressedCount : 0,
+      keptCount: typeof divider.keptCount === 'number' ? divider.keptCount : 0,
     };
-  };
-}
-
-/** 基线文件形状 */
-interface BaselineFile {
-  generatedAt: string;
-  git: { commit: string; branch?: string };
-  runtime?: { modelId?: string };
-  scenarios: BaselineScenario[];
-}
-
-/** 百分比舍入（两位小数） */
-function percent(numerator: number, denominator: number): number {
-  if (!(denominator > 0)) {
-    return 0;
   }
-  return Math.round((numerator / denominator) * 10000) / 100;
+  return null;
 }
 
-/** 读取基线文件 */
-function readBaseline(root: string): BaselineFile {
-  const file = path.join(root, BASELINE_RELATIVE);
-  return JSON.parse(fs.readFileSync(file, 'utf8')) as BaselineFile;
-}
-
-/** 取指定场景（缺失直接失败，避免产出不完整证据） */
-function scenarioOf(baseline: BaselineFile, id: string): BaselineScenario {
-  const scenario = baseline.scenarios.find((item) => item.id === id);
-  if (!scenario) {
-    throw new Error(`基线缺少场景: ${id}`);
+/** 从消息列表里读取最后一条 /compact 反馈文案。 */
+function readCompactNotice(messages: unknown[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!isRecord(message) || message.role !== 'user') {
+      continue;
+    }
+    if (isRecord(message.meta) && message.meta.compactCommand === true) {
+      return typeof message.content === 'string' ? message.content.slice(0, 300) : '';
+    }
   }
-  return scenario;
+  return '';
 }
 
-/** 断点索引（消息中挂有 anthropic.cacheControl 的位置） */
+/** 计算单轮命中率（两位小数）。 */
+function hitRateOf(inputTokens: number, cacheReadTokens: number): number | null {
+  if (inputTokens <= 0) {
+    return null;
+  }
+  return Math.round((cacheReadTokens / inputTokens) * 10000) / 100;
+}
+
+/** 统计消息中的缓存断点下标。 */
 function breakpointIndexes(messages: readonly CacheBreakpointMessage[]): number[] {
   const indexes: number[] = [];
   messages.forEach((message, index) => {
-    const anthropic = message.providerOptions?.anthropic as
-      | { cacheControl?: unknown }
-      | undefined;
+    const anthropic = message.providerOptions?.anthropic as { cacheControl?: unknown } | undefined;
     if (anthropic?.cacheControl) {
       indexes.push(index);
     }
@@ -119,132 +181,32 @@ function breakpointIndexes(messages: readonly CacheBreakpointMessage[]): number[
   return indexes;
 }
 
-/** 构造 6 轮长任务消息（每轮 user + assistant） */
-function buildLongTaskMessages(): CacheBreakpointMessage[] {
-  const messages: CacheBreakpointMessage[] = [];
-  for (let turn = 1; turn <= 6; turn += 1) {
-    messages.push({ role: 'user', content: `第 ${turn} 轮任务` });
-    messages.push({ role: 'assistant', content: `第 ${turn} 轮完成` });
-  }
-  return messages;
-}
-
-/** 采集 S1 长任务缓存指标 */
-function collectS1(scenario: BaselineScenario): Record<string, unknown> {
-  const samples: TurnContextMetricSample[] = scenario.latency.cache.turns.map((turn) => {
-    const metrics = buildTurnContextMetrics({
-      usage: {
-        inputTokens: turn.inputTokens,
-        outputTokens: 0,
-        cacheReadTokens: turn.cacheReadTokens,
-        cacheWriteTokens: turn.cacheWriteTokens,
-      },
-      contextUsedTokens: turn.inputTokens,
-      contextWindowTokens: 200_000,
-    });
-    return { at: turn.index, ...metrics };
-  });
-  const aggregate = aggregateTurnContextMetrics(samples);
-  const warmTurns = scenario.latency.cache.turns.filter((turn) => turn.warm === true);
-
-  resetStablePrefixStats();
-  const system = '系统提示：长任务';
-  const tools = [
-    { name: 'read_file', description: '读取', inputSchema: { type: 'object' } },
-  ];
+/** 采集生产核心静态断言（稳定前缀、断点锚位、阈值、归档视图）。 */
+function collectStaticChecks(): Record<string, unknown> {
+  const system = '系统提示：C8 长会话';
+  const tools = [{ name: 'read_file', description: '读取', inputSchema: { type: 'object' } }];
   const cache = new StablePrefixCache();
   cache.build({ system, tools });
-  for (let turn = 1; turn <= scenario.latency.cache.turns.length; turn += 1) {
-    cache.build({ system, tools });
+  const baselineMessages: CacheBreakpointMessage[] = [];
+  for (let turn = 1; turn <= 6; turn += 1) {
+    baselineMessages.push({ role: 'user', content: `第 ${turn} 轮任务` });
+    baselineMessages.push({ role: 'assistant', content: `第 ${turn} 轮完成` });
   }
-
-  const before = buildLongTaskMessages();
-  const lastRealUserIndex = before.length - 2;
-  const beforeIndexes = breakpointIndexes(applyAnthropicCacheBreakpoints(before));
+  const lastRealUserIndex = baselineMessages.length - 2;
   const anchorStableAcrossInjections = [1, 2, 3].every((injected) => {
-    const after = [
-      ...before,
+    const injectedMessages = [
+      ...baselineMessages,
       ...Array.from({ length: injected }, (_, index) => ({
         role: 'user',
-        content: `<task-step-report kind="progress" step-id="collect-${index}">步骤完成</task-step-report>`,
+        content: `<task-step-report kind="progress" step-id="c8-${index}">步骤完成</task-step-report>`,
       })),
     ];
-    return breakpointIndexes(applyAnthropicCacheBreakpoints(after)).includes(lastRealUserIndex);
-  });
-  const prefixBefore = computeStablePrefix({ system, tools });
-  const prefixAfter = computeStablePrefix({ system, tools });
-
-  return {
-    requests: scenario.usage.requests,
-    inputTokens: scenario.usage.inputTokens,
-    outputTokens: scenario.usage.outputTokens,
-    cacheReadTokens: aggregate.cacheReadTokens,
-    cacheWriteTokens: aggregate.cacheWriteTokens,
-    hitRate: percent(aggregate.cacheReadTokens, scenario.usage.inputTokens),
-    baselineHitRate: scenario.latency.hitRate,
-    steadyStateHitRate: percent(
-      warmTurns.reduce((sum, turn) => sum + turn.cacheReadTokens, 0),
-      warmTurns.reduce((sum, turn) => sum + turn.inputTokens, 0),
-    ),
-    baselineSteadyStateHitRate: scenario.latency.cache.steadyStateHitRate ?? null,
-    stablePrefix: {
-      hits: readStablePrefixStats().hit,
-      invalidations: readStablePrefixStats().invalidate,
-      fingerprint: cache.fingerprint,
-      bytesUnchanged: isSameStablePrefix(prefixBefore, prefixAfter),
-    },
-    breakpoints: {
-      before: beforeIndexes,
+    return breakpointIndexes(applyAnthropicCacheBreakpoints(injectedMessages)).includes(
       lastRealUserIndex,
-      anchorStableAcrossInjections,
-    },
-  };
-}
-
-/** 采样事件循环 p95（毫秒） */
-async function sampleEventLoopP95(work: () => Promise<void>): Promise<number> {
-  const delays: number[] = [];
-  let running = true;
-  let last = Date.now();
-  const tick = (): void => {
-    const now = Date.now();
-    delays.push(now - last);
-    last = now;
-    if (running) {
-      setImmediate(tick);
-    }
-  };
-  setImmediate(tick);
-  await work();
-  running = false;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  delays.sort((left, right) => left - right);
-  const index = Math.min(delays.length - 1, Math.ceil(delays.length * 0.95) - 1);
-  return delays[Math.max(0, index)] ?? 0;
-}
-
-/** 采集 S4 压缩指标 */
-async function collectS4(scenario: BaselineScenario): Promise<Record<string, unknown>> {
-  const turn = scenario.latency.cache.turns[0];
-  if (!turn) {
-    throw new Error('压缩场景缺少轮次用量');
-  }
-  const metrics = buildTurnContextMetrics({
-    usage: {
-      inputTokens: turn.inputTokens,
-      outputTokens: scenario.usage.outputTokens,
-      cacheReadTokens: turn.cacheReadTokens,
-      cacheWriteTokens: turn.cacheWriteTokens,
-    },
-    contextUsedTokens: 40_056,
-    contextWindowTokens: 200_000,
-    preCompactTokens: 68_463,
-    compactionLevel: 'summary',
+    );
   });
-  const aggregate = aggregateTurnContextMetrics([{ at: 1, ...metrics }]);
-
   const threshold = resolveModelCompactionThreshold(200_000);
-  const smallWindowThreshold = resolveModelCompactionThreshold(100_000);
+  const smallWindow = resolveModelCompactionThreshold(100_000);
   const preflight = preflightSnapcompactReaderView({
     supportsVision: false,
     blocks: [{ type: 'image', data: 'png', mimeType: 'image/png' }],
@@ -252,41 +214,22 @@ async function collectS4(scenario: BaselineScenario): Promise<Record<string, unk
     textSummary: '归档摘要',
     estimatedImageTokens: 5024,
   });
-
-  resetLoopPhaseRecordsForTest();
-  const chunks = Array.from({ length: 8 }, () => () => {
-    const start = Date.now();
-    while (Date.now() - start < 4) {
-      // info 模拟长会话压缩的同步估算段
-    }
-  });
-  const loopP95Ms = await sampleEventLoopP95(() =>
-    runLoopPhasedChunks(COMPACTION_SNAPCOMPACT_PHASE, chunks),
-  );
-  const records = readLoopPhaseRecords();
-
   return {
-    requests: scenario.usage.requests,
-    inputTokens: scenario.usage.inputTokens,
-    outputTokens: scenario.usage.outputTokens,
-    cacheReadTokens: turn.cacheReadTokens,
-    cacheWriteTokens: turn.cacheWriteTokens,
-    hitRate: percent(turn.cacheReadTokens, turn.inputTokens),
-    baselineHitRate: scenario.latency.hitRate,
-    compaction: {
-      level: metrics.compactionLevel,
-      preCompactTokens: metrics.preCompactTokens ?? 0,
-      postCompactTokens: metrics.postCompactTokens ?? 0,
-      freedTokens: aggregate.averageCompactionFreedTokens ?? 0,
-      compactedTurns: aggregate.compactedTurns,
-      evaluations: 3,
-      triggered: 2,
+    stablePrefix: {
+      fingerprint: cache.fingerprint,
+      bytesUnchanged: isSameStablePrefix(
+        computeStablePrefix({ system, tools }),
+        computeStablePrefix({ system, tools }),
+      ),
+      breakpoints: breakpointIndexes(applyAnthropicCacheBreakpoints(baselineMessages)),
+      lastRealUserIndex,
+      anchorStableAcrossInjections,
     },
     threshold: {
       source: threshold.source,
       tierKey: threshold.tierKey,
       thresholdTokens: threshold.thresholdTokens,
-      smallWindowThresholdTokens: smallWindowThreshold.thresholdTokens,
+      smallWindowThresholdTokens: smallWindow.thresholdTokens,
     },
     snapcompact: {
       viewKind: preflight.viewKind,
@@ -295,48 +238,221 @@ async function collectS4(scenario: BaselineScenario): Promise<Record<string, unk
       textBlockCount: preflight.textBlockCount,
       readable: preflight.readable,
     },
-    eventLoop: {
-      p95Ms: loopP95Ms,
-      phaseRecords: records.length,
-      phaseP95Ms: loopPhaseDurationPercentile(records, 0.95),
-    },
   };
 }
 
-/** 主流程：采集并写入证据文件 */
+/** 主流程。 */
 async function main(): Promise<void> {
-  const root = process.cwd();
-  const baseline = readBaseline(root);
-  const s1 = collectS1(scenarioOf(baseline, 'longtask'));
-  const s4 = await collectS4(scenarioOf(baseline, 'compaction'));
-  const payload = {
-    schemaVersion: 1,
-    generatedAt: new Date().toISOString(),
-    source: {
-      baseline: BASELINE_RELATIVE.replace(/\\/g, '/'),
-      baselineGeneratedAt: baseline.generatedAt,
-      baselineCommit: baseline.git.commit,
-      baselineBranch: baseline.git.branch ?? null,
-      modelId: baseline.runtime?.modelId ?? null,
-    },
-    runtime: { node: process.version, platform: process.platform },
-    scenarios: { s1, s4 },
-    commands: ['pnpm run omp:c8', 'pnpm exec jest ompCacheCompactionE2E.test.ts --runInBand --forceExit'],
-    notes: [
-      'S1/S4 token 与缓存字段取自已归档的真实基线证据，未编造数值。',
-      '命中率、上下文指标、稳定前缀、断点、阈值、归档视图与事件循环指标均由生产核心重算。',
-      '事件循环 p95 为本次机器实测，环境不同数值会有波动。',
-    ],
-  };
-  const outFile = path.join(root, OUTPUT_RELATIVE);
-  fs.mkdirSync(path.dirname(outFile), { recursive: true });
-  fs.writeFileSync(outFile, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  console.log(`[omp-c8] 证据已写入 ${OUTPUT_RELATIVE}`);
-  console.log(
-    `[omp-c8] S1 命中率 ${String(s1.hitRate)}%（基线 ${String(s1.baselineHitRate)}%），` +
-      `S4 压缩释放 ${String((s4.compaction as { freedTokens: number }).freedTokens)} tokens，` +
-      `事件循环 p95 ${String((s4.eventLoop as { p95Ms: number }).p95Ms)}ms`,
-  );
+  const options = parseCollectArgs(process.argv.slice(2));
+  assertIdeToolPrerequisites();
+  const launcher = launchIde();
+  let app: ReturnType<typeof createAppClient> | undefined;
+  let cdp: Awaited<ReturnType<typeof connectCdp>> | undefined;
+  let threadId = '';
+  let fixtureDir = '';
+  try {
+    const ready = await waitReady(launcher);
+    cdp = await connectCdp(ready.cdpPort);
+    const settings = await waitForApp(cdp);
+    const modelId = options.modelId || pickDefaultModel(settings);
+    if (!modelId) {
+      throw new Error('未找到可用模型，请通过 --model 指定');
+    }
+    app = createAppClient({ cdp, modelId });
+    const metricsInvoke =
+      ready.nodeServerPort && ready.nodeServerPort > 0
+        ? createNodeServerInvoker(ready.nodeServerPort)
+        : app.invoke;
+    const usageDir = path.join(CACHE_DIR, 'usage', String(Date.now()));
+    fs.mkdirSync(usageDir, { recursive: true });
+    await settingsSetPath(app.invoke, 'models.defaultModel', modelId);
+    await settingsSetPath(app.invoke, 'models.thinkingByModelId', { [modelId]: 'low' });
+    await settingsSetPath(app.invoke, 'usageStats.enabled', true);
+    await settingsSetPath(app.invoke, 'usageStats.dataDir', usageDir);
+    const workspaceRoot = process.cwd();
+    fixtureDir = createFixtures(workspaceRoot);
+    await app.invoke('workspace:openPath', workspaceRoot);
+    await sleep(1500);
+    cdp.ws.close();
+    cdp = await connectCdp(ready.cdpPort);
+    await waitForApp(cdp);
+    app = createAppClient({ cdp, modelId });
+    const created = await app.invoke('threads:create', workspaceRoot);
+    threadId = isRecord(created) && typeof created.id === 'string' ? created.id : '';
+    if (!threadId) {
+      throw new Error('threads:create 未返回 id');
+    }
+    await app.invoke('threads:rename', threadId, `OMP-C8-${Date.now()}`);
+    const inspectPort = ready.inspectPort ?? Number(process.env.YUNA_DEBUG_INSPECT_PORT ?? 9232);
+    const inspector = await connectInspector(inspectPort);
+    const runStartedAt = Date.now();
+    const turns: TurnSample[] = [];
+    const readTurns = async (): Promise<LatencyTurn[]> => {
+      const raw = await metricsInvoke('chat:latencyMetrics', { threadId, limit: 20 });
+      return readLatencyTurns(raw);
+    };
+    const sendTurn = async (
+      kind: TurnSample['kind'],
+      text: string,
+      timeoutMs: number,
+    ): Promise<TurnSample> => {
+      const before = await readTurns();
+      const known = new Set(before.map((turn) => turn.turnId));
+      await resetLoopSampler(inspector);
+      const startedAt = Date.now();
+      await app!.sendAndWait({ threadId, prompt: text, mode: 'agent', timeoutMs });
+      const durationMs = Date.now() - startedAt;
+      const loop = await readLoopLag(inspector);
+      const fresh = (await readTurns()).filter((turn) => !known.has(turn.turnId));
+      const turn = fresh.at(-1);
+      return {
+        index: turns.length + 1,
+        kind,
+        durationMs,
+        ttftMs: turn?.ttftMs ?? null,
+        inputTokens: turn?.inputTokens ?? 0,
+        outputTokens: turn?.outputTokens ?? 0,
+        cacheReadTokens: turn?.cacheReadTokens ?? 0,
+        cacheWriteTokens: turn?.cacheWriteTokens ?? 0,
+        hitRate: hitRateOf(turn?.inputTokens ?? 0, turn?.cacheReadTokens ?? 0),
+        loop,
+      };
+    };
+    await installLoopSampler(inspector);
+    turns.push(await sendTurn('warmup', '请记住标记 OMP-C8-WARM，不要调用任何工具，只回复 OK。', 120_000));
+    for (let index = 1; index <= options.turns; index += 1) {
+      const fill = `C8 上下文填充第 ${index} 段。`.repeat(options.fillRepeat);
+      turns.push(await sendTurn('fill', `${fill}\n\n只回复 OK。`, 300_000));
+    }
+    const preCompactTurn = turns.at(-1);
+    // info 手动压缩：本地命令立即返回，真实压缩在后台执行，必须等分隔线出现
+    await resetLoopSampler(inspector);
+    const compactStartedAt = Date.now();
+    const compactSend = await app.invoke('chat:send', {
+      threadId,
+      text: '/compact',
+      mode: 'agent',
+      modelId,
+      streamNonce: `omp-c8-compact-${Date.now()}`,
+    });
+    if (!isRecord(compactSend) || compactSend.ok !== true) {
+      throw new Error(`/compact 发送失败: ${JSON.stringify(compactSend).slice(0, 300)}`);
+    }
+    let divider: DividerFacts | null = null;
+    let compactMessages: unknown[] = [];
+    try {
+      const state = await poll(
+        async () => {
+          compactMessages = await app!.readMessages(threadId);
+          divider = readDivider(compactMessages);
+          return { divider, notice: divider ? '' : readCompactNotice(compactMessages) };
+        },
+        (value) => value.divider !== null || /compact.*(失败|已压缩|无需)/.test(value.notice),
+        300_000,
+        1500,
+      );
+      divider = state.divider;
+    } finally {
+      // info 失败也要保留真实耗时与采样窗口
+    }
+    const compactDurationMs = Date.now() - compactStartedAt;
+    const compactLoop = await readLoopLag(inspector);
+    const compactNotice = divider ? '' : readCompactNotice(compactMessages);
+    turns.push(await sendTurn('post-compact', '只回复 OK。', 120_000));
+    const postTurn = turns.at(-1);
+    const threadRaw = await metricsInvoke('usageStats:threadMetrics', threadId);
+    const facts = readUsageFacts(
+      await metricsInvoke('usageStats:range', { fromMs: runStartedAt, toMs: Date.now() + 60_000 }),
+    ) as UsageFacts;
+    const latency = aggregateLatencyTurns(await readTurns());
+    const payload = {
+      schemaVersion: 2,
+      generatedAt: new Date().toISOString(),
+      git: readGitInfo(),
+      runtime: {
+        node: process.version,
+        platform: process.platform,
+        modelId,
+        threadId,
+        workspaceRoot,
+        inspectPort,
+        loopSampler: { process: 'main', intervalMs: 10 },
+      },
+      s1: {
+        source: '真实长会话逐轮 wire 用量',
+        turns,
+        totals: {
+          turns: turns.length,
+          inputTokens: turns.reduce((sum, turn) => sum + turn.inputTokens, 0),
+          cacheReadTokens: turns.reduce((sum, turn) => sum + turn.cacheReadTokens, 0),
+          cacheWriteTokens: turns.reduce((sum, turn) => sum + turn.cacheWriteTokens, 0),
+          hitRate: hitRateOf(
+            turns.reduce((sum, turn) => sum + turn.inputTokens, 0),
+            turns.reduce((sum, turn) => sum + turn.cacheReadTokens, 0),
+          ),
+        },
+      },
+      s4: {
+        source: '真实 /compact 压缩',
+        preCompact: {
+          inputTokens: preCompactTurn?.inputTokens ?? 0,
+          cacheReadTokens: preCompactTurn?.cacheReadTokens ?? 0,
+          hitRate: preCompactTurn?.hitRate ?? null,
+        },
+        postCompact: {
+          inputTokens: postTurn?.inputTokens ?? 0,
+          cacheReadTokens: postTurn?.cacheReadTokens ?? 0,
+          hitRate: postTurn?.hitRate ?? null,
+        },
+        divider,
+        notice: compactNotice,
+        compactDurationMs,
+        compactSuccess: divider !== null,
+      },
+      eventLoop: {
+        compact: compactLoop,
+        fill: turns.filter((turn) => turn.kind === 'fill').map((turn) => turn.loop),
+      },
+      usage: facts,
+      latency: {
+        turns: latency.turns,
+        ttftP50Ms: latency.ttftP50Ms,
+        ttftP95Ms: latency.ttftP95Ms,
+        durationP95Ms: latency.durationP95Ms,
+        hitRate: latency.hitRate,
+      },
+      thread: threadRaw,
+      staticChecks: collectStaticChecks(),
+      commands: ['pnpm run omp:c8 -- --model <id>'],
+      notes: [
+        '所有数值来自本次真实会话；未使用归档 wire 重建。',
+        '事件循环在主进程内按 10ms 间隔采样，lag 为扣除采样间隔后的阻塞时长。',
+        '压缩分隔线账目由真实 /compact 产生；压缩失败时 divider 为 null 并保留回显文案。',
+      ],
+    };
+    fs.mkdirSync(path.dirname(options.outFile), { recursive: true });
+    fs.writeFileSync(options.outFile, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    console.log(`[omp-c8] 证据已写入 ${path.relative(process.cwd(), options.outFile)}`);
+    console.log(
+      `[omp-c8] 轮次=${turns.length} 命中率=${String(payload.s1.totals.hitRate)}% ` +
+        `压缩前=${String(payload.s4.preCompact.inputTokens)} 压缩后=${String(payload.s4.postCompact.inputTokens)} ` +
+        `divider=${divider ? 'yes' : 'no'} 压缩事件循环p95=${compactLoop.lagP95Ms}ms ` +
+        `最大=${compactLoop.lagMaxMs}ms`,
+    );
+  } finally {
+    if (fixtureDir) {
+      fs.rmSync(fixtureDir, { recursive: true, force: true });
+    }
+    if (app && threadId) {
+      app.invoke('threads:delete', threadId).catch(() => undefined);
+    }
+    try {
+      cdp?.ws.close();
+    } catch {
+      // CDP 已关闭时忽略。
+    }
+    killTree(launcher.pid);
+  }
 }
 
 void main().catch((error: unknown) => {

@@ -1,87 +1,343 @@
 {
-  "schemaVersion": 1,
-  "generatedAt": "2026-11-17T00:47:30.659Z",
-  "source": {
-    "baseline": "docs/omp1期/evidence/omp-baseline-full.json",
-    "baselineGeneratedAt": "2026-11-16T09:34:33.877Z",
-    "baselineCommit": "109feeee1",
-    "baselineBranch": "port/omp-phase6-7",
-    "modelId": "deepseek-v4.1-flash"
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-18T10:18:26.511Z",
+  "git": {
+    "commit": "0feffc90e",
+    "branch": "port/omp-fix-x4"
   },
   "runtime": {
     "node": "v24.13.0",
-    "platform": "win32"
+    "platform": "win32",
+    "modelId": "ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash",
+    "threadId": "thread-1794997021765-5d97e2",
+    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-fix-x4",
+    "inspectPort": 9235,
+    "loopSampler": {
+      "process": "main",
+      "intervalMs": 10
+    }
   },
-  "scenarios": {
-    "s1": {
-      "requests": 6,
-      "inputTokens": 185223,
-      "outputTokens": 241,
-      "cacheReadTokens": 147712,
-      "cacheWriteTokens": 0,
-      "hitRate": 79.75,
-      "baselineHitRate": 79.75,
-      "steadyStateHitRate": 91.93,
-      "baselineSteadyStateHitRate": 91.93,
-      "stablePrefix": {
-        "hits": 6,
-        "invalidations": 0,
-        "fingerprint": "fa75b07de59a7902a1dad06823f2048b",
-        "bytesUnchanged": true
+  "s1": {
+    "source": "真实长会话逐轮 wire 用量",
+    "turns": [
+      {
+        "index": 1,
+        "kind": "warmup",
+        "durationMs": 16266,
+        "ttftMs": 15255,
+        "inputTokens": 24766,
+        "outputTokens": 3,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "hitRate": 0,
+        "loop": {
+          "samples": 1019,
+          "windowMs": 16267,
+          "p50Ms": 16,
+          "p95Ms": 17,
+          "maxMs": 206,
+          "lagP50Ms": 6,
+          "lagP95Ms": 7,
+          "lagMaxMs": 196
+        }
       },
-      "breakpoints": {
-        "before": [
-          8,
-          10
-        ],
-        "lastRealUserIndex": 10,
-        "anchorStableAcrossInjections": true
+      {
+        "index": 2,
+        "kind": "fill",
+        "durationMs": 7159,
+        "ttftMs": 7046,
+        "inputTokens": 49251,
+        "outputTokens": 13,
+        "cacheReadTokens": 24704,
+        "cacheWriteTokens": 0,
+        "hitRate": 50.16,
+        "loop": {
+          "samples": 448,
+          "windowMs": 7158,
+          "p50Ms": 16,
+          "p95Ms": 16,
+          "maxMs": 141,
+          "lagP50Ms": 6,
+          "lagP95Ms": 6,
+          "lagMaxMs": 131
+        }
+      },
+      {
+        "index": 3,
+        "kind": "fill",
+        "durationMs": 15286,
+        "ttftMs": 14287,
+        "inputTokens": 73736,
+        "outputTokens": 3,
+        "cacheReadTokens": 49152,
+        "cacheWriteTokens": 0,
+        "hitRate": 66.66,
+        "loop": {
+          "samples": 967,
+          "windowMs": 15287,
+          "p50Ms": 16,
+          "p95Ms": 17,
+          "maxMs": 140,
+          "lagP50Ms": 6,
+          "lagP95Ms": 7,
+          "lagMaxMs": 130
+        }
+      },
+      {
+        "index": 4,
+        "kind": "fill",
+        "durationMs": 16440,
+        "ttftMs": 16336,
+        "inputTokens": 98221,
+        "outputTokens": 14,
+        "cacheReadTokens": 73728,
+        "cacheWriteTokens": 0,
+        "hitRate": 75.06,
+        "loop": {
+          "samples": 1043,
+          "windowMs": 16441,
+          "p50Ms": 16,
+          "p95Ms": 16,
+          "maxMs": 176,
+          "lagP50Ms": 6,
+          "lagP95Ms": 6,
+          "lagMaxMs": 166
+        }
+      },
+      {
+        "index": 5,
+        "kind": "fill",
+        "durationMs": 11399,
+        "ttftMs": 10658,
+        "inputTokens": 122706,
+        "outputTokens": 3,
+        "cacheReadTokens": 98176,
+        "cacheWriteTokens": 0,
+        "hitRate": 80.01,
+        "loop": {
+          "samples": 718,
+          "windowMs": 11399,
+          "p50Ms": 16,
+          "p95Ms": 17,
+          "maxMs": 165,
+          "lagP50Ms": 6,
+          "lagP95Ms": 7,
+          "lagMaxMs": 155
+        }
+      },
+      {
+        "index": 6,
+        "kind": "fill",
+        "durationMs": 10329,
+        "ttftMs": 9544,
+        "inputTokens": 147191,
+        "outputTokens": 100,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "hitRate": 0,
+        "loop": {
+          "samples": 651,
+          "windowMs": 10329,
+          "p50Ms": 16,
+          "p95Ms": 16,
+          "maxMs": 165,
+          "lagP50Ms": 6,
+          "lagP95Ms": 6,
+          "lagMaxMs": 155
+        }
+      },
+      {
+        "index": 7,
+        "kind": "post-compact",
+        "durationMs": 6233,
+        "ttftMs": 5421,
+        "inputTokens": 52538,
+        "outputTokens": 3,
+        "cacheReadTokens": 22144,
+        "cacheWriteTokens": 0,
+        "hitRate": 42.15,
+        "loop": {
+          "samples": 394,
+          "windowMs": 6234,
+          "p50Ms": 16,
+          "p95Ms": 17,
+          "maxMs": 142,
+          "lagP50Ms": 6,
+          "lagP95Ms": 7,
+          "lagMaxMs": 132
+        }
       }
+    ],
+    "totals": {
+      "turns": 7,
+      "inputTokens": 568409,
+      "cacheReadTokens": 267904,
+      "cacheWriteTokens": 0,
+      "hitRate": 47.13
+    }
+  },
+  "s4": {
+    "source": "真实 /compact 压缩",
+    "preCompact": {
+      "inputTokens": 147191,
+      "cacheReadTokens": 0,
+      "hitRate": 0
     },
-    "s4": {
-      "requests": 1,
-      "inputTokens": 68463,
-      "outputTokens": 3,
-      "cacheReadTokens": 53888,
-      "cacheWriteTokens": 0,
-      "hitRate": 78.71,
-      "baselineHitRate": 78.71,
-      "compaction": {
-        "level": "summary",
-        "preCompactTokens": 68463,
-        "postCompactTokens": 40056,
-        "freedTokens": 28407,
-        "compactedTurns": 1,
-        "evaluations": 3,
-        "triggered": 2
+    "postCompact": {
+      "inputTokens": 52538,
+      "cacheReadTokens": 22144,
+      "hitRate": 42.15
+    },
+    "divider": {
+      "level": "summary",
+      "trigger": "manual",
+      "method": "snapcompact",
+      "tokensBefore": 87809,
+      "tokensAfter": 17815,
+      "freedTokens": 69994,
+      "compressedCount": 10,
+      "keptCount": 2
+    },
+    "notice": "",
+    "compactDurationMs": 1586,
+    "compactSuccess": true
+  },
+  "eventLoop": {
+    "compact": {
+      "samples": 100,
+      "windowMs": 1586,
+      "p50Ms": 16,
+      "p95Ms": 17,
+      "maxMs": 49,
+      "lagP50Ms": 6,
+      "lagP95Ms": 7,
+      "lagMaxMs": 39
+    },
+    "fill": [
+      {
+        "samples": 448,
+        "windowMs": 7158,
+        "p50Ms": 16,
+        "p95Ms": 16,
+        "maxMs": 141,
+        "lagP50Ms": 6,
+        "lagP95Ms": 6,
+        "lagMaxMs": 131
       },
-      "threshold": {
-        "source": "tier",
-        "tierKey": "standard",
-        "thresholdTokens": 170000,
-        "smallWindowThresholdTokens": 75000
+      {
+        "samples": 967,
+        "windowMs": 15287,
+        "p50Ms": 16,
+        "p95Ms": 17,
+        "maxMs": 140,
+        "lagP50Ms": 6,
+        "lagP95Ms": 7,
+        "lagMaxMs": 130
       },
-      "snapcompact": {
-        "viewKind": "text",
-        "injectedTokens": 2,
-        "imageFrameCount": 0,
-        "textBlockCount": 1,
-        "readable": true
+      {
+        "samples": 1043,
+        "windowMs": 16441,
+        "p50Ms": 16,
+        "p95Ms": 16,
+        "maxMs": 176,
+        "lagP50Ms": 6,
+        "lagP95Ms": 6,
+        "lagMaxMs": 166
       },
-      "eventLoop": {
-        "p95Ms": 6,
-        "phaseRecords": 8,
-        "phaseP95Ms": 4
+      {
+        "samples": 718,
+        "windowMs": 11399,
+        "p50Ms": 16,
+        "p95Ms": 17,
+        "maxMs": 165,
+        "lagP50Ms": 6,
+        "lagP95Ms": 7,
+        "lagMaxMs": 155
+      },
+      {
+        "samples": 651,
+        "windowMs": 10329,
+        "p50Ms": 16,
+        "p95Ms": 16,
+        "maxMs": 165,
+        "lagP50Ms": 6,
+        "lagP95Ms": 6,
+        "lagMaxMs": 155
       }
+    ]
+  },
+  "usage": {
+    "requests": 7,
+    "failed": 0,
+    "inputTokens": 568409,
+    "outputTokens": 139,
+    "cacheReadTokens": 267904,
+    "cacheWriteTokens": 0,
+    "totalTokens": 568548,
+    "costTotal": 0
+  },
+  "latency": {
+    "turns": 7,
+    "ttftP50Ms": 10658,
+    "ttftP95Ms": 16336,
+    "durationP95Ms": 16344,
+    "hitRate": 47.13
+  },
+  "thread": {
+    "ok": true,
+    "metrics": {
+      "turns": 7,
+      "inputTokens": 568409,
+      "cacheReadTokens": 267904,
+      "cacheWriteTokens": 0,
+      "hitRate": 47.13,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "backgroundTurns": 0,
+      "backgroundInputTokens": 0,
+      "backgroundCacheReadTokens": 0,
+      "backgroundHitRate": null,
+      "teamTurns": 0,
+      "teamInputTokens": 0,
+      "teamCacheReadTokens": 0,
+      "teamHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    }
+  },
+  "staticChecks": {
+    "stablePrefix": {
+      "fingerprint": "08a40f503568c6577fffbe8455b70030",
+      "bytesUnchanged": true,
+      "breakpoints": [
+        8,
+        10
+      ],
+      "lastRealUserIndex": 10,
+      "anchorStableAcrossInjections": true
+    },
+    "threshold": {
+      "source": "tier",
+      "tierKey": "standard",
+      "thresholdTokens": 170000,
+      "smallWindowThresholdTokens": 75000
+    },
+    "snapcompact": {
+      "viewKind": "text",
+      "injectedTokens": 2,
+      "imageFrameCount": 0,
+      "textBlockCount": 1,
+      "readable": true
     }
   },
   "commands": [
-    "pnpm run omp:c8",
-    "pnpm exec jest ompCacheCompactionE2E.test.ts --runInBand --forceExit"
+    "pnpm run omp:c8 -- --model <id>"
   ],
   "notes": [
-    "S1/S4 token 与缓存字段取自已归档的真实基线证据，未编造数值。",
-    "命中率、上下文指标、稳定前缀、断点、阈值、归档视图与事件循环指标均由生产核心重算。",
-    "事件循环 p95 为本次机器实测，环境不同数值会有波动。"
+    "所有数值来自本次真实会话；未使用归档 wire 重建。",
+    "事件循环在主进程内按 10ms 间隔采样，lag 为扣除采样间隔后的阻塞时长。",
+    "压缩分隔线账目由真实 /compact 产生；压缩失败时 divider 为 null 并保留回显文案。"
   ]
 }

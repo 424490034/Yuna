@@ -217,7 +217,7 @@
 | WS-U | 辅助服务治理 | 已交付 | [U1/U2](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[U3~U7](./evidence/omp-wave4-mainline.md)、[U6/U7](./evidence/omp-wave3-u6-u7-v23.md) | S6 判官失败/超时由本地探针端点触发，非远端真实故障 |
 | WS-V | Provider / 传输效率 | 已交付 | [V1](./evidence/omp-wave2-s4-t2-c-v1.md)、[V2/V3](./evidence/omp-wave3-u6-u7-v23.md)、[V4~V7](./evidence/omp-wave4-mainline.md) | 以 jest 传输核用例为证据；逐 provider 真实端点未纳入本轮证据 |
 | WS-BR | 浏览器执行效率 | 已交付 | [BR1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[BR2~BR5](./evidence/omp-wave4-mainline.md)、[BR6](./evidence/omp-wave5-br6-browser-metrics.md)、[BR7](./evidence/omp-wave5-br7-browser-e2e.md) | BR7 为本地页面真实 Playwright，公网反爬页未覆盖 |
-| WS-X | 观测与验收 | 已交付 | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | X4 的 S1/S2/S5 沿用上一批真实采集，未同轮重跑 |
+| WS-X | 观测与验收 | 已交付（环境受限） | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | S1~S6 同环境真实复测；TTFT 5% 无回归线受 provider 波动限制未通过判定；S5 浏览器调用未验证 |
 | WS-E | 扩展 / MCP / 技能 | 已交付 | [E11/E12](./evidence/omp-w15-e12.md) | E1~E10 以合并提交与 jest 套件为证据；E12 已用真实 Hook 子进程、`McpClientRuntime.connect` 与本地市场安装/升级/禁用；外部网络 MCP 与第三方市场未实测 |
 | WS-L | LSP / SSH / DAP / 终端 | 已交付 | [L12](./evidence/omp-w15-l12.md) | 本机 `ssh2` 协议服务器覆盖真实 SSH 登录/exec 与生产 SFTP 读写；ControlMaster/ProxyJump 在 Windows `skipped`；LSP 拉取诊断与 watcher 已端到端实测 |
 | WS-M | 记忆 / 顾问 / 审查 | 已交付 | [M8](./evidence/omp-w15-m8.md) | M5 已用临时本地 git 远端跑 PR clone/fetch/checkout 与 diff 冻结；真实 GitHub 远端未实测；advisor 真实模型调用无本机配置 `skipped` |

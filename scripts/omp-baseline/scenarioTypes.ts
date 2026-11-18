@@ -43,6 +43,13 @@ export interface ScenarioDefinition {
   run: (deps: ScenarioDeps) => Promise<ScenarioOutcome>;
 }
 
+/** 单条消息的形状摘要（只记录长度与元数据键，不落消息正文）。 */
+export interface ScenarioMessageShape {
+  role: string;
+  chars: number;
+  metaKeys: string[];
+}
+
 /** 场景落盘结果。 */
 export interface ScenarioResult {
   id: string;
@@ -55,4 +62,6 @@ export interface ScenarioResult {
   latency: LatencyAggregate;
   toolCalls: ToolCallCounts;
   thread: ThreadCacheMetrics;
+  /** 本次场景新增消息的形状摘要（判断上下文注入是否增长） */
+  messages?: ScenarioMessageShape[];
 }

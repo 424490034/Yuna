@@ -45,10 +45,11 @@ function createLongTaskScenario(): ScenarioDefinition {
     run: async (deps) => {
       const replies: string[] = [];
       for (let index = 1; index <= 6; index += 1) {
+        // info 明确禁止工具调用：否则模型偶发读写工作区，单轮 token/命中率会被工具轮污染
         const prompt =
           index === 1
-            ? `第 1 轮：记住标记 OMP-LONG-${index}，只回复 OK-1。`
-            : `第 ${index} 轮：继续保留之前的标记，并记住新标记 OMP-LONG-${index}，只回复 OK-${index}。`;
+            ? `第 1 轮：记住标记 OMP-LONG-${index}，不要调用任何工具，不要读写文件，只回复 OK-1。`
+            : `第 ${index} 轮：继续保留之前的标记，并记住新标记 OMP-LONG-${index}，不要调用任何工具，不要读写文件，只回复 OK-${index}。`;
         const reply = await deps.sendAndWait(prompt, 'agent', 240_000);
         if (!reply.trim()) {
           throw new Error(`第 ${index} 轮没有返回文本`);
