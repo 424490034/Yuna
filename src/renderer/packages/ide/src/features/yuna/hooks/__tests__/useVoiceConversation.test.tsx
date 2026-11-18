@@ -14,11 +14,17 @@ const mockTranscribe = jest.fn();
 const mockCancelTranscribe = jest.fn();
 /** 本地预览替身 */
 const mockPreview = jest.fn();
+/** 朗读避让替身 */
+const mockDuck = jest.fn(async () => ({ data: { ok: true } }));
+/** 朗读增益恢复替身 */
+const mockUnduck = jest.fn(async () => ({ data: { ok: true } }));
 
 jest.mock('../../apis/voice', () => ({
   useSttEndpoint: () => [{}, mockEndpoint],
   useSttTranscribe: () => [{}, mockTranscribe, mockCancelTranscribe],
   useSttPreview: () => [{}, mockPreview],
+  useDuckVoice: () => [{}, mockDuck],
+  useUnduckVoice: () => [{}, mockUnduck],
 }));
 
 /** 当前帧能量（控制是否检测到语音） */
@@ -128,6 +134,8 @@ describe('useVoiceConversation', () => {
     mockCancelTranscribe.mockReset();
     mockPreview.mockReset();
     mockPreview.mockResolvedValue({ data: { ok: true, status: 'ok', text: '' } });
+    mockDuck.mockClear();
+    mockUnduck.mockClear();
     mockEndpoint.mockReset();
     mockEndpoint.mockImplementation((config: { data: { action: string } }) => {
       if (config.data.action === 'push') {
@@ -154,8 +162,9 @@ describe('useVoiceConversation', () => {
       await result.current.start();
     });
     expect(result.current.status).toBe('recording');
+    expect(mockDuck).toHaveBeenCalledTimes(1);
 
-    // info 帧采集约 100ms 触发一次 push，push 返回语音结束事件后自动转写
+    // info 帧采集约 100ms 触发一次 push；push 返回语音结束事件后自动转写
     fakeNow += 800;
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith('你好世界'));
     await waitFor(() => expect(result.current.status).toBe('idle'));
@@ -167,6 +176,7 @@ describe('useVoiceConversation', () => {
       expect.objectContaining({ data: expect.objectContaining({ action: 'finish' }) }),
     );
     expect(stopTrack).toHaveBeenCalled();
+    expect(mockUnduck).toHaveBeenCalledTimes(1);
   });
 
   it('过短录音丢弃并提示未检测到语音', async () => {
@@ -340,6 +350,7 @@ describe('useVoiceConversation', () => {
     });
     // info 取消必须中止在途转写请求，而非仅忽略迟到结果
     expect(mockCancelTranscribe).toHaveBeenCalledTimes(1);
+    expect(mockUnduck).toHaveBeenCalled();
     await act(async () => {
       resolveTranscribe?.({ data: { text: '继续' } });
       await stopPromise;

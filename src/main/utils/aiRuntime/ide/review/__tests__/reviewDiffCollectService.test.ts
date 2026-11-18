@@ -2,6 +2,10 @@
  * reviewDiffCollectService 单测 — PR diff 按 fetchedAt 冻结、反复审查取新快照与非 git 目录容错
  */
 
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import {
   collectPrDiff,
   collectWorkspaceDiff,
@@ -9,6 +13,7 @@ import {
   type ReviewDiffCollectDeps,
 } from '../reviewDiffCollectService';
 import { createInMemoryReviewDiffGenerationStore } from '../reviewDiffGenerationCore';
+import { createDirReviewDiffGenerationStore } from '../reviewDiffGenerationDirStore';
 
 /** 采集桩状态 */
 interface DiffCollectorState {
@@ -86,6 +91,56 @@ describe('collectPrDiff — 按 fetchedAt 冻结', () => {
     expect(pinned.diff).toBe(first.diff);
     expect(pinned.fetchedAt).toBe(5_000);
     expect(state.fullCalls).toBe(1);
+  });
+
+  it('文件集合变化后仍可按 fetchedAt 读回旧快照', async () => {
+    const state: DiffCollectorState = {
+      fullDiff: 'diff --git a/a.ts b/a.ts\n+frozen',
+      names: 'a.ts\n',
+      fullCalls: 0,
+    };
+    const deps = makeDeps(state, () => 5_000);
+    const first = await collectPrDiff({ root: '/repo', baseSha: 'abc' }, deps);
+    expect(first.fetchedAt).toBe(5_000);
+
+    // info 工作树后续出现新文件：实时 name-only 集合与首次冻结时不同
+    state.names = 'a.ts\nb.ts\n';
+    state.fullDiff = 'diff --git a/a.ts b/a.ts\n+live\n';
+    const pinned = await collectPrDiff(
+      { root: '/repo', baseSha: 'abc', fetchedAt: first.fetchedAt },
+      deps,
+    );
+    expect(pinned.failed).toBe(false);
+    expect(pinned.diff).toBe(first.diff);
+    expect(state.fullCalls).toBe(1);
+  });
+
+  it('目录持久化存储可在新实例中按 fetchedAt 读回快照', async () => {
+    const state: DiffCollectorState = {
+      fullDiff: 'diff --git a/a.ts b/a.ts\n+persisted',
+      names: 'a.ts\n',
+      fullCalls: 0,
+    };
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'review-diff-store-'));
+    const storeDir = path.join(root, 'generations');
+    try {
+      const firstDeps = makeDeps(state, () => 7_000);
+      firstDeps.store = createDirReviewDiffGenerationStore(storeDir);
+      const first = await collectPrDiff({ root: '/repo', baseSha: 'abc' }, firstDeps);
+      expect(first.fetchedAt).toBe(7_000);
+
+      const secondDeps = makeDeps(state, () => 8_000);
+      secondDeps.store = createDirReviewDiffGenerationStore(storeDir);
+      const pinned = await collectPrDiff(
+        { root: '/repo', baseSha: 'abc', fetchedAt: first.fetchedAt },
+        secondDeps,
+      );
+      expect(pinned.failed).toBe(false);
+      expect(pinned.diff).toBe(first.diff);
+      expect(state.fullCalls).toBe(1);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it('钉住的代次不存在时显式失败，不回退实时抓取', async () => {

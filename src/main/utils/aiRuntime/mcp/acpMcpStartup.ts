@@ -8,6 +8,7 @@
 
 import { aiLogger } from '../../logger';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
+import { isAcpMcpServerExposed } from '../../codeCliAcp/acpMcpServersCore';
 import { McpClientRuntime } from './McpClientRuntime';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
 import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
@@ -31,7 +32,7 @@ async function listStartupServerIds(declaredServerIds?: readonly string[]): Prom
     const servers = await McpServerStore.getAll();
     const declared = declaredServerIds ? new Set(declaredServerIds) : null;
     return servers
-      .filter((server) => server.isActive && !server.isBuiltin)
+      .filter(isAcpMcpServerExposed)
       .filter((server) => !declared || declared.has(server.id))
       .map((server) => server.id);
   } catch (error) {

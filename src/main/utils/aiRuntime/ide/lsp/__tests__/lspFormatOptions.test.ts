@@ -68,6 +68,11 @@ describe('detectIndentFromContent', () => {
 		expect(detectIndentFromContent(src)).toEqual({ tabSize: 2, insertSpaces: true });
 	});
 
+	it('无相邻缩进增量时取最小空格宽度，忽略单空格噪声', () => {
+		expect(detectIndentFromContent('a\n    b\n    c\n')).toEqual({ tabSize: 4, insertSpaces: true });
+		expect(detectIndentFromContent('a\n    b\n c\n')).toEqual({ tabSize: 4, insertSpaces: true });
+	});
+
 	it('CRLF 行尾与 LF 结果一致', () => {
 		expect(detectIndentFromContent('a\r\n  b\r\n    c\r\n')).toEqual({ tabSize: 2, insertSpaces: true });
 		expect(detectIndentFromContent('a\r\n\tb\r\n')).toEqual({ insertSpaces: false });

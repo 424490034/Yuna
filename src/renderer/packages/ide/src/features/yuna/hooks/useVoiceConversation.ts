@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SttSubmitTrigger } from '../../../../../../../shared/ide/sttSubmitTrigger';
-import { useSttEndpoint, useSttTranscribe } from '../apis/voice';
+import { useDuckVoice, useSttEndpoint, useSttTranscribe, useUnduckVoice } from '../apis/voice';
 import { createVoiceEndpointPusher } from '../utils/voiceEndpointPusher';
 import { useVoicePreview } from './useVoicePreview';
 import { createVoiceCapture, type VoiceCapture } from '../utils/voiceAudioCapture';
@@ -54,6 +54,8 @@ export function useVoiceConversation({
 }: UseVoiceConversationParams): VoiceConversationController {
   const [, pushEndpoint] = useSttEndpoint();
   const [, transcribe, cancelTranscribe] = useSttTranscribe();
+  const [, duckVoice] = useDuckVoice();
+  const [, unduckVoice] = useUnduckVoice();
   const [status, setStatus] = useState<VoiceConversationStatus>('idle');
   const [error, setError] = useState<VoiceConversationError | null>(null);
   /** 状态镜像（事件回调读取最新值） */
@@ -95,6 +97,11 @@ export function useVoiceConversation({
     statusRef.current = next;
     setStatus(next);
   }, []);
+
+  /** 恢复朗读增益（录音结束或失败后统一调用，失败不阻断语音流程） */
+  const restorePlaybackGain = useCallback((): void => {
+    void unduckVoice().catch(() => undefined);
+  }, [unduckVoice]);
 
   /** 清除错误 */
   const clearError = useCallback((): void => {
@@ -161,8 +168,10 @@ export function useVoiceConversation({
         stoppingRef.current = false;
         updateStatus('idle');
       }
+      // info 录音结束后恢复朗读增益，避免避让状态残留
+      restorePlaybackGain();
     }
-  }, [pushEndpoint, transcribe, updateStatus, disposeVoicePreview, endpointPusher.tail]);
+  }, [pushEndpoint, transcribe, updateStatus, disposeVoicePreview, endpointPusher.tail, restorePlaybackGain]);
 
   stopRef.current = stopInternal;
 
@@ -181,6 +190,8 @@ export function useVoiceConversation({
     sessionRef.current = sessionId;
     const capture = createVoiceCapture();
     captureRef.current = capture;
+    // info 听写/插话入口：录音期间避让当前朗读，不清空播放队列
+    void duckVoice({ data: {} }).catch(() => undefined);
     await runVoiceSessionStart({
       capture,
       sessionId,
@@ -199,7 +210,21 @@ export function useVoiceConversation({
         updateStatus,
       },
     });
-  }, [pushEndpoint, pushEnergies, updateStatus, beginVoicePreview, pushVoicePreviewAudio, disposeVoicePreview]);
+    // info 申请麦克风失败或被取消时立即恢复增益
+    const currentStatus = statusRef.current as VoiceConversationStatus;
+    if (currentStatus !== 'recording') {
+      restorePlaybackGain();
+    }
+  }, [
+    pushEndpoint,
+    pushEnergies,
+    updateStatus,
+    beginVoicePreview,
+    pushVoicePreviewAudio,
+    disposeVoicePreview,
+    duckVoice,
+    restorePlaybackGain,
+  ]);
 
   /** 释放录音、预览、在途转写与端点会话 */
   const release = useCallback((): void => {
@@ -216,7 +241,9 @@ export function useVoiceConversation({
       disposePreview: disposeVoicePreview,
       pushEndpoint,
     });
-  }, [cancelTranscribe, disposeVoicePreview, pushEndpoint]);
+    // info 释放录音时同步恢复朗读增益
+    restorePlaybackGain();
+  }, [cancelTranscribe, disposeVoicePreview, pushEndpoint, restorePlaybackGain]);
 
   /** 取消当前录音或转写（中止在途请求，不提交、不回填） */
   const cancel = useCallback((): void => {

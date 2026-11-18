@@ -94,6 +94,10 @@ export interface SessionPackRpcResp {
   path?: string;
   /** 导入文件路径 */
   filePath?: string;
+  /** 是否已还原为本地会话 */
+  restored?: boolean;
+  /** 还原后的本地会话文件路径 */
+  sessionFilePath?: string;
   /** 导入载荷 */
   payload?: SessionPackPayload;
   /** 导入告警 */

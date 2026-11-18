@@ -14,15 +14,15 @@
 | 子命令可见 | 渲染真实 `ComposerSlashMenu`，行集合含分组标题、命令与 `subcommand` 行 | 子命令显示 `/pause` 与用法 `/goal pause` |
 | 子命令可选 | 点击子命令按钮 | `onSelect` 收到 `{ kind: 'subcommand', row }` |
 | 键盘序号 | 分组标题不占 `data-slash-menu-idx`；`highlightIndex=1` 命中子命令 | 标题不占位，高亮按可执行行计 |
-| 中文组合输入 | 真实 DOM 事件派发 `isComposing=true` 与旧 `keyCode=229`，经生产 `shouldIgnoreComposerKeyForIme` 门控 | 组合期间 Enter 不提交；组合结束后 Enter 正常提交 |
+| 中文组合输入 | 渲染真实 `ChatComposer`（jsdom，含真实 `ComposerRichInput`），在其 `role="textbox"` 上派发 `isComposing=true` 与旧 `keyCode=229`，经生产 `shouldIgnoreComposerKeyForIme` 门控 | 组合期间 Enter 不提交；组合结束后 Enter 正常提交 |
 
 ### 1.2 来源归因接真实装配结构
 
 | 验收点 | 验收方式 | 结论 |
 | --- | --- | --- |
-| 装配块解析 | 用生产 `parsePromptSourceRecords` 解析 `--- AGENTS.md ---` 规则块、技能索引块与动态段 | 产出指令文件与技能来源 |
+| 装配块解析 | 用生产 `prepareAgentUserTurn` 由真实规则/技能配置生成 `rulesSystemBlock` 与 `skillsIndexBlock`，动态段由 `renderDateCwdReminderText` 生成；再交 `parsePromptSourceRecords` 解析 | 产出指令文件与技能来源 |
 | 槽位解析 | 生产 `resolvePromptSourceSlots` 在真实段文本上定位片段 | 片段全部归因，`unattributedCount=0` |
-| 区间一致 | `buildContextSourceReport` 报告中的 `range` 直接切片实际段文本 | 切片结果等于来源 `fragment` |
+| 区间一致 | `buildContextSourceReport` 报告中的 `range` 直接切片实际段文本 | 切片结果等于来源 `fragment`，且包含真实规则/技能正文 |
 | 工具预算 | 工具明细与 `toolsBudget` 进入同一报告 | 工具类别可读 |
 
 ## 2. 既有验收（保留）
@@ -42,13 +42,14 @@
 ```bash
 pnpm exec jest \
   src/renderer/packages/ide/src/features/yuna/components/menus/__tests__/ComposerSlashMenu.acceptance.test.tsx \
+  src/renderer/packages/ide/src/features/yuna/components/panel/__tests__/chatComposerIme.acceptance.test.tsx \
   src/main/utils/aiRuntime/ide/chat/__tests__/contextSourceAcceptance.test.ts \
   src/main/utils/aiRuntime/ide/chat/__tests__/promptPrefixAcceptance.test.ts \
   src/main/utils/aiRuntime/ide/chat/__tests__/planCommandAcceptance.test.ts \
   --runInBand --silent
 ```
 
-结果：4 套 / 14 条测试通过。
+结果：5 套 / 15 条测试通过。
 
 ```bash
 pnpm exec eslint \

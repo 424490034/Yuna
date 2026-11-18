@@ -21,7 +21,7 @@
 
 - 设置页新增一级导航 `sessionTransfer`（「会话传输」），挂载 `SettingsSessionTransferPanel`。
 - 导出：线程 id / 工作区键 / 标题默认取当前会话，可选 tar 或 `.ypack`，按钮请求期间 loading，成功显示文件路径，失败显示可读原因。
-- 导入：文件名输入 + 校验提示 + 载荷字节/告警数回显。
+- 导入：文件名输入 + 工作区键随请求下发；`.tar` 解包到本地会话，`.ypack` 解包后把载荷 entries 真正写入本地会话存储，成功后回显本地线程 id。
 - 外部会话：来源选择、刷新列表、逐条导入；workspace key 缺失时给出可操作提示。
 - 渲染层请求统一走 `useRequest`（`features/yuna/apis/sessionPack.ts`）。
 
@@ -32,16 +32,19 @@ pnpm exec jest \
   src/renderer/packages/ide/src/features/yuna/components/settings/sessionTransfer/__tests__/SettingsSessionTransferPanel.test.tsx \
   src/renderer/packages/ide/src/features/yuna/types/__tests__/settingsNavRedirect.test.ts \
   src/main/utils/aiRuntime/ide/session/__tests__/sessionPackRpc.test.ts \
+  src/main/utils/aiRuntime/ide/session/__tests__/sessionPackStorage.test.ts \
+  src/main/utils/aiRuntime/ide/session/__tests__/q7SessionTransferAcceptance.test.ts \
   --runInBand
 ```
 
-结果：全部通过；面板 4 个用例覆盖默认值回填、导出 RPC、失败提示、外部列表刷新与导入、缺文件名拦截。
+结果：全部通过；面板 7 个用例覆盖默认值回填、导出 RPC、失败提示、外部列表刷新与导入、缺文件名/缺工作区键拦截、`.ypack` 还原成功回显；RPC 9 个用例覆盖 `.ypack` 还原落库、缺 workspaceKey 拒绝、tar 解包与附件/blob 恢复。
 
 ## 3. H1 真实音量避让与首包
 
 - `streamingPlaybackQueue.duck()` 不再停止当前段并放回队首，改为调用宿主 `setGain()`；`unduck()` 恢复满增益，当前段不重播。
 - Windows 下通过 CoreAudio 会话级音量调整目标播放进程增益（`audioSessionGain.ts`），系统朗读与 WAV 播放进程均被覆盖。
 - 新增 `IdeVoiceDuck` / `IdeVoiceUnduck` RPC；设置页新增「避让音量」（0-100%，默认 25%）。
+- 听写/插话入口已接线：`useVoiceConversation.start()` 先调用 `IdeVoiceDuck` 避让当前朗读，录音结束/取消/申请失败统一调用 `IdeVoiceUnduck` 恢复；ChatComposer 不再在开始听写时直接停止播放。
 - 连续 PCM 链路通过 GainNode 实时调整；系统/流式链路通过进程/队列增益调整。
 
 首包实测（受控本地音频）：
@@ -50,9 +53,19 @@ pnpm exec jest \
 pnpm exec jest src/main/utils/aiRuntime/ide/voice/__tests__/voiceFirstPacket.test.ts --runInBand --forceExit
 ```
 
-- 方法：生成 24kHz 单声道 0.5s 静音 WAV，调用真实平台播放进程，记录调用到进程启动（首包可下发）的时间。
-- 实测：**7.2ms**（同一环境下多次运行 7.2–8.4ms，远低于 1.5s 预算）。
-- 边界：该数值为「播放进程启动/首包下发」，未接入真实扬声器做人耳起播测量；非 Windows 平台只能使用渲染层 PCM GainNode 避让，系统 TTS 进程级增益返回未应用。
+- 测量方式：测试生成本地 24kHz 单声道 0.5s 静音 WAV，调用真实平台播放入口并打点；计时起点为播放调用发起，终点为播放进程启动/首包可下发，不包含扬声器物理起播与人耳感知延迟。
+- 实测：本轮复测 **8.7ms**（此前同环境多次运行 7.2–8.4ms，均远低于 1.5s 预算）。
+- 边界：未接入真实扬声器做人耳起播测量；非 Windows 平台只能使用渲染层 PCM GainNode 避让，系统 TTS 进程级增益返回未应用。
+
+Windows CoreAudio 真机开关验证（opt-in）：
+
+```bash
+$env:YUNA_AUDIO_GAIN_E2E='1'
+pnpm exec jest src/main/utils/aiRuntime/ide/voice/__tests__/audioSessionGainAcceptance.test.ts --runInBand --forceExit
+```
+
+- 方法：PowerShell 拉真实 `System.Media.SoundPlayer` 循环播放本地 WAV，轮询到该进程音频会话出现后，调用 `setProcessAudioGain(pid, 0.25)` 与 `setProcessAudioGain(pid, 1)`。
+- 实测：两步均返回 `true`，用例通过（本机 Windows 11）；无真实播放进程或非 Windows 时用例显式 `skipped`。
 
 ## 4. H2 Kokoro 连续 24kHz PCM
 
@@ -82,7 +95,8 @@ pnpm exec jest \
 - `buildAcpMcpServers` 把平台启用中的 stdio/sse/streamableHttp server 投影为 ACP 声明，跳过内置 inMemory 与非法配置。
 - `session/new`、`session/load`、`session/fork` 均携带该声明列表。
 - `startAcpMcpStartup` 支持声明 server id 集合，启动窗口只等待同批 server；窗口到期转后台，会话关闭仍会关闭迟到连接。
-- 测试覆盖：声明投影、`session/new`、`session/load`、meta 恢复、窗口只等待声明项。
+- 声明集合与启动窗口共用单一筛选规则 `isAcpMcpServerExposed`（`isActive !== false`、非 `isBuiltin`、非 `inMemory`），避免两套规则漂移。
+- 测试覆盖：声明投影、`session/new`、`session/load`、meta 恢复、窗口只等待声明项、单一筛选规则边界。
 
 ```bash
 pnpm exec jest \
@@ -139,7 +153,8 @@ pnpm exec jest <本次相关测试> --runInBand --forceExit
 结果：
 - 全量类型检查通过。
 - `rules:check` 通过（规范源、依赖放置、注释脱敏）。
-- 相关 67 个测试套件 / 485 个用例通过。
+- `docs:lint` 通过。
+- 本轮相关 29 个测试套件 / 179 个用例通过，1 个 advisor 真实模型用例因无本机模型显式跳过；另有 Windows CoreAudio 真机用例在 `YUNA_AUDIO_GAIN_E2E=1` 下通过。
 - 改动文件 ESLint 无告警。
 
 ## 9. 提交

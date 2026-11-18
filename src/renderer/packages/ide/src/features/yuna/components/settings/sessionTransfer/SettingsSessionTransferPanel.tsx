@@ -109,35 +109,46 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
     }
   }, [exportFileName, exportFormat, exportThreadId, exportTitle, request, t, workspaceKey]);
 
-  /** 导入会话包 */
+  /** 导入会话包（携带工作区键，tar 与 .ypack 均还原到本地会话） */
   const handleImport = useCallback(async () => {
     const fileName = importFileName.trim();
     if (!fileName) {
       setImportError(t('settings.sessionTransfer.importMissing'));
       return;
     }
+    if (!workspaceKey) {
+      setImportError(t('settings.sessionTransfer.importWorkspaceMissing'));
+      return;
+    }
     setImportBusy(true);
     setImportError('');
     setImportSummary('');
     try {
-      const response = await request({ data: { action: 'import', fileName } });
+      const response = await request({
+        data: { action: 'import', fileName, workspaceKey },
+      });
       const result = response?.data;
       if (!result?.ok) {
         setImportError(responseError(result, t('settings.sessionTransfer.importFailed')));
         return;
       }
+      const bytes = result.payloadBytes ?? 0;
+      const warnings = result.warnings?.length ?? 0;
       setImportSummary(
-        t('settings.sessionTransfer.importDone', {
-          bytes: result.payloadBytes ?? 0,
-          warnings: result.warnings?.length ?? 0,
-        }),
+        result.threadId
+          ? t('settings.sessionTransfer.importRestored', {
+              thread: result.threadId,
+              bytes,
+              warnings,
+            })
+          : t('settings.sessionTransfer.importDone', { bytes, warnings }),
       );
     } catch (error) {
       setImportError(error instanceof Error ? error.message : String(error));
     } finally {
       setImportBusy(false);
     }
-  }, [importFileName, request, t]);
+  }, [importFileName, request, t, workspaceKey]);
 
   /** 刷新外部会话列表 */
   const handleForeignList = useCallback(async () => {
