@@ -10,6 +10,8 @@ import { opencodeBootHealthCheck } from './checks/opencodeBootHealth';
 import { storageDiskCheck } from './checks/storageDisk';
 import { runtimeDependenciesCheck } from './checks/runtimeDependencies';
 import { runtimeNodeVersionCheck } from './checks/runtimeNodeVersion';
+import { modelsAvailableCheck } from './checks/runtimeModels';
+import { skillHealthCheck } from './checks/runtimeSkills';
 import { managedToolsCheck } from './checks/runtimeTools';
 import type { DoctorCheckRegistry } from './types';
 
@@ -18,6 +20,8 @@ export const doctorCheckRegistry = {
   'runtime-claude-login': claudeLoginCheck,
   'runtime-node-version': runtimeNodeVersionCheck,
   'runtime-dependencies': runtimeDependenciesCheck,
+  'runtime-models-available': modelsAvailableCheck,
+  'runtime-skills-health': skillHealthCheck,
   'lsp-servers-health': lspServersHealthCheck,
   'opencode-boot-health': opencodeBootHealthCheck,
   'mcp-servers-connected': mcpServersCheck,
