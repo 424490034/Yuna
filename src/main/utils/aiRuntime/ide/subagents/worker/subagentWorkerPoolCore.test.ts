@@ -318,6 +318,104 @@ describe('createSubagentWorkerPool', () => {
     await pool.shutdown();
   });
 
+  it('100 次 spawn/cancel 后 busy+idle=workers、queued=0 且无租约泄漏', async () => {
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 4, idleTimeoutMs: 60_000 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    for (let index = 0; index < 100; index += 1) {
+      const lease = await pool.acquire();
+      const busy = pool.stats();
+      expect(busy.busy + busy.idle).toBe(busy.workers);
+      expect(busy.queued).toBe(0);
+      expect(busy.activeLeases).toBeGreaterThanOrEqual(1);
+      // info 交替覆盖正常归还与取消终止两条路径
+      if (index % 5 === 0) {
+        await lease.terminate('压测取消');
+      } else {
+        lease.release();
+      }
+      const after = pool.stats();
+      expect(after.busy + after.idle).toBe(after.workers);
+      expect(after.queued).toBe(0);
+      expect(after.activeLeases).toBe(0);
+    }
+    const final = pool.stats();
+    expect(final.queued).toBe(0);
+    expect(final.activeLeases).toBe(0);
+    expect(final.reused).toBeGreaterThan(0);
+    expect(final.reuseRate).toBeGreaterThan(0);
+    expect(final.reuseRate).toBeLessThanOrEqual(1);
+    expect(Number.isFinite(final.leaseWaitMsTotal)).toBe(true);
+    expect(Number.isFinite(final.leaseWaitMsMax)).toBe(true);
+    console.log(
+      `[S6] 100 次 spawn/cancel：created=${final.created} reused=${final.reused} reuseRate=${final.reuseRate.toFixed(3)} ` +
+        `queuedAcquires=${final.queuedAcquires} queueWaitMsTotal=${final.queueWaitMsTotal} queueWaitMsMax=${final.queueWaitMsMax} ` +
+        `leaseWaitMsTotal=${final.leaseWaitMsTotal} leaseWaitMsMax=${final.leaseWaitMsMax} ` +
+        `idleReclaimed=${final.idleReclaimed} healthFailures=${final.healthFailures} activeLeases=${final.activeLeases}`,
+    );
+    await pool.shutdown();
+    expect(pool.stats()).toMatchObject({ workers: 0, busy: 0, idle: 0, queued: 0, activeLeases: 0 });
+  });
+
+  it('排队与租约等待指标：容量满时记录排队时长，归还后可读', async () => {
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 1, idleTimeoutMs: 60_000 }),
+      createWorker: (id) => createFakeWorker(id),
+    });
+    const first = await pool.acquire();
+    const queued = pool.acquire();
+    // info 真实等待 30ms，确保排队时长可观测（非假定时器）
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    expect(pool.stats().queuedAcquires).toBe(1);
+    first.release();
+    const second = await queued;
+    const stats = pool.stats();
+    expect(stats.queued).toBe(0);
+    expect(stats.queueWaitMsTotal).toBeGreaterThanOrEqual(20);
+    expect(stats.queueWaitMsMax).toBeGreaterThanOrEqual(20);
+    expect(stats.leaseWaitMsTotal).toBeGreaterThanOrEqual(stats.queueWaitMsTotal);
+    expect(stats.leaseWaitMsMax).toBeGreaterThanOrEqual(stats.queueWaitMsMax);
+    console.log(
+      `[S6] 排队实测：queuedAcquires=${stats.queuedAcquires} queueWaitMsTotal=${stats.queueWaitMsTotal} queueWaitMsMax=${stats.queueWaitMsMax} leaseWaitMsTotal=${stats.leaseWaitMsTotal} leaseWaitMsMax=${stats.leaseWaitMsMax}`,
+    );
+    second.release();
+    await pool.shutdown();
+  });
+
+  it('空闲回收与健康失败计数可读', async () => {
+    jest.useFakeTimers();
+    let healthy = true;
+    const workers: FakeWorker[] = [];
+    const pool = createSubagentWorkerPool({
+      settings: settings({ maxWorkers: 2, idleTimeoutMs: 1000 }),
+      createWorker: (id) => {
+        const worker = createFakeWorker(id);
+        worker.isHealthy = () => healthy;
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const first = await pool.acquire();
+    healthy = false;
+    first.release();
+    const second = await pool.acquire();
+    expect(pool.stats().healthFailures).toBe(1);
+    second.release();
+    jest.advanceTimersByTime(1000);
+    expect(pool.stats().idleReclaimed).toBeGreaterThanOrEqual(1);
+    console.log(
+      `[S6] 健康/回收：healthFailures=${pool.stats().healthFailures} idleReclaimed=${pool.stats().idleReclaimed}`,
+    );
+    await pool.shutdown();
+    jest.useRealTimers();
+  });
+
   it('创建失败：acquire 收到错误且可重试', async () => {
     let attempt = 0;
     const pool = createSubagentWorkerPool({
