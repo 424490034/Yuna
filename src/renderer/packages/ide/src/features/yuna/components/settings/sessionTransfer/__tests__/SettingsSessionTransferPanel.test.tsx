@@ -32,6 +32,16 @@ describe('SettingsSessionTransferPanel', () => {
     request.mockReset();
   });
 
+  it('渲染三张设置卡且标题不重复', () => {
+    const { container } = renderPanel();
+    const titles = [...container.querySelectorAll('.ref-settings-agent-card-title')].map(
+      (node) => node.textContent,
+    );
+    expect(titles).toEqual(['会话包导出', '导入会话包', '外部会话']);
+    expect(container.querySelectorAll('.ref-settings-agent-card')).toHaveLength(3);
+    expect(container.querySelector('.ref-settings-panel--session-transfer')).not.toBeNull();
+  });
+
   it('默认带出当前会话身份并调用导出 RPC', async () => {
     request.mockResolvedValue({ data: { ok: true, path: 'D:\\packs\\thread-a.tar' } });
     renderPanel();
