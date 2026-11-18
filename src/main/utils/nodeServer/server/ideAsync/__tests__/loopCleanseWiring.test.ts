@@ -222,6 +222,13 @@ describe('/cleanse 与 cleanse RPC 入口', () => {
     expect(['running', 'done', 'failed']).toContain(run?.status);
   });
 
+  it('/cleanse stop 无线程运行明确回执且不启动新运行', async () => {
+    const threadId = await createThread();
+    const res = await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/cleanse stop' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('cleanse-run-not-active');
+  });
+
   it('cleanse:status 未知 runId 返回 not-found', async () => {
     const res = await chatRpc(makeChatProps('cleanse:status', ['run-none']));
     expect(res.ok).toBe(false);

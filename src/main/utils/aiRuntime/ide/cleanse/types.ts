@@ -130,6 +130,18 @@ export interface CleanseVerifyRunner {
   run(checker: CleanseVerifyChecker): Promise<CleanseDiagnostic[]>;
 }
 
+/** 验证检查器失败记录（命令不可用/进程异常时保留可诊断上下文） */
+export interface CleanseVerificationFailure {
+  /** 验证检查器名 */
+  checker: string;
+  /** 对应语言 */
+  language: string;
+  /** 失败原因 */
+  error: string;
+  /** 失败时待验证的诊断快照（保留上下文，供报告定位） */
+  diagnostics: CleanseDiagnostic[];
+}
+
 /** 单轮闭环结果（修复账目 + 残留快照） */
 export interface CleanseRoundResult {
   /** 轮次序号（从 1 起） */
@@ -142,6 +154,8 @@ export interface CleanseRoundResult {
   repaired: CleanseDiagnostic[];
   /** 本轮验证后仍残留的诊断列表 */
   remaining: CleanseDiagnostic[];
+  /** 本轮验证检查器失败记录（存在即停止重试） */
+  verificationFailures?: CleanseVerificationFailure[];
 }
 
 /** 整个循环的终态（收敛/未收敛/中止） */
@@ -157,6 +171,8 @@ export interface CleanseLoopSummary {
   rounds: CleanseRoundResult[];
   /** 最后一轮验证后的残留诊断（最终账目） */
   remainingDiagnostics: CleanseDiagnostic[];
+  /** 无法定位到行而未参与派发的诊断（单独呈现，不计入已修复） */
+  unlocatableDiagnostics: CleanseDiagnostic[];
   /** 累计派发批次数 */
   totalBatchesDispatched: number;
   /** 循环结束后的语言分布（供下一轮验证分流复用） */

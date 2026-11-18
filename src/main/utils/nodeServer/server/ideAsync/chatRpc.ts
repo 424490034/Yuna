@@ -173,7 +173,12 @@ import { recordReviewShardUsages } from '../../../aiRuntime/ide/review/reviewCos
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
-import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
+import {
+  startCleanseRun,
+  getCleanseRunSnapshot,
+  getActiveCleanseRunId,
+  type CleanseServiceDeps,
+} from '../../../aiRuntime/ide/cleanse/cleanseService';
 import { controlCleanseRun, type CleanseControlAction } from '../../../aiRuntime/ide/cleanse/cleanseRunControl';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
@@ -7146,10 +7151,12 @@ function settleLoopTurnBridge(
  *
  * @param yunaWinId 窗口 id
  * @param threadId 线程 id
+ * @param text 命令原文（/cleanse 或 /cleanse stop）
  */
 function interceptCleanseCommand(
   yunaWinId: string,
   threadId: string,
+  text: string,
 ): IdeChatRpcResp {
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
@@ -7158,11 +7165,27 @@ function interceptCleanseCommand(
   }
   // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
-  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: '/cleanse' });
+  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info /cleanse stop：取消线程当前运行（未运行时明确回执，不误启动新运行）
+  const argsText = text.replace(/^\/cleanse\b/i, '').trim().toLowerCase();
+  if (argsText === 'stop') {
+    const runId = getActiveCleanseRunId(threadId);
+    if (!runId) {
+      appendCompactCommandResult(yunaWinId, threadId, '清理修复未在运行，无需停止。');
+      return { ok: false, error: 'cleanse-run-not-active' };
+    }
+    const result = controlCleanseRun(runId, 'cancel');
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      result.ok ? `已请求停止清理修复（运行 ${runId}）。` : `停止清理修复失败：${result.error ?? '未知原因'}`,
+    );
+    return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'cleanse-stop-failed' };
+  }
   // info 工作区根按线程归属解析（与轮次派发同源；无归属根时空串交由服务端校验拒绝）
   const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId) ?? '';
   const deps: CleanseServiceDeps = {
@@ -8720,7 +8743,7 @@ function startChatSendCore(
   }
   // info /cleanse 主进程本地命令拦截：触发清理修复循环（不进 LLM 流，进度/报告经事件通道推送）
   if (builtinCommand?.name === 'cleanse') {
-    return interceptCleanseCommand(yunaWinId, threadId);
+    return interceptCleanseCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {

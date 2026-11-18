@@ -5,6 +5,7 @@
  */
 import { collectLanguages, inferLanguageFromPath } from './balanceCore';
 import { buildBatchContext, type CleanseBatchContext } from './dispatchCore';
+import { partitionLocatableDiagnostics } from './repairClosureCore';
 import { createCleanseStreamDispatcher } from './streamDispatchCore';
 import type { CleanseDispatchControl, CleanseOwnershipConflict } from './streamDispatchTypes';
 import {
@@ -15,6 +16,7 @@ import {
   type CleanseProgressEvent,
   type CleanseRepairExecutor,
   type CleanseRoundResult,
+  type CleanseVerificationFailure,
   type CleanseVerifyChecker,
   type CleanseVerifyRunner,
 } from './types';
@@ -112,34 +114,48 @@ function mergeDiagnostics(...groups: readonly (readonly CleanseDiagnostic[])[]):
   return merged;
 }
 
-/** 修复循环主入口：轮次上限内反复「分发修复 → 验证」，全过收敛或到轮停机 */
+/**
+ * 修复循环主入口：轮次上限内反复「分发修复 → 验证」，全过收敛或到轮停机。
+ * CL4 约束：只有可定位到行的诊断进入派发；验证检查器失败立即停止重试并保留上下文。
+ */
 export async function runRepairLoop(options: CleanseLoopOptions): Promise<CleanseLoopSummary> {
   const { initialDiagnostics, executor, verify, onProgress, signal, dispatchOptions, collectDiagnostics } = options;
-  // 无初始诊断且无流式来源直接收敛，不进入任何轮次
-  if (initialDiagnostics.length === 0 && !collectDiagnostics) {
+  const initialSnapshot = [...initialDiagnostics];
+  const initialPartition = partitionLocatableDiagnostics(initialDiagnostics);
+  const unlocatable = new Map<string, CleanseDiagnostic>();
+  /** 不可定位诊断记账（按唯一键去重） */
+  const rememberUnlocatable = (diagnostics: readonly CleanseDiagnostic[]): void => {
+    for (const diagnostic of diagnostics) {
+      unlocatable.set(diagnosticKey(diagnostic), diagnostic);
+    }
+  };
+  rememberUnlocatable(initialPartition.unlocatable);
+  let current = [...initialPartition.locatable];
+  // 无可修复诊断且无流式来源：剩余仅可能是不可定位诊断，直接结算不进入轮次
+  if (current.length === 0 && !collectDiagnostics) {
+    const remaining = [...unlocatable.values()];
     return {
-      status: 'clean',
-      initialDiagnostics: [],
+      status: remaining.length > 0 ? 'unresolved' : 'clean',
+      initialDiagnostics: initialSnapshot,
       rounds: [],
-      remainingDiagnostics: [],
+      remainingDiagnostics: remaining,
+      unlocatableDiagnostics: remaining,
       totalBatchesDispatched: 0,
-      languages: [],
+      languages: collectLanguages(initialDiagnostics),
     };
   }
   const maxRounds = Math.max(1, Math.floor(options.maxRounds ?? DEFAULT_MAX_ROUNDS));
   const rounds: CleanseRoundResult[] = [];
-  const initialSnapshot = [...initialDiagnostics];
   let languages = collectLanguages(initialDiagnostics);
   let totalBatchesDispatched = 0;
   let aborted = false;
-  let current = [...initialDiagnostics];
 
   for (let round = 1; round <= maxRounds; round += 1) {
     if (signal?.aborted) {
       aborted = true;
       break;
     }
-    onProgress?.({ type: 'round-start', round, totalDiagnostics: current.length });
+    onProgress?.({ type: 'round-start', round, totalDiagnostics: current.length + unlocatable.size });
     const dispatcher = createCleanseStreamDispatcher({
       executor,
       maxConcurrency: dispatchOptions?.maxConcurrency,
@@ -150,24 +166,30 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
       ...(options.followUp ? { followUp: options.followUp } : {}),
     });
     options.onDispatchControl?.(dispatcher.control);
-    // 首轮流式来源：诊断分批到达即派发；收尾后兜底喂入最终快照（内部去重）
+    // 首轮流式来源：诊断分批到达即派发；不可定位诊断只记账不派发
     if (round === 1 && collectDiagnostics) {
       const collected: CleanseDiagnostic[] = [];
       let final: readonly CleanseDiagnostic[] = [];
+      /** 分批诊断过滤：可定位进入派发，不可定位留档 */
+      const acceptBatch = (batch: readonly CleanseDiagnostic[]): void => {
+        const partition = partitionLocatableDiagnostics(batch);
+        rememberUnlocatable(partition.unlocatable);
+        collected.push(...partition.locatable);
+        dispatcher.push(partition.locatable);
+      };
       try {
-        final = await collectDiagnostics((batch) => {
-          collected.push(...batch);
-          dispatcher.push(batch);
-        }, signal);
+        final = await collectDiagnostics(acceptBatch, signal);
       } catch (error) {
         // info 收集失败也先等在跑批次收尾，再上抛由服务转 failed
         await dispatcher.done();
         throw error;
       }
-      dispatcher.push(final);
-      current = mergeDiagnostics(collected, final);
+      const finalPartition = partitionLocatableDiagnostics(final);
+      rememberUnlocatable(finalPartition.unlocatable);
+      dispatcher.push(finalPartition.locatable);
+      current = mergeDiagnostics(collected, finalPartition.locatable);
       initialSnapshot.length = 0;
-      initialSnapshot.push(...current);
+      initialSnapshot.push(...mergeDiagnostics(current, [...unlocatable.values()]));
       languages = collectLanguages(current);
     } else {
       dispatcher.push(current);
@@ -176,36 +198,61 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
     totalBatchesDispatched += dispatch.batches.length;
     if (signal?.aborted || dispatch.aborted) {
       aborted = true;
-      onProgress?.({ type: 'round-finish', round, remaining: current.length, repaired: 0 });
+      onProgress?.({ type: 'round-finish', round, remaining: current.length + unlocatable.size, repaired: 0 });
       break;
     }
     // 验证按语言分流：只重跑残留诊断涉及的检查器
     const checkers = resolveVerifyCheckers(current);
     const latest: CleanseDiagnostic[] = [];
+    const verificationFailures: CleanseVerificationFailure[] = [];
     for (const checker of checkers) {
-      const diagnostics = await verify.run(checker);
-      latest.push(...diagnostics);
+      try {
+        latest.push(...(await verify.run(checker)));
+      } catch (error) {
+        // info 验证不可用不能伪装成「已清零」：记录失败上下文并停止后续轮次
+        verificationFailures.push({
+          checker: checker.checker,
+          language: checker.language,
+          error: error instanceof Error ? error.message : String(error),
+          diagnostics: [...current],
+        });
+        break;
+      }
     }
-    const repaired = diffRepaired(current, latest);
-    rounds.push({ round, dispatched: dispatch.batches, dispatch, repaired, remaining: latest });
-    onProgress?.({ type: 'round-finish', round, remaining: latest.length, repaired: repaired.length });
-    current = latest;
+    if (verificationFailures.length > 0) {
+      rounds.push({
+        round,
+        dispatched: dispatch.batches,
+        dispatch,
+        repaired: [],
+        remaining: current,
+        verificationFailures,
+      });
+      onProgress?.({ type: 'round-finish', round, remaining: current.length + unlocatable.size, repaired: 0 });
+      break;
+    }
+    const verifiedPartition = partitionLocatableDiagnostics(latest);
+    rememberUnlocatable(verifiedPartition.unlocatable);
+    const repaired = diffRepaired(current, verifiedPartition.locatable);
+    rounds.push({ round, dispatched: dispatch.batches, dispatch, repaired, remaining: verifiedPartition.locatable });
+    onProgress?.({
+      type: 'round-finish',
+      round,
+      remaining: verifiedPartition.locatable.length + unlocatable.size,
+      repaired: repaired.length,
+    });
+    current = verifiedPartition.locatable;
     if (current.length === 0) {
-      return {
-        status: 'clean',
-        initialDiagnostics: initialSnapshot,
-        rounds,
-        remainingDiagnostics: [],
-        totalBatchesDispatched,
-        languages,
-      };
+      break;
     }
   }
+  const remainingDiagnostics = mergeDiagnostics(current, [...unlocatable.values()]);
   return {
-    status: aborted ? 'aborted' : 'unresolved',
+    status: aborted ? 'aborted' : remainingDiagnostics.length > 0 ? 'unresolved' : 'clean',
     initialDiagnostics: initialSnapshot,
     rounds,
-    remainingDiagnostics: current,
+    remainingDiagnostics,
+    unlocatableDiagnostics: [...unlocatable.values()],
     totalBatchesDispatched,
     languages,
   };
