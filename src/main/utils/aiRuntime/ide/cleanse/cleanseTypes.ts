@@ -72,6 +72,11 @@ export interface CleanseCheckerEntry {
   markerPattern?: string;
   /** 源码扩展名门控：项目内无此类文件则整条跳过 */
   sourceExtensions?: string[];
+  /**
+   * 需要把源码文件追加到命令参数的扩展名（如 javac 逐文件编译）；
+   * 与 sourceExtensions 分离，避免把所有检查器都变成逐文件命令。
+   */
+  sourceArgsExtensions?: string[];
   /** 二进制通道：按序探测的可执行名 */
   binaries: string[];
   /** 包装器文件：优先于二进制探测（按序命中，如 gradlew/gradlew.bat） */

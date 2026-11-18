@@ -16,6 +16,15 @@ const TINY_PNG = Buffer.from(
   'base64',
 );
 
+/** 最小 HEIC 文件头（ftyp + heic 主品牌） */
+const TINY_HEIC = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x18]),
+  Buffer.from('ftyp', 'ascii'),
+  Buffer.from('heic', 'ascii'),
+  Buffer.from([0x00, 0x00, 0x00, 0x00]),
+  Buffer.from('mif1heic', 'ascii'),
+]);
+
 /** 临时目录 */
 const created: string[] = [];
 
@@ -45,6 +54,22 @@ describe('persistGeneratedImage', () => {
       expect(path.basename(result.path).endsWith('.png')).toBe(true);
       const bytes = await readFile(result.path);
       expect(bytes.equals(TINY_PNG)).toBe(true);
+    }
+  });
+
+  it('HEIC 成功路径：按文件头识别并落盘为 .heic', async () => {
+    const dir = await makeTempDir();
+    const result = await persistGeneratedImage({
+      source: `data:image/heic;base64,${TINY_HEIC.toString('base64')}`,
+      dir,
+      id: 'shot',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.mimeType).toBe('image/heic');
+      expect(path.basename(result.path).endsWith('.heic')).toBe(true);
+      const bytes = await readFile(result.path);
+      expect(bytes.equals(TINY_HEIC)).toBe(true);
     }
   });
 

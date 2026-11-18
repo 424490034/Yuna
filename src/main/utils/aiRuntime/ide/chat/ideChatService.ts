@@ -1258,6 +1258,10 @@ import {
   toSubAgentTaskView,
   type SubAgentTask,
 } from './subAgentCore';
+import {
+  buildSubagentRoundUsageKey,
+  resolveSubagentUsagePurpose,
+} from './subagentUsagePurposeCore';
 // info 子代理 provider 钉住：继承上游 provider，禁止静默跨 provider（同厂商账户池轮换放行）
 import {
   applySubagentProviderPin,
@@ -12479,6 +12483,8 @@ export async function buildIdeToolSet(
                     const stepTask = subAgentRegistry.get(taskId);
                     if (stepTask) {
                       stepTask.suppressCompletionNotice = true;
+                      // info 步骤图派生任务用量归因到 step，与普通子代理轮区分
+                      stepTask.usagePurpose = 'step';
                     }
                   }
                   return { text, ...(taskId ? { taskId } : {}) };
@@ -12969,7 +12975,8 @@ export async function buildIdeToolSet(
               subRound += 1;
               const isContinuation = subRound > 1;
               // info 本轮逻辑用量键：try 成功收口与 catch 补账共用同键，重复入账由去重账本拦截
-              const subRoundUsageKey = `subagent:${task.id}#round-${subRound}`;
+              const subUsagePurpose = resolveSubagentUsagePurpose(task);
+              const subRoundUsageKey = buildSubagentRoundUsageKey(task.id, subRound, subUsagePurpose);
               // info 子代理轮成本闸收口上下文（提升到 try 外：catch 路径补账需读取本轮门状态/模型/归集键）
               let subGateArmedRound = false;
               let subGateModelIdRound: string | undefined;
@@ -14172,7 +14179,7 @@ export async function buildIdeToolSet(
                     modelId: resolution.config.modelId,
                     providerId: resolution.config.providerKey,
                     threadId,
-                    purpose: 'subagent',
+                    purpose: subUsagePurpose,
                     usageKey: subRoundUsageKey,
                     input: subGateUsage.inputTokens,
                     output: subGateUsage.outputTokens,
@@ -14192,7 +14199,7 @@ export async function buildIdeToolSet(
                       cacheReadTokens: subGateUsage.cacheReadTokens ?? 0,
                       cacheWriteTokens: subGateUsage.cacheWriteTokens ?? 0,
                     },
-                    purpose: 'subagent',
+                    purpose: subUsagePurpose,
                     usageKey: subRoundUsageKey,
                     ...resolveCostGatePricing(),
                   });
@@ -14446,7 +14453,7 @@ export async function buildIdeToolSet(
                     modelId: subGateModelIdRound,
                     providerId: subGateProviderKeyRound,
                     threadId,
-                    purpose: 'subagent',
+                    purpose: subUsagePurpose,
                     usageKey: subRoundUsageKey,
                     input: subErrGateUsage.inputTokens,
                     output: subErrGateUsage.outputTokens,
@@ -14466,7 +14473,7 @@ export async function buildIdeToolSet(
                       cacheReadTokens: subErrGateUsage.cacheReadTokens ?? 0,
                       cacheWriteTokens: subErrGateUsage.cacheWriteTokens ?? 0,
                     },
-                    purpose: 'subagent',
+                    purpose: subUsagePurpose,
                     error: err,
                     usageKey: subRoundUsageKey,
                     ...resolveCostGatePricing(),
@@ -14491,7 +14498,7 @@ export async function buildIdeToolSet(
                     modelId: subGateModelIdRound,
                     providerId: subGateProviderKeyRound,
                     threadId,
-                    purpose: 'subagent',
+                    purpose: subUsagePurpose,
                     mode: 'agent',
                     background: task.keepAlive === true,
                     error: err,

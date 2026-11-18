@@ -80,3 +80,9 @@ pnpm run rules:check
 ## 8. 说明
 
 - 本次未启动完整 Electron 实机截图验收；设置页入口与按钮已在既有诊断对话框内接线，RPC 路由、类型检查与单元测试均通过。交互外观沿用既有 `ThemeModal` 与 antd 组件，无新增主题样式。
+
+## 9. 缺口补齐（port/omp-fix-misc）
+
+- DG1：新增 untime-models-available（配置 + 凭据解析，不做网络探测）。
+- DG2：白名单新增 inary-install（untime-managed-tools:reinstall）与 skill-install（untime-skills-health:import-system-skill），带修复后复探；二进制安装失败保留旧版本。
+- DG4：新增判定单测与白名单单测；真实联网修复演练尚未执行（详见 omp-fix-misc-closeout.md §4/§5/§10）。

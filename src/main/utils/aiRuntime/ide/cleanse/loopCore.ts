@@ -6,6 +6,7 @@
 import { collectLanguages, inferLanguageFromPath } from './balanceCore';
 import { buildBatchContext, type CleanseBatchContext } from './dispatchCore';
 import { partitionLocatableDiagnostics } from './repairClosureCore';
+import { DIFF_SCOPE_VIOLATION_PREFIX } from './repairDiffGuard';
 import { createCleanseStreamDispatcher } from './streamDispatchCore';
 import type { CleanseDispatchControl, CleanseOwnershipConflict } from './streamDispatchTypes';
 import {
@@ -198,6 +199,22 @@ export async function runRepairLoop(options: CleanseLoopOptions): Promise<Cleans
     totalBatchesDispatched += dispatch.batches.length;
     if (signal?.aborted || dispatch.aborted) {
       aborted = true;
+      onProgress?.({ type: 'round-finish', round, remaining: current.length + unlocatable.size, repaired: 0 });
+      break;
+    }
+    // info 修复范围越界：立即停止后续轮次（不自动提交、不再尝试掩盖越界改动）
+    const scopeViolations = dispatch.outcomes
+      .map((outcome) => outcome.error ?? '')
+      .filter((error) => error.startsWith(DIFF_SCOPE_VIOLATION_PREFIX));
+    if (scopeViolations.length > 0) {
+      rounds.push({
+        round,
+        dispatched: dispatch.batches,
+        dispatch,
+        repaired: [],
+        remaining: current,
+        scopeViolations,
+      });
       onProgress?.({ type: 'round-finish', round, remaining: current.length + unlocatable.size, repaired: 0 });
       break;
     }

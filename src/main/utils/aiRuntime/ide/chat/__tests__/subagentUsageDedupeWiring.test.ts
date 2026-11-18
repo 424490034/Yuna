@@ -23,13 +23,21 @@ function indexOfOrThrow(source: string, anchor: string, from = 0): number {
 }
 
 describe('子代理轮用量去重接线', () => {
-  it('每轮生成稳定 usageKey（task id + 轮次），try 与 catch 共用同键', () => {
+  it('每轮生成稳定 usageKey（用途 + task id + 轮次），try 与 catch 共用同键', () => {
+    expect(chatServiceSource).toContain('resolveSubagentUsagePurpose(task)');
     expect(chatServiceSource).toMatch(
-      /const subRoundUsageKey = `subagent:\$\{task\.id\}#round-\$\{subRound\}`;/,
+      /const subRoundUsageKey = buildSubagentRoundUsageKey\(task\.id, subRound, subUsagePurpose\);/,
     );
     // info 成功收口与失败补账都携带同键（同一 usage 不重复入账）
     const usageRecords = chatServiceSource.match(/usageKey: subRoundUsageKey,/g) ?? [];
     expect(usageRecords.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('步骤图派生任务标记 step 用途，普通委派保持 subagent', () => {
+    expect(chatServiceSource).toContain("stepTask.usagePurpose = 'step';");
+    // info 子代理轮入账使用解析后的用途，不再硬编码 subagent
+    const purposeRecords = chatServiceSource.match(/purpose: subUsagePurpose,/g) ?? [];
+    expect(purposeRecords.length).toBeGreaterThanOrEqual(4);
   });
 
   it('成功收口：遥测、归因台账与成本闸均携带本轮 usageKey', () => {
@@ -43,7 +51,7 @@ describe('子代理轮用量去重接线', () => {
       successStart,
     );
     const block = chatServiceSource.slice(successStart, successEnd);
-    expect(block).toContain("purpose: 'subagent'");
+    expect(block).toContain('purpose: subUsagePurpose,');
     expect(block).toContain('usageKey: subRoundUsageKey,');
     expect(block).toContain('costGateStore.recordTurn({');
   });

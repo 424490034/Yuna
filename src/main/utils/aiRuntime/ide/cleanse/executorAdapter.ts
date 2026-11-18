@@ -14,6 +14,11 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { buildBatchContext } from './dispatchCore';
 import { parseCleanseDiagnostics } from './parsersCore';
+import {
+  DIFF_SCOPE_VIOLATION_PREFIX,
+  describeDiffViolations,
+  type CleanseRepairDiffGuard,
+} from './repairDiffGuard';
 import type { DiscoveredChecker } from './cleanseTypes';
 import type {
   CleanseBatchOutcome,
@@ -46,8 +51,8 @@ const VERIFY_COMMAND_MAX_BUFFER = 32 * 1024 * 1024;
 /** 验证检查器名别名（语言族名 → 发现条目 id 段/可执行名） */
 const VERIFY_CHECKER_ALIASES: Readonly<Record<string, readonly string[]>> = {
   'cargo-clippy': ['clippy', 'cargo'],
-  'golangci-lint': ['golangci'],
-  gradle: ['gradle-check', 'maven-verify'],
+  'golangci-lint': ['golangci', 'vet', 'go'],
+  gradle: ['gradle-check', 'maven-verify', 'javac'],
   dotnet: ['dotnet-build'],
 };
 
@@ -97,8 +102,17 @@ export interface CleanseSubagentResult {
   error?: string;
 }
 
+/** 子代理派发钩子：任务创建后立即回传 taskId，供迟到诊断 steer 原代理 */
+export interface CleanseSubagentDispatchHooks {
+  /** 子代理任务创建成功回调 */
+  onTaskCreated?: (taskId: string) => void;
+}
+
 /** 子代理派发函数（真实实现对接 chat 侧 TaskCreate 派发路径；单测注入 fake） */
-export type CleanseSubagentDispatcher = (request: CleanseSubagentRequest) => Promise<CleanseSubagentResult>;
+export type CleanseSubagentDispatcher = (
+  request: CleanseSubagentRequest,
+  hooks?: CleanseSubagentDispatchHooks,
+) => Promise<CleanseSubagentResult>;
 
 /** 修复执行器依赖（注入式） */
 export interface CleanseRepairExecutorDeps {
@@ -108,6 +122,10 @@ export interface CleanseRepairExecutorDeps {
   threadId: string;
   /** 子代理派发函数 */
   dispatchSubagent: CleanseSubagentDispatcher;
+  /** 向原代理投递迟到诊断（缺省不提供：分发器回退到释放后重派） */
+  sendFollowUp?: (taskId: string, diagnostics: readonly CleanseDiagnostic[]) => Promise<boolean>;
+  /** 修复范围守卫（缺省不校验：仅供无文件系统的纯核场景） */
+  diffGuard?: CleanseRepairDiffGuard;
 }
 
 /** 子进程命令执行函数（真实实现用 execFile；单测注入 fake） */
@@ -135,16 +153,33 @@ export interface CleanseVerifyRunnerDeps {
  * @returns 修复执行器
  */
 export function createCleanseRepairExecutor(deps: CleanseRepairExecutorDeps): CleanseRepairExecutor {
+  /** 分发器代理序号 → 子代理 taskId（迟到诊断 steer 原代理的寻址表） */
+  const workerTasks = new Map<number, string>();
   return {
-    async run(batch: CleanseRepairBatch): Promise<CleanseBatchOutcome> {
+    async run(batch: CleanseRepairBatch, worker?: number): Promise<CleanseBatchOutcome> {
       const context = buildBatchContext(batch);
+      // info 修复前快照：只允许诊断行变化
+      const before = await deps.diffGuard?.snapshot(
+        batch.diagnostics.map((diagnostic) => diagnostic.file ?? ''),
+      );
       try {
-        const result = await deps.dispatchSubagent({
-          prompt: context.prompt,
-          workspaceRoot: deps.workspaceRoot,
-          threadId: deps.threadId,
-          batchIndex: batch.index,
-        });
+        const result = await deps.dispatchSubagent(
+          {
+            prompt: context.prompt,
+            workspaceRoot: deps.workspaceRoot,
+            threadId: deps.threadId,
+            batchIndex: batch.index,
+          },
+          {
+            ...(worker !== undefined
+              ? {
+                  onTaskCreated: (taskId: string) => {
+                    workerTasks.set(worker, taskId);
+                  },
+                }
+              : {}),
+          },
+        );
         if (!result.ok) {
           return {
             batchIndex: batch.index,
@@ -152,6 +187,18 @@ export function createCleanseRepairExecutor(deps: CleanseRepairExecutorDeps): Cl
             output: '',
             error: result.error ?? '子代理派发失败',
           };
+        }
+        if (deps.diffGuard && before) {
+          const violations = await deps.diffGuard.validate({ before, diagnostics: batch.diagnostics });
+          if (violations.length > 0) {
+            // info 修复越界即失败：由循环停止后续轮次，绝不自动提交
+            return {
+              batchIndex: batch.index,
+              success: false,
+              output: result.output ?? '',
+              error: `${DIFF_SCOPE_VIOLATION_PREFIX} ${describeDiffViolations(violations)}`,
+            };
+          }
         }
         return {
           batchIndex: batch.index,
@@ -166,8 +213,24 @@ export function createCleanseRepairExecutor(deps: CleanseRepairExecutorDeps): Cl
           output: '',
           error: error instanceof Error ? error.message : String(error),
         };
+      } finally {
+        if (worker !== undefined) {
+          workerTasks.delete(worker);
+        }
       }
     },
+    // info 仅当真实子代理消息通道可用时暴露 followUp；否则分发器按无通道语义挂账后重派
+    ...(deps.sendFollowUp
+      ? {
+          async followUp(worker: number, diagnostics: readonly CleanseDiagnostic[]): Promise<boolean> {
+            const taskId = workerTasks.get(worker);
+            if (!taskId) {
+              return false;
+            }
+            return deps.sendFollowUp?.(taskId, diagnostics) ?? false;
+          },
+        }
+      : {}),
   };
 }
 

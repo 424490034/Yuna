@@ -72,6 +72,8 @@ export interface SubAgentTask {
   queuedInputs?: string[];
   /** keep-alive worker（workpool）：轮末无输入时驻留等待下一批，而非终态 */
   keepAlive?: boolean;
+  /** 用量归因：步骤图任务写 step，普通委派缺省 subagent */
+  usagePurpose?: 'subagent' | 'step';
   /** 只读会话标记（策略层派发时写入；随快照持久化，供查询工具与渲染层数据面） */
   readOnly?: boolean;
   /** 运行期完成度自评（0–100；周期探测回填，进程内存态，快照剥离不持久化） */

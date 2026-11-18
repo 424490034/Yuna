@@ -110,3 +110,9 @@ pnpm run rules:check
 - 生成图片远程下载在单测中使用注入下载器验证；真实 provider 的网络下载未在本机发起，避免依赖外部网络与账号。
 - 大文档验收覆盖 HTML/EPUB 体积预算与截断提示，未记录真实超大会话的端到端耗时。
 - 本批未改动 UI 布局；`/export` 与 `/share` 命令描述已同步 html/epub 与片段定位用法。
+
+## 缺口补齐（port/omp-fix-misc）
+
+- IDE 可达的 MCP generate_image 生成后调用 persistGeneratedImage，成功返回本地路径，失败保留远程 URL。
+- HEIC 成功路径：以最小 HEIC 文件头真实落盘为 .heic（generatedImageStoreService.test.ts）。
+- 本机仍无 fmpeg：HEIC/HEIF 外部解码实跑保持 skipped；详见 omp-fix-misc-closeout.md §7/§10。

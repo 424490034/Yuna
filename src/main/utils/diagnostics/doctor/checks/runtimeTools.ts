@@ -1,8 +1,9 @@
 // info 检查：托管工具安装健康（复用既有判定逻辑，适配为诊断引擎结论形状）
 
 import type { CodeCliDoctorCheckResult } from '../../../../../shared/types/codeCli';
-import type { DoctorProbeOutcome } from '../types';
+import type { DoctorFixContext, DoctorFixOutcome, DoctorProbeOutcome } from '../types';
 import { checkManagedTools } from '../../../aiRuntime/codeCli/doctor';
+import { BinaryManager } from '../../../binary/BinaryManager';
 
 type ManagedToolsOutcome = DoctorProbeOutcome<'runtime-managed-tools'>;
 
@@ -43,12 +44,18 @@ async function toProbeOutcome(old: CodeCliDoctorCheckResult): Promise<ManagedToo
     return { status: 'pass', ...shared };
   }
   if (old.status === 'warn' || old.status === 'fail') {
+    const variant = toVariant(old.detail);
+    // info 安装损坏/版本不一致可定向重装：逐工具提供 target，未点名时不提供一键全量修复
+    const actions =
+      (variant === 'broken-install' || variant === 'version-mismatch') && old.tools?.length
+        ? old.tools.map((tool) => ({ kind: 'fix' as const, fixId: 'reinstall', target: tool }))
+        : [];
     return {
       status: old.status,
       attribution: 'user-fixable',
       // info 旧结论的 detail 变体逐一映射到本检查目录
-      detail: { variant: toVariant(old.detail) },
-      actions: [],
+      detail: { variant },
+      actions,
       ...shared,
     };
   }
@@ -56,8 +63,29 @@ async function toProbeOutcome(old: CodeCliDoctorCheckResult): Promise<ManagedToo
   return { status: 'pass', devMessage: old.message };
 }
 
+/**
+ * 重装/修复单个托管二进制：安装到版本化槽位，失败时旧版本保留（可回退）
+ *
+ * @param ctx 修复上下文（target 为工具名）
+ * @returns 修复结论
+ */
+async function reinstallManagedTool(ctx: DoctorFixContext): Promise<DoctorFixOutcome> {
+  const target = ctx.target?.trim();
+  if (!target) {
+    return { status: 'failed', message: '缺少待修复工具名' };
+  }
+  const result = await BinaryManager.installTool(target);
+  if (!result.ok) {
+    return {
+      status: 'failed',
+      message: `${result.message ?? '重装失败'}（旧版本安装槽保留，可回退）`,
+    };
+  }
+  return { status: 'fixed' };
+}
+
 export const managedToolsCheck = {
   id: 'runtime-managed-tools' as const,
   run: (): Promise<ManagedToolsOutcome> => checkManagedTools().then(toProbeOutcome),
-  fixes: {},
+  fixes: { reinstall: reinstallManagedTool },
 };

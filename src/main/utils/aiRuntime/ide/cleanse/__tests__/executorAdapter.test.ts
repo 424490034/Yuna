@@ -90,6 +90,39 @@ describe('createCleanseRepairExecutor（子代理修复执行器）', () => {
     expect(outcome.error).toContain('网络断开');
   });
 
+  it('同文件迟到诊断经真实消息通道投递给原代理', async () => {
+    const delivered: Array<{ taskId: string; count: number }> = [];
+    let release: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const executor = createCleanseRepairExecutor({
+      workspaceRoot: 'D:/proj',
+      threadId: 'th1',
+      dispatchSubagent: async (_request, hooks) => {
+        hooks?.onTaskCreated?.('ta-7');
+        await settled;
+        return { ok: true, output: 'done', taskId: 'ta-7' };
+      },
+      sendFollowUp: async (taskId, diagnostics) => {
+        delivered.push({ taskId, count: diagnostics.length });
+        return true;
+      },
+    });
+    const running = executor.run(makeBatch(), 1);
+    // info 等任务创建回调登记后再投递迟到诊断
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sent = await executor.followUp?.(1, [
+      { checker: 'tsc', file: 'src/a.ts', line: 2, severity: 'error', message: '新增问题' },
+    ]);
+    expect(sent).toBe(true);
+    expect(delivered).toEqual([{ taskId: 'ta-7', count: 1 }]);
+    release();
+    await running;
+    // info 代理释放后寻址表清理：迟到诊断回退到重派
+    await expect(executor.followUp?.(1, [])).resolves.toBe(false);
+  });
+
   it('批结果经结果回调查询（快照查询入参）', async () => {
     let capturedTaskId = '';
     const executor = createCleanseRepairExecutor({

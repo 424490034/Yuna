@@ -140,6 +140,20 @@ export const CLEANSE_CHECKER_CATALOG: readonly CleanseCheckerEntry[] = [
     verifyArgs: ['**/*.{css,scss,sass,less}', '--formatter', 'json', '--allow-empty-input'],
     parser: 'stylelint',
   },
+  // Java：javac 直接编译（无 Gradle/Maven 项目也能落到真实可执行路径）
+  {
+    family: 'jvm',
+    id: 'javac',
+    label: 'javac',
+    language: 'Java',
+    markerPattern: '(?:^|[/\\\\])[^/\\\\]+\\.java$',
+    sourceExtensions: ['.java'],
+    sourceArgsExtensions: ['.java'],
+    binaries: ['javac'],
+    args: ['-Xlint:all', '-d', '.cleanse-out'],
+    verifyArgs: ['-Xlint:all', '-d', '.cleanse-out'],
+    parser: 'javac',
+  },
   // JVM（Java/Kotlin/Scala）：Gradle 构建标记，优先用工程内包装器
   {
     family: 'jvm',

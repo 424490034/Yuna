@@ -83,8 +83,13 @@ export interface CleanseBatchOutcome {
 
 /** 修复批次执行器（注入接口：由子代理基建真实接线，测试注入 fake） */
 export interface CleanseRepairExecutor {
-  /** 执行一个修复批次；调度层保证并发不超过 maxConcurrency */
-  run(batch: CleanseRepairBatch): Promise<CleanseBatchOutcome>;
+  /** 执行一个修复批次；调度层保证并发不超过 maxConcurrency；worker 为分发器分配的代理序号 */
+  run(batch: CleanseRepairBatch, worker?: number): Promise<CleanseBatchOutcome>;
+  /**
+   * 向仍持有文件所有权的原代理投递迟到诊断（同文件粘性 steer）。
+   * 执行器未接真实子代理消息通道时不实现，分发器回退到释放后重派。
+   */
+  followUp?(worker: number, diagnostics: readonly CleanseDiagnostic[]): Promise<boolean>;
 }
 
 /** 批次分发汇总账目（一轮分发的结算结果） */
@@ -156,6 +161,8 @@ export interface CleanseRoundResult {
   remaining: CleanseDiagnostic[];
   /** 本轮验证检查器失败记录（存在即停止重试） */
   verificationFailures?: CleanseVerificationFailure[];
+  /** 本轮修复范围越界记录（存在即立即停止后续轮次） */
+  scopeViolations?: string[];
 }
 
 /** 整个循环的终态（收敛/未收敛/中止） */
