@@ -4,6 +4,7 @@
  * 返回可实际执行的检查器清单；探测函数注入便于单测替换 fake。
  */
 import { readdir } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { CLEANSE_CHECKER_CATALOG } from './checkersCatalog';
 import type {
@@ -32,6 +33,16 @@ const IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
 
 /** 单目录文件数与遍历深度保护（超大多仓项目防全量遍历过慢） */
 const MAX_SCAN_FILES = 20_000;
+
+/** 项目内便携二进制搜索目录（相对工程根；离线/免 PATH 安装场景） */
+const PROJECT_BINARY_DIRS = [
+  '.cleanse/bin',
+  'tools/cleanse-bin',
+  'node_modules/.bin',
+] as const;
+
+/** Windows 可执行扩展名探测顺序 */
+const WINDOWS_EXECUTABLE_SUFFIXES = ['.exe', '.cmd', '.bat', ''] as const;
 
 /**
  * 发现项目内可执行的检查器：
@@ -67,7 +78,8 @@ export async function discoverCleanseCatalog(
     for (const markerRoot of roots) {
       // info 工程内包装器优先（无需 PATH，且版本与工程一致）
       const wrapper = resolveWrapper(entry, markerRoot, files, root);
-      let binary = wrapper;
+      // info 项目内便携二进制优先于 PATH（可离线放置，不受环境变量影响）
+      let binary = wrapper ?? resolveProjectBinary(entry, root);
       if (!binary) {
         resolved ??= await probe(entry.binaries);
         binary = entry.binaries.map(name => resolved?.get(name)).find(value => value !== undefined);
@@ -80,7 +92,7 @@ export async function discoverCleanseCatalog(
         });
         continue;
       }
-      checkers.push(toDiscovered(entry, markerRoot, binary));
+      checkers.push(toDiscovered(entry, markerRoot, binary, files));
     }
   }
   return { checkers, skipped };
@@ -100,6 +112,54 @@ function resolveWrapper(
     if (available.has(relative.toLowerCase())) return path.resolve(projectCwd, relative);
   }
   return undefined;
+}
+
+/**
+ * 解析项目内便携二进制：按固定目录与扩展名顺序返回首个存在的文件
+ *
+ * @param entry 检查器条目
+ * @param projectCwd 项目根
+ * @returns 绝对路径或 undefined
+ */
+function resolveProjectBinary(entry: CleanseCheckerEntry, projectCwd: string): string | undefined {
+  const suffixes = process.platform === 'win32' ? WINDOWS_EXECUTABLE_SUFFIXES : ['' as const];
+  for (const dir of PROJECT_BINARY_DIRS) {
+    for (const name of entry.binaries) {
+      for (const suffix of suffixes) {
+        const candidate = path.resolve(projectCwd, dir, `${name}${suffix}`);
+        try {
+          if (statSync(candidate).isFile()) {
+            return candidate;
+          }
+        } catch {
+          // info 不存在继续探测候选
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 计算需要追加到命令的源码文件参数（相对检查器根目录）
+ *
+ * @param entry 检查器条目
+ * @param markerRoot 检查器根（相对项目根）
+ * @param files 项目相对文件清单
+ * @returns 源码文件参数
+ */
+function resolveSourceArgs(
+  entry: CleanseCheckerEntry,
+  markerRoot: string,
+  files: readonly string[],
+): string[] {
+  if (!entry.sourceArgsExtensions?.length) return [];
+  const prefix = markerRoot === '.' ? '' : `${markerRoot}/`;
+  return files
+    .filter((file) => file.startsWith(prefix))
+    .filter((file) => entry.sourceArgsExtensions?.some((ext) => file.endsWith(ext)))
+    .map((file) => (markerRoot === '.' ? file : file.slice(prefix.length)))
+    .sort();
 }
 
 /** 递归列出项目相对文件路径（POSIX 分隔符，跳过忽略目录，超限截断） */
@@ -145,8 +205,14 @@ function matchRoots(entry: CleanseCheckerEntry, files: readonly string[]): strin
 }
 
 /** 表条目 + 命中根 + 二进制路径 → 发现结果（含展示命令形态） */
-function toDiscovered(entry: CleanseCheckerEntry, markerRoot: string, binary: string): DiscoveredChecker {
-  const args = entry.args;
+function toDiscovered(
+  entry: CleanseCheckerEntry,
+  markerRoot: string,
+  binary: string,
+  files: readonly string[],
+): DiscoveredChecker {
+  const sourceArgs = resolveSourceArgs(entry, markerRoot, files);
+  const args = [...entry.args, ...sourceArgs];
   return {
     id: `${entry.family}:${entry.id}:${markerRoot}`,
     label: entry.label,
@@ -155,7 +221,7 @@ function toDiscovered(entry: CleanseCheckerEntry, markerRoot: string, binary: st
     binary,
     binaries: [...entry.binaries],
     args,
-    verifyArgs: entry.verifyArgs ?? entry.args,
+    verifyArgs: [...(entry.verifyArgs ?? entry.args), ...sourceArgs],
     parser: entry.parser,
     command: [path.basename(binary), ...args].join(' '),
   };
