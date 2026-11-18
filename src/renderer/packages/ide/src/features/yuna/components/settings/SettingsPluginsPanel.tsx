@@ -5,6 +5,9 @@ import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
+import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
+import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
+import { usePluginInstallJob } from './plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -184,6 +187,15 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	useEffect(() => {
 		void loadState();
 	}, [loadState]);
+
+	// info 安装任务（进度/取消/失败原因；成功后刷新面板）
+	const installJob = usePluginInstallJob({
+		shell,
+		onSucceeded: () => {
+			setToastText('success', t('settings.plugins.pluginInstalled'));
+			void loadState();
+		},
+	});
 
 	// 挂载时幂等导入编码 CLI 已知市场源（本地物化优先零网络接入），有新增才提示并刷新列表
 	useEffect(() => {
@@ -411,14 +423,12 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 
 	const handleInstall = useCallback(
 		async (marketplaceName: string, pluginName: string) => {
-			await invokePluginAction(
-				`install:${marketplaceName}:${pluginName}:${installScope}`,
-				'plugins:install',
-				{ marketplaceName, pluginName, scope: installScope },
-				t('settings.plugins.pluginInstalled')
-			);
+			if (installJob.running) {
+				return;
+			}
+			await installJob.start({ marketplaceName, pluginName, scope: installScope });
 		},
-		[installScope, invokePluginAction, t]
+		[installJob, installScope]
 	);
 
 	const handlePreviewUpgrade = useCallback(
@@ -590,6 +600,14 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		<div className="ref-settings-panel ref-settings-panel--plugins">
 			<p className="ref-settings-lead">{t('settings.plugins.lead')}</p>
 
+			<PluginInstallProgressCard
+				job={installJob.job}
+				starting={installJob.starting}
+				cancelling={installJob.cancelling}
+				onCancel={() => void installJob.cancel()}
+				onRetry={() => void installJob.retry()}
+			/>
+
 			<section className="ref-settings-agent-section">
 				<div className="ref-settings-agent-section-head ref-settings-agent-section-head--wrap">
 					<h2 className="ref-settings-agent-section-title">{t('settings.plugins.marketplacesTitle')}</h2>
@@ -606,6 +624,8 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					</div>
 				</div>
 				<p className="ref-settings-agent-section-desc">{t('settings.plugins.marketplacesDesc')}</p>
+
+				<PluginAutoUpdateCard shell={shell} onApplied={() => void loadState()} />
 
 				<div className="ref-settings-plugins-root-grid">
 					<div className="ref-settings-agent-card ref-settings-plugins-root-card">
@@ -831,15 +851,16 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 																type="button"
 																className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
 																onClick={() => void handleInstall(marketplace.name, plugin.name)}
-																disabled={
-																	Boolean(installInSelectedScope) ||
-																	busyKey === `install:${marketplace.name}:${plugin.name}:${installScope}`
-																}
+																disabled={Boolean(installInSelectedScope) || installJob.running}
 															>
 																<span>
 																	{installInSelectedScope
 																		? t('settings.plugins.installedInScope')
-																		: t('settings.plugins.install')}
+																		: installJob.running &&
+																			  installJob.activeParams?.marketplaceName === marketplace.name &&
+																			  installJob.activeParams?.pluginName === plugin.name
+																			? t('market.card.installing')
+																			: t('settings.plugins.install')}
 																</span>
 															</button>
 														</div>

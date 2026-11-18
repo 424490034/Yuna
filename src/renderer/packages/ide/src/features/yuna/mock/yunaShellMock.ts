@@ -646,12 +646,20 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:refreshMarketplace',
   'plugins:removeMarketplace',
   'plugins:install',
+  'plugins:startInstall',
+  'plugins:installJob',
+  'plugins:listInstallJobs',
+  'plugins:cancelInstall',
   'plugins:previewUpgrade',
   'plugins:upgrade',
   'plugins:setEnabled',
   'plugins:uninstall',
   'plugins:pickUserDirectory',
   'plugins:setUserDirectory',
+  'plugins:getAutoUpdate',
+  'plugins:setAutoUpdate',
+  'plugins:checkUpdates',
+  'plugins:upgradeAll',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
@@ -2012,7 +2020,55 @@ const invokeHandler = async (
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
     case channel === 'plugins:importCliMarketplaces':
       // info 非平台环境无 CLI 配置可导入，静默空结果
-      return { ok: true, imported: [], failed: [] };
+      return { ok: true, imported: [], failed: [], skipped: [] };
+    case channel === 'plugins:getAutoUpdate':
+      // info 浏览器演示态：默认 notify，无历史执行记录
+      return { ok: true, mode: 'notify', status: null };
+    case channel === 'plugins:setAutoUpdate':
+      return { ok: true, mode: (args[0] as { mode?: string } | undefined)?.mode ?? 'notify' };
+    case channel === 'plugins:checkUpdates':
+      return { ok: true, rows: [] };
+    case channel === 'plugins:upgradeAll':
+      return { ok: true, mode: 'notify', updates: [], upgraded: [], failed: [] };
+    case channel === 'plugins:startInstall': {
+      // info 浏览器演示态：直接返回已完成任务，避免轮询悬挂
+      const payload = (args[0] ?? {}) as { marketplaceName?: string; pluginName?: string; scope?: 'user' | 'project' };
+      return {
+        ok: true,
+        job: {
+          id: 'mock-install-job',
+          marketplaceName: payload.marketplaceName ?? null,
+          pluginName: payload.pluginName ?? 'mock-plugin',
+          scope: payload.scope ?? 'user',
+          status: 'succeeded',
+          phase: 'done',
+          cancelRequested: false,
+          hadPreviousInstall: false,
+          startedAt: Date.now(),
+          finishedAt: Date.now(),
+        },
+      };
+    }
+    case channel === 'plugins:installJob':
+      return {
+        ok: true,
+        job: {
+          id: (args[0] as { jobId?: string } | undefined)?.jobId ?? 'mock-install-job',
+          marketplaceName: null,
+          pluginName: 'mock-plugin',
+          scope: 'user',
+          status: 'succeeded',
+          phase: 'done',
+          cancelRequested: false,
+          hadPreviousInstall: false,
+          startedAt: Date.now(),
+          finishedAt: Date.now(),
+        },
+      };
+    case channel === 'plugins:listInstallJobs':
+      return { ok: true, jobs: [] };
+    case channel === 'plugins:cancelInstall':
+      return { ok: false, error: 'install-job-not-running' };
 
     // info 主题
     case channel === 'theme:applyChrome':
