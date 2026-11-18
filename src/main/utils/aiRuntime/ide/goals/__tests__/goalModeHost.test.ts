@@ -67,6 +67,7 @@ import {
   remountGoalForThread,
   disposeGoalThread,
 } from '../goalModeHost';
+import { buildGoalModeContextBlock } from '../goalInjection';
 
 describe('goalModeHost 宿主组装', () => {
   it('ensure 挂载后 peek/runtime 复用同实例', () => {
@@ -136,6 +137,26 @@ describe('goalModeHost 恢复重挂', () => {
 
   it('remount：无挂载行返回 undefined', async () => {
     const remounted = await remountGoalForThread('t-host-none', 'ws-none');
+    expect(remounted).toBeUndefined();
+  });
+
+  it('重启恢复不重复注入：重挂后上下文块仍只有一段', async () => {
+    const rt = ensureGoalRuntimeForThread('t-host-remount-once', 'ws-remount-once');
+    await rt.createGoal({ objective: '恢复注入验证', tokenBudget: 500 });
+    disposeGoalThread('t-host-remount-once');
+    const remounted = await remountGoalForThread('t-host-remount-once', 'ws-remount-once');
+    const block = buildGoalModeContextBlock(remounted);
+    expect(remounted?.goal.objective).toBe('恢复注入验证');
+    expect(block.split('<goal-mode-context>')).toHaveLength(2);
+    expect(block.split('恢复注入验证')).toHaveLength(2);
+  });
+
+  it('中止后重启不恢复状态（无幽灵目标）', async () => {
+    const rt = ensureGoalRuntimeForThread('t-host-abort-remount', 'ws-abort-remount');
+    await rt.createGoal({ objective: '中止验证' });
+    await rt.dropGoal();
+    disposeGoalThread('t-host-abort-remount');
+    const remounted = await remountGoalForThread('t-host-abort-remount', 'ws-abort-remount');
     expect(remounted).toBeUndefined();
   });
 });
