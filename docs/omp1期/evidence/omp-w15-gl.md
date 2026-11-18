@@ -30,7 +30,7 @@
 
 | 验收点 | 落点 | 结论 |
 | --- | --- | --- |
-| 重启恢复状态 | `goalBoot.ts`、`goalModeHost.ts` | 启动扫描挂载中的 active/budget-limited goal，按持久层重挂并恢复记账水位 |
+| 重启恢复状态 | `goalBoot.ts`、`goalModeHost.ts`、`goalModeStore.ts` | 启动扫描每线程最新可重挂 goal（active/budget-limited/paused/complete）；active 恢复记账水位，paused 可直接 `/goal resume`，complete 状态一致 |
 | 恢复不重复注入 | `goalModeHost.ts`、`goalInjection.test.ts` | 重挂只恢复内存态，不追加消息；验证重挂后上下文块仍只有一段目标原文 |
 | 用户可停止 | `goalStateRpc.ts`、`useGoalState.ts`、`GoalStatusBar.tsx` | 状态条停止按钮 → `action=stop` → `runtime.pauseGoal()`；暂停落库并推送 `goal_updated`；另保留 `/goal stop` |
 | 中止不再注入 | `goalModeRuntime.ts`、`goalInjection.test.ts` | drop 清空状态；paused/complete/dropped 注入为空 |
@@ -43,7 +43,7 @@
 | 多目标 | `goalModeCore.test.ts` | complete 后可创建新目标；drop 后可创建新目标且旧目标状态为空 |
 | 暂停/恢复 | `goalModeCore.test.ts` | active → paused → active，pause 落 `goal_paused`、resume 落 `goal` |
 | 中止 | `goalModeCore.test.ts`、`goalModeStore.test.ts` | drop 置 dropped 并清状态；持久行为 dropped 且不按线程恢复 |
-| 重启恢复 | `goalModeHost.test.ts`、`goalModeStore.test.ts` | 持久层 active 行重挂成功；目标原文、启用态与 runtime 一致 |
+| 重启恢复 | `goalModeHost.test.ts`、`goalModeStore.test.ts` | 持久层 active/paused/complete 行重挂成功；active 恢复记账水位，paused 可直接 resume 回 active，complete 状态一致 |
 | 缓存不退化 | `goalInjection.test.ts` | 注入仅追加末条 user 尾部，system 前缀逐字节稳定 |
 
 ## 5. 验证命令与结果
@@ -52,7 +52,7 @@
 pnpm exec jest src/main/utils/aiRuntime/ide/goals \
   src/main/utils/nodeServer/server/ideAsync/__tests__/goalStateRpc.test.ts --silent
 # Test Suites: 11 passed, 11 total
-# Tests:       109 passed, 109 total
+# Tests:       113 passed, 113 total
 
 pnpm run typecheck
 # exit 0
@@ -68,6 +68,7 @@ pnpm run rules:check
 | GL1 | `29614122a` feat(omp-gl1): 目标状态机非法迁移拒绝与中止持久化 |
 | GL2 | `c04bd98d8` feat(omp-gl2): 补齐目标状态注入只追加与前缀稳定校验 |
 | GL3 | `9f384c4c9` feat(omp-gl3): 目标状态条停止入口与恢复无重复注入 |
+| GL3 修复 | `850412cba` fix(omp-gl3): 重启后恢复暂停与完成目标状态 |
 
 ## 7. 未做项
 
