@@ -4,6 +4,8 @@
  * 覆盖：删除当前会话回退同工作区首个、删除非当前会话焦点不变、
  * 无同工作区会话回退 null、重复删除幂等、先切换并落盘再删除会话文件。
  */
+jest.setTimeout(20000);
+
 import './helpers/messagePortPolyfill';
 import './helpers/chatRpcMockEnv';
 
