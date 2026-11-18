@@ -9451,6 +9451,8 @@ function AppMainWorkspaceInner() {
     (): SettingsPageProps => ({
       initialNav: settingsInitialNav,
       threadId: currentId,
+      threadTitle: currentThreadTitle,
+      workspaceRoot: workspace,
       onClose: () => void closeSettingsPage(),
       defaultModel,
       modelProviders,
@@ -9516,6 +9518,7 @@ function AppMainWorkspaceInner() {
     [
       settingsInitialNav,
       currentId,
+      currentThreadTitle,
       closeSettingsPage,
       defaultModel,
       modelProviders,

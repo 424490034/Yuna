@@ -28,7 +28,8 @@ export type SettingsNavId =
   | 'localModels'
   | 'pet'
   | 'persona'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'sessionTransfer';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
@@ -46,6 +47,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'pet',
   'persona',
   'diagnostics',
+  'sessionTransfer',
 ];
 
 /** 聚合面板内 tab id（旧导航经重定向落到对应面板的对应 tab） */
@@ -135,6 +137,10 @@ export type SettingsPageProps = {
   initialNav: SettingsNavRequest;
   /** 当前会话 id（用量面板展示会话级缓存指标；缺省不展示） */
   threadId?: string | null;
+  /** 当前会话标题（会话包导出默认值） */
+  threadTitle?: string | null;
+  /** 当前工作区根路径（会话包导出与外部会话导入默认工作区键） */
+  workspaceRoot?: string | null;
   defaultModel: string;
   modelProviders: UserLlmProvider[];
   modelEntries: UserModelEntry[];
