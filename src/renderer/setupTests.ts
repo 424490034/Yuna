@@ -9,7 +9,7 @@ import { mockMatchMedia } from './src/tests/matchMedia.mock';
 jest.mock('axios-hooks', () => ({
   __esModule: true,
   /* info useAxios 真实返回三元组 [响应, 触发器, 取消器]，缺失第三项会让取消路径崩在 effect 清理中 */
-  default: () => [{}, jest.fn(), jest.fn()],
+  default: () => [{}, jest.fn(() => Promise.resolve({})), jest.fn()],
   /* info configure 用于 setupAxios 顶层注册，mock 为空函数避免测试环境报错 */
   configure: jest.fn(),
 }));

@@ -100,7 +100,7 @@ export function useVoiceConversation({
 
   /** 恢复朗读增益（录音结束或失败后统一调用，失败不阻断语音流程） */
   const restorePlaybackGain = useCallback((): void => {
-    void unduckVoice().catch(() => undefined);
+    void Promise.resolve(unduckVoice()).catch(() => undefined);
   }, [unduckVoice]);
 
   /** 清除错误 */
@@ -191,7 +191,7 @@ export function useVoiceConversation({
     const capture = createVoiceCapture();
     captureRef.current = capture;
     // info 听写/插话入口：录音期间避让当前朗读，不清空播放队列
-    void duckVoice({ data: {} }).catch(() => undefined);
+    void Promise.resolve(duckVoice({ data: {} })).catch(() => undefined);
     await runVoiceSessionStart({
       capture,
       sessionId,
