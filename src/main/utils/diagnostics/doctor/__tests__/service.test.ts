@@ -12,6 +12,8 @@ const mockRuns = {
   'runtime-claude-login': jest.fn(),
   'runtime-node-version': jest.fn(),
   'runtime-dependencies': jest.fn(),
+  'runtime-models-available': jest.fn(),
+  'runtime-skills-health': jest.fn(),
   'lsp-servers-health': jest.fn(),
   'opencode-boot-health': jest.fn(),
   'mcp-servers-connected': jest.fn(),
@@ -47,6 +49,16 @@ jest.mock('../registry', () => ({
     'runtime-dependencies': {
       id: 'runtime-dependencies',
       run: (...args: unknown[]) => mockRuns['runtime-dependencies'](...args),
+      fixes: {},
+    },
+    'runtime-models-available': {
+      id: 'runtime-models-available',
+      run: (...args: unknown[]) => mockRuns['runtime-models-available'](...args),
+      fixes: {},
+    },
+    'runtime-skills-health': {
+      id: 'runtime-skills-health',
+      run: (...args: unknown[]) => mockRuns['runtime-skills-health'](...args),
       fixes: {},
     },
     'lsp-servers-health': {
@@ -118,8 +130,8 @@ describe('DoctorService', () => {
     const result = await service.run();
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
-    expect(result.report.results).toHaveLength(11);
-    expect(result.report.summary.pass).toBe(11);
+    expect(result.report.results).toHaveLength(13);
+    expect(result.report.summary.pass).toBe(13);
     expect(result.report.basics.version).toBe('9.9.9-test');
     expect(Date.parse(result.report.expiresAt)).toBeGreaterThan(Date.now());
     expect(service.getState().status).toBe('completed');
@@ -202,7 +214,7 @@ describe('DoctorService', () => {
     if (state.status !== 'completed') throw new Error('state should be completed');
     const opencode = state.report.results.find((item) => item.id === 'opencode-boot-health');
     expect(opencode?.status).toBe('pass');
-    expect(state.report.summary.pass).toBe(11);
+    expect(state.report.summary.pass).toBe(13);
   });
 
   it('定向修复：target 透传处理器，结论变化时按新结论回写', async () => {
