@@ -218,11 +218,11 @@
 | WS-V | Provider / 传输效率 | 已交付 | [V1](./evidence/omp-wave2-s4-t2-c-v1.md)、[V2/V3](./evidence/omp-wave3-u6-u7-v23.md)、[V4~V7](./evidence/omp-wave4-mainline.md) | 以 jest 传输核用例为证据；逐 provider 真实端点未纳入本轮证据 |
 | WS-BR | 浏览器执行效率 | 已交付 | [BR1](./evidence/omp-wave3-w3-c1-br1-t35-u12.md)、[BR2~BR5](./evidence/omp-wave4-mainline.md)、[BR6](./evidence/omp-wave5-br6-browser-metrics.md)、[BR7](./evidence/omp-wave5-br7-browser-e2e.md) | BR7 为本地页面真实 Playwright，公网反爬页未覆盖 |
 | WS-X | 观测与验收 | 已交付 | [基线](./evidence/omp-baseline-full.json)、[X4 对比](./evidence/omp-wave6-x4-compare.md)、[X2~X5](./evidence/omp-wave5-mainline.md) | X4 的 S1/S2/S5 沿用上一批真实采集，未同轮重跑 |
-| WS-E | 扩展 / MCP / 技能 | 已交付 | [E11/E12](./evidence/omp-w15-e12.md) | E1~E10 以合并提交与 jest 套件为证据，未单独出 md；E12 为本机真实 stdio，未接外部第三方 MCP |
-| WS-L | LSP / SSH / DAP / 终端 | 已交付 | [L12](./evidence/omp-w15-l12.md) | 真实 SSH `skipped`（无 sshd 与 `YUNA_SSH_HOST`）；真实 LSP/DAP/终端已实测 |
-| WS-M | 记忆 / 顾问 / 审查 | 已交付 | [M8](./evidence/omp-w15-m8.md) | M1~M7 以合并提交与 jest 套件为证据；真实 GitHub PR 远端与凭证未实测 |
-| WS-P | 计划 / 模式 / 提示词 / 命令 | 已交付 | [P10](./evidence/omp-w15-p10.md) | 计划恢复以内核/RPC 验证，未做 UI 展示核对 |
-| WS-G | 联网 / 导出 / 分享 / 流规则 | 已交付 | [G10](./evidence/omp-w15-g10.md) | 真实网页仅 1 条；反爬墙、JS 墙、上传通道未实测 |
+| WS-E | 扩展 / MCP / 技能 | 已交付 | [E11/E12](./evidence/omp-w15-e12.md) | E1~E10 以合并提交与 jest 套件为证据；E12 已用真实 Hook 子进程、`McpClientRuntime.connect` 与本地市场安装/升级/禁用；外部网络 MCP 与第三方市场未实测 |
+| WS-L | LSP / SSH / DAP / 终端 | 已交付 | [L12](./evidence/omp-w15-l12.md) | 本机 `ssh2` 协议服务器覆盖真实 SSH 登录/exec 与生产 SFTP 读写；ControlMaster/ProxyJump 在 Windows `skipped`；LSP 拉取诊断与 watcher 已端到端实测 |
+| WS-M | 记忆 / 顾问 / 审查 | 已交付 | [M8](./evidence/omp-w15-m8.md) | M5 已用临时本地 git 远端跑 PR clone/fetch/checkout 与 diff 冻结；真实 GitHub 远端未实测；advisor 真实模型调用无本机配置 `skipped` |
+| WS-P | 计划 / 模式 / 提示词 / 命令 | 已交付 | [P10](./evidence/omp-w15-p10.md) | 斜杠子命令与中文 IME 已用 jsdom/Testing Library 覆盖；来源归因接真实装配函数；Electron 实机窗口视觉未走查 |
+| WS-G | 联网 / 导出 / 分享 / 流规则 | 已交付 | [G10](./evidence/omp-w15-g10.md)、[G8](./evidence/omp-w15-g8.md) | 真实 Electron BrowserWindow 验证 JS 门兜底、关闭截止与无孤儿；webFetch 已接入兜底；公网反爬页与上传通道未实测 |
 | WS-H | 语音 / TTS / STT | 已交付 | [H4~H6](./evidence/omp-wave-h4-h6.md) | H1~H3 以合并提交与 jest 套件为证据；全部为 jest 证据，真实麦克风/扬声器/本地模型耗时未实测 |
 | WS-Q | 会话包 / 外部导入 / 协作 | 已交付 | [Q7](./evidence/omp-w15-q7-session-collab.md) | RPC 层验证，未在真实 Electron 双端人工操作 |
 | WS-R | 配置 / 安全 / 观测 / 统计 | 已交付 | [R7](./evidence/omp-w15-r7-approval.md)、[R8](./evidence/omp-w15-r8-stats.md)、[R9](./evidence/omp-w15-r9.md) | Electron 实机 UI 未走查；POSIX 0700/0600 在 Windows 未校验 |
@@ -270,6 +270,7 @@
 | [omp-w15-m8.md](./evidence/omp-w15-m8.md) | M8 记忆/顾问/审查 |
 | [omp-w15-p10.md](./evidence/omp-w15-p10.md) | P10 计划/提示/命令 |
 | [omp-w15-g10.md](./evidence/omp-w15-g10.md) | G10 联网/导出/分享/流规则 |
+| [omp-w15-g8.md](./evidence/omp-w15-g8.md) | G8 搜索 JS 门浏览器兜底与 webFetch 接线 |
 | [omp-w15-q7-session-collab.md](./evidence/omp-w15-q7-session-collab.md) | Q7 会话包/导入/协作 |
 | [omp-w15-r7-approval.md](./evidence/omp-w15-r7-approval.md) | R7 审批规则 |
 | [omp-w15-r8-stats.md](./evidence/omp-w15-r8-stats.md) | R8 统计 worker |
@@ -284,13 +285,14 @@
 
 以下项受外部环境限制，已在证据文件标注 `skipped/未实测`，不作为已实测结论：
 
-1. **真实 SSH**：本机无 `sshd` 与 `YUNA_SSH_HOST`，连接池、SFTP、ProxyJump 仅验证参数与配置写回；补测需可用的远端主机。
+1. **真实 SSH**：本机无系统 `sshd` 与 `YUNA_SSH_HOST`；已用本机 `ssh2` 协议服务器验证真实 SSH 登录/exec 与生产 SFTP 读写。ControlMaster 在 Windows OpenSSH 不支持多路复用，ProxyJump 经 `ssh2` 跳板握手未通过，均 `skipped`；补测需支持这些能力的平台或远端主机。
 2. **macOS/Linux 真机**：WS-CU 仅 Windows 11 实机；macOS JXA/`screencapture`、Linux X11/Wayland 后端与输入注入 `skipped`。
 3. **ffmpeg/HEIC**：Windows 环境无 ffmpeg 8.1+，HEIC/HEIF 成功解码路径 `skipped`，仅验证缺失提示与降级。
 4. **外部 CLI usage 与真实宿主**：ACP 外部 CLI 的 `usage_update`、真实 Headless 宿主冷启动与远端文件状态未实测。
 5. **S1/S2/S5 同轮重跑**：X4 沿用上一批真实采集，未与本轮 S3/S4/S6 同环境重跑；如需统一批次汇总需补采。
 6. **实机 UI 走查**：WS-PL/GL/DG/R 的明暗主题间距、空态与对话框未在 Electron 内逐页核对。
-7. **真实 GitHub PR 与远端故障注入**：WS-M 的 PR 远端、WS-U 的远端判官故障均以本地凭证/探针为边界。
+7. **真实 GitHub PR 与远端故障注入**：WS-M 已用临时本地 git 远端覆盖 PR clone/fetch/checkout 与 diff 冻结；真实 GitHub 远端与 WS-U 远端判官故障仍以本地凭证/探针为边界。
+8. **advisor 真实模型与 G8 公网页**：advisor 真实模型调用无本机模型配置，opt-in 用例 `skipped`；G8 以本地 JS 门页与挂起端口验证，未访问公网反爬页。
 
 完整风险登记见 [10-风险登记与决策记录](./10-风险登记与决策记录.md#1-风险登记) 的 R13；未实测项不得以「环境差异」豁免或估算回填。
 

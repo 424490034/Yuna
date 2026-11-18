@@ -45,10 +45,15 @@ export interface LspSessionManagerOptions {
 	now?: () => number;
 	/** 空闲关闭阈值（毫秒，缺省 5 分钟） */
 	idleDocumentMs?: number;
+	/** 文档对账巡检间隔（毫秒，缺省 60 秒；0 表示关闭周期巡检） */
+	documentMaintenanceIntervalMs?: number;
 }
 
 /** 默认空闲关闭阈值：服务器只为有打开文档的项目保留索引 */
 const DEFAULT_IDLE_DOCUMENT_MS = 5 * 60 * 1000;
+
+/** 默认文档对账巡检间隔：周期性补发外部改动并回收空闲文档 */
+const DEFAULT_DOCUMENT_MAINTENANCE_MS = 60 * 1000;
 
 /**
  * 默认磁盘读取：缺失与不可读分开上报。
@@ -79,11 +84,21 @@ export class LspSessionManager {
 	private readonly now: () => number;
 	/** 工作区根 */
 	private readonly workspaceRoot: string;
+	/** 文档对账巡检间隔（毫秒，0 表示关闭周期巡检） */
+	private readonly maintenanceIntervalMs: number;
+	/** 周期巡检定时器（有打开文档时运行，unref 不阻止进程退出） */
+	private maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+	/** 巡检在途标记（避免慢磁盘读叠加重入） */
+	private maintenanceInFlight = false;
 	/** initialize 时 rust-analyzer 看到的 Cargo.toml 集合 */
 	private readonly initialCargoManifests = new Map<string, readonly string[]>();
 	constructor(options: LspSessionManagerOptions) {
 		this.workspaceRoot = options.workspaceRoot;
 		this.now = options.now ?? Date.now;
+		this.maintenanceIntervalMs = Math.max(
+			0,
+			options.documentMaintenanceIntervalMs ?? DEFAULT_DOCUMENT_MAINTENANCE_MS
+		);
 		this.pool = new LspSessionPool({
 			servers: options.servers,
 			workspaceRoot: options.workspaceRoot,
@@ -145,6 +160,8 @@ export class LspSessionManager {
 		const handled = await this.documents.open(uri, text);
 		if (handled) {
 			this.documents.markUsed(uri);
+			// info 首个文档打开后启动周期巡检，不再依赖下一次 open 才触发对账
+			this.ensureMaintenanceTimer();
 		}
 		return handled;
 	}
@@ -222,8 +239,53 @@ export class LspSessionManager {
 		return this.pool.notifyWatchedFiles(serverId, changes);
 	}
 
+	/** 启动周期巡检（幂等；无打开文档或关闭周期巡检时不启动） */
+	private ensureMaintenanceTimer(): void {
+		if (this.maintenanceIntervalMs <= 0 || this.maintenanceTimer) {
+			return;
+		}
+		const timer = setInterval(() => {
+			void this.runMaintenance();
+		}, this.maintenanceIntervalMs);
+		// info 定时器不阻止进程退出（Electron 主进程可正常收尾）
+		timer.unref?.();
+		this.maintenanceTimer = timer;
+	}
+
+	/** 停止周期巡检 */
+	private stopMaintenanceTimer(): void {
+		if (!this.maintenanceTimer) {
+			return;
+		}
+		clearInterval(this.maintenanceTimer);
+		this.maintenanceTimer = null;
+	}
+
+	/**
+	 * 执行一次周期对账：先回收空闲文档，再把磁盘外部改动补发为 didChange。
+	 * 在途巡检不叠加；全部文档关闭后停止定时器，等待下次 open 重新启动。
+	 */
+	private async runMaintenance(): Promise<void> {
+		if (this.maintenanceInFlight) {
+			return;
+		}
+		this.maintenanceInFlight = true;
+		try {
+			await this.documents.closeIdle();
+			await this.documents.sweep();
+		} catch {
+			// info 巡检为兜底路径，单次失败不中断后续周期
+		} finally {
+			this.maintenanceInFlight = false;
+			if (this.state.snapshot().length === 0) {
+				this.stopMaintenanceTimer();
+			}
+		}
+	}
+
 	/** 停止全部会话并清空文档状态 */
 	async stopAll(): Promise<void> {
+		this.stopMaintenanceTimer();
 		this.state.clear();
 		await this.pool.stopAll();
 	}

@@ -11,6 +11,12 @@ import {
   clearThreadContextSnapshot,
   recordThreadContextSnapshot,
 } from '../contextAttributionStore';
+import {
+  buildContextSourceReport,
+  parsePromptSourceRecords,
+  type ContextPromptSegment,
+} from '../contextReportCore';
+import { resolvePromptSourceSlots } from '../contextPromptSlotsCore';
 
 describe('P10 来源可读', () => {
   it('来源报告归因指令文件与工具，占用分解合计等于总量', () => {
@@ -74,5 +80,51 @@ describe('P10 来源可读', () => {
     } finally {
       clearThreadContextSnapshot('thread-p10');
     }
+  });
+
+  it('真实装配块解析出片段槽位，报告区间与实发段文本一致', () => {
+    const rulesBlock = '--- AGENTS.md ---\nRULE: 必须写测试\n';
+    const skillsBlock = '- tdd: 测试驱动开发\n';
+    const dynamicAppend = 'DATE: 2026-11-18\nCWD: D:/repo\n';
+    const systemText = `BASE\n${rulesBlock}${skillsBlock}`;
+    const segments: ContextPromptSegment[] = [
+      { id: 'project', label: 'project', text: systemText, tokens: 100, section: 'system-prompt' },
+      { id: 'dynamic', label: 'dynamic', text: dynamicAppend, tokens: 10, section: 'dynamic' },
+    ];
+    const sources = parsePromptSourceRecords({
+      rulesSystemBlock: rulesBlock,
+      skillsIndexBlock: skillsBlock,
+      dynamicSystemAppend: dynamicAppend,
+      segmentId: 'project',
+      dynamicSegmentId: 'dynamic',
+      countTokens: (text) => text.length,
+    });
+    const resolved = resolvePromptSourceSlots(segments, sources);
+    const report = buildContextSourceReport({
+      segments,
+      sources,
+      tools: [{ name: 'read_file', tokens: 40 }],
+      toolsBudget: 40,
+      resolved,
+    });
+    const instruction = report.sections
+      .find((section) => section.id === 'instruction-files')
+      ?.items.find((item) => item.label === 'AGENTS.md');
+    const skill = report.sections
+      .find((section) => section.id === 'skills')
+      ?.items.find((item) => item.label === 'tdd');
+    expect(instruction?.range?.segmentId).toBe('project');
+    expect(skill?.range?.segmentId).toBe('project');
+    if (instruction?.range && skill?.range) {
+      expect(systemText.slice(instruction.range.start, instruction.range.end)).toBe(
+        sources.find((source) => source.label === 'AGENTS.md')?.fragment,
+      );
+      expect(systemText.slice(skill.range.start, skill.range.end)).toBe(
+        sources.find((source) => source.label === 'tdd')?.fragment,
+      );
+    } else {
+      throw new Error('来源区间缺失');
+    }
+    expect(resolved.unattributedCount).toBe(0);
   });
 });
