@@ -7,10 +7,12 @@ import { CACHE_PATH } from '../../../../config/folderAssets';
 import {
   createDesktopBackend,
   isDesktopError,
+  noteComputerActivity,
   type DesktopBackend,
   type DesktopCaptureRequest,
   type DesktopRect,
 } from '../../../aiRuntime/ide/computer';
+import { getRequestContextValue } from '../../../aiRuntime/core/requestContext';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';
 
@@ -219,7 +221,9 @@ function desktopInspectModelOutput(output: unknown): ToolModelOutput {
 export const desktopInspect: AnyAgentTool<DesktopInspectParams> = {
   name: 'desktopInspect',
   description:
-    '只读检查本机桌面：能力/权限探测、显示器与窗口/应用列表、屏幕或区域截图、UI Automation 控件树与元素查询。仅支持 Windows；不做点击、输入或值写入。无权限、锁屏或安全桌面会明确报错并给出授权方式，不会静默返回空结果。',
+    '只读检查本机桌面：能力/权限探测、显示器与窗口/应用列表、屏幕或区域截图、控件树与元素查询。' +
+    'Windows 支持完整截图与 UI Automation 控件树；macOS 支持截图与窗口/应用列表；Linux X11 支持截图与窗口列表。' +
+    '不做点击、输入或值写入。平台缺失的能力（如 macOS/Linux 控件树）会明确拒绝并给出授权或安装提示，不会静默返回空结果。',
   parameters,
   readOnly: true,
   category: 'automation',
@@ -227,6 +231,10 @@ export const desktopInspect: AnyAgentTool<DesktopInspectParams> = {
   execute: async (params: DesktopInspectParams) => {
     const backend = createDesktopBackend();
     try {
+      // info 只读动作读取真实桌面：按轮次/宽限期持有显示，避免读取中途休眠
+      if (params.action !== 'capabilities') {
+        noteComputerActivity(getRequestContextValue<string>('conversationId'));
+      }
       const details = await executeAction(backend, params);
       return toolOk({ summary: summarize(params.action), details });
     } catch (error) {

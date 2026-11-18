@@ -18,18 +18,39 @@ export const INPUT_ACTIONS = [
 ] as const;
 
 /** 控制管理动作名（停止类无需审批，resume 需要用户确认） */
-export const SAFE_ACTIONS = ['status', 'stop', 'cancel', 'force_stop', 'resume'] as const;
+export const SAFE_ACTIONS = [
+  'status',
+  'stop',
+  'cancel',
+  'force_stop',
+  'resume',
+  'close_session',
+] as const;
 
-/** 无需审批的止损动作（停止/取消/强制终止/状态） */
-const NO_APPROVAL_ACTIONS = ['status', 'stop', 'cancel', 'force_stop'] as const;
+/** 无需审批的止损动作（停止/取消/强制终止/状态/关闭会话） */
+const NO_APPROVAL_ACTIONS = [
+  'status',
+  'stop',
+  'cancel',
+  'force_stop',
+  'close_session',
+] as const;
 
 /** 工具参数 */
 export const parameters = z.object({
   action: z
-    .enum([...INPUT_ACTIONS, ...SAFE_ACTIONS])
+    .enum([...INPUT_ACTIONS, 'open_application', ...SAFE_ACTIONS])
     .describe(
-      '桌面控制动作：move/click/double_click/type/press/shortcut/drag/scroll 需要审批；status/stop/cancel/force_stop/resume 为管理动作',
+      '桌面控制动作：move/click/double_click/type/press/shortcut/drag/scroll/open_application 需要审批；status/stop/cancel/force_stop/resume/close_session 为管理动作',
     ),
+  target: z
+    .string()
+    .describe('open_application 的目标：应用名、可执行文件路径或文档路径')
+    .optional(),
+  app: z
+    .string()
+    .describe('open_application 的指定应用（如 macOS 的 Calculator）')
+    .optional(),
   x: z.number().describe('目标 X（物理像素；指定 displayId 时相对显示器左上角）').optional(),
   y: z.number().describe('目标 Y（物理像素；指定 displayId 时相对显示器左上角）').optional(),
   toX: z.number().describe('拖拽终点 X（物理像素）').optional(),
@@ -144,6 +165,8 @@ export function manageSummary(action: string): string {
       return '桌面输入 worker 已被强制终止';
     case 'resume':
       return '用户确认已恢复桌面输入';
+    case 'close_session':
+      return '电脑控制会话已关闭并释放显示';
     default:
       return '桌面控制动作完成';
   }

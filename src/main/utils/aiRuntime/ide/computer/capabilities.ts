@@ -22,6 +22,14 @@ import type {
   DesktopPlatform,
   DesktopScreenState,
 } from './types';
+import { uniqueHints, unsupportedCapabilities } from './capabilitiesReadOnly';
+
+export {
+  buildReadOnlyCapabilities,
+  type ReadOnlyCapabilitiesInput,
+  type UnsupportedDetail,
+  unsupportedCapabilities,
+} from './capabilitiesReadOnly';
 
 /** 能力探测选项 */
 export interface CapabilityProbeOptions {
@@ -39,11 +47,6 @@ function toDesktopPlatform(platform: NodeJS.Platform): DesktopPlatform {
     return platform;
   }
   return 'other';
-}
-
-/** 去重提示 */
-function uniqueHints(hints: string[]): string[] {
-  return Array.from(new Set(hints.filter((hint) => hint !== '')));
 }
 
 /** 构造控制策略 */
@@ -76,34 +79,6 @@ export function createControlPolicy(
     interactiveSession,
     controlAllowed,
     refusalReason,
-  };
-}
-
-/** 构造不支持平台的能力结果 */
-export function unsupportedCapabilities(
-  platform: DesktopPlatform,
-  probedAt: string,
-): DesktopCapabilities {
-  return {
-    backend: 'unsupported',
-    platform,
-    capturePermission: 'unsupported',
-    windowPermission: 'unsupported',
-    axPermission: 'unsupported',
-    displayCount: 0,
-    screenState: unknownScreenState(),
-    controlPolicy: {
-      approvalKey: 'computer.control',
-      defaultDecision: 'always-ask',
-      inputActionsImplemented: true,
-      interactiveSession: false,
-      controlAllowed: false,
-      refusalReason: '当前平台未接入桌面后端，默认拒绝桌面控制。',
-    },
-    hints: [
-      '电脑控制只读探测当前仅支持 Windows；当前平台未接入后端，相关能力不会降级为可用。',
-    ],
-    probedAt,
   };
 }
 
@@ -166,7 +141,11 @@ export async function probeDesktopCapabilities(
   const platform = toDesktopPlatform(options.platform ?? process.platform);
   const probedAt = (options.now?.() ?? new Date()).toISOString();
   if (platform !== 'win32') {
-    return unsupportedCapabilities(platform, probedAt);
+    // info 各平台能力由对应后端探测；此处只声明本函数不跨平台伪造权限
+    return unsupportedCapabilities(platform, probedAt, {
+      reason: `当前平台 ${platform} 不由 Windows 探测链处理，请使用对应平台后端。`,
+      hint: `当前平台 ${platform} 请通过其平台后端读取能力；未接入的平台会明确拒绝，不会降级为可用。`,
+    });
   }
 
   const runner = options.runner ?? createWindowsPowerShellRunner();
