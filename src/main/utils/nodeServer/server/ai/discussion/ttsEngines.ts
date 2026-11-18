@@ -31,7 +31,7 @@ async function synthesizeOnline(text: string, tts: DiscussionTtsSettings): Promi
   }
   const res = await fetch(`${tts.baseUrl}/audio/speech`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${tts.apiKey}` },
+    headers: { Authorization: `Bearer ${tts.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: tts.model,
       voice: tts.voice,

@@ -63,7 +63,7 @@ describe('synthesizeSentence', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://tts.example.com/v1/audio/speech');
     expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({ Authorization: 'Bearer sk-test' });
+    expect(init.headers).toEqual({ Authorization: 'Bearer sk-test', 'Content-Type': 'application/json' });
     expect(JSON.parse(init.body as string)).toEqual({
       model: 'tts-1',
       voice: 'alloy',
