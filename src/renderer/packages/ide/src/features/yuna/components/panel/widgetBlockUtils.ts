@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dynamic-ui 围栏渲染工具：围栏语言判定与沙箱 iframe srcDoc 组装。
  * 围栏契约见内置技能 dynamic-ui（SKILL.md）：```dynamic-ui 围栏 body 为完整 widget HTML，
  * 由宿主注入主题（data-widget-theme）、IDE 主题色板（--void-* 映射 inline 覆盖模型 token）、
@@ -239,12 +239,9 @@ window.sendPrompt=function(prompt){
 function postHeight(){
   var b=document.body;
   if(!b){return;}
-  // info 取 body 滚动高度而非 boundingClientRect：后者不含末元素 margin-bottom（margin 塌陷不计入父高），上报偏小致 iframe 裁切滚动
-  var h=Math.ceil(Math.max(
-    b.getBoundingClientRect().height,
-    b.scrollHeight,
-    document.documentElement.scrollHeight
-  ));
+  // info 只取 body 自身渲染高（rect+scrollHeight）：docEl.scrollHeight 在 overflow:hidden 下返回 max(内容,视口)，
+  // iframe 被撑大后视口随之变大 → 高度只涨不缩（棘轮效应）→ 底部永久空白
+  var h=Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))+2;
   if(!Number.isFinite(h)||h<=0){return;}
   try{
     window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'resize',height:h},'*');
@@ -306,23 +303,9 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
   [data-dynamic-ui-widget] svg path[class*="edge"],
   [data-dynamic-ui-widget] svg path[class*="link"],
   [data-dynamic-ui-widget] svg path[class*="line"] {
-    stroke-dasharray: 1200;
-    stroke-dashoffset: 1200;
-    animation: dui-draw 900ms ease forwards;
-    animation-delay: 260ms;
+    stroke-dasharray: 9 17;
+    animation: dui-fade 320ms ease both, dui-flow 2.6s linear infinite;
   }
-  [data-dynamic-ui-widget] svg line:nth-of-type(2),
-  [data-dynamic-ui-widget] svg path:nth-of-type(2) { animation-delay: 360ms; }
-  [data-dynamic-ui-widget] svg line:nth-of-type(3),
-  [data-dynamic-ui-widget] svg path:nth-of-type(3) { animation-delay: 460ms; }
-  [data-dynamic-ui-widget] svg line:nth-of-type(4),
-  [data-dynamic-ui-widget] svg path:nth-of-type(4) { animation-delay: 560ms; }
-  [data-dynamic-ui-widget] svg line:nth-of-type(5),
-  [data-dynamic-ui-widget] svg path:nth-of-type(5) { animation-delay: 660ms; }
-  [data-dynamic-ui-widget] svg line:nth-of-type(6),
-  [data-dynamic-ui-widget] svg path:nth-of-type(6) { animation-delay: 760ms; }
-  [data-dynamic-ui-widget] svg line:nth-of-type(n+7),
-  [data-dynamic-ui-widget] svg path:nth-of-type(n+7) { animation-delay: 860ms; }
   [data-dynamic-ui-widget] svg g > * {
     animation: dui-pop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
     animation-delay: 300ms;
@@ -374,6 +357,10 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
   to { transform: scaleX(1); opacity: 1; }
 }
 @keyframes dui-draw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes dui-flow {
+  from { stroke-dashoffset: 104; }
   to { stroke-dashoffset: 0; }
 }
 @keyframes dui-pop {
@@ -443,7 +430,7 @@ export function buildWidgetSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
 }
 
 /**
@@ -461,12 +448,9 @@ var container=document.getElementById('widget-stream-root');
 function postHeight(){
   var b=document.body;
   if(!b){return;}
-  // info 取 body 滚动高度而非 boundingClientRect：后者不含末元素 margin-bottom（margin 塌陷不计入父高），上报偏小致 iframe 裁切滚动
-  var h=Math.ceil(Math.max(
-    b.getBoundingClientRect().height,
-    b.scrollHeight,
-    document.documentElement.scrollHeight
-  ));
+  // info 只取 body 自身渲染高（rect+scrollHeight）：docEl.scrollHeight 在 overflow:hidden 下返回 max(内容,视口)，
+  // iframe 被撑大后视口随之变大 → 高度只涨不缩（棘轮效应）→ 底部永久空白
+  var h=Math.ceil(Math.max(b.getBoundingClientRect().height,b.scrollHeight))+2;
   if(!Number.isFinite(h)||h<=0){return;}
   try{
     window.parent.postMessage({source:'dynamic-ui-widget',nonce:NONCE,type:'resize',height:h},'*');
@@ -536,7 +520,7 @@ export function buildStreamingSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{display:flow-root;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
 }
 
 /**

@@ -188,10 +188,12 @@ it('ensureWidgetMotionBaseline 无标记时在 style 尾部注入动效基线', 
 	expect(out).toContain('@keyframes dui-fade');
 	expect(out).toContain('@keyframes dui-grow');
 	expect(out).toContain('@keyframes dui-draw');
+	expect(out).toContain('@keyframes dui-flow');
 	expect(out).toContain('@keyframes dui-pop');
 	expect(out).toContain('[class*="fill"]');
-	expect(out).toContain('stroke-dasharray: 1200');
+	expect(out).toContain('stroke-dasharray: 9 17');
 	expect(out).toContain('svg path[stroke]');
+	expect(out).toContain('dui-flow 2.6s linear infinite');
 	expect(out).toContain('@media (prefers-reduced-motion: no-preference)');
 	// info 基线插入到最后一个 </style> 之前（级联后置生效），模型原样式保留
 	expect(out).toContain('<style>.widget{color:red;}');
