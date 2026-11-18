@@ -3,9 +3,16 @@
 
 export {
   createDesktopBackend,
+  detectLinuxSession,
+  toDesktopPlatform,
   type CreateDesktopBackendOptions,
   type DesktopBackend,
+  type LinuxSessionType,
 } from './backend';
+export { createCommandRunner, type CommandResult, type CommandRunner } from './commandRunner';
+export { parseXrandrDisplays, parseWmctrlWindows } from './backends/linux';
+export { parseMacWindows } from './backends/macos';
+export { readPngSize } from './pngSize';
 export {
   probeDesktopCapabilities,
   type CapabilityProbeOptions,
@@ -96,6 +103,8 @@ export type {
   DesktopCaptureRequest,
   DesktopControlPolicy,
   DesktopDisplay,
+  DesktopOpenRequest,
+  DesktopOpenResult,
   DesktopPermissionStatus,
   DesktopPlatform,
   DesktopRect,

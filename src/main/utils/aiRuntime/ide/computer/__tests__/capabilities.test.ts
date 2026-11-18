@@ -41,7 +41,7 @@ const ACTIVE_SESSION = {
 };
 
 describe('probeDesktopCapabilities', () => {
-  it('非 Windows 平台明确返回 unsupported 且不启动探测', async () => {
+  it('非 Windows 平台不由 Windows 探测链处理且不启动探测', async () => {
     const runner: PowerShellRunner = { run: jest.fn() };
     const capabilities = await probeDesktopCapabilities({
       platform: 'darwin',
@@ -55,7 +55,7 @@ describe('probeDesktopCapabilities', () => {
     expect(capabilities.capturePermission).toBe('unsupported');
     expect(capabilities.windowPermission).toBe('unsupported');
     expect(capabilities.axPermission).toBe('unsupported');
-    expect(capabilities.hints.join('\n')).toContain('仅支持 Windows');
+    expect(capabilities.hints.join('\n')).toContain('darwin');
   });
 
   it('活动桌面返回四类权限并保留 always-ask 审批键', async () => {

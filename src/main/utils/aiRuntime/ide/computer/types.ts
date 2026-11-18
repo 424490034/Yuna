@@ -5,7 +5,7 @@
 export type DesktopPlatform = 'win32' | 'darwin' | 'linux' | 'other';
 
 /** 后端种类 */
-export type DesktopBackendKind = 'windows' | 'unsupported';
+export type DesktopBackendKind = 'windows' | 'macos' | 'linux' | 'unsupported';
 
 /** 权限探测状态 */
 export type DesktopPermissionStatus =
@@ -110,6 +110,28 @@ export interface DesktopCapture {
   region: DesktopRect | null;
   screenState: DesktopScreenState;
   notice: string | null;
+}
+
+/** 打开应用请求 */
+export interface DesktopOpenRequest {
+  /** 目标：应用名、可执行文件路径或文档路径 */
+  target: string;
+  /** 指定打开应用（可选） */
+  app?: string;
+}
+
+/** 打开应用结果 */
+export interface DesktopOpenResult {
+  /** 是否已发起启动 */
+  launched: boolean;
+  /** 平台后端种类 */
+  backend: DesktopBackendKind;
+  /** 启动命令名 */
+  command: string;
+  /** 启动进程 pid（无法取得时为 null） */
+  processId: number | null;
+  /** 说明（权限或等待窗口提示） */
+  note: string | null;
 }
 
 /** 可访问性节点 */

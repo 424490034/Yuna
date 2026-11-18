@@ -158,7 +158,7 @@ export class DesktopInputController {
       actionKind: request.action.kind,
       readOnlyMode: request.readOnlyMode,
       interactiveUi: request.interactiveUi,
-      platform: this.#backend.kind === 'windows' ? 'win32' : 'other',
+      platform: this.#backend.platform,
       screenState:
         state ??
         {

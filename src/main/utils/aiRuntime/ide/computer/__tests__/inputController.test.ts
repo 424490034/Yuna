@@ -97,6 +97,7 @@ class FakeWorker implements InputWorkerProcess {
 function backendOf(kind: 'windows' | 'unsupported' = 'windows'): DesktopBackend {
   return {
     kind,
+    platform: kind === 'windows' ? 'win32' : 'other',
     capabilities: jest.fn(),
     listDisplays: jest.fn(async () => [
       {
@@ -117,6 +118,7 @@ function backendOf(kind: 'windows' | 'unsupported' = 'windows'): DesktopBackend 
     axNode: jest.fn(),
     axChildren: jest.fn(),
     axAttributes: jest.fn(),
+    openApplication: jest.fn(),
   } as unknown as DesktopBackend;
 }
 

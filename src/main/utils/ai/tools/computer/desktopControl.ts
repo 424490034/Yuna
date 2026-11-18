@@ -3,6 +3,8 @@
 
 import {
   createDesktopBackend,
+  DesktopError,
+  endComputerDisplayTurn,
   getDesktopInputController,
   isDesktopError,
   normalizeInputAction,
@@ -52,6 +54,18 @@ function desktopControlModelOutput(output: unknown): ToolModelOutput {
   return { type: 'json', value: details ?? output };
 }
 
+/** 把执行异常转为工具错误 */
+function toToolError(error: unknown) {
+  if (isDesktopError(error)) {
+    return toolError({
+      message: error.hint ? `${error.message}（${error.hint}）` : error.message,
+      details: { code: error.code },
+    });
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return toolError({ message });
+}
+
 /** 执行状态查询 */
 async function executeStatus(): Promise<unknown> {
   const backend = createDesktopBackend();
@@ -76,19 +90,64 @@ async function executeManage(
     await controller.cancel();
   } else if (action === 'force_stop') {
     await controller.forceKill();
+  } else if (action === 'close_session') {
+    // info 关闭会话：停止输入 worker 并释放显示持有，避免后台常亮与孤儿进程
+    await controller.stop();
+    endComputerDisplayTurn(getRequestContextValue<string>('conversationId'));
   } else {
     await controller.resume();
   }
   return { supervisor: controller.status() };
 }
 
+/** 执行打开应用（非输入注入，但需要交互式可写会话） */
+async function executeOpenApplication(
+  params: DesktopControlParams,
+): Promise<unknown> {
+  const target = (params.target ?? '').trim();
+  if (target === '') {
+    throw new DesktopError(
+      'INVALID_ARGUMENT',
+      'open_application 需要 target',
+      '请提供应用名、可执行文件或文档路径。',
+    );
+  }
+  if (isReadOnlySession()) {
+    throw new DesktopError(
+      'READ_ONLY',
+      '当前会话为只读模式，禁止打开应用',
+      '只读模式仅允许截图与控件树读取；如需启动应用，请切换到可写会话模式。',
+    );
+  }
+  if (!hasInteractiveUi()) {
+    throw new DesktopError(
+      'HEADLESS_REFUSED',
+      '当前调用没有可交互界面，无法获得用户批准',
+      '请在 IDE 窗口内交互执行；无头/子代理会话只允许只读能力探测。',
+    );
+  }
+  const ownerId = getRequestContextValue<string>('conversationId');
+  noteComputerActivity(ownerId);
+  const backend = createDesktopBackend();
+  const result = await backend.openApplication({
+    target,
+    ...(params.app ? { app: params.app } : {}),
+  });
+  return {
+    ...result,
+    approvalKey: 'computer.control',
+    display: getDesktopInputController().status(),
+  };
+}
+
 /** 桌面控制工具 */
 export const desktopControl: AnyAgentTool<DesktopControlParams> = {
   name: 'desktopControl',
   description:
-    '控制本机 Windows 桌面：移动/点击/双击/拖拽/滚动鼠标、输入文本、按键与快捷键，并支持停止/取消/强制终止输入 worker。' +
+    '控制本机桌面：移动/点击/双击/拖拽/滚动鼠标、输入文本、按键与快捷键，打开应用（open_application），并支持停止/取消/强制终止输入 worker 与关闭会话（close_session）。' +
     '坐标统一为物理像素，与 desktopInspect 截图坐标帧一致：指定 displayId 时 x/y 相对该显示器左上角，否则为虚拟屏幕绝对坐标。' +
-    '任何输入注入默认逐次审批（computer.control）；只读模式、锁屏、安全桌面、无人值守与无交互 UI 会话一律拒绝并给出原因。' +
+    '输入注入当前仅 Windows 后端可用；打开应用支持 Windows/macOS/Linux X11。' +
+    '任何控制动作默认逐次审批（computer.control）；只读模式、锁屏、安全桌面、无人值守与无交互 UI 会话一律拒绝并给出原因。' +
     '用户按 Escape 会停止输入，之后必须由用户确认并调用 resume 才能恢复。输入文本只返回字符数，不回显原文。',
   parameters,
   category: 'automation',
@@ -115,6 +174,16 @@ export const desktopControl: AnyAgentTool<DesktopControlParams> = {
         }
         const message = error instanceof Error ? error.message : String(error);
         return toolError({ message });
+      }
+    }
+    if (params.action === 'open_application') {
+      try {
+        return toolOk({
+          summary: '应用启动请求已执行',
+          details: await executeOpenApplication(params),
+        });
+      } catch (error) {
+        return toToolError(error);
       }
     }
     const rawAction = buildAction(params);
