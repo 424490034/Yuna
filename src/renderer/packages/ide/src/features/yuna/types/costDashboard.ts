@@ -78,6 +78,10 @@ export type CostDashboardDetailRow = CostMoneyBuckets & {
 /** 消耗统计成功响应 */
 export type CostDashboardData = {
 	ok: true;
+	/** 主进程缓存状态（fresh/cached/stale） */
+	cache?: string;
+	/** 是否回退了旧缓存 */
+	stale?: boolean;
 	currency: PriceCurrency;
 	fromMs: number;
 	toMs: number;
@@ -97,7 +101,11 @@ export type CostDashboardData = {
 /** 消耗统计响应（失败含 disabled/no-directory/invalid-range） */
 export type CostDashboardResponse =
 	| CostDashboardData
-	| { ok: false; reason?: 'disabled' | 'no-directory'; error?: string };
+	| {
+			ok: false;
+			reason?: 'disabled' | 'no-directory' | 'timeout' | 'stopped' | 'stale' | 'error';
+			error?: string;
+	  };
 
 /** 曲线粒度：日 / 周 / 月 */
 export type CostChartGranularity = 'day' | 'week' | 'month';

@@ -27,3 +27,14 @@ export function lookupDiscoveredPricing(
 ): DiscoveredModelPricing | undefined {
   return pricingByModelId.get(modelId);
 }
+
+/** 导出全部发现单价快照（统计 worker 与主进程保持同一计价口径） */
+export function listDiscoveredPricing(): Array<{
+  modelId: string;
+  pricing: DiscoveredModelPricing;
+}> {
+  return [...pricingByModelId.entries()].map(([modelId, pricing]) => ({
+    modelId,
+    pricing,
+  }));
+}

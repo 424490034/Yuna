@@ -480,7 +480,11 @@ import { loadPinnedSessionIds, setSessionPinned } from '../../../aiRuntime/ide/c
 import { sortPinnedFirst } from '../../../aiRuntime/ide/chat/sessionPinCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateLastTurnUsage, aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
-import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
+import {
+  queryCostDashboard,
+  stopCostDashboardQuery,
+} from '../../../aiRuntime/ide/stats/statsQueryWorkerClient';
+import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPush';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
@@ -11123,14 +11127,55 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-range' };
       }
       const settings = getPetSettingsStore().getSettings();
-      const dashboard = buildCostDashboard({
-        events: readIdeUsageEvents(),
+      const ctx = buildPeakContext(settings);
+      const scope = asString(payload.scope).trim() || 'default';
+      // info 缓存键包含数据版本/价目/峰值上下文：任一变化即重算，避免旧价目残留
+      const key = [
         fromMs,
         toMs,
-        pricing: settings.pricing,
-        ctx: buildPeakContext(settings),
-      });
-      return { ok: true, ...dashboard };
+        readUsageStatsVersion(),
+        JSON.stringify(settings.pricing),
+        JSON.stringify(ctx),
+      ].join('|');
+      const outcome = await queryCostDashboard(
+        {
+          events: readIdeUsageEvents(),
+          fromMs,
+          toMs,
+          pricing: settings.pricing,
+          ctx,
+        },
+        {
+          key,
+          scope,
+          refresh: payload.refresh === true,
+          ...(typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
+            ? { timeoutMs: payload.timeoutMs }
+            : {}),
+        },
+      );
+      if (outcome.result) {
+        return {
+          ok: true,
+          ...outcome.result,
+          cache: outcome.status,
+          stale: outcome.status === 'stale',
+        };
+      }
+      return {
+        ok: false,
+        reason: outcome.status,
+        ...(outcome.error instanceof Error ? { error: outcome.error.message } : {}),
+      };
+    }
+    // info 停止消耗统计构建（看板关闭/切换区间时释放慢查询线程）
+    case 'usageStats:costDashboardStop': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const scope = asString(payload.scope).trim();
+      if (scope) {
+        stopCostDashboardQuery(scope);
+      }
+      return { ok: true };
     }
     // info 逐会话缓存效果指标（核对 90-95% 命中率：hitRate=cacheRead/input）
     case 'usageStats:threadMetrics': {
