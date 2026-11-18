@@ -15,6 +15,23 @@ export interface ClipSourceMessage {
   content: string;
 }
 
+/** 片段来源锚点（用于回查会话与消息位置） */
+export interface ClipAnchor {
+  /** 会话 id */
+  threadId?: string;
+  /** 会话文件路径 */
+  sessionFile?: string;
+  /** 来源消息 id */
+  messageIds?: readonly string[];
+  /** 起始消息下标（0 起） */
+  startIndex?: number;
+  /** 结束消息下标（0 起） */
+  endIndex?: number;
+}
+
+/** 片段定位地址前缀 */
+export const CLIP_LOCATOR_PREFIX = 'session-clip://';
+
 /** 创建选项 */
 export interface ClipCreateOptions {
   /** 标题 */
@@ -27,6 +44,8 @@ export interface ClipCreateOptions {
   redact?: (text: string) => string;
   /** 最大字符数 */
   maxChars?: number;
+  /** 来源锚点 */
+  anchor?: ClipAnchor;
 }
 
 /** 片段载荷 */
@@ -45,6 +64,8 @@ export interface ClipPayload {
   messageCount: number;
   /** 是否发生截断 */
   truncated: boolean;
+  /** 来源锚点 */
+  anchor?: ClipAnchor;
 }
 
 /** 本地片段库 */
@@ -121,7 +142,37 @@ export function createClipPayload(
     expiresAt: now + Math.max(1000, options.ttlMs ?? DEFAULT_TTL_MS),
     messageCount: messages.length,
     truncated,
+    ...(options.anchor ? { anchor: options.anchor } : {}),
   };
+}
+
+/**
+ * 生成片段定位地址
+ *
+ * @param id 片段编号
+ * @returns 定位地址
+ */
+export function formatClipLocator(id: string): string {
+  return `${CLIP_LOCATOR_PREFIX}${id}`;
+}
+
+/**
+ * 解析片段定位地址或裸编号
+ *
+ * @param text 输入文本
+ * @returns 片段编号；非片段引用返回 null
+ */
+export function parseClipLocator(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const stripped = trimmed.startsWith(CLIP_LOCATOR_PREFIX)
+    ? trimmed.slice(CLIP_LOCATOR_PREFIX.length)
+    : trimmed.startsWith('clip://')
+      ? trimmed.slice('clip://'.length)
+      : trimmed;
+  return /^clip-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(stripped) ? stripped : null;
 }
 
 /**
