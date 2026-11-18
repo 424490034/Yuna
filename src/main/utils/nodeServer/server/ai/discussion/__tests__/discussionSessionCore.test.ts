@@ -1,9 +1,9 @@
 /**
- * DiscussionSessionCore 会话核心测试（task 7）
+ * DiscussionSessionCore 会话核心测试（task 7 + 审查修复轮）
  *
  * @jest-environment node
  *
- * 覆盖简报要求的 11 个用例面：
+ * 覆盖简报要求的 11 个用例面 + 修复轮新增：
  * - start → listening 快照正确
  * - handleSegment 正常流中间态时序
  * - 转写空文本回 listening
@@ -16,11 +16,17 @@
  * - endSession converging → brief-ready
  * - depth 切换下回合生效
  * - 多会话隔离
+ * - C1：真实 runDiscussionTurn 集成（用户消息单次入历史 + 单次广播；独立路径仍入历史）
+ * - I1：pending-change 回写 state.pending 且 confirmPending 命中
+ * - I2：转写挂起时 endSession 竞态守卫（会话不复活）
+ * - M1/M2/M4：收敛幂等复用、VAD 表项清理、快照拷贝
  */
 
 import type { DiscussionEvent } from '../../../../../../../shared/ide/discussionSettings';
-import type { DiscussionTurnHost } from '../chat';
+import type { DiscussionTurnHost, DiscussionTurnInput } from '../chat';
+import { runDiscussionTurn, type DiscussionTurnDeps } from '../chat';
 import type { DiscussionSessionState } from '../discussionSessionHost';
+import { DiscussionTurnHostImpl } from '../discussionSessionHost';
 import { discussionEventBus } from '../discussionEventBus';
 import { DiscussionSessionCore } from '../discussionSessionCore';
 
@@ -461,5 +467,202 @@ describe('DiscussionSessionCore', () => {
 
     resolve();
     await pending;
+  });
+
+  it('C1 集成：真实 runDiscussionTurn 下用户消息只入历史一次、message 只广播一次', async () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info runTurn 注入真实 runDiscussionTurn（mock deps.streamText/generateOnce 不触网）
+    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
+      runDiscussionTurn(host, input, deps),
+    );
+    mockTranscribe.mockResolvedValue({ text: '用户问题', engine: 'local' });
+
+    // info 核心先入历史（id=seg-1，非 msg- 前缀），再由真实 chat 回合判重跳过
+    const messageBroadcasts = (): number => events.filter((e) => e.type === 'message' && e.message.text === '用户问题').length;
+
+    // info 直接走核心正常流（用挂起方式拿 host 断言流式输入）
+    let streamMessages: Array<{ role: string; content: string }> = [];
+    // info runTurn 的 deps 参数由核心传入 defaultDiscussionTurnDeps；替换其 streamText/generateOnce
+    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
+    const original = chatDepsModule.defaultDiscussionTurnDeps;
+    chatDepsModule.defaultDiscussionTurnDeps = {
+      streamText: async function* (params) {
+        streamMessages = params.messages;
+        yield { type: 'text-delta' as const, textDelta: '回答第一句。' };
+      },
+      generateOnce: async () => 'not-json',
+    };
+    try {
+      await core.handleSegment(sessionId, 'seg-1', 'audio');
+    } finally {
+      chatDepsModule.defaultDiscussionTurnDeps = original;
+    }
+
+    // info 历史只有 1 条用户消息（id 为 segmentId，chat 未重复追加 msg- 前缀副本）
+    const history = core.getSnapshot(sessionId).messages;
+    expect(history.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(history[0]?.id).toBe('seg-1');
+    expect(history[0]?.text).toBe('用户问题');
+    // info 回合产物 assistant 消息正常入历史
+    expect(history.some((m) => m.role === 'assistant' && m.text === '回答第一句。')).toBe(true);
+    // info 同文本 message 事件只广播 1 次（核心入历史广播一次，chat 跳过双发）
+    expect(messageBroadcasts()).toBe(1);
+    // info LLM 流式输入含本轮用户文本（去重只跳过入历史，不剥离上下文）
+    const joined = streamMessages.map((m) => m.content).join('\n');
+    expect(joined).toContain('用户问题');
+    expect(streamMessages[streamMessages.length - 1]?.content).toContain('[当前讨论状态]');
+  });
+
+  it('C1 独立路径：不经核心直接调真实 runDiscussionTurn 时仍入历史', async () => {
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 独立调用场景：历史为空（不经 handleSegment），chat 自行入历史并广播（Task 6 独立可用性）
+    const state = getState(core, sessionId);
+    const host = new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish(evt));
+    const chatDeps: DiscussionTurnDeps = {
+      streamText: async function* () {
+        yield { type: 'text-delta' as const, textDelta: '独立回复。' };
+      },
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '独立问题' }, chatDeps);
+
+    const history = core.getSnapshot(sessionId).messages;
+    // info chat 自建的用户消息（msg- 前缀）与 assistant 回复都入历史
+    expect(history.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(history[0]?.id.startsWith('msg-')).toBe(true);
+    expect(history[0]?.text).toBe('独立问题');
+    expect(history.some((m) => m.role === 'assistant' && m.text === '独立回复。')).toBe(true);
+  });
+
+  it('I1 集成：变更检测触发 pending-change 后回写 state.pending 且 confirmPending 可命中', async () => {
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
+      runDiscussionTurn(host, input, deps),
+    );
+    mockTranscribe.mockResolvedValue({ text: '我们换个方向吧', engine: 'local' });
+
+    // info 锁定根问题后变更检测才会启动：白盒注入 rail
+    const state = getState(core, sessionId);
+    state.rail = { focus: '导出', rootQuestion: '旧根问题', you: '', understanding: '', advice: '', persisted: false };
+
+    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
+    const original = chatDepsModule.defaultDiscussionTurnDeps;
+    chatDepsModule.defaultDiscussionTurnDeps = {
+      streamText: async function* () {
+        yield { type: 'text-delta' as const, textDelta: '收到。' };
+      },
+      // info Rail 提取返回 not-json 保持 rail；变更检测返回 changed=true
+      generateOnce: async (params) => {
+        if (params.prompt.includes('changed')) {
+          return '{"changed":true,"newQuestion":"新根问题"}';
+        }
+        return 'not-json';
+      },
+    };
+    try {
+      await core.handleSegment(sessionId, 'seg-turn', 'audio');
+    } finally {
+      chatDepsModule.defaultDiscussionTurnDeps = original;
+    }
+
+    // info pending-change 广播已回写 state.pending（I1），快照可见
+    const snap = core.getSnapshot(sessionId);
+    expect(snap.pending).not.toBeNull();
+    expect(snap.pending?.oldQuestion).toBe('旧根问题');
+    expect(snap.pending?.newQuestion).toBe('新根问题');
+    expect(snap.pending?.status).toBe('pending');
+    // info confirmPending 能命中回写的 pending
+    core.confirmPending(sessionId, snap.pending!.id, true);
+    expect(core.getSnapshot(sessionId).pending?.status).toBe('accepted');
+    expect(core.getSnapshot(sessionId).rail.rootQuestion).toBe('新根问题');
+  });
+
+  it('I2 竞态：转写挂起时 endSession，转写 resolve 后会话保持 brief-ready 不复活', async () => {
+    stubRunTurnDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 转写挂起：会话停在 finalizing
+    let resolveTranscribe!: (v: { text: string; engine: string }) => void;
+    mockTranscribe.mockReturnValue(
+      new Promise<{ text: string; engine: string }>((resolve) => {
+        resolveTranscribe = resolve;
+      }),
+    );
+    const running = core.handleSegment(sessionId, 'seg-race', 'audio');
+    await flushMicro(5);
+    expect(core.getSnapshot(sessionId).phase).toBe('finalizing');
+
+    // info finalizing 期间结束会话
+    const briefPromise = core.endSession(sessionId);
+    await briefPromise;
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+
+    // info 转写事后 resolve：守卫生效，不复活会话、不跑回合
+    resolveTranscribe({ text: '迟到的文本', engine: 'local' });
+    await running;
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+    expect(mockRunTurn).not.toHaveBeenCalled();
+    // info 无 message/asr-final 广播（迟到的用户文本不入历史不广播）
+    expect(events.some((e) => e.type === 'message')).toBe(false);
+    expect(events.some((e) => e.type === 'asr-final')).toBe(false);
+    expect(core.getSnapshot(sessionId).messages).toHaveLength(0);
+  });
+
+  it('M2 幂等：converging 进行中重复 endSession 复用首次收敛返回同一 brief', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    const first = core.endSession(sessionId);
+    // info 首次收敛仍在途（converging），并发发起第二次 end
+    const second = core.endSession(sessionId);
+    const brief1 = await first;
+    const brief2 = await second;
+    expect(brief2).toBe(brief1);
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+  });
+
+  it('M1/M4：收敛后 VAD 表项清理 + 快照 rail/pending 为拷贝', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 制造 VAD 滑窗与让位冷却表项
+    const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
+    hot(core, sessionId, 0);
+    hot(core, sessionId, 100);
+    expect(hot(core, sessionId, 260)).toBe(true);
+    resolve();
+    await pending;
+
+    const state = getState(core, sessionId);
+    state.pending = { id: 'chg-m4', oldQuestion: 'a', newQuestion: 'b', status: 'pending' };
+    const brief = await core.endSession(sessionId);
+    expect(brief.sessionId).toBe(sessionId);
+
+    // info M1：收敛后滑窗与冷却表项已清理
+    const internals = core as unknown as {
+      vadWindows: Map<string, unknown>;
+      yieldUntilMap: Map<string, unknown>;
+    };
+    expect(internals.vadWindows.has(sessionId)).toBe(false);
+    expect(internals.yieldUntilMap.has(sessionId)).toBe(false);
+
+    // info M4：快照的 rail/pending 为浅拷贝，改动不影响内部状态
+    const snap = core.getSnapshot(sessionId);
+    snap.rail.rootQuestion = '外部篡改';
+    if (snap.pending) {
+      snap.pending.status = 'rejected';
+    }
+    const snap2 = core.getSnapshot(sessionId);
+    expect(snap2.rail.rootQuestion).toBe('未锁定');
+    expect(snap2.pending?.status).toBe('pending');
   });
 });

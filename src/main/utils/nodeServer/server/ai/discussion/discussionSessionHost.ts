@@ -79,8 +79,14 @@ export class DiscussionTurnHostImpl {
     this.state.rail = rail;
   }
 
-  /** 事件广播 */
+  /** 事件广播（pending-change 拦截回写 state.pending 后透传，I1） */
   broadcast(evt: DiscussionEvent): void {
+    if (evt.type === 'pending-change') {
+      // info 同 id 幂等：变更检测重发同一 change 不重复覆盖状态
+      if (this.state.pending?.id !== evt.change.id) {
+        this.state.pending = evt.change;
+      }
+    }
     this.onBroadcast(evt);
   }
 

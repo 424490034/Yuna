@@ -26,6 +26,24 @@ export interface DiscussionTurnInput {
   attachment?: { name: string; content: string };
 }
 
+/**
+ * 判断本轮用户文本是否已由会话核心写入历史（C1 去重）：
+ * 核心入历史的 id 为 segmentId（无 'msg-' 前缀），chat 自建消息 id 带 'msg-' 前缀。
+ * 历史尾部已存在同文本的非 msg- 前缀 user 消息时跳过入历史与广播，避免 Task 6/7 双写。
+ */
+function isTextAlreadyInHistory(host: DiscussionTurnHost, text: string): boolean {
+  const messages = host.getMessages();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.id.startsWith('msg-')) {
+      // info 遇到 chat 自建消息仍未命中：历史尾部扫描继续向前（容忍 Rail 尾块等中间态）
+      continue;
+    }
+    return msg.role === 'user' && msg.text === text;
+  }
+  return false;
+}
+
 /** 会话核心最小接口（Task 7 的 DiscussionSessionCore 实现它；本任务只依赖此形状，便于单测注入） */
 export interface DiscussionTurnHost {
   /** 当前深度 */
@@ -114,6 +132,10 @@ export async function runDiscussionTurn(
   if (textParts.length === 0) {
     return;
   }
+  // info C1 去重：核心路径（handleSegment）已把同文本 user 消息入历史（id=segmentId），此处跳过双写；
+  // info 独立调用路径（只传 text 不经核心）历史无该消息，正常入历史，保持 Task 6 独立可用
+  const trimmedText = input.text?.trim() ?? '';
+  const skipUserMessage = trimmedText.length > 0 && isTextAlreadyInHistory(host, trimmedText);
   const userMsg: DiscussionMessage = {
     id: generateMessageId(),
     role: 'user',
@@ -121,8 +143,10 @@ export async function runDiscussionTurn(
     text: textParts.join('\n'),
     attachment: input.attachment,
   };
-  host.addMessage(userMsg);
-  host.broadcast({ type: 'message', message: userMsg });
+  if (!skipUserMessage) {
+    host.addMessage(userMsg);
+    host.broadcast({ type: 'message', message: userMsg });
+  }
 
   // info 打断即止：流式开始前已中止则直接返回（无 LLM 调用）
   const abortSignal = host.getAbortSignal();
