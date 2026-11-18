@@ -32,4 +32,17 @@ describe('ToolPolicySnapshot 电脑控制审批键', () => {
     const snapshot = new ToolPolicySnapshot([], 'plan');
     expect(snapshot.resolve('desktopControl').approval).toBe('prompt');
   });
+
+  it('线上 computer 默认同样需要逐次审批', () => {
+    const snapshot = new ToolPolicySnapshot([], 'default');
+    expect(snapshot.resolve('computer').approval).toBe('prompt');
+  });
+
+  it('computer.control 规则同时作用于线上 computer', () => {
+    const auto = new ToolPolicySnapshot(
+      [{ toolName: 'computer.control', approval: 'auto' }],
+      'default',
+    );
+    expect(auto.resolve('computer').approval).toBe('auto');
+  });
 });

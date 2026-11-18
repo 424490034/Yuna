@@ -56,6 +56,10 @@ export function resolveCapabilityToolGateAction(
   if (!isCapabilityGateToolName(toolName)) {
     return 'pass';
   }
+  // info 电脑控制默认 always-ask：只有显式 allow 规则可放行，不随 shell 放行策略静默执行
+  if (toolName === 'computer') {
+    return 'ask';
+  }
   return safety.shellPermissionMode === 'always' ? 'pass' : 'ask';
 }
 

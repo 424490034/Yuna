@@ -82,6 +82,8 @@ describe('resolveCapabilityToolGateAction', () => {
     expect(resolveCapabilityToolGateAction(makeSafety([], 'ask_every_time'), 'computer')).toBe(
       'ask',
     );
+    // info 电脑控制默认 always-ask，不随 shell 的 always 放行策略静默执行
+    expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'computer')).toBe('ask');
     expect(resolveCapabilityToolGateAction(makeSafety([], 'always'), 'run_command')).toBe('pass');
   });
 });

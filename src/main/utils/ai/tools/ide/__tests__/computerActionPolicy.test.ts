@@ -15,8 +15,8 @@ describe('isReadOnlyComputerAction', () => {
     expect(isReadOnlyComputerAction({ action: 'capabilities' })).toBe(true);
   });
 
-  it('关闭会话判定为执行类', () => {
-    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(false);
+  it('关闭会话判定为只读（止损动作免审批）', () => {
+    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(true);
   });
 
   it('未知动作按执行类处理', () => {
