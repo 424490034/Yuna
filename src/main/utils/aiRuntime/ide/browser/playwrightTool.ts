@@ -5,7 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import type { Locator, Page } from "playwright-core";
+import type { BrowserContext, Locator, Page } from "playwright-core";
 import { acquirePageForHost, getPlaywrightStatus } from "./playwrightBridge";
 import { ensureYunaBrowserWindowReady, normalizeBrowserSeedUrl } from "./browserEnsure";
 import {
@@ -70,6 +70,12 @@ export type PlaywrightToolResult = {
 export type PlaywrightToolContext = {
   hostKey: string;
   workspaceRoot: string | null;
+  /** 真实页面提供器（验收/嵌套进程复用已连接的真实 Playwright 页面） */
+  pageProvider?: () => Promise<{
+    page: Page;
+    context: BrowserContext;
+    webContentsId: number;
+  }>;
 };
 
 /** 工具支持的 action 全集（chat 层 schema 枚举应与此保持同源） */
@@ -444,37 +450,51 @@ export async function executePlaywrightTool(
     );
   }
 
-  // info 按需自启：窗口未开时自动打开并等待渲染层就绪，取代「要求用户先手动开窗」
-  // info 导航动作把目标 URL 作为初始标签页，避免开出来停在空白页导致无法接管
-  const navUrl = action === "navigate" ? readStringArg(call.arguments, "url") : undefined;
-  const ensured = await ensureYunaBrowserWindowReady(ctx.hostKey, { initialUrl: navUrl });
-  if (!ensured.ok) {
-    return errorResult(
-      call,
-      `未能自动打开内置浏览器窗口（${ensured.error ?? "unknown"}）。请稍后重试。`,
-    );
-  }
-  // info 新建窗口且未给导航目标：必然停在空白页，直接给导航指引而非空等页面就绪
-  if (ensured.opened && !navUrl) {
-    return errorResult(
-      call,
-      "内置浏览器窗口已自动打开，但当前仍是空白页。请先执行 navigate 到目标 URL，再执行该动作。",
-    );
-  }
+  let page: Page;
+  let webContentsId = 0;
+  // info 验收/嵌套进程可注入已连接的真实 Playwright 页面，跳过 Electron 窗口探测
+  if (ctx.pageProvider) {
+    try {
+      const provided = await ctx.pageProvider();
+      page = provided.page;
+      webContentsId = provided.webContentsId;
+    } catch (e) {
+      return errorResult(call, e instanceof Error ? e.message : String(e));
+    }
+  } else {
+    // info 按需自启：窗口未开时自动打开并等待渲染层就绪，取代「要求用户先手动开窗」
+    // info 导航动作把目标 URL 作为初始标签页，避免开出来停在空白页导致无法接管
+    const navUrl = action === "navigate" ? readStringArg(call.arguments, "url") : undefined;
+    const ensured = await ensureYunaBrowserWindowReady(ctx.hostKey, { initialUrl: navUrl });
+    if (!ensured.ok) {
+      return errorResult(
+        call,
+        `未能自动打开内置浏览器窗口（${ensured.error ?? "unknown"}）。请稍后重试。`,
+      );
+    }
+    // info 新建窗口且未给导航目标：必然停在空白页，直接给导航指引而非空等页面就绪
+    if (ensured.opened && !navUrl) {
+      return errorResult(
+        call,
+        "内置浏览器窗口已自动打开，但当前仍是空白页。请先执行 navigate 到目标 URL，再执行该动作。",
+      );
+    }
 
-  let resolved: Awaited<ReturnType<typeof acquirePageForHost>>;
-  try {
-    resolved = await acquirePageForHost(
-      {
-        hostKey: ctx.hostKey,
-        tabId: readStringArg(call.arguments, "tab_id", "tabId"),
-      },
-      { waitForPageMs: 20_000 },
-    );
-  } catch (e) {
-    return errorResult(call, e instanceof Error ? e.message : String(e));
+    let resolved: Awaited<ReturnType<typeof acquirePageForHost>>;
+    try {
+      resolved = await acquirePageForHost(
+        {
+          hostKey: ctx.hostKey,
+          tabId: readStringArg(call.arguments, "tab_id", "tabId"),
+        },
+        { waitForPageMs: 20_000 },
+      );
+    } catch (e) {
+      return errorResult(call, e instanceof Error ? e.message : String(e));
+    }
+    page = resolved.page;
+    webContentsId = resolved.webContentsId;
   }
-  const { page } = resolved;
   // info 页面生命周期内只注册一次 dialog 监听：后续 click 等动作触发的弹窗会进入队列，
   // info 等待模型调用 dialog 动作处理，避免原生弹窗被 Playwright 默认自动关闭
   ensurePageDialogHub(page);
@@ -553,7 +573,7 @@ export async function executePlaywrightTool(
         });
       }
       case "frame_list": {
-        const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+        const mainFrame = resolveBrowserMainFrame(webContentsId);
         if (!mainFrame) {
           return errorResult(
             call,
@@ -579,7 +599,7 @@ export async function executePlaywrightTool(
               "selector is required when frame_id is set (frame ops do not support role/text locators)",
             );
           }
-          const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+          const mainFrame = resolveBrowserMainFrame(webContentsId);
           if (!mainFrame) {
             return errorResult(
               call,
@@ -676,7 +696,7 @@ export async function executePlaywrightTool(
               "selector is required when frame_id is set (frame ops do not support role/text locators)",
             );
           }
-          const mainFrame = resolveBrowserMainFrame(resolved.webContentsId);
+          const mainFrame = resolveBrowserMainFrame(webContentsId);
           if (!mainFrame) {
             return errorResult(
               call,
