@@ -1181,6 +1181,7 @@ import {
   WAIT_LADDER_MS,
   WAIT_LADDER_RESET_MS,
   WAIT_SETTLE_WINDOW_MS,
+  WAIT_TOP_RUNG,
   WaitLedger,
   type WaitDeliveryFacts,
   type WaitIdleStreak,
@@ -14972,10 +14973,16 @@ export async function buildIdeToolSet(
                   subAgentRegistry.subscribeSettlement(threadId, listener),
               }
             : undefined;
+          // info 等待对象用人类可读标签描述，超时文案不得泄露内部任务 id
+          const taskWaitSubject =
+            targets.length === 1 ? 'the sub-agent task' : `${targets.length} sub-agent tasks`;
           try {
             const result = await runWaitKernel({
               limitMs: maxWait,
-              subject: 'the sub-agent task',
+              subject: taskWaitSubject,
+              // info wait_agent 单次窗口即顶层额度：超时文案按顶层档位与下一次可用窗口说明
+              rung: WAIT_TOP_RUNG,
+              nextWindowMs: maxWait,
               isReady: () =>
                 targets.some((task) => {
                   const current = subAgentRegistry.get(task.id);
@@ -15005,7 +15012,8 @@ export async function buildIdeToolSet(
               return `wait interrupted by a new message\n${buildReport()}`;
             }
             if (result.outcome === 'timeout') {
-              return `error: wait timeout after ${maxWait}ms\n${buildReport()}`;
+              // info 超时说明等的是谁、已等多久、当前档位与下一步，不再输出裸毫秒数
+              return `error: ${result.text}\n${buildReport()}`;
             }
             return buildReport();
           } finally {
