@@ -65,7 +65,43 @@ describe('sessionPackRpc 导出与导入', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('导入已落盘的会话包并返回载荷', async () => {
+  it('导入已落盘的会话包并还原成本地会话', async () => {
+    const { root, deps } = await prepareDeps();
+    await handleSessionPackRpc(
+      {
+        action: 'export',
+        threadId: 't1',
+        workspaceKey: 'ws-a',
+        title: '会话一',
+        createdAt: 1_700_000_000_000,
+        fileName: 't1.ypack',
+      },
+      deps,
+    );
+
+    const imported = await handleSessionPackRpc(
+      { action: 'import', fileName: 't1.ypack', workspaceKey: 'ws-b', threadId: 'restored-1' },
+      deps,
+    );
+
+    expect(imported.ok).toBe(true);
+    expect(imported.restored).toBe(true);
+    expect(imported.threadId).toBe('restored-1');
+    expect(imported.payload?.session.threadId).toBe('t1');
+    expect(imported.payload?.entries).toHaveLength(1);
+    expect(imported.filePath && path.basename(imported.filePath)).toBe('t1.ypack');
+    const restoredFile = sessionFilePath({
+      root: deps.sessionRoot,
+      workspaceKey: 'ws-b',
+      threadId: 'restored-1',
+    });
+    expect(imported.sessionFilePath).toBe(restoredFile);
+    const entries = await readSessionEntries(restoredFile);
+    expect(entries.some((entry) => entry.kind === 'message')).toBe(true);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('导入缺少 workspaceKey 时拒绝且不落库', async () => {
     const { root, deps } = await prepareDeps();
     await handleSessionPackRpc(
       {
@@ -80,11 +116,8 @@ describe('sessionPackRpc 导出与导入', () => {
     );
 
     const imported = await handleSessionPackRpc({ action: 'import', fileName: 't1.ypack' }, deps);
-
-    expect(imported.ok).toBe(true);
-    expect(imported.payload?.session.threadId).toBe('t1');
-    expect(imported.payload?.entries).toHaveLength(1);
-    expect(imported.filePath && path.basename(imported.filePath)).toBe('t1.ypack');
+    expect(imported.ok).toBe(false);
+    expect(imported.error).toContain('workspaceKey');
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -177,7 +210,10 @@ describe('sessionPackRpc 导出与导入', () => {
 
   it('导入不存在的包返回错误而非抛出', async () => {
     const { root, deps } = await prepareDeps();
-    const result = await handleSessionPackRpc({ action: 'import', fileName: 'missing.ypack' }, deps);
+    const result = await handleSessionPackRpc(
+      { action: 'import', fileName: 'missing.ypack', workspaceKey: 'ws-a' },
+      deps,
+    );
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain('missing.ypack');

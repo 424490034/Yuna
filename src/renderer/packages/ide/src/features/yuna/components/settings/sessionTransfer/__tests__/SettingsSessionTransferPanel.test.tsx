@@ -104,4 +104,37 @@ describe('SettingsSessionTransferPanel', () => {
     expect(request).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('请输入包文件名');
   });
+
+  it('导入携带工作区键并展示还原后的本地会话', async () => {
+    request.mockResolvedValue({
+      data: {
+        ok: true,
+        restored: true,
+        threadId: 'restored-1',
+        payloadBytes: 128,
+        warnings: [],
+      },
+    });
+    renderPanel();
+    fireEvent.change(screen.getByLabelText('包文件名'), { target: { value: 'session.ypack' } });
+    fireEvent.click(screen.getByRole('button', { name: '导入会话包' }));
+
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request).toHaveBeenCalledWith({
+      data: { action: 'import', fileName: 'session.ypack', workspaceKey: 'D:\\ws' },
+    });
+    expect(await screen.findByText(/已还原本地会话 restored-1/)).toBeInTheDocument();
+  });
+
+  it('导入缺少工作区键时提示且不发请求', () => {
+    render(
+      <I18nProvider>
+        <SettingsSessionTransferPanel threadId="thread-a" threadTitle="会话标题" />
+      </I18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText('包文件名'), { target: { value: 'session.tar' } });
+    fireEvent.click(screen.getByRole('button', { name: '导入会话包' }));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('请先填写工作区键');
+  });
 });

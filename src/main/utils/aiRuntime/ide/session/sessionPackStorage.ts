@@ -16,6 +16,7 @@ import {
   readSessionEntries,
   sessionFilePath,
 } from './sessionStoreCore';
+import { writeSessionFile } from './sessionJsonlCore';
 
 /** 会话 entries 查询入参 */
 export interface SessionPackEntriesQuery {
@@ -35,10 +36,28 @@ export interface SessionPackWriteInput {
   text: string;
 }
 
+/** 解包会话写入入参 */
+export interface SessionPackSessionWriteInput {
+  /** 工作区键 */
+  workspaceKey: string;
+  /** 线程 id */
+  threadId: string;
+  /** 会话标题 */
+  title: string;
+  /** 创建时间 */
+  createdAt: number;
+  /** 会话条目 */
+  entries: ReadonlyArray<SessionEntry>;
+}
+
 /** 会话包存储接口 */
 export interface SessionPackStorage {
   /** 读取线程真实会话 entries */
   readEntries(query: SessionPackEntriesQuery): Promise<SessionEntry[]>;
+  /** 判断本地会话文件是否已存在 */
+  sessionExists(query: SessionPackEntriesQuery): Promise<boolean>;
+  /** 写入解包会话并返回会话文件绝对路径 */
+  writeSession(input: SessionPackSessionWriteInput): Promise<string>;
   /** 写入包文件并返回绝对路径 */
   writePack(input: SessionPackWriteInput): Promise<string>;
   /** 读取包文件文本 */
@@ -63,6 +82,38 @@ export function createFsSessionPackStorage(
         threadId: query.threadId,
       });
       return readSessionEntries(file);
+    },
+
+    async sessionExists(query: SessionPackEntriesQuery): Promise<boolean> {
+      const file = sessionFilePath({
+        root: options.sessionRoot,
+        workspaceKey: query.workspaceKey,
+        threadId: query.threadId,
+      });
+      return fs.access(file).then(
+        () => true,
+        () => false,
+      );
+    },
+
+    async writeSession(input: SessionPackSessionWriteInput): Promise<string> {
+      const file = sessionFilePath({
+        root: options.sessionRoot,
+        workspaceKey: input.workspaceKey,
+        threadId: input.threadId,
+      });
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await writeSessionFile(
+        file,
+        {
+          threadId: input.threadId,
+          workspaceKey: input.workspaceKey,
+          title: input.title,
+          createdAt: input.createdAt,
+        },
+        input.entries,
+      );
+      return file;
     },
 
     async writePack(input: SessionPackWriteInput): Promise<string> {

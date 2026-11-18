@@ -11,6 +11,21 @@ import type { AcpMcpServer } from '../../../shared/types/codeCliAcp';
 import type { McpServerConfig } from '../aiRuntime/mcp/types';
 
 /**
+ * 判断 MCP server 是否随 ACP 会话下发（会话声明与启动窗口共用唯一规则）
+ *
+ * @param config 平台 MCP 配置
+ * @returns 启用且非内置内存 server 时 true
+ */
+export function isAcpMcpServerExposed(
+  config: Pick<McpServerConfig, 'isActive' | 'isBuiltin' | 'transport'>,
+): boolean {
+  if (config.isActive === false || config.isBuiltin === true) {
+    return false;
+  }
+  return config.transport !== 'inMemory';
+}
+
+/**
  * 把平台 MCP 配置投影为 ACP 声明
  *
  * @param configs 平台 MCP 配置
@@ -19,10 +34,7 @@ import type { McpServerConfig } from '../aiRuntime/mcp/types';
 export function buildAcpMcpServers(configs: readonly McpServerConfig[]): AcpMcpServer[] {
   const servers: AcpMcpServer[] = [];
   for (const config of configs) {
-    if (config.isActive === false) {
-      continue;
-    }
-    if (config.transport === 'inMemory') {
+    if (!isAcpMcpServerExposed(config)) {
       continue;
     }
     if (config.transport === 'stdio') {

@@ -72,7 +72,8 @@ pnpm exec eslint <本次改动文件>
 
 ## 4. 未做真机项与残余风险
 
-- 未启动外部真实 CLI（claude/qwen/codex 等）进程：ACP 链路使用真实 `CodeCliAcpService` + 真实用量/归因/持久化核心，连接层用注入连接桩替代进程 IO；真实 CLI 的 `usage_update` 富形状与 `cost` 字段是否有值取决于 CLI 实现，未做逐家实测。
+- 本文件 AP4~AP6 的 ACP 连接层使用真实 `CodeCliAcpService` + 真实用量/归因/持久化核心，连接层用注入连接桩替代进程 IO；真实 CLI 的 `usage_update` 富形状与 `cost` 字段是否有值取决于 CLI 实现，未做逐家实测。
+- AP7 已在后续 `omp-fix-qha` 轮次用真实 `opencode acp` 完成 `initialize`/`session/new`/`prompt`/`session/close`（`opencode 1.19.4`），详见 `omp-fix-qha.md` 第 7 节；本文件第 4 节不再代表 AP7 现状。
 - Headless 使用真实 HTTP 服务、真实 MDXP 路由与 SSE，下载核心为注入替身；未连接真实 aria2 引擎，未验证真实种子取消后的磁盘文件状态。
 - ACP 子代理事件来源为 usageStats 中 `purpose=subagent` 的真实历史数据；当前 ACP 外部 CLI 自身内部子代理若未上报为独立用量事件，只能依赖 CLI 汇总的 `cost`，该项属外部宿主能力差异。
 - 后台结果暂存为进程内状态；进程退出时未消费的暂存结果依赖任务日志与下一条 prompt 的重新合并，未新增跨进程持久化队列。

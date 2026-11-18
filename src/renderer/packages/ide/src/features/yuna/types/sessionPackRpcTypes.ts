@@ -61,6 +61,10 @@ export interface SessionPackRpcResult {
   path?: string;
   /** 导入文件路径 */
   filePath?: string;
+  /** 是否已还原为本地会话 */
+  restored?: boolean;
+  /** 还原后的本地会话文件路径 */
+  sessionFilePath?: string;
   /** 载荷字节数 */
   payloadBytes?: number;
   /** 载荷校验值 */

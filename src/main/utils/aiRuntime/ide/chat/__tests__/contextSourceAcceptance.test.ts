@@ -17,6 +17,8 @@ import {
   type ContextPromptSegment,
 } from '../contextReportCore';
 import { resolvePromptSourceSlots } from '../contextPromptSlotsCore';
+import { prepareAgentUserTurn } from '../agentMessagePrepCore';
+import { renderDateCwdReminderText } from '../../session/dateCwdJournalCore';
 
 describe('P10 来源可读', () => {
   it('来源报告归因指令文件与工具，占用分解合计等于总量', () => {
@@ -83,17 +85,33 @@ describe('P10 来源可读', () => {
   });
 
   it('真实装配块解析出片段槽位，报告区间与实发段文本一致', () => {
-    const rulesBlock = '--- AGENTS.md ---\nRULE: 必须写测试\n';
-    const skillsBlock = '- tdd: 测试驱动开发\n';
-    const dynamicAppend = 'DATE: 2026-11-18\nCWD: D:/repo\n';
-    const systemText = `BASE\n${rulesBlock}${skillsBlock}`;
+    // info 使用生产预处理生成规则与技能块，不再手写块文本
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [
+        {
+          slug: 'tdd',
+          content: '测试驱动开发步骤',
+          description: '测试驱动开发',
+          skillDir: 'D:/ws/.yuna/skills/tdd',
+        },
+      ],
+      rules: [
+        { relPath: 'AGENTS.md', content: 'RULE: 必须写测试', alwaysApply: true },
+      ],
+    });
+    expect(prep.rulesSystemBlock).toContain('--- AGENTS.md ---');
+    expect(prep.skillsIndexBlock).toContain('- tdd: 测试驱动开发');
+    const dynamicAppend = renderDateCwdReminderText({ date: '2026-11-18', cwd: 'D:/repo' });
+    const systemText = `BASE\n${prep.rulesSystemBlock}\n${prep.skillsIndexBlock}\n`;
     const segments: ContextPromptSegment[] = [
       { id: 'project', label: 'project', text: systemText, tokens: 100, section: 'system-prompt' },
       { id: 'dynamic', label: 'dynamic', text: dynamicAppend, tokens: 10, section: 'dynamic' },
     ];
     const sources = parsePromptSourceRecords({
-      rulesSystemBlock: rulesBlock,
-      skillsIndexBlock: skillsBlock,
+      rulesSystemBlock: prep.rulesSystemBlock,
+      skillsIndexBlock: prep.skillsIndexBlock,
       dynamicSystemAppend: dynamicAppend,
       segmentId: 'project',
       dynamicSegmentId: 'dynamic',
@@ -122,6 +140,8 @@ describe('P10 来源可读', () => {
       expect(systemText.slice(skill.range.start, skill.range.end)).toBe(
         sources.find((source) => source.label === 'tdd')?.fragment,
       );
+      expect(systemText.slice(instruction.range.start, instruction.range.end)).toContain('必须写测试');
+      expect(systemText.slice(skill.range.start, skill.range.end)).toContain('测试驱动开发');
     } else {
       throw new Error('来源区间缺失');
     }

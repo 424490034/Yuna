@@ -35,7 +35,7 @@ import { type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useSttSettings } from '../../hooks/useSttSettings';
 import { useVoiceConversation } from '../../hooks/useVoiceConversation';
 import type { ComposerCostData } from './ComposerCostPill';
-import { markVoiceTurnPending, requestVoicePlaybackStop } from '../../utils/voiceTurnSignal';
+import { markVoiceTurnPending } from '../../utils/voiceTurnSignal';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
 
@@ -275,7 +275,7 @@ export function ChatComposer({
 		}
 		if (voice.status === 'idle') {
 			clearVoiceError();
-			requestVoicePlaybackStop();
+			// info 听写入口由语音状态机在录音期间避让当前朗读，结束后恢复
 			void startVoice();
 		}
 	}, [voice.status, voiceUsable, voiceBusy, stopVoice, clearVoiceError, startVoice]);

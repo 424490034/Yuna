@@ -87,16 +87,26 @@ async function handleImport(
   if (!fileName) {
     return { ok: false, error: '导入缺少 fileName' };
   }
+  const workspaceKey = asString(body.workspaceKey);
+  if (!workspaceKey) {
+    return { ok: false, error: '导入缺少 workspaceKey' };
+  }
+  const threadId = asString(body.threadId);
   const maxPayloadBytes = asFiniteNumber(body.maxPayloadBytes);
   const result = await importSessionPackFile({
     storage: deps.storage,
     directory: deps.packsDirectory,
     fileName,
+    workspaceKey,
+    ...(threadId ? { threadId } : {}),
     ...(maxPayloadBytes !== undefined ? { maxPayloadBytes } : {}),
   });
   return {
     ok: true,
     filePath: result.filePath,
+    restored: result.restored,
+    ...(result.threadId ? { threadId: result.threadId } : {}),
+    ...(result.sessionFilePath ? { sessionFilePath: result.sessionFilePath } : {}),
     payload: result.payload,
     warnings: result.warnings,
     payloadBytes: result.payloadBytes,

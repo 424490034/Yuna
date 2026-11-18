@@ -729,9 +729,11 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const { McpServerStore } = require('../../store/ai/mcp') as typeof import('../../store/ai/mcp');
-          const servers = await McpServerStore.getAll();
-          declaredServerIds = servers
-            .filter((server) => server.isActive && !server.isBuiltin)
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { isAcpMcpServerExposed } = require('../../../codeCliAcp/acpMcpServersCore') as typeof import('../../../codeCliAcp/acpMcpServersCore');
+          // info 与 session/new 下发声明共用同一筛选规则，避免启动窗口与声明集合漂移
+          declaredServerIds = (await McpServerStore.getAll())
+            .filter(isAcpMcpServerExposed)
             .map((server) => server.id);
         } catch {
           // info 存储层不可用时沿用全部启用项

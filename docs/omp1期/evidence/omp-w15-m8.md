@@ -27,8 +27,8 @@
 
 | 项 | 结果 |
 | --- | --- |
-| 本机已配置模型 | 未提供 `YUNA_ADVISOR_E2E=1` 与 `YUNA_ADVISOR_MODEL_JSON`，真实模型调用用例明确 `skipped` |
-| 可执行入口 | `advisorRealCallAcceptance.test.ts` 通过环境变量注入模型配置后调用 `runAdvisorReview`，不提交任何密钥 |
+| 本机模型探测 | `userData/local-models` 仅有 embedding/ocr/onnxruntime，无 LLM 权重；`http://127.0.0.1:11434/api/tags` 不可达，未提供 `YUNA_ADVISOR_E2E=1` 与 `YUNA_ADVISOR_MODEL_JSON`，真实模型调用用例明确 `skipped` |
+| 可执行入口 | `advisorRealCallAcceptance.test.ts` 通过环境变量注入模型配置后调用 `runAdvisorReview`，不提交任何密钥；具备本机模型时设置两项环境变量即可 opt-in 实跑 |
 | UI 展示 | 未启动 Electron 核对 advisor 旁注 UI |
 
 ## 4. 验证命令
@@ -41,7 +41,7 @@ pnpm exec jest \
   --runInBand
 ```
 
-结果：2 套 / 13 项通过；advisor 真实调用 1 套跳过（未提供本机模型配置）。
+结果：2 套 / 13 项通过；advisor 真实调用 1 套跳过（本机无本地 LLM，且未提供模型配置环境变量）。
 
 ```text
 pnpm exec eslint \

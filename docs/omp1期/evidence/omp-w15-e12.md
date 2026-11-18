@@ -24,6 +24,7 @@
 | MCP 无孤儿 | 同一夹具经真实 stdio transport 连接后读取子进程 pid，`close()` 后轮询 `process.kill(pid,0)` 直至 `ESRCH` | 5s 内退出，无残留 |
 | 技能安装/升级 | `installSkillPackage` 真实落盘到 `<workspace>/.yuna/skills`，覆盖安装后内容由「版本一」升级为「版本二」 | 通过 |
 | 插件市场安装/升级/禁用 | 本地打包市场夹具经 `installMarketplacePlugin` 真实安装；升级走同一入口原子替换并移除旧版遗留文件；`setInstalledPluginEnabled(false)` 写入 `.yuna-plugin.json`，升级后停用状态保留，再启用恢复 | 安装、升级、禁用、再启用全通 |
+| 市场来源注入方式 | `e12ExtensionAcceptance.test.ts` 使用 `jest.mock('../plugins/marketplaceStore')` 注入本地市场清单夹具；真实执行安装/替换/停用落盘路径 | 已说明，未连接远端 registry |
 | Windows 引号命令 | `hooksRunner` 对 `cmd /d /s /c` 补最外层引号，带空格路径的引用命令可正确执行 | 修复后真实子进程可用 |
 
 ## 3. 验证命令
@@ -49,4 +50,5 @@ pnpm run typecheck
 ## 4. 未实测边界
 
 - 未连接外部网络 MCP 服务、第三方插件市场下载与图形界面交互；本地市场夹具覆盖真实安装/升级/禁用流程，不等同远端网络与签名信任环境。
+- 插件市场链路的市场清单来源由 `marketplaceStore` 替身注入（本地 `marketplace.json` 夹具），安装、原子替换、停用状态持久化均为真实落盘；未连接远端 registry 或真实签名信任链。
 - MCP 无孤儿断言取自真实 stdio transport；生产运行时复用同一传输实现。

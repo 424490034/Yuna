@@ -7,7 +7,7 @@
 import { PassThrough } from 'node:stream';
 import type { AcpMcpServer } from '../../../../shared/types/codeCliAcp';
 import type { McpServerConfig } from '../../aiRuntime/mcp/types';
-import { buildAcpMcpServers } from '../acpMcpServersCore';
+import { buildAcpMcpServers, isAcpMcpServerExposed } from '../acpMcpServersCore';
 import { createAcpConnection } from '../connection';
 import { createCliDialect } from '../dialect';
 import { normalizeSessionUpdate } from '../normalize';
@@ -39,6 +39,7 @@ describe('buildAcpMcpServers', () => {
       makeConfig({ name: 'remote', transport: 'streamableHttp', baseUrl: 'https://mcp.example', headers: { X: '1' } }),
       makeConfig({ name: 'sse', transport: 'sse', baseUrl: 'https://sse.example' }),
       makeConfig({ name: 'builtin', transport: 'inMemory' }),
+      makeConfig({ name: 'builtin-flag', isBuiltin: true, command: 'node' }),
       makeConfig({ name: 'disabled', isActive: false, command: 'x' }),
       makeConfig({ name: 'empty', command: '  ' }),
     ]);
@@ -48,6 +49,14 @@ describe('buildAcpMcpServers', () => {
       { name: 'remote', type: 'http', url: 'https://mcp.example', headers: { X: '1' } },
       { name: 'sse', type: 'sse', url: 'https://sse.example' },
     ]);
+  });
+
+  it('会话声明与启动窗口共用同一筛选规则', () => {
+    expect(isAcpMcpServerExposed({ isActive: true, transport: 'stdio' })).toBe(true);
+    expect(isAcpMcpServerExposed({ isActive: false, transport: 'stdio' })).toBe(false);
+    expect(isAcpMcpServerExposed({ isActive: true, isBuiltin: true, transport: 'stdio' })).toBe(false);
+    expect(isAcpMcpServerExposed({ isActive: true, transport: 'inMemory' })).toBe(false);
+    expect(isAcpMcpServerExposed({ isActive: true, transport: 'streamableHttp' })).toBe(true);
   });
 });
 

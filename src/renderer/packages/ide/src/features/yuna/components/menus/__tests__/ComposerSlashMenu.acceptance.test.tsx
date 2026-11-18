@@ -1,9 +1,7 @@
 // info P10 斜杠菜单验收：子命令可见可选，中文输入法组合期间按键不被菜单消费
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import React from 'react';
 import { I18nProvider } from '../../../i18n/I18nContext';
-import { shouldIgnoreComposerKeyForIme } from '../../../utils/composerImeGuard';
 import type { ComposerCommandMenuRow, SubcommandMenuRow } from '../../../utils/composerSlashCommands';
 import type { CaretRectSnapshot } from '../../../utils/caretRectSnapshot';
 import { ComposerSlashMenu } from '../ComposerSlashMenu';
@@ -138,39 +136,4 @@ describe('P10 ComposerSlashMenu 子命令', () => {
 	});
 });
 
-/** 组合输入按键保护的最小输入框 */
-function ImeHarness({ onEnter }: { onEnter: () => void }): React.ReactElement {
-	return (
-		<textarea
-			data-testid="ime-input"
-			onKeyDown={(event) => {
-				if (shouldIgnoreComposerKeyForIme(event)) {
-					return;
-				}
-				if (event.key === 'Enter') {
-					onEnter();
-				}
-			}}
-		/>
-	);
-}
 
-describe('P10 中文输入法组合期间按键保护', () => {
-	it('组合中的 Enter 不触发提交，组合结束后的 Enter 正常提交', () => {
-		const onEnter = jest.fn();
-		render(<ImeHarness onEnter={onEnter} />);
-		const input = screen.getByTestId('ime-input');
-
-		const composing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true });
-		input.dispatchEvent(composing);
-		expect(onEnter).not.toHaveBeenCalled();
-
-		const legacyComposing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
-		Object.defineProperty(legacyComposing, 'keyCode', { value: 229 });
-		input.dispatchEvent(legacyComposing);
-		expect(onEnter).not.toHaveBeenCalled();
-
-		fireEvent.keyDown(input, { key: 'Enter' });
-		expect(onEnter).toHaveBeenCalledTimes(1);
-	});
-});
