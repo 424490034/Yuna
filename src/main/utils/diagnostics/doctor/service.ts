@@ -19,6 +19,7 @@ import {
   type DoctorTier,
 } from '../../../../shared/types/doctor';
 
+import { findDoctorFixAllowance } from './fixWhitelist';
 import { DoctorExecution } from './execution';
 import { doctorCheckRegistry } from './registry';
 import type { DoctorContextBase, DoctorEngineDefinition, DoctorFixOutcome } from './types';
@@ -149,6 +150,13 @@ export class DoctorService {
     return this.state;
   }
 
+  // info 取已完成报告（指定 runId 时必须匹配；导出/复制只允许终态报告）
+  getCompletedReport(runId?: string): DoctorReport | null {
+    if (this.state.status !== 'completed') return null;
+    if (runId && this.state.report.runId !== runId) return null;
+    return this.state.report;
+  }
+
   /** 取消进行中的诊断 */
   cancel(runId: string): DoctorCancelResult {
     if (!this.activeRun || this.activeRun.runId !== runId) return { status: 'not_running' };
@@ -167,6 +175,10 @@ export class DoctorService {
     }
     if (Date.now() > this.record.expiresAt) return { status: 'stale', reason: 'report_expired' };
     if (this.activeRun) return { status: 'stale', reason: 'run_superseded' };
+    // info 白名单前置：未登记安全类型的修复组合绝不执行
+    if (!findDoctorFixAllowance(request.checkId, request.fixId)) {
+      return { status: 'stale', reason: 'fix_not_allowed' };
+    }
     const definition = doctorCheckRegistry[request.checkId] as unknown as DoctorEngineDefinition;
     const handler = definition.fixes[request.fixId];
     if (!handler) return { status: 'stale', reason: 'finding_changed' };

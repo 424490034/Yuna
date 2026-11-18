@@ -41,6 +41,8 @@ export interface DebugArchiveSourceInput {
   logsDir?: string;
   /** 环境变量（缺省读取 process.env） */
   env?: Record<string, string | undefined>;
+  /** 附加文本文件（键为单层文件名，内容由调用方负责脱敏） */
+  extraFiles?: Readonly<Record<string, string>>;
 }
 
 /** 写入会话文件，缺失记告警 */
@@ -220,5 +222,14 @@ export async function stageMetadata(input: DebugArchiveSourceInput, staging: str
   );
   const trimmed = trimDebugBundleForSize({ bundle: input.bundle, maxBytes: DEBUG_LOG_MAX_BYTES });
   await fs.writeFile(path.join(staging, 'debug-bundle.json'), serializeDebugBundle(trimmed.bundle), 'utf8');
-  return ['env.json', 'system.json', 'debug-bundle.json'];
+  const files = ['env.json', 'system.json', 'debug-bundle.json'];
+  // info 附加文件仅允许单层安全文件名，避免路径穿越
+  for (const [name, content] of Object.entries(input.extraFiles ?? {})) {
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || name.startsWith('.')) {
+      continue;
+    }
+    await fs.writeFile(path.join(staging, name), content, 'utf8');
+    files.push(name);
+  }
+  return files;
 }

@@ -1234,6 +1234,8 @@ export enum NodeIPCServerUrl {
   DoctorState = '/ai/doctor/state',
   DoctorCancel = '/ai/doctor/cancel',
   DoctorFix = '/ai/doctor/fix',
+  DoctorReport = '/ai/doctor/report',
+  DoctorExport = '/ai/doctor/export',
   // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',

@@ -48,6 +48,8 @@ export interface DebugBundleInput {
   errors?: readonly unknown[];
   /** 用量归因 */
   usage?: unknown;
+  /** 诊断报告（可选，结构化随包交付） */
+  doctor?: unknown;
   /** 自由备注 */
   notes?: readonly string[];
 }
@@ -80,6 +82,8 @@ export interface DebugBundle {
   errors: unknown[];
   /** 用量归因 */
   usage?: unknown;
+  /** 诊断报告 */
+  doctor?: unknown;
   /** 备注 */
   notes: string[];
   /** 裁剪计数（仅超限时出现） */
@@ -152,6 +156,7 @@ export function buildDebugBundle(input: DebugBundleInput, now: () => number = Da
     spans: (redactSecrets(input.spans ?? []) as unknown[]),
     errors: (redactSecrets(input.errors ?? []) as unknown[]),
     ...(input.usage === undefined ? {} : { usage: redactSecrets(input.usage) }),
+    ...(input.doctor === undefined ? {} : { doctor: redactSecrets(input.doctor) }),
     notes: (input.notes ?? []).map((note) => String(redactSecrets(note))),
   };
 }
