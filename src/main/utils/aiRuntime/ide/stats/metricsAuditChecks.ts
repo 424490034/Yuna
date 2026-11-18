@@ -55,20 +55,30 @@ export function auditUsageFacts(
   ];
 }
 
-/** 核对主轮/子代理/预热/失败四类拆分无重复 */
+/** 核对主轮/子代理/团队/后台/预热/失败/副调用拆分无重复 */
 export function auditTurnSplit(
   main: readonly UsageAuditEvent[],
   subagent: readonly UsageAuditEvent[],
+  team: readonly UsageAuditEvent[],
+  background: readonly UsageAuditEvent[],
   warm: readonly UsageAuditEvent[],
   errors: readonly UsageAuditEvent[],
   title: readonly UsageAuditEvent[],
+  step: readonly UsageAuditEvent[],
   total: number,
 ): MetricsAuditCheck[] {
   return [
     check(
       'split.total',
       total,
-      main.length + subagent.length + warm.length + errors.length + title.length,
+      main.length +
+        subagent.length +
+        team.length +
+        background.length +
+        warm.length +
+        errors.length +
+        title.length +
+        step.length,
     ),
   ];
 }
@@ -76,14 +86,9 @@ export function auditTurnSplit(
 /** 核对延迟轮次与账本 token 口径一致 */
 export function auditLatencyReconcile(
   events: readonly UsageAuditEvent[],
-  subagent: readonly UsageAuditEvent[],
-  warm: readonly UsageAuditEvent[],
-  errors: readonly UsageAuditEvent[],
-  title: readonly UsageAuditEvent[],
+  single: readonly UsageAuditEvent[],
   latencyTurns: readonly LatencyAuditTurn[],
 ): MetricsAuditCheck[] {
-  /** 单列事件（子代理/预热/失败轮/标题副调用） */
-  const single = [...subagent, ...warm, ...errors, ...title];
   /** 轮次 id 去重 */
   const uniqueTurnIds = new Set(latencyTurns.map((turn) => turn.turnId)).size;
   return [

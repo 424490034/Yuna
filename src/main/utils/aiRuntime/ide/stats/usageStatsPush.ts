@@ -49,6 +49,11 @@ function ensureAttached(): void {
   usageVersionThrottle.subscribe(broadcastUsageVersion);
 }
 
+/** 读取当前用量数据版本（统计缓存键使用） */
+export function readUsageStatsVersion(): number {
+  return usageVersionThrottle.version();
+}
+
 /**
  * 请求用量版本递增（写入侧调用）。
  * 节流窗口内多次请求合并为一次广播。

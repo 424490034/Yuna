@@ -412,6 +412,51 @@ export default defineConfig({
         },
       },
       {
+        // info 统计重活 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
+        // info 主进程按 __dirname/statsQueryWorkerEntry.js 以 node:worker_threads 拉起；
+        // info 单独构建保证生产打包包含该入口，慢查询不占用主线程事件循环。
+        entry: resolve(
+          __dirname,
+          'src/main/utils/aiRuntime/ide/stats/statsQueryWorkerEntry.ts',
+        ),
+        onstart() {
+          // info worker 入口产物变化无需重启应用：下一次查询创建新 worker 即加载新产物
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/main'),
+            // info 与主进程产物同目录：构建时不得清空主进程产物
+            emptyOutDir: false,
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+                chunkFileNames: 'chunks/[name]-[hash].cjs',
+                interop: 'auto',
+                exports: 'auto',
+                // info worker 产物与主进程同样运行在 asar 场景：注入 NODE_PATH 引导，
+                // info 保证 pnpm 虚拟存储 + asar.unpacked 下外部依赖可解析
+                banner: [
+                  '// -- NODE_PATH bootstrap (injected by vite.config.ts) --',
+                  'const __np = require("path");',
+                  'if (process.resourcesPath && __dirname.includes(".asar")) {',
+                  '  process.env.NODE_PATH = [',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "openclaw", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "openclaw", "node_modules"),',
+                  '  ].join(__np.delimiter);',
+                  '  require("module").Module._initPaths();',
+                  '}',
+                  '// -- end NODE_PATH bootstrap --',
+                ].join('\n'),
+              },
+            },
+          },
+        },
+      },
+      {
         // info 常驻服务守护进程入口（独立 Node 子进程；以 ELECTRON_RUN_AS_NODE=1 运行）
         // info 单独产物：守护进程必须能脱离应用主进程存活，不能与应用共用 bundle
         entry: resolve(

@@ -89,6 +89,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/agentSnapshotService', () => ({
 jest.mock('../../../../../aiRuntime/ide/chat/usageStatsService', () => ({
   readAgentLineByDay: jest.fn(() => ({})),
   recordAgentLineDelta: jest.fn(),
+  purgeThreadUsage: jest.fn(() => 0),
 }));
 
 jest.mock('../../../../../aiRuntime/ide/memory/memdir', () => ({

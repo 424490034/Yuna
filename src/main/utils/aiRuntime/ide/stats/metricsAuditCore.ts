@@ -24,6 +24,8 @@ export interface UsageAuditEvent {
   cacheWrite?: number;
   /** 事件用途 */
   purpose?: string;
+  /** 后台任务标记（与用途正交；为真时优先归 background） */
+  background?: boolean;
   /** 失败信息（存在即失败事件） */
   errorMessage?: string;
 }
@@ -124,8 +126,14 @@ export interface MetricsAuditSummary {
   usageEvents: number;
   /** 主轮事件数 */
   mainTurns: number;
-  /** 子代理轮数 */
+  /** 子代理轮数（不含团队与后台） */
   subagentTurns: number;
+  /** 团队轮数（不计入子代理主口径） */
+  teamTurns: number;
+  /** 后台任务轮数 */
+  backgroundTurns: number;
+  /** 轮内/轮旁副调用数（step + title） */
+  stepCalls: number;
   /** 预热请求数 */
   warmRequests: number;
   /** 失败轮数 */
@@ -155,6 +163,84 @@ function belongsToThread(event: UsageAuditEvent, threadId: string): boolean {
   return event.threadId === undefined || event.threadId === threadId;
 }
 
+/** 归一用途名（缺省主轮） */
+function normalizedPurpose(event: UsageAuditEvent): string {
+  const purpose = typeof event.purpose === 'string' ? event.purpose.trim().toLowerCase() : '';
+  return purpose || 'turn';
+}
+
+/** 核对事件拆分（互斥：后台标记优先，随后按用途归入唯一分类） */
+interface AuditEventSplit {
+  /** 主轮 */
+  main: UsageAuditEvent[];
+  /** 子代理轮 */
+  subagent: UsageAuditEvent[];
+  /** 团队轮 */
+  team: UsageAuditEvent[];
+  /** 后台任务 */
+  background: UsageAuditEvent[];
+  /** 预热请求 */
+  warm: UsageAuditEvent[];
+  /** 失败轮 */
+  errors: UsageAuditEvent[];
+  /** 标题副调用 */
+  title: UsageAuditEvent[];
+  /** 轮内副调用 */
+  step: UsageAuditEvent[];
+}
+
+/**
+ * 按互斥口径拆分核对事件。
+ * @param events 当前线程事件
+ * @returns 各分类事件
+ */
+function splitAuditEvents(events: readonly UsageAuditEvent[]): AuditEventSplit {
+  const split: AuditEventSplit = {
+    main: [],
+    subagent: [],
+    team: [],
+    background: [],
+    warm: [],
+    errors: [],
+    title: [],
+    step: [],
+  };
+  for (const event of events) {
+    const purpose = normalizedPurpose(event);
+    // info 后台标记与后台用途优先归类，避免后台子代理重复计入子代理轮
+    if (event.background === true || purpose === 'background') {
+      split.background.push(event);
+      continue;
+    }
+    if (purpose === 'turn-error') {
+      split.errors.push(event);
+      continue;
+    }
+    if (purpose === 'subagent') {
+      split.subagent.push(event);
+      continue;
+    }
+    if (purpose === 'team') {
+      split.team.push(event);
+      continue;
+    }
+    if (purpose === 'cache-warm') {
+      split.warm.push(event);
+      continue;
+    }
+    if (purpose === 'title') {
+      split.title.push(event);
+      continue;
+    }
+    if (purpose === 'step') {
+      split.step.push(event);
+      continue;
+    }
+    split.main.push(event);
+  }
+  return split;
+}
+
 /**
  * 生成指标核对报告。
  * @param input 核对输入
@@ -163,23 +249,35 @@ function belongsToThread(event: UsageAuditEvent, threadId: string): boolean {
 export function buildMetricsAudit(input: MetricsAuditInput): MetricsAuditReport {
   /** 当前线程账本事件 */
   const scoped = input.usageEvents.filter((event) => belongsToThread(event, input.threadId));
-  /** 主轮事件 */
-  const main = scoped.filter((event) => !event.purpose || event.purpose === 'turn');
-  /** 子代理轮事件 */
-  const subagent = scoped.filter((event) => event.purpose === 'subagent');
-  /** 预热事件 */
-  const warm = scoped.filter((event) => event.purpose === 'cache-warm');
-  /** 失败轮事件 */
-  const errors = scoped.filter((event) => event.purpose === 'turn-error');
-  /** 标题副调用事件（独立单列，不计入延迟轮次） */
-  const title = scoped.filter((event) => event.purpose === 'title');
+  /** 互斥拆分后的分类事件 */
+  const split = splitAuditEvents(scoped);
+  /** 非主轮事件（延迟核对时从账本中扣除） */
+  const single = [
+    ...split.subagent,
+    ...split.team,
+    ...split.background,
+    ...split.warm,
+    ...split.errors,
+    ...split.title,
+    ...split.step,
+  ];
   /** 延迟轮次 */
   const latencyTurns = input.latencyTurns ?? [];
   /** 逐项结论 */
   const checks: MetricsAuditCheck[] = [
     ...(input.facts ? auditUsageFacts(scoped, input.facts) : []),
-    ...auditTurnSplit(main, subagent, warm, errors, title, scoped.length),
-    ...auditLatencyReconcile(scoped, subagent, warm, errors, title, latencyTurns),
+    ...auditTurnSplit(
+      split.main,
+      split.subagent,
+      split.team,
+      split.background,
+      split.warm,
+      split.errors,
+      split.title,
+      split.step,
+      scoped.length,
+    ),
+    ...auditLatencyReconcile(scoped, single, latencyTurns),
     ...auditCounters(input.counters),
     ...auditBrowser(input.browser),
   ];
@@ -188,10 +286,13 @@ export function buildMetricsAudit(input: MetricsAuditInput): MetricsAuditReport 
     checks,
     summary: {
       usageEvents: scoped.length,
-      mainTurns: main.length,
-      subagentTurns: subagent.length,
-      warmRequests: warm.length,
-      errorTurns: errors.length,
+      mainTurns: split.main.length,
+      subagentTurns: split.subagent.length,
+      teamTurns: split.team.length,
+      backgroundTurns: split.background.length,
+      stepCalls: split.step.length + split.title.length,
+      warmRequests: split.warm.length,
+      errorTurns: split.errors.length,
       latencyTurns: latencyTurns.length,
       compactionEvaluations: input.counters?.compactionEvaluations ?? 0,
       waitWakes: input.counters?.waitWakes ?? 0,
