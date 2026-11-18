@@ -54,11 +54,13 @@ const Wrapper = styled.div`
 `;
 
 // info 沙箱 iframe：allow-scripts 且不含 allow-same-origin，widget 无法触达宿主 DOM/存储
+// info border-radius 继承卡片壳：iframe 自身边角与 wrapper 圆角一致，杜绝圆角缝隙白边
 const WidgetFrame = styled.iframe<{ $loaded: boolean; $height: number }>`
 	display: block;
 	width: 100%;
 	border: none;
 	background: transparent;
+	border-radius: inherit;
 	transition: height 120ms ease;
 	opacity: ${(props) => (props.$loaded ? 1 : 0)};
 	height: ${(props) => props.$height}px;

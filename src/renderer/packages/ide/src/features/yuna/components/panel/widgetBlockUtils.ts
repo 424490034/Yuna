@@ -272,7 +272,7 @@ window.addEventListener('message',function(ev){
 })();</script>`;
 }
 
-/** 动效兜底基线 CSS：root 子元素错峰入场（dui-enter）+ SVG 图形淡入（dui-fade）+ 条形图填充生长（dui-grow）+ 进度/计数内容错峰浮现，系统偏好减弱动效时不启用 */
+/** 动效兜底基线 CSS：root 子元素错峰入场（dui-enter）+ 条形图填充生长（dui-grow）+ SVG 连接线描线（dui-draw）+ 节点弹入（dui-pop）+ SVG 形状淡入（dui-fade），系统偏好减弱动效时不启用 */
 const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
 @media (prefers-reduced-motion: no-preference) {
   [data-dynamic-ui-widget] > * {
@@ -282,9 +282,38 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
   [data-dynamic-ui-widget] > *:nth-child(3) { animation-delay: 120ms; }
   [data-dynamic-ui-widget] > *:nth-child(4) { animation-delay: 180ms; }
   [data-dynamic-ui-widget] > *:nth-child(n+5) { animation-delay: 240ms; }
+  [data-dynamic-ui-widget] svg line,
+  [data-dynamic-ui-widget] svg path[stroke],
+  [data-dynamic-ui-widget] svg path[class*="edge"],
+  [data-dynamic-ui-widget] svg path[class*="link"],
+  [data-dynamic-ui-widget] svg path[class*="line"] {
+    stroke-dasharray: 1200;
+    stroke-dashoffset: 1200;
+    animation: dui-draw 900ms ease forwards;
+    animation-delay: 260ms;
+  }
+  [data-dynamic-ui-widget] svg line:nth-of-type(2),
+  [data-dynamic-ui-widget] svg path:nth-of-type(2) { animation-delay: 360ms; }
+  [data-dynamic-ui-widget] svg line:nth-of-type(3),
+  [data-dynamic-ui-widget] svg path:nth-of-type(3) { animation-delay: 460ms; }
+  [data-dynamic-ui-widget] svg line:nth-of-type(4),
+  [data-dynamic-ui-widget] svg path:nth-of-type(4) { animation-delay: 560ms; }
+  [data-dynamic-ui-widget] svg line:nth-of-type(5),
+  [data-dynamic-ui-widget] svg path:nth-of-type(5) { animation-delay: 660ms; }
+  [data-dynamic-ui-widget] svg line:nth-of-type(6),
+  [data-dynamic-ui-widget] svg path:nth-of-type(6) { animation-delay: 760ms; }
+  [data-dynamic-ui-widget] svg line:nth-of-type(n+7),
+  [data-dynamic-ui-widget] svg path:nth-of-type(n+7) { animation-delay: 860ms; }
+  [data-dynamic-ui-widget] svg g > * {
+    animation: dui-pop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    animation-delay: 300ms;
+  }
+  [data-dynamic-ui-widget] svg g:nth-of-type(2) > * { animation-delay: 420ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(3) > * { animation-delay: 540ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(4) > * { animation-delay: 660ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(n+5) > * { animation-delay: 780ms; }
   [data-dynamic-ui-widget] svg rect,
   [data-dynamic-ui-widget] svg circle,
-  [data-dynamic-ui-widget] svg path,
   [data-dynamic-ui-widget] svg ellipse,
   [data-dynamic-ui-widget] svg polygon {
     animation: dui-fade 320ms ease both;
@@ -324,6 +353,13 @@ const WIDGET_MOTION_BASELINE_CSS = `/* motion-baseline-injected */
 @keyframes dui-grow {
   from { transform: scaleX(0); opacity: 0; }
   to { transform: scaleX(1); opacity: 1; }
+}
+@keyframes dui-draw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes dui-pop {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
 }`;
 
 /**
@@ -388,7 +424,7 @@ export function buildWidgetSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body>${html}${bootstrap}</body></html>`;
 }
 
 /**
@@ -481,7 +517,7 @@ export function buildStreamingSrcDoc(args: {
 		'<script>',
 		`<script>window.__DYNAMIC_UI_THEME__=${JSON.stringify(theme)};window.__DYNAMIC_UI_PALETTE__=${JSON.stringify(palette ?? null)};`
 	);
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;}body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;}</style></head><body><div id="widget-stream-root"></div>${bootstrap}</body></html>`;
 }
 
 /**
