@@ -27,8 +27,14 @@ import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadder
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
+import {
+  parseAuthChallengeList,
+  parseWwwAuthenticateChallenge,
+  resolveProtectedResourceMetadataUrl,
+} from './mcpOAuthResourceMetadataCore';
 import { resolveMcpStartupTimeoutMs } from './mcpStartupCore';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
+import type { OAuthAuthResourceHint } from './oauth/types';
 import {
   buildMcpReplayBlockedMessage,
   classifyMcpReplayRisk,
@@ -752,6 +758,48 @@ class McpClientRuntimeClass {
     mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '已断开连接' });
   }
 
+  // info 读取已持久化的授权资源线索（刷新路径复现 challenge 声明的 RFC 9728 元数据地址）
+  private async loadAuthResourceHint(
+    config: McpServerConfig,
+  ): Promise<OAuthAuthResourceHint | undefined> {
+    if (!config.baseUrl) return undefined;
+    try {
+      const { ElectronOAuthStorage } = await import('./oauth/storage');
+      const hash = crypto.createHash('md5').update(config.baseUrl).digest('hex');
+      return await new ElectronOAuthStorage(hash).getAuthResourceHint();
+    } catch {
+      return undefined;
+    }
+  }
+
+  // info 持久化授权资源线索：challenge 同源地址优先，否则按 RFC 9728 路径推导；
+  // info 保存前先脱敏（只保留地址与 scope，不含任何凭据原文）
+  private async persistAuthChallengeHint(
+    config: McpServerConfig,
+    headers: readonly string[],
+  ): Promise<void> {
+    if (config.transport !== 'sse' && config.transport !== 'streamableHttp') return;
+    if (!config.baseUrl) return;
+    const parsed = parseAuthChallengeList(headers);
+    const resourceMetadataUrl = resolveProtectedResourceMetadataUrl({
+      serverUrl: config.baseUrl,
+      ...(parsed.resourceMetadataUrl ? { challengeUrl: parsed.resourceMetadataUrl } : {}),
+    });
+    if (!resourceMetadataUrl && !parsed.scope) return;
+    try {
+      const { ElectronOAuthStorage } = await import('./oauth/storage');
+      const hash = crypto.createHash('md5').update(config.baseUrl).digest('hex');
+      await new ElectronOAuthStorage(hash).saveAuthResourceHint({
+        ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+        ...(parsed.scope ? { scope: parsed.scope } : {}),
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[McpRuntime] ${config.name} 授权资源线索写入失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   // info 会话中凭据刷新（401/WWW-Authenticate 重试支撑）：
   // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
   // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
@@ -766,6 +814,11 @@ class McpClientRuntimeClass {
         const provider = await this.loadPersistentAuthProvider(config);
         if (provider) {
           const baseUrl = config.baseUrl;
+          // info RFC 9728：刷新时复现 challenge 声明的资源元数据地址与 scope，
+          // info 使 token 请求携带正确 audience（不再退化为缺资源的默认刷新）
+          const hint = await this.loadAuthResourceHint(config);
+          const resourceMetadataUrl =
+            hint?.resourceMetadataUrl ?? resolveProtectedResourceMetadataUrl({ serverUrl: baseUrl });
           try {
             // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
             const result = await this.oauthRefreshCoordinator.run({
@@ -775,6 +828,8 @@ class McpClientRuntimeClass {
                 const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
                 return auth(provider, {
                   serverUrl: new URL(baseUrl),
+                  ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
+                  ...(hint?.scope ? { scope: hint.scope } : {}),
                   fetchFn: (input, init) =>
                     fetch(input, { ...init, signal: refreshSignal }),
                 });
@@ -927,6 +982,11 @@ class McpClientRuntimeClass {
         if ((errName === 'UnauthorizedError' || errMsg.includes('Unauthorized')) &&
             (config.transport === 'sse' || config.transport === 'streamableHttp')) {
           aiLogger.info(`[McpRuntime] ${config.name} 需要 OAuth 授权，启动回调服务器...`);
+          // info challenge 若随错误文本透出 resource_metadata/scope，先固化供后续刷新复现
+          const challengeParams = parseWwwAuthenticateChallenge(errMsg);
+          if (challengeParams.resourceMetadataUrl || challengeParams.scope) {
+            await this.persistAuthChallengeHint(config, [errMsg]);
+          }
           // info 失败清理：旧 transport 已不可用（stdio 子进程/SSE socket 防泄漏），OAuth 走全新 transport
           await transport.close().catch(() => {});
           await this.handleOAuthFlow(
@@ -1258,6 +1318,8 @@ class McpClientRuntimeClass {
       const challenge = getMcpAuthChallenge(result);
       if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
+        // info 先固化 challenge 声明的资源元数据地址与 scope，供刷新路径按 RFC 9728 复现
+        await this.persistAuthChallengeHint(managed.config, challenge.wwwAuthenticate);
         const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
         const retryManaged = this.servers.get(serverId);
         if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {

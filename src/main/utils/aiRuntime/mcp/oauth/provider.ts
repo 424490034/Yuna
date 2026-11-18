@@ -12,6 +12,7 @@ import type {
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { aiLogger } from '../../../logger';
 import { ElectronOAuthStorage } from './storage';
+import type { OAuthAuthResourceHint } from './types';
 
 // info Provider 选项
 export interface McpOAuthClientProviderOptions {
@@ -108,6 +109,16 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   // info 读取 PKCE code verifier(完成授权时调用)
   async codeVerifier(): Promise<string> {
     return this.storage.getCodeVerifier();
+  }
+
+  // info 读取授权资源线索（RFC 9728：刷新时复现 challenge 声明的元数据地址与 scope）
+  async getAuthResourceHint(): Promise<OAuthAuthResourceHint | undefined> {
+    return this.storage.getAuthResourceHint();
+  }
+
+  // info 保存授权资源线索（来自 WWW-Authenticate challenge）
+  async saveAuthResourceHint(hint: OAuthAuthResourceHint | undefined): Promise<void> {
+    await this.storage.saveAuthResourceHint(hint);
   }
 
   // info token 过期/授权失败时清理凭据(SDK 按 scope 调用)
