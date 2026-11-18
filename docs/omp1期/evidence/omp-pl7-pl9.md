@@ -74,3 +74,8 @@ pnpm run rules:check                       # 通过（规则源/依赖放置/注
 
 1. 未做 Electron 实机明暗主题视觉走查：本会话无交互桌面，仅通过主题规范静态测试与类名/令牌核对；建议交付前在 `pnpm start:debug:ide` 下打开设置-插件与市场-插件页核对间距、无空白卡片、无重复标题。
 2. 远程 git/github 安装的取消在阶段边界生效：克隆/下载进行中不会立即中断，完成后在提交前统一取消；已安装旧版本不受影响。
+
+## PL9 缺口补齐（port/omp-fix-misc）
+
+- 新增 pluginEcosystemPackagedLifecycle.test.ts：本地打包的插件包 + 市场清单，走真实安装 → 运行时贡献 → 检查更新 → 自动升级 → 禁用/启用 → 卸载。
+- 证据：omp-fix-misc-closeout.md §8。

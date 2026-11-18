@@ -54,3 +54,9 @@ pnpm exec jest src/main/utils/aiRuntime/ide/cleanse/__tests__/repairClosureCore.
   src/renderer/packages/ide/src/features/yuna/hooks/__tests__/useStreamingChatCleanseWiring.test.tsx \
   src/renderer/packages/ide/src/features/yuna/components/panel/__tests__/CleanseStatusCard.test.tsx --runInBand
 ```
+
+## 5. 缺口补齐（port/omp-fix-misc）
+
+- CL2：迟到诊断经 sendCleanseFollowUp 入队原代理（详见 omp-fix-misc-closeout.md §1）。
+- CL4：新增 epairDiffGuard，只允许诊断行变更；越界即停（§2）。
+- CL6：新增 javac 真实路径与项目内便携二进制；本机 TS/Python/Java 实跑，Go/Rust 因缺 go/cargo 仍 skipped，验收为 partial（§3）。

@@ -84,3 +84,9 @@ pnpm exec eslint <本次改动文件>
 - `threadsDeleteOrder.test.ts` 中「回收独占 blob」用例在本基线单独运行即超时（已用 `git stash` 回退本次改动复跑确认），与本批改动无关，未在本批修复。
 - 统计清理按线程 id 归属；无 `threadId` 的历史事件无法判定归属，保持不删除。
 - rollup 为小时聚合，不保存逐会话行；删除后通过脏小时重建从剩余事件还原，重建窗口依赖保留期内的事件仍在账本中。
+## 4. ST1 缺口补齐（port/omp-fix-misc）
+
+- step 真实生产者：TaskCreate 步骤图派生任务标记 usagePurpose='step'，子代理轮遥测/归因/成本闸按 step:<taskId>#round-<n> 入账。
+- title：titleUsageCore.recordTitleUsageOnce（purpose=title）。
+- background：keepAlive 子代理事件携带 background: true。
+- 测试：subagentUsagePurposeCore.test.ts、subagentUsageDedupeWiring.test.ts；详见 omp-fix-misc-closeout.md §6。
