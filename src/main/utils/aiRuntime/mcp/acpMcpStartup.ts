@@ -26,11 +26,13 @@ interface AcpMcpStartupState {
 const activeStartups = new Map<string, AcpMcpStartupState>();
 
 /** 读取启用中的 MCP server id 列表（跳过内置 server：inMemory transport 不走建连窗口） */
-async function listStartupServerIds(): Promise<string[]> {
+async function listStartupServerIds(declaredServerIds?: readonly string[]): Promise<string[]> {
   try {
     const servers = await McpServerStore.getAll();
+    const declared = declaredServerIds ? new Set(declaredServerIds) : null;
     return servers
       .filter((server) => server.isActive && !server.isBuiltin)
+      .filter((server) => !declared || declared.has(server.id))
       .map((server) => server.id);
   } catch (error) {
     aiLogger.warn('[acp-mcp] 读取 MCP server 列表失败，跳过启动窗口:', error);
@@ -62,8 +64,13 @@ async function closeLateConnections(state: AcpMcpStartupState, force = false): P
  * 启动 ACP 会话的 MCP 预热（有界等待）
  * @param sessionKey ACP 会话键（threadId）
  * @param timeoutMs 覆盖窗口（缺省读设置/env）
+ * @param declaredServerIds 客户端声明随会话下发的 server id（缺省表示全部启用项）
  */
-export async function startAcpMcpStartup(sessionKey: string, timeoutMs?: number): Promise<void> {
+export async function startAcpMcpStartup(
+  sessionKey: string,
+  timeoutMs?: number,
+  declaredServerIds?: readonly string[],
+): Promise<void> {
   if (activeStartups.has(sessionKey)) {
     return;
   }
@@ -77,7 +84,7 @@ export async function startAcpMcpStartup(sessionKey: string, timeoutMs?: number)
   let totalLate = 0;
   let settledLate = 0;
   try {
-    const serverIds = await listStartupServerIds();
+    const serverIds = await listStartupServerIds(declaredServerIds);
     if (serverIds.length === 0 || state.cancelled) {
       return;
     }
