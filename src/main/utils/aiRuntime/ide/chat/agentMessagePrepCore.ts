@@ -17,6 +17,9 @@ import {
   type ModelMention,
   type ModelMentionCandidate,
 } from '../../core/modelMentionCore';
+import { renderSkillPromptMessage } from '../../prompt/skillRender';
+import { resolveSkillVisibilityFlags } from '../../prompt/skills';
+import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
@@ -320,14 +323,12 @@ export function parseFrontmatterMeta(content: string): {
 } {
   const { meta } = parseMarkdownFrontmatter(content);
   const name = meta.name ?? meta.title;
-  const hide = meta.hide === 'true' || meta['disable-model-invocation'] === 'true';
-  // info inline_body: true 表示触发时全文注入正文（质量契约型技能，如 dynamic-ui）
-  const inlineBody = meta.inline_body === 'true';
+  // info hide/inline_body 标记统一走移植版唯一解析源（与技能装载层同一判定）
+  const flags = resolveSkillVisibilityFlags(meta);
   return {
     ...(name ? { name } : {}),
     ...(meta.description ? { description: meta.description } : {}),
-    ...(hide ? { hide: true } : {}),
-    ...(inlineBody ? { inlineBody: true } : {}),
+    ...flags,
   };
 }
 
@@ -383,6 +384,8 @@ export type AgentMessagePrepResult = {
   modelMentions: ModelMention[];
   /** 本轮新增模型授权（调用方落 model_mention 条目；空数组=无新增） */
   addedModelMentions: ModelMention[];
+  /** 记忆 developer 块（摘要+教训共享预算渲染；未提供记忆输入或零内容为 null） */
+  memoryDeveloperBlock: string | null;
 };
 
 /** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
@@ -800,6 +803,15 @@ export function prepareAgentUserTurn(args: {
   ruleImportReader?: (absPath: string) => string | null;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
+  /** 记忆 developer 块输入（摘要+教训；缺省不渲染记忆块，输出零变化） */
+  memoryDeveloper?: {
+    /** 记忆摘要段 */
+    summary?: string;
+    /** 沉淀教训段 */
+    learned?: string;
+    /** 注入共享 token 预算（缺省取注入面默认预算） */
+    tokenLimit?: number;
+  };
   /** 模型提及消费（缺省不解析提及，输出零变化） */
   modelMentions?: {
     /** 可提及模型条目清单（真实设置快照注入） */
@@ -811,6 +823,10 @@ export function prepareAgentUserTurn(args: {
   };
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
+  // info 0.-1 记忆 developer 块渲染（摘要+教训共享预算；未提供输入时保持 null，输出零变化）
+  const memoryDeveloperBlock = args.memoryDeveloper
+    ? (renderMemoryDeveloperBlock(args.memoryDeveloper) ?? null)
+    : null;
   // info 0. 规则文件 @ 引用内联展开（注入前统一执行；无工作区根或无 @ 命中时原对象透传、输出字节不变）
   const ruleImportPass = args.workspaceRoot
     ? expandRuleImportsForRules(args.rules, {
@@ -862,17 +878,17 @@ export function prepareAgentUserTurn(args: {
       ]
         .filter((part) => part.length > 0)
         .join('\n\n');
-      // info 正文按 omp user-invocation 语义渲染：声明触发来源 + 全文 + 技能目录相对路径解析指引
-      skillPromptMessage = [
-        `[IMPORTANT: User invoked the "${skillName}" skill; follow its instructions. Full skill below.]`,
-        '',
+      // info 正文经 user-invocation 渲染器产出：触发来源声明 + 全文 + 技能目录相对路径解析指引
+      skillPromptMessage = renderSkillPromptMessage(
+        {
+          name: skillName,
+          filePath: `${(skillHit.skill.skillDir ?? '').replace(/[\\/]+$/, '')}/SKILL.md`,
+          baseDir: skillHit.skill.skillDir ?? '',
+        },
+        { args: skillHit.rest, prompt: userText },
         skillHit.skill.content,
-        '',
-        '---',
-        '',
-        `[Skill directory: ${skillHit.skill.skillDir ?? '（未知）'}]`,
-        `Resolve relative paths in this skill (e.g. \`scenes/foo.md\`, \`templates/bar/widget-code.html\`) against this absolute directory; read referenced assets with the file-read tool (\`skill://${skillName}/<path>\`).`,
-      ].join('\n');
+        'user',
+      ).message;
     } else {
       skillPromptMessage = null;
       skillSystemBlock = [
@@ -1043,6 +1059,7 @@ export function prepareAgentUserTurn(args: {
     modelMentionBlock,
     modelMentions: mentionPass.mentions,
     addedModelMentions: mentionPass.addedMentions,
+    memoryDeveloperBlock,
   };
 }
 

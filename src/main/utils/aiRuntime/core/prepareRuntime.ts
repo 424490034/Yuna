@@ -5,7 +5,8 @@
 // info   - 2. 加载已启用的 Skills 并构建提示词片段（供各 Agent 注入 system prompt）
 
 import { syncMcpToolsToRegistry } from '../mcp/McpToolAdapter';
-import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
+import { loadInstalledSkills } from '../prompt/installedSkills';
+import { buildSkillsIndexFragment } from '../prompt/installedSkillsBridge';
 import type { OpenClawSkill } from './types';
 
 // info 运行时准备结果
@@ -24,9 +25,9 @@ export async function prepareRuntime(): Promise<PrepareRuntimeResult> {
   // info 同步 MCP 工具到 ToolRegistry（幂等操作，多次调用安全）
   await syncMcpToolsToRegistry();
 
-  // info 加载 Skills 并构建提示词片段
-  const skills = await loadOpenClawSkills();
-  const skillsFragment = buildSkillsPromptFragment(skills);
+  // info 加载 Skills 并构建提示词片段（索引化 + inline_body 全文例外）
+  const skills = await loadInstalledSkills();
+  const skillsFragment = buildSkillsIndexFragment(skills);
 
   return { skillsFragment, allSkills: skills };
 }

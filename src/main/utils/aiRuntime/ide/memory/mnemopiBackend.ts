@@ -4,6 +4,10 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { MnemopiMemoryHit } from '../chat/ideMemoryUrlCore';
+import {
+  extendRecallWithLegacyBanks,
+} from '../../memory/memoryDeveloperInjectCore';
+import { resolveMemoryInjectionLimits } from '../../memory/memoryScopeSettings';
 import type {
   MemoryBackend,
   MemoryBackendOperationContext,
@@ -25,6 +29,8 @@ interface MnemopiRecord {
   content: string;
   // info 来源
   source?: string;
+  // info 写入时工作目录（K7 救援 probe 的行级 cwd 匹配判定源；历史记录可缺省）
+  cwd?: string;
   // info 时间戳
   ts: number;
 }
@@ -41,6 +47,34 @@ export function resolveMnemopiBank(scoping: MnemopiBankScoping, cwd: string, tag
   }
   const proj = `proj-${projectHash(cwd)}`;
   return scoping === 'per-project-tagged' ? `${proj}-${tag ?? 'default'}` : proj;
+}
+
+// info 列举 bank 存储目录下的候选 bank 名（<bank>.json 文件；目录缺失/不可读返回空）
+async function listLegacyBankNames(agentDir: string): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(path.join(agentDir, 'mnemopi'), { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+      .map((entry) => entry.name.replace(/\.json$/, ''));
+  } catch {
+    return [];
+  }
+}
+
+// info 单 bank 救援判定（K7）：bank 可解析且全部记录 cwd 均匹配才视为可并入召回；
+// info 解析失败（损坏库）抛错由救援钩子静默跳过，空 bank/含异 cwd 行/缺 cwd 行判为不安全
+async function bankOnlyHasCwd(agentDir: string, bank: string, cwd: string): Promise<boolean> {
+  const file = path.join(agentDir, 'mnemopi', `${bank}.json`);
+  const text = await fs.readFile(file, 'utf-8');
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed)) {
+    return false;
+  }
+  const records = parsed as MnemopiRecord[];
+  if (records.length === 0) {
+    return false;
+  }
+  return records.every((record) => typeof record.cwd === 'string' && record.cwd === cwd);
 }
 
 // info 默认 bank 存储文件路径（per-project 作用域；memory:// 寻址数据源）
@@ -113,13 +147,24 @@ export function createMnemopiBackend(options?: {
         ? 'global'
         : resolveMnemopiBank(scoping, cwd, options?.bankTag),
     );
-  // info 检索覆盖的 bank：per-project 仅本项目；其余模式并入共享 global bank
-  const searchBanks = (cwd: string): string[] => {
+  // info 检索覆盖的 bank：per-project 仅本项目；其余模式并入共享 global bank；
+  // info 非 global 作用域追加 K7 legacy bank 救援（仅召回：历史派生遗留的同 cwd bank 并入检索面）
+  const searchBanks = async (agentDir: string, cwd: string): Promise<string[]> => {
     const banks = [resolveMnemopiBank(scoping, cwd, options?.bankTag)];
     if (scoping !== 'per-project') {
       banks.push('global');
     }
-    return [...new Set(banks)];
+    const resolved = [...new Set(banks)];
+    if (scoping === 'global') {
+      return resolved;
+    }
+    return [
+      ...(await extendRecallWithLegacyBanks({
+        resolvedBanks: resolved,
+        listBanks: () => listLegacyBankNames(agentDir),
+        probeBank: (bank) => bankOnlyHasCwd(agentDir, bank, cwd),
+      })),
+    ];
   };
   // info 读取记录（缺失/损坏返回空）
   const readRecords = async (file: string): Promise<MnemopiRecord[]> => {
@@ -163,12 +208,13 @@ export function createMnemopiBackend(options?: {
     ): Promise<MemoryBackendSearchResult> => {
       const lower = query.toLowerCase();
       const matched: MnemopiRecord[] = [];
-      for (const bank of searchBanks(context.cwd)) {
+      for (const bank of await searchBanks(context.agentDir, context.cwd)) {
         const records = await readRecords(bankFile(context.agentDir, bank));
         matched.push(...records.filter((record) => record.content.toLowerCase().includes(lower)));
       }
       matched.sort((left, right) => left.ts - right.ts);
-      const limit = options2?.limit ?? matched.length;
+      // info 召回条数配置面：未显式传参时取 memoryScope.recallLimit（不再整库返回）
+      const limit = options2?.limit ?? resolveMemoryInjectionLimits().recallLimit;
       const items = matched.slice(-limit).map((record) => ({
         id: record.id,
         content: record.content,
@@ -187,6 +233,8 @@ export function createMnemopiBackend(options?: {
         id: randomUUID().slice(0, 8),
         content: input.content,
         ...(input.source ? { source: input.source } : {}),
+        // info 写入时固化工作目录：K7 救援 probe 按行级 cwd 判定旧 bank 可否并入召回
+        ...(context.cwd ? { cwd: context.cwd } : {}),
         ts: Date.now(),
       };
       records.push(record);

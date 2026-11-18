@@ -222,6 +222,9 @@ export interface StablePrefixSource {
  * 口径：
  * - 首次 `build()` 冻结快照，后续 `build()` 复用同一字节序列（除非内容指纹变化或显式 `invalidate()`）；
  * - `build()` 返回本次是否**实际变化**（变为 true 意味着前缀缓存即将失效）；
+ * - 稳态 fast-path：system 值与逐工具线上身份键（名称/描述/schema 内容引用）全部一致时，
+ *   跳过整份序列化与指纹计算直接复用（schema 可能是活体 getter，身份判定绝不触碰 schema 内容）；
+ * - 身份漂移但指纹一致（等价重建）：继续服务旧快照对象，保住下游按对象身份做 memo 的缓存稳定性；
  * - `invalidate()` 清空快照并递增版本号（工具重连 / 配置热更后调用）。
  */
 export class StablePrefixCache {
@@ -229,6 +232,12 @@ export class StablePrefixCache {
   #snapshot: StablePrefix | null = null;
   /** 版本号（每次失效自增） */
   #version = 0;
+  /** fast-path 身份快照：上次构建的 system 正文 */
+  #lastSystem: string | undefined = undefined;
+  /** fast-path 身份快照：上次构建的逐工具线上身份 */
+  #lastToolIdentity: readonly ToolPrefixIdentity[] | undefined = undefined;
+  /** fast-path 身份快照：上次构建的工具集修订号 */
+  #lastToolsRevision: string | undefined = undefined;
 
   /** 当前指纹（未构建时为占位） */
   get fingerprint(): string {
@@ -252,7 +261,14 @@ export class StablePrefixCache {
    * @returns 本次是否发生了变化（true = 缓存即将失效）
    */
   build(source: StablePrefixSource): boolean {
+    // 稳态 fast-path：廉价身份键全命中时零序列化直接复用
+    if (this.#fastPathHit(source)) {
+      recordStablePrefixHit();
+      return false;
+    }
     const next = computeStablePrefix(source);
+    this.#recordFastPathKey(source);
+    // 身份漂移但指纹一致：等价重建，继续服务旧快照对象（下游 memo 身份稳定）
     if (this.#snapshot && isSameStablePrefix(this.#snapshot, next)) {
       recordStablePrefixHit();
       return false;
@@ -271,6 +287,89 @@ export class StablePrefixCache {
   invalidate(): void {
     this.#snapshot = null;
     this.#version += 1;
+    this.#lastSystem = undefined;
+    this.#lastToolIdentity = undefined;
+    this.#lastToolsRevision = undefined;
     recordStablePrefixInvalidate();
   }
+
+  /**
+   * 判定 fast-path 是否命中：system 值、工具集修订号与逐工具身份键全部一致
+   *
+   * @param source 最新前缀来源
+   * @returns 是否命中
+   */
+  #fastPathHit(source: StablePrefixSource): boolean {
+    if (this.#snapshot === null || this.#lastSystem === undefined || this.#lastToolIdentity === undefined) {
+      return false;
+    }
+    const system = source.system ?? '';
+    if (this.#lastSystem !== system) {
+      return false;
+    }
+    const toolsRevision = source.toolsRevision ?? '';
+    if (this.#lastToolsRevision !== toolsRevision) {
+      return false;
+    }
+    const tools = source.tools ?? [];
+    if (this.#lastToolIdentity.length !== tools.length) {
+      return false;
+    }
+    for (let index = 0; index < tools.length; index += 1) {
+      const stored = this.#lastToolIdentity[index];
+      const live = buildToolPrefixIdentity(tools[index]);
+      if (
+        stored.name !== live.name ||
+        stored.description !== live.description ||
+        stored.schemaToken !== live.schemaToken
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * 记录 fast-path 身份键（重算路径执行一次）
+   *
+   * @param source 最新前缀来源
+   */
+  #recordFastPathKey(source: StablePrefixSource): void {
+    this.#lastSystem = source.system ?? '';
+    this.#lastToolsRevision = source.toolsRevision ?? '';
+    this.#lastToolIdentity = (source.tools ?? []).map((tool) => buildToolPrefixIdentity(tool));
+  }
+}
+
+/** 单工具线上身份（名称 + 描述 + schema 内容引用；引用比较不触碰 schema 内容） */
+interface ToolPrefixIdentity {
+  /** 工具名 */
+  name: string;
+  /** 工具描述 */
+  description: string;
+  /** schema 身份令牌（厂商标识包装解包后的内容引用） */
+  schemaToken: unknown;
+}
+
+/**
+ * 提取单工具线上身份（名称 + 描述 + schema 内容引用解包）
+ *
+ * @param tool 工具定义
+ * @returns 工具线上身份
+ */
+function buildToolPrefixIdentity(tool: unknown): ToolPrefixIdentity {
+  const schema = readToolSchema(tool);
+  // 厂商标识包装（同时含 jsonSchema 与 validate 属性）解包为内容引用
+  const schemaToken =
+    schema !== null &&
+    typeof schema === 'object' &&
+    'jsonSchema' in schema &&
+    'validate' in schema
+      ? (schema as { jsonSchema?: unknown }).jsonSchema
+      : schema;
+  return {
+    name: readToolName(tool),
+    description: readToolDescription(tool),
+    schemaToken,
+  };
 }

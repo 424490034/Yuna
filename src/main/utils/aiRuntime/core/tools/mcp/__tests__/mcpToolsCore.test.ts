@@ -107,6 +107,28 @@ describe('sortMcpToolsByName', () => {
     const tools = [{ name: 'b' }, { name: 'a' }, { name: 'c' }];
     expect(sortMcpToolsByName(tools).map((t) => t.name)).toEqual(['a', 'b', 'c']);
   });
+
+  it('码元序比较（locale 无关）：下划线/大小写/符号按 UTF-16 码元全序排列', () => {
+    const tools = [
+      { name: 'mcp__a__beta' },
+      { name: 'mcp__A__alpha' },
+      { name: 'mcp__a__alpha2' },
+      { name: 'mcp__a__alpha_x' },
+    ];
+    // info localeCompare 与码元序对 '_'/'A' 的相对次序不同；注册名排序必须 locale 无关才稳定
+    expect(sortMcpToolsByName(tools).map((t) => t.name)).toEqual([
+      'mcp__A__alpha',
+      'mcp__a__alpha2',
+      'mcp__a__alpha_x',
+      'mcp__a__beta',
+    ]);
+  });
+
+  it('排序产出新数组（不原地改写入参顺序）', () => {
+    const tools = [{ name: 'b' }, { name: 'a' }];
+    sortMcpToolsByName(tools);
+    expect(tools.map((t) => t.name)).toEqual(['b', 'a']);
+  });
 });
 
 describe('buildToolName（legacy 双下划线契约）', () => {

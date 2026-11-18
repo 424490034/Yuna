@@ -9,6 +9,7 @@ import {
   buildToolSetFingerprint,
   computeStablePrefix,
   isSameStablePrefix,
+  StablePrefixCache,
 } from '../stablePrefix';
 
 /** 工具入参 schema（对象） */
@@ -220,5 +221,72 @@ describe('buildToolSetFingerprint', () => {
 
   it('空工具集指纹稳定', () => {
     expect(buildToolSetFingerprint([])).toBe(buildToolSetFingerprint([]));
+  });
+});
+
+describe('StablePrefixCache · 运行时快照语义（fast-path / 指纹对齐 / invalidate）', () => {
+  /**
+   * 构造带内层访问计数的工具（探测 fast-path 是否跳过序列化）：
+   * 身份键只读顶层 inputSchema；序列化（canonicalize 遍历）才会触达内层 properties getter
+   */
+  function makeCountingTool(name: string): { heavyAccesses: () => number; tool: unknown } {
+    let heavyAccessCount = 0;
+    const tool = {
+      name,
+      description: '工具描述',
+      inputSchema: {
+        type: 'object',
+        get properties() {
+          heavyAccessCount += 1;
+          return {};
+        },
+      },
+    };
+    return { tool, heavyAccesses: () => heavyAccessCount };
+  }
+
+  it('身份一致（同引用同值）时 fast-path 命中：跳过序列化零重算', () => {
+    const counted = makeCountingTool('read_file');
+    const cache = new StablePrefixCache();
+    expect(cache.build({ system: 'sys', tools: [counted.tool], toolsRevision: 'r1' })).toBe(true);
+    expect(counted.heavyAccesses()).toBeGreaterThan(0);
+    // info 首建后记录观测基线：fast-path 复用不得再触发序列化遍历
+    const heavyBefore = counted.heavyAccesses();
+
+    expect(cache.build({ system: 'sys', tools: [counted.tool], toolsRevision: 'r1' })).toBe(false);
+    expect(counted.heavyAccesses()).toBe(heavyBefore);
+    expect(cache.built).toBe(true);
+  });
+
+  it('身份漂移但内容字节一致：重算后仍服务旧快照对象', () => {
+    const cache = new StablePrefixCache();
+    const first = makeCountingTool('read_file');
+    expect(cache.build({ system: 'sys', tools: [first.tool], toolsRevision: 'r1' })).toBe(true);
+    const frozen = cache.read();
+    expect(frozen).not.toBeNull();
+
+    // info 新对象、等值内容：身份漂移触发重算，但指纹一致时保住旧快照身份
+    const second = makeCountingTool('read_file');
+    expect(cache.build({ system: 'sys', tools: [second.tool], toolsRevision: 'r1' })).toBe(false);
+    expect(second.heavyAccesses()).toBeGreaterThan(0);
+    expect(cache.read()).toBe(frozen);
+    expect(cache.read()?.fingerprint).toBe(frozen?.fingerprint);
+  });
+
+  it('内容变化时替换快照', () => {
+    const cache = new StablePrefixCache();
+    expect(cache.build({ system: 'sys', tools: [{ name: 'a', description: 'x', inputSchema: {} }] })).toBe(true);
+    expect(cache.build({ system: 'sys2', tools: [{ name: 'a', description: 'x', inputSchema: {} }] })).toBe(true);
+    expect(cache.read()?.fingerprint).not.toBe('<unbuilt>');
+    const changed = cache.read();
+    expect(cache.build({ system: 'sys2', tools: [{ name: 'a', description: 'x', inputSchema: {} }] })).toBe(false);
+    expect(cache.read()).toBe(changed);
+  });
+
+  it('invalidate 清空快照（已有 omp 口径测试覆盖版本号）', () => {
+    const cache = new StablePrefixCache();
+    cache.build({ system: 'sys' });
+    cache.invalidate();
+    expect(cache.built).toBe(false);
   });
 });

@@ -27,7 +27,7 @@ export type BotRuntimeProfile = {
   systemPrompt: string;
   /** 启用的技能清单（已过滤空内容与停用项） */
   skills: BotRuntimeSkill[];
-  /** 技能 slug 列表（供 skillLoader 白名单过滤使用；为空表示不按技能过滤） */
+  /** 技能 slug 列表（供装配层技能白名单过滤使用；为空表示不按技能过滤） */
   skillSlugs: string[];
   /** 默认工作目录 */
   defaultWorkspaceRoot: string;
@@ -255,7 +255,7 @@ export function isUserAllowedByBotProfile(
 }
 
 /**
- * 生成技能提示词片段（与 skillLoader 的组装口径一致：标题 + 说明 + 正文）。
+ * 生成技能提示词片段（Bot 渠道独立组装口径：标题 + 说明 + 正文全文）。
  * 无启用技能时返回空串，调用方据此跳过拼接。
  */
 export function buildBotSkillsPromptFragment(

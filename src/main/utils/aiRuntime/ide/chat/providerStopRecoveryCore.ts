@@ -32,6 +32,9 @@ export const PAUSED_TURN_CONTINUATION_LIMIT = 8;
 /** DSML 泄漏纠正提示次数上限 */
 export const DSML_LEAK_NUDGE_LIMIT = 2;
 
+/** 单个软工具需求连续强制升级次数上限（强制选择必然产生调用，仍不满足即放弃强制防空转） */
+export const MAX_SOFT_TOOL_ESCALATIONS = 3;
+
 /** DSML 结构标记匹配式：竖线包裹的 DSML 后接结构关键字，或 tool_calls 模板标记；兼容全角竖线且大小写不敏感 */
 const DSML_STRUCTURE_MARKER =
   /[|｜]DSML[|｜]\s*(?:tool_calls|invoke|parameter|calls)\b|[|｜]tool(?:▁|_)?calls[|｜]/i;
@@ -132,4 +135,72 @@ export function observeProviderStop(
   }
   state.dsmlLeakNudges += 1;
   return { action: 'continue', reason: 'dsml-leak', nudge: DSML_LEAK_NUDGE };
+}
+
+/** 软工具需求升级状态：当前需求 id 与已连续强制升级次数 */
+export interface SoftToolEscalationState {
+  /** 当前挂起的软工具需求 id（需求变化或清除即复位计数） */
+  requirementId: string | null;
+  /** 当前需求已连续强制升级次数 */
+  escalations: number;
+}
+
+/** 创建零值软工具需求升级状态 */
+export function createSoftToolEscalationState(): SoftToolEscalationState {
+  return { requirementId: null, escalations: 0 };
+}
+
+/** 软工具需求升级决策：不处理 / 继续强制升级 / 放弃强制（带可操作说明） */
+export type SoftToolEscalationDecision =
+  | { action: 'none' }
+  | { action: 'force' }
+  | { action: 'abandon'; message: string };
+
+/**
+ * 观测软工具需求满足情况并给出升级决策：
+ * - 需求已满足：复位计数（正常推进不受防御限制）；
+ * - 需求 id 变化或清除：切换计数目标并归零；
+ * - 需求未满足：累计强制升级次数，达到上限即放弃强制转为收尾，防强制选择空转。
+ *
+ * @param state 软工具升级状态（原地更新）
+ * @param observation requirementId 当前挂起需求 id（null/undefined 表示无需求）；satisfied 本轮是否已满足需求
+ * @returns 升级决策
+ */
+export function observeSoftToolEscalation(
+  state: SoftToolEscalationState,
+  observation: { requirementId?: string | null; satisfied: boolean },
+): SoftToolEscalationDecision {
+  // 无挂起需求：清空目标并复位（清除即复位语义）
+  const requirementId = observation.requirementId ?? null;
+  if (requirementId === null) {
+    state.requirementId = null;
+    state.escalations = 0;
+    return { action: 'none' };
+  }
+
+  // 需求切换：以新需求为目标重新计数
+  if (state.requirementId !== requirementId) {
+    state.requirementId = requirementId;
+    state.escalations = 0;
+  }
+
+  // 需求已满足：正常推进，复位计数
+  if (observation.satisfied) {
+    state.escalations = 0;
+    return { action: 'none' };
+  }
+
+  // 需求未满足：达到上限即放弃强制，防无界强制循环
+  if (state.escalations >= MAX_SOFT_TOOL_ESCALATIONS) {
+    state.requirementId = null;
+    state.escalations = 0;
+    return {
+      action: 'abandon',
+      message: `软工具需求「${requirementId}」连续 ${MAX_SOFT_TOOL_ESCALATIONS} 次强制引导仍未被满足，已放弃强制并正常收尾。请检查该需求的前置条件是否可达成。`,
+    };
+  }
+
+  // 继续强制升级（下一轮强制选择目标工具）
+  state.escalations += 1;
+  return { action: 'force' };
 }

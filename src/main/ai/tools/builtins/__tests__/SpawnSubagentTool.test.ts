@@ -42,9 +42,13 @@ jest.mock('../../../../utils/aiRuntime/core/resolveAIAssistantRuntimeConfig', ()
   resolveRuntimeConfigForAccount: (...args: unknown[]) => mockResolveConfig(...args),
 }));
 
-jest.mock('../../../../utils/aiRuntime/core/skillLoader', () => ({
-  loadOpenClawSkills: jest.fn(async () => []),
-  buildSkillsPromptFragment: jest.fn(() => ''),
+jest.mock('../../../../utils/aiRuntime/prompt/installedSkills', () => ({
+  loadInstalledSkills: jest.fn(async () => []),
+  loadEnabledInstalledSkills: jest.fn(async () => []),
+}));
+
+jest.mock('../../../../utils/aiRuntime/prompt/installedSkillsBridge', () => ({
+  buildSkillsIndexFragment: jest.fn(() => ''),
 }));
 
 jest.mock('../../../../utils/aiRuntime/agents/edge/types', () => ({

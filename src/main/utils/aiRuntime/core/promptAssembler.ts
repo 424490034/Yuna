@@ -3,7 +3,7 @@
 // info 保证所有 Agent 使用相同的注入流程，避免顺序不一致
 
 import { buildPersonalitySection } from './personalityLoader';
-import { buildSkillsPromptFragment } from './skillLoader';
+import { buildSkillsIndexFragment } from '../prompt/installedSkillsBridge';
 import {
   buildMemoryGuidance,
   buildPythonEnvGuidance,
@@ -111,7 +111,7 @@ export async function assembleSystemPrompt(
       if (skillFilter && skillFilter.length > 0) {
         filtered = filtered.filter((s) => skillFilter.includes(s.slug));
       }
-      const skillsFragment = buildSkillsPromptFragment(filtered);
+      const skillsFragment = buildSkillsIndexFragment(filtered);
       if (skillsFragment) {
         parts.push(skillsFragment);
       }

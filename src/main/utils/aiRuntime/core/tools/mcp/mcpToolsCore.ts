@@ -145,7 +145,9 @@ export function isMcpToolForServer(
   return prefixes.some((prefix) => toolName.startsWith(prefix));
 }
 
-// info 工具列表稳定排序（防 prompt cache 失效）：按注册名排序（确定性顺序）
+// info 工具列表稳定排序（防 prompt cache 失效）：按注册名全序排序（确定性顺序）
+// info 用码元序比较而非 localeCompare：locale 排序依赖环境区域设置，跨进程/跨机器不稳定，
+// info 任何重排都会打掉 Anthropic prompt cache 的 tools 断点
 export function sortMcpToolsByName<T extends { name: string }>(tools: readonly T[]): T[] {
-  return [...tools].sort((a, b) => a.name.localeCompare(b.name));
+  return [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }

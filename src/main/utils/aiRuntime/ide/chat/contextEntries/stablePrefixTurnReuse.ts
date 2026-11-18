@@ -29,6 +29,14 @@ export interface FrozenCompactionPrefix {
   tools: unknown[];
 }
 
+/** 轮次全量前缀线上产物（主请求发送形状：system 线上文本 + wire 工具定义数组） */
+export interface FrozenTurnPrefix {
+  /** system 线上文本（空时缺省） */
+  systemText?: string;
+  /** wire 工具定义数组（与实际发送同源） */
+  tools: unknown[];
+}
+
 /** 轮次复用读取入参 */
 export interface StablePrefixTurnReuseRequest {
   /** 作用域（threadId|modelId；模型切换即隔离失效） */
@@ -45,6 +53,8 @@ export interface StablePrefixTurnRebuildCallbacks {
   buildPrefix: (input: StablePrefixIdentityInput) => StablePrefix;
   /** 压缩前缀产物现算（复用未命中时执行） */
   buildCompaction: () => FrozenCompactionPrefix;
+  /** 轮次全量前缀产物现算（升格层：复用未命中时执行；缺省时轮次产物层直通不驻留） */
+  buildTurn?: () => FrozenTurnPrefix;
 }
 
 /** 压缩产物未复用原因（复用时为 'hit'） */
@@ -72,9 +82,15 @@ export interface StablePrefixTurnReuseResult {
   compactionReused: boolean;
   /** 压缩产物复用/未复用原因 */
   compactionReason: StablePrefixCompactionReuseReason;
+  /** 轮次全量前缀产物（升格层：复用或现算；未提供 buildTurn 时为直通产物） */
+  turn: FrozenTurnPrefix;
+  /** 轮次全量前缀产物本次是否复用 */
+  turnReused: boolean;
+  /** 轮次全量前缀产物复用/未复用原因 */
+  turnReason: StablePrefixCompactionReuseReason;
 }
 
-/** 产物驻留槽位（指纹 + 工具序签名 + 产物） */
+/** 产物驻留槽位（指纹 + 工具序签名 + 产物 + 轮次全量前缀产物） */
 interface CompactionSlot {
   /** 驻留产物对应的前缀指纹 */
   fingerprint: string;
@@ -82,6 +98,8 @@ interface CompactionSlot {
   orderSignature: string;
   /** 驻留的压缩前缀产物 */
   artifacts: FrozenCompactionPrefix;
+  /** 驻留的轮次全量前缀产物（未启用 buildTurn 时为 null） */
+  turnArtifacts: FrozenTurnPrefix | null;
 }
 
 /** 轮次复用器 */
@@ -147,6 +165,9 @@ export function createStablePrefixTurnReuser(
           compaction: stored.artifacts,
           compactionReused: true,
           compactionReason: 'hit',
+          turn: stored.turnArtifacts ?? { tools: [...request.tools] },
+          turnReused: stored.turnArtifacts !== null,
+          turnReason: stored.turnArtifacts !== null ? 'hit' : 'slot-miss',
         };
       }
       // 未复用原因归因：槽位缺失 / 指纹变化 / 工具序漂移
@@ -158,10 +179,13 @@ export function createStablePrefixTurnReuser(
       recordStablePrefixMiss(compactionReason);
       // 现算并替换驻留
       const artifacts = callbacks.buildCompaction();
+      // 轮次全量前缀产物：启用 buildTurn 时随槽位驻留，未启用时直通不驻留
+      const turnArtifacts = callbacks.buildTurn ? callbacks.buildTurn() : null;
       slots.set(request.scope, {
         fingerprint: frozen.prefix.fingerprint,
         orderSignature,
         artifacts,
+        turnArtifacts,
       });
       if (slots.size > maxEntries) {
         const oldest = slots.keys().next().value;
@@ -176,6 +200,9 @@ export function createStablePrefixTurnReuser(
         compaction: artifacts,
         compactionReused: false,
         compactionReason,
+        turn: turnArtifacts ?? { tools: [...request.tools] },
+        turnReused: false,
+        turnReason: compactionReason,
       };
     },
   };

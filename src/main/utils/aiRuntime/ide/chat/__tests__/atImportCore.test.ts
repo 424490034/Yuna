@@ -13,6 +13,7 @@ import { collectAtImportRefs } from '../atImportCore';
 import {
   AT_IMPORT_FILE_MAX_CHARS,
   AT_IMPORT_MAX_DEPTH,
+  AT_IMPORT_MAX_EXPANSIONS,
   defaultAtImportReader,
   expandAtImports,
 } from '../atImportExpandCore';
@@ -139,6 +140,23 @@ describe('expandAtImports 展开执行', () => {
 
   it('缺省深度上限为 5', () => {
     expect(AT_IMPORT_MAX_DEPTH).toBe(5);
+  });
+
+  it('展开预算缺省为 256；超限引用保留原 token 并告警', () => {
+    expect(AT_IMPORT_MAX_EXPANSIONS).toBe(256);
+    // info 构造 257 个唯一引用文件：前 256 个成功展开，第 257 个触发预算封顶
+    const files: Record<string, string> = {};
+    const refs: string[] = [];
+    for (let i = 0; i < AT_IMPORT_MAX_EXPANSIONS + 1; i += 1) {
+      files[`D:/w/f${i}.md`] = `BODY-${i}`;
+      refs.push(`@f${i}.md`);
+    }
+    const { read } = recordingReader(files);
+    const result = expandAtImports(refs.join('\n'), 'D:/w', read);
+    expect(result.content).toContain('BODY-255');
+    expect(result.content).not.toContain('BODY-256');
+    expect(result.content).toContain('@f256.md');
+    expect(result.warnings.some((w) => w.includes('预算'))).toBe(true);
   });
 
   it('单文件超限截断并告警', () => {
