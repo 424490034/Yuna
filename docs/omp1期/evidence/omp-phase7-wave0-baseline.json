@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-19T16:20:12.581Z",
+  "generatedAt": "2026-11-19T16:59:51.726Z",
   "git": {
-    "commit": "4bd4badfb",
+    "commit": "e0eb11913",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1530,7 +1530,9 @@
         "src/main/utils/aiRuntime/ide/eval/__tests__/pythonRunnerCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalToolPolicyCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalToolBridgePolicy.test.ts",
-        "src/main/utils/aiRuntime/ide/eval/__tests__/pythonToolBridge.test.ts"
+        "src/main/utils/aiRuntime/ide/eval/__tests__/pythonToolBridge.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/jsToolBridgeRuntime.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/jsPrelude.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1558,7 +1560,9 @@
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitCore.test.ts",
-        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts"
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernWireCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitLifecycleCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1581,7 +1585,9 @@
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRegistryCore.test.ts",
         "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolPolicyCore.test.ts",
-        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRunnerCore.test.ts"
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRunnerCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/markitRenderCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolAdaptersCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1606,7 +1612,9 @@
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/downloads/__tests__/downloadQueueCore.test.ts",
         "src/main/utils/aiRuntime/ide/launch/__tests__/launchRequestCore.test.ts",
-        "src/main/utils/subprocess/__tests__/subprocessWorkerCore.test.ts"
+        "src/main/utils/subprocess/__tests__/subprocessWorkerCore.test.ts",
+        "src/main/utils/aiRuntime/ide/launch/__tests__/launchBrokerCore.test.ts",
+        "src/main/utils/aiRuntime/ide/launch/__tests__/launchRegistryCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1652,7 +1660,9 @@
         "src/main/utils/aiRuntime/ide/research/__tests__/researchExecutionCore.test.ts",
         "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
         "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts",
-        "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts"
+        "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts",
+        "src/main/utils/aiRuntime/ide/predict/__tests__/predictDaemonCore.test.ts",
+        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelDownloadCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1675,7 +1685,9 @@
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPathCore.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceWalkCore.test.ts",
-        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPolicyCore.test.ts"
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPolicyCore.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceServiceCore.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceBackendCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
