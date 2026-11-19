@@ -1,7 +1,7 @@
 /**
- * VoiceDiscussionModal 组件族测试（Task 13）：引导页读写 / 讨论窗直入 / 字幕开关 /
+ * VoiceDiscussionModal 组件族测试（Task 13）：引导页读写 / 开始按钮 loading 防重 / 讨论窗直入 / 字幕开关 /
  * 深度菜单 setDepth / 结束按钮与 converging loading / PendingCard 确认 / MiniPill /
- * asr-error 重试行（err- 前缀剥离）/ 麦克风静音 / brief-ready 回调与自动关闭 / 错误红条。
+ * asr-error 重试行（err- 前缀剥离）/ 麦克风静音 / brief-ready 回调与自动关闭 / 错误红条 / 附件上行 loading。
  * useDiscussionClient 全量替身注入，模态挂载 #root 容器。
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -120,6 +120,32 @@ describe('VoiceDiscussionModal', () => {
       expect(useDiscussionClientMock.mock.results[0]?.value.start).toHaveBeenCalledTimes(1);
     });
     expect(shellInvoke).toHaveBeenCalledWith('settings:set', { discussionVoice: { guideSeen: true } });
+  });
+
+  it('开始按钮防重：start 挂起期间双击只触发一次 start，resolve 后恢复可点', async () => {
+    // info start 挂起：模拟异步进行中
+    let resolveStart!: () => void;
+    const pendingStart = new Promise<void>((resolve) => {
+      resolveStart = resolve;
+    });
+    useDiscussionClientMock.mockReturnValue(makeClient({ start: jest.fn().mockReturnValue(pendingStart) }));
+
+    renderModal();
+    const startBtn = (await screen.findByText('开始讨论')).closest('button') as HTMLButtonElement;
+
+    // info 双击：第一次触发 start，第二次被 starting 守卫拦截
+    fireEvent.click(startBtn);
+    fireEvent.click(startBtn);
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+    expect(client.start).toHaveBeenCalledTimes(1);
+    // info 按钮进入 loading/disabled 态
+    expect(startBtn.className).toContain('is-loading');
+    expect(startBtn).toBeDisabled();
+
+    // info start resolve 后切讨论窗（引导按钮卸载，loading 解除）
+    resolveStart();
+    await screen.findByText('结束');
+    expect(client.start).toHaveBeenCalledTimes(1);
   });
 
   it('guideSeen=true → 直达讨论窗（顶栏计时器 + 结束按钮）', async () => {
@@ -301,5 +327,48 @@ describe('VoiceDiscussionModal', () => {
 
     const bar = await screen.findByText('未授权麦克风，请在系统设置中允许访问');
     expect(bar.className).toContain('ref-vc-error');
+  });
+
+  it('附件上传防重：sendAttachment 挂起期间附件按钮 loading，第二次选择被拦截', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    // info sendAttachment 挂起：模拟上行进行中
+    let resolveAttach!: () => void;
+    const pendingAttach = new Promise<void>((resolve) => {
+      resolveAttach = resolve;
+    });
+    useDiscussionClientMock.mockReturnValue(
+      makeClient({ sendAttachment: jest.fn().mockReturnValue(pendingAttach) }),
+    );
+
+    renderModal();
+    await screen.findByText('结束');
+
+    // info 第一次选择文件：进入上行中（每次断言用当前 DOM 引用，loading 重渲染会替换按钮节点）
+    const getAttachBtn = (): HTMLButtonElement => screen.getByTitle('附件') as HTMLButtonElement;
+    const getFileInput = (): Element =>
+      screen.getByTitle('附件').closest('span')?.querySelector('input[type="file"]') as Element;
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+    fireEvent.change(getFileInput(), {
+      target: { files: [new File(['内容'], 'a.md', { type: 'text/markdown' })] },
+    });
+    // info 读文本（FileReader）+ sendAttachment 全链路完成才继续
+    await waitFor(() => {
+      expect(client.sendAttachment).toHaveBeenCalledTimes(1);
+    });
+    expect(getAttachBtn().className).toContain('is-loading');
+    expect(getAttachBtn()).toBeDisabled();
+
+    // info 上行中第二次选择：handleFile 守卫拦截，sendAttachment 不二次触发
+    fireEvent.change(getFileInput(), {
+      target: { files: [new File(['内容2'], 'b.md', { type: 'text/markdown' })] },
+    });
+    expect(client.sendAttachment).toHaveBeenCalledTimes(1);
+
+    // info 上行完成后按钮恢复（loading 解除、可再次选择）
+    resolveAttach();
+    await waitFor(() => {
+      expect(getAttachBtn().className).not.toContain('is-loading');
+    });
+    expect(getAttachBtn()).not.toBeDisabled();
   });
 });

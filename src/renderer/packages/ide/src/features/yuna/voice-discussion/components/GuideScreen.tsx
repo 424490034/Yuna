@@ -13,6 +13,8 @@ interface GuideScreenProps {
   onClose: () => void;
   /** 开始讨论（写引导标记 + 启动会话） */
   onStart: () => void;
+  /** 开始进行中（按钮 loading + 防重复点击） */
+  starting: boolean;
 }
 
 /** 关闭图标 */
@@ -35,7 +37,7 @@ function MicIcon(): ReactElement {
 }
 
 /** 引导页组件 */
-export function GuideScreen({ onClose, onStart }: GuideScreenProps) {
+export function GuideScreen({ onClose, onStart, starting }: GuideScreenProps) {
   const { t } = useI18n();
   /** 波形条序号（固定 12 根，几何由 CSS nth-child 驱动） */
   const bars = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -64,8 +66,15 @@ export function GuideScreen({ onClose, onStart }: GuideScreenProps) {
       </div>
       <div className="ref-vc-guide-desc">{t('vc.guideDesc1')}</div>
       <div className="ref-vc-guide-desc">{t('vc.guideDesc2')}</div>
-      <button type="button" className="ref-vc-guide-start" onClick={onStart}>
-        {t('vc.guideStart')}
+      <button
+        type="button"
+        className={`ref-vc-guide-start${starting ? ' is-loading' : ''}`}
+        onClick={onStart}
+        disabled={starting}
+        aria-busy={starting}
+      >
+        {starting && <span className="ref-vc-end-spinner" aria-hidden="true" />}
+        <span>{t('vc.guideStart')}</span>
       </button>
     </div>
   );

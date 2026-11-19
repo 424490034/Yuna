@@ -263,6 +263,51 @@ describe('runDiscussionTurn', () => {
     expect(msgEvents.length).toBe(2);
   });
 
+  it('附件去重：历史尾部已有同名 file 消息（attach- 前缀）→ 跳过入历史与广播', async () => {
+    const { host, events, messages } = makeHost();
+    // info 模拟核心 handleSessionAttachment 已入历史的 file 消息（id=attach-1，非 msg- 前缀）
+    messages.push({
+      id: 'attach-1',
+      role: 'user',
+      kind: 'file',
+      text: 'a.md',
+      attachment: { name: 'a.md', content: '# 内容' },
+      createdAt: 1,
+    });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['收到附件。']),
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { attachment: { name: 'a.md', content: '# 内容' } }, deps);
+
+    // info file 消息总数仍为 1（chat 未追加 msg- 前缀副本），message 广播只有 assistant 一条
+    const fileMsgs = messages.filter((m) => m.kind === 'file');
+    expect(fileMsgs).toHaveLength(1);
+    expect(fileMsgs[0]?.id).toBe('attach-1');
+    const msgEvents = events.filter((e) => e.type === 'message');
+    expect(msgEvents).toHaveLength(1);
+    expect(msgEvents[0]?.message.role).toBe('assistant');
+    // info 回合照常：assistant 回复正常入历史
+    expect(messages.some((m) => m.role === 'assistant' && m.text === '收到附件。')).toBe(true);
+  });
+
+  it('附件独立路径：历史无同名 file 消息 → 正常入历史（msg- 前缀）', async () => {
+    const { host, messages } = makeHost();
+    // info 历史尾部是一条非附件的同名文本消息，不应命中附件判重
+    messages.push({ id: 'u1', role: 'user', kind: 'text', text: 'a.md' });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['收到附件。']),
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { attachment: { name: 'a.md', content: '# 内容' } }, deps);
+
+    const fileMsgs = messages.filter((m) => m.kind === 'file');
+    expect(fileMsgs).toHaveLength(1);
+    expect(fileMsgs[0]?.id.startsWith('msg-')).toBe(true);
+    // info 附件内容进 LLM 上下文（去重不剥离上下文）
+    expect(messages.some((m) => m.role === 'assistant' && m.text === '收到附件。')).toBe(true);
+  });
+
   it('generateOnce（Rail 提取/变更检测）收到含历史的 messages', async () => {
     const { host } = makeHost({ rootQuestion: '旧根问题' });
     const seen: Array<{ prompt: string; messages: { role: string; content: string }[] | undefined }> = [];

@@ -7,6 +7,7 @@ import type {
   DiscussionMessage,
   DiscussionRail,
 } from '../../../../../../shared/ide/discussionSettings';
+import { UNLOCKED_ROOT_QUESTION } from '../../../../../../shared/ide/discussionSettings';
 import { SentenceSegmenter } from './sentenceSplitter';
 import {
   buildChangeDetectionPrompt,
@@ -40,6 +41,24 @@ function isTextAlreadyInHistory(host: DiscussionTurnHost, text: string): boolean
       continue;
     }
     return msg.role === 'user' && msg.text === text;
+  }
+  return false;
+}
+
+/**
+ * 判断本轮附件是否已由会话核心写入历史（C1 去重·附件场景）：
+ * 核心入历史的 file 消息 id 为 attach-<n>（非 'msg-' 前缀），chat 自建消息 id 带 'msg-' 前缀。
+ * 历史尾部已存在同名的非 msg- 前缀 file user 消息时跳过入历史与广播，避免 Task 13 双写。
+ */
+function isAttachmentAlreadyInHistory(host: DiscussionTurnHost, name: string): boolean {
+  const messages = host.getMessages();
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.id.startsWith('msg-')) {
+      // info 遇到 chat 自建消息仍未命中：历史尾部扫描继续向前（容忍 Rail 尾块等中间态）
+      continue;
+    }
+    return msg.role === 'user' && msg.kind === 'file' && msg.attachment?.name === name;
   }
   return false;
 }
@@ -85,10 +104,7 @@ export interface DiscussionTurnDeps {
   getModelLabel?: () => string;
 }
 
-/** 根问题未锁定哨兵值（未锁定时不做变更检测） */
-const UNLOCKED_ROOT_QUESTION = '未锁定';
-
-/** 变更检测超时（后台任务不阻塞回合，超时自动放弃） */
+/** 根问题变更检测超时（后台任务不阻塞回合，超时自动放弃） */
 const CHANGE_DETECT_TIMEOUT_MS = 8000;
 
 /** 生成消息 id（msg-<时间戳>-<随机串>） */
@@ -132,10 +148,15 @@ export async function runDiscussionTurn(
   if (textParts.length === 0) {
     return;
   }
-  // info C1 去重：核心路径（handleSegment）已把同文本 user 消息入历史（id=segmentId），此处跳过双写；
-  // info 独立调用路径（只传 text 不经核心）历史无该消息，正常入历史，保持 Task 6 独立可用
+  // info C1 去重：核心路径（handleSegment/handleSessionAttachment）已把同文本/同附件 user 消息入历史（id=segmentId/attach-<n>），
+  // info 此处跳过双写；独立调用路径（不经核心）历史无该消息，正常入历史，保持 Task 6/13 独立可用
   const trimmedText = input.text?.trim() ?? '';
-  const skipUserMessage = trimmedText.length > 0 && isTextAlreadyInHistory(host, trimmedText);
+  const skipUserMessage =
+    trimmedText.length > 0
+      ? isTextAlreadyInHistory(host, trimmedText)
+      : input.attachment
+        ? isAttachmentAlreadyInHistory(host, input.attachment.name)
+        : false;
   const userMsg: DiscussionMessage = {
     id: generateMessageId(),
     role: 'user',

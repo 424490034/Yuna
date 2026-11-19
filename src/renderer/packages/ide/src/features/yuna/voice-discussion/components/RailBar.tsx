@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import type { DiscussionDepth, DiscussionRail, PendingFrameChange } from '../../../../../../../../shared/ide/discussionSettings';
+import { UNLOCKED_ROOT_QUESTION } from '../../../../../../../../shared/ide/discussionSettings';
 import { useI18n } from '../../i18n';
 import { PendingCard } from './PendingCard';
 
@@ -52,7 +53,7 @@ export function RailBar({ rail, depth, modelLabel, pending, onConfirmPending }: 
     {
       key: 'rootQuestion',
       labelKey: 'vc.railRoot',
-      value: rail?.rootQuestion && rail.rootQuestion !== '未锁定' ? rail.rootQuestion : t('vc.rootUnlocked'),
+      value: rail?.rootQuestion && rail.rootQuestion !== UNLOCKED_ROOT_QUESTION ? rail.rootQuestion : t('vc.rootUnlocked'),
     },
     { key: 'you', labelKey: 'vc.railYou', value: rail?.you ?? '' },
     { key: 'understanding', labelKey: 'vc.railUnderstanding', value: rail?.understanding ?? '' },

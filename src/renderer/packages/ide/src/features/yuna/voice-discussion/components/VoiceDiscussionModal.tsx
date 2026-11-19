@@ -43,6 +43,8 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
   const [scrollPendingTick, setScrollPendingTick] = useState(0);
   /** 附件错误提示（与 client.error 红条共用展示位） */
   const [attachError, setAttachError] = useState<string | null>(null);
+  /** 开始讨论进行中（client.start 异步期间防双击重开） */
+  const [starting, setStarting] = useState(false);
   /** brief-ready 已通知标记（防重复触发） */
   const briefNotifiedRef = useRef(false);
   /** 附件错误清除定时器 */
@@ -107,18 +109,32 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
     }, ATTACH_ERROR_CLEAR_MS);
   }, []);
 
-  /** 附件读取 hook（读文本 → sendAttachment 上行） */
-  const { handleFile } = useDiscussionFiles({ sendAttachment: client.sendAttachment, showError: showAttachError });
+  /** 附件读取 hook（读文本 → sendAttachment 上行；uploading 供附件按钮 loading） */
+  const { handleFile, uploading } = useDiscussionFiles({
+    sendAttachment: client.sendAttachment,
+    showError: showAttachError,
+  });
 
-  /** 开始讨论：写引导已读标记（无 shell 跳过标记）+ 启动会话 */
+  /** 开始讨论：写引导已读标记（无 shell 跳过标记）+ 启动会话；starting 期间按钮 loading 防重，成功后切讨论窗 */
   const handleStart = useCallback((): void => {
-    setGuideSeen(true);
+    if (starting) {
+      return;
+    }
+    setStarting(true);
     const shell = window.yunaShell;
     if (shell) {
       void shell.invoke('settings:set', { discussionVoice: { guideSeen: true } }).catch(() => undefined);
     }
-    void client.start();
-  }, [client]);
+    void client
+      .start()
+      .then(() => {
+        setGuideSeen(true);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        setStarting(false);
+      });
+  }, [client, starting]);
 
   /** 字幕开关切换 */
   const handleToggleSubtitle = useCallback((): void => {
@@ -162,7 +178,7 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
       {guideSeen === null ? (
         <div className="ref-vc-loading" />
       ) : !guideSeen ? (
-        <GuideScreen onClose={onClose} onStart={handleStart} />
+        <GuideScreen onClose={onClose} onStart={handleStart} starting={starting} />
       ) : (
         <div className="ref-vc-modal">
           <VoiceTopBar
@@ -203,6 +219,7 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
           <VoiceControls
             muted={client.muted}
             converging={client.phase === 'converging'}
+            uploading={uploading}
             onToggleMuted={() => void client.setMuted(!client.muted)}
             onEnd={() => void client.end()}
             onAttachFile={handleFile}

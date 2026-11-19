@@ -42239,6 +42239,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   opacity: 0.88;
 }
 
+/* 开始按钮 loading 态（start 异步期间防重复点击） */
+.ref-vc-guide-start.is-loading {
+  opacity: 0.75;
+  cursor: not-allowed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ref-vc-guide-start:disabled {
+  cursor: not-allowed;
+}
+
 /* 粒子球容器 */
 .ref-vc-sphere {
   position: relative;
@@ -42752,6 +42766,16 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   opacity: 0.88;
 }
 
+/* 拒绝按钮 */
+.ref-vc-pending-btn--no {
+  color: var(--void-fg-3);
+}
+
+.ref-vc-pending-btn--no:hover {
+  color: var(--void-status-danger);
+  border-color: var(--void-status-danger);
+}
+
 /* Rail 紧凑模式（缩小内边距） */
 .ref-vc-pending--compact {
   padding: 8px 12px;
@@ -42821,6 +42845,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 /* 结束按钮 loading 态 */
 .ref-vc-cbtn--end.is-loading {
   opacity: 0.75;
+  cursor: not-allowed;
+}
+
+/* 控制按钮 loading 态（附件上行期间防重复触发） */
+.ref-vc-cbtn.is-loading {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+
+/* 控制按钮禁用 */
+.ref-vc-cbtn:disabled {
   cursor: not-allowed;
 }
 
@@ -42903,6 +42938,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 /* 胶囊时长 */
 .ref-vc-pill-time {
   font-variant-numeric: tabular-nums;
+}
+
+/* 胶囊文案 */
+.ref-vc-pill-text {
+  font-weight: 600;
+}
+
+/* 胶囊还原图标 */
+.ref-vc-pill-restore {
+  font-size: var(--void-font-size-md);
+  opacity: 0.9;
 }
 
 

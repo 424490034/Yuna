@@ -17,6 +17,7 @@
  * - depth 切换下回合生效
  * - 多会话隔离
  * - C1：真实 runDiscussionTurn 集成（用户消息单次入历史 + 单次广播；独立路径仍入历史）
+ * - C1 附件：handleAttachment + 真实 runDiscussionTurn（file 消息单次入历史 + message 单次广播）
  * - I1：pending-change 回写 state.pending 且 confirmPending 命中
  * - I2：转写挂起时 endSession 竞态守卫（会话不复活）
  * - M1/M2/M4：收敛幂等复用、VAD 表项清理、快照拷贝
@@ -587,6 +588,55 @@ describe('DiscussionSessionCore', () => {
     core.confirmPending(sessionId, snap.pending!.id, true);
     expect(core.getSnapshot(sessionId).pending?.status).toBe('accepted');
     expect(core.getSnapshot(sessionId).rail.rootQuestion).toBe('新根问题');
+  });
+
+  it('C1 附件集成：handleAttachment + 真实 runDiscussionTurn 下 file 消息只入历史一次、message 只广播一次', async () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info runTurn 注入真实 runDiscussionTurn（mock deps.streamText/generateOnce 不触网）
+    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
+      runDiscussionTurn(host, input, deps),
+    );
+
+    // info 替换 chat 回合 deps：流式吐一句回复并捕获 LLM 输入，Rail 提取返回 not-json 保持 rail
+    let streamMessages: Array<{ role: string; content: string }> = [];
+    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
+    const original = chatDepsModule.defaultDiscussionTurnDeps;
+    chatDepsModule.defaultDiscussionTurnDeps = {
+      streamText: async function* (params) {
+        streamMessages = params.messages;
+        yield { type: 'text-delta' as const, textDelta: '收到附件。' };
+      },
+      generateOnce: async () => 'not-json',
+    };
+    try {
+      // info handleAttachment 为异步即忘（void），排空微任务等回合跑完再恢复 deps
+      core.handleAttachment(sessionId, 'note.md', '附件正文');
+      await flushMicro(10);
+    } finally {
+      chatDepsModule.defaultDiscussionTurnDeps = original;
+    }
+
+    // info 历史 file 消息总数 === 1（核心 attach-<n> 入历史，chat 判重跳过双写）
+    const history = core.getSnapshot(sessionId).messages;
+    const fileMsgs = history.filter((m) => m.kind === 'file');
+    expect(fileMsgs).toHaveLength(1);
+    expect(fileMsgs[0]?.id).toMatch(/^attach-/);
+    expect(fileMsgs[0]?.attachment?.name).toBe('note.md');
+    // info assistant 回复正常入历史（回合照常）
+    expect(history.some((m) => m.role === 'assistant' && m.text === '收到附件。')).toBe(true);
+    // info message 事件只广播 2 次（file 一次 + assistant 一次，无 chat 双发）
+    const messageBroadcasts = events.filter((e) => e.type === 'message');
+    expect(messageBroadcasts).toHaveLength(2);
+    // info LLM 上下文附件正文只注入一次（file 消息展开附件块；排除 rail 状态尾块后 user 消息仅 file 一条）
+    const realUserContents = streamMessages
+      .filter((m) => m.role === 'user' && !m.content.startsWith('[当前讨论状态]'))
+      .map((m) => m.content);
+    expect(realUserContents).toHaveLength(1);
+    expect(realUserContents[0]).toContain('[附件] note.md');
+    expect(realUserContents[0]).toContain('附件正文');
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
   });
 
   it('I2 竞态：转写挂起时 endSession，转写 resolve 后会话保持 brief-ready 不复活', async () => {

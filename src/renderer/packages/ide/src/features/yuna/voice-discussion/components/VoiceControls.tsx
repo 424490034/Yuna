@@ -13,6 +13,8 @@ interface VoiceControlsProps {
   muted: boolean;
   /** 收敛进行中（结束按钮 loading） */
   converging: boolean;
+  /** 附件上行进行中（附件按钮 loading + 防重复触发） */
+  uploading: boolean;
   /** 麦克风切换 */
   onToggleMuted: () => void;
   /** 结束讨论 */
@@ -41,7 +43,7 @@ function AttachIcon(): ReactElement {
 }
 
 /** 底部控制组件 */
-export function VoiceControls({ muted, converging, onToggleMuted, onEnd, onAttachFile }: VoiceControlsProps) {
+export function VoiceControls({ muted, converging, uploading, onToggleMuted, onEnd, onAttachFile }: VoiceControlsProps) {
   const { t } = useI18n();
   return (
     <div className="ref-vc-controls">
@@ -68,9 +70,17 @@ export function VoiceControls({ muted, converging, onToggleMuted, onEnd, onAttac
       <Upload beforeUpload={(file) => {
         onAttachFile(file);
         return false;
-      }} showUploadList={false}>
-        <button type="button" className="ref-vc-cbtn" title={t('vc.attach')} aria-label={t('vc.attach')}>
-          <AttachIcon />
+      }} showUploadList={false} disabled={uploading}>
+        <button
+          type="button"
+          className={`ref-vc-cbtn${uploading ? ' is-loading' : ''}`}
+          title={t('vc.attach')}
+          aria-label={t('vc.attach')}
+          disabled={uploading}
+          aria-busy={uploading}
+        >
+          {uploading && <span className="ref-vc-end-spinner" aria-hidden="true" />}
+          {!uploading && <AttachIcon />}
         </button>
       </Upload>
     </div>

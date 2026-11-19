@@ -1,6 +1,7 @@
 // info 语音讨论会话核心：状态机真相源 + 消息历史 + STT/VAD/TTS/LLM 接线；动作层拆至 discussionSessionActions.ts
 import { randomUUID } from 'node:crypto';
 import type { DesignBrief, DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
+import { UNLOCKED_ROOT_QUESTION } from '../../../../../../shared/ide/discussionSettings';
 import { runDiscussionTurn, type DiscussionTurnHost } from './chat';
 import { defaultDiscussionTurnDeps } from './chatDeps';
 import { discussionEventBus } from './discussionEventBus';
@@ -65,7 +66,7 @@ export class DiscussionSessionCore {
       muted: false,
       startedAt: this.deps.now(),
       messages: [],
-      rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
+      rail: { focus: '', rootQuestion: UNLOCKED_ROOT_QUESTION, you: '', understanding: '', advice: '', persisted: false },
       pending: null,
       ttsEpoch: 0,
       ttsQueue: new DiscussionTtsQueue((evt) => discussionEventBus.publish(evt), this.deps.synthesize),

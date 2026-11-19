@@ -50,6 +50,9 @@ export interface DiscussionRail {
   persisted: boolean;
 }
 
+/** 根问题未锁定哨兵值（主进程默认 Rail / 变更检测判定与渲染层 RailBar 展示共用） */
+export const UNLOCKED_ROOT_QUESTION = '未锁定';
+
 /** Pending 根问题变更 */
 export interface PendingFrameChange {
   /** 变更 id */
