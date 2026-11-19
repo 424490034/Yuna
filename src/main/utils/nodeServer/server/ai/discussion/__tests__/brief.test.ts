@@ -57,7 +57,7 @@ const LLM_OUTPUT = [
 ].join('\n');
 
 describe('generateBrief', () => {
-  it('正常生成：markdown 含 LLM 输出 + 元数据节追加（8. 元数据）', async () => {
+  it('正常生成：markdown 含 LLM 输出 + 元数据节追加（9. 元数据）', async () => {
     const generate = jest.fn().mockResolvedValue(LLM_OUTPUT);
     const brief = await generateBrief(
       { sessionId: 'disc-1', depth: 2, elapsedSec: 95, messages: makeMessages(), rail: makeRail(), changeCount: 1 },
@@ -68,18 +68,18 @@ describe('generateBrief', () => {
     expect(brief.changeCount).toBe(1);
     expect(brief.injected).toBe(false);
     expect(brief.markdown).toContain(LLM_OUTPUT);
-    // info 元数据节追加在末尾
-    const metaIdx = brief.markdown.indexOf('### 8. 元数据');
+    // info 元数据节追加在末尾（序号 9，避免与骨架第 8 节冲突）
+    const metaIdx = brief.markdown.indexOf('### 9. 元数据');
     expect(metaIdx).toBeGreaterThan(0);
     expect(metaIdx).toBeGreaterThan(brief.markdown.indexOf('超时处理'));
     expect(brief.markdown).toContain('- 讨论深度：2');
     expect(brief.markdown).toContain('- 讨论轮次：2');
     expect(brief.markdown).toContain('- 讨论时长：01:35');
     expect(brief.markdown).toContain('- 会话：disc-1');
-    // info LLM 输出 + 追加的元数据节整体可被 8 节解析器解析，元数据节标题命中
+    // info LLM 输出 + 追加的元数据节整体可被解析器解析，元数据节标题命中
     const parsed = parseBriefSectionsInto(brief.markdown);
     const metaParsed = parsed.find((s) => s.title === '元数据');
-    expect(metaParsed?.index).toBe(8);
+    expect(metaParsed?.index).toBe(9);
   });
 
   it('generate 抛错 → 静态回退：rail 内容填入对应节，其余未提取', async () => {
@@ -95,11 +95,11 @@ describe('generateBrief', () => {
     expect(brief.markdown).toContain('先做原型验证');
     // info 未填节标注未提取
     expect(brief.markdown).toContain('未提取');
-    expect(brief.markdown).toContain('### 8. 元数据');
-    // info 8 节骨架完整可解析（骨架 8 节 + 追加元数据节 = 9 个标题；骨架节全有正文）
+    expect(brief.markdown).toContain('### 9. 元数据');
+    // info 8 节骨架完整可解析（骨架 8 节序号 1-8 + 元数据节序号 9，无重复序号冲突）
     const sections = parseBriefSectionsInto(brief.markdown);
     expect(sections).toHaveLength(9);
-    expect(sections.filter((s) => s.index !== 8 || s.title === '元数据')).toHaveLength(8);
+    expect(sections.map((s) => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it('generate 返回空串 → 同样走静态回退', async () => {
@@ -108,7 +108,7 @@ describe('generateBrief', () => {
       { sessionId: 'disc-3', depth: 3, elapsedSec: 0, messages: [], rail: makeRail(), changeCount: 0 },
       { generate },
     );
-    expect(brief.markdown).toContain('### 8. 元数据');
+    expect(brief.markdown).toContain('### 9. 元数据');
     expect(brief.markdown).toContain('- 讨论时长：00:00');
   });
 
@@ -123,6 +123,7 @@ describe('generateBrief', () => {
       system: string;
       messages: { role: string; content: string }[];
       prompt: string;
+      abortSignal?: AbortSignal;
     };
     expect(params.prompt).toContain('disc-4');
     expect(params.prompt).toContain('讨论深度：3');
@@ -132,5 +133,7 @@ describe('generateBrief', () => {
     expect(joined).toContain('讨论导出方案');
     expect(joined).toContain('[当前讨论状态]');
     expect(params.system.length).toBeGreaterThan(0);
+    // info 30s 超时信号透传 generate 通道（Minor：超时可中止底层请求）
+    expect(params.abortSignal).toBeInstanceOf(AbortSignal);
   });
 });

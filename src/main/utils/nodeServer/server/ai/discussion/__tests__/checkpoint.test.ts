@@ -41,11 +41,11 @@ function makeBrief(): DesignBrief {
   };
 }
 
-/** 构造消息历史（含 file 附件消息） */
+/** 构造消息历史（含 file 附件消息；file 消息不带 createdAt 覆盖省略分支） */
 function makeMessages(): DiscussionMessage[] {
   return [
-    { id: 'u1', role: 'user', kind: 'text', text: '讨论导出' },
-    { id: 'a1', role: 'assistant', kind: 'text', text: '建议队列' },
+    { id: 'u1', role: 'user', kind: 'text', text: '讨论导出', createdAt: Date.UTC(2026, 0, 15, 8, 30, 0) },
+    { id: 'a1', role: 'assistant', kind: 'text', text: '建议队列', createdAt: Date.UTC(2026, 0, 15, 8, 30, 5) },
     {
       id: 'u2',
       role: 'user',
@@ -128,6 +128,24 @@ describe('writeCheckpoint', () => {
     // info 内容截断到前 2000 字
     expect(transcript).toContain('A'.repeat(2000));
     expect(transcript).not.toContain('A'.repeat(2001));
+  });
+
+  it('discussion.md 标题行含 createdAt ISO 时间（缺失时省略时间）', async () => {
+    const result = await writeCheckpoint({
+      sessionId: 'disc-ts',
+      brief: makeBrief(),
+      messages: makeMessages(),
+      rail: makeRail(),
+      depth: 2,
+      elapsedSec: 60,
+      workspaceRoot: root,
+    });
+    const transcript = await readFile(result.discussionPath, 'utf-8');
+    // info 有 createdAt 的消息标题带 ISO 时间
+    expect(transcript).toContain('## 用户 2026-01-15T08:30:00.000Z');
+    expect(transcript).toContain('## 助手 2026-01-15T08:30:05.000Z');
+    // info 无 createdAt 的消息标题不带时间（file 消息分支）
+    expect(transcript).toContain('## 用户\n\n[附件] 设计稿.md');
   });
 
   it('workspaceRoot 缺省走默认解析：无工作区根时抛错', async () => {

@@ -24,6 +24,8 @@ export interface DiscussionMessage {
   kind: 'text' | 'file';
   /** 文本（file 时为文件名） */
   text: string;
+  /** 创建时间戳（毫秒；检查点逐字稿标题输出 ISO 时间，旧消息缺失时省略） */
+  createdAt?: number;
   /** 附件内容 */
   attachment?: { name: string; content: string };
   /** AI 消息已播到的句子边界（打断记录） */

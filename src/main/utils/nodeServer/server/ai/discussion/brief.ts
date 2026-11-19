@@ -18,11 +18,12 @@ const BRIEF_TIMEOUT_MS = 30000;
 
 /** 收敛生成依赖（可注入） */
 export interface BriefDeps {
-  /** 单次生成（默认复用 chat.ts 的 chatDeps generateOnce 形态：system+messages+prompt） */
+  /** 单次生成（默认复用 chat.ts 的 chatDeps generateOnce 形态：system+messages+prompt；abortSignal 透传超时中止） */
   generate?: (params: {
     system: string;
     messages: { role: 'user' | 'assistant'; content: string }[];
     prompt: string;
+    abortSignal?: AbortSignal;
   }) => Promise<string>;
 }
 
@@ -80,7 +81,7 @@ function buildFallbackMarkdown(input: {
   return [...sections, buildMetaSection(input)].join('\n\n');
 }
 
-/** 元数据节 markdown（brief.markdown 末尾追加） */
+/** 元数据节 markdown（brief.markdown 末尾追加；序号 9 避免与骨架第 8 节冲突） */
 function buildMetaSection(input: {
   sessionId: string;
   depth: DiscussionDepth;
@@ -88,7 +89,7 @@ function buildMetaSection(input: {
   messages: DiscussionMessage[];
 }): string {
   return [
-    '### 8. 元数据',
+    '### 9. 元数据',
     `- 讨论深度：${input.depth}`,
     `- 讨论轮次：${countTurns(input.messages)}`,
     `- 讨论时长：${formatElapsed(input.elapsedSec)}`,
@@ -113,10 +114,10 @@ export async function generateBrief(
   try {
     const system = buildDiscussionSystemPrompt(input.depth, input.rail);
     const prompt = buildBriefPrompt(input.sessionId, input.depth, input.elapsedSec);
-    // info 30s 超时：AbortSignal.timeout 组合信号；超时/抛错统一走静态回退
+    // info 30s 超时：AbortSignal.timeout 组合信号；信号同步透传 generate 通道，超时/抛错统一走静态回退
     const timeoutSignal = AbortSignal.timeout(BRIEF_TIMEOUT_MS);
     const result = await Promise.race([
-      generate({ system, messages: toLlmMessages(input.messages, input.rail), prompt }),
+      generate({ system, messages: toLlmMessages(input.messages, input.rail), prompt, abortSignal: timeoutSignal }),
       abortReject(timeoutSignal),
     ]);
     llmMarkdown = result ?? '';
@@ -151,11 +152,13 @@ async function defaultGenerate(params: {
   system: string;
   messages: { role: 'user' | 'assistant'; content: string }[];
   prompt: string;
+  abortSignal?: AbortSignal;
 }): Promise<string> {
   const { defaultDiscussionTurnDeps } = await import('./chatDeps');
   return defaultDiscussionTurnDeps.generateOnce({
     system: params.system,
     prompt: params.prompt,
     messages: params.messages,
+    abortSignal: params.abortSignal,
   });
 }

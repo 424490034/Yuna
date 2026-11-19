@@ -384,9 +384,9 @@ describe('DiscussionSessionCore', () => {
 
     const brief = await briefPromise;
     expect(brief.sessionId).toBe(sessionId);
-    // info generateBrief 静态回退产出 8 节骨架 + 元数据节
+    // info generateBrief 静态回退产出 8 节骨架 + 元数据节（序号 9）
     expect(brief.markdown).toContain('### 1. 目标与边界');
-    expect(brief.markdown).toContain('### 8. 元数据');
+    expect(brief.markdown).toContain('### 9. 元数据');
     expect(brief.rootQuestion).toBe('未锁定');
     expect(brief.changeCount).toBe(0);
     expect(brief.injected).toBe(false);

@@ -1,4 +1,4 @@
-﻿// info 语音讨论会话核心：状态机真相源 + 消息历史 + STT 接入 + VAD 打断裁决 + TTS/LLM 接线
+// info 语音讨论会话核心：状态机真相源 + 消息历史 + STT 接入 + VAD 打断裁决 + TTS/LLM 接线
 // info 多会话 Map 持有内部状态；广播经 discussionEventBus.publish；动作层拆至 discussionSessionActions.ts
 import { randomUUID } from 'node:crypto';
 import type { DesignBrief, DiscussionDepth, DiscussionEvent, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
@@ -121,7 +121,7 @@ export class DiscussionSessionCore {
       return;
     }
     // info 入历史 + 广播 message + asr-final（C1：核心为历史唯一写入方，chat 去重跳过不会重复）
-    state.messages.push({ id: segmentId, role: 'user', kind: 'text', text });
+    state.messages.push({ id: segmentId, role: 'user', kind: 'text', text, createdAt: this.deps.now() });
     this.publish({ type: 'message', message: state.messages[state.messages.length - 1]! });
     this.publish({ type: 'asr-final', segmentId, text });
     // info 置 agent-speaking（回合开始即播报态）并启动回合

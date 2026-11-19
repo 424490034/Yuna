@@ -14,10 +14,13 @@ export class DiscussionEchoCanceller {
   /** tap 长度（自适应滤波器阶数） */
   private readonly taps: number;
 
-  /** 参考信号延迟线（最近 taps 个参考样本，环形缓冲扁平化） */
+  /** 参考信号环形缓冲（最近 taps 个参考样本，head 指向最新样本位置） */
   private x: Float32Array;
 
-  /** 自适应权重（w·x 即回声估计） */
+  /** 环形缓冲写指针（0 ≤ head < taps，每样本右移一位） */
+  private head: number;
+
+  /** 自适应权重（w·x 即回声估计；w[k] 对应 k 样本前的参考样本） */
   private w: Float32Array;
 
   /** 双讲冻结标记（true 时权重不更新） */
@@ -27,6 +30,7 @@ export class DiscussionEchoCanceller {
   constructor(tapLength = 256) {
     this.taps = Math.max(1, tapLength);
     this.x = new Float32Array(this.taps);
+    this.head = 0;
     this.w = new Float32Array(this.taps);
     this.frozen = false;
   }
@@ -37,24 +41,24 @@ export class DiscussionEchoCanceller {
   process(mic: Float32Array, ref: Float32Array): Float32Array {
     const out = new Float32Array(mic.length);
     for (let i = 0; i < mic.length; i += 1) {
-      // info 参考延迟线右移：最新样本入 x[0]，其余后移
-      for (let k = this.taps - 1; k > 0; k -= 1) {
-        this.x[k] = this.x[k - 1]!;
-      }
-      this.x[0] = ref[i] ?? 0;
-      // info 回声估计 y = w·x；误差 e = mic - y
+      // info 参考延迟线环形推进：head 前移一位写入最新样本（O(1)，无逐位搬移）
+      this.head = (this.head + 1) % this.taps;
+      this.x[this.head] = ref[i] ?? 0;
+      // info 回声估计 y = w·x；误差 e = mic - y（x[(head-k+taps)%taps] 为 k 样本前的参考样本）
       let y = 0;
       let xEnergy = 0;
       for (let k = 0; k < this.taps; k += 1) {
-        y += this.w[k]! * this.x[k]!;
-        xEnergy += this.x[k]! * this.x[k]!;
+        const xk = this.x[(this.head - k + this.taps) % this.taps]!;
+        y += this.w[k]! * xk;
+        xEnergy += xk * xk;
       }
       const e = mic[i]! - y;
       // info 未冻结时按 NLMS 更新权重（双讲保护：近端语音期间系数不被带偏）
       if (!this.frozen) {
         const step = (NLMS_MU * e) / (xEnergy + NLMS_EPS);
         for (let k = 0; k < this.taps; k += 1) {
-          this.w[k] = this.w[k]! + step * this.x[k]!;
+          const xk = this.x[(this.head - k + this.taps) % this.taps]!;
+          this.w[k] = this.w[k]! + step * xk;
         }
       }
       out[i] = e;
@@ -76,6 +80,7 @@ export class DiscussionEchoCanceller {
   reset(): void {
     this.x.fill(0);
     this.w.fill(0);
+    this.head = 0;
     this.frozen = false;
   }
 }

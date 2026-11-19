@@ -142,6 +142,7 @@ export async function runDiscussionTurn(
     kind: input.attachment && (!input.text || input.text.trim().length === 0) ? 'file' : 'text',
     text: textParts.join('\n'),
     attachment: input.attachment,
+    createdAt: Date.now(),
   };
   if (!skipUserMessage) {
     host.addMessage(userMsg);
@@ -205,6 +206,7 @@ export async function runDiscussionTurn(
     role: 'assistant',
     kind: 'text',
     text: fullReply,
+    createdAt: Date.now(),
   };
   host.addMessage(assistantMsg);
   host.broadcast({ type: 'message', message: assistantMsg });

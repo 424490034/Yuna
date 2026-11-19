@@ -53,10 +53,11 @@ function resolveWorkspaceRoot(explicit?: string): string {
   return root;
 }
 
-/** 单条消息转逐字稿段（file 消息列附件名与内容前 2000 字） */
+/** 单条消息转逐字稿段（file 消息列附件名与内容前 2000 字；createdAt 缺失时标题不带时间） */
 function messageToSection(msg: DiscussionMessage): string {
   const roleLabel = msg.role === 'user' ? '用户' : '助手';
-  const header = `## ${roleLabel}`;
+  const timeSuffix = typeof msg.createdAt === 'number' ? ` ${new Date(msg.createdAt).toISOString()}` : '';
+  const header = `## ${roleLabel}${timeSuffix}`;
   if (msg.kind === 'file' && msg.attachment) {
     return `${header}\n\n[附件] ${msg.attachment.name}\n${msg.attachment.content.slice(0, ATTACHMENT_MAX_CHARS)}`;
   }
