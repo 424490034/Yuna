@@ -71,11 +71,14 @@ const createConfig = (directory: string): ServerConfig => ({
 
 /**
  * 启动带桥接的测试服务
+ * @param overrides 配置覆盖项
  * @returns 测试服务句柄
  */
-export const startBridgeHarness = async (): Promise<BridgeHarness> => {
+export const startBridgeHarness = async (
+  overrides: Partial<ServerConfig> = {},
+): Promise<BridgeHarness> => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'yuna-bridge-'));
-  const config = createConfig(directory);
+  const config = { ...createConfig(directory), ...overrides };
   const core = createFakeCore();
   const bridge = await createBridgeRuntime({ config, core: core.core });
   if (bridge === null) {

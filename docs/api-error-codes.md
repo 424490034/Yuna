@@ -210,6 +210,8 @@
 | 400 | `INVALID_CREDENTIAL_ID` | 桥接凭证标识无效 | 修正凭证标识 |
 | 404 | `CREDENTIAL_NOT_FOUND` | 桥接凭证不存在 | 刷新凭证列表 |
 
+远程桥 WebSocket 配对阶段的 `pairError.code` 在启用 attestation 后新增并稳定返回：`attestationRequired`（未携带签名）、`attestationInvalid`（未知密钥或签名无效）、`attestationExpired`（nonce 或时间窗过期）、`attestationReplayed`（nonce 重放）、`attestationRateLimited`（同一来源失败过多被锁定）。客户端不得因这些错误重试绕过，必须修复扩展签名或等待锁定结束；未配置受信密钥时不会返回这些错误。
+
 ### 7.5 任务与下载
 
 | 状态 | 错误码 | 含义 | 客户端处理与重试建议 |

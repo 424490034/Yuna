@@ -13,7 +13,11 @@ const main = async (): Promise<void> => {
       ? (args[configIndex + 1] ?? 'package.json')
       : 'package.json',
   );
-  const checks = await verifyDesktopPackageFile(configPath);
+  const rootIndex = args.indexOf('--root');
+  const rootDir = path.resolve(
+    rootIndex >= 0 ? (args[rootIndex + 1] ?? '.') : path.dirname(configPath),
+  );
+  const checks = await verifyDesktopPackageFile(configPath, { rootDir });
   const failed = checks.filter((item) => !item.ok);
   if (json) {
     process.stdout.write(
@@ -26,7 +30,7 @@ const main = async (): Promise<void> => {
       );
     });
     process.stdout.write(
-      `桌面安装包配置：${checks.length - failed.length}/${checks.length} 通过\n`,
+      `桌面安装包配置与集成：${checks.length - failed.length}/${checks.length} 通过\n`,
     );
   }
   if (failed.length > 0) {

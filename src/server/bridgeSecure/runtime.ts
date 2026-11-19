@@ -1,7 +1,5 @@
 // 远程扩展桥运行时：加载凭证、挂载 WSS 与维护活动连接
 
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, Server } from 'node:http';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -11,7 +9,10 @@ import { CredentialStore } from '../../shared/secureBridge';
 import type { DownloadCore, ServerConfig } from '../core/types';
 import { createMdxpHandlers } from '../mdxp/handlers';
 import type { MdxpHandlers } from '../mdxp/handlers';
+import { logWarn } from '../logger';
 import { evaluateBridgeUpgrade } from './admission';
+import { ExtensionAttestationVerifier } from './attestation';
+import type { ExtensionAttestationStatus } from './attestationPolicy';
 import {
   handleBridgeConnection,
   type LiveConnectionInfo,
@@ -24,7 +25,17 @@ import {
   BRIDGE_SUBPROTOCOL,
   MAX_WS_PAYLOAD_BYTES,
 } from './protocol';
+import { loadInstanceId } from './runtimeInstance';
+import type {
+  BridgeCredentialSnapshot,
+  BridgeStatusSnapshot,
+} from './runtimeTypes';
 import { BridgeUpgradeRateLimiter } from './upgradeRateLimiter';
+
+export type {
+  BridgeCredentialSnapshot,
+  BridgeStatusSnapshot,
+} from './runtimeTypes';
 
 /** 运行时创建选项 */
 export interface BridgeRuntimeOptions {
@@ -34,45 +45,12 @@ export interface BridgeRuntimeOptions {
   core: DownloadCore;
 }
 
-/** 操作员可见的状态快照 */
-export interface BridgeStatusSnapshot {
-  /** 是否启用 */
-  enabled: boolean;
-  /** 公开地址 */
-  publicUrl: string | null;
-  /** 服务实例标识 */
-  instanceId: string;
-  /** 凭证数量 */
-  credentials: number;
-  /** 待使用配对码数量 */
-  pendingPairingCodes: number;
-  /** 活动连接数量 */
-  liveConnections: number;
-}
-
-/** 对外凭证快照 */
-export interface BridgeCredentialSnapshot {
-  /** 凭证标识 */
-  credentialId: string;
-  /** 浏览器类型 */
-  browser: string;
-  /** 已验证来源 */
-  verifiedOrigin: string;
-  /** 安装标识 */
-  installationId: string;
-  /** 凭证状态 */
-  state: string;
-  /** 创建时间 */
-  createdAt: number;
-  /** 提交时间 */
-  committedAt: number | null;
-}
-
 /** 远程扩展桥运行时 */
 export class BridgeRuntime {
   private readonly nonceService = new NonceService();
   private readonly pairingCodes = new PairingCodeService();
   private readonly upgradeLimiter = new BridgeUpgradeRateLimiter();
+  private readonly attestation: ExtensionAttestationVerifier;
   private readonly handlers: MdxpHandlers;
   private readonly live = new Map<WebSocket, LiveConnectionInfo>();
   private wss: WebSocketServer | null = null;
@@ -89,6 +67,18 @@ export class BridgeRuntime {
     readonly instanceId: string,
     readonly credentials: CredentialStore,
   ) {
+    this.attestation = new ExtensionAttestationVerifier({
+      policy: config.remoteExtensionAttestation,
+      audit: (event) => {
+        logWarn('远程扩展 attestation 校验失败', {
+          origin: event.origin,
+          extensionId: event.extensionId,
+          keyId: event.keyId,
+          algorithm: event.algorithm,
+          reason: event.reason,
+        });
+      },
+    });
     this.handlers = createMdxpHandlers({ core, config });
   }
 
@@ -99,7 +89,11 @@ export class BridgeRuntime {
 
   /** 为公开路由签发一次性 nonce */
   issueNonce(): NonceIssueResult {
-    return this.nonceService.issue();
+    const issued = this.nonceService.issue();
+    if (issued.ok) {
+      this.attestation.trackNonce(issued.nonce);
+    }
+    return issued;
   }
 
   /** 状态快照，禁止包含密钥与配对码 */
@@ -111,6 +105,20 @@ export class BridgeRuntime {
       credentials: this.credentials.list().length,
       pendingPairingCodes: this.pairingCodes.pendingCount(),
       liveConnections: this.live.size,
+      attestation: this.attestation.status(),
+    };
+  }
+
+  /** 公开的 attestation 需求状态，不包含密钥信息 */
+  attestationDiscovery(): Pick<
+    ExtensionAttestationStatus,
+    'enabled' | 'required' | 'algorithms'
+  > {
+    const status = this.attestation.status();
+    return {
+      enabled: status.enabled,
+      required: status.required,
+      algorithms: status.algorithms,
     };
   }
 
@@ -190,6 +198,7 @@ export class BridgeRuntime {
           instanceId: this.instanceId,
           credentials: this.credentials,
           pairingCodes: this.pairingCodes,
+          attestation: this.attestation,
           handlers: this.handlers,
           live: this.live,
         });
@@ -216,23 +225,6 @@ export class BridgeRuntime {
     this.upgradeListener = null;
   }
 }
-
-/** 读取或创建持久化实例标识 */
-const loadInstanceId = async (directory: string): Promise<string> => {
-  await mkdir(directory, { recursive: true });
-  const filePath = join(directory, 'instance-id');
-  try {
-    const existing = (await readFile(filePath, 'utf8')).trim();
-    if (/^[A-Za-z0-9_-]{8,128}$/.test(existing)) {
-      return existing;
-    }
-  } catch {
-    // 首次启动或文件不可读时重新生成
-  }
-  const created = randomUUID();
-  await writeFile(filePath, created, { encoding: 'utf8', mode: 0o600 });
-  return created;
-};
 
 /**
  * 创建桥运行时，未启用时返回 null

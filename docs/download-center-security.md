@@ -55,6 +55,9 @@
 - `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 可配置准入白名单（逗号分隔），仅放行精确匹配的 `chrome-extension://<id>` 或 `moz-extension://<uuid>` 来源，其余返回 `403 origin-not-allowed`。默认空值表示不启用额外白名单以保持既有部署兼容，生产环境建议显式配置。
 - 远程扩展桥在 WebSocket 升级最前执行预认证限流：按 socket `remoteAddress` 维护滑动窗口，单 IP 每分钟 30 次、全局每分钟 300 次；单 IP 超限锁定 60 秒、全局超限锁定 30 秒，被拒绝时返回 `429 Too Many Requests` 与 `Retry-After`，不进入准入与握手。
 - 升级限流只使用 socket 的 `remoteAddress`，不读取 `X-Forwarded-For`，避免客户端伪造绕过；反向代理部署时该地址通常是代理地址，所有客户端共享同一配额，需要在代理层单独限流或保证来源地址透传。
+- 可选 attestation 通过环境变量配置受信 Ed25519 公钥（`YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS`）或 HMAC-SHA256 共享密钥（`YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET`）。配置后 `pairHello` 必须携带签名，签名覆盖服务端一次性 nonce、来源 Origin、扩展 ID 与时间戳；未配置时保持既有来源与 ID 校验并在状态中标记 `attestation.enabled=false`。
+- attestation 校验失败不会降级为无签名：未知密钥、伪造签名、时间窗超限、nonce 过期或重放分别返回 `attestationInvalid`、`attestationExpired`、`attestationReplayed`；同一来源窗口内连续失败达到上限后返回 `attestationRateLimited`，并通过结构化日志记录脱敏审计事件。
+- attestation nonce 由 `/bridge/nonce` 签发并登记，成功使用后保留防重放墓碑；过期 nonce 与墓碑定期清理。真实浏览器扩展安装与生产密钥未在仓库内实机验证，部署前需按 [`docs/download-center-bridge-protocol.md`](./download-center-bridge-protocol.md) 完成扩展端签名联调。
 
 ## 5. 插件与市场
 

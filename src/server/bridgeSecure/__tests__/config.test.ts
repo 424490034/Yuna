@@ -48,6 +48,45 @@ describe('远程扩展配置', () => {
     expect(config.bridgeDataDir).toBe(path.resolve(cwd, 'var/bridge'));
   });
 
+  it('默认不启用 attestation', () => {
+    const config = loadServerConfig({ env: {}, cwd });
+    expect(config.remoteExtensionAttestation).toBeUndefined();
+  });
+
+  it('解析受信公钥与共享密钥', () => {
+    const encoded = 'A'.repeat(43);
+    const config = loadServerConfig({
+      env: {
+        YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS: `primary=${encoded}`,
+        YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET: `shared=${encoded}`,
+      },
+      cwd,
+    });
+    expect(config.remoteExtensionAttestation).toEqual({
+      publicKeys: [{ keyId: 'primary', publicKey: encoded }],
+      sharedSecrets: [{ keyId: 'shared', secret: encoded }],
+    });
+  });
+
+  it('拒绝非法 attestation 公钥与过短共享密钥', () => {
+    expect(() =>
+      loadServerConfig({
+        env: {
+          YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS: 'primary=not-base64!',
+        },
+        cwd,
+      }),
+    ).toThrow('attestation 公钥不合法');
+    expect(() =>
+      loadServerConfig({
+        env: {
+          YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET: `shared=${'A'.repeat(22)}`,
+        },
+        cwd,
+      }),
+    ).toThrow('attestation 共享密钥至少 32 字节');
+  });
+
   it('启用但缺少公开地址时拒绝启动', () => {
     expect(() =>
       loadServerConfig({

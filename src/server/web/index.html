@@ -4,9 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Yuna Headless Server</title>
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('yuna.headless.theme');
+          var preference =
+            stored === 'light' || stored === 'dark' ? stored : 'system';
+          var resolved =
+            preference === 'system'
+              ? window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark'
+              : preference;
+          document.documentElement.setAttribute('data-theme', resolved);
+          document.documentElement.setAttribute(
+            'data-theme-preference',
+            preference,
+          );
+        } catch (_error) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      })();
+    </script>
     <link rel="stylesheet" href="./base.css" />
     <link rel="stylesheet" href="./components.css" />
     <link rel="stylesheet" href="./features.css" />
+    <script src="./theme.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -60,6 +83,14 @@
             <span class="status__dot"></span>
             <span id="engine-text">连接中</span>
           </div>
+          <label class="theme-field" for="theme-select">
+            <span class="theme-field__label">主题</span>
+            <select id="theme-select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </label>
           <span id="auth-user" class="badge" hidden></span>
           <button id="logout-button" class="button--ghost button--sm" type="button" hidden>
             退出
@@ -286,7 +317,14 @@
           </div>
 
           <div class="batch-bar">
-            <span id="task-selected-count" class="hint">未选择任务</span>
+            <span
+              id="task-selected-count"
+              class="hint"
+              role="status"
+              aria-live="polite"
+            >
+              未选择任务
+            </span>
             <div class="actions actions--wrap">
               <button id="batch-pause" class="button--ghost button--sm" type="button">
                 暂停
@@ -338,14 +376,30 @@
             </div>
           </div>
 
-          <div id="tasks-empty" class="empty" hidden>暂无任务</div>
+          <div
+            id="tasks-empty"
+            class="empty"
+            role="status"
+            aria-live="polite"
+            hidden
+          >
+            暂无任务
+          </div>
           <div
             class="table-wrap"
             role="region"
             aria-label="任务列表"
             tabindex="0"
           >
-            <table class="tasks" id="tasks-table">
+            <table
+              class="tasks"
+              id="tasks-table"
+              aria-rowcount="1"
+              aria-colcount="6"
+            >
+              <caption class="visually-hidden">
+                下载任务列表，包含名称、进度、大小、速度与操作
+              </caption>
               <thead>
                 <tr>
                   <th class="cell-select" scope="col">
@@ -375,7 +429,9 @@
             <button id="tasks-prev" class="button--ghost button--sm" type="button">
               上一页
             </button>
-            <span id="tasks-page-info" class="hint">第 1 / 1 页 · 共 0 条</span>
+            <span id="tasks-page-info" class="hint" aria-live="polite">
+              第 1 / 1 页 · 共 0 条
+            </span>
             <button id="tasks-next" class="button--ghost button--sm" type="button">
               下一页
             </button>
@@ -1349,6 +1405,7 @@
         aria-modal="true"
         aria-labelledby="modal-title"
         aria-describedby="modal-body"
+        tabindex="-1"
       >
         <div class="modal__head">
           <h3 id="modal-title"></h3>

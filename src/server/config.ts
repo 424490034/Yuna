@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import type { ServerConfig } from './core/types';
+import { parseRemoteExtensionAttestation } from './remoteExtensionAttestationConfig';
 import { loadAuthConfig, toPublicAuthConfig, type AuthConfig } from './auth/config';
 import { resolveHistoryDbPath } from './history/historyStore';
 import { loadNoticePolicy } from './notice/policy';
@@ -71,7 +72,6 @@ const CHROMIUM_EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
 /** Firefox 扩展标识：标准 8-4-4-4-12 十六进制 UUID */
 const FIREFOX_EXTENSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Headless 服务完整配置 */
 export interface HeadlessServerConfig extends ServerConfig {
   /** 认证配置 */
@@ -577,6 +577,7 @@ export const loadServerConfig = (
   const remoteExtensionAllowedOrigins = parseRemoteExtensionAllowedOrigins(
     env.YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS,
   );
+  const remoteExtensionAttestation = parseRemoteExtensionAttestation(env);
   const bridgeDataDir = path.resolve(
     cwd,
     (env.YUNA_BRIDGE_DATA_DIR || '').trim() ||
@@ -683,6 +684,7 @@ export const loadServerConfig = (
     remoteExtensionEnabled,
     remoteExtensionPublicUrl,
     remoteExtensionAllowedOrigins,
+    remoteExtensionAttestation,
     bridgeDataDir,
     cleanupEnabled,
     cleanupRetentionDays,
@@ -758,6 +760,24 @@ export const toPublicConfig = (config: ServerConfig): Record<string, unknown> =>
       enabled: config.remoteExtensionEnabled,
       publicUrl: config.remoteExtensionPublicUrl || null,
       allowedOrigins: config.remoteExtensionAllowedOrigins ?? [],
+      attestation: {
+        enabled: Boolean(config.remoteExtensionAttestation),
+        required: Boolean(config.remoteExtensionAttestation),
+        algorithms: config.remoteExtensionAttestation
+          ? [
+              ...(config.remoteExtensionAttestation.publicKeys.length > 0
+                ? ['ed25519']
+                : []),
+              ...(config.remoteExtensionAttestation.sharedSecrets.length > 0
+                ? ['hmac-sha256']
+                : []),
+            ]
+          : [],
+        trustedKeys: config.remoteExtensionAttestation
+          ? config.remoteExtensionAttestation.publicKeys.length +
+            config.remoteExtensionAttestation.sharedSecrets.length
+          : 0,
+      },
     },
     history: {
       file: config.historyFile,

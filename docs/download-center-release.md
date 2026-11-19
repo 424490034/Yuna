@@ -373,6 +373,42 @@ node scripts/verify-download-release.mjs --manifest "$ARCHIVE/release-manifest.j
 - 容器归档必须同时保留 `docker save` tar、其 SHA-256、`RepoDigests` 文本（未推送时写明 `unavailable`）与签名状态。
 - 未生成的 SBOM、digest、签名与 NAS 校验和不得用空文件、示例值或占位符充数；归档目录只放真实产物。
 
+### 4.8 安装包配置与安装/卸载校验
+
+静态配置与源码接线检查（只读，不执行安装）：
+
+```bash
+pnpm run verify:desktop-package
+```
+
+覆盖范围：
+
+- `package.json` 的 `yuna:`/`magnet:` 协议、各平台 `.torrent` 关联、`.yuna-workspace`、Linux MimeType、NSIS 向导模式、图标、许可页与额外资源。
+- `assets/installer.nsh` 的协议注册、`.torrent` OpenWithProgids、开发环境当前用户协议覆盖、卸载时按归属删除协议与清理原生消息主机/自启/打开方式。
+- 主进程单实例、第二实例转发、macOS `open-url`/`open-file`、托盘注册、开机自启默认关闭与开发环境协议保护。
+
+安装后或卸载后的只读探测（不修改系统）：
+
+```powershell
+# Windows：探测当前注册、卸载记录与自启残留
+pnpm run verify:desktop-install -- --expect probe --installer release/build/Yuna_Setup_0.0.3.exe --app-dir "C:\Program Files\Yuna"
+
+# 卸载完成后确认残留已清理
+pnpm run verify:desktop-install -- --expect removed --app-dir "C:\Program Files\Yuna"
+```
+
+```bash
+# macOS：检查应用包 Info.plist 与 LaunchAgents 残留
+pnpm run verify:desktop-install -- --app-dir /Applications/Yuna.app
+
+# Linux：检查桌面入口 MimeType、原生消息主机与默认处理器
+pnpm run verify:desktop-install -- --app-dir ./Yuna-0.0.3.AppImage
+```
+
+- Windows 检查系统（HKCR）与当前用户（HKCU）的 `yuna`/`magnet` 协议、`.torrent` OpenWithProgids、卸载记录、Run 自启值与安装目录；macOS 检查 `CFBundleURLTypes`、`CFBundleDocumentTypes`、LaunchAgents 与可选的 `codesign` 状态；Linux 检查用户级 `.desktop`、图标、原生消息主机与可选的 `xdg-mime` 结果。
+- 未提供路径的检查显示 `SKIP`，不得视为通过；`--require-signature` 仅在要求签名时把未签名视为失败。
+- 干净系统实机验收仍需人工完成：安装、首次启动、`yuna:`/`magnet:`/`.torrent` 唤起、第二实例聚焦、托盘与自启、卸载后注册表/Library/LaunchAgents/desktop 文件与安装目录无残留。本轮只执行静态校验与只读探测，`DC-MIG-090` 与 `DC-ACC-009` 保持未勾选。
+
 ## 5. 隐私说明与数据路径
 
 ### 5.1 数据落点
@@ -476,8 +512,11 @@ pnpm run rules:check
 pnpm run sbom
 node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('build/legal/sbom.spdx.json','utf8'));if(s.spdxVersion!=='SPDX-2.3'||!s.packages?.length)throw new Error('SBOM 无效');console.log('SBOM ok:',s.packages.length)"
 
-# 7. 校验协议、文件关联与安装器配置
+# 7. 校验协议、文件关联、安装器与运行时接线
 pnpm run verify:desktop-package
+
+# 7.1 安装后/卸载后只读探测（按平台提供路径；未提供路径的项显示 SKIP）
+pnpm run verify:desktop-install -- --expect probe
 
 # 8. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
 pnpm run package:preflight -- --win --x64
@@ -520,6 +559,7 @@ docker image inspect yuna-headless-server:0.0.3 --format '{{json .RepoDigests}}'
 
 | 项目 | 当前事实 | 交付要求 |
 | --- | --- | --- |
+| 桌面安装/卸载实机验收 | 已提供 `verify:desktop-package` 静态校验与 `verify:desktop-install` 只读探测；当前环境未在干净系统执行安装、唤起、卸载与残留复核 | 在各平台干净环境执行 4.8 的人工清单，并保存 `verify:desktop-install` 输出；完成前 `DC-MIG-090`、`DC-ACC-009` 不得勾选 |
 | 桌面代码签名与公证 | `mac.notarize=false`，Windows/Linux 无签名配置；`.erb/scripts/notarize.js` 在缺少 Apple 凭据时跳过 | 在生产分发前完成签名、公证与验证；在此之前发布说明需明确系统拦截风险 |
 | 桌面二进制 SBOM 覆盖 | Electron 运行时、`resources/bin`、`resources/binaries`、`filee`、daemon、CLI 与构建期 bundle 未形成独立 SPDX 条目 | 保持 `THIRD_PARTY_NOTICES.md` 与物料清单同步；如需完整 SPDX，需为二进制建立来源与许可证映射 |
 | Docker 镜像 SBOM 与许可证 | 构建脚本已生成 npm 与 Debian 系统包两套 SBOM；Docker daemon 不可用，未实机构建验证 | 发布时导出 `legal/` 并校验两份 SBOM；系统包许可证结论仍为 `NOASSERTION` |

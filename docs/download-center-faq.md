@@ -23,6 +23,7 @@
 | 插件装不上或命令不可用 | [第 10 节](#10-插件安装与使用失败) |
 | 需要提交日志或诊断信息 | [第 11 节](#11-日志与诊断信息导出) |
 | 直链预检显示未知或提示同名文件冲突 | [第 13 节](#13-直链预检与同名文件冲突) |
+| 键盘操作、焦点、主题或减少动效异常 | [第 17 节](#17-可访问性与主题) |
 
 Headless 常用环境变量：
 
@@ -117,6 +118,26 @@ docker compose logs --tail=200 aria2
 | 浏览器打不开 `17800` | 容器未启动、端口未映射、防火墙拦截 | 检查 `docker compose ps`、端口映射与防火墙 |
 | `pnpm` 提示 `Unsupported engine` | Node 版本低于 `24.15.0` | 升级 Node 后重新安装依赖 |
 | 容器内 `Cannot find module` | 依赖清单与构建上下文不一致 | 重新构建镜像；核对依赖清单与 `Dockerfile` |
+
+### 1.4 安装包校验与卸载残留
+
+```bash
+# 配置、NSIS 脚本与运行时接线（只读）
+pnpm run verify:desktop-package
+
+# 安装后/卸载后探测（未提供路径的项显示 SKIP）
+pnpm run verify:desktop-install -- --expect probe
+```
+
+| 现象 | 检查 | 处理 |
+| --- | --- | --- |
+| `yuna:`/`magnet:` 无法唤起 | `verify:desktop-install` 的 Windows 系统/当前用户协议、macOS `Info.plist`、Linux `.desktop` 检查 | 重新安装覆盖开发环境当前用户协议；macOS/Linux 检查桌面集成是否启用 |
+| `.torrent` 不在“打开方式”中 | Windows 检查 `.torrent` OpenWithProgids；macOS 检查 `CFBundleDocumentTypes`；Linux 检查 MimeType | 重新安装；仍缺失时保留 `verify:desktop-package` 失败项作为缺陷 |
+| 卸载后仍有注册表、LaunchAgents 或 `.desktop` | 卸载后运行 `--expect removed`，并提供 `--app-dir` | 记录残留键或文件；不要手写“已清理”结论 |
+| 第二次启动没有聚焦原窗口 | 运行 `verify:desktop-package` 的 `runtime-single-instance`/`runtime-second-instance` | 属于主进程接线缺失，需回到打包配置修复 |
+| 系统提示未签名 | `--require-signature` 会把未签名视为失败 | 当前安装包未签名；生产分发前需完成签名与公证 |
+
+`SKIP` 表示当前环境无法验证该项，不等同于通过。干净系统安装、唤起、托盘/自启与卸载残留仍需按[`docs/download-center-operations.md`](./download-center-operations.md) 的 2.5.1 人工清单执行并保存结果。
 
 ## 2. 引擎离线
 
@@ -567,6 +588,9 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 | `MEDIA_TASK_NOT_FOUND` / `MEDIA_TASK_CONFLICT` | 404/409 | 任务不存在或状态不允许；刷新后重试 |
 | `MEDIA_NETWORK` / `MEDIA_PARSE` / `MEDIA_LIMIT` | 400/500 | 清单或分片网络、解析、数量/大小超限 |
 | `PLUGIN_*` | 400/403/409/429 | 插件清单、引擎、签名、版本或命令问题；见第 10.2 节 |
+| `attestationRequired` / `attestationInvalid` | 配对帧 | 服务端已启用 attestation 但扩展未签名或签名/密钥不匹配；升级扩展并核对受信密钥 |
+| `attestationExpired` / `attestationReplayed` | 配对帧 | nonce 过期、时间窗超限或重放；重新申请 nonce 后配对 |
+| `attestationRateLimited` | 配对帧 | 同一来源 attestation 失败过多；等待锁定结束再试 |
 | `INVALID_TRACKERS` / `INVALID_BLACKLIST` | 400 | Tracker 或黑名单格式非法 |
 | `BLOCKED_OPTION` | 400 | 请求包含被禁止的 aria2 选项 |
 | `SETTINGS_PERSIST_FAILED` | 500 | 设置写入磁盘失败；检查数据目录权限与空间 |
@@ -693,7 +717,19 @@ Headless Web UI 不提供该预检面板；通过 API/CLI 添加任务仍按服�
 - 任务检查器活动图的缩放、平移、重置与限幅已通过 Jest 覆盖；Electron 桌面端明暗主题下的实机视觉核对尚未执行，交付前仍需在真实窗口中确认对比度、刻度与空态间距。
 - 本地扩展桥的 v2 握手、MBP1 信封与扩展客户端已完成代码与自动化测试；真实桌面端配合 Chrome/Edge/Firefox 扩展的实机配对、提交、换钥与撤销联调尚未执行，发布前需补一次完整实机验收。
 
-## 17. 相关文档
+## 17. 可访问性与主题
+
+Headless Web UI 支持键盘、主题与减少动效偏好，相关实现位于 `src/server/web`：
+
+- 顶部「跳到主要内容」链接在获得键盘焦点后显示；按 `Tab`/`Shift+Tab` 按页面顺序移动，主内容区带 `tabindex="-1"`，可用于跳过顶部工具栏。
+- 标签页支持 `ArrowLeft`/`ArrowRight`/`Home`/`End` 切换，焦点跟随当前标签；仅活动标签进入 Tab 序列，标签与面板通过 `aria-controls`/`aria-labelledby` 关联。
+- 打开弹窗后焦点进入弹窗并可循环，焦点移到弹窗外会被拉回；`Esc` 关闭弹窗，关闭后焦点回到触发按钮。任务表格外层滚动区域可聚焦，表头声明列语义，进度条使用 `progressbar` 与 `aria-valuenow`/`aria-valuetext`。
+- 顶部「主题」选择器支持「跟随系统」「浅色」「深色」，选择写入当前浏览器的 `localStorage`（键名 `yuna.headless.theme`），不写入服务端配置。跟随系统时使用 `prefers-color-scheme`，系统切换后无需刷新。
+- 键盘焦点使用 `:focus-visible` 焦点环；高对比度使用 `prefers-contrast: more`，强制颜色模式使用 `forced-colors: active`；`prefers-reduced-motion: reduce` 下动画与过渡缩短为近乎静止。
+- 若页面主题与系统不一致：先确认顶部主题选择为「跟随系统」，再检查浏览器或操作系统深浅色设置；若用鼠标点击看不到焦点环，这是 `:focus-visible` 的预期行为，改用键盘操作即可看到。
+- 边界：当前仅完成自动化结构、键盘与主题偏好测试，未在真实屏幕阅读器、Lighthouse 或 axe 中实测；发布验收前仍需补一次实机无障碍与对比度检查。
+
+## 18. 相关文档
 
 - 安装、部署、备份、TLS 与版本边界：[`docs/download-center-operations.md`](./download-center-operations.md)
 - Headless API、环境变量与安全模型：[`docs/headless-server.md`](./headless-server.md)

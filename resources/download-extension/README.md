@@ -97,4 +97,5 @@ Chromium 版使用 `debugger`、`tabs`、`tabGroups`、`scripting` 与 `<all_url
 
 - 远程模式需要服务器启用 YUNA_REMOTE_EXTENSION_ENABLED=1 并配置 YUNA_REMOTE_EXTENSION_PUBLIC_URL。
 - 生产环境必须使用受浏览器信任的 wss:// 证书。
+- 若服务端配置了 attestation 受信密钥，扩展需在 pairHello 携带覆盖 nonce、Origin、扩展 ID 与时间戳的 Ed25519/HMAC-SHA256 签名；载荷格式见 docs/download-center-bridge-protocol.md 第 6 节。当前扩展端签名接入尚未实机验证，未完成前不要在生产启用 attestation。
 - 远程配对与凭据存储在扩展本地；管理员可在服务端撤销。

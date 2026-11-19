@@ -77,7 +77,49 @@ magic(4)="MBP1" | version(1) | direction(1) | epoch(2)
 | 4110 | `unsupported-protocol-version` | 握手版本不受支持 |
 | 4111 | `too-many-failures` | 失败次数过多 |
 
-## 6. 验收边界
+## 6. 远程桥 attestation
+
+远程桥（`/bridge/pair`）在来源白名单、扩展 ID 绑定与升级限流之上支持可选 attestation。只有服务端配置了受信密钥时才启用；未配置时沿用既有校验，`/api/bridge/status` 与 `/bridge/discovery` 明确返回 `attestation.enabled=false`。
+
+配置项：
+
+- `YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS`：逗号分隔的 `keyId=base64url(32 字节 Ed25519 原始公钥)`。
+- `YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET`：逗号分隔的 `keyId=base64url(至少 32 字节)`，用于 HMAC-SHA256。
+- 两种密钥可同时配置；配置后 `pairHello` 必须携带 `attestation`，不会回退到无签名模式。
+
+`pairHello` 新增可选字段：
+
+```json
+{
+  "type": "pairHello",
+  "protocolVersion": 1,
+  "browser": "chromium",
+  "claimedExtensionId": "<来源主机>",
+  "clientInstallationId": "<安装标识>",
+  "attestation": {
+    "algorithm": "ed25519",
+    "keyId": "primary",
+    "timestampMs": 1700000000000,
+    "signature": "<base64url>"
+  }
+}
+```
+
+签名载荷按以下顺序以 `\n` 连接，扩展端与测试共用同一规范：
+
+```text
+yuna-extension-attestation.v1
+nonce=<本次 /bridge/nonce 签发的 nonce>
+origin=<已验证扩展 Origin>
+extensionId=<来源主机扩展 ID>
+timestampMs=<毫秒时间戳>
+```
+
+服务端校验顺序为：来源与扩展 ID 绑定、签名算法与密钥、nonce 签发记录与重放墓碑、时间窗（±120 秒）、签名。失败返回 `pairError`：`attestationRequired`、`attestationInvalid`、`attestationExpired`、`attestationReplayed`、`attestationRateLimited`，未知密钥与伪造签名不会静默降级。失败按来源每分钟 5 次触发 30 秒锁定，并写入脱敏结构化日志。
+
+验收边界：服务端签名、nonce 重放/过期、来源与 ID 绑定、未配置降级、失败限流均有自动化测试；真实浏览器扩展签名接入与生产密钥联调仍需在发布前于实机完成（当前保留待办）。
+
+## 7. 验收边界
 
 - 自动化覆盖：握手成功、错误密钥、MBP1 加解密与篡改、重放、时间戳过期、帧上限换钥、撤销断开、旧子协议拒绝。
 - 真实桌面端与 Chrome/Edge/Firefox 扩展的实机联调尚未在本变更中执行；发布前需在明暗主题无关的桌面环境完成一次配对、提交、撤销与旧扩展拒绝验证。

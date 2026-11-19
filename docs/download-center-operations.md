@@ -37,7 +37,7 @@ pnpm run package:linux
 - Windows 文件名固定为 `Yuna_Setup_<version>.exe`；macOS 与 Linux 使用 electron-builder 默认命名，以实际文件为准。
 - macOS 包需在 macOS 上生成；其余目标建议在对应系统构建。
 - 只做资源检查而不打包时使用 `pnpm run package:preflight -- --win --x64`。
-- 打包前校验协议、文件关联、NSIS 与额外资源：`pnpm run verify:desktop-package`；该命令只校验 `package.json` 配置，不替代干净系统安装/卸载验收。
+- 打包前校验协议、文件关联、NSIS、额外资源、安装器注册/清理与运行时接线：`pnpm run verify:desktop-package`；安装后或卸载后使用 `pnpm run verify:desktop-install` 做只读探测。两条命令都不替代干净系统人工验收。
 - 当前未配置代码签名与公证；生产分发前需完成签名，详见 [`docs/download-center-release.md`](./download-center-release.md) 第 8 节。
 
 ### 2.2 Windows
@@ -45,14 +45,16 @@ pnpm run package:linux
 1. 运行 `Yuna_Setup_<version>.exe`，按向导选择安装目录。
 2. 安装程序为 `perMachine` 模式，需要管理员权限；安装界面语言为简体中文，并展示 `assets/license.zh_CN.rtf`。
 3. 安装完成后从开始菜单或桌面快捷方式启动。
-4. 安装程序注册 `magnet:`、`yuna:` 协议，以及 `.torrent`、`.yuna-workspace` 文件关联。
+4. 安装程序注册 `magnet:`、`yuna:` 协议，`.torrent` 写入 OpenWithProgids，并关联 `.yuna-workspace`；若开发环境曾写入当前用户 `yuna` 协议，安装会将其覆盖到本次安装目录。
 5. 卸载通过「设置 → 应用 → 已安装的应用」执行。卸载默认不会删除 `%APPDATA%\Yuna`，需要彻底清理时手动删除该目录。
+6. 卸载完成后执行 `pnpm run verify:desktop-install -- --expect removed --app-dir "<安装目录>"`，确认协议、OpenWithProgids、卸载记录、自启项与安装目录无残留。
 
 ### 2.3 macOS
 
 1. 打开 DMG，把 Yuna 拖入「应用程序」。
 2. 当前 `mac.notarize=false` 且未配置签名，Gatekeeper 会拦截首次启动；发布方完成签名与公证前，不建议用于生产分发。
-3. 卸载为退出应用后把 Yuna 从「应用程序」移到废纸篓；用户数据仍保留在 `~/Library/Application Support/Yuna`。
+3. 安装后可用 `pnpm run verify:desktop-install -- --app-dir /Applications/Yuna.app` 检查 `Info.plist` 的 `yuna:`/`magnet:` 声明、`.torrent` 文档类型与 `LaunchAgents` 残留。
+4. 卸载为退出应用后把 Yuna 从「应用程序」移到废纸篓；用户数据仍保留在 `~/Library/Application Support/Yuna`。卸载后可追加 `--expect removed` 复核应用包与 LaunchAgents 是否清理。
 
 ### 2.4 Linux
 
@@ -67,6 +69,7 @@ chmod +x Yuna-<version>.AppImage
 - 桌面入口的可执行路径优先取 `APPIMAGE` 环境变量，其次取当前可执行文件路径；非 AppImage 的 Linux 安装包同样可安装，但状态会标明为安装包运行形态。
 - 卸载桌面集成只删除本项目记录的文件与原生主机登记，不删除 `~/.config/Yuna` 用户数据。
 - 卸载为删除 AppImage 文件；用户数据保留在 `~/.config/Yuna`。
+- 可用 `pnpm run verify:desktop-install -- --app-dir ./Yuna-<version>.AppImage` 检查用户级 `.desktop` 的 MimeType、原生消息主机与可选的 `xdg-mime` 默认处理器；卸载后追加 `--expect removed` 复核残留。
 
 ### 2.5 首次使用检查
 
@@ -93,6 +96,37 @@ chmod +x Yuna-<version>.AppImage
 - `download-plugins/`：插件市场源与缓存。
 - `config.json` 的 `DOWNLOAD_ONBOARDING_STORE`：独立引导完成记录；删除该键并重启可重新触发首次引导。
 - 下载文件默认写入系统下载目录，新建任务时可改到其他可写目录。
+
+### 2.5.1 安装包校验与卸载验收
+
+自动化命令（只读，不执行安装）：
+
+```bash
+# 配置、installer.nsh、运行时接线
+pnpm run verify:desktop-package
+
+# 安装后/卸载后探测；未提供路径的项显示 SKIP
+pnpm run verify:desktop-install -- --expect probe
+```
+
+平台差异：
+
+| 平台 | 只读探测内容 | 建议参数 |
+| --- | --- | --- |
+| Windows | 系统（HKCR）与当前用户（HKCU）的 `yuna`/`magnet` 协议、`.torrent` OpenWithProgids、卸载记录、Run 自启值、安装目录与 `yuna.exe` | `--installer <exe> --app-dir <安装目录>`；卸载后 `--expect removed` |
+| macOS | `Info.plist` 协议与文档类型、`LaunchAgents`、可选的 `codesign` 状态 | `--app-dir /Applications/Yuna.app`；DMG 需先挂载或安装 |
+| Linux | 用户级 `.desktop` MimeType、图标、原生消息主机、可选的 `xdg-mime` | `--app-dir <AppImage>`；卸载后 `--expect removed` |
+
+干净系统人工清单（必须在各平台实际执行并保存输出）：
+
+- [ ] 使用管理员权限完成安装，首次启动进入主窗口。
+- [ ] `yuna://`、`magnet:` 与双击 `.torrent` 均可唤起并进入下载入口。
+- [ ] 已运行时再次触发上述入口，第二实例不新开进程，原窗口聚焦并接收任务。
+- [ ] 托盘图标可打开主窗口；在设置中开启自启后，重新登录系统可隐藏启动，关闭自启后对应启动项消失。
+- [ ] 卸载后 `verify:desktop-install -- --expect removed` 无失败项，注册表、`~/Library/LaunchAgents`、用户级 `.desktop` 与安装目录无本项目残留。
+- [ ] 卸载保留的用户数据目录只在明确需要彻底清理时手动删除。
+
+当前环境只完成静态校验与只读探测，以上 `[ ]` 项未执行，不得在发布记录中写成实机通过。
 
 ### 2.6 便携模式与数据目录切换
 
@@ -159,6 +193,8 @@ YUNA_PORTABLE_DIR=/media/usb/yuna-data ./Yuna-<version>.AppImage
 - 本地受信扩展可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 配置（逗号或分号分隔）；未配置时读取原生主机清单与已配对客户端。列表仍为空时保留格式、来源绑定与人工确认兼容，生产环境建议显式配置。
 - 配对卡片展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准时会再次校验来源，未知或伪造来源返回 `403 EXTENSION_REJECTED`/`ORIGIN_REJECTED`。旧客户端缺少身份字段时不会静默放行。
 - 远程扩展桥只接受 Chromium 与 Firefox 来源格式，未登记 Safari 来源；远程配对帧声明的扩展 ID 必须等于来源主机，Firefox 需使用来源 UUID。
+- 远程扩展 attestation 为可选项：配置 `YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS` 或 `YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET` 后强制校验签名；未配置时状态接口返回 `attestation.enabled=false` 并沿用既有来源/ID 校验。`attestationRequired`/`attestationInvalid` 表示扩展未升级或密钥不匹配，`attestationExpired`/`attestationReplayed` 表示 nonce 或时间窗问题，`attestationRateLimited` 表示同一来源失败过多，需要等待锁定结束并核对密钥配置。
+- 配置或轮换 attestation 密钥后必须重启 Headless 服务；密钥仅接受明文配置的 base64url 值，禁止写入日志或状态接口。真实扩展签名与生产密钥联调未在仓库内实机验证，上线前需完成联调。
 - Safari 不在本次验收范围；未来接入所需工作见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)，发布口径见 [`docs/download-center-release.md`](./download-center-release.md) 第 1.1 节。
 - 排障时不要把 Safari 扩展缺失归因于安装失败：当前交付本身不提供该产物。
 
@@ -889,6 +925,16 @@ df -h .
 - Web 端或无桌面窗口环境自动回退到旧 Modal；两者共用 `AddTaskDialog` 表单与提交逻辑。
 - 验收边界：Jest 已覆盖窗口参数、重复打开、结构化行增删/校验、URL 行内错误与提交计划回归；当前环境未启动 Electron，窗口尺寸、父子层级和明暗主题需在桌面端实机补验。
 
+### 9.3 Web UI 无障碍与主题
+
+Web UI 的键盘、焦点与主题行为约定如下，便于远程排障：
+
+- 键盘：`Tab`/`Shift+Tab` 遍历；顶部跳过链接进入主内容；标签页使用 `ArrowLeft`/`ArrowRight`/`Home`/`End`；表格滚动区域可单独聚焦；弹窗内 `Tab` 循环、`Esc` 关闭并恢复触发按钮焦点。
+- 主题：顶部「主题」选择「跟随系统」「浅色」「深色」，偏好保存在浏览器 `localStorage` 的 `yuna.headless.theme`；「跟随系统」使用 `prefers-color-scheme`，无需重启服务。
+- 对比度与动效：`prefers-contrast: more` 提高边框与次级文字对比度，`forced-colors: active` 使用系统高对比颜色；`prefers-reduced-motion: reduce` 下动画与过渡降为近乎静止。
+- 若远程浏览器主题不跟随系统：确认主题选择不是固定浅色/深色，再检查浏览器外观设置；主题仅影响当前浏览器，不影响其他客户端或服务端行为。
+- 验收边界：Jest 已覆盖标签键盘切换、弹窗焦点圈定/恢复、表格与进度条 ARIA、主题偏好与减少动效样式；真实屏幕阅读器、Lighthouse 与 axe 对比度实测尚未执行，发布前仍需实机补验。
+
 ## 10. 版本边界与已知限制
 
 ### 10.1 工具链版本
@@ -929,6 +975,7 @@ df -h .
 - 桌面端静默时段支持跨午夜，静默时仍写站内通知、只跳过系统弹窗并记录原因；系统级勿扰/专注模式未接入，免打扰请使用应用内静默时段。
 - 桌面安装包未签名/未公证；Docker 镜像在 `/app/legal/` 生成 npm SBOM、许可证清单，以及基于 `dpkg-query` 的系统包 SBOM（覆盖基础镜像 `apt` 系统包与 aria2）；系统包许可证结论为 `NOASSERTION`。桌面 Electron 与随包二进制仍无独立 SPDX 条目，镜像 digest、镜像签名与代码签名仍待接入；见 [`docs/download-center-release.md`](./download-center-release.md) 的「2.6 SBOM 覆盖矩阵」「3.5 系统包 SBOM 生成边界」「4.6 签名与公证占位」。
 - 任务检查器活动图缩放、拖拽平移与重置已通过 Jest 覆盖；Electron 明暗主题实机视觉核对未执行，发布前需在真实窗口补验对比度与文字间距。
+- Headless Web UI 已支持跟随系统与手动浅色/深色主题、减少动效、高对比度与强制颜色媒体查询；屏幕阅读器、Lighthouse 与 axe 实测尚未执行（`DC-MIG-101`），发布前需补验。
 - Docker 镜像不含 FFmpeg，媒体合并需自行提供。
 - 浏览器扩展只支持 Chrome、Edge、Firefox；Safari 未接入，详见第 2.7 节。
 - NAS 模式不启用内置 TLS，由平台网关终止。

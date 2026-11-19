@@ -34,14 +34,27 @@
     if (busy) {
       button.dataset.idleText = button.textContent;
       button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
       button.textContent = busyText || '处理中';
       return;
     }
     button.disabled = false;
+    button.removeAttribute('aria-busy');
     if (button.dataset.idleText) {
       button.textContent = button.dataset.idleText;
       delete button.dataset.idleText;
     }
+  }
+
+  /**
+   * 设置任务表格忙碌状态
+   * @param busy 是否忙碌
+   */
+  function setTableBusy(busy) {
+    if (!elements.table) {
+      return;
+    }
+    elements.table.setAttribute('aria-busy', busy ? 'true' : 'false');
   }
 
   /**
@@ -385,6 +398,7 @@
     if (!config.silent) {
       ui.clearError(elements.tasksError);
     }
+    setTableBusy(true);
     try {
       var payload = await ctx.api.request(buildTasksQuery());
       var list = payload && Array.isArray(payload.tasks) ? payload.tasks : [];
@@ -407,6 +421,8 @@
       elements.table.hidden = true;
       updatePagination();
       ctx.reportError(error, elements.tasksError, '加载任务失败');
+    } finally {
+      setTableBusy(false);
     }
   }
 

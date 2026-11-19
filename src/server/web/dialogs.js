@@ -8,6 +8,7 @@
   var actionsNode = null;
   var closeNode = null;
   var backdropNode = null;
+  var panelNode = null;
   var onCloseHandler = null;
   var lastFocused = null;
 
@@ -23,7 +24,42 @@
     if (!modal) {
       return [];
     }
-    return Array.prototype.slice.call(modal.querySelectorAll(FOCUSABLE));
+    return Array.prototype.slice
+      .call(modal.querySelectorAll(FOCUSABLE))
+      .filter(function (node) {
+        return !node.closest('[hidden]');
+      });
+  }
+
+  /**
+   * 将焦点收回弹窗
+   */
+  function pullFocusIntoModal() {
+    var items = focusableElements();
+    var target = items.length > 0 ? items[0] : panelNode;
+    if (target && typeof target.focus === 'function') {
+      target.focus();
+    }
+  }
+
+  /**
+   * 恢复打开弹窗前的焦点
+   */
+  function restoreFocus() {
+    if (
+      lastFocused &&
+      lastFocused.isConnected &&
+      !lastFocused.disabled &&
+      !lastFocused.closest('[hidden]') &&
+      typeof lastFocused.focus === 'function'
+    ) {
+      lastFocused.focus();
+      return;
+    }
+    var main = document.getElementById('main-content');
+    if (main && typeof main.focus === 'function') {
+      main.focus();
+    }
   }
 
   /**
@@ -39,11 +75,20 @@
     actionsNode = document.getElementById('modal-actions');
     closeNode = document.getElementById('modal-close');
     backdropNode = document.getElementById('modal-backdrop');
+    panelNode = modal.querySelector('.modal__panel');
     closeNode.addEventListener('click', function () {
       close();
     });
     backdropNode.addEventListener('click', function () {
       close();
+    });
+    document.addEventListener('focusin', function (event) {
+      if (!modal || modal.hidden || !panelNode) {
+        return;
+      }
+      if (!panelNode.contains(event.target)) {
+        pullFocusIntoModal();
+      }
     });
     document.addEventListener('keydown', function (event) {
       if (!modal || modal.hidden) {
@@ -60,10 +105,16 @@
       var items = focusableElements();
       if (items.length === 0) {
         event.preventDefault();
+        pullFocusIntoModal();
         return;
       }
       var first = items[0];
       var last = items[items.length - 1];
+      if (!panelNode.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+        return;
+      }
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
@@ -87,9 +138,7 @@
     titleNode.textContent = '';
     bodyNode.textContent = '';
     actionsNode.textContent = '';
-    if (lastFocused && typeof lastFocused.focus === 'function') {
-      lastFocused.focus();
-    }
+    restoreFocus();
     lastFocused = null;
     var handler = onCloseHandler;
     onCloseHandler = null;
@@ -133,10 +182,7 @@
         config.focus.focus();
         return;
       }
-      var items = focusableElements();
-      if (items.length > 0) {
-        items[0].focus();
-      }
+      pullFocusIntoModal();
     }, 0);
   }
 

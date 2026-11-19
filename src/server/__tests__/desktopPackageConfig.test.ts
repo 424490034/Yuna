@@ -50,4 +50,55 @@ describe('桌面安装包配置校验', () => {
         ?.ok,
     ).toBe(false);
   });
+
+  it('NSIS 不是向导式安装或不允许改目录时失败', async () => {
+    const pkg = await loadPackage();
+    const build = pkg.build as Record<string, unknown>;
+    const nsis = build.nsis as Record<string, unknown>;
+    nsis.oneClick = true;
+    nsis.allowToChangeInstallationDirectory = false;
+    const checks = verifyDesktopPackageConfig(pkg);
+    expect(checks.find((item) => item.id === 'nsis-one-click')?.ok).toBe(false);
+    expect(checks.find((item) => item.id === 'nsis-change-dir')?.ok).toBe(
+      false,
+    );
+  });
+
+  it('Windows 可执行名不是 yuna 时失败', async () => {
+    const pkg = await loadPackage();
+    const build = pkg.build as Record<string, unknown>;
+    const win = build.win as Record<string, unknown>;
+    win.executableName = 'other';
+    const checks = verifyDesktopPackageConfig(pkg);
+    expect(
+      checks.find((item) => item.id === 'win-executable-name')?.ok,
+    ).toBe(false);
+  });
+
+  it('NSIS include 文件缺失时失败', async () => {
+    const pkg = await loadPackage();
+    const build = pkg.build as Record<string, unknown>;
+    const nsis = build.nsis as Record<string, unknown>;
+    nsis.include = './assets/not-found.nsh';
+    const checks = verifyDesktopPackageConfig(pkg, {
+      rootDir: process.cwd(),
+    });
+    expect(
+      checks.find((item) => item.id === 'nsis-include-exists')?.ok,
+    ).toBe(false);
+  });
+
+  it('macOS torrent 缺少 MIME 类型时失败', async () => {
+    const pkg = await loadPackage();
+    const build = pkg.build as Record<string, unknown>;
+    const mac = build.mac as Record<string, unknown>;
+    const associations = mac.fileAssociations as Array<
+      Record<string, unknown>
+    >;
+    delete associations[0].mimeType;
+    const checks = verifyDesktopPackageConfig(pkg);
+    expect(checks.find((item) => item.id === 'mac-torrent-mime')?.ok).toBe(
+      false,
+    );
+  });
 });

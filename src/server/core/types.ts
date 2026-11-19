@@ -515,6 +515,30 @@ export interface DirectoryPolicy {
 }
 
 /** 服务端完整配置 */
+/** 远程扩展 attestation 受信公钥 */
+export interface RemoteExtensionAttestationPublicKey {
+  /** 密钥标识 */
+  keyId: string;
+  /** Ed25519 原始公钥（base64url） */
+  publicKey: string;
+}
+
+/** 远程扩展 attestation 受信共享密钥 */
+export interface RemoteExtensionAttestationSharedSecret {
+  /** 密钥标识 */
+  keyId: string;
+  /** HMAC-SHA256 共享密钥（base64url） */
+  secret: string;
+}
+
+/** 远程扩展 attestation 策略，配置后强制校验签名 */
+export interface RemoteExtensionAttestationPolicy {
+  /** 受信 Ed25519 公钥 */
+  publicKeys: RemoteExtensionAttestationPublicKey[];
+  /** 受信 HMAC-SHA256 共享密钥 */
+  sharedSecrets: RemoteExtensionAttestationSharedSecret[];
+}
+
 export interface ServerConfig {
   /** 监听地址 */
   host: string;
@@ -586,6 +610,8 @@ export interface ServerConfig {
   remoteExtensionPublicUrl: string;
   /** 远程扩展准入来源白名单，空数组表示不启用额外限制 */
   remoteExtensionAllowedOrigins?: string[];
+  /** 远程扩展 attestation 策略，未配置时保持既有行为 */
+  remoteExtensionAttestation?: RemoteExtensionAttestationPolicy;
   /** 桥接数据目录 */
   bridgeDataDir: string;
   /** 是否启用残留清理 */

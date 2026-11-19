@@ -2955,10 +2955,21 @@ components:
             allowedSchemes: { type: array, items: { type: string } }
         remoteExtension:
           type: object
-          required: [enabled, publicUrl]
+          required: [enabled, publicUrl, allowedOrigins, attestation]
           properties:
             enabled: { type: boolean }
             publicUrl: { type: [string, 'null'] }
+            allowedOrigins: { type: array, items: { type: string } }
+            attestation:
+              type: object
+              required: [enabled, required, algorithms, trustedKeys]
+              properties:
+                enabled: { type: boolean }
+                required: { type: boolean }
+                algorithms:
+                  type: array
+                  items: { type: string, enum: [ed25519, hmac-sha256] }
+                trustedKeys: { type: integer }
         history:
           type: object
           required: [file, dbFile, maxRecords, pollMs]

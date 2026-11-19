@@ -333,11 +333,14 @@ node tools/download-cli/bin/yuna-download.js list --remote --host nas.local --po
 YUNA_REMOTE_EXTENSION_ENABLED=1 \
 YUNA_REMOTE_EXTENSION_PUBLIC_URL=wss://nas.example.com \
 YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS=chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS=primary=<32字节Ed25519公钥base64url> \
 YUNA_BRIDGE_DATA_DIR=/config/bridge \
 pnpm server:start
 ```
 
 `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 为可选精确白名单，逗号分隔；为空时不启用额外限制以保持兼容，生产环境建议显式配置。仅接受 32 位 `[a-p]` 的 `chrome-extension://` 与标准 UUID 的 `moz-extension://`，带路径、查询、片段、端口或用户信息的来源会被拒绝。配对帧中的扩展 ID 必须与已验证来源主机一致；Firefox 扩展需提交来源 UUID，旧版清单别名会被拒绝并要求升级后重新配对。
+
+`YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS` 与 `YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET` 为可选 attestation 受信密钥。配置后 `pairHello` 必须携带覆盖 nonce、Origin、扩展 ID 与时间戳的签名；失败返回 `attestationRequired`/`attestationInvalid`/`attestationExpired`/`attestationReplayed`/`attestationRateLimited`，不会静默降级。未配置时 `GET /api/bridge/status` 的 `attestation.enabled` 为 `false`，保持既有行为。签名载荷与扩展端契约见 [`docs/download-center-bridge-protocol.md`](./download-center-bridge-protocol.md) 第 6 节；生产密钥与真实扩展实机联调仍需发布前完成。
 
 操作员先创建一次性配对码：
 
@@ -750,6 +753,8 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_REMOTE_EXTENSION_ENABLED` | `false` | 是否启用远程浏览器扩展 WSS 安全桥 |
 | `YUNA_REMOTE_EXTENSION_PUBLIC_URL` | 空 | 公开 ws/wss 地址；启用远程桥时必填 |
 | `YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` | 空 | 扩展来源精确白名单，逗号分隔；为空时不启用额外限制 |
+| `YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS` | 空 | Ed25519 受信公钥，逗号分隔 `keyId=base64url`；配置后强制签名 |
+| `YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET` | 空 | HMAC-SHA256 受信密钥，逗号分隔 `keyId=base64url`，至少 32 字节 |
 | `YUNA_BRIDGE_DATA_DIR` | `$YUNA_DATA_DIR/bridge` | 远程桥实例与凭据目录 |
 | `YUNA_DOWNLOAD_DIR` | `./downloads` | 默认下载目录 |
 | `YUNA_ALLOWED_DIRS` | 默认目录 | 允许写入的目录白名单，逗号分隔 |
@@ -806,7 +811,7 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 > 文件日志与诊断包：启用 `YUNA_LOG_FILE` 后，结构化 JSON 日志在写入文件时仍复用同一套脱敏规则；达到 `YUNA_LOG_MAX_BYTES` 时轮转为 `server.log.1`、`server.log.2`…，超过 `YUNA_LOG_MAX_FILES` 的最旧文件被删除。写入失败只告警并降级控制台，不影响请求处理。`GET /api/diagnostics` 以附件形式返回 JSON 诊断包，日志尾部会再次脱敏，配置摘要不包含令牌、RPC 密钥或 Cookie；`GET /api/metrics` 返回稳定 JSON 指标，便于外部监控采集。两个接口均要求 operator/admin。
 
-Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌换取 HttpOnly 会话 Cookie、OIDC 跳转、LDAP 用户名/密码登录、退出登录，浏览器不再保存访问令牌；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态；支持跳转主内容、方向键切换标签、弹窗焦点圈定与恢复、可见焦点环、减少动效与高对比度媒体查询。
+Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、设置六个业务分区，并提供登录门与管理员分区：支持操作员令牌换取 HttpOnly 会话 Cookie、OIDC 跳转、LDAP 用户名/密码登录、退出登录，浏览器不再保存访问令牌；operator/admin 可查看用户与角色、会话撤销、审计日志。业务分区支持批量暂停/恢复/移动/重下/停止做种/删除文件、BT 文件选择、目录浏览、通知筛选与已读、插件安装/更新/启停/卸载/命令/诊断，以及代理、Tracker、限速、NAT/GeoIP 设置写入与诊断入口；所有操作按钮在请求期间保持禁用并显示处理中状态；支持跳转主内容、方向键切换标签、弹窗焦点圈定与恢复、可见焦点环、减少动效与高对比度媒体查询，并支持明暗/系统主题跟随与浏览器内主题选择持久化。
 
 ## 5. 安全模型
 

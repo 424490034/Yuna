@@ -32,6 +32,12 @@ const loadBody = (): void => {
 interface WebUiShape {
   /** 构建任务行 */
   buildTaskRow: (task: TaskDto, selected: boolean) => HTMLTableRowElement;
+  /** 渲染任务列表 */
+  renderTasks: (
+    elements: { tbody: HTMLElement; empty: HTMLElement; table: HTMLElement },
+    tasks: TaskDto[],
+    selected?: Set<string>,
+  ) => void;
 }
 
 /**
@@ -114,6 +120,27 @@ describe('web ui 响应式样式', () => {
     );
   });
 
+  it('明暗主题跟随系统并支持手动覆盖', () => {
+    const base = readWebFile('base.css');
+    expect(base).toContain('color-scheme: dark');
+    expect(base).toContain(":root[data-theme='light']");
+    expect(base).toContain('color-scheme: light');
+    expect(base).toContain('@media (prefers-color-scheme: light)');
+    expect(base).toMatch(
+      /@media \(prefers-color-scheme: light\)[\s\S]*?:root:not\(\[data-theme\]\)/,
+    );
+  });
+
+  it('减少动效与强制颜色模式媒体查询生效', () => {
+    const base = readWebFile('base.css');
+    expect(base).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(base).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?transition-duration: 0\.01ms/,
+    );
+    expect(base).toContain('@media (forced-colors: active)');
+    expect(base).toMatch(/@media \(forced-colors: active\)[\s\S]*?Highlight/);
+  });
+
   it('组件与特性样式沿用 CSS 颜色变量', () => {
     expect(readWebFile('components.css')).not.toMatch(
       /#[0-9a-fA-F]{3,8}\b|rgba?\(/,
@@ -166,10 +193,38 @@ describe('web ui 无障碍结构', () => {
     expect(tableWrap?.getAttribute('role')).toBe('region');
     expect(tableWrap?.getAttribute('aria-label')).toBe('任务列表');
     expect(tableWrap?.getAttribute('tabindex')).toBe('0');
+    const table = document.getElementById('tasks-table');
+    expect(table?.getAttribute('aria-rowcount')).toBe('1');
+    expect(table?.getAttribute('aria-colcount')).toBe('6');
+    expect(table?.querySelector('caption')?.textContent).toContain(
+      '下载任务列表',
+    );
     const headers = Array.from(document.querySelectorAll('#tasks-table th'));
     expect(headers).toHaveLength(6);
     headers.forEach((header) => {
       expect(header.getAttribute('scope')).toBe('col');
+    });
+  });
+
+  it('主题选择器提供系统、浅色与深色三种偏好', () => {
+    const select = document.getElementById('theme-select');
+    expect(select?.tagName).toBe('SELECT');
+    expect(select?.closest('label')?.textContent).toContain('主题');
+    const values = Array.from(
+      select?.querySelectorAll('option') || [],
+    ).map((option) => option.getAttribute('value'));
+    expect(values).toEqual(['system', 'light', 'dark']);
+  });
+
+  it('页面 id 唯一且每个标签页都能找到对应面板', () => {
+    const ids = Array.from(document.querySelectorAll('[id]')).map(
+      (node) => node.id,
+    );
+    expect(new Set(ids).size).toBe(ids.length);
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    tabs.forEach((tab) => {
+      const panelId = tab.getAttribute('aria-controls') || '';
+      expect(document.getElementById(panelId)).not.toBeNull();
     });
   });
 
@@ -191,6 +246,7 @@ describe('web ui 无障碍结构', () => {
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
     expect(dialog?.getAttribute('aria-labelledby')).toBe('modal-title');
     expect(dialog?.getAttribute('aria-describedby')).toBe('modal-body');
+    expect(dialog?.getAttribute('tabindex')).toBe('-1');
   });
 });
 
@@ -218,5 +274,27 @@ describe('web ui 动态元素无障碍属性', () => {
     buttons.forEach((button) => {
       expect(button.getAttribute('aria-label')).toContain('demo.zip');
     });
+  });
+
+  it('未知进度不声明 aria-valuenow 并提供未知文本', () => {
+    const row = ui.buildTaskRow(
+      { ...createTask(), progress: null as unknown as number },
+      false,
+    );
+    const progress = row.querySelector('.progress');
+    expect(progress?.getAttribute('role')).toBe('progressbar');
+    expect(progress?.hasAttribute('aria-valuenow')).toBe(false);
+    expect(progress?.getAttribute('aria-valuetext')).toBe('未知');
+  });
+
+  it('渲染任务列表同步表格行数语义', () => {
+    const tbody = document.createElement('tbody');
+    const empty = document.createElement('div');
+    const table = document.createElement('table');
+    ui.renderTasks({ tbody, empty, table }, [createTask(), createTask()]);
+    expect(table.getAttribute('aria-rowcount')).toBe('3');
+    expect(table.getAttribute('aria-colcount')).toBe('6');
+    ui.renderTasks({ tbody, empty, table }, []);
+    expect(table.getAttribute('aria-rowcount')).toBe('1');
   });
 });

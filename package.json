@@ -106,6 +106,7 @@
     "bench:download-center": "tsx scripts/bench-download-center.ts",
     "build:nas": "tsx scripts/build-nas-package.ts",
     "verify:desktop-package": "tsx scripts/verify-desktop-package-cli.ts",
+    "verify:desktop-install": "tsx scripts/verify-desktop-install.ts",
     "release:manifest": "node scripts/generate-release-manifest.mjs",
     "security:audit": "node scripts/security-audit.mjs",
     "deps:license-audit": "node scripts/dependency-license-audit.mjs",

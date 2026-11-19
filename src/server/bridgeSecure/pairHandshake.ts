@@ -9,6 +9,7 @@ import {
   pairTrafficKeys,
   toBase64Url,
 } from '../../shared/secureBridge';
+import type { ExtensionAttestationVerifier } from './attestation';
 import type { BridgeChannel } from './channelTypes';
 import type { BridgeBrowser, PairErrorCode } from './frames';
 import { confirmAFrameSchema, frameEnvelopeSchema, pakeAFrameSchema } from './frames';
@@ -37,6 +38,8 @@ export interface PairHandshakeDeps {
   instanceId: string;
   /** 配对码服务 */
   pairingCodes: PairingCodeService;
+  /** attestation 校验器 */
+  attestation: ExtensionAttestationVerifier;
   /** 发送文本帧 */
   sendText: (frame: object) => void;
   /** 关闭连接 */
@@ -143,6 +146,7 @@ export class PairHandshake {
       instanceId: this.deps.instanceId,
       pairingCodes: this.deps.pairingCodes,
       sessionId: this.sessionId,
+      attestation: this.deps.attestation,
     });
     if (!result.ok) {
       this.fail(result.code);

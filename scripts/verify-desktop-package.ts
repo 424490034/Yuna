@@ -1,225 +1,109 @@
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { verifyPackageConfig } from './desktop-package/config';
+import { verifyInstallerScript } from './desktop-package/installer';
+import { verifyRuntimeIntegration } from './desktop-package/runtime';
+import {
+  read,
+  readString,
+  type DesktopPackageCheck,
+  type DesktopPackageCheckOptions,
+} from './desktop-package/types';
 
-/** 单项校验结果 */
-export interface DesktopPackageCheck {
-  /** 检查标识 */
-  id: string;
-  /** 是否通过 */
-  ok: boolean;
-  /** 说明 */
-  detail: string;
-}
+export type { DesktopPackageCheck, DesktopPackageCheckOptions };
 
-/** 判断是否为普通对象 */
-const asRecord = (value: unknown): Record<string, unknown> | null => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return null;
+/** 运行时源码相对路径 */
+const RUNTIME_SOURCE_PATHS = {
+  main: 'src/main/main.ts',
+  appSettingsRuntime: 'src/main/utils/appSettings/runtime.ts',
+  appSettingsConfig: 'src/main/utils/appSettings/config.ts',
+  protocolRegistration: 'src/main/utils/aria2/core/ProtocolRegistration.ts',
+  tray: 'src/main/utils/tray/index.tsx',
+} as const;
+
+/**
+ * 读取源码，失败时返回空串以便产生明确失败项
+ * @param rootDir 仓库根目录
+ * @param relativePath 相对路径
+ * @returns 源码文本
+ */
+const readSource = async (
+  rootDir: string,
+  relativePath: string,
+): Promise<string> => {
+  try {
+    return await readFile(path.resolve(rootDir, relativePath), 'utf8');
+  } catch {
+    return '';
   }
-  return value as Record<string, unknown>;
-};
-
-/**
- * 读取对象字段
- * @param value 原始值
- * @param key 字段名
- * @returns 字段值
- */
-const read = (value: unknown, key: string): unknown =>
-  asRecord(value)?.[key];
-
-/**
- * 读取字符串
- * @param value 原始值
- * @returns 字符串或空串
- */
-const readString = (value: unknown): string =>
-  typeof value === 'string' ? value : '';
-
-/**
- * 读取对象数组
- * @param value 原始值
- * @returns 对象数组
- */
-const readRecords = (value: unknown): Array<Record<string, unknown>> => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value
-    .map((item) => asRecord(item))
-    .filter((item): item is Record<string, unknown> => item !== null);
-};
-
-/**
- * 读取字符串数组
- * @param value 原始值
- * @returns 字符串数组
- */
-const readStrings = (value: unknown): string[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter((item): item is string => typeof item === 'string');
-};
-
-/**
- * 收集协议 scheme
- * @param build 构建配置
- * @returns scheme 列表
- */
-const collectSchemes = (build: unknown): string[] => {
-  const protocols = readRecords(read(build, 'protocols'));
-  return protocols.flatMap((item) => readStrings(item.schemes));
-};
-
-/**
- * 收集平台文件关联扩展名
- * @param build 构建配置
- * @param platform 平台
- * @returns 扩展名列表
- */
-const collectFileExtensions = (build: unknown, platform: string): string[] => {
-  const associations = readRecords(
-    read(read(build, platform), 'fileAssociations'),
-  );
-  return associations
-    .map((item) => readString(item.ext).toLowerCase())
-    .filter(Boolean);
-};
-
-/**
- * 收集 extraResources 目标目录
- * @param build 构建配置
- * @param platform 平台
- * @returns 目标目录
- */
-const collectExtraTargets = (build: unknown, platform: string): string[] => {
-  const resources = readRecords(read(read(build, platform), 'extraResources'));
-  return resources.map((item) => readString(item.to)).filter(Boolean);
 };
 
 /**
  * 校验桌面安装包配置
  * @param value package.json 解析结果
+ * @param options 校验选项
  * @returns 检查结果
  */
 export const verifyDesktopPackageConfig = (
   value: unknown,
-): DesktopPackageCheck[] => {
-  const build = read(value, 'build');
-  const schemes = collectSchemes(build);
-  const checks: DesktopPackageCheck[] = [];
-  const add = (id: string, ok: boolean, detail: string): void => {
-    checks.push({ id, ok, detail });
-  };
+  options: DesktopPackageCheckOptions = {},
+): DesktopPackageCheck[] => verifyPackageConfig(value, options);
 
-  add(
-    'app-id',
-    Boolean(readString(read(build, 'appId'))),
-    'build.appId 必须存在',
-  );
-  add(
-    'product-name',
-    Boolean(readString(read(build, 'productName'))),
-    'build.productName 必须存在',
-  );
-  add(
-    'protocol-yuna',
-    schemes.includes('yuna'),
-    '必须注册 yuna: 协议',
-  );
-  add(
-    'protocol-magnet',
-    schemes.includes('magnet'),
-    '必须注册 magnet: 协议',
-  );
-
-  for (const platform of ['win', 'mac', 'linux']) {
-    const extensions = collectFileExtensions(build, platform);
-    add(
-      `file-torrent-${platform}`,
-      extensions.includes('torrent'),
-      `${platform} 必须关联 .torrent 文件`,
-    );
-  }
-  add(
-    'file-workspace-win',
-    collectFileExtensions(build, 'win').includes('yuna-workspace'),
-    'Windows 必须关联 .yuna-workspace 文件',
-  );
-
-  const linuxMimeTypes = readStrings(read(read(build, 'linux'), 'mimeTypes'));
-  const desktopMimeType = readString(
-    read(read(read(read(build, 'linux'), 'desktop'), 'entry'), 'MimeType'),
-  );
-  for (const mime of [
-    'application/x-bittorrent',
-    'x-scheme-handler/magnet',
-    'x-scheme-handler/yuna',
-  ]) {
-    add(
-      `linux-mime-${mime}`,
-      linuxMimeTypes.includes(mime),
-      `Linux mimeTypes 必须包含 ${mime}`,
-    );
-    add(
-      `linux-desktop-${mime}`,
-      desktopMimeType.includes(mime),
-      `Linux desktop.MimeType 必须包含 ${mime}`,
-    );
-  }
-
-  for (const platform of ['win', 'mac', 'linux']) {
-    const targets = collectExtraTargets(build, platform);
-    for (const target of ['bin', 'binaries', 'cli']) {
-      add(
-        `extra-${platform}-${target}`,
-        targets.some((item) => item.startsWith(target)),
-        `${platform} extraResources 必须包含 ${target}`,
-      );
-    }
-  }
-
-  const nsis = read(build, 'nsis');
-  add(
-    'nsis-per-machine',
-    read(nsis, 'perMachine') === true,
-    'NSIS 必须使用 perMachine 安装',
-  );
-  add(
-    'nsis-installer-icon',
-    Boolean(readString(read(nsis, 'installerIcon'))),
-    'NSIS 必须配置 installerIcon',
-  );
-  add(
-    'nsis-uninstaller-icon',
-    Boolean(readString(read(nsis, 'uninstallerIcon'))),
-    'NSIS 必须配置 uninstallerIcon',
-  );
-  add(
-    'nsis-include',
-    Boolean(readString(read(nsis, 'include'))),
-    'NSIS 必须配置自定义 include 脚本',
-  );
-  add(
-    'nsis-artifact',
-    readString(read(read(build, 'win'), 'artifactName')).includes(
-      '${version}',
+/**
+ * 校验安装器脚本与运行时集成
+ * @param rootDir 仓库根目录
+ * @param packageValue package.json 解析结果
+ * @returns 检查结果
+ */
+export const verifyDesktopPackageSources = async (
+  rootDir: string,
+  packageValue?: unknown,
+): Promise<DesktopPackageCheck[]> => {
+  const build = read(packageValue, 'build');
+  const executableName =
+    readString(read(read(build, 'win'), 'executableName')) || 'yuna';
+  const includePath =
+    readString(read(read(build, 'nsis'), 'include')) ||
+    'assets/installer.nsh';
+  const installerSource = await readSource(rootDir, includePath);
+  const sources = {
+    main: await readSource(rootDir, RUNTIME_SOURCE_PATHS.main),
+    appSettingsRuntime: await readSource(
+      rootDir,
+      RUNTIME_SOURCE_PATHS.appSettingsRuntime,
     ),
-    'Windows artifactName 必须包含版本号',
-  );
-  return checks;
+    appSettingsConfig: await readSource(
+      rootDir,
+      RUNTIME_SOURCE_PATHS.appSettingsConfig,
+    ),
+    protocolRegistration: await readSource(
+      rootDir,
+      RUNTIME_SOURCE_PATHS.protocolRegistration,
+    ),
+    tray: await readSource(rootDir, RUNTIME_SOURCE_PATHS.tray),
+  };
+  return [
+    ...verifyInstallerScript(installerSource, { executableName }),
+    ...verifyRuntimeIntegration(sources),
+  ];
 };
 
 /**
- * 读取并校验配置
+ * 读取并校验配置、安装器与运行时源码
  * @param configPath 配置路径
+ * @param options 校验选项
  * @returns 检查结果
  */
 export const verifyDesktopPackageFile = async (
   configPath: string,
+  options: DesktopPackageCheckOptions = {},
 ): Promise<DesktopPackageCheck[]> => {
   const raw = await readFile(configPath, 'utf8');
-  return verifyDesktopPackageConfig(JSON.parse(raw) as unknown);
+  const value = JSON.parse(raw) as unknown;
+  const rootDir =
+    options.rootDir ?? path.dirname(path.resolve(configPath));
+  return [
+    ...verifyDesktopPackageConfig(value, { ...options, rootDir }),
+    ...(await verifyDesktopPackageSources(rootDir, value)),
+  ];
 };
-
-
