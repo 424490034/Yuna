@@ -1,7 +1,6 @@
-// info 语音讨论会话核心：状态机真相源 + 消息历史 + STT 接入 + VAD 打断裁决 + TTS/LLM 接线
-// info 多会话 Map 持有内部状态；广播经 discussionEventBus.publish；动作层拆至 discussionSessionActions.ts
+// info 语音讨论会话核心：状态机真相源 + 消息历史 + STT/VAD/TTS/LLM 接线；动作层拆至 discussionSessionActions.ts
 import { randomUUID } from 'node:crypto';
-import type { DesignBrief, DiscussionDepth, DiscussionEvent, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
+import type { DesignBrief, DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import { runDiscussionTurn, type DiscussionTurnHost } from './chat';
 import { defaultDiscussionTurnDeps } from './chatDeps';
 import { discussionEventBus } from './discussionEventBus';
@@ -13,13 +12,13 @@ import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussio
 import { VadSlideWindow, YIELD_MS } from './discussionSessionVad';
 import { confirmSessionPending, endSession, handleSessionAction, interruptSession, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
-/** 会话核心可注入依赖（全部可 mock） */
+/** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
 export interface DiscussionSessionDeps {
   /** STT 转写（默认 transcribeSegment） */
   transcribe?: typeof transcribeSegment;
   /** LLM 回合（默认 runDiscussionTurn） */
   runTurn?: typeof runDiscussionTurn;
-  /** TTS 合成函数绑定（注入队列；默认按生效配置绑 synthesizeSentence） */
+  /** TTS 合成函数绑定（注入队列） */
   synthesize?: (text: string) => Promise<{ audio: Buffer; mime: string }>;
   /** 墙钟（测试可注入固定时间源） */
   now?: () => number;
@@ -34,7 +33,7 @@ function generateSessionId(): string {
 export class DiscussionSessionCore {
   /** 会话表（sessionId → 内部状态） */
   private readonly sessions = new Map<string, DiscussionSessionState>();
-  /** 可注入依赖（缺省用真实现） */
+  /** 可注入依赖（缺省用真实现；synthesize 在 start 时按生效配置绑定） */
   private readonly deps: Required<Omit<DiscussionSessionDeps, 'synthesize'>> & {
     /** TTS 合成绑定（start 时按生效配置构建队列） */
     synthesize: (text: string) => Promise<{ audio: Buffer; mime: string }>;
@@ -51,7 +50,7 @@ export class DiscussionSessionCore {
     };
     this.actionCtx = {
       sessions: this.sessions,
-      publish: (evt) => this.publish(evt),
+      publish: (evt) => discussionEventBus.publish(evt),
       broadcastState: (state) => this.broadcastState(state),
       onSessionClosed: (sessionId) => this.clearVadEntries(sessionId),
     };
@@ -69,7 +68,7 @@ export class DiscussionSessionCore {
       rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
       pending: null,
       ttsEpoch: 0,
-      ttsQueue: new DiscussionTtsQueue((evt) => this.publish(evt), this.deps.synthesize),
+      ttsQueue: new DiscussionTtsQueue((evt) => discussionEventBus.publish(evt), this.deps.synthesize),
       abortController: null,
       brief: null,
     };
@@ -102,8 +101,8 @@ export class DiscussionSessionCore {
       });
       text = result.text.trim();
     } catch (err) {
-      // info 转写异常：广播 asr-error 不抛出；I2 竞态守卫：endSession 已介入则不复活会话
-      this.publish({ type: 'asr-error', segmentId, message: err instanceof Error ? err.message : String(err) });
+      // info 转写异常：广播 asr-error 不抛出；endSession 已介入则不复活会话
+      discussionEventBus.publish({ type: 'asr-error', segmentId, message: err instanceof Error ? err.message : String(err) });
       if (state.phase === 'finalizing') {
         state.phase = 'listening';
         this.broadcastState(state);
@@ -111,7 +110,7 @@ export class DiscussionSessionCore {
       return;
     }
     if (state.phase !== 'finalizing') {
-      // info I2 竞态守卫：转写挂起期间 endSession 已介入（converging+abort）则本回合作废不复活
+      // info 竞态守卫：转写挂起期间 endSession 已介入则本回合作废不复活
       return;
     }
     // info 空文本（无效段）：直接回 listening，不入历史
@@ -122,8 +121,8 @@ export class DiscussionSessionCore {
     }
     // info 入历史 + 广播 message + asr-final（C1：核心为历史唯一写入方，chat 去重跳过不会重复）
     state.messages.push({ id: segmentId, role: 'user', kind: 'text', text, createdAt: this.deps.now() });
-    this.publish({ type: 'message', message: state.messages[state.messages.length - 1]! });
-    this.publish({ type: 'asr-final', segmentId, text });
+    discussionEventBus.publish({ type: 'message', message: state.messages[state.messages.length - 1]! });
+    discussionEventBus.publish({ type: 'asr-final', segmentId, text });
     // info 置 agent-speaking（回合开始即播报态）并启动回合
     state.phase = 'agent-speaking';
     state.abortController = new AbortController();
@@ -133,7 +132,7 @@ export class DiscussionSessionCore {
     } catch {
       // info chat 内部已广播 llm-error；此处兜底不重复广播
     } finally {
-      // info 打断/结束路径不覆盖新阶段；I2：endSession 已接管（converging/brief-ready）则不回写
+      // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
       if (state.phase === 'agent-speaking') {
         state.phase = 'listening';
         state.abortController = null;
@@ -145,11 +144,9 @@ export class DiscussionSessionCore {
   handleVadFrame(sessionId: string, level: number, ts: number): boolean {
     const state = this.sessions.get(sessionId);
     if (!state || state.phase !== 'agent-speaking' || state.muted || ts < this.vadYieldUntil(sessionId)) {
-      // info 非 agent-speaking/静音/让位冷却期内：VAD 帧无效
       return false;
     }
-    const fired = this.vadWindow(sessionId).feed(level, ts);
-    if (!fired) {
+    if (!this.vadWindow(sessionId).feed(level, ts)) {
       return false;
     }
     interruptSession(this.actionCtx, state);
@@ -172,7 +169,7 @@ export class DiscussionSessionCore {
   endSession(sessionId: string): Promise<DesignBrief> {
     return endSession(this.actionCtx, sessionId);
   }
-  /** 当前快照（SSE 首帧全量；rail/pending 浅拷贝防外部误改，M4） */
+  /** 当前快照（SSE 首帧全量；rail/pending 浅拷贝防误改） */
   getSnapshot(sessionId: string): DiscussionSnapshot {
     const state = this.sessions.get(sessionId);
     if (!state) {
@@ -207,9 +204,18 @@ export class DiscussionSessionCore {
     }
     return state.phase !== 'brief-ready' && state.phase !== 'closed';
   }
+  /** 最近活跃会话快照（resume 端点用；无活跃会话返回 null） */
+  getLatestActiveSnapshot(): DiscussionSnapshot | null {
+    for (const state of this.sessions.values()) {
+      if (state.phase !== 'brief-ready' && state.phase !== 'closed') {
+        return this.getSnapshot(state.sessionId);
+      }
+    }
+    return null;
+  }
   /** 构建回合宿主（chat.ts DiscussionTurnHost 形状适配；pending-change 由宿主拦截回写） */
   private buildHost(state: DiscussionSessionState): DiscussionTurnHost {
-    return new DiscussionTurnHostImpl(state, (evt) => this.publish(evt));
+    return new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish(evt));
   }
   /** 清理会话的 VAD 滑窗与让位冷却表项（收敛完成时调用，M1） */
   private clearVadEntries(sessionId: string): void {
@@ -217,18 +223,15 @@ export class DiscussionSessionCore {
     this.vadWindows.delete(sessionId);
     this.yieldUntilMap.delete(sessionId);
   }
-  /** VAD 滑窗（每会话一个，惰性创建） */
-  private vadWindow(sessionId: string): VadSlideWindow {
-    let win = this.vadWindows.get(sessionId);
-    if (!win) {
-      win = new VadSlideWindow();
-      this.vadWindows.set(sessionId, win);
-    }
-    return win;
-  }
   /** 读让位冷却截止时间（无记录为 0） */
   private vadYieldUntil(sessionId: string): number {
     return this.yieldUntilMap.get(sessionId) ?? 0;
+  }
+  /** VAD 滑窗（每会话一个，惰性创建） */
+  private vadWindow(sessionId: string): VadSlideWindow {
+    const win = this.vadWindows.get(sessionId) ?? new VadSlideWindow();
+    this.vadWindows.set(sessionId, win);
+    return win;
   }
   /** VAD 滑窗表（sessionId → 滑窗） */
   private readonly vadWindows = new Map<string, VadSlideWindow>();
@@ -236,15 +239,11 @@ export class DiscussionSessionCore {
   private readonly yieldUntilMap = new Map<string, number>();
   /** 广播会话 state 事件（phase + elapsedSec） */
   private broadcastState(state: DiscussionSessionState): void {
-    this.publish({ type: 'state', phase: state.phase, elapsedSec: this.elapsedSec(state) });
+    discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: this.elapsedSec(state) });
   }
   /** 计算会话已过秒数 */
   private elapsedSec(state: DiscussionSessionState): number {
     return Math.floor((this.deps.now() - state.startedAt) / 1000);
-  }
-  /** 事件广播到总线 */
-  private publish(evt: DiscussionEvent): void {
-    discussionEventBus.publish(evt);
   }
 }
 export const discussionSessionCore = new DiscussionSessionCore();

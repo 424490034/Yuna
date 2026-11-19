@@ -1,113 +1,100 @@
-// info 语音讨论会话指令端点（/ai/discussion/session，POST）
-// info 本任务仅骨架：内存记录会话状态并响应指令，会话核心（ASR/LLM/TTS）由后续任务接入
-import type { DiscussionDepth, DiscussionPhase } from '../../../../../../shared/ide/discussionSettings';
+// info 语音讨论会话指令端点（/ai/discussion/session，POST）：转发 discussionSessionCore 单例
+// info 六 action（start/end/depth/setMuted/confirmPending/resume）；除 resume 外统一回最新快照（渲染层一次拿到全量）
+import type { DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import type { LogicFuncProps } from '../../../router';
+import { discussionSessionCore } from './discussionSessionCore';
 
 /** 会话指令请求 */
 export interface DiscussionSessionRequest {
-  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 */
-  action: 'start' | 'end' | 'depth' | 'setMuted';
-  /** 深度（action=depth 时必填） */
-  depth?: DiscussionDepth;
-  /** 静音（action=setMuted 时必填） */
-  muted?: boolean;
-  /** 会话 id（end/depth/setMuted 时必填） */
+  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / confirmPending 确认根问题变更 / resume 恢复活跃会话 */
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume';
+  /** 会话 id（end/depth/setMuted/confirmPending 必填） */
   sessionId?: string;
+  /** 深度（depth 必填） */
+  depth?: DiscussionDepth;
+  /** 静音（setMuted 必填） */
+  muted?: boolean;
+  /** 变更 id（confirmPending 必填） */
+  changeId?: string;
+  /** 接受与否（confirmPending 必填） */
+  accept?: boolean;
 }
 
-/** 会话指令响应 */
+/** 会话指令响应（resume 无活跃会话时 sessionId 空串 + snapshot null） */
 export interface DiscussionSessionResponse {
   /** 是否成功 */
   ok: true;
   /** 会话 id */
   sessionId: string;
-  /** 指令后阶段 */
-  phase: DiscussionPhase;
-}
-
-/** 内存会话骨架记录（真实快照结构由会话核心任务扩展） */
-export interface DiscussionSessionRecord {
-  /** 会话 id */
-  sessionId: string;
-  /** 当前阶段 */
-  phase: DiscussionPhase;
-  /** 讨论深度 */
-  depth: DiscussionDepth;
-  /** 麦克风静音 */
-  muted: boolean;
-  /** 创建时间戳 */
-  createdAt: number;
+  /** 指令后最新快照 */
+  snapshot: DiscussionSnapshot | null;
 }
 
 // info 会话指令请求 props（nodeServer POST handler 标准形状）
 type DiscussionSessionProps = LogicFuncProps<DiscussionSessionResponse, DiscussionSessionRequest>;
 
-// info 模块级会话表（sessionId → 记录；进程内存态，进程退出即失）
-const sessionMap = new Map<string, DiscussionSessionRecord>();
-
-/** 生成会话 id（disc-<时间戳>-<随机串>） */
-function generateSessionId(): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `disc-${Date.now()}-${rand}`;
+/** 校验必填字符串参数：缺失即抛错（nodeServer 统一错误包装） */
+function requireParam(value: string | boolean | undefined, name: string): void {
+  if (value === undefined || value === '') {
+    throw new Error(`${name} 指令缺少 ${name} 参数`);
+  }
 }
 
-/** 校验必填参数：sessionId 存在且会话在表中，否则抛错（nodeServer 统一错误包装） */
-function requireSession(sessionId: string | undefined): DiscussionSessionRecord {
-  if (!sessionId) {
-    throw new Error('缺少 sessionId');
-  }
-  const record = sessionMap.get(sessionId);
-  if (!record) {
-    throw new Error(`会话不存在: ${sessionId}`);
-  }
-  return record;
-}
-
-// info 会话指令 handler：按 action 分派 start/end/depth/setMuted，返回体经 nodeServer 统一 json 包装
+// info 会话指令 handler：按 action 分派到核心对应 API，统一回快照
 async function discussionSessionHandler(
   requestData: DiscussionSessionProps,
 ): Promise<DiscussionSessionResponse> {
-  const { action, depth, muted, sessionId } = requestData.requestBody.body;
+  const { action, sessionId, depth, muted, changeId, accept } = requestData.requestBody.body;
+
+  // info resume：有活跃会话回其快照，无则空会话（渲染层据此决定是否 start）
+  if (action === 'resume') {
+    const snapshot = discussionSessionCore.getLatestActiveSnapshot();
+    return { ok: true, sessionId: snapshot?.sessionId ?? '', snapshot };
+  }
 
   switch (action) {
-    // info 开新会话：生成 id，phase 初始 listening
+    // info 开新会话：核心生成 id 并广播 listening
     case 'start': {
-      const record: DiscussionSessionRecord = {
-        sessionId: generateSessionId(),
-        phase: 'listening',
-        depth: 1,
-        muted: false,
-        createdAt: Date.now(),
-      };
-      sessionMap.set(record.sessionId, record);
-      return { ok: true, sessionId: record.sessionId, phase: record.phase };
+      const { sessionId: id } = discussionSessionCore.start();
+      return { ok: true, sessionId: id, snapshot: discussionSessionCore.getSnapshot(id) };
     }
 
-    // info 结束会话：标记 converging（真实收敛流程由后续任务接入）
+    // info 结束并收敛：handleAction('end') 已封装收敛启动（同步前缀置 converging）
     case 'end': {
-      const record = requireSession(sessionId);
-      record.phase = 'converging';
-      return { ok: true, sessionId: record.sessionId, phase: record.phase };
+      requireParam(sessionId, 'sessionId');
+      const { phase } = discussionSessionCore.handleAction('end', { sessionId });
+      return { ok: true, sessionId, snapshot: { ...discussionSessionCore.getSnapshot(sessionId!), phase } };
     }
 
-    // info 切换讨论深度
+    // info 切讨论深度
     case 'depth': {
-      const record = requireSession(sessionId);
+      requireParam(sessionId, 'sessionId');
       if (!depth) {
         throw new Error('depth 指令缺少 depth 参数');
       }
-      record.depth = depth;
-      return { ok: true, sessionId: record.sessionId, phase: record.phase };
+      discussionSessionCore.handleAction('depth', { sessionId, depth });
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
     }
 
     // info 麦克风静音开关
     case 'setMuted': {
-      const record = requireSession(sessionId);
+      requireParam(sessionId, 'sessionId');
       if (typeof muted !== 'boolean') {
         throw new Error('setMuted 指令缺少 muted 参数');
       }
-      record.muted = muted;
-      return { ok: true, sessionId: record.sessionId, phase: record.phase };
+      discussionSessionCore.handleAction('setMuted', { sessionId, muted });
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
+    }
+
+    // info 确认根问题变更（changeId/accept 缺失抛错）
+    case 'confirmPending': {
+      requireParam(sessionId, 'sessionId');
+      requireParam(changeId, 'changeId');
+      if (typeof accept !== 'boolean') {
+        throw new Error('confirmPending 指令缺少 accept 参数');
+      }
+      discussionSessionCore.confirmPending(sessionId!, changeId!, accept);
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
     }
 
     // info 未知指令统一抛错
@@ -118,12 +105,8 @@ async function discussionSessionHandler(
 
 export default discussionSessionHandler;
 
-// info 读取会话记录（仅测试诊断使用）
-export function getSessionForTest(sessionId: string): DiscussionSessionRecord | undefined {
-  return sessionMap.get(sessionId);
-}
-
-// info 清空会话表（仅测试隔离使用）
+// info 清空会话核心会话表（仅测试隔离使用；白盒走内部 Map 引用）
 export function resetForTest(): void {
-  sessionMap.clear();
+  const internals = discussionSessionCore as unknown as { sessions: Map<string, unknown> };
+  internals.sessions.clear();
 }
