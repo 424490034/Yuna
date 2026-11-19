@@ -12,13 +12,25 @@ import {
   readHandleError,
   unwrapAsyncCompletion,
 } from './evalResultCore';
+import type { EvalToolBridge } from './evalToolBridgeTypes';
 import type {
   EvalCellRequest,
   EvalCellResult,
   EvalKernelOptions,
   EvalOutputLimits,
 } from './evalTypes';
+import { installJsPrelude } from './jsPreludeCore';
+import { registerJsToolBridge } from './jsToolBridgeCore';
+import type { JsToolBridgeHost } from './jsToolBridgeCore';
 import { loadQuickJsModule, loadQuickJsWasmBytes } from './quickJsLoader';
+
+// JS 内核启动选项
+export interface JsKernelOptions extends EvalKernelOptions {
+  // 外部工具桥
+  toolBridge?: EvalToolBridge;
+  // 追加注入的 prelude 代码
+  prelude?: string;
+}
 
 // 持久 JS 单元格内核
 export interface JsKernel {
@@ -27,7 +39,7 @@ export interface JsKernel {
 }
 
 // 创建持久 JS 单元格内核
-export async function createJsKernel(options: EvalKernelOptions = {}): Promise<JsKernel> {
+export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsKernel> {
   const quickjs = loadQuickJsModule();
   const limits: EvalOutputLimits = resolveEvalLimits(options.outputLimits);
   const budget = createEvalBudget({
@@ -35,6 +47,8 @@ export async function createJsKernel(options: EvalKernelOptions = {}): Promise<J
     totalBudgetMs: options.totalBudgetMs,
   });
   let activeBudget: EvalCellBudget | null = null;
+  // 当前单元格取消信号
+  let activeSignal: AbortSignal | undefined;
   let cellSequence = 0;
   let disposed = false;
 
@@ -43,6 +57,26 @@ export async function createJsKernel(options: EvalKernelOptions = {}): Promise<J
     memoryLimit: options.memoryLimitBytes ?? 32 * 1024 * 1024,
     interruptHandler: () => activeBudget?.shouldInterrupt() ?? false,
   });
+
+  // 工具桥宿主注册，未启用时保持为 null
+  let toolHost: JsToolBridgeHost | null = null;
+  try {
+    if (options.toolBridge) {
+      toolHost = registerJsToolBridge({
+        vm,
+        bridge: options.toolBridge,
+        getSignal: () => activeSignal,
+      });
+    }
+    installJsPrelude(vm, {
+      withToolHelpers: Boolean(options.toolBridge),
+      additional: options.prelude,
+    });
+  } catch (error) {
+    toolHost?.dispose();
+    vm.dispose();
+    throw error;
+  }
 
   // 执行单个单元格并保持全局状态
   const runCell = async (request: EvalCellRequest): Promise<EvalCellResult> => {
@@ -58,6 +92,7 @@ export async function createJsKernel(options: EvalKernelOptions = {}): Promise<J
       signal: request.signal,
     });
     activeBudget = cellBudget;
+    activeSignal = request.signal;
     const filename = request.filename ?? `<cell:${cellId}>`;
     let evaluation: JSValueHandle | null = null;
 
@@ -112,6 +147,7 @@ export async function createJsKernel(options: EvalKernelOptions = {}): Promise<J
       return buildHostErrorResult(cellId, startedAt, thrown, limits);
     } finally {
       activeBudget = null;
+      activeSignal = undefined;
       cellBudget.markFinished();
       evaluation?.dispose();
     }
@@ -124,6 +160,8 @@ export async function createJsKernel(options: EvalKernelOptions = {}): Promise<J
     }
     disposed = true;
     activeBudget = null;
+    activeSignal = undefined;
+    toolHost?.dispose();
     budget.dispose();
     vm.dispose();
   };
