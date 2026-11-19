@@ -1,5 +1,5 @@
 /**
- * 语音讨论会话指令 hook：start / resume / end / close / depth / setMuted / confirmPending / 最小化还原。
+ * 语音讨论会话指令 hook：start / resume / end / close / depth / setMuted / confirmPending / 最小化还原 / 附件上行。
  * 统一走 session 端点 POST，响应快照经 ctx.applySnapshot 全量落状态；错误统一转提示回调。
  */
 
@@ -185,6 +185,18 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     return ctx.pendingRef.current !== null;
   }, [ctx]);
 
+  /** 上行文本附件：session attach 指令（快照回包带 file 消息入流） */
+  const sendAttachment = useCallback(
+    async (name: string, content: string): Promise<void> => {
+      const sessionId = ctx.sessionIdRef.current;
+      if (!sessionId) {
+        return;
+      }
+      await postSession({ action: 'attach', sessionId, name, content });
+    },
+    [ctx, postSession],
+  );
+
   return {
     start,
     resume,
@@ -195,6 +207,7 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     confirmPending,
     minimize,
     restore,
+    sendAttachment,
     uploadSegment: ctx.upload.uploadSegment,
     sendVad: ctx.upload.sendVad,
     retrySegment: ctx.upload.retrySegment,

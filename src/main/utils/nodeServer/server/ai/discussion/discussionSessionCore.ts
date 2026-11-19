@@ -10,7 +10,7 @@ import { transcribeSegment } from './sttEngines';
 import { loadDiscussionVoiceSettings } from './discussionVoiceLoader';
 import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussionSessionHost';
 import { VadSlideWindow, YIELD_MS } from './discussionSessionVad';
-import { confirmSessionPending, endSession, handleSessionAction, interruptSession, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
+import { confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, interruptSession, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
 /** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
 export interface DiscussionSessionDeps {
@@ -239,11 +239,12 @@ export class DiscussionSessionCore {
   private readonly yieldUntilMap = new Map<string, number>();
   /** 广播会话 state 事件（phase + elapsedSec） */
   private broadcastState(state: DiscussionSessionState): void {
-    discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: this.elapsedSec(state) });
+    discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: Math.floor((this.deps.now() - state.startedAt) / 1000) });
   }
-  /** 计算会话已过秒数 */
-  private elapsedSec(state: DiscussionSessionState): number {
-    return Math.floor((this.deps.now() - state.startedAt) / 1000);
+
+  /** 上行附件：file 消息入历史并触发 LLM 回合（仅 listening 有效；逻辑在动作层） */
+  handleAttachment(sessionId: string, name: string, content: string): void {
+    void handleSessionAttachment({ ...this.actionCtx, runTurn: this.deps.runTurn, now: this.deps.now }, sessionId, name, content);
   }
 }
 export const discussionSessionCore = new DiscussionSessionCore();

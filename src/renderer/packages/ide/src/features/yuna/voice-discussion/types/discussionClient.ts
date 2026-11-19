@@ -70,13 +70,18 @@ export interface DiscussionClientActions {
   sendVad: (rms: number) => void;
   /** 识别失败重试：以原 segmentId 重传缓存音频（无缓存返回 false） */
   retrySegment: (segmentId: string) => boolean;
+  /** 上行文本附件：session attach 指令（Task 13 附件链路） */
+  sendAttachment: (name: string, content: string) => Promise<void>;
 }
+
+/** 会话客户端完整 API（状态 + 指令，模态 UI 消费与测试 mock 用） */
+export type DiscussionClientApi = DiscussionClientState & DiscussionClientActions;
 
 /** 会话指令请求体（与主进程 session 端点契约一致） */
 export interface DiscussionSessionBody {
   /** 指令 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume';
-  /** 会话 id（end/depth/setMuted/confirmPending 必填） */
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
   sessionId?: string;
   /** 深度（depth 必填） */
   depth?: DiscussionDepth;
@@ -86,6 +91,10 @@ export interface DiscussionSessionBody {
   changeId?: string;
   /** 接受与否（confirmPending 必填） */
   accept?: boolean;
+  /** 附件文件名（attach 必填） */
+  name?: string;
+  /** 附件文本内容（attach 必填） */
+  content?: string;
 }
 
 /** 会话指令响应体 */

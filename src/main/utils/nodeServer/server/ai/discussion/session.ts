@@ -1,14 +1,14 @@
 // info 语音讨论会话指令端点（/ai/discussion/session，POST）：转发 discussionSessionCore 单例
-// info 六 action（start/end/depth/setMuted/confirmPending/resume）；除 resume 外统一回最新快照（渲染层一次拿到全量）
+// info 七 action（start/end/depth/setMuted/confirmPending/resume/attach）；除 resume/attach 外统一回最新快照（渲染层一次拿到全量）
 import type { DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import type { LogicFuncProps } from '../../../router';
 import { discussionSessionCore } from './discussionSessionCore';
 
 /** 会话指令请求 */
 export interface DiscussionSessionRequest {
-  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / confirmPending 确认根问题变更 / resume 恢复活跃会话 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume';
-  /** 会话 id（end/depth/setMuted/confirmPending 必填） */
+  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
   sessionId?: string;
   /** 深度（depth 必填） */
   depth?: DiscussionDepth;
@@ -18,6 +18,10 @@ export interface DiscussionSessionRequest {
   changeId?: string;
   /** 接受与否（confirmPending 必填） */
   accept?: boolean;
+  /** 附件文件名（attach 必填） */
+  name?: string;
+  /** 附件文本内容（attach 必填） */
+  content?: string;
 }
 
 /** 会话指令响应（resume 无活跃会话时 sessionId 空串 + snapshot null） */
@@ -44,7 +48,7 @@ function requireParam(value: string | boolean | undefined, name: string): void {
 async function discussionSessionHandler(
   requestData: DiscussionSessionProps,
 ): Promise<DiscussionSessionResponse> {
-  const { action, sessionId, depth, muted, changeId, accept } = requestData.requestBody.body;
+  const { action, sessionId, depth, muted, changeId, accept, name, content } = requestData.requestBody.body;
 
   // info resume：有活跃会话回其快照，无则空会话（渲染层据此决定是否 start）
   if (action === 'resume') {
@@ -94,6 +98,19 @@ async function discussionSessionHandler(
         throw new Error('confirmPending 指令缺少 accept 参数');
       }
       discussionSessionCore.confirmPending(sessionId!, changeId!, accept);
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
+    }
+
+    // info 附件：file 消息入历史并触发 LLM 回合（异步即忘，立即回最新快照）
+    case 'attach': {
+      requireParam(sessionId, 'sessionId');
+      if (typeof name !== 'string' || name.length === 0) {
+        throw new Error('attach 指令缺少 name 参数');
+      }
+      if (typeof content !== 'string' || content.length === 0) {
+        throw new Error('attach 指令缺少 content 参数');
+      }
+      void discussionSessionCore.handleAttachment(sessionId, name, content);
       return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
     }
 

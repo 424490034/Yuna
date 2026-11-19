@@ -4,9 +4,12 @@ import type {
   DesignBrief,
   DiscussionDepth,
   DiscussionEvent,
+  DiscussionMessage,
   DiscussionPhase,
 } from '../../../../../../shared/ide/discussionSettings';
-import type { DiscussionSessionState } from './discussionSessionHost';
+import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussionSessionHost';
+import type { runDiscussionTurn } from './chat';
+import { defaultDiscussionTurnDeps } from './chatDeps';
 import { generateBrief } from './brief';
 import { writeCheckpoint } from './checkpoint';
 
@@ -165,5 +168,57 @@ export function interruptSession(ctx: SessionActionContext, state: DiscussionSes
   if (state.phase === 'agent-speaking') {
     state.phase = 'listening';
     ctx.broadcastState(state);
+  }
+}
+
+/** 附件回合上下文：在会话动作上下文上追加 LLM 回合函数与墙钟（核心构造时注入） */
+export interface SessionAttachmentContext extends SessionActionContext {
+  /** LLM 回合（默认 runDiscussionTurn） */
+  runTurn: typeof runDiscussionTurn;
+  /** 墙钟（毫秒；消息 createdAt 取值） */
+  now: () => number;
+}
+
+/** 附件消息 id 序号（attach-<n>，进程内单调递增保证唯一） */
+let attachmentSeq = 0;
+
+/** 上行附件：仅 listening 有效 → file 消息入历史并广播 → 置 agent-speaking 触发 LLM 回合（复用 handleSegment 尾段同款回合启动路径） */
+export async function handleSessionAttachment(
+  ctx: SessionAttachmentContext,
+  sessionId: string,
+  name: string,
+  content: string,
+): Promise<void> {
+  const state = ctx.sessions.get(sessionId);
+  if (!state || state.phase !== 'listening') {
+    return;
+  }
+  // info 入历史 + 广播 message（file 消息 text 为文件名，完整内容随 attachment 携带）
+  attachmentSeq += 1;
+  const message: DiscussionMessage = {
+    id: `attach-${attachmentSeq}`,
+    role: 'user',
+    kind: 'file',
+    text: name,
+    attachment: { name, content },
+    createdAt: ctx.now(),
+  };
+  state.messages.push(message);
+  ctx.publish({ type: 'message', message });
+  // info 置 agent-speaking（回合开始即播报态）并启动回合
+  state.phase = 'agent-speaking';
+  state.abortController = new AbortController();
+  ctx.broadcastState(state);
+  try {
+    await ctx.runTurn(new DiscussionTurnHostImpl(state, ctx.publish), { attachment: { name, content } }, defaultDiscussionTurnDeps);
+  } catch {
+    // info chat 内部已广播 llm-error；此处兜底不重复广播
+  } finally {
+    // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
+    if (state.phase === 'agent-speaking') {
+      state.phase = 'listening';
+      state.abortController = null;
+      ctx.broadcastState(state);
+    }
   }
 }

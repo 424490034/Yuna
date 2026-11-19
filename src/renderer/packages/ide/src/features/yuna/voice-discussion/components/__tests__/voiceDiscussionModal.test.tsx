@@ -1,0 +1,305 @@
+/**
+ * VoiceDiscussionModal 组件族测试（Task 13）：引导页读写 / 讨论窗直入 / 字幕开关 /
+ * 深度菜单 setDepth / 结束按钮与 converging loading / PendingCard 确认 / MiniPill /
+ * asr-error 重试行（err- 前缀剥离）/ 麦克风静音 / brief-ready 回调与自动关闭 / 错误红条。
+ * useDiscussionClient 全量替身注入，模态挂载 #root 容器。
+ */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import React from 'react';
+import { MessageChannel as NodeMessageChannel } from 'worker_threads';
+import type { DesignBrief, DiscussionMessage, PendingFrameChange } from '../../../../../../../../../shared/ide/discussionSettings';
+import { I18nProvider } from '../../../i18n';
+import type { DiscussionClientApi } from '../../types/discussionClient';
+import { VoiceDiscussionModal } from '../VoiceDiscussionModal';
+
+// info MessageChannel polyfill（jsdom 未提供，antd 调度依赖）
+if (typeof globalThis.MessageChannel === 'undefined') {
+  globalThis.MessageChannel = NodeMessageChannel as unknown as typeof MessageChannel;
+}
+
+// info 放宽单测超时（antd 渲染与异步 effect 竞争余量）
+jest.setTimeout(60000);
+
+// info 会话客户端 hook 替身：模态全量消费其状态与指令
+jest.mock('../../hooks/useDiscussionClient', () => ({
+  useDiscussionClient: jest.fn(),
+}));
+
+import { useDiscussionClient } from '../../hooks/useDiscussionClient';
+
+/** 客户端 hook mock 引用 */
+const useDiscussionClientMock = useDiscussionClient as jest.Mock;
+
+/** 构造 pending 变更 */
+function makePending(): PendingFrameChange {
+  return { id: 'chg-1', oldQuestion: '旧问题', newQuestion: '新问题', status: 'pending' };
+}
+
+/** 构造 Design Brief */
+function makeBrief(): DesignBrief {
+  return { sessionId: 'disc-1', markdown: '# Brief', rootQuestion: '根问题', changeCount: 0, injected: false, checkpointPath: 'cp.md' };
+}
+
+/** 构造消息 */
+function makeMessage(overrides: Partial<DiscussionMessage>): DiscussionMessage {
+  return { id: 'm1', role: 'user', kind: 'text', text: '你好', ...overrides };
+}
+
+/** 构造客户端替身（状态 + 指令全 jest.fn，便于逐用例断言） */
+function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionClientApi {
+  return {
+    snapshot: null,
+    phase: 'listening',
+    elapsedSec: 0,
+    messages: [],
+    streamingText: '',
+    rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
+    pending: null,
+    brief: null,
+    minimized: false,
+    hasPendingScrollTarget: false,
+    muted: false,
+    error: null,
+    recording: true,
+    speaking: false,
+    progressSentenceId: -1,
+    start: jest.fn().mockResolvedValue(undefined),
+    resume: jest.fn().mockResolvedValue(true),
+    end: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn(),
+    setDepth: jest.fn().mockResolvedValue(undefined),
+    setMuted: jest.fn().mockResolvedValue(undefined),
+    confirmPending: jest.fn().mockResolvedValue(undefined),
+    minimize: jest.fn(),
+    restore: jest.fn().mockReturnValue(false),
+    uploadSegment: jest.fn(),
+    sendVad: jest.fn(),
+    retrySegment: jest.fn().mockReturnValue(true),
+    sendAttachment: jest.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+}
+
+/** 渲染模态（默认 open，I18nProvider 包裹） */
+function renderModal(props: { onBriefReady?: (brief: DesignBrief) => void; onClose?: () => void } = {}): void {
+  render(
+    <I18nProvider>
+      <VoiceDiscussionModal open onClose={props.onClose ?? jest.fn()} onBriefReady={props.onBriefReady} />
+    </I18nProvider>,
+  );
+}
+
+/** settings:get 替身（shell.invoke mock） */
+const shellInvoke = jest.fn();
+
+beforeEach(() => {
+  // info #root 容器：EditorThemeModal 挂载点（入口同款）
+  document.body.innerHTML = '<div id="root"></div>';
+  shellInvoke.mockReset();
+  shellInvoke.mockResolvedValue({});
+  (window as unknown as { yunaShell?: unknown }).yunaShell = { invoke: shellInvoke };
+  useDiscussionClientMock.mockReset();
+  useDiscussionClientMock.mockReturnValue(makeClient());
+});
+
+afterEach(() => {
+  delete (window as unknown as { yunaShell?: unknown }).yunaShell;
+});
+
+describe('VoiceDiscussionModal', () => {
+  it('guideSeen=false → 引导页；点开始讨论 → client.start + 引导标记 settings:set', async () => {
+    renderModal();
+
+    // info 引导页可见
+    expect(await screen.findByText('开始讨论')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('开始讨论'));
+
+    await waitFor(() => {
+      expect(useDiscussionClientMock.mock.results[0]?.value.start).toHaveBeenCalledTimes(1);
+    });
+    expect(shellInvoke).toHaveBeenCalledWith('settings:set', { discussionVoice: { guideSeen: true } });
+  });
+
+  it('guideSeen=true → 直达讨论窗（顶栏计时器 + 结束按钮）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+
+    renderModal();
+
+    // info 引导页不出现，讨论窗直接可见
+    await waitFor(() => {
+      expect(screen.queryByText('开始讨论')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('结束')).toBeInTheDocument();
+    expect(screen.getByText('00:00')).toBeInTheDocument();
+  });
+
+  it('字幕开关切换 VoiceStage/SubtitleFlow', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+
+    renderModal();
+
+    // info 默认字幕开：字幕流可见，粒子球空态不可见
+    await screen.findByText('结束');
+    expect(screen.queryByText('请说，我在听...')).not.toBeInTheDocument();
+
+    // info 关闭字幕 → VoiceStage 粒子球空态出现
+    fireEvent.click(screen.getByTitle('关闭字幕'));
+    expect(screen.getByText('请说，我在听...')).toBeInTheDocument();
+
+    // info 再次开启 → 空态消失
+    fireEvent.click(screen.getByTitle('开启字幕'));
+    expect(screen.queryByText('请说，我在听...')).not.toBeInTheDocument();
+  });
+
+  it('深度菜单选择 → setDepth(1/3) 调用', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+
+    renderModal();
+    await screen.findByText('结束');
+
+    // info 选轻量 → setDepth(1)
+    fireEvent.click(screen.getByTitle('讨论深度'));
+    fireEvent.click(screen.getByText('轻量'));
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+    expect(client.setDepth).toHaveBeenCalledWith(1);
+
+    // info 再开菜单选深度 → setDepth(3)
+    fireEvent.click(screen.getByTitle('讨论深度'));
+    fireEvent.click(screen.getByText('深度'));
+    expect(client.setDepth).toHaveBeenCalledWith(3);
+  });
+
+  it('结束按钮 → client.end；converging 时 loading', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+
+    const { unmount } = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    fireEvent.click(screen.getByText('结束'));
+    expect(client.end).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // info converging 阶段 → 结束按钮 loading 态
+    useDiscussionClientMock.mockReturnValue(makeClient({ phase: 'converging' }));
+    const second = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    const endBtn = screen.getByText('结束').closest('button');
+    expect(endBtn?.className).toContain('is-loading');
+    expect(endBtn).toBeDisabled();
+    second.unmount();
+  });
+
+  it('PendingCard ✓/✗ → confirmPending(changeId, true/false)', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(makeClient({ pending: makePending() }));
+
+    renderModal();
+    await screen.findByText('待确认的根问题变更');
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    fireEvent.click(screen.getByTitle('接受'));
+    expect(client.confirmPending).toHaveBeenCalledWith('chg-1', true);
+
+    fireEvent.click(screen.getByTitle('拒绝'));
+    expect(client.confirmPending).toHaveBeenCalledWith('chg-1', false);
+  });
+
+  it('MiniPill 显示 mm:ss 与 pending 徽标；点击 → restore', async () => {
+    useDiscussionClientMock.mockReturnValue(
+      makeClient({ minimized: true, elapsedSec: 125, pending: makePending() }),
+    );
+
+    renderModal();
+
+    // info 胶囊可见：时长 02:05 + 讨论中文案 + pending 徽标
+    expect(screen.getByText('语音讨论中')).toBeInTheDocument();
+    expect(screen.getByText('02:05')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    fireEvent.click(screen.getByText('语音讨论中'));
+    expect(client.restore).toHaveBeenCalledTimes(1);
+  });
+
+  it('asr-error 消息渲染重试行 → retrySegment("seg-1")（err- 前缀剥离）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(
+      makeClient({
+        messages: [makeMessage({ id: 'err-seg-1', text: '[识别失败] 网络超时' })],
+      }),
+    );
+
+    renderModal();
+    await screen.findByText('[识别失败] 网络超时');
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    fireEvent.click(screen.getByText('重试'));
+    expect(client.retrySegment).toHaveBeenCalledWith('seg-1');
+  });
+
+  it('麦克风按钮 → setMuted 切换图标态', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+
+    const first = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+
+    // info 点击 → setMuted(true)
+    fireEvent.click(screen.getByTitle('麦克风'));
+    expect(client.setMuted).toHaveBeenCalledWith(true);
+    first.unmount();
+
+    // info muted 态 → 按钮带斜线标识类
+    useDiscussionClientMock.mockReturnValue(makeClient({ muted: true }));
+    const second = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    expect(screen.getByTitle('麦克风').className).toContain('is-muted');
+    second.unmount();
+  });
+
+  it('brief-ready phase → onBriefReady 回调被调 + 模态关闭', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(makeClient({ phase: 'brief-ready', brief: makeBrief() }));
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+
+    renderModal({ onBriefReady, onClose });
+
+    await waitFor(() => {
+      expect(onBriefReady).toHaveBeenCalledWith(makeBrief());
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // info 关闭前调用 client.close 清全会话状态
+    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
+    expect(client.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('client.error → 顶部红字条显示', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(makeClient({ error: '未授权麦克风，请在系统设置中允许访问' }));
+
+    renderModal();
+
+    const bar = await screen.findByText('未授权麦克风，请在系统设置中允许访问');
+    expect(bar.className).toContain('ref-vc-error');
+  });
+});

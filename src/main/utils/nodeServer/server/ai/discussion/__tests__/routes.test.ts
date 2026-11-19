@@ -15,6 +15,7 @@
 
 import { discussionEventBus } from '../discussionEventBus';
 import { DiscussionSessionCore, discussionSessionCore } from '../discussionSessionCore';
+import { defaultDiscussionTurnDeps } from '../chatDeps';
 import discussionSessionHandler, { resetForTest } from '../session';
 import discussionAudioHandler from '../audio';
 import discussionVoiceTestHandler, { buildTestWav } from '../voiceTest';
@@ -180,6 +181,70 @@ describe('discussionSessionHandler（接通会话核心）', () => {
 
     expect(depthRes.snapshot?.depth).toBe(3);
     expect(mutedRes.snapshot?.muted).toBe(true);
+  });
+
+  // info Task 13 补齐 Task 9 遗留 Minor：连续 start 会话 id 唯一 / 未知 action 抛错
+  it('连续 start → sessionId 唯一', async () => {
+    const first: DiscussionSessionResponse = await discussionSessionHandler(makeSessionProps({ action: 'start' }));
+    const second: DiscussionSessionResponse = await discussionSessionHandler(makeSessionProps({ action: 'start' }));
+
+    expect(first.sessionId).not.toBe(second.sessionId);
+  });
+
+  it('未知 action → 抛错', async () => {
+    await expect(
+      discussionSessionHandler(makeSessionProps({ action: 'nope' as never })),
+    ).rejects.toThrow('未知会话指令');
+  });
+
+  // info Task 13 补齐 attach：file 消息入历史 + 触发 LLM 回合 + 非 listening 忽略 + 缺参抛错
+  it('attach → file 消息入历史并触发 LLM 回合', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    const streamTextMock = defaultDiscussionTurnDeps.streamText as jest.Mock;
+
+    const result: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'attach', sessionId: started.sessionId, name: 'note.md', content: '附件正文' }),
+    );
+    await flushMicro(5);
+
+    expect(result.ok).toBe(true);
+    const fileMsg = result.snapshot?.messages.find((m) => m.kind === 'file');
+    expect(fileMsg?.text).toBe('note.md');
+    expect(fileMsg?.attachment).toEqual({ name: 'note.md', content: '附件正文' });
+    expect(fileMsg?.id).toMatch(/^attach-/);
+    // info 回合触发：chat runTurn 启动后即调 streamText（mock 流为空由内部兜底捕获）
+    expect(streamTextMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('attach 非 listening 会话 → 忽略不入历史', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    await discussionSessionHandler(makeSessionProps({ action: 'end', sessionId: started.sessionId }));
+    const streamTextMock = defaultDiscussionTurnDeps.streamText as jest.Mock;
+    const callsBefore = streamTextMock.mock.calls.length;
+
+    const result: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'attach', sessionId: started.sessionId, name: 'note.md', content: '附件正文' }),
+    );
+    await flushMicro(5);
+
+    expect(result.snapshot?.messages).toEqual([]);
+    expect(streamTextMock.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('attach 缺 name/content 抛错', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    await expect(
+      discussionSessionHandler(makeSessionProps({ action: 'attach', sessionId: started.sessionId, content: 'c' })),
+    ).rejects.toThrow('name');
+    await expect(
+      discussionSessionHandler(makeSessionProps({ action: 'attach', sessionId: started.sessionId, name: 'n' })),
+    ).rejects.toThrow('content');
   });
 });
 

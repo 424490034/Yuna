@@ -49,7 +49,7 @@ class FakeEventSource {
   onmessage: ((ev: MessageEvent) => void) | null = null;
   /** error 回调 */
   onerror: ((ev: MessageEvent) => void) | null = null;
-  /** 是否已关闭（close 后不再派发 message，对齐真实 EventSource 语义） */
+  /** 是否已关闭（close 后不再派发 message，与真实 EventSource 行为一致） */
   closed = false;
   /** close 调用记录并置关闭态 */
   close = jest.fn((): void => {
