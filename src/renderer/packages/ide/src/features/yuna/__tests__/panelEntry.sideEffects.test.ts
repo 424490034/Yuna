@@ -9,6 +9,17 @@ import { scan, scanRun } from '../../../../../../../../scripts/ai-retirement/sca
 const PANEL_ENTRY = path.resolve(__dirname, '..', 'panelEntry.ts');
 
 /*
+ * 已复核的加载期全局副作用白名单：
+ * - localStore 在模块加载时注册 pagehide/visibilitychange 冲刷监听（有 window 守卫）；
+ * - monacoSetup 在 Monaco 加载后读取初始主题并切换到 void 主题。
+ * 除此之外的 review 类副作用一律视为新增风险。
+ */
+const REVIEWED_EFFECT_FILES = [
+  /utils\/localStore\.ts$/,
+  /utils\/monacoSetup\.ts$/,
+];
+
+/*
  * 整闭包动态导入阻塞说明（P0-14）：
  * ts-jest 以 CommonJS 编译，require('../panelEntry') 会加载完整面板闭包，其中包含：
  * - monacoEnvironment.ts 的 `?worker` / `?worker&url` 导入；
@@ -22,9 +33,13 @@ describe('panelEntry 副作用基线', () => {
   it('静态扫描 io 类副作用为 0，且 setupAxios/backendReady 不再产生真实副作用', () => {
     // 面板门面扫描与分类结果
     const run = scanRun(PANEL_ENTRY);
-    // io 与未归类必须为空
+    // io 类必须为空
     expect(run.summary.io).toHaveLength(0);
-    expect(run.summary.review).toHaveLength(0);
+    // review 类只允许来自已复核的模块
+    const unexpectedReview = run.summary.review.filter(
+      (effect) => !REVIEWED_EFFECT_FILES.some((pattern) => pattern.test(effect.file)),
+    );
+    expect(unexpectedReview).toHaveLength(0);
     // 旧 I/O 模块不得再出现在真实副作用中
     const legacy = [...run.summary.io, ...run.summary.acceptedGlobal, ...run.summary.review].filter((effect) => /(setupAxios|backendReady)\.ts$/.test(effect.file));
     expect(legacy).toHaveLength(0);
@@ -39,17 +54,29 @@ describe('panelEntry 副作用基线', () => {
     expect(legacy).toHaveLength(0);
   });
 
-  // 静态断言：Monaco 配置类调用最多 1 次
-  it('静态扫描 loader.config 与 installMonacoEnvironment 各至多 1 次', () => {
-    // 门面闭包明细
-    const details = scan(PANEL_ENTRY);
+  // 静态断言：Monaco 配置类调用最多 1 次，模块初始化只允许已知的两处
+  it('静态扫描 loader.config 至多 1 次，模块初始化仅限 Monaco 环境与初始主题', () => {
+    // 面板门面扫描与分类结果
+    const run = scanRun(PANEL_ENTRY);
     // 全量真实副作用
-    const effects = details.flatMap((detail) => detail.realSideEffects);
-    // loader.config / installMonacoEnvironment 次数
+    const effects = run.details.flatMap((detail) => detail.realSideEffects);
+    // loader.config 次数
     const loaderConfigCount = effects.filter((effect) => effect.kind === 'library-config').length;
-    const installCount = effects.filter((effect) => effect.kind === 'module-init').length;
     expect(loaderConfigCount).toBeLessThanOrEqual(1);
-    expect(installCount).toBeLessThanOrEqual(1);
+    // installMonacoEnvironment 至多一次
+    const installEnvCount = run.summary.acceptedGlobal.filter(
+      (effect) => effect.kind === 'module-init' && effect.callee === 'installMonacoEnvironment',
+    ).length;
+    expect(installEnvCount).toBeLessThanOrEqual(1);
+    // 其余模块初始化只允许初始主题切换
+    const unexpectedModuleInit = run.summary.review
+      .filter((effect) => effect.kind === 'module-init')
+      .filter(
+        (effect) =>
+          effect.callee !== 'ensureEditorThemeForAppearance' ||
+          !/utils\/monacoSetup\.ts$/.test(effect.file),
+      );
+    expect(unexpectedModuleInit).toHaveLength(0);
   });
 
   // 静态断言：accepted-global 只允许来自 Monaco 与 I18n 已知位置

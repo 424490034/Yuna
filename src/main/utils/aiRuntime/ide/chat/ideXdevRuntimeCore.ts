@@ -65,7 +65,7 @@ import {
 	seedAnnouncedFromHistory,
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
-import { buildSchemeHost, compactPromptDocs } from './ideUrlPromptDocs';
+import { buildSchemeHost, renderSchemeDocsSection } from './ideUrlPromptDocs';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -805,6 +805,14 @@ export function ensureDeviceOnlyWriteTransport(
 }
 
 /**
+ * xd docs 段选项
+ */
+export interface XdevDocsSectionOptions {
+	/** 是否广告 MCP roster（false 时 MCP 不进 system 前缀，仅工具段/发现入口可见） */
+	includeMcpRoster?: boolean;
+}
+
+/**
  * 构建 system 段 xd docs 段（docs 策略：inline/builtins/catalog + 三级预算）。
  *
  * 组成（按序）：
@@ -812,16 +820,25 @@ export function ensureDeviceOnlyWriteTransport(
  * 2. 文档策略产物（catalog 默认：单行目录；inline/builtins：预算内内联完整文档；
  *    MCP 路由清单已列出的设备不重复进目录行）
  * 3. 内部 URL scheme 文档面（skill://memory:// 等 promptDoc 行，门禁过滤）
- * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限）
+ * 4. MCP 路由投影（mcp__ → xd:// 映射，64 条/4000 字符上限；可选关闭）
  *
  * 空挂载且有 scheme 文档面时仅产出文档面（skill:// 等 scheme 独立于设备挂载，
  * 只要装配侧有可读技能就应广告）；
  * 空挂载且无文档面返回空串（`rendered.includes('xd://')` 认领语义不变）。
  * @param runtime 轮次装配运行时
+ * @param options 段选项（includeMcpRoster=false 时 MCP roster 不进 system 前缀）
  * @returns system 段文本；空挂载且无文档面时空串
  */
-export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
+export function buildXdevDocsSection(
+	runtime: IdeXdevRuntime,
+	options?: XdevDocsSectionOptions,
+): string {
 	const { state, settings } = runtime;
+	const includeMcpRoster = options?.includeMcpRoster !== false;
+	// info 可见挂载集：排除 MCP 时只保留非 MCP 设备（roster 变化不影响 system 前缀）
+	const visibleMountedNames = includeMcpRoster
+		? state.mountedNames
+		: new Set([...state.mountedNames].filter((name) => !name.startsWith('mcp__')));
 	// info promptDoc 文档面：经路由器 describe 汇总（handler.promptDoc；门禁按真实会话事实过滤）。
 	// info 会话事实取进程级注册（技能/规则装配侧同步），修「传 undefined 致 skill/rule 恒不广告」缺陷。
 	// info 独立于设备挂载先算：空挂载时文档面仍可产段（skill:// 不依赖设备）
@@ -831,31 +848,29 @@ export function buildXdevDocsSection(runtime: IdeXdevRuntime): string {
 	} as ResolveContext);
 	const schemeDocs = IdeUrlRouter.instance().describe(schemeHost);
 	// info 空挂载：设备清单/目录/MCP 投影不产段；有 scheme 文档面时仅出文档面
-	if (state.mountedNames.size === 0) {
+	if (visibleMountedNames.size === 0) {
 		if (schemeDocs.length === 0) return '';
-		return ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n');
+		return renderSchemeDocsSection(schemeHost, schemeDocs);
 	}
 	// info 设备清单（发现主入口）
-	const listing = xdevPromptListing(state);
+	const listing = xdevPromptListing(state, { includeMcpRoster });
 	// info 文档策略：catalog 默认单行目录；inline/builtins 按预算内联（外部描述 200 字节截断）
-	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices);
+	const docsPlan = planXdevPromptDocs(state, settings.docsMode, settings.inlineDevices, {
+		includeMcpRoster,
+	});
 	// info MCP 路由清单已成段列出的设备去重：目录行不再重复列同一设备
-	const routedCatalogNames = new Set([...state.mountedNames].filter((name) => name.startsWith('mcp__')));
-	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
-	const docsRendered = renderXdevPromptDocs(
-		docsPlan,
-		routedCatalogNames,
-		new Set(state.mountedNames),
+	const routedCatalogNames = new Set(
+		[...visibleMountedNames].filter((name) => name.startsWith('mcp__')),
 	);
+	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
+	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames, visibleMountedNames);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',
 		listing,
 		'',
 		docsRendered,
-		schemeDocs.length > 0
-			? ['### 内部 URL 资源', '', ...compactPromptDocs(schemeDocs)].join('\n')
-			: '',
+		schemeDocs.length > 0 ? renderSchemeDocsSection(schemeHost, schemeDocs) : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');
 }

@@ -8,6 +8,7 @@ import type { FeatureAgentType } from '../../../utils/aiRuntime/core/agentLifecy
 import type { AnyAgentTool } from '../../../utils/ai/tools/_shared/toolTypes';
 import { getSubagentRegistry } from '../../../utils/aiRuntime/agents/subagents/SubagentRegistry';
 import { runSubagentTurn } from '../../../utils/aiRuntime/agents/subagents/subagentTurn';
+import { readServiceTierRuntimeSettings } from '../../../utils/aiRuntime/ide/chat/serviceTierRuntimeSettings';
 import { aiLogger } from '../../../utils/logger';
 
 // info SpawnSubagentTool 构造参数（注入时绑定）
@@ -90,6 +91,7 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
         const partId = randomUUID();
 
         // info 4. 执行子智能体单轮（独立会话上下文）
+        const serviceTierSettings = readServiceTierRuntimeSettings();
         const result = await runSubagentTurn({
           config: targetConfig,
           task,
@@ -97,6 +99,10 @@ export function createSpawnSubagentTool(options: SpawnSubagentToolOptions): AnyA
           inheritedModel: targetConfig.modelRef ?? modelRef ?? null,
           disabledTools: effectiveDisabledTools,
           conversationId: `${agentId}:${partId}`,
+          serviceTier: {
+            setting: serviceTierSettings.subagent,
+            inherited: serviceTierSettings.main,
+          },
         });
 
         // info 5. 构建 SubagentPart JSON（前端渲染层解析）

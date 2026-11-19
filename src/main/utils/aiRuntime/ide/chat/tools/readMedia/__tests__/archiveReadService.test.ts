@@ -9,13 +9,16 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import { create as tarCreate } from 'tar';
 
+import { archiveIndexCache } from '../archiveIndexCache';
 import { listArchiveMembers, readArchiveMember } from '../archiveReadService';
+import { buildAsarFixture, buildIsoFixture } from './helpers/archiveFixtures';
 
 /** 临时工作目录 */
 let workDir = '';
 
 beforeEach(async () => {
   workDir = await mkdtemp(join(tmpdir(), 'yuna-archive-'));
+  archiveIndexCache.clear();
 });
 
 afterEach(async () => {
@@ -42,6 +45,33 @@ async function createTar(): Promise<string> {
   await writeFile(join(source, 'dir', 'nested.txt'), 'tar nested');
   const filePath = join(workDir, 'bundle.tar');
   await tarCreate({ file: filePath, cwd: source }, ['hello.txt', 'dir']);
+  return filePath;
+}
+
+/** 构造 asar 归档 */
+async function createAsar(): Promise<string> {
+  const filePath = join(workDir, 'bundle.asar');
+  await writeFile(
+    filePath,
+    buildAsarFixture([
+      { name: 'hello.txt', content: Buffer.from('asar hello') },
+      { name: 'nested/data.json', content: Buffer.from('{"ok":true}') },
+      { name: 'bin.dat', content: Buffer.from([0, 1, 2, 3]) },
+    ]),
+  );
+  return filePath;
+}
+
+/** 构造 ISO 归档 */
+async function createIso(): Promise<string> {
+  const filePath = join(workDir, 'bundle.iso');
+  await writeFile(
+    filePath,
+    buildIsoFixture([
+      { name: 'hello.txt', content: Buffer.from('iso hello') },
+      { name: 'bin.dat', content: Buffer.from([0, 1, 2, 3]) },
+    ]),
+  );
   return filePath;
 }
 
@@ -135,5 +165,102 @@ describe('tar 归档读取', () => {
     if (!result.ok) {
       expect(result.errorKind).toBe('member_not_found');
     }
+  });
+});
+
+describe('asar 归档读取', () => {
+  it('列出成员并按 basename 读取', async () => {
+    const filePath = await createAsar();
+    const list = await listArchiveMembers({ filePath, format: 'asar' });
+    expect(list.ok).toBe(true);
+    if (!list.ok) return;
+    expect(list.value.members.map((member) => member.name)).toEqual(
+      expect.arrayContaining(['hello.txt', 'nested/data.json', 'bin.dat']),
+    );
+    const read = await readArchiveMember({
+      filePath,
+      format: 'asar',
+      memberName: 'data.json',
+    });
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.value.buffer.toString('utf8')).toBe('{"ok":true}');
+    }
+  });
+
+  it('损坏 asar 返回解析错误', async () => {
+    const filePath = join(workDir, 'broken.asar');
+    await writeFile(filePath, Buffer.from('not an asar'));
+    const result = await listArchiveMembers({ filePath, format: 'asar' });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errorKind).toBe('parse_failed');
+    }
+  });
+});
+
+describe('iso 归档读取', () => {
+  it('列出成员并读取文件内容', async () => {
+    const filePath = await createIso();
+    const list = await listArchiveMembers({ filePath, format: 'iso' });
+    expect(list.ok).toBe(true);
+    if (!list.ok) return;
+    expect(list.value.members.map((member) => member.name)).toEqual(
+      expect.arrayContaining(['hello.txt', 'bin.dat']),
+    );
+    const read = await readArchiveMember({
+      filePath,
+      format: 'iso',
+      memberName: 'hello.txt',
+    });
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.value.buffer.toString('utf8')).toBe('iso hello');
+    }
+  });
+
+  it('损坏 iso 返回解析错误', async () => {
+    const filePath = join(workDir, 'broken.iso');
+    await writeFile(filePath, Buffer.from('not an iso image'));
+    const result = await listArchiveMembers({ filePath, format: 'iso' });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errorKind).toBe('parse_failed');
+    }
+  });
+});
+
+describe('归档索引缓存', () => {
+  it('重复读取命中缓存，文件改写后失效', async () => {
+    const filePath = await createZip();
+    const first = await listArchiveMembers({ filePath, format: 'zip' });
+    const second = await listArchiveMembers({ filePath, format: 'zip' });
+    expect(first.ok && second.ok).toBe(true);
+    const stats = archiveIndexCache.stats();
+    expect(stats.hits).toBeGreaterThan(0);
+
+    const zip = new JSZip();
+    zip.file('fresh.txt', 'fresh content');
+    await writeFile(filePath, await zip.generateAsync({ type: 'nodebuffer' }));
+    const third = await listArchiveMembers({ filePath, format: 'zip' });
+    expect(third.ok).toBe(true);
+    if (third.ok) {
+      expect(third.value.members.map((member) => member.name)).toEqual(['fresh.txt']);
+    }
+  });
+
+  it('超过条目上限时淘汰最久未使用项', async () => {
+    const paths: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const zip = new JSZip();
+      zip.file(`f${index}.txt`, `payload ${index}`);
+      const filePath = join(workDir, `cache-${index}.zip`);
+      await writeFile(filePath, await zip.generateAsync({ type: 'nodebuffer' }));
+      paths.push(filePath);
+    }
+    await listArchiveMembers({ filePath: paths[0], format: 'zip' });
+    await listArchiveMembers({ filePath: paths[1], format: 'zip' });
+    await listArchiveMembers({ filePath: paths[2], format: 'zip' });
+    expect(archiveIndexCache.stats().size).toBeLessThanOrEqual(archiveIndexCache.capacity());
   });
 });

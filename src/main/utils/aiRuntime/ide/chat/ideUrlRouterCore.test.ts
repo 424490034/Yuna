@@ -194,6 +194,24 @@ describe('内部 URL 路由核心', () => {
 		expect(() => router.peelWriteSelector('fl://a/b.md:1-20', 'write')).toThrow(/does not accept/);
 	});
 
+	it('peelWriteSelector：设备 URL 拒绝任何选择器（审批按未剥离 URL 判定）', () => {
+		const router = IdeUrlRouter.instance();
+		router.register(
+			makeHandler({
+				scheme: 'dv',
+				spec: {
+					backing: 'device',
+					selectors: 'lines',
+					immutable: true,
+					write: { via: 'handler', payload: 'text', scope: 'device', tier: () => 'read' },
+				},
+				write: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+			}),
+		);
+		expect(() => router.peelWriteSelector('dv://tool:raw', 'write')).toThrow(/device URL/);
+		expect(() => router.peelWriteSelector('dv://tool/help:1-20', 'write')).toThrow(/device URL/);
+	});
+
 	it('target：file-backed locate 命中走 file 管道；未命中走 resource', async () => {
 		const router = IdeUrlRouter.instance();
 		const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-router-'));

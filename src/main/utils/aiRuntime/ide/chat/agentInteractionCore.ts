@@ -6,6 +6,11 @@
 
 // info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
 import type { PendingGateEvent } from './gateResumeCore';
+// info 审批对话框与显示租约联动：等待回答时允许休眠，回答后恢复轮次持有
+import {
+  pauseComputerDisplayForDialog,
+  resumeComputerDisplayAfterDialog,
+} from '../computer/displayLifecycle';
 // info 会话范围审批记忆（approve-for-session 数据面：命中免审批 / 决策记录 / 会话结束失效）
 import {
   buildApprovalMemoryKey,
@@ -305,6 +310,22 @@ function armDecisionTimeout(
   };
 }
 
+/**
+ * 取消指定线程的待审计划提问（计划暂停/离开计划模式时调用）：
+ * 待审卡关闭，模型侧按跳过结算，避免暂停后仍可被拾起作答。
+ * @param threadId 线程 id
+ */
+export function cancelPlanQuestionsForThread(threadId: string): void {
+  for (const [id, entry] of [...planQuestionWaiters]) {
+    if (entry.threadId !== threadId) {
+      continue;
+    }
+    planQuestionWaiters.delete(id);
+    notifyGate({ action: 'remove', kind: 'plan_question', id, threadId });
+    entry.fn({ answerText: '', skipped: true });
+  }
+}
+
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
   // info 先清排队队列：防活门 fn(false) 完成时 promoteNext 提升新门导致中止后残留活卡
@@ -441,9 +462,12 @@ export function waitToolApproval(params: {
     const activate = () => {
       activeApprovalIdByThread.set(params.threadId, id);
       params.emit(request);
-      // 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
+      // info 审批卡已展示：等待用户回答期间释放显示持有
+      pauseComputerDisplayForDialog(params.threadId);
+      // info 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
       const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
         params.signal.removeEventListener('abort', onAbort);
+        resumeComputerDisplayAfterDialog(params.threadId);
         approvalWaiters.delete(id);
         if (activeApprovalIdByThread.get(params.threadId) === id) {
           activeApprovalIdByThread.delete(params.threadId);
@@ -470,7 +494,10 @@ export function waitToolApproval(params: {
         });
         // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（全清），不再提升
         denyQueuedApprovals(params.threadId);
-        settle(() => resolve(false));
+        settle(() => {
+          resumeComputerDisplayAfterDialog(params.threadId);
+          resolve(false);
+        });
       };
       params.signal.addEventListener('abort', onAbort, { once: true });
       approvalWaiters.set(id, {
@@ -482,6 +509,7 @@ export function waitToolApproval(params: {
           }
           // info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
           settle(() => {
+            resumeComputerDisplayAfterDialog(params.threadId);
             resolve(approved);
             promoteNextApproval(params.threadId);
           });

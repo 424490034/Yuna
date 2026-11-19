@@ -22,6 +22,37 @@ export type LspPullReportResult =
 	| { status: 'missing' }
 	| { status: 'declined' };
 
+/** JSON-RPC 文档内容已变更（服务器建议重新拉取） */
+export const PULL_CONTENT_MODIFIED = -32801;
+
+/** JSON-RPC 拉取被服务器取消 */
+export const PULL_SERVER_CANCELLED = -32802;
+
+/** 读取结构化错误码（非响应错误返回 undefined） */
+function errorCodeOf(error: unknown): number | undefined {
+	if (!error || typeof error !== 'object') {
+		return undefined;
+	}
+	const code = (error as { code?: unknown }).code;
+	return typeof code === 'number' ? code : undefined;
+}
+
+/**
+ * 判断拉取失败是否应由客户端重新发起。
+ * 服务器明确拒绝重试（retriggerRequest=false）时按失败处理，避免无意义轮询。
+ */
+export function shouldRetryPull(error: unknown): boolean {
+	const code = errorCodeOf(error);
+	if (code === PULL_CONTENT_MODIFIED) {
+		return true;
+	}
+	if (code !== PULL_SERVER_CANCELLED) {
+		return false;
+	}
+	const data = (error as { data?: unknown }).data;
+	return !(data && typeof data === 'object' && (data as { retriggerRequest?: unknown }).retriggerRequest === false);
+}
+
 /** 单服务器拉取结果（失败、未报告与未变化分开，避免把失败当干净） */
 export interface LspPullOutcome {
 	/** server 标识 */
@@ -32,6 +63,8 @@ export interface LspPullOutcome {
 	error?: unknown;
 	/** 会话未能启动（未发出请求，计入未报告） */
 	startupFailed?: boolean;
+	/** 是否因被新请求取代而取消（结果不可信，计入未报告） */
+	cancelled?: boolean;
 }
 
 /** 拉取结果分类汇总 */
@@ -120,7 +153,7 @@ export function collectPullOutcomes(outcomes: readonly LspPullOutcome[]): LspPul
 	const unchanged: string[] = [];
 	const failed: string[] = [];
 	for (const outcome of outcomes) {
-		if (outcome.startupFailed) {
+		if (outcome.startupFailed || outcome.cancelled) {
 			unreported.push(outcome.serverId);
 			continue;
 		}

@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T08:49:52.667Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794818908489-27a3e6",
+    "workspaceRoot": "<path>",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "tools",
+      "title": "10 个工具结果",
+      "status": "pass",
+      "durationMs": 84156,
+      "replyPreview": "read 工具对这些文件全部返回 `path is outside the workspace`（工作区为 `<path>",
+      "note": "命中 10/10 个 fixture 标记",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 103969,
+        "outputTokens": 1086,
+        "cacheReadTokens": 82560,
+        "cacheWriteTokens": 0,
+        "totalTokens": 105055,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 78187,
+        "durationP95Ms": 78187,
+        "ttftP50Ms": 76748,
+        "ttftP95Ms": 76748,
+        "inputTokens": 103969,
+        "outputTokens": 1086,
+        "cacheReadTokens": 82560,
+        "cacheWriteTokens": 0,
+        "hitRate": 79.41,
+        "tokensPerSecond": 13.89,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwj0u543_1",
+              "inputTokens": 103969,
+              "cacheReadTokens": 82560,
+              "cacheWriteTokens": 0,
+              "hitRate": 79.41,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 79.41,
+          "steadyStateHitRate": 79.41,
+          "steadyStateInputTokens": 103969,
+          "steadyStateCacheReadTokens": 82560
+        }
+      },
+      "toolCalls": {
+        "read": 2,
+        "bash": 3,
+        "begin_outcome": 1
+      },
+      "thread": {
+        "turns": 1,
+        "inputTokens": 103969,
+        "cacheReadTokens": 82560,
+        "cacheWriteTokens": 0,
+        "hitRate": 79.41,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 1,
+      "failed": 0,
+      "inputTokens": 103969,
+      "outputTokens": 1086,
+      "cacheReadTokens": 82560,
+      "cacheWriteTokens": 0,
+      "totalTokens": 105055,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 1,
+      "inputTokens": 103969,
+      "cacheReadTokens": 82560,
+      "cacheWriteTokens": 0,
+      "hitRate": 79.41,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 1,
+      "completed": 1,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 78187,
+      "durationP95Ms": 78187,
+      "ttftP50Ms": 76748,
+      "ttftP95Ms": 76748,
+      "inputTokens": 103969,
+      "outputTokens": 1086,
+      "cacheReadTokens": 82560,
+      "cacheWriteTokens": 0,
+      "hitRate": 79.41,
+      "tokensPerSecond": 13.89,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwj0u543_1",
+            "inputTokens": 103969,
+            "cacheReadTokens": 82560,
+            "cacheWriteTokens": 0,
+            "hitRate": 79.41,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 1,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 79.41,
+        "steadyStateHitRate": 79.41,
+        "steadyStateInputTokens": 103969,
+        "steadyStateCacheReadTokens": 82560
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794818907288"
+  }
+}

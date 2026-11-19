@@ -59,10 +59,67 @@ export interface PlanModelTransitionOutcome {
   readonly error?: string;
 }
 
+/** 线程级计划模型状态（持久化到线程记录） */
+export interface PlanThreadModelState {
+  /** 当前生效的会话模型 */
+  modelId?: string;
+  /** 进入计划前的会话模型（退出时恢复；非计划态缺省） */
+  previousModelId?: string;
+}
+
+/** 线程状态推导输入 */
+export interface ApplyPlanModelOutcomeInput {
+  /** 迁移阶段 */
+  phase: PlanModelTransitionPhase;
+  /** 当前生效模型 */
+  currentModelId?: string;
+  /** 已记录的计划前模型 */
+  previousModelId?: string;
+  /** 迁移执行产出 */
+  outcome: PlanModelTransitionOutcome;
+}
+
 /** 归一化模型条目 id：空串视为未配置 */
 function normalizeModelId(value?: string): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * 把迁移执行结果折算为线程级模型状态：
+ * - 进入计划：记录进入前模型（已有记录时不覆盖），仅切换成功才落计划模型；
+ * - 退出计划：恢复成功清空记录；延后/失败保留记录供下次重试。
+ * @param input 阶段、当前模型与迁移产出
+ * @returns 线程应持久化的模型状态
+ */
+export function applyPlanModelOutcomeToThreadState(
+  input: ApplyPlanModelOutcomeInput,
+): PlanThreadModelState {
+  const currentModelId = normalizeModelId(input.currentModelId);
+  const previousModelId = normalizeModelId(input.previousModelId);
+  const appliedModelId = normalizeModelId(input.outcome.modelId);
+  if (input.phase === 'enter') {
+    // info 进入计划先记录回退目标；已记录时保留首次进入前的模型
+    const nextPreviousModelId = previousModelId ?? currentModelId;
+    const nextModelId = input.outcome.applied && appliedModelId ? appliedModelId : currentModelId;
+    return {
+      ...(nextModelId ? { modelId: nextModelId } : {}),
+      ...(nextPreviousModelId ? { previousModelId: nextPreviousModelId } : {}),
+    };
+  }
+  if (input.outcome.applied) {
+    // info 退出恢复成功即清空记录，避免下一轮重复回退
+    const restoredModelId = appliedModelId ?? currentModelId;
+    return restoredModelId ? { modelId: restoredModelId } : {};
+  }
+  if (!input.outcome.deferred && !input.outcome.error) {
+    // info 已处于恢复目标模型（无迁移）同样清空记录
+    return currentModelId ? { modelId: currentModelId } : {};
+  }
+  return {
+    ...(currentModelId ? { modelId: currentModelId } : {}),
+    ...(previousModelId ? { previousModelId } : {}),
+  };
 }
 
 /**

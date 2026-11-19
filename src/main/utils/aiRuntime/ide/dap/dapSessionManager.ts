@@ -18,6 +18,7 @@ import {
   selectLaunchAdapter,
 } from './dapConfigCore';
 import { startDapSocketSession } from './dapSocketCore';
+import { recordConnectionFailure } from '../observability/connectionObservabilityCore';
 import {
   installDapReverseRequestHandlers,
   runDapTerminalProgram,
@@ -611,6 +612,7 @@ export class DapSessionManager {
       this.disposeThread(input.threadId);
       // info 启动失败：回滚待应用断点，避免用户 gutter 断点丢失
       this.restorePendingBreakpoints(input.threadId, pendingBreakpoints);
+      recordConnectionFailure({ surface: 'dap', error, stage: 'launch' });
       throw error;
     }
   }
@@ -749,6 +751,7 @@ export class DapSessionManager {
       return this.snapshot(managed);
     } catch (error) {
       this.disposeThread(input.threadId);
+      recordConnectionFailure({ surface: 'dap', error, stage: 'attach' });
       throw error;
     }
   }

@@ -28,6 +28,8 @@ export interface ManagedSkillWriteResult {
   filePath: string;
   /** 是否覆盖既有受管文件 */
   updated: boolean;
+  /** 内容是否实质变化（新增或正文/描述变化；仅写入时间戳变化视为未变） */
+  changed: boolean;
 }
 
 /** 解析工作区技能库根目录 */
@@ -98,6 +100,11 @@ async function assertSkillFileSafe(filePath: string, slug: string): Promise<bool
   return true;
 }
 
+/** 去除每次写入都会变化的元数据行，用于判定内容是否实质变化 */
+function stripVolatileSkillFields(content: string): string {
+  return content.replace(/^created_at:.*$/gm, '');
+}
+
 /** 原子写入受管技能文件（拒绝覆盖用户手写技能与链接逃逸） */
 export async function writeManagedSkill(params: {
   workspaceRoot: string;
@@ -111,12 +118,19 @@ export async function writeManagedSkill(params: {
   const filePath = path.join(skillDir, 'SKILL.md');
   const content = renderManagedSkill({ ...params.draft, slug });
   let updated = false;
+  let changed = true;
   if (await assertSkillFileSafe(filePath, slug)) {
     const existing = await fs.readFile(filePath, 'utf8');
     if (!isManagedSkillContent(existing)) {
       throw new Error(`技能 ${slug} 已存在且非受管来源，拒绝覆盖`);
     }
     updated = true;
+    // info 仅写入时间戳变化时视为未变化，跳过无意义重写与技能清单刷新
+    changed =
+      stripVolatileSkillFields(existing) !== stripVolatileSkillFields(content);
+    if (!changed) {
+      return { slug, filePath, updated, changed };
+    }
   }
   await fs.mkdir(skillDir, { recursive: true });
   // info 目录可能在 lstat 后被换成链接：落盘前复核真实形态
@@ -129,7 +143,7 @@ export async function writeManagedSkill(params: {
     await fs.rm(tmpPath, { force: true }).catch(() => undefined);
     throw error;
   }
-  return { slug, filePath, updated };
+  return { slug, filePath, updated, changed };
 }
 
 /** 列举当前工作区受管技能 slug（读取 frontmatter 标记；跳过符号链接目录） */

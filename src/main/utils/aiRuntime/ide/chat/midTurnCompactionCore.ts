@@ -38,6 +38,21 @@ export interface MidTurnMessageView {
   hasToolCall?: boolean;
 }
 
+/**
+ * 轮内压缩产物摘要判定：只接受完整摘要产物（lastSummary）。
+ * 摘要生成已拒绝长度截断，此处缺失即代表失败/无产物；禁止用原始条目拼接冒充摘要，
+ * 否则截断文本会随账本记录落库并污染后续上下文。
+ */
+export function resolveMidTurnCompactionSummary(
+  lastSummary: string | undefined,
+): string | null {
+  if (typeof lastSummary !== 'string') {
+    return null;
+  }
+  const trimmed = lastSummary.trim();
+  return trimmed.length > 0 ? lastSummary : null;
+}
+
 /** 选段结果 */
 export interface MidTurnCompactionSelection {
   /** 起始下标（含） */

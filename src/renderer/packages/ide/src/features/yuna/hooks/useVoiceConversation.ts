@@ -6,17 +6,19 @@
  * 取消会作废当前令牌，迟到的转写结果直接忽略，避免重复提交。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SttSubmitTrigger } from '../../../../../../../shared/ide/sttSubmitTrigger';
-import { useSttEndpoint, useSttTranscribe, type SttEndpointEvent } from '../apis/voice';
+import { useDuckVoice, useSttEndpoint, useSttTranscribe, useUnduckVoice } from '../apis/voice';
+import { createVoiceEndpointPusher } from '../utils/voiceEndpointPusher';
+import { useVoicePreview } from './useVoicePreview';
 import { createVoiceCapture, type VoiceCapture } from '../utils/voiceAudioCapture';
 import {
-  ENDPOINT_OPTIONS,
-  mapMediaError,
   type UseVoiceConversationParams,
   type VoiceConversationError,
   type VoiceConversationStatus,
 } from '../utils/voiceConversationSupport';
+import { releaseVoiceSession } from '../utils/voiceSessionRelease';
+import { runVoiceSessionStart } from '../utils/voiceSessionStart';
 import { runVoiceStopFlow } from '../utils/voiceStopFlow';
 
 export type {
@@ -31,6 +33,8 @@ export interface VoiceConversationController {
   status: VoiceConversationStatus;
   /** 最近一次错误 */
   error: VoiceConversationError | null;
+  /** 录音期间的本地预览文本 */
+  preview: string;
   /** 开始录音 */
   start: () => Promise<void>;
   /** 结束录音并转写 */
@@ -49,7 +53,9 @@ export function useVoiceConversation({
   onInsert,
 }: UseVoiceConversationParams): VoiceConversationController {
   const [, pushEndpoint] = useSttEndpoint();
-  const [, transcribe] = useSttTranscribe();
+  const [, transcribe, cancelTranscribe] = useSttTranscribe();
+  const [, duckVoice] = useDuckVoice();
+  const [, unduckVoice] = useUnduckVoice();
   const [status, setStatus] = useState<VoiceConversationStatus>('idle');
   const [error, setError] = useState<VoiceConversationError | null>(null);
   /** 状态镜像（事件回调读取最新值） */
@@ -58,10 +64,10 @@ export function useVoiceConversation({
   const captureRef = useRef<VoiceCapture | null>(null);
   /** 端点检测会话 id */
   const sessionRef = useRef('');
-  /** 端点推送串行链 */
-  const tailRef = useRef<Promise<void>>(Promise.resolve());
   /** 自动停止是否已触发 */
   const autoStopRef = useRef(false);
+  /** 停止函数镜像（供端点事件回调使用） */
+  const stopRef = useRef<() => Promise<void>>(async () => undefined);
   /** 停止流程重入保护 */
   const stoppingRef = useRef(false);
   /** 录音令牌（取消/卸载后忽略迟到的转写结果） */
@@ -69,6 +75,13 @@ export function useVoiceConversation({
   /** 最新语言设置 */
   const languageRef = useRef(language);
   languageRef.current = language;
+  /** 录音预览（本地转写，慢预览自动停用） */
+  const voicePreview = useVoicePreview({ getLanguage: () => languageRef.current });
+  const {
+    begin: beginVoicePreview,
+    pushAudio: pushVoicePreviewAudio,
+    dispose: disposeVoicePreview,
+  } = voicePreview;
   /** 最新提交策略 */
   const submitTriggerRef = useRef<SttSubmitTrigger>(submitTrigger);
   submitTriggerRef.current = submitTrigger;
@@ -85,39 +98,33 @@ export function useVoiceConversation({
     setStatus(next);
   }, []);
 
+  /** 恢复朗读增益（录音结束或失败后统一调用，失败不阻断语音流程） */
+  const restorePlaybackGain = useCallback((): void => {
+    void Promise.resolve(unduckVoice()).catch(() => undefined);
+  }, [unduckVoice]);
+
   /** 清除错误 */
   const clearError = useCallback((): void => {
     setError(null);
   }, []);
 
-  /** 处理端点事件（语音结束自动停止） */
-  const handleEvents = useCallback((events: SttEndpointEvent[]): void => {
-    for (const event of events) {
-      if (event.type === 'speech-end' && !autoStopRef.current) {
-        autoStopRef.current = true;
-        void stopRef.current();
-      }
-    }
-  }, []);
-
-  /** 串行推送一批能量帧 */
-  const pushEnergies = useCallback(
-    (energies: number[]): void => {
-      const sessionId = sessionRef.current;
-      if (!sessionId) {
-        return;
-      }
-      tailRef.current = tailRef.current
-        .then(async () => {
-          const response = await pushEndpoint({
-            data: { action: 'push', sessionId, energies },
-          });
-          handleEvents(response.data?.events ?? []);
-        })
-        .catch(() => undefined);
-    },
-    [handleEvents, pushEndpoint],
+  /** 端点能量推送串行器（语音结束自动停止） */
+  const endpointPusher = useMemo(
+    () =>
+      createVoiceEndpointPusher({
+        push: pushEndpoint,
+        getSessionId: () => sessionRef.current,
+        onSpeechEnd: () => {
+          if (autoStopRef.current) {
+            return;
+          }
+          autoStopRef.current = true;
+          void stopRef.current();
+        },
+      }),
+    [pushEndpoint],
   );
+  const { pushEnergies } = endpointPusher;
 
   /** 结束录音、转写并按策略提交或填入草稿 */
   const stopInternal = useCallback(async (): Promise<void> => {
@@ -125,6 +132,8 @@ export function useVoiceConversation({
       return;
     }
     stoppingRef.current = true;
+    // info 先停预览，避免收尾分片触发新的预览请求与最终转写抢资源
+    disposeVoicePreview();
     const capture = captureRef.current;
     const sessionId = sessionRef.current;
     const token = startTokenRef.current;
@@ -139,7 +148,7 @@ export function useVoiceConversation({
         getLanguage: () => languageRef.current,
         getSubmitTrigger: () => submitTriggerRef.current,
         isCurrent: () => startTokenRef.current === token,
-        waitEndpointTail: () => tailRef.current,
+        waitEndpointTail: () => endpointPusher.tail,
         pushEndpoint,
         transcribe,
         onTranscript: (text) => onTranscriptRef.current(text),
@@ -159,17 +168,12 @@ export function useVoiceConversation({
         stoppingRef.current = false;
         updateStatus('idle');
       }
+      // info 录音结束后恢复朗读增益，避免避让状态残留
+      restorePlaybackGain();
     }
-  }, [pushEndpoint, transcribe, updateStatus]);
+  }, [pushEndpoint, transcribe, updateStatus, disposeVoicePreview, endpointPusher.tail, restorePlaybackGain]);
 
-  /** 停止函数镜像（供端点事件回调使用） */
-  const stopRef = useRef(stopInternal);
   stopRef.current = stopInternal;
-
-  /** 结束录音并转写 */
-  const stop = useCallback(async (): Promise<void> => {
-    await stopInternal();
-  }, [stopInternal]);
 
   /** 开始录音 */
   const start = useCallback(async (): Promise<void> => {
@@ -184,67 +188,88 @@ export function useVoiceConversation({
     updateStatus('requesting');
     const sessionId = `yuna-voice-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     sessionRef.current = sessionId;
-    try {
-      await pushEndpoint({ data: { action: 'start', sessionId, options: ENDPOINT_OPTIONS } });
-    } catch {
-      // info 端点检测不可用不影响手动录音
-    }
     const capture = createVoiceCapture();
     captureRef.current = capture;
-    try {
-      await capture.start({ onEnergies: pushEnergies });
-    } catch (mediaError) {
-      capture.cancel();
-      captureRef.current = null;
-      sessionRef.current = '';
-      void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
-      setError(mapMediaError(mediaError));
-      updateStatus('idle');
-      return;
+    // info 听写/插话入口：录音期间避让当前朗读，不清空播放队列
+    void Promise.resolve(duckVoice({ data: {} })).catch(() => undefined);
+    await runVoiceSessionStart({
+      capture,
+      sessionId,
+      isCurrent: () => startTokenRef.current === token,
+      callbacks: {
+        pushEndpoint,
+        pushEnergies,
+        beginPreview: beginVoicePreview,
+        pushPreviewAudio: pushVoicePreviewAudio,
+        disposePreview: disposeVoicePreview,
+        clearSessionRefs: () => {
+          captureRef.current = null;
+          sessionRef.current = '';
+        },
+        setError,
+        updateStatus,
+      },
+    });
+    // info 申请麦克风失败或被取消时立即恢复增益
+    const currentStatus = statusRef.current as VoiceConversationStatus;
+    if (currentStatus !== 'recording') {
+      restorePlaybackGain();
     }
-    // info 申请期间被取消或卸载：立即释放已打开的麦克风
-    if (startTokenRef.current !== token) {
-      capture.cancel();
-      captureRef.current = null;
-      sessionRef.current = '';
-      void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
-      updateStatus('idle');
-      return;
-    }
-    updateStatus('recording');
-  }, [pushEndpoint, pushEnergies, updateStatus]);
+  }, [
+    pushEndpoint,
+    pushEnergies,
+    updateStatus,
+    beginVoicePreview,
+    pushVoicePreviewAudio,
+    disposeVoicePreview,
+    duckVoice,
+    restorePlaybackGain,
+  ]);
 
-  /** 取消当前录音或转写（不提交、不回填） */
+  /** 释放录音、预览、在途转写与端点会话 */
+  const release = useCallback((): void => {
+    releaseVoiceSession({
+      getCapture: () => captureRef.current,
+      clearCapture: () => {
+        captureRef.current = null;
+      },
+      getSessionId: () => sessionRef.current,
+      clearSessionId: () => {
+        sessionRef.current = '';
+      },
+      cancelTranscribe,
+      disposePreview: disposeVoicePreview,
+      pushEndpoint,
+    });
+    // info 释放录音时同步恢复朗读增益
+    restorePlaybackGain();
+  }, [cancelTranscribe, disposeVoicePreview, pushEndpoint, restorePlaybackGain]);
+
+  /** 取消当前录音或转写（中止在途请求，不提交、不回填） */
   const cancel = useCallback((): void => {
     startTokenRef.current += 1;
     stoppingRef.current = false;
-    const capture = captureRef.current;
-    captureRef.current = null;
-    capture?.cancel();
-    const sessionId = sessionRef.current;
-    sessionRef.current = '';
-    if (sessionId) {
-      void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
-    }
+    release();
     if (statusRef.current !== 'idle') {
       updateStatus('idle');
     }
-  }, [pushEndpoint, updateStatus]);
+  }, [release, updateStatus]);
 
-  // info 卸载时释放麦克风与端点会话
+  // info 卸载时释放录音、预览与端点会话
   useEffect(() => {
     return () => {
       startTokenRef.current += 1;
-      const capture = captureRef.current;
-      captureRef.current = null;
-      capture?.cancel();
-      const sessionId = sessionRef.current;
-      sessionRef.current = '';
-      if (sessionId) {
-        void pushEndpoint({ data: { action: 'cancel', sessionId } }).catch(() => undefined);
-      }
+      release();
     };
-  }, [pushEndpoint]);
+  }, [release]);
 
-  return { status, error, start, stop, cancel, clearError };
+  return {
+    status,
+    error,
+    preview: voicePreview.preview,
+    start,
+    stop: stopInternal,
+    cancel,
+    clearError,
+  };
 }

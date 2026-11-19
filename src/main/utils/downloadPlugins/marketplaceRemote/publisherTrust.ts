@@ -185,4 +185,3 @@ export const savePublisherTrustState = async (
   await fsp.writeFile(temporaryPath, JSON.stringify(state), 'utf8');
   await fsp.rename(temporaryPath, filePath);
 };
-

@@ -84,6 +84,10 @@ export interface IdeAsyncJobsWiring {
   ) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
+  /** 外部宿主线程判定（ACP/渠道等无客户端 prompt 时不得自动开轮；可选） */
+  shouldDeferAutonomousTurn?: (threadId: string) => boolean;
+  /** 线程是否有在途客户端 prompt（宿主注入；缺省视为无） */
+  hasClientPromptInFlight?: (threadId: string) => boolean;
   /** 任务日志钩子（落盘与重启恢复的数据源；可选） */
   journal?: IdeAsyncJobJournalHooks;
   /** 心跳间隔（毫秒；可选，缺省 15 秒） */
@@ -107,6 +111,10 @@ let followUpSequence = 0;
 const pumpBusy = new Set<string>();
 /** 每线程轮内产出队列（后台结果在轮内折入 / 空闲兜底唤起后续轮，线程级隔离） */
 const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncResultMessage>>();
+/** 外部宿主线程标记（无客户端 prompt 时后台结果暂存，不自动开轮） */
+const autonomousDeferredThreads = new Set<string>();
+/** 每线程暂存的后台结果（下一条 prompt 合并消费） */
+const deferredResultsByThread = new Map<string, BuiltAsyncResultMessage[]>();
 /**
  * 每线程异步投递代次（对话边界操作 +1）。
  * 代次是「这段对话是否还是同一个对话」的判据：重写 / 中止 / 线程删除推进代次后，
@@ -117,6 +125,121 @@ const asyncDeliveryEpochByThread = new Map<string, number>();
 /** 装配宿主环境（chatRpc 模块加载时调用一次；重复调用以最后一次为准） */
 export function initIdeAsyncJobs(next: IdeAsyncJobsWiring): void {
   wiring = next;
+}
+
+/**
+ * 标记/解除外部宿主线程（ACP、无 UI 渠道等）
+ * 标记后无在途客户端 prompt 时后台结果只暂存，等待下一条 prompt 合并。
+ * @param threadId 线程 id
+ * @param deferred 是否延迟自动开轮
+ */
+export function setAutonomousTurnDeferral(threadId: string, deferred: boolean): void {
+  const key = threadId.trim();
+  if (!key) {
+    return;
+  }
+  if (deferred) {
+    autonomousDeferredThreads.add(key);
+  } else {
+    autonomousDeferredThreads.delete(key);
+  }
+}
+
+/**
+ * 判定线程是否为外部宿主线程（显式标记或宿主判据）
+ * @param threadId 线程 id
+ * @returns 是否延迟自动开轮
+ */
+export function isAutonomousTurnDeferred(threadId: string): boolean {
+  if (autonomousDeferredThreads.has(threadId)) {
+    return true;
+  }
+  return wiring?.shouldDeferAutonomousTurn?.(threadId) === true;
+}
+
+// info 是否存在在途客户端 prompt（宿主未装配时视为无）
+function hasClientPromptInFlight(threadId: string): boolean {
+  return wiring?.hasClientPromptInFlight?.(threadId) === true;
+}
+
+// info 线程是否有暂存后台结果
+export function hasDeferredAsyncResults(threadId: string): boolean {
+  return (deferredResultsByThread.get(threadId)?.length ?? 0) > 0;
+}
+
+/**
+ * 取走暂存的后台结果（下一条 prompt 合并消费；取走即清空，保证恰好一次）
+ * @param threadId 线程 id
+ * @returns 暂存结果（无则空数组）
+ */
+export function takeDeferredAsyncResults(threadId: string): BuiltAsyncResultMessage[] {
+  const buffered = deferredResultsByThread.get(threadId);
+  if (!buffered || buffered.length === 0) {
+    deferredResultsByThread.delete(threadId);
+    return [];
+  }
+  deferredResultsByThread.delete(threadId);
+  return buffered;
+}
+
+/**
+ * 送回暂存结果（注入/派发失败回滚，保证结果不丢）
+ * @param threadId 线程 id
+ * @param messages 待送回结果（放回队首保持原顺序）
+ */
+export function restoreDeferredAsyncResults(
+  threadId: string,
+  messages: readonly BuiltAsyncResultMessage[],
+): void {
+  if (messages.length === 0) {
+    return;
+  }
+  const buffered = deferredResultsByThread.get(threadId) ?? [];
+  deferredResultsByThread.set(threadId, [...messages, ...buffered]);
+}
+
+/**
+ * 把暂存结果重新并入轮内产出队列（内置轮在 prepareStep 折入并落库）
+ * @param threadId 线程 id
+ * @returns 重新入队条数
+ */
+export function flushDeferredAsyncResultsToQueue(threadId: string): number {
+  const buffered = takeDeferredAsyncResults(threadId);
+  if (buffered.length === 0) {
+    return 0;
+  }
+  const queue = getYieldQueue(threadId);
+  for (const message of buffered) {
+    queue.enqueue<AsyncResultEntry>(ASYNC_RESULT_KIND, {
+      jobId: message.jobs[0]?.jobId ?? '',
+      threadId,
+      type: message.jobs[0]?.type ?? 'bash',
+      ...(message.jobs[0]?.label ? { label: message.jobs[0].label } : {}),
+      status: message.jobs[0]?.status ?? 'completed',
+      startTime: message.jobs[0]?.startTime ?? Date.now(),
+      result: message.text,
+      ...(message.modelId ? { modelId: message.modelId } : {}),
+      epoch: getAsyncDeliveryEpoch(threadId),
+      ...(message.epochExempt === true ? { epochExempt: true } : {}),
+      deferred: true,
+    });
+  }
+  return buffered.length;
+}
+
+/** 测试重置：清空装配、管理器、队列与暂存状态 */
+export function resetIdeAsyncJobsForTest(): void {
+  manager?.dispose();
+  manager = null;
+  wiring = null;
+  followUpQueue.clear();
+  pumpBusy.clear();
+  yieldQueueByThread.clear();
+  asyncDeliveryEpochByThread.clear();
+  autonomousDeferredThreads.clear();
+  deferredResultsByThread.clear();
+  steerControllersByThread.clear();
+  followUpSequence = 0;
 }
 
 /** 阈值环境变量（部署级覆盖；非法/非正值回落默认） */
@@ -204,20 +327,31 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
         // info 条目失效/被抑制/线程清空时按「投递完成」处理，避免管理器对已丢弃条目反复重试
         // info 代次快照：入队时刻记录所属对话代次（对话边界操作推进代次后旧回执判失效）
         const epoch = getAsyncDeliveryEpoch(info.threadId);
+        const entry: AsyncResultEntry = {
+          jobId: info.jobId,
+          threadId: info.threadId,
+          type: info.type,
+          ...(info.label ? { label: info.label } : {}),
+          status: info.status,
+          startTime: info.startTime,
+          result: text,
+          ...(info.modelId ? { modelId: info.modelId } : {}),
+          epoch,
+        };
+        // info 外部宿主线程且无在途客户端 prompt：暂存到下一轮，不自动开隐形轮
+        if (isAutonomousTurnDeferred(info.threadId) && !hasClientPromptInFlight(info.threadId)) {
+          const message = buildAsyncResultBatchMessage([entry]);
+          if (message) {
+            const buffered = deferredResultsByThread.get(info.threadId) ?? [];
+            buffered.push(message);
+            deferredResultsByThread.set(info.threadId, buffered);
+          }
+          return;
+        }
         try {
           await getYieldQueue(info.threadId).enqueueWithReceipt<AsyncResultEntry>(
             ASYNC_RESULT_KIND,
-            {
-              jobId: info.jobId,
-              threadId: info.threadId,
-              type: info.type,
-              ...(info.label ? { label: info.label } : {}),
-              status: info.status,
-              startTime: info.startTime,
-              result: text,
-              ...(info.modelId ? { modelId: info.modelId } : {}),
-              epoch,
-            },
+            entry,
           );
         } catch {
           /* info 已失效条目：结果仍可经 job_status 查回，投递语义视为完成 */
@@ -269,6 +403,50 @@ export async function enqueueServiceCompletion(
 /** 读取线程当前异步投递代次（缺省 0） */
 export function getAsyncDeliveryEpoch(threadId: string): number {
   return asyncDeliveryEpochByThread.get(threadId) ?? 0;
+}
+
+/** 子代理完成通知投递入参 */
+export interface SubagentCompletionDelivery {
+  /** 归属线程（投递路由键） */
+  threadId: string;
+  /** 子任务 id（去重键与卡片锚点） */
+  taskId: string;
+  /** 任务标签（展示摘要） */
+  label: string;
+  /** 终态（完成/失败） */
+  status: 'completed' | 'failed';
+  /** 结果正文 */
+  result: string;
+  /** 任务开始时间（卡片展示） */
+  startTime: number;
+}
+
+/**
+ * 投递子代理完成通知：父线程忙时排队（下一 step 折入），空闲时按后续轮唤起。
+ * 任务级去重由调用方完成（completionDelivered 随快照持久化）。
+ *
+ * @param entry 完成通知
+ * @returns 是否入队成功
+ */
+export function enqueueSubagentCompletionDelivery(
+  entry: SubagentCompletionDelivery,
+): boolean {
+  try {
+    getYieldQueue(entry.threadId).enqueue<AsyncResultEntry>(ASYNC_RESULT_KIND, {
+      jobId: entry.taskId,
+      threadId: entry.threadId,
+      type: 'task',
+      label: entry.label,
+      status: entry.status,
+      startTime: entry.startTime,
+      result: entry.result,
+      epoch: getAsyncDeliveryEpoch(entry.threadId),
+    });
+    return true;
+  } catch {
+    // info 线程已删除/队列失效：完成通知丢弃（任务快照仍保留终态标记）
+    return false;
+  }
 }
 
 /**
@@ -338,7 +516,8 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
   queue.register<AsyncResultEntry>(ASYNC_RESULT_KIND, {
     isStale: (entry) =>
       (entry.epochExempt !== true && entry.epoch !== getAsyncDeliveryEpoch(threadId)) ||
-      (manager?.isDeliverySuppressed(entry.jobId) ?? false),
+      // info 暂存合并条目在暂存时已结算回执，不再按管理器抑制状态判失效
+      (entry.deferred !== true && (manager?.isDeliverySuppressed(entry.jobId) ?? false)),
     build: (survivors) => buildAsyncResultBatchMessage(survivors),
   });
   yieldQueueByThread.set(threadId, queue);
@@ -634,6 +813,8 @@ export function hasPendingFollowUps(threadId: string): boolean {
 /** 丢弃线程待派发条目（线程删除联动；防删除后幽灵轮次）+ 收敛管理器侧待投递 */
 export function dropFollowUpsForThread(threadId: string): void {
   followUpQueue.delete(threadId);
+  deferredResultsByThread.delete(threadId);
+  autonomousDeferredThreads.delete(threadId);
   yieldQueueByThread.get(threadId)?.clear();
   yieldQueueByThread.delete(threadId);
   asyncDeliveryEpochByThread.delete(threadId);
@@ -651,6 +832,8 @@ export function dropFollowUpsForThread(threadId: string): void {
  */
 export function resetAsyncDeliveryForThread(threadId: string, reason: string): number {
   bumpAsyncDeliveryEpoch(threadId);
+  // info 暂存结果随对话边界作废
+  deferredResultsByThread.delete(threadId);
   // info 轮内产出队列丢弃（保留队列实例与分派器注册）
   yieldQueueByThread.get(threadId)?.clear(ASYNC_RESULT_KIND);
   // info 待派发后续轮原地过滤：async_result 丢弃、steer 保留（与派发泵捕获的同一数组引用）

@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+  hasSeenCompleteVersion,
   hasSeenCurrentVersion,
   hasSeenFile,
   markFileSeen,
@@ -80,5 +81,48 @@ describe('ideReadFileCache · seen 登记', () => {
       entries: 0,
       bytes: 0,
     });
+  });
+});
+
+describe('ideReadFileCache · 完整可见标记', () => {
+  it('截断/分页读只登记为已读，不满足完整可见', () => {
+    const abs = makeTempFile('paged body');
+    const stat = statOf(abs);
+    markFileSeen(abs, stat, { complete: false });
+    expect(hasSeenFile(abs)).toBe(true);
+    expect(hasSeenCurrentVersion(abs, stat)).toBe(true);
+    expect(hasSeenCompleteVersion(abs, stat)).toBe(false);
+    fsSync.unlinkSync(abs);
+  });
+
+  it('同版本后续完整读升级为完整可见', () => {
+    const abs = makeTempFile('upgrade me');
+    const stat = statOf(abs);
+    markFileSeen(abs, stat, { complete: false });
+    markFileSeen(abs, stat);
+    expect(hasSeenCompleteVersion(abs, stat)).toBe(true);
+    fsSync.unlinkSync(abs);
+  });
+
+  it('完整读之后的同版本分页读不降级', () => {
+    const abs = makeTempFile('stay complete');
+    const stat = statOf(abs);
+    markFileSeen(abs, stat);
+    markFileSeen(abs, stat, { complete: false });
+    expect(hasSeenCompleteVersion(abs, stat)).toBe(true);
+    fsSync.unlinkSync(abs);
+  });
+
+  it('版本变化后完整可见标记随指纹一起失效', () => {
+    const abs = makeTempFile('v1');
+    markFileSeen(abs, statOf(abs));
+    expect(hasSeenCompleteVersion(abs, statOf(abs))).toBe(true);
+    fsSync.writeFileSync(abs, 'v2 with different size', 'utf-8');
+    const newStat = statOf(abs);
+    expect(hasSeenCurrentVersion(abs, newStat)).toBe(false);
+    expect(hasSeenCompleteVersion(abs, newStat)).toBe(false);
+    markFileSeen(abs, newStat, { complete: false });
+    expect(hasSeenCompleteVersion(abs, newStat)).toBe(false);
+    fsSync.unlinkSync(abs);
   });
 });

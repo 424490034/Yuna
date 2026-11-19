@@ -148,6 +148,17 @@ describe('defaultSettingsCatalogCore', () => {
     });
   });
 
+  it('等待窗口设置默认 0 且非法值归一为 0', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('wait.windowMs');
+    expect(setting?.type).toBe('number');
+    expect(setting?.default).toBe(0);
+    expect(setting?.definition.normalize?.(-1)).toBe(0);
+    expect(setting?.definition.normalize?.('600000')).toBe(0);
+    expect(setting?.definition.normalize?.(120_000)).toBe(120_000);
+    expect(setting?.definition.normalize?.(2_147_483_648)).toBe(2_147_483_647);
+  });
+
   it('每模型提示配置写入前校验形状与档位取值', () => {
     registerCoreSettings();
     const templates = lookupSetting('agent.modelPromptTemplates');
@@ -158,6 +169,20 @@ describe('defaultSettingsCatalogCore', () => {
     expect(() => tiers?.definition.validate?.({ claude: 'eager' })).not.toThrow();
     expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
     expect(() => tiers?.definition.validate?.(['x'])).toThrow();
+  });
+
+  it('服务等级设置按族枚举注册且未知值写入被拒绝', () => {
+    registerCoreSettings();
+    const tiers = lookupSetting('agent.serviceTier');
+    const subagent = lookupSetting('agent.serviceTierSubagent');
+    const advisor = lookupSetting('agent.serviceTierAdvisor');
+    expect(tiers?.type).toBe('record');
+    expect(tiers?.default).toEqual({ openai: 'none', anthropic: 'none', google: 'none' });
+    expect(subagent?.default).toBe('inherit');
+    expect(advisor?.default).toBe('inherit');
+    expect(() => tiers?.definition.validate?.({ openai: 'priority', google: 'flex' })).not.toThrow();
+    expect(() => tiers?.definition.validate?.({ mistral: 'priority' })).toThrow();
+    expect(() => tiers?.definition.validate?.({ google: 'ultrafast' })).toThrow();
   });
 
   it('memoryScope.* 限额组注册且默认值与 resolveMemoryInjectionLimits 缺省一致', () => {

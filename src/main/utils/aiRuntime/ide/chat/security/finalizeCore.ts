@@ -54,7 +54,6 @@ export async function finalizeSecurityScanFailed(input: {
 	target: SecurityScanTarget;
 	message: string;
 }): Promise<void> {
-	updateSecurityScanOperation(input.operationId, 'failed', { error: input.message });
 	await registerSecurityScanEntry({
 		deps: input.deps,
 		scanId: input.scanId,
@@ -63,6 +62,8 @@ export async function finalizeSecurityScanFailed(input: {
 		findings: [],
 		provenance: { error: input.message },
 	});
+	// info 持久化完成后再切失败态：外部观察到 failed 时存储状态已可读
+	updateSecurityScanOperation(input.operationId, 'failed', { error: input.message });
 }
 
 /**

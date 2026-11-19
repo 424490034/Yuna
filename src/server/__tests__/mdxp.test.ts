@@ -235,6 +235,43 @@ describe('mdxp router', () => {
     }
   });
 
+  it('task/cancel 取消活动任务并回执', async () => {
+    const harness = await startHarness();
+    try {
+      const response = await rpc(harness.port, 'task/cancel', { taskId: task.gid });
+      expect(response.status).toBe(200);
+      expect(response.body?.result).toMatchObject({
+        ok: true,
+        taskId: task.gid,
+        cancelled: true,
+      });
+      expect(harness.cancelTask).toHaveBeenCalledWith(task.gid);
+      // info 能力声明与实现一致（取消可回执）
+      const init = await rpc(harness.port, 'yuna/initialize', {});
+      expect(
+        (init.body?.result as { capabilities: Record<string, boolean> })
+          .capabilities.taskCancel,
+      ).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  });
+
+  it('task/cancel 对缺失任务返回 ResourceUnavailable', async () => {
+    const harness = await startHarness();
+    harness.getTask.mockRejectedValueOnce(
+      new HttpError(404, 'TASK_NOT_FOUND', '任务不存在'),
+    );
+    try {
+      const response = await rpc(harness.port, 'task/cancel', { taskId: 'missing' });
+      expect(response.status).toBe(404);
+      expect((response.body?.error as { code: number }).code).toBe(-32002);
+      expect(harness.cancelTask).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  });
+
   it('参数校验错误仍返回 InvalidParams', async () => {
     const harness = await startHarness();
     try {

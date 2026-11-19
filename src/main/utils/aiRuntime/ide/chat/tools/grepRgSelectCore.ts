@@ -3,7 +3,8 @@
  *
  * 契约：
  * - 文件窗口默认 20（超出按 `skip` 分页）；
- * - 多文件 scope 每文件命中上限 20，单文件 scope 200（防单文件挤占多样性）；
+ * - 多文件 scope 每文件命中上限 10，单文件 scope 50（防单文件挤占多样性）；
+ * - 上下文行不计入每文件配额与命中计数，随所属命中一起保留；
  * - 多文件场景提供 round-robin 交错顺序（按文件轮转），保证跨文件命中多样性。
  * 命中按出现顺序归组，保证输出确定性。
  */
@@ -14,10 +15,10 @@ import type { RgSearchMatch } from '../../../../nodeServer/server/ideAsync/searc
 export const GREP_RG_FILE_WINDOW = 20;
 
 /** 多文件 scope 每文件命中上限 */
-export const GREP_RG_PER_FILE_MULTI = 20;
+export const GREP_RG_PER_FILE_MULTI = 10;
 
 /** 单文件 scope 每文件命中上限 */
-export const GREP_RG_PER_FILE_SINGLE = 200;
+export const GREP_RG_PER_FILE_SINGLE = 50;
 
 /** 单文件命中分组（count 为观测总数，matches 为截断后保留命中） */
 export interface GrepFileGroup {
@@ -64,6 +65,8 @@ export function selectGrepMatches(input: GrepSelectInput): GrepSelection {
   const perFileCap = input.isMultiScope ? GREP_RG_PER_FILE_MULTI : GREP_RG_PER_FILE_SINGLE;
   const order: string[] = [];
   const groups = new Map<string, GrepFileGroup>();
+  // info 已达每文件上限的文件：后续命中与上下文行一并丢弃
+  const cappedFiles = new Set<string>();
   let perFileLimitReached = false;
 
   for (const match of input.matches) {
@@ -74,9 +77,17 @@ export function selectGrepMatches(input: GrepSelectInput): GrepSelection {
       groups.set(key, group);
       order.push(key);
     }
+    // info 上下文行不参与命中计数与配额，随命中保留
+    if (match.isContext === true) {
+      if (!cappedFiles.has(key)) {
+        group.matches.push(match);
+      }
+      continue;
+    }
     group.count += 1;
     if (group.count > perFileCap) {
       perFileLimitReached = true;
+      cappedFiles.add(key);
       continue;
     }
     group.matches.push(match);
@@ -90,13 +101,14 @@ export function selectGrepMatches(input: GrepSelectInput): GrepSelection {
     .map((key) => groups.get(key))
     .filter((group): group is GrepFileGroup => group !== undefined);
 
-  // info round-robin 交错：逐轮从各文件取一条，保证跨文件多样性（无总上限时用于扁平渲染）
+  // info round-robin 交错：逐轮从各文件取一条命中（上下文行不参与），保证跨文件多样性
   const interleavedMatches: RgSearchMatch[] = [];
-  let added = files.some((group) => group.matches.length > 0);
+  const groupsMatchOnly = files.map((group) => group.matches.filter((m) => m.isContext !== true));
+  let added = groupsMatchOnly.some((matches) => matches.length > 0);
   for (let round = 0; added; round += 1) {
     added = false;
-    for (const group of files) {
-      const next = group.matches[round];
+    for (const matches of groupsMatchOnly) {
+      const next = matches[round];
       if (next) {
         interleavedMatches.push(next);
         added = true;

@@ -2,9 +2,10 @@
  * nonInteractiveEnvCore — 非交互命令环境统一注入（纯函数）。
  *
  * 目标：让智能体发起的命令不会被分页器、编辑器或凭据管理器的交互界面挂起。
- * - 全平台：分页器指向 cat、编辑器指向 true、关闭终端凭据提示；
- * - Windows：额外关闭 Git Credential Manager 交互并固定 Python UTF-8；
- * - POSIX：固定 C.UTF-8 区域设置，避免排序/数字格式随机器漂移。
+ * - 全平台：分页器指向 cat、编辑器指向 true、关闭终端凭据提示与 GCM 交互；
+ * - Windows：额外固定 Python UTF-8 控制台编码；
+ * - Linux/Windows：固定 C.UTF-8 区域设置，避免排序/数字格式随机器漂移；
+ * - macOS：固定系统可加载的 C 分类 + UTF-8 LC_CTYPE（系统无 C.UTF-8）。
  * 显式传入的 env 始终优先于默认值；Windows 键名按大小写不敏感合并。
  */
 
@@ -35,6 +36,8 @@ export const NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = {
 	EDITOR: 'true',
 	// 关闭 git/ssh 的终端凭据提示
 	GIT_TERMINAL_PROMPT: '0',
+	// Git Credential Manager 的图形/浏览器授权忽略 GIT_TERMINAL_PROMPT，全平台都需显式关闭
+	GCM_INTERACTIVE: 'never',
 	SSH_ASKPASS: 'false',
 	CI: 'true',
 	AGENT: '1',
@@ -60,15 +63,38 @@ export const NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = {
 	CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
 };
 
-/** Windows 专属非交互默认值（GCM 交互与 Python 控制台编码） */
+/** Windows 专属非交互默认值（Python 控制台编码） */
 const WINDOWS_NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = {
-	GCM_INTERACTIVE: 'never',
 	PYTHONIOENCODING: 'utf-8',
 	PYTHONUTF8: '1',
 };
 
+/** Windows Python 编码键集合（仅这些键可被调用方声明尊重） */
+const WINDOWS_PYTHON_KEYS: ReadonlySet<string> = new Set(
+	Object.keys(WINDOWS_NON_INTERACTIVE_ENV).filter((key) => key.startsWith('PYTHON')),
+);
+
 /** 智能体命令固定区域设置（UTF-8 文本、C 排序与英文消息） */
-const AGENT_LOCALE = 'C.UTF-8';
+const AGENT_LOCALE_ENV: Readonly<Record<string, string>> = {
+	LANG: 'C.UTF-8',
+	LC_ALL: 'C.UTF-8',
+};
+
+/**
+ * macOS 可加载的区域设置：系统不提供 C.UTF-8（initdb/perl 会拒绝），
+ * 因此除 LC_CTYPE 用 en_US.UTF-8（等价系统 UTF-8 字符表）外全部分类为 C；
+ * LC_ALL 置空让 POSIX 视为未设置，避免继承值掩盖各分类。
+ */
+const DARWIN_AGENT_LOCALE_ENV: Readonly<Record<string, string>> = {
+	LANG: 'C',
+	LC_ALL: '',
+	LC_COLLATE: 'C',
+	LC_CTYPE: 'en_US.UTF-8',
+	LC_MESSAGES: 'C',
+	LC_MONETARY: 'C',
+	LC_NUMERIC: 'C',
+	LC_TIME: 'C',
+};
 
 /** 非交互环境构建选项 */
 export interface NonInteractiveEnvOptions {
@@ -192,23 +218,19 @@ export function buildNonInteractiveEnv(options: NonInteractiveEnvOptions = {}): 
 		if (key === 'CI' && skipCI) {
 			continue;
 		}
-		if (key.startsWith('PYTHON') && respectWindowsPython) {
+		// 仅跳过 Windows Python 编码组，PYTHONUNBUFFERED 等通用项始终注入
+		if (WINDOWS_PYTHON_KEYS.has(key) && respectWindowsPython) {
 			continue;
 		}
 		setEnvValue(env, key, value, platform);
 	}
-	// POSIX 固定区域设置；调用方或基础环境已声明时尊重原值
-	const pinLocale = platform !== 'win32' && !options.inheritLocale;
-	if (pinLocale && !hasLocaleEnv(baseEnv, platform) && !hasLocaleEnv(overrides, platform)) {
-		setEnvValue(env, 'LANG', AGENT_LOCALE, platform);
-		setEnvValue(env, 'LC_ALL', AGENT_LOCALE, platform);
-	}
-	// Windows Python 在非 UTF-8 控制台下的默认编码兜底
-	if (platform === 'win32' && !respectWindowsPython) {
-		for (const [key, value] of Object.entries(WINDOWS_NON_INTERACTIVE_ENV)) {
-			if (key.startsWith('PYTHON')) {
-				setEnvValue(env, key, value, platform);
-			}
+	// 智能体命令固定区域设置覆盖继承值；仅调用方显式声明区域设置时跳过
+	const pinLocale =
+		!options.inheritLocale || (platform === 'win32' && !hasLocaleEnv(baseEnv, platform));
+	if (pinLocale && !hasLocaleEnv(overrides, platform)) {
+		const locale = platform === 'darwin' ? DARWIN_AGENT_LOCALE_ENV : AGENT_LOCALE_ENV;
+		for (const [key, value] of Object.entries(locale)) {
+			setEnvValue(env, key, value, platform);
 		}
 	}
 	for (const [key, value] of Object.entries(overrides)) {

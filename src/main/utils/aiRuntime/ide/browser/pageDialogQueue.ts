@@ -219,6 +219,12 @@ export async function raceActionWithDialog<T>(page: Page, action: Promise<T>): P
   if (!hub) {
     return await action;
   }
+  // info 调用前已有挂起弹窗：页面脚本处于暂停状态，立即让出并指名弹窗，不等待动作超时
+  const queued = peekQueuedDialog(page);
+  if (queued) {
+    action.catch(() => undefined);
+    return queued;
+  }
   return await new Promise<T | DialogPendingInfo>((resolve, reject) => {
     let settled = false;
     /** 收到新弹窗时提前返回挂起提示 */

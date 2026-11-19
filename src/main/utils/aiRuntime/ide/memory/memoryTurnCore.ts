@@ -1,10 +1,14 @@
 // info 记忆轮次接线（P3.3 接线启用）：门面 + 调用者三态 + 持久 recall（prompt 字节稳定）
 // info 供系统提示构建消费；把原本定义未接线的 MemoryRuntimeCore / resolveMemoryCaller /
 // info persistRecall / findPersistedRecall / commitRecall / createMemoryPromptPreparation 接入真实轮次。
+import path from 'node:path';
+
 import { MemoryRuntimeCore, commitRecall, findPersistedRecall } from './memoryRuntimeCore';
 import { resolveMemoryCaller, type MemoryCallerContext, type MemoryCallerResolution } from './memoryCallerCore';
 import { createMemoryPromptPreparation } from './memoryBackendTypes';
 import { createDeferredMemoryRecall } from './compactionMemoryRecallCore';
+import { drainPendingDecisionDeltas } from './decisionDeltaQueue';
+import { MEMORY_DIR } from './memdir';
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
 
 // info 当前轮次调用者上下文（装配期设置；记忆构建期消费）
@@ -55,6 +59,8 @@ export async function buildMemoryPromptSection(input: {
 	cwd: string;
 	settings?: Record<string, unknown>;
 }): Promise<string | undefined> {
+	// info 轮首清账：崩溃遗留的决策 outbox 在提示构建前异步合并，空队列零等待
+	void drainPendingDecisionDeltas(path.join(input.cwd, MEMORY_DIR)).catch(() => undefined);
 	// info 记录本轮记忆运行参数（压缩前钩子复用同一 cwd/agentDir/settings）
 	currentTurnMemory = { cwd: input.cwd, agentDir: input.agentDir, settings: input.settings };
 	const runtime = new MemoryRuntimeCore(input.settings);

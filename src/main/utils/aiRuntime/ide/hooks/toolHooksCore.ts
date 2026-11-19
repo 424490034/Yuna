@@ -11,7 +11,11 @@ import { runHooks, type HookDefinition } from '../../core/hookContractCore';
 import { selectHooksForTool, type HookConfigEntry, type HooksConfig } from './hooksConfigCore';
 import type { HookExecutor } from './hooksRunCore';
 import { buildHookDefinitions } from './hooksService';
-import { discardHookContext } from './hookContextCore';
+import {
+  buildHookContextScopeKey,
+  discardHookContext,
+  enqueueHookAdditionalContext,
+} from './hookContextCore';
 
 /** 工具执行函数签名 */
 export type ToolExecute = (input: unknown, options?: unknown) => Promise<unknown>;
@@ -40,6 +44,8 @@ export interface CreateToolHookRuntimeParams {
   workspaceRoot: string;
   /** 会话 id */
   sessionId: string;
+  /** 子代理 id（缺省为主轮；上下文队列按会话+代理隔离） */
+  agentId?: string;
   /** 轮次中止信号 */
   signal?: AbortSignal;
   /** 首次执行审批请求（返回 true 视为批准） */
@@ -80,6 +86,43 @@ export function appendHookNotes(result: unknown, notes: readonly string[]): unkn
 }
 
 /**
+ * 判定工具结果是否显式失败（仅 isError=true 视为失败）
+ *
+ * @param result 工具结果
+ * @returns 失败 true
+ */
+function isToolErrorResult(result: unknown): boolean {
+  return Boolean(
+    result &&
+      typeof result === 'object' &&
+      (result as { isError?: unknown }).isError === true,
+  );
+}
+
+/**
+ * 应用后置钩子的内容替换：保留原始结果其余字段引用，仅覆盖替换字段。
+ *
+ * 字符串/原始值结果直接以替换内容为准；对象结果与对象替换合并，
+ * 非对象替换写入 content 字段，避免 details/isError 等元数据被整体丢弃。
+ *
+ * @param result 原始工具结果
+ * @param replacement 后置钩子替换内容；undefined 表示不替换
+ * @returns 替换后的工具结果
+ */
+export function applyPostHookContent(result: unknown, replacement: unknown): unknown {
+  if (replacement === undefined) {
+    return result;
+  }
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    if (replacement && typeof replacement === 'object' && !Array.isArray(replacement)) {
+      return { ...result, ...(replacement as Record<string, unknown>) };
+    }
+    return { ...result, content: replacement };
+  }
+  return replacement;
+}
+
+/**
  * 创建工具钩子运行态
  *
  * @param params 配置、工作区、会话与审批调用
@@ -91,6 +134,11 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
     return null;
   }
   const definitionCache = new Map<string, ToolHookSet>();
+  /** 本运行态的上下文队列作用域（主子代理隔离） */
+  const contextScopeKey = buildHookContextScopeKey({
+    threadId: params.sessionId,
+    ...(params.agentId ? { agentId: params.agentId } : {}),
+  });
   let approvalPromise: Promise<boolean> | null = null;
 
   /** 读取或发起首次审批 */
@@ -160,13 +208,29 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (pre.errors.length > 0) {
           params.log?.('pre-tool hook errors', { toolName, errors: pre.errors });
         }
-        discardHookContext(params.log, 'pre-tool', pre.additionalContext, { toolName });
         if (!pre.allowed) {
           throw new Error(
             `Hook "${pre.blockedBy ?? 'unknown'}" blocked tool "${toolName}": ${pre.reason ?? 'no reason'}`,
           );
         }
-        const outcome = await original(pre.input, options);
+        let outcome: unknown;
+        try {
+          outcome = await original(pre.input, options);
+        } catch (error) {
+          // info 工具失败也执行后置钩子：只采集附加上下文，替换内容不得把失败改判为成功
+          const failureText = error instanceof Error ? error.message : String(error);
+          const failurePost = await runHooks('post-tool', hookSet.post, {
+            toolName,
+            input: pre.input,
+            result: failureText,
+            sessionId: params.sessionId,
+          });
+          if (failurePost.errors.length > 0) {
+            params.log?.('post-tool hook errors', { toolName, errors: failurePost.errors });
+          }
+          enqueueHookAdditionalContext(contextScopeKey, failurePost.additionalContext);
+          throw error;
+        }
         const post = await runHooks('post-tool', hookSet.post, {
           toolName,
           input: pre.input,
@@ -176,9 +240,13 @@ export function createToolHookRuntime(params: CreateToolHookRuntimeParams): Tool
         if (post.errors.length > 0) {
           params.log?.('post-tool hook errors', { toolName, errors: post.errors });
         }
-        discardHookContext(params.log, 'post-tool', post.additionalContext, { toolName });
-        // info 后置钩子显式替换结果时以替换内容为准，否则保留工具原始结果
-        const finalResult = post.content === undefined ? outcome : post.content;
+        // info 后置上下文先入队，前置上下文仅在工具成功时入队（失败调用不向下一轮注入前置规则）
+        enqueueHookAdditionalContext(contextScopeKey, post.additionalContext);
+        if (!isToolErrorResult(outcome)) {
+          enqueueHookAdditionalContext(contextScopeKey, pre.additionalContext);
+        }
+        // info 后置钩子显式替换结果时保留原始结果其余字段引用
+        const finalResult = applyPostHookContent(outcome, post.content);
         return appendHookNotes(finalResult, post.notes);
       },
     };

@@ -15,6 +15,8 @@ export const MDXP_METHODS = {
   taskPause: 'task/pause',
   /** 恢复任务 */
   taskResume: 'task/resume',
+  /** 取消任务（活动/等待任务立即取消，已停止任务清理记录） */
+  taskCancel: 'task/cancel',
   /** 移除任务 */
   taskRemove: 'task/remove',
   /** 全局统计 */
@@ -33,6 +35,8 @@ export const MDXP_NOTIFICATIONS = {
   taskCompleted: '$/task/completed',
   /** 任务错误 */
   taskError: '$/task/error',
+  /** 任务已取消 */
+  taskCancelled: '$/task/cancelled',
   /** 全局统计 */
   stats: '$/stats',
 } as const;

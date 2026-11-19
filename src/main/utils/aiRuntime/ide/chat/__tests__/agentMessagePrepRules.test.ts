@@ -5,6 +5,7 @@
 
 import {
   bucketDiskRules,
+  parseRuleFrontmatter,
   renderDiskAlwaysRules,
   renderRulesIndexBlock,
   type AgentPrepRule,
@@ -42,6 +43,18 @@ const UNMARKED_RULE = rule({
   content: 'UNMARKED-CONTENT',
 });
 
+describe('parseRuleFrontmatter 启用与条件字段', () => {
+  it('解析 enabled/condition/agents', () => {
+    const parsed = parseRuleFrontmatter(
+      '---\nenabled: false\ncondition: "x > 1"\nagents: main, explore*\n---\n正文',
+    );
+    expect(parsed.enabled).toBe(false);
+    expect(parsed.condition).toBe('x > 1');
+    expect(parsed.agents).toEqual(['main', 'explore*']);
+    expect(parsed.body).toBe('正文');
+  });
+});
+
 describe('bucketDiskRules 严格恒注入语义', () => {
   it('根级上下文文件始终全文注入', () => {
     const buckets = bucketDiskRules([ROOT_AGENTS, ROOT_CLAUDE, APPEND_SYSTEM]);
@@ -71,6 +84,34 @@ describe('bucketDiskRules 严格恒注入语义', () => {
     const buckets = bucketDiskRules([GLOB_RULE]);
     expect(buckets.globRules).toHaveLength(1);
     expect(buckets.alwaysRules).toHaveLength(0);
+  });
+
+  it('enabled 为 false 的规则不进入任何静态桶', () => {
+    const buckets = bucketDiskRules([
+      { relPath: '.yuna/rules/off.md', content: 'OFF', alwaysApply: true, enabled: false },
+    ]);
+    expect(buckets.alwaysRules).toHaveLength(0);
+    expect(buckets.rulebookRules).toHaveLength(0);
+    expect(buckets.conditionRules).toHaveLength(0);
+  });
+
+  it('条件规则走条件通道，不与静态桶重复注入', () => {
+    const buckets = bucketDiskRules([
+      { relPath: '.yuna/rules/cond.md', content: 'COND', alwaysApply: true, condition: 'x > 1' },
+    ]);
+    expect(buckets.alwaysRules).toHaveLength(0);
+    expect(buckets.conditionRules.map((item) => item.relPath)).toEqual(['.yuna/rules/cond.md']);
+  });
+
+  it('代理作用域不匹配的规则被过滤', () => {
+    const buckets = bucketDiskRules(
+      [
+        { relPath: '.yuna/rules/main.md', content: 'MAIN', alwaysApply: true, agents: 'main' },
+        { relPath: '.yuna/rules/explore.md', content: 'EX', alwaysApply: true, agents: ['explore*'] },
+      ],
+      { agentName: 'explore-1' },
+    );
+    expect(buckets.alwaysRules.map((item) => item.relPath)).toEqual(['.yuna/rules/explore.md']);
   });
 
   it('显式 false 且无 globs 进入按需索引', () => {

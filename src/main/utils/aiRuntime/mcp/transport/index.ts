@@ -193,7 +193,11 @@ export async function buildStdioTransport(
   const { signal } = options;
   const command = config.command || 'npx';
   const args = [...(config.args || [])];
-  const findCmd = options.findCommand ?? findCommandInShellEnv;
+  // info 默认命令查找透传取消信号：中止在途 where/sh 子进程
+  const findCmd =
+    options.findCommand ??
+    ((cmd: string, env: Record<string, string>) =>
+      findCommandInShellEnv(cmd, env, signal));
   const binExists = options.binaryExists ?? isBinaryExists;
   const binPath = options.binaryPath ?? getBinaryPath;
 

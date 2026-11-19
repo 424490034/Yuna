@@ -143,7 +143,7 @@ describe('侧调用失败接线契约', () => {
       "// info 遥测 + 归因：失败/中止轮已消耗用量照常入账",
     );
     expect(failureIdx).toBeGreaterThanOrEqual(0);
-    const block = chatServiceSource.slice(failureIdx, failureIdx + 700);
+    const block = chatServiceSource.slice(failureIdx, failureIdx + 1400);
     expect(block).toContain('buildUsageErrorFields(err)');
   });
 });

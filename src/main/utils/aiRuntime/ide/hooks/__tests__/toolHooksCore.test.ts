@@ -4,7 +4,15 @@
 
 import { parseHooksConfig } from '../hooksConfigCore';
 import type { HookExecOutcome, HookExecutor } from '../hooksRunCore';
+import {
+  buildHookContextScopeKey,
+  clearHookAdditionalContext,
+  takeHookAdditionalContext,
+} from '../hookContextCore';
 import { appendHookNotes, createToolHookRuntime } from '../toolHooksCore';
+
+/** 测试会话的上下文队列键 */
+const CONTEXT_SCOPE_KEY = buildHookContextScopeKey({ threadId: 's' });
 
 /** 构造执行结果 */
 function outcome(partial: Partial<HookExecOutcome>): HookExecOutcome {
@@ -28,6 +36,10 @@ describe('appendHookNotes', () => {
 });
 
 describe('createToolHookRuntime', () => {
+  beforeEach(() => {
+    clearHookAdditionalContext();
+  });
+
   it('无启用钩子时返回 null', () => {
     const runtime = createToolHookRuntime({
       config: configOf([]),
@@ -122,6 +134,61 @@ describe('createToolHookRuntime', () => {
     await expect(wrapped.write_file.execute({})).resolves.toBe('替换后的结果');
   });
 
+  it('后置钩子仅替换内容时保留原始对象其余引用', async () => {
+    const original = {
+      content: '旧内容',
+      details: { lines: 3 },
+      isError: false,
+    };
+    const executor: HookExecutor = async () => outcome({ stdout: '{"content":"新内容"}' });
+    const runtime = createToolHookRuntime({
+      config: configOf([{ kind: 'post-tool', command: 'rewrite', matcher: 'write_file' }]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => original } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    const result = await wrapped.write_file.execute({});
+    expect(result).toEqual({
+      content: '新内容',
+      details: { lines: 3 },
+      isError: false,
+    });
+  });
+
+  it('附加上下文进入下一轮队列，后置上下文先于前置上下文', async () => {
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { kind: string };
+      return payload.kind === 'pre-tool'
+        ? outcome({ stdout: '{"additionalContext":"前置规则"}' })
+        : outcome({ stdout: '{"additionalContext":"后置规则"}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([
+        { kind: 'pre-tool', command: 'pre', matcher: 'write_file' },
+        { kind: 'post-tool', command: 'post', matcher: 'write_file' },
+      ]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
+      string,
+      { execute: (input: unknown) => Promise<unknown> }
+    >;
+    await wrapped.write_file.execute({});
+    expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual([
+      '后置规则',
+      '前置规则',
+    ]);
+    expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual([]);
+  });
+
   it('钩子异常不阻断工具执行', async () => {
     const executor: HookExecutor = async () => outcome({ exitCode: 3, stderr: 'boom' });
     const runtime = createToolHookRuntime({
@@ -156,8 +223,7 @@ describe('createToolHookRuntime', () => {
     expect(result.notes).toEqual(['bye']);
   });
 
-  it('附加上下文不注入工具结果，记录丢弃原因', async () => {
-    const logs: Array<{ message: string; data?: Record<string, unknown> }> = [];
+  it('附加上下文不注入工具结果，仅进入下一轮队列并可去重', async () => {
     const executor: HookExecutor = async (req) => {
       const payload = JSON.parse(req.stdin) as { kind: string };
       return payload.kind === 'pre-tool'
@@ -173,15 +239,36 @@ describe('createToolHookRuntime', () => {
       sessionId: 's',
       ensureApproved: async () => true,
       executor,
-      log: (message, data) => logs.push({ message, data }),
     });
     const wrapped = runtime!.wrap({ write_file: { execute: async () => 'written' } }) as Record<
       string,
       { execute: (input: unknown) => Promise<unknown> }
     >;
     await expect(wrapped.write_file.execute({})).resolves.toBe('written\n\n[hook] post ok');
-    const discarded = logs.filter((item) => item.message === 'hook additional context discarded');
-    expect(discarded.map((item) => item.data?.phase)).toEqual(['pre-tool', 'post-tool']);
-    expect(discarded[0].data?.additionalContext).toEqual(['额外规则']);
+    expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual(['额外规则']);
+  });
+
+  it('工具失败时前置附加上下文不下发，后置仍可观察失败', async () => {
+    const executor: HookExecutor = async (req) => {
+      const payload = JSON.parse(req.stdin) as { kind: string; result?: unknown };
+      return payload.kind === 'pre-tool'
+        ? outcome({ stdout: '{"additionalContext":"前置规则"}' })
+        : outcome({ stdout: '{"additionalContext":"失败规则","note":"observed"}' });
+    };
+    const runtime = createToolHookRuntime({
+      config: configOf([
+        { kind: 'pre-tool', command: 'pre', matcher: 'write_file' },
+        { kind: 'post-tool', command: 'post', matcher: 'write_file' },
+      ]),
+      workspaceRoot: '/w',
+      sessionId: 's',
+      ensureApproved: async () => true,
+      executor,
+    });
+    const wrapped = runtime!.wrap({
+      write_file: { execute: async () => { throw new Error('boom'); } },
+    }) as Record<string, { execute: (input: unknown) => Promise<unknown> }>;
+    await expect(wrapped.write_file.execute({})).rejects.toThrow('boom');
+    expect(takeHookAdditionalContext(CONTEXT_SCOPE_KEY)).toEqual(['失败规则']);
   });
 });

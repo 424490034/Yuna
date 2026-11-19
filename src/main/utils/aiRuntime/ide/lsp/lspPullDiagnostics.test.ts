@@ -5,6 +5,7 @@ import {
 	mergeDiagnosticSources,
 	mergePullOutcomes,
 	parsePullReport,
+	shouldRetryPull,
 } from './lspPullDiagnostics';
 
 /** 构造诊断 */
@@ -58,6 +59,19 @@ describe('parsePullReport', () => {
 	});
 });
 
+describe('shouldRetryPull', () => {
+	it('内容变更与服务器取消请求可重试', () => {
+		expect(shouldRetryPull({ code: -32801 })).toBe(true);
+		expect(shouldRetryPull({ code: -32802 })).toBe(true);
+		expect(shouldRetryPull({ code: -32802, data: { retriggerRequest: false } })).toBe(false);
+	});
+
+	it('普通错误与超时不重试', () => {
+		expect(shouldRetryPull(new Error('boom'))).toBe(false);
+		expect(shouldRetryPull(undefined)).toBe(false);
+	});
+});
+
 describe('collectPullOutcomes / mergePullOutcomes', () => {
 	it('成功、未变化、未报告与失败分开标记，启动失败计入未报告', () => {
 		const collected = collectPullOutcomes([
@@ -72,6 +86,12 @@ describe('collectPullOutcomes / mergePullOutcomes', () => {
 		expect(collected.unchanged).toEqual(['b']);
 		expect(collected.unreported).toEqual(['c', 'f']);
 		expect(collected.failed).toEqual(['d', 'e']);
+	});
+
+	it('被取消的拉取计入未报告而非干净', () => {
+		const collected = collectPullOutcomes([{ serverId: 'a', cancelled: true }]);
+		expect(collected.unreported).toEqual(['a']);
+		expect(collected.failed).toEqual([]);
 	});
 
 	it('合并结果去重并保留未报告、未变化与失败清单', () => {

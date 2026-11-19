@@ -154,3 +154,131 @@ export const MALFORMED_FUNCTION_CALL_INSTRUCTION =
 export function buildMalformedFunctionCallInstruction(attempt: number, maxAttempts: number): string {
   return `${MALFORMED_FUNCTION_CALL_INSTRUCTION}（第 ${attempt}/${maxAttempts} 次纠正）`;
 }
+
+/** 原生续跑判定视角下的会话消息 */
+export interface NativeResumeTurnMessage {
+  /** 消息角色 */
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  /** 可见正文（空串表示无正文） */
+  text: string;
+  /** 是否包含工具调用 */
+  hasToolCall: boolean;
+  /** 是否参与对话回放（后台结果/压缩卡片等旁注为 false） */
+  conversational: boolean;
+  /** 是否携带附件 parts（纯图片/文件提问没有正文，仍是真实 prompt） */
+  hasParts?: boolean;
+}
+
+/** 原样续跑计划：丢弃截断尾部后直接续跑原始 prompt（不新增用户消息） */
+export interface NativeTurnResumePlan {
+  /** 计划类型 */
+  kind: 'resume';
+  /** 待续跑 prompt 在消息数组中的下标 */
+  promptIndex: number;
+  /** 待续跑 prompt 正文（可空：纯附件提问） */
+  promptText: string;
+  /** 需从上下文丢弃的截断助手轮下标 */
+  dropIndexes: number[];
+}
+
+/** 合成续跑计划：无待回答 prompt 或上轮已有产出 */
+export interface SyntheticTurnContinuePlan {
+  /** 计划类型 */
+  kind: 'continue';
+}
+
+/** 续跑决策 */
+export type NativeTurnResumeDecision = NativeTurnResumePlan | SyntheticTurnContinuePlan;
+
+/**
+ * 判定助手轮是否为中断截断（无正文且无工具调用）
+ * 截断轮不携带任何产出，provider 不会回放，可从活动上下文安全丢弃。
+ * @param message 续跑视角消息
+ */
+export function isCutOffAssistantTurn(message: NativeResumeTurnMessage): boolean {
+  return (
+    message.role === 'assistant' &&
+    message.conversational &&
+    !message.hasToolCall &&
+    message.text.trim().length === 0
+  );
+}
+
+/**
+ * 规划用户「继续」的原生续跑方式
+ *
+ * 口径：
+ * - 末尾连续的中断截断助手轮先从上下文剥离；
+ * - 剥离后最近一条对话消息是用户 prompt（含纯附件提问）→ 原样续跑该 prompt，不追加用户消息；
+ * - 上轮已有正文或工具产出 → 回落合成续跑指令，避免重复回答。
+ *
+ * @param messages 会话消息（按时间顺序）
+ * @returns 原生续跑计划或合成续跑回落
+ */
+export function planNativeTurnResume(
+  messages: readonly NativeResumeTurnMessage[],
+): NativeTurnResumeDecision {
+  // info 只分析参与对话回放的消息，旁注消息既不参与判定也不被丢弃
+  const conversational: Array<{ message: NativeResumeTurnMessage; index: number }> = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message.conversational) {
+      conversational.push({ message, index });
+    }
+  }
+  // info 从尾部剥离连续截断助手轮
+  const dropIndexes: number[] = [];
+  let cursor = conversational.length - 1;
+  while (cursor >= 0) {
+    const current = conversational[cursor];
+    if (!isCutOffAssistantTurn(current.message)) {
+      break;
+    }
+    dropIndexes.unshift(current.index);
+    cursor -= 1;
+  }
+  // info 向前寻找最近一条用户 prompt；遇到有产出的助手轮说明已被回答
+  for (let scan = cursor; scan >= 0; scan -= 1) {
+    const current = conversational[scan];
+    const message = current.message;
+    if (message.role === 'assistant') {
+      if (isCutOffAssistantTurn(message)) {
+        continue;
+      }
+      return { kind: 'continue' };
+    }
+    if (message.role === 'user') {
+      const promptText = message.text.trim();
+      // info 纯附件提问无正文但仍是未回答 prompt：原样续跑，不合成「继续」指令
+      if (promptText || message.hasParts === true) {
+        return {
+          kind: 'resume',
+          promptIndex: current.index,
+          promptText,
+          dropIndexes,
+        };
+      }
+    }
+  }
+  return { kind: 'continue' };
+}
+
+/**
+ * 按原生续跑计划得到续跑上下文
+ *
+ * 只剔除截断助手轮，保留原始 prompt 原样在历史中：不新增用户消息，也不重写上一轮内容。
+ *
+ * @param messages 会话消息（按时间顺序）
+ * @param plan 原生续跑计划
+ * @returns 续跑上下文（无丢弃时返回原引用）
+ */
+export function buildNativeResumeMessages<T>(
+  messages: readonly T[],
+  plan: NativeTurnResumePlan,
+): readonly T[] {
+  if (plan.dropIndexes.length === 0) {
+    return messages;
+  }
+  const dropIndexes = new Set(plan.dropIndexes);
+  return messages.filter((_message, index) => !dropIndexes.has(index));
+}

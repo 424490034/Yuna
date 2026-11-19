@@ -92,6 +92,57 @@ export interface GuardedFileReadInput {
 	maxBytes?: number;
 }
 
+/** 守卫解析结论：普通文件或目录 */
+export type GuardedEntryResult =
+	| { ok: true; filePath: string; isDirectory: boolean }
+	| { ok: false; filePath: string; error: string };
+
+/** 守卫解析入参（不含大小上限） */
+export interface GuardedEntryInput {
+	/** 输入路径（绝对路径或工作区相对路径） */
+	filePath: string;
+	/** 工作区根（相对路径拼接基准） */
+	workspaceRoot: string;
+	/** 允许访问的受控根列表 */
+	allowedRoots: readonly string[];
+}
+
+/**
+ * 守卫解析路径类型：realpath 后做根包含判定，区分文件与目录。
+ * @param input 路径、基准根与受控根
+ * @returns 解析结论或可读错误
+ */
+export async function resolveGuardedEntry(input: GuardedEntryInput): Promise<GuardedEntryResult> {
+	const raw = input.filePath.trim();
+	if (!raw) {
+		return { ok: false, filePath: input.filePath, error: '文件路径为空' };
+	}
+	const absolute = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(input.workspaceRoot, raw);
+	let realFilePath: string;
+	try {
+		realFilePath = await fs.realpath(absolute);
+	} catch (error) {
+		return { ok: false, filePath: absolute, error: `文件不存在或无法访问：${errorMessage(error)}` };
+	}
+	const realRoots: string[] = [];
+	for (const root of input.allowedRoots) {
+		try {
+			realRoots.push(await fs.realpath(root));
+		} catch (error) {
+			return { ok: false, filePath: absolute, error: `受控目录不可访问：${errorMessage(error)}` };
+		}
+	}
+	if (!realRoots.some((root) => isPathInsideRoot(root, realFilePath))) {
+		return { ok: false, filePath: absolute, error: '路径不在调用方工作区或受控目录内' };
+	}
+	try {
+		const stat = await fs.stat(realFilePath);
+		return { ok: true, filePath: realFilePath, isDirectory: stat.isDirectory() };
+	} catch (error) {
+		return { ok: false, filePath: absolute, error: `目标状态读取失败：${errorMessage(error)}` };
+	}
+}
+
 /**
  * 守卫读取单个 SARIF 文件。
  * @param input 路径、基准根、受控根与大小上限

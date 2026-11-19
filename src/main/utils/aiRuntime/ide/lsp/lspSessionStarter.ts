@@ -54,6 +54,7 @@ export function resolveLspServerSpec(
 		...(cwd ? { cwd } : {}),
 		...(env ? { env } : {}),
 		...(config.settings ? { settings: config.settings } : {}),
+		...(config.requestTimeoutMs ? { requestTimeoutMs: config.requestTimeoutMs } : {}),
 	};
 }
 

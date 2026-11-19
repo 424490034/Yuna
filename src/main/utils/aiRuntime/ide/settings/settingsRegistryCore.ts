@@ -4,6 +4,24 @@ import { prepareSettingValue } from './settingsValueGuardCore';
 // info 设置项类型
 export type SettingType = 'boolean' | 'string' | 'number' | 'enum' | 'array' | 'record';
 
+// info 数组条目封闭词表
+export interface SettingArrayItems {
+  // info 允许的条目值
+  values: readonly string[];
+  // info 条目人类可读名称（错误文案使用）
+  label: string;
+}
+
+// info 环境变量覆盖声明
+export interface SettingEnv {
+  // info 环境变量名
+  name: string;
+  // info 自定义解析（返回 undefined 表示未设置）
+  parse?: (raw: string) => unknown;
+  // info 回退语义：true=仅覆盖默认值；blank=空串也回落配置值
+  fallback?: true | 'blank';
+}
+
 // info 设置项定义（注册输入）
 export interface SettingDefinition {
   // info 点分 id（如 agent.xdevTools），直映射现有嵌套设置键
@@ -16,6 +34,10 @@ export interface SettingDefinition {
   description?: string;
   // info enum 允许值
   enumValues?: readonly string[];
+  // info 数组条目封闭词表（写入拒绝未知条目，加载按非法值处理）
+  items?: SettingArrayItems;
+  // info 环境变量覆盖（字符串变量名，或带自定义解析与回退语义的声明）
+  env?: string | SettingEnv;
   // info 凭证标记（读/导出脱敏）
   credential?: boolean;
   // info 写入前校验（加载 / 解析 / 写入统一执行）
@@ -128,6 +150,20 @@ export function allSettings(): readonly SettingHandle[] {
 // info 按 id 查询句柄
 export function lookupSetting(id: string): SettingHandle | undefined {
   return byId.get(id);
+}
+
+// info 从注册表注销单个设置（插件停用时回收贡献）
+export function unregisterSetting(id: string): boolean {
+  const handle = byId.get(id);
+  if (!handle) {
+    return false;
+  }
+  byId.delete(id);
+  const index = ordered.indexOf(handle);
+  if (index >= 0) {
+    ordered.splice(index, 1);
+  }
+  return true;
 }
 
 // info 清空注册表（测试用）

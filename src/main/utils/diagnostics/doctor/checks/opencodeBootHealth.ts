@@ -95,19 +95,33 @@ async function cleanupLegacyPlugins(_ctx: DoctorFixContext): Promise<{ status: '
   if (config === 'invalid') return { status: 'failed', message: 'opencode 配置解析失败，请手动处理' };
   if (countPlugins(config) === 0) return { status: 'failed', message: '插件清单已为空，无需清理' };
   const absPath = await getConfigTargetAbsPath('opencode-config');
-  await fs.copyFile(absPath, `${absPath}.bak-doctor-${Date.now()}`);
+  const backupPath = `${absPath}.bak-doctor-${Date.now()}`;
+  await fs.copyFile(absPath, backupPath);
+  // info 回滚备份：写入失败或复验不通过时恢复原文件
+  const restore = async (): Promise<boolean> => {
+    try {
+      await fs.copyFile(backupPath, absPath);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const next = { ...config };
   delete next.plugin;
   const write = await writeConfigFiles(CodeCli.OPEN_CODE, [
     { target: 'opencode-config', content: `${JSON.stringify(next, null, 2)}\n` },
   ]);
-  if (!write.ok) return { status: 'failed', message: write.message };
+  if (!write.ok) {
+    const restored = await restore();
+    return { status: 'failed', message: restored ? write.message : `${write.message}（回滚失败）` };
+  }
   // info 写后复验：磁盘确认 plugin 段已移除
   const verify = await readOpencodeConfig();
   if (verify !== null && verify !== 'invalid' && countPlugins(verify) === 0) {
     return { status: 'fixed' };
   }
-  return { status: 'failed', message: '清理后复验未通过' };
+  const restored = await restore();
+  return { status: 'failed', message: restored ? '清理后复验未通过，已回滚' : '清理后复验未通过，回滚失败' };
 }
 
 export const opencodeBootHealthCheck = {

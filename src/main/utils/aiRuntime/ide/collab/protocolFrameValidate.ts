@@ -58,6 +58,10 @@ function readSnapshotChunk(source: Record<string, unknown>): CollabResult<true> 
   if (!final.ok) {
     return final;
   }
+  // info final 必须与块位置一致，避免提前结束或尾部块被忽略
+  if (final.value !== (chunkIndex.value === chunkCount.value - 1)) {
+    return collabFail('invalid-field', 'final 与块位置不一致');
+  }
   return collabOk(true);
 }
 
@@ -105,6 +109,9 @@ function readOp(source: Record<string, unknown>): CollabResult<true> {
   const seq = readInteger(inner, 'seq', 0, Number.MAX_SAFE_INTEGER);
   if (!seq.ok) {
     return seq;
+  }
+  if (typeof source.seq === 'number' && seq.value !== source.seq) {
+    return collabFail('invalid-field', 'op.seq 必须与帧序号一致');
   }
   if (inner.kind === 'entry-append') {
     const entryId = readString(inner, 'entryId', 256);
@@ -191,6 +198,10 @@ function readFrame(source: Record<string, unknown>): CollabResult<true> {
       const fromSeq = readInteger(source, 'fromSeq', 0, Number.MAX_SAFE_INTEGER);
       if (!fromSeq.ok) {
         return fromSeq;
+      }
+      // info 已收序号不能超过本帧声明序号，越界视为非法重同步请求
+      if (typeof source.seq === 'number' && fromSeq.value > source.seq) {
+        return collabFail('invalid-field', 'fromSeq 不能超过帧序号');
       }
       return collabOk(true);
     }

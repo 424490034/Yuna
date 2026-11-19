@@ -13,6 +13,8 @@ import {
   type CompactionDecisionData,
 } from '../../core/strategy-events/eventTypes';
 import { dispatchDecision, emitObserve } from '../../core/strategy-events/strategyEventBus';
+import { emitRuntimeEvent } from './runtimeObservabilityHost';
+import { recordCompactionEvaluation } from '../stats/metricsCountersCore';
 import { resolveCompactBand } from './contextBandCore';
 import { shouldSuppressSmallWindowCompaction } from './compactionGuardCore';
 import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
@@ -99,6 +101,14 @@ export async function evaluateCompactionTrigger(
     { tokenRatio, wouldTrigger: shouldCompact, reasons },
     {},
   );
+  // info 运行时事件同源登记：指标核对按事件窗口读取压缩评估次数与字段
+  emitRuntimeEvent('compaction.evaluated', {
+    tokenRatio,
+    wouldTrigger: shouldCompact,
+    reasons,
+  });
+  // info 计数器每次评估只加一，供指标核对与面板回读
+  recordCompactionEvaluation(shouldCompact);
   // info 决策：默认判定派发，订阅者可覆盖 shouldCompact；无订阅者零开销返回默认
   const decision: CompactionDecisionData = await dispatchDecision(
     STRATEGY_DECISION_COMPACTION,

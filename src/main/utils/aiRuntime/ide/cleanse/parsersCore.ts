@@ -16,6 +16,8 @@ import {
   parseRustClippy,
   parseRustTestPanic,
 } from './parsersJsonFormats';
+import { parseGradleLines, parseJavacLines, parseKotlinLines } from './parsersCompiled';
+import { parseClangTidyLines, parseDotnetLines } from './parsersDotnet';
 import {
   dedupeDiagnostics,
   numberField,
@@ -42,8 +44,29 @@ export function parseCleanseDiagnostics(kind: CleanseParserKind, input: CleanseP
   return dedupeDiagnostics(fallbackTextDiagnostics(input));
 }
 
+/** 按格式分发主解析（不含通用回退；流式增量解析复用） */
+export function parseCleansePrimary(kind: CleanseParserKind, input: CleanseParserInput): CleanseDiagnostic[] {
+  try {
+    return parsePrimary(kind, input);
+  } catch {
+    // info 主解析异常按零命中处理，由调用方决定是否兜底
+    return [];
+  }
+}
+
+/** 编译型语言格式 → 解析器（行族实现单独模块，避免入口臃肿） */
+const COMPILED_PARSERS: Partial<Record<CleanseParserKind, (input: CleanseParserInput) => CleanseDiagnostic[]>> = {
+  kotlin: parseKotlinLines,
+  gradle: parseGradleLines,
+  javac: parseJavacLines,
+  dotnet: parseDotnetLines,
+  'clang-tidy': parseClangTidyLines,
+};
+
 /** 按格式分发主解析 */
 function parsePrimary(kind: CleanseParserKind, input: CleanseParserInput): CleanseDiagnostic[] {
+  const compiled = COMPILED_PARSERS[kind];
+  if (compiled) return compiled(input);
   switch (kind) {
     case 'rust':
       return parseRustClippy(input);
@@ -66,6 +89,8 @@ function parsePrimary(kind: CleanseParserKind, input: CleanseParserInput): Clean
     case 'stylelint':
       return parseStylelintJson(input);
     case 'generic':
+      return parseGenericText(input);
+    default:
       return parseGenericText(input);
   }
 }

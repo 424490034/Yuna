@@ -1,4 +1,4 @@
-﻿/**
+/**
  * skills 单测：技能生命周期（发现 → 碰撞 → 过滤 → 触发渲染）。
  * 覆盖：碰撞四象限（identical 合并 / authored 胜 installed / custom 胜 provider / 命名空间）与 ~N 后缀、
  * hide 语义、includeSkills 匹配最终名 / ignoredSkills 匹配 raw 名、managed 无条件可见、
@@ -397,4 +397,3 @@ describe('进程级技能快照', () => {
     expect(getActiveSkills()).toEqual([]);
   });
 });
-

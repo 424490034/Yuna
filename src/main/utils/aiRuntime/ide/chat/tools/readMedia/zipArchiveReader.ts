@@ -109,6 +109,7 @@ function parseCentralDirectory(
       encrypted: (flags & 0x1) !== 0,
       compressionMethod: method,
       localHeaderOffset,
+      locator: { zipLocalHeaderOffset: localHeaderOffset },
     });
     position = nameStart + nameLength + extraLength + commentLength;
   }

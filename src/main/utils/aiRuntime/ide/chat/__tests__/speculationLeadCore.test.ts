@@ -8,6 +8,8 @@ import {
   SPECULATION_LEAD_MIN_TOKENS,
   isSpeculationArmed,
   resolveSpeculationLeadTokens,
+  resolveSpeculationMethod,
+  shouldArmSpeculation,
 } from '../speculationLeadCore';
 
 /** 按窗口解析压缩触发阈值（与触发链同源口径） */
@@ -73,5 +75,104 @@ describe('isSpeculationArmed', () => {
   it('阈值非正或用量非正 → 不就绪', () => {
     expect(isSpeculationArmed(100, 0)).toBe(false);
     expect(isSpeculationArmed(0, 1_000)).toBe(false);
+  });
+});
+
+describe('三档窗口派生', () => {
+  it('32k 窗口：floor 生效', () => {
+    const threshold = thresholdOf(32_000);
+    expect(resolveSpeculationLeadTokens(threshold)).toBe(SPECULATION_LEAD_MIN_TOKENS);
+    // info 投机带起点 = 阈值 − floor（约阈值 50%~60%）
+    const armedPoint = threshold - SPECULATION_LEAD_MIN_TOKENS;
+    expect(isSpeculationArmed(armedPoint, threshold)).toBe(true);
+    expect(isSpeculationArmed(armedPoint - 1, threshold)).toBe(false);
+  });
+
+  it('200k 常规窗口：按比例派生，就绪点近似旧固定 0.8 行为', () => {
+    const threshold = thresholdOf(200_000);
+    const lead = Math.floor(threshold * SPECULATION_LEAD_FRACTION);
+    expect(resolveSpeculationLeadTokens(threshold)).toBe(lead);
+    const ratio = (threshold - lead) / threshold;
+    expect(ratio).toBeGreaterThanOrEqual(0.8);
+    expect(ratio).toBeLessThan(0.9);
+  });
+
+  it('1M 窗口：cap 生效', () => {
+    const threshold = thresholdOf(1_000_000);
+    expect(resolveSpeculationLeadTokens(threshold)).toBe(SPECULATION_LEAD_MAX_TOKENS);
+    const armedPoint = threshold - SPECULATION_LEAD_MAX_TOKENS;
+    expect(isSpeculationArmed(armedPoint, threshold)).toBe(true);
+    expect(isSpeculationArmed(armedPoint - 1, threshold)).toBe(false);
+  });
+});
+
+describe('resolveSpeculationMethod', () => {
+  it('首个可用方法为本地方法时不投机（不产生额外真实请求）', () => {
+    expect(resolveSpeculationMethod(['snapcompact', 'handoff', 'soft'])).toBeUndefined();
+    expect(resolveSpeculationMethod(['shake', 'soft'])).toBeUndefined();
+  });
+
+  it('首个可用方法需要 LLM 摘要时返回该方法', () => {
+    expect(resolveSpeculationMethod(['remote', 'snapcompact'])).toBe('remote');
+    expect(resolveSpeculationMethod(['handoff', 'soft'])).toBe('handoff');
+    expect(resolveSpeculationMethod(['soft'])).toBe('soft');
+  });
+
+  it('原生压缩不可用时跳过 remote，继续看后续方法', () => {
+    expect(
+      resolveSpeculationMethod(['remote', 'snapcompact', 'soft'], { remoteAvailable: false }),
+    ).toBeUndefined();
+    expect(resolveSpeculationMethod(['remote', 'soft'], { remoteAvailable: false })).toBe('soft');
+  });
+
+  it('空方法顺序不投机', () => {
+    expect(resolveSpeculationMethod([])).toBeUndefined();
+  });
+});
+
+describe('shouldArmSpeculation', () => {
+  it('本地方法优先时即便进入投机带也不触发', () => {
+    const threshold = thresholdOf(200_000);
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold,
+        thresholdTokens: threshold,
+        methods: ['snapcompact', 'soft'],
+      }),
+    ).toBe(false);
+  });
+
+  it('LLM 方法优先且进入投机带时触发', () => {
+    const threshold = thresholdOf(200_000);
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold - 1,
+        thresholdTokens: threshold,
+        methods: ['soft'],
+      }),
+    ).toBe(true);
+  });
+
+  it('未进入投机带时不触发', () => {
+    const threshold = thresholdOf(200_000);
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold - resolveSpeculationLeadTokens(threshold) - 1,
+        thresholdTokens: threshold,
+        methods: ['soft'],
+      }),
+    ).toBe(false);
+  });
+
+  it('原生不可用且后续为本地方法时不触发', () => {
+    const threshold = thresholdOf(200_000);
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold,
+        thresholdTokens: threshold,
+        methods: ['remote', 'snapcompact'],
+        remoteAvailable: false,
+      }),
+    ).toBe(false);
   });
 });

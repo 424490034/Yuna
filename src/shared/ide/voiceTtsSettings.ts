@@ -23,6 +23,9 @@ export const DEFAULT_EDGE_VOICE = 'zh-CN-XiaoxiaoNeural';
 /** 默认 TTS 音量（0-100） */
 export const DEFAULT_TTS_VOLUME = 100;
 
+/** 默认避让音量（用户说话时保留的原音量百分比） */
+export const DEFAULT_TTS_DUCK_GAIN = 25;
+
 /** TTS 音量下限 */
 export const TTS_VOLUME_MIN = 0;
 
@@ -97,6 +100,8 @@ export interface VoiceTtsSettings
   extends Omit<TtsVoiceParams, 'engine'> {
   /** 合成引擎（持久化键沿用 ttsEngine） */
   ttsEngine: VoiceTtsEngine;
+  /** 避让音量（用户说话时保留的原音量百分比，0-100） */
+  duckGain: number;
   /** 助手回复边生成边朗读（默认关闭，不影响手动朗读） */
   streamReadAloud: boolean;
   /** 入口级定制化配置 */
@@ -116,6 +121,7 @@ export const DEFAULT_VOICE_TTS_SETTINGS: VoiceTtsSettings = {
   systemVoice: '',
   rate: null,
   volume: DEFAULT_TTS_VOLUME,
+  duckGain: DEFAULT_TTS_DUCK_GAIN,
   streamReadAloud: false,
   overrides: {},
   ttsCacheEnabled: DEFAULT_TTS_CACHE_ENABLED,
@@ -171,6 +177,14 @@ export function normalizeSystemVoice(raw: unknown): string {
 export function normalizeTtsVolume(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
     return DEFAULT_TTS_VOLUME;
+  }
+  return Math.min(TTS_VOLUME_MAX, Math.max(TTS_VOLUME_MIN, Math.round(raw)));
+}
+
+/** 归一化避让音量：非法或未设置回落默认，区间外夹取为整数 */
+export function normalizeTtsDuckGain(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_TTS_DUCK_GAIN;
   }
   return Math.min(TTS_VOLUME_MAX, Math.max(TTS_VOLUME_MIN, Math.round(raw)));
 }
@@ -262,6 +276,7 @@ export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): V
         ? legacy.rate
         : normalizeTtsProfileRate(obj.ttsRate),
     volume: normalizeTtsVolume(obj.ttsVolume),
+    duckGain: normalizeTtsDuckGain(obj.duckGain),
     streamReadAloud: obj.streamReadAloud === true,
     overrides: normalizeTtsOverrides(obj.ttsOverrides),
     ttsCacheEnabled: normalizeTtsCacheEnabled(obj.ttsCacheEnabled),

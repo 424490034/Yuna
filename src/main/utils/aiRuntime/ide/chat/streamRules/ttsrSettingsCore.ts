@@ -36,7 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** 判断是否合法来源 */
 function isSource(value: unknown): value is TtsrStreamSource {
-  return value === 'text';
+  return value === 'text' || value === 'thinking' || value === 'tool';
 }
 
 /** 判断是否合法动作 */
@@ -65,7 +65,7 @@ function normalizeMaxBuffer(value: unknown): number {
   return Math.max(TTSR_STREAM_MIN_BUFFER_CHARS, Math.floor(value));
 }
 
-/** 解析模式字段 */
+/** 解析模式字段（正则或结构模式共用） */
 function parsePattern(value: unknown): string | string[] | undefined {
   if (typeof value === 'string' && value.trim()) {
     return value;
@@ -96,10 +96,21 @@ function parseRule(value: unknown): TtsrStreamRule | undefined {
   }
   const name = typeof value.name === 'string' ? value.name.trim() : '';
   const pattern = parsePattern(value.pattern);
-  if (!name || pattern === undefined) {
+  const astCondition = parsePattern(value.astCondition);
+  const question = typeof value.question === 'string' ? value.question.trim() : '';
+  if (!name || (pattern === undefined && astCondition === undefined && !question)) {
     return undefined;
   }
-  const rule: TtsrStreamRule = { name, pattern };
+  const rule: TtsrStreamRule = { name };
+  if (pattern !== undefined) {
+    rule.pattern = pattern;
+  }
+  if (astCondition !== undefined) {
+    rule.astCondition = astCondition;
+  }
+  if (question) {
+    rule.question = question;
+  }
   if (typeof value.flags === 'string') {
     rule.flags = value.flags;
   }

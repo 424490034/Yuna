@@ -12,6 +12,12 @@ import { startDapSession } from '../dapHost';
 /** 假适配器脚本：按字节帧解析请求并回包 */
 const FAKE_ADAPTER_SOURCE = String.raw`
 const frames = require('node:buffer');
+process.stderr.write(
+  'env-guard PAGER=' + (process.env.PAGER || 'none') +
+  ' GCM=' + (process.env.GCM_INTERACTIVE || 'none') +
+  ' SEQ=' + (process.env.GIT_SEQUENCE_EDITOR || 'none') +
+  ' TERM=' + (process.env.TERM || 'none') + '\n'
+);
 let buffer = Buffer.alloc(0);
 const send = (payload) => {
   const json = JSON.stringify(payload);
@@ -104,6 +110,27 @@ describe('startDapSession', () => {
     }
   }, 15_000);
 
+  it('适配器子进程注入非交互环境（分页器/GCM/序列编辑器）', async () => {
+    const session = await startDapSession({
+      command: process.execPath,
+      args: [script],
+      program: 'main.py',
+      cwd: dir,
+      timeoutMs: 5000,
+    });
+    try {
+      await session.request('initialize', { adapterID: 'test' });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const output = session.output().text;
+      expect(output).toContain('env-guard PAGER=cat');
+      expect(output).toContain('GCM=never');
+      expect(output).toContain('SEQ=true');
+      expect(output).toContain('TERM=dumb');
+    } finally {
+      session.dispose();
+    }
+  }, 15_000);
+
   it('适配器不存在时启动失败', async () => {
     await expect(
       startDapSession({
@@ -119,6 +146,10 @@ describe('startDapSession', () => {
 /** 假 socket 适配器：监听指定端口并在套接字上收发 DAP 帧 */
 const FAKE_SOCKET_ADAPTER_SOURCE = String.raw`
 const net = require('node:net');
+process.stderr.write(
+  'env-guard PAGER=' + (process.env.PAGER || 'none') +
+  ' GCM=' + (process.env.GCM_INTERACTIVE || 'none') + '\n'
+);
 const port = Number(process.argv[2]);
 const server = net.createServer((socket) => {
   let buffer = Buffer.alloc(0);
@@ -171,6 +202,10 @@ describe('startDapSession socket 模式', () => {
     try {
       const stopped = await session.waitForEvent('stopped', 3000);
       expect(stopped?.body).toEqual({ reason: 'entry', threadId: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const output = session.output().text;
+      expect(output).toContain('env-guard PAGER=cat');
+      expect(output).toContain('GCM=never');
     } finally {
       session.dispose();
       try {

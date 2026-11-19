@@ -7,6 +7,9 @@
  * - 单字段读取失败只丢弃该字段，不影响同条其他字段与同批其他 entry。
  */
 
+// info 序列化降级告警（按错误种类去重，避免每次追加刷屏）
+import { describeErrorReason, warnEntrySerializeFailure } from './sessionPersistenceWarnCore';
+
 /** 降级投影最大递归深度（防异常深链拖垮落盘热路径） */
 const MAX_PROJECTION_DEPTH = 24;
 
@@ -124,20 +127,37 @@ function sanitizeRecord(
  * @returns JSON 文本；无法降级出可序列化结构时返回 null（调用方跳过该条）
  */
 export function stringifySessionEntry(entry: unknown): string | null {
+	let serializeError: unknown;
 	try {
 		const text = JSON.stringify(entry);
-		return typeof text === 'string' ? text : null;
-	} catch {
+		if (typeof text === 'string') {
+			return text;
+		}
+		// info 原生序列化无结果（函数/符号等）：整条跳过并告警
+		warnEntrySerializeFailure({ entry, reason: 'not-serializable', outcome: 'skipped' });
+		return null;
+	} catch (error) {
 		// info 抛错 getter / 循环引用：降级纯 JSON 投影后重试一次
+		serializeError = error;
 	}
+	const reason = describeErrorReason(serializeError);
 	try {
 		const safe = sanitizeSessionEntry(entry);
 		if (safe === undefined) {
+			// info 投影后仍无可落盘结构：整条跳过（字段级失败已在投影内丢弃）
+			warnEntrySerializeFailure({ entry, reason, outcome: 'skipped' });
 			return null;
 		}
 		const text = JSON.stringify(safe);
-		return typeof text === 'string' ? text : null;
-	} catch {
+		if (typeof text === 'string') {
+			// info 降级投影成功：保留 entry，仅丢弃不可序列化字段
+			warnEntrySerializeFailure({ entry, reason, outcome: 'degraded' });
+			return text;
+		}
+		warnEntrySerializeFailure({ entry, reason, outcome: 'skipped' });
+		return null;
+	} catch (error) {
+		warnEntrySerializeFailure({ entry, reason: describeErrorReason(error), outcome: 'skipped' });
 		return null;
 	}
 }

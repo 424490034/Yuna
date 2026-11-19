@@ -22,6 +22,17 @@ interface BrowserWindowBinding {
 /** hostKey → 窗口清理绑定 */
 const windowBindings = new Map<string, BrowserWindowBinding>();
 
+/** 记录窗口清理失败日志（仅在确有挂起命令时输出，避免噪声） */
+function logWindowCleanup(hostKey: string, reason: string, rejected: number): void {
+  if (rejected <= 0) {
+    return;
+  }
+  console.warn(
+    `[browserControl] browser window cleanup rejected ${rejected} pending command(s): ${reason}`,
+    { hostKey },
+  );
+}
+
 /** 绑定参数 */
 export interface AttachBrowserWindowCleanupInput {
   /** 宿主 key */
@@ -39,10 +50,20 @@ export function attachBrowserWindowCleanup(input: AttachBrowserWindowCleanupInpu
   if (existing && existing.webContentsId === target.webContents.id) {
     return;
   }
-  existing?.detach();
+  if (existing) {
+    // info 同一宿主换到新的浏览器窗口：旧窗口的挂起命令不会再有回执，立即回收
+    existing.detach();
+    const rejected = pending.rejectHost(
+      hostKey,
+      createBrowserCommandError('window-destroyed', 'browser-window-replaced'),
+    );
+    logWindowCleanup(hostKey, 'browser-window-replaced', rejected);
+  }
 
   const { window: win, webContents: wc } = target;
   let binding: BrowserWindowBinding | null = null;
+  /** 是否已完成失效清理，防止 destroyed/closed 双触发重复结算 */
+  let lost = false;
 
   /** 解绑监听 */
   const detach = (): void => {
@@ -56,9 +77,17 @@ export function attachBrowserWindowCleanup(input: AttachBrowserWindowCleanupInpu
     win.removeListener('closed', onDestroyed);
   };
 
-  /** 窗口失效清理 */
+  /** 窗口失效清理（只执行一次，确保挂起命令被回收且有日志） */
   const onLost = (detail?: string): void => {
-    pending.rejectHost(hostKey, createBrowserCommandError('window-destroyed', detail));
+    if (lost) {
+      return;
+    }
+    lost = true;
+    const rejected = pending.rejectHost(
+      hostKey,
+      createBrowserCommandError('window-destroyed', detail),
+    );
+    logWindowCleanup(hostKey, detail ?? 'window-destroyed', rejected);
     detach();
   };
 
@@ -103,6 +132,16 @@ export function detachBrowserWindowIfIdle(
     return;
   }
   windowBindings.get(hostKey)?.detach();
+}
+
+/** 读取当前持有的窗口绑定数量（诊断与回归测试用） */
+export function getBrowserWindowBindingCount(): number {
+  return windowBindings.size;
+}
+
+/** 判断指定宿主是否仍绑定窗口监听 */
+export function isBrowserWindowBindingAttached(hostKey: string): boolean {
+  return windowBindings.has(hostKey);
 }
 
 /** 退出清理：解绑全部窗口监听 */

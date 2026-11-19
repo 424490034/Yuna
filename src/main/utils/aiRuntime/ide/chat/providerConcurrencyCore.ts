@@ -243,6 +243,16 @@ export interface ProviderSemaphore {
   readonly limit: number;
   /** 当前占用 */
   readonly inFlight: number;
+  /** 当前排队等待数 */
+  readonly waiting: number;
+  /** 历史峰值占用 */
+  readonly peakInFlight: number;
+  /** 累计获得名额次数 */
+  readonly totalAcquired: number;
+  /** 累计释放名额次数 */
+  readonly totalReleased: number;
+  /** 累计排队取消次数 */
+  readonly totalCancelled: number;
   /** 申请一个名额（支持中止） */
   acquire(signal?: AbortSignal): Promise<void>;
   /** 释放一个名额 */
@@ -257,6 +267,14 @@ interface SemaphoreState {
   limit: number;
   /** 当前占用 */
   inFlight: number;
+  /** 历史峰值占用 */
+  peakInFlight: number;
+  /** 累计获得名额次数 */
+  totalAcquired: number;
+  /** 累计释放名额次数 */
+  totalReleased: number;
+  /** 累计排队取消次数 */
+  totalCancelled: number;
   /** 等待者队列 */
   waiters: Array<() => void>;
 }
@@ -277,7 +295,20 @@ export function createProviderSemaphore(initialLimit: number): ProviderSemaphore
   const state: SemaphoreState = {
     limit: normalizeSemaphoreLimit(initialLimit),
     inFlight: 0,
+    peakInFlight: 0,
+    totalAcquired: 0,
+    totalReleased: 0,
+    totalCancelled: 0,
     waiters: [],
+  };
+
+  /** 记录获得名额（占用 + 峰值 + 累计） */
+  const recordAcquire = (): void => {
+    state.inFlight += 1;
+    state.totalAcquired += 1;
+    if (state.inFlight > state.peakInFlight) {
+      state.peakInFlight = state.inFlight;
+    }
   };
 
   /** 有空位时唤醒等待者（FIFO） */
@@ -285,7 +316,7 @@ export function createProviderSemaphore(initialLimit: number): ProviderSemaphore
     while (state.waiters.length > 0 && state.inFlight < state.limit) {
       const next = state.waiters.shift();
       if (next) {
-        state.inFlight += 1;
+        recordAcquire();
         next();
       }
     }
@@ -300,41 +331,66 @@ export function createProviderSemaphore(initialLimit: number): ProviderSemaphore
     get inFlight(): number {
       return state.inFlight;
     },
+    /** 当前排队等待数 */
+    get waiting(): number {
+      return state.waiters.length;
+    },
+    /** 历史峰值占用 */
+    get peakInFlight(): number {
+      return state.peakInFlight;
+    },
+    /** 累计获得名额次数 */
+    get totalAcquired(): number {
+      return state.totalAcquired;
+    },
+    /** 累计释放名额次数 */
+    get totalReleased(): number {
+      return state.totalReleased;
+    },
+    /** 累计排队取消次数 */
+    get totalCancelled(): number {
+      return state.totalCancelled;
+    },
     /** 申请一个名额 */
     acquire(signal?: AbortSignal): Promise<void> {
       if (signal?.aborted) {
         return Promise.reject(new Error('aborted'));
       }
       if (state.inFlight < state.limit) {
-        state.inFlight += 1;
+        recordAcquire();
         return Promise.resolve();
       }
       return new Promise<void>((resolve, reject) => {
         let settled = false;
+        /** 清理中止监听 */
+        const detach = (): void => {
+          if (signal) {
+            signal.removeEventListener('abort', onAbort);
+          }
+        };
         const grant = (): void => {
           if (settled) {
             return;
           }
           settled = true;
+          detach();
           resolve();
+        };
+        const onAbort = (): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          state.totalCancelled += 1;
+          const index = state.waiters.indexOf(grant);
+          if (index >= 0) {
+            state.waiters.splice(index, 1);
+          }
+          reject(new Error('aborted'));
         };
         state.waiters.push(grant);
         if (signal) {
-          signal.addEventListener(
-            'abort',
-            () => {
-              if (settled) {
-                return;
-              }
-              settled = true;
-              const index = state.waiters.indexOf(grant);
-              if (index >= 0) {
-                state.waiters.splice(index, 1);
-              }
-              reject(new Error('aborted'));
-            },
-            { once: true },
-          );
+          signal.addEventListener('abort', onAbort, { once: true });
         }
       });
     },
@@ -342,6 +398,7 @@ export function createProviderSemaphore(initialLimit: number): ProviderSemaphore
     release(): void {
       if (state.inFlight > 0) {
         state.inFlight -= 1;
+        state.totalReleased += 1;
       }
       drain();
     },
@@ -378,15 +435,75 @@ export function getProviderSemaphore(providerId: string, limit: number): Provide
   return created;
 }
 
+/** provider 并发快照 */
+export interface ProviderConcurrencySnapshot {
+  /** 归一化 provider 标识 */
+  providerId: string;
+  /** 当前上限（`Infinity` 表示不限） */
+  limit: number;
+  /** 当前占用 */
+  inFlight: number;
+  /** 当前排队等待数 */
+  waiting: number;
+  /** 历史峰值占用 */
+  peakInFlight: number;
+  /** 累计获得名额次数 */
+  totalAcquired: number;
+  /** 累计释放名额次数 */
+  totalReleased: number;
+  /** 累计排队取消次数 */
+  totalCancelled: number;
+}
+
+/**
+ * 读取 provider 并发快照（缺省读取全部 provider）
+ *
+ * @param providerId 可选厂商标识
+ * @returns 快照列表（按标识稳定排序）
+ */
+export function getProviderConcurrencySnapshots(
+  providerId?: string,
+): ProviderConcurrencySnapshot[] {
+  const entries = providerId
+    ? [[providerId.trim().toLowerCase(), sharedProviderSemaphores.get(providerId.trim().toLowerCase())] as const]
+    : [...sharedProviderSemaphores.entries()];
+  const snapshots: ProviderConcurrencySnapshot[] = [];
+  for (const [key, semaphore] of entries) {
+    if (!semaphore) {
+      continue;
+    }
+    snapshots.push({
+      providerId: key,
+      limit: semaphore.limit,
+      inFlight: semaphore.inFlight,
+      waiting: semaphore.waiting,
+      peakInFlight: semaphore.peakInFlight,
+      totalAcquired: semaphore.totalAcquired,
+      totalReleased: semaphore.totalReleased,
+      totalCancelled: semaphore.totalCancelled,
+    });
+  }
+  return snapshots.sort((left, right) => left.providerId.localeCompare(right.providerId));
+}
+
+/** 重置并发状态（测试用：清空共享信号量与计数） */
+export function resetProviderConcurrencyStateForTest(providerId?: string): void {
+  if (providerId === undefined) {
+    sharedProviderSemaphores.clear();
+    return;
+  }
+  sharedProviderSemaphores.delete(providerId.trim().toLowerCase());
+}
+
 /** 窄括号包装入参 */
 export interface ProviderConcurrencyBracket<T> {
   /** 厂商标识 */
   providerId: string;
   /** 并发上限（缺省不限） */
   limit?: number;
-  /** 发起请求 */
+  /** 发起请求（运行结束即释放名额） */
   run: () => Promise<T>;
-  /** 等待流结算（名额在结算后释放，而不是整轮结束） */
+  /** 运行结束后的观测回调（不阻塞名额释放，避免派生树互相等待） */
   settled?: (value: T) => Promise<unknown>;
 }
 
@@ -418,10 +535,11 @@ export async function withProviderConcurrency<T>(
   };
   try {
     const value = await input.run();
+    // info 运行结束立即释放：窄括号只覆盖一次请求，不持有整轮/派生树生命周期
+    release();
     if (input.settled) {
-      void input.settled(value).then(release, release);
-    } else {
-      release();
+      // info 结算回调只做观测，失败不影响已释放的名额
+      void input.settled(value).catch(() => undefined);
     }
     return value;
   } catch (error) {

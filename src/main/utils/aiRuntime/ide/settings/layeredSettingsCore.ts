@@ -1,6 +1,10 @@
 // info 设置层标识（优先级由高到低：env → runtime → overlay → project → global → default）
 import type { SettingHandle } from './settingsRegistryCore';
-import { prepareSettingValue } from './settingsValueGuardCore';
+import {
+  prepareSettingValue,
+  readSettingEnvValue,
+  settingEnvYieldsToConfigured,
+} from './settingsValueGuardCore';
 import { isCommandSettingValue } from './settingsCommandSpecCore';
 import { invalidateSettingCommandValue, resolveSettingCommandValue } from './settingsCommandValueCore';
 
@@ -82,13 +86,46 @@ export function createLayeredSettings(options: LayeredSettingsOptions = {}): Lay
     return handle.default;
   }
 
-  // info 有效值（env 文本按类型解析，其余走分层）
-  function effective(handle: SettingHandle): unknown {
-    const envText = options.readEnv?.(handle);
-    if (envText !== undefined) {
-      return handle.parse(envText);
+  // info 分层是否被任一持久层或 override 配置（默认值不算配置）
+  function hasConfiguredLayer(handle: SettingHandle): boolean {
+    return LAYER_ORDER.some((layer) => readLayer(layer, handle).hit);
+  }
+
+  // info 环境变量命中（调用方注入的 readEnv 优先，其次设置项 env 声明）
+  function envHit(handle: SettingHandle): { hit: boolean; value?: unknown } {
+    if (options.readEnv) {
+      const text = options.readEnv(handle);
+      if (text === undefined) {
+        return { hit: false };
+      }
+      try {
+        return { hit: true, value: handle.parse(text) };
+      } catch {
+        return { hit: false };
+      }
     }
-    return layered(handle);
+    return readSettingEnvValue(handle.definition);
+  }
+
+  // info 环境变量是否实际生效（fallback 声明让位于已配置的持久层）
+  function envEffective(handle: SettingHandle): { hit: boolean; value?: unknown } {
+    const env = envHit(handle);
+    if (!env.hit) {
+      return env;
+    }
+    if (
+      hasConfiguredLayer(handle) &&
+      settingEnvYieldsToConfigured(handle.definition, layered(handle))
+    ) {
+      return { hit: false };
+    }
+    return env;
+  }
+
+  // info 有效值（env 优先，其余走分层）
+  function effective(handle: SettingHandle): unknown {
+    const env = envEffective(handle);
+    return env.hit ? env.value : layered(handle);
   }
 
   // info 命令值解析器（缺省内置）
@@ -117,7 +154,7 @@ export function createLayeredSettings(options: LayeredSettingsOptions = {}): Lay
     },
     layered,
     provenance(handle) {
-      if (options.readEnv?.(handle) !== undefined) {
+      if (envEffective(handle).hit) {
         return 'env';
       }
       for (const layer of LAYER_ORDER) {

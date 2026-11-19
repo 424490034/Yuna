@@ -10,6 +10,7 @@ import {
   resolveGrepPathForRoot,
   splitGrepPathList,
 } from '../grepRgArgsCore';
+import { GREP_RG_PER_FILE_MULTI, GREP_RG_PER_FILE_SINGLE } from '../grepRgSelectCore';
 import { DEFAULT_SEARCH_SETTINGS } from '../../../../../../../shared/ide/searchSettings';
 
 describe('collectExplicitFileTargets', () => {
@@ -93,10 +94,10 @@ describe('buildGrepRgSearchParams 默认值', () => {
     expect(rg.respectGitIgnore).toBe(false);
   });
 
-  it('未传上下文时采用参考默认口径（前 1 后 3）', () => {
+  it('未传上下文时默认不附带上下文行（前 0 后 0）', () => {
     const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x' });
-    expect(rg.contextBefore).toBe(1);
-    expect(rg.contextAfter).toBe(3);
+    expect(rg.contextBefore).toBeUndefined();
+    expect(rg.contextAfter).toBeUndefined();
   });
 
   it('显式 context=0 关闭默认上下文', () => {
@@ -126,6 +127,18 @@ describe('buildGrepRgSearchParams 默认值', () => {
   it('内置排除含依赖目录与版本库元数据', () => {
     const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x' });
     expect(rg.exclude).toEqual(expect.arrayContaining(['**/node_modules', '**/.git']));
+  });
+
+  it('多文件与单文件分别下发每文件命中预算（上限 +1 用于探测截断）', () => {
+    const multi = buildGrepRgSearchParams({ root: '/w', pattern: 'x' }).rg;
+    expect(multi.maxCountPerFile).toBe(GREP_RG_PER_FILE_MULTI + 1);
+    const single = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src/a.ts' }).rg;
+    expect(single.maxCountPerFile).toBe(GREP_RG_PER_FILE_SINGLE + 1);
+  });
+
+  it('行范围选择器存在时放大每文件预算，覆盖范围外的命中', () => {
+    const { rg } = buildGrepRgSearchParams({ root: '/w', pattern: 'x', path: 'src/a.ts:50-100' });
+    expect(rg.maxCountPerFile).toBeGreaterThanOrEqual(100);
   });
 });
 

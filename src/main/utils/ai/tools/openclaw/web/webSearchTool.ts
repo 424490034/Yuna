@@ -44,6 +44,15 @@ const webSearchSuccessSchema = z.object({
       }),
     )
     .describe('搜索结果列表'),
+  failures: z
+    .array(
+      z.object({
+        providerId: z.string().describe('失败源 ID'),
+        message: z.string().describe('失败原因'),
+      }),
+    )
+    .optional()
+    .describe('部分源失败时的失败源详情'),
 });
 
 // info D5: WebSearch 错误输出 Schema — 基础设施失败（区别于成功但无结果）
@@ -116,6 +125,9 @@ export const webSearchTool: AnyAgentTool<WebSearchParams> = {
           url: r.url,
           snippet: r.content,
         })),
+        ...(response.failures && response.failures.length > 0
+          ? { failures: response.failures.map((failure) => ({ ...failure })) }
+          : {}),
       };
     } catch (error) {
       // info D5: 返回错误对象（原始 error，不含前缀），由 toModelOutput 统一加前缀避免双重前缀

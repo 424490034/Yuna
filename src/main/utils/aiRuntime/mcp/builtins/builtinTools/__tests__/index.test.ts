@@ -94,6 +94,12 @@ jest.mock("../../../../../ai/aiImage/seedreamImage", () => ({
   },
 }));
 
+// info mock 生成图片落盘（严禁真实网络；默认模拟下载失败回退原始 URL）
+const mockPersistGeneratedImage = jest.fn();
+jest.mock("../../../../ide/chat/generatedImageStoreService", () => ({
+  persistGeneratedImage: (...args: unknown[]) => mockPersistGeneratedImage(...args),
+}));
+
 // info mock 精选站点抓取器批量入口(严禁真实网络)
 const mockScrapeUrls = jest.fn();
 jest.mock("../../../../../ai/tools/websearch/scrapers/registry", () => ({
@@ -669,6 +675,15 @@ describe("YunaBuiltinTools: executeKbManage", () => {
 // info ============ generate_image 测试 ============
 
 describe("YunaBuiltinTools: executeGenerateImage", () => {
+  beforeEach(() => {
+    // info 默认下载失败：保留原始 URL，不触达真实网络
+    mockPersistGeneratedImage.mockResolvedValue({
+      ok: false,
+      kind: "fetch-failed",
+      detail: "offline",
+    });
+  });
+
   it("未配置 imageModelId 返回错误", async () => {
     mockQuery.mockReturnValue({ imageModelId: undefined });
 
@@ -728,6 +743,30 @@ describe("YunaBuiltinTools: executeGenerateImage", () => {
 
     const payload = JSON.parse(result.content[0].text);
     expect(payload.images).toContain("https://example.com/dalle.png");
+  });
+
+  it("落盘成功后返回本地路径而非远程 URL", async () => {
+    mockQuery.mockReturnValue({ imageModelId: "doubao-seedream-4-0" });
+    mockGenerateImage.mockResolvedValue({
+      choices: [
+        {
+          message: {
+            content: [{ type: "image_url", image_url: { url: "https://example.com/ok.png" } }],
+          },
+        },
+      ],
+    });
+    mockPersistGeneratedImage.mockResolvedValue({
+      ok: true,
+      path: "C:\\temp\\yuna-generated-images\\mcp-image-1.png",
+      mimeType: "image/png",
+      bytes: 10,
+    });
+
+    const result = await executeGenerateImage({ prompt: "一只猫" });
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.images).toEqual(["C:\\temp\\yuna-generated-images\\mcp-image-1.png"]);
+    expect(payload.message).toContain("已落盘");
   });
 
   it("响应为字符串 content 时直接收集", async () => {

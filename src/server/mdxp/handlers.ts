@@ -180,6 +180,7 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
           taskGet: true,
           taskPause: true,
           taskResume: true,
+          taskCancel: true,
           taskRemove: true,
           stats: true,
           engineStatus: true,
@@ -241,6 +242,26 @@ export const createMdxpHandlers = (deps: MdxpHandlerDeps) => {
       try {
         await deps.core.resumeTask(input.taskId);
         return { ok: true };
+      } catch (error) {
+        return mapError(error);
+      }
+    },
+    [MDXP_METHODS.taskCancel]: async (params) => {
+      const input = taskIdSchema.parse(params);
+      const task = await requireTask(deps, input.taskId);
+      try {
+        // info 活动/等待/暂停任务取消；已停止任务只清理记录，统一回执 cancelled
+        if (task.status === 'active' || task.status === 'waiting' || task.status === 'paused') {
+          await deps.core.cancelTask(input.taskId);
+        } else {
+          await deps.core.removeTask(input.taskId);
+        }
+        return {
+          ok: true,
+          taskId: input.taskId,
+          cancelled: true,
+          previousStatus: task.status,
+        };
       } catch (error) {
         return mapError(error);
       }

@@ -118,18 +118,37 @@ describe('opencode-boot-health cleanupLegacyPlugins fix', () => {
     expect(JSON.parse(written).provider).toEqual({ keep: {} });
   });
 
-  it('写入失败时透传失败信息', async () => {
+  it('写入失败时透传失败信息并回滚备份', async () => {
     mockRead.mockResolvedValue(configRaw({ plugin: ['a@1.0.0'] }));
     mockWrite.mockResolvedValue({ ok: false, message: '磁盘不可写' });
     const fix = opencodeBootHealthCheck.fixes['cleanup-legacy-plugins'];
     await expect(fix({} as never)).resolves.toMatchObject({ status: 'failed', message: '磁盘不可写' });
+    // info 备份一次 + 回滚一次
+    expect(fs.copyFile).toHaveBeenCalledTimes(2);
   });
 
-  it('写后复验发现插件残留时失败', async () => {
-    // info 首读有插件，复验读回仍有插件 → 复验失败
+  it('写后复验发现插件残留时回滚并报告失败', async () => {
+    // info 首读有插件，复验读回仍有插件 → 复验失败后恢复备份
     mockRead.mockResolvedValue(configRaw({ plugin: ['a@1.0.0'] }));
     mockWrite.mockResolvedValue({ ok: true });
     const fix = opencodeBootHealthCheck.fixes['cleanup-legacy-plugins'];
-    await expect(fix({} as never)).resolves.toMatchObject({ status: 'failed', message: '清理后复验未通过' });
+    await expect(fix({} as never)).resolves.toMatchObject({
+      status: 'failed',
+      message: '清理后复验未通过，已回滚',
+    });
+    expect(fs.copyFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('回滚本身失败时给出明确失败信息', async () => {
+    mockRead.mockResolvedValue(configRaw({ plugin: ['a@1.0.0'] }));
+    mockWrite.mockResolvedValue({ ok: true });
+    (fs.copyFile as jest.Mock)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('restore failed'));
+    const fix = opencodeBootHealthCheck.fixes['cleanup-legacy-plugins'];
+    await expect(fix({} as never)).resolves.toMatchObject({
+      status: 'failed',
+      message: '清理后复验未通过，回滚失败',
+    });
   });
 });

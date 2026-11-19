@@ -91,4 +91,12 @@ describe('browserFrameTree', () => {
       'frame-not-found: no frame with id 404',
     );
   });
+
+  it('空白页上的旧 frame id 报陈旧空白帧树并给出恢复路径', async () => {
+    const main = makeFrame(1, '', 'about:blank', null);
+    main.framesInSubtree = [main];
+    await expect(executeInBrowserFrame(main, 'old-frame', '1')).rejects.toThrow(
+      /frame-tree-stale-blank: .*reload or navigate/,
+    );
+  });
 });

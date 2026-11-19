@@ -15,6 +15,8 @@ export interface ThreadScopedRegistry<T> {
   has(threadId: string): boolean;
   /** 删除线程条目（线程删除或一次性消费时调用） */
   delete(threadId: string): void;
+  /** 清空全部条目（设置变更/缓存整体失效时调用） */
+  clear(): void;
   /** 当前条目数（只读） */
   readonly size: number;
 }
@@ -51,6 +53,9 @@ export function createThreadScopedRegistry<T>(maxEntries: number): ThreadScopedR
     },
     delete(threadId: string): void {
       entries.delete(threadId);
+    },
+    clear(): void {
+      entries.clear();
     },
     get size(): number {
       return entries.size;

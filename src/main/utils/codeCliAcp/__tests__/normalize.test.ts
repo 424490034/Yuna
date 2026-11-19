@@ -103,7 +103,35 @@ const CASES: { name: string; params: unknown; expected: unknown }[] = [
       sessionId: 's',
       update: { sessionUpdate: 'usage_update', totalTokens: 300, size: 400_000 },
     },
-    expected: { kind: 'config_sync', usage: { used: 300, total: 400_000 } },
+    expected: { kind: 'config_sync', usage: { used: 300, total: 400_000, totalTokens: 300 } },
+  },
+  {
+    name: 'usage_update（含 token 分腿与累计成本）→ config_sync(usage)',
+    params: {
+      sessionId: 's',
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 50,
+        size: 100_000,
+        inputTokens: 1_200,
+        outputTokens: 500,
+        cachedReadTokens: 700,
+        cachedWriteTokens: 100,
+        cost: { amount: 0.25, currency: 'usd' },
+      },
+    },
+    expected: {
+      kind: 'config_sync',
+      usage: {
+        used: 50,
+        total: 100_000,
+        inputTokens: 1_200,
+        outputTokens: 500,
+        cacheReadTokens: 700,
+        cacheWriteTokens: 100,
+        cost: { amount: 0.25, currency: 'USD' },
+      },
+    },
   },
   {
     name: 'config_option_update → config_options_sync（T29 实测回填）',

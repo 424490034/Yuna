@@ -84,6 +84,9 @@ export function parseEntry(value: unknown): BlobBrokerCacheEntry | null {
 		...(typeof value.providerScope === 'string'
 			? { providerScope: value.providerScope }
 			: {}),
+		...(isNonNegativeInt(value.expiresAt)
+			? { expiresAt: value.expiresAt }
+			: {}),
 		createdAt: value.createdAt,
 		lastUsedAt: value.lastUsedAt,
 	};

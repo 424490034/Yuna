@@ -32,6 +32,7 @@ import {
   type WorkerTurnToolResult,
 } from './subagentWorkerTurnCore';
 import { streamWorkerModelStep } from './subagentWorkerModelCore';
+import { assertSubagentProviderPin } from '../../chat/subagentProviderPinCore';
 import { resolveSpawnDecision, type SpawnPolicyInput } from '../spawnPolicyCore';
 import { resolveSubagentStepBudget } from '../subagentBudgetCore';
 import { redactCredentials } from '../../../core/credentialPatternsCore';
@@ -119,6 +120,22 @@ function createHostBridge(request: WorkerTurnRequest): WorkerTurnHostBridge {
 
   return {
     async modelStep(input): Promise<WorkerTurnModelStepResult> {
+      // info provider 钉住：运行时配置与上游钉住不一致时显式失败，不静默换 provider
+      assertSubagentProviderPin({
+        ...(request.model.pinnedProviderKey
+          ? {
+              pin: {
+                providerKey: request.model.pinnedProviderKey,
+                ...(request.model.pinnedVendorId
+                  ? { vendorId: request.model.pinnedVendorId }
+                  : {}),
+              },
+            }
+          : {}),
+        resolvedProviderKey: request.model.runtimeConfig.providerKey,
+        resolvedVendorId: request.model.runtimeConfig.vendorId,
+        accountPoolRotation: request.model.pinnedAccountPoolRotation === true,
+      });
       // info 模型调用前驻留：主线程暂停门未挂载时该方法快速失败并继续
       await link.call('host.beforeModel', { step: input.step }).catch(() => undefined);
       return streamWorkerModelStep({

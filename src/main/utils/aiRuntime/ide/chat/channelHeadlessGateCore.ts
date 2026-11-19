@@ -14,7 +14,11 @@ import {
   type AgentToolPermissionRule,
 } from './agentApprovalCore';
 import { resolveShellPermissionFromRules } from './shellPermissionRuleCore';
-import { isShellExecutionToolName } from './shellSegmentCore';
+import { analyzeShellCommand, isShellExecutionToolName } from './shellSegmentCore';
+
+/** 破坏性命令拒绝文案（无交互场景无法升级为审批） */
+const CRITICAL_SHELL_REJECTION =
+  '命令包含高危操作，当前机器人会话无法确认，已拒绝执行。';
 
 /** 渠道权限策略（strict/readonly_auto/permissive 三档） */
 export type ChannelPermissionPolicy = 'strict' | 'readonly_auto' | 'permissive';
@@ -65,6 +69,9 @@ const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'create_directory',
 ]);
 
+/** 桌面控制类工具：会注入真实输入，无 UI 渠道一律拒绝（含 allow 规则） */
+const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set(['computer']);
+
 /** 只读白名单（收录明确观察类工具；仅 strict 档产生差异） */
 const READONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'read_file',
@@ -114,6 +121,27 @@ export function resolveChannelHeadlessDecision(args: {
     return { proceed: false, rejectionMessage: '工具调用被当前权限规则拒绝。' };
   }
 
+  // info 1.5 桌面输入：无 UI 渠道无法取得用户批准，任何策略下一律拒绝；
+  // info 仅放行停止/取消/强制终止/状态查询这类止损动作
+  if (CONTROL_TOOL_NAMES.has(toolName)) {
+    const action = typeof input?.action === 'string' ? input.action : '';
+    // info 线上 computer 在无头渠道只允许只读能力探测与关闭会话，其余控制一律拒绝
+    const stopOnly =
+      toolName === 'computer'
+        ? action === 'capabilities' || action === 'close'
+        : action === 'status' ||
+          action === 'stop' ||
+          action === 'cancel' ||
+          action === 'force_stop';
+    if (!stopOnly) {
+      return {
+        proceed: false,
+        rejectionMessage:
+          '当前无交互界面，无法确认桌面输入；电脑控制仅允许在 IDE 窗口内交互执行。',
+      };
+    }
+  }
+
   // info 2. 只读白名单：strict 外直接放行（READONLY_TOOLS 快速路径）
   if (READONLY_TOOL_NAMES.has(toolName) && policy !== 'strict') {
     return { proceed: true };
@@ -124,6 +152,10 @@ export function resolveChannelHeadlessDecision(args: {
   if (isShellExecutionToolName(toolName)) {
     const mode = safety.shellPermissionMode;
     const command = String(input?.command ?? '').trim();
+    // info 破坏性命令保守裁决：无交互不能弹审批，任何档位与 allow 规则都不放行
+    if (analyzeShellCommand(command).critical) {
+      return { proceed: false, rejectionMessage: CRITICAL_SHELL_REJECTION };
+    }
     if (permission === 'allow') {
       return mode === 'ask_every_time'
         ? { proceed: false, rejectionMessage: '当前机器人会话无法处理 shell 执行确认。' }

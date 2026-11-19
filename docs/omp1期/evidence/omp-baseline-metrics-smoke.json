@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-16T04:58:49.450Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794805082577-1d1ba2",
+    "workspaceRoot": "<path>"
+  },
+  "scenarios": [
+    {
+      "id": "longtask",
+      "title": "6 轮长任务与缓存前缀",
+      "status": "pass",
+      "durationMs": 46844,
+      "replyPreview": "OK-1 | OK-2 | OK-3 | OK-4 | OK-5 | OK-6",
+      "usage": {
+        "requests": 6,
+        "failed": 0,
+        "inputTokens": 151197,
+        "outputTokens": 468,
+        "cacheReadTokens": 99456,
+        "cacheWriteTokens": 0,
+        "totalTokens": 151665,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 6,
+        "completed": 6,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 5856,
+        "durationP95Ms": 11685,
+        "ttftP50Ms": 5854,
+        "ttftP95Ms": 11647,
+        "inputTokens": 151197,
+        "outputTokens": 468,
+        "cacheReadTokens": 99456,
+        "cacheWriteTokens": 0,
+        "hitRate": 65.78,
+        "tokensPerSecond": 10.54
+      },
+      "toolCalls": {},
+      "thread": {
+        "turns": 6,
+        "inputTokens": 151197,
+        "cacheReadTokens": 99456,
+        "cacheWriteTokens": 0,
+        "hitRate": 65.78,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 9,
+      "failed": 0,
+      "inputTokens": 1128819,
+      "outputTokens": 14596,
+      "cacheReadTokens": 1041920,
+      "cacheWriteTokens": 0,
+      "totalTokens": 1143415,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 6,
+      "inputTokens": 151197,
+      "cacheReadTokens": 99456,
+      "cacheWriteTokens": 0,
+      "hitRate": 65.78,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 6,
+      "completed": 6,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 5856,
+      "durationP95Ms": 11685,
+      "ttftP50Ms": 5854,
+      "ttftP95Ms": 11647,
+      "inputTokens": 151197,
+      "outputTokens": 468,
+      "cacheReadTokens": 99456,
+      "cacheWriteTokens": 0,
+      "hitRate": 65.78,
+      "tokensPerSecond": 10.54
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage"
+  }
+}

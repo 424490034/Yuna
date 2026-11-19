@@ -1,6 +1,6 @@
 // info 网页搜索源富配置抽屉（联网机制说明、默认源、分组源卡片、免费链与整份保存）
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Button, Drawer, Form, Select } from 'antd';
+import { Button, Drawer, Form, InputNumber, Select } from 'antd';
 import type { FormInstance } from 'antd';
 import { useI18n } from '../../../i18n';
 import type {
@@ -59,7 +59,12 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
   const groups = useMemo(() => groupWebSearchProviderEntries(entries), [entries]);
   // info 初始值（含默认搜索源，空串表示自动）
   const initialValues = useMemo(
-    () => buildWebSearchDrawerValues(config?.providers ?? [], config?.defaultSearchProvider),
+    () =>
+      buildWebSearchDrawerValues(
+        config?.providers ?? [],
+        config?.defaultSearchProvider,
+        config?.timeoutSeconds,
+      ),
     [config],
   );
   // info 默认搜索源选项（自动 + 全部搜索源）
@@ -172,6 +177,13 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
               // info 触发器与下拉面板挂载令牌类，避免落到 antd 默认深色外观
               classNames={{ root: 'ref-ws-select', popup: { root: 'ref-ws-select-popup' } }}
             />
+          </Form.Item>
+          <Form.Item
+            className="ref-ws-default-field"
+            name="timeoutSeconds"
+            label={t('settings.builtinTools.ws.timeoutSeconds')}
+          >
+            <InputNumber min={1} max={300} precision={0} className="ref-ws-timeout-input" />
           </Form.Item>
         </section>
         {/* info 按分组渲染源卡片 */}

@@ -254,6 +254,21 @@ describe('AcpStreamAdapter lifecycle 路由（T21）', () => {
     expect(draft.pendingPermissions).toHaveLength(0);
   });
 
+  it('elicitation_pending 覆盖表单列表，elicitation_closed 移除对应项', () => {
+    let draft = createEmptyAcpChatDraft();
+    const pending = {
+      requestId: 'e1',
+      form: { message: '请确认', fields: [], required: [], schema: {} },
+      initialValues: { replicas: 2 },
+      createdAt: 1,
+      deadline: 2,
+    };
+    draft = apply(draft, makeLifecycle(1, { kind: 'elicitation_pending', list: [pending] }))!.draft;
+    expect(draft.pendingElicitations).toHaveLength(1);
+    draft = apply(draft, makeLifecycle(2, { kind: 'elicitation_closed', requestId: 'e1' }))!.draft;
+    expect(draft.pendingElicitations).toHaveLength(0);
+  });
+
   it('queue_sync 覆盖消息队列', () => {
     let draft = createEmptyAcpChatDraft();
     draft = apply(draft, makeLifecycle(1, { kind: 'queue_sync', items: [{ id: 'q1', text: '排队消息' }] }))!.draft;

@@ -8,10 +8,22 @@ import * as path from 'node:path';
 import { sanitizeSessionEntry, stringifySessionEntry } from '../sessionEntrySerializeCore';
 import {
 	appendEntries,
+	encodeHeaderLine,
 	readEntries,
 	writeSessionFile,
 } from '../sessionJsonlCore';
 import { prepareEntriesForPersistence } from '../sessionPersistTrimCore';
+
+jest.mock('../../../../logger', () => ({
+	aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
+jest.mock('../sessionPersistTrimCore', () => {
+	const actual = jest.requireActual('../sessionPersistTrimCore') as typeof import('../sessionPersistTrimCore');
+	return { ...actual, prepareEntriesForPersistence: jest.fn(actual.prepareEntriesForPersistence) };
+});
+
+import { aiLogger } from '../../../../logger';
 
 describe('sanitizeSessionEntry', () => {
 	it('抛错 getter 字段被跳过，其余字段保留', () => {
@@ -71,6 +83,47 @@ describe('stringifySessionEntry', () => {
 	});
 });
 
+describe('序列化失败告警', () => {
+	it('抛错 getter 降级时告警包含 entry id、kind 与降级结论', () => {
+		jest.clearAllMocks();
+		const entry = {
+			id: 'warn-degraded',
+			kind: 'warn_degraded_kind',
+			get payload(): unknown {
+				throw new Error('getter boom');
+			},
+		};
+		expect(stringifySessionEntry(entry)).not.toBeNull();
+		expect(aiLogger.warn).toHaveBeenCalledTimes(1);
+		const warnText = String((aiLogger.warn as jest.Mock).mock.calls[0]?.[0]);
+		expect(warnText).toContain('warn-degraded');
+		expect(warnText).toContain('warn_degraded_kind');
+		expect(warnText).toContain('degraded');
+	});
+
+	it('同类错误按种类去重，不随每次追加刷屏', () => {
+		jest.clearAllMocks();
+		const makeEntry = (id: string) => ({
+			id,
+			kind: 'warn_dedupe_kind',
+			get payload(): unknown {
+				throw new Error('getter boom');
+			},
+		});
+		expect(stringifySessionEntry(makeEntry('dedupe-1'))).not.toBeNull();
+		expect(stringifySessionEntry(makeEntry('dedupe-2'))).not.toBeNull();
+		expect(aiLogger.warn).toHaveBeenCalledTimes(1);
+	});
+
+	it('正常 entry 不产生告警', () => {
+		jest.clearAllMocks();
+		expect(stringifySessionEntry({ id: 'normal', kind: 'message', content: 'ok' })).toBe(
+			JSON.stringify({ id: 'normal', kind: 'message', content: 'ok' }),
+		);
+		expect(aiLogger.warn).not.toHaveBeenCalled();
+	});
+});
+
 describe('落盘写入隔离', () => {
 	let dir = '';
 	let file = '';
@@ -120,6 +173,19 @@ describe('落盘写入隔离', () => {
 		expect(read.entries.map((entry) => entry.id)).toEqual(['bad', 'after']);
 	});
 
+	it('完全不可序列化 entry 被跳过并告警，后续正常 entry 不丢', async () => {
+		jest.clearAllMocks();
+		await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+		const result = await appendEntries(file, [
+			(() => undefined) as never,
+			{ id: 'after-skip', parentId: null, timestamp: 2, kind: 'message', content: 'ok' },
+		]);
+		expect(result.ok).toBe(true);
+		const read = await readEntries(file);
+		expect(read.entries.map((entry) => entry.id)).toEqual(['after-skip']);
+		expect(aiLogger.warn).toHaveBeenCalled();
+	});
+
 	it('writeSessionFile 遇到抛错 getter 不抛错且保留可读 entry', async () => {
 		const bad = {
 			id: 'bad',
@@ -151,5 +217,47 @@ describe('落盘写入隔离', () => {
 		const out = prepareEntriesForPersistence([bad], { enabled: true });
 		expect(out).toHaveLength(1);
 		expect((out[0] as { id: string }).id).toBe('bad');
+	});
+
+	it('持久化前置处理抛错时 writeSessionFile 降级为原样写入', async () => {
+		jest.clearAllMocks();
+		const prepareMock = prepareEntriesForPersistence as jest.MockedFunction<typeof prepareEntriesForPersistence>;
+		prepareMock.mockImplementationOnce(() => {
+			throw new Error('prepare boom');
+		});
+		const entry = { id: 'prep-ok', parentId: null, timestamp: 1, kind: 'message', content: 'ok' };
+		await expect(
+			writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, [entry]),
+		).resolves.toBeUndefined();
+		const read = await readEntries(file);
+		expect(read.entries.map((item) => item.id)).toEqual(['prep-ok']);
+		expect(aiLogger.warn).toHaveBeenCalled();
+	});
+
+	it('持久化前置处理抛错时 appendEntries 不 reject，正常 entry 不丢', async () => {
+		jest.clearAllMocks();
+		await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+		const prepareMock = prepareEntriesForPersistence as jest.MockedFunction<typeof prepareEntriesForPersistence>;
+		prepareMock.mockImplementationOnce(() => {
+			throw new Error('prepare boom');
+		});
+		const result = await appendEntries(file, [
+			{ id: 'append-ok', parentId: null, timestamp: 1, kind: 'message', content: 'ok' },
+		]);
+		expect(result.ok).toBe(true);
+		const read = await readEntries(file);
+		expect(read.entries.map((item) => item.id)).toEqual(['append-ok']);
+	});
+
+	it('正常 entry 落盘字节与原生 JSON 序列化一致', async () => {
+		const entries = [
+			{ id: 'b1', parentId: null, timestamp: 1, kind: 'message', content: '稳定' },
+			{ id: 'b2', parentId: 'b1', timestamp: 2, kind: 'custom_message', role: 'user', content: 'ok' },
+		];
+		await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, entries);
+		const expected = `${encodeHeaderLine({ threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 })}${entries
+			.map((entry) => `${JSON.stringify(entry)}\n`)
+			.join('')}`;
+		expect(fs.readFileSync(file, 'utf-8')).toBe(expected);
 	});
 });

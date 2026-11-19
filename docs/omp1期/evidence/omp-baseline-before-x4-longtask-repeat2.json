@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-18T11:02:12.284Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "HEAD"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash",
+    "threadId": "thread-1794999331425-bd9d1b",
+    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-x4-before",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "longtask",
+      "title": "6 轮长任务与缓存前缀",
+      "status": "pass",
+      "durationMs": 400785,
+      "replyPreview": "OK-1 | OK-2 | OK-3 | OK-4 | OK-5 | OK-6",
+      "usage": {
+        "requests": 6,
+        "failed": 0,
+        "inputTokens": 196125,
+        "outputTokens": 275,
+        "cacheReadTokens": 155520,
+        "cacheWriteTokens": 0,
+        "totalTokens": 196400,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 6,
+        "completed": 6,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 5468,
+        "durationP95Ms": 7511,
+        "ttftP50Ms": 5466,
+        "ttftP95Ms": 7503,
+        "inputTokens": 196125,
+        "outputTokens": 275,
+        "cacheReadTokens": 155520,
+        "cacheWriteTokens": 0,
+        "hitRate": 79.3,
+        "tokensPerSecond": 8.48,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwm098e0_1",
+              "inputTokens": 24980,
+              "cacheReadTokens": 0,
+              "cacheWriteTokens": 0,
+              "hitRate": 0,
+              "ttftMs": 7503,
+              "durationMs": 7511,
+              "cold": true,
+              "warm": false,
+              "outcome": "completed"
+            },
+            {
+              "index": 2,
+              "turnId": "turn_mwm0apy6_2",
+              "inputTokens": 28063,
+              "cacheReadTokens": 24960,
+              "cacheWriteTokens": 0,
+              "hitRate": 88.94,
+              "ttftMs": 5466,
+              "durationMs": 5468,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 3,
+              "turnId": "turn_mwm0c5kx_3",
+              "inputTokens": 31146,
+              "cacheReadTokens": 28032,
+              "cacheWriteTokens": 0,
+              "hitRate": 90,
+              "ttftMs": 6804,
+              "durationMs": 6811,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 4,
+              "turnId": "turn_mwm0dlyx_4",
+              "inputTokens": 34229,
+              "cacheReadTokens": 31104,
+              "cacheWriteTokens": 0,
+              "hitRate": 90.87,
+              "ttftMs": 3571,
+              "durationMs": 3574,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 5,
+              "turnId": "turn_mwm0f00e_5",
+              "inputTokens": 37312,
+              "cacheReadTokens": 34176,
+              "cacheWriteTokens": 0,
+              "hitRate": 91.6,
+              "ttftMs": 5615,
+              "durationMs": 5618,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 6,
+              "turnId": "turn_mwm0gflg_6",
+              "inputTokens": 40395,
+              "cacheReadTokens": 37248,
+              "cacheWriteTokens": 0,
+              "hitRate": 92.21,
+              "ttftMs": 3432,
+              "durationMs": 3443,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 1,
+          "warmTurns": 5,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 79.3,
+          "steadyStateHitRate": 90.87,
+          "steadyStateInputTokens": 171145,
+          "steadyStateCacheReadTokens": 155520
+        }
+      },
+      "toolCalls": {},
+      "thread": {
+        "turns": 6,
+        "inputTokens": 196125,
+        "cacheReadTokens": 155520,
+        "cacheWriteTokens": 0,
+        "hitRate": 79.3,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "audit": {
+    "ok": false,
+    "reason": "metrics-audit-empty"
+  },
+  "totals": {
+    "usage": {
+      "requests": 6,
+      "failed": 0,
+      "inputTokens": 196125,
+      "outputTokens": 275,
+      "cacheReadTokens": 155520,
+      "cacheWriteTokens": 0,
+      "totalTokens": 196400,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 6,
+      "inputTokens": 196125,
+      "cacheReadTokens": 155520,
+      "cacheWriteTokens": 0,
+      "hitRate": 79.3,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 6,
+      "completed": 6,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 5468,
+      "durationP95Ms": 7511,
+      "ttftP50Ms": 5466,
+      "ttftP95Ms": 7503,
+      "inputTokens": 196125,
+      "outputTokens": 275,
+      "cacheReadTokens": 155520,
+      "cacheWriteTokens": 0,
+      "hitRate": 79.3,
+      "tokensPerSecond": 8.48,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwm098e0_1",
+            "inputTokens": 24980,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "hitRate": 0,
+            "ttftMs": 7503,
+            "durationMs": 7511,
+            "cold": true,
+            "warm": false,
+            "outcome": "completed"
+          },
+          {
+            "index": 2,
+            "turnId": "turn_mwm0apy6_2",
+            "inputTokens": 28063,
+            "cacheReadTokens": 24960,
+            "cacheWriteTokens": 0,
+            "hitRate": 88.94,
+            "ttftMs": 5466,
+            "durationMs": 5468,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 3,
+            "turnId": "turn_mwm0c5kx_3",
+            "inputTokens": 31146,
+            "cacheReadTokens": 28032,
+            "cacheWriteTokens": 0,
+            "hitRate": 90,
+            "ttftMs": 6804,
+            "durationMs": 6811,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 4,
+            "turnId": "turn_mwm0dlyx_4",
+            "inputTokens": 34229,
+            "cacheReadTokens": 31104,
+            "cacheWriteTokens": 0,
+            "hitRate": 90.87,
+            "ttftMs": 3571,
+            "durationMs": 3574,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 5,
+            "turnId": "turn_mwm0f00e_5",
+            "inputTokens": 37312,
+            "cacheReadTokens": 34176,
+            "cacheWriteTokens": 0,
+            "hitRate": 91.6,
+            "ttftMs": 5615,
+            "durationMs": 5618,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 6,
+            "turnId": "turn_mwm0gflg_6",
+            "inputTokens": 40395,
+            "cacheReadTokens": 37248,
+            "cacheWriteTokens": 0,
+            "hitRate": 92.21,
+            "ttftMs": 3432,
+            "durationMs": 3443,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 1,
+        "warmTurns": 5,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 79.3,
+        "steadyStateHitRate": 90.87,
+        "steadyStateInputTokens": 171145,
+        "steadyStateCacheReadTokens": 155520
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794999323439"
+  }
+}

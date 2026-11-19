@@ -24,13 +24,18 @@ import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
+import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
   renderSkillsIndexBlock,
 } from './systemPromptGovernanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
-import { resolveRuleBuckets, type RuleBucketKind } from './contextEntries/ruleBucketsCore';
+import {
+  resolveRuleBuckets,
+  ruleAppliesToAgent,
+  type RuleBucketKind,
+} from './contextEntries/ruleBucketsCore';
 
 export type AgentPrepSkill = {
   /** 技能 slug（目录名） */
@@ -70,6 +75,14 @@ export type AgentPrepRule = {
   description?: string;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
+  /** 规则名（缺省由 relPath 派生；禁用/代理作用域/去重使用） */
+  name?: string;
+  /** frontmatter enabled：显式 false 时整条规则不注入 */
+  enabled?: boolean;
+  /** frontmatter condition / astCondition：条件注入规则，不进入静态分桶 */
+  condition?: string;
+  /** frontmatter agents：代理名 glob 或名单，未匹配时不注入 */
+  agents?: string | string[];
 };
 
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
@@ -283,6 +296,9 @@ export function parseRuleFrontmatter(content: string): {
   alwaysApply?: boolean;
   globPatterns?: string[];
   description?: string;
+  enabled?: boolean;
+  condition?: string;
+  agents?: string[];
 } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
   if (!m) {
@@ -291,6 +307,9 @@ export function parseRuleFrontmatter(content: string): {
   let alwaysApply: boolean | undefined;
   let globPatterns: string[] | undefined;
   let description: string | undefined;
+  let enabled: boolean | undefined;
+  let condition: string | undefined;
+  let agents: string[] | undefined;
   for (const line of m[1].split('\n')) {
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
     if (!kv) {
@@ -304,6 +323,13 @@ export function parseRuleFrontmatter(content: string): {
       globPatterns = parseFrontmatterListValue(value);
     } else if (key === 'description') {
       description = value.replace(/^["']|["']$/g, '').trim() || undefined;
+    } else if (key === 'enabled') {
+      enabled = value === 'false' ? false : value === 'true' ? true : undefined;
+    } else if (key === 'condition' || key === 'astcondition') {
+      const parsed = value.replace(/^["']|["']$/g, '').trim();
+      condition = parsed || condition;
+    } else if (key === 'agents') {
+      agents = parseFrontmatterListValue(value);
     }
   }
   return {
@@ -311,6 +337,9 @@ export function parseRuleFrontmatter(content: string): {
     alwaysApply,
     globPatterns: globPatterns && globPatterns.length > 0 ? globPatterns : undefined,
     description,
+    enabled,
+    condition,
+    agents: agents && agents.length > 0 ? agents : undefined,
   };
 }
 
@@ -551,7 +580,11 @@ export function resolveSideCommandQuestion(
 }
 
 /** 魔法关键词合法集合（精确小写独立词；eval kernel 类关键词不适用单代理语义） */
-const MAGIC_KEYWORDS: readonly string[] = ['ultrathink', 'orchestrate'];
+const MAGIC_KEYWORDS: readonly string[] = [
+  'ultrathink',
+  'orchestrate',
+  CHILLAX_MAGIC_KEYWORD,
+];
 
 /** 关键词独立词形边界（左侧禁字母/数字/下划线/`/.\\-@(){:；右侧禁字母/数字/下划线/./(\\-） */
 const KEYWORD_BOUNDARY_RE = (keyword: string): RegExp => {
@@ -599,6 +632,8 @@ const MAGIC_KEYWORD_NOTICES: Record<string, string> = {
   ultrathink: 'Multi-step reasoning: think carefully through the problem before responding.',
   orchestrate:
     'Orchestration request: decompose the task, delegate substantial independent work to subagents in parallel, verify each phase, and continue in the same turn until the request is verifiably complete.',
+  [CHILLAX_MAGIC_KEYWORD]:
+    'Light touch: keep reasoning brief and take the most direct path; skip exhaustive exploration and speculative extras.',
 };
 
 /**
@@ -655,15 +690,43 @@ function isRootFullContextRule(relPath: string): boolean {
  * 仅 alwaysApply: true 或根级上下文文件恒注入；未声明或 false 时有 globs 走路径匹配，
  * 无 globs 仅进清单（按需读取），避免规则目录内未声明文件静默占满系统前缀。
  */
-export function bucketDiskRules(rules: AgentPrepRule[]): {
+export interface BucketDiskRulesOptions {
+  /** 当前会话代理名；缺省不做代理作用域过滤 */
+  agentName?: string;
+}
+
+export function bucketDiskRules(
+  rules: AgentPrepRule[],
+  options: BucketDiskRulesOptions = {},
+): {
   alwaysRules: AgentPrepRule[];
   globRules: AgentPrepRule[];
   rulebookRules: AgentPrepRule[];
+  conditionRules: AgentPrepRule[];
 } {
   const alwaysRules: AgentPrepRule[] = [];
   const globRules: AgentPrepRule[] = [];
   const rulebookRules: AgentPrepRule[] = [];
+  const conditionRules: AgentPrepRule[] = [];
   for (const rule of rules) {
+    // info 显式停用规则任何桶都不进，避免禁用规则继续注入
+    if (rule.enabled === false) {
+      continue;
+    }
+    // info 代理作用域不匹配的规则不参与静态注入（与条件注入同一套 glob 口径）
+    if (
+      !ruleAppliesToAgent(
+        { name: rule.name ?? rule.relPath, agents: rule.agents },
+        options.agentName,
+      )
+    ) {
+      continue;
+    }
+    // info 条件规则交给条件注入通道，不进入静态桶，避免重复注入
+    if (rule.condition) {
+      conditionRules.push(rule);
+      continue;
+    }
     if (rule.alwaysApply === true || isRootFullContextRule(rule.relPath)) {
       alwaysRules.push(rule);
     } else if (rule.globPatterns && rule.globPatterns.length > 0) {
@@ -672,7 +735,7 @@ export function bucketDiskRules(rules: AgentPrepRule[]): {
       rulebookRules.push(rule);
     }
   }
-  return { alwaysRules, globRules, rulebookRules };
+  return { alwaysRules, globRules, rulebookRules, conditionRules };
 }
 
 /**

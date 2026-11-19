@@ -7,7 +7,8 @@ import {
 } from './retryAfterCore';
 import { buildRpcEnvelopeText } from './inBandStreamErrorCore';
 import { classifyUsageLimitKind } from './usageLimitKindCore';
-import { extractQuotaResetMs } from './fetchRetryQuotaCore';
+import { extractQuotaResetMs, getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { buildStreamErrorFlags, type StreamErrorFlags } from './streamErrorFlags';
 import {
   isAccountPolicyText,
@@ -250,15 +251,29 @@ function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
   const errorMsg = error instanceof Error ? error.message : (messageOf ?? String(error));
   const statusCode = extractStatusCode(error);
   const retryAfterMs = extractRetryAfterMs(error);
+  // info 429 零额度响应头：header 不随持久化轮次保留，补入分类文本与 detail 供重试裁决与排障
+  const zeroAllowanceHeader =
+    statusCode === 429 ? getZeroRateLimitHeader(getHeadersFromError(error)) : undefined;
+  const zeroAllowanceNotice = zeroAllowanceHeader
+    ? formatZeroAllowanceNotice(zeroAllowanceHeader)
+    : '';
   // info 流内错误帧挂载的 RPC details 重建为 JSON 信封参与分类，不影响展示文案
   const rpcEnvelope = buildRpcEnvelopeText(error);
-  const classifyText = rpcEnvelope ? `${errorMsg}\n${rpcEnvelope}` : errorMsg;
+  const classifyBase = rpcEnvelope ? `${errorMsg}\n${rpcEnvelope}` : errorMsg;
+  const classifyText =
+    zeroAllowanceNotice && !classifyBase.includes(zeroAllowanceNotice)
+      ? `${classifyBase}\n${zeroAllowanceNotice}`
+      : classifyBase;
 
   // info 上游错误壳增强（仅增强消息与 detail，不影响分类分支判定）
   const shell = parseUpstreamErrorShell(errorMsg);
   const shellText = formatUpstreamShellMessage(shell);
   // info detail = 壳提炼行 + 原始文本（有壳时），供界面展开与日志回溯
-  const detailWithShell = shellText ? `${shellText}\n${errorMsg}` : errorMsg;
+  const detailBase = shellText ? `${shellText}\n${errorMsg}` : errorMsg;
+  const detailWithShell =
+    zeroAllowanceNotice && !detailBase.includes(zeroAllowanceNotice)
+      ? `${detailBase}\n${zeroAllowanceNotice}`
+      : detailBase;
 
   // info A2.5 网络类文案区分：按 DNS/拒绝/离线/超时给出专属文案，不可判定回落通用文案
   const networkFallbackMessage = 'AI 调用超时，请检查网络后重试';
@@ -591,10 +606,18 @@ function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
   );
 }
 
-/** 拼接分类文本（消息 + RPC details 信封），与 buildClassifiedErrorCore 同口径 */
+/** 拼接分类文本（消息 + RPC details 信封 + 零额度头通知），与 buildClassifiedErrorCore 同口径 */
 function buildClassifyText(error: unknown, message: string | undefined): string | undefined {
   const rpcEnvelope = buildRpcEnvelopeText(error);
-  return rpcEnvelope ? `${message ?? ''}\n${rpcEnvelope}` : message;
+  const zeroAllowanceHeader = getZeroRateLimitHeader(getHeadersFromError(error));
+  const zeroAllowanceNotice = zeroAllowanceHeader
+    ? formatZeroAllowanceNotice(zeroAllowanceHeader)
+    : '';
+  const base = rpcEnvelope ? `${message ?? ''}\n${rpcEnvelope}` : message;
+  if (zeroAllowanceNotice && !(base ?? '').includes(zeroAllowanceNotice)) {
+    return `${base ?? ''}\n${zeroAllowanceNotice}`;
+  }
+  return base;
 }
 
 /**

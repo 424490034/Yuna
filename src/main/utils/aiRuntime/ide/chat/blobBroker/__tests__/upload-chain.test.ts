@@ -60,6 +60,47 @@ afterEach(() => {
 	jest.useRealTimers();
 });
 
+describe('UploadChain provider 文件清理', () => {
+	it('releaseProviderFiles 执行远端删除并返回计数', async () => {
+		const store = makeStore();
+		const deleted: string[] = [];
+		const providerFiles: ProviderFileUploader = {
+			async upload(input) {
+				return {
+					provider: 'openai',
+					fileId: 'file-clean',
+					bytes: input.bytes.length,
+					expiresAt: 2000,
+					delete: {
+						url: 'https://api.openai.com/v1/files/file-clean',
+						method: 'DELETE',
+						headers: { Authorization: 'Bearer sk-test' },
+					},
+				};
+			},
+			async delete(action) {
+				deleted.push(action.url);
+				return true;
+			},
+		};
+		const chain = new UploadChain({
+			config: { ...makeConfig(), priority: ['provider-files'] },
+			store,
+			providerFiles,
+			selfHosted: null,
+			anonymous: createAnonymousUploader({ endpoint: 'https://anon.example' }),
+			now: () => 1000,
+		});
+		const reference = await chain.resolve(IMAGE, PROVIDER);
+		expect(reference?.source).toBe('provider-file');
+		const report = await chain.releaseProviderFiles();
+		expect(report).toEqual({ attempted: 1, deleted: 1, failed: 0 });
+		expect(deleted).toEqual(['https://api.openai.com/v1/files/file-clean']);
+		// info 远端清理后本地缓存仍由调用方统一清空（此处验证缓存仍在，避免误删）
+		expect(store.stats().entries).toBe(1);
+	});
+});
+
 describe('UploadChain pending', () => {
 	it('响应体读取超时后清理 pending，后续同内容可重新上传', async () => {
 		jest.useFakeTimers();

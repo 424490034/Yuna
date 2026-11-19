@@ -3,6 +3,7 @@
  *
  * 清单识别顺序（三位置双生态 + 自有格式兼容）：
  *   <pluginDir>/async.plugin.json            （自有格式，一期兼容）
+ *   <pluginDir>/.omp-plugin/plugin.json      （本仓生态命名空间，优先于旧生态位置）
  *   <pluginDir>/plugin.json                  （生态标准根位置）
  *   <pluginDir>/.claude-plugin/plugin.json   （claude 生态）
  *   <pluginDir>/.codex-plugin/plugin.json    （codex 生态）
@@ -12,9 +13,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomicallySync } from '../../core/atomicFile';
+import type { PluginSignatureStatus } from './pluginIntegrityCore';
 
 /** 安装元数据文件名 */
 export const YUNA_PLUGIN_META_FILE = '.yuna-plugin.json';
+
+/** 本仓生态清单目录名 */
+const OMP_PLUGIN_DIR = '.omp-plugin';
 
 /** claude 生态清单目录名 */
 const CLAUDE_PLUGIN_DIR = '.claude-plugin';
@@ -23,7 +28,7 @@ const CLAUDE_PLUGIN_DIR = '.claude-plugin';
 const CODEX_PLUGIN_DIR = '.codex-plugin';
 
 /** 承载清单的约定目录集合（内容根从其父目录算起） */
-const MANIFEST_PLUGIN_DIRS = new Set([CLAUDE_PLUGIN_DIR, CODEX_PLUGIN_DIR]);
+const MANIFEST_PLUGIN_DIRS = new Set([OMP_PLUGIN_DIR, CLAUDE_PLUGIN_DIR, CODEX_PLUGIN_DIR]);
 
 /** 安装元数据（市场安装时写入，本地直装可缺省） */
 export interface YunaPluginInstallMeta {
@@ -41,6 +46,12 @@ export interface YunaPluginInstallMeta {
   sourceKind?: string;
   /** 是否停用 */
   disabled?: boolean;
+  /** 安装时锁定的内容摘要（sha256） */
+  digest?: string;
+  /** 安装时签名校验状态 */
+  signatureStatus?: PluginSignatureStatus;
+  /** 签名密钥标识 */
+  signatureKeyId?: string;
 }
 
 /** 依次返回第一个存在的文件路径（全部缺失返回 null） */
@@ -57,19 +68,21 @@ function firstExistingFile(paths: string[]): string | null {
   return null;
 }
 
-/** 定位插件清单（自有格式优先，其次双生态三位置） */
+/** 定位插件清单（自有格式优先，其次本仓命名空间与双生态位置） */
 export function resolvePluginManifestPathSync(pluginDir: string): string | null {
   return firstExistingFile([
     path.join(pluginDir, 'async.plugin.json'),
+    path.join(pluginDir, OMP_PLUGIN_DIR, 'plugin.json'),
     path.join(pluginDir, 'plugin.json'),
     path.join(pluginDir, CLAUDE_PLUGIN_DIR, 'plugin.json'),
     path.join(pluginDir, CODEX_PLUGIN_DIR, 'plugin.json'),
   ]);
 }
 
-/** 定位 claude 生态清单（根位置或 .claude-plugin 目录） */
+/** 定位兼容生态清单（本仓命名空间优先，其次根位置与 .claude-plugin 目录） */
 export function resolveClaudePluginManifestPathSync(pluginDir: string): string | null {
   return firstExistingFile([
+    path.join(pluginDir, OMP_PLUGIN_DIR, 'plugin.json'),
     path.join(pluginDir, 'plugin.json'),
     path.join(pluginDir, CLAUDE_PLUGIN_DIR, 'plugin.json'),
   ]);
@@ -107,6 +120,7 @@ export function resolveMarketplaceManifestPathSync(inputPath: string): string | 
     }
     if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
       return firstExistingFile([
+        path.join(abs, OMP_PLUGIN_DIR, 'marketplace.json'),
         path.join(abs, CLAUDE_PLUGIN_DIR, 'marketplace.json'),
         path.join(abs, 'marketplace.json'),
       ]);

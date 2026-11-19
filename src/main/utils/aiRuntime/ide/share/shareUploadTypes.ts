@@ -38,6 +38,8 @@ export interface ShareUploadInput {
   expectedChecksum?: string;
   /** 最大载荷字节数 */
   maxPayloadBytes?: number;
+  /** 加密包口令（加密包上传/校验时必填） */
+  passphrase?: string;
 }
 
 /** 上传结论 */

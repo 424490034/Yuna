@@ -37,6 +37,20 @@ function typeLabel(t: TFunction, type: string): string {
   return key ? t(key) : type;
 }
 
+/** 投递状态文案（仅已结算任务展示；与主进程投递事件同源） */
+function deliveryLabel(t: TFunction, job: AsyncJobSnapshot): string | null {
+  if (job.status === 'running') {
+    return null;
+  }
+  if (job.deliveryPending) {
+    return t('agent.asyncJobs.deliveryPending');
+  }
+  if (job.delivered) {
+    return t('agent.asyncJobs.delivered');
+  }
+  return null;
+}
+
 /** 时间文案 */
 function formatClock(value: number | undefined): string {
   if (value === undefined) {
@@ -76,6 +90,7 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
       jobs.map((job: AsyncJobSnapshot) => {
         const expanded = expandedIds.has(job.id);
         const busy = busyJobId === job.id;
+        const delivery = deliveryLabel(t, job);
         return (
           <div key={job.id} className="ref-async-job-row" data-status={job.status}>
             <div className="ref-async-job-row-head">
@@ -85,7 +100,10 @@ export function AsyncJobsPanel({ onClose }: AsyncJobsPanelProps) {
                   {job.label}
                 </span>
               </span>
-              <span className="ref-async-job-status">{statusLabel(t, job.status)}</span>
+              <span className="ref-async-job-status">
+                {statusLabel(t, job.status)}
+                {delivery ? ` · ${delivery}` : ''}
+              </span>
             </div>
             {job.intent ? <div className="ref-async-job-intent">{job.intent}</div> : null}
             <div className="ref-async-job-meta">

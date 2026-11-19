@@ -31,6 +31,8 @@ export interface WebSearchStoreConfig {
   defaultFetchProvider: string;
   // info 各提供商配置
   providers: WebSearchProviderConfig[];
+  // info 检索硬超时（秒；1~300，缺省 60）
+  timeoutSeconds?: number;
 }
 
 // info 获取内置 server 全局设置（挂载即拉取）

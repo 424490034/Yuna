@@ -22,6 +22,7 @@ import {
 } from '../../../../../shared/ide/petPricing';
 import { queryModelPricingCard } from '../stats/pricingCatalog';
 import type { PriceResolutionSource } from '../stats/pricingCatalogCore';
+import { createUsageLedger, type UsageLedger } from './usageLedgerCore';
 
 /** 两档预算（0=不限；金额按 currency 记账） */
 export interface CostGateBudgets {
@@ -83,6 +84,8 @@ export interface CostGateTurnRecord {
   sessionSpent: number;
   /** 单日档累计 */
   dailySpent: number;
+  /** 同一用量键重复入账被跳过时为 true（本轮成本未计入累计器） */
+  duplicate?: boolean;
 }
 
 /** 金额统一舍入（4 位小数，比较口径防浮点尾差） */
@@ -305,6 +308,8 @@ export function recordCostGateSpend(input: {
 interface CostGateThreadEntry {
   state: CostGateSpendState;
   lastActiveMs: number;
+  /** 本线程已入账的用量键（同键重复结算不再计费） */
+  claimedUsageKeys: UsageLedger;
 }
 
 /** 成本闸有态宿主（线程级累计器 + 判定/收口门面） */
@@ -316,7 +321,7 @@ export interface CostGateStore {
     nowMs?: number,
     usdToCny?: number
   ): CostGateRefusal | undefined;
-  /** 轮末收口：按同链计价并入累计器，返回快照供逐轮观测 */
+  /** 轮末收口：按同链计价并入累计器，返回快照供逐轮观测（usageKey 重复时跳过计费） */
   recordTurn(input: {
     threadId: string;
     modelId: string;
@@ -324,6 +329,7 @@ export interface CostGateStore {
     pricing: readonly PetModelPrice[];
     ctx: PeakPricingContext;
     nowMs?: number;
+    usageKey?: string;
   }): CostGateTurnRecord;
   /** 直接并入一笔已计价成本（未知价目时的兜底记账，不新增线程键） */
   recordCost(input: {
@@ -352,6 +358,7 @@ export function createCostGateStore(options?: { maxThreads?: number }): CostGate
     },
     recordTurn(input) {
       const nowMs = input.nowMs ?? Date.now();
+      const previous = threads.get(input.threadId);
       const turn = computeTurnCost({
         modelId: input.modelId,
         usage: input.usage,
@@ -359,7 +366,23 @@ export function createCostGateStore(options?: { maxThreads?: number }): CostGate
         ctx: input.ctx,
         nowMs,
       });
-      const previous = threads.get(input.threadId);
+      const claimedUsageKeys = previous?.claimedUsageKeys ?? createUsageLedger();
+      if (input.usageKey && !claimedUsageKeys.claim(input.usageKey)) {
+        const currentState = previous?.state ?? {
+          currency: input.ctx.currency,
+          sessionSpent: 0,
+          dailySpent: 0,
+          dailyKey: dailyKeyOf(nowMs),
+        };
+        return {
+          turnCost: 0,
+          currency: currentState.currency,
+          priceSource: turn.priceSource,
+          sessionSpent: currentState.sessionSpent,
+          dailySpent: currentState.dailySpent,
+          duplicate: true,
+        };
+      }
       // info 币种切换后懒换算：首次入账/判定时按当前汇率把旧累计换算到全局币种
       const previousState = previous
         ? convertCostGateState(previous.state, input.ctx.currency, input.ctx.usdToCny)
@@ -383,7 +406,7 @@ export function createCostGateStore(options?: { maxThreads?: number }): CostGate
           threads.delete(oldest[0]);
         }
       }
-      threads.set(input.threadId, { state, lastActiveMs: nowMs });
+      threads.set(input.threadId, { state, lastActiveMs: nowMs, claimedUsageKeys });
       return {
         turnCost: turn.cost,
         currency: turn.currency,
@@ -415,7 +438,11 @@ export function createCostGateStore(options?: { maxThreads?: number }): CostGate
           threads.delete(oldest[0]);
         }
       }
-      threads.set(input.threadId, { state, lastActiveMs: nowMs });
+      threads.set(input.threadId, {
+        state,
+        lastActiveMs: nowMs,
+        claimedUsageKeys: previous?.claimedUsageKeys ?? createUsageLedger(),
+      });
     },
   };
 }

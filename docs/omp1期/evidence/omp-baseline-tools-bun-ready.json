@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T07:42:07.864Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794814627031-5a1268",
+    "workspaceRoot": "<path>",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "tools",
+      "title": "10 个工具结果",
+      "status": "fail",
+      "durationMs": 300797,
+      "replyPreview": "",
+      "note": "轮询超时 300000ms，最后值={\"latest\":\"\",\"finished\":false}",
+      "usage": {
+        "requests": 0,
+        "failed": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "totalTokens": 0,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 0,
+        "completed": 0,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 0,
+        "durationP95Ms": 0,
+        "ttftP50Ms": null,
+        "ttftP95Ms": null,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "hitRate": null,
+        "tokensPerSecond": null,
+        "cache": {
+          "turns": [],
+          "coldTurns": 0,
+          "warmTurns": 0,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": null,
+          "steadyStateHitRate": null,
+          "steadyStateInputTokens": 0,
+          "steadyStateCacheReadTokens": 0
+        }
+      },
+      "toolCalls": {},
+      "thread": {
+        "turns": 0,
+        "inputTokens": 0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "hitRate": null,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 0,
+      "failed": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "totalTokens": 0,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 0,
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "hitRate": null,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 0,
+      "completed": 0,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 0,
+      "durationP95Ms": 0,
+      "ttftP50Ms": null,
+      "ttftP95Ms": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "hitRate": null,
+      "tokensPerSecond": null,
+      "cache": {
+        "turns": [],
+        "coldTurns": 0,
+        "warmTurns": 0,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": null,
+        "steadyStateHitRate": null,
+        "steadyStateInputTokens": 0,
+        "steadyStateCacheReadTokens": 0
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794814626206"
+  }
+}

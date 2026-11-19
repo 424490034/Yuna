@@ -27,8 +27,13 @@ export interface ThreadDateCwdJournalInput {
   cwd: string;
   /** 当前时刻（毫秒） */
   now: number;
-  /** 已加载的会话 entry（首次解析时用于恢复基线） */
+  /** 已加载的会话 entry（首次解析时用于恢复基线；undefined 表示尚未加载） */
   entries?: readonly SessionEntry[];
+  /**
+   * 会话是否已有落盘文件。
+   * info 缓存未命中且文件已存在时基线未知：此时不盲目记 initial，避免恢复后重放当天日期。
+   */
+  sessionExists?: boolean;
   /** journal 条目上限 */
   maxEntries?: number;
   /** journal 体积上限（字节） */
@@ -102,7 +107,18 @@ export function resolveThreadDateCwdJournal(
 ): ThreadDateCwdJournalResult {
   const maxEntries = input.maxEntries ?? DEFAULT_DATE_CWD_JOURNAL_MAX_ENTRIES;
   const maxBytes = input.maxBytes ?? DEFAULT_DATE_CWD_JOURNAL_MAX_BYTES;
-  const existing = journals.get(input.threadId)
+  const cached = journals.get(input.threadId);
+  // info 已有会话文件但 entries 尚未加载：基线未知，跳过本轮（等加载后再判定），
+  // info 否则会以「initial + 当天日期」重放已在历史中记录过的提醒
+  if (!cached && input.entries === undefined && input.sessionExists === true) {
+    return {
+      changed: false,
+      appended: null,
+      reminder: null,
+      journal: createEmptyDateCwdJournal(),
+    };
+  }
+  const existing = cached
     ?? (input.entries
       ? journalFromSessionEntries(input.entries, { maxEntries, maxBytes })
       : createEmptyDateCwdJournal());

@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveOfficialPluginRoot } from '../../../../../downloadPlugins/marketplace';
 import { disposeDownloadPluginRegistry } from '../../../../../downloadPlugins/registryAccess';
 import getDownloadPluginDiagnostics from '../diagnostics';
 import installDownloadPlugin from '../install';
@@ -10,32 +11,9 @@ import uninstallDownloadPlugin from '../uninstall';
 /** 临时根目录 */
 let tempRoot = '';
 
-/** 写入插件目录 */
-const writePlugin = async (): Promise<string> => {
-  const directory = path.join(tempRoot, 'source');
-  await fsp.mkdir(directory, { recursive: true });
-  await fsp.writeFile(
-    path.join(directory, 'plugin.json'),
-    JSON.stringify({
-      apiVersion: 2,
-      id: 'example.route',
-      name: '路由插件',
-      version: '1.0.0',
-      hooks: ['beforeCreate'],
-      permissions: ['log'],
-      config: [],
-      rules: [
-        {
-          id: 'mirror',
-          type: 'filenameTemplate',
-          template: '{name}.{ext}',
-        },
-      ],
-    }),
-    'utf8',
-  );
-  return directory;
-};
+/** 官方签名插件包（安装链路要求 Ed25519 签名，使用随仓库发布的示例包） */
+const officialPackagePath = (): string =>
+  path.join(resolveOfficialPluginRoot(), 'github-date-tag');
 
 describe('download plugin package routes', () => {
   beforeAll(async () => {
@@ -52,7 +30,7 @@ describe('download plugin package routes', () => {
   });
 
   it('安装后诊断可见，卸载后恢复内置列表', async () => {
-    const sourcePath = await writePlugin();
+    const sourcePath = officialPackagePath();
     const pending = await installDownloadPlugin({
       requestBody: { body: { sourcePath } },
     } as never);
@@ -64,26 +42,30 @@ describe('download plugin package routes', () => {
     if (installed.status !== 'installed') {
       throw new Error('安装未完成');
     }
-    expect(installed.plugin.manifest.id).toBe('example.route');
+    expect(installed.plugin.manifest.id).toBe('yuna.github-date-tag');
 
     const diagnostics = await getDownloadPluginDiagnostics();
     const item = diagnostics.plugins.find(
-      (plugin) => plugin.id === 'example.route',
+      (plugin) => plugin.id === 'yuna.github-date-tag',
     );
     expect(item?.sourceType).toBe('directory');
     expect(item?.digest).toMatch(/^[a-f0-9]{64}$/);
 
     const list = await listDownloadPlugins();
     expect(
-      list.plugins.some((plugin) => plugin.manifest.id === 'example.route'),
+      list.plugins.some(
+        (plugin) => plugin.manifest.id === 'yuna.github-date-tag',
+      ),
     ).toBe(true);
 
     await uninstallDownloadPlugin({
-      requestBody: { body: { id: 'example.route' } },
+      requestBody: { body: { id: 'yuna.github-date-tag' } },
     } as never);
     const after = await listDownloadPlugins();
     expect(
-      after.plugins.some((plugin) => plugin.manifest.id === 'example.route'),
+      after.plugins.some(
+        (plugin) => plugin.manifest.id === 'yuna.github-date-tag',
+      ),
     ).toBe(false);
     expect(after.plugins.length).toBeGreaterThanOrEqual(3);
   });

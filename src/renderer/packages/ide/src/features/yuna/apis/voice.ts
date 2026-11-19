@@ -5,6 +5,10 @@ import type {
   SttEndpointRequest,
   SttEndpointResponse,
 } from '../../../../../../../shared/ide/sttEndpoint';
+import type {
+  SttPreviewRequest,
+  SttPreviewResponse,
+} from '../../../../../../../shared/ide/sttPreview';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 
@@ -80,7 +84,13 @@ export const useLocalTtsStatus = () =>
     { manual: true },
   );
 
-export type { SttEndpointEvent, SttEndpointRequest, SttEndpointResponse };
+export type {
+  SttEndpointEvent,
+  SttEndpointRequest,
+  SttEndpointResponse,
+  SttPreviewRequest,
+  SttPreviewResponse,
+};
 
 /** 朗读文本（手动触发，不等待播放完成） */
 export const useSpeakVoice = () =>
@@ -97,6 +107,32 @@ export const useStopVoice = () =>
   useRequest<VoiceRpcResponse>(
     {
       url: NodeIPCServerUrl.IdeVoiceStop,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 避让请求体（缺省使用设置中的避让音量） */
+export interface VoiceDuckBody {
+  /** 目标增益（0-1） */
+  gain?: number;
+}
+
+/** 避让当前朗读（降低播放增益，不重播当前段） */
+export const useDuckVoice = () =>
+  useRequest<VoiceRpcResponse, VoiceDuckBody>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceDuck,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 恢复当前朗读增益 */
+export const useUnduckVoice = () =>
+  useRequest<VoiceRpcResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceUnduck,
       method: 'post',
     },
     { manual: true },
@@ -137,6 +173,16 @@ export const useSttTranscribe = () =>
   useRequest<SttTranscribeResponse, SttTranscribeBody>(
     {
       url: NodeIPCServerUrl.AIAudioSTT,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 录音期间的本地预览转写（服务端慢预览节流） */
+export const useSttPreview = () =>
+  useRequest<SttPreviewResponse, SttPreviewRequest>(
+    {
+      url: NodeIPCServerUrl.AIAudioSTTPreview,
       method: 'post',
     },
     { manual: true },

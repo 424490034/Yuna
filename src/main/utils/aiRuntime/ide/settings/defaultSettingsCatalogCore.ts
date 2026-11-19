@@ -2,6 +2,17 @@
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
 import {
+  normalizeWaitWindowMs,
+  WAIT_WINDOW_DEFAULT_MS,
+  WAIT_WINDOW_SETTING_ID,
+} from '../../../../../shared/ide/waitWindowSetting';
+// info 辅助服务策略（judge / 辅助角色模型：允许 / 仅当前 provider / 关闭）
+import {
+  DEFAULT_IDE_AUXILIARY_MODEL_POLICY,
+  IDE_AUXILIARY_MODEL_POLICY_SETTING_ID,
+  normalizeIdeAuxiliaryModelPolicy,
+} from '../../../../../shared/ide/auxiliaryModelPolicy';
+import {
   normalizeAccountPoolsSetting,
   normalizeBlobBrokerSetting,
   normalizePrewalkImplementationSetting,
@@ -9,6 +20,11 @@ import {
 } from './runtimeSettingsNormalizeCore';
 import { isModelDelegationTier } from '../prompts/modelPromptCore';
 import { resolveIdleMaintenanceConfig } from '../session/sessionIdleMaintenanceCore';
+import {
+  normalizeServiceTierSetting,
+  validateServiceTierSetting,
+} from '../../core/serviceTierSettingsValidationCore';
+import { SERVICE_TIER_INHERIT_VALUES } from '../../core/serviceTierTypes';
 
 // info 判断写入值是否为普通对象
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -84,14 +100,21 @@ function normalizeAnthropicMessageThreads(value: unknown): unknown {
   };
 }
 
-// info 单条流规则形状判定（名称非空且模式为字符串或数组）
+// info 单条流规则形状判定（名称非空，且正则/结构模式或判官问题至少一项）
 function isStreamRuleRecord(value: unknown): value is Record<string, unknown> {
   if (!isPlainRecord(value) || typeof value.name !== 'string' || !value.name.trim()) {
     return false;
   }
-  return typeof value.pattern === 'string'
-    ? value.pattern.trim().length > 0
-    : Array.isArray(value.pattern);
+  const hasPattern =
+    typeof value.pattern === 'string'
+      ? value.pattern.trim().length > 0
+      : Array.isArray(value.pattern);
+  const hasAst =
+    typeof value.astCondition === 'string'
+      ? value.astCondition.trim().length > 0
+      : Array.isArray(value.astCondition);
+  const hasQuestion = typeof value.question === 'string' && value.question.trim().length > 0;
+  return hasPattern || hasAst || hasQuestion;
 }
 
 // info 流中规则设置校验（形状与关键字段类型）
@@ -143,9 +166,19 @@ function normalizeStreamRules(value: unknown): unknown {
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
   ...lspSettingDefinitions(),
+  // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
+  {
+    id: WAIT_WINDOW_SETTING_ID,
+    type: 'number',
+    default: WAIT_WINDOW_DEFAULT_MS,
+    description: '后台等待窗口上限（毫秒；0=沿用默认）',
+    normalize: normalizeWaitWindowMs,
+  },
   // info 通用代理
   { id: 'agent.importThirdPartyConfigs', type: 'boolean', default: true, description: '导入第三方配置' },
   { id: 'agent.referencesEditable', type: 'boolean', default: true, description: '引用可编辑' },
+  // info HTML 导出体积上限（默认 2 MiB；实际使用时会夹在允许区间内）
+  { id: 'agent.htmlExportMaxBytes', type: 'number', default: 2 * 1024 * 1024, description: 'HTML 导出体积上限（字节）', normalize: normalizePositiveInt },
   // info 权限
   { id: 'agent.shellPermissionMode', type: 'enum', default: 'always', enumValues: ['always', 'ask', 'deny'], description: 'Shell 权限模式' },
   { id: 'agent.confirmShellCommands', type: 'boolean', default: false, description: '确认 shell 命令' },
@@ -154,7 +187,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 工作区钩子（默认关闭；首次执行需会话内审批）
   { id: 'agent.hooksEnabled', type: 'boolean', default: false, description: '工作区钩子开关' },
   // info 隐藏密钥（默认关闭；开启后出站请求以稳定占位替换密钥，入站还原本实例占位）
-  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥' },
+  { id: 'agent.hideSecrets', type: 'boolean', default: false, description: '隐藏密钥', env: 'YUAN_HIDE_SECRETS' },
   // info 重启后台子代理复活策略（默认丢弃；resume 时按转录冷恢复）
   { id: 'agent.backgroundTaskRevive', type: 'enum', default: 'discard', enumValues: ['resume', 'discard'], description: '后台任务复活策略' },
   // info 错误上限
@@ -169,7 +202,7 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 子代理排除 AGENTS.md（默认排除，保留 RULES/alwaysApply 规则）
   { id: 'agent.subagentExcludeAgentsMd', type: 'boolean', default: true, description: '子代理排除 AGENTS.md' },
   // info xd:// 传输
-  { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关' },
+  { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关', env: 'YUAN_XDEV_TOOLS' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
   // info security:// 扫描结果读取开关（默认关闭；开启后可读本地预检扫描产物）
@@ -178,6 +211,31 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.vaultTools', type: 'boolean', default: false, description: 'vault:// Obsidian 库工具开关' },
   // info 提示缓存 TTL（short=5m；long=1h，需端点支持 extended-cache-ttl）
   { id: 'agent.promptCacheTtl', type: 'enum', default: 'short', enumValues: ['short', 'long'], description: '提示缓存 TTL' },
+  // info 服务等级：按供应商族枚举，未知族/未知等级在写入时拒绝
+  {
+    id: 'agent.serviceTier',
+    type: 'record',
+    default: { openai: 'none', anthropic: 'none', google: 'none' },
+    description: '按供应商族设置服务等级',
+    normalize: normalizeServiceTierSetting,
+    validate: validateServiceTierSetting,
+  },
+  // info 子调用服务等级：inherit 沿用主代理当前按族选择
+  {
+    id: 'agent.serviceTierSubagent',
+    type: 'enum',
+    default: 'inherit',
+    enumValues: [...SERVICE_TIER_INHERIT_VALUES],
+    description: '子调用服务等级（inherit 继承主代理）',
+  },
+  // info 顾问服务等级：inherit 沿用主代理当前按族选择
+  {
+    id: 'agent.serviceTierAdvisor',
+    type: 'enum',
+    default: 'inherit',
+    enumValues: [...SERVICE_TIER_INHERIT_VALUES],
+    description: '顾问服务等级（inherit 继承主代理）',
+  },
   // info 命令执行通道能力开关（关闭时对应参数不暴露给模型）
   { id: 'agent.ptyChannelEnabled', type: 'boolean', default: true, description: 'pty 通道能力' },
   { id: 'agent.backgroundCommandEnabled', type: 'boolean', default: true, description: '后台化命令能力' },
@@ -343,6 +401,14 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 项目层 provider 启停过滤（默认关闭；仅项目/路径作用域显式启用时生效）
   { id: 'models.projectProviderFilterEnabled', type: 'boolean', default: false, description: '项目层 provider 过滤开关' },
   { id: 'models.projectDisabledProviders', type: 'array', default: [], description: '项目层禁用 provider 列表' },
+  // info 辅助服务策略（judge / 辅助角色模型：允许 / 仅当前 provider / 关闭；缺省全部允许）
+  {
+    id: IDE_AUXILIARY_MODEL_POLICY_SETTING_ID,
+    type: 'record',
+    default: { ...DEFAULT_IDE_AUXILIARY_MODEL_POLICY },
+    description: '辅助服务策略（judge/辅助模型：允许、仅当前 provider 或关闭）',
+    normalize: normalizeIdeAuxiliaryModelPolicy,
+  },
   // info 凭证类（脱敏）
   { id: 'openAI.apiKey', type: 'string', default: '', description: 'OpenAI API Key', credential: true },
   { id: 'anthropic.apiKey', type: 'string', default: '', description: 'Anthropic API Key', credential: true },

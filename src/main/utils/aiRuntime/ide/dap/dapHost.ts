@@ -18,6 +18,7 @@ import {
   type DapRequest,
   type DapResponse,
 } from './dapProtocolCore';
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
 
 /** 传输模式 */
 export type DapTransportMode = 'stdio' | 'socket';
@@ -132,50 +133,6 @@ const OUTPUT_MAX_BYTES = 128 * 1024;
 /** 单帧写入超时（毫秒） */
 const WRITE_TIMEOUT_MS = 30_000;
 
-/** 适配器非交互环境默认值 */
-const DAP_ENV_DEFAULTS: Readonly<Record<string, string>> = {
-  PAGER: 'cat',
-  GIT_PAGER: 'cat',
-  MANPAGER: 'cat',
-  SYSTEMD_PAGER: 'cat',
-  BAT_PAGER: 'cat',
-  DELTA_PAGER: 'cat',
-  GH_PAGER: 'cat',
-  GLAB_PAGER: 'cat',
-  PSQL_PAGER: 'cat',
-  MYSQL_PAGER: 'cat',
-  HOMEBREW_PAGER: 'cat',
-  LESS: 'FRX',
-  TERM: 'dumb',
-  NO_COLOR: '1',
-  PYTHONUNBUFFERED: '1',
-  GIT_EDITOR: 'true',
-  VISUAL: 'true',
-  EDITOR: 'true',
-  GIT_TERMINAL_PROMPT: '0',
-  SSH_ASKPASS: 'false',
-  CI: 'true',
-  AGENT: '1',
-  npm_config_yes: 'true',
-  npm_config_update_notifier: 'false',
-  npm_config_fund: 'false',
-  npm_config_audit: 'false',
-  npm_config_progress: 'false',
-  PNPM_DISABLE_SELF_UPDATE_CHECK: 'true',
-  PNPM_UPDATE_NOTIFIER: 'false',
-  YARN_ENABLE_TELEMETRY: '0',
-  YARN_ENABLE_PROGRESS_BARS: '0',
-  CARGO_TERM_PROGRESS_WHEN: 'never',
-  DEBIAN_FRONTEND: 'noninteractive',
-  PIP_NO_INPUT: '1',
-  PIP_DISABLE_PIP_VERSION_CHECK: '1',
-  TF_INPUT: '0',
-  TF_IN_AUTOMATION: '1',
-  GH_PROMPT_DISABLED: '1',
-  COMPOSER_NO_INTERACTION: '1',
-  CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-};
-
 /** 需要保留一次以上等待的事件 */
 const BACKLOG_EVENTS = new Set(['stopped', 'initialized', 'terminated', 'exited']);
 
@@ -236,7 +193,8 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     cwd: input.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
-    env: { ...process.env, ...DAP_ENV_DEFAULTS, ...(input.env ?? {}) },
+    // 适配器与智能体命令共用非交互环境：分页器/编辑器/凭据弹窗不会阻塞。
+    env: buildNonInteractiveEnv({ baseEnv: process.env, overrides: input.env }),
   });
   const decoder = createDapFrameDecoder();
   const client = createDapClient({ timeoutMs: defaultTimeout });

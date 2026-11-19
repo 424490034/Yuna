@@ -101,7 +101,7 @@ export function resolveCollision(
   const bareCustom = bareSkill?._source?.provider === CUSTOM_DIR_PROVIDER_ID;
   // info 与候选正文 + frontmatter 完全一致的注册副本（identical 合并对象）
   const identical = existingEntries
-    .filter(([key, e]) => e.body === candidateBody && deepEquals(e.frontmatter, candidateFrontmatter))
+    .filter(([, e]) => e.body === candidateBody && deepEquals(e.frontmatter, candidateFrontmatter))
     .map(([key]) => key);
 
   if (bareSkill && ((bareInstalled && !candidateInstalled) || (candidateCustom && !bareCustom))) {

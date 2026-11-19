@@ -87,15 +87,16 @@ describe('豁免优先级', () => {
     expect(classifyToolResultShape({ toolName: 'run_command', resultText: makeDiff() })).toBe('diff');
   });
 
-  it('检索工具即使内容是 JSON 也不豁免', () => {
+  it('检索工具即使内容是 JSON 也归为 search（不进入结构化整形）', () => {
     expect(classifyToolResultShape({ toolName: 'grep', resultText: '{"a":1}' })).toBe('search');
   });
 
-  it('检索工具输出即使形似 diff 也不豁免', () => {
+  it('检索工具输出即使形似 diff 也按 search 整读（≤12k）', () => {
     const policy = resolveToolResultShapePolicy({ toolName: 'grep', resultText: makeDiff() });
     expect(policy.kind).toBe('search');
-    expect(policy.exemptEligible).toBe(false);
-    expect(policy.exempt).toBe(false);
+    expect(policy.exemptEligible).toBe(true);
+    expect(policy.exempt).toBe(true);
+    expect(policy.reason).toBe('exempt-whole');
   });
 
   it('结构化判定顺序为 JSON > 二进制 > 表格', () => {
@@ -128,11 +129,14 @@ describe('resolveToolResultShapePolicy', () => {
     expect(policy.reason).toBe('exempt-over-budget');
   });
 
-  it('检索形态始终不豁免', () => {
-    const policy = resolveToolResultShapePolicy({ toolName: 'grep', resultText: 'a.ts:1:x' });
-    expect(policy.exemptEligible).toBe(false);
+  it('检索形态超预算不再整读', () => {
+    const policy = resolveToolResultShapePolicy({
+      toolName: 'grep',
+      resultText: `a.ts:1:${'x'.repeat(EXEMPT_MAX_CHARS)}`,
+    });
+    expect(policy.exemptEligible).toBe(true);
     expect(policy.exempt).toBe(false);
-    expect(policy.reason).toBe('not-exempt');
+    expect(policy.reason).toBe('exempt-over-budget');
   });
 });
 

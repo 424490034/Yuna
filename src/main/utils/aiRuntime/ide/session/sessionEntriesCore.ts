@@ -251,6 +251,93 @@ export function entriesToMessages(entries: readonly SessionEntry[]): SessionChat
 // info 模型提及授权 entry 的 kind 常量（服务层落盘与回放共用）
 export const MODEL_MENTION_ENTRY_KIND = 'model_mention';
 
+// info 步骤进度 entry 的载荷类型标识（custom entry.data.type）
+export const TASK_STEPS_PROGRESS_TYPE = 'task-steps';
+
+// info 步骤进度载荷版本
+export const TASK_STEPS_PROGRESS_VERSION = 1;
+
+// info 步骤进度载荷（prompts 首条落全量，sent/sentStepIds 随每次发送更新）
+export interface TaskStepsProgressPayload {
+  // info 载荷类型标识
+  type: typeof TASK_STEPS_PROGRESS_TYPE;
+  // info 载荷版本
+  version: number;
+  // info 全部步骤 prompt（图序）
+  prompts: readonly string[];
+  // info 已发送的步骤数（图序前缀，兼容上游 sent 计数语义）
+  sent: number;
+  // info 已发送步骤 id（并行图精确断点；旧记录缺省时按 prompts 前缀推导）
+  sentStepIds?: readonly string[];
+}
+
+// info 回放后的步骤进度
+export interface TaskStepProgress {
+  // info 全部步骤 prompt（图序）
+  prompts: string[];
+  // info 已发送的步骤数
+  sent: number;
+  // info 已发送步骤 id（旧记录缺省时为空，由续跑计划按前缀推导）
+  sentStepIds?: string[];
+}
+
+// info 判断载荷是否为普通对象
+function isRecordLike(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// info 判断字符串数组载荷
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+/**
+ * 回放步骤进度（入参为分支正序 entry 序列；旧会话无该 entry 时返回 undefined）：
+ * prompts 取最近一次合法全量记录，sent / sentStepIds 取最近一次合法增量记录。
+ *
+ * @param entries 会话 entry 序列
+ * @returns 最新步骤进度；无记录或载荷不合法时返回 undefined
+ */
+export function readTaskStepProgress(
+  entries: readonly SessionEntry[],
+): TaskStepProgress | undefined {
+  let prompts: string[] | undefined;
+  let sent: number | undefined;
+  let sentStepIds: string[] | undefined;
+  for (const entry of entries) {
+    if (entry.kind !== 'custom' || !isRecordLike(entry.data)) {
+      continue;
+    }
+    const data = entry.data;
+    if (data.type !== TASK_STEPS_PROGRESS_TYPE) {
+      continue;
+    }
+    if (isStringArray(data.prompts) && data.prompts.length > 0) {
+      prompts = [...data.prompts];
+    }
+    if (
+      typeof data.sent === 'number'
+      && Number.isInteger(data.sent)
+      && data.sent >= 0
+    ) {
+      sent = data.sent;
+    }
+    if (isStringArray(data.sentStepIds)) {
+      sentStepIds = [...data.sentStepIds];
+    }
+  }
+  if (!prompts || sent === undefined) {
+    return undefined;
+  }
+  // info 前缀计数不得超过总步数（旧记录/异常载荷钳制，续跑时不越界）
+  const boundedSent = Math.min(sent, prompts.length);
+  return {
+    prompts,
+    sent: boundedSent,
+    ...(sentStepIds ? { sentStepIds: sentStepIds.slice(0, boundedSent) } : {}),
+  };
+}
+
 /**
  * 回放分支内模型提及授权（入参为分支正序 entry 序列，buildBranch 产出）：
  * 仅收载荷合法条目，agent 与 selector 均取首次出现；历史会话无此类条目时回放为空

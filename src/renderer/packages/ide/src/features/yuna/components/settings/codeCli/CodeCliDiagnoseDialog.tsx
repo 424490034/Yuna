@@ -11,6 +11,7 @@ import type {
 } from '../../../../../../../../../shared/types/doctor';
 import { useI18n } from '../../../i18n';
 import { useDiagnoseController } from '../../../hooks/codeCli/useDiagnoseController';
+import { DiagnoseReportActions } from './DiagnoseReportActions';
 import { CheckList, CheckMessage, EvidenceText, FixNoticeWrap } from './codeCliDiagnoseDialog.styles';
 import { ThemeModal } from './dialogs/configEdit.styles';
 
@@ -110,6 +111,7 @@ export function CodeCliDiagnoseDialog({ open, onClose, containerEl }: CodeCliDia
       <Typography.Paragraph type="secondary">
         {t('settings.codeCli.diagnose.description')}
       </Typography.Paragraph>
+      {report ? <DiagnoseReportActions runId={report.runId} /> : null}
       {running ? (
         <Space size="small">
           <Spin size="small" />

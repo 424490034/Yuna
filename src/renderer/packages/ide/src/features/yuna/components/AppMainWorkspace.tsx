@@ -29,8 +29,10 @@ import { ChatMarkdown } from './panel/ChatMarkdown';
 import { type CfgApprovalDecision } from './panel/CfgApprovalCard';
 import { type ComposerAnchorSlot } from './panel/ChatComposer';
 import { ComposerLoopStatusBar } from './panel/ComposerLoopStatusBar';
+import { CleanseStatusCard } from './panel/CleanseStatusCard';
 import { useThreadCost } from '../hooks/useThreadCost';
 import { useLoopRunStatus } from '../hooks/loopRunStore';
+import { clearCleanseRunState, useCleanseRunStatus } from '../hooks/cleanseRunStore';
 import { AgentSessionPanel } from './panel/AgentSessionPanel';
 import { TeamRoleWorkflowPanel } from './panel/TeamRoleWorkflowPanel';
 import { ASIDE_EXPAND_EVENT } from './panel/AsyncJobAsideCard';
@@ -4127,6 +4129,7 @@ function AppMainWorkspaceInner() {
     cancelThreadTitleEdit,
     beginThreadTitleEdit,
     onDeleteThread,
+    onToggleThreadPin,
   } = useThreadActions({
     shell,
     workspace,
@@ -6731,6 +6734,19 @@ function AppMainWorkspaceInner() {
   }, [currentId, messages, messagesThreadId, restoreFileChangesState]);
 
   /**
+   * Plan：离开计划模式即暂停计划（主进程记录暂停边界并关闭待审提问），
+   * 防暂停后旧待审卡仍可被拾起执行。
+   */
+  const prevComposerModeRef = useRef(composerMode);
+  useEffect(() => {
+    const previous = prevComposerModeRef.current;
+    prevComposerModeRef.current = composerMode;
+    if (previous === 'plan' && composerMode !== 'plan' && currentId) {
+      void shell?.invoke('plan:pause', { threadId: currentId }).catch(() => undefined);
+    }
+  }, [composerMode, currentId, shell]);
+
+  /**
    * Plan：切回线程或 loadMessages 完成后，若最后一条仍是带 QUESTIONS 的助手消息则恢复弹窗。
    * 降级为 useEffect（不涉及 DOM 测量/同步布局），消除 messages 变化引起的额外同步 render 轮次。
    */
@@ -6748,11 +6764,10 @@ function AppMainWorkspaceInner() {
       }
       return;
     }
+    // info 离开计划模式即关闭待审提问（暂停语义；不保留跨模式待审卡）
     if (composerMode !== 'plan') {
-      if (resendFromUserIndex !== null || !planQuestionRequestId) {
-        setPlanQuestion(null);
-        setPlanQuestionRequestId(null);
-      }
+      setPlanQuestion(null);
+      setPlanQuestionRequestId(null);
       return;
     }
     if (resendFromUserIndex !== null) {
@@ -7164,12 +7179,39 @@ function AppMainWorkspaceInner() {
     void onSend('/loop stop').finally(() => setLoopStopping(false));
   }, [loopStopping, onSend]);
 
+  // info 清理修复运行态订阅（CL5）：进度/完成事件写入外部 store，状态卡与完成卡在此订阅
+  const cleanseRunStatus = useCleanseRunStatus(currentId);
+  // info 清理停止请求进行中（按钮禁用防重复提交）
+  const [cleanseStopping, setCleanseStopping] = useState(false);
+  /** 停止清理修复：发送 /cleanse stop（主进程命令），请求期间禁用按钮 */
+  const handleCleanseStop = useCallback(() => {
+    if (cleanseStopping) {
+      return;
+    }
+    setCleanseStopping(true);
+    void onSend('/cleanse stop').finally(() => setCleanseStopping(false));
+  }, [cleanseStopping, onSend]);
+  /** 关闭清理完成卡/失败卡（仅清除当前线程快照） */
+  const handleCleanseDismiss = useCallback(() => {
+    if (currentId) {
+      clearCleanseRunState(currentId);
+    }
+  }, [currentId]);
+
   // 共享给 ChatComposer（send/abort/newThread/openFile 由 ComposerActionsContext 注入，避免对象整体因箭头函数重建）
   const sharedComposerProps = useMemo(
     () => ({
       // info 循环运行状态行（AK5）：无循环时组件渲染 null 零痕迹
       topSlot: (
-        <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+        <>
+          <ComposerLoopStatusBar loop={loopRunStatus} onStop={handleLoopStop} stopping={loopStopping} />
+          <CleanseStatusCard
+            cleanse={cleanseRunStatus}
+            onStop={handleCleanseStop}
+            onDismiss={handleCleanseDismiss}
+            stopping={cleanseStopping}
+          />
+        </>
       ),
       composerRichHeroRef,
       composerRichBottomRef,
@@ -7217,6 +7259,10 @@ function AppMainWorkspaceInner() {
       loopRunStatus,
       handleLoopStop,
       loopStopping,
+      cleanseRunStatus,
+      handleCleanseStop,
+      handleCleanseDismiss,
+      cleanseStopping,
       composerRichHeroRef,
       composerRichBottomRef,
       composerRichInlineRef,
@@ -7412,6 +7458,7 @@ function AppMainWorkspaceInner() {
         onSelectThread={onSelectThread}
         confirmDeleteId={confirmDeleteId}
         onDeleteThread={onDeleteThread}
+        onToggleThreadPin={onToggleThreadPin}
         t={t}
       />
     ),
@@ -7429,6 +7476,7 @@ function AppMainWorkspaceInner() {
       onSelectThread,
       confirmDeleteId,
       onDeleteThread,
+      onToggleThreadPin,
       workspace,
     ],
   );
@@ -7459,6 +7507,7 @@ function AppMainWorkspaceInner() {
         }}
         confirmDeleteId={confirmDeleteId}
         onDeleteThread={onDeleteThread}
+        onToggleThreadPin={onToggleThreadPin}
         t={t}
       />
     ),
@@ -7480,6 +7529,7 @@ function AppMainWorkspaceInner() {
       onSelectThread,
       confirmDeleteId,
       onDeleteThread,
+      onToggleThreadPin,
       workspace,
     ],
   );
@@ -10018,6 +10068,8 @@ function AppMainWorkspaceInner() {
     (): SettingsPageProps => ({
       initialNav: settingsInitialNav,
       threadId: currentId,
+      threadTitle: currentThreadTitle,
+      workspaceRoot: workspace,
       onClose: () => void closeSettingsPage(),
       defaultModel,
       modelProviders,
@@ -10083,6 +10135,7 @@ function AppMainWorkspaceInner() {
     [
       settingsInitialNav,
       currentId,
+      currentThreadTitle,
       closeSettingsPage,
       defaultModel,
       modelProviders,
@@ -10605,4 +10658,3 @@ function AppMainWorkspaceInner() {
     </AppProvider>
   );
 }
-

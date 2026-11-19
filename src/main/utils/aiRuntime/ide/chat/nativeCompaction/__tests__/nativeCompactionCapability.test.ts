@@ -7,6 +7,7 @@
 import {
   judgeNativeCompaction,
   NativeCompactionReason,
+  selectNativeCompactionTarget,
   type NativeCompactionCapabilityInput,
 } from '../nativeCompactionCapability';
 
@@ -252,5 +253,70 @@ describe('judgeNativeCompaction · 禁止按厂商粗判', () => {
     const unsupported = judgeNativeCompaction(makeInput({ modelId: 'claude-sonnet-4-5' }));
     expect(supported.supported).toBe(true);
     expect(unsupported.supported).toBe(false);
+  });
+});
+
+describe('selectNativeCompactionTarget · 当前模型优先与专用覆盖', () => {
+  it('未配置专用覆盖且当前模型可用：沿用当前模型不切换', () => {
+    const selection = selectNativeCompactionTarget({ main: makeInput() });
+    expect(selection.reason).toBe('current-model');
+    expect(selection.switched).toBe(false);
+    expect(selection.target.modelId).toBe('claude-opus-4-6');
+    expect(selection.target.apiProtocol).toBe('anthropic-messages');
+    expect(selection.targetSupport.supported).toBe(true);
+  });
+
+  it('未配置专用覆盖且当前模型不可用：判定不可用（不自动换模型）', () => {
+    const selection = selectNativeCompactionTarget({
+      main: makeInput({ modelId: 'claude-sonnet-4-5' }),
+    });
+    expect(selection.reason).toBe('unavailable');
+    expect(selection.switched).toBe(false);
+    expect(selection.target.modelId).toBe('claude-sonnet-4-5');
+    expect(selection.targetSupport.reason).toBe(NativeCompactionReason.ModelNotInAllowlist);
+  });
+
+  it('显式启用专用模型：切换目标模型且能力按目标判定', () => {
+    const selection = selectNativeCompactionTarget({
+      main: makeInput(),
+      override: { enabled: true, model: 'claude-opus-4-7' },
+    });
+    expect(selection.reason).toBe('override');
+    expect(selection.switched).toBe(true);
+    expect(selection.target.modelId).toBe('claude-opus-4-7');
+    expect(selection.targetSupport.supported).toBe(true);
+  });
+
+  it('专用配置不可用且当前模型可用：回退当前模型并保留完整回退记录', () => {
+    const selection = selectNativeCompactionTarget({
+      main: makeInput(),
+      override: { enabled: true, model: 'claude-sonnet-4-5' },
+    });
+    expect(selection.reason).toBe('override-unsupported-fallback-current');
+    expect(selection.switched).toBe(false);
+    expect(selection.target.modelId).toBe('claude-opus-4-6');
+    expect(selection.overrideFailure).toEqual({
+      modelId: 'claude-sonnet-4-5',
+      apiProtocol: 'anthropic-messages',
+      reason: NativeCompactionReason.ModelNotInAllowlist,
+    });
+  });
+
+  it('专用配置与当前模型均不可用：判定不可用且保留专用回退记录', () => {
+    const selection = selectNativeCompactionTarget({
+      main: makeInput({ modelId: 'claude-sonnet-4-5' }),
+      override: { enabled: true, model: 'claude-sonnet-4-5' },
+    });
+    expect(selection.reason).toBe('unavailable');
+    expect(selection.overrideFailure?.reason).toBe(NativeCompactionReason.ModelNotInAllowlist);
+  });
+
+  it('专用配置启用但显式关闭原生压缩时不生效', () => {
+    const selection = selectNativeCompactionTarget({
+      main: makeInput({ nativeCompactionEnabled: false }),
+      override: { enabled: true, model: 'claude-opus-4-7' },
+    });
+    expect(selection.reason).toBe('unavailable');
+    expect(selection.overrideFailure?.reason).toBe(NativeCompactionReason.Disabled);
   });
 });

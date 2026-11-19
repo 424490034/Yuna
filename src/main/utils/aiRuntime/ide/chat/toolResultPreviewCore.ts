@@ -31,6 +31,12 @@ export function capLongLine(line: string, lineNumber: number): string {
   return `${line.slice(0, LONG_LINE_KEEP_CHARS)} …[+${line.length - LONG_LINE_KEEP_CHARS} chars: line ${lineNumber}]`;
 }
 
+/** 对整段正文逐行截断超长单行（行号按全文 1-based） */
+function capLongLines(content: string): string {
+  const lines = content.split('\n');
+  return lines.map((line, index) => capLongLine(line, index + 1)).join('\n');
+}
+
 /** 取头部预览：字符预算 + 行数上限 + 长行截断 */
 function takeHeadPreview(content: string): string {
   const clipped = content.slice(0, PERSIST_HEAD_CHARS);
@@ -50,11 +56,13 @@ function takeTailPreview(content: string, totalLines: number): string {
 
 /**
  * 构建头+尾预览（中段省略）。
- * 头尾预算内直接返回原文；超预算时保留头尾并在中段标注省略行数与字符数。
+ * 头尾预算内仍对超长单行做截断（附行号），其余原样返回；
+ * 超预算时保留头尾并在中段标注省略行数与字符数。
  */
 export function buildMiddlePreview(content: string): { preview: string; notice: string } {
   if (content.length <= PERSIST_HEAD_CHARS + PERSIST_TAIL_CHARS) {
-    return { preview: content, notice: '' };
+    // info 预算内也收口超长单行：避免一行独占输出（完整原文由落盘路径保留）
+    return { preview: capLongLines(content), notice: '' };
   }
   const totalLines = countLines(content);
   const head = takeHeadPreview(content);

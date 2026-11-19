@@ -119,6 +119,20 @@ describe('resolveModelPromptPlan 命中生效', () => {
     expect(plan.template).toEqual({ text: 'EXPLICIT', pattern: null, key: null, source: 'default' });
     expect(plan.fingerprint).toBe('\u0001\u0001\u0001');
   });
+
+  it('坏模板解析抛错时回退默认提示且档位仍生效', () => {
+    const plan = resolveModelPromptPlan({
+      settings: { templates: { claude: 'broken' }, tiers: { claude: 'eager' } },
+      model: 'claude-4',
+      defaultText: 'DEFAULT',
+      resolveText: () => {
+        throw new Error('invalid template');
+      },
+    });
+    expect(plan.template).toEqual({ text: 'DEFAULT', pattern: null, key: null, source: 'default' });
+    expect(plan.delegation).toEqual({ pattern: 'claude', tier: 'eager' });
+    expect(plan.fingerprint).toBe('\u0001\u0001claude\u0001eager');
+  });
 });
 
 describe('resolveModelPromptPlan 缓存前缀稳定', () => {

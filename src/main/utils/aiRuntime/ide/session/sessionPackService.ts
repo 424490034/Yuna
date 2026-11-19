@@ -19,6 +19,11 @@ import {
   buildSubSessionTree,
 } from './subSessionTreeCore';
 import { applySubSessionLifecycle } from './subSessionLifecycleCore';
+import { collectSubSessionTranscripts } from './subSessionTranscriptCore';
+import type {
+  CollectSubSessionTranscriptsInput,
+  SubSessionTranscriptCollection,
+} from './subSessionTranscriptTypes';
 import type {
   ApplySubSessionLifecycleInput,
   BuildSubSessionTreeOptions,
@@ -65,6 +70,10 @@ export interface ImportSessionPackFileInput {
   directory: string;
   /** 包文件名 */
   fileName: string;
+  /** 目标工作区键（提供时把载荷还原成本地会话） */
+  workspaceKey?: string;
+  /** 目标线程 id（缺省沿用包内会话 id） */
+  threadId?: string;
   /** 最大载荷字节数 */
   maxPayloadBytes?: number;
 }
@@ -73,6 +82,42 @@ export interface ImportSessionPackFileInput {
 export interface ImportSessionPackFileResult extends SessionPackOpenResult {
   /** 包文件绝对路径 */
   filePath: string;
+  /** 是否已还原为本地会话 */
+  restored: boolean;
+  /** 还原后的本地线程 id */
+  threadId?: string;
+  /** 还原后的本地会话文件路径 */
+  sessionFilePath?: string;
+}
+
+/** 合法线程 id 形状 */
+const SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** 清洗线程 id 非法字符 */
+function sanitizeThreadId(value: string): string {
+  return value
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 128);
+}
+
+/** 选择不冲突的本地线程 id */
+async function resolveImportThreadId(input: {
+  storage: SessionPackStorage;
+  workspaceKey: string;
+  base: string;
+}): Promise<string> {
+  const base = sanitizeThreadId(input.base) || 'session-pack';
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const candidate = attempt === 0 ? base : `${base}-${attempt}`;
+    if (!SESSION_ID_RE.test(candidate)) {
+      continue;
+    }
+    if (!(await input.storage.sessionExists({ workspaceKey: input.workspaceKey, threadId: candidate }))) {
+      return candidate;
+    }
+  }
+  throw new Error('无法分配本地会话文件名');
 }
 
 /** 导出线程会话包到文件 */
@@ -100,7 +145,7 @@ export async function exportSessionPackFile(
   return { filePath, payloadBytes: sealed.payloadBytes, checksum: sealed.checksum };
 }
 
-/** 从文件导入会话包 */
+/** 从文件导入会话包（提供工作区键时还原为本地会话） */
 export async function importSessionPackFile(
   input: ImportSessionPackFileInput,
 ): Promise<ImportSessionPackFileResult> {
@@ -110,7 +155,29 @@ export async function importSessionPackFile(
   });
   const text = await input.storage.readPack(filePath);
   const opened = openSessionPack(text, { maxPayloadBytes: input.maxPayloadBytes });
-  return { ...opened, filePath };
+  const workspaceKey = input.workspaceKey?.trim() ?? '';
+  if (!workspaceKey) {
+    return { ...opened, filePath, restored: false };
+  }
+  const threadId = await resolveImportThreadId({
+    storage: input.storage,
+    workspaceKey,
+    base: input.threadId?.trim() || opened.payload.session.threadId,
+  });
+  const sessionFilePath = await input.storage.writeSession({
+    workspaceKey,
+    threadId,
+    title: opened.payload.session.title || threadId,
+    createdAt: opened.payload.session.createdAt,
+    entries: opened.payload.entries,
+  });
+  return {
+    ...opened,
+    filePath,
+    restored: true,
+    threadId,
+    sessionFilePath,
+  };
 }
 
 /** 构建子会话树 */
@@ -126,4 +193,11 @@ export function applySessionPackLifecycle(
   input: ApplySubSessionLifecycleInput,
 ): SubSessionLifecycleResult {
   return applySubSessionLifecycle(input);
+}
+
+/** 收集线程子会话与顾问转录 */
+export async function collectSessionPackTranscripts(
+  input: CollectSubSessionTranscriptsInput,
+): Promise<SubSessionTranscriptCollection> {
+  return collectSubSessionTranscripts(input);
 }

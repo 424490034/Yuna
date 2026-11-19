@@ -26,6 +26,12 @@ describe('mapPromptArguments', () => {
     });
   });
 
+  // info 具名 token 保持键入顺序，不做排序或重排
+  it('key=value token 保持键入顺序', () => {
+    const result = mapPromptArguments(DECLARED, ['note=n', 'path=p', 'mode=m']);
+    expect(Object.keys(result)).toEqual(['note', 'path', 'mode']);
+  });
+
   // info 位置 token 按声明顺序填充
   it('位置 token 按声明顺序填充参数', () => {
     expect(mapPromptArguments(DECLARED, ['src/app.ts', 'strict'])).toEqual({

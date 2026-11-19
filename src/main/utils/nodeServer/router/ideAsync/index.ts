@@ -19,6 +19,7 @@ import ideShareUploadRpc from '../../server/ideAsync/shareUploadRpc'
 import ideBlobBrokerRpc from '../../server/ideAsync/blobBrokerRpc'
 import ideCollabRpc from '../../server/ideAsync/collabRpc'
 import collabEventsHandler from '../../server/ideAsync/collabEvents'
+import voicePcmStreamHandler from '../../server/ideAsync/voicePcmStream'
 import ideContentSearchRpc from '../../server/ideAsync/contentSearchRpc'
 import {
   handleSecurityScanImport,
@@ -38,9 +39,11 @@ import ideEcosystemRpc from '../../server/ideAsync/ecosystemRpc'
 import idePetSettingsRpc from '../../server/ideAsync/petSettingsRpc'
 import { ideTranslateHandler } from '../../server/ideAsync/ideTranslate'
 import ideVoiceSpeak, {
+  ideVoiceDuck,
   ideVoiceCacheClear,
   ideVoiceCacheStats,
   ideVoiceStop,
+  ideVoiceUnduck,
   ideVoiceStreamEnd,
   ideVoiceStreamPush,
   ideVoiceStreamStart,
@@ -98,11 +101,14 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTranslate]: ideTranslateHandler,
   [NodeIPCServerUrl.IdeVoiceSpeak]: ideVoiceSpeak,
   [NodeIPCServerUrl.IdeVoiceStop]: ideVoiceStop,
+  [NodeIPCServerUrl.IdeVoiceDuck]: ideVoiceDuck,
+  [NodeIPCServerUrl.IdeVoiceUnduck]: ideVoiceUnduck,
   [NodeIPCServerUrl.IdeVoiceCacheStats]: ideVoiceCacheStats,
   [NodeIPCServerUrl.IdeVoiceCacheClear]: ideVoiceCacheClear,
   [NodeIPCServerUrl.IdeVoiceStreamStart]: ideVoiceStreamStart,
   [NodeIPCServerUrl.IdeVoiceStreamPush]: ideVoiceStreamPush,
   [NodeIPCServerUrl.IdeVoiceStreamEnd]: ideVoiceStreamEnd,
+  [NodeIPCServerUrl.IdeVoicePcmStream]: voicePcmStreamHandler,
   // info 调试只读查询（会话列表/栈/作用域/变量/适配器清单；执行类路由不在本期范围）
   [NodeIPCServerUrl.IdeDapSessionList]: handleDapSessionList,
   [NodeIPCServerUrl.IdeDapStack]: handleDapStack,

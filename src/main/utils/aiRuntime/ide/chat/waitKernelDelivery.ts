@@ -35,6 +35,8 @@ export interface WaitDeliveryFacts {
 	deliveredAtEntry: boolean;
 	/** 进入本次调用时是否仍有排队中的完成推送 */
 	deliveryPending: boolean;
+	/** 本次快照是否取代了排队中的完成推送 */
+	deliverySuperseded?: boolean;
 	/** 任务结算时刻（毫秒） */
 	settledAtMs?: number;
 	/** 本次调用开始时刻（毫秒） */
@@ -95,7 +97,7 @@ export function resolveWaitDeliveryState(facts: WaitDeliveryFacts): WaitDelivery
 	if (!facts.settledAtEntry) {
 		return 'delivered-now';
 	}
-	if (facts.deliveryPending) {
+	if (facts.deliveryPending || facts.deliverySuperseded === true) {
 		return 'snapshot-handover';
 	}
 	return 'late';

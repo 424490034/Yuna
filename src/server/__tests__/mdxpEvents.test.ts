@@ -3,6 +3,7 @@
  */
 import http from 'node:http';
 import { MDXP_NOTIFICATIONS } from '../mdxp/constants';
+import { closeMdxpEventStreams } from '../mdxp/sse';
 import { startHarness, task } from './helpers/serverHarness';
 
 /** 认证头 */
@@ -194,6 +195,78 @@ describe('mdxp sse', () => {
         stoppedTasks: 4,
       });
     } finally {
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  }, 10000);
+
+  it('任务被取消后推送 $/task/cancelled 且只推一次', async () => {
+    const harness = await startHarness();
+    let cancelled = false;
+    harness.listTasks.mockImplementation(async () => (cancelled ? [] : [{ ...task, gid: 'active-task', status: 'active' }]));
+    const seen: SseEvent[] = [];
+    const request1 = http.request(
+      {
+        host: '127.0.0.1',
+        port: harness.port,
+        path: '/mdxp/events',
+        method: 'GET',
+        headers: { ...AUTH, accept: 'text/event-stream' },
+      },
+      (res) => {
+        let buffer = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          buffer += chunk;
+          let index = buffer.indexOf('\n\n');
+          while (index >= 0) {
+            const parsed = parseBlock(buffer.slice(0, index));
+            buffer = buffer.slice(index + 2);
+            if (parsed) {
+              seen.push(parsed);
+            }
+            index = buffer.indexOf('\n\n');
+          }
+        });
+      },
+    );
+    try {
+      request1.end();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      cancelled = true;
+      await new Promise((resolve) => setTimeout(resolve, 2600));
+      const cancelEvents = seen.filter(
+        (item) => item.event === MDXP_NOTIFICATIONS.taskCancelled && item.data.taskId === 'active-task',
+      );
+      expect(cancelEvents).toHaveLength(1);
+      expect(cancelEvents[0]?.data.bytesDone).toBe(task.completedLength);
+    } finally {
+      request1.destroy();
+      await new Promise<void>((resolve) => harness.server.close(() => resolve()));
+    }
+  }, 10000);
+
+  it('headless 关闭时结束全部事件流（无悬挂连接）', async () => {
+    const harness = await startHarness();
+    const request1 = http.request(
+      {
+        host: '127.0.0.1',
+        port: harness.port,
+        path: '/mdxp/events',
+        method: 'GET',
+        headers: { ...AUTH, accept: 'text/event-stream' },
+      },
+      () => undefined,
+    );
+    try {
+      request1.end();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const ended = new Promise<void>((resolve) => {
+        request1.on('close', () => resolve());
+      });
+      closeMdxpEventStreams();
+      await ended;
+    } finally {
+      request1.destroy();
       await new Promise<void>((resolve) => harness.server.close(() => resolve()));
     }
   }, 10000);

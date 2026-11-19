@@ -104,7 +104,7 @@ describe('原型键不得绕过回退', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(14);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(15);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}

@@ -22,6 +22,7 @@ export enum NodeIPCServerUrl {
   AIAudioTTS = '/ai/audio/tts',
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
+  AIAudioSTTPreview = '/ai/audio/sttPreview',
 
   // info AI会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
   AISessionsList = '/ai/sessions/list',
@@ -1235,6 +1236,8 @@ export enum NodeIPCServerUrl {
   DoctorState = '/ai/doctor/state',
   DoctorCancel = '/ai/doctor/cancel',
   DoctorFix = '/ai/doctor/fix',
+  DoctorReport = '/ai/doctor/report',
+  DoctorExport = '/ai/doctor/export',
   // info DeepSeek Harness（DSH）托管服务（Web UI 启动/停止/状态轮询）
   CodeCliDeepSeekHarnessStart = '/ai/code-cli/deepseek-harness/start',
   CodeCliDeepSeekHarnessStop = '/ai/code-cli/deepseek-harness/stop',
@@ -1251,6 +1254,7 @@ export enum NodeIPCServerUrl {
   CodeCliAcpPrompt = '/ai/code-cli/acp/prompt',
   CodeCliAcpStop = '/ai/code-cli/acp/stop',
   CodeCliAcpPermissionConfirm = '/ai/code-cli/acp/permission/confirm',
+  CodeCliAcpElicitation = '/ai/code-cli/acp/elicitation',
   CodeCliAcpPermissionList = '/ai/code-cli/acp/permission/list',
   CodeCliAcpConfigSet = '/ai/code-cli/acp/config/set',
   CodeCliAcpQueueManage = '/ai/code-cli/acp/queue/manage',
@@ -1261,6 +1265,7 @@ export enum NodeIPCServerUrl {
   CodeCliAcpList = '/ai/code-cli/acp/list',
   CodeCliAcpExt = '/ai/code-cli/acp/ext',
   CodeCliAcpClose = '/ai/code-cli/acp/close',
+  CodeCliAcpDeleteSession = '/ai/code-cli/acp/session/delete',
   CodeCliAcpSetEnabled = '/ai/code-cli/acp/set-enabled',
   CodeCliAcpHandshake = '/ai/code-cli/acp/handshake',
   // info 状态快照（T24：渲染层重载重建 state-snapshot）
@@ -1433,6 +1438,12 @@ export enum NodeIPCServerUrl {
   IdeVoiceSpeak = '/ide/voice/speak',
   // info IDE 语音朗读（停止并清空队列）
   IdeVoiceStop = '/ide/voice/stop',
+  // info IDE 语音避让（降低当前播放增益）
+  IdeVoiceDuck = '/ide/voice/duck',
+  // info IDE 语音避让恢复（恢复当前播放增益）
+  IdeVoiceUnduck = '/ide/voice/unduck',
+  // info IDE 本地 TTS 连续 PCM 流（GET SSE）
+  IdeVoicePcmStream = '/ide/voice/pcm-stream',
   // info IDE 语音合成缓存占用统计与清理
   IdeVoiceCacheStats = '/ide/voice/cache/stats',
   IdeVoiceCacheClear = '/ide/voice/cache/clear',

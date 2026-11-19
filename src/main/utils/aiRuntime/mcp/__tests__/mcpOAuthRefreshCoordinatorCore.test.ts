@@ -106,4 +106,47 @@ describe('MCP OAuth 共享刷新协调', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(task).not.toHaveBeenCalled();
   });
+
+  it('已取消的调用不接管他人发起的共享刷新', async () => {
+    const coordinator = new McpOAuthRefreshCoordinator();
+    const gate = createGate();
+    let sharedSignal: AbortSignal | undefined;
+    const task = (signal: AbortSignal): Promise<string> => {
+      sharedSignal = signal;
+      return gate.promise.then(() => 'ok');
+    };
+    const owner = coordinator.run({ key: 'server-a', task });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(
+      coordinator.run({ key: 'server-a', task, signal: cancelled.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sharedSignal?.aborted).toBe(false);
+    gate.open();
+    await expect(owner).resolves.toBe('ok');
+  });
+
+  it('取消后底层任务晚到拒绝不产生未处理拒绝', async () => {
+    const coordinator = new McpOAuthRefreshCoordinator();
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', listener);
+    try {
+      const task = (signal: AbortSignal): Promise<string> =>
+        new Promise<string>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      const cancelled = new AbortController();
+      const pending = coordinator.run({ key: 'server-a', task, signal: cancelled.signal });
+      cancelled.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await flush();
+      await flush();
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', listener);
+    }
+  });
 });

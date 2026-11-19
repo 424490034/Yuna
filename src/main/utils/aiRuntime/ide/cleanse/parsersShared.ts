@@ -104,7 +104,7 @@ export function normalizeSeverity(value: string | number | undefined): CleanseSe
   return 'info';
 }
 
-/** 文件路径归一化：剥引号、file:// 解码、相对解析、限定项目内、转 POSIX */
+/** 文件路径归一化：剥引号、file:// 解码、Windows 盘符前导斜杠纠正、相对解析、限定项目内、转 POSIX */
 export function normalizeFile(rawFile: string, input: CleanseParserInput): string | undefined {
   let file = rawFile.trim().replace(/^['"]|['"]$/g, '');
   if (!file || file.startsWith('<')) return undefined;
@@ -115,6 +115,8 @@ export function normalizeFile(rawFile: string, input: CleanseParserInput): strin
       return undefined;
     }
   }
+  // info 部分工具（file URL / Maven）在 Windows 盘符前多写一个斜杠
+  file = file.replace(/^\/([A-Za-z]:[\\/])/, '$1');
   const absolute = path.isAbsolute(file) ? path.normalize(file) : path.resolve(input.checkerCwd, file);
   const relative = path.relative(input.projectCwd, absolute);
   if (!relative || relative === '.' || relative === '..' || relative.startsWith(`..${path.sep}`)) return undefined;

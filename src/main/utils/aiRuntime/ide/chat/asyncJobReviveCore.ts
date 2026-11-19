@@ -20,6 +20,12 @@ export interface PersistedJob {
   createdAt: number;
   /** 最近一次心跳 */
   lastHeartbeatAt: number;
+  /** 记录状态（缺省按运行中处理） */
+  status?: 'running' | 'completed' | 'failed' | 'cancelled';
+  /** 结果是否已投递或已被前台消费（已投递不重复恢复） */
+  delivered?: boolean;
+  /** 记录来源（worker 记录由登记表恢复，不在此复活） */
+  origin?: 'main' | 'worker';
   /** 载荷（可序列化） */
   payload?: unknown;
 }
@@ -31,6 +37,8 @@ export type RevivePolicy = 'resume' | 'discard';
 export interface ReviveResult {
   /** 恢复执行的任务 */
   resumed: PersistedJob[];
+  /** 已结算但结果未投递、需补投一次的任务 */
+  undelivered: PersistedJob[];
   /** 按策略废弃的任务 */
   discarded: PersistedJob[];
   /** 判定说明（逐条） */
@@ -105,13 +113,40 @@ export function resolveReviveJobs(
   const heartbeatTimeoutMs = timeoutRaw > 0 ? timeoutRaw : 0;
   const now = options?.now ?? Date.now();
   const resumed: PersistedJob[] = [];
+  const undelivered: PersistedJob[] = [];
   const discarded: PersistedJob[] = [];
   const notes: string[] = [];
   for (const job of jobs) {
+    // worker 记录由 worker 登记表按只读快照恢复，不进入主进程复活通道
+    if (job.origin === 'worker') {
+      discarded.push(job);
+      notes.push(`任务 ${describeJob(job)} 来自 worker 登记表，由登记表恢复，不在主进程续跑。`);
+      continue;
+    }
     // 废弃策略：一律丢弃，明确写明策略来源
     if (policy === 'discard') {
       discarded.push(job);
       notes.push(`任务 ${describeJob(job)} 按废弃策略丢弃（策略=discard），不再续跑。`);
+      continue;
+    }
+    // 已投递结果不再恢复，避免重启后重复推送
+    if (job.delivered === true) {
+      discarded.push(job);
+      notes.push(`任务 ${describeJob(job)} 结果已投递，不再重复恢复。`);
+      continue;
+    }
+    // 已结算但结果未投递：只补投一次回执，不重跑任务体（避免重复副作用）
+    if (job.status === 'completed' || job.status === 'failed') {
+      undelivered.push(job);
+      notes.push(
+        `任务 ${describeJob(job)} 已结算（状态=${job.status}）但结果未投递，补投一次回执，不重跑任务体。`,
+      );
+      continue;
+    }
+    // 取消任务不产生结果投递，重启后不做任何恢复
+    if (job.status === 'cancelled') {
+      discarded.push(job);
+      notes.push(`任务 ${describeJob(job)} 已取消，无结果可补投，不再恢复。`);
       continue;
     }
     const silenceMs = now - job.lastHeartbeatAt;
@@ -133,5 +168,5 @@ export function resolveReviveJobs(
   if (leakedSlots.length > 0) {
     notes.push(`检出 ${leakedSlots.length} 处槽位异常：${leakedSlots.join('；')}，需人工清理以免槽位泄漏。`);
   }
-  return { resumed, discarded, notes, leakedSlots };
+  return { resumed, undelivered, discarded, notes, leakedSlots };
 }

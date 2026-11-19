@@ -23,6 +23,9 @@ const LANGUAGE_REPAIR_HINTS: Readonly<Record<string, string>> = {
   python: '- Python：遵循 PEP 8，修复后用 ruff 复核',
   go: '- Go：遵循 gofmt 与显式错误处理，修复后用 golangci-lint 复核',
   java: '- Java：遵循既有构建配置，修复后用项目构建复核',
+  kotlin: '- Kotlin：遵循 Gradle 构建配置，修复后用 gradle check 复核',
+  csharp: '- C#：遵循 .NET 工程约定，修复后用 dotnet build 复核',
+  cpp: '- C/C++：修复后用 clang-tidy 复核，保持编译数据库配置不变',
   css: '- CSS：遵循既有样式约定，避免引入新的硬编码颜色',
   json: '- JSON：只修复结构性错误，保持既有格式化风格',
   yaml: '- YAML：注意缩进层级，修复后保持键序稳定',
@@ -57,7 +60,9 @@ export function buildRepairPrompt(diagnostics: readonly CleanseDiagnostic[]): st
   const languages = collectLanguages(diagnostics);
   const hints = languages.length > 0 ? languages.map((language) => LANGUAGE_REPAIR_HINTS[language] ?? FALLBACK_REPAIR_HINT) : [FALLBACK_REPAIR_HINT];
   lines.push(...hints);
+  lines.push('- 只修改诊断指明的行及其必要局部上下文，禁止无关重构');
   lines.push('- 同文件多处问题一次性修复，修完自检不引入新诊断');
+  lines.push('- 禁止执行任何提交动作（git add / git commit / git push / 创建分支），修复结果交由上层验证');
   return lines.join('\n');
 }
 

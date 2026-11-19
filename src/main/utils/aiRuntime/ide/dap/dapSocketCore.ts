@@ -11,6 +11,11 @@
 import { spawn } from 'node:child_process';
 import { createServer as netCreateServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { startDapSession, type DapHostSession } from './dapHost';
+import { buildNonInteractiveEnv } from '../terminal/nonInteractiveEnvCore';
+import {
+  recordConnectionFailure,
+  recordConnectionRecovery,
+} from '../observability/connectionObservabilityCore';
 
 /** 回连会话启动输入 */
 export interface DapSocketSessionInput {
@@ -24,6 +29,8 @@ export interface DapSocketSessionInput {
   timeoutMs?: number;
   /** 等待适配器回连上限（毫秒） */
   socketTimeoutMs?: number;
+  /** 调用方显式覆盖的环境变量（优先于非交互默认值） */
+  env?: Record<string, string>;
 }
 
 /** 桥接子进程脚本：监听宿主端口并与适配器回连通道双向转发 */
@@ -111,6 +118,9 @@ function listenDapBackchannel(): Promise<DapBackchannel> {
  * @param input 启动输入
  * @returns 调试会话宿主
  */
+/** 上一次 socket 建连是否失败（用于恢复归因） */
+let socketFailed = false;
+
 export async function startDapSocketSession(input: DapSocketSessionInput): Promise<DapHostSession> {
   const backchannel = await listenDapBackchannel();
   const args = [...(input.args ?? []), `--client-addr=127.0.0.1:${backchannel.port}`];
@@ -118,6 +128,8 @@ export async function startDapSocketSession(input: DapSocketSessionInput): Promi
     cwd: input.cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    // 反向连接适配器同样注入非交互环境，避免凭据/分页器阻塞握手。
+    env: buildNonInteractiveEnv({ baseEnv: process.env, overrides: input.env }),
   });
   // info 提前截留适配器启动输出，会话建立后回灌，防止管道积压
   let earlyOutput = '';
@@ -168,8 +180,15 @@ export async function startDapSocketSession(input: DapSocketSessionInput): Promi
       backchannel.close();
     };
     adapterSocket.once('close', teardown);
+    // info 先失败后成功视为重连恢复：只统计真实恢复，首连不计入
+    if (socketFailed) {
+      socketFailed = false;
+      recordConnectionRecovery({ surface: 'dap' });
+    }
     return session;
   } catch (error) {
+    socketFailed = true;
+    recordConnectionFailure({ surface: 'dap', error, stage: 'socket-connect' });
     try {
       adapter.kill();
     } catch {

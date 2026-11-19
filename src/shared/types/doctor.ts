@@ -56,6 +56,11 @@ export const DOCTOR_REPORT_TTL_MS = 10 * 60 * 1000;
 export const DOCTOR_CHECK_IDS = [
   'runtime-managed-tools',
   'runtime-claude-login',
+  'runtime-node-version',
+  'runtime-dependencies',
+  'runtime-models-available',
+  'runtime-skills-health',
+  'lsp-servers-health',
   'opencode-boot-health',
   'mcp-servers-connected',
   'install-update-available',
@@ -83,7 +88,7 @@ export const DOCTOR_CHECK_CATALOG = {
     domain: 'runtime',
     tier: 'quick',
     scope: 'global',
-    fixes: [],
+    fixes: [{ id: 'reinstall', targeted: true, reversible: false, relaunch: false }],
     details: ['inventory-incomplete', 'operation-in-flight', 'broken-install', 'version-mismatch'],
     requires: [] as readonly DoctorCheckId[],
   },
@@ -93,6 +98,46 @@ export const DOCTOR_CHECK_CATALOG = {
     scope: 'global',
     fixes: [],
     details: ['not-logged-in'],
+    requires: [] as readonly DoctorCheckId[],
+  },
+  'runtime-node-version': {
+    domain: 'runtime',
+    tier: 'quick',
+    scope: 'global',
+    fixes: [],
+    details: ['outdated', 'unknown-version'],
+    requires: [] as readonly DoctorCheckId[],
+  },
+  'runtime-dependencies': {
+    domain: 'runtime',
+    tier: 'quick',
+    scope: 'global',
+    fixes: [],
+    details: ['missing-modules'],
+    requires: [] as readonly DoctorCheckId[],
+  },
+  'runtime-models-available': {
+    domain: 'runtime',
+    tier: 'quick',
+    scope: 'global',
+    fixes: [],
+    details: ['no-model-configured', 'credentials-missing', 'unresolvable'],
+    requires: [] as readonly DoctorCheckId[],
+  },
+  'runtime-skills-health': {
+    domain: 'runtime',
+    tier: 'quick',
+    scope: 'global',
+    fixes: [{ id: 'import-system-skill', targeted: true, reversible: false, relaunch: false }],
+    details: ['unimported-system-skills'],
+    requires: [] as readonly DoctorCheckId[],
+  },
+  'lsp-servers-health': {
+    domain: 'runtime',
+    tier: 'quick',
+    scope: 'global',
+    fixes: [],
+    details: ['servers_failed', 'disabled'],
     requires: [] as readonly DoctorCheckId[],
   },
   'opencode-boot-health': {
@@ -240,12 +285,23 @@ export interface DoctorFixRequest {
   readonly target?: string;
 }
 
+// info 诊断报告导出结果：可直接复制，或已落盘为可交付诊断包
+export type DoctorReportExportResult =
+  | { readonly status: 'ok'; readonly text: string; readonly markdown: string }
+  | { readonly status: 'missing_report' };
+
+// info 诊断包导出结果：归档路径与条目
+export type DoctorBundleExportResult =
+  | { readonly status: 'exported'; readonly path: string; readonly files: readonly string[] }
+  | { readonly status: 'missing_report' }
+  | { readonly status: 'failed'; readonly message: string };
+
 // info 修复结果：stale 表示拒绝执行（运行已被替代 / 报告过期 / 结论已变化）
 export type DoctorFixResult =
   | { readonly status: 'fixed' | 'requires_relaunch'; readonly result: DoctorCheckResult }
   | { readonly status: 'failed'; readonly message: string; readonly result: DoctorCheckResult }
   | {
       readonly status: 'stale';
-      readonly reason: 'run_superseded' | 'report_expired' | 'finding_changed';
+      readonly reason: 'run_superseded' | 'report_expired' | 'finding_changed' | 'fix_not_allowed';
       readonly result?: DoctorCheckResult;
     };

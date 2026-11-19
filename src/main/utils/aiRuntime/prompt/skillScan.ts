@@ -88,7 +88,7 @@ function createSourceMeta(options: ScanSkillsFromDirOptions, skillPath: string):
 export async function scanSkillsFromDir(options: ScanSkillsFromDirOptions): Promise<ScanResult> {
   const items: ScannedSkill[] = [];
   const warnings: string[] = [];
-  const { dir, level, providerId, requireDescription = false } = options;
+  const { dir, level, requireDescription = false } = options;
 
   let entries: Dirent[];
   try {

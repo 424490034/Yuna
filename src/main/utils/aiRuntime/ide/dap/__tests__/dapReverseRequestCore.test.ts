@@ -6,6 +6,7 @@
 
 import type { DapReverseHandler } from '../dapHost';
 import {
+  buildDapProcessEnv,
   installDapReverseRequestHandlers,
   type DapReverseApprovalRequest,
 } from '../dapReverseRequestCore';
@@ -26,6 +27,18 @@ function createFakeHost(): {
     },
   };
 }
+
+describe('buildDapProcessEnv', () => {
+  it('注入非交互默认值且调用方覆盖优先', () => {
+    const env = buildDapProcessEnv({ PAGER: 'less', CUSTOM_FLAG: 'on', SKIPPED: 1 });
+    expect(env.PAGER).toBe('less');
+    expect(env.GCM_INTERACTIVE).toBe('never');
+    expect(env.GIT_SEQUENCE_EDITOR).toBe('true');
+    expect(env.TERM).toBe('dumb');
+    expect(env.CUSTOM_FLAG).toBe('on');
+    expect('SKIPPED' in env).toBe(false);
+  });
+});
 
 describe('installDapReverseRequestHandlers', () => {
   it('runInTerminal 分发到执行器并回传进程号', async () => {

@@ -18,6 +18,10 @@ import {
 	openTerminalSftpConnection,
 	type TerminalSftpProfileSnapshot,
 } from '../terminal/terminalSftpService';
+import {
+	recordConnectionFailure,
+	recordConnectionRecovery,
+} from '../observability/connectionObservabilityCore';
 
 /** 空闲关闭阈值（毫秒；无在途操作达到该时长即关闭复用连接） */
 const SSH_URL_IDLE_CLOSE_MS = 5 * 60 * 1000;
@@ -290,15 +294,20 @@ export async function withSshUrlConnection<T>(params: {
       throwIfAborted(signal);
     }
     if (!isSshUrlConnectionLevelError(errorMessage(error))) {
+      recordConnectionFailure({ surface: 'ssh', error, stage: 'run' });
       throw error;
     }
     // info 复用连接失效（服务端断开/宿主池回收）：丢弃后换新连接重试一次
+    recordConnectionFailure({ surface: 'ssh', error, stage: 'connect' });
     const stale = pooledByKey.get(key);
     if (stale) {
       await retireEntry(key, stale);
     }
     throwIfAborted(signal);
-    return runOnce({ key, snapshot, displayName, signal, run });
+    const result = await runOnce({ key, snapshot, displayName, signal, run });
+    // info 断链后换新连接成功：记一次重连恢复
+    recordConnectionRecovery({ surface: 'ssh' });
+    return result;
   }
 }
 

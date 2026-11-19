@@ -8,6 +8,8 @@ import type { RequestParam, RequestType } from 'vscode-jsonrpc/node';
 import type { RoutedLspServer } from './lspDocumentRouting';
 import type { LspSessionHandle } from './lspSessionTypes';
 import type { LspSessionPool } from './lspSessionPool';
+import type { LspRetryPolicy } from './lspRetryRunner';
+import { runWithRetry } from './lspRetryRunner';
 
 /** 向文档全部归属会话分发请求的选项 */
 export interface LspRequestEachOptions<P> {
@@ -19,6 +21,10 @@ export interface LspRequestEachOptions<P> {
 	timeoutMs?: number;
 	/** 会话过滤（如仅支持拉取诊断的服务器） */
 	filter?: (session: LspSessionHandle) => boolean;
+	/** 取消信号（触发后停止重试并标记未验证） */
+	signal?: AbortSignal;
+	/** 可重试策略（缺省只尝试一次） */
+	retry?: LspRetryPolicy;
 }
 
 /** 单服务器请求结果（失败隔离） */
@@ -31,6 +37,8 @@ export interface LspSessionRequestOutcome {
 	error?: unknown;
 	/** 会话未能启动（未发出请求，上层应计入未报告而非干净） */
 	startupFailed?: boolean;
+	/** 是否因被新请求取代而取消（结果不可信，计入未报告） */
+	cancelled?: boolean;
 }
 
 /** 向主路由发送请求；无路由或会话不可用时返回 null */
@@ -67,11 +75,27 @@ export async function requestEachForDocument<P>(input: {
 			if (options.filter && !options.filter(session)) {
 				return;
 			}
-			try {
-				outcomes.push({ serverId: route.serverId, result: await session.request(options.type, options.params, options.timeoutMs) });
-			} catch (error: unknown) {
-				outcomes.push({ serverId: route.serverId, error });
+			const policy: LspRetryPolicy = options.retry ?? {
+				retries: 0,
+				delayMs: 0,
+				shouldRetry: () => false,
+				signal: options.signal,
+			};
+			// info 取消信号以本次分发为准，避免调用方遗漏同源信号
+			const retryPolicy: LspRetryPolicy = { ...policy, signal: options.signal ?? policy.signal };
+			const outcome = await runWithRetry({
+				attempt: async () => session.request(options.type, options.params, options.timeoutMs),
+				policy: retryPolicy,
+			});
+			if (outcome.ok) {
+				outcomes.push({ serverId: route.serverId, result: outcome.result });
+				return;
 			}
+			outcomes.push({
+				serverId: route.serverId,
+				...(outcome.error !== undefined ? { error: outcome.error } : {}),
+				...(outcome.cancelled === true ? { cancelled: true } : {}),
+			});
 		})
 	);
 	return outcomes;

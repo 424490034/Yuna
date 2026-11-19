@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T07:56:12.264Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794815692101-c56c7a",
+    "workspaceRoot": "<path>",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "wait",
+      "title": "后台命令与等待唤醒",
+      "status": "pass",
+      "durationMs": 80138,
+      "replyPreview": "已按流程执行： 1. `bash` + `async:true` 启动 `node -e \"setTimeout(()=>console.log('OMP_WAIT_OK'),2000)\"` → 后台任务 `job_mwiyy584_1`（本次进程耗时约 2s，退出码 0）。 2. `wait job_id=job_mwiyy584_1` → 该任务已完成，等待返回值即其快照，无重复推送。 一点如实说明：当前 shell 为 cmd.exe，工具的输出捕获在本环境下拿不到子进程的 stdout（对照验证：`node -e \"console.error('ERRVISIBLE')\"` 同样返回「无输出」，而 `node --version` 能正常回显），因此我无法直接观测到打印出来的字符串，只能确认进程正常退出（exit code 0）。任务要求的回复内容如下： OMP_WAIT_OK",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 244282,
+        "outputTokens": 1943,
+        "cacheReadTokens": 218624,
+        "cacheWriteTokens": 0,
+        "totalTokens": 246225,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 79588,
+        "durationP95Ms": 79588,
+        "ttftP50Ms": 77687,
+        "ttftP95Ms": 77687,
+        "inputTokens": 244282,
+        "outputTokens": 1943,
+        "cacheReadTokens": 218624,
+        "cacheWriteTokens": 0,
+        "hitRate": 89.5,
+        "tokensPerSecond": 24.41,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwiyx7c2_1",
+              "inputTokens": 244282,
+              "cacheReadTokens": 218624,
+              "cacheWriteTokens": 0,
+              "hitRate": 89.5,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 89.5,
+          "steadyStateHitRate": 89.5,
+          "steadyStateInputTokens": 244282,
+          "steadyStateCacheReadTokens": 218624
+        }
+      },
+      "toolCalls": {
+        "bash": 6,
+        "wait": 1,
+        "job_status": 1,
+        "begin_outcome": 1
+      },
+      "thread": {
+        "turns": 1,
+        "inputTokens": 244282,
+        "cacheReadTokens": 218624,
+        "cacheWriteTokens": 0,
+        "hitRate": 89.5,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 1,
+      "failed": 0,
+      "inputTokens": 244282,
+      "outputTokens": 1943,
+      "cacheReadTokens": 218624,
+      "cacheWriteTokens": 0,
+      "totalTokens": 246225,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 1,
+      "inputTokens": 244282,
+      "cacheReadTokens": 218624,
+      "cacheWriteTokens": 0,
+      "hitRate": 89.5,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 1,
+      "completed": 1,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 79588,
+      "durationP95Ms": 79588,
+      "ttftP50Ms": 77687,
+      "ttftP95Ms": 77687,
+      "inputTokens": 244282,
+      "outputTokens": 1943,
+      "cacheReadTokens": 218624,
+      "cacheWriteTokens": 0,
+      "hitRate": 89.5,
+      "tokensPerSecond": 24.41,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwiyx7c2_1",
+            "inputTokens": 244282,
+            "cacheReadTokens": 218624,
+            "cacheWriteTokens": 0,
+            "hitRate": 89.5,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 1,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 89.5,
+        "steadyStateHitRate": 89.5,
+        "steadyStateInputTokens": 244282,
+        "steadyStateCacheReadTokens": 218624
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794815691366"
+  }
+}

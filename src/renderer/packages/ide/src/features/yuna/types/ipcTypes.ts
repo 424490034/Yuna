@@ -2,6 +2,11 @@ import type { ComposerMode } from '../components/menus/ComposerPlusMenu';
 import type { AgentSessionSnapshot, AgentUserInputRequest } from '../types/agentSessionTypes';
 import type { IdeChatQueueItem } from '../types/queueTypes';
 import type { GoalModeStateView, GoalView } from '../types/goalTypes';
+import type {
+	CleanseProgressEventView,
+	CleanseReportView,
+	CleanseSkippedCheckerView,
+} from '../types/cleanseTypes';
 
 /** 与 main-src/llm/types.ts TurnTokenUsage 保持一致（渲染端独立定义，避免跨进程 import） */
 export type TurnTokenUsage = {
@@ -282,6 +287,12 @@ type ChatStreamPayloadCore =
 			ok?: boolean;
 			/** 提示正文（侧路问答结果 / 自动重置建议） */
 			message: string;
+			/** 侧路轮 id（结果回填定位；侧路问答事件携带） */
+			sideTurnId?: string;
+			/** 触发的侧路文件命令名（侧路问答事件携带） */
+			sideCommand?: string;
+			/** 侧路问答是否被取消 */
+			sideCancelled?: boolean;
 	  }
 	| {
 			type: 'voice_fallback_notice';
@@ -575,6 +586,48 @@ type ChatStreamPayloadCore =
 			round?: number;
 			/** 轮数上限（status 缺省时可省） */
 			maxRounds?: number;
+	  }
+	| {
+			threadId: string;
+			type: 'cleanse_started';
+			/** 运行 id */
+			runId: string;
+			/** 项目根目录 */
+			workspaceRoot: string;
+	  }
+	| {
+			threadId: string;
+			type: 'cleanse_progress';
+			/** 运行 id */
+			runId: string;
+			/** 循环进度事件 */
+			event: CleanseProgressEventView;
+	  }
+	| {
+			threadId: string;
+			type: 'cleanse_report';
+			/** 运行 id */
+			runId: string;
+			/** 完成报告 */
+			report: CleanseReportView;
+			/** 缺失检查器 */
+			skipped: CleanseSkippedCheckerView[];
+	  }
+	| {
+			threadId: string;
+			type: 'cleanse_failed';
+			/** 运行 id */
+			runId: string;
+			/** 失败原因 */
+			error: string;
+	  }
+	| {
+			threadId: string;
+			type: 'cleanse_conflict';
+			/** 运行 id */
+			runId: string;
+			/** 文件所有权冲突 */
+			conflict: { file: string; worker: number; action: string };
 	  };
 
 export type ChatStreamPayload = ChatStreamPayloadCore & ChatStreamNonce;
@@ -660,11 +713,16 @@ export type UsageStatsAgentDay = { add: number; del: number };
 export type UsageStatsTokenEvent = {
 	at: number;
 	modelId: string;
+	providerId?: string;
+	threadId?: string;
 	input?: number;
 	output?: number;
 	cacheRead?: number;
 	cacheWrite?: number;
 	mode?: string;
+	purpose?: string;
+	background?: boolean;
+	usageKey?: string;
 };
 
 export type UsageStatsGetResponse =

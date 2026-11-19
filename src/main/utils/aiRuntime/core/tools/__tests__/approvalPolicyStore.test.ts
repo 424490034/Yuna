@@ -77,6 +77,23 @@ describe('approvalPolicyStore', () => {
     expect(tools).toContain('read_file');
   });
 
+  it('撤销后可重新添加恢复（撤销/恢复幂等）', async () => {
+    const module = await import('../approvalPolicyStore');
+    module.addAutoApproveTool('bash');
+    module.removeAutoApproveTool('bash');
+    expect(module.listAutoApproveTools()).not.toContain('bash');
+
+    module.addAutoApproveTool('bash');
+    expect(module.listAutoApproveTools()).toContain('bash');
+  });
+
+  it('移除不存在的工具不改变列表', async () => {
+    const module = await import('../approvalPolicyStore');
+    module.addAutoApproveTool('read_file');
+    module.removeAutoApproveTool('missing');
+    expect(module.listAutoApproveTools()).toEqual(['read_file']);
+  });
+
   it('进程重启后始终允许工具仍可恢复', async () => {
     // info 第一阶段：持久化工具
     const phase1 = await import('../approvalPolicyStore');

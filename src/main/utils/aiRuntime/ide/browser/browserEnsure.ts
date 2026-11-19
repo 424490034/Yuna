@@ -103,8 +103,93 @@ export type EnsureBrowserWindowResult = {
   error?: string;
 };
 
+/** 宿主窗口是否仍存活 */
+const isBrowserWindowAlive = (hostKey: string): boolean => {
+  const win = getYunaChildWindow(hostKey, 'browser');
+  return !!win && !win.isDestroyed();
+};
+
+/** 同宿主冷启动单飞表：并发调用共享同一次开窗与就绪等待 */
+const coldStarts = new Map<string, Promise<EnsureBrowserWindowResult>>();
+
+/**
+ * 冷启动浏览器窗口并等待渲染层就绪（同一宿主并发调用只执行一次）
+ * @param hostKey 宿主窗口 id
+ * @param opts 初始导航目标与就绪等待上限
+ */
+const coldStartBrowserWindow = async (
+  hostKey: string,
+  opts?: { initialUrl?: string; timeoutMs?: number },
+): Promise<EnsureBrowserWindowResult> => {
+  const seedUrl = normalizeBrowserSeedUrl(opts?.initialUrl ?? '');
+  // info 开窗前重放持久化会话配置（动态引入规避 electron-store 于模块加载期初始化）
+  try {
+    const { replayPersistedBrowserConfigForHost } = await import('./browserConfigCore');
+    await replayPersistedBrowserConfigForHost(hostKey);
+  } catch {
+    // info 重放失败不阻断开窗（无配置/存储异常时使用分区默认行为）
+  }
+  try {
+    openYunaBrowserWindow(hostKey, seedUrl || undefined);
+  } catch (error) {
+    // info 开窗失败直接给出阶段信息，调用方无需猜测是窗口还是渲染层问题
+    return {
+      ok: false,
+      opened: true,
+      hasWebview: false,
+      error: `browser-window-open-failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  const ready = await waitUntil(
+    () => !!findBrowserWebview(hostKey),
+    opts?.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
+  );
+  if (!ready) {
+    // info 窗口已创建但 webview 尚未挂载：视为窗口就绪、页面未就绪，由调用方决定空状态或导航
+    if (isBrowserWindowAlive(hostKey)) {
+      return { ok: true, opened: true, hasWebview: false };
+    }
+    return { ok: false, opened: true, hasWebview: false, error: 'browser-window-not-ready' };
+  }
+  return { ok: true, opened: true, hasWebview: true };
+};
+
+/**
+ * 复用已打开窗口：等待渲染层就绪，空白页时补一次导航
+ * @param hostKey 宿主窗口 id
+ * @param opts 初始导航目标与就绪等待上限
+ */
+const reuseBrowserWindow = async (
+  hostKey: string,
+  opts?: { initialUrl?: string; timeoutMs?: number },
+): Promise<EnsureBrowserWindowResult> => {
+  const rawTarget = opts?.initialUrl ?? '';
+  const seedUrl = normalizeBrowserSeedUrl(rawTarget);
+  const ready = await waitUntil(
+    () => !!findBrowserWebview(hostKey),
+    opts?.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
+  );
+  if (!ready) {
+    // info 等待期间窗口可能被关闭：区分「窗口仍在但页面未就绪」与「窗口已消失」
+    if (isBrowserWindowAlive(hostKey)) {
+      return { ok: true, opened: false, hasWebview: false };
+    }
+    return { ok: false, opened: false, hasWebview: false, error: 'browser-window-not-ready' };
+  }
+  // info 窗口早已打开且停在空白页时补一次导航，让自动化工具能立即接管页面
+  if (seedUrl) {
+    const currentUrl = findBrowserWebview(hostKey)?.getURL() ?? '';
+    if (BLANK_URLS.has(currentUrl)) {
+      const { dispatchBrowserControl } = await import('./browserControl');
+      dispatchBrowserControl(hostKey, { type: 'navigate', target: rawTarget });
+    }
+  }
+  return { ok: true, opened: false, hasWebview: true };
+};
+
 /**
  * 确保宿主的独立浏览器窗口已打开且渲染层就绪
+ * 已运行实例直接复用；冷启动按宿主单飞，避免并发调用重复拉起窗口
  * @param hostKey 宿主窗口 id
  * @param opts.initialUrl 新建窗口时作为初始标签页的导航目标（原始输入，内部归一为可加载 URL）
  * @param opts.timeoutMs 等待渲染层就绪的上限（毫秒）
@@ -113,41 +198,22 @@ export const ensureYunaBrowserWindowReady = async (
   hostKey: string,
   opts?: { initialUrl?: string; timeoutMs?: number },
 ): Promise<EnsureBrowserWindowResult> => {
-  const existing = getYunaChildWindow(hostKey, 'browser');
-  const alive = !!existing && !existing.isDestroyed();
-  const rawTarget = opts?.initialUrl ?? '';
-  const seedUrl = normalizeBrowserSeedUrl(rawTarget);
-  let opened = false;
-  if (!alive) {
-    // info 开窗前重放持久化会话配置（动态引入规避 electron-store 于模块加载期初始化）
-    try {
-      const { replayPersistedBrowserConfigForHost } = await import('./browserConfigCore');
-      await replayPersistedBrowserConfigForHost(hostKey);
-    } catch {
-      // info 重放失败不阻断开窗（无配置/存储异常时使用分区默认行为）
-    }
-    openYunaBrowserWindow(hostKey, seedUrl || undefined);
-    opened = true;
+  if (isBrowserWindowAlive(hostKey)) {
+    return await reuseBrowserWindow(hostKey, opts);
   }
-  const ready = await waitUntil(
-    () => !!findBrowserWebview(hostKey),
-    opts?.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
-  );
-  if (!ready) {
-    // info 窗口已创建但 webview 尚未挂载：视为窗口就绪、页面未就绪，由调用方决定空状态或导航
-    const liveWindow = getYunaChildWindow(hostKey, 'browser');
-    if (liveWindow && !liveWindow.isDestroyed()) {
-      return { ok: true, opened, hasWebview: false };
-    }
-    return { ok: false, opened, hasWebview: false, error: 'browser-window-not-ready' };
+  const inflight = coldStarts.get(hostKey);
+  if (inflight) {
+    // info 并发调用共享首次冷启动结果：后到调用同样按「入口时无窗口」报告 opened
+    return { ...(await inflight), opened: true };
   }
-  // info 窗口早已打开且停在空白页时补一次导航，让自动化工具能立即接管页面
-  if (!opened && seedUrl) {
-    const currentUrl = findBrowserWebview(hostKey)?.getURL() ?? '';
-    if (BLANK_URLS.has(currentUrl)) {
-      const { dispatchBrowserControl } = await import('./browserControl');
-      dispatchBrowserControl(hostKey, { type: 'navigate', target: rawTarget });
+  const flight = coldStartBrowserWindow(hostKey, opts);
+  coldStarts.set(hostKey, flight);
+  try {
+    return await flight;
+  } finally {
+    // info 无论成功失败都释放单飞槽位：失败后下一次调用可重试，不会被失败结果粘住
+    if (coldStarts.get(hostKey) === flight) {
+      coldStarts.delete(hostKey);
     }
   }
-  return { ok: true, opened, hasWebview: true };
 };

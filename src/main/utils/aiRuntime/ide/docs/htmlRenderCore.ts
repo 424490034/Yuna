@@ -7,7 +7,7 @@
  * - 所有用户与工具文本均经文本/属性转义后再进入模板。
  */
 
-import { escapeHtmlText, truncateTextToChars } from './htmlEscapeCore';
+import { escapeHtmlAttribute, escapeHtmlText, truncateTextToChars } from './htmlEscapeCore';
 import { renderToolCalls, renderToolMessage } from './htmlToolRenderCore';
 import {
   ANCHOR_PREFIX,
@@ -102,6 +102,9 @@ export function renderSessionMessage(
   const time = message.at ? new Date(message.at).toISOString() : '';
   const body =
     message.role === 'tool' ? renderToolMessage(message.content) : renderContent(message.content);
+  const image = message.imageDataUrl
+    ? `<figure class="attachment"><img class="attachment-image" src="${escapeHtmlAttribute(message.imageDataUrl)}" alt="附件图片" /></figure>`
+    : '';
   const tools = message.role === 'tool' ? '' : renderToolCalls(message.toolCalls ?? []);
   const heading = [
     `<a class="anchor" href="#${anchorId}" aria-label="本消息锚点">#</a>`,
@@ -113,6 +116,7 @@ export function renderSessionMessage(
     `<section class="message role-${roleClassName(message.role)}" id="${anchorId}">`,
     `<h2>${heading}</h2>`,
     body,
+    image,
     tools,
     '</section>',
   ]

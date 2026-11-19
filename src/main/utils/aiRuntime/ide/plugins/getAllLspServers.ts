@@ -11,6 +11,8 @@ import path from 'node:path';
 import { app } from 'electron';
 import type { ScopedLspServerConfig } from './pluginLspTypes';
 import { getBuiltinTypescriptScopedServers } from './bundledTypescriptLsp';
+import { getBuiltinNativeScopedServers } from './bundledNativeLsp';
+import { applyNativeTypescriptSelection } from './typescriptNativeProbe';
 import { discoverPluginSubdirs, loadScopedServersForPluginDir, scopedServersFromSettingsLsp, type LegacySettingsLspServer } from './loadPluginLspConfig';
 import { getUserPluginsRoot } from './PluginManagerService';
 import { mergeDownloadedLspServers } from '../lsp/installedLspServers';
@@ -27,26 +29,51 @@ export interface GetAllLspServersOptions {
   settingsLspServers?: LegacySettingsLspServer[];
 }
 
-/** 合并全部 LSP 来源；同一扩展名多服务器时后者覆盖前者（工作区插件优先级最高） */
+/** 合并单层 LSP 配置（同层同名先到先得，跨层后者覆盖前者） */
+function mergeLspLayer(
+  target: Record<string, ScopedLspServerConfig>,
+  layer: Record<string, ScopedLspServerConfig>,
+): void {
+  const seen = new Set<string>();
+  for (const [name, config] of Object.entries(layer)) {
+    if (seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    target[name] = config;
+  }
+}
+
+/** 加载插件根下全部 LSP 配置为一层（同层同名先到先得） */
+async function loadPluginRootLayer(pluginsRoot: string): Promise<Record<string, ScopedLspServerConfig>> {
+  const layer: Record<string, ScopedLspServerConfig> = {};
+  for (const dir of await discoverPluginSubdirs(pluginsRoot)) {
+    mergeLspLayer(layer, await loadScopedServersForPluginDir(dir));
+  }
+  return layer;
+}
+
+/** 合并全部 LSP 来源；跨层后者覆盖前者（工作区插件优先级最高），同层先到先得 */
 export async function getAllLspServers(opts: GetAllLspServersOptions): Promise<Record<string, ScopedLspServerConfig>> {
   const merged: Record<string, ScopedLspServerConfig> = {};
+  const workspaceRoot = opts.workspaceRoot ? path.resolve(opts.workspaceRoot) : '';
 
-  Object.assign(merged, getBuiltinTypescriptScopedServers(opts.appPath));
-
-  if (opts.userPluginsRoot) {
-    for (const dir of await discoverPluginSubdirs(opts.userPluginsRoot)) {
-      Object.assign(merged, await loadScopedServersForPluginDir(dir));
-    }
+  mergeLspLayer(merged, getBuiltinTypescriptScopedServers(opts.appPath));
+  mergeLspLayer(merged, getBuiltinNativeScopedServers());
+  // info 原生 tsc 能讲 LSP 时替换内置 typescript-language-server
+  if (workspaceRoot) {
+    applyNativeTypescriptSelection(merged, workspaceRoot);
   }
 
-  Object.assign(merged, scopedServersFromSettingsLsp(opts.settingsLspServers));
+  if (opts.userPluginsRoot) {
+    mergeLspLayer(merged, await loadPluginRootLayer(opts.userPluginsRoot));
+  }
 
-  const workspaceRoot = opts.workspaceRoot ? path.resolve(opts.workspaceRoot) : '';
+  mergeLspLayer(merged, scopedServersFromSettingsLsp(opts.settingsLspServers));
+
   if (workspaceRoot) {
     const wsPlugins = path.join(workspaceRoot, '.yuna', 'plugins');
-    for (const dir of await discoverPluginSubdirs(wsPlugins)) {
-      Object.assign(merged, await loadScopedServersForPluginDir(dir));
-    }
+    mergeLspLayer(merged, await loadPluginRootLayer(wsPlugins));
   }
 
   return merged;

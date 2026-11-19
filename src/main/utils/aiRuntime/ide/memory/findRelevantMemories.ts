@@ -46,6 +46,11 @@ import {
   type RecallStatsFile,
 } from './recallStatsCore';
 import { applyMemoryRecallGate } from './memoryRecallGate';
+import { RecallFailureGate } from './recallGateCore';
+import {
+  formatRecallErrorText,
+  RecallFailureNoticeGate,
+} from './recallFailureNoticeCore';
 // info 记忆文本凭据脱敏闸（召回出站过闸：旧条目无凭据原文时无损透传）
 import { redactMemoryCandidateText } from '../chat/memoryExtractionCore';
 
@@ -60,6 +65,18 @@ const LLM_SELECT_BREAKER_COOLDOWN_MS = 60_000;
 
 /** 模块级 LLM 精选熔断器（跨轮/跨线程共享；键为记忆域+模型） */
 const recallLlmBreaker = createRecallLlmBreaker(LLM_SELECT_BREAKER_COOLDOWN_MS);
+
+/**
+ * 模块级召回失败暂停闸：召回失败一次后冷却期内直接跳过，
+ * 避免每轮重复等待同一个失败；冷却结束后再重试。
+ */
+export const relevantMemoryFailureGate = new RecallFailureGate();
+
+/**
+ * 模块级召回失败提示去重闸：相同失败在冷却窗口内只提示一次，
+ * 连续失败不刷屏；提示文本本身在输出前已完成脱敏与有界截断。
+ */
+export const relevantMemoryNoticeGate = new RecallFailureNoticeGate();
 
 /** LLM 精选预筛条数：启发式打分 topN 进入 LLM 清单（session 类条目泛滥时防清单淹没 LLM 窗口与请求体） */
 const LLM_CANDIDATE_PRESELECT_N = 40;
@@ -223,6 +240,10 @@ async function recordRecallUsage(memoryDir: string, selected: readonly string[])
 export async function findRelevantMemoriesInDir(
   input: FindRelevantMemoriesInput,
 ): Promise<RelevantMemoryEntry[]> {
+  // info 失败冷却期：不再调用召回后端，直接零召回（避免每轮重复失败）
+  if (relevantMemoryFailureGate.shouldPause()) {
+    return [];
+  }
   try {
     const memoryDir =
       input.memoryDirOverride ?? path.join(input.workspaceRoot, '.yuna', 'memory');
@@ -359,9 +380,13 @@ export async function findRelevantMemoriesInDir(
       now,
     }).entries;
   } catch (err) {
-    aiLogger.warn(
-      `[ide-agent] 相关性记忆检索失败: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    // info 失败一次即进入冷却：后续轮次直接跳过，不再反复调用召回后端
+    relevantMemoryFailureGate.markFailure();
+    // info 失败提示统一脱敏 + 有界截断 + 去重：不暴露凭证，连续失败不刷屏
+    const detail = formatRecallErrorText(err);
+    if (relevantMemoryNoticeGate.shouldNotify(detail)) {
+      aiLogger.warn(`[ide-agent] 相关性记忆检索失败: ${detail}`);
+    }
     return [];
   }
 }

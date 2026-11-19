@@ -79,17 +79,39 @@ describe('流规则设置 · 快照解析', () => {
     expect(result.warning).toContain('规则');
   });
 
-  it('非正文作用域字段被丢弃（不保留无效来源）', () => {
+  it('thinking/tool 作用域被保留，未知来源被丢弃', () => {
     const result = resolveTtsrStreamRuleConfig({
       snapshot: {
         streamRules: {
           enabled: true,
-          rules: [{ name: 'legacy', pattern: 'DANGER', scope: 'thinking' }],
+          rules: [
+            { name: 'thinking', pattern: 'DANGER', scope: 'thinking' },
+            { name: 'tool', pattern: 'EDIT', scope: ['tool', 'unknown'] },
+          ],
         },
       },
       env: {},
     });
-    expect(result.config.rules?.[0].scope).toBeUndefined();
+    expect(result.config.rules?.[0].scope).toBe('thinking');
+    expect(result.config.rules?.[1].scope).toEqual(['tool']);
+  });
+
+  it('结构模式与判官问题无需正则也能解析', () => {
+    const result = resolveTtsrStreamRuleConfig({
+      snapshot: {
+        streamRules: {
+          enabled: true,
+          rules: [
+            { name: 'ast', astCondition: 'console.log($A)', scope: 'tool' },
+            { name: 'judge', question: '是否包含危险操作？' },
+          ],
+        },
+      },
+      env: {},
+    });
+    expect(result.config.rules?.map((rule) => rule.name)).toEqual(['ast', 'judge']);
+    expect(result.config.rules?.[0].astCondition).toBe('console.log($A)');
+    expect(result.config.rules?.[1].question).toContain('危险');
   });
 
   it('缓冲参数越界时归一', () => {

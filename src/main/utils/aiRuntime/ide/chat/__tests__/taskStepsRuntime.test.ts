@@ -14,17 +14,29 @@ async function flush(): Promise<void> {
   });
 }
 
-/** 解析运行结果 JSON */
-function parseResult(text: string): {
+/** 运行结果 JSON 形状（步骤报告相关字段为新增，缺省兼容旧形状） */
+interface ParsedTaskStepsResult {
+  /** 是否全部完成 */
   ok: boolean;
+  /** 整图状态 */
   status?: string;
-  steps?: Array<{ id: string; status: string; taskId?: string; error?: string }>;
-} {
-  return JSON.parse(text) as {
-    ok: boolean;
-    status?: string;
-    steps?: Array<{ id: string; status: string; taskId?: string; error?: string }>;
-  };
+  /** 最后一步 id */
+  finalStepId?: string;
+  /** 最终结果正文（最后一步交付物） */
+  result?: string;
+  /** 步骤列表 */
+  steps?: Array<{
+    id: string;
+    status: string;
+    taskId?: string;
+    deliverable?: string;
+    error?: string;
+  }>;
+}
+
+/** 解析运行结果 JSON */
+function parseResult(text: string): ParsedTaskStepsResult {
+  return JSON.parse(text) as ParsedTaskStepsResult;
 }
 
 describe('runTaskSteps', () => {
@@ -193,5 +205,145 @@ describe('runTaskSteps', () => {
       deps,
     });
     expect(text.startsWith('error:')).toBe(true);
+  });
+});
+
+describe('runTaskSteps 步骤报告', () => {
+  it('四步线性图：前三步各一条进度报告，最后一步作为最终结果不重复投递', async () => {
+    const reports: Array<{ stepId: string; kind: string; text: string }> = [];
+    const deps: TaskStepRuntimeDeps = {
+      dispatch: async ({ step }) => ({ text: 'ok', taskId: `${step.id}-task` }),
+      waitForSettlement: async () => 'completed',
+      readDeliverable: (taskId) => `交付物-${taskId.replace('-task', '')}`,
+      reportStep: (report) => {
+        reports.push({ stepId: report.stepId, kind: report.kind, text: report.text });
+      },
+    };
+    const result = parseResult(
+      await runTaskSteps({
+        steps: [
+          { id: 'a', prompt: 'a' },
+          { id: 'b', prompt: 'b', dependsOn: ['a'] },
+          { id: 'c', prompt: 'c', dependsOn: ['b'] },
+          { id: 'd', prompt: 'd', dependsOn: ['c'] },
+        ],
+        toolCallId: 'call-progress',
+        deps,
+      }),
+    );
+    expect(reports.map((report) => report.stepId)).toEqual(['a', 'b', 'c']);
+    expect(reports.every((report) => report.kind === 'progress')).toBe(true);
+    expect(reports[0].text).toContain('交付物-a');
+    expect(reports[2].text).toContain('交付物-c');
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe('completed');
+    expect(result.finalStepId).toBe('d');
+    expect(result.result).toBe('交付物-d');
+    expect(result.steps?.find((step) => step.id === 'd')?.deliverable).toBe('交付物-d');
+    // info 旧形状仍可解析：ok/status/steps 均在
+    expect(Array.isArray(result.steps)).toBe(true);
+  });
+
+  it('失败步骤只发失败报告，后继跳过不伪造成功报告', async () => {
+    const reports: Array<{ stepId: string; kind: string; text: string }> = [];
+    const deps: TaskStepRuntimeDeps = {
+      dispatch: async ({ step }) => ({ text: 'ok', taskId: `${step.id}-task` }),
+      waitForSettlement: async (taskId) => (taskId === 'a-task' ? 'failed' : 'completed'),
+      readDeliverable: (taskId) => `交付物-${taskId}`,
+      reportStep: (report) => {
+        reports.push({ stepId: report.stepId, kind: report.kind, text: report.text });
+      },
+    };
+    const result = parseResult(
+      await runTaskSteps({
+        steps: [
+          { id: 'a', prompt: 'a' },
+          { id: 'b', prompt: 'b', dependsOn: ['a'] },
+        ],
+        toolCallId: 'call-failed',
+        deps,
+      }),
+    );
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ stepId: 'a', kind: 'failure' });
+    expect(reports[0].text).toContain('子任务失败');
+    expect(result.status).toBe('failed');
+    expect(result.steps?.find((step) => step.id === 'b')?.status).toBe('skipped');
+  });
+
+  it('最后一步失败也发失败报告，不伪造成功', async () => {
+    const kinds: string[] = [];
+    const deps: TaskStepRuntimeDeps = {
+      dispatch: async () => ({ text: 'ok', taskId: 'last-task' }),
+      waitForSettlement: async () => 'failed',
+      reportStep: (report) => {
+        kinds.push(`${report.stepId}:${report.kind}`);
+      },
+    };
+    const result = parseResult(
+      await runTaskSteps({
+        steps: [{ id: 'only', prompt: 'only' }],
+        toolCallId: 'call-last-failed',
+        deps,
+      }),
+    );
+    expect(kinds).toEqual(['only:failure']);
+    expect(result.status).toBe('failed');
+    expect(result.result).toBeUndefined();
+  });
+
+  it('外部取消时不发成功报告', async () => {
+    const reports: string[] = [];
+    const controller = new AbortController();
+    const deps: TaskStepRuntimeDeps = {
+      dispatch: async () => ({ text: 'ok', taskId: 'a-task' }),
+      waitForSettlement: async (_taskId, signal) => {
+        await new Promise<void>((resolve) => {
+          if (!signal) {
+            resolve();
+            return;
+          }
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return undefined;
+      },
+      stop: () => undefined,
+      readDeliverable: () => '不应使用',
+      reportStep: (report) => {
+        reports.push(report.kind);
+      },
+    };
+    const pending = runTaskSteps({
+      steps: [
+        { id: 'a', prompt: 'a' },
+        { id: 'b', prompt: 'b' },
+      ],
+      toolCallId: 'call-cancel-report',
+      signal: controller.signal,
+      deps,
+    });
+    await flush();
+    controller.abort();
+    const result = parseResult(await pending);
+    expect(result.status).toBe('canceled');
+    expect(reports).toEqual([]);
+  });
+
+  it('未注入交付物读取器时保持旧结果形状可解析', async () => {
+    const deps: TaskStepRuntimeDeps = {
+      dispatch: async ({ step }) => ({ text: 'ok', taskId: `${step.id}-task` }),
+      waitForSettlement: async () => 'completed',
+    };
+    const result = parseResult(
+      await runTaskSteps({
+        steps: [{ id: 'a', prompt: 'a' }],
+        toolCallId: 'call-legacy',
+        deps,
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.steps?.[0]).toMatchObject({ id: 'a', status: 'completed' });
+    expect(result.steps?.[0]?.deliverable).toBeUndefined();
+    expect(result.result).toBeUndefined();
   });
 });

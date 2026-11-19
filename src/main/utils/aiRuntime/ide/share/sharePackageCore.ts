@@ -37,7 +37,10 @@ export function createSharePackage(
   const { snapshot: output, counts } = redact
     ? redactShareSnapshot(snapshot)
     : { snapshot, counts: emptyCounts() };
-  const sealed = sealSharePackage(output, { maxPayloadBytes: options.maxPayloadBytes });
+  const sealed = sealSharePackage(output, {
+    maxPayloadBytes: options.maxPayloadBytes,
+    passphrase: options.passphrase,
+  });
   return { ...sealed, snapshot: output, counts };
 }
 

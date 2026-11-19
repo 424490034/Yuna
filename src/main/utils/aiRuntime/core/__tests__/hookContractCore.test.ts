@@ -64,6 +64,14 @@ describe('钩子稳定结果契约', () => {
     expect(result.content).toBe('替换后的结果');
   });
 
+  it('override：替换结果时保留原始内容引用', async () => {
+    const original = { content: '原始结果', details: { lines: 3 } };
+    const replace = hook('replace', 'post-tool', () => ({ content: '替换后的结果' }));
+    const result = await runHooks('post-tool', [replace], { result: original });
+    expect(result.content).toBe('替换后的结果');
+    expect(result.originalContent).toBe(original);
+  });
+
   it('显式 ok：即使携带 input/content 也不升级为替换', async () => {
     const pre = hook('declared-ok', 'pre-tool', () => ({
       status: 'ok',

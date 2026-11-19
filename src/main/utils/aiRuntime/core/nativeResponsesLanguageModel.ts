@@ -11,6 +11,14 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils';
 import { buildResponsesBody } from './nativeResponsesRequestBody';
 import { parseResponsesSseStream } from './nativeResponsesSseParser';
+// info 加密推理重放：服务端拒绝既有密文时整轮剔除密文重试，并登记陈旧密文
+import {
+  createStaleEncryptedReasoningRegistry,
+  inputReplaysEncryptedReasoning,
+  resolveEncryptedReasoningRetryDecision,
+  stripEncryptedReasoningFromInput,
+  type StaleEncryptedReasoningRegistry,
+} from './encryptedReasoningReplayCore';
 import { projectLeakedThinking } from './leakedThinkingCore';
 // info 流断后台轮询恢复（判定 + 响应解析）
 import { parsePolledResponse, shouldPollForRecovery, type PolledResponsesResult } from './streamPollRecoveryCore';
@@ -99,6 +107,85 @@ export interface OpenAIResponsesLanguageModelConfig {
   sessionAffinityId?: string;
   // info 传输开关覆盖（worker 线程消费主线程解析结果；缺省读设置存储）
   transportOverrides?: AIAssistantRuntimeConfig['transportOverrides'];
+}
+
+// info 按 provider 维度登记服务端拒绝过的加密推理密文，跨请求复用（模型实例按轮创建）
+const staleEncryptedReasoningByProvider = new Map<string, StaleEncryptedReasoningRegistry>();
+
+/** 取 provider 维度的陈旧密文登记表 */
+function staleRegistryFor(provider: string): StaleEncryptedReasoningRegistry {
+  const key = provider.trim().toLowerCase();
+  const existing = staleEncryptedReasoningByProvider.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created = createStaleEncryptedReasoningRegistry();
+  staleEncryptedReasoningByProvider.set(key, created);
+  return created;
+}
+
+/** 清理陈旧密文登记（测试与 provider 配置重置用） */
+export function resetStaleEncryptedReasoningRegistry(provider?: string): void {
+  if (provider === undefined) {
+    staleEncryptedReasoningByProvider.clear();
+    return;
+  }
+  const key = provider.trim().toLowerCase();
+  staleEncryptedReasoningByProvider.delete(key);
+}
+
+/** 判断流式片段是否已产生可见输出（用于确定能否安全重放） */
+function streamPartIsOutput(part: LanguageModelV3StreamPart): boolean {
+  return part.type !== 'error';
+}
+
+// info 加密推理拒绝后的流式重放：首个错误帧（未产生输出）剔除密文重开一次
+interface EncryptedReasoningStreamRetryInput {
+  /** 首个流 */
+  stream: AsyncIterable<LanguageModelV3StreamPart>;
+  /** 原始请求输入（含被拒密文） */
+  replayInput: unknown;
+  /** 调用方是否已取消 */
+  aborted: () => boolean;
+  /** 重开请求并返回新流 */
+  repost: () => Promise<AsyncIterable<LanguageModelV3StreamPart>>;
+  /** 被拒时登记陈旧密文 */
+  onRefused: () => void;
+}
+
+/** 包裹流：拒绝既有密文且尚无输出时，剔除密文重开一次 */
+async function* withEncryptedReasoningStreamRetry(
+  input: EncryptedReasoningStreamRetryInput,
+): AsyncIterable<LanguageModelV3StreamPart> {
+  let stream = input.stream;
+  let attempted = false;
+  while (true) {
+    let sawOutput = false;
+    let retried = false;
+    for await (const part of stream) {
+      if (part.type === 'error') {
+        const decision = resolveEncryptedReasoningRetryDecision({
+          error: part.error,
+          input: input.replayInput,
+          aborted: input.aborted(),
+          alreadyRetried: attempted || sawOutput,
+        });
+        if (decision.retry) {
+          attempted = true;
+          retried = true;
+          input.onRefused();
+          stream = await input.repost();
+          break;
+        }
+      } else if (streamPartIsOutput(part)) {
+        sawOutput = true;
+      }
+      yield part;
+    }
+    if (!retried) {
+      return;
+    }
+  }
 }
 
 interface ResponsesUsage {
@@ -493,6 +580,19 @@ export function createOpenAIResponsesLanguageModel(
     // info 会话记忆命中：直接应用降级档（若有）后首发
     const remembered = getReasoningEffortFallback(effortFallbackState, effortModelKey);
     let payload = remembered ? buildReasoningEffortRetryBody(body, remembered) : body;
+    // info 已在同进程被拒过的陈旧密文不再回放（避免每轮重复触发同一拒绝）
+    const staleRegistry = staleRegistryFor(config.provider);
+    const stripStale = (target: Record<string, unknown>): Record<string, unknown> => {
+      const stripped = staleRegistry.strip(target.input);
+      if (stripped.droppedCount > 0) {
+        aiLogger.info(
+          `[ResponsesModel/${config.provider}] 剔除已拒绝的陈旧加密推理 ${stripped.droppedCount} 项`,
+        );
+        return { ...target, input: stripped.input };
+      }
+      return target;
+    };
+    payload = stripStale(payload);
     // info 构建链式载荷前先预选账户：切换回调在此完成，链状态归选中账号所有
     preflightSelector?.select();
     // info 链式续接（门控通过才执行）：input 为数组且链可续时截去已上报前缀
@@ -506,7 +606,7 @@ export function createOpenAIResponsesLanguageModel(
     }
     // info 链失效自愈：previous_response_id 类错误 → 断链全量重放一次（stale 计数达上限永久禁用）
     if (response.status === 400) {
-      const staleBody = await response.text().catch(() => '');
+      const staleBody = await response.clone().text().catch(() => '');
       if (isStalePreviousResponseError(new Error(staleBody)) && payload.previous_response_id) {
         // info 账号可能已在请求期间切换，按当前账号记录失效（避免污染上一账号）
         const staleChainState = activeChainState();
@@ -521,6 +621,31 @@ export function createOpenAIResponsesLanguageModel(
         }
         response = await post(replay);
         return response;
+      }
+      // info 加密推理拒绝：整轮剔除密文重试一次；重试后仍失败则原样返回由上层分类
+      const refusalBody = await response.clone().text().catch(() => '');
+      const fullInput = Array.isArray(rawInput) ? rawInput : payload.input;
+      const refusalDecision = resolveEncryptedReasoningRetryDecision({
+        error: new Error(refusalBody),
+        input: fullInput,
+      });
+      if (refusalDecision.retry) {
+        const rememberedBlobs = staleRegistry.remember(fullInput);
+        const stripped = stripEncryptedReasoningFromInput(fullInput);
+        aiLogger.warn(
+          `[ResponsesModel/${config.provider}] 服务端拒绝既有加密推理，剔除 ${stripped.droppedCount} 项后重试（登记 ${rememberedBlobs} 项）`,
+        );
+        const replay: Record<string, unknown> = { ...payload, input: stripped.input };
+        // info 拒绝重试以全量输入为准，断链避免引用旧响应前缀
+        delete replay.previous_response_id;
+        payload = replay;
+        response = await post(payload);
+        return response;
+      }
+      if (refusalDecision.reason === 'no-encrypted-replay') {
+        aiLogger.info(
+          `[ResponsesModel/${config.provider}] 加密推理拒绝不可重试：请求未回放密文`,
+        );
       }
     }
     // info 仅请求级 400 参与降级（429/5xx/401 走外层重试与 Key 轮转）
@@ -809,8 +934,54 @@ export function createOpenAIResponsesLanguageModel(
         recoverPolledResponse,
       );
 
+      // info 流内拒绝既有密文（尚未产生输出）：重建无密文请求并重开一次
+      const replayInput = body.input;
+      const streamWithEncryptedRetry = inputReplaysEncryptedReasoning(replayInput)
+        ? withEncryptedReasoningStreamRetry({
+            stream: streamWithChainUpdate,
+            replayInput,
+            aborted: () => options.abortSignal?.aborted === true,
+            onRefused: () => {
+              staleRegistryFor(config.provider).remember(replayInput);
+            },
+            repost: async () => {
+              const retryBody = buildResponsesBody(
+                config.modelId,
+                options,
+                true,
+                config.provider,
+                config.baseUrl,
+                config.credentialRedaction,
+                false,
+                config.capabilities,
+                true,
+              );
+              const retryResponse = await postResponsesWithEffortFallback(
+                retryBody,
+                true,
+                options.abortSignal,
+                `ResponsesModel/${config.provider}`,
+              );
+              if (!retryResponse.ok) {
+                const retryErrorBody = await retryResponse.text().catch(() => '');
+                throw buildModelHttpError(
+                  'ResponsesModel',
+                  config,
+                  'doStream',
+                  retryResponse,
+                  retryErrorBody,
+                );
+              }
+              const retrySse = parseResponsesSseStream(retryResponse);
+              return chainLikeOfficialEndpointRef.current
+                ? retrySse
+                : projectLeakedThinking(retrySse);
+            },
+          })
+        : streamWithChainUpdate;
+
       return {
-        stream: asyncIterableToStream(streamWithChainUpdate),
+        stream: asyncIterableToStream(streamWithEncryptedRetry),
         request: { body },
         response: {
           headers: responseHeaders,

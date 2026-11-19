@@ -63,7 +63,16 @@ describe('blobBroker provider files', () => {
 		expect(seen.url).toBe('https://api.openai.com/v1/files');
 		expect(seen.authorization).toBe('Bearer sk-test');
 		expect(seen.purpose).toBe('vision');
-		expect(result).toEqual({ provider: 'openai', fileId: 'file-abc', bytes: 5 });
+		expect(result).toEqual({
+			provider: 'openai',
+			fileId: 'file-abc',
+			bytes: 5,
+			delete: {
+				url: 'https://api.openai.com/v1/files/file-abc',
+				method: 'DELETE',
+				headers: { Authorization: 'Bearer sk-test' },
+			},
+		});
 	});
 
 	it('Anthropic 上传使用 x-api-key 与 files beta 头', async () => {
@@ -93,7 +102,11 @@ describe('blobBroker provider files', () => {
 		expect(seen.url).toBe('https://api.anthropic.com/v1/files');
 		expect(seen.apiKey).toBe('sk-ant-api03-test');
 		expect(seen.beta).toBe('files-api-2025-04-14');
-		expect(result).toEqual({ provider: 'anthropic', fileId: 'file-ant', bytes: 5 });
+		expect(result).toMatchObject({ provider: 'anthropic', fileId: 'file-ant', bytes: 5 });
+		expect(result?.delete).toMatchObject({
+			url: 'https://api.anthropic.com/v1/files/file-ant',
+			method: 'DELETE',
+		});
 	});
 
 	it('非官方端点不上传', async () => {
@@ -121,5 +134,70 @@ describe('blobBroker provider files', () => {
 			filename: 'a.png',
 		});
 		expect(result).toBeNull();
+	});
+
+	it('临时失败有界重试一次后成功', async () => {
+		let calls = 0;
+		const fetchImpl = jest.fn(async () => {
+			calls += 1;
+			if (calls === 1) {
+				return { ok: false, status: 503, body: null } as Response;
+			}
+			return {
+				ok: true,
+				status: 200,
+				json: async () => ({ id: 'file-retry', bytes: 5, status: 'processed' }),
+			} as Response;
+		}) as unknown as typeof globalThis.fetch;
+		const uploader = createProviderFileUploader({ fetchImpl, retryDelayMs: 0 });
+		const result = await uploader.upload({
+			provider: OPENAI_PROVIDER,
+			bytes: IMAGE_BYTES,
+			mimeType: 'image/png',
+			filename: 'a.png',
+		});
+		expect(result?.fileId).toBe('file-retry');
+		expect(calls).toBe(2);
+	});
+
+	it('确定性 4xx 不重试', async () => {
+		let calls = 0;
+		const fetchImpl = jest.fn(async () => {
+			calls += 1;
+			return { ok: false, status: 400, body: null } as Response;
+		}) as unknown as typeof globalThis.fetch;
+		const uploader = createProviderFileUploader({ fetchImpl, retryDelayMs: 0 });
+		const result = await uploader.upload({
+			provider: OPENAI_PROVIDER,
+			bytes: IMAGE_BYTES,
+			mimeType: 'image/png',
+			filename: 'a.png',
+		});
+		expect(result).toBeNull();
+		expect(calls).toBe(1);
+	});
+
+	it('上传结果携带远端删除动作并可执行清理', async () => {
+		const seen: { method?: string; url?: string; authorization?: string } = {};
+		const fetchImpl = jest.fn(async (input: string | URL, init?: RequestInit) => {
+			seen.url = String(input);
+			seen.method = init?.method;
+			const headers = (init?.headers ?? {}) as Record<string, string>;
+			seen.authorization = headers.Authorization;
+			return { ok: true, status: 200, body: null } as Response;
+		}) as unknown as typeof globalThis.fetch;
+		const uploader = createProviderFileUploader({ fetchImpl });
+		if (!uploader.delete) {
+			throw new Error('缺少远端删除能力');
+		}
+		const deleted = await uploader.delete({
+			url: 'https://api.openai.com/v1/files/file-abc',
+			method: 'DELETE',
+			headers: { Authorization: 'Bearer sk-test' },
+		});
+		expect(deleted).toBe(true);
+		expect(seen.method).toBe('DELETE');
+		expect(seen.url).toBe('https://api.openai.com/v1/files/file-abc');
+		expect(seen.authorization).toBe('Bearer sk-test');
 	});
 });

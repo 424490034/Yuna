@@ -120,12 +120,24 @@ export function normalizeEdgeNavigateTarget(raw: string): string {
     : `https://www.bing.com/search?q=${encodeURIComponent(text)}`;
 }
 
-/** 解析动作目标标签页（显式 tabId 优先，回退活动标签页） */
+/**
+ * 解析动作目标标签页：显式 tabId 优先、回退活动标签页，
+ * 无活动标记时复用唯一存活视图（同一 profile 已运行实例），避免重复建视图
+ */
 export function resolveActionTabId(
   win: BrowserWindow,
   tabId?: string,
 ): string | undefined {
-  return resolveEdgeViewTabId(win, tabId);
+  const resolved = resolveEdgeViewTabId(win, tabId);
+  if (resolved) {
+    return resolved;
+  }
+  // info 显式 tabId 未命中时诚实失败，不静默改投其他标签页
+  if (tabId) {
+    return undefined;
+  }
+  const tabs = listEdgeViewTabIds(win);
+  return tabs.length === 1 ? tabs[0] : undefined;
 }
 
 /** 读取整页/元素内容 */

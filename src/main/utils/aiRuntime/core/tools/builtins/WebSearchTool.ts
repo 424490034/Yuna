@@ -154,8 +154,14 @@ interface WebSearchResultItem {
 /**
  * 搜索结果类型
  */
+interface WebSearchFailureItem {
+  providerId: string;
+  message: string;
+}
+
 interface WebSearchSuccessOutput {
   results: WebSearchResultItem[];
+  failures?: WebSearchFailureItem[];
 }
 
 /**
@@ -331,7 +337,15 @@ export function createWebSearchToolEntry(): ToolEntry {
             return `No search results found for "${input.query}". Try different or more specific keywords.`;
           }
 
-          const output: WebSearchSuccessOutput = { results };
+          // info 部分成功时附带失败源详情，便于模型区分主源与兜底源
+          const failures = response.failures?.map((failure) => ({
+            providerId: failure.providerId,
+            message: failure.message,
+          }));
+          const output: WebSearchSuccessOutput = {
+            results,
+            ...(failures && failures.length > 0 ? { failures } : {}),
+          };
           return JSON.stringify(output);
         } catch (error) {
           const errorMsg =

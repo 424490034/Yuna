@@ -217,3 +217,87 @@ describe('walkWorkspace 并行遍历（输出与串行 BFS 严格等价）', () 
     expect(rels(out)).toEqual(['z.ts']);
   });
 });
+
+describe('walkWorkspace 流式有序产出', () => {
+  it('首结果在整轮遍历结束前到达，且顺序稳定', async () => {
+    const wide: Record<string, WalkDirEntry[]> = {
+      '/ws': Array.from({ length: 8 }, (_, i) => dir(`d${i}`)),
+    };
+    for (let i = 0; i < 8; i += 1) {
+      wide[`/ws/d${i}`] = [file(`f${i}.ts`)];
+    }
+    const batches: string[][] = [];
+    const startedAt = Date.now();
+    let firstBatchAt = 0;
+    const io = makeDelayedIo(wide, () => 20);
+    const out = await walkWorkspace(
+      '/ws',
+      opts({ onEntries: (entries) => {
+        if (entries.length === 0) {
+          return;
+        }
+        if (firstBatchAt === 0) {
+          firstBatchAt = Date.now();
+        }
+        batches.push(entries.map((entry) => entry.rel));
+      } }),
+      io,
+    );
+    const elapsed = Date.now() - startedAt;
+    // info 首结果的到达时间必须早于整轮结束时间
+    expect(firstBatchAt).toBeGreaterThan(0);
+    expect(firstBatchAt - startedAt).toBeLessThan(elapsed);
+    expect(batches.flat()).toEqual(['d0/f0.ts', 'd1/f1.ts', 'd2/f2.ts', 'd3/f3.ts', 'd4/f4.ts', 'd5/f5.ts', 'd6/f6.ts', 'd7/f7.ts']);
+    expect(rels(out)).toEqual(batches.flat());
+  });
+
+  it('预读去重：每个目录只读取一次，输出无重复路径', async () => {
+    const tree: Record<string, WalkDirEntry[]> = {
+      '/ws': [dir('d0'), dir('d1'), file('a.ts'), file('a.ts')],
+      '/ws/d0': [dir('deep'), file('d0.ts'), file('d0.ts')],
+      '/ws/d1': [file('d1.ts')],
+      '/ws/d0/deep': [file('deep.ts')],
+    };
+    const readCount = new Map<string, number>();
+    const io = makeDelayedIo(tree, () => 5);
+    const originalReaddir = io.readdir;
+    io.readdir = async (target) => {
+      const key = target.replace(/\\/g, '/');
+      readCount.set(key, (readCount.get(key) ?? 0) + 1);
+      return originalReaddir(target);
+    };
+    const out = await walkWorkspace('/ws', opts({ readAhead: 'always', order: 'path' }), io);
+    const relsOut = rels(out);
+    expect(relsOut).toEqual(['a.ts', 'd0/d0.ts', 'd1/d1.ts', 'd0/deep/deep.ts']);
+    expect(new Set(relsOut).size).toBe(relsOut.length);
+    expect([...readCount.values()]).toEqual(expect.arrayContaining([1]));
+    expect([...readCount.values()].every((count) => count === 1)).toBe(true);
+  });
+
+  it('流式回调遵守 gitignore 规则，最终结果与不回调一致', async () => {
+    const io = makeIo({
+      '/ws': [file('a.ts'), file('skip.log'), dir('skipme'), dir('sub')],
+      '/ws/skipme': [file('deep.ts')],
+      '/ws/sub': [file('b.ts')],
+    });
+    const cascade = {
+      isIgnored: async (rel: string): Promise<boolean> => rel === 'skip.log' || rel === 'skipme',
+    };
+    const streamed: string[] = [];
+    const out = await walkWorkspace(
+      '/ws',
+      opts({
+        order: 'path',
+        gitignore: cascade,
+        onEntries: (entries) => {
+          streamed.push(...entries.filter((entry) => entry.type === 'file').map((entry) => entry.rel));
+        },
+      }),
+      io,
+    );
+    expect(streamed).toEqual(['a.ts', 'sub/b.ts']);
+    expect(rels(out)).toEqual(streamed);
+    expect(streamed).not.toContain('skip.log');
+    expect(streamed).not.toContain('skipme/deep.ts');
+  });
+});

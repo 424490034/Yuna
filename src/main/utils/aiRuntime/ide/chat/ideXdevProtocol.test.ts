@@ -1,8 +1,10 @@
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
 import { makeXdevTool } from './ideXdevCore.testHelpers';
 import type { XdevState, XdevToolInstance } from './ideXdevCore';
-import type { ResolveContext, UrlToolSession } from './ideUrlRouterTypes';
+import type { ResolveContext, UrlToolSession, WriteContext } from './ideUrlRouterTypes';
 import { parseInternalUrl } from './ideUrlParseCore';
+import { IdeUrlRouter } from './ideUrlRouterCore';
+import { executeInternalUrlRead, executeInternalUrlWrite } from './ideUrlDispatch';
 
 /** 构建注入设备状态的测试上下文 */
 function makeContext(state: XdevState): { resolve?: ResolveContext; session: UrlToolSession } {
@@ -29,9 +31,10 @@ function makeState(): XdevState {
 describe('xd 协议 handler', () => {
 	const handler = new IdeXdevProtocolHandler();
 
-	it('spec 声明：device backing + handler 写 + device scope', () => {
+	it('spec 声明：device backing + 行选择器 + handler 写 + device scope', () => {
 		expect(handler.scheme).toBe('xd');
 		expect(handler.spec.backing).toBe('device');
+		expect(handler.spec.selectors).toBe('lines');
 		expect(handler.spec.write?.via).toBe('handler');
 		expect(handler.spec.write?.scope).toBe('device');
 	});
@@ -270,5 +273,53 @@ describe('xd 审批键派生', () => {
 			toolCall: { id: 'c-key', context: { xdevApproved: true, xdevPolicyKey: 'memory_search' } },
 		});
 		expect(seen[0]).toMatchObject({ xdevApproved: true, xdevPolicyKey: 'mcp__demo_echo' });
+	});
+});
+
+describe('xd 协议选择器与审批安全', () => {
+	const handler = new IdeXdevProtocolHandler();
+
+	beforeEach(() => {
+		IdeUrlRouter.resetForTests();
+		IdeUrlRouter.instance().register(handler);
+	});
+
+	afterEach(() => {
+		IdeUrlRouter.resetForTests();
+	});
+
+	it('文档读取支持行选择器：xd://<tool>/<topic>:1-2 按行切片', async () => {
+		const state = makeState();
+		const tool = state.tools.get('memory_search');
+		if (tool) tool.docTopics = { judge: ['第一行', '第二行', '第三行', '第四行'].join('\n') };
+		const { resolve } = makeContext(state);
+		// 文档首部为标题与空行，正文从第 3 行开始
+		const text = await executeInternalUrlRead('xd://memory_search/judge:4-5', { context: resolve });
+		expect(text).not.toBeNull();
+		expect(text).toContain('第二行');
+		expect(text).toContain('第三行');
+		expect(text).not.toContain('第一行');
+		expect(text).not.toContain('第四行');
+	});
+
+	it('设备写 URL 携带选择器时拒绝，不进入设备执行', async () => {
+		const state = makeState();
+		let executed = false;
+		const tool = state.tools.get('memory_search');
+		if (tool) {
+			tool.execute = async () => {
+				executed = true;
+				return { text: 'ok' };
+			};
+		}
+		const { session } = makeContext(state);
+		const out = await executeInternalUrlWrite('xd://memory_search:raw', '{"x":1}', {
+			enabled: true,
+			context: { session },
+			writeContext: { session, toolCall: { id: 'c-sel' } } as WriteContext,
+		});
+		expect(out).toContain('error');
+		expect(out).toContain('device URL');
+		expect(executed).toBe(false);
 	});
 });

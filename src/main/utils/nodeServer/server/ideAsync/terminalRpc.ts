@@ -2,6 +2,7 @@ import net from 'node:net';
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
 import { isTerminalSessionVisibleToWindow } from '../../../aiRuntime/ide/terminal/terminalSessionScopeCore';
+import type { SshConfigHostPatch } from '../../../aiRuntime/ide/ssh/sshConfigWriterCore';
 
 export type IdeTerminalRpcReq = {
   /** 终端动作（sessionCreate/sessionWrite/.../sftp* 等） */
@@ -47,12 +48,13 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
   }
 
   // info 延迟加载服务与窗口工厂，规避 main ↔ nodeServer 静态循环依赖
-  const [sessionService, sftpService, secrets, builtinProfiles, factory] = await Promise.all([
+  const [sessionService, sftpService, secrets, builtinProfiles, factory, sshConfigWriter] = await Promise.all([
     import('../../../aiRuntime/ide/terminal/terminalSessionService'),
     import('../../../aiRuntime/ide/terminal/terminalSftpService'),
     import('../../../aiRuntime/ide/terminal/terminalProfileSecrets'),
     import('../../../aiRuntime/ide/terminal/terminalBuiltinProfiles'),
     import('../../../routerWin/ide/yunaAppWindow'),
+    import('../../../aiRuntime/ide/ssh/sshConfigWriter'),
   ]);
 
   const arg = (index: number): unknown => args[index];
@@ -267,6 +269,57 @@ export default async function (props: Props): Promise<IdeTerminalRpcResp> {
       }
       const probe = await checkLocalPort(host, port);
       return { ok: true, status: probe.listening ? 'listening' : 'closed' };
+    }
+    case 'sshConfigHostUpsert': {
+      // info Host 增改：就地改写已知指令并保留未知指令/格式，写完回读生效值
+      const payload = (arg(0) ?? {}) as {
+        host?: unknown;
+        patch?: unknown;
+        configPath?: unknown;
+        home?: unknown;
+      };
+      const host = typeof payload.host === 'string' ? payload.host : '';
+      if (!host) {
+        return { ok: false, error: 'invalid-host' };
+      }
+      const configPath =
+        typeof payload.configPath === 'string' && payload.configPath
+          ? payload.configPath
+          : sshConfigWriter.defaultSshConfigPath();
+      const result = await sshConfigWriter.upsertSshConfigHostFile({
+        configPath,
+        host,
+        patch: (payload.patch ?? {}) as SshConfigHostPatch,
+        ...(typeof payload.home === 'string' ? { home: payload.home } : {}),
+      });
+      return {
+        ok: result.ok,
+        changed: result.changed,
+        effective: result.effective ?? null,
+        ...(result.error ? { error: result.error } : {}),
+      };
+    }
+    case 'sshConfigHostRemove': {
+      // info Host 删除：整块移除，其余块与注释保持不变
+      const payload = (arg(0) ?? {}) as { host?: unknown; configPath?: unknown; home?: unknown };
+      const host = typeof payload.host === 'string' ? payload.host : '';
+      if (!host) {
+        return { ok: false, error: 'invalid-host' };
+      }
+      const configPath =
+        typeof payload.configPath === 'string' && payload.configPath
+          ? payload.configPath
+          : sshConfigWriter.defaultSshConfigPath();
+      const result = await sshConfigWriter.removeSshConfigHostFile({
+        configPath,
+        host,
+        ...(typeof payload.home === 'string' ? { home: payload.home } : {}),
+      });
+      return {
+        ok: result.ok,
+        changed: result.changed,
+        ...(result.error ? { error: result.error } : {}),
+      };
     }
     case 'sftpConnect':
       return (await sftpService.openTerminalSftpConnection(

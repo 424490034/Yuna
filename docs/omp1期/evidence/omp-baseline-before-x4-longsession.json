@@ -1,0 +1,716 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-18T08:02:31.238Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "HEAD"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "ocm-custom-982b77f2-f44c-41cd-81fe-aff2b07e60ee-deepseek-v4.1-flash",
+    "threadId": "thread-1794987731346-3a86db",
+    "workspaceRoot": "D:\\code\\me\\yuan-platform-worktrees\\omp-x4-before",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "longtask",
+      "title": "6 轮长任务与缓存前缀",
+      "status": "pass",
+      "durationMs": 444573,
+      "replyPreview": "OK-1 | OK-2 | OK-3 | OK-4 | OK-5 | OK-6",
+      "usage": {
+        "requests": 6,
+        "failed": 0,
+        "inputTokens": 272241,
+        "outputTokens": 1284,
+        "cacheReadTokens": 247936,
+        "cacheWriteTokens": 0,
+        "totalTokens": 273525,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 6,
+        "completed": 6,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 14112,
+        "durationP95Ms": 16486,
+        "ttftP50Ms": 14103,
+        "ttftP95Ms": 16467,
+        "inputTokens": 272241,
+        "outputTokens": 1284,
+        "cacheReadTokens": 247936,
+        "cacheWriteTokens": 0,
+        "hitRate": 91.07,
+        "tokensPerSecond": 16.76,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwltclod_1",
+              "inputTokens": 43583,
+              "cacheReadTokens": 21632,
+              "cacheWriteTokens": 0,
+              "hitRate": 49.63,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 2,
+              "turnId": "turn_mwlte8by_2",
+              "inputTokens": 44254,
+              "cacheReadTokens": 43776,
+              "cacheWriteTokens": 0,
+              "hitRate": 98.92,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 3,
+              "turnId": "turn_mwltfwh0_3",
+              "inputTokens": 44951,
+              "cacheReadTokens": 44544,
+              "cacheWriteTokens": 0,
+              "hitRate": 99.09,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 4,
+              "turnId": "turn_mwlthedo_4",
+              "inputTokens": 45674,
+              "cacheReadTokens": 45312,
+              "cacheWriteTokens": 0,
+              "hitRate": 99.21,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 5,
+              "turnId": "turn_mwltj1p0_5",
+              "inputTokens": 46383,
+              "cacheReadTokens": 46080,
+              "cacheWriteTokens": 0,
+              "hitRate": 99.35,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 6,
+              "turnId": "turn_mwltkitd_6",
+              "inputTokens": 47396,
+              "cacheReadTokens": 46592,
+              "cacheWriteTokens": 0,
+              "hitRate": 98.3,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 6,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 91.07,
+          "steadyStateHitRate": 91.07,
+          "steadyStateInputTokens": 272241,
+          "steadyStateCacheReadTokens": 247936
+        }
+      },
+      "toolCalls": {
+        "context_notes": 6
+      },
+      "thread": {
+        "turns": 6,
+        "inputTokens": 272241,
+        "cacheReadTokens": 247936,
+        "cacheWriteTokens": 0,
+        "hitRate": 91.07,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    },
+    {
+      "id": "tools",
+      "title": "10 个工具结果",
+      "status": "pass",
+      "durationMs": 90676,
+      "replyPreview": "OMP-FIXTURE-1, OMP-FIXTURE-2, OMP-FIXTURE-3, OMP-FIXTURE-4, OMP-FIXTURE-5, OMP-FIXTURE-6, OMP-FIXTURE-7, OMP-FIXTURE-8, OMP-FIXTURE-9, OMP-FIXTURE-10",
+      "note": "命中 10/10 个 fixture 标记",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 99604,
+        "outputTokens": 1100,
+        "cacheReadTokens": 96128,
+        "cacheWriteTokens": 0,
+        "totalTokens": 100704,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 29480,
+        "durationP95Ms": 29480,
+        "ttftP50Ms": 28514,
+        "ttftP95Ms": 28514,
+        "inputTokens": 99604,
+        "outputTokens": 1100,
+        "cacheReadTokens": 96128,
+        "cacheWriteTokens": 0,
+        "hitRate": 96.51,
+        "tokensPerSecond": 37.31,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwltm4po_7",
+              "inputTokens": 99604,
+              "cacheReadTokens": 96128,
+              "cacheWriteTokens": 0,
+              "hitRate": 96.51,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 96.51,
+          "steadyStateHitRate": 96.51,
+          "steadyStateInputTokens": 99604,
+          "steadyStateCacheReadTokens": 96128
+        }
+      },
+      "toolCalls": {
+        "glob": 1,
+        "read": 10,
+        "begin_outcome": 1
+      },
+      "thread": {
+        "turns": 7,
+        "inputTokens": 371845,
+        "cacheReadTokens": 344064,
+        "cacheWriteTokens": 0,
+        "hitRate": 92.53,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    },
+    {
+      "id": "subagent",
+      "title": "子代理并行与结果归集",
+      "status": "pass",
+      "durationMs": 90251,
+      "replyPreview": "两个子代理（ta-1、ta-2）已并行执行完成，汇总标记为： **OMP-FIXTURE-1, OMP-FIXTURE-2**",
+      "note": "命中 2/2 个子代理结果标记",
+      "usage": {
+        "requests": 3,
+        "failed": 0,
+        "inputTokens": 156009,
+        "outputTokens": 726,
+        "cacheReadTokens": 146688,
+        "cacheWriteTokens": 0,
+        "totalTokens": 156735,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 29075,
+        "durationP95Ms": 29075,
+        "ttftP50Ms": 29072,
+        "ttftP95Ms": 29072,
+        "inputTokens": 128658,
+        "outputTokens": 544,
+        "cacheReadTokens": 126464,
+        "cacheWriteTokens": 0,
+        "hitRate": 98.29,
+        "tokensPerSecond": 18.71,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwlto2om_8",
+              "inputTokens": 128658,
+              "cacheReadTokens": 126464,
+              "cacheWriteTokens": 0,
+              "hitRate": 98.29,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 98.29,
+          "steadyStateHitRate": 98.29,
+          "steadyStateInputTokens": 128658,
+          "steadyStateCacheReadTokens": 126464
+        }
+      },
+      "toolCalls": {
+        "TaskCreate": 2,
+        "wait_agent": 2
+      },
+      "thread": {
+        "turns": 8,
+        "inputTokens": 500503,
+        "cacheReadTokens": 470528,
+        "cacheWriteTokens": 0,
+        "hitRate": 94.01,
+        "subagentTurns": 2,
+        "subagentInputTokens": 27351,
+        "subagentCacheReadTokens": 20224,
+        "subagentHitRate": 73.94,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    },
+    {
+      "id": "wait",
+      "title": "后台命令与等待唤醒",
+      "status": "pass",
+      "durationMs": 88179,
+      "replyPreview": "OMP_WAIT_OK_1794988356898",
+      "note": "后台任务标记 OMP_WAIT_OK_1794988356898；wait 通过任务结算事件唤醒",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 132515,
+        "outputTokens": 209,
+        "cacheReadTokens": 131712,
+        "cacheWriteTokens": 0,
+        "totalTokens": 132724,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 26537,
+        "durationP95Ms": 26537,
+        "ttftP50Ms": 26534,
+        "ttftP95Ms": 26534,
+        "inputTokens": 132515,
+        "outputTokens": 209,
+        "cacheReadTokens": 131712,
+        "cacheWriteTokens": 0,
+        "hitRate": 99.39,
+        "tokensPerSecond": 7.88,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwltq0bt_9",
+              "inputTokens": 132515,
+              "cacheReadTokens": 131712,
+              "cacheWriteTokens": 0,
+              "hitRate": 99.39,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 99.39,
+          "steadyStateHitRate": 99.39,
+          "steadyStateInputTokens": 132515,
+          "steadyStateCacheReadTokens": 131712
+        }
+      },
+      "toolCalls": {
+        "bash": 1,
+        "wait": 2
+      },
+      "thread": {
+        "turns": 9,
+        "inputTokens": 633018,
+        "cacheReadTokens": 602240,
+        "cacheWriteTokens": 0,
+        "hitRate": 95.14,
+        "subagentTurns": 2,
+        "subagentInputTokens": 27351,
+        "subagentCacheReadTokens": 20224,
+        "subagentHitRate": 73.94,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    },
+    {
+      "id": "browser",
+      "title": "浏览器打开与读取",
+      "status": "fail",
+      "durationMs": 302335,
+      "replyPreview": "",
+      "note": "轮询超时 300000ms，最后值={\"latest\":\"c1603e36-414a-4175-a7de-ca76dc29c5df\\n\\n（说明：`xd://browser` 对 `app` 参数的所有取值都报 \\\"app must be browser to drive ... (was an object)\\\" 校验错误，无法打开页面；该 uuid 来自对同一 URL 的静态读取 `https://httpbin.org/uuid`。）\",\"finished\":false}",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 958339,
+        "outputTokens": 10964,
+        "cacheReadTokens": 940800,
+        "cacheWriteTokens": 0,
+        "totalTokens": 969303,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 293799,
+        "durationP95Ms": 293799,
+        "ttftP50Ms": 293528,
+        "ttftP95Ms": 293528,
+        "inputTokens": 958339,
+        "outputTokens": 10964,
+        "cacheReadTokens": 940800,
+        "cacheWriteTokens": 0,
+        "hitRate": 98.17,
+        "tokensPerSecond": 37.32,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwltrwdf_a",
+              "inputTokens": 958339,
+              "cacheReadTokens": 940800,
+              "cacheWriteTokens": 0,
+              "hitRate": 98.17,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 98.17,
+          "steadyStateHitRate": 98.17,
+          "steadyStateInputTokens": 958339,
+          "steadyStateCacheReadTokens": 940800
+        }
+      },
+      "toolCalls": {
+        "bash": 1,
+        "write": 15,
+        "grep": 1,
+        "tool_search": 1
+      },
+      "thread": {
+        "turns": 10,
+        "inputTokens": 1591357,
+        "cacheReadTokens": 1543040,
+        "cacheWriteTokens": 0,
+        "hitRate": 96.96,
+        "subagentTurns": 2,
+        "subagentInputTokens": 27351,
+        "subagentCacheReadTokens": 20224,
+        "subagentHitRate": 73.94,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    },
+    {
+      "id": "compaction",
+      "title": "长上下文压缩",
+      "status": "pass",
+      "durationMs": 203796,
+      "replyPreview": "已从模型上下文移除最旧的 23 条消息（原文仍可查看），保留最近 1 条；估算释放约 51777 tokens",
+      "note": "同会话预热 1 轮后填充并压缩：第 1 轮预热、第 2 轮填充、第 3 轮本地压缩",
+      "usage": {
+        "requests": 2,
+        "failed": 0,
+        "inputTokens": 97846,
+        "outputTokens": 117,
+        "cacheReadTokens": 52352,
+        "cacheWriteTokens": 0,
+        "totalTokens": 97963,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 2,
+        "completed": 2,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 7826,
+        "durationP95Ms": 11591,
+        "ttftP50Ms": 7824,
+        "ttftP95Ms": 11583,
+        "inputTokens": 97846,
+        "outputTokens": 117,
+        "cacheReadTokens": 52352,
+        "cacheWriteTokens": 0,
+        "hitRate": 53.5,
+        "tokensPerSecond": 6.03,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwltydoe_b",
+              "inputTokens": 42834,
+              "cacheReadTokens": 9600,
+              "cacheWriteTokens": 0,
+              "hitRate": 22.41,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            },
+            {
+              "index": 2,
+              "turnId": "turn_mwltzux1_c",
+              "inputTokens": 55012,
+              "cacheReadTokens": 42752,
+              "cacheWriteTokens": 0,
+              "hitRate": 77.71,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 2,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 53.5,
+          "steadyStateHitRate": 53.5,
+          "steadyStateInputTokens": 97846,
+          "steadyStateCacheReadTokens": 52352
+        }
+      },
+      "toolCalls": {},
+      "thread": {
+        "turns": 12,
+        "inputTokens": 1689203,
+        "cacheReadTokens": 1595392,
+        "cacheWriteTokens": 0,
+        "hitRate": 94.45,
+        "subagentTurns": 2,
+        "subagentInputTokens": 27351,
+        "subagentCacheReadTokens": 20224,
+        "subagentHitRate": 73.94,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "audit": {
+    "ok": false,
+    "reason": "metrics-audit-empty"
+  },
+  "totals": {
+    "usage": {
+      "requests": 14,
+      "failed": 0,
+      "inputTokens": 1716554,
+      "outputTokens": 14400,
+      "cacheReadTokens": 1615616,
+      "cacheWriteTokens": 0,
+      "totalTokens": 1730954,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 12,
+      "inputTokens": 1689203,
+      "cacheReadTokens": 1595392,
+      "cacheWriteTokens": 0,
+      "hitRate": 94.45,
+      "subagentTurns": 2,
+      "subagentInputTokens": 27351,
+      "subagentCacheReadTokens": 20224,
+      "subagentHitRate": 73.94,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 12,
+      "completed": 12,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 14701,
+      "durationP95Ms": 293799,
+      "ttftP50Ms": 14699,
+      "ttftP95Ms": 293528,
+      "inputTokens": 1689203,
+      "outputTokens": 14218,
+      "cacheReadTokens": 1595392,
+      "cacheWriteTokens": 0,
+      "hitRate": 94.45,
+      "tokensPerSecond": 29.94,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwltclod_1",
+            "inputTokens": 43583,
+            "cacheReadTokens": 21632,
+            "cacheWriteTokens": 0,
+            "hitRate": 49.63,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 2,
+            "turnId": "turn_mwlte8by_2",
+            "inputTokens": 44254,
+            "cacheReadTokens": 43776,
+            "cacheWriteTokens": 0,
+            "hitRate": 98.92,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 3,
+            "turnId": "turn_mwltfwh0_3",
+            "inputTokens": 44951,
+            "cacheReadTokens": 44544,
+            "cacheWriteTokens": 0,
+            "hitRate": 99.09,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 4,
+            "turnId": "turn_mwlthedo_4",
+            "inputTokens": 45674,
+            "cacheReadTokens": 45312,
+            "cacheWriteTokens": 0,
+            "hitRate": 99.21,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 5,
+            "turnId": "turn_mwltj1p0_5",
+            "inputTokens": 46383,
+            "cacheReadTokens": 46080,
+            "cacheWriteTokens": 0,
+            "hitRate": 99.35,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 6,
+            "turnId": "turn_mwltkitd_6",
+            "inputTokens": 47396,
+            "cacheReadTokens": 46592,
+            "cacheWriteTokens": 0,
+            "hitRate": 98.3,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 7,
+            "turnId": "turn_mwltm4po_7",
+            "inputTokens": 99604,
+            "cacheReadTokens": 96128,
+            "cacheWriteTokens": 0,
+            "hitRate": 96.51,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 8,
+            "turnId": "turn_mwlto2om_8",
+            "inputTokens": 128658,
+            "cacheReadTokens": 126464,
+            "cacheWriteTokens": 0,
+            "hitRate": 98.29,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 9,
+            "turnId": "turn_mwltq0bt_9",
+            "inputTokens": 132515,
+            "cacheReadTokens": 131712,
+            "cacheWriteTokens": 0,
+            "hitRate": 99.39,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 10,
+            "turnId": "turn_mwltrwdf_a",
+            "inputTokens": 958339,
+            "cacheReadTokens": 940800,
+            "cacheWriteTokens": 0,
+            "hitRate": 98.17,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 11,
+            "turnId": "turn_mwltydoe_b",
+            "inputTokens": 42834,
+            "cacheReadTokens": 9600,
+            "cacheWriteTokens": 0,
+            "hitRate": 22.41,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          },
+          {
+            "index": 12,
+            "turnId": "turn_mwltzux1_c",
+            "inputTokens": 55012,
+            "cacheReadTokens": 42752,
+            "cacheWriteTokens": 0,
+            "hitRate": 77.71,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 12,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 94.45,
+        "steadyStateHitRate": 94.45,
+        "steadyStateInputTokens": 1689203,
+        "steadyStateCacheReadTokens": 1595392
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794987728599"
+  }
+}

@@ -91,6 +91,33 @@ describe('discoverEcosystem', () => {
     expect(snapshot.summary.bySource.builtin).toBeGreaterThan(0);
   });
 
+  it('隐藏技能占同名键但不注入，低优先级同名来源被遮挡', async () => {
+    await writeFile('project/skills/shared/SKILL.md', '---\nname: Shared\nhide: true\n---\n');
+    await writeFile('user/skills/shared/SKILL.md', '---\nname: Shared\n---\n');
+    const snapshot = await discoverEcosystem(root, {
+      force: true,
+      sourcesOverride: [
+        { source: 'user', provider: 'user', skillsRoot: path.join(root, 'user/skills') },
+        { source: 'project', provider: 'workspace', skillsRoot: path.join(root, 'project/skills') },
+      ],
+    });
+    expect(snapshot.items.some((item) => item.name === 'Shared')).toBe(false);
+    expect(snapshot.suppressed.map((item) => item.source)).toContain('project');
+  });
+
+  it('能力源整体关闭落到 filtered 态且不占同名键', async () => {
+    await writeFile('commands/deploy.md', '---\nname: Deploy\n---\nrun');
+    const snapshot = await discoverEcosystem(root, {
+      force: true,
+      sourcesOverride: [
+        { source: 'project', commandsRoot: path.join(root, 'commands') },
+      ],
+      capabilityOverrides: { workspace: false },
+    });
+    expect(snapshot.items.some((item) => item.kind === 'command' && item.name === 'Deploy')).toBe(false);
+    expect(snapshot.filtered.some((item) => item.kind === 'command' && item.name === 'Deploy')).toBe(true);
+  });
+
   it('同工作区重复调用命中缓存，强制刷新重新扫描', async () => {
     const first = await discoverEcosystem(root, { force: true, sourcesOverride: [] });
     const cached = await discoverEcosystem(root, { sourcesOverride: [] });

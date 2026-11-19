@@ -10,6 +10,11 @@ jest.mock('electron', () => ({ app: { getVersion: () => '9.9.9-test' } }));
 const mockRuns = {
   'runtime-managed-tools': jest.fn(),
   'runtime-claude-login': jest.fn(),
+  'runtime-node-version': jest.fn(),
+  'runtime-dependencies': jest.fn(),
+  'runtime-models-available': jest.fn(),
+  'runtime-skills-health': jest.fn(),
+  'lsp-servers-health': jest.fn(),
   'opencode-boot-health': jest.fn(),
   'mcp-servers-connected': jest.fn(),
   'install-update-available': jest.fn(),
@@ -34,6 +39,31 @@ jest.mock('../registry', () => ({
     'runtime-claude-login': {
       id: 'runtime-claude-login',
       run: (...args: unknown[]) => mockRuns['runtime-claude-login'](...args),
+      fixes: {},
+    },
+    'runtime-node-version': {
+      id: 'runtime-node-version',
+      run: (...args: unknown[]) => mockRuns['runtime-node-version'](...args),
+      fixes: {},
+    },
+    'runtime-dependencies': {
+      id: 'runtime-dependencies',
+      run: (...args: unknown[]) => mockRuns['runtime-dependencies'](...args),
+      fixes: {},
+    },
+    'runtime-models-available': {
+      id: 'runtime-models-available',
+      run: (...args: unknown[]) => mockRuns['runtime-models-available'](...args),
+      fixes: {},
+    },
+    'runtime-skills-health': {
+      id: 'runtime-skills-health',
+      run: (...args: unknown[]) => mockRuns['runtime-skills-health'](...args),
+      fixes: {},
+    },
+    'lsp-servers-health': {
+      id: 'lsp-servers-health',
+      run: (...args: unknown[]) => mockRuns['lsp-servers-health'](...args),
       fixes: {},
     },
     'opencode-boot-health': {
@@ -100,8 +130,8 @@ describe('DoctorService', () => {
     const result = await service.run();
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
-    expect(result.report.results).toHaveLength(8);
-    expect(result.report.summary.pass).toBe(8);
+    expect(result.report.results).toHaveLength(13);
+    expect(result.report.summary.pass).toBe(13);
     expect(result.report.basics.version).toBe('9.9.9-test');
     expect(Date.parse(result.report.expiresAt)).toBeGreaterThan(Date.now());
     expect(service.getState().status).toBe('completed');
@@ -184,7 +214,7 @@ describe('DoctorService', () => {
     if (state.status !== 'completed') throw new Error('state should be completed');
     const opencode = state.report.results.find((item) => item.id === 'opencode-boot-health');
     expect(opencode?.status).toBe('pass');
-    expect(state.report.summary.pass).toBe(8);
+    expect(state.report.summary.pass).toBe(13);
   });
 
   it('定向修复：target 透传处理器，结论变化时按新结论回写', async () => {
@@ -210,6 +240,42 @@ describe('DoctorService', () => {
       target: 'server-a',
     });
     expect(result.status).toBe('fixed');
+  });
+
+  it('fix 拒绝白名单外的修复组合（fix_not_allowed）', async () => {
+    mockOpencodeWarnWithFix();
+    const run = await service.run();
+    if (run.status !== 'completed') throw new Error('run should complete');
+    const result = await service.fix({
+      runId: run.report.runId,
+      checkId: 'mcp-servers-connected',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(result).toEqual({ status: 'stale', reason: 'fix_not_allowed' });
+    expect(mockFixes['opencode-boot-health:cleanup-legacy-plugins']).not.toHaveBeenCalled();
+  });
+
+  it('fix 成功后重复调用按结论已变化拒绝（幂等）', async () => {
+    mockOpencodeWarnWithFix();
+    const run = await service.run();
+    if (run.status !== 'completed') throw new Error('run should complete');
+    mockFixes['opencode-boot-health:cleanup-legacy-plugins'].mockImplementation(async () => {
+      mockRuns['opencode-boot-health'].mockResolvedValue({ status: 'pass' });
+      return { status: 'fixed' };
+    });
+    const first = await service.fix({
+      runId: run.report.runId,
+      checkId: 'opencode-boot-health',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(first.status).toBe('fixed');
+    const second = await service.fix({
+      runId: run.report.runId,
+      checkId: 'opencode-boot-health',
+      fixId: 'cleanup-legacy-plugins',
+    });
+    expect(second).toMatchObject({ status: 'stale' });
+    expect(mockFixes['opencode-boot-health:cleanup-legacy-plugins']).toHaveBeenCalledTimes(1);
   });
 
   it('fix 执行失败：透传 failed 与失败原因', async () => {

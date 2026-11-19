@@ -37,6 +37,11 @@ function errorCodeOf(error: unknown): string | undefined {
 	return typeof code === 'string' ? code : undefined;
 }
 
+/** 目录探测中可视为「不存在」的错误码（ENOTDIR 表示路径首段被同名文件遮挡） */
+export function isMissingDirectoryErrorCode(code: string | undefined): boolean {
+	return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /** 判断目录是否存在；不存在返回 false，其他错误向上抛出 */
 function directoryExists(dir: string): boolean {
 	try {
@@ -46,7 +51,7 @@ function directoryExists(dir: string): boolean {
 		}
 		return true;
 	} catch (error) {
-		if (errorCodeOf(error) === 'ENOENT') {
+		if (isMissingDirectoryErrorCode(errorCodeOf(error))) {
 			return false;
 		}
 		throw error;
@@ -130,6 +135,17 @@ export function resolvePluginStringSource(
 	}
 	if (normalizeGitPrefixedSource(trimmed)) {
 		return resolveGitPrefixedSource(trimmed);
+	}
+	// info http(s) 字符串源按远程 Git 源解析（#ref 作为引用）
+	if (/^https?:\/\//i.test(trimmed)) {
+		const hashIndex = trimmed.indexOf('#');
+		const url = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+		const ref = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() : '';
+		const repo = githubRepoFromUrl(url);
+		if (repo) {
+			return { kind: 'github', repo, ...(ref ? { ref } : {}) };
+		}
+		return { kind: 'git', url, ...(ref ? { ref } : {}) };
 	}
 	if (path.isAbsolute(trimmed) || /^[a-zA-Z]:[/\\]/.test(trimmed)) {
 		throw new Error(`Plugin source "${trimmed}" must be relative to the marketplace.`);

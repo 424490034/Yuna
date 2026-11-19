@@ -8,6 +8,7 @@ import { aiLogger } from '../../../logger';
 import { estimateMemoryEntryTokens } from './recallBudgetCore';
 import {
   selectRecallItems,
+  taskRelevanceScore,
   type RecallItem,
 } from './recallGateCore';
 import {
@@ -19,6 +20,9 @@ import type { RecallCandidate } from './recallSelectCore';
 
 /** 默认最低可信度（低于该值不参与召回） */
 export const MEMORY_RECALL_MIN_TRUST = 0.2;
+
+/** 默认最低任务相关性（低于该值的条目视为与当前任务无关，不注入上下文） */
+export const MEMORY_RECALL_MIN_RELEVANCE = 0.15;
 
 /** 默认可信度回退（候选缺失时按来源默认层 STATED/unknown 折算） */
 const FALLBACK_TRUST = 0.8;
@@ -40,6 +44,8 @@ export interface MemoryRecallGateInput {
   maxTokens: number;
   /** 最低可信度（缺省 0.2） */
   minTrust?: number;
+  /** 最低任务相关性（缺省 0.15） */
+  minRelevance?: number;
   /** 时间源（毫秒） */
   now?: number;
   /** 日志标签（主记忆与子代理记忆区分） */
@@ -52,6 +58,8 @@ export interface MemoryRecallGateOutcome {
   entries: RelevantMemoryEntry[];
   /** 因可信度被过滤的条目名 */
   filteredByTrust: string[];
+  /** 因任务相关性过低被过滤的条目名 */
+  filteredByRelevance: string[];
   /** 因条数被截断的条目名 */
   truncatedByCount: string[];
   /** 因 token 预算被截断的条目名 */
@@ -115,28 +123,39 @@ export function applyMemoryRecallGate(
   });
   const maxScore = scored.reduce((max, item) => Math.max(max, item.rawScore), 0);
   // info 相关度归一：有分值按最大值归一到 0~1；全零时按精选顺序递减，保留既有排序意图
-  const items: RecallItem[] = scored.map((item) => ({
-    id: item.entry.name,
-    text: item.entry.content,
-    relevance:
-      maxScore > 0
-        ? Math.min(1, item.rawScore / maxScore)
-        : (scored.length - item.index) / scored.length,
-    trust: item.trust,
-    tokens: estimateMemoryEntryTokens(
-      item.entry,
-      item.index + 1,
-      truncateMemoryBody(item.entry.content),
-    ),
-  }));
+  const items: RecallItem[] = scored.map((item) => {
+    const candidate = candidateByName.get(item.entry.name);
+    // info 任务相关性只看描述与正文的词面重合：与当前任务无关的条目不应占用注入预算
+    const taskRelevance = taskRelevanceScore(
+      input.query,
+      `${candidate?.description ?? ''}\n${item.entry.content}`,
+    );
+    return {
+      id: item.entry.name,
+      text: item.entry.content,
+      relevance:
+        maxScore > 0
+          ? Math.min(1, item.rawScore / maxScore)
+          : (scored.length - item.index) / scored.length,
+      taskRelevance,
+      trust: item.trust,
+      tokens: estimateMemoryEntryTokens(
+        item.entry,
+        item.index + 1,
+        truncateMemoryBody(item.entry.content),
+      ),
+    };
+  });
   const result = selectRecallItems(items, {
     maxItems: input.maxItems,
     maxTokens: input.maxTokens,
     minTrust: input.minTrust ?? MEMORY_RECALL_MIN_TRUST,
+    minRelevance: input.minRelevance ?? MEMORY_RECALL_MIN_RELEVANCE,
   });
-  // info 可观测性：过滤/截断明细落日志，避免低可信记忆被静默注入
+  // info 可观测性：过滤/截断明细落日志，避免低可信/低相关记忆被静默注入
   if (
     result.filteredByTrust.length > 0 ||
+    result.filteredByRelevance.length > 0 ||
     result.truncatedByCount.length > 0 ||
     result.truncatedByBudget.length > 0
   ) {
@@ -144,6 +163,7 @@ export function applyMemoryRecallGate(
       `[ide-agent] 记忆召回门控: label=${input.label ?? 'Relevant memories'}, ` +
         `kept=${result.selected.length}/${input.entries.length}, ` +
         `trustFiltered=${result.filteredByTrust.join(',') || '-'}, ` +
+        `relevanceFiltered=${result.filteredByRelevance.join(',') || '-'}, ` +
         `countTruncated=${result.truncatedByCount.join(',') || '-'}, ` +
         `budgetTruncated=${result.truncatedByBudget.join(',') || '-'}`,
     );
@@ -159,6 +179,7 @@ export function applyMemoryRecallGate(
   return {
     entries: selectedEntries,
     filteredByTrust: result.filteredByTrust,
+    filteredByRelevance: result.filteredByRelevance,
     truncatedByCount: result.truncatedByCount,
     truncatedByBudget: result.truncatedByBudget,
   };

@@ -28,7 +28,7 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 import type { ProcReadDetails } from './ideUrlRouterTypes';
-import { PROC_PROMPT_DOC } from './ideUrlPromptDocs';
+import { PROC_PROMPT_DOC, PROC_REFERENCE_DOC } from './ideUrlPromptDocs';
 
 /** 后台任务视图（provider 供给的最小形状） */
 export interface IdeAsyncJobView {
@@ -336,6 +336,11 @@ export class IdeProcUrlHandler implements ProtocolHandler {
 	/** 文档面：恒广告（后台任务面恒存在） */
 	promptDoc(): string | undefined {
 		return PROC_PROMPT_DOC;
+	}
+
+	/** 长尾语法：/streams、stdin 与 mode（按需文档 xd://read/urls） */
+	promptReference(): string | undefined {
+		return PROC_REFERENCE_DOC;
 	}
 
 	/**

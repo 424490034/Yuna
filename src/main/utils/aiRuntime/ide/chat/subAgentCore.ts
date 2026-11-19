@@ -5,6 +5,8 @@
  * 纯逻辑无 IO：执行器由 Service 层注入。
  */
 
+import type { SubagentProviderPin } from './subagentProviderPinCore';
+
 /** 子 agent 任务状态（waiting_input：提问门挂起，面板卡片即时切换） */
 export type SubAgentTaskStatus =
   | 'running'
@@ -61,11 +63,17 @@ export interface SubAgentTask {
     totalTokens?: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** 占用上下文 token（父线程按占用做预算的消费值） */
+    contextTokens?: number;
+    /** 计费 token 总量（成本展示；不参与占用预算） */
+    billableTokens?: number;
   };
   /** 运行期输入队列（send_input 注入的待续跑消息；进程内存态，快照剥离不持久化） */
   queuedInputs?: string[];
   /** keep-alive worker（workpool）：轮末无输入时驻留等待下一批，而非终态 */
   keepAlive?: boolean;
+  /** 用量归因：步骤图任务写 step，普通委派缺省 subagent */
+  usagePurpose?: 'subagent' | 'step';
   /** 只读会话标记（策略层派发时写入；随快照持久化，供查询工具与渲染层数据面） */
   readOnly?: boolean;
   /** 运行期完成度自评（0–100；周期探测回填，进程内存态，快照剥离不持久化） */
@@ -78,6 +86,16 @@ export interface SubAgentTask {
   accountPoolId?: string;
   /** 账户池选中的账户 id */
   accountPoolAccountId?: string;
+  /** 上游 provider 钉住记录（续跑/worker 路径据此禁止跨 provider 静默切换） */
+  providerPin?: SubagentProviderPin;
+  /** 任务所属线程（终态投递路由键；旧快照缺失时按线程表反查） */
+  threadId?: string;
+  /** 派发该任务的父代理 id（顶层会话缺省；终态消息优先回投父代理） */
+  spawnerAgentId?: string;
+  /** 不投递完成通知（步骤图子任务由步骤报告覆盖，避免重复） */
+  suppressCompletionNotice?: boolean;
+  /** 完成通知已投递/已由等待者消费（随快照持久化，重启后不重复） */
+  completionDelivered?: boolean;
 }
 
 /** 子任务展示标题：取 prompt 首行截断，空则回退委派定义名/通用名（防止拼接上下文混入卡片标题） */
@@ -174,20 +192,33 @@ export type SubAgentRegistry = {
   snapshot(): Record<string, SubAgentTask[]>;
   /** 从持久化数据恢复任务表（重启恢复；seq 续号避免新任务 id 冲突） */
   restore(data: Record<string, SubAgentTask[]>): void;
-};
+  /** 订阅线程任务结算事件（终态/等待输入/移除时唤醒等待方） */
+  subscribeSettlement(threadId: string, listener: () => void): () => void;
+  /** 标记完成通知已投递（随快照持久化，重启后不再重复投递） */
+  markCompletionDelivered(taskId: string): void;
+}
 
 /** 注册表选项（终态回调：worker 租约等外部资源随任务收敛释放） */
 export interface SubAgentRegistryOptions {
   /** 任务进入终态/被移除时回调（taskId 与最终状态） */
   onTaskSettled?: (taskId: string, status: SubAgentTaskStatus | undefined) => void;
+  /**
+   * 任务进入可唤醒终态时回调（完成通知投递数据源）。
+   * hasSettlementWaiter 为真表示已有等待者直接消费结果，自动投递需跳过。
+   */
+  onTaskCompleted?: (task: SubAgentTask, hasSettlementWaiter: boolean) => void;
 }
 
 /** 创建注册表（模块级单例由 Service 层持有） */
 export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAgentRegistry {
   /** 终态外部资源收敛回调 */
   const onTaskSettled = options?.onTaskSettled;
+  /** 完成通知投递回调 */
+  const onTaskCompleted = options?.onTaskCompleted;
   const byThread = new Map<string, SubAgentTask[]>();
   let seq = 0;
+  // info 线程结算事件订阅者（完成事件直接唤醒等待方，不再依赖轮询）
+  const settlementListeners = new Map<string, Set<() => void>>();
   // info workpool：轮产出结果队列与等待者（无等待者时入队，等待者优先直接派发）
   type RoundResult = { text: string; aborted?: boolean; error?: string };
   const roundResults = new Map<string, RoundResult[]>();
@@ -275,10 +306,39 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
     return undefined;
   };
 
+  /** 按任务 id 反查所属线程（旧快照无 threadId 字段时兜底） */
+  const threadIdOf = (taskId: string): string | undefined => {
+    for (const [threadId, list] of byThread) {
+      if (list.some((task) => task.id === taskId)) {
+        return threadId;
+      }
+    }
+    return undefined;
+  };
+
+  /** 通知线程结算事件订阅者（完成事件即时唤醒） */
+  const notifySettlement = (threadId: string | undefined): void => {
+    if (!threadId) {
+      return;
+    }
+    for (const listener of [...(settlementListeners.get(threadId) ?? [])]) {
+      try {
+        listener();
+      } catch {
+        // info 单个订阅者异常不影响其余等待方
+      }
+    }
+  };
+
+  /** 判定任务当前是否有结算等待者（有则结果由等待者直接消费） */
+  const hasSettlementWaiter = (taskId: string): boolean =>
+    (settlementWaiters.get(taskId)?.length ?? 0) > 0;
+
   const registry: SubAgentRegistry = {
     create(threadId, prompt, runtime) {
       seq += 1;
       const task = createSubAgentTask(seq, prompt, runtime);
+      task.threadId = threadId;
       let list = byThread.get(threadId);
       if (!list) {
         list = [];
@@ -302,6 +362,8 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
       if (!task || !ACTIVE_STATUSES.includes(task.status)) {
         return false;
       }
+      // info 入终态前固定等待者事实：完成通知据此跳过已由等待者消费的结果
+      const waiterConsumed = hasSettlementWaiter(taskId);
       task.status = status;
       task.result = result;
       task.finishedAt = Date.now();
@@ -311,6 +373,8 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
       releaseRoundWaiters(taskId);
       resolveSettlementWaiters(taskId, status);
       onTaskSettled?.(taskId, status);
+      notifySettlement(task.threadId ?? threadIdOf(taskId));
+      onTaskCompleted?.(task, waiterConsumed);
       return true;
     },
     appendLive(taskId, patch) {
@@ -352,6 +416,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
       const stopped: SubAgentTask[] = [];
       for (const task of list) {
         if (ACTIVE_STATUSES.includes(task.status)) {
+          const waiterConsumed = hasSettlementWaiter(task.id);
           task.status = 'stopped';
           task.result = result;
           task.finishedAt = Date.now();
@@ -360,9 +425,11 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
           releaseRoundWaiters(task.id);
           resolveSettlementWaiters(task.id, 'stopped');
           onTaskSettled?.(task.id, 'stopped');
+          onTaskCompleted?.(task, waiterConsumed);
           stopped.push(task);
         }
       }
+      notifySettlement(threadId);
       return stopped;
     },
     markWaiting(taskId, waiting) {
@@ -375,6 +442,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         task.status = 'waiting_input';
         task.updatedAt = Date.now();
         resolveSettlementWaiters(task.id, 'waiting_input');
+        notifySettlement(task.threadId ?? threadIdOf(task.id));
       } else if (!waiting && task.status === 'waiting_input') {
         task.status = 'running';
         task.updatedAt = Date.now();
@@ -389,6 +457,7 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         onTaskSettled?.(task.id, undefined);
       }
       byThread.delete(threadId);
+      notifySettlement(threadId);
     },
     queueInput(taskId, message) {
       const task = registry.get(taskId);
@@ -650,6 +719,30 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         }
       }
     },
+    subscribeSettlement(threadId, listener) {
+      let listeners = settlementListeners.get(threadId);
+      if (!listeners) {
+        listeners = new Set();
+        settlementListeners.set(threadId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const current = settlementListeners.get(threadId);
+        if (!current) {
+          return;
+        }
+        current.delete(listener);
+        if (current.size === 0) {
+          settlementListeners.delete(threadId);
+        }
+      };
+    },
+    markCompletionDelivered(taskId) {
+      const task = registry.get(taskId);
+      if (task) {
+        task.completionDelivered = true;
+      }
+    },
   };
   return registry;
 }
@@ -705,6 +798,10 @@ export type SubAgentTaskView = {
     totalTokens?: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** 占用上下文 token（父线程按占用做预算的消费值） */
+    contextTokens?: number;
+    /** 计费 token 总量（成本展示；不参与占用预算） */
+    billableTokens?: number;
   };
   /** 结果摘要（终态时前 200 字符；TaskList 行渲染用） */
   resultSummary?: string;

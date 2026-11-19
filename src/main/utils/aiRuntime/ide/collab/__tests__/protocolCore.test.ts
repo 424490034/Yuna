@@ -1,7 +1,12 @@
 /**
  * 协议帧编解码与字段边界拒绝测试。
  */
-import { COLLAB_MAX_FRAME_BYTES, COLLAB_PROTOCOL_VERSION, type CollabFrame } from '../types';
+import {
+  COLLAB_MAX_CHUNK_ENTRIES,
+  COLLAB_MAX_FRAME_BYTES,
+  COLLAB_PROTOCOL_VERSION,
+  type CollabFrame,
+} from '../types';
 import { decodeFrame, encodeFrame } from '../protocolCore';
 
 /** 构造合法欢迎帧 */
@@ -85,6 +90,70 @@ describe('collab protocol', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.code).toBe('frame-too-large');
+    }
+  });
+
+  it('rejects snapshot chunk whose final flag contradicts its position', () => {
+    const earlyFinal: CollabFrame = {
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: 'thread-1',
+      seq: 0,
+      t: 'snapshot-chunk',
+      chunkIndex: 0,
+      chunkCount: 2,
+      entries: [],
+      digest: 'a'.repeat(64),
+      final: true,
+    };
+    expect(encodeFrame(earlyFinal).ok).toBe(false);
+  });
+
+  it('rejects snapshot chunk above the entry ceiling', () => {
+    const frame: CollabFrame = {
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: 'thread-1',
+      seq: 0,
+      t: 'snapshot-chunk',
+      chunkIndex: 0,
+      chunkCount: 1,
+      entries: Array.from({ length: COLLAB_MAX_CHUNK_ENTRIES + 1 }, (_, index) => ({ id: `e${index}` })),
+      digest: 'a'.repeat(64),
+      final: true,
+    };
+    const result = encodeFrame(frame);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('invalid-field');
+    }
+  });
+
+  it('rejects op whose inner seq diverges from the frame seq', () => {
+    const frame: CollabFrame = {
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: 'thread-1',
+      seq: 7,
+      t: 'op',
+      op: { seq: 8, kind: 'scope-update', scope: 'room' },
+    };
+    const result = encodeFrame(frame);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('invalid-field');
+    }
+  });
+
+  it('rejects resync fromSeq beyond the frame seq', () => {
+    const frame: CollabFrame = {
+      v: COLLAB_PROTOCOL_VERSION,
+      sessionId: 'thread-1',
+      seq: 3,
+      t: 'resync',
+      fromSeq: 4,
+    };
+    const result = encodeFrame(frame);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('invalid-field');
     }
   });
 });

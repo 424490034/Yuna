@@ -28,7 +28,7 @@ import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
 import {
 	clearToolConversationScopeReadResults,
 	getCachedNativeReadResult,
-	hasSeenCurrentVersion,
+	hasSeenCompleteVersion,
 	invalidateCachedFileText,
 	markFileSeen,
 	nativeReadResultKey,
@@ -37,11 +37,14 @@ import {
 } from './ideReadFileCache';
 // info 文件生命周期内存层：原生 write 的读前判断与结构化错误文本
 import { evaluateWriteGuard, formatFileToolError } from './fileLifecycleCore';
-import { guardWriteProjection } from './writeGuardCore';
+import { guardWriteProjection, isTruncatedReadProjection } from './writeGuardCore';
 import { getReadLoopTrackerForScope } from './readLoopGuardCore';
 import { currentToolStateScopeKey } from './toolConversationScopeCore';
 import { isSpeculativeReadScopeActive } from './speculativeReadScope';
 import { detectCriticalShellCommand } from './commandCriticalGuard';
+// info 每代理编辑日志：写前/写后快照登记（选择性提交的行归属数据源）
+import { callLabel, readJournalSnapshot, type FileSnapshot } from './commit/changeJournalCore';
+import { recordAgentCall, recordAgentChange } from './commit/changeJournalService';
 // info 内部 URL 分流（xd:// 设备 / skill:// / local:// 等协议路由；读分流装配 urlSession 后恒可用，写/edit 随开关激活）
 import {
 	executeInternalUrlRead,
@@ -77,14 +80,19 @@ import {
 // info read 的 PDF/归档目标：本地解析并回传文本，超大结果落临时文档
 import { parseMediaReadTarget } from './tools/readMedia/mediaReadTargetCore';
 import { readMediaTarget } from './tools/readMedia/readMediaIntegration';
-// info 可内联图片扩展名判定 + 共享图片结果整形（read 图片目标识别与 file-data 产出复用）
+// info 图片结果整形与大小约定（read 图片目标识别与 file-data 产出复用）
 import {
 	buildImageOversizeTextFallback,
 	buildImageToolResultContent,
 	IMAGE_OVERSIZE_TEXT_MARKER,
 	isViewableImageExtension,
+	VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES,
 	VIEW_IMAGE_MAX_BYTES,
 } from './viewImageCore';
+// info 图像文件头识别（扩展名无关）与 HEIF 外部解码、发送前整形
+import { sniffImageHeader } from './imageFormatCore';
+import { decodeHeifStillToJpeg } from './heifDecodeService';
+import { preprocessImageForSend } from './imagePreprocessCore';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -128,6 +136,8 @@ export interface IdeNativeToolEntry {
   execute: (input: unknown) => Promise<unknown>;
   /** 显式分层档位（装配侧 declaredModes 收集源；缺省按名单兜底） */
   loadMode?: ToolLoadMode;
+  /** 按需文档主题（xd://<tool>/<topic> 路由；read 暴露 sources/urls） */
+  docTopics?: Record<string, string>;
 }
 
 /** 工具门决策（与 ideChatService.resolveToolGateDecision 返回形状一致） */
@@ -465,6 +475,9 @@ function buildIdeNativeTool(
       typeof aiTool
     >[0]['inputSchema'],
     execute: async (rawParams: Record<string, unknown>) => {
+      // info 编辑日志身份：主代理统一 main，子代理使用任务 id 且父代理为 main
+      const journalAgent = options.interaction?.agentId ?? 'main';
+      const journalParent = options.interaction?.agentId ? 'main' : undefined;
       // info jsonSchema() 包装产生 lazy 结构，模型入参经 validate 归一（失败时按原样使用）
       // info 路径候选含 edit hashline input 首行快照头（防 hashline 形态绕过白名单）
       // info params/rawPath 可重绑定：edit 的 file-backed URL 目标解析为真实路径后重写走原管道
@@ -810,40 +823,84 @@ function buildIdeNativeTool(
       }
       // info 媒体目标读取（命中白名单后执行）：PDF 文本 / 归档清单 / 归档成员
       if (mediaTargetPath) {
-        const mediaText = await readMediaTarget({
+        const mediaOut = await readMediaTarget({
           workspaceRoot: options.workspaceRoot,
           targetPath: mediaTargetPath,
         });
-        if (mediaText !== null) {
-          return withUrlSection(withConflictPrefixNote(mediaText));
+        if (mediaOut !== null) {
+          if (typeof mediaOut === 'string') {
+            return withUrlSection(withConflictPrefixNote(mediaOut));
+          }
+          // info 图像类媒体结果（如 PDF 页图）直接返回多模态 content，不走文本前缀管道
+          return mediaOut;
         }
       }
-      // info 本地图片目标（read 命中白名单后）：探大小后走共享图片整形（file-data 回注），超限回退文本说明
+      // info 本地图片目标（read 命中白名单后）：按文件头识别（不依赖扩展名），
+      // info 位图直接内联、HEIF 经 ffmpeg 有界解码后内联、PDF 页图走媒体管道
       if (proxyTool.name === 'read' && guardPath) {
         // info 剥查询串（?q= 视觉问法形态）得到真实目标；仅本地文件路径内联（attachment/local 等文本管道走兜底指引）
         const imageTarget = stripImagePathQuery(guardPath);
-        if (isViewableImageExtension(imageTarget) && !isNonLocalPath(imageTarget)) {
+        if (!isNonLocalPath(imageTarget)) {
           const imageAbs = path.isAbsolute(imageTarget)
             ? imageTarget
             : path.resolve(options.workspaceRoot, imageTarget);
+          const displayPath = toRelativePath(imageTarget, options.workspaceRoot);
           try {
             const imageStat = await fs.stat(imageAbs);
-            // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
-            if (imageStat.isFile() && imageStat.size > VIEW_IMAGE_MAX_BYTES) {
-              return withConflictPrefixNote(
-                buildImageOversizeTextFallback(
-                  toRelativePath(imageTarget, options.workspaceRoot),
-                  imageStat.size,
-                ),
-              );
+            if (imageStat.isFile() && imageStat.size > 0) {
+              // info 只读文件头 1KB 做格式嗅探（避免为判定格式读取整文件）
+              const headerHandle = await fs.open(imageAbs, 'r');
+              let header: Buffer;
+              try {
+                const headerBuffer = Buffer.alloc(1024);
+                const { bytesRead } = await headerHandle.read(headerBuffer, 0, headerBuffer.length, 0);
+                header = headerBuffer.subarray(0, bytesRead);
+              } finally {
+                await headerHandle.close();
+              }
+              const sniffed = sniffImageHeader(header);
+              if (sniffed?.kind === 'raster') {
+                // info 超限回退文本（沿用图片查看工具的大小约定）：不内联、不抛错
+                if (imageStat.size > VIEW_IMAGE_MAX_BYTES) {
+                  return withConflictPrefixNote(
+                    buildImageOversizeTextFallback(displayPath, imageStat.size),
+                  );
+                }
+                const buf = await fs.readFile(imageAbs);
+                // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
+                return buildImageToolResultContent(displayPath, buf.toString('base64'), {
+                  sourceMediaType: sniffed.mimeType,
+                });
+              }
+              if (sniffed?.kind === 'heif') {
+                if (imageStat.size > VIEW_IMAGE_HEIF_MAX_SOURCE_BYTES) {
+                  return withConflictPrefixNote(
+                    buildImageOversizeTextFallback(displayPath, imageStat.size),
+                  );
+                }
+                const decoded = await decodeHeifStillToJpeg({
+                  filePath: imageAbs,
+                  maxBytes: VIEW_IMAGE_MAX_BYTES,
+                });
+                if (!decoded.ok) {
+                  return `error: ${decoded.message}`;
+                }
+                const pre = await preprocessImageForSend(decoded.jpeg);
+                if (!pre.ok) {
+                  return `error: 图片解码后整形失败（${pre.kind}: ${pre.detail}），请转换为 PNG/JPEG 后重试`;
+                }
+                return buildImageToolResultContent(displayPath, pre.buffer.toString('base64'), {
+                  sourceMediaType: sniffed.mimeType,
+                  displayMediaType: pre.mimeType,
+                });
+              }
+              if (sniffed?.kind === 'pdf' && !imageTarget.toLowerCase().endsWith('.pdf')) {
+                return (
+                  `error: ${displayPath} 是 PDF 文档（按文件头识别）。` +
+                  '请使用 read ' + `${displayPath} 读取文本，或用 ${displayPath}:page-N 读取指定页图像。`
+                );
+              }
             }
-            // info 上限内读文件并共用图片查看工具的结果整形（text + file-data 单一形状）
-            const buf = await fs.readFile(imageAbs);
-            // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
-            return buildImageToolResultContent(
-              toRelativePath(imageTarget, options.workspaceRoot),
-              buf.toString('base64'),
-            );
           } catch {
             // info stat/read 失败走原 worker 管道（错误语义由原管道统一给出）
           }
@@ -953,7 +1010,7 @@ function buildIdeNativeTool(
           const writeGuard = evaluateWriteGuard({
             targetExists: currentStat.isFile(),
             seenCurrentVersion: currentStat.isFile()
-              ? hasSeenCurrentVersion(abs, currentStat)
+              ? hasSeenCompleteVersion(abs, currentStat)
               : false,
             isNewFile: !currentStat.isFile(),
           });
@@ -1001,7 +1058,8 @@ function buildIdeNativeTool(
               const text = await inFlight;
               recordNativeReadInFlightHit();
               if (!isSpeculativeReadScopeActive()) {
-                markFileSeen(abs, readStat);
+                // info 分页/截断读只登记为已读，不满足整文件回写的完整可见要求
+                markFileSeen(abs, readStat, { complete: !isTruncatedReadProjection(text) });
               }
               const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
                 options.threadId ?? '',
@@ -1015,7 +1073,8 @@ function buildIdeNativeTool(
             const cached = getCachedNativeReadResult(readCacheKey);
             if (cached !== undefined) {
               if (!isSpeculativeReadScopeActive()) {
-                markFileSeen(abs, readStat);
+                // info 缓存命中同样按缓存文本判定是否为完整投影
+                markFileSeen(abs, readStat, { complete: !isTruncatedReadProjection(cached) });
               }
               const loopNotice = getReadLoopTracker(options.threadId ?? '').record(
                 options.threadId ?? '',
@@ -1054,6 +1113,14 @@ function buildIdeNativeTool(
           // info 读取失败静默：告警缺失不影响编辑主流程
         }
       }
+      // info 编辑日志写前快照：仅写类文件工具登记（bash 用调用时间窗归因）
+      let journalBefore: FileSnapshot | undefined;
+      const journalsFileTool = proxyTool.name === 'write' || proxyTool.name === 'edit' || proxyTool.name === 'ast_edit';
+      if (journalsFileTool && options.threadId && abs) {
+        journalBefore = await readJournalSnapshot(abs);
+      }
+      // info bash 调用时间窗起点：脚本类改动落在窗口内时归因到该代理
+      const journalCallStart = proxyTool.name === 'bash' ? Date.now() : 0;
       // info 经 IDE 代理执行（会话键=threadId，cwd=工作区根，超时/中止由代理工具统一处理）
       const context: ToolExecutionContext = {
         toolCallId: `ide-IDE-${proxyTool.name}`,
@@ -1077,17 +1144,43 @@ function buildIdeNativeTool(
         }
         throw error;
       }
+      // info 编辑日志落记录：写类工具成功后登记写前/写后快照，bash 登记调用时间窗
+      const journalResult = result as { isError?: boolean } | null;
+      if (!journalResult?.isError && journalsFileTool && journalBefore !== undefined && options.threadId && abs) {
+        const afterSnapshot = await readJournalSnapshot(abs);
+        if (afterSnapshot !== undefined) {
+          recordAgentChange(options.threadId, {
+            agent: journalAgent,
+            ...(journalParent !== undefined ? { parent: journalParent } : {}),
+            tool: proxyTool.name,
+            path: abs,
+            before: journalBefore.text,
+            after: afterSnapshot.text,
+            ...(journalBefore.mtimeMs !== undefined ? { beforeMtimeMs: journalBefore.mtimeMs } : {}),
+          });
+        }
+      }
+      if (proxyTool.name === 'bash' && options.threadId) {
+        recordAgentCall(options.threadId, {
+          agent: journalAgent,
+          ...(journalParent !== undefined ? { parent: journalParent } : {}),
+          tool: 'bash',
+          start: journalCallStart,
+          end: Date.now(),
+          label: callLabel(params),
+        });
+      }
       // info 写类成功后触碰登记（侧栏文件数徽标；采用 IDE 自建 write_file/edit_file）
       if (isMutating && relPath) {
         options.onFileTouch?.(relPath);
       }
-      // info seen 登记（防过期编辑门数据源）：read 成功登记当前版本；write/edit 写成功登记写后版本
+      // info seen 登记（防过期编辑门数据源）：write/edit 写成功登记写后版本为完整可见
       // info 推测读作用域内跳过登记（提交时刻由认领链路补登，丢弃保持未读）
       if (abs && !isSpeculativeReadScopeActive()) {
         try {
           const shapedResult = result as { isError?: boolean } | null;
           const succeeded = !shapedResult?.isError;
-          if (succeeded && (isMutating || proxyTool.name === 'read')) {
+          if (succeeded && isMutating) {
             markFileSeen(abs, await fs.stat(abs));
           }
         } catch {
@@ -1096,6 +1189,19 @@ function buildIdeNativeTool(
       }
       let text = ideToolResultToText(result);
       const resultShaped = result as { isError?: boolean } | null;
+      // info read 成功才按最终投影登记：截断/分页投影不是完整可见，不能支撑整文件回写
+      if (
+        !resultShaped?.isError &&
+        proxyTool.name === 'read' &&
+        abs &&
+        !isSpeculativeReadScopeActive()
+      ) {
+        try {
+          markFileSeen(abs, await fs.stat(abs), { complete: !isTruncatedReadProjection(text) });
+        } catch {
+          // info stat 失败静默：seen 缺失时后续 edit 门引导重读
+        }
+      }
       // info 错误标志在代理层被转成纯文本：补 error: 前缀，供失败判定与 supersede 保护识别
       if (resultShaped?.isError && !/^\s*error[:：]/i.test(text)) {
         text = `error: ${text}`;

@@ -19,7 +19,10 @@ import {
 } from './usageStatsCore';
 import { PersistCadence } from './persistCadenceCore';
 import { getIdeYunaSettingsStore } from './ideYunaSettingsStore';
+import { createUsageLedger } from './usageLedgerCore';
 import { notifyUsageStatsChanged } from '../stats/usageStatsPush';
+import { classifyUsageEventKind } from '../stats/usageEventClassCore';
+import { purgeSessionStats } from '../stats/sessionStatsPurgeCore';
 import type { UsageEventFacts } from '../stats/usageRollupCore';
 import { buildUsageErrorFields } from './usageErrorCore';
 import {
@@ -31,13 +34,24 @@ import {
   type UsageRollupState,
   type UsageRangeRead,
 } from '../stats/usageRollupStore';
+// info 逐轮上下文/缓存指标：与压缩侧共用同一构造与聚合口径（回读不重算）
+import {
+  aggregateTurnContextMetrics,
+  buildTurnContextMetrics,
+  type TurnContextMetricSample,
+  type TurnContextMetricsAggregate,
+} from './contextReportCore';
 
-/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮） */
+/** 用量事件用途分类（缺省轮次；cache-warm=缓存预热；turn-error=失败/中止轮；subagent=子代理轮；team=团队轮；title=标题副调用；step=轮内副调用；background=后台任务） */
 export type IdeUsagePurpose =
   | 'turn'
   | 'cache-warm'
   | 'turn-error'
-  | 'subagent';
+  | 'subagent'
+  | 'team'
+  | 'title'
+  | 'step'
+  | 'background';
 
 /** Token 用量事件（形状与渲染端 UsageStatsTokenEvent 一致） */
 export interface IdeUsageEvent {
@@ -52,10 +66,24 @@ export interface IdeUsageEvent {
   cacheRead?: number;
   /** 缓存写入 token 数（Anthropic cache_creation_input_tokens 经 AI SDK inputTokenDetails 映射） */
   cacheWrite?: number;
+  /** 本轮发送上下文占用（token；仅 turn 事件，轮内指标回读用） */
+  contextTokens?: number;
+  /** 上下文窗口（token；仅 turn 事件） */
+  contextWindow?: number;
+  /** 压缩动作（仅 turn 事件；缺省表示未压缩） */
+  compactLevel?: 'none' | 'budget' | 'summary' | 'fallback';
+  /** 压缩前上下文（发生压缩时） */
+  preCompactTokens?: number;
+  /** 压缩后上下文（发生压缩时） */
+  postCompactTokens?: number;
   /** 对话模式（agent/plan/team 等，渲染端 Mode 列展示用） */
   mode?: string;
-  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集） */
+  /** 事件目的（缺省轮次；cache-warm=缓存预热请求；turn-error=失败/中止轮已消耗用量落账；subagent=子代理轮流量按父线程归集；team=团队轮流量按父线程归集） */
   purpose?: IdeUsagePurpose;
+  /** 后台任务标记（与用途正交；为真时统计归类为 background，仍按父线程归集） */
+  background?: boolean;
+  /** 逻辑用量去重键（同一次结算重试/补账只入账一次；旧事件缺省） */
+  usageKey?: string;
   /** 失败时的 provider 错误消息（截断后；成功事件缺省） */
   errorMessage?: string;
   /** 失败时的 provider HTTP 状态码（有则记录） */
@@ -67,6 +95,9 @@ export interface IdeUsageEvent {
 /** 用量事件保留上限（超出淘汰最旧） */
 // info 事件滚动上限（覆盖 62 天保留期，降低淘汰导致的 rollup 与统计失真）；仅模块内使用，不导出
 const MAX_USAGE_EVENTS = 40000;
+
+/** 用量去重账本（按 usageKey 去重；容量与事件上限同量级，防无界增长） */
+const usageEventLedger = createUsageLedger({ maxKeys: MAX_USAGE_EVENTS });
 
 /** 用量保留天数（62 天裁剪；覆盖自然月与 30 天统计区间） */
 const USAGE_RETENTION_DAYS = 62;
@@ -266,7 +297,7 @@ export interface ThreadCacheMetrics {
   cacheWriteTokens: number;
   /** 主会话命中率（%）= cacheReadTokens / inputTokens；无输入 null */
   hitRate: number | null;
-  /** 子代理轮次请求数（单列，不计入主会话命中率） */
+  /** 子代理轮次请求数（单列，不计入主会话命中率；不含后台任务） */
   subagentTurns: number;
   /** 子代理输入总量 */
   subagentInputTokens: number;
@@ -274,6 +305,22 @@ export interface ThreadCacheMetrics {
   subagentCacheReadTokens: number;
   /** 子代理命中率（%）；无输入 null */
   subagentHitRate: number | null;
+  /** 后台任务轮次请求数（单列，与子代理同口径但可区分） */
+  backgroundTurns: number;
+  /** 后台任务输入总量 */
+  backgroundInputTokens: number;
+  /** 后台任务缓存读取 token */
+  backgroundCacheReadTokens: number;
+  /** 后台任务命中率（%）；无输入 null */
+  backgroundHitRate: number | null;
+  /** 团队轮次请求数（单列，不计入主会话命中率） */
+  teamTurns: number;
+  /** 团队轮输入总量 */
+  teamInputTokens: number;
+  /** 团队轮缓存读取 token */
+  teamCacheReadTokens: number;
+  /** 团队轮命中率（%）；无输入 null */
+  teamHitRate: number | null;
   /** 预热请求数 */
   warmRequests: number;
   /** 预热命中缓存读取 token */
@@ -299,10 +346,18 @@ export function aggregateThreadCacheMetrics(
   let subagentTurns = 0;
   let subagentInputTokens = 0;
   let subagentCacheReadTokens = 0;
+  let backgroundTurns = 0;
+  let backgroundInputTokens = 0;
+  let backgroundCacheReadTokens = 0;
+  let teamTurns = 0;
+  let teamInputTokens = 0;
+  let teamCacheReadTokens = 0;
   let warmRequests = 0;
   let warmCacheReadTokens = 0;
   for (const event of events) {
     if (event.threadId !== threadId) continue;
+    // info 分类口径与成本看板同源：step 副调用不入主轮样本，background 与 subagent 分列
+    const kind = classifyUsageEventKind(event);
     if (event.purpose === 'cache-warm') {
       // info 失败预热无缓存命中样本，不进入预热请求与命中量口径
       if (event.errorMessage) {
@@ -316,8 +371,26 @@ export function aggregateThreadCacheMetrics(
     if (event.purpose === 'turn-error') {
       continue;
     }
+    // info 轮内/轮旁副调用（标题等）单列，不计入主会话轮次
+    if (kind === 'step') {
+      continue;
+    }
+    // info 后台任务单列统计（与前台子代理可区分，均不污染主会话命中率）
+    if (kind === 'background') {
+      backgroundTurns += 1;
+      backgroundInputTokens += event.input ?? 0;
+      backgroundCacheReadTokens += event.cacheRead ?? 0;
+      continue;
+    }
     // info 子代理轮单列统计（不污染主会话命中率）
-    if (event.purpose === 'subagent') {
+    if (kind === 'subagent') {
+      // info 团队轮与普通子代理继续分列（团队口径既有 UI 依赖）
+      if (event.purpose === 'team') {
+        teamTurns += 1;
+        teamInputTokens += event.input ?? 0;
+        teamCacheReadTokens += event.cacheRead ?? 0;
+        continue;
+      }
       subagentTurns += 1;
       subagentInputTokens += event.input ?? 0;
       subagentCacheReadTokens += event.cacheRead ?? 0;
@@ -341,6 +414,20 @@ export function aggregateThreadCacheMetrics(
       subagentInputTokens > 0
         ? Math.round((subagentCacheReadTokens / subagentInputTokens) * 10000) / 100
         : null,
+    backgroundTurns,
+    backgroundInputTokens,
+    backgroundCacheReadTokens,
+    backgroundHitRate:
+      backgroundInputTokens > 0
+        ? Math.round((backgroundCacheReadTokens / backgroundInputTokens) * 10000) / 100
+        : null,
+    teamTurns,
+    teamInputTokens,
+    teamCacheReadTokens,
+    teamHitRate:
+      teamInputTokens > 0
+        ? Math.round((teamCacheReadTokens / teamInputTokens) * 10000) / 100
+        : null,
     warmRequests,
     warmCacheReadTokens,
   };
@@ -355,9 +442,58 @@ export function computeThreadCacheMetrics(threadId: string): ThreadCacheMetrics 
   return aggregateThreadCacheMetrics(readIdeUsageEvents(), threadId);
 }
 
-/** 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘） */
+/**
+ * 逐会话上下文指标聚合（回读口径：从轮次事件重建，不重算 token）
+ *
+ * 仅消费主会话成功轮（purpose 缺省或 turn）：预热、失败轮与子代理轮不混入主会话样本。
+ *
+ * @param threadId 线程 id
+ * @returns 上下文指标聚合
+ */
+export function readThreadTurnContextMetrics(
+  threadId: string,
+): TurnContextMetricsAggregate {
+  const samples: TurnContextMetricSample[] = [];
+  for (const event of readIdeUsageEvents()) {
+    if (event.threadId !== threadId) {
+      continue;
+    }
+    if (event.purpose !== undefined && event.purpose !== 'turn') {
+      continue;
+    }
+    if (event.contextTokens === undefined && event.contextWindow === undefined) {
+      continue;
+    }
+    // info 与记录侧同构造：占比、压缩前后口径不在回读路径二次实现
+    const metrics = buildTurnContextMetrics({
+      usage: {
+        inputTokens: event.input ?? 0,
+        outputTokens: event.output ?? 0,
+        cacheReadTokens: event.cacheRead ?? 0,
+        cacheWriteTokens: event.cacheWrite ?? 0,
+      },
+      contextUsedTokens: event.contextTokens ?? 0,
+      contextWindowTokens: event.contextWindow ?? 0,
+      ...(event.preCompactTokens !== undefined
+        ? { preCompactTokens: event.preCompactTokens }
+        : {}),
+      ...(event.compactLevel ? { compactionLevel: event.compactLevel } : {}),
+    });
+    samples.push({ at: event.at, ...metrics });
+  }
+  return aggregateTurnContextMetrics(samples);
+}
+
+/**
+ * 追加一条 Token 用量事件（超额淘汰最旧 + 30 天保留窗口；节奏控制延迟落盘）
+ *
+ * 带 usageKey 的事件按逻辑用量去重：同键重复提交（重试/补账重入）不再入账。
+ */
 export function recordUsageEvent(event: IdeUsageEvent): void {
   if (resolveStorageTarget().mode === 'disabled') {
+    return;
+  }
+  if (event.usageKey && !usageEventLedger.claim(event.usageKey)) {
     return;
   }
   const cutoff = retentionCutoffMs();
@@ -371,6 +507,40 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   usagePersistCadence.schedule();
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
+}
+
+/**
+ * 清理被删除会话的全部用量事件（含子代理/后台/团队归集事件）。
+ *
+ * 删除成功后调用：事件移除、受影响小时标脏并立即落盘重建 rollup，
+ * 让统计与看板不残留已删会话；无命中时不写盘。
+ * @param threadId 被删除的会话线程 id
+ * @returns 移除事件数
+ */
+export function purgeThreadUsage(threadId: string): number {
+  const normalized = threadId.trim();
+  if (!normalized || resolveStorageTarget().mode === 'disabled') {
+    return 0;
+  }
+  const shape = readUsageSnapshot();
+  const purged = purgeSessionStats({
+    tokenEvents: shape.tokenEvents,
+    rollupState: rollupStateOf(shape),
+    threadId: normalized,
+  });
+  if (purged.removedEvents === 0) {
+    return 0;
+  }
+  pendingShape = {
+    tokenEvents: purged.tokenEvents,
+    agentLineByDay: shape.agentLineByDay,
+    rollupState: purged.rollupState,
+  };
+  // info 删除提交不等防抖窗口：立即落盘并由 flush 重建脏小时 rollup
+  usagePersistCadence.schedule();
+  usagePersistCadence.flushNow();
+  notifyUsageStatsChanged();
+  return purged.removedEvents;
 }
 
 /** 侧调用失败落账入参 */
@@ -389,6 +559,8 @@ export interface SideCallFailureInput {
   threadId?: string;
   /** 对话模式 */
   mode?: string;
+  /** 后台任务标记（与用途正交；为真时统计归类为 background） */
+  background?: boolean;
 }
 
 /**
@@ -407,6 +579,7 @@ export function recordSideCallFailure(input: SideCallFailureInput): void {
     ...(input.providerId ? { providerId: input.providerId } : {}),
     ...(input.threadId ? { threadId: input.threadId } : {}),
     purpose: input.purpose,
+    ...(input.background === true ? { background: true } : {}),
     input: 0,
     output: 0,
     cacheRead: 0,
@@ -471,6 +644,7 @@ export function clearIdeUsageStore(): void {
   // info 清空即丢弃语义：取消挂起定时器并丢弃未落盘累积，避免旧数据复活写回
   usagePersistCadence.dispose();
   pendingShape = null;
+  usageEventLedger.clear();
   usageStore.delete(StoreStorageKey.IdeYunaUsageStore);
   const target = resolveStorageTarget();
   if (target.mode === 'file') {

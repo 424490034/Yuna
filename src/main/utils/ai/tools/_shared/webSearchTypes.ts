@@ -39,6 +39,14 @@ export interface WebSearchResult {
   sourceInput: string;
 }
 
+// 失败搜索源详情（部分成功时随响应上报）
+export interface WebSearchFailureDetail {
+  /** 失败源 ID */
+  providerId: string;
+  /** 失败原因（已折叠空白） */
+  message: string;
+}
+
 // 网页搜索响应
 export interface WebSearchResponse {
   /** Provider ID（多源并行时为首个成功源） */
@@ -51,6 +59,8 @@ export interface WebSearchResponse {
   inputs: string[];
   /** 搜索结果列表 */
   results: WebSearchResult[];
+  /** 失败源详情（部分成功时也上报，便于区分主源与兜底源） */
+  failures?: WebSearchFailureDetail[];
 }
 
 // 网页搜索关键词请求

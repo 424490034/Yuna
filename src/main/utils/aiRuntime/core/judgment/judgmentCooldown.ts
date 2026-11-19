@@ -14,6 +14,8 @@ export interface JudgmentCooldownGuard {
   isCoolingDown(candidateId: string, now?: number): boolean;
   /** 标记候选被拒绝；非持久性拒绝状态码忽略（返回是否已进入冷却） */
   markRejected(candidateId: string, status: number, now?: number): boolean;
+  /** 标记候选因上游持续不可用（如网关耗尽凭证）进入同等冷却；缺省实现可不支持 */
+  markUnavailable?(candidateId: string, now?: number): boolean;
 }
 
 /**
@@ -47,6 +49,19 @@ export class JudgmentCooldown implements JudgmentCooldownGuard {
     if (!isJudgmentRejectionStatus(status)) {
       return false;
     }
+    this.until.set(candidateId, now + this.cooldownMs);
+    return true;
+  }
+
+  /**
+   * 标记候选上游持续不可用（如网关耗尽凭证）：与持久性拒绝同等冷却，
+   * 网关凭证变更前重复请求必然失败。
+   *
+   * @param candidateId 候选标识
+   * @param now 当前时刻（缺省系统时间）
+   * @returns 是否写入冷却
+   */
+  markUnavailable(candidateId: string, now: number = Date.now()): boolean {
     this.until.set(candidateId, now + this.cooldownMs);
     return true;
   }

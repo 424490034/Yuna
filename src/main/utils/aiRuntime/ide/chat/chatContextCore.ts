@@ -1147,6 +1147,45 @@ export function estimateHistoryTokens(
   return textTokens + imageCount * IMAGE_LOW_DETAIL_TOKENS;
 }
 
+/** 压缩节省账目（压缩前后 token 与释放量；压缩卡与逐轮上下文指标共用同一份） */
+export interface CompactionSavingsLedger {
+  /** 压缩前 token 估算 */
+  tokensBefore: number;
+  /** 压缩后 token 估算 */
+  tokensAfter: number;
+  /** 释放 token（不足 0 时归零） */
+  freedTokens: number;
+  /** 释放占比（0~1；压缩前为 0 时按 0 计） */
+  freedRatio: number;
+}
+
+/**
+ * 构造压缩节省账目
+ *
+ * 口径：前后值均取非负整数，释放量为差值下界；展示层与逐轮指标不得另行重算。
+ *
+ * @param input 压缩前后 token 估算
+ * @returns 统一节省账目
+ */
+export function buildCompactionSavingsLedger(input: {
+  tokensBefore: number;
+  tokensAfter: number;
+}): CompactionSavingsLedger {
+  const tokensBefore = Math.max(0, Math.floor(input.tokensBefore));
+  const tokensAfter = Math.max(0, Math.floor(input.tokensAfter));
+  const freedTokens = Math.max(0, tokensBefore - tokensAfter);
+  return {
+    tokensBefore,
+    tokensAfter,
+    freedTokens,
+    // info 保留四位小数：与展示百分比同精度，避免账目与界面显示各算一份
+    freedRatio:
+      tokensBefore > 0
+        ? Math.round((freedTokens / tokensBefore) * 10_000) / 10_000
+        : 0,
+  };
+}
+
 /** usage 锚元数据（挂 assistant 消息；三字段为该轮请求整个 prompt 的 provider 计费拆解） */
 export type HistoryUsageAnchor = {
   inputTokens: number;

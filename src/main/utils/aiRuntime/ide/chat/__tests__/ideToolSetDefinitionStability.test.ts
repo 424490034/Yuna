@@ -40,6 +40,7 @@ jest.mock('../../../mcp/McpClientRuntime', () => ({
       content: [{ type: 'text', text: 'ok' }],
     })),
     abortTool: jest.fn(),
+    waitForToolListRefresh: jest.fn(async () => undefined),
     listDiscoveredResources: jest.fn(async () => []),
     listDiscoveredResourceTemplates: jest.fn(async () => []),
     readResource: jest.fn(async () => ({ contents: [] })),

@@ -15,6 +15,11 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
+// info 网关耗尽上游凭证判定：该类 502 不做传输重试与调用层重试
+import {
+  GATEWAY_CREDENTIALS_EXHAUSTED_CODE,
+  isGatewayCredentialsExhaustedBody,
+} from './gatewayExhaustionCore';
 // info in-band 方言解析（supportsTools=false 时按厂商/模型解析历史编码方言）
 import { resolveDialectIdForModel, type DialectId } from './dialect/types';
 import {
@@ -52,6 +57,9 @@ import {
   isReplayableRequestBody,
   parseTransportMaxAttempts,
 } from './llmTransportCore';
+// info 429 零额度响应头：套餐级额度墙，跳过建连重试并写入错误消息
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
@@ -215,8 +223,25 @@ export async function fetchWithTransportRetry(
     }
     try {
       // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
-      // fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
+      // info fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
       const response = await fetchWithHeadersTimeout(fetchFn, url, init);
+      // info 429 零额度：套餐对该模型无任何配额，等待窗口不会恢复 → 建连阶段直接返回
+      const zeroAllowanceHeader =
+        response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+      if (zeroAllowanceHeader) {
+        aiLogger.warn(
+          `[${label}] 429 零额度（${zeroAllowanceHeader}: 0），跳过传输重试并快速失败`,
+        );
+        return response;
+      }
+      // info 网关耗尽上游凭证（502）：网关密钥变更前重试必然失败，直接返回交调用层快速失败
+      if (response.status === 502) {
+        const exhaustedBody = await response.clone().text().catch(() => '');
+        if (isGatewayCredentialsExhaustedBody(exhaustedBody)) {
+          aiLogger.warn(`[${label}] 网关上游凭证耗尽（502），跳过传输重试并快速失败`);
+          return response;
+        }
+      }
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
         return response;
       }
@@ -262,15 +287,29 @@ export function buildModelHttpError(
   errorBody: string,
 ): AiRuntimeError {
   const status = response.status;
-  const retryable = isRetryableHttpStatus(status);
+  // info 429 零额度：套餐级额度墙不可等待，标记不可重试并把响应头写入消息
+  const zeroAllowanceHeader =
+    status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+  // info 网关耗尽上游凭证属持久性失败：不进入调用层重试
+  const gatewayExhausted =
+    status === 502 && isGatewayCredentialsExhaustedBody(errorBody);
+  const retryable =
+    !gatewayExhausted && zeroAllowanceHeader === undefined && isRetryableHttpStatus(status);
   const quotaHint =
     status === 401 || status === 403 || status === 429
       ? ' (api key invalid or quota exceeded)'
       : '';
+  const zeroAllowanceNotice = zeroAllowanceHeader
+    ? ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`
+    : '';
+  // info 耗尽凭证标识可能落在响应体截断位之后：显式附加，供上层分类稳定识别
+  const gatewayExhaustedNotice = gatewayExhausted
+    ? ` gateway=${GATEWAY_CREDENTIALS_EXHAUSTED_CODE}`
+    : '';
   return new AiRuntimeError(
     `native_http_${status}`,
-    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}`,
-    errorBody.substring(0, 500),
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
+    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),

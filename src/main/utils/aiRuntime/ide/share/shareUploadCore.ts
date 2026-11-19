@@ -126,7 +126,10 @@ export async function uploadSharePackage(
 ): Promise<ShareUploadResult> {
   let opened;
   try {
-    opened = openSharePackage(input.packageText, { maxPayloadBytes: input.maxPayloadBytes });
+    opened = openSharePackage(input.packageText, {
+      maxPayloadBytes: input.maxPayloadBytes,
+      passphrase: input.passphrase,
+    });
   } catch (error) {
     if (error instanceof SharePackageError) {
       return failure({ code: error.code, error: error.message });

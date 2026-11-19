@@ -14,24 +14,37 @@ import { broadcastToYunaWindows, getYunaWindowById } from '../../../routerWin/id
 import {
   addLocalMarketplace,
   buildPluginRuntimeState,
+  getMarketplaceAutoUpdateMode,
+  getMarketplaceAutoUpdateStatus,
   getPluginPanelState,
   getProjectPluginsRoot,
   getUserPluginsRoot,
   installFromMarketplace,
-  installPluginFromDirectory,
+  installPluginFromDirectoryWithTrust,
+  listMarketplaceUpdates,
   previewPluginUpgrade,
   readPluginMcpOverrides,
   refreshMarketplaces,
   removeMarketplace,
+  reloadPluginRuntime,
+  runMarketplaceUpdates,
+  setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
   setUserPluginsRoot,
   uninstallPlugin,
   upgradeMarketplacePlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
+import {
+  cancelPluginInstallJob,
+  getPluginInstallJob,
+  listPluginInstallJobs,
+  startPluginInstallJob,
+} from '../../../aiRuntime/ide/plugins/pluginInstallJobs';
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
 export type IdePluginRpcReq = {
@@ -100,6 +113,22 @@ async function addMarketplaceByInput(input: string): Promise<{ ok: boolean; erro
   }
 }
 
+/** 校验待卸载目录位于用户/项目插件根内 */
+async function resolveUninstallDir(
+  installDir: string,
+  yunaWinId: string,
+): Promise<{ ok: true; dir: string } | { ok: false; error: string }> {
+  const userRoot = path.resolve(getUserPluginsRoot());
+  const projectRoot = await getProjectPluginsRoot(yunaWinId);
+  const resolved = path.resolve(installDir);
+  const insideUserRoot = isPathInsidePluginRoot(resolved, userRoot);
+  const insideProjectRoot = projectRoot ? isPathInsidePluginRoot(resolved, projectRoot) : false;
+  if (!insideUserRoot && !insideProjectRoot) {
+    return { ok: false, error: 'install-dir-outside-plugins-root' };
+  }
+  return { ok: true, dir: resolved };
+}
+
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -144,6 +173,40 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, imported: result.imported, failed: result.failed };
     }
 
+    // info 市场自动更新配置与最近一次执行状态
+    case 'plugins:getAutoUpdate': {
+      return { ok: true, mode: getMarketplaceAutoUpdateMode(), status: getMarketplaceAutoUpdateStatus() };
+    }
+
+    // info 设置市场自动更新模式（off/notify/auto）
+    case 'plugins:setAutoUpdate': {
+      const mode = String(payloadField(payload, 'mode') ?? '');
+      if (mode !== 'off' && mode !== 'notify' && mode !== 'auto') {
+        return { ok: false, error: 'invalid-auto-update-mode' };
+      }
+      setMarketplaceAutoUpdateMode(mode);
+      broadcastPluginsChanged();
+      return { ok: true, mode };
+    }
+
+    // info 检查市场插件更新（只读；不落盘）
+    case 'plugins:checkUpdates': {
+      const rows = await listMarketplaceUpdates(yunaWinId);
+      return { ok: true, rows };
+    }
+
+    // info 立即执行自动更新（按当前配置模式；auto 时会真实升级）
+    case 'plugins:upgradeAll': {
+      const result = await runMarketplaceUpdates({
+        yunaWinId,
+        workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+      });
+      if (result.upgraded.length > 0) {
+        broadcastPluginsChanged();
+      }
+      return { ok: true, ...result };
+    }
+
     // info 刷新市场（按名刷新：本地重定位清单；远程重新物化；名称变更自动迁移记录）
     case 'plugins:refreshMarketplace': {
       const name = String(payloadField(payload, 'name') ?? '');
@@ -178,6 +241,8 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '');
       const pluginName = String(payloadField(payload, 'pluginName') ?? '');
       const scope = String(payloadField(payload, 'scope') ?? 'user') === 'project' ? 'project' : 'user';
+      // info 未信任签名来源需用户显式确认（trust=true 后放行）
+      const allowUntrusted = payloadField(payload, 'trust') === true;
       if (!pluginName) {
         return { ok: false, error: 'invalid-install-payload' };
       }
@@ -195,6 +260,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           pluginName,
           scope,
           workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+          ...(allowUntrusted ? { allowUntrusted: true } : {}),
         });
         if (!r.ok) {
           return { ok: false, error: r.error };
@@ -209,12 +275,71 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       } catch {
         return { ok: false, error: 'plugin-source-not-found' };
       }
-      const r = await installPluginFromDirectory(sourceDir, scope, yunaWinId);
+      const r = await installPluginFromDirectoryWithTrust({
+        sourceDir,
+        scope,
+        ...(yunaWinId ? { yunaWinId } : {}),
+        ...(allowUntrusted ? { allowUntrusted: true } : {}),
+      });
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 启动安装任务（市场安装或本地目录直装；返回可轮询/可取消的 jobId）
+    case 'plugins:startInstall': {
+      const marketplaceName = String(payloadField(payload, 'marketplaceName') ?? '').trim();
+      const pluginName = String(payloadField(payload, 'pluginName') ?? '').trim();
+      const scope = String(payloadField(payload, 'scope') ?? 'user') === 'project' ? 'project' : 'user';
+      if (!pluginName) {
+        return { ok: false, error: 'invalid-install-payload' };
+      }
+      if (scope === 'project' && !(await getProjectPluginsRoot(yunaWinId))) {
+        return { ok: false, error: 'project-scope-requires-workspace' };
+      }
+      try {
+        const job = startPluginInstallJob({
+          ...(marketplaceName ? { marketplaceName } : {}),
+          pluginName,
+          scope,
+          workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
+          ...(yunaWinId ? { yunaWinId } : {}),
+          ...(payloadField(payload, 'trust') === true ? { allowUntrusted: true } : {}),
+        });
+        return { ok: true, job };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
+    // info 查询单个安装任务状态（轮询进度/终态）
+    case 'plugins:installJob': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const job = getPluginInstallJob(jobId);
+      if (!job) {
+        return { ok: false, error: 'install-job-not-found' };
+      }
+      return { ok: true, job };
+    }
+
+    // info 列出安装任务（新任务在前）
+    case 'plugins:listInstallJobs': {
+      return { ok: true, jobs: listPluginInstallJobs() };
+    }
+
+    // info 取消运行中的安装任务（阶段边界生效，提交前取消不覆盖旧版本）
+    case 'plugins:cancelInstall': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const accepted = cancelPluginInstallJob(jobId);
+      return accepted ? { ok: true } : { ok: false, error: 'install-job-not-running' };
     }
 
     // info 升级预览（dry-run：作用域解析 + 版本变更分类，不落盘）
@@ -230,6 +355,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         pluginName,
         ...(scope ? { scope } : {}),
         across: payloadField(payload, 'across') === true,
+        workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
         yunaWinId,
       });
       if (!preview.ok) {
@@ -257,6 +383,7 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         across: payloadField(payload, 'across') === true,
         workspaceRoot: (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null,
         yunaWinId,
+        ...(payloadField(payload, 'trust') === true ? { allowUntrusted: true } : {}),
       });
       if (!result.ok) {
         return { ok: false, error: result.error };
@@ -265,39 +392,88 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, installDir: result.installDir };
     }
 
-    // info 启停插件（存储偏好 + 安装元数据双写，运行态缓存失效）
+    // info 启停插件（存储偏好 + 安装元数据双写 + 运行时激活/注销；失败回滚）
     case 'plugins:setEnabled': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       const enabled = payloadField(payload, 'enabled') === true;
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
-      await setPluginEnabled(installDir, enabled, yunaWinId);
+      const result = await setPluginEnabled(installDir, enabled, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
       broadcastPluginsChanged();
       return { ok: true };
     }
 
-    // info 卸载插件（删目录 + 清记录）
+    // info 热重载插件运行时（配置变更后无需重启进程）
+    case 'plugins:reload': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const result = await reloadPluginRuntime(installDir, yunaWinId);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      broadcastPluginsChanged();
+      return { ok: true };
+    }
+
+    // info 卸载插件（删目录 + 清记录）；dryRun 只校验并返回预览结果
     case 'plugins:uninstall': {
       const installDir = String(payloadField(payload, 'installDir') ?? '');
       if (!installDir) {
         return { ok: false, error: 'invalid-install-dir' };
       }
       // info 安全校验：仅允许卸载用户/项目插件根内的目录（project 域安装的插件也要能卸载）
-      const userRoot = path.resolve(getUserPluginsRoot());
-      const projectRoot = await getProjectPluginsRoot(yunaWinId);
-      const resolved = path.resolve(installDir);
-      const insideUserRoot = resolved.startsWith(userRoot);
-      const insideProjectRoot = projectRoot ? resolved.startsWith(path.resolve(projectRoot)) : false;
-      if (!insideUserRoot && !insideProjectRoot) {
-        return { ok: false, error: 'install-dir-outside-plugins-root' };
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
       }
-      const r = await uninstallPlugin(resolved);
+      const dryRun = payloadField(payload, 'dryRun') === true;
+      const r = await uninstallPlugin(resolved.dir, { dryRun });
       if (!r.ok) {
         return { ok: false, error: r.error };
       }
-      broadcastPluginsChanged();
-      return { ok: true };
+      if (!dryRun) {
+        broadcastPluginsChanged();
+      }
+      return {
+        ok: true,
+        ...(dryRun
+          ? {
+              dryRun: true,
+              wouldDelete: r.wouldDelete === true,
+              ...(r.kept ? { kept: true } : {}),
+              ...(r.reason ? { reason: r.reason } : {}),
+            }
+          : {}),
+      };
+    }
+
+    // info 卸载预览（dry-run：引用保护/路径校验与真实卸载一致，不落盘）
+    case 'plugins:previewUninstall': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const r = await uninstallPlugin(resolved.dir, { dryRun: true });
+      if (!r.ok) {
+        return { ok: false, error: r.error };
+      }
+      return {
+        ok: true,
+        dryRun: true,
+        wouldDelete: r.wouldDelete === true,
+        ...(r.kept ? { kept: true } : {}),
+        ...(r.reason ? { reason: r.reason } : {}),
+      };
     }
 
     // info 原生目录选择（用户插件根 / 安装来源）

@@ -63,6 +63,22 @@ describe('sessionLoaderCore', () => {
     expect(seen).toEqual([{ id: 'm1', kind: 'message', timestamp: Date.parse('2026-01-01T00:00:00.000Z') }]);
   });
 
+  it('流式读取：损坏 header 降级后仍加载后续 entry 并告警', async () => {
+    jest.clearAllMocks();
+    fs.writeFileSync(
+      file,
+      `broken-header\n${JSON.stringify({ id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' })}\n`,
+      'utf-8',
+    );
+    const seen: string[] = [];
+    await visitEntriesFromFileStream(file, (entry) => seen.push(entry.id));
+    expect(seen).toEqual(['m1']);
+    expect(aiLogger.warn).toHaveBeenCalledTimes(1);
+    const warnText = String((aiLogger.warn as jest.Mock).mock.calls[0]?.[0]);
+    expect(warnText).toContain('header');
+    expect(warnText).not.toContain('broken-header');
+  });
+
   it('流式读取：载荷非法条目跳过并告警（合法条目照常 visit）', async () => {
     jest.clearAllMocks();
     await writeSessionFile(file, { threadId: 't', workspaceKey: 'w', title: 'x', createdAt: 1 }, [

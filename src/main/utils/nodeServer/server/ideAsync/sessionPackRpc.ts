@@ -37,6 +37,7 @@ function createDefaultDeps(): SessionPackRpcDeps {
     sessionRoot: path.join(userData, 'yuna-sessions'),
     foreignClaudeRoot: path.join(os.homedir(), '.claude'),
     foreignCodexRoot: path.join(os.homedir(), '.codex'),
+    transcriptsRoot: path.join(userData, 'subagent_transcripts'),
   };
 }
 

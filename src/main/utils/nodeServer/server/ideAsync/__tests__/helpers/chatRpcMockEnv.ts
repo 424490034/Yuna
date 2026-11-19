@@ -28,6 +28,11 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   readIdeUsageStatsSetting: jest.fn(() => true),
   registerSubAgentLiveTextSink: jest.fn(),
   registerSubAgentProgressSink: jest.fn(),
+  registerIdeThreadModelOverrideReader: jest.fn(),
+  registerTaskStepsProgressStore: jest.fn(),
+  cancelBtwQuestion: jest.fn(),
+  clearBtwHistory: jest.fn(),
+  readBtwBackfill: jest.fn(() => ''),
   removeSubAgentTasksForThread: jest.fn(),
   resolveIdeThreadModelRuntime: jest.fn(() => null),
   runIdeChatTurn: jest.fn(),
@@ -84,6 +89,7 @@ jest.mock('../../../../../aiRuntime/ide/chat/agentSnapshotService', () => ({
 jest.mock('../../../../../aiRuntime/ide/chat/usageStatsService', () => ({
   readAgentLineByDay: jest.fn(() => ({})),
   recordAgentLineDelta: jest.fn(),
+  purgeThreadUsage: jest.fn(() => 0),
 }));
 
 jest.mock('../../../../../aiRuntime/ide/memory/memdir', () => ({

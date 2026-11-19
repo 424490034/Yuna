@@ -12,6 +12,7 @@ import { createProfiler, type ProfileAggregate, type ProfileSpan, type Profiler 
 import { buildDebugBundle, type DebugBundle } from '../../core/debugBundleCore';
 import { buildDegradedDebugBundle } from '../../core/debugBundleStoreCore';
 import { writeDebugBundleToDir } from '../../core/debugBundleFileStore';
+import { createDebugBundleArchive } from '../../core/debugBundleArchive';
 import {
   attributeCosts,
   type CostAttributionResult,
@@ -20,6 +21,7 @@ import {
 } from '../stats/costAttributionCore';
 import { resolveTurnPrice } from './turnPriceResolution';
 import { buildUsageErrorFields } from './usageErrorCore';
+import { createUsageLedger } from './usageLedgerCore';
 import {
   IncrementalJsonlTail,
   type TailReadResult,
@@ -83,9 +85,18 @@ export interface TurnUsageInput {
   durationMs?: number;
   /** 失败时的原始错误（可选；归因事件保留截断后的错误信息） */
   error?: unknown;
+  /** 逻辑用量去重键（同一轮重入/补账只归因一次；缺省不启用去重） */
+  usageKey?: string;
 }
 
-/** 记录一轮用量并发布事件，返回成本归因结论 */
+/** 归因事件去重账本（容量覆盖长会话轮次与子代理轮次） */
+const turnUsageLedger = createUsageLedger();
+
+/**
+ * 记录一轮用量并发布事件，返回成本归因结论
+ *
+ * 带 usageKey 的重复调用只返回本次归因结果，不再重复发布归因事件。
+ */
 export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
   const errorFields = buildUsageErrorFields(input.error);
   // info 失败轮次记录错误摘要供调试包使用；成功轮次清空陈旧错误
@@ -104,6 +115,10 @@ export function recordTurnUsage(input: TurnUsageInput): CostAttributionResult {
     resolution.price ? { [input.modelId]: resolution.price } : {},
     resolution.options,
   );
+  // info 同键重复归因：只返回结论，不重复发布事件与日志
+  if (input.usageKey && !turnUsageLedger.claim(input.usageKey)) {
+    return result;
+  }
   emitRuntimeEvent('chat.usage', {
     modelId: input.modelId,
     threadId: input.threadId,
@@ -180,8 +195,16 @@ export interface RuntimeDebugBundleInput {
   errors?: readonly unknown[];
   /** 备注（可选） */
   notes?: readonly string[];
-  /** 落盘目录覆盖（命令入口显式指定时优先于环境变量） */
+  /** 输出目录（缺省回落到环境变量指定目录） */
   dir?: string;
+  /** 会话 JSONL 路径（提供时进入归档） */
+  sessionFile?: string;
+  /** 会话产物目录（提供时进入归档） */
+  artifactsDir?: string;
+  /** 日志目录（提供时按上限采集日志尾） */
+  logsDir?: string;
+  /** 是否生成 tar.gz；提供会话/日志来源时默认开启 */
+  archive?: boolean;
 }
 
 /** 是否启用调试包落盘 */
@@ -226,6 +249,27 @@ export async function writeRuntimeDebugBundle(
   } catch {
     // info 组装失败时降级为最小包，仍走统一脱敏
     bundle = buildDegradedDebugBundle({ reason: 'assemble-failed' });
+  }
+  const shouldArchive =
+    input.archive === true || Boolean(input.sessionFile || input.logsDir || input.artifactsDir);
+  if (shouldArchive) {
+    const archived = await createDebugBundleArchive({
+      dir,
+      threadId: input.threadId,
+      bundle,
+      ...(input.sessionFile ? { sessionFile: input.sessionFile } : {}),
+      ...(input.artifactsDir ? { artifactsDir: input.artifactsDir } : {}),
+      ...(input.logsDir ? { logsDir: input.logsDir } : {}),
+    });
+    if (archived.degraded) {
+      aiLogger.warn(
+        `[runtime-observability] 调试包归档降级: thread=${input.threadId} path=${archived.path ?? 'none'}`,
+      );
+    }
+    for (const warning of archived.warnings) {
+      aiLogger.warn(`[runtime-observability] 调试包归档告警: ${warning}`);
+    }
+    return archived.path;
   }
   const result = await writeDebugBundleToDir({ dir, threadId: input.threadId, bundle });
   if (result.degraded) {
