@@ -1,0 +1,1807 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-19T13:00:48.755Z",
+  "git": {
+    "commit": "54d450f7a",
+    "branch": "port/omp-phase7"
+  },
+  "reference": {
+    "verified": true,
+    "commit": "887509b77e",
+    "rootName": "oh-my-pi"
+  },
+  "summary": {
+    "counts": {
+      "total": 61,
+      "remaining": 25,
+      "delivered": 27,
+      "implemented": 27,
+      "adapted": 0,
+      "partial": 5,
+      "planned": 29,
+      "excluded": 0
+    },
+    "dispositionRate": 1,
+    "remainingDispositionRate": 1,
+    "deliveryRate": 0.4426229508196721,
+    "weightedScore": 79.3,
+    "targetScore": 97.65,
+    "targetGap": 18.35000000000001,
+    "scoreBasis": "estimated-baseline",
+    "domains": [
+      {
+        "id": "core",
+        "weight": 40,
+        "currentPercent": 100,
+        "targetPercent": 100,
+        "currentScore": 40,
+        "targetScore": 40
+      },
+      {
+        "id": "ide",
+        "weight": 25,
+        "currentPercent": 96,
+        "targetPercent": 99,
+        "currentScore": 24,
+        "targetScore": 24.75
+      },
+      {
+        "id": "browser",
+        "weight": 15,
+        "currentPercent": 92,
+        "targetPercent": 98,
+        "currentScore": 13.8,
+        "targetScore": 14.7
+      },
+      {
+        "id": "cli",
+        "weight": 10,
+        "currentPercent": 10,
+        "targetPercent": 90,
+        "currentScore": 1,
+        "targetScore": 9
+      },
+      {
+        "id": "special",
+        "weight": 10,
+        "currentPercent": 5,
+        "targetPercent": 92,
+        "currentScore": 0.5,
+        "targetScore": 9.2
+      }
+    ],
+    "assessments": [
+      {
+        "unitId": "remaining:auto-graph",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:autoresearch",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:cli",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:downloads",
+        "status": "partial",
+        "delivered": false,
+        "reasons": [
+          "缺少非空证据"
+        ]
+      },
+      {
+        "unitId": "remaining:eval",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:ida",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:job-widgets",
+        "status": "partial",
+        "delivered": false,
+        "reasons": [
+          "缺少非空证据"
+        ]
+      },
+      {
+        "unitId": "remaining:launch",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:live",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:markit",
+        "status": "partial",
+        "delivered": false,
+        "reasons": [
+          "缺少非空证据"
+        ]
+      },
+      {
+        "unitId": "remaining:ovnfs",
+        "status": "partial",
+        "delivered": false,
+        "reasons": [
+          "缺少非空证据"
+        ]
+      },
+      {
+        "unitId": "remaining:predict",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:spotlight",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:stencil",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:stream",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:subprocess",
+        "status": "partial",
+        "delivered": false,
+        "reasons": [
+          "缺少非空证据"
+        ]
+      },
+      {
+        "unitId": "remaining:tiny",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:vibe",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:cli.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:cli-commands.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:main.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:index.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:startup-splash.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:cursor.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "remaining:cursor-bridge-tools.ts",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase6:WS-S",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-W",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-C",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-D",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-T",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-U",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-V",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-BR",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-X",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-E",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-L",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-M",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-P",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-G",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-H",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-Q",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-R",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-AG",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-CM",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-AP",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-CL",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-MD",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-ST",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-GL",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-DG",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-CU",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase6:WS-PL",
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
+      },
+      {
+        "unitId": "phase7:WS-71",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-72",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-73",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-74",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-75",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-76",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-77",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-78",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      },
+      {
+        "unitId": "phase7:WS-79",
+        "status": "planned",
+        "delivered": false,
+        "reasons": [
+          "尚无本仓候选落点"
+        ]
+      }
+    ]
+  },
+  "units": [
+    {
+      "id": "remaining:auto-graph",
+      "kind": "remaining",
+      "title": "auto-graph",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/auto-graph",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:autoresearch",
+      "kind": "remaining",
+      "title": "autoresearch",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/autoresearch",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:cli",
+      "kind": "remaining",
+      "title": "cli",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/cli",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:downloads",
+      "kind": "remaining",
+      "title": "downloads",
+      "domain": "cli",
+      "status": "partial",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/downloads",
+      "localFound": [
+        "src/main/utils/filee",
+        "src/renderer/src/features/downloadFiles"
+      ],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "缺少非空证据"
+      ]
+    },
+    {
+      "id": "remaining:eval",
+      "kind": "remaining",
+      "title": "eval",
+      "domain": "core",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/eval",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:ida",
+      "kind": "remaining",
+      "title": "ida",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/ida",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:job-widgets",
+      "kind": "remaining",
+      "title": "job-widgets",
+      "domain": "cli",
+      "status": "partial",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/job-widgets",
+      "localFound": [
+        "src/renderer/src/features/waitWork"
+      ],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "缺少非空证据"
+      ]
+    },
+    {
+      "id": "remaining:launch",
+      "kind": "remaining",
+      "title": "launch",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/launch",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:live",
+      "kind": "remaining",
+      "title": "live",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/live",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:markit",
+      "kind": "remaining",
+      "title": "markit",
+      "domain": "special",
+      "status": "partial",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/markit",
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/docs"
+      ],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "缺少非空证据"
+      ]
+    },
+    {
+      "id": "remaining:ovnfs",
+      "kind": "remaining",
+      "title": "ovnfs",
+      "domain": "core",
+      "status": "partial",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/ovnfs",
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/worktree"
+      ],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "缺少非空证据"
+      ]
+    },
+    {
+      "id": "remaining:predict",
+      "kind": "remaining",
+      "title": "predict",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/predict",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:spotlight",
+      "kind": "remaining",
+      "title": "spotlight",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/spotlight",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:stencil",
+      "kind": "remaining",
+      "title": "stencil",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/stencil",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:stream",
+      "kind": "remaining",
+      "title": "stream",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/stream",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:subprocess",
+      "kind": "remaining",
+      "title": "subprocess",
+      "domain": "cli",
+      "status": "partial",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/subprocess",
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/terminal"
+      ],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "缺少非空证据"
+      ]
+    },
+    {
+      "id": "remaining:tiny",
+      "kind": "remaining",
+      "title": "tiny",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/tiny",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:vibe",
+      "kind": "remaining",
+      "title": "vibe",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/vibe",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:cli.ts",
+      "kind": "remaining",
+      "title": "cli.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/cli.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:cli-commands.ts",
+      "kind": "remaining",
+      "title": "cli-commands.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/cli-commands.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:main.ts",
+      "kind": "remaining",
+      "title": "main.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/main.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:index.ts",
+      "kind": "remaining",
+      "title": "index.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/index.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:startup-splash.ts",
+      "kind": "remaining",
+      "title": "startup-splash.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/startup-splash.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:cursor.ts",
+      "kind": "remaining",
+      "title": "cursor.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/cursor.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "remaining:cursor-bridge-tools.ts",
+      "kind": "remaining",
+      "title": "cursor-bridge-tools.ts",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "upstreamPath": "packages/coding-agent/src/cursor-bridge-tools.ts",
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": true,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase6:WS-S",
+      "kind": "phase6-workflow",
+      "title": "子代理与任务编排效率",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/subagents"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave1-swd-t.md",
+        "docs/omp1期/evidence/omp-wave5-mainline.md",
+        "docs/omp1期/evidence/omp-wave6-s10-subagent-e2e.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-W",
+      "kind": "phase6-workflow",
+      "title": "等待与异步唤醒",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/chat"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave1-swd-t.md",
+        "docs/omp1期/evidence/omp-wave4-mainline.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-C",
+      "kind": "phase6-workflow",
+      "title": "缓存/压缩/上下文",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/chat"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave2-s4-t2-c-v1.md",
+        "docs/omp1期/evidence/omp-wave5-mainline.md",
+        "docs/omp1期/evidence/omp-wave6-c8-cache-compaction.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-D",
+      "kind": "phase6-workflow",
+      "title": "会话存储与空闲维护",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/session"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave1-swd-t.md",
+        "docs/omp1期/evidence/omp-wave6-d357.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-T",
+      "kind": "phase6-workflow",
+      "title": "工具/读取/检索",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave1-swd-t.md",
+        "docs/omp1期/evidence/omp-wave2-s4-t2-c-v1.md",
+        "docs/omp1期/evidence/omp-wave6-t789.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-U",
+      "kind": "phase6-workflow",
+      "title": "辅助服务治理",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/chat"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave3-w3-c1-br1-t35-u12.md",
+        "docs/omp1期/evidence/omp-wave4-mainline.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-V",
+      "kind": "phase6-workflow",
+      "title": "Provider/传输效率",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/core"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave2-s4-t2-c-v1.md",
+        "docs/omp1期/evidence/omp-wave4-mainline.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-BR",
+      "kind": "phase6-workflow",
+      "title": "浏览器执行效率",
+      "domain": "browser",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/browser"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave3-w3-c1-br1-t35-u12.md",
+        "docs/omp1期/evidence/omp-wave4-mainline.md",
+        "docs/omp1期/evidence/omp-wave5-br7-browser-e2e.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-X",
+      "kind": "phase6-workflow",
+      "title": "观测与验收",
+      "domain": "core",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "scripts/omp-baseline"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-baseline-full.json",
+        "docs/omp1期/evidence/omp-wave6-x4-compare.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-E",
+      "kind": "phase6-workflow",
+      "title": "扩展/MCP/技能",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/ecosystem"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-e12.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-L",
+      "kind": "phase6-workflow",
+      "title": "LSP/SSH/DAP/终端",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/lsp"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-l12.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-M",
+      "kind": "phase6-workflow",
+      "title": "记忆/顾问/审查",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/memory"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-m8.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-P",
+      "kind": "phase6-workflow",
+      "title": "计划/模式/提示词/命令",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/prompts"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-p10.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-G",
+      "kind": "phase6-workflow",
+      "title": "联网/导出/分享/流规则",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-g10.md",
+        "docs/omp1期/evidence/omp-w15-g8.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-H",
+      "kind": "phase6-workflow",
+      "title": "语音/TTS/STT",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/voice"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave-h4-h6.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-Q",
+      "kind": "phase6-workflow",
+      "title": "会话包/外部导入/协作",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/collab"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-q7-session-collab.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-R",
+      "kind": "phase6-workflow",
+      "title": "配置/安全/观测/统计",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/settings"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-r9.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-AG",
+      "kind": "phase6-workflow",
+      "title": "图像/Blob/附件",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave-ag4-ag6.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-CM",
+      "kind": "phase6-workflow",
+      "title": "Git/提交",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/worktree"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-wave6-cm4-cm5.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-AP",
+      "kind": "phase6-workflow",
+      "title": "ACP/Headless/外部宿主",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/services"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w12-ap4-ap7.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-CL",
+      "kind": "phase6-workflow",
+      "title": "Cleanse/代码质量修复",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/cleanse"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w14-cl4-cl6.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-MD",
+      "kind": "phase6-workflow",
+      "title": "媒体/文档产出",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/docs"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w14-md4-md7.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-ST",
+      "kind": "phase6-workflow",
+      "title": "统计/用量/成本",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/stats"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-r8-stats.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-GL",
+      "kind": "phase6-workflow",
+      "title": "目标/长程任务",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/goals"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-gl.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-DG",
+      "kind": "phase6-workflow",
+      "title": "Doctor/运行时诊断",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/chat/doctorToolCore.ts"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-w15-dg-doctor.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-CU",
+      "kind": "phase6-workflow",
+      "title": "电脑控制/Computer Use",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/computer"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-ws-cu-unified-entry.md",
+        "docs/omp1期/evidence/omp-ws-cu-cu7-cu9.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase6:WS-PL",
+      "kind": "phase6-workflow",
+      "title": "插件生态/Plugin Runtime",
+      "domain": "ide",
+      "status": "implemented",
+      "delivered": true,
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/plugins"
+      ],
+      "localMissing": [],
+      "evidenceOk": [
+        "docs/omp1期/evidence/omp-pl7-pl9.md"
+      ],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": []
+    },
+    {
+      "id": "phase7:WS-71",
+      "kind": "phase7-workflow",
+      "title": "CLI/TUI/Headless 宿主面",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-72",
+      "kind": "phase7-workflow",
+      "title": "Eval 沙箱运行时",
+      "domain": "core",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-73",
+      "kind": "phase7-workflow",
+      "title": "浏览器引擎扩展",
+      "domain": "browser",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-74",
+      "kind": "phase7-workflow",
+      "title": "专业工具",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-75",
+      "kind": "phase7-workflow",
+      "title": "Downloads/Launch/Subprocess",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-76",
+      "kind": "phase7-workflow",
+      "title": "Graph/Stream/Live/Vibe/Widgets",
+      "domain": "cli",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-77",
+      "kind": "phase7-workflow",
+      "title": "AutoResearch/Predict/Tiny/Spotlight",
+      "domain": "special",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-78",
+      "kind": "phase7-workflow",
+      "title": "OVNFS/工作区虚拟化",
+      "domain": "core",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    },
+    {
+      "id": "phase7:WS-79",
+      "kind": "phase7-workflow",
+      "title": "对等验收与收口",
+      "domain": "core",
+      "status": "planned",
+      "delivered": false,
+      "localFound": [],
+      "localMissing": [],
+      "evidenceOk": [],
+      "evidenceMissing": [],
+      "evidenceEmpty": [],
+      "upstreamVerified": false,
+      "reasons": [
+        "尚无本仓候选落点"
+      ]
+    }
+  ],
+  "residuals": [
+    {
+      "id": "R-TUI-01",
+      "type": "形态适配",
+      "owner": "WS-71/76",
+      "closeCondition": "TUI 子域全部有等价入口与实机证据"
+    },
+    {
+      "id": "R-WEBKIT-01",
+      "type": "形态适配",
+      "owner": "WS-73",
+      "closeCondition": "Chromium/WebKit 真实页面与回退证据"
+    },
+    {
+      "id": "R-PRO-01",
+      "type": "形态适配",
+      "owner": "WS-74",
+      "closeCondition": "真实工具/不可用/拒绝三路径"
+    },
+    {
+      "id": "R-RESEARCH-01",
+      "type": "产品限制",
+      "owner": "WS-77",
+      "closeCondition": "有预算/停止/来源拒绝证据"
+    },
+    {
+      "id": "R-LOCAL-01",
+      "type": "形态适配",
+      "owner": "WS-77",
+      "closeCondition": "无模型/坏模型/超时降级证据"
+    },
+    {
+      "id": "R-OVNFS-01",
+      "type": "形态适配",
+      "owner": "WS-78",
+      "closeCondition": "虚拟/真实目录读写隔离证据"
+    },
+    {
+      "id": "R-SPOTLIGHT-01",
+      "type": "产品限制",
+      "owner": "WS-77",
+      "closeCondition": "本地排序与默认关闭证据"
+    },
+    {
+      "id": "R-CURSOR-01",
+      "type": "形态适配",
+      "owner": "WS-71",
+      "closeCondition": "可选桥关闭时主链无回归"
+    },
+    {
+      "id": "R-WS71-01",
+      "type": "范围暂缓",
+      "owner": "WS-71",
+      "closeCondition": "恢复 WS-71 并完成 CLI/TUI/Headless 命令面与实机证据"
+    },
+    {
+      "id": "R-WS76-01",
+      "type": "范围暂缓",
+      "owner": "WS-76",
+      "closeCondition": "恢复 WS-71 后完成 Graph/Stream/Live/Vibe/Widgets 证据"
+    },
+    {
+      "id": "R-EDGE-01",
+      "type": "环境/回归",
+      "owner": "WS-73/79.7",
+      "closeCondition": "真实 Edge/Chromium 启动与回退证据"
+    },
+    {
+      "id": "R-LSP-01",
+      "type": "环境/回归",
+      "owner": "79.7/六期 L",
+      "closeCondition": "已安装服务器 + 拉取诊断实测"
+    },
+    {
+      "id": "R-MODEL-SELECT-01",
+      "type": "UI/回归",
+      "owner": "79.7",
+      "closeCondition": "条目 ID 与显式模型选择证据"
+    },
+    {
+      "id": "R-BROWSER-S5-01",
+      "type": "环境/模型",
+      "owner": "WS-73.8/79.4",
+      "closeCondition": "browser 工具真实调用记录"
+    },
+    {
+      "id": "R-PERF-S1S6-01",
+      "type": "性能",
+      "owner": "79.4",
+      "closeCondition": "复跑结果与判定记录"
+    },
+    {
+      "id": "R-SSH-01",
+      "type": "平台",
+      "owner": "79.7",
+      "closeCondition": "补测证据或残余登记"
+    },
+    {
+      "id": "R-PLATFORM-CU-01",
+      "type": "平台",
+      "owner": "79.7",
+      "closeCondition": "真机证据或残余登记"
+    },
+    {
+      "id": "R-HEIC-01",
+      "type": "环境",
+      "owner": "79.7",
+      "closeCondition": "成功解码证据或残余登记"
+    },
+    {
+      "id": "R-EXTERNAL-HOST-01",
+      "type": "环境",
+      "owner": "WS-71.12/79.3",
+      "closeCondition": "外部宿主事件与 usage 证据"
+    },
+    {
+      "id": "R-ADVISOR-01",
+      "type": "模型",
+      "owner": "79.7",
+      "closeCondition": "真实模型调用证据或残余登记"
+    },
+    {
+      "id": "R-UI-WALK-01",
+      "type": "UI",
+      "owner": "79.7",
+      "closeCondition": "走查记录与问题关闭"
+    },
+    {
+      "id": "R-PKG-BASE-01",
+      "type": "不适用",
+      "owner": "79.2",
+      "closeCondition": "处置表与证据索引可复现"
+    },
+    {
+      "id": "R-CRATES-01",
+      "type": "形态适配",
+      "owner": "79.2",
+      "closeCondition": "13 个 crate 全部有去向与证据"
+    }
+  ],
+  "performance": {
+    "status": "referenced-archive",
+    "rerunRequired": true,
+    "scenarios": [
+      "S1",
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6"
+    ],
+    "note": "S7~S14 尚未定义；仅引用六期归档，未在本批次复跑"
+  }
+}
