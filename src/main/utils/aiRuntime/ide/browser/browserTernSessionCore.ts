@@ -16,6 +16,7 @@ import {
   resolveTargetFromState,
   revalidateTargetAfterReconnect,
   selectTargetFromState,
+  type TernTargetState,
 } from './browserTernSessionTargets';
 import {
   TernSessionError,
