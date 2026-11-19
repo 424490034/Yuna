@@ -77,6 +77,8 @@ export class ProToolRunner {
     }
     return new Promise<boolean>((resolve) => {
       let settled = false;
+      // 取消监听占位，供结算时移除
+      let onAbort = (): void => undefined;
       // 完成排队并移除取消监听
       const settle = (acquired: boolean): void => {
         if (settled) {
@@ -88,13 +90,13 @@ export class ProToolRunner {
       };
       const waiter: ProToolWaiter = { resolve: settle };
       // 排队期间取消：移出队列并返回未获得槽位
-      function onAbort(): void {
+      onAbort = (): void => {
         const index = this.waiters.indexOf(waiter);
         if (index >= 0) {
           this.waiters.splice(index, 1);
         }
         settle(false);
-      }
+      };
       signal?.addEventListener('abort', onAbort, { once: true });
       this.waiters.push(waiter);
     });
