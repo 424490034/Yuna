@@ -3,6 +3,7 @@
  */
 
 import type { NgramPredictor } from './ngramPredictCore';
+import type { PredictHistoryIngestResult } from './predictHistoryTypes';
 import type {
   PredictDaemonErrorResponse,
   PredictDaemonRequest,
@@ -27,6 +28,8 @@ export interface PredictDaemonHandlerContext {
   startedAt: number;
   /** 当前连接数读取 */
   connectionCount: () => number;
+  /** 可选历史增量摄取 */
+  ingestHistory?: () => PredictHistoryIngestResult;
 }
 
 /** 超时执行选项 */
@@ -87,7 +90,7 @@ export function createPredictDaemonHandler(
   context: PredictDaemonHandlerContext,
 ): (request: PredictDaemonRequest) => Promise<PredictDaemonResponse> {
   /** 生效策略 */
-  const { policy, predictor, now, startedAt, connectionCount } = context;
+  const { policy, predictor, now, startedAt, connectionCount, ingestHistory } = context;
 
   return async (request: PredictDaemonRequest): Promise<PredictDaemonResponse> => {
     if (request.op === 'ping') {
@@ -140,14 +143,18 @@ export function createPredictDaemonHandler(
       predictor.feedback(request.before, request.suggestion, request.accepted);
       return { id: request.id, ok: true, op: 'feedback' };
     }
+    /** 历史摄取数 */
+    const historyIngested = ingestHistory?.().ingested ?? 0;
     /** 待观察文本 */
     const texts = request.texts ?? [];
     for (const text of texts) {
       predictor.observe(text);
     }
-    if (texts.length > 0) {
+    /** 本次观察总数 */
+    const ingested = historyIngested + texts.length;
+    if (ingested > 0) {
       predictor.persist();
     }
-    return { id: request.id, ok: true, op: 'sync', ingested: texts.length, stats: predictor.getStats() };
+    return { id: request.id, ok: true, op: 'sync', ingested, stats: predictor.getStats() };
   };
 }
