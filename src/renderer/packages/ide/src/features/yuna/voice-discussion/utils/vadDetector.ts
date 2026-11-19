@@ -70,6 +70,8 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
   let preRollFull = false;
   /** 是否在段中 */
   let speaking = false;
+  /** 开段时预置环快照（段首回填用，开段时点固定避免环滚动污染段尾） */
+  let preRollSnapshot: Float32Array = new Float32Array(0);
   /** 当前段缓冲 */
   let segment: Float32Array = new Float32Array(0);
   /** 当前段累计语音时长（毫秒，只累计超阈帧） */
@@ -90,33 +92,49 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
     return Math.min(1, Math.sqrt(sum / Math.max(1, frame.length)));
   };
 
-  /** 清空当前段状态 */
+  /** 清空当前段状态（含预置环快照引用） */
   const clearSegment = (): void => {
     speaking = false;
+    preRollSnapshot = new Float32Array(0);
     segment = new Float32Array(0);
     speechMs = 0;
     segmentMs = 0;
     silenceMsAcc = 0;
   };
 
-  /** 预置环读出（按时间顺序拼接最近 preRollMs 音频） */
+  /** 预置环读出（按时间顺序拼接最近 preRollMs 音频）：未满读 [0..pos)，满后从写指针读 [pos..end) ++ [0..pos) */
   const drainPreRoll = (): Float32Array => {
-    const length = preRollFull ? preRollSamples : preRollPos;
-    const out = new Float32Array(length);
-    out.set(preRoll.subarray(0, length));
+    const out = new Float32Array(preRollSamples);
+    if (!preRollFull) {
+      out.set(preRoll.subarray(0, preRollPos), 0);
+      return out.subarray(0, preRollPos).slice();
+    }
+    out.set(preRoll.subarray(preRollPos), 0);
+    out.set(preRoll.subarray(0, preRollPos), preRollSamples - preRollPos);
     return out;
   };
 
-  /** 结束当前段：语音达标才回调整段 PCM（含预置环回填） */
+  /** 预置环按样本推进写入（跨帧保持时间序，环满置位并回绕写指针） */
+  const writePreRoll = (frame: Float32Array): void => {
+    for (let i = 0; i < frame.length; i += 1) {
+      preRoll[preRollPos] = frame[i];
+      preRollPos += 1;
+      if (preRollPos >= preRollSamples) {
+        preRollPos = 0;
+        preRollFull = true;
+      }
+    }
+  };
+
+  /** 结束当前段：语音达标才回调整段 PCM（段首拼开段时预置环快照） */
   const finalizeSegment = (): void => {
     if (!speaking) {
       return;
     }
     if (speechMs >= minSpeechMs && segment.length > 0) {
-      const pre = drainPreRoll();
-      const merged = new Float32Array(pre.length + segment.length);
-      merged.set(pre, 0);
-      merged.set(segment, pre.length);
+      const merged = new Float32Array(preRollSnapshot.length + segment.length);
+      merged.set(preRollSnapshot, 0);
+      merged.set(segment, preRollSnapshot.length);
       options.onSegment(merged);
     }
     clearSegment();
@@ -130,25 +148,13 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
       return;
     }
     // info 预置环无论是否在段中持续滚动，覆盖最旧样本
-    const space = Math.min(frame.length, preRollSamples);
-    const tailRoom = preRollSamples - preRollPos;
-    if (frame.length <= tailRoom) {
-      preRoll.set(frame.subarray(0, frame.length), preRollPos);
-      preRollPos += frame.length;
-    } else {
-      preRoll.set(frame.subarray(0, tailRoom), preRollPos);
-      preRoll.set(frame.subarray(tailRoom, space), 0);
-      preRollPos = frame.length - tailRoom;
-    }
-    if (preRollPos >= preRollSamples) {
-      preRollFull = true;
-      preRollPos = 0;
-    }
+    writePreRoll(frame);
     const frameMs = (frame.length * 1000) / options.sampleRate;
     if (rms >= openLevel) {
-      // info 超阈帧：开段或续段，静音计时清零
+      // info 超阈帧：开段或续段，静音计时清零；开段时快照预置环（含本帧开口前沿）
       if (!speaking) {
         speaking = true;
+        preRollSnapshot = drainPreRoll();
         segment = new Float32Array(0);
         speechMs = 0;
         segmentMs = 0;
@@ -167,18 +173,14 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
         return;
       }
     }
-    // info 单段上限：总时长（hot+静音）达到上限即强制滚段，当前帧仍 hot 则立即开新段
+    // info 单段上限：总时长（hot+静音）达到上限即强制滚段；本帧已入段缓冲，断句后不再重复追加
     const totalMs = speaking ? segmentMs + speechMs : 0;
     if (speaking && totalMs >= maxSegmentMs) {
       finalizeSegment();
       if (rms >= openLevel) {
         speaking = true;
-        segment = new Float32Array(0);
         speechMs = 0;
         segmentMs = 0;
-        silenceMsAcc = 0;
-        segment = concatSegment(segment, frame);
-        speechMs += frameMs;
         silenceMsAcc = 0;
       }
     }

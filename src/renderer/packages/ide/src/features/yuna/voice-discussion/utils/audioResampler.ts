@@ -1,79 +1,26 @@
 /**
- * 麦克风采音控制器：getUserMedia → 16k AudioContext → AudioWorklet 聚帧回传。
+ * 麦克风采音控制器：getUserMedia → AudioContext → AudioWorklet 重采样聚帧回传。
  *
- * worklet 不可用时回退 ScriptProcessor；每 64ms 一帧
- * postMessage({ pcm: Float32Array, rms: number })；stop 释放全部资源。
+ * 优先以 16k 采样率建 context（多数平台直采直通）；context 采样率不可指定或
+ * worklet 不可用时回退 ScriptProcessor（主线程线性重采样到 16k）。
+ * 每 64ms 一帧 postMessage({ pcm: Float32Array, rms: number })；stop 释放全部资源。
  */
 
+import {
+  DISCUSSION_RESAMPLER_WORKLET,
+  RESAMPLER_FRAME_SAMPLES,
+  RESAMPLER_TARGET_RATE,
+} from './resamplerWorkletSource';
+import { createResamplerState, resampleLinear } from './linearResampler';
+
 /** 目标采样率常量（16k mono） */
-export const DISCUSSION_SAMPLE_RATE = 16000;
+export const DISCUSSION_SAMPLE_RATE = RESAMPLER_TARGET_RATE;
 
 /** 聚帧时长（毫秒）——16k 下 1024 样本 */
-export const DISCUSSION_FRAME_MS = 64;
+export const DISCUSSION_FRAME_MS = (RESAMPLER_FRAME_SAMPLES * 1000) / RESAMPLER_TARGET_RATE;
 
 /** 每帧样本数（16k × 64ms） */
-export const DISCUSSION_FRAME_SAMPLES = 1024;
-
-/** AudioWorklet 处理器源码（字符串，addModule 用）：源率≠16k 时线性插值重采样，每 64ms 一帧回传 PCM+RMS */
-export const DISCUSSION_RESAMPLER_WORKLET = `
-class DiscussionResamplerProcessor extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    // info 目标帧容量（按 16k×64ms 预算，源率更高时按比例放大缓冲）
-    const ratio = sampleRate / 16000;
-    this.capacity = Math.ceil(1024 * ratio) + 1024;
-    this.buffer = new Float32Array(this.capacity);
-    this.filled = 0;
-    // info 线性插值游标：pos 为源缓冲中的浮点位置，prev/last 为跨帧插值边界样本
-    this.pos = 0;
-    this.prev = 0;
-  }
-
-  process(inputs) {
-    const input = inputs[0];
-    if (!input || input.length === 0) {
-      return true;
-    }
-    const channel = input[0];
-    if (!channel) {
-      return true;
-    }
-    for (let i = 0; i < channel.length; i += 1) {
-      this.appendSample(channel[i]);
-    }
-    this.emitFrames();
-    return true;
-  }
-
-  // info 追加一个源样本，必要时按 16k 步进线性插值产出重采样样本
-  appendSample(sample) {
-    while (this.pos >= 1 && this.filled < this.capacity) {
-      this.pos -= 1;
-      const value = this.prev + (sample - this.prev) * (1 - this.pos);
-      this.buffer[this.filled] = value;
-      this.filled += 1;
-    }
-    this.prev = sample;
-    this.pos += 1;
-  }
-
-  // info 按 1024 样本聚帧回传（源率=16k 时即为直通）
-  emitFrames() {
-    while (this.filled >= 1024) {
-      const frame = this.buffer.subarray(0, 1024).slice();
-      let sum = 0;
-      for (let i = 0; i < frame.length; i += 1) {
-        sum += frame[i] * frame[i];
-      }
-      const rms = Math.min(1, Math.sqrt(sum / frame.length));
-      this.port.postMessage({ pcm: frame, rms });
-      this.buffer.copyWithin(0, 1024, this.filled);
-      this.filled -= 1024;
-    }
-  }
-}
-registerProcessor('discussion-resampler', DiscussionResamplerProcessor);
-`;
+export const DISCUSSION_FRAME_SAMPLES = RESAMPLER_FRAME_SAMPLES;
 
 /** 采集帧回调参数 */
 export interface DiscussionCaptureFrame {
@@ -83,7 +30,7 @@ export interface DiscussionCaptureFrame {
 
 /** 采集控制器 */
 export interface DiscussionCapture {
-  /** 申请麦克风并开始采集（16k 单声道 AudioContext） */
+  /** 申请麦克风并开始采集（16k 单声道输出） */
   start: (options: DiscussionCaptureFrame) => Promise<void>;
   /** 停止并释放全部资源 */
   stop: () => Promise<void>;
@@ -133,6 +80,10 @@ export function createDiscussionCapture(): DiscussionCapture {
   let scriptNode: ScriptProcessorNode | null = null;
   /** ScriptProcessor 聚帧缓冲 */
   let scriptBuffer: Float32Array = new Float32Array(0);
+  /** ScriptProcessor 重采样状态（跨帧保持插值游标） */
+  let scriptResampler = createResamplerState();
+  /** ScriptProcessor 实际源采样率（context 建好时确定） */
+  let scriptSourceRate = RESAMPLER_TARGET_RATE;
   /** 当前帧回调 */
   let onFrameRef: ((pcm: Float32Array, rms: number) => void) | null = null;
 
@@ -153,6 +104,7 @@ export function createDiscussionCapture(): DiscussionCapture {
       source = null;
     }
     scriptBuffer = new Float32Array(0);
+    scriptResampler = createResamplerState();
     onFrameRef = null;
     const current = context;
     context = null;
@@ -172,7 +124,7 @@ export function createDiscussionCapture(): DiscussionCapture {
     }
   };
 
-  /** ScriptProcessor 回退：聚帧到 1024 样本再回调 */
+  /** ScriptProcessor 回退：源率≠16k 先线性重采样，再聚帧到 1024 样本回调 */
   const startScriptProcessor = (ctx: AudioContext): void => {
     const ctxWithScript = ctx as AudioContext & {
       createScriptProcessor: (bufferSize: number, inCh: number, outCh: number) => ScriptProcessorNode;
@@ -180,6 +132,8 @@ export function createDiscussionCapture(): DiscussionCapture {
     const node = ctxWithScript.createScriptProcessor(1024, 1, 1);
     scriptNode = node;
     scriptBuffer = new Float32Array(0);
+    scriptResampler = createResamplerState();
+    scriptSourceRate = ctx.sampleRate;
     const src = source;
     if (!src) {
       node.disconnect();
@@ -196,10 +150,13 @@ export function createDiscussionCapture(): DiscussionCapture {
       if (!cb) {
         return;
       }
-      const input = event.inputBuffer.getChannelData(0);
+      // info 源率≠目标率时先重采样到 16k（与 worklet 内算法同构）
+      const ratio = scriptSourceRate / RESAMPLER_TARGET_RATE;
+      const sourceData = event.inputBuffer.getChannelData(0);
+      const resampled = ratio === 1 ? sourceData : resampleLinear(sourceData, scriptResampler, ratio);
       let merged = scriptBuffer;
-      for (let i = 0; i < input.length; i += 1) {
-        merged = appendSample(merged, input[i]);
+      for (let i = 0; i < resampled.length; i += 1) {
+        merged = appendSample(merged, resampled[i]);
         if (merged.length >= DISCUSSION_FRAME_SAMPLES) {
           const frame = merged.slice(0, DISCUSSION_FRAME_SAMPLES);
           cb(frame, computeRms(frame));
@@ -230,16 +187,16 @@ export function createDiscussionCapture(): DiscussionCapture {
     try {
       ctx = new Ctor({ sampleRate: DISCUSSION_SAMPLE_RATE });
     } catch {
-      // info 指定采样率失败回退默认采样率（worklet 内线性重采样兜底）
+      // info 指定采样率失败回退默认采样率（采集链路内重采样到 16k）
       ctx = new Ctor();
     }
     context = ctx;
     source = ctx.createMediaStreamSource(mediaStream);
     // info 优先 AudioWorklet；addModule 失败（老浏览器）回退 ScriptProcessor
+    let workletUrl: string | null = null;
     try {
-      const workletUrl = URL.createObjectURL(new Blob([DISCUSSION_RESAMPLER_WORKLET], { type: 'application/javascript' }));
+      workletUrl = URL.createObjectURL(new Blob([DISCUSSION_RESAMPLER_WORKLET], { type: 'application/javascript' }));
       await ctx.audioWorklet.addModule(workletUrl);
-      URL.revokeObjectURL(workletUrl);
       const node = new AudioWorkletNode(ctx, 'discussion-resampler');
       workletNode = node;
       node.port.onmessage = (event: MessageEvent) => {
@@ -268,6 +225,11 @@ export function createDiscussionCapture(): DiscussionCapture {
       context = retryCtx;
       source = retryCtx.createMediaStreamSource(mediaStream);
       startScriptProcessor(retryCtx);
+    } finally {
+      // info blob URL 无论成功失败都要回收，避免内存泄漏
+      if (workletUrl) {
+        URL.revokeObjectURL(workletUrl);
+      }
     }
   };
 

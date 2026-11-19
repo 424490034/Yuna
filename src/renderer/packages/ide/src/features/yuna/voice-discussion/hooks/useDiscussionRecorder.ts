@@ -2,12 +2,14 @@
  * 语音讨论录制 hook：麦克风采音 → VAD 分句 → 整段 PCM 编码 WAV base64 回调。
  *
  * 回调 ref 镜像避免 effect 重启；卸载自动 stop 并释放资源；
- * muted 仅透传状态到回调参数（是否上行由消费方决定）。
+ * start 等待期间卸载时由 abort 守卫回收采集器，防止麦克风泄漏；
+ * muted 时仍采音但 VAD 不产段且 onLevel 不上行。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createDiscussionCapture,
+  DISCUSSION_SAMPLE_RATE,
   type DiscussionCapture,
 } from '../utils/audioResampler';
 import { createVadDetector, type VadDetector } from '../utils/vadDetector';
@@ -17,7 +19,7 @@ import { encodePcmToWavBase64 } from '../utils/wavEncoder';
 export interface DiscussionRecorderState {
   /** 是否录音中 */
   recording: boolean;
-  /** 最近错误（mapMediaError 映射的提示键，null 表示无错误） */
+  /** 最近错误（媒体错误映射的提示键，null 表示无错误） */
   error: string | null;
   /** 当前静音状态 */
   muted: boolean;
@@ -72,6 +74,8 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
   onLevelRef.current = onLevel;
   /** 停止流程重入保护 */
   const stoppingRef = useRef(false);
+  /** start 等待期间的卸载中止标记（完成路径据此回收采集器不回填 ref） */
+  const startAbortedRef = useRef(false);
 
   /** 停止录音并释放资源（flush 尾段） */
   const stop = useCallback((): void => {
@@ -88,9 +92,12 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
       // info 尾段不足静音断句时长时冲出，保证最后一句话完整上传
       vad?.flush();
     } finally {
-      void capture.stop().finally(() => {
-        stoppingRef.current = false;
-      });
+      void capture
+        .stop()
+        .catch(() => undefined)
+        .finally(() => {
+          stoppingRef.current = false;
+        });
     }
   }, []);
 
@@ -100,14 +107,15 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
       return;
     }
     setError(null);
+    startAbortedRef.current = false;
     const capture = createDiscussionCapture();
     const vad = createVadDetector({
-      sampleRate: 16000,
+      sampleRate: DISCUSSION_SAMPLE_RATE,
       onSegment: (pcm) => {
         if (mutedRef.current) {
           return;
         }
-        onSegmentRef.current(encodePcmToWavBase64(pcm, 16000));
+        onSegmentRef.current(encodePcmToWavBase64(pcm, DISCUSSION_SAMPLE_RATE));
       },
       onLevel: (rms) => {
         if (mutedRef.current) {
@@ -118,14 +126,17 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
     });
     try {
       await capture.start({
-        onFrame: (pcm, rms) => {
+        onFrame: (pcm) => {
           vad.feed(pcm);
-          // info VAD 已回调 onLevel（受 muted 门控），此处无需重复
-          void rms;
         },
       });
     } catch (err) {
       setError(mapRecorderError(err));
+      void capture.stop().catch(() => undefined);
+      return;
+    }
+    // info start 等待期间组件已卸载：直接回收采集器，不回填 ref 防止麦克风泄漏
+    if (startAbortedRef.current) {
       void capture.stop().catch(() => undefined);
       return;
     }
@@ -151,9 +162,10 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
     vadRef.current?.setInterruptMode(on);
   }, []);
 
-  /** 卸载清理：stop + 资源释放 */
+  /** 卸载清理：stop + 资源释放 + 中止未完成的 start */
   useEffect(() => {
     return () => {
+      startAbortedRef.current = true;
       const capture = captureRef.current;
       const vad = vadRef.current;
       captureRef.current = null;
@@ -167,5 +179,5 @@ export function useDiscussionRecorder({ onSegment, onLevel }: UseDiscussionRecor
     };
   }, []);
 
-  return { recording, error, muted, start, stop, setMuted, setInterruptMode };
+  return { recording, error, muted, start, setMuted, setInterruptMode, stop };
 }
