@@ -45,16 +45,18 @@ const evaluate = (origin: string | undefined, allowedOrigins?: string[]) =>
   );
 
 describe('远程扩展准入来源校验', () => {
-  it('未配置白名单时合法扩展来源通过', () => {
+  it('未配置白名单时合法扩展来源通过并提取扩展 ID', () => {
     expect(evaluate(CHROMIUM_ORIGIN)).toMatchObject({
       ok: true,
       browser: 'chromium',
       origin: CHROMIUM_ORIGIN,
+      extensionId: 'a'.repeat(32),
     });
     expect(evaluate(FIREFOX_ORIGIN)).toMatchObject({
       ok: true,
       browser: 'firefox',
       origin: FIREFOX_ORIGIN,
+      extensionId: '123e4567-e89b-42d3-a456-426614174000',
     });
   });
 

@@ -91,6 +91,8 @@ import { ElectronControlModel } from './utils/nodeServer/store/electron/control'
 import isAbsolute from 'is-absolute';
 import { systemArgvHandout } from './utils/fileType';
 import { WindowRoute } from './config/window';
+import { openDownloadOnboardingWindow } from './utils/downloadOnboarding/win';
+import { shouldOpenDownloadOnboarding } from './utils/downloadOnboarding/state';
 import { ElectronControlKey } from './utils/nodeServer/types/electron/control';
 import {
   closeWallpaper,
@@ -298,6 +300,12 @@ export const TerminalIntegrationPath = resolveHtmlPath(
   WindowRoute.TerminalIntegrationRoute,
 );
 
+// info 首次启动独立引导窗口路径
+export const DownloadOnboardingPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.DownloadOnboardingRoute,
+);
+
 // info Electron >= 42.11 下 dev 运行 app.isPackaged 可能为 true，packaged 路径需存在性校验
 const resolveAssetsRoot = (): string => {
   if (app.isPackaged) {
@@ -423,6 +431,24 @@ if (!gotTheLock) {
       // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
       // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）
       await createIdeDebugSession();
+    } else if (shouldOpenDownloadOnboarding(store)) {
+      // info 首次启动先展示独立引导窗口，完成或关闭后再进入主窗口
+      try {
+        openDownloadOnboardingWindow({
+          onCompleted: () => {
+            void createWindow();
+          },
+          onDismissed: () => {
+            void createWindow();
+          },
+        });
+      } catch (error) {
+        log.warn(
+          '[DownloadOnboarding] 独立引导窗口创建失败，直接进入主窗口:',
+          error,
+        );
+        createWindow();
+      }
     } else {
       createWindow();
     }

@@ -22,6 +22,7 @@ import {
   createPersistentTorrentStore,
   type PersistentTorrentStore,
 } from '../core/btStorage/torrentStore';
+import { createTaskVerificationStore } from '../core/btStorage/verificationStore';
 import { buildSyntheticTorrent } from '../../main/utils/aria2/utils/__tests__/helpers/torrentFactory';
 import { createFakeRpc } from './helpers/fakeRpc';
 
@@ -130,14 +131,18 @@ const createService = (
   const journal = createStorageJournal({
     filePath: path.join(fixture.root, 'data', 'storage-journal.json'),
   });
+  const verificationStore = createTaskVerificationStore({
+    filePath: path.join(fixture.root, 'data', 'bt-verification.json'),
+  });
   const service = createStorageService({
     engine: createAria2StorageEngine(fake.rpc),
     torrentStore: fixture.store,
     policy: { defaultDir: fixture.root, allowedDirs: [fixture.root] },
     journal,
+    verificationStore,
     retentionMs: 20,
   });
-  return { service, journal };
+  return { service, journal, verificationStore };
 };
 
 /** 创建移动任务假 RPC */
@@ -248,6 +253,122 @@ describe('BT 存储操作服务', () => {
       expect(snapshot.verification?.complete).toBe(true);
       expect(fake.addTorrent).not.toHaveBeenCalled();
       expect(await readFile(fixture.sourceFile, 'utf8')).toBe('abcdefgh');
+      expect(service.getVerification(OLD_GID)).toMatchObject({
+        state: 'success',
+        complete: true,
+        totalPieces: 2,
+      });
+      const reloaded = createTaskVerificationStore({
+        filePath: path.join(fixture.root, 'data', 'bt-verification.json'),
+      });
+      expect(reloaded.get(OLD_GID)).toMatchObject({
+        state: 'success',
+        complete: true,
+      });
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('重新校验失败时保留文件并持久化错误结果', async () => {
+    fixture = await createFixture();
+    await writeFile(fixture.sourceFile, 'xxxxxxxx');
+    const task = createTask(fixture.sourceDir, fixture.sourceFile);
+    const fake = createMoveRpc(fixture, task);
+    const { service } = createService(fixture, fake);
+    try {
+      const started = await service.start({ gid: OLD_GID, mode: 'recheck' });
+      const snapshot = await waitForOperation(service, started.operationId);
+      expect(snapshot.state).toBe('error');
+      expect(snapshot.verification?.complete).toBe(false);
+      expect(snapshot.verification?.invalidFiles).toContain('file.bin');
+      expect(await readFile(fixture.sourceFile, 'utf8')).toBe('xxxxxxxx');
+      expect(service.getVerification(OLD_GID)).toMatchObject({
+        state: 'error',
+        complete: false,
+      });
+      expect(fake.addTorrent).not.toHaveBeenCalled();
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('跳过文件缺失不落盘且不视为校验失败', async () => {
+    fixture = await createFixture();
+    const multi = buildSyntheticTorrent({
+      name: 'root',
+      pieceLength: 4,
+      multiFile: true,
+      files: [
+        { path: ['root', 'a.bin'], data: Buffer.from('abcd') },
+        { path: ['root', 'b.bin'], data: Buffer.from('efgh') },
+      ],
+    });
+    const sourceRoot = path.join(fixture.sourceDir, 'root');
+    await mkdir(sourceRoot, { recursive: true });
+    const firstFile = path.join(sourceRoot, 'a.bin');
+    const skippedFile = path.join(sourceRoot, 'b.bin');
+    await writeFile(firstFile, 'abcd');
+    fixture.store.save(multi.infoHash, multi.torrent.toString('base64'));
+    const task: Aria2TaskRaw = {
+      gid: OLD_GID,
+      status: 'complete',
+      dir: fixture.sourceDir,
+      infoHash: multi.infoHash,
+      bittorrent: { info: { name: 'root' } },
+      completedLength: '4',
+      totalLength: '8',
+      files: [
+        {
+          index: '1',
+          path: firstFile,
+          length: '4',
+          completedLength: '4',
+          selected: 'true',
+          uris: [],
+        },
+        {
+          index: '2',
+          path: skippedFile,
+          length: '4',
+          completedLength: '0',
+          selected: 'false',
+          uris: [],
+        },
+      ],
+    };
+    const fake = createMoveRpc(fixture, task);
+    const { service } = createService(fixture, fake);
+    try {
+      const started = await service.start({ gid: OLD_GID, mode: 'recheck' });
+      const snapshot = await waitForOperation(service, started.operationId);
+      expect(snapshot.state).toBe('success');
+      expect(snapshot.verification?.complete).toBe(true);
+      expect(snapshot.verification?.missingFiles).toEqual([]);
+      expect(snapshot.verification?.totalPieces).toBe(1);
+      expect(existsSync(skippedFile)).toBe(false);
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('任务状态不支持时拒绝重新校验', async () => {
+    fixture = await createFixture();
+    const task = {
+      ...createTask(fixture.sourceDir, fixture.sourceFile),
+      status: 'active',
+      completedLength: '1',
+      totalLength: '8',
+    };
+    const fake = createMoveRpc(fixture, task);
+    const { service } = createService(fixture, fake);
+    try {
+      await expect(
+        service.start({ gid: OLD_GID, mode: 'recheck' }),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'STORAGE_UNSUPPORTED_STATUS',
+      });
     } finally {
       service.dispose();
     }

@@ -3,7 +3,6 @@ import type { AddressInfo } from 'node:net';
 import {
   DOWNLOAD_BRIDGE_HOST,
   DOWNLOAD_BRIDGE_PORTS,
-  DOWNLOAD_BRIDGE_WS_PROTOCOL,
 } from './constants';
 import { createBridgeAuthenticator } from './bridgeAuth';
 import {
@@ -26,6 +25,7 @@ import type {
   PairStatusResult,
 } from './types';
 import { attachBridgeWebSocket } from './wsBridge';
+import { WS_SECURE_SUBPROTOCOL } from './wsSecureFrames';
 
 /** 桥接服务配置 */
 export interface DownloadBridgeServerOptions {
@@ -168,7 +168,7 @@ export class DownloadBridgeServer {
   async revokeClient(clientId: string): Promise<boolean> {
     const revoked = await this.pairing.revokeClient(clientId);
     if (revoked) {
-      this.connections.closeClient(clientId, 'revoked');
+      this.connections.closeClient(clientId);
     }
     return revoked;
   }
@@ -240,4 +240,4 @@ export class DownloadBridgeServer {
  * 生成 WebSocket 地址说明
  * @returns 子协议说明
  */
-export const getBridgeProtocol = (): string => DOWNLOAD_BRIDGE_WS_PROTOCOL;
+export const getBridgeProtocol = (): string => WS_SECURE_SUBPROTOCOL;

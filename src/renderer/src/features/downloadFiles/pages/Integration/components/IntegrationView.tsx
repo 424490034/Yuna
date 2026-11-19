@@ -1,10 +1,11 @@
 import { t } from '../../../i18n';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { PanelShell } from '../../../components/Shell/PanelShell';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { BridgeStatusCard } from './BridgeStatusCard';
 import { CliCard } from './CliCard';
+import { DesktopIntegrationCard } from './DesktopIntegrationCard';
 import { ExtensionCaptureCard } from './ExtensionCaptureCard';
 import { NativeHostCard } from './NativeHostCard';
 import { PairingCard } from './PairingCard';
@@ -13,6 +14,7 @@ import { SystemProtocolsCard } from './SystemProtocolsCard';
 import { TrustedClientsCard } from './TrustedClientsCard';
 import type { IntegrationViewProps } from '../types';
 import { Hint, PageScroll } from '../styles';
+import { resolveConfirmContent, type ConfirmAction } from './confirmContent';
 
 /**
  * 扩展集成视图
@@ -66,15 +68,26 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onInstallNativeHost,
     onUninstallNativeHost,
     onNativeHostIdChange,
+    desktopIntegration,
+    desktopIntegrationLoading,
+    desktopIntegrationInstallLoading,
+    desktopIntegrationUninstallLoading,
+    desktopIntegrationMessage,
+    onRefreshDesktopIntegration,
+    onInstallDesktopIntegration,
+    onUninstallDesktopIntegration,
   } = props;
   // 待确认的危险操作
-  const [confirmAction, setConfirmAction] = useState<
-    'native-host' | 'protocols' | null
-  >(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
   // 请求卸载原生消息主机
   const requestNativeUninstall = useCallback(() => {
     setConfirmAction('native-host');
+  }, []);
+
+  // 请求卸载 Linux 桌面集成
+  const requestDesktopUninstall = useCallback(() => {
+    setConfirmAction('desktop-integration');
   }, []);
 
   // 请求取消协议注册
@@ -86,35 +99,37 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
   const confirmTitle =
     confirmAction === 'native-host'
       ? t('Uninstall host')
-      : t('Unregister protocols');
+      : confirmAction === 'desktop-integration'
+        ? t('Uninstall desktop integration')
+        : t('Unregister protocols');
 
   // 确认文案
-  const confirmContent = useMemo(() => {
-    if (confirmAction === 'native-host') {
-      return t(
-        'Uninstall the native messaging host for all registered browsers? The extension will fall back to the local bridge.',
-      );
-    }
-    return t(
-      'Unregister system protocol handlers? yuna:// and magnet: links will no longer open the download center.',
-    );
-  }, [confirmAction]);
+  const confirmContent = resolveConfirmContent(confirmAction);
 
   // 危险操作是否处理中
   const confirmLoading =
     confirmAction === 'native-host'
       ? nativeHostUninstallLoading
-      : cliIntegrationAction === 'unregister-protocols';
+      : confirmAction === 'desktop-integration'
+        ? desktopIntegrationUninstallLoading
+        : cliIntegrationAction === 'unregister-protocols';
 
   // 确认执行危险操作
   const handleConfirm = useCallback(() => {
     if (confirmAction === 'native-host') {
       onUninstallNativeHost();
+    } else if (confirmAction === 'desktop-integration') {
+      onUninstallDesktopIntegration();
     } else if (confirmAction === 'protocols') {
       onUnregisterProtocols?.();
     }
     setConfirmAction(null);
-  }, [confirmAction, onUninstallNativeHost, onUnregisterProtocols]);
+  }, [
+    confirmAction,
+    onUninstallDesktopIntegration,
+    onUninstallNativeHost,
+    onUnregisterProtocols,
+  ]);
 
   return (
     <PanelShell
@@ -149,6 +164,17 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           onInstall={onInstallNativeHost}
           onUninstall={requestNativeUninstall}
           onIdChange={onNativeHostIdChange}
+        />
+
+        <DesktopIntegrationCard
+          status={desktopIntegration}
+          loading={desktopIntegrationLoading}
+          installLoading={desktopIntegrationInstallLoading}
+          uninstallLoading={desktopIntegrationUninstallLoading}
+          message={desktopIntegrationMessage}
+          onRefresh={onRefreshDesktopIntegration}
+          onInstall={onInstallDesktopIntegration}
+          onUninstall={requestDesktopUninstall}
         />
 
         <CliCard

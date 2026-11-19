@@ -8,6 +8,11 @@ import {
   type BridgeTaskEngineClient,
 } from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
+import {
+  parseTrustedExtensionIds,
+  TRUSTED_EXTENSION_IDS_ENV,
+} from './extensionTrust';
+import { getNativeHostStatus } from './nativeHost/status';
 import type { MdxpEngineStatus } from './mdxpTypes';
 import { PairingService } from './pairingService';
 import {
@@ -64,6 +69,32 @@ const readEngineStatus = async (): Promise<MdxpEngineStatus> => {
 };
 
 /**
+ * 读取本地桥受信扩展 ID
+ * 优先环境变量，其次原生主机清单与既有已配对客户端
+ * @param store 可信客户端存储
+ * @returns 受信扩展 ID
+ */
+const readTrustedExtensionIds = async (
+  store: TrustedClientStore,
+): Promise<string[]> => {
+  const env = (process as unknown as NodeJS.Process).env;
+  const configured = parseTrustedExtensionIds(env[TRUSTED_EXTENSION_IDS_ENV]);
+  if (configured.length > 0) {
+    return configured;
+  }
+  const result = new Set(store.list().map((client) => client.extensionId));
+  try {
+    const status = await getNativeHostStatus();
+    for (const browser of ['chrome', 'edge', 'firefox'] as const) {
+      status.extensionIds[browser].forEach((id) => result.add(id));
+    }
+  } catch {
+    // 原生主机未安装时保留既有客户端信任
+  }
+  return [...result];
+};
+
+/**
  * 启动本地下载桥
  * 重复调用安全
  */
@@ -82,7 +113,9 @@ export const startDownloadBridge = async (): Promise<void> => {
         CLIENTS_STORE_FILENAME,
       ),
     });
-    const pairing = new PairingService({ store });
+    await store.load();
+    const trustedExtensionIds = await readTrustedExtensionIds(store);
+    const pairing = new PairingService({ store, trustedExtensionIds });
     const server = new DownloadBridgeServer({
       store,
       pairing,

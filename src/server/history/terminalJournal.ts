@@ -4,7 +4,12 @@ import type {
   TerminalJournalPort,
 } from '../core/history';
 import { logWarn } from '../logger';
-import { appendJournalText, readJournalFile, rewriteJournalFile } from './terminalJournalFile';
+import {
+  appendJournalText,
+  fsyncJournalFile,
+  readJournalFile,
+  rewriteJournalFile,
+} from './terminalJournalFile';
 import {
   JOURNAL_VERSION,
   parseJournalLine,
@@ -32,6 +37,8 @@ export interface TerminalJournalStore extends TerminalJournalPort {
   markApplied(gid: string): void;
   /** 重写文件，仅保留待恢复记录 */
   compact(): void;
+  /** 将 journal 文件同步到磁盘 */
+  flush(): void;
   /** 待恢复记录数量 */
   pendingCount(): number;
 }
@@ -186,6 +193,13 @@ export const createTerminalJournal = (
   };
 
   /**
+   * 将 journal 文件同步到磁盘
+   */
+  const flush = (): void => {
+    fsyncJournalFile(resolvedPath);
+  };
+
+  /**
    * 读取待恢复记录数量
    * @returns 数量
    */
@@ -193,5 +207,13 @@ export const createTerminalJournal = (
     return ensureLoaded().size;
   };
 
-  return { load, append, appendMany, markApplied, compact, pendingCount };
+  return {
+    load,
+    append,
+    appendMany,
+    markApplied,
+    compact,
+    flush,
+    pendingCount,
+  };
 };

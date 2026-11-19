@@ -131,7 +131,10 @@ export const restoreTasks = (
 ): Map<string, RuntimeTask> => {
   const tasks = new Map<string, RuntimeTask>();
   for (const persisted of store?.load() ?? []) {
-    const interrupted = !isTerminalStatus(persisted.status);
+    const unfinished = !isTerminalStatus(persisted.status);
+    // 暂停是用户主动状态，重启后保留暂停，等待手动恢复
+    const paused = persisted.status === 'paused';
+    const interrupted = unfinished && !paused;
     tasks.set(persisted.id, {
       ...persisted,
       status: interrupted ? 'failed' : persisted.status,

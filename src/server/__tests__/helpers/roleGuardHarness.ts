@@ -123,6 +123,15 @@ const createFakeMediaService = (): MediaService => ({
   cancel: jest.fn(async () => MEDIA_TASK),
   retry: jest.fn(async () => MEDIA_TASK),
   clearFinished: jest.fn(() => 0),
+  listMergeSegments: jest.fn(async () => []),
+  mergeSegments: jest.fn(async () => ({
+    taskId: MEDIA_TASK.id,
+    outputPath: '/downloads/movie-merged.ts',
+    filename: 'movie-merged.ts',
+    segmentCount: 1,
+    inputBytes: 1,
+    outputBytes: 1,
+  })),
   ffmpegStatus: jest.fn(() => ({
     available: true,
     path: '/usr/bin/ffmpeg',

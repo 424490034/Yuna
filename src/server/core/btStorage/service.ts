@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../errors';
+import { logWarn } from '../../logger';
 import type { DirectoryPolicy } from '../types';
 import { prepareStorageContext } from './preflight';
 import { recoverStorageOperations } from './recovery';
@@ -11,6 +12,7 @@ import {
 import type {
   BtStorageJournalRecord,
   BtStorageOperationSnapshot,
+  BtTaskVerificationRecord,
   StartStorageInput,
   StartStorageResponse,
   StorageEngineClient,
@@ -18,6 +20,7 @@ import type {
   StorageOperationDeps,
   StorageRunResult,
   StorageService,
+  TaskVerificationStore,
 } from './types';
 
 /** 默认终态快照保留时长（10 分钟） */
@@ -48,6 +51,8 @@ export interface CreateStorageServiceOptions {
   policy: DirectoryPolicy;
   /** journal */
   journal: StorageJournal;
+  /** 校验结果存储，未提供时只在内存保留操作快照 */
+  verificationStore?: TaskVerificationStore;
   /** 终态快照保留时长 */
   retentionMs?: number;
 }
@@ -91,7 +96,63 @@ export const createStorageService = (
     torrentStore: options.torrentStore,
     journal: options.journal,
   };
+  const verificationStore = options.verificationStore;
   let disposed = false;
+
+  /**
+   * 持久化重新校验结果
+   * 只记录真正产生校验快照的 recheck 操作
+   * @param snapshot 操作快照
+   */
+  const persistVerification = (
+    snapshot: BtStorageOperationSnapshot,
+  ): void => {
+    if (!verificationStore || snapshot.mode !== 'recheck') {
+      return;
+    }
+    const verification = snapshot.verification;
+    if (!verification) {
+      if (snapshot.state === 'success') {
+        return;
+      }
+      verificationStore.save({
+        gid: snapshot.taskId,
+        state: snapshot.state === 'cancelled' ? 'cancelled' : 'error',
+        complete: false,
+        checkedPieces: 0,
+        totalPieces: 0,
+        validPieces: 0,
+        missingFiles: [],
+        invalidFiles: [],
+        error: snapshot.error ?? '重新校验未完成',
+        verifiedAt: Date.now(),
+      });
+      return;
+    }
+    const record: BtTaskVerificationRecord = {
+      gid: snapshot.taskId,
+      state:
+        snapshot.state === 'success'
+          ? 'success'
+          : snapshot.state === 'cancelled'
+            ? 'cancelled'
+            : 'error',
+      complete: verification.complete,
+      checkedPieces: verification.checkedPieces,
+      totalPieces: verification.totalPieces,
+      validPieces: verification.validPieces,
+      missingFiles: [...verification.missingFiles],
+      invalidFiles: [...verification.invalidFiles],
+      error: snapshot.error ?? '',
+      verifiedAt: Date.now(),
+    };
+    try {
+      verificationStore.save(record);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logWarn(`写入 BT 校验结果失败：${message}`);
+    }
+  };
 
   /**
    * 安排终态快照清理
@@ -157,6 +218,7 @@ export const createStorageService = (
       }
     } finally {
       entry.snapshot.updatedAt = Date.now();
+      persistVerification(entry.snapshot);
       pendingTasks.delete(entry.snapshot.taskId);
       scheduleRetention(entry);
     }
@@ -259,6 +321,10 @@ export const createStorageService = (
         return toSnapshot(record);
       }
       return undefined;
+    },
+
+    getVerification(gid: string): BtTaskVerificationRecord | undefined {
+      return verificationStore?.get(gid);
     },
 
     cancel(gid, operationId) {

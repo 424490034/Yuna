@@ -25,6 +25,38 @@ export type {
 export type StorageOperationState =
   BtStorageOperationSnapshot['state'];
 
+/** 持久化 BT 校验结果 */
+export interface BtTaskVerificationRecord {
+  /** 任务 GID */
+  gid: string;
+  /** 校验结束时任务状态 */
+  state: 'success' | 'error' | 'cancelled';
+  /** 文件是否完整 */
+  complete: boolean;
+  /** 已校验分片数 */
+  checkedPieces: number;
+  /** 总分片数 */
+  totalPieces: number;
+  /** 有效分片数 */
+  validPieces: number;
+  /** 缺失文件示例 */
+  missingFiles: string[];
+  /** 损坏文件示例 */
+  invalidFiles: string[];
+  /** 失败原因 */
+  error: string;
+  /** 校验完成时间 */
+  verifiedAt: number;
+}
+
+/** BT 校验结果存储 */
+export interface TaskVerificationStore {
+  /** 写入或覆盖任务校验结果 */
+  save(record: BtTaskVerificationRecord): void;
+  /** 读取任务最近一次校验结果 */
+  get(gid: string): BtTaskVerificationRecord | undefined;
+}
+
 /** 开始存储操作入参 */
 export interface StartStorageInput {
   /** 任务 GID */
@@ -131,6 +163,8 @@ export interface StorageService {
   get(gid: string, operationId: string): BtStorageOperationSnapshot | undefined;
   /** 取消操作 */
   cancel(gid: string, operationId: string): boolean;
+  /** 读取任务最近一次校验结果 */
+  getVerification(gid: string): BtTaskVerificationRecord | undefined;
   /** 恢复中断操作 */
   recoverInterrupted(): Promise<void>;
   /** 释放资源 */

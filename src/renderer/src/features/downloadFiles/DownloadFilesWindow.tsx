@@ -7,6 +7,7 @@ import MoveSize from '../../components/MoveSize';
 import { TotpVerifyGate } from '../../components/TotpVerify/TotpVerifyGate';
 import { WindowWrapperConfigProvider } from '../../providers/windowWrapperConfig';
 import { DownloadCenterNavProvider } from './providers/useDownloadCenterNav';
+import { DownloadCommandProvider } from './commands/DownloadCommandProvider';
 import { DownloaderGlobalStyle } from './styles/tokens';
 import { Sidebar } from './components/Sidebar';
 import { Content } from './layout/Content';
@@ -58,12 +59,14 @@ export const DownloadFilesWindow = () => {
               <DownloaderGlobalStyle />
               <DownloadOnboardingGate onDecline={handleDeclineOnboarding}>
                 <DownloadCenterNavProvider>
-                  <WindowBody key={locale} className="download-center-root">
-                    <Sidebar app={wnapp.action as string} size={wnapp.size} />
-                    <Content action={wnapp.action as string} />
-                    <AddTaskDialog />
-                    <WindowDropIngress />
-                  </WindowBody>
+                  <DownloadCommandProvider>
+                    <WindowBody key={locale} className="download-center-root">
+                      <Sidebar app={wnapp.action as string} size={wnapp.size} />
+                      <Content action={wnapp.action as string} />
+                      <AddTaskDialog />
+                      <WindowDropIngress />
+                    </WindowBody>
+                  </DownloadCommandProvider>
                 </DownloadCenterNavProvider>
               </DownloadOnboardingGate>
             </WindowWrapperConfigProvider>

@@ -395,6 +395,7 @@ export enum NodeIPCServerUrl {
   Aria2SaveEnginePersistence = '/aria2/advanced/engine-persistence',
 
   // 任务管理接口 - 添加任务
+  Aria2PreflightUrlTask = '/aria2/task/preflight/url',
   Aria2AddUriTask = '/aria2/task/add/uri',
   Aria2AddTorrentTask = '/aria2/task/add/torrent',
 
@@ -473,6 +474,8 @@ export enum NodeIPCServerUrl {
   Aria2MediaDownloadResume = '/aria2/media/resume',
   Aria2MediaDownloadRetry = '/aria2/media/retry',
   Aria2MediaDownloadClear = '/aria2/media/clear',
+  Aria2MediaMergeSegments = '/aria2/media/merge/segments',
+  Aria2MediaMerge = '/aria2/media/merge',
   Aria2MediaToolsInstall = '/aria2/media/tools/install',
   Aria2GetGlobalStats = '/aria2/stats/global',
   Aria2ForceShutdownEngine = '/aria2/engine/shutdown/force',
@@ -493,6 +496,7 @@ export enum NodeIPCServerUrl {
   Aria2MarkAllNotificationsRead = '/aria2/notification/read/all',
   Aria2RemoveNotification = '/aria2/notification/remove',
   Aria2ClearNotifications = '/aria2/notification/clear',
+  Aria2GetSystemNotificationStatus = '/aria2/notification/system-status',
   Aria2GetTrackerState = '/aria2/tracker/state',
   Aria2SyncTrackers = '/aria2/tracker/sync',
   Aria2SaveTrackerBlacklist = '/aria2/tracker/blacklist/save',
@@ -529,6 +533,9 @@ export enum NodeIPCServerUrl {
   DownloadBridgeNativeHostStatus = '/download-bridge/native-host/status',
   DownloadBridgeNativeHostInstall = '/download-bridge/native-host/install',
   DownloadBridgeNativeHostUninstall = '/download-bridge/native-host/uninstall',
+  DownloadBridgeDesktopIntegrationStatus = '/download-bridge/desktop-integration/status',
+  DownloadBridgeDesktopIntegrationInstall = '/download-bridge/desktop-integration/install',
+  DownloadBridgeDesktopIntegrationUninstall = '/download-bridge/desktop-integration/uninstall',
 
   // info LTC歌词转换工具相关接口
   LTCCallTool = '/ltc/call/tool',

@@ -97,19 +97,19 @@ describe('Headless 媒体任务控制', () => {
     await store.flush?.();
   });
 
-  it('重启时中断任务标记为失败', async () => {
-    const file = join(root, 'interrupted.json');
+  it('重启时用户暂停任务保持暂停', async () => {
+    const file = join(root, 'paused.json');
 
     const store = createJsonMediaTaskStore(file);
     const persisted: PersistedMediaTask = {
-      id: 'interrupted-task',
+      id: 'paused-task',
       ownerId: 'operator',
       url: 'https://cdn.example.com/movie.m3u8',
       kind: 'hls',
       dir: root,
       filename: 'movie.mp4',
       outputPath: join(root, 'movie.mp4'),
-      status: 'downloading',
+      status: 'paused',
       progress: 30,
       downloadedBytes: 100,
       totalBytes: 0,
@@ -126,9 +126,9 @@ describe('Headless 媒体任务控制', () => {
     await store.save([persisted]);
     await store.flush?.();
     const service = createMediaHarness(root, { store }).service;
-    const restored = service.get('interrupted-task');
-    expect(restored?.status).toBe('failed');
-    expect(restored?.interrupted).toBe(true);
+    const restored = service.get('paused-task');
+    expect(restored?.status).toBe('paused');
+    expect(restored?.interrupted).toBeUndefined();
     await store.flush?.();
   });
 

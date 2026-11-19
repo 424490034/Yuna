@@ -3,8 +3,10 @@
  */
 import { HttpError } from '../core/errors';
 import {
+  assertAria2ProxyUrl,
   createDefaultSettings,
   mergeSettings,
+  normalizeNoProxy,
   normalizeProxyUrl,
   normalizeTrackers,
   parseTrackerText,
@@ -60,6 +62,7 @@ describe('server settings validation', () => {
       'not-a-url',
       'http://',
       'http://127.0.0.1:7890\n',
+      'http://127.0.0.1:0',
     ];
     for (const proxy of proxies) {
       expect(() => normalizeProxyUrl(proxy)).toThrow(HttpError);
@@ -185,10 +188,14 @@ describe('server settings validation', () => {
       trackers: ['udp://tracker.example:6969/announce'],
     };
     expect(
-      mergeSettings(current, { proxyUrl: 'socks5://127.0.0.1:1080' }),
+      mergeSettings(current, {
+        proxyUrl: 'http://127.0.0.1:7890',
+        noProxy: 'localhost,192.168.1.0/24',
+      }),
     ).toEqual({
       ...defaults,
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost,192.168.1.0/24',
       trackers: ['udp://tracker.example:6969/announce'],
     });
     expect(mergeSettings(current, { trackers: [] })).toEqual({
@@ -425,5 +432,32 @@ describe('server settings validation', () => {
         notifications: { unreadPolicy: { byDefault: 1 } } as never,
       }),
     ).toThrow(HttpError);
+  });
+
+  it('aria2 代理协议边界：拒绝 SOCKS5 并放行 HTTP/HTTPS', () => {
+    expect(() => assertAria2ProxyUrl('http://127.0.0.1:7890')).not.toThrow();
+    expect(() => assertAria2ProxyUrl('https://proxy.example:8443')).not.toThrow();
+    expect(() => assertAria2ProxyUrl('socks5://127.0.0.1:1080')).toThrow(
+      'aria2 1.36 不支持 SOCKS5/SOCKS5H 代理',
+    );
+  });
+
+  it('no-proxy 列表校验域名与网段', () => {
+    expect(normalizeNoProxy('localhost,192.168.1.0/24')).toBe(
+      'localhost,192.168.1.0/24',
+    );
+    expect(() => normalizeNoProxy('http://example.com')).toThrow(HttpError);
+    expect(() => normalizeNoProxy(1 as unknown as string)).toThrow(HttpError);
+  });
+
+  it('非法代理错误信息不泄露认证凭据', () => {
+    try {
+      normalizeProxyUrl('http://user:secret@');
+      throw new Error('expected invalid proxy');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).not.toContain('secret');
+      expect(message).toContain('***');
+    }
   });
 });

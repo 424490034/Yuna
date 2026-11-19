@@ -1,4 +1,5 @@
 import { localized } from '../../i18n';
+import { DOWNLOAD_LOCALES } from '../../../../../../shared/download/locales';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
@@ -8,6 +9,7 @@ import {
   Gauge,
   Globe2,
   Info,
+  Keyboard,
   Network,
   Palette,
   Router,
@@ -24,7 +26,8 @@ export type SettingFieldType =
   | 'number'
   | 'switch'
   | 'select'
-  | 'folder';
+  | 'folder'
+  | 'time';
 
 /** 设置字段 */
 export interface SettingField {
@@ -114,6 +117,9 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
           { key: 'notify-in-app-on-error', readKey: 'notify-in-app-on-error', label: "In-app failure notification", desc: "Record task failures in the notification center", type: 'switch', source: 'user' },
           { key: 'notify-on-complete', readKey: 'notify-on-complete', label: "System completion notification", desc: "Show a system notification when a task completes", type: 'switch', source: 'user' },
           { key: 'notify-on-error', readKey: 'notify-on-error', label: "System failure notification", desc: "Show a system notification when a task fails or the engine errors", type: 'switch', source: 'user' },
+          { key: 'notification-quiet-hours-enabled', readKey: 'notification-quiet-hours-enabled', label: "Enable quiet hours", desc: "Skip system popups during the range below; in-app notifications are still recorded", type: 'switch', source: 'user' },
+          { key: 'notification-quiet-hours-start', readKey: 'notification-quiet-hours-start', label: "Quiet hours start", desc: "24-hour time, for example 23:00", type: 'time', source: 'user' },
+          { key: 'notification-quiet-hours-end', readKey: 'notification-quiet-hours-end', label: "Quiet hours end", desc: "Ranges where the end is earlier than the start cross midnight", type: 'time', source: 'user' },
           { key: 'auto-detect-proxy', readKey: 'auto-detect-proxy', label: "Auto-detect system proxy", desc: "Update the download engine proxy from system proxy settings", type: 'switch', source: 'user' },
           { key: 'keep-seeding', readKey: 'keep-seeding', label: "Keep seeding", desc: "Keep uploading after the download completes; takes effect after the engine restarts", type: 'switch', source: 'user' },
           { key: 'resume-all-when-app-launched', readKey: 'resume-all-when-app-launched', label: "Resume tasks on startup", desc: "Automatically resume unfinished tasks when the app starts", type: 'switch', source: 'user' },
@@ -168,10 +174,10 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
             desc: "Switch the display language immediately",
             type: 'select',
             source: 'user',
-            options: [
-              { label: "简体中文", value: 'zh-CN' },
-              { label: 'English', value: 'en' },
-            ],
+            options: DOWNLOAD_LOCALES.map((locale) => ({
+              label: locale.nativeLabel,
+              value: locale.value,
+            })),
           },
           {
             key: 'accent-color',
@@ -274,6 +280,13 @@ export const SETTING_CARDS: SettingCardDef[] = localized([
     title: "Download directories",
     desc: "Manage favorite and recent download directories",
     icon: FolderOpen,
+    groups: [],
+  },
+  {
+    id: 'shortcuts',
+    title: "Keyboard shortcuts",
+    desc: "View, rebind and restore download center commands",
+    icon: Keyboard,
     groups: [],
   },
   {

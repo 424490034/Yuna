@@ -48,8 +48,8 @@ export interface VerifyIdTokenInput {
   issuer: string;
   /** 客户端 ID */
   clientId: string;
-  /** 期望随机数 */
-  nonce: string;
+  /** 期望随机数，刷新流程可不传 */
+  nonce?: string;
   /** 当前时间 */
   now?: number;
   /** 允许时钟偏移 */
@@ -197,7 +197,7 @@ export const verifyIdToken = async (
   ) {
     throw new OidcError('OIDC_ID_TOKEN_NBF', 'ID Token 尚未生效');
   }
-  if (claims.nonce !== input.nonce) {
+  if (input.nonce !== undefined && claims.nonce !== input.nonce) {
     throw new OidcError('OIDC_ID_TOKEN_NONCE', 'ID Token 随机数不匹配');
   }
   return {

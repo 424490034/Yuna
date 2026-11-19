@@ -4,6 +4,7 @@ import type {
   ProxySettings,
   ProxyValidationResult,
 } from '../../../../main/utils/aria2/proxy';
+import { redactProxyUrl } from '../../../../main/utils/aria2/proxy/serializers';
 import type { ImportSystemProxyResponse } from '../../../../main/utils/nodeServer/server/aria2/config/importSystemProxy';
 import type { GetAppliedProxyResponse } from '../../../../main/utils/nodeServer/server/aria2/config/getAppliedProxy';
 import type { ValidateProxyRequest } from '../../../../main/utils/nodeServer/server/aria2/config/validateProxy';
@@ -15,6 +16,7 @@ export type {
   GetAppliedProxyResponse,
   ValidateProxyRequest,
 };
+export { redactProxyUrl };
 
 /** 导入系统代理 */
 export const useImportSystemProxy = () =>

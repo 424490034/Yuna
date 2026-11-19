@@ -24,6 +24,7 @@ import { DownloaderButton } from '../../../components/ui/Button';
 import { Spinner } from '../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../styles/tokens';
 import { normalizeLocale, useI18n } from '../../../i18n';
+import { DEFAULT_DOWNLOAD_LOCALE } from '../../../../../../../shared/download/locales';
 import { useDownloadAppearancePreferences } from '../../../providers/DownloadAppearancePreferences';
 import type { SettingCardDef, SettingField } from '../constants';
 import { RESTART_KEYS } from '../constants';
@@ -33,11 +34,13 @@ import { NatDiagnosticsPanel } from './NatDiagnosticsPanel';
 import { GeoIpPanel } from './GeoIpPanel';
 import { MediaToolsPanel } from './MediaToolsPanel';
 import { DirectorySettingsPanel } from './DirectorySettingsPanel';
+import { ShortcutSettingsPanel } from './ShortcutSettingsPanel';
 import { NetworkStatusPanel } from './NetworkStatusPanel';
 import { SpeedLimitSettingsPanel } from './SpeedLimitSettingsPanel';
 import { ProxySettingsPanel } from './ProxySettingsPanel';
 import { AdvancedSettingsPanel } from './AdvancedSettingsPanel';
 import { AboutContent } from './AboutContent';
+import { SystemNotificationStatusCard } from './SystemNotificationStatusCard';
 
 /** 主体 */
 const Body = styled.div`
@@ -163,6 +166,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
     'proxy',
     'mediaTools',
     'directories',
+    'shortcuts',
   ].includes(card?.id ?? '');
 
   // 打开时加载偏好
@@ -188,7 +192,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         } else if (field.type === 'number') {
           next[field.key] = parseConfigNumber(raw);
         } else if (field.key === 'locale') {
-          next[field.key] = normalizeLocale(raw) ?? 'zh-CN';
+          next[field.key] = normalizeLocale(raw) ?? DEFAULT_DOWNLOAD_LOCALE;
         } else {
           next[field.key] = raw === undefined ? '' : String(raw);
         }
@@ -274,9 +278,9 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           if (Object.is(value, previous)) {
             return;
           }
-          // 空数字不写入，避免把引擎配置写成空字符串
+          // 空数字与空时间不写入，避免覆盖为无效配置
           if (
-            field.type === 'number' &&
+            (field.type === 'number' || field.type === 'time') &&
             (value === '' || value === undefined || value === null)
           ) {
             return;
@@ -428,6 +432,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             <Spinner $size={14} /> {t("Loading settings...")}
           </div>
         ) : null}
+        {card?.id === 'general' ? <SystemNotificationStatusCard /> : null}
         {card?.id === 'about' ? (
           <AboutContent engineVersion={versionResult.data?.version ?? '—'} />
         ) : null}
@@ -438,6 +443,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         {card?.id === 'proxy' ? <ProxySettingsPanel /> : null}
         {card?.id === 'mediaTools' ? <MediaToolsPanel /> : null}
         {card?.id === 'directories' ? <DirectorySettingsPanel /> : null}
+        {card?.id === 'shortcuts' ? <ShortcutSettingsPanel /> : null}
         {card?.id === 'network' ? <NetworkStatusPanel /> : null}
         {card?.id === 'advanced' ? <AdvancedSettingsPanel /> : null}
         {!customCard
@@ -557,6 +563,17 @@ const FieldControl: React.FC<FieldControlProps> = ({
         value={String(value ?? '')}
         disabled={disabled}
         onChange={(next) => onChange(next ?? '')}
+      />
+    );
+  }
+
+  if (field.type === 'time') {
+    return (
+      <DownloaderInput
+        type="time"
+        disabled={disabled}
+        value={String(value ?? '')}
+        onChange={(event) => onChange(event.target.value)}
       />
     );
   }

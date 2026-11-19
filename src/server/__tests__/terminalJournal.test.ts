@@ -126,6 +126,17 @@ describe('terminal journal', () => {
     expect(loaded.corruptLines).toBe(0);
   });
 
+  it('关闭前 flush 将待恢复记录同步到磁盘', async () => {
+    const journal = createTerminalJournal(journalFile);
+    const entry = createEntry('flush-entry', Date.now());
+    journal.append(entry);
+    journal.flush();
+
+    const raw = await fs.readFile(journalFile, 'utf8');
+    expect(raw).toContain('"gid":"flush-entry"');
+    expect(createTerminalJournal(journalFile).pendingCount()).toBe(1);
+  });
+
   it('尾部截断后追加不会污染新记录', async () => {
     await fs.mkdir(path.dirname(journalFile), { recursive: true });
     await fs.writeFile(journalFile, '{"version":1', 'utf8');

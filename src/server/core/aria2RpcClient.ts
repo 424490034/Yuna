@@ -145,6 +145,8 @@ export class Aria2RpcClient {
   private readonly timeoutMs: number;
   /** 请求自增 ID */
   private nextId = 1;
+  /** 进行中的请求控制器 */
+  private readonly activeControllers = new Set<AbortController>();
 
   constructor(options: Aria2RpcClientOptions) {
     this.url = options.url;
@@ -170,6 +172,7 @@ export class Aria2RpcClient {
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
     const id = `${Date.now()}-${this.nextId++}`;
     const controller = new AbortController();
+    this.activeControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
@@ -214,7 +217,18 @@ export class Aria2RpcClient {
       throw new Aria2RpcError(toRpcMessage(error));
     } finally {
       clearTimeout(timer);
+      this.activeControllers.delete(controller);
     }
+  }
+
+  /**
+   * 终止全部进行中的 RPC 请求
+   */
+  close(): void {
+    for (const controller of this.activeControllers) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
   }
 
   /**

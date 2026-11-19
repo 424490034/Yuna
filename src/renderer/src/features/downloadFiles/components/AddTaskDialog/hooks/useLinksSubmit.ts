@@ -7,14 +7,20 @@ import { useMessage } from '../../../../../hooks/useMessage';
 import { interpretContainer } from '../inputParsers';
 import { resolveMediaKindFromUrl } from '../mediaUrl';
 import { useMediaSubmit } from './useMediaSubmit';
-import { buildLinkPlan, summarizeLinkSubmission } from '../submission';
+import {
+  applyPreflightOverrides,
+  buildLinkPlan,
+  summarizeLinkSubmission,
+} from '../submission';
 import type {
+  LinkPreflightOverride,
   LinkRequestOptions,
   LinkSubmissionRequest,
   LinkSubmissionResult,
 } from '../submission';
 import type { AddTaskFormValues } from '../types';
 import { toLines } from '../utils';
+import { validateHeaderLine } from '../structuredLines';
 import {
   findLinkConflictCandidates,
   toLinkConflict,
@@ -30,9 +36,15 @@ export interface UseLinksSubmitParams {
   uriOwners: ReadonlyMap<string, DownloadTaskView>;
   /** InfoHash 归属映射 */
   hashOwners: ReadonlyMap<string, DownloadTaskView>;
+  /** 直链预检覆盖配置 */
+  preflightOverrides?: ReadonlyMap<string, LinkPreflightOverride>;
   /** 提交成功的回调 */
   onSubmitted: () => void;
 }
+
+/** 空预检覆盖配置 */
+const EMPTY_PREFLIGHT_OVERRIDES: ReadonlyMap<string, LinkPreflightOverride> =
+  new Map();
 
 /** 链接提交结果 */
 export interface UseLinksSubmitResult {
@@ -171,6 +183,7 @@ export const useLinksSubmit = ({
   form,
   uriOwners,
   hashOwners,
+  preflightOverrides = EMPTY_PREFLIGHT_OVERRIDES,
   onSubmitted,
 }: UseLinksSubmitParams): UseLinksSubmitResult => {
   const message = useMessage();
@@ -260,6 +273,17 @@ export const useLinksSubmit = ({
       const downloadLines = lines.filter(
         (line) => !(line.valid && resolveMediaKindFromUrl(line.url) !== null),
       );
+      // 预检选择跳过的地址不进入提交计划
+      const effectiveDownloadLines = downloadLines.filter(
+        (line) => !preflightOverrides.get(line.url)?.skip,
+      );
+      const headerLines = toLines(values.headers);
+      if (headerLines.some((line) => validateHeaderLine(line) !== null)) {
+        const notice = t('Header name is invalid; use Name: value');
+        setError(notice);
+        message.error(notice);
+        return false;
+      }
       const containerHeaders = container?.headers ?? {};
       const genericHeaders = Object.entries(containerHeaders)
         .filter(([name]) => !CORE_HEADERS.has(name.toLowerCase()))
@@ -272,16 +296,23 @@ export const useLinksSubmit = ({
         referer: values.referer || getHeader(containerHeaders, 'referer'),
         allProxy: values.allProxy || container?.proxy,
         cookie: values.cookie || getHeader(containerHeaders, 'cookie'),
-        headers: [...toLines(values.headers), ...genericHeaders],
+        headers: [...headerLines, ...genericHeaders],
         authorization:
           values.authorization || getHeader(containerHeaders, 'authorization'),
       };
-      const plan = buildLinkPlan({
-        lines: downloadLines,
+      const basePlan = buildLinkPlan({
+        lines: effectiveDownloadLines,
         activeUris: new Set(),
         filename: values.filename || container?.filename,
         options,
       });
+      const plan = {
+        ...basePlan,
+        requests: applyPreflightOverrides(
+          basePlan.requests,
+          preflightOverrides,
+        ),
+      };
       const extraPlan = buildLinkPlan({
         lines: extraLines,
         activeUris: new Set(),
@@ -291,7 +322,11 @@ export const useLinksSubmit = ({
       // 逐字段收集冲突候选，同一字段同一地址只保留一个
       const seenConflicts = new Set<string>();
       const conflicts = [
-        ...findLinkConflictCandidates(downloadLines, uriOwners, hashOwners).map(
+        ...findLinkConflictCandidates(
+          effectiveDownloadLines,
+          uriOwners,
+          hashOwners,
+        ).map(
           (candidate) => ({
             candidate,
             field: 'urls' as LinkField,
@@ -480,6 +515,7 @@ export const useLinksSubmit = ({
     hashOwners,
     message,
     onSubmitted,
+    preflightOverrides,
     submitMedia,
     uriOwners,
   ]);

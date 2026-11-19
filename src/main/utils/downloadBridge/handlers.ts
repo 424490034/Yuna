@@ -143,6 +143,11 @@ export {
   downloadBridgeNativeHostStatus,
   downloadBridgeNativeHostUninstall,
 } from './nativeHost/handlers';
+export {
+  downloadBridgeDesktopIntegrationInstall,
+  downloadBridgeDesktopIntegrationStatus,
+  downloadBridgeDesktopIntegrationUninstall,
+} from './desktopIntegration/handlers';
 
 /**
  * 读取桥接状态

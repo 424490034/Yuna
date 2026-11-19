@@ -12,6 +12,8 @@ export interface PairHelloContext {
   pairNonce: string;
   /** 已验证来源 */
   verifiedOrigin: string;
+  /** 来源对应扩展 ID */
+  expectedExtensionId: string;
   /** 来源对应浏览器 */
   browser: BridgeBrowser;
   /** 服务实例标识 */
@@ -55,6 +57,10 @@ export const handlePairHello = (
     return { ok: false, code: 'unsupportedVersion' };
   }
   if (frame.browser !== context.browser) {
+    return { ok: false, code: 'protocolViolation' };
+  }
+  // 声明的扩展 ID 必须与已验证来源绑定，拒绝伪造身份
+  if (frame.claimedExtensionId !== context.expectedExtensionId) {
     return { ok: false, code: 'protocolViolation' };
   }
   const begin = context.pairingCodes.claim(context.sessionId);

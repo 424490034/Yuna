@@ -4,6 +4,7 @@ export * from './serializers';
 export * from './bypass';
 export * from './systemProxy';
 export * from './validation';
+export * from './failure';
 export * from './appliedProxyPolicy';
 export * from './bridgeManager';
 export * from './applier';

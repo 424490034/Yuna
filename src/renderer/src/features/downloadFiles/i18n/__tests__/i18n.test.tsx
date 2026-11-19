@@ -5,7 +5,13 @@ import { UrlDiagnostics } from '../../components/AddTaskDialog/UrlDiagnostics';
 import { IntegrationView } from '../../pages/Integration/components/IntegrationView';
 import { SETTING_CARDS } from '../../pages/Settings/constants';
 import type { IntegrationViewProps } from '../../pages/Integration/types';
-import { DownloadI18nProvider, setCurrentLocale, t, useI18n } from '../index';
+import {
+  DownloadI18nProvider,
+  createTranslate,
+  setCurrentLocale,
+  t,
+  useI18n,
+} from '../index';
 import { messagesEn } from '../messages.en';
 import { messagesZhCN } from '../messages.zh-CN';
 
@@ -59,6 +65,14 @@ const integrationProps: IntegrationViewProps = {
   onInstallNativeHost: jest.fn(),
   onUninstallNativeHost: jest.fn(),
   onNativeHostIdChange: jest.fn(),
+  desktopIntegration: null,
+  desktopIntegrationLoading: false,
+  desktopIntegrationInstallLoading: false,
+  desktopIntegrationUninstallLoading: false,
+  desktopIntegrationMessage: null,
+  onRefreshDesktopIntegration: jest.fn(),
+  onInstallDesktopIntegration: jest.fn(),
+  onUninstallDesktopIntegration: jest.fn(),
 };
 
 /** 语言切换测试组件 */
@@ -97,6 +111,15 @@ describe('downloadFiles i18n', () => {
     expect(t('Verified {0}/{1}', { '0': 3, '1': 10 })).toBe('已校验 3/10');
     expect(t('Line {0}')).toBe('第 {0} 行');
     expect(t('Unmapped key')).toBe('Unmapped key');
+  });
+
+  it('缺失翻译时明确回退到文案键', () => {
+    expect(createTranslate('en')('Missing translation key')).toBe(
+      'Missing translation key',
+    );
+    expect(createTranslate('zh-CN')('Missing translation key')).toBe(
+      'Missing translation key',
+    );
   });
 
   it('切换语言时实时刷新并持久化', () => {

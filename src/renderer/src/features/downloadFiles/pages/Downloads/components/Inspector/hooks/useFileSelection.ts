@@ -44,6 +44,8 @@ export interface UseFileSelectionResult {
   visibleSize: number;
   /** 已选数量 */
   selectedCount: number;
+  /** 跳过数量 */
+  skippedCount: number;
   /** 切换单个文件 */
   toggleFile: (index: number) => void;
   /** 全选或取消全选当前筛选文件 */
@@ -215,6 +217,7 @@ export const useFileSelection = ({
     totalSize,
     visibleSize,
     selectedCount: selected.length,
+    skippedCount: Math.max(0, files.length - selected.length),
     toggleFile,
     toggleAllVisible,
     invertVisible,

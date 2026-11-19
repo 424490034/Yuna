@@ -27,10 +27,11 @@
 | `server-settings.json` | 代理、Tracker、限速、NAT、GeoIP、通知偏好 |
 | `server-history.json` / `server-history.db` | 历史 JSON 与 SQLite 库 |
 | `media-tasks.json` | 媒体任务状态 |
+| `terminal-finalize-journal.jsonl` | 任务终态 durable journal |
 | `operator-token` | 操作员令牌 |
 | `device-tokens.json` | 设备令牌摘要 |
 | `auth-users.json` | 用户与角色 |
-| `auth-sessions.json` | 会话摘要 |
+| `auth-sessions.json` | 会话摘要与 OIDC id/refresh token（文件权限 0600，备份默认排除认证数据） |
 | `audit.jsonl` | 审计日志 |
 | `plugins/` | 插件包、状态、插件数据与秘密 |
 | `backups/` | 离线备份归档 |
@@ -71,3 +72,12 @@ POSIX 平台敏感文件以 `0600`、目录以 `0700` 权限写入；Windows 依
 2. 核对安装包、镜像、NAS 包与 CLI 的隐私说明版本一致。
 3. 确认日志、诊断包与备份不包含令牌、密钥、Cookie 或私网地址。
 4. 确认卸载与删除说明覆盖桌面端、Docker、NAS 与 CLI。
+5. 确认发布物料中的 SBOM、许可证清单与物料清单不包含用户数据、令牌、Cookie 或私网地址。
+6. 本文当前不放进桌面安装包或镜像的 `legal/` 目录；对外发布时需在发布页同步同一版本，并按 [`docs/download-center-release.md`](./download-center-release.md) 的归档步骤决定是否纳入物料清单校验。
+
+## 8. 相关文档
+
+- 安装、部署、备份恢复与日志导出：[`docs/download-center-operations.md`](./download-center-operations.md)
+- 发布物料与数据路径核对：[`docs/download-center-release.md`](./download-center-release.md)
+- 安全边界与接受风险：[`docs/download-center-security.md`](./download-center-security.md)
+- 常见问题与排障：[`docs/download-center-faq.md`](./download-center-faq.md)

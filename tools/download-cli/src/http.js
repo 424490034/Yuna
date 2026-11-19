@@ -104,7 +104,13 @@ export function createClient({
     }
 
     if (!response.ok) {
+      // 兼容顶层错误字段与 Headless 的 error 包裹结构
+      const nested =
+        payload && typeof payload === 'object' && payload.error
+          ? payload.error
+          : undefined;
       const message =
+        (nested && typeof nested.message === 'string' && nested.message) ||
         (payload &&
           typeof payload === 'object' &&
           typeof payload.message === 'string' &&
@@ -113,6 +119,7 @@ export function createClient({
         response.statusText ||
         `HTTP ${response.status}`;
       const code =
+        (nested && typeof nested.code === 'string' && nested.code) ||
         (payload &&
           typeof payload === 'object' &&
           typeof payload.code === 'string' &&
@@ -139,6 +146,8 @@ export function createClient({
   return {
     baseUrl,
     request,
+    get: (pathname, options = {}) =>
+      request(pathname, { ...options, method: 'GET' }),
     post: (pathname, body, options = {}) =>
       request(pathname, { ...options, method: 'POST', body }),
   };

@@ -29,6 +29,8 @@ export interface PairHandshakeDeps {
   pairNonce: string;
   /** 已验证来源 */
   verifiedOrigin: string;
+  /** 来源对应扩展 ID */
+  expectedExtensionId: string;
   /** 来源对应浏览器 */
   browser: BridgeBrowser;
   /** 服务实例标识 */
@@ -136,6 +138,7 @@ export class PairHandshake {
     const result = handlePairHello(body, {
       pairNonce: this.deps.pairNonce,
       verifiedOrigin: this.deps.verifiedOrigin,
+      expectedExtensionId: this.deps.expectedExtensionId,
       browser: this.deps.browser,
       instanceId: this.deps.instanceId,
       pairingCodes: this.deps.pairingCodes,

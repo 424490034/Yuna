@@ -21,6 +21,8 @@ export interface ShutdownOrchestratorOptions {
   timeoutMs?: number;
   /** 进程退出函数，测试可注入 */
   exit?: (code: number) => void;
+  /** 强制退出前清理回调，用于终止悬挂子进程 */
+  onForceExit?: () => void;
 }
 
 /** 关闭编排器 */
@@ -103,6 +105,11 @@ export const createShutdownOrchestrator = (
     logInfo(`received ${signal}, shutting down`);
     const timer = setTimeout(() => {
       logWarn(`shutdown timed out after ${timeoutMs}ms, forcing exit`);
+      try {
+        options.onForceExit?.();
+      } catch (error) {
+        logError(`shutdown force cleanup failed: ${toMessage(error)}`);
+      }
       finish(1);
     }, timeoutMs);
     timer.unref();

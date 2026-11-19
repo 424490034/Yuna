@@ -22,6 +22,7 @@
 | 没有收到通知 | [第 9 节](#9-通知问题) |
 | 插件装不上或命令不可用 | [第 10 节](#10-插件安装与使用失败) |
 | 需要提交日志或诊断信息 | [第 11 节](#11-日志与诊断信息导出) |
+| 直链预检显示未知或提示同名文件冲突 | [第 13 节](#13-直链预检与同名文件冲突) |
 
 Headless 常用环境变量：
 
@@ -46,6 +47,7 @@ curl -i "$YUNA_URL/api/health/ready"
 - Windows：运行 `Yuna_Setup_<version>.exe`；安装程序为 `perMachine` 模式，需要管理员权限。卸载默认保留 `%APPDATA%\Yuna`。
 - macOS：把 Yuna 拖入“应用程序”。当前安装包未签名、未公证，首次启动可能被 Gatekeeper 拦截；发布方完成签名与公证前不建议生产分发。
 - Linux：`chmod +x Yuna-<version>.AppImage && ./Yuna-<version>.AppImage`。若系统无法挂载 AppImage，可尝试 `--appimage-extract-and-run`；是否可用取决于发行版与 FUSE 状态。
+- Linux 桌面集成：在「扩展集成」页可安装/卸载用户级桌面入口、应用图标、`yuna://`/`magnet:` 协议与原生主机清单；只写入 `~/.local/share` 与 `~/.config` 下的用户目录，不会覆盖其他应用文件。AppImage 运行时会把当前 AppImage 路径写入桌面入口，普通 Linux 安装包则使用当前可执行文件。卸载不会删除已下载文件；若桌面环境未自动刷新，重新登录后新入口才会显示。
 - 当前安装包未配置代码签名，Windows SmartScreen 与 macOS Gatekeeper 可能提示风险；这是安装包边界，不是下载任务错误。
 
 首次使用检查：
@@ -55,6 +57,9 @@ curl -i "$YUNA_URL/api/health/ready"
 3. 添加一个 HTTP 直链或磁力链接，确认任务进入等待或下载状态。
 4. 各执行一次暂停、恢复、删除，确认界面与状态一致。
 5. 在 Dashboard 活动日历点击日期或按 Enter/Space，核对当天统计与任务定位；当天无任务时应显示空态。
+6. 打开任务检查器的活动页，确认活动图可用滚轮/触控板缩放、拖拽平移，双击图表或点击“重置缩放”可回到 100%；空数据时应显示空态而不是残留曲线。
+
+首次启动会先弹出独立的“下载中心设置”窗口，完成免责声明与语言选择后关闭并进入主窗口；已完成引导的实例重复启动不再弹出。语言选项来自全局语言资源，选择立即生效，重启后保持；某项翻译缺失时回退到该语言的原生名称。若拒绝或直接关闭引导窗口，应用仍会进入主窗口，下载中心保留原有内嵌引导作为兼容入口。
 
 桌面数据与日志路径：
 
@@ -173,6 +178,25 @@ curl -sS -X PUT -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 BT 任务的速度问题见下一节；不要用提高 HTTP 分段数的方式解决 BT 来源不足。
 
+### 3.1 代理模式与失败排查
+
+先确认部署形态：桌面端支持 HTTP/HTTPS 与 SOCKS5（SOCKS5 由本地 HTTP 桥接承载），Headless 仅支持 HTTP/HTTPS。
+
+| 现象 | 说明 | 处理 |
+| --- | --- | --- |
+| 设置页提示 `PROXY_UNSUPPORTED` | aria2 1.36 不能直接使用 SOCKS5/SOCKS5H；Headless 无本地桥接 | Headless 改用 HTTP/HTTPS 代理；桌面端选择 SOCKS5 并保存 |
+| 导入系统代理提示未检测到 | 系统未启用代理，或 PAC 无法解析为固定代理 | 改为手动填写固定 HTTP/HTTPS/SOCKS5 代理，或关闭代理使用直连 |
+| 保存代理后被回退 | 代理端口不可达、认证失败或引擎拒绝 | 查看设置页“代理失败 / 恢复建议”，修正后重新保存并重试失败任务 |
+| 部分站点仍走代理 | no-proxy 未命中 | 在绕过列表填写精确域名、`.example.com`、IP 或 CIDR，逗号或换行分隔 |
+
+边界说明：
+
+- aria2 原生只接受 `--all-proxy` 的 HTTP/HTTPS 代理；SOCKS5 在桌面端由本地桥接转换为 HTTP 代理，Headless 不提供桥接。
+- aria2 不读取 PAC。桌面端“导入系统代理”只使用系统或 Electron 已解析出的固定代理；PAC 无法解析时会明确提示并回退直连。
+- 代理认证拆分为 `all-proxy-user` 与 `all-proxy-passwd`；日志、校验错误与失败原因会脱敏，不输出明文凭据。
+- 绕过列表只接受域名、可选前导点的后缀域名、IPv4/IPv6 或 CIDR；协议、路径、通配符与越界网段会被拒绝。
+- 代理下发失败不会覆盖旧设置；可修正代理后重新保存，或在设置中关闭代理改用直连，再重试失败任务。
+
 ## 4. BT/磁力没有速度
 
 按“元数据 → 来源 → 连通性 → 调优”的顺序排查。
@@ -200,6 +224,13 @@ BT 任务的速度问题见下一节；不要用提高 HTTP 分段数的方式�
 7. **网络环境**：公司网络、校园网、部分运营商或 VPN 可能封锁 BT。换网络验证是必要步骤。
 
 边界：Headless 目前只提供磁力元数据就绪的轮询信号，不提供桌面端同等的元数据预取事件流；缺少来源时服务端无法“加速”。
+
+### 4.1 如何跳过文件、为什么没有逐文件优先级？
+
+- 文件选择/跳过使用 aria2 `select-file`：只下载选中文件，未选中文件不会创建落盘数据；已经下载后再改为跳过不会删除既有文件。
+- 文件序号从 1 开始，必须真实存在；越界返回 `FILE_INDEX_OUT_OF_RANGE`，非 BT 任务返回 `BT_FILE_SELECTION_NOT_BT`，完成/错误等状态调整选择返回 `BT_FILE_SELECTION_STATUS_UNSUPPORTED`。
+- aria2 不支持逐文件优先级，本项目不会伪造该能力。Headless `select-files` 仅接受 `priority: "normal"`，其他值返回 `BT_FILE_PRIORITY_UNSUPPORTED`；桌面端文件页只展示选择/跳过与状态。
+- 完成后可在桌面任务操作或 `POST /api/tasks/:gid/verification` 重新校验；失败不会删除文件，修复缺失或损坏文件后再次发起即可重试。`GET /api/tasks/:gid/verification` 返回最近一次持久化结果，未选中文件缺失按跳过处理，不计入缺失。
 
 ## 5. Tracker 问题
 
@@ -305,6 +336,15 @@ Windows Docker Desktop 通常由虚拟化层处理权限，不需要手工 `chow
 
 - NAS 模式还会校验平台身份与目录 ACL；见第 8.3 节。
 
+### 7.4 企业登录与证书
+
+- **OIDC 回调提示证书错误**：确认 `YUNA_OIDC_CA` / `YUNA_OIDC_CA_FILE` 包含 IdP 使用的完整私有 CA 链；`OIDC_TLS_CERT_ERROR` 表示链校验失败，`OIDC_TLS_HOSTNAME_MISMATCH` 表示证书域名与 issuer 主机不一致。
+- **LDAPS 连接失败但网络可达**：先用 `openssl s_client -connect ldap.example.com:636 -CAfile private-ca.pem` 验证链；服务端会返回 `LDAP_TLS_CERT_ERROR` 或 `LDAP_TLS_HOSTNAME_MISMATCH`，不会静默忽略证书。
+- **`private_key_jwt` 启动失败**：`YUNA_OIDC_PRIVATE_KEY_FILE` 与 `YUNA_OIDC_PRIVATE_KEY` 只能配置一个，私钥必须可解析；IdP 侧需登记对应公钥与 `kid`。
+- **mTLS 启动失败**：客户端证书与私钥必须同时配置且匹配；错误信息只引用配置项名称，不会输出证书或私钥内容。
+- **刷新失败被强制退出**：`POST /api/auth/refresh` 在刷新令牌失效时会撤销旧会话并清除 Cookie，需要重新登录；登出时会尽力调用 IdP 撤销端点，未配置撤销端点时仅撤销本地会话。
+- **SCIM/实时目录同步**：当前版本不实现，`GET /api/auth/providers` 返回 `scim: false`、`directorySync: false`，`GET /api/auth/capabilities` 给出原因；分组变更在下次登录时重新解析。
+
 ## 8. Docker 与 NAS
 
 ### 8.1 Docker 运行边界
@@ -326,6 +366,8 @@ docker compose start
 
 Docker 镜像不包含 FFmpeg；缺少时媒体任务返回 `MEDIA_FFMPEG_MISSING`（`/api/media/ffmpeg` 可查询状态）。按运维手册挂载与平台架构匹配的 FFmpeg，并设置 `YUNA_FFMPEG_PATH`。
 
+`GET /api/media/ffmpeg` 还会返回 `verification`：配置 `YUNA_FFMPEG_SHA256` 或发布元数据后为 `verified`/`failed`，未配置摘要或签名时明确为 `unverified`，不会声称已校验。失败时请重新获取摘要一致的二进制并重启服务；桌面端安装会在校验失败后回滚转换内核。macOS 若提示隔离属性或信任评估未通过，需要用户在“系统设置 → 隐私与安全性”中确认，服务不会伪造成功。
+
 ### 8.3 群晖与 fnOS
 
 - 群晖与 fnOS 当前为部署骨架，真实设备、网关字段、ACL、卷掉线与升级兼容仍需实机验证；不要把骨架能力当作已验证的生产承诺。
@@ -344,12 +386,24 @@ Docker 镜像不包含 FFmpeg；缺少时媒体任务返回 `MEDIA_FFMPEG_MISSIN
 - 任务 SSE 与 WebSocket 需要长连接；反向代理需关闭缓冲并放宽读超时。
 - 不要把 aria2 的 `6800` 暴露到公网。
 
+### 8.5 关闭或重启后任务、历史与通知
+
+- `docker compose down`、`kill -TERM`、`Ctrl+C` 都会触发同一套优雅关闭；重复发送信号不会重复清理。
+- 关闭前会完成最后一次历史采集，并把待恢复终态记录 `fsync` 到 `terminal-finalize-journal.jsonl`；重启后活动与传输统计不会翻倍。
+- 媒体任务中 `queued`、`downloading`、`merging` 会在重启后自动重新排队，旧输出先删除，分片重新下载；`completed`、`failed`、`cancelled` 不会自动恢复。
+- 用户手动暂停的媒体任务会保持 `paused`，需要在 `/api/media/:id/resume` 或 Web UI 手动恢复。
+- 恢复失败的任务会显示明确错误（如 `media-network`、`media-ffmpeg`）；查看 `docker compose logs --tail=200 server` 中的“媒体任务恢复”与“终态 journal”日志。
+- 关闭超过 8 秒时会强制终止已登记的 FFmpeg 子进程并退出；若仍看到遗留进程，检查容器编排是否使用了 `docker kill` 或宿主 signal 透传。
+
 ## 9. 通知问题
 
 ### 9.1 桌面端
 
-- 桌面端使用系统通知通道；没有弹出时先检查操作系统的通知权限、勿扰/专注模式，以及应用内通知列表是否已有记录。
+- 桌面端使用系统通知通道；没有弹出时先在“设置 > 通用”的“系统通知状态”中查看支持状态、授权状态、最近一次展示失败原因与最近一次未弹出原因，并点击“重新检查”刷新。
+- 授权状态由平台能力决定：macOS 提供授权状态时显示真实结果，Windows/Linux 未提供查询接口时显示“未知”并按安全降级处理；状态查询失败只影响状态展示，不会阻断站内通知写入或系统通知主流程。
 - 通知被静默或分类关闭时，记录仍可能存在但不计入未读；在通知设置中检查完成、失败、系统、插件分类与静默时段。
+- 静默时段支持跨午夜（如 `23:00 - 07:00`），开始等于结束视为未配置。静默期间仍写入站内通知，只跳过系统弹窗，并记录“静默时段内跳过系统弹窗”的最近原因。
+- 当前不会读取系统级勿扰/专注模式开关；需要免打扰时请使用应用内静默时段。
 - 点击通知无法定位任务时，先确认任务仍存在；已清理的历史任务没有可跳转的任务页。
 
 ### 9.2 Headless
@@ -372,7 +426,7 @@ Docker 镜像不包含 FFmpeg；缺少时媒体任务返回 `MEDIA_FFMPEG_MISSIN
 
 ### 10.1 Headless 安装来源
 
-Headless 只接受服务器本地路径（目录、`.zip`、`.yunaext`），不支持远程市场、URL 下载或注册表安装。Docker 部署时，`sourcePath` 必须是容器内可读路径；把插件放到已挂载的 `./data/server` 下再安装。
+Headless 支持四类安装来源，同一请求只能提供其一：`sourcePath`（服务器本地目录、`.zip`、`.yunaext`）、`url`、上传包与已配置注册表。`url` 仅允许 `http/https`、拒绝凭据与私网地址、最多 5 次重定向、单包 32 MiB；上传只接受基础文件名与 `.zip`/`.yunaext`。Docker 部署时，`sourcePath` 必须是容器内可读路径；把插件放到已挂载的 `./data/server` 下再安装。完整请求示例见 [`docs/headless-server.md`](./headless-server.md) 第 10.5 节。
 
 ```bash
 # 安装并确认权限
@@ -419,8 +473,10 @@ curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 - 服务端输出结构化 JSON 日志并带请求 ID，令牌、Cookie 与密钥字段做脱敏。
 - 请求日志只记录方法与路径，不记录查询参数与请求体。
-- 诊断包导出、日志轮转与指标接口尚未实现（`DC-MIG-098`）；不要按“存在一键诊断包”操作。
-- 已实现的诊断入口：`/api/health`、`/api/history/status`、`/api/plugins/diagnostics`、`/api/nat/diagnostics/export`。
+- 设置 `YUNA_LOG_FILE` 后写入文件日志并按 `YUNA_LOG_MAX_BYTES` / `YUNA_LOG_MAX_FILES` 轮转；未设置时只写控制台。
+- `GET /api/diagnostics` 以附件返回诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照；日志尾部会再次脱敏。
+- `GET /api/metrics` 返回稳定的 JSON 指标快照，不是 Prometheus 文本格式。
+- 其他诊断入口：`/api/health`、`/api/history/status`、`/api/plugins/diagnostics`、`/api/nat/diagnostics/export`。
 
 ### 11.2 Docker 收集命令
 
@@ -438,13 +494,18 @@ curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   "$YUNA_URL/api/plugins/diagnostics" > yuna-diag/plugins.json
 curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   "$YUNA_URL/api/nat/diagnostics/export" > yuna-diag/nat-diagnostics.json
+curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -o yuna-diag/diagnostics.json "$YUNA_URL/api/diagnostics"
+curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  "$YUNA_URL/api/metrics" > yuna-diag/metrics.json
 
 tar -czf yuna-diag.tar.gz yuna-diag
 ```
 
+- `GET /api/diagnostics` 与 `GET /api/metrics` 需要 operator/admin 权限。
 - 外发前人工检查：移除令牌、Cookie、代理凭据、内网地址、域名与 NAT 诊断中的本地网络信息。
 - `docker compose config` 会展开 `.env` 中的密钥，默认不要放进外发压缩包。
-- 服务端不做日志轮转；长期运行时在 Docker 侧配置日志大小上限或定期归档，避免磁盘被日志占满。
+- Docker 默认未设置 `YUNA_LOG_FILE`，日志由 Docker 日志驱动收集；长期运行应在 Compose 或宿主机配置日志大小上限，或设置 `YUNA_LOG_FILE` 启用服务端轮转。
 
 ### 11.3 桌面收集
 
@@ -472,6 +533,13 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 | `PERMISSION_DENIED` | 403 | 角色或任务归属不允许；换有权限的账号 |
 | `CSRF_REJECTED` | 403 | 会话 Cookie 写请求来源校验失败；使用同源访问并检查反代头 |
 | `RATE_LIMITED` / `RATE_LIMITED_LOCKED` | 429 | 登录、配对或 MDXP 限流/锁定；按 `Retry-After` 等待 |
+| `OIDC_REFRESH_TOKEN_MISSING` | 401 | 会话没有刷新令牌；重新登录 |
+| `OIDC_REFRESH_INVALID` | 401 | 刷新响应缺少主体或令牌无效；重新登录 |
+| `REFRESH_UNSUPPORTED` | 400 | 当前会话不是 OIDC；无需刷新 |
+| `OIDC_TLS_CERT_ERROR` / `OIDC_TLS_HOSTNAME_MISMATCH` | 502 | OIDC 服务端证书链或域名校验失败；检查私有 CA 与 issuer |
+| `OIDC_TLS_CLIENT_CERT_ERROR` | 502 | mTLS 客户端证书被 IdP 拒绝；检查证书、私钥与 IdP 信任配置 |
+| `LDAP_TLS_CERT_ERROR` / `LDAP_TLS_HOSTNAME_MISMATCH` | 502 | LDAP 证书链或域名校验失败；检查 CA 与 LDAP URL |
+| `LDAP_TLS_CLIENT_CERT_ERROR` | 502 | LDAP mTLS 客户端证书未通过服务端校验 |
 | `INVALID_JSON` | 400 | 请求体不是合法 JSON |
 | `EMPTY_PAYLOAD` | 400 | 请求体为空 |
 | `PAYLOAD_TOO_LARGE` | 413 | 请求体或种子上传超过上限；改用二进制种子通道或调整上限 |
@@ -485,6 +553,11 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 | `STORAGE_NOT_BT_TASK` | 400 | 存储操作只适用于 BT 任务 |
 | `STORAGE_TARGET_REQUIRED` | 400 | 缺少目标目录 |
 | `STORAGE_OPERATION_CONFLICT` | 409 | 已有运行中的存储操作；等待或取消后重试 |
+| `FILE_INDEX_OUT_OF_RANGE` | 400 | 选择的文件序号超出任务文件数量；刷新文件列表后重试 |
+| `BT_FILE_SELECTION_NOT_BT` | 400 | 非 BT 任务不支持文件选择 |
+| `BT_FILE_PRIORITY_UNSUPPORTED` | 400 | aria2 不支持逐文件优先级；仅使用选择/跳过 |
+| `BT_FILE_SELECTION_STATUS_UNSUPPORTED` | 409 | 当前任务状态不支持调整文件选择 |
+| `TASK_VERIFICATION_NOT_FOUND` | 404 | 尚无持久化校验结果；先发起重新校验 |
 | `DIRECTORY_*` | 400/403/404/500 | 目录不存在、非绝对路径、越权或策略为空；见第 7.2 节 |
 | `NAS_*` | 400/401/403 | NAS 网关身份、ACL 或路径问题；见第 8.3 节 |
 | `MEDIA_FFMPEG_MISSING` | 400/500 | 未找到 FFmpeg；挂载或安装后重试 |
@@ -528,7 +601,65 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 | 7 | 下载源或种子文件错误 |
 | 130 | 收到中断信号 |
 
-## 13. 排障入口清单
+### 12.5 CLI 常见问题
+
+- 远程提交 `.torrent`：`yuna-download add ./file.torrent --remote --host <host> --port 17800`。CLI 读取文件后以 base64 通过 MDXP `download/add` 提交；超过服务端 MDXP JSON 体积上限时会被拒绝，应改用 Headless 二进制种子上传通道。
+- 查看待批准配对：`yuna-download pair pending --remote ... --token <operator-token>`。该命令调用 Headless `/api/auth/pair/pending`，必须使用操作员令牌或管理员会话；普通设备令牌会返回 401/403。
+- 批准或拒绝配对：`yuna-download pair approve <requestId> ...`、`yuna-download pair deny <requestId> ...`。批准后客户端仍需轮询配对接口获取令牌，令牌只返回一次。
+- 认证失败：CLI 输出 `error [UNAUTHORIZED]` 或服务端返回的 `error [CODE]`，退出码为 5；检查 token 来源、角色权限与 Headless 配对是否启用。
+- 一键安装：`yuna-download install` 只打印探测到的 shell 与安全步骤，`--apply` 才执行 `pnpm link --global` 或 `npm link --global`。命令不覆盖 `PATH`；全局目录不在 `PATH` 时按输出提示仅追加当前会话。
+
+### 12.6 浏览器扩展桥认证失败
+
+- 扩展与桌面端必须同时使用 `yuna-download-bridge.v2`。旧扩展连接新桌面端会收到 `403 legacy-protocol-rejected`；升级桌面端后请重新加载扩展，协议不会回退到明文令牌。
+- 扩展提示 `authentication-failed`、`credentials-rejected` 或 `origin-rejected` 时，先删除扩展中的旧配对记录，在桌面端重新生成配对码并完成一次配对；不要手工复制或修改令牌。
+- 扩展提示 `rekey-required` 时会自动重连并重新握手，换钥过程不需要用户操作；若持续失败，检查桌面端桥接端口是否被其他进程占用。
+- 扩展提示 `client-revoked` 表示桌面端已撤销该客户端，需要在桌面端重新配对；撤销后的旧连接不会收到任何明文通知帧。
+- 扩展提示 `origin-rejected` 时核对 `Origin` 是否与扩展 ID 绑定：Chrome/Edge 为 32 位 `[a-p]`，Firefox 为 `moz-extension://<标准 UUID>`，扩展 ID 也必须使用同一 UUID，不能使用清单 ID。
+- 扩展提示 `extension-rejected` 说明扩展 ID 不在受信列表或来源与 ID 不一致。桌面端可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 显式登记受信 ID（逗号或分号分隔）；未配置时使用原生主机清单与已配对客户端。
+- 配对卡片会展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准前请核对。旧客户端缺少扩展 ID、安装标识或来源时会被拒绝，升级或重新加装扩展后重新配对。
+- 远程 Firefox 扩展使用来源 UUID 作为配对身份；旧版本提交清单别名会在配对阶段收到 `protocolViolation`，请升级扩展并重新配对。
+- 抓包只应看到握手份额、随机 nonce 与 MBP1 密文；若看到 `auth { token }` 明文，说明仍在运行旧版本，应立即升级，不要继续使用。
+- 协议细节见 [`docs/download-center-bridge-protocol.md`](./download-center-bridge-protocol.md)。
+
+## 13. 直链预检与同名文件冲突
+
+桌面端新建任务的链接页会在提交前对 HTTP/HTTPS 直链做轻量预检：
+
+- 优先发送 `HEAD`；服务器不支持、返回错误或超时时，回退带 `Range: bytes=0-0` 的 `GET`，只读取响应头并立即释放响应体，不会下载完整文件。
+- 展示 `Content-Length`、`Content-Type`、`Content-Disposition` 文件名与重定向后的最终 URL；用户可以在面板中修改最终文件名。
+- 预检复用下载地址安全策略：只允许 HTTP/HTTPS，拒绝携带凭据、私网/回环地址与过多重定向，并设置请求超时。
+- 预检失败、超时、被安全策略拦截或服务器未返回相关响应头时，只标注“未知/预检不可用”，不阻断任务添加；提交后以任务实际元数据为准。
+- 目标目录已有同名文件时，面板会显示冲突路径与自动改名建议，可选择自动改名、覆盖或跳过。自动改名使用 `名称 (1).扩展名` 形式；覆盖会在创建任务时启用覆盖并关闭自动改名。
+- 同名冲突预览只针对位于现有目录白名单（常用目录与当前下载目录）内的目标目录；最终文件名只保留单层名称，路径分隔符与越界路径会被拒绝。
+
+Headless Web UI 不提供该预检面板；通过 API/CLI 添加任务仍按服务端目录白名单与任务冲突策略处理。
+
+### 13.1 新建任务独立窗口与高级字段
+
+桌面端新建任务已从下载中心内的 Modal 升级为独立窗口：
+
+- 独立窗口默认尺寸随屏幕自适应（宽度 `min(680px, 100vw - 32px)`、高度 `min(640px, 100vh - 96px)`），并限制最小 `420px × 420px`、最大不超过当前屏幕可用区域；窗口可拖动与缩放，关闭只隐藏新建任务窗口，不影响下载中心。
+- 重复触发“新建任务”时复用同一窗口并置顶，不会创建第二个窗口；通过重试、外部协议或种子入口再次打开时会携带新数据重新初始化表单。
+- 高级选项中的自定义请求头和附加链接改为按行编辑：可逐行新增、删除；请求头需符合 `名称: 值` 格式；附加链接逐行复用下载源解析，非法行会在输入行下方就地标红并给出原因。
+- 链接输入仍支持多行、cURL 与 JSON 容器解析，逐行诊断面板保留修正入口；直链预检、同名冲突处理、重复检测、提交 loading 与错误提示行为不变。
+- Web 端或旧入口仍使用原有 Modal 形态，行为与桌面端独立窗口共用同一套表单与提交流程。
+- 当前自动化测试覆盖窗口参数、重复打开、结构化行增删/校验、URL 行内错误与提交计划回归；当前环境未启动 Electron 实机，窗口尺寸、父子层级与明暗主题视觉仍需在桌面端补验。
+
+## 14. 菜单、命令面板与快捷键
+
+桌面端与 Web 端共用统一命令目录，命令包含标识、名称、说明、默认快捷键、启用条件与作用域：
+
+- 桌面 Electron 菜单按命令目录生成「文件」「任务」「视图」菜单；任务相关项只在选中任务且状态满足时启用。
+- 按 `Ctrl/Cmd+K` 打开可搜索命令面板；输入命令名称或说明即可过滤，灰色项表示当前上下文不可用。
+- 按 `Ctrl/Cmd+/` 打开快捷键帮助；同一目录也可从「视图」菜单或下载页工具栏进入。
+- 在「设置 > 键盘快捷键」中点击快捷键后按下新组合即可重绑；冲突组合会被拒绝并提示占用的命令。支持单条清除、单条恢复默认与全部恢复默认，修改会持久化并同步到原生菜单。
+- 默认快捷键覆盖新建下载、打开种子、下载中心、设置、检查器、全选、侧边栏、命令面板、快捷键帮助，以及暂停、恢复、重试、复制链接、移除任务与移除任务并删除文件；重新做种、停止做种与打开任务目录默认不绑定，可在设置中自行配置。
+- 下载列表原有行为保持不变：方向键移动焦点，`Delete` 移除任务记录，`Shift+Delete` 移除任务与文件，`Ctrl/Cmd+C` 复制链接。`Delete`/`Shift+Delete`、`Ctrl/Cmd+C`、`Ctrl/Cmd+A` 仅在下载页且焦点不在输入框或对话框时生效；原生菜单仅为文件与命令入口注册加速键，任务与切换类快捷键统一由渲染层处理，避免重复触发与输入框误触。
+
+当前批次已用 Jest 覆盖命令目录、过滤与启用态、快捷键冲突与持久化、菜单模板映射和关键快捷键触发；真实 Electron 窗口的原生菜单展示、系统菜单加速键与 macOS 菜单栏尚未在本批次实机核对，发布前需在 Windows/macOS 桌面端补验。
+
+## 15. 排障入口清单
 
 | 入口 | 用途 |
 | --- | --- |
@@ -546,19 +677,23 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 | `docker compose ps` / `logs` | 容器状态与日志 |
 | 桌面引擎状态徽标 | 引擎诊断与最近错误 |
 
-## 14. 当前能力边界
+## 16. 当前能力边界
 
 - 桌面安装包未签名、未公证；生产分发前需要发布方完成签名流程。
 - Docker 镜像不包含 FFmpeg；媒体合并需自行提供。
 - Headless 未迁移桌面系统通知通道；站内通知不等同于操作系统通知。
-- 诊断包导出、日志轮转与指标接口尚未实现（`DC-MIG-098`）。
+- 桌面端未读取系统级勿扰/专注模式；免打扰请使用应用内跨午夜静默时段。
+- 诊断包导出、文件日志轮转与 `/api/metrics` 已实现；指标为 JSON，非 Prometheus 文本格式（`DC-MIG-098`）。
+- Docker 镜像在 `/app/legal/` 生成 npm SBOM、许可证清单，以及基于 `dpkg-query` 的系统包 SBOM（覆盖基础镜像 `apt` 系统包与 aria2）；系统包许可证结论为 `NOASSERTION`。桌面 Electron 与随包二进制仍无独立 SPDX 条目，详见 [`docs/download-center-release.md`](./download-center-release.md) 的 SBOM 覆盖矩阵。
 - API 版本与兼容策略见 [`docs/api-versioning.md`](./api-versioning.md)；升级前先备份，避免跨版本复用数据目录。
 - 群晖/fnOS 为部署骨架，真实设备与网关行为仍需实机验证。
-- Headless 插件安装只接受服务器本地路径；不提供远程市场、URL 下载或注册表安装。
+- Headless 插件安装支持服务器本地路径、URL、上传包与已配置注册表；URL/注册表仍受协议、私网、大小、重定向与签名策略约束。
 - 浏览器扩展与插件只支持 Yuna 自有生态；不承诺外部协议或外部插件格式互通。
 - 浏览器扩展当前只支持 Chrome、Edge、Firefox；Safari 未接入 Xcode 工程、无商店包，不在本次验收范围，详见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)。
+- 任务检查器活动图的缩放、平移、重置与限幅已通过 Jest 覆盖；Electron 桌面端明暗主题下的实机视觉核对尚未执行，交付前仍需在真实窗口中确认对比度、刻度与空态间距。
+- 本地扩展桥的 v2 握手、MBP1 信封与扩展客户端已完成代码与自动化测试；真实桌面端配合 Chrome/Edge/Firefox 扩展的实机配对、提交、换钥与撤销联调尚未执行，发布前需补一次完整实机验收。
 
-## 15. 相关文档
+## 17. 相关文档
 
 - 安装、部署、备份、TLS 与版本边界：[`docs/download-center-operations.md`](./download-center-operations.md)
 - Headless API、环境变量与安全模型：[`docs/headless-server.md`](./headless-server.md)
@@ -567,3 +702,4 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 - 插件市场与信任锚：[`docs/download-plugins-marketplace.md`](./download-plugins-marketplace.md)
 - CLI 用法、版本策略与退出码：[`tools/download-cli/README.md`](../tools/download-cli/README.md)
 - 安全边界与接受风险：[`docs/download-center-security.md`](./download-center-security.md)
+- 本地扩展桥安全协议：[`docs/download-center-bridge-protocol.md`](./download-center-bridge-protocol.md)

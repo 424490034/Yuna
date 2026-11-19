@@ -12,6 +12,8 @@ import {
   rejectBridgeSocket,
   sendRequest,
 } from './helpers/bridgeClient';
+import { openBridgeClientSocket } from './helpers/bridgeSocket';
+import { readPairErrorCode } from './helpers/pairClient';
 
 /** 操作员请求头 */
 const AUTH = { authorization: 'Bearer secret-token' };
@@ -22,6 +24,10 @@ const ORIGIN =
 const EXTENSION_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 /** 测试安装标识 */
 const INSTALLATION_ID = 'install-test';
+/** Firefox 来源 UUID */
+const FIREFOX_ID = '123e4567-e89b-42d3-a456-426614174000';
+/** Firefox 来源 */
+const FIREFOX_ORIGIN = `moz-extension://${FIREFOX_ID}`;
 /** 桥接请求头 */
 const BRIDGE_HEADER = { 'x-yuna-bridge': '1' };
 
@@ -175,6 +181,79 @@ describe('远程扩展配对接入', () => {
           installationId: INSTALLATION_ID,
         }),
       ).rejects.toThrow();
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it('拒绝与来源不一致的扩展 ID', async () => {
+    const harness = await startBridgeHarness();
+    try {
+      const nonce = await issueNonce(harness.port);
+      await createCode(harness.port);
+      const { ws, queue } = await openBridgeClientSocket({
+        port: harness.port,
+        path: `/bridge/pair?nonce=${nonce}`,
+        origin: ORIGIN,
+      });
+      ws.send(
+        JSON.stringify({
+          type: 'pairHello',
+          protocolVersion: 1,
+          browser: 'chromium',
+          claimedExtensionId: 'b'.repeat(32),
+          clientInstallationId: INSTALLATION_ID,
+        }),
+      );
+      await expect(readPairErrorCode(queue)).resolves.toBe('protocolViolation');
+      ws.terminate();
+
+      // 旧 Firefox 客户端提交清单别名而非来源 UUID 时同样拒绝
+      const firefoxNonce = await issueNonce(harness.port);
+      const firefox = await openBridgeClientSocket({
+        port: harness.port,
+        path: `/bridge/pair?nonce=${firefoxNonce}`,
+        origin: FIREFOX_ORIGIN,
+      });
+      firefox.ws.send(
+        JSON.stringify({
+          type: 'pairHello',
+          protocolVersion: 1,
+          browser: 'firefox',
+          claimedExtensionId: 'download-bridge@yuna.local',
+          clientInstallationId: INSTALLATION_ID,
+        }),
+      );
+      await expect(readPairErrorCode(firefox.queue)).resolves.toBe(
+        'protocolViolation',
+      );
+      firefox.ws.terminate();
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it('接受绑定 UUID 来源的 Firefox 身份', async () => {
+    const harness = await startBridgeHarness();
+    try {
+      const nonce = await issueNonce(harness.port);
+      const code = await createCode(harness.port);
+      const client = await pairClient({
+        port: harness.port,
+        nonce,
+        code,
+        origin: FIREFOX_ORIGIN,
+        browser: 'firefox',
+        extensionId: FIREFOX_ID,
+        installationId: INSTALLATION_ID,
+      });
+      const initialized = await sendRequest(client, 1, 'yuna/initialize', {
+        protocolVersion: '1.0',
+      });
+      expect(initialized.result).toMatchObject({
+        server: { name: 'yuna-download' },
+      });
+      client.ws.terminate();
     } finally {
       await harness.stop();
     }

@@ -17,8 +17,10 @@ import {
 import { logWarn } from '../logger';
 import { normalizeUris } from './uriPolicy';
 import {
+  assertAria2ProxyUrl,
   copySettings,
   createDefaultSettings,
+  isAria2ProxySupported,
   mergeSettings,
   type ServerSettings,
   type SettingsPersistence,
@@ -56,6 +58,11 @@ import {
 } from './seedTargetTask';
 import type { ApplySeedTargetResult } from '../../main/utils/aria2/seedTarget';
 import { extractMagnetInfoHash } from '../../main/utils/aria2/task/btInfoHash';
+import {
+  assertFileSelectionWithinRange,
+  isBtFileSelectionStatusAllowed,
+  isBtFileTask,
+} from '../../main/utils/aria2/task/btFileOptions';
 import type {
   AddMetalinkInput,
   AddTaskInput,
@@ -742,6 +749,42 @@ export class Aria2DownloadCore implements DownloadCore {
    */
   async setTaskFiles(gid: string, indexes: number[]): Promise<void> {
     const normalized = normalizeFileIndexes(indexes);
+    let raw: Aria2TaskRaw;
+    try {
+      raw = await this.rpc.tellStatus(gid, [
+        'status',
+        'files',
+        'bittorrent',
+        'infoHash',
+      ]);
+    } catch (error) {
+      if (isTaskNotFound(error)) {
+        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+      }
+      throw toCoreError(error, 'ARIA2_TASK_STATUS_FAILED', '读取任务文件失败');
+    }
+    if (!isBtFileTask(raw)) {
+      throw new HttpError(
+        400,
+        'BT_FILE_SELECTION_NOT_BT',
+        '仅 BT 任务支持调整文件选择',
+      );
+    }
+    const status = raw.status ?? '';
+    if (status && !isBtFileSelectionStatusAllowed(status)) {
+      throw new HttpError(
+        409,
+        'BT_FILE_SELECTION_STATUS_UNSUPPORTED',
+        '当前任务状态不支持调整文件选择',
+      );
+    }
+    try {
+      assertFileSelectionWithinRange(normalized, raw.files?.length ?? 0);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : '文件序号超出范围';
+      throw new HttpError(400, 'FILE_INDEX_OUT_OF_RANGE', message);
+    }
     try {
       await this.rpc.changeOption(gid, {
         'select-file': normalized.join(','),
@@ -1197,6 +1240,16 @@ export class Aria2DownloadCore implements DownloadCore {
   ): Promise<ServerSettings> {
     const current = await this.getSettings();
     const next = mergeSettings(current, input);
+    const proxyChanged = next.proxyUrl !== current.proxyUrl;
+    if (proxyChanged) {
+      assertAria2ProxyUrl(next.proxyUrl);
+    }
+    const engineProxyUrl = isAria2ProxySupported(next.proxyUrl)
+      ? next.proxyUrl
+      : '';
+    if (next.proxyUrl && !engineProxyUrl) {
+      logWarn('已保存的代理协议不受 aria2 支持，本次按直连应用；请改为 HTTP/HTTPS 代理');
+    }
     const effectiveTrackers =
       options.effectiveTrackers ?? excludeTrackers(next.trackers, next.blacklist);
 
@@ -1215,12 +1268,20 @@ export class Aria2DownloadCore implements DownloadCore {
 
     try {
       await this.rpc.changeGlobalOption({
-        'all-proxy': next.proxyUrl,
+        'all-proxy': engineProxyUrl,
+        'no-proxy': next.noProxy,
         'bt-tracker': effectiveTrackers.join(','),
         'bt-exclude-tracker': next.blacklist.join(','),
         ...tuningOptions,
       });
     } catch (error) {
+      if (proxyChanged) {
+        throw new HttpError(
+          502,
+          'PROXY_APPLY_FAILED',
+          '代理应用失败，已保持原有代理设置与直连回退；请检查代理地址、端口与认证后重试',
+        );
+      }
       throw toCoreError(error, 'ARIA2_SETTINGS_FAILED', '应用下载设置失败');
     }
 

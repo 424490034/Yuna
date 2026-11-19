@@ -7,6 +7,7 @@ import {
 } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegArgs';
 import { assertSafeFfmpegArgs } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegArgsValidation';
 import { startFfmpegRun } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegRunner';
+import { registerTerminableProcess } from '../../utils/processGuard';
 import { MediaError } from './errors';
 import type {
   MediaDownloadKind,
@@ -195,9 +196,12 @@ export const createProcessFfmpegRunner = (
   ): Promise<MediaFfmpegResult> =>
     new Promise<MediaFfmpegResult>((resolve, reject) => {
       /** 运行句柄容器 */
-      const holder: { handle?: { abort(): void } } = {};
+      const holder: { handle?: { abort(): void; force(): void } } = {};
+      /** 注销子进程登记 */
+      let unregister = (): void => undefined;
       /** 清理取消监听 */
       const cleanup = (): void => {
+        unregister();
         options.signal?.removeEventListener('abort', onAbort);
       };
       /** 取消回调 */
@@ -235,6 +239,10 @@ export const createProcessFfmpegRunner = (
           }
           resolve({ code: result.code, stderr: result.stderr });
         },
+      });
+      unregister = registerTerminableProcess({
+        abort: () => holder.handle?.abort(),
+        force: () => holder.handle?.force(),
       });
       if (options.signal) {
         if (options.signal.aborted) {

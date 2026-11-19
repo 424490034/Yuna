@@ -86,6 +86,13 @@ export const ProxySettingsPanel: React.FC = () => {
     }
     setSaving(true);
     try {
+      const validation = await validate({ data: { settings: draft } });
+      if (!validation.data?.ok) {
+        message.error(
+          validation.data?.reason || t("Proxy configuration validation failed"),
+        );
+        return;
+      }
       await savePreference({
         data: { preferences: { user: { proxy: draft } } },
       });
@@ -96,7 +103,7 @@ export const ProxySettingsPanel: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [draft, message, refetch, savePreference]);
+  }, [draft, message, refetch, savePreference, validate]);
 
   if (appliedResult.loading && !draft) {
     return (

@@ -180,6 +180,17 @@ pnpm run package       # 生产打包
 
 详细文档位于 `docs/` 目录，包含产品需求、架构设计、接口设计等。
 
+下载中心（桌面端、Headless Docker、NAS、CLI、插件与扩展）文档入口：
+
+- 安装、部署与运维手册：[`docs/download-center-operations.md`](docs/download-center-operations.md)
+- 常见问题与故障排查：[`docs/download-center-faq.md`](docs/download-center-faq.md)
+- Headless API、环境变量与安全模型：[`docs/headless-server.md`](docs/headless-server.md)
+- 发布物料、SBOM（npm 与系统包）、校验和、签名与公证边界：[`docs/download-center-release.md`](docs/download-center-release.md)
+- 安全边界与接受风险：[`docs/download-center-security.md`](docs/download-center-security.md)
+- 依赖与许可证巡检：[`docs/dependency-license-audit.md`](docs/dependency-license-audit.md)
+- 隐私说明与数据路径：[`docs/download-center-privacy.md`](docs/download-center-privacy.md)
+- API 版本与兼容策略：[`docs/api-versioning.md`](docs/api-versioning.md)
+
 ## 许可
 
 MIT © [xuli](https://github.com/424490034)

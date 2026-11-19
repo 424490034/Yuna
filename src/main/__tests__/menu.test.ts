@@ -30,6 +30,22 @@ describe('application menu', () => {
     },
   } as unknown as BrowserWindow;
 
+  /** 查找菜单项 */
+  const findItem = (
+    template: MenuItemConstructorOptions[],
+    menuLabel: string,
+    itemLabel: string,
+  ) => {
+    const menu = template.find((item) => item.label === menuLabel);
+    const submenu = menu?.submenu as MenuItemConstructorOptions[];
+    return submenu.find((item) => item.label === itemLabel);
+  };
+
+  /** 点击菜单项 */
+  const click = (item?: MenuItemConstructorOptions) => {
+    item?.click?.(undefined as never, undefined as never, undefined as never);
+  };
+
   beforeAll(async () => {
     const module = await import('../menu');
     menuBuilder = new module.default(windowMock);
@@ -42,38 +58,73 @@ describe('application menu', () => {
     send.mockClear();
     show.mockClear();
     focus.mockClear();
+    menuBuilder.applyCommandState({
+      bindings: {},
+      context: { navKey: 'downloads' },
+    });
   });
 
-  it('文件菜单发送新建下载入口', () => {
+  it('文件菜单按命令目录发送新建下载入口', () => {
     const template = menuBuilder.buildDefaultTemplate();
-    const fileMenu = template.find((item) => item.label === '文件');
-    const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
-    submenu[0]?.click?.(
-      undefined as never,
-      undefined as never,
-      undefined as never,
-    );
+    click(findItem(template, '文件', '新建下载'));
     expect(windowMock.show).toHaveBeenCalled();
     expect(windowMock.focus).toHaveBeenCalled();
     expect(windowMock.webContents.send).toHaveBeenCalledWith(
       'download-center-ingress',
-      { kind: 'add', mode: 'links' },
+      { kind: 'command', commandId: 'app.new-task' },
     );
   });
 
-  it('设置菜单发送设置页入口', () => {
+  it('设置菜单发送设置命令', () => {
     const template = menuBuilder.buildDefaultTemplate();
-    const fileMenu = template.find((item) => item.label === '文件');
-    const submenu = fileMenu?.submenu as MenuItemConstructorOptions[];
-    const settings = submenu.find((item) => item.label === '设置');
-    settings?.click?.(
-      undefined as never,
-      undefined as never,
-      undefined as never,
-    );
+    click(findItem(template, '文件', '设置'));
     expect(windowMock.webContents.send).toHaveBeenCalledWith(
       'download-center-ingress',
-      { kind: 'navigate', navKey: 'settings' },
+      { kind: 'command', commandId: 'app.settings' },
     );
+  });
+
+  it('任务菜单按上下文切换启用态', () => {
+    menuBuilder.applyCommandState({
+      bindings: {},
+      context: { navKey: 'downloads', hasTask: false, canPause: false },
+    });
+    let template = menuBuilder.buildDefaultTemplate();
+    expect(findItem(template, '任务', '暂停任务')?.enabled).toBe(false);
+
+    menuBuilder.applyCommandState({
+      bindings: {},
+      context: { navKey: 'downloads', hasTask: true, canPause: true },
+    });
+    template = menuBuilder.buildDefaultTemplate();
+    expect(findItem(template, '任务', '暂停任务')?.enabled).toBe(true);
+    expect(findItem(template, '任务', '移除任务')?.enabled).toBe(true);
+  });
+
+  it('自定义快捷键覆盖菜单加速键', () => {
+    menuBuilder.applyCommandState({
+      bindings: {
+        'app.new-task': 'CmdOrCtrl+Alt+N',
+        'task.copy-link': null,
+      },
+      context: { navKey: 'downloads' },
+    });
+    const template = menuBuilder.buildDefaultTemplate();
+    expect(findItem(template, '文件', '新建下载')?.accelerator).toBe(
+      'CmdOrCtrl+Alt+N',
+    );
+    expect(findItem(template, '任务', '复制任务链接')?.accelerator).toBe(
+      undefined,
+    );
+    expect(findItem(template, '任务', '移除任务')?.accelerator).toBe(undefined);
+  });
+
+  it('文本编辑快捷键不注册到原生菜单', () => {
+    menuBuilder.applyCommandState({
+      bindings: { 'app.new-task': 'Delete' },
+      context: { navKey: 'downloads' },
+    });
+    const template = menuBuilder.buildDefaultTemplate();
+    expect(findItem(template, '文件', '新建下载')?.accelerator).toBe(undefined);
   });
 });

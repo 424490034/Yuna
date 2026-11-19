@@ -3,6 +3,9 @@ import type { LogicFuncProps } from '../index';
 import {
   downloadBridgeClientsList,
   downloadBridgeClientsRevoke,
+  downloadBridgeDesktopIntegrationInstall,
+  downloadBridgeDesktopIntegrationStatus,
+  downloadBridgeDesktopIntegrationUninstall,
   downloadBridgeHealth,
   downloadBridgeNativeHostInstall,
   downloadBridgeNativeHostStatus,
@@ -30,6 +33,7 @@ import resetRpcSecret from '../../server/aria2/advanced/resetRpcSecret';
 import saveEnginePersistence from '../../server/aria2/advanced/saveEnginePersistence';
 
 // 导入任务管理服务
+import preflightUrl from '../../server/aria2/task/preflightUrl';
 import addUriTask from '../../server/aria2/task/addUriTask';
 import addTorrentTask from '../../server/aria2/task/addTorrentTask';
 import pauseTask from '../../server/aria2/task/pauseTask';
@@ -87,6 +91,7 @@ import queryNotifications from '../../server/aria2/notification/list';
 import markNotificationRead from '../../server/aria2/notification/read';
 import removeNotification from '../../server/aria2/notification/remove';
 import clearNotifications from '../../server/aria2/notification/clear';
+import getSystemNotificationStatus from '../../server/aria2/notification/systemStatus';
 import getTrackerState from '../../server/aria2/tracker/getState';
 import syncTrackers from '../../server/aria2/tracker/sync';
 import saveTrackerBlacklist from '../../server/aria2/tracker/saveBlacklist';
@@ -270,6 +275,8 @@ export const aria2Router = {
    * 添加URI下载任务
    * 支持HTTP/HTTPS、FTP、磁力链接等
    */
+  [NodeIPCServerUrl.Aria2PreflightUrlTask]: preflightUrl,
+
   [NodeIPCServerUrl.Aria2AddUriTask]: withDownloadNotice('add', addUriTask),
 
   /**
@@ -556,6 +563,9 @@ export const aria2Router = {
   /** 清空通知 */
   [NodeIPCServerUrl.Aria2ClearNotifications]: clearNotifications,
 
+  /** 查询系统通知支持、授权与最近投递状态 */
+  [NodeIPCServerUrl.Aria2GetSystemNotificationStatus]: getSystemNotificationStatus,
+
   /** 获取Tracker状态 */
   [NodeIPCServerUrl.Aria2GetTrackerState]: getTrackerState,
 
@@ -647,6 +657,11 @@ export const aria2Router = {
 
   /** 卸载原生消息主机 */
   [NodeIPCServerUrl.DownloadBridgeNativeHostUninstall]: downloadBridgeNativeHostUninstall,
+
+  // Linux 桌面集成接口
+  [NodeIPCServerUrl.DownloadBridgeDesktopIntegrationStatus]: downloadBridgeDesktopIntegrationStatus,
+  [NodeIPCServerUrl.DownloadBridgeDesktopIntegrationInstall]: downloadBridgeDesktopIntegrationInstall,
+  [NodeIPCServerUrl.DownloadBridgeDesktopIntegrationUninstall]: downloadBridgeDesktopIntegrationUninstall,
 
   // ==================== 创建种子接口 ====================
 

@@ -38,6 +38,10 @@ import {
   type SeedTargetPatch,
 } from '../../main/utils/aria2/seedTarget';
 import {
+  BtFilePriorityUnsupportedError,
+  assertBtFilePriority,
+} from '../../main/utils/aria2/task/btFileOptions';
+import {
   readBodyObject,
   readGid,
   readNumberArray,
@@ -825,6 +829,15 @@ export const createTasksRouter = (
       const selected = normalizeFileIndexes(
         readNumberArray(body.indexes, 'indexes'),
       );
+      const priority = readOptionalString(body.priority, 'priority');
+      try {
+        assertBtFilePriority(priority);
+      } catch (error) {
+        if (error instanceof BtFilePriorityUnsupportedError) {
+          throw new HttpError(400, error.code, error.message);
+        }
+        throw error;
+      }
       assertTaskWrite(req, res, services);
       assertTaskAccess(req, res, services, gid);
       await deps.core.setTaskFiles(gid, selected);

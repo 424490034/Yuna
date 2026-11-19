@@ -6,6 +6,7 @@ import {
   type Response,
 } from 'express';
 import { HttpError } from '../core/errors';
+import { describeAuthCapabilities } from '../auth/capabilities';
 import { PairingError } from '../auth/pairing';
 import { LdapError } from '../auth/ldap/client';
 import { OidcError } from '../auth/oidc/discovery';
@@ -65,6 +66,14 @@ const toHttpError = (error: unknown): never => {
   }
   throw error;
 };
+
+/**
+ * 映射 OIDC 错误状态码
+ * @param error OIDC 错误
+ * @returns HTTP 状态码
+ */
+const oidcErrorStatus = (error: OidcError): number =>
+  error.code.startsWith('OIDC_TLS_') ? 502 : 401;
 
 /** 获取认证运行时 */
 const requireAuth = (deps: RouteDeps) => {
@@ -236,8 +245,17 @@ export const createPublicAuthRouter = (
         ldap: Boolean(services?.ldap),
         session: Boolean(services),
         device: Boolean(deps.auth),
+        scim: false,
+        directorySync: false,
       },
     });
+  });
+
+  router.get('/auth/capabilities', (_req, res) => {
+    if (!services) {
+      throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+    }
+    res.status(200).json(describeAuthCapabilities(services.config));
   });
 
   router.post(
@@ -332,6 +350,8 @@ export const createPublicAuthRouter = (
           ip: req.ip ?? '',
           userAgent: req.header('user-agent') ?? '',
           idToken: result.idToken,
+          refreshToken: result.refreshToken,
+          accessTokenExpiresAt: result.accessTokenExpiresAt,
         });
         res.setHeader(
           'Set-Cookie',
@@ -361,7 +381,7 @@ export const createPublicAuthRouter = (
           throw new HttpError(403, caught.code, caught.message);
         }
         if (caught instanceof OidcError) {
-          throw new HttpError(401, caught.code, caught.message);
+          throw new HttpError(oidcErrorStatus(caught), caught.code, caught.message);
         }
         throw caught;
       }
@@ -438,6 +458,101 @@ export const createPublicAuthRouter = (
   );
 
   router.post(
+    '/auth/refresh',
+    ...rateLimiters(security, 'login'),
+    asyncHandler(async (req, res) => {
+      if (!services) {
+        throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+      }
+      const token = readSessionCookie(req, services.config.cookie.name);
+      const record = token ? services.sessions.getByToken(token) : null;
+      if (!record) {
+        throw new HttpError(401, 'UNAUTHORIZED', '会话不存在或已过期');
+      }
+      if (record.provider !== 'oidc' || !services.oidc) {
+        throw new HttpError(400, 'REFRESH_UNSUPPORTED', '当前会话不支持刷新');
+      }
+      if (!record.refreshToken) {
+        throw new HttpError(
+          401,
+          'OIDC_REFRESH_TOKEN_MISSING',
+          '会话缺少刷新令牌，请重新登录',
+        );
+      }
+      try {
+        const refreshed = await services.oidc.refresh({
+          refreshToken: record.refreshToken,
+          idToken: record.idToken,
+        });
+        if (
+          record.subject &&
+          refreshed.identity.subject !== record.subject
+        ) {
+          throw new HttpError(
+            401,
+            'OIDC_SUBJECT_MISMATCH',
+            '刷新令牌主体与原会话不一致',
+          );
+        }
+        const issued = services.issueSession(refreshed.identity, {
+          ip: req.ip ?? '',
+          userAgent: req.header('user-agent') ?? '',
+          idToken: refreshed.idToken,
+          refreshToken: refreshed.refreshToken,
+          accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+        });
+        services.sessions.revoke(record.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildSessionCookie(issued.token, services.config.cookie),
+        );
+        audit(services, {
+          action: 'session.refresh',
+          outcome: 'success',
+          principal: {
+            id: issued.principal.id,
+            kind: issued.principal.kind,
+            username: issued.principal.username,
+            tenantId: issued.principal.tenantId,
+          },
+          ip: req.ip ?? '',
+          userAgent: req.header('user-agent') ?? '',
+          target: record.id,
+        });
+        recordRateLimitSuccess(res);
+        res.status(200).json({
+          principal: toPrincipalSummary(issued.principal),
+          expiresAt: issued.record.expiresAt,
+        });
+      } catch (caught) {
+        auditLoginFailure(
+          services,
+          req,
+          'oidc',
+          caught instanceof OidcError ? caught.code : 'OIDC_REFRESH_FAILED',
+        );
+        recordRateLimitFailure(res);
+        services.sessions.revoke(record.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildClearSessionCookie(services.config.cookie),
+        );
+        if (caught instanceof LoginDeniedError) {
+          throw new HttpError(403, caught.code, caught.message);
+        }
+        if (caught instanceof OidcError) {
+          throw new HttpError(
+            oidcErrorStatus(caught),
+            caught.code,
+            caught.message,
+          );
+        }
+        throw caught;
+      }
+    }),
+  );
+
+  router.post(
     '/auth/logout',
     asyncHandler(async (req, res) => {
       if (!services) {
@@ -464,6 +579,9 @@ export const createPublicAuthRouter = (
             userAgent: req.header('user-agent') ?? '',
             target: 'session',
           });
+        }
+        if (services.oidc && record?.refreshToken) {
+          await services.oidc.revoke(record.refreshToken).catch(() => false);
         }
         services.sessions.revokeByToken(token);
         if (services.oidc && record?.idToken) {

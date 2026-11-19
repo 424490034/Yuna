@@ -22,6 +22,7 @@ import { createPersistentTorrentStore } from './core/btStorage/torrentStore';
 import { createStorageJournal } from './core/btStorage/journal';
 import { createAria2StorageEngine } from './core/btStorage/engine';
 import { createStorageService } from './core/btStorage/service';
+import { createTaskVerificationStore } from './core/btStorage/verificationStore';
 import { ensureDirectoryExists } from './core/directoryPolicy';
 import { createDefaultSettings, type ServerSettings } from './core/settings';
 import {
@@ -68,6 +69,7 @@ import {
   logWarn,
 } from './logger';
 import { createSettingsStore } from './settings/settingsStore';
+import { forceKillActiveProcesses } from './utils/processGuard';
 import { loadNoticePolicy } from './notice/policy';
 import { createBridgeRuntime } from './bridgeSecure';
 import {
@@ -500,6 +502,9 @@ const main = async (): Promise<void> => {
     journal: createStorageJournal({
       filePath: path.join(config.dataDir, 'aria2', 'storage-journal.json'),
     }),
+    verificationStore: createTaskVerificationStore({
+      filePath: path.join(config.dataDir, 'aria2', 'bt-verification.json'),
+    }),
   });
   try {
     await storageService.recoverInterrupted();
@@ -597,12 +602,41 @@ const main = async (): Promise<void> => {
   void cleanupService.run('startup');
 
   const shutdown = createShutdownOrchestrator({
-    timeoutMs: 5000,
+    timeoutMs: 8000,
+    onForceExit: () => {
+      forceKillActiveProcesses();
+      if (nasRuntime) {
+        rmSync(config.nas.socketPath, { force: true });
+      }
+    },
     steps: [
+      {
+        name: 'close-http-server',
+        run: async () => {
+          await closeServer(server);
+        },
+      },
+      {
+        name: 'close-bridge',
+        run: () => {
+          bridge?.close();
+        },
+      },
+      {
+        name: 'stop-timers',
+        run: () => {
+          clearInterval(historyTimer);
+          clearInterval(engineTimer);
+          trackerScheduler?.stop();
+          cleanupService.stop();
+          natMapping.close();
+          geoipService.stop();
+          speedLimitService.stop();
+        },
+      },
       {
         name: 'cleanup-residual',
         run: async () => {
-          cleanupService.stop();
           /** 关闭前清理限时执行，避免阻塞退出 */
           await Promise.race([
             cleanupService.run('shutdown'),
@@ -614,35 +648,22 @@ const main = async (): Promise<void> => {
         },
       },
       {
-        name: 'stop-timers',
-        run: () => {
-          clearInterval(historyTimer);
-          clearInterval(engineTimer);
-          trackerScheduler?.stop();
+        name: 'capture-history',
+        run: async () => {
+          await core.captureHistory();
         },
       },
       {
-        name: 'stop-nat',
+        name: 'flush-terminal-journal',
         run: () => {
-          natMapping.close();
+          terminalJournal.compact();
+          terminalJournal.flush();
         },
       },
       {
-        name: 'stop-geoip',
+        name: 'stop-aria2-rpc',
         run: () => {
-          geoipService.stop();
-        },
-      },
-      {
-        name: 'stop-speed-limit',
-        run: () => {
-          speedLimitService.stop();
-        },
-      },
-      {
-        name: 'close-bridge',
-        run: () => {
-          bridge?.close();
+          rpc.close();
         },
       },
       {
@@ -653,8 +674,8 @@ const main = async (): Promise<void> => {
       },
       {
         name: 'dispose-media',
-        run: () => {
-          mediaService.dispose();
+        run: async () => {
+          await mediaService.dispose();
         },
       },
       {
@@ -664,15 +685,9 @@ const main = async (): Promise<void> => {
         },
       },
       {
-        name: 'capture-history',
+        name: 'flush-history-store',
         run: async () => {
-          await core.captureHistory();
-        },
-      },
-      {
-        name: 'close-http-server',
-        run: async () => {
-          await closeServer(server);
+          await historyStore.flush();
         },
       },
       {

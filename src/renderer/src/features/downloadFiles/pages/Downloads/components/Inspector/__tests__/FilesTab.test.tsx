@@ -89,6 +89,38 @@ describe('FilesTab', () => {
     });
   });
 
+  it('展示跳过状态与 aria2 能力边界', () => {
+    const files = [
+      createFile(1, 'movie.mp4', 'true'),
+      createFile(2, 'music.flac', 'false'),
+    ];
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    expect(screen.getByText('已跳过')).toBeInTheDocument();
+    expect(
+      screen.getByText(/逐文件优先级不受支持/),
+    ).toBeInTheDocument();
+  });
+
+  it('触发重新校验入口', () => {
+    const onVerify = jest.fn();
+    render(
+      <FilesTab
+        gid="gid-1"
+        files={[
+          createFile(1, 'movie.mp4', 'true'),
+          createFile(2, 'music.flac', 'false'),
+        ]}
+        readOnly={false}
+        onVerify={onVerify}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('重新校验'));
+    expect(onVerify).toHaveBeenCalledTimes(1);
+  });
+
   it('只读时展示原因并隐藏保存操作', () => {
     render(
       <FilesTab

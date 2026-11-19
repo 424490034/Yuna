@@ -47,6 +47,9 @@ const userKeys = [
   'speed-limit', // 双档限速与自适应设置域
   'start-minimized', // 启动时最小化
   'task-notification', // 任务通知
+  'notification-quiet-hours-enabled', // 桌面通知静默时段开关
+  'notification-quiet-hours-start', // 桌面通知静默开始时间
+  'notification-quiet-hours-end', // 桌面通知静默结束时间
   'theme', // 主题设置
   'tracker-source', // Tracker源
   'tray-speedometer', // 托盘速度计

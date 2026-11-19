@@ -133,6 +133,12 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
         }
         input.proxyUrl = body.proxyUrl;
       }
+      if (Object.prototype.hasOwnProperty.call(body, 'noProxy')) {
+        if (typeof body.noProxy !== 'string') {
+          throw new HttpError(400, 'INVALID_BODY', 'noProxy 必须为字符串');
+        }
+        input.noProxy = body.noProxy;
+      }
       if (Object.prototype.hasOwnProperty.call(body, 'trackers')) {
         input.trackers = readStringArray(body.trackers, 'trackers');
       }

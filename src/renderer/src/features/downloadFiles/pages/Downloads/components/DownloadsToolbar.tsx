@@ -1,6 +1,6 @@
 import { t } from '../../../i18n';
 import React, { useMemo } from 'react';
-import { Info, ListFilter, Search } from 'lucide-react';
+import { Command, Info, Keyboard, ListFilter, Search } from 'lucide-react';
 import {
   Toolbar,
   ToolbarButton,
@@ -70,6 +70,10 @@ export interface DownloadsToolbarProps {
   onToggleInspector: () => void;
   /** 批量操作是否进行中 */
   busy?: boolean;
+  /** 打开命令面板 */
+  onOpenCommandPalette?: () => void;
+  /** 打开快捷键帮助 */
+  onOpenShortcuts?: () => void;
 }
 
 /**
@@ -97,6 +101,8 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   inspectorVisible,
   onToggleInspector,
   busy = false,
+  onOpenCommandPalette,
+  onOpenShortcuts,
 }: DownloadsToolbarProps) => {
   // 类型筛选项
   const typeOptions = useMemo<FilterChecklistOption[]>(
@@ -158,6 +164,20 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
           aria-pressed={inspectorVisible}
           onClick={onToggleInspector}
         />
+        {onOpenCommandPalette ? (
+          <ToolbarButton
+            label={t("Command palette")}
+            icon={<Command />}
+            onClick={onOpenCommandPalette}
+          />
+        ) : null}
+        {onOpenShortcuts ? (
+          <ToolbarButton
+            label={t("Keyboard shortcuts")}
+            icon={<Keyboard />}
+            onClick={onOpenShortcuts}
+          />
+        ) : null}
       </ToolbarGroup>
       <ToolbarSearch
         value={search}

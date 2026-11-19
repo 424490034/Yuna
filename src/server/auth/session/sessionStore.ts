@@ -35,6 +35,8 @@ export interface SessionRecord {
   roles: Role[];
   /** 身份提供方 */
   provider: IdentityProvider;
+  /** IdP 主体标识 */
+  subject: string;
   /** 创建时间 */
   createdAt: number;
   /** 最近访问时间 */
@@ -47,6 +49,10 @@ export interface SessionRecord {
   userAgent: string;
   /** 外部身份令牌，用于登出提示 */
   idToken: string;
+  /** 外部刷新令牌，用于刷新与登出撤销 */
+  refreshToken: string;
+  /** 访问令牌过期时间，未知时为 0 */
+  accessTokenExpiresAt: number;
 }
 
 /** 会话文件结构 */
@@ -71,6 +77,8 @@ export interface CreateSessionInput {
   roles: Role[];
   /** 身份提供方 */
   provider: IdentityProvider;
+  /** IdP 主体标识 */
+  subject: string;
   /** 有效期（毫秒） */
   ttlMs: number;
   /** 客户端地址 */
@@ -79,6 +87,10 @@ export interface CreateSessionInput {
   userAgent?: string;
   /** 外部身份令牌 */
   idToken?: string;
+  /** 外部刷新令牌 */
+  refreshToken?: string;
+  /** 访问令牌过期时间 */
+  accessTokenExpiresAt?: number;
 }
 
 /** 会话存储 */
@@ -172,6 +184,7 @@ const normalizeRecord = (value: unknown): SessionRecord | null => {
     tenantId: value.tenantId,
     roles: normalizeRoles(value.roles),
     provider,
+    subject: typeof value.subject === 'string' ? value.subject : '',
     createdAt:
       typeof value.createdAt === 'number' ? value.createdAt : Date.now(),
     lastSeenAt:
@@ -180,6 +193,12 @@ const normalizeRecord = (value: unknown): SessionRecord | null => {
     ip: typeof value.ip === 'string' ? value.ip : '',
     userAgent: typeof value.userAgent === 'string' ? value.userAgent : '',
     idToken: typeof value.idToken === 'string' ? value.idToken : '',
+    refreshToken:
+      typeof value.refreshToken === 'string' ? value.refreshToken : '',
+    accessTokenExpiresAt:
+      typeof value.accessTokenExpiresAt === 'number'
+        ? value.accessTokenExpiresAt
+        : 0,
   };
 };
 
@@ -279,12 +298,15 @@ export const createSessionStore = (
         tenantId: input.tenantId,
         roles,
         provider: input.provider,
+        subject: input.subject,
         createdAt: timestamp,
         lastSeenAt: timestamp,
         expiresAt: timestamp + input.ttlMs,
         ip: input.ip ?? '',
         userAgent: input.userAgent ?? '',
         idToken: input.idToken ?? '',
+        refreshToken: input.refreshToken ?? '',
+        accessTokenExpiresAt: input.accessTokenExpiresAt ?? 0,
       };
       sessions = [...sessions, record];
       persist();

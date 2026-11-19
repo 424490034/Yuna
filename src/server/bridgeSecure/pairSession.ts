@@ -13,6 +13,8 @@ export interface PairSessionDeps {
   pairNonce: string;
   /** 已验证来源 */
   verifiedOrigin: string;
+  /** 来源对应扩展 ID */
+  expectedExtensionId: string;
   /** 来源对应浏览器 */
   browser: BridgeBrowser;
   /** 服务实例标识 */
@@ -43,6 +45,7 @@ export class PairSession {
     this.handshake = new PairHandshake({
       pairNonce: deps.pairNonce,
       verifiedOrigin: deps.verifiedOrigin,
+      expectedExtensionId: deps.expectedExtensionId,
       browser: deps.browser,
       instanceId: deps.instanceId,
       pairingCodes: deps.pairingCodes,

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { IpcMainKey } from '../consts/ipcRenderer';
 import { allApps, AllApps } from '../utils/afApps';
+import { ADD_TASK_WINDOW_ICON } from '../features/downloadFiles/addTaskWindowModel';
 
 let dev = '';
 if ((process as unknown as NodeJS.Process).env.NODE_ENV == 'development') {
@@ -55,7 +56,11 @@ for (let i = 0; i < allApps.length; i++) {
   defState[allApps[i].icon].max = null;
   defState[allApps[i].icon].z = 0;
 
-  if (allApps[i].icon === 'downloadFlat' && allApps[i].dim) {
+  if (
+    (allApps[i].icon === 'downloadFlat' ||
+      allApps[i].icon === ADD_TASK_WINDOW_ICON) &&
+    allApps[i].dim
+  ) {
     defState[allApps[i].icon].size = 'cstm';
     defState[allApps[i].icon].dim = allApps[i].dim;
   }

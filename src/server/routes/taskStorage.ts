@@ -5,11 +5,17 @@ import type { Principal } from '../auth/principal';
 import type { StorageService } from '../core/btStorage/types';
 import type { BtStorageMode } from '../core/btStorage/types';
 import { asyncHandler } from '../middleware/asyncHandler';
-import { auditPermissionDenied, readPrincipal } from '../middleware/auth';
+import { readPrincipal } from '../middleware/auth';
 import type { RouteDeps } from './deps';
+import { assertTaskAccess } from './taskAccess';
 import { assertTaskWrite } from './taskCreate';
 import type { TasksNasDeps } from './tasks';
-import { readBodyObject, readGid, readOptionalString } from './validation';
+import {
+  readBodyObject,
+  readGid,
+  readOptionalBoolean,
+  readOptionalString,
+} from './validation';
 
 /** 支持的操作模式 */
 const STORAGE_MODES: BtStorageMode[] = ['move', 'locate', 'recheck'];
@@ -50,48 +56,6 @@ const readOperationId = (value: unknown): string => {
     throw new HttpError(400, 'INVALID_OPERATION_ID', '操作标识非法');
   }
   return value;
-};
-
-/**
- * 读取可选布尔字段
- * @param value 原始值
- * @param field 字段名
- * @returns 布尔值或 undefined
- */
-const readOptionalBoolean = (
-  value: unknown,
-  field: string,
-): boolean | undefined => {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== 'boolean') {
-    throw new HttpError(400, 'INVALID_BODY', `${field} 必须为布尔值`);
-  }
-  return value;
-};
-
-/**
- * 断言可操作指定任务
- * @param req 请求
- * @param res 响应
- * @param services 认证运行时
- * @param gid 任务 GID
- */
-const assertTaskAccess = (
-  req: Request,
-  res: Response,
-  services: HeadlessAuthRuntime | undefined,
-  gid: string,
-): void => {
-  const principal = readPrincipal(res);
-  if (!services || !principal) {
-    return;
-  }
-  if (!services.ownership.canAccess(principal, gid)) {
-    auditPermissionDenied(services.audit, req, principal, `task:${gid}`);
-    throw new HttpError(403, 'PERMISSION_DENIED', '无权访问该任务');
-  }
 };
 
 /**

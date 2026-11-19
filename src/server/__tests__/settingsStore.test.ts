@@ -30,7 +30,8 @@ describe('settings store', () => {
     const store = createSettingsStore(filePath);
     const settings = {
       ...createDefaultSettings(),
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost',
       trackers: ['udp://tracker.example:6969/announce'],
     };
     await store.write(settings);

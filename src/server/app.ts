@@ -50,6 +50,7 @@ import { createStatsRouter } from './routes/stats';
 import { createTrackersRouter } from './routes/trackers';
 import { createTasksRouter } from './routes/tasks';
 import { createTaskStorageRouter } from './routes/taskStorage';
+import { createTaskVerificationRouter } from './routes/taskVerification';
 import { createTorrentUploadRouter } from './routes/torrentUpload';
 import { createHistoryStore } from './history/historyStore';
 import type { HistoryQueryService } from './history/types';
@@ -348,6 +349,9 @@ export const createApp = (options: CreateAppOptions): Express => {
         ...(nasTaskAccess
           ? { nas: { taskAccess: nasTaskAccess, readNasIdentity } }
           : {}),
+      }),
+      createTaskVerificationRouter(deps, services, {
+        storage: options.storage,
       }),
     );
   }

@@ -150,6 +150,14 @@
 | 401 | `OIDC_TOKEN_INVALID` | Token 端点响应无效 | 检查 OIDC 配置；重新登录 |
 | 401 | `OIDC_TOKEN_HTTP_ERROR` | Token 端点返回 HTTP 错误 | 检查 OIDC 配置；稍后重试 |
 | 401 | `OIDC_NETWORK_ERROR` | OIDC 网络请求失败 | 可退避重试 |
+| 401 | `OIDC_CLIENT_AUTH_INVALID` | 客户端认证配置无效 | 检查 `private_key_jwt` 私钥与认证方式 |
+| 401 | `OIDC_REFRESH_TOKEN_MISSING` | 会话缺少刷新令牌 | 重新登录；不要重试刷新 |
+| 401 | `OIDC_REFRESH_INVALID` | 刷新响应缺少主体或令牌无效 | 重新登录 |
+| 401 | `OIDC_REVOCATION_FAILED` | 登出时撤销刷新令牌失败 | 本地会话已撤销；可重新登录 |
+| 502 | `OIDC_TLS_CERT_ERROR` | OIDC 服务端证书链校验失败 | 配置私有 CA；不要关闭校验 |
+| 502 | `OIDC_TLS_HOSTNAME_MISMATCH` | OIDC 服务端证书域名不匹配 | 检查 issuer 主机与证书 SAN |
+| 502 | `OIDC_TLS_CLIENT_CERT_ERROR` | mTLS 客户端证书未通过服务端校验 | 检查客户端证书、私钥与 IdP 信任 |
+| 400 | `REFRESH_UNSUPPORTED` | 当前会话不是 OIDC，无法刷新 | 使用对应登录方式或重新登录 |
 | 401 | `OIDC_USERINFO_SUBJECT` | UserInfo `sub` 与 ID Token 不匹配 | 检查 OIDC 配置；不要重试 |
 | 401 | `OIDC_ID_TOKEN_INVALID` | ID Token 结构无效 | 重新发起登录 |
 | 401 | `OIDC_ID_TOKEN_ALG` | ID Token 签名算法不被允许 | 检查 OIDC 配置 |
@@ -183,6 +191,9 @@
 | 502 | `LDAP_ADMIN_LIMIT` | LDAP 管理限制 | 检查服务端限制 |
 | 502 | `LDAP_BUSY` | LDAP 服务繁忙 | 可退避重试 |
 | 502 | `LDAP_UNAVAILABLE` | LDAP 服务不可用 | 检查 LDAP 服务；可退避重试 |
+| 502 | `LDAP_TLS_CERT_ERROR` | LDAP 服务端证书链校验失败 | 配置私有 CA 或核对证书链；不要关闭校验 |
+| 502 | `LDAP_TLS_HOSTNAME_MISMATCH` | LDAP 服务端证书域名不匹配 | 检查 LDAP URL 主机与证书 SAN |
+| 502 | `LDAP_TLS_CLIENT_CERT_ERROR` | LDAP mTLS 客户端证书未通过校验 | 检查客户端证书、私钥与服务端信任 |
 | 502 | `LDAP_OPERATION_FAILED` | 未映射的 LDAP 操作失败 | 可退避重试 |
 
 ### 7.4 限流与配对
@@ -194,6 +205,8 @@
 | 429 | `PAIRING_BUSY` | 待使用配对码已达上限 | 等待现有配对码过期 |
 | 503 | `PAIRING_UNAVAILABLE` | 设备配对未启用 | 启用配对或改用令牌 |
 | 400 | `INVALID_BRIDGE_HEADER` | 缺少桥接请求头 | 补充 `x-yuna-bridge: 1` |
+| 403 | `EXTENSION_REJECTED` | 扩展 ID 格式非法、不在受信列表或与来源不一致 | 核对扩展 ID 与受信列表；不要重试 |
+| 403 | `ORIGIN_REJECTED` | 扩展来源非法、缺失或与已配对来源不一致 | 从扩展重新发起请求；不要伪造 `Origin` |
 | 400 | `INVALID_CREDENTIAL_ID` | 桥接凭证标识无效 | 修正凭证标识 |
 | 404 | `CREDENTIAL_NOT_FOUND` | 桥接凭证不存在 | 刷新凭证列表 |
 
@@ -213,6 +226,10 @@
 | 400 | `TOO_MANY_URIS` | 单次添加地址数超限 | 拆分批次 |
 | 400 | `UNSUPPORTED_URI_SCHEME` | 下载协议不在允许范围 | 使用允许的协议 |
 | 400 | `INVALID_FILE_INDEXES` | BT 文件序号列表非法 | 修正文件序号 |
+| 400 | `FILE_INDEX_OUT_OF_RANGE` | 文件序号超出任务文件数量 | 刷新任务文件列表后重新选择 |
+| 400 | `BT_FILE_SELECTION_NOT_BT` | 非 BT 任务不支持文件选择 | 仅对 BT 任务调整选择 |
+| 400 | `BT_FILE_PRIORITY_UNSUPPORTED` | aria2 不支持逐文件优先级 | 仅使用选择/跳过；优先级保持普通 |
+| 409 | `BT_FILE_SELECTION_STATUS_UNSUPPORTED` | 当前任务状态不支持调整文件选择 | 在活动、等待或暂停状态调整 |
 | 400 | `INVALID_OPTION` | aria2 选项类型不支持 | 修正选项值 |
 | 400 | `BLOCKED_OPTION` | 选项被服务端策略禁止 | 移除被禁止的选项 |
 | 400 | `INVALID_OUT` | 输出文件名非法 | 修正文件名 |
@@ -248,7 +265,9 @@
 | 状态 | 错误码 | 含义 | 客户端处理与重试建议 |
 | --- | --- | --- | --- |
 | 400 | `INVALID_SETTINGS` | 设置请求体不是对象 | 修正请求体 |
-| 400 | `INVALID_PROXY` | 代理地址格式或协议非法 | 修正代理地址 |
+| 400 | `INVALID_PROXY` | 代理地址或 no-proxy 规则非法 | 修正代理地址；绕过列表仅接受域名、IP 或 CIDR |
+| 400 | `PROXY_UNSUPPORTED` | aria2 1.36 不支持该代理协议（如 SOCKS5/SOCKS5H） | 改用 HTTP/HTTPS 代理；桌面端可使用 SOCKS5 桥接 |
+| 502 | `PROXY_APPLY_FAILED` | 代理下发失败，已保持原有设置与直连回退 | 检查代理地址、端口与认证后重试 |
 | 400 | `INVALID_TRACKER_URL` | Tracker 地址格式或协议非法 | 修正 Tracker 地址 |
 | 400 | `INVALID_TRACKER_OPTIONS` | Tracker 探测或同步选项非法 | 修正选项 |
 | 400 | `INVALID_TRACKERS` | Tracker 列表元素、数量或协议非法 | 修正 Tracker 列表 |
@@ -285,12 +304,24 @@
 | 400 | `MEDIA_DRM_PROTECTED` | 媒体受 DRM 保护 | 更换媒体源 |
 | 400 | `MEDIA_LIMIT` | 分片数量或并发超出限制 | 调整媒体源或限制 |
 | 400 | `MEDIA_PARSE` | 媒体清单解析失败 | 检查媒体源 |
+| 400 | `MEDIA_MERGE_EMPTY` | 未选择需要合并的分片 | 选择至少一个分片 |
+| 400 | `MEDIA_MERGE_LIMIT` | 分片数量超出限制 | 减少分片数量 |
+| 400 | `MEDIA_MERGE_DUPLICATE` | 分片重复选择 | 去重后重试 |
+| 400 | `MEDIA_MERGE_PATH_ESCAPE` | 分片或输出路径超出任务目录 | 只提交任务目录内路径 |
+| 400 | `MEDIA_MERGE_SEGMENT_INVALID` | 分片为空或不是普通文件 | 检查分片文件 |
+| 400 | `MEDIA_MERGE_UNSUPPORTED` | 分片或输出扩展名不受支持 | 更换分片或输出扩展名 |
 | 403 | `MEDIA_PRIVATE_HOST` | 媒体地址指向私有或回环主机 | 使用公网地址 |
 | 404 | `MEDIA_TASK_NOT_FOUND` | 媒体任务不存在 | 刷新媒体任务列表 |
+| 404 | `MEDIA_MERGE_SEGMENT_MISSING` | 分片不存在 | 刷新分片列表 |
+| 404 | `MEDIA_MERGE_TASK_DIR_MISSING` | 媒体任务目录不存在 | 刷新任务或重新下载 |
 | 409 | `MEDIA_DUPLICATE` | 相同媒体任务已存在 | 复用已有任务 |
 | 409 | `MEDIA_TASK_CONFLICT` | 当前任务状态不允许该操作 | 刷新状态后重试 |
+| 409 | `MEDIA_MERGE_ACTIVE` | 任务或所选分片正在写入 | 等待任务结束或换分片 |
+| 409 | `MEDIA_MERGE_OUTPUT_CONFLICT` | 输出文件名连续冲突 | 更换输出文件名 |
 | 500 | `MEDIA_INTERNAL` | 媒体处理内部错误 | 可退避重试 |
 | 500 | `MEDIA_FFMPEG_FAILED` | FFmpeg 启动或合并失败 | 检查 FFmpeg 与磁盘 |
+| 500 | `MEDIA_MERGE_FAILED` | 合并执行失败 | 可重试 |
+| 500 | `MEDIA_MERGE_OUTPUT_SIZE_MISMATCH` | 输出大小与分片总大小不一致 | 可重试，失败时检查磁盘 |
 | 502 | `MEDIA_NETWORK` | 媒体网络请求失败 | 可退避重试 |
 | 502 | `MEDIA_SEGMENT_HTTP` | 媒体分片请求失败 | 可退避重试 |
 | 502 | `MEDIA_SEGMENT_REDIRECT` | 分片重定向次数超限 | 检查媒体源 |
@@ -368,6 +399,7 @@
 | 409 | `STORAGE_TARGET_INVALID` | 目标路径不是目录 | 使用目录路径 |
 | 409 | `STORAGE_TARGET_OCCUPIED` | 目标路径被其他任务占用 | 更换目标目录 |
 | 409 | `STORAGE_UNSUPPORTED_STATUS` | 当前任务状态不支持存储操作 | 等待任务停止 |
+| 404 | `TASK_VERIFICATION_NOT_FOUND` | 任务尚无持久化校验结果 | 先发起重新校验 |
 | 500 | `DIRECTORY_POLICY_EMPTY` | 未配置允许浏览的目录 | 部署方配置允许目录 |
 
 ### 7.12 NAS
@@ -375,6 +407,13 @@
 | 状态 | 错误码 | 含义 | 客户端处理与重试建议 |
 | --- | --- | --- | --- |
 | 400 | `INVALID_NAS_PATH` | NAS 路径为空 | 提供路径 |
+| 400 | `NAS_SYMLINK_NOT_ALLOWED` | NAS 路径包含符号链接 | 使用非符号链接路径 |
+| 400 | `NAS_NOT_A_DIRECTORY` | NAS 路径不是目录 | 选择目录 |
+| 403 | `NAS_PATH_OUTSIDE_ROOTS` | NAS 路径超出授权根目录 | 使用授权目录内路径 |
+| 403 | `NAS_PERMISSION_DENIED` | NAS 文件权限不足 | 检查 ACL 后重试 |
+| 404 | `NAS_PATH_NOT_FOUND` | NAS 路径不存在 | 刷新目录 |
+| 503 | `NAS_NO_AUTHORIZED_ROOTS` | NAS 未配置授权目录 | 配置授权根目录 |
+| 503 | `NAS_ROOT_UNAVAILABLE` | NAS 根目录不可用 | 检查挂载与权限 |
 | 400 | `INVALID_PERMISSION` | 文件权限值不支持 | 使用允许的权限 |
 | 401 | `NAS_IDENTITY_REJECTED` | NAS 账号校验失败 | 重新认证 |
 | 403 | `NAS_ORIGIN_REJECTED` | NAS 请求来源不受信 | 修正来源或代理配置 |

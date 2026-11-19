@@ -299,6 +299,40 @@ describe('headless server routes', () => {
     }
   });
 
+  it('拒绝 aria2 不支持的逐文件优先级', async () => {
+    await start();
+    for (const priority of ['high', 'low', 'urgent']) {
+      const response = await request(
+        port,
+        '/api/tasks/0123456789abcdef/select-files',
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: { indexes: [1], priority },
+        },
+      );
+      expect(response.status).toBe(400);
+      expect(
+        (response.body?.error as { code?: string } | undefined)?.code,
+      ).toBe('BT_FILE_PRIORITY_UNSUPPORTED');
+    }
+  });
+
+  it('普通优先级按选择文件透传', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/select-files',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { indexes: [1], priority: 'normal' },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(fake.setTaskFiles).toHaveBeenCalledWith('0123456789abcdef', [1]);
+  });
+
   it('选择文件时将 404 错误映射到响应', async () => {
     const fake = await start();
     fake.setTaskFiles.mockRejectedValueOnce(

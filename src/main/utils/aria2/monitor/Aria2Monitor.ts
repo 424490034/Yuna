@@ -3,7 +3,7 @@ import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
 import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
-import { winNotification } from '../../ElectronNotification';
+import { tryWinNotification } from '../../ElectronNotification';
 import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
 import {
@@ -18,6 +18,16 @@ import {
   createAria2SystemNotificationBridge,
   type Aria2SystemNotificationBridge,
 } from '../notice/aria2SystemNotificationBridge';
+import {
+  DEFAULT_QUIET_HOURS,
+  isWithinQuietHours,
+  normalizeQuietHours,
+  type Aria2QuietHoursSettings,
+} from '../notice/aria2QuietHours';
+import {
+  createAria2NotificationDeliveryTracker,
+  type Aria2NotificationDeliverySnapshot,
+} from '../notice/aria2NotificationDeliveryStatus';
 import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
@@ -162,6 +172,11 @@ class Aria2MonitorClass {
   };
   /** 单一系统通知桥 */
   private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 桌面通知静默时段 */
+  private quietHours: Aria2QuietHoursSettings = { ...DEFAULT_QUIET_HOURS };
+  /** 系统通知投递状态记录器 */
+  private readonly notificationDelivery =
+    createAria2NotificationDeliveryTracker();
   /** 任务终态事件投递器 */
   private occurrenceDispatcher: Aria2TaskOccurrenceDispatcher | null = null;
   /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
@@ -194,6 +209,36 @@ class Aria2MonitorClass {
    */
   setNotificationPreferences(preferences: Aria2NotificationPreferences) {
     this.notificationPreferences = normalizeNotificationPreferences(preferences);
+  }
+
+  /**
+   * 更新桌面通知静默时段
+   * @param settings 静默设置
+   */
+  setQuietHours(
+    settings: Partial<Record<keyof Aria2QuietHoursSettings, unknown>>,
+  ) {
+    this.quietHours = normalizeQuietHours(settings);
+  }
+
+  /**
+   * 获取系统通知运行时状态
+   * @returns 静默时段、当前静默状态与最近投递结果
+   */
+  getSystemNotificationRuntimeState(): {
+    /** 静默时段设置 */
+    quietHours: Aria2QuietHoursSettings;
+    /** 当前是否处于静默时段 */
+    quietActive: boolean;
+    /** 最近投递结果 */
+    delivery: Aria2NotificationDeliverySnapshot;
+  } {
+    const now = Date.now();
+    return {
+      quietHours: { ...this.quietHours },
+      quietActive: isWithinQuietHours(this.quietHours, new Date(now)),
+      delivery: this.notificationDelivery.snapshot(),
+    };
   }
 
   /**
@@ -260,12 +305,14 @@ class Aria2MonitorClass {
           }
           showItemInFolder(target);
         },
-        notify: ({ title, body, onClick }) => {
-          winNotification({ title, body, onClick: () => onClick() });
-        },
+        notify: ({ title, body, onClick }) =>
+          tryWinNotification({ title, body, onClick: () => onClick() }),
         warn: (message, error) => {
           aria2Logger.warn(message, error);
         },
+        getQuietHours: () => this.quietHours,
+        now: () => Date.now(),
+        recordDelivery: (event) => this.notificationDelivery.record(event),
       });
     }
     return this.systemBridge;

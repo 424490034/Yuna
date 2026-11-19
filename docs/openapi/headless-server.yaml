@@ -372,6 +372,46 @@ paths:
                 properties:
                   loggedOut: { type: boolean }
                   url: { type: [string, 'null'], description: OIDC 登出跳转地址，无则为 null }
+  /api/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshSession
+      summary: 刷新 OIDC 会话
+      description: 读取当前会话 Cookie，使用服务端保存的刷新令牌换取新会话并轮换 Cookie；失败时撤销会话并清除 Cookie。
+      security: []
+      responses:
+        '200':
+          description: 刷新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [principal, expiresAt]
+                properties:
+                  principal: { $ref: '#/components/schemas/PrincipalSummary' }
+                  expiresAt: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/auth/capabilities:
+    get:
+      tags: [auth]
+      operationId: getAuthCapabilities
+      summary: 查询企业认证能力
+      description: 返回 OIDC/LDAP 的 TLS、客户端认证、刷新与登出撤销能力；SCIM 与实时目录同步固定为不支持。
+      security: []
+      responses:
+        '200':
+          description: 能力摘要，不包含证书、私钥或凭据
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /api/auth/pair/request:
     post:
       tags: [auth]
@@ -1137,6 +1177,10 @@ paths:
       tags: [tasks]
       operationId: selectTaskFiles
       summary: 选择 BT 任务文件
+      description: |
+        仅 BT 任务可用；序号从 1 开始且必须落在任务文件范围内，越界返回 400 FILE_INDEX_OUT_OF_RANGE。
+        仅在活动、等待或暂停状态允许调整，其他状态返回 409 BT_FILE_SELECTION_STATUS_UNSUPPORTED。
+        aria2 没有逐文件优先级语义，priority 仅接受 normal，其他值返回 400 BT_FILE_PRIORITY_UNSUPPORTED。
       parameters:
         - $ref: '#/components/parameters/Gid'
       requestBody:
@@ -1149,7 +1193,12 @@ paths:
               properties:
                 indexes:
                   type: array
-                  items: { type: integer, minimum: 0 }
+                  description: aria2 文件序号，从 1 开始，必须落在任务文件范围内
+                  items: { type: integer, minimum: 1 }
+                priority:
+                  type: string
+                  enum: [normal]
+                  description: aria2 不支持逐文件优先级，仅接受 normal；其他值返回 BT_FILE_PRIORITY_UNSUPPORTED
       responses:
         '200':
           description: 选择结果
@@ -1167,6 +1216,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/tasks/{gid}/cancel:
     post:
       tags: [tasks]
@@ -1301,6 +1351,55 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/tasks/{gid}/verification:
+    post:
+      tags: [tasks]
+      operationId: createTaskVerification
+      summary: 重新校验 BT 任务文件
+      description: |
+        复用 recheck 存储链路，按种子分片重新校验当前文件并异步返回操作快照。
+        校验失败不会删除已完成文件，修复后可再次调用重试；结果会持久化到数据目录。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                resume:
+                  type: boolean
+                  description: 校验完成后是否恢复任务；缺省沿用原任务活动/等待状态
+      responses:
+        '202':
+          description: 校验操作已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskStorageStartResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+    get:
+      tags: [tasks]
+      operationId: getTaskVerification
+      summary: 读取最近一次 BT 校验结果
+      description: 返回持久化的最近一次校验结果与文件能力声明；尚无记录返回 404。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+      responses:
+        '200':
+          description: 校验结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskVerificationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/history:
     get:
       tags: [history]
@@ -1823,6 +1922,60 @@ paths:
                 properties: { removed: { type: integer } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/media/{id}/segments:
+    get:
+      tags: [media]
+      operationId: listMediaMergeSegments
+      summary: 读取可手动合并的分片
+      description: 仅返回任务目录内、可安全拼接的媒体分片；任务正在写入时拒绝。
+      parameters:
+        - $ref: '#/components/parameters/MediaId'
+      responses:
+        '200':
+          description: 分片列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [segments]
+                properties:
+                  segments:
+                    type: array
+                    items: { $ref: '#/components/schemas/MediaMergeSegment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/media/{id}/merge:
+    post:
+      tags: [media]
+      operationId: mergeMediaSegments
+      summary: 手动合并媒体分片
+      description: 按请求顺序拼接分片并校验输出大小；目标文件已存在时自动改用带序号的新名称。
+      parameters:
+        - $ref: '#/components/parameters/MediaId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MediaMergeRequest' }
+      responses:
+        '200':
+          description: 合并结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [merge]
+                properties:
+                  merge: { $ref: '#/components/schemas/MediaMergeResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/media/{id}:
     get:
       tags: [media]
@@ -3270,6 +3423,35 @@ components:
       properties:
         operationId: { type: string }
         cancelled: { type: boolean }
+    TaskVerificationCapabilities:
+      type: object
+      required: [selection, skip, priority, verification]
+      properties:
+        selection: { type: boolean }
+        skip: { type: boolean }
+        priority: { type: boolean, enum: [false], description: aria2 不支持逐文件优先级 }
+        verification: { type: boolean }
+    TaskVerificationRecord:
+      type: object
+      required:
+        [gid, state, complete, checkedPieces, totalPieces, validPieces, missingFiles, invalidFiles, error, verifiedAt]
+      properties:
+        gid: { type: string }
+        state: { type: string, enum: [success, error, cancelled] }
+        complete: { type: boolean }
+        checkedPieces: { type: integer }
+        totalPieces: { type: integer }
+        validPieces: { type: integer }
+        missingFiles: { type: array, items: { type: string } }
+        invalidFiles: { type: array, items: { type: string } }
+        error: { type: string }
+        verifiedAt: { type: integer, format: int64 }
+    TaskVerificationResult:
+      type: object
+      required: [verification, capabilities]
+      properties:
+        verification: { $ref: '#/components/schemas/TaskVerificationRecord' }
+        capabilities: { $ref: '#/components/schemas/TaskVerificationCapabilities' }
     HistoryStatusFilter:
       type: string
       enum: [all, complete, error, removed]
@@ -3693,9 +3875,10 @@ components:
     ServerSettings:
       type: object
       required:
-        [proxyUrl, trackers, blacklist, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications]
+        [proxyUrl, noProxy, trackers, blacklist, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications]
       properties:
-        proxyUrl: { type: string }
+        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址；aria2 1.36 不支持 SOCKS5' }
+        noProxy: { type: string, description: '逗号分隔的域名、IP 或 CIDR；空字符串表示不绕过' }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
         blacklist: { type: array, maxItems: 1000, items: { type: string } }
         sourceUrl: { type: string, format: uri }
@@ -3710,7 +3893,8 @@ components:
     ServerSettingsPatch:
       type: object
       properties:
-        proxyUrl: { type: string }
+        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址；aria2 1.36 不支持 SOCKS5' }
+        noProxy: { type: string, description: '逗号分隔的域名、IP 或 CIDR' }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
         blacklist: { type: array, maxItems: 1000, items: { type: string } }
         sourceUrl: { type: string, format: uri }
@@ -3807,11 +3991,93 @@ components:
         sourcePage: { type: string }
     MediaFfmpegStatus:
       type: object
-      required: [available, path, source]
+      required: [available, path, source, verification]
       properties:
         available: { type: boolean }
         path: { type: string }
         source: { type: string }
+        verification:
+          oneOf:
+            - { $ref: '#/components/schemas/MediaFfmpegVerification' }
+            - { type: 'null' }
+    MediaFfmpegVerificationIssue:
+      type: object
+      required: [code, message, fatal]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        fatal: { type: boolean }
+    MediaFfmpegTrust:
+      type: object
+      required:
+        - supported
+        - quarantine
+        - codeSignature
+        - gatekeeper
+        - requiresUserAction
+        - message
+      properties:
+        supported: { type: boolean }
+        quarantine: { type: string, enum: [none, quarantined, unknown] }
+        codeSignature: { type: string, enum: [valid, invalid, unsigned, unknown] }
+        gatekeeper: { type: string, enum: [accepted, rejected, unknown] }
+        requiresUserAction: { type: boolean }
+        message: { type: [string, 'null'] }
+    MediaFfmpegVerification:
+      type: object
+      required:
+        - name
+        - status
+        - path
+        - sizeBytes
+        - sha256
+        - digestConfigured
+        - signatureChecked
+        - executable
+        - issues
+        - trust
+        - message
+      properties:
+        name: { type: string, enum: [ffmpeg, ffprobe] }
+        status: { type: string, enum: [verified, unverified, failed] }
+        path: { type: string }
+        sizeBytes: { type: [integer, 'null'] }
+        sha256: { type: [string, 'null'] }
+        digestConfigured: { type: boolean }
+        signatureChecked: { type: boolean }
+        executable: { type: boolean }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/MediaFfmpegVerificationIssue' }
+        trust: { $ref: '#/components/schemas/MediaFfmpegTrust' }
+        message: { type: string }
+    MediaMergeSegment:
+      type: object
+      required: [name, size]
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64 }
+    MediaMergeRequest:
+      type: object
+      required: [segments]
+      properties:
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: string }
+        filename: { type: string }
+    MediaMergeResult:
+      type: object
+      required:
+        [taskId, outputPath, filename, segmentCount, inputBytes, outputBytes]
+      properties:
+        taskId: { type: string }
+        outputPath: { type: string }
+        filename: { type: string }
+        segmentCount: { type: integer }
+        inputBytes: { type: integer, format: int64 }
+        outputBytes: { type: integer, format: int64 }
     PluginLogEntry:
       type: object
       required: [id, time, level, message]

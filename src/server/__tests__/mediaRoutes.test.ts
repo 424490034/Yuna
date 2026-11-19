@@ -66,6 +66,17 @@ const createFakeService = () => {
     async (id: string): Promise<MediaTask> =>
       ({ ...task, id, status: 'queued' }) as MediaTask,
   );
+  const listMergeSegments = jest.fn(async () => []);
+  const mergeSegments = jest.fn(
+    async (id: string, input: { segments: string[]; filename?: string }) => ({
+      taskId: id,
+      outputPath: '/downloads/movie-merged.ts',
+      filename: input.filename ?? 'movie-merged.ts',
+      segmentCount: input.segments.length,
+      inputBytes: 1,
+      outputBytes: 1,
+    }),
+  );
   const ffmpegStatus = jest.fn(
     (): MediaFfmpegStatus => ({
       available: true,
@@ -82,11 +93,22 @@ const createFakeService = () => {
     cancel,
     retry,
     clearFinished: jest.fn(() => 2),
+    listMergeSegments,
+    mergeSegments,
     ffmpegStatus,
     waitForCompletion: jest.fn(async () => task),
     dispose: jest.fn(),
   };
-  return { service, create, list, get, pause, ffmpegStatus };
+  return {
+    service,
+    create,
+    list,
+    get,
+    pause,
+    ffmpegStatus,
+    listMergeSegments,
+    mergeSegments,
+  };
 };
 
 /**
@@ -213,6 +235,27 @@ describe('Headless 媒体路由', () => {
     const cleaned = await requestJson(port, '/api/media/clean', 'POST');
     expect(cleaned.status).toBe(200);
     expect(cleaned.body?.removed).toBe(2);
+  });
+
+  it('列出手动合并分片并按顺序提交合并', async () => {
+    const listed = await requestJson(port, '/api/media/task-1/segments');
+    expect(listed.status).toBe(200);
+    expect(listed.body?.segments).toEqual([]);
+
+    const merged = await requestJson(port, '/api/media/task-1/merge', 'POST', {
+      segments: ['s2.ts', 's1.ts'],
+      filename: 'custom.ts',
+    });
+    expect(merged.status).toBe(200);
+    expect(fake.listMergeSegments).toHaveBeenCalledWith('task-1', undefined);
+    expect(fake.mergeSegments).toHaveBeenCalledWith(
+      'task-1',
+      { segments: ['s2.ts', 's1.ts'], filename: 'custom.ts' },
+      undefined,
+    );
+    expect(
+      (merged.body?.merge as { filename: string } | undefined)?.filename,
+    ).toBe('custom.ts');
   });
 
   it('返回明确错误码', async () => {

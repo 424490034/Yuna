@@ -1,8 +1,9 @@
 # 下载中心安装、部署与运维手册
 
 > 适用任务：`DC-MIG-106` 安装、部署与运维手册。
-> 相关章节：[`docs/headless-server.md`](./headless-server.md) 的「4. 配置项」「5. 安全模型」「6. 运行与测试」「7. NAS 部署骨架」「8. 已知限制与下一阶段」；[`docs/download-center-migration-backlog.md`](./download-center-migration-backlog.md) 的「3. P0：阻断交付」「6. P1：交付工程、发布与运维」「9. 范围外（按已确认口径）」。
-> 发布物料与合规检查见 [`docs/download-center-release.md`](./download-center-release.md)。
+> 本文是桌面安装、Headless Docker、NAS、备份恢复、TLS、权限、故障排查、日志导出与版本边界的权威操作文档。
+> 相关章节：[`docs/headless-server.md`](./headless-server.md) 的「4. 环境变量」「5. 安全模型」「6. 运行与测试」「7. NAS 部署骨架」「8. 已知限制与下一阶段」；[`docs/download-center-migration-backlog.md`](./download-center-migration-backlog.md) 的「3. P0：阻断交付」「6. P1：交付工程、发布与运维」「9. 范围外（按已确认口径）」。
+> 接口契约以 [`docs/headless-server.md`](./headless-server.md) 第 3 节与 OpenAPI 为准；发布物料与合规检查见 [`docs/download-center-release.md`](./download-center-release.md)；错误码见 [`docs/api-error-codes.md`](./api-error-codes.md)。
 
 ## 1. 交付形态与选择
 
@@ -62,6 +63,9 @@ chmod +x Yuna-<version>.AppImage
 
 - 若系统无法挂载 AppImage，可使用 AppImage 自带的 `--appimage-extract-and-run` 运行方式；具体可用性以发行版与 FUSE 状态为准。
 - 桌面文件关联包含 `.torrent`、`magnet:` 与 `yuna:`。
+- 「扩展集成」页的 Linux 桌面集成会写入 `~/.local/share/applications/yuna-desktop-integration.desktop`、`~/.local/share/icons/hicolor/256x256/apps/yuna-desktop-integration.png` 与原生主机清单；安装前会校验同名文件归属，不覆盖其他应用文件，失败时回滚已写入内容。
+- 桌面入口的可执行路径优先取 `APPIMAGE` 环境变量，其次取当前可执行文件路径；非 AppImage 的 Linux 安装包同样可安装，但状态会标明为安装包运行形态。
+- 卸载桌面集成只删除本项目记录的文件与原生主机登记，不删除 `~/.config/Yuna` 用户数据。
 - 卸载为删除 AppImage 文件；用户数据保留在 `~/.config/Yuna`。
 
 ### 2.5 首次使用检查
@@ -70,6 +74,8 @@ chmod +x Yuna-<version>.AppImage
 2. 在设置中确认下载目录可写。
 3. 新建一个磁力链接或 HTTP 直链任务，确认任务进入等待或下载状态。
 4. 暂停、恢复、删除任务各执行一次，确认状态与界面一致。
+5. 打开任务检查器活动页，用滚轮/触控板缩放、拖拽平移活动图，双击图表或点击“重置缩放”回到 100%；确认空数据时显示空态且缩放按钮禁用。
+6. 首次启动应先出现独立“下载中心设置”窗口，完成免责声明与语言选择后关闭并进入主窗口；重复启动不再弹出。语言选择立即生效，重启后保持；若某项翻译缺失会回退到该语言的原生名称。
 
 桌面端数据路径：
 
@@ -85,6 +91,7 @@ chmod +x Yuna-<version>.AppImage
 - `yuan-user.json`：界面与用户设置。
 - `aria2/`：GeoIP、NAT 诊断、Tracker 状态、CLI 端点等数据。
 - `download-plugins/`：插件市场源与缓存。
+- `config.json` 的 `DOWNLOAD_ONBOARDING_STORE`：独立引导完成记录；删除该键并重启可重新触发首次引导。
 - 下载文件默认写入系统下载目录，新建任务时可改到其他可写目录。
 
 ### 2.6 便携模式与数据目录切换
@@ -148,9 +155,54 @@ YUNA_PORTABLE_DIR=/media/usb/yuna-data ./Yuna-<version>.AppImage
 | Safari | **不支持** | 无 Xcode 工程、无 App Store 包，不提供安装与配对流程 |
 
 - 原生消息主机只写入 Chrome、Edge、Firefox 的清单目录，不包含 Safari。
-- 远程扩展桥只接受 Chromium 与 Firefox 来源格式，未登记 Safari 来源。
+- 本地桥配对要求扩展同时提交扩展 ID、安装标识与 `Origin`：Chrome/Edge 使用 32 位 `[a-p]`，Firefox 来源与扩展 ID 均使用标准 UUID 且必须一致，清单 ID 不能作为本地桥身份。
+- 本地受信扩展可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 配置（逗号或分号分隔）；未配置时读取原生主机清单与已配对客户端。列表仍为空时保留格式、来源绑定与人工确认兼容，生产环境建议显式配置。
+- 配对卡片展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准时会再次校验来源，未知或伪造来源返回 `403 EXTENSION_REJECTED`/`ORIGIN_REJECTED`。旧客户端缺少身份字段时不会静默放行。
+- 远程扩展桥只接受 Chromium 与 Firefox 来源格式，未登记 Safari 来源；远程配对帧声明的扩展 ID 必须等于来源主机，Firefox 需使用来源 UUID。
 - Safari 不在本次验收范围；未来接入所需工作见 [`resources/safari-web-extension/README.md`](../resources/safari-web-extension/README.md)，发布口径见 [`docs/download-center-release.md`](./download-center-release.md) 第 1.1 节。
 - 排障时不要把 Safari 扩展缺失归因于安装失败：当前交付本身不提供该产物。
+
+### 2.8 下载 CLI 安装与配对
+
+CLI 随应用分发，入口位于 `<应用资源目录>/download-cli/bin/yuna-download.js`，需要 Node.js 22+。
+
+一键安装/链接：
+
+```bash
+node "<应用资源目录>/download-cli/bin/yuna-download.js" install
+node "<应用资源目录>/download-cli/bin/yuna-download.js" install --apply
+```
+
+- `install` 自动探测 Windows PowerShell/CMD 与 bash/zsh 等 shell，输出对应的 `pnpm link --global` 或 `npm link --global` 步骤。
+- 默认只打印步骤；确认后加 `--apply` 才执行全局链接。
+- 命令不会覆盖或重写 `PATH`；找不到全局命令时只提示如何把全局可执行目录追加到当前会话。
+- 未安装 pnpm 时可显式使用 `--manager npm`。
+
+远程连接与管理员配对：
+
+```bash
+# 客户端申请设备码，批准后写入用户配置
+yuna-download pair --remote --host nas.local --port 17800
+
+# 管理员查看、批准、拒绝待处理配对请求
+yuna-download pair pending --remote --host nas.local --port 17800 --token <operator-token>
+yuna-download pair approve <requestId> --remote --host nas.local --port 17800 --token <operator-token>
+yuna-download pair deny <requestId> --remote --host nas.local --port 17800 --token <operator-token>
+```
+
+- 管理子命令调用 Headless `/api/auth/pair/pending` 与 `/api/auth/pair/approve`，必须使用操作员或管理员令牌。
+- `pending` 输出 `requestId`、`userCode`、客户端名称和有效期；批准后客户端继续轮询获取设备令牌。
+- 远程模式支持 URL、magnet 与 `.torrent`；`.torrent` 会以 base64 通过 MDXP `download/add` 提交。
+- token 只放在请求头，不进入 URL 或日志；建议使用 `--token-stdin`、环境变量或与 CLI 同版本的配置文件。
+
+### 2.9 菜单、命令面板与快捷键维护
+
+- 原生菜单由统一命令目录生成；「文件」包含新建下载、打开种子、下载中心与设置，「任务」包含任务操作，「视图」包含检查器、侧边栏、命令面板与快捷键帮助。
+- 命令面板快捷键为 `Ctrl/Cmd+K`，快捷键帮助为 `Ctrl/Cmd+/`；下载页工具栏也提供对应入口。
+- 快捷键修改入口为「设置 > 键盘快捷键」。冲突组合会被拒绝，支持单条清除与恢复默认，修改持久化并实时同步到原生菜单。
+- 排查菜单项不可用时，先确认当前页面为「下载」且已选中任务；暂停、恢复、重试等任务命令会按任务状态分别启用。
+- `Delete`/`Shift+Delete`、`Ctrl/Cmd+C`、`Ctrl/Cmd+A` 保持下载页键盘处理，输入框与对话框内不触发；原生菜单仅为文件与命令入口注册加速键，任务与切换类快捷键统一由渲染层处理，避免重复触发与文本编辑误触。
+- Jest 已覆盖菜单模板、启用态、命令过滤、冲突检测与持久化；真实 Electron 菜单栏与系统加速键仍需在目标平台实机核对后再作为发布验收证据。
 
 ## 3. Headless Docker
 
@@ -201,6 +253,7 @@ docker compose down
 - `aria2` 的会话写入 `./data/aria2/aria2.session`。
 - `server` 的设置、历史、令牌、插件等写入 `./data/server/`。
 - 两个服务都启用 `read_only` 根文件系统、`cap_drop: ALL`、`no-new-privileges`，仅 `/tmp` 为 tmpfs。
+- `docker compose down` 会向 `server` 发送 `SIGTERM`。服务先停止接收 HTTP/SSE/WebSocket，再停止定时器、完成最后一次历史采集与 journal 落盘、关闭 aria2 RPC、插件与媒体 FFmpeg 子进程、SQLite 与 NAS socket；超过 8 秒仍未结束时强制终止子进程并退出。
 
 ### 3.4 访问与健康检查
 
@@ -257,6 +310,23 @@ services:
 
 把与平台架构匹配的 FFmpeg 可执行文件放到 `./data/server/bin/ffmpeg` 后重新 `docker compose up -d`。也可以自行扩展镜像安装 FFmpeg；`ffprobe` 需求见 `docs/headless-server.md` 的媒体章节。
 
+生产环境建议同时配置摘要校验：
+
+```yaml
+    environment:
+      YUNA_FFMPEG_PATH: /usr/local/bin/ffmpeg
+      YUNA_FFMPEG_SHA256: "<64 位十六进制摘要>"
+      # 可选：签名与公钥（PEM 文本或公钥文件路径）
+      YUNA_FFMPEG_SIGNATURE: "<base64 签名>"
+      YUNA_FFMPEG_PUBLIC_KEY: "/config/ffmpeg-public.pem"
+      # 或使用发布元数据文件（与二进制同目录时自动读取 ffmpeg-release.json）
+      # YUNA_FFMPEG_RELEASE_METADATA: "/config/ffmpeg-release.json"
+```
+
+发布元数据格式为 `{ "binaries": { "ffmpeg": { "sha256": "...", "sizeBytes": 123, "signature": "...", "publicKeyPem": "..." }, "ffprobe": { ... } } }`，签名与公钥必须按二进制分别提供，不能共用顶层值。签名载荷为 `name\nsha256\nsizeBytes\n`（`name` 取 `ffmpeg` 或 `ffprobe`）。仅配置摘要时校验 SHA-256；配置签名时必须同时提供对应公钥，否则按校验失败处理。未提供摘要或签名时状态为 `unverified`，运维界面与 API 都不会显示为已校验。
+
+媒体任务进入 `completed`、`failed` 或 `cancelled` 后，可在任务列表使用“手动合并”：先通过 `GET /api/media/:id/segments` 列出任务目录内可合并分片，再调用 `POST /api/media/:id/merge` 按确认顺序合并。合并只接受任务目录内、格式受支持的普通文件；输出大小与分片总大小不一致时会清理输出并返回错误，可直接重试。目标文件已存在时自动追加序号，不覆盖原文件。
+
 ### 3.7 升级与回滚
 
 ```bash
@@ -301,6 +371,22 @@ YUNA_CLEANUP_INTERVAL_MS=21600000
 - 清理前会读取 aria2 活动、等待、暂停与错误任务；查询失败时跳过 `.aria2` 清理，其余目标继续，并在日志中输出失败摘要。
 - 每次执行输出一条摘要日志，包含触发方式、删除数量、跳过数量、失败数量与释放字节数。
 - 已完成文件、最近文件、活动任务文件不会被删除；清理失败只记录日志，不阻断服务主流程。
+
+### 3.9 代理配置与恢复
+
+- Headless `PUT /api/settings` 的 `proxyUrl` 仅支持 `http://`、`https://`；aria2 1.36 不原生支持 SOCKS5，提交 `socks5://` 会返回 `400 PROXY_UNSUPPORTED`。桌面端可通过本地 HTTP 桥接使用 SOCKS5。
+- `noProxy` 为逗号分隔的域名、`.example.com` 后缀、IPv4/IPv6 或 CIDR；服务端校验后随 `changeGlobalOption` 下发 `no-proxy`，非法规则返回 `400 INVALID_PROXY`。
+- 代理变更下发失败时返回 `502 PROXY_APPLY_FAILED`，不会写入设置文件，原有代理与任务保持不变；修正代理地址、端口或认证后重试即可。
+- Headless 不支持 PAC：aria2 不会读取 PAC 文件。需要代理时请填写固定 HTTP/HTTPS 代理；桌面端“导入系统代理”只使用系统或 Electron 解析出的固定代理，解析失败会提示并回退直连。
+- 代理凭据以 `all-proxy-user` / `all-proxy-passwd` 下发；日志与错误信息对 userinfo 脱敏。备份文件仍包含代理凭据，应按敏感数据保管。
+
+### 3.10 优雅关闭与崩溃恢复
+
+- `SIGTERM` 与 `SIGINT` 走同一套关闭编排，重复信号只执行一次。关闭顺序为：HTTP/SSE/WS、定时器与 NAT/GeoIP/限速调度、最后一次历史采集、终态 journal 压缩与 `fsync`、aria2 RPC、插件沙箱、媒体 FFmpeg 子进程、存储服务、SQLite、NAS socket。
+- 最后一次采集会把 aria2 已停止任务写入常规历史，并先追加 `terminal-finalize-journal.jsonl`；重启回放后活动与传输统计不会重复累计。
+- 关闭超时默认 8 秒；超时后强制终止已登记的 FFmpeg 子进程并删除 NAS socket 文件，避免遗留悬挂进程与套接字。
+- 媒体任务重启后自动恢复 `queued`、`downloading`、`merging` 状态：先删除旧输出并重置进度，再按当前清单重新下载分片，保证分片与输出状态一致。`completed`、`failed`、`cancelled` 不会自动恢复；用户主动暂停的任务保持 `paused`，需要手动恢复。
+- 自动恢复失败时任务回到 `failed`，保留明确的 `error` 与 `failureReason`（如 `media-network`、`media-ffmpeg`），并在服务日志记录恢复摘要。
 
 ## 4. 群晖与 fnOS
 
@@ -425,7 +511,8 @@ services:
 services:
   server:
     environment:
-      YUNA_TRUST_PROXY: "1"
+      # 反向代理与服务端同机时使用 loopback；跨机时改为精确 IP 或 CIDR 列表
+      YUNA_TRUST_PROXY: "loopback"
 ```
 
 Compose 会对 `ports` 序列做追加而不是替换；不要同时保留 `17800:17800` 与 `127.0.0.1:17800:17800`，否则可能继续对外开放或端口冲突。
@@ -440,7 +527,8 @@ server {
     ssl_certificate     /etc/ssl/certs/download.example.com.pem;
     ssl_certificate_key /etc/ssl/private/download.example.com.key;
 
-    client_max_body_size 100m;
+    # 与 YUNA_MAX_TORRENT_UPLOAD_BYTES 对齐（默认 32 MiB）
+    client_max_body_size 32m;
 
     location / {
         proxy_pass http://127.0.0.1:17800;
@@ -467,7 +555,7 @@ curl -fsS https://download.example.com/api/health/ready
 
 注意：
 
-- `YUNA_TRUST_PROXY` 可设为 `1` 或回环地址列表；只信任实际部署的反向代理。
+- `YUNA_TRUST_PROXY` 可设为 `true`、`loopback` 或精确 IP/CIDR 列表；只信任实际部署的反向代理，不要填 `1`。
 - 不要把 aria2 的 `6800` 暴露到公网。
 - 若反向代理与服务端不在同一台机器，需显式绑定内网地址并限制防火墙来源；同时保留 TLS 或可信代理声明。
 - 反向代理终止 TLS 时，不要把 `YUNA_ALLOW_INSECURE_PUBLIC` 当作常规配置。
@@ -492,7 +580,7 @@ curl -fsS https://download.example.com/api/health/ready
 | --- | --- | --- |
 | 操作员令牌 | `YUNA_AUTH_TOKEN` 或 `$YUNA_DATA_DIR/operator-token` | 管理面与全部任务 |
 | 设备令牌 | `$YUNA_DATA_DIR/device-tokens.json` | 设备配对后签发，按服务端配对策略管理 |
-| 会话 | `$YUNA_DATA_DIR/auth-sessions.json` | 浏览器登录会话，服务端可撤销 |
+| 会话 | `$YUNA_DATA_DIR/auth-sessions.json` | 浏览器登录会话；OIDC 会话含刷新令牌，服务端可撤销 |
 | aria2 密钥 | `YUNA_ARIA2_SECRET` / `ARIA2_SECRET` | 只用于服务与 aria2 之间 |
 
 ```bash
@@ -516,6 +604,32 @@ ls -l data/server/operator-token data/server/device-tokens.json data/server/auth
 - 回收站与下载目录跨文件系统时使用复制后删除源文件；复制或删除失败会回滚目标文件，源文件保持原样。
 - 回收站目录必须提前规划容量与清理周期，避免长期堆积占满磁盘；服务不会自动清空回收站。
 - 删除仍只作用于 `YUNA_ALLOWED_DIRS` 内的普通文件，目录、符号链接与目录外路径会被跳过。
+
+### 6.5 企业身份提供方（OIDC / LDAP）
+
+OIDC 与 LDAP 均只在必要变量完整时启用；未配置时不影响操作员令牌与会话登录。
+
+```bash
+# OIDC：私有 CA + private_key_jwt + 刷新
+export YUNA_OIDC_ISSUER=https://idp.example.com
+export YUNA_OIDC_CLIENT_ID=yuna-download
+export YUNA_OIDC_REDIRECT_URI=https://download.example.com/api/auth/oidc/callback
+export YUNA_OIDC_CLIENT_AUTH_METHOD=private_key_jwt
+export YUNA_OIDC_PRIVATE_KEY_FILE=/config/auth/oidc-client.key
+export YUNA_OIDC_PRIVATE_KEY_ID=oidc-key-1
+export YUNA_OIDC_CA_FILE=/config/auth/private-ca.pem
+
+# LDAP：私有 CA 或内联 PEM
+export YUNA_LDAP_URL=ldaps://ldap.example.com:636
+export YUNA_LDAP_USER_BASE=ou=users,dc=example,dc=com
+export YUNA_LDAP_CA_FILE=/config/auth/private-ca.pem
+```
+
+- 证书、私钥与 CA 支持文件或内联 PEM；同一项不能同时配置路径与内容。启动时会校验证书链格式、私钥可解析以及客户端证书与私钥是否匹配。
+- `YUNA_OIDC_TLS_VERIFY` / `YUNA_LDAP_TLS_VERIFY` 默认 `true`。仅在明确接受的测试环境设为 `false`，生产环境应通过私有 CA 完成校验。
+- 证书链失败会返回 `OIDC_TLS_CERT_ERROR` / `LDAP_TLS_CERT_ERROR`，域名不匹配返回 `OIDC_TLS_HOSTNAME_MISMATCH` / `LDAP_TLS_HOSTNAME_MISMATCH`；这些错误不会回落到忽略证书。
+- OIDC 刷新令牌保存在会话文件中；`POST /api/auth/refresh` 会轮换会话 Cookie，失败时撤销会话。登出会尽力调用 IdP 撤销端点，未配置撤销端点时仅撤销本地会话。
+- `GET /api/auth/capabilities` 可核对当前 CA、mTLS、`private_key_jwt` 与刷新能力；该响应不含任何证书或凭据。SCIM 与实时目录同步当前固定返回不支持。
 
 ## 7. 数据目录、备份与恢复
 
@@ -649,6 +763,26 @@ curl -fsS -H "Authorization: Bearer <token>" http://127.0.0.1:17800/api/history/
 - 达到分享率或做种时长任一目标后，由 aria2 原生 `seed-ratio` / `seed-time` 自动停止做种并进入完成状态；Headless 每 15 秒扫描活动做种任务，对仍未停止的任务仅记录 warn 依赖 aria2 原生停止，不再强制暂停，避免任务永久停留在暂停态且缺少完成历史；读取选项失败时跳过该任务并记录日志。
 - 手动“停止做种”仅对 BT 任务生效：对活动与等待中的 BT 任务执行暂停，对已暂停/已完成 BT 任务按幂等成功处理，对 HTTP 任务返回明确失败；恢复后继续按当前目标做种，需要继续上传时先调高目标。
 
+### 7.7 BT 文件选择、跳过与重新校验
+
+- 文件选择/跳过通过 aria2 `select-file` 实现：仅选中的文件会下载并落盘，未选中的文件按跳过处理。已下载后改为跳过不会删除磁盘上的既有文件。
+- 文件序号从 1 开始，必须落在任务真实文件范围内；空选择、0、负数、非整数与越界序号都会被拒绝。桌面端检查器文件页会显示“已跳过 / 下载中 / 已完成”状态，保存期间禁用勾选与筛选。
+- aria2 没有逐文件优先级能力。桌面端不提供伪造的优先级控件，Headless `select-files` 仅接受 `priority: "normal"`，其他值返回 400 `BT_FILE_PRIORITY_UNSUPPORTED`；优先级语义保留为未完成边界。
+- 完成后的重新校验复用 `recheck` 存储链路：按种子分片 SHA-1 校验当前文件，成功或失败都会写入 `$YUNA_DATA_DIR/aria2/bt-verification.json`，并可通过 `GET /api/tasks/:gid/verification` 查询。校验失败不会删除文件，修复后再次发起即可重试。
+- 校验只覆盖选中文件覆盖的分片；未选中文件缺失视为正常跳过，不记为缺失。缺失或哈希不匹配的选中文件会在结果中给出示例，便于定位修复。
+
+```bash
+# 触发重新校验
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"resume":false}' \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/verification
+
+# 查看最近一次结果与能力声明
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/verification
+```
+
 ## 8. 日志与健康探针
 
 ### 8.1 健康探针
@@ -669,19 +803,31 @@ curl -i http://127.0.0.1:17800/api/health/ready
 
 `ready` 为 503 时先检查 `aria2` 服务、`YUNA_ARIA2_RPC_URL` 与 `YUNA_ARIA2_SECRET` 是否一致。
 
-### 8.2 日志
+### 8.2 日志与日志导出
 
 ```bash
 # Docker 服务日志
 docker compose logs -f --tail=200 server
 docker compose logs -f --tail=200 aria2
+
+# 导出诊断包（operator/admin）
+curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -o yuna-diagnostics.json \
+  http://127.0.0.1:17800/api/diagnostics
+
+# 读取 JSON 指标（operator/admin）
+curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/metrics
 ```
 
 - 服务端输出结构化 JSON 日志并带请求 ID，令牌、Cookie 与密钥字段做脱敏。
 - 请求日志只记录方法与路径，不记录查询参数与请求体。
-- 日志轮转、诊断包导出与指标接口尚未实现（`DC-MIG-098` 剩余项）。
+- 设置 `YUNA_LOG_FILE` 后写入文件日志，达到 `YUNA_LOG_MAX_BYTES` 时轮转为 `server.log.1`、`server.log.2`…，最多保留 `YUNA_LOG_MAX_FILES` 份；未设置时只写控制台。
+- `GET /api/diagnostics` 以附件返回诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照；日志尾部会再次脱敏。
+- `GET /api/metrics` 返回稳定的 JSON 指标快照，不是 Prometheus 文本；外部监控需要自行转换。
+- Docker 默认未设置 `YUNA_LOG_FILE`，日志由 Docker 日志驱动收集；长期运行应在 Compose 或宿主机配置日志大小上限，避免磁盘被日志占满。
 - 桌面日志位于第 2.5 节的日志目录。
-- 对外提交日志前仍需人工检查，避免带出令牌或内网地址。
+- 对外提交日志或诊断包前仍需人工检查，避免带出令牌、代理凭据或内网地址。
 
 ## 9. 故障排查
 
@@ -703,6 +849,8 @@ docker compose logs -f --tail=200 aria2
 | `pnpm` 提示 `Unsupported engine` | 当前 Node 是否低于 `24.15.0` | 升级 Node 后重新安装依赖；不要忽略依赖 ABI 差异 |
 | `docker compose` 变量报错 | `.env` 是否缺少必填项 | 执行 `docker compose config` 查看插值结果；补齐 `ARIA2_SECRET`、`YUNA_AUTH_TOKEN` |
 | 升级后任务或设置异常 | 数据目录是否被旧版本写入 | 停止服务，回滚镜像与数据备份，不要混用版本 |
+| 直链显示“预检不可用” | 地址是否私网、需登录、超时或被安全策略拦截 | 可继续添加；预检失败不阻断任务，大小/类型以实际下载为准 |
+| 目标目录不显示同名冲突预览 | 目录是否位于常用目录或当前下载目录白名单内 | 调整保存目录；提交时仍按现有冲突策略处理 |
 
 常用诊断命令：
 
@@ -720,6 +868,27 @@ docker compose ps aria2
 df -h .
 ```
 
+### 9.1 直链预检与同名文件冲突
+
+桌面端新建任务的链接页会在提交前对合法的 HTTP/HTTPS 直链做轻量预检：
+
+- 预检优先 `HEAD`，不可用时回退 `Range: bytes=0-0` 的 `GET`；只读取响应头并释放响应体，不产生完整下载。
+- 面板展示大小、类型、来源文件名与重定向后的最终 URL，最终文件名可编辑。
+- 预检复用下载地址安全策略（HTTP/HTTPS、私网/凭据限制、重定向次数与超时）；失败或拦截只标注未知，不阻断添加。
+- 目标目录存在同名文件时，可预览冲突并选择自动改名、覆盖或跳过。自动改名采用 `名称 (1).扩展名`；覆盖会使用覆盖选项并关闭自动改名。
+- 冲突预览只处理现有目录白名单内的绝对路径；最终文件名仅保留单层名称，路径分隔符与越界路径会被拒绝。
+
+### 9.2 新建任务独立窗口
+
+桌面端“新建任务”使用独立窗口，下载中心窗口保持可见，提交成功后仅关闭新建任务窗口：
+
+- 窗口初始尺寸按内容与屏幕自适应，最小 `420px × 420px`，最大不超过当前屏幕可用区域；支持拖动、缩放与 Esc 关闭。
+- 重复点击“新建任务”只置顶已有窗口；带重试预填、外部协议链接或种子入口再次打开时，使用新的请求序号重新初始化表单。
+- 高级选项的自定义请求头、附加链接按行增删；请求头按 `名称: 值` 校验，附加链接逐行复用下载源解析结果就地提示错误。
+- 提交流程仍走既有 nodeServer 接口；链接/种子/高级字段、直链预检、冲突处理、重复检测与 loading/错误提示保持原行为。
+- Web 端或无桌面窗口环境自动回退到旧 Modal；两者共用 `AddTaskDialog` 表单与提交逻辑。
+- 验收边界：Jest 已覆盖窗口参数、重复打开、结构化行增删/校验、URL 行内错误与提交计划回归；当前环境未启动 Electron，窗口尺寸、父子层级和明暗主题需在桌面端实机补验。
+
 ## 10. 版本边界与已知限制
 
 ### 10.1 工具链版本
@@ -735,16 +904,31 @@ df -h .
 - `better-sqlite3` 需要与 Node ABI 匹配；版本不匹配时服务会降级到 `node:sqlite` 或 JSON，历史查询能力可能受限。
 - 桌面运行时使用安装包内置的 Electron 与 Node，不依赖系统 Node。
 
+版本标识与权威文档：
+
+| 标识 | 当前值 | 权威文档 |
+| --- | --- | --- |
+| 应用版本 | `package.json` 的 `version`（当前 `0.0.3`） | [`docs/download-center-release.md`](./download-center-release.md) |
+| Headless HTTP API | `/api`（v1）；OpenAPI `info.version` 为 `1.0.0` | [`docs/api-versioning.md`](./api-versioning.md) |
+| MDXP | `protocolVersion: 1.0` | [`docs/headless-server.md`](./headless-server.md) 与 [`docs/api-versioning.md`](./api-versioning.md) |
+| 插件清单 | `apiVersion: 2`；`engines.yuna` 使用 SemVer 范围 | [`docs/download-plugins-sdk.md`](./download-plugins-sdk.md) |
+| 扩展桥 | 远程 `yuna-bridge.v1`；本地 `yuna-download-bridge.v2` | [`docs/api-versioning.md`](./api-versioning.md) |
+| Docker 镜像 | Compose 默认 `yuna-headless-server:local`；发布构建可自行标记版本 | [`docs/download-center-release.md`](./download-center-release.md) |
+
 ### 10.2 功能边界
 
 - Headless 不是桌面端的完整等价实现，未迁移项见 `docs/headless-server.md` 的「8. 已知限制与下一阶段」。
 - 群晖/fnOS 真实设备、网关字段与 ACL 仍需实机验证（backlog `DC-MIG-005`）。
+- OIDC/LDAP 已支持私有 CA、`private_key_jwt`、mTLS、刷新与登出撤销；真实企业 IdP 矩阵联调与 SCIM/实时目录同步仍未提供，接口固定返回不支持（`DC-MIG-031`）。
 - 备份恢复、数据库结构版本与损坏恢复已实现，跨大版本仍要求先升级服务再恢复（`DC-MIG-096`）。
-- 日志轮转、诊断包与指标接口未实现（`DC-MIG-098`）。
+- 文件日志轮转、`GET /api/diagnostics` 诊断包与 `GET /api/metrics` JSON 指标已实现；指标不是 Prometheus 文本，日志不合并轮转历史（`DC-MIG-098`）。
 - API 版本与兼容策略见 [`docs/api-versioning.md`](./api-versioning.md)（`DC-MIG-119`）；升级前先备份，避免跨版本复用数据目录。
 - 插件只支持 Yuna 自有生态与 `engines.yuna`，不承诺外部插件格式互通。
-- Headless 插件安装只接受服务器本地路径（目录、`.zip`、`.yunaext`），不提供远程市场、URL 下载或注册表安装；新安装与更新默认要求签名，升级前已存在的未签名记录仍会加载并在诊断中标记。
-- 桌面安装包未签名/未公证，Docker 镜像未附 SBOM；见 [`docs/download-center-release.md`](./download-center-release.md) 第 8 节。
+- Headless 插件安装支持 `sourcePath`、`url`、上传包与已配置注册表四类来源，同一请求只能提供其一；URL 仅允许 http/https、拒绝凭据与私网、最多 5 次重定向、单包 32 MiB；上传只接受基础文件名与 `.zip`/`.yunaext`。新安装与更新默认要求签名，升级前已存在的未签名记录仍会加载并在诊断中标记。
+- 桌面端“设置 > 通用”提供系统通知支持状态、授权状态、最近展示失败与最近静默原因，并可重新检查；Windows/Linux 未暴露授权查询接口时按未知降级，不影响站内通知与系统通知主流程。
+- 桌面端静默时段支持跨午夜，静默时仍写站内通知、只跳过系统弹窗并记录原因；系统级勿扰/专注模式未接入，免打扰请使用应用内静默时段。
+- 桌面安装包未签名/未公证；Docker 镜像在 `/app/legal/` 生成 npm SBOM、许可证清单，以及基于 `dpkg-query` 的系统包 SBOM（覆盖基础镜像 `apt` 系统包与 aria2）；系统包许可证结论为 `NOASSERTION`。桌面 Electron 与随包二进制仍无独立 SPDX 条目，镜像 digest、镜像签名与代码签名仍待接入；见 [`docs/download-center-release.md`](./download-center-release.md) 的「2.6 SBOM 覆盖矩阵」「3.5 系统包 SBOM 生成边界」「4.6 签名与公证占位」。
+- 任务检查器活动图缩放、拖拽平移与重置已通过 Jest 覆盖；Electron 明暗主题实机视觉核对未执行，发布前需在真实窗口补验对比度与文字间距。
 - Docker 镜像不含 FFmpeg，媒体合并需自行提供。
 - 浏览器扩展只支持 Chrome、Edge、Firefox；Safari 未接入，详见第 2.7 节。
 - NAS 模式不启用内置 TLS，由平台网关终止。
@@ -763,5 +947,8 @@ df -h .
 - 发布物料与合规：[`docs/download-center-release.md`](./download-center-release.md)
 - Headless API、环境变量、安全模型与限制：[`docs/headless-server.md`](./headless-server.md)
 - 剩余任务、验收门禁与范围外说明：[`docs/download-center-migration-backlog.md`](./download-center-migration-backlog.md)
+- 安全边界与接受风险：[`docs/download-center-security.md`](./download-center-security.md)
+- 隐私说明与数据路径：[`docs/download-center-privacy.md`](./download-center-privacy.md)
+- 错误码与重试建议：[`docs/api-error-codes.md`](./api-error-codes.md)
 - NAS 部署骨架：[`deploy/nas/README.md`](../deploy/nas/README.md)
 - 插件签名与市场：[`docs/download-plugins-signing.md`](./download-plugins-signing.md)、[`docs/download-plugins-marketplace.md`](./download-plugins-marketplace.md)

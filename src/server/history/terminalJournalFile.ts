@@ -109,6 +109,27 @@ export const appendJournalText = (
 };
 
 /**
+ * 同步 journal 文件到磁盘，文件不存在时忽略
+ * @param filePath journal 路径
+ */
+export const fsyncJournalFile = (filePath: string): void => {
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, 'a');
+    fsyncSync(fd);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  } finally {
+    if (fd !== null) {
+      closeSync(fd);
+    }
+  }
+};
+
+/**
  * 原子重写 journal
  * 临时文件完成 fsync 后 rename 覆盖目标文件，避免产生半文件
  * @param filePath journal 路径

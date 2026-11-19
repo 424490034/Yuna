@@ -109,6 +109,17 @@
         }),
       );
     }
+    if (
+      task.status === 'completed' ||
+      task.status === 'failed' ||
+      task.status === 'cancelled'
+    ) {
+      actions.appendChild(
+        ui.actionButton('手动合并', 'button--ghost button--sm', 'merge', '', {
+          id: task.id,
+        }),
+      );
+    }
     item.appendChild(actions);
     return item;
   }
@@ -333,6 +344,21 @@
     elements.list.addEventListener('click', function (event) {
       var button = event.target.closest('button[data-action]');
       if (!button) {
+        return;
+      }
+      if (button.dataset.action === 'merge') {
+        var task = findMediaTask(button.dataset.id);
+        if (task && global.YunaMediaMerge) {
+          global.YunaMediaMerge.open(
+            ctx,
+            task,
+            button,
+            elements.listError,
+            function () {
+              void loadMedia({ silent: true });
+            },
+          );
+        }
         return;
       }
       runMediaAction(button.dataset.action, button.dataset.id, button);

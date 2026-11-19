@@ -4,7 +4,9 @@ import { DownloaderButton } from '../../../components/ui/Button';
 import type { MediaDownloadTask } from '../../../../../apis/aria2/media';
 import { formatBytes } from '../utils';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
+import { MediaMergeDialog } from './MediaMergeDialog';
 import { MediaTaskEmptyState } from './MediaTaskEmptyState';
+import { useMediaMerge } from '../hooks/useMediaMerge';
 import {
   formatMediaDuration,
   MEDIA_STATUS_LABELS,
@@ -102,6 +104,8 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   const waitingExternalRef = useRef(false);
   // 外部上报的请求状态是否已经开始
   const externalStartedRef = useRef(false);
+  // 手动合并交互状态
+  const merge = useMediaMerge(onRefresh);
   // 是否全部结束
   const allFinished = useMemo(
     () =>
@@ -344,6 +348,17 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                     {t('Retry')}
                   </DownloaderButton>
                 ) : null}
+                {task.status === 'completed' ||
+                task.status === 'failed' ||
+                task.status === 'cancelled' ? (
+                  <DownloaderButton
+                    size="xs"
+                    variant="outline"
+                    onClick={() => merge.open(task)}
+                  >
+                    {t('Manual merge')}
+                  </DownloaderButton>
+                ) : null}
               </Actions>
             </TaskRow>
           );
@@ -363,6 +378,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
         onConfirm={handleConfirm}
         onCancel={handleDialogCancel}
       />
+      <MediaMergeDialog state={merge} />
     </Panel>
   );
 };

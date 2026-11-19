@@ -5,8 +5,11 @@ import { createMediaTask } from './createTask';
 import { isTerminalStatus, MediaError } from './errors';
 import { createProcessFfmpegRunner, resolveHeadlessFfmpegPath } from './ffmpeg';
 import { mergeMediaLimits } from './limits';
+import { listTaskMergeSegments, mergeTaskSegments } from './manualMerge';
 import { probeHeadlessMedia, resolveHeadlessPlan } from './probe';
+import { recoverInterruptedMediaTasks } from './recovery';
 import { runMediaTask, type RunTaskContext } from './runTask';
+import { logInfo, logWarn } from '../../logger';
 import {
   restoreTasks,
   snapshotTask,
@@ -27,6 +30,9 @@ import {
 import type {
   MediaCreateInput,
   MediaFfmpegStatus,
+  MediaManualMergeInput,
+  MediaManualMergeResult,
+  MediaManualMergeSegment,
   MediaService,
   MediaServiceDeps,
   MediaTask,
@@ -135,6 +141,28 @@ export const createMediaService = (deps: MediaServiceDeps): MediaService => {
     persist();
   }
 
+  if (deps.recoverInterrupted !== false && tasks.size > 0) {
+    void recoverInterruptedMediaTasks({
+      tasks,
+      now,
+      persist,
+      cleanupTemp,
+      removeOutput,
+      startRun,
+    })
+      .then((result) => {
+        if (result.resumed > 0 || result.paused > 0 || result.failed > 0) {
+          logInfo(
+            `媒体任务恢复：重新排队 ${result.resumed}，保持暂停 ${result.paused}，失败 ${result.failed}`,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logWarn(`媒体任务恢复失败：${message}`);
+      });
+  }
+
   const createContext = {
     tasks,
     reserved,
@@ -147,6 +175,15 @@ export const createMediaService = (deps: MediaServiceDeps): MediaService => {
     startRun,
     allowPrivateHosts: deps.allowPrivateHosts,
     resolveHost: deps.resolveHost,
+  };
+
+  // 获取可访问任务或抛出不存在错误
+  const requireTask = (id: string, principal?: Principal): RuntimeTask => {
+    const task = tasks.get(id);
+    if (!task || !canAccessMediaTask(task, principal)) {
+      throw new MediaError(404, 'MEDIA_TASK_NOT_FOUND', '媒体任务不存在');
+    }
+    return task;
   };
 
   return {
@@ -185,7 +222,40 @@ export const createMediaService = (deps: MediaServiceDeps): MediaService => {
     clearFinished: (principal) => clearFinishedMediaTasks(state, principal),
     waitForCompletion: (id, principal) =>
       waitForMediaCompletion(state, id, principal),
-    dispose: () => disposeMediaTasks(state),
+    dispose: async (): Promise<void> => {
+      const runners = [...tasks.values()]
+        .map((task) => task.runner)
+        .filter((runner): runner is Promise<void> => Boolean(runner));
+      disposeMediaTasks(state);
+      await Promise.allSettled(runners);
+      await deps.taskStore?.flush?.();
+    },
+    flush: async (): Promise<void> => {
+      await deps.taskStore?.flush?.();
+    },
+
+    listMergeSegments(
+      id: string,
+      principal?: Principal,
+    ): Promise<MediaManualMergeSegment[]> {
+      return listTaskMergeSegments(requireTask(id, principal));
+    },
+
+    async mergeSegments(
+      id: string,
+      input: MediaManualMergeInput,
+      principal?: Principal,
+    ): Promise<MediaManualMergeResult> {
+      const task = requireTask(id, principal);
+      const result = await mergeTaskSegments({
+        task,
+        input,
+        reserved,
+        ...(deps.mergeRunner ? { runner: deps.mergeRunner } : {}),
+      });
+      reserved.add(result.outputPath);
+      return result;
+    },
 
     ffmpegStatus(): MediaFfmpegStatus {
       return {

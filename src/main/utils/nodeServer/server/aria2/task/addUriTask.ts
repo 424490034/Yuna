@@ -76,14 +76,39 @@ const rememberDirectory = (directory: string): void => {
 };
 
 /**
+ * 规范化输出文件名，阻断路径分隔符逃逸
+ * @param outs 原始输出文件名
+ * @returns 安全输出文件名
+ */
+const sanitizeOutputNames = (
+  outs: string[] | undefined,
+): string[] | undefined => {
+  if (!outs) {
+    return undefined;
+  }
+  return outs.map((value) => {
+    if (!value) {
+      return '';
+    }
+    const base = path.basename(value.replace(/\\/g, '/')).trim();
+    if (!base || base === '.' || base === '..') {
+      throw new Error('输出文件名不合法');
+    }
+    return base;
+  });
+};
+
+/**
  * 检查并预留输出文件
  * @param saveDir 保存目录
  * @param outs 输出文件名
+ * @param allowOverwrite 是否允许覆盖同名文件
  * @returns 预留标识列表
  */
 const reserveOutputs = async (
   saveDir: string,
   outs: string[] | undefined,
+  allowOverwrite: boolean,
 ): Promise<string[]> => {
   if (!outs || outs.length === 0 || !saveDir) {
     return [];
@@ -94,9 +119,11 @@ const reserveOutputs = async (
       reservationIds.push('');
       continue;
     }
-    const conflict = await findBtOutputConflict(saveDir, out, false);
-    if (conflict) {
-      throw new Error(`目标目录已存在同名文件：${conflict.existingPath}`);
+    if (!allowOverwrite) {
+      const conflict = await findBtOutputConflict(saveDir, out, false);
+      if (conflict) {
+        throw new Error(`目标目录已存在同名文件：${conflict.existingPath}`);
+      }
     }
     reservationIds.push(
       reserveBtOutput({
@@ -155,9 +182,16 @@ export default async function addUriTask({
     options: request.options,
   });
   const { uris, outs, saveDir } = pluginResult.request;
+  const safeOuts = sanitizeOutputNames(outs);
+  const allowOverwrite =
+    pluginResult.request.options?.['allow-overwrite'] === 'true';
   const options = saveDir
     ? { ...(pluginResult.request.options ?? {}), dir: saveDir }
     : pluginResult.request.options;
+  const effectiveOptions =
+    allowOverwrite && options
+      ? { ...options, 'auto-file-renaming': 'false' }
+      : options;
   if (pluginResult.appliedPlugins.length > 0) {
     aria2Logger.info('[Aria2-Server] 下载插件已应用:', {
       plugins: pluginResult.appliedPlugins,
@@ -190,21 +224,25 @@ export default async function addUriTask({
   }
 
   const pendingUris = [...directUris, ...passthroughUris];
-  const pendingOuts = outs
+  const pendingOuts = safeOuts
     ? [
-        ...directEntries.map(({ index }) => outs[index] ?? ''),
+        ...directEntries.map(({ index }) => safeOuts[index] ?? ''),
         ...passthroughUris.map(() => ''),
       ]
     : undefined;
   if (pendingUris.length > 0) {
     const gids = await withBtOutputAdmission([saveDir], async () => {
       await assertNoBtStorageOperationOverlap([saveDir]);
-      const reservationIds = await reserveOutputs(saveDir, pendingOuts);
+      const reservationIds = await reserveOutputs(
+        saveDir,
+        pendingOuts,
+        allowOverwrite,
+      );
       try {
         const added = await engine.addUri({
           uris: pendingUris,
           outs: pendingOuts,
-          options,
+          options: effectiveOptions,
         });
         added.forEach((gid, index) => {
           const reservationId = reservationIds[index];

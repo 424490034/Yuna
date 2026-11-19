@@ -232,6 +232,12 @@ export type UserConfig = {
   'notify-on-complete': boolean;
   /** 系统失败通知 */
   'notify-on-error': boolean;
+  /** 桌面通知静默时段开关 */
+  'notification-quiet-hours-enabled': boolean;
+  /** 桌面通知静默开始时间（HH:mm） */
+  'notification-quiet-hours-start': string;
+  /** 桌面通知静默结束时间（HH:mm） */
+  'notification-quiet-hours-end': string;
   /** 通知徽标样式 */
   'notification-badge-style': 'count' | 'dot' | 'hidden';
   /** 应用主题 */
@@ -399,6 +405,9 @@ export default class ConfigManager {
       'notify-in-app-on-error': true, // 站内失败通知
       'notify-on-complete': true, // 系统完成通知
       'notify-on-error': true, // 系统失败通知
+      'notification-quiet-hours-enabled': false, // 默认不启用桌面静默时段
+      'notification-quiet-hours-start': '23:00', // 静默开始时间
+      'notification-quiet-hours-end': '07:00', // 静默结束时间
       'notification-badge-style': 'count', // 通知徽标显示计数
       theme: APP_THEME.AUTO, // 自动主题
       'tracker-source': [
@@ -613,6 +622,21 @@ export default class ConfigManager {
     }
     if (!clockPattern.test(String(this.getUserConfig('speed-schedule-end', '')))) {
       this.setUserConfig('speed-schedule-end', '07:00');
+    }
+    // 修正桌面通知静默时段的时间格式，避免非法值导致静默永不生效
+    if (
+      !clockPattern.test(
+        String(this.getUserConfig('notification-quiet-hours-start', '')),
+      )
+    ) {
+      this.setUserConfig('notification-quiet-hours-start', '23:00');
+    }
+    if (
+      !clockPattern.test(
+        String(this.getUserConfig('notification-quiet-hours-end', '')),
+      )
+    ) {
+      this.setUserConfig('notification-quiet-hours-end', '07:00');
     }
 
     // 修复非法限速计划数值

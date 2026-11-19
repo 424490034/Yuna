@@ -57,6 +57,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['downloader'],
       provider: 'ldap',
+      subject: 'ldap-subject',
       ttlMs: 5000,
       ip: '127.0.0.1',
     });
@@ -73,6 +74,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['downloader'],
       provider: 'ldap',
+      subject: 'ldap-subject',
       ttlMs: 5000,
     });
     expect(store.revokeByPrincipal('user:a')).toBe(1);
@@ -85,6 +87,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['viewer'],
       provider: 'oidc',
+      subject: 'oidc-subject',
       ttlMs: 1000,
     });
     now = 4000;

@@ -1,21 +1,33 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 import {
   DOWNLOAD_BRIDGE_WS_PROTOCOL,
   WS_AUTH_TIMEOUT_MS,
   WS_HEARTBEAT_MS,
 } from './constants';
 import type { BridgeConnectionRegistry } from './connectionRegistry';
-import { isBridgeError } from './errors';
-import {
-  isClientOriginValid,
-  isExtensionOrigin,
-  isValidHostHeader,
-} from './security';
+import { isExtensionOrigin, isValidHostHeader } from './security';
 import type { TrustedClientStore } from './tokenStore';
+import { Mbp1LimitError, Mbp1ViolationError } from './mbp1Envelope';
 import type { DownloadSubmitResult, StoredTrustedClient } from './types';
-
+import { ServerSecureHandshake } from './wsSecureHandshake';
+import { processSecureMessage } from './wsSecureSubmit';
+import {
+  SecureFailureTracker,
+  WS_CLOSE_CODES,
+  WS_SECURE_SUBPROTOCOL,
+  type WsCloseInfo,
+} from './wsSecureFrames';
+/** 安全层可调参数 */
+export interface BridgeWebSocketSecureOptions {
+  now?: () => number;
+  challengeTtlMs?: number;
+  maxFramesPerKey?: number;
+  maxClockSkewMs?: number;
+  instanceId?: string;
+}
 /** WebSocket 附加配置 */
 export interface AttachBridgeWebSocketOptions {
   /** HTTP 服务 */
@@ -31,269 +43,208 @@ export interface AttachBridgeWebSocketOptions {
     client: StoredTrustedClient,
     payload: Record<string, unknown>,
   ) => Promise<DownloadSubmitResult>;
+  /** 安全层参数 */
+  secure?: BridgeWebSocketSecureOptions;
 }
-
-/** WebSocket 提交消息 */
-interface SubmitMessage {
-  /** 消息类型 */
-  type: 'submit';
-  /** 请求标识 */
-  requestId: string;
-  /** 下载内容 */
-  payload: Record<string, unknown>;
-}
-
-/**
- * 判断提交消息是否合法
- * @param value 解析后的值
- * @returns 是否合法
- */
-const isSubmitMessage = (value: unknown): value is SubmitMessage => {
-  if (!value || typeof value !== 'object') {
-    return false;
+/** 将 ws 原始数据归一化为 Buffer */
+const toBuffer = (
+  raw: RawData,
+): Buffer => {
+  if (Buffer.isBuffer(raw)) {
+    return raw;
   }
-  const record = value as Record<string, unknown>;
-  return (
-    record.type === 'submit' &&
-    typeof record.requestId === 'string' &&
-    record.requestId.length > 0 &&
-    record.requestId.length <= 128 &&
-    Boolean(record.payload) &&
-    typeof record.payload === 'object' &&
-    !Array.isArray(record.payload)
-  );
-};
-
-/** 鉴权消息 */
-interface AuthMessage {
-  /** 消息类型 */
-  type: 'auth';
-  /** 令牌明文 */
-  token: string;
-}
-
-/**
- * 判断消息是否为鉴权消息
- * @param value 解析后的值
- * @returns 是否合法
- */
-const isAuthMessage = (value: unknown): value is AuthMessage => {
-  if (!value || typeof value !== 'object') {
-    return false;
+  if (Array.isArray(raw)) {
+    return Buffer.concat(raw);
   }
-  const record = value as Record<string, unknown>;
-  return (
-    record.type === 'auth' &&
-    typeof record.token === 'string' &&
-    record.token.length > 0 &&
-    record.token.length <= 128
-  );
+  return Buffer.from(raw);
 };
-
-/**
- * 附加 WebSocket 服务
- * @param options 配置
- * @returns 关闭函数
- */
-export const attachBridgeWebSocket = (
-  options: AttachBridgeWebSocketOptions,
-): (() => void) => {
-  const { server, store, registry, getPort } = options;
-  const wss = new WebSocketServer({
-    noServer: true,
-    maxPayload: 256 * 1024,
-    handleProtocols: (protocols) =>
-      protocols.has(DOWNLOAD_BRIDGE_WS_PROTOCOL)
-        ? DOWNLOAD_BRIDGE_WS_PROTOCOL
-        : false,
-  });
-
-  /**
-   * 处理升级请求
-   * @param req 请求
-   * @param socket 套接字
-   * @param head 首包
-   */
-  const handleUpgrade = (
-    req: IncomingMessage,
-    socket: Duplex,
-    head: Buffer,
-  ): void => {
-    const port = getPort();
-    const origin = req.headers.origin;
-    const protocolHeader = req.headers['sec-websocket-protocol'] ?? '';
-    if (
-      port === null ||
-      req.url !== '/ws' ||
-      !isValidHostHeader(req.headers.host, port) ||
-      !origin ||
-      !isExtensionOrigin(origin) ||
-      !String(protocolHeader)
+/** 附加安全 WebSocket 服务 */
+export const attachBridgeWebSocket =
+  (options: AttachBridgeWebSocketOptions): (() => void) => {
+    const { server, store, registry, getPort } = options;
+    const secure = options.secure ?? {};
+    const instanceId = secure.instanceId ?? crypto.randomUUID();
+    const failures = new SecureFailureTracker(secure.now);
+    const wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: 256 * 1024,
+      handleProtocols: (protocols) =>
+        protocols.has(WS_SECURE_SUBPROTOCOL) ? WS_SECURE_SUBPROTOCOL : false,
+    });
+    /** 处理升级请求 */
+    const handleUpgrade = (
+      req: IncomingMessage,
+      socket: Duplex,
+      head: Buffer,
+    ): void => {
+      const port = getPort();
+      const origin = req.headers.origin;
+      const offered = String(req.headers['sec-websocket-protocol'] ?? '')
         .split(',')
-        .map((item) => item.trim())
-        .includes(DOWNLOAD_BRIDGE_WS_PROTOCOL)
-    ) {
-      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req);
-    });
-  };
-
-  server.on('upgrade', handleUpgrade);
-
-  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
-    const origin = req.headers.origin;
-    let clientId: string | undefined;
-    let authedClient: StoredTrustedClient | undefined;
-    let heartbeat: NodeJS.Timeout | undefined;
-    const alive = { value: true };
-
-    /** 清理连接资源 */
-    const cleanup = (): void => {
-      if (heartbeat) {
-        clearInterval(heartbeat);
-        heartbeat = undefined;
-      }
-      if (clientId) {
-        registry.remove(clientId, ws);
-      }
-    };
-
-    const authTimer = setTimeout(() => {
-      ws.close(4008, 'auth-timeout');
-    }, WS_AUTH_TIMEOUT_MS);
-
-    ws.on('pong', () => {
-      alive.value = true;
-    });
-
-    /**
-     * 处理已认证连接的提交消息
-     * @param raw 原始消息
-     * @param client 已认证客户端
-     */
-    const handleAuthenticatedMessage = async (
-      raw: Buffer | ArrayBuffer | Buffer[],
-      client: StoredTrustedClient,
-    ): Promise<void> => {
-      let message: unknown;
-      try {
-        message = JSON.parse(String(raw));
-      } catch {
-        ws.send(JSON.stringify({ type: 'error', code: 'invalid-message' }));
-        return;
-      }
-      if (!isSubmitMessage(message)) {
-        ws.send(JSON.stringify({ type: 'error', code: 'invalid-message' }));
-        return;
-      }
-      if (!options.submit) {
-        ws.send(
-          JSON.stringify({
-            type: 'submitResult',
-            requestId: message.requestId,
-            ok: false,
-            reason: 'bridge-unavailable',
-          }),
-        );
-        return;
-      }
-      try {
-        const result = await options.submit(client, message.payload);
-        ws.send(
-          JSON.stringify({
-            type: 'submitResult',
-            requestId: message.requestId,
-            ok: true,
-            result,
-          }),
-        );
-      } catch (error) {
-        const bridgeError = isBridgeError(error) ? error : null;
-        ws.send(
-          JSON.stringify({
-            type: 'submitResult',
-            requestId: message.requestId,
-            ok: false,
-            reason: bridgeError?.reason ?? 'protocol',
-            status: bridgeError?.statusCode ?? 400,
-            message: bridgeError?.message ?? '提交失败',
-          }),
-        );
-      }
-    };
-
-    ws.on('message', (raw) => {
-      if (authedClient) {
-        void handleAuthenticatedMessage(raw, authedClient);
-        return;
-      }
-      let message: unknown;
-      try {
-        message = JSON.parse(raw.toString());
-      } catch {
-        ws.close(4002, 'invalid-message');
-        return;
-      }
-      if (!isAuthMessage(message)) {
-        ws.close(4002, 'invalid-message');
-        return;
-      }
-      const client = store.findByToken(message.token);
-      if (!client) {
-        ws.send(JSON.stringify({ type: 'authError', reason: 'invalid-token' }));
-        ws.close(4001, 'invalid-token');
-        return;
-      }
+        .map((item) => item.trim());
       if (
-        !isClientOriginValid({
-          origin,
-          browser: client.browser,
-          extensionId: client.extensionId,
-          storedOrigin: client.origin,
-        })
+        port === null ||
+        req.url !== '/ws' ||
+        !isValidHostHeader(req.headers.host, port) ||
+        !origin ||
+        !isExtensionOrigin(origin)
       ) {
-        ws.send(JSON.stringify({ type: 'authError', reason: 'origin-rejected' }));
-        ws.close(4003, 'origin-rejected');
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
         return;
       }
-      clientId = client.id;
-      authedClient = client;
-      clearTimeout(authTimer);
-      registry.add(client.id, ws);
-      void store.touch(client.id).catch(() => undefined);
-      ws.send(
-        JSON.stringify({
-          type: 'authOk',
-          clientId: client.id,
-          protocolVersion: 1,
-        }),
-      );
-      heartbeat = setInterval(() => {
-        if (!alive.value) {
-          ws.terminate();
+      if (!offered.includes(WS_SECURE_SUBPROTOCOL)) {
+        const legacy = offered.includes(DOWNLOAD_BRIDGE_WS_PROTOCOL);
+        const code = legacy ? 'legacy-protocol-rejected' : 'protocol-required';
+        socket.write(
+          `HTTP/1.1 403 Forbidden\r\nX-Yuna-Bridge-Error: ${code}\r\n` +
+            'Connection: close\r\nContent-Length: 0\r\n\r\n',
+        );
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    };
+    server.on('upgrade', handleUpgrade);
+    wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+      const origin = req.headers.origin;
+      let clientId: string | undefined;
+      let authedClient: StoredTrustedClient | undefined;
+      let heartbeat: NodeJS.Timeout | undefined;
+      const alive = { value: true };
+      const handshake = new ServerSecureHandshake({
+        ...secure,
+        origin,
+        instanceId,
+        resolveClient: (id) => store.findById(id),
+        failures,
+      });
+      /** 清理连接资源 */
+      const cleanup = (): void => {
+        if (heartbeat) {
+          clearInterval(heartbeat);
+          heartbeat = undefined;
+        }
+        if (clientId) {
+          registry.remove(clientId, ws);
+        }
+      };
+      /** 发送 JSON 文本帧 */
+      const sendJson = (frame: unknown): void => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify(frame));
+        }
+      };
+      /** 发送稳定错误帧并关闭 */
+      const reject = (info: WsCloseInfo): void => {
+        sendJson({
+          type: 'secureError',
+          code: info.reason,
+          reason: info.reason,
+        });
+        ws.close(info.code, info.reason);
+      };
+      const authTimer = setTimeout(() => {
+        ws.close(
+          WS_CLOSE_CODES.authTimeout.code,
+          WS_CLOSE_CODES.authTimeout.reason,
+        );
+      }, WS_AUTH_TIMEOUT_MS);
+      ws.on('pong', () => {
+        alive.value = true;
+      });
+      /** 发送完响应后判断是否需要换钥 */
+      const closeForRotation = (): void => {
+        if (handshake.rotationDue) {
+          ws.close(
+            WS_CLOSE_CODES.rekeyRequired.code,
+            WS_CLOSE_CODES.rekeyRequired.reason,
+          );
+        }
+      };
+      ws.on('message', (raw, isBinary) => {
+        void (async () => {
+          if (!authedClient) {
+            if (isBinary) {
+              reject(WS_CLOSE_CODES.invalidHandshake);
+              return;
+            }
+            const outcome = await handshake.handleText(
+              toBuffer(raw).toString('utf8'),
+            );
+            if (outcome.reply) {
+              sendJson(outcome.reply);
+            }
+            if (outcome.close) {
+              reject(outcome.close);
+              return;
+            }
+            if (outcome.authenticated) {
+              const client = handshake.clientInfo;
+              if (!client) {
+                reject(WS_CLOSE_CODES.invalidHandshake);
+                return;
+              }
+              authedClient = client;
+              clientId = client.id;
+              clearTimeout(authTimer);
+              registry.add(client.id, ws);
+              void store.touch(client.id).catch(() => undefined);
+              heartbeat = setInterval(() => {
+                if (!alive.value) {
+                  ws.terminate();
+                  return;
+                }
+                alive.value = false;
+                ws.ping();
+              }, WS_HEARTBEAT_MS);
+            }
+            return;
+          }
+          if (!isBinary) {
+            reject(WS_CLOSE_CODES.legacyProtocol);
+            return;
+          }
+          const opened = handshake.handleBinary(toBuffer(raw));
+          if (opened.close) {
+            reject(opened.close);
+            return;
+          }
+          if (opened.plaintext && authedClient) {
+            const responses = await processSecureMessage({
+              handshake,
+              client: authedClient,
+              submit: options.submit,
+              plaintext: opened.plaintext,
+            });
+            responses.forEach((frame) => ws.send(frame));
+            closeForRotation();
+          }
+      })().catch((error: unknown) => {
+        if (error instanceof Mbp1LimitError) {
+          reject(WS_CLOSE_CODES.rekeyRequired);
           return;
         }
-        alive.value = false;
-        ws.ping();
-      }, WS_HEARTBEAT_MS);
+        reject(
+          error instanceof Mbp1ViolationError
+            ? WS_CLOSE_CODES.envelopeViolation
+            : WS_CLOSE_CODES.invalidHandshake,
+        );
+      });
+      });
+      ws.on('close', () => {
+        clearTimeout(authTimer);
+        cleanup();
+      });
+      ws.on('error', () => {
+        cleanup();
+      });
     });
-
-    ws.on('close', () => {
-      clearTimeout(authTimer);
-      cleanup();
-    });
-    ws.on('error', () => {
-      cleanup();
-    });
-  });
-
-  return () => {
-    server.off('upgrade', handleUpgrade);
-    wss.clients.forEach((client) => client.terminate());
-    wss.close();
+    return () => {
+      server.off('upgrade', handleUpgrade);
+      wss.clients.forEach((client) => client.terminate());
+      wss.close();
+    };
   };
-};

@@ -1,5 +1,26 @@
 import type { Principal } from '../../auth/principal';
 import type { DirectoryPolicy } from '../types';
+import type { MediaMergeRunner } from '../../../main/utils/mediaDownload/manualMerge';
+import type {
+  MediaManualMergeInput,
+  MediaManualMergeResult,
+  MediaManualMergeSegment,
+} from './manualMergeTypes';
+import type {
+  MediaFfmpegRunner,
+  MediaFfmpegStatus,
+} from './ffmpegTypes';
+
+export type {
+  MediaManualMergeInput,
+  MediaManualMergeResult,
+  MediaManualMergeSegment,
+} from './manualMergeTypes';
+export type {
+  MediaFfmpegResult,
+  MediaFfmpegRunner,
+  MediaFfmpegStatus,
+} from './ffmpegTypes';
 import type {
   MediaDownloadKind,
   MediaFailureReason,
@@ -142,42 +163,6 @@ export interface MediaTaskStore {
   flush?(): Promise<void>;
 }
 
-/** FFmpeg 状态 */
-export interface MediaFfmpegStatus {
-  /** 是否可用 */
-  available: boolean;
-  /** 二进制路径 */
-  path: string;
-  /** 来源 */
-  source: string;
-}
-
-/** FFmpeg 执行结果 */
-export interface MediaFfmpegResult {
-  /** 退出码 */
-  code: number | null;
-  /** 标准错误尾部 */
-  stderr: string;
-}
-
-/** FFmpeg 执行器 */
-export interface MediaFfmpegRunner {
-  /**
-   * 执行合并命令
-   * @param args 参数列表
-   * @param options 执行选项
-   * @returns 执行结果
-   */
-  run(
-    args: string[],
-    options: {
-      binaryPath: string;
-      timeoutMs: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<MediaFfmpegResult>;
-}
-
 /** 媒体服务依赖 */
 export interface MediaServiceDeps {
   /** 目录策略 */
@@ -190,6 +175,8 @@ export interface MediaServiceDeps {
   ffmpegPath?: string | null;
   /** FFmpeg 执行器 */
   ffmpegRunner?: MediaFfmpegRunner;
+  /** 手动合并执行器 */
+  mergeRunner?: MediaMergeRunner;
   /** 时间源 */
   now?: () => number;
   /** 清单探测函数 */
@@ -214,6 +201,8 @@ export interface MediaServiceDeps {
   limits?: Partial<MediaLimits>;
   /** 完成回调 */
   onFinished?: (task: MediaTask) => void;
+  /** 是否自动恢复重启中断任务，默认开启 */
+  recoverInterrupted?: boolean;
 }
 
 /** 媒体服务 */
@@ -234,6 +223,17 @@ export interface MediaService {
   retry(id: string, principal?: Principal): Promise<MediaTask>;
   /** 清理已结束任务 */
   clearFinished(principal?: Principal): number;
+  /** 列出任务可手动合并的分片 */
+  listMergeSegments(
+    id: string,
+    principal?: Principal,
+  ): Promise<MediaManualMergeSegment[]>;
+  /** 手动合并任务分片 */
+  mergeSegments(
+    id: string,
+    input: MediaManualMergeInput,
+    principal?: Principal,
+  ): Promise<MediaManualMergeResult>;
   /** 查询 FFmpeg 状态 */
   ffmpegStatus(): MediaFfmpegStatus;
   /** 等待任务结束 */
@@ -243,6 +243,8 @@ export interface MediaService {
   ): Promise<MediaTask | undefined>;
   /** 列出未结束任务的临时目录 */
   listActiveTempDirs?(): string[];
-  /** 释放全部运行资源 */
-  dispose(): void;
+  /** 等待任务状态落盘 */
+  flush?(): Promise<void>;
+  /** 释放全部运行资源并等待子进程退出 */
+  dispose(): void | Promise<void>;
 }

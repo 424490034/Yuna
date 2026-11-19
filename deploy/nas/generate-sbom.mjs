@@ -5,7 +5,9 @@
  * 用法：node generate-sbom.mjs [node_modules] [输出目录]
  */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -100,12 +102,89 @@ const collectPackages = async (root, seen) => {
 };
 
 /**
+ * 从 Debian copyright 文件提取许可证名称
+ * @param {string} packageName 包名
+ * @returns {Promise<string[]>} 许可证名称
+ */
+const readSystemLicenses = async (packageName) => {
+  const file = path.join('/usr/share/doc', packageName, 'copyright');
+  const content = await readFile(file, 'utf8').catch(() => null);
+  if (!content) {
+    return [];
+  }
+  const names = new Set();
+  for (const line of content.split(/\r?\n/)) {
+    const match = /^\s*License:\s*(.+)$/i.exec(line);
+    if (match) {
+      names.add(match[1].trim());
+    }
+  }
+  return Array.from(names).sort();
+};
+
+/**
+ * 收集 Debian 系统包，非 Debian 环境返回空数组
+ * @returns {Promise<Array<{name: string, version: string, architecture: string, maintainer: string, licenses: string[]}>>} 系统包
+ */
+const collectSystemPackages = async () => {
+  if (!existsSync('/var/lib/dpkg/status')) {
+    return [];
+  }
+  let raw;
+  try {
+    raw = execFileSync(
+      'dpkg-query',
+      ['-W', '-f=${Package}\t${Version}\t${Architecture}\t${Maintainer}\n'],
+      { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+    );
+  } catch {
+    return [];
+  }
+  const packages = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
+    const [name, version, architecture, maintainer] = line.split('\t');
+    if (!name) {
+      continue;
+    }
+    packages.push({
+      name,
+      version: version || 'NOASSERTION',
+      architecture: architecture || 'NOASSERTION',
+      maintainer: maintainer || 'NOASSERTION',
+      licenses: await readSystemLicenses(name),
+    });
+  }
+  return packages.sort((left, right) => {
+    const nameOrder = left.name.localeCompare(right.name);
+    return nameOrder !== 0 ? nameOrder : left.version.localeCompare(right.version);
+  });
+};
+
+/**
  * 生成 SPDX 标识片段
  * @param {string} value 原始值
  * @returns {string} 安全片段
  */
 const toSpdxId = (value) =>
   value.replace(/[^A-Za-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '') || 'package';
+
+/**
+ * 规范化 SPDX supplier
+ * @param {string} value Debian Maintainer
+ * @returns {string} SPDX supplier
+ */
+const toSpdxSupplier = (value) => {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return 'NOASSERTION';
+  }
+  return /^(Person|Organization):/i.test(trimmed)
+    ? trimmed
+    : `Organization: ${trimmed}`;
+};
 
 /**
  * 计算稳定摘要
@@ -191,6 +270,83 @@ const main = async () => {
   );
   process.stdout.write(
     `SBOM: ${packages.length} packages -> ${path.join(output, 'sbom.spdx.json')}\n`,
+  );
+
+  // 系统包只在实际 Debian 环境生成，非 Debian 环境不写占位文件
+  const systemPackages = await collectSystemPackages();
+  if (systemPackages.length === 0) {
+    process.stdout.write('System SBOM: skipped (dpkg-query unavailable)\n');
+    return;
+  }
+  const systemNamespace = `urn:yuna:system-sbom:${digest(
+    systemPackages
+      .map((item) => `${item.name}@${item.version}:${item.licenses.join(',')}`)
+      .join('|'),
+  )}`;
+  const systemSpdxPackages = systemPackages.map((item, index) => ({
+    name: item.name,
+    versionInfo: item.version,
+    SPDXID: `SPDXRef-SystemPackage-${index + 1}-${toSpdxId(item.name)}`,
+    downloadLocation: 'NOASSERTION',
+    filesAnalyzed: false,
+    licenseConcluded: 'NOASSERTION',
+    licenseDeclared: 'NOASSERTION',
+    licenseComments:
+      item.licenses.length > 0
+        ? `Debian copyright: ${item.licenses.join(', ')}`
+        : 'Debian copyright 未提取到许可证名称',
+    supplier: toSpdxSupplier(item.maintainer),
+    externalRefs: [
+      {
+        referenceCategory: 'PACKAGE-MANAGER',
+        referenceType: 'purl',
+        referenceLocator: `pkg:deb/debian/${encodeURIComponent(item.name)}@${encodeURIComponent(item.version)}?arch=${encodeURIComponent(item.architecture)}`,
+      },
+    ],
+  }));
+  const systemSbom = {
+    spdxVersion: 'SPDX-2.3',
+    dataLicense: 'CC0-1.0',
+    SPDXID: 'SPDXRef-DOCUMENT',
+    name: 'yuna-headless-server-system-packages',
+    documentNamespace: systemNamespace,
+    creationInfo: {
+      created: createdAt,
+      creators: [`Tool: yuna-docker-system-sbom-${process.version}`],
+    },
+    packages: systemSpdxPackages,
+    relationships: systemSpdxPackages.map((item) => ({
+      spdxElementId: 'SPDXRef-DOCUMENT',
+      relationshipType: 'DESCRIBES',
+      relatedSpdxElement: item.SPDXID,
+    })),
+  };
+  const systemLicenses = [
+    '# Headless Server System Package Licenses',
+    '',
+    'Source: dpkg-query; license names extracted from /usr/share/doc/<package>/copyright',
+    `Packages: ${systemPackages.length}`,
+    '',
+    ...systemPackages.map(
+      (item) =>
+        `${item.name}@${item.version} (${item.architecture})  ${
+          item.licenses.length > 0 ? item.licenses.join('; ') : 'NOASSERTION'
+        }`,
+    ),
+    '',
+  ].join('\n');
+  await writeFile(
+    path.join(output, 'system-packages.spdx.json'),
+    `${JSON.stringify(systemSbom, null, 2)}\n`,
+    'utf8',
+  );
+  await writeFile(
+    path.join(output, 'SYSTEM_PACKAGE_LICENSES.txt'),
+    systemLicenses,
+    'utf8',
+  );
+  process.stdout.write(
+    `System SBOM: ${systemPackages.length} packages -> ${path.join(output, 'system-packages.spdx.json')}\n`,
   );
 };
 

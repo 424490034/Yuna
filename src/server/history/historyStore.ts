@@ -772,6 +772,13 @@ export class HybridHistoryStore
   }
 
   /**
+   * 等待初始化完成，确保关闭前 SQLite 已就绪
+   */
+  async flush(): Promise<void> {
+    await this.ensureReady();
+  }
+
+  /**
    * 关闭底层数据库
    */
   close(): void {

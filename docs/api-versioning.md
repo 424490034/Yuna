@@ -20,6 +20,7 @@
 | 下载 CLI | npm 包语义化版本与 `CLI_VERSION` | 以 `tools/download-cli/package.json` 为准 | CLI 主版本 |
 | 下载插件 | `plugin.json` 的 `apiVersion` 与 `engines.yuna` | `apiVersion: 2` | 新 `apiVersion` |
 | 浏览器扩展桥 | `yuna-bridge.v1` / `protocolVersion: 1` | 1 | 新桥接协议版本 |
+| 本地扩展 WS 桥 | 子协议 `yuna-download-bridge.v2` / 握手 `protocolVersion: 2` | 2 | 子协议名与握手版本 |
 
 ## 2. v1 兼容规则
 
@@ -134,7 +135,7 @@ Link: </api/v2/tasks>; rel="successor-version"
 | MDXP `/mdxp` | 任务管理子集；固定方法名；未知方法返回 `-32601` | 按 `protocolVersion` 主版本维护 |
 | 下载 CLI | 本机模式依赖桌面 nodeServer 路由子集；远程模式依赖 MDXP | 按 CLI 主版本维护 |
 | 插件清单与命令 | 仅 Yuna 自有生态；`apiVersion: 2`；`engines.yuna` 使用 SemVer 范围 | 按 `apiVersion` 维护 |
-| 浏览器扩展 | 原生消息主机 `com.yuna.download_host`；远程使用 `yuna-bridge.v1` 安全桥 | 按桥接协议版本维护 |
+| 浏览器扩展 | 原生消息主机 `com.yuna.download_host`；远程使用 `yuna-bridge.v1` 安全桥；本地使用 `yuna-download-bridge.v2` MBP1 安全桥 | 按桥接协议版本维护 |
 | 桌面 nodeServer | 渲染进程、主进程与随包 CLI 的内部接口 | 不承诺跨应用版本兼容 |
 | Web UI | 面向浏览器的页面实现 | 不属于 API 契约 |
 

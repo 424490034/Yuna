@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `pair pending`、`pair approve`、`pair deny` 管理员配对管理命令。
+- `install` 命令，探测 PowerShell/CMD/bash/zsh 并输出安全安装步骤，支持 `--apply`。
+- 远程模式 `.torrent` 提交测试与真实 MDXP 接口覆盖。
+
+### Fixed
+
+- HTTP 错误响应支持 Headless 的 `error.code` / `error.message` 包裹结构。
+
 ## [1.0.0] - 未发布
 
 ### Added

@@ -44,6 +44,8 @@ interface FakeStorage extends StorageService {
   get: jest.Mock;
   /** 取消调用 */
   cancel: jest.Mock;
+  /** 校验结果查询 */
+  getVerification: jest.Mock;
 }
 
 /**
@@ -57,6 +59,7 @@ const createFakeStorage = (): FakeStorage =>
       operationId === 'op-1' ? snapshot : undefined,
     ),
     cancel: jest.fn(() => true),
+    getVerification: jest.fn(() => undefined),
     recoverInterrupted: jest.fn(async () => undefined),
     dispose: jest.fn(),
   }) as unknown as FakeStorage;
@@ -212,6 +215,79 @@ describe('任务存储路由', () => {
       headers: headersFor(outsider),
     });
     expect(outsiderResponse.status).toBe(403);
+  });
+
+  it('创建重新校验并读取持久化结果', async () => {
+    storage.getVerification.mockReturnValue({
+      gid: GID,
+      state: 'success',
+      complete: true,
+      checkedPieces: 4,
+      totalPieces: 4,
+      validPieces: 4,
+      missingFiles: [],
+      invalidFiles: [],
+      error: '',
+      verifiedAt: 10,
+    });
+
+    const created = await request(port, `/api/tasks/${GID}/verification`, {
+      method: 'POST',
+      body: { resume: false },
+      headers: headersFor(downloader),
+    });
+    expect(created.status).toBe(202);
+    expect(storage.start).toHaveBeenCalledWith({
+      gid: GID,
+      mode: 'recheck',
+      resume: false,
+    });
+
+    const result = await request(port, `/api/tasks/${GID}/verification`, {
+      headers: headersFor(downloader),
+    });
+    expect(result.status).toBe(200);
+    expect(result.body?.verification).toMatchObject({
+      gid: GID,
+      state: 'success',
+      complete: true,
+      validPieces: 4,
+    });
+    expect(
+      (result.body?.capabilities as { priority?: boolean } | undefined)
+        ?.priority,
+    ).toBe(false);
+  });
+
+  it('校验结果查询遵循角色与归属并返回 404', async () => {
+    const viewerWrite = await request(
+      port,
+      `/api/tasks/${GID}/verification`,
+      { method: 'POST', body: {}, headers: headersFor(viewer) },
+    );
+    expect(viewerWrite.status).toBe(403);
+
+    const viewerResponse = await request(
+      port,
+      `/api/tasks/${GID}/verification`,
+      { headers: headersFor(viewer) },
+    );
+    expect(viewerResponse.status).toBe(403);
+
+    const outsiderResponse = await request(
+      port,
+      `/api/tasks/${GID}/verification`,
+      { headers: headersFor(outsider) },
+    );
+    expect(outsiderResponse.status).toBe(403);
+
+    const missing = await request(port, `/api/tasks/${GID}/verification`, {
+      headers: headersFor(downloader),
+    });
+    expect(missing.status).toBe(404);
+    expect(
+      (missing.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('TASK_VERIFICATION_NOT_FOUND');
   });
 
   it('返回 409 冲突与 404 未知操作', async () => {

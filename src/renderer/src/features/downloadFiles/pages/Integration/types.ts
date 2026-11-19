@@ -8,6 +8,7 @@ import type {
   NativeHostBrowser,
   NativeHostStatus,
 } from '../../../../../../main/utils/downloadBridge/nativeHost/types';
+import type { DesktopIntegrationStatus } from '../../../../../../main/utils/downloadBridge/desktopIntegration/types';
 import type { ExtensionInstallBrowser } from '../../../../../../main/utils/downloadBridge/extensionInstall';
 import type { NativeHostIdForm } from './hooks/useNativeHost';
 
@@ -57,6 +58,26 @@ export interface NativeHostCardProps {
   onUninstall: () => void;
   /** 更新浏览器扩展标识 */
   onIdChange: (browser: NativeHostBrowser, value: string) => void;
+}
+
+/** Linux 桌面集成卡片属性 */
+export interface DesktopIntegrationCardProps {
+  /** 桌面集成状态 */
+  status: DesktopIntegrationStatus | null;
+  /** 状态加载中 */
+  loading: boolean;
+  /** 安装加载中 */
+  installLoading: boolean;
+  /** 卸载加载中 */
+  uninstallLoading: boolean;
+  /** 操作提示 */
+  message: { text: string; error: boolean } | null;
+  /** 刷新状态 */
+  onRefresh: () => void;
+  /** 安装桌面集成 */
+  onInstall: () => void;
+  /** 卸载桌面集成 */
+  onUninstall: () => void;
 }
 
 /** 扩展集成视图属性 */
@@ -111,6 +132,22 @@ export interface IntegrationViewProps {
   onUninstallNativeHost: () => void;
   /** 更新浏览器扩展标识 */
   onNativeHostIdChange: (browser: NativeHostBrowser, value: string) => void;
+  /** Linux 桌面集成状态 */
+  desktopIntegration: DesktopIntegrationStatus | null;
+  /** 桌面集成加载中 */
+  desktopIntegrationLoading: boolean;
+  /** 桌面集成安装中 */
+  desktopIntegrationInstallLoading: boolean;
+  /** 桌面集成卸载中 */
+  desktopIntegrationUninstallLoading: boolean;
+  /** 桌面集成提示 */
+  desktopIntegrationMessage: { text: string; error: boolean } | null;
+  /** 刷新桌面集成 */
+  onRefreshDesktopIntegration: () => void;
+  /** 安装桌面集成 */
+  onInstallDesktopIntegration: () => void;
+  /** 卸载桌面集成 */
+  onUninstallDesktopIntegration: () => void;
   /** 桥接状态 */
   health: BridgeHealthInfo | null;
   /** 可信扩展列表 */

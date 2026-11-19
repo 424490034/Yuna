@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { useDownloadCenterNav } from '../../../providers/useDownloadCenterNav';
 import { useDownloadsKeyboard } from './useDownloadsKeyboard';
 import type { DownloadsDialogsController } from './useDownloadsDialogs';
 import type { DownloadsPageState } from './useDownloadsPageState';
@@ -25,6 +26,8 @@ export const useDownloadsKeyboardActions = ({
   dialogs,
   row,
 }: UseDownloadsKeyboardActionsOptions) => {
+  const { navKey } = useDownloadCenterNav();
+
   // 列表键盘选中
   const handleSelect = useCallback(
     (taskId: string) => {
@@ -67,9 +70,58 @@ export const useDownloadsKeyboardActions = ({
     [row],
   );
 
+  // 键盘暂停任务
+  const handlePause = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('pause', task);
+    },
+    [row],
+  );
+
+  // 键盘恢复任务
+  const handleResume = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('resume', task);
+    },
+    [row],
+  );
+
+  // 键盘重试任务
+  const handleRetry = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('retry', task);
+    },
+    [row],
+  );
+
+  // 键盘重新做种
+  const handleReseed = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('reseed', task);
+    },
+    [row],
+  );
+
+  // 键盘停止做种
+  const handleStopSeeding = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('stop-seeding', task);
+    },
+    [row],
+  );
+
+  // 键盘打开任务目录
+  const handleOpenFolder = useCallback(
+    (task: DownloadTaskView) => {
+      void row.handleAction('open-folder', task);
+    },
+    [row],
+  );
+
   useDownloadsKeyboard({
     tasks: page.sorted,
     focusedId: page.focusedId,
+    active: navKey === 'downloads',
     onSelectAll: page.selectAll,
     onSelect: handleSelect,
     onFocus: page.setFocusedId,
@@ -79,5 +131,11 @@ export const useDownloadsKeyboardActions = ({
     onRequestRemove: handleRemove,
     onRequestRemoveFiles: handleRemoveFiles,
     onCopyLink: handleCopyLink,
+    onPauseTask: handlePause,
+    onResumeTask: handleResume,
+    onRetryTask: handleRetry,
+    onReseedTask: handleReseed,
+    onStopSeedingTask: handleStopSeeding,
+    onOpenFolderTask: handleOpenFolder,
   });
 };

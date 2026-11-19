@@ -70,18 +70,21 @@ describe('settings and history routes', () => {
       method: 'PUT',
       headers: authHeaders,
       body: {
-        proxyUrl: 'socks5://127.0.0.1:1080',
+        proxyUrl: 'http://127.0.0.1:7890',
+        noProxy: 'localhost,192.168.1.0/24',
         trackers: ['udp://tracker.example:6969/announce'],
       },
     });
     expect(response.status).toBe(200);
     expect(response.body?.settings).toEqual({
       ...createDefaultSettings(),
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost,192.168.1.0/24',
       trackers: ['udp://tracker.example:6969/announce'],
     });
     expect(fake.updateSettings).toHaveBeenCalledWith({
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost,192.168.1.0/24',
       trackers: ['udp://tracker.example:6969/announce'],
     });
   });
@@ -119,6 +122,16 @@ describe('settings and history routes', () => {
     expect(invalidProxy.status).toBe(400);
     expect(
       (invalidProxy.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_PROXY');
+
+    const invalidNoProxy = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: { noProxy: 'http://127.0.0.1' },
+    });
+    expect(invalidNoProxy.status).toBe(400);
+    expect(
+      (invalidNoProxy.body?.error as { code?: string } | undefined)?.code,
     ).toBe('INVALID_PROXY');
 
     const invalidTracker = await request(port, '/api/settings', {

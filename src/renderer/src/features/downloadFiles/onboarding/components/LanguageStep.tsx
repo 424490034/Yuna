@@ -1,11 +1,12 @@
 import React from 'react';
+import {
+  listDownloadLocales,
+  resolveLocaleLabel,
+} from '../../../../../../shared/download/locales';
 import { DownloaderButton } from '../../components/ui/Button';
 import { useI18n } from '../../i18n';
 import type { AppLocale } from '../../i18n/types';
-import type {
-  OnboardingAction,
-  OnboardingLanguageOption,
-} from '../types';
+import type { OnboardingAction } from '../types';
 import {
   Card,
   Description,
@@ -19,12 +20,6 @@ import {
   StepLabel,
   Title,
 } from './styles';
-
-/** 可选语言 */
-const LANGUAGE_OPTIONS: OnboardingLanguageOption[] = [
-  { value: 'zh-CN', labelKey: 'Simplified Chinese' },
-  { value: 'en', labelKey: 'English' },
-];
 
 /** 语言步骤属性 */
 interface LanguageStepProps {
@@ -69,7 +64,7 @@ export const LanguageStep: React.FC<LanguageStepProps> = (
         </Description>
       </Header>
       <LanguageGrid role="group" aria-label={t('Language')}>
-        {LANGUAGE_OPTIONS.map((option) => {
+        {listDownloadLocales().map((option) => {
           // 是否选中
           const selected = option.value === locale;
           return (
@@ -81,7 +76,7 @@ export const LanguageStep: React.FC<LanguageStepProps> = (
               disabled={busy}
               onClick={() => onChangeLocale(option.value)}
             >
-              <LanguageName>{t(option.labelKey)}</LanguageName>
+              <LanguageName>{resolveLocaleLabel(option, t)}</LanguageName>
               <LanguageCode>{option.value}</LanguageCode>
             </LanguageOption>
           );

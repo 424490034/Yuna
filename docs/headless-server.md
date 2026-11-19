@@ -113,7 +113,7 @@ src/server/
 | GET | `/api/metrics` | 稳定 JSON 指标快照，含运行时长、内存、任务计数、通知计数与引擎状态，仅 operator/admin |
 | GET | `/api/diagnostics` | 可下载诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照，仅 operator/admin |
 | GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速、调优与通知偏好 |
-| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, noProxy?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
 | GET | `/api/settings/tuning` | 读取全局下载调优参数 |
 | PUT | `/api/settings/tuning` | 更新调优参数，body：`{ tuning }`，支持部分字段并返回 `{ settings, tuning }` |
 | GET | `/api/settings/tuning/recommendation` | 基于引擎统计、下载目录磁盘空间与当前设置返回确定性调优建议 |
@@ -172,13 +172,15 @@ src/server/
 | POST | `/api/auth/pair/approve` | 操作员批准/拒绝，body：`{ requestId, approve }` |
 | GET | `/api/auth/devices` | 操作员读取已配对设备 |
 | DELETE | `/api/auth/devices/:id` | 操作员撤销设备令牌 |
-| GET | `/api/auth/providers` | 公开身份提供方可用性（OIDC/LDAP/会话/设备） |
+| GET | `/api/auth/providers` | 公开身份提供方可用性（OIDC/LDAP/会话/设备），`scim` 与 `directorySync` 固定为 `false` |
+| GET | `/api/auth/capabilities` | 公开企业认证能力摘要：自定义 CA、mTLS、`private_key_jwt`、刷新与登出撤销；不返回证书或凭据 |
 | POST | `/api/auth/operator/login` | 操作员令牌换取 HttpOnly 会话 Cookie，body：`{ token }` |
 | GET | `/api/auth/session` | 当前身份（操作员令牌、设备令牌或会话） |
 | GET | `/api/auth/oidc/login?returnTo=/tasks` | 跳转 OIDC 授权，内置 state/nonce/PKCE |
 | GET | `/api/auth/oidc/callback` | OIDC 回调，校验后签发会话 Cookie |
 | POST | `/api/auth/ldap/login` | LDAP 登录，body：`{ username, password }` |
-| POST | `/api/auth/logout` | 撤销当前会话并清除 Cookie，返回可选 OIDC 登出地址 |
+| POST | `/api/auth/refresh` | 使用会话保存的 OIDC 刷新令牌换取新会话并轮换 Cookie；失败撤销会话并清 Cookie |
+| POST | `/api/auth/logout` | 撤销当前会话与刷新令牌并清除 Cookie，返回可选 OIDC 登出地址 |
 | GET | `/api/auth/sessions` | 列出本人会话；操作员/管理员可查看全部 |
 | DELETE | `/api/auth/sessions/:id` | 撤销本人或指定会话 |
 | GET | `/api/users` | 操作员/管理员分页查询用户 |
@@ -189,7 +191,9 @@ src/server/
 | GET | `/api/audit` | 审计分页查询，支持 `action/outcome/principalId/from/to` |
 | POST | `/mdxp` | Yuna 自有 MDXP JSON-RPC 入口，body 上限 4MiB |
 | GET | `/mdxp/events` | MDXP SSE 任务进度与统计事件 |
-| POST | `/api/tasks/:gid/select-files` | 选择 BT 任务要下载的文件，body：`{ indexes: number[] }` |
+| POST | `/api/tasks/:gid/select-files` | 选择 BT 任务要下载的文件，body：`{ indexes: number[], priority?: "normal" }` |
+| POST | `/api/tasks/:gid/verification` | 对已完成 BT 任务发起重新校验，body：`{ resume?: boolean }`，返回 202 与操作快照 |
+| GET | `/api/tasks/:gid/verification` | 读取最近一次持久化校验结果与文件能力声明 |
 | POST | `/api/tasks/:gid/cancel` | 取消活动/等待任务，或清除已停止任务记录 |
 | POST | `/api/tasks/:gid/pause` | 暂停活动或等待任务 |
 | POST | `/api/tasks/:gid/resume` | 恢复已暂停任务 |
@@ -258,20 +262,22 @@ curl -s -X POST -H "Content-Type: application/json" \
 **OIDC 授权码 + PKCE**
 
 1. `GET /api/auth/oidc/login` 读取发现文档，生成一次性 `state`、`nonce` 与 `code_verifier`，跳转授权端点（`code_challenge_method=S256`）。
-2. `GET /api/auth/oidc/callback` 消费 `state`，以 `authorization_code` 交换令牌（配置客户端密钥时使用 `client_secret_post`）。
+2. `GET /api/auth/oidc/callback` 消费 `state`，以 `authorization_code` 交换令牌。客户端认证支持 `client_secret_post`、`client_secret_basic`、`private_key_jwt`、`mtls` 与 `none`；`private_key_jwt` 使用配置的私钥签发 `client_assertion`（`RS256/ES256/PS256`，可带 `kid`），断言受众为令牌端点。
 3. 校验 ID Token 签名与声明：仅接受 `RS256/ES256/PS256`，按 JWKS 的 `kid` 取公钥，校验 `iss/aud/exp/iat/nbf/nonce`，多受众时校验 `azp`；签名失败、算法为 `none`、未知 `kid` 一律拒绝。
 4. 可选 `userinfo` 补全用户名/展示名/邮箱；`sub` 不一致则拒绝。
-5. 写入用户表并签发服务端会话，Cookie 固定 `HttpOnly`、`Path=/`、`SameSite`（默认 `Lax`），HTTPS 下按配置追加 `Secure`。
-6. 登出同时撤销服务端会话；配置 `end_session_endpoint` 时返回 OIDC 登出地址。
+5. 写入用户表并签发服务端会话，Cookie 固定 `HttpOnly`、`Path=/`、`SameSite`（默认 `Lax`），HTTPS 下按配置追加 `Secure`。令牌响应中的 `refresh_token` 与访问令牌过期时间随会话保存，不写入公开配置。
+6. `POST /api/auth/refresh` 使用刷新令牌重新校验身份并轮换 Cookie；刷新失败会撤销旧会话。登出会尽力调用发现文档中的撤销端点使刷新令牌失效，再撤销本地会话；配置 `end_session_endpoint` 时返回 OIDC 登出地址。
+7. 自定义私有 CA 通过 `YUNA_OIDC_CA` 或 `YUNA_OIDC_CA_FILE` 配置，证书链校验失败返回 `OIDC_TLS_CERT_ERROR`；`YUNA_OIDC_TLS_VERIFY=false` 仅用于明确接受的测试环境。mTLS 客户端证书与私钥必须成对配置并在启动时校验匹配。
 
-OIDC 未配置完整（缺少 issuer/clientId/redirectUri）时自动关闭，不影响操作员令牌与设备令牌登录。
+OIDC 未配置完整（缺少 issuer/clientId/redirectUri）时自动关闭，不影响操作员令牌与设备令牌登录。SCIM 2.0 与实时目录同步当前不实现，`GET /api/auth/providers` 固定返回 `scim: false`、`directorySync: false`，`GET /api/auth/capabilities` 给出明确原因。
 
 **LDAP simple bind + search**
 
 - 使用 `node:net` / `node:tls` 实现的 LDAPv3 最小客户端，支持 `ldap://`（可 `StartTLS`）与 `ldaps://`，不引入第三方库。
 - 可选服务账号绑定后按 `YUNA_LDAP_USER_FILTER`（默认 `(uid={{username}})`) 搜索用户，再以用户 DN + 密码重新绑定完成校验；用户名会按 RFC4515 转义。
 - 展示名/邮箱/分组分别由 `cn`/`mail`/`memberOf`（可配置）映射；绑定失败统一返回 `LDAP 凭据无效`，不向客户端暴露服务端诊断信息。
-- 所有请求带超时，连接错误、超时与结果码（49/32/50 等）映射为脱敏错误；LDAP 未配置时关闭。
+- LDAPS 与 StartTLS 支持自定义 CA（`YUNA_LDAP_CA` 内联 PEM 或 `YUNA_LDAP_CA_FILE`）和可选客户端证书（`YUNA_LDAP_CLIENT_CERT*` / `YUNA_LDAP_CLIENT_KEY*`）；证书与私钥在启动时校验格式与匹配关系。
+- 所有请求带超时，连接错误、超时与结果码（49/32/50 等）映射为脱敏错误；证书链失败返回 `LDAP_TLS_CERT_ERROR`，域名不匹配返回 `LDAP_TLS_HOSTNAME_MISMATCH`；LDAP 未配置时关闭。
 
 **角色与权限矩阵**
 
@@ -302,7 +308,7 @@ YUNA_TLS_KEY_FILE=./certs/server.key \
 pnpm server:start
 ```
 
-证书与私钥必须同时配置，且私钥不得提交。需要反向代理时保持 `YUNA_TRUST_PROXY` 为空；仅在可信代理链下配置 `loopback` 或精确 IP 列表。
+证书与私钥必须同时配置，且私钥不得提交。内置 TLS 与反向代理不要同时终止同一连接。反向代理与服务端同机并终止 TLS 时，服务端可只监听回环；需要读取 `X-Forwarded-*` 或按真实来源限流时，把 `YUNA_TRUST_PROXY` 设为 `loopback`，跨机时设为精确 IP/CIDR 列表，其余情况保持为空。
 
 MDXP 接口（Yuna 自有协议）：
 
@@ -331,7 +337,7 @@ YUNA_BRIDGE_DATA_DIR=/config/bridge \
 pnpm server:start
 ```
 
-`YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 为可选精确白名单，逗号分隔；为空时不启用额外限制以保持兼容，生产环境建议显式配置。仅接受 32 位 `[a-p]` 的 `chrome-extension://` 与标准 UUID 的 `moz-extension://`，带路径、查询、片段、端口或用户信息的来源会被拒绝。
+`YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS` 为可选精确白名单，逗号分隔；为空时不启用额外限制以保持兼容，生产环境建议显式配置。仅接受 32 位 `[a-p]` 的 `chrome-extension://` 与标准 UUID 的 `moz-extension://`，带路径、查询、片段、端口或用户信息的来源会被拒绝。配对帧中的扩展 ID 必须与已验证来源主机一致；Firefox 扩展需提交来源 UUID，旧版清单别名会被拒绝并要求升级后重新配对。
 
 操作员先创建一次性配对码：
 
@@ -387,6 +393,26 @@ curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 ```
 
 `POST /api/tasks/:gid/select-files` 用于 BT/Magnet 任务选择要下载的文件。`indexes` 为 aria2 文件序号（从 1 开始），服务端会校验为正整数、去重后通过 `aria2.changeOption` 的 `select-file` 下发，单次最多 10000 项；空数组、0、负数、非整数均返回 400，任务不存在返回 404。
+
+- 只允许 BT 任务；非 BT 任务返回 400 `BT_FILE_SELECTION_NOT_BT`。
+- 仅活动、等待或暂停状态允许调整；完成、错误、已移除等状态返回 409 `BT_FILE_SELECTION_STATUS_UNSUPPORTED`。
+- 序号必须落在任务真实文件范围内，越界返回 400 `FILE_INDEX_OUT_OF_RANGE`。
+- 未选中文件即跳过，aria2 不会为这些文件创建落盘数据；已存在且被跳过的文件不会被删除。
+- aria2 没有逐文件优先级语义。`priority` 仅接受 `normal`；传入 `high`、`low` 等值返回 400 `BT_FILE_PRIORITY_UNSUPPORTED`，服务端不会伪造优先级。
+
+`POST /api/tasks/:gid/verification` 对已完成或有完整数据的 BT 任务发起重新校验，复用 `recheck` 存储操作链路：先按种子分片 SHA-1 校验，校验失败时返回操作快照的 `state: error` 与 `verification` 明细，不删除任何已完成文件；修复文件后再次调用即可重试。`GET /api/tasks/:gid/verification` 返回最近一次持久化结果（`$YUNA_DATA_DIR/aria2/bt-verification.json`）与 `capabilities`，其中 `priority` 固定为 `false`。尚无记录返回 404 `TASK_VERIFICATION_NOT_FOUND`。
+
+```bash
+# 触发重新校验
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"resume":false}' \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/verification
+
+# 读取最近一次校验结果
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/tasks/0123456789abcdef/verification
+```
 
 ```bash
 # 查询任务详情
@@ -503,6 +529,7 @@ Headless 支持对已完成 BT 任务执行存储变更，接口为 `/api/tasks/
 - 目标路径已被其他任务占用、目标已存在或存在同名控制文件时返回 409。
 - 引擎重加失败、校验失败或取消时，已搬移文件会回滚到源位置并尽力恢复原任务；种子字节在操作前后始终保留。
 - 操作 journal 原子写入 `$YUNA_DATA_DIR/aria2/storage-journal.json`；服务启动时恢复未完成操作：优先保留新任务，否则回滚文件并按需从种子重建原任务。
+- `recheck` 无论成功或失败都会把最近一次校验结果原子写入 `$YUNA_DATA_DIR/aria2/bt-verification.json`；失败记录包含缺失/损坏文件示例，可通过 `GET /api/tasks/:gid/verification` 读取并重试。校验不会删除已完成文件。
 
 ```bash
 # 创建移动操作
@@ -522,15 +549,16 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 ### 代理、Tracker 与历史记录
 
-`GET /api/settings` 返回 `{ settings: { proxyUrl, trackers, blacklist, sourceUrl, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications } }`。`PUT /api/settings` 支持只提交需要修改的字段：
+`GET /api/settings` 返回 `{ settings: { proxyUrl, noProxy, trackers, blacklist, sourceUrl, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications } }`。`PUT /api/settings` 支持只提交需要修改的字段：
 
-- `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`、`socks5://`、`socks5h://`。
+- `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`。aria2 1.36 不原生支持 SOCKS5/SOCKS5H，提交 `socks5://` 或 `socks5h://` 会返回 `400 PROXY_UNSUPPORTED`；桌面端可使用本地 SOCKS5 桥接。旧版本已保存的 SOCKS5 配置在未修改代理时按直连降级并记录告警，修改为 HTTP/HTTPS 后恢复代理。
+- `noProxy`：逗号分隔的域名、可选前导点的后缀域名、IPv4/IPv6 或 CIDR；非法规则返回 `400 INVALID_PROXY`，空字符串表示不使用绕过列表。
 - `trackers`：仅允许 `udp://`、`http://`、`https://`，自动去空、去重，最多 1000 条，拒绝控制字符与换行。
 - `blacklist`：与 `trackers` 同规则校验，命中的 Tracker 不参与下发。
 - `sourceUrl`：Tracker 订阅源，仅允许 `http/https` 且不能携带账号信息。
 - `probeEnabled`：默认开启健康探测；`autoSyncHours` 默认 0（关闭），最大 720；`minSuccessRate` 默认 0.5。
 
-服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "bt-tracker": 有效列表, "bt-exclude-tracker": blacklist }`，aria2 应用成功后才写入设置文件；aria2 不可用时返回 502 且不会持久化。有效列表为 `trackers` 去掉 `blacklist`，健康样本足够且成功率低于阈值时也会被过滤；全部被过滤时回退为最佳候选，避免空列表。设置文件采用“临时文件 + rename”的原子写入方式，文件不存在时返回默认设置，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
+服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "no-proxy": noProxy, "bt-tracker": 有效列表, "bt-exclude-tracker": blacklist }`，aria2 应用成功后才写入设置文件；代理变更下发失败返回 `502 PROXY_APPLY_FAILED`，其他下发失败返回 502，均不会持久化，原有设置与任务保持不变。Headless 不支持 PAC：aria2 不会读取 PAC 文件，需要代理时请填写固定 HTTP/HTTPS 代理。有效列表为 `trackers` 去掉 `blacklist`，健康样本足够且成功率低于阈值时也会被过滤；全部被过滤时回退为最佳候选，避免空列表。设置文件采用“临时文件 + 原子 rename”的写入方式，文件不存在时返回默认设置，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
 
 健康状态独立写入 `$YUNA_DATA_DIR/tracker-state.json`，保存每个 Tracker 的最近样本、成功率、最近探测时间与最近同步时间；文件损坏时回退空状态。HTTP/HTTPS 探测使用 5 秒超时、最多 5 次重定向并限制读取体积；UDP 使用 BEP 15 `connect` 请求，3 秒超时，环境不支持 UDP 时记录错误但不影响进程。批量探测并发上限 8，按地址去重并受 1000 条上限约束，拒绝账号信息与 `http/https/udp` 之外的协议。
 
@@ -570,10 +598,10 @@ pnpm run server:restore -- /config/backups/yuna-backup.tar.gz --yes
 curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   http://127.0.0.1:17800/api/settings
 
-# 设置代理并替换 Tracker
+# 设置 HTTP 代理、绕过列表并替换 Tracker
 curl -s -X PUT -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"proxyUrl":"socks5://127.0.0.1:1080","trackers":["udp://tracker.example:6969/announce"]}' \
+  -d '{"proxyUrl":"http://127.0.0.1:7890","noProxy":"localhost,10.0.0.0/8","trackers":["udp://tracker.example:6969/announce"]}' \
   http://127.0.0.1:17800/api/settings
 
 # 从远程列表同步 Tracker
@@ -676,7 +704,19 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_AUDIT_MAX_ENTRIES` | `10000` | 审计文件最大保留条数 |
 | `YUNA_OIDC_ISSUER` | 空 | OIDC 签发方；与 CLIENT_ID、REDIRECT_URI 同时配置才启用 |
 | `YUNA_OIDC_CLIENT_ID` | 空 | OIDC 客户端 ID |
-| `YUNA_OIDC_CLIENT_SECRET` | 空 | OIDC 客户端密钥（`client_secret_post`） |
+| `YUNA_OIDC_CLIENT_SECRET` | 空 | OIDC 客户端密钥（`client_secret_post` / `client_secret_basic`） |
+| `YUNA_OIDC_CLIENT_AUTH_METHOD` | 自动推断 | `client_secret_post/client_secret_basic/private_key_jwt/mtls/none` |
+| `YUNA_OIDC_PRIVATE_KEY` / `YUNA_OIDC_PRIVATE_KEY_FILE` | 空 | `private_key_jwt` 私钥内容或文件，不能同时配置 |
+| `YUNA_OIDC_PRIVATE_KEY_ID` | 空 | 客户端断言 `kid` |
+| `YUNA_OIDC_PRIVATE_KEY_ALG` | `RS256` | 客户端断言签名算法：`RS256/ES256/PS256` |
+| `YUNA_OIDC_PRIVATE_KEY_AUDIENCE` | 空 | 客户端断言受众；缺省使用令牌端点 |
+| `YUNA_OIDC_PRIVATE_KEY_PASSPHRASE` | 空 | `private_key_jwt` 加密私钥口令 |
+| `YUNA_OIDC_CA` / `YUNA_OIDC_CA_FILE` | 空 | OIDC 自定义 CA 证书链，内容或文件二选一 |
+| `YUNA_OIDC_TLS_VERIFY` | `true` | 是否校验 OIDC 服务端证书 |
+| `YUNA_OIDC_CLIENT_CERT` / `YUNA_OIDC_CLIENT_CERT_FILE` | 空 | mTLS 客户端证书，必须与私钥成对配置 |
+| `YUNA_OIDC_CLIENT_KEY` / `YUNA_OIDC_CLIENT_KEY_FILE` | 空 | mTLS 客户端私钥，必须与证书匹配 |
+| `YUNA_OIDC_CLIENT_KEY_PASSPHRASE` | 空 | mTLS 客户端私钥口令 |
+| `YUNA_OIDC_REFRESH_SCOPES` | 空 | 刷新令牌时请求的范围，逗号分隔 |
 | `YUNA_OIDC_REDIRECT_URI` | 空 | OIDC 回调地址 |
 | `YUNA_OIDC_SCOPES` | `openid,profile,email` | 请求范围 |
 | `YUNA_OIDC_ROLE_CLAIM` | `groups` | 分组声明字段 |
@@ -689,7 +729,11 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_LDAP_URL` | 空 | `ldap://` 或 `ldaps://` 地址；与 USER_BASE 同时配置才启用 |
 | `YUNA_LDAP_STARTTLS` | `false` | 明文 LDAP 是否升级 StartTLS |
 | `YUNA_LDAP_TLS_VERIFY` | `true` | 是否校验 LDAP TLS 证书 |
-| `YUNA_LDAP_CA_FILE` | 空 | LDAP CA 文件 |
+| `YUNA_LDAP_CA_FILE` | 空 | LDAP CA 文件；与 `YUNA_LDAP_CA` 二选一 |
+| `YUNA_LDAP_CA` | 空 | LDAP CA 内联 PEM 证书链 |
+| `YUNA_LDAP_CLIENT_CERT` / `YUNA_LDAP_CLIENT_CERT_FILE` | 空 | LDAP mTLS 客户端证书，必须与私钥成对配置 |
+| `YUNA_LDAP_CLIENT_KEY` / `YUNA_LDAP_CLIENT_KEY_FILE` | 空 | LDAP mTLS 客户端私钥，必须与证书匹配 |
+| `YUNA_LDAP_CLIENT_KEY_PASSPHRASE` | 空 | LDAP mTLS 客户端私钥口令 |
 | `YUNA_LDAP_BIND_DN` | 空 | 搜索用服务账号 DN，留空时匿名搜索 |
 | `YUNA_LDAP_BIND_PASSWORD` | 空 | 服务账号密码 |
 | `YUNA_LDAP_USER_BASE` | 空 | 用户搜索基准 DN |
@@ -743,10 +787,20 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | `YUNA_GEOIP_DB_FILE` | `$YUNA_DATA_DIR/geoip-database.txt` | GeoIP 本地数据库路径；缺失或损坏时查询回退为 `none` |
 | `YUNA_SPEED_LIMIT_TICK_MS` | `60000` | 限速日程重算周期；启动装配作为 `tickMs` 注入 |
 | `YUNA_FFMPEG_PATH` | 自动探测 | Headless 媒体合并使用的 FFmpeg 路径；未设置时依次查找 PATH 与常见安装目录 |
+| `YUNA_FFMPEG_SHA256` | 空 | 期望的 FFmpeg SHA-256；配置后 `/api/media/ffmpeg` 会返回 `verified` 或 `failed`，未配置时为 `unverified`。Headless 不校验 ffprobe，`YUNA_FFPROBE_*` 仅供桌面端 |
+| `YUNA_FFMPEG_SIGNATURE` | 空 | Base64 发布签名；必须与 `YUNA_FFMPEG_PUBLIC_KEY` 配对，错误时校验失败 |
+| `YUNA_FFMPEG_PUBLIC_KEY` | 空 | PEM 公钥文本或公钥文件路径；配置签名但缺少公钥时校验失败 |
+| `YUNA_FFMPEG_SIZE_BYTES` / `YUNA_FFMPEG_MIN_BYTES` / `YUNA_FFMPEG_MAX_BYTES` | 空 | 精确大小或最小/最大字节数；未配置精确大小时默认最小 1 MiB |
+| `YUNA_FFMPEG_RELEASE_METADATA` | 同目录 `ffmpeg-release.json` | 发布元数据路径，读取 `binaries.ffmpeg` 的摘要、签名与大小；ffprobe 条目仅桌面端使用 |
 | `YUNA_WEB_DIR` | 自动探测 | Web UI 静态目录 |
 | `YUNA_LOG_FILE` | 空 | 可选文件日志路径；留空不写文件，设置后按大小轮转 |
 | `YUNA_LOG_MAX_BYTES` | `10485760` | 单个日志文件字节上限；非法值回退默认，区间 1 KiB ~ 1 GiB |
 | `YUNA_LOG_MAX_FILES` | `5` | 保留的轮转文件数量，最多 100 |
+| `YUNA_CLEANUP_ENABLED` | `true` | 是否启用残留清理（启动、定时与关闭前） |
+| `YUNA_CLEANUP_RETENTION_DAYS` | `7` | 残留清理保留天数 |
+| `YUNA_CLEANUP_INTERVAL_MS` | `21600000` | 残留清理间隔（毫秒），默认 6 小时 |
+| `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED` | 空 | 设为 `1` 允许未签名插件安装/更新，仅用于迁移或测试 |
+| `YUNA_PLUGIN_MARKET_URL` | 空 | 插件注册表市场索引地址；也可使用 `marketplace-source.json` |
 
 > `YUNA_NAT_DIAGNOSTICS_FILE`、`YUNA_GEOIP_DB_FILE`、`YUNA_SPEED_LIMIT_TICK_MS`、`YUNA_LOG_*` 由 `config.ts` 解析并注入对应核心服务；NAS 模式还会读取 `YUNA_NAS_*` 并接管监听与身份校验。
 
@@ -769,8 +823,10 @@ Web UI 已覆盖下载任务、媒体下载、历史记录、通知、插件、�
 - 携带会话 Cookie 的写请求必须通过 `Sec-Fetch-Site` 或同源 `Origin` 校验；Bearer/设备令牌与 NAS 网关身份不受影响，缺少来源头的非浏览器客户端由 `HttpOnly + SameSite` 兜底。CSRF 失败返回 `403 CSRF_REJECTED` 并写入审计。
 - 请求日志只记录方法与路径，不记录查询参数与请求体；日志与未知异常响应统一脱敏令牌、Cookie 与密钥字段。
 - 会话令牌仅以 SHA-256 摘要持久化到 `$YUNA_DATA_DIR/auth-sessions.json`，Cookie 为 `HttpOnly` 且可服务端撤销；用户表、任务归属与审计文件均以 `0600` 权限原子写入。
-- OIDC 不加载第三方库；ID Token 仅接受 `RS256/ES256/PS256`，拒绝 `none` 与未知 `kid`，并校验 `iss/aud/exp/iat/nbf/nonce/azp`。
-- LDAP 错误对外统一脱敏，不透出服务端诊断文本、DN 或凭据；启动 StartTLS 后仍按配置校验证书。
+- OIDC 不加载第三方库；ID Token 仅接受 `RS256/ES256/PS256`，拒绝 `none` 与未知 `kid`，并校验 `iss/aud/exp/iat/nbf/nonce/azp`。客户端认证支持 `private_key_jwt` 与 mTLS，自定义 CA 与客户端证书均不写入公开摘要、日志或错误信息。
+- OIDC/LDAP 证书与私钥可在启动时校验格式、证书链与配对关系；证书链失败返回 `OIDC_TLS_CERT_ERROR` / `LDAP_TLS_CERT_ERROR`，域名不匹配返回对应主机名错误，不降级为忽略校验。
+- LDAP 错误对外统一脱敏，不透出服务端诊断文本、DN 或凭据；StartTLS 与 LDAPS 均按配置校验证书链，并可选用客户端证书。
+- OIDC 刷新令牌与访问令牌过期时间随会话保存；刷新失败撤销本地会话，登出尽力调用 IdP 撤销端点。SCIM 与实时目录同步未实现，接口与文档明确返回不支持。
 - 任务/历史/通知按 `ownerId + tenantId` 过滤；operator/admin 为唯一跨租户角色，未知历史 GID 默认归操作员。
 
 公开部署安全配置：
@@ -818,7 +874,24 @@ pnpm exec jest src/server/__tests__/authModel.test.ts src/server/__tests__/authC
 pnpm exec eslint "src/server/**/*.ts" "src/server/web/*.js"
 ```
 
+优雅关闭：
+
+- `SIGTERM` / `SIGINT` 共用 `src/server/lifecycle.ts` 的幂等编排；重复信号不会重复执行清理。
+- 关闭顺序固定为 HTTP/SSE/WS、定时器、最后一次历史采集、终态 journal `fsync`、aria2 RPC、插件、媒体 FFmpeg 子进程、SQLite、NAS socket。
+- 关闭前会等待 `captureHistory` 完成并压缩终态 journal；重启回放后活动与传输统计保持一致。
+- 媒体任务存储与 FFmpeg 子进程在关闭时一并等待或强制终止；默认 8 秒超时后退出，避免悬挂子进程。
+
+```bash
+# 发送优雅关闭信号
+kill -TERM <pid>
+
+# 崩溃后查看终态 journal 是否已回放（重启日志）
+docker compose logs --tail=200 server | grep -E "journal|媒体任务恢复"
+```
+
 Docker：
+
+完整的前置条件、密钥生成、目录权限、健康检查、升级回滚与排障以 [`docs/download-center-operations.md`](./download-center-operations.md) 第 3 节为准；这里只保留最小启动命令。
 
 ```bash
 cp .env.example .env
@@ -831,6 +904,8 @@ docker compose up --build
 > `.env.example` 为内网直连预置 `YUNA_ALLOW_INSECURE_PUBLIC=1`；公网部署请配置 TLS 或可信反代，并把该值改为 `0`。
 
 ## 7. NAS 部署骨架
+
+完整的安装、权限、健康检查、卸载与回滚步骤以 [`docs/download-center-operations.md`](./download-center-operations.md) 第 4 节和平台 README 为准；本节只保留 NAS 模式边界与接口。
 
 - 端口：仅暴露 `17800`；aria2 的 `6800` 只在 compose 内部网络使用。
 - 卷：`./downloads` 映射下载目录，`./data/aria2` 保存 aria2 会话文件，`./data/server` 保存代理/Tracker 设置与下载历史。
@@ -879,7 +954,7 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 1. **现有 handler 仍依赖 Electron 单例**：`Aria2Application`、`ConfigManager`、`EngineClient` 需要先抽出 `RuntimePaths`、`SettingsStore`、`NoticeSink` 接口，才能让 Electron handler 与 Headless 共用。
 2. **BT/Magnet 主链路与存储操作已落地**：当前支持种子/Metalink 添加、infoHash 去重、输出冲突拒绝、批量暂停/恢复/删除、等待队列移动、重加/重下、停止做种、受目录白名单约束的文件删除，以及 `move/locate/recheck` 存储操作、JSON 操作 journal 与启动恢复；种子按 infoHash 原子写入 `$YUNA_DATA_DIR/aria2/torrents/`，重启后按需加载。仍未迁移：磁力元数据预取事件流（Headless 仅提供轮询就绪信号）与桌面端通知；外部插件运行时已在第 10 节落地。JSON 通道仍受全局 100KB 请求体与 64KiB 解码上限约束；大种子改走 `POST /api/tasks/torrent` 原始二进制通道（默认 32 MiB，可配置）。
 3. **SQLite 历史与通知已落地 Headless**：任务终态、活动、传输统计与通知均持久化到 SQLite，启动时从 JSON 幂等迁移，`better-sqlite3` ABI 不匹配时回退 `node:sqlite`，两者不可用则降级 JSON。通知偏好 UI 已支持启用、完成、失败、系统、插件、静默、聚合时长、静默时段与未读策略，并接入插件通知与 Tracker 同步失败的系统通知；尚未迁移：桌面端系统通知通道与跨进程通知总线。NAT 诊断、GeoIP 与限速服务已在启动装配中创建、注入并挂载到 `/api`，环境变量由 `config.ts` 解析。
-4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计、任务/历史/通知归属隔离，以及 Web UI 登录门与 operator/admin 管理页。仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，未提供 SCIM/实时目录同步；未实现 refresh token。
+4. **多用户/权限模型**已落地 OIDC/LDAP 登录、用户/角色/租户、可撤销会话、审计、任务/历史/通知归属隔离，以及 Web UI 登录门与 operator/admin 管理页。企业认证已补齐自定义 CA/LDAPS 证书链、`private_key_jwt`、mTLS、OIDC 刷新令牌与登出撤销；仍有限制：任务归属仅覆盖经 Headless API 创建的任务，直接写入 aria2 或特性上线前的任务默认归操作员；分组映射在登录时解析，SCIM 2.0 与实时目录同步不实现；真实企业 IdP 矩阵联调仍保留验证项。
 5. **TLS**：已支持内置 HTTPS；反向代理仍可用于 WebSocket/大流量卸载，二者不要同时终止。
 6. **MDXP**：已实现自有协议的任务管理子集，尚未覆盖媒体提取、目录枚举、任务 reveal 等桌面专属能力。
 
@@ -900,10 +975,16 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 | POST | `/api/media/:id/resume` | 恢复暂停任务，跳过已完成分片 |
 | POST | `/api/media/:id/cancel` | 取消任务并清理临时文件与未完成输出 |
 | POST | `/api/media/:id/retry` | 重试失败或取消的任务，重新选择输出路径 |
+| GET | `/api/media/:id/segments` | 列出任务目录内可手动合并的分片；任务正在写入时拒绝 |
+| POST | `/api/media/:id/merge` | 按 `segments` 顺序手动合并分片；body 支持 `segments`、`filename` |
 | POST | `/api/media/clean` | 清理已结束任务记录，不删除输出文件 |
-| GET | `/api/media/ffmpeg` | 查询 FFmpeg 是否可用、路径与来源 |
+| GET | `/api/media/ffmpeg` | 查询 FFmpeg 是否可用、路径、来源与校验状态 `verification` |
+
+手动合并按请求中的 `segments` 顺序拼接分片，并在完成后校验输出字节数等于分片总字节数；目标文件已存在时自动改用 `名称 (1).扩展名`，不覆盖已有文件。任务处于 `queued`、`downloading` 或 `merging` 时拒绝合并；分片必须位于任务目录内且格式受支持。合并失败会清理未完成输出，可直接重试。
 
 创建成功返回 `202 { task }`，任务后台执行；`task` 字段包含 `status`、`progress`、`downloadedBytes`、`segmentsTotal`、`segmentsCompleted`、`outputPath`、`error` 与 `failureReason`。
+
+`/api/media/ffmpeg` 的 `verification` 包含 `status`（`verified` / `unverified` / `failed`）、`issues`、`digestConfigured`、`signatureChecked` 与 `trust`。未提供摘要或签名时只报告 `unverified`；校验失败时 `available` 仍表示二进制存在，但调用方应结合 `verification.status` 决定是否继续。macOS 下 `trust.requiresUserAction` 为真时需用户在系统设置中确认隔离或信任，服务不会自动清除隔离属性。
 
 错误码：
 
@@ -917,6 +998,12 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 - `MEDIA_FFMPEG_MISSING`：未找到 FFmpeg。
 - `MEDIA_FFMPEG_FAILED` / `MEDIA_FFMPEG_TIMEOUT`：合并失败或超时。
 - `MEDIA_TASK_NOT_FOUND` / `MEDIA_TASK_CONFLICT` / `INVALID_MEDIA_ID`：任务不存在、状态不允许或标识非法。
+- `MEDIA_MERGE_ACTIVE`：任务仍在写入，或所选分片是正在写入的输出文件。
+- `MEDIA_MERGE_EMPTY` / `MEDIA_MERGE_LIMIT` / `MEDIA_MERGE_DUPLICATE`：未选择分片、数量超限或重复选择。
+- `MEDIA_MERGE_PATH_ESCAPE`：分片或输出路径超出任务目录。
+- `MEDIA_MERGE_SEGMENT_MISSING` / `MEDIA_MERGE_SEGMENT_INVALID`：分片不存在、为空或不是普通文件。
+- `MEDIA_MERGE_UNSUPPORTED`：分片或输出扩展名不受支持。
+- `MEDIA_MERGE_OUTPUT_SIZE_MISMATCH` / `MEDIA_MERGE_FAILED`：输出大小校验失败或合并执行失败，可重试。
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
@@ -932,17 +1019,24 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   http://127.0.0.1:17800/api/media/<id>/resume
 curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
   http://127.0.0.1:17800/api/media/ffmpeg
+curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  http://127.0.0.1:17800/api/media/<id>/segments
+curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"segments":["part-0.ts","part-1.ts"],"filename":"movie-merged.ts"}' \
+  http://127.0.0.1:17800/api/media/<id>/merge
 ```
 
 ### 9.2 依赖注入与接线
 
-`createMediaService` 接收 `directoryPolicy`，并可注入以下依赖：`taskStore`、`segmentEngine`、`ffmpegPath`、`ffmpegRunner`、`now`、`probeManifest`、`resolvePlan`、`allowPrivateHosts`、`resolveHost`、`limits`、`onFinished`。
+`createMediaService` 接收 `directoryPolicy`，并可注入以下依赖：`taskStore`、`segmentEngine`、`ffmpegPath`、`ffmpegRunner`、`mergeRunner`、`now`、`probeManifest`、`resolvePlan`、`allowPrivateHosts`、`resolveHost`、`limits`、`onFinished`、`recoverInterrupted`。
 
 - `directoryPolicy`：复用 `src/server/core/directoryPolicy` 的目录白名单与真实路径校验。
-- `taskStore`：JSON 任务持久化；未注入时仅内存保存。启动装配使用 `createJsonMediaTaskStore($YUNA_DATA_DIR/media-tasks.json)`。重启后未结束任务会标记为 `failed` 且 `interrupted: true`，可手动重试。
+- `taskStore`：JSON 任务持久化；未注入时仅内存保存。启动装配使用 `createJsonMediaTaskStore($YUNA_DATA_DIR/media-tasks.json)`。重启后 `queued`、`downloading`、`merging` 任务自动重新排队并删除旧输出，`paused` 保持暂停，`completed`、`failed`、`cancelled` 不恢复；恢复失败会记录 `error` 与 `failureReason`。`recoverInterrupted: false` 可关闭自动恢复。
 - `segmentEngine`：默认 HTTP 分段引擎，支持 Range、超时、取消与单分片大小限制；测试可注入假实现。
 - `ffmpegPath` / `ffmpegRunner`：显式传 `null` 表示 FFmpeg 缺失；缺省时按 `YUNA_FFMPEG_PATH`、PATH、常见目录解析。
 - `allowPrivateHosts` / `resolveHost`：默认拒绝私网与 DNS 解析到私网的地址；仅在可信内网部署时通过构造选项显式开启，当前启动装配未开启。
+- 恢复语义：任务响应保留 `interrupted` 与 `failureReason`；自动恢复开始时清理旧输出并重置分片进度，恢复失败继续返回 `failed`，不新增错误码。
 
 ### 9.3 能力边界
 
@@ -962,8 +1056,8 @@ curl -s -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 - 定向测试：
 
 ```bash
-pnpm exec jest src/server/__tests__/mediaProbe.test.ts src/server/__tests__/mediaService.test.ts src/server/__tests__/mediaServiceControls.test.ts src/server/__tests__/mediaRoutes.test.ts --runInBand
-pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "src/server/__tests__/mediaProbe.test.ts" "src/server/__tests__/mediaService.test.ts" "src/server/__tests__/mediaServiceControls.test.ts" "src/server/__tests__/mediaRoutes.test.ts" "src/server/__tests__/helpers/mediaHarness.ts"
+pnpm exec jest src/server/__tests__/mediaProbe.test.ts src/server/__tests__/mediaService.test.ts src/server/__tests__/mediaServiceControls.test.ts src/server/__tests__/mediaRecovery.test.ts src/server/__tests__/mediaRoutes.test.ts --runInBand
+pnpm exec eslint "src/server/core/media/**/*.ts" "src/server/routes/media.ts" "src/server/__tests__/mediaProbe.test.ts" "src/server/__tests__/mediaService.test.ts" "src/server/__tests__/mediaServiceControls.test.ts" "src/server/__tests__/mediaRecovery.test.ts" "src/server/__tests__/mediaRoutes.test.ts" "src/server/__tests__/helpers/mediaHarness.ts"
 ```
 
 ## 10. 外部插件运行时（Headless P3）

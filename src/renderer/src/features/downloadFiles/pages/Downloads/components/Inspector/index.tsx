@@ -297,6 +297,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       task.status === 'waiting');
   const isMetalink = task.type === 'metalink';
   const canSelectFiles = isBt || isMetalink;
+  const canVerify = isBt && (task.status === 'complete' || task.status === 'error');
   // 文件选择只读原因
   const fileReadOnlyReason = !canSelectFiles
     ? t("File selection is only available for BT / Metalink tasks")
@@ -304,9 +305,11 @@ export const Inspector: React.FC<InspectorProps> = ({
       ? t("The task has completed; file selection is read-only")
       : task.status === 'removed'
         ? t("The task was removed; file selection is read-only")
-        : files.length <= 1
-          ? t("The file list is not ready or contains only one file")
-          : '';
+        : task.status === 'error'
+          ? t("The task failed; file selection is read-only")
+          : files.length <= 1
+            ? t("The file list is not ready or contains only one file")
+            : '';
   const filesReadOnly = Boolean(fileReadOnlyReason);
 
   const tabs = [
@@ -367,6 +370,15 @@ export const Inspector: React.FC<InspectorProps> = ({
             files={files}
             readOnly={filesReadOnly}
             readOnlyReason={fileReadOnlyReason}
+            {...(canVerify
+              ? {
+                  onVerify: () => {
+                    void runAction('bt-recheck');
+                  },
+                  verifying: pendingAction === 'bt-recheck',
+                  verifyDisabled: pendingAction !== null,
+                }
+              : {})}
           />
         ) : null}
         {activeTab === 'pieces' ? <PiecesTab status={status} /> : null}

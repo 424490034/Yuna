@@ -291,4 +291,99 @@ describe('createAria2SystemNotificationBridge', () => {
     bridge.handle(makeRecord());
     expect(notify).not.toHaveBeenCalled();
   });
+
+  it('点击定位回归：sourceKey 去重后点击仍定位原任务', () => {
+    const { deps, notify, showMainWindow, navigateToTask } = makeDeps();
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(
+      makeRecord({
+        category: 'task-error',
+        sourceKey: 'task:g1:task-error',
+      }),
+    );
+    bridge.handle(
+      makeRecord({
+        id: 2,
+        category: 'task-error',
+        sourceKey: 'task:g1:task-error',
+      }),
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
+    notify.mock.calls[0][0].onClick();
+    expect(showMainWindow).toHaveBeenCalledTimes(1);
+    expect(navigateToTask).toHaveBeenCalledWith('g1');
+  });
+
+  it('静默时段内跳过系统弹窗并记录原因，离开后仍可投递', () => {
+    let now = new Date(2026, 0, 1, 23, 30).getTime();
+    const recordDelivery = jest.fn();
+    const { deps, notify } = makeDeps({
+      getQuietHours: () => ({ enabled: true, start: '23:00', end: '07:00' }),
+      now: () => now,
+      recordDelivery,
+    });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    expect(notify).not.toHaveBeenCalled();
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'suppressed',
+        reasonCode: 'quiet-hours',
+      }),
+    );
+
+    now = new Date(2026, 0, 2, 9, 0).getTime();
+    bridge.handle(makeRecord());
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'delivered' }),
+    );
+  });
+
+  it('通知窗返回失败时记录降级原因且允许后续重投', () => {
+    const notify = jest
+      .fn<boolean | void, [Aria2SystemNotificationPayload]>()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(undefined);
+    const recordDelivery = jest.fn();
+    const { deps } = makeDeps({ notify, recordDelivery });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    bridge.handle(makeRecord());
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'failed',
+        reasonCode: 'show-failed',
+        reason: '通知窗展示失败，已降级为站内通知',
+      }),
+    );
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'delivered' }),
+    );
+  });
+
+  it('展示失败记录脱敏原因，后续同一通知可重投成功', () => {
+    const notify = jest
+      .fn<void, [Aria2SystemNotificationPayload]>()
+      .mockImplementationOnce(() => {
+        throw new Error('加载失败 https://example.com/a token=abc');
+      })
+      .mockImplementationOnce(() => undefined);
+    const recordDelivery = jest.fn();
+    const { deps } = makeDeps({ notify, recordDelivery });
+    const bridge = createAria2SystemNotificationBridge(deps);
+    bridge.handle(makeRecord());
+    bridge.handle(makeRecord());
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'failed',
+        reasonCode: 'show-failed',
+        reason: expect.not.stringContaining('example.com'),
+      }),
+    );
+    expect(recordDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'delivered' }),
+    );
+  });
 });

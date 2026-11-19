@@ -21,7 +21,6 @@
    */
   function createSubmitService(options) {
     var api = options.api;
-    var bridgeApi = options.bridgeApi;
     var nativeClient = options.nativeClient;
     var socketClient = options.socketClient;
     var remoteClient = options.remoteClient;
@@ -85,18 +84,6 @@
       }
     }
 
-    /**
-     * 通过本机回环桥提交
-     * @param {object} config 扩展配置
-     * @param {object} payload 下载内容
-     * @returns {Promise<object>} 提交结果
-     */
-    async function submitViaBridge(config, payload) {
-      var result = await bridgeApi.submitDownload(config, payload);
-      options.setBadge('↓');
-      await api.storage.local.set({ lastError: '' });
-      return { ok: true, taskId: result.taskId, transport: 'bridge' };
-    }
 
     /**
      * 提交下载，优先原生通道
@@ -197,18 +184,10 @@
           }
         }
       }
-      try {
-        return await submitViaBridge(config, payload);
-      } catch (error) {
-        if (error.status === 401) {
-          await clearToken();
-        }
-        await options.rememberError(error.reason, error.message);
-        if (isUnknownResult(error)) {
-          return unknownResult(error);
-        }
-        return { ok: false, reason: error.reason, message: error.message };
-      }
+      var secureReason = 'bridge-secure-required';
+      var secureMessage = '本地桥安全通道未就绪，已拒绝明文 token 回退';
+      await options.rememberError(secureReason, secureMessage);
+      return { ok: false, reason: secureReason, message: secureMessage };
     }
 
     return {

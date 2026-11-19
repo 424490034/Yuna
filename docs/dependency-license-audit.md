@@ -2,7 +2,7 @@
 
 > 对应任务：`DC-MIG-120` 第三方依赖与许可证巡检。
 > 审计日期：2026-11-18。
-> 审计范围：`pnpm-lock.yaml` 中根包与 `packages/dsh-bridge` 的生产依赖闭包；不包含 devDependencies、Electron 运行时、随包二进制、Docker 基础镜像与系统包。
+> 审计范围：`pnpm-lock.yaml` 中根包与 `packages/dsh-bridge` 的生产依赖闭包；不包含 devDependencies、Electron 运行时、随包二进制、Docker 基础镜像与系统包。Docker 系统包由 `deploy/nas/generate-sbom.mjs` 在镜像构建时单独生成 SBOM，覆盖说明见 `docs/download-center-release.md` 的「2.6 SBOM 覆盖矩阵」与「3.5 系统包 SBOM 生成边界」。
 
 ## 1. 审计环境
 
@@ -122,6 +122,7 @@
 - 主许可证：`LICENSE`（MIT）。
 - 第三方声明：`THIRD_PARTY_NOTICES.md`。
 - 依赖许可证清单与 SPDX SBOM：`pnpm run sbom` 生成到 `build/legal/`，发布流程见 `docs/download-center-release.md`。
+- Docker 镜像内另由 `deploy/nas/generate-sbom.mjs` 生成 `system-packages.spdx.json` 与 `SYSTEM_PACKAGE_LICENSES.txt`；系统包许可证只提取名称，SPDX 结论为 `NOASSERTION`。
 - 本次未重新生成 `build/legal/`，也未修改第三方声明；正式发布仍以实际打包生成的 SBOM 与许可证清单为准。
 
 ## 4. 重复依赖与体积风险

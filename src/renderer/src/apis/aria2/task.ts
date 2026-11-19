@@ -3,6 +3,8 @@ import { useRequest } from '../../hooks/useRequest';
 
 // 从后端导入类型定义
 import type { AddUriTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/addUriTask';
+import type { UrlPreflightRequest } from '../../../../main/utils/nodeServer/server/aria2/task/preflightUrl';
+import type { UrlPreflightResult } from '../../../../main/utils/aria2/task/urlPreflightTypes';
 import type { AddTorrentTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/addTorrentTask';
 import type { PauseTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/pauseTask';
 import type { ResumeTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/resumeTask';
@@ -70,6 +72,19 @@ export type {
   CancelBtStorageOperationRequest,
   CancelBtStorageOperationResponse,
 };
+
+// 预检直链元信息
+export const usePreflightUrlTask = (initConfig: UrlPreflightRequest) =>
+  useRequest<UrlPreflightResult, UrlPreflightRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2PreflightUrlTask,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
 
 // 添加URI任务
 export const useAddUriTask = (initConfig: AddUriTaskRequest) =>

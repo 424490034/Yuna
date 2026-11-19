@@ -6,6 +6,7 @@ import type {
   PairStatusResult,
   TrustedClientInfo,
 } from '../../../../../../../main/utils/downloadBridge/types';
+import type { DesktopIntegrationStatus } from '../../../../../../../main/utils/downloadBridge/desktopIntegration/types';
 
 /** 客户端样例 */
 const CLIENT: TrustedClientInfo = {
@@ -92,6 +93,14 @@ const createProps = (
   onInstallNativeHost: jest.fn(),
   onUninstallNativeHost: jest.fn(),
   onNativeHostIdChange: jest.fn(),
+  desktopIntegration: null,
+  desktopIntegrationLoading: false,
+  desktopIntegrationInstallLoading: false,
+  desktopIntegrationUninstallLoading: false,
+  desktopIntegrationMessage: null,
+  onRefreshDesktopIntegration: jest.fn(),
+  onInstallDesktopIntegration: jest.fn(),
+  onUninstallDesktopIntegration: jest.fn(),
   ...overrides,
 });
 
@@ -239,7 +248,7 @@ describe('IntegrationView', () => {
     render(<IntegrationView {...props} />);
     expect(screen.getByText('系统协议')).toBeInTheDocument();
     expect(screen.getByText('已注册')).toBeInTheDocument();
-    expect(screen.getByText('未注册')).toBeInTheDocument();
+    expect(screen.getAllByText('未注册').length).toBeGreaterThan(0);
 
     fireEvent.click(
       screen.getByRole('button', { name: '打开默认应用设置' }),
@@ -258,5 +267,32 @@ describe('IntegrationView', () => {
     expect(within(dialog).getByText(/撤销后该扩展/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: /撤\s*销/ }));
     expect(props.onConfirmRevoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('非 Linux 时禁用桌面集成操作并显示不支持', () => {
+    const unsupported: DesktopIntegrationStatus = {
+      supported: false,
+      platform: 'win32',
+      runtimeKind: 'unsupported',
+      appImagePath: null,
+      execPath: null,
+      dataHome: 'C:\\Users\\me\\AppData\\Local',
+      desktopEntryPath: '',
+      iconPath: '',
+      desktopEntryInstalled: false,
+      iconInstalled: false,
+      protocolHandlerInstalled: false,
+      nativeHostInstalled: false,
+      nativeHostBrowsers: [],
+      warnings: ['当前平台不支持 Linux 桌面集成'],
+    };
+    render(<IntegrationView {...createProps({ desktopIntegration: unsupported })} />);
+    expect(screen.getByText('Linux 桌面集成')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '安装桌面集成' }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: '卸载桌面集成' }),
+    ).toBeDisabled();
   });
 });

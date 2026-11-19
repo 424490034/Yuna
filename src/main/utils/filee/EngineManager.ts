@@ -10,6 +10,8 @@ import { resolveFileeCliPath } from './CliManager'
 import { buildEngineInstallArgs, buildEngineRemoveArgs, buildEnginesArgs } from './cliArgs'
 import { runCliProcess } from './cliProcess'
 import { parseEngineListJson, parseEngineStreamLine } from './engineParse'
+import { runFfmpegInstallVerification } from './ffmpegEngineVerify'
+import { clearFfmpegInstallError } from './ffmpegInstallError'
 import type {
   FileeEngineInstallProgress,
   FileeEnginesSnapshot,
@@ -66,6 +68,9 @@ export function startFileeEngineInstall(engineId: string): void {
   }
   installErrors.delete(engineId)
   cancelledEngines.delete(engineId)
+  if (engineId === 'ffmpeg') {
+    clearFfmpegInstallError()
+  }
   installProgress.set(engineId, {
     engineId,
     stage: 'downloading',
@@ -90,6 +95,18 @@ export function startFileeEngineInstall(engineId: string): void {
     installProgress.delete(engineId)
     if (code !== 0 && !cancelledEngines.has(engineId)) {
       installErrors.set(engineId, `引擎安装失败（退出码 ${code ?? -1}）`)
+    } else if (engineId === 'ffmpeg' && code === 0) {
+      clearFfmpegInstallError()
+      void runFfmpegInstallVerification({
+        removeEngine: removeFileeEngine,
+        hooks: {
+          setProgress: (progress) => installProgress.set(engineId, progress),
+          clearProgress: () => installProgress.delete(engineId),
+          setError: (message) => installErrors.set(engineId, message),
+          logInfo: (message) => aiLogger.info(message),
+          logWarn: (message) => aiLogger.warn(message),
+        },
+      })
     }
     cancelledEngines.delete(engineId)
   })

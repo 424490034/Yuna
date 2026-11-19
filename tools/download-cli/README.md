@@ -56,7 +56,19 @@ yuna-download --version
 node tools/download-cli/bin/yuna-download.js --help
 ```
 
-如需本地全局命令，可在 CLI 目录执行：
+如需本地全局命令，可直接执行一键安装命令：
+
+```bash
+node tools/download-cli/bin/yuna-download.js install
+# 确认输出后执行全局链接
+node tools/download-cli/bin/yuna-download.js install --apply
+# 指定包管理器
+node tools/download-cli/bin/yuna-download.js install --apply --manager npm
+```
+
+`install` 会探测当前 shell（Windows PowerShell/CMD、bash/zsh 等）并输出对应命令；默认只打印安全步骤，加 `--apply` 才会在 CLI 目录执行 `pnpm link --global` 或 `npm link --global`。命令不会覆盖或重写 `PATH`，仅在需要时提示当前会话如何追加全局可执行目录。
+
+也可以手动在 CLI 目录执行：
 
 ```bash
 pnpm link --global
@@ -242,6 +254,32 @@ yuna-download remove <gid...>
 
 支持一次操作多个 GID。任一任务失败时仍会继续处理其余任务，最终退出码非 0。
 
+### pair
+
+```bash
+# 设备码配对，成功后写入 host/port/protocol/token
+yuna-download pair --remote --host nas.local --port 17800
+
+# 管理员查看待批准配对请求
+yuna-download pair pending --remote --host nas.local --port 17800 --token <token>
+
+# 管理员批准或拒绝配对请求
+yuna-download pair approve <requestId> --remote --host nas.local --port 17800 --token <token>
+yuna-download pair deny <requestId> --remote --host nas.local --port 17800 --token <token>
+```
+
+`pair pending`、`pair approve`、`pair deny` 调用 Headless `/api/auth/pair/*` 接口，必须提供操作员或管理员令牌。`pending` 输出 `requestId`、`userCode`、客户端名称与有效期；批准后客户端仍需按配对轮询获取令牌。加 `--json` 可输出结构化结果。
+
+### install
+
+```bash
+yuna-download install
+yuna-download install --apply
+yuna-download install --json
+```
+
+探测 Windows PowerShell/CMD 与 bash/zsh 等 shell，输出当前环境适用的安装步骤。默认不执行任何命令；`--apply` 在当前 CLI 目录执行 `pnpm link --global` 或 `npm link --global`，不会覆盖 `PATH`。
+
 ## Headless 与远程模式
 
 Headless 服务通过 Yuna 自有 MDXP JSON-RPC 暴露任务能力。首次连接使用设备码配对：
@@ -250,9 +288,10 @@ Headless 服务通过 Yuna 自有 MDXP JSON-RPC 暴露任务能力。首次连�
 # 远程配对，成功后 host/port/protocol/token 写入 ~/.yuna-download-cli.json
 yuna-download pair --remote --host nas.local --port 17800
 
-# 添加任务
+# 添加任务（URL / 磁力 / 本地 .torrent）
 yuna-download add https://example.com/file.zip --remote --host nas.local --port 17800
 yuna-download add "magnet:?xt=urn:btih:..." --remote --host nas.local --port 17800
+yuna-download add ./ubuntu.torrent --dir /downloads --remote --host nas.local --port 17800
 
 # 查询任务
 yuna-download list --remote --host nas.local --port 17800
@@ -268,13 +307,13 @@ yuna-download remove <gid> --remote --host nas.local --port 17800
 yuna-download watch --stats --remote --host nas.local --port 17800
 ```
 
-远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。远程模式支持 URL、磁力链接和 `.torrent` 文件。
+远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。远程模式支持 URL、磁力链接和 `.torrent` 文件；`.torrent` 会读取为 base64 后通过 MDXP `download/add` 的 `torrent` 字段提交，单文件受服务端 MDXP JSON 体积上限约束。
 
 MDXP 支持的方法：
 
 - `yuna/initialize`（固定握手方法，不提供其他生态的初始化别名）
 - `system/ping`
-- `download/add`（URL / magnet）
+- `download/add`（URL / magnet / base64 torrent）
 - `task/list`、`task/get`
 - `task/pause`、`task/resume`、`task/remove`
 - `stats/get`、`engine/status`
@@ -324,7 +363,9 @@ node --test
 - endpoint 发现优先级、默认端口与非本机地址拒绝
 - HTTP 请求成功、错误码映射、超时与连接拒绝
 - watch NDJSON 结构与 `--once` 行为
-- 种子文件/磁力链接识别
+- 种子文件/磁力链接识别与远程 MDXP `.torrent` 提交
+- 配对 `pending` / `approve` / `deny` 与认证失败错误码
+- `install` shell 探测、安装计划与 `--apply` 行为
 - token stdin 与配置文件权限提示
 
 ## 限制

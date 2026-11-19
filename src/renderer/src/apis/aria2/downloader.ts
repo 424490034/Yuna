@@ -29,6 +29,7 @@ import type {
 import type { BatchDeleteFilesRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { BatchDeleteFilesResponse } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { ClearNotificationsResponse } from '../../../../main/utils/nodeServer/server/aria2/notification/clear';
+import type { SystemNotificationStatusResponse } from '../../../../main/utils/nodeServer/server/aria2/notification/systemNotificationStatusModel';
 import type {
   ParseTorrentRequest,
   ParseTorrentResponse,
@@ -51,6 +52,7 @@ export type {
   BatchDeleteFilesResponse,
   ParseTorrentRequest,
   ParseTorrentResponse,
+  SystemNotificationStatusResponse,
 };
 
 /**
@@ -137,6 +139,19 @@ export const useRemoveNotification = () =>
       data: { id: 0 },
     },
     { manual: true },
+  );
+
+/**
+ * 查询系统通知支持与授权状态
+ */
+export const useGetSystemNotificationStatus = (manual = true) =>
+  useRequest<SystemNotificationStatusResponse, null>(
+    {
+      url: NodeIPCServerUrl.Aria2GetSystemNotificationStatus,
+      method: 'post',
+      data: null,
+    },
+    { manual },
   );
 
 /**

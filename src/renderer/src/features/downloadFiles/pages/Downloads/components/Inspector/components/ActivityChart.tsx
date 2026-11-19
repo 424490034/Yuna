@@ -11,22 +11,9 @@ import {
   sliceActivitySamples,
   type ActivityRangeKey,
 } from '../utils/activity';
-
-/** 图表容器 */
-const Chart = styled.div`
-  position: relative;
-  height: 160px;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--dl-muted) 30%, transparent);
-`;
-
-/** 图表画布 */
-const Svg = styled.svg`
-  width: 100%;
-  height: 100%;
-`;
+import { useActivityChartViewport } from '../hooks/useActivityChartViewport';
+import { ActivityChartControls } from './ActivityChartControls';
+import { ActivityChartCanvas } from './ActivityChartCanvas';
 
 /** 摘要 */
 const Summary = styled.div`
@@ -38,22 +25,13 @@ const Summary = styled.div`
   color: var(--dl-muted-foreground);
 `;
 
-/** 空态 */
-const Empty = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  font-size: ${DownloaderTheme.fontSize.body};
-  color: var(--dl-muted-foreground);
-`;
-
 /** 范围工具栏 */
 const RangeBar = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 `;
 
 /** 范围按钮组 */
@@ -82,6 +60,14 @@ const RangeButton = styled.button<{ $active: boolean }>`
   }
 `;
 
+/** 工具栏右侧操作 */
+const RangeActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+`;
+
 /** 活动图表属性 */
 export interface ActivityChartProps {
   /** 任务速度采样 */
@@ -90,7 +76,7 @@ export interface ActivityChartProps {
 
 /**
  * 活动速度图表
- * 支持范围切换、峰值与当前值展示、最新采样点定位
+ * 支持范围切换、滚轮缩放、拖拽平移、重置与峰值/当前值展示
  * @param props 图表属性
  * @returns 图表元素
  */
@@ -111,6 +97,9 @@ export const ActivityChart: React.FC<ActivityChartProps> = ({
     [visibleSamples],
   );
 
+  // 视口控制器
+  const viewport = useActivityChartViewport({ enabled: chart !== null });
+
   // 最新采样
   const latest = visibleSamples[visibleSamples.length - 1];
 
@@ -130,14 +119,25 @@ export const ActivityChart: React.FC<ActivityChartProps> = ({
             </RangeButton>
           ))}
         </RangeGroup>
-        <DownloaderButton
-          size="xs"
-          variant="ghost"
-          disabled={range === 'recent' || samples.length === 0}
-          onClick={() => setRange('recent')}
-        >
-          {t("Locate latest sample")}
-        </DownloaderButton>
+        <RangeActions>
+          <DownloaderButton
+            size="xs"
+            variant="ghost"
+            disabled={range === 'recent' || samples.length === 0}
+            onClick={() => setRange('recent')}
+          >
+            {t("Locate latest sample")}
+          </DownloaderButton>
+          <ActivityChartControls
+            zoom={viewport.viewport.zoom}
+            canZoomIn={viewport.canZoomIn}
+            canZoomOut={viewport.canZoomOut}
+            canReset={viewport.canReset}
+            onZoomIn={viewport.zoomIn}
+            onZoomOut={viewport.zoomOut}
+            onReset={viewport.reset}
+          />
+        </RangeActions>
       </RangeBar>
       <Summary>
         <span>
@@ -148,41 +148,7 @@ export const ActivityChart: React.FC<ActivityChartProps> = ({
           {formatSpeed(chart?.currentUploadSpeed ?? 0)}
         </span>
       </Summary>
-      <Chart>
-        {chart ? (
-          <Svg viewBox="0 0 1000 300" preserveAspectRatio="none">
-            <polyline
-              points={chart.downPoints}
-              fill="none"
-              stroke="hsl(var(--dl-chart-1))"
-              strokeWidth={4}
-              vectorEffect="non-scaling-stroke"
-            />
-            <polyline
-              points={chart.upPoints}
-              fill="none"
-              stroke="hsl(var(--dl-chart-2))"
-              strokeWidth={4}
-              strokeDasharray="10 6"
-              vectorEffect="non-scaling-stroke"
-            />
-            <circle
-              cx={chart.peakPoint.x}
-              cy={chart.peakPoint.y}
-              r={4}
-              fill="hsl(var(--dl-chart-2))"
-            />
-            <circle
-              cx={chart.latestPoint.x}
-              cy={chart.latestPoint.y}
-              r={5}
-              fill="hsl(var(--dl-chart-1))"
-            />
-          </Svg>
-        ) : (
-          <Empty>{t("No activity samples")}</Empty>
-        )}
-      </Chart>
+      <ActivityChartCanvas chart={chart} viewport={viewport} />
       <Summary>
         <span>
           {t("Peak download")} {formatSpeed(chart?.peakDownloadSpeed ?? 0)} ·{' '}
@@ -196,6 +162,7 @@ export const ActivityChart: React.FC<ActivityChartProps> = ({
       </Summary>
       <Summary>
         <span>{t("Solid download · dashed upload")}</span>
+        <span>{t("Zoom hint")}</span>
       </Summary>
     </>
   );

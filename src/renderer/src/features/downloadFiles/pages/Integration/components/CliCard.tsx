@@ -117,7 +117,7 @@ export const CliCard: React.FC<CliCardProps> = (props: CliCardProps) => {
         </li>
         <li>
           {t(
-            'To expose a global command, run pnpm link --global in the CLI directory, or add that directory to PATH.',
+            'To expose a global command, run the CLI install command with --apply, or run pnpm link --global in the CLI directory without rewriting PATH.',
           )}
         </li>
         <li>

@@ -47,13 +47,26 @@ export const CloseButton = styled.button`
 `;
 
 /** 对话框主体 */
-export const Body = styled.div`
+export const Body = styled.div<{ $window?: boolean }>`
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 420px;
+  max-height: ${(props) => (props.$window ? 'none' : '420px')};
+  flex: ${(props) => (props.$window ? '1 1 auto' : '0 1 auto')};
+  min-height: 0;
   padding: 16px;
   overflow: auto;
+`;
+
+/** 独立窗口内容面板 */
+export const WindowPanel = styled.div`
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--dl-background);
+  color: var(--dl-foreground);
 `;
 
 /** 底部 */
@@ -319,4 +332,118 @@ export const DiagnosticPreview = styled.code`
   white-space: nowrap;
   font-size: ${DownloaderTheme.fontSize.micro};
   color: var(--dl-muted-foreground);
+`;
+
+/** 直链预检面板 */
+export const PreflightPanel = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dl-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dl-muted) 35%, transparent);
+`;
+
+/** 单条预检卡片 */
+export const PreflightCard = styled.div<{ $dimmed?: boolean }>`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: ${(props) => (props.$dimmed ? 0.6 : 1)};
+`;
+
+/** 预检卡片头部 */
+export const PreflightHeader = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 预检行号 */
+export const PreflightLine = styled.span`
+  font-weight: ${DownloaderTheme.fontWeight.semibold};
+  color: var(--dl-foreground);
+`;
+
+/** 预检元信息行 */
+export const PreflightMetaRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 预检元信息 */
+export const PreflightMeta = styled.span`
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+/** 预检来源文件名 */
+export const PreflightSource = styled.code`
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: ${DownloaderTheme.fontSize.micro};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 预检文件名字段 */
+export const PreflightField = styled.label`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 预检文件名输入 */
+export const PreflightInput = styled.input`
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dl-input);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-foreground);
+  font-size: ${DownloaderTheme.fontSize.small};
+
+  &:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--dl-focus-ring);
+  }
+`;
+
+/** 冲突提示 */
+export const PreflightConflict = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--dl-destructive) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--dl-destructive) 8%, transparent);
+`;
+
+/** 冲突说明 */
+export const PreflightConflictText = styled.span`
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: var(--dl-destructive);
+  word-break: break-all;
+`;
+
+/** 冲突操作区 */
+export const PreflightActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 `;

@@ -1,5 +1,6 @@
 import { parseArgv } from './args.js';
 import { runAdd } from './commands/add.js';
+import { runInstall } from './commands/install.js';
 import { runList } from './commands/list.js';
 import { runPair } from './commands/pair.js';
 import { runStatus } from './commands/status.js';
@@ -33,6 +34,7 @@ const COMMAND_RUNNERS = {
   resume: runResume,
   remove: runRemove,
   pair: runPair,
+  install: runInstall,
 };
 
 // 轻量探测某个端口是否可连接
@@ -98,6 +100,18 @@ export async function main(argv, deps = {}) {
       write(`${CLI_VERSION}\n`);
       return ExitCode.OK;
     }
+    // 安装命令不依赖服务连接，提前执行避免 endpoint 限制
+    if (parsed.command === 'install') {
+      return runInstall({
+        options: parsed.options,
+        write,
+        writeError,
+        json: Boolean(parsed.options.json),
+        env,
+        platform: deps.platform,
+        spawnSyncImpl: deps.spawnSyncImpl,
+      });
+    }
 
     // 解析 token：优先从 stdin 读取，避免进入命令行历史
     const cliOptions = { ...parsed.options };
@@ -130,14 +144,30 @@ export async function main(argv, deps = {}) {
     }
 
     if (parsed.command === 'pair') {
-      return runPair({
+      const pairClient =
+        parsed.positionals.length > 0
+          ? createClient({
+              host: endpoint.host,
+              port: endpoint.ports[0],
+              protocol: endpoint.protocol,
+              token: endpoint.token,
+              timeout: cliOptions.timeout,
+              fetchImpl: deps.fetchImpl,
+            })
+          : null;
+      const pairResult = await runPair({
+        client: pairClient,
         endpoint,
         options: cliOptions,
+        positionals: parsed.positionals,
         write,
         writeError,
         json: Boolean(cliOptions.json),
         signal: deps.signal,
+        fetchImpl: deps.fetchImpl,
       });
+      // 设备码配对返回退出码，管理子命令返回结果对象
+      return typeof pairResult === 'number' ? pairResult : ExitCode.OK;
     }
 
     const mdxpPort = endpoint.ports[0];
@@ -167,6 +197,9 @@ export async function main(argv, deps = {}) {
       json: Boolean(cliOptions.json),
       signal: deps.signal,
       now: deps.now,
+      env,
+      platform: deps.platform,
+      spawnSyncImpl: deps.spawnSyncImpl,
       setExitCode(code) {
         exitCode = code;
       },

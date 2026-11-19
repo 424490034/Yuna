@@ -62,9 +62,10 @@ jest.mock('../../../logger', () => ({
   aria2Logger: { warn: jest.fn(), info: jest.fn() },
 }));
 
-jest.mock('../../../ElectronNotification', () => ({
-  winNotification: jest.fn(),
-}));
+jest.mock('../../../ElectronNotification', () => {
+  const winNotification = jest.fn();
+  return { winNotification, tryWinNotification: winNotification };
+});
 
 jest.mock('../../../nodeServer/utils/ipcBroadcast', () => ({
   broadcastToAllWindows: jest.fn(),

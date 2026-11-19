@@ -8,6 +8,8 @@ import { useDownloadsDialogs } from '../hooks/useDownloadsDialogs';
 import { useDownloadsBatchActions } from '../hooks/useDownloadsBatchActions';
 import { useDownloadsRowActions } from '../hooks/useDownloadsRowActions';
 import { useDownloadsKeyboardActions } from '../hooks/useDownloadsKeyboardActions';
+import { useDownloadTaskCommands } from '../hooks/useDownloadTaskCommands';
+import { useDownloadCommandUi } from '../../../commands/DownloadCommandProvider';
 import { DownloadTable } from './DownloadTable';
 import { DownloadsEmptyState } from './DownloadsEmptyState';
 import { DownloadsFooter } from './DownloadsFooter';
@@ -26,6 +28,8 @@ import { PageRoot, StateBanner, TableArea } from './DownloadsPage.styles';
  * @returns 下载列表页内容
  */
 export const DownloadsPageContent: React.FC = () => {
+  // 命令界面
+  const commandUi = useDownloadCommandUi();
   // 页面状态
   const page = useDownloadsPageState();
   // 对话框编排
@@ -53,6 +57,8 @@ export const DownloadsPageContent: React.FC = () => {
   });
   // 列表键盘交互
   useDownloadsKeyboardActions({ page, dialogs, row });
+  // 任务命令注册
+  useDownloadTaskCommands({ page, dialogs, row });
 
   // 可见任务总字节数
   const totalBytes = useMemo(
@@ -95,6 +101,8 @@ export const DownloadsPageContent: React.FC = () => {
             onToggleInspector={() =>
               page.setInspectorVisible(!page.inspectorVisible)
             }
+            onOpenCommandPalette={commandUi.openPalette}
+            onOpenShortcuts={commandUi.openShortcuts}
           />
         }
         footer={

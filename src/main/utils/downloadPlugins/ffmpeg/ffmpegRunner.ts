@@ -43,6 +43,8 @@ export interface FfmpegRunRequest {
 export interface FfmpegRunHandle {
   /** 终止进程 */
   abort(): void;
+  /** 强制终止进程树 */
+  force(): void;
 }
 
 /**
@@ -70,7 +72,7 @@ export const startFfmpegRun = (
         spawnError: message,
       }),
     );
-    return { abort: () => undefined };
+    return { abort: () => undefined, force: () => undefined };
   }
 
   let settled = false;
@@ -134,6 +136,16 @@ export const startFfmpegRun = (
     forceTimer.unref?.();
   };
 
+  /** 立即强制终止进程树 */
+  const force = (): void => {
+    if (settled) {
+      return;
+    }
+    aborting = true;
+    clearTimers();
+    terminateProcessTree(proc, true);
+  };
+
   const timeoutTimer = setTimeout(() => {
     timedOut = true;
     abort();
@@ -178,5 +190,5 @@ export const startFfmpegRun = (
     finish({ code, timedOut, aborted: aborting, stderr });
   });
 
-  return { abort };
+  return { abort, force };
 };

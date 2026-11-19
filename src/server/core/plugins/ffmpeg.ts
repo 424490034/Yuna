@@ -10,6 +10,7 @@ import type {
 } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegTypes';
 import { detectFfmpeg, resolveBinary } from './ffmpegDetect';
 import { createFfmpegJobRunner } from './ffmpegJobs';
+import { registerTerminableProcess } from '../../utils/processGuard';
 
 /** 最大标准错误保留长度 */
 const MAX_STDERR = 4000;
@@ -83,6 +84,14 @@ export const createHeadlessFfmpegCapability = ({
         ],
         { windowsHide: true },
       );
+      const unregister = registerTerminableProcess({
+        abort: () => {
+          child.kill('SIGKILL');
+        },
+        force: () => {
+          child.kill('SIGKILL');
+        },
+      });
       let stdout = '';
       let stderr = '';
       child.stdout?.on('data', (chunk: Buffer) => {
@@ -91,8 +100,12 @@ export const createHeadlessFfmpegCapability = ({
       child.stderr?.on('data', (chunk: Buffer) => {
         stderr += chunk.toString('utf8');
       });
-      child.once('error', reject);
+      child.once('error', (error) => {
+        unregister();
+        reject(error);
+      });
       child.once('exit', (code) => {
+        unregister();
         if (code !== 0) {
           reject(new Error(`FFprobe 失败：${stderr.slice(-MAX_STDERR)}`));
           return;

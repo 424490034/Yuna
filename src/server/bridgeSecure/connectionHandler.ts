@@ -24,6 +24,8 @@ export interface LiveConnectionInfo {
   browser: BridgeBrowser;
   /** 已验证来源 */
   origin: string;
+  /** 已验证扩展 ID */
+  extensionId: string;
 }
 
 /** 连接处理上下文 */
@@ -118,6 +120,7 @@ export const handleBridgeConnection = (
       credentialId,
       browser: admission.browser,
       origin: admission.origin,
+      extensionId: admission.extensionId,
     });
     channel = new JsonRpcChannel({
       channel: bridgeChannel,
@@ -131,6 +134,7 @@ export const handleBridgeConnection = (
     pairSession = new PairSession({
       pairNonce: admission.pairNonce ?? '',
       verifiedOrigin: admission.origin,
+      expectedExtensionId: admission.extensionId,
       browser: admission.browser,
       instanceId: context.instanceId,
       credentials: context.credentials,

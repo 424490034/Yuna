@@ -125,4 +125,51 @@ describe('优雅关闭编排', () => {
     expect(exit).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  it('超时先终止悬挂子进程再退出', async () => {
+    const order: string[] = [];
+    const exit = jest.fn(() => {
+      order.push('exit');
+    });
+    const orchestrator = createShutdownOrchestrator({
+      exit,
+      timeoutMs: 10,
+      onForceExit: () => {
+        order.push('force-exit');
+      },
+      steps: [
+        {
+          name: 'stuck',
+          run: () => new Promise<void>(() => undefined),
+        },
+      ],
+    });
+
+    void orchestrator.shutdown('SIGINT');
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+
+    expect(order).toEqual(['force-exit', 'exit']);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('关闭进行中收到重复信号不重复清理', async () => {
+    const run = jest.fn(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20)),
+    );
+    const exit = jest.fn();
+    const orchestrator = createShutdownOrchestrator({
+      exit,
+      steps: [{ name: 'cleanup', run }],
+    });
+
+    const first = orchestrator.shutdown('SIGTERM');
+    const second = orchestrator.shutdown('SIGINT');
+    const third = orchestrator.shutdown('SIGTERM');
+    await Promise.all([first, second, third]);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+  });
 });

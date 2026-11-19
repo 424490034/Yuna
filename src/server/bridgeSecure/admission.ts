@@ -18,6 +18,7 @@ export type BridgeAdmissionResult =
       route: BridgeRoute;
       browser: BridgeBrowser;
       origin: string;
+      extensionId: string;
       pairNonce?: string;
     }
   | { ok: false; status: number; reason: string };
@@ -44,7 +45,7 @@ const offersSubprotocol = (value: string | string[] | undefined): boolean => {
 /** 解析扩展来源并返回浏览器类型 */
 const parseExtensionOrigin = (
   value: string,
-): { browser: BridgeBrowser; origin: string } | null => {
+): { browser: BridgeBrowser; origin: string; extensionId: string } | null => {
   // 复用统一归一化逻辑，非法扩展标识直接拒绝
   const origin = normalizeExtensionOrigin(value);
   if (origin === null) {
@@ -53,6 +54,7 @@ const parseExtensionOrigin = (
   return {
     browser: origin.startsWith('chrome-extension://') ? 'chromium' : 'firefox',
     origin,
+    extensionId: new URL(origin).hostname,
   };
 };
 
@@ -154,6 +156,7 @@ export const evaluateBridgeUpgrade = (
       route: 'v1',
       browser: origin.browser,
       origin: origin.origin,
+      extensionId: origin.extensionId,
     };
   }
   const pairNonce = readPairNonce(query, nonceService);
@@ -165,6 +168,7 @@ export const evaluateBridgeUpgrade = (
     route: 'pair',
     browser: origin.browser,
     origin: origin.origin,
+    extensionId: origin.extensionId,
     pairNonce,
   };
 };

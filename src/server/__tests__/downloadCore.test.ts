@@ -127,6 +127,29 @@ const createRpcServer = async () => {
           respond({ error: { code: 1, message: 'GID is not found' } });
           return;
         }
+        if (gid === '0123456789abcdef') {
+          respond({
+            result: {
+              ...btTask,
+              files: [
+                { index: '1', path: '/downloads/a.bin', selected: 'true' },
+                { index: '2', path: '/downloads/b.bin', selected: 'false' },
+                { index: '3', path: '/downloads/c.bin', selected: 'true' },
+              ],
+            },
+          });
+          return;
+        }
+        if (gid === '2222222222222222') {
+          respond({ result: { ...btTask, gid, status: 'complete' } });
+          return;
+        }
+        if (gid === '3333333333333333') {
+          respond({
+            result: { ...btTask, gid, infoHash: '', bittorrent: undefined },
+          });
+          return;
+        }
         respond({ result: btTask });
         return;
       }
@@ -503,6 +526,30 @@ describe('aria2 download core', () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it('设置任务文件时拒绝越界索引', async () => {
+    await expect(
+      core.setTaskFiles('0123456789abcdef', [4]),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'FILE_INDEX_OUT_OF_RANGE',
+    });
+  });
+
+  it('设置任务文件时拒绝非 BT 与不支持的状态', async () => {
+    await expect(
+      core.setTaskFiles('3333333333333333', [1]),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'BT_FILE_SELECTION_NOT_BT',
+    });
+    await expect(
+      core.setTaskFiles('2222222222222222', [1]),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'BT_FILE_SELECTION_STATUS_UNSUPPORTED',
+    });
+  });
+
   it('为不存在的任务设置文件返回 404', async () => {
     await expect(
       core.setTaskFiles('0000000000000000', [1]),
@@ -527,7 +574,8 @@ describe('aria2 download core', () => {
     });
 
     const updated = await settingsCore.updateSettings({
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost,10.0.0.0/8',
       trackers: [
         'udp://tracker.example:6969/announce',
         'udp://tracker.example:6969/announce',
@@ -536,7 +584,8 @@ describe('aria2 download core', () => {
 
     expect(updated).toEqual({
       ...createDefaultSettings(),
-      proxyUrl: 'socks5://127.0.0.1:1080',
+      proxyUrl: 'http://127.0.0.1:7890',
+      noProxy: 'localhost,10.0.0.0/8',
       trackers: ['udp://tracker.example:6969/announce'],
     });
     const call = calls.find(
@@ -545,7 +594,8 @@ describe('aria2 download core', () => {
     expect(call?.params).toEqual([
       'token:secret',
       {
-        'all-proxy': 'socks5://127.0.0.1:1080',
+        'all-proxy': 'http://127.0.0.1:7890',
+        'no-proxy': 'localhost,10.0.0.0/8',
         'bt-tracker': 'udp://tracker.example:6969/announce',
         'bt-exclude-tracker': '',
         ...defaultTuningOptions,
@@ -579,6 +629,7 @@ describe('aria2 download core', () => {
     );
     expect(call?.params[1]).toEqual({
       'all-proxy': '',
+      'no-proxy': '',
       'bt-tracker': 'udp://tracker.example:6969/announce',
       'bt-exclude-tracker': 'http://blocked.example/announce',
       ...defaultTuningOptions,
@@ -598,6 +649,12 @@ describe('aria2 download core', () => {
     await expect(
       settingsCore.updateSettings({ proxyUrl: 'ftp://127.0.0.1:21' }),
     ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      settingsCore.updateSettings({ proxyUrl: 'socks5://127.0.0.1:1080' }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'PROXY_UNSUPPORTED',
+    });
     await expect(
       settingsCore.updateSettings({ trackers: ['ftp://tracker/announce'] }),
     ).rejects.toMatchObject({ statusCode: 400 });
@@ -623,7 +680,10 @@ describe('aria2 download core', () => {
 
     await expect(
       settingsCore.updateSettings({ proxyUrl: 'http://127.0.0.1:7890' }),
-    ).rejects.toMatchObject({ statusCode: 502 });
+    ).rejects.toMatchObject({
+      statusCode: 502,
+      code: 'PROXY_APPLY_FAILED',
+    });
     expect(memory.write).not.toHaveBeenCalled();
   });
 
@@ -664,6 +724,7 @@ describe('aria2 download core', () => {
       );
       expect(call?.params[1]).toEqual({
         'all-proxy': '',
+        'no-proxy': '',
         'bt-tracker': [
           'udp://tracker.example:6969/announce',
           'http://tracker.example/announce',

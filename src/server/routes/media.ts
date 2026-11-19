@@ -3,10 +3,13 @@ import { readPrincipal } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
 import type { Principal } from '../auth/principal';
 import { MediaError } from '../core/media';
+import { describeHeadlessFfmpegVerification } from '../core/media/ffmpegVerification';
 import {
   readMediaCookies,
   readMediaHeaders,
   readMediaKind,
+  readMediaMergeFilename,
+  readMediaMergeSegments,
   readMediaQueryInt,
   readMediaStatus,
   readMediaTaskId,
@@ -98,7 +101,11 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
   router.get(
     '/media/ffmpeg',
     asyncHandler(async (_req, res) => {
-      res.status(200).json({ ffmpeg: deps.service.ffmpegStatus() });
+      const status = deps.service.ffmpegStatus();
+      const verification = await describeHeadlessFfmpegVerification(
+        status.path || null,
+      );
+      res.status(200).json({ ffmpeg: { ...status, verification } });
     }),
   );
 
@@ -110,6 +117,32 @@ export const createMediaRouter = (deps: MediaRouterDeps): Router => {
           currentPrincipal(res) ?? undefined,
         ),
       });
+    }),
+  );
+
+  router.get(
+    '/media/:id/segments',
+    asyncHandler(async (req, res) => {
+      const segments = await deps.service.listMergeSegments(
+        readMediaTaskId(req.params.id),
+        currentPrincipal(res) ?? undefined,
+      );
+      res.status(200).json({ segments });
+    }),
+  );
+
+  router.post(
+    '/media/:id/merge',
+    asyncHandler(async (req, res) => {
+      const body = readBodyObject(req.body);
+      const segments = readMediaMergeSegments(body.segments);
+      const filename = readMediaMergeFilename(body.filename);
+      const merge = await deps.service.mergeSegments(
+        readMediaTaskId(req.params.id),
+        { segments, ...(filename ? { filename } : {}) },
+        currentPrincipal(res) ?? undefined,
+      );
+      res.status(200).json({ merge });
     }),
   );
 

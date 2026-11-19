@@ -83,7 +83,13 @@ export interface HeadlessAuthRuntime {
   /** 为外部身份签发会话 */
   issueSession(
     identity: ExternalIdentity,
-    meta?: { ip?: string; userAgent?: string; idToken?: string },
+    meta?: {
+      ip?: string;
+      userAgent?: string;
+      idToken?: string;
+      refreshToken?: string;
+      accessTokenExpiresAt?: number;
+    },
   ): IssuedSession;
   /** 为操作员令牌签发会话 */
   issueOperatorSession(meta?: {
@@ -149,7 +155,13 @@ export const createHeadlessAuthRuntime = (
   /** 签发会话 */
   const issueSession = (
     identity: ExternalIdentity,
-    meta: { ip?: string; userAgent?: string; idToken?: string } = {},
+    meta: {
+      ip?: string;
+      userAgent?: string;
+      idToken?: string;
+      refreshToken?: string;
+      accessTokenExpiresAt?: number;
+    } = {},
   ): IssuedSession => {
     const derivedRoles = resolveRolesFromGroups(
       identity.groups,
@@ -189,10 +201,13 @@ export const createHeadlessAuthRuntime = (
       tenantId: principal.tenantId,
       roles,
       provider: identity.provider,
+      subject: identity.subject,
       ttlMs: config.cookie.ttlMs,
       ip: meta.ip,
       userAgent: meta.userAgent,
       idToken: meta.idToken,
+      refreshToken: meta.refreshToken,
+      accessTokenExpiresAt: meta.accessTokenExpiresAt,
     });
     return { principal, token: created.token, record: created.record };
   };
@@ -209,6 +224,7 @@ export const createHeadlessAuthRuntime = (
       tenantId: config.tenantId,
       roles: principal.roles,
       provider: 'operator',
+      subject: OPERATOR_PRINCIPAL_ID,
       ttlMs: config.cookie.ttlMs,
       ip: meta.ip,
       userAgent: meta.userAgent,

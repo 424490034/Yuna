@@ -15,7 +15,9 @@
       api.runtime.getURL('shared/bridge-api.js'),
       api.runtime.getURL('shared/native-client.js'),
       api.runtime.getURL('vendor/secure-bridge.js'),
+      api.runtime.getURL('shared/mbp1-envelope.js'),
       api.runtime.getURL('src/submit-service.js'),
+      api.runtime.getURL('src/socket-handshake.js'),
       api.runtime.getURL('src/socket-client.js'),
       api.runtime.getURL('src/remote-client.js'),
       api.runtime.getURL('src/interception/hold.js'),
@@ -119,17 +121,28 @@
     await saveConfig({ lastError: message || reason || '操作失败' });
   }
 
+  var localBrowser = detectBrowser();
+  var localOrigin = api.runtime.getURL('').replace(/\/$/, '');
   var socketClient = socketFactory.createSocketClient({
     getConfig: readConfig,
+    browser: localBrowser,
+    origin: localOrigin,
+    extensionId:
+      localBrowser === 'firefox' ? new URL(localOrigin).host : api.runtime.id,
     onConnected: function () {
       setBadge('');
     },
     onAuthError: function (reason) {
-      if (reason === 'invalid-token') {
+      var rejected =
+        reason === 'invalid-token' ||
+        reason === 'authentication-failed' ||
+        reason === 'credentials-rejected' ||
+        reason === 'origin-rejected';
+      if (rejected) {
         void saveConfig({
           token: '',
           clientId: '',
-          lastError: '配对令牌已失效，请重新配对',
+          lastError: '本地桥认证失败，请重新配对',
         });
       }
     },

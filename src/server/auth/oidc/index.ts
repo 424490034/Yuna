@@ -23,4 +23,5 @@ export {
   type OidcCallbackResult,
   type OidcIdentity,
   type OidcProvider,
+  type OidcRefreshResult,
 } from './provider';

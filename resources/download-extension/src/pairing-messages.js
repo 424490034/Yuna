@@ -43,11 +43,16 @@
           await api.storage.local.set({ bridgePort: port });
         }
         try {
+          var exchangeBrowser = options.detectBrowser();
+          var exchangeOrigin = api.runtime.getURL('').replace(/\/$/, '');
           var paired = await bridgeApi.pairWithBridge({
             config: config,
             code: normalized,
-            browser: options.detectBrowser(),
-            extensionId: api.runtime.id,
+            browser: exchangeBrowser,
+            extensionId:
+              exchangeBrowser === 'firefox'
+                ? new URL(exchangeOrigin).host
+                : api.runtime.id,
             installationId: config.installationId,
           });
           await options.saveConfig({

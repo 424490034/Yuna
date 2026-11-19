@@ -208,7 +208,9 @@
       var nonce = await fetchNonce(remote);
       var browser = detectBrowser();
       var origin = extensionOrigin(api);
-      var extensionId = api.runtime.id;
+      // Firefox 来源为随机 UUID，声明 ID 必须与来源主机一致
+      var extensionId =
+        browser === 'firefox' ? new URL(origin).host : api.runtime.id;
       var installationId = config.installationId;
       var target = remote.wsBase + '/bridge/pair?nonce=' + encodeURIComponent(nonce);
       socket = new WebSocket(target, SUBPROTOCOL);

@@ -22,6 +22,8 @@ import {
   normalizeTuningSettings,
   type TuningSettings,
 } from './tuning';
+import { validateBypassRules } from '../../main/utils/aria2/proxy/validation';
+import { redactProxyUrl } from '../../main/utils/aria2/proxy/serializers';
 import { HttpError } from './errors';
 
 export {
@@ -38,6 +40,8 @@ export {
 export interface ServerSettings {
   /** 全局代理地址，空字符串表示不使用代理 */
   proxyUrl: string;
+  /** 不走代理的主机或 IP/CIDR 列表，逗号分隔 */
+  noProxy: string;
   /** BT Tracker 列表 */
   trackers: string[];
   /** Tracker 黑名单，命中的条目不参与下发 */
@@ -70,8 +74,11 @@ export interface SettingsPersistence {
   write(settings: ServerSettings): Promise<void>;
 }
 
-/** 允许的代理协议 */
+/** 允许持久化的代理协议 */
 const PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
+
+/** aria2 可直接应用的代理协议 */
+const ARIA2_PROXY_PROTOCOLS = new Set(['http:', 'https:']);
 
 /** 允许的 Tracker 协议 */
 const TRACKER_PROTOCOLS = new Set(['udp:', 'http:', 'https:']);
@@ -107,6 +114,7 @@ export interface UpdateSettingsOptions {
 export const createDefaultSettings = (): ServerSettings => {
   return {
     proxyUrl: '',
+    noProxy: '',
     trackers: [],
     blacklist: [],
     probeEnabled: DEFAULT_PROBE_ENABLED,
@@ -169,7 +177,11 @@ export const normalizeProxyUrl = (value: unknown): string => {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new HttpError(400, 'INVALID_PROXY', `代理地址格式错误：${trimmed}`);
+    throw new HttpError(
+      400,
+      'INVALID_PROXY',
+      `代理地址格式错误：${redactProxyUrl(trimmed)}`,
+    );
   }
   if (!PROXY_PROTOCOLS.has(parsed.protocol)) {
     throw new HttpError(
@@ -181,7 +193,58 @@ export const normalizeProxyUrl = (value: unknown): string => {
   if (!parsed.hostname) {
     throw new HttpError(400, 'INVALID_PROXY', '代理地址缺少主机名');
   }
+  if (parsed.port === '0') {
+    throw new HttpError(400, 'INVALID_PROXY', '代理端口必须在 1-65535 之间');
+  }
   return trimmed;
+};
+
+/**
+ * 判断代理协议是否可被 aria2 直接应用
+ * @param value 代理地址
+ * @returns 是否支持
+ */
+export const isAria2ProxySupported = (value: string): boolean => {
+  const normalized = normalizeProxyUrl(value);
+  if (!normalized) {
+    return true;
+  }
+  return ARIA2_PROXY_PROTOCOLS.has(new URL(normalized).protocol);
+};
+
+/**
+ * 校验 aria2 可直接应用的代理协议
+ * @param value 代理地址
+ */
+export const assertAria2ProxyUrl = (value: string): void => {
+  if (isAria2ProxySupported(value)) {
+    return;
+  }
+  throw new HttpError(
+    400,
+    'PROXY_UNSUPPORTED',
+    'aria2 1.36 不支持 SOCKS5/SOCKS5H 代理，请改用 HTTP/HTTPS 代理；桌面端可使用本地 SOCKS5 桥接',
+  );
+};
+
+/**
+ * 校验并归一化 no-proxy 列表
+ * @param value 原始列表
+ * @returns 逗号分隔的合法列表
+ */
+export const normalizeNoProxy = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'INVALID_PROXY', 'noProxy 必须为字符串');
+  }
+  const entries = value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  const validation = validateBypassRules(entries);
+  if (!validation.ok) {
+    throw new HttpError(400, 'INVALID_PROXY', validation.reason);
+  }
+  return entries.join(',');
 };
 
 /**
@@ -413,6 +476,7 @@ export const mergeSettings = (
   }
   const record = input as Record<string, unknown>;
   const hasProxy = Object.prototype.hasOwnProperty.call(record, 'proxyUrl');
+  const hasNoProxy = Object.prototype.hasOwnProperty.call(record, 'noProxy');
   const hasTrackers = Object.prototype.hasOwnProperty.call(record, 'trackers');
   const hasBlacklist = Object.prototype.hasOwnProperty.call(
     record,
@@ -443,6 +507,9 @@ export const mergeSettings = (
     current.notifications ?? createDefaultNotificationSettings();
   return {
     proxyUrl: hasProxy ? normalizeProxyUrl(record.proxyUrl) : current.proxyUrl,
+    noProxy: hasNoProxy
+      ? normalizeNoProxy(record.noProxy)
+      : (current.noProxy ?? ''),
     trackers: hasTrackers
       ? normalizeTrackers(record.trackers)
       : [...current.trackers],

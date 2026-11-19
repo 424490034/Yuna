@@ -93,6 +93,7 @@ export const resumeMediaTask = async (
     await task.runner.catch(() => undefined);
     task.runner = undefined;
   }
+  await state.removeOutput(task);
   task.pauseRequested = false;
   task.status = 'queued';
   task.error = '';

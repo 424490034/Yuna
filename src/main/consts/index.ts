@@ -304,6 +304,11 @@ export enum IpcMainKey {
   DownloadCenterIngress = 'download-center-ingress',
   /** 下载中心系统入口消费就绪（渲染进程 -> 主进程） */
   DownloadCenterIngressReady = 'download-center-ingress-ready',
+  DownloadCenterCommandState = 'download-center-command-state',
+  /** 独立引导窗口完成（渲染进程 -> 主进程） */
+  DownloadOnboardingComplete = 'download-onboarding-complete',
+  /** 独立引导窗口拒绝或关闭（渲染进程 -> 主进程） */
+  DownloadOnboardingDismiss = 'download-onboarding-dismiss',
 }
 
 export enum StoreStorageKey {
@@ -315,6 +320,8 @@ export enum StoreStorageKey {
   LocalServePort = 'LOCAL_SERVE_PORT',
   // info Yuna 独立浏览器窗口配置（UA/代理/指纹等）
   YunaBrowserConfigStore = 'YUNA_BROWSER_CONFIG_STORE',
+  // info 下载中心首次启动引导完成标记（独立窗口只弹一次）
+  DownloadOnboardingStore = 'DOWNLOAD_ONBOARDING_STORE',
   // info IDE Yuna 应用设置（语言/配色/编辑器等，独立窗口共享）
   IdeYunaSettingsStore = 'IDE_YUNA_SETTINGS_STORE',
   // info IDE Yuna 通用偏好键值（原渲染层 localStorage 全量迁移目标）
