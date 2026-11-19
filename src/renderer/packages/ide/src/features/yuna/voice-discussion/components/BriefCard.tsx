@@ -7,7 +7,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Checkbox } from 'antd';
 import type { DesignBrief } from '../../../../../../../../shared/ide/discussionSettings';
-import { EditorThemeModal } from '../../components/common/editorThemeModal.styles';
 import { useI18n } from '../../i18n';
 import {
   extractDurationFromMeta,
@@ -16,6 +15,7 @@ import {
   parseCheckboxLine,
   splitBriefSections,
 } from '../utils/briefCardHelper';
+import { BriefTranscriptModal, transcriptRelPath } from './BriefTranscriptModal';
 
 /** Brief 卡入参 */
 export interface BriefCardProps {
@@ -25,12 +25,6 @@ export interface BriefCardProps {
   onSendText?: (text: string) => void | Promise<void>;
   /** 继续讨论（重开 VoiceDiscussionModal） */
   onContinue: () => void;
-}
-
-/** 会话记录相对路径拼接（checkpointPath 为目录相对路径，逐字稿固定 discussion.md） */
-function transcriptRelPath(brief: DesignBrief): string {
-  const dir = brief.checkpointPath || ['.yuna', 'discussions', brief.sessionId].join('/');
-  return `${dir.replace(/\/+$/, '')}/discussion.md`;
 }
 
 /** 节正文行渲染模型（checkbox 条目 / 普通行） */
@@ -150,7 +144,7 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
             ),
           )}
           {sectionIndex === NEXT_STEP_SECTION_INDEX && lines.length === 0 ? (
-            <div className="ref-vb-body-text">{t('vc.briefTranscriptEmpty')}</div>
+            <div className="ref-vb-body-text">{t('vc.briefSectionEmpty')}</div>
           ) : null}
         </div>
       );
@@ -242,23 +236,13 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
           {injectError}
         </div>
       ) : null}
-      <EditorThemeModal
+      <BriefTranscriptModal
         open={transcriptOpen}
-        title={t('vc.briefTranscriptTitle')}
-        footer={null}
-        onCancel={() => setTranscriptOpen(false)}
-        width={720}
-      >
-        <div className="ref-vb-transcript">
-          {transcriptLoading ? (
-            <div className="ref-inline-spinner" aria-hidden="true" />
-          ) : transcriptText ? (
-            <pre className="ref-vb-transcript-pre">{transcriptText}</pre>
-          ) : (
-            <div className="ref-vb-transcript-empty">{t('vc.briefTranscriptEmpty')}</div>
-          )}
-        </div>
-      </EditorThemeModal>
+        onClose={() => setTranscriptOpen(false)}
+        text={transcriptText}
+        loading={transcriptLoading}
+        emptyText={t('vc.briefTranscriptEmpty')}
+      />
     </div>
   );
 }

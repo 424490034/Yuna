@@ -81,15 +81,15 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
   };
 }
 
-/** 渲染模态（默认 open，I18nProvider 包裹） */
+/** 渲染模态（open 可控 + rerender 支持，I18nProvider 包裹） */
 function renderModal(
   props: {
     onBriefReady?: (brief: DesignBrief) => void;
     onClose?: () => void;
     initialResume?: boolean;
   } = {},
-): void {
-  render(
+): { rerenderOpen: (open: boolean) => void } {
+  const utils = render(
     <I18nProvider>
       <VoiceDiscussionModal
         open
@@ -99,6 +99,21 @@ function renderModal(
       />
     </I18nProvider>,
   );
+  return {
+    /** open false→true 切换（恒挂载语义：组件不卸载仅切 open） */
+    rerenderOpen: (open: boolean) => {
+      utils.rerender(
+        <I18nProvider>
+          <VoiceDiscussionModal
+            open={open}
+            onClose={props.onClose ?? jest.fn()}
+            onBriefReady={props.onBriefReady}
+            initialResume={props.initialResume}
+          />
+        </I18nProvider>,
+      );
+    },
+  };
 }
 
 /** settings:get 替身（shell.invoke mock） */
@@ -328,6 +343,49 @@ describe('VoiceDiscussionModal', () => {
     // info 关闭前调用 client.close 清全会话状态
     const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
     expect(client.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('第二轮流程：开→关→再开后第二次 brief-ready 仍回调 onBriefReady（ref 重开复位）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+
+    // info 第一轮：brief-ready → 回调 + 关窗（mockImplementation 保证每次渲染新客户端对象，effect 依赖可见变化）
+    useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'brief-ready', brief: makeBrief() }));
+    const { rerenderOpen } = renderModal({ onBriefReady, onClose });
+    await waitFor(() => {
+      expect(onBriefReady).toHaveBeenCalledTimes(1);
+    });
+
+    // info 关窗（open=false，恒挂载不卸载）→ 再开（open=true）
+    rerenderOpen(false);
+    rerenderOpen(true);
+
+    // info 第二轮 brief-ready：ref 已复位 → 再次回调
+    await waitFor(() => {
+      expect(onBriefReady).toHaveBeenCalledTimes(2);
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('第二轮流程：initialResume=true 开→关→再开，第二次仍调 client.resume', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
+    const resume = jest.fn().mockResolvedValue(true);
+    useDiscussionClientMock.mockImplementation(() => makeClient({ resume }));
+
+    const { rerenderOpen } = renderModal({ initialResume: true });
+    await waitFor(() => {
+      expect(resume).toHaveBeenCalledTimes(1);
+    });
+
+    // info 关窗 → 再开（initialResume 保持 true）
+    rerenderOpen(false);
+    rerenderOpen(true);
+
+    // info initialResumeDoneRef 已复位 → 第二次 resume 触发
+    await waitFor(() => {
+      expect(resume).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('client.error → 顶部红字条显示', async () => {

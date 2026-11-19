@@ -58,6 +58,17 @@ export function VoiceDiscussionModal({
   const initialResumeDoneRef = useRef(false);
   /** 附件错误清除定时器 */
   const attachErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 上一轮 open 值镜像（检测 false→true 重开沿） */
+  const prevOpenRef = useRef(open);
+
+  // info 模态长驻恒挂载：open false→true 重开时重置一次性守卫 ref，保证第二轮讨论 brief-ready 仍回调、initialResume 仍执行
+  useEffect(() => {
+    if (prevOpenRef.current === false && open === true) {
+      briefNotifiedRef.current = false;
+      initialResumeDoneRef.current = false;
+    }
+    prevOpenRef.current = open;
+  }, [open]);
 
   // info 挂载读取引导已读标记：settings:get 读 discussionVoice.guideSeen，读不到默认未读显示引导页
   useEffect(() => {

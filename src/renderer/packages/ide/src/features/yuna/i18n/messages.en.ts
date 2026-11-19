@@ -6150,4 +6150,5 @@ export const messagesEn: Record<string, string> = {
   'vc.briefInjectFailed': 'Injection failed, please retry',
   'vc.briefTranscriptTitle': 'Discussion transcript',
   'vc.briefTranscriptEmpty': 'Transcript is empty or failed to read',
+  'vc.briefSectionEmpty': 'No content yet',
 };

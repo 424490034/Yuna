@@ -3137,10 +3137,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentChatAcpPermissionCard />
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
-				{/* info 语音讨论 Brief 卡（收敛产物；注入走 ComposerActionsContext.onSendText 进主对话流） */}
+				{/* info 语音讨论 Brief 卡（收敛产物；注入走 ComposerActionsContext.onSendText 进主对话流；sessionId 作 key 隔离新旧 Brief 内部态） */}
 				{voiceBrief ? (
 					<div className="ref-voice-brief-slot">
-						<BriefCard brief={voiceBrief} onSendText={sendTextToModel} onContinue={continueVoiceDiscussion} />
+						<BriefCard key={voiceBrief.sessionId} brief={voiceBrief} onSendText={sendTextToModel} onContinue={continueVoiceDiscussion} />
 					</div>
 				) : null}
 			</div>

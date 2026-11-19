@@ -6062,4 +6062,5 @@ export const messagesZhCN: Record<string, string> = {
   'vc.briefInjectFailed': '注入失败，请重试',
   'vc.briefTranscriptTitle': '会议记录',
   'vc.briefTranscriptEmpty': '会议记录为空或读取失败',
+  'vc.briefSectionEmpty': '暂无内容',
 };

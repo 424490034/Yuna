@@ -198,4 +198,34 @@ describe('BriefCard', () => {
 
     expect(document.querySelector('[data-role="brief-ended-pill"]')).toBeNull();
   });
+
+  it('空「下一步行动」节 → 中性空文案而非逐字稿文案', () => {
+    // info 第 7 节正文为空：splitBriefSections 解析为空 body，默认展开应显示中性文案
+    const md = makeMarkdown().replace('- [ ] 确认注入\n- [ ] 打开会议记录\n', '');
+    renderCard({
+      brief: makeBrief({ markdown: md }),
+      onSendText: jest.fn(),
+      onContinue: jest.fn(),
+    });
+
+    expect(screen.getByText('暂无内容')).toBeInTheDocument();
+    // info 逐字稿专属文案不得出现在节正文位
+    expect(screen.queryByText('会议记录为空或读取失败')).not.toBeInTheDocument();
+  });
+
+  it('新 sessionId 的 Brief 传入 → 组件按 key 重挂载，不继承上一卡已注入终态', async () => {
+    const onSendText = jest.fn().mockResolvedValue(undefined);
+    const first = renderCard({ brief: makeBrief(), onSendText, onContinue: jest.fn() });
+
+    // info 第一卡注入成功转已注入终态
+    fireEvent.click(screen.getByRole('button', { name: /确认注入/ }));
+    expect(await screen.findByText(/已注入/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /确认注入/ })).not.toBeInTheDocument();
+
+    // info 第二轮新会话 Brief（key 变化 → React 卸载旧卡重挂新卡）：injected 终态不得滞留
+    first.unmount();
+    renderCard({ brief: makeBrief({ sessionId: 'disc-2' }), onSendText, onContinue: jest.fn() });
+    expect(screen.queryByText(/已注入/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /确认注入/ })).toBeInTheDocument();
+  });
 });
