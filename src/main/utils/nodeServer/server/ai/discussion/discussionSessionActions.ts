@@ -7,6 +7,8 @@ import type {
   DiscussionPhase,
 } from '../../../../../../shared/ide/discussionSettings';
 import type { DiscussionSessionState } from './discussionSessionHost';
+import { generateBrief } from './brief';
+import { writeCheckpoint } from './checkpoint';
 
 /** 会话指令响应 */
 export interface SessionActionResult {
@@ -107,7 +109,7 @@ export async function endSession(ctx: SessionActionContext, sessionId: string): 
   }
 }
 
-/** 收敛主流程：置 converging → abort 在途回合 → 占位 Brief → brief-ready（Task 8 替换占位） */
+/** 收敛主流程：置 converging → abort 在途回合 → 真实收敛（generateBrief + writeCheckpoint）→ brief-ready */
 async function runConverging(
   ctx: SessionActionContext,
   sessionId: string,
@@ -118,16 +120,34 @@ async function runConverging(
   state.abortController?.abort();
   state.ttsQueue.dispose();
   ctx.broadcastState(state);
-  const brief: DesignBrief = {
+  const elapsedSec = Math.floor((Date.now() - state.startedAt) / 1000);
+  const brief = await generateBrief({
     sessionId,
-    markdown: '## Design Brief\n\n（收敛功能将在后续任务接入）',
-    rootQuestion: state.rail.rootQuestion,
+    depth: state.depth,
+    elapsedSec,
+    messages: [...state.messages],
+    rail: state.rail,
     changeCount: state.pending?.status === 'accepted' ? 1 : 0,
-    injected: false,
-    checkpointPath: '',
-  };
-  // info 让出微任务使 converging 态可被外部观察（Task 8 在此接入 generateBrief）
-  await Promise.resolve();
+  });
+  // info 检查点落盘：失败仅广播 error（与 tts 无关，code 'checkpoint-error'）记录，不阻塞 brief-ready
+  try {
+    const checkpoint = await writeCheckpoint({
+      sessionId,
+      brief,
+      messages: state.messages,
+      rail: state.rail,
+      depth: state.depth,
+      elapsedSec,
+    });
+    brief.checkpointPath = checkpoint.dir;
+  } catch (err) {
+    ctx.publish({
+      type: 'error',
+      code: 'checkpoint-error',
+      message: err instanceof Error ? err.message : String(err),
+    });
+    brief.checkpointPath = '';
+  }
   state.brief = brief;
   state.phase = 'brief-ready';
   // info M1：收敛完成后清理该会话的 VAD 滑窗与让位冷却表项

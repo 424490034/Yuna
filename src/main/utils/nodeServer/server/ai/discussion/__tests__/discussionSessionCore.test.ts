@@ -13,7 +13,7 @@
  * - VAD 让位冷却期内不触发
  * - setMuted 后 VAD 无效
  * - confirmPending accepted 更新 rail + 广播
- * - endSession converging → brief-ready
+ * - endSession converging → brief-ready（真实收敛：静态回退 + checkpoint 降级广播）
  * - depth 切换下回合生效
  * - 多会话隔离
  * - C1：真实 runDiscussionTurn 集成（用户消息单次入历史 + 单次广播；独立路径仍入历史）
@@ -371,7 +371,7 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).rail.rootQuestion).toBe('未锁定');
   });
 
-  it('endSession：converging 可观察 → brief-ready + 占位 brief', async () => {
+  it('endSession：converging 可观察 → brief-ready + 真实收敛（chatDeps mock 下走静态回退 + checkpoint 降级）', async () => {
     stubRunTurnDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
@@ -384,10 +384,16 @@ describe('DiscussionSessionCore', () => {
 
     const brief = await briefPromise;
     expect(brief.sessionId).toBe(sessionId);
-    expect(brief.markdown).toContain('Design Brief');
+    // info generateBrief 静态回退产出 8 节骨架 + 元数据节
+    expect(brief.markdown).toContain('### 1. 目标与边界');
+    expect(brief.markdown).toContain('### 8. 元数据');
     expect(brief.rootQuestion).toBe('未锁定');
     expect(brief.changeCount).toBe(0);
     expect(brief.injected).toBe(false);
+    // info 测试环境无工作区根：checkpoint 降级（checkpointPath 留空 + checkpoint-error 广播）
+    const errEvt = events.find((e): e is Extract<DiscussionEvent, { type: 'error' }> => e.type === 'error');
+    expect(errEvt?.code).toBe('checkpoint-error');
+    expect(brief.checkpointPath).toBe('');
     expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
     expect(core.getSnapshot(sessionId).brief?.markdown).toBe(brief.markdown);
     expect(events.some((e) => e.type === 'brief-ready' && e.brief === brief)).toBe(true);
