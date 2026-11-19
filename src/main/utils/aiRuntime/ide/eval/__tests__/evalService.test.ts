@@ -1,5 +1,6 @@
 import {
   createEvalService,
+  createPythonEvalService,
   resetEvalService,
   runEvalCell,
 } from '../evalService';
@@ -47,5 +48,18 @@ describe('evalService', () => {
     expect(requireText(result)).toBe('5');
 
     await resetEvalService();
+  });
+
+  it('Python 服务需显式创建并保持独立会话', async () => {
+    const service = await createPythonEvalService({ perCellTimeoutMs: 5000 });
+
+    try {
+      expect(requireText(await service.runCell({ code: 'pyFacade = 7' }))).toBe('');
+      expect(requireText(await service.runCell({ code: 'pyFacade * 2' }))).toBe('14');
+    } finally {
+      service.dispose();
+    }
+
+    await expect(service.runCell({ code: '1 + 1' })).rejects.toThrow('已释放');
   });
 });
