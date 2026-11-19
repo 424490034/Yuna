@@ -4,74 +4,36 @@
  * 职责：以确定性顺序遍历真实目录，按忽略列表、隐藏文件策略、符号链接策略、
  * 最大深度、最大条目数与最大字节数收敛结果，任何上限触发即停止，避免无限遍历。
  */
-import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isPathInsideRoot } from './ovnfsPathCore';
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_ENTRIES,
+  isHiddenName,
+  isIgnored,
+  normalizeIgnoreList,
+  normalizeLimit,
+  readDirectory,
+  readSize,
+} from './ovnfsWorkspaceWalkScan';
+import type {
+  OvnfsWalkEntry,
+  OvnfsWalkOptions,
+  OvnfsWalkResult,
+  OvnfsWalkSkipped,
+  OvnfsWalkTruncation,
+} from './ovnfsWorkspaceWalkTypes';
 
-/** 遍历条目类型 */
-export type OvnfsWalkEntryKind = 'file' | 'directory' | 'symlink';
-
-/** 遍历截断原因 */
-export type OvnfsWalkTruncation = 'entries' | 'bytes' | 'depth';
-
-/** 遍历选项 */
-export interface OvnfsWalkOptions {
-  /** 工作区根目录 */
-  root: string;
-  /** 忽略名称或相对路径列表 */
-  ignore?: readonly string[];
-  /** 最大条目深度，根为 0 */
-  maxDepth?: number;
-  /** 最大条目数 */
-  maxEntries?: number;
-  /** 最大文件字节数 */
-  maxBytes?: number;
-  /** 是否包含隐藏条目 */
-  includeHidden?: boolean;
-  /** 是否跟随符号链接 */
-  followSymlinks?: boolean;
-}
-
-/** 遍历条目 */
-export interface OvnfsWalkEntry {
-  /** 相对根目录的 POSIX 路径 */
-  relativePath: string;
-  /** 条目类型 */
-  kind: OvnfsWalkEntryKind;
-  /** 文件字节数，目录为 0 */
-  size: number;
-  /** 距根目录的深度 */
-  depth: number;
-}
-
-/** 跳过统计 */
-export interface OvnfsWalkSkipped {
-  /** 跳过的隐藏条目数 */
-  hidden: number;
-  /** 命中的忽略条目数 */
-  ignored: number;
-  /** 未跟随的符号链接数 */
-  symlinks: number;
-  /** 因指向根目录外而拒绝跟随的链接数 */
-  escapes: number;
-}
-
-/** 遍历结果 */
-export interface OvnfsWalkResult {
-  /** 归一化根目录 */
-  root: string;
-  /** 有界遍历条目 */
-  entries: OvnfsWalkEntry[];
-  /** 是否发生截断 */
-  truncated: boolean;
-  /** 截断原因 */
-  truncatedBy?: OvnfsWalkTruncation;
-  /** 已统计文件总字节数 */
-  totalBytes: number;
-  /** 跳过统计 */
-  skipped: OvnfsWalkSkipped;
-}
+export type {
+  OvnfsWalkEntry,
+  OvnfsWalkEntryKind,
+  OvnfsWalkOptions,
+  OvnfsWalkResult,
+  OvnfsWalkSkipped,
+  OvnfsWalkTruncation,
+} from './ovnfsWorkspaceWalkTypes';
 
 /** 遍历待处理目录 */
 interface PendingDirectory {
@@ -81,68 +43,6 @@ interface PendingDirectory {
   relativePath: string;
   /** 目录深度 */
   depth: number;
-}
-
-/** 默认最大深度 */
-const DEFAULT_MAX_DEPTH = 8;
-
-/** 默认最大条目数 */
-const DEFAULT_MAX_ENTRIES = 2000;
-
-/** 默认最大字节数 */
-const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
-
-/** 把未知上限归一为非负整数 */
-function normalizeLimit(value: number | undefined, fallback: number): number {
-  if (value === undefined) return fallback;
-  if (!Number.isFinite(value)) return fallback;
-  return Math.max(0, Math.floor(value));
-}
-
-/** 按代码单元比较名称，保证跨区域设置稳定 */
-function compareNames(a: Dirent, b: Dirent): number {
-  if (a.name === b.name) return 0;
-  return a.name < b.name ? -1 : 1;
-}
-
-/** 归一忽略列表为 POSIX 相对路径集合 */
-function normalizeIgnoreList(ignore: readonly string[] | undefined): string[] {
-  const result: string[] = [];
-  for (const item of ignore ?? []) {
-    const normalized = item.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-    if (normalized && !result.includes(normalized)) result.push(normalized);
-  }
-  return result;
-}
-
-/** 判断条目是否命中忽略列表 */
-function isIgnored(ignore: readonly string[], relativePath: string, name: string): boolean {
-  return ignore.some((item) => name === item || relativePath === item || relativePath.startsWith(`${item}/`));
-}
-
-/** 判断名称是否为隐藏条目 */
-function isHiddenName(name: string): boolean {
-  return name.startsWith('.');
-}
-
-/** 安全读取目录条目，失败时按空目录处理 */
-async function readDirectory(absolutePath: string): Promise<Dirent[]> {
-  try {
-    const entries = await fs.readdir(absolutePath, { withFileTypes: true });
-    return entries.sort(compareNames);
-  } catch {
-    return [];
-  }
-}
-
-/** 读取文件或链接大小，失败时返回 0 */
-async function readSize(absolutePath: string): Promise<number> {
-  try {
-    const stat = await fs.lstat(absolutePath);
-    return stat.size;
-  } catch {
-    return 0;
-  }
 }
 
 /**
