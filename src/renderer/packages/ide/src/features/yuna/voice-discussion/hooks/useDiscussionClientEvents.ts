@@ -3,7 +3,7 @@
  * reducer 为纯函数；tts-frame / interrupted / error 的播放器与提示副作用在通道 hook 内处理。
  */
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type {
   DesignBrief,
@@ -87,15 +87,22 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       };
     }
 
-    // info 识别失败标记消息：独立 id 前缀避免占用 segmentId 位（后续同段 asr-final 仍可追加）
-    case 'asr-error':
-      return {
-        ...state,
-        messages: [
-          ...state.messages,
-          { id: `err-${evt.segmentId}`, role: 'user', kind: 'text', text: `[识别失败] ${evt.message}`, createdAt: Date.now() },
-        ],
+    // info 识别失败标记消息：独立 id 前缀避免占用 segmentId 位（后续同段 asr-final 仍可追加）；同 id 去重替换不堆叠
+    case 'asr-error': {
+      const errId = `err-${evt.segmentId}`;
+      const nextMessage: DiscussionMessage = {
+        id: errId,
+        role: 'user',
+        kind: 'text',
+        text: `[识别失败] ${evt.message}`,
+        createdAt: Date.now(),
       };
+      const exists = state.messages.some((item) => item.id === errId);
+      const messages = exists
+        ? state.messages.map((item) => (item.id === errId ? nextMessage : item))
+        : [...state.messages, nextMessage];
+      return { ...state, messages };
+    }
 
     // info 流式增量：同 turnId 追加，换代直接重起
     case 'llm-delta':
@@ -220,5 +227,7 @@ export function useDiscussionChannel({
     sseRef.current?.disconnect();
   }, []);
 
-  return { connectSse, disconnectSse, applySnapshot };
+  // info 稳定通道对象：三个回调均为 useCallback 稳定引用，包裹后身份跨渲染不变，
+  // 避免清理 effect 依赖 channel 每渲染重跑导致 disconnectSse 误断开 SSE
+  return useMemo(() => ({ connectSse, disconnectSse, applySnapshot }), [connectSse, disconnectSse, applySnapshot]);
 }

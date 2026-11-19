@@ -3,7 +3,7 @@
  * 分段缓存按 segmentId 保存最近 N 段 wavBase64（FIFO 淘汰），供识别失败重试重传。
  */
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
@@ -130,5 +130,10 @@ export function useDiscussionUpload({ sessionIdRef, showError }: UseDiscussionUp
     lastVadTsRef.current = 0;
   }, []);
 
-  return { uploadSegment, retrySegment, sendVad, sendMute, resetUpload };
+  // info 稳定 API 对象：内部回调均为 useCallback 稳定引用，包裹后 upload 身份跨渲染不变，
+  // 保证 actionsContext 与会话指令 action 身份稳定
+  return useMemo(
+    () => ({ uploadSegment, retrySegment, sendVad, sendMute, resetUpload }),
+    [uploadSegment, retrySegment, sendVad, sendMute, resetUpload],
+  );
 }

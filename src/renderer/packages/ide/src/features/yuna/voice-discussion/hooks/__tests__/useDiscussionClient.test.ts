@@ -1,6 +1,7 @@
 /**
- * useDiscussionClient 测试：start/resume/end/close 指令、SSE 事件分发（asr-final 去重 /
- * llm-delta 累积与清空 / tts-frame 转发 / interrupted 世代拒线 / brief-ready）、
+ * useDiscussionClient 测试：start/resume/end/close 指令、SSE 事件分发（asr-final / asr-error
+ * 同 id 去重 / llm-delta 累积与清空 / tts-frame 转发 / interrupted 世代拒线 / brief-ready）、
+ * SSE 通道重渲染不断开（close 语义真实化）、action 身份跨渲染稳定、close 尾传丢弃、
  * uploadSegment 参数、sendVad 节流、agent-speaking 打断模式联动、elapsedSec 本地兜底。
  * useRequest / useDiscussionRecorder / useDiscussionAudio / EventSource 全部替身注入。
  */
@@ -36,7 +37,7 @@ jest.mock('../useDiscussionAudio', () => ({
   useDiscussionAudio: jest.fn(),
 }));
 
-/** EventSource 替身：与 sseClient 测试同一形态 */
+/** EventSource 替身：与 sseClient 测试同一形态；close 语义真实化——close 后派发 message 被忽略 */
 class FakeEventSource {
   /** 已创建实例集合 */
   static instances: FakeEventSource[] = [];
@@ -48,16 +49,23 @@ class FakeEventSource {
   onmessage: ((ev: MessageEvent) => void) | null = null;
   /** error 回调 */
   onerror: ((ev: MessageEvent) => void) | null = null;
-  /** close 调用记录 */
-  close = jest.fn();
+  /** 是否已关闭（close 后不再派发 message，对齐真实 EventSource 语义） */
+  closed = false;
+  /** close 调用记录并置关闭态 */
+  close = jest.fn((): void => {
+    this.closed = true;
+  });
 
   constructor(url: string) {
     this.url = url;
     FakeEventSource.instances.push(this);
   }
 
-  /** 触发 message */
+  /** 触发 message（已 close 时静默忽略） */
   message(data: string): void {
+    if (this.closed) {
+      return;
+    }
     this.onmessage?.({ data } as MessageEvent);
   }
 }
@@ -189,6 +197,49 @@ describe('useDiscussionClient', () => {
     expect(result.current.messages[0]).toMatchObject({ id: 'seg-1', role: 'user', kind: 'text', text: '你好' });
   });
 
+  it('asr-error 同 segmentId 去重替换不堆叠', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    const es = FakeEventSource.instances[0];
+    emit(es, { type: 'asr-error', segmentId: 'seg-1', message: 'boom' });
+    emit(es, { type: 'asr-error', segmentId: 'seg-1', message: 'boom-again' });
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toMatchObject({ id: 'err-seg-1', text: '[识别失败] boom-again' });
+  });
+
+  it('applySnapshot 触发重渲染后 SSE 仍保持连接（channel 身份稳定，清理 effect 不误断开）', async () => {
+    const { result, rerender } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    const es = FakeEventSource.instances[0];
+    // info applySnapshot 已触发重渲染，清理 effect 不得跑 disconnectSse
+    expect(es.close).not.toHaveBeenCalled();
+    rerender();
+    expect(es.close).not.toHaveBeenCalled();
+    // info 重渲染后事件仍可达状态（close 语义真实化：close 后 message 会被忽略）
+    emit(es, { type: 'asr-final', segmentId: 'seg-1', text: '你好' });
+    expect(result.current.messages).toHaveLength(1);
+  });
+
+  it('start/end/close 等 action 身份跨渲染稳定（actionsContext 稳定）', async () => {
+    const { result, rerender } = renderHook(() => useDiscussionClient());
+    const before = {
+      start: result.current.start,
+      resume: result.current.resume,
+      end: result.current.end,
+      close: result.current.close,
+      setDepth: result.current.setDepth,
+      setMuted: result.current.setMuted,
+    };
+    await startSession(result);
+    rerender();
+    expect(result.current.start).toBe(before.start);
+    expect(result.current.resume).toBe(before.resume);
+    expect(result.current.end).toBe(before.end);
+    expect(result.current.close).toBe(before.close);
+    expect(result.current.setDepth).toBe(before.setDepth);
+    expect(result.current.setMuted).toBe(before.setMuted);
+  });
+
   it('llm-delta 累积 streamingText（换代清空重起）；assistant message 到达清空', async () => {
     const { result } = renderHook(() => useDiscussionClient());
     await startSession(result);
@@ -276,6 +327,20 @@ describe('useDiscussionClient', () => {
     expect(result.current.snapshot).toBeNull();
     expect(result.current.messages).toHaveLength(0);
     expect(result.current.phase).toBe('idle');
+  });
+
+  it('close 先清会话 id / 停上传：recorder.stop 的 flush 尾段不上行', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    // info 模拟 recorder.stop 内 flush 触发的尾段 onSegment 回调
+    recorderApi.stop.mockImplementationOnce(() => {
+      recorderParams?.onSegment('TAIL');
+    });
+    act(() => {
+      result.current.close();
+    });
+    expect(recorderApi.stop).toHaveBeenCalled();
+    expect(audioFetch).not.toHaveBeenCalled();
   });
 
   it('uploadSegment 携带本地递增 segmentId 与 sessionId', async () => {

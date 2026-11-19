@@ -128,13 +128,13 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     }
   }, [ctx, postSession]);
 
-  /** 关闭窗口：断开 SSE + 停采音 + 停播放 + 状态全量清空 */
+  /** 关闭窗口：断开 SSE + 清会话 id / 停上传（recorder.stop 的 flush 尾段因无会话 id 被丢弃）+ 停采音 + 停播放 + 状态全量清空 */
   const close = useCallback((): void => {
     ctx.disconnectSse();
+    ctx.sessionIdRef.current = '';
+    ctx.upload.resetUpload();
     ctx.recorderRef.current.stop();
     ctx.stopAll();
-    ctx.upload.resetUpload();
-    ctx.sessionIdRef.current = '';
     ctx.syncMuted(false);
     ctx.setMinimized(false);
     ctx.resetCore();
