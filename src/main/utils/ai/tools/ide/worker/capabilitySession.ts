@@ -100,7 +100,7 @@ export interface CapabilitySessionParams {
 export function createCapabilitySession(params: CapabilitySessionParams): CapabilityToolSession {
   const settings = Settings.isolated({
     'browser.headless': false,
-    // info 外置引擎默认允许 relay；dedicated/回退路径由能力处理器按调用注入 app.relay=false
+    // info 外置引擎默认允许 relay；dedicated/回退路径由能力处理器按调用注入字符串 app（"auto"）
     'browser.relay': true,
     'browser.relayUrl': 'http://127.0.0.1:9224',
     'browser.tern': false,

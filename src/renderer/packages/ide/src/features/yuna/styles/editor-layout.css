@@ -1045,6 +1045,29 @@
 	padding: 0 4px 10px;
 }
 
+/* SCM 变更列表独立滚动：Graph / Repositories 固定在下方，不被仓库变更量挤出视口 */
+.ref-editor-sidebar-scroll--scm-changes {
+	display: flex;
+	flex-direction: column;
+	padding: 0;
+	overflow: hidden;
+}
+
+.ref-scm-changes-body {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	padding: 0 4px 10px;
+}
+
+.ref-scm-side-dock {
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	min-height: 0;
+	padding: 0 4px 6px;
+}
+
 .ref-editor-sidebar-search-field {
 	display: flex;
 	align-items: center;
@@ -3740,4 +3763,289 @@ body.ref-editor-grid-resizing .ref-editor-grid-sash.is-vertical {
 .ref-editor-external-change-btn--ghost:hover {
 	color: var(--void-fg-1);
 	background: var(--void-bg-2);
+}
+
+/* ===== 面包屑全集（域 D）：文件/符号图标 + picker 过滤行 + 22px 常驻行高 ===== */
+
+/* 面包屑条目图标（14px；22px 行高内垂直居中） */
+.ref-editor-bc-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 22px;
+	overflow: hidden;
+}
+
+/* 面包屑文件/目录图标（复用资源管理器字模，缩至 14px） */
+.ref-editor-bc-fileicon {
+	font-size: 14px;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+}
+
+/* 面包屑符号图标（codicon 字形 14px） */
+.ref-editor-bc-symicon {
+	font-family: 'yuna-codicon';
+	font-size: 14px;
+	font-style: normal;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	color: var(--void-fg-2);
+}
+
+/* 面包屑常驻行 22px（工具行内面包屑区最小高度锁 22px） */
+.ref-editor-breadcrumb-inner {
+	min-height: 22px;
+	flex-wrap: nowrap;
+	overflow: hidden;
+}
+
+/* picker 过滤输入行（命中高亮树输入框） */
+.ref-bc-picker-filter {
+	margin: 4px 8px;
+	padding: 3px 8px;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-radius-sm, 6px);
+	background: var(--void-bg-2, rgba(255, 255, 255, 0.04));
+	color: var(--void-fg-0);
+	font-size: var(--void-font-size-sm, 12px);
+	outline: none;
+}
+
+.ref-bc-picker-filter:focus {
+	border-color: var(--void-ring);
+}
+
+/* picker 条目行图标列 */
+.ref-bc-picker-row-icon {
+	display: inline-flex;
+	align-items: center;
+	width: 18px;
+	flex-shrink: 0;
+	overflow: hidden;
+}
+
+/* picker 命中高亮（fuzzy 命中段强调色） */
+.ref-bc-picker-row mark {
+	background: transparent;
+	color: var(--void-ring);
+	font-weight: 600;
+	padding: 0;
+}
+
+/* picker 空态行 */
+.ref-bc-picker-empty {
+	padding: 8px 12px;
+	font-size: var(--void-font-size-sm, 12px);
+	color: var(--void-fg-3);
+}
+
+/* ===== 活动栏 badge（域 E）：右下圆形 16px / 字号 9px / 600 字重 ===== */
+
+.ref-editor-sidebar-tab {
+	position: relative;
+}
+
+.ref-editor-sidebar-badge {
+	position: absolute;
+	top: 10px;
+	right: 6px;
+	min-width: 8px;
+	height: 16px;
+	line-height: 16px;
+	padding: 0 4px;
+	border-radius: 20px;
+	font-size: 9px;
+	font-weight: 600;
+	text-align: center;
+	color: var(--void-accent-contrast);
+	background: var(--void-status-danger);
+	z-index: 2;
+}
+
+/* 拖拽落点指示（插入竖线：前/后 2px 高亮边） */
+.ref-editor-sidebar-tab.is-drop-before {
+	box-shadow: inset 0 2px 0 0 var(--void-ring);
+}
+
+.ref-editor-sidebar-tab.is-drop-after {
+	box-shadow: inset 0 -2px 0 0 var(--void-ring);
+}
+
+/* 侧栏面板折叠（toggle 语义内部降级：仅面板收起，活动栏保留） */
+.ref-editor-sidebar-pane.is-pane-collapsed {
+	display: none;
+}
+
+/* ===== 扩展视图列表项 72px 结构（域 E）：图标列/统计行/蓝勾/描述/齿轮列 ===== */
+
+/* 列表行 72px 基线 */
+.ref-extensions-row {
+	min-height: 72px;
+	align-items: flex-start;
+	padding: 10px 12px 8px;
+}
+
+/* 48px 图标列（占位圆形同尺寸） */
+.ref-extensions-row-icon,
+.ref-extensions-detail-icon {
+	width: 48px;
+	height: 48px;
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+}
+
+.ref-extensions-icon {
+	width: 48px;
+	height: 48px;
+	object-fit: contain;
+	border-radius: var(--void-radius-sm, 6px);
+}
+
+/* 无图标占位（首字母圆形） */
+.ref-extensions-icon-fallback {
+	width: 48px;
+	height: 48px;
+	border-radius: 50%;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 20px;
+	font-weight: 600;
+	color: var(--void-fg-0);
+	background: color-mix(in srgb, var(--void-fg-0) 10%, transparent);
+}
+
+/* 行名称粗体 */
+.ref-extensions-row-name {
+	font-weight: 600;
+	font-size: var(--void-font-size-md, 13px);
+	color: var(--void-fg-0);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 安装量/评分统计行 */
+.ref-extensions-row-stats {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font-size: var(--void-font-size-xs, 11px);
+	color: var(--void-fg-2);
+}
+
+/* 单个统计项（云图标/星形 + 数字） */
+.ref-extensions-row-stat {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+/* publisher 行（蓝勾内联） */
+.ref-extensions-verified {
+	color: var(--void-accent);
+	margin-left: 4px;
+	font-size: 12px;
+}
+
+/* 描述单行截断 */
+.ref-extensions-row-desc {
+	font-size: var(--void-font-size-sm, 12px);
+	color: var(--void-fg-2);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-width: 100%;
+}
+
+/* 操作列（齿轮/安装按钮；hover 才显示） */
+.ref-extensions-row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	opacity: 0;
+	transition: opacity 0.12s ease;
+}
+
+.ref-extensions-row:hover .ref-extensions-row-actions,
+.ref-extensions-row:focus-within .ref-extensions-row-actions {
+	opacity: 1;
+}
+
+/* codicon 字形（扩展视图） */
+.ref-ext-codicon {
+	font-family: 'yuna-codicon';
+	font-size: 14px;
+	font-style: normal;
+	line-height: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+/* 排序过滤菜单入口行 */
+.ref-extensions-sortbar {
+	display: flex;
+	justify-content: flex-end;
+	padding: 4px 12px;
+	border-bottom: 1px solid var(--void-border-soft);
+}
+
+.ref-extensions-sort-btn {
+	padding: 2px 8px;
+	border: 1px solid var(--void-border);
+	border-radius: var(--void-radius-sm, 6px);
+	background: none;
+	color: var(--void-fg-2);
+	font-size: var(--void-font-size-xs, 11px);
+	cursor: pointer;
+}
+
+.ref-extensions-sort-btn.is-active,
+.ref-extensions-sort-btn:hover {
+	color: var(--void-fg-0);
+	border-color: var(--void-ring);
+}
+
+/* 详情头部（图标 + 名称 + publisher/统计） */
+.ref-extensions-detail-head {
+	display: flex;
+	gap: 12px;
+	padding: 12px;
+	align-items: flex-start;
+}
+
+.ref-extensions-detail-titlewrap {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ref-extensions-detail-name {
+	font-weight: 600;
+	font-size: var(--void-font-size-lg, 14px);
+	color: var(--void-fg-0);
+}
+
+.ref-extensions-detail-publisher {
+	font-size: var(--void-font-size-sm, 12px);
+	color: var(--void-fg-2);
+	display: inline-flex;
+	align-items: center;
+}
+
+.ref-extensions-detail-stats {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font-size: var(--void-font-size-xs, 11px);
+	color: var(--void-fg-2);
 }

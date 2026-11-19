@@ -143,12 +143,7 @@ type McpEditMode =
   | { type: 'edit'; server: McpServerConfig };
 
 // info 需要 API Key 配置的内置 server builtinId 列表
-const BUILTIN_NEEDS_CONFIG = new Set([
-  'builtin.brave-search',
-  'builtin.dify-knowledge',
-  'builtin.didi-mcp',
-  'builtin.memory',
-]);
+const BUILTIN_NEEDS_CONFIG = new Set(['builtin.memory']);
 
 // info MCP 管理器主页面组件
 export const McpManagerPage: React.FC = () => {

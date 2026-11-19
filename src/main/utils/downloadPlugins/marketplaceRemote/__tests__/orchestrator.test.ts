@@ -15,6 +15,7 @@ import type { DownloadPluginRegistry } from '../../registryTypes';
 import { MarketplaceIndexClient } from '../indexClient';
 import { RemoteMarketplaceOrchestrator } from '../orchestrator';
 import type { MarketplaceIndexEntry } from '../types';
+import { publicResolveHost } from './helpers/fakeDns';
 
 /** 索引地址 */
 const INDEX_URL = 'https://registry.example.com/index.json';
@@ -140,8 +141,10 @@ describe('RemoteMarketplaceOrchestrator', () => {
     const orchestrator = new RemoteMarketplaceOrchestrator({
       registry,
       baseDir: tempRoot,
+      resolveHost: publicResolveHost,
       client: new MarketplaceIndexClient({
           baseDir: tempRoot,
+          resolveHost: publicResolveHost,
           fetchImpl,
           allowUnsignedIndex: true,
         }),
@@ -165,8 +168,10 @@ describe('RemoteMarketplaceOrchestrator', () => {
     const orchestrator = new RemoteMarketplaceOrchestrator({
       registry,
       baseDir: tempRoot,
+      resolveHost: publicResolveHost,
       client: new MarketplaceIndexClient({
           baseDir: tempRoot,
+          resolveHost: publicResolveHost,
           fetchImpl,
           allowUnsignedIndex: true,
         }),
@@ -191,8 +196,10 @@ describe('RemoteMarketplaceOrchestrator', () => {
     const orchestrator = new RemoteMarketplaceOrchestrator({
       registry,
       baseDir: tempRoot,
+      resolveHost: publicResolveHost,
       client: new MarketplaceIndexClient({
           baseDir: tempRoot,
+          resolveHost: publicResolveHost,
           fetchImpl,
           allowUnsignedIndex: true,
         }),
@@ -217,8 +224,10 @@ describe('RemoteMarketplaceOrchestrator', () => {
     const orchestrator = new RemoteMarketplaceOrchestrator({
       registry,
       baseDir: tempRoot,
+      resolveHost: publicResolveHost,
       client: new MarketplaceIndexClient({
           baseDir: tempRoot,
+          resolveHost: publicResolveHost,
           fetchImpl,
           allowUnsignedIndex: true,
         }),

@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { TFunction } from '../../i18n';
+import { ScmCodicon } from './scm/ScmCodicon';
 import {
 	mergeGitLogLines,
 	resetGitCommandLog,
@@ -109,9 +110,11 @@ export const GitOutputPanel: React.FC<GitOutputPanelProps> = ({ shell, rootKey, 
 							className="ref-git-output__clear"
 							onClick={handleClear}
 							disabled={lines.length === 0}
+							title={t('scm.gitLogClear')}
+							aria-label={t('scm.gitLogClear')}
 							data-testid="git-output-clear"
 						>
-							{t('scm.gitLogClear')}
+							<ScmCodicon name="close" />
 						</button>
 					</div>
 					<div className="ref-git-output__body" ref={scrollRef} data-testid="git-output-body">

@@ -14,6 +14,7 @@ import {
   Actions,
   PanelSection,
   PanelTitle,
+  RowHint,
   StatusCard,
   StatusLine,
 } from './PanelStyles';
@@ -114,6 +115,11 @@ export const ProxySettingsPanel: React.FC = () => {
     <PanelSection>
       <PanelTitle>{t("Proxy status")}</PanelTitle>
       <ProxyStatusCard applied={appliedResult.data} />
+      <RowHint>
+        {t(
+          "Download Center proxy only affects Download Center tasks; configure IDE-internal downloads and app updates in Settings → General → IDE internal download proxy",
+        )}
+      </RowHint>
       {draft ? (
         <>
           <ProxySettingsFields draft={draft} onChange={setDraft} />

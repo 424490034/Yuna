@@ -33,6 +33,8 @@ export interface GptSovitsDownloadState {
   bytesTotal: number
   /** 实时速度 */
   speed: number
+  /** 预计剩余秒数（与下载中心同源） */
+  etaSeconds?: number
   /** 提示文案 */
   message: string
   /** 错误文案 */

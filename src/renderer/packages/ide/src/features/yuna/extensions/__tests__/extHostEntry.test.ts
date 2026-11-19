@@ -67,6 +67,35 @@ jest.mock('@codingame/monaco-vscode-api/vscode/vs/base/common/uri', () => ({
 		parse: (v: string) => ({ scheme: v.split(':')[0], toString: () => v }),
 	},
 }));
+// info 文档保存桥/落盘桥依赖官方事件工具与生命周期类型（ESM 原文 jest 解析不了），按契约打桩
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/base/common/event', () => ({
+	Emitter: class {
+		/** 事件槽位（订阅记录） */
+		private handlers: Array<(e: unknown) => void> = [];
+		/** 可订阅事件面 */
+		event = (handler: (e: unknown) => void) => {
+			this.handlers.push(handler);
+			return () => undefined;
+		};
+		/** 触发全部订阅 */
+		fire(e: unknown): void {
+			this.handlers.forEach((h) => h(e));
+		}
+	},
+	Event: { forward: (e: unknown) => e },
+}));
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/base/common/lifecycle', () => ({}));
+// info 落盘桥依赖官方批量编辑类型（ESM 原文 jest 解析不了），按契约打桩（类引用透传构造即可）
+jest.mock('@codingame/monaco-vscode-api/vscode/vs/editor/browser/services/bulkEditService', () => ({
+	ResourceFileEdit: class {
+		/** 构造透传（载荷字段保留在实例上） */
+		constructor(public data: unknown) {}
+	},
+	ResourceTextEdit: class {
+		/** 构造透传（载荷字段保留在实例上） */
+		constructor(public data: unknown) {}
+	},
+}));
 jest.mock('@codingame/monaco-vscode-api/vscode/vs/platform/extensions/common/extensions', () => ({
 	ExtensionType: { User: 1 },
 	TargetPlatform: { UNDEFINED: 0 },

@@ -3,6 +3,12 @@ import React, { useCallback, useMemo } from 'react';
 import { DownloaderButton } from '../../../components/ui/Button';
 import type { MediaDownloadTask } from '../../../../../apis/aria2/media';
 import { formatBytes } from '../utils';
+import { MediaTaskEmptyState } from './MediaTaskEmptyState';
+import {
+  formatMediaDuration,
+  MEDIA_STATUS_LABELS,
+  mediaStatusTone,
+} from './mediaTaskPanelUtils';
 import {
   Actions,
   Body,
@@ -48,51 +54,9 @@ export interface MediaTaskPanelProps {
   onClear?: () => void;
   /** 刷新任务 */
   onRefresh?: () => void;
+  /** 打开新建媒体任务入口 */
+  onCreateTask?: () => void;
 }
-
-/** 状态文案 */
-const STATUS_LABELS: Record<MediaDownloadTask['status'], string> = {
-  queued: 'Queued',
-  downloading: 'Downloading',
-  paused: 'Paused',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-};
-
-/**
- * 格式化已处理时长
- * @param milliseconds 毫秒
- * @returns 文本
- */
-const formatDuration = (milliseconds: number): string => {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return hours > 0
-    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
-    : `${pad(minutes)}:${pad(seconds)}`;
-};
-
-/**
- * 读取状态色调
- * @param status 状态
- * @returns 颜色
- */
-const statusTone = (status: MediaDownloadTask['status']): string => {
-  if (status === 'completed') {
-    return 'var(--dl-chart-1)';
-  }
-  if (status === 'failed') {
-    return 'var(--dl-destructive)';
-  }
-  if (status === 'cancelled') {
-    return 'var(--dl-muted-foreground)';
-  }
-  return 'var(--dl-foreground)';
-};
 
 /**
  * 媒体下载任务面板
@@ -111,6 +75,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   clearing,
   onClear,
   onRefresh,
+  onCreateTask,
 }: MediaTaskPanelProps) => {
   // 是否全部结束
   const allFinished = useMemo(
@@ -134,7 +99,9 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
   );
 
   if (tasks.length === 0) {
-    return null;
+    return onCreateTask ? (
+      <MediaTaskEmptyState onCreateTask={onCreateTask} />
+    ) : null;
   }
 
   return (
@@ -174,8 +141,8 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                 <TitleRow>
                   <Filename title={task.filename}>{task.filename}</Filename>
                   <KindBadge>{task.kind.toUpperCase()}</KindBadge>
-                  <StatusText $tone={statusTone(task.status)}>
-                    {t(STATUS_LABELS[task.status])}
+                  <StatusText $tone={mediaStatusTone(task.status)}>
+                    {t(MEDIA_STATUS_LABELS[task.status])}
                   </StatusText>
                 </TitleRow>
                 <Meta>
@@ -188,7 +155,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
                     </span>
                   ) : null}
                   {task.processedMs > 0 ? (
-                    <span>{formatDuration(task.processedMs)}</span>
+                    <span>{formatMediaDuration(task.processedMs)}</span>
                   ) : null}
                   {task.progressPercent !== null ? (
                     <span>{task.progressPercent}%</span>

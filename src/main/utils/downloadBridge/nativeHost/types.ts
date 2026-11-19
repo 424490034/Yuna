@@ -73,6 +73,14 @@ export interface NativeHostStatus {
   launcherKind: NativeHostLauncherKind;
   /** 启动器是否可执行 */
   launcherExecutable: boolean;
+  /** 是否运行在 AppImage 中 */
+  appImageRuntime: boolean;
+  /** AppImage 文件路径 */
+  appImagePath: string | null;
+  /** 启动器是否因 AppImage 挂载路径变化失效 */
+  launcherDrifted: boolean;
+  /** 启动器记录的运行时路径 */
+  launcherRuntimePath: string | null;
   /** 主机脚本路径 */
   scriptPath: string;
   /** 主机脚本是否存在 */

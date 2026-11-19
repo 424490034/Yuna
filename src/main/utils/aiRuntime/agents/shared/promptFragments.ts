@@ -1,21 +1,22 @@
 // info Feature Agent 共享的系统提示词片段构造器
 // info 身份/安全/回复风格/输出规范已迁移到各 Agent 的 prompts/*.md 文件
-// info 此文件保留 buildMemoryGuidance（记忆使用指引）与 buildPythonEnvGuidance（Python 环境约束）
+// info 此文件保留 buildMemoryGuidance（记忆使用指引）与 buildPythonEnvGuidance（Python 环境指引）
 
-// info 构建 Python 环境使用约束 — 告诉 agent 优先使用内置 uv 而非裸 python/pip
-// info 由 promptAssembler 统一注入到所有 Agent，紧随 basePrompt 之后
-// info 约束 AI 在触达 Python 生态时的命令选择，避免绕过宿主已准备好的 uv 工具链
+// info 构建 Python 环境使用指引 — 告知 agent 可用的 Python 工具链选项
+// info 由 promptAssembler 统一注入到所有 Agent；为推荐性指引而非强制约束：
+// info 简单脚本可走内置 python_execute 工具（Pyodide），复杂依赖场景优先 uv 工具链
 export function buildPythonEnvGuidance(): string {
-  return `Python 环境约束
+  return `Python 环境指引
 
-本应用已内置 \`uv\`（Python 包管理与运行工具）并将其加入 PATH。当你需要 Python 脚本、Python 包或任何 Python 生态工具时，默认认为 \`uv\` 可用并优先使用它。
+本应用提供两种 Python 执行途径，按场景选择：
 
-- 执行 Python 脚本：优先 \`uv run python ...\`
-- 一次性临时依赖：优先 \`uv run --with <package> python ...\`
-- 安装 Python 包：优先 \`uv pip install ...\`
-- 除非用户明确要求使用裸 \`python\`/\`pip\`，或 \`uv\` 实际执行失败，否则不要回退到裸命令
+- **内置 python_execute 工具**：无需本地环境，适合简单脚本、数据处理与快速验证；首次使用会自动下载运行时。
+- **内置 \`uv\` 工具链**（已加入 PATH）：适合需要特定第三方包或复杂依赖的场景：
+  - 执行脚本：\`uv run python ...\`
+  - 临时依赖：\`uv run --with <package> python ...\`
+  - 安装包：\`uv pip install ...\`
 
-该约束确保 Python 相关操作走宿主统一工具链，避免因系统 Python 环境差异导致不可预期的问题。`;
+选择建议：优先尝试 python_execute；遇到包依赖限制时改用 uv。用户明确指定执行方式时从其指示。`;
 }
 
 // info 构建长期记忆使用指引 — 告诉 agent 何时调用 memory__save / memory__search

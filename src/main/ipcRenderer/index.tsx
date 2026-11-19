@@ -19,6 +19,8 @@ import {
 import { runVideoGetInitCoverInFork } from '../utils/node/forks/screenshot_fork';
 import { registerAIToolApprovalHandler } from './aiToolApproval';
 import { registerOpenClawIpc } from './openclaw/index';
+// info 拖出编辑器开新窗 IPC 装配（模块自注册 handler，通道名由 IpcMainKey 枚举收敛）
+import { registerEditorWindowIpc } from '../utils/routerWin/ide/editorWindow';
 import { debugLogger } from '../utils/logger';
 import {
   closeCurrentEdgeBrowserWin,
@@ -746,6 +748,8 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   // info F36: 注册工具审批 IPC 处理器（统一通道 ai:tool-approval:respond）
   registerAIToolApprovalHandler();
   registerOpenClawIpc(mainWindow);
+  // info 拖出编辑器开新窗：注册 ide-editor-window-create handler
+  registerEditorWindowIpc();
 
   // info Notepad 编辑器 - 保存文件对话框
   ipcMainHandle(

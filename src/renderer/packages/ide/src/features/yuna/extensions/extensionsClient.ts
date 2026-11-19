@@ -25,6 +25,16 @@ export interface ExtSearchItem {
 	downloadCount: number;
 	/** 图标地址（缺省为 null） */
 	iconUrl?: string | null;
+	/** 评分 0~5（市场 API 有则透传；缺失降级隐藏） */
+	rating?: number | null;
+	/** 安装量（市场 API 有则透传；缺失降级隐藏） */
+	installCount?: number | null;
+	/** 发布者认证蓝勾（市场 API 有则透传；缺失降级隐藏） */
+	verified?: boolean | null;
+	/** 发布时间戳（缺失降级隐藏） */
+	publishedDate?: number | null;
+	/** 待更新可用版本（本地版本与市场版本比对后由面板补出） */
+	updateVersion?: string | null;
 }
 
 /** 扩展详情 */

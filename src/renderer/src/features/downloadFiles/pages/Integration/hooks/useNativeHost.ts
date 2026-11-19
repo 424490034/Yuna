@@ -11,6 +11,14 @@ import type {
 } from '../../../../../../../main/utils/downloadBridge/nativeHost/types';
 import type { TrustedClientInfo } from '../../../../../../../main/utils/downloadBridge/types';
 import { LOCAL_BRIDGE_HEADERS, readErrorText } from './integrationRequest';
+import {
+  detectExtensionIds,
+  EMPTY_NATIVE_HOST_FORM,
+  parseNativeHostIds,
+  type NativeHostIdForm,
+} from './nativeHostIds';
+
+export type { NativeHostIdForm } from './nativeHostIds';
 
 /** 安装请求体 */
 export interface NativeHostInstallBody {
@@ -25,53 +33,6 @@ export interface NativeHostUninstallBody {
   /** 需要卸载的浏览器 */
   browsers: NativeHostBrowser[];
 }
-
-/** 扩展标识表单 */
-export interface NativeHostIdForm {
-  /** Chrome 扩展标识 */
-  chrome: string;
-  /** Edge 扩展标识 */
-  edge: string;
-  /** Firefox 扩展标识 */
-  firefox: string;
-}
-
-/** 空表单 */
-const EMPTY_FORM: NativeHostIdForm = { chrome: '', edge: '', firefox: '' };
-
-/**
- * 从可信客户端提取扩展标识
- * @param clients 可信客户端
- * @returns 表单值
- */
-const detectExtensionIds = (clients: TrustedClientInfo[]): NativeHostIdForm => {
-  const result: NativeHostIdForm = { ...EMPTY_FORM };
-  clients.forEach((client) => {
-    const browser: NativeHostBrowser =
-      client.browser === 'edge'
-        ? 'edge'
-        : client.browser === 'firefox'
-          ? 'firefox'
-          : 'chrome';
-    const current = result[browser] ? result[browser].split(', ') : [];
-    if (!current.includes(client.extensionId)) {
-      current.push(client.extensionId);
-    }
-    result[browser] = current.filter(Boolean).join(', ');
-  });
-  return result;
-};
-
-/**
- * 解析标识文本
- * @param value 原始文本
- * @returns 标识列表
- */
-const parseIds = (value: string): string[] =>
-  value
-    .split(/[\s,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
 
 /**
  * 原生消息主机集成控制器
@@ -112,7 +73,7 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
     },
     { manual: true },
   );
-  const [ids, setIds] = useState<NativeHostIdForm>({ ...EMPTY_FORM });
+  const [ids, setIds] = useState<NativeHostIdForm>({ ...EMPTY_NATIVE_HOST_FORM });
   const [loading, setLoading] = useState(false);
   const [installLoading, setInstallLoading] = useState(false);
   const [uninstallLoading, setUninstallLoading] = useState(false);
@@ -130,7 +91,7 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
           edge: status.extensionIds.edge.join(', '),
           firefox: status.extensionIds.firefox.join(', '),
         }
-      : EMPTY_FORM;
+      : EMPTY_NATIVE_HOST_FORM;
   }, [statusResult.data]);
 
   useEffect(() => {
@@ -165,12 +126,32 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
     [],
   );
 
+  /** 将已连接扩展 ID 填入原生主机表单 */
+  const applyDetectedIds = useCallback(() => {
+    const hasDetected = Boolean(
+      detected.chrome || detected.edge || detected.firefox,
+    );
+    if (!hasDetected) {
+      setMessage({
+        text: t('No connected extension IDs to fill'),
+        error: true,
+      });
+      return;
+    }
+    setIds((current) => ({
+      chrome: detected.chrome || current.chrome,
+      edge: detected.edge || current.edge,
+      firefox: detected.firefox || current.firefox,
+    }));
+    setMessage({ text: t('Native host IDs filled'), error: false });
+  }, [detected]);
+
   /** 安装原生主机 */
   const install = useCallback(async () => {
     const extensionIds = {
-      chrome: parseIds(ids.chrome),
-      edge: parseIds(ids.edge),
-      firefox: parseIds(ids.firefox),
+      chrome: parseNativeHostIds(ids.chrome),
+      edge: parseNativeHostIds(ids.edge),
+      firefox: parseNativeHostIds(ids.firefox),
     };
     const browsers = (
       Object.keys(extensionIds) as NativeHostBrowser[]
@@ -246,5 +227,6 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
     uninstall: () => {
       void uninstall();
     },
+    applyDetectedIds,
   };
 };

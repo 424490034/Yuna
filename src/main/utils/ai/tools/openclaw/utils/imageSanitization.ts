@@ -1,10 +1,11 @@
 /**
  * 图片压缩/优化工具
- * 参考 openclaw 的 agents/tool-images.ts 实现
+ * 统一收敛到 aiRuntime 图片管线（A12 双阶梯管线 + 尽力交付占位语义）
  * 用于自动压缩过大的图片，避免 API 请求失败
  */
 
 import { dynamicLogCreate } from '../../../../logger';
+import { resizeImageToSide } from '../../../../aiRuntime/core/imagePipelineCore';
 
 const log = dynamicLogCreate('ai-image-sanitize');
 
@@ -274,9 +275,9 @@ export interface ImageResizeResult {
 }
 
 /**
- * 图片压缩函数（简化实现）
- * 注意：实际项目应使用 sharp 库进行高质量压缩
- * 这里提供一个占位实现，返回原始数据
+ * 图片压缩函数（统一图片管线叶子编码面）：
+ * 经 aiRuntime 统一图片管线的等比缩放 + JPEG 编码；解码/编码失败时
+ * 保留原图原样返回（尽力交付，调用方按输出字节判定是否继续阶梯）。
  */
 export async function resizeImageBuffer(params: {
   buffer: Buffer;
@@ -284,15 +285,16 @@ export async function resizeImageBuffer(params: {
   quality: number;
   withoutEnlargement?: boolean;
 }): Promise<Buffer> {
-  const { buffer, maxSide, quality } = params;
-
-  // 简化实现：实际应使用 sharp 库
-  // 这里仅返回原始 buffer，实际项目需要实现真正的压缩逻辑
-  log.warn(
-    `Image resize requested but not implemented. maxSide=${maxSide}, quality=${quality}`,
-  );
-
-  return buffer;
+  const { buffer, maxSide, quality, withoutEnlargement } = params;
+  try {
+    return await resizeImageToSide({ buffer, maxSide, quality, withoutEnlargement });
+  } catch (err) {
+    // info 解码失败保留原图（管线 decodeFailed 同语义），由调用方阶梯判定交付
+    log.warn(
+      `Image resize failed; keeping original bytes. maxSide=${maxSide}, quality=${quality}, error=${err instanceof Error ? err.message : String(err)}`,
+    );
+    return buffer;
+  }
 }
 
 /**

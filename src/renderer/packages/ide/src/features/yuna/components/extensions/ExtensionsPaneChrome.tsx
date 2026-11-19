@@ -5,7 +5,10 @@
  * 详情视图：返回条 + 元信息 + 安装/卸载动作 + README 原文（滚动）。
  */
 import { IconArrowLeft } from '../common/icons';
+import { ExtensionCodicon } from './ExtensionCodicon';
+import { ExtensionIcon } from './extensionIcon';
 import { ExtensionsLoading } from './ExtensionsPaneParts';
+import { formatInstallCount, formatRating, isFieldPresent } from './extensionsListCore';
 import type { ExtDetail } from '../../extensions/extensionsClient';
 import type { TFunction } from '../../i18n';
 import type { ExtensionsSection } from '../../extensions/hooks/useExtensionsPanel';
@@ -106,15 +109,44 @@ export function ExtensionsDetailSection({
 				<ExtensionsLoading text={t('extensions.loading')} />
 			) : detail ? (
 				<>
+					{/* 详情头部（官方 extensionEditor 头部结构：图标 + 名称 + publisher/蓝勾/安装量/评分/版本） */}
+					<div className="ref-extensions-detail-head">
+						<div className="ref-extensions-detail-icon">
+							<ExtensionIcon iconUrl={detail.iconUrl} displayName={detail.displayName || detail.name} />
+						</div>
+						<div className="ref-extensions-detail-titlewrap">
+							<span className="ref-extensions-detail-name">{detail.displayName || detail.name}</span>
+							<span className="ref-extensions-detail-publisher">
+								{detail.publisher}
+								{detail.verified ? <ExtensionCodicon name="verified" className="ref-extensions-verified" /> : null}
+							</span>
+							<span className="ref-extensions-detail-stats">
+								{/* 安装量（缺失降级隐藏） */}
+								{typeof detail.installCount === 'number' && detail.installCount > 0 ? (
+									<span className="ref-extensions-row-stat">
+										<ExtensionCodicon name="cloudDownload" />
+										{formatInstallCount(detail.installCount)}
+									</span>
+								) : null}
+								{/* 评分（缺失降级隐藏） */}
+								{formatRating(detail.rating) ? (
+									<span className="ref-extensions-row-stat">
+										<ExtensionCodicon name="starFull" />
+										{formatRating(detail.rating)}
+									</span>
+								) : null}
+								{isFieldPresent(detail.downloadCount) ? (
+									<span className="ref-extensions-row-stat">{t('extensions.downloads')}: {detail.downloadCount}</span>
+								) : null}
+							</span>
+						</div>
+					</div>
 					<div className="ref-extensions-detail-meta">
 						<span>
 							{t('extensions.publisher')}: {detail.publisher}
 						</span>
 						<span>
 							{t('extensions.version')}: v{detail.version}
-						</span>
-						<span>
-							{t('extensions.downloads')}: {detail.downloadCount}
 						</span>
 						{detail.license ? (
 							<span>

@@ -20,6 +20,22 @@ export interface VoiceRpcResponse {
   error?: string;
 }
 
+/** TTS 缓存状态响应 */
+export interface TtsCacheStatsResponse {
+  /** 查询/清理是否成功 */
+  ok: boolean;
+  /** 缓存开关 */
+  enabled: boolean;
+  /** 已占用字节数 */
+  usedBytes: number;
+  /** 容量上限字节数 */
+  limitBytes: number;
+  /** 缓存文件数 */
+  fileCount: number;
+  /** 失败原因 */
+  error?: string;
+}
+
 /** 朗读请求体 */
 export interface VoiceSpeakBody {
   /** 待朗读文本 */
@@ -127,6 +143,26 @@ export const useSttEndpoint = () =>
   useRequest<SttEndpointResponse, SttEndpointRequest>(
     {
       url: NodeIPCServerUrl.AIAudioSTTEndpoint,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 查询 TTS 缓存占用 */
+export const useTtsCacheStats = () =>
+  useRequest<TtsCacheStatsResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceCacheStats,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 清理 TTS 缓存 */
+export const useClearTtsCache = () =>
+  useRequest<TtsCacheStatsResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceCacheClear,
       method: 'post',
     },
     { manual: true },

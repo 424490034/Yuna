@@ -179,6 +179,7 @@ const mapBtFields = (
   TaskDto,
   | 'infoHash'
   | 'bittorrentName'
+  | 'metadataReady'
   | 'numSeeders'
   | 'seeder'
   | 'verifiedLength'
@@ -188,6 +189,7 @@ const mapBtFields = (
     TaskDto,
     | 'infoHash'
     | 'bittorrentName'
+    | 'metadataReady'
     | 'numSeeders'
     | 'seeder'
     | 'verifiedLength'
@@ -201,6 +203,7 @@ const mapBtFields = (
   const btName = task.bittorrent?.info?.name;
   if (btName) {
     fields.bittorrentName = btName;
+    fields.metadataReady = true;
   }
 
   if (task.numSeeders !== undefined) {

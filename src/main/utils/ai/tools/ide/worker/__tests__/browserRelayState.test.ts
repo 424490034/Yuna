@@ -45,6 +45,22 @@ describe('browserRelayState', () => {
     expect(waiting).toMatchObject({ reachable: true, running: true, connected: false });
   });
 
+  it('解析 relay 的 CDP 客户端数（重载空闲判定用）', () => {
+    const idle = classifyRelayProbeResponse(200, {
+      ompRelayVersion: '18.20.2',
+      ompRelayCdpClients: 0,
+    });
+    expect(idle.cdpClients).toBe(0);
+    const busy = classifyRelayProbeResponse(503, {
+      ompRelayVersion: '18.20.2',
+      ompRelayCdpClients: 2,
+    });
+    expect(busy.cdpClients).toBe(2);
+    expect(
+      classifyRelayProbeResponse(200, { ompRelayVersion: '18.20.2' }).cdpClients,
+    ).toBeUndefined();
+  });
+
   it('协议字段缺失视为未知兼容，显式 0 视为不兼容', () => {
     const legacy = classifyRelayProbeResponse(200, { ompRelayVersion: '18.18.9' });
     expect(legacy.relayProtocol).toBeUndefined();

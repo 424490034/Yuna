@@ -23,10 +23,10 @@ export interface LocalSttModelSpec {
 }
 
 /** 本地 TTS 推理后端（transformers=原生 pipeline；gptsovits=本地服务；kokoro=神经语音） */
-export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro'
+export type LocalTtsBackend = 'transformers' | 'gptsovits' | 'kokoro' | 'piper'
 
 /** 本地 TTS 模型标识 */
-export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro'
+export type LocalTtsModelId = 'mms-en' | 'gptsovits' | 'kokoro' | 'piper-zh'
 
 /** 本地 TTS 模型规格 */
 export interface LocalTtsModelSpec {
@@ -107,6 +107,15 @@ export const LOCAL_TTS_MODELS: Record<LocalTtsModelId, LocalTtsModelSpec> = {
     label: 'Kokoro-82M',
     description: '多音色英文神经语音合成，音质自然、体积适中',
     supportsVoice: true,
+  },
+  'piper-zh': {
+    id: 'piper-zh',
+    backend: 'piper',
+    repo: 'piper',
+    approxSizeMb: 63,
+    label: 'Piper 中文 · huayan',
+    description: '轻量中文女声，CPU 实时合成，适合弱性能设备',
+    supportsVoice: false,
   },
 }
 

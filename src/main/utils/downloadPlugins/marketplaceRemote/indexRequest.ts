@@ -5,6 +5,7 @@ import {
   verifyMarketplaceIndexSignature,
 } from './indexSignature';
 import { parseMarketplaceIndex } from './schema';
+import { assertPublicRemoteUrl, type ResolveHost } from './urlGuard';
 import type {
   MarketplaceIndexFile,
   MarketplaceSource,
@@ -44,6 +45,8 @@ export type MarketplaceIndexFetchResult =
       raw: string;
       /** 签名文件原始文本 */
       signature: string | null;
+      /** 索引签名密钥标识 */
+      signerKeyId: string | null;
     };
 
 /** 索引请求参数 */
@@ -60,6 +63,8 @@ export interface MarketplaceIndexRequestOptions {
   trustedKeys: TrustedPluginKey[];
   /** 是否允许未签名索引（仅测试或迁移场景） */
   allowUnsignedIndex?: boolean;
+  /** 可注入的主机解析 */
+  resolveHost?: ResolveHost;
 }
 
 /** 判断是否为超时错误 */
@@ -155,7 +160,16 @@ export const fetchMarketplaceIndex = async ({
   fetchImpl,
   trustedKeys,
   allowUnsignedIndex = false,
+  resolveHost,
 }: MarketplaceIndexRequestOptions): Promise<MarketplaceIndexFetchResult> => {
+  try {
+    await assertPublicRemoteUrl(source.url, resolveHost);
+  } catch (error) {
+    throw new IndexRequestError(
+      'private-address',
+      error instanceof Error ? error.message : '远程市场地址不可访问',
+    );
+  }
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -209,6 +223,7 @@ export const fetchMarketplaceIndex = async ({
         etag: response.headers.get('etag'),
         raw,
         signature: null,
+        signerKeyId: null,
       };
     }
     const signature = await Promise.race([
@@ -240,6 +255,7 @@ export const fetchMarketplaceIndex = async ({
       etag: response.headers.get('etag'),
       raw,
       signature: signature?.raw ?? null,
+      signerKeyId: result.keyId ?? null,
     };
   } finally {
     if (timer !== undefined) {

@@ -32,6 +32,8 @@ export type EditorSettings = {
 	showTabs: 'multiple' | 'single' | 'none';
 	/** 标签尺寸策略（fit/shrink/fixed） */
 	tabSizing: 'fit' | 'shrink' | 'fixed';
+	/** 钉住区标签尺寸（normal=标准宽 / compact=仅图标 38px / shrink=固定 80px） */
+	pinnedTabSizing: 'normal' | 'compact' | 'shrink';
 	/** 固定标签尺寸下限（px） */
 	tabSizingFixedMinWidth: number;
 	/** 固定标签尺寸上限（px） */
@@ -151,6 +153,7 @@ export const defaultEditorSettings = (): EditorSettings => ({
 	blameEnabled: true,
 	showTabs: 'multiple',
 	tabSizing: 'fit',
+	pinnedTabSizing: 'normal',
 	tabSizingFixedMinWidth: 50,
 	tabSizingFixedMaxWidth: 160,
 	highlightModifiedTabs: false,
@@ -215,6 +218,7 @@ const EDITOR_SETTINGS_ENUMS = {
 	autoSave: ['off', 'afterDelay', 'onFocusChange'],
 	showTabs: ['multiple', 'single', 'none'],
 	tabSizing: ['fit', 'shrink', 'fixed'],
+	pinnedTabSizing: ['normal', 'compact', 'shrink'],
 	tabActionLocation: ['left', 'right'],
 	openSideBySideDirection: ['right', 'down'],
 	splitSizing: ['auto', 'distribute', 'split'],
@@ -287,6 +291,7 @@ export function normalizeEditorSettings(loaded: Partial<EditorSettings> | null |
 	next.autoSave = normalizeEditorEnum('autoSave', next.autoSave, defaults.autoSave);
 	next.showTabs = normalizeEditorEnum('showTabs', next.showTabs, defaults.showTabs);
 	next.tabSizing = normalizeEditorEnum('tabSizing', next.tabSizing, defaults.tabSizing);
+	next.pinnedTabSizing = normalizeEditorEnum('pinnedTabSizing', next.pinnedTabSizing, defaults.pinnedTabSizing);
 	next.tabActionLocation = normalizeEditorEnum('tabActionLocation', next.tabActionLocation, defaults.tabActionLocation);
 	next.openSideBySideDirection = normalizeEditorEnum(
 		'openSideBySideDirection',

@@ -1,19 +1,19 @@
 /**
- * 通用面板「本地下载代理」区块：IDE 内部下载专用代理开关与地址配置。
+ * 通用面板「IDE 内部下载与更新代理」区块：IDE 内部下载与更新专用代理（代理地址配置）。
  */
 
 import { isValidProxyUrl, type DownloadProxySettings } from '../../../../../../../../../shared/ide/proxySettings';
 import { useI18n } from '../../../i18n';
 
 interface GeneralDownloadProxySectionProps {
-	/** 本地下载代理设置 */
+	/** IDE 内部下载代理设置 */
 	value: DownloadProxySettings;
-	/** 本地下载代理设置变更 */
+	/** IDE 内部下载代理设置变更 */
 	onChange: (next: DownloadProxySettings) => void;
 }
 
 /**
- * 通用面板「本地下载代理」区块
+ * 通用面板「IDE 内部下载与更新代理」区块
  */
 export function GeneralDownloadProxySection({ value, onChange }: GeneralDownloadProxySectionProps) {
 	const { t } = useI18n();

@@ -79,6 +79,23 @@ describe('computerCapabilityTool', () => {
     expect(actions.enum).toEqual(expect.arrayContaining(['capabilities', 'call', 'close']));
   });
 
+  it('缺省链参数在 worker 侧补空数组后再下发', async () => {
+    const calls: unknown[] = [];
+    const factory: ComputerPreludeFactory = () => ({
+      name: 'computer',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createComputerCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'call', chain: [{ method: 'windows' }] });
+    expect(calls[0]).toEqual({
+      action: 'call',
+      chain: [{ method: 'windows', args: [] }],
+    });
+  });
+
   it('参数 schema 必填动作', () => {
     expect(COMPUTER_CAPABILITY_PARAMETERS.required).toEqual(['action']);
   });

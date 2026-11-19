@@ -18,6 +18,7 @@ import {
 import {
   createStablePrefixTurnReuser,
   type FrozenCompactionPrefix,
+  type FrozenTurnPrefix,
   type StablePrefixTurnRebuildCallbacks,
   type StablePrefixTurnReuseRequest,
 } from '../stablePrefixTurnReuse';
@@ -441,5 +442,91 @@ describe('稳定前缀轮次复用器 · 压缩产物冻结', () => {
     expect(counter.builds).toBe(1);
     expect(again.compactionReused).toBe(false);
     expect(again.compactionReason).toBe('slot-miss');
+  });
+});
+
+// ─── 轮次复用器 · 轮次全量前缀产物驻留（升格层） ───
+
+/** 现算轮次全量前缀产物（与生产 cacheSystemText/wireTools 同构的纯函数） */
+function buildTurnArtifacts(input: StablePrefixIdentityInput): FrozenTurnPrefix {
+  return {
+    systemText: `线上:${input.system}`,
+    tools: input.tools.map((tool) => ({ wire: readToolName(tool) })),
+  };
+}
+
+describe('稳定前缀轮次复用器 · 轮次全量前缀产物冻结', () => {
+  /** 组装带 buildTurn 的构建回调集合（buildTurn 可计数） */
+  function makeTurnCallbacks(
+    input: StablePrefixIdentityInput,
+    counter?: { builds: number },
+  ): StablePrefixTurnRebuildCallbacks {
+    return {
+      ...makeCallbacks(input),
+      buildTurn: () => {
+        if (counter) {
+          counter.builds += 1;
+        }
+        return buildTurnArtifacts(input);
+      },
+    };
+  }
+
+  it('首建现算轮次产物并驻留（标注 slot-miss）', () => {
+    const reuser = createStablePrefixTurnReuser();
+    const input = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    const counter = { builds: 0 };
+    const first = reuser.get(makeRequest(input.system, input.tools), makeTurnCallbacks(input, counter));
+
+    expect(counter.builds).toBe(1);
+    expect(first.turnReused).toBe(false);
+    expect(first.turnReason).toBe('slot-miss');
+    expect(first.turn).toEqual(buildTurnArtifacts(input));
+  });
+
+  it('指纹未变轮次复用轮次产物（零重渲染）', () => {
+    const reuser = createStablePrefixTurnReuser();
+    const input = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    const counter = { builds: 0 };
+    const first = reuser.get(makeRequest(input.system, input.tools), makeTurnCallbacks(input, counter));
+    const nextInput = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    const second = reuser.get(
+      makeRequest(nextInput.system, nextInput.tools),
+      makeTurnCallbacks(nextInput, counter),
+    );
+
+    expect(counter.builds).toBe(1);
+    expect(second.turnReused).toBe(true);
+    expect(second.turnReason).toBe('hit');
+    expect(second.turn).toBe(first.turn);
+  });
+
+  it('指纹变化时轮次产物按新内容现算并替换驻留', () => {
+    const reuser = createStablePrefixTurnReuser();
+    const first = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    reuser.get(makeRequest(first.system, first.tools), makeTurnCallbacks(first));
+    const changed = makeInput('系统提示二', [makeTool('read_file', '读取文件')]);
+    const counter = { builds: 0 };
+    const next = reuser.get(
+      makeRequest(changed.system, changed.tools),
+      makeTurnCallbacks(changed, counter),
+    );
+
+    expect(counter.builds).toBe(1);
+    expect(next.turnReused).toBe(false);
+    expect(next.turnReason).toBe('prefix-miss');
+    expect(next.turn).toEqual(buildTurnArtifacts(changed));
+  });
+
+  it('未提供 buildTurn 时轮次产物层直通不驻留', () => {
+    const reuser = createStablePrefixTurnReuser();
+    const input = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    reuser.get(makeRequest(input.system, input.tools), makeCallbacks(input));
+    const nextInput = makeInput('系统提示', [makeTool('read_file', '读取文件')]);
+    const second = reuser.get(makeRequest(nextInput.system, nextInput.tools), makeCallbacks(nextInput));
+
+    expect(second.turnReused).toBe(false);
+    expect(second.turnReason).toBe('slot-miss');
+    expect(second.turn.tools).toEqual([...nextInput.tools]);
   });
 });

@@ -99,6 +99,8 @@ export interface OpenAIResponsesLanguageModelConfig {
   proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info 出站凭证脱敏开关（缺省关闭）
   credentialRedaction?: boolean;
   // info 会话标识（WebSocket 连接池与链式续接的会话维度；缺省不启用连接复用）
@@ -488,6 +490,8 @@ export function createOpenAIResponsesLanguageModel(
           ? { reclaimPrimaryKey: true }
           : {}),
       },
+      // info 未配置模型代理时：用户开启跟随系统代理则走默认会话，否则强制直连
+      config.useSystemProxy === true,
     ),
     { providerVendorId: config.provider },
   ) as FetchFunction;

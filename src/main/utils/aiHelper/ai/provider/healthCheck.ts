@@ -4,7 +4,7 @@
 // info 身份预设请求头不在本模块内注入：本模块是通用 Provider 层工具（aiHelper），
 // info 读取 IDE 身份预设需依赖 aiRuntime/ide/chat 的 Electron 重依赖链，会破坏本模块的
 // info @jest-environment node 隔离测试图并造成「通用层依赖具体层」的层次倒置。
-// info 调用方（如 IRuntimeServices.checkProviderHealth 的实现）应在构造 ListModelsConfig 时
+// info 调用方应在构造 ListModelsConfig 时
 // info 通过 headers 字段传入身份预设请求头；IDE 自身的模型发现（settings:discoverProviderModels）
 // info 与聊天请求链（resolveIdeModelRuntimeConfig）已在调用边界注入。
 

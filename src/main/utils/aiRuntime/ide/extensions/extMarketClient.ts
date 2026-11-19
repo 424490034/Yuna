@@ -49,6 +49,14 @@ export interface ExtSearchItem {
 	description: string;
 	/** 下载量 */
 	downloadCount: number;
+	/** 图标地址（市场响应含 files.icon 时透传；缺失不出现） */
+	iconUrl?: string;
+	/** 平均评分 0~5（市场响应含 averageRating 时透传；缺失不出现） */
+	rating?: number;
+	/** 发布者认证蓝勾（市场响应含 verified 时透传；缺失不出现） */
+	verified?: boolean;
+	/** 发布时间戳（毫秒，由 timestamp 归一；缺失不出现） */
+	publishedDate?: number;
 }
 
 /** 扩展详情 */
@@ -67,6 +75,14 @@ export interface ExtDetail {
 	description: string;
 	/** 下载量 */
 	downloadCount: number;
+	/** 图标地址（市场响应含 files.icon 时透传；缺失不出现） */
+	iconUrl?: string;
+	/** 平均评分 0~5（市场响应含 averageRating 时透传；缺失不出现） */
+	rating?: number;
+	/** 发布者认证蓝勾（市场响应含 verified 时透传；缺失不出现） */
+	verified?: boolean;
+	/** 发布时间戳（毫秒，由 timestamp 归一；缺失不出现） */
+	publishedDate?: number;
 	/** 许可协议（缺失为空串） */
 	license: string;
 	/** README 地址（缺失为 null） */
@@ -96,6 +112,54 @@ function readNumber(source: Record<string, unknown>, key: string): number {
 function readRecord(source: Record<string, unknown>, key: string): Record<string, unknown> | null {
 	const value = source[key];
 	return isRecord(value) ? value : null;
+}
+
+/** 读取可选字符串字段（缺失或类型不符返回 undefined，不参与条目校验） */
+function readOptionalString(source: Record<string, unknown>, key: string): string | undefined {
+	const value = source[key];
+	return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/** 读取可选数字字段（缺失或非有限数返回 undefined） */
+function readOptionalNumber(source: Record<string, unknown>, key: string): number | undefined {
+	const value = source[key];
+	return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/** 读取可选布尔字段（缺失或类型不符返回 undefined） */
+function readOptionalBoolean(source: Record<string, unknown>, key: string): boolean | undefined {
+	const value = source[key];
+	return typeof value === 'boolean' ? value : undefined;
+}
+
+/** 读取发布时间戳（数字直接取毫秒，ISO 字符串按 Date.parse 归一；非法返回 undefined） */
+function readTimestamp(source: Record<string, unknown>, key: string): number | undefined {
+	const value = source[key];
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return value;
+	}
+	if (typeof value === 'string' && value.length > 0) {
+		const parsed = Date.parse(value);
+		return Number.isFinite(parsed) ? parsed : undefined;
+	}
+	return undefined;
+}
+
+/** 从响应中提取可选市场展示字段（iconUrl/rating/verified/publishedDate，缺失不出现） */
+function readMarketEnrichment(
+	raw: Record<string, unknown>,
+	iconFiles: Record<string, unknown> | null
+): Pick<ExtSearchItem, 'iconUrl' | 'rating' | 'verified' | 'publishedDate'> {
+	const iconUrl = iconFiles ? readOptionalString(iconFiles, 'icon') : undefined;
+	const rating = readOptionalNumber(raw, 'averageRating');
+	const verified = readOptionalBoolean(raw, 'verified');
+	const publishedDate = readTimestamp(raw, 'timestamp');
+	return {
+		...(iconUrl ? { iconUrl } : {}),
+		...(rating !== undefined ? { rating } : {}),
+		...(verified !== undefined ? { verified } : {}),
+		...(publishedDate !== undefined ? { publishedDate } : {}),
+	};
 }
 
 /** 归一化市场源地址：去尾部斜杠，非 https 时回落默认源 */
@@ -190,6 +254,8 @@ function toSearchItem(raw: unknown, index: number): ExtSearchItem {
 		displayName: readString(raw, 'displayName') ?? name,
 		description: readString(raw, 'description') ?? '',
 		downloadCount: readNumber(raw, 'downloadCount'),
+		// info 市场展示字段尽力透传：缺失时保持 undefined（渲染层按缺失降级隐藏）
+		...readMarketEnrichment(raw, readRecord(raw, 'files')),
 	};
 }
 
@@ -247,6 +313,8 @@ export async function getExtensionDetail(
 		license: readString(data, 'license') ?? '',
 		readmeUrl: files ? readString(files, 'readme') : null,
 		downloadUrl: assertTrustedDownloadUrl(downloadUrl, base),
+		// info 详情头部同源展示字段：与搜索条目一致按缺失不出现
+		...readMarketEnrichment(data, files),
 	};
 }
 

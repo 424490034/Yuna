@@ -1,3 +1,4 @@
+import type { HostPermissionRisk } from './external/hostPermissions';
 import type { DownloadPluginManifest } from './manifestTypes';
 
 /** 权限授予状态 */
@@ -18,6 +19,10 @@ export interface PluginConsentSnapshot {
   commands: string[];
   /** 脚本入口 */
   scriptEntry: string | null;
+  /** 网络作用域 */
+  hostPermissions: string[];
+  /** 网络作用域风险等级 */
+  hostPermissionRisk: HostPermissionRisk;
 }
 
 /** 插件信任面差异 */
@@ -32,6 +37,15 @@ export interface PluginPermissionDiff {
   hooksAdded: string[];
   /** 脚本入口变更 */
   scriptEntryChanged: { from: string | null; to: string | null } | null;
+  /** 新增网络作用域 */
+  hostPermissionsAdded: string[];
+  /** 移除的网络作用域 */
+  hostPermissionsRemoved: string[];
+  /** 网络作用域风险等级变化 */
+  hostPermissionRiskChanged: {
+    from: HostPermissionRisk;
+    to: HostPermissionRisk;
+  };
 }
 
 /** 权限确认预览 */

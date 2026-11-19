@@ -12,6 +12,8 @@ import {
   readBrowserRelayStatus,
 } from '../../../aiRuntime/ide/browser/browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from '../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly';
+// info 扩展文件重装后请求已连接扩展立即重载（引擎 relay 不再改写 Yuna 扩展目录）
+import { requestDownloadExtensionReload } from '../../../downloadBridge/extensionReload';
 import type { LogicFuncProps } from '../../router';
 
 type Props = LogicFuncProps<BrowserRelayRpcRequest, BrowserRelayRpcResponse>;
@@ -52,6 +54,7 @@ export default async function browserRelayRpc(
     }
     if (action === 'install') {
       await installBrowserRelayExtension(engineVersion);
+      requestDownloadExtensionReload();
     }
     const status = await readBrowserRelayStatus(engineVersion || undefined);
     if (action === 'openExtensions') {

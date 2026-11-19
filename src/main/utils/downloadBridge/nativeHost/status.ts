@@ -1,8 +1,5 @@
 import fs from 'node:fs';
-import {
-  NATIVE_HOST_NAME,
-  NATIVE_HOST_PROTOCOL_VERSION,
-} from '../constants';
+import { NATIVE_HOST_NAME, NATIVE_HOST_PROTOCOL_VERSION } from '../constants';
 import {
   NATIVE_HOST_BROWSERS,
   NATIVE_HOST_WINDOWS_CMD_WARNING,
@@ -20,9 +17,16 @@ import {
   resolveNativeHostLauncherKind,
   resolveNativeHostLauncherPath,
   resolveNativeHostManifestPath,
+  resolveNativeHostNodeRuntime,
   resolveNativeHostPlatform,
   type NativeHostPathOptions,
 } from './paths';
+import {
+  APPIMAGE_LAUNCHER_DRIFT_WARNING,
+  detectAppImageLauncherDrift,
+  detectAppImageRuntime,
+  readLauncherText,
+} from '../../appImage';
 import { readNativeHostRegistryPath } from './registry';
 import type {
   NativeHostBrowser,
@@ -114,8 +118,7 @@ export const getNativeHostStatus = async (
     launcherKind,
     options.permissions?.mode,
   );
-  const readRegistry =
-    options.registry?.read ?? readNativeHostRegistryPath;
+  const readRegistry = options.registry?.read ?? readNativeHostRegistryPath;
   const scriptPath = resolveInstalledNativeHostScriptPath(options);
   const browsers: NativeHostBrowserStatus[] = [];
   const extensionIds = normalizeNativeHostIds(undefined);
@@ -139,6 +142,18 @@ export const getNativeHostStatus = async (
       extensionIds: ids,
     });
   }
+  const appImage = detectAppImageRuntime({
+    platform,
+    env: options.env ?? process.env,
+  });
+  const launcherDrift = detectAppImageLauncherDrift({
+    isAppImage: appImage.isAppImage,
+    launcherPath,
+    launcherExists: fileExists(launcherPath),
+    currentRuntimePath: resolveNativeHostNodeRuntime(options).nodePath,
+    readLauncher: (target) =>
+      readLauncherText(target, (filePath) => fs.readFileSync(filePath, 'utf8')),
+  });
   const warnings: string[] = [];
   if (!supported) {
     warnings.push('当前平台不支持原生消息主机');
@@ -146,8 +161,15 @@ export const getNativeHostStatus = async (
   if (platform === 'win32' && launcherKind === 'cmd') {
     warnings.push(NATIVE_HOST_WINDOWS_CMD_WARNING);
   }
-  if (launcherKind === 'sh' && fileExists(launcherPath) && !launcherExecutable) {
+  if (
+    launcherKind === 'sh' &&
+    fileExists(launcherPath) &&
+    !launcherExecutable
+  ) {
     warnings.push('原生消息主机启动器缺少执行权限');
+  }
+  if (launcherDrift.drifted) {
+    warnings.push(APPIMAGE_LAUNCHER_DRIFT_WARNING);
   }
   return {
     supported,
@@ -158,6 +180,10 @@ export const getNativeHostStatus = async (
     launcherPath,
     launcherKind,
     launcherExecutable,
+    appImageRuntime: appImage.isAppImage,
+    appImagePath: appImage.appImagePath,
+    launcherDrifted: launcherDrift.drifted,
+    launcherRuntimePath: launcherDrift.launcherRuntimePath,
     scriptPath,
     scriptExists: fileExists(scriptPath),
     browsers,

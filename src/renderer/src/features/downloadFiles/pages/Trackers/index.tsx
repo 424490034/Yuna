@@ -19,8 +19,8 @@ import { useTrackerData } from './hooks/useTrackerData';
 
 /** Tab 选项 */
 const TAB_ITEMS = localized([
-  { key: 'effective', label: "Effective trackers" },
-  { key: 'blacklist', label: "Blocklist" },
+  { key: 'effective', label: 'Effective trackers' },
+  { key: 'blacklist', label: 'Blocklist' },
 ]);
 
 /**
@@ -52,17 +52,13 @@ export const TrackersPage: React.FC = () => {
 
   // 保存有效来源
   const handleSaveEffectiveSources = useCallback(
-    (sources: TrackerSource[]) => {
-      void data.saveSources('tracker', sources);
-    },
+    (sources: TrackerSource[]) => data.saveSources('tracker', sources),
     [data],
   );
 
   // 保存黑名单来源
   const handleSaveBlacklistSources = useCallback(
-    (sources: TrackerSource[]) => {
-      void data.saveSources('blacklist', sources);
-    },
+    (sources: TrackerSource[]) => data.saveSources('blacklist', sources),
     [data],
   );
 
@@ -81,14 +77,20 @@ export const TrackersPage: React.FC = () => {
         <Toolbar>
           <ToolbarGroup>
             <ToolbarButton
-              label={data.busy === 'sync' ? t("Syncing") : t("Sync now")}
-              icon={data.busy === 'sync' ? <Spinner $size={16} /> : <RefreshCw />}
+              label={data.busy === 'sync' ? t('Syncing') : t('Sync now')}
+              icon={
+                data.busy === 'sync' ? <Spinner $size={16} /> : <RefreshCw />
+              }
               disabled={busy}
               onClick={() => void data.sync()}
             />
             <ToolbarButton
-              label={data.busy === 'refresh' ? t("Refreshing") : t("Refresh health")}
-              icon={data.busy === 'refresh' ? <Spinner $size={16} /> : <Activity />}
+              label={
+                data.busy === 'refresh' ? t('Refreshing') : t('Refresh health')
+              }
+              icon={
+                data.busy === 'refresh' ? <Spinner $size={16} /> : <Activity />
+              }
               disabled={busy}
               onClick={() => void data.refresh()}
             />
@@ -96,7 +98,7 @@ export const TrackersPage: React.FC = () => {
           <ToolbarSearch
             value={search}
             onChange={setSearch}
-            placeholder={t("Filter by URL or source")}
+            placeholder={t('Filter by URL or source')}
             icon={<Search />}
           />
         </Toolbar>
@@ -111,9 +113,9 @@ export const TrackersPage: React.FC = () => {
           />
           <span>
             {tab === 'effective'
-              ? t("{0} effective", { "0": list?.effective.length ?? 0 })
-              : t("{0} blocklisted", { "0": list?.blacklist.length ?? 0 })}
-            {list ? t("  · Version {0}", { "0": list.revision }) : ''}
+              ? t('{0} effective', { '0': list?.effective.length ?? 0 })
+              : t('{0} blocklisted', { '0': list?.blacklist.length ?? 0 })}
+            {list ? t('  · Version {0}', { '0': list.revision }) : ''}
           </span>
         </Footer>
       }

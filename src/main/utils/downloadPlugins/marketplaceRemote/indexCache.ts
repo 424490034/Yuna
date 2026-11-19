@@ -41,6 +41,8 @@ export interface MarketplaceIndexCache {
   raw: string;
   /** 签名文件原始文本 */
   signature: string | null;
+  /** 索引签名密钥标识 */
+  signerKeyId?: string | null;
   /** 已校验索引 */
   index: MarketplaceIndexFile;
 }
@@ -98,6 +100,7 @@ const parseCache = (
       fetchedAt: record.fetchedAt,
       raw: record.raw,
       signature: record.signature,
+      signerKeyId: signature?.keyId ?? null,
       index: parseMarketplaceIndex(JSON.parse(record.raw) as unknown),
     };
   } catch {

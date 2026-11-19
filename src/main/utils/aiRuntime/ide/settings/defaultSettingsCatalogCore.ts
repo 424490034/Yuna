@@ -367,6 +367,13 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   },
   // info 全局记忆写入开关（缺省关闭；显式打开后写入才允许 scope: global）
   { id: 'memory.globalScope', type: 'boolean', default: false, description: '全局记忆写入开关' },
+  // info 记忆注入/召回限额组（memoryScope.* 点分键，消费方为 resolveMemoryInjectionLimits）
+  { id: 'memoryScope.summaryInjectionTokenLimit', type: 'number', default: 5000, description: '记忆摘要+沉淀教训共享注入 token 预算', normalize: normalizeNonNegativeInt },
+  { id: 'memoryScope.injectionTokenLimit', type: 'number', default: 5000, description: '召回注入 token 上限', normalize: normalizeNonNegativeInt },
+  { id: 'memoryScope.recallLimit', type: 'number', default: 8, description: '单次召回最大条数', normalize: normalizePositiveInt },
+  { id: 'memoryScope.recallContextTurns', type: 'number', default: 3, description: '召回查询覆盖的上下文轮数', normalize: normalizePositiveInt },
+  { id: 'memoryScope.recallMaxQueryChars', type: 'number', default: 4000, description: '召回查询文本最大字符数', normalize: normalizePositiveInt },
+  { id: 'memoryScope.retainEveryNTurns', type: 'number', default: 4, description: '自动留存间隔轮数', normalize: normalizePositiveInt },
   // info 停轮自动学习（缺省关闭；开启后捕获经验写入记忆并生成受管技能）
   {
     id: 'agent.autolearn',

@@ -1,0 +1,75 @@
+import type { TaskDto } from '../core/types';
+import type {
+  NotificationInsertInput,
+  NotificationRecord,
+} from '../history/types';
+import {
+  buildTaskTerminalNotification,
+  shouldSilenceNotice,
+  type NoticePolicy,
+} from './policy';
+
+/** 通知仓储写入能力 */
+export interface NotificationRepository {
+  /** 写入通知，重复幂等键返回 undefined */
+  insertNotification(
+    input: NotificationInsertInput,
+  ): NotificationRecord | undefined;
+}
+
+/** 通知告警函数 */
+export type NoticeWarn = (message: string, error?: unknown) => void;
+
+/**
+ * 通知 sink
+ * 负责构建任务终态通知、应用静默策略并隔离写入失败
+ */
+export class NoticeSink {
+  /** 通知仓储 */
+  private readonly repository: NotificationRepository;
+  /** 通知策略 */
+  private readonly policy: NoticePolicy;
+  /** 告警函数 */
+  private readonly warn: NoticeWarn;
+
+  constructor(
+    repository: NotificationRepository,
+    policy: NoticePolicy,
+    warn: NoticeWarn,
+  ) {
+    this.repository = repository;
+    this.policy = policy;
+    this.warn = warn;
+  }
+
+  /**
+   * 生成任务终态通知
+   * 写入异常只记录日志，不影响下载主流程
+   * @param task 任务快照
+   * @param now 当前时间
+   * @returns 新通知或 null
+   */
+  emitTaskTerminal(
+    task: TaskDto,
+    now = Date.now(),
+  ): NotificationRecord | null {
+    const build = buildTaskTerminalNotification(task, now);
+    if (!build) {
+      return null;
+    }
+    try {
+      return (
+        this.repository.insertNotification({
+          ...build,
+          silent: shouldSilenceNotice(this.policy, build.category),
+        }) ?? null
+      );
+    } catch (error) {
+      this.warn(
+        `[yuna-server] 写入通知失败：${build.sourceKey}`,
+        error,
+      );
+      return null;
+    }
+  }
+}

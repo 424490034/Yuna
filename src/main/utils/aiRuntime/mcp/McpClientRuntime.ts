@@ -25,6 +25,11 @@ import {
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
+import {
+  createRouterOutboundUrlResolver,
+  prepareOutboundMcpArgs,
+  resolveMcpToolCallRetry,
+} from './mcpToolBridgeCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
 import {
@@ -856,6 +861,21 @@ class McpClientRuntimeClass {
     }
   }
 
+  // info 工具调用级重连（无鉴权刷新）：断开旧连接后重建，成功返回 true。
+  // info 仅服务「连接对象已陈旧」场景（对端重启/网络瞬断），重试恰一次由调用方判定把守
+  private async reconnectForToolRetry(serverId: string): Promise<boolean> {
+    try {
+      await this.disconnect(serverId);
+      const info = await this.connect(serverId);
+      return info.status === 'connected';
+    } catch (err) {
+      aiLogger.warn(
+        `[McpRuntime] 工具重试重连失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return false;
+    }
+  }
+
   // info 加载持久化 OAuth provider（远程 transport 用）：
   // info 存储中已有凭据（曾授权过）才挂 provider——静默恢复授权态（重启后免二次授权）；
   // info 静默模式 redirectToAuthorization 抛错替代弹浏览器（连接路径不允许用户交互，
@@ -1263,6 +1283,14 @@ class McpClientRuntimeClass {
     };
 
     try {
+      // info 出参三步清洗（剥习惯性意图字段 / 省略未填可选空占位 / 内部 URL 换本地路径）：
+      // strict-schema server 拒收多余占位，外部进程无法读取内部 URL
+      const toolDef = managed.tools.find((tool) => tool.name === toolName);
+      const outboundArgs = await prepareOutboundMcpArgs({
+        args,
+        inputSchema: toolDef?.inputSchema,
+        resolveUrl: createRouterOutboundUrlResolver(),
+      });
       let result: {
         content?: unknown;
         structuredContent?: unknown;
@@ -1271,7 +1299,7 @@ class McpClientRuntimeClass {
       };
       try {
         result = await managed.client.callTool(
-          { name: toolName, arguments: args as Record<string, unknown> },
+          { name: toolName, arguments: outboundArgs },
           undefined,
           requestOptions,
         );
@@ -1299,7 +1327,7 @@ class McpClientRuntimeClass {
             const retryManaged = this.servers.get(serverId);
             if (retryManaged?.client && retryManaged.status === 'connected') {
               result = await retryManaged.client.callTool(
-                { name: toolName, arguments: args as Record<string, unknown> },
+                { name: toolName, arguments: outboundArgs },
                 undefined,
                 requestOptions,
               );
@@ -1310,7 +1338,33 @@ class McpClientRuntimeClass {
             throw callErr;
           }
         } else {
-          throw callErr;
+          // info 工具调用级重试判定：网络级/陈旧会话错误 → 重连恰一次后单次重试；
+          // 非命中模式不重试；发送后断连的副作用工具由外层防重放拦截
+          const retryDecision = resolveMcpToolCallRetry({
+            error: callErr,
+            readonlyTool: isMcpToolReadonly(this.findToolAnnotations(serverId, toolName)),
+          });
+          if (!retryDecision.retry || ctrl.signal.aborted) {
+            throw callErr;
+          }
+          aiLogger.warn(
+            `[McpRuntime] ${managed.config.name} 工具调用遇连接级失败（${retryDecision.reason}），重连后重试一次: ${toolName}`,
+          );
+          mcpServerLogBuffer.append(serverId, {
+            timestamp: Date.now(), level: 'warn',
+            message: `工具调用遇连接级失败，重连后重试一次: ${toolName}`,
+          });
+          const reconnected = await this.reconnectForToolRetry(serverId);
+          const retryManaged = this.servers.get(serverId);
+          if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
+            result = await retryManaged.client.callTool(
+              { name: toolName, arguments: outboundArgs },
+              undefined,
+              requestOptions,
+            );
+          } else {
+            throw callErr;
+          }
         }
       }
 

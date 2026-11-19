@@ -13,6 +13,7 @@ import {
 	waitUserInput,
 } from '../agentInteractionCore';
 import type { PendingGateEvent } from '../gateResumeCore';
+import { parseAskForm } from '../../../../../../shared/ide/askForm/parse';
 import {
 	clearAllSessionApprovals,
 	clearSessionApprovals,
@@ -224,13 +225,14 @@ describe('waitToolApproval serialization per thread', () => {
 /** 其余三类门：注册/查询/resolve 语义 */
 describe('user_input / plan_question / mistake_limit pending snapshot', () => {
 	it('user_input registers full request payload', () => {
+		const html =
+			'<form><p>选一个</p><label><input type="radio" name="q1" value="A"> A</label><label><input type="radio" name="q1" value="B"> B</label></form>';
 		const promise = waitUserInput({
 			threadId: 't5',
 			signal: new AbortController().signal,
 			emit: () => {},
-			questions: [
-				{ id: 'q1', header: 'H', question: '选一个', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
-			],
+			html,
+			form: parseAskForm(html),
 			agentId: 'agent-9',
 			agentTitle: 'Expert',
 		});
@@ -238,11 +240,11 @@ describe('user_input / plan_question / mistake_limit pending snapshot', () => {
 		expect(items[0]?.kind).toBe('user_input');
 		if (items[0]?.kind === 'user_input') {
 			expect(items[0].request.agentId).toBe('agent-9');
-			expect(items[0].request.questions).toHaveLength(1);
-			expect(resolveUserInput(items[0].id, { q1: 'A' })).toBe(true);
+			expect(items[0].request.form.fields).toHaveLength(1);
+			expect(resolveUserInput(items[0].id, { data: { q1: 'A' } })).toBe(true);
 		}
 		expect(listPendingInteractionsForThread('t5')).toHaveLength(0);
-		return expect(promise).resolves.toBe(JSON.stringify({ answers: { q1: 'A' } }, null, 2));
+		return expect(promise).resolves.toEqual({ data: { q1: 'A' } });
 	});
 
 	it('plan_question registers question payload', () => {
@@ -321,20 +323,21 @@ describe('pending gate observer events', () => {
 
 	it('user_input 挂起收 add、resolveUserInput 收 remove', () => {
 		const events = collector('ot2');
+		const html =
+			'<form><p>选一个</p><label><input type="radio" name="q1" value="A"> A</label><label><input type="radio" name="q1" value="B"> B</label></form>';
 		const promise = waitUserInput({
 			threadId: 'ot2',
 			signal: new AbortController().signal,
 			emit: () => {},
-			questions: [
-				{ id: 'q1', header: 'H', question: '选一个', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
-			],
+			html,
+			form: parseAskForm(html),
 		});
 		expect(events).toHaveLength(1);
 		expect(events[0]).toMatchObject({ action: 'add', kind: 'user_input', threadId: 'ot2' });
 		const id = (events[0] as { id: string }).id;
-		resolveUserInput(id, { q1: 'A' });
+		resolveUserInput(id, { data: { q1: 'A' } });
 		expect(events[1]).toMatchObject({ action: 'remove', kind: 'user_input', id });
-		return expect(promise).resolves.toBe(JSON.stringify({ answers: { q1: 'A' } }, null, 2));
+		return expect(promise).resolves.toEqual({ data: { q1: 'A' } });
 	});
 
 	it('plan_question 挂起收 add、resolvePlanQuestion 收 remove', () => {
@@ -530,23 +533,22 @@ describe('gate decision timeout', () => {
 		expect(listPendingInteractionsForThread('dto4')).toHaveLength(0);
 	});
 
-	it('user_input 超时按中止默认结算并移除等待器', async () => {
+	it('user_input 超时按预选值提交并移除等待器', async () => {
 		jest.useFakeTimers();
 		const events: PendingGateEvent[] = [];
 		setPendingGateObserverForThread('dto5', (evt) => events.push(evt));
+		const html =
+			'<form><p>选一个</p><label><input type="radio" name="q1" value="A" checked> A</label><label><input type="radio" name="q1" value="B"> B</label></form>';
 		const promise = waitUserInput({
 			threadId: 'dto5',
 			signal: new AbortController().signal,
 			emit: () => {},
-			questions: [
-				{ id: 'q1', header: 'H', question: '选一个', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] },
-			],
+			html,
+			form: parseAskForm(html),
 			decisionTimeoutMs: 1000,
 		});
 		jest.advanceTimersByTime(1000);
-		await expect(promise).resolves.toBe(
-			JSON.stringify({ answers: { _status: 'aborted' } }, null, 2),
-		);
+		await expect(promise).resolves.toEqual({ data: { q1: 'A' }, timedOut: true });
 		expect(listPendingInteractionsForThread('dto5')).toHaveLength(0);
 		expect(events[1]).toMatchObject({ action: 'remove', kind: 'user_input' });
 	});

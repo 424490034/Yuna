@@ -1,3 +1,7 @@
+import {
+  hostPermissionRisk,
+  type HostPermissionRisk,
+} from './external/hostPermissions';
 import type {
   DownloadPluginCapabilityName,
   DownloadPluginManifest,
@@ -8,16 +12,28 @@ import type {
   PluginPermissionDiff,
 } from './permissionTypes';
 
+/** 风险等级排序 */
+const RISK_RANK: Record<HostPermissionRisk, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+};
+
 /** 生成信任面快照 */
 export const buildConsentSnapshot = (
   manifest: DownloadPluginManifest,
-): PluginConsentSnapshot => ({
-  permissions: [...manifest.permissions].sort(),
-  optionalPermissions: [...(manifest.optionalPermissions ?? [])].sort(),
-  hooks: [...manifest.hooks].sort(),
-  commands: (manifest.commands ?? []).map((command) => command.id).sort(),
-  scriptEntry: manifest.main ?? null,
-});
+): PluginConsentSnapshot => {
+  const hostPermissions = [...(manifest.hostPermissions ?? [])].sort();
+  return {
+    permissions: [...manifest.permissions].sort(),
+    optionalPermissions: [...(manifest.optionalPermissions ?? [])].sort(),
+    hooks: [...manifest.hooks].sort(),
+    commands: (manifest.commands ?? []).map((command) => command.id).sort(),
+    scriptEntry: manifest.main ?? null,
+    hostPermissions,
+    hostPermissionRisk: hostPermissionRisk(hostPermissions),
+  };
+};
 
 /** 计算新增项 */
 const addedItems = (
@@ -39,7 +55,14 @@ export const diffConsentSnapshots = (
     hooks: [],
     commands: [],
     scriptEntry: null,
+    hostPermissions: [],
+    hostPermissionRisk: 'low',
   };
+  const previousHostPermissions = base.hostPermissions ?? [];
+  const previousRisk = base.hostPermissionRisk ?? 'low';
+  const nextRisk = next.hostPermissionRisk ?? 'low';
+  const previousSet = new Set(previousHostPermissions);
+  const nextSet = new Set(next.hostPermissions ?? []);
   return {
     permissionsAdded: addedItems(base.permissions, next.permissions),
     optionalPermissionsAdded: addedItems(
@@ -52,6 +75,13 @@ export const diffConsentSnapshots = (
       base.scriptEntry === next.scriptEntry
         ? null
         : { from: base.scriptEntry, to: next.scriptEntry },
+    hostPermissionsAdded: (next.hostPermissions ?? []).filter(
+      (item) => !previousSet.has(item),
+    ),
+    hostPermissionsRemoved: previousHostPermissions.filter(
+      (item) => !nextSet.has(item),
+    ),
+    hostPermissionRiskChanged: { from: previousRisk, to: nextRisk },
   };
 };
 
@@ -63,7 +93,10 @@ export const requiresPermissionConfirmation = (
   diff.optionalPermissionsAdded.length > 0 ||
   diff.commandsAdded.length > 0 ||
   diff.hooksAdded.length > 0 ||
-  diff.scriptEntryChanged !== null;
+  diff.scriptEntryChanged !== null ||
+  diff.hostPermissionsAdded.length > 0 ||
+  RISK_RANK[diff.hostPermissionRiskChanged.to] >
+    RISK_RANK[diff.hostPermissionRiskChanged.from];
 
 /** 生成默认拒绝的可选权限授予记录 */
 export const createDefaultGrants = (

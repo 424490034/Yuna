@@ -27,8 +27,9 @@ jest.mock('../../../nodeServer/store/ai/skillManager', () => ({
   },
 }));
 
-jest.mock('../../core/skillLoader', () => ({
-  loadOpenClawSkills: jest.fn(),
+jest.mock('../../prompt/installedSkills', () => ({
+  loadInstalledSkills: jest.fn(),
+  loadEnabledInstalledSkills: jest.fn(async () => []),
 }));
 
 // info ClawHubService mock：listInstalled 跨实例共享，服务内部构造的实例与测试用例可共同操控
@@ -57,7 +58,7 @@ import {
   getSkillLocalEnabled,
 } from '../SkillManagerService';
 import { SkillManagerStore } from '../../../nodeServer/store/ai/skillManager';
-import { loadOpenClawSkills } from '../../core/skillLoader';
+import { loadInstalledSkills } from '../../prompt/installedSkills';
 import { ClawHubService } from '../../../openclaw/gateway/clawhub';
 import type { ClawHubInstalledSkillResult } from '../../../openclaw/gateway/clawhub';
 import type { OpenClawSkill } from '../../core/types';
@@ -87,7 +88,7 @@ describe('SkillManagerService', () => {
         mockSkill({ slug: 'skill-b', source: 'managed' }),
         mockSkill({ slug: 'skill-c', source: 'bundled' }),
       ];
-      (loadOpenClawSkills as jest.Mock).mockResolvedValue(rawSkills);
+      (loadInstalledSkills as jest.Mock).mockResolvedValue(rawSkills);
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       mockClawHub.listInstalled.mockResolvedValue([
@@ -117,7 +118,7 @@ describe('SkillManagerService', () => {
         mockSkill({ slug: 'skill-a', source: 'installed' }),
         mockSkill({ slug: 'skill-b', source: 'installed' }),
       ];
-      (loadOpenClawSkills as jest.Mock).mockResolvedValue(rawSkills);
+      (loadInstalledSkills as jest.Mock).mockResolvedValue(rawSkills);
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       mockClawHub.listInstalled.mockRejectedValue(new Error('ClawHub unavailable'));
@@ -136,7 +137,7 @@ describe('SkillManagerService', () => {
         mockSkill({ slug: 'skill-a', source: 'installed' }),
         mockSkill({ slug: 'skill-b', source: 'managed' }),
       ];
-      (loadOpenClawSkills as jest.Mock).mockResolvedValue(rawSkills);
+      (loadInstalledSkills as jest.Mock).mockResolvedValue(rawSkills);
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       // info ClawHub lock 仅含 skill-x；预装/自装技能不在 lock 中，不能因此被裁掉
@@ -166,7 +167,7 @@ describe('SkillManagerService', () => {
         mockSkill({ slug: 'skill-b', source: 'managed' }),
         mockSkill({ slug: 'skill-c', source: 'bundled' }),
       ];
-      (loadOpenClawSkills as jest.Mock).mockResolvedValue(rawSkills);
+      (loadInstalledSkills as jest.Mock).mockResolvedValue(rawSkills);
 
       const mockClawHub = new ClawHubService() as jest.Mocked<ClawHubService>;
       mockClawHub.listInstalled.mockResolvedValue([

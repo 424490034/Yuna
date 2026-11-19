@@ -1,4 +1,5 @@
 import {
+  checkBrowserApp,
   checkBrowserAppPath,
   checkBrowserCdpUrl,
   checkCapabilityInput,
@@ -56,21 +57,61 @@ describe('capabilityInputGuard', () => {
     });
   });
 
+  describe('checkBrowserApp', () => {
+    it('缺省 app 放行', () => {
+      expect(checkBrowserApp(undefined).ok).toBe(true);
+      expect(checkBrowserApp('').ok).toBe(true);
+    });
+
+    it('后端关键字放行', () => {
+      for (const keyword of ['relay', 'tern', 'webkit', 'chromium', 'own', 'auto']) {
+        expect(checkBrowserApp(keyword).ok).toBe(true);
+      }
+    });
+
+    it('CDP 端点 URL 走回环校验', () => {
+      expect(checkBrowserApp('http://127.0.0.1:9222').ok).toBe(true);
+      expect(checkBrowserApp('http://10.0.0.1:9222').ok).toBe(false);
+      expect(checkBrowserApp('ws://127.0.0.1:9222').ok).toBe(false);
+    });
+
+    it('可执行文件路径走白名单校验', () => {
+      expect(checkBrowserApp('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe').ok).toBe(true);
+      expect(checkBrowserApp('C:\\x\\cmd.exe').ok).toBe(false);
+      expect(checkBrowserApp('C:\\browsers\\..\\..\\cmd.exe').ok).toBe(false);
+    });
+
+    it('拒绝非字符串与对象形态 app', () => {
+      expect(checkBrowserApp(123).ok).toBe(false);
+      const objectCheck = checkBrowserApp({ path: 'C:\\x\\chrome.exe' });
+      expect(objectCheck.ok).toBe(false);
+      expect(objectCheck.reason).toContain('字符串');
+    });
+  });
+
   describe('checkCapabilityInput', () => {
-    it('浏览器入参按高风险字段校验', () => {
+    it('浏览器入参按字符串 app 校验', () => {
+      expect(checkCapabilityInput('browser', { action: 'open', app: 'relay' }).ok).toBe(true);
+      expect(checkCapabilityInput('browser', { action: 'open', app: 'auto' }).ok).toBe(true);
+      expect(checkCapabilityInput('browser', { action: 'open', app: 'C:\\x\\cmd.exe' }).ok).toBe(false);
       expect(
-        checkCapabilityInput('browser', { action: 'open', app: { path: 'C:\\x\\cmd.exe' } }).ok,
-      ).toBe(false);
-      expect(
-        checkCapabilityInput('browser', { action: 'open', app: { cdp_url: 'http://10.0.0.1:9222' } })
-          .ok,
+        checkCapabilityInput('browser', { action: 'open', app: 'http://10.0.0.1:9222' }).ok,
       ).toBe(false);
       expect(
         checkCapabilityInput('browser', {
           action: 'open',
-          app: { path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' },
+          app: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         }).ok,
       ).toBe(true);
+    });
+
+    it('拒绝对象形态 app（上游只接受字符串）', () => {
+      const check = checkCapabilityInput('browser', {
+        action: 'open',
+        app: { path: 'C:\\x\\chrome.exe' },
+      });
+      expect(check.ok).toBe(false);
+      expect(check.reason).toContain('字符串');
     });
 
     it('电脑操作不做浏览器入参校验', () => {

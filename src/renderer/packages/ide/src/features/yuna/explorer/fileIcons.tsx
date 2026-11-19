@@ -4,7 +4,6 @@
  */
 
 import { createGlobalStyle, styled } from 'styled-components';
-import codiconTtfUrl from '../../../assets/fonts/codicon.ttf';
 import setiWoffUrl from '../../../assets/fonts/seti.woff';
 import { SETI_DEFAULT_DEF, SETI_ICON_DEFS } from './fileIconsData';
 import { matchFileIconDef, setiCharCode } from './fileIconsMatch';
@@ -16,7 +15,7 @@ const CODICON_FOLDER_OPENED = 0xeaf7;
 /** Seti 默认文件图标码位（映射未命中兜底） */
 const SETI_FALLBACK_CHAR = 0xe023;
 
-/** 图标字体注入（Seti/codicon @font-face；树容器渲染一次） */
+/** Seti 文件图标字体注入（树容器渲染一次；codicon 字模由应用根全局注入） */
 export const ExplorerIconFonts = createGlobalStyle`
 	@font-face {
 		font-family: 'yuna-seti';
@@ -24,13 +23,6 @@ export const ExplorerIconFonts = createGlobalStyle`
 		font-style: normal;
 		font-weight: normal;
 		src: url(${setiWoffUrl}) format('woff');
-	}
-	@font-face {
-		font-family: 'yuna-codicon';
-		font-display: block;
-		font-style: normal;
-		font-weight: normal;
-		src: url(${codiconTtfUrl}) format('truetype');
 	}
 `;
 

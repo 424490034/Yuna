@@ -8,6 +8,7 @@ import path from 'node:path';
 import { getUserDataPath } from '../../aria2/utils';
 import { aria2Logger } from '../../logger';
 import type { PluginConsentSnapshot, PluginGrantsMap } from '../types';
+import { hostPermissionRisk } from './hostPermissions';
 import type {
   DownloadPluginInstallRecord,
   DownloadPluginInstalledState,
@@ -74,6 +75,13 @@ const normalizeConsentSnapshot = (
   if (!isRecord(value)) {
     return undefined;
   }
+  const hostPermissions = readStringArray(value.hostPermissions);
+  let risk: PluginConsentSnapshot['hostPermissionRisk'] = 'low';
+  try {
+    risk = hostPermissionRisk(hostPermissions);
+  } catch {
+    risk = 'low';
+  }
   return {
     permissions: readStringArray(value.permissions),
     optionalPermissions: readStringArray(value.optionalPermissions),
@@ -81,6 +89,8 @@ const normalizeConsentSnapshot = (
     commands: readStringArray(value.commands),
     scriptEntry:
       typeof value.scriptEntry === 'string' ? value.scriptEntry : null,
+    hostPermissions,
+    hostPermissionRisk: risk,
   };
 };
 

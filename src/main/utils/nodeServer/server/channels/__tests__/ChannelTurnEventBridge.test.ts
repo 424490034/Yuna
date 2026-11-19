@@ -25,6 +25,7 @@ import {
   buildInteractionRelayRequest,
   createChannelInteractionRelay,
 } from '../channelTurnBridgeCore';
+import { parseAskForm } from '../../../../../../shared/ide/askForm/parse';
 
 /** 测试适配器 */
 class FakeAdapter extends ChannelAdapter {
@@ -292,7 +293,7 @@ describe('ChannelTurnEventBridge 自动拒绝交互门', () => {
     );
     expect(env.runChatRpcAction).toHaveBeenCalledWith(
       'agent:userInputRespond',
-      [{ requestId: 'ui-1', answers: {} }],
+      [{ requestId: 'ui-1', aborted: true }],
       'channel-win:telegram:acc-1',
     );
     expect(env.runChatRpcAction).toHaveBeenCalledWith(
@@ -372,7 +373,9 @@ describe('交互载荷提取与默认 relay', () => {
         record: {
           request: {
             requestId: 'ui-1',
-            questions: [{ id: 'q1', question: '选择环境' }],
+            form: parseAskForm(
+              '<form><p>选择环境</p><label><input type="radio" name="q1" value="dev"> 开发</label><label><input type="radio" name="q1" value="prod"> 生产</label></form>',
+            ),
           },
         },
         type: 'user_input_request',
@@ -384,6 +387,10 @@ describe('交互载荷提取与默认 relay', () => {
       requestId: 'ui-1',
       question: '选择环境',
       questionId: 'q1',
+      options: [
+        { label: '开发', value: 'dev' },
+        { label: '生产', value: 'prod' },
+      ],
     });
   });
 

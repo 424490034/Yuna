@@ -458,9 +458,11 @@ export enum NodeIPCServerUrl {
   Aria2DownloadPluginMarketplace = '/aria2/plugins/marketplace',
   Aria2DownloadPluginMarketplaceSource = '/aria2/plugins/marketplace/source',
   Aria2DownloadPluginMarketplaceRemote = '/aria2/plugins/marketplace/remote',
+  Aria2DownloadPluginMarketplaceRemoteRefresh = '/aria2/plugins/marketplace/remote/refresh',
   Aria2DownloadPluginMarketplaceRemoteInstall = '/aria2/plugins/marketplace/remote/install',
   Aria2DownloadPluginMarketplaceRemoteUpdate = '/aria2/plugins/marketplace/remote/update',
   Aria2MediaDownloads = '/aria2/media/downloads',
+  Aria2MediaCreate = '/aria2/media/create',
   Aria2MediaDownloadCancel = '/aria2/media/cancel',
   Aria2MediaDownloadPause = '/aria2/media/pause',
   Aria2MediaDownloadResume = '/aria2/media/resume',
@@ -1442,6 +1444,9 @@ export enum NodeIPCServerUrl {
   IdeVoiceUnduck = '/ide/voice/unduck',
   // info IDE 本地 TTS 连续 PCM 流（GET SSE）
   IdeVoicePcmStream = '/ide/voice/pcm-stream',
+  // info IDE 语音合成缓存占用统计与清理
+  IdeVoiceCacheStats = '/ide/voice/cache/stats',
+  IdeVoiceCacheClear = '/ide/voice/cache/clear',
   // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
   IdeVoiceStreamStart = '/ide/voice/stream/start',
   IdeVoiceStreamPush = '/ide/voice/stream/push',

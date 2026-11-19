@@ -26,6 +26,8 @@ export const DOWNLOAD_PLUGIN_ROUTES = {
   marketplaceSource: '/aria2/plugins/marketplace/source',
   /** 查询远程市场 */
   marketplaceRemote: '/aria2/plugins/marketplace/remote',
+  /** 强制刷新远程市场 */
+  marketplaceRemoteRefresh: '/aria2/plugins/marketplace/remote/refresh',
   /** 安装远程市场插件 */
   marketplaceRemoteInstall: '/aria2/plugins/marketplace/remote/install',
   /** 更新远程市场插件 */

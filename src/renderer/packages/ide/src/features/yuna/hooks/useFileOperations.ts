@@ -10,6 +10,7 @@ import {
 	setEditorDiskBaseline,
 } from '../utils/editorDiskBaseline';
 import { getYunaRootPopupContainer } from '../utils/yunaPopupContainer';
+import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import {
 	displayNameFor,
 	EXTERNAL_ROOT_KEY,
@@ -34,6 +35,8 @@ import { loadTerminalSettings } from '../components/editor/terminalShared/termin
 import { normalizePendingReveal } from '../utils/pendingReveal';
 import { isMediaPreviewActive, isMediaPreviewPath } from '../utils/mediaPreview';
 import { saveFileCore } from '../explorer/utils/saveFileCore';
+// info 扩展宿主文档保存桥：写盘前触发 onWillSave 参与链、写盘成功后广播官方 didSave（扩展事件数据源）
+import { notifyIdeDocumentSaved, runIdeWillSaveParticipants } from '../extensions/extDocumentSaveBridge';
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -546,8 +549,13 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgressRef.current = true;
 		setSaveInProgress(true);
 		try {
+			// info 官方 onWillSave 参与链：写盘前触发（1500ms 熔断，失败/无模型不阻断 IDE 保存）
+			const savedMonacoPath = workspaceRelativeFileUrl(workspace, filePath.trim());
+			if (savedMonacoPath) {
+				await runIdeWillSaveParticipants(savedMonacoPath);
+			}
 			// info 内容真相源：分组布局直接读 tab 共享模型缓冲（vscode textFileEditorModel 语义），
-			// info 单值缓冲仅作无组布局回退；二者不一致时以模型为准
+			// info 单值缓冲仅作无组布局回退；二者不一致时以模型为准（参与链改写后读最新缓冲）
 			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? editorValue;
 			// info 保存前对账磁盘：磁盘内容偏离基线说明被外部/模型改写，需用户确认强制覆盖
 			const baseline = activeTabId ? getEditorDiskBaseline(activeTabId) : undefined;
@@ -602,6 +610,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setOpenTabs((prev) =>
 				prev.map((tab) => (tab.id === activeTabId ? { ...tab, dirty: false, draft: undefined } : tab))
 			);
+			// info 广播官方 didSave 事件（工作区文件保存换算 file:// 串，与扩展侧文档标识一致）
+			if (savedMonacoPath) {
+				void notifyIdeDocumentSaved(savedMonacoPath);
+			}
 			setSaveToastKey((k) => k + 1);
 			setSaveToastVisible(true);
 			setTimeout(() => setSaveToastVisible(false), 1900);
@@ -640,6 +652,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		confirmStaleOverwrite,
 		folders,
 		readonlyGlobs,
+		workspace,
 		t,
 	]);
 
@@ -1065,7 +1078,12 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		saveInProgressRef.current = true;
 		setSaveInProgress(true);
 		try {
-			// info 内容真相源：分组布局读共享模型缓冲，无模型回退 legacy draft
+			// info 官方 onWillSave 参与链：保存并关闭链路与 Ctrl+S 同契约（熔断后继续写盘）
+			const willSavePath = workspaceRelativeFileUrl(workspace, targetPath);
+			if (willSavePath) {
+				await runIdeWillSaveParticipants(willSavePath);
+			}
+			// info 内容真相源：分组布局读共享模型缓冲，无模型回退 legacy draft（参与链改写后读最新缓冲）
 			const contentToSave = resolveGroupModel?.(tabId)?.getValue() ?? tab.draft ?? '';
 			/** 共享写盘核心结果（写盘 + 保存版本登记 + 磁盘基线更新） */
 			const saveResult = await saveFileCore({
@@ -1090,6 +1108,10 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			setOpenTabs((prev) =>
 				prev.map((t2) => (t2.id === tabId ? { ...t2, dirty: false, draft: undefined } : t2))
 			);
+			// info 广播官方 didSave 事件（保存并关闭链路与 Ctrl+S 同契约）
+			if (willSavePath) {
+				void notifyIdeDocumentSaved(willSavePath);
+			}
 			// info 关闭的是当前激活页时，同步编辑器内容到落盘值，避免关闭后下一页加载前闪现旧内容
 			if (tabId === activeTabId) {
 				setEditorValue(contentToSave);
@@ -1118,6 +1140,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		resolveGroupModel,
 		onTabSaved,
 		readonlyGlobs,
+		workspace,
 		t,
 	]);
 

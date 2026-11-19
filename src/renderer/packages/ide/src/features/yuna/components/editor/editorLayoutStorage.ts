@@ -5,17 +5,19 @@
 
 import { readLocal, writeLocal } from '../../utils/localStore';
 import { deserializeGrid, type ISerializedGrid } from './grid/gridSerialization';
+import type {
+	SavedEditorGroup,
+	SavedEditorLayout,
+	SavedEditorLayoutV1,
+} from './editorLayoutStorageV2';
+import { migrateLayoutV1ToV2, sanitizeGroupExtendedFields } from './editorLayoutStorageV2';
+
+/** v2 类型与迁移/净化转发导出（既有 import 路径兼容） */
+export type { SavedEditorGroup, SavedEditorLayout, SavedEditorLayoutV1 } from './editorLayoutStorageV2';
+export { migrateLayoutV1ToV2 } from './editorLayoutStorageV2';
 
 /** 持久化键前缀（窗口本地态，不进主进程；实际键按工作区根拼接隔离） */
 export const EDITOR_LAYOUT_KEY = 'yuna:editor-layout-v1';
-
-/** 持久化的布局状态：网格 + 组成员 + 活动组 */
-export interface SavedEditorLayout {
-	version: 1;
-	grid: ISerializedGrid;
-	activeGroupId: string;
-	groups: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>;
-}
 
 /** 净化用最小树节点（与序列化结构同构，叶/分支皆可为根） */
 type SanitizeLeaf = { type: 'leaf'; id: string; size: number };
@@ -61,6 +63,7 @@ function countLeaves(node: SanitizeNode): number {
  * 合法布局中叶 id 唯一且每个叶都有组数据（保存时 grid 与 groups 原子同写），
  * 故叶 id 重复（全部剔除）与无组数据的孤儿叶均视为脏数据从网格剔除；
  * 剔除后无剩余叶或组数据为空 → 返回 null（调用方回落单组）。
+ * 组条目形状泛型：v1（id/tabIds/activeTabId/mru）与 v2（含扩展字段）同走本净化。
  */
 export function sanitizeSavedLayout<T extends { id: string; tabIds: string[] }>(
 	grid: ISerializedGrid,
@@ -126,12 +129,13 @@ export function sanitizeSavedLayout<T extends { id: string; tabIds: string[] }>(
  * 恢复快照幽灵 tabId 剪除：过滤无法补建实体的引用（git 虚拟文档仅内存、不可解析 id 等），
  * 并丢弃因此变空的组（与保存侧空组过滤同语义，防幽灵引用令组永久判非空、空白组无法自动回收）。
  * 活动 tab 失效时回退组内最后一个存活 tab，mru 同步过滤；全部组被剪空返回空数组（调用方回落全新单组）。
+ * 组条目泛型透传：v2 扩展字段（preview/pinned/sticky/locked）原样保留，不因剪除降级丢失。
  */
-export function pruneSnapshotGhostTabs(
-	groups: SavedEditorLayout['groups'],
+export function pruneSnapshotGhostTabs<T extends { id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>(
+	groups: T[],
 	isAliveTabId: (tabId: string) => boolean
-): SavedEditorLayout['groups'] {
-	const pruned: SavedEditorLayout['groups'] = [];
+): T[] {
+	const pruned: T[] = [];
 
 	// info 逐组过滤成员：无存活成员的组不保留（空组不进恢复态）
 	for (const g of groups) {
@@ -143,7 +147,13 @@ export function pruneSnapshotGhostTabs(
 		const activeTabId = g.activeTabId != null && tabIds.includes(g.activeTabId)
 			? g.activeTabId
 			: tabIds[tabIds.length - 1];
-		pruned.push({ id: g.id, tabIds, activeTabId, mru: g.mru.filter((tid) => tabIds.includes(tid)) });
+		pruned.push({
+			...g,
+			id: g.id,
+			tabIds,
+			activeTabId,
+			mru: g.mru.filter((tid) => tabIds.includes(tid)),
+		});
 	}
 
 	return pruned;
@@ -163,8 +173,8 @@ export function editorLayoutStorageKeyFor(workspaceRoot: string | null | undefin
 	return key ? `${EDITOR_LAYOUT_KEY}:${key}` : null;
 }
 
-/** 保存布局（覆盖写） */
-export function saveEditorLayout(storageKey: string, state: SavedEditorLayout): void {
+/** 保存布局（覆盖写）：v1/v2 均可入盘（迁移发生在恢复侧，盘上数据形态与写入时一致） */
+export function saveEditorLayout(storageKey: string, state: SavedEditorLayout | SavedEditorLayoutV1): void {
 	try {
 		writeLocal(storageKey, JSON.stringify(state));
 	} catch {
@@ -172,27 +182,52 @@ export function saveEditorLayout(storageKey: string, state: SavedEditorLayout): 
 	}
 }
 
-/** 读取布局；无数据/版本不符/结构非法/解析失败返回 null；脏数据净化后返回 */
+/**
+ * v2 布局净化入口：网格叶净化（复用 v1 净化规则）+ 组扩展字段净化。
+ * v1 legacy 组条目（无扩展字段）同走本入口：扩展字段按缺失处理（undefined → 过滤后为空集合）。
+ */
+export function sanitizeSavedLayoutV2<T extends { id: string; tabIds: string[] }>(
+	grid: ISerializedGrid,
+	groups: T[],
+	activeGroupId: string
+): { grid: ISerializedGrid; groups: SavedEditorGroup[]; activeGroupId: string } | null {
+	const base = sanitizeSavedLayout(grid, groups, activeGroupId);
+	if (!base) return null;
+	return {
+		grid: base.grid,
+		groups: sanitizeGroupExtendedFields(base.groups),
+		activeGroupId: base.activeGroupId,
+	};
+}
+
+/** 读取布局；无数据/结构非法/解析失败返回 null；v1 数据迁移到 v2 后返回 */
 export function loadEditorLayout(storageKey: string): SavedEditorLayout | null {
 	try {
 		const raw = readLocal(storageKey);
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as Partial<SavedEditorLayout> | null;
-		if (!parsed || parsed.version !== 1) return null;
-		if (typeof parsed.activeGroupId !== 'string' || parsed.activeGroupId.length === 0) return null;
-		if (!Array.isArray(parsed.groups)) return null;
-		const grid = deserializeGrid(parsed.grid);
+		// info 版本迁移先于结构校验：v1 快照补扩展字段后与 v2 同链路校验
+		const migrated = migrateLayoutV1ToV2(parsed as SavedEditorLayoutV1 | SavedEditorLayout | null);
+		if (!migrated) return null;
+		if (typeof migrated.activeGroupId !== 'string' || migrated.activeGroupId.length === 0) return null;
+		if (!Array.isArray(migrated.groups)) return null;
+		const grid = deserializeGrid(migrated.grid);
 		if (!grid) return null;
-		const groups = parsed.groups.filter(
-			(g): g is SavedEditorLayout['groups'][number] =>
+		const groups = migrated.groups.filter(
+			(g): g is SavedEditorGroup =>
 				typeof g?.id === 'string' &&
 				Array.isArray(g?.tabIds) &&
 				g.tabIds.every((t) => typeof t === 'string')
 		);
-		// 净化历史脏数据（叶 id 重复/孤儿叶）：不可恢复时返回 null 回落单组
-		const sanitized = sanitizeSavedLayout(parsed.grid as ISerializedGrid, groups, parsed.activeGroupId);
+		// 净化历史脏数据（叶 id 重复/孤儿叶/悬空引用）：不可恢复时返回 null 回落单组
+		const sanitized = sanitizeSavedLayoutV2(migrated.grid as ISerializedGrid, groups, migrated.activeGroupId);
 		if (!sanitized) return null;
-		return { version: 1, grid: sanitized.grid, groups: sanitized.groups, activeGroupId: sanitized.activeGroupId };
+		return {
+			version: 2,
+			grid: sanitized.grid,
+			groups: sanitized.groups,
+			activeGroupId: sanitized.activeGroupId,
+		};
 	} catch {
 		// 损坏数据：清空并回落单组
 		try {

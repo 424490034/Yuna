@@ -347,6 +347,12 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 		[run, shell, rk]
 	);
 
+	/** 切换远程分支（已有跟踪本地分支则切本地，否则建立本地跟踪分支） */
+	const checkoutRemoteBranch = useCallback(
+		(name: string) => run(() => shell!.invoke('git:checkoutRemoteBranch', name, rk) as Promise<GitRunResult>),
+		[run, shell, rk]
+	);
+
 	/** 新建并切换分支 */
 	const createBranch = useCallback(
 		(name: string) => run(() => shell!.invoke('git:createBranch', name, rk) as Promise<GitRunResult>),
@@ -491,6 +497,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			requestDeleteBranch,
 			renameBranch,
 			checkoutBranch,
+			checkoutRemoteBranch,
 			createBranch,
 			mergeBranch,
 			rebaseBranch,
@@ -504,7 +511,7 @@ export function useScmWriteActions(params: UseScmWriteActionsParams) {
 			revertCommit,
 			mergeInfo,
 		}),
-		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, addToGitignore, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
+		[busy, pendingDanger, abort, continueOperation, abortOperation, stageFile, unstage, unstageAll, discardFile, discardFolder, discardAll, discardFiles, discardUntracked, addToGitignore, stageAll, stageFiles, unstageFiles, pull, fetch, push, sync, undoCommit, commit, commitOptions, deleteBranch, requestDeleteBranch, renameBranch, checkoutBranch, checkoutRemoteBranch, createBranch, mergeBranch, rebaseBranch, stashList, stash, stashPop, stashDrop, confirmDanger, cancelDanger, cherryPick, revertCommit, mergeInfo]
 	);
 }
 

@@ -13,6 +13,7 @@ import {
   resolveIdeProviderProxy,
   resolveIdeProviderFetch,
 } from '../ideProviderProxyStore';
+import { systemProxyFetch } from '../../../observability/customFetch';
 
 /** 代理环境变量链键集合（每例前置清理、afterAll 还原，防宿主机 env 污染判定） */
 const PROXY_ENV_KEYS = [
@@ -104,6 +105,20 @@ describe('resolveIdeProviderProxy', () => {
     writeGlobalProxy({ enabled: true, url: 'http://global:1', noProxy: '' });
     const resolved = resolveIdeProviderProxy({ mode: 'custom', url: 'socks5://c:1080' });
     expect(resolved?.url).toBe('socks5://c:1080');
+  });
+
+  it('全局关闭但开启跟随系统代理 → 返回系统代理标记（压过环境变量）', () => {
+    writeGlobalProxy({ enabled: false, url: '', noProxy: '', useSystemProxy: true });
+    process.env.HTTPS_PROXY = 'http://env-https:1';
+    const resolved = resolveIdeProviderProxy(undefined);
+    expect(resolved).not.toBeNull();
+    expect(resolved?.enabled).toBe(false);
+    expect(resolved?.useSystemProxy).toBe(true);
+  });
+
+  it('none 覆盖压过跟随系统代理', () => {
+    writeGlobalProxy({ enabled: false, url: '', noProxy: '', useSystemProxy: true });
+    expect(resolveIdeProviderProxy({ mode: 'none' })).toBeNull();
   });
 
   it('none 覆盖直连（全局开启也无效）', () => {
@@ -241,6 +256,12 @@ describe('resolveIdeProviderFetch', () => {
     writeGlobalProxy({ enabled: false, url: '', noProxy: '' });
     const result = await resolveIdeProviderFetch(undefined, fallback);
     expect(result).toBe(fallback);
+  });
+
+  it('开启跟随系统代理时返回系统代理 fetch', async () => {
+    writeGlobalProxy({ enabled: false, url: '', noProxy: '', useSystemProxy: true });
+    const result = await resolveIdeProviderFetch(undefined, fallback);
+    expect(result).toBe(systemProxyFetch);
   });
 
   it('启用代理时返回可调用的代理 fetch（非 fallback 引用）', async () => {

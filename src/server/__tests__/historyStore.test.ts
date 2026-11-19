@@ -6,7 +6,25 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import type { HistoryRecord } from '../core/history';
 import type { TaskDto } from '../core/types';
-import { createHistoryStore } from '../history/historyStore';
+import {
+  FileHistoryStore,
+  createHistoryStore,
+} from '../history/historyStore';
+
+/** 测试创建的存储实例 */
+const stores: Array<ReturnType<typeof createHistoryStore>> = [];
+
+/**
+ * 创建并跟踪历史存储
+ * @param filePath 历史文件路径
+ * @param maxRecords 最大保留条数
+ * @returns 历史存储
+ */
+const createStore = (filePath: string, maxRecords: number) => {
+  const store = createHistoryStore(filePath, maxRecords);
+  stores.push(store);
+  return store;
+};
 
 /** 构造任务快照 */
 const createTask = (gid: string): TaskDto => ({
@@ -42,16 +60,18 @@ describe('history store', () => {
   });
 
   afterEach(async () => {
+    stores.forEach((store) => store.close());
+    stores.length = 0;
     await fs.rm(root, { recursive: true, force: true });
   });
 
   it('文件不存在时返回空历史', async () => {
-    const store = createHistoryStore(filePath, 10);
+    const store = createStore(filePath, 10);
     expect(await store.read()).toEqual([]);
   });
 
   it('写入后可读取历史记录', async () => {
-    const store = createHistoryStore(filePath, 10);
+    const store = createStore(filePath, 10);
     const records = [createRecord('a', 1), createRecord('b', 2)];
     await store.write(records);
 
@@ -61,7 +81,7 @@ describe('history store', () => {
   });
 
   it('限制最大保留条数', async () => {
-    const store = createHistoryStore(filePath, 2);
+    const store = createStore(filePath, 2);
     await store.write([
       createRecord('a', 1),
       createRecord('b', 2),
@@ -77,8 +97,8 @@ describe('history store', () => {
   it('忽略非法 JSON 与非法记录', async () => {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, '{ not-json', 'utf8');
-    const store = createHistoryStore(filePath, 10);
-    expect(await store.read()).toEqual([]);
+    const fileStore = new FileHistoryStore(filePath, 10);
+    expect(await fileStore.read()).toEqual([]);
 
     await fs.writeFile(
       filePath,
@@ -91,13 +111,13 @@ describe('history store', () => {
       }),
       'utf8',
     );
-    expect((await store.read()).map((record) => record.task.gid)).toEqual([
+    expect((await fileStore.read()).map((record) => record.task.gid)).toEqual([
       'b',
     ]);
   });
 
   it('删除单条记录与清空历史', async () => {
-    const store = createHistoryStore(filePath, 10);
+    const store = createStore(filePath, 10);
     await store.write([createRecord('a', 1), createRecord('b', 2)]);
 
     await store.remove('a');

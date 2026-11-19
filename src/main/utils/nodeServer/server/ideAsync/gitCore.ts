@@ -346,6 +346,26 @@ export function buildCreateBranchArgs(branchName: string, startPoint?: string | 
   return startPoint ? ['switch', '-c', branchName, startPoint] : ['switch', '-c', branchName];
 }
 
+/**
+ * 从 `git for-each-ref`（本地分支 + upstream）输出中挑选跟踪指定远程引用的本地分支
+ * 行格式：`<本地分支>\t<upstream>`；无匹配返回 undefined（与 VS Code findTrackingBranches 语义一致）
+ */
+export function parseTrackingLocalBranch(
+  out: string,
+  remoteRef: string,
+): string | undefined {
+  for (const line of out.split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
+    const [name = '', upstream = ''] = line.split('\t');
+    if (name && upstream.trim() === remoteRef) {
+      return name.trim();
+    }
+  }
+  return undefined;
+}
+
 /** `git branch --list` 输出解析：星标提取当前分支，排除 detached 行（"(HEAD detached …)"） */
 export function parseBranchList(out: string): {
   branches: string[];

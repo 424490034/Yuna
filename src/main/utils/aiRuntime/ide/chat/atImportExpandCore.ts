@@ -15,6 +15,9 @@ import { collectLineRefs, splitFenceSegments } from './atImportCore';
 /** 递归展开深度上限（超出后引用保留原 token 不再内联） */
 export const AT_IMPORT_MAX_DEPTH = 5;
 
+/** 单个顶层文档成功展开引用总数上限（防指数扇出撑爆输出预算） */
+export const AT_IMPORT_MAX_EXPANSIONS = 256;
+
 /** 单个被引用文件的内容上限（字符；与本仓 @ 引用内联单文件上限同值） */
 export const AT_IMPORT_FILE_MAX_CHARS = 60_000;
 
@@ -30,13 +33,15 @@ export interface ExpandAtImportsOptions {
   sourcePath?: string;
 }
 
-/** 展开上下文（reader + 上限 + 共享 visited 环路防护集 + 告警收集） */
+/** 展开上下文（reader + 上限 + 共享 visited 环路防护集 + 展开预算 + 告警收集） */
 interface ExpandCtx {
   reader: (absPath: string) => string | null;
   maxDepth: number;
   maxFileChars: number;
   home: string;
   visited: Set<string>;
+  /** 剩余展开预算（每成功展开一个引用递减；耗尽后引用保留原 token） */
+  expansionBudget: { remaining: number };
   warnings: string[];
 }
 
@@ -79,12 +84,18 @@ function resolveAndExpandRef(
     ctx.warnings.push(`@import 展开深度超限: ${refPath}`);
     return null;
   }
+  // info 展开预算封顶：耗尽后引用保留原 token 并告警（防扇出指数膨胀）
+  if (ctx.expansionBudget.remaining <= 0) {
+    ctx.warnings.push(`@import 展开预算耗尽: ${refPath}`);
+    return null;
+  }
   const raw = ctx.reader(abs);
   if (raw === null) {
     // info 缺失/不可读：返回 null 由调用方保留原 @path token（不产生占位文案进提示词）
     return null;
   }
   ctx.visited.add(key);
+  ctx.expansionBudget.remaining -= 1;
   let content = raw;
   if (content.length > ctx.maxFileChars) {
     ctx.warnings.push(`@import 单文件超限截断: ${refPath}`);
@@ -146,6 +157,7 @@ export function expandAtImports(
     maxFileChars: options.maxFileChars ?? AT_IMPORT_FILE_MAX_CHARS,
     home: options.home ?? os.homedir(),
     visited: new Set(),
+    expansionBudget: { remaining: AT_IMPORT_MAX_EXPANSIONS },
     warnings: [],
   };
   // info 源文件注册进 visited（防自引用：导入链回到源文件时保留原 token）

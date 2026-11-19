@@ -42,10 +42,10 @@ describe('能力工具提示词资源', () => {
 			'init_scripts',
 			'downloads',
 			'user_agent',
-			'ignore_https_errors',
-			'allow_file_access',
+			'insecure',
 			'persist',
-			'cdp_url',
+			'argv',
+			'target',
 			'relay',
 		]) {
 			expect(text).toContain(param);

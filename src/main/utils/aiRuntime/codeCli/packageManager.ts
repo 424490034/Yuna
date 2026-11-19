@@ -26,6 +26,7 @@ import { AIControlModel } from '../../nodeServer/store/ai/control';
 import { isInChina } from '../inference/regionUtils';
 import { resolveDownloadProxy, resolveDownloadProxyEnvOverrides } from '../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../core/downloadProxyFetch';
+import { downloadToFile as downloadFileWithResume } from '../inference/resilientDownload';
 import { findRuntimeDependents } from '../../binary/depsModel';
 import {
   getMiseExecutablePath,
@@ -468,7 +469,15 @@ function getNativeBinaryPlatformKey(): string {
 
 // info 下载文件到本地（跟随重定向，非 200 抛错）
 async function downloadToFile(url: string, destPath: string): Promise<void> {
-  // info 本地下载代理启用时走代理 fetch（支持 http/https/socks 与绕过规则）
+  // info Electron 运行时统一走下载中心/代理下载链路（含重试、镜像与续传）
+  const inElectron = Boolean(
+    (process as unknown as { versions?: { electron?: string } }).versions?.electron,
+  );
+  if (inElectron) {
+    await downloadFileWithResume({ urls: [url], dest: destPath });
+    return;
+  }
+  // info 纯 Node/测试环境保留原有 HTTPS 下载（测试可注入 https 桩）
   const proxy = resolveDownloadProxy();
   if (proxy.enabled && proxy.url) {
     const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);

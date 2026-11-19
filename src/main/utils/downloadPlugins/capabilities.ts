@@ -222,8 +222,16 @@ const createNotify = (
  * 创建受控 HTTP 能力
  * @returns HTTP 接口
  */
-const createHttp = (): DownloadPluginHttpApi => ({
-  request: performSandboxHttp,
+const createHttp = (
+  manifest: DownloadPluginManifest,
+): DownloadPluginHttpApi => ({
+  request: (request) =>
+    manifest.builtin
+      ? performSandboxHttp(request)
+      : performSandboxHttp(request, {
+          hostPermissions: manifest.hostPermissions ?? [],
+          enforce: true,
+        }),
 });
 
 /** Maximum text size accepted by crypto helpers */
@@ -328,7 +336,7 @@ export const createPluginCapabilities = (
     capabilities.notify = createNotify(manifest.id, host);
   }
   if (permissions.has('http')) {
-    capabilities.http = createHttp();
+    capabilities.http = createHttp(manifest);
   }
   if (permissions.has('crypto')) {
     capabilities.crypto = createPluginCrypto();

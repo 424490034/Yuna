@@ -58,6 +58,34 @@ describe('插件权限模型', () => {
     expect(requiresPermissionConfirmation(diff)).toBe(true);
   });
 
+  it('信任面差异包含网络作用域与风险等级', () => {
+    const previous = buildConsentSnapshot(
+      createManifest({
+        hostPermissions: ['https://example.com/api/*'],
+      }),
+    );
+    const next = buildConsentSnapshot(
+      createManifest({
+        hostPermissions: [
+          'https://example.com/api/*',
+          'https://*.example.com/*',
+          '<all_urls>',
+        ],
+      }),
+    );
+    const diff = diffConsentSnapshots(previous, next);
+    expect(diff.hostPermissionsAdded).toEqual([
+      '<all_urls>',
+      'https://*.example.com/*',
+    ]);
+    expect(diff.hostPermissionsRemoved).toEqual([]);
+    expect(diff.hostPermissionRiskChanged).toEqual({
+      from: 'low',
+      to: 'high',
+    });
+    expect(requiresPermissionConfirmation(diff)).toBe(true);
+  });
+
   it('无新增信任面时不需要二次确认', () => {
     const snapshot = buildConsentSnapshot(createManifest());
     expect(

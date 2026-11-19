@@ -1,3 +1,4 @@
+import { assertUrlAllowedByHostPermissions } from '../external/hostPermissions';
 import type {
   DownloadPluginHttpRequest,
   DownloadPluginHttpResponse,
@@ -65,13 +66,23 @@ const readLimitedBody = async (
   };
 };
 
+/** HTTP 网络作用域策略 */
+export interface SandboxHttpScope {
+  /** 清单声明的网络作用域 */
+  hostPermissions: ReadonlyArray<string>;
+  /** 是否强制执行作用域校验 */
+  enforce: boolean;
+}
+
 /**
  * 执行受控 HTTP 请求
  * @param request 请求参数
+ * @param scope 网络作用域策略
  * @returns HTTP 响应
  */
 export const performSandboxHttp = async (
   request: DownloadPluginHttpRequest,
+  scope?: SandboxHttpScope,
 ): Promise<DownloadPluginHttpResponse> => {
   const controller = new AbortController();
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -84,6 +95,12 @@ export const performSandboxHttp = async (
 
     for (let redirectCount = 0; ; redirectCount += 1) {
       await assertPublicHttpUrl(currentUrl.href);
+      if (scope?.enforce) {
+        assertUrlAllowedByHostPermissions(
+          scope.hostPermissions,
+          currentUrl,
+        );
+      }
       const response = await fetch(currentUrl, {
         method,
         headers: requestHeaders,

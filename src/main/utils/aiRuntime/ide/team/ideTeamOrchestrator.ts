@@ -72,15 +72,19 @@ import {
   withLlmTransportRetry,
 } from '../../core/llmTransportCore';
 import {
-  normalizeInteractionInput,
   waitPlanQuestion,
   waitUserInput,
 } from '../chat/agentInteractionCore';
 import {
-  REQUEST_USER_INPUT_DESCRIPTION,
-  requestUserInputInputSchema,
-  type RequestUserInputToolInput,
-} from '../chat/userInputToolSchema';
+  ASK_NO_NAMED_CONTROLS_ERROR,
+  ASK_TOOL_DESCRIPTION,
+  askInputSchema,
+  formatAskResult,
+  type AskToolInput,
+} from '../chat/askToolSchema';
+import { resolveAskFormMedia } from '../chat/askFormMedia';
+import { readAskSettings } from '../chat/askSettings';
+import { parseAskForm } from '../../../../../shared/ide/askForm/parse';
 import { normalizePlanQuestionArgs } from '../chat/planDraftCore';
 import {
   buildEscalateAnswerPrompt,
@@ -1035,23 +1039,29 @@ async function runLeadPlanningWithClarification(
     // info 每轮工具集：只读探查 + （非最终轮）澄清提问；最终轮保留只读、移除提问强制产出计划
     const planToolSet: Record<string, unknown> = { ...readOnlyTools };
     if (!isFinalRound) {
-      // info 结构化提问工具（planner 工具池 request_user_input：1-3 问带选项，与 ask_plan_question 并用）
-      planToolSet['request_user_input'] = aiTool({
-        description: REQUEST_USER_INPUT_DESCRIPTION,
-        inputSchema: requestUserInputInputSchema,
-        execute: async (input: RequestUserInputToolInput): Promise<string> => {
-          const normalized = normalizeInteractionInput(input);
-          if (!normalized.ok) {
-            return `error: ${normalized.error}`;
+      // info ask 表单工具（planner 工具池：HTML 表单提问，与 ask_plan_question 并用）
+      planToolSet['ask'] = aiTool({
+        description: ASK_TOOL_DESCRIPTION,
+        inputSchema: askInputSchema,
+        execute: async (input: AskToolInput): Promise<string> => {
+          const rawForm = parseAskForm(input.html);
+          const named = rawForm.fields.filter((field) => field.name);
+          if (named.length === 0) {
+            return ASK_NO_NAMED_CONTROLS_ERROR;
           }
-          // info 挂起等渲染层 respond（user_input_request 事件下发）；中止抛 AbortError 由外层捕获；
-          // info teamRoleScope 必带（requestUserInputTool emitExtras）：缺失会被渲染层
-          // info 落到根对话框而非团队工作流卡片（lead 作用域）
+          // info 图片与内联 SVG 统一解析成数据 URL，渲染层无需读取本地文件
+          const form = await resolveAskFormMedia(rawForm, {
+            cwd: ctx.workspaceRoot ?? process.cwd(),
+            signal: ctx.controller.signal,
+          });
+          // info 由渲染层提交，user_input_request 事件下发；这里阻止 AbortError 向上冒泡
+          // info teamRoleScope 回传：ask 事件附带角色域，字段缺失会被渲染层
+          // info 归到普通对话（否则团队共享会话片段由 lead 发起）
           const leadScope = buildRoleScope(lead, '', 'lead');
-          return waitUserInput({
+          const submission = await waitUserInput({
             threadId: ctx.record.threadId,
             signal: ctx.controller.signal,
-            // info 身份透传：渲染层卡片标题显示真实发起者（lead 名称）
+            // info 透传到渲染层卡片，用于展示真实的提问者（lead 名称）
             agentId: lead.id,
             agentTitle: lead.name || 'Team Lead',
             emit: (req) =>
@@ -1059,16 +1069,14 @@ async function runLeadPlanningWithClarification(
                 type: 'user_input_request',
                 threadId: ctx.record.threadId,
                 teamRoleScope: leadScope,
-                request: {
-                  requestId: req.requestId,
-                  agentId: req.agentId,
-                  agentTitle: req.agentTitle,
-                  questions: req.questions,
-                  createdAt: req.createdAt,
-                },
+                request: req,
               }),
-            questions: normalized.questions,
+            html: input.html,
+            form,
+            // info 团队规划器按设置超时，0=关闭
+            decisionTimeoutMs: readAskSettings().timeoutMs,
           });
+          return formatAskResult(submission);
         },
       });
       planToolSet['ask_plan_question'] = aiTool({

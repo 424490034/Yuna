@@ -173,7 +173,7 @@ describe('useScmRepositoriesActions 分支操作', () => {
 });
 
 describe('useScmRepositoriesActions 远端分支', () => {
-	it('无同名本地分支时从远端引用新建跟踪分支', async () => {
+	it('检出远端分支统一交给主进程按跟踪语义处理', async () => {
 		const invoke = makeShell();
 		const { result } = renderRemoteActions(invoke);
 		const actions = result.current.actions as unknown as RefOpsActions;
@@ -183,29 +183,26 @@ describe('useScmRepositoriesActions 远端分支', () => {
 		});
 		await waitFor(() => {
 			expect(invoke).toHaveBeenCalledWith(
-				'git:createBranch',
-				'feature/x',
-				'main',
+				'git:checkoutRemoteBranch',
 				'origin/feature/x',
+				'main',
 			);
 		});
 	});
 
-	it('存在同名本地分支时直接切换检出', async () => {
-		const invoke = makeShell(['feature/x']);
-		const { result } = renderRemoteActions(invoke, true);
-
-		await waitFor(() => {
-			const group = result.current.byRoot.main?.find((item) => item.id === 'branches');
-			expect(group?.items.map((item) => item.label)).toEqual(['feature/x']);
-		});
+	it('空引用不派发检出', () => {
+		const invoke = makeShell();
+		const { result } = renderRemoteActions(invoke);
 		const actions = result.current.actions as unknown as RefOpsActions;
+
 		act(() => {
-			actions.onCheckoutRemoteBranch('main', 'origin/feature/x');
+			actions.onCheckoutRemoteBranch('main', '');
 		});
-		await waitFor(() => {
-			expect(invoke).toHaveBeenCalledWith('git:checkoutBranch', 'feature/x', 'main');
-		});
+		expect(invoke).not.toHaveBeenCalledWith(
+			'git:checkoutRemoteBranch',
+			'',
+			'main',
+		);
 	});
 
 	it('删除远端分支先挂起确认，确认后调用 RPC 并刷新状态', async () => {

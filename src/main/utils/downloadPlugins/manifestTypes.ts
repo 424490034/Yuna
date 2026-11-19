@@ -118,6 +118,12 @@ export interface DownloadPluginCommand {
   description?: string;
 }
 
+/** 下载插件引擎约束 */
+export interface DownloadPluginEngines {
+  /** 兼容的宿主版本 semver 范围 */
+  yuna?: string;
+}
+
 /** 下载插件清单 */
 export interface DownloadPluginManifest {
   /** 插件唯一标识 */
@@ -144,6 +150,10 @@ export interface DownloadPluginManifest {
   config: DownloadPluginConfigField[];
   /** 外部插件清单版本 */
   apiVersion?: number;
+  /** 引擎兼容约束 */
+  engines?: DownloadPluginEngines;
+  /** 网络作用域（http 能力按 scheme/host/path 限制） */
+  hostPermissions?: string[];
   /** 声明式规则 */
   rules?: DownloadPluginDeclarativeRule[];
   /** 脚本入口相对路径 */

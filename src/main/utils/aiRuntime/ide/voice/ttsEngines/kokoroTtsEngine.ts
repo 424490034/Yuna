@@ -5,6 +5,8 @@
  * - 模型未安装时抛 LOCAL_TTS_NOT_READY，由调度层回退系统语音；
  * - 文本按句子分片串行合成，首片合成完成即开始播放，后续分片边播边合成；
  * - 合成与播放严格串行，后到请求排队；
+ * - 有 PCM 订阅者时优先走连续 PCM，推送失败立即回退 WAV 分片；
+ * - 合成结果按 voice/rate/volume/text 写入缓存，命中时跳过模型加载与推理；
  * - 音色与语速由入口 profile 解析后注入，引擎不读取设置。
  */
 
@@ -20,9 +22,6 @@ import type { LocalTtsModelId } from '../../../../../../shared/ide/localVoiceMod
 import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
 import { loadTtsPipeline } from '../../../inference/localVoicePipeline';
 import { isLocalTtsModelReady } from '../localTtsReadiness';
-import { splitKokoroChunks } from './kokoroChunks';
-import { playWavFile, stopWavPlayback } from './playAudio';
-import { encodeWav, extractRawAudio } from './ttsWav';
 import {
   endPcmStream,
   hasPcmStreamClient,
@@ -30,6 +29,21 @@ import {
   startPcmStream,
   stopPcmStream,
 } from '../pcmStreamHub';
+import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
+import { splitKokoroChunks } from './kokoroChunks';
+import { playWavFile, stopWavPlayback } from './playAudio';
+import {
+  buildTtsCacheKey,
+  findTtsCache,
+  resolveTtsCacheDir,
+  storeTtsCache,
+} from './ttsCache';
+import {
+  DEFAULT_TTS_SAMPLE_RATE,
+  concatAudioSamples,
+  encodeWav,
+  extractRawAudio,
+} from './ttsWav';
 import {
   TtsEngineError,
   createAbortError,
@@ -69,6 +83,10 @@ export interface KokoroTtsEngineDeps {
     /** 停止流 */
     stop?: () => void;
   };
+  /** 合成缓存目录（缺省 userData/tts-cache） */
+  cacheDir?: () => string;
+  /** 缓存策略（缺省读取语音设置） */
+  cachePolicy?: () => TtsCachePolicy;
 }
 
 /** 已入队未播完的分片上限（控制临时文件与播放进程数） */
@@ -103,6 +121,8 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     end: deps.pcmStream?.end ?? endPcmStream,
     stop: deps.pcmStream?.stop ?? stopPcmStream,
   };
+  const cacheDir = deps.cacheDir ?? resolveTtsCacheDir;
+  const cachePolicy = deps.cachePolicy ?? resolveTtsCachePolicy;
   /** 停止序号：仅 stop 递增，用于丢弃在途与已排队的任务 */
   let stopEpoch = 0;
   /** 串行链：保证同一时刻只有一次合成与播放 */
@@ -133,6 +153,30 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     if (epoch !== stopEpoch) {
       throw createAbortError();
     }
+    const voice = resolveKokoroVoice(profile.localTtsVoice);
+    const speed = rateToKokoroSpeed(profile.rate);
+    // info 缓存命中直接播放，跳过模型加载与推理
+    const policy = cachePolicy();
+    const cacheKey = policy.enabled
+      ? buildTtsCacheKey({
+          engine: 'local',
+          model: 'kokoro',
+          voice,
+          rate: profile.rate,
+          volume: profile.volume,
+          text: context.text,
+        })
+      : '';
+    const cached = policy.enabled
+      ? await findTtsCache(cacheKey, cacheDir())
+      : null;
+    if (cached) {
+      if (epoch !== stopEpoch) {
+        throw createAbortError();
+      }
+      await play(cached);
+      return;
+    }
     let pipeline: KokoroPipelineCallable;
     try {
       pipeline = await loadPipeline(profile.localTtsModel);
@@ -146,8 +190,10 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
         error,
       );
     }
-    const voice = resolveKokoroVoice(profile.localTtsVoice);
-    const speed = rateToKokoroSpeed(profile.rate);
+    /** 合成样本（缓存开关开启时收集） */
+    const collectedSamples: Float32Array[] = [];
+    /** 缓存音频采样率 */
+    let cacheSampleRate = DEFAULT_TTS_SAMPLE_RATE;
     /** 播放链：保证分片按合成顺序播放 */
     let playback: Promise<void> = Promise.resolve();
     /** 已入队未播完的分片（用于背压） */
@@ -169,9 +215,13 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
       }
       // info 音量在送入流前缩放，避让增益由渲染层单独处理
       const scale = Math.max(0, Math.min(100, profile.volume)) / 100;
-      const scaled = scale === 1 ? samples : samples.map((value) => value * scale);
-      produced += 1;
-      return pcmStream.push(scaled instanceof Float32Array ? scaled : Float32Array.from(scaled));
+      const scaled =
+        scale === 1 ? samples : Float32Array.from(samples, (value) => value * scale);
+      const pushed = pcmStream.push(scaled);
+      if (pushed) {
+        produced += 1;
+      }
+      return pushed;
     };
 
     /** 写入一个分片并排入播放链 */
@@ -207,6 +257,26 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
       pendingPlays.push(playback.catch(() => undefined));
     };
 
+    /** 将本轮合成结果写入缓存（失败不影响播放） */
+    const persistCache = (): Promise<string | null> => {
+      if (!policy.enabled || collectedSamples.length === 0) {
+        return Promise.resolve(null);
+      }
+      const merged = concatAudioSamples(collectedSamples);
+      if (merged.length === 0) {
+        return Promise.resolve(null);
+      }
+      const cacheFilePath = path.join(
+        tempDir(),
+        `kokoro-cache-${randomUUID()}.wav`,
+      );
+      return fs.promises
+        .writeFile(cacheFilePath, encodeWav(merged, cacheSampleRate, profile.volume))
+        .then(() => storeTtsCache(cacheKey, cacheFilePath, cacheDir(), policy.limitBytes))
+        .catch(() => null)
+        .finally(() => fs.promises.unlink(cacheFilePath).catch(() => undefined));
+    };
+
     try {
       for (const chunk of splitKokoroChunks(context.text)) {
         if (epoch !== stopEpoch) {
@@ -239,6 +309,10 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
           throw createAbortError();
         }
         const audio = extractRawAudio(result);
+        if (policy.enabled) {
+          collectedSamples.push(audio.samples);
+          cacheSampleRate = audio.sampleRate;
+        }
         // info 有订阅者时走连续 PCM；推送失败立即回退 WAV 分片
         if (usePcm && pushChunk(audio.samples, audio.sampleRate)) {
           continue;
@@ -259,11 +333,14 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
     if (produced === 0) {
       throw new TtsEngineError('LOCAL_TTS_FAILED', 'Kokoro 未返回音频');
     }
+    const cachePromise = persistCache();
     if (usePcm) {
       pcmStream.end();
+      await cachePromise;
       return;
     }
     try {
+      // info 播放与缓存导出并行，播放结束前不阻塞缓存落盘
       await playback;
     } catch (error) {
       if (epoch !== stopEpoch) {
@@ -274,6 +351,8 @@ export function createKokoroTtsEngine(deps: KokoroTtsEngineDeps = {}): TtsEngine
         `Kokoro 播放失败：${toErrorMessage(error)}`,
         error,
       );
+    } finally {
+      await cachePromise;
     }
     if (epoch !== stopEpoch) {
       throw createAbortError();

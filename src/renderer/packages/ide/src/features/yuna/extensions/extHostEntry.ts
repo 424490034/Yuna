@@ -85,6 +85,20 @@ import { installExtLanguageSelectorBridge } from './extLanguageSelectorBridge';
 // info 扩展图标字体补链：Node 磁盘注册使官方 joinPath 出 file:// 字体地址，http 页面拒绝加载
 // info （图标全成豆腐块）；须在扩展注册进宿主前以 http 地址预注册同 id 字体定义（先注册者胜）
 import { preloadExtensionIconFonts } from './extIconFontBridge';
+// info 编辑器实例桥：editorService fallback 回调（把「模型已解析但无编辑器展示」的资源路由到 IDE 打开链路）
+import { resolveIdeCodeEditor } from './extEditorServiceBridge';
+// info 文档保存契约桥：以可用实现替换官方 unsupported 文本文件服务桩（didSave/dirty 事件源）
+import { createExtDocumentSaveServiceOverride } from './extDocumentSaveBridge';
+// info WorkspaceEdit 落盘桥：以支持未打开文件落盘的实现替换 standalone bulkEdit 服务
+import { createExtWorkspaceEditServiceOverride } from './extWorkspaceEditBridge';
+// info Output 服务桥：内置通道注册 + 扩展通道本地落点 + 扩展宿主控制台双写（官方 output contribution 不可用时的等价链路）
+import { forwardConsoleToOutputChannel, getOutputServiceOverride } from './extOutputChannels';
+// info 视图服务桥：视图可见性/聚焦委托 IDE 面板宿主（官方 views 服务缺失时的等价实现）
+import { createExtViewsServiceOverride } from './extViewsServiceOverride';
+// info Webview 宿主：iframe 沙箱承载 createWebviewPanel / webviewView（官方 webview 服务缺失时的等价实现）
+import { createExtWebviewServiceOverride } from './extWebviewServiceOverride';
+// info 未命名文档兼容面：服务集合就绪后挂载模型服务（官方 $tryCreateDocument 依赖同步建模型）
+import { primeIdeUntitledModelService } from './extTextFileServiceCompat';
 
 /** 已安装扩展的登记信息（由主进程注册表提供） */
 export interface ExtInstalledDescriptor {
@@ -337,6 +351,28 @@ async function detectWebOnlyInstalledExtension(deps?: ExtHostBootstrapDeps): Pro
 }
 
 /**
+ * 扩展同步服务覆盖聚合（逐项隔离装配）：
+ * 输出/视图/Webview 三组覆盖各自 try/catch——单项装配异常仅告警降级，
+ * 不得拖垮扩展宿主 initialize（历史教训：文本文件服务缺少编码事件即导致整个宿主引导失败）。
+ */
+function collectExtSyncServiceOverrides(): Record<string, unknown> {
+  const overrides: Record<string, unknown> = {};
+  const groups: Array<{ name: string; create: () => Record<string, unknown> }> = [
+    { name: 'output', create: getOutputServiceOverride },
+    { name: 'views', create: createExtViewsServiceOverride },
+    { name: 'webview', create: createExtWebviewServiceOverride },
+  ];
+  for (const group of groups) {
+    try {
+      Object.assign(overrides, group.create());
+    } catch (error) {
+      console.warn(`[ext-host] ${group.name} 服务覆盖装配失败（降级继续，扩展宿主不受影响）:`, error);
+    }
+  }
+  return overrides;
+}
+
+/**
  * 初始化宿主服务（幂等；失败返回 false 而不抛出，避免拖垮 IDE 启动）。
  *
  * 传入 deps 时会把已保存的扩展配置投影进 vscode 用户配置（P6-2）。
@@ -364,8 +400,12 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 		// info 的扩展时才创建它；没有就整个不建——声明式内置扩展（无任何入口点）因此回到本地进程宿主，
 		// info 与官方桌面语义一致（官方桌面版也不会为它们拉起浏览器扩展宿主）。
 		// info Node 进程宿主模式才做此判定：Worker 宿主模式（extHostNode=0）下它是唯一宿主，必须启用。
-		const logInit = deps?.log ?? ((message: string) => console.log(message));
-		if (isNodeProcessHost()) {
+		const logInitRaw = deps?.log ?? ((message: string) => console.log(message));
+		// info 引导日志双写 Output 内置「Extension Host」通道（官方 MainThreadConsole 同源语义）
+		const logInit = (message: string) => {
+			forwardConsoleToOutputChannel('info', [message]);
+			logInitRaw(message);
+		};		if (isNodeProcessHost()) {
 			workerExtensionHostEnabled = await detectWebOnlyInstalledExtension(deps);
 			logInit(
 				`[ext-host] 浏览器扩展宿主：${
@@ -436,7 +476,11 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				// info 安装集无浏览器扩展时关闭它，避免为一个没人用的宿主拉起 iframe + worker
 				...getExtensionsServiceOverride({ enableWorkerExtensionHost: workerExtensionHostEnabled }),
 				...getModelServiceOverride(),
-				...getEditorServiceOverride(() => Promise.resolve(undefined)),
+				// info 编辑器实例桥：官方 wrapOpenEditor 在本仓编辑器集合找不到目标模型时调此 fallback，
+				// info 把「模型已解析但无编辑器展示」的资源路由到 IDE 既有 tab 打开链路（extEditorServiceBridge）。
+				// info IDE 的 monaco 实例与官方服务同源，已展示文件的 activeTextEditor/visibleTextEditors
+				// info /selection 等能力由官方 mainThreadDocumentsAndEditors 顾客自动生效
+				...getEditorServiceOverride(resolveIdeCodeEditor),
 				...getTextmateServiceOverride(),
 				...getExtThemeServiceOverride(),
 				...getLayoutServiceOverride(),
@@ -444,12 +488,31 @@ export async function ensureExtHostInitialized(deps?: ExtHostBootstrapDeps): Pro
 				// info 扩展存储与用户配置档案栈（tslf 激活依赖 setExtensionState；缺省即中断激活）
 				...getStorageServiceOverride(),
 				...getUserDataProfileServiceOverride(),
+				// info 文档保存契约桥：替换 missing-services 的 unsupported 文本文件服务桩（其 files 事件源
+				// info 不可达导致官方 mainThreadDocuments 顾客实例化失败、didSave/dirty 事件全部缺失），
+				// info 事件源单例与 IDE 保存链路通知共用同一对象（extDocumentSaveBridge）
+				...createExtDocumentSaveServiceOverride(),
+				// info WorkspaceEdit 落盘桥：替换 standalone 的 bulkEdit 服务（仅支持模型已存在的编辑），
+				// info 未打开文件经 IDE 既有 fs 通道读盘-改-写回（extWorkspaceEditBridge）
+				...createExtWorkspaceEditServiceOverride(),
+				// info Output 服务桥：内置通道（Git/TypeScript/Extension Host）注册 + 扩展通道本地登记落点，
+				// info 并把扩展宿主控制台输出双写进 Output 面板（官方 37.3.3 无 output contribution）
+				...collectExtSyncServiceOverrides(),
 			},
 			container,
 			Object.keys(proposedApiGrants).length > 0
 				? { productConfiguration: { extensionEnabledApiProposals: proposedApiGrants } }
 				: undefined
 		);
+		// info 未命名文档模型服务挂载：服务集合初始化后同步取 IModelService 交给文本文件服务兼容面
+		// info （extensions 的 openTextDocument({content}) / $tryCreateDocument 依赖同步建模型）
+		try {
+			const { StandaloneServices } = await import('@codingame/monaco-vscode-api');
+			const { IModelService } = await import('@codingame/monaco-vscode-api/vscode/vs/editor/common/services/model.service');
+			primeIdeUntitledModelService(StandaloneServices.get(IModelService));
+		} catch (error) {
+			console.warn('[ext-host] 未命名文档模型服务挂载失败（Untitled API 降级）:', error);
+		}
 		// info 语言选择器桥：须在 initialize 之后（取语言特性服务实例）且在任何扩展注册语言特性之前
 		// info 完成注册表包装，否则扩展按原始 languageId 声明的 provider 匹配不到本 IDE 的模型语言
 		await installExtLanguageSelectorBridge();

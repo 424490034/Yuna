@@ -38,6 +38,7 @@ jest.mock('../transport/index', () => ({
 }));
 
 import { McpClientRuntime } from '../McpClientRuntime';
+import { MCP_INTENT_FIELD } from '../mcpToolBridgeCore';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
 import type { McpCallToolResponse, McpContentPart, McpTool } from '../types';
@@ -73,6 +74,7 @@ interface McpClientRuntimeInternals {
   }>;
   activeToolCalls: Map<string, AbortController>;
   broadcastToolCallProgress: (payload: { callId: string; progress: number }) => Promise<void>;
+  reconnectForToolRetry: (serverId: string) => Promise<boolean>;
 }
 
 // info 获取内部状态
@@ -88,6 +90,7 @@ function injectManagedServer(
     longRunning?: boolean;
     timeout?: number;
     disabledTools?: string[];
+    tools?: McpTool[];
   } = {},
 ): void {
   const internals = getInternals();
@@ -104,7 +107,7 @@ function injectManagedServer(
     },
     client: options.client ?? null,
     status: 'connected',
-    tools: [],
+    tools: options.tools ?? [],
     reconnectAttempts: 0,
     reconnectTimer: null,
     healthCheckTimer: null,
@@ -396,6 +399,113 @@ describe('回归: callTool 守卫逻辑', () => {
 
     const internals = getInternals();
     expect(internals.activeToolCalls.has('call-cleanup')).toBe(false);
+  });
+});
+
+// info 工具调用级重试(#38):网络级/陈旧会话错误 → 重连恰一次后单次重试;非命中模式不重试
+describe('工具调用级重试: 命中重连恰一次', () => {
+  // info spy 私有重连方法并在重连成功时换上可用的 mock client
+  function spyReconnectSwapClient(serverId: string, retryClient: MockClient): jest.SpyInstance {
+    const internals = getInternals();
+    return jest
+      .spyOn(internals, 'reconnectForToolRetry')
+      .mockImplementation(async () => {
+        const managed = internals.servers.get(serverId);
+        if (managed) {
+          managed.client = retryClient;
+        }
+        return true;
+      });
+  }
+
+  it('建连失败命中重试判定:重连一次后重试成功', async () => {
+    const failingClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:9')),
+    };
+    const retryClient = makeMockClient({ content: [{ type: 'text', text: 'recovered' }] });
+    injectManagedServer('srv-retry-1', { client: failingClient });
+    const reconnectSpy = spyReconnectSwapClient('srv-retry-1', retryClient);
+
+    const result = await McpClientRuntime.callTool('srv-retry-1', 'task', {});
+
+    expect(result.content).toEqual([{ type: 'text', text: 'recovered' }]);
+    // info 恰一次语义:重连一次,原调用与重试调用各一次
+    expect(reconnectSpy).toHaveBeenCalledTimes(1);
+    expect(failingClient.callTool).toHaveBeenCalledTimes(1);
+    expect(retryClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('重试调用再失败时不再二次重试(恰一次),只读工具透传原始错误', async () => {
+    const failingClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:9')),
+    };
+    const retryClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('read ECONNRESET')),
+    };
+    injectManagedServer('srv-retry-2', {
+      client: failingClient,
+      // info 只读工具:发送后断连不触发防重放拦截,错误按原样透传
+      tools: [{ name: 'task', inputSchema: {}, serverId: 'srv-retry-2', serverName: 't', annotations: { readOnlyHint: true } }],
+    });
+    const reconnectSpy = spyReconnectSwapClient('srv-retry-2', retryClient);
+
+    await expect(McpClientRuntime.callTool('srv-retry-2', 'task', {})).rejects.toThrow('ECONNRESET');
+
+    expect(reconnectSpy).toHaveBeenCalledTimes(1);
+    expect(retryClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('非命中模式(业务错误)不重连不重试', async () => {
+    const failingClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('invalid arguments: missing field "q"')),
+    };
+    injectManagedServer('srv-retry-3', { client: failingClient });
+    const internals = getInternals();
+    const reconnectSpy = jest.spyOn(internals, 'reconnectForToolRetry');
+
+    await expect(McpClientRuntime.callTool('srv-retry-3', 'task', {})).rejects.toThrow('invalid arguments');
+
+    expect(reconnectSpy).not.toHaveBeenCalled();
+    expect(failingClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('发送后断连 + 副作用工具:不自动重试(防重放拦截)', async () => {
+    const failingClient: MockClient = {
+      callTool: jest.fn().mockRejectedValue(new Error('read ECONNRESET')),
+    };
+    // info 无 annotations 按副作用处理;防重放拦截优先于重试
+    injectManagedServer('srv-retry-4', { client: failingClient });
+    const internals = getInternals();
+    const reconnectSpy = jest.spyOn(internals, 'reconnectForToolRetry');
+
+    await expect(McpClientRuntime.callTool('srv-retry-4', 'task', {})).rejects.toThrow('可能已执行');
+
+    expect(reconnectSpy).not.toHaveBeenCalled();
+    expect(failingClient.callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('出参清洗透传:可选空占位在发起调用前被剥除', async () => {
+    const mockClient = makeMockClient();
+    injectManagedServer('srv-outbound-1', {
+      client: mockClient,
+      tools: [
+        {
+          name: 'task',
+          inputSchema: { type: 'object', properties: { q: { type: 'string' }, real: { type: 'number' } } },
+          serverId: 'srv-outbound-1',
+          serverName: 't',
+        },
+      ],
+    });
+
+    await McpClientRuntime.callTool('srv-outbound-1', 'task', { [MCP_INTENT_FIELD]: 'x', q: '', real: 1 });
+
+    // info 空可选占位 q 与习惯性意图字段 i 均不出现在 wire 实参中
+    expect(mockClient.callTool).toHaveBeenCalledWith(
+      { name: 'task', arguments: { real: 1 } },
+      undefined,
+      expect.anything(),
+    );
   });
 });
 

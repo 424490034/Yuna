@@ -10,7 +10,8 @@ import {
   AiRuntimeError,
 } from './types';
 import type { AccumulatedUsage } from './usageObserver';
-import { loadOpenClawSkills, buildSkillsPromptFragment } from './skillLoader';
+import { loadInstalledSkills } from '../prompt/installedSkills';
+import { buildSkillsIndexFragment } from '../prompt/installedSkillsBridge';
 import { createToolAdapter, createNeedsApproval, wrapToolsWithHeadlessGate } from './toolAdapter';
 import { mergeClientTools } from './clientTools';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
@@ -176,9 +177,9 @@ export class AiRuntimeCore {
     return createLanguageModel(config, traceContext);
   }
 
-  // info 加载 openclaw Skills 列表
-  async loadOpenClawSkills(): Promise<OpenClawSkill[]> {
-    return loadOpenClawSkills();
+  // info 加载已安装 Skills 列表
+  async loadInstalledSkills(): Promise<OpenClawSkill[]> {
+    return loadInstalledSkills();
   }
 
   // info 构建工具作用域（ToolApplyScope）
@@ -201,7 +202,7 @@ export class AiRuntimeCore {
 
   // info 构建 Skills 提示词片段（调用方需传入已加载的 Skills）
   buildSkillsPrompt(skills: OpenClawSkill[]): string {
-    return buildSkillsPromptFragment(skills);
+    return buildSkillsIndexFragment(skills);
   }
 
   // info 将 AnyAgentTool 数组转换为 ToolSet

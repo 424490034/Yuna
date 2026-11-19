@@ -6,7 +6,8 @@ import type { FeatureAgentType } from '../../core/agentLifecycle';
 import type { AnyAgentTool } from '../../../ai/tools/_shared/toolTypes';
 import { resolveRuntimeConfigForAccount } from '../../core/resolveAIAssistantRuntimeConfig';
 import { getToolRegistry } from '../../core/tools';
-import { loadOpenClawSkills, buildSkillsPromptFragment } from '../../core/skillLoader';
+import { loadInstalledSkills } from '../../prompt/installedSkills';
+import { buildSkillsIndexFragment } from '../../prompt/installedSkillsBridge';
 import { filterSkillsByFeature } from '../edge/types';
 import { buildMemoryGuidance } from '../shared/promptFragments';
 import type { AgentConfig } from './types';
@@ -24,9 +25,9 @@ export async function buildSubagentSystemPrompt(
     return `${basePrompt}\n\n${memoryGuidance}`;
   }
   try {
-    const skills = await loadOpenClawSkills();
+    const skills = await loadInstalledSkills();
     const featureSkills = filterSkillsByFeature(skills, callerAgentType);
-    const skillsFragment = buildSkillsPromptFragment(featureSkills);
+    const skillsFragment = buildSkillsIndexFragment(featureSkills);
     const prompt = skillsFragment ? `${basePrompt}${skillsFragment}` : basePrompt;
     return `${prompt}\n\n${memoryGuidance}`;
   } catch {

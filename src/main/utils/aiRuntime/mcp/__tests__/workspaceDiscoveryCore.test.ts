@@ -1,25 +1,10 @@
-// info 工作区 MCP 配置发现内核测试：结构兼容、非法条目过滤、同名去重与既有配置保护
+// info 工作区 MCP 配置发现内核测试：结构兼容、非法条目过滤（去重语义已上收 capability 聚合层）
 import {
   extractMcpServerMap,
-  mergeDiscoveredMcpServers,
   normalizeMcpServerEntry,
   normalizeMcpServerName,
   parseWorkspaceMcpConfig,
-  type DiscoveredMcpServer,
 } from '../workspaceDiscoveryCore';
-
-/** 构造发现条目 */
-function entry(name: string, configPath = '.mcp.json'): DiscoveredMcpServer {
-  return {
-    name,
-    transport: 'stdio',
-    command: 'npx',
-    args: [],
-    env: {},
-    headers: {},
-    configPath,
-  };
-}
 
 describe('extractMcpServerMap', () => {
   it('支持 mcpServers / servers / mcp.servers 三种承载', () => {
@@ -86,27 +71,6 @@ describe('parseWorkspaceMcpConfig', () => {
 
   it('非法 JSON 返回空数组', () => {
     expect(parseWorkspaceMcpConfig({ raw: '{oops', configPath: '.mcp.json' })).toEqual([]);
-  });
-});
-
-describe('mergeDiscoveredMcpServers', () => {
-  it('与既有配置同名跳过并标注 existing', () => {
-    const merged = mergeDiscoveredMcpServers({
-      discovered: [entry('Filesystem'), entry('other')],
-      existingNames: ['filesystem'],
-    });
-    expect(merged.accepted.map((item) => item.name)).toEqual(['other']);
-    expect(merged.skipped).toEqual([{ name: 'Filesystem', reason: 'existing' }]);
-  });
-
-  it('多来源同名先到先得并标注 duplicate', () => {
-    const merged = mergeDiscoveredMcpServers({
-      discovered: [entry('dup', '.mcp.json'), entry('dup', '.claude/mcp.json')],
-      existingNames: [],
-    });
-    expect(merged.accepted).toHaveLength(1);
-    expect(merged.accepted[0]?.configPath).toBe('.mcp.json');
-    expect(merged.skipped).toEqual([{ name: 'dup', reason: 'duplicate' }]);
   });
 });
 

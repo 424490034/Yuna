@@ -5,13 +5,15 @@
  * 持久化动作由 Service 层经 sink 注入实现，本模块不依赖 chatRpc/electron。
  */
 
-// info 用户输入答案与备注归一化（与渲染层共用纯逻辑，续跑载荷保持同构）
+// info ask 表单数据与备注归一化（与渲染层共用纯逻辑，续跑载荷保持同构）
 import {
-	coerceUserInputAnswers,
-	coerceUserInputOptionNotes,
-	type UserInputAnswers,
-	type UserInputOptionNote,
-} from '../../../../../shared/ide/userInputForm';
+	coerceFormData,
+	coerceOptionNotes,
+} from '../../../../../shared/ide/askForm/data';
+import type {
+	HtmlFormData,
+	OptionNote,
+} from '../../../../../shared/ide/askForm/types';
 // info 结构化轮次协议（partialTurn 序列化形态；纯协议模块无 IO 依赖）
 import {
 	parseAgentAssistantPayload,
@@ -74,8 +76,10 @@ export type PendingGateResume =
 	| { kind: 'tool_approval'; approved: boolean }
 	| {
 			kind: 'user_input';
-			answers: UserInputAnswers;
-			optionNotes?: UserInputOptionNote[];
+			data: HtmlFormData;
+			optionNotes?: OptionNote[];
+			timedOut?: boolean;
+			aborted?: boolean;
 	  }
 	| { kind: 'plan_question'; answerText: string; skipped: boolean }
 	| { kind: 'mistake_limit'; decision: { action: 'continue' } | { action: 'stop'; message?: string } | { action: 'hint'; userText: string } }
@@ -600,13 +604,17 @@ export function buildGateResumeResponse(
 		case 'tool_approval':
 			return { kind: 'tool_approval', approved: payload.approved === true };
 		case 'user_input': {
-			// info 答案归一化兼容字符串/数组/数字，并保留选项备注；畸形快照/RPC 载荷防御
-			const answers = coerceUserInputAnswers(payload.answers);
-			const optionNotes = coerceUserInputOptionNotes(payload.optionNotes);
+			if (payload.aborted === true) {
+				return { kind: 'user_input', data: {}, aborted: true };
+			}
+			// info 表单数据归一化：字符串/数组/数字，仅保留选项备注；不因载荷缺失抛错
+			const data = coerceFormData(payload.data);
+			const optionNotes = coerceOptionNotes(payload.optionNotes);
 			return {
 				kind: 'user_input',
-				answers,
+				data,
 				...(optionNotes.length > 0 ? { optionNotes } : {}),
+				...(payload.timedOut === true ? { timedOut: true } : {}),
 			};
 		}
 		case 'plan_question':

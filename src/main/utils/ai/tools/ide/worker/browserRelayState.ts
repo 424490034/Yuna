@@ -20,6 +20,8 @@ export interface RelayProbeSnapshot {
   relayProtocol?: number;
   /** 已连接扩展支持的发现协议版本（0 表示无兼容扩展） */
   extensionProtocol?: number;
+  /** 当前连接到 relay 的 CDP 客户端数（重载扩展前用于判定是否空闲） */
+  cdpClients?: number;
 }
 
 /** Relay 生命周期状态 */
@@ -125,6 +127,7 @@ export function classifyRelayProbeResponse(status: number, body: unknown): Relay
     typeof record.ompExtensionVersion === 'string' ? record.ompExtensionVersion : undefined;
   const relayProtocol = readProtocolNumber(record.ompRelayDiscardedTabsProtocol);
   const extensionProtocol = readProtocolNumber(record.ompExtensionDiscardedTabsProtocol);
+  const cdpClients = readProtocolNumber(record.ompRelayCdpClients);
   const running = status === 200 || status === 503;
   return {
     reachable: true,
@@ -134,6 +137,7 @@ export function classifyRelayProbeResponse(status: number, body: unknown): Relay
     ...(extensionVersion ? { extensionVersion } : {}),
     ...(relayProtocol === undefined ? {} : { relayProtocol }),
     ...(extensionProtocol === undefined ? {} : { extensionProtocol }),
+    ...(cdpClients === undefined ? {} : { cdpClients }),
   };
 }
 

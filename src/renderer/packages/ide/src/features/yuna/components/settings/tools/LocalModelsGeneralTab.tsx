@@ -79,7 +79,9 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
       ? ''
       : controller.ttsModel === 'gptsovits'
         ? 'https://github.com/RVC-Boss/GPT-SoVITS/releases'
-        : huggingFaceRepoUrl(LOCAL_TTS_MODELS[controller.ttsModel].repo);
+        : controller.ttsModel === 'piper-zh'
+          ? 'https://huggingface.co/rhasspy/piper-voices/tree/main/zh/zh_CN/huayan/medium'
+          : huggingFaceRepoUrl(LOCAL_TTS_MODELS[controller.ttsModel].repo);
 
   /** 四张模型卡片配置 */
   const cards = useMemo<LocalModelCardMeta[]>(
@@ -208,7 +210,12 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
               downloading={downloading}
               online={card.kind === 'tts' && controller.ttsModel === 'edge'}
               externalActive={controller.externalKinds[card.kind]}
-              externalImportable={!(card.kind === 'tts' && controller.ttsModel === 'gptsovits')}
+              externalImportable={
+                !(
+                  card.kind === 'tts' &&
+                  (controller.ttsModel === 'gptsovits' || controller.ttsModel === 'piper-zh')
+                )
+              }
               extra={extra}
               t={t}
               onOpenDownload={() => openExternal(card.downloadUrl)}

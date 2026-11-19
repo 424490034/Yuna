@@ -61,3 +61,20 @@ export function resolveIdeMcpToolExposure(
   }
   return { inject: true, requiresApproval: access.approval === 'prompt' };
 }
+
+// info ─── 发现制策略层（#15）导出面 ───
+// info 多源直连发现/suppress 名单/装配决策/待确认数据面由 mcpSourceDiscovery 承载，
+// info 本文件保持源级工具策略职责，导出仅供策略消费方统一从 mcpSourcePolicy 引入
+export {
+  aggregateDiscoveredSources,
+  buildPendingConfirmationEntry,
+  listWorkspaceSourceFiles,
+  resolveAssemblyDecision,
+  resolveSourceNameLists,
+  scanWorkspaceSourceEntries,
+  type AssemblyDecision,
+  type DiscoveredSourceServer,
+  type PendingConfirmationEntry,
+  type SourceDiscoveryAggregate,
+  type SourceNameLists,
+} from './mcpSourceDiscovery';

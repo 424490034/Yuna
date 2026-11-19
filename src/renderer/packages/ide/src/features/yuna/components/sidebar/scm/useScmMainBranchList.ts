@@ -6,7 +6,7 @@ import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } fr
 import { useI18n } from '../../../i18n';
 import type { ScmWriteActions } from '../../../hooks/useScmWriteActions';
 import type { ScmMenuItem } from '../ScmContextMenu';
-import type { ScmBranchRenaming } from './ScmBranchList';
+import type { ScmBranchRenamingState } from './ScmBranchQuickPick';
 
 /** 分支列表锚点 */
 export interface ScmBranchMenuAnchor {
@@ -37,7 +37,7 @@ export interface ScmMainBranchListState {
 	/** 关闭列表 */
 	close(): void;
 	/** 重命名内联态 */
-	renaming: ScmBranchRenaming | null;
+	renaming: ScmBranchRenamingState | null;
 	/** 新建分支草稿 */
 	newDraft: string;
 	/** 新建分支输入聚焦信号（0 = 不聚焦） */
@@ -75,7 +75,7 @@ export function useScmMainBranchList(params: ScmMainBranchListParams): ScmMainBr
 	// 展开态
 	const [open, setOpen] = useState(false);
 	// 重命名内联态
-	const [renaming, setRenaming] = useState<ScmBranchRenaming | null>(null);
+	const [renaming, setRenaming] = useState<ScmBranchRenamingState | null>(null);
 	// 新建分支草稿
 	const [newDraft, setNewDraft] = useState('');
 	// 新建分支输入聚焦信号

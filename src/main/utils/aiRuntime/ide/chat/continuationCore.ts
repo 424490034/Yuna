@@ -44,10 +44,12 @@ export interface TurnCompletionSignal {
   thinkingLoopDetected?: boolean;
   /** 本轮是否发生轮内压缩死路停驻（死路状态下不自动续跑） */
   midTurnDeadEnd?: boolean;
-  /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑最高优先） */
+  /** 本轮因传输类瞬态错误截断（已有可见产出按正常完成收尾，自愈续跑从中断处继续） */
   transportTruncated?: boolean;
   /** provider 原始 finish reason（如 pause_turn：非终止停止，需续跑接续） */
   rawFinishReason?: string;
+  /** 轮末续跑意图外发（轮末 hook 消费方可感知的 willContinue：存在续跑意图且未超 deadline 时为 true） */
+  willContinue?: boolean;
 }
 
 /**

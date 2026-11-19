@@ -7,6 +7,8 @@ import path from 'node:path';
 import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
+// info 待生效重载标记：写盘成功但扩展尚未重载时供状态展示
+import { isBrowserRelayReloadPending } from './browserRelayReloadState';
 import {
   describeStaleBlankRelayTabs,
   selectStaleBlankRelayTabs,
@@ -163,7 +165,9 @@ export async function readBrowserRelayStatus(
     info.installed && isRelayExtensionVersionOlder(info.version, effectiveEngineVersion);
   const needsUpdate =
     installedOutdated || versionMismatch || (info.installed && plan.action === 'reinstall');
-  const needsReload = versionMismatch || plan.action === 'reload';
+  // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
+  const needsReload =
+    versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
   return {
     service: {
       url: relayUrl,

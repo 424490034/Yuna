@@ -5,10 +5,15 @@
  */
 import { render } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
+jest.mock('../../../apis/voice', () => ({
+	useSpeakVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
+	useStopVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
+}));
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
 import { AgentMistakeLimitDialog, type MistakeLimitPayload } from '../AgentMistakeLimitDialog';
 import { PlanQuestionDialog } from '../PlanQuestionDialog';
-import { UserInputRequestDialog } from '../UserInputRequestDialog';
+import { AskFormDialog } from '../AskFormDialog';
+import { parseAskForm } from '../../../../../../../../../shared/ide/askForm/parse';
 import type { PlanQuestion } from '../../../utils/planParser';
 import type { AgentUserInputRequest } from '../../../types/agentSessionTypes';
 
@@ -194,27 +199,23 @@ describe('PlanQuestionDialog interrupted', () => {
 	});
 });
 
-/** 结构化输入卡：降级时提交禁用且展示原因 */
-describe('UserInputRequestDialog interrupted', () => {
+/** ask 表单卡：降级时提交禁用且展示原因 */
+describe('AskFormDialog interrupted', () => {
+	const html =
+		'<form><p>是否继续？</p><label><input type="radio" name="go" value="yes"> 继续</label><label><input type="radio" name="go" value="no"> 停止</label></form>';
 	const request: AgentUserInputRequest = {
 		requestId: 'ui:t1:1:0',
 		agentId: 'agent-x',
 		agentTitle: '子任务',
+		html,
+		form: parseAskForm(html),
 		createdAt: 100,
-		questions: [
-			{
-				id: 'q1',
-				header: '确认',
-				question: '是否继续？',
-				options: [{ label: '继续', description: '' }],
-			},
-		],
 	};
 
 	it('interruptedReason 存在时提交禁用并展示已中断原因', () => {
 		const { container } = render(
 			<I18nProvider>
-				<UserInputRequestDialog
+				<AskFormDialog
 					request={{ ...request, interruptedReason: '恢复失败：上下文缺失' }}
 					onSubmit={() => Promise.resolve()}
 				/>
@@ -227,7 +228,7 @@ describe('UserInputRequestDialog interrupted', () => {
 	it('无 interruptedReason 时不展示提示条', () => {
 		const { container } = render(
 			<I18nProvider>
-				<UserInputRequestDialog request={request} onSubmit={() => Promise.resolve()} />
+				<AskFormDialog request={request} onSubmit={() => Promise.resolve()} />
 			</I18nProvider>,
 		);
 		expect(container.querySelector('.ref-plan-q-notice')).toBeNull();

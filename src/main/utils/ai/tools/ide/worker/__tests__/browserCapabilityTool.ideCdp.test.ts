@@ -67,70 +67,27 @@ describe('browserCapabilityTool IDE 接管', () => {
     mockRelayState.connected = false;
   });
 
-  it('端点可用时描述追加真实 CDP 入口', () => {
+  it('端点可用时描述追加真实 CDP 入口（字符串 app）', () => {
     const cleanup = useDevToolsPort('51234');
     try {
       const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory([]));
-      expect(tool.description).toContain('app.cdp_url="http://127.0.0.1:51234"');
+      expect(tool.description).toContain('app="http://127.0.0.1:51234"');
     } finally {
       cleanup();
     }
   });
 
-  it('app.cdp_url 为 ide 时归一为真实端点', async () => {
-    const cleanup = useDevToolsPort('51234');
-    try {
-      const calls: unknown[] = [];
-      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory(calls));
-      await tool.invoke({ action: 'open', url: 'https://example.com', app: { cdp_url: 'ide' } });
-      expect(calls[0]).toEqual({
-        action: 'open',
-        url: 'https://example.com',
-        app: { cdp_url: 'http://127.0.0.1:51234', relay: false },
-      });
-    } finally {
-      cleanup();
-    }
-  });
-
-  it('app.ide 为 true 时归一为真实端点', async () => {
-    const cleanup = useDevToolsPort('51234');
-    try {
-      const calls: unknown[] = [];
-      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory(calls));
-      await tool.invoke({ action: 'open', url: 'https://example.com', app: { ide: true } });
-      expect(calls[0]).toEqual({
-        action: 'open',
-        url: 'https://example.com',
-        app: { cdp_url: 'http://127.0.0.1:51234', relay: false },
-      });
-    } finally {
-      cleanup();
-    }
-  });
-
-  it('端点缺失时返回明确错误结果且不启动浏览器', async () => {
+  it('端点缺失时描述不追加接管提示', () => {
     const cleanup = useDevToolsPort();
     try {
-      const calls: unknown[] = [];
-      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory(calls));
-      const result = await tool.invoke({
-        action: 'open',
-        url: 'https://example.com',
-        app: { cdp_url: 'ide' },
-      });
-      expect(result.isError).toBe(true);
-      expect(calls).toHaveLength(0);
-      expect(result.content[0]).toEqual({
-        type: 'text',
-        text: expect.stringContaining('CDP'),
-      });
+      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory([]));
+      expect(tool.description).not.toContain('接管 IDE 渲染进程');
     } finally {
       cleanup();
     }
   });
 
-  it('未请求 IDE 时保持传入的 cdp_url 不变', async () => {
+  it('显式 CDP 端点字符串原样透传，不注入对象或 relay 标记', async () => {
     const cleanup = useDevToolsPort('51234');
     try {
       const calls: unknown[] = [];
@@ -138,12 +95,48 @@ describe('browserCapabilityTool IDE 接管', () => {
       await tool.invoke({
         action: 'open',
         url: 'https://example.com',
-        app: { cdp_url: 'http://127.0.0.1:9222' },
+        app: 'http://127.0.0.1:9222',
       });
       expect(calls[0]).toEqual({
         action: 'open',
         url: 'https://example.com',
-        app: { cdp_url: 'http://127.0.0.1:9222', relay: false },
+        app: 'http://127.0.0.1:9222',
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('描述给出的 IDE 端点被直接传入时原样下发', async () => {
+    const cleanup = useDevToolsPort('51234');
+    try {
+      const calls: unknown[] = [];
+      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory(calls));
+      await tool.invoke({
+        action: 'open',
+        url: 'https://example.com',
+        app: 'http://127.0.0.1:51234',
+      });
+      expect(calls[0]).toEqual({
+        action: 'open',
+        url: 'https://example.com',
+        app: 'http://127.0.0.1:51234',
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('未指定 app 且 relay 不可用时注入 auto 字符串', async () => {
+    const cleanup = useDevToolsPort('51234');
+    try {
+      const calls: unknown[] = [];
+      const tool = createBrowserCapabilityTool(makeSession(), makeRecordingFactory(calls));
+      await tool.invoke({ action: 'open', url: 'https://example.com' });
+      expect(calls[0]).toEqual({
+        action: 'open',
+        url: 'https://example.com',
+        app: 'auto',
       });
     } finally {
       cleanup();

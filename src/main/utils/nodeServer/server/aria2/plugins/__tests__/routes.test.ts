@@ -19,11 +19,13 @@ describe('download plugin package routes', () => {
   beforeAll(async () => {
     tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'yuna-droute-'));
     process.env.YUNA_DOWNLOAD_PLUGIN_HOME = path.join(tempRoot, 'data');
+    process.env.YUNA_DOWNLOAD_PLUGIN_ALLOW_UNSIGNED = '1';
   });
 
   afterAll(async () => {
     disposeDownloadPluginRegistry();
     delete process.env.YUNA_DOWNLOAD_PLUGIN_HOME;
+    delete process.env.YUNA_DOWNLOAD_PLUGIN_ALLOW_UNSIGNED;
     await fsp.rm(tempRoot, { recursive: true, force: true });
   });
 

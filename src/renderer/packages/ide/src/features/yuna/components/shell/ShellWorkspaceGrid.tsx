@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo } from 'react';
+import { memo, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import {
 	ShellLeftRailGroup,
 	ShellCenterRightGroup,
@@ -21,6 +21,8 @@ export type ShellWorkspaceGridProps = {
 	railWidths: { left: number; right: number };
 	leftRail: ShellLeftRailGroupProps;
 	centerRight: ShellCenterRightGroupProps;
+	/** 辅助侧栏（编辑器布局右缘；挂载后追加一列 auto，隐藏时组件返回 null 列宽归零） */
+	auxBar?: ReactNode;
 };
 
 /**
@@ -33,6 +35,7 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 	railWidths,
 	leftRail,
 	centerRight,
+	auxBar,
 }: ShellWorkspaceGridProps) {
 	const handlePx = layoutMode === 'agent' ? AGENT_RESIZE_HANDLE_PX : RESIZE_HANDLE_PX;
 
@@ -60,14 +63,16 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 			style={{
 				gridTemplateColumns:
 					layoutMode === 'agent' && !agentRightSidebarOpen
-						? `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) 0px 0px`
-						: `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) ${handlePx}px ${railWidths.right}px`,
+						? `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) 0px 0px${auxBar !== undefined ? ' auto' : ''}`
+						: `${leftSidebarOpen ? railWidths.left : 0}px ${leftSidebarOpen ? handlePx : 0}px minmax(0, 1fr) ${handlePx}px ${railWidths.right}px${auxBar !== undefined ? ' auto' : ''}`,
 				// info 底部让位不再作用于整块五列网格：改由 editor-layout.css 按「状态栏实际覆盖列」
 				// info 仅施加到左栏与中间编辑区，右侧对话栏不在覆盖范围、保持到底（避免其底部残留空白）
 			}}
 		>
 			<ShellLeftRailGroup {...leftRail} />
 			<ShellCenterRightGroup {...centerRight} />
+			{/* 辅助侧栏：新增末列，不改动既有五列布局 */}
+			{auxBar}
 		</div>
 	);
 });

@@ -1,6 +1,9 @@
 import { t } from '../../../i18n';
 import React from 'react';
+import type { TrustedClientInfo } from '../../../../../../../main/utils/downloadBridge/types';
+import type { ExtensionInstallBrowser } from '../../../../../../../main/utils/downloadBridge/extensionInstall';
 import { DownloaderButton } from '../../../components/ui/Button';
+import { EXTENSION_STORES } from '../extensionStores';
 import type { CliIntegrationAction, IntegrationExtensionInfo } from '../types';
 import {
   Actions,
@@ -8,6 +11,13 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ClientDetail,
+  ClientList,
+  ClientMeta,
+  ClientName,
+  ClientRow,
+  EmptyState,
+  Hint,
   InfoRow,
   Label,
   Mono,
@@ -22,10 +32,22 @@ interface ExtensionCaptureCardProps {
   info: IntegrationExtensionInfo | null;
   /** 当前进行中的操作 */
   pendingAction: CliIntegrationAction | null;
+  /** 已连接扩展 */
+  clients?: TrustedClientInfo[];
   /** 复制扩展路径 */
   onCopyPath: () => void;
   /** 打开扩展目录 */
   onOpenFolder: () => void;
+  /** 安装或更新扩展 */
+  onInstallExtension?: () => void;
+  /** 准备标准清单 */
+  onPrepareManifest?: (browser: ExtensionInstallBrowser) => void;
+  /** 复制扩展 ID */
+  onCopyExtensionId?: (extensionId: string) => void;
+  /** 自动填入原生主机扩展 ID */
+  onApplyDetectedIds?: () => void;
+  /** 打开扩展商店 */
+  onOpenStore?: (url: string) => void;
 }
 
 /**
@@ -36,7 +58,18 @@ interface ExtensionCaptureCardProps {
 export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
   props: ExtensionCaptureCardProps,
 ) => {
-  const { info, pendingAction, onCopyPath, onOpenFolder } = props;
+  const {
+    info,
+    pendingAction,
+    clients = [],
+    onCopyPath,
+    onOpenFolder,
+    onInstallExtension,
+    onPrepareManifest,
+    onCopyExtensionId,
+    onApplyDetectedIds,
+    onOpenStore,
+  } = props;
   const available = Boolean(info?.available);
   return (
     <Card>
@@ -54,7 +87,7 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
       <Steps>
         <li>
           {t(
-            'Load the matching browser manifest from resources/download-extension.',
+            'Install the extension first, then load the prepared manifest from the extension directory.',
           )}
         </li>
         <li>
@@ -77,7 +110,25 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
           <Mono>{info?.directory ?? '-'}</Mono>
         </Value>
       </InfoRow>
+      <Hint>
+        {available
+          ? t(
+              'If the extension was loaded from the old folder, reload it once from this directory.',
+            )
+          : t(
+              'Extension not installed yet. Click install to write the extension files.',
+            )}
+      </Hint>
       <Actions>
+        {onInstallExtension ? (
+          <DownloaderButton
+            variant="primary"
+            loading={pendingAction === 'install-extension'}
+            onClick={onInstallExtension}
+          >
+            {t('Install / update extension')}
+          </DownloaderButton>
+        ) : null}
         <DownloaderButton
           loading={pendingAction === 'copy-extension'}
           disabled={!info?.directory}
@@ -92,7 +143,93 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
         >
           {t('Open extension folder')}
         </DownloaderButton>
+        {onPrepareManifest ? (
+          <>
+            <DownloaderButton
+              variant="primary"
+              loading={pendingAction === 'prepare-chrome'}
+              disabled={!available}
+              onClick={() => onPrepareManifest('chrome')}
+            >
+              {t('Prepare Chrome/Edge manifest')}
+            </DownloaderButton>
+            <DownloaderButton
+              loading={pendingAction === 'prepare-firefox'}
+              disabled={!available}
+              onClick={() => onPrepareManifest('firefox')}
+            >
+              {t('Prepare Firefox manifest')}
+            </DownloaderButton>
+          </>
+        ) : null}
       </Actions>
+
+      <CardTitle>{t('Extension stores')}</CardTitle>
+      <Actions>
+        {EXTENSION_STORES.map((store) => (
+          <DownloaderButton
+            key={store.id}
+            size="xs"
+            disabled={!onOpenStore}
+            onClick={() => onOpenStore?.(store.url)}
+          >
+            {t(store.label)}
+          </DownloaderButton>
+        ))}
+      </Actions>
+      <Hint>
+        {t(
+          'Store listing not published yet. Load the unpacked extension with the prepared manifest, or open the store search.',
+        )}
+      </Hint>
+
+      <CardTitle>{t('Connected extensions')}</CardTitle>
+      {clients.length === 0 ? (
+        <EmptyState>{t('No connected extensions yet')}</EmptyState>
+      ) : (
+        <ClientList>
+          {clients.map((client) => (
+            <ClientRow key={client.id}>
+              <ClientMeta>
+                <ClientName>
+                  {client.browser}
+                  <StatusBadge $tone={client.connected ? 'ok' : 'muted'}>
+                    {client.connected
+                      ? t('Extension connected')
+                      : t('Extension disconnected')}
+                  </StatusBadge>
+                </ClientName>
+                <ClientDetail>
+                  {t('Extension ID')}:{' '}
+                  <Mono>{client.extensionId}</Mono>
+                </ClientDetail>
+              </ClientMeta>
+              <Actions>
+                {onCopyExtensionId ? (
+                  <DownloaderButton
+                    size="xs"
+                    loading={pendingAction === 'copy-extension-id'}
+                    onClick={() => onCopyExtensionId(client.extensionId)}
+                  >
+                    {t('Copy extension ID')}
+                  </DownloaderButton>
+                ) : null}
+              </Actions>
+            </ClientRow>
+          ))}
+        </ClientList>
+      )}
+      {onApplyDetectedIds ? (
+        <Actions>
+          <DownloaderButton
+            size="xs"
+            disabled={clients.length === 0}
+            onClick={onApplyDetectedIds}
+          >
+            {t('Fill native host IDs')}
+          </DownloaderButton>
+        </Actions>
+      ) : null}
     </Card>
   );
 };

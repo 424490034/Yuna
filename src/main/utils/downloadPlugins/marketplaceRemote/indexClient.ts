@@ -18,6 +18,8 @@ import {
 } from './indexRequest';
 import { readMarketplaceSource } from './sourceStore';
 import { isHttpsUrl } from './schema';
+import { evaluateIndexSigner } from './publisherTrust';
+import type { ResolveHost } from './urlGuard';
 import type {
   MarketplaceIndexState,
   MarketplaceSource,
@@ -43,6 +45,8 @@ export interface MarketplaceIndexClientOptions {
   trustedKeys?: TrustedPluginKey[];
   /** 是否允许未签名索引（仅测试或迁移场景） */
   allowUnsignedIndex?: boolean;
+  /** 可注入的主机解析 */
+  resolveHost?: ResolveHost;
 }
 
 /** 索引提供者 */
@@ -63,6 +67,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
   private readonly now: () => number;
   private readonly trustedKeys: TrustedPluginKey[];
   private readonly allowUnsignedIndex: boolean;
+  private readonly resolveHost?: ResolveHost;
   private cache: MarketplaceIndexCache | null = null;
   private cacheLoaded = false;
   private inflight: Promise<MarketplaceIndexState> | null = null;
@@ -76,6 +81,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
     this.now = options.now ?? Date.now;
     this.trustedKeys = options.trustedKeys ?? loadTrustedPluginKeys();
     this.allowUnsignedIndex = options.allowUnsignedIndex ?? false;
+    this.resolveHost = options.resolveHost;
   }
 
   /** 读取索引，缓存有效时直接返回 */
@@ -143,6 +149,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
         fetchImpl: this.fetchImpl,
         trustedKeys: this.trustedKeys,
         allowUnsignedIndex: this.allowUnsignedIndex,
+        resolveHost: this.resolveHost,
       });
       if (fetched.notModified) {
         if (!this.cache || this.cache.url !== source.url) {
@@ -172,6 +179,20 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
           '远程市场索引序号低于本地快照，已拒绝降级',
         );
       }
+      const previousSignerKeyId =
+        this.cache && this.cache.url === source.url
+          ? (this.cache.signerKeyId ?? null)
+          : null;
+      const signerTransition = evaluateIndexSigner(
+        previousSignerKeyId,
+        fetched.signerKeyId,
+      );
+      if (signerTransition.status === 'changed') {
+        throw new IndexRequestError(
+          'publisher-untrusted',
+          `远程市场索引签名者已变更：${signerTransition.from} → ${signerTransition.to}`,
+        );
+      }
       this.cache = {
         cacheFormat: 2,
         url: source.url,
@@ -180,6 +201,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
         fetchedAt: this.now(),
         raw: fetched.raw,
         signature: fetched.signature,
+        signerKeyId: fetched.signerKeyId,
         index: fetched.index,
       };
       await writeMarketplaceCache(this.cachePath, this.cache);

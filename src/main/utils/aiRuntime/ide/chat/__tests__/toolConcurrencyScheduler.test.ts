@@ -36,7 +36,7 @@ describe('classifyIdeToolConcurrency', () => {
     expect(classifyIdeToolConcurrency('write_file')).toBe('exclusive');
     expect(classifyIdeToolConcurrency('run_command')).toBe('exclusive');
     expect(classifyIdeToolConcurrency('terminal')).toBe('exclusive');
-    expect(classifyIdeToolConcurrency('request_user_input')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('ask')).toBe('exclusive');
     expect(classifyIdeToolConcurrency('ask_plan_question')).toBe('exclusive');
   });
 

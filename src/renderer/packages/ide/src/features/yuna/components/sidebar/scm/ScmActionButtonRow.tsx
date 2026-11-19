@@ -25,8 +25,6 @@ export type ScmCommitButtonPrimaryKind =
 export interface ScmActionButtonRowProps {
 	/** 主按钮动作类型 */
 	primaryKind: ScmCommitButtonPrimaryKind;
-	/** 主按钮文案 */
-	primaryLabel: string;
 	/** 主按钮悬浮标题 */
 	primaryTitle: string;
 	/** 主按钮图标 */
@@ -52,7 +50,6 @@ export interface ScmActionButtonRowProps {
 /** SCM 主提交动作行 */
 export function ScmActionButtonRow({
 	primaryKind,
-	primaryLabel,
 	primaryTitle,
 	primaryIcon,
 	primaryDisabled,
@@ -150,14 +147,13 @@ export function ScmActionButtonRow({
 	}, [onCancel, onPrimary, running]);
 
 	/** 运行中按钮切换为取消提示 */
-	const label = running ? t('scm.cancelCommit') : primaryLabel;
 	const title = running ? t('scm.cancelCommit') : primaryTitle;
 
 	return (
 		<div className="ref-scmv-action-row" data-primary-kind={primaryKind} data-commit-action={commitAction}>
 			<button
 				type="button"
-				className={`ref-scmv-action-btn${running ? ' is-running' : ''}`}
+				className={`ref-scmv-action-btn is-icon${running ? ' is-running' : ''}`}
 				title={title}
 				aria-label={title}
 				aria-busy={running || undefined}
@@ -165,7 +161,6 @@ export function ScmActionButtonRow({
 				onClick={handlePrimary}
 			>
 				<ScmCodicon name={running ? 'stop' : primaryIcon} className="ref-scmv-action-icon" />
-				<span className="ref-scmv-action-label">{label}</span>
 			</button>
 			{showMore ? (
 				<button

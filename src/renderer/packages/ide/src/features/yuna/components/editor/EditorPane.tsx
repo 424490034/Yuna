@@ -93,6 +93,8 @@ export type EditorPaneProps = {
 	tabDirty?: boolean;
 	/** 跨文件导航回调（import/definition 跳转）：rootKey 为跳转目标归属（参考项目文件打开其所在根） */
 	onOpenFileAtLocation?: (relPath: string, line: number, rootKey?: string) => void;
+	/** 侧边组打开回调（面包屑 Alt+点击；缺省由面包屑降级为主区打开） */
+	onOpenFileAside?: (relPath: string, line: number, rootKey?: string) => void;
 	/** 编辑器选区「添加到对话」：插入带行范围的文件引用到 composer（与资源管理器右键同语义） */
 	onAddSelectionToChat?: (relPath: string, lineRange: ComposerLineRange, rootKey?: string) => void;
 	/** 非焦点组锁定：编辑器只读（各组常驻面板架构下，点击组激活后解锁） */
@@ -153,6 +155,7 @@ export const EditorPane = memo(function EditorPane({
 	tabReadonly = false,
 	tabDirty = false,
 	onOpenFileAtLocation,
+	onOpenFileAside,
 	onAddSelectionToChat,
 	editorLocked = false,
 	showToolbar = true,
@@ -652,6 +655,7 @@ export const EditorPane = memo(function EditorPane({
 			breadcrumbSymbols={breadcrumbSymbols}
 			onBreadcrumbSymbolClick={handleBreadcrumbSymbolClick}
 			onOpenFileAtLocation={onOpenFileAtLocation}
+			onOpenFileAside={onOpenFileAside}
 		/>
 	) : null;
 

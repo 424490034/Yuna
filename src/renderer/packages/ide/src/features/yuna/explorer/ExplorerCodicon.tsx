@@ -1,5 +1,5 @@
 /**
- * ExplorerCodicon — 资源管理器操作项 codicon 字形（字模由 fileIcons 的 ExplorerIconFonts 注入）：
+ * ExplorerCodicon — 资源管理器操作项 codicon 字形（字模由应用根 CodiconFontGlobal 注入）：
  * 码位取 VS Code codiconsLibrary.ts 原值，用于标题栏/节头工具栏按钮与菜单图标。
  */
 

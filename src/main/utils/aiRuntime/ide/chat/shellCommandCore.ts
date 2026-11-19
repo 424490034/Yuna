@@ -10,6 +10,13 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 
 import { buildMiddleTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+import {
+  DEFAULT_MAX_LINES,
+  truncateHead as truncateHeadWindow,
+  truncateHeadBytes,
+  truncateTail as truncateTailWindow,
+  truncateTailBytes,
+} from '../../core/toolOutputTruncateCore';
 
 /** 默认超时（毫秒） */
 export const COMMAND_DEFAULT_TIMEOUT_MS = 120_000;
@@ -19,6 +26,9 @@ export const COMMAND_MAX_TIMEOUT_MS = 600_000;
 
 /** 输出封顶（字符；stdout/stderr 合计） */
 export const COMMAND_MAX_OUTPUT_CHARS = 100_000;
+
+/** 输出行数上限（行/字节双口径的行上限；与统一截断核心缺省一致） */
+export const COMMAND_MAX_LINES = DEFAULT_MAX_LINES;
 
 /** 输出累积缓冲上限（字节；超出丢中段，保头尾） */
 export const COMMAND_MAX_BUFFER_BYTES = 5 * 1024 * 1024;
@@ -183,7 +193,9 @@ export function clampCommandTimeout(timeoutMs?: number): number {
 
 /**
  * 截断命令输出（头尾保留 + 截断提示）：
- * 保留前 20% 与后 80%，构建早期报错（头）与结尾错误汇总（尾）都不丢；
+ * 行/字节物理截断经统一截断核心（A13 行/字节双口径）执行——
+ * 头窗保留 20% 预算（早期报错）、尾窗 80%（结尾错误汇总），整行保留不劈开；
+ * 巨型单行（minified/堆栈）超窗预算时回退字节窗口，头尾仍都保留；
  * 传入 artifactPath 时提示完整输出落盘位置，否则明确说明未持久化。
  */
 export function truncateCommandOutput(
@@ -193,10 +205,17 @@ export function truncateCommandOutput(
   if (output.length <= COMMAND_MAX_OUTPUT_CHARS) {
     return output;
   }
-  const headChars = Math.floor(COMMAND_MAX_OUTPUT_CHARS * 0.2);
-  const tailChars = COMMAND_MAX_OUTPUT_CHARS - headChars;
-  const head = output.slice(0, headChars);
-  const tail = output.slice(-tailChars);
+  // info 行/字节双口径窗口：头 20% + 尾 80%（早期报错与结尾汇总都不丢）
+  const headBudget = Math.floor(COMMAND_MAX_OUTPUT_CHARS * 0.2);
+  const tailBudget = COMMAND_MAX_OUTPUT_CHARS - headBudget;
+  // info 巨型首行无法以整行承载时回退纯字节头窗（统一截断核心 middle 分支同语义）
+  const headWindow = truncateHeadWindow(output, { maxBytes: headBudget, maxLines: COMMAND_MAX_LINES });
+  const head =
+    headWindow.firstLineExceedsLimit === true || (headWindow.outputLines ?? 0) === 0
+      ? truncateHeadBytes(output, headBudget).text
+      : headWindow.content;
+  const tailWindow = truncateTailWindow(output, { maxBytes: tailBudget, maxLines: COMMAND_MAX_LINES });
+  const tail = (tailWindow.outputLines ?? 0) === 0 ? truncateTailBytes(output, tailBudget).text : tailWindow.content;
   // info 统一截断元数据提示（B2）：middle 方向给出两端行号区间与重读指引
   const meta = buildMiddleTruncateMeta({ original: output, head, tail });
   const tailStart = Math.max(

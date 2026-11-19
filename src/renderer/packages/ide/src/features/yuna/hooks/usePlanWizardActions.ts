@@ -298,10 +298,11 @@ export function usePlanWizardActions(
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId: request.requestId,
-				answers: submission.answers,
+				data: submission.data,
 				...(submission.optionNotes?.length
 					? { optionNotes: submission.optionNotes }
 					: {}),
+				...(submission.aborted ? { aborted: true } : {}),
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('app.chatSendFailed'));

@@ -39,6 +39,20 @@ describe('MediaTaskPanel', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('空态展示新建媒体任务入口', () => {
+    const onCreateTask = jest.fn();
+    render(
+      <MediaTaskPanel
+        tasks={[]}
+        pendingIds={[]}
+        onCancel={jest.fn()}
+        onCreateTask={onCreateTask}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('New media task') }));
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+  });
+
   it('展示文件名、状态、进度、速度与取消按钮', () => {
     const onCancel = jest.fn();
     render(

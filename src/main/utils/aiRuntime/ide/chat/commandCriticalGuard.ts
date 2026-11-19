@@ -25,7 +25,12 @@ const CRITICAL_SHELL_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string; 
   // 磁盘/文件系统毁灭
   { pattern: />\s*\/dev\/sd[a-z]/i, reason: '向磁盘设备写入' },
   { pattern: /\bmkfs(?:\.|\b)/i, reason: '格式化文件系统' },
-  { pattern: /\bdd\s+if=.+of=\/dev\//i, reason: 'dd 向设备写入' },
+  // info dd 向设备写入；只写伪设备 sink（/dev/null、/dev/zero、/dev/stdout 等与 /dev/fd/N）
+  // info 排除——它们不可能毁数据，dd … of=/dev/null 是标准读吞吐测试惯用式（蓝本 21 条对照补差）
+  {
+    pattern: /\bdd\s+if=.+of=\/dev\/(?!(?:null|zero|stdout|stderr|tty|fd\/\d+)(?:[\s;&|)<>]|$))/i,
+    reason: 'dd 向设备写入',
+  },
   { pattern: /\bshred\s+\/dev\//i, reason: 'shred 擦除设备' },
   { pattern: /\bcryptsetup\b/i, reason: 'cryptsetup 磁盘加密操作' },
   // 系统配置毁灭

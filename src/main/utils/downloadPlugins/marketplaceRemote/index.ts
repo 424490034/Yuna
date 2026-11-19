@@ -34,21 +34,84 @@ export {
 export {
   isHttpsUrl,
   isMarketplaceChannel,
+  parseListing,
   parseMarketplaceIndex,
   parseMarketplaceSource,
+  resolveListing,
 } from './schema';
+export {
+  PRIVATE_REMOTE_ADDRESS_MESSAGE,
+  assertPublicRemoteUrl,
+  defaultResolveHost,
+  type ResolveHost,
+} from './urlGuard';
+export {
+  checkMarketplaceCompatibility,
+} from './compatibility';
+export {
+  assertMarketplaceItemUsable,
+  buildMarketplaceItem,
+  type BuildMarketplaceItemOptions,
+} from './itemState';
+export {
+  PUBLISHER_TRUST_FILENAME,
+  createEmptyPublisherTrustState,
+  createPublisherTrustStore,
+  evaluateIndexSigner,
+  evaluatePublisherSigner,
+  loadPublisherTrustState,
+  resolvePublisherTrustPath,
+  savePublisherTrustState,
+  type PublisherSignerState,
+  type PublisherSignerTransition,
+  type PublisherTrustState,
+  type PublisherTrustStore,
+} from './publisherTrust';
+export {
+  SECURITY_POLICY_FILENAME,
+  SECURITY_POLICY_SCHEMA_VERSION,
+  evaluateSecurityAdvisories,
+  loadSecurityPolicy,
+  matchingAdvisories,
+  parseSecurityPolicy,
+  resolveSecurityPolicyPath,
+  type AdvisoryIdentity,
+  type AdvisorySelector,
+  type MarketplaceSecurityPolicy,
+  type SecurityAdvisory,
+} from './securityAdvisory';
+export {
+  scanMarketplaceUpdates,
+  type ScanMarketplaceUpdatesOptions,
+} from './updateScan';
+export {
+  collectInstalledForScan,
+} from './installedInventory';
 export {
   RemoteMarketplaceOrchestrator,
   type RemoteMarketplaceInstallOptions,
   type RemoteMarketplaceOrchestratorOptions,
 } from './orchestrator';
 export type {
+  MarketplaceAdvisoryDecision,
+  MarketplaceBlockedUpdate,
   MarketplaceChannel,
+  MarketplaceCompatibility,
+  MarketplaceConsentContext,
+  MarketplaceEngines,
   MarketplaceIndexEntry,
   MarketplaceIndexFile,
   MarketplaceIndexState,
+  MarketplaceInstalledForScan,
+  MarketplaceListing,
+  MarketplaceLocalization,
+  MarketplaceOrigin,
   MarketplacePackageRef,
   MarketplaceSource,
+  MarketplaceUpdateChannel,
+  MarketplaceUpdateInfo,
+  MarketplaceUpdateScanResult,
+  RemoteMarketplaceConsentPreview,
   RemoteMarketplaceError,
   RemoteMarketplaceErrorCode,
   RemoteMarketplaceInstallOutcome,

@@ -2,6 +2,7 @@ import { aria2Logger } from '../../logger';
 import type { DownloadPluginRegistry } from '../registryTypes';
 import type { DownloadPluginNotifyEvent } from '../types';
 import { effectivePermissions } from '../permissions';
+import { assertEngineCompatibility } from './compatibility';
 import { buildExternalPluginDefinition } from './definition';
 import type { DownloadPluginSyncResult } from './externalTypes';
 import {
@@ -46,6 +47,7 @@ export const syncInstalledPlugins = async ({
   packageRoot,
   notify,
   trustedKeys = [],
+  allowUnsigned = false,
 }: {
   /** 插件注册表 */
   registry: DownloadPluginRegistry;
@@ -57,6 +59,8 @@ export const syncInstalledPlugins = async ({
   notify?: (pluginId: string, event: DownloadPluginNotifyEvent) => void;
   /** 可信公钥 */
   trustedKeys?: TrustedPluginKey[];
+  /** 是否允许未签名插件（显式兼容开关，默认关闭） */
+  allowUnsigned?: boolean;
 }): Promise<DownloadPluginSyncResult> => {
   const state = store.load();
   const loaded: string[] = [];
@@ -83,6 +87,7 @@ export const syncInstalledPlugins = async ({
       if (manifest.id !== id) {
         throw new Error(`安装记录与插件清单标识不一致：${id}`);
       }
+      assertEngineCompatibility(manifest);
       const signature = verifyPluginSignatureSync({
         packageDir: record.packageDir,
         manifest,
@@ -94,6 +99,11 @@ export const syncInstalledPlugins = async ({
         record.signatureStatus === 'verified'
       ) {
         throw new Error('插件签名校验失败：已签名插件缺少 plugin.sig');
+      }
+      if (signature.status === 'missing' && !allowUnsigned) {
+        throw new Error(
+          '插件签名缺失：默认失败关闭（未显式启用 allowUnsigned 兼容开关）',
+        );
       }
       if (signature.status !== 'verified' && signature.status !== 'missing') {
         throw new Error(buildSignatureError(signature));
@@ -118,6 +128,13 @@ export const syncInstalledPlugins = async ({
             ),
         }),
       );
+      if (signature.status === 'missing') {
+        registry.appendLog(
+          id,
+          'warn',
+          '插件未签名，已按显式 allowUnsigned 兼容开关加载',
+        );
+      }
       if (record.lastError !== undefined) {
         record.lastError = undefined;
         changed = true;

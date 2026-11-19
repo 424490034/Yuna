@@ -3,9 +3,11 @@ import { EditorTabItem } from './EditorTabItem';
 import { EditorTabContextMenu } from './EditorTabContextMenu';
 import type { EditorTabContextAction } from './EditorTabContextMenu';
 import type { EditorTab } from '../EditorTabBar';
-import { useI18nOptional } from '../../../i18n/I18nContext';
+import { computeInsertEdgeOf, isTabsBarBlankArea, wheelDirection, type DragOverState } from '../tabs/tabBarState';
+import type { TabMarkerLike } from '../tabs/tabDecorations';
+import { EditorTabsOverflowButton } from '../tabs/EditorTabsOverflowButton';
 
-/** 组标签条：视觉复刻现有 ref-tab-bar；右键菜单（Close 系/拆分/复制路径/保持打开） */
+/** 组标签条 props */
 export type EditorTabsControlProps = {
 	/** 所属组 id */
 	groupId: string;
@@ -17,6 +19,10 @@ export type EditorTabsControlProps = {
 	onSelect: (groupId: string, tabId: string) => void;
 	/** 关闭标签回调 */
 	onClose: (groupId: string, tabId: string) => void;
+	/** 双击标签回调（未 pin=pin；父级接线 groupsApi.pinTab） */
+	onDoubleClickTab?: (groupId: string, tabId: string, isPinned: boolean) => void;
+	/** Close Others（Alt 悬停钮点击） */
+	onCloseOthers?: (groupId: string, tabId: string) => void;
 	/** 右键菜单动作分发（由上层 glue 实现具体命令） */
 	onContextAction?: (groupId: string, tabId: string, action: EditorTabContextAction['id']) => void;
 	/** 标签显示模式（multiple/single/none；缺省 multiple） */
@@ -25,13 +31,43 @@ export type EditorTabsControlProps = {
 	highlightModifiedTabs?: boolean;
 	/** 标签尺寸策略（fit/shrink/fixed，容器 data 属性驱动 CSS） */
 	tabSizing?: 'fit' | 'shrink' | 'fixed';
-	/** fixed 模式标签最小宽度（px，设置项 tabSizingFixedMinWidth） */
+	/** 固定标签尺寸策略（normal/compact/shrink；sticky 渲染由域 B 样式消费，容器 data 属性透传） */
+	pinnedTabSizing?: 'normal' | 'compact' | 'shrink';
+	/** fixed 模式标签最小宽度（px） */
 	tabSizingFixedMinWidth?: number;
-	/** fixed 模式标签最大宽度（px，设置项 tabSizingFixedMaxWidth） */
+	/** fixed 模式标签最大宽度（px） */
 	tabSizingFixedMaxWidth?: number;
-	/** 标题动作栏（组标题行右侧：diff 导航/拆分/更多菜单；无标签时独立成行渲染） */
+	/** 标题动作栏（组标题行右侧；无标签时独立成行渲染）；序号前缀/多行换行（showTabIndex/wrapTabs 设置） */
 	titleActions?: ReactNode;
+	showTabIndex?: boolean;
+	wrapTabs?: boolean;
+	/** tab 模型 uri 解析（badge 聚合键；返回空则无角标）与工作区 markers（badge 数据源，同源问题面板） */
+	resolveTabModelUri?: (tab: EditorTab) => string | null;
+	markers?: readonly TabMarkerLike[];
+	/** 滚轮切换判定回调（父级 hook 节流；direction=滚动方向，shiftKey=修饰键；返回是否已消费切换） */
+	onWheelSwitch?: (direction: 1 | -1, shiftKey: boolean) => boolean;
+	onDragHoverActivate?: (tabId: string) => void;
+	notifyDragHover?: (tabId: string) => void;
+	/** 标签栏空白双击（新建文件）与空白右键（标签栏菜单坐标上报） */
+	onBlankDoubleClick?: (groupId: string) => void;
+	onBlankContextMenu?: (groupId: string, x: number, y: number) => void;
 };
+
+/** 标签交互面向组视图/网格层透传的可选 props 子集（上层统一装配一次） */
+export type EditorTabInteractionProps = Pick<
+	EditorTabsControlProps,
+	| 'onDoubleClickTab'
+	| 'onCloseOthers'
+	| 'showTabIndex'
+	| 'wrapTabs'
+	| 'resolveTabModelUri'
+	| 'markers'
+	| 'onWheelSwitch'
+	| 'onDragHoverActivate'
+	| 'notifyDragHover'
+	| 'onBlankDoubleClick'
+	| 'onBlankContextMenu'
+>;
 
 /** 编辑器组标签条控件 */
 export function EditorTabsControl({
@@ -40,32 +76,50 @@ export function EditorTabsControl({
 	activeTabId,
 	onSelect,
 	onClose,
+	onDoubleClickTab,
+	onCloseOthers,
 	onContextAction,
 	showTabs = 'multiple',
 	highlightModifiedTabs = false,
 	tabSizing = 'fit',
+	pinnedTabSizing = 'normal',
 	tabSizingFixedMinWidth = 50,
 	tabSizingFixedMaxWidth = 160,
 	titleActions,
+	showTabIndex = false,
+	wrapTabs = false,
+	resolveTabModelUri,
+	markers,
+	onWheelSwitch,
+	onDragHoverActivate,
+	notifyDragHover,
+	onBlankDoubleClick,
+	onBlankContextMenu,
 }: EditorTabsControlProps) {
 	// 右键菜单状态：目标 tab + 屏幕坐标（null 隐藏）
 	const [menu, setMenu] = useState<{ tab: EditorTab; x: number; y: number } | null>(null);
-	// i18n（Provider 外回退中文）
-	const i18n = useI18nOptional();
+	// 拖拽 dragover 目标（tab id + 光标 + 几何；本容器状态提升渲染相邻竖线）
+	const [dragOver, setDragOver] = useState<DragOverState | null>(null);
 	// 溢出滚动容器引用（滚轮横滚 + 溢出判定）
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	// 溢出状态（scrollWidth > clientWidth 时显示下拉入口）
 	const [overflowed, setOverflowed] = useState(false);
 
-	/** 滚轮纵滚转横滚（标签条内自然滚动方向） */
-	const onWheel = useCallback((e: React.WheelEvent) => {
-		const el = scrollRef.current;
-		if (!el) return;
-		if (e.deltaY !== 0) {
-			el.scrollLeft += e.deltaY;
-			e.preventDefault();
-		}
-	}, []);
+	/** 滚轮：切换判定回调优先（节流在父级 hook），未消费时退回横滚兜底 */
+	const onWheel = useCallback(
+		(e: React.WheelEvent) => {
+			if (onWheelSwitch && onWheelSwitch(wheelDirection(e.deltaX, e.deltaY), e.shiftKey)) {
+				e.preventDefault();
+				return;
+			}
+			const el = scrollRef.current;
+			if (el && e.deltaY !== 0) {
+				el.scrollLeft += e.deltaY;
+				e.preventDefault();
+			}
+		},
+		[onWheelSwitch]
+	);
 
 	/** 渲染后同步溢出状态（scrollWidth 变化驱动） */
 	const syncOverflow = useCallback(() => {
@@ -86,7 +140,14 @@ export function EditorTabsControl({
 	);
 
 	// 标签 id 串：标签增删/替换时重建尺寸观察目标
-	const tabIdsKey = useMemo(() => tabs.map((tab) => tab.id).join('|'), [tabs]);
+	const tabIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
+	const tabIdsKey = useMemo(() => tabIds.join('|'), [tabIds]);
+
+	// 钉住区末位 tab id（可见集合中最后一个 sticky；渲染右分界线）
+	const lastStickyId = useMemo(() => {
+		const lastSticky = [...tabs].reverse().find((t2) => t2.sticky === true);
+		return lastSticky?.id ?? null;
+	}, [tabs]);
 
 	// 容器与标签尺寸变化时同步溢出状态（窗口缩放、组拆分、标签增删均能及时出现下拉入口）
 	useEffect(() => {
@@ -112,8 +173,9 @@ export function EditorTabsControl({
 		}
 		return (
 			<div
-				className="ref-tab-bar ref-editor-group-tabs ref-editor-group-tabs--actions-only"
+				className={`ref-tab-bar ref-editor-group-tabs ref-editor-group-tabs--actions-only${wrapTabs ? ' is-wrap' : ''}`}
 				data-tab-sizing={tabSizing}
+				data-pinned-tab-sizing={pinnedTabSizing}
 				style={tabsStyle}
 			>
 				{titleActions}
@@ -123,63 +185,81 @@ export function EditorTabsControl({
 	// single 模式仅渲染活动标签
 	const visibleTabs = showTabs === 'single' && activeTabId ? tabs.filter((t2) => t2.id === activeTabId) : tabs;
 
+	// 标签栏空白公共判定（双击/右键共用）
+	const blankHit = (e: React.MouseEvent): boolean => isTabsBarBlankArea(e.target, e.currentTarget);
+
 	return (
 		<div
-			className="ref-tab-bar ref-editor-group-tabs"
+			className={`ref-tab-bar ref-editor-group-tabs${wrapTabs ? ' is-wrap' : ''}`}
 			role="tablist"
 			data-tab-sizing={tabSizing}
+			data-pinned-tab-sizing={pinnedTabSizing}
 			style={tabsStyle}
+			// 标签栏空白双击=新建文件（tab 上双击不冒泡到空白判定）
+			onDoubleClick={(e) => {
+				if (blankHit(e)) {
+					onBlankDoubleClick?.(groupId);
+				}
+			}}
+			// 标签栏空白右键=标签栏菜单
+			onContextMenu={(e) => {
+				if (blankHit(e)) {
+					e.preventDefault();
+					onBlankContextMenu?.(groupId, e.clientX, e.clientY);
+				}
+			}}
+			// 拖放结束清 dragover
+			onDrop={() => setDragOver(null)}
+			// 滚动容器层拖出时清 dragover（容器自身 leave 由 tab 项维护）
+			onDragLeave={(e) => {
+				if (e.target === e.currentTarget) {
+					setDragOver(null);
+				}
+			}}
 		>
-			<div
-				ref={scrollRef}
-				className="ref-editor-group-tabs-scroll"
-				onWheel={onWheel}
-				onScroll={syncOverflow}
-			>
-				{visibleTabs.map((tab) => (
-					<EditorTabItem
-						key={tab.id}
-						tab={tab}
-						groupId={groupId}
-						isActive={tab.id === activeTabId}
-						highlightModified={highlightModifiedTabs}
-						onSelect={(g, t) => {
-							onSelect(g, t);
-							// 激活后滚动到可见区
-							requestAnimationFrame(syncOverflow);
-						}}
-						onClose={onClose}
-						onContextMenu={(g, tabId, x, y) => {
-							const target = tabs.find((t2) => t2.id === tabId);
-							if (target) {
-								setMenu({ tab: target, x, y });
-							}
-						}}
-					/>
-				))}
+			<div ref={scrollRef} className="ref-editor-group-tabs-scroll" onWheel={onWheel} onScroll={syncOverflow}>
+				{visibleTabs.map((tab, idx) => {
+					// 本 tab 的拖拽插入边（dragover 状态提升合成）
+					const edge = computeInsertEdgeOf(dragOver, tab.id, tabIds);
+					return (
+						<EditorTabItem
+							key={tab.id}
+							tab={tab}
+							groupId={groupId}
+							tabIndex={idx}
+							showTabIndex={showTabIndex}
+							modelUri={resolveTabModelUri?.(tab) ?? undefined}
+							markers={markers}
+							isActive={tab.id === activeTabId}
+							highlightModified={highlightModifiedTabs}
+							insertIndicator={edge ? { isTarget: true, edge } : undefined}
+							isLastSticky={lastStickyId === tab.id}
+							onSelect={onSelect}
+							onClose={onClose}
+							onDoubleClick={onDoubleClickTab}
+							onCloseOthers={onCloseOthers}
+							onDragHoverActivate={notifyDragHover ? (_g, tabId) => onDragHoverActivate?.(tabId) : undefined}
+							onDragOverTab={(_g, tabId, clientX, rect) => setDragOver({ tabId, clientX, rect })}
+							onDragLeaveTab={() => setDragOver(null)}
+							onContextMenu={(g, tabId, x, y) => {
+								const target = tabs.find((t2) => t2.id === tabId);
+								if (target) {
+									setMenu({ tab: target, x, y });
+								}
+							}}
+						/>
+					);
+				})}
 			</div>
 			{overflowed ? (
-				<div className="ref-editor-group-tabs-overflow">
-					<button
-						type="button"
-						className="ref-editor-group-tabs-overflow-btn"
-						title={i18n?.t('editor.moreTabsAria') ?? '更多标签'}
-						aria-label={i18n?.t('editor.moreTabsAria') ?? '更多标签'}
-						onClick={(e) => {
-							const rect = e.currentTarget.getBoundingClientRect();
-							const last = tabs[tabs.length - 1];
-							if (last) {
-								setMenu({ tab: last, x: rect.left, y: rect.bottom });
-							}
-						}}
-					>
-						<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-							<circle cx="3" cy="8" r="1.4" />
-							<circle cx="8" cy="8" r="1.4" />
-							<circle cx="13" cy="8" r="1.4" />
-						</svg>
-					</button>
-				</div>
+				<EditorTabsOverflowButton
+					onClick={(anchor) => {
+						const last = tabs[tabs.length - 1];
+						if (last) {
+							setMenu({ tab: last, x: anchor.left, y: anchor.bottom });
+						}
+					}}
+				/>
 			) : null}
 			{titleActions}
 			{menu ? (

@@ -32,6 +32,18 @@ export const TTS_VOLUME_MIN = 0;
 /** TTS 音量上限 */
 export const TTS_VOLUME_MAX = 100;
 
+/** TTS 合成缓存默认开关（缺省关闭） */
+export const DEFAULT_TTS_CACHE_ENABLED = false;
+
+/** TTS 合成缓存默认容量（MB） */
+export const DEFAULT_TTS_CACHE_LIMIT_MB = 200;
+
+/** TTS 合成缓存容量下限（MB） */
+export const TTS_CACHE_LIMIT_MIN_MB = 16;
+
+/** TTS 合成缓存容量上限（MB） */
+export const TTS_CACHE_LIMIT_MAX_MB = 4096;
+
 /** Edge 内置音色选项 */
 export const EDGE_TTS_VOICES: readonly { value: string; label: string }[] = [
   { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · zh-CN' },
@@ -94,6 +106,10 @@ export interface VoiceTtsSettings
   streamReadAloud: boolean;
   /** 入口级定制化配置 */
   overrides: TtsOverrides;
+  /** 是否启用合成缓存（Edge/本地模型/GPT-SoVITS） */
+  ttsCacheEnabled: boolean;
+  /** 合成缓存容量上限（MB） */
+  ttsCacheLimitMb: number;
 }
 
 /** 语音合成设置默认值 */
@@ -108,11 +124,29 @@ export const DEFAULT_VOICE_TTS_SETTINGS: VoiceTtsSettings = {
   duckGain: DEFAULT_TTS_DUCK_GAIN,
   streamReadAloud: false,
   overrides: {},
+  ttsCacheEnabled: DEFAULT_TTS_CACHE_ENABLED,
+  ttsCacheLimitMb: DEFAULT_TTS_CACHE_LIMIT_MB,
 };
 
 /** 归一化合成引擎：非法值回落系统语音 */
 export function normalizeVoiceTtsEngine(raw: unknown): VoiceTtsEngine {
   return raw === 'edge' || raw === 'local' ? raw : DEFAULT_VOICE_TTS_ENGINE;
+}
+
+/** 归一化缓存开关：仅显式 true 开启 */
+export function normalizeTtsCacheEnabled(raw: unknown): boolean {
+  return raw === true;
+}
+
+/** 归一化缓存容量：非法值回落默认，超界夹取 */
+export function normalizeTtsCacheLimitMb(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return DEFAULT_TTS_CACHE_LIMIT_MB;
+  }
+  return Math.min(
+    TTS_CACHE_LIMIT_MAX_MB,
+    Math.max(TTS_CACHE_LIMIT_MIN_MB, Math.round(raw)),
+  );
 }
 
 /** 归一化 Edge 音色：非字符串或空白回落默认音色 */
@@ -245,6 +279,8 @@ export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): V
     duckGain: normalizeTtsDuckGain(obj.duckGain),
     streamReadAloud: obj.streamReadAloud === true,
     overrides: normalizeTtsOverrides(obj.ttsOverrides),
+    ttsCacheEnabled: normalizeTtsCacheEnabled(obj.ttsCacheEnabled),
+    ttsCacheLimitMb: normalizeTtsCacheLimitMb(obj.ttsCacheLimitMb),
   };
 }
 

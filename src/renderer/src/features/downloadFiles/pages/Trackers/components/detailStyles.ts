@@ -33,6 +33,23 @@ export const SourceEditorBox = styled.div`
   flex-shrink: 0;
 `;
 
+/** 来源行操作区 */
+export const SourceActions = styled.span`
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+`;
+
+/** 删除来源确认文本 */
+export const RemoveConfirmText = styled.p`
+  margin: 0;
+  font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
+  color: var(--dl-muted-foreground);
+`;
+
 /** 添加来源行 */
 export const AddRow = styled.div`
   display: flex;

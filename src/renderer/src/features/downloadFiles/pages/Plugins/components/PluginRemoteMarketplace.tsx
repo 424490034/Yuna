@@ -1,18 +1,15 @@
 import React, { useMemo } from 'react';
 import { t } from '../../../i18n';
-import type { MarketplaceChannel } from '../../../../../../../main/utils/downloadPlugins/marketplaceRemote/types';
+import type {
+  MarketplaceChannel,
+  RemoteMarketplaceItem,
+} from '../../../../../../../main/utils/downloadPlugins/marketplaceRemote/types';
 import { DownloaderButton } from '../../../components/ui/Button';
 import { DownloaderInput, DownloaderSelect } from '../../../components/ui/Form';
 import type { RemoteMarketplaceController } from '../hooks/useRemoteMarketplace';
-import { ActionRow, Badge } from '../sectionStyles';
 import { PluginConsentDialog } from './PluginConsentDialog';
+import { PluginRemoteMarketplaceCard } from './PluginRemoteMarketplaceCard';
 import {
-  MarketplaceCard,
-  MarketplaceCardDesc,
-  MarketplaceCardHeader,
-  MarketplaceCardMeta,
-  MarketplaceCardTitle,
-  MarketplaceCardTitleBlock,
   MarketplaceEmpty,
   MarketplaceError,
   MarketplaceGrid,
@@ -33,6 +30,10 @@ import {
 export interface PluginRemoteMarketplaceProps {
   /** 远程市场控制器 */
   controller: RemoteMarketplaceController;
+  /** 查看市场详情 */
+  onInspect: (item: RemoteMarketplaceItem) => void;
+  /** 卸载已安装插件 */
+  onUninstall: (item: RemoteMarketplaceItem) => void;
 }
 
 /**
@@ -40,11 +41,22 @@ export interface PluginRemoteMarketplaceProps {
  * @param props 远程市场属性
  * @returns 远程市场元素
  */
-export const PluginRemoteMarketplace: React.FC<PluginRemoteMarketplaceProps> = ({
+export const PluginRemoteMarketplace: React.FC<
+  PluginRemoteMarketplaceProps
+> = ({
   controller,
+  onInspect,
+  onUninstall,
 }: PluginRemoteMarketplaceProps) => {
   const result = controller.result;
   const items = useMemo(() => result?.items ?? [], [result]);
+  const fetchedLabel = useMemo(
+    () =>
+      result?.fetchedAt
+        ? new Date(result.fetchedAt).toLocaleString()
+        : null,
+    [result?.fetchedAt],
+  );
 
   /** 渠道选项 */
   const channelOptions = useMemo(
@@ -91,72 +103,19 @@ export const PluginRemoteMarketplace: React.FC<PluginRemoteMarketplaceProps> = (
     return (
       <MarketplaceGrid>
         {items.map((item) => (
-          <MarketplaceCard key={item.id}>
-            <MarketplaceCardHeader>
-              <MarketplaceCardTitleBlock>
-                <MarketplaceCardTitle>{item.name}</MarketplaceCardTitle>
-                <MarketplaceCardMeta>
-                  {t('Version {0}', { '0': item.version })} · {item.author}
-                </MarketplaceCardMeta>
-              </MarketplaceCardTitleBlock>
-              {item.revoked ? (
-                <Badge $tone="warn">{t('Revoked')}</Badge>
-              ) : item.updateAvailable ? (
-                <Badge $tone="ok">{t('Update available')}</Badge>
-              ) : item.installed ? (
-                <Badge $tone="muted">{t('Installed')}</Badge>
-              ) : item.channel === 'beta' ? (
-                <Badge $tone="muted">{t('Beta')}</Badge>
-              ) : null}
-            </MarketplaceCardHeader>
-            <MarketplaceCardDesc>{item.description}</MarketplaceCardDesc>
-            {item.installed && item.installedVersion ? (
-              <MarketplaceCardMeta>
-                {t('Installed version {0}', { '0': item.installedVersion })}
-              </MarketplaceCardMeta>
-            ) : null}
-            <ActionRow>
-              {item.revoked ? (
-                <DownloaderButton variant="outline" size="xs" disabled>
-                  {t('Revoked')}
-                </DownloaderButton>
-              ) : item.updateAvailable ? (
-                <DownloaderButton
-                  variant="primary"
-                  size="xs"
-                  loading={controller.busyId === item.id}
-                  disabled={
-                    controller.busyId !== null &&
-                    controller.busyId !== item.id
-                  }
-                  onClick={() => void controller.update(item)}
-                >
-                  {t('Update')}
-                </DownloaderButton>
-              ) : item.installed ? (
-                <DownloaderButton variant="outline" size="xs" disabled>
-                  {t('Installed')}
-                </DownloaderButton>
-              ) : (
-                <DownloaderButton
-                  variant="primary"
-                  size="xs"
-                  loading={controller.busyId === item.id}
-                  disabled={
-                    controller.busyId !== null &&
-                    controller.busyId !== item.id
-                  }
-                  onClick={() => void controller.install(item)}
-                >
-                  {t('Install')}
-                </DownloaderButton>
-              )}
-            </ActionRow>
-          </MarketplaceCard>
+          <PluginRemoteMarketplaceCard
+            key={item.id}
+            item={item}
+            busyId={controller.busyId}
+            onInspect={onInspect}
+            onUninstall={onUninstall}
+            onUpdate={(entry) => void controller.update(entry)}
+            onInstall={(entry) => void controller.install(entry)}
+          />
         ))}
       </MarketplaceGrid>
     );
-  }, [controller, items, result]);
+  }, [controller, items, result, onInspect, onUninstall]);
 
   return (
     <MarketplaceSection>
@@ -169,7 +128,22 @@ export const PluginRemoteMarketplace: React.FC<PluginRemoteMarketplaceProps> = (
             )}
           </MarketplaceHint>
         </MarketplaceTitleBlock>
+        <DownloaderButton
+          variant="outline"
+          size="sm"
+          loading={controller.refreshing}
+          disabled={controller.saving}
+          onClick={() => void controller.refresh()}
+        >
+          {t('Refresh remote marketplace')}
+        </DownloaderButton>
       </MarketplaceHeader>
+      {fetchedLabel ? (
+        <MarketplaceStatus>
+          {t('Last fetched')}: {fetchedLabel}
+          {result?.cached ? ` · ${t('Marketplace snapshot cached')}` : ''}
+        </MarketplaceStatus>
+      ) : null}
       <MarketplaceSourceRow>
         <MarketplaceSourceField>
           <MarketplaceSourceLabel>

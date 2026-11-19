@@ -47,6 +47,8 @@ export enum IpcMainKey {
   IdeWindowIsMaximized = 'ide-window-is-maximized',
   IdeWindowGetBounds = 'ide-window-get-bounds',
   IdeWindowSetBounds = 'ide-window-set-bounds',
+  // info 拖出编辑器开新窗（渲染层 invoke -> 主进程创建窗口）
+  IdeEditorWindowCreate = 'ide-editor-window-create',
   // info IDE 窗口打开参数推送（单例复用窗口时联动切换工作区）
   IdeWindowOpenParams = 'ide-window-open-params',
   NodeSocketMessage = 'node-socket-message',

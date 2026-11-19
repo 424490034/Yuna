@@ -328,6 +328,81 @@
     height: 232px;
   }
 }
+/* motion-baseline-injected */
+@media (prefers-reduced-motion: no-preference) {
+  [data-dynamic-ui-widget] > * {
+    animation: dui-enter 240ms ease both;
+  }
+  [data-dynamic-ui-widget] > *:nth-child(2) { animation-delay: 60ms; }
+  [data-dynamic-ui-widget] > *:nth-child(3) { animation-delay: 120ms; }
+  [data-dynamic-ui-widget] > *:nth-child(4) { animation-delay: 180ms; }
+  [data-dynamic-ui-widget] > *:nth-child(n+5) { animation-delay: 240ms; }
+  [data-dynamic-ui-widget] svg line,
+  [data-dynamic-ui-widget] svg path[stroke],
+  [data-dynamic-ui-widget] svg path[class*="edge"],
+  [data-dynamic-ui-widget] svg path[class*="link"],
+  [data-dynamic-ui-widget] svg path[class*="line"] {
+    stroke-dasharray: 9 17;
+    animation: dui-fade 320ms ease both, dui-flow 2.6s linear infinite;
+  }
+  [data-dynamic-ui-widget] svg g > * {
+    animation: dui-pop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    animation-delay: 300ms;
+  }
+  [data-dynamic-ui-widget] svg g:nth-of-type(2) > * { animation-delay: 420ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(3) > * { animation-delay: 540ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(4) > * { animation-delay: 660ms; }
+  [data-dynamic-ui-widget] svg g:nth-of-type(n+5) > * { animation-delay: 780ms; }
+  [data-dynamic-ui-widget] svg rect,
+  [data-dynamic-ui-widget] svg circle,
+  [data-dynamic-ui-widget] svg ellipse,
+  [data-dynamic-ui-widget] svg polygon {
+    animation: dui-fade 320ms ease both;
+  }
+  [data-dynamic-ui-widget] [class*="fill"],
+  [data-dynamic-ui-widget] [class*="bar"],
+  [data-dynamic-ui-widget] [class*="track"] > *,
+  [data-dynamic-ui-widget] progress {
+    transform-origin: left center;
+    animation: dui-grow 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 180ms;
+  }
+  [data-dynamic-ui-widget] [class*="group"] > *,
+  [data-dynamic-ui-widget] [class*="row"],
+  [data-dynamic-ui-widget] [class*="item"],
+  [data-dynamic-ui-widget] li {
+    animation: dui-enter 240ms ease both;
+  }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(2),
+  [data-dynamic-ui-widget] li:nth-child(2),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(2) { animation-delay: 60ms; }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(3),
+  [data-dynamic-ui-widget] li:nth-child(3),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(3) { animation-delay: 120ms; }
+  [data-dynamic-ui-widget] [class*="row"]:nth-child(n+4),
+  [data-dynamic-ui-widget] li:nth-child(n+4),
+  [data-dynamic-ui-widget] [class*="item"]:nth-child(n+4) { animation-delay: 180ms; }
+}
+@keyframes dui-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dui-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dui-grow {
+  from { transform: scaleX(0); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+@keyframes dui-flow {
+  from { stroke-dashoffset: 104; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes dui-pop {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
 </style>
 <div class="widget" data-dynamic-ui-widget data-template="radar-chart-legend">
   <section class="chartCard" aria-label="Radar chart comparing desktop and mobile visitors">

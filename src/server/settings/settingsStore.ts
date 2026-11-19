@@ -75,11 +75,7 @@ export class FileSettingsStore implements SettingsStore {
    * @param settings 设置
    */
   async write(settings: ServerSettings): Promise<void> {
-    const payload = `${JSON.stringify(
-      { proxyUrl: settings.proxyUrl, trackers: settings.trackers },
-      null,
-      2,
-    )}\n`;
+    const payload = `${JSON.stringify(settings, null, 2)}\n`;
     await writeFileAtomically(this.filePath, payload);
   }
 }
