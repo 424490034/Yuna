@@ -105,6 +105,45 @@ def _emit(frame):
     _proto.flush()
 
 
+# Tool bridge state shared by every cell.
+_tool_counter = 0
+_current_cell_id = None
+
+
+def _tool_call(name, **kwargs):
+    global _tool_counter
+    if not isinstance(name, str) or not name:
+        raise RuntimeError("tool name must be a non-empty string")
+    _tool_counter += 1
+    call_id = str(_tool_counter)
+    _emit(
+        {
+            "type": "tool-call",
+            "id": _current_cell_id,
+            "callId": call_id,
+            "name": name,
+            "args": kwargs,
+        }
+    )
+    line = _control.readline()
+    if not line:
+        raise RuntimeError("eval tool bridge closed")
+    try:
+        reply = json.loads(line)
+    except Exception as error:
+        raise RuntimeError("invalid eval tool bridge reply: " + str(error))
+    if reply.get("type") != "tool-result" or reply.get("callId") != call_id:
+        raise RuntimeError("unexpected eval tool bridge reply")
+    if not reply.get("ok"):
+        code = reply.get("code") or "tool-error"
+        message = reply.get("error") or "tool call failed"
+        raise RuntimeError(str(code) + ": " + str(message))
+    return reply.get("value")
+
+
+_namespace["tool"] = _tool_call
+
+
 for _line in _control:
     try:
         _request = json.loads(_line)
@@ -112,6 +151,7 @@ for _line in _control:
         continue
     if _request.get("type") == "exit":
         break
+    _current_cell_id = _request.get("id")
     _frame = _execute(_request.get("code") or "")
     _frame["id"] = _request.get("id")
     _frame["type"] = "result"
