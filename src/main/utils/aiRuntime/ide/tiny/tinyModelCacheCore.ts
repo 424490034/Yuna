@@ -28,3 +28,10 @@ export type {
 export { resolveTinyModelCacheRoot, resolveTinyModelVersionDir } from './tinyModelCachePathCore';
 export { validateTinyModelManifest } from './tinyModelCacheManifestCore';
 export { deleteTinyModelVersion, inspectTinyModelCache } from './tinyModelCacheInspectCore';
+export { downloadTinyModel, TinyModelDownloadError } from './tinyModelDownloadCore';
+export type {
+  TinyModelDownloadErrorCode,
+  TinyModelDownloadOptions,
+  TinyModelDownloadProgress,
+  TinyModelDownloadResult,
+} from './tinyModelDownloadCore';
