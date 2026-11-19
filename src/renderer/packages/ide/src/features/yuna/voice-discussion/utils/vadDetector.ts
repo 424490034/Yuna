@@ -148,13 +148,12 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
       return;
     }
     // info 预置环无论是否在段中持续滚动，覆盖最旧样本
-    writePreRoll(frame);
     const frameMs = (frame.length * 1000) / options.sampleRate;
     if (rms >= openLevel) {
-      // info 超阈帧：开段或续段，静音计时清零；开段时快照预置环（含本帧开口前沿）
+      // info 超阈帧：开段或续段，静音计时清零；开段时先快照环内开口前音频，开口帧只经段缓冲入段一次
       if (!speaking) {
-        speaking = true;
         preRollSnapshot = drainPreRoll();
+        speaking = true;
         segment = new Float32Array(0);
         speechMs = 0;
         segmentMs = 0;
@@ -169,8 +168,8 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
       segmentMs += frameMs;
       silenceMsAcc += frameMs;
       if (silenceMsAcc >= silenceMs) {
+        // info 断句后 speaking 已复位，后续上限检查自然跳过，继续走末尾写环保持恒滚动
         finalizeSegment();
-        return;
       }
     }
     // info 单段上限：总时长（hot+静音）达到上限即强制滚段；本帧已入段缓冲，断句后不再重复追加
@@ -184,6 +183,8 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
         silenceMsAcc = 0;
       }
     }
+    // info 写环统一放在段逻辑之后：快照取开口前音频，开口帧只进段缓冲一次，环滚动语义不变
+    writePreRoll(frame);
   };
 
   /** 打断模式切换：true=清当前段与预置环，后续只回调 onLevel 不产段 */

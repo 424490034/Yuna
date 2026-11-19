@@ -201,7 +201,7 @@ describe('createVadDetector', () => {
     expect(Array.from(segments[1]).slice(0, 5)).not.toContain(5);
   });
 
-  it('预置环满后开段快照长度达环容且新旧时序正确', () => {
+  it('预置环满后开段快照只含开口前音频且开口帧恰好出现一次', () => {
     // info 用递增幅度序列验证环形读出顺序：静音帧样本编码为全局唯一递增值
     const segments: Float32Array[] = [];
     const detector = createVadDetector({ sampleRate: SR, onSegment: (pcm) => segments.push(pcm) });
@@ -216,10 +216,10 @@ describe('createVadDetector', () => {
     for (let f = 0; f < 4; f += 1) {
       detector.feed(markerFrame(f));
     }
-    // info 开口帧 + 3 帧 hot（speechMs = 256ms ≥ 250ms），再静音断句
-    detector.feed(hotFrame());
+    // info 开口帧取 0.3、后续 hot 帧取 0.4 区分首帧与二帧（speechMs = 256ms ≥ 250ms），再静音断句
+    detector.feed(hotFrame(0.3));
     for (let i = 0; i < 3; i += 1) {
-      detector.feed(hotFrame());
+      detector.feed(hotFrame(0.4));
     }
     for (let i = 0; i < 24; i += 1) {
       detector.feed(silenceFrame());
@@ -228,12 +228,11 @@ describe('createVadDetector', () => {
     const seg = segments[0];
     // info 段首快照必须达到环容 4000 样本
     expect(seg.length).toBeGreaterThanOrEqual(4000);
-    // info 开段快照 = 序号 [1120..5119]：写指针 1120 → 读出 [pos..end) ++ [0..pos) 时序正确
+    // info 快照 = 开口帧写入环之前的环内容（全局序号 [96..4095]），整体严格递增即最旧在前
     const pre = seg.subarray(0, 4000);
-    // info 标记部分（序号 [1120..4095]，前 2976 样本）严格递增即最旧在前
     let prevValue = -Infinity;
     let monotonic = true;
-    for (let i = 0; i < 2976; i += 1) {
+    for (let i = 0; i < 4000; i += 1) {
       const value = pre[i];
       if (value <= prevValue) {
         monotonic = false;
@@ -242,15 +241,27 @@ describe('createVadDetector', () => {
       prevValue = value;
     }
     expect(monotonic).toBe(true);
-    // info 段首是最旧样本（全局序号 1120 = 环容 4000 丢弃序号 [0..1119]）
-    expect(pre[0]).toBeCloseTo(1120 * 1e-6, 8);
-    // info 标记末尾是开口帧前最后一个样本（全局序号 4095 = 第 4 帧末样本）
-    expect(pre[2975]).toBeCloseTo(4095 * 1e-6, 8);
-    // info 快照尾部 1024 样本 = 开口 hot 帧原样（保留语音起始前沿）
-    expect(pre[2976]).toBeCloseTo(0.3, 6);
-    expect(pre[3999]).toBeCloseTo(0.3, 6);
-    // info 快照之后紧随第二帧 hot
+    // info 快照首样本 = 环满后保留的最旧样本（全局序号 96）
+    expect(pre[0]).toBeCloseTo(96 * 1e-6, 8);
+    // info 快照尾样本 = 开口帧前最后一个样本（全局序号 4095），证明快照尾部不含开口帧
+    expect(pre[3999]).toBeCloseTo(4095 * 1e-6, 8);
+    // info 开口帧（0.3）在快照之后立即出现，段首无重复
     expect(seg[4000]).toBeCloseTo(0.3, 6);
+    // info 第二帧 hot（0.4）紧随开口帧
+    expect(seg[4000 + FRAME_SAMPLES]).toBeCloseTo(0.4, 6);
+    // info 开口帧恰好出现一次：全段统计 0.3 样本数恰为一帧长
+    let openCount = 0;
+    let hotCount = 0;
+    for (const value of seg) {
+      if (Math.abs(value - 0.3) < 1e-6) {
+        openCount += 1;
+      }
+      if (Math.abs(value - 0.4) < 1e-6) {
+        hotCount += 1;
+      }
+    }
+    expect(openCount).toBe(FRAME_SAMPLES);
+    expect(hotCount).toBe(3 * FRAME_SAMPLES);
   });
 
   it('预置环未满时快照只含已有样本', () => {
@@ -260,22 +271,32 @@ describe('createVadDetector', () => {
     for (let i = 0; i < 2; i += 1) {
       detector.feed(silenceFrame());
     }
-    // info 4 帧 hot 满足最短语音，静音断句（句尾静音也计入段缓冲）
-    for (let i = 0; i < 4; i += 1) {
-      detector.feed(hotFrame());
+    // info 开口帧取 0.3、后续 hot 帧取 0.4 区分首帧与二帧，静音断句（句尾静音也计入段缓冲）
+    detector.feed(hotFrame(0.3));
+    for (let i = 0; i < 3; i += 1) {
+      detector.feed(hotFrame(0.4));
     }
     for (let i = 0; i < 24; i += 1) {
       detector.feed(silenceFrame());
     }
     expect(segments).toHaveLength(1);
-    // info 段首 = 快照（2048 静音 + 开口帧），随后为 hot 帧
     const seg = segments[0];
-    expect(seg.length).toBeGreaterThanOrEqual(2048 + 5 * FRAME_SAMPLES);
-    // info 快照部分为静音（0）
+    // info 段长 = 快照（2048 静音）+ 4 帧 hot + 24 帧句尾静音，精确匹配
+    expect(seg.length).toBe(2048 + 28 * FRAME_SAMPLES);
+    // info 快照部分为静音（0），尾部不含开口帧
     expect(seg[0]).toBe(0);
     expect(seg[2047]).toBe(0);
-    // info 快照尾部为开口 hot 帧
+    // info 开口帧（0.3）紧随快照出现
     expect(seg[2048]).toBeCloseTo(0.3, 6);
-    expect(seg[2048 + FRAME_SAMPLES]).toBeCloseTo(0.3, 6);
+    // info 第二帧 hot（0.4）紧随开口帧，段首无重复开口帧
+    expect(seg[2048 + FRAME_SAMPLES]).toBeCloseTo(0.4, 6);
+    // info 开口帧恰好出现一次：全段统计 0.3 样本数恰为一帧长
+    let openCount = 0;
+    for (const value of seg) {
+      if (Math.abs(value - 0.3) < 1e-6) {
+        openCount += 1;
+      }
+    }
+    expect(openCount).toBe(FRAME_SAMPLES);
   });
 });
