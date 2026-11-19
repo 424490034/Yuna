@@ -44,6 +44,10 @@ import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 语音讨论模态与 Brief 卡（ChatComposer 波形入口 + 消息流尾部 Brief 注入闭环）
+import { VoiceDiscussionModal } from '../../voice-discussion/components/VoiceDiscussionModal';
+import { BriefCard } from '../../voice-discussion/components/BriefCard';
+import type { DesignBrief } from '../../../../../../../../shared/ide/discussionSettings';
 // info 面板内 Composer 浮层（+/@/斜杠/URL）：仅在嵌入宿主开启时挂载，IDE 仍由 AppShellOverlays 承载
 import { ComposerOverlaysMount, type ComposerOverlaysApi } from './ComposerOverlaysMount';
 import type { ComposerOverlaysCapability } from './ComposerOverlays';
@@ -547,6 +551,29 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	// info IDE 布局把发送动作放在 ComposerActionsContext（ChatComposer 同源取值），此处按同一优先级回退
 	const composerActions = useContext(ComposerActionsContext);
 	const sendTextToModel = sharedComposerProps.onSendText ?? composerActions?.onSendText;
+	// info 语音讨论：模态开合 + 收敛产物 Brief（消息流尾部 Brief 卡展示与注入闭环）
+	const [voiceDiscussionOpen, setVoiceDiscussionOpen] = useState(false);
+	const [voiceDiscussionResume, setVoiceDiscussionResume] = useState(false);
+	const [voiceBrief, setVoiceBrief] = useState<DesignBrief | null>(null);
+	/** 打开语音讨论模态（新建会话语义：清 resume 标记） */
+	const openVoiceDiscussion = useCallback(() => {
+		setVoiceDiscussionResume(false);
+		setVoiceDiscussionOpen(true);
+	}, []);
+	/** 继续讨论：重开模态并直接恢复活跃会话（跳过引导页） */
+	const continueVoiceDiscussion = useCallback(() => {
+		setVoiceDiscussionResume(true);
+		setVoiceDiscussionOpen(true);
+	}, []);
+	/** Brief 就绪：记录产物并关模态（Brief 卡由消息流尾部展示） */
+	const handleVoiceBriefReady = useCallback((brief: DesignBrief) => {
+		setVoiceBrief(brief);
+		setVoiceDiscussionOpen(false);
+	}, []);
+	/** 关闭语音讨论模态 */
+	const closeVoiceDiscussion = useCallback(() => {
+		setVoiceDiscussionOpen(false);
+	}, []);
 	const handleToolApprovalDenyWithMessage = useCallback(
 		async (message: string) => {
 			await respondToolApproval(false);
@@ -2074,6 +2101,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							canSend={canSendInlineResend}
 							extraClass="ref-capsule--inline-edit"
 							showGitBranchRow={false}
+							onOpenVoiceDiscussion={openVoiceDiscussion}
 						/>
 					</div>
 				);
@@ -3109,6 +3137,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentChatAcpPermissionCard />
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
+				{/* info 语音讨论 Brief 卡（收敛产物；注入走 ComposerActionsContext.onSendText 进主对话流） */}
+				{voiceBrief ? (
+					<div className="ref-voice-brief-slot">
+						<BriefCard brief={voiceBrief} onSendText={sendTextToModel} onContinue={continueVoiceDiscussion} />
+					</div>
+				) : null}
 			</div>
 		</div>
 	) : null;
@@ -3158,6 +3192,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		/>
 	) : null;
 
+	// info 语音讨论模态（brief-ready 经 onBriefReady 落面板状态；initialResume 供「继续讨论」跳过引导页）
+	const voiceDiscussionElement = (
+		<VoiceDiscussionModal
+			open={voiceDiscussionOpen}
+			onClose={closeVoiceDiscussion}
+			onBriefReady={handleVoiceBriefReady}
+			initialResume={voiceDiscussionResume}
+		/>
+	);
+
 	const editorRailHeroComposer =
 		isEditorRail && !hasConversation ? (
 			<ChatComposer
@@ -3172,6 +3216,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				showGitBranchRow
 				senderPrefix={senderPrefix}
 				footer={footer}
+				onOpenVoiceDiscussion={openVoiceDiscussion}
 			/>
 		) : null;
 
@@ -3445,6 +3490,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					showGitBranchRow
 					senderPrefix={senderPrefix}
 					footer={footer}
+					onOpenVoiceDiscussion={openVoiceDiscussion}
 				/>
 			) : null}
 		</div>
@@ -3482,6 +3528,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					{sharedOverlays}
 					{commandStack}
 				</div>
+				{voiceDiscussionElement}
 			</>
 		);
 	}
@@ -3503,6 +3550,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{sharedOverlays}
 				{commandStack}
 			</div>
+			{voiceDiscussionElement}
 		</>
 	);
 });

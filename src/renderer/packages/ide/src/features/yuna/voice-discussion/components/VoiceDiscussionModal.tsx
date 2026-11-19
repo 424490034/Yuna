@@ -28,10 +28,17 @@ export interface VoiceDiscussionModalProps {
   onClose: () => void;
   /** brief-ready 回调（父级负责展示 Brief 卡） */
   onBriefReady?: (brief: DesignBrief) => void;
+  /** 打开即跳过引导页直接恢复会话（继续讨论入口；resume 失败回退引导页） */
+  initialResume?: boolean;
 }
 
 /** 语音讨论模态组件 */
-export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscussionModalProps) {
+export function VoiceDiscussionModal({
+  open,
+  onClose,
+  onBriefReady,
+  initialResume = false,
+}: VoiceDiscussionModalProps) {
   const client = useDiscussionClient();
   /** 引导已读（null=读取中） */
   const [guideSeen, setGuideSeen] = useState<boolean | null>(null);
@@ -47,6 +54,8 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
   const [starting, setStarting] = useState(false);
   /** brief-ready 已通知标记（防重复触发） */
   const briefNotifiedRef = useRef(false);
+  /** initialResume 已执行标记（防重复 resume） */
+  const initialResumeDoneRef = useRef(false);
   /** 附件错误清除定时器 */
   const attachErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -76,6 +85,23 @@ export function VoiceDiscussionModal({ open, onClose, onBriefReady }: VoiceDiscu
       cancelled = true;
     };
   }, []);
+
+  // info initialResume：打开即跳过引导页直接恢复活跃会话（继续讨论入口）；失败回退引导页兜底
+  useEffect(() => {
+    if (!initialResume || guideSeen === null) {
+      return;
+    }
+    if (initialResumeDoneRef.current) {
+      return;
+    }
+    initialResumeDoneRef.current = true;
+    setGuideSeen(true);
+    void client.resume().then((resumed) => {
+      if (!resumed) {
+        setGuideSeen(false);
+      }
+    });
+  }, [initialResume, guideSeen, client]);
 
   // info brief-ready：通知父级 Brief → 关全会话状态 → 关窗（ref 防重复）
   useEffect(() => {

@@ -43529,3 +43529,321 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   --vc-o: 0.50;
   --vc-t: 3.30s;
 }
+
+/* ===== 语音讨论入口按钮（Composer 波形入口，复用 ref-mic-btn 按钮壳） ===== */
+
+.ref-mic-btn.ref-vc-entry {
+  cursor: pointer;
+  opacity: 1;
+  color: var(--void-fg-1);
+}
+
+.ref-mic-btn.ref-vc-entry:hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-2);
+  color: var(--void-accent);
+}
+
+/* ===== Brief 卡（主对话流语音讨论收敛产物） ===== */
+
+/* 消息流尾部 Brief 卡插槽（与轮次容器同宽呼吸） */
+.ref-voice-brief-slot {
+  padding: 12px 0;
+}
+
+/* 卡片容器：主题表面 + 软描边 + 卡片投影 */
+.ref-vb-card {
+  margin: 0 auto;
+  max-width: 760px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-soft);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 结束胶囊：卡片顶部时间胶囊（时长取元数据节） */
+.ref-vb-ended-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-ended-text {
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-vb-ended-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--void-fg-3);
+}
+
+/* 卡头：标题 + 溯源徽标 + 复制按钮 */
+.ref-vb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-vb-title {
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+/* 溯源徽标：根问题变更 ×N（已确认） */
+.ref-vb-change-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-change-confirmed {
+  color: var(--void-fg-3);
+}
+
+/* 已注入终态徽标 */
+.ref-vb-injected-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--void-pill);
+  background: transparent;
+  border: 1px solid var(--void-status-success);
+  color: var(--void-status-success);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 复制按钮：行内 icon 按钮 */
+.ref-vb-copy-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  font-size: var(--void-font-size-md);
+}
+
+.ref-vb-copy-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+/* 分节列表 */
+.ref-vb-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-vb-section {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+}
+
+/* 节折叠头：标题 + 条目计数 + 箭头 */
+.ref-vb-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: var(--void-font-size-md);
+}
+
+.ref-vb-section-head:hover {
+  color: var(--void-fg-0);
+}
+
+.ref-vb-section-title {
+  font-weight: 600;
+}
+
+/* 条目计数徽标 */
+.ref-vb-section-count {
+  min-width: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+/* 展开/收起箭头（› 旋转 90° 表展开） */
+.ref-vb-section-chev {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--void-fg-3);
+  transition: transform 0.15s var(--void-ease-out-expo);
+}
+
+.ref-vb-section-chev.is-open {
+  transform: rotate(90deg);
+}
+
+/* 节正文 */
+.ref-vb-body {
+  padding: 2px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-vb-body-text {
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* checkbox 行文案继承行高 */
+.ref-vb-body .ant-checkbox-wrapper {
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+}
+
+/* 元数据区：小字灰色键值行 */
+.ref-vb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 2px;
+}
+
+.ref-vb-meta-row {
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+}
+
+/* 底部动作区 */
+.ref-vb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* 动作按钮（ghost 壳） */
+.ref-vb-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-action:hover:not(:disabled) {
+  border-color: var(--void-accent);
+  color: var(--void-accent);
+}
+
+/* 确认注入主按钮：accent 填充 */
+.ref-vb-action--primary {
+  border-color: transparent;
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+}
+
+.ref-vb-action--primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+  filter: brightness(1.08);
+}
+
+.ref-vb-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* 继续讨论文字链接 */
+.ref-vb-link {
+  margin-left: auto;
+  padding: 5px 6px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--void-font-size-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ref-vb-link:hover {
+  color: var(--void-accent);
+}
+
+/* 注入失败红条 */
+.ref-vb-error {
+  padding: 6px 10px;
+  border: 1px solid var(--void-status-danger);
+  border-radius: var(--void-radius-sm);
+  color: var(--void-status-danger-text);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 会议记录 Modal 内嵌只读区 */
+.ref-vb-transcript {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.ref-vb-transcript-pre {
+  margin: 0;
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-code-font-size-px);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-vb-transcript-empty {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+}

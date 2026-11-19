@@ -342,6 +342,15 @@ export function IconMic({ className }: { className?: string }) {
 	);
 }
 
+/** 语音讨论入口波形图标（竖线波形，与 MiniPill 波形同语言） */
+export function IconWaveform({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+			<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />
+		</svg>
+	);
+}
+
 /** Font Awesome “browsers” glyph (Tabby `profiles.svg`) — profiles & connections toolbar. */
 export function IconProfilesConnections({ className }: { className?: string }) {
 	return (

@@ -82,10 +82,21 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
 }
 
 /** 渲染模态（默认 open，I18nProvider 包裹） */
-function renderModal(props: { onBriefReady?: (brief: DesignBrief) => void; onClose?: () => void } = {}): void {
+function renderModal(
+  props: {
+    onBriefReady?: (brief: DesignBrief) => void;
+    onClose?: () => void;
+    initialResume?: boolean;
+  } = {},
+): void {
   render(
     <I18nProvider>
-      <VoiceDiscussionModal open onClose={props.onClose ?? jest.fn()} onBriefReady={props.onBriefReady} />
+      <VoiceDiscussionModal
+        open
+        onClose={props.onClose ?? jest.fn()}
+        onBriefReady={props.onBriefReady}
+        initialResume={props.initialResume}
+      />
     </I18nProvider>,
   );
 }
@@ -327,6 +338,30 @@ describe('VoiceDiscussionModal', () => {
 
     const bar = await screen.findByText('未授权麦克风，请在系统设置中允许访问');
     expect(bar.className).toContain('ref-vc-error');
+  });
+
+  it('initialResume=true → 跳过引导页直接 resume；resume 失败回退引导页', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
+    const client = makeClient({ resume: jest.fn().mockResolvedValue(true) });
+    useDiscussionClientMock.mockReturnValue(client);
+
+    renderModal({ initialResume: true });
+
+    // info 直达讨论窗：resume 被调用且引导页不出现
+    await waitFor(() => {
+      expect(client.resume).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText('开始讨论')).not.toBeInTheDocument();
+
+    // info resume 失败（无活跃会话）→ 回退引导页兜底
+    (client.resume as jest.Mock).mockResolvedValue(false);
+    const fallback = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} initialResume />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText('开始讨论')).toBeInTheDocument();
+    fallback.unmount();
   });
 
   it('附件上传防重：sendAttachment 挂起期间附件按钮 loading，第二次选择被拦截', async () => {
