@@ -87,7 +87,8 @@ export async function connectPredictDaemonClient(
   });
 
   /** 未完成响应缓冲 */
-  let buffer = Buffer.alloc(0);
+  // 统一缓冲类型，避免分块拼接推断出 ArrayBuffer 差异
+  let buffer: Buffer = Buffer.alloc(0);
   /** 连接是否关闭 */
   let closed = false;
   /** 下一个请求标识 */
@@ -119,6 +120,10 @@ export async function connectPredictDaemonClient(
     /** 响应对象 */
     const response = parsePredictDaemonResponse(line);
     if (!response) {
+      return;
+    }
+    // 无 id 的失败响应无法关联在途请求
+    if (response.id === null) {
       return;
     }
     /** 对应在途请求 */

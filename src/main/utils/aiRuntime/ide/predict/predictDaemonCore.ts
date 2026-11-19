@@ -140,7 +140,8 @@ export async function startPredictDaemon(options: PredictDaemonOptions = {}): Pr
   const server = net.createServer((socket) => {
     sockets.add(socket);
     /** 未完成缓冲 */
-    let buffer = Buffer.alloc(0);
+    // 统一缓冲类型，避免分块拼接推断出 ArrayBuffer 差异
+    let buffer: Buffer = Buffer.alloc(0);
     socket.on('data', (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       /** 完整行与剩余缓冲 */

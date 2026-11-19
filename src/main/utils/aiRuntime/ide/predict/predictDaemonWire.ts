@@ -196,7 +196,8 @@ export function parsePredictDaemonResponse(line: string): PredictDaemonResponse 
   if (typeof raw.op !== 'string') {
     return null;
   }
-  return raw as PredictDaemonResponse;
+  // 已校验基础字段，按协议形状交给调用方
+  return raw as unknown as PredictDaemonResponse;
 }
 
 /**
