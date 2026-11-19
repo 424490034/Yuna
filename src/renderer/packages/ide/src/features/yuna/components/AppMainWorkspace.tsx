@@ -1966,8 +1966,6 @@ function AppMainWorkspaceInner() {
     return () => window.removeEventListener('beforeunload', handler);
   }, [hasDirtyEditorTabs]);
 
-  /** 工作区工具菜单展开状态 */
-  const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState(false);
   /** 工作区选择器展开状态 */
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   /** 快速打开面板展开状态 */
@@ -2012,6 +2010,8 @@ function AppMainWorkspaceInner() {
   const [editorThreadHistoryOpen, setEditorThreadHistoryOpen] = useState(false);
   /** 编辑器内"更多"菜单展开状态 */
   const [editorChatMoreOpen, setEditorChatMoreOpen] = useState(false);
+  /** 编辑器布局后台任务抽屉展开状态 */
+  const [asyncJobsDrawerOpen, setAsyncJobsDrawerOpen] = useState(false);
   const editorHistoryMenuRef = useRef<HTMLDivElement>(null);
   const editorMoreMenuRef = useRef<HTMLDivElement>(null);
   /** 用户主目录路径 */
@@ -3766,8 +3766,9 @@ function AppMainWorkspaceInner() {
     setQuickOpenOpen(false);
     setQuickOpenSeed('');
   }, []);
-  const handleCloseWorkspaceTools = useCallback(
-    () => setWorkspaceToolsOpen(false),
+  /** 关闭后台任务抽屉 */
+  const handleCloseAsyncJobsDrawer = useCallback(
+    () => setAsyncJobsDrawerOpen(false),
     [],
   );
   const handleCloseModelPicker = useCallback(
@@ -3993,6 +3994,15 @@ function AppMainWorkspaceInner() {
       return;
     }
     setEditorTerminalVisible((visible) => !visible);
+  }, [layoutMode, workspace, setEditorTerminalVisible]);
+
+  /** 打开编辑器终端面板并切到终端页（对话栏更多菜单与顶部终端共用同一面板/会话） */
+  const openEditorTerminalPanel = useCallback(() => {
+    if (layoutMode !== 'editor' || !workspace) {
+      return;
+    }
+    setEditorTerminalVisible(true);
+    requestIdeViewFocus(IDE_VIEW_ID_TERMINAL);
   }, [layoutMode, workspace, setEditorTerminalVisible]);
 
   /** 打开右侧栏指定视图 */
@@ -9860,7 +9870,8 @@ function AppMainWorkspaceInner() {
       renderThreadItem,
       setComposerModePersist,
       onNewThread,
-      setWorkspaceToolsOpen,
+      openEditorTerminal: openEditorTerminalPanel,
+      setAsyncJobsDrawerOpen,
       handleCloseEditorChatMore,
       handleOpenSettingsGeneral,
     }),
@@ -9893,7 +9904,8 @@ function AppMainWorkspaceInner() {
       renderThreadItem,
       setComposerModePersist,
       onNewThread,
-      setWorkspaceToolsOpen,
+      openEditorTerminalPanel,
+      setAsyncJobsDrawerOpen,
       handleCloseEditorChatMore,
       handleOpenSettingsGeneral,
     ],
@@ -10422,8 +10434,8 @@ function AppMainWorkspaceInner() {
             beginWorkspaceAliasEdit={beginWorkspaceAliasEdit}
             removeWorkspaceFromSidebar={removeWorkspaceFromSidebar}
             onBindReferenceFromMenu={(p) => void onBindReferenceForWorkspace(p)}
-            workspaceToolsOpen={workspaceToolsOpen}
-            handleCloseWorkspaceTools={handleCloseWorkspaceTools}
+            asyncJobsDrawerOpen={asyncJobsDrawerOpen}
+            handleCloseAsyncJobsDrawer={handleCloseAsyncJobsDrawer}
             workspacePickerOpen={workspacePickerOpen}
             handleCloseWorkspacePicker={handleCloseWorkspacePicker}
             setWorkspacePickerOpen={setWorkspacePickerOpen}

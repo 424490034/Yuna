@@ -20901,57 +20901,25 @@ button.ref-scm-section-head--toggle:hover {
   animation: ref-drawer-rise 0.38s var(--void-ease-out-expo) both;
 }
 
-.ref-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--void-border-soft);
+/* 后台任务抽屉：面板自带标题与关闭，抽屉只提供高度边界 */
+.ref-drawer--async-jobs {
+  max-height: 56vh;
 }
 
-.ref-drawer-title {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--void-fg-3);
-}
-
-.ref-drawer-close {
-  border: none;
-  background: transparent;
-  color: var(--void-fg-3);
-  font-size: 12px;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.ref-drawer-close:hover {
-  color: var(--void-fg-0);
-}
-
-.ref-drawer-terminal {
+.ref-drawer-async-jobs-body {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-  padding: 8px 10px 10px;
   display: flex;
-  flex-direction: column;
-}
-
-.ref-drawer-terminal .terminal-panel {
-  flex: 1;
-  min-height: 160px;
-}
-
-.ref-drawer-grid {
-  display: grid;
-  grid-template-columns: 1fr 300px;
-  gap: 8px;
-  padding: 8px;
-  flex: 1;
-  min-height: 0;
   overflow: hidden;
+}
+
+.ref-drawer-async-jobs-body .ref-async-jobs-panel {
+  width: 100%;
+  height: 100%;
+}
+
+.ref-drawer-async-jobs-body .ref-async-jobs-list {
+  flex: 1;
 }
 
 /* ?? Open Workspace ????? Cursor? ?? */
@@ -41094,6 +41062,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-async-job-widget-label {
   color: var(--void-fg-2);
   font-size: var(--void-font-size-xs);
+}
+
+/* 后台任务输出只读终端：固定高度滚动，ANSI 由 xterm 解析 */
+.ref-async-job-widget-terminal {
+  box-sizing: border-box;
+  height: 200px;
+  padding: 8px;
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-0);
+  overflow: hidden;
+}
+
+.ref-async-job-widget-terminal .xterm {
+  height: 100%;
 }
 
 .ref-async-job-widget-text,

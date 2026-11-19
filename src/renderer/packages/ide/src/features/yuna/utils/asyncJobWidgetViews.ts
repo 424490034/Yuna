@@ -9,8 +9,8 @@ import type { AsyncJobWidgetInput } from '../types/asyncJobTypes';
 export interface AsyncJobWidgetView {
   /** 稳定键 */
   key: string;
-  /** 渲染类别（fallback 表示降级文本） */
-  kind: 'text' | 'stat' | 'meter' | 'fallback';
+  /** 渲染类别（terminal 走只读终端，fallback 表示降级文本） */
+  kind: 'terminal' | 'text' | 'stat' | 'meter' | 'fallback';
   /** 展示标签 */
   label: string;
   /** 文本内容 */
@@ -49,6 +49,13 @@ export function resolveAsyncJobWidgetViews(
   return inputs.map((input, index) => {
     const key = `${input.kind}:${input.label ?? index}:${index}`;
     const label = input.label ?? '';
+    if (input.kind === 'terminal') {
+      const text = input.text ?? input.fallbackText;
+      if (text) {
+        return { key, kind: 'terminal', label, text };
+      }
+      return buildFallback(input, key, label, '暂无终端输出。');
+    }
     if (input.kind === 'text') {
       const text = input.text ?? input.fallbackText;
       if (text) {

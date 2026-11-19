@@ -99,7 +99,10 @@ export type ShellCenterRightGroupProps = {
 	renderThreadItem: (th: ThreadInfo, threadListWorkspace?: string | null) => ReactNode;
 	setComposerModePersist: (mode: ComposerMode) => void;
 	onNewThread: () => void | Promise<void>;
-	setWorkspaceToolsOpen: Dispatch<SetStateAction<boolean>>;
+	/** 打开编辑器终端面板并切到终端页（与顶部终端入口共用同一会话） */
+	openEditorTerminal: () => void;
+	/** 打开后台任务抽屉（编辑器对话栏更多菜单入口） */
+	setAsyncJobsDrawerOpen: Dispatch<SetStateAction<boolean>>;
 	handleCloseEditorChatMore: () => void;
 	handleOpenSettingsGeneral: () => void;
 };
@@ -137,7 +140,8 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 	renderThreadItem,
 	setComposerModePersist,
 	onNewThread,
-	setWorkspaceToolsOpen,
+	openEditorTerminal,
+	setAsyncJobsDrawerOpen,
 	handleCloseEditorChatMore,
 	handleOpenSettingsGeneral,
 }: ShellCenterRightGroupProps) {
@@ -200,7 +204,12 @@ export const ShellCenterRightGroup = memo(function ShellCenterRightGroup({
 								{
 									key: 'terminal',
 									label: t('app.quickTerminal'),
-									onSelect: () => setWorkspaceToolsOpen(true),
+									onSelect: openEditorTerminal,
+								},
+								{
+									key: 'asyncJobs',
+									label: t('agent.asyncJobs.title'),
+									onSelect: () => setAsyncJobsDrawerOpen(true),
 								},
 								{
 									key: 'settings',

@@ -6,8 +6,8 @@
 
 import type { IdeAsyncJob } from './asyncJobManagerCore';
 
-/** 小组件输入类别（text/stat/meter 为已支持类型，其余类别由渲染层降级为文本） */
-export type IdeAsyncJobWidgetKind = 'text' | 'stat' | 'meter';
+/** 小组件输入类别（terminal/text/stat/meter 为已支持类型，其余类别由渲染层降级为文本） */
+export type IdeAsyncJobWidgetKind = 'terminal' | 'text' | 'stat' | 'meter';
 
 /** 后台任务小组件输入 */
 export interface IdeAsyncJobWidgetInput {
@@ -15,7 +15,7 @@ export interface IdeAsyncJobWidgetInput {
   kind: IdeAsyncJobWidgetKind | string;
   /** 展示标签 */
   label?: string;
-  /** 文本内容（text 类） */
+  /** 文本内容（terminal/text 类） */
   text?: string;
   /** 数值（stat/meter 类） */
   value?: number;
@@ -169,7 +169,7 @@ function buildWidgetInputs(
   const fallback = job.status === 'running' ? '任务仍在运行，暂无输出尾。' : '任务无输出。';
   const widgets: IdeAsyncJobWidgetInput[] = [
     {
-      kind: 'text',
+      kind: 'terminal',
       label: '输出',
       text: tail.text || fallback,
       fallbackText: fallback,

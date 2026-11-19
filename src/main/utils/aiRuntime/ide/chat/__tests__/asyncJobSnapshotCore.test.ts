@@ -33,7 +33,7 @@ function makeStreams(text: string, total = text.length, start = 0): IdeJobPipeSt
 }
 
 describe('buildIdeAsyncJobSnapshot', () => {
-  it('运行中任务映射管道输出并派生 text/stat/meter', () => {
+  it('运行中任务映射管道输出并派生 terminal/stat/meter', () => {
     const snapshot = buildIdeAsyncJobSnapshot(
       makeJob({ streams: makeStreams('hello', 5, 2), deadlineAt: 6000 }),
       3000,
@@ -46,7 +46,7 @@ describe('buildIdeAsyncJobSnapshot', () => {
       truncated: true,
     });
     expect(snapshot.progressText).toContain('运行中');
-    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'terminal');
     expect(text?.text).toContain('hello');
     const stat = snapshot.widgetInputs.find((item) => item.kind === 'stat');
     expect(stat?.value).toBe(5);
@@ -66,7 +66,7 @@ describe('buildIdeAsyncJobSnapshot', () => {
     expect(snapshot.endTime).toBe(7000);
     expect(snapshot.truncated).toBe(true);
     expect(snapshot.progressText).toContain('已完成');
-    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'terminal');
     expect(text?.text?.length).toBe(4000);
   });
 
