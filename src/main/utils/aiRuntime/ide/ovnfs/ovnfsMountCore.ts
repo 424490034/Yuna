@@ -46,8 +46,8 @@ export interface OvnfsMountRequest {
   policy: OvnfsPolicy;
 }
 
-/** 内部挂载记录 */
-interface OvnfsMountRecord {
+/** 当前挂载快照，供工作区服务读取挂载详情 */
+export interface OvnfsMountSnapshot {
   /** 挂载标识 */
   mountId: string;
   /** 真实工作区根目录 */
@@ -68,6 +68,8 @@ export interface OvnfsMountRegistry {
   unmount(mountId: string): OvnfsMountStatus;
   /** 查询当前状态 */
   status(): OvnfsMountStatus;
+  /** 读取当前挂载快照，未挂载时返回 undefined */
+  current(): OvnfsMountSnapshot | undefined;
 }
 
 /** 构建未挂载状态 */
@@ -76,7 +78,7 @@ function unmountedStatus(reason: string): OvnfsMountStatus {
 }
 
 /** 由内部记录构建已挂载状态 */
-function mountedStatus(record: OvnfsMountRecord): OvnfsMountStatus {
+function mountedStatus(record: OvnfsMountSnapshot): OvnfsMountStatus {
   return {
     ok: true,
     state: 'mounted',
@@ -95,7 +97,7 @@ function mountedStatus(record: OvnfsMountRecord): OvnfsMountStatus {
  * @returns 状态注册表
  */
 export function createOvnfsMountRegistry(): OvnfsMountRegistry {
-  let current: OvnfsMountRecord | undefined;
+  let current: OvnfsMountSnapshot | undefined;
 
   return {
     /**
@@ -163,6 +165,15 @@ export function createOvnfsMountRegistry(): OvnfsMountRegistry {
      */
     status(): OvnfsMountStatus {
       return current ? mountedStatus(current) : unmountedStatus('当前没有挂载');
+    },
+
+    /**
+     * 读取当前挂载快照
+     *
+     * @returns 当前挂载快照，未挂载时返回 undefined
+     */
+    current(): OvnfsMountSnapshot | undefined {
+      return current;
     },
   };
 }
