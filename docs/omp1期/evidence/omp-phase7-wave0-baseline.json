@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-19T15:18:08.127Z",
+  "generatedAt": "2026-11-19T16:20:12.581Z",
   "git": {
-    "commit": "d56d36929",
+    "commit": "4bd4badfb",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -17,8 +17,8 @@
       "delivered": 27,
       "implemented": 27,
       "adapted": 0,
-      "partial": 8,
-      "planned": 26,
+      "partial": 11,
+      "planned": 23,
       "excluded": 0
     },
     "dispositionRate": 1,
@@ -459,18 +459,18 @@
       },
       {
         "unitId": "phase7:WS-74",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "manifest 标记为 planned"
+          "manifest 标记为 partial"
         ]
       },
       {
         "unitId": "phase7:WS-75",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "manifest 标记为 planned"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -491,10 +491,10 @@
       },
       {
         "unitId": "phase7:WS-78",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "manifest 标记为 planned"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -1529,7 +1529,8 @@
         "src/main/utils/aiRuntime/ide/eval/__tests__/jsKernelCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/pythonRunnerCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalToolPolicyCore.test.ts",
-        "src/main/utils/aiRuntime/ide/eval/__tests__/evalService.test.ts"
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalToolBridgePolicy.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/pythonToolBridge.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1571,16 +1572,22 @@
       "kind": "phase7-workflow",
       "title": "专业工具",
       "domain": "special",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/proTools"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRegistryCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolPolicyCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRunnerCore.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "manifest 标记为 planned"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -1588,16 +1595,24 @@
       "kind": "phase7-workflow",
       "title": "Downloads/Launch/Subprocess",
       "domain": "cli",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/downloads",
+        "src/main/utils/aiRuntime/ide/launch",
+        "src/main/utils/subprocess"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/downloads/__tests__/downloadQueueCore.test.ts",
+        "src/main/utils/aiRuntime/ide/launch/__tests__/launchRequestCore.test.ts",
+        "src/main/utils/subprocess/__tests__/subprocessWorkerCore.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "manifest 标记为 planned"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -1634,9 +1649,10 @@
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts",
         "src/main/utils/aiRuntime/ide/research/__tests__/researchStateCore.test.ts",
-        "src/main/utils/aiRuntime/ide/research/__tests__/researchStorageCore.test.ts",
+        "src/main/utils/aiRuntime/ide/research/__tests__/researchExecutionCore.test.ts",
         "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
-        "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts"
+        "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts",
+        "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1650,16 +1666,22 @@
       "kind": "phase7-workflow",
       "title": "OVNFS/工作区虚拟化",
       "domain": "core",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/ovnfs"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPathCore.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceWalkCore.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPolicyCore.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "manifest 标记为 planned"
+        "manifest 标记为 partial"
       ]
     },
     {

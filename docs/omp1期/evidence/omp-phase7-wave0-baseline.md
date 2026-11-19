@@ -1,8 +1,8 @@
 # 七期 Wave 0 基线报告
 
-- 生成时间：2026-11-19T15:18:08.127Z
+- 生成时间：2026-11-19T16:20:12.581Z
 - 分支：port/omp-phase7
-- 提交：d56d36929
+- 提交：4bd4badfb
 - 外部源码：已验证 (887509b77e)
 
 ## 1. 结论
@@ -84,11 +84,11 @@
 | phase7:WS-71 | phase7-workflow | CLI/TUI/Headless 宿主面 | cli | planned | 否 | 无 |
 | phase7:WS-72 | phase7-workflow | Eval 沙箱运行时 | core | partial | 否 | 无 |
 | phase7:WS-73 | phase7-workflow | 浏览器引擎扩展 | browser | partial | 否 | 无 |
-| phase7:WS-74 | phase7-workflow | 专业工具 | special | planned | 否 | 无 |
-| phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | planned | 否 | 无 |
+| phase7:WS-74 | phase7-workflow | 专业工具 | special | partial | 否 | 无 |
+| phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | partial | 否 | 无 |
 | phase7:WS-76 | phase7-workflow | Graph/Stream/Live/Vibe/Widgets | cli | planned | 否 | 无 |
 | phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | partial | 否 | 无 |
-| phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | planned | 否 | 无 |
+| phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | partial | 否 | 无 |
 | phase7:WS-79 | phase7-workflow | 对等验收与收口 | core | planned | 否 | 无 |
 
 ## 4. 残余登记
@@ -156,9 +156,9 @@
 - phase7:WS-71 (planned)：manifest 标记为 planned
 - phase7:WS-72 (partial)：manifest 标记为 partial
 - phase7:WS-73 (partial)：manifest 标记为 partial
-- phase7:WS-74 (planned)：manifest 标记为 planned
-- phase7:WS-75 (planned)：manifest 标记为 planned
+- phase7:WS-74 (partial)：manifest 标记为 partial
+- phase7:WS-75 (partial)：manifest 标记为 partial
 - phase7:WS-76 (planned)：manifest 标记为 planned
 - phase7:WS-77 (partial)：manifest 标记为 partial
-- phase7:WS-78 (planned)：manifest 标记为 planned
+- phase7:WS-78 (partial)：manifest 标记为 partial
 - phase7:WS-79 (planned)：manifest 标记为 planned
