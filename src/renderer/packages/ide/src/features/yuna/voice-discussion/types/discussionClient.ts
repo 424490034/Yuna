@@ -1,0 +1,126 @@
+/** 语音讨论会话客户端契约类型（状态 / 指令 / 主进程端点请求响应体）与共享常量 */
+
+import type {
+  DesignBrief,
+  DiscussionDepth,
+  DiscussionMessage,
+  DiscussionPhase,
+  DiscussionRail,
+  DiscussionSnapshot,
+  PendingFrameChange,
+} from '../../../../../../../../shared/ide/discussionSettings';
+
+/** 客户端聚合状态（模态 UI 消费） */
+export interface DiscussionClientState {
+  /** 会话快照（SSE snapshot 事件 / start 响应） */
+  snapshot: DiscussionSnapshot | null;
+  /** 当前阶段便捷值 */
+  phase: DiscussionPhase | 'idle';
+  /** 已过秒数（state 事件驱动，本地定时器兜底每秒 +1 于非 idle 时） */
+  elapsedSec: number;
+  /** 消息流（snapshot.messages + message/llm-delta 增量维护的渲染列表） */
+  messages: DiscussionMessage[];
+  /** 进行中 AI 消息的流式文本（llm-delta 累积，assistant 消息入历史后清空） */
+  streamingText: string;
+  /** Rail 状态 */
+  rail: DiscussionRail | null;
+  /** Pending 变更 */
+  pending: PendingFrameChange | null;
+  /** Brief */
+  brief: DesignBrief | null;
+  /** 是否最小化（UI 层状态，hook 持有供 MiniPill 使用） */
+  minimized: boolean;
+  /** 是否存在待滚动定位的 pending 变更（最小化期间收到 pending-change 时为 true） */
+  hasPendingScrollTarget: boolean;
+  /** 麦克风静音 */
+  muted: boolean;
+  /** 最近错误提示 */
+  error: string | null;
+  /** 采音录制状态（整合 useDiscussionRecorder） */
+  recording: boolean;
+  /** TTS 播放中（整合 useDiscussionAudio.speaking） */
+  speaking: boolean;
+  /** 字幕播放进度句 id */
+  progressSentenceId: number;
+}
+
+/** 客户端指令集合 */
+export interface DiscussionClientActions {
+  /** 开新会话：清旧状态 → start 指令 → 应用快照 → 连接 SSE → 启动采音 */
+  start: () => Promise<void>;
+  /** 恢复活跃会话：无活跃会话返回 false（调用方走 start） */
+  resume: () => Promise<boolean>;
+  /** 结束讨论并收敛：停采音，保留窗口等 brief-ready */
+  end: () => Promise<void>;
+  /** 关闭窗口：断开 SSE + 停采音 + 停播放 + 状态全量清空（brief-ready 后关闭窗口时用） */
+  close: () => void;
+  /** 切讨论深度 */
+  setDepth: (depth: DiscussionDepth) => Promise<void>;
+  /** 麦克风静音切换：本地置位 + 采音镜像 + audio mute 上行 */
+  setMuted: (muted: boolean) => Promise<void>;
+  /** 确认根问题变更 */
+  confirmPending: (changeId: string, accept: boolean) => Promise<void>;
+  /** 最小化为 MiniPill */
+  minimize: () => void;
+  /** 还原窗口（存在 pending 变更时返回 true，UI 据此滚动定位） */
+  restore: () => boolean;
+  /** 上传一段采音（本地递增 segmentId，缓存最近 5 段供识别失败重试） */
+  uploadSegment: (wavBase64: string) => void;
+  /** 打断能量上行（≥100ms 节流） */
+  sendVad: (rms: number) => void;
+  /** 识别失败重试：以原 segmentId 重传缓存音频（无缓存返回 false） */
+  retrySegment: (segmentId: string) => boolean;
+}
+
+/** 会话指令请求体（与主进程 session 端点契约一致） */
+export interface DiscussionSessionBody {
+  /** 指令 */
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume';
+  /** 会话 id（end/depth/setMuted/confirmPending 必填） */
+  sessionId?: string;
+  /** 深度（depth 必填） */
+  depth?: DiscussionDepth;
+  /** 静音（setMuted 必填） */
+  muted?: boolean;
+  /** 变更 id（confirmPending 必填） */
+  changeId?: string;
+  /** 接受与否（confirmPending 必填） */
+  accept?: boolean;
+}
+
+/** 会话指令响应体 */
+export interface DiscussionSessionBodyResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 会话 id */
+  sessionId: string;
+  /** 指令后最新快照 */
+  snapshot: DiscussionSnapshot | null;
+}
+
+/** 音频上行请求体（与主进程 audio 端点契约一致） */
+export interface DiscussionAudioBody {
+  /** 上行类型 */
+  type: 'stt' | 'vad' | 'mute';
+  /** 会话 id */
+  sessionId?: string;
+  /** 段 id（stt 必填） */
+  segmentId?: string;
+  /** 音频 base64（stt 必填） */
+  audioBase64?: string;
+  /** 能量值（vad 必填） */
+  level?: number;
+  /** 时间戳（vad 必填） */
+  ts?: number;
+  /** 静音（mute 必填） */
+  muted?: boolean;
+}
+
+/** 分段缓存容量（FIFO 淘汰，供识别失败重试） */
+export const SEGMENT_CACHE_LIMIT = 5;
+
+/** VAD 上行节流间隔（毫秒） */
+export const VAD_THROTTLE_MS = 100;
+
+/** 错误提示自动清除间隔（毫秒） */
+export const ERROR_CLEAR_MS = 3000;
