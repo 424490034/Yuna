@@ -156,12 +156,15 @@ export class DiscussionAudioPlayer {
       },
       () => {
         this.decodingCount = Math.max(0, this.decodingCount - 1);
-        // info 连败计数推进；连败 2 次进入粘滞降级，当前句仍持有 base64 转 audio 队列补播
-        if (!this.disposed) {
-          this.decodeFailCount += 1;
-          this.degraded = this.degraded || this.decodeFailCount >= 2;
+        // info 竞态窗口复核：解码期间 stopAll / 世代推进的迟到失败不计连败，防伪触发粘滞降级
+        if (this.disposed || generation !== this.generation || buf.epoch < this.epoch) {
+          this.refreshSpeaking();
+          return;
         }
-        if (!this.disposed && this.degraded && generation === this.generation && buf.epoch >= this.epoch) {
+        // info 连败计数推进；连败 2 次进入粘滞降级，当前句仍持有 base64 转 audio 队列补播
+        this.decodeFailCount += 1;
+        this.degraded = this.degraded || this.decodeFailCount >= 2;
+        if (this.degraded) {
           this.enqueueAudio(buf, generation);
         } else {
           this.refreshSpeaking();

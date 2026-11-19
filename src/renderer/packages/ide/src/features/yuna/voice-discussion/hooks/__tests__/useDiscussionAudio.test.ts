@@ -1,5 +1,5 @@
 /**
- * useDiscussionAudio 测试：单帧起播、链式调度、epoch 拒线、解码竞态丢弃、stopAll、连败降级 audio 队列、speaking 翻转、卸载清理。
+ * useDiscussionAudio 测试：单帧起播、链式调度、epoch 拒线、解码竞态丢弃、stopAll、连败降级 audio 队列、降级 error/play 拒绝恢复、speaking 翻转、卸载清理。
  * jsdom 无真实 Web Audio，AudioContext / BufferSource / audio 元素全部用替身注入。
  */
 import { act, renderHook } from '@testing-library/react';
@@ -20,6 +20,9 @@ const createdSources: FakeSource[] = [];
 
 /** 已创建的 audio 元素替身集合 */
 const createdAudios: FakeAudio[] = [];
+
+/** play() 拒绝一次性开关（置位后下一次 play 返回 rejected promise） */
+let audioPlayRejectOnce = false;
 
 /** AudioBuffer 替身（仅 duration 参与调度计算） */
 class FakeBuffer {
@@ -50,14 +53,22 @@ class FakeSource {
   }
 }
 
-/** audio 元素替身：src / onended / play / pause 全可观测 */
+/** audio 元素替身：src / onended / onerror / play / pause 全可观测 */
 class FakeAudio {
   /** 数据 URL */
   src = '';
   /** 播完回调（测试手动触发） */
   onended: (() => void) | null = null;
-  /** 播放调用记录 */
-  play = jest.fn();
+  /** 加载/解码失败回调（测试手动触发） */
+  onerror: ((ev: Event) => void) | null = null;
+  /** 播放调用记录（按开关返回 rejected promise 模拟自动播放拒绝） */
+  play = jest.fn((): Promise<void> | undefined => {
+    if (audioPlayRejectOnce) {
+      audioPlayRejectOnce = false;
+      return Promise.reject(new Error('play blocked'));
+    }
+    return undefined;
+  });
   /** 暂停调用记录 */
   pause = jest.fn();
 }
@@ -90,9 +101,9 @@ class FakeAudioContext {
 /** 原始 createElement（非 audio 标签回退真实实现） */
 const realCreateElement = document.createElement.bind(document);
 
-/** 构造 tts-frame 事件（单帧整句默认 seq 0 final true） */
-function frame(epoch: number, sentenceId: number, seq = 0, final = true) {
-  return { type: 'tts-frame' as const, epoch, sentenceId, seq, final, audio: 'QUJD', mime: 'audio/mpeg' };
+/** 构造 tts-frame 事件（单帧整句默认 seq 0 final true；audio 为可区分各句的 base64 数据） */
+function frame(epoch: number, sentenceId: number, seq = 0, final = true, audio = 'QUJD') {
+  return { type: 'tts-frame' as const, epoch, sentenceId, seq, final, audio, mime: 'audio/mpeg' };
 }
 
 /** 推帧并冲刷微任务（解码 promise 链在 act 内 settle） */
@@ -108,6 +119,7 @@ beforeEach(() => {
   createdContexts.length = 0;
   createdSources.length = 0;
   createdAudios.length = 0;
+  audioPlayRejectOnce = false;
   decodeImpl.mockReset();
   // info 拦截 audio 元素创建，其余标签回退真实实现
   jest.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
@@ -209,21 +221,85 @@ describe('useDiscussionAudio', () => {
     // info 第 1 次失败：计数 1，该句丢弃
     await pushAndFlush(result.current, frame(0, 1));
     // info 第 2 次失败：达到阈值进入降级，该句仍持有 base64 → 转 audio 队列
-    await pushAndFlush(result.current, frame(0, 2));
+    await pushAndFlush(result.current, frame(0, 2, 0, true, 'QUJD'));
     expect(createdAudios).toHaveLength(1);
     expect(createdAudios[0].src).toBe('data:audio/mpeg;base64,QUJD');
     expect(createdAudios[0].play).toHaveBeenCalled();
     // info 降级粘滞：第 3 句不再触碰 decodeAudioData，直接入 audio 队列（第 1 句未播完则排队）
-    await pushAndFlush(result.current, frame(0, 3));
+    await pushAndFlush(result.current, frame(0, 3, 0, true, 'RUZH'));
     expect(decodeImpl).toHaveBeenCalledTimes(2);
     expect(createdAudios).toHaveLength(1);
     expect(result.current.speaking).toBe(true);
-    // info 第 1 句 onended 后接续播放第 3 句
+    // info 第 2 句 onended 后接续播放第 3 句（数据不同，证明是接播而非重播）
     act(() => {
       createdAudios[0].onended?.();
     });
     expect(createdAudios).toHaveLength(2);
-    expect(createdAudios[1].src).toBe('data:audio/mpeg;base64,QUJD');
+    expect(createdAudios[1].src).toBe('data:audio/mpeg;base64,RUZH');
+    expect(createdAudios[1].play).toHaveBeenCalled();
+  });
+
+  it('降级 audio 加载 error：按当句结束处理，接续下一句播放', async () => {
+    decodeImpl.mockRejectedValueOnce(new Error('decode fail 1')).mockRejectedValueOnce(new Error('decode fail 2'));
+    const { result } = renderHook(() => useDiscussionAudio());
+    await pushAndFlush(result.current, frame(0, 1));
+    await pushAndFlush(result.current, frame(0, 2, 0, true, 'QUJD'));
+    expect(createdAudios).toHaveLength(1);
+    // info 第 3 句入队排队（队头仍在播）
+    await pushAndFlush(result.current, frame(0, 3, 0, true, 'RUZH'));
+    expect(createdAudios).toHaveLength(1);
+    // info data 加载 error 触发队头出队，接续第 3 句
+    act(() => {
+      createdAudios[0].onerror?.(new Event('error'));
+    });
+    expect(createdAudios).toHaveLength(2);
+    expect(createdAudios[1].src).toBe('data:audio/mpeg;base64,RUZH');
+    expect(createdAudios[1].play).toHaveBeenCalled();
+    expect(result.current.speaking).toBe(true);
+    expect(result.current.progressSentenceId).toBe(3);
+  });
+
+  it('降级 audio play() 拒绝：走恢复路径出队，后续句可起播', async () => {
+    audioPlayRejectOnce = true;
+    decodeImpl.mockRejectedValueOnce(new Error('decode fail 1')).mockRejectedValueOnce(new Error('decode fail 2'));
+    const { result } = renderHook(() => useDiscussionAudio());
+    await pushAndFlush(result.current, frame(0, 1));
+    // info 第 2 句入队起播，play() 立即拒绝 → 队列恢复 → 队列排空 speaking 复位
+    await pushAndFlush(result.current, frame(0, 2, 0, true, 'QUJD'));
+    expect(createdAudios).toHaveLength(1);
+    expect(createdAudios[0].play).toHaveBeenCalled();
+    expect(result.current.speaking).toBe(false);
+    // info 第 3 句入队可正常起播（未因 play 拒绝停摆）
+    await pushAndFlush(result.current, frame(0, 3, 0, true, 'RUZH'));
+    expect(createdAudios).toHaveLength(2);
+    expect(createdAudios[1].src).toBe('data:audio/mpeg;base64,RUZH');
+    expect(createdAudios[1].play).toHaveBeenCalled();
+    expect(result.current.speaking).toBe(true);
+    expect(result.current.progressSentenceId).toBe(3);
+  });
+
+  it('迟到解码 rejection：世代推进期间失败不计连败，不伪触发粘滞降级', async () => {
+    let rejectDecode!: (reason?: unknown) => void;
+    decodeImpl.mockReturnValueOnce(
+      new Promise<AudioBuffer>((_resolve, reject) => {
+        rejectDecode = reject;
+      }),
+    );
+    const { result } = renderHook(() => useDiscussionAudio());
+    await pushAndFlush(result.current, frame(0, 1));
+    // info 解码挂起期间推进世代，随后 rejection 到站应被拒线
+    act(() => {
+      result.current.setEpoch(1);
+    });
+    await act(async () => {
+      rejectDecode(new Error('late fail'));
+    });
+    expect(createdAudios).toHaveLength(0);
+    // info 新世代仅再失败 1 次：连败计数若已伪触发应为 1+1=2 会降级；修复后计数 1 不降级
+    decodeImpl.mockRejectedValueOnce(new Error('decode fail'));
+    await pushAndFlush(result.current, frame(1, 2));
+    expect(createdAudios).toHaveLength(0);
+    expect(result.current.speaking).toBe(false);
   });
 
   it('speaking 翻转：入队为 true，队列播完（onended）后为 false', async () => {

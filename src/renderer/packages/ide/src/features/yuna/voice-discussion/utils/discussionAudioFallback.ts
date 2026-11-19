@@ -59,6 +59,7 @@ export class DiscussionAudioFallback {
     const el = this.el;
     if (el) {
       el.onended = null;
+      el.onerror = null;
       try {
         el.pause();
       } catch {
@@ -77,6 +78,20 @@ export class DiscussionAudioFallback {
     this.tryPlay();
   }
 
+  /** 当句结束/失败后的恢复：出队并接续下一句（迟到回调经 el 比对拒线） */
+  private advanceFromEl(el: HTMLAudioElement): void {
+    // info 非 当前 元素（clear 或已推进）的迟到回调直接忽略，防双重出队
+    if (this.el !== el) {
+      return;
+    }
+    el.onended = null;
+    el.onerror = null;
+    this.el = null;
+    this.queue.shift();
+    this.tryPlay();
+    this.callbacks.onSpeakingChange(this.isBusy());
+  }
+
   /** 启动队列头部播放（Web Audio 有活跃源时等待排空，避免双路同时出声） */
   tryPlay(): void {
     while (this.el === null && !this.callbacks.hasWebSources() && this.queue.length > 0) {
@@ -88,22 +103,20 @@ export class DiscussionAudioFallback {
       }
       const el = document.createElement('audio');
       el.src = entry.url;
-      el.onended = () => {
-        el.onended = null;
-        this.el = null;
-        this.queue.shift();
-        this.tryPlay();
-        this.callbacks.onSpeakingChange(this.isBusy());
-      };
+      // info 播完接续下一句
+      el.onended = () => this.advanceFromEl(el);
+      // info data 加载/解码失败按当句结束处理，防止队列头卡死阻塞后续句
+      el.onerror = () => this.advanceFromEl(el);
       this.el = el;
       this.callbacks.onProgressSentence(entry.sentenceId);
       try {
         const played = el.play();
         if (played) {
-          void played.catch(() => undefined);
+          // info play() 拒绝（自动播放策略等）走同一恢复路径，避免队列停摆
+          void played.catch(() => this.advanceFromEl(el));
         }
       } catch {
-        // info 播放启动异常忽略（环境不支持时队列自然停摆，不影响主链路）
+        // info 播放启动同步异常忽略，等待 onerror / 拒绝回调恢复队列
       }
       break;
     }
