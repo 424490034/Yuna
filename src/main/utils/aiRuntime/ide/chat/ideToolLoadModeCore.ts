@@ -156,6 +156,7 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	checkpoint: true,
 	rewind: true,
 	think: true,
+	doctor: true,
 };
 
 /**

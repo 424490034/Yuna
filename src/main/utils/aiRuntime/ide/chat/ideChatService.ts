@@ -230,6 +230,8 @@ import {
   takeKernelDeferredDiagnostics,
 } from './kernelDeferredDiagnostics';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
+import { doctorService } from '../../../diagnostics/doctor/service';
+import { runDoctorTool } from './doctorToolCore';
 import {
   clampEditResultText,
   guardReadSelectorWrite,
@@ -7830,6 +7832,21 @@ export async function buildIdeToolSet(
   const capabilityPlan = resolveCapabilityToolPlan(readCapabilitySettings(), {
     forceBuiltinBrowser: edgeBrowserOrigin,
   });
+  // info Doctor 自检工具：只读运行内置诊断并返回脱敏报告，供 Agent 自然语言触发
+  set['doctor'] = declareToolTiers(aiTool({
+    description:
+      'Run the built-in Doctor self-check and return a redacted Markdown report. ' +
+      'Use tier=quick for a fast scan or tier=live for deeper live probes. ' +
+      'Read-only: it does not change settings or files.',
+    inputSchema: z.object({
+      tier: z
+        .enum(['quick', 'live'])
+        .optional()
+        .describe('Diagnostic depth. Defaults to quick.'),
+    }),
+    execute: async (input: { tier?: 'quick' | 'live' }) =>
+      runDoctorTool(input, { run: (tier) => doctorService.run(tier) }),
+  }), { loadMode: 'discoverable' });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
     // info goal 工具条件注册判定（IDE #enterGoalMode 动态并集等价，PAR-56）：定义层缓存需先解析启用态

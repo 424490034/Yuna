@@ -119,6 +119,14 @@ jest.mock('../../computer/displayLifecycle', () => ({
   getDisplayLifecycle: jest.fn(),
 }));
 
+// info Doctor 服务替身：只验证工具接线与输出转译，不跑真实环境探测
+const mockDoctorRun = jest.fn();
+jest.mock('../../../../diagnostics/doctor/service', () => ({
+  doctorService: {
+    run: (tier: 'quick' | 'live') => mockDoctorRun(tier),
+  },
+}));
+
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -247,6 +255,32 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     const set = (await buildIdeToolSet(undefined, 'thread-capability')) as Record<string, unknown>;
     expect(set['browser']).toBeDefined();
     expect(set['computer']).toBeDefined();
+  });
+
+  it('Doctor 工具已接线并返回脱敏报告', async () => {
+    mockDoctorRun.mockResolvedValueOnce({
+      status: 'completed',
+      report: {
+        schemaVersion: 1,
+        runId: 'run-test',
+        tier: 'quick',
+        selectedCheckIds: ['runtime-node-version'],
+        startedAt: '2026-11-19T00:00:00.000Z',
+        finishedAt: '2026-11-19T00:00:01.000Z',
+        expiresAt: '2026-11-19T00:10:00.000Z',
+        basics: { version: '0.0.3', platform: 'win32', arch: 'x64' },
+        results: [{ id: 'runtime-node-version', status: 'pass', durationMs: 5 }],
+        summary: { pass: 1, warn: 0, fail: 0, skip: 0, error: 0 },
+      },
+    });
+    const set = await buildSet(workspaceRoot);
+    const tool = set['doctor'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    expect(tool).toBeDefined();
+    const output = await tool.execute({ tier: 'quick' });
+    expect(output).toContain('pass=1');
+    expect(mockDoctorRun).toHaveBeenCalledWith('quick');
   });
 });
 
