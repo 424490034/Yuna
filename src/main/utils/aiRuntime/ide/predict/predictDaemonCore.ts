@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 
 import { createPredictDaemonHandler, makePredictError, runWithPredictTimeout } from './predictDaemonHandlerCore';
+import { ingestPredictHistory } from './predictHistoryCore';
+import type { PredictHistoryDaemonOptions, PredictHistoryIngestResult } from './predictHistoryTypes';
 import { NgramPredictor } from './ngramPredictCore';
 import type { NgramPredictorStats } from './ngramPredictTypes';
 import { DEFAULT_MAX_LINE_BYTES, type PredictDaemonResponse } from './predictDaemonProtocol';
@@ -48,6 +50,8 @@ export interface PredictDaemonOptions {
   endpoint?: string;
   /** 单行字节上限 */
   maxLineBytes?: number;
+  /** 可选历史增量来源（缺省不读取任何文件） */
+  history?: PredictHistoryDaemonOptions;
   /** 时间源 */
   now?: () => number;
 }
@@ -86,6 +90,13 @@ export async function startPredictDaemon(options: PredictDaemonOptions = {}): Pr
   const sockets = new Set<net.Socket>();
   /** 是否运行中 */
   let running = true;
+  /** 历史配置 */
+  const historyOptions = options.history;
+  /** 历史增量摄取器（仅策略启用且显式配置来源时存在） */
+  const ingestHistory =
+    historyOptions && policy.enabled
+      ? (): PredictHistoryIngestResult => ingestPredictHistory({ ...historyOptions, predictor })
+      : undefined;
   /** 请求处理器 */
   const handle = createPredictDaemonHandler({
     policy,
@@ -93,6 +104,7 @@ export async function startPredictDaemon(options: PredictDaemonOptions = {}): Pr
     now,
     startedAt,
     connectionCount: () => sockets.size,
+    ingestHistory,
   });
 
   /**
