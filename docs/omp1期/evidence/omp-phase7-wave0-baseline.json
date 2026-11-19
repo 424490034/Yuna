@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-19T13:54:12.779Z",
+  "generatedAt": "2026-11-19T15:18:08.127Z",
   "git": {
-    "commit": "93f4a0679",
+    "commit": "d56d36929",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1527,6 +1527,8 @@
       "localMissing": [],
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/eval/__tests__/jsKernelCore.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/pythonRunnerCore.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalToolPolicyCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalService.test.ts"
       ],
       "evidenceMissing": [],
@@ -1546,12 +1548,16 @@
       "localFound": [
         "src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore.ts",
         "src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore.ts",
-        "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts"
+        "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts",
+        "src/main/utils/aiRuntime/ide/browser/browserWebkitCore.ts",
+        "src/main/utils/aiRuntime/ide/browser/browserTernCore.ts"
       ],
       "localMissing": [],
       "evidenceOk": [
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
-        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts"
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1619,11 +1625,18 @@
       "status": "partial",
       "delivered": false,
       "localFound": [
-        "src/main/utils/aiRuntime/ide/spotlight"
+        "src/main/utils/aiRuntime/ide/spotlight",
+        "src/main/utils/aiRuntime/ide/research",
+        "src/main/utils/aiRuntime/ide/tiny",
+        "src/main/utils/aiRuntime/ide/predict"
       ],
       "localMissing": [],
       "evidenceOk": [
-        "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts"
+        "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts",
+        "src/main/utils/aiRuntime/ide/research/__tests__/researchStateCore.test.ts",
+        "src/main/utils/aiRuntime/ide/research/__tests__/researchStorageCore.test.ts",
+        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
+        "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
