@@ -1,6 +1,8 @@
 import type { EvalCellRequest, EvalCellResult, EvalKernelOptions } from './evalTypes';
 import { createJsKernel } from './jsKernelCore';
 import type { JsKernel } from './jsKernelCore';
+import { createPythonKernel } from './pythonRunnerCore';
+import type { PythonKernelOptions } from './pythonRunnerCore';
 
 // 对上层暴露的 Eval 服务
 export interface EvalService {
@@ -8,12 +10,17 @@ export interface EvalService {
   dispose: () => void;
 }
 
+// 门面依赖的内核能力
+interface EvalKernelLike {
+  runCell: (request: EvalCellRequest) => Promise<EvalCellResult>;
+  dispose: () => void;
+}
+
 // 门面共享服务实例
 let sharedService: Promise<EvalService> | null = null;
 
-// 创建独立 Eval 服务，供工具或 RPC 按会话使用
-export async function createEvalService(options: EvalKernelOptions = {}): Promise<EvalService> {
-  const kernel: JsKernel = await createJsKernel(options);
+// 用内核构造门面服务并守护生命周期
+function wrapKernel(kernel: EvalKernelLike): EvalService {
   let disposed = false;
 
   // 执行单元格前检查服务生命周期
@@ -34,6 +41,20 @@ export async function createEvalService(options: EvalKernelOptions = {}): Promis
   };
 
   return { runCell, dispose };
+}
+
+// 创建独立 JS Eval 服务，保持默认内核不变
+export async function createEvalService(options: EvalKernelOptions = {}): Promise<EvalService> {
+  const kernel: JsKernel = await createJsKernel(options);
+  return wrapKernel(kernel);
+}
+
+// 创建独立 Python Eval 服务，Python 必须显式启用
+export async function createPythonEvalService(
+  options: PythonKernelOptions = {},
+): Promise<EvalService> {
+  const kernel = await createPythonKernel(options);
+  return wrapKernel(kernel);
 }
 
 // 获取共享门面服务，创建失败时允许下次重试
