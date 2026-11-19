@@ -187,6 +187,25 @@ describe('useDiscussionClient', () => {
     expect(result.current.recording).toBe(true);
   });
 
+  it('start/resume 连接 SSE 携带 sessionId query（首帧回真实快照）', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    expect(FakeEventSource.instances[0].url).toBe(
+      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-1',
+    );
+  });
+
+  it('resume 命中活跃会话连接 SSE 携带 sessionId query', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    await act(async () => {
+      const resumed = await result.current.resume();
+      expect(resumed).toBe(true);
+    });
+    expect(FakeEventSource.instances[0].url).toBe(
+      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-1',
+    );
+  });
+
   it('asr-final 追加 user 消息且同 segmentId 去重', async () => {
     const { result } = renderHook(() => useDiscussionClient());
     await startSession(result);

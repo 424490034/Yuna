@@ -112,6 +112,24 @@ describe('createDiscussionSseClient', () => {
     expect(console.warn).toHaveBeenCalled();
   });
 
+  it('connect(sessionId) URL 携带 sessionId query；无参 connect 不带 query', () => {
+    const { client } = makeClient();
+    client.connect('sess-9');
+    expect(FakeEventSource.instances[0].url).toBe(
+      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-9',
+    );
+  });
+
+  it('断线自动重连沿用最近 sessionId（首帧快照不丢）', () => {
+    const { client } = makeClient();
+    client.connect('sess-7');
+    const es = FakeEventSource.instances[0];
+    es.open();
+    es.error();
+    const next = reconnectAfterError(es, 1000, 1000);
+    expect(next.url).toBe('http://localhost:14520/api/ai/discussion/events?sessionId=sess-7');
+  });
+
   it('onerror → 关闭当前连接并 1s 后重建', () => {
     const { client, onStatus } = makeClient();
     client.connect();

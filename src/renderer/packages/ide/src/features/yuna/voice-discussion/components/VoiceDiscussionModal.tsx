@@ -54,21 +54,36 @@ export function VoiceDiscussionModal({
   const [starting, setStarting] = useState(false);
   /** brief-ready 已通知标记（防重复触发） */
   const briefNotifiedRef = useRef(false);
+  /** X 关闭静音 Brief 通知标记（X 关闭触发的 end 收敛不再弹 Brief 卡，仅落盘） */
+  const suppressBriefNotifyRef = useRef(false);
   /** initialResume 已执行标记（防重复 resume） */
   const initialResumeDoneRef = useRef(false);
   /** 附件错误清除定时器 */
   const attachErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 上一轮 open 值镜像（检测 false→true 重开沿） */
+  /** 上一轮 open 值镜像（检测 false→true 重开沿与 true→false 关闭沿） */
   const prevOpenRef = useRef(open);
 
-  // info 模态长驻恒挂载：open false→true 重开时重置一次性守卫 ref，保证第二轮讨论 brief-ready 仍回调、initialResume 仍执行
+  // info 模态长驻恒挂载：open 边沿处理——重开沿重置一次性守卫 ref；关闭沿按阶段收口会话
   useEffect(() => {
-    if (prevOpenRef.current === false && open === true) {
+    const prev = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (prev === false && open === true) {
+      // info 重开沿：清除静音标记，第二轮讨论 brief-ready 恢复回调、initialResume 仍执行
+      suppressBriefNotifyRef.current = false;
       briefNotifiedRef.current = false;
       initialResumeDoneRef.current = false;
+      return;
     }
-    prevOpenRef.current = open;
-  }, [open]);
+    // info 关闭沿（X）：活跃讨论态走 end 收敛产 Brief（面板已关不弹卡，仅落盘）；其余态直接清理
+    if (prev === true && open === false) {
+      if (client.phase === 'listening' || client.phase === 'finalizing' || client.phase === 'agent-speaking') {
+        suppressBriefNotifyRef.current = true;
+        void client.end();
+      } else {
+        client.close();
+      }
+    }
+  }, [open, client]);
 
   // info 挂载读取引导已读标记：settings:get 读 discussionVoice.guideSeen，读不到默认未读显示引导页
   useEffect(() => {
@@ -114,10 +129,14 @@ export function VoiceDiscussionModal({
     });
   }, [initialResume, guideSeen, client]);
 
-  // info brief-ready：通知父级 Brief → 关全会话状态 → 关窗（ref 防重复）
+  // info brief-ready：正常路径通知父级 Brief → 关全会话状态 → 关窗；X 关闭静音路径仅清理客户端状态（Brief 已由主进程落盘）
   useEffect(() => {
     if (client.phase === 'brief-ready' && client.brief && !briefNotifiedRef.current) {
       briefNotifiedRef.current = true;
+      if (suppressBriefNotifyRef.current) {
+        client.close();
+        return;
+      }
       onBriefReady?.(client.brief);
       client.close();
       onClose();

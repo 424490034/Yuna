@@ -36,8 +36,8 @@ export interface DiscussionActionsContext {
   clearError: () => void;
   /** 核心状态重置为 idle 全空 */
   resetCore: () => void;
-  /** 连接 SSE（幂等） */
-  connectSse: () => void;
+  /** 连接 SSE（幂等；带 sessionId 时首帧回该会话真实快照） */
+  connectSse: (sessionId?: string) => void;
   /** 断开 SSE */
   disconnectSse: () => void;
   /** 最小化状态控制 */
@@ -89,7 +89,8 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
       const snapshot = resp?.data?.snapshot ?? null;
       if (snapshot) {
         ctx.applySnapshot(snapshot);
-        ctx.connectSse();
+        // info 带会话 id 连接：SSE 首帧回真实快照（断线重连沿用该 id）
+        ctx.connectSse(snapshot.sessionId);
         await ctx.recorderRef.current.start();
       }
     } catch (err) {
@@ -106,7 +107,8 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
         return false;
       }
       ctx.applySnapshot(snapshot);
-      ctx.connectSse();
+      // info 带会话 id 连接：SSE 首帧回真实快照（断线重连沿用该 id）
+      ctx.connectSse(snapshot.sessionId);
       await ctx.recorderRef.current.start();
       return true;
     } catch (err) {

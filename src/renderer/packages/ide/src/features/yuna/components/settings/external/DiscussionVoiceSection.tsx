@@ -88,7 +88,7 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
   // info 每次渲染同步最新状态到 ref，供 debounce 回调读取
   latestRef.current = { stt, tts };
 
-  /** 整域落盘（debounce 400ms；经 latestRef 读取最新整域值；shell 缺省时跳过） */
+  /** 单域落盘（debounce 400ms；只写本区块 kind 域，settingsRpc 二级合并保留另一域，防 stt/tts 双区块交叉覆盖；shell 缺省时跳过） */
   const schedulePersist = useCallback(() => {
     if (!shell) {
       return;
@@ -99,13 +99,12 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       const latest = latestRef.current;
+      const patch = kind === 'stt' ? { stt: latest.stt } : { tts: latest.tts };
       void shell
-        .invoke('settings:set', {
-          discussionVoice: { stt: latest.stt, tts: latest.tts },
-        })
+        .invoke('settings:set', { discussionVoice: patch })
         .catch(() => undefined);
     }, PERSIST_DEBOUNCE_MS);
-  }, [shell]);
+  }, [shell, kind]);
 
   /** stt 模式切换 */
   const handleSttMode = useCallback(

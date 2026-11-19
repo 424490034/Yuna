@@ -368,6 +368,96 @@ describe('VoiceDiscussionModal', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it('X 关闭（活跃态 open→false）→ client.end 收敛；brief-ready 到达不弹卡仅静默清理', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+    const end = jest.fn().mockResolvedValue(undefined);
+    const close = jest.fn();
+
+    // info 第一轮：活跃讨论态（listening）
+    useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'listening', end, close }));
+    const { rerenderOpen } = renderModal({ onBriefReady, onClose });
+
+    // info X 关闭（open true→false）：走 end 收敛，不走 close
+    rerenderOpen(false);
+    await waitFor(() => {
+      expect(end).toHaveBeenCalledTimes(1);
+    });
+    expect(close).not.toHaveBeenCalled();
+
+    // info 收敛完成：brief-ready 到达（SSE 推进，恒挂载组件仍在渲染）→ 静音路径不回调 onBriefReady、不关窗，仅 close 清理
+    useDiscussionClientMock.mockImplementation(() =>
+      makeClient({ phase: 'brief-ready', brief: makeBrief(), end, close }),
+    );
+    rerenderOpen(false);
+    await waitFor(() => {
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+    expect(onBriefReady).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it('X 关闭（finalizing/agent-speaking 态）→ 同样走 client.end', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    for (const phase of ['finalizing', 'agent-speaking'] as const) {
+      const end = jest.fn().mockResolvedValue(undefined);
+      const close = jest.fn();
+      useDiscussionClientMock.mockImplementation(() => makeClient({ phase, end, close }));
+
+      const { rerenderOpen } = renderModal({});
+      rerenderOpen(false);
+      await waitFor(() => {
+        expect(end).toHaveBeenCalledTimes(1);
+      });
+      expect(close).not.toHaveBeenCalled();
+    }
+  });
+
+  it('X 关闭（idle/brief-ready 态）→ client.close 清理且不触发 end', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const end = jest.fn().mockResolvedValue(undefined);
+    const close = jest.fn();
+    useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'idle', end, close }));
+
+    const { rerenderOpen } = renderModal({});
+    rerenderOpen(false);
+    await waitFor(() => {
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it('X 关闭静音后重开：suppress 标记复位，新一轮 brief-ready 恢复回调', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+    const end = jest.fn().mockResolvedValue(undefined);
+    const close = jest.fn();
+
+    // info 活跃态 X 关闭 → 静音标记置位
+    useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'listening', end, close }));
+    const { rerenderOpen } = renderModal({ onBriefReady, onClose });
+    rerenderOpen(false);
+    await waitFor(() => {
+      expect(end).toHaveBeenCalledTimes(1);
+    });
+
+    // info 重开沿：静音标记清除
+    rerenderOpen(true);
+
+    // info 新一轮 brief-ready：正常回调 onBriefReady + 关窗（不被静音）
+    useDiscussionClientMock.mockImplementation(() =>
+      makeClient({ phase: 'brief-ready', brief: makeBrief(), end, close }),
+    );
+    rerenderOpen(true);
+    await waitFor(() => {
+      expect(onBriefReady).toHaveBeenCalledTimes(1);
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('第二轮流程：initialResume=true 开→关→再开，第二次仍调 client.resume', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
     const resume = jest.fn().mockResolvedValue(true);

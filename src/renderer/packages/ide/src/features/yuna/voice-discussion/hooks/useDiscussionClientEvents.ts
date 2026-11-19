@@ -165,8 +165,8 @@ export interface UseDiscussionChannelParams {
 
 /** 订阅通道 hook 返回 */
 export interface DiscussionChannelApi {
-  /** 连接 SSE（幂等） */
-  connectSse: () => void;
+  /** 连接 SSE（幂等；带 sessionId 时首帧回该会话真实快照） */
+  connectSse: (sessionId?: string) => void;
   /** 断开 SSE */
   disconnectSse: () => void;
   /** 应用服务端快照（全量替换核心状态并同步会话 id / 静音） */
@@ -217,9 +217,9 @@ export function useDiscussionChannel({
     sseRef.current = createDiscussionSseClient({ onEvent: handleSseEvent });
   }
 
-  /** 连接 SSE（幂等） */
-  const connectSse = useCallback((): void => {
-    sseRef.current?.connect();
+  /** 连接 SSE（幂等；带 sessionId 时首帧回该会话真实快照） */
+  const connectSse = useCallback((sessionId?: string): void => {
+    sseRef.current?.connect(sessionId);
   }, []);
 
   /** 断开 SSE */

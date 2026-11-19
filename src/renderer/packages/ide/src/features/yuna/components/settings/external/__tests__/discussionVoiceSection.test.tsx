@@ -110,7 +110,7 @@ describe('DiscussionVoiceSection', () => {
     expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe('http://x');
   });
 
-  it('修改字段后 400ms 触发 settings:set 且整域写入 discussionVoice', async () => {
+  it('修改字段后 400ms 触发 settings:set 且只写本区块单域 patch', async () => {
     jest.useFakeTimers();
     try {
       const shell = makeShell();
@@ -127,15 +127,37 @@ describe('DiscussionVoiceSection', () => {
         'settings:set',
         expect.objectContaining({ discussionVoice: expect.anything() }),
       );
-      // info 整域写入：载荷同时含 stt 与 tts 且 stt.mode 已更新
+      // info 单域 patch：payload 只含 stt（不含 tts），mode 已更新；另一域由 settingsRpc 二级合并保留
       const setCalls = shell.invoke.mock.calls.filter(
         (call) => call[0] === 'settings:set',
       );
       const payload = (setCalls[0]?.[1] as { discussionVoice: Record<string, unknown> })
         ?.discussionVoice;
       expect(payload).toBeDefined();
-      expect(Object.keys(payload)).toEqual(expect.arrayContaining(['stt', 'tts']));
+      expect(Object.keys(payload)).toEqual(['stt']);
       expect((payload.stt as { mode?: string }).mode).toBe('online');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('tts 区块编辑只写 tts 单域（不覆盖 stt 域）', async () => {
+    jest.useFakeTimers();
+    try {
+      const shell = makeShell();
+      await renderSection('tts', shell);
+      fireEvent.click(screen.getByRole('radio', { name: '在线模型' }));
+      act(() => {
+        jest.advanceTimersByTime(400);
+      });
+      const setCalls = shell.invoke.mock.calls.filter(
+        (call) => call[0] === 'settings:set',
+      );
+      const payload = (setCalls[0]?.[1] as { discussionVoice: Record<string, unknown> })
+        ?.discussionVoice;
+      expect(payload).toBeDefined();
+      expect(Object.keys(payload)).toEqual(['tts']);
+      expect((payload.tts as { mode?: string }).mode).toBe('online');
     } finally {
       jest.useRealTimers();
     }

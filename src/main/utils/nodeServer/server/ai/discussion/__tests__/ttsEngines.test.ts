@@ -1,5 +1,5 @@
 /**
- * synthesizeSentence 引擎适配测试（task 5）
+ * synthesizeSentence 引擎适配测试（task 5 + 最终审查修复 C2）
  *
  * @jest-environment node
  *
@@ -8,11 +8,51 @@
  * - 200 → 返回 bytes + audio/mp3
  * - 非 200 → 抛错含 status
  * - baseUrl 空 → 抛错
- * - system/local → 抛 tts-mode-not-supported-yet
+ * - system/local → 沿用「语音合成」页 profile 走落 wav 链产出 Buffer（mock 落文件引擎）
  */
 
+import { stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+const { join } = path;
 import type { DiscussionTtsSettings } from '../../../../../../../shared/ide/discussionVoiceSettings';
+import type { TtsVoiceParams } from '../../../../../../../shared/ide/voiceTtsSettings';
 import { synthesizeSentence } from '../ttsEngines';
+
+// info mock 通用语音设置解析：固定 profile 供 system/local 分支注入断言
+const mockProfile: TtsVoiceParams = {
+  engine: 'system',
+  edgeVoice: 'zh-CN-XiaoxiaoNeural',
+  localTtsModel: 'mms-en',
+  localTtsVoice: '',
+  systemVoice: 'Microsoft Huihui',
+  rate: null,
+  volume: 100,
+};
+const resolveProfileMock = jest.fn(() => mockProfile);
+jest.mock('../../../../../aiRuntime/ide/voice/voiceSettingsCore', () => ({
+  resolveTtsProfileForEntry: () => resolveProfileMock(),
+}));
+
+// info mock 落文件写入器：真实写出 3 字节 wav 假体并记录调用，读回链路走真实 fs
+const synthSystemMock = jest.fn();
+const synthLocalMock = jest.fn();
+jest.mock('../../../../../aiRuntime/ide/voice/ttsFileWriters', () => ({
+  synthesizeSystemWavFile: (...args: unknown[]) => synthSystemMock(...args),
+  synthesizeLocalWavFile: (...args: unknown[]) => synthLocalMock(...args),
+}));
+
+/** 落文件替身实现：向目标路径写出 3 字节假 wav */
+function stubWriterWrite(): void {
+  const write = async (value: string, profile: TtsVoiceParams, outPath: string): Promise<void> => {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(outPath, Buffer.from([1, 2, 3]));
+    void value;
+    void profile;
+  };
+  synthSystemMock.mockImplementation(write);
+  synthLocalMock.mockImplementation(write);
+}
 
 /** 构造指定模式的 TTS 生效配置（未指明字段取在线缺省值） */
 function makeTts(overrides: Partial<DiscussionTtsSettings>): DiscussionTtsSettings {
@@ -41,6 +81,9 @@ describe('synthesizeSentence', () => {
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
+    resolveProfileMock.mockClear();
+    synthSystemMock.mockClear();
+    synthLocalMock.mockClear();
     // info jsdom 环境未内置 fetch，先挂载占位实现再替换为 mock
     if (typeof globalThis.fetch !== 'function') {
       globalThis.fetch = jest.fn() as unknown as typeof fetch;
@@ -94,13 +137,49 @@ describe('synthesizeSentence', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('system/local 模式抛 tts-mode-not-supported-yet', async () => {
-    await expect(synthesizeSentence('句子', makeTts({ mode: 'system' }))).rejects.toThrow(
-      'tts-mode-not-supported-yet',
+  it('system 模式沿用语音合成页 profile 落 wav 并读回 Buffer（audio/wav）', async () => {
+    stubWriterWrite();
+
+    const result = await synthesizeSentence('句子', makeTts({ mode: 'system' }));
+
+    expect(resolveProfileMock).toHaveBeenCalledTimes(1);
+    expect(synthSystemMock).toHaveBeenCalledWith('句子', mockProfile, expect.stringMatching(/\.wav$/));
+    expect(synthLocalMock).not.toHaveBeenCalled();
+    expect(Buffer.isBuffer(result.audio)).toBe(true);
+    expect(result.audio).toEqual(Buffer.from([1, 2, 3]));
+    expect(result.mime).toBe('audio/wav');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('local 模式走本地模型落 wav 链产出 Buffer（audio/wav）', async () => {
+    stubWriterWrite();
+
+    const result = await synthesizeSentence('句子', makeTts({ mode: 'local' }));
+
+    expect(synthLocalMock).toHaveBeenCalledWith('句子', mockProfile, expect.stringMatching(/\.wav$/));
+    expect(synthSystemMock).not.toHaveBeenCalled();
+    expect(result.audio).toEqual(Buffer.from([1, 2, 3]));
+    expect(result.mime).toBe('audio/wav');
+  });
+
+  it('system/local 合成完成后清理临时目录；引擎失败抛错同样清理', async () => {
+    stubWriterWrite();
+    await synthesizeSentence('句子', makeTts({ mode: 'system' }));
+    const usedDir = path.dirname(
+      (synthSystemMock.mock.calls[0]?.[2] as string) ?? join(tmpdir(), 'missing.wav'),
     );
-    await expect(synthesizeSentence('句子', makeTts({ mode: 'local' }))).rejects.toThrow(
-      'tts-mode-not-supported-yet',
+    // info 成功路径：合成所用的 discussion-tts- 临时目录已被清理（wav 已读回后目录不存在）
+    expect(usedDir).toContain('discussion-tts-');
+    await expect(stat(usedDir)).rejects.toThrow();
+
+    synthSystemMock.mockRejectedValueOnce(new Error('TTS 落文件进程退出码 2'));
+    await expect(synthesizeSentence('句子', makeTts({ mode: 'system' }))).rejects.toThrow('退出码');
+    const failedDir = path.dirname(
+      (synthSystemMock.mock.calls[1]?.[2] as string) ?? join(tmpdir(), 'missing.wav'),
     );
+    // info 失败路径：finally 清理同样生效
+    expect(failedDir).toContain('discussion-tts-');
+    await expect(stat(failedDir)).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

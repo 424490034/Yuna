@@ -10,8 +10,8 @@ import type { DiscussionEvent } from '../../../../../../../../shared/ide/discuss
 
 /** SSE 订阅控制器 */
 export interface DiscussionSseClient {
-  /** 连接（幂等——已连接或待重连时忽略） */
-  connect: () => void;
+  /** 连接（幂等——已连接或待重连时忽略；带 sessionId 时首帧可回真实快照） */
+  connect: (sessionId?: string) => void;
   /** 断开（清 pending 重连定时器，之后可再次 connect） */
   disconnect: () => void;
   /** 是否已连接 */
@@ -24,9 +24,10 @@ const RETRY_BASE_MS = 1000;
 /** 退避封顶间隔（毫秒） */
 const RETRY_CAP_MS = 15000;
 
-/** SSE 事件流地址（页面由 vite dev / file:// 加载，需绝对路径，与 MCP 状态事件订阅一致） */
-function buildEventsUrl(): string {
-  return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.AiDiscussionEvents}`;
+/** SSE 事件流地址（页面由 vite dev / file:// 加载，需绝对路径；带 sessionId 时首帧回真实快照） */
+function buildEventsUrl(sessionId: string): string {
+  const base = `http://localhost:${getServePort()}/api${NodeIPCServerUrl.AiDiscussionEvents}`;
+  return sessionId ? `${base}?sessionId=${encodeURIComponent(sessionId)}` : base;
 }
 
 /** 创建语音讨论 SSE 订阅 */
@@ -46,6 +47,8 @@ export function createDiscussionSseClient(handlers: {
   let retryDelay = RETRY_BASE_MS;
   /** 手动断开标记（断开期间 onerror 不重连不通知） */
   let manualClose = false;
+  /** 最近一次连接携带的会话 id（断线自动重连沿用，保证首帧快照不丢） */
+  let activeSessionId = '';
 
   /** 更新连接状态（去重避免重复通知） */
   const setStatus = (next: boolean): void => {
@@ -56,7 +59,7 @@ export function createDiscussionSseClient(handlers: {
     handlers.onStatus?.(next);
   };
 
-  /** 调度退避重连（每次失败延迟翻倍，封顶 15s） */
+  /** 调度退避重连（每次失败延迟翻倍，封顶 15s；沿用最近 sessionId） */
   const scheduleRetry = (): void => {
     if (manualClose || retryTimer) {
       return;
@@ -68,13 +71,16 @@ export function createDiscussionSseClient(handlers: {
     retryDelay = Math.min(retryDelay * 2, RETRY_CAP_MS);
   };
 
-  /** 建立连接（幂等：已有连接或已调度重连时忽略） */
-  const connect = (): void => {
+  /** 建立连接（幂等：已有连接或已调度重连时忽略；带 sessionId 时记录供断线重连沿用） */
+  const connect = (sessionId?: string): void => {
     if (source || retryTimer) {
       return;
     }
+    if (sessionId !== undefined && sessionId !== '') {
+      activeSessionId = sessionId;
+    }
     manualClose = false;
-    const es = new EventSource(buildEventsUrl());
+    const es = new EventSource(buildEventsUrl(activeSessionId));
     source = es;
     es.onopen = () => {
       // info 连接成功：退避复位

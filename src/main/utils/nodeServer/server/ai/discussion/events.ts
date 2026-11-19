@@ -1,10 +1,14 @@
 // info 语音讨论 SSE 事件端点（/ai/discussion/events，GET；EventSource 只支持 GET）
-// info 首帧推 snapshot（本任务骨架 state 为 null，会话核心接入后回真实快照），之后经 discussionEventBus 推增量事件
+// info 首帧推 snapshot：带 sessionId query 回该会话真实快照，无参/会话不存在回 state null；之后经 discussionEventBus 推增量事件
 import type { Request, Response } from 'express';
-import type { DiscussionEvent } from '../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import { discussionEventBus } from './discussionEventBus';
+import { discussionSessionCore } from './discussionSessionCore';
 
-// info SSE 端点 handler：写响应头 → 推首帧快照 → 订阅事件总线 → 断开时退订
+/** 首帧快照帧（会话不存在或未携带 sessionId 时 state 为 null） */
+type SnapshotFrame = { type: 'snapshot'; state: DiscussionSnapshot | null };
+
+// info SSE 端点 handler：写响应头 → 按 query.sessionId 推首帧快照 → 订阅事件总线 → 断开时退订
 export default async function discussionEventsHandler(requestData: {
   requestBody: Request;
   responseBody: Response;
@@ -17,8 +21,17 @@ export default async function discussionEventsHandler(requestData: {
   res.set('Connection', 'keep-alive');
   res.flushHeaders();
 
-  // info 首帧推快照（骨架期 state 为 null；会话核心任务接入后回真实快照）
-  const snapshotFrame: { type: 'snapshot'; state: null } = { type: 'snapshot', state: null };
+  // info 首帧快照：query.sessionId 命中活跃会话回真实快照；无参/会话不存在回 null（保持骨架期语义）
+  const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+  let state: DiscussionSnapshot | null = null;
+  if (sessionId) {
+    try {
+      state = discussionSessionCore.getSnapshot(sessionId);
+    } catch {
+      state = null;
+    }
+  }
+  const snapshotFrame: SnapshotFrame = { type: 'snapshot', state };
   res.write(`data: ${JSON.stringify(snapshotFrame)}\n\n`);
 
   // info 订阅会话事件总线逐事件写出；已断开的连接不再写

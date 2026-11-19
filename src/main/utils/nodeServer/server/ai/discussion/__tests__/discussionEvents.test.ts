@@ -3,15 +3,22 @@
  *
  * 覆盖简报要求的四个关键面：
  * - 写 SSE 头三件套
- * - 首帧 snapshot（骨架期 state 为 null）
+ * - 首帧 snapshot（无 sessionId / 会话不存在回 state null）
+ * - 带 sessionId query 回该会话真实快照
  * - publish 后收到对应 data 行
  * - close 后退订（再 publish 不写）
  */
 
 import type { Request, Response } from 'express';
-import type { DiscussionEvent, DiscussionPhase } from '../../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionPhase, DiscussionSnapshot } from '../../../../../../../shared/ide/discussionSettings';
 import { discussionEventBus } from '../discussionEventBus';
 import discussionEventsHandler from '../events';
+
+// info mock 会话核心单例：仅暴露 getSnapshot 供首帧快照查询
+const getSnapshotMock = jest.fn();
+jest.mock('../discussionSessionCore', () => ({
+  discussionSessionCore: { getSnapshot: (...args: unknown[]) => getSnapshotMock(...args) },
+}));
 
 type Props = Parameters<typeof discussionEventsHandler>[0];
 
@@ -40,10 +47,11 @@ function makeMockRes(): {
   return { res, written, headers };
 }
 
-/** 构造伪请求（仅登记 close 监听器） */
-function makeMockReq(): { req: Request; fireClose: () => void } {
+/** 构造伪请求（登记 close 监听器；query 可选携带 sessionId） */
+function makeMockReq(query: Record<string, string> = {}): { req: Request; fireClose: () => void } {
   const closeListeners: Array<() => void> = [];
   const req = {
+    query,
     on: (event: string, cb: () => void) => {
       if (event === 'close') {
         closeListeners.push(cb);
@@ -72,8 +80,27 @@ function makeStateEvent(phase: DiscussionPhase = 'listening'): DiscussionEvent {
   return { type: 'state', phase, elapsedSec: 5 };
 }
 
+/** 构造会话快照 */
+function makeSnapshot(sessionId: string): DiscussionSnapshot {
+  return {
+    sessionId,
+    phase: 'listening',
+    depth: 2,
+    elapsedSec: 12,
+    messages: [],
+    rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
+    pending: null,
+    epoch: 0,
+    ttsEpoch: 0,
+    brief: null,
+    muted: false,
+    modelLabel: 'mock-model',
+  };
+}
+
 beforeEach(() => {
   discussionEventBus.resetListeners();
+  getSnapshotMock.mockReset();
 });
 
 describe('discussionEventsHandler SSE 行为', () => {
@@ -87,11 +114,41 @@ describe('discussionEventsHandler SSE 行为', () => {
     expect(headers['Connection']).toBe('keep-alive');
   });
 
-  it('首帧推送 snapshot（骨架期 state 为 null）', async () => {
+  it('无 sessionId 首帧推 snapshot state null（不查会话核心）', async () => {
     const { res, written } = makeMockRes();
     const { req } = makeMockReq();
     await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
 
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe('snapshot');
+    expect(events[0].state).toBeNull();
+    expect(getSnapshotMock).not.toHaveBeenCalled();
+  });
+
+  it('带 sessionId query 回该会话真实快照', async () => {
+    const snapshot = makeSnapshot('disc-42');
+    getSnapshotMock.mockReturnValue(snapshot);
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq({ sessionId: 'disc-42' });
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    expect(getSnapshotMock).toHaveBeenCalledWith('disc-42');
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe('snapshot');
+    expect(events[0].state).toEqual(snapshot);
+  });
+
+  it('sessionId 对应会话不存在回 state null（不抛错）', async () => {
+    getSnapshotMock.mockImplementation(() => {
+      throw new Error('会话不存在: disc-gone');
+    });
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq({ sessionId: 'disc-gone' });
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    expect(getSnapshotMock).toHaveBeenCalledWith('disc-gone');
     const events = parseSseEvents(written);
     expect(events).toHaveLength(1);
     expect(events[0].type).toBe('snapshot');
