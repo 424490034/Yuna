@@ -1,7 +1,6 @@
 // info 浏览器引擎选择适配层：把真实探测函数注入能力核心，供开窗入口按需调用
 // info 仅做本地能力探测，不下载 WebKit、不发起网络请求
 
-import { access } from 'node:fs/promises';
 import {
   probeBrowserEngineCapabilities,
   type BrowserEngineCapabilitySnapshot,
@@ -15,6 +14,12 @@ import {
 } from './browserEngineSelectionCore';
 import { detectDefaultBrowser } from './browserRelayBrowser';
 import { isBrowserRelayExtensionInstalled } from './browserRelayCore';
+import { probeWebkitHost } from './browserWebkitCore';
+import {
+  probeTernCapability,
+  type TernCapability,
+  type TernProbeInput,
+} from './browserTernCore';
 
 /** Chromium 探测：Electron 自带 Chromium，版本取自运行时 */
 function probeChromium(): BrowserEngineProbeResult {
@@ -37,18 +42,22 @@ async function probeEdge(): Promise<BrowserEngineProbeResult> {
   return { available: true, executablePath: info.exePath };
 }
 
-/** WebKit 探测：仅当显式配置的 ABKit 可执行文件存在时可用 */
+/** WebKit 探测：仅当真实 ABKit 主机存在、可执行且能返回版本时可用 */
 async function probeWebkit(): Promise<BrowserEngineProbeResult> {
-  const executablePath = (process.env.YUNA_WEBKIT_EXECUTABLE ?? '').trim();
-  if (!executablePath) {
-    return { available: false, reason: 'webkit-not-installed' };
+  const availability = await probeWebkitHost();
+  if (!availability.available) {
+    return {
+      available: false,
+      reason: availability.detail ?? availability.failure ?? 'webkit-unavailable',
+    };
   }
-  try {
-    await access(executablePath);
-    return { available: true, executablePath };
-  } catch {
-    return { available: false, reason: 'webkit-executable-missing' };
-  }
+  return {
+    available: true,
+    ...(availability.version ? { version: availability.version } : {}),
+    ...(availability.executablePath
+      ? { executablePath: availability.executablePath }
+      : {}),
+  };
 }
 
 /** relay 探测：仅检查本地扩展安装状态，不启动中继 */
@@ -70,6 +79,13 @@ export function createDefaultBrowserEngineProbes(): BrowserEngineProbeInputs {
       relay: probeRelay,
     },
   };
+}
+
+/** 解析 Tern 可选能力：显式 API，不进入默认引擎集合与回退链 */
+export async function resolveTernBrowserCapability(
+  input?: TernProbeInput,
+): Promise<TernCapability> {
+  return probeTernCapability(input);
 }
 
 /** 选择解析入参 */
