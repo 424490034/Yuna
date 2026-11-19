@@ -2,8 +2,13 @@ import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
 import type { PythonCellFrame } from './pythonResultCore';
+import { createPythonToolFrameHandler } from './pythonToolBridgeCore';
+import type { PythonToolFrame, PythonToolHandler } from './pythonToolBridgeCore';
 import { PYTHON_WORKER_SOURCE } from './pythonWorkerSource';
 import type { EvalKernelOptions } from './evalTypes';
+
+// 复用工具桥类型
+export type { PythonToolCall, PythonToolHandler } from './pythonToolBridgeCore';
 
 // Python 内核启动选项
 export interface PythonKernelOptions extends EvalKernelOptions {
@@ -11,6 +16,8 @@ export interface PythonKernelOptions extends EvalKernelOptions {
   env?: NodeJS.ProcessEnv;
   pythonPath?: string;
   interpreterCandidates?: string[];
+  // 宿主工具处理函数
+  toolHandler?: PythonToolHandler;
 }
 
 // 工作进程发送结果
@@ -89,6 +96,23 @@ export async function createPythonWorker(
   let stderrTail = '';
   let pending: PendingRequest | null = null;
   let buffer = '';
+  // 工具调用取消控制器
+  const toolController = new AbortController();
+
+  // 写入一行协议数据
+  const writeLine = (payload: unknown): void => {
+    if (dead) {
+      return;
+    }
+    child.stdin.write(`${JSON.stringify(payload)}\n`);
+  };
+
+  // 处理工具调用帧并回写结果
+  const handleToolCall = createPythonToolFrameHandler({
+    getHandler: () => options.toolHandler,
+    write: writeLine,
+    signal: toolController.signal,
+  });
 
   // 结束等待中的请求并返回错误
   const failPending = (error: Error): void => {
@@ -103,6 +127,7 @@ export async function createPythonWorker(
   // 构造进程退出错误并唤醒等待方
   const handleExit = (code: number | null): void => {
     dead = true;
+    toolController.abort();
     const tail = stderrTail.length > 0 ? `: ${stderrTail}` : '';
     const error = new Error(`Python 进程已退出 (code=${code ?? 'null'})${tail}`);
     error.name = 'PythonProcessError';
@@ -120,10 +145,14 @@ export async function createPythonWorker(
       if (line.length === 0) {
         continue;
       }
-      let frame: PythonCellFrame;
+      let frame: PythonCellFrame & PythonToolFrame;
       try {
-        frame = JSON.parse(line) as PythonCellFrame;
+        frame = JSON.parse(line) as PythonCellFrame & PythonToolFrame;
       } catch {
+        continue;
+      }
+      if (frame.type === 'tool-call') {
+        handleToolCall(frame);
         continue;
       }
       if (pending && frame.type === 'result' && frame.id === pending.id) {
@@ -140,8 +169,12 @@ export async function createPythonWorker(
   child.stderr.on('data', (chunk: string) => {
     stderrTail = (stderrTail + chunk).slice(-4000);
   });
+  child.stdin.on('error', () => {
+    // 进程退出后标准输入可能已关闭，忽略写入错误
+  });
   child.on('error', (error: Error) => {
     dead = true;
+    toolController.abort();
     failPending(error);
   });
   child.on('exit', handleExit);
@@ -171,6 +204,7 @@ export async function createPythonWorker(
       return;
     }
     dead = true;
+    toolController.abort();
     child.stdin.end();
     child.kill();
     failPending(new Error('Python 进程已终止'));
