@@ -36,6 +36,8 @@ export interface AssemblyContextFile {
 export interface TurnContextInput {
   /** 显式触发技能正文（inline_body 全文） */
   skillPromptMessage?: string | null;
+  /** 技能会话公告（新增/描述更新/移除） */
+  skillNotice?: string | null;
   /** git 快照块（分支/未提交改动/最近提交） */
   gitBlock?: string | null;
   /** 魔法关键词隐藏提示 */
@@ -166,6 +168,7 @@ export function assembleSystemPromptBlocks(input: SystemPromptAssemblyInput): Sy
       : null;
   const turnContextBlocks = [
     turn.skillPromptMessage,
+    turn.skillNotice,
     turn.gitBlock,
     dirBlock,
     turn.magicNotice,
