@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-19T13:00:48.755Z",
+  "generatedAt": "2026-11-19T13:54:12.779Z",
   "git": {
-    "commit": "54d450f7a",
+    "commit": "93f4a0679",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -17,8 +17,8 @@
       "delivered": 27,
       "implemented": 27,
       "adapted": 0,
-      "partial": 5,
-      "planned": 29,
+      "partial": 8,
+      "planned": 26,
       "excluded": 0
     },
     "dispositionRate": 1,
@@ -76,7 +76,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -84,7 +84,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -92,7 +92,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -100,7 +100,7 @@
         "status": "partial",
         "delivered": false,
         "reasons": [
-          "缺少非空证据"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -108,7 +108,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -116,7 +116,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -124,7 +124,7 @@
         "status": "partial",
         "delivered": false,
         "reasons": [
-          "缺少非空证据"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -132,7 +132,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -140,7 +140,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -148,7 +148,7 @@
         "status": "partial",
         "delivered": false,
         "reasons": [
-          "缺少非空证据"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -156,7 +156,7 @@
         "status": "partial",
         "delivered": false,
         "reasons": [
-          "缺少非空证据"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -164,7 +164,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -172,7 +172,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -180,7 +180,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -188,7 +188,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -196,7 +196,7 @@
         "status": "partial",
         "delivered": false,
         "reasons": [
-          "缺少非空证据"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -204,7 +204,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -212,7 +212,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -220,7 +220,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -228,7 +228,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -236,7 +236,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -244,7 +244,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -252,7 +252,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -260,7 +260,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -268,7 +268,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -438,23 +438,23 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
         "unitId": "phase7:WS-72",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 partial"
         ]
       },
       {
         "unitId": "phase7:WS-73",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -462,7 +462,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -470,7 +470,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -478,15 +478,15 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
         "unitId": "phase7:WS-77",
-        "status": "planned",
+        "status": "partial",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 partial"
         ]
       },
       {
@@ -494,7 +494,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       },
       {
@@ -502,7 +502,7 @@
         "status": "planned",
         "delivered": false,
         "reasons": [
-          "尚无本仓候选落点"
+          "manifest 标记为 planned"
         ]
       }
     ]
@@ -523,7 +523,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -541,7 +541,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -559,7 +559,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -580,7 +580,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "缺少非空证据"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -598,7 +598,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -616,7 +616,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -636,7 +636,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "缺少非空证据"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -654,7 +654,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -672,7 +672,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -692,7 +692,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "缺少非空证据"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -712,7 +712,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "缺少非空证据"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -730,7 +730,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -748,7 +748,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -766,7 +766,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -784,7 +784,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -804,7 +804,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "缺少非空证据"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -822,7 +822,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -840,7 +840,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -876,7 +876,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -894,7 +894,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -912,7 +912,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -930,7 +930,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -948,7 +948,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -966,7 +966,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": true,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1511,7 +1511,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1519,16 +1519,21 @@
       "kind": "phase7-workflow",
       "title": "Eval 沙箱运行时",
       "domain": "core",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/eval"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/eval/__tests__/jsKernelCore.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalService.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -1536,16 +1541,23 @@
       "kind": "phase7-workflow",
       "title": "浏览器引擎扩展",
       "domain": "browser",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore.ts",
+        "src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore.ts",
+        "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -1562,7 +1574,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1579,7 +1591,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1596,7 +1608,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1604,16 +1616,20 @@
       "kind": "phase7-workflow",
       "title": "AutoResearch/Predict/Tiny/Spotlight",
       "domain": "special",
-      "status": "planned",
+      "status": "partial",
       "delivered": false,
-      "localFound": [],
+      "localFound": [
+        "src/main/utils/aiRuntime/ide/spotlight"
+      ],
       "localMissing": [],
-      "evidenceOk": [],
+      "evidenceOk": [
+        "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts"
+      ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 partial"
       ]
     },
     {
@@ -1630,7 +1646,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     },
     {
@@ -1647,7 +1663,7 @@
       "evidenceEmpty": [],
       "upstreamVerified": false,
       "reasons": [
-        "尚无本仓候选落点"
+        "manifest 标记为 planned"
       ]
     }
   ],

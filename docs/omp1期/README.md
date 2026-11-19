@@ -194,7 +194,7 @@
 | [41-七期Wave0任务](./41-七期Wave0任务.md) | **Wave 0 任务拆解**：9 个 TDD 任务 / 约 12.5h；先测试后实现，不改生产代码 |
 | [42-七期残余登记](./42-七期残余登记.md) | **残余 ID 人读索引**（manifest 生成）：形态适配、产品限制、六期残余收口、monorepo/crates 汇总 |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
-| [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、加权 79.30（估算） |
+| [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
 | [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5；S5 浏览器调用未验证） |
 | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S4/S6 同环境配对重跑对比；S5 浏览器调用未验证说明 |

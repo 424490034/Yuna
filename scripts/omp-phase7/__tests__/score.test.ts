@@ -21,7 +21,7 @@ function createUnit(overrides: Partial<Phase7Unit> = {}): Phase7Unit {
     domain: 'core',
     localCandidates: ['src/a.ts'],
     evidencePaths: ['docs/e.md'],
-    status: 'planned',
+    status: 'implemented',
     ...overrides,
   };
 }
@@ -83,6 +83,18 @@ describe('assessUnit', () => {
       createScan({ localFound: [] }),
     );
     expect(result.status).toBe('excluded');
+    expect(result.delivered).toBe(false);
+  });
+
+  it('manifest 标记 partial 时不因候选和证据升级', () => {
+    const result = assessUnit(createUnit({ status: 'partial' }), createScan());
+    expect(result.status).toBe('partial');
+    expect(result.delivered).toBe(false);
+  });
+
+  it('manifest 标记 planned 时不自动升级', () => {
+    const result = assessUnit(createUnit({ status: 'planned' }), createScan());
+    expect(result.status).toBe('planned');
     expect(result.delivered).toBe(false);
   });
 });

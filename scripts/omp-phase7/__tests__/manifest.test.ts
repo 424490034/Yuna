@@ -150,6 +150,15 @@ describe('phase7 manifest', () => {
     }
   });
 
+  it('WS-72/73/77 首切片标记为 partial', () => {
+    for (const id of ['phase7:WS-72', 'phase7:WS-73', 'phase7:WS-77']) {
+      const unit = PHASE7_UNITS.find((item) => item.id === id);
+      expect(unit?.status).toBe('partial');
+      expect(unit?.localCandidates.length).toBeGreaterThan(0);
+      expect(unit?.evidencePaths.length).toBeGreaterThan(0);
+    }
+  });
+
   it('WS-71/WS-76 暂缓并引用残余', () => {
     const ws71 = PHASE7_UNITS.find((unit) => unit.id === 'phase7:WS-71');
     const ws76 = PHASE7_UNITS.find((unit) => unit.id === 'phase7:WS-76');

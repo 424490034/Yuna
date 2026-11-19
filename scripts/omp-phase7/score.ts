@@ -18,6 +18,14 @@ export function assessUnit(unit: Phase7Unit, scan: UnitScanResult): UnitAssessme
     }
     return { unitId: unit.id, status: 'excluded', delivered: false, reasons };
   }
+  if (unit.status === 'partial') {
+    reasons.push('manifest 标记为 partial');
+    return { unitId: unit.id, status: 'partial', delivered: false, reasons };
+  }
+  if (unit.status === 'planned') {
+    reasons.push('manifest 标记为 planned');
+    return { unitId: unit.id, status: 'planned', delivered: false, reasons };
+  }
   if (unit.localCandidates.length === 0) {
     reasons.push('尚无本仓候选落点');
     return { unitId: unit.id, status: 'planned', delivered: false, reasons };

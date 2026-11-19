@@ -1,8 +1,8 @@
 # 七期 Wave 0 基线报告
 
-- 生成时间：2026-11-19T13:00:48.755Z
+- 生成时间：2026-11-19T13:54:12.779Z
 - 分支：port/omp-phase7
-- 提交：54d450f7a
+- 提交：93f4a0679
 - 外部源码：已验证 (887509b77e)
 
 ## 1. 结论
@@ -82,12 +82,12 @@
 | phase6:WS-CU | phase6-workflow | 电脑控制/Computer Use | ide | implemented | 是 | 无 |
 | phase6:WS-PL | phase6-workflow | 插件生态/Plugin Runtime | ide | implemented | 是 | 无 |
 | phase7:WS-71 | phase7-workflow | CLI/TUI/Headless 宿主面 | cli | planned | 否 | 无 |
-| phase7:WS-72 | phase7-workflow | Eval 沙箱运行时 | core | planned | 否 | 无 |
-| phase7:WS-73 | phase7-workflow | 浏览器引擎扩展 | browser | planned | 否 | 无 |
+| phase7:WS-72 | phase7-workflow | Eval 沙箱运行时 | core | partial | 否 | 无 |
+| phase7:WS-73 | phase7-workflow | 浏览器引擎扩展 | browser | partial | 否 | 无 |
 | phase7:WS-74 | phase7-workflow | 专业工具 | special | planned | 否 | 无 |
 | phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | planned | 否 | 无 |
 | phase7:WS-76 | phase7-workflow | Graph/Stream/Live/Vibe/Widgets | cli | planned | 否 | 无 |
-| phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | planned | 否 | 无 |
+| phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | partial | 否 | 无 |
 | phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | planned | 否 | 无 |
 | phase7:WS-79 | phase7-workflow | 对等验收与收口 | core | planned | 否 | 无 |
 
@@ -128,37 +128,37 @@
 
 ## 6. 未交付缺口
 
-- remaining:auto-graph (planned)：尚无本仓候选落点
-- remaining:autoresearch (planned)：尚无本仓候选落点
-- remaining:cli (planned)：尚无本仓候选落点
-- remaining:downloads (partial)：缺少非空证据
-- remaining:eval (planned)：尚无本仓候选落点
-- remaining:ida (planned)：尚无本仓候选落点
-- remaining:job-widgets (partial)：缺少非空证据
-- remaining:launch (planned)：尚无本仓候选落点
-- remaining:live (planned)：尚无本仓候选落点
-- remaining:markit (partial)：缺少非空证据
-- remaining:ovnfs (partial)：缺少非空证据
-- remaining:predict (planned)：尚无本仓候选落点
-- remaining:spotlight (planned)：尚无本仓候选落点
-- remaining:stencil (planned)：尚无本仓候选落点
-- remaining:stream (planned)：尚无本仓候选落点
-- remaining:subprocess (partial)：缺少非空证据
-- remaining:tiny (planned)：尚无本仓候选落点
-- remaining:vibe (planned)：尚无本仓候选落点
-- remaining:cli.ts (planned)：尚无本仓候选落点
-- remaining:cli-commands.ts (planned)：尚无本仓候选落点
-- remaining:main.ts (planned)：尚无本仓候选落点
-- remaining:index.ts (planned)：尚无本仓候选落点
-- remaining:startup-splash.ts (planned)：尚无本仓候选落点
-- remaining:cursor.ts (planned)：尚无本仓候选落点
-- remaining:cursor-bridge-tools.ts (planned)：尚无本仓候选落点
-- phase7:WS-71 (planned)：尚无本仓候选落点
-- phase7:WS-72 (planned)：尚无本仓候选落点
-- phase7:WS-73 (planned)：尚无本仓候选落点
-- phase7:WS-74 (planned)：尚无本仓候选落点
-- phase7:WS-75 (planned)：尚无本仓候选落点
-- phase7:WS-76 (planned)：尚无本仓候选落点
-- phase7:WS-77 (planned)：尚无本仓候选落点
-- phase7:WS-78 (planned)：尚无本仓候选落点
-- phase7:WS-79 (planned)：尚无本仓候选落点
+- remaining:auto-graph (planned)：manifest 标记为 planned
+- remaining:autoresearch (planned)：manifest 标记为 planned
+- remaining:cli (planned)：manifest 标记为 planned
+- remaining:downloads (partial)：manifest 标记为 partial
+- remaining:eval (planned)：manifest 标记为 planned
+- remaining:ida (planned)：manifest 标记为 planned
+- remaining:job-widgets (partial)：manifest 标记为 partial
+- remaining:launch (planned)：manifest 标记为 planned
+- remaining:live (planned)：manifest 标记为 planned
+- remaining:markit (partial)：manifest 标记为 partial
+- remaining:ovnfs (partial)：manifest 标记为 partial
+- remaining:predict (planned)：manifest 标记为 planned
+- remaining:spotlight (planned)：manifest 标记为 planned
+- remaining:stencil (planned)：manifest 标记为 planned
+- remaining:stream (planned)：manifest 标记为 planned
+- remaining:subprocess (partial)：manifest 标记为 partial
+- remaining:tiny (planned)：manifest 标记为 planned
+- remaining:vibe (planned)：manifest 标记为 planned
+- remaining:cli.ts (planned)：manifest 标记为 planned
+- remaining:cli-commands.ts (planned)：manifest 标记为 planned
+- remaining:main.ts (planned)：manifest 标记为 planned
+- remaining:index.ts (planned)：manifest 标记为 planned
+- remaining:startup-splash.ts (planned)：manifest 标记为 planned
+- remaining:cursor.ts (planned)：manifest 标记为 planned
+- remaining:cursor-bridge-tools.ts (planned)：manifest 标记为 planned
+- phase7:WS-71 (planned)：manifest 标记为 planned
+- phase7:WS-72 (partial)：manifest 标记为 partial
+- phase7:WS-73 (partial)：manifest 标记为 partial
+- phase7:WS-74 (planned)：manifest 标记为 planned
+- phase7:WS-75 (planned)：manifest 标记为 planned
+- phase7:WS-76 (planned)：manifest 标记为 planned
+- phase7:WS-77 (partial)：manifest 标记为 partial
+- phase7:WS-78 (planned)：manifest 标记为 planned
+- phase7:WS-79 (planned)：manifest 标记为 planned
