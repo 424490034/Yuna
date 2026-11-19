@@ -20,6 +20,7 @@ import {
   type TernCapability,
   type TernProbeInput,
 } from './browserTernCore';
+import { TernWireClient, type TernWireClientOptions } from './browserTernWireCore';
 
 /** Chromium 探测：Electron 自带 Chromium，版本取自运行时 */
 function probeChromium(): BrowserEngineProbeResult {
@@ -211,6 +212,36 @@ export async function openBrowserEnsureEngineGate(
       ...(selection.explanation
         ? { engineExplanation: selection.explanation }
         : {}),
+    }),
+  };
+}
+
+/** Tern 线路解析结果：客户端构造后保持未连接 */
+export interface TernWireResolution {
+  /** Tern 能力快照 */
+  capability: TernCapability;
+  /** 未连接的线路客户端，仅在能力可用时存在 */
+  client?: TernWireClient;
+}
+
+/** 显式解析 Tern 线路客户端；不可用时不建连、不改变默认引擎与回退 */
+export async function resolveTernWireClient(
+  input: TernProbeInput & Omit<TernWireClientOptions, 'socketPath'> = {},
+): Promise<TernWireResolution> {
+  /** 能力快照 */
+  const capability = await probeTernCapability(input);
+  /** 已探测到的套接字路径 */
+  const { socketPath } = capability;
+  if (!capability.available || !socketPath) {
+    return { capability };
+  }
+  return {
+    capability,
+    client: new TernWireClient({
+      socketPath,
+      ...(input.connectTimeoutMs !== undefined ? { connectTimeoutMs: input.connectTimeoutMs } : {}),
+      ...(input.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.requestTimeoutMs } : {}),
+      ...(input.maxFrameBytes !== undefined ? { maxFrameBytes: input.maxFrameBytes } : {}),
     }),
   };
 }
