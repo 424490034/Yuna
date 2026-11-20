@@ -80,6 +80,7 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
     muted: false,
     error: null,
     recording: true,
+    volumeRef: { current: 0 },
     speaking: false,
     progressSentenceId: -1,
     start: jest.fn().mockResolvedValue(undefined),
@@ -195,8 +196,10 @@ describe('VoiceDiscussionModal', () => {
     expect(client.start).toHaveBeenCalledTimes(1);
   });
 
-  it('guideSeen=true → 直达讨论窗（顶栏计时器 + 结束按钮）', async () => {
+  it('guideSeen=true → 直达讨论窗并自动 start 会话（顶栏计时器 + 结束按钮）', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    const client = makeClient({ phase: 'idle' });
+    useDiscussionClientMock.mockReturnValue(client);
 
     renderModal();
 
@@ -206,24 +209,40 @@ describe('VoiceDiscussionModal', () => {
     });
     expect(screen.getByText('结束')).toBeInTheDocument();
     expect(screen.getByText('00:00')).toBeInTheDocument();
+    // info 直入无会话（计时器/采音/SSE 全停）→ 自动 start 拉起全链路
+    await waitFor(() => {
+      expect(client.start).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it('字幕开关切换 VoiceStage/SubtitleFlow', async () => {
+  it('guideSeen=true 直入自动 start 失败 → 回退引导页（下次走手动开始）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(
+      makeClient({ phase: 'idle', start: jest.fn().mockRejectedValue(new Error('会话启动失败')) }),
+    );
+
+    renderModal();
+
+    // info 自动 start 失败：回退引导页兜底
+    expect(await screen.findByText('开始讨论')).toBeInTheDocument();
+  });
+
+  it('字幕开关切换 VoiceStage/SubtitleFlow（默认关）', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
 
     renderModal();
 
-    // info 默认字幕开：字幕流可见，粒子球空态不可见
+    // info 默认字幕关：粒子球空态可见
     await screen.findByText('结束');
-    expect(screen.queryByText('请说，我在听...')).not.toBeInTheDocument();
-
-    // info 关闭字幕 → VoiceStage 粒子球空态出现
-    fireEvent.click(screen.getByTitle('关闭字幕'));
     expect(screen.getByText('请说，我在听...')).toBeInTheDocument();
 
-    // info 再次开启 → 空态消失
+    // info 开启字幕 → 字幕流（空态消失）
     fireEvent.click(screen.getByTitle('开启字幕'));
     expect(screen.queryByText('请说，我在听...')).not.toBeInTheDocument();
+
+    // info 再次关闭 → 空态回归
+    fireEvent.click(screen.getByTitle('关闭字幕'));
+    expect(screen.getByText('请说，我在听...')).toBeInTheDocument();
   });
 
   it('深度菜单选择 → setDepth(1/3) 调用', async () => {
@@ -278,6 +297,9 @@ describe('VoiceDiscussionModal', () => {
     useDiscussionClientMock.mockReturnValue(makeClient({ pending: makePending() }));
 
     renderModal();
+    await screen.findByText('结束');
+    // info PendingCard 在字幕流内：默认字幕关，先开启字幕再断言
+    fireEvent.click(screen.getByTitle('开启字幕'));
     await screen.findByText('待确认的根问题变更');
     const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
 
@@ -314,6 +336,9 @@ describe('VoiceDiscussionModal', () => {
     );
 
     renderModal();
+    await screen.findByText('结束');
+    // info 重试行在字幕流内：默认字幕关，先开启字幕再断言
+    fireEvent.click(screen.getByTitle('开启字幕'));
     await screen.findByText('[识别失败] 网络超时');
     const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
 

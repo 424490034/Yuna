@@ -47,8 +47,8 @@ export function VoiceDiscussionModal({
   const client = useDiscussionClient();
   /** 引导已读（null=读取中） */
   const [guideSeen, setGuideSeen] = useState<boolean | null>(null);
-  /** 字幕开关（默认开） */
-  const [subtitleOn, setSubtitleOn] = useState(true);
+  /** 字幕开关（默认关，与顶栏 icon 态联动） */
+  const [subtitleOn, setSubtitleOn] = useState(false);
   /** 深度菜单开合 */
   const [depthMenuOpen, setDepthMenuOpen] = useState(false);
   /** pending 定位请求计数（restore 命中 pending 时 +1） */
@@ -67,6 +67,8 @@ export function VoiceDiscussionModal({
   const suppressBriefNotifyRef = useRef(false);
   /** initialResume 已执行标记（防重复 resume） */
   const initialResumeDoneRef = useRef(false);
+  /** 直入自动 start 已执行标记（防重复开会话；start 失败复位允许引导页重试后再自动开） */
+  const autoStartDoneRef = useRef(false);
   /** 附件错误清除定时器 */
   const attachErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 上一轮 open 值镜像（检测 false→true 重开沿与 true→false 关闭沿） */
@@ -81,6 +83,7 @@ export function VoiceDiscussionModal({
       suppressBriefNotifyRef.current = false;
       briefNotifiedRef.current = false;
       initialResumeDoneRef.current = false;
+      autoStartDoneRef.current = false;
       endFlowRef.current = false;
       setBriefResumeView(false);
       return;
@@ -141,6 +144,21 @@ export function VoiceDiscussionModal({
       }
     });
   }, [initialResume, guideSeen, client]);
+
+  // info guideSeen 直入自动开会话：跳过引导页进入讨论窗时 idle 态无会话（计时器/采音/SSE 全停），
+  // info 打开时自动 start 新会话拉起全链路；失败回退引导页（下次点开始讨论走手动路径）；brief-ready 内嵌视图不触发
+  useEffect(() => {
+    if (!open || guideSeen !== true || client.phase !== 'idle' || briefResumeView) {
+      return;
+    }
+    if (autoStartDoneRef.current || initialResumeDoneRef.current) {
+      return;
+    }
+    autoStartDoneRef.current = true;
+    void client.start().catch(() => {
+      setGuideSeen(false);
+    });
+  }, [open, guideSeen, client.phase, briefResumeView, client]);
 
   // info brief-ready：本窗 end 发起的收敛 → 通知父级 Brief + 关全会话状态 + 关窗（X 静音路径仅清理客户端状态）；
   // info I3：非本窗发起（resume 命中 brief-ready 会话）→ 切内嵌 Brief 卡视图，等用户注入或继续讨论
@@ -317,7 +335,7 @@ export function VoiceDiscussionModal({
               onRetrySegment={client.retrySegment}
             />
           ) : (
-            <VoiceStage phase={client.phase} speaking={client.speaking} />
+            <VoiceStage phase={client.phase} speaking={client.speaking} volumeRef={client.volumeRef} />
           )}
           <VoiceControls
             muted={client.muted}

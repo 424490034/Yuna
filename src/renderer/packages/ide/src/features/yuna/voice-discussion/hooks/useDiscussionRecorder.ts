@@ -41,6 +41,8 @@ export interface UseDiscussionRecorderParams {
   onSegment: (wavBase64: string) => void;
   /** 能量回调（打断上行用；muted=true 时不回调） */
   onLevel: (rms: number) => void;
+  /** 麦克风音量回调（每帧 64ms 粒度；muted 时回调 0，供 UI 音量感应条） */
+  onVolume?: (rms: number) => void;
   /** 扬声器参考帧来源（AI 播报时的当前输出帧；无播放回 null，缺省直通不过 NLMS） */
   getRefFrame?: () => Float32Array | null;
 }
@@ -58,7 +60,7 @@ function mapRecorderError(error: unknown): string {
 }
 
 /** 语音讨论录制 hook */
-export function useDiscussionRecorder({ onSegment, onLevel, getRefFrame }: UseDiscussionRecorderParams): DiscussionRecorderState {
+export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFrame }: UseDiscussionRecorderParams): DiscussionRecorderState {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [muted, setMutedState] = useState(false);
@@ -76,6 +78,9 @@ export function useDiscussionRecorder({ onSegment, onLevel, getRefFrame }: UseDi
   /** 最新能量回调 */
   const onLevelRef = useRef(onLevel);
   onLevelRef.current = onLevel;
+  /** 最新音量回调（UI 感应条驱动） */
+  const onVolumeRef = useRef(onVolume);
+  onVolumeRef.current = onVolume;
   /** 最新参考帧来源 */
   const getRefFrameRef = useRef(getRefFrame);
   getRefFrameRef.current = getRefFrame;
@@ -128,9 +133,11 @@ export function useDiscussionRecorder({ onSegment, onLevel, getRefFrame }: UseDi
       },
       onLevel: (rms) => {
         if (mutedRef.current) {
+          onVolumeRef.current?.(0);
           return;
         }
         onLevelRef.current(rms);
+        onVolumeRef.current?.(rms);
       },
     });
     try {

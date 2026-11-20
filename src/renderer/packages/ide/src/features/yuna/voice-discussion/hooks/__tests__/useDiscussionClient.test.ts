@@ -88,14 +88,19 @@ const audioApi = {
   pushFrame: jest.fn(),
   stopAll: jest.fn(),
   setEpoch: jest.fn(),
+  getRefFrame: jest.fn(() => null),
 };
 
 /** 会话指令 fetch 替身 */
 const sessionFetch = jest.fn();
 /** 音频上行 fetch 替身 */
 const audioFetch = jest.fn();
-/** 采音 hook 最近一次入参（onSegment / onLevel 测试回调） */
-let recorderParams: { onSegment: (wavBase64: string) => void; onLevel: (rms: number) => void } | null = null;
+/** 采音 hook 最近一次入参（onSegment / onLevel / onVolume 测试回调） */
+let recorderParams: {
+  onSegment: (wavBase64: string) => void;
+  onLevel: (rms: number) => void;
+  onVolume?: (rms: number) => void;
+} | null = null;
 
 /** 构造会话快照 */
 function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSnapshot {
@@ -184,6 +189,20 @@ describe('useDiscussionClient', () => {
     expect(FakeEventSource.instances).toHaveLength(1);
     expect(recorderApi.start).toHaveBeenCalledTimes(1);
     expect(result.current.recording).toBe(true);
+  });
+
+  it('recorder onVolume 每帧透传写 volumeRef（UI 感应条数据源）', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    // info 模拟采音帧能量：volumeRef 被覆盖写入最新 RMS
+    act(() => {
+      recorderParams?.onVolume?.(0.42);
+    });
+    expect(result.current.volumeRef.current).toBe(0.42);
+    act(() => {
+      recorderParams?.onVolume?.(0.1);
+    });
+    expect(result.current.volumeRef.current).toBe(0.1);
   });
 
   it('start/resume 连接 SSE 携带 sessionId query（首帧回真实快照）', async () => {

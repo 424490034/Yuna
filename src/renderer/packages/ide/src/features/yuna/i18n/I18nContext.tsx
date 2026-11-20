@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, type Context, type ReactNode } from 'react';
 import type { AppLocale, TFunction } from './types';
 import { createTranslate, normalizeLocale } from './createTranslate';
+import { dispatchAntdLocaleChange } from '../utils/antdLocale';
 
 type I18nContextValue = {
 	locale: AppLocale;
@@ -23,9 +24,18 @@ const I18nContext =
 globalForI18nContext.__yunaI18nContext = I18nContext;
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-	const [locale, setLocale] = useState<AppLocale>('zh-CN');
+	const [locale, setLocaleState] = useState<AppLocale>('zh-CN');
 	const t = useMemo(() => createTranslate(locale), [locale]);
-	const value = useMemo(() => ({ locale, setLocale, t }), [locale, t]);
+	// info 语言切换同步派发 antd locale 事件：App 层 ConfigProvider 监听后切语言包（组件内置文案/静态 Modal.confirm）
+	const setLocale = useMemo(
+		() =>
+			(next: AppLocale): void => {
+				setLocaleState(next);
+				dispatchAntdLocaleChange(next);
+			},
+		[],
+	);
+	const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
 	return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

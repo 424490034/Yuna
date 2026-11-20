@@ -16,6 +16,9 @@ import React, { useEffect, useState } from 'react';
 import { App as AntdApp, ConfigProvider, type ThemeConfig } from 'antd';
 import { IdeLayout } from './features/ide';
 import { readAntdThemeConfig } from './features/yuna/utils/antdTheme';
+import { antdLocaleOf, ANTD_LOCALE_EVENT } from './features/yuna/utils/antdLocale';
+import { normalizeLocale } from './features/yuna/i18n/createTranslate';
+import { axiosInstance } from './config/setupAxios';
 
 /** IDE 根组件 */
 export default function App() {
@@ -23,12 +26,44 @@ export default function App() {
   const [antdThemeConfig, setAntdThemeConfig] = useState<ThemeConfig>(
     readAntdThemeConfig,
   );
+  // antd 语言包跟随 IDE 语言设置（组件内置文案：分页/空态/日期与静态 Modal.confirm 等）
+  const [antdLocale, setAntdLocale] = useState(antdLocaleOf('zh-CN'));
 
   // info 同步 antd 全局配置：静态 message/Modal/notification 在 React 树外渲染，
   // info 必须通过 ConfigProvider.config 注入主题，否则会回落到 antd 默认深色
   useEffect(() => {
     ConfigProvider.config({ theme: antdThemeConfig });
   }, [antdThemeConfig]);
+
+  // info 挂载直读 IDE 语言设置初始化 antd 语言包（与 monacoNls 同源 settings.language；
+  // info nodeServer 不可达或未保存过时保持 zh-CN 默认），之后由 setLocale 事件驱动同步
+  useEffect(() => {
+    let cancelled = false;
+    axiosInstance
+      .post('/ide/settings/rpc', { action: 'get' })
+      .then((resp) => {
+        if (cancelled) {
+          return;
+        }
+        const payload = resp.data as { settings?: { language?: unknown } } | null;
+        setAntdLocale(antdLocaleOf(normalizeLocale(payload?.settings?.language)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // info 监听 yuna I18nProvider setLocale 派发的语言同步事件，antd 语言包跟随切换
+  useEffect(() => {
+    const handler = (evt: Event): void => {
+      setAntdLocale(antdLocaleOf(normalizeLocale((evt as CustomEvent).detail)));
+    };
+    window.addEventListener(ANTD_LOCALE_EVENT, handler);
+    return () => {
+      window.removeEventListener(ANTD_LOCALE_EVENT, handler);
+    };
+  }, []);
 
   // 监听主题属性与根节点样式变化，重建 antd 主题配置
   useEffect(() => {
@@ -58,7 +93,7 @@ export default function App() {
         <Route
           path="/"
           element={
-            <ConfigProvider theme={antdThemeConfig}>
+            <ConfigProvider theme={antdThemeConfig} locale={antdLocale}>
               <AntdApp style={{ height: '100%', width: '100%' }}>
                 <UserThemeProvider>
                   <Main />

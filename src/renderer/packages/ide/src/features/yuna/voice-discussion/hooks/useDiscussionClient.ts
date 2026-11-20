@@ -112,8 +112,15 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
   /** TTS 播放器（薄壳，副作用转发；getRefFrame 供采音链 NLMS 取扬声器参考帧） */
   const { speaking, progressSentenceId, pushFrame, stopAll, setEpoch, getRefFrame } = useDiscussionAudio();
 
+  /** 麦克风音量镜像（每帧覆盖写入，UI 经 rAF 读取驱动感应条，避免 setState 重渲染风暴） */
+  const volumeRef = useRef(0);
+  /** 音量回调（recorder 每帧透传；停止采音后最后一次回落 0 由 VoiceStage 兜底处理） */
+  const onVolume = useCallback((rms: number): void => {
+    volumeRef.current = rms;
+  }, []);
+
   /** 采音 hook（组合，不重复实现其逻辑；注入播放侧参考帧供 NLMS 消回声） */
-  const recorder = useDiscussionRecorder({ onSegment, onLevel, getRefFrame });
+  const recorder = useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFrame });
   /** 采音 hook 最新实例镜像（指令/静音同步读取） */
   const recorderRef = useRef<DiscussionRecorderState>(recorder);
   recorderRef.current = recorder;
@@ -202,6 +209,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     muted,
     error,
     recording: recorder.recording,
+    volumeRef,
     speaking,
     progressSentenceId,
     ...actions,

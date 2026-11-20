@@ -1,5 +1,6 @@
 /** 语音讨论会话客户端契约类型（状态 / 指令 / 主进程端点请求响应体）与共享常量 */
 
+import type React from 'react';
 import type {
   DesignBrief,
   DiscussionDepth,
@@ -38,6 +39,8 @@ export interface DiscussionClientState {
   error: string | null;
   /** 采音录制状态（整合 useDiscussionRecorder） */
   recording: boolean;
+  /** 麦克风音量镜像 ref（每帧覆盖写入 0~1；UI 经 rAF 读取驱动感应条，读后自衰减回落） */
+  volumeRef: React.MutableRefObject<number>;
   /** TTS 播放中（整合 useDiscussionAudio.speaking） */
   speaking: boolean;
   /** 字幕播放进度句 id */

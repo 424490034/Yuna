@@ -42443,16 +42443,30 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   cursor: not-allowed;
 }
 
-/* 粒子球容器 */
+/* 粒子球容器（整体左右摇摆；--vc-scale 承载变体缩放，避免 transform 互相覆盖） */
 .ref-vc-sphere {
   position: relative;
   width: 220px;
   height: 220px;
+  --vc-scale: 1;
+  animation: ref-vc-sway 5s ease-in-out infinite;
 }
 
-/* 引导页粒子球（缩放变体） */
+/* 引导页粒子球（缩放变体：经 --vc-scale 并入摇摆关键帧） */
 .ref-vc-sphere--guide {
-  transform: scale(0.78);
+  --vc-scale: 0.78;
+}
+
+/* 左右摇摆动画（-12° ↔ 12° 缓入缓出往返；缩放同步计算，兼容变体） */
+@keyframes ref-vc-sway {
+  0%,
+  100% {
+    transform: scale(var(--vc-scale, 1)) rotate(-12deg);
+  }
+
+  50% {
+    transform: scale(var(--vc-scale, 1)) rotate(12deg);
+  }
 }
 
 /* 单个粒子（几何/节奏变量由 nth-child 规则注入） */
@@ -42877,6 +42891,29 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-vc-stage-status {
   font-size: var(--void-font-size-lg);
   color: var(--void-fg-2);
+}
+
+/* 麦克风音量感应条（5 竖条居中；高度由 --vc-vol 驱动，rAF 写入） */
+.ref-vc-vmeter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  margin-top: 2px;
+}
+
+/* 单根音量条（基准高 4px，随 --vc-vol 伸至 22px；中位条略高制造层次） */
+.ref-vc-vmeter i {
+  width: 3px;
+  height: calc(4px + var(--vc-vol, 0) * 18px);
+  border-radius: 2px;
+  background: var(--void-fg-3);
+  transition: height 60ms linear;
+}
+
+/* 中位条增益（第 3 根略高，视觉层次） */
+.ref-vc-vmeter i:nth-child(3) {
+  height: calc(5px + var(--vc-vol, 0) * 17px);
 }
 
 /* ===== Pending 确认卡 ===== */
