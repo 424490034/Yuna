@@ -1,5 +1,6 @@
 // info 启动代理公共类型、默认值与错误定义
 
+import type { SubprocessSecurityOptions } from '../../../subprocess/subprocessSecurityTypes'
 import type { LaunchProviderKind, LaunchProviderPolicy } from './launchTypes'
 
 /** 默认标准输出/错误保留字符数 */
@@ -43,6 +44,8 @@ export interface LaunchProcessOptions {
   stopGraceMs?: number
   /** 是否继承父进程环境变量 */
   inheritEnv?: boolean
+  /** 子进程安全选项（缺省不启用） */
+  security?: SubprocessSecurityOptions
 }
 
 /** 启动代理选项 */
@@ -61,6 +64,8 @@ export interface LaunchBrokerOptions {
   stopGraceMs?: number
   /** 是否继承父进程环境变量 */
   inheritEnv?: boolean
+  /** 子进程安全选项（缺省不启用） */
+  security?: SubprocessSecurityOptions
 }
 
 /** 启动代理错误码 */

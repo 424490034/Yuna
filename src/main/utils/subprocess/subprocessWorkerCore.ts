@@ -4,15 +4,15 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import {
   DEFAULT_STDERR_TAIL_BYTES,
   DEFAULT_WORKER_REQUEST_TIMEOUT_MS,
-  WorkerClientError,
   type ControlMessage,
   type JsonlWorkerOptions,
-  type PendingRequest,
   type RequestMessage,
   type WorkerClientErrorCode,
   type WorkerRequestOptions,
 } from './subprocessWorkerTypes'
 import { JsonlLineBuffer, StderrTail } from './subprocessWorkerStreams'
+import { WorkerRequestRegistry } from './subprocessWorkerRequests'
+import { WorkerSecurityController } from './subprocessWorkerSecurity'
 
 export {
   DEFAULT_STDERR_TAIL_BYTES,
@@ -29,16 +29,16 @@ export type {
 export class JsonlWorkerClient {
   /** 子进程实例 */
   private readonly child: ChildProcessWithoutNullStreams
-  /** 等待中的请求表 */
-  private readonly pending = new Map<string, PendingRequest>()
   /** 缺省请求超时 */
   private readonly defaultTimeoutMs: number
   /** 标准输出行缓冲 */
   private readonly stdout: JsonlLineBuffer
   /** 标准错误尾部 */
   private readonly stderr: StderrTail
-  /** 请求 id 序号 */
-  private requestSeq = 0
+  /** 安全控制器 */
+  private readonly security: WorkerSecurityController
+  /** 请求登记表 */
+  private readonly requests: WorkerRequestRegistry
   /** 是否已停止 */
   private stopped = false
 
@@ -46,12 +46,23 @@ export class JsonlWorkerClient {
     this.defaultTimeoutMs = options.requestTimeoutMs ?? DEFAULT_WORKER_REQUEST_TIMEOUT_MS
     this.stdout = new JsonlLineBuffer((line) => this.handleLine(line))
     this.stderr = new StderrTail(options.stderrTailBytes ?? DEFAULT_STDERR_TAIL_BYTES)
-    this.child = spawn(options.command, [...(options.args ?? [])], {
+    this.security = new WorkerSecurityController({
+      security: options.security,
+      stderrTail: () => this.stderr.value,
+    })
+    const spawnConfig = this.security.prepareSpawn({
+      command: options.command,
+      args: options.args,
       cwd: options.cwd,
       env: options.env,
+    })
+    this.child = spawn(options.command, [...(options.args ?? [])], {
+      cwd: options.cwd,
+      env: spawnConfig.env,
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      detached: spawnConfig.detached,
     })
     this.child.stdout.setEncoding('utf8')
     this.child.stderr.setEncoding('utf8')
@@ -59,6 +70,15 @@ export class JsonlWorkerClient {
     this.child.stderr.on('data', (chunk: string) => this.stderr.push(chunk))
     this.child.once('error', (error) => this.failAll('spawn', `worker 启动失败：${error.message}`))
     this.child.once('close', (code, signal) => this.handleExit(code, signal))
+    this.requests = new WorkerRequestRegistry({
+      defaultTimeoutMs: this.defaultTimeoutMs,
+      stderrTail: () => this.stderr.value,
+      encode: (id, method, params) => this.security.encodeRequest(id, method, params),
+      write: (line) => this.writeLine(line),
+      notifyCancel: (id) => this.writeQuiet({ type: 'cancel', id }),
+      isStopped: () => this.stopped,
+    })
+    this.security.startAuth((message) => this.writeQuiet(message))
   }
   /** 子进程 id */
   get pid(): number | undefined {
@@ -78,123 +98,40 @@ export class JsonlWorkerClient {
     params?: unknown,
     options: WorkerRequestOptions = {},
   ): Promise<T> {
-    if (this.stopped) {
-      return Promise.reject(new WorkerClientError('stopped', `worker 已停止，无法发送 ${method}`))
-    }
-    const id = `req-${(this.requestSeq += 1)}`
-    return new Promise<T>((resolve, reject) => {
-      const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs
-      const timer = setTimeout(() => {
-        this.completeRequest(id, () => {
-          reject(
-            new WorkerClientError('timeout', `请求 ${method} 超时（${timeoutMs}ms）`, {
-              stderrTail: this.stderr.value,
-            }),
-          )
-        }, true)
-      }, timeoutMs)
-      const onAbort = (): void => {
-        this.completeRequest(id, () => {
-          reject(
-            new WorkerClientError('cancelled', `请求 ${method} 已取消`, {
-              stderrTail: this.stderr.value,
-            }),
-          )
-        }, true)
-      }
-      if (options.signal?.aborted) {
-        clearTimeout(timer)
-        reject(
-          new WorkerClientError('cancelled', `请求 ${method} 已取消`, {
-            stderrTail: this.stderr.value,
-          }),
-        )
-        return
-      }
-      options.signal?.addEventListener('abort', onAbort, { once: true })
-      this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
-        timer,
-        signal: options.signal,
-        onAbort,
-      })
-      this.writeQuiet({ id, method, params })
-    })
+    return this.security.waitAuth().then(() => this.requests.send<T>(method, params, options))
   }
+
   /** 停止子进程并拒绝所有等待请求 */
   async stop(): Promise<void> {
     if (this.stopped && !this.running) {
       return
     }
     this.stopped = true
+    this.security.dispose()
     this.failAll('stopped', 'worker 已停止')
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.writeQuiet({ type: 'shutdown' })
-      if (!(await this.waitForExit(500))) {
-        this.child.kill('SIGTERM')
-        if (!(await this.waitForExit(500))) {
-          this.child.kill('SIGKILL')
-        }
-      }
-    }
+    await this.security.terminate({
+      child: this.child,
+      sendShutdown: () => this.writeQuiet({ type: 'shutdown' }),
+      waitForExit: (timeoutMs) => this.waitForExit(timeoutMs),
+    })
     this.child.stdin.destroy()
   }
 
   /** 处理一行响应 */
   private handleLine(line: string): void {
-    if (line.trim().length === 0) {
+    const outcome = this.security.handleLine(line)
+    if (outcome.action === 'consumed') {
       return
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(line)
-    } catch {
+    if (outcome.action === 'failure') {
+      const error = outcome.error
+      this.failAll(error?.code ?? 'security', error?.message ?? '子进程安全校验失败')
+      void this.stop()
       return
     }
-    if (typeof parsed !== 'object' || parsed === null) {
-      return
+    if (outcome.message) {
+      this.requests.handleResponse(outcome.message)
     }
-    const message = parsed as { id?: unknown; result?: unknown; error?: unknown }
-    if (typeof message.id !== 'string') {
-      return
-    }
-    const pending = this.pending.get(message.id)
-    if (!pending) {
-      return
-    }
-    this.completeRequest(message.id, () => {
-      if (message.error !== undefined) {
-        const remote = message.error as { message?: unknown; code?: unknown }
-        pending.reject(
-          new WorkerClientError(
-            'remote',
-            typeof remote.message === 'string' ? remote.message : 'worker 返回错误',
-            {
-              stderrTail: this.stderr.value,
-              remoteCode: typeof remote.code === 'string' ? remote.code : undefined,
-            },
-          ),
-        )
-        return
-      }
-      pending.resolve(message.result)
-    })
-  }
-
-  /** 结算单个请求 */
-  private completeRequest(id: string, action: () => void, notifyWorker = false): void {
-    const pending = this.pending.get(id)
-    if (!pending) {
-      return
-    }
-    this.pending.delete(id)
-    clearTimeout(pending.timer)
-    pending.signal?.removeEventListener('abort', pending.onAbort)
-    if (notifyWorker && !this.stopped) {
-      this.writeQuiet({ type: 'cancel', id })
-    }
-    action()
   }
 
   /** 子进程退出时拒绝全部等待请求 */
@@ -206,25 +143,26 @@ export class JsonlWorkerClient {
 
   /** 以指定错误拒绝全部等待请求 */
   private failAll(code: WorkerClientErrorCode, message: string): void {
-    const tail = this.stderr.value
-    for (const id of [...this.pending.keys()]) {
-      const pending = this.pending.get(id)
-      if (!pending) {
-        continue
-      }
-      this.completeRequest(id, () => {
-        pending.reject(new WorkerClientError(code, message, { stderrTail: tail }))
-      })
-    }
+    this.requests.failAll(code, message)
+    this.security.fail(code, message)
   }
 
   /** 尽力写入一行 JSON（关闭后忽略） */
   private writeQuiet(message: RequestMessage | ControlMessage): void {
+    try {
+      this.writeLine(this.security.encodeControl(message))
+    } catch {
+      return
+    }
+  }
+
+  /** 写入一行文本（关闭后忽略） */
+  private writeLine(line: string): void {
     if (!this.child.stdin.writable) {
       return
     }
     try {
-      this.child.stdin.write(`${JSON.stringify(message)}\n`)
+      this.child.stdin.write(`${line}\n`)
     } catch {
       return
     }

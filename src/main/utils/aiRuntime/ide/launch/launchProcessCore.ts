@@ -9,6 +9,7 @@ import {
 import { type NormalizedLaunchRequest } from './launchTypes'
 import {
   BoundedTail,
+  killLaunchProcess,
   type LaunchProcessInit,
   type LaunchSettleInput,
 } from './launchProcessSupport'
@@ -27,6 +28,8 @@ export class LaunchProcess {
   private readonly child: ChildProcess
   /** 停止优雅等待毫秒 */
   private readonly stopGraceMs: number
+  /** 是否启用进程树终止 */
+  private readonly terminateTree: boolean
   /** 标准输出缓冲 */
   private readonly stdoutBuffer: BoundedTail
   /** 标准错误缓冲 */
@@ -55,6 +58,7 @@ export class LaunchProcess {
     this.request = init.request
     this.child = init.child
     this.stopGraceMs = init.stopGraceMs
+    this.terminateTree = init.terminateTree
     this.stdoutBuffer = new BoundedTail(init.maxOutputChars)
     this.stderrBuffer = new BoundedTail(init.maxOutputChars)
     this.startedAt = Date.now()
@@ -151,11 +155,11 @@ export class LaunchProcess {
     if (this.child.exitCode !== null || this.child.signalCode !== null) {
       return this.exitPromise
     }
-    this.child.kill('SIGTERM')
+    await killLaunchProcess(this.child, 'SIGTERM', this.terminateTree)
     if (await this.waitForExit(this.stopGraceMs)) {
       return this.exitPromise
     }
-    this.child.kill('SIGKILL')
+    await killLaunchProcess(this.child, 'SIGKILL', this.terminateTree)
     await this.waitForExit(this.stopGraceMs)
     return this.exitPromise
   }

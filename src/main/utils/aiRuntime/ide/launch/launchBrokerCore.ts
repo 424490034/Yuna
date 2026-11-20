@@ -59,6 +59,7 @@ export class LaunchBroker {
       maxOutputChars: options.maxOutputChars,
       stopGraceMs: options.stopGraceMs,
       inheritEnv: options.inheritEnv,
+      security: options.security,
     }
   }
 
