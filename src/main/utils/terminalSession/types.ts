@@ -5,6 +5,10 @@ export type TerminalSessionCreateParams = {
   cwd?: string;
   cols?: number;
   rows?: number;
+  // 终端提供方 id（可选，注入 PTY 工厂时使用）
+  providerId?: string;
+  // 归属标识（可选，注入 PTY 工厂时透传）
+  ownerId?: string | null;
 };
 
 export type TerminalSessionAttachParams = {
