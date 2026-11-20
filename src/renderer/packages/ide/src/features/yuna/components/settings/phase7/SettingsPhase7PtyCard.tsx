@@ -209,7 +209,7 @@ export function SettingsPhase7PtyCard() {
       <PtyField id="phase7-pty-rows" label="行数" value={form.rowsText} type="number" onChange={(value) => updateForm('rowsText', value)} />
       <PtyField id="phase7-pty-write" label="写入内容" value={form.writeText} multiline onChange={(value) => updateForm('writeText', value)} />
 
-      <div className="ref-settings-field-row">
+      <div className="ref-settings-field-row ref-settings-field-row--wrap">
         <button type="button" className="ref-settings-agent-new-btn" disabled={startDisabled} onClick={() => void handleStart()}>启动会话</button>
         <button type="button" className="ref-settings-agent-new-btn" disabled={loading} onClick={() => void refreshSessions()}>刷新会话</button>
         <button type="button" className="ref-settings-agent-new-btn" disabled={sessionDisabled} onClick={() => void handleOutput()}>读取输出</button>
