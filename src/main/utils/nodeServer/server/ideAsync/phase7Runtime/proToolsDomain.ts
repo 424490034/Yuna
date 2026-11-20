@@ -1,11 +1,12 @@
 /**
- * 专业工具域 — 只读列举工具状态，默认全部关闭且从未下载或安装。
+ * 专业工具域 — 只读状态默认全部关闭；写入动作要求显式启用、注册表与允许目录。
  */
 
 import {
   createProToolRegistry,
   type ProToolRegistry,
 } from '../../../../aiRuntime/ide/proTools/proToolRegistryCore';
+import { proToolsWriteActions } from './proToolsRuntime';
 import type {
   Phase7DomainAction,
   Phase7DomainDefinition,
@@ -39,6 +40,7 @@ function readProToolsStatus(): Record<string, unknown> {
 const proToolsActions: Record<string, Phase7DomainAction> = {
   status: readProToolsStatus,
   health: readProToolsStatus,
+  ...proToolsWriteActions,
 };
 
 /** 专业工具域定义 */
