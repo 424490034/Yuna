@@ -35,6 +35,17 @@ import { spawnTerminalProcess } from './terminal-spawn';
 // info 终端 wait_for_exit 超时（ms）：长驻命令（dev server/watch）不无限阻塞回合
 const TERMINAL_WAIT_TIMEOUT_MS = 30 * 60_000;
 
+// info [acp-timing] 临时插桩：阶段耗时日志（归因首字延迟用，验证完成后整体移除）
+const acpTimingLog = (stage: string, extra?: string): void => {
+  // eslint-disable-next-line no-console
+  console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
+};
+// info [acp-timing] 临时插桩：阶段起止耗时测量（返回结束打点函数）
+const acpTimingStart = (stage: string): (() => void) => {
+  const startedAt = Date.now();
+  return () => acpTimingLog(stage, `+${Date.now() - startedAt}ms`);
+};
+
 // info elicitation 请求（服务端 → 客户端表单）
 export interface AcpElicitationRequest {
   // info 请求 id（JSON-RPC id，回传应答时使用）
@@ -192,6 +203,9 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   let nextId = 1;
   // info 当前会话 id（连接绑定单会话：newSession/loadSession 成功后设置，prompt/cancel 携带）
   let currentSessionId = '';
+  // info [acp-timing] 临时插桩：回合发送时刻与首个 update 打点标记
+  let promptTurnStartedAt = 0;
+  let promptTurnFirstUpdateLogged = false;
 
   // info 向 CLI 发送 jsonrpc 请求并等待响应
   function request<T>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
@@ -503,6 +517,11 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       return;
     }
     if (msg.method === 'session/update') {
+      // info [acp-timing] 临时插桩：首个 update 到达耗时（宿主视角首字延迟）
+      if (promptTurnStartedAt > 0 && !promptTurnFirstUpdateLogged) {
+        promptTurnFirstUpdateLogged = true;
+        acpTimingLog('prompt:first-update', `+${Date.now() - promptTurnStartedAt}ms`);
+      }
       // info 更新通知：规范化后派发（同一有序流保证先于 terminal 折叠；service 接线覆盖优先）
       (self?.onUpdate ?? input.events.onUpdate)(input.normalize(msg.params));
       return;
@@ -533,10 +552,17 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
           },
           initTimeoutMs,
         );
+      // info [acp-timing] 临时插桩：initialize 计时（含失败重试）
+      const tInitialize = acpTimingStart(`initialize(${input.cliId}) timeout=${initTimeoutMs}`);
       try {
-        return await attempt();
+        const result = await attempt();
+        tInitialize();
+        return result;
       } catch {
-        return await attempt();
+        acpTimingLog('initialize:retry');
+        const result = await attempt();
+        tInitialize();
+        return result;
       }
     },
     // info 认证：按 auth_methods 的 id 调用 session/authenticate
@@ -568,7 +594,10 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         mcpServers: input.mcpServers ?? [],
         ...(resumeMeta !== undefined ? { _meta: resumeMeta } : {}),
       };
+      // info [acp-timing] 临时插桩：session/new 计时
+      const tNewSession = acpTimingStart('session/new');
       const result = await request<unknown>('session/new', params, input.handshakeTimeoutMs);
+      tNewSession();
       const init = foldSessionInit(result);
       currentSessionId = init.acpSessionId;
       return init;
@@ -589,11 +618,14 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         currentSessionId = folded.acpSessionId;
         return folded;
       }
+      // info [acp-timing] 临时插桩：session/load 计时
+      const tLoadSession = acpTimingStart('session/load');
       await request<unknown>(
         'session/load',
         { sessionId, cwd, mcpServers: input.mcpServers ?? [] },
         input.handshakeTimeoutMs,
       );
+      tLoadSession();
       currentSessionId = sessionId;
       return null;
     },
@@ -603,11 +635,30 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         throw new Error('connection already has an in-flight prompt');
       }
       inFlightPrompt = true;
+      // info [acp-timing] 临时插桩：记录回合发送时刻（首个 update 到达时换算首字延迟）
+      promptTurnStartedAt = Date.now();
+      promptTurnFirstUpdateLogged = false;
       const id = nextId;
       nextId += 1;
       const payload = JSON.stringify({ jsonrpc: '2.0', id, method: 'session/prompt', params: { sessionId: currentSessionId, prompt: blocks } }) + '\n';
       return new Promise<{ stopReason: string }>((resolve, reject) => {
-        pendingPrompts.set(id, { resolve, reject });
+        pendingPrompts.set(id, {
+          // info [acp-timing] 临时插桩：回合结束耗时
+          resolve: (value) => {
+            if (promptTurnStartedAt > 0) {
+              acpTimingLog('prompt:turn-done', `+${Date.now() - promptTurnStartedAt}ms`);
+              promptTurnStartedAt = 0;
+            }
+            resolve(value);
+          },
+          reject: (e) => {
+            if (promptTurnStartedAt > 0) {
+              acpTimingLog('prompt:turn-error', `+${Date.now() - promptTurnStartedAt}ms`);
+              promptTurnStartedAt = 0;
+            }
+            reject(e);
+          },
+        });
         try {
           child.stdin?.write(payload);
         } catch (error) {
@@ -624,7 +675,10 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     },
     // info 配置项切换（T29 实测回填：claude adapter session/set_config_option {sessionId, configId, value}）
     setConfigOption: async (configId, value) => {
+      // info [acp-timing] 临时插桩：set_config_option 计时
+      const tSetConfig = acpTimingStart(`set_config_option(${configId})`);
       await request<unknown>('session/set_config_option', { sessionId: currentSessionId, configId, value }, input.handshakeTimeoutMs);
+      tSetConfig();
     },
     // info 强杀进程树（kill 后在途 Promise 一律收敛，防 kill 未回 exit 时永久挂起）
     kill: async () => {

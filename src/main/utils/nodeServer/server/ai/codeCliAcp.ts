@@ -305,7 +305,7 @@ function getService(): CodeCliAcpService {
               const repair = planNpxCacheRepair(chunk);
               // eslint-disable-next-line no-console
               console.warn(
-                `[codeCliAcp:${threadId}] stderr:`,
+                `[codeCliAcp:${threadId}] ${new Date().toISOString()} stderr:`,
                 chunk.slice(0, 800).trim(),
                 classified ? `[${classified.kind}]` : '',
                 repair.shouldRepair ? `[npx-repair:${repair.reason}]` : '',
@@ -603,10 +603,19 @@ async function getSpawnSpecInternal(
   }
   // info 安装态分支：系统安装保留用户 mise 环境（shims/隔离目录不注入），托管安装走隔离合成
   const isSystemInstall = await isSystemInstallInternal(cliId);
+  // info [acp-timing] 临时插桩：YUNA_ACP_TIMING=1 时向 omp 子进程注入调试 env
+  // info - PI_DEBUG_STARTUP=1：logger.time 各 op（prompt:usagePreflight/prepareAgentStart 等）以 [startup] 标记流式写 stderr
+  // info - OMP_LOG_LEVEL=debug：omp 文件日志（~/.omp/logs）记录 debug 级事件
+  const timingDebugEnv: Record<string, string> = process.env.YUNA_ACP_TIMING === '1'
+    ? { PI_DEBUG_STARTUP: '1', OMP_LOG_LEVEL: 'debug' }
+    : {};
   const spec: CliSpawnSpec = {
     command,
     args,
-    env: buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),
+    env: {
+      ...buildAcpSpawnEnv(credentialEnv, { isSystemInstall }),
+      ...timingDebugEnv,
+    },
     cwd: process.cwd(),
     ...(isSystemInstall ? { envMode: 'system' as const } : {}),
   };
@@ -694,6 +703,11 @@ function requireThreadId(threadId: unknown): string {
 
 // info 启动 ACP 会话（cwd 为 IDE 工作区路径；非法路径拒绝，缺省回落主进程 cwd）
 export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSessionInit | { error: { errorKind: AcpErrorKind; message: string } }> {
+  // info [acp-timing] 临时插桩：startSession 各阶段耗时（归因首字延迟用，验证完成后整体移除）
+  const acpTimingLog = (stage: string, extra?: string): void => {
+    // eslint-disable-next-line no-console
+    console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
+  };
   try {
     const input = unwrapInput<{ threadId: string; cliId: CodeCli; model?: string; cwd?: string }>(rawInput);
     const threadId = requireThreadId(input?.threadId);
@@ -713,7 +727,15 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
     // info 对话框模型驱动：目录 id（providerId/apiModelId）→ 解析所选提供商凭证（写盘型执行一次结构化写盘，env 型直接构建）；
     // info 目录前缀提供商不可用直接拒绝启动；非目录 id（CLI 配置 id）沿用既有 setConfig 语义
     const credentialSource = input.model
-      ? await resolveAcpCredentialSource(input.cliId, input.model)
+      ? await (async (): Promise<AcpCredentialOverride | null> => {
+          // info [acp-timing] 临时插桩：凭证解析计时
+          const startedAt = Date.now();
+          const model = input.model;
+          if (!model) return null;
+          const result = await resolveAcpCredentialSource(input.cliId, model);
+          acpTimingLog(`startSession:credential ${input.cliId}`, `+${Date.now() - startedAt}ms`);
+          return result;
+        })()
       : null;
     if (credentialSource) {
       pendingCredentialOverrides.set(threadId, credentialSource);
@@ -738,11 +760,17 @@ export async function acpStartSessionHandler(rawInput: unknown): Promise<AcpSess
         } catch {
           // info 存储层不可用时沿用全部启用项
         }
+        // info [acp-timing] 临时插桩：MCP 启动窗口计时
+        const mcpStartedAt = Date.now();
         await startAcpMcpStartup(threadId, undefined, declaredServerIds);
+        acpTimingLog('startSession:mcp-startup-window', `+${Date.now() - mcpStartedAt}ms`);
       } catch {
         // info MCP 启动窗口不可用时不影响 ACP 会话创建
       }
+      // info [acp-timing] 临时插桩：ensureSession 计时（含 spawn+握手+session/new）
+      const ensureStartedAt = Date.now();
       const init = await getService().ensureSession(threadId, input.cliId, resolvedCwd);
+      acpTimingLog(`startSession:ensureSession ${input.cliId}`, `+${Date.now() - ensureStartedAt}ms`);
       // info 外部宿主线程标记：后台结果只暂存到下一轮，不自动开隐形轮
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports

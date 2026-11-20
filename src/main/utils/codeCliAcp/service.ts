@@ -42,6 +42,12 @@ import {
 const HANDOFF_SUMMARY_MAX_CHARS = 8_000;
 // info Q10：选中「智能体+」不改变 Composer 模式语义归属（模式仍由用户选择驱动，ACP 仅附加会话绑定）
 
+// info [acp-timing] 临时插桩：prompt 阶段耗时日志（归因首字延迟用，验证完成后整体移除）
+const acpServiceTimingLog = (stage: string, extra?: string): void => {
+  // eslint-disable-next-line no-console
+  console.warn(`[acp-timing] ${new Date().toISOString()} ${stage}${extra ? ` ${extra}` : ''}`);
+};
+
 // info 并发上限（同时存活进程数；超出 LRU 挂起最久空闲会话）
 const DEFAULT_MAX_ACTIVE_SESSIONS = 3;
 // info 挂起空闲扫描周期（ms）
@@ -795,12 +801,15 @@ export class CodeCliAcpService {
 
   // info 重连后的会话恢复 + 配置对账（resume 三分支 + SessionNotFound 重建）
   private async resumeAfterReconnect(runtime: SessionRuntime): Promise<void> {
+    // info [acp-timing] 临时插桩：resume 全程计时（含 reconcileConfig）
+    const resumeStartedAt = Date.now();
     const binding = runtime.binding;
     if (!binding.acpSessionId) {
       // info 无 sid（新建会话场景）：session/new + 按 desired 对账
       const init = await runtime.conn.newSession(binding.cwd);
       binding.acpSessionId = init.acpSessionId;
       await this.reconcileConfig(runtime, init.modes.map((m) => m.id), init.currentModeId ?? null, init.currentModelId ?? null);
+      acpServiceTimingLog(`resume:no-sid ${binding.threadId}`, `+${Date.now() - resumeStartedAt}ms`);
       return;
     }
     try {
@@ -838,10 +847,12 @@ export class CodeCliAcpService {
           },
         });
         await this.reconcileConfig(runtime, init.modes.map((m) => m.id), init.currentModeId ?? null, init.currentModelId ?? null);
+        acpServiceTimingLog(`resume:rebuild ${binding.threadId}`, `+${Date.now() - resumeStartedAt}ms`);
         return;
       }
       throw error;
     }
+    acpServiceTimingLog(`resume:${runtime.preset.resumeKind ?? 'legacy'} ${binding.threadId}`, `+${Date.now() - resumeStartedAt}ms`);
   }
 
   // info 配置对账：desired（binding）vs observed（CLI 上报）→ 最小幂等下发（best-effort，不阻塞恢复）
@@ -895,12 +906,17 @@ export class CodeCliAcpService {
       throw new AcpServiceError('unknown', `no acp session for thread ${threadId}`);
     }
     this.bumpTurnActivity(runtime);
+    // info [acp-timing] 临时插桩：prompt 入口状态快照
+    acpServiceTimingLog(`prompt:enter ${threadId}`, `state=${runtime.state} turnActive=${runtime.turnActive}`);
     // info dormant：唤醒（重连 + resume + gen+1）后直发
     if (runtime.state === 'dormant') {
+      // info [acp-timing] 临时插桩：dormant 唤醒全链计时（spawn+initialize+resume）
+      const wakeStartedAt = Date.now();
       runtime.binding.gen += 1;
       runtime.conn = await this.buildConnection(runtime);
       runtime.authMethods = (await runtime.conn.initialize()).authMethods;
       await this.resumeAfterReconnect(runtime);
+      acpServiceTimingLog(`prompt:dormant-wake ${threadId}`, `+${Date.now() - wakeStartedAt}ms`);
       this.emitState(runtime, 'active');
       runtime.suspend.markActive();
       // info T20：gen+1/sid 变更回写持久化层
@@ -910,11 +926,15 @@ export class CodeCliAcpService {
     if (runtime.turnActive) {
       this.queueSeq += 1;
       runtime.queue.push({ id: `q${this.queueSeq}`, text: blocks.map((b) => b.text).join('\n') });
+      // info [acp-timing] 临时插桩：回合中入队（用户侧表现为发送后无反应）
+      acpServiceTimingLog(`prompt:queued ${threadId}`, `queueDepth=${runtime.queue.length}`);
       this.emit(runtime, { lifecycle: { kind: 'queue_sync', items: [...runtime.queue] } });
       return { queued: true };
     }
     // info 直发（prelude 注入首轮）
+    const directStartedAt = Date.now();
     await this.sendPromptInternal(runtime, blocks);
+    acpServiceTimingLog(`prompt:direct ${threadId}`, `+${Date.now() - directStartedAt}ms`);
     return { queued: false };
   }
 
@@ -932,6 +952,8 @@ export class CodeCliAcpService {
     // info prelude：首条 prompt 前注入 preset_context + skill index（子开关由上层 config 控制，此处默认注入）
     if (runtime.pendingPrelude) {
       runtime.pendingPrelude = false;
+      // info [acp-timing] 临时插桩：prelude 工作区上下文读取计时
+      const preludeStartedAt = Date.now();
       try {
         const ctx = await this.deps.readWorkspaceContext(runtime.binding.cwd);
         const prelude = `当前工作区：${ctx.workspace}\n项目规范摘要：${ctx.agentsDigest}\n可用技能：${ctx.skillIndex}`;
@@ -939,6 +961,7 @@ export class CodeCliAcpService {
       } catch {
         // info 上下文读取失败不阻塞发送
       }
+      acpServiceTimingLog(`prompt:prelude-read ${runtime.binding.threadId}`, `+${Date.now() - preludeStartedAt}ms`);
       // info T47：换绑交接摘要注入（仅换绑后首轮，注入后清空）
       if (runtime.handoffSummary) {
         sendBlocks.unshift({ type: 'text', text: runtime.handoffSummary });
