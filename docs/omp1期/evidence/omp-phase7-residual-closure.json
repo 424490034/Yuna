@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T06:44:00.130Z",
+  "generatedAt": "2026-11-20T06:57:08.420Z",
   "git": {
-    "commit": "0b3377aa3",
+    "commit": "39572cfad",
     "branch": "port/omp-phase7"
   },
   "rootName": "omp-phase7",
@@ -472,6 +472,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -479,6 +480,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -502,7 +504,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 38/38",
+        "证据可用 40/40",
         "负责单元状态: partial:2"
       ]
     },
@@ -538,6 +540,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -545,6 +548,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -568,7 +572,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 22/22",
+        "证据可用 24/24",
         "负责单元状态: implemented:1, partial:1"
       ]
     },
@@ -589,6 +593,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -596,6 +601,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -619,7 +625,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -675,6 +681,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -682,6 +689,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -705,7 +713,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 38/38",
+        "证据可用 40/40",
         "负责单元状态: partial:2"
       ]
     },
@@ -726,6 +734,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -733,6 +742,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -756,7 +766,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -777,6 +787,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -784,6 +795,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -807,7 +819,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -828,6 +840,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -835,6 +848,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -858,7 +872,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -879,6 +893,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -886,6 +901,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -909,7 +925,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -941,6 +957,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -948,6 +965,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -971,7 +989,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: planned:1, partial:1"
       ]
     },
@@ -992,6 +1010,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -999,6 +1018,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1022,7 +1042,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -1043,6 +1063,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -1050,6 +1071,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1073,7 +1095,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -1094,6 +1116,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -1101,6 +1124,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1124,7 +1148,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     },
@@ -1145,6 +1169,7 @@
             "scripts/omp-phase7/__tests__/acceptance.test.ts",
             "scripts/omp-phase7/__tests__/residual-closure.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -1152,6 +1177,7 @@
             "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+            "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1175,7 +1201,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 21/21",
+        "证据可用 23/23",
         "负责单元状态: partial:1"
       ]
     }
