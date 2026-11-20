@@ -41,25 +41,19 @@ function packageNameOf(spec: string): string {
   return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0] ?? spec;
 }
 // 收集静态导入、导出转发、动态 import 与 require 说明符
-function collectSpecifiers(sourceFile: ts.SourceFile): { spec: string; line: number; deferred: boolean }[] {
+function collectSpecifiers(sourceFile: ts.SourceFile): { spec: string; line: number }[] {
   // 收集结果
-  const result: { spec: string; line: number; deferred: boolean }[] = [];
+  const result: { spec: string; line: number }[] = [];
   // 递归访问全部节点（动态 import 可能位于函数体）
   const visit = (node: ts.Node): void => {
     let spec: string | null = null;
-    // 是否延迟执行（import() 在调用时才加载）
-    let deferred = false;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) spec = literalText(node.moduleSpecifier);
     else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) spec = literalText(node.moduleReference.expression);
     else if (ts.isCallExpression(node)) {
-      const dynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const load = dynamicImport || (ts.isIdentifier(node.expression) && node.expression.text === 'require');
-      if (load) {
-        spec = literalText(node.arguments[0]);
-        deferred = dynamicImport;
-      }
+      const load = node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require');
+      if (load) spec = literalText(node.arguments[0]);
     }
-    if (spec) result.push({ spec, line: lineOf(node, sourceFile), deferred });
+    if (spec) result.push({ spec, line: lineOf(node, sourceFile) });
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
@@ -221,8 +215,7 @@ export function analyzeFile(absPath: string, root: string): { detail: PanelImpor
     const resolved = resolveLocalFile(base);
     const rel = path.relative(root, resolved ?? base).split(path.sep).join('/');
     if (!imports.includes(rel)) imports.push(rel);
-    // import() 延迟到调用时加载，不计入模块加载期副作用闭包
-    if (!item.deferred && resolved && RECURSIVE.has(path.extname(resolved))) localFiles.push(resolved);
+    if (resolved && RECURSIVE.has(path.extname(resolved))) localFiles.push(resolved);
   }
   // 顶层分析结果
   const top = analyzeTopLevel(sourceFile);
