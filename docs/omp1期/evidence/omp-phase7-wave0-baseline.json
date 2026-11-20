@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T09:22:55.592Z",
+  "generatedAt": "2026-11-20T09:41:59.254Z",
   "git": {
-    "commit": "7e2de3a87",
+    "commit": "79911d051",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -14,16 +14,16 @@
     "counts": {
       "total": 61,
       "remaining": 25,
-      "delivered": 30,
-      "implemented": 30,
+      "delivered": 31,
+      "implemented": 31,
       "adapted": 0,
-      "partial": 9,
+      "partial": 8,
       "planned": 22,
       "excluded": 0
     },
     "dispositionRate": 1,
     "remainingDispositionRate": 1,
-    "deliveryRate": 0.4918032786885246,
+    "deliveryRate": 0.5081967213114754,
     "weightedScore": 79.3,
     "targetScore": 97.65,
     "targetGap": 18.35000000000001,
@@ -485,11 +485,9 @@
       },
       {
         "unitId": "phase7:WS-78",
-        "status": "partial",
-        "delivered": false,
-        "reasons": [
-          "manifest 标记为 partial"
-        ]
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
       },
       {
         "unitId": "phase7:WS-79",
@@ -1724,8 +1722,8 @@
       "kind": "phase7-workflow",
       "title": "OVNFS/工作区虚拟化",
       "domain": "core",
-      "status": "partial",
-      "delivered": false,
+      "status": "implemented",
+      "delivered": true,
       "localFound": [
         "src/main/utils/aiRuntime/ide/ovnfs"
       ],
@@ -1743,14 +1741,15 @@
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacade.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacadeBackend.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsFacadeOvnfsIsolation.test.ts",
-        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/ovnfsWrite.test.ts"
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/ovnfsWrite.test.ts",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsPrepareCard.test.tsx",
+        "docs/omp1期/evidence/omp-phase7-integration.json"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
-      "reasons": [
-        "manifest 标记为 partial"
-      ]
+      "reasons": []
     },
     {
       "id": "phase7:WS-79",

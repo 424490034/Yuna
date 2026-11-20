@@ -1,17 +1,17 @@
 # 七期 Wave 0 基线报告
 
-- 生成时间：2026-11-20T09:22:55.592Z
+- 生成时间：2026-11-20T09:41:59.254Z
 - 分支：port/omp-phase7
-- 提交：7e2de3a87
+- 提交：79911d051
 - 外部源码：已验证 (887509b77e)
 
 ## 1. 结论
 
 - 基线清单：61/61 有状态
 - 剩余单元：25/25 有去向
-- 已交付：30 项
+- 已交付：31 项
 - 处置率：100.0%
-- 交付率：49.2%
+- 交付率：50.8%
 - 加权分：79.30（estimated-baseline）
 - 目标分：97.65；目标差：18.35
 
@@ -88,7 +88,7 @@
 | phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | implemented | 是 | 无 |
 | phase7:WS-76 | phase7-workflow | Graph/Stream/Live/Vibe/Widgets | cli | planned | 否 | 无 |
 | phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | implemented | 是 | 无 |
-| phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | partial | 否 | 无 |
+| phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | implemented | 是 | 无 |
 | phase7:WS-79 | phase7-workflow | 对等验收与收口 | core | partial | 否 | 无 |
 
 ## 4. 残余登记
@@ -157,5 +157,4 @@
 - phase7:WS-73 (partial)：manifest 标记为 partial
 - phase7:WS-74 (partial)：manifest 标记为 partial
 - phase7:WS-76 (planned)：manifest 标记为 planned
-- phase7:WS-78 (partial)：manifest 标记为 partial
 - phase7:WS-79 (partial)：manifest 标记为 partial

@@ -12,6 +12,7 @@ import { probeBrowserEngineCapabilities } from '../../src/main/utils/aiRuntime/i
 import { selectBrowserEngine } from '../../src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore';
 import { runTernToolAction } from '../../src/main/utils/aiRuntime/ide/browser/browserTernToolCore';
 import type { TernSession } from '../../src/main/utils/aiRuntime/ide/browser/browserTernSessionCore';
+import { createOvnfsServiceFacade } from '../../src/main/utils/aiRuntime/ide/ovnfs/ovnfsServiceFacadeCore';
 import { FIXTURE_MODEL_CONTENT, FIXTURE_MODEL_SHA256 } from './integration-live-fixtures';
 import {
   assert,
@@ -119,6 +120,25 @@ export async function runExtraCases(
     const tern = await runTernToolAction(fakeSession, { action: 'status' });
     assert(tern.ok && tern.action === 'status', 'tern status action failed');
     return '浏览器引擎回退与 Tern 工具分发模拟通过';
+  }));
+
+  cases.push(await runCase('ovnfs.native.sim', async () => {
+    const facade = createOvnfsServiceFacade({ maxTasks: 4, maxOvnfsTasks: 4 });
+    const prepared = await facade.prepare({
+      taskId: 'native-task',
+      mainRoot: repo,
+      policy: { enabled: true, allowedRoots, accessMode: 'write' },
+      ovnfsAvailable: true,
+    });
+    assert(prepared.ok, 'native ovnfs prepare failed');
+    assert(prepared.backend === 'ovnfs', 'native backend not selected');
+    const read = await facade.read({ taskId: 'native-task', relativePath: 'hello.txt' });
+    assert(read.ok && read.text.includes('hello phase7'), 'native read mismatch');
+    const written = await facade.write({ taskId: 'native-task', relativePath: 'native.txt', content: 'native-ok' });
+    assert(written.ok, 'native write failed');
+    const released = await facade.release({ taskId: 'native-task', success: true });
+    assert(released.ok, 'native release failed');
+    return 'OVNFS 原生后端选择、读写与释放模拟通过';
   }));
 
   cases.push(await runCase('feature.gates', async () => {

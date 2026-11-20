@@ -152,6 +152,17 @@ describe('jsPrelude', () => {
     expect(requireOutput(stillTool).text).toBe('function');
   });
 
+  it('console 输出写入结果并在下一单元格前清空', async () => {
+    kernel = await createJsKernel({ perCellTimeoutMs: 2000 });
+
+    const first = await kernel.runCell({ code: 'console.log("hello", 6 * 7)' });
+    expect(requireOutput(first).text).toContain('hello 42');
+
+    const second = await kernel.runCell({ code: 'console.error("next")' });
+    expect(requireOutput(second).text).toContain('error: next');
+    expect(requireOutput(second).text).not.toContain('hello 42');
+  });
+
   it('附加 prelude 语法错误时内核创建失败', async () => {
     bridge = createEvalToolBridge({
       registry: { read: { operation: 'read', run: createReadHandler(root) } },

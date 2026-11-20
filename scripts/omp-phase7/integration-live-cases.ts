@@ -28,10 +28,12 @@ export async function runIntegrationCases(
     const response = await rpc(context, 'eval', 'run', {
       settings: settings.eval,
       baseDir: repo,
-      code: '6 * 7',
+      code: 'console.log("eval-console-ok"); 6 * 7',
     });
-    assert(JSON.stringify(dataOf(response)).includes('42'), 'eval output does not contain 42');
-    return 'JS 输出包含 42';
+    const data = dataOf(response);
+    assert(JSON.stringify(data).includes('42'), 'eval output does not contain 42');
+    assert(JSON.stringify(data).includes('eval-console-ok'), 'eval output does not contain console text');
+    return 'JS 输出包含 console 文本与 42';
   }));
 
   cases.push(await runCase('eval.run.python', async () => {

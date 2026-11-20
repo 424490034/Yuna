@@ -19,7 +19,7 @@ import type {
   EvalKernelOptions,
   EvalOutputLimits,
 } from './evalTypes';
-import { installJsPrelude } from './jsPreludeCore';
+import { installJsPrelude, readJsConsole, resetJsConsole } from './jsPreludeCore';
 import { registerJsToolBridge } from './jsToolBridgeCore';
 import type { JsToolBridgeHost } from './jsToolBridgeCore';
 import { loadQuickJsModule, loadQuickJsWasmBytes } from './quickJsLoader';
@@ -102,6 +102,7 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
         return buildStopResult(cellId, startedAt, preStop);
       }
 
+      resetJsConsole(vm);
       evaluation = vm.evalCode(request.code, filename, quickjs.EvalFlags.ASYNC);
 
       // 排空微任务直到顶层 await 落定或预算停止
@@ -122,7 +123,12 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
       const settled = await vm.resolvePromise(evaluation);
       if ('error' in settled) {
         try {
-          return buildErrorResult(cellId, startedAt, readHandleError(settled.error), limits);
+          const errorResult = buildErrorResult(cellId, startedAt, readHandleError(settled.error), limits);
+          const logs = readJsConsole(vm);
+          if (logs && errorResult.error) {
+            errorResult.error.text = errorResult.error.text ? `${logs}\n${errorResult.error.text}` : logs;
+          }
+          return errorResult;
         } finally {
           settled.error.dispose();
         }
@@ -132,6 +138,10 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
       try {
         const kind = detectHandleKind(completion);
         const output = buildSuccessOutput(completion, kind, () => vm.dump(completion), limits);
+        const logs = readJsConsole(vm);
+        if (logs) {
+          output.text = output.kind === 'undefined' ? logs : (output.text ? `${logs}\n${output.text}` : logs);
+        }
         return { cellId, status: 'ok', output, durationMs: Date.now() - startedAt };
       } finally {
         if (completion !== settled.value) {
