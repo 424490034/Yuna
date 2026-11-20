@@ -1,0 +1,964 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-20T03:01:58.845Z",
+  "git": {
+    "commit": "2effa6e45",
+    "branch": "port/omp-phase7"
+  },
+  "rootName": "omp-phase7",
+  "summary": {
+    "total": 23,
+    "closed": 0,
+    "partial": 19,
+    "open": 0,
+    "deferred": 4
+  },
+  "items": [
+    {
+      "id": "R-TUI-01",
+      "type": "形态适配",
+      "owner": "WS-71/76",
+      "closeCondition": "TUI 子域全部有等价入口与实机证据",
+      "owners": [
+        "WS-71",
+        "WS-76"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-71",
+          "title": "CLI/TUI/Headless 宿主面",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        },
+        {
+          "unitId": "phase7:WS-76",
+          "title": "Graph/Stream/Live/Vibe/Widgets",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        }
+      ],
+      "status": "deferred",
+      "deferred": true,
+      "reasons": [
+        "负责单元均属 WS-71/WS-76 范围暂缓"
+      ]
+    },
+    {
+      "id": "R-WEBKIT-01",
+      "type": "形态适配",
+      "owner": "WS-73",
+      "closeCondition": "Chromium/WebKit 真实页面与回退证据",
+      "owners": [
+        "WS-73"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-73",
+          "title": "浏览器引擎扩展",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernWireCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitLifecycleCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernOperationsCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernSessionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerService.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserWebkitCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserTernCore.ts"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 13/13",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-PRO-01",
+      "type": "形态适配",
+      "owner": "WS-74",
+      "closeCondition": "真实工具/不可用/拒绝三路径",
+      "owners": [
+        "WS-74"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-74",
+          "title": "专业工具",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRegistryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolPolicyCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolRunnerCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/markitRenderCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolAdaptersCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/stencilAnnotationCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/markitFileCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterExtractCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterConsolidateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolJobServiceCore.test.ts",
+            "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolJobServiceGuards.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/proToolsWrite.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/proTools"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 12/12",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-RESEARCH-01",
+      "type": "产品限制",
+      "owner": "WS-77",
+      "closeCondition": "有预算/停止/来源拒绝证据",
+      "owners": [
+        "WS-77"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-77",
+          "title": "AutoResearch/Predict/Tiny/Spotlight",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchStateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchExecutionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictDaemonCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelDownloadCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictHistoryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelManagerList.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightWorkspaceCore.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightQueryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceLifecycle.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceOps.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogValidation.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/tinyActions.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/predictWrite.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/spotlight",
+            "src/main/utils/aiRuntime/ide/research",
+            "src/main/utils/aiRuntime/ide/tiny",
+            "src/main/utils/aiRuntime/ide/predict"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 18/18",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-LOCAL-01",
+      "type": "形态适配",
+      "owner": "WS-77",
+      "closeCondition": "无模型/坏模型/超时降级证据",
+      "owners": [
+        "WS-77"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-77",
+          "title": "AutoResearch/Predict/Tiny/Spotlight",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchStateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchExecutionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictDaemonCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelDownloadCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictHistoryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelManagerList.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightWorkspaceCore.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightQueryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceLifecycle.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceOps.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogValidation.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/tinyActions.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/predictWrite.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/spotlight",
+            "src/main/utils/aiRuntime/ide/research",
+            "src/main/utils/aiRuntime/ide/tiny",
+            "src/main/utils/aiRuntime/ide/predict"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 18/18",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-OVNFS-01",
+      "type": "形态适配",
+      "owner": "WS-78",
+      "closeCondition": "虚拟/真实目录读写隔离证据",
+      "owners": [
+        "WS-78"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-78",
+          "title": "OVNFS/工作区虚拟化",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPathCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceWalkCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsPolicyCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceServiceCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceBackendCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskWorkspacePrepare.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskWorkspaceLifecycle.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCleanup.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacade.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacadeBackend.test.ts",
+            "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsFacadeOvnfsIsolation.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/ovnfsWrite.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/ovnfs"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 13/13",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-SPOTLIGHT-01",
+      "type": "产品限制",
+      "owner": "WS-77",
+      "closeCondition": "本地排序与默认关闭证据",
+      "owners": [
+        "WS-77"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-77",
+          "title": "AutoResearch/Predict/Tiny/Spotlight",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightRankCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchStateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/research/__tests__/researchExecutionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCacheCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictPolicyCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/ngramPredictCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictDaemonCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelDownloadCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictHistoryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelManagerList.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightWorkspaceCore.test.ts",
+            "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightQueryCore.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceLifecycle.test.ts",
+            "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceOps.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogValidation.test.ts",
+            "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/tinyActions.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/predictWrite.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/spotlight",
+            "src/main/utils/aiRuntime/ide/research",
+            "src/main/utils/aiRuntime/ide/tiny",
+            "src/main/utils/aiRuntime/ide/predict"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 18/18",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-CURSOR-01",
+      "type": "形态适配",
+      "owner": "WS-71",
+      "closeCondition": "可选桥关闭时主链无回归",
+      "owners": [
+        "WS-71"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-71",
+          "title": "CLI/TUI/Headless 宿主面",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        }
+      ],
+      "status": "deferred",
+      "deferred": true,
+      "reasons": [
+        "负责单元均属 WS-71/WS-76 范围暂缓"
+      ]
+    },
+    {
+      "id": "R-WS71-01",
+      "type": "范围暂缓",
+      "owner": "WS-71",
+      "closeCondition": "恢复 WS-71 并完成 CLI/TUI/Headless 命令面与实机证据",
+      "owners": [
+        "WS-71"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-71",
+          "title": "CLI/TUI/Headless 宿主面",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        }
+      ],
+      "status": "deferred",
+      "deferred": true,
+      "reasons": [
+        "残余类型为范围暂缓",
+        "负责单元均属 WS-71/WS-76 范围暂缓"
+      ]
+    },
+    {
+      "id": "R-WS76-01",
+      "type": "范围暂缓",
+      "owner": "WS-76",
+      "closeCondition": "恢复 WS-71 后完成 Graph/Stream/Live/Vibe/Widgets 证据",
+      "owners": [
+        "WS-76"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-76",
+          "title": "Graph/Stream/Live/Vibe/Widgets",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        }
+      ],
+      "status": "deferred",
+      "deferred": true,
+      "reasons": [
+        "残余类型为范围暂缓",
+        "负责单元均属 WS-71/WS-76 范围暂缓"
+      ]
+    },
+    {
+      "id": "R-EDGE-01",
+      "type": "环境/回归",
+      "owner": "WS-73/79.7",
+      "closeCondition": "真实 Edge/Chromium 启动与回退证据",
+      "owners": [
+        "WS-73",
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-73",
+          "title": "浏览器引擎扩展",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernWireCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitLifecycleCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernOperationsCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernSessionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerService.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserWebkitCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserTernCore.ts"
+          ],
+          "localMissing": []
+        },
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 18/18",
+        "负责单元状态: partial:2"
+      ]
+    },
+    {
+      "id": "R-LSP-01",
+      "type": "环境/回归",
+      "owner": "79.7/六期 L",
+      "closeCondition": "已安装服务器 + 拉取诊断实测",
+      "owners": [
+        "WS-79",
+        "WS-L"
+      ],
+      "units": [
+        {
+          "unitId": "phase6:WS-L",
+          "title": "LSP/SSH/DAP/终端",
+          "status": "implemented",
+          "evidenceOk": [
+            "docs/omp1期/evidence/omp-w15-l12.md"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/lsp"
+          ],
+          "localMissing": []
+        },
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 6/6",
+        "负责单元状态: implemented:1, partial:1"
+      ]
+    },
+    {
+      "id": "R-MODEL-SELECT-01",
+      "type": "UI/回归",
+      "owner": "79.7",
+      "closeCondition": "条目 ID 与显式模型选择证据",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-BROWSER-S5-01",
+      "type": "环境/模型",
+      "owner": "WS-73.8/79.4",
+      "closeCondition": "browser 工具真实调用记录",
+      "owners": [
+        "WS-73",
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-73",
+          "title": "浏览器引擎扩展",
+          "status": "partial",
+          "evidenceOk": [
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineSelectionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEnsure.engine.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernWireCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitLifecycleCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernOperationsCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernSessionCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerService.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserEngineEnsureAdapter.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserWebkitCore.ts",
+            "src/main/utils/aiRuntime/ide/browser/browserTernCore.ts"
+          ],
+          "localMissing": []
+        },
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 18/18",
+        "负责单元状态: partial:2"
+      ]
+    },
+    {
+      "id": "R-PERF-S1S6-01",
+      "type": "性能",
+      "owner": "79.4",
+      "closeCondition": "复跑结果与判定记录",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-SSH-01",
+      "type": "平台",
+      "owner": "79.7",
+      "closeCondition": "补测证据或残余登记",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-PLATFORM-CU-01",
+      "type": "平台",
+      "owner": "79.7",
+      "closeCondition": "真机证据或残余登记",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-HEIC-01",
+      "type": "环境",
+      "owner": "79.7",
+      "closeCondition": "成功解码证据或残余登记",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-EXTERNAL-HOST-01",
+      "type": "环境",
+      "owner": "WS-71.12/79.3",
+      "closeCondition": "外部宿主事件与 usage 证据",
+      "owners": [
+        "WS-71",
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-71",
+          "title": "CLI/TUI/Headless 宿主面",
+          "status": "planned",
+          "evidenceOk": [],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [],
+          "localMissing": []
+        },
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: planned:1, partial:1"
+      ]
+    },
+    {
+      "id": "R-ADVISOR-01",
+      "type": "模型",
+      "owner": "79.7",
+      "closeCondition": "真实模型调用证据或残余登记",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-UI-WALK-01",
+      "type": "UI",
+      "owner": "79.7",
+      "closeCondition": "走查记录与问题关闭",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-PKG-BASE-01",
+      "type": "不适用",
+      "owner": "79.2",
+      "closeCondition": "处置表与证据索引可复现",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    },
+    {
+      "id": "R-CRATES-01",
+      "type": "形态适配",
+      "owner": "79.2",
+      "closeCondition": "13 个 crate 全部有去向与证据",
+      "owners": [
+        "WS-79"
+      ],
+      "units": [
+        {
+          "unitId": "phase7:WS-79",
+          "title": "对等验收与收口",
+          "status": "partial",
+          "evidenceOk": [
+            "scripts/omp-phase7/__tests__/acceptance.test.ts",
+            "scripts/omp-phase7/__tests__/residual-closure.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+            "docs/omp1期/evidence/omp-phase7-acceptance.json",
+            "docs/omp1期/evidence/omp-phase7-residual-closure.json"
+          ],
+          "evidenceMissing": [],
+          "evidenceEmpty": [],
+          "localFound": [
+            "scripts/omp-phase7"
+          ],
+          "localMissing": []
+        }
+      ],
+      "status": "partial",
+      "deferred": false,
+      "reasons": [
+        "证据可用 5/5",
+        "负责单元状态: partial:1"
+      ]
+    }
+  ],
+  "unknownResidualIds": []
+}

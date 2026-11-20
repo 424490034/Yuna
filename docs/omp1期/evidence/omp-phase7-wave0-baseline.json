@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T02:00:37.120Z",
+  "generatedAt": "2026-11-20T03:01:58.057Z",
   "git": {
-    "commit": "5e689db84",
+    "commit": "2effa6e45",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1538,7 +1538,8 @@
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalSettingsCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalSettingsSession.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalHostServiceCore.test.ts",
-        "src/main/utils/aiRuntime/ide/eval/__tests__/evalHostServiceApproval.test.ts"
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalHostServiceApproval.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/evalActions.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1574,7 +1575,8 @@
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerService.test.ts",
-        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts"
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1605,7 +1607,8 @@
         "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterExtractCore.test.ts",
         "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterConsolidateCore.test.ts",
         "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolJobServiceCore.test.ts",
-        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolJobServiceGuards.test.ts"
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolJobServiceGuards.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/proToolsWrite.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1640,7 +1643,10 @@
         "src/main/utils/aiRuntime/ide/downloads/__tests__/downloadServiceCore.test.ts",
         "src/main/utils/aiRuntime/ide/downloads/__tests__/downloadServiceCancel.test.ts",
         "src/main/utils/aiRuntime/ide/launch/__tests__/terminalLaunchDetection.test.ts",
-        "src/main/utils/aiRuntime/ide/launch/__tests__/terminalLaunchServiceLifecycle.test.ts"
+        "src/main/utils/aiRuntime/ide/launch/__tests__/terminalLaunchServiceLifecycle.test.ts",
+        "src/main/utils/aiRuntime/ide/launch/__tests__/terminalPtyService.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/downloadsActions.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchWrite.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1696,7 +1702,9 @@
         "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceLifecycle.test.ts",
         "src/main/utils/aiRuntime/ide/predict/__tests__/predictServiceOps.test.ts",
         "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogValidation.test.ts",
-        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogService.test.ts"
+        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelCatalogService.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/tinyActions.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/predictWrite.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1727,7 +1735,9 @@
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCore.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCleanup.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacade.test.ts",
-        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacadeBackend.test.ts"
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsServiceFacadeBackend.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsFacadeOvnfsIsolation.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/ovnfsWrite.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1749,8 +1759,10 @@
       "localMissing": [],
       "evidenceOk": [
         "scripts/omp-phase7/__tests__/acceptance.test.ts",
+        "scripts/omp-phase7/__tests__/residual-closure.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
-        "docs/omp1期/evidence/omp-phase7-acceptance.json"
+        "docs/omp1期/evidence/omp-phase7-acceptance.json",
+        "docs/omp1期/evidence/omp-phase7-residual-closure.json"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
