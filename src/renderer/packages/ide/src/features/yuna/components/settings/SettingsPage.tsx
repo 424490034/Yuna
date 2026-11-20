@@ -12,7 +12,6 @@ import { SearchSettingsPanel } from './search/SearchSettingsPanel';
 import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
 import { PetSettingsPanel } from './pet/PetSettingsPanel';
 import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
-import { SettingsPhase7Panel } from './SettingsPhase7Panel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
@@ -46,6 +45,9 @@ const SettingsSessionTransferPanel = lazy(() =>
 	import('./sessionTransfer/SettingsSessionTransferPanel').then((m) => ({
 		default: m.SettingsSessionTransferPanel,
 	})),
+);
+const SettingsPhase7Panel = lazy(() =>
+	import('./SettingsPhase7Panel').then((m) => ({ default: m.SettingsPhase7Panel })),
 );
 
 /** 将旧导航解析出的 tab 映射为生态页 tab（旧能力源深链落到来源视图） */
@@ -745,7 +747,11 @@ export const SettingsPage = memo(function SettingsPage({
 								</Suspense>
 							) : null}
 
-							{nav === 'phase7' ? <SettingsPhase7Panel /> : null}
+							{nav === 'phase7' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<SettingsPhase7Panel />
+								</Suspense>
+							) : null}
 						</div>
 					</div>
 				</div>
