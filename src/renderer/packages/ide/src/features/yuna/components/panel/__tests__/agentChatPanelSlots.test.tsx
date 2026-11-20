@@ -4,7 +4,7 @@
  * 未传插槽时不渲染任何插槽包裹节点，既有 DOM 结构保持不变。
  */
 import { createRef } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AgentChatPanel, type AgentChatPanelProps } from '../AgentChatPanel';
 import { I18nProvider } from '../../../i18n';
 
@@ -226,4 +226,30 @@ it('agent-center 渲染底部控件行', () => {
 	expect(screen.getByTestId('composer-git-branch-row')).not.toBeNull();
 });
 
+// info 语音讨论集成（Task 14）：入口按钮渲染 + 点击开模态；Brief 就绪后消息流尾部出现 Brief 卡
+describe('AgentChatPanel 语音讨论集成', () => {
+	beforeEach(() => {
+		// info VoiceDiscussionModal 的 EditorThemeModal 挂载点
+		document.body.innerHTML = '<div id="root"></div>';
+	});
 
+	it('输入区渲染语音讨论入口按钮且点击后模态出现', async () => {
+		const { container } = renderPanel();
+		const entry = container.querySelector<HTMLButtonElement>(
+			'[data-role="composer-voice-discussion-btn"]'
+		);
+		expect(entry).not.toBeNull();
+		fireEvent.click(entry as HTMLButtonElement);
+		// info 模态挂 #root（异步开窗后容器出现子节点即视为挂载成功）
+		await waitFor(() => {
+			expect(document.getElementById('root')?.childElementCount).toBeGreaterThan(0);
+		});
+	});
+
+	it('无会话 hero 输入区同样渲染语音讨论入口按钮', () => {
+		const { container } = renderPanel({}, 'editor-rail', false);
+		expect(
+			container.querySelector('[data-role="composer-voice-discussion-btn"]')
+		).not.toBeNull();
+	});
+});

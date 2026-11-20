@@ -1,0 +1,233 @@
+/**
+ * useDiscussionClient 事件分发：SSE 事件归约 reducer + 订阅通道 hook。
+ * reducer 为纯函数；tts-frame / interrupted / error 的播放器与提示副作用在通道 hook 内处理。
+ */
+
+import { useCallback, useMemo, useRef } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type {
+  DesignBrief,
+  DiscussionEvent,
+  DiscussionMessage,
+  DiscussionPhase,
+  DiscussionRail,
+  DiscussionSnapshot,
+  PendingFrameChange,
+} from '../../../../../../../../shared/ide/discussionSettings';
+import { createDiscussionSseClient } from '../utils/sseClient';
+
+/** 核心聚合状态（由 SSE 事件 reducer 维护，快照/指令全量覆盖） */
+export interface DiscussionCoreState {
+  /** 会话快照（SSE snapshot 事件 / start 响应） */
+  snapshot: DiscussionSnapshot | null;
+  /** 当前阶段便捷值 */
+  phase: DiscussionPhase | 'idle';
+  /** 已过秒数（state 事件驱动，本地定时器兜底每秒 +1） */
+  elapsedSec: number;
+  /** 消息流（snapshot.messages + asr-final/message 增量维护） */
+  messages: DiscussionMessage[];
+  /** 进行中 AI 消息的流式文本（llm-delta 累积，assistant 消息入历史后清空） */
+  streamingText: string;
+  /** 流式回合 id（换代检测，内部字段不对外暴露） */
+  streamTurnId: string | null;
+  /** Rail 状态 */
+  rail: DiscussionRail | null;
+  /** Pending 变更 */
+  pending: PendingFrameChange | null;
+  /** Brief */
+  brief: DesignBrief | null;
+}
+
+/** 核心聚合状态初始值（idle / 全空） */
+export const INITIAL_CORE_STATE: DiscussionCoreState = {
+  snapshot: null,
+  phase: 'idle',
+  elapsedSec: 0,
+  messages: [],
+  streamingText: '',
+  streamTurnId: null,
+  rail: null,
+  pending: null,
+  brief: null,
+};
+
+/** 由服务端快照构建核心状态（全量替换基准） */
+export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionCoreState {
+  return {
+    snapshot,
+    phase: snapshot.phase,
+    elapsedSec: snapshot.elapsedSec,
+    messages: [...snapshot.messages],
+    streamingText: '',
+    streamTurnId: null,
+    rail: snapshot.rail,
+    pending: snapshot.pending,
+    brief: snapshot.brief,
+  };
+}
+
+/** 归约单个 SSE 事件到下一个核心状态（未知/不适用事件原样返回） */
+export function reduceDiscussionEvent(state: DiscussionCoreState, evt: DiscussionEvent): DiscussionCoreState {
+  switch (evt.type) {
+    // info 快照全量替换（骨架期首帧 state 可为 null，忽略）
+    case 'snapshot':
+      return evt.state ? buildCoreFromSnapshot(evt.state) : state;
+
+    case 'state':
+      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec };
+
+    // info 用户语音段落历史：同 segmentId 去重（重传/重复事件只保留一条）
+    case 'asr-final': {
+      if (state.messages.some((item) => item.id === evt.segmentId)) {
+        return state;
+      }
+      return {
+        ...state,
+        messages: [...state.messages, { id: evt.segmentId, role: 'user', kind: 'text', text: evt.text, createdAt: Date.now() }],
+      };
+    }
+
+    // info 识别失败标记消息：独立 id 前缀避免占用 segmentId 位（后续同段 asr-final 仍可追加）；同 id 去重替换不堆叠
+    case 'asr-error': {
+      const errId = `err-${evt.segmentId}`;
+      const nextMessage: DiscussionMessage = {
+        id: errId,
+        role: 'user',
+        kind: 'text',
+        text: `[识别失败] ${evt.message}`,
+        createdAt: Date.now(),
+      };
+      const exists = state.messages.some((item) => item.id === errId);
+      const messages = exists
+        ? state.messages.map((item) => (item.id === errId ? nextMessage : item))
+        : [...state.messages, nextMessage];
+      return { ...state, messages };
+    }
+
+    // info 流式增量：同 turnId 追加，换代直接重起
+    case 'llm-delta':
+      if (state.streamTurnId === evt.turnId) {
+        return { ...state, streamingText: state.streamingText + evt.delta };
+      }
+      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId };
+
+    // info 最终消息：同 id 替换、否则追加；assistant 消息入历史即清流式文本
+    case 'message': {
+      const exists = state.messages.some((item) => item.id === evt.message.id);
+      const messages = exists
+        ? state.messages.map((item) => (item.id === evt.message.id ? evt.message : item))
+        : [...state.messages, evt.message];
+      if (evt.message.role === 'assistant') {
+        return { ...state, messages, streamingText: '', streamTurnId: null };
+      }
+      return { ...state, messages };
+    }
+
+    // info 打断：流式文本作废（播放器 stopAll/setEpoch 副作用在 hook 层）
+    case 'interrupted':
+      return { ...state, streamingText: '', streamTurnId: null };
+
+    case 'rail':
+      return { ...state, rail: evt.rail };
+
+    case 'pending-change':
+      return { ...state, pending: evt.change };
+
+    case 'brief-ready':
+      return { ...state, brief: evt.brief };
+
+    // info tts-frame / tts-skip / error 不改核心状态（副作用在通道 hook）
+    default:
+      return state;
+  }
+}
+
+/** tts-frame 事件形状（播放器转发入参） */
+type TtsFrameEvent = Extract<DiscussionEvent, { type: 'tts-frame' }>;
+
+/** 订阅通道 hook 入参 */
+export interface UseDiscussionChannelParams {
+  /** 核心状态 setter（useState 函数式更新，稳定引用） */
+  setCore: Dispatch<SetStateAction<DiscussionCoreState>>;
+  /** 当前会话 id 镜像（快照应用时回填） */
+  sessionIdRef: MutableRefObject<string>;
+  /** 静音本地同步（含采音镜像，主 hook 持有去重守卫） */
+  syncMuted: (muted: boolean) => void;
+  /** TTS 帧转发 */
+  pushFrame: (evt: TtsFrameEvent) => void;
+  /** 打断世代更新 */
+  setEpoch: (epoch: number) => void;
+  /** 立即停止播放 */
+  stopAll: () => void;
+  /** 错误提示 */
+  showError: (message: string) => void;
+}
+
+/** 订阅通道 hook 返回 */
+export interface DiscussionChannelApi {
+  /** 连接 SSE（幂等；带 sessionId 时首帧回该会话真实快照） */
+  connectSse: (sessionId?: string) => void;
+  /** 断开 SSE */
+  disconnectSse: () => void;
+  /** 应用服务端快照（全量替换核心状态并同步会话 id / 静音） */
+  applySnapshot: (snapshot: DiscussionSnapshot) => void;
+}
+
+/** SSE 订阅通道 hook：持有客户端实例，完成事件到状态的分发与播放器副作用 */
+export function useDiscussionChannel({
+  setCore,
+  sessionIdRef,
+  syncMuted,
+  pushFrame,
+  setEpoch,
+  stopAll,
+  showError,
+}: UseDiscussionChannelParams): DiscussionChannelApi {
+  /** SSE 客户端（生命周期内复用，connect 幂等） */
+  const sseRef = useRef<ReturnType<typeof createDiscussionSseClient> | null>(null);
+
+  /** 应用服务端快照（全量替换核心状态并同步会话 id / 静音） */
+  const applySnapshot = useCallback(
+    (snapshot: DiscussionSnapshot): void => {
+      sessionIdRef.current = snapshot.sessionId;
+      setCore(buildCoreFromSnapshot(snapshot));
+      syncMuted(snapshot.muted);
+    },
+    [setCore, sessionIdRef, syncMuted],
+  );
+
+  /** SSE 事件分发：播放器副作用 + 错误提示 + 核心 reducer */
+  const handleSseEvent = useCallback(
+    (evt: DiscussionEvent): void => {
+      if (evt.type === 'tts-frame') {
+        pushFrame(evt);
+      } else if (evt.type === 'interrupted') {
+        setEpoch(evt.epoch);
+        stopAll();
+      } else if (evt.type === 'error') {
+        showError(evt.message);
+      }
+      setCore((prev) => reduceDiscussionEvent(prev, evt));
+    },
+    [pushFrame, setEpoch, stopAll, showError, setCore],
+  );
+
+  /** 首次渲染创建 SSE 客户端（事件回调捕获稳定引用） */
+  if (!sseRef.current) {
+    sseRef.current = createDiscussionSseClient({ onEvent: handleSseEvent });
+  }
+
+  /** 连接 SSE（幂等；带 sessionId 时首帧回该会话真实快照） */
+  const connectSse = useCallback((sessionId?: string): void => {
+    sseRef.current?.connect(sessionId);
+  }, []);
+
+  /** 断开 SSE */
+  const disconnectSse = useCallback((): void => {
+    sseRef.current?.disconnect();
+  }, []);
+
+  // info 稳定通道对象：三个回调均为 useCallback 稳定引用，包裹后身份跨渲染不变，
+  // 避免清理 effect 依赖 channel 每渲染重跑导致 disconnectSse 误断开 SSE
+  return useMemo(() => ({ connectSse, disconnectSse, applySnapshot }), [connectSse, disconnectSse, applySnapshot]);
+}

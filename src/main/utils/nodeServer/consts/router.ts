@@ -23,6 +23,14 @@ export enum NodeIPCServerUrl {
   AIAudioSTT = '/ai/audio/stt',
   AIAudioSTTEndpoint = '/ai/audio/sttEndpoint',
   AIAudioSTTPreview = '/ai/audio/sttPreview',
+  /** 语音讨论设置测试连接 */
+  AiDiscussionVoiceTest = '/ai/discussion/voiceTest',
+  /** 语音讨论会话指令（start/end/depth/setMuted） */
+  AiDiscussionSession = '/ai/discussion/session',
+  /** 语音讨论音频上行 */
+  AiDiscussionAudio = '/ai/discussion/audio',
+  /** 语音讨论 SSE 事件流（仅 GET，EventSource 只支持 GET） */
+  AiDiscussionEvents = '/ai/discussion/events',
 
   // info AI会话管理（featureType 区分 Edge/Terminal/Desktop/Wallpaper）
   AISessionsList = '/ai/sessions/list',

@@ -30,6 +30,7 @@ import {
 	IconImageOutline,
 	IconMic,
 	IconStop,
+	IconWaveform,
 } from '../common/icons';
 import { type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useSttSettings } from '../../hooks/useSttSettings';
@@ -91,6 +92,8 @@ interface ChatComposerProps {
 	onSend?: () => void;
 	/** 以指定文本直接发送（语音转写等纯文本入口；可返回 Promise 以支持失败回退） */
 	onSendText?: (text: string) => void | Promise<void>;
+	/** 语音讨论入口（传入时渲染波形按钮；三 slot 共用） */
+	onOpenVoiceDiscussion?: () => void;
 	onNewThread?: () => void;
 	onExplorerOpenFile?: (rel: string, lineRange?: ComposerLineRange) => void;
 	/** 图片上传（多模态模型可用；门控由调用方按当前模型判定） */
@@ -159,6 +162,7 @@ export function ChatComposer({
 	onAbort,
 	onSend,
 	onSendText,
+	onOpenVoiceDiscussion,
 	onNewThread,
 	onExplorerOpenFile,
 	onPickImages,
@@ -504,6 +508,18 @@ export function ChatComposer({
 					>
 						<IconImageOutline className="ref-mic-btn-svg" />
 					</button>
+					{onOpenVoiceDiscussion ? (
+						<button
+							type="button"
+							className="ref-mic-btn ref-voice-mic ref-vc-entry"
+							data-role="composer-voice-discussion-btn"
+							title={t('vc.entryTitle')}
+							aria-label={t('vc.entryTitle')}
+							onClick={onOpenVoiceDiscussion}
+						>
+							<IconWaveform className="ref-mic-btn-svg" />
+						</button>
+					) : null}
 					<button
 						type="button"
 						className={`ref-mic-btn ref-voice-mic${voiceRecording ? ' is-recording' : ''}`}

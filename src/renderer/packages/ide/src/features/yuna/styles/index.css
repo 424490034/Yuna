@@ -42049,7 +42049,1972 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 .ref-settings-collab-connection--error {
-	color: var(--void-status-danger-text);
+        color: var(--void-status-danger-text);
+}
+
+/* info 语音讨论「生效配置」区块：卡片 + 单选 + 在线表单，仅用 --void-* 令牌 */
+.ref-discussion-voice-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg, 12px);
+  background: var(--void-bg-1);
+}
+
+/* 区块标题（14px/600，沿用卡片标题规格） */
+.ref-discussion-voice-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--void-fg-0);
+  line-height: 1.45;
+}
+
+/* 区块说明（12px/弱化色） */
+.ref-discussion-voice-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  line-height: 1.45;
+}
+
+/* 单选组容器 */
+.ref-discussion-voice-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 单选按钮 */
+.ref-discussion-voice-mode-btn {
+  appearance: none;
+  padding: 6px 14px;
+  border: 1px solid var(--void-border);
+  border-radius: 999px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+/* 单选按钮选中态 */
+.ref-discussion-voice-mode-btn.is-selected {
+  border-color: var(--void-accent);
+  background: var(--void-accent-soft);
+  color: var(--void-fg-0);
+}
+
+/* 单选按钮禁用态 */
+.ref-discussion-voice-mode-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 在线表单容器 */
+.ref-discussion-voice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 字段行（标签 + 控件纵向排布） */
+.ref-discussion-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 字段标签（12px/次级前景） */
+.ref-discussion-voice-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--void-fg-2);
+  line-height: 1.5;
+}
+
+/* 文本/密码输入框 */
+.ref-discussion-voice-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 360px;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md, 10px);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.35;
+}
+
+/* 输入框聚焦态 */
+.ref-discussion-voice-input:focus {
+  outline: none;
+  border-color: var(--void-input-focus-border, var(--void-fg-3));
+  box-shadow: var(--void-input-focus-shadow, none);
+}
+
+/* 语速数字输入框（窄宽度） */
+.ref-discussion-voice-input--speed {
+  max-width: 96px;
+}
+
+/* 本地/系统模式说明文案 */
+.ref-discussion-voice-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--void-fg-2);
+  line-height: 1.5;
+}
+
+/* 操作行（测试连接按钮 + 结果文案） */
+.ref-discussion-voice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 测试连接按钮 */
+.ref-discussion-voice-test-btn {
+  appearance: none;
+  padding: 6px 14px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md, 10px);
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+/* 测试连接按钮禁用（loading 期间） */
+.ref-discussion-voice-test-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 测试结果成功文案 */
+.ref-discussion-voice-result--ok {
+  font-size: 12px;
+  color: var(--void-status-success);
+}
+
+/* 测试结果失败文案 */
+.ref-discussion-voice-result--fail {
+  font-size: 12px;
+  color: var(--void-status-danger);
+}
+
+/* ===== 语音讨论模态（ref-vc-*：全部使用 --void-* 令牌，禁硬编码视觉值） ===== */
+
+/* 模态内壳布局（顶栏/Rail/舞台/底控纵向排布） */
+.ref-vc-modal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 560px;
+  background: var(--void-bg-1);
+  color: var(--void-fg-0);
+  border-radius: var(--void-radius-xl);
+  overflow: hidden;
+}
+
+/* 引导页读取中占位 */
+.ref-vc-loading {
+  height: 360px;
+  background: var(--void-bg-1);
+}
+
+/* 引导页整体布局 */
+.ref-vc-guide {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 32px 36px;
+  background: var(--void-bg-1);
+}
+
+/* 引导页右上 × 关闭 */
+.ref-vc-guide-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: var(--void-radius-md);
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-vc-guide-close:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+/* 引导页标题 */
+.ref-vc-guide-title {
+  max-width: 460px;
+  margin-bottom: 4px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--void-fg-0);
+}
+
+/* 引导页装饰区（粒子球 + 波形麦胶囊叠放） */
+.ref-vc-guide-deco {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0 8px;
+}
+
+/* 波形麦胶囊（悬浮于粒子球中心） */
+.ref-vc-guide-pill {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-pill);
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-card);
+}
+
+/* 波形条（高度节奏由 nth-child 驱动） */
+.ref-vc-guide-bar {
+  width: 2px;
+  height: 10px;
+  border-radius: var(--void-pill);
+  background: var(--void-fg-2);
+  animation: ref-vc-bar 1s ease-in-out infinite;
+}
+
+.ref-vc-guide-bar:nth-child(1) { height: 5px; animation-delay: 0s; }
+.ref-vc-guide-bar:nth-child(2) { height: 9px; animation-delay: 0.08s; }
+.ref-vc-guide-bar:nth-child(3) { height: 13px; animation-delay: 0.16s; }
+.ref-vc-guide-bar:nth-child(4) { height: 7px; animation-delay: 0.24s; }
+.ref-vc-guide-bar:nth-child(5) { height: 12px; animation-delay: 0.32s; }
+.ref-vc-guide-bar:nth-child(6) { height: 6px; animation-delay: 0.4s; }
+.ref-vc-guide-bar:nth-child(7) { height: 11px; animation-delay: 0.48s; }
+.ref-vc-guide-bar:nth-child(8) { height: 8px; animation-delay: 0.56s; }
+.ref-vc-guide-bar:nth-child(9) { height: 14px; animation-delay: 0.64s; }
+.ref-vc-guide-bar:nth-child(10) { height: 6px; animation-delay: 0.72s; }
+.ref-vc-guide-bar:nth-child(11) { height: 10px; animation-delay: 0.8s; }
+.ref-vc-guide-bar:nth-child(12) { height: 5px; animation-delay: 0.88s; }
+
+/* 波形跳动动画 */
+@keyframes ref-vc-bar {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(1.7);
+  }
+}
+
+/* 引导装饰麦克风圆点 */
+.ref-vc-guide-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--void-status-success);
+  color: var(--void-accent-contrast);
+}
+
+/* 引导页讨论总结示意卡 */
+.ref-vc-guide-card {
+  position: relative;
+  z-index: 1;
+  width: 220px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-card);
+  margin-top: -26px;
+}
+
+/* 示意卡标题 */
+.ref-vc-guide-card-title {
+  margin-bottom: 10px;
+  text-align: center;
+  font-size: var(--void-font-size-md);
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+/* 示意卡灰条 */
+.ref-vc-guide-card-line {
+  height: 8px;
+  margin-bottom: 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+}
+
+.ref-vc-guide-card-line:last-child {
+  width: 70%;
+  margin-bottom: 0;
+}
+
+/* 引导页说明文案 */
+.ref-vc-guide-desc {
+  margin-top: 14px;
+  font-size: var(--void-font-size-md);
+  color: var(--void-fg-2);
+  text-align: center;
+}
+
+/* 引导页开始按钮（黑底全宽文字按钮） */
+.ref-vc-guide-start {
+  width: 320px;
+  margin-top: 22px;
+  padding: 12px 0;
+  border: none;
+  border-radius: var(--void-radius-lg);
+  background: var(--void-fg-0);
+  color: var(--void-bg-1);
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ref-vc-guide-start:hover {
+  opacity: 0.88;
+}
+
+/* 开始按钮 loading 态（start 异步期间防重复点击） */
+.ref-vc-guide-start.is-loading {
+  opacity: 0.75;
+  cursor: not-allowed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ref-vc-guide-start:disabled {
+  cursor: not-allowed;
+}
+
+/* 粒子球容器 */
+.ref-vc-sphere {
+  position: relative;
+  width: 220px;
+  height: 220px;
+}
+
+/* 引导页粒子球（缩放变体） */
+.ref-vc-sphere--guide {
+  transform: scale(0.78);
+}
+
+/* 单个粒子（几何/节奏变量由 nth-child 规则注入） */
+.ref-vc-sphere i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--vc-s, 3px);
+  height: var(--vc-s, 3px);
+  border-radius: 50%;
+  background: var(--void-fg-3);
+  opacity: var(--vc-o, 0.5);
+  transform: translate(calc(var(--vc-x, 0px) - 50%), calc(var(--vc-y, 0px) - 50%));
+  animation: ref-vc-breathe var(--vc-t, 3s) ease-in-out infinite;
+  animation-delay: var(--vc-d, 0s);
+}
+
+/* 粒子呼吸动画 */
+@keyframes ref-vc-breathe {
+  0%,
+  100% {
+    transform: translate(calc(var(--vc-x, 0px) - 50%), calc(var(--vc-y, 0px) - 50%)) scale(1);
+    opacity: calc(var(--vc-o, 0.5) * 0.8);
+  }
+
+  50% {
+    transform: translate(calc(var(--vc-x, 0px) - 50%), calc(var(--vc-y, 0px) - 50%)) scale(1.6);
+    opacity: calc(var(--vc-o, 0.5) * 1.3);
+  }
+}
+
+/* 律动加强（AI 播报中：呼吸加速） */
+.ref-vc-sphere.is-active i {
+  animation-duration: 1.1s;
+}
+
+/* ===== 顶栏 ===== */
+
+/* 顶栏行（计时器居中 + 右侧 icon 组） */
+.ref-vc-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px 8px;
+}
+
+/* 顶栏左右占位（等分撑出计时器居中） */
+.ref-vc-topbar-spacer {
+  flex: 1;
+}
+
+/* 计时器 */
+.ref-vc-timer {
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--void-fg-0);
+}
+
+/* 顶栏 icon 组 */
+.ref-vc-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 顶栏 icon 按钮 */
+.ref-vc-ibtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--void-radius-md);
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+}
+
+.ref-vc-ibtn:hover {
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+/* 字幕开启态高亮 */
+.ref-vc-ibtn.is-on {
+  color: var(--void-accent);
+}
+
+/* 错误红字条（顶栏下方） */
+.ref-vc-error {
+  margin: 0 18px 6px;
+  padding: 6px 12px;
+  border-radius: var(--void-radius-md);
+  background: var(--void-accent-soft);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-status-danger);
+}
+
+/* ===== 深度菜单 ===== */
+
+/* 深度下拉面板（绝对定位于顶栏下方右侧） */
+.ref-vc-depthmenu {
+  position: absolute;
+  top: 46px;
+  right: 18px;
+  z-index: 20;
+  min-width: 168px;
+  padding: 6px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-2);
+  box-shadow: var(--void-shadow-card);
+}
+
+/* 深度菜单项 */
+.ref-vc-depthmenu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--void-radius-md);
+  background: transparent;
+  color: var(--void-fg-0);
+  font-size: var(--void-font-size-md);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ref-vc-depthmenu-item:hover {
+  background: var(--void-bg-3);
+}
+
+/* 选中项主文案高亮 */
+.ref-vc-depthmenu-item.is-selected .ref-vc-depthmenu-label {
+  color: var(--void-accent);
+}
+
+/* 主文案 */
+.ref-vc-depthmenu-label {
+  color: var(--void-fg-0);
+}
+
+/* 副文案 */
+.ref-vc-depthmenu-sub {
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+}
+
+/* 选中勾 */
+.ref-vc-depthmenu-check {
+  margin-left: auto;
+  color: var(--void-accent);
+}
+
+/* ===== Rail ===== */
+
+/* Rail 折叠行 */
+.ref-vc-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 36px);
+  margin: 4px 18px 0;
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+  cursor: pointer;
+}
+
+.ref-vc-rail-row:hover {
+  background: var(--void-bg-3);
+}
+
+/* pending 呼吸点 */
+.ref-vc-rail-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--void-status-warning);
+  animation: ref-vc-pulse 1.2s ease-in-out infinite;
+}
+
+/* 呼吸动画（pending 点 / 徽标共用） */
+@keyframes ref-vc-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* 焦点文本（≤120 字省略） */
+.ref-vc-rail-focus {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+/* 焦点前缀 */
+.ref-vc-rail-fp {
+  color: var(--void-fg-3);
+}
+
+/* Rail 行内芯片 */
+.ref-vc-rail-chip {
+  flex: none;
+  padding: 1px 9px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-pill);
+  background: var(--void-bg-1);
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-2);
+  white-space: nowrap;
+}
+
+/* 落盘芯片警告态 */
+.ref-vc-rail-chip--persist.is-warn {
+  color: var(--void-status-warning);
+}
+
+/* 展开箭头 */
+.ref-vc-rail-chev {
+  flex: none;
+  font-size: 10px;
+  color: var(--void-fg-3);
+}
+
+/* Rail 展开区 */
+.ref-vc-rail-rows {
+  margin: 6px 18px 0;
+  padding: 4px 14px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-card);
+}
+
+/* Rail 展开单行（默认两行截断，点击展开全文） */
+.ref-vc-rail-line {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 0;
+  border: none;
+  border-bottom: 1px dashed var(--void-border-soft);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ref-vc-rail-line:last-child {
+  border-bottom: none;
+}
+
+/* 行标签 */
+.ref-vc-rail-k {
+  flex: none;
+  width: 96px;
+  padding-top: 2px;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+}
+
+/* 行内容（默认两行截断） */
+.ref-vc-rail-v {
+  min-width: 0;
+  font-size: var(--void-font-size-sm);
+  line-height: 1.55;
+  color: var(--void-fg-0);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 单行展开全文 */
+.ref-vc-rail-line.is-open .ref-vc-rail-v {
+  display: block;
+}
+
+/* ===== 字幕流 ===== */
+
+/* 字幕流容器 */
+.ref-vc-flow {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 12px 24px;
+}
+
+/* 气泡（用户右灰 / AI 左白） */
+.ref-vc-bub {
+  max-width: 72%;
+  padding: 9px 14px;
+  font-size: var(--void-font-size-md);
+  line-height: 1.65;
+  border-radius: 14px 14px 4px 14px;
+  word-break: break-word;
+}
+
+/* 用户气泡 */
+.ref-vc-bub--user {
+  align-self: flex-end;
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+}
+
+/* AI 气泡 */
+.ref-vc-bub--ai {
+  align-self: flex-start;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border-soft);
+  border-radius: 14px 14px 14px 4px;
+  color: var(--void-fg-0);
+}
+
+/* AI 气泡流式态（弱化边框） */
+.ref-vc-bub.is-streaming {
+  border-style: dashed;
+}
+
+/* AI 气泡播放进度高亮 */
+.ref-vc-bub.is-speaking {
+  border-color: var(--void-accent);
+}
+
+/* 识别失败重试行 */
+.ref-vc-asrerr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: center;
+  padding: 4px 14px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+}
+
+/* 识别失败文案 */
+.ref-vc-asrerr-text {
+  font-size: var(--void-font-size-sm);
+  color: var(--void-status-danger);
+}
+
+/* 重试按钮 */
+.ref-vc-asrerr-retry {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-accent);
+  cursor: pointer;
+}
+
+.ref-vc-asrerr-retry:hover {
+  background: var(--void-accent-soft);
+}
+
+/* 文件名胶囊卡 */
+.ref-vc-filepill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-end;
+  max-width: 72%;
+  padding: 7px 14px;
+  border: 1px dashed var(--void-border);
+  border-radius: var(--void-pill);
+  background: var(--void-bg-2);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-0);
+}
+
+/* 文件名（超长省略） */
+.ref-vc-filepill-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 字幕流状态条 */
+.ref-vc-flow-status {
+  align-self: center;
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-3);
+}
+
+/* ===== 空态舞台 ===== */
+
+/* 舞台容器（粒子球居中 + 状态文案） */
+.ref-vc-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 24px;
+}
+
+/* 舞台状态文案 */
+.ref-vc-stage-status {
+  font-size: var(--void-font-size-lg);
+  color: var(--void-fg-2);
+}
+
+/* ===== Pending 确认卡 ===== */
+
+/* Pending 卡（字幕流内嵌完整模式） */
+.ref-vc-pending {
+  align-self: stretch;
+  padding: 12px 16px;
+  border: 1.5px solid var(--void-status-warning);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-2);
+}
+
+/* Pending 卡头部 */
+.ref-vc-pending-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: var(--void-font-size-sm);
+  font-weight: 600;
+  color: var(--void-status-warning);
+}
+
+/* 警示符号 */
+.ref-vc-pending-warn {
+  font-size: var(--void-font-size-md);
+}
+
+/* 旧根问题（删除线） */
+.ref-vc-pending-old {
+  font-size: var(--void-font-size-md);
+  line-height: 1.6;
+  color: var(--void-fg-3);
+  text-decoration: line-through;
+}
+
+/* 新根问题 */
+.ref-vc-pending-new {
+  margin-top: 2px;
+  font-size: var(--void-font-size-md);
+  line-height: 1.6;
+  color: var(--void-fg-0);
+}
+
+/* ✓ ✗ 图标按钮行 */
+.ref-vc-pending-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  justify-content: flex-end;
+}
+
+/* 图标按钮 */
+.ref-vc-pending-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+}
+
+.ref-vc-pending-btn:hover {
+  background: var(--void-bg-3);
+}
+
+/* 接受按钮 */
+.ref-vc-pending-btn--ok {
+  background: var(--void-fg-0);
+  color: var(--void-bg-1);
+  border-color: transparent;
+}
+
+.ref-vc-pending-btn--ok:hover {
+  opacity: 0.88;
+}
+
+/* 拒绝按钮 */
+.ref-vc-pending-btn--no {
+  color: var(--void-fg-3);
+}
+
+.ref-vc-pending-btn--no:hover {
+  color: var(--void-status-danger);
+  border-color: var(--void-status-danger);
+}
+
+/* Rail 紧凑模式（缩小内边距） */
+.ref-vc-pending--compact {
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+
+.ref-vc-pending--compact .ref-vc-pending-actions {
+  margin-top: 6px;
+}
+
+/* ===== 底部控制 ===== */
+
+/* 控制行 */
+.ref-vc-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 14px 0 20px;
+}
+
+/* 圆形控制按钮 */
+.ref-vc-cbtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border: none;
+  border-radius: 50%;
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+  cursor: pointer;
+}
+
+.ref-vc-cbtn:hover {
+  filter: brightness(1.08);
+}
+
+/* 静音态（图标弱化 + 斜线） */
+.ref-vc-cbtn.is-muted {
+  color: var(--void-fg-3);
+}
+
+/* 静音斜线（旋转矩形线） */
+.ref-vc-cbtn-slash {
+  position: absolute;
+  width: 30px;
+  height: 2px;
+  border-radius: var(--void-pill);
+  background: var(--void-status-danger);
+  transform: rotate(-45deg);
+}
+
+/* 结束按钮（黑色文字胶囊） */
+.ref-vc-cbtn--end {
+  gap: 8px;
+  width: 64px;
+  height: 64px;
+  background: var(--void-fg-0);
+  color: var(--void-bg-1);
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+}
+
+/* 结束按钮 loading 态 */
+.ref-vc-cbtn--end.is-loading {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+
+/* 控制按钮 loading 态（附件上行期间防重复触发） */
+.ref-vc-cbtn.is-loading {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+
+/* 控制按钮禁用 */
+.ref-vc-cbtn:disabled {
+  cursor: not-allowed;
+}
+
+/* 收敛 spinner */
+.ref-vc-end-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--void-border);
+  border-top-color: var(--void-accent);
+  border-radius: 50%;
+  animation: ref-vc-spin 0.8s linear infinite;
+}
+
+/* 旋转动画 */
+@keyframes ref-vc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== 最小化胶囊 ===== */
+
+/* 底部渐变胶囊（fixed 挂窗口底部居中） */
+.ref-vc-pill {
+  position: fixed;
+  z-index: 55;
+  bottom: 88px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border: none;
+  border-radius: var(--void-pill);
+  background: linear-gradient(90deg, var(--void-accent), var(--void-ring));
+  color: var(--void-accent-contrast);
+  font-size: var(--void-font-size-md);
+  cursor: pointer;
+  box-shadow: 0 6px 24px var(--void-accent-glow);
+}
+
+/* pending 呼吸徽标 */
+.ref-vc-pill-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--void-pill);
+  background: var(--void-status-warning);
+  color: var(--void-accent-contrast);
+  font-size: var(--void-font-size-xs);
+  animation: ref-vc-pulse 1.2s infinite;
+}
+
+/* 胶囊波形组 */
+.ref-vc-pill-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 胶囊波形条（节奏由 nth-child 驱动） */
+.ref-vc-pill-bar {
+  width: 2px;
+  height: 8px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-contrast);
+  animation: ref-vc-bar 1s ease-in-out infinite;
+}
+
+.ref-vc-pill-bar:nth-child(1) { height: 5px; animation-delay: 0s; }
+.ref-vc-pill-bar:nth-child(2) { height: 10px; animation-delay: 0.1s; }
+.ref-vc-pill-bar:nth-child(3) { height: 7px; animation-delay: 0.2s; }
+.ref-vc-pill-bar:nth-child(4) { height: 11px; animation-delay: 0.3s; }
+.ref-vc-pill-bar:nth-child(5) { height: 6px; animation-delay: 0.4s; }
+
+/* 胶囊时长 */
+.ref-vc-pill-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 胶囊文案 */
+.ref-vc-pill-text {
+  font-weight: 600;
+}
+
+/* 胶囊还原图标 */
+.ref-vc-pill-restore {
+  font-size: var(--void-font-size-md);
+  opacity: 0.9;
+}
+
+
+/* 粒子几何/节奏变量（nth-child 注入，与 ParticleSphere 72 粒一致） */
+.ref-vc-sphere i:nth-child(1) {
+  --vc-x: 103.2px;
+  --vc-y: 0.0px;
+  --vc-s: 2.5px;
+  --vc-d: 2.22s;
+  --vc-o: 0.44;
+  --vc-t: 2.47s;
+}
+.ref-vc-sphere i:nth-child(2) {
+  --vc-x: 71.8px;
+  --vc-y: 6.0px;
+  --vc-s: 4.9px;
+  --vc-d: 0.10s;
+  --vc-o: 0.64;
+  --vc-t: 2.88s;
+}
+.ref-vc-sphere i:nth-child(3) {
+  --vc-x: 88.7px;
+  --vc-y: 15.0px;
+  --vc-s: 2.8px;
+  --vc-d: 2.94s;
+  --vc-o: 0.28;
+  --vc-t: 3.51s;
+}
+.ref-vc-sphere i:nth-child(4) {
+  --vc-x: 80.6px;
+  --vc-y: 20.7px;
+  --vc-s: 4.4px;
+  --vc-d: 2.98s;
+  --vc-o: 0.46;
+  --vc-t: 3.11s;
+}
+.ref-vc-sphere i:nth-child(5) {
+  --vc-x: 81.1px;
+  --vc-y: 28.3px;
+  --vc-s: 2.2px;
+  --vc-d: 0.48s;
+  --vc-o: 0.26;
+  --vc-t: 2.69s;
+}
+.ref-vc-sphere i:nth-child(6) {
+  --vc-x: 83.9px;
+  --vc-y: 37.5px;
+  --vc-s: 2.1px;
+  --vc-d: 0.18s;
+  --vc-o: 0.45;
+  --vc-t: 3.23s;
+}
+.ref-vc-sphere i:nth-child(7) {
+  --vc-x: 65.8px;
+  --vc-y: 36.5px;
+  --vc-s: 2.4px;
+  --vc-d: 0.44s;
+  --vc-o: 0.38;
+  --vc-t: 3.49s;
+}
+.ref-vc-sphere i:nth-child(8) {
+  --vc-x: 77.1px;
+  --vc-y: 51.8px;
+  --vc-s: 4.0px;
+  --vc-d: 0.10s;
+  --vc-o: 0.37;
+  --vc-t: 2.54s;
+}
+.ref-vc-sphere i:nth-child(9) {
+  --vc-x: 66.3px;
+  --vc-y: 53.4px;
+  --vc-s: 4.8px;
+  --vc-d: 1.95s;
+  --vc-o: 0.37;
+  --vc-t: 2.98s;
+}
+.ref-vc-sphere i:nth-child(10) {
+  --vc-x: 50.2px;
+  --vc-y: 48.2px;
+  --vc-s: 2.8px;
+  --vc-d: 1.35s;
+  --vc-o: 0.68;
+  --vc-t: 3.58s;
+}
+.ref-vc-sphere i:nth-child(11) {
+  --vc-x: 49.1px;
+  --vc-y: 56.2px;
+  --vc-s: 2.7px;
+  --vc-d: 1.52s;
+  --vc-o: 0.30;
+  --vc-t: 3.09s;
+}
+.ref-vc-sphere i:nth-child(12) {
+  --vc-x: 57.1px;
+  --vc-y: 78.3px;
+  --vc-s: 3.4px;
+  --vc-d: 1.78s;
+  --vc-o: 0.68;
+  --vc-t: 3.18s;
+}
+.ref-vc-sphere i:nth-child(13) {
+  --vc-x: 35.1px;
+  --vc-y: 58.3px;
+  --vc-s: 4.2px;
+  --vc-d: 0.04s;
+  --vc-o: 0.59;
+  --vc-t: 3.02s;
+}
+.ref-vc-sphere i:nth-child(14) {
+  --vc-x: 32.4px;
+  --vc-y: 66.7px;
+  --vc-s: 3.5px;
+  --vc-d: 2.37s;
+  --vc-o: 0.38;
+  --vc-t: 2.40s;
+}
+.ref-vc-sphere i:nth-child(15) {
+  --vc-x: 29.4px;
+  --vc-y: 77.5px;
+  --vc-s: 3.1px;
+  --vc-d: 0.84s;
+  --vc-o: 0.64;
+  --vc-t: 2.81s;
+}
+.ref-vc-sphere i:nth-child(16) {
+  --vc-x: 26.8px;
+  --vc-y: 95.9px;
+  --vc-s: 4.9px;
+  --vc-d: 0.05s;
+  --vc-o: 0.30;
+  --vc-t: 2.62s;
+}
+.ref-vc-sphere i:nth-child(17) {
+  --vc-x: 14.9px;
+  --vc-y: 81.0px;
+  --vc-s: 2.9px;
+  --vc-d: 1.47s;
+  --vc-o: 0.30;
+  --vc-t: 2.59s;
+}
+.ref-vc-sphere i:nth-child(18) {
+  --vc-x: 8.1px;
+  --vc-y: 89.1px;
+  --vc-s: 4.3px;
+  --vc-d: 0.21s;
+  --vc-o: 0.46;
+  --vc-t: 3.03s;
+}
+.ref-vc-sphere i:nth-child(19) {
+  --vc-x: 0.0px;
+  --vc-y: 78.4px;
+  --vc-s: 2.4px;
+  --vc-d: 2.34s;
+  --vc-o: 0.34;
+  --vc-t: 3.34s;
+}
+.ref-vc-sphere i:nth-child(20) {
+  --vc-x: -8.5px;
+  --vc-y: 93.1px;
+  --vc-s: 2.7px;
+  --vc-d: 2.46s;
+  --vc-o: 0.72;
+  --vc-t: 2.84s;
+}
+.ref-vc-sphere i:nth-child(21) {
+  --vc-x: -15.6px;
+  --vc-y: 85.1px;
+  --vc-s: 4.1px;
+  --vc-d: 1.58s;
+  --vc-o: 0.26;
+  --vc-t: 2.48s;
+}
+.ref-vc-sphere i:nth-child(22) {
+  --vc-x: -24.3px;
+  --vc-y: 87.0px;
+  --vc-s: 4.1px;
+  --vc-d: 1.54s;
+  --vc-o: 0.68;
+  --vc-t: 2.67s;
+}
+.ref-vc-sphere i:nth-child(23) {
+  --vc-x: -31.1px;
+  --vc-y: 82.0px;
+  --vc-s: 3.4px;
+  --vc-d: 1.74s;
+  --vc-o: 0.62;
+  --vc-t: 2.91s;
+}
+.ref-vc-sphere i:nth-child(24) {
+  --vc-x: -42.7px;
+  --vc-y: 88.0px;
+  --vc-s: 3.7px;
+  --vc-d: 2.70s;
+  --vc-o: 0.40;
+  --vc-t: 3.30s;
+}
+.ref-vc-sphere i:nth-child(25) {
+  --vc-x: -47.1px;
+  --vc-y: 78.2px;
+  --vc-s: 2.9px;
+  --vc-d: 2.72s;
+  --vc-o: 0.54;
+  --vc-t: 3.14s;
+}
+.ref-vc-sphere i:nth-child(26) {
+  --vc-x: -50.6px;
+  --vc-y: 69.3px;
+  --vc-s: 3.9px;
+  --vc-d: 2.01s;
+  --vc-o: 0.39;
+  --vc-t: 2.52s;
+}
+.ref-vc-sphere i:nth-child(27) {
+  --vc-x: -68.1px;
+  --vc-y: 77.9px;
+  --vc-s: 4.8px;
+  --vc-d: 2.55s;
+  --vc-o: 0.70;
+  --vc-t: 2.93s;
+}
+.ref-vc-sphere i:nth-child(28) {
+  --vc-x: -70.8px;
+  --vc-y: 68.0px;
+  --vc-s: 3.0px;
+  --vc-d: 2.20s;
+  --vc-o: 0.26;
+  --vc-t: 3.21s;
+}
+.ref-vc-sphere i:nth-child(29) {
+  --vc-x: -69.6px;
+  --vc-y: 56.1px;
+  --vc-s: 4.9px;
+  --vc-d: 2.08s;
+  --vc-o: 0.40;
+  --vc-t: 3.24s;
+}
+.ref-vc-sphere i:nth-child(30) {
+  --vc-x: -86.4px;
+  --vc-y: 58.1px;
+  --vc-s: 4.1px;
+  --vc-d: 1.61s;
+  --vc-o: 0.53;
+  --vc-t: 2.86s;
+}
+.ref-vc-sphere i:nth-child(31) {
+  --vc-x: -83.2px;
+  --vc-y: 46.1px;
+  --vc-s: 3.9px;
+  --vc-d: 1.55s;
+  --vc-o: 0.72;
+  --vc-t: 3.34s;
+}
+.ref-vc-sphere i:nth-child(32) {
+  --vc-x: -72.8px;
+  --vc-y: 32.6px;
+  --vc-s: 4.3px;
+  --vc-d: 1.91s;
+  --vc-o: 0.57;
+  --vc-t: 2.61s;
+}
+.ref-vc-sphere i:nth-child(33) {
+  --vc-x: -79.9px;
+  --vc-y: 27.9px;
+  --vc-s: 3.3px;
+  --vc-d: 1.71s;
+  --vc-o: 0.73;
+  --vc-t: 2.99s;
+}
+.ref-vc-sphere i:nth-child(34) {
+  --vc-x: -74.6px;
+  --vc-y: 19.2px;
+  --vc-s: 3.9px;
+  --vc-d: 0.15s;
+  --vc-o: 0.51;
+  --vc-t: 3.38s;
+}
+.ref-vc-sphere i:nth-child(35) {
+  --vc-x: -89.4px;
+  --vc-y: 15.1px;
+  --vc-s: 3.1px;
+  --vc-d: 2.36s;
+  --vc-o: 0.31;
+  --vc-t: 3.51s;
+}
+.ref-vc-sphere i:nth-child(36) {
+  --vc-x: -104.9px;
+  --vc-y: 8.8px;
+  --vc-s: 2.8px;
+  --vc-d: 1.29s;
+  --vc-o: 0.26;
+  --vc-t: 3.42s;
+}
+.ref-vc-sphere i:nth-child(37) {
+  --vc-x: -103.1px;
+  --vc-y: 0.0px;
+  --vc-s: 2.6px;
+  --vc-d: 1.55s;
+  --vc-o: 0.27;
+  --vc-t: 2.60s;
+}
+.ref-vc-sphere i:nth-child(38) {
+  --vc-x: -88.7px;
+  --vc-y: -7.5px;
+  --vc-s: 2.7px;
+  --vc-d: 0.56s;
+  --vc-o: 0.57;
+  --vc-t: 2.95s;
+}
+.ref-vc-sphere i:nth-child(39) {
+  --vc-x: -77.2px;
+  --vc-y: -13.1px;
+  --vc-s: 2.6px;
+  --vc-d: 1.75s;
+  --vc-o: 0.32;
+  --vc-t: 3.18s;
+}
+.ref-vc-sphere i:nth-child(40) {
+  --vc-x: -81.6px;
+  --vc-y: -21.0px;
+  --vc-s: 3.9px;
+  --vc-d: 0.55s;
+  --vc-o: 0.42;
+  --vc-t: 2.93s;
+}
+.ref-vc-sphere i:nth-child(41) {
+  --vc-x: -68.0px;
+  --vc-y: -23.8px;
+  --vc-s: 2.6px;
+  --vc-d: 0.56s;
+  --vc-o: 0.34;
+  --vc-t: 2.63s;
+}
+.ref-vc-sphere i:nth-child(42) {
+  --vc-x: -81.3px;
+  --vc-y: -36.4px;
+  --vc-s: 3.4px;
+  --vc-d: 0.09s;
+  --vc-o: 0.46;
+  --vc-t: 2.61s;
+}
+.ref-vc-sphere i:nth-child(43) {
+  --vc-x: -85.1px;
+  --vc-y: -47.2px;
+  --vc-s: 3.3px;
+  --vc-d: 2.00s;
+  --vc-o: 0.56;
+  --vc-t: 3.36s;
+}
+.ref-vc-sphere i:nth-child(44) {
+  --vc-x: -66.3px;
+  --vc-y: -44.6px;
+  --vc-s: 3.0px;
+  --vc-d: 0.08s;
+  --vc-o: 0.28;
+  --vc-t: 3.38s;
+}
+.ref-vc-sphere i:nth-child(45) {
+  --vc-x: -75.6px;
+  --vc-y: -60.9px;
+  --vc-s: 2.9px;
+  --vc-d: 0.01s;
+  --vc-o: 0.69;
+  --vc-t: 2.89s;
+}
+.ref-vc-sphere i:nth-child(46) {
+  --vc-x: -56.7px;
+  --vc-y: -54.4px;
+  --vc-s: 3.0px;
+  --vc-d: 2.46s;
+  --vc-o: 0.68;
+  --vc-t: 2.49s;
+}
+.ref-vc-sphere i:nth-child(47) {
+  --vc-x: -56.9px;
+  --vc-y: -65.1px;
+  --vc-s: 3.4px;
+  --vc-d: 0.90s;
+  --vc-o: 0.60;
+  --vc-t: 3.32s;
+}
+.ref-vc-sphere i:nth-child(48) {
+  --vc-x: -43.1px;
+  --vc-y: -59.1px;
+  --vc-s: 3.0px;
+  --vc-d: 1.50s;
+  --vc-o: 0.42;
+  --vc-t: 2.76s;
+}
+.ref-vc-sphere i:nth-child(49) {
+  --vc-x: -37.1px;
+  --vc-y: -61.6px;
+  --vc-s: 2.4px;
+  --vc-d: 1.44s;
+  --vc-o: 0.57;
+  --vc-t: 2.65s;
+}
+.ref-vc-sphere i:nth-child(50) {
+  --vc-x: -34.2px;
+  --vc-y: -70.4px;
+  --vc-s: 2.8px;
+  --vc-d: 1.34s;
+  --vc-o: 0.49;
+  --vc-t: 3.19s;
+}
+.ref-vc-sphere i:nth-child(51) {
+  --vc-x: -25.4px;
+  --vc-y: -66.9px;
+  --vc-s: 3.0px;
+  --vc-d: 1.77s;
+  --vc-o: 0.37;
+  --vc-t: 2.69s;
+}
+.ref-vc-sphere i:nth-child(52) {
+  --vc-x: -19.9px;
+  --vc-y: -71.2px;
+  --vc-s: 2.0px;
+  --vc-d: 2.02s;
+  --vc-o: 0.28;
+  --vc-t: 3.60s;
+}
+.ref-vc-sphere i:nth-child(53) {
+  --vc-x: -14.9px;
+  --vc-y: -81.4px;
+  --vc-s: 2.4px;
+  --vc-d: 0.53s;
+  --vc-o: 0.65;
+  --vc-t: 2.74s;
+}
+.ref-vc-sphere i:nth-child(54) {
+  --vc-x: -8.0px;
+  --vc-y: -87.4px;
+  --vc-s: 3.5px;
+  --vc-d: 2.44s;
+  --vc-o: 0.71;
+  --vc-t: 3.48s;
+}
+.ref-vc-sphere i:nth-child(55) {
+  --vc-x: -0.0px;
+  --vc-y: -71.6px;
+  --vc-s: 2.6px;
+  --vc-d: 0.64s;
+  --vc-o: 0.70;
+  --vc-t: 3.59s;
+}
+.ref-vc-sphere i:nth-child(56) {
+  --vc-x: 7.7px;
+  --vc-y: -85.0px;
+  --vc-s: 4.0px;
+  --vc-d: 1.63s;
+  --vc-o: 0.56;
+  --vc-t: 2.81s;
+}
+.ref-vc-sphere i:nth-child(57) {
+  --vc-x: 17.0px;
+  --vc-y: -92.6px;
+  --vc-s: 2.9px;
+  --vc-d: 0.64s;
+  --vc-o: 0.45;
+  --vc-t: 3.34s;
+}
+.ref-vc-sphere i:nth-child(58) {
+  --vc-x: 24.6px;
+  --vc-y: -88.0px;
+  --vc-s: 3.4px;
+  --vc-d: 0.45s;
+  --vc-o: 0.25;
+  --vc-t: 3.22s;
+}
+.ref-vc-sphere i:nth-child(59) {
+  --vc-x: 34.1px;
+  --vc-y: -89.9px;
+  --vc-s: 4.7px;
+  --vc-d: 2.00s;
+  --vc-o: 0.50;
+  --vc-t: 3.33s;
+}
+.ref-vc-sphere i:nth-child(60) {
+  --vc-x: 32.2px;
+  --vc-y: -66.2px;
+  --vc-s: 2.8px;
+  --vc-d: 1.66s;
+  --vc-o: 0.35;
+  --vc-t: 2.52s;
+}
+.ref-vc-sphere i:nth-child(61) {
+  --vc-x: 36.5px;
+  --vc-y: -60.7px;
+  --vc-s: 4.0px;
+  --vc-d: 0.17s;
+  --vc-o: 0.35;
+  --vc-t: 2.71s;
+}
+.ref-vc-sphere i:nth-child(62) {
+  --vc-x: 56.9px;
+  --vc-y: -78.0px;
+  --vc-s: 5.0px;
+  --vc-d: 1.71s;
+  --vc-o: 0.66;
+  --vc-t: 3.34s;
+}
+.ref-vc-sphere i:nth-child(63) {
+  --vc-x: 45.4px;
+  --vc-y: -51.9px;
+  --vc-s: 4.6px;
+  --vc-d: 2.69s;
+  --vc-o: 0.47;
+  --vc-t: 3.23s;
+}
+.ref-vc-sphere i:nth-child(64) {
+  --vc-x: 51.7px;
+  --vc-y: -49.7px;
+  --vc-s: 4.7px;
+  --vc-d: 0.86s;
+  --vc-o: 0.55;
+  --vc-t: 2.79s;
+}
+.ref-vc-sphere i:nth-child(65) {
+  --vc-x: 55.8px;
+  --vc-y: -44.9px;
+  --vc-s: 2.7px;
+  --vc-d: 0.54s;
+  --vc-o: 0.55;
+  --vc-t: 2.48s;
+}
+.ref-vc-sphere i:nth-child(66) {
+  --vc-x: 75.0px;
+  --vc-y: -50.4px;
+  --vc-s: 2.7px;
+  --vc-d: 0.05s;
+  --vc-o: 0.37;
+  --vc-t: 3.13s;
+}
+.ref-vc-sphere i:nth-child(67) {
+  --vc-x: 84.3px;
+  --vc-y: -46.7px;
+  --vc-s: 3.4px;
+  --vc-d: 0.07s;
+  --vc-o: 0.56;
+  --vc-t: 3.21s;
+}
+.ref-vc-sphere i:nth-child(68) {
+  --vc-x: 83.4px;
+  --vc-y: -37.3px;
+  --vc-s: 3.6px;
+  --vc-d: 2.63s;
+  --vc-o: 0.66;
+  --vc-t: 2.91s;
+}
+.ref-vc-sphere i:nth-child(69) {
+  --vc-x: 88.5px;
+  --vc-y: -30.9px;
+  --vc-s: 3.1px;
+  --vc-d: 2.04s;
+  --vc-o: 0.48;
+  --vc-t: 2.68s;
+}
+.ref-vc-sphere i:nth-child(70) {
+  --vc-x: 89.6px;
+  --vc-y: -23.0px;
+  --vc-s: 4.1px;
+  --vc-d: 1.56s;
+  --vc-o: 0.29;
+  --vc-t: 2.88s;
+}
+.ref-vc-sphere i:nth-child(71) {
+  --vc-x: 86.4px;
+  --vc-y: -14.6px;
+  --vc-s: 3.6px;
+  --vc-d: 2.84s;
+  --vc-o: 0.42;
+  --vc-t: 3.44s;
+}
+.ref-vc-sphere i:nth-child(72) {
+  --vc-x: 99.4px;
+  --vc-y: -8.3px;
+  --vc-s: 3.1px;
+  --vc-d: 2.11s;
+  --vc-o: 0.50;
+  --vc-t: 3.30s;
+}
+
+/* ===== 语音讨论入口按钮（Composer 波形入口，复用 ref-mic-btn 按钮壳） ===== */
+
+.ref-mic-btn.ref-vc-entry {
+  cursor: pointer;
+  opacity: 1;
+  color: var(--void-fg-1);
+}
+
+.ref-mic-btn.ref-vc-entry:hover {
+  border-color: var(--void-border);
+  background: var(--void-bg-2);
+  color: var(--void-accent);
+}
+
+/* ===== Brief 卡（主对话流语音讨论收敛产物） ===== */
+
+/* 消息流尾部 Brief 卡插槽（与轮次容器同宽呼吸） */
+.ref-voice-brief-slot {
+  padding: 12px 0;
+}
+
+/* 卡片容器：主题表面 + 软描边 + 卡片投影 */
+.ref-vb-card {
+  margin: 0 auto;
+  max-width: 760px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  box-shadow: var(--void-shadow-soft);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 结束胶囊：卡片顶部时间胶囊（时长取元数据节） */
+.ref-vb-ended-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-ended-text {
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-vb-ended-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--void-fg-3);
+}
+
+/* 卡头：标题 + 溯源徽标 + 复制按钮 */
+.ref-vb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-vb-title {
+  font-size: var(--void-font-size-lg);
+  font-weight: 600;
+  color: var(--void-fg-0);
+}
+
+/* 溯源徽标：根问题变更 ×N（已确认） */
+.ref-vb-change-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--void-pill);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-change-confirmed {
+  color: var(--void-fg-3);
+}
+
+/* 已注入终态徽标 */
+.ref-vb-injected-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: var(--void-pill);
+  background: transparent;
+  border: 1px solid var(--void-status-success);
+  color: var(--void-status-success);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 复制按钮：行内 icon 按钮 */
+.ref-vb-copy-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-3);
+  cursor: pointer;
+  font-size: var(--void-font-size-md);
+}
+
+.ref-vb-copy-btn:hover {
+  background: var(--void-bg-2);
+  color: var(--void-fg-0);
+}
+
+/* 分节列表 */
+.ref-vb-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-vb-section {
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+}
+
+/* 节折叠头：标题 + 条目计数 + 箭头 */
+.ref-vb-section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  font-size: var(--void-font-size-md);
+}
+
+.ref-vb-section-head:hover {
+  color: var(--void-fg-0);
+}
+
+.ref-vb-section-title {
+  font-weight: 600;
+}
+
+/* 条目计数徽标 */
+.ref-vb-section-count {
+  min-width: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  border-radius: var(--void-pill);
+  background: var(--void-bg-3);
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+}
+
+/* 展开/收起箭头（› 旋转 90° 表展开） */
+.ref-vb-section-chev {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--void-fg-3);
+  transition: transform 0.15s var(--void-ease-out-expo);
+}
+
+.ref-vb-section-chev.is-open {
+  transform: rotate(90deg);
+}
+
+/* 节正文 */
+.ref-vb-body {
+  padding: 2px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-vb-body-text {
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* checkbox 行文案继承行高 */
+.ref-vb-body .ant-checkbox-wrapper {
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+}
+
+/* 元数据区：小字灰色键值行 */
+.ref-vb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 2px;
+}
+
+.ref-vb-meta-row {
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+}
+
+/* 底部动作区 */
+.ref-vb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* 动作按钮（ghost 壳） */
+.ref-vb-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-1);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--void-font-size-sm);
+}
+
+.ref-vb-action:hover:not(:disabled) {
+  border-color: var(--void-accent);
+  color: var(--void-accent);
+}
+
+/* 确认注入主按钮：accent 填充 */
+.ref-vb-action--primary {
+  border-color: transparent;
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+}
+
+.ref-vb-action--primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--void-accent);
+  color: var(--void-accent-contrast);
+  filter: brightness(1.08);
+}
+
+.ref-vb-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* 继续讨论文字链接 */
+.ref-vb-link {
+  margin-left: auto;
+  padding: 5px 6px;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--void-font-size-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ref-vb-link:hover {
+  color: var(--void-accent);
+}
+
+/* 注入失败红条 */
+.ref-vb-error {
+  padding: 6px 10px;
+  border: 1px solid var(--void-status-danger);
+  border-radius: var(--void-radius-sm);
+  color: var(--void-status-danger-text);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 会议记录 Modal 内嵌只读区 */
+.ref-vb-transcript {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.ref-vb-transcript-pre {
+  margin: 0;
+  font-family: var(--void-code-font-family);
+  font-size: var(--void-code-font-size-px);
+  line-height: 1.6;
+  color: var(--void-fg-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ref-vb-transcript-empty {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
 }
 
 .ref-settings-panel--session-transfer .ref-settings-section {

@@ -231,4 +231,24 @@ describe('ChatComposer 语音输入', () => {
     const { getByRole } = renderComposer(<ChatComposer {...buildProps()} />);
     expect(getByRole('alert').textContent).toContain('未授权麦克风');
   });
+
+  it('语音讨论入口按钮：onOpenVoiceDiscussion 传入时渲染且点击回调', () => {
+    const onOpenVoiceDiscussion = jest.fn();
+    const { container } = renderComposer(
+      <ChatComposer {...buildProps({ onOpenVoiceDiscussion })} />,
+    );
+    const entry = container.querySelector<HTMLButtonElement>(
+      '[data-role="composer-voice-discussion-btn"]',
+    );
+    expect(entry).not.toBeNull();
+    fireEvent.click(entry as HTMLButtonElement);
+    expect(onOpenVoiceDiscussion).toHaveBeenCalledTimes(1);
+  });
+
+  it('语音讨论入口按钮：回调缺省时不渲染', () => {
+    const { container } = renderComposer(<ChatComposer {...buildProps()} />);
+    expect(
+      container.querySelector('[data-role="composer-voice-discussion-btn"]'),
+    ).toBeNull();
+  });
 });
