@@ -117,7 +117,7 @@ export async function preprocessImageForSend(
   if (!raw || raw.length === 0) {
     return { ok: false, kind: 'decode_failed', detail: 'empty buffer' };
   }
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(raw).metadata();
   } catch (err) {

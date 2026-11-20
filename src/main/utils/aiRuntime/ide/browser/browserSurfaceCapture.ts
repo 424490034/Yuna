@@ -2,7 +2,7 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import {
   BROWSER_SCREENSHOT_MAX_EDGE,
   buildBrowserPointerFrame,
@@ -74,7 +74,7 @@ export async function prepareBrowserScreenshot(
   input: BrowserScreenshotPrepareInput,
 ): Promise<BrowserScreenshotPrepareResult> {
   const cap = Math.max(1, Math.floor(input.maxEdge ?? BROWSER_SCREENSHOT_MAX_EDGE));
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(input.bytes).metadata();
   } catch {
