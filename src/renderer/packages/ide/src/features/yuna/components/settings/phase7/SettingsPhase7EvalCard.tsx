@@ -178,7 +178,7 @@ export function SettingsPhase7EvalCard({ settings }: SettingsPhase7EvalCardProps
 				</div>
 			) : null}
 
-			{resultJson ? <pre className="ref-settings-agent-structured-value">{resultJson}</pre> : null}
+			{resultJson ? <pre className="ref-agent-structured-value">{resultJson}</pre> : null}
 		</div>
 	);
 }

@@ -23,6 +23,16 @@ jest.mock('../../../../../../../../src/hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 
+jest.mock('../../../../../../../../src/hooks/usePhase7Runtime', () => ({
+	usePhase7Runtime: () => ({
+		data: null,
+		error: null,
+		loading: false,
+		refresh: jest.fn(),
+		run: jest.fn(),
+	}),
+}));
+
 import { SettingsPhase7Panel } from '../SettingsPhase7Panel';
 
 /** 构造 Hook 返回值 */
@@ -174,5 +184,13 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 	it('字段校验错误就地展示', () => {
 		renderPanel(createState({ errors: { 'eval.maxCells': '不能大于 1000' } }));
 		expect(screen.getByText('不能大于 1000')).toBeInTheDocument();
+	});
+
+	it('展开运行时工具后挂载三个运行卡片', () => {
+		renderPanel(createState());
+		fireEvent.click(screen.getByRole('button', { name: '展开' }));
+		expect(screen.getByText('沙箱执行')).toBeInTheDocument();
+		expect(screen.getAllByText('Tiny 模型').length).toBeGreaterThan(1);
+		expect(screen.getByText('WebKit 宿主')).toBeInTheDocument();
 	});
 });

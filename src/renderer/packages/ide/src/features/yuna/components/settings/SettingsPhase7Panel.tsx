@@ -2,11 +2,14 @@
  * 七期能力设置面板：分区字段编辑、保存、重置与恢复默认。
  */
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { usePhase7Settings } from '../../../../../../../src/hooks/usePhase7Settings';
 import type { Phase7SettingValue } from '../../../../../../../src/services/phase7SettingsModel';
 import { SettingsPhase7Field } from './SettingsPhase7Field';
+import { SettingsPhase7EvalCard } from './phase7/SettingsPhase7EvalCard';
+import { SettingsPhase7TinyCard } from './phase7/SettingsPhase7TinyCard';
+import { SettingsPhase7WebkitCard } from './phase7/SettingsPhase7WebkitCard';
 
 /** 七期能力设置面板 */
 export function SettingsPhase7Panel() {
@@ -16,6 +19,7 @@ export function SettingsPhase7Panel() {
   const {
     sections,
     values,
+    normalized,
     errors,
     dirty,
     loading,
@@ -30,6 +34,13 @@ export function SettingsPhase7Panel() {
   } = usePhase7Settings({ auto: true });
   // 加载或保存期间禁用全部操作
   const busy = loading || saving;
+  // 运行时工具区域是否展开
+  const [runtimeToolsOpen, setRuntimeToolsOpen] = useState(false);
+
+  /** 切换运行时工具区域 */
+  const handleToggleRuntimeTools = useCallback(() => {
+    setRuntimeToolsOpen((prev) => !prev);
+  }, []);
 
   /** 同步单个字段值 */
   const handleValueChange = useCallback(
@@ -108,6 +119,30 @@ export function SettingsPhase7Panel() {
           </div>
         ) : null}
       </div>
+
+      <div className="ref-settings-agent-card">
+        <div className="ref-settings-agent-card-row">
+          <div className="ref-settings-agent-card-title">运行时工具</div>
+          <button
+            type="button"
+            className="ref-settings-agent-new-btn"
+            onClick={handleToggleRuntimeTools}
+          >
+            {runtimeToolsOpen ? '收起' : '展开'}
+          </button>
+        </div>
+        <p className="ref-settings-agent-card-desc">
+          按需展开沙箱执行、Tiny 模型与 WebKit 宿主检测，操作直接调用七期运行时 RPC。
+        </p>
+      </div>
+
+      {runtimeToolsOpen ? (
+        <>
+          <SettingsPhase7EvalCard settings={normalized} />
+          <SettingsPhase7TinyCard />
+          <SettingsPhase7WebkitCard />
+        </>
+      ) : null}
 
       {sections.map((section) => (
         <div key={section.key} className="ref-settings-agent-card">
