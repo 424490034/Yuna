@@ -1,11 +1,17 @@
 /**
- * 七期补充联调：Tiny 本地目录下载、专业工具任务与默认门禁。
+ * 七期补充联调：Tiny、专业工具、Research、浏览器模拟与默认门禁。
  */
 
 import path from 'node:path';
 import { dispatchPhase7RuntimeWithGate } from '../../src/main/utils/nodeServer/server/ideAsync/phase7Runtime/gatedDispatch';
 import type { Phase7RuntimeDomain } from '../../src/main/utils/nodeServer/server/ideAsync/phase7Runtime/types';
 import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../../src/shared/ide/capabilityPhase7Settings';
+import { createResearchCommandRunner, runResearchExecution } from '../../src/main/utils/aiRuntime/ide/research/researchExecutionCore';
+import { resolveResearchPolicy } from '../../src/main/utils/aiRuntime/ide/research/researchPolicyCore';
+import { probeBrowserEngineCapabilities } from '../../src/main/utils/aiRuntime/ide/browser/browserEngineCapabilityCore';
+import { selectBrowserEngine } from '../../src/main/utils/aiRuntime/ide/browser/browserEngineSelectionCore';
+import { runTernToolAction } from '../../src/main/utils/aiRuntime/ide/browser/browserTernToolCore';
+import type { TernSession } from '../../src/main/utils/aiRuntime/ide/browser/browserTernSessionCore';
 import { FIXTURE_MODEL_CONTENT, FIXTURE_MODEL_SHA256 } from './integration-live-fixtures';
 import {
   assert,
@@ -71,6 +77,48 @@ export async function runExtraCases(
     const cancelled = await rpc(context, 'proTools', 'cancel', { jobId });
     assert(JSON.stringify(dataOf(cancelled)).includes('cancel'), 'pro tool job not cancelled');
     return '专业工具任务提交与取消';
+  }));
+
+  cases.push(await runCase('research.run', async () => {
+    const policy = resolveResearchPolicy({
+      enabled: true,
+      allowedCommands: ['node'],
+      maxIterations: 5,
+      maxDurationMs: 60_000,
+    });
+    const result = await runResearchExecution({
+      policy,
+      cwd: repo,
+      commands: [{ command: 'node', args: ['-e', 'console.log("research-ok")'], label: 'fixture' }],
+      runner: createResearchCommandRunner(),
+      storage: { projectDir: repo },
+    });
+    assert(result.ok, `research stop reason: ${result.stopReason}`);
+    assert(String(result.outcomes[0]?.stdout).includes('research-ok'), 'research output missing');
+    return 'Research 真实命令、状态与存储';
+  }));
+
+  cases.push(await runCase('browser.engine.sim', async () => {
+    const capabilities = await probeBrowserEngineCapabilities({
+      probes: {
+        chromium: () => ({ available: true, version: 'sim-chromium' }),
+        webkit: () => ({ available: false, reason: 'sim-missing' }),
+      },
+    });
+    const selection = selectBrowserEngine({
+      requested: 'webkit',
+      capabilities,
+      allowFallback: true,
+    });
+    assert(selection.selected === 'chromium', 'browser fallback did not select chromium');
+    const fakeSession = {
+      snapshot: { targets: [], state: 'connected', reconnects: 0 },
+      status: async () => ({ connected: true, targetCount: 0 }),
+      close: () => undefined,
+    } as unknown as TernSession;
+    const tern = await runTernToolAction(fakeSession, { action: 'status' });
+    assert(tern.ok && tern.action === 'status', 'tern status action failed');
+    return '浏览器引擎回退与 Tern 工具分发模拟通过';
   }));
 
   cases.push(await runCase('feature.gates', async () => {

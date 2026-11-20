@@ -150,8 +150,8 @@ describe('phase7 manifest', () => {
     }
   });
 
-  it('WS-73/77 首切片标记为 partial', () => {
-    for (const id of ['phase7:WS-73', 'phase7:WS-77']) {
+  it('WS-73 首切片标记为 partial', () => {
+    for (const id of ['phase7:WS-73']) {
       const unit = PHASE7_UNITS.find((item) => item.id === id);
       expect(unit?.status).toBe('partial');
       expect(unit?.localCandidates.length).toBeGreaterThan(0);
