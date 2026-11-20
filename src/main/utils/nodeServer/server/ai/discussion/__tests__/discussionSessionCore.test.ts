@@ -158,6 +158,44 @@ beforeEach(() => {
   capturedHost = null;
 });
 
+describe('DiscussionSessionCore 广播归属注入（I2 多窗口）', () => {
+  it('start/state 广播统一附带 sessionId 归属', () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    expect(events).toHaveLength(1);
+    expect(expectState(events, 0).sessionId).toBe(sessionId);
+  });
+
+  it('handleSegment 主链广播（message/asr-final/state）均带该会话归属', async () => {
+    stubRunTurnDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    mockTranscribe.mockResolvedValue({ text: '用户问题', engine: 'local' });
+    await core.handleSegment(sessionId, 'seg-i2', Buffer.from('audio').toString('base64'));
+
+    // info 所有广播事件归属 = 发起会话 id
+    expect(events.length).toBeGreaterThan(1);
+    for (const evt of events) {
+      expect(evt.sessionId).toBe(sessionId);
+    }
+    expect(events.some((e) => e.type === 'asr-final' && e.segmentId === 'seg-i2')).toBe(true);
+    expect(events.some((e) => e.type === 'message' && e.message.id === 'seg-i2')).toBe(true);
+  });
+
+  it('多会话并存广播归属互不串扰', () => {
+    const { core, events } = makeCore();
+    const { sessionId: sidA } = core.start();
+    const { sessionId: sidB } = core.start();
+
+    // info 两次 start 各自广播一条 state，归属分别为 A/B
+    expect(events).toHaveLength(2);
+    expect(expectState(events, 0).sessionId).toBe(sidA);
+    expect(expectState(events, 1).sessionId).toBe(sidB);
+  });
+});
+
 describe('DiscussionSessionCore', () => {
   it('start → listening 快照正确（sessionId 格式/depth 2/elapsedSec≈0/初始 rail）', () => {
     const { core, events } = makeCore();

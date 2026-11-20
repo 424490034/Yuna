@@ -34,8 +34,11 @@ export default async function discussionEventsHandler(requestData: {
   const snapshotFrame: SnapshotFrame = { type: 'snapshot', state };
   res.write(`data: ${JSON.stringify(snapshotFrame)}\n\n`);
 
-  // info 订阅会话事件总线逐事件写出；已断开的连接不再写
+  // info 订阅会话事件总线逐事件写出；带归属 sessionId 且非本订阅会话的事件丢弃（多窗口按会话过滤），无归属放行兼容旧路径；已断开的连接不再写
   const unsubscribe = discussionEventBus.subscribe((evt: DiscussionEvent) => {
+    if (sessionId && typeof evt.sessionId === 'string' && evt.sessionId !== sessionId) {
+      return;
+    }
     if (res.writableEnded) {
       return;
     }

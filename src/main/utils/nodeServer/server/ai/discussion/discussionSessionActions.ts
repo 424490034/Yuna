@@ -25,8 +25,8 @@ export interface SessionActionResult {
 export interface SessionActionContext {
   /** 会话表（sessionId → 内部状态） */
   sessions: Map<string, DiscussionSessionState>;
-  /** 事件广播（透传事件总线） */
-  publish: (evt: DiscussionEvent) => void;
+  /** 事件广播（透传核心统一注入归属 sessionId 的入口） */
+  publish: (evt: DiscussionEvent, sessionId?: string) => void;
   /** 会话 state 广播（phase + elapsedSec） */
   broadcastState: (state: DiscussionSessionState) => void;
   /** 会话收敛完成后的资源清理（VAD 滑窗/让位冷却表项） */
@@ -81,10 +81,10 @@ export function confirmSessionPending(
     return;
   }
   pending.status = accept ? 'accepted' : 'rejected';
-  ctx.publish({ type: 'pending-change', change: pending });
+  ctx.publish({ type: 'pending-change', change: pending }, sessionId);
   if (accept) {
     state.rail = { ...state.rail, rootQuestion: pending.newQuestion };
-    ctx.publish({ type: 'rail', rail: state.rail });
+    ctx.publish({ type: 'rail', rail: state.rail }, sessionId);
   }
 }
 
@@ -144,18 +144,21 @@ async function runConverging(
     });
     brief.checkpointPath = checkpoint.dir;
   } catch (err) {
-    ctx.publish({
-      type: 'error',
-      code: 'checkpoint-error',
-      message: err instanceof Error ? err.message : String(err),
-    });
+    ctx.publish(
+      {
+        type: 'error',
+        code: 'checkpoint-error',
+        message: err instanceof Error ? err.message : String(err),
+      },
+      sessionId,
+    );
     brief.checkpointPath = '';
   }
   state.brief = brief;
   state.phase = 'brief-ready';
   // info M1：收敛完成后清理该会话的 VAD 滑窗与让位冷却表项
   ctx.onSessionClosed?.(sessionId);
-  ctx.publish({ type: 'brief-ready', brief });
+  ctx.publish({ type: 'brief-ready', brief }, sessionId);
   ctx.broadcastState(state);
   return brief;
 }
@@ -164,7 +167,7 @@ async function runConverging(
 export function interruptSession(ctx: SessionActionContext, state: DiscussionSessionState): void {
   state.ttsEpoch = state.ttsQueue.bumpEpoch();
   state.abortController?.abort();
-  ctx.publish({ type: 'interrupted', epoch: state.ttsEpoch });
+  ctx.publish({ type: 'interrupted', epoch: state.ttsEpoch }, state.sessionId);
   if (state.phase === 'agent-speaking') {
     state.phase = 'listening';
     ctx.broadcastState(state);
@@ -204,7 +207,7 @@ export async function handleSessionAttachment(
     createdAt: ctx.now(),
   };
   state.messages.push(message);
-  ctx.publish({ type: 'message', message });
+  ctx.publish({ type: 'message', message }, sessionId);
   // info 置 agent-speaking（回合开始即播报态）并启动回合
   state.phase = 'agent-speaking';
   state.abortController = new AbortController();

@@ -51,7 +51,7 @@ export class DiscussionSessionCore {
     };
     this.actionCtx = {
       sessions: this.sessions,
-      publish: (evt) => discussionEventBus.publish(evt),
+      publish: (evt, sessionId) => discussionEventBus.publish(sessionId === undefined ? evt : { ...evt, sessionId }),
       broadcastState: (state) => this.broadcastState(state),
       onSessionClosed: (sessionId) => this.clearVadEntries(sessionId),
     };
@@ -69,7 +69,7 @@ export class DiscussionSessionCore {
       rail: { focus: '', rootQuestion: UNLOCKED_ROOT_QUESTION, you: '', understanding: '', advice: '', persisted: false },
       pending: null,
       ttsEpoch: 0,
-      ttsQueue: new DiscussionTtsQueue((evt) => discussionEventBus.publish(evt), this.deps.synthesize),
+      ttsQueue: new DiscussionTtsQueue((evt) => discussionEventBus.publish({ ...evt, sessionId }), this.deps.synthesize),
       abortController: null,
       brief: null,
     };
@@ -103,7 +103,7 @@ export class DiscussionSessionCore {
       text = result.text.trim();
     } catch (err) {
       // info 转写异常：广播 asr-error 不抛出；endSession 已介入则不复活会话
-      discussionEventBus.publish({ type: 'asr-error', segmentId, message: err instanceof Error ? err.message : String(err) });
+      discussionEventBus.publish({ type: 'asr-error', segmentId, message: err instanceof Error ? err.message : String(err), sessionId });
       if (state.phase === 'finalizing') {
         state.phase = 'listening';
         this.broadcastState(state);
@@ -122,8 +122,8 @@ export class DiscussionSessionCore {
     }
     // info 入历史 + 广播 message + asr-final（C1：核心为历史唯一写入方，chat 去重跳过不会重复）
     state.messages.push({ id: segmentId, role: 'user', kind: 'text', text, createdAt: this.deps.now() });
-    discussionEventBus.publish({ type: 'message', message: state.messages[state.messages.length - 1]! });
-    discussionEventBus.publish({ type: 'asr-final', segmentId, text });
+    discussionEventBus.publish({ type: 'message', message: state.messages[state.messages.length - 1]!, sessionId });
+    discussionEventBus.publish({ type: 'asr-final', segmentId, text, sessionId });
     // info 置 agent-speaking（回合开始即播报态）并启动回合
     state.phase = 'agent-speaking';
     state.abortController = new AbortController();
@@ -214,9 +214,9 @@ export class DiscussionSessionCore {
     }
     return null;
   }
-  /** 构建回合宿主（chat.ts DiscussionTurnHost 形状适配；pending-change 由宿主拦截回写） */
+  /** 构建回合宿主（chat.ts DiscussionTurnHost 形状适配；pending-change 由宿主拦截回写；广播注入归属 sessionId） */
   private buildHost(state: DiscussionSessionState): DiscussionTurnHost {
-    return new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish(evt));
+    return new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish({ ...evt, sessionId: state.sessionId }));
   }
   /** 清理会话的 VAD 滑窗与让位冷却表项（收敛完成时调用，M1） */
   private clearVadEntries(sessionId: string): void {
@@ -238,11 +238,10 @@ export class DiscussionSessionCore {
   private readonly vadWindows = new Map<string, VadSlideWindow>();
   /** 让位冷却截止表（sessionId → 截止时间戳） */
   private readonly yieldUntilMap = new Map<string, number>();
-  /** 广播会话 state 事件（phase + elapsedSec） */
+  /** 广播会话 state 事件（phase + elapsedSec；归属取 state.sessionId） */
   private broadcastState(state: DiscussionSessionState): void {
-    discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: Math.floor((this.deps.now() - state.startedAt) / 1000) });
+    discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: Math.floor((this.deps.now() - state.startedAt) / 1000), sessionId: state.sessionId });
   }
-
   /** 上行附件：file 消息入历史并触发 LLM 回合（仅 listening 有效；逻辑在动作层） */
   handleAttachment(sessionId: string, name: string, content: string): void {
     void handleSessionAttachment({ ...this.actionCtx, runTurn: this.deps.runTurn, now: this.deps.now }, sessionId, name, content);

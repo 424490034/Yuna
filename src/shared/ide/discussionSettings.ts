@@ -109,8 +109,8 @@ export interface DiscussionSnapshot {
   modelLabel: string;
 }
 
-/** SSE 单通道事件 union */
-export type DiscussionEvent =
+/** SSE 单通道事件 union（每个变体交叉可选 sessionId 归属字段，多窗口按会话过滤用） */
+export type DiscussionEvent = (
   | { type: 'snapshot'; state: DiscussionSnapshot }
   | { type: 'state'; phase: DiscussionPhase; elapsedSec: number }
   | { type: 'asr-final'; segmentId: string; text: string }
@@ -123,7 +123,11 @@ export type DiscussionEvent =
   | { type: 'pending-change'; change: PendingFrameChange }
   | { type: 'message'; message: DiscussionMessage }
   | { type: 'brief-ready'; brief: DesignBrief }
-  | { type: 'error'; code: string; message: string };
+  | { type: 'error'; code: string; message: string }
+) & {
+  /** 事件归属会话 id（主进程广播时注入；缺省为无归属，订阅端不过滤） */
+  sessionId?: string;
+};
 
 /** SSE 事件的合法 type 字面量集合 */
 const DISCUSSION_EVENT_TYPES: readonly string[] = [

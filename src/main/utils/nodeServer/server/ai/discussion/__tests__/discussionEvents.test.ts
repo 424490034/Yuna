@@ -193,4 +193,53 @@ describe('discussionEventsHandler SSE 行为', () => {
     discussionEventBus.publish(makeStateEvent());
     expect(written.length).toBe(before);
   });
+
+  it('订阅 sessionId=A 后广播 B 会话事件不推送（I2 多窗口过滤）', async () => {
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq({ sessionId: 'disc-a' });
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    // info 外会话（disc-b）归属事件不推送给本连接
+    discussionEventBus.publish({ type: 'state', phase: 'agent-speaking', elapsedSec: 1, sessionId: 'disc-b' });
+
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe('snapshot');
+  });
+
+  it('订阅 sessionId=A 后广播 A 会话事件正常推送', async () => {
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq({ sessionId: 'disc-a' });
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    discussionEventBus.publish({ type: 'state', phase: 'agent-speaking', elapsedSec: 2, sessionId: 'disc-a' });
+
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ type: 'state', phase: 'agent-speaking', elapsedSec: 2 });
+  });
+
+  it('无归属事件放行（向后兼容旧广播路径）', async () => {
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq({ sessionId: 'disc-a' });
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    discussionEventBus.publish(makeStateEvent());
+
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(2);
+    expect(events[1].type).toBe('state');
+  });
+
+  it('无 sessionId 订阅不过滤：带归属事件也推送', async () => {
+    const { res, written } = makeMockRes();
+    const { req } = makeMockReq();
+    await discussionEventsHandler({ requestBody: req, responseBody: res } as Props);
+
+    discussionEventBus.publish({ type: 'state', phase: 'agent-speaking', elapsedSec: 3, sessionId: 'disc-x' });
+
+    const events = parseSseEvents(written);
+    expect(events).toHaveLength(2);
+    expect(events[1].type).toBe('state');
+  });
 });

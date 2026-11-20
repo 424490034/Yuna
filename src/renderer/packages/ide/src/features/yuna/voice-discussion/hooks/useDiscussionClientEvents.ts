@@ -66,8 +66,17 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
   };
 }
 
+/** 归属判定：事件带归属 sessionId 且与当前会话不一致时丢弃（无归属放行，兼容旧广播路径） */
+export function isForeignDiscussionEvent(evt: DiscussionEvent, currentSessionId: string): boolean {
+  return typeof evt.sessionId === 'string' && evt.sessionId !== currentSessionId;
+}
+
 /** 归约单个 SSE 事件到下一个核心状态（未知/不适用事件原样返回） */
 export function reduceDiscussionEvent(state: DiscussionCoreState, evt: DiscussionEvent): DiscussionCoreState {
+  // info 多窗口归属过滤：带归属且非本窗口会话的事件直接丢弃，防另一会话字幕/状态串流污染本窗口
+  if (isForeignDiscussionEvent(evt, state.snapshot?.sessionId ?? '')) {
+    return state;
+  }
   switch (evt.type) {
     // info 快照全量替换（骨架期首帧 state 可为 null，忽略）
     case 'snapshot':
@@ -196,9 +205,13 @@ export function useDiscussionChannel({
     [setCore, sessionIdRef, syncMuted],
   );
 
-  /** SSE 事件分发：播放器副作用 + 错误提示 + 核心 reducer */
+  /** SSE 事件分发：归属过滤 + 播放器副作用 + 错误提示 + 核心 reducer */
   const handleSseEvent = useCallback(
     (evt: DiscussionEvent): void => {
+      // info 多窗口归属过滤：外会话事件不进 reducer 也不触发播放器/提示副作用
+      if (isForeignDiscussionEvent(evt, sessionIdRef.current)) {
+        return;
+      }
       if (evt.type === 'tts-frame') {
         pushFrame(evt);
       } else if (evt.type === 'interrupted') {
@@ -209,7 +222,7 @@ export function useDiscussionChannel({
       }
       setCore((prev) => reduceDiscussionEvent(prev, evt));
     },
-    [pushFrame, setEpoch, stopAll, showError, setCore],
+    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef],
   );
 
   /** 首次渲染创建 SSE 客户端（事件回调捕获稳定引用） */
