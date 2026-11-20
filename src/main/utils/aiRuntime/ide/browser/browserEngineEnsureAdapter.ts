@@ -16,6 +16,15 @@ import { detectDefaultBrowser } from './browserRelayBrowser';
 import { isBrowserRelayExtensionInstalled } from './browserRelayCore';
 import { probeWebkitHost } from './browserWebkitCore';
 import {
+  ensureWebkitInstalled,
+  type WebkitEnsureInstallResult,
+} from './browserWebkitEnsureInstallCore';
+import type {
+  BrowserEnsureEngineGate,
+  BrowserEnsureEngineGateInput,
+  EnsureEngineFailure,
+} from './browserEnsureEngineGateTypes';
+import {
   probeTernCapability,
   type TernCapability,
   type TernProbeInput,
@@ -124,42 +133,30 @@ export async function resolveBrowserEngineSelection(
   return { capabilities, selection };
 }
 
-/** 开窗入口失败结果（结构兼容开窗结果，避免反向依赖） */
-export interface EnsureEngineFailure {
-  /** 固定为失败 */
-  ok: false;
-  /** 未新建窗口 */
-  opened: false;
-  /** 无可用 webview */
-  hasWebview: false;
-  /** 错误码 */
-  error: string;
-  /** 选中的引擎 */
-  engine?: BrowserEngineKind;
-  /** 用户可见说明 */
-  engineExplanation?: string;
+/** 构造固定引擎的成功装饰器 */
+function engineDecorator(
+  engine: BrowserEngineKind,
+  explanation?: string,
+): BrowserEnsureEngineGate['decorate'] {
+  return <T extends object>(result: T) => ({
+    ...result,
+    engine,
+    ...(explanation ? { engineExplanation: explanation } : {}),
+  });
 }
 
-/** 开窗入口引擎门禁 */
-export interface BrowserEnsureEngineGate {
-  /** 阻止开窗时的失败结果 */
-  failure?: EnsureEngineFailure;
-  /** 把引擎信息写入开窗结果 */
-  decorate<T extends object>(
-    result: T,
-  ): T & { engine?: BrowserEngineKind; engineExplanation?: string };
-}
-
-/** 开窗入口引擎门禁输入 */
-export interface BrowserEnsureEngineGateInput {
-  /** 调用方请求的引擎 */
-  engine?: BrowserEngineKind;
-  /** 是否允许显式回退 */
-  allowFallback?: boolean;
-  /** 可选探测输入覆盖 */
-  probeInputs?: BrowserEngineProbeInputs;
-  /** 可选回退顺序覆盖 */
-  fallbackOrder?: readonly BrowserEngineKind[];
+/** 把 WebKit 安装结果转换为显式开窗失败 */
+function webkitInstallFailure(
+  result: WebkitEnsureInstallResult,
+): EnsureEngineFailure {
+  return {
+    ok: false,
+    opened: false,
+    hasWebview: false,
+    error: `browser-engine-install-${result.status}: ${result.detail ?? 'webkit install did not complete'}`,
+    engine: 'webkit',
+    engineExplanation: `requested engine webkit is not available; install ${result.status}.`,
+  };
 }
 
 /** 打开开窗入口引擎门禁；未请求引擎时直接放行 */
@@ -177,6 +174,21 @@ export async function openBrowserEnsureEngineGate(
     ...(input.probeInputs ? { probeInputs: input.probeInputs } : {}),
     ...(input.fallbackOrder ? { fallbackOrder: input.fallbackOrder } : {}),
   });
+  /** WebKit 安装钩子仅在显式请求 webkit 且调用方提供时生效 */
+  const webkitInstall = input.engine === 'webkit' ? input.webkitInstall : undefined;
+  if (webkitInstall) {
+    /** 安装或更新后的 WebKit 状态 */
+    const installed = await ensureWebkitInstalled(webkitInstall);
+    if (installed.ok) {
+      return {
+        decorate: engineDecorator(
+          'webkit',
+          `requested engine webkit is available after ${installed.status}.`,
+        ),
+      };
+    }
+    return { failure: webkitInstallFailure(installed), decorate: passthrough };
+  }
   if (!selection.selected) {
     return {
       failure: {
@@ -204,17 +216,14 @@ export async function openBrowserEnsureEngineGate(
   }
   /** 已确认可用的开窗引擎 */
   const selectedEngine = selection.selected;
-  return {
-    decorate: <T extends object>(result: T) => ({
-      ...result,
-      engine: selectedEngine,
-      ...(selection.explanation
-        ? { engineExplanation: selection.explanation }
-        : {}),
-    }),
-  };
+  return { decorate: engineDecorator(selectedEngine, selection.explanation) };
 }
 
+export type {
+  BrowserEnsureEngineGate,
+  BrowserEnsureEngineGateInput,
+  EnsureEngineFailure,
+} from './browserEnsureEngineGateTypes';
 export {
   resolveTernBrowserApi,
   resolveTernWireClient,
