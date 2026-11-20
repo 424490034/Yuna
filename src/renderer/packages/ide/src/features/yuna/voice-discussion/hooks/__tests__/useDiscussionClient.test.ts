@@ -393,6 +393,45 @@ describe('useDiscussionClient', () => {
     expect(audioFetch).toHaveBeenCalledTimes(2);
   });
 
+  it('sendVad 上行携带最近 asr-final 文本与时间戳（M7 backchannel 让位）', async () => {
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    const es = FakeEventSource.instances[0];
+    emit(es, { type: 'asr-final', segmentId: 'seg-1', text: '好的' });
+    act(() => {
+      result.current.sendVad(0.5);
+    });
+    expect(audioFetch).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'vad', sessionId: 'sess-1', level: 0.5, lastText: '好的' }),
+    });
+    const firstCall = (audioFetch.mock.calls[0]?.[0] as { data: { lastTextTs: number; ts: number } }).data;
+    expect(firstCall.lastTextTs).toBe(firstCall.ts);
+    expect(typeof firstCall.lastTextTs).toBe('number');
+    // info 节流后再次上行：lastText 仍携带最近转写
+    act(() => {
+      jest.advanceTimersByTime(120);
+      result.current.sendVad(0.6);
+    });
+    expect(audioFetch).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ type: 'vad', sessionId: 'sess-1', level: 0.6, lastText: '好的' }),
+    });
+    jest.useRealTimers();
+  });
+
+  it('sendVad 无 asr-final 时不携带 lastText 字段', async () => {
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useDiscussionClient());
+    await startSession(result);
+    act(() => {
+      result.current.sendVad(0.5);
+    });
+    const call = audioFetch.mock.calls[0]?.[0] as { data: Record<string, unknown> };
+    expect(call.data.type).toBe('vad');
+    expect(call.data.lastText).toBeUndefined();
+    jest.useRealTimers();
+  });
+
   it('agent-speaking 时 recorder 打断模式置 true；onLevel 仅此时上行 vad', async () => {
     const { result } = renderHook(() => useDiscussionClient());
     await startSession(result);

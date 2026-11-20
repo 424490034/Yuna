@@ -1,5 +1,5 @@
 /**
- * DiscussionSessionCore 会话核心测试（task 7 + 审查修复轮）
+ * DiscussionSessionCore 会话核心测试（task 7 + 审查修复轮 + M7 backchannel 让位）
  *
  * @jest-environment node
  *
@@ -21,6 +21,7 @@
  * - I1：pending-change 回写 state.pending 且 confirmPending 命中
  * - I2：转写挂起时 endSession 竞态守卫（会话不复活）
  * - M1/M2/M4：收敛幂等复用、VAD 表项清理、快照拷贝
+ * - M7：backchannel lastText 让位（3s 窗口内短应答不打断，超窗/长文本正常打断）
  */
 
 import type { DiscussionEvent } from '../../../../../../../shared/ide/discussionSettings';
@@ -111,6 +112,11 @@ function hot(core: DiscussionSessionCore, sessionId: string, ts: number): boolea
 /** 推一帧 cold VAD */
 function cold(core: DiscussionSessionCore, sessionId: string, ts: number): boolean {
   return core.handleVadFrame(sessionId, 0.01, ts);
+}
+
+/** 推一帧 hot VAD（带渲染层最近转写文本，M7 backchannel 让位裁决用） */
+function hotB(core: DiscussionSessionCore, sessionId: string, ts: number, lastText: string, lastTextTs: number): boolean {
+  return core.handleVadFrame(sessionId, 0.2, ts, { lastText, lastTextTs });
 }
 
 /** 进入 agent-speaking 中间态（回合挂起） */
@@ -758,5 +764,96 @@ describe('DiscussionSessionCore', () => {
     const snap2 = core.getSnapshot(sessionId);
     expect(snap2.rail.rootQuestion).toBe('未锁定');
     expect(snap2.pending?.status).toBe('pending');
+  });
+
+  it('M7 backchannel：lastText 为让位词且 <3s 时窗口达标不打断并进入让位冷却', async () => {
+    stubRunTurnDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+    const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
+    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+
+    // info 连续 hot 帧窗口达标（0/100/260），lastText=好的 产生于 0，触发帧 260 距其 260ms < 3s → 让位不打断
+    hotB(core, sessionId, 0, '好的', 0);
+    hotB(core, sessionId, 100, '好的', 0);
+    expect(hotB(core, sessionId, 260, '好的', 0)).toBe(false);
+    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore);
+    expect(events.some((e) => e.type === 'interrupted')).toBe(false);
+    expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
+
+    // info 让位后进入 1.5s 冷却（yieldUntil=1760）：冷却期内窗口达标也不打断
+    // info lastText 产生于 -3000（超 3s 窗）排除 backchannel 干扰，纯验证冷却路径
+    hotB(core, sessionId, 1200, '好的', -3000);
+    hotB(core, sessionId, 1300, '好的', -3000);
+    expect(hotB(core, sessionId, 1460, '好的', -3000)).toBe(false);
+    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore);
+
+    resolve();
+    await pending;
+  });
+
+  it('M7 超窗：lastText 距今超过 3s 时让位词不再生效照常打断', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
+    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+
+    // info lastText 产生于 -4000（距今 4260ms > 3s）→ 让位词失效，窗口达标正常打断
+    hotB(core, sessionId, 0, '好的', -4000);
+    hotB(core, sessionId, 100, '好的', -4000);
+    expect(hotB(core, sessionId, 260, '好的', -4000)).toBe(true);
+    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore + 1);
+
+    resolve();
+    await pending;
+  });
+
+  it('M7 非让位词：lastText 为正常语句时不让位照常打断', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
+    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+
+    // info lastText 为完整语句（非让位词）且在 3s 窗口内 → 窗口达标正常打断
+    hotB(core, sessionId, 0, '我觉得这个方案需要再讨论一下', 0);
+    hotB(core, sessionId, 100, '我觉得这个方案需要再讨论一下', 0);
+    expect(hotB(core, sessionId, 260, '我觉得这个方案需要再讨论一下', 0)).toBe(true);
+    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore + 1);
+
+    resolve();
+    await pending;
+  });
+
+  it('M7 边界：让位词恰在 3s 窗口内让位，恰满 3s 打断', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 首回合正常打断进入冷却（yieldUntil=260+1500=1760）
+    const a = await enterAgentSpeaking(core, sessionId);
+    hot(core, sessionId, 0);
+    hot(core, sessionId, 100);
+    expect(hot(core, sessionId, 260)).toBe(true);
+    a.resolve();
+    await a.pending;
+
+    // info 让位词差 10ms 满 3s（diff 2990 < 3000）→ 让位；帧间隔 100/160 均 ≤180 冷隙且跨度 260 ≥250 确认窗
+    // info 让位后进入冷却（yieldUntil=3220+1500=4720）
+    const b = await enterAgentSpeaking(core, sessionId);
+    hotB(core, sessionId, 2960, '嗯', 230);
+    hotB(core, sessionId, 3060, '嗯', 230);
+    expect(hotB(core, sessionId, 3220, '嗯', 230)).toBe(false);
+    b.resolve();
+    await b.pending;
+
+    // info 恰满 3s（diff 3020 不满足 <3s）→ 正常打断；lastTextTs 提前到 2100 保证 diff ≥3000
+    const c = await enterAgentSpeaking(core, sessionId);
+    hotB(core, sessionId, 4860, '嗯', 2100);
+    hotB(core, sessionId, 4960, '嗯', 2100);
+    expect(hotB(core, sessionId, 5120, '嗯', 2100)).toBe(true);
+    c.resolve();
+    await c.pending;
   });
 });

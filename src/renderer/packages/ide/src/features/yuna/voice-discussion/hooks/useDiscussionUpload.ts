@@ -1,6 +1,7 @@
 /**
- * 语音讨论音频上行 hook：采音段上传（stt）/ 打断能量上行（vad，节流）/ 静音上行（mute）。
- * 分段缓存按 segmentId 保存最近 N 段 wavBase64（FIFO 淘汰），供识别失败重试重传。
+ * 语音讨论音频上行 hook：采音段上传（stt）/ 打断能量上行（vad，节流，携带最近转写文本）/ 静音上行（mute）。
+ * 分段缓存按 segmentId 保存最近 N 段 wavBase64（FIFO 淘汰），供识别失败重试重传；
+ * vad 帧附 lastText/lastTextTs 供主进程 backchannel 让位裁决（M7）。
  */
 
 import { useCallback, useMemo, useRef } from 'react';
@@ -23,6 +24,8 @@ export interface DiscussionUploadApi {
   sendVad: (rms: number) => void;
   /** 静音上行 */
   sendMute: (muted: boolean) => Promise<void>;
+  /** 记录最近一次用户转写（vad 上行附带给主进程让位裁决） */
+  setLastText: (text: string) => void;
   /** 重置段序号与缓存（开新会话 / 关闭时调用） */
   resetUpload: () => void;
 }
@@ -51,6 +54,8 @@ export function useDiscussionUpload({ sessionIdRef, showError }: UseDiscussionUp
   const segmentSeqRef = useRef(0);
   /** 最近一次 VAD 上行时间戳（节流） */
   const lastVadTsRef = useRef(0);
+  /** 最近一次用户转写文本 + 产生时刻（vad 上行附带，backchannel 让位裁决） */
+  const lastTextRef = useRef<{ text: string; ts: number } | null>(null);
 
   /** 上传一段采音（segmentId 本地递增，缓存最近 5 段） */
   const uploadSegment = useCallback(
@@ -90,7 +95,7 @@ export function useDiscussionUpload({ sessionIdRef, showError }: UseDiscussionUp
     [sessionIdRef],
   );
 
-  /** 打断能量上行（≥100ms 节流） */
+  /** 打断能量上行（≥100ms 节流；携带最近转写文本供主进程 backchannel 让位） */
   const sendVad = useCallback(
     (rms: number): void => {
       const sessionId = sessionIdRef.current;
@@ -102,10 +107,27 @@ export function useDiscussionUpload({ sessionIdRef, showError }: UseDiscussionUp
         return;
       }
       lastVadTsRef.current = now;
-      void runAudioRef.current({ data: { type: 'vad', sessionId, level: rms, ts: now } });
+      const last = lastTextRef.current;
+      void runAudioRef.current({
+        data: {
+          type: 'vad',
+          sessionId,
+          level: rms,
+          ts: now,
+          ...(last ? { lastText: last.text, lastTextTs: last.ts } : {}),
+        },
+      });
     },
     [sessionIdRef],
   );
+
+  /** 记录最近一次用户转写文本（asr-final 到达时调用） */
+  const setLastText = useCallback((text: string): void => {
+    if (!text) {
+      return;
+    }
+    lastTextRef.current = { text, ts: Date.now() };
+  }, []);
 
   /** 静音上行（失败转错误提示，不回滚本地静音态） */
   const sendMute = useCallback(
@@ -128,12 +150,13 @@ export function useDiscussionUpload({ sessionIdRef, showError }: UseDiscussionUp
     segmentSeqRef.current = 0;
     segmentCacheRef.current.clear();
     lastVadTsRef.current = 0;
+    lastTextRef.current = null;
   }, []);
 
   // info 稳定 API 对象：内部回调均为 useCallback 稳定引用，包裹后 upload 身份跨渲染不变，
   // 保证 actionsContext 与会话指令 action 身份稳定
   return useMemo(
-    () => ({ uploadSegment, retrySegment, sendVad, sendMute, resetUpload }),
-    [uploadSegment, retrySegment, sendVad, sendMute, resetUpload],
+    () => ({ uploadSegment, retrySegment, sendVad, sendMute, setLastText, resetUpload }),
+    [uploadSegment, retrySegment, sendVad, sendMute, setLastText, resetUpload],
   );
 }

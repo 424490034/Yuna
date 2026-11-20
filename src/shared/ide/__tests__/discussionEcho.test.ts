@@ -10,7 +10,7 @@
  * - 输出为新数组，不修改入参
  */
 
-import { DiscussionEchoCanceller } from '../discussionEcho';
+import { DiscussionEchoCanceller, DISCUSSION_NLMS_MU } from '../discussionEcho';
 
 /** 帧长度（采样点） */
 const FRAME_LEN = 256;
@@ -138,5 +138,18 @@ describe('DiscussionEchoCanceller', () => {
     expect(out).not.toBe(mic);
     expect(Array.from(mic)).toEqual(Array.from(micCopy));
     expect(Array.from(ref)).toEqual(Array.from(refCopy));
+  });
+
+  it('μ=0.2（采音链接线参数）：纯回声多帧后仍收敛到低残差', () => {
+    const canceller = new DiscussionEchoCanceller(256, DISCUSSION_NLMS_MU);
+    const frames = makeEchoFrames(60);
+    let inputEnergy = 0;
+    let residualEnergy = 0;
+    for (const { mic, ref } of frames) {
+      inputEnergy += energy(mic);
+      residualEnergy += energy(canceller.process(mic, ref));
+    }
+    // info 低步长收敛稍慢但 60 帧后残差同样显著低于输入
+    expect(residualEnergy).toBeLessThan(inputEnergy * 0.1);
   });
 });

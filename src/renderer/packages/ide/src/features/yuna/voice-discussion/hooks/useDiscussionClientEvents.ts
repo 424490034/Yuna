@@ -170,6 +170,8 @@ export interface UseDiscussionChannelParams {
   stopAll: () => void;
   /** 错误提示 */
   showError: (message: string) => void;
+  /** asr-final 旁路（记录最近用户转写文本，backchannel 让位上行用） */
+  onAsrFinal?: (evt: DiscussionEvent) => void;
 }
 
 /** 订阅通道 hook 返回 */
@@ -191,6 +193,7 @@ export function useDiscussionChannel({
   setEpoch,
   stopAll,
   showError,
+  onAsrFinal,
 }: UseDiscussionChannelParams): DiscussionChannelApi {
   /** SSE 客户端（生命周期内复用，connect 幂等） */
   const sseRef = useRef<ReturnType<typeof createDiscussionSseClient> | null>(null);
@@ -205,7 +208,7 @@ export function useDiscussionChannel({
     [setCore, sessionIdRef, syncMuted],
   );
 
-  /** SSE 事件分发：归属过滤 + 播放器副作用 + 错误提示 + 核心 reducer */
+  /** SSE 事件分发：归属过滤 + 播放器副作用 + 错误提示 + 核心 reducer + asr-final 旁路 */
   const handleSseEvent = useCallback(
     (evt: DiscussionEvent): void => {
       // info 多窗口归属过滤：外会话事件不进 reducer 也不触发播放器/提示副作用
@@ -219,10 +222,12 @@ export function useDiscussionChannel({
         stopAll();
       } else if (evt.type === 'error') {
         showError(evt.message);
+      } else if (evt.type === 'asr-final') {
+        onAsrFinal?.(evt);
       }
       setCore((prev) => reduceDiscussionEvent(prev, evt));
     },
-    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef],
+    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef, onAsrFinal],
   );
 
   /** 首次渲染创建 SSE 客户端（事件回调捕获稳定引用） */

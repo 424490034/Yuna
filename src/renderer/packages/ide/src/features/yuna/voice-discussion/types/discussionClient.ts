@@ -123,6 +123,10 @@ export interface DiscussionAudioBody {
   ts?: number;
   /** 静音（mute 必填） */
   muted?: boolean;
+  /** 渲染层最近一次转写文本（vad 可选，backchannel 让位裁决用） */
+  lastText?: string;
+  /** 该文本产生时间戳（vad 携带 lastText 时必带） */
+  lastTextTs?: number;
 }
 
 /** 分段缓存容量（FIFO 淘汰，供识别失败重试） */

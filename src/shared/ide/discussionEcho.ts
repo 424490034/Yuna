@@ -1,8 +1,11 @@
 // info 语音讨论 NLMS 回声消除纯算法类（渲染层采音链与主进程共用，零依赖主进程模块）
 // info 标准归一化最小均方（NLMS）：以扬声器参考信号自适应滤除麦克风中的回声分量
 
-/** NLMS 自适应步长（权衡收敛速度与失调） */
-const NLMS_MU = 0.5;
+/** NLMS 默认步长（偏保守，接线场景可覆盖；过大易失调过小收敛慢） */
+const NLMS_DEFAULT_MU = 0.5;
+
+/** 语音讨论采音链接线用步长（低失调优先，外放回声残余压制） */
+export const DISCUSSION_NLMS_MU = 0.2;
 
 /** 归一化分母防零项（避免参考信号静默期除零） */
 const NLMS_EPS = 1e-6;
@@ -13,6 +16,9 @@ const NLMS_EPS = 1e-6;
 export class DiscussionEchoCanceller {
   /** tap 长度（自适应滤波器阶数） */
   private readonly taps: number;
+
+  /** 自适应步长 */
+  private readonly mu: number;
 
   /** 参考信号环形缓冲（最近 taps 个参考样本，head 指向最新样本位置） */
   private x: Float32Array;
@@ -26,9 +32,10 @@ export class DiscussionEchoCanceller {
   /** 双讲冻结标记（true 时权重不更新） */
   private frozen: boolean;
 
-  /** 构造：tap 长度默认 256（对应 16k 采样下 16ms 回声路径） */
-  constructor(tapLength = 256) {
+  /** 构造：tap 长度默认 256（对应 16k 采样下 16ms 回声路径）；μ 默认 0.5，采音链接线传 0.2 */
+  constructor(tapLength = 256, mu = NLMS_DEFAULT_MU) {
     this.taps = Math.max(1, tapLength);
+    this.mu = mu;
     this.x = new Float32Array(this.taps);
     this.head = 0;
     this.w = new Float32Array(this.taps);
@@ -55,7 +62,7 @@ export class DiscussionEchoCanceller {
       const e = mic[i]! - y;
       // info 未冻结时按 NLMS 更新权重（双讲保护：近端语音期间系数不被带偏）
       if (!this.frozen) {
-        const step = (NLMS_MU * e) / (xEnergy + NLMS_EPS);
+        const step = (this.mu * e) / (xEnergy + NLMS_EPS);
         for (let k = 0; k < this.taps; k += 1) {
           const xk = this.x[(this.head - k + this.taps) % this.taps]!;
           this.w[k] = this.w[k]! + step * xk;

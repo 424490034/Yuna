@@ -11,6 +11,7 @@ import { transcribeSegment } from './sttEngines';
 import { loadDiscussionVoiceSettings } from './discussionVoiceLoader';
 import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussionSessionHost';
 import { VadSlideWindow, YIELD_MS } from './discussionSessionVad';
+import { isBackchannel } from '../../../../../../shared/ide/discussionBackchannel';
 import { confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, interruptSession, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
 /** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
@@ -24,6 +25,17 @@ export interface DiscussionSessionDeps {
   /** 墙钟（测试可注入固定时间源） */
   now?: () => number;
 }
+
+/** VAD 上行携带的渲染层最近转写信息（backchannel 让位裁决用） */
+export interface VadLastTextInfo {
+  /** 最近一次 asr-final 文本 */
+  lastText: string;
+  /** 该文本产生时间戳（毫秒） */
+  lastTextTs: number;
+}
+
+/** backchannel 让位窗口（毫秒）：最近转写为短应答且距今小于该值时 VAD 不打断 */
+export const BACKCHANNEL_WINDOW_MS = 3000;
 /** 生成会话 id（disc-<时间戳>-<随机串>） */
 function generateSessionId(): string {
   return `disc-${Date.now()}-${randomUUID().slice(0, 6)}`;
@@ -142,7 +154,7 @@ export class DiscussionSessionCore {
     }
   }
   /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断 */
-  handleVadFrame(sessionId: string, level: number, ts: number): boolean {
+  handleVadFrame(sessionId: string, level: number, ts: number, lastTextInfo?: VadLastTextInfo): boolean {
     const state = this.sessions.get(sessionId);
     if (!state || state.phase !== 'agent-speaking' || state.muted || ts < this.vadYieldUntil(sessionId)) {
       return false;
@@ -150,10 +162,21 @@ export class DiscussionSessionCore {
     if (!this.vadWindow(sessionId).feed(level, ts)) {
       return false;
     }
+    // info M7 backchannel 让位：触发前若最近转写为短应答（嗯/对/好等）且距今 <3s，视为哼声附和不打断并进入让位冷却
+    if (lastTextInfo && this.isRecentBackchannel(ts, lastTextInfo)) {
+      this.yieldUntilMap.set(sessionId, ts + YIELD_MS);
+      this.vadWindow(sessionId).reset();
+      return false;
+    }
     interruptSession(this.actionCtx, state);
     // info 触发后进入让位冷却
     this.yieldUntilMap.set(sessionId, ts + YIELD_MS);
     return true;
+  }
+
+  /** 是否为 3s 窗口内的短应答让位帧（让位词 + 距该文本产生 <3s） */
+  private isRecentBackchannel(ts: number, info: VadLastTextInfo): boolean {
+    return info.lastText.length > 0 && isBackchannel(info.lastText) && ts - info.lastTextTs < BACKCHANNEL_WINDOW_MS;
   }
   /** 调整麦克风静音（muted 时 VAD 上行无效） */
   setMuted(sessionId: string, muted: boolean): void {

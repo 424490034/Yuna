@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DiscussionPhase, PendingFrameChange } from '../../../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionPhase, PendingFrameChange } from '../../../../../../../../shared/ide/discussionSettings';
 import { useDiscussionAudio } from './useDiscussionAudio';
 import { useDiscussionRecorder, type DiscussionRecorderState } from './useDiscussionRecorder';
 import {
@@ -99,23 +99,33 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     [upload],
   );
 
-  /** 采音 hook（组合，不重复实现其逻辑） */
-  const recorder = useDiscussionRecorder({ onSegment, onLevel });
+  /** 用户转写到达 → 记录最近文本（vad 上行附带给主进程 backchannel 让位裁决） */
+  const onAsrFinal = useCallback(
+    (evt: DiscussionEvent): void => {
+      if (evt.type === 'asr-final') {
+        upload.setLastText(evt.text);
+      }
+    },
+    [upload],
+  );
+
+  /** TTS 播放器（薄壳，副作用转发；getRefFrame 供采音链 NLMS 取扬声器参考帧） */
+  const { speaking, progressSentenceId, pushFrame, stopAll, setEpoch, getRefFrame } = useDiscussionAudio();
+
+  /** 采音 hook（组合，不重复实现其逻辑；注入播放侧参考帧供 NLMS 消回声） */
+  const recorder = useDiscussionRecorder({ onSegment, onLevel, getRefFrame });
   /** 采音 hook 最新实例镜像（指令/静音同步读取） */
   const recorderRef = useRef<DiscussionRecorderState>(recorder);
   recorderRef.current = recorder;
   /** 打断模式切换（稳定引用，effect 依赖） */
   const { setInterruptMode } = recorder;
 
-  /** TTS 播放器（薄壳，副作用转发） */
-  const { speaking, progressSentenceId, pushFrame, stopAll, setEpoch } = useDiscussionAudio();
-
   /** 核心状态重置为 idle 全空（start 清旧 / close 全清共用） */
   const resetCore = useCallback((): void => {
     setCore(INITIAL_CORE_STATE);
   }, []);
 
-  /** SSE 订阅通道（客户端实例 + 事件分发 + 快照应用） */
+  /** SSE 订阅通道（客户端实例 + 事件分发 + 快照应用；onAsrFinal 旁路记录最近用户转写） */
   const channel = useDiscussionChannel({
     setCore,
     sessionIdRef,
@@ -124,6 +134,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     setEpoch,
     stopAll,
     showError,
+    onAsrFinal,
   });
 
   /** 指令 hook 上下文（状态与通道能力注入） */

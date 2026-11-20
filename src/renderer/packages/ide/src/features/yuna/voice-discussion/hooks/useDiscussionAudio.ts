@@ -22,6 +22,8 @@ export interface DiscussionAudioState {
   stopAll: () => void;
   /** 更新世代（SSE interrupted 事件时由客户端调用；低于 currentEpoch 的帧丢弃） */
   setEpoch: (epoch: number) => void;
+  /** 取当前播放时刻的扬声器参考帧（NLMS 回声消除用；无播放回 null） */
+  getRefFrame: () => Float32Array | null;
 }
 
 /** 语音讨论 TTS 播放器 hook */
@@ -65,6 +67,11 @@ export function useDiscussionAudio(): DiscussionAudioState {
     [ensurePlayer],
   );
 
+  /** 取当前播放时刻的扬声器参考帧（未创建播放器回 null，不触发惰性创建） */
+  const getRefFrame = useCallback((): Float32Array | null => {
+    return playerRef.current?.getRefFrame() ?? null;
+  }, []);
+
   /** 卸载清理：dispose（stopAll + close AudioContext） */
   useEffect(() => {
     return () => {
@@ -73,5 +80,5 @@ export function useDiscussionAudio(): DiscussionAudioState {
     };
   }, []);
 
-  return { speaking, progressSentenceId, pushFrame, stopAll, setEpoch };
+  return { speaking, progressSentenceId, pushFrame, stopAll, setEpoch, getRefFrame };
 }

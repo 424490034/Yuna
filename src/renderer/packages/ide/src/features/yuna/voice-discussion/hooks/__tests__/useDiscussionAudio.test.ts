@@ -1,10 +1,11 @@
 /**
- * useDiscussionAudio 测试：单帧起播、链式调度、epoch 拒线、解码竞态丢弃、stopAll、连败降级 audio 队列、降级 error/play 拒绝恢复、speaking 翻转、卸载清理。
+ * useDiscussionAudio 测试：单帧起播、链式调度、epoch 拒线、解码竞态丢弃、stopAll、连败降级 audio 队列、降级 error/play 拒绝恢复、speaking 翻转、卸载清理、getRefFrame 参考帧切片。
  * jsdom 无真实 Web Audio，AudioContext / BufferSource / audio 元素全部用替身注入。
  */
 import { act, renderHook } from '@testing-library/react';
 
 import { useDiscussionAudio } from '../useDiscussionAudio';
+import { DISCUSSION_FRAME_SAMPLES } from '../../utils/audioResampler';
 
 /** 当前 AudioContext 时间（测试可控） */
 let ctxTime = 100;
@@ -24,12 +25,24 @@ const createdAudios: FakeAudio[] = [];
 /** play() 拒绝一次性开关（置位后下一次 play 返回 rejected promise） */
 let audioPlayRejectOnce = false;
 
-/** AudioBuffer 替身（仅 duration 参与调度计算） */
+/** AudioBuffer 替身（duration 参与调度计算；channelData 供参考帧切片） */
 class FakeBuffer {
   /** 音频时长（秒） */
   duration: number;
-  constructor(duration: number) {
+  /** 声道数据（0..duration×采样率 样本，默认静音可注入正弦） */
+  channelData: Float32Array;
+  constructor(duration: number, fill?: (index: number) => number) {
     this.duration = duration;
+    this.channelData = new Float32Array(Math.max(1, Math.round(duration * 16000)));
+    if (fill) {
+      for (let i = 0; i < this.channelData.length; i += 1) {
+        this.channelData[i] = fill(i);
+      }
+    }
+  }
+  /** 声道数据读取（Web Audio AudioBuffer 形状） */
+  getChannelData(): Float32Array {
+    return this.channelData;
   }
 }
 
@@ -77,6 +90,8 @@ class FakeAudio {
 class FakeAudioContext {
   /** 目的地节点占位 */
   destination = {};
+  /** 采样率（16k，与采音链一致，参考帧偏移换算用） */
+  sampleRate = 16000;
   constructor() {
     createdContexts.push(this);
   }
@@ -320,5 +335,63 @@ describe('useDiscussionAudio', () => {
     unmount();
     expect(createdSources[0].stopped).toBe(true);
     expect(createdContexts[0].close).toHaveBeenCalled();
+  });
+
+  it('getRefFrame：未播放时回 null，起播后按 currentTime-startAt 切参考帧', async () => {
+    // info 恒值 0.5 填充声道数据，切片结果可直接按偏移断言
+    decodeImpl.mockResolvedValue(new FakeBuffer(1, () => 0.5) as unknown as AudioBuffer);
+    const { result } = renderHook(() => useDiscussionAudio());
+    // info 未播放：getRefFrame 回 null
+    expect(result.current.getRefFrame()).toBeNull();
+    await pushAndFlush(result.current, frame(0, 1));
+    const source = createdSources[0]!;
+    expect(source.startedAt).toBeCloseTo(100.02, 6);
+    // info 播放进度 0（此刻=起播时刻）：切片应为 buffer 头部 1024 样本
+    ctxTime = 100.02;
+    const refAtStart = result.current.getRefFrame();
+    expect(refAtStart).not.toBeNull();
+    expect(refAtStart).toHaveLength(DISCUSSION_FRAME_SAMPLES);
+    expect(refAtStart![0]).toBeCloseTo(0.5, 6);
+    // info 播放推进 0.1s（1600 样本）：切片偏移 1600
+    ctxTime = 100.12;
+    const refMid = result.current.getRefFrame();
+    expect(refMid![0]).toBeCloseTo(0.5, 6);
+    // info 播放进度超出 buffer 尾部（1s 时长，此刻=101.03 > 101.02）：回 null
+    ctxTime = 101.03;
+    expect(result.current.getRefFrame()).toBeNull();
+    // info 播完回调后（source 出集合）：回 null
+    ctxTime = 100.12;
+    act(() => {
+      source.onended?.();
+    });
+    expect(result.current.getRefFrame()).toBeNull();
+  });
+
+  it('getRefFrame：多句链式取当前播放句；stopAll 后回 null', async () => {
+    // info 两句不同填充值（第一句 0.1 / 第二句 0.9）区分当前句切片来源
+    decodeImpl.mockResolvedValueOnce(new FakeBuffer(2, () => 0.1) as unknown as AudioBuffer);
+    decodeImpl.mockResolvedValueOnce(new FakeBuffer(2, () => 0.9) as unknown as AudioBuffer);
+    const { result } = renderHook(() => useDiscussionAudio());
+    await pushAndFlush(result.current, frame(0, 1));
+    await pushAndFlush(result.current, frame(0, 2));
+    const first = createdSources[0]!;
+    const second = createdSources[1]!;
+    // info 第一句起播 100.02 时长 2s；此刻推进到 101.5（第一句播放中）：切片值 0.1
+    ctxTime = 101.5;
+    expect(result.current.getRefFrame()![0]).toBeCloseTo(0.1, 6);
+    // info 此刻推进到 102.5（第二句播放中 102.02 起播）：切片值 0.9
+    ctxTime = 102.5;
+    expect(result.current.getRefFrame()![0]).toBeCloseTo(0.9, 6);
+    // info 第一句 onended 迟到触发不影响第二句参考帧
+    act(() => {
+      first.onended?.();
+    });
+    expect(result.current.getRefFrame()![0]).toBeCloseTo(0.9, 6);
+    // info stopAll 清队：回 null
+    act(() => {
+      result.current.stopAll();
+    });
+    expect(result.current.getRefFrame()).toBeNull();
+    expect(second.stopped).toBe(true);
   });
 });

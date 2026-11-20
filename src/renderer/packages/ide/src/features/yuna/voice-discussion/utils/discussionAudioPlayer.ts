@@ -30,6 +30,9 @@ interface SentenceBuffer {
   finalSeq: number;
 }
 
+/** 采音帧长（样本数；与 voice-discussion/audioResampler 聚帧一致，参考帧按此长度切片） */
+const REF_FRAME_SAMPLES = 1024;
+
 /** base64 列表按 seq 顺序拼接为单一二进制（多帧整句解码输入） */
 function joinBase64Frames(base64List: string[]): ArrayBuffer {
   const parts = base64List.map((base64) => {
@@ -67,6 +70,9 @@ export class DiscussionAudioPlayer {
   private prevEnd = 0;
   /** 已调度的 Web Audio 源集合（stopAll 遍历停止） */
   private readonly webSources = new Set<AudioBufferSourceNode>();
+
+  /** 播放参考表（source → AudioBuffer + 起播/结束时刻，getRefFrame 按当前时刻选播放中句切片） */
+  private readonly playRefs = new Map<AudioBufferSourceNode, { buffer: AudioBuffer; startAt: number; endAt: number }>();
   /** decodeAudioData 连败计数 */
   private decodeFailCount = 0;
   /** 粘滞降级标记（降级后不再回到 Web Audio） */
@@ -118,13 +124,52 @@ export class DiscussionAudioPlayer {
     this.prevEnd = startAt + buffer.duration;
     source.onended = () => {
       this.webSources.delete(source);
+      this.playRefs.delete(source);
       this.fallback.tryPlay();
       this.refreshSpeaking();
     };
     this.webSources.add(source);
+    this.playRefs.set(source, { buffer, startAt, endAt: startAt + buffer.duration });
     this.callbacks.onProgressSentence(sentenceId);
     this.refreshSpeaking();
     source.start(startAt);
+  }
+
+  /**
+   * 取当前播放时刻的扬声器参考帧（16k f32 定长切片）；
+   * 无播放/已播完/未初始化回 null（采音链直通不过 NLMS）
+   */
+  getRefFrame(): Float32Array | null {
+    const ctx = this.ctx;
+    if (!ctx || this.playRefs.size === 0) {
+      return null;
+    }
+    const now = ctx.currentTime;
+    // info 选此刻正在播放的句（startAt ≤ now < endAt）；多句链式时恰好一条命中，提前调度未起播的跳过
+    let active: { buffer: AudioBuffer; startAt: number; endAt: number } | null = null;
+    for (const entry of this.playRefs.values()) {
+      if (now >= entry.startAt && now < entry.endAt) {
+        active = entry;
+        break;
+      }
+    }
+    if (!active) {
+      return null;
+    }
+    // info 播放进度换算样本偏移；偏移非法（sampleRate 缺失等异常环境）回 null 直通
+    const offset = Math.round((now - active.startAt) * ctx.sampleRate);
+    const durationSamples = Math.round((active.endAt - active.startAt) * ctx.sampleRate);
+    if (!Number.isFinite(offset) || offset < 0 || offset >= durationSamples) {
+      return null;
+    }
+    const channel = active.buffer.getChannelData(0);
+    const available = Math.min(REF_FRAME_SAMPLES, channel.length - offset);
+    if (available <= 0) {
+      return null;
+    }
+    const out = new Float32Array(REF_FRAME_SAMPLES);
+    out.set(channel.subarray(offset, offset + available));
+    return out;
   }
 
   /** 解码整句（多帧按 seq 顺序拼接字节）并调度 */
@@ -231,6 +276,7 @@ export class DiscussionAudioPlayer {
       }
     }
     this.webSources.clear();
+    this.playRefs.clear();
     this.pending.clear();
     this.decodingCount = 0;
     this.prevEnd = 0;
