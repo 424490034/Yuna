@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-19T17:39:06.647Z",
+  "generatedAt": "2026-11-20T00:31:06.007Z",
   "git": {
-    "commit": "245626dd5",
+    "commit": "edff2c9cb",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1534,7 +1534,9 @@
         "src/main/utils/aiRuntime/ide/eval/__tests__/jsToolBridgeRuntime.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/jsPrelude.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalSessionCore.test.ts",
-        "src/main/utils/aiRuntime/ide/eval/__tests__/evalSecurityLimits.test.ts"
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalSecurityLimits.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalSettingsCore.test.ts",
+        "src/main/utils/aiRuntime/ide/eval/__tests__/evalSettingsSession.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1566,7 +1568,9 @@
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernWireCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitLifecycleCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernOperationsCore.test.ts",
-        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernSessionCore.test.ts"
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernSessionCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1593,7 +1597,9 @@
         "src/main/utils/aiRuntime/ide/proTools/__tests__/markitRenderCore.test.ts",
         "src/main/utils/aiRuntime/ide/proTools/__tests__/proToolAdaptersCore.test.ts",
         "src/main/utils/aiRuntime/ide/proTools/__tests__/stencilAnnotationCore.test.ts",
-        "src/main/utils/aiRuntime/ide/proTools/__tests__/markitFileCore.test.ts"
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/markitFileCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterExtractCore.test.ts",
+        "src/main/utils/aiRuntime/ide/proTools/__tests__/sharpshooterConsolidateCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1622,7 +1628,9 @@
         "src/main/utils/aiRuntime/ide/launch/__tests__/launchBrokerCore.test.ts",
         "src/main/utils/aiRuntime/ide/launch/__tests__/launchRegistryCore.test.ts",
         "src/main/utils/subprocess/__tests__/subprocessWorkerPoolCore.test.ts",
-        "src/main/utils/subprocess/__tests__/subprocessWorkerPoolLifecycle.test.ts"
+        "src/main/utils/subprocess/__tests__/subprocessWorkerPoolLifecycle.test.ts",
+        "src/main/utils/subprocess/__tests__/subprocessSecurityCore.test.ts",
+        "src/main/utils/subprocess/__tests__/subprocessSecurityWorker.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1672,7 +1680,9 @@
         "src/main/utils/aiRuntime/ide/predict/__tests__/predictDaemonCore.test.ts",
         "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelDownloadCore.test.ts",
         "src/main/utils/aiRuntime/ide/predict/__tests__/predictHistoryCore.test.ts",
-        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelManagerList.test.ts"
+        "src/main/utils/aiRuntime/ide/tiny/__tests__/tinyModelManagerList.test.ts",
+        "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightWorkspaceCore.test.ts",
+        "src/main/utils/aiRuntime/ide/spotlight/__tests__/spotlightQueryCore.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1699,7 +1709,9 @@
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceServiceCore.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsWorkspaceBackendCore.test.ts",
         "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskWorkspacePrepare.test.ts",
-        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskWorkspaceLifecycle.test.ts"
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskWorkspaceLifecycle.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCore.test.ts",
+        "src/main/utils/aiRuntime/ide/ovnfs/__tests__/ovnfsTaskRegistryCleanup.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
