@@ -37,6 +37,8 @@ export interface EvalSessionToolOptions {
   approval?: EvalApprovalCallback;
   // 审批账本
   ledger?: EvalApprovalLedger;
+  // 审批有效期
+  approvalTtlMs?: number;
   // 默认单次调用超时
   defaultTimeoutMs?: number;
   // 最大并发工具调用数

@@ -59,7 +59,9 @@ export function prepareSessionTools(options: EvalSessionOptions): PreparedSessio
   if (!options.tools) {
     return { bridge: null, ledger: null, ownsLedger: false };
   }
-  const ledger = options.tools.ledger ?? createEvalApprovalLedger();
+  const ledger = options.tools.ledger ?? createEvalApprovalLedger({
+    ttlMs: options.tools.approvalTtlMs,
+  });
   const policy = options.tools.policy ?? createEvalToolPolicy();
   const bridge = createEvalToolBridge({
     registry: options.tools.registry,
