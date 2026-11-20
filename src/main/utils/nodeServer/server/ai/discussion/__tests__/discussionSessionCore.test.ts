@@ -1,4 +1,4 @@
-/**
+﻿/**
  * DiscussionSessionCore 会话核心测试（task 7 + 审查修复轮 + M7 backchannel 让位）
  *
  * @jest-environment node
@@ -9,7 +9,7 @@
  * - 转写空文本回 listening
  * - 转写抛错 asr-error 广播
  * - 非 listening/muted 时 handleSegment 忽略
- * - VAD 滑窗打断（ttsEpoch 递增 + abort + interrupted 广播）
+ * - VAD 滑窗打断（epoch 递增 + abort + interrupted 广播）
  * - VAD 让位冷却期内不触发
  * - setMuted 后 VAD 无效
  * - confirmPending accepted 更新 rail + 广播
@@ -218,7 +218,6 @@ describe('DiscussionSessionCore', () => {
     expect(snap.messages).toEqual([]);
     expect(snap.muted).toBe(false);
     expect(snap.epoch).toBe(0);
-    expect(snap.ttsEpoch).toBe(0);
     expect(snap.brief).toBeNull();
     expect(snap.pending).toBeNull();
     expect(snap.rail.rootQuestion).toBe('未锁定');
@@ -315,7 +314,7 @@ describe('DiscussionSessionCore', () => {
     const { sessionId } = core.start();
 
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
-    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+    const epochBefore = core.getSnapshot(sessionId).epoch;
 
     // info 单帧 hot 不触发
     expect(hot(core, sessionId, 0)).toBe(false);
@@ -326,7 +325,7 @@ describe('DiscussionSessionCore', () => {
     expect(fired).toBe(true);
 
     // info 打断后果：epoch+1、abort 被调、interrupted 广播、回 listening
-    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore + 1);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
     expect(capturedHost?.getAbortSignal()?.aborted).toBe(true);
     const interrupted = events.find((e): e is Extract<DiscussionEvent, { type: 'interrupted' }> => e.type === 'interrupted');
     expect(interrupted?.epoch).toBe(epochBefore + 1);
@@ -442,7 +441,8 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
     expect(core.getSnapshot(sessionId).brief?.markdown).toBe(brief.markdown);
     expect(events.some((e) => e.type === 'brief-ready' && e.brief === brief)).toBe(true);
-    expect(core.isActive(sessionId)).toBe(false);
+    // info I3：brief-ready 会话可恢复（isActive 语义变更：继续讨论入口）
+    expect(core.isActive(sessionId)).toBe(true);
 
     // info 重复结束幂等：返回同一 brief
     await expect(core.endSession(sessionId)).resolves.toEqual(brief);
@@ -514,7 +514,7 @@ describe('DiscussionSessionCore', () => {
     const snap1 = core.getSnapshot(s1.sessionId);
     expect(snap1.muted).toBe(false);
     expect(snap1.depth).toBe(2);
-    expect(snap1.ttsEpoch).toBe(0);
+    expect(snap1.epoch).toBe(0);
 
     resolve();
     await pending;
@@ -766,18 +766,202 @@ describe('DiscussionSessionCore', () => {
     expect(snap2.pending?.status).toBe('pending');
   });
 
+  it('I3：endSession 后 resume 返回该会话快照（phase brief-ready），isActive 为 true', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    await core.endSession(sessionId);
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+
+    // info resume 查询：brief-ready 会话纳入可恢复集合，返回其快照（不变相）
+    const snap = core.getLatestActiveSnapshot();
+    expect(snap?.sessionId).toBe(sessionId);
+    expect(snap?.phase).toBe('brief-ready');
+    expect(snap?.brief).not.toBeNull();
+    expect(core.isActive(sessionId)).toBe(true);
+    // info 快照不变相：查询后仍是 brief-ready
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+  });
+
+  it('I3：再次 resume（继续讨论）phase 回 listening 且消息历史与 brief 保留', async () => {
+    stubRunTurnDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    const internals = core as unknown as { sessions: Map<string, DiscussionSessionState> };
+    internals.sessions.get(sessionId)!.messages.push({ id: 'u1', role: 'user', kind: 'text', text: '历史消息', createdAt: 1 });
+    const brief = await core.endSession(sessionId);
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+
+    const res = core.resumeSession(sessionId);
+    expect(res.sessionId).toBe(sessionId);
+    expect(res.phase).toBe('listening');
+    // info 历史与 brief 保留（继续讨论可延续上下文，brief 供复用）
+    const snap = core.getSnapshot(sessionId);
+    expect(snap.phase).toBe('listening');
+    expect(snap.messages.map((m) => m.text)).toEqual(['历史消息']);
+    expect(snap.brief?.markdown).toBe(brief.markdown);
+    // info resume 广播 listening state 归属该会话
+    const lastState = events.filter((e) => e.type === 'state').at(-1);
+    expect(lastState).toMatchObject({ type: 'state', phase: 'listening', sessionId });
+  });
+
+  it('I3：多会话 resume 取最近的会话（listening 优先于更早的 brief-ready）', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const s1 = core.start();
+    const s2 = core.start();
+    await core.endSession(s1.sessionId);
+
+    // info 最近会话 s2 为 listening：resume 命中 s2 而非更早的 brief-ready s1
+    const snap = core.getLatestActiveSnapshot();
+    expect(snap?.sessionId).toBe(s2.sessionId);
+    expect(snap?.phase).toBe('listening');
+  });
+
+  it('I3：不存在会话 resumeSession 抛错；converging 不参与 resume 查询', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    expect(() => core.resumeSession('disc-none')).toThrow('会话不存在');
+    // info converging 在途不抢恢复位
+    void core.endSession(sessionId);
+    expect(core.getLatestActiveSnapshot()).toBeNull();
+    await flushMicro(5);
+    expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
+  });
+
+  it('M1：start 超限淘汰最老的非活跃会话（9 个 brief-ready 后 Map ≤8 且淘汰最老）', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const ids: string[] = [];
+    for (let i = 0; i < 9; i += 1) {
+      const { sessionId } = core.start();
+      ids.push(sessionId);
+      await core.endSession(sessionId);
+    }
+    const internals = core as unknown as { sessions: Map<string, DiscussionSessionState> };
+    expect(internals.sessions.size).toBeLessThanOrEqual(8);
+    // info 淘汰的是最老会话（ids[0]），最新 8 个保留
+    expect(internals.sessions.has(ids[0]!)).toBe(false);
+    expect(internals.sessions.has(ids[1]!)).toBe(true);
+    for (let i = 1; i < 9; i += 1) {
+      expect(internals.sessions.has(ids[i]!)).toBe(true);
+    }
+  });
+
+  it('M1：活跃会话不被淘汰（1 个 listening + 8 个 brief-ready 共 9 个时 listening 保留）', async () => {
+    stubRunTurnDone();
+    const { core } = makeCore();
+    const active = core.start();
+    for (let i = 0; i < 8; i += 1) {
+      const { sessionId } = core.start();
+      await core.endSession(sessionId);
+    }
+    const internals = core as unknown as { sessions: Map<string, DiscussionSessionState> };
+    expect(internals.sessions.size).toBeLessThanOrEqual(8);
+    // info 活跃（listening）会话保留，最老 brief-ready 被淘汰
+    expect(internals.sessions.has(active.sessionId)).toBe(true);
+  });
+
+  it('M3：播 2 句后打断 → 历史追加 assistant 消息（spokenUntilSentence=2 且文本含前 2 句）', async () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    mockTranscribe.mockResolvedValue({ text: '开始话题', engine: 'local' });
+    // info 合成替身：前 2 句 resolve（已播），第 3 句挂起（合成中残句）
+    let synthCalls = 0;
+    mockSynthesize.mockImplementation(() => {
+      synthCalls += 1;
+      if (synthCalls <= 2) {
+        return Promise.resolve({ audio: Buffer.from(`audio-${synthCalls}`, 'utf8'), mime: 'audio/mp3' });
+      }
+      return new Promise<{ audio: Buffer; mime: string }>(() => undefined);
+    });
+
+    // info 回合挂起：经宿主入队 3 句（drain 串行合成前 2 句）
+    const { resolve, pending } = makePendingTurn();
+    const running = core.handleSegment(sessionId, 'seg-m3', 'audio');
+    await flushMicro(10);
+    const host = capturedHost;
+    if (!host) {
+      throw new Error('runTurn 未捕获宿主');
+    }
+    host.getTtsQueue().enqueue('第一句。', host.getTtsEpoch());
+    host.getTtsQueue().enqueue('第二句。', host.getTtsEpoch());
+    host.getTtsQueue().enqueue('第三句。', host.getTtsEpoch());
+    await flushMicro(10);
+    // info 前 2 句已合成播报，第 3 句仍在途
+    expect(mockSynthesize).toHaveBeenCalledTimes(3);
+
+    // info VAD 触发打断（三帧 0/100/260 跨 260ms）
+    expect(core.handleVadFrame(sessionId, 0.2, 0)).toBe(false);
+    core.handleVadFrame(sessionId, 0.2, 100);
+    expect(core.handleVadFrame(sessionId, 0.2, 260)).toBe(true);
+
+    // info 打断残句入历史：assistant 消息 = 前 2 句拼接，spokenUntilSentence=2
+    const history = core.getSnapshot(sessionId).messages;
+    const interrupted = history.find((m) => m.role === 'assistant');
+    expect(interrupted?.spokenUntilSentence).toBe(2);
+    expect(interrupted?.text).toBe('第一句。第二句。');
+    expect(events.some((e) => e.type === 'message' && e.message.role === 'assistant')).toBe(true);
+    // info 回 listening
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
+
+    resolve();
+    await running;
+    await pending;
+    // info 在途回合完成不覆盖打断后状态，残句消息保留
+    expect(core.getSnapshot(sessionId).messages.some((m) => m.role === 'assistant' && m.spokenUntilSentence === 2)).toBe(true);
+  });
+
+  it('M3：0 句打断（LLM 刚开头）→ 历史无 assistant 消息（维持现状）', async () => {
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+
+    mockTranscribe.mockResolvedValue({ text: '开始话题', engine: 'local' });
+    // info 合成替身：首句挂起（0 句已播）
+    mockSynthesize.mockImplementation(() => new Promise<{ audio: Buffer; mime: string }>(() => undefined));
+
+    const { resolve, pending } = makePendingTurn();
+    const running = core.handleSegment(sessionId, 'seg-m3b', 'audio');
+    await flushMicro(10);
+    const host = capturedHost;
+    if (!host) {
+      throw new Error('runTurn 未捕获宿主');
+    }
+    host.getTtsQueue().enqueue('第一句。', host.getTtsEpoch());
+    await flushMicro(5);
+
+    // info 打断（三帧触发）
+    core.handleVadFrame(sessionId, 0.2, 0);
+    core.handleVadFrame(sessionId, 0.2, 100);
+    expect(core.handleVadFrame(sessionId, 0.2, 260)).toBe(true);
+
+    // info 无 assistant 消息入历史（0 句播报维持现状）
+    const history = core.getSnapshot(sessionId).messages;
+    expect(history.some((m) => m.role === 'assistant')).toBe(false);
+    expect(history.map((m) => m.text)).toEqual(['开始话题']);
+
+    resolve();
+    await running;
+    await pending;
+  });
+
   it('M7 backchannel：lastText 为让位词且 <3s 时窗口达标不打断并进入让位冷却', async () => {
     stubRunTurnDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
-    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+    const epochBefore = core.getSnapshot(sessionId).epoch;
 
     // info 连续 hot 帧窗口达标（0/100/260），lastText=好的 产生于 0，触发帧 260 距其 260ms < 3s → 让位不打断
     hotB(core, sessionId, 0, '好的', 0);
     hotB(core, sessionId, 100, '好的', 0);
     expect(hotB(core, sessionId, 260, '好的', 0)).toBe(false);
-    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore);
     expect(events.some((e) => e.type === 'interrupted')).toBe(false);
     expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
 
@@ -786,7 +970,7 @@ describe('DiscussionSessionCore', () => {
     hotB(core, sessionId, 1200, '好的', -3000);
     hotB(core, sessionId, 1300, '好的', -3000);
     expect(hotB(core, sessionId, 1460, '好的', -3000)).toBe(false);
-    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore);
 
     resolve();
     await pending;
@@ -797,13 +981,13 @@ describe('DiscussionSessionCore', () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
-    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+    const epochBefore = core.getSnapshot(sessionId).epoch;
 
     // info lastText 产生于 -4000（距今 4260ms > 3s）→ 让位词失效，窗口达标正常打断
     hotB(core, sessionId, 0, '好的', -4000);
     hotB(core, sessionId, 100, '好的', -4000);
     expect(hotB(core, sessionId, 260, '好的', -4000)).toBe(true);
-    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore + 1);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
 
     resolve();
     await pending;
@@ -814,13 +998,13 @@ describe('DiscussionSessionCore', () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
-    const epochBefore = core.getSnapshot(sessionId).ttsEpoch;
+    const epochBefore = core.getSnapshot(sessionId).epoch;
 
     // info lastText 为完整语句（非让位词）且在 3s 窗口内 → 窗口达标正常打断
     hotB(core, sessionId, 0, '我觉得这个方案需要再讨论一下', 0);
     hotB(core, sessionId, 100, '我觉得这个方案需要再讨论一下', 0);
     expect(hotB(core, sessionId, 260, '我觉得这个方案需要再讨论一下', 0)).toBe(true);
-    expect(core.getSnapshot(sessionId).ttsEpoch).toBe(epochBefore + 1);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
 
     resolve();
     await pending;

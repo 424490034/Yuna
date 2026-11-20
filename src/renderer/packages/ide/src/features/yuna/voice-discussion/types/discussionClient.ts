@@ -48,8 +48,8 @@ export interface DiscussionClientState {
 export interface DiscussionClientActions {
   /** 开新会话：清旧状态 → start 指令 → 应用快照 → 连接 SSE → 启动采音 */
   start: () => Promise<void>;
-  /** 恢复活跃会话：无活跃会话返回 false（调用方走 start） */
-  resume: () => Promise<boolean>;
+  /** 恢复会话（缺省取最近可恢复会话，可带 sessionId 定向恢复）：无可恢复会话返回 false（调用方走 start） */
+  resume: (targetSessionId?: string) => Promise<boolean>;
   /** 结束讨论并收敛：停采音，保留窗口等 brief-ready */
   end: () => Promise<void>;
   /** 关闭窗口：断开 SSE + 停采音 + 停播放 + 状态全量清空（brief-ready 后关闭窗口时用） */

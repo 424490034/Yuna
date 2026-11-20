@@ -1,6 +1,7 @@
 /**
  * 语音讨论模态：EditorThemeModal 壳（挂 #root）+ 引导页 / 讨论窗切换 + 最小化胶囊。
- * 消费 useDiscussionClient 全量状态与指令；brief-ready 自动通知父级并关窗（Brief 卡由父级挂载点展示）。
+ * 消费 useDiscussionClient 全量状态与指令；brief-ready 自动通知父级并关窗（Brief 卡由父级挂载点展示）；
+ * resume 命中 brief-ready 会话时模态内嵌 Brief 卡（可注入 / 继续讨论回讨论窗）。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import type { DesignBrief, DiscussionDepth } from '../../../../../../../../share
 import { EditorThemeModal } from '../../components/common/editorThemeModal.styles';
 import { useDiscussionClient } from '../hooks/useDiscussionClient';
 import { useDiscussionFiles } from '../hooks/useDiscussionFiles';
+import { BriefCard } from './BriefCard';
 import { DepthMenu } from './DepthMenu';
 import { GuideScreen } from './GuideScreen';
 import { MiniPill } from './MiniPill';
@@ -30,6 +32,8 @@ export interface VoiceDiscussionModalProps {
   onBriefReady?: (brief: DesignBrief) => void;
   /** 打开即跳过引导页直接恢复会话（继续讨论入口；resume 失败回退引导页） */
   initialResume?: boolean;
+  /** Brief 卡确认注入入口（父级对话流发送；缺省时内嵌 Brief 卡不渲染注入按钮） */
+  onSendText?: (text: string) => void | Promise<void>;
 }
 
 /** 语音讨论模态组件 */
@@ -38,6 +42,7 @@ export function VoiceDiscussionModal({
   onClose,
   onBriefReady,
   initialResume = false,
+  onSendText,
 }: VoiceDiscussionModalProps) {
   const client = useDiscussionClient();
   /** 引导已读（null=读取中） */
@@ -52,8 +57,12 @@ export function VoiceDiscussionModal({
   const [attachError, setAttachError] = useState<string | null>(null);
   /** 开始讨论进行中（client.start 异步期间防双击重开） */
   const [starting, setStarting] = useState(false);
+  /** resume 命中 brief-ready 会话（模态内嵌 Brief 卡视图，注入或继续讨论） */
+  const [briefResumeView, setBriefResumeView] = useState(false);
   /** brief-ready 已通知标记（防重复触发） */
   const briefNotifiedRef = useRef(false);
+  /** 本窗发起结束标记（end 收敛产的 brief 走自动通知父级路径；非本窗发起的 brief-ready 视为 resume 命中走内嵌卡） */
+  const endFlowRef = useRef(false);
   /** X 关闭静音 Brief 通知标记（X 关闭触发的 end 收敛不再弹 Brief 卡，仅落盘） */
   const suppressBriefNotifyRef = useRef(false);
   /** initialResume 已执行标记（防重复 resume） */
@@ -72,12 +81,15 @@ export function VoiceDiscussionModal({
       suppressBriefNotifyRef.current = false;
       briefNotifiedRef.current = false;
       initialResumeDoneRef.current = false;
+      endFlowRef.current = false;
+      setBriefResumeView(false);
       return;
     }
     // info 关闭沿（X）：活跃讨论态走 end 收敛产 Brief（面板已关不弹卡，仅落盘）；其余态直接清理
     if (prev === true && open === false) {
       if (client.phase === 'listening' || client.phase === 'finalizing' || client.phase === 'agent-speaking') {
         suppressBriefNotifyRef.current = true;
+        endFlowRef.current = true;
         void client.end();
       } else {
         client.close();
@@ -112,7 +124,8 @@ export function VoiceDiscussionModal({
     };
   }, []);
 
-  // info initialResume：打开即跳过引导页直接恢复活跃会话（继续讨论入口）；失败回退引导页兜底
+  // info initialResume：打开即跳过引导页直接恢复活跃会话（继续讨论入口）；失败回退引导页兜底；
+  // info I3：命中 brief-ready 会话时由 brief-ready 观察链切内嵌 Brief 卡视图
   useEffect(() => {
     if (!initialResume || guideSeen === null) {
       return;
@@ -129,19 +142,33 @@ export function VoiceDiscussionModal({
     });
   }, [initialResume, guideSeen, client]);
 
-  // info brief-ready：正常路径通知父级 Brief → 关全会话状态 → 关窗；X 关闭静音路径仅清理客户端状态（Brief 已由主进程落盘）
+  // info brief-ready：本窗 end 发起的收敛 → 通知父级 Brief + 关全会话状态 + 关窗（X 静音路径仅清理客户端状态）；
+  // info I3：非本窗发起（resume 命中 brief-ready 会话）→ 切内嵌 Brief 卡视图，等用户注入或继续讨论
   useEffect(() => {
-    if (client.phase === 'brief-ready' && client.brief && !briefNotifiedRef.current) {
-      briefNotifiedRef.current = true;
-      if (suppressBriefNotifyRef.current) {
-        client.close();
-        return;
-      }
-      onBriefReady?.(client.brief);
-      client.close();
-      onClose();
+    if (client.phase !== 'brief-ready' || !client.brief || briefNotifiedRef.current) {
+      return;
     }
+    briefNotifiedRef.current = true;
+    if (!endFlowRef.current) {
+      // info resume 命中 brief-ready：内嵌 Brief 卡视图（不回调父级不关窗）
+      setBriefResumeView(true);
+      return;
+    }
+    if (suppressBriefNotifyRef.current) {
+      client.close();
+      return;
+    }
+    onBriefReady?.(client.brief);
+    client.close();
+    onClose();
   }, [client, onBriefReady, onClose]);
+
+  /** 内嵌 Brief 卡「继续讨论」：定向 resume 该会话（主进程置回 listening，历史保留）转回讨论窗 */
+  const handleBriefResumeContinue = useCallback((): void => {
+    const sessionId = client.snapshot?.sessionId ?? '';
+    setBriefResumeView(false);
+    void client.resume(sessionId || undefined);
+  }, [client]);
 
   // info 卸载清理附件错误定时器
   useEffect(() => {
@@ -192,6 +219,12 @@ export function VoiceDiscussionModal({
       });
   }, [client, starting]);
 
+  /** 结束讨论（底控按钮）：标记本窗发起收敛（brief 产出走自动通知父级路径） */
+  const handleEnd = useCallback((): void => {
+    endFlowRef.current = true;
+    void client.end();
+  }, [client]);
+
   /** 字幕开关切换 */
   const handleToggleSubtitle = useCallback((): void => {
     setSubtitleOn((v) => !v);
@@ -235,6 +268,20 @@ export function VoiceDiscussionModal({
         <div className="ref-vc-loading" />
       ) : !guideSeen ? (
         <GuideScreen onClose={onClose} onStart={handleStart} starting={starting} />
+      ) : briefResumeView && client.brief ? (
+        <div className="ref-vc-modal ref-vc-modal--brief">
+          <VoiceTopBar
+            elapsedSec={client.elapsedSec}
+            subtitleOn={subtitleOn}
+            onToggleSubtitle={handleToggleSubtitle}
+            onToggleDepthMenu={handleToggleDepthMenu}
+            onMinimize={client.minimize}
+            onClose={onClose}
+          />
+          <div className="ref-vc-brief-slot">
+            <BriefCard brief={client.brief} onSendText={onSendText} onContinue={handleBriefResumeContinue} />
+          </div>
+        </div>
       ) : (
         <div className="ref-vc-modal">
           <VoiceTopBar
@@ -277,7 +324,7 @@ export function VoiceDiscussionModal({
             converging={client.phase === 'converging'}
             uploading={uploading}
             onToggleMuted={() => void client.setMuted(!client.muted)}
-            onEnd={() => void client.end()}
+            onEnd={handleEnd}
             onAttachFile={handleFile}
           />
           {depthMenuOpen && (

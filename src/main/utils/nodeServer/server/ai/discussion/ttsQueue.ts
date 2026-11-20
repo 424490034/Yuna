@@ -64,6 +64,12 @@ export class DiscussionTtsQueue {
   /** 连续失败计数（达到 2 触发降级） */
   private consecutiveFailures = 0;
 
+  /** 本世代已入队句子文本（按入队顺序；打断截断裁决读取） */
+  private enqueuedSentences: string[] = [];
+
+  /** 本世代已广播帧句数（合成完成近似已播；打断截断边界） */
+  private spokenCount = 0;
+
   /** 降级标志（true 期间 enqueue 直接广播文本帧不合成） */
   private degraded = false;
 
@@ -105,6 +111,8 @@ export class DiscussionTtsQueue {
     const sentenceId = this.nextSentenceId;
     this.nextSentenceId += 1;
     this.pending.push({ text: sentence, epoch, sentenceId });
+    // info 本世代入队句记录（M3 打断截断裁决数据源）
+    this.enqueuedSentences.push(sentence);
     // info 无在途任务时启动串行排空（有在途则由其接力消费）
     if (!this.draining) {
       void this.drain();
@@ -122,12 +130,24 @@ export class DiscussionTtsQueue {
     return this.epoch;
   }
 
-  /** 递增世代（打断裁决调用）并清队列，返回新值；降级标志一并清除 */
+  /** 本世代已播句数（合成完成近似已播；M3 打断截断边界） */
+  getSpokenCount(): number {
+    return this.spokenCount;
+  }
+
+  /** 本世代已入队句子文本（按入队顺序；M3 打断截断拼接用） */
+  getEnqueuedSentences(): string[] {
+    return [...this.enqueuedSentences];
+  }
+
+  /** 递增世代（打断裁决调用）并清队列，返回新值；降级标志与播报计数一并清除 */
   bumpEpoch(): number {
     this.epoch += 1;
     this.pending = [];
     this.degraded = false;
     this.consecutiveFailures = 0;
+    this.enqueuedSentences = [];
+    this.spokenCount = 0;
     return this.epoch;
   }
 
@@ -171,6 +191,8 @@ export class DiscussionTtsQueue {
           return;
         }
         this.consecutiveFailures = 0;
+        // info M3：合成完成即视为该句已播（近似已播边界；用户可听到的最后一句）
+        this.spokenCount += 1;
         this.broadcast({
           type: 'tts-frame',
           epoch: item.epoch,

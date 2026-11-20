@@ -3195,13 +3195,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		/>
 	) : null;
 
-	// info 语音讨论模态（brief-ready 经 onBriefReady 落面板状态；initialResume 供「继续讨论」跳过引导页）
+	// info 语音讨论模态（brief-ready 经 onBriefReady 落面板状态；initialResume 供「继续讨论」跳过引导页；
+	// info I3：resume 命中 brief-ready 会话时模态内嵌 Brief 卡，onSendText 供卡上确认注入进主对话流）
 	const voiceDiscussionElement = (
 		<VoiceDiscussionModal
 			open={voiceDiscussionOpen}
 			onClose={closeVoiceDiscussion}
 			onBriefReady={handleVoiceBriefReady}
 			initialResume={voiceDiscussionResume}
+			onSendText={sendTextToModel}
 		/>
 	);
 

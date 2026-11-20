@@ -108,7 +108,6 @@ function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSn
     rail: { focus: 'f', rootQuestion: 'q', you: 'y', understanding: 'u', advice: 'a', persisted: false },
     pending: null,
     epoch: 0,
-    ttsEpoch: 0,
     brief: null,
     muted: false,
     modelLabel: 'test-model',
@@ -203,6 +202,21 @@ describe('useDiscussionClient', () => {
     });
     expect(FakeEventSource.instances[0].url).toBe(
       'http://localhost:14520/api/ai/discussion/events?sessionId=sess-1',
+    );
+  });
+
+  it('I3 resume 带 sessionId 定向恢复（继续讨论语义）', async () => {
+    const { result } = renderHook(() => useDiscussionClient());
+    sessionFetch.mockResolvedValue({
+      data: { ok: true, sessionId: 'sess-9', snapshot: makeSnapshot({ sessionId: 'sess-9' }) },
+    });
+    await act(async () => {
+      const resumed = await result.current.resume('sess-9');
+      expect(resumed).toBe(true);
+    });
+    expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'resume', sessionId: 'sess-9' } });
+    expect(FakeEventSource.instances[0].url).toBe(
+      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-9',
     );
   });
 

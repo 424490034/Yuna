@@ -50,8 +50,12 @@ async function discussionSessionHandler(
 ): Promise<DiscussionSessionResponse> {
   const { action, sessionId, depth, muted, changeId, accept, name, content } = requestData.requestBody.body;
 
-  // info resume：有活跃会话回其快照，无则空会话（渲染层据此决定是否 start）
+  // info resume：缺省为恢复查询（回最近可恢复会话快照，brief-ready 不变相）；带 sessionId 为继续讨论（I3：brief-ready 会话回 listening，历史与 brief 保留）
   if (action === 'resume') {
+    if (sessionId) {
+      discussionSessionCore.resumeSession(sessionId);
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId) };
+    }
     const snapshot = discussionSessionCore.getLatestActiveSnapshot();
     return { ok: true, sessionId: snapshot?.sessionId ?? '', snapshot };
   }

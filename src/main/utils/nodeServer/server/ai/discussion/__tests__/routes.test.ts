@@ -153,6 +153,40 @@ describe('discussionSessionHandler（接通会话核心）', () => {
     expect(result.snapshot?.sessionId).toBe(started.sessionId);
   });
 
+  it('I3 resume 查询：end 后 brief-ready 会话可恢复且快照不变相；无 sessionId 恢复继续讨论转回 listening', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    await discussionSessionHandler(makeSessionProps({ action: 'end', sessionId: started.sessionId }));
+    await flushMicro(5);
+
+    // info resume 查询：brief-ready 会话纳入恢复集合，phase 保持 brief-ready
+    const queried: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'resume' }),
+    );
+    expect(queried.sessionId).toBe(started.sessionId);
+    expect(queried.snapshot?.phase).toBe('brief-ready');
+    expect(queried.snapshot?.brief).not.toBeNull();
+
+    // info 带 sessionId 继续讨论：phase 回 listening
+    const continued: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'resume', sessionId: started.sessionId }),
+    );
+    expect(continued.snapshot?.phase).toBe('listening');
+  });
+
+  it('M2 快照字段：epoch 存在且不再有重复 ttsEpoch 字段', async () => {
+    const started: DiscussionSessionResponse = await discussionSessionHandler(
+      makeSessionProps({ action: 'start' }),
+    );
+    const snapshot = started.snapshot;
+    if (!snapshot) {
+      throw new Error('start 必须返回快照');
+    }
+    expect(typeof snapshot.epoch).toBe('number');
+    expect('ttsEpoch' in snapshot).toBe(false);
+  });
+
   it('end → converging 快照；未知会话 depth 抛错', async () => {
     const started: DiscussionSessionResponse = await discussionSessionHandler(
       makeSessionProps({ action: 'start' }),

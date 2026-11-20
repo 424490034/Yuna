@@ -98,24 +98,27 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     }
   }, [ctx]);
 
-  /** 恢复活跃会话（无活跃会话返回 false，调用方走 start） */
-  const resume = useCallback(async (): Promise<boolean> => {
-    try {
-      const resp = await runSessionRef.current({ data: { action: 'resume' } });
-      const snapshot = resp?.data?.snapshot ?? null;
-      if (!snapshot) {
+  /** 恢复会话（缺省取最近可恢复会话；brief-ready 会话恢复后进入讨论窗继续，主进程置回 listening） */
+  const resume = useCallback(
+    async (targetSessionId?: string): Promise<boolean> => {
+      try {
+        const resp = await runSessionRef.current({ data: { action: 'resume', sessionId: targetSessionId } });
+        const snapshot = resp?.data?.snapshot ?? null;
+        if (!snapshot) {
+          return false;
+        }
+        ctx.applySnapshot(snapshot);
+        // info 带会话 id 连接：SSE 首帧回真实快照（断线重连沿用该 id）
+        ctx.connectSse(snapshot.sessionId);
+        await ctx.recorderRef.current.start();
+        return true;
+      } catch (err) {
+        ctx.showError(extractError(err));
         return false;
       }
-      ctx.applySnapshot(snapshot);
-      // info 带会话 id 连接：SSE 首帧回真实快照（断线重连沿用该 id）
-      ctx.connectSse(snapshot.sessionId);
-      await ctx.recorderRef.current.start();
-      return true;
-    } catch (err) {
-      ctx.showError(extractError(err));
-      return false;
-    }
-  }, [ctx]);
+    },
+    [ctx],
+  );
 
   /** 结束讨论并收敛：停采音，保留窗口等 brief-ready */
   const end = useCallback(async (): Promise<void> => {

@@ -99,8 +99,6 @@ export interface DiscussionSnapshot {
   pending: PendingFrameChange | null;
   /** 当前打断世代 */
   epoch: number;
-  /** 当前打断世代对应 TTS epoch */
-  ttsEpoch: number;
   /** Brief（brief-ready 后） */
   brief: DesignBrief | null;
   /** 麦克风静音 */

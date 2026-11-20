@@ -28,21 +28,27 @@ export interface DiscussionTurnInput {
 }
 
 /**
- * 判断本轮用户文本是否已由会话核心写入历史（C1 去重）：
+ * 判断本轮用户文本是否已由会话核心写入历史（C1 去重，M6 收紧）：
  * 核心入历史的 id 为 segmentId（无 'msg-' 前缀），chat 自建消息 id 带 'msg-' 前缀。
- * 历史尾部已存在同文本的非 msg- 前缀 user 消息时跳过入历史与广播，避免 Task 6/7 双写。
+ * 仅当尾部 user 同文本消息之后无任何 assistant 回复（回合未完成，如 LLM 出错）才跳过，
+ * 已存在 assistant 回复的正常回合允许用户重复提问（不误伤）。
  */
 function isTextAlreadyInHistory(host: DiscussionTurnHost, text: string): boolean {
   const messages = host.getMessages();
+  /** 尾部最近一条非 msg- 前缀 user 消息下标（-1 表示无） */
+  let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
-    if (msg.id.startsWith('msg-')) {
-      // info 遇到 chat 自建消息仍未命中：历史尾部扫描继续向前（容忍 Rail 尾块等中间态）
-      continue;
+    if (msg.role === 'assistant') {
+      // info 同文本 user 消息后已存在 assistant 回复：回合已完成，不跳过（M6 允许重复提问）
+      return false;
     }
-    return msg.role === 'user' && msg.text === text;
+    if (!msg.id.startsWith('msg-')) {
+      lastUserIdx = i;
+      break;
+    }
   }
-  return false;
+  return lastUserIdx >= 0 && messages[lastUserIdx]!.text === text;
 }
 
 /**

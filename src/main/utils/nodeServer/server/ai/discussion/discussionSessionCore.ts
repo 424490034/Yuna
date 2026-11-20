@@ -2,17 +2,16 @@
 import { randomUUID } from 'node:crypto';
 import type { DesignBrief, DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import { UNLOCKED_ROOT_QUESTION } from '../../../../../../shared/ide/discussionSettings';
-import { runDiscussionTurn, type DiscussionTurnHost } from './chat';
+import { runDiscussionTurn } from './chat';
 import { defaultDiscussionTurnDeps } from './chatDeps';
 import { discussionEventBus } from './discussionEventBus';
 import { DiscussionTtsQueue } from './ttsQueue';
 import { synthesizeSentence } from './ttsEngines';
 import { transcribeSegment } from './sttEngines';
 import { loadDiscussionVoiceSettings } from './discussionVoiceLoader';
-import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussionSessionHost';
-import { VadSlideWindow, YIELD_MS } from './discussionSessionVad';
-import { isBackchannel } from '../../../../../../shared/ide/discussionBackchannel';
-import { confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, interruptSession, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
+import type { DiscussionSessionState } from './discussionSessionHost';
+import { VadSlideWindow } from './discussionSessionVad';
+import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, latestResumeTarget, pruneSessions, resumeSession, resumeTargetOf, runSegmentTurn, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
 /** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
 export interface DiscussionSessionDeps {
@@ -34,8 +33,6 @@ export interface VadLastTextInfo {
   lastTextTs: number;
 }
 
-/** backchannel 让位窗口（毫秒）：最近转写为短应答且距今小于该值时 VAD 不打断 */
-export const BACKCHANNEL_WINDOW_MS = 3000;
 /** 生成会话 id（disc-<时间戳>-<随机串>） */
 function generateSessionId(): string {
   return `disc-${Date.now()}-${randomUUID().slice(0, 6)}`;
@@ -86,6 +83,8 @@ export class DiscussionSessionCore {
       brief: null,
     };
     this.sessions.set(sessionId, state);
+    // info M1：入表后淘汰超限最老非活跃会话（新会话自身为 listening 活跃态不受影响）
+    pruneSessions(this.actionCtx);
     this.broadcastState(state);
     return { sessionId, phase: state.phase };
   }
@@ -136,24 +135,13 @@ export class DiscussionSessionCore {
     state.messages.push({ id: segmentId, role: 'user', kind: 'text', text, createdAt: this.deps.now() });
     discussionEventBus.publish({ type: 'message', message: state.messages[state.messages.length - 1]!, sessionId });
     discussionEventBus.publish({ type: 'asr-final', segmentId, text, sessionId });
-    // info 置 agent-speaking（回合开始即播报态）并启动回合
+    // info 置 agent-speaking（回合开始即播报态）并启动回合（回合运行与收尾在动作层）
     state.phase = 'agent-speaking';
     state.abortController = new AbortController();
     this.broadcastState(state);
-    try {
-      await this.deps.runTurn(this.buildHost(state), { text }, defaultDiscussionTurnDeps);
-    } catch {
-      // info chat 内部已广播 llm-error；此处兜底不重复广播
-    } finally {
-      // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
-      if (state.phase === 'agent-speaking') {
-        state.phase = 'listening';
-        state.abortController = null;
-        this.broadcastState(state);
-      }
-    }
+    await runSegmentTurn(this.actionCtx, state, this.deps.runTurn, { text });
   }
-  /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断 */
+  /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断（让位/打断裁决在动作层） */
   handleVadFrame(sessionId: string, level: number, ts: number, lastTextInfo?: VadLastTextInfo): boolean {
     const state = this.sessions.get(sessionId);
     if (!state || state.phase !== 'agent-speaking' || state.muted || ts < this.vadYieldUntil(sessionId)) {
@@ -162,21 +150,10 @@ export class DiscussionSessionCore {
     if (!this.vadWindow(sessionId).feed(level, ts)) {
       return false;
     }
-    // info M7 backchannel 让位：触发前若最近转写为短应答（嗯/对/好等）且距今 <3s，视为哼声附和不打断并进入让位冷却
-    if (lastTextInfo && this.isRecentBackchannel(ts, lastTextInfo)) {
-      this.yieldUntilMap.set(sessionId, ts + YIELD_MS);
-      this.vadWindow(sessionId).reset();
-      return false;
-    }
-    interruptSession(this.actionCtx, state);
-    // info 触发后进入让位冷却
-    this.yieldUntilMap.set(sessionId, ts + YIELD_MS);
-    return true;
-  }
-
-  /** 是否为 3s 窗口内的短应答让位帧（让位词 + 距该文本产生 <3s） */
-  private isRecentBackchannel(ts: number, info: VadLastTextInfo): boolean {
-    return info.lastText.length > 0 && isBackchannel(info.lastText) && ts - info.lastTextTs < BACKCHANNEL_WINDOW_MS;
+    return judgeVadInterruption(this.actionCtx, state, sessionId, ts, lastTextInfo, {
+      yieldUntil: (id, until) => this.yieldUntilMap.set(id, until),
+      resetWindow: () => this.vadWindow(sessionId).reset(),
+    });
   }
   /** 调整麦克风静音（muted 时 VAD 上行无效） */
   setMuted(sessionId: string, muted: boolean): void {
@@ -214,32 +191,23 @@ export class DiscussionSessionCore {
       rail: { ...state.rail },
       pending: state.pending ? { ...state.pending } : null,
       epoch: state.ttsEpoch,
-      ttsEpoch: state.ttsEpoch,
       brief: state.brief,
       muted: state.muted,
       modelLabel,
     };
   }
-  /** 会话是否活跃（brief-ready/closed 视为不活跃） */
+  /** 会话是否可恢复（brief-ready 可恢复供继续讨论；closed 不活跃） */
   isActive(sessionId: string): boolean {
-    const state = this.sessions.get(sessionId);
-    if (!state) {
-      return false;
-    }
-    return state.phase !== 'brief-ready' && state.phase !== 'closed';
+    return resumeTargetOf(this.sessions, sessionId) !== null;
   }
-  /** 最近活跃会话快照（resume 端点用；无活跃会话返回 null） */
+  /** 最近可恢复会话快照（resume 端点用；brief-ready 亦返回，无则 null） */
   getLatestActiveSnapshot(): DiscussionSnapshot | null {
-    for (const state of this.sessions.values()) {
-      if (state.phase !== 'brief-ready' && state.phase !== 'closed') {
-        return this.getSnapshot(state.sessionId);
-      }
-    }
-    return null;
+    const state = latestResumeTarget(this.sessions);
+    return state ? this.getSnapshot(state.sessionId) : null;
   }
-  /** 构建回合宿主（chat.ts DiscussionTurnHost 形状适配；pending-change 由宿主拦截回写；广播注入归属 sessionId） */
-  private buildHost(state: DiscussionSessionState): DiscussionTurnHost {
-    return new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish({ ...evt, sessionId: state.sessionId }));
+  /** 恢复会话（I3：brief-ready 会话回 listening 继续讨论，历史与 brief 保留；逻辑在动作层） */
+  resumeSession(sessionId: string): SessionActionResult {
+    return resumeSession(this.actionCtx, sessionId);
   }
   /** 清理会话的 VAD 滑窗与让位冷却表项（收敛完成时调用，M1） */
   private clearVadEntries(sessionId: string): void {

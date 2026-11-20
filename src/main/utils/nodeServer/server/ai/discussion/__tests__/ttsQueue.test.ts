@@ -227,4 +227,40 @@ describe('DiscussionTtsQueue', () => {
 
     expect(events).toHaveLength(0);
   });
+
+  it('M3 播报计数：成功句计入 spokenCount，getEnqueuedSentences 记录入队顺序', async () => {
+    const { queue, events } = makeQueue(okSynth());
+
+    queue.enqueue('第一句。', 0);
+    queue.enqueue('第二句。', 0);
+    await jest.runAllTimersAsync();
+
+    expect(queue.getSpokenCount()).toBe(2);
+    expect(queue.getEnqueuedSentences()).toEqual(['第一句。', '第二句。']);
+    expect(events.filter((e) => e.type === 'tts-frame')).toHaveLength(2);
+  });
+
+  it('M3 bumpEpoch 清零播报计数与入队记录（新回合从 0 起）', async () => {
+    const { queue } = makeQueue(okSynth());
+
+    queue.enqueue('旧回合句。', 0);
+    await jest.runAllTimersAsync();
+    expect(queue.getSpokenCount()).toBe(1);
+
+    queue.bumpEpoch();
+    expect(queue.getSpokenCount()).toBe(0);
+    expect(queue.getEnqueuedSentences()).toEqual([]);
+  });
+
+  it('M3 重试耗尽句不计入播报计数（未播的残句不入截断边界）', async () => {
+    const { queue } = makeQueue(async () => {
+      throw new Error('合成失败');
+    });
+
+    queue.enqueue('必败句。', 0);
+    await jest.runAllTimersAsync();
+
+    expect(queue.getSpokenCount()).toBe(0);
+    expect(queue.getEnqueuedSentences()).toEqual(['必败句。']);
+  });
 });

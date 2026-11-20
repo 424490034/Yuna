@@ -291,6 +291,57 @@ describe('runDiscussionTurn', () => {
     expect(messages.some((m) => m.role === 'assistant' && m.text === '收到附件。')).toBe(true);
   });
 
+  it('M6 完整回合后重复相同文本：不跳过（入历史+广播）', async () => {
+    const { host, events, messages } = makeHost();
+    // info 历史：核心入历史的 user 消息（seg-1）+ 已完成的 assistant 回复（msg- 前缀）
+    messages.push({ id: 'seg-1', role: 'user', kind: 'text', text: '同一个问题', createdAt: 1 });
+    messages.push({ id: 'msg-1', role: 'assistant', kind: 'text', text: '第一轮回复', createdAt: 2 });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['第二轮回复。']),
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '同一个问题' }, deps);
+
+    // info 用户重复提问不被误伤：新 user 消息入历史并广播
+    const sameTextMsgs = messages.filter((m) => m.role === 'user' && m.text === '同一个问题');
+    expect(sameTextMsgs).toHaveLength(2);
+    const msgEvents = events.filter((e) => e.type === 'message' && e.message.text === '同一个问题');
+    expect(msgEvents).toHaveLength(1);
+    expect(messages.some((m) => m.role === 'assistant' && m.text === '第二轮回复。')).toBe(true);
+  });
+
+  it('M6 LLM 出错回合（无 assistant）后相同文本：维持跳过（不双写）', async () => {
+    const { host, events, messages } = makeHost();
+    // info 历史：核心入历史的 user 消息（seg-1），LLM 出错无 assistant 回复
+    messages.push({ id: 'seg-1', role: 'user', kind: 'text', text: '同一个问题', createdAt: 1 });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['第二轮回复。']),
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '同一个问题' }, deps);
+
+    // info 尾部同文本 user 后无 assistant：跳过双写，历史仅 1 条
+    const sameTextMsgs = messages.filter((m) => m.role === 'user' && m.text === '同一个问题');
+    expect(sameTextMsgs).toHaveLength(1);
+    const msgEvents = events.filter((e) => e.type === 'message' && e.message.text === '同一个问题');
+    expect(msgEvents).toHaveLength(0);
+    // info 回合照常：assistant 回复入历史
+    expect(messages.some((m) => m.role === 'assistant' && m.text === '第二轮回复。')).toBe(true);
+  });
+
+  it('M6 不同文本的新消息：照常入历史（去重仅命中同文本）', async () => {
+    const { host, messages } = makeHost();
+    messages.push({ id: 'seg-1', role: 'user', kind: 'text', text: '上一个问题', createdAt: 1 });
+    const deps: DiscussionTurnDeps = {
+      streamText: makeStream(['回复。']),
+      generateOnce: async () => 'not-json',
+    };
+    await runDiscussionTurn(host, { text: '新问题' }, deps);
+
+    expect(messages.some((m) => m.role === 'user' && m.text === '新问题')).toBe(true);
+    expect(messages.some((m) => m.role === 'assistant' && m.text === '回复。')).toBe(true);
+  });
+
   it('附件独立路径：历史无同名 file 消息 → 正常入历史（msg- 前缀）', async () => {
     const { host, messages } = makeHost();
     // info 历史尾部是一条非附件的同名文本消息，不应命中附件判重

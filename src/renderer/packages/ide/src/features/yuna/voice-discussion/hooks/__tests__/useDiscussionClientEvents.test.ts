@@ -22,7 +22,6 @@ function makeSnapshot(sessionId: string): DiscussionSnapshot {
     rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
     pending: null,
     epoch: 0,
-    ttsEpoch: 0,
     brief: null,
     muted: false,
     modelLabel: 'test-model',

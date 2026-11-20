@@ -42229,6 +42229,27 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   overflow: hidden;
 }
 
+/* 模态 Brief 恢复态内壳（顶栏 + 内嵌 Brief 卡纵向排布） */
+.ref-vc-modal--brief {
+  padding: 12px 16px 16px;
+  gap: 10px;
+}
+
+/* 模态内嵌 Brief 卡插槽（滚动容器，撑满剩余高度） */
+.ref-vc-brief-slot {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.ref-vc-brief-slot .ref-vb-card {
+  flex: 1;
+  max-width: none;
+  margin: 0;
+}
+
 /* 引导页读取中占位 */
 .ref-vc-loading {
   height: 360px;

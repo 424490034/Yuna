@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { MessageChannel as NodeMessageChannel } from 'worker_threads';
-import type { DesignBrief, DiscussionMessage, PendingFrameChange } from '../../../../../../../../../shared/ide/discussionSettings';
+import type { DesignBrief, DiscussionMessage, DiscussionSnapshot, PendingFrameChange } from '../../../../../../../../../shared/ide/discussionSettings';
 import { I18nProvider } from '../../../i18n';
 import type { DiscussionClientApi } from '../../types/discussionClient';
 import { VoiceDiscussionModal } from '../VoiceDiscussionModal';
@@ -39,6 +39,24 @@ function makePending(): PendingFrameChange {
 /** 构造 Design Brief */
 function makeBrief(): DesignBrief {
   return { sessionId: 'disc-1', markdown: '# Brief', rootQuestion: '根问题', changeCount: 0, injected: false, checkpointPath: 'cp.md' };
+}
+
+/** 构造会话快照（内嵌 Brief 视图 resume 定向测试用） */
+function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSnapshot {
+  return {
+    sessionId: 'disc-1',
+    phase: 'brief-ready',
+    depth: 2,
+    elapsedSec: 0,
+    messages: [],
+    rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
+    pending: null,
+    epoch: 0,
+    brief: null,
+    muted: false,
+    modelLabel: 'test-model',
+    ...overrides,
+  };
 }
 
 /** 构造消息 */
@@ -87,6 +105,7 @@ function renderModal(
     onBriefReady?: (brief: DesignBrief) => void;
     onClose?: () => void;
     initialResume?: boolean;
+    onSendText?: (text: string) => void | Promise<void>;
   } = {},
 ): { rerenderOpen: (open: boolean) => void } {
   const utils = render(
@@ -96,6 +115,7 @@ function renderModal(
         onClose={props.onClose ?? jest.fn()}
         onBriefReady={props.onBriefReady}
         initialResume={props.initialResume}
+        onSendText={props.onSendText}
       />
     </I18nProvider>,
   );
@@ -109,6 +129,7 @@ function renderModal(
             onClose={props.onClose ?? jest.fn()}
             onBriefReady={props.onBriefReady}
             initialResume={props.initialResume}
+            onSendText={props.onSendText}
           />
         </I18nProvider>,
       );
@@ -328,7 +349,38 @@ describe('VoiceDiscussionModal', () => {
     second.unmount();
   });
 
-  it('brief-ready phase → onBriefReady 回调被调 + 模态关闭', async () => {
+  it('结束按钮发起的 brief-ready → onBriefReady 回调被调 + 模态关闭（end 流程标记）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    // info 第一渲染态 listening（讨论窗），点结束后推进为 brief-ready
+    let currentClient = makeClient({ phase: 'listening' });
+    useDiscussionClientMock.mockImplementation(() => currentClient);
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+    const utils = render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={onClose} onBriefReady={onBriefReady} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+
+    // info 点结束（endFlowRef 置位）→ 状态推进 brief-ready
+    fireEvent.click(screen.getByText('结束'));
+    currentClient = makeClient({ phase: 'brief-ready', brief: makeBrief() });
+    utils.rerender(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={onClose} onBriefReady={onBriefReady} />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(onBriefReady).toHaveBeenCalledWith(makeBrief());
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // info 关闭前调用 client.close 清全会话状态
+    expect(currentClient.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('resume 命中的 brief-ready（无 end 流程）→ 切内嵌 Brief 卡视图（I3）', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
     useDiscussionClientMock.mockReturnValue(makeClient({ phase: 'brief-ready', brief: makeBrief() }));
     const onBriefReady = jest.fn();
@@ -336,36 +388,12 @@ describe('VoiceDiscussionModal', () => {
 
     renderModal({ onBriefReady, onClose });
 
+    // info 无本窗 end 发起：内嵌 Brief 卡视图，不回调不关窗
     await waitFor(() => {
-      expect(onBriefReady).toHaveBeenCalledWith(makeBrief());
+      expect(screen.getByText('设计简报 Design Brief')).toBeInTheDocument();
     });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    // info 关闭前调用 client.close 清全会话状态
-    const client = useDiscussionClientMock.mock.results[0]?.value as DiscussionClientApi;
-    expect(client.close).toHaveBeenCalledTimes(1);
-  });
-
-  it('第二轮流程：开→关→再开后第二次 brief-ready 仍回调 onBriefReady（ref 重开复位）', async () => {
-    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
-    const onBriefReady = jest.fn();
-    const onClose = jest.fn();
-
-    // info 第一轮：brief-ready → 回调 + 关窗（mockImplementation 保证每次渲染新客户端对象，effect 依赖可见变化）
-    useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'brief-ready', brief: makeBrief() }));
-    const { rerenderOpen } = renderModal({ onBriefReady, onClose });
-    await waitFor(() => {
-      expect(onBriefReady).toHaveBeenCalledTimes(1);
-    });
-
-    // info 关窗（open=false，恒挂载不卸载）→ 再开（open=true）
-    rerenderOpen(false);
-    rerenderOpen(true);
-
-    // info 第二轮 brief-ready：ref 已复位 → 再次回调
-    await waitFor(() => {
-      expect(onBriefReady).toHaveBeenCalledTimes(2);
-    });
-    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onBriefReady).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('X 关闭（活跃态 open→false）→ client.end 收敛；brief-ready 到达不弹卡仅静默清理', async () => {
@@ -429,14 +457,14 @@ describe('VoiceDiscussionModal', () => {
     expect(end).not.toHaveBeenCalled();
   });
 
-  it('X 关闭静音后重开：suppress 标记复位，新一轮 brief-ready 恢复回调', async () => {
+  it('X 关闭静音后重开：suppress 标记复位，新一轮 brief-ready 切内嵌 Brief 卡（I3 恢复路径）', async () => {
     shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
     const onBriefReady = jest.fn();
     const onClose = jest.fn();
     const end = jest.fn().mockResolvedValue(undefined);
     const close = jest.fn();
 
-    // info 活跃态 X 关闭 → 静音标记置位
+    // info 活跃态 X 关闭 → 静音标记置位（本窗发起收敛不弹卡）
     useDiscussionClientMock.mockImplementation(() => makeClient({ phase: 'listening', end, close }));
     const { rerenderOpen } = renderModal({ onBriefReady, onClose });
     rerenderOpen(false);
@@ -444,18 +472,19 @@ describe('VoiceDiscussionModal', () => {
       expect(end).toHaveBeenCalledTimes(1);
     });
 
-    // info 重开沿：静音标记清除
+    // info 重开沿：静音标记与 end 流程标记清除
     rerenderOpen(true);
 
-    // info 新一轮 brief-ready：正常回调 onBriefReady + 关窗（不被静音）
+    // info 新一轮 brief-ready（重开后 resume 命中）：切内嵌 Brief 卡视图，不回调父级不关窗
     useDiscussionClientMock.mockImplementation(() =>
       makeClient({ phase: 'brief-ready', brief: makeBrief(), end, close }),
     );
     rerenderOpen(true);
     await waitFor(() => {
-      expect(onBriefReady).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('设计简报 Design Brief')).toBeInTheDocument();
     });
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onBriefReady).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('第二轮流程：initialResume=true 开→关→再开，第二次仍调 client.resume', async () => {
@@ -510,6 +539,66 @@ describe('VoiceDiscussionModal', () => {
     );
     expect(await screen.findByText('开始讨论')).toBeInTheDocument();
     fallback.unmount();
+  });
+
+  it('I3 resume 命中 brief-ready 会话：模态内嵌 Brief 卡，不回调 onBriefReady 不关窗', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
+    const brief = makeBrief();
+    // info resume 后渲染态推进为 brief-ready（模拟服务端快照回放）
+    const client = makeClient({ resume: jest.fn().mockResolvedValue(true), phase: 'listening', brief: null });
+    useDiscussionClientMock.mockImplementationOnce(() => client);
+    useDiscussionClientMock.mockImplementation(() => makeClient({ resume: jest.fn().mockResolvedValue(true), phase: 'brief-ready', brief }));
+
+    const onBriefReady = jest.fn();
+    const onClose = jest.fn();
+    renderModal({ initialResume: true, onBriefReady, onClose });
+
+    // info 内嵌 Brief 卡可见（标题来自 Brief 卡），不回调父级不关窗
+    await waitFor(() => {
+      expect(screen.getByText('设计简报 Design Brief')).toBeInTheDocument();
+    });
+    expect(onBriefReady).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    // info 注入与继续讨论按钮可见（无 onSendText 时注入按钮不渲染）
+    expect(screen.queryByRole('button', { name: /确认注入/ })).not.toBeInTheDocument();
+    expect(screen.getByText('继续讨论')).toBeInTheDocument();
+  });
+
+  it('I3 内嵌 Brief 卡「继续讨论」→ client.resume(sessionId) 回讨论窗', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
+    const brief = makeBrief();
+    const resume = jest.fn().mockResolvedValue(true);
+    useDiscussionClientMock.mockImplementation(() =>
+      makeClient({ resume, phase: 'brief-ready', brief, snapshot: makeSnapshot({ sessionId: 'disc-brief' }) }),
+    );
+
+    const { rerenderOpen } = renderModal({ initialResume: true });
+    await screen.findByText('继续讨论');
+
+    // info 点继续讨论：定向 resume 该会话（视图切换由后续渲染态驱动）
+    fireEvent.click(screen.getByText('继续讨论'));
+    await waitFor(() => {
+      expect(resume).toHaveBeenCalledWith('disc-brief');
+    });
+    rerenderOpen(false);
+    rerenderOpen(true);
+  });
+
+  it('I3 内嵌 Brief 卡确认注入 → onSendText 被调（注入入口透传）', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: false } });
+    const brief = makeBrief();
+    useDiscussionClientMock.mockImplementation(() =>
+      makeClient({ resume: jest.fn().mockResolvedValue(true), phase: 'brief-ready', brief }),
+    );
+    const onSendText = jest.fn().mockResolvedValue(undefined);
+
+    renderModal({ initialResume: true, onSendText });
+    const injectBtn = await screen.findByRole('button', { name: /确认注入/ });
+
+    fireEvent.click(injectBtn);
+    await waitFor(() => {
+      expect(onSendText).toHaveBeenCalledWith(`[Design Brief]\n\n${brief.markdown}`);
+    });
   });
 
   it('附件上传防重：sendAttachment 挂起期间附件按钮 loading，第二次选择被拦截', async () => {
