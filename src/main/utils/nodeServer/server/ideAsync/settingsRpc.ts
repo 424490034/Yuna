@@ -16,6 +16,10 @@ import { readIdeWorkspaceIdentity } from './workspaceSnapshot';
 import { readIdeIdentityForWindow, readIdeRootForWindow } from './workspaceWindowRoots';
 import { persistScopedSettingsPatch } from '../../../aiRuntime/ide/settings/settingsScopedSaveCore';
 import { encryptBlobBrokerSelfHostedTokenInSettings } from '../../../aiRuntime/ide/chat/blobBroker/secretStorage';
+import {
+  decodeDiscussionVoiceKeysInSettingsRoot,
+  encryptDiscussionVoiceKeysInSettings,
+} from '../ai/discussion/discussionVoiceSecrets';
 import { normalizeWaitWindowMs } from '../../../../../shared/ide/waitWindowSetting';
 import { normalizeIdeAuxiliaryModelPolicy } from '../../../../../shared/ide/auxiliaryModelPolicy';
 import { normalizeMcpStartupTimeoutSettings } from '../../../aiRuntime/mcp/mcpStartupSettings';
@@ -303,6 +307,29 @@ function readBlobBrokerSelfHostedToken(settings: Record<string, unknown> | undef
   return typeof token === 'string' ? token : '';
 }
 
+/** 读取设置根中的语音讨论域（缺失/非法返回 undefined） */
+function readDiscussionVoiceDomain(
+  settings: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const domain = settings?.discussionVoice;
+  return domain && typeof domain === 'object' && !Array.isArray(domain)
+    ? (domain as Record<string, unknown>)
+    : undefined;
+}
+
+/** 读取设置根中的语音讨论 apiKey 拼接串（stt|tts，用于变更判定） */
+function readDiscussionVoiceKeys(settings: Record<string, unknown> | undefined): string {
+  const domain = readDiscussionVoiceDomain(settings);
+  const readKey = (section: unknown): string => {
+    if (!section || typeof section !== 'object' || Array.isArray(section)) {
+      return '';
+    }
+    const key = (section as Record<string, unknown>).apiKey;
+    return typeof key === 'string' ? key : '';
+  };
+  return `${readKey(domain?.stt)}|${readKey(domain?.tts)}`;
+}
+
 /**
  * 读取本次写入作用域当前已生效的设置（用于判定令牌是否真的变更）。
  * 全局作用域读全局存储；工作区作用域叠加该身份下的覆盖层。
@@ -351,7 +378,14 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     } else if (stripped.changed) {
       settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
     }
-    const globalSettings = migrated?.settings ?? stripped.next;
+    // info 语音讨论 apiKey 迁移：旧明文自动加密（回写持久化），已加密值保持
+    const voiceMigrated = migrated?.settings
+      ? encryptDiscussionVoiceKeysInSettings(migrated.settings)
+      : null;
+    if (voiceMigrated?.changed) {
+      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, voiceMigrated.settings);
+    }
+    const globalSettings = voiceMigrated?.settings ?? migrated?.settings ?? stripped.next;
     // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局剥离结果）
     // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
     const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
@@ -378,9 +412,16 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       });
     }
     if (Object.keys(overrides).length === 0) {
-      return { ok: true, settings: globalSettings ?? null };
+      // info 返回前解密语音讨论 apiKey：渲染层回显与消费链路拿到明文
+      return { ok: true, settings: decodeDiscussionVoiceKeysInSettingsRoot(globalSettings) ?? null };
     }
-    return { ok: true, settings: { ...(globalSettings ?? {}), ...overrides } };
+    return {
+      ok: true,
+      settings: decodeDiscussionVoiceKeysInSettingsRoot({
+        ...(globalSettings ?? {}),
+        ...overrides,
+      }),
+    };
   }
   if (action === 'set') {
     if (!body.settings || typeof body.settings !== 'object') {
@@ -399,7 +440,18 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     ) {
       return { ok: false, error: `blobBroker-token-${encryptedSettings.error}` };
     }
-    const incoming = encryptedSettings.settings;
+    // info 语音讨论 apiKey 写入前统一加密（已编码值保持；旧版明文自动加密）
+    const voiceEncrypted = encryptDiscussionVoiceKeysInSettings(encryptedSettings.settings);
+    // info safeStorage 不可用时仅拒绝“确实变更且非空”的 apiKey，避免阻塞其他设置保存
+    if (
+      voiceEncrypted.error &&
+      readDiscussionVoiceKeys(submittedSettings) !== '|' &&
+      readDiscussionVoiceKeys(submittedSettings) !==
+        readDiscussionVoiceKeys(readScopePersistedSettings(body))
+    ) {
+      return { ok: false, error: `discussion-voice-key-${voiceEncrypted.error}` };
+    }
+    const incoming = voiceEncrypted.settings;
     // info wait 根域写入前归一 windowMs（非法值落 0，避免坏数据进入等待计算链路）
     const waitPatch = normalizeWaitSettingsFields(incoming.wait);
     const withWaitPatch =

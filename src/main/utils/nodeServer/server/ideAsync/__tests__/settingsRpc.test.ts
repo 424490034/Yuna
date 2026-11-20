@@ -227,6 +227,105 @@ describe('ideSettingsRpc mergeSettings', () => {
   });
 });
 
+/** 语音讨论 stt/tts apiKey：写入加密落盘、get 解密回显、旧明文迁移与不可用门禁 */
+describe('ideSettingsRpc discussionVoice apiKey 加密', () => {
+  /** 读取快照中的 discussionVoice 域 */
+  function readVoiceDomain(snapshot: Record<string, unknown> | null | undefined): Record<string, unknown> | undefined {
+    const domain = snapshot?.discussionVoice;
+    return domain && typeof domain === 'object' && !Array.isArray(domain)
+      ? (domain as Record<string, unknown>)
+      : undefined;
+  }
+
+  it('set 加密 stt/tts apiKey 落盘且 get 解密回显明文', async () => {
+    await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          discussionVoice: {
+            stt: { mode: 'online', apiKey: 'stt-secret-key' },
+            tts: { mode: 'online', apiKey: 'tts-secret-key' },
+          },
+        },
+      }),
+    );
+    const stored = readVoiceDomain(
+      settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>,
+    );
+    // info 存储文件中只见密文，不见明文
+    expect(JSON.stringify(stored)).not.toContain('stt-secret-key');
+    expect(JSON.stringify(stored)).not.toContain('tts-secret-key');
+    const sttKey = (stored?.stt as Record<string, unknown>).apiKey;
+    const ttsKey = (stored?.tts as Record<string, unknown>).apiKey;
+    expect(String(sttKey).startsWith('safe:')).toBe(true);
+    expect(String(ttsKey).startsWith('safe:')).toBe(true);
+    const response = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const returned = readVoiceDomain(response.settings);
+    expect((returned?.stt as Record<string, unknown>).apiKey).toBe('stt-secret-key');
+    expect((returned?.tts as Record<string, unknown>).apiKey).toBe('tts-secret-key');
+  });
+
+  it('get 把存量明文 apiKey 自动迁移加密并回写', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      discussionVoice: {
+        stt: { mode: 'online', apiKey: 'legacy-plain-key' },
+        tts: { mode: 'online', apiKey: '' },
+      },
+    });
+    const response = await ideSettingsRpc(makeProps({ action: 'get' }));
+    const stored = readVoiceDomain(
+      settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>,
+    );
+    // info 旧明文已回写为密文
+    expect(String((stored?.stt as Record<string, unknown>).apiKey).startsWith('safe:')).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain('legacy-plain-key');
+    // info 响应中解密回明文
+    const returned = readVoiceDomain(response.settings);
+    expect((returned?.stt as Record<string, unknown>).apiKey).toBe('legacy-plain-key');
+    // info 空值不迁移
+    expect((stored?.tts as Record<string, unknown>).apiKey).toBe('');
+  });
+
+  it('safeStorage 不可用时拒绝写入新 apiKey 且未变更时放行其他设置', async () => {
+    // info 未携带 discussionVoice 域：其他设置正常保存
+    jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false);
+    const okResp = await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { language: 'en' } }),
+    );
+    expect(okResp.ok).toBe(true);
+    // info 携带新 apiKey：明确拒绝，不落明文
+    const denyResp = await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: {
+          discussionVoice: { stt: { mode: 'online', apiKey: 'fresh-key' } },
+        },
+      }),
+    );
+    expect(denyResp.ok).toBe(false);
+    expect(denyResp.error).toContain('safe-storage-unavailable');
+    expect(JSON.stringify(settingsStore.get(StoreStorageKey.IdeYunaSettingsStore))).not.toContain('fresh-key');
+  });
+
+  it('guideSeen 等其余字段与 apiKey 加密互不影响', async () => {
+    await ideSettingsRpc(
+      makeProps({
+        action: 'set',
+        settings: { discussionVoice: { guideSeen: true, tts: { apiKey: 'mixed-key' } } },
+      }),
+    );
+    const stored = readVoiceDomain(
+      settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as Record<string, unknown>,
+    );
+    expect(stored?.guideSeen).toBe(true);
+    expect(String((stored?.tts as Record<string, unknown>).apiKey).startsWith('safe:')).toBe(true);
+    const response = await ideSettingsRpc(makeProps({ action: 'get' }));
+    expect(
+      ((readVoiceDomain(response.settings)?.tts as Record<string, unknown>).apiKey),
+    ).toBe('mixed-key');
+  });
+});
+
 /**
  * 历史 plain 令牌残留：safeStorage 不可用时只拒绝“确实变更且非空”的令牌写入，
  * 未变更/未携带/清空令牌时仍允许保存其他设置。
