@@ -138,7 +138,7 @@ export function SettingsPhase7Panel() {
           </button>
         </div>
         <p className="ref-settings-agent-card-desc">
-          按需展开沙箱执行、Tiny 模型与 WebKit 宿主检测，操作直接调用七期运行时 RPC。
+          按需展开沙箱、模型、浏览器、下载、搜索与任务隔离工具，操作直接调用七期运行时 RPC。
         </p>
       </div>
 

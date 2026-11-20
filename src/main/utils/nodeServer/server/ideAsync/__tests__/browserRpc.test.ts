@@ -65,7 +65,7 @@ describe('browserRpc requestOpenSettings 导航白名单', () => {
   });
 
   it('接受补齐后的一级导航 id', async () => {
-    for (const nav of ['knowledge', 'marketplace', 'localModels', 'pet']) {
+    for (const nav of ['knowledge', 'marketplace', 'localModels', 'pet', 'phase7']) {
       mockSendToHostWindow.mockClear();
       const result = await requestOpenSettings(nav);
       expect(result).toEqual({ ok: true });
