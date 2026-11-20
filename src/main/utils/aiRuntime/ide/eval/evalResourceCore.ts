@@ -5,6 +5,7 @@ import type {
   EvalResourceReport,
   EvalResourceViolation,
 } from './evalResourceTypes';
+import type { EvalSettings } from './evalSettingsCore';
 
 export { EvalResourceLimitError } from './evalResourceTypes';
 export type {
@@ -14,6 +15,19 @@ export type {
   EvalResourceReport,
   EvalResourceViolation,
 } from './evalResourceTypes';
+
+// 从 Eval 设置生成资源控制选项
+export function createEvalResourceOptionsFromSettings(settings: EvalSettings): EvalResourceOptions {
+  return {
+    maxCells: settings.maxCells,
+    maxToolCalls: settings.maxToolCalls,
+    maxPreludeBytes: settings.maxPreludeBytes,
+    maxCodeBytes: settings.maxCodeBytes,
+    perCellTimeoutMs: settings.perCellTimeoutMs,
+    totalBudgetMs: settings.totalBudgetMs,
+    memoryLimitBytes: settings.memoryLimitBytes,
+  };
+}
 
 // 归一化数量上限，未配置时返回 null
 function normalizeLimit(value: number | undefined): number | null {

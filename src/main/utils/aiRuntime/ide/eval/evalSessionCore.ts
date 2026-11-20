@@ -16,6 +16,8 @@ import {
   prepareSessionTools,
   wrapBridgeForResources,
 } from './evalSessionToolingCore';
+import { buildEvalSessionOptionsFromSettings } from './evalSettingsSessionCore';
+import type { EvalSessionFromSettingsOptions } from './evalSettingsSessionCore';
 
 export type {
   EvalSession,
@@ -26,6 +28,8 @@ export type {
   EvalSessionStatus,
   EvalSessionToolOptions,
 } from './evalSessionTypes';
+export { EvalSettingsDisabledError } from './evalSettingsSessionCore';
+export type { EvalSessionFromSettingsOptions } from './evalSettingsSessionCore';
 
 // JS 默认内存上限
 const DEFAULT_JS_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
@@ -217,4 +221,11 @@ export async function createEvalSession(
     pendingApprovals,
     resourceReport: guard.report,
   };
+}
+
+// 从已解析设置创建 Eval 会话
+export async function createEvalSessionFromSettings(
+  options: EvalSessionFromSettingsOptions,
+): Promise<EvalSession> {
+  return createEvalSession(buildEvalSessionOptionsFromSettings(options));
 }

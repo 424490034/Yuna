@@ -1,0 +1,61 @@
+import { toEvalToolPolicyOptions } from './evalSettingsCore';
+import type { EvalSettings } from './evalSettingsCore';
+import { createEvalResourceOptionsFromSettings } from './evalResourceCore';
+import type { EvalSessionOptions, EvalSessionPythonOptions } from './evalSessionTypes';
+import type { EvalApprovalCallback, EvalToolRegistry } from './evalToolBridgeTypes';
+import { createEvalToolPolicy } from './evalToolPolicyCore';
+
+// Eval 未启用错误
+export class EvalSettingsDisabledError extends Error {
+  constructor() {
+    super('Eval 未启用，无法创建会话');
+    this.name = 'EvalSettingsDisabledError';
+  }
+}
+
+// 从设置创建会话的参数
+export interface EvalSessionFromSettingsOptions {
+  // 已解析的 Eval 设置
+  settings: EvalSettings;
+  // 工具注册表
+  registry?: EvalToolRegistry;
+  // 审批回调
+  approval?: EvalApprovalCallback;
+  // 相对路径基准目录
+  baseDir?: string;
+  // 前置代码
+  prelude?: string;
+  // Python 专属选项
+  python?: EvalSessionPythonOptions;
+}
+
+// 将设置转换为会话启动选项
+export function buildEvalSessionOptionsFromSettings(
+  options: EvalSessionFromSettingsOptions,
+): EvalSessionOptions {
+  // 已解析的设置
+  const { settings } = options;
+  if (!settings.enabled) {
+    throw new EvalSettingsDisabledError();
+  }
+  // 会话启动选项
+  const sessionOptions: EvalSessionOptions = {
+    language: settings.language,
+    perCellTimeoutMs: settings.perCellTimeoutMs,
+    totalBudgetMs: settings.totalBudgetMs,
+    outputLimits: settings.outputLimits,
+    memoryLimitBytes: settings.memoryLimitBytes,
+    resources: createEvalResourceOptionsFromSettings(settings),
+    prelude: options.prelude,
+    python: options.python,
+  };
+  if (options.registry) {
+    sessionOptions.tools = {
+      registry: options.registry,
+      policy: createEvalToolPolicy(toEvalToolPolicyOptions(settings, options.baseDir)),
+      approval: options.approval,
+      approvalTtlMs: settings.approvalTtlMs,
+    };
+  }
+  return sessionOptions;
+}
