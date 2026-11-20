@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T04:08:40.279Z",
+  "generatedAt": "2026-11-20T05:35:30.644Z",
   "git": {
-    "commit": "34eca62cf",
+    "commit": "fc4fda785",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1774,6 +1774,8 @@
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
         "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
         "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
         "docs/omp1期/evidence/omp-phase7-acceptance.json",
         "docs/omp1期/evidence/omp-phase7-residual-closure.json"
       ],
