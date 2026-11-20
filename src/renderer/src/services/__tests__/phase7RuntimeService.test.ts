@@ -19,7 +19,7 @@ import {
 import type { Phase7RuntimeResponse } from '../../../../main/utils/nodeServer/server/ideAsync/phase7Runtime/types';
 
 /** 请求器 mock 视图 */
-const requestMock = request as jest.MockedFunction<
+const requestMock = request as unknown as jest.MockedFunction<
   (config: unknown) => Promise<AxiosResponse<Phase7RuntimeResponse>>
 >;
 

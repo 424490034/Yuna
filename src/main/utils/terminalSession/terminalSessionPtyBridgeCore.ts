@@ -25,6 +25,8 @@ import type {
   TerminalSessionPtySnapshot,
 } from './terminalSessionPtyBridgeTypes'
 
+export type { TerminalSessionPtyBridge } from './terminalSessionPtyBridgeTypes'
+
 /** 判断会话 id 是否为非空字符串 */
 function isValidSessionId(sessionId: unknown): sessionId is string {
   return typeof sessionId === 'string' && sessionId.trim().length > 0

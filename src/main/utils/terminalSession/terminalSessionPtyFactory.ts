@@ -103,18 +103,22 @@ export function createTerminalSessionPtyBridgeFactory(
       const sessionId = created.session.sessionId
       return {
         pid: created.session.pid,
-        onData: (listener) =>
-          bridge.onOutput((event) => {
+        onData: (listener) => {
+          const unsubscribe = bridge.onOutput((event) => {
             if (event.sessionId === sessionId) {
               listener(event.data)
             }
-          }),
-        onExit: (listener) =>
-          bridge.onExit((event) => {
+          })
+          return { dispose: unsubscribe }
+        },
+        onExit: (listener) => {
+          const unsubscribe = bridge.onExit((event) => {
             if (event.sessionId === sessionId) {
               listener({ exitCode: event.exitCode, signal: event.signal })
             }
-          }),
+          })
+          return { dispose: unsubscribe }
+        },
         write: (data) => {
           bridge.write({ sessionId, data })
         },

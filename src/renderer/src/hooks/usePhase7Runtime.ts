@@ -17,7 +17,7 @@ import type {
   Phase7RuntimeResponse,
   Phase7RuntimeResult,
 } from '../services/phase7RuntimeService';
-import type { Phase7RuntimeRequest } from '../../../../main/utils/nodeServer/server/ideAsync/phase7Runtime/types';
+import type { Phase7RuntimeRequest } from '../../../main/utils/nodeServer/server/ideAsync/phase7Runtime/types';
 
 /** Hook 入参 */
 export interface UsePhase7RuntimeOptions {
