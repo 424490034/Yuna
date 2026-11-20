@@ -5,32 +5,32 @@ import { DownloaderTheme } from '../../../../styles/tokens';
 export const StatusBarRoot = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   flex-wrap: wrap;
-  padding: 4px 0 8px;
+  padding: 6px 0 10px;
 `;
 
 /** 徽标基础样式 */
 const badgeStyles = css`
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--dl-border);
   background: var(--dl-secondary);
   color: var(--dl-muted-foreground);
   font-family: inherit;
-  font-size: ${DownloaderTheme.fontSize.tiny};
+  font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 
   & > svg {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
   }
 `;
@@ -94,14 +94,14 @@ export const SpeedText = styled.span`
 export const SummaryTrigger = styled.button`
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
+  gap: 7px;
+  height: 28px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--dl-border);
   background: var(--dl-secondary);
   color: var(--dl-muted-foreground);
-  font-size: ${DownloaderTheme.fontSize.tiny};
+  font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -116,8 +116,8 @@ export const SummaryTrigger = styled.button`
   }
 
   & > svg {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
   }
 `;
@@ -126,8 +126,8 @@ export const SummaryTrigger = styled.button`
 export const PopoverContent = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 220px;
+  gap: 10px;
+  min-width: 240px;
   color: var(--dl-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
 `;
@@ -191,7 +191,7 @@ export const TruncatedText = styled.span`
 /** 状态栏分栏 */
 export const Divider = styled.span`
   width: 1px;
-  height: 12px;
+  height: 16px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--dl-border) 80%, transparent);
 `;

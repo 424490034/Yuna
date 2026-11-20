@@ -7,7 +7,7 @@ import { normalizeDirectoryKey } from '../../../utils/directoryKey';
 export const List = styled.ul`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -17,8 +17,8 @@ export const List = styled.ul`
 export const ListItem = styled.li`
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 40%, transparent);
@@ -29,6 +29,7 @@ export const PathText = styled.span`
   flex: 1;
   min-width: 0;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   word-break: break-all;
 `;
 
@@ -37,7 +38,7 @@ export const AddRow = styled.div`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 目录选择容器 */

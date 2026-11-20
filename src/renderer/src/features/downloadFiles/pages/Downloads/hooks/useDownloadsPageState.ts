@@ -107,6 +107,14 @@ export const useDownloadsPageState = () => {
   // 可清理的已完成、失败与已移除任务数量
   const purgeableCount = useMemo(() => countPurgeableTasks(tasks), [tasks]);
 
+  // 焦点任务删除或隐藏后同步深链参数，保持地址栏与当前焦点一致
+  const handleFocusedTaskLost = useCallback(
+    (nextId: string | null) => {
+      setFocusTaskId(nextId);
+    },
+    [setFocusTaskId],
+  );
+
   // 选择状态
   const {
     selectedIds,
@@ -120,7 +128,9 @@ export const useDownloadsPageState = () => {
     clearSelection,
     setSelectedIds,
     setFocusedId,
-  } = useDownloadsSelection(sorted);
+  } = useDownloadsSelection(sorted, {
+    onFocusedTaskLost: handleFocusedTaskLost,
+  });
 
   // 清理已完成记录请求
   const [, purge] = usePurgeTaskResult(true);

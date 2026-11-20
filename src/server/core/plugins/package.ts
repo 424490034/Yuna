@@ -22,10 +22,7 @@ import {
   locateManifestRoot,
   readManifestRaw,
 } from './packageFs';
-import {
-  PLUGIN_SIGNATURE_FILE,
-  verifyPluginSignature,
-} from './signature';
+import { verifyPluginSignature } from './signature';
 import type {
   HeadlessPluginManifest,
   HeadlessPluginPackage,
@@ -111,9 +108,7 @@ export const readHeadlessPluginPackage = async ({
     }
     await resolveScriptEntry(root, manifest);
     assertExternalManifestComplete(manifest);
-    const digest = await computePackageDigest(stagingDir, {
-      exclude: [PLUGIN_SIGNATURE_FILE],
-    });
+    const digest = await computePackageDigest(stagingDir);
     const result = await verifyPluginSignature({
       packageDir: stagingDir,
       manifest,

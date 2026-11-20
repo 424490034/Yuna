@@ -1,6 +1,9 @@
 import { t } from '../../../i18n';
-import { useCallback, useMemo, useState } from 'react';
-import type { BatchReAddTaskResponse } from '../../../../../apis/aria2/task';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type {
+  BatchReAddTaskResponse,
+  BatchStopSeedingResponse,
+} from '../../../../../apis/aria2/task';
 import type { CheckTaskFileExistsResponse } from '../../../../../apis/aria2/query';
 import type { DownloadTaskView } from '../types';
 import {
@@ -10,8 +13,10 @@ import {
 } from '../utils/confirmDialogs';
 import {
   buildBatchReAddItems,
+  buildBatchStopSeedingItems,
   resolveRedownloadGuard,
   summarizeBatchReAdd,
+  summarizeBatchStopSeeding,
 } from '../utils/taskActionFeedback';
 import type {
   ConfirmRequest,
@@ -40,6 +45,8 @@ export interface UseDownloadsConfirmDialogOptions {
     gids: string[],
     overwrite?: boolean,
   ) => Promise<BatchReAddTaskResponse>;
+  /** 批量停止做种 */
+  stopSeedingTasks: (gids: string[]) => Promise<BatchStopSeedingResponse>;
   /** 检查重新下载目标 */
   checkRedownloadTarget: (gid: string) => Promise<CheckTaskFileExistsResponse>;
   /** 清理已完成记录 */
@@ -70,6 +77,7 @@ export const useDownloadsConfirmDialog = ({
   deleteTasks,
   redownloadTask,
   redownloadTasks,
+  stopSeedingTasks,
   checkRedownloadTarget,
   purge,
   clearSelection,
@@ -81,6 +89,8 @@ export const useDownloadsConfirmDialog = ({
   );
   // 确认操作处理中
   const [confirmLoading, setConfirmLoading] = useState(false);
+  // 确认操作同步锁，防止快速重复提交
+  const confirmLoadingRef = useRef(false);
 
   // 重新下载前检查目标文件并按需确认覆盖
   const requestRedownload = useCallback(
@@ -135,6 +145,14 @@ export const useDownloadsConfirmDialog = ({
     [],
   );
 
+  // 打开停止做种确认
+  const requestStopSeeding = useCallback((gids: string[]) => {
+    if (gids.length === 0) {
+      return;
+    }
+    setConfirmRequest({ kind: 'stop-seeding', gids: [...new Set(gids)] });
+  }, []);
+
   // 打开清理记录确认
   const openPurge = useCallback(() => {
     setConfirmRequest({ kind: 'purge' });
@@ -161,9 +179,10 @@ export const useDownloadsConfirmDialog = ({
 
   // 确认操作
   const handleConfirm = useCallback(async () => {
-    if (!confirmRequest) {
+    if (!confirmRequest || confirmLoadingRef.current) {
       return;
     }
+    confirmLoadingRef.current = true;
     setConfirmLoading(true);
     try {
       if (confirmRequest.kind === 'redownload') {
@@ -181,6 +200,14 @@ export const useDownloadsConfirmDialog = ({
           items,
           summarizeBatchReAdd(response, t("Re-download")),
         );
+      } else if (confirmRequest.kind === 'stop-seeding') {
+        const response = await stopSeedingTasks(confirmRequest.gids);
+        const items = buildBatchStopSeedingItems(response, resolveName);
+        presentActionResult(
+          t("Batch stop seeding result"),
+          items,
+          summarizeBatchStopSeeding(response),
+        );
       } else if (confirmRequest.kind === 'purge') {
         await purge({ data: null });
         message.success(t("Cleared completed records"));
@@ -189,6 +216,7 @@ export const useDownloadsConfirmDialog = ({
     } catch (err) {
       message.error((err as Error).message || t("Operation failed"));
     } finally {
+      confirmLoadingRef.current = false;
       setConfirmLoading(false);
     }
   }, [
@@ -199,6 +227,7 @@ export const useDownloadsConfirmDialog = ({
     redownloadTask,
     redownloadTasks,
     resolveName,
+    stopSeedingTasks,
   ]);
 
   // 移除任务对话框状态
@@ -210,11 +239,15 @@ export const useDownloadsConfirmDialog = ({
   // 确认移除任务并按需删除文件
   const handleRemoveConfirm = useCallback(
     async (deleteFiles: boolean) => {
+      if (confirmLoadingRef.current) {
+        return;
+      }
       if (!removeRequest || removeRequest.tasks.length === 0) {
         setConfirmRequest(null);
         return;
       }
       const gids = removeRequest.tasks.map((task) => task.id);
+      confirmLoadingRef.current = true;
       setConfirmLoading(true);
       try {
         if (deleteFiles) {
@@ -234,6 +267,7 @@ export const useDownloadsConfirmDialog = ({
       } catch (err) {
         message.error((err as Error).message || t("Operation failed"));
       } finally {
+        confirmLoadingRef.current = false;
         setConfirmLoading(false);
       }
     },
@@ -250,6 +284,7 @@ export const useDownloadsConfirmDialog = ({
     openRemove,
     openBatchRemove,
     openBatchRedownload,
+    requestStopSeeding,
     openPurge,
     closeConfirm,
     handleConfirm,

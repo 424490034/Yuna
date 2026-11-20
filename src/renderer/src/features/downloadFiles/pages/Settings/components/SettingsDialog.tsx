@@ -26,6 +26,10 @@ import { DownloaderTheme } from '../../../styles/tokens';
 import { normalizeLocale, useI18n } from '../../../i18n';
 import { DEFAULT_DOWNLOAD_LOCALE } from '../../../../../../../shared/download/locales';
 import { useDownloadAppearancePreferences } from '../../../providers/DownloadAppearancePreferences';
+import {
+  normalizeThemeMode,
+  resolveThemeScheme,
+} from '../../../providers/appearancePreferences';
 import type { SettingCardDef, SettingField } from '../constants';
 import { RESTART_KEYS } from '../constants';
 import { assessSettingsRisk, parseConfigNumber } from '../utils';
@@ -46,9 +50,9 @@ import { SystemNotificationStatusCard } from './SystemNotificationStatusCard';
 const Body = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
   max-height: 62vh;
-  padding: 16px;
+  padding: 20px;
   overflow: auto;
 `;
 
@@ -56,7 +60,7 @@ const Body = styled.div`
 const Group = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 `;
 
 /** 分组标题 */
@@ -64,6 +68,7 @@ const GroupTitle = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** 字段行 */
@@ -72,7 +77,7 @@ const FieldRow = styled.div`
   grid-template-columns: minmax(0, 1fr) 220px;
   align-items: center;
   gap: 16px;
-  padding: 6px 0;
+  padding: 8px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 50%, transparent);
 
   &:last-child {
@@ -85,18 +90,20 @@ const FieldText = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 字段标签 */
 const FieldLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 字段说明 */
 const FieldHint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -105,8 +112,8 @@ const Footer = styled.div`
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 10px;
+  padding: 16px 20px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -325,7 +332,18 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
       }
 
       if (typeof userUpdates.theme === 'string') {
-        dispatch({ type: 'STNGTHEME', payload: userUpdates.theme });
+        // info 自动主题按系统偏好解析，避免宿主全局主题停留在 auto
+        const systemDark =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches;
+        dispatch({
+          type: 'STNGTHEME',
+          payload: resolveThemeScheme(
+            normalizeThemeMode(userUpdates.theme),
+            systemDark,
+          ),
+        });
       }
 
       if (typeof userUpdates.locale === 'string') {

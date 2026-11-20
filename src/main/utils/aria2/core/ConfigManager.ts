@@ -172,6 +172,10 @@ export type UserConfig = {
   'file-deletion-mode': 'trash' | 'permanent';
   /** 减少动画 */
   'reduce-motion': boolean;
+  /** 速度特效 */
+  'speed-effect': boolean;
+  /** 日期显示模式 */
+  'date-display': 'absolute' | 'relative';
   /** 字节单位制 */
   'byte-units': 'binary' | 'decimal';
   /** 强调色 */
@@ -370,6 +374,8 @@ export default class ConfigManager {
       'engine-session-save-interval': 15, // 文本会话保存间隔（秒）
       'file-deletion-mode': 'trash', // 删除任务文件时优先移入回收站
       'reduce-motion': false, // 默认保留动画
+      'speed-effect': false, // 默认关闭速度特效
+      'date-display': 'absolute', // 默认显示绝对日期时间
       'byte-units': 'binary', // 默认使用二进制字节单位
       'accent-color': 'blue', // 默认蓝色强调色
       'favorite-directories': [], // 收藏目录列表
@@ -537,6 +543,17 @@ export default class ConfigManager {
         this.setUserConfig(key, fallback);
       }
     });
+
+    // 修复速度特效开关
+    if (typeof this.getUserConfig('speed-effect') !== 'boolean') {
+      this.setUserConfig('speed-effect', false);
+    }
+
+    // 修复非法日期显示模式
+    const dateDisplay = this.getUserConfig('date-display');
+    if (dateDisplay !== 'absolute' && dateDisplay !== 'relative') {
+      this.setUserConfig('date-display', 'absolute');
+    }
 
     // 修复非法字节单位制
     const byteUnits = this.getUserConfig('byte-units');

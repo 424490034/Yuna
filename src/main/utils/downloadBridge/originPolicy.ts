@@ -139,6 +139,14 @@ export const isValidInstallationId = (value: unknown): value is string =>
   INSTALLATION_ID_PATTERN.test(value);
 
 /**
+ * 判断是否为 Firefox 来源 UUID
+ * @param value 扩展标识
+ * @returns 是否为来源 UUID
+ */
+export const isFirefoxSourceUuid = (value: unknown): value is string =>
+  typeof value === 'string' && FIREFOX_UUID_PATTERN.test(value);
+
+/**
  * 校验扩展 ID 格式
  * @param browser 浏览器类型
  * @param extensionId 扩展 ID

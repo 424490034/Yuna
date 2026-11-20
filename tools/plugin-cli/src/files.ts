@@ -7,25 +7,20 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {
+  isIgnoredPackageEntry,
+  isIgnoredPackagePath,
+} from '../../../src/main/utils/downloadPlugins/external/packageExclusions';
+import {
   MAX_ENTRY_COUNT,
   MAX_ENTRY_DEPTH,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
   MAX_TOTAL_BYTES,
 } from '../../../src/main/utils/downloadPlugins/external/security';
+import { PLUGIN_SIGNATURE_FILE } from '../../../src/main/utils/downloadPlugins/external/signature';
 
 /** 固定 ZIP 时间戳 */
 export const FIXED_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
-
-/** 跳过的目录 */
-const IGNORED_DIRS = new Set(['.git', 'node_modules', '.staging']);
-
-/** 跳过的文件 */
-const IGNORED_FILES = new Set([
-  '.DS_Store',
-  'private-key.pem',
-  'trusted-keys.json',
-]);
 
 /** 包内文件 */
 export interface PackageFile {
@@ -36,13 +31,6 @@ export interface PackageFile {
   /** 文件字节数 */
   size: number;
 }
-
-/** 路径安全性判断 */
-const isIgnored = (name: string): boolean =>
-  IGNORED_DIRS.has(name) ||
-  IGNORED_FILES.has(name) ||
-  /\.test\.[^.]+$/i.test(name) ||
-  /\.spec\.[^.]+$/i.test(name);
 
 /**
  * 列出可打包文件
@@ -55,7 +43,7 @@ export const listPackageFiles = (root: string): PackageFile[] => {
   const walk = (current: string, relative: string, depth: number): void => {
     const entries = readdirSync(current, { withFileTypes: true });
     for (const entry of entries) {
-      if (isIgnored(entry.name)) {
+      if (isIgnoredPackageEntry(entry.name)) {
         continue;
       }
       const absolute = path.join(current, entry.name);
@@ -87,7 +75,14 @@ export const listPackageFiles = (root: string): PackageFile[] => {
     }
   };
   walk(root, '', 0);
-  result.sort((left, right) => left.relative.localeCompare(right.relative));
+  // 使用码点排序，保证包摘要与安装端一致且不受运行环境语言影响
+  result.sort((left, right) =>
+    left.relative < right.relative
+      ? -1
+      : left.relative > right.relative
+        ? 1
+        : 0,
+  );
   if (result.length > MAX_ENTRY_COUNT) {
     throw new Error(`插件包文件数量超过限制：${MAX_ENTRY_COUNT}`);
   }
@@ -109,10 +104,13 @@ export const listPackageFiles = (root: string): PackageFile[] => {
 export const computeDigest = (files: PackageFile[]): string => {
   const hash = createHash('sha256');
   for (const file of files) {
-    if (file.relative === 'plugin.sig') {
+    const relative = file.relative.replace(/\\/g, '/');
+    if (
+      relative === PLUGIN_SIGNATURE_FILE ||
+      isIgnoredPackagePath(relative)
+    ) {
       continue;
     }
-    const relative = file.relative.replace(/\\/g, '/');
     hash.update(relative);
     hash.update('\0');
     hash.update(createHash('sha256').update(readFileSync(file.absolute)).digest());

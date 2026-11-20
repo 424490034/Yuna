@@ -70,7 +70,10 @@ export const DownloadsOverlays: React.FC<DownloadsOverlaysProps> = ({
       open={Boolean(dialogs.confirmRequest) && !dialogs.removeRequest}
       title={dialogs.confirmTitle}
       content={dialogs.confirmContent}
-      danger={dialogs.confirmRequest?.kind === 'purge'}
+      danger={
+        dialogs.confirmRequest?.kind === 'purge' ||
+        dialogs.confirmRequest?.kind === 'stop-seeding'
+      }
       loading={dialogs.confirmLoading}
       onConfirm={() => void dialogs.handleConfirm()}
       onCancel={dialogs.closeConfirm}

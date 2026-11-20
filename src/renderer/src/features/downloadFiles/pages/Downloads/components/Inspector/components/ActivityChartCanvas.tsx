@@ -12,7 +12,7 @@ import type { ActivityChartViewportController } from '../types/activityChartView
 /** 图表容器 */
 const Chart = styled.div<{ $pannable: boolean; $dragging: boolean }>`
   position: relative;
-  height: 160px;
+  height: 220px;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
   overflow: hidden;

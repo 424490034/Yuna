@@ -2,28 +2,27 @@ import { t } from '../../../../i18n';
 import React from 'react';
 import type { FileInfo } from '../../../../../../apis/aria2/query';
 import { DownloaderButton } from '../../../../components/ui/Button';
-import {
-  DownloaderCheckbox,
-  DownloaderSelect,
-} from '../../../../components/ui/Form';
-import { DownloaderProgress } from '../../../../components/ui/Feedback';
+import { DownloaderSelect } from '../../../../components/ui/Form';
 import { formatBytes } from '../../utils';
 import type { DownloadFileFilter } from './utils/files';
-import { FILE_FILTER_OPTIONS, resolveFileState } from './utils/files';
+import { FILE_FILTER_OPTIONS } from './utils/files';
+import {
+  FILES_INITIAL_LIMIT,
+  FILES_LOAD_STEP,
+} from './utils/limits';
 import { useFileSelection } from './hooks/useFileSelection';
+import { useIncrementalLimit } from './hooks/useIncrementalLimit';
+import { FilesTabRows } from './FilesTabRows';
 import {
   CapabilityHint,
   Empty,
-  FileName,
   FilterActions,
   FilterBar,
   Footer,
   Header,
   List,
-  Numeric,
+  LoadMoreBar,
   ReadOnlyHint,
-  Row,
-  StatusBadge,
   Summary,
 } from './FilesTab.styles';
 
@@ -71,6 +70,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
     allVisibleSelected,
     totalSize,
     visibleSize,
+    selectedSet,
     selectedCount,
     skippedCount,
     toggleFile,
@@ -79,6 +79,14 @@ export const FilesTab: React.FC<FilesTabProps> = ({
     resetSelection,
     handleSave,
   } = useFileSelection({ gid, files, readOnly });
+
+  // 当前窗口文件，避免一次挂载全部行
+  const fileWindow = useIncrementalLimit({
+    items: visibleFiles,
+    initial: FILES_INITIAL_LIMIT,
+    step: FILES_LOAD_STEP,
+    resetKey: filter,
+  });
 
   /** 交互是否禁用 */
   const interactionDisabled = readOnly || saving;
@@ -139,38 +147,30 @@ export const FilesTab: React.FC<FilesTabProps> = ({
           <span>{t("Progress")}</span>
           <span>{t("Status")}</span>
         </Header>
-        {visibleFiles.map((file) => {
-          const index = Number(file.index);
-          const length = Number(file.length ?? 0);
-          const completed = Number(file.completedLength ?? 0);
-          const percent = length > 0 ? (completed / length) * 100 : 0;
-          const isSelected = selected.includes(index);
-          const state = resolveFileState(file, isSelected);
-          return (
-            <Row key={file.index}>
-              <DownloaderCheckbox
-                checked={isSelected}
-                disabled={interactionDisabled}
-                ariaLabel={t("Select file {0}", { "0": file.path })}
-                onChange={() => toggleFile(index)}
-              />
-              <FileName title={file.path}>{file.path}</FileName>
-              <Numeric>{formatBytes(length)}</Numeric>
-              <DownloaderProgress percent={percent} />
-              <StatusBadge $tone={state}>
-                {state === 'skipped'
-                  ? t("Skipped")
-                  : state === 'completed'
-                    ? t("Completed")
-                    : t("Downloading")}
-              </StatusBadge>
-            </Row>
-          );
-        })}
+        <FilesTabRows
+          files={fileWindow.items}
+          selectedSet={selectedSet}
+          disabled={interactionDisabled}
+          onToggle={toggleFile}
+        />
         {visibleFiles.length === 0 ? (
           <Empty>{t("No matching files of this type")}</Empty>
         ) : null}
       </List>
+      {fileWindow.hasMore ? (
+        <LoadMoreBar>
+          <span>
+            {fileWindow.items.length} / {fileWindow.total}
+          </span>
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={fileWindow.loadMore}
+          >
+            {t("More")}
+          </DownloaderButton>
+        </LoadMoreBar>
+      ) : null}
       <Footer>
         <Summary>
           {t("Selected")} {selectedCount} / {files.length} {t("files · currently filtered")}{' '}

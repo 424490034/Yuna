@@ -951,6 +951,9 @@ NAS 模式仅接受受信 Unix 监听：服务端监听地址必须等于 `YUNA_
 - `GET /api/nas/browse?path=`：浏览授权目录，跳过符号链接。
 - `POST /api/nas/files/remove`：删除授权目录内文件或空目录。
 - `POST /api/nas/tasks/:gid/authorize`：按归属与平台 ACL 校验任务输出文件。
+- `GET|HEAD /api/nas/tasks/:gid/files/:index/content?disposition=`：流式下载或内联打开任务输出文件。
+
+任务文件内容接口先校验任务归属、授权根目录、真实路径、符号链接与 `readable` ACL，再以流式响应返回文件。仅支持单段 `Range: bytes=...`；目录、特殊文件、越界路径、缺失文件与非法范围分别返回 `400/403/404/416`。`disposition=attachment`（默认）强制下载，`disposition=inline` 仅对文本、图片、音视频与 PDF 等安全类型内联，HTML、SVG、脚本等类型自动降级为附件，并统一附带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: sandbox`。Web UI 任务检查器的「文件」页提供「打开」「下载」操作。
 
 目录与文件校验会规范化绝对路径、拒绝 `..`、校验真实路径、拒绝符号链接，并叠加平台 ACL；平台 API 失败时拒绝访问。Synology/fnOS 原生的安装、权限、健康检查、卸载与回滚边界见 `deploy/nas/synology/README.md` 与 `deploy/nas/fnos/README.md`。
 

@@ -10,7 +10,7 @@ import { TRACKER_ROLE_LABELS } from '../utils/tracker';
 const List = styled.div`
   display: flex;
   flex-direction: column;
-  max-height: 260px;
+  max-height: 300px;
   overflow: auto;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
@@ -21,10 +21,12 @@ const Row = styled.div`
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 40%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 
   &:last-child {
     border-bottom: none;

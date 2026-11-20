@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseDictionaryKeys } from './lib/i18nUsage/dictionary';
 import { buildProjectIndex } from './lib/i18nUsage/files';
+import { collectRegisteredUsages } from './lib/i18nUsage/registration';
 import { buildReport } from './lib/i18nUsage/report';
 import { scanProject } from './lib/i18nUsage/scanner';
 import type { UsageAnalysis } from './lib/i18nUsage/types';
@@ -66,6 +67,12 @@ export const runI18nUsage = (rootDir: string): I18nUsageRunResult => {
     dictionaryFilePath: dictionaryPath,
   });
   const analysis = scanProject(index, dictionary.keys, dictionary.duplicates);
+  const registeredUsages = collectRegisteredUsages({
+    rootDir,
+    dictionaryKeys: new Set(dictionary.keys),
+  });
+  analysis.registeredUsages = registeredUsages;
+  analysis.staticUsages.push(...registeredUsages);
   fs.mkdirSync(path.dirname(reportPath), { recursive: true });
   fs.writeFileSync(reportPath, buildReport(analysis), 'utf8');
   return { analysis, reportPath };
@@ -90,6 +97,7 @@ const printSummary = (rootDir: string, result: I18nUsageRunResult): void => {
     dictionarySize === 0 ? '0.0%' : `${((staticKeys.size / dictionarySize) * 100).toFixed(1)}%`;
   console.log(`字典 key: ${dictionarySize}`);
   console.log(`静态引用 key: ${staticKeys.size} (${percent})`);
+  console.log(`补充登记 key: ${new Set(analysis.registeredUsages.map((usage) => usage.key)).size}`);
   console.log(`未使用 key: ${unused}`);
   console.log(`动态用法: ${analysis.dynamicUsages.length}`);
   console.log(`未登记字面量: ${analysis.unregisteredLiterals.length}`);

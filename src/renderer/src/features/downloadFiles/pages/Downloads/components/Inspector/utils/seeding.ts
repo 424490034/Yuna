@@ -1,4 +1,4 @@
-import { t } from '../../../../../i18n';
+import { formatLocalizedPlural, t } from '../../../../../i18n';
 import type {
   TaskOptions,
   TaskStatus,
@@ -44,10 +44,18 @@ export const formatSeedTimeLimit = (value?: string): string => {
     return t("Unlimited");
   }
   if (minutes >= 60) {
-    const hours = minutes / 60;
-    return t("{0} hours", { "0": Number.isInteger(hours) ? hours : hours.toFixed(1) });
+    const hours = Number.isInteger(minutes / 60)
+      ? minutes / 60
+      : Number((minutes / 60).toFixed(1));
+    return formatLocalizedPlural({
+      count: hours,
+      forms: { one: '{0} hour', other: '{0} hours' },
+    });
   }
-  return t("{0} minutes", { "0": minutes });
+  return formatLocalizedPlural({
+    count: minutes,
+    forms: { one: '{0} minute', other: '{0} minutes' },
+  });
 };
 
 /**

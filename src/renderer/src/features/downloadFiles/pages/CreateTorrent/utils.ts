@@ -1,4 +1,4 @@
-import { localized, t } from '../../i18n';
+import { formatLocalizedBytes, localized, t } from '../../i18n';
 import { getByteUnitBase } from '../../utils/byteUnits';
 
 /** 分片大小选项卡 */
@@ -32,19 +32,12 @@ export const splitLines = (value: string): string[] =>
  * @returns 可读文本
  */
 export const formatBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return '0 B';
-  }
   const base = getByteUnitBase();
-  const units = base === 1024
-    ? ['B', 'KiB', 'MiB', 'GiB', 'TiB']
-    : ['B', 'KB', 'MB', 'GB', 'TB'];
-  const index = Math.min(
-    units.length - 1,
-    Math.floor(Math.log(bytes) / Math.log(base)),
-  );
-  const value = bytes / base ** index;
-  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+  const units =
+    base === 1024
+      ? ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+      : ['B', 'KB', 'MB', 'GB', 'TB'];
+  return formatLocalizedBytes(bytes, { base, units });
 };
 
 /**

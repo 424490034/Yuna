@@ -27,9 +27,9 @@ import {
 const SecretValue = styled.code`
   display: block;
   max-width: 100%;
-  padding: 6px 8px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--dl-secondary);
   color: var(--dl-foreground);
   font-size: ${DownloaderTheme.fontSize.small};

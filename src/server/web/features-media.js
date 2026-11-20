@@ -239,28 +239,12 @@
   }
 
   /**
-   * 执行媒体任务操作
+   * 提交媒体任务操作请求
    * @param action 操作
    * @param id 媒体任务标识
    * @param trigger 触发按钮
    */
-  async function runMediaAction(action, id, trigger) {
-    ui.clearError(elements.listError);
-    if (action === 'cancel') {
-      var task = findMediaTask(id);
-      var filename = task && task.filename ? task.filename : id;
-      trigger.disabled = true;
-      var confirmed = await ctx.dialogs.confirm(
-        '取消媒体任务「' +
-          filename +
-          '」后将停止下载并保留已下载的数据，是否继续？',
-        { confirmLabel: '取消任务', danger: true },
-      );
-      if (!confirmed) {
-        trigger.disabled = false;
-        return;
-      }
-    }
+  async function requestMediaAction(action, id, trigger) {
     var idleText = trigger.textContent;
     trigger.disabled = true;
     trigger.textContent = '处理中';
@@ -271,11 +255,44 @@
       );
       ctx.notify('媒体任务操作完成');
       await loadMedia({ silent: true });
-    } catch (error) {
-      ctx.reportError(error, elements.listError, '媒体任务操作失败');
     } finally {
       trigger.disabled = false;
       trigger.textContent = idleText;
+    }
+  }
+
+  /**
+   * 执行媒体任务操作
+   * @param action 操作
+   * @param id 媒体任务标识
+   * @param trigger 触发按钮
+   */
+  async function runMediaAction(action, id, trigger) {
+    ui.clearError(elements.listError);
+    if (action === 'cancel') {
+      var task = findMediaTask(id);
+      var filename = task && task.filename ? task.filename : id;
+      await ctx.dialogs.confirm(
+        ui.t(
+          '取消媒体任务「{name}」后将停止下载并保留已下载的数据，是否继续？',
+          { name: filename },
+        ),
+        {
+          confirmLabel: '取消任务',
+          loadingLabel: '取消中',
+          danger: true,
+          failureMessage: '媒体任务操作失败',
+          run: function () {
+            return requestMediaAction(action, id, trigger);
+          },
+        },
+      );
+      return;
+    }
+    try {
+      await requestMediaAction(action, id, trigger);
+    } catch (error) {
+      ctx.reportError(error, elements.listError, '媒体任务操作失败');
     }
   }
 
@@ -285,27 +302,33 @@
    */
   async function cleanMedia(button) {
     ui.clearError(elements.listError);
-    var confirmed = await ctx.dialogs.confirm(
-      '将清理已完成、失败和已取消的媒体任务记录，是否继续？',
-      { confirmLabel: '清理', danger: true },
+    await ctx.dialogs.confirm(
+      ui.t(
+        '将清理已完成、失败和已取消的媒体任务记录，不删除输出文件，是否继续？',
+      ),
+      {
+        confirmLabel: '清理',
+        loadingLabel: '清理中',
+        danger: true,
+        failureMessage: '清理媒体任务失败',
+        run: async function () {
+          button.disabled = true;
+          button.textContent = '清理中';
+          try {
+            var payload = await ctx.api.request('/api/media/clean', {
+              method: 'POST',
+            });
+            ctx.notify(
+              '已清理 ' + ((payload && payload.removed) || 0) + ' 个媒体任务',
+            );
+            await loadMedia({ silent: true });
+          } finally {
+            button.disabled = false;
+            button.textContent = '清理已结束';
+          }
+        },
+      },
     );
-    if (!confirmed) {
-      return;
-    }
-    button.disabled = true;
-    button.textContent = '清理中';
-    try {
-      var payload = await ctx.api.request('/api/media/clean', {
-        method: 'POST',
-      });
-      ctx.notify('已清理 ' + ((payload && payload.removed) || 0) + ' 个媒体任务');
-      await loadMedia({ silent: true });
-    } catch (error) {
-      ctx.reportError(error, elements.listError, '清理媒体任务失败');
-    } finally {
-      button.disabled = false;
-      button.textContent = '清理已结束';
-    }
   }
 
   /**

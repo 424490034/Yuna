@@ -70,9 +70,9 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayoutItem[] = [
   { i: 'speedUp', x: 3, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
   { i: 'active', x: 0, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
   { i: 'transfer', x: 2, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
-  { i: 'activity', x: 0, y: 2, w: 2, h: 1, minW: 1, minH: 1 },
-  { i: 'tasks', x: 2, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
-  { i: 'nat', x: 3, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
+  { i: 'activity', x: 0, y: 2, w: 2, h: 2, minW: 1, minH: 2 },
+  { i: 'tasks', x: 2, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
+  { i: 'nat', x: 3, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
 ];
 
 /** 默认磁贴占位 */

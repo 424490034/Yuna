@@ -7,6 +7,12 @@
   var api = window.YunaApi;
   var dialogs = window.YunaDialogs;
   var features = window.YunaFeatures;
+  var i18n = window.YunaI18n;
+  var t = i18n
+    ? i18n.t
+    : function (value) {
+        return value;
+      };
   var noticeTimer = null;
   var pollTimer = null;
   var pollCount = 0;
@@ -14,6 +20,7 @@
   var state = {
     activeTab: 'download',
     principal: null,
+    lastRefresh: null,
   };
 
   var elements = {
@@ -90,8 +97,11 @@
   function reportError(error, element, fallback) {
     var message = (error && error.message) || fallback;
     if (error && error.status === 401) {
-      setEngineStatus('warn', '需要访问令牌');
-      showAlert('访问令牌缺失或不正确，请在设置中填写后重试');
+      setEngineStatus('warn', t('需要访问令牌'));
+      showAlert(t('访问令牌缺失或不正确，请在设置中填写后重试'));
+    }
+    if (ui.recordResult) {
+      ui.recordResult('request', false, message || fallback);
     }
     ui.showError(element, message || fallback);
   }
@@ -125,7 +135,7 @@
         state.principal.displayName ||
         state.principal.username ||
         state.principal.kind ||
-        '已登录';
+        t('已登录');
       elements.authUser.hidden = false;
     }
     if (elements.logoutButton) {
@@ -165,7 +175,7 @@
       state.principal = null;
       showAuthGate();
       if (error && error.status !== 401) {
-        ui.showError(elements.authError, error.message || '认证失败');
+        ui.showError(elements.authError, error.message || t('认证失败'));
       }
       await loadAuthProviders();
       return false;
@@ -194,7 +204,7 @@
           );
           window.location.reload();
         } catch (error) {
-          ui.showError(elements.authError, error.message || '令牌无效或权限不足');
+          ui.showError(elements.authError, error.message || t('令牌无效或权限不足'));
           if (elements.authTokenSubmit) {
             elements.authTokenSubmit.disabled = false;
           }
@@ -215,7 +225,7 @@
           );
           window.location.reload();
         } catch (error) {
-          ui.showError(elements.authError, error.message || 'LDAP 登录失败');
+          ui.showError(elements.authError, error.message || t('LDAP 登录失败'));
           if (elements.authLdapSubmit) {
             elements.authLdapSubmit.disabled = false;
           }
@@ -294,15 +304,24 @@
     try {
       var health = await api.request('/api/health');
       if (health.engine && health.engine.reachable) {
-        setEngineStatus('ok', 'aria2 ' + (health.engine.version || '已连接'));
+        setEngineStatus('ok', 'aria2 ' + (health.engine.version || t('已连接')));
+        if (ui.recordResult) {
+          ui.recordResult('health', true, '');
+        }
       } else {
         setEngineStatus(
           'warn',
-          (health.engine && health.engine.error) || 'aria2 不可达',
+          (health.engine && health.engine.error) || t('aria2 不可达'),
         );
+        if (ui.recordResult) {
+          ui.recordResult('health', false, 'aria2 unreachable');
+        }
       }
     } catch (_error) {
-      setEngineStatus('error', '服务不可用');
+      setEngineStatus('error', t('服务不可用'));
+      if (ui.recordResult) {
+        ui.recordResult('health', false, 'service unavailable');
+      }
     }
   }
 
@@ -313,21 +332,31 @@
     try {
       var payload = await api.request('/api/stats');
       ui.renderStats(elements, payload && payload.stats);
+      if (ui.recordResult) {
+        ui.recordResult('stats', true, '');
+      }
     } catch (error) {
       if (error.status === 401) {
-        setEngineStatus('warn', '需要访问令牌');
+        setEngineStatus('warn', t('需要访问令牌'));
+      }
+      if (ui.recordResult) {
+        ui.recordResult('stats', false, error.message || 'stats failed');
       }
     }
   }
 
   /**
    * 刷新全部界面数据
+   * @returns 刷新结果
    */
   async function refreshAll() {
     ui.clearError(elements.appAlert);
-    await loadHealth();
+    if (ui.setLoading) {
+      ui.setLoading(elements.appPage, true);
+    }
     var active = features[state.activeTab];
     var jobs = [
+      loadHealth(),
       loadStats(),
       features.tasks.refresh(),
       features.notifications.refreshUnread(),
@@ -335,7 +364,29 @@
     if (active && active !== features.tasks) {
       jobs.push(active.refresh());
     }
-    await Promise.all(jobs);
+    var results = await Promise.allSettled(jobs);
+    if (ui.setLoading) {
+      ui.setLoading(elements.appPage, false);
+    }
+    var failures = results.filter(function (item) {
+      return item.status === 'rejected';
+    });
+    state.lastRefresh = {
+      ok: failures.length === 0,
+      at: Date.now(),
+      failures: failures.length,
+    };
+    if (ui.recordResult) {
+      ui.recordResult(
+        'refreshAll',
+        failures.length === 0,
+        failures.length > 0 ? failures.length + ' failed' : '',
+      );
+    }
+    if (failures.length > 0) {
+      showAlert(t('部分任务操作失败'));
+    }
+    return state.lastRefresh;
   }
 
   /**
@@ -447,11 +498,19 @@
   function initGlobalEvents() {
     elements.refreshAll.addEventListener('click', async function () {
       elements.refreshAll.disabled = true;
+      if (ui.setLoading) {
+        ui.setLoading(elements.refreshAll, true);
+      }
       try {
-        await refreshAll();
-        notify('已刷新');
+        var result = await refreshAll();
+        notify(result.ok ? t('已刷新') : t('部分任务操作失败'));
+      } catch (error) {
+        reportError(error, elements.appAlert, t('部分任务操作失败'));
       } finally {
         elements.refreshAll.disabled = false;
+        if (ui.setLoading) {
+          ui.setLoading(elements.refreshAll, false);
+        }
       }
     });
     document.addEventListener('visibilitychange', function () {
@@ -459,31 +518,41 @@
         refreshAll();
       }
     });
+    window.addEventListener('yuna:locale-changed', function () {
+      if (!state.principal) {
+        return;
+      }
+      void refreshAll();
+    });
   }
 
   /**
    * 启动应用
    */
   async function start() {
-    initAuthForms();
-    if (!(await checkAuth())) {
-      return;
+    try {
+      initAuthForms();
+      if (!(await checkAuth())) {
+        return;
+      }
+      initTabs();
+      initFeatures();
+      initGlobalEvents();
+      var storedTab = readStoredTab();
+      setActiveTab(storedTab, { skipActivate: true });
+      loadHealth();
+      Promise.all([
+        loadStats(),
+        features.tasks.activate(),
+        features.notifications.refreshUnread(),
+      ]);
+      if (state.activeTab !== 'download' && features[state.activeTab]) {
+        features[state.activeTab].activate();
+      }
+      schedulePoll();
+    } catch (error) {
+      reportError(error, elements.appAlert, t('服务不可用'));
     }
-    initTabs();
-    initFeatures();
-    initGlobalEvents();
-    var storedTab = readStoredTab();
-    setActiveTab(storedTab, { skipActivate: true });
-    loadHealth();
-    Promise.all([
-      loadStats(),
-      features.tasks.activate(),
-      features.notifications.refreshUnread(),
-    ]);
-    if (state.activeTab !== 'download' && features[state.activeTab]) {
-      features[state.activeTab].activate();
-    }
-    schedulePoll();
   }
 
   void start();

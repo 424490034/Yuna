@@ -1,6 +1,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
+  isIgnoredPackageDirectory,
+  isIgnoredPackageFile,
+} from '../../../main/utils/downloadPlugins/external/packageExclusions';
+import {
   MAX_ENTRY_COUNT,
   MAX_FILE_BYTES,
   MAX_MANIFEST_BYTES,
@@ -10,9 +14,6 @@ import {
 
 /** 清单文件名 */
 const MANIFEST_FILE = 'plugin.json';
-
-/** 忽略复制目录 */
-const IGNORED_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules']);
 
 /** 判断是否为符号链接 */
 const assertNotSymbolicLink = async (target: string): Promise<void> => {
@@ -43,7 +44,7 @@ export const copyDirectory = async (
         throw new Error(`插件包禁止使用符号链接：${entry.name}`);
       }
       if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name)) {
+        if (isIgnoredPackageDirectory(entry.name)) {
           continue;
         }
         await fsp.mkdir(childTarget, { recursive: true });
@@ -52,6 +53,9 @@ export const copyDirectory = async (
       }
       if (!entry.isFile()) {
         throw new Error(`插件包包含不受支持的条目：${entry.name}`);
+      }
+      if (isIgnoredPackageFile(entry.name)) {
+        continue;
       }
       const stat = await fsp.stat(childSource);
       fileCount += 1;

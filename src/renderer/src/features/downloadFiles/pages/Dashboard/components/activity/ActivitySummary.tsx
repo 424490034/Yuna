@@ -11,9 +11,10 @@ const Legend = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: 6px;
+  gap: 6px;
+  margin-top: 10px;
   font-size: ${DownloaderTheme.fontSize.micro};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -33,7 +34,8 @@ const LegendCell = styled.span<{ $depth: number }>`
 
 /** 选中日期说明 */
 const SelectedLine = styled(TileCaption)`
-  margin-top: 4px;
+  margin-top: 8px;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 `;
 
@@ -42,9 +44,10 @@ const Notice = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 8px;
   font-size: ${DownloaderTheme.fontSize.micro};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 

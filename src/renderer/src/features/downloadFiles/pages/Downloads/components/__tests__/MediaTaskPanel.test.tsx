@@ -295,6 +295,27 @@ describe('MediaTaskPanel', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it('异步取消返回失败时保留确认框并展示错误', async () => {
+    const onCancel = jest.fn(() => Promise.resolve(false));
+    render(
+      <MediaTaskPanel
+        tasks={[createTask()]}
+        pendingIds={[]}
+        error="网络异常"
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Cancel') }));
+    fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(new RegExp(t('Failed to cancel media download'))),
+    ).toBeInTheDocument();
+  });
+
   it('取消失败后关闭确认框并展示错误', async () => {
     const onCancel = jest.fn();
     const { rerender } = render(

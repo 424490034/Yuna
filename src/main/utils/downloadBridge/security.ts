@@ -2,6 +2,7 @@ export {
   assertExtensionOrigin,
   isClientOriginValid,
   isExtensionOrigin,
+  isFirefoxSourceUuid,
   isValidExtensionId,
   isValidHostHeader,
   isValidInstallationId,

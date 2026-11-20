@@ -5,8 +5,9 @@ import { DownloaderTheme } from '../../styles/tokens';
 export const DiagnosticGrid = styled.div`
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
-  gap: 6px 12px;
+  gap: 8px 14px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
 
   @media (max-width: 720px) {
     grid-template-columns: minmax(0, 1fr);
@@ -37,14 +38,14 @@ export const Mono = styled.code`
 export const ContributionList = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 贡献规则分组 */
 export const ContributionGroup = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 `;
 
 /** 规则行 */
@@ -52,8 +53,9 @@ export const RuleRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -62,8 +64,9 @@ export const GraphRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -71,7 +74,7 @@ export const GraphRow = styled.div`
 export const ModalBody = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 `;
 
 /** 路径输入行 */

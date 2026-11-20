@@ -77,4 +77,60 @@ describe('useDownloadsSelection', () => {
     expect(result.current.selectedIds).toEqual(['visible-1']);
     expect(result.current.selected).toHaveLength(1);
   });
+
+  it('焦点任务删除后聚焦同位置的下一行并回调', () => {
+    const allTasks = [
+      toTaskView(createMonitorTask({ gid: 'row-1', name: 'a.zip' })),
+      toTaskView(createMonitorTask({ gid: 'row-2', name: 'b.zip' })),
+      toTaskView(createMonitorTask({ gid: 'row-3', name: 'c.zip' })),
+    ];
+    const onFocusedTaskLost = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ tasks }) => useDownloadsSelection(tasks, { onFocusedTaskLost }),
+      { initialProps: { tasks: allTasks } },
+    );
+
+    act(() => result.current.handleRowSelect(allTasks[1], createClickEvent()));
+    expect(result.current.focusedId).toBe('row-2');
+
+    rerender({ tasks: [allTasks[0], allTasks[2]] });
+
+    expect(result.current.focusedId).toBe('row-3');
+    expect(onFocusedTaskLost).toHaveBeenCalledWith('row-3');
+  });
+
+  it('删除最后一行焦点时回退到上一行', () => {
+    const allTasks = [
+      toTaskView(createMonitorTask({ gid: 'row-1', name: 'a.zip' })),
+      toTaskView(createMonitorTask({ gid: 'row-2', name: 'b.zip' })),
+    ];
+    const onFocusedTaskLost = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ tasks }) => useDownloadsSelection(tasks, { onFocusedTaskLost }),
+      { initialProps: { tasks: allTasks } },
+    );
+
+    act(() => result.current.handleRowSelect(allTasks[1], createClickEvent()));
+    rerender({ tasks: [allTasks[0]] });
+
+    expect(result.current.focusedId).toBe('row-1');
+    expect(onFocusedTaskLost).toHaveBeenCalledWith('row-1');
+  });
+
+  it('没有剩余任务时清空焦点并回调空值', () => {
+    const tasks = [
+      toTaskView(createMonitorTask({ gid: 'row-1', name: 'a.zip' })),
+    ];
+    const onFocusedTaskLost = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ items }) => useDownloadsSelection(items, { onFocusedTaskLost }),
+      { initialProps: { items: tasks } },
+    );
+
+    act(() => result.current.handleRowSelect(tasks[0], createClickEvent()));
+    rerender({ items: [] });
+
+    expect(result.current.focusedId).toBeNull();
+    expect(onFocusedTaskLost).toHaveBeenCalledWith(null);
+  });
 });

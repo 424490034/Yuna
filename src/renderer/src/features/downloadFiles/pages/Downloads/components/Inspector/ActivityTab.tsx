@@ -14,11 +14,11 @@ import { ActivityChart } from './components/ActivityChart';
 const Timeline = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
-  max-height: 120px;
+  max-height: 200px;
   overflow: auto;
 `;
 
@@ -26,8 +26,10 @@ const Timeline = styled.div`
 const EventRow = styled.div`
   display: grid;
   grid-template-columns: 130px 70px minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
+  min-height: 22px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -95,7 +97,7 @@ export const ActivityTab: React.FC<ActivityTabProps> = ({
 
   return (
     <>
-      <Timeline>
+      <Timeline data-testid="activity-timeline">
         {gidEvents.length === 0 ? (
           <EventRow>
             <span>—</span>

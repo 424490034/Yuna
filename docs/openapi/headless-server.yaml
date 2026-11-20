@@ -33,6 +33,7 @@ tags:
   - { name: nat, description: NAT 状态与诊断 }
   - { name: geoip, description: GeoIP 状态与查询 }
   - { name: speed-limit, description: 限速状态与下发 }
+  - { name: nas, description: NAS 平台身份、目录与任务文件访问 }
 security:
   - bearerAuth: []
   - yunaToken: []
@@ -2735,6 +2736,262 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/nas/status:
+    get:
+      tags: [nas]
+      operationId: getNasStatus
+      summary: 读取 NAS 身份与授权根目录
+      description: 仅 NAS 模式可用；平台身份由受信 Unix 网关注入。
+      responses:
+        '200':
+          description: NAS 身份与根目录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, platform, user, canManageAll, roots]
+                properties:
+                  mode: { type: string, const: nas }
+                  platform: { type: string, enum: [synology, fnos] }
+                  user:
+                    type: object
+                    required: [id, username, administrator, roles]
+                    properties:
+                      id: { type: string }
+                      username: { type: string }
+                      administrator: { type: boolean }
+                      roles:
+                        type: array
+                        items: { type: string }
+                  canManageAll: { type: boolean }
+                  roots:
+                    type: array
+                    items: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/nas/browse:
+    get:
+      tags: [nas]
+      operationId: browseNasDirectory
+      summary: 浏览 NAS 授权目录
+      description: 跳过符号链接；缺省 path 时返回当前账号可读的根目录。
+      parameters:
+        - { name: path, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: 目录条目与视图
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, entries, roots, listing]
+                properties:
+                  path: { type: string }
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, path, directory]
+                      properties:
+                        name: { type: string }
+                        path: { type: string }
+                        directory: { type: boolean }
+                  roots:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, path]
+                      properties:
+                        name: { type: string }
+                        path: { type: string }
+                  listing:
+                    type: object
+                    additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/nas/files/remove:
+    post:
+      tags: [nas]
+      operationId: removeNasFile
+      summary: 删除 NAS 授权目录内文件或空目录
+      description: 删除前校验授权根目录、真实路径、符号链接与 deletable ACL。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, description: 绝对路径 }
+      responses:
+        '200':
+          description: 删除结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, removed]
+                properties:
+                  path: { type: string }
+                  removed: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/nas/tasks/{gid}/authorize:
+    post:
+      tags: [nas]
+      operationId: authorizeNasTaskOutputs
+      summary: 校验任务输出文件权限
+      description: 复用任务归属与平台 ACL，按 readable 或 deletable 校验任务目录与文件。
+      parameters:
+        - $ref: '#/components/parameters/Gid'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                permission: { type: string, enum: [readable, deletable], default: readable }
+      responses:
+        '200':
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [gid, permission, authorized, missing]
+                properties:
+                  gid: { type: string }
+                  permission: { type: string, enum: [readable, deletable] }
+                  authorized:
+                    type: array
+                    items: { type: string }
+                  missing:
+                    type: array
+                    items: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/nas/tasks/{gid}/files/{index}/content:
+    parameters:
+      - $ref: '#/components/parameters/Gid'
+      - name: index
+        in: path
+        required: true
+        description: aria2 文件序号，从 1 开始
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [nas]
+      operationId: getNasTaskFileContent
+      summary: 下载或内联打开 NAS 任务文件
+      description: |
+        校验任务归属、授权根目录、真实路径、符号链接与 readable ACL 后流式返回文件。
+        仅支持单段 `Range: bytes=...`；目录、特殊文件、越界与非法范围分别返回 400/403/416。
+        `disposition=attachment`（默认）强制下载；`disposition=inline` 仅对安全类型内联，
+        其余类型自动降级为附件。
+      parameters:
+        - name: disposition
+          in: query
+          required: false
+          schema: { type: string, enum: [inline, attachment], default: attachment }
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: 完整文件内容
+          headers:
+            Accept-Ranges:
+              schema: { type: string }
+            Content-Length:
+              schema: { type: integer }
+            Content-Type:
+              schema: { type: string }
+            Content-Disposition:
+              schema: { type: string }
+            X-Content-Type-Options:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '206':
+          description: 文件片段
+          headers:
+            Content-Range:
+              schema: { type: string }
+            Content-Length:
+              schema: { type: integer }
+            Content-Type:
+              schema: { type: string }
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416':
+          description: 范围不可满足或非法
+          headers:
+            Content-Range:
+              schema: { type: string }
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
+    head:
+      tags: [nas]
+      operationId: headNasTaskFileContent
+      summary: 读取 NAS 任务文件响应头
+      description: 与 GET 相同的鉴权、归属与范围校验，仅返回响应头，不返回文件内容。
+      parameters:
+        - name: disposition
+          in: query
+          required: false
+          schema: { type: string, enum: [inline, attachment], default: attachment }
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        '200':
+          description: 文件元数据
+          headers:
+            Accept-Ranges:
+              schema: { type: string }
+            Content-Length:
+              schema: { type: integer }
+            Content-Type:
+              schema: { type: string }
+            Content-Disposition:
+              schema: { type: string }
+        '206':
+          description: 文件片段元数据
+          headers:
+            Content-Range:
+              schema: { type: string }
+            Content-Length:
+              schema: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416':
+          description: 范围不可满足或非法
+          headers:
+            Content-Range:
+              schema: { type: string }
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/Error' } }
 components:
   securitySchemes:
     bearerAuth:

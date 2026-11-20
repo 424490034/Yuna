@@ -6,9 +6,10 @@ import { DownloaderTheme } from '../../../styles/tokens';
 const Tile = styled.div<{ $compact?: boolean }>`
   display: flex;
   flex-direction: column;
-  min-height: ${(props) => (props.$compact ? '112px' : '128px')};
+  gap: ${(props) => (props.$compact ? '8px' : '12px')};
+  min-height: ${(props) => (props.$compact ? '120px' : '144px')};
   min-width: 0;
-  padding: ${(props) => (props.$compact ? '12px' : '16px')};
+  padding: ${(props) => (props.$compact ? '14px' : '20px')};
   overflow: hidden;
   border-radius: var(--dl-tile-radius);
   border: 1px solid color-mix(in srgb, var(--dl-foreground) 7%, transparent);
@@ -21,7 +22,7 @@ const Tile = styled.div<{ $compact?: boolean }>`
   box-shadow: 0 1px 2px
     color-mix(in srgb, var(--dl-foreground) 5%, transparent);
 
-  body[data-theme='dark'] & {
+  .download-center-root[data-theme='dark'] & {
     border-color: color-mix(in srgb, var(--dl-foreground) 10%, transparent);
     background: linear-gradient(
         180deg,
@@ -37,9 +38,8 @@ const Head = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  margin-top: -4px;
+  gap: 10px;
+  min-height: 30px;
 `;
 
 /** 磁贴标签 */
@@ -64,18 +64,17 @@ const Label = styled.span<{ $compact?: boolean }>`
 const Action = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-right: -4px;
+  gap: 6px;
 `;
 
 /** 磁贴内容 */
-const Content = styled.div`
+const Content = styled.div<{ $scrollable?: boolean }>`
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: ${(props) => (props.$scrollable ? 'auto' : 'hidden')};
 `;
 
 /** 主数值 */
@@ -136,6 +135,8 @@ export interface DashboardTileProps {
   children: React.ReactNode;
   /** 是否紧凑 */
   compact?: boolean;
+  /** 内容超出时是否滚动 */
+  scrollable?: boolean;
 }
 
 /**
@@ -148,14 +149,19 @@ export const DashboardTile: React.FC<DashboardTileProps> = ({
   action,
   children,
   compact = false,
+  scrollable = false,
 }: DashboardTileProps) => {
   return (
-    <Tile $compact={compact}>
+    <Tile
+      $compact={compact}
+      data-testid="dashboard-tile"
+      data-compact={compact}
+    >
       <Head>
         <Label $compact={compact}>{label}</Label>
         {action ? <Action>{action}</Action> : null}
       </Head>
-      <Content>{children}</Content>
+      <Content $scrollable={scrollable}>{children}</Content>
     </Tile>
   );
 };

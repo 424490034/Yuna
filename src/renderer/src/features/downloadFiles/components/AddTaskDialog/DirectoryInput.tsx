@@ -11,7 +11,7 @@ const Root = styled.div`
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 `;
 
@@ -23,7 +23,7 @@ const InputWrap = styled.div`
 
 /** 目录选择容器 */
 const SelectWrap = styled.div`
-  width: 132px;
+  width: 144px;
   flex-shrink: 0;
 
   & > select {
@@ -48,11 +48,11 @@ const FavoriteButton = styled.button<{ $active: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: ${(props) =>
     props.$active ? 'var(--dl-foreground)' : 'var(--dl-muted-foreground)'};

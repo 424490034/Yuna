@@ -121,6 +121,24 @@ describe('FilesTab', () => {
     expect(onVerify).toHaveBeenCalledTimes(1);
   });
 
+  it('大文件列表首屏只渲染上限行并可增量加载', () => {
+    const files = Array.from({ length: 250 }, (_unused, index) =>
+      createFile(index + 1, `movie-${index}.mp4`),
+    );
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    expect(screen.getAllByRole('checkbox')).toHaveLength(100);
+    expect(screen.getByText('更多')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('更多'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(200);
+
+    fireEvent.click(screen.getByText('更多'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(250);
+    expect(screen.queryByText('更多')).not.toBeInTheDocument();
+  });
+
   it('只读时展示原因并隐藏保存操作', () => {
     render(
       <FilesTab

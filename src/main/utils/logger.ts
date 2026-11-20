@@ -1,10 +1,10 @@
 // logger.ts
-import { app } from 'electron';
 import log from 'electron-log';
 import is from 'electron-is';
 import path from 'node:path';
 import { LOG_PATH } from '../config/folderAssets';
 import { guardOutbound } from './aiRuntime/core/outboundGuardCore';
+import { getElectronRuntime } from './electronRuntime';
 
 /** 日志出口统一过外发闸（命中凭据即脱敏，避免日志落盘泄露） */
 function guardLogText(text: string): string {
@@ -210,6 +210,12 @@ export const dynamicLogCreate = (name: string) => {
 };
 
 export const processErrorListen = () => {
+  // Headless 进程没有 Electron app，跳过桌面进程监听
+  const app = getElectronRuntime().app;
+  if (!app) {
+    return;
+  }
+
   // 渲染进程结束
   app.on('render-process-gone', async (event, webContents, details) => {
     log.error(

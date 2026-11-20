@@ -301,25 +301,26 @@ describe('DownloadBridgeServer', () => {
   });
 
   it('待批准请求展示来源与客户端信息', async () => {
-    server = await createServer([EXT_ID, 'download-bridge@yuna.local']);
+    const firefoxOriginId = '123e4567-e89b-42d3-a456-426614174000';
+    server = await createServer([EXT_ID, firefoxOriginId]);
     const port = server.getHealth().port as number;
     const pair = server.startPairing();
     const start = await request(port, '/pair/start', {
       body: {
         code: pair.code,
         browser: 'firefox',
-        extensionId: 'download-bridge@yuna.local',
+        extensionId: firefoxOriginId,
         installationId: 'install-0001',
       },
       headers: {
-        origin: 'moz-extension://123e4567-e89b-42d3-a456-426614174000',
+        origin: `moz-extension://${firefoxOriginId}`,
         'user-agent': 'Firefox/121',
       },
     });
     expect(start.status).toBe(200);
     const status = await server.getPairStatus(pair.pairId);
     expect(status?.request?.origin).toBe(
-      'moz-extension://123e4567-e89b-42d3-a456-426614174000',
+      `moz-extension://${firefoxOriginId}`,
     );
     expect(status?.request?.client?.userAgent).toBe('Firefox/121');
   });

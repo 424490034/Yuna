@@ -1,16 +1,14 @@
-// info Firefox 扩展会话：BiDi 安装临时附加组件，封装弹窗/消息/存储/徽标/下载与输入模拟
+// info Firefox 扩展会话：BiDi 加载 profile 扩展，封装弹窗/消息/存储/徽标/下载与输入模拟
 import { spawn, type ChildProcess } from 'node:child_process';
-import * as fs from 'node:fs';
 import * as net from 'node:net';
-import * as path from 'node:path';
 import { connectBidi, toPlainValue, type BidiClient } from './bidiClient';
+import {
+  FIREFOX_ADDON_ID,
+  FIREFOX_EXTENSION_UUID,
+  FIREFOX_POPUP_URL,
+  prepareFirefoxProfile,
+} from './firefoxProfile';
 import type { BrowserLauncher, ExtensionSession } from './types';
-
-// info 附加组件标识（与 manifest.firefox.json 的 gecko.id 一致）
-const FIREFOX_ADDON_ID = 'download-bridge@yuna.local';
-
-// info 固定扩展 UUID，保证 moz-extension 来源稳定
-const FIREFOX_EXTENSION_UUID = '2f0c1a7e-9b21-4c5d-8e3f-6a1b2c3d4e5f';
 
 // info Firefox 启动参数
 export interface FirefoxLauncherOptions {
@@ -35,29 +33,6 @@ function getFreePort(): Promise<number> {
       server.close(() => resolve(port));
     });
   });
-}
-
-// info 写入固定扩展 UUID 的 user.js
-function writeUserJs(profileDir: string): void {
-  fs.mkdirSync(profileDir, { recursive: true });
-  const uuids = JSON.stringify({
-    [FIREFOX_ADDON_ID]: FIREFOX_EXTENSION_UUID,
-  })
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"');
-  const lines = [
-    `user_pref("extensions.webextensions.uuids", "${uuids}");`,
-    'user_pref("intl.locale.requested", "en-US");',
-    'user_pref("browser.shell.checkDefaultBrowser", false);',
-    'user_pref("browser.startup.page", 0);',
-    'user_pref("browser.startup.homepage_override.mstone", "ignore");',
-    'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
-    'user_pref("toolkit.telemetry.enabled", false);',
-  ];
-  fs.writeFileSync(
-    path.join(profileDir, 'user.js'),
-    `${lines.join('\n')}\n`,
-  );
 }
 
 // info 轮询等待条件成立
@@ -113,34 +88,49 @@ class FirefoxExtensionSession implements ExtensionSession {
   // info Firefox 进程
   private readonly process: ChildProcess;
 
-  // info 浏览上下文
-  private readonly contextId: string;
+  // info 扩展弹窗上下文
+  private readonly popupContextId: string;
 
   // info fixture 基础地址
   private readonly fixtureBaseUrl: string;
 
-  // info 当前是否停留在弹窗页
-  private onPopup = false;
+  // info 下载触发页上下文
+  private contentContextId: string | null = null;
 
   constructor(input: {
     client: BidiClient;
     process: ChildProcess;
-    contextId: string;
+    popupContextId: string;
     fixtureBaseUrl: string;
   }) {
     this.client = input.client;
     this.process = input.process;
-    this.contextId = input.contextId;
+    this.popupContextId = input.popupContextId;
     this.fixtureBaseUrl = input.fixtureBaseUrl;
   }
 
-  /** 打开扩展弹窗（已在弹窗页时不重复导航，避免清空输入） */
+  /** 扩展弹窗已在启动时打开，重复调用保持当前输入 */
   async openPopup(): Promise<void> {
-    if (this.onPopup) {
-      return;
-    }
-    await this.navigate(
-      `moz-extension://${FIREFOX_EXTENSION_UUID}/src/popup.html`,
+    return;
+  }
+
+  /** 等待弹窗完成初始状态渲染，避免覆盖输入值 */
+  async waitReady(): Promise<void> {
+    await pollUntil(
+      async () =>
+        Boolean(
+          await this.evaluateExpression(`(() => {
+            const port = document.getElementById('port-input');
+            const extensionId = document.getElementById('extension-id');
+            return (
+              document.readyState === 'complete' &&
+              port instanceof HTMLInputElement &&
+              port.value !== '' &&
+              extensionId?.textContent !== '-'
+            );
+          })()`),
+        ),
+      20_000,
     );
   }
 
@@ -215,18 +205,26 @@ class FirefoxExtensionSession implements ExtensionSession {
     return typeof result === 'string' ? result : '';
   }
 
-  /** 触发一次下载 */
+  /** 在独立标签页触发一次下载 */
   async triggerDownload(url: string): Promise<void> {
-    await this.navigate(`${this.fixtureBaseUrl}/`);
-    await this.evaluateExpression(`(() => {
-      const anchor = document.createElement('a');
-      anchor.href = ${JSON.stringify(url)};
-      anchor.download = '';
-      anchor.textContent = 'download';
-      document.body.appendChild(anchor);
-      anchor.click();
-      return true;
-    })()`);
+    const contextId = await this.ensureContentContext();
+    await this.client.command('browsingContext.navigate', {
+      context: contextId,
+      url: `${this.fixtureBaseUrl}/`,
+      wait: 'complete',
+    });
+    await this.evaluateExpression(
+      `(() => {
+        const anchor = document.createElement('a');
+        anchor.href = ${JSON.stringify(url)};
+        anchor.download = '';
+        anchor.textContent = 'download';
+        document.body.appendChild(anchor);
+        anchor.click();
+        return true;
+      })()`,
+      contextId,
+    );
   }
 
   /** 读取弹窗正文 */
@@ -243,22 +241,30 @@ class FirefoxExtensionSession implements ExtensionSession {
     await stopProcess(this.process);
   }
 
-  /** 导航到指定地址 */
-  private async navigate(url: string): Promise<void> {
-    await this.client.command('browsingContext.navigate', {
-      context: this.contextId,
-      url,
-      wait: 'complete',
-    });
-    this.onPopup =
-      url === `moz-extension://${FIREFOX_EXTENSION_UUID}/src/popup.html`;
+  /** 确保下载触发页上下文存在 */
+  private async ensureContentContext(): Promise<string> {
+    if (this.contentContextId) {
+      return this.contentContextId;
+    }
+    const created = (await this.client.command('browsingContext.create', {
+      type: 'tab',
+      background: true,
+    })) as { context?: string };
+    if (!created.context) {
+      throw new Error('Firefox 未返回下载触发页上下文');
+    }
+    this.contentContextId = created.context;
+    return created.context;
   }
 
   /** 执行脚本并返回普通值 */
-  private async evaluateExpression(expression: string): Promise<unknown> {
+  private async evaluateExpression(
+    expression: string,
+    contextId = this.popupContextId,
+  ): Promise<unknown> {
     const response = (await this.client.command('script.evaluate', {
       expression,
-      target: { context: this.contextId },
+      target: { context: contextId },
       awaitPromise: true,
       resultOwnership: 'none',
     })) as {
@@ -276,7 +282,32 @@ class FirefoxExtensionSession implements ExtensionSession {
 }
 
 /**
- * 启动 Firefox 并安装临时扩展
+ * 等待扩展弹窗标签页上下文
+ * @param client BiDi 客户端
+ * @returns 弹窗上下文
+ */
+async function waitForPopupContext(client: BidiClient): Promise<string> {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const tree = (await client.command('browsingContext.getTree', {})) as {
+      contexts?: Array<{ context?: string; url?: string }>;
+    };
+    const popup = tree.contexts?.find(
+      (item) =>
+        typeof item.url === 'string' &&
+        item.url.includes(FIREFOX_EXTENSION_UUID) &&
+        item.url.includes('/src/popup.html'),
+    );
+    if (popup?.context) {
+      return popup.context;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('Firefox 扩展弹窗上下文未就绪');
+}
+
+/**
+ * 启动 Firefox 并从 profile 加载扩展
  * @param options 启动参数
  * @param profileDir profile 目录
  * @returns 扩展会话
@@ -285,7 +316,10 @@ async function launchFirefox(
   options: FirefoxLauncherOptions,
   profileDir: string,
 ): Promise<ExtensionSession> {
-  writeUserJs(profileDir);
+  await prepareFirefoxProfile({
+    profileDir,
+    extensionDir: options.extensionDir,
+  });
   const port = await getFreePort();
   const args = [
     ...(options.headless ? ['--headless'] : []),
@@ -295,9 +329,15 @@ async function launchFirefox(
     '--remote-debugging-port',
     String(port),
     '--remote-allow-system-access',
+    '-new-tab',
+    FIREFOX_POPUP_URL,
   ];
   const child = spawn(options.executablePath, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
+    },
   });
   let stderr = '';
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -312,23 +352,14 @@ async function launchFirefox(
         alwaysMatch: { browserName: 'firefox', acceptInsecureCerts: true },
       },
     });
-    await client.command('webExtension.install', {
-      extensionData: { type: 'path', path: options.extensionDir },
-    });
-    const tree = (await client.command('browsingContext.getTree', {})) as {
-      contexts?: Array<{ context?: string }>;
-    };
-    const contextId = tree.contexts?.[0]?.context;
-    if (!contextId) {
-      throw new Error('Firefox 未返回浏览上下文');
-    }
+    const popupContextId = await waitForPopupContext(client);
     const session = new FirefoxExtensionSession({
       client,
       process: child,
-      contextId,
+      popupContextId,
       fixtureBaseUrl: options.fixtureBaseUrl,
     });
-    await session.openPopup();
+    await session.waitReady();
     return session;
   } catch (error) {
     if (client) {

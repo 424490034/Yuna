@@ -36,6 +36,8 @@ const userKeys = [
   'protocols', // 协议设置
   'proxy', // 代理设置
   'reduce-motion', // 减少动画
+  'speed-effect', // 速度特效
+  'date-display', // 日期显示模式
   'resume-all-when-app-launched', // 应用启动时恢复所有任务
   'run-mode', // 运行模式
   'show-progress-bar', // 显示进度条

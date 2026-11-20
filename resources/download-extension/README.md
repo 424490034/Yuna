@@ -43,17 +43,21 @@ IDE 设置 → 扩展集成 会安装同一个扩展目录。扩展同时维护 
 - 提交结果未知时不会自动重放浏览器下载，避免创建重复任务。
 - 内置敏感域名（政府、银行、医疗等）默认不自动接管。
 
-## 安装（临时加载）
+## 安装（开发与侧载）
 
-1. Chrome / Edge：打开扩展管理页，启用开发者模式，选择“加载已解压的扩展程序”，指向包含 `manifest.chrome.json` 的目录（加载前将其复制为 `manifest.json`）。
-2. Firefox：打开 `about:debugging#/runtime/this-firefox`，选择“临时载入附加组件”，选中 `manifest.firefox.json` 所在目录中的 `manifest.json`。
-3. 在下载中心「扩展集成」页面生成配对码，打开扩展弹窗，填写本地桥端口与配对码后点击配对，并在应用侧确认。
+1. 执行 `pnpm run package:extension`，生成 `dist-download-extension` 下的干净加载目录与 zip。
+2. Chrome / Edge：打开扩展管理页，启用开发者模式，选择“加载已解压的扩展程序”，指向 `dist-download-extension/chrome` 或 `dist-download-extension/edge`。
+3. Firefox：打开 `about:debugging#/runtime/this-firefox`，选择“临时载入附加组件”，选中 `dist-download-extension/firefox/manifest.json`。
+4. 核对 Chrome/Edge 显示 ID 为 `ogfemejcaejnmpkidbcjefgehddmfndh`；Firefox 附加组件 ID 为 `download-bridge@yuna.local`。完整步骤见 `dist-download-extension/INSTALL.md` 与 [`RELEASE.md`](./RELEASE.md)。
+5. 在下载中心「扩展集成」页面生成配对码，打开扩展弹窗，填写本地桥端口与配对码后点击配对，并在应用侧确认。
+
+固定 ID 由 `manifest.chrome.json` 的 `key` 与 `extension-id.json` 共同约束；`pnpm run verify:extension` 会校验两次打包字节一致、加载目录干净且 ID 未漂移。
 
 ## 原生消息通道
 
 扩展优先通过原生消息主机 `com.yuna.download_host` 提交下载；主机未安装、版本不匹配或应用未启动时自动回退到本机回环桥。
 
-- 原生主机由下载中心「扩展集成」页面安装，按浏览器分别填写扩展 ID。
+- 原生主机由下载中心「扩展集成」页面安装，Chrome/Edge 填写固定 ID `ogfemejcaejnmpkidbcjefgehddmfndh`，Firefox 填写 `download-bridge@yuna.local`。
 - 主机只接受清单登记的扩展来源，并再次校验令牌、端口、URL 与消息大小。
 - 主机不可用时，扩展只继续使用 v2 安全 WebSocket 回环桥；安全通道未就绪时拒绝提交，不回退 HTTP Bearer。
 

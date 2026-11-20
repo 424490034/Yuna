@@ -10,8 +10,8 @@ export const ListRoot = styled.div`
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--dl-border);
-  border-radius: 6px;
-  padding-bottom: 8px;
+  border-radius: 8px;
+  padding-bottom: 10px;
 
   &:empty {
     border: none;
@@ -23,9 +23,9 @@ export const RowRoot = styled.div<{ $unread: boolean }>`
   display: grid;
   grid-template-columns: 8px 20px minmax(0, 1fr) auto 32px;
   align-items: start;
-  gap: 10px;
-  min-height: 64px;
-  padding: 12px 8px 12px 12px;
+  gap: 12px;
+  min-height: 76px;
+  padding: 14px 12px 14px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 55%, transparent);
   background: ${(props) =>
     props.$unread
@@ -56,12 +56,12 @@ export const IconWrap = styled.span`
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 20px;
+  width: 18px;
+  height: 24px;
 
   & > svg {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
   }
 `;
 
@@ -70,7 +70,7 @@ export const RowContent = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 4px;
+  gap: 6px;
 `;
 
 /** 通知标题 */
@@ -86,13 +86,14 @@ export const RowTitle = styled.button<{ $unread: boolean }>`
       : DownloaderTheme.fontWeight.regular};
   text-align: left;
   cursor: pointer;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 `;
 
 /** 通知正文 */
 export const RowBody = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -103,12 +104,13 @@ export const RowMeta = styled.span`
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 通知时间 */
 export const RowTime = styled.time`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -126,10 +128,10 @@ export const RemoveButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-muted-foreground);
   cursor: pointer;
@@ -156,6 +158,7 @@ export const FooterBar = styled.div`
   align-items: center;
   justify-content: space-between;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 

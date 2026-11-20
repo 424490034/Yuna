@@ -1,6 +1,25 @@
 (function (global) {
   'use strict';
 
+  /** 国际化翻译函数 */
+  var t =
+    (global.YunaI18n && global.YunaI18n.t) ||
+    function (value, params) {
+      if (!params) {
+        return value;
+      }
+      if (Array.isArray(params)) {
+        return value.replace(/\{(\d+)\}/g, function (match, index) {
+          var item = params[Number(index)];
+          return item === undefined ? match : String(item);
+        });
+      }
+      return value.replace(/\{(\w+)\}/g, function (match, key) {
+        var item = params[key];
+        return item === undefined ? match : String(item);
+      });
+    };
+
   var STATUS_TEXT = {
     active: '下载中',
     waiting: '等待中',
@@ -48,6 +67,12 @@
     completed: '已完成',
     failed: '失败',
     cancelled: '已取消',
+  };
+
+  var CONFLICT_REASON_TEXT = {
+    'active-info-hash': '同一种子任务已存在',
+    'selection-mismatch': '同一任务已存在但文件选择不同',
+    'existing-files': '目标目录已存在同名文件',
   };
 
   /**
@@ -139,52 +164,64 @@
    * @returns 中文文本
    */
   function statusText(status) {
-    return STATUS_TEXT[status] || status || '未知';
+    return t(STATUS_TEXT[status] || status || '未知');
   }
 
   /**
    * 读取历史状态文本
    * @param status 状态
-   * @returns 中文文本
+   * @returns 展示文本
    */
   function historyStatusText(status) {
-    return HISTORY_STATUS_TEXT[status] || statusText(status);
+    return t(HISTORY_STATUS_TEXT[status] || statusText(status));
   }
 
   /**
    * 读取通知分类文本
    * @param category 分类
-   * @returns 中文文本
+   * @returns 展示文本
    */
   function notificationCategoryText(category) {
-    return NOTIFICATION_CATEGORY_TEXT[category] || category || '未知';
+    return t(NOTIFICATION_CATEGORY_TEXT[category] || category || '未知');
   }
 
   /**
    * 读取通知级别文本
    * @param severity 级别
-   * @returns 中文文本
+   * @returns 展示文本
    */
   function notificationSeverityText(severity) {
-    return NOTIFICATION_SEVERITY_TEXT[severity] || severity || '未知';
+    return t(NOTIFICATION_SEVERITY_TEXT[severity] || severity || '未知');
   }
 
   /**
    * 读取插件签名状态文本
    * @param status 签名状态
-   * @returns 中文文本
+   * @returns 展示文本
    */
   function pluginSignatureText(status) {
-    return PLUGIN_SIGNATURE_TEXT[status] || status || '未知';
+    return t(PLUGIN_SIGNATURE_TEXT[status] || status || '未知');
   }
 
   /**
    * 读取媒体任务状态文本
    * @param status 状态
-   * @returns 中文文本
+   * @returns 展示文本
    */
   function mediaStatusText(status) {
-    return MEDIA_STATUS_TEXT[status] || status || '未知';
+    return t(MEDIA_STATUS_TEXT[status] || status || '未知');
+  }
+
+  /**
+   * 读取种子冲突原因文本
+   * @param reason 冲突原因
+   * @returns 展示文本
+   */
+  function conflictReasonText(reason) {
+    if (!reason) {
+      return t('冲突原因未知');
+    }
+    return t(CONFLICT_REASON_TEXT[reason] || reason);
   }
 
   /**
@@ -348,11 +385,11 @@
       progress.setAttribute('aria-valuenow', String(clamped));
       progress.setAttribute('aria-valuetext', formatPercent(clamped));
     } else {
-      progress.setAttribute('aria-valuetext', '未知');
+      progress.setAttribute('aria-valuetext', t('未知'));
     }
     progress.setAttribute(
       'aria-label',
-      (task.name || task.gid || '任务') + ' 下载进度',
+      t('{0} 下载进度', { 0: task.name || task.gid || t('任务') }),
     );
     return progress;
   }
@@ -366,20 +403,20 @@
     var actions = el('div', 'row-actions');
     if (task.status === 'paused') {
       actions.appendChild(
-        actionButton('恢复', 'button--ghost button--sm', 'resume', task.gid),
+        actionButton(t('恢复'), 'button--ghost button--sm', 'resume', task.gid),
       );
     } else if (!isStoppedStatus(task.status)) {
       actions.appendChild(
-        actionButton('暂停', 'button--ghost button--sm', 'pause', task.gid),
+        actionButton(t('暂停'), 'button--ghost button--sm', 'pause', task.gid),
       );
     }
     actions.appendChild(
-      actionButton('详情', 'button--ghost button--sm', 'inspector', task.gid),
+      actionButton(t('详情'), 'button--ghost button--sm', 'inspector', task.gid),
     );
     if (task.isBt) {
       actions.appendChild(
         actionButton(
-          '选择文件',
+          t('选择文件'),
           'button--ghost button--sm',
           'select-files',
           task.gid,
@@ -388,17 +425,17 @@
     }
     if (isStoppedStatus(task.status)) {
       actions.appendChild(
-        actionButton('重试', 'button--ghost button--sm', 'readd', task.gid, {
+        actionButton(t('重试'), 'button--ghost button--sm', 'readd', task.gid, {
           mode: 'retry',
         }),
       );
     }
     actions.appendChild(
-      actionButton('移除', 'button--danger button--sm', 'remove', task.gid),
+      actionButton(t('移除'), 'button--danger button--sm', 'remove', task.gid),
     );
     actions.appendChild(
       actionButton(
-        '删除文件',
+        t('删除文件'),
         'button--danger button--sm',
         'delete-files',
         task.gid,
@@ -407,9 +444,15 @@
     Array.prototype.forEach.call(
       actions.querySelectorAll('button'),
       function (button) {
+        if (button.getAttribute('aria-label')) {
+          return;
+        }
         button.setAttribute(
           'aria-label',
-          button.textContent + ' ' + (task.name || task.gid || '任务'),
+          t('{0} {1}', {
+            0: button.textContent,
+            1: task.name || task.gid || t('任务'),
+          }),
         );
       },
     );
@@ -427,6 +470,7 @@
     row.dataset.gid = task.gid;
 
     var selectCell = el('td', 'cell-select');
+    var checkboxLabel = el('label', 'cell-checkbox');
     var checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.className = 'row-checkbox';
@@ -434,9 +478,10 @@
     checkbox.checked = Boolean(selected);
     checkbox.setAttribute(
       'aria-label',
-      '选择任务 ' + (task.name || task.gid || '任务'),
+      t('选择任务 {0}', { 0: task.name || task.gid || t('任务') }),
     );
-    selectCell.appendChild(checkbox);
+    checkboxLabel.appendChild(checkbox);
+    selectCell.appendChild(checkboxLabel);
     row.appendChild(selectCell);
 
     var nameCell = el('td');
@@ -449,7 +494,7 @@
     nameCell.appendChild(el('span', 'task-dir', task.dir || ''));
     if (task.isBt && task.metadataReady === false) {
       nameCell.appendChild(
-        badge('元数据未就绪', 'badge badge--warn'),
+        badge(t('元数据未就绪'), 'badge badge--warn'),
       );
     }
     row.appendChild(nameCell);
@@ -498,26 +543,118 @@
   }
 
   /**
+   * 规范化 base64 内容
+   * 仅剥离 data URL 前缀，空内容与非法前缀直接报错
+   * @param raw 读取结果
+   * @returns 纯 base64 字符串
+   */
+  function normalizeBase64(raw) {
+    var text = typeof raw === 'string' ? raw.trim() : '';
+    if (text === '') {
+      throw new Error(t('文件内容为空'));
+    }
+    if (/^data:/i.test(text)) {
+      var comma = text.indexOf(',');
+      if (comma < 0 || !/^data:[^,]*;base64,/i.test(text)) {
+        throw new Error(t('文件内容不是有效的 base64'));
+      }
+      text = text.slice(comma + 1).replace(/\s+/g, '');
+      if (text === '') {
+        throw new Error(t('文件内容为空'));
+      }
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text) || text.length % 4 !== 0) {
+        throw new Error(t('文件内容不是有效的 base64'));
+      }
+    }
+    return text;
+  }
+
+  /**
    * 读取文件并转换为 base64
    * @param file 浏览器文件对象
    * @returns base64 字符串
    */
   function readFileBase64(file) {
     return new Promise(function (resolve, reject) {
+      if (!file || typeof file.size !== 'number' || file.size === 0) {
+        reject(new Error(t('文件内容为空')));
+        return;
+      }
       var reader = new FileReader();
       reader.onerror = function () {
-        reject(new Error('读取文件失败'));
+        reject(new Error(t('读取文件失败')));
       };
       reader.onload = function () {
-        var result = String(reader.result || '');
-        var comma = result.indexOf(',');
-        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+        try {
+          resolve(normalizeBase64(reader.result));
+        } catch (error) {
+          reject(error);
+        }
       };
       reader.readAsDataURL(file);
     });
   }
 
+  /**
+   * 切换加载态并同步无障碍状态
+   * @param element 目标元素
+   * @param loading 是否加载中
+   * @param text 可选文本
+   */
+  function setLoading(element, loading, text) {
+    if (!element) {
+      return;
+    }
+    element.setAttribute('aria-busy', loading ? 'true' : 'false');
+    element.classList.toggle('is-loading', Boolean(loading));
+    if (text !== undefined && text !== null) {
+      element.textContent = text;
+    }
+  }
+
+  /**
+   * 渲染空态
+   * @param element 空态容器
+   * @param visible 是否显示
+   * @param text 文案
+   */
+  function renderEmpty(element, visible, text) {
+    if (!element) {
+      return;
+    }
+    if (text !== undefined && text !== null) {
+      element.textContent = text;
+    }
+    element.hidden = !visible;
+    element.setAttribute('data-state', 'empty');
+  }
+
+  /**
+   * 记录操作结果并输出到控制台
+   * @param scope 操作范围
+   * @param ok 是否成功
+   * @param detail 失败详情
+   */
+  function recordResult(scope, ok, detail) {
+    if (!global.YunaUiResults) {
+      global.YunaUiResults = [];
+    }
+    var entry = {
+      scope: scope,
+      ok: Boolean(ok),
+      detail: detail === undefined ? '' : String(detail),
+      time: Date.now(),
+    };
+    global.YunaUiResults.push(entry);
+    if (!ok) {
+      if (global.console && typeof global.console.warn === 'function') {
+        global.console.warn('[web] ' + scope + ' failed: ' + entry.detail);
+      }
+    }
+  }
+
   global.YunaUi = {
+    t: t,
     formatBytes: formatBytes,
     formatSpeed: formatSpeed,
     formatPercent: formatPercent,
@@ -530,6 +667,7 @@
     notificationSeverityText: notificationSeverityText,
     pluginSignatureText: pluginSignatureText,
     mediaStatusText: mediaStatusText,
+    conflictReasonText: conflictReasonText,
     isStoppedStatus: isStoppedStatus,
     statusBadgeClass: statusBadgeClass,
     el: el,
@@ -542,6 +680,10 @@
     buildProgress: buildProgress,
     buildTaskRow: buildTaskRow,
     renderTasks: renderTasks,
+    normalizeBase64: normalizeBase64,
     readFileBase64: readFileBase64,
+    setLoading: setLoading,
+    renderEmpty: renderEmpty,
+    recordResult: recordResult,
   };
 })(window);

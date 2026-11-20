@@ -16,6 +16,16 @@ import {
 } from './history';
 import { logWarn } from '../logger';
 import { normalizeUris } from './uriPolicy';
+import { planAddUriTasks } from './addUriPlan';
+import {
+  getTaskOperationGate,
+  type TaskOperationGate,
+} from './taskOperationGate';
+import {
+  isTaskNotFoundError,
+  pauseTaskIdempotently,
+  resumeTaskIdempotently,
+} from './taskControl';
 import {
   assertAria2ProxyUrl,
   copySettings,
@@ -28,6 +38,7 @@ import {
 } from './settings';
 import { buildTuningOptions } from './tuning';
 import {
+  acquireBtInfoHashAdmission,
   loadBtDuplicateCandidates,
   formatDuplicateConflict,
   inspectBtDuplicate,
@@ -180,12 +191,8 @@ export interface Aria2DownloadCoreOptions {
  * @param error 原始异常
  * @returns 是否不存在
  */
-const isTaskNotFound = (error: unknown): boolean => {
-  if (!(error instanceof Aria2RpcError)) {
-    return false;
-  }
-  return /not found|not exist|不存在/i.test(error.message);
-};
+const isTaskNotFound = (error: unknown): boolean =>
+  isTaskNotFoundError(error);
 
 /**
  * 将 RPC 异常转换为对外错误
@@ -373,6 +380,8 @@ export class Aria2DownloadCore implements DownloadCore {
   private readonly fileDeletion: FileDeletionPolicy;
   /** 历史读写串行锁 */
   private historyLock: Promise<void> = Promise.resolve();
+  /** 任务操作闸门，同一引擎实例共享 */
+  private readonly gate: TaskOperationGate;
 
   constructor(options: Aria2DownloadCoreOptions) {
     this.rpc = options.rpc;
@@ -388,6 +397,7 @@ export class Aria2DownloadCore implements DownloadCore {
     this.getSpeedLimitEffective = options.getSpeedLimitEffective;
     this.onTerminalTask = options.onTerminalTask;
     this.fileDeletion = options.fileDeletion ?? DEFAULT_FILE_DELETION_POLICY;
+    this.gate = getTaskOperationGate(options.rpc);
   }
 
   /**
@@ -748,6 +758,20 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param indexes 文件序号列表（1-based）
    */
   async setTaskFiles(gid: string, indexes: number[]): Promise<void> {
+    await this.gate.runTask(`task:${gid}`, () =>
+      this.setTaskFilesUnlocked(gid, indexes),
+    );
+  }
+
+  /**
+   * 在任务锁内设置 BT 任务选中的文件
+   * @param gid 任务 ID
+   * @param indexes 文件序号列表（1-based）
+   */
+  private async setTaskFilesUnlocked(
+    gid: string,
+    indexes: number[],
+  ): Promise<void> {
     const normalized = normalizeFileIndexes(indexes);
     let raw: Aria2TaskRaw;
     try {
@@ -808,13 +832,6 @@ export class Aria2DownloadCore implements DownloadCore {
       maxTasks: this.maxTasksPerAdd,
     });
     const out = normalizeOut(input.out);
-    if (out && uris.length > 1) {
-      throw new HttpError(
-        400,
-        'OUT_REQUIRES_SINGLE_URI',
-        '指定输出文件名时只能添加一个任务',
-      );
-    }
 
     const options = sanitizeOptions(input.options);
     const dir = await ensureDirectory(this.policy, input.dir);
@@ -829,38 +846,42 @@ export class Aria2DownloadCore implements DownloadCore {
 
     const duplicatePolicy: BtDuplicatePolicy =
       input.duplicatePolicy ?? 'reuse';
+    // 指定输出文件名时多个地址表示同一任务的镜像，否则每个唯一地址独立建任务
+    const plans = planAddUriTasks(uris, Boolean(out));
     const gids: string[] = [];
-    for (let index = 0; index < uris.length; index += 1) {
+    for (const plan of plans) {
       try {
-        const magnetHash = extractMagnetInfoHash(uris[index]);
-        if (magnetHash) {
-          const candidates = await loadBtDuplicateCandidates(
-            this.rpc,
-            magnetHash,
-          );
-          const admission = inspectBtDuplicate(candidates, {
-            infoHash: magnetHash,
-            saveDir: dir,
-            selectedFiles: [],
-            duplicatePolicy,
-          });
-          if (admission.action === 'conflict') {
-            throw new HttpError(
-              409,
-              'BT_DUPLICATE_CONFLICT',
-              formatDuplicateConflict(admission.conflict),
+        const gid = await this.gate.runTask(
+          `add:${plan.uris[0]}`,
+          async (): Promise<string> => {
+            if (plan.uris.length === 1) {
+              const magnetHash = extractMagnetInfoHash(plan.uris[0]);
+              if (magnetHash) {
+                // 同一 info hash 的查重与创建必须串行，避免并发重复任务
+                const release =
+                  await acquireBtInfoHashAdmission(magnetHash);
+                try {
+                  return await this.addUriTask(
+                    plan.uris,
+                    engineOptions,
+                    magnetHash,
+                    dir,
+                    duplicatePolicy,
+                  );
+                } finally {
+                  release();
+                }
+              }
+            }
+            return this.addUriTask(
+              plan.uris,
+              engineOptions,
+              '',
+              dir,
+              duplicatePolicy,
             );
-          }
-          if (admission.action === 'reuse') {
-            gids.push(admission.gid);
-            continue;
-          }
-        }
-
-        const gid = await this.rpc.addUri([uris[index]], engineOptions);
-        if (!gid) {
-          throw new Aria2RpcError('aria2 未返回 GID');
-        }
+          },
+        );
         gids.push(gid);
       } catch (error) {
         if (error instanceof HttpError) {
@@ -870,11 +891,57 @@ export class Aria2DownloadCore implements DownloadCore {
         throw new HttpError(
           502,
           'ARIA2_ADD_FAILED',
-          `第 ${index + 1} 个任务添加失败：${message}`,
+          `第 ${plan.sourceIndex + 1} 个任务添加失败：${message}`,
         );
       }
     }
     return gids;
+  }
+
+  /**
+   * 创建单个 URI 任务，必要时复用或拒绝重复 BT 任务
+   * @param uris 任务地址；多个地址表示镜像
+   * @param engineOptions 引擎选项
+   * @param magnetHash magnet info hash
+   * @param dir 下载目录
+   * @param duplicatePolicy BT 去重策略
+   * @returns 任务 GID
+   */
+  private async addUriTask(
+    uris: string[],
+    engineOptions: Record<string, string | string[]>,
+    magnetHash: string,
+    dir: string,
+    duplicatePolicy: BtDuplicatePolicy,
+  ): Promise<string> {
+    if (magnetHash) {
+      const candidates = await loadBtDuplicateCandidates(
+        this.rpc,
+        magnetHash,
+      );
+      const admission = inspectBtDuplicate(candidates, {
+        infoHash: magnetHash,
+        saveDir: dir,
+        selectedFiles: [],
+        duplicatePolicy,
+      });
+      if (admission.action === 'conflict') {
+        throw new HttpError(
+          409,
+          'BT_DUPLICATE_CONFLICT',
+          formatDuplicateConflict(admission.conflict),
+        );
+      }
+      if (admission.action === 'reuse') {
+        return admission.gid;
+      }
+    }
+
+    const gid = await this.rpc.addUri(uris, engineOptions);
+    if (!gid) {
+      throw new Aria2RpcError('aria2 未返回 GID');
+    }
+    return gid;
   }
 
   /**
@@ -883,15 +950,17 @@ export class Aria2DownloadCore implements DownloadCore {
    * @returns 添加结果
    */
   async addTorrentTasks(input: AddTorrentInput): Promise<AddTorrentResult> {
-    return addTorrentTask(
-      {
-        rpc: this.rpc,
-        policy: this.policy,
-        torrentCache: this.torrentCache,
-        allowedSchemes: this.allowedSchemes,
-        maxTasksPerAdd: this.maxTasksPerAdd,
-      },
-      input,
+    return this.gate.runTask('add:torrent', () =>
+      addTorrentTask(
+        {
+          rpc: this.rpc,
+          policy: this.policy,
+          torrentCache: this.torrentCache,
+          allowedSchemes: this.allowedSchemes,
+          maxTasksPerAdd: this.maxTasksPerAdd,
+        },
+        input,
+      ),
     );
   }
 
@@ -903,15 +972,17 @@ export class Aria2DownloadCore implements DownloadCore {
   async addTorrentBuffer(
     input: AddTorrentBufferInput,
   ): Promise<AddTorrentResult> {
-    return addTorrentBuffer(
-      {
-        rpc: this.rpc,
-        policy: this.policy,
-        torrentCache: this.torrentCache,
-        allowedSchemes: this.allowedSchemes,
-        maxTasksPerAdd: this.maxTasksPerAdd,
-      },
-      input,
+    return this.gate.runTask('add:torrent', () =>
+      addTorrentBuffer(
+        {
+          rpc: this.rpc,
+          policy: this.policy,
+          torrentCache: this.torrentCache,
+          allowedSchemes: this.allowedSchemes,
+          maxTasksPerAdd: this.maxTasksPerAdd,
+        },
+        input,
+      ),
     );
   }
 
@@ -921,9 +992,8 @@ export class Aria2DownloadCore implements DownloadCore {
    * @returns GID 列表
    */
   async addMetalinkTasks(input: AddMetalinkInput): Promise<string[]> {
-    return addMetalinkTask(
-      { rpc: this.rpc, policy: this.policy },
-      input,
+    return this.gate.runTask('add:metalink', () =>
+      addMetalinkTask({ rpc: this.rpc, policy: this.policy }, input),
     );
   }
 
@@ -1047,6 +1117,16 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async cancelTask(gid: string): Promise<void> {
+    await this.gate.runTask(`task:${gid}`, () =>
+      this.cancelTaskUnlocked(gid),
+    );
+  }
+
+  /**
+   * 在任务锁内取消任务
+   * @param gid 任务 ID
+   */
+  private async cancelTaskUnlocked(gid: string): Promise<void> {
     let removed = false;
     try {
       await this.rpc.forceRemove(gid);
@@ -1077,8 +1157,18 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async pauseTask(gid: string): Promise<void> {
+    await this.gate.runTask(`task:${gid}`, () =>
+      this.pauseTaskUnlocked(gid),
+    );
+  }
+
+  /**
+   * 在任务锁内暂停任务
+   * @param gid 任务 ID
+   */
+  private async pauseTaskUnlocked(gid: string): Promise<void> {
     try {
-      await this.rpc.forcePause(gid);
+      await pauseTaskIdempotently(this.rpc, gid);
     } catch (error) {
       if (isTaskNotFound(error)) {
         throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
@@ -1092,8 +1182,18 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async resumeTask(gid: string): Promise<void> {
+    await this.gate.runTask(`task:${gid}`, () =>
+      this.resumeTaskUnlocked(gid),
+    );
+  }
+
+  /**
+   * 在任务锁内恢复任务
+   * @param gid 任务 ID
+   */
+  private async resumeTaskUnlocked(gid: string): Promise<void> {
     try {
-      await this.rpc.unpause(gid);
+      await resumeTaskIdempotently(this.rpc, gid);
     } catch (error) {
       if (isTaskNotFound(error)) {
         throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
@@ -1107,6 +1207,16 @@ export class Aria2DownloadCore implements DownloadCore {
    * @param gid 任务 ID
    */
   async removeTask(gid: string): Promise<void> {
+    await this.gate.runTask(`task:${gid}`, () =>
+      this.removeTaskUnlocked(gid),
+    );
+  }
+
+  /**
+   * 在任务锁内删除任务
+   * @param gid 任务 ID
+   */
+  private async removeTaskUnlocked(gid: string): Promise<void> {
     let removed = false;
     try {
       await this.rpc.remove(gid);
@@ -1124,8 +1234,10 @@ export class Aria2DownloadCore implements DownloadCore {
     try {
       await this.rpc.removeDownloadResult(gid);
     } catch (error) {
+      // 重复删除已不存在的任务按幂等成功处理，与批量删除语义保持一致
       if (isTaskNotFound(error)) {
-        throw new HttpError(404, 'TASK_NOT_FOUND', `任务不存在：${gid}`);
+        await this.removeHistory(gid);
+        return;
       }
       throw toCoreError(error, 'ARIA2_REMOVE_FAILED', '删除任务记录失败');
     }
@@ -1136,42 +1248,50 @@ export class Aria2DownloadCore implements DownloadCore {
    * 暂停全部任务
    */
   async pauseAll(): Promise<void> {
-    try {
-      await this.rpc.pauseAll();
-    } catch (error) {
-      throw toCoreError(error, 'ARIA2_PAUSE_ALL_FAILED', '暂停全部任务失败');
-    }
+    await this.gate.runGlobal(async () => {
+      try {
+        await this.rpc.pauseAll();
+      } catch (error) {
+        throw toCoreError(error, 'ARIA2_PAUSE_ALL_FAILED', '暂停全部任务失败');
+      }
+    });
   }
 
   /**
    * 恢复全部任务
    */
   async resumeAll(): Promise<void> {
-    try {
-      await this.rpc.unpauseAll();
-    } catch (error) {
-      throw toCoreError(error, 'ARIA2_RESUME_ALL_FAILED', '恢复全部任务失败');
-    }
+    await this.gate.runGlobal(async () => {
+      try {
+        await this.rpc.unpauseAll();
+      } catch (error) {
+        throw toCoreError(error, 'ARIA2_RESUME_ALL_FAILED', '恢复全部任务失败');
+      }
+    });
   }
 
   /**
    * 清理全部已停止记录
    */
   async clearStopped(): Promise<void> {
-    let rpcError: unknown = null;
-    try {
-      await this.rpc.purgeDownloadResult();
-    } catch (error) {
-      rpcError = error;
-    }
+    await this.gate.runGlobal(async () => {
+      let rpcError: unknown = null;
+      try {
+        await this.rpc.purgeDownloadResult();
+      } catch (error) {
+        rpcError = error;
+      }
 
-    if (this.historyStore) {
-      await this.withHistoryLock(() => this.historyStore?.clear() ?? Promise.resolve());
-    }
+      if (this.historyStore) {
+        await this.withHistoryLock(
+          () => this.historyStore?.clear() ?? Promise.resolve(),
+        );
+      }
 
-    if (rpcError) {
-      throw toCoreError(rpcError, 'ARIA2_CLEAR_FAILED', '清理已停止任务失败');
-    }
+      if (rpcError) {
+        throw toCoreError(rpcError, 'ARIA2_CLEAR_FAILED', '清理已停止任务失败');
+      }
+    });
   }
 
   /**

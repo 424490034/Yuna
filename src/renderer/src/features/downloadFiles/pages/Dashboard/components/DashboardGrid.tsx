@@ -14,7 +14,7 @@ const ReactGridLayout = WidthProvider(RGL);
 const Wrapper = styled.div`
   flex: 1;
   min-height: 0;
-  padding-bottom: 12px;
+  padding-bottom: 24px;
   overflow: auto;
 `;
 
@@ -62,8 +62,8 @@ export const DashboardGrid: React.FC<DashboardGridProps> = ({
         className="dl-dashboard-grid"
         layout={layout}
         cols={4}
-        rowHeight={128}
-        margin={[16, 16]}
+        rowHeight={160}
+        margin={[20, 20]}
         containerPadding={[0, 0]}
         compactType={null}
         preventCollision={false}

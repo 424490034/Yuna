@@ -47,11 +47,11 @@ describe('DirectoryInput', () => {
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: /取消收藏|Remove from favorites/,
-      }),
-    );
+    const favoriteButton = screen.getByRole('button', {
+      name: /取消收藏|Remove from favorites/,
+    });
+    expect(favoriteButton).toHaveStyle({ width: '32px', height: '32px' });
+    fireEvent.click(favoriteButton);
     expect(onToggleFavorite).toHaveBeenCalledWith('D:/current');
   });
 

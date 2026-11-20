@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import JSZip from 'jszip';
 import {
   PACKAGE_DIRS,
+  PACKAGE_ROOT_FILES,
   REQUIRED_ICONS,
   ZIP_DATE,
   fail,
@@ -32,7 +33,7 @@ export function validateManifest({ flavor, manifest }) {
   const background = manifest.background ?? {};
   const permissions = manifest.permissions ?? [];
   const hostPermissions = manifest.host_permissions ?? [];
-  if (flavor === 'chrome') {
+  if (flavor === 'chrome' || flavor === 'edge') {
     if (typeof background.service_worker !== 'string') {
       fail('Chrome 清单缺少 background.service_worker');
     }
@@ -71,7 +72,14 @@ export function validateManifest({ flavor, manifest }) {
   }
   const loopback = /^https?:\/\/(127\.0\.0\.1|localhost)\//;
   if (!hostPermissions.every((item) => loopback.test(item))) {
-    fail('Firefox 清单主机权限只允许本机回环地址');
+    fail('Firefox 清单授权只能包含本机回环地址');
+  }
+  const extensionCsp = manifest.content_security_policy?.extension_pages;
+  if (
+    typeof extensionCsp !== 'string' ||
+    !/(?:^|;)\s*connect-src\s+[^;]*(?:\*|ws:)/.test(extensionCsp)
+  ) {
+    fail('Firefox 清单缺少允许 WebSocket 的 connect-src');
   }
 }
 
@@ -86,7 +94,8 @@ export function validateFileList(files) {
   }
   for (const file of files) {
     const root = file.split('/')[0];
-    if (file !== 'manifest.json' && !PACKAGE_DIRS.includes(root)) {
+    const allowedRoot = PACKAGE_ROOT_FILES.includes(file);
+    if (!allowedRoot && !PACKAGE_DIRS.includes(root)) {
       fail(`产物包含非预期文件：${file}`);
     }
     if (isExcludedPath(file)) {

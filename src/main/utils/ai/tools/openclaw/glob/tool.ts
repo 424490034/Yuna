@@ -6,6 +6,7 @@ import type { AnyAgentTool } from '../../_shared/toolTypes';
 import { aiLogger } from '../../../../logger';
 import { resolvePath } from '../utils/workspace';
 import { toFileRefText } from '../utils/fileRef';
+import { assertSafeGlobPattern } from './patternGuard';
 
 /**
  * Glob 工具参数 Schema
@@ -96,6 +97,12 @@ export const openclawGlobTool: AnyAgentTool<GlobToolParams> = {
     aiLogger.info(`Glob search: pattern="${pattern}", cwd="${workingDir}"`);
 
     try {
+      // 校验模式复杂度，避免异常模式触发匹配器回溯放大
+      assertSafeGlobPattern(pattern);
+      for (const item of ignore ?? []) {
+        assertSafeGlobPattern(item);
+      }
+
       // 执行 glob 搜索
       const matches = await globby(pattern, {
         cwd: workingDir,

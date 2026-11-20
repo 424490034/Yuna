@@ -131,9 +131,13 @@ export const PluginList: React.FC<PluginListProps> = ({
               >
                 <RowTitle>{plugin.manifest.name}</RowTitle>
                 <RowMeta>
-                  {plugin.manifest.builtin ? t('Built-in') : t('External')} · v
-                  {plugin.manifest.version} · {plugin.manifest.hooks.length}{' '}
-                  {t('hooks')}
+                  {t('{0} · v{1} · {2} hooks', {
+                    '0': plugin.manifest.builtin
+                      ? t('Built-in')
+                      : t('External'),
+                    '1': plugin.manifest.version,
+                    '2': plugin.manifest.hooks.length,
+                  })}
                 </RowMeta>
               </SelectArea>
               <RowActions>

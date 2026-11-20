@@ -125,6 +125,19 @@ export const resolveDefaultPortableDir = (
     : path.resolve(input.cwd, DEV_PORTABLE_DIR_NAME);
 
 /**
+ * 判断是否由便携或调试配置显式接管 userData
+ * info 下载中心配置默认落在数据目录，显式接管时需要跟随 userData 才能保持可携带
+ * @param decision 目录决策
+ * @returns 是否显式接管
+ */
+export const isExplicitUserDataOverride = (
+  decision: UserDataDirDecision,
+): boolean =>
+  decision.source === 'debug-env' ||
+  decision.source === 'portable-env' ||
+  decision.source === 'portable-arg';
+
+/**
  * 解析 userData 目录决策
  * @param input 决策输入
  * @returns 目录、来源与便携标记

@@ -43,9 +43,12 @@ export const DownloadFilesWindow = () => {
       data-size={wnapp.size}
       data-max={wnapp.max}
       data-hide={wnapp.hide}
+      data-theme={preferences.resolvedTheme}
       data-reduce-motion={preferences.reduceMotion ? 'true' : 'false'}
+      data-speed-effect={preferences.speedEffect ? 'true' : 'false'}
       data-accent={preferences.accentColor}
       data-byte-units={preferences.byteUnits}
+      data-date-display={preferences.dateDisplay}
       id={containerId}
       $dim={wnapp.size === 'cstm' ? (wnapp.dim ?? null) : null}
       $full={wnapp.size === 'full'}

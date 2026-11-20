@@ -142,10 +142,12 @@ export const buildLinkPlan = (
   if (options.allProxy) {
     baseOptions['all-proxy'] = options.allProxy;
   }
+  // Cookie 字段需转换到请求头，aria2 不识别 cookie 输入选项
+  let headers = [...(options.headers ?? [])];
   if (options.cookie) {
-    baseOptions.cookie = options.cookie;
+    headers = headers.filter((line) => !/^cookie\s*:/i.test(line));
+    headers.push(`Cookie: ${options.cookie}`);
   }
-  const headers = [...(options.headers ?? [])];
   if (options.authorization) {
     headers.push(`Authorization: ${options.authorization}`);
   }

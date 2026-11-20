@@ -10,20 +10,20 @@ import { useWindowWrapperConfigContext } from '../../../../../../providers/windo
 const CalendarFrame = styled.div`
   display: flex;
   flex: 1;
-  gap: 4px;
-  min-height: 0;
+  gap: 6px;
+  min-height: 106px;
   min-width: 0;
-  margin-top: 8px;
+  margin-top: 10px;
 `;
 
 /** 星期标签列 */
 const WeekdayColumn = styled.div`
   display: grid;
-  grid-template-rows: repeat(7, minmax(6px, 1fr));
-  gap: 2px;
+  grid-template-rows: repeat(7, minmax(10px, 1fr));
+  gap: 3px;
   flex-shrink: 0;
-  width: 12px;
-  padding-top: 14px;
+  width: 16px;
+  padding-top: 18px;
 `;
 
 /** 星期标签 */
@@ -31,8 +31,8 @@ const WeekdayLabel = styled.span<{ $row: number }>`
   grid-row: ${(props) => props.$row};
   display: flex;
   align-items: center;
-  font-size: 8px;
-  line-height: 1;
+  font-size: 10px;
+  line-height: 1.2;
   color: var(--dl-muted-foreground);
   user-select: none;
 `;
@@ -43,15 +43,19 @@ const CalendarArea = styled.div`
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
 `;
 
 /** 月份标签行 */
 const MonthRow = styled.div`
   display: grid;
   grid-template-columns: repeat(53, minmax(0, 1fr));
-  gap: 2px;
-  height: 12px;
-  margin-bottom: 2px;
+  gap: 3px;
+  min-width: 640px;
+  height: 14px;
+  margin-bottom: 4px;
   overflow: hidden;
 `;
 
@@ -60,8 +64,8 @@ const MonthSlot = styled.span`
   position: relative;
   z-index: 1;
   min-width: 0;
-  font-size: 8px;
-  line-height: 12px;
+  font-size: 10px;
+  line-height: 14px;
   color: var(--dl-muted-foreground);
   white-space: nowrap;
   overflow: visible;
@@ -73,12 +77,13 @@ const Calendar = styled.div`
   display: grid;
   grid-auto-flow: column;
   grid-template-columns: repeat(53, minmax(0, 1fr));
-  grid-template-rows: repeat(7, minmax(6px, 1fr));
+  grid-template-rows: repeat(7, minmax(10px, 1fr));
   gap: 2px;
   flex: 1;
+  min-width: 640px;
   min-height: 0;
   direction: ltr;
-  overflow: hidden;
+  overflow: visible;
 `;
 
 /** 日期单元 */
@@ -88,11 +93,11 @@ const Cell = styled.button<{
   $selected?: boolean;
 }>`
   width: 100%;
-  min-height: 6px;
+  min-height: 10px;
   padding: 0;
   border: none;
   aspect-ratio: 1;
-  border-radius: 2px;
+  border-radius: 3px;
   opacity: ${(props) => (props.$untracked ? 0.35 : 1)};
   cursor: pointer;
   background: ${(props) => {
@@ -188,7 +193,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
 
   return (
     <CalendarFrame>
-      <WeekdayColumn aria-hidden="true">
+      <WeekdayColumn aria-hidden="true" data-testid="activity-weekday-labels">
         {weekdayLabels.map((item) => (
           <WeekdayLabel key={item.row} $row={item.row}>
             {item.label}
@@ -196,7 +201,7 @@ export const ActivityCalendar: React.FC<ActivityCalendarProps> = ({
         ))}
       </WeekdayColumn>
       <CalendarArea>
-        <MonthRow aria-hidden="true">
+        <MonthRow aria-hidden="true" data-testid="activity-month-labels">
           {Array.from({ length: 53 }, (_, weekIndex) => (
             <MonthSlot key={weekIndex}>
               {monthLabels.get(weekIndex) ?? ''}

@@ -190,7 +190,9 @@ YUNA_PORTABLE_DIR=/media/usb/yuna-data ./Yuna-<version>.AppImage
 
 - 原生消息主机只写入 Chrome、Edge、Firefox 的清单目录，不包含 Safari。
 - 本地桥配对要求扩展同时提交扩展 ID、安装标识与 `Origin`：Chrome/Edge 使用 32 位 `[a-p]`，Firefox 来源与扩展 ID 均使用标准 UUID 且必须一致，清单 ID 不能作为本地桥身份。
-- 本地受信扩展可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 配置（逗号或分号分隔）；未配置时读取原生主机清单与已配对客户端。列表仍为空时保留格式、来源绑定与人工确认兼容，生产环境建议显式配置。
+- 本地受信扩展可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 配置（逗号或分号分隔）；未配置时读取原生主机清单与已配对客户端。Firefox 清单 ID 只用于原生消息白名单，不能与来源 UUID 直接匹配；未配置 UUID 时回退到 UUID 格式、来源绑定与人工确认，配置 UUID 后严格匹配。
+- Firefox 扩展清单必须声明 `content_security_policy.extension_pages`，并让 `connect-src` 允许本地桥与远程 WebSocket；否则扩展可以完成配对，但无法建立 `yuna-download-bridge.v2` 实时连接。打包校验会拒绝缺少该规则的清单。
+- 自动化验收使用 Chrome for Testing/Chromium、Edge 与 Firefox Nightly。Chrome Stable 157+ 已移除命令行 `--load-extension`，手工侧载请使用浏览器扩展管理页或安装商店版本。
 - 配对卡片展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准时会再次校验来源，未知或伪造来源返回 `403 EXTENSION_REJECTED`/`ORIGIN_REJECTED`。旧客户端缺少身份字段时不会静默放行。
 - 远程扩展桥只接受 Chromium 与 Firefox 来源格式，未登记 Safari 来源；远程配对帧声明的扩展 ID 必须等于来源主机，Firefox 需使用来源 UUID。
 - 远程扩展 attestation 为可选项：配置 `YUNA_REMOTE_EXTENSION_ATTESTATION_PUBLIC_KEYS` 或 `YUNA_REMOTE_EXTENSION_ATTESTATION_SHARED_SECRET` 后强制校验签名；未配置时状态接口返回 `attestation.enabled=false` 并沿用既有来源/ID 校验。`attestationRequired`/`attestationInvalid` 表示扩展未升级或密钥不匹配，`attestationExpired`/`attestationReplayed` 表示 nonce 或时间窗问题，`attestationRateLimited` 表示同一来源失败过多，需要等待锁定结束并核对密钥配置。
@@ -881,7 +883,7 @@ curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | NAS 返回 `401 NAS_IDENTITY_REJECTED` | 网关身份头、套接字权限 | 检查网关注入头与 `yuna:http` / 包账号权限 |
 | 媒体任务报 `MEDIA_FFMPEG_MISSING` | 容器内是否有 FFmpeg | 按第 3.6 节挂载 FFmpeg 并设置 `YUNA_FFMPEG_PATH` |
 | 历史状态降级 | `GET /api/history/status` 的 `degraded` | 检查 `better-sqlite3` ABI；服务会回退到 `node:sqlite` 或 JSON |
-| 容器内 `Cannot find module` | 依赖清单与构建上下文 | 按 backlog `DC-MIG-001` 核对 `deploy/nas/server-dependencies.json` 与 `Dockerfile` |
+| 容器内 `Cannot find module` | 依赖清单与构建上下文 | 执行 `pnpm run server:build && pnpm run check:headless-runtime`，核对 `deploy/nas/server-dependencies.json`、`deploy/nas/server-runtime-lock.yaml` 与 `Dockerfile` |
 | `pnpm` 提示 `Unsupported engine` | 当前 Node 是否低于 `24.15.0` | 升级 Node 后重新安装依赖；不要忽略依赖 ABI 差异 |
 | `docker compose` 变量报错 | `.env` 是否缺少必填项 | 执行 `docker compose config` 查看插值结果；补齐 `ARIA2_SECRET`、`YUNA_AUTH_TOKEN` |
 | 升级后任务或设置异常 | 数据目录是否被旧版本写入 | 停止服务，回滚镜像与数据备份，不要混用版本 |
@@ -931,9 +933,19 @@ Web UI 的键盘、焦点与主题行为约定如下，便于远程排障：
 
 - 键盘：`Tab`/`Shift+Tab` 遍历；顶部跳过链接进入主内容；标签页使用 `ArrowLeft`/`ArrowRight`/`Home`/`End`；表格滚动区域可单独聚焦；弹窗内 `Tab` 循环、`Esc` 关闭并恢复触发按钮焦点。
 - 主题：顶部「主题」选择「跟随系统」「浅色」「深色」，偏好保存在浏览器 `localStorage` 的 `yuna.headless.theme`；「跟随系统」使用 `prefers-color-scheme`，无需重启服务。
+- 响应式：720px/480px 断点下导航换行或改为双列网格，工具栏、批量栏与分页按钮纵向排列；任务表格保留列语义并使用横向滚动区域；弹窗限制在动态视口内且内容区独立滚动，底部操作区可换行。
+- 触屏：窄屏与 `pointer: coarse` 环境下按钮、输入框、选择器与复选框标签的最小触摸目标为 44px；任务表格选择框使用标签扩大点击范围。
 - 对比度与动效：`prefers-contrast: more` 提高边框与次级文字对比度，`forced-colors: active` 使用系统高对比颜色；`prefers-reduced-motion: reduce` 下动画与过渡降为近乎静止。
 - 若远程浏览器主题不跟随系统：确认主题选择不是固定浅色/深色，再检查浏览器外观设置；主题仅影响当前浏览器，不影响其他客户端或服务端行为。
-- 验收边界：Jest 已覆盖标签键盘切换、弹窗焦点圈定/恢复、表格与进度条 ARIA、主题偏好与减少动效样式；真实屏幕阅读器、Lighthouse 与 axe 对比度实测尚未执行，发布前仍需实机补验。
+- 验收边界：Jest 已覆盖标签键盘切换、弹窗焦点圈定/恢复、表格与进度条 ARIA、移动端断点、触摸目标、窄屏布局、主题偏好与减少动效样式；真实手机视口、真实触屏、屏幕阅读器、Lighthouse 与 axe 对比度实测尚未执行，发布前仍需实机补验。
+
+### 9.4 桌面国际化与语言资源
+
+- 运行时切换：设置页「语言和显示」直接切换并持久化到 `localStorage` 的 `download-center-language`；引导页复用同一语言清单，切换即时生效。
+- 资源约定：`src/renderer/src/features/downloadFiles/i18n/messages.zh-CN.ts` 为中文基准，英文资源由键派生；缺失资源按“英文 → 中文 → key”回退，新增语言需在资源注册表登记后运行检查。
+- 格式输出：日期、时间、字节单位、相对时间与复数统一使用 `i18n/format.ts`，避免各页面自行调用 `toLocaleString` 或拼接单位。
+- 截断测试：执行 `localStorage.setItem('download-center-language', 'en-XA')` 并刷新可启用 en-XA 伪语言，检查长文案截断与溢出；恢复时删除该键或改回 `zh-CN`/`en`。
+- 发布校验：`pnpm run i18n:check` 检查中英 key、占位符、重复键、伪语言与可发现硬编码；`pnpm run i18n:usage` 更新使用报告。本轮边界：并行改动模块（AddTaskDialog、通知、插件）不在清理范围，历史未引用 key 需人工复核后删除。
 
 ## 10. 版本边界与已知限制
 
@@ -975,7 +987,7 @@ Web UI 的键盘、焦点与主题行为约定如下，便于远程排障：
 - 桌面端静默时段支持跨午夜，静默时仍写站内通知、只跳过系统弹窗并记录原因；系统级勿扰/专注模式未接入，免打扰请使用应用内静默时段。
 - 桌面安装包未签名/未公证；Docker 镜像在 `/app/legal/` 生成 npm SBOM、许可证清单，以及基于 `dpkg-query` 的系统包 SBOM（覆盖基础镜像 `apt` 系统包与 aria2）；系统包许可证结论为 `NOASSERTION`。桌面 Electron 与随包二进制仍无独立 SPDX 条目，镜像 digest、镜像签名与代码签名仍待接入；见 [`docs/download-center-release.md`](./download-center-release.md) 的「2.6 SBOM 覆盖矩阵」「3.5 系统包 SBOM 生成边界」「4.6 签名与公证占位」。
 - 任务检查器活动图缩放、拖拽平移与重置已通过 Jest 覆盖；Electron 明暗主题实机视觉核对未执行，发布前需在真实窗口补验对比度与文字间距。
-- Headless Web UI 已支持跟随系统与手动浅色/深色主题、减少动效、高对比度与强制颜色媒体查询；屏幕阅读器、Lighthouse 与 axe 实测尚未执行（`DC-MIG-101`），发布前需补验。
+- Headless Web UI 已支持跟随系统与手动浅色/深色主题、减少动效、高对比度与强制颜色媒体查询；720px/480px 断点、44px 触摸目标、窄屏布局与表格横向滚动已有自动化覆盖；真实手机视口、真实触屏、屏幕阅读器、Lighthouse 与 axe 实测尚未执行（`DC-MIG-101`、`DC-MIG-117`），发布前需补验。
 - Docker 镜像不含 FFmpeg，媒体合并需自行提供。
 - 浏览器扩展只支持 Chrome、Edge、Firefox；Safari 未接入，详见第 2.7 节。
 - NAS 模式不启用内置 TLS，由平台网关终止。
@@ -987,9 +999,25 @@ Web UI 的键盘、焦点与主题行为约定如下，便于远程排障：
 - 回滚不撤销平台共享目录权限；管理员需自行核对账号权限。
 - 当前没有自动迁移脚本；数据目录跨版本使用前需确认兼容性。
 
+### 10.4 大任务量与性能回归
+
+- 桌面任务列表按固定行高虚拟化，1 万任务只挂载可视区域与少量预渲染行；筛选、选择、批量操作与检查器仍基于完整任务集。
+- 检查器文件与节点列表首屏各渲染 100 行，支持每次追加 100 行；全选、反选与保存不受渲染上限影响。
+- 性能回归命令：
+
+```bash
+pnpm run bench:download-center -- --tasks 10000 --files 10 --peers 1000 \
+  --iterations 5 --max-p95-ms 250 --max-write-ms 30000 \
+  --max-desktop-ms 100 --strict
+```
+
+- `--strict` 会分别检查服务端查询、写入与桌面纯计算 p95；超阈值时退出码为 1。阈值只用于同机回归，不作为跨机器承诺。
+- 当前基准覆盖服务端历史/通知查询、虚拟窗口、滚动定位、筛选排序与检查器切片；真实 Electron 渲染、1 万条真实任务回报与千级 Peer 实机场景仍需在桌面端补验，backlog `DC-MIG-102` 保持 `[ ]`。详见 [`docs/download-center-performance.md`](./download-center-performance.md)。
+
 ## 11. 相关文档
 
 - 常见问题与排障：[`docs/download-center-faq.md`](./download-center-faq.md)
+- 性能基线、阈值与桌面渲染边界：[`docs/download-center-performance.md`](./download-center-performance.md)
 - API 版本与弃用策略：[`docs/api-versioning.md`](./api-versioning.md)
 - 发布物料与合规：[`docs/download-center-release.md`](./download-center-release.md)
 - Headless API、环境变量、安全模型与限制：[`docs/headless-server.md`](./headless-server.md)

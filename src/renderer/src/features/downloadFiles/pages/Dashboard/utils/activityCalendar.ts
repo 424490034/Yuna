@@ -1,4 +1,4 @@
-import { t } from '../../../i18n';
+import { formatLocalizedDate, t } from '../../../i18n';
 import type { QueryActivityResponse } from '../../../../../apis/aria2/downloader';
 import type { Aria2ActivityDay } from '../../../../../../../main/utils/aria2/types/monitor';
 
@@ -71,7 +71,7 @@ export const formatCoverageDate = (time: number): string => {
   if (!Number.isFinite(time) || time <= 0) {
     return t('Unknown');
   }
-  return new Date(time).toLocaleDateString();
+  return formatLocalizedDate(time);
 };
 
 /**

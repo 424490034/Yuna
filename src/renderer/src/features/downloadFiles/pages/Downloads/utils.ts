@@ -1,5 +1,12 @@
-import { localized, t } from '../../i18n';
+import {
+  formatLocalizedBytes,
+  formatLocalizedDateTime,
+  formatLocalizedRelativeTime,
+  localized,
+  t,
+} from '../../i18n';
 import { getByteUnitBase } from '../../utils/byteUnits';
+import { getDateDisplayMode } from '../../utils/dateDisplay';
 import { classifyAria2TaskError } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type {
   Aria2MonitorTask,
@@ -62,19 +69,12 @@ export const toTone = (status: string): DownloadTaskTone => {
  * @param decimals 小数位
  * @returns 可读文本
  */
-export const formatBytes = (bytes: number, decimals = 1) => {
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const base = getByteUnitBase();
-  const index = Math.min(
-    units.length - 1,
-    Math.floor(Math.log(bytes) / Math.log(base)),
-  );
-  const value = bytes / base ** index;
-  return `${value.toFixed(index === 0 ? 0 : decimals)} ${units[index]}`;
-};
+export const formatBytes = (bytes: number, decimals = 1) =>
+  formatLocalizedBytes(bytes, {
+    base: getByteUnitBase(),
+    decimals,
+    units: ['B', 'KB', 'MB', 'GB', 'TB'],
+  });
 
 /**
  * 格式化速度
@@ -109,23 +109,15 @@ export const formatDuration = (seconds: number | null) => {
 /**
  * 格式化任务时间
  * @param time 时间戳
- * @returns 短日期时间
+ * @returns 按偏好输出短日期时间或相对时间
  */
 export const formatTaskTime = (time: number) => {
   if (!time) {
     return '—';
   }
-  const date = new Date(time);
-  const now = new Date();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  const hours = `${date.getHours()}`.padStart(2, '0');
-  const minutes = `${date.getMinutes()}`.padStart(2, '0');
-  const seconds = `${date.getSeconds()}`.padStart(2, '0');
-  return sameYear
-    ? `${month}-${day} ${hours}:${minutes}:${seconds}`
-    : `${date.getFullYear()}-${month}-${day} ${hours}:${minutes}`;
+  return getDateDisplayMode() === 'relative'
+    ? formatLocalizedRelativeTime(time)
+    : formatLocalizedDateTime(time);
 };
 
 /**
@@ -167,7 +159,12 @@ export const toTaskView = (
     task.downloadSpeed > 0 && remainingBytes > 0
       ? remainingBytes / task.downloadSpeed
       : null;
-  const status = task.errorCode !== '0' ? 'error' : task.status;
+  const status =
+    task.status === 'removed'
+      ? 'removed'
+      : task.errorCode !== '0'
+        ? 'error'
+        : task.status;
   // 是否存在需要诊断的错误
   const hasTaskError =
     (Boolean(task.errorCode) && task.errorCode !== '0') ||

@@ -10,6 +10,7 @@ export type ConfirmRequest =
   | { kind: 'batch-remove'; gids: string[] }
   | { kind: 'batch-remove-files'; gids: string[] }
   | { kind: 'batch-redownload'; gids: string[]; existingPaths: string[] }
+  | { kind: 'stop-seeding'; gids: string[] }
   | { kind: 'purge' };
 
 /** 批量操作结果 */

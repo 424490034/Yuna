@@ -30,7 +30,8 @@
 - 本地桥业务帧使用 MBP1 AES-256-GCM 信封：36 字节头部（版本、方向、批次、序号、时间戳、随机 nonce）与 `SHA-256(clientId)` 共同作为 AAD；每方向序号严格连续，重复、跳号、时间戳超窗或认证失败立即断开。
 - 本地桥以稳定关闭原因拒绝旧协议与明文：`legacy-protocol-rejected`、`authentication-failed`、`envelope-violation`、`rekey-required`、`client-revoked` 等，不做静默降级；帧数达到上限后强制重新握手换钥。
 - 本地配对必须同时提交扩展 ID、安装标识与 `Origin`。Chrome/Edge 仅接受 32 位 `[a-p]` 扩展 ID，Firefox 来源与扩展 ID 均必须使用标准 UUID 且二者一致，清单 ID 不能作为本地桥身份别名。缺少身份字段的旧客户端直接拒绝，不做默认放行。
-- `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 可配置本地桥受信扩展 ID（逗号或分号分隔）；未配置时依次使用原生消息主机清单与已配对客户端。受信列表仍为空时仅执行格式、来源绑定与人工确认兼容，生产环境建议显式配置。
+- `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 可配置本地桥受信扩展 ID（逗号或分号分隔）；未配置时依次使用原生消息主机清单与已配对客户端。Firefox 清单 ID 只用于原生消息白名单，无法与 `moz-extension://` 来源 UUID 对应；未配置 UUID 时本地桥回退到来源 UUID 格式、来源绑定与人工确认，配置 UUID 后按 UUID 严格匹配。受信列表仍为空时仅执行格式、来源绑定与人工确认兼容，生产环境建议显式配置。
+- Firefox 扩展页面必须显式声明 `content_security_policy.extension_pages`，并让 `connect-src` 允许本地桥 `ws://127.0.0.1` 与远程 `ws(s)://`；仅声明 HTTP 主机权限不足以放行 WebSocket。打包校验会拒绝缺少 WebSocket 放行规则的 Firefox 清单。
 - 待批准请求会展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准时再次校验扩展身份与来源，未知 ID、来源不一致或已从受信列表移除的请求会被拒绝并记录原因。
 
 ## 3. 路径与文件

@@ -9,8 +9,12 @@
     "@noble/hashes": "2.4.0",
     "axios": "1.21.1",
     "default-gateway": "6.0.3",
+    "electron-is": "3.0.0",
+    "electron-log": "5.4.4",
     "express": "4.22.2",
     "ipaddr.js": "2.4.0",
+    "lodash": "4.18.1",
+    "mime-types": "2.1.35",
     "quickjs-wasi": "3.0.2",
     "semver": "7.8.5",
     "tar": "7.5.23",
@@ -18,15 +22,12 @@
     "yauzl": "2.10.0",
     "zod": "4.6.7"
   },
-  "overrides": {
-    "proxy-addr": "2.0.8",
-    "body-parser": "1.20.9"
+  "pnpm": {
+    "overrides": {
+      "body-parser": "1.20.9",
+      "proxy-addr": "2.0.8",
+      "qs": "6.17.1"
+    }
   },
-  "devDependencies": {
-    "@types/express": "5.0.6",
-    "@types/node": "22.20.0",
-    "@types/ws": "8.18.1",
-    "electron": "42.11.3",
-    "typescript": "5.9.3"
-  }
+  "packageManager": "pnpm@10.28.2"
 }

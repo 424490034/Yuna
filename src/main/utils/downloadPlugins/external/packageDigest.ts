@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import {
+  PACKAGE_DIGEST_ALWAYS_EXCLUDED,
+  isIgnoredPackageDirectory,
+  isIgnoredPackageFile,
+} from './packageExclusions';
 
 /** 包摘要选项 */
 export interface PackageDigestOptions {
@@ -21,10 +26,12 @@ const listFiles = (root: string, exclude: ReadonlySet<string>): string[] => {
         ? `${relative}/${entry.name}`
         : entry.name;
       if (entry.isDirectory()) {
-        walk(childSource, childRelative);
+        if (!isIgnoredPackageDirectory(entry.name)) {
+          walk(childSource, childRelative);
+        }
         return;
       }
-      if (entry.isFile()) {
+      if (entry.isFile() && !isIgnoredPackageFile(entry.name)) {
         const normalized = childRelative.replace(/\\/g, '/');
         if (!exclude.has(normalized)) {
           result.push(childRelative);
@@ -53,7 +60,11 @@ const updateFileHash = (
  * @returns 排除集合
  */
 const resolveExclude = (options?: PackageDigestOptions): Set<string> =>
-  new Set((options?.exclude ?? []).map((item) => item.replace(/\\/g, '/')));
+  new Set(
+    [...PACKAGE_DIGEST_ALWAYS_EXCLUDED, ...(options?.exclude ?? [])].map(
+      (item) => item.replace(/\\/g, '/'),
+    ),
+  );
 
 /**
  * 计算包摘要

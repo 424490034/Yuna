@@ -7,8 +7,8 @@ export const Panel = styled.div`
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 12px;
-  padding-bottom: 16px;
+  gap: 16px;
+  padding-bottom: 20px;
 `;
 
 /** 头部行 */
@@ -16,7 +16,7 @@ export const PanelHeader = styled.div`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
   flex-shrink: 0;
 `;
 
@@ -24,7 +24,7 @@ export const PanelHeader = styled.div`
 export const HeaderText = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 `;
 
@@ -32,12 +32,14 @@ export const HeaderText = styled.div`
 export const HeaderTitle = styled.span`
   font-size: ${DownloaderTheme.fontSize.body};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.4;
 `;
 
 /** 描述 */
 export const HeaderDesc = styled.p`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -57,11 +59,12 @@ export const Row = styled.div<{ $columns: string }>`
   display: grid;
   grid-template-columns: ${(props) => props.$columns};
   align-items: center;
-  gap: 12px;
-  min-height: 40px;
-  padding: 6px 12px;
+  gap: 14px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 60%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 
   &:last-child {
     border-bottom: none;
@@ -73,7 +76,7 @@ export const HeaderRow = styled(Row)`
   position: sticky;
   top: 0;
   z-index: 1;
-  min-height: 34px;
+  min-height: 38px;
   background: var(--dl-background);
   font-size: ${DownloaderTheme.fontSize.tiny};
   text-transform: uppercase;
@@ -96,6 +99,7 @@ export const MutedText = styled.span`
   white-space: nowrap;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
 `;
 
 /** 数值靠右展示 */
@@ -104,6 +108,7 @@ export const EndText = styled.span`
   font-variant-numeric: tabular-nums;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
 `;
 
 /** 健康圆点 */

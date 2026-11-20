@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import styled, { css } from 'styled-components';
 import type { CSSProperties } from 'styled-components';
@@ -35,6 +35,17 @@ export const AddTaskWindow: React.FC = () => {
   const closeWindow = useCallback(() => {
     dispatch({ type: wnapp.action, payload: 'close' });
   }, [dispatch, wnapp.action]);
+  // 显示后在下一帧置顶，避免触发按钮的事件冒泡把下载中心重新抬到前面
+  useEffect(() => {
+    if (wnapp.hide) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      dispatch({ type: wnapp.action, payload: 'front' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dispatch, params?.requestId, wnapp.action, wnapp.hide]);
+
   // 导航上下文初始化参数
   const init = useMemo<AddTaskWindowInit>(
     () => ({

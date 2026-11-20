@@ -252,8 +252,17 @@ const appReducer = (state = defState, action: any) => {
         } else if (action.payload == 'front') {
           obj3.hide = false;
           obj3.max = true;
-          if (obj3.z != tmpState.hz) {
-            tmpState.hz += 1;
+          // 按当前最大层级置顶，避免 hz 落后时窗口仍落在后面
+          const topZ = Object.keys(tmpState).reduce((max, key) => {
+            const item = tmpState[key] as { z?: number } | number | undefined;
+            const value =
+              item && typeof item === 'object' && typeof item.z === 'number'
+                ? item.z
+                : Number.NEGATIVE_INFINITY;
+            return Math.max(max, value);
+          }, Number.NEGATIVE_INFINITY);
+          if (obj3.z <= topZ) {
+            tmpState.hz = topZ + 1;
             obj3.z = tmpState.hz;
           }
           if (action.params) {

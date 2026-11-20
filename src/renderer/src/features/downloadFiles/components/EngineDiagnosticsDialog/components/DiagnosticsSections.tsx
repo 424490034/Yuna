@@ -1,4 +1,4 @@
-import { t } from '../../../i18n';
+import { formatLocalizedDateTime, t } from '../../../i18n';
 import React from 'react';
 import { Label, Row, Section, SectionTitle, Value } from '../styles';
 import type {
@@ -94,7 +94,7 @@ export const DiagnosticsSections: React.FC<DiagnosticsSectionsProps> = ({
         <Label>{t('Last success')}</Label>
         <Value>
           {tracker?.lastSyncAt
-            ? new Date(tracker.lastSyncAt).toLocaleString()
+            ? formatLocalizedDateTime(tracker.lastSyncAt)
             : '—'}
         </Value>
       </Row>

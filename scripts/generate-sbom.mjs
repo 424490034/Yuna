@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 
 /**
- * 生成随安装包分发的第三方依赖清单与 SPDX SBOM。
- * 数据来源为 pnpm 的生产依赖许可证清单。
+ * 生成桌面安装包随包文档所依赖的依赖清单与 SPDX SBOM。
+ * 优先来源为 pnpm 生产依赖与许可证清单，pnpm 本地索引缺失时回退为已安装依赖扫描。
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sbomGroups from './lib/sbomGroups.cjs';
 
 // 仓库根目录
 const ROOT = process.cwd();
 // 输出目录
 const OUTPUT_DIR = join(ROOT, 'build', 'legal');
+// 许可证分组与 SPDX 构造逻辑
+const { groupInstalledPackages, buildPackages, buildLicenseReport } = sbomGroups;
 
 /**
  * 读取项目版本号
@@ -28,95 +32,147 @@ function readVersion() {
 }
 
 /**
- * 读取 pnpm 生产依赖许可证分组
- * @returns {Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} 许可证分组
+ * 执行命令并返回标准输出
+ * @param {string} command 命令
+ * @param {string[]} args 参数
+ * @returns {string} 标准输出
  */
-function readLicenseGroups() {
-  const isWindows = process.platform === 'win32';
-  const command = isWindows ? process.env.ComSpec || 'cmd.exe' : 'pnpm';
-  const args = isWindows
-    ? ['/d', '/s', '/c', 'pnpm licenses list --json --prod']
-    : ['licenses', 'list', '--json', '--prod'];
-  const raw = execFileSync(command, args, {
+function runCommand(command, args) {
+  return execFileSync(command, args, {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+/** Windows 下通过 cmd 执行 pnpm 子命令 */
+function runPnpm(args) {
+  if (process.platform === 'win32') {
+    const command = process.env.ComSpec || 'cmd.exe';
+    return runCommand(command, ['/d', '/s', '/c', `pnpm ${args}`]);
+  }
+  return runCommand('pnpm', args.split(' '));
+}
+
+/**
+ * 读取 pnpm 生产依赖许可证分组
+ * @returns {Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} 许可证分组
+ */
+function readPnpmLicenseGroups() {
+  const raw = runPnpm('licenses list --json --prod');
   const parsed = JSON.parse(raw);
   return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 /**
- * 生成稳定且合法的 SPDX 标识
- * @param {string} name 包名
- * @param {string} version 版本
- * @param {number} index 序号
- * @returns {string} SPDX 标识
+ * 从许可证文件推断许可证类型
+ * @param {string} dir 依赖目录
+ * @returns {string} 许可证类型，无法识别返回空字符串
  */
-function toSpdxId(name, version, index) {
-  const normalized = `${name}-${version}-${index}`
-    .replace(/[^A-Za-z0-9.-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `SPDXRef-Package-${normalized}`;
-}
-
-/**
- * 生成 SPDX 包条目
- * @param {Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} groups 许可证分组
- * @returns {Array<object>} SPDX 包条目
- */
-function buildPackages(groups) {
-  const packages = [];
-  let index = 0;
-  for (const license of Object.keys(groups).sort()) {
-    for (const item of groups[license]) {
-      const versions = Array.isArray(item.versions) && item.versions.length > 0 ? item.versions : ['NOASSERTION'];
-      for (const version of versions) {
-        index += 1;
-        packages.push({
-          SPDXID: toSpdxId(item.name, version, index),
-          name: item.name,
-          versionInfo: version,
-          downloadLocation: item.homepage || 'NOASSERTION',
-          filesAnalyzed: false,
-          licenseConcluded: license || 'NOASSERTION',
-          licenseDeclared: item.license || license || 'NOASSERTION',
-          copyrightText: 'NOASSERTION',
-        });
-      }
-    }
+function detectLicenseFile(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return '';
   }
-  return packages;
-}
-
-/**
- * 生成许可证文本清单
- * @param {Record<string, Array<{name: string, versions?: string[], homepage?: string}>>} groups 许可证分组
- * @returns {string} Markdown 文本
- */
-function buildLicenseReport(groups) {
-  const lines = [
-    '# Third-Party Dependency Licenses',
-    '',
-    'This file is generated from production dependencies. See THIRD_PARTY_NOTICES.md for bundled assets and trademarks.',
-    '',
+  const patterns = [
+    [/MIT License|Permission is hereby granted, free of charge/i, 'MIT'],
+    [/Apache License\s+Version 2\.0/i, 'Apache-2.0'],
+    [/GNU LESSER GENERAL PUBLIC LICENSE/i, 'LGPL'],
+    [/GNU GENERAL PUBLIC LICENSE/i, 'GPL'],
+    [/Redistribution and use in source and binary forms/i, 'BSD'],
+    [/Permission to use, copy, modify, and\/or distribute this software/i, 'ISC'],
   ];
-  for (const license of Object.keys(groups).sort()) {
-    lines.push(`## ${license}`, '');
-    for (const item of groups[license]) {
-      const versions = Array.isArray(item.versions) ? item.versions.join(', ') : 'unknown';
-      const homepage = item.homepage ? ` - ${item.homepage}` : '';
-      lines.push(`- ${item.name}@${versions}${homepage}`);
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^(licen[cs]e|copying)(\.|$)/i.test(entry.name)) continue;
+    let text = '';
+    try {
+      text = readFileSync(join(dir, entry.name), 'utf8').slice(0, 4000);
+    } catch {
+      continue;
     }
-    lines.push('');
+    const hit = patterns.find(([pattern]) => pattern.test(text));
+    if (hit) return hit[1];
   }
-  return lines.join('\n');
+  return '';
 }
 
 /**
- * 主流程
+ * 读取依赖声明的许可证
+ * @param {Record<string, unknown>} pkg 依赖 package.json
+ * @param {string} dir 依赖目录
+ * @returns {string} 许可证
  */
+function readPackageLicense(pkg, dir) {
+  if (typeof pkg.license === 'string') return pkg.license;
+  if (pkg.license?.type) return String(pkg.license.type);
+  if (Array.isArray(pkg.licenses)) {
+    const value = pkg.licenses
+      .map((item) => (typeof item === 'string' ? item : item?.type))
+      .filter(Boolean)
+      .join(' OR ');
+    if (value) return value;
+  }
+  return detectLicenseFile(dir) || 'UNKNOWN';
+}
+
+/**
+ * 读取生产依赖的已安装目录
+ * @returns {string[]} 依赖目录列表
+ */
+function readInstalledPaths() {
+  const raw = runPnpm('list --prod --depth Infinity --parseable');
+  return raw
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter((item) => item && resolve(item) !== resolve(ROOT));
+}
+
+/**
+ * 扫描已安装依赖并归并许可证分组（pnpm 许可证索引缺失时的回退路径）
+ * @returns {Record<string, Array<{name: string, versions: string[], license: string, homepage?: string}>>} 许可证分组
+ */
+function readInstalledLicenseGroups() {
+  const installed = [];
+  for (const dir of readInstalledPaths()) {
+    try {
+      const info = statSync(dir);
+      if (!info.isDirectory()) continue;
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+      installed.push({
+        name: pkg.name,
+        version: pkg.version,
+        license: readPackageLicense(pkg, dir),
+        homepage: typeof pkg.homepage === 'string' ? pkg.homepage : undefined,
+      });
+    } catch {
+      // 非标准目录或损坏 package.json 时跳过
+    }
+  }
+  if (installed.length === 0) {
+    throw new Error('未扫描到已安装的生产依赖');
+  }
+  return groupInstalledPackages(installed);
+}
+
+/**
+ * 读取许可证分组，pnpm 索引不可用时回退到已安装依赖扫描
+ * @returns {Record<string, Array<{name: string, versions?: string[], license?: string, homepage?: string}>>} 许可证分组
+ */
+function readLicenseGroups() {
+  try {
+    return readPnpmLicenseGroups();
+  } catch (error) {
+    console.warn(
+      `[sbom] pnpm 许可证索引不可用，回退扫描已安装依赖：${error instanceof Error ? error.message : String(error)}`,
+    );
+    return readInstalledLicenseGroups();
+  }
+}
+
+/** 生成 SBOM 与许可证清单 */
 function main() {
   const version = readVersion();
   const groups = readLicenseGroups();
@@ -139,7 +195,10 @@ function main() {
   writeFileSync(join(OUTPUT_DIR, 'sbom.spdx.json'), `${JSON.stringify(sbom, null, 2)}\n`, 'utf8');
   writeFileSync(join(OUTPUT_DIR, 'THIRD_PARTY_LICENSES.txt'), buildLicenseReport(groups), 'utf8');
 
-  console.log(`[sbom] 已生成 ${packages.length} 个生产依赖条目`);
+  console.log(`[sbom] 已生成 ${packages.length} 个依赖包条目`);
 }
 
-main();
+// 仅作为脚本直接执行时生成文件，测试导入时不产生副作用
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

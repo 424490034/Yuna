@@ -100,7 +100,7 @@ export const TorrentTab: React.FC<TorrentTabProps> = ({
         </TorrentList>
       ) : null}
       <Form.Item name="magnet" label={t("Magnet link")}>
-        <Input placeholder="magnet:?xt=urn:btih:…" />
+        <Input placeholder={t("magnet:?xt=urn:btih:…")} />
       </Form.Item>
       <Form.Item name="dir" label={t("Save to")}>
         <DirectoryInput

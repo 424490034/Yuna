@@ -32,8 +32,8 @@ const TabsList = styled.div<{ $block?: boolean }>`
   align-items: center;
   justify-content: center;
   width: ${(props) => (props.$block ? '100%' : 'fit-content')};
-  height: 36px;
-  padding: 3px;
+  height: 40px;
+  padding: 4px;
   border-radius: 10px;
   background: var(--dl-tab-background);
 `;
@@ -46,9 +46,9 @@ const TabButton = styled.button<{ $active: boolean; $block?: boolean }>`
   gap: 6px;
   height: calc(100% - 1px);
   flex: ${(props) => (props.$block ? 1 : 'none')};
-  padding: 0 12px;
+  padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: ${(props) => (props.$active ? 'var(--dl-background)' : 'transparent')};
   color: ${(props) =>
     props.$active ? 'var(--dl-foreground)' : 'var(--dl-muted-foreground)'};

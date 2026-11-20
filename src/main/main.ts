@@ -431,7 +431,7 @@ if (!gotTheLock) {
       // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
       // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）
       await createIdeDebugSession();
-    } else if (shouldOpenDownloadOnboarding(store)) {
+    } else if (shouldOpenDownloadOnboarding(store, { debug: isDebugMode() })) {
       // info 首次启动先展示独立引导窗口，完成或关闭后再进入主窗口
       try {
         openDownloadOnboardingWindow({

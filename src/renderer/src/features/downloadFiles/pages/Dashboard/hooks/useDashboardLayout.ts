@@ -30,6 +30,50 @@ const clampNumber = (
   return Math.max(min, Math.min(max, Math.round(numberValue)));
 };
 
+/** 活动磁贴最小行高 */
+const ACTIVITY_MIN_HEIGHT = 2;
+
+/**
+ * 判断两个布局项是否重叠
+ * @param left 布局项
+ * @param right 布局项
+ * @returns 是否重叠
+ */
+const isOverlapping = (
+  left: DashboardLayoutItem,
+  right: DashboardLayoutItem,
+): boolean =>
+  left.x < right.x + right.w &&
+  right.x < left.x + left.w &&
+  left.y < right.y + right.h &&
+  right.y < left.y + left.h;
+
+/**
+ * 提升旧布局中的活动磁贴高度
+ * 旧版本活动磁贴仅占一行，读取时提升为两行；若会与其它磁贴重叠则保持原样
+ * @param layout 布局列表
+ * @returns 迁移后的布局
+ */
+const migrateActivityHeight = (
+  layout: DashboardLayoutItem[],
+): DashboardLayoutItem[] => {
+  const activity = layout.find((item) => item.i === 'activity');
+  if (!activity || activity.h >= ACTIVITY_MIN_HEIGHT) {
+    return layout;
+  }
+  const candidate: DashboardLayoutItem = {
+    ...activity,
+    h: ACTIVITY_MIN_HEIGHT,
+  };
+  const conflict = layout.some(
+    (item) => item.i !== 'activity' && isOverlapping(candidate, item),
+  );
+  if (conflict) {
+    return layout;
+  }
+  return layout.map((item) => (item.i === 'activity' ? candidate : item));
+};
+
 /**
  * 从本地存储读取布局
  * @returns 布局列表
@@ -37,7 +81,7 @@ const clampNumber = (
 const readLayout = (): DashboardLayoutItem[] => {
   const raw: unknown = Storage.get(DASHBOARD_LAYOUT_KEY, []);
   if (!Array.isArray(raw)) {
-    return DEFAULT_DASHBOARD_LAYOUT;
+    return DEFAULT_DASHBOARD_LAYOUT.map((item) => ({ ...item }));
   }
 
   const saved = new Map<DashboardTileId, DashboardLayoutItem>();
@@ -66,7 +110,10 @@ const readLayout = (): DashboardLayoutItem[] => {
     });
   });
 
-  return DEFAULT_DASHBOARD_LAYOUT.map((item) => saved.get(item.i) ?? item);
+  const merged = DEFAULT_DASHBOARD_LAYOUT.map(
+    (item) => saved.get(item.i) ?? { ...item },
+  );
+  return migrateActivityHeight(merged);
 };
 
 /**

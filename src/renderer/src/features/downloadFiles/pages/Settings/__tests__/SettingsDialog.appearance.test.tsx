@@ -68,6 +68,8 @@ describe('SettingsDialog appearance fields', () => {
     expect(screen.getByText('Accent color')).toBeInTheDocument();
     expect(screen.getByText('Byte units')).toBeInTheDocument();
     expect(screen.getByText('Reduce motion')).toBeInTheDocument();
+    expect(screen.getByText('Speed effect')).toBeInTheDocument();
+    expect(screen.getByText('Date display')).toBeInTheDocument();
     expect(screen.queryByText('Hardware acceleration')).not.toBeInTheDocument();
     expect(screen.queryByText('Tray icon theme')).not.toBeInTheDocument();
     expect(screen.queryByText('Dock/taskbar progress')).not.toBeInTheDocument();

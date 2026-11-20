@@ -19,6 +19,8 @@ export const buildConfirmTitle = (request: ConfirmRequest | null): string => {
       return t("Re-download");
     case 'batch-redownload':
       return t("Batch re-download");
+    case 'stop-seeding':
+      return t("Stop seeding");
     case 'purge':
       return t("Clear finished task records");
     default:
@@ -46,6 +48,11 @@ export const buildConfirmContent = (
   if (request.kind === 'batch-redownload') {
     const count = request.existingPaths.length;
     return t("{0} target files in the selected tasks already exist. Overwrite and re-download {1} tasks? Existing files will be replaced.", { "0": count, "1": request.gids.length });
+  }
+  if (request.kind === 'stop-seeding') {
+    return t("Stop seeding {0} selected task(s)? Task records and downloaded files will be kept.", {
+      "0": request.gids.length,
+    });
   }
   if (request.kind === 'purge') {
     return t("{0} completed, failed, and removed task records will be cleared. Downloaded files will be kept. Current filters do not limit this action. This cannot be undone.", {

@@ -1,7 +1,7 @@
 import type { DownloadLocale } from '../../../../../shared/download/locales';
 
-/** 下载中心界面语言 */
-export type AppLocale = DownloadLocale;
+/** 下载中心界面语言，包含仅用于测试的伪语言 */
+export type AppLocale = DownloadLocale | 'en-XA';
 
 /** 语言选项 */
 export interface DownloadLanguageOption {

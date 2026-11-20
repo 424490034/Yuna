@@ -309,6 +309,33 @@ describe('dashboard tiles', () => {
     expect(screen.getByText('累计 提交 1 · 完成 0')).toBeInTheDocument();
   });
 
+  it('磁贴与活动日历保持最小可读尺寸', () => {
+    render(<ActivityTile activity={activity} span={{ w: 2, h: 2 }} />);
+
+    const tile = screen.getByTestId('dashboard-tile');
+    const tileStyle = getComputedStyle(tile);
+    expect(tileStyle.paddingTop).toBe('20px');
+    expect(Number.parseFloat(tileStyle.minHeight)).toBeGreaterThanOrEqual(144);
+
+    const cell = document.querySelector<HTMLElement>('[data-date-key]');
+    expect(cell).not.toBeNull();
+    expect(
+      Number.parseFloat(getComputedStyle(cell as HTMLElement).minHeight),
+    ).toBeGreaterThanOrEqual(10);
+
+    const weekdayColumn = screen.getByTestId('activity-weekday-labels');
+    const weekdayLabel = weekdayColumn.firstElementChild;
+    expect(weekdayLabel).not.toBeNull();
+    expect(
+      getComputedStyle(weekdayLabel as Element).fontSize,
+    ).toBe('10px');
+
+    const monthRow = screen.getByTestId('activity-month-labels');
+    const monthLabel = monthRow.firstElementChild;
+    expect(monthLabel).not.toBeNull();
+    expect(getComputedStyle(monthLabel as Element).fontSize).toBe('10px');
+  });
+
   it('活动磁贴加载失败时展示不可用与重试', () => {
     const retry = jest.fn();
     render(

@@ -10,7 +10,7 @@ import {
   readFileSync,
   readdirSync,
 } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 仓库根目录
@@ -19,8 +19,15 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 // 扩展源码目录
 export const SOURCE_DIR = join(ROOT, 'resources/download-extension');
 
-// 打包输出目录
-export const OUTPUT_DIR = join(ROOT, 'dist-download-extension');
+// 打包输出目录（可由环境变量指向临时目录以做可复现校验）
+export const OUTPUT_DIR = process.env.YUNA_EXTENSION_OUTPUT_DIR
+  ? isAbsolute(process.env.YUNA_EXTENSION_OUTPUT_DIR)
+    ? resolve(process.env.YUNA_EXTENSION_OUTPUT_DIR)
+    : resolve(ROOT, process.env.YUNA_EXTENSION_OUTPUT_DIR)
+  : join(ROOT, 'dist-download-extension');
+
+// 打包目录根级允许出现的文件
+export const PACKAGE_ROOT_FILES = ['manifest.json', 'extension-id.json'];
 
 // 打进产物的资源目录
 export const PACKAGE_DIRS = ['icons', 'src', 'shared', 'vendor'];

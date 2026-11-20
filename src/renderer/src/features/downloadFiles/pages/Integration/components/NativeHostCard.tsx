@@ -36,6 +36,21 @@ const BROWSER_PLACEHOLDERS: Record<NativeHostBrowser, string> = {
 };
 
 /**
+ * 解析浏览器输入提示
+ * @param browser 浏览器类型
+ * @param status 原生主机状态
+ * @returns 输入提示
+ */
+const resolvePlaceholder = (
+  browser: NativeHostBrowser,
+  status: NativeHostCardProps['status'],
+): string => {
+  const identity = status?.fixedExtensionIds;
+  const value = identity ? identity[browser] : '';
+  return value || BROWSER_PLACEHOLDERS[browser];
+};
+
+/**
  * 原生消息主机卡片
  * @param props 组件属性
  * @returns 卡片内容
@@ -111,7 +126,7 @@ export const NativeHostCard: React.FC<NativeHostCardProps> = (
             <FieldLabel>{BROWSER_LABELS[browser]}</FieldLabel>
             <FieldInput
               value={ids[browser]}
-              placeholder={BROWSER_PLACEHOLDERS[browser]}
+              placeholder={resolvePlaceholder(browser, status)}
               disabled={!supported || installLoading}
               onChange={(event) => onIdChange(browser, event.target.value)}
             />

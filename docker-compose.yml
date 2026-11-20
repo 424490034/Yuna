@@ -24,6 +24,7 @@ services:
       test: ['CMD-SHELL', 'aria2c --version >/dev/null 2>&1 || exit 1']
       interval: 30s
       timeout: 5s
+      start_period: 20s
       retries: 3
 
   server:
@@ -60,6 +61,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # 桌面日志组件在 Linux 下默认写入 /YuanPlatform，这里提供可写的临时目录
+      - /YuanPlatform
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -75,4 +78,5 @@ services:
         ]
       interval: 30s
       timeout: 5s
+      start_period: 20s
       retries: 3

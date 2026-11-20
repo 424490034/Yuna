@@ -417,6 +417,11 @@
 | 503 | `NAS_NO_AUTHORIZED_ROOTS` | NAS 未配置授权目录 | 配置授权根目录 |
 | 503 | `NAS_ROOT_UNAVAILABLE` | NAS 根目录不可用 | 检查挂载与权限 |
 | 400 | `INVALID_PERMISSION` | 文件权限值不支持 | 使用允许的权限 |
+| 400 | `NAS_NOT_A_FILE` | NAS 路径不是普通文件 | 选择普通文件 |
+| 400 | `INVALID_FILE_INDEX` | 任务文件序号非法 | 使用正整数序号 |
+| 400 | `INVALID_DISPOSITION` | 文件处置方式不支持 | 使用 `inline` 或 `attachment` |
+| 404 | `TASK_FILE_NOT_FOUND` | 任务文件不存在 | 刷新任务文件列表 |
+| 416 | `RANGE_NOT_SATISFIABLE` | Range 非法或多段/越界 | 改用单段且不超过文件大小的范围 |
 | 401 | `NAS_IDENTITY_REJECTED` | NAS 账号校验失败 | 重新认证 |
 | 403 | `NAS_ORIGIN_REJECTED` | NAS 请求来源不受信 | 修正来源或代理配置 |
 | 403 | `UNTRUSTED_NAS_LISTENER` | NAS 监听来源不受信 | 检查监听与网关配置 |

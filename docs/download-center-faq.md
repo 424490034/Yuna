@@ -24,6 +24,7 @@
 | 需要提交日志或诊断信息 | [第 11 节](#11-日志与诊断信息导出) |
 | 直链预检显示未知或提示同名文件冲突 | [第 13 节](#13-直链预检与同名文件冲突) |
 | 键盘操作、焦点、主题或减少动效异常 | [第 17 节](#17-可访问性与主题) |
+| 任务很多时列表卡顿或检查器加载慢 | [第 18 节](#18-大任务量列表与检查器性能) |
 
 Headless 常用环境变量：
 
@@ -117,7 +118,7 @@ docker compose logs --tail=200 aria2
 | 启动被拒绝并要求 TLS 或可信代理 | 绑定了非回环地址 | 配置 TLS、设置 `YUNA_TRUST_PROXY`，或仅在可信内网临时设置 `YUNA_ALLOW_INSECURE_PUBLIC=1` |
 | 浏览器打不开 `17800` | 容器未启动、端口未映射、防火墙拦截 | 检查 `docker compose ps`、端口映射与防火墙 |
 | `pnpm` 提示 `Unsupported engine` | Node 版本低于 `24.15.0` | 升级 Node 后重新安装依赖 |
-| 容器内 `Cannot find module` | 依赖清单与构建上下文不一致 | 重新构建镜像；核对依赖清单与 `Dockerfile` |
+| 容器内 `Cannot find module` | 依赖清单与构建上下文不一致 | 重新构建镜像；执行 `pnpm run server:build && pnpm run check:headless-runtime` 核对依赖清单、运行时锁文件与 `Dockerfile` |
 
 ### 1.4 安装包校验与卸载残留
 
@@ -640,7 +641,8 @@ MDXP 使用 JSON-RPC 错误对象，业务错误码可能出现在 `error.data.a
 - 扩展提示 `rekey-required` 时会自动重连并重新握手，换钥过程不需要用户操作；若持续失败，检查桌面端桥接端口是否被其他进程占用。
 - 扩展提示 `client-revoked` 表示桌面端已撤销该客户端，需要在桌面端重新配对；撤销后的旧连接不会收到任何明文通知帧。
 - 扩展提示 `origin-rejected` 时核对 `Origin` 是否与扩展 ID 绑定：Chrome/Edge 为 32 位 `[a-p]`，Firefox 为 `moz-extension://<标准 UUID>`，扩展 ID 也必须使用同一 UUID，不能使用清单 ID。
-- 扩展提示 `extension-rejected` 说明扩展 ID 不在受信列表或来源与 ID 不一致。桌面端可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 显式登记受信 ID（逗号或分号分隔）；未配置时使用原生主机清单与已配对客户端。
+- 扩展提示 `extension-rejected` 说明扩展 ID 不在受信列表或来源与 ID 不一致。桌面端可用 `YUNA_DOWNLOAD_BRIDGE_ALLOWED_EXTENSION_IDS` 显式登记受信 ID（逗号或分号分隔）；未配置时使用原生主机清单与已配对客户端。Firefox 清单 ID 不能与来源 UUID 直接匹配；未配置 UUID 时回退到 UUID 格式、来源绑定与人工确认，配置 UUID 后严格匹配。
+- Firefox 扩展能完成配对但状态一直停在“已配对，连接中”时，检查扩展清单的 `content_security_policy.extension_pages` 是否允许 `connect-src` 访问 `ws://127.0.0.1:*` 与远程 `ws(s)://`。打包产物已内置该规则，二次改包时必须保留。
 - 配对卡片会展示来源扩展 ID、`Origin` 与客户端 `User-Agent`；批准前请核对。旧客户端缺少扩展 ID、安装标识或来源时会被拒绝，升级或重新加装扩展后重新配对。
 - 远程 Firefox 扩展使用来源 UUID 作为配对身份；旧版本提交清单别名会在配对阶段收到 `protocolViolation`，请升级扩展并重新配对。
 - 抓包只应看到握手份额、随机 nonce 与 MBP1 密文；若看到 `auth { token }` 明文，说明仍在运行旧版本，应立即升级，不要继续使用。
@@ -717,6 +719,15 @@ Headless Web UI 不提供该预检面板；通过 API/CLI 添加任务仍按服�
 - 任务检查器活动图的缩放、平移、重置与限幅已通过 Jest 覆盖；Electron 桌面端明暗主题下的实机视觉核对尚未执行，交付前仍需在真实窗口中确认对比度、刻度与空态间距。
 - 本地扩展桥的 v2 握手、MBP1 信封与扩展客户端已完成代码与自动化测试；真实桌面端配合 Chrome/Edge/Firefox 扩展的实机配对、提交、换钥与撤销联调尚未执行，发布前需补一次完整实机验收。
 
+### 16.1 桌面国际化与语言资源
+
+- 支持语言由 `src/shared/download/locales.ts` 的全局清单派生，设置页与引导共用；切换后立即生效，并写入 `localStorage` 的 `download-center-language`。
+- 资源基准为 `messages.zh-CN.ts`，英文资源由基准键派生；新增 key 必须同时能被中英文解析。缺失资源按“英文 → 中文 → key”回退，`getMissingMessageKeys` 可查询缺失项。
+- 日期、时间、字节单位、相对时间与复数分别由 `formatLocalizedDate`、`formatLocalizedTime`、`formatLocalizedDateTime`、`formatLocalizedBytes`、`formatLocalizedRelativeTime`、`formatLocalizedPlural` 输出，使用当前界面语言而不是系统语言。
+- 伪语言：在开发者工具执行 `localStorage.setItem('download-center-language', 'en-XA')` 后刷新即可启用拉长文案，用于检查截断与溢出；恢复时删除该键或改回 `zh-CN`/`en`。
+- 提交前运行 `pnpm run i18n:check` 校验中英 key 一致、占位符、重复键、伪语言与可发现硬编码；运行 `pnpm run i18n:usage` 更新 `docs/i18n-usage-report.md`。
+- 边界：AddTaskDialog、通知、插件等并行改动模块未纳入本轮硬编码清理；历史未引用 key 需按使用报告人工复核后再删除。
+
 ## 17. 可访问性与主题
 
 Headless Web UI 支持键盘、主题与减少动效偏好，相关实现位于 `src/server/web`：
@@ -724,12 +735,39 @@ Headless Web UI 支持键盘、主题与减少动效偏好，相关实现位于 
 - 顶部「跳到主要内容」链接在获得键盘焦点后显示；按 `Tab`/`Shift+Tab` 按页面顺序移动，主内容区带 `tabindex="-1"`，可用于跳过顶部工具栏。
 - 标签页支持 `ArrowLeft`/`ArrowRight`/`Home`/`End` 切换，焦点跟随当前标签；仅活动标签进入 Tab 序列，标签与面板通过 `aria-controls`/`aria-labelledby` 关联。
 - 打开弹窗后焦点进入弹窗并可循环，焦点移到弹窗外会被拉回；`Esc` 关闭弹窗，关闭后焦点回到触发按钮。任务表格外层滚动区域可聚焦，表头声明列语义，进度条使用 `progressbar` 与 `aria-valuenow`/`aria-valuetext`。
+- 响应式：720px/480px 断点下导航改为网格或换行，工具栏、批量栏与分页按钮纵向铺排；任务表格保留原生列语义并在滚动区域内横向平移；弹窗限制在动态视口内，内容区独立滚动，底部操作按钮可换行。
+- 触屏：窄屏与 `pointer: coarse` 环境下按钮、输入框、选择器与复选框标签的最小触摸目标为 44px；任务表格首列选择框由标签包裹以扩大可点击范围。
 - 顶部「主题」选择器支持「跟随系统」「浅色」「深色」，选择写入当前浏览器的 `localStorage`（键名 `yuna.headless.theme`），不写入服务端配置。跟随系统时使用 `prefers-color-scheme`，系统切换后无需刷新。
 - 键盘焦点使用 `:focus-visible` 焦点环；高对比度使用 `prefers-contrast: more`，强制颜色模式使用 `forced-colors: active`；`prefers-reduced-motion: reduce` 下动画与过渡缩短为近乎静止。
 - 若页面主题与系统不一致：先确认顶部主题选择为「跟随系统」，再检查浏览器或操作系统深浅色设置；若用鼠标点击看不到焦点环，这是 `:focus-visible` 的预期行为，改用键盘操作即可看到。
-- 边界：当前仅完成自动化结构、键盘与主题偏好测试，未在真实屏幕阅读器、Lighthouse 或 axe 中实测；发布验收前仍需补一次实机无障碍与对比度检查。
+- 边界：当前仅完成自动化结构、键盘、主题偏好与移动端样式测试，未在真实手机视口、真实触屏、屏幕阅读器、Lighthouse 或 axe 中实测；发布验收前仍需补一次实机移动端、无障碍与对比度检查。
 
-## 18. 相关文档
+## 18. 大任务量列表与检查器性能
+
+桌面任务列表使用固定行高虚拟化，只挂载当前可视区域与少量预渲染行：
+
+- 1 万任务时首屏通常挂载约 20 行，不会同时创建 1 万行 DOM；滚动、方向键、筛选、深链定位与检查器焦点仍按完整任务列表计算。
+- 滚动到焦点任务时仅调整最小滚动偏移，使目标行完整可见；焦点任务已在视口内时不会强制跳回顶部。
+- 选择、全选与批量操作作用于当前筛选结果，不因虚拟窗口外的行未挂载而丢失；滚出后再滚回，已勾选状态保持不变。
+- 如果滚动仍卡顿，先确认是否同时开启了大量类型/状态筛选、搜索长关键词或频繁刷新任务；这类操作会遍历完整任务集，属于预期成本。
+
+任务检查器的长列表按以下规则增量渲染：
+
+- 文件页首屏渲染 100 个文件，点击「更多」每次追加 100 个；类型筛选变化时回到首屏。全选、反选、保存与跳过统计仍覆盖完整筛选结果。
+- 节点页首屏渲染 100 个节点，点击「更多」每次追加 100 个；顶部节点数与上下行速度汇总按全部节点计算。
+- 千级 Peer 时节点地理查询只取排序后的前 50 个 IP，避免一次发起过多查询；未查询到的节点地区显示为占位。
+
+需要回归性能时运行：
+
+```bash
+pnpm run bench:download-center -- --tasks 10000 --files 10 --peers 1000 \
+  --iterations 5 --max-p95-ms 250 --max-write-ms 30000 \
+  --max-desktop-ms 100 --strict
+```
+
+输出包含服务端查询、虚拟窗口计算、滚动定位、筛选排序与检查器切片指标；`--strict` 超阈值时进程退出码为 1。桌面纯计算只能说明算法没有退化，真实渲染与交互仍需在桌面端用 1 万任务和千级 Peer 实机核对。当前自动化已覆盖虚拟窗口、滚动定位、选择保持、空态/少数据与检查器上限；当前环境未执行桌面实机大规模场景，backlog 中该项保持 `[ ]`。
+
+## 19. 相关文档
 
 - 安装、部署、备份、TLS 与版本边界：[`docs/download-center-operations.md`](./download-center-operations.md)
 - Headless API、环境变量与安全模型：[`docs/headless-server.md`](./headless-server.md)

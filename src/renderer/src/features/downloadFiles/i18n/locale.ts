@@ -3,6 +3,7 @@ import {
   DEFAULT_DOWNLOAD_LOCALE,
   normalizeDownloadLocale,
 } from '../../../../../shared/download/locales';
+import { PSEUDO_LOCALE, isPseudoLocale } from './pseudo';
 import type { AppLocale } from './types';
 
 /** 下载中心语言持久化键 */
@@ -16,8 +17,12 @@ export const DOWNLOAD_LANGUAGE_CHANGE_EVENT = 'download-center-language-change';
  * @param raw 原始语言值
  * @returns 支持的语言，不支持时返回 null
  */
-export const normalizeLocale = (raw: unknown): AppLocale | null =>
-  normalizeDownloadLocale(raw);
+export const normalizeLocale = (raw: unknown): AppLocale | null => {
+  if (isPseudoLocale(raw)) {
+    return PSEUDO_LOCALE;
+  }
+  return normalizeDownloadLocale(raw);
+};
 
 /** 读取本地显式语言设置 */
 const readStoredLocale = (): AppLocale | null => {

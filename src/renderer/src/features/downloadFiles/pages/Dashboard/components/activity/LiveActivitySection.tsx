@@ -13,9 +13,9 @@ import {
 const Section = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-height: 0;
-  padding-bottom: 6px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--dl-border);
 `;
 
@@ -23,7 +23,7 @@ const Section = styled.div`
 const Head = styled.div`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 `;
 
@@ -31,9 +31,9 @@ const Head = styled.div`
 const List = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-height: 0;
-  margin-top: 2px;
+  margin-top: 6px;
 `;
 
 /** 实时活动属性 */

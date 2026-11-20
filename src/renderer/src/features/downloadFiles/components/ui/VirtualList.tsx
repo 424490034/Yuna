@@ -6,6 +6,10 @@ import React, {
   useState,
 } from 'react';
 import styled from 'styled-components';
+import {
+  computeVirtualWindow,
+  resolveScrollTopForIndex,
+} from './virtualListWindow';
 
 /** 虚拟列表属性 */
 export interface VirtualListProps<T> {
@@ -29,6 +33,8 @@ export interface VirtualListProps<T> {
   overscan?: number;
   /** 需要滚动到的行索引 */
   scrollToIndex?: number;
+  /** 滚动容器引用 */
+  scrollerRef?: React.Ref<HTMLDivElement>;
 }
 
 /** 滚动容器 */
@@ -81,11 +87,28 @@ export function VirtualList<T>({
   empty,
   overscan = 5,
   scrollToIndex,
+  scrollerRef,
 }: VirtualListProps<T>) {
   // 当前滚动位置
   const [scrollTop, setScrollTop] = useState(0);
   // 滚动容器引用
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const itemCountRef = useRef(items.length);
+  itemCountRef.current = items.length;
+
+  // 同步内部与外部滚动容器引用
+  const syncScrollerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      if (typeof scrollerRef === 'function') {
+        scrollerRef(node);
+      } else if (scrollerRef) {
+        (scrollerRef as React.MutableRefObject<HTMLDivElement | null>).current =
+          node;
+      }
+    },
+    [scrollerRef],
+  );
 
   // 滚动时更新偏移
   const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
@@ -102,7 +125,7 @@ export function VirtualList<T>({
   // 计算可视窗口
   const viewportHeight = Math.max(0, height - headerHeight);
 
-  // 滚动到指定行
+  // 滚动到指定行，目标已完整可见时保持用户当前位置
   useEffect(() => {
     if (scrollToIndex === undefined || scrollToIndex < 0) {
       return;
@@ -111,37 +134,56 @@ export function VirtualList<T>({
     if (!container) {
       return;
     }
-    const targetTop = headerHeight + scrollToIndex * rowHeight;
-    const viewTop = container.scrollTop;
-    const viewBottom = viewTop + viewportHeight;
-    if (targetTop < viewTop) {
-      container.scrollTop = Math.max(0, targetTop - headerHeight);
-    } else if (targetTop + rowHeight > viewBottom) {
-      container.scrollTop = targetTop + rowHeight - viewportHeight;
+    const nextScrollTop = resolveScrollTopForIndex({
+      index: scrollToIndex,
+      itemCount: itemCountRef.current,
+      rowHeight,
+      viewportHeight,
+      headerHeight,
+      scrollTop: container.scrollTop,
+    });
+    if (nextScrollTop === null) {
+      return;
     }
+    container.scrollTop = nextScrollTop;
+    setScrollTop(nextScrollTop);
   }, [headerHeight, rowHeight, scrollToIndex, viewportHeight]);
-  const startIndex = Math.max(
-    0,
-    Math.floor(Math.max(0, scrollTop - headerHeight) / rowHeight) - overscan,
+
+  // 计算当前虚拟窗口
+  const windowRange = useMemo(
+    () =>
+      computeVirtualWindow({
+        itemCount: items.length,
+        rowHeight,
+        viewportHeight,
+        scrollTop,
+        headerHeight,
+        overscan,
+      }),
+    [headerHeight, items.length, overscan, rowHeight, scrollTop, viewportHeight],
   );
-  const visibleCount =
-    Math.ceil(viewportHeight / rowHeight) + overscan * 2 + 1;
-  const endIndex = Math.min(items.length, startIndex + visibleCount);
 
   // 切分可视数据
   const visibleItems = useMemo(
-    () => items.slice(startIndex, endIndex),
-    [items, startIndex, endIndex],
+    () => items.slice(windowRange.startIndex, windowRange.endIndex),
+    [items, windowRange.endIndex, windowRange.startIndex],
   );
 
   return (
-    <ScrollRoot ref={containerRef} onScroll={handleScroll} $height={height}>
+    <ScrollRoot
+      ref={syncScrollerRef}
+      onScroll={handleScroll}
+      $height={height}
+      data-virtual-total={items.length}
+      data-virtual-start={windowRange.startIndex}
+      data-virtual-end={windowRange.endIndex}
+    >
       {header ? <HeaderSticky>{header}</HeaderSticky> : null}
       {items.length === 0 ? empty : null}
       {items.length > 0 ? (
-        <Spacer $height={items.length * rowHeight}>
+        <Spacer $height={windowRange.totalHeight}>
           {visibleItems.map((item, offset) => {
-            const index = startIndex + offset;
+            const index = windowRange.startIndex + offset;
             return (
               <AbsoluteRow
                 key={getKey(item)}

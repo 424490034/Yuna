@@ -145,7 +145,9 @@ const loadCandidates = async (
   }
   const results = await Promise.all(
     fetchLists.map((fetch) =>
-      fetch({ num: 5000, keys: CANDIDATE_KEYS }).catch(() => [] as unknown),
+      fetch
+        .call(engine, { num: 5000, keys: CANDIDATE_KEYS })
+        .catch(() => [] as unknown),
     ),
   );
   const rawTasks = results

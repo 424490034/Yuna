@@ -27,6 +27,28 @@ const createMemoryStore = (
   return { store, write, current: () => current };
 };
 
+/** 创建可手动完成的 Promise */
+const createDeferred = <T>() => {
+  /** 完成回调 */
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  /** 失败回调 */
+  let reject!: (reason?: unknown) => void;
+  /** 待完成 Promise */
+  const promise = new Promise<T>((innerResolve, innerReject) => {
+    resolve = innerResolve;
+    reject = innerReject;
+  });
+  return { promise, resolve, reject };
+};
+
+/** 等待微任务与定时器队列刷新 */
+const flush = async (): Promise<void> => {
+  await Promise.resolve();
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+};
+
 /** 创建使用假队列引擎的下载核心 */
 const createCore = (
   engine: ReturnType<typeof createQueueEngine>,
@@ -170,11 +192,101 @@ describe('并发上限与全局暂停恢复边界', () => {
     expect(engine.statusOf('c1')).toBe('complete');
     expect(engine.statusOf('e1')).toBe('error');
 
-    const resumed = await core.batchResume(['w1', 'p1', 'c1', 'e1']);
+    const resumed =     await core.batchResume(['w1', 'p1', 'c1', 'e1']);
     expect(resumed.failedCount).toBe(2);
     expect(engine.statusOf('w1')).toBe('waiting');
     expect(engine.statusOf('p1')).toBe('waiting');
     expect(engine.statusOf('c1')).toBe('complete');
     expect(engine.statusOf('e1')).toBe('error');
+  });
+
+  it('全局暂停等待在途任务操作，多核心实例保持顺序', async () => {
+    const engine = createQueueEngine({
+      tasks: [task('a', 'active'), task('b', 'active')],
+    });
+    const firstCore = createCore(engine);
+    const secondCore = createCore(engine);
+    const started = createDeferred<void>();
+    const release = createDeferred<void>();
+    const original = engine.fake.forcePause.getMockImplementation();
+    if (!original) {
+      throw new Error('缺少 forcePause 实现');
+    }
+    engine.fake.forcePause.mockImplementationOnce(async (gid: string) => {
+      started.resolve();
+      await release.promise;
+      return original(gid);
+    });
+
+    const pause = firstCore.pauseTask('a');
+    await started.promise;
+    const pauseAll = secondCore.pauseAll();
+    await flush();
+    expect(engine.fake.pauseAll).not.toHaveBeenCalled();
+
+    release.resolve();
+    await Promise.all([pause, pauseAll]);
+    expect(engine.fake.pauseAll).toHaveBeenCalledTimes(1);
+    expect(engine.statusOf('a')).toBe('paused');
+    expect(engine.statusOf('b')).toBe('paused');
+  });
+
+  it('长批次移动期间单任务暂停可完成且不改变移动顺序', async () => {
+    const engine = createQueueEngine({
+      tasks: ['a', 'b', 'c', 'd', 'p'].map((gid) => task(gid)),
+    });
+    const core = createCore(engine);
+    const started = createDeferred<void>();
+    const release = createDeferred<void>();
+    const original = engine.fake.changePosition.getMockImplementation();
+    if (!original) {
+      throw new Error('缺少 changePosition 实现');
+    }
+    engine.fake.changePosition.mockImplementationOnce(
+      async (gid: string, pos: number, how: string) => {
+        started.resolve();
+        await release.promise;
+        return original(gid, pos, how);
+      },
+    );
+
+    const move = core.moveTasks({ gids: ['c', 'd'], direction: 'top' });
+    await started.promise;
+
+    await core.pauseTask('p');
+    expect(engine.statusOf('p')).toBe('paused');
+    expect(engine.queue()).toEqual(['a', 'b', 'c', 'd', 'p']);
+
+    release.resolve();
+    const result = await move;
+    expect(result.moved).toEqual(['c', 'd']);
+    expect(engine.queue()).toEqual(['c', 'd', 'a', 'b', 'p']);
+  });
+
+  it('不同任务的操作按任务键并行执行', async () => {
+    const engine = createQueueEngine({
+      tasks: [task('a', 'active'), task('b', 'active')],
+    });
+    const core = createCore(engine);
+    const started = createDeferred<void>();
+    const release = createDeferred<void>();
+    const original = engine.fake.forcePause.getMockImplementation();
+    if (!original) {
+      throw new Error('缺少 forcePause 实现');
+    }
+    engine.fake.forcePause.mockImplementationOnce(async (gid: string) => {
+      started.resolve();
+      await release.promise;
+      return original(gid);
+    });
+
+    const pauseA = core.pauseTask('a');
+    await started.promise;
+    await core.pauseTask('b');
+    expect(engine.statusOf('b')).toBe('paused');
+
+    release.resolve();
+    await pauseA;
+    expect(engine.statusOf('a')).toBe('paused');
   });
 });

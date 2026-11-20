@@ -11,8 +11,8 @@ const StateBlock = styled.div`
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 56px;
+  gap: 10px;
+  min-height: 96px;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.micro};
   text-align: center;

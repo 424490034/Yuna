@@ -58,6 +58,7 @@ describe('ActivityChart viewport interactions', () => {
     render(<ActivityChart samples={samples} />);
     const chart = screen.getByRole('group', { name: '活动图表视口' });
 
+    expect(chart).toHaveStyle({ height: '220px' });
     expect(screen.getByText('100%')).toBeInTheDocument();
     for (let index = 0; index < 40; index += 1) {
       fireEvent.wheel(chart, { deltaY: -200, clientX: 500, clientY: 80 });

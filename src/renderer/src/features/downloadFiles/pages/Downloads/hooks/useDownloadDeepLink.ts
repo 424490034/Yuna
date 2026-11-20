@@ -112,7 +112,7 @@ export const useDownloadDeepLink = (options: DownloadDeepLinkOptions): void => {
     setOrDelete('q', options.search.trim());
     setOrDelete(
       'status',
-      options.statusFilters.length === 1 ? options.statusFilters[0] : '',
+      options.statusFilters.length > 0 ? options.statusFilters.join(',') : '',
     );
     setOrDelete(
       'type',

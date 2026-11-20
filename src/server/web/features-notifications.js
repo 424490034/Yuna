@@ -380,33 +380,40 @@
    */
   async function clearAll(button) {
     ui.clearError(elements.error);
-    var confirmed = await ctx.dialogs.confirm(
+    await ctx.dialogs.confirm(
       '清空操作按静默范围删除全部通知，分类筛选不参与清空。是否继续？',
-      { confirmLabel: '清空通知', danger: true },
+      {
+        confirmLabel: '清空通知',
+        loadingLabel: '清空中',
+        danger: true,
+        failureMessage: '清空通知失败',
+        run: async function () {
+          var idleText = button.textContent;
+          button.disabled = true;
+          button.textContent = '处理中';
+          try {
+            var query = [];
+            if (
+              elements.silence.value &&
+              elements.silence.value !== 'exclude'
+            ) {
+              query.push('includeSilent=1');
+            }
+            var suffix = query.length > 0 ? '?' + query.join('&') : '';
+            var result = await ctx.api.request('/api/notifications' + suffix, {
+              method: 'DELETE',
+            });
+            ctx.notify(
+              '已删除 ' + ((result && result.deleted) || 0) + ' 条通知',
+            );
+            await Promise.all([loadNotifications(true), refreshUnread()]);
+          } finally {
+            button.disabled = false;
+            button.textContent = idleText;
+          }
+        },
+      },
     );
-    if (!confirmed) {
-      return;
-    }
-    var idleText = button.textContent;
-    button.disabled = true;
-    button.textContent = '处理中';
-    try {
-      var query = [];
-      if (elements.silence.value && elements.silence.value !== 'exclude') {
-        query.push('includeSilent=1');
-      }
-      var suffix = query.length > 0 ? '?' + query.join('&') : '';
-      var result = await ctx.api.request('/api/notifications' + suffix, {
-        method: 'DELETE',
-      });
-      ctx.notify('已删除 ' + ((result && result.deleted) || 0) + ' 条通知');
-      await Promise.all([loadNotifications(true), refreshUnread()]);
-    } catch (error) {
-      ctx.reportError(error, elements.error, '清空通知失败');
-    } finally {
-      button.disabled = false;
-      button.textContent = idleText;
-    }
   }
 
   /**

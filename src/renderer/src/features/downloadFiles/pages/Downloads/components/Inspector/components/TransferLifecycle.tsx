@@ -11,8 +11,8 @@ import { buildLifecycleMetrics } from '../utils/lifecycle';
 const Card = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: 8px;
+  padding: 14px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--dl-muted) 60%, transparent);
 `;
@@ -33,6 +33,7 @@ const Field = styled.div`
   justify-content: space-between;
   gap: 12px;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
 `;
 
 /** 字段标签 */

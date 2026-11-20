@@ -1,29 +1,66 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import type { DownloadTaskView } from '../types';
+
+/** 选择状态选项 */
+export interface UseDownloadsSelectionOptions {
+  /** 焦点任务消失后回调新的焦点任务 */
+  onFocusedTaskLost?: (nextId: string | null) => void;
+}
 
 /**
  * 下载列表选择状态
  * 支持单选、Ctrl 多选、Shift 区间选择与全选
  * @param tasks 当前可见任务
+ * @param options 选择状态选项
  * @returns 选择状态与操作
  */
-export const useDownloadsSelection = (tasks: DownloadTaskView[]) => {
+export const useDownloadsSelection = (
+  tasks: DownloadTaskView[],
+  options: UseDownloadsSelectionOptions = {},
+) => {
   // 已选任务
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // 当前焦点任务
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // 区间锚点
   const [anchorId, setAnchorId] = useState<string | null>(null);
+  // 当前焦点引用
+  const focusedIdRef = useRef<string | null>(focusedId);
+  // 上一次可见任务顺序
+  const previousTasksRef = useRef<DownloadTaskView[]>(tasks);
+  // 焦点丢失回调引用
+  const onFocusedTaskLostRef = useRef(options.onFocusedTaskLost);
+  focusedIdRef.current = focusedId;
+  onFocusedTaskLostRef.current = options.onFocusedTaskLost;
 
-  // 可见任务变化后清理不可见选中项与失效锚点，避免批量操作误伤隐藏任务
+  // 可见任务变化后清理不可见选中项与失效锚点，焦点任务消失时移动到相邻行
   useEffect(() => {
+    // 变化前的可见任务
+    const previousTasks = previousTasksRef.current;
+    previousTasksRef.current = tasks;
     const visibleIds = new Set(tasks.map((task) => task.id));
     setSelectedIds((prev) => {
       const next = prev.filter((id) => visibleIds.has(id));
       return next.length === prev.length ? prev : next;
     });
     setAnchorId((prev) => (prev && visibleIds.has(prev) ? prev : null));
+    const currentFocused = focusedIdRef.current;
+    if (currentFocused && !visibleIds.has(currentFocused)) {
+      const previousIndex = previousTasks.findIndex(
+        (task) => task.id === currentFocused,
+      );
+      const nextIndex = Math.min(
+        previousIndex >= 0 ? previousIndex : 0,
+        Math.max(0, tasks.length - 1),
+      );
+      const nextTask = tasks[nextIndex] ?? null;
+      const nextId = nextTask ? nextTask.id : null;
+      setFocusedId(nextId);
+      focusedIdRef.current = nextId;
+      onFocusedTaskLostRef.current?.(nextId);
+      return;
+    }
     setFocusedId((prev) => (prev && visibleIds.has(prev) ? prev : null));
   }, [tasks]);
 

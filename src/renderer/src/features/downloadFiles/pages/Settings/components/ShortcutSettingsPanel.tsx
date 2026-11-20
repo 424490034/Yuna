@@ -22,7 +22,7 @@ import { getCommandScopeLabel } from '../../../commands/filter';
 const Panel = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 `;
 
 /** 顶部操作 */
@@ -37,19 +37,19 @@ const Toolbar = styled.div`
 const Hint = styled.span`
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
-  line-height: 1.5;
+  line-height: 1.6;
 `;
 
 /** 分组 */
 const Group = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 `;
 
 /** 分组标题 */
 const GroupTitle = styled.h4`
-  margin: 4px 0;
+  margin: 6px 0;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
@@ -60,9 +60,9 @@ const Row = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 4px 0;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 0;
   border-bottom: 1px solid
     color-mix(in srgb, var(--dl-border) 50%, transparent);
 `;
@@ -72,19 +72,21 @@ const CommandText = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 命令标题 */
 const CommandTitle = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 命令说明 */
 const CommandDesc = styled.span`
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
 `;
 
 /** 冲突提示 */

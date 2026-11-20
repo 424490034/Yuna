@@ -126,6 +126,17 @@ export const createTaskStorageRouter = (
       }
       if (nas && mode !== 'recheck') {
         await assertNasAccess(req, res, deps, nas, gid);
+        if (directory) {
+          const identity = nas.readNasIdentity(res);
+          if (!identity) {
+            throw new HttpError(
+              401,
+              'NAS_IDENTITY_REJECTED',
+              'NAS 账号校验失败',
+            );
+          }
+          await nas.taskAccess.prepareTarget(identity, directory);
+        }
       }
       const result = await storage.start({
         gid,

@@ -11,6 +11,7 @@ import type {
   UpdateSeedTargetsInput,
   UpdateSeedTargetInput,
 } from './types';
+import { getTaskOperationGate } from './taskOperationGate';
 
 /** 批量做种目标上限 */
 const MAX_BATCH_SIZE = 500;
@@ -114,10 +115,14 @@ export const updateSeedTarget = async (
   input: UpdateSeedTargetInput,
 ): Promise<ApplySeedTargetResult> => {
   try {
-    return await applySeedTargetToTask(createTaskPort(deps.rpc), {
-      gid: input.gid,
-      patch: input.patch,
-    });
+    return await getTaskOperationGate(deps.rpc).runTask(
+      `task:${input.gid}`,
+      () =>
+        applySeedTargetToTask(createTaskPort(deps.rpc), {
+          gid: input.gid,
+          patch: input.patch,
+        }),
+    );
   } catch (error) {
     throw toSeedTargetError(error);
   }
@@ -136,10 +141,13 @@ export const updateSeedTargets = async (
   const targets = normalizeGids(input.gids);
   const patch: SeedTargetPatch = input.patch;
   const results: ApplySeedTargetResult[] = [];
+  const gate = getTaskOperationGate(deps.rpc);
   for (const gid of targets) {
     try {
       results.push(
-        await applySeedTargetToTask(createTaskPort(deps.rpc), { gid, patch }),
+        await gate.runTask(`task:${gid}`, () =>
+          applySeedTargetToTask(createTaskPort(deps.rpc), { gid, patch }),
+        ),
       );
     } catch (error) {
       const message =

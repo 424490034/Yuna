@@ -6,6 +6,7 @@ import {
 import {
   assertExtensionOrigin,
   isClientOriginValid,
+  isFirefoxSourceUuid,
   isValidExtensionId,
 } from '../security';
 
@@ -102,6 +103,38 @@ describe('受信扩展 ID 列表', () => {
   it('未配置列表时仅校验格式', () => {
     expect(isTrustedExtensionId([], 'chromium', CHROME_ID)).toBe(true);
     expect(isTrustedExtensionId(undefined, 'chromium', 'invalid')).toBe(false);
+  });
+
+  it('Firefox 清单 ID 不作为来源 UUID 白名单', () => {
+    expect(isFirefoxSourceUuid(FIREFOX_UUID)).toBe(true);
+    expect(isFirefoxSourceUuid(FIREFOX_MANIFEST_ID)).toBe(false);
+    expect(
+      isTrustedExtensionId([FIREFOX_MANIFEST_ID], 'firefox', FIREFOX_UUID),
+    ).toBe(true);
+    expect(
+      isTrustedExtensionId([CHROME_ID], 'firefox', FIREFOX_UUID),
+    ).toBe(true);
+  });
+
+  it('配置 Firefox UUID 后严格匹配来源', () => {
+    const otherFirefoxId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    expect(
+      isTrustedExtensionId([FIREFOX_UUID], 'firefox', FIREFOX_UUID),
+    ).toBe(true);
+    expect(
+      isTrustedExtensionId([FIREFOX_UUID], 'firefox', otherFirefoxId),
+    ).toBe(false);
+  });
+
+  it('Firefox 清单 ID 受信时接受来源 UUID', () => {
+    expect(
+      assertTrustedExtensionIdentity({
+        origin: `moz-extension://${FIREFOX_UUID}`,
+        browser: 'firefox',
+        extensionId: FIREFOX_UUID,
+        trusted: [FIREFOX_MANIFEST_ID],
+      }),
+    ).toBe(`moz-extension://${FIREFOX_UUID}`);
   });
 
   it('配置列表后拒绝未知扩展', () => {

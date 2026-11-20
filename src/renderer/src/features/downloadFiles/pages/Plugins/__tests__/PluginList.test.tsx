@@ -71,6 +71,27 @@ describe('PluginList', () => {
     expect(onUpdate).toHaveBeenCalledWith(UPDATE_ITEM);
   });
 
+  it('列表行展示本地化版本与钩子数量', () => {
+    render(
+      <PluginList
+        plugins={[PLUGIN]}
+        activeId="demo.plugin"
+        busyId={null}
+        onSelect={jest.fn()}
+        onToggle={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        t('{0} · v{1} · {2} hooks', {
+          '0': t('External'),
+          '1': PLUGIN.manifest.version,
+          '2': PLUGIN.manifest.hooks.length,
+        }),
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('无更新条目时不展示更新按钮', () => {
     render(
       <PluginList

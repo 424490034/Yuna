@@ -114,6 +114,8 @@ export interface UsageAnalysis {
   duplicateKeys: string[];
   /** 静态使用记录 */
   staticUsages: StaticUsage[];
+  /** 补充登记的外部常量使用记录 */
+  registeredUsages: StaticUsage[];
   /** 动态使用记录 */
   dynamicUsages: DynamicUsage[];
   /** 未登记字面量 */

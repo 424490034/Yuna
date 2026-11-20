@@ -22,6 +22,7 @@ export const NotificationsContent: React.FC<NotificationsContentProps> = ({
   busy,
   clearing,
   clearConfirmOpen,
+  clearError,
   retrying,
   items,
   unread,
@@ -89,6 +90,7 @@ export const NotificationsContent: React.FC<NotificationsContentProps> = ({
         open={clearConfirmOpen}
         count={items.length}
         loading={clearing}
+        error={clearError}
         onConfirm={onConfirmClear}
         onCancel={onCancelClear}
       />

@@ -57,6 +57,20 @@ describe('buildLinkPlan', () => {
     });
   });
 
+  it('Cookie 字段转换为请求头且覆盖重复 Cookie 头', () => {
+    const plan = buildLinkPlan({
+      lines: analyzeDownloadInput('https://a/f'),
+      activeUris: new Set(),
+      options: {
+        headers: ['X-Token: abc', 'Cookie: old=1'],
+        cookie: 'alpha=1; beta=2',
+      },
+    });
+    expect(plan.requests[0].options).toEqual({
+      header: ['X-Token: abc', 'Cookie: alpha=1; beta=2'],
+    });
+  });
+
   it('同一输入内的重复地址只生成一个请求', () => {
     const plan = buildLinkPlan({
       lines: analyzeDownloadInput('https://a/f\nhttps://a/f\nhttps://b/f'),

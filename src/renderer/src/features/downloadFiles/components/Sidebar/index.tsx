@@ -57,8 +57,8 @@ const Root = styled.aside<{ $collapsed: boolean }>`
       ? DownloaderTheme.sidebarCollapsedWidth
       : DownloaderTheme.sidebarWidth};
   height: 100%;
-  padding: 8px;
-  gap: 4px;
+  padding: 10px;
+  gap: 6px;
   background: var(--dl-sidebar);
   color: var(--dl-sidebar-foreground);
   transition: width 180ms ease;
@@ -69,9 +69,9 @@ const Root = styled.aside<{ $collapsed: boolean }>`
 const BrandRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 4px;
+  gap: 10px;
+  height: 48px;
+  padding: 0 6px;
   flex-shrink: 0;
   -webkit-app-region: drag;
 `;
@@ -103,8 +103,8 @@ const CollapseButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   border: none;
   border-radius: 6px;
@@ -129,7 +129,7 @@ const CollapseButton = styled.button`
 const NavList = styled.nav`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -140,10 +140,10 @@ const NavButton = styled.button<{ $active: boolean; $collapsed: boolean }>`
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  height: 38px;
-  padding: 0 10px;
+  height: 42px;
+  padding: 0 12px;
   border: none;
   border-radius: 6px;
   background: ${(props) =>
@@ -214,9 +214,9 @@ const UnreadDot = styled.span`
 const Footer = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
-  padding-top: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -225,8 +225,8 @@ const WindowControls = styled.div`
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
-  padding: 2px 0;
+  gap: 4px;
+  padding: 4px 0;
 `;
 
 /** 窗口控制按钮 */
@@ -234,8 +234,8 @@ const WindowButton = styled.button<{ $danger?: boolean }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 6px;
   background: transparent;

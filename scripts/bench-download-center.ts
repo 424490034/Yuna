@@ -5,6 +5,10 @@ import { performance } from 'node:perf_hooks';
 import type { HistoryRecord } from '../src/server/core/history';
 import { createHistoryStore } from '../src/server/history/historyStore';
 import { DEFAULT_NOTICE_POLICY } from '../src/server/notice/policy';
+import {
+  printDesktopReport,
+  runDesktopBench,
+} from './bench-download-center-desktop';
 
 /** 基准参数 */
 interface BenchOptions {
@@ -12,6 +16,8 @@ interface BenchOptions {
   tasks: number;
   /** 每任务文件数量 */
   files: number;
+  /** 节点数量 */
+  peers: number;
   /** 查询轮次 */
   iterations: number;
   /** 是否启用阈值 */
@@ -22,6 +28,8 @@ interface BenchOptions {
   maxP95Ms: number;
   /** 写入耗时阈值 */
   maxWriteMs: number;
+  /** 桌面指标 p95 阈值 */
+  maxDesktopP95Ms: number;
 }
 
 /** 查询耗时统计 */
@@ -47,11 +55,13 @@ const parseOptions = (argv: string[]): BenchOptions => {
   const options: BenchOptions = {
     tasks: 10000,
     files: 10,
+    peers: 1000,
     iterations: 5,
     strict: false,
     json: false,
     maxP95Ms: 250,
     maxWriteMs: 30000,
+    maxDesktopP95Ms: 100,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
@@ -83,6 +93,14 @@ const parseOptions = (argv: string[]): BenchOptions => {
       options.maxWriteMs = Number(argv[++index]);
       continue;
     }
+    if (item === '--peers') {
+      options.peers = Number(argv[++index]);
+      continue;
+    }
+    if (item === '--max-desktop-ms') {
+      options.maxDesktopP95Ms = Number(argv[++index]);
+      continue;
+    }
     throw new Error(`未知参数：${item}`);
   }
   if (
@@ -90,14 +108,20 @@ const parseOptions = (argv: string[]): BenchOptions => {
     options.tasks <= 0 ||
     !Number.isSafeInteger(options.files) ||
     options.files < 0 ||
+    !Number.isSafeInteger(options.peers) ||
+    options.peers < 0 ||
     !Number.isSafeInteger(options.iterations) ||
     options.iterations <= 0 ||
     !Number.isFinite(options.maxP95Ms) ||
     options.maxP95Ms <= 0 ||
     !Number.isFinite(options.maxWriteMs) ||
-    options.maxWriteMs <= 0
+    options.maxWriteMs <= 0 ||
+    !Number.isFinite(options.maxDesktopP95Ms) ||
+    options.maxDesktopP95Ms <= 0
   ) {
-    throw new Error('tasks/iterations 必须为正整数，files 必须为非负整数');
+    throw new Error(
+      'tasks/iterations 必须为正整数，files/peers 必须为非负整数',
+    );
   }
   return options;
 };
@@ -341,16 +365,24 @@ const printReport = (
 const main = async (): Promise<void> => {
   const options = parseOptions(process.argv.slice(2));
   const result = await runBench(options);
+  const desktop = runDesktopBench({
+    tasks: options.tasks,
+    files: Math.max(options.files, 5000),
+    peers: options.peers,
+    iterations: options.iterations,
+  });
   if (options.json) {
     process.stdout.write(
       `${JSON.stringify(
         {
           tasks: options.tasks,
           files: options.files,
+          peers: options.peers,
           iterations: options.iterations,
           writeMs: result.writeMs,
           rssBytes: result.rssBytes,
           summaries: result.summaries,
+          desktop,
         },
         null,
         2,
@@ -358,15 +390,22 @@ const main = async (): Promise<void> => {
     );
   } else {
     printReport(result, options);
+    printDesktopReport(desktop);
   }
   if (options.strict) {
-    const slow = result.summaries.find(
+    const slowServer = result.summaries.find(
       (item) => item.p95 > options.maxP95Ms,
     );
-    if (slow || result.writeMs > options.maxWriteMs) {
-      process.stderr.write(
-        `基准超过阈值：${slow ? `${slow.name} p95=${slow.p95.toFixed(1)}ms` : `write=${result.writeMs.toFixed(1)}ms`}\n`,
-      );
+    const slowDesktop = desktop.summaries.find(
+      (item) => item.p95 > options.maxDesktopP95Ms,
+    );
+    if (slowServer || slowDesktop || result.writeMs > options.maxWriteMs) {
+      const detail = slowServer
+        ? `${slowServer.name} p95=${slowServer.p95.toFixed(1)}ms`
+        : slowDesktop
+          ? `${slowDesktop.name} p95=${slowDesktop.p95.toFixed(2)}ms`
+          : `write=${result.writeMs.toFixed(1)}ms`;
+      process.stderr.write(`基准超过阈值：${detail}\n`);
       process.exitCode = 1;
     }
   }

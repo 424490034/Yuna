@@ -92,7 +92,7 @@ export const EffectiveTrackerPanel: React.FC<EffectiveTrackerPanelProps> = ({
 
       <List>
         <HeaderRow $columns={COLUMNS}>
-          <span>Tracker URL</span>
+          <span>{t('Tracker URL')}</span>
           <EndText>{t('Latency')}</EndText>
           <EndText>{t('Last probe')}</EndText>
           <span>{t('Source')}</span>

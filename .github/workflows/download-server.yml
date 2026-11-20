@@ -45,6 +45,9 @@ jobs:
       - name: Server build
         run: pnpm run server:build
 
+      - name: Headless runtime manifest check
+        run: pnpm run check:headless-runtime
+
       - name: Server Jest tests
         run: pnpm exec jest src/server --runInBand
 
@@ -179,9 +182,13 @@ jobs:
       ARIA2_CONTAINER_NAME: yuna-ci-aria2
       SERVER_CONTAINER_NAME: yuna-ci-server
       ARIA2_SECRET: ci-aria2-secret
+      YUNA_AUTH_TOKEN: ci-access-token
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Docker build preflight
+        run: node scripts/docker-preflight.mjs
 
       - name: Build server image
         run: docker build --tag "$IMAGE_NAME" .

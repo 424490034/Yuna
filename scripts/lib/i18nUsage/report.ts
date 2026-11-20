@@ -79,6 +79,9 @@ export const getKeyPrefix = (key: string): string => {
  * @returns 模块名
  */
 export const getModuleName = (relativePath: string): string => {
+  if (relativePath.includes('/shared/download/')) {
+    return 'shared/download';
+  }
   const marker = 'features/downloadFiles/';
   const markerIndex = relativePath.indexOf(marker);
   const scoped =
@@ -136,6 +139,11 @@ export const buildReport = (analysis: UsageAnalysis): string => {
       .filter((usage) => usage.isTest && dictionarySet.has(usage.key))
       .map((usage) => usage.key),
   );
+  const registeredKeys = new Set(
+    analysis.registeredUsages
+      .map((usage) => usage.key)
+      .filter((key) => dictionarySet.has(key)),
+  );
   const strongCandidates = new Set(
     analysis.dynamicUsages
       .filter((usage) => usage.confidence === 'strong')
@@ -174,6 +182,7 @@ export const buildReport = (analysis: UsageAnalysis): string => {
     '> 生成脚本：`scripts/i18n-usage.ts`。',
     '> 字典：`src/renderer/src/features/downloadFiles/i18n/messages.zh-CN.ts`。',
     '> 扫描范围：`src/renderer/**/*.ts`、`src/renderer/**/*.tsx`。',
+    '> 补充登记：`src/shared/download/commandCatalog.ts` 中经 `t(command.title)`、`t(command.description)` 渲染的标题与描述。',
     '> 本文档只提供使用率证据，不修改字典，也不直接删除 key。',
     '',
   );
@@ -200,6 +209,9 @@ export const buildReport = (analysis: UsageAnalysis): string => {
   );
   lines.push(
     `| 静态引用 key（合计去重） | ${staticKeys.size} | ${formatPercent(staticKeys.size, dictionaryKeys.length)} |`,
+  );
+  lines.push(
+    `| 补充登记 key（外部常量） | ${registeredKeys.size} | ${formatPercent(registeredKeys.size, dictionaryKeys.length)} |`,
   );
   lines.push(
     `| 动态强候选 key | ${strongCandidates.size} | ${formatPercent(strongCandidates.size, dictionaryKeys.length)} |`,
@@ -252,6 +264,26 @@ export const buildReport = (analysis: UsageAnalysis): string => {
       lines.push(
         `| ${escapeCell(`${usage.file}:${usage.line}`)} | ${usage.api} | ${escapeCell(formatCode(usage.expression))} | ${escapeCell(usage.classification)} | ${usage.confidence} | ${usage.candidates.length > 0 ? escapeCell(formatCandidates(usage.candidates)) : '-'} |`,
       );
+    }
+    lines.push('');
+  }
+
+  if (analysis.registeredUsages.length > 0) {
+    lines.push('### 补充登记的外部常量 key', '');
+    lines.push(
+      '以下 key 由外部常量定义，但在渲染层通过 `t()` 输出，静态扫描主流程无法直接识别，已按来源补充登记。',
+      '',
+    );
+    lines.push('| 来源 | key |');
+    lines.push(tableDivider(2));
+    const sortedRegistered = [...analysis.registeredUsages].sort(
+      (left, right) =>
+        compareText(left.file, right.file) ||
+        left.line - right.line ||
+        compareText(left.key, right.key),
+    );
+    for (const usage of sortedRegistered) {
+      lines.push(`| ${escapeCell(`${usage.file}:${usage.line}`)} | ${escapeCell(formatCode(usage.key))} |`);
     }
     lines.push('');
   }
@@ -411,7 +443,7 @@ export const buildReport = (analysis: UsageAnalysis): string => {
     `2. 逐条处理 \`3\` 中 ${analysis.dynamicUsages.filter((usage) => usage.confidence === 'manual').length} 个待人工确认动态用法：能改为显式 key 的改为显式 key，能收敛到常量表的补充类型约束，并重新运行本报告。`,
     `3. 处理 \`4\` 中 ${analysis.unregisteredLiterals.filter((literal) => literal.api === 't' && !literal.isTest).length} 个生产 \`t()\` 未登记字面量，确认是补字典还是修正调用。`,
     '4. 清理候选明确后，按前缀分组分批删除，并确认 `messages.en.ts` 的自动派生仍正常；每批删除后重新运行 `pnpm run i18n:usage`，确认覆盖率与未使用清单稳定。',
-    '5. 不要依据本报告直接批量删除字典 key；本次任务只产出工具与报告，未修改业务代码、字典或 backlog。',
+    '5. 不要依据本报告直接批量删除字典 key；删除或重命名后必须重新运行本报告，确认覆盖率与未使用清单稳定。',
     '',
   );
 

@@ -79,7 +79,7 @@ const resolveDep = (name, ref, snapshots, index) => {
 /**
  * 计算生产依赖闭包
  * @param {Record<string, unknown>} lock 锁文件
- * @returns {Set<string>} 生产依赖标识
+ * @returns {{ ids: Set<string>, directIds: Set<string>, workspaceCount: number }} 生产依赖层级
  */
 const collectProduction = (lock) => {
   const snapshots = lock.snapshots ?? {};
@@ -92,6 +92,7 @@ const collectProduction = (lock) => {
   }
 
   const visited = new Map();
+  const directIds = new Set();
   const workspaceQueue = ['.'];
   const visitedWorkspace = new Set(['.']);
 
@@ -126,12 +127,22 @@ const collectProduction = (lock) => {
       if (!deps) continue;
       for (const [name, entry] of Object.entries(deps)) {
         const resolved = resolveDep(name, entry?.version ?? entry, snapshots, index);
-        if (resolved.link) pushWorkspace(resolved.link);
-        else walk(resolved.key, resolved.id);
+        if (resolved.link) {
+          pushWorkspace(resolved.link);
+          continue;
+        }
+        walk(resolved.key, resolved.id);
+        if (resolved.id) {
+          directIds.add(resolved.id);
+        }
       }
     }
   }
-  return new Set(visited.values());
+  return {
+    ids: new Set(visited.values()),
+    directIds,
+    workspaceCount: visitedWorkspace.size,
+  };
 };
 
 /**
@@ -234,12 +245,13 @@ const readLicense = (pkg, dir) => {
 
 /**
  * 汇总许可证、重复版本与体积
- * @param {Set<string>} ids 生产依赖标识
+ * @param {{ ids: Set<string>, directIds: Set<string>, workspaceCount: number }} production 生产依赖层级
  * @param {string[]} paths 已安装目录
  * @param {boolean} skipSize 是否跳过体积
  * @returns {Record<string, unknown>} 汇总结果
  */
-const summarize = (ids, paths, skipSize) => {
+const summarize = (production, paths, skipSize) => {
+  const ids = production.ids;
   const installed = new Map();
   const installedByName = new Map();
   for (const dir of paths) {
@@ -320,11 +332,16 @@ const summarize = (ids, paths, skipSize) => {
   return {
     generatedAt: new Date().toISOString(),
     productionPackages: ids.size,
+    directPackages: production.directIds.size,
+    transitivePackages: Math.max(0, ids.size - production.directIds.size),
+    workspaceCount: production.workspaceCount,
     inspectedPackages: items.length,
     unresolved,
     totalSizeMB: Number((items.reduce((sum, item) => sum + item.size, 0) / 1024 / 1024).toFixed(2)),
     licenseCounts: Object.fromEntries(
-      Object.entries(licenseCounts).sort((a, b) => b[1] - a[1]),
+      Object.entries(licenseCounts).sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      ),
     ),
     anomalies,
     duplicateCount: duplicates.length,
@@ -345,11 +362,22 @@ const buildMarkdown = (summary) => {
     `生成时间：${summary.generatedAt}`,
     '',
     `- 生产依赖闭包：${summary.productionPackages}`,
+    `- 直接生产依赖：${summary.directPackages}`,
+    `- 传递生产依赖：${summary.transitivePackages}`,
+    `- workspace 导入器：${summary.workspaceCount}`,
     `- 已检查安装包：${summary.inspectedPackages}`,
     `- 未安装（跨平台可选依赖）：${summary.unresolved.length}`,
     `- 安装体积：${summary.totalSizeMB} MB`,
     `- 许可证种类：${Object.keys(summary.licenseCounts).length}`,
     `- 多版本依赖名：${summary.duplicateCount}`,
+    '',
+    '## 依赖层级',
+    '',
+    '| 层级 | 包数量 |',
+    '| --- | --- |',
+    `| 直接依赖 | ${summary.directPackages} |`,
+    `| 传递依赖 | ${summary.transitivePackages} |`,
+    `| 合计 | ${summary.productionPackages} |`,
     '',
     '## 许可证分布',
     '',
@@ -381,6 +409,16 @@ const buildMarkdown = (summary) => {
     lines.push('| 包 | 版本 | 许可证 | 体积(MB) |', '| --- | --- | --- | --- |');
     for (const item of summary.largest) {
       lines.push(`| ${item.name} | ${item.version} | ${item.license} | ${item.sizeMB} |`);
+    }
+  }
+  lines.push('', '## 未安装的跨平台可选依赖', '');
+  if (summary.unresolved.length === 0) lines.push('无。');
+  else {
+    for (const id of summary.unresolved.slice(0, 40)) {
+      lines.push(`- ${id}`);
+    }
+    if (summary.unresolved.length > 40) {
+      lines.push(`- 其余 ${summary.unresolved.length - 40} 项见 JSON 输出`);
     }
   }
   return `${lines.join('\n')}\n`;

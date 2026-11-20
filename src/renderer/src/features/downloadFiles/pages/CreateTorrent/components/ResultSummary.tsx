@@ -74,7 +74,7 @@ export const ResultSummary: React.FC<ResultSummaryProps> = ({
           </ResultValue>
         </ResultItem>
       </ResultGrid>
-      <FieldLabel>Info Hash</FieldLabel>
+      <FieldLabel>{t("Info Hash")}</FieldLabel>
       <CodeBlock>{result.infoHash}</CodeBlock>
       {exported ? (
         <SaveResult>

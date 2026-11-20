@@ -25,6 +25,8 @@ describe('Settings constants', () => {
       expect.arrayContaining([
         'locale',
         'reduce-motion',
+        'speed-effect',
+        'date-display',
         'byte-units',
         'accent-color',
       ]),

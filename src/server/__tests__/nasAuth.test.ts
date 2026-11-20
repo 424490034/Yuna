@@ -3,6 +3,8 @@
  */
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { StorageService } from '../core/btStorage/types';
+import type { BtStorageOperationSnapshot } from '../../main/utils/aria2/types/btStorage';
 import { request, task } from './helpers/serverHarness';
 import { startNasHarness, type NasHarness } from './helpers/nasHarness';
 
@@ -371,5 +373,196 @@ describe('NAS 任务文件删除权限', () => {
       gids: [gid],
       deleteFiles: false,
     });
+  });
+});
+
+describe('NAS 目录视图与存储目标校验', () => {
+  let harness: NasHarness;
+  const start = jest.fn(async () => ({
+    operationId: 'op-1',
+    operation: {
+      id: 'op-1',
+      taskId: task.gid,
+      mode: 'move' as const,
+      phase: 'prepared' as const,
+      state: 'running' as const,
+      checkedPieces: 0,
+      totalPieces: 0,
+      validPieces: 0,
+      movedFiles: 0,
+      totalFiles: 0,
+      path: '',
+      createdAt: 0,
+      updatedAt: 0,
+    } satisfies BtStorageOperationSnapshot,
+  }));
+  const storage: StorageService = {
+    start,
+    get: jest.fn(() => undefined),
+    cancel: jest.fn(() => false),
+    getVerification: jest.fn(() => undefined),
+    recoverInterrupted: jest.fn(async () => undefined),
+    dispose: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    harness = await startNasHarness({ storage });
+  });
+
+  afterAll(async () => {
+    await harness.close();
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+    harness.core.getTask.mockResolvedValue(task);
+  });
+
+  /**
+   * 创建测试任务
+   * @returns 任务 GID
+   */
+  const createTask = async (): Promise<string> => {
+    const created = await request(harness.port, '/api/tasks', {
+      method: 'POST',
+      headers: nasHeaders('alice'),
+      body: {
+        uris: ['https://example.com/file.zip'],
+        dir: harness.root,
+      },
+    });
+    expect(created.status).toBe(201);
+    return String((created.body as { gids: string[] }).gids[0]);
+  };
+
+  it('浏览接口返回与目录选择器一致的视图', async () => {
+    const roots = await request(harness.port, '/api/nas/browse', {
+      headers: nasHeaders('alice'),
+    });
+    expect(roots.status).toBe(200);
+    const rootListing = roots.body?.listing as {
+      path: string;
+      parentPath: string | null;
+      entries: Array<{ kind: string; path: string }>;
+    };
+    expect(rootListing.path).toBe('');
+    expect(rootListing.parentPath).toBeNull();
+    expect(rootListing.entries[0]).toMatchObject({ kind: 'directory' });
+    expect(rootListing.entries[0].path).toBe(harness.root);
+
+    const detail = await request(
+      harness.port,
+      `/api/nas/browse?path=${encodeURIComponent(harness.root)}`,
+      { headers: nasHeaders('alice') },
+    );
+    expect(detail.status).toBe(200);
+    const detailListing = detail.body?.listing as {
+      path: string;
+      parentPath: string | null;
+      breadcrumbs: Array<{ path: string }>;
+      entries: Array<{ kind: string }>;
+    };
+    expect(detailListing.path).toBe(harness.root);
+    expect(detailListing.parentPath).toBeNull();
+    expect(detailListing.breadcrumbs[0]?.path).toBe(harness.root);
+  });
+
+  it('BT 文件选择前校验写入路径', async () => {
+    const gid = await createTask();
+    const file = path.join(harness.root, 'selected.bin');
+    await writeFile(file, 'data');
+    harness.core.getTask.mockResolvedValue({
+      ...task,
+      gid,
+      dir: harness.root,
+      files: [
+        {
+          index: 1,
+          path: file,
+          length: 4,
+          completedLength: 0,
+          selected: false,
+          uris: [],
+        },
+      ],
+    });
+    const spy = jest.spyOn(harness.files, 'authorizeTaskOutputs');
+    try {
+      const response = await request(
+        harness.port,
+        `/api/tasks/${gid}/select-files`,
+        {
+          method: 'POST',
+          headers: nasHeaders('alice'),
+          body: { indexes: [1] },
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'alice' }),
+        { gid, dir: harness.root, files: [file] },
+        'writable',
+      );
+      expect(harness.core.setTaskFiles).toHaveBeenCalledWith(gid, [1]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('BT 文件选择越界时拒绝且不执行选择', async () => {
+    const gid = await createTask();
+    harness.core.getTask.mockResolvedValue({
+      ...task,
+      gid,
+      dir: harness.root,
+      files: [
+        {
+          index: 1,
+          path: path.join(harness.root, '..', 'outside.bin'),
+          length: 4,
+          completedLength: 0,
+          selected: false,
+          uris: [],
+        },
+      ],
+    });
+    const response = await request(
+      harness.port,
+      `/api/tasks/${gid}/select-files`,
+      {
+        method: 'POST',
+        headers: nasHeaders('alice'),
+        body: { indexes: [1] },
+      },
+    );
+    expect(response.status).toBe(403);
+    expect(harness.core.setTaskFiles).not.toHaveBeenCalled();
+  });
+
+  it('存储搬移目标目录必须在授权范围内', async () => {
+    const gid = await createTask();
+    harness.core.getTask.mockResolvedValue({
+      ...task,
+      gid,
+      dir: harness.root,
+      files: [],
+    });
+    const response = await request(
+      harness.port,
+      `/api/tasks/${gid}/storage`,
+      {
+        method: 'POST',
+        headers: nasHeaders('alice'),
+        body: {
+          mode: 'move',
+          directory: path.join(harness.root, '..', 'outside'),
+        },
+      },
+    );
+    expect(response.status).toBe(403);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('NAS_PATH_OUTSIDE_ROOTS');
+    expect(start).not.toHaveBeenCalled();
   });
 });

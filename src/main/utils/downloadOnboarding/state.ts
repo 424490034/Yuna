@@ -28,14 +28,21 @@ export const readDownloadOnboardingCompletion = (
 /**
  * 判断首次启动是否需要弹出独立引导窗口
  * @param store 持久化存储
+ * @param options 会话选项（调试会话跳过引导，保证自动化可直接进入主窗口并启动 nodeServer）
  * @returns 是否需要引导
  */
 export const shouldOpenDownloadOnboarding = (
   store: DownloadOnboardingKeyValueStore,
-): boolean =>
-  !isDownloadOnboardingSatisfied(
+  options?: { debug?: boolean },
+): boolean => {
+  // info 调试会话用于自动化驱动，引导窗口会阻塞主窗口与 nodeServer 就绪
+  if (options?.debug) {
+    return false;
+  }
+  return !isDownloadOnboardingSatisfied(
     store.get<unknown>(StoreStorageKey.DownloadOnboardingStore),
   );
+};
 
 /**
  * 写入引导完成记录

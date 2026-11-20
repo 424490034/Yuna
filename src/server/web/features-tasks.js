@@ -382,10 +382,10 @@
       });
     }
     if (failure) {
-      ui.showError(
-        errorNode,
-        failure.error || failure.reason || '部分任务操作失败',
-      );
+      var reasonText = failure.reason
+        ? ui.conflictReasonText(failure.reason)
+        : '部分任务操作失败';
+      ui.showError(errorNode, failure.error || reasonText);
     }
   }
 
@@ -549,6 +549,52 @@
   }
 
   /**
+   * 提交单任务操作请求
+   * @param action 操作
+   * @param gid 任务 GID
+   * @param trigger 触发按钮
+   */
+  async function performTaskAction(action, gid, trigger) {
+    if (action === 'pause' || action === 'resume') {
+      await ctx.api.request(
+        '/api/tasks/' + encodeURIComponent(gid) + '/' + action,
+        { method: 'POST' },
+      );
+      ctx.notify(action === 'pause' ? '任务已暂停' : '任务已恢复');
+    } else if (action === 'remove') {
+      await ctx.api.request('/api/tasks/' + encodeURIComponent(gid), {
+        method: 'DELETE',
+      });
+      ctx.notify('任务记录已移除');
+      selected.delete(gid);
+    } else if (action === 'readd') {
+      var result = await ctx.api.request('/api/tasks/batch/re-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          gids: [gid],
+          mode: (trigger && trigger.dataset.mode) || 'retry',
+          overwrite: false,
+        }),
+      });
+      ctx.notify(summarizeResult(result));
+      reportBatchFailures(result, elements.tasksError);
+    } else if (action === 'delete-files') {
+      var deleteResult = await ctx.api.request(
+        '/api/tasks/batch/delete-files',
+        {
+          method: 'POST',
+          body: JSON.stringify({ gids: [gid], deleteFiles: true }),
+        },
+      );
+      ctx.notify(summarizeResult(deleteResult));
+      reportBatchFailures(deleteResult, elements.tasksError);
+      selected.delete(gid);
+    }
+    await loadTasks({ silent: true });
+    ctx.refreshStats();
+  }
+
+  /**
    * 执行单任务操作
    * @param action 操作
    * @param gid 任务 GID
@@ -569,67 +615,55 @@
       await openFileSelection(gid, trigger);
       return;
     }
-    if (action === 'delete-files') {
-      var confirmed = await ctx.dialogs.confirm(
-        '将永久删除该任务及本地文件，且无法撤销。',
-        { confirmLabel: '删除任务与文件', danger: true },
+    if (action === 'delete-files' || action === 'remove') {
+      var deletingFiles = action === 'delete-files';
+      await ctx.dialogs.confirm(
+        deletingFiles
+          ? '将永久删除该任务及本地文件，且无法撤销。'
+          : '仅移除任务记录，保留本地文件。',
+        {
+          confirmLabel: deletingFiles ? '删除任务与文件' : '移除记录',
+          loadingLabel: deletingFiles ? '删除中' : '移除中',
+          danger: deletingFiles,
+          failureMessage: '任务操作失败',
+          run: function () {
+            return performTaskAction(action, gid, trigger);
+          },
+        },
       );
-      if (!confirmed) {
-        return;
-      }
-    }
-    if (action === 'remove') {
-      var removeConfirmed = await ctx.dialogs.confirm('仅移除任务记录，保留本地文件。', {
-        confirmLabel: '移除记录',
-      });
-      if (!removeConfirmed) {
-        return;
-      }
+      return;
     }
     setButtonBusy(trigger, true);
     try {
-      if (action === 'pause' || action === 'resume') {
-        await ctx.api.request(
-          '/api/tasks/' + encodeURIComponent(gid) + '/' + action,
-          { method: 'POST' },
-        );
-        ctx.notify(action === 'pause' ? '任务已暂停' : '任务已恢复');
-      } else if (action === 'remove') {
-        await ctx.api.request('/api/tasks/' + encodeURIComponent(gid), {
-          method: 'DELETE',
-        });
-        ctx.notify('任务记录已移除');
-        selected.delete(gid);
-      } else if (action === 'readd') {
-        var result = await ctx.api.request('/api/tasks/batch/re-add', {
-          method: 'POST',
-          body: JSON.stringify({
-            gids: [gid],
-            mode: trigger.dataset.mode || 'retry',
-            overwrite: false,
-          }),
-        });
-        ctx.notify(summarizeResult(result));
-        reportBatchFailures(result, elements.tasksError);
-      } else if (action === 'delete-files') {
-        var deleteResult = await ctx.api.request(
-          '/api/tasks/batch/delete-files',
-          {
-            method: 'POST',
-            body: JSON.stringify({ gids: [gid], deleteFiles: true }),
-          },
-        );
-        ctx.notify(summarizeResult(deleteResult));
-        reportBatchFailures(deleteResult, elements.tasksError);
-        selected.delete(gid);
-      }
-      await loadTasks({ silent: true });
-      ctx.refreshStats();
+      await performTaskAction(action, gid, trigger);
     } catch (error) {
       ctx.reportError(error, elements.tasksError, '任务操作失败');
     } finally {
       setButtonBusy(trigger, false);
     }
+  }
+
+  /**
+   * 提交批量操作请求
+   * @param gids 任务 GID 列表
+   * @param path 接口路径
+   * @param body 请求体
+   * @param config 额外选项
+   */
+  async function performBatch(gids, path, body, config) {
+    var payload = Object.assign({ gids: gids }, body || {});
+    var result = await ctx.api.request(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    ctx.notify(summarizeResult(result));
+    reportBatchFailures(result, elements.tasksError);
+    if (config.clearSelection) {
+      selected.clear();
+    }
+    await loadTasks({ silent: true });
+    updateSelectionView();
+    ctx.refreshStats();
   }
 
   /**
@@ -652,29 +686,20 @@
         ? config.confirmMessage(gids)
         : config.confirmMessage;
     if (confirmMessage) {
-      var confirmed = await ctx.dialogs.confirm(confirmMessage, {
+      await ctx.dialogs.confirm(confirmMessage, {
         confirmLabel: config.confirmLabel || '确认',
+        loadingLabel: config.loadingLabel || '处理中',
         danger: Boolean(config.danger),
+        failureMessage: '批量操作失败',
+        run: function () {
+          return performBatch(gids, path, body, config);
+        },
       });
-      if (!confirmed) {
-        return;
-      }
+      return;
     }
     setButtonBusy(button, true);
     try {
-      var payload = Object.assign({ gids: gids }, body || {});
-      var result = await ctx.api.request(path, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      ctx.notify(summarizeResult(result));
-      reportBatchFailures(result, elements.tasksError);
-      if (config.clearSelection) {
-        selected.clear();
-      }
-      await loadTasks({ silent: true });
-      updateSelectionView();
-      ctx.refreshStats();
+      await performBatch(gids, path, body, config);
     } catch (error) {
       ctx.reportError(error, elements.tasksError, '批量操作失败');
     } finally {
@@ -904,7 +929,6 @@
     });
     elements.clearStopped.addEventListener('click', function () {
       confirmGlobalAction(
-        elements.clearStopped,
         '/api/tasks/clear-stopped',
         buildClearStoppedMessage(),
         '已清理已停止任务',
@@ -919,10 +943,9 @@
     elements.batchRemove.addEventListener('click', function () {
       runBatch(elements.batchRemove, '/api/tasks/batch/remove', {}, {
         confirmMessage: function (gids) {
-          return (
-            '将移除所选 ' +
-            gids.length +
-            ' 个任务的记录，本地已下载文件会保留，是否继续？'
+          return ui.t(
+            '将移除所选 {count} 个任务的记录，本地已下载文件会保留，是否继续？',
+            { count: gids.length },
           );
         },
         confirmLabel: '移除记录',
@@ -930,7 +953,15 @@
       });
     });
     elements.batchStopSeeding.addEventListener('click', function () {
-      runBatch(elements.batchStopSeeding, '/api/tasks/batch/stop-seeding', {});
+      runBatch(elements.batchStopSeeding, '/api/tasks/batch/stop-seeding', {}, {
+        confirmMessage: function (gids) {
+          return ui.t(
+            '将停止所选 {count} 个任务的做种，任务记录与本地文件会保留，是否继续？',
+            { count: gids.length },
+          );
+        },
+        confirmLabel: '停止做种',
+      });
     });
     elements.batchDeleteFiles.addEventListener('click', function () {
       runBatch(
@@ -939,10 +970,9 @@
         { deleteFiles: true },
         {
           confirmMessage: function (gids) {
-            return (
-              '将永久删除所选 ' +
-              gids.length +
-              ' 个任务及本地文件，且无法撤销。'
+            return ui.t(
+              '将永久删除所选 {count} 个任务及本地文件，且无法撤销。',
+              { count: gids.length },
             );
           },
           confirmLabel: '删除任务与文件',
@@ -971,6 +1001,18 @@
   }
 
   /**
+   * 提交全局任务操作请求
+   * @param path 接口路径
+   * @param message 成功提示
+   */
+  async function performGlobalAction(path, message) {
+    await ctx.api.request(path, { method: 'POST' });
+    ctx.notify(message);
+    await loadTasks({ silent: true });
+    ctx.refreshStats();
+  }
+
+  /**
    * 执行全局任务操作
    * @param button 触发按钮
    * @param path 接口路径
@@ -980,10 +1022,7 @@
     ui.clearError(elements.tasksError);
     setButtonBusy(button, true);
     try {
-      await ctx.api.request(path, { method: 'POST' });
-      ctx.notify(message);
-      await loadTasks({ silent: true });
-      ctx.refreshStats();
+      await performGlobalAction(path, message);
     } catch (error) {
       ctx.reportError(error, elements.tasksError, '任务操作失败');
     } finally {
@@ -1000,29 +1039,31 @@
       ? elements.statStopped.textContent
       : '';
     var count = parseInt(stoppedText, 10);
-    var prefix =
-      count > 0
-        ? '将清理已停止的 ' + count + ' 个任务记录'
-        : '将清理全部已停止任务记录';
-    return prefix + '，本地已下载文件会保留，是否继续？';
+    if (count > 0) {
+      return ui.t(
+        '将清理已停止的 {count} 个任务记录，本地已下载文件会保留，是否继续？',
+        { count: count },
+      );
+    }
+    return ui.t('将清理全部已停止任务记录，本地已下载文件会保留，是否继续？');
   }
 
   /**
    * 执行带确认的全局任务操作
-   * @param button 触发按钮
    * @param path 接口路径
    * @param message 确认文本
    * @param successMessage 成功提示
    */
-  async function confirmGlobalAction(button, path, message, successMessage) {
-    var confirmed = await ctx.dialogs.confirm(message, {
+  async function confirmGlobalAction(path, message, successMessage) {
+    await ctx.dialogs.confirm(message, {
       confirmLabel: '清理',
+      loadingLabel: '清理中',
       danger: true,
+      failureMessage: '任务操作失败',
+      run: function () {
+        return performGlobalAction(path, successMessage);
+      },
     });
-    if (!confirmed) {
-      return;
-    }
-    await runGlobalAction(button, path, successMessage);
   }
 
   global.YunaFeatures = global.YunaFeatures || {};

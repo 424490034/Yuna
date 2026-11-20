@@ -41,4 +41,45 @@ describe('GeoIP 下载', () => {
       downloadGeoIpDatabase('https://example.com/db.csv'),
     ).rejects.toThrow('未找到有效 IP 段');
   });
+
+  it('压缩体积超限时拒绝处理', async () => {
+    mockedAxios.get.mockResolvedValue({
+      data: Buffer.alloc(64, 0x41),
+      headers: {},
+    });
+    await expect(
+      downloadGeoIpDatabase('https://example.com/db.csv', 1000, {
+        maxCompressedBytes: 32,
+        maxDecompressedBytes: 1024,
+      }),
+    ).rejects.toThrow('压缩体积异常');
+  });
+
+  it('解压体积超限时拒绝处理', async () => {
+    mockedAxios.get.mockResolvedValue({
+      data: gzipSync(Buffer.from('A'.repeat(1000))),
+      headers: {},
+    });
+    await expect(
+      downloadGeoIpDatabase('https://example.com/db.csv.gz', 1000, {
+        maxCompressedBytes: 4096,
+        maxDecompressedBytes: 100,
+      }),
+    ).rejects.toThrow('解压体积超限');
+  });
+
+  it('限制 axios 下载体积', async () => {
+    mockedAxios.get.mockResolvedValue({
+      data: Buffer.from('1.0.0.0,1.0.0.255,AU'),
+      headers: {},
+    });
+    await downloadGeoIpDatabase('https://example.com/db.csv', 1000, {
+      maxCompressedBytes: 32,
+      maxDecompressedBytes: 64,
+    });
+    expect(mockedAxios.get).toHaveBeenCalledWith(
+      'https://example.com/db.csv',
+      expect.objectContaining({ maxContentLength: 32 }),
+    );
+  });
 });

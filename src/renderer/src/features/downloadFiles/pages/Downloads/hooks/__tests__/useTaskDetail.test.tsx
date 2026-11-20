@@ -156,4 +156,35 @@ describe('useTaskDetail', () => {
     expect(result.current.files).toEqual([]);
     expect(result.current.peers).toEqual([]);
   });
+
+  it('聚合请求加载态与错误文案', () => {
+    mockedStatus.mockReturnValue([
+      { data: undefined, loading: true, error: new Error('status down') },
+      fetchStatus,
+    ]);
+    mockedFiles.mockReturnValue([{ data: [] }, fetchFiles]);
+    mockedPeers.mockReturnValue([{ data: [] }, fetchPeers]);
+    const { result } = renderDetail('gid-1', false);
+
+    expect(result.current.loading).toBe(true);
+    expect(result.current.error).toBe('status down');
+    expect(result.current.empty).toBe(true);
+  });
+
+  it('无状态且无文件节点时标记空态', () => {
+    mockedStatus.mockReturnValue([{}, fetchStatus]);
+    mockedFiles.mockReturnValue([{ data: [] }, fetchFiles]);
+    mockedPeers.mockReturnValue([{ data: [] }, fetchPeers]);
+    const { result } = renderDetail('gid-1', false);
+
+    expect(result.current.empty).toBe(true);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('有详情数据时不标记空态', () => {
+    const { result } = renderDetail('gid-1', false);
+
+    expect(result.current.empty).toBe(false);
+    expect(result.current.error).toBe('');
+  });
 });

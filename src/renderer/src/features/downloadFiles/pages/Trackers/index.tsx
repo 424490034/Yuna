@@ -72,7 +72,7 @@ export const TrackersPage: React.FC = () => {
 
   return (
     <PanelShell
-      title="Trackers"
+      title={t('Trackers')}
       actions={
         <Toolbar>
           <ToolbarGroup>

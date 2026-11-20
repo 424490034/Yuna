@@ -11,6 +11,7 @@
   var panelNode = null;
   var onCloseHandler = null;
   var lastFocused = null;
+  var blocking = false;
 
   /** 可聚焦元素选择器 */
   var FOCUSABLE =
@@ -131,7 +132,7 @@
    * 关闭弹窗
    */
   function close() {
-    if (!modal || modal.hidden) {
+    if (!modal || modal.hidden || blocking) {
       return;
     }
     modal.hidden = true;
@@ -216,6 +217,36 @@
     var config = options || {};
     return new Promise(function (resolve) {
       var settled = false;
+      var busy = false;
+      var confirmButton = null;
+      var cancelButton = null;
+      var confirmLabel = config.confirmLabel || '确认';
+      var loadingLabel = config.loadingLabel || '处理中';
+      var body = ui.el('div', 'confirm-body');
+      body.appendChild(ui.el('p', 'modal__message', message));
+      var errorNode = ui.el('div', 'alert');
+      errorNode.hidden = true;
+      body.appendChild(errorNode);
+
+      /**
+       * 切换确认框忙碌状态
+       * @param value 是否处理中
+       */
+      function setBusy(value) {
+        busy = value;
+        blocking = value;
+        if (confirmButton) {
+          confirmButton.disabled = value;
+          confirmButton.textContent = value ? loadingLabel : confirmLabel;
+          confirmButton.setAttribute('aria-busy', value ? 'true' : 'false');
+        }
+        if (cancelButton) {
+          cancelButton.disabled = value;
+        }
+        if (closeNode) {
+          closeNode.disabled = value;
+        }
+      }
 
       /**
        * 完成确认并关闭弹窗
@@ -226,13 +257,61 @@
           return;
         }
         settled = true;
+        blocking = false;
         close();
         resolve(value);
       }
 
+      /**
+       * 展示执行失败信息并保留弹窗
+       * @param error 错误
+       */
+      function showFailure(error) {
+        var detail =
+          error && typeof error.message === 'string' ? error.message : '';
+        var text = config.failureMessage || '操作失败';
+        if (detail) {
+          text += '：' + detail;
+        }
+        if (typeof ui.showError === 'function') {
+          ui.showError(errorNode, text);
+        } else {
+          errorNode.textContent = text;
+          errorNode.hidden = false;
+        }
+        if (confirmButton) {
+          confirmButton.focus();
+        }
+      }
+
+      /**
+       * 执行确认后的请求，成功关闭，失败保留弹窗
+       */
+      async function runConfirmed() {
+        if (settled || busy) {
+          return;
+        }
+        if (typeof config.run !== 'function') {
+          finish(true);
+          return;
+        }
+        setBusy(true);
+        if (typeof ui.clearError === 'function') {
+          ui.clearError(errorNode);
+        }
+        try {
+          await config.run();
+          setBusy(false);
+          finish(true);
+        } catch (error) {
+          setBusy(false);
+          showFailure(error);
+        }
+      }
+
       open({
         title: config.title || '确认操作',
-        body: ui.el('p', 'modal__message', message),
+        body: body,
         onClose: function () {
           finish(false);
         },
@@ -241,18 +320,23 @@
             label: '取消',
             className: 'button--ghost',
             onClick: function () {
+              if (busy) {
+                return;
+              }
               finish(false);
             },
           },
           {
-            label: config.confirmLabel || '确认',
+            label: confirmLabel,
             className: config.danger ? 'button--danger' : '',
             onClick: function () {
-              finish(true);
+              void runConfirmed();
             },
           },
         ],
       });
+      cancelButton = actionsNode.children[0];
+      confirmButton = actionsNode.children[1];
     });
   }
 
@@ -298,6 +382,10 @@
     var errorNode = ui.el('div', 'alert');
     errorNode.hidden = true;
     dialogBody.appendChild(errorNode);
+    var retryButton = ui.el('button', 'button--ghost button--sm', '重试');
+    retryButton.type = 'button';
+    retryButton.hidden = true;
+    dialogBody.appendChild(retryButton);
     var statusNode = ui.el('div', 'hint');
     dialogBody.appendChild(statusNode);
 
@@ -305,6 +393,7 @@
       listing: null,
       roots: [],
       busy: false,
+      mode: 'unknown',
     };
     var selectButton = null;
 
@@ -321,13 +410,14 @@
      */
     function setBusy(busy) {
       state.busy = busy;
-      upButton.disabled = busy;
-      goButton.disabled = busy;
-      refreshButton.disabled = busy;
-      pathInput.disabled = busy;
-      hiddenCheckbox.disabled = busy;
+      var locked = busy || state.mode === 'unknown';
+      upButton.disabled = locked;
+      goButton.disabled = locked;
+      refreshButton.disabled = locked;
+      pathInput.disabled = locked;
+      hiddenCheckbox.disabled = locked;
       if (selectButton) {
-        selectButton.disabled = busy || !state.listing;
+        selectButton.disabled = locked || !state.listing || !state.listing.path;
       }
       statusNode.textContent = busy ? '加载中…' : '';
     }
@@ -387,12 +477,15 @@
         list.appendChild(empty);
       }
       state.listing.entries.forEach(function (entry) {
+        if (entry.kind === 'file') {
+          return;
+        }
         var item = ui.el('li', 'directory__item');
         var button = ui.el('button', 'directory__entry', entry.name);
         button.type = 'button';
         button.title = entry.path;
         button.addEventListener('click', function () {
-          if (entry.kind === 'directory') {
+          if (!entry.kind || entry.kind === 'directory') {
             load(entry.path);
           }
         });
@@ -407,7 +500,10 @@
       if (state.listing.truncated) {
         statusNode.textContent = '目录项过多，仅显示前 500 项';
       }
-      upButton.disabled = state.busy || !state.listing.parentPath;
+      upButton.disabled =
+        state.busy ||
+        state.mode === 'unknown' ||
+        !state.listing.parentPath;
     }
 
     /**
@@ -415,7 +511,7 @@
      * @param path 目录路径
      */
     async function load(path) {
-      if (state.busy) {
+      if (state.busy || state.mode === 'unknown') {
         return;
       }
       setBusy(true);
@@ -429,9 +525,11 @@
       }
       var suffix = query.length > 0 ? '?' + query.join('&') : '';
       try {
-        var payload = await context.api.request(
-          '/api/settings/directories' + suffix,
-        );
+        var endpoint =
+          state.mode === 'nas'
+            ? '/api/nas/browse'
+            : '/api/settings/directories';
+        var payload = await context.api.request(endpoint + suffix);
         state.listing = payload && payload.listing ? payload.listing : null;
         state.roots =
           payload && Array.isArray(payload.roots) ? payload.roots : [];
@@ -443,7 +541,8 @@
       } finally {
         setBusy(false);
         if (state.listing) {
-          upButton.disabled = !state.listing.parentPath;
+          upButton.disabled =
+            state.mode === 'unknown' || !state.listing.parentPath;
           statusNode.textContent = state.listing.truncated
             ? '目录项过多，仅显示前 500 项'
             : '';
@@ -476,6 +575,112 @@
       }
     });
 
+    /**
+     * 读取 NAS 状态对应的目录模式
+     * @param status 状态响应
+     * @returns NAS、文件系统或 null
+     */
+    function readDirectoryMode(status) {
+      if (!status || typeof status !== 'object') {
+        return null;
+      }
+      if (status.mode === 'nas') {
+        return 'nas';
+      }
+      if (typeof status.mode === 'string' && status.mode.trim()) {
+        return 'fs';
+      }
+      return null;
+    }
+
+    /**
+     * 判断错误是否表示服务未提供 NAS 接口
+     * @param error 错误
+     * @returns 是否显式非 NAS
+     */
+    function isExplicitNonNas(error) {
+      return Boolean(
+        error && error.status === 404 && error.code === 'NOT_FOUND',
+      );
+    }
+
+    /**
+     * 展示模式探测失败信息与重试入口
+     * @param error 错误
+     */
+    function showModeFailure(error) {
+      var detail =
+        error && typeof error.message === 'string' ? error.message : '';
+      var text = '无法确认 NAS 模式，已停止目录浏览';
+      if (detail) {
+        text += '（' + detail + '）';
+      }
+      text += '。请重试。';
+      ui.showError(errorNode, text);
+      retryButton.hidden = false;
+      retryButton.disabled = false;
+      retryButton.textContent = '重试';
+      statusNode.textContent = '';
+    }
+
+    /**
+     * 应用目录模式并同步界面状态
+     * @param mode 目录模式
+     */
+    function applyDirectoryMode(mode) {
+      state.mode = mode;
+      hiddenLabel.hidden = mode === 'nas';
+      if (mode === 'nas') {
+        hiddenCheckbox.checked = false;
+      }
+      clearError();
+      retryButton.hidden = true;
+      setBusy(false);
+    }
+
+    /**
+     * 探测 NAS 模式并加载初始目录
+     * 仅显式非 NAS 响应才允许回退到文件系统目录选择
+     */
+    async function bootstrap() {
+      retryButton.disabled = true;
+      statusNode.textContent = '正在确认 NAS 模式…';
+      try {
+        var status = await context.api.request('/api/nas/status');
+        var mode = readDirectoryMode(status);
+        if (mode) {
+          applyDirectoryMode(mode);
+        } else if (state.mode === 'unknown') {
+          showModeFailure(new Error('服务返回的 NAS 状态无效'));
+          return;
+        }
+      } catch (error) {
+        if (state.mode === 'unknown') {
+          if (isExplicitNonNas(error)) {
+            applyDirectoryMode('fs');
+          } else {
+            showModeFailure(error);
+            return;
+          }
+        }
+      }
+      if (state.mode === 'unknown') {
+        return;
+      }
+      clearError();
+      retryButton.hidden = true;
+      await load(config.initialPath || '');
+    }
+
+    retryButton.addEventListener('click', function () {
+      if (state.busy) {
+        return;
+      }
+      retryButton.disabled = true;
+      retryButton.textContent = '重试中…';
+      void bootstrap();
+    });
+
     open({
       title: config.title || '选择下载目录',
       body: dialogBody,
@@ -490,7 +695,7 @@
           label: '选择此目录',
           className: '',
           onClick: function () {
-            if (!state.listing || state.busy) {
+            if (!state.listing || !state.listing.path || state.busy) {
               return;
             }
             var selected = state.listing.path;
@@ -505,7 +710,7 @@
 
     selectButton = actionsNode.lastChild;
     selectButton.disabled = true;
-    load(config.initialPath || '');
+    void bootstrap();
   }
 
   global.YunaDialogs = {

@@ -26,7 +26,14 @@ export type NatDiagnosticPhase =
   | 'disabled';
 
 /** GeoIP 数据来源 */
-export type GeoIpSource = 'ip-location-db' | 'dbip-lite' | 'custom';
+export type GeoIpSource =
+  | 'ip-location-db'
+  | 'dbip-lite'
+  | 'dbip-mmdb'
+  | 'custom';
+
+/** GeoIP 数据格式 */
+export type GeoIpSourceFormat = 'csv' | 'mmdb';
 
 /** NAT 设置域 */
 export interface NatSettings {
@@ -216,6 +223,10 @@ export interface GeoIpStatus {
   fallbackActive: boolean;
   /** 最近错误 */
   lastError: string;
+  /** 数据格式 */
+  databaseFormat?: GeoIpSourceFormat;
+  /** 数据库类型 */
+  databaseType?: string;
   /** 数据来源 */
   source: GeoIpSource;
   /** 是否允许外发公网 API */

@@ -180,9 +180,39 @@ interface PluginOperationPayload {
 
 Headless 默认只接受受信任密钥签名的包；开发环境可通过 `allowUnsigned` 或 `YUNA_HEADLESS_PLUGIN_ALLOW_UNSIGNED=1` 放行未签名包。桌面与 Headless 共用同一份清单、包格式、摘要与签名载荷。
 
-验收建议：
+仓库示例 `examples/download-plugins/hello-world` 的完整验证流程：
 
-1. `plugin:validate` 通过。
-2. `plugin:package` 连续两次 SHA-256 一致。
-3. 安装后桌面与 Headless 均可触发 `beforeCreate`，命令调用按 schema 校验。
-4. 篡改任一文件后签名校验变为 `invalid`。
+```bash
+cp -r examples/download-plugins/hello-world ./hello-world
+pnpm run plugin:keygen -- --out ./hello-world --key-id example-key
+pnpm run plugin:sign -- --dir ./hello-world \
+  --key ./hello-world/private-key.pem --key-id example-key
+pnpm run plugin:validate -- --dir ./hello-world \
+  --trusted-keys ./hello-world/trusted-keys.json
+pnpm run plugin:package -- --dir ./hello-world --out ./dist/hello-world.yunaext
+```
+
+`src/server/__tests__/pluginSdkHeadless.test.ts` 会执行同一流程，并直接调用 Headless 的 `readHeadlessPluginPackage` 校验：
+
+1. 脚手架生成的 `main.js` 可在受限上下文注册钩子与命令。
+2. 示例插件 `validate` 通过，连续两次打包摘要一致。
+3. 签名后的 `.yunaext` 以 `signature.required` 安装时返回 `verified`，并携带 `keyId`。
+4. 签名后篡改任一文件，Headless 安装返回签名无效。
+
+打包与安装端统一按文件相对路径码点排序计算摘要，签名包可跨平台被 Headless 校验。真实桌面端安装 E2E 需在具备图形环境的工作站补跑。
+
+### 5.1 本机验收记录（2026-11-20）
+
+在临时目录复制 `hello-world` 示例后实际执行以下命令，全部成功：
+
+```text
+pnpm run plugin:keygen -- --out <dir> --key-id example-key
+pnpm run plugin:sign -- --dir <dir> --key <dir>/private-key.pem --key-id example-key
+pnpm run plugin:validate -- --dir <dir> --trusted-keys <dir>/trusted-keys.json
+pnpm run plugin:package -- --dir <dir> --out <dir>/hello-world.yunaext
+```
+
+- `plugin:sign` 摘要：`43332cd7c06fff74034eed48074f643816407c7b920991382eeb801053fa994c`。
+- `plugin:validate` 输出 `valid example.hello-world@1.0.0 (4 files, digest 43332cd7…)`。
+- `plugin:package` 生成 `hello-world.yunaext`（1711 字节）。
+- `pluginCli.test.ts`、`pluginSdk.test.ts` 与 `pluginSdkHeadless.test.ts` 均通过；桌面端真实安装 E2E 仍未执行。

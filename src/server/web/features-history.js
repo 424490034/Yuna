@@ -142,6 +142,59 @@
   }
 
   /**
+   * 提交历史记录操作请求
+   * @param action 操作
+   * @param gid 任务 GID
+   * @param trigger 触发按钮
+   */
+  async function performHistoryAction(action, gid, trigger) {
+    if (action === 'readd') {
+      var result = await ctx.api.request('/api/tasks/batch/re-add', {
+        method: 'POST',
+        body: JSON.stringify({
+          gids: [gid],
+          mode: (trigger && trigger.dataset.mode) || 'retry',
+          overwrite: false,
+        }),
+      });
+      if (result && result.failedCount > 0) {
+        var failure = (result.results || []).find(function (item) {
+          return item && item.success === false;
+        });
+        ui.showError(
+          elements.error,
+          (failure && failure.error) || '重新添加任务失败',
+        );
+      } else {
+        ctx.notify('已重新添加任务');
+      }
+      ctx.refreshTasks();
+      return;
+    }
+    if (action === 'delete-files') {
+      var deleteResult = await ctx.api.request(
+        '/api/tasks/batch/delete-files',
+        {
+          method: 'POST',
+          body: JSON.stringify({ gids: [gid], deleteFiles: true }),
+        },
+      );
+      if (deleteResult && deleteResult.failedCount > 0) {
+        var deleteFailure = (deleteResult.results || []).find(function (item) {
+          return item && item.success === false;
+        });
+        ui.showError(
+          elements.error,
+          (deleteFailure && deleteFailure.error) || '删除文件失败',
+        );
+      } else {
+        ctx.notify('历史任务与文件已删除');
+      }
+      await loadHistory(true);
+    }
+  }
+
+  /**
    * 执行历史记录操作
    * @param action 操作
    * @param gid 任务 GID
@@ -150,60 +203,25 @@
   async function runAction(action, gid, trigger) {
     ui.clearError(elements.error);
     if (action === 'delete-files') {
-      var confirmed = await ctx.dialogs.confirm(
+      await ctx.dialogs.confirm(
         '将永久删除该历史任务及本地文件，且无法撤销。',
-        { confirmLabel: '删除任务与文件', danger: true },
+        {
+          confirmLabel: '删除任务与文件',
+          loadingLabel: '删除中',
+          danger: true,
+          failureMessage: '历史任务操作失败',
+          run: function () {
+            return performHistoryAction(action, gid, trigger);
+          },
+        },
       );
-      if (!confirmed) {
-        return;
-      }
+      return;
     }
     var idleText = trigger.textContent;
     trigger.disabled = true;
     trigger.textContent = '处理中';
     try {
-      if (action === 'readd') {
-        var result = await ctx.api.request('/api/tasks/batch/re-add', {
-          method: 'POST',
-          body: JSON.stringify({
-            gids: [gid],
-            mode: trigger.dataset.mode || 'retry',
-            overwrite: false,
-          }),
-        });
-        if (result && result.failedCount > 0) {
-          var failure = (result.results || []).find(function (item) {
-            return item && item.success === false;
-          });
-          ui.showError(
-            elements.error,
-            (failure && failure.error) || '重新添加任务失败',
-          );
-        } else {
-          ctx.notify('已重新添加任务');
-        }
-        ctx.refreshTasks();
-      } else if (action === 'delete-files') {
-        var deleteResult = await ctx.api.request(
-          '/api/tasks/batch/delete-files',
-          {
-            method: 'POST',
-            body: JSON.stringify({ gids: [gid], deleteFiles: true }),
-          },
-        );
-        if (deleteResult && deleteResult.failedCount > 0) {
-          var deleteFailure = (deleteResult.results || []).find(function (item) {
-            return item && item.success === false;
-          });
-          ui.showError(
-            elements.error,
-            (deleteFailure && deleteFailure.error) || '删除文件失败',
-          );
-        } else {
-          ctx.notify('历史任务与文件已删除');
-        }
-        await loadHistory(true);
-      }
+      await performHistoryAction(action, gid, trigger);
     } catch (error) {
       ctx.reportError(error, elements.error, '历史任务操作失败');
     } finally {

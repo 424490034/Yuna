@@ -16,9 +16,9 @@ export const Header = styled.div`
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) 80px 120px 84px;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 10px;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--dl-border);
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
@@ -29,11 +29,12 @@ export const Row = styled.div`
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) 80px 120px 84px;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 10px;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 50%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 
   &:last-child {
     border-bottom: none;
@@ -61,7 +62,7 @@ export const FilterBar = styled.div`
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
 `;
 
 /** 筛选操作 */
@@ -73,16 +74,17 @@ export const FilterActions = styled.div`
 
 /** 只读提示 */
 export const ReadOnlyHint = styled.div`
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
 /** 能力提示 */
 export const CapabilityHint = styled.div`
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
   font-size: ${DownloaderTheme.fontSize.tiny};
@@ -92,9 +94,19 @@ export const CapabilityHint = styled.div`
 
 /** 空态 */
 export const Empty = styled.div`
-  padding: 16px;
+  padding: 20px;
   text-align: center;
   font-size: ${DownloaderTheme.fontSize.small};
+  color: var(--dl-muted-foreground);
+`;
+
+/** 增量加载栏 */
+export const LoadMoreBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
 `;
 

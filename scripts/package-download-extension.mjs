@@ -13,6 +13,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -29,6 +30,10 @@ import {
   readJson,
 } from './lib/download-extension-files.mjs';
 import {
+  assertManifestIdentity,
+  readExtensionIdentity,
+} from './lib/download-extension-identity.mjs';
+import {
   buildZip,
   validateFileList,
   validateManifest,
@@ -44,7 +49,12 @@ const SECURE_BUILD_SCRIPT = join(
 const FLAVORS = [
   {
     key: 'chrome',
-    label: 'Chrome/Edge',
+    label: 'Chrome',
+    manifestFile: 'manifest.chrome.json',
+  },
+  {
+    key: 'edge',
+    label: 'Edge',
     manifestFile: 'manifest.chrome.json',
   },
   {
@@ -54,19 +64,23 @@ const FLAVORS = [
   },
 ];
 
+// 安装说明模板
+const INSTALL_TEMPLATE = join(SOURCE_DIR, 'INSTALL.template.md');
+
 // 帮助信息
 const USAGE = `用法：node scripts/package-download-extension.mjs [--help]
 
 执行步骤：
   1. 运行 build:extension-secure 生成 vendor/secure-bridge.js
-  2. 生成 dist-download-extension/chrome 与 firefox 解压目录
-  3. 生成对应 zip 包并校验内容
-  4. 输出 SHA-256、文件清单与 build-report.json
+  2. 生成 chrome、edge 与 firefox 解压目录
+  3. 校验固定扩展 ID、清单版本与文件清单
+  4. 生成对应 zip 包、SHA-256、安装说明与 build-report.json
 
 约束：
   - 扩展清单版本必须与根 package.json 版本一致
+  - Chrome/Edge 使用 manifest.chrome.json 中的固定公钥绑定扩展 ID
   - 不包含测试文件、临时文件与源清单副本
-  - 不生成商店签名，也不写入原生主机 ID
+  - 不生成商店签名
 
 选项：
   -h, --help  显示本帮助并退出
@@ -92,10 +106,10 @@ function runSecureBuild() {
 
 /**
  * 打包单个浏览器形态
- * @param {{ flavor: { key: string; label: string; manifestFile: string }; version: string }} input 打包入参
+ * @param {{ flavor: { key: string; label: string; manifestFile: string }; version: string; identity: Record<string, string> }} input 打包入参
  * @returns {Promise<Record<string, unknown>>}
  */
-async function packageFlavor({ flavor, version }) {
+async function packageFlavor({ flavor, version, identity }) {
   const packageDir = join(OUTPUT_DIR, flavor.key);
   mkdirSync(packageDir, { recursive: true });
   copyPackageDirs(packageDir);
@@ -108,7 +122,25 @@ async function packageFlavor({ flavor, version }) {
     );
   }
   validateManifest({ flavor: flavor.key, manifest });
+  const extensionId = assertManifestIdentity({
+    flavor: flavor.key,
+    manifest,
+    identity,
+  });
   copyFileSync(manifestSource, join(packageDir, 'manifest.json'));
+  writeFileSync(
+    join(packageDir, 'extension-id.json'),
+    `${JSON.stringify(
+      {
+        version,
+        flavor: flavor.key,
+        extensionId,
+        nativeHostName: 'com.yuna.download_host',
+      },
+      null,
+      2,
+    )}\n`,
+  );
 
   const files = listFiles(packageDir);
   validateFileList(files);
@@ -128,6 +160,7 @@ async function packageFlavor({ flavor, version }) {
   process.stdout.write(`\n[package-extension] ${flavor.label}\n`);
   process.stdout.write(`  目录：${relative(ROOT, packageDir)}\n`);
   process.stdout.write(`  压缩包：${relative(ROOT, join(OUTPUT_DIR, zipName))}\n`);
+  process.stdout.write(`  扩展 ID：${extensionId}\n`);
   process.stdout.write(`  大小：${buffer.length} 字节\n`);
   process.stdout.write(`  SHA-256：${sha256}\n`);
   process.stdout.write(`  文件清单（${files.length}）：\n`);
@@ -141,12 +174,28 @@ async function packageFlavor({ flavor, version }) {
     label: flavor.label,
     manifest: flavor.manifestFile,
     version,
+    extensionId,
     directory: relative(ROOT, packageDir).split(sep).join('/'),
     zip: zipName,
     bytes: buffer.length,
     sha256,
     files,
   };
+}
+
+/**
+ * 写入安装说明
+ * @param {{ version: string; identity: Record<string, string> }} input 渲染入参
+ * @returns {void}
+ */
+function writeInstallGuide({ version, identity }) {
+  const template = readFileSync(INSTALL_TEMPLATE, 'utf8');
+  const rendered = template
+    .replaceAll('__VERSION__', version)
+    .replaceAll('__CHROME_ID__', identity.chrome)
+    .replaceAll('__EDGE_ID__', identity.edge)
+    .replaceAll('__FIREFOX_ID__', identity.firefox);
+  writeFileSync(join(OUTPUT_DIR, 'INSTALL.md'), rendered);
 }
 
 /**
@@ -167,25 +216,44 @@ async function main() {
     fail('根 package.json 缺少版本号');
   }
 
+  const identity = readExtensionIdentity();
   rmSync(OUTPUT_DIR, { recursive: true, force: true });
   mkdirSync(OUTPUT_DIR, { recursive: true });
 
   const packages = [];
   for (const flavor of FLAVORS) {
-    packages.push(await packageFlavor({ flavor, version }));
+    packages.push(await packageFlavor({ flavor, version, identity }));
   }
 
   writeFileSync(
     join(OUTPUT_DIR, 'build-report.json'),
-    `${JSON.stringify({ version, packages }, null, 2)}\n`,
+    `${JSON.stringify({ version, identity, packages }, null, 2)}\n`,
+  );
+  writeFileSync(
+    join(OUTPUT_DIR, 'version.json'),
+    `${JSON.stringify(
+      {
+        version,
+        extensionIds: identity,
+        flavors: packages.map((item) => ({
+          flavor: item.flavor,
+          manifest: item.manifest,
+          directory: item.directory,
+          zip: item.zip,
+        })),
+      },
+      null,
+      2,
+    )}\n`,
   );
   writeFileSync(
     join(OUTPUT_DIR, 'SHA256SUMS.txt'),
     `${packages.map((item) => `${item.sha256}  ${item.zip}`).join('\n')}\n`,
   );
+  writeInstallGuide({ version, identity });
 
   process.stdout.write(
-    `\n[package-extension] 校验通过：清单可解析、版本一致（${version}）、必需文件齐全、Chrome/Firefox 差异正确\n`,
+    `\n[package-extension] 校验通过：清单可解析、版本一致（${version}）、固定扩展 ID 一致、必需文件齐全、Chrome/Edge/Firefox 差异正确\n`,
   );
   process.stdout.write(
     `[package-extension] 输出目录：${relative(ROOT, OUTPUT_DIR)}\n`,

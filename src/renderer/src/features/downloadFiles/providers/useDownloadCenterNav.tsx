@@ -300,6 +300,8 @@ export const DownloadCenterNavProvider: React.FC<
         return false;
       }
       addTaskRequestRef.current += 1;
+      // 先置顶新建任务窗口，避免与当前前台窗口相同 z 时落到后面
+      store.dispatch({ type: target.action, payload: 'front' });
       store.dispatch(
         buildAddTaskWindowOpenAction({
           action: target.action,

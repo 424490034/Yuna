@@ -15,6 +15,7 @@ export const NotificationsPage: React.FC = () => {
       busy={center.busy}
       clearing={center.clearing}
       clearConfirmOpen={center.clearConfirmOpen}
+      clearError={center.clearError}
       retrying={center.retrying}
       items={center.items}
       unread={center.unread}

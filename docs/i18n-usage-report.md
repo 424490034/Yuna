@@ -4,6 +4,7 @@
 > 生成脚本：`scripts/i18n-usage.ts`。
 > 字典：`src/renderer/src/features/downloadFiles/i18n/messages.zh-CN.ts`。
 > 扫描范围：`src/renderer/**/*.ts`、`src/renderer/**/*.tsx`。
+> 补充登记：`src/shared/download/commandCatalog.ts` 中经 `t(command.title)`、`t(command.description)` 渲染的标题与描述。
 > 本文档只提供使用率证据，不修改字典，也不直接删除 key。
 
 ## 1. 命令与口径
@@ -21,105 +22,137 @@ pnpm run i18n:usage
 
 | 指标 | 数量 | 占字典比例 |
 | --- | --- | --- |
-| 字典 key 总数 | 1745 | 100.0% |
-| 静态引用 key（生产代码） | 1584 | 90.8% |
-| 静态引用 key（测试代码） | 93 | 5.3% |
-| 静态引用 key（合计去重） | 1584 | 90.8% |
-| 动态强候选 key | 12 | 0.7% |
-| 动态弱候选 key | 170 | 9.7% |
-| 源码同文字面量证据 key | 1601 | 91.7% |
-| 未使用 key（静态视角） | 161 | 9.2% |
-| 未使用且无任何证据 key | 144 | 8.3% |
-| 覆盖率（静态） | - | 90.8% |
-| 覆盖率（静态+动态强候选） | - | 91.0% |
-| 覆盖率（静态+动态弱候选） | - | 91.3% |
-| 覆盖率（含源码字面量证据） | - | 91.7% |
+| 字典 key 总数 | 1836 | 100.0% |
+| 静态引用 key（生产代码） | 1796 | 97.8% |
+| 静态引用 key（测试代码） | 100 | 5.4% |
+| 静态引用 key（合计去重） | 1796 | 97.8% |
+| 补充登记 key（外部常量） | 36 | 2.0% |
+| 动态强候选 key | 30 | 1.6% |
+| 动态弱候选 key | 206 | 11.2% |
+| 源码同文字面量证据 key | 1806 | 98.4% |
+| 未使用 key（静态视角） | 40 | 2.2% |
+| 未使用且无任何证据 key | 0 | 0.0% |
+| 覆盖率（静态） | - | 97.8% |
+| 覆盖率（静态+动态强候选） | - | 98.8% |
+| 覆盖率（静态+动态弱候选） | - | 99.3% |
+| 覆盖率（含源码字面量证据） | - | 100.0% |
 
-- 扫描文件：生产 3458 个，测试 687 个。
-- t/localized 调用点：1997 个。
+- 扫描文件：生产 3508 个，测试 711 个。
+- t/localized 调用点：2236 个。
 - 字典重复 key：0 个。
 
 ## 3. 动态 / 待人工确认用法
 
 | 位置 | API | 表达式 | 分类 | 证据 | 候选 key |
 | --- | --- | --- | --- | --- | --- |
+| src/renderer/src/features/downloadFiles/commands/CommandPalette.tsx:217 | t | `item.command.title` | 属性访问（弱候选） | weak | `About`、`Advanced`、`Appearance`、`Basics`、`Behavior`、`Download`、`Download directories`、`Engine RPC`、`Files`、`General`、`GeoIP database`、`Keyboard shortcuts` 等 26 个 |
+| src/renderer/src/features/downloadFiles/commands/CommandPalette.tsx:219 | t | `getCommandScopeLabel(item.command.scope)` | 函数返回值 | manual | - |
+| src/renderer/src/features/downloadFiles/commands/CommandPalette.tsx:220 | t | `item.command.description` | 属性访问（弱候选） | weak | - |
+| src/renderer/src/features/downloadFiles/commands/ShortcutsHelpDialog.tsx:126 | t | `getCommandScopeLabel(scope)` | 函数返回值 | manual | - |
+| src/renderer/src/features/downloadFiles/commands/ShortcutsHelpDialog.tsx:134 | t | `command.title` | 属性访问（弱候选） | weak | `About`、`Advanced`、`Appearance`、`Basics`、`Behavior`、`Download`、`Download directories`、`Engine RPC`、`Files`、`General`、`GeoIP database`、`Keyboard shortcuts` 等 26 个 |
+| src/renderer/src/features/downloadFiles/commands/ShortcutsHelpDialog.tsx:135 | t | `command.description` | 属性访问（弱候选） | weak | - |
+| src/renderer/src/features/downloadFiles/components/AddTaskDialog/StructuredLineEditor.tsx:86 | t | `ERROR_MESSAGES[validation.code]` | 对象索引（可解析常量表） | strong | `Enter a header as Name: value`、`Header name is invalid; use Name: value`、`Invalid download link` |
 | src/renderer/src/features/downloadFiles/components/AddTaskDialog/TaskConflictDialog.tsx:109 | t | `REASON_MESSAGES[conflict.reason]` | 对象索引（可解析常量表） | strong | `A task for the same link is already in the download queue.`、`A task for the same torrent is already in the download queue.`、`The same torrent exists in the target directory with a different file selection.` |
-| src/renderer/src/features/downloadFiles/onboarding/components/LanguageStep.tsx:84 | t | `option.labelKey` | 属性访问（弱候选） | weak | `English`、`Simplified Chinese` |
+| src/renderer/src/features/downloadFiles/components/AddTaskDialog/UrlPreflightPanel.tsx:81 | t | `PREFLIGHT_ERROR_MESSAGES[code]` | 对象索引（可解析常量表） | strong | `Invalid download link`、`Links with credentials are not preflighted`、`Preflight request failed`、`Preflight request timed out`、`Preflight supports HTTP/HTTPS links only`、`Private network links are not preflighted`、`Select a target directory to preview file conflicts`、`The target directory is invalid`、`The target directory is not allowed`、`The target directory must be an absolute path` |
 | src/renderer/src/features/downloadFiles/pages/CreateTorrent/utils.ts:12 | localized | `...[16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384].map((kib) => ({ value: String(kib * 1024), label: \`${kib} KiB\`, }))` | localized 展开表达式（未识别） | manual | - |
 | src/renderer/src/features/downloadFiles/pages/Dashboard/components/tiles/DashboardTaskRow.tsx:199 | t | `ACTION_LABELS[action]` | 对象索引（可解析常量表） | strong | `Pause`、`Resume`、`Retry` |
 | src/renderer/src/features/downloadFiles/pages/Dashboard/components/tiles/DashboardTaskRow.tsx:200 | t | `ACTION_LABELS[action]` | 对象索引（可解析常量表） | strong | `Pause`、`Resume`、`Retry` |
-| src/renderer/src/features/downloadFiles/pages/Downloads/components/MediaTaskPanel.tsx:271 | t | `MEDIA_STATUS_LABELS[task.status]` | 对象索引（可解析常量表） | strong | `Cancelled`、`Completed`、`Downloading`、`Failed`、`Paused`、`Queued` |
-| src/renderer/src/features/downloadFiles/pages/Downloads/components/RetryParamsForm.tsx:29 | t | `field.label` | 属性访问（弱候选） | weak | `Accent color`、`Accept GZip`、`Adaptive`、`All`、`All types`、`Allow overwrite`、`Amber`、`App update`、`Archive`、`Audio`、`Auto`、`Auto (UPnP + NAT-PMP)` 等 169 个 |
+| src/renderer/src/features/downloadFiles/pages/Downloads/components/Inspector/components/ActivityChart.tsx:118 | t | `option.labelKey` | 属性访问（弱候选） | weak | `All samples`、`Recent 1 min`、`Recent 2 min` |
+| src/renderer/src/features/downloadFiles/pages/Downloads/components/MediaTaskPanel.tsx:301 | t | `MEDIA_STATUS_LABELS[task.status]` | 对象索引（可解析常量表） | strong | `Cancelled`、`Completed`、`Downloading`、`Failed`、`Paused`、`Queued` |
+| src/renderer/src/features/downloadFiles/pages/Downloads/components/RetryParamsForm.tsx:29 | t | `field.label` | 属性访问（弱候选） | weak | `Absolute date and time`、`Accent color`、`Accept GZip`、`Adaptive`、`All`、`All types`、`Allow overwrite`、`Amber`、`App update`、`Archive`、`Audio`、`Auto` 等 180 个 |
 | src/renderer/src/features/downloadFiles/pages/Downloads/hooks/__tests__/useMagnetMetadataSelection.test.tsx:173 | t | `reasonText` | 动态标识符（未识别） | manual | - |
-| src/renderer/src/features/downloadFiles/pages/Integration/components/ExtensionCaptureCard.tsx:155 | t | `store.label` | 属性访问（弱候选） | weak | `Accent color`、`Accept GZip`、`Adaptive`、`All`、`All types`、`Allow overwrite`、`Amber`、`App update`、`Archive`、`Audio`、`Auto`、`Auto (UPnP + NAT-PMP)` 等 169 个 |
+| src/renderer/src/features/downloadFiles/pages/Integration/components/ExtensionCaptureCard.tsx:155 | t | `store.label` | 属性访问（弱候选） | weak | `Absolute date and time`、`Accent color`、`Accept GZip`、`Adaptive`、`All`、`All types`、`Allow overwrite`、`Amber`、`App update`、`Archive`、`Audio`、`Auto` 等 180 个 |
+| src/renderer/src/features/downloadFiles/pages/Settings/components/ShortcutSettingsPanel.tsx:122 | t | `DOWNLOAD_COMMAND_MAP[result.conflictId]?.title ?? result.conflictId` | 动态表达式（BinaryExpression） | manual | - |
+| src/renderer/src/features/downloadFiles/pages/Settings/components/ShortcutSettingsPanel.tsx:173 | t | `getCommandScopeLabel(scope)` | 函数返回值 | manual | - |
+| src/renderer/src/features/downloadFiles/pages/Settings/components/ShortcutSettingsPanel.tsx:181 | t | `command.title` | 属性访问（弱候选） | weak | `About`、`Advanced`、`Appearance`、`Basics`、`Behavior`、`Download`、`Download directories`、`Engine RPC`、`Files`、`General`、`GeoIP database`、`Keyboard shortcuts` 等 26 个 |
+| src/renderer/src/features/downloadFiles/pages/Settings/components/ShortcutSettingsPanel.tsx:182 | t | `command.description` | 属性访问（弱候选） | weak | - |
+| src/renderer/src/features/downloadFiles/pages/Settings/components/SystemNotificationStatusCard.tsx:110 | t | `AUTHORIZATION_KEYS[capability.authorization]` | 对象索引（可解析常量表） | strong | `Authorized`、`Denied`、`Not determined`、`Provisional`、`Unknown`、`Unsupported` |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:177 | localized | `DOWNLOAD_LOCALES.map((locale) => ({ label: locale.nativeLabel, value: locale.value, }))` | localized 参数非字面量：函数返回值 | manual | - |
+
+### 补充登记的外部常量 key
+
+以下 key 由外部常量定义，但在渲染层通过 `t()` 输出，静态扫描主流程无法直接识别，已按来源补充登记。
+
+| 来源 | key |
+| --- | --- |
+| src/shared/download/commandCatalog.ts:7 | `New task` |
+| src/shared/download/commandCatalog.ts:8 | `Open the new download dialog` |
+| src/shared/download/commandCatalog.ts:17 | `Open torrent file` |
+| src/shared/download/commandCatalog.ts:18 | `Open the new download dialog on the torrent tab` |
+| src/shared/download/commandCatalog.ts:27 | `Open download center` |
+| src/shared/download/commandCatalog.ts:28 | `Show the download list` |
+| src/shared/download/commandCatalog.ts:37 | `Open settings` |
+| src/shared/download/commandCatalog.ts:38 | `Show download center settings` |
+| src/shared/download/commandCatalog.ts:47 | `Toggle task inspector` |
+| src/shared/download/commandCatalog.ts:48 | `Show or hide the task details inspector` |
+| src/shared/download/commandCatalog.ts:57 | `Select all visible tasks` |
+| src/shared/download/commandCatalog.ts:58 | `Select every task currently visible in the list` |
+| src/shared/download/commandCatalog.ts:67 | `Toggle sidebar` |
+| src/shared/download/commandCatalog.ts:68 | `Collapse or expand the application sidebar` |
+| src/shared/download/commandCatalog.ts:77 | `Command palette` |
+| src/shared/download/commandCatalog.ts:78 | `Search and run download center commands` |
+| src/shared/download/commandCatalog.ts:87 | `Keyboard shortcuts` |
+| src/shared/download/commandCatalog.ts:88 | `View and customize keyboard shortcuts` |
+| src/shared/download/commandCatalog.ts:97 | `Pause task` |
+| src/shared/download/commandCatalog.ts:98 | `Pause the focused download task` |
+| src/shared/download/commandCatalog.ts:107 | `Resume task` |
+| src/shared/download/commandCatalog.ts:108 | `Resume the focused download task` |
+| src/shared/download/commandCatalog.ts:117 | `Retry task` |
+| src/shared/download/commandCatalog.ts:118 | `Retry the focused failed download` |
+| src/shared/download/commandCatalog.ts:127 | `Seed again` |
+| src/shared/download/commandCatalog.ts:128 | `Start seeding the focused completed torrent again` |
+| src/shared/download/commandCatalog.ts:137 | `Stop seeding` |
+| src/shared/download/commandCatalog.ts:138 | `Stop seeding the focused torrent` |
+| src/shared/download/commandCatalog.ts:147 | `Copy task link` |
+| src/shared/download/commandCatalog.ts:148 | `Copy the focused task download links` |
+| src/shared/download/commandCatalog.ts:157 | `Open task folder` |
+| src/shared/download/commandCatalog.ts:158 | `Open the focused task download directory` |
+| src/shared/download/commandCatalog.ts:167 | `Remove task` |
+| src/shared/download/commandCatalog.ts:168 | `Remove the focused task record` |
+| src/shared/download/commandCatalog.ts:177 | `Remove task and files` |
+| src/shared/download/commandCatalog.ts:178 | `Remove the focused task record and its local files` |
 
 ## 4. 未登记字面量
 
 `t()` 的字面量未登记通常意味着 key 拼写错误或字典缺项；`localized()` 的未登记值可能是枚举/ID/语言码等技术值，需人工判断是否需要登记。
 
-### 4.1 t() 未登记字面量（26）
+### 4.1 t() 未登记字面量（1）
 
 | 位置 | 字面量 | 测试 |
 | --- | --- | --- |
-| src/renderer/src/features/downloadFiles/i18n/__tests__/i18n.test.tsx:99 | `Unmapped key` | 是 |
-| src/renderer/src/features/downloadFiles/pages/Downloads/hooks/useMediaTasks.ts:164 | `Failed to pause media download` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Downloads/hooks/useMediaTasks.ts:194 | `Failed to resume media download` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Integration/components/NativeHostCard.tsx:76 | `When available, the extension prefers the native messaging host and falls back to the local bridge. The host only forwards validated download messages to the loopback bridge.` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:63 | `Review new plugin permissions` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:64 | `Confirm and continue` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:82 | `{0} v{1} requests new permissions. Review every addition before continuing.` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:91 | `New required permissions` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:112 | `New optional permissions default to denied` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:128 | `Granted` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:128 | `Denied` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:134 | `Toggle {0} permission` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:145 | `New plugin commands` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:155 | `New plugin hooks` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:167 | `Script entry changed from {0} to {1}` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:168 | `none` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginConsentDialog.tsx:169 | `none` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginPermissions.tsx:69 | `Required permissions are always granted to this plugin.` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginPermissions.tsx:93 | `Optional permissions default to denied. Revoking a permission blocks the matching plugin capability immediately.` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginPermissions.tsx:106 | `Granted` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginPermissions.tsx:106 | `Denied` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginPermissions.tsx:112 | `Toggle {0} permission` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginRemoteMarketplace.tsx:148 | `Install plugins from a remote HTTPS index. The index and every package must carry a valid Ed25519 signature.` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/components/PluginRemoteMarketplace.tsx:210 | `Remote marketplace rejected: {0}` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/hooks/usePluginOperations.ts:122 | `Plugin permissions updated` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Plugins/hooks/usePluginOperations.ts:125 | `Failed to update plugin permissions` | 否 |
+| src/renderer/src/features/downloadFiles/i18n/__tests__/i18n.test.tsx:113 | `Unmapped key` | 是 |
 
-### 4.2 localized() 未登记 UI 文案（15）
+### 4.2 localized() 未登记 UI 文案（13）
 
 | 位置 | 字面量 | 测试 |
 | --- | --- | --- |
-| src/renderer/src/features/downloadFiles/components/Sidebar/index.tsx:45 | `Trackers` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Dashboard/constants.ts:40 | `NAT` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Plugins/constants.ts:52 | `Hash, HMAC, encode and generate random bytes` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Plugins/constants.ts:53 | `Probe and process local media with the host FFmpeg binary; outputs stay in plugin temporary storage` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Settings/components/NatSettingsPanel.tsx:34 | `UPnP` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Settings/components/NatSettingsPanel.tsx:35 | `NAT-PMP` | 否 |
 | src/renderer/src/features/downloadFiles/pages/Settings/components/NatSettingsPanel.tsx:36 | `PCP` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:88 | `Download behavior, notifications and task options` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:172 | `简体中文` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:281 | `BitTorrent` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:312 | `Peer Agent` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:344 | `HTTP` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:371 | `FTP / SSH` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:449 | `User-Agent` | 否 |
-| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:450 | `Referer` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:91 | `Download behavior, notifications and task options` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:314 | `BitTorrent` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:345 | `Peer Agent` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:377 | `HTTP` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:404 | `FTP / SSH` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:482 | `User-Agent` | 否 |
+| src/renderer/src/features/downloadFiles/pages/Settings/constants.ts:483 | `Referer` | 否 |
 
-### 4.3 localized() 未登记技术值（492 个引用点，263 个唯一值）
+### 4.3 localized() 未登记技术值（512 个引用点，270 个唯一值）
 
 以下值通常是枚举、ID、路径或语言码，`localized()` 会原样回退；默认不视为字典缺项，需人工判断。
 
 <details>
-<summary>展开查看 263 个技术值</summary>
+<summary>展开查看 270 个技术值</summary>
 
 - `1`（1 次）
 - `12`（1 次）
 - `24`（1 次）
 - `6`（1 次）
 - `about`（1 次）
+- `absolute`（1 次）
 - `accent-color`（2 次）
 - `adaptive`（1 次）
 - `advanced`（1 次）
@@ -189,7 +222,9 @@ pnpm run i18n:usage
 - `custom`（1 次）
 - `dark`（1 次）
 - `dashboard`（1 次）
+- `date-display`（2 次）
 - `dbip-lite`（1 次）
+- `dbip-mmdb`（1 次）
 - `decimal`（1 次）
 - `default`（1 次）
 - `dht-entry-point`（1 次）
@@ -208,7 +243,6 @@ pnpm run i18n:usage
 - `download`（1 次）
 - `downloads`（2 次）
 - `effective`（1 次）
-- `en`（1 次）
 - `enable-dht`（1 次）
 - `enable-dht6`（1 次）
 - `enable-http-keep-alive`（1 次）
@@ -294,8 +328,10 @@ pnpm run i18n:usage
 - `network`（1 次）
 - `no-file-allocation-limit`（1 次）
 - `noFileAllocationLimit`（1 次）
-- `none`（2 次）
 - `notification-badge-style`（2 次）
+- `notification-quiet-hours-enabled`（2 次）
+- `notification-quiet-hours-end`（2 次）
+- `notification-quiet-hours-start`（2 次）
 - `notify-in-app-on-complete`（2 次）
 - `notify-in-app-on-error`（2 次）
 - `notify-on-complete`（2 次）
@@ -323,6 +359,7 @@ pnpm run i18n:usage
 - `realtimeChunkChecksum`（1 次）
 - `reduce-motion`（2 次）
 - `referer`（2 次）
+- `relative`（1 次）
 - `remote-time`（1 次）
 - `remoteTime`（1 次）
 - `resume-all-when-app-launched`（2 次）
@@ -339,10 +376,12 @@ pnpm run i18n:usage
 - `seed-time`（1 次）
 - `seedRatio`（1 次）
 - `seedTime`（1 次）
-- `select`（13 次）
+- `select`（14 次）
 - `settings`（1 次）
+- `shortcuts`（1 次）
 - `size`（1 次）
 - `sources`（1 次）
+- `speed-effect`（2 次）
 - `speedLimit`（1 次）
 - `split`（2 次）
 - `ssh-host-key-md`（1 次）
@@ -350,13 +389,14 @@ pnpm run i18n:usage
 - `status`（1 次）
 - `stream-piece-selector`（1 次）
 - `streamPieceSelector`（1 次）
-- `switch`（40 次）
+- `switch`（42 次）
 - `system`（74 次）
 - `tail`（2 次）
 - `task-notification`（2 次）
 - `teal`（1 次）
 - `text`（11 次）
 - `theme`（2 次）
+- `time`（2 次）
 - `timeout`（2 次）
 - `tracker-max-count`（2 次）
 - `tracker-min-success-rate`（2 次）
@@ -372,476 +412,21 @@ pnpm run i18n:usage
 - `upnp`（1 次）
 - `uri-selector`（1 次）
 - `uriSelector`（1 次）
-- `user`（20 次）
+- `user`（25 次）
 - `user-agent`（1 次）
 - `userAgent`（1 次）
 - `video`（2 次）
 - `violet`（1 次）
-- `zh-CN`（1 次）
 
 </details>
 
 ## 5. 未使用 key（按前缀分组）
 
-静态视角下未被引用 161 个 key；其中无任何动态/字符串证据 144 个。
+静态视角下未被引用 40 个 key；其中无任何动态/字符串证据 0 个。
 
 ### 5.1 未使用且无任何动态/字符串证据
 
-#### `A`（1）
-
-- `A migration is already in progress`
-
-#### `Activate`（1）
-
-- `Activate`
-
-#### `Activated`（1）
-
-- `Activated`
-
-#### `Activity`（1）
-
-- `Activity and notifications are kept for 7 days / 50MB`
-
-#### `App`（1）
-
-- `App behavior, notifications and startup options`
-
-#### `Ask`（1）
-
-- `Ask for confirmation before quitting the app`
-
-#### `BT`（1）
-
-- `BT task`
-
-#### `Backed`（1）
-
-- `Backed up legacy data`
-
-#### `Backing`（1）
-
-- `Backing up legacy data`
-
-#### `Built-in`（1）
-
-- `Built-in plugins`
-
-#### `Cancel`（1）
-
-- `Cancel migration`
-
-#### `Checkpoint`（1）
-
-- `Checkpoint import is unavailable; affected tasks restart from scratch.`
-
-#### `Choose`（2）
-
-- `Choose the tray icon color that matches your desktop`
-- `Choose whether closing the main window hides it to the tray or quits the app`
-
-#### `Cleanup`（1）
-
-- `Cleanup failed`
-
-#### `Clear`（2）
-
-- `Clear all completed, failed, and removed task records? Downloaded files will be kept. This cannot be undone.`
-- `Clear all notifications? This cannot be undone.`
-
-#### `Close`（1）
-
-- `Close button behavior`
-
-#### `Collapse`（1）
-
-- `Collapse group`
-
-#### `Confirm`（3）
-
-- `Confirm before exit`
-- `Confirm legacy task migration`
-- `Confirm uninstall`
-
-#### `Copy`（1）
-
-- `Copy error message`
-
-#### `Dark`（1）
-
-- `Dark icon`
-
-#### `Declared`（1）
-
-- `Declared network scopes`
-
-#### `Default`（1）
-
-- `Default legacy data directory not found; enter the path manually`
-
-#### `Delete`（2）
-
-- `Delete "{0}" and its local files? Files will be moved to trash or deleted permanently according to settings.`
-- `Delete {0} tasks and their local files? Files will be moved to trash or deleted permanently according to settings.`
-
-#### `Deleted`（1）
-
-- `Deleted after import`
-
-#### `Desktop`（1）
-
-- `Desktop integration`
-
-#### `Detect`（1）
-
-- `Detect and scan`
-
-#### `Detection`（1）
-
-- `Detection failed`
-
-#### `Directory`（1）
-
-- `Directory:`
-
-#### `Download`（1）
-
-- `Download engine not ready`
-
-#### `Enter`（1）
-
-- `Enter the legacy data directory`
-
-#### `Example`（1）
-
-- `Example: C:\\Users\\you\\AppData\\Roaming\\Motrix`
-
-#### `Existing`（2）
-
-- `Existing files need verification`
-- `Existing progress will be kept`
-
-#### `Expand`（1）
-
-- `Expand group`
-
-#### `External`（1）
-
-- `External plugins can contain declarative rules or QuickJS sandbox scripts. Scripts run without Node.js, file system, network or child process access unless a declared capability is granted.`
-
-#### `Failed`（2）
-
-- `Failed to get retry parameters`
-- `Failed to uninstall remote plugin`
-
-#### `File`（1）
-
-- `File selection required`
-
-#### `Find`（1）
-
-- `Find default location`
-
-#### `HTTP`（1）
-
-- `HTTP task`
-
-#### `Hardware`（1）
-
-- `Hardware acceleration changes take effect after restarting the app.`
-
-#### `Import`（3）
-
-- `Import completed`
-- `Import interrupted`
-- `Import task not found`
-
-#### `Importable`（1）
-
-- ` / Importable`
-
-#### `Imported`（2）
-
-- `Imported`
-- `Imported tasks stay paused and do not start automatically; activate them one by one after checking the files.`
-
-#### `Importing`（1）
-
-- `Importing tasks`
-
-#### `In-place`（1）
-
-- `In-place activation unavailable`
-
-#### `Install`（1）
-
-- `Install plugins from a remote HTTPS index. Only signed packages are accepted.`
-
-#### `Invalid`（3）
-
-- `Invalid record`
-- `Invalid request parameters`
-- `Invalid selected entry`
-
-#### `Legacy`（4）
-
-- ` · Legacy app is still running`
-- `Legacy data exceeds the size limit`
-- `Legacy migration`
-- `Legacy task migration`
-
-#### `Light`（1）
-
-- `Light icon`
-
-#### `Magnet`（1）
-
-- `Magnet task`
-
-#### `Migration`（4）
-
-- `Migration cancelled; unprocessed items were not imported.`
-- `Migration interrupted; unprocessed items were marked as failed. Scan again and retry.`
-- `Migration progress`
-- `Migration record not found`
-
-#### `Minimize`（2）
-
-- `Minimize the main window after launch`
-- `Minimize to tray`
-
-#### `Missing`（1）
-
-- `Missing torrent metadata`
-
-#### `Multiple`（1）
-
-- `Multiple mirrors are incompatible with request settings`
-
-#### `Needs`（1）
-
-- `Needs fixing`
-
-#### `No`（4）
-
-- `No complete legacy data files found`
-- `No legacy tasks can be migrated`
-- `No tasks scanned yet. Choose the legacy data directory and click "Detect and scan".`
-- `No.`
-
-#### `Not`（1）
-
-- `Not selected`
-
-#### `Open`（1）
-
-- `Open {0}`
-
-#### `Operation`（1）
-
-- `Operation failed; please try again`
-
-#### `Output`（1）
-
-- `Output:`
-
-#### `PCP`（3）
-
-- `PCP (currently unavailable)`
-- `PCP is currently unavailable; diagnostics rely on UPnP/NAT-PMP capabilities.`
-- `PCP is not implemented; selecting PCP falls back to UPnP/NAT-PMP.`
-
-#### `Please`（1）
-
-- `Please choose the source again`
-
-#### `Processed`（1）
-
-- `Processed`
-
-#### `Protocol`（1）
-
-- `Protocol registration is unavailable in this runtime`
-
-#### `Quit`（1）
-
-- `Quit the app`
-
-#### `Re-download`（1）
-
-- `Re-download required`
-
-#### `Ready`（1）
-
-- `Ready to submit`
-
-#### `Remove`（2）
-
-- `Remove "{0}"? Downloaded files will not be deleted.`
-- `Remove selected tasks and delete files`
-
-#### `Request`（2）
-
-- `Request options:`
-- `Request settings will be reused`
-
-#### `Required`（1）
-
-- `Required permissions`
-
-#### `Restart`（1）
-
-- `Restart required`
-
-#### `Retry`（1）
-
-- `Retry media download`
-
-#### `Scan`（1）
-
-- `Scan again`
-
-#### `Select`（1）
-
-- `Select legacy data directory`
-
-#### `Selected`（1）
-
-- `Selected files:`
-
-#### `Show`（2）
-
-- `Show overall download progress on the dock or taskbar icon`
-- `Show the current download speed in the tray`
-
-#### `Skipped`（1）
-
-- `Skipped {0} links already in the queue`
-
-#### `Some`（1）
-
-- `Some options were ignored`
-
-#### `Start`（2）
-
-- `Start migration`
-- `Start minimized`
-
-#### `Startup`（1）
-
-- `Startup and window`
-
-#### `Supports`（1）
-
-- `Supports HTTP / HTTPS / FTP / magnet links, one task per line`
-
-#### `Takes`（1）
-
-- `Takes effect after the app restarts`
-
-#### `Target`（1）
-
-- `Target path conflict`
-
-#### `Task`（1）
-
-- `Task preflight`
-
-#### `The`（12）
-
-- `The backup directory is unsafe`
-- `The directory must contain user.json, system.json and download.session. Only these three files and referenced torrent files inside the directory are read; no other paths are accessed.`
-- `The legacy app is still running; close it first`
-- `The pairing code expires in`
-- `The preflight expired; please scan again`
-- `The source changed`
-- `The source changed during scanning`
-- `The source changed; please scan again`
-- `The source contains unsafe files or links`
-- `The target path conflicts with an existing file`
-- `The target path is unsafe`
-- `The task is no longer valid`
-
-#### `Too`（1）
-
-- `Too many sources`
-
-#### `Torrent`（2）
-
-- `Torrent metadata required`
-- `Torrent {0} is already in the download queue; do not add it again`
-
-#### `Total`（1）
-
-- ` / Total`
-
-#### `Tray`（1）
-
-- `Tray speed indicator`
-
-#### `Unknown`（1）
-
-- `Unknown task`
-
-#### `Unprocessed`（1）
-
-- `Unprocessed`
-
-#### `Unregister`（1）
-
-- `Unregister removes yuna://, magnet:, mo:// and motrix:// registrations.`
-
-#### `Unsafe`（1）
-
-- `Unsafe path`
-
-#### `Will`（1）
-
-- `Will import`
-
-#### `Yuan`（1）
-
-- `Yuan Platform · Download Center`
-
-#### `and`（1）
-
-- `and`
-
-#### `attempts`（1）
-
-- `attempts.`
-
-#### `importable`（1）
-
-- `, {0} importable`
-
-#### `imported`（1）
-
-- `, imported`
-
-#### `issues`（1）
-
-- `issues not shown`
-
-#### `items`（1）
-
-- `items; the remaining entries are unaffected`
-
-#### `lines`（1）
-
-- `lines`
-
-#### `seconds`（1）
-
-- `seconds before it expires; at most`
-
-#### `tasks`（1）
-
-- `tasks and create a backup. Imported tasks stay paused, do not start automatically and do not overwrite existing files.`
-
-#### `v1`（1）
-
-- `v1 runs only built-in trusted plugins. The capability bridge exposes logging, app info, localization, storage, metadata and in-app notifications only; plugins cannot access the file system, network or child processes directly.`
+没有无证据的未使用 key。
 
 ### 5.2 未使用但存在动态/字符串证据
 
@@ -849,6 +434,14 @@ pnpm run i18n:usage
 
 - `A task for the same link is already in the download queue.`（动态强候选、源码同文字面量）
 - `A task for the same torrent is already in the download queue.`（动态强候选、源码同文字面量）
+
+#### `All`（1）
+
+- `All samples`（动态弱候选、源码同文字面量）
+
+#### `Authorized`（1）
+
+- `Authorized`（动态强候选、源码同文字面量）
 
 #### `Cancelled`（1）
 
@@ -866,6 +459,18 @@ pnpm run i18n:usage
 
 - `Dock/taskbar progress`（源码同文字面量）
 
+#### `Downloads`（1）
+
+- `Downloads`（源码同文字面量）
+
+#### `English`（1）
+
+- `English`（动态弱候选、源码同文字面量）
+
+#### `Enter`（1）
+
+- `Enter a header as Name: value`（动态强候选、源码同文字面量）
+
 #### `Firefox`（1）
 
 - `Firefox Add-ons`（动态弱候选、源码同文字面量）
@@ -878,6 +483,14 @@ pnpm run i18n:usage
 
 - `Import failed`（源码同文字面量）
 
+#### `Invalid`（1）
+
+- `Invalid download link`（动态强候选、源码同文字面量）
+
+#### `Links`（1）
+
+- `Links with credentials are not preflighted`（动态强候选、源码同文字面量）
+
 #### `Microsoft`（1）
 
 - `Microsoft Edge Add-ons`（动态弱候选、源码同文字面量）
@@ -886,21 +499,51 @@ pnpm run i18n:usage
 
 - `None`（源码同文字面量）
 
+#### `Not`（1）
+
+- `Not determined`（动态强候选、源码同文字面量）
+
+#### `Preflight`（3）
+
+- `Preflight request failed`（动态强候选、源码同文字面量）
+- `Preflight request timed out`（动态强候选、源码同文字面量）
+- `Preflight supports HTTP/HTTPS links only`（动态强候选、源码同文字面量）
+
+#### `Private`（1）
+
+- `Private network links are not preflighted`（动态强候选、源码同文字面量）
+
+#### `Provisional`（1）
+
+- `Provisional`（动态强候选、源码同文字面量）
+
+#### `Recent`（2）
+
+- `Recent 1 min`（动态弱候选、源码同文字面量）
+- `Recent 2 min`（动态弱候选、源码同文字面量）
+
 #### `Restart`（1）
 
 - `Restart failed`（源码同文字面量）
 
+#### `Select`（1）
+
+- `Select a target directory to preview file conflicts`（动态强候选、源码同文字面量）
+
 #### `Simplified`（1）
 
-- `Simplified Chinese`（动态弱候选、源码同文字面量）
+- `Simplified Chinese`（源码同文字面量）
 
-#### `Skipped`（1）
+#### `Task`（1）
 
-- `Skipped`（源码同文字面量）
+- `Task`（源码同文字面量）
 
-#### `The`（1）
+#### `The`（4）
 
 - `The same torrent exists in the target directory with a different file selection.`（动态强候选、源码同文字面量）
+- `The target directory is invalid`（动态强候选、源码同文字面量）
+- `The target directory is not allowed`（动态强候选、源码同文字面量）
+- `The target directory must be an absolute path`（动态强候选、源码同文字面量）
 
 #### `Tray`（1）
 
@@ -910,28 +553,46 @@ pnpm run i18n:usage
 
 - `URL`（动态弱候选、源码同文字面量）
 
+#### `hour`（1）
+
+- `{0} hour`（源码同文字面量）
+
+#### `hours`（1）
+
+- `{0} hours`（源码同文字面量）
+
+#### `minute`（1）
+
+- `{0} minute`（源码同文字面量）
+
+#### `minutes`（1）
+
+- `{0} minutes`（源码同文字面量）
+
 ## 6. 静态使用模块分布
 
 | 模块 | 引用 key 数 | 引用点 |
 | --- | --- | --- |
+| commands | 8 | 12 |
 | components | 2 | 2 |
-| components/AddTaskDialog | 117 | 153 |
+| components/AddTaskDialog | 141 | 183 |
 | components/EngineDiagnosticsDialog | 40 | 61 |
 | components/Shell | 3 | 3 |
-| components/Sidebar | 15 | 16 |
+| components/Sidebar | 16 | 17 |
 | components/WindowDrop | 4 | 4 |
 | components/ui | 7 | 7 |
 | i18n | 3 | 3 |
-| onboarding | 15 | 16 |
-| pages/CreateTorrent | 31 | 33 |
-| pages/Dashboard | 121 | 150 |
-| pages/Downloads | 438 | 645 |
-| pages/Integration | 138 | 162 |
-| pages/Notifications | 26 | 51 |
-| pages/Plugins | 207 | 320 |
-| pages/Settings | 524 | 603 |
-| pages/Trackers | 75 | 91 |
+| onboarding | 16 | 17 |
+| pages/CreateTorrent | 34 | 37 |
+| pages/Dashboard | 124 | 155 |
+| pages/Downloads | 489 | 728 |
+| pages/Integration | 168 | 204 |
+| pages/Notifications | 26 | 52 |
+| pages/Plugins | 225 | 342 |
+| pages/Settings | 578 | 667 |
+| pages/Trackers | 77 | 94 |
 | providers | 1 | 1 |
+| shared/download | 36 | 36 |
 
 ## 7. 风险说明
 
@@ -943,8 +604,8 @@ pnpm run i18n:usage
 
 ## 8. 仍缺的清理动作
 
-1. 人工复核 `5.1` 中 144 个无证据 key：先在 `src/renderer`、`src/server/web` 和文档中全文检索 key 文本，确认无运行时数据或模板拼接后再进入删除评审。
-2. 逐条处理 `3` 中 2 个待人工确认动态用法：能改为显式 key 的改为显式 key，能收敛到常量表的补充类型约束，并重新运行本报告。
-3. 处理 `4` 中 25 个生产 `t()` 未登记字面量，确认是补字典还是修正调用。
+1. 人工复核 `5.1` 中 0 个无证据 key：先在 `src/renderer`、`src/server/web` 和文档中全文检索 key 文本，确认无运行时数据或模板拼接后再进入删除评审。
+2. 逐条处理 `3` 中 7 个待人工确认动态用法：能改为显式 key 的改为显式 key，能收敛到常量表的补充类型约束，并重新运行本报告。
+3. 处理 `4` 中 0 个生产 `t()` 未登记字面量，确认是补字典还是修正调用。
 4. 清理候选明确后，按前缀分组分批删除，并确认 `messages.en.ts` 的自动派生仍正常；每批删除后重新运行 `pnpm run i18n:usage`，确认覆盖率与未使用清单稳定。
-5. 不要依据本报告直接批量删除字典 key；本次任务只产出工具与报告，未修改业务代码、字典或 backlog。
+5. 不要依据本报告直接批量删除字典 key；删除或重命名后必须重新运行本报告，确认覆盖率与未使用清单稳定。

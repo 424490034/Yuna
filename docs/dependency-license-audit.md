@@ -1,8 +1,8 @@
 # 第三方依赖与许可证巡检报告
 
 > 对应任务：`DC-MIG-120` 第三方依赖与许可证巡检。
-> 审计日期：2026-11-18。
-> 审计范围：`pnpm-lock.yaml` 中根包与 `packages/dsh-bridge` 的生产依赖闭包；不包含 devDependencies、Electron 运行时、随包二进制、Docker 基础镜像与系统包。Docker 系统包由 `deploy/nas/generate-sbom.mjs` 在镜像构建时单独生成 SBOM，覆盖说明见 `docs/download-center-release.md` 的「2.6 SBOM 覆盖矩阵」与「3.5 系统包 SBOM 生成边界」。
+> 审计日期：2026-11-19（2026-11-20 验收复跑结果一致：critical 0 / high 0 / moderate 23 / low 2，生产闭包 933、体积 2017.22 MB、重复依赖 85 组）。
+> 审计范围：`pnpm-lock.yaml` 中根包与 `packages/dsh-bridge` 的生产依赖闭包；Docker 运行期清单在 2.3 单独审计。不包含 devDependencies、Electron 运行时、随包二进制、Docker 基础镜像与系统包。Docker 系统包由 `deploy/nas/generate-sbom.mjs` 在镜像构建时单独生成 SBOM，覆盖说明见 `docs/download-center-release.md` 的「2.6 SBOM 覆盖矩阵」与「3.5 系统包 SBOM 生成边界」。
 
 ## 1. 审计环境
 
@@ -24,14 +24,18 @@
 | 级别 | 数量 |
 | --- | --- |
 | critical | 0 |
-| high | 1 |
+| high | 0 |
 | moderate | 23 |
 | low | 2 |
-| 合计 | 26 |
+| 合计 | 25 |
 
-审计元数据：生产依赖总数 936，devDependencies 0。
+审计元数据：生产依赖总数 936，devDependencies 0。本次必须显式指定官方 registry，镜像源不提供 audit 端点：
 
-### 2.1 高危（阻断发布）
+```powershell
+pnpm audit --prod --registry https://registry.npmjs.org
+```
+
+### 2.1 高危状态（已解除）
 
 | 项目 | 内容 |
 | --- | --- |
@@ -40,16 +44,18 @@
 | 受影响版本 | `<=4.0.7` |
 | 当前命中版本 | `picomatch@2.3.2` |
 | 依赖路径 | `. > globby@16.2.1 > fast-glob@3.3.3 > micromatch@4.0.8 > picomatch@2.3.2` |
-| CVSS | 7.5 |
-| 官方修复版本 | 无；审计返回 `patched_versions: <0.0.0`，截至审计日 registry 最新版本仍为 `4.0.7` |
+| 上游状态 | 公告已于 2026-11-18T15:38:56Z 撤销（OSV/GHSA 均为 `withdrawn`） |
+| 当前审计结果 | 官方 registry 不再返回该高危项，`critical=0`、`high=0` |
+| 最新版本 | 截至审计日 registry 最新版本仍为 `4.0.7`，无可引用的修复版本 |
 
-暴露面：`globby` 仅在生产代码 `src/main/utils/ai/tools/openclaw/glob/tool.ts:100` 使用，`pattern` 来自模型工具入参，当前未对模式长度或嵌套复杂度做上限。恶意或异常模式可能触发 ReDoS，阻塞主进程。
+结论：该高危项由上游撤销解除，不需要修改 `pnpm-lock.yaml`，也不存在可通过升级消除的版本。为避免公告撤销后仍保留异常模式风险，生产调用侧新增了模式复杂度守卫（`src/main/utils/ai/tools/openclaw/glob/patternGuard.ts`），对超长模式、过多分组、过深嵌套和过多择一分支直接拒绝，并补充 Jest 回归。该守卫属于纵深防御，不改变依赖解析结果。
 
-修复建议：
+复核命令：
 
-1. 不自行升级依赖、不改 `pnpm-lock.yaml`；当前无可用的已修复版本。
-2. 跟踪上游 `picomatch` 修复；发布修复版本后，在 `pnpm.overrides` 中固定 `picomatch` 到修复版本并重新生成锁文件。
-3. 在修复前，若需要放行发布，应为 glob 模式增加长度/复杂度上限，或将 glob 执行放入可超时中断的隔离上下文；仅写“接受风险”不足以关闭发布门禁。
+```powershell
+pnpm why picomatch
+pnpm audit --prod --registry https://registry.npmjs.org
+```
 
 ### 2.2 中危与低危
 
@@ -66,11 +72,30 @@
 
 说明：`pnpm dedupe --check` 同时提示可将 `hono@4.12.27` 提升到 `4.13.19`、`@hono/node-server@1.19.14` 提升到 `1.19.19`、`qs@6.15.3` 提升到 `6.17.1`，与上述修复方向一致。本次未执行 `pnpm dedupe`，锁文件保持不变。
 
+### 2.3 Docker 运行期清单独立审计
+
+Docker 运行镜像使用 `deploy/nas/server-dependencies.json` 与 `deploy/nas/server-runtime-lock.yaml` 作为独立的运行期闭包。本次将该清单中的 `lodash` 从 `4.17.23` 提升到 `4.18.1`，并通过 `pnpm.overrides` 将 `qs` 固定到 `6.17.1`：
+
+```powershell
+$tmp = Join-Path $env:TEMP 'yuna-headless-runtime-audit'
+Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $tmp | Out-Null
+Copy-Item deploy/nas/server-dependencies.json "$tmp/package.json"
+Copy-Item deploy/nas/server-runtime-lock.yaml "$tmp/pnpm-lock.yaml"
+Push-Location $tmp
+pnpm install --prod --frozen-lockfile --ignore-workspace
+pnpm audit --prod --registry https://registry.npmjs.org
+Pop-Location
+```
+
+结果：`No known vulnerabilities found`。运行期闭包包含 16 个直接依赖，安装闭包共 129 个包。
+
 ## 3. 许可证清单
 
 ### 3.1 统计口径
 
 - 生产依赖闭包：933 个包标识（含 workspace 生产依赖与可选依赖）。
+- 依赖层级：直接依赖 216 个、传递依赖 717 个、workspace 导入器 2 个（根包与 `packages/dsh-bridge`）。
 - 已检查安装包：905 个。
 - 未安装：28 个，均为当前平台未安装的跨平台可选二进制（`@img/sharp-*`、`@koromix/koffi-*`、`@napi-rs/canvas-*` 等）。
 - 安装体积：2017.22 MB（包含所有平台可选二进制，不等于安装包体积）。
@@ -184,11 +209,11 @@
 
 | 风险 | 当前状态 | 结论 |
 | --- | --- | --- |
-| `picomatch` 高危 ReDoS | 无上游修复版本；`globby` 入参来自模型工具 | 未接受；阻断 DC-MIG-120 核销与发布门禁 |
+| `picomatch` 公告 GHSA-fc5q-39xc-vjpf | 上游已于 2026-11-18T15:38:56Z 撤销；官方 registry 审计不再返回高危 | 已解除，不修改锁文件；生产调用侧保留模式复杂度守卫作为纵深防御 |
 | 中危依赖（`uuid`、`hono`、`@hono/node-server`、`@opentelemetry/core`、`qs`、`morgan`、`smol-toml`） | 均有修复版本，但涉及直接依赖主版本升级或 overrides | 沿用既有安全策略“按发布节奏升级”；本次不升级、不改锁，发布前需确认是否接受 |
 | `buffers` 许可证缺失 | 传递依赖，包内无 LICENSE | 需人工补充来源与许可证声明；不构成高危漏洞 |
 | Node 版本低于 engines 要求 | 本次 `v24.13.0`，要求 `>=24.15.0` | 正式复跑与发布需切换到 Node `24.15.0+` |
-| `pnpm licenses list --prod` 失败 | 当前 store 缺少 `xlsx` tarball 索引，报 `ERR_PNPM_MISSING_PACKAGE_INDEX_FILE` | 工具环境问题；使用本报告脚本或干净安装后复跑，不影响运行时 |
+| `pnpm licenses list --prod` 失败 | 当前 store 缺少 `xlsx` tarball 索引，报 `ERR_PNPM_MISSING_PACKAGE_INDEX_FILE` | 工具环境问题；`pnpm run sbom` 已回退扫描已安装生产依赖并成功生成 SBOM，许可证巡检仍使用本报告脚本；不影响运行时 |
 
 ## 6. 复跑命令
 
@@ -197,10 +222,16 @@
 node -v
 pnpm -v
 
-# 生产依赖漏洞审计；存在 critical/high 时退出码为 1
+# 生产依赖漏洞审计；脚本内部显式使用官方 registry，存在 critical/high 时退出码为 1
 pnpm run security:audit
 
-# 许可证、异常许可证、重复版本与体积巡检
+# 直接核对官方 registry 的高危状态（镜像源 audit 端点不可用）
+pnpm audit --prod --registry https://registry.npmjs.org
+
+# 核对公告状态与生产依赖路径
+pnpm why picomatch
+
+# 许可证、异常许可证、依赖层级、重复版本与体积巡检
 pnpm run deps:license-audit
 
 # 需要归档到 build/security 时
@@ -215,13 +246,13 @@ pnpm dedupe --check
 
 审计产物：
 
-- `build/security/audit.json`：`pnpm audit --prod` 原始 JSON。
+- `build/security/audit.json`：`pnpm audit --prod --registry https://registry.npmjs.org` 原始 JSON。
 - `build/security/audit-summary.md`：漏洞计数与 critical/high 摘要。
 - `build/security/dependency-license-audit.md`：按需生成，不随仓库提交。
 
 ## 7. 结论
 
-- 生产依赖存在 1 个高危：`picomatch@2.3.2`（路径经 `globby`），当前无上游修复版本，需先加运行时限流/模式约束或等待上游修复，不能直接核销 `DC-MIG-120`。
+- 官方 registry 生产审计当前为 `critical=0`、`high=0`；`picomatch@2.3.2` 对应公告 GHSA-fc5q-39xc-vjpf 已于 2026-11-18T15:38:56Z 由上游撤销，依赖路径未变、锁文件未改。
 - 23 个中危与 2 个低危均有修复版本，但涉及直接依赖升级或 `pnpm.overrides`，本次按要求未修改依赖与锁文件。
 - 许可证以 MIT/Apache-2.0/ISC/BSD 为主；需关注 `sharp-libvips` 的 LGPL 声明与 `buffers` 的许可证缺失。
-- 重复版本与体积风险集中在 `onnxruntime-*`、`@napi-rs/canvas` 与旧版传递依赖，需在后续依赖治理中收敛。
+- 依赖层级为直接 216、传递 717、workspace 导入器 2；重复版本 85 组，体积约 2017.22 MB，风险集中在 `onnxruntime-*`、`@napi-rs/canvas` 与旧版传递依赖，需在后续依赖治理中收敛。

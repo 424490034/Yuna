@@ -16,9 +16,9 @@ export const DownloaderTheme = {
   /** 标题栏高度 */
   headerHeight: '56px',
   /** 列表行高 */
-  rowHeight: '36px',
+  rowHeight: '42px',
   /** 列表表头高度 */
-  tableHeaderHeight: '36px',
+  tableHeaderHeight: '42px',
   /** 字号 */
   fontSize: {
     micro: '10px',
@@ -92,7 +92,7 @@ export const DownloaderGlobalStyle = createGlobalStyle`
     background: var(--dl-background);
   }
 
-  body[data-theme='dark'] .download-center-root,
+  body[data-theme='dark'] .download-center-root:not([data-theme]),
   .download-center-root[data-theme='dark'] {
     --dl-background: oklch(0.145 0 0);
     --dl-foreground: oklch(0.985 0 0);
@@ -152,6 +152,38 @@ export const DownloaderGlobalStyle = createGlobalStyle`
     --dl-accent-contrast: oklch(1 0 0);
   }
 
+  @keyframes dl-speed-shimmer {
+    0% {
+      background-position: 0% 50%;
+    }
+
+    100% {
+      background-position: 200% 50%;
+    }
+  }
+
+  .download-center-root[data-speed-effect='true'] .dl-speed-value {
+    background-image: linear-gradient(
+      90deg,
+      var(--dl-muted-foreground),
+      var(--dl-accent-strong),
+      var(--dl-muted-foreground)
+    );
+    background-size: 200% 100%;
+    background-clip: text;
+    color: transparent;
+    -webkit-background-clip: text;
+    animation: dl-speed-shimmer 2.4s linear infinite;
+  }
+
+  .download-center-root[data-speed-effect='true'][data-reduce-motion='true']
+    .dl-speed-value {
+    animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentcolor;
+  }
+
   .download-center-root[data-reduce-motion='true'] *,
   .download-center-root[data-reduce-motion='true'] *::before,
   .download-center-root[data-reduce-motion='true'] *::after {
@@ -169,6 +201,13 @@ export const DownloaderGlobalStyle = createGlobalStyle`
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
+    }
+
+    .download-center-root[data-speed-effect='true'] .dl-speed-value {
+      animation: none;
+      background: none;
+      color: inherit;
+      -webkit-text-fill-color: currentcolor;
     }
   }
 

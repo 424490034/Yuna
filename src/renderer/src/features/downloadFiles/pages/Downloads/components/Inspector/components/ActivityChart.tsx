@@ -22,6 +22,7 @@ const Summary = styled.div`
   justify-content: space-between;
   gap: 12px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -30,7 +31,7 @@ const RangeBar = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 `;
 
@@ -38,13 +39,13 @@ const RangeBar = styled.div`
 const RangeGroup = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 `;
 
 /** 范围按钮 */
 const RangeButton = styled.button<{ $active: boolean }>`
-  height: 24px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: 4px;
   cursor: pointer;
   font-size: ${DownloaderTheme.fontSize.tiny};

@@ -1,5 +1,9 @@
 import { BridgeError } from './errors';
-import { assertExtensionOrigin, isValidExtensionId } from './security';
+import {
+  assertExtensionOrigin,
+  isFirefoxSourceUuid,
+  isValidExtensionId,
+} from './security';
 import type { BridgeBrowser } from './types';
 
 /** 本地桥受信扩展 ID 环境变量 */
@@ -47,6 +51,15 @@ export const isTrustedExtensionId = (
 ): boolean => {
   if (!trusted || trusted.length === 0) {
     return isValidExtensionId(browser, extensionId);
+  }
+  if (browser === 'firefox') {
+    // 清单 ID 只服务于原生消息白名单，无法与 moz-extension 来源 UUID 对应；
+    // 未配置 UUID 时回退到来源 UUID 格式校验，配置后按 UUID 严格匹配。
+    const uuidEntries = trusted.filter(isFirefoxSourceUuid);
+    if (uuidEntries.length === 0) {
+      return isFirefoxSourceUuid(extensionId);
+    }
+    return uuidEntries.includes(extensionId);
   }
   return trusted.includes(extensionId);
 };

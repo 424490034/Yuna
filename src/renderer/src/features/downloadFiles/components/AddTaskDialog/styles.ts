@@ -6,8 +6,8 @@ export const Head = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 44px;
-  padding: 0 12px 0 16px;
+  height: 52px;
+  padding: 0 16px 0 20px;
   border-bottom: 1px solid var(--dl-border);
 `;
 
@@ -22,10 +22,10 @@ export const CloseButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-muted-foreground);
   cursor: pointer;
@@ -41,8 +41,8 @@ export const CloseButton = styled.button`
   }
 
   & > svg {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
   }
 `;
 
@@ -50,11 +50,11 @@ export const CloseButton = styled.button`
 export const Body = styled.div<{ $window?: boolean }>`
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: ${(props) => (props.$window ? 'none' : '420px')};
+  gap: 16px;
+  max-height: ${(props) => (props.$window ? 'none' : '460px')};
   flex: ${(props) => (props.$window ? '1 1 auto' : '0 1 auto')};
   min-height: 0;
-  padding: 16px;
+  padding: 20px;
   overflow: auto;
 `;
 
@@ -74,8 +74,8 @@ export const Footer = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 16px;
+  padding: 16px 20px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -83,7 +83,7 @@ export const Footer = styled.div`
 export const FooterActions = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 提示 */
@@ -95,11 +95,12 @@ export const Hint = styled.span`
 /** 高级开关 */
 export const AdvancedToggle = styled.button`
   align-self: flex-start;
-  padding: 0;
+  padding: 2px 0;
   border: none;
   background: transparent;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
   cursor: pointer;
 
   &:hover {
@@ -113,10 +114,10 @@ export const FilePicker = styled.label`
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 150px;
+  gap: 10px;
+  height: 170px;
   border: 2px dashed var(--dl-border);
-  border-radius: 8px;
+  border-radius: 10px;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.body};
   cursor: pointer;
@@ -140,14 +141,14 @@ export const HiddenInput = styled.input`
 export const TorrentList = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 种子条目 */
 export const TorrentEntryCard = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 `;
 
 /** 种子条目头部 */
@@ -155,7 +156,7 @@ export const TorrentEntryHead = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 种子文件名 */
@@ -173,11 +174,11 @@ export const RemoveTorrentButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   flex-shrink: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-destructive);
   cursor: pointer;
@@ -196,12 +197,13 @@ export const RemoveTorrentButton = styled.button`
 export const Field = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 `;
 
 /** 字段标签 */
 export const FieldLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -209,8 +211,8 @@ export const FieldLabel = styled.span`
 export const DiagnosticPanel = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 40%, transparent);
@@ -220,8 +222,9 @@ export const DiagnosticPanel = styled.div`
 export const DiagnosticSummary = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -230,7 +233,7 @@ export const DiagnosticRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 诊断行号 */
@@ -246,6 +249,7 @@ export const DiagnosticReason = styled.span`
   flex: 1;
   min-width: 0;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-foreground);
 `;
 
@@ -254,8 +258,8 @@ export const ClipboardRow = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 6px 10px;
+  gap: 16px;
+  padding: 10px 12px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 45%, transparent);
 `;
@@ -263,19 +267,20 @@ export const ClipboardRow = styled.div`
 /** 剪贴板自动填充标签 */
 export const ClipboardLabel = styled.label`
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
   cursor: pointer;
 `;
 
 /** 提交错误提示 */
 export const SubmissionError = styled.div`
-  padding: 6px 10px;
+  padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--dl-destructive) 45%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-destructive) 8%, transparent);
   color: var(--dl-destructive);
   font-size: ${DownloaderTheme.fontSize.small};
-  line-height: 1.5;
+  line-height: 1.6;
   white-space: pre-wrap;
 `;
 
@@ -283,7 +288,7 @@ export const SubmissionError = styled.div`
 export const ConflictBody = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 `;
 
 /** 冲突序号 */
@@ -312,7 +317,7 @@ export const ConflictActions = styled.div`
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 对话框说明文本 */
@@ -331,6 +336,7 @@ export const DiagnosticPreview = styled.code`
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: ${DownloaderTheme.fontSize.micro};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -338,8 +344,8 @@ export const DiagnosticPreview = styled.code`
 export const PreflightPanel = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 35%, transparent);
@@ -349,7 +355,7 @@ export const PreflightPanel = styled.div`
 export const PreflightCard = styled.div<{ $dimmed?: boolean }>`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   opacity: ${(props) => (props.$dimmed ? 0.6 : 1)};
 `;
 
@@ -358,8 +364,9 @@ export const PreflightHeader = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -373,8 +380,9 @@ export const PreflightLine = styled.span`
 export const PreflightMetaRow = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -401,18 +409,19 @@ export const PreflightSource = styled.code`
 export const PreflightField = styled.label`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
 /** 预检文件名输入 */
 export const PreflightInput = styled.input`
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--dl-input);
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
@@ -427,16 +436,17 @@ export const PreflightInput = styled.input`
 export const PreflightConflict = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 6px 8px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--dl-destructive) 45%, transparent);
-  border-radius: 6px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--dl-destructive) 8%, transparent);
 `;
 
 /** 冲突说明 */
 export const PreflightConflictText = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-destructive);
   word-break: break-all;
 `;
@@ -445,5 +455,5 @@ export const PreflightConflictText = styled.span`
 export const PreflightActions = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 `;

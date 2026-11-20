@@ -5,15 +5,15 @@ import { DownloaderTheme } from '../../styles/tokens';
 export const StructuredRoot = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 `;
 
 /** 单行容器 */
 export const StructuredRow = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 30px;
+  grid-template-columns: minmax(0, 1fr) 34px;
   align-items: start;
-  gap: 6px;
+  gap: 8px;
 `;
 
 /** 删除行按钮 */
@@ -21,10 +21,10 @@ export const StructuredRemoveButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border: 1px solid var(--dl-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-destructive);
   cursor: pointer;
@@ -49,13 +49,14 @@ export const StructuredAddButton = styled.button`
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: 8px;
+  padding: 6px 10px;
   border: 1px dashed var(--dl-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   cursor: pointer;
 
   &:hover:not(:disabled) {
@@ -78,12 +79,13 @@ export const StructuredAddButton = styled.button`
 export const StructuredErrorText = styled.span`
   grid-column: 1 / -1;
   font-size: ${DownloaderTheme.fontSize.tiny};
-  line-height: 1.4;
+  line-height: 1.6;
   color: var(--dl-destructive);
 `;
 
 /** 空状态提示 */
 export const StructuredEmptyHint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;

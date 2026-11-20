@@ -14,16 +14,23 @@ export const ClearNotificationsDialog: React.FC<
   open,
   count,
   loading,
+  error,
   onConfirm,
   onCancel,
 }: ClearNotificationsDialogProps) => {
+  // 基础说明与失败信息
+  const content = error
+    ? `${t('Clear all {0} notifications? This cannot be undone.', {
+        '0': count,
+      })} ${error}`
+    : t('Clear all {0} notifications? This cannot be undone.', {
+        '0': count,
+      });
   return (
     <ConfirmDialog
       open={open}
       title={t('Clear notifications')}
-      content={t('Clear all {0} notifications? This cannot be undone.', {
-        '0': count,
-      })}
+      content={content}
       danger
       loading={loading}
       onConfirm={onConfirm}

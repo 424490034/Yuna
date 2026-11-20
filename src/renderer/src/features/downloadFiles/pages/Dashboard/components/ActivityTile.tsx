@@ -223,6 +223,7 @@ export const ActivityTile: React.FC<ActivityTileProps> = ({
     <DashboardTile
       label={t('Activity')}
       compact={compact}
+      scrollable
       action={
         <LinkButton type="button" onClick={openDownloads}>
           {t('View all')}

@@ -11,31 +11,36 @@ Safari 不在本发布链路内：本目录不生成 Xcode 工程与 App Store �
 ```bash
 pnpm run build:extension-secure   # 生成 vendor/secure-bridge.js（IIFE）
 pnpm run package:extension        # 生成目录、zip、SHA-256 与文件清单
+pnpm run verify:extension         # 连续两次打包并校验可复现与干净加载目录
 ```
 
 打包脚本内置步骤：
 
 1. 先执行安全桥构建，缺失产物时直接失败。
-2. 复制 `icons/`、`src/`、`shared/`、`vendor/` 与对应 `manifest.json` 到 `dist-download-extension/chrome`、`dist-download-extension/firefox`。
-3. 生成 `yuna-download-extension-chrome-<版本>.zip`、`yuna-download-extension-firefox-<版本>.zip`。
-4. 校验清单可解析、版本一致、清单引用文件齐全、Chrome/Firefox 差异正确、zip 条目与文件清单一致。
-5. 输出包大小、SHA-256、逐文件清单，并写入 `build-report.json`、`SHA256SUMS.txt`。
+2. 复制 `icons/`、`src/`、`shared/`、`vendor/` 与对应 `manifest.json` 到 `dist-download-extension/chrome`、`dist-download-extension/edge`、`dist-download-extension/firefox`。
+3. 生成 `yuna-download-extension-chrome-<版本>.zip`、`yuna-download-extension-edge-<版本>.zip`、`yuna-download-extension-firefox-<版本>.zip`。
+4. 校验清单可解析、版本一致、固定扩展 ID 与 `extension-id.json` 一致、清单引用文件齐全、Chrome/Edge/Firefox 差异正确、zip 条目与文件清单一致。
+5. 输出包大小、SHA-256、逐文件清单，并写入 `build-report.json`、`version.json`、`SHA256SUMS.txt` 与 `INSTALL.md`。
 
 产物目录示例：
 
 ```
 dist-download-extension/
 ├── chrome/                                   # 可侧载目录
+├── edge/                                     # 可侧载目录
 ├── firefox/                                  # 可侧载目录
 ├── yuna-download-extension-chrome-0.0.3.zip
+├── yuna-download-extension-edge-0.0.3.zip
 ├── yuna-download-extension-firefox-0.0.3.zip
+├── INSTALL.md                                # 侧载、固定 ID 与原生主机绑定说明
+├── version.json                              # 版本与三浏览器产物索引
 ├── SHA256SUMS.txt
 └── build-report.json
 ```
 
-zip 包固定使用 1980-01-01 作为条目时间戳并按路径排序，同一份源码重复打包得到相同字节内容；`SHA256SUMS.txt` 与 `build-report.json` 也只在源码变化时改变。
+每个可侧载目录包含 `manifest.json` 与 `extension-id.json`，`extension-id.json` 记录该形态的固定扩展 ID 与原生主机名。zip 包固定使用 1980-01-01 作为条目时间戳并按码点排序，同一份源码重复打包得到相同字节内容；`SHA256SUMS.txt`、`version.json` 与 `build-report.json` 也只在源码变化时改变。
 
-测试文件、临时文件、源清单副本（`manifest.chrome.json` / `manifest.firefox.json`）、README 与发布说明均不会进入产物。
+测试文件、临时文件、源清单副本（`manifest.chrome.json` / `manifest.firefox.json`）、README 与发布说明均不会进入产物；`verify:extension` 会检查干净目录只含 `manifest.json`、`extension-id.json` 与 `icons/`、`src/`、`shared/`、`vendor/`。
 
 `--help` 仅打印用法并以 0 退出；任何校验失败都会打印原因并以非 0 退出。
 
@@ -50,8 +55,11 @@ zip 包固定使用 1980-01-01 作为条目时间戳并按路径排序，同一�
 | Firefox 扩展 | `0.0.3` | `manifest.firefox.json` |
 | Firefox 附加组件 ID | `download-bridge@yuna.local` | `manifest.firefox.json` 的 `browser_specific_settings.gecko.id` |
 | 原生消息主机名 | `com.yuna.download_host` | 由应用侧安装器写入 |
-| Chrome/Edge 扩展 ID | 待补 | 商店审核通过或固定解包路径后确定 |
+| Chrome 扩展 ID | `ogfemejcaejnmpkidbcjefgehddmfndh` | `manifest.chrome.json` 的 `key` 固定 |
+| Edge 扩展 ID | `ogfemejcaejnmpkidbcjefgehddmfndh` | 与 Chrome 共用 `manifest.chrome.json` 的 `key` |
 | Firefox 签名版本 | 待补 | AMO 签名后确定 |
+
+Chrome/Edge 的固定 ID 由 `manifest.chrome.json` 中的 RSA 公钥推导，登记在 `extension-id.json`；打包脚本会重新推导并比对，不一致时直接失败。商店审核通过后以商店条目为准，但侧载、内部解包和 E2E 使用同一个固定 ID。
 
 升级版本时同时修改 `package.json` 与两个清单文件，再执行打包；只改一处会被版本校验拦下。
 
@@ -63,8 +71,9 @@ zip 包固定使用 1980-01-01 作为条目时间戳并按路径排序，同一�
 
 | 文件 | SHA-256 |
 | --- | --- |
-| `yuna-download-extension-chrome-0.0.3.zip` | `1f0d1bdb7e870d7678e6dc90a51197353c107f588b1884c465146a6f43860bed` |
-| `yuna-download-extension-firefox-0.0.3.zip` | `9a9adca8e6e3126e4ba519ba43ae71e5da1ba9b9abaed15605d0a88956e8d751` |
+| `yuna-download-extension-chrome-0.0.3.zip` | `43b88f088240d00339208e1d7d3088f39422217dfe22b07a373304c116e82c82` |
+| `yuna-download-extension-edge-0.0.3.zip` | `dc7718563c4f5f36bf80d749ba273077f07eeefabecb30f9ed8b6e57d33d31b0` |
+| `yuna-download-extension-firefox-0.0.3.zip` | `d1c5c170d290764fe2d2e110f9d1a059b8476a8741c1df22c4d36f0b7de87f73` |
 
 校验命令：
 
@@ -84,9 +93,10 @@ sha256sum -c dist-download-extension/SHA256SUMS.txt
 
 1. 执行 `pnpm run package:extension`，确认校验通过。
 2. Chrome 打开 `chrome://extensions`，Edge 打开 `edge://extensions`，启用“开发者模式”。
-3. 选择“加载已解压的扩展程序”，指向 `dist-download-extension/chrome`（目录内已包含 `manifest.json`）。
-4. 在 Yuna 下载中心「扩展集成」生成配对码，打开扩展弹窗完成配对；若使用原生消息主机，先在应用侧安装主机并填写该浏览器当前显示的扩展 ID。
-5. 未签名侧载适合内部验证；解包扩展 ID 与路径相关，移动目录后会变化，需要重新绑定原生主机。
+3. 选择“加载已解压的扩展程序”，指向 `dist-download-extension/chrome` 或 `dist-download-extension/edge`（目录内已包含 `manifest.json`）。
+4. 在扩展管理页核对显示 ID 为 `ogfemejcaejnmpkidbcjefgehddmfndh`；不一致时以 `dist-download-extension/INSTALL.md` 与 `extension-id.json` 为准并停止发布。
+5. 在 Yuna 下载中心「扩展集成」生成配对码，打开扩展弹窗完成配对；若使用原生消息主机，先在应用侧安装主机并填写上述固定扩展 ID。
+6. 固定 ID 由清单公钥决定，移动解包目录或更换机器后保持不变；商店版本以商店条目 ID 为准。
 
 ## Chrome / Edge 商店提交
 
@@ -117,17 +127,16 @@ sha256sum -c dist-download-extension/SHA256SUMS.txt
 4. 说明扩展需配合桌面应用的原生消息主机使用，并列出 `downloads`、`webRequestBlocking`、`nativeMessaging` 等权限用途。
 5. 签名通过后记录签名版本与哈希，并按 AMO 要求选择分发方式（推荐 unlisted 或 self-distribution，视实际渠道而定）。
 
-## 原生主机 ID 绑定待办
+## 原生主机 ID 绑定
 
-扩展已在 `shared/native-client.js` 中固定主机名 `com.yuna.download_host`，主机侧只接受清单登记的扩展来源。以下信息必须由发布流程补齐，禁止在仓库内写入占位或伪造 ID：
+扩展已在 `shared/native-client.js` 中固定主机名 `com.yuna.download_host`，主机侧只接受清单登记的扩展来源。
 
-- [ ] Chrome/Edge：商店条目审核通过后取得扩展 ID，写入原生主机清单的 `allowed_origins`（`chrome-extension://<扩展 ID>/`）。
-- [ ] Chrome/Edge：若走内部侧载，固定解包路径后读取 `chrome://extensions` 显示的 ID，再写入 `allowed_origins`；路径变化需重新绑定。
-- [ ] Firefox：原生主机清单的 `allowed_extensions` 使用 `download-bridge@yuna.local`。
-- [ ] 应用侧安装器在安装原生主机时校验来源清单与令牌，不内置任何商店 ID。
-- [ ] 商店条目 ID、AMO 签名版本、隐私政策地址与商店截图在提交时补齐并记录到发布记录中。
+- Chrome/Edge：使用固定 ID `ogfemejcaejnmpkidbcjefgehddmfndh`，原生主机清单写入 `allowed_origins: ["chrome-extension://ogfemejcaejnmpkidbcjefgehddmfndh/"]`。
+- Firefox：原生主机清单的 `allowed_extensions` 使用 `download-bridge@yuna.local`。
+- 应用侧安装器在安装原生主机时校验来源清单与令牌，不内置商店 ID；侧载与外部分发沿用固定 ID。
+- 商店条目 ID、AMO 签名版本、隐私政策地址与商店截图在提交时补齐并记录到发布记录中；商店审核通过后以商店条目 ID 为准。
 
-缺少上述信息时扩展仍可通过 HTTP/WS 回环桥使用，但原生消息通道不可用。
+缺少原生主机登记时扩展仍可通过 HTTP/WS 回环桥使用，但原生消息通道不可用。
 
 ## E2E 前置条件
 
@@ -143,17 +152,28 @@ pnpm test:e2e:extension
 - 测试会拉起 `pnpm start:debug:extension`（CDP 9224 / Inspector 9231，用户数据目录位于 `node_modules/.cache`）。
 - 本地桥需要允许私网与回环地址：`YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE=1`。
 - 可选开关：`YUNA_E2E_EXTENSION_BROWSERS=chromium,edge,firefox`、`YUNA_E2E_HEADLESS=1`、`YUNA_E2E_NATIVE_HOST=1`（启用原生主机安装/卸载功能腿）、`YUNA_E2E_SCENARIOS=<场景 ID>`。
-- E2E 使用 `resources/download-extension` 源码暂存目录，而非 `dist-download-extension` 的 zip；发布前还需对 zip 做一次真实侧载冒烟。
+- 默认从 `resources/download-extension` 源码暂存；`pnpm run test:e2e:extension:packaged`（等价 `--packaged` 或 `YUNA_E2E_EXTENSION_PACKAGE=1`）会先执行 `package:extension`，再从 `dist-download-extension` 的干净目录加载，并核对浏览器实际扩展 ID 与固定 ID 一致。
+- 发布前使用 `pnpm run verify:extension` 校验两次打包字节一致与干净加载目录，再对 zip 做一次真实侧载冒烟。
 - 测试产物写入 `node_modules/.cache/yuna-e2e/`，失败时保留报告与证据。
 
 当前开发环境未安装浏览器，本轮未执行浏览器 E2E；发布前必须在具备浏览器的环境补跑，并额外验证侧载 zip、原生主机绑定与配对流程。
 
 ## 发布前检查清单
 
-- [ ] `pnpm run build:extension-secure` 通过，`vendor/secure-bridge.js` 已更新。
-- [ ] `pnpm run package:extension` 通过，版本与 `package.json` 一致。
-- [ ] `dist-download-extension/SHA256SUMS.txt` 与 `build-report.json` 已归档到发布记录。
-- [ ] 两个 zip 均完成真实侧载冒烟（Chrome、Edge、Firefox）。
-- [ ] 原生主机 `allowed_origins` / `allowed_extensions` 与实际扩展 ID 一致。
+- [x] `pnpm run build:extension-secure` 通过，`vendor/secure-bridge.js` 已更新。
+- [x] `pnpm run package:extension` 通过，版本与 `package.json` 一致。
+- [x] `pnpm run verify:extension` 通过，两次打包 SHA-256 一致且加载目录干净。
+- [x] `dist-download-extension/SHA256SUMS.txt`、`version.json`、`build-report.json` 与 `INSTALL.md` 已归档到发布记录。
+- [ ] 三个 zip 均完成真实侧载冒烟（Chrome、Edge、Firefox）。
+- [ ] 原生主机 `allowed_origins` / `allowed_extensions` 与固定扩展 ID 一致（Jest 已覆盖固定 ID 与来源绑定，未实机安装）。
 - [ ] 商店截图、隐私说明、权限理由、隐私政策地址已准备（凭据不入库）。
 - [ ] `pnpm test:e2e:extension` 在具备浏览器的环境通过。
+
+## 本机验收记录（2026-11-20）
+
+- `pnpm run package:extension` 与 `pnpm run verify:extension` 通过；两次独立打包 SHA-256 一致：
+  - Chrome：`43b88f088240d00339208e1d7d3088f39422217dfe22b07a373304c116e82c82`
+  - Edge：`dc7718563c4f5f36bf80d749ba273077f07eeefabecb30f9ed8b6e57d33d31b0`
+  - Firefox：`d1c5c170d290764fe2d2e110f9d1a059b8476a8741c1df22c4d36f0b7de87f73`
+- 固定扩展 ID：Chrome/Edge `ogfemejcaejnmpkidbcjefgehddmfndh`；Firefox `download-bridge@yuna.local`。
+- 扩展打包、原生主机身份/清单/安装、来源校验与提交通道 Jest 通过；真实浏览器安装与原生消息配对未执行。

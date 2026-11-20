@@ -58,12 +58,12 @@
 }
 
 .tab--active {
-  background: var(--accent);
+  background: var(--accent-strong);
   color: var(--on-accent);
 }
 
 .tab--active:hover {
-  background: var(--accent-strong);
+  background: var(--accent-deep);
   color: var(--on-accent);
 }
 
@@ -129,7 +129,7 @@
 }
 
 .cell-select {
-  width: 40px;
+  width: 48px;
   text-align: center;
 }
 
@@ -448,6 +448,7 @@
   position: relative;
   width: min(760px, 100%);
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -474,6 +475,7 @@
 .modal__body {
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .modal__message {
@@ -639,6 +641,13 @@
 .file-select__meta {
   color: var(--fg-muted);
   font-size: 11px;
+}
+
+.file-select__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 
 .inspector {
@@ -808,12 +817,18 @@
     gap: 2px;
   }
 
+  .file-select__item,
+  .media-merge__row {
+    min-height: var(--touch-target);
+  }
+
   .modal {
     padding: 8px;
   }
 
   .modal__panel {
     max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
   }
 }
 
@@ -872,6 +887,19 @@
     width: 100%;
   }
 
+  .recommendation-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recommendation-item__actions {
+    width: 100%;
+  }
+
+  .recommendation-item__actions button {
+    width: 100%;
+  }
+
   .input-row {
     flex-wrap: wrap;
   }
@@ -891,6 +919,7 @@
   .modal__panel {
     padding: 12px;
     max-height: calc(100vh - 8px);
+    max-height: calc(100dvh - 8px);
   }
 
   .modal__head {
@@ -903,6 +932,16 @@
 
   .modal__actions button {
     flex: 1 1 120px;
+  }
+}
+
+@media (max-height: 520px) {
+  .modal {
+    padding: 4px;
+  }
+
+  .modal__panel {
+    max-height: calc(100dvh - 8px);
   }
 }
 
@@ -1018,5 +1057,13 @@
 @media (max-width: 520px) {
   .media-merge__columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .media-merge__row {
+    min-height: var(--touch-target);
+  }
+
+  .media-merge__actions {
+    flex-wrap: wrap;
   }
 }

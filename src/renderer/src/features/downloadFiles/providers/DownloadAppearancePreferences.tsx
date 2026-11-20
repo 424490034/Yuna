@@ -4,27 +4,36 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useState,
   type ReactNode,
 } from 'react';
-import { useLoadPreferences } from '../../../apis/aria2/app';
+import { useLoadPreferences, useSavePreference } from '../../../apis/aria2/app';
 import { useI18n } from '../i18n';
+import { setByteUnitMode } from '../utils/byteUnits';
+import { setDateDisplayMode } from '../utils/dateDisplay';
 import {
-  setByteUnitMode,
-  type ByteUnitMode,
-} from '../utils/byteUnits';
+  DEFAULT_DOWNLOAD_APPEARANCE,
+  buildAppearancePreferences,
+  buildLegacyAppearanceUpdates,
+  hasAppearanceMigrationMarker,
+  markAppearanceMigrated,
+  readLegacyAppearance,
+  type AppearanceStorage,
+  type DownloadAppearancePreferences,
+} from './appearancePreferences';
 
-/** 强调色 */
-export type DownloadAccentColor = 'blue' | 'teal' | 'violet' | 'amber' | 'rose';
-
-/** 下载中心外观偏好 */
-export interface DownloadAppearancePreferences {
-  /** 减少动画 */
-  reduceMotion: boolean;
-  /** 字节单位制 */
-  byteUnits: ByteUnitMode;
-  /** 强调色 */
-  accentColor: DownloadAccentColor;
-}
+export type {
+  AppearanceThemeMode,
+  DownloadAccentColor,
+  DownloadAppearancePreferences,
+  ResolvedThemeScheme,
+} from './appearancePreferences';
+export {
+  DEFAULT_DOWNLOAD_APPEARANCE,
+  normalizeThemeMode,
+  resolveThemeScheme,
+} from './appearancePreferences';
 
 /** 外观上下文值 */
 interface DownloadAppearanceContextValue {
@@ -36,13 +45,6 @@ interface DownloadAppearanceContextValue {
   refresh: () => Promise<void>;
 }
 
-/** 默认外观偏好 */
-export const DEFAULT_DOWNLOAD_APPEARANCE: DownloadAppearancePreferences = {
-  reduceMotion: false,
-  byteUnits: 'binary',
-  accentColor: 'blue',
-};
-
 /** 外观上下文 */
 const DownloadAppearanceContext =
   createContext<DownloadAppearanceContextValue>({
@@ -52,30 +54,30 @@ const DownloadAppearanceContext =
   });
 
 /**
- * 将原始值归一化为布尔
- * @param raw 原始值
- * @returns 布尔值
+ * 读取系统深色偏好
+ * @returns 是否深色
  */
-const toBoolean = (raw: unknown): boolean =>
-  raw === true || raw === 'true' || raw === 1 || raw === '1';
+const readSystemDark = (): boolean => {
+  if (typeof window === 'undefined' || !window.matchMedia) {
+    return false;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+};
 
 /**
- * 归一化强调色
- * @param raw 原始值
- * @returns 强调色
+ * 读取浏览器本地存储
+ * @returns 存储对象或 null
  */
-const normalizeAccent = (raw: unknown): DownloadAccentColor =>
-  ['blue', 'teal', 'violet', 'amber', 'rose'].includes(String(raw))
-    ? (String(raw) as DownloadAccentColor)
-    : 'blue';
-
-/**
- * 归一化字节单位制
- * @param raw 原始值
- * @returns 字节单位制
- */
-const normalizeByteUnits = (raw: unknown): ByteUnitMode =>
-  raw === 'decimal' ? 'decimal' : 'binary';
+const getAppearanceStorage = (): AppearanceStorage | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+};
 
 /** 外观提供者属性 */
 export interface DownloadAppearancePreferencesProviderProps {
@@ -93,23 +95,64 @@ export const DownloadAppearancePreferencesProvider: React.FC<
   // 语言上下文，仅用于刷新重绘
   const { locale } = useI18n();
   const [preferencesResult, refetch] = useLoadPreferences(true);
+  const [, savePreference] = useSavePreference({ preferences: {} }, true);
+  // 系统深色偏好
+  const [systemDark, setSystemDark] = useState(readSystemDark);
+  // 迁移只执行一次，避免重复写入
+  const migrationStartedRef = useRef(false);
 
   // 首次加载与语言切换时刷新配置
   useEffect(() => {
     void refetch();
   }, [locale, refetch]);
 
-  const preferences = useMemo<DownloadAppearancePreferences>(() => {
-    const user = preferencesResult.data?.user ?? {};
-    return {
-      reduceMotion: toBoolean(user['reduce-motion']),
-      byteUnits: normalizeByteUnits(user['byte-units']),
-      accentColor: normalizeAccent(user['accent-color']),
-    };
-  }, [preferencesResult.data]);
+  // 跟随系统主题变化
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) {
+      return undefined;
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => setSystemDark(media.matches);
+    media.addEventListener('change', handleChange);
+    return () => media.removeEventListener('change', handleChange);
+  }, []);
 
-  // 在子组件渲染前同步字节单位，保证格式化结果一致
+  // 首次读取配置后迁移旧版本地外观设置
+  useEffect(() => {
+    if (!preferencesResult.data || migrationStartedRef.current) {
+      return;
+    }
+    migrationStartedRef.current = true;
+    const storage = getAppearanceStorage();
+    if (hasAppearanceMigrationMarker(storage)) {
+      return;
+    }
+    const updates = buildLegacyAppearanceUpdates(
+      preferencesResult.data.user ?? {},
+      readLegacyAppearance(storage),
+    );
+    if (Object.keys(updates).length === 0) {
+      markAppearanceMigrated(storage);
+      return;
+    }
+    void savePreference({ data: { preferences: { user: updates } } })
+      .then(async () => {
+        markAppearanceMigrated(storage);
+        await refetch();
+      })
+      .catch(() => {
+        // info 迁移失败时保留旧数据，下次启动重试
+      });
+  }, [preferencesResult.data, refetch, savePreference]);
+
+  const preferences = useMemo<DownloadAppearancePreferences>(
+    () => buildAppearancePreferences(preferencesResult.data?.user ?? {}, systemDark),
+    [preferencesResult.data, systemDark],
+  );
+
+  // 在子组件渲染前同步全局格式化器，保证结果一致
   setByteUnitMode(preferences.byteUnits);
+  setDateDisplayMode(preferences.dateDisplay);
 
   const refresh = useCallback(async (): Promise<void> => {
     await refetch();

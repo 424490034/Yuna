@@ -244,7 +244,7 @@ describe('NotificationsPage 清空确认', () => {
     );
   });
 
-  it('清空失败后关闭确认框并提示错误', async () => {
+  it('清空失败后保留确认框并展示错误', async () => {
     mockClearNotifications.mockRejectedValue(new Error('清空失败'));
 
     render(<NotificationsPage />);
@@ -256,8 +256,12 @@ describe('NotificationsPage 清空确认', () => {
     await waitFor(() => {
       expect(mockMessage.error).toHaveBeenCalledWith('清空失败');
     });
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(
+      screen.getByText(`${clearConfirmContent} 清空失败`),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /确\s*定/ })).not.toHaveClass(
+      'ant-btn-loading',
+    );
   });
 });

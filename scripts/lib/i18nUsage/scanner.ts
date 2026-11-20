@@ -324,6 +324,7 @@ export const scanProject = (
     dictionaryKeys,
     duplicateKeys,
     staticUsages,
+    registeredUsages: [],
     dynamicUsages,
     unregisteredLiterals,
     sourceLiterals,

@@ -100,6 +100,10 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
     useState<MediaConfirmRequest | null>(null);
   // 确认请求是否进行中
   const [confirming, setConfirming] = useState(false);
+  // 确认请求失败信息
+  const [confirmError, setConfirmError] = useState('');
+  // 确认操作同步锁，防止快速重复提交
+  const confirmingRef = useRef(false);
   // 是否等待外部上报的请求状态结束
   const waitingExternalRef = useRef(false);
   // 外部上报的请求状态是否已经开始
@@ -121,15 +125,19 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
 
   // 请求取消任务
   const handleCancel = useCallback((task: MediaDownloadTask) => {
+    confirmingRef.current = false;
     waitingExternalRef.current = false;
     externalStartedRef.current = false;
+    setConfirmError('');
     setConfirmRequest({ kind: 'cancel', task });
   }, []);
 
   // 请求清理已结束记录
   const handleClear = useCallback(() => {
+    confirmingRef.current = false;
     waitingExternalRef.current = false;
     externalStartedRef.current = false;
+    setConfirmError('');
     setConfirmRequest({ kind: 'clear' });
   }, []);
 
@@ -161,6 +169,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
     }
     waitingExternalRef.current = false;
     externalStartedRef.current = false;
+    confirmingRef.current = false;
     setConfirming(false);
     setConfirmRequest(null);
   }, [confirmRequest, externalPending]);
@@ -175,25 +184,30 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
 
   // 确认对话框说明
   const confirmContent = useMemo(() => {
-    if (confirmRequest?.kind === 'cancel') {
-      return t('Cancel "{0}" and discard its partial output?', {
-        '0': confirmRequest.task.filename,
-      });
+    const base =
+      confirmRequest?.kind === 'cancel'
+        ? t('Cancel "{0}" and discard its partial output?', {
+            '0': confirmRequest.task.filename,
+          })
+        : t(
+            'Clear all finished media task records? Output files will not be deleted.',
+          );
+    if (!confirmError) {
+      return base;
     }
-    return t(
-      'Clear all finished media task records? Output files will not be deleted.',
-    );
-  }, [confirmRequest]);
+    return `${base} ${confirmError}${error ? `：${error}` : ''}`;
+  }, [confirmError, confirmRequest, error]);
 
   // 确认操作，请求完成后才关闭确认框
   const handleConfirm = useCallback(() => {
-    if (!confirmRequest || confirmLoading) {
+    if (!confirmRequest || confirmLoading || confirmingRef.current) {
       return;
     }
     if (confirmRequest.kind === 'clear' && !onClear) {
       setConfirmRequest(null);
       return;
     }
+    confirmingRef.current = true;
     setConfirming(true);
     waitingExternalRef.current = false;
     externalStartedRef.current = false;
@@ -203,13 +217,24 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
         : onClear?.();
     if (isPromiseLike(result)) {
       void result.then(
-        () => {
+        (value) => {
+          confirmingRef.current = false;
           setConfirming(false);
+          if (value === false) {
+            setConfirmError(
+              confirmRequest.kind === 'cancel'
+                ? t('Failed to cancel media download')
+                : t('Failed to clear tasks'),
+            );
+            return;
+          }
           setConfirmRequest(null);
         },
         () => {
           // 失败时保留确认框，便于用户重试或取消
+          confirmingRef.current = false;
           setConfirming(false);
+          setConfirmError(t('Operation failed'));
         },
       );
       return;
@@ -223,6 +248,7 @@ export const MediaTaskPanel: React.FC<MediaTaskPanelProps> = ({
     if (confirmLoading) {
       return;
     }
+    confirmingRef.current = false;
     waitingExternalRef.current = false;
     externalStartedRef.current = false;
     setConfirmRequest(null);

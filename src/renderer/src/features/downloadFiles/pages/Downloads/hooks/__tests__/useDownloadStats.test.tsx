@@ -130,4 +130,41 @@ describe('useDownloadStats', () => {
 
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
+
+  it('快照加载中暴露加载态', () => {
+    mockedGetGlobalStats.mockReturnValue([
+      { data: undefined, loading: true },
+      jest.fn(),
+    ]);
+    const { result } = renderHook(() => useDownloadStats());
+
+    expect(result.current.loading).toBe(true);
+    expect(result.current.empty).toBe(true);
+    expect(result.current.error).toBe('');
+  });
+
+  it('快照失败暴露错误文案且不伪造数据', () => {
+    mockedGetGlobalStats.mockReturnValue([
+      { data: undefined, loading: false, error: new Error('engine down') },
+      jest.fn(),
+    ]);
+    const { result } = renderHook(() => useDownloadStats());
+
+    expect(result.current.error).toBe('engine down');
+    expect(result.current.empty).toBe(true);
+    expect(result.current.downloadSpeed).toBe(0);
+  });
+
+  it('实时事件到达后清除空态标记', () => {
+    const { result } = renderHook(() => useDownloadStats());
+
+    emit({
+      type: 'stats-updated',
+      data: { downloadSpeed: 3, uploadSpeed: 0, activeCount: 1, createTime: 9 },
+    });
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.empty).toBe(false);
+    expect(result.current.downloadSpeed).toBe(3);
+  });
 });

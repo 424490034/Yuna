@@ -89,6 +89,8 @@ export interface ClearNotificationsDialogProps {
   count: number;
   /** 是否清空中 */
   loading: boolean;
+  /** 清空失败信息 */
+  error?: string;
   /** 确认清空 */
   onConfirm: () => void;
   /** 取消清空 */
@@ -105,6 +107,8 @@ export interface NotificationsContentProps {
   clearing: boolean;
   /** 清空确认框是否打开 */
   clearConfirmOpen: boolean;
+  /** 清空失败信息 */
+  clearError?: string;
   /** 是否重试中 */
   retrying: boolean;
   /** 通知记录 */

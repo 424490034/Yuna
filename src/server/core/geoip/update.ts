@@ -1,4 +1,4 @@
-import { parseGeoIpDatabase } from '../../../main/utils/aria2/geoip/parser';
+import { buildGeoIpDatabaseFromDownloads } from '../../../main/utils/aria2/geoip/parser';
 import { resolveGeoIpUrls } from '../../../main/utils/aria2/geoip/sources';
 import type {
   GeoIpDatabase,
@@ -46,22 +46,18 @@ export const downloadGeoIpDatabaseForSettings = async (
   }
 
   const downloaded = await Promise.all(urls.map((url) => download(url)));
-  const text = downloaded.map((item) => item.text).join('\n');
-  const version = downloaded.map((item) => item.version).join('+');
-  const parsed = parseGeoIpDatabase(text);
-  if (parsed.count === 0) {
+  const database = buildGeoIpDatabaseFromDownloads(
+    downloaded,
+    settings.source,
+    now(),
+  );
+  if (!database) {
     throw new Error('数据库解析失败：未找到有效 IP 段');
   }
 
   return {
-    database: {
-      ranges: parsed.ranges,
-      ranges6: parsed.ranges6,
-      version,
-      source: settings.source,
-      generatedAt: now(),
-    },
+    database,
     sizeBytes: downloaded.reduce((total, item) => total + item.sizeBytes, 0),
-    version,
+    version: database.version,
   };
 };

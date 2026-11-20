@@ -2,6 +2,7 @@ import path from 'node:path';
 import {
   DEV_PORTABLE_DIR_NAME,
   PACKAGED_PORTABLE_DIR_NAME,
+  isExplicitUserDataOverride,
   parsePortableArg,
   resolveDefaultPortableDir,
   resolveUserDataDir,
@@ -136,6 +137,39 @@ describe('resolveUserDataDir', () => {
     expect(decision.dir).toBe(path.resolve(testExecDir, 'env-data'));
   });
 
+  it('打包形态下便携环境变量绝对路径保持原路径', () => {
+    const decision = resolveUserDataDir(
+      createInput({
+        isPackaged: true,
+        env: { YUNA_PORTABLE_DIR: absoluteDir },
+      }),
+    );
+
+    expect(decision.dir).toBe(path.normalize(absoluteDir));
+    expect(decision.source).toBe('portable-env');
+  });
+
+  it('调试环境变量为空或空白时回退到便携配置', () => {
+    const emptyDebugDecision = resolveUserDataDir(
+      createInput({
+        env: {
+          YUNA_DEBUG_USER_DATA: '',
+          YUNA_PORTABLE_DIR: 'env-data',
+        },
+      }),
+    );
+    expect(emptyDebugDecision.dir).toBe(path.resolve(testCwd, 'env-data'));
+    expect(emptyDebugDecision.source).toBe('portable-env');
+
+    const blankDebugDecision = resolveUserDataDir(
+      createInput({
+        env: { YUNA_DEBUG_USER_DATA: '   ' },
+        argv: ['--portable'],
+      }),
+    );
+    expect(blankDebugDecision.source).toBe('portable-arg');
+  });
+
   it('便携环境变量为空或空白时回退到启动参数', () => {
     const emptyEnvDecision = resolveUserDataDir(
       createInput({
@@ -221,6 +255,34 @@ describe('resolveUserDataDir', () => {
       source: 'dev-default',
       portable: false,
     });
+  });
+});
+
+describe('isExplicitUserDataOverride', () => {
+  it('调试与便携配置视为显式接管', () => {
+    const debug = resolveUserDataDir(
+      createInput({ env: { YUNA_DEBUG_USER_DATA: 'debug-data' } }),
+    );
+    const portableEnv = resolveUserDataDir(
+      createInput({ env: { YUNA_PORTABLE_DIR: 'portable-data' } }),
+    );
+    const portableArg = resolveUserDataDir(
+      createInput({ argv: ['--portable'] }),
+    );
+
+    expect(isExplicitUserDataOverride(debug)).toBe(true);
+    expect(isExplicitUserDataOverride(portableEnv)).toBe(true);
+    expect(isExplicitUserDataOverride(portableArg)).toBe(true);
+  });
+
+  it('开发默认与打包默认目录不视为显式接管', () => {
+    const devDefault = resolveUserDataDir(createInput());
+    const packagedDefault = resolveUserDataDir(
+      createInput({ isPackaged: true }),
+    );
+
+    expect(isExplicitUserDataOverride(devDefault)).toBe(false);
+    expect(isExplicitUserDataOverride(packagedDefault)).toBe(false);
   });
 });
 

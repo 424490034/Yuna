@@ -6,10 +6,12 @@ export const SourceRow = styled.div`
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: 12px;
+  min-height: 38px;
+  padding: 8px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 60%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 
   &:last-child {
     border-bottom: none;
@@ -28,7 +30,7 @@ export const SourceLabel = styled.span`
 export const SourceEditorBox = styled.div`
   border: 1px solid var(--dl-border);
   border-radius: 8px;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
   flex-shrink: 0;
 `;
@@ -46,7 +48,7 @@ export const SourceActions = styled.span`
 export const RemoveConfirmText = styled.p`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.small};
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--dl-muted-foreground);
 `;
 
@@ -54,15 +56,15 @@ export const RemoveConfirmText = styled.p`
 export const AddRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 详情区块 */
 export const Section = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 12px;
+  padding: 16px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
 `;
@@ -72,24 +74,26 @@ export const SectionTitle = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** Tracker 标签列表 */
 export const Chips = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  max-height: 96px;
+  gap: 6px;
+  max-height: 120px;
   overflow: auto;
 `;
 
 /** Tracker 标签 */
 export const Chip = styled.span`
-  padding: 2px 6px;
+  padding: 4px 8px;
   border-radius: 4px;
   background: var(--dl-muted);
   color: var(--dl-muted-foreground);
   font-size: ${DownloaderTheme.fontSize.micro};
+  line-height: 1.4;
   overflow-wrap: anywhere;
 `;
 
@@ -100,6 +104,7 @@ export const Footer = styled.div`
   justify-content: space-between;
   gap: 12px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -108,10 +113,12 @@ export const DetailRow = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 14px;
+  min-height: 40px;
+  padding: 10px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 60%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 
   &:last-child {
     border-bottom: none;
@@ -122,7 +129,7 @@ export const DetailRow = styled.div`
 export const DetailList = styled.div`
   border: 1px solid var(--dl-border);
   border-radius: 8px;
-  max-height: 320px;
+  max-height: 360px;
   overflow: auto;
 `;
 
@@ -130,6 +137,7 @@ export const DetailList = styled.div`
 export const DetailDesc = styled.p`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -137,14 +145,14 @@ export const DetailDesc = styled.p`
 export const Stack = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 `;
 
 /** 紧凑垂直布局 */
 export const StackTight = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 `;
 
@@ -152,7 +160,7 @@ export const StackTight = styled.div`
 export const Inline = styled.span`
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 `;
 
 /** 可换行文本 */

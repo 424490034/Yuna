@@ -11,6 +11,7 @@ import {
 } from '../../auth/runtime';
 import type { NasFileAccess, NasGateway, NasIdentity } from '../../platform';
 import { NasFiles } from '../../platform';
+import type { StorageService } from '../../core/btStorage/types';
 import { createFakeCore, createFakeHistory } from './serverHarness';
 import type { ServerConfig } from '../../core/types';
 
@@ -41,6 +42,8 @@ export interface NasHarnessOptions {
   trusted?: boolean;
   /** 禁止写权限的用户 */
   denyWrites?: string[];
+  /** BT 存储服务 */
+  storage?: StorageService;
 }
 
 /** NAS 测试环境 */
@@ -149,6 +152,7 @@ export const startNasHarness = async (
       files,
       isTrustedListener: () => options.trusted ?? true,
     },
+    ...(options.storage ? { storage: options.storage } : {}),
   });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => {

@@ -85,6 +85,33 @@ describe('useDownloadDeepLink', () => {
     expect(window.location.search).toContain('type=bt');
     expect(window.location.search).toContain('task=g2');
   });
+
+  it('多选状态筛选写入逗号列表以便分享', async () => {
+    window.history.replaceState({}, '', '/downloads');
+    const noop = jest.fn();
+    const { rerender } = renderHook(
+      (options: { statusFilters: Array<'active' | 'error'> }) =>
+        useDownloadDeepLink({
+          search: '',
+          statusFilters: options.statusFilters,
+          typeFilters: [],
+          focusTaskId: null,
+          onSearch: noop,
+          onStatus: noop,
+          onType: noop,
+          onFocusTask: noop,
+        }),
+      { initialProps: { statusFilters: [] as Array<'active' | 'error'> } },
+    );
+
+    rerender({ statusFilters: ['active', 'error'] });
+
+    await waitFor(() => {
+      expect(
+        new URLSearchParams(window.location.search).get('status'),
+      ).toBe('active,error');
+    });
+  });
 });
 
 describe('useDownloadDeepLinkFocus', () => {

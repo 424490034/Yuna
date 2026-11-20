@@ -32,6 +32,8 @@ export interface NotificationActionsResult {
   clearing: boolean;
   /** 清空确认框是否打开 */
   clearConfirmOpen: boolean;
+  /** 清空失败信息 */
+  clearError: string;
   /** 全部已读 */
   handleMarkAll: () => Promise<void>;
   /** 清空通知 */
@@ -73,6 +75,8 @@ export const useNotificationActions = (
   const clearingRef = useRef(false);
   // 清空通知确认框
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  // 清空失败信息，失败时保留确认框
+  const [clearError, setClearError] = useState('');
   const [, markRead] = useMarkNotificationRead();
   const [, markAllRead] = useMarkAllNotificationsRead();
   const [, removeNotification] = useRemoveNotification();
@@ -102,14 +106,18 @@ export const useNotificationActions = (
     try {
       await clearNotifications({ data: null });
       await reload();
+      setClearError('');
+      setClearConfirmOpen(false);
       message.success(t('Notifications cleared'));
     } catch (err) {
-      message.error((err as Error).message || t('Failed to clear notifications'));
+      const text =
+        (err as Error).message || t('Failed to clear notifications');
+      setClearError(text);
+      message.error(text);
     } finally {
       clearingRef.current = false;
       setClearing(false);
       setBusy(false);
-      setClearConfirmOpen(false);
     }
   }, [busy, clearNotifications, message, reload]);
 
@@ -188,6 +196,7 @@ export const useNotificationActions = (
 
   // 打开清空确认框
   const openClearConfirm = useCallback(() => {
+    setClearError('');
     setClearConfirmOpen(true);
   }, []);
 
@@ -202,6 +211,7 @@ export const useNotificationActions = (
     busy,
     clearing,
     clearConfirmOpen,
+    clearError,
     handleMarkAll,
     handleClear,
     handleRemove,

@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { MenuProps } from 'antd';
@@ -16,8 +16,15 @@ import type {
   DownloadTaskView,
 } from '../types';
 import { buildGridTemplate } from '../utils';
+import { useDownloadsMarquee } from '../hooks/useDownloadsMarquee';
 import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import { DownloadRow, type DownloadRowAction } from './DownloadRow';
+
+/** 表格行高（像素） */
+const ROW_HEIGHT = Number.parseInt(DownloaderTheme.rowHeight, 10);
+
+/** 表头高度（像素） */
+const HEADER_HEIGHT = Number.parseInt(DownloaderTheme.tableHeaderHeight, 10);
 
 /** 表格属性 */
 export interface DownloadTableProps {
@@ -55,6 +62,8 @@ export interface DownloadTableProps {
   onToggleRow: (taskId: string) => void;
   /** 行操作 */
   onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  /** 框选后的任务集合 */
+  onMarqueeSelect?: (taskIds: string[]) => void;
   /** 可执行任务操作的插件 */
   pluginOperations?: DownloadPluginDescriptor[];
   /** 插件任务操作回调 */
@@ -91,7 +100,7 @@ const HeaderRow = styled.div<{ $template: string }>`
   grid-template-columns: ${(props) => props.$template};
   align-items: center;
   height: ${DownloaderTheme.tableHeaderHeight};
-  padding: 0 4px;
+  padding: 0 6px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--dl-border);
   background: var(--dl-background);
@@ -105,10 +114,15 @@ const HeaderCell = styled.div<{
   $numeric?: boolean;
   $dragging?: boolean;
   $dragOver?: boolean;
+  $frozen?: boolean;
 }>`
-  position: relative;
+  position: ${(props) => (props.$frozen ? 'sticky' : 'relative')};
+  left: ${(props) => (props.$frozen ? '36px' : 'auto')};
+  z-index: ${(props) => (props.$frozen ? 4 : 'auto')};
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 10px;
+  background: ${(props) =>
+    props.$frozen ? 'var(--dl-background)' : 'transparent'};
   text-align: ${(props) => (props.$numeric ? 'right' : 'left')};
   opacity: ${(props) => (props.$dragging ? 0.45 : 1)};
   box-shadow: ${(props) =>
@@ -119,10 +133,10 @@ const HeaderCell = styled.div<{
 const SortButton = styled.button<{ $active: boolean; $numeric?: boolean }>`
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 10px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -150,11 +164,11 @@ const SortButton = styled.button<{ $active: boolean; $numeric?: boolean }>`
 /** 列宽拖拽手柄 */
 const ResizeHandle = styled.div`
   position: absolute;
-  top: 8px;
+  top: 9px;
   right: -2px;
   z-index: 5;
   width: 4px;
-  height: 20px;
+  height: 24px;
   cursor: col-resize;
   border-right: 1px solid var(--dl-border);
 
@@ -163,11 +177,15 @@ const ResizeHandle = styled.div`
   }
 `;
 
-/** 全选单元格 */
+/** 全选单元格，横向滚动时固定在左侧 */
 const SelectCell = styled.div`
+  position: sticky;
+  left: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: var(--dl-background);
 `;
 
 /** 加载容器 */
@@ -178,6 +196,25 @@ const LoadingRow = styled.div`
   gap: 8px;
   padding: 32px;
   color: var(--dl-muted-foreground);
+`;
+
+/** 框选矩形 */
+const MarqueeBox = styled.div<{
+  $left: number;
+  $top: number;
+  $width: number;
+  $height: number;
+}>`
+  position: fixed;
+  left: ${(props) => `${props.$left}px`};
+  top: ${(props) => `${props.$top}px`};
+  width: ${(props) => `${props.$width}px`};
+  height: ${(props) => `${props.$height}px`};
+  z-index: 8;
+  border: 1px solid var(--dl-focus-ring);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--dl-selection) 60%, transparent);
+  pointer-events: none;
 `;
 
 /**
@@ -203,6 +240,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onRowClick,
   onToggleRow,
   onAction,
+  onMarqueeSelect,
   pluginOperations,
   onPluginOperation,
   pendingIds,
@@ -211,6 +249,22 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   empty,
 }: DownloadTableProps) => {
   const template = buildGridTemplate(columns);
+  // 虚拟列表滚动容器引用
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 框选交互
+  const marquee = useDownloadsMarquee({
+    tasks,
+    selectedIds,
+    rowHeight: ROW_HEIGHT,
+    headerHeight: HEADER_HEIGHT,
+    scrollerRef,
+    onSelectionChange: onMarqueeSelect,
+  });
+  // 焦点任务索引，避免大列表每次渲染重复查找
+  const focusedIndex = useMemo(
+    () => tasks.findIndex((task) => task.id === focusedId),
+    [focusedId, tasks],
+  );
   const [draggingColumn, setDraggingColumn] =
     useState<DownloadColumnId | null>(null);
   const [dragOverColumn, setDragOverColumn] =
@@ -276,7 +330,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   // 表头
   const header = (
     <HeaderRow $template={template} role="row">
-      <SelectCell>
+      <SelectCell data-frozen="select">
         <DownloaderCheckbox
           checked={allSelected}
           ariaLabel={t("Select all tasks")}
@@ -294,6 +348,8 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           $numeric={column.numeric}
           $dragging={draggingColumn === column.id}
           $dragOver={dragOverColumn === column.id}
+          $frozen={column.id === 'name'}
+          data-frozen={column.id === 'name' ? 'name' : undefined}
           draggable={column.id !== 'name'}
           onDragStart={(event) => handleDragStart(event, column)}
           onDragOver={(event) => {
@@ -348,13 +404,14 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   const content = (
     <VirtualList
       items={tasks}
-      rowHeight={36}
+      rowHeight={ROW_HEIGHT}
       height={Math.max(80, height)}
-      headerHeight={36}
+      headerHeight={HEADER_HEIGHT}
       getKey={(task) => task.id}
       header={menuHeader}
       empty={empty}
-      scrollToIndex={tasks.findIndex((task) => task.id === focusedId)}
+      scrollToIndex={focusedIndex}
+      scrollerRef={scrollerRef}
       renderRow={(task) => (
         <DownloadRow
           task={task}
@@ -373,7 +430,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   );
 
   return (
-    <TableRoot data-downloads-grid>
+    <TableRoot data-downloads-grid onMouseDown={marquee.handleMouseDown}>
       {loading ? (
         <LoadingRow role="status">
           <Spinner $size={14} />
@@ -382,6 +439,16 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       ) : (
         content
       )}
+      {marquee.rect ? (
+        <MarqueeBox
+          aria-hidden="true"
+          data-downloads-marquee
+          $left={marquee.rect.left}
+          $top={marquee.rect.top}
+          $width={Math.max(0, marquee.rect.right - marquee.rect.left)}
+          $height={Math.max(0, marquee.rect.bottom - marquee.rect.top)}
+        />
+      ) : null}
     </TableRoot>
   );
 };

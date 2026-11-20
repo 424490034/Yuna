@@ -4,11 +4,9 @@ import type { MenuProps } from 'antd';
 import { filterRetryParamTasks } from '../utils/retryParams';
 import {
   buildBatchReAddItems,
-  buildBatchStopSeedingItems,
   buildMoveResultItems,
   collectExistingRedownloadPaths,
   summarizeBatchReAdd,
-  summarizeBatchStopSeeding,
   summarizeMoveResult,
 } from '../utils/taskActionFeedback';
 import type { DownloadsDialogsController } from './useDownloadsDialogs';
@@ -45,7 +43,6 @@ export const useDownloadsQueueActions = ({
     moveTasks,
     retryTasks,
     reseedTasks,
-    stopSeedingTasks,
     redownloadTasks,
     checkRedownloadTarget,
   } = page.taskActions;
@@ -140,27 +137,13 @@ export const useDownloadsQueueActions = ({
     [dialogs, page, reseedTasks, retryTasks],
   );
 
-  // 批量停止做种
-  const handleBatchStopSeeding = useCallback(async () => {
-    const gids = [...page.selectedIds];
-    if (gids.length === 0) {
+  // 批量停止做种，先确认影响范围再执行
+  const handleBatchStopSeeding = useCallback(() => {
+    if (page.selectedIds.length === 0) {
       return;
     }
-    page.setBulkBusy(true);
-    try {
-      const response = await stopSeedingTasks(gids);
-      const items = buildBatchStopSeedingItems(response, page.resolveName);
-      dialogs.presentActionResult(
-        t("Batch stop seeding result"),
-        items,
-        summarizeBatchStopSeeding(response),
-      );
-    } catch (err) {
-      page.message.error((err as Error).message || t("Failed to stop seeding"));
-    } finally {
-      page.setBulkBusy(false);
-    }
-  }, [dialogs, page, stopSeedingTasks]);
+    dialogs.requestStopSeeding([...page.selectedIds]);
+  }, [dialogs, page.selectedIds]);
 
   // 批量操作菜单项
   const batchActionItems: MenuProps['items'] = useMemo(

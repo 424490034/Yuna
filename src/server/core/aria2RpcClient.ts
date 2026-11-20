@@ -189,31 +189,40 @@ export class Aria2RpcClient {
       });
 
       const text = await response.text();
+      // aria2 在任务不存在或状态冲突时会返回 HTTP 400 和 JSON-RPC 错误体，
+      // 必须先解析错误体，否则会丢失 not found 等状态语义
+      let payload: JsonRpcResponse<T> | null = null;
+      if (text.trim()) {
+        try {
+          payload = JSON.parse(text) as JsonRpcResponse<T>;
+        } catch {
+          payload = null;
+        }
+      }
+
+      if (payload?.error) {
+        throw new Aria2RpcError(
+          payload.error.message || 'aria2 RPC 调用失败',
+          payload.error.code ?? (response.ok ? 0 : response.status),
+        );
+      }
       if (!response.ok) {
         throw new Aria2RpcError(
           `aria2 RPC HTTP ${response.status}`,
           response.status,
         );
       }
-
-      let payload: JsonRpcResponse<T>;
-      try {
-        payload = JSON.parse(text) as JsonRpcResponse<T>;
-      } catch {
+      if (!payload) {
         throw new Aria2RpcError('aria2 RPC 返回了非法 JSON');
-      }
-
-      if (payload.error) {
-        throw new Aria2RpcError(
-          payload.error.message || 'aria2 RPC 调用失败',
-          payload.error.code ?? 0,
-        );
       }
       if (!Object.prototype.hasOwnProperty.call(payload, 'result')) {
         throw new Aria2RpcError('aria2 RPC 返回缺少 result 字段');
       }
       return payload.result as T;
     } catch (error) {
+      if (error instanceof Aria2RpcError) {
+        throw error;
+      }
       throw new Aria2RpcError(toRpcMessage(error));
     } finally {
       clearTimeout(timer);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form } from 'antd';
+import { t } from '../../../i18n';
 import type { FormInstance } from 'antd';
 import { analyzeDownloadInput } from '../../../../../../../shared/lib/download-source-input';
 import { usePreflightUrlTask } from '../../../../../apis/aria2/task';
@@ -146,7 +147,7 @@ export const useUrlPreflight = ({
           } catch (error) {
             const next: PreflightState = {
               result: null,
-              error: (error as Error).message || '预检失败',
+              error: (error as Error).message || t('Preflight failed'),
               loading: false,
             };
             cacheRef.current.set(key, next);

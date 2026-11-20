@@ -42,6 +42,7 @@ export const DownloadsPageContent: React.FC = () => {
     deleteTasks: page.taskActions.deleteTasks,
     redownloadTask: page.taskActions.redownloadTask,
     redownloadTasks: page.taskActions.redownloadTasks,
+    stopSeedingTasks: page.taskActions.stopSeedingTasks,
     checkRedownloadTarget: page.taskActions.checkRedownloadTarget,
     purge: page.purge,
     clearSelection: page.clearSelection,
@@ -110,6 +111,9 @@ export const DownloadsPageContent: React.FC = () => {
             downloadSpeed={page.stats.downloadSpeed}
             uploadSpeed={page.stats.uploadSpeed}
             activeCount={page.stats.activeCount}
+            statsLoading={page.stats.loading}
+            statsError={page.stats.error}
+            statsEmpty={page.stats.empty}
             selectedCount={page.selectedIds.length}
             visibleCount={page.sorted.length}
             totalBytes={totalBytes}
@@ -141,12 +145,12 @@ export const DownloadsPageContent: React.FC = () => {
           pendingIds={page.mediaTasks.pendingIds}
           error={page.mediaTasks.error}
           onRefresh={() => void page.mediaTasks.refresh()}
-          onCancel={(id) => void page.mediaTasks.cancelTask(id)}
+          onCancel={(id) => page.mediaTasks.cancelTask(id)}
           onPause={(id) => void page.mediaTasks.pauseTask(id)}
           onResume={(id) => void page.mediaTasks.resumeTask(id)}
           onRetry={(id) => void page.mediaTasks.retryTask(id)}
           clearing={page.mediaTasks.clearing}
-          onClear={() => void page.mediaTasks.clearFinished()}
+          onClear={() => page.mediaTasks.clearFinished()}
           onCreateTask={page.openAddTask}
         />
         <TableArea ref={page.tableRef}>
@@ -182,6 +186,7 @@ export const DownloadsPageContent: React.FC = () => {
             onRowClick={row.handleRowClick}
             onToggleRow={page.toggleTask}
             onAction={row.handleAction}
+            onMarqueeSelect={page.setSelectedIds}
             pluginOperations={page.pluginOperations.plugins}
             onPluginOperation={page.pluginOperations.handleOperation}
             pendingIds={page.taskActions.pendingIds}

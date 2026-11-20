@@ -5,8 +5,8 @@ import { DownloaderTheme } from '../../styles/tokens';
 export const Section = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 20px;
+  gap: 14px;
+  padding: 18px 22px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 55%, transparent);
 
   &:last-child {
@@ -19,13 +19,14 @@ export const SectionTitle = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** 分区说明 */
 export const SectionHint = styled.p`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.tiny};
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--dl-muted-foreground);
 `;
 
@@ -62,7 +63,7 @@ export const ConfigRow = styled.div`
   grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
   align-items: start;
   gap: 16px;
-  padding: 6px 0;
+  padding: 8px 0;
 
   @media (max-width: 720px) {
     grid-template-columns: minmax(0, 1fr);
@@ -73,7 +74,7 @@ export const ConfigRow = styled.div`
 export const ConfigText = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 `;
 
@@ -81,20 +82,21 @@ export const ConfigText = styled.div`
 export const ConfigLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 配置说明 */
 export const ConfigHint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
-  line-height: 1.5;
+  line-height: 1.6;
 `;
 
 /** 配置控件区域 */
 export const ConfigControl = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 `;
 
@@ -108,12 +110,12 @@ export const Actions = styled.div`
 
 /** 提示条 */
 export const Notice = styled.div`
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 45%, transparent);
   font-size: ${DownloaderTheme.fontSize.tiny};
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--dl-muted-foreground);
 `;
 
@@ -131,10 +133,12 @@ export const LogList = styled.div`
 export const LogRow = styled.div`
   display: grid;
   grid-template-columns: 132px 44px minmax(0, 1fr);
-  gap: 10px;
-  padding: 7px 10px;
+  gap: 12px;
+  min-height: 34px;
+  padding: 9px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 45%, transparent);
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
 
   &:last-child {
     border-bottom: none;
@@ -181,7 +185,7 @@ export const ActionRow = styled.div`
 /** 空状态文本 */
 export const EmptyText = styled.p`
   margin: 0;
-  padding: 12px;
+  padding: 16px;
   font-size: ${DownloaderTheme.fontSize.small};
   color: var(--dl-muted-foreground);
 `;
@@ -191,8 +195,8 @@ export const PermissionRow = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 14px;
+  padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--dl-border) 65%, transparent);
   border-radius: 8px;
 
@@ -205,7 +209,7 @@ export const PermissionRow = styled.div`
 export const PermissionText = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 `;
 
@@ -213,11 +217,12 @@ export const PermissionText = styled.div`
 export const PermissionLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 权限说明 */
 export const PermissionHint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;

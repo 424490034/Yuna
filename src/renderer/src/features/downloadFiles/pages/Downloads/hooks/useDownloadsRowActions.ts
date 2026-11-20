@@ -48,7 +48,6 @@ export const useDownloadsRowActions = ({
     resumeTask,
     retryTask,
     reseedTask,
-    stopSeedingTask,
     openTaskFile,
     fetchTaskMagnet,
   } = page.taskActions;
@@ -103,8 +102,7 @@ export const useDownloadsRowActions = ({
             page.message.success(t("Seeding restarted"));
             break;
           case 'stop-seeding':
-            await stopSeedingTask(task.id);
-            page.message.success(t("Stopped seeding"));
+            dialogs.requestStopSeeding([task.id]);
             break;
           case 'bt-move':
             dialogs.requestBtStorage(task, 'move');
@@ -215,7 +213,6 @@ export const useDownloadsRowActions = ({
       reseedTask,
       retryTask,
       resumeTask,
-      stopSeedingTask,
     ],
   );
 

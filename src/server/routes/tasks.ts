@@ -840,6 +840,27 @@ export const createTasksRouter = (
       }
       assertTaskWrite(req, res, services);
       assertTaskAccess(req, res, services, gid);
+      if (nas) {
+        const identity = nas.readNasIdentity(res);
+        const principal = currentPrincipal(res);
+        if (!identity || !principal) {
+          throw new HttpError(401, 'NAS_IDENTITY_REJECTED', 'NAS 账号校验失败');
+        }
+        const task = await deps.core.getTask(gid);
+        await nas.taskAccess.authorizeSelection(
+          identity,
+          principal,
+          {
+            gid,
+            dir: task.dir,
+            files: task.files.map((file) => ({
+              index: file.index,
+              path: file.path,
+            })),
+          },
+          selected,
+        );
+      }
       await deps.core.setTaskFiles(gid, selected);
       res.status(200).json({ gid, selected });
     }),

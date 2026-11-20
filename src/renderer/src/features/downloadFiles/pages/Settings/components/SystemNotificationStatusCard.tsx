@@ -15,8 +15,8 @@ import type {
 const Card = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px;
+  gap: 12px;
+  padding: 18px;
   border: 1px solid var(--dl-border);
   border-radius: 10px;
   background: var(--dl-card);
@@ -27,7 +27,7 @@ const Header = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
 `;
 
 /** 卡片标题 */
@@ -35,6 +35,7 @@ const Title = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** 状态行 */
@@ -42,8 +43,9 @@ const Row = styled.div`
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr);
   align-items: start;
-  gap: 10px;
+  gap: 12px;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 `;
 
 /** 状态标签 */
@@ -61,14 +63,16 @@ const Value = styled.span`
 const Degraded = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-destructive);
 `;
 
 /** 辅助文本 */
 const Hint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 

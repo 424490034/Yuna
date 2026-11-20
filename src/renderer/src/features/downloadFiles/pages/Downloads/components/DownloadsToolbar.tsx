@@ -146,6 +146,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
               selectedKeys={typeFilters}
               onToggle={(key) => onToggleType(key as DownloadTaskType)}
               onClear={onClearTypes}
+              searchable
             />
           }
         />

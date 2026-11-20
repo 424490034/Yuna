@@ -13,10 +13,10 @@ import { DashboardTaskRow } from '../tiles/DashboardTaskRow';
 const Section = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-height: 0;
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -25,7 +25,7 @@ const Head = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 `;
 
@@ -71,9 +71,9 @@ const StatsLine = styled(TileCaption)`
 const List = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  max-height: 88px;
-  margin-top: 2px;
+  gap: 2px;
+  max-height: 96px;
+  margin-top: 6px;
   overflow-y: auto;
 `;
 

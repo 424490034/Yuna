@@ -19,7 +19,7 @@
 2. 以当前用户运行 `install.ps1`，或直接双击执行；脚本只登记已生成的清单。
 3. 重新打开浏览器扩展，弹窗中应显示原生通道可用。
 
-Firefox 需要在清单中登记扩展 ID（默认 `download-bridge@yuna.local`）；Chrome/Edge 使用 `chrome-extension://<id>/`。
+Firefox 需要在清单中登记扩展 ID（默认 `download-bridge@yuna.local`）；Chrome/Edge 使用 `chrome-extension://<id>/`。侧载与外部分发使用固定 ID `ogfemejcaejnmpkidbcjefgehddmfndh`，与应用打包产物 `extension-id.json` 一致；商店版本以商店条目 ID 为准。
 
 ## 安全
 

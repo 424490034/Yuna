@@ -106,7 +106,9 @@ export const natSettingsInputSchema = z.object({
 export const geoIpSettingsInputSchema = z
   .object({
     enabled: z.boolean().optional(),
-    source: z.enum(['ip-location-db', 'dbip-lite', 'custom']).optional(),
+    source: z
+      .enum(['ip-location-db', 'dbip-lite', 'dbip-mmdb', 'custom'])
+      .optional(),
     customUrl: z.string().max(2048).optional(),
     autoUpdate: z.boolean().optional(),
     autoUpdateIntervalDays: z.number().int().min(1).max(365).optional(),
@@ -216,9 +218,12 @@ export const normalizeGeoIpSettings = (raw: unknown): GeoIpSettings => {
       : typeof input['peer-geo-enable'] === 'boolean'
         ? Boolean(input['peer-geo-enable'])
         : DEFAULT_GEOIP_SETTINGS.enabled;
-  const source = ['ip-location-db', 'dbip-lite', 'custom'].includes(
-    String(input.source),
-  )
+  const source = [
+    'ip-location-db',
+    'dbip-lite',
+    'dbip-mmdb',
+    'custom',
+  ].includes(String(input.source))
     ? (input.source as GeoIpSettings['source'])
     : DEFAULT_GEOIP_SETTINGS.source;
   const customUrl = String(input.customUrl ?? '').trim();

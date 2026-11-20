@@ -105,8 +105,8 @@ const Row = styled.div<{
   display: grid;
   grid-template-columns: ${(props) => props.$template};
   align-items: center;
-  height: 36px;
-  padding: 0 4px;
+  height: ${DownloaderTheme.rowHeight};
+  padding: 0 6px;
   font-size: ${DownloaderTheme.fontSize.small};
   color: var(--dl-foreground);
   cursor: default;
@@ -130,7 +130,7 @@ const Row = styled.div<{
 /** 单元格 */
 const Cell = styled.div<{ $numeric?: boolean; $center?: boolean }>`
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 10px;
   overflow: hidden;
   font-variant-numeric: tabular-nums;
   text-align: ${(props) =>
@@ -138,11 +138,15 @@ const Cell = styled.div<{ $numeric?: boolean; $center?: boolean }>`
   white-space: nowrap;
 `;
 
-/** 名称单元格 */
+/** 名称单元格，横向滚动时固定在左侧 */
 const NameCell = styled(Cell)`
+  position: sticky;
+  left: 36px;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  background: inherit;
   font-weight: ${DownloaderTheme.fontWeight.medium};
 `;
 
@@ -174,22 +178,26 @@ const NameText = styled.span`
 const ProgressCell = styled(Cell)`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 `;
 
 /** 进度文本 */
 const ProgressText = styled.span`
-  min-width: 40px;
+  min-width: 44px;
   text-align: right;
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
 `;
 
-/** 复选框单元格 */
+/** 复选框单元格，横向滚动时固定在左侧 */
 const CheckCell = styled.div`
+  position: sticky;
+  left: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: inherit;
 `;
 
 /**
@@ -337,8 +345,9 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           $pending={pending}
           onClick={onClick}
           data-pending={pending}
+          data-downloads-row
         >
-          <CheckCell onClick={handleToggle}>
+          <CheckCell onClick={handleToggle} data-frozen="select">
             <DownloaderCheckbox
               checked={selected}
               ariaLabel={t("Select task {0}", { "0": task.name })}
@@ -349,7 +358,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
             switch (column.id) {
               case 'name':
                 return (
-                  <NameCell key={column.id}>
+                  <NameCell key={column.id} data-frozen="name">
                     <TypeIcon>
                       <TypeIconComponent />
                     </TypeIcon>
@@ -379,13 +388,25 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
                 );
               case 'down':
                 return (
-                  <Cell key={column.id} $numeric>
+                  <Cell
+                    key={column.id}
+                    $numeric
+                    className={
+                      task.downloadSpeed > 0 ? 'dl-speed-value' : undefined
+                    }
+                  >
                     {formatSpeed(task.downloadSpeed)}
                   </Cell>
                 );
               case 'up':
                 return (
-                  <Cell key={column.id} $numeric>
+                  <Cell
+                    key={column.id}
+                    $numeric
+                    className={
+                      task.uploadSpeed > 0 ? 'dl-speed-value' : undefined
+                    }
+                  >
                     {formatSpeed(task.uploadSpeed)}
                   </Cell>
                 );

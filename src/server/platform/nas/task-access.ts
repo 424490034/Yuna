@@ -46,9 +46,72 @@ export class NasTaskAccess {
     identity: NasIdentity,
     principal: Principal,
     task: { gid: string; dir: string; files: string[] },
-    permission: 'readable' | 'deletable' = 'readable',
+    permission: 'readable' | 'writable' | 'deletable' = 'readable',
   ): Promise<NasTaskOutputReport> {
     this.assertAccess(principal, task.gid);
     return this.files.authorizeTaskOutputs(identity, task, permission);
+  }
+
+  /**
+   * 校验 BT 文件选择路径
+   * @param identity NAS 身份
+   * @param principal 请求主体
+   * @param task 任务信息
+   * @param indexes 选中的文件序号
+   * @returns 校验结果
+   */
+  async authorizeSelection(
+    identity: NasIdentity,
+    principal: Principal,
+    task: {
+      gid: string;
+      dir: string;
+      files: Array<{ index: number; path: string }>;
+    },
+    indexes: number[],
+  ): Promise<NasTaskOutputReport> {
+    this.assertAccess(principal, task.gid);
+    const selected = task.files.filter((file) =>
+      indexes.includes(file.index),
+    );
+    const files = (selected.length > 0 ? selected : task.files).map(
+      (file) => file.path,
+    );
+    return this.files.authorizeTaskOutputs(
+      identity,
+      { gid: task.gid, dir: task.dir, files },
+      'writable',
+    );
+  }
+
+  /**
+   * 校验任务归属与单个输出文件的读取权限
+   * @param identity NAS 身份
+   * @param principal 请求主体
+   * @param task 任务信息
+   * @param filePath 目标文件路径
+   * @returns 归一化文件路径
+   */
+  async authorizeFileRead(
+    identity: NasIdentity,
+    principal: Principal,
+    task: { gid: string; dir: string; files: string[] },
+    filePath: string,
+  ): Promise<string> {
+    this.assertAccess(principal, task.gid);
+    return this.files.authorizeExisting(identity, filePath, 'readable');
+  }
+
+  /**
+   * 校验并准备存储操作目标目录
+   * @param identity NAS 身份
+   * @param candidate 目标目录
+   * @returns 归一化目录
+   */
+  async prepareTarget(
+    identity: NasIdentity,
+    candidate: string,
+  ): Promise<string> {
+    return this.files.prepareDirectory(identity, candidate);
   }
 }

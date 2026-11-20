@@ -23,7 +23,11 @@ import {
 import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
 import { DownloaderTabs } from '../../../../components/ui/Tabs';
 import { DownloaderButton } from '../../../../components/ui/Button';
-import { StatusPill } from '../../../../components/ui/Feedback';
+import {
+  Alert,
+  Spinner,
+  StatusPill,
+} from '../../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { useWindowWrapperConfigContext } from '../../../../../../providers/windowWrapperConfig';
 import type { DownloadTaskView } from '../../types';
@@ -71,8 +75,8 @@ const Head = styled.div`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 4px 16px 8px;
+  gap: 16px;
+  padding: 10px 20px 12px;
 `;
 
 /** 标题区 */
@@ -80,7 +84,7 @@ const TitleBlock = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 名称 */
@@ -117,18 +121,29 @@ const Body = styled.div`
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 12px;
-  padding: 0 16px 16px;
+  gap: 16px;
+  padding: 0 20px 20px;
   overflow: auto;
+`;
+
+/** 详情状态提示 */
+const DetailNotice = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
+  color: var(--dl-muted-foreground);
 `;
 
 /** 操作栏 */
 const ActionBar = styled.div`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 8px 16px;
+  padding: 12px 20px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -168,10 +183,16 @@ export const Inspector: React.FC<InspectorProps> = ({
     useState<DownloadRowAction | null>(null);
   const [seedTargetOpen, setSeedTargetOpen] = useState(false);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
-  const { status, files, peers, options, refresh } = useTaskDetail(
-    task?.id ?? '',
-    visible && Boolean(task),
-  );
+  const {
+    status,
+    files,
+    peers,
+    options,
+    loading: detailLoading,
+    error: detailError,
+    empty: detailEmpty,
+    refresh,
+  } = useTaskDetail(task?.id ?? '', visible && Boolean(task));
 
   // 做种指标
   const seeding = useMemo(
@@ -335,7 +356,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         aria-label={t("Resize details panel")}
         onMouseDown={handleResizeStart}
       />
-      <Head>
+      <Head data-testid="inspector-head">
         <TitleBlock>
           <Name title={task.name}>{task.name}</Name>
           <PathText title={task.dir}>{task.dir || '—'}</PathText>
@@ -354,7 +375,21 @@ export const Inspector: React.FC<InspectorProps> = ({
           </DownloaderButton>
         </HeadRight>
       </Head>
-      <Body>
+      <Body data-testid="inspector-body">
+        {detailLoading ? (
+          <DetailNotice>
+            <Spinner $size={12} />
+            <span>{t("Loading task details...")}</span>
+          </DetailNotice>
+        ) : null}
+        {detailError ? (
+          <Alert $tone="error" role="alert">
+            {t("Failed to load task")}: {detailError}
+          </Alert>
+        ) : null}
+        {!detailLoading && !detailError && detailEmpty ? (
+          <DetailNotice>{t("Task details unavailable")}</DetailNotice>
+        ) : null}
         <DownloaderTabs items={tabs} value={activeTab} onChange={setTab} />
         {activeTab === 'overview' ? (
           <OverviewTab
@@ -393,7 +428,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           />
         ) : null}
       </Body>
-      <ActionBar>
+      <ActionBar data-testid="inspector-action-bar">
         {task.status === 'active' ? (
           <DownloaderButton
             size="xs"

@@ -43,7 +43,9 @@
     var head = ui.el('thead');
     var headRow = ui.el('tr');
     headers.forEach(function (header) {
-      headRow.appendChild(ui.el('th', '', header));
+      var cell = ui.el('th', '', header);
+      cell.setAttribute('scope', 'col');
+      headRow.appendChild(cell);
     });
     head.appendChild(headRow);
     table.appendChild(head);
@@ -181,6 +183,111 @@
   }
 
   /**
+   * 读取文件展示名
+   * @param filePath 文件路径
+   * @returns 展示名
+   */
+  function fileName(filePath) {
+    return String(filePath || '').split(/[\\/]/).pop() || String(filePath || '');
+  }
+
+  /**
+   * 构建文件内容地址
+   * @param gid 任务 GID
+   * @param index 文件序号
+   * @param disposition 处置方式
+   * @returns 内容地址
+   */
+  function buildContentUrl(gid, index, disposition) {
+    var path =
+      '/api/nas/tasks/' +
+      encodeURIComponent(gid) +
+      '/files/' +
+      encodeURIComponent(String(index)) +
+      '/content?disposition=' +
+      disposition;
+    return global.YunaApi && typeof global.YunaApi.withBase === 'function'
+      ? global.YunaApi.withBase(path)
+      : path;
+  }
+
+  /**
+   * 打开或下载文件
+   * @param gid 任务 GID
+   * @param index 文件序号
+   * @param disposition 处置方式
+   */
+  function openFile(gid, index, disposition) {
+    var url = buildContentUrl(gid, index, disposition);
+    if (disposition === 'attachment') {
+      var link = document.createElement('a');
+      link.href = url;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
+    global.open(url, '_blank', 'noopener');
+  }
+
+  /**
+   * 构建文件面板
+   * @param task 任务数据
+   * @param options 面板选项
+   * @returns 面板元素
+   */
+  function buildFiles(task, options) {
+    var files = Array.isArray(task.files) ? task.files : [];
+    if (files.length === 0) {
+      return buildEmpty('暂无任务文件数据');
+    }
+    var list = ui.el('div', 'file-select__list');
+    files.forEach(function (file) {
+      var item = ui.el('div', 'file-select__item');
+      var info = ui.el('div', 'file-select__info');
+      info.appendChild(
+        ui.el('span', 'file-select__name', fileName(file.path)),
+      );
+      info.appendChild(
+        ui.el(
+          'span',
+          'file-select__meta',
+          '序号 ' +
+            toText(file.index) +
+            ' · ' +
+            ui.formatBytes(file.length) +
+            ' · 已完成 ' +
+            ui.formatBytes(file.completedLength),
+        ),
+      );
+      item.appendChild(info);
+      if (options && options.nas && options.gid) {
+        var actions = ui.el('div', 'file-select__actions');
+        var openButton = ui.el('button', 'button--ghost button--sm', '打开');
+        openButton.type = 'button';
+        openButton.addEventListener('click', function () {
+          openFile(options.gid, file.index, 'inline');
+        });
+        var downloadButton = ui.el(
+          'button',
+          'button--ghost button--sm',
+          '下载',
+        );
+        downloadButton.type = 'button';
+        downloadButton.addEventListener('click', function () {
+          openFile(options.gid, file.index, 'attachment');
+        });
+        actions.appendChild(openButton);
+        actions.appendChild(downloadButton);
+        item.appendChild(actions);
+      }
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  /**
    * 构建分片面板
    * @param task 任务数据
    * @returns 面板元素
@@ -217,5 +324,6 @@
     options: buildOptions,
     uris: buildUris,
     pieces: buildPieces,
+    files: buildFiles,
   };
 })(window);

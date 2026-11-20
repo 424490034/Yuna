@@ -33,6 +33,13 @@ describe('download onboarding main state', () => {
     expect(shouldOpenDownloadOnboarding(createStore())).toBe(true);
   });
 
+  it('调试会话不弹引导窗口，保证主窗口与 nodeServer 可直接就绪', () => {
+    const store = createStore();
+    expect(shouldOpenDownloadOnboarding(store, { debug: true })).toBe(false);
+    writeDownloadOnboardingCompletion(store, RECORD);
+    expect(shouldOpenDownloadOnboarding(store, { debug: true })).toBe(false);
+  });
+
   it('完成引导后重复启动不再弹出', () => {
     const store = createStore();
     writeDownloadOnboardingCompletion(store, RECORD);

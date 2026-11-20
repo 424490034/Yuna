@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { normalizeUri, normalizeUris } from '../core/uriPolicy';
+import { dedupeUris, normalizeUri, normalizeUris } from '../core/uriPolicy';
 
 /** 允许协议 */
 const schemes = ['http', 'https', 'ftp', 'magnet'];
@@ -31,6 +31,12 @@ describe('uri policy', () => {
     expect(() =>
       normalizeUri('https://example.com/\u0000file', schemes),
     ).toThrow('控制字符');
+  });
+
+  it('按归一化地址去重并保留首次顺序', () => {
+    expect(
+      dedupeUris(['https://a.com/1', 'https://a.com/2', 'https://a.com/1']),
+    ).toEqual(['https://a.com/1', 'https://a.com/2']);
   });
 
   it('批量校验数量与非字符串元素', () => {

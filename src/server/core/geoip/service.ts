@@ -1,4 +1,4 @@
-import { lookupCountryCode } from '../../../main/utils/aria2/geoip/parser';
+import { GeoIpLookupIndex } from '../../../main/utils/aria2/geoip/lookup';
 import { downloadGeoIpDatabase } from '../../../main/utils/aria2/geoip/downloader';
 import type { GeoIpDatabase } from '../../../main/utils/aria2/geoip/types';
 import { loadGeoIpDatabase, persistGeoIpDatabase } from './database';
@@ -18,6 +18,8 @@ import type {
 export class GeoIpService {
   /** 已加载数据库 */
   private database: GeoIpDatabase | null = null;
+  /** 查询索引 */
+  private index: GeoIpLookupIndex | null = null;
   /** 数据库体积 */
   private sizeBytes = 0;
   /** 最近错误 */
@@ -59,6 +61,7 @@ export class GeoIpService {
   stop(): void {
     this.active = false;
     this.database = null;
+    this.index = null;
     this.sizeBytes = 0;
     this.inFlight = null;
   }
@@ -85,14 +88,14 @@ export class GeoIpService {
       databaseVersion:
         settings.databaseVersion || this.database?.version || '',
       sizeBytes: this.sizeBytes,
-      entryCount:
-        (this.database?.ranges.length ?? 0) +
-        (this.database?.ranges6?.length ?? 0),
+      entryCount: this.index?.entryCount ?? 0,
       isDownloading: this.isDownloading,
       fallbackActive: this.fallbackActive,
       lastError: this.lastError,
       source: settings.source,
       allowRemoteLookup: settings.allowRemoteLookup,
+      databaseFormat: this.database?.format,
+      databaseType: this.database?.databaseType,
       dbPath: this.deps.dbPath,
     };
   }
@@ -104,14 +107,10 @@ export class GeoIpService {
    */
   lookup(ip: string): GeoIpLookupResult {
     const settings = this.deps.getSettings();
-    if (!settings.enabled || !this.database) {
+    if (!settings.enabled || !this.index) {
       return { ip, countryCode: '', origin: 'none' };
     }
-    const countryCode = lookupCountryCode(
-      this.database.ranges,
-      ip,
-      this.database.ranges6,
-    );
+    const countryCode = this.index.lookup(ip);
     return {
       ip,
       countryCode,
@@ -136,6 +135,7 @@ export class GeoIpService {
     const settings = this.deps.getSettings();
     if (!settings.enabled) {
       this.database = null;
+      this.index = null;
       this.sizeBytes = 0;
       this.lastError = '';
       this.fallbackActive = false;
@@ -165,11 +165,24 @@ export class GeoIpService {
    */
   private async loadFromDisk(): Promise<boolean> {
     const loaded = await loadGeoIpDatabase(this.deps.dbPath);
-    this.database = loaded.database;
-    this.sizeBytes = loaded.sizeBytes;
-    this.lastError = loaded.error;
-    this.fallbackActive = false;
-    return loaded.database !== null;
+    try {
+      this.index = loaded.database
+        ? new GeoIpLookupIndex(loaded.database)
+        : null;
+      this.database = loaded.database;
+      this.sizeBytes = loaded.sizeBytes;
+      this.lastError = loaded.error;
+      this.fallbackActive = false;
+      return loaded.database !== null;
+    } catch (error) {
+      this.database = null;
+      this.index = null;
+      this.sizeBytes = 0;
+      this.lastError =
+        error instanceof Error ? error.message : String(error);
+      this.fallbackActive = false;
+      return false;
+    }
   }
 
   /**
@@ -187,8 +200,10 @@ export class GeoIpService {
         download: this.download,
         now: this.now,
       });
+      const index = new GeoIpLookupIndex(result.database);
       await persistGeoIpDatabase(this.deps.dbPath, result.database);
       this.database = result.database;
+      this.index = index;
       this.sizeBytes = result.sizeBytes;
       this.deps.updateSettings?.({
         lastUpdatedAt: this.now(),

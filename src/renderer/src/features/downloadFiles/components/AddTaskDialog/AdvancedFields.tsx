@@ -77,26 +77,30 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
           <Form.Item name="split" noStyle>
             <InputNumber min={1} max={128} />
           </Form.Item>
-          <Label>User-Agent</Label>
+          <Label>{t("User-Agent")}</Label>
           <Form.Item name="userAgent" noStyle>
             <Input.TextArea
               rows={2}
               placeholder={t("Leave empty to use the global User-Agent")}
             />
           </Form.Item>
-          <Label>Referer</Label>
+          <Label>{t("Referer")}</Label>
           <Form.Item name="referer" noStyle>
-            <Input placeholder="https://example.com" />
+            <Input placeholder={t("https://example.com")} />
           </Form.Item>
           <Label>{t("Proxy")}</Label>
           <Form.Item name="allProxy" noStyle>
-            <Input placeholder="[http://][USER:PASSWORD@]HOST[:PORT]" />
+            <Input
+              placeholder={t(
+                "Proxy format: [http://][USER:PASSWORD@]HOST[:PORT]",
+              )}
+            />
           </Form.Item>
-          <Label>Cookie</Label>
+          <Label>{t("Cookie")}</Label>
           <Form.Item name="cookie" noStyle>
-            <Input placeholder="name=value; name2=value2" />
+            <Input placeholder={t("name=value; name2=value2")} />
           </Form.Item>
-          <Label>Authorization</Label>
+          <Label>{t("Authorization")}</Label>
           <Form.Item name="authorization" noStyle>
             <Input placeholder={t("Bearer ... or Basic ...")} />
           </Form.Item>
@@ -122,7 +126,7 @@ export const AdvancedFields: React.FC<AdvancedFieldsProps> = ({
             ariaLabel={t("Additional links")}
             addLabel={t("Add link")}
             emptyHint={t("Add extra links to download with this task")}
-            placeholder="https://example.com/file.zip"
+            placeholder={t("https://example.com/file.zip")}
           />
         </Form.Item>
       </WideField>

@@ -134,8 +134,10 @@ pnpm run sbom
 
 输出：
 
-- `build/legal/sbom.spdx.json`：SPDX-2.3 文档，包条目来自 `pnpm licenses list --json --prod`。
+- `build/legal/sbom.spdx.json`：SPDX-2.3 文档，包条目优先来自 `pnpm licenses list --json --prod`。
 - `build/legal/THIRD_PARTY_LICENSES.txt`：按许可证分组的 Markdown 清单。
+
+当本地 pnpm store 缺少 tarball 依赖索引（例如 `ERR_PNPM_MISSING_PACKAGE_INDEX_FILE`）时，脚本自动回退为扫描 `pnpm list --prod --depth Infinity --parseable` 指向的已安装依赖，并从 `package.json` 与许可证文件推断许可证；两类来源都失败时命令以非零退出，不会生成空 SBOM。
 
 ### 3.2 校验
 
@@ -481,7 +483,7 @@ pnpm install --frozen-lockfile
 - 桌面端 SBOM 的创建时间与文档命名空间含时间戳，不能逐字节复现。
 - 镜像内 SBOM 使用固定 `SOURCE_DATE_EPOCH` 与内容派生命名空间，同依赖、同系统包集合下可重复；系统包集合本身仍随 Debian 仓库变化。
 - Docker 基础镜像使用移动标签 `node:24-bookworm-slim`，`apt-get` 安装的系统包版本随 Debian 仓库变化。
-- Docker 构建使用 `deploy/nas/server-dependencies.json` 与 `npm install --no-package-lock`，顶层版本固定，传递依赖未锁定。
+- Docker 构建阶段使用根 `pnpm-lock.yaml`，运行阶段使用 `deploy/nas/server-dependencies.json` 与 `deploy/nas/server-runtime-lock.yaml` 执行 `pnpm install --prod --frozen-lockfile`，运行期直接与传递依赖均已锁定。
 - 因此当前可复现边界是「同提交、同工具链、同平台可重复构建并通过相同检查」，不是「发布产物逐字节一致」。逐字节复现所需的镜像 digest 固定与依赖锁文件属于待接入项。
 
 ## 7. 发布前检查命令
@@ -496,9 +498,10 @@ pnpm install --frozen-lockfile
 pnpm run security:audit
 pnpm run deps:license-audit
 
-# 3. 服务端类型检查与构建
+# 3. 服务端类型检查、构建与运行镜像清单校验
 pnpm run server:typecheck
 pnpm run server:build
+pnpm run check:headless-runtime
 
 # 4. 服务端测试与契约
 pnpm exec jest src/server --runInBand
@@ -517,6 +520,13 @@ pnpm run verify:desktop-package
 
 # 7.1 安装后/卸载后只读探测（按平台提供路径；未提供路径的项显示 SKIP）
 pnpm run verify:desktop-install -- --expect probe
+
+# 7.2 扩展可发布产物：打包、可复现校验与固定扩展 ID 核对
+pnpm run package:extension
+pnpm run verify:extension
+
+# 7.3 CLI 真实启动 E2E（需要桌面会话；本地无桌面会话时记录为未执行，不得伪造 PASS）
+pnpm run test:e2e:cli
 
 # 8. 打包资源预检（按目标平台追加 --win/--mac/--linux 与架构）
 pnpm run package:preflight -- --win --x64
@@ -577,3 +587,31 @@ docker image inspect yuna-headless-server:0.0.3 --format '{{json .RepoDigests}}'
 - Headless 环境变量与安全边界：[`docs/headless-server.md`](./headless-server.md) 的「4. 环境变量」「5. 安全模型」
 - NAS 平台包：[`deploy/nas/README.md`](../deploy/nas/README.md)、[`deploy/nas/synology/README.md`](../deploy/nas/synology/README.md)、[`deploy/nas/fnos/README.md`](../deploy/nas/fnos/README.md)
 - 剩余任务与验收门禁：[`docs/download-center-migration-backlog.md`](./download-center-migration-backlog.md) 的「6. P1：交付工程、发布与运维」「8. 交付验收门禁」
+
+## 10. 本机验收证据（2026-11-20）
+
+> 环境：Windows `win32`，Node `v24.13.0`（低于 `engines.node >=24.15.0`，仅告警），pnpm `10.28.2`；`pnpm-lock.yaml` 未修改。Docker daemon 与真实浏览器在本机不可用。
+
+| 检查 | 结果 | 证据与边界 |
+| --- | --- | --- |
+| `pnpm run verify:desktop-package` | PASS 71/71 | 协议、文件关联、NSIS 安装/卸载宏、托盘/自启/单实例接线均通过 |
+| `pnpm run verify:desktop-install -- --expect probe` | PASS（含 SKIP） | `win-installer` 与 `win-app-exe` 因未提供安装包/安装目录显示 SKIP；仅只读探测到本机开发态注册表与自启项，未代表干净系统安装/卸载结果 |
+| `pnpm run package:extension` | PASS | 生成 `dist-download-extension` 下 Chrome/Edge/Firefox 目录、zip、`version.json`、`build-report.json`、`SHA256SUMS.txt` 与 `INSTALL.md` |
+| `pnpm run verify:extension` | PASS | 两次独立打包 SHA-256 一致：Chrome `43b88f08…c82`、Edge `dc771856…1b0`、Firefox `d1c5c170…f73`；固定扩展 ID：Chrome/Edge `ogfemejcaejnmpkidbcjefgehddmfndh`、Firefox `download-bridge@yuna.local` |
+| `pnpm run test:e2e:cli` | PASS（CLI-C01） | 真实启动 Claude Code 并在 OS 进程表命中 `claude.exe`；报告位于 `node_modules/.cache/yuna-e2e-cli/<时间戳>/report.md`。调试会话现已跳过首次引导，避免引导窗口阻塞 nodeServer 就绪 |
+| 定向 Jest（扩展/原生主机/插件/引导/SBOM） | PASS | 51 个套件、280 个用例通过；1 个默认跳过套件为 `mediaSegmentNetwork.integration.test.ts`，设置 `YUNA_E2E_MEDIA=1` 后单独运行通过 |
+| 插件 SDK 示例流程 | PASS | `plugin:keygen` → `plugin:sign` → `plugin:validate` → `plugin:package` 全部成功，产物 `hello-world.yunaext` 1711 字节；`pluginSdkHeadless.test.ts` 覆盖 Headless 读包/验签/钩子执行 |
+| `pnpm run sbom` | PASS（回退路径） | 本机 `pnpm licenses list --json --prod` 因 `xlsx` tarball 的 `ERR_PNPM_MISSING_PACKAGE_INDEX_FILE` 不可用，脚本回退扫描已安装生产依赖并生成 2463 个 SPDX 包条目 |
+| `pnpm run deps:license-audit -- --skip-size` | PASS | 生产依赖闭包 933、已安装 905、跨平台可选未安装 28；许可证分布与多版本清单已输出 |
+| `pnpm run check:headless-runtime` | PASS | 编译产物 1427 个引用、运行期包 16 个、清单声明 16 个一致 |
+| `pnpm run docs:lint` / `docs:openapi:check` / `rules:check` | PASS | 文档完整性 0 问题；OpenAPI 120 操作/120 `operationId`；规则与注释脱敏校验通过 |
+| `pnpm run release:manifest -- dist-download-extension build/legal --out build/legal/release-manifest.json` + `node scripts/verify-download-release.mjs --manifest build/legal/release-manifest.json --root .` | PASS 120/120 | 从真实扩展产物与 `build/legal` 生成并逐文件校验 SHA-256；扩展 zip 摘要与 `verify:extension` 输出一致 |
+
+仍未由本机证据覆盖的外部阻塞：
+
+- Docker daemon 不可用：未执行 `docker build`、`docker compose up`、镜像内 npm/系统包 SBOM 导出与镜像 digest 记录。
+- 真实浏览器不可用：未执行 `test:e2e:extension` 的 Chrome/Edge/Firefox 安装、原生消息配对与提交流程；`DC-MIG-091` 的实机商店/侧载验收仍待补。
+- 无干净系统：未执行真实安装包安装、协议唤起、升级/卸载残留检查，也未执行 Windows 签名、macOS 公证；`DC-MIG-090` 仍以实机结果为准。
+- 插件桌面安装 E2E 未执行；当前仅验证脚手架、签名、打包与 Headless 读包链路。
+- 桌面 SBOM 仍不含 Electron 运行时与随包二进制的独立 SPDX 条目。
+- `.github/workflows/download-server.yml` 尚未在真实 CI 首跑。

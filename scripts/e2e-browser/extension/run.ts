@@ -1,6 +1,8 @@
 // info 真实浏览器扩展 E2E 编排：调试应用 → 本地桥 → fixture → 扩展场景 → 报告
-// info 用法：pnpm test:e2e:extension [--no-launch] [--keep-app]
+// info 用法：pnpm test:e2e:extension [--no-launch] [--keep-app] [--packaged]
 // info 可用 YUNA_E2E_SCENARIOS 指定场景，YUNA_E2E_DEBUG_EXTENSION=1 输出后台日志
+// info --packaged 或 YUNA_E2E_EXTENSION_PACKAGE=1 先打包再加载 dist 干净目录
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppLauncher } from '../harness/appLauncher';
@@ -33,10 +35,18 @@ const VALID_BROWSERS: BrowserKind[] = ['chromium', 'edge', 'firefox'];
 // info 扩展调试脚本名
 const DEBUG_SCRIPT = 'start:debug:extension';
 
+// info 扩展打包脚本
+const PACKAGE_SCRIPT = path.resolve(
+  process.cwd(),
+  'scripts/package-download-extension.mjs',
+);
+
 // info 命令行开关
 const args = process.argv.slice(2);
 const noLaunch = args.includes('--no-launch');
 const keepApp = args.includes('--keep-app');
+const packaged =
+  args.includes('--packaged') || process.env.YUNA_E2E_EXTENSION_PACKAGE === '1';
 const scenarioFilter = new Set(
   (process.env.YUNA_E2E_SCENARIOS ?? '')
     .split(',')
@@ -66,6 +76,24 @@ function readBrowsers(): BrowserKind[] {
  */
 function firstExisting(candidates: string[]): string | undefined {
   return candidates.find((item) => fs.existsSync(item));
+}
+
+/**
+ * 读取打包登记的 Chromium 扩展 ID
+ * @returns 扩展 ID
+ */
+function readPackagedExtensionId(): string {
+  const file = path.resolve(
+    process.cwd(),
+    'resources/download-extension/extension-id.json',
+  );
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    chrome?: unknown;
+  };
+  if (typeof parsed.chrome !== 'string' || !parsed.chrome) {
+    throw new Error('extension-id.json 缺少 chrome 扩展 ID');
+  }
+  return parsed.chrome;
 }
 
 /**
@@ -322,6 +350,19 @@ async function main(): Promise<number> {
 
   if (runnable.length > 0) {
     try {
+      if (packaged) {
+        console.log('[extension-e2e] 打包扩展并准备干净加载目录 ...');
+        const result = spawnSync(process.execPath, [PACKAGE_SCRIPT], {
+          cwd: process.cwd(),
+          stdio: 'inherit',
+        });
+        if (result.status !== 0) {
+          throw new Error(`扩展打包失败（退出码 ${result.status ?? 'unknown'}）`);
+        }
+        notes.push('扩展来源：dist-download-extension 打包产物');
+      } else {
+        notes.push('扩展来源：resources/download-extension 源码');
+      }
       if (!noLaunch) {
         console.log('[extension-e2e] 拉起 start:debug:extension ...');
         await launcher.startDebugWithScriptName(DEBUG_SCRIPT, 'main');
@@ -367,8 +408,8 @@ async function main(): Promise<number> {
       );
       notes.push(`aria2 下载目录已切换到 ${downloadDir}`);
 
-      const chromiumStage = stageExtension('chromium');
-      const firefoxStage = stageExtension('firefox');
+      const chromiumStage = stageExtension('chromium', packaged);
+      const firefoxStage = stageExtension('firefox', packaged);
 
       for (const item of runnable) {
         const extensionDir =
@@ -403,6 +444,25 @@ async function main(): Promise<number> {
             continue;
           }
           results.push(await executeScenario({ deps, scenario }));
+        }
+        if (packaged && item.browser !== 'firefox') {
+          const loadedId = extensionIds[item.browser];
+          const expected = readPackagedExtensionId();
+          if (loadedId && loadedId !== expected) {
+            results.push({
+              id: 'packaged-extension-id',
+              browser: item.browser,
+              name: '打包产物固定扩展 ID',
+              status: 'FAIL',
+              durationMs: 0,
+              failures: [
+                `浏览器实际扩展 ID=${loadedId}，打包固定 ID=${expected}`,
+              ],
+              evidence: [],
+            });
+          } else if (loadedId) {
+            notes.push(`${item.browser}：打包固定扩展 ID 校验通过`);
+          }
         }
         results.push(
           await executeNativeHost({
