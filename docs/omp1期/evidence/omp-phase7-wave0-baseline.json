@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T03:39:20.092Z",
+  "generatedAt": "2026-11-20T04:08:40.279Z",
   "git": {
-    "commit": "2dde1018c",
+    "commit": "34eca62cf",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1578,7 +1578,9 @@
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitEnsureInstallCore.test.ts",
-        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts"
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolAdapter.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1650,7 +1652,9 @@
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/downloadsActions.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchWrite.test.ts",
         "src/main/utils/terminalSession/__tests__/terminalSessionPtyBridgeCore.test.ts",
-        "src/main/utils/terminalSession/__tests__/terminalSessionPtyFactoryIntegration.test.ts"
+        "src/main/utils/terminalSession/__tests__/terminalSessionPtyFactoryIntegration.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchPtyActions.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchPtySafety.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1767,6 +1771,9 @@
         "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
         "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
         "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+        "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+        "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
         "docs/omp1期/evidence/omp-phase7-acceptance.json",
         "docs/omp1期/evidence/omp-phase7-residual-closure.json"
       ],

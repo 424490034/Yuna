@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T03:39:20.986Z",
+  "generatedAt": "2026-11-20T04:08:40.975Z",
   "git": {
-    "commit": "2dde1018c",
+    "commit": "34eca62cf",
     "branch": "port/omp-phase7"
   },
   "rootName": "omp-phase7",
@@ -79,7 +79,9 @@
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts",
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitEnsureInstallCore.test.ts",
-            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts"
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolAdapter.test.ts"
           ],
           "evidenceMissing": [],
           "evidenceEmpty": [],
@@ -96,7 +98,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 17/17",
         "负责单元状态: partial:1"
       ]
     },
@@ -447,7 +449,9 @@
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts",
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitEnsureInstallCore.test.ts",
-            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts"
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolAdapter.test.ts"
           ],
           "evidenceMissing": [],
           "evidenceEmpty": [],
@@ -470,6 +474,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -484,7 +491,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 22/22",
+        "证据可用 27/27",
         "负责单元状态: partial:2"
       ]
     },
@@ -522,6 +529,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -536,7 +546,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 8/8",
+        "证据可用 11/11",
         "负责单元状态: implemented:1, partial:1"
       ]
     },
@@ -559,6 +569,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -573,7 +586,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -606,7 +619,9 @@
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
             "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts",
             "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitEnsureInstallCore.test.ts",
-            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts"
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolCore.test.ts",
+            "src/main/utils/aiRuntime/ide/browser/__tests__/browserTernToolAdapter.test.ts"
           ],
           "evidenceMissing": [],
           "evidenceEmpty": [],
@@ -629,6 +644,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -643,7 +661,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 22/22",
+        "证据可用 27/27",
         "负责单元状态: partial:2"
       ]
     },
@@ -666,6 +684,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -680,7 +701,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -703,6 +724,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -717,7 +741,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -740,6 +764,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -754,7 +781,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -777,6 +804,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -791,7 +821,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -825,6 +855,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -839,7 +872,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: planned:1, partial:1"
       ]
     },
@@ -862,6 +895,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -876,7 +912,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -899,6 +935,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -913,7 +952,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -936,6 +975,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -950,7 +992,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     },
@@ -973,6 +1015,9 @@
             "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
             "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
             "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
+            "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
+            "src/renderer/src/services/__tests__/phase7SettingsModel.test.ts",
+            "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -987,7 +1032,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 7/7",
+        "证据可用 10/10",
         "负责单元状态: partial:1"
       ]
     }
