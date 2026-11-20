@@ -16,6 +16,9 @@ import { SettingsPhase7OvnfsCard } from './phase7/SettingsPhase7OvnfsCard';
 import { SettingsPhase7PredictCard } from './phase7/SettingsPhase7PredictCard';
 import { SettingsPhase7ProToolsCard } from './phase7/SettingsPhase7ProToolsCard';
 import { SettingsPhase7WebkitInstallCard } from './phase7/SettingsPhase7WebkitInstallCard';
+import { SettingsPhase7LaunchCard } from './phase7/SettingsPhase7LaunchCard';
+import { SettingsPhase7OvnfsPrepareCard } from './phase7/SettingsPhase7OvnfsPrepareCard';
+import { SettingsPhase7HealthCard } from './phase7/SettingsPhase7HealthCard';
 
 /** 七期能力设置面板 */
 export function SettingsPhase7Panel() {
@@ -153,6 +156,9 @@ export function SettingsPhase7Panel() {
           <SettingsPhase7PredictCard settings={normalized} />
           <SettingsPhase7ProToolsCard />
           <SettingsPhase7WebkitInstallCard settings={normalized} />
+          <SettingsPhase7LaunchCard />
+          <SettingsPhase7OvnfsPrepareCard />
+          <SettingsPhase7HealthCard />
         </>
       ) : null}
 

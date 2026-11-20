@@ -23,6 +23,10 @@ jest.mock('../../../../../../../../src/hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 
+jest.mock('../../../../../../../../src/services/phase7RuntimeService', () => ({
+	phase7RuntimeRequest: jest.fn(() => new Promise(() => undefined)),
+}));
+
 jest.mock('../../../../../../../../src/hooks/usePhase7Runtime', () => ({
 	usePhase7Runtime: () => ({
 		data: null,
@@ -198,5 +202,8 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getAllByText('本地预测').length).toBeGreaterThan(1);
 		expect(screen.getAllByText('专业工具').length).toBeGreaterThan(1);
 		expect(screen.getByText('WebKit 安装与更新')).toBeInTheDocument();
+		expect(screen.getByText('进程启动')).toBeInTheDocument();
+		expect(screen.getByText('OVNFS 准备任务')).toBeInTheDocument();
+		expect(screen.getByText('运行时健康')).toBeInTheDocument();
 	});
 });
