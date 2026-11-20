@@ -3,6 +3,7 @@
 import { type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 
+import { terminateProcessTree } from '../../../subprocess/subprocessSecurityCore'
 import { LaunchBrokerError } from './launchBrokerTypes'
 import { type NormalizedLaunchRequest } from './launchTypes'
 
@@ -103,6 +104,26 @@ export function assertPositiveInteger(value: number, label: string): void {
   }
 }
 
+/** 终止启动进程（启用树终止时清理整棵进程树） */
+export function killLaunchProcess(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  terminateTree: boolean,
+): Promise<void> {
+  if (!terminateTree) {
+    child.kill(signal)
+    return Promise.resolve()
+  }
+  return terminateProcessTree({
+    pid: child.pid,
+    signal,
+    detachedGroup: process.platform !== 'win32',
+    fallback: (value) => {
+      child.kill(value)
+    },
+  })
+}
+
 /** 进程初始化参数 */
 export interface LaunchProcessInit {
   /** 进程标识 */
@@ -115,6 +136,8 @@ export interface LaunchProcessInit {
   maxOutputChars: number
   /** 停止优雅等待毫秒 */
   stopGraceMs: number
+  /** 是否启用进程树终止 */
+  terminateTree: boolean
 }
 
 /** 退出结算输入 */
