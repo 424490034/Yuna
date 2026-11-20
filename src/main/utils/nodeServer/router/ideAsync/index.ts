@@ -57,6 +57,8 @@ import {
 import { handleDapAdapters } from '../../server/ideAsync/dapAdapterQuery'
 import { handleDapAction } from '../../server/ideAsync/dapAction'
 import { handleDapBreakpoints } from '../../server/ideAsync/dapBreakpoints'
+// info 七期运行时统一 RPC（eval/webkit/专业工具/下载/启动/OVNFS/预测/小模型/聚光）
+import { phase7RuntimeRoute } from '../../server/ideAsync/phase7RuntimeRpc'
 
 export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeTerminalRpc]: ideTerminalRpc,
@@ -71,6 +73,8 @@ export const ideAsyncRouter = {
   [NodeIPCServerUrl.IdeGitRpc]: ideGitRpc,
   [NodeIPCServerUrl.IdeServiceRpc]: ideServiceRpc,
   [NodeIPCServerUrl.IdeAsyncJobRpc]: ideAsyncJobRpc,
+  // info 七期运行时统一 RPC
+  ...phase7RuntimeRoute,
   [NodeIPCServerUrl.IdeGoalStateRpc]: ideGoalStateRpc,
   // info 代理运行时快照（账户池配额 / worker 池统计）
   [NodeIPCServerUrl.IdeAgentRuntimeRpc]: ideAgentRuntimeRpc,
