@@ -12,6 +12,7 @@ import { SearchSettingsPanel } from './search/SearchSettingsPanel';
 import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
 import { PetSettingsPanel } from './pet/PetSettingsPanel';
 import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
+import { SettingsPhase7Panel } from './SettingsPhase7Panel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
@@ -71,6 +72,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	persona: 'settings.title.persona',
 	diagnostics: 'settings.title.diagnostics',
 	sessionTransfer: 'settings.title.sessionTransfer',
+	phase7: 'settings.title.phase7',
 };
 
 /** 生成侧栏导航项（按白名单顺序） */
@@ -244,6 +246,16 @@ function IconSessionTransferNav({ className }: { className?: string }) {
 	);
 }
 
+/** 七期能力图标（分层能力栈） */
+function IconPhase7Nav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="m12 3 8 4-8 4-8-4 8-4Z" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="m4 12 8 4 8-4M4 17l8 4 8-4" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 返回图标 */
 function IconBack({ className }: { className?: string }) {
 	return (
@@ -294,6 +306,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconPersonaNav />;
 		case 'sessionTransfer':
 			return <IconSessionTransferNav />;
+		case 'phase7':
+			return <IconPhase7Nav />;
 		default:
 			return <IconSlidersNav />;
 	}
@@ -730,6 +744,8 @@ export const SettingsPage = memo(function SettingsPage({
 									/>
 								</Suspense>
 							) : null}
+
+							{nav === 'phase7' ? <SettingsPhase7Panel /> : null}
 						</div>
 					</div>
 				</div>

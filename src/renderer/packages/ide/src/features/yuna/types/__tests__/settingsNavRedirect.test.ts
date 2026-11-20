@@ -61,11 +61,17 @@ describe('resolveSettingsNavRequest 旧导航重定向', () => {
 			'pet',
 			'persona',
 			'diagnostics',
+			'sessionTransfer',
+			'phase7',
 		]) {
 			const target = resolveSettingsNavRequest(id);
 			expect(target.nav).toBe(id);
 			expect(target.tab).toBeUndefined();
 		}
+	});
+
+	it('七期能力导航 id 原样解析', () => {
+		expect(resolveSettingsNavRequest('phase7')).toEqual({ nav: 'phase7' });
 	});
 
 	it('未知 id 回退通用页', () => {
@@ -104,7 +110,7 @@ describe('原型键不得绕过回退', () => {
 
 describe('isKnownSettingsNavRequest 白名单校验', () => {
 	it('接受全部新导航 id', () => {
-		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(15);
+		expect(ALL_SETTINGS_NAV_IDS).toHaveLength(16);
 		for (const id of ALL_SETTINGS_NAV_IDS) {
 			expect(isKnownSettingsNavRequest(id)).toBe(true);
 		}
