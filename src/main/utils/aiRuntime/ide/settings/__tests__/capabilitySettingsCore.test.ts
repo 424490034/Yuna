@@ -1,4 +1,5 @@
 import { StoreStorageKey } from '../../../../../consts';
+import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../../../../../../shared/ide/capabilityPhase7Settings';
 import { getIdeYunaSettingsStore } from '../../chat/ideYunaSettingsStore';
 import {
   isComputerOperationEnabled,
@@ -27,6 +28,7 @@ describe('capabilitySettingsCore', () => {
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
       computerEnabled: false,
+      phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
   });
 
@@ -48,6 +50,7 @@ describe('capabilitySettingsCore', () => {
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
       computerEnabled: false,
+      phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
   });
 
@@ -57,6 +60,7 @@ describe('capabilitySettingsCore', () => {
       browserEngine: 'builtin',
       externalBrowserMode: 'auto',
       computerEnabled: false,
+      phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
   });
 });

@@ -1,6 +1,12 @@
 // info IDE 工具能力设置契约（通用面板持久化域：capabilities）
 // info 主进程与渲染层共用本文件，避免两侧形状漂移
 
+import {
+  DEFAULT_PHASE7_CAPABILITY_SETTINGS,
+  type Phase7CapabilitySettings,
+} from './capabilityPhase7Settings';
+import { normalizePhase7CapabilitySettings } from './capabilityPhase7Normalize';
+
 /** 浏览器引擎：内置（IDE 自带浏览器窗口）/ 外置（独立 Chromium 实例） */
 export type BrowserEngineMode = 'builtin' | 'external';
 
@@ -15,6 +21,8 @@ export type CapabilitySettings = {
   externalBrowserMode: ExternalBrowserMode;
   /** 电脑操作（桌面控制）是否开启 */
   computerEnabled: boolean;
+  /** 七期能力设置（可选；旧设置文件缺省时读取安全默认） */
+  phase7?: Phase7CapabilitySettings;
 };
 
 /** 工具能力设置默认值 */
@@ -22,6 +30,7 @@ export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
   browserEngine: 'builtin',
   externalBrowserMode: 'auto',
   computerEnabled: false,
+  phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
 };
 
 /** 外置浏览器登录态模式白名单 */
@@ -43,13 +52,17 @@ export function normalizeExternalBrowserMode(raw: unknown): ExternalBrowserMode 
 /** 归一化工具能力设置：非法字段回落默认值 */
 export function normalizeCapabilitySettings(raw?: unknown): CapabilitySettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...DEFAULT_CAPABILITY_SETTINGS };
+    return {
+      ...DEFAULT_CAPABILITY_SETTINGS,
+      phase7: normalizePhase7CapabilitySettings(undefined),
+    };
   }
   const obj = raw as Record<string, unknown>;
   return {
     browserEngine: normalizeBrowserEngineMode(obj.browserEngine),
     externalBrowserMode: normalizeExternalBrowserMode(obj.externalBrowserMode),
     computerEnabled: obj.computerEnabled === true,
+    phase7: normalizePhase7CapabilitySettings(obj.phase7),
   };
 }
 
