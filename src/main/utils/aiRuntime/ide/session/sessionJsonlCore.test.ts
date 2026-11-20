@@ -9,10 +9,17 @@ import {
   appendEntriesGuarded,
   encodeHeaderLine,
   parseHeaderLine,
+  parseHeaderLineSafe,
   readEntries,
   readSessionSnapshot,
   writeSessionFile,
 } from './sessionJsonlCore';
+
+jest.mock('../../../logger', () => ({
+  aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
+import { aiLogger } from '../../../logger';
 
 describe('sessionJsonlCore', () => {
   let dir = '';
@@ -55,6 +62,49 @@ describe('sessionJsonlCore', () => {
   it('parseHeaderLine：前向版本号原样保留', () => {
     const forward = parseHeaderLine(JSON.stringify({ v: 2, threadId: 't1', workspaceKey: 'w', createdAt: 1, title: 'x' }));
     expect(forward.version).toBe(2);
+  });
+
+  it('parseHeaderLineSafe：损坏 header 返回 version 0、空 threadId 与 damaged 标记', () => {
+    const degraded = parseHeaderLineSafe('not-a-header');
+    expect(degraded).toMatchObject({ version: 0, threadId: '', workspaceKey: '', createdAt: 0, damaged: true });
+    const legacy = parseHeaderLineSafe(JSON.stringify({ threadId: 't1', workspaceKey: 'w', createdAt: 1, title: 'x' }));
+    expect(legacy.damaged).toBe(false);
+    expect(legacy.threadId).toBe('t1');
+  });
+
+  it('readEntries：损坏 header 不抛错，后续 entry 仍加载并告警', async () => {
+    jest.clearAllMocks();
+    fs.writeFileSync(
+      file,
+      `not-a-header\n${JSON.stringify({ id: 'e1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' })}\n`,
+      'utf-8',
+    );
+    const read = await readEntries(file);
+    expect(read.header).toMatchObject({ version: 0, threadId: '', damaged: true });
+    expect(read.entries.map((entry) => entry.id)).toEqual(['e1']);
+    expect(aiLogger.warn).toHaveBeenCalledTimes(1);
+    const warnText = String((aiLogger.warn as jest.Mock).mock.calls[0]?.[0]);
+    expect(warnText).toContain('header');
+    expect(warnText).not.toContain('not-a-header');
+  });
+
+  it('readSessionSnapshot：损坏 header 不抛错且按 entry 条数计版本', async () => {
+    fs.writeFileSync(
+      file,
+      `not-a-header\n${JSON.stringify({ id: 'e1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'a' })}\n`,
+      'utf-8',
+    );
+    const snapshot = await readSessionSnapshot(file);
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.sizeBytes).toBe(fs.statSync(file).size);
+  });
+
+  it('readEntries：正常 header 不带 damaged 标记且不告警', async () => {
+    jest.clearAllMocks();
+    await writeSessionFile(file, { threadId: 't1', workspaceKey: 'w', title: 'x', createdAt: 1 }, []);
+    const read = await readEntries(file);
+    expect(read.header.damaged).toBe(false);
+    expect(aiLogger.warn).not.toHaveBeenCalled();
   });
 
   it('readEntries：返回 header 版本与文件体积基线（无额外 IO）', async () => {

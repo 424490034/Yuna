@@ -55,4 +55,21 @@ describe('TurnActionsBar', () => {
     );
     expect(container.querySelector('.ref-turn-actions')).toBeNull();
   });
+
+  it('仅追加消息级动作时仍渲染操作栏，并支持激活常显', () => {
+    const { container } = render(
+      <TurnActionsBar
+        ariaLabel="消息操作"
+        items={[]}
+        onRun={jest.fn()}
+        active
+        extraActions={<button type="button" aria-label="朗读这条回复" />}
+      />
+    );
+
+    const bar = container.querySelector('.ref-turn-actions');
+    expect(bar).not.toBeNull();
+    expect(bar?.className).toContain('is-active');
+    expect(screen.getByRole('button', { name: '朗读这条回复' })).toBeInTheDocument();
+  });
 });

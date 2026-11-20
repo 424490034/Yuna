@@ -298,10 +298,11 @@ export function usePlanWizardActions(
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId: request.requestId,
-				answers: submission.answers,
+				data: submission.data,
 				...(submission.optionNotes?.length
 					? { optionNotes: submission.optionNotes }
 					: {}),
+				...(submission.aborted ? { aborted: true } : {}),
 			})) as { ok?: boolean; error?: string };
 			if (!result?.ok) {
 				showTransientToast(false, result?.error || t('app.chatSendFailed'));
@@ -325,8 +326,30 @@ export function usePlanWizardActions(
 		]
 	);
 
+	/**
+	 * 记录显式计划批准（发送执行载荷前调用；失败按未批准处理）。
+	 */
+	const approvePlanForExecution = useCallback(
+		async (threadId: string, path: string | null, title: string): Promise<boolean> => {
+			if (!shell) {
+				return false;
+			}
+			try {
+				const result = (await shell.invoke('plan:approve', {
+					threadId,
+					...(path ? { path } : {}),
+					title,
+				})) as { ok?: boolean };
+				return result?.ok !== false;
+			} catch {
+				return false;
+			}
+		},
+		[shell]
+	);
+
 	const onPlanBuild = useCallback(
-		(modelId: string) => {
+		async (modelId: string) => {
 			if (awaitingReply) {
 				return;
 			}
@@ -342,6 +365,12 @@ export function usePlanWizardActions(
 			if (pbKeyEarly && executedPlanKeys.includes(pbKeyEarly)) {
 				return;
 			}
+			// info 先记录显式批准：主进程仅对记录过批准的计划注入执行参考
+			const approved = await approvePlanForExecution(threadId, planFilePath, planToBuild.name);
+			if (!approved) {
+				showTransientToast(false, t('app.chatSendFailed'));
+				return;
+			}
 			const planExecute: ChatPlanExecutePayload = {
 				fromAbsPath: planFilePath ?? undefined,
 				inlineMarkdown: toPlanMd(planToBuild),
@@ -353,7 +382,7 @@ export function usePlanWizardActions(
 			setAgentRightSidebarOpen(true);
 			setComposerModePersist('agent');
 			setComposerSegments([{ id: newSegmentId(), kind: 'text', text: '' }]);
-			void onSend(t('plan.review.executeUserBubble'), {
+			await onSend(t('plan.review.executeUserBubble'), {
 				modeOverride: 'agent',
 				modelIdOverride: modelId,
 				planExecute,
@@ -377,11 +406,13 @@ export function usePlanWizardActions(
 			setAgentRightSidebarOpen,
 			setComposerSegments,
 			onSend,
+			showTransientToast,
+			approvePlanForExecution,
 		]
 	);
 
 	const onExecutePlanFromEditor = useCallback(
-		(modelId: string) => {
+		async (modelId: string) => {
 			if (!shell || awaitingReply || !modelId.trim()) {
 				return;
 			}
@@ -401,15 +432,24 @@ export function usePlanWizardActions(
 			const parsed = parsePlanDocument(body);
 			const baseName = fp.split('/').pop() ?? 'plan.plan.md';
 			const planTitle = parsed?.name ?? baseName.replace(/\.plan\.md$/i, '');
+			const approvedPath = workspace
+				? `${workspace.replace(/\\/g, '/').replace(/\/+$/, '')}/${fp}`
+				: undefined;
+			// info 先记录显式批准：主进程仅对记录过批准的计划注入执行参考
+			const approved = await approvePlanForExecution(threadId, approvedPath ?? null, planTitle);
+			if (!approved) {
+				showTransientToast(false, t('app.chatSendFailed'));
+				return;
+			}
 			const planExecute: ChatPlanExecutePayload = {
 				// info 编辑器内计划文件即工作区真实文件（fromAbsPath 供服务端读盘取最新内容）
-				fromAbsPath: workspace ? `${workspace.replace(/\\/g, '/').replace(/\/+$/, '')}/${fp}` : undefined,
+				fromAbsPath: approvedPath,
 				inlineMarkdown: parsed ? toPlanMd(parsed) : editorValue,
 				planTitle,
 			};
 			setComposerModePersist('agent');
 			setComposerSegments([{ id: newSegmentId(), kind: 'text', text: '' }]);
-			void onSend(t('plan.review.executeUserBubble'), {
+			await onSend(t('plan.review.executeUserBubble'), {
 				modeOverride: 'agent',
 				modelIdOverride: modelId,
 				planExecute,
@@ -429,6 +469,8 @@ export function usePlanWizardActions(
 			currentIdRef,
 			setComposerSegments,
 			onSend,
+			showTransientToast,
+			approvePlanForExecution,
 		]
 	);
 

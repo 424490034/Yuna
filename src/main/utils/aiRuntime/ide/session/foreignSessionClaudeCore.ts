@@ -11,6 +11,7 @@ import type { MessageContentBlock } from './sessionMessageBlocksCore';
 import type { SessionEntry } from './sessionEntriesCore';
 import type { ForeignParseResult, ForeignSkippedRecord } from './foreignSessionTypes';
 import {
+  foreignPreview,
   foreignString,
   foreignTimestamp,
   isForeignRecord,
@@ -194,11 +195,11 @@ export function parseClaudeRecords(
       cwd = foreignString(record.value, 'cwd');
     }
     if (type === 'custom-title') {
-      customTitle = foreignString(record.value, 'customTitle') ?? customTitle;
+      customTitle = foreignPreview(foreignString(record.value, 'customTitle')) ?? customTitle;
       continue;
     }
     if (type === 'ai-title') {
-      aiTitle = foreignString(record.value, 'aiTitle') ?? aiTitle;
+      aiTitle = foreignPreview(foreignString(record.value, 'aiTitle')) ?? aiTitle;
       continue;
     }
     if (type !== 'user' && type !== 'assistant') {

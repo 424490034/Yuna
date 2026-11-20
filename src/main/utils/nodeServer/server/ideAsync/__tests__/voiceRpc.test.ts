@@ -1,16 +1,45 @@
-import { systemTtsHost } from '../../../../aiRuntime/ide/voice/systemTtsHost';
-import ideVoiceSpeak, { ideVoiceStop, splitSpeechChunks } from '../voiceRpc';
+import { systemTtsHost, setSystemOutputGain } from '../../../../aiRuntime/ide/voice/systemTtsHost';
+import {
+  clearTtsCache,
+  getTtsCacheUsage,
+  resolveTtsCacheDir,
+} from '../../../../aiRuntime/ide/voice/ttsEngines/ttsCache';
+import ideVoiceSpeak, {
+  ideVoiceCacheClear,
+  ideVoiceCacheStats,
+  ideVoiceDuck,
+  ideVoiceStop,
+  ideVoiceUnduck,
+  splitSpeechChunks,
+} from '../voiceRpc';
 
 jest.mock('../../../../aiRuntime/ide/voice/systemTtsHost', () => ({
   systemTtsHost: {
     speak: jest.fn(),
     stop: jest.fn(),
+    setGain: jest.fn(),
   },
+  setSystemOutputGain: jest.fn(),
+}));
+
+jest.mock('../../../../aiRuntime/ide/voice/voiceSettingsCore', () => ({
+  resolveTtsDuckGain: () => 0.25,
+}));
+
+jest.mock('../../../../aiRuntime/ide/voice/ttsEngines/ttsCache', () => ({
+  resolveTtsCacheDir: jest.fn(() => '/tmp/tts-cache'),
+  getTtsCacheUsage: jest.fn(),
+  clearTtsCache: jest.fn(),
+}));
+
+jest.mock('../../../../aiRuntime/ide/voice/ttsCachePolicy', () => ({
+  resolveTtsCachePolicy: jest.fn(() => ({ enabled: true, limitBytes: 4096 })),
 }));
 
 /** 朗读宿主替身 */
 const speakMock = jest.mocked(systemTtsHost.speak);
 const stopMock = jest.mocked(systemTtsHost.stop);
+const setOutputGainMock = jest.mocked(setSystemOutputGain);
 
 /** 构造路由处理入参（仅保留请求体） */
 function buildProps(body: unknown): Parameters<typeof ideVoiceSpeak>[0] {
@@ -19,6 +48,7 @@ function buildProps(body: unknown): Parameters<typeof ideVoiceSpeak>[0] {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  setOutputGainMock.mockResolvedValue(true);
 });
 
 describe('朗读接口 · speak', () => {
@@ -45,7 +75,10 @@ describe('朗读接口 · speak', () => {
 
     expect(result).toEqual({ ok: true });
     expect(speakMock).toHaveBeenCalledTimes(1);
-    expect(speakMock).toHaveBeenCalledWith('你好，世界', 0, { entry: 'readAloud' });
+    expect(speakMock).toHaveBeenCalledWith('你好，世界', 0, {
+      entry: 'readAloud',
+      sessionId: expect.any(String),
+    });
   });
 
   it('入队异常时返回失败原因', async () => {
@@ -99,6 +132,7 @@ describe('朗读接口 · speak', () => {
     expect(speakMock).toHaveBeenCalledWith('你好', 0, {
       entry: 'pet',
       awaitCompletion: true,
+      sessionId: expect.any(String),
     });
   });
 
@@ -107,7 +141,10 @@ describe('朗读接口 · speak', () => {
 
     await ideVoiceSpeak(buildProps({ text: '你好', entry: 'unknown' }));
 
-    expect(speakMock).toHaveBeenCalledWith('你好', 0, { entry: 'readAloud' });
+    expect(speakMock).toHaveBeenCalledWith('你好', 0, {
+      entry: 'readAloud',
+      sessionId: expect.any(String),
+    });
   });
 });
 
@@ -148,5 +185,53 @@ describe('朗读分片 · splitSpeechChunks', () => {
     expect(result).toEqual({ ok: true });
     expect(speakMock).toHaveBeenCalledTimes(3);
     expect(speakMock.mock.calls.map((call) => call[0].length)).toEqual([400, 400, 100]);
+    const sessions = speakMock.mock.calls.map(
+      (call) => (call[2] as { sessionId?: string }).sessionId,
+    );
+    expect(new Set(sessions).size).toBe(1);
+  });
+});
+
+describe('voice cache rpc', () => {
+  it('returns usage and clears cache', async () => {
+    jest.mocked(getTtsCacheUsage).mockResolvedValue({ bytes: 2048, files: 3 });
+    jest.mocked(clearTtsCache).mockResolvedValue({ clearedBytes: 2048, clearedFiles: 3 });
+
+    const stats = await ideVoiceCacheStats();
+    expect(stats).toMatchObject({
+      ok: true,
+      enabled: true,
+      usedBytes: 2048,
+      limitBytes: 4096,
+      fileCount: 3,
+    });
+
+    const cleared = await ideVoiceCacheClear();
+    expect(clearTtsCache).toHaveBeenCalledWith('/tmp/tts-cache');
+    expect(resolveTtsCacheDir).toHaveBeenCalled();
+    expect(cleared.ok).toBe(true);
+  });
+});
+
+describe('朗读接口 · duck/unduck', () => {
+  it('缺省使用设置避让音量并应用到活动播放进程', async () => {
+    const result = await ideVoiceDuck(
+      buildProps({}) as unknown as Parameters<typeof ideVoiceDuck>[0],
+    );
+    expect(result).toEqual({ ok: true, applied: true });
+    expect(setOutputGainMock).toHaveBeenCalledWith(0.25);
+  });
+
+  it('显式增益优先于设置', async () => {
+    await ideVoiceDuck(
+      buildProps({ gain: 0.4 }) as unknown as Parameters<typeof ideVoiceDuck>[0],
+    );
+    expect(setOutputGainMock).toHaveBeenCalledWith(0.4);
+  });
+
+  it('恢复时还原为满增益', async () => {
+    const result = await ideVoiceUnduck();
+    expect(result).toEqual({ ok: true, applied: true });
+    expect(setOutputGainMock).toHaveBeenCalledWith(1);
   });
 });

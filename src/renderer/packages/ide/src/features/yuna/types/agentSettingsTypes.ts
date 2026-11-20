@@ -395,6 +395,12 @@ export type AgentCustomization = {
 	roundHardTimeoutMs?: number;
 	/** 工具审批空闲超时（ms，0/未设置=关闭；命令执行等高风险工具不参与自动拒绝） */
 	toolApprovalIdleTimeoutMs?: number;
+	/** ask 表单超时（秒，0/未设置=关闭；非计划模式超时按预选值提交） */
+	askTimeoutSeconds?: number;
+	/** 是否发送 ask 表单系统通知（未设置默认开启） */
+	askNotifyEnabled?: boolean;
+	/** 是否朗读 ask 问题（未设置默认关闭） */
+	askReadAloud?: boolean;
 	/** Agent 最大工具轮次；未设置默认 50，0 表示不限制 */
 	maxToolRounds?: number;
 	/**
@@ -520,6 +526,10 @@ export const defaultAgentCustomization = (): AgentCustomization => ({
 	compactionDisplay: { showDivider: true, showSavings: true },
 	// info 工具审批空闲超时默认关闭，不改变既有审批阻塞语义
 	toolApprovalIdleTimeoutMs: 0,
+	// info ask 默认不超时、发送通知、不朗读问题（与既有交互语义一致）
+	askTimeoutSeconds: 0,
+	askNotifyEnabled: true,
+	askReadAloud: false,
 	// info 每模型提示配置默认空映射：缺省零覆盖，默认提示与全局档位不变
 	modelPromptTemplates: {},
 	modelDelegationTiers: {},

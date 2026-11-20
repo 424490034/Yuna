@@ -76,11 +76,11 @@ describe('子代理成本闸接线（轮末收口按父线程归集）', () => {
     const usageEnd = indexOfOrThrow('const keepAlive = task.keepAlive === true;');
     const block = chatServiceSource.slice(usageStart, usageEnd);
     // info 遥测：子代理轮用量入账（purpose=subagent，threadId=父线程）
-    expect(block).toContain("purpose: 'subagent'");
+    expect(block).toContain('purpose: subUsagePurpose');
     expect(block).toContain('recordUsageEvent({');
-    // info 成本归因台账：与主轮 recordTurnUsage 同口径（purpose=subagent）
+    // info 成本归因后台账：后面 recordTurnUsage 同口径（purpose=subagent/step）
     expect(block).toContain('recordTurnUsage({');
-    expect(block).toContain("purpose: 'subagent'");
+    expect(block).toContain('purpose: subUsagePurpose');
   });
 });
 
@@ -107,8 +107,8 @@ describe('子代理成本闸接线（失败/中止轮补账防漏计）', () => 
     // info 以步级累计用量聚合补账
     expect(block).toContain('sumStepGateUsage(subRoundStepUsageSources)');
     expect(block).toContain('costGateStore.recordTurn({');
-    // info 补账同时补遥测（purpose=subagent）与成本归因（recordTurnUsage）
-    expect(block).toContain("purpose: 'subagent'");
+    // info 补账同时补遥测（purpose=subagent/step）与成本归因（recordTurnUsage）
+    expect(block).toContain('purpose: subUsagePurpose');
     expect(block).toContain('recordTurnUsage({');
     // info 观测：失败/中止轮入账发射（action 区分 subagent-record-error）
     expect(block).toContain("action: 'subagent-record-error'");

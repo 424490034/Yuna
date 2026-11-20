@@ -59,6 +59,8 @@ export async function runHooks(
   const additionalContext: string[] = [];
   let input = payload.input;
   let content = payload.result;
+  /** 替换前的原始工具结果引用（后置钩子改写内容时保留，便于审计回查） */
+  const originalContent = payload.result;
   let sawOverride = false;
   let sawTimeout = false;
   let sawError = false;
@@ -113,6 +115,7 @@ export async function runHooks(
         reason: result.reason ?? resolveDefaultBlockReason(kind),
         input,
         content,
+        ...(originalContent !== undefined ? { originalContent } : {}),
         // info 阻断的调用不会继续，已收集的附加上下文整体丢弃
         additionalContext: [],
         results,
@@ -151,6 +154,7 @@ export async function runHooks(
     allowed: true,
     input,
     content,
+    ...(originalContent !== undefined ? { originalContent } : {}),
     additionalContext,
     results,
     outcomes,

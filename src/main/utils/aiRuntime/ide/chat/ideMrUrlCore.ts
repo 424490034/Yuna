@@ -21,6 +21,7 @@ import {
 import { defaultForgeCache, formatFreshnessNote, type ForgeCacheApi } from './ideForgeCacheCore';
 import { assertGitlabHostTrustedForEnvToken } from './ideMrEnvTokenGuardCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
+import { MR_REFERENCE_DOC } from './ideUrlPromptDocs';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -35,9 +36,8 @@ export const glabCli: ForgeCli = createExecFileCli('glab');
 
 /** mr:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-mr.md 一致） */
 const FALLBACK_MR_PROMPT_DOC = [
-	'mr://<host>/<group>/<project>/<iid>/diff — 读取 GitLab MR 变更文件清单；/diff/all 全量 unified diff，/diff/<i> 单文件（1 起）。',
-	'mr://<iid>/diff 短形按会话 git origin 解析项目。diff 经本地缓存（注记新鲜度）。需 glab CLI 在 PATH。',
-	'抓取前校验目标 host 受信（gitlab.com / GITLAB_HOST / glab 配置 / 本仓库 git origin）；环境变量携带 GitLab 令牌时非受信 host 拒绝抓取。',
+	'mr://<iid>/diff — 读取 GitLab MR 变更文件清单；短形按会话 git origin 解析项目，需 glab CLI 在 PATH。',
+	'diff 经本地缓存并注记新鲜度；完整路径与子路径语法见 xd://read/urls。',
 ].join('\n');
 
 /** mr:// 文档面解析（内置提示词目录优先，缺条目回退内置文本） */
@@ -159,6 +159,11 @@ export class IdeMrUrlHandler implements ProtocolHandler {
 	/** 文档面：glab 在 PATH 时广告 */
 	promptDoc(): string | undefined {
 		return this.#cli.available() ? MR_PROMPT_DOC : undefined;
+	}
+
+	/** 长尾语法：完整 host/project 路径、diff 子路径与受信校验（按需文档 xd://read/urls） */
+	promptReference(): string | undefined {
+		return this.#cli.available() ? MR_REFERENCE_DOC : undefined;
 	}
 
 	/**

@@ -10,6 +10,7 @@ import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLsp
 import { readInstallState } from '../../../aiRuntime/ide/lsp/lspInstallState';
 import { stateFileUnder } from '../../../aiRuntime/ide/lsp/lspInstallPaths';
 import { LspLanguageService } from '../../../aiRuntime/ide/lsp/lspLanguageService';
+import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { resolveInRoot } from './workspacePath';
 import type { LspQueryKind } from '../../../aiRuntime/ide/lsp/lspLanguageService';
 import {
@@ -62,6 +63,8 @@ export interface GenericLspPayload {
 	command?: unknown;
 	/** 服务器命令参数（executeCommand 使用） */
 	arguments?: unknown;
+	/** 服务器标识（serverReload 使用） */
+	serverId?: unknown;
 }
 
 /** 通用 LSP 查询动作集合 */
@@ -91,7 +94,15 @@ export function getGenericLspService(): LspLanguageService {
 				if (!state.enabled) {
 					return {};
 				}
-				return getEffectiveLspServers(workspaceRoot || null);
+				const servers = await getEffectiveLspServers(workspaceRoot || null);
+				// info 全局请求超时作为单服务器缺省；服务器显式配置优先
+				const defaultTimeoutMs = resolveYunaLspSettings().requestTimeout * 1000;
+				return Object.fromEntries(
+					Object.entries(servers).map(([serverId, config]) => [
+						serverId,
+						config.requestTimeoutMs ? config : { ...config, requestTimeoutMs: defaultTimeoutMs },
+					])
+				);
 			},
 		});
 	}
@@ -168,6 +179,14 @@ export async function runGenericLspAction(
 			const args = Array.isArray(payload.arguments) ? payload.arguments : [];
 			const result = await service.executeCommand(absRoot, filePath, command, args);
 			return { ok: true, result };
+		}
+		case 'serverReload': {
+			const serverId = String(payload.serverId ?? '');
+			if (!serverId) {
+				return { ok: false, error: 'invalid-server' };
+			}
+			const outcome = await service.reloadServer(absRoot, serverId);
+			return outcome ? { ok: true, action: outcome.action } : { ok: false, error: 'no-server-session' };
 		}
 		default:
 			break;

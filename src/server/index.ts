@@ -72,6 +72,7 @@ import { createSettingsStore } from './settings/settingsStore';
 import { forceKillActiveProcesses } from './utils/processGuard';
 import { loadNoticePolicy } from './notice/policy';
 import { createBridgeRuntime } from './bridgeSecure';
+import { closeMdxpEventStreams } from './mdxp/sse';
 import {
   createNasRuntime,
   prepareNasSocket,
@@ -610,6 +611,12 @@ const main = async (): Promise<void> => {
       }
     },
     steps: [
+      {
+        name: 'close-mdxp-streams',
+        run: () => {
+          closeMdxpEventStreams();
+        },
+      },
       {
         name: 'close-http-server',
         run: async () => {

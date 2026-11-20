@@ -6,9 +6,10 @@
 
 // info 隔离系统朗读宿主：单测只验证流式队列与切分器行为
 jest.mock('../systemTtsHost', () => ({
-  systemTtsHost: { speak: jest.fn(), stop: jest.fn() },
+  systemTtsHost: { speak: jest.fn(), stop: jest.fn(), setGain: jest.fn() },
 }));
 
+import { MAX_SEGMENT } from '../streamingSpeakableCore';
 import { SpeakableStream } from '../streamingSpeakable';
 import { StreamingVocalizer } from '../streamingVocalizer';
 import type { PlaybackSink } from '../streamingPlaybackQueue';
@@ -30,6 +31,8 @@ interface ControlledSink {
   completeNext: () => void;
   /** 结算全部在播段 */
   completeAll: () => void;
+  /** 增益调用 */
+  setGain: jest.Mock;
 }
 
 /** 创建可控播放宿主 */
@@ -50,11 +53,13 @@ function createControlledSink(): ControlledSink {
       resolve();
     }
   });
+  const setGain = jest.fn();
   return {
-    sink: { speak, stop },
+    sink: { speak, stop, setGain },
     calls,
     speak,
     stop,
+    setGain,
     completeNext: () => resolvers.shift()?.(),
     completeAll: () => {
       const pending = resolvers.splice(0);
@@ -98,6 +103,17 @@ describe('SpeakableStream', () => {
     expect(all).toContain('docs.example.com');
     expect(all).not.toContain('const x');
     expect(all).not.toContain('example.com/a/b');
+  });
+
+  it('长句按本地合成输入预算切分且每段不超过上限', () => {
+    const stream = new SpeakableStream();
+    const raw = `${'甲'.repeat(MAX_SEGMENT * 3 + 20)}。`;
+    const segments = [...stream.push(raw), ...stream.flush()];
+    expect(segments.length).toBeGreaterThan(1);
+    expect(MAX_SEGMENT).toBeLessThanOrEqual(280);
+    for (const segment of segments) {
+      expect(segment.length).toBeLessThanOrEqual(MAX_SEGMENT);
+    }
   });
 });
 
@@ -192,6 +208,16 @@ describe('StreamingVocalizer', () => {
     vocalizer.clear();
   });
 
+  it('开始新流时即使自身队列空闲也抢占既有播放', () => {
+    const { sink, stop, speak } = createControlledSink();
+    const vocalizer = new StreamingVocalizer({ sink, idleFlushMs: 60_000 });
+    vocalizer.begin();
+    expect(stop).toHaveBeenCalledTimes(1);
+    vocalizer.push(FIRST);
+    expect(speak).toHaveBeenCalledWith(FIRST, { entry: 'readAloud', awaitCompletion: true });
+    vocalizer.clear();
+  });
+
   it('开始新流时清空旧流并停止既有播放', () => {
     const { sink, stop } = createControlledSink();
     const vocalizer = new StreamingVocalizer({ sink, idleFlushMs: 60_000 });
@@ -203,17 +229,19 @@ describe('StreamingVocalizer', () => {
     vocalizer.clear();
   });
 
-  it('让位时停止当前段，恢复后重播该段', async () => {
-    const { sink, calls } = createControlledSink();
+  it('让位时降低增益且不重播当前段', () => {
+    const { sink, calls, setGain } = createControlledSink();
     const vocalizer = new StreamingVocalizer({ sink, idleFlushMs: 60_000 });
     vocalizer.begin();
     vocalizer.push(FIRST);
     vocalizer.push(SECOND);
-    vocalizer.duck();
-    expect(vocalizer.pendingCount).toBe(2);
+    vocalizer.duck(0.3);
+    expect(calls).toEqual([FIRST]);
+    expect(vocalizer.pendingCount).toBe(1);
+    expect(setGain).toHaveBeenLastCalledWith(0.3);
     vocalizer.unduck();
-    await tick();
-    expect(calls).toEqual([FIRST, FIRST]);
+    expect(setGain).toHaveBeenLastCalledWith(1);
+    expect(calls).toEqual([FIRST]);
     vocalizer.clear();
   });
 });

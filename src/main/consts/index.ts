@@ -47,6 +47,8 @@ export enum IpcMainKey {
   IdeWindowIsMaximized = 'ide-window-is-maximized',
   IdeWindowGetBounds = 'ide-window-get-bounds',
   IdeWindowSetBounds = 'ide-window-set-bounds',
+  // info 拖出编辑器开新窗（渲染层 invoke -> 主进程创建窗口）
+  IdeEditorWindowCreate = 'ide-editor-window-create',
   // info IDE 窗口打开参数推送（单例复用窗口时联动切换工作区）
   IdeWindowOpenParams = 'ide-window-open-params',
   NodeSocketMessage = 'node-socket-message',
@@ -338,10 +340,14 @@ export enum StoreStorageKey {
   IdeYunaMarketplaceStore = 'IDE_YUNA_MARKETPLACE_STORE',
   // info IDE Yuna 插件 MCP overrides（server id → 启停/自启覆盖）
   IdeYunaPluginMcpOverrides = 'IDE_YUNA_PLUGIN_MCP_OVERRIDES',
+  // info IDE Yuna 插件市场自动更新模式（off/notify/auto）
+  IdeYunaPluginAutoUpdate = 'IDE_YUNA_PLUGIN_AUTO_UPDATE',
   // info IDE Yuna 工作区级设置覆盖层（按工作区身份键覆盖全局设置）
   IdeYunaSettingsWorkspaceStore = 'IDE_YUNA_SETTINGS_WORKSPACE_STORE',
   IdeYunaTeamStore = 'IDE_YUNA_TEAM_STORE',
   IdeYunaAgentSnapshots = 'IDE_YUNA_AGENT_SNAPSHOTS',
+  // info IDE Yuna 会话置顶标识列表（按会话 id 持久化，跨重启恢复）
+  IdeYunaSessionPins = 'IDE_YUNA_SESSION_PINS',
   // info Yuna 浏览器抓包 AI 分析记录（最近分析列表持久化）
   YunaBrowserAnalysisStore = 'YUNA_BROWSER_ANALYSIS_STORE',
   // info 软件基础配置

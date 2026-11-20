@@ -44,19 +44,6 @@ const isScriptablePageUrl = (url: string): boolean =>
   url.startsWith('https://') ||
   url.startsWith('file://');
 
-// info 判定是否为宿主级按键：带修饰键，或功能键（key 长度 >1 如 F5/Esc/Tab）
-function isHostKey(input: {
-  control: boolean;
-  alt: boolean;
-  meta: boolean;
-  key: string;
-}): boolean {
-  if (input.control || input.alt || input.meta) {
-    return true;
-  }
-  return input.key.length > 1;
-}
-
 // info 页面加载/进程崩溃的lastError快照（随 loading 事件与导航事件携带，驱动渲染层错误页）
 export interface ViewLastError {
   url: string;
@@ -66,7 +53,7 @@ export interface ViewLastError {
   certificateError?: unknown;
 }
 
-// info guest 键盘命令 payload（preload/before-input-event 双通道转发，回放进宿主快捷键系统）
+// info guest 键盘通知 payload（before-input-event 默认放行并通知宿主渲染层，宿主只响应自己注册的组合）
 interface KeyCommandPayload {
   [key: string]: unknown;
   key: string;
@@ -712,33 +699,16 @@ export function createEdgeView(
     );
   }
 
-  // info 键盘兜底转发通道：页面不可用（隐藏/崩溃/DevTools 暂停）时 preload 无法转发，
-  // info 主进程在 before-input-event 拦截带修饰键/功能键并转发
+  // info 键盘通知通道：默认放行全部按键（不 preventDefault），页面原生编辑/导航/快捷键不受影响；
+  // info 同时把 keyDown 通知宿主渲染层，宿主只响应自己注册的组合（查找/缩放等）
   {
     const onBeforeInput = (
-      e: { preventDefault: () => void },
+      _e: { preventDefault: () => void },
       input: Electron.Input,
     ): void => {
       if (input.type !== 'keyDown') {
         return;
       }
-      // info 页面可见且存活时交给页面与 preload 处理，不拦截
-      if (
-        entry.view.getVisible() &&
-        !wc.isCrashed() &&
-        !isHostKey({
-          control: input.control,
-          alt: input.alt,
-          meta: input.meta,
-          key: input.key,
-        })
-      ) {
-        return;
-      }
-      if (!isHostKey(input)) {
-        return;
-      }
-      e.preventDefault();
       const payload: KeyCommandPayload = {
         key: input.key,
         code: input.code ?? '',
@@ -783,7 +753,7 @@ export function createEdgeView(
         return;
       }
       devToolsKeyHandler = (_e, input: Electron.Input): void => {
-        if (input.type !== 'keyDown' || !isHostKey(input)) {
+        if (input.type !== 'keyDown') {
           return;
         }
         emitGuestEvent(tabId, 'key-command', {
@@ -2098,19 +2068,6 @@ export function ensureWebViewHostHandler(): void {
         default:
           throw new Error(`未知视图操作: ${op}`);
       }
-    },
-  );
-
-  // info 键盘主通道：preload keydown 转发的宿主级按键 → 按来源 webContents 反查 tabId 转渲染层。
-  // info preload sendMessage(channel, payload) 展开约定：主进程直接收 (payload) 单参数
-  ipcMain.on(
-    'edge:preload:key-command',
-    (event, payload: KeyCommandPayload) => {
-      const senderTabId = tabIdByContentsId.get(event.sender.id);
-      if (!senderTabId || !payload?.key) {
-        return;
-      }
-      emitGuestEvent(senderTabId, 'key-command', payload);
     },
   );
 

@@ -149,6 +149,22 @@ describe('settingsScopedStoreCore', () => {
     expect((await store.resolve({ handle, cwd: 'C:\\ws\\src\\file' })).value).toEqual(['c']);
   });
 
+  it('数组封闭词表写入拒绝未知条目且不改变层', () => {
+    const handle = registerSetting({
+      id: 'a.segments',
+      type: 'array',
+      default: [],
+      items: { values: ['a', 'b'], label: 'segment' },
+    });
+    const store = createScopedSettingsStore({ platform: 'linux' });
+    expect(() =>
+      store.set({ handle, value: ['a', 'c'], layer: 'project' }),
+    ).toThrow(/unknown segments: c/);
+    expect(store.getLayers().project['a.segments']).toBeUndefined();
+    store.set({ handle, value: ['a', 'b'], layer: 'project' });
+    expect(store.getLayers().project['a.segments']).toEqual(['a', 'b']);
+  });
+
   it('并发写入后解析结果与最后一次写入一致', async () => {
     const handle = makeHandle('a.flag');
     const store = createScopedSettingsStore({ platform: 'linux' });

@@ -16,8 +16,8 @@ export const FIRST_FORCED_MAX = 140;
 export const MIN_SEGMENT = 24;
 /** 长句软切长度（保持播放链路持续有片段） */
 export const SOFT_CLAUSE_LEN = 160;
-/** 单片段硬上限（兼顾本地模型合成输入预算） */
-export const MAX_SEGMENT = 400;
+/** 单片段硬上限（本地合成约 510 音素截断，留出余量） */
+export const MAX_SEGMENT = 280;
 /** 文本缓冲硬上限（超出即强制切分，控制内存） */
 export const MAX_BUFFER_CHARS = 8000;
 

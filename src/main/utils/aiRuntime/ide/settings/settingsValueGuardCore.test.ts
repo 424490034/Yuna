@@ -1,5 +1,11 @@
 // info 设置值守卫：归一化 / 自定义校验 / 类型判定 / 可读错误
-import { acceptsSettingValue, prepareSettingValue, tryPrepareSettingValue } from './settingsValueGuardCore';
+import {
+  acceptsSettingValue,
+  prepareSettingValue,
+  readSettingEnvValue,
+  settingEnvYieldsToConfigured,
+  tryPrepareSettingValue,
+} from './settingsValueGuardCore';
 import type { SettingDefinition } from './settingsRegistryCore';
 
 // info 构造数字设置定义（可选归一化/校验）
@@ -60,5 +66,63 @@ describe('settingsValueGuardCore', () => {
     if (!result.ok) {
       expect(result.error.message).toContain('agent.limit');
     }
+  });
+
+  it('数组封闭词表拒绝未知条目与非字符串条目', () => {
+    const definition: SettingDefinition = {
+      id: 'agent.segments',
+      type: 'array',
+      default: [],
+      items: { values: ['a', 'b'], label: 'segment' },
+    };
+    expect(prepareSettingValue(definition, ['a', 'b'])).toEqual(['a', 'b']);
+    expect(() => prepareSettingValue(definition, ['a', 'c'])).toThrow(/unknown segments: c/);
+    expect(() => prepareSettingValue(definition, [1])).toThrow(/unknown segments/);
+    expect(acceptsSettingValue(definition, ['c'])).toBe(false);
+  });
+
+  it('环境变量按类型解析，非法值视为未设置', () => {
+    const flag: SettingDefinition = {
+      id: 'agent.flag',
+      type: 'boolean',
+      default: false,
+      env: 'YUAN_FLAG',
+    };
+    expect(readSettingEnvValue(flag, { YUAN_FLAG: 'true' })).toEqual({ hit: true, value: true });
+    expect(readSettingEnvValue(flag, { YUAN_FLAG: 'maybe' })).toEqual({ hit: false });
+    expect(readSettingEnvValue(flag, {})).toEqual({ hit: false });
+
+    const list: SettingDefinition = {
+      id: 'agent.list',
+      type: 'array',
+      default: [],
+      items: { values: ['x'], label: 'entry' },
+      env: { name: 'YUAN_LIST' },
+    };
+    expect(readSettingEnvValue(list, { YUAN_LIST: '["x"]' })).toEqual({
+      hit: true,
+      value: ['x'],
+    });
+    expect(readSettingEnvValue(list, { YUAN_LIST: '["bad"]' })).toEqual({ hit: false });
+  });
+
+  it('环境变量 fallback 声明让位于已配置值', () => {
+    const fallback: SettingDefinition = {
+      id: 'agent.mode',
+      type: 'string',
+      default: 'default',
+      env: { name: 'YUAN_MODE', fallback: true },
+    };
+    expect(settingEnvYieldsToConfigured(fallback, 'configured')).toBe(true);
+    expect(settingEnvYieldsToConfigured(fallback, undefined)).toBe(false);
+
+    const blank: SettingDefinition = {
+      id: 'agent.blank',
+      type: 'string',
+      default: '',
+      env: { name: 'YUAN_BLANK', fallback: 'blank' },
+    };
+    expect(settingEnvYieldsToConfigured(blank, 'configured')).toBe(true);
+    expect(settingEnvYieldsToConfigured(blank, '   ')).toBe(false);
   });
 });

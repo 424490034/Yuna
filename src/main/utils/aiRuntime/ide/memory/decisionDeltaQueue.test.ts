@@ -10,6 +10,7 @@ import {
   decisionDocPath,
   decisionQueueDir,
   drainDecisionQueue,
+  drainPendingDecisionDeltas,
   listDecisionDeltas,
 } from './decisionDeltaQueue';
 import type { DecisionDelta } from './decisionDeltaCore';
@@ -165,5 +166,17 @@ describe('decisionDeltaQueue outbox', () => {
     await fs.utimes(lockFile, old, old);
 
     expect((await drainDecisionQueue(memoryDir)).merged).toBe(1);
+  });
+
+  it('轮首清账：空队列零消费直接返回 null', async () => {
+    expect(await drainPendingDecisionDeltas(memoryDir)).toBeNull();
+  });
+
+  it('轮首清账：崩溃遗留未提交批次可在下次轮首 drain', async () => {
+    await appendDecisionDeltas(memoryDir, [createDelta('轮首清账恢复')]);
+    const drained = await drainPendingDecisionDeltas(memoryDir);
+    expect(drained?.merged).toBe(1);
+    expect(await listDecisionDeltas(memoryDir)).toEqual([]);
+    expect(await drainPendingDecisionDeltas(memoryDir)).toBeNull();
   });
 });

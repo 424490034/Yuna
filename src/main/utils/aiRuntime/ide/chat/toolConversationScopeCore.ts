@@ -70,6 +70,20 @@ export function runInToolConversationScope<T>(scopeKey: string, fn: () => Promis
   return ambientScope.run(scopeKey, fn);
 }
 
+/** advisor 会话序号（同一毫秒多次审阅仍保持唯一） */
+let advisorSessionSeq = 0;
+
+/**
+ * 创建 advisor 工具会话标识（线程 + 时间 + 单调序号）
+ * @param threadId 所属线程 id
+ * @param nowMs 当前时间（测试可注入）
+ * @returns advisor 会话 id
+ */
+export function createAdvisorSessionId(threadId: string, nowMs: number = Date.now()): string {
+  advisorSessionSeq = (advisorSessionSeq + 1) % 1_000_000;
+  return `advisor:${threadId}:${nowMs.toString(36)}:${advisorSessionSeq.toString(36)}`;
+}
+
 /** 当前环境作用域键（未处于工具执行期返回 undefined） */
 export function ambientToolConversationScopeKey(): string | undefined {
   return ambientScope.getStore();

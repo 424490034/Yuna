@@ -5,7 +5,9 @@
 import {
   buildAdvisorScopeKey,
   isAdvisorScopeApplicable,
+  isAdvisorSessionScopeApplicable,
   normalizeAdvisorScopeKeys,
+  normalizeAdvisorSessionScope,
   resolveScopedAdvisorEntries,
   resolveScopedAdvisorEntry,
   type AdvisorScopedEntry,
@@ -184,5 +186,87 @@ advisors:
   it('非法作用域层级按未声明处理', () => {
     const roster = parseAdvisorRoster('advisors:\n  - name: odd\n    scope: everywhere\n');
     expect(roster.advisors[0].scope).toBeUndefined();
+  });
+});
+
+describe('会话类型作用域', () => {
+  it('归一 main/subagent/all，非法值返回 null', () => {
+    expect(normalizeAdvisorSessionScope('main')).toBe('main');
+    expect(normalizeAdvisorSessionScope(' SUBAGENT ')).toBe('subagent');
+    expect(normalizeAdvisorSessionScope('all')).toBe('all');
+    expect(normalizeAdvisorSessionScope('workspace')).toBeNull();
+    expect(normalizeAdvisorSessionScope(undefined)).toBeNull();
+  });
+
+  it('缺省或 all 对主轮与子代理均生效', () => {
+    expect(isAdvisorSessionScopeApplicable(undefined, 'main')).toBe(true);
+    expect(isAdvisorSessionScopeApplicable(undefined, 'subagent')).toBe(true);
+    expect(isAdvisorSessionScopeApplicable('all', 'main')).toBe(true);
+    expect(isAdvisorSessionScopeApplicable('all', 'subagent')).toBe(true);
+  });
+
+  it('main/subagent 只匹配对应会话类型', () => {
+    expect(isAdvisorSessionScopeApplicable('main', 'main')).toBe(true);
+    expect(isAdvisorSessionScopeApplicable('main', 'subagent')).toBe(false);
+    expect(isAdvisorSessionScopeApplicable('subagent', 'subagent')).toBe(true);
+    expect(isAdvisorSessionScopeApplicable('subagent', 'main')).toBe(false);
+  });
+
+  it('作用域收敛时按会话类型过滤条目', () => {
+    const entries: AdvisorScopedEntry[] = [
+      { name: 'main-only', sessionScope: 'main' },
+      { name: 'sub-only', sessionScope: 'subagent' },
+      { name: 'everywhere', sessionScope: 'all' },
+      { name: 'default' },
+    ];
+    expect(
+      resolveScopedAdvisorEntries(entries, { sessionKind: 'main' }).map((entry) => entry.name),
+    ).toEqual(['main-only', 'everywhere', 'default']);
+    expect(
+      resolveScopedAdvisorEntries(entries, { sessionKind: 'subagent' }).map((entry) => entry.name),
+    ).toEqual(['sub-only', 'everywhere', 'default']);
+  });
+
+  it('名册 scope 字段兼容 main/subagent，sessionScope 显式优先', () => {
+    const roster = parseAdvisorRoster(`
+advisors:
+  - name: main-only
+    scope: main
+  - name: sub-only
+    sessionScope: subagent
+  - name: both
+    scope: main
+    sessionScope: all
+`);
+    expect(roster.advisors[0].sessionScope).toBe('main');
+    expect(roster.advisors[0].scope).toBeUndefined();
+    expect(roster.advisors[1].sessionScope).toBe('subagent');
+    expect(roster.advisors[2].sessionScope).toBe('all');
+    expect(roster.advisors[2].scope).toBeUndefined();
+  });
+
+  it('会话作用域仍可与工作区作用域叠加', () => {
+    const roster = parseAdvisorRoster(`
+advisors:
+  - name: reviewer
+    sessionScope: subagent
+    scope: workspace
+    scopeKeys: [d:/code/proj-a]
+`);
+    const entry = roster.advisors[0];
+    expect(entry.sessionScope).toBe('subagent');
+    expect(entry.scope).toBe('workspace');
+    expect(
+      resolveRosterAdvisorEntry(roster, 'reviewer', {
+        workspaceRoot: workspaceA,
+        sessionKind: 'main',
+      }),
+    ).toBeNull();
+    expect(
+      resolveRosterAdvisorEntry(roster, 'reviewer', {
+        workspaceRoot: workspaceA,
+        sessionKind: 'subagent',
+      })?.name,
+    ).toBe('reviewer');
   });
 });

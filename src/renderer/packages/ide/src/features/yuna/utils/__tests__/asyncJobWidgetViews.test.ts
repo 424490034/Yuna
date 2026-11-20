@@ -1,17 +1,26 @@
-/** asyncJobWidgetViews 测试：三类组件解析与缺失字段降级。 */
+/** asyncJobWidgetViews 测试：四类组件解析与缺失字段降级。 */
 
 import { resolveAsyncJobWidgetViews } from '../asyncJobWidgetViews';
 
 describe('resolveAsyncJobWidgetViews', () => {
-  it('text/stat/meter 完整数据正常解析', () => {
+  it('terminal/text/stat/meter 完整数据正常解析', () => {
     const views = resolveAsyncJobWidgetViews([
-      { kind: 'text', label: '输出', text: 'done' },
+      { kind: 'terminal', label: '输出', text: '\u001b[32mdone\u001b[0m' },
+      { kind: 'text', label: '提示', text: 'done' },
       { kind: 'stat', label: '大小', value: 12, unit: 'B' },
       { kind: 'meter', label: '进度', value: 30, max: 100 },
     ]);
-    expect(views.map((view) => view.kind)).toEqual(['text', 'stat', 'meter']);
-    expect(views[1]?.value).toBe(12);
-    expect(views[2]?.max).toBe(100);
+    expect(views.map((view) => view.kind)).toEqual(['terminal', 'text', 'stat', 'meter']);
+    expect(views[0]?.text).toContain('\u001b[32m');
+    expect(views[2]?.value).toBe(12);
+    expect(views[3]?.max).toBe(100);
+  });
+
+  it('terminal 无文本时降级', () => {
+    const views = resolveAsyncJobWidgetViews([
+      { kind: 'terminal', label: '输出', fallbackText: '暂无终端输出。' },
+    ]);
+    expect(views[0]).toMatchObject({ kind: 'terminal', text: '暂无终端输出。' });
   });
 
   it('stat 缺少数值时降级文本', () => {

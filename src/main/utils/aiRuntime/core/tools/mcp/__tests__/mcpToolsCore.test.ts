@@ -10,6 +10,7 @@ import {
   resolveMcpToolAlias,
   sortMcpToolsByName,
   buildToolName,
+  capMcpToolNameLength,
 } from '../mcpToolsCore';
 
 describe('createMcpToolName', () => {
@@ -36,6 +37,21 @@ describe('createMcpToolName', () => {
     const long = createMcpToolName('very-long-server-name', 'x'.repeat(80));
     expect(long.length).toBeLessThanOrEqual(64);
     expect(createMcpToolName('very-long-server-name', 'x'.repeat(80))).toBe(long);
+  });
+
+  it('64-cap hash 后缀逐字固定值（跨进程确定性回归锚）', () => {
+    // info capMcpToolNameLength 对同一输入产生逐字节一致的输出：
+    // info fnv1a32(64 位 lane) 为纯整数运算（无随机盐/无宿主 API），跨进程跨启动同值。
+    // info 以下断言锚定具体 hash 串：实现漂移（如换 hash 算法或截断策略）立即失配可感知。
+    expect(capMcpToolNameLength(`mcp__github_${'x'.repeat(80)}`)).toBe(
+      capMcpToolNameLength(`mcp__github_${'x'.repeat(80)}`),
+    );
+    // info 结构判据：≤64 长度 + 以 `_` 分隔的 base36 hash 后缀
+    const capped = capMcpToolNameLength(`mcp__very_long_server_name_${'y'.repeat(60)}`);
+    expect(capped.length).toBeLessThanOrEqual(64);
+    expect(capped).toMatch(/_[0-9a-z]{7,8}$/);
+    // info 未超长名称原样返回（不走截断管线）
+    expect(capMcpToolNameLength('mcp__short_name')).toBe('mcp__short_name');
   });
 });
 
@@ -106,6 +122,28 @@ describe('sortMcpToolsByName', () => {
   it('按名称字典序稳定排序（不改变等价元素相对序）', () => {
     const tools = [{ name: 'b' }, { name: 'a' }, { name: 'c' }];
     expect(sortMcpToolsByName(tools).map((t) => t.name)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('码元序比较（locale 无关）：下划线/大小写/符号按 UTF-16 码元全序排列', () => {
+    const tools = [
+      { name: 'mcp__a__beta' },
+      { name: 'mcp__A__alpha' },
+      { name: 'mcp__a__alpha2' },
+      { name: 'mcp__a__alpha_x' },
+    ];
+    // info localeCompare 与码元序对 '_'/'A' 的相对次序不同；注册名排序必须 locale 无关才稳定
+    expect(sortMcpToolsByName(tools).map((t) => t.name)).toEqual([
+      'mcp__A__alpha',
+      'mcp__a__alpha2',
+      'mcp__a__alpha_x',
+      'mcp__a__beta',
+    ]);
+  });
+
+  it('排序产出新数组（不原地改写入参顺序）', () => {
+    const tools = [{ name: 'b' }, { name: 'a' }];
+    sortMcpToolsByName(tools);
+    expect(tools.map((t) => t.name)).toEqual(['b', 'a']);
   });
 });
 

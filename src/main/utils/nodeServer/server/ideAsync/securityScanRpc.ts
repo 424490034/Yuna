@@ -10,11 +10,13 @@
 import * as path from 'node:path';
 
 import type { LogicFuncProps } from '../../router';
-import { importSarifDocuments } from '../../../aiRuntime/ide/chat/security/sarifImportCore';
+import { importSarifDocuments, type SarifImportOutcome } from '../../../aiRuntime/ide/chat/security/sarifImportCore';
 import { storeImportedSarif } from '../../../aiRuntime/ide/chat/security/importedScanStoreCore';
+import { importCodexBundleFromDirectory } from '../../../aiRuntime/ide/chat/security/codexBundleImportCore';
 import {
 	buildAllowedRoots,
 	readSarifFileGuarded,
+	resolveGuardedEntry,
 	SARIF_MAX_FILE_COUNT,
 } from './securityScanPathGuard';
 import { compareSecurityScans, listSecurityScansWithStats } from './securityScanOperationsCore';
@@ -106,10 +108,71 @@ function resolveScope(body: Record<string, unknown>): ResolvedScope {
 	return { ok: true, workspaceRoot, allowedRoots: built.roots };
 }
 
+/** 扫描导入输入（文件或目录） */
+interface ScanImportInputs {
+	/** 用户提供的路径列表 */
+	filePaths: readonly string[];
+	/** 工作区根 */
+	workspaceRoot: string;
+	/** 受控根列表 */
+	allowedRoots: readonly string[];
+	/** 读取/解析告警累加器 */
+	warnings: string[];
+}
+
 /**
- * 导入一个或多个 SARIF 文件并入库。
+ * 统一导入入口：单目录按 Codex 安全包读取，其余按 SARIF 文档合并。
+ * @param input 路径、作用域与告警累加器
+ * @returns 导入结果；无合法输入返回 null
+ */
+async function importScanInputs(input: ScanImportInputs): Promise<SarifImportOutcome | null> {
+	const singlePath = input.filePaths.length === 1 ? input.filePaths[0] : undefined;
+	if (singlePath) {
+		const probed = await resolveGuardedEntry({
+			filePath: singlePath,
+			workspaceRoot: input.workspaceRoot,
+			allowedRoots: input.allowedRoots,
+		});
+		if (probed.ok && probed.isDirectory) {
+			return importCodexBundleFromDirectory({
+				bundleDirectory: probed.filePath,
+				repositoryRoot: input.workspaceRoot,
+			});
+		}
+	}
+	const documents: unknown[] = [];
+	const sourcePaths: string[] = [];
+	for (const filePath of input.filePaths) {
+		const read = await readSarifFileGuarded({
+			filePath,
+			workspaceRoot: input.workspaceRoot,
+			allowedRoots: input.allowedRoots,
+		});
+		if (!read.ok) {
+			input.warnings.push(`${read.filePath}：${read.error}`);
+			continue;
+		}
+		try {
+			documents.push(JSON.parse(read.text) as unknown);
+			sourcePaths.push(read.filePath);
+		} catch (error) {
+			input.warnings.push(`${read.filePath} 解析失败：${errorMessage(error)}`);
+		}
+	}
+	if (documents.length === 0) {
+		return null;
+	}
+	return importSarifDocuments({
+		documents,
+		repositoryRoot: input.workspaceRoot,
+		sourcePaths,
+	});
+}
+
+/**
+ * 导入一次或多份 SARIF 文件或 Codex 安全包目录。
  * @param props 路由 props
- * @returns 导入与入库结果
+ * @returns 导入结果或可读错误
  */
 export async function handleSecurityScanImport(props: ImportProps): Promise<SecurityScanImportResp> {
 	const body = readBody(props);
@@ -124,34 +187,16 @@ export async function handleSecurityScanImport(props: ImportProps): Promise<Secu
 	if (filePaths.length > SARIF_MAX_FILE_COUNT) {
 		return { ok: false, error: `单批最多 ${SARIF_MAX_FILE_COUNT} 个文件` };
 	}
-	const documents: unknown[] = [];
-	const sourcePaths: string[] = [];
 	const warnings: string[] = [];
-	for (const filePath of filePaths) {
-		const read = await readSarifFileGuarded({
-			filePath,
-			workspaceRoot: scope.workspaceRoot,
-			allowedRoots: scope.allowedRoots,
-		});
-		if (!read.ok) {
-			warnings.push(`${read.filePath}：${read.error}`);
-			continue;
-		}
-		try {
-			documents.push(JSON.parse(read.text) as unknown);
-			sourcePaths.push(read.filePath);
-		} catch (error) {
-			warnings.push(`${read.filePath} 解析失败：${errorMessage(error)}`);
-		}
-	}
-	if (documents.length === 0) {
-		return { ok: false, error: '没有可导入的合法 SARIF 文档', warnings };
-	}
-	const outcome = importSarifDocuments({
-		documents,
-		repositoryRoot: scope.workspaceRoot,
-		sourcePaths,
+	const outcome = await importScanInputs({
+		filePaths,
+		workspaceRoot: scope.workspaceRoot,
+		allowedRoots: scope.allowedRoots,
+		warnings,
 	});
+	if (!outcome) {
+		return { ok: false, error: '没有可导入的合法 SARIF 文档或 Codex 安全包', warnings };
+	}
 	const scanId = readOptionalString(body.scanId);
 	const createdAt = readOptionalString(body.createdAt);
 	const maxScans =

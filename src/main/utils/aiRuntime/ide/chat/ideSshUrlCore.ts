@@ -36,7 +36,8 @@ import {
 	throwIfAborted,
 	withSshUrlConnection,
 } from './ideSshUrlConnectionCore';
-import { SSH_PROMPT_DOC } from './ideUrlPromptDocs';
+import { resolveSshHomeRelativePath } from '../ssh/sshRemotePathCore';
+import { SSH_PROMPT_DOC, SSH_REFERENCE_DOC } from './ideUrlPromptDocs';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -107,9 +108,13 @@ async function remotePathFromUrl(url: InternalUrl, resolveHome: () => Promise<st
 		);
 	}
 	if (homeRelative) {
-		const home = await resolveHome();
-		// info 只做字符串拼接不走本地路径规范化：`..` 与符号链接语义属于远端文件系统
-		return `${home.replace(/\/+$/, '')}${decoded.slice(2)}` || '/';
+		const resolved = resolveSshHomeRelativePath(await resolveHome(), decoded.slice(2));
+		if (!resolved.ok) {
+			throw new Error(
+				`ssh://: ${url.href} escapes the remote HOME; /~/ paths must stay inside the connected account's HOME`
+			);
+		}
+		return resolved.path;
 	}
 	if (raw.startsWith('/~') && !decoded.startsWith('/~/')) {
 		throw new Error("ssh://: named-user /~user paths are unsupported; use /~/ for the connected account's HOME");
@@ -275,6 +280,11 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 	/** 文档面：仅当 ssh 客户端在 PATH（不可用时该 scheme 不广告） */
 	promptDoc(): string | undefined {
 		return isSshAvailable() ? SSH_PROMPT_DOC : undefined;
+	}
+
+	/** 长尾语法：HOME 展开、百分号编码与读取上限（按需文档 xd://read/urls） */
+	promptReference(): string | undefined {
+		return isSshAvailable() ? SSH_REFERENCE_DOC : undefined;
 	}
 
 	/**

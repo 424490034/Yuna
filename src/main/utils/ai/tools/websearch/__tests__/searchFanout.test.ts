@@ -134,6 +134,25 @@ describe('runSearchFanout 多源扇出', () => {
     expect(captured).not.toContain('site:github.com/anthropics');
   });
 
+  it('软截止提前返回时不为慢源登记超时失败', async () => {
+    const loader = makeLoader({
+      duckduckgo: async () => [makeItem('https://example.com/fast')],
+      bing: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return [makeItem('https://example.com/slow')];
+      },
+    });
+    const outcome = await runSearchFanout({
+      keywords: ['test'],
+      config: makeConfig(),
+      loadProviderImpl: loader,
+      fanoutMaxProviders: 2,
+      budget: { concurrency: 2, softDeadlineMs: 10, hardDeadlineMs: 300 },
+    });
+    expect(outcome.results.map((item) => item.url)).toEqual(['https://example.com/fast']);
+    expect(outcome.failures.some((failure) => failure.message === '总预算耗尽未完成')).toBe(false);
+  });
+
   it('硬截止到期时返回超时失败记录', async () => {
     const loader = makeLoader(
       Object.fromEntries(

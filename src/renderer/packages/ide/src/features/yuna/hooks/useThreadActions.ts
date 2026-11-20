@@ -136,6 +136,11 @@ export type UseThreadActionsResult = {
 		id: string,
 		threadWorkspaceRoot?: string | null
 	) => Promise<void>;
+	onToggleThreadPin: (
+		e: React.MouseEvent,
+		thread: ThreadInfo,
+		threadWorkspaceRoot?: string | null
+	) => Promise<void>;
 };
 
 /**
@@ -683,6 +688,25 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		[shell, confirmDeleteId, performThreadDelete, setConfirmDeleteId, confirmDeleteTimerRef]
 	);
 
+	/** 切换会话置顶并在成功后刷新列表顺序 */
+	const onToggleThreadPin = useCallback(
+		async (e: React.MouseEvent, thread: ThreadInfo, _threadWorkspaceRoot?: string | null) => {
+			e.preventDefault();
+			e.stopPropagation();
+			if (!shell) {
+				return;
+			}
+			const next = !thread.pinned;
+			const result = (await shell.invoke('threads:setPinned', thread.id, next)) as {
+				ok?: boolean;
+			};
+			if (result?.ok) {
+				await refreshThreads();
+			}
+		},
+		[shell, refreshThreads]
+	);
+
 	useLayoutEffect(() => {
 		if (!editingThreadId) {
 			return;
@@ -709,5 +733,6 @@ export function useThreadActions(params: UseThreadActionsParams): UseThreadActio
 		beginThreadTitleEdit,
 		performThreadDelete,
 		onDeleteThread,
+		onToggleThreadPin,
 	};
 }

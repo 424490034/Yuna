@@ -1,8 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import type { LogicFuncProps } from '../../router';
 import { aiLogger } from '../../../logger';
-import { systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
+import { setSystemOutputGain, systemTtsHost } from '../../../aiRuntime/ide/voice/systemTtsHost';
 import { streamingVocalizer } from '../../../aiRuntime/ide/voice/streamingVocalizer';
+import { resolveTtsDuckGain } from '../../../aiRuntime/ide/voice/voiceSettingsCore';
+import {
+  setPcmStreamGain,
+  stopPcmStream,
+} from '../../../aiRuntime/ide/voice/pcmStreamHub';
 import { cancelStreamingReadAloud } from '../../../aiRuntime/ide/voice/streamingReadAloudBridge';
+import { resolveTtsCachePolicy } from '../../../aiRuntime/ide/voice/ttsCachePolicy';
+import {
+  clearTtsCache,
+  getTtsCacheUsage,
+  resolveTtsCacheDir,
+} from '../../../aiRuntime/ide/voice/ttsEngines/ttsCache';
 import type { TtsSpeakOptions } from '../../../aiRuntime/ide/voice/ttsEngines/types';
 import { isTtsEntryId, type TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 
@@ -34,12 +46,20 @@ export interface IdeVoiceStreamEndReq {
   awaitCompletion?: boolean;
 }
 
+/** 避让请求体 */
+export interface IdeVoiceDuckReq {
+  /** 目标增益（0-1；缺省读设置中的避让音量） */
+  gain?: number;
+}
+
 /** 朗读接口响应 */
 export interface IdeVoiceRpcResp {
   /** 是否受理成功 */
   ok: boolean;
   /** 失败原因 */
   error?: string;
+  /** 是否有活动播放进程实际应用了增益 */
+  applied?: boolean;
 }
 
 type VoiceProps = LogicFuncProps<IdeVoiceSpeakReq, IdeVoiceRpcResp>;
@@ -108,16 +128,20 @@ export default async function ideVoiceSpeak(props: VoiceProps): Promise<IdeVoice
   const entry: TtsEntryId = isTtsEntryId(body.entry) ? body.entry : 'readAloud';
   /** 是否等待播放完成（缺省不等待） */
   const awaitCompletion = body.awaitCompletion === true;
+  /** 单次朗读的会话标识（新朗读会丢弃旧朗读尚未播放的片段） */
+  const sessionId = randomUUID();
   /** 仅透传传输参数；语音参数统一由入口 profile 解析 */
   const options: TtsSpeakOptions = {
     entry,
     ...(awaitCompletion ? { awaitCompletion: true } : {}),
+    sessionId,
   };
   /** 单段朗读（入口与等待语义随调用透传） */
   const speakChunk = (chunk: string): Promise<void> =>
     systemTtsHost.speak(chunk, 0, options);
-  // info 手动朗读抢占：先取消流式自动朗读，避免两路语音叠加
+  // info 手动朗读抢占：先取消流式自动朗读与旧 PCM 队列，避免两路语音叠加
   cancelStreamingReadAloud();
+  stopPcmStream();
   try {
     const chunks = splitSpeechChunks(text);
     if (awaitCompletion) {
@@ -145,6 +169,7 @@ export async function ideVoiceStreamStart(
 ): Promise<IdeVoiceRpcResp> {
   const body = props?.requestBody?.body ?? {};
   const entry = isTtsEntryId(body.entry) ? body.entry : undefined;
+  stopPcmStream();
   streamingVocalizer.begin(entry ? { entry } : {});
   return { ok: true };
 }
@@ -174,6 +199,43 @@ export async function ideVoiceStreamEnd(
   return { ok: true };
 }
 
+/** 避让当前朗读：降低播放增益，不打断当前段 */
+export async function ideVoiceDuck(
+  props: LogicFuncProps<IdeVoiceDuckReq, IdeVoiceRpcResp>,
+): Promise<IdeVoiceRpcResp> {
+  const body = props?.requestBody?.body ?? {};
+  const gain = typeof body.gain === 'number' && Number.isFinite(body.gain)
+    ? body.gain
+    : resolveTtsDuckGain();
+  try {
+    // info 连续 PCM 链路在渲染层调整 GainNode；流式/系统链路仍调整播放队列或进程
+    const pcmApplied = setPcmStreamGain(gain);
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.duck(gain);
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(gain);
+    return { ok: true, applied: applied || pcmApplied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+/** 恢复当前朗读增益 */
+export async function ideVoiceUnduck(): Promise<IdeVoiceRpcResp> {
+  try {
+    const pcmApplied = setPcmStreamGain(1);
+    if (streamingVocalizer.isSpeaking()) {
+      streamingVocalizer.unduck();
+      return { ok: true, applied: true };
+    }
+    const applied = await setSystemOutputGain(1);
+    return { ok: true, applied: applied || pcmApplied };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
 /** 停止当前朗读并清空队列（含流式朗读） */
 export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
   try {
@@ -181,8 +243,73 @@ export async function ideVoiceStop(): Promise<IdeVoiceRpcResp> {
     cancelStreamingReadAloud();
     // info 普通（非流式）朗读队列同样停止，保证停止按钮对两条链路都生效
     systemTtsHost.stop();
+    // info 连续 PCM 流清空渲染层队列
+    stopPcmStream();
     return { ok: true };
   } catch (error) {
     return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+/** 缓存状态响应体 */
+export interface IdeVoiceCacheStatsResp {
+  /** 查询/清理是否成功 */
+  ok: boolean;
+  /** 缓存开关是否启用（与实际是否写入一致） */
+  enabled: boolean;
+  /** 当前占用字节数 */
+  usedBytes: number;
+  /** 容量上限字节数 */
+  limitBytes: number;
+  /** 缓存文件数 */
+  fileCount: number;
+  /** 失败原因 */
+  error?: string;
+}
+
+/**
+ * 查询语音合成缓存占用
+ * @returns 缓存状态
+ */
+export async function ideVoiceCacheStats(): Promise<IdeVoiceCacheStatsResp> {
+  try {
+    const policy = resolveTtsCachePolicy();
+    const usage = await getTtsCacheUsage(resolveTtsCacheDir());
+    return {
+      ok: true,
+      enabled: policy.enabled,
+      usedBytes: usage.bytes,
+      limitBytes: policy.limitBytes,
+      fileCount: usage.files,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      enabled: false,
+      usedBytes: 0,
+      limitBytes: 0,
+      fileCount: 0,
+      error: toErrorMessage(error),
+    };
+  }
+}
+
+/**
+ * 清理语音合成缓存
+ * @returns 清理后的缓存状态
+ */
+export async function ideVoiceCacheClear(): Promise<IdeVoiceCacheStatsResp> {
+  try {
+    await clearTtsCache(resolveTtsCacheDir());
+    return ideVoiceCacheStats();
+  } catch (error) {
+    return {
+      ok: false,
+      enabled: false,
+      usedBytes: 0,
+      limitBytes: 0,
+      fileCount: 0,
+      error: toErrorMessage(error),
+    };
   }
 }

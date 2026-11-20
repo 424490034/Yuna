@@ -79,6 +79,45 @@ describe('readBrowserRelayStatus', () => {
     });
   });
 });
+describe('readBrowserRelayStatus 陈旧空白标签', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('统计 relay 标签中的陈旧空白页并输出日志', async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/json/list')) {
+        return {
+          status: 200,
+          json: async () => [
+            { id: 'blank-1', type: 'page', url: 'about:blank' },
+            { id: 'live-1', type: 'page', url: 'https://example.com/' },
+          ],
+        };
+      }
+      return {
+        status: 200,
+        json: async () => ({
+          ompRelayVersion: '18.18.9',
+          ompExtensionVersion: '18.18.9',
+        }),
+      };
+    }) as unknown as typeof fetch;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const status = await readBrowserRelayStatus('18.18.9');
+
+    expect(status.service).toMatchObject({
+      tabCount: 2,
+      staleBlankTabCount: 1,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('stale blank'));
+    warn.mockRestore();
+  });
+});
+
 describe('readBrowserRelayStatus 版本来源与协议', () => {
   const originalFetch = global.fetch;
 

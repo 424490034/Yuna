@@ -162,6 +162,32 @@ export async function appendDecisionDelta(
   return written[0] ?? null;
 }
 
+/** 是否存在尚未消费的会话批次目录（空队列零 IO 开销快速判定） */
+export async function hasPendingDecisionDeltas(memoryDir: string): Promise<boolean> {
+  try {
+    const entries = await fs.readdir(decisionQueueDir(memoryDir), { withFileTypes: true });
+    return entries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 轮首清账：仅当队列存在未消费批次时执行 drain，避免空队列每轮加锁。
+ * @param memoryDir 记忆目录
+ * @param options 测试可注入时钟
+ * @returns 合并结果；无待处理批次返回 null
+ */
+export async function drainPendingDecisionDeltas(
+  memoryDir: string,
+  options?: { nowMs?: number },
+): Promise<DrainDecisionResult | null> {
+  if (!(await hasPendingDecisionDeltas(memoryDir))) {
+    return null;
+  }
+  return drainDecisionQueue(memoryDir, options);
+}
+
 /** 列举队列（按会话分组；损坏/过期文件移入隔离区） */
 export async function listDecisionDeltas(
   memoryDir: string,

@@ -127,8 +127,8 @@ describe('ScmMainGroup 主动作', () => {
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
 		expect(row).toHaveAttribute('data-primary-kind', 'sync');
-		expect(button).toHaveTextContent('同步更改 1↓ 2↑');
 		expect(button).toHaveAttribute('title', '同步更改 1↓ 2↑');
+		expect(button).toHaveAttribute('aria-label', '同步更改 1↓ 2↑');
 	});
 
 	it('发布分支提示包含分支名且文案保持简短', () => {
@@ -137,7 +137,6 @@ describe('ScmMainGroup 主动作', () => {
 		);
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('发布分支');
 		expect(button).toHaveAttribute('title', '发布分支 "feat/x"');
 	});
 
@@ -206,10 +205,10 @@ describe('ScmMainGroup 分离头指针', () => {
 		});
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('提交');
+		expect(button).toHaveAttribute('title', '提交');
 		expect(button).not.toBeDisabled();
-		expect(button).not.toHaveTextContent('发布分支');
-		expect(button).not.toHaveTextContent('同步更改');
+		expect(button.getAttribute('title')).not.toContain('发布分支');
+		expect(button.getAttribute('title')).not.toContain('同步更改');
 		expect(container.querySelector('.ref-scmv-action-more')).toBeNull();
 	});
 
@@ -227,9 +226,9 @@ describe('ScmMainGroup 分离头指针', () => {
 		});
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('提交');
+		expect(button).toHaveAttribute('title', '提交');
 		expect(button).toBeDisabled();
-		expect(button).not.toHaveTextContent('发布分支');
-		expect(button).not.toHaveTextContent('同步更改');
+		expect(button.getAttribute('title')).not.toContain('发布分支');
+		expect(button.getAttribute('title')).not.toContain('同步更改');
 	});
 });

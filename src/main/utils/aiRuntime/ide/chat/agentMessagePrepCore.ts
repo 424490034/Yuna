@@ -17,17 +17,25 @@ import {
   type ModelMention,
   type ModelMentionCandidate,
 } from '../../core/modelMentionCore';
+import { renderSkillPromptMessage } from '../../prompt/skillRender';
+import { resolveSkillVisibilityFlags } from '../../prompt/skills';
+import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
+import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
   renderSkillsIndexBlock,
 } from './systemPromptGovernanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
-import { resolveRuleBuckets, type RuleBucketKind } from './contextEntries/ruleBucketsCore';
+import {
+  resolveRuleBuckets,
+  ruleAppliesToAgent,
+  type RuleBucketKind,
+} from './contextEntries/ruleBucketsCore';
 
 export type AgentPrepSkill = {
   /** 技能 slug（目录名） */
@@ -42,6 +50,8 @@ export type AgentPrepSkill = {
   skillDir?: string;
   /** 隐藏技能：不进模型技能索引，但仍可经 skill:// 寻址（显式调用可达） */
   hide?: boolean;
+  /** 触发时全文注入正文（frontmatter inline_body: true；质量契约型技能绕过按需读取） */
+  inlineBody?: boolean;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
   /** 来源 provider（细粒度来源标识；用于按 provider 启停与同名冲突裁决） */
@@ -65,6 +75,14 @@ export type AgentPrepRule = {
   description?: string;
   /** 能力源（用于整源启停过滤；缺省视为始终注入） */
   source?: 'user' | 'workspace' | 'plugin' | 'legacy';
+  /** 规则名（缺省由 relPath 派生；禁用/代理作用域/去重使用） */
+  name?: string;
+  /** frontmatter enabled：显式 false 时整条规则不注入 */
+  enabled?: boolean;
+  /** frontmatter condition / astCondition：条件注入规则，不进入静态分桶 */
+  condition?: string;
+  /** frontmatter agents：代理名 glob 或名单，未匹配时不注入 */
+  agents?: string | string[];
 };
 
 /** 规则聚合总预算（字节；单文件上限之外的目录级护栏，防多规则文件叠加撑爆前缀） */
@@ -278,6 +296,9 @@ export function parseRuleFrontmatter(content: string): {
   alwaysApply?: boolean;
   globPatterns?: string[];
   description?: string;
+  enabled?: boolean;
+  condition?: string;
+  agents?: string[];
 } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
   if (!m) {
@@ -286,6 +307,9 @@ export function parseRuleFrontmatter(content: string): {
   let alwaysApply: boolean | undefined;
   let globPatterns: string[] | undefined;
   let description: string | undefined;
+  let enabled: boolean | undefined;
+  let condition: string | undefined;
+  let agents: string[] | undefined;
   for (const line of m[1].split('\n')) {
     const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
     if (!kv) {
@@ -299,6 +323,13 @@ export function parseRuleFrontmatter(content: string): {
       globPatterns = parseFrontmatterListValue(value);
     } else if (key === 'description') {
       description = value.replace(/^["']|["']$/g, '').trim() || undefined;
+    } else if (key === 'enabled') {
+      enabled = value === 'false' ? false : value === 'true' ? true : undefined;
+    } else if (key === 'condition' || key === 'astcondition') {
+      const parsed = value.replace(/^["']|["']$/g, '').trim();
+      condition = parsed || condition;
+    } else if (key === 'agents') {
+      agents = parseFrontmatterListValue(value);
     }
   }
   return {
@@ -306,22 +337,27 @@ export function parseRuleFrontmatter(content: string): {
     alwaysApply,
     globPatterns: globPatterns && globPatterns.length > 0 ? globPatterns : undefined,
     description,
+    enabled,
+    condition,
+    agents: agents && agents.length > 0 ? agents : undefined,
   };
 }
 
-/** 解析 frontmatter 键值（name/title/description/hide；块标量统一展开） */
+/** 解析 frontmatter 键值（name/title/description/hide/inline_body；块标量统一展开） */
 export function parseFrontmatterMeta(content: string): {
   name?: string;
   description?: string;
   hide?: boolean;
+  inlineBody?: boolean;
 } {
   const { meta } = parseMarkdownFrontmatter(content);
   const name = meta.name ?? meta.title;
-  const hide = meta.hide === 'true' || meta['disable-model-invocation'] === 'true';
+  // info hide/inline_body 标记统一走移植版唯一解析源（与技能装载层同一判定）
+  const flags = resolveSkillVisibilityFlags(meta);
   return {
     ...(name ? { name } : {}),
     ...(meta.description ? { description: meta.description } : {}),
-    ...(hide ? { hide: true } : {}),
+    ...flags,
   };
 }
 
@@ -345,8 +381,10 @@ export type AgentConfiguredRule = {
 
 /** 消息预处理结果（system 追加块集合） */
 export type AgentMessagePrepResult = {
-  /** 触发的技能正文块（./slug 命中时） */
+  /** 触发的技能正文块（./slug 命中时；inline_body 技能仅含指引，全文走 skillPromptMessage） */
   skillSystemBlock: string | null;
+  /** inline_body 技能全文（./slug 命中时；注入本轮 user 消息而非 system，正文随对话历史裁剪） */
+  skillPromptMessage: string | null;
   /** 触发的命令块（/slash 命中时；template 展开或 prompt 说明） */
   slashSystemBlock: string | null;
   /** 规则全文块（存在规则时） */
@@ -375,6 +413,8 @@ export type AgentMessagePrepResult = {
   modelMentions: ModelMention[];
   /** 本轮新增模型授权（调用方落 model_mention 条目；空数组=无新增） */
   addedModelMentions: ModelMention[];
+  /** 记忆 developer 块（摘要+教训共享预算渲染；未提供记忆输入或零内容为 null） */
+  memoryDeveloperBlock: string | null;
 };
 
 /** 任意 token 边界的用户斜杠命令扫描（内置会话命令仍只认开头） */
@@ -540,7 +580,11 @@ export function resolveSideCommandQuestion(
 }
 
 /** 魔法关键词合法集合（精确小写独立词；eval kernel 类关键词不适用单代理语义） */
-const MAGIC_KEYWORDS: readonly string[] = ['ultrathink', 'orchestrate'];
+const MAGIC_KEYWORDS: readonly string[] = [
+  'ultrathink',
+  'orchestrate',
+  CHILLAX_MAGIC_KEYWORD,
+];
 
 /** 关键词独立词形边界（左侧禁字母/数字/下划线/`/.\\-@(){:；右侧禁字母/数字/下划线/./(\\-） */
 const KEYWORD_BOUNDARY_RE = (keyword: string): RegExp => {
@@ -588,6 +632,8 @@ const MAGIC_KEYWORD_NOTICES: Record<string, string> = {
   ultrathink: 'Multi-step reasoning: think carefully through the problem before responding.',
   orchestrate:
     'Orchestration request: decompose the task, delegate substantial independent work to subagents in parallel, verify each phase, and continue in the same turn until the request is verifiably complete.',
+  [CHILLAX_MAGIC_KEYWORD]:
+    'Light touch: keep reasoning brief and take the most direct path; skip exhaustive exploration and speculative extras.',
 };
 
 /**
@@ -644,15 +690,43 @@ function isRootFullContextRule(relPath: string): boolean {
  * 仅 alwaysApply: true 或根级上下文文件恒注入；未声明或 false 时有 globs 走路径匹配，
  * 无 globs 仅进清单（按需读取），避免规则目录内未声明文件静默占满系统前缀。
  */
-export function bucketDiskRules(rules: AgentPrepRule[]): {
+export interface BucketDiskRulesOptions {
+  /** 当前会话代理名；缺省不做代理作用域过滤 */
+  agentName?: string;
+}
+
+export function bucketDiskRules(
+  rules: AgentPrepRule[],
+  options: BucketDiskRulesOptions = {},
+): {
   alwaysRules: AgentPrepRule[];
   globRules: AgentPrepRule[];
   rulebookRules: AgentPrepRule[];
+  conditionRules: AgentPrepRule[];
 } {
   const alwaysRules: AgentPrepRule[] = [];
   const globRules: AgentPrepRule[] = [];
   const rulebookRules: AgentPrepRule[] = [];
+  const conditionRules: AgentPrepRule[] = [];
   for (const rule of rules) {
+    // info 显式停用规则任何桶都不进，避免禁用规则继续注入
+    if (rule.enabled === false) {
+      continue;
+    }
+    // info 代理作用域不匹配的规则不参与静态注入（与条件注入同一套 glob 口径）
+    if (
+      !ruleAppliesToAgent(
+        { name: rule.name ?? rule.relPath, agents: rule.agents },
+        options.agentName,
+      )
+    ) {
+      continue;
+    }
+    // info 条件规则交给条件注入通道，不进入静态桶，避免重复注入
+    if (rule.condition) {
+      conditionRules.push(rule);
+      continue;
+    }
     if (rule.alwaysApply === true || isRootFullContextRule(rule.relPath)) {
       alwaysRules.push(rule);
     } else if (rule.globPatterns && rule.globPatterns.length > 0) {
@@ -661,7 +735,7 @@ export function bucketDiskRules(rules: AgentPrepRule[]): {
       rulebookRules.push(rule);
     }
   }
-  return { alwaysRules, globRules, rulebookRules };
+  return { alwaysRules, globRules, rulebookRules, conditionRules };
 }
 
 /**
@@ -792,6 +866,15 @@ export function prepareAgentUserTurn(args: {
   ruleImportReader?: (absPath: string) => string | null;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
+  /** 记忆 developer 块输入（摘要+教训；缺省不渲染记忆块，输出零变化） */
+  memoryDeveloper?: {
+    /** 记忆摘要段 */
+    summary?: string;
+    /** 沉淀教训段 */
+    learned?: string;
+    /** 注入共享 token 预算（缺省取注入面默认预算） */
+    tokenLimit?: number;
+  };
   /** 模型提及消费（缺省不解析提及，输出零变化） */
   modelMentions?: {
     /** 可提及模型条目清单（真实设置快照注入） */
@@ -803,6 +886,10 @@ export function prepareAgentUserTurn(args: {
   };
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
+  // info 0.-1 记忆 developer 块渲染（摘要+教训共享预算；未提供输入时保持 null，输出零变化）
+  const memoryDeveloperBlock = args.memoryDeveloper
+    ? (renderMemoryDeveloperBlock(args.memoryDeveloper) ?? null)
+    : null;
   // info 0. 规则文件 @ 引用内联展开（注入前统一执行；无工作区根或无 @ 命中时原对象透传、输出字节不变）
   const ruleImportPass = args.workspaceRoot
     ? expandRuleImportsForRules(args.rules, {
@@ -825,6 +912,8 @@ export function prepareAgentUserTurn(args: {
   // info 委派说明块仅随本轮新增授权发射（已知伪名不重复说明）
   const modelMentionBlock = renderModelMentionNotice(mentionPass.addedMentions);
   let skillSystemBlock: string | null = null;
+  // info inline_body 技能全文（注入本轮 user 消息，非 system）
+  let skillPromptMessage: string | null = null;
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
 
@@ -838,15 +927,42 @@ export function prepareAgentUserTurn(args: {
         ? skillHit.rest
         : '（已调用 Skill，请先按系统指引读取技能正文再执行。）';
     // info 触发指引块：技能名 + 描述 + skill:// 读取指引（不再内联 SKILL.md 全文）
+    // info inline_body 技能例外：全文注入本轮 user 消息（skillPromptMessage），正文进对话而非
+    // system——system 每轮请求恒定重复计费且无法被上下文压缩老化，user 消息随历史自然裁剪
     const skillName = skillHit.skill.name || skillHit.skill.slug;
-    skillSystemBlock = [
-      `#### Skill: ${skillName}`,
-      skillHit.skill.description ?? '',
-      `技能正文经 read skill://${skillName} 获取（SKILL.md 全文）；技能目录内资源经 skill://<name>/<path> 读取。`,
-      `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
-    ]
-      .filter((part) => part.length > 0)
-      .join('\n\n');
+    const skillHeader = `#### Skill: ${skillName}`;
+    if (skillHit.skill.inlineBody && skillHit.skill.content) {
+      // info system 侧仅留触发头 + 资源读取指引（极小），全文经 user 消息通道注入
+      skillSystemBlock = [
+        skillHeader,
+        skillHit.skill.description ?? '',
+        `技能正文已随本轮用户消息注入（「User invoked the "${skillName}" skill」段）；技能目录内资源（scenes/tokens/templates 等）经 skill://<name>/<path> 读取。`,
+        `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+      // info 正文经 user-invocation 渲染器产出：触发来源声明 + 全文 + 技能目录相对路径解析指引
+      skillPromptMessage = renderSkillPromptMessage(
+        {
+          name: skillName,
+          filePath: `${(skillHit.skill.skillDir ?? '').replace(/[\\/]+$/, '')}/SKILL.md`,
+          baseDir: skillHit.skill.skillDir ?? '',
+        },
+        { args: skillHit.rest, prompt: userText },
+        skillHit.skill.content,
+        'user',
+      ).message;
+    } else {
+      skillPromptMessage = null;
+      skillSystemBlock = [
+        skillHeader,
+        skillHit.skill.description ?? '',
+        `技能正文经 read skill://${skillName} 获取（SKILL.md 全文）；技能目录内资源经 skill://<name>/<path> 读取。`,
+        `技能目录：${skillHit.skill.skillDir ?? '（未知）'}`,
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
+    }
     // info 技能目录纳入本轮可读资源根
     readableRootDirs.push(skillHit.skill.skillDir);
   } else {
@@ -984,6 +1100,7 @@ export function prepareAgentUserTurn(args: {
 
   return {
     skillSystemBlock,
+    skillPromptMessage,
     slashSystemBlock,
     // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
     // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化
@@ -1005,6 +1122,7 @@ export function prepareAgentUserTurn(args: {
     modelMentionBlock,
     modelMentions: mentionPass.mentions,
     addedModelMentions: mentionPass.addedMentions,
+    memoryDeveloperBlock,
   };
 }
 

@@ -66,13 +66,26 @@ export function getFileeConfigDir(): string {
   return path.join(configHome, 'Filee')
 }
 
-// info 打包内置 CLI 目录（electron-builder extraResources 落位：{resourcesPath}/filee/<platform-dir>/<arch>）
+// info 内置 CLI 路径：打包取 extraResources 落位，开发回退仓库 resources/filee
+// info 打包落位：{resourcesPath}/filee/<platform-dir>/<arch>/filee-cli
+// info 开发落位：{appPath}/resources/filee/<platform-dir>/<arch>/filee-cli（install:all 预下载产物）
 export function fileeBundledCliPath(): string | null {
-  // info 开发模式（非打包）无 resourcesPath 内置产物，直接返回 null
-  if (!app.isPackaged) return null
   const platformDir = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
   const archDir = process.arch === 'arm64' ? 'arm64' : 'x64'
-  return path.join(process.resourcesPath, 'filee', platformDir, archDir, process.platform === 'win32' ? 'filee-cli.exe' : 'filee-cli')
+  const cliName = process.platform === 'win32' ? 'filee-cli.exe' : 'filee-cli'
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'filee', platformDir, archDir, cliName)
+  }
+  // info 开发模式无 resourcesPath：探测仓库内置产物，存在才返回，避免误报就绪
+  const candidate = path.join(
+    typeof app.getAppPath === 'function' ? app.getAppPath() : process.cwd(),
+    'resources',
+    'filee',
+    platformDir,
+    archDir,
+    cliName,
+  )
+  return fs.existsSync(candidate) ? candidate : null
 }
 
 // info 平台标识映射（发布资产命名口径）

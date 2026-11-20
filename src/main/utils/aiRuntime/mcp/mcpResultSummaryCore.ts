@@ -5,7 +5,7 @@
 import type { McpCallToolResponse } from './types';
 
 // info 摘要最大长度上限 — 超大结果（大文件内容/长日志）截断，避免撑爆模型上下文
-const MAX_TOOL_RESULT_SUMMARY_LENGTH = 32 * 1024;
+export const MAX_MCP_RESULT_SUMMARY_LENGTH = 32 * 1024;
 
 // info 判断值是否为普通对象
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,7 +28,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 // info 文本块是否已携带目标值：逐字字符串相等，或 JSON 解析后深相等
 function textCarries(trimmed: string, parsed: unknown, value: unknown): boolean {
-  if (typeof value === 'string') return trimmed === value;
+  if (typeof value === 'string' && trimmed === value) return true;
   return parsed !== undefined && deepEqual(parsed, value);
 }
 
@@ -102,7 +102,7 @@ function formatStructuredContent(structured: unknown): string {
 export function mcpResultToTextSummary(result: McpCallToolResponse): string {
   // info 响应异常时退化为 JSON 字符串，避免模型看到空内容
   if (!result || !result.content || !Array.isArray(result.content)) {
-    return JSON.stringify(result).slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH);
+    return JSON.stringify(result).slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH);
   }
 
   const parts: string[] = [];
@@ -145,8 +145,8 @@ export function mcpResultToTextSummary(result: McpCallToolResponse): string {
 
   const summary = parts.join('\n');
   // info 超出上限时截断并标注，保留模型决策所需的前缀信息
-  if (summary.length > MAX_TOOL_RESULT_SUMMARY_LENGTH) {
-    return `${summary.slice(0, MAX_TOOL_RESULT_SUMMARY_LENGTH)}\n...[MCP 工具结果过长已截断，原始长度 ${summary.length} 字符]`;
+  if (summary.length > MAX_MCP_RESULT_SUMMARY_LENGTH) {
+    return `${summary.slice(0, MAX_MCP_RESULT_SUMMARY_LENGTH)}\n...[MCP 工具结果过长已截断，原始长度 ${summary.length} 字符]`;
   }
   return summary;
 }

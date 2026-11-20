@@ -80,6 +80,11 @@ describe('ProxySettingsPanel', () => {
     jest.clearAllMocks();
   });
 
+  it('展示与 IDE 内部下载代理相互独立的说明', async () => {
+    render(<ProxySettingsPanel />);
+    expect(await screen.findByText(/仅作用于下载中心任务/)).toBeInTheDocument();
+  });
+
   it('展示作用域与插件不可用原因', async () => {
     render(<ProxySettingsPanel />);
     expect(await screen.findByText('插件 不可用')).toBeInTheDocument();

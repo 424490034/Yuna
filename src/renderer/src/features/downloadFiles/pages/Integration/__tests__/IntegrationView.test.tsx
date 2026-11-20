@@ -82,6 +82,7 @@ const createProps = (
   onOpenCliFolder: jest.fn(),
   onCopyExtensionPath: jest.fn(),
   onOpenExtensionFolder: jest.fn(),
+  onInstallExtension: jest.fn(),
   onOpenProtocolSettings: jest.fn(),
   nativeHost: null,
   nativeHostLoading: false,
@@ -125,6 +126,7 @@ describe('IntegrationView', () => {
     expect(screen.getByText('扩展集成')).toBeInTheDocument();
     expect(screen.getByText('http://127.0.0.1:17832')).toBeInTheDocument();
     expect(screen.getByText('ws://127.0.0.1:17832/ws')).toBeInTheDocument();
+    expect(screen.getByText(/安装 Yuna 浏览器扩展后/)).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: '浏览器下载接管' }),
     ).toBeInTheDocument();
@@ -184,6 +186,7 @@ describe('IntegrationView', () => {
   });
 
   it('准备扩展清单并复制扩展 ID', () => {
+    const onInstallExtension = jest.fn();
     const onPrepareManifest = jest.fn();
     const onCopyExtensionId = jest.fn();
     const onApplyDetectedIds = jest.fn();
@@ -191,6 +194,7 @@ describe('IntegrationView', () => {
     render(
       <IntegrationView
         {...createProps({
+          onInstallExtension,
           onPrepareManifest,
           onCopyExtensionId,
           onApplyDetectedIds,
@@ -199,6 +203,8 @@ describe('IntegrationView', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: '安装 / 更新扩展' }));
+    expect(onInstallExtension).toHaveBeenCalledTimes(1);
     fireEvent.click(
       screen.getByRole('button', { name: '准备 Chrome/Edge 清单' }),
     );

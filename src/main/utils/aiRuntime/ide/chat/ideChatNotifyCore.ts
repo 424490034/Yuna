@@ -18,6 +18,10 @@ import {
   getYunaWindowById,
   resolveYunaWindowHostId,
 } from '../../../routerWin/ide/yunaAppWindow';
+import { fieldQuestions } from '../../../../../shared/ide/askForm/data';
+import type { HtmlForm } from '../../../../../shared/ide/askForm/types';
+import { spansText } from '../../../../../shared/ide/askForm/spans';
+import { readAskSettings } from './askSettings';
 
 /** 通知点击回调（chatRpc 注册，完成焦点登记与渲染层定位） */
 export type IdeChatNotifyClickHandler = (yunaWinId: string, threadId: string) => void;
@@ -85,17 +89,28 @@ function resolveGateBodyText(type: string, record: Record<string, unknown>): str
       return value.trim();
     }
   }
-  // info user_input_request 的问题嵌套在 request.questions 数组中
+  // info user_input_request 从解析后的 ask 表单提取首个命名字段的问题文本
   const request = record.request;
   if (request && typeof request === 'object') {
-    const questions = (request as { questions?: unknown }).questions;
-    if (Array.isArray(questions) && questions.length > 0) {
-      const first = questions[0] as { question?: unknown; title?: unknown; content?: unknown } | null;
-      if (first) {
-        for (const key of ['question', 'title', 'content'] as const) {
-          const value = first[key];
-          if (typeof value === 'string' && value.trim()) {
-            return value.trim();
+    const form = (request as { form?: HtmlForm }).form;
+    if (form) {
+      const questions = fieldQuestions(form);
+      for (const field of form.fields) {
+        if (!field.name) {
+          continue;
+        }
+        const question = questions.get(field)?.trim();
+        if (question) {
+          return question;
+        }
+      }
+      for (const section of form.sections) {
+        for (const block of section.blocks) {
+          if (block.kind === 'text') {
+            const text = spansText(block.spans).trim();
+            if (text) {
+              return text;
+            }
           }
         }
       }
@@ -139,6 +154,10 @@ export function notifyInteractionGateIfNeeded(
   // info 仅五类交互门事件触发通知
   const gate = extractGatePayload(payload);
   if (!gate) {
+    return;
+  }
+  // info ask 通知开关关闭时跳过（其余门类型不受影响）
+  if (gate.type === 'user_input_request' && !readAskSettings().notifyEnabled) {
     return;
   }
   // info 窗口状态读取失败（已销毁）按无需通知处理

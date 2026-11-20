@@ -52,7 +52,7 @@ export async function handleBlobBrokerRpc(
   try {
     const service = getBlobBrokerService();
     if (action === 'clear') {
-      const cleared = service.clearCache();
+      const cleared = await service.clearCache();
       const status = service.status();
       return { ok: true, cleared, ...status };
     }

@@ -12,6 +12,7 @@ import {
 	mergeSlashMenuEntriesWithTemplates,
 	promptTemplatesToSlashMenuEntries,
 	renderPromptTemplateBody,
+	resolveSlashMenuRow,
 	slashMenuEntryLabel,
 	type SlashMenuRowItem,
 } from '../composerSlashCommands';
@@ -184,6 +185,26 @@ describe('DSH 运行时命令并入 slash 菜单', () => {
 		expect(compactEntries).toHaveLength(1);
 		expect(compactEntries[0]?.source).toBe('user');
 	});
+});
+
+describe('内置命令元数据透传', () => {
+  it('loop 暴露 inlineHint 与子命令，export 暴露参数提示', () => {
+    const merged = mergeSlashMenuEntries(undefined);
+    const loop = merged.find((entry) => entry.name === 'loop');
+    const exportEntry = merged.find((entry) => entry.name === 'export');
+    expect(loop?.inlineHint).toContain('stop');
+    expect(loop?.subcommands?.map((item) => item.name)).toContain('stop');
+    expect(exportEntry?.inlineHint).toContain('md');
+  });
+
+  it('菜单行解析保留提示与子命令元数据', () => {
+    const merged = mergeSlashMenuEntries(undefined);
+    const loop = merged.find((entry) => entry.name === 'loop');
+    expect(loop).toBeDefined();
+    const row = resolveSlashMenuRow(loop!, (key) => key);
+    expect(row.inlineHint).toContain('stop');
+    expect(row.subcommands?.[0]?.description).toBeTruthy();
+  });
 });
 
 describe('提示词模板并入 slash 菜单', () => {

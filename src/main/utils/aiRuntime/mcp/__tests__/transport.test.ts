@@ -392,6 +392,36 @@ describe('findCommandInShellEnv 命令查找', () => {
     expect(result).toBeNull();
   });
 
+  it('取消信号中止命令查找并 kill 子进程', async () => {
+    const silentChild: MockChild = {
+      stdout: { on: jest.fn() },
+      stderr: { on: jest.fn() },
+      on: jest.fn(),
+      kill: jest.fn(),
+    };
+    (spawn as jest.Mock).mockImplementation(() => silentChild);
+    const controller = new AbortController();
+    const reason = new Error('建连已取消');
+    const promise = findCommandInShellEnv(
+      'npx',
+      { Path: '' },
+      controller.signal,
+    );
+    controller.abort(reason);
+    await expect(promise).rejects.toBe(reason);
+    expect(silentChild.kill).toHaveBeenCalled();
+  });
+
+  it('预取消信号不启动命令查找进程', async () => {
+    const controller = new AbortController();
+    const reason = new Error('已取消');
+    controller.abort(reason);
+    await expect(
+      findCommandInShellEnv('npx', { Path: '' }, controller.signal),
+    ).rejects.toBe(reason);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it('命令查找超时返回 null 并 kill 子进程', async () => {
     jest.useFakeTimers();
     const silentChild: MockChild = {

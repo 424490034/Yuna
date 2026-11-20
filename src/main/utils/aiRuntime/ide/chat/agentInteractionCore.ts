@@ -6,27 +6,29 @@
 
 // info 门观察者事件类型（持久化联动数据源；类型来自续跑纯核）
 import type { PendingGateEvent } from './gateResumeCore';
+// info 审批对话框与显示租约联动：等待回答时允许休眠，回答后恢复轮次持有
+import {
+  pauseComputerDisplayForDialog,
+  resumeComputerDisplayAfterDialog,
+} from '../computer/displayLifecycle';
 // info 会话范围审批记忆（approve-for-session 数据面：命中免审批 / 决策记录 / 会话结束失效）
 import {
   buildApprovalMemoryKey,
   hasSessionApprovalKey,
   markApprovalKeyForSession,
 } from '../../core/tools/approvalSessionMemory';
-// info 用户输入表单语义（字段类型/校验/备注）与主进程权威校验共用同一套纯逻辑
+// info ask 表单语义（默认值/校验/备注）与主进程权威校验共用同一套纯逻辑
 import {
-  buildUserInputTimeoutAnswers,
-  coerceUserInputAnswers,
-  coerceUserInputOptionNotes,
-  resolveUserInputFields,
-  resolveUserInputQuestion,
-  resolveUserInputQuestions,
-  validateUserInputForm,
-  type UserInputAnswers,
-  type UserInputDefaultValue,
-  type UserInputFieldKind,
-  type UserInputOptionNote,
-  type UserInputValidation,
-} from '../../../../../shared/ide/userInputForm';
+  coerceFormData,
+  coerceOptionNotes,
+  defaultFormData,
+  fieldError,
+  stripAskFormMedia,
+} from '../../../../../shared/ide/askForm/data';
+import type {
+  AskSubmission,
+  HtmlForm,
+} from '../../../../../shared/ide/askForm/types';
 
 /** 工具审批请求载荷（与渲染层 ChatStreamPayload.tool_approval_request 一致） */
 export type InteractionApprovalRequest = {
@@ -38,28 +40,15 @@ export type InteractionApprovalRequest = {
   detail?: string;
 };
 
-/** 用户输入问题（与渲染层 AgentUserInputQuestion 一致；新字段均可选，缺省等价单选） */
-export type InteractionUserQuestion = {
-  id: string;
-  header: string;
-  question: string;
-  options: { label: string; description: string }[];
-  kind?: UserInputFieldKind;
-  multiple?: boolean;
-  validation?: UserInputValidation;
-  placeholder?: string;
-  help?: string;
-  defaultValue?: UserInputDefaultValue;
-  allowOther?: boolean;
-  allowNotes?: boolean;
-};
-
-/** 用户输入请求（与渲染层 AgentUserInputRequest 一致） */
+/** ask 请求（与渲染层 AgentUserInputRequest 一致；form 由主进程解析后下发） */
 export type InteractionUserInputRequest = {
   requestId: string;
   agentId: string;
   agentTitle: string;
-  questions: InteractionUserQuestion[];
+  /** 模型原始 HTML */
+  html: string;
+  /** 解析后的表单模型 */
+  form: HtmlForm;
   createdAt: number;
 };
 
@@ -84,11 +73,8 @@ export type FirstChunkGateDecision = { action: 'continue' } | { action: 'stop' }
 
 /** 工具审批等待器 */
 type ApprovalWaiter = (approved: boolean) => void;
-/** 用户输入等待器（选项备注可选，仅在有内容时回传） */
-type UserInputWaiter = (payload: {
-  answers: UserInputAnswers;
-  optionNotes?: UserInputOptionNote[];
-}) => void;
+/** ask 等待器（表单数据；超时/取消标记可选） */
+type UserInputWaiter = (payload: AskSubmission) => void;
 /** 计划提问等待器 */
 type PlanQuestionWaiter = (payload: {
   answerText: string;
@@ -324,6 +310,22 @@ function armDecisionTimeout(
   };
 }
 
+/**
+ * 取消指定线程的待审计划提问（计划暂停/离开计划模式时调用）：
+ * 待审卡关闭，模型侧按跳过结算，避免暂停后仍可被拾起作答。
+ * @param threadId 线程 id
+ */
+export function cancelPlanQuestionsForThread(threadId: string): void {
+  for (const [id, entry] of [...planQuestionWaiters]) {
+    if (entry.threadId !== threadId) {
+      continue;
+    }
+    planQuestionWaiters.delete(id);
+    notifyGate({ action: 'remove', kind: 'plan_question', id, threadId });
+    entry.fn({ answerText: '', skipped: true });
+  }
+}
+
 /** 中止指定线程的全部等待器（轮次中止/线程删除时调用，防止 Promise 泄漏） */
 export function abortInteractionWaitersForThread(threadId: string): void {
   // info 先清排队队列：防活门 fn(false) 完成时 promoteNext 提升新门导致中止后残留活卡
@@ -339,7 +341,7 @@ export function abortInteractionWaitersForThread(threadId: string): void {
     if (entry.threadId === threadId) {
       userInputWaiters.delete(id);
       notifyGate({ action: 'remove', kind: 'user_input', id, threadId });
-      entry.fn({ answers: { _status: 'aborted' } });
+      entry.fn({ data: {}, aborted: true });
     }
   }
   for (const [id, entry] of [...planQuestionWaiters]) {
@@ -460,9 +462,12 @@ export function waitToolApproval(params: {
     const activate = () => {
       activeApprovalIdByThread.set(params.threadId, id);
       params.emit(request);
-      // 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
+      // info 审批卡已展示：等待用户回答期间释放显示持有
+      pauseComputerDisplayForDialog(params.threadId);
+      // info 决策超时守卫：超时按中止默认（拒绝）结算并提升队头，防审批卡挂死整轮
       const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
         params.signal.removeEventListener('abort', onAbort);
+        resumeComputerDisplayAfterDialog(params.threadId);
         approvalWaiters.delete(id);
         if (activeApprovalIdByThread.get(params.threadId) === id) {
           activeApprovalIdByThread.delete(params.threadId);
@@ -489,7 +494,10 @@ export function waitToolApproval(params: {
         });
         // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（全清），不再提升
         denyQueuedApprovals(params.threadId);
-        settle(() => resolve(false));
+        settle(() => {
+          resumeComputerDisplayAfterDialog(params.threadId);
+          resolve(false);
+        });
       };
       params.signal.addEventListener('abort', onAbort, { once: true });
       approvalWaiters.set(id, {
@@ -501,6 +509,7 @@ export function waitToolApproval(params: {
           }
           // info 活门完成后提升队头：串行下 UI 依次展示下一张审批卡
           settle(() => {
+            resumeComputerDisplayAfterDialog(params.threadId);
             resolve(approved);
             promoteNextApproval(params.threadId);
           });
@@ -600,170 +609,44 @@ export function resolveToolApproval(
   return true;
 }
 
-// ── 用户输入门 ──
-
-/** 单选/多选选项上限（文本/数字问题不需要选项） */
-const USER_INPUT_MAX_OPTIONS = 6;
-
-/** 把已解析问题转成交互门载荷（选择类补齐选项约束） */
-function toInteractionQuestion(
-  resolved: ReturnType<typeof resolveUserInputQuestion>,
-  index: number,
-): InteractionUserQuestion | null {
-  if (!resolved) {
-    return null;
-  }
-  const isSelect = resolved.kind === 'select';
-  const isChoice =
-    resolved.kind === 'single' || resolved.kind === 'multiple' || isSelect;
-  const maxOptions = isSelect ? 20 : USER_INPUT_MAX_OPTIONS;
-  const minOptions = isSelect ? 1 : 2;
-  const options = isChoice
-    ? resolved.options.slice(0, maxOptions).map((option) => ({
-        label: option.label,
-        description: option.description,
-      }))
-    : [];
-  if (isChoice && options.length < minOptions) {
-    return null;
-  }
-  const defaultHeader = (question: string): string =>
-    /[\u4e00-\u9fff]/.test(question)
-      ? `问题 ${index + 1}`
-      : `Question ${index + 1}`;
-  return {
-    id: resolved.id,
-    header:
-      resolved.header || (resolved.label ? '' : defaultHeader(resolved.question)),
-    question: resolved.question,
-    options,
-    kind: resolved.kind,
-    validation: resolved.validation,
-    ...(resolved.placeholder ? { placeholder: resolved.placeholder } : {}),
-    ...(resolved.help ? { help: resolved.help } : {}),
-    ...(resolved.defaultValue !== undefined
-      ? { defaultValue: resolved.defaultValue }
-      : {}),
-    allowOther: resolved.allowOther,
-    allowNotes: resolved.allowNotes,
-  };
-}
-
-/** 归一化用户输入问题（兼容旧的 questions+options，新增字段全部可选） */
-export function normalizeInteractionQuestions(raw: unknown): {
-  ok: boolean;
-  questions: InteractionUserQuestion[];
-  error?: string;
-} {
-  const rawQuestions = Array.isArray(raw) ? raw : [];
-  if (rawQuestions.length === 0) {
-    return {
-      ok: false,
-      questions: [],
-      error: 'request_user_input requires 1-3 questions.',
-    };
-  }
-  const questions = rawQuestions
-    .slice(0, 3)
-    .map((item, index) =>
-      toInteractionQuestion(resolveUserInputQuestion(item, index), index),
-    )
-    .filter((q): q is InteractionUserQuestion => q !== null);
-  if (questions.length === 0) {
-    return {
-      ok: false,
-      questions: [],
-      error:
-        'request_user_input requires at least one valid question (2-6 options for choice fields).',
-    };
-  }
-  return { ok: true, questions };
-}
-
-/** 归一化富表单 fields[]（name/label/type/options/required/defaultValue/help） */
-export function normalizeInteractionFields(raw: unknown): {
-  ok: boolean;
-  questions: InteractionUserQuestion[];
-  error?: string;
-} {
-  const rawFields = Array.isArray(raw) ? raw : [];
-  if (rawFields.length === 0) {
-    return {
-      ok: false,
-      questions: [],
-      error: 'request_user_input requires at least one field.',
-    };
-  }
-  const questions = resolveUserInputFields(rawFields, 0)
-    .slice(0, 20)
-    .map((resolved, index) => toInteractionQuestion(resolved, index))
-    .filter((q): q is InteractionUserQuestion => q !== null);
-  if (questions.length === 0) {
-    return {
-      ok: false,
-      questions: [],
-      error: 'request_user_input requires at least one valid field.',
-    };
-  }
-  return { ok: true, questions };
-}
-
-/** 归一化工具入参：fields 优先，缺省回落到 questions */
-export function normalizeInteractionInput(input: {
-  questions?: unknown;
-  fields?: unknown;
-}): {
-  ok: boolean;
-  questions: InteractionUserQuestion[];
-  error?: string;
-} {
-  return Array.isArray(input.fields) && input.fields.length > 0
-    ? normalizeInteractionFields(input.fields)
-    : normalizeInteractionQuestions(input.questions);
-}
+// ── ask 表单门 ──
 
 /**
- * 发起用户输入等待（工具 execute 内调用，阻塞到用户提交）
+ * 发起 ask 等待（工具 execute 内调用，阻塞到用户提交/取消/超时）
  */
 export function waitUserInput(params: {
   threadId: string;
   signal: AbortSignal;
   emit: (req: InteractionUserInputRequest) => void;
-  questions: InteractionUserQuestion[];
+  html: string;
+  form: HtmlForm;
   agentId?: string;
   agentTitle?: string;
-  /** 决策超时窗口（毫秒；>0 启用，超时按中止默认结算） */
+  /** 决策超时窗口（毫秒；>0 启用，超时按表单当前默认值提交） */
   decisionTimeoutMs?: number;
-}): Promise<string> {
+}): Promise<AskSubmission> {
   const requestId = key(params.threadId, 'ui', waitUserInputSeq++);
   const request: InteractionUserInputRequest = {
     requestId,
     agentId: params.agentId ?? 'ide-agent',
     agentTitle: params.agentTitle ?? 'IDE Agent',
-    questions: params.questions,
+    html: params.html,
+    form: params.form,
     createdAt: Date.now(),
   };
-  return new Promise<string>((resolve) => {
-    const finish = (payload: {
-      answers: UserInputAnswers;
-      optionNotes?: UserInputOptionNote[];
-    }): void => {
-      // info 备注仅在存在时附带，保持旧载荷返回结构不变
-      const result = {
-        answers: payload.answers,
-        ...(payload.optionNotes && payload.optionNotes.length > 0
-          ? { optionNotes: payload.optionNotes }
-          : {}),
-      };
-      resolve(JSON.stringify(result, null, 2));
-    };
+  // info 持久化/跨窗口快照去掉内联图片数据，避免 base64 撑大 gate 记录
+  const snapshotRequest: InteractionUserInputRequest = {
+    ...request,
+    form: stripAskFormMedia(params.form),
+  };
+  return new Promise<AskSubmission>((resolve) => {
     if (params.signal.aborted) {
-      finish({ answers: { _status: 'aborted' } });
+      resolve({ data: {}, aborted: true });
       return;
     }
     // info 已中止轮次不再下发输入载荷（先查 aborted 再 emit），防悬空提问卡
     params.emit(request);
-    // 决策超时守卫：有默认值的表单按默认值提交，否则按中止结算，防提问卡挂死整轮
+    // 决策超时守卫：超时按预选值/预填值提交，避免提问卡挂死整轮
     const settle = armDecisionTimeout(params.decisionTimeoutMs ?? 0, () => {
       params.signal.removeEventListener('abort', onAbort);
       userInputWaiters.delete(requestId);
@@ -773,15 +656,7 @@ export function waitUserInput(params: {
         id: requestId,
         threadId: params.threadId,
       });
-      const timeoutAnswers = buildUserInputTimeoutAnswers(
-        resolveUserInputQuestions(request.questions),
-      );
-      finish({
-        answers:
-          Object.keys(timeoutAnswers).length > 0
-            ? timeoutAnswers
-            : { _status: 'aborted' },
-      });
+      resolve({ data: defaultFormData(params.form), timedOut: true });
     });
     const onAbort = () => {
       userInputWaiters.delete(requestId);
@@ -791,18 +666,18 @@ export function waitUserInput(params: {
         id: requestId,
         threadId: params.threadId,
       });
-      settle(() => finish({ answers: { _status: 'aborted' } }));
+      settle(() => resolve({ data: {}, aborted: true }));
     };
     params.signal.addEventListener('abort', onAbort, { once: true });
     userInputWaiters.set(requestId, {
       fn: (payload) => {
         params.signal.removeEventListener('abort', onAbort);
         userInputWaiters.delete(requestId);
-        settle(() => finish(payload));
+        settle(() => resolve(payload));
       },
       threadId: params.threadId,
       createdAt: Date.now(),
-      request,
+      request: snapshotRequest,
     });
     // info 挂起成功通知观察者（持久化联动数据源）
     notifyGate({
@@ -811,31 +686,54 @@ export function waitUserInput(params: {
       id: requestId,
       threadId: params.threadId,
       createdAt: Date.now(),
-      request,
+      request: snapshotRequest,
     });
   });
 }
 let waitUserInputSeq = 0;
 
 /**
- * 由 RPC 通道解析用户输入（无对应等待器时返回 false）。
- * 后端按原始问题 schema 做权威校验：未通过时保留等待器，交由前端修正后重提。
+ * 由 RPC 通道解析 ask 提交（无对应等待器时返回 false）。
+ * 主进程按解析后的表单做权威校验：未通过时保留等待器，交由前端修正后重提。
  */
 export function resolveUserInput(
   requestId: string,
-  answers: unknown,
-  optionNotes?: unknown,
+  payload: {
+    /** 表单数据 */
+    data?: unknown;
+    /** 选项备注 */
+    optionNotes?: unknown;
+    /** 是否超时提交 */
+    timedOut?: unknown;
+    /** 是否由用户取消 */
+    aborted?: unknown;
+  },
 ): boolean {
   const entry = userInputWaiters.get(requestId);
   if (!entry) {
     return false;
   }
-  const questions = resolveUserInputQuestions(entry.request.questions);
-  const coercedAnswers = coerceUserInputAnswers(answers);
-  if (validateUserInputForm(questions, coercedAnswers).length > 0) {
-    return false;
+  if (payload.aborted === true) {
+    userInputWaiters.delete(requestId);
+    notifyGate({
+      action: 'remove',
+      kind: 'user_input',
+      id: requestId,
+      threadId: entry.threadId,
+    });
+    entry.fn({ data: {}, aborted: true });
+    return true;
   }
-  const notes = coerceUserInputOptionNotes(optionNotes);
+  const data = coerceFormData(payload.data);
+  for (const field of entry.request.form.fields) {
+    if (!field.name) {
+      continue;
+    }
+    if (fieldError(field, data[field.name])) {
+      return false;
+    }
+  }
+  const notes = coerceOptionNotes(payload.optionNotes);
   userInputWaiters.delete(requestId);
   notifyGate({
     action: 'remove',
@@ -844,8 +742,9 @@ export function resolveUserInput(
     threadId: entry.threadId,
   });
   entry.fn({
-    answers: coercedAnswers,
+    data,
     ...(notes.length > 0 ? { optionNotes: notes } : {}),
+    ...(payload.timedOut === true ? { timedOut: true } : {}),
   });
   return true;
 }
@@ -1182,7 +1081,7 @@ export function abortMainThreadWaitersForThread(threadId: string): void {
     if (entry.threadId === threadId && entry.request.agentId === 'ide-agent') {
       userInputWaiters.delete(id);
       notifyGate({ action: 'remove', kind: 'user_input', id, threadId });
-      entry.fn({ answers: { _status: 'aborted' } });
+      entry.fn({ data: {}, aborted: true });
     }
   }
   for (const [id, entry] of [...planQuestionWaiters]) {

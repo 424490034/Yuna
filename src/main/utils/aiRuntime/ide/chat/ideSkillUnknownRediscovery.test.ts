@@ -53,6 +53,20 @@ describe('skill:// 未知名重发现', () => {
     );
   });
 
+  it('并发未知名 miss 共享同一轮重发现', async () => {
+    let calls = 0;
+    setSkillRediscoveryHook(async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [];
+    });
+    await Promise.all([
+      handler.resolve(parseInternalUrl('skill://ghost-a')).catch(() => undefined),
+      handler.resolve(parseInternalUrl('skill://ghost-b')).catch(() => undefined),
+    ]);
+    expect(calls).toBe(1);
+  });
+
   it('节流窗口内重复未知名只触发一次；重置窗口后再次触发', async () => {
     let calls = 0;
     setSkillRediscoveryHook(async () => {

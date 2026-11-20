@@ -83,8 +83,13 @@ export interface CleanseBatchOutcome {
 
 /** 修复批次执行器（注入接口：由子代理基建真实接线，测试注入 fake） */
 export interface CleanseRepairExecutor {
-  /** 执行一个修复批次；调度层保证并发不超过 maxConcurrency */
-  run(batch: CleanseRepairBatch): Promise<CleanseBatchOutcome>;
+  /** 执行一个修复批次；调度层保证并发不超过 maxConcurrency；worker 为分发器分配的代理序号 */
+  run(batch: CleanseRepairBatch, worker?: number): Promise<CleanseBatchOutcome>;
+  /**
+   * 向仍持有文件所有权的原代理投递迟到诊断（同文件粘性 steer）。
+   * 执行器未接真实子代理消息通道时不实现，分发器回退到释放后重派。
+   */
+  followUp?(worker: number, diagnostics: readonly CleanseDiagnostic[]): Promise<boolean>;
 }
 
 /** 批次分发汇总账目（一轮分发的结算结果） */
@@ -130,6 +135,18 @@ export interface CleanseVerifyRunner {
   run(checker: CleanseVerifyChecker): Promise<CleanseDiagnostic[]>;
 }
 
+/** 验证检查器失败记录（命令不可用/进程异常时保留可诊断上下文） */
+export interface CleanseVerificationFailure {
+  /** 验证检查器名 */
+  checker: string;
+  /** 对应语言 */
+  language: string;
+  /** 失败原因 */
+  error: string;
+  /** 失败时待验证的诊断快照（保留上下文，供报告定位） */
+  diagnostics: CleanseDiagnostic[];
+}
+
 /** 单轮闭环结果（修复账目 + 残留快照） */
 export interface CleanseRoundResult {
   /** 轮次序号（从 1 起） */
@@ -142,6 +159,10 @@ export interface CleanseRoundResult {
   repaired: CleanseDiagnostic[];
   /** 本轮验证后仍残留的诊断列表 */
   remaining: CleanseDiagnostic[];
+  /** 本轮验证检查器失败记录（存在即停止重试） */
+  verificationFailures?: CleanseVerificationFailure[];
+  /** 本轮修复范围越界记录（存在即立即停止后续轮次） */
+  scopeViolations?: string[];
 }
 
 /** 整个循环的终态（收敛/未收敛/中止） */
@@ -151,10 +172,14 @@ export type CleanseLoopStatus = 'clean' | 'unresolved' | 'aborted';
 export interface CleanseLoopSummary {
   /** 终态：clean 全过 / unresolved 仍有残留 / aborted 中途取消 */
   status: CleanseLoopStatus;
+  /** 本次循环实际参与修复的初始诊断快照（流式收集时为首轮收集结果） */
+  initialDiagnostics: CleanseDiagnostic[];
   /** 实际执行的轮次明细 */
   rounds: CleanseRoundResult[];
   /** 最后一轮验证后的残留诊断（最终账目） */
   remainingDiagnostics: CleanseDiagnostic[];
+  /** 无法定位到行而未参与派发的诊断（单独呈现，不计入已修复） */
+  unlocatableDiagnostics: CleanseDiagnostic[];
   /** 累计派发批次数 */
   totalBatchesDispatched: number;
   /** 循环结束后的语言分布（供下一轮验证分流复用） */

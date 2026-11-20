@@ -595,4 +595,47 @@ describe('IdeAsyncJobManagerCore 门闸（watch/acknowledge/consume/resume/drop�
     expect(delivered).toEqual([j2!.id]);
     mgr.dispose();
   });
+
+  it('快照消费排队结果后标记已取代，且不会再次自动投递', async () => {
+    const delivered: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        delivered.push(info.jobId);
+        await gate;
+      },
+    });
+    const job = mgr.register({ threadId: 't1', label: 'late', run: async () => 'L' });
+    await delay(20);
+    // info 消费前仍有排队推送：本次消费应记为取代
+    expect(mgr.isDeliveryPending(job!.id)).toBe(true);
+    expect(mgr.consumeJobResults([job!.id])).toBe(1);
+    expect(mgr.isDeliverySuperseded(job!.id)).toBe(true);
+    release();
+    await delay(20);
+    // info 重复消费幂等，且自动投递不会二次触发
+    expect(mgr.consumeJobResults([job!.id])).toBe(0);
+    expect(delivered).toEqual([job!.id]);
+    mgr.dispose();
+  });
+
+  it('未排队的结果消费后不标记取代', async () => {
+    const delivered: string[] = [];
+    const mgr = createManager({
+      onDeliver: async (info) => {
+        delivered.push(info.jobId);
+      },
+    });
+    const job = mgr.register({ threadId: 't1', label: 'quiet', run: async () => 'Q' });
+    // info 结算前先确认：自动投递被抑制，消费时队列里没有待投递条目
+    mgr.acknowledgeDeliveries([job!.id]);
+    await delay(20);
+    expect(mgr.consumeJobResults([job!.id])).toBe(1);
+    expect(mgr.isDeliverySuperseded(job!.id)).toBe(false);
+    expect(delivered).toEqual([]);
+    mgr.dispose();
+  });
 });

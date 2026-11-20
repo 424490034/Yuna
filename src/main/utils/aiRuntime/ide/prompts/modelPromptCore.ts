@@ -180,7 +180,13 @@ export function resolveModelPromptTemplate(input: {
   if (!match) {
     return fallback;
   }
-  const text = input.resolveText(match.value);
+  // info 懒加载：仅解析命中的模板 key；解析抛错按坏模板处理，回退默认提示不阻断对话
+  let text: string | null;
+  try {
+    text = input.resolveText(match.value);
+  } catch {
+    return fallback;
+  }
   if (text === null || !isUsableTemplateText(text)) {
     return fallback;
   }

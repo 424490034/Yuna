@@ -26,6 +26,8 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   readIdeUsageStatsSetting: jest.fn(() => true),
   registerSubAgentLiveTextSink: jest.fn(),
   registerSubAgentProgressSink: jest.fn(),
+  registerIdeThreadModelOverrideReader: jest.fn(),
+  registerTaskStepsProgressStore: jest.fn(),
   removeSubAgentTasksForThread: jest.fn(),
   runIdeChatTurn: jest.fn(),
   listSubAgentSnapshotViews: jest.fn(() => []),
@@ -220,9 +222,28 @@ describe('/cleanse 与 cleanse RPC 入口', () => {
     expect(['running', 'done', 'failed']).toContain(run?.status);
   });
 
+  it('/cleanse stop 无线程运行明确回执且不启动新运行', async () => {
+    const threadId = await createThread();
+    const res = await chatRpc(makeChatProps('chat:send', [{ threadId, text: '/cleanse stop' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('cleanse-run-not-active');
+  });
+
   it('cleanse:status 未知 runId 返回 not-found', async () => {
     const res = await chatRpc(makeChatProps('cleanse:status', ['run-none']));
     expect(res.ok).toBe(false);
     expect(res.error).toBe('run-not-found');
+  });
+
+  it('cleanse:control 参数非法拒绝', async () => {
+    const res = await chatRpc(makeChatProps('cleanse:control', [{ runId: 'run-1', action: 'flush' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('invalid-cleanse-payload');
+  });
+
+  it('cleanse:control 未知或已结束运行返回 run-not-active', async () => {
+    const res = await chatRpc(makeChatProps('cleanse:control', [{ runId: 'run-none', action: 'pause' }]));
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('run-not-active');
   });
 });

@@ -6,8 +6,10 @@ import {
 } from '../asyncJobSnapshotCore';
 import type { IdeAsyncJob, IdeJobPipeStreams } from '../asyncJobManagerCore';
 
-/** 构造带管道输出的假任务 */
-function makeJob(patch: Partial<IdeAsyncJob> = {}): IdeAsyncJob {
+/** 构造带管道输出的假任务（deliveryPending 为快照来源扩展字段） */
+function makeJob(patch: Partial<IdeAsyncJob> & { deliveryPending?: boolean } = {}): IdeAsyncJob & {
+  deliveryPending?: boolean;
+} {
   return {
     id: 'job-test-1',
     threadId: 'thread-1',
@@ -33,7 +35,7 @@ function makeStreams(text: string, total = text.length, start = 0): IdeJobPipeSt
 }
 
 describe('buildIdeAsyncJobSnapshot', () => {
-  it('运行中任务映射管道输出并派生 text/stat/meter', () => {
+  it('运行中任务映射管道输出并派生 terminal/stat/meter', () => {
     const snapshot = buildIdeAsyncJobSnapshot(
       makeJob({ streams: makeStreams('hello', 5, 2), deadlineAt: 6000 }),
       3000,
@@ -46,7 +48,7 @@ describe('buildIdeAsyncJobSnapshot', () => {
       truncated: true,
     });
     expect(snapshot.progressText).toContain('运行中');
-    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'terminal');
     expect(text?.text).toContain('hello');
     const stat = snapshot.widgetInputs.find((item) => item.kind === 'stat');
     expect(stat?.value).toBe(5);
@@ -66,7 +68,7 @@ describe('buildIdeAsyncJobSnapshot', () => {
     expect(snapshot.endTime).toBe(7000);
     expect(snapshot.truncated).toBe(true);
     expect(snapshot.progressText).toContain('已完成');
-    const text = snapshot.widgetInputs.find((item) => item.kind === 'text');
+    const text = snapshot.widgetInputs.find((item) => item.kind === 'terminal');
     expect(text?.text?.length).toBe(4000);
   });
 
@@ -79,5 +81,18 @@ describe('buildIdeAsyncJobSnapshot', () => {
     expect(failed.widgetInputs[0]?.text).toContain('exit 1');
     const list = buildIdeAsyncJobSnapshots([makeJob({ id: 'a' }), makeJob({ id: 'b' })], 2000);
     expect(list.map((item) => item.id)).toEqual(['a', 'b']);
+  });
+
+  it('快照带出客户端投递状态', () => {
+    const pending = buildIdeAsyncJobSnapshot(
+      makeJob({ status: 'completed', endTime: 5000, delivered: false, deliveryPending: true }),
+      6000,
+    );
+    expect(pending).toMatchObject({ delivered: false, deliveryPending: true });
+    const delivered = buildIdeAsyncJobSnapshot(
+      makeJob({ status: 'completed', endTime: 5000, delivered: true, deliveryPending: false }),
+      6000,
+    );
+    expect(delivered).toMatchObject({ delivered: true, deliveryPending: false });
   });
 });

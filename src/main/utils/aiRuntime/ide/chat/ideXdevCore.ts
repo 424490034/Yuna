@@ -629,14 +629,27 @@ function singleLine(text: string): string {
 	return text.replace(/\s+/g, ' ').trim();
 }
 
+/** system 段设备清单选项 */
+export interface XdevPromptListingOptions {
+	/** 是否广告 MCP 路由分组（false 时 MCP 不进清单，护 system 前缀字节稳定） */
+	includeMcpRoster?: boolean;
+}
+
 /**
  * system 段紧凑设备清单（omp catalog 同款：只广告发现入口，完整清单走 read xd://）。
  * 非 MCP 设备逐条保留短摘要；MCP 设备按 server 分组只给数量，避免固定前缀被逐工具摘要撑大。
  * @param state 设备状态
- * @returns 紧凑清单文本
+ * @param options 清单选项（缺省广告 MCP 分组）
+ * @returns 紧凑清单文本；无可见设备时为空串
  */
-export function xdevPromptListing(state: XdevState): string {
-	const entries = xdevEntries(state);
+export function xdevPromptListing(
+	state: XdevState,
+	options?: XdevPromptListingOptions,
+): string {
+	const includeMcpRoster = options?.includeMcpRoster !== false;
+	const entries = xdevEntries(state).filter(
+		(entry) => includeMcpRoster || !entry.name.startsWith('mcp__'),
+	);
 	const plainRows: string[] = [];
 	const mcpGroups = new Map<string, number>();
 	for (const entry of entries) {
@@ -652,8 +665,11 @@ export function xdevPromptListing(state: XdevState): string {
 	const mcpRows = [...mcpGroups.entries()]
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([server, count]) => `- ${server}__* — ${count} tools`);
+	// info 可见设备为零时不产清单段（避免空头行污染 system 前缀）
+	const visibleCount = plainRows.length + [...mcpGroups.values()].reduce((sum, n) => sum + n, 0);
+	if (visibleCount === 0) return '';
 	return [
-		`${XD_URL_PREFIX} ${state.mountedNames.size} mounted tool devices. Read ${XD_URL_PREFIX} for the full catalog with per-device summaries.`,
+		`${XD_URL_PREFIX} ${visibleCount} mounted tool devices. Read ${XD_URL_PREFIX} for the full catalog with per-device summaries.`,
 		...plainRows,
 		...mcpRows,
 		'',
@@ -702,24 +718,37 @@ export interface XdevPromptDocs {
 	readonly catalog: ReadonlyMap<string, string>;
 }
 
+/** 文档计划选项 */
+export interface XdevPromptDocsOptions {
+	/** 是否包含 MCP 设备（false 时 MCP 仅经工具段/发现入口广告，护 system 前缀） */
+	includeMcpRoster?: boolean;
+}
+
 /**
  * 按配置的文档策略与预算放置挂载设备。
  * 策略不内联的设备或文档超上限的设备落入目录条目。
  * @param state 设备状态
  * @param mode 文档模式（inline/builtins/catalog）
  * @param inlinePatterns builtins 模式下按 glob 匹配内联的动态设备名单
+ * @param options 文档计划选项（缺省包含 MCP）
  * @returns 文档计划
  */
 export function planXdevPromptDocs(
 	state: XdevState,
 	mode: XdevDocsMode = 'inline',
 	inlinePatterns: readonly string[] = [],
+	options?: XdevPromptDocsOptions,
 ): XdevPromptDocs {
 	const sections: string[] = [];
 	const catalog = new Map<string, string>();
 	const inlineGlobs = compileInlineGlobs(inlinePatterns);
+	const includeMcpRoster = options?.includeMcpRoster !== false;
 	let used = 0;
 	for (const tool of listXdevTools(state)) {
+		// info MCP 设备按需排除：roster 变化不得改写 system 前缀（工具段与 xd:// 发现入口仍可见）
+		if (!includeMcpRoster && tool.name.startsWith('mcp__')) {
+			continue;
+		}
 		// info 第三方设备描述按字节截断（完整文档仍可按需读取）
 		const descriptionCap = isThirdPartyXdevTool(state, tool.name) ? XDEV_EXTERNAL_DESCRIPTION_CAP : undefined;
 		if (shouldInlineXdevTool(state, tool, mode, inlineGlobs)) {

@@ -3,9 +3,10 @@
  *
  * 输出形态：
  * - 命中行 `*<line>|<text>`，上下文行 ` <line>|<text>`（marker 对列，行号不补齐）；
- * - 文件内不连续行以 `...` 分隔；
+ * - 跨行命中逐行编号，首行附 `(+N)` 表示跨行跨度；
+ * - 文件内不连续行以 `...` 分隔（按跨行命中的结束行判断连续性）；
  * - 多文件按**路径树层级**分组（一级一个 `#`，目录折叠公共前缀），文件头附 `(N matches)`；
- * - 跨行命中标注 `(+N)`；截断附 `skip` 分页提示；无命中返回固定文案。
+ * - 截断附 `skip` 分页提示；无命中返回固定文案。
  */
 
 import type { GrepFileGroup, GrepSelection } from './grepRgSelectCore';
@@ -48,15 +49,28 @@ function formatMatchLine(line: number, text: string, isMatch: boolean, spanLines
   return `${marker}${line}|${text}${suffix}`;
 }
 
-/** 渲染单文件命中（含不连续行 `...` 分隔） */
+/** 渲染单文件命中（含不连续行 `...` 分隔与跨行逐行编号） */
 function renderGroupMatches(group: GrepFileGroup, out: string[]): void {
   let prevLine = -1;
   for (const match of group.matches) {
-    if (prevLine >= 0 && match.isContext !== true && match.line > prevLine + 1) {
+    const isContext = match.isContext === true;
+    // info 跨行命中的结束行参与连续性判断：续行不重复插入分隔符
+    if (prevLine >= 0 && !isContext && match.line > prevLine + 1) {
       out.push('...');
     }
-    out.push(formatMatchLine(match.line, match.preview, match.isContext !== true, match.endLine - match.line));
-    prevLine = match.line;
+    const rows = match.preview.split(/\r?\n/);
+    if (isContext) {
+      out.push(formatMatchLine(match.line, rows[0] ?? match.preview, false, 0));
+      prevLine = Math.max(prevLine, match.line + rows.length - 1);
+      continue;
+    }
+    // info 跨行跨度以 endLine 为准；续行按起始行递增逐行编号，仅首行带 (+N)
+    const span = Math.max(0, match.endLine - match.line);
+    for (let row = 0; row < rows.length; row += 1) {
+      const isFirst = row === 0;
+      out.push(formatMatchLine(match.line + row, rows[row] ?? '', isFirst, isFirst ? span : 0));
+    }
+    prevLine = Math.max(prevLine, match.line + Math.max(rows.length - 1, span));
   }
 }
 

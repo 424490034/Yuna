@@ -4,6 +4,8 @@
 // info 事件总线（gen+seq）/ 意外退出 error 收敛（恢复入口统一走 ensureSession）/ 日志脱敏
 
 import type {
+  AcpElicitationAction,
+  AcpElicitationValue,
   AcpErrorKind,
   AcpEventPayload,
   AcpPromptBlock,
@@ -12,8 +14,11 @@ import type {
   CliSpawnSpec,
   CodeCliAcpBinding,
   NormalizedAcpUpdate,
+  PendingElicitation,
   PendingPermission,
 } from '../../../shared/types/codeCliAcp';
+import type { AcpElicitationRequest, AcpElicitationRespond } from './connection';
+import { buildElicitationResponse } from './acpElicitationCore';
 import type { CodeCli, CodeCliAcpPreset } from '../../../shared/types/codeCli';
 import { createPermissionRouter } from './permission-router';
 import { createSuspendController } from './suspend';
@@ -22,6 +27,14 @@ import { repairNpxCache } from './npx-repair';
 import { SessionResumeError } from './resume';
 import { planEviction } from './error-eviction';
 import { projectUpdateToHandshake, snapshotFromSessionInit, type AcpHandshakeSnapshot } from './catalog';
+import {
+  combineAcpSessionTreeCost,
+  diffAcpUsage,
+  normalizeAcpUsageSnapshot,
+  resolveAcpUsageKey,
+  type AcpUsageDelta,
+  type AcpUsageSnapshot,
+} from './acpUsageCostCore';
 
 // info W7 换绑策略常量（design Q8–Q10 固化）
 // info Q8：换绑/关闭旧 CLI 进程立即强杀（进程树），旧 transcript 由宿主保留，不做跨进程复用
@@ -43,6 +56,8 @@ const DEFAULT_TURN_IDLE_TIMEOUT_MS = 300_000;
 const TURN_ABORT_KILL_GRACE_MS = 3_000;
 // info 用户 stop 后 cancel → kill 升级延迟（ms）
 const TURN_STOP_KILL_DELAY_MS = 3_000;
+// info elicitation 默认超时（5min；超时提交当前值，无变更则取消）
+const DEFAULT_ELICITATION_TIMEOUT_MS = 300_000;
 // info 回合看门狗中止文案
 const TURN_IDLE_ABORT_MESSAGE = '回合长时间无响应，已自动中止（可重试或重启会话）';
 
@@ -88,6 +103,8 @@ export interface CodeCliAcpServiceDeps {
           respond: (optionId: string | null) => void,
         ) => void)
       | null;
+    // info 可写 elicitation 回调（真实连接透传，service 接线赋值；mock 可省略）
+    onElicitationRequest?: ((request: AcpElicitationRequest, respond: AcpElicitationRespond) => void) | null;
   }>;
   // info 合成 spawn 规格（mise bin + env 注入）
   getSpawnSpec: (cliId: CodeCli, mode?: string | null) => Promise<CliSpawnSpec>;
@@ -117,6 +134,28 @@ export interface CodeCliAcpServiceDeps {
   onProcessSpawn?: (info: { pid: number; threadId: string; cliId: CodeCli }) => void;
   // info 进程退出注销回调（与 onProcessSpawn 配对）
   onProcessExit?: (pid: number) => void;
+  // info elicitation 默认超时（ms，宿主未指定时使用；测试可覆盖）
+  elicitationTimeoutMs?: number;
+  // info 读取持久化的会话用量快照（重启/重连恢复基线；缺省不恢复）
+  readAcpUsageSnapshot?: (threadId: string) => AcpUsageSnapshot | null;
+  // info 持久化会话用量快照（累计值；缺省不落盘）
+  persistAcpUsageSnapshot?: (threadId: string, snapshot: AcpUsageSnapshot) => void;
+  // info 回合末用量增量回调（记账到统计/成本归因层）
+  onAcpUsage?: (input: {
+    threadId: string;
+    cliId: CodeCli;
+    modelId: string;
+    usage: Omit<AcpUsageDelta, 'costAmount' | 'costCurrency'>;
+    costAmount?: number;
+    costCurrency?: string;
+    usageKey: string;
+    at: number;
+  }) => void;
+  // info 读取线程真实子代理成本（树成本与父报告重合部分；缺省按 0）
+  readAcpSubagentSpend?: (
+    threadId: string,
+    modelId: string,
+  ) => { treeCost: number; overlapCost: number } | null;
 }
 
 // info 内部会话运行时
@@ -163,6 +202,12 @@ interface SessionRuntime {
   turnAbortTimer: NodeJS.Timeout | null;
   // info 最近一次 spawn 的子进程 pid（退出注销注册表用）
   lastProcessPid: number | null;
+  // info CLI 上报的当前模型（用量/成本归因模型 id 兜底）
+  observedModelId?: string;
+  // info 最近一次会话累计用量快照（CLI 上报）
+  usage: AcpUsageSnapshot | null;
+  // info 已入账的用量快照基线（回合末增量记账依据）
+  accountedUsage: AcpUsageSnapshot | null;
 }
 
 // info ACP 服务错误（携带错误分类供渲染层引导）
@@ -174,6 +219,18 @@ export class AcpServiceError extends Error {
     super(message);
     this.errorKind = errorKind;
   }
+}
+
+// info 待填写 elicitation 状态（表单 + 应答回调 + 超时定时器）
+interface PendingElicitationState {
+  // info 对外快照（可恢复）
+  pending: PendingElicitation;
+  // info 应答回调（JSON-RPC 回写）
+  respond: AcpElicitationRespond;
+  // info 超时定时器
+  timer: NodeJS.Timeout | null;
+  // info 表单当前值（渲染层输入同步；超时提交依据）
+  currentValues: Record<string, AcpElicitationValue>;
 }
 
 // info CodeCliAcpService（每应用单例，主进程持有）
@@ -199,6 +256,10 @@ export class CodeCliAcpService {
   private readonly turnKillGraceMs: number;
   // info 用户 stop 后 cancel→kill 升级延迟
   private readonly turnStopKillDelayMs: number;
+  // info elicitation 默认超时（宿主未指定时）
+  private readonly elicitationTimeoutMs: number;
+  // info 待填写 elicitation：threadId → (requestId → 状态)
+  private readonly elicitations = new Map<string, Map<string, PendingElicitationState>>();
 
   constructor(deps: CodeCliAcpServiceDeps) {
     this.deps = deps;
@@ -208,6 +269,7 @@ export class CodeCliAcpService {
       deps.turnIdleTimeoutMs ?? resolveMsEnv('YUAN_ACP_TURN_IDLE_MS', DEFAULT_TURN_IDLE_TIMEOUT_MS);
     this.turnKillGraceMs = deps.turnKillGraceMs ?? TURN_ABORT_KILL_GRACE_MS;
     this.turnStopKillDelayMs = deps.turnStopKillDelayMs ?? TURN_STOP_KILL_DELAY_MS;
+    this.elicitationTimeoutMs = deps.elicitationTimeoutMs ?? DEFAULT_ELICITATION_TIMEOUT_MS;
     // info 权限路由：变化回调经会话表 emit 广播 permission_pending（会话已删则静默）
     this.permissionRouter = createPermissionRouter((threadId, list) => {
       const target = this.sessions.get(threadId);
@@ -424,6 +486,8 @@ export class CodeCliAcpService {
       gen: 0,
       cwd: resolvedCwd,
     };
+    // info 恢复持久化用量基线（同一对象同时作为当前快照与已入账基线）
+    const restoredUsage = this.deps.readAcpUsageSnapshot?.(threadId) ?? null;
     const runtime: SessionRuntime = {
       binding,
       preset,
@@ -445,6 +509,9 @@ export class CodeCliAcpService {
       turnWarnTimer: null,
       turnAbortTimer: null,
       lastProcessPid: null,
+      // info 恢复基线：重启后同值快照不再重复入账
+      usage: restoredUsage,
+      accountedUsage: restoredUsage,
     };
     // info 空闲挂起控制器（kill 走连接层；门禁含非 active/恢复中/待权限）
     runtime.suspend = createSuspendController({
@@ -468,6 +535,10 @@ export class CodeCliAcpService {
       runtime.conn = await this.buildConnection(runtime);
       const init = await runtime.conn.newSession(resolvedCwd);
       binding.acpSessionId = init.acpSessionId;
+      // info 记录 CLI 上报模型：用量归因在用户未显式选模型时使用
+      if (init.currentModelId) {
+        runtime.observedModelId = init.currentModelId;
+      }
       // info C3：会话初始化能力落库（供连接前渲染模式/模型/配置项/可用命令）
       this.deps.persistHandshake?.(
         binding.cliId,
@@ -533,12 +604,20 @@ export class CodeCliAcpService {
       }
       // info 任何 update 都视为回合活动（重挂无响应看门狗）
       this.bumpTurnActivity(runtime);
+      // info CLI 上报模型同步（用量归因模型兜底；不覆盖用户期望模型 binding.model）
+      if (update.kind === 'config_sync' && update.model) {
+        runtime.observedModelId = update.model;
+      }
       // info C3：能力类更新增量落库（模式/模型/配置项/可用命令）
       const handshakePartial = projectUpdateToHandshake(update);
       if (handshakePartial) {
         this.deps.persistHandshake?.(runtime.binding.cliId, handshakePartial);
       }
-      this.emit(runtime, { update });
+      // info 用量快照：累积落盘 + 下发时并入真实子代理树成本（重合部分只计一次）
+      const outgoing = update.kind === 'config_sync' && update.usage
+        ? this.enrichUsageUpdate(runtime, update)
+        : update;
+      this.emit(runtime, { update: outgoing });
     };
     // info 退出接线：意外退出 error 收敛（1:1 参考语义不自动重 spawn；恢复走 ensureSession）
     (conn as { onExit?: (code: number | null) => void }).onExit = (code: number | null) => {
@@ -564,6 +643,10 @@ export class CodeCliAcpService {
       }
       this.permissionRouter.enqueue(runtime.binding.threadId, request, respond);
     };
+    // info elicitation 接线：服务端表单请求 → 待填写表 + 事件广播；超时由 service 统一收敛
+    conn.onElicitationRequest = (request, respond) => {
+      this.enqueueElicitation(runtime, request, respond);
+    };
     // info 进程注册表接线：spawn 后登记 pid（启动期孤儿收割的可靠来源）
     const pid = (conn as { handle?: { child?: { pid?: number } } }).handle?.child?.pid;
     if (typeof pid === 'number' && pid > 0) {
@@ -577,11 +660,110 @@ export class CodeCliAcpService {
     return conn;
   }
 
+  // info 线程记账模型 id（优先用户所选模型，缺省回落 CLI 标识）
+  private usageModelId(runtime: SessionRuntime): string {
+    return runtime.binding.model?.trim() || runtime.observedModelId?.trim() || String(runtime.binding.cliId);
+  }
+
+  // info 合并父会话成本与线程真实子代理树成本（无快照返回 undefined）
+  private combinedUsageCost(runtime: SessionRuntime): { amount: number; currency: string } | undefined {
+    const usage = runtime.usage;
+    if (!usage) {
+      return undefined;
+    }
+    let spend: { treeCost: number; overlapCost: number } | null = null;
+    try {
+      spend = this.deps.readAcpSubagentSpend?.(runtime.binding.threadId, this.usageModelId(runtime)) ?? null;
+    } catch {
+      // info 子代理成本读取失败不影响用量下发
+      spend = null;
+    }
+    const combined = combineAcpSessionTreeCost({
+      reportedCost: usage.costAmount ?? null,
+      treeCost: spend?.treeCost ?? 0,
+      overlapCost: spend?.overlapCost ?? 0,
+    });
+    if (!(combined.total > 0)) {
+      return undefined;
+    }
+    return { amount: combined.total, currency: usage.costCurrency ?? 'USD' };
+  }
+
+  // info 用量更新：记录累计快照、落盘，并把合并成本并入下发（含子代理树）
+  private enrichUsageUpdate(
+    runtime: SessionRuntime,
+    update: Extract<NormalizedAcpUpdate, { kind: 'config_sync' }>,
+  ): NormalizedAcpUpdate {
+    const snapshot = normalizeAcpUsageSnapshot(update.usage, this.now());
+    if (!snapshot) {
+      return update;
+    }
+    runtime.usage = snapshot;
+    try {
+      this.deps.persistAcpUsageSnapshot?.(runtime.binding.threadId, snapshot);
+    } catch {
+      // info 快照落盘失败不影响回合
+    }
+    // info 下发统一形状：上下文沿用 used/total，富形状补 token 分腿，成本并入子代理树
+    const cost = this.combinedUsageCost(runtime);
+    return {
+      ...update,
+      usage: {
+        ...(snapshot.contextUsed !== undefined ? { used: snapshot.contextUsed } : {}),
+        ...(snapshot.contextWindow !== undefined ? { total: snapshot.contextWindow } : {}),
+        ...(snapshot.inputTokens > 0 ? { inputTokens: snapshot.inputTokens } : {}),
+        ...(snapshot.outputTokens > 0 ? { outputTokens: snapshot.outputTokens } : {}),
+        ...(snapshot.cacheReadTokens > 0 ? { cacheReadTokens: snapshot.cacheReadTokens } : {}),
+        ...(snapshot.cacheWriteTokens > 0 ? { cacheWriteTokens: snapshot.cacheWriteTokens } : {}),
+        ...(snapshot.totalTokens !== undefined ? { totalTokens: snapshot.totalTokens } : {}),
+        ...(cost ? { cost } : {}),
+      },
+    };
+  }
+
+  // info 回合末用量增量入账（同快照重放/重启回放不重复；零 token 增量不记账）
+  private accountUsage(runtime: SessionRuntime): void {
+    const next = runtime.usage;
+    if (!next) {
+      return;
+    }
+    const delta = diffAcpUsage(runtime.accountedUsage, next);
+    runtime.accountedUsage = next;
+    if (!delta) {
+      return;
+    }
+    const tokens = delta.inputTokens + delta.outputTokens + delta.cacheReadTokens + delta.cacheWriteTokens;
+    if (tokens <= 0) {
+      return;
+    }
+    try {
+      this.deps.onAcpUsage?.({
+        threadId: runtime.binding.threadId,
+        cliId: runtime.binding.cliId,
+        modelId: this.usageModelId(runtime),
+        usage: {
+          inputTokens: delta.inputTokens,
+          outputTokens: delta.outputTokens,
+          cacheReadTokens: delta.cacheReadTokens,
+          cacheWriteTokens: delta.cacheWriteTokens,
+        },
+        ...(delta.costAmount !== undefined ? { costAmount: delta.costAmount } : {}),
+        ...(delta.costCurrency ? { costCurrency: delta.costCurrency } : {}),
+        usageKey: resolveAcpUsageKey(runtime.binding.threadId, next),
+        at: next.updatedAt,
+      });
+    } catch {
+      // info 记账失败不阻塞回合终结
+    }
+  }
+
   // info 意外退出处理：1:1 参考语义——error 收敛后停止，恢复入口统一收敛到 ensureSession
   // info（状态卡重试/重新发送/切线程预热均会触发 ensure 重建），避免坏进程反复重 spawn 的无限循环
   private async handleExit(runtime: SessionRuntime, _code: number | null): Promise<void> {
     // info 进程已死：挂起权限全部取消（恢复后旧请求不可答，不滞留 30min）
     this.permissionRouter.cancelAll(runtime.binding.threadId);
+    // info 进程已死：待填写 elicitation 同步取消（回写 cancel，渲染层卡片收敛）
+    this.cancelElicitations(runtime.binding.threadId);
     // info 注册表注销（进程已退出，孤儿收割不再需要）
     if (runtime.lastProcessPid !== null) {
       try {
@@ -780,6 +962,8 @@ export class CodeCliAcpService {
   // info 回合终结收敛：正文落库（onTurnFinished 回调）+ turn_finished 事件（渲染层恢复历史/收敛等待态）
   private finishTurnInternal(runtime: SessionRuntime, error?: string): void {
     runtime.suspend.notifyTurnEnd();
+    // info 用量增量入账（回合边界；失败/取消同样按已消耗量记账）
+    this.accountUsage(runtime);
     const text = runtime.turnAssistantText;
     runtime.turnAssistantText = '';
     try {
@@ -1049,6 +1233,125 @@ export class CodeCliAcpService {
     };
   }
 
+  // info 登记 elicitation 表单请求（超时自动提交当前值；无变更则取消）
+  private enqueueElicitation(
+    runtime: SessionRuntime,
+    request: AcpElicitationRequest,
+    respond: AcpElicitationRespond,
+  ): void {
+    const threadId = runtime.binding.threadId;
+    const now = this.deps.now?.() ?? Date.now();
+    const timeoutMs =
+      typeof request.timeoutMs === 'number' && request.timeoutMs > 0 ? request.timeoutMs : this.elicitationTimeoutMs;
+    const pending: PendingElicitation = {
+      requestId: request.requestId,
+      form: request.form,
+      initialValues: request.initialValues,
+      createdAt: now,
+      deadline: now + timeoutMs,
+    };
+    const byRequest = this.elicitations.get(threadId) ?? new Map<string, PendingElicitationState>();
+    // info 同 requestId 重复到达：先取消旧表单（防重复卡片/旧应答迟到覆盖）
+    if (byRequest.has(request.requestId)) {
+      this.settleElicitation(threadId, request.requestId, 'cancel', undefined, false);
+    }
+    const timer = setTimeout(() => {
+      this.settleElicitation(threadId, request.requestId, 'accept', undefined, true);
+    }, timeoutMs);
+    timer.unref?.();
+    byRequest.set(request.requestId, {
+      pending,
+      respond,
+      timer,
+      currentValues: { ...request.initialValues },
+    });
+    this.elicitations.set(threadId, byRequest);
+    this.bumpTurnActivity(runtime);
+    this.emit(runtime, { lifecycle: { kind: 'elicitation_pending', list: this.listElicitations(threadId) } });
+  }
+
+  // info 列出线程待填写 elicitation（快照/事件共用）
+  private listElicitations(threadId: string): PendingElicitation[] {
+    const byRequest = this.elicitations.get(threadId);
+    if (!byRequest) {
+      return [];
+    }
+    return [...byRequest.values()].map((state) => state.pending);
+  }
+
+  // info 更新表单当前值（渲染层输入变化时调用；超时按当前值提交）
+  updateElicitationValues(
+    threadId: string,
+    requestId: string,
+    values: Record<string, AcpElicitationValue>,
+  ): boolean {
+    const state = this.elicitations.get(threadId)?.get(requestId);
+    if (!state) {
+      return false;
+    }
+    state.currentValues = { ...values };
+    return true;
+  }
+
+  // info 用户提交 elicitation（接受/拒绝/取消）
+  respondElicitation(
+    threadId: string,
+    requestId: string,
+    action: AcpElicitationAction,
+    content?: Record<string, AcpElicitationValue>,
+  ): boolean {
+    return this.settleElicitation(threadId, requestId, action, content, false);
+  }
+
+  // info 收敛 elicitation：回写宿主 + 清理定时器 + 关闭渲染层卡片
+  private settleElicitation(
+    threadId: string,
+    requestId: string,
+    action: AcpElicitationAction,
+    content: Record<string, AcpElicitationValue> | undefined,
+    timedOut: boolean,
+  ): boolean {
+    const byRequest = this.elicitations.get(threadId);
+    const state = byRequest?.get(requestId);
+    if (!byRequest || !state) {
+      return false;
+    }
+    byRequest.delete(requestId);
+    if (byRequest.size === 0) {
+      this.elicitations.delete(threadId);
+    }
+    if (state.timer) {
+      clearTimeout(state.timer);
+    }
+    const response = buildElicitationResponse({
+      initial: state.pending.initialValues,
+      current: content ?? state.currentValues,
+      action,
+      timedOut,
+    });
+    try {
+      state.respond(response);
+    } catch {
+      // info 连接已关闭：忽略回写失败
+    }
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      this.emit(runtime, { lifecycle: { kind: 'elicitation_closed', requestId } });
+    }
+    return true;
+  }
+
+  // info 会话关闭/退出：取消全部待填写表单（防渲染层滞留永久卡片）
+  private cancelElicitations(threadId: string, action: AcpElicitationAction = 'cancel'): void {
+    const byRequest = this.elicitations.get(threadId);
+    if (!byRequest) {
+      return;
+    }
+    for (const requestId of [...byRequest.keys()]) {
+      this.settleElicitation(threadId, requestId, action, undefined, false);
+    }
+  }
+
   // info 关闭会话（killOnDrop）
   async closeSession(threadId: string): Promise<void> {
     const runtime = this.sessions.get(threadId);
@@ -1061,11 +1364,29 @@ export class CodeCliAcpService {
     runtime.turnActive = false;
     // info 挂起权限随会话关闭全部取消（respond null → 渲染层卡片收敛）
     this.permissionRouter.cancelAll(threadId);
+    // info 待填写 elicitation 随会话关闭全部取消（防宿主/渲染层永久等待）
+    this.cancelElicitations(threadId);
     try {
       await runtime.conn.kill();
     } catch {
       // info 已退出：忽略
     }
+  }
+
+  /**
+   * 删除当前 ACP 会话（/session delete）
+   * - 关闭子进程、取消权限/elicitation/队列，不创建后继会话（下一条 prompt 走 ensureSession 懒创建）
+   * - 幂等：无会话时仍返回 true（调用方按成功处理，不产生空壳）
+   * @param threadId 线程 id
+   */
+  async deleteSession(threadId: string): Promise<boolean> {
+    const runtime = this.sessions.get(threadId);
+    if (runtime) {
+      this.queueClear(threadId);
+      this.emit(runtime, { lifecycle: { kind: 'session_deleted' } });
+    }
+    await this.closeSession(threadId);
+    return true;
   }
 
   // info 队列管理
@@ -1112,14 +1433,27 @@ export class CodeCliAcpService {
     turnIdleTimeoutMs: number;
     queue: { id: string; text: string }[];
     pendingPermissions: PendingPermission[];
+    pendingElicitations: PendingElicitation[];
     supportsYolo: boolean;
     yoloAutoAnswer: boolean;
     authMethods: unknown[];
+    usage: {
+      used?: number;
+      total?: number;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      costAmount?: number;
+      costCurrency?: string;
+    } | null;
   } | null {
     const runtime = this.sessions.get(threadId);
     if (!runtime) {
       return null;
     }
+    // info 合并子代理树后的成本（父报告重合部分只计一次）
+    const usageCost = runtime.usage ? this.combinedUsageCost(runtime) : undefined;
     return {
       state: runtime.state,
       gen: runtime.binding.gen,
@@ -1130,11 +1464,24 @@ export class CodeCliAcpService {
       turnIdleTimeoutMs: this.turnIdleTimeoutMs,
       queue: [...runtime.queue],
       pendingPermissions: this.permissionRouter.listPending(threadId),
+      pendingElicitations: this.listElicitations(threadId),
       // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
       supportsYolo: Boolean(runtime.preset.supportsYolo),
       yoloAutoAnswer: Boolean(runtime.binding.yoloAutoAnswer),
       // info T29：鉴权方法（auth 卡数据源）
       authMethods: runtime.authMethods ?? [],
+      // info 用量/成本回读（重载后由持久化快照恢复；成本含真实子代理树）
+      usage: runtime.usage
+        ? {
+            ...(runtime.usage.contextUsed !== undefined ? { used: runtime.usage.contextUsed } : {}),
+            ...(runtime.usage.contextWindow !== undefined ? { total: runtime.usage.contextWindow } : {}),
+            inputTokens: runtime.usage.inputTokens,
+            outputTokens: runtime.usage.outputTokens,
+            cacheReadTokens: runtime.usage.cacheReadTokens,
+            cacheWriteTokens: runtime.usage.cacheWriteTokens,
+            ...(usageCost ? { costAmount: usageCost.amount, costCurrency: usageCost.currency } : {}),
+          }
+        : null,
     };
   }
 
@@ -1167,6 +1514,7 @@ export class CodeCliAcpService {
       this.clearTurnWatchdog(runtime);
       runtime.turnActive = false;
       this.permissionRouter.cancelAll(threadId);
+      this.cancelElicitations(threadId);
       try {
         await runtime.conn.kill();
       } catch {

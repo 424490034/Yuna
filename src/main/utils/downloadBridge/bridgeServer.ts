@@ -135,6 +135,14 @@ export class DownloadBridgeServer {
   }
 
   /**
+   * 请求所有已连接的扩展重载自身（用于扩展文件升级后让 Chrome 立即加载新版本）
+   * @returns 实际发送的连接数
+   */
+  reloadExtensions(): number {
+    return this.connections.sendToAll({ type: 'reload' });
+  }
+
+  /**
    * 创建配对会话
    * @returns 配对码
    */

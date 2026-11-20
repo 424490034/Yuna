@@ -127,8 +127,7 @@ function formatErrorDetail(parsed: unknown, text: string): string {
   return text.slice(0, 400)
 }
 
-/** 调用服务 JSON 接口 */
-export async function callGptSovitsServer<T>(
+/** 调用服务 JSON 接口 */export async function callGptSovitsServer<T>(
   route: string,
   options?: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number },
 ): Promise<T> {
@@ -151,6 +150,35 @@ export async function callGptSovitsServer<T>(
     throw new Error(detail || `服务返回 ${res.status}`)
   }
   return parsed as T
+}
+
+/**
+ * 调用 /synthesize 返回 WAV 音频字节（用于缓存与本地播放）
+ * @param body 合成参数
+ * @param timeoutMs 超时毫秒
+ * @returns WAV 字节
+ */
+export async function synthesizeGptSovitsWav(
+  body: {
+    text: string
+    voice?: string
+    speed?: number
+    text_lang?: string
+  },
+  timeoutMs = 90_000,
+): Promise<Buffer> {
+  const res = await fetch(`${resolveGptSovitsBaseUrl()}/synthesize`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(formatErrorDetail(null, text) || `服务返回 ${res.status}`)
+  }
+  const buffer = await res.arrayBuffer()
+  return Buffer.from(buffer)
 }
 
 /**

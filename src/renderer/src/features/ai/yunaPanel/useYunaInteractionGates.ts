@@ -138,10 +138,11 @@ export function useYunaInteractionGates(
           'agent:userInputRespond',
           {
             requestId: request.requestId,
-            answers: submission.answers,
+            data: submission.data,
             ...(submission.optionNotes?.length
               ? { optionNotes: submission.optionNotes }
               : {}),
+            ...(submission.aborted ? { aborted: true } : {}),
           },
           () => setUserInputState(null),
         );

@@ -47,6 +47,7 @@ import AIKnowledgeVectorModelTestFunc from '../../server/ai/knowledge/vectorMode
 import AIAudioTTSFunc from '../../server/ai/audio/tts';
 import AIAudioSTTFunc from '../../server/ai/audio/stt';
 import AIAudioSTTEndpointFunc from '../../server/ai/audio/sttEndpoint';
+import AIAudioSTTPreviewFunc from '../../server/ai/audio/sttPreview';
 
 import PetDesktopStatusFunc from '../../server/ai/petDesktop/status';
 import PetDesktopCloseFunc from '../../server/ai/petDesktop/close';
@@ -73,6 +74,7 @@ export default {
   [NodeIPCServerUrl.AIAudioTTS]: AIAudioTTSFunc,
   [NodeIPCServerUrl.AIAudioSTT]: AIAudioSTTFunc,
   [NodeIPCServerUrl.AIAudioSTTEndpoint]: AIAudioSTTEndpointFunc,
+  [NodeIPCServerUrl.AIAudioSTTPreview]: AIAudioSTTPreviewFunc,
 
   [NodeIPCServerUrl.AIControlQuery]: AIControlQueryFunc,
   [NodeIPCServerUrl.AIControlEdit]: AIControlEditFunc,

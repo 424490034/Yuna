@@ -6,6 +6,7 @@ import { EditorBottomPanel } from './debugPanel/EditorBottomPanel';
 import type { TFunction } from '../../i18n';
 import type { EditorPtySession } from '../../hooks/useEditorTabs';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 import { EditorEmptyStateOverlay } from './EditorEmptyStateOverlay';
 
 export { EditorEmptyStateOverlay };
@@ -40,6 +41,12 @@ export type EditorMainPanelProps = {
 	workspaceRoot: string | null;
 	revertedPaths: ReadonlySet<string>;
 	revertedChangeKeys: ReadonlySet<string>;
+	/** 多根 folder 列表（底部 Problems 面板数据源；缺省不启用） */
+	folders?: YunaFolder[];
+	/** 工作区路径（底部 Problems 面板归属聚合） */
+	workspace?: string | null;
+	/** 点击 Problems 行跳转编辑器（缺省不写跳转） */
+	onOpenProblem?: (rel: string, rootKey: string, line: number) => void;
 };
 
 export const EditorMainPanel = memo(function EditorMainPanel({
@@ -57,6 +64,9 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 	onNewMiseTerminal,
 	closeEditorTerminalPanel,
 	onEditorTerminalSessionExit,
+	folders,
+	workspace,
+	onOpenProblem,
 }: EditorMainPanelProps) {
 	return (
 		<main className="ref-center ref-center--editor-workspace ref-center--editor-shell" aria-label={t('app.editorWorkspaceMainAria')}>
@@ -80,6 +90,9 @@ export const EditorMainPanel = memo(function EditorMainPanel({
 						onNewMiseTerminal={onNewMiseTerminal}
 						closePanel={closeEditorTerminalPanel}
 						onSessionExit={onEditorTerminalSessionExit}
+						folders={folders}
+						workspace={workspace}
+						onOpenProblem={onOpenProblem}
 					/>
 				) : null}
 				{/* 扩展宿主 workbench 停靠占位：仅作为「编辑器布局已挂载」的开关（display:contents 不占盒子），

@@ -51,6 +51,7 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
     onOpenCliFolder,
     onCopyExtensionPath,
     onOpenExtensionFolder,
+    onInstallExtension,
     onOpenProtocolSettings,
     onPrepareManifest,
     onCopyExtensionId,
@@ -147,6 +148,7 @@ export const IntegrationView: React.FC<IntegrationViewProps> = (
           clients={clients}
           onCopyPath={onCopyExtensionPath}
           onOpenFolder={onOpenExtensionFolder}
+          onInstallExtension={onInstallExtension}
           onPrepareManifest={onPrepareManifest}
           onCopyExtensionId={onCopyExtensionId}
           onApplyDetectedIds={onApplyDetectedIds}

@@ -27,10 +27,27 @@ class FakeSession implements LspSessionHandle {
 		return this.running;
 	}
 
-	/** 记录请求并返回响应（工厂优先） */
-	async request<P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>): Promise<R> {
+	/** 记录请求并返回响应（工厂优先；超时后拒绝） */
+	async request<P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>, timeoutMs?: number): Promise<R> {
 		this.requests.push({ method: type.method, params });
-		return (this.responseFactory ? this.responseFactory(params) : this.response) as R;
+		const produce = async (): Promise<R> =>
+			(this.responseFactory ? this.responseFactory(params) : this.response) as R;
+		if (!timeoutMs || timeoutMs <= 0) {
+			return produce();
+		}
+		return new Promise<R>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`${type.method} 超时`)), timeoutMs);
+			produce().then(
+				(value) => {
+					clearTimeout(timer);
+					resolve(value);
+				},
+				(error: unknown) => {
+					clearTimeout(timer);
+					reject(error);
+				}
+			);
+		});
 	}
 
 	/** 记录通知 */
@@ -319,6 +336,46 @@ describe('LspLanguageService 隔离与诊断', () => {
 			unchanged: [],
 			failed: [],
 		});
+	});
+
+	it('拉取诊断对服务器取消请求进行重试', async () => {
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({
+			resolveServers: async () => ({ py: mkServer({ '.py': 'python' }) }),
+			createSession: factory.start,
+			pull: { delayMs: 0, retries: 1 },
+		});
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		let calls = 0;
+		const diagnostic = {
+			message: 'm',
+			range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+		};
+		session.responseFactory = () => {
+			calls += 1;
+			if (calls === 1) {
+				throw Object.assign(new Error('cancelled'), { code: -32802 });
+			}
+			return { kind: 'full', items: [diagnostic] };
+		};
+		const result = await service.pullDiagnostics(ROOT, PY_FILE);
+		expect(calls).toBe(2);
+		expect(result.diagnostics).toEqual([diagnostic]);
+	});
+
+	it('拉取诊断超时计入失败且不重试', async () => {
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({
+			resolveServers: async () => ({ py: mkServer({ '.py': 'python' }) }),
+			createSession: factory.start,
+			pull: { timeoutMs: 5, retries: 0, delayMs: 0 },
+		});
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		session.responseFactory = () => new Promise<unknown>(() => undefined);
+		const result = await service.pullDiagnostics(ROOT, PY_FILE);
+		expect(result.failed).toEqual(['py']);
 	});
 
 	it('stopAll 停止全部会话并清空诊断', async () => {

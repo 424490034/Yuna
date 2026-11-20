@@ -125,6 +125,8 @@
     "postinstall": "node scripts/postinstall-better-sqlite3.cjs && node scripts/patch-browser-hint.mjs && node scripts/fix-lobe-icons.mjs && pnpm --filter @yuan-platform/dsh-bridge build && node scripts/gen-ext-engine-version.mjs",
     "test": "jest",
     "test:e2e:desktop:download-center": "tsx scripts/e2e-desktop/run.ts",
+    "omp:baseline": "tsx scripts/omp-baseline/run.ts",
+    "omp:c8": "tsx scripts/omp-c8/collect.ts",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
     "test:e2e:extension": "tsx scripts/e2e-browser/extension/run.ts",
@@ -157,7 +159,8 @@
     "setup:alias": "node scripts/install-git-alias.mjs",
     "setup:unalias": "node scripts/install-git-alias.mjs --uninstall",
     "prepare": "husky",
-    "check:gates": "node scripts/check-gates.mjs"
+    "check:gates": "node scripts/check-gates.mjs",
+    "check:gates:phase6": "node scripts/check-gates.mjs --jest src/main/utils/aiRuntime,scripts/omp-baseline"
   },
   "lint-staged": {
     "*": "pnpm run rules:check",
@@ -239,7 +242,8 @@
       "__tests__/helpers/",
       "ci/superpowers/",
       "build/",
-      "release/"
+      "release/",
+      "tools/download-cli/tests/"
     ],
     "transform": {
       "\\.(ts|tsx|js|jsx)$": [
@@ -370,6 +374,7 @@
     "electron-store": "^11.0.2",
     "electron-updater": "^6.8.11",
     "elysia": "^1.4.29",
+    "espeak-ng": "1.0.2",
     "exec-sh": "^0.4.0",
     "express": "^4.18.2",
     "fluent-ffmpeg": "^2.1.2",
@@ -400,6 +405,7 @@
     "pdf-lib": "^1.17.1",
     "pdf-poppler": "^0.2.1",
     "pdfjs-dist": "^4.10.38",
+    "pinyin-pro": "3.29.5",
     "playwright-core": "1.62.1",
     "ppu-paddle-ocr": "^6.0.0",
     "pyodide": "0.27.5",
@@ -422,6 +428,7 @@
     "tesseract.js": "^6.0.1",
     "tiny-pinyin": "^1.3.2",
     "tree-kill": "^1.2.2",
+    "tslib": "2.8.1",
     "turndown": "^7.2.4",
     "typescript": "^5.2.2",
     "undici": "^7.30.2",
@@ -726,8 +733,10 @@
       "**/*.{node,dll}",
       "**/node_modules/sharp/**/*",
       "**/node_modules/@img/**/*",
+      "**/node_modules/espeak-ng/**/*",
       "**/node_modules/lru-cache/**",
       "**/node_modules/quickjs-wasi/**/*",
+      "**/node_modules/pdf-poppler/**/*",
       "dist-electron/ext-host-node/**"
     ],
     "files": [

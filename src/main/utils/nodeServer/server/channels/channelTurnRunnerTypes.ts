@@ -74,6 +74,8 @@ export interface ChannelTurnRunnerDeps {
   ) => Promise<void> | void;
   /** 清理线程无头策略 */
   clearHeadlessTurnPolicy: (threadId: string) => Promise<void> | void;
+  /** 标记外部宿主线程（无客户端 prompt 时后台结果暂存到下一轮） */
+  markExternalHostThread: (threadId: string) => Promise<void> | void;
   /** 构建无头工具门 */
   createHeadlessGate: (
     policy: BotChannelPolicy | null,

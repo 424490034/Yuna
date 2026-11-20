@@ -118,6 +118,8 @@ export interface HookRunResult {
   input?: unknown;
   /** 最终结果（可能被后置钩子替换） */
   content?: unknown;
+  /** 替换前的原始结果引用（无替换或未提供结果时为空） */
+  originalContent?: unknown;
   /** 注入的附加上下文（按注册顺序去重） */
   additionalContext: string[];
   /** 各钩子结论（兼容旧结构） */

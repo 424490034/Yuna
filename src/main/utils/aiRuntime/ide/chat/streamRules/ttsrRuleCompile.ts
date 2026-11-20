@@ -14,7 +14,7 @@ import type {
 } from './ttsrRuleTypes';
 
 /** 合法来源集合 */
-const VALID_SOURCES: ReadonlySet<string> = new Set(['text']);
+const VALID_SOURCES: ReadonlySet<string> = new Set(['text', 'thinking', 'tool']);
 
 /** 合法动作集合 */
 const VALID_ACTIONS: ReadonlySet<string> = new Set(['warn', 'interrupt', 'replace']);
@@ -78,9 +78,22 @@ function estimateMaxPatternChars(pattern: string): number {
   return Math.min(512, Math.max(16, pattern.length * 2));
 }
 
-/** 归一化模式清单 */
+/** 归一化正则模式清单 */
 function normalizePatterns(rule: TtsrStreamRule): string[] {
+  if (rule.pattern === undefined) {
+    return [];
+  }
   const raw = typeof rule.pattern === 'string' ? [rule.pattern] : [...rule.pattern];
+  return raw.map((item) => item.trim()).filter((item) => item.length > 0);
+}
+
+/** 归一化结构模式清单 */
+function normalizeAstPatterns(rule: TtsrStreamRule): string[] {
+  if (rule.astCondition === undefined) {
+    return [];
+  }
+  const raw =
+    typeof rule.astCondition === 'string' ? [rule.astCondition] : [...rule.astCondition];
   return raw.map((item) => item.trim()).filter((item) => item.length > 0);
 }
 
@@ -98,9 +111,11 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
     return { issues: [] };
   }
   const patterns = normalizePatterns(rule);
-  if (patterns.length === 0) {
+  const astPatterns = normalizeAstPatterns(rule);
+  const question = rule.question?.trim();
+  if (patterns.length === 0 && astPatterns.length === 0 && !question) {
     return {
-      issues: [{ ruleName: rule.name, pattern: '', reason: '规则缺少有效模式' }],
+      issues: [{ ruleName: rule.name, pattern: '', reason: '规则缺少有效模式或判官问题' }],
     };
   }
   const flags = normalizeFlags(rule.flags);
@@ -119,7 +134,7 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       });
     }
   }
-  if (validPatterns.length === 0) {
+  if (validPatterns.length === 0 && astPatterns.length === 0 && !question) {
     return { issues };
   }
   return {
@@ -127,12 +142,17 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
       name: rule.name,
       patterns: validPatterns,
       flags,
+      astPatterns,
+      ...(question ? { question } : {}),
       action: resolveAction(rule),
       scopes: normalizeScopes(rule.scope),
       ...(rule.correction?.trim() ? { correction: rule.correction.trim() } : {}),
       ...(rule.replacement !== undefined ? { replacement: rule.replacement } : {}),
       repeat: normalizeRepeat(rule.repeat),
-      maxPatternChars: Math.max(...validPatterns.map(estimateMaxPatternChars)),
+      maxPatternChars:
+        validPatterns.length > 0
+          ? Math.max(...validPatterns.map(estimateMaxPatternChars))
+          : 0,
     },
     issues,
   };

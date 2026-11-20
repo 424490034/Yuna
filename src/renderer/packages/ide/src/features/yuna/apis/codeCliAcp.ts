@@ -2,7 +2,12 @@
 
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
-import type { PendingPermission } from '../../../../../../../shared/types/codeCliAcp';
+import type {
+  AcpElicitationAction,
+  AcpElicitationValue,
+  PendingElicitation,
+  PendingPermission,
+} from '../../../../../../../shared/types/codeCliAcp';
 
 // info nodeServer 错误信封（与主进程 handler 错误出口同形）
 export interface AcpHandlerError {
@@ -21,6 +26,7 @@ export interface AcpStateSnapshot {
   turnIdleTimeoutMs?: number;
   queue: { id: string; text: string }[];
   pendingPermissions: PendingPermission[];
+  pendingElicitations?: PendingElicitation[];
   // info YOLO 门控 + 当前开关态（T26 渲染层开关数据源）
   supportsYolo?: boolean;
   yoloAutoAnswer?: boolean;
@@ -131,6 +137,34 @@ export const useCodeCliAcpPermissionList = () =>
   useRequest<{ data: { list?: PendingPermission[]; error?: AcpHandlerError } }, { threadId: string }>(
     {
       url: NodeIPCServerUrl.CodeCliAcpPermissionList,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** /session delete：关闭 ACP 会话并清空线程内容（线程保留为懒后继，不创建空壳） */
+export const useCodeCliAcpDeleteSession = () =>
+  useRequest<{ data: { ok?: boolean; deleted?: boolean; error?: AcpHandlerError } }, { threadId: string }>(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpDeleteSession,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** elicitation 表单应答（update=同步当前值；accept/decline/cancel=提交动作） */
+export const useCodeCliAcpElicitation = () =>
+  useRequest<
+    { data: { ok?: boolean; error?: AcpHandlerError } },
+    {
+      threadId: string;
+      requestId: string;
+      action: 'update' | AcpElicitationAction;
+      values?: Record<string, AcpElicitationValue>;
+    }
+  >(
+    {
+      url: NodeIPCServerUrl.CodeCliAcpElicitation,
       method: 'post',
     },
     { manual: true },

@@ -164,6 +164,8 @@ export interface ReferenceScmActions {
 	listBranches: (rootKey: string) => Promise<{ branches: string[]; current: string } | null>;
 	/** 切换分支 */
 	checkoutBranch: (rootKey: string, name: string) => Promise<boolean>;
+	/** 切换远程分支（已有跟踪本地分支则切本地，否则建立本地跟踪分支） */
+	checkoutRemoteBranch: (rootKey: string, name: string) => Promise<boolean>;
 	/** 中止运行中的 git 命令 */
 	abort: (rootKey: string) => Promise<boolean>;
 }

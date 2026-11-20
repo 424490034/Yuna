@@ -148,6 +148,17 @@ describe('defaultSettingsCatalogCore', () => {
     });
   });
 
+  it('等待窗口设置默认 0 且非法值归一为 0', () => {
+    registerCoreSettings();
+    const setting = lookupSetting('wait.windowMs');
+    expect(setting?.type).toBe('number');
+    expect(setting?.default).toBe(0);
+    expect(setting?.definition.normalize?.(-1)).toBe(0);
+    expect(setting?.definition.normalize?.('600000')).toBe(0);
+    expect(setting?.definition.normalize?.(120_000)).toBe(120_000);
+    expect(setting?.definition.normalize?.(2_147_483_648)).toBe(2_147_483_647);
+  });
+
   it('每模型提示配置写入前校验形状与档位取值', () => {
     registerCoreSettings();
     const templates = lookupSetting('agent.modelPromptTemplates');
@@ -158,5 +169,42 @@ describe('defaultSettingsCatalogCore', () => {
     expect(() => tiers?.definition.validate?.({ claude: 'eager' })).not.toThrow();
     expect(() => tiers?.definition.validate?.({ claude: 'unknown' })).toThrow();
     expect(() => tiers?.definition.validate?.(['x'])).toThrow();
+  });
+
+  it('服务等级设置按族枚举注册且未知值写入被拒绝', () => {
+    registerCoreSettings();
+    const tiers = lookupSetting('agent.serviceTier');
+    const subagent = lookupSetting('agent.serviceTierSubagent');
+    const advisor = lookupSetting('agent.serviceTierAdvisor');
+    expect(tiers?.type).toBe('record');
+    expect(tiers?.default).toEqual({ openai: 'none', anthropic: 'none', google: 'none' });
+    expect(subagent?.default).toBe('inherit');
+    expect(advisor?.default).toBe('inherit');
+    expect(() => tiers?.definition.validate?.({ openai: 'priority', google: 'flex' })).not.toThrow();
+    expect(() => tiers?.definition.validate?.({ mistral: 'priority' })).toThrow();
+    expect(() => tiers?.definition.validate?.({ google: 'ultrafast' })).toThrow();
+  });
+
+  it('memoryScope.* 限额组注册且默认值与 resolveMemoryInjectionLimits 缺省一致', () => {
+    registerCoreSettings();
+    expect(lookupSetting('memoryScope.summaryInjectionTokenLimit')?.default).toBe(5000);
+    expect(lookupSetting('memoryScope.injectionTokenLimit')?.default).toBe(5000);
+    expect(lookupSetting('memoryScope.recallLimit')?.default).toBe(8);
+    expect(lookupSetting('memoryScope.recallContextTurns')?.default).toBe(3);
+    expect(lookupSetting('memoryScope.recallMaxQueryChars')?.default).toBe(4000);
+    expect(lookupSetting('memoryScope.retainEveryNTurns')?.default).toBe(4);
+  });
+
+  it('memoryScope.* 限额组写入归一：正整数/非负整数钳制，非法回退不进注册值', () => {
+    registerCoreSettings();
+    const recallLimit = lookupSetting('memoryScope.recallLimit');
+    // info normalizePositiveInt：0/负数钳为 1，小数向下取整后钳下限
+    expect(recallLimit?.definition.normalize?.(0)).toBe(1);
+    expect(recallLimit?.definition.normalize?.(2.4)).toBe(2);
+    expect(recallLimit?.definition.normalize?.(-3)).toBe(1);
+    const tokenLimit = lookupSetting('memoryScope.summaryInjectionTokenLimit');
+    // info normalizeNonNegativeInt：0 合法保留，小数向下取整
+    expect(tokenLimit?.definition.normalize?.(0)).toBe(0);
+    expect(tokenLimit?.definition.normalize?.(100.9)).toBe(100);
   });
 });

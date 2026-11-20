@@ -4,8 +4,10 @@ import path from 'node:path';
 import {
   buildDownloadCliCommand,
   getDownloadCliStatus,
+  getDownloadExtensionStatus,
   hasGlobalDownloadCliCommand,
   resolveDownloadCliDirectory,
+  resolveDownloadExtensionDirectory,
 } from '../downloadCliStatus';
 import { getSystemProtocolStatus } from '../downloadCliIntegration';
 
@@ -39,6 +41,18 @@ describe('downloadCliStatus', () => {
         resourcesPath: path.join(repoRoot, 'resources'),
       }),
     ).toBe(path.join(repoRoot, 'resources', 'download-cli'));
+  });
+
+  it('浏览器扩展目录复用 userData 下的 relay 已安装副本', () => {
+    const expected = path.join(userDataDir, 'browser-relay', 'extension');
+    expect(resolveDownloadExtensionDirectory({ userDataDir })).toBe(expected);
+    expect(getDownloadExtensionStatus({ userDataDir })).toEqual({
+      directory: expected,
+      available: false,
+    });
+
+    fs.mkdirSync(expected, { recursive: true });
+    expect(getDownloadExtensionStatus({ userDataDir }).available).toBe(true);
   });
 
   it('命令对路径加引号并附带 list 子命令', () => {

@@ -155,6 +155,12 @@ export interface WorkerTurnModelConfig {
   transport?: AIAssistantRuntimeConfig['transportOverrides'];
   /** 生成参数 */
   generation?: WorkerTurnGeneration;
+  /** 上游 provider 钉住键（worker 内调用前校验，禁止静默跨 provider） */
+  pinnedProviderKey?: string;
+  /** 上游 provider 钉住厂商（同厂商账户池轮换放行依据） */
+  pinnedVendorId?: string;
+  /** 是否处于账户池轮换上下文（同厂商放行） */
+  pinnedAccountPoolRotation?: boolean;
 }
 
 /** 循环请求（worker 入口接收的任务描述） */

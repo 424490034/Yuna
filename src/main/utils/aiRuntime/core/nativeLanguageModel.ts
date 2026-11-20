@@ -15,6 +15,11 @@ import { resetRegisteredAccountScopedState } from './providerSessionStateCore';
 import { aiLogger } from '../../logger';
 import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTypes';
 import { AiRuntimeError, type ModelCapabilities } from './types';
+// info 网关耗尽上游凭证判定：该类 502 不做传输重试与调用层重试
+import {
+  GATEWAY_CREDENTIALS_EXHAUSTED_CODE,
+  isGatewayCredentialsExhaustedBody,
+} from './gatewayExhaustionCore';
 // info in-band 方言解析（supportsTools=false 时按厂商/模型解析历史编码方言）
 import { resolveDialectIdForModel, type DialectId } from './dialect/types';
 import {
@@ -33,6 +38,7 @@ import {
   customFetch,
   isTracePreferenceEnabled,
 } from '../observability';
+import { systemProxyFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 // info provider 并发闸门（缺省上限生效，环境变量可覆盖；排队期支持取消）
 import {
@@ -51,6 +57,9 @@ import {
   isReplayableRequestBody,
   parseTransportMaxAttempts,
 } from './llmTransportCore';
+// info 429 零额度响应头：套餐级额度墙，跳过建连重试并写入错误消息
+import { getZeroRateLimitHeader } from './fetchRetryQuotaCore';
+import { formatZeroAllowanceNotice } from './llmErrorClassifyCore';
 import { applyRetryTemperatureJitter } from './retryTemperatureJitter';
 import { dumpWireRequest } from '../ide/chat/prefixDumpCore';
 // info 请求体压缩（能力位声明 + provider 自身端点驱动，代理拒绝自动未压缩重发）
@@ -90,6 +99,8 @@ export interface NativeLanguageModelConfig {
   proxyUrl?: string;
   // info 代理绕过规则（proxyUrl 存在时生效：命中规则的目标直连不走代理）
   proxyNoProxy?: string[];
+  // info 未配置 proxyUrl 时是否跟随系统代理（缺省 false → 强制直连）
+  useSystemProxy?: boolean;
   // info 流式请求是否携带 stream_options.include_usage（缺省 true，行为不变）
   streamIncludeUsage?: boolean;
   // info 出站凭证脱敏开关（缺省关闭）
@@ -212,8 +223,25 @@ export async function fetchWithTransportRetry(
     }
     try {
       // info 响应头超时注入：防建连黑洞/响应头等待永久挂起，
-      // fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
+      // info fetch resolve 后超时即解除，body 流不受影响；超时错误含 timeout 关键词走可重试判定
       const response = await fetchWithHeadersTimeout(fetchFn, url, init);
+      // info 429 零额度：套餐对该模型无任何配额，等待窗口不会恢复 → 建连阶段直接返回
+      const zeroAllowanceHeader =
+        response.status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+      if (zeroAllowanceHeader) {
+        aiLogger.warn(
+          `[${label}] 429 零额度（${zeroAllowanceHeader}: 0），跳过传输重试并快速失败`,
+        );
+        return response;
+      }
+      // info 网关耗尽上游凭证（502）：网关密钥变更前重试必然失败，直接返回交调用层快速失败
+      if (response.status === 502) {
+        const exhaustedBody = await response.clone().text().catch(() => '');
+        if (isGatewayCredentialsExhaustedBody(exhaustedBody)) {
+          aiLogger.warn(`[${label}] 网关上游凭证耗尽（502），跳过传输重试并快速失败`);
+          return response;
+        }
+      }
       if (response.ok || !isRetryableBackoffStatus(response.status) || isLast) {
         return response;
       }
@@ -259,15 +287,29 @@ export function buildModelHttpError(
   errorBody: string,
 ): AiRuntimeError {
   const status = response.status;
-  const retryable = isRetryableHttpStatus(status);
+  // info 429 零额度：套餐级额度墙不可等待，标记不可重试并把响应头写入消息
+  const zeroAllowanceHeader =
+    status === 429 ? getZeroRateLimitHeader(response.headers) : undefined;
+  // info 网关耗尽上游凭证属持久性失败：不进入调用层重试
+  const gatewayExhausted =
+    status === 502 && isGatewayCredentialsExhaustedBody(errorBody);
+  const retryable =
+    !gatewayExhausted && zeroAllowanceHeader === undefined && isRetryableHttpStatus(status);
   const quotaHint =
     status === 401 || status === 403 || status === 429
       ? ' (api key invalid or quota exceeded)'
       : '';
+  const zeroAllowanceNotice = zeroAllowanceHeader
+    ? ` ${formatZeroAllowanceNotice(zeroAllowanceHeader)}`
+    : '';
+  // info 耗尽凭证标识可能落在响应体截断位之后：显式附加，供上层分类稳定识别
+  const gatewayExhaustedNotice = gatewayExhausted
+    ? ` gateway=${GATEWAY_CREDENTIALS_EXHAUSTED_CODE}`
+    : '';
   return new AiRuntimeError(
     `native_http_${status}`,
-    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}`,
-    errorBody.substring(0, 500),
+    `[${label}/${config.provider}] ${method} failed: HTTP ${status}${quotaHint}: ${errorBody.substring(0, 200)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
+    `${errorBody.substring(0, 500)}${zeroAllowanceNotice}${gatewayExhaustedNotice}`,
     retryable,
     status,
     parseRetryAfterMs(response.headers),
@@ -478,19 +520,21 @@ export function resolveFetchFn(
   providerId?: string,
   apiKeys?: readonly string[],
   rotation?: AuthRotationOptions,
+  useSystemProxy?: boolean,
 ): FetchFunction {
-  // info 无代理配置：保持零开销直连 customFetch（行为与历史版本完全一致）
+  // info 无显式模型代理：默认直连（customFetch），用户开启跟随系统代理时改用默认会话 fetch
   const hasProxy = Boolean(proxyUrl?.trim());
-  // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败自动回退 customFetch
+  const directFetch = useSystemProxy ? systemProxyFetch : customFetch;
+  // info per-provider 代理 fetch 惰性解析（Promise 缓存，重复请求零重建开销）；失败回退默认链路
   const proxyFetchPromise = hasProxy
     ? resolveProxyFetch(proxyUrl, proxyNoProxy)
     : null;
   const rawFetch = (hasProxy
     ? (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const proxyFetch = (await proxyFetchPromise) ?? customFetch;
+        const proxyFetch = (await proxyFetchPromise) ?? directFetch;
         return proxyFetch(input, init);
       })
-    : customFetch) as FetchFunction;
+    : directFetch) as FetchFunction;
   // info 多凭据轮转：凭据失败时在同端点账户间切换（单 Key 时原样透传）
   const authFetch =
     providerId && apiKeys && apiKeys.length > 1
@@ -611,6 +655,8 @@ export function createNativeLanguageModel(
         ? { reclaimPrimaryKey: true }
         : {}),
     },
+    // info 未配置模型代理时：用户开启跟随系统代理则走默认会话，否则强制直连
+    config.useSystemProxy === true,
   );
 
   // info 请求体压缩包装：仅对声明压缩能力且命中 provider 自身端点的大请求体生效，
@@ -632,6 +678,7 @@ export function createNativeLanguageModel(
     url: chatUrl,
     proxyUrl: config.proxyUrl,
     proxyNoProxy: config.proxyNoProxy,
+    useSystemProxy: config.useSystemProxy === true,
   });
 
   return {

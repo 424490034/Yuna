@@ -9,6 +9,7 @@
  * - 失败 fail-open 返回 dropped，绝不抛出。
  */
 import { generateText, stepCountIs, type ToolSet } from 'ai';
+import type { ProviderOptions } from '@ai-sdk/provider-utils';
 
 import type { AIAssistantRuntimeConfig } from '../../core/types';
 import { createLanguageModel } from '../../core/modelFactory';
@@ -36,6 +37,8 @@ import { runAdvisorWatchdog, sleepAbortable } from './advisorWatchdogCore';
 export interface AdvisorReviewOptions {
   /** 第二模型运行时配置（设置页 roleModels.advisor 解析产物） */
   modelConfig: AIAssistantRuntimeConfig;
+  /** 供应商特定参数（服务等级继承在此透传） */
+  providerOptions?: ProviderOptions;
   /** 审阅系统提示词（目录 agent.advisor.system） */
   systemPrompt: string;
   /** 本轮 transcript（驱逐/切分/有界装配在管线内完成） */
@@ -131,6 +134,7 @@ async function callAdvisorModelOnce(
       : {}),
     maxOutputTokens: options.maxOutputTokens ?? ADVISOR_DEFAULT_MAX_OUTPUT_TOKENS,
     temperature: 0,
+    ...(options.providerOptions ? { providerOptions: options.providerOptions } : {}),
     // info 多步审阅每步前同样驻留，避免暂停期间后台继续调用模型
     prepareStep: async () => {
       await waitBeforeModelCall({

@@ -7,10 +7,18 @@ import path from 'node:path';
 import { app, shell } from 'electron';
 
 import { detectDefaultBrowser } from './browserRelayBrowser';
+// info 待生效重载标记：写盘成功但扩展尚未重载时供状态展示
+import { isBrowserRelayReloadPending } from './browserRelayReloadState';
+import {
+  describeStaleBlankRelayTabs,
+  selectStaleBlankRelayTabs,
+  type RelayTabSnapshot,
+} from './browserRelayTabs';
 import {
   readInstalledRelayExtensionInfo,
   writeRelayExtensionFiles,
 } from './browserRelayExtensionFiles';
+import { reclaimStaleBlankRelayTabs } from './browserRelayReclaim';
 import {
   classifyRelayProbeResponse,
   isRelayExtensionProtocolCompatible,
@@ -47,9 +55,11 @@ export function resolveBrowserRelayExtensionSourceDir(): string {
 }
 
 /** 探活 relay 服务与扩展连接状态 */
-export async function probeRelayService(): Promise<RelayProbeSnapshot> {
+export async function probeRelayService(
+  relayUrl: string = DEFAULT_BROWSER_RELAY_URL,
+): Promise<RelayProbeSnapshot> {
   try {
-    const response = await fetch(`${DEFAULT_BROWSER_RELAY_URL}/json/version`, {
+    const response = await fetch(`${relayUrl}/json/version`, {
       signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
     });
     let body: unknown = null;
@@ -64,6 +74,43 @@ export async function probeRelayService(): Promise<RelayProbeSnapshot> {
   }
 }
 
+/** relay 标签快照探测结果 */
+interface RelayTabProbeResult {
+  /** 可驱动标签总数 */
+  total: number;
+  /** 停在空白页的陈旧标签 */
+  staleBlank: RelayTabSnapshot[];
+}
+
+/** 探活 relay 标签列表（失败按无标签处理，不阻塞状态查询） */
+async function probeRelayTabs(
+  relayUrl: string = DEFAULT_BROWSER_RELAY_URL,
+): Promise<RelayTabProbeResult> {
+  try {
+    const response = await fetch(`${relayUrl}/json/list`, {
+      signal: AbortSignal.timeout(RELAY_PROBE_TIMEOUT_MS),
+    });
+    if (response.status !== 200) {
+      return { total: 0, staleBlank: [] };
+    }
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // 非 JSON 响应按无标签处理
+    }
+    if (!Array.isArray(body)) {
+      return { total: 0, staleBlank: [] };
+    }
+    return {
+      total: body.length,
+      staleBlank: selectStaleBlankRelayTabs(body),
+    };
+  } catch {
+    return { total: 0, staleBlank: [] };
+  }
+}
+
 /** 是否已安装 Yuna 扩展（仅检查本地文件，不启动 worker/中继） */
 export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
   const info = await readInstalledRelayExtensionInfo(resolveBrowserRelayExtensionDir());
@@ -71,11 +118,33 @@ export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
 }
 
 /** 构建 relay 状态快照 */
-export async function readBrowserRelayStatus(engineVersion?: string): Promise<BrowserRelayStatus> {
+export async function readBrowserRelayStatus(
+  engineVersion?: string,
+  options?: { relayUrl?: string },
+): Promise<BrowserRelayStatus> {
+  const relayUrl = options?.relayUrl ?? DEFAULT_BROWSER_RELAY_URL;
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
-  const probe = await probeRelayService();
+  const probe = await probeRelayService(relayUrl);
+  let tabs = probe.connected ? await probeRelayTabs(relayUrl) : { total: 0, staleBlank: [] };
+  // info 陈旧空白标签走同一链路真实关闭，再重新探活校验；失败不阻塞状态查询
+  let staleBlankReclaimed = 0;
+  if (tabs.staleBlank.length > 0) {
+    const reclaim = await reclaimStaleBlankRelayTabs({
+      relayUrl,
+      tabs: tabs.staleBlank,
+    });
+    staleBlankReclaimed = reclaim.closed;
+    if (reclaim.attempted > 0) {
+      tabs = await probeRelayTabs(relayUrl);
+    }
+  }
   const browser = await detectDefaultBrowser();
+  const staleNote = describeStaleBlankRelayTabs(tabs.staleBlank);
+  if (staleNote) {
+    // info 陈旧空白标签恢复/关闭失败时留痕，便于后续排查
+    console.warn(`[browserRelay] ${staleNote}`);
+  }
   // info 调用方未提供引擎版本时用 relay 上报版本兜底，避免状态查询触发 worker 启动
   const effectiveEngineVersion = engineVersion || probe.relayVersion || '';
   const versionMismatch = isRelayVersionMismatch(
@@ -96,10 +165,12 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
     info.installed && isRelayExtensionVersionOlder(info.version, effectiveEngineVersion);
   const needsUpdate =
     installedOutdated || versionMismatch || (info.installed && plan.action === 'reinstall');
-  const needsReload = versionMismatch || plan.action === 'reload';
+  // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
+  const needsReload =
+    versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
   return {
     service: {
-      url: DEFAULT_BROWSER_RELAY_URL,
+      url: relayUrl,
       running: probe.running,
       connected: probe.connected,
       versionMismatch,
@@ -111,6 +182,13 @@ export async function readBrowserRelayStatus(engineVersion?: string): Promise<Br
       ...(probe.extensionProtocol === undefined
         ? {}
         : { extensionProtocol: probe.extensionProtocol }),
+      ...(tabs.total > 0 ? { tabCount: tabs.total } : {}),
+      ...(tabs.staleBlank.length > 0
+        ? { staleBlankTabCount: tabs.staleBlank.length }
+        : {}),
+      ...(staleBlankReclaimed > 0
+        ? { staleBlankReclaimedTabCount: staleBlankReclaimed }
+        : {}),
     },
     extension: {
       installed: info.installed,

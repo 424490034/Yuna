@@ -47,6 +47,11 @@ export interface AsyncResultEntry {
    * 对话重写后仍需送达（来源线程已删除时才丢弃）。豁免只放宽代次校验，不放宽线程存在性校验。
    */
   epochExempt?: boolean;
+  /**
+   * info 是否为外部宿主暂存后合并的结果。
+   * 暂存阶段投递回执已结算，合并时不再按管理器抑制状态判失效。
+   */
+  deferred?: boolean;
 }
 
 /** 构建完成的批量投递消息（队列投递与渲染卡片共用） */

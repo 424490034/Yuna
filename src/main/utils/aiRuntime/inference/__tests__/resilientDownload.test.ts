@@ -167,12 +167,15 @@ describe('resilientDownload', () => {
 
   it('上报已下载量、速度与剩余时间', async () => {
     const dest = path.join(TEST_ROOT, 'progress.bin')
-    const chunks = [new Uint8Array(4), new Uint8Array(4)]
+    // info 三段分片：第二段才能形成“已下载但未完成”的速度/剩余时间样本
+    const chunks = [new Uint8Array(2), new Uint8Array(2), new Uint8Array(4)]
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         controller.enqueue(chunks[0])
         await new Promise((resolve) => setTimeout(resolve, 15))
         controller.enqueue(chunks[1])
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        controller.enqueue(chunks[2])
         controller.close()
       },
     })

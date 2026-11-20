@@ -42,8 +42,8 @@ describe('computerCapabilityTool', () => {
     expect(isReadOnlyComputerAction({ action: 'capabilities' })).toBe(true);
   });
 
-  it('关闭会话判定为执行类', () => {
-    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(false);
+  it('关闭会话判定为只读收尾', () => {
+    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(true);
   });
 
   it('未知动作按执行类处理', () => {
@@ -69,7 +69,7 @@ describe('computerCapabilityTool', () => {
     ).toBe(false);
     expect(isReadOnlyComputerAction({ action: 'run', read_only: true })).toBe(true);
     expect(isReadOnlyComputerAction({ action: 'run', read_only: false })).toBe(false);
-    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(false);
+    expect(isReadOnlyComputerAction({ action: 'close' })).toBe(true);
   });
 
   it('参数 schema 声明动作枚举', () => {
@@ -77,6 +77,23 @@ describe('computerCapabilityTool', () => {
       COMPUTER_CAPABILITY_PARAMETERS.properties as Record<string, { enum?: string[] }>
     ).action;
     expect(actions.enum).toEqual(expect.arrayContaining(['capabilities', 'call', 'close']));
+  });
+
+  it('缺省链参数在 worker 侧补空数组后再下发', async () => {
+    const calls: unknown[] = [];
+    const factory: ComputerPreludeFactory = () => ({
+      name: 'computer',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createComputerCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'call', chain: [{ method: 'windows' }] });
+    expect(calls[0]).toEqual({
+      action: 'call',
+      chain: [{ method: 'windows', args: [] }],
+    });
   });
 
   it('参数 schema 必填动作', () => {

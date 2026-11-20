@@ -6,6 +6,7 @@
  * - 不可重试错误直接抛出；
  * - 重试动作本身可注入，便于测试与复用既有传输层能力。
  */
+import { isGatewayCredentialsExhaustedError } from './gatewayExhaustionCore';
 
 /** 重试判定结果 */
 export interface OneshotRetryDecision {
@@ -100,6 +101,10 @@ function readErrorMessage(error: unknown): string {
 export function isRetryableOneshotError(error: unknown): boolean {
   // info 中止/超时属于调用方意图，不重试
   if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    return false;
+  }
+  // info 网关耗尽上游凭证：网关密钥变更前重试必然失败
+  if (isGatewayCredentialsExhaustedError(error)) {
     return false;
   }
   const status = readStatus(error);

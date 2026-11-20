@@ -3,6 +3,7 @@
  * host 加入时先发送分块快照，摘要不匹配的块由 guest 请求重发。
  */
 import { createHash } from 'node:crypto';
+import { estimateJsonBytes } from './queueCore';
 import {
   COLLAB_MAX_CHUNK_ENTRIES,
   collabFail,
@@ -15,6 +16,9 @@ import {
 /** 默认单块条目数 */
 export const DEFAULT_SNAPSHOT_CHUNK_SIZE = 100;
 
+/** 默认单块字节预算（远低于单帧上限，给密封与信封留出余量） */
+export const DEFAULT_SNAPSHOT_CHUNK_BYTES = 512 * 1024;
+
 /** 计算条目的 sha256 十六进制摘要 */
 export function entriesDigest(entries: readonly CollabEntry[]): string {
   return createHash('sha256').update(JSON.stringify(entries), 'utf8').digest('hex');
@@ -25,29 +29,57 @@ export function snapshotDigest(entries: readonly CollabEntry[]): string {
   return entriesDigest(entries);
 }
 
-/** 把会话条目切分为快照块（空会话也返回一个带 final 的空块） */
+/** 估算一个快照块序列化后的字节数（含块字段与摘要开销） */
+function estimateChunkBytes(entries: readonly CollabEntry[]): number {
+  return estimateJsonBytes({
+    chunkIndex: 0,
+    chunkCount: 1,
+    entries,
+    digest: '0'.repeat(64),
+    final: true,
+  });
+}
+
+/** 把会话条目切分为快照块（同时受条目数与字节预算约束；空会话返回单个空块） */
 export function buildSnapshotChunks(
   entries: readonly CollabEntry[],
   chunkSize = DEFAULT_SNAPSHOT_CHUNK_SIZE,
+  maxChunkBytes = DEFAULT_SNAPSHOT_CHUNK_BYTES,
 ): CollabSnapshotChunk[] {
   const size = Math.min(Math.max(1, Math.floor(chunkSize)), COLLAB_MAX_CHUNK_ENTRIES);
+  const budget =
+    Number.isFinite(maxChunkBytes) && maxChunkBytes > 0
+      ? Math.floor(maxChunkBytes)
+      : DEFAULT_SNAPSHOT_CHUNK_BYTES;
   if (entries.length === 0) {
     const empty: CollabEntry[] = [];
     return [{ chunkIndex: 0, chunkCount: 1, entries: empty, digest: entriesDigest(empty), final: true }];
   }
-  const chunkCount = Math.ceil(entries.length / size);
-  const chunks: CollabSnapshotChunk[] = [];
-  for (let index = 0; index < chunkCount; index += 1) {
-    const slice = entries.slice(index * size, (index + 1) * size);
-    chunks.push({
-      chunkIndex: index,
-      chunkCount,
-      entries: slice,
-      digest: entriesDigest(slice),
-      final: index === chunkCount - 1,
-    });
+  // info 先按条目数与字节预算打包；单条超预算时独立成块，避免丢条目
+  const slices: CollabEntry[][] = [];
+  let current: CollabEntry[] = [];
+  for (const entry of entries) {
+    const candidate = [...current, entry];
+    const overCount = candidate.length > size;
+    const overBytes = current.length > 0 && estimateChunkBytes(candidate) > budget;
+    if (current.length > 0 && (overCount || overBytes)) {
+      slices.push(current);
+      current = [entry];
+      continue;
+    }
+    current = candidate;
   }
-  return chunks;
+  if (current.length > 0) {
+    slices.push(current);
+  }
+  const chunkCount = slices.length;
+  return slices.map((slice, index) => ({
+    chunkIndex: index,
+    chunkCount,
+    entries: slice,
+    digest: entriesDigest(slice),
+    final: index === chunkCount - 1,
+  }));
 }
 
 /** 校验单个快照块摘要 */

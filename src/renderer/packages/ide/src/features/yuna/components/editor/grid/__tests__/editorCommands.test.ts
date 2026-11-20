@@ -250,8 +250,9 @@ describe('editorCommands', () => {
 	});
 
 	it('MRU 标签切换与导航历史：键位映射与 glue 回调分发', () => {
-		expect(P0_KEYBINDINGS['ctrl+tab']).toBe('workbench.action.openNextRecentlyUsedEditor');
-		expect(P0_KEYBINDINGS['ctrl+shift+tab']).toBe('workbench.action.openPreviousRecentlyUsedEditor');
+		// info ctrl+tab 键位由工作区级「按住预览」键序接管，命令表内不再注册直切绑定
+		expect(P0_KEYBINDINGS['ctrl+tab']).toBeUndefined();
+		expect(P0_KEYBINDINGS['ctrl+shift+tab']).toBeUndefined();
 		expect(P0_KEYBINDINGS['alt+arrowleft']).toBe('workbench.action.navigateBack');
 		expect(P0_KEYBINDINGS['alt+arrowright']).toBe('workbench.action.navigateForward');
 		const onOpenRecentTab = jest.fn();

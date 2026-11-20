@@ -24,7 +24,8 @@ export interface IdePromptCapabilityDescriptor {
 
 /** 顶层节门控：节标题 → 是否包含（未列出的节恒保留） */
 const SECTION_GATE: Record<string, (d: IdePromptCapabilityDescriptor) => boolean> = {
-  Exploration: (d) => d.toolNames.has('read') && (d.toolNames.has('grep') || d.toolNames.has('glob')),
+  // info 整读与不重复读取属于 read 自身纪律：只读能力集（无 grep/glob）也必须保留
+  Exploration: (d) => d.toolNames.has('read'),
   Delegation: (d) => d.toolNames.has('TaskCreate'),
   'Command Channels': (d) =>
     ['run_command', 'bash', 'terminal', 'service'].some((name) => d.toolNames.has(name)),
@@ -122,7 +123,7 @@ export function buildIdePromptDescriptor(args: IdePromptDescriptorArgs): IdeProm
     : new Set<string>([
         'TaskCreate',
         'TodoWrite',
-        'request_user_input',
+        'ask',
         'lsp',
         'lsp_diagnostics',
         'run_command',

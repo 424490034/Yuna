@@ -30,6 +30,8 @@ export interface TaskAutoParallelConfig {
   stepTimeoutMs?: number;
   /** 整图超时 */
   totalTimeoutMs?: number;
+  /** 步骤心跳超时（缺省 0=不启用；需执行体主动上报心跳） */
+  heartbeatTimeoutMs?: number;
   /** 失败策略 */
   failurePolicy?: TaskStepFailurePolicy;
 }
@@ -75,6 +77,8 @@ export interface TaskStepState {
   isolated?: unknown;
   /** 派发成功后的子任务 id（运行期回填） */
   taskId?: string;
+  /** 该步交付物（子任务最终报告；运行期回填） */
+  deliverable?: string;
   /** 失败或跳过原因 */
   error?: string;
 }
@@ -94,6 +98,8 @@ export interface ResolvedTaskStepScheduleConfig {
   stepTimeoutMs: number;
   /** 整图超时 */
   totalTimeoutMs: number;
+  /** 步骤心跳超时（0=不启用） */
+  heartbeatTimeoutMs: number;
   /** 失败策略 */
   failurePolicy: TaskStepFailurePolicy;
 }
@@ -109,6 +115,9 @@ export const TASK_STEP_DEFAULT_STEP_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** 整图默认超时（30 分钟） */
 export const TASK_STEP_DEFAULT_TOTAL_TIMEOUT_MS = 30 * 60 * 1000;
+
+/** 步骤心跳默认超时（0=不启用；仅执行体支持心跳时开启） */
+export const TASK_STEP_DEFAULT_HEARTBEAT_TIMEOUT_MS = 0;
 
 /** 终态集合 */
 const TERMINAL_STATUSES: readonly TaskStepStatus[] = [

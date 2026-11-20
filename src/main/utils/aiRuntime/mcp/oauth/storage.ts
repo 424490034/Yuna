@@ -8,7 +8,7 @@ import type {
   OAuthClientInformation,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
-import type { IOAuthStorage, OAuthStorageData } from './types';
+import type { IOAuthStorage, OAuthAuthResourceHint, OAuthStorageData } from './types';
 
 // info OAuth 存储前缀
 const OAUTH_STORAGE_PREFIX = 'mcp_oauth_';
@@ -77,6 +77,19 @@ function deserializeData(saved: Record<string, unknown>): OAuthStorageData {
   if (saved.codeVerifier && typeof saved.codeVerifier === 'string') {
     result.codeVerifier = decryptString(saved.codeVerifier);
   }
+  if (saved.authResourceHint && typeof saved.authResourceHint === 'object') {
+    const hint = saved.authResourceHint as Record<string, unknown>;
+    const normalized: OAuthAuthResourceHint = {};
+    if (typeof hint.resourceMetadataUrl === 'string' && hint.resourceMetadataUrl.trim()) {
+      normalized.resourceMetadataUrl = hint.resourceMetadataUrl.trim();
+    }
+    if (typeof hint.scope === 'string' && hint.scope.trim()) {
+      normalized.scope = hint.scope.trim();
+    }
+    if (normalized.resourceMetadataUrl || normalized.scope) {
+      result.authResourceHint = normalized;
+    }
+  }
   return result;
 }
 
@@ -136,9 +149,23 @@ export class ElectronOAuthStorage implements IOAuthStorage {
     this.saveData(data);
   }
 
+  async getAuthResourceHint(): Promise<OAuthAuthResourceHint | undefined> {
+    return this.getData().authResourceHint;
+  }
+
+  async saveAuthResourceHint(hint: OAuthAuthResourceHint | undefined): Promise<void> {
+    const data = this.getData();
+    if (hint && (hint.resourceMetadataUrl || hint.scope)) {
+      data.authResourceHint = hint;
+    } else {
+      delete data.authResourceHint;
+    }
+    data.lastUpdated = Date.now();
+    this.saveData(data);
+  }
+
   async clear(): Promise<void> {
     const key = storageKey(this.serverUrlHash);
     store.delete(key as StoreStorageKey);
   }
 }
-

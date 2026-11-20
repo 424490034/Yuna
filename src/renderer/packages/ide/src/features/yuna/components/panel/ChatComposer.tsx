@@ -19,6 +19,7 @@ import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAtt
 import { partsToSegments } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf, type ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
+import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
 import { useAcpVisibleBound } from '../../utils/acpStreamStore';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../shared/data/presets/codeCliTools';
 import { CodeCli } from '../../../../../../../../shared/types/codeCli';
@@ -34,7 +35,7 @@ import { type AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { useSttSettings } from '../../hooks/useSttSettings';
 import { useVoiceConversation } from '../../hooks/useVoiceConversation';
 import type { ComposerCostData } from './ComposerCostPill';
-import { markVoiceTurnPending, requestVoicePlaybackStop } from '../../utils/voiceTurnSignal';
+import { markVoiceTurnPending } from '../../utils/voiceTurnSignal';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
 
@@ -231,7 +232,13 @@ export function ChatComposer({
 		onTranscript: handleVoiceTranscript,
 		onInsert: handleVoiceInsert,
 	});
-	const { start: startVoice, stop: stopVoice, cancel: cancelVoice, clearError: clearVoiceError } = voice;
+	const {
+		start: startVoice,
+		stop: stopVoice,
+		cancel: cancelVoice,
+		clearError: clearVoiceError,
+		preview: voicePreviewText,
+	} = voice;
 	/** 语音错误文案（含服务端细节） */
 	const voiceErrorText = useMemo(() => {
 		if (!voice.error) {
@@ -268,7 +275,7 @@ export function ChatComposer({
 		}
 		if (voice.status === 'idle') {
 			clearVoiceError();
-			requestVoicePlaybackStop();
+			// info 听写入口由语音状态机在录音期间避让当前朗读，结束后恢复
 			void startVoice();
 		}
 	}, [voice.status, voiceUsable, voiceBusy, stopVoice, clearVoiceError, startVoice]);
@@ -322,6 +329,8 @@ export function ChatComposer({
 	const acpToolName = acpPreset?.name ?? null;
 
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+		// info 输入法组合期间 Enter/方向键属于候选词操作，不交给菜单与发送逻辑
+		if (shouldIgnoreComposerKeyForIme(e)) return;
 		if (slashCommandKeyDown(e)) return;
 		if (atMentionKeyDown(e)) return;
 		if (urlCompletionKeyDown(e)) return;
@@ -545,6 +554,11 @@ export function ChatComposer({
 					</button>
 				</div>
 			</div>
+			{voiceRecording && voicePreviewText ? (
+				<div className="ref-voice-preview" data-role="composer-voice-preview">
+					{voicePreviewText}
+				</div>
+			) : null}
 			{voiceErrorText ? (
 				<div className="ref-voice-error" role="alert">
 					{voiceErrorText}

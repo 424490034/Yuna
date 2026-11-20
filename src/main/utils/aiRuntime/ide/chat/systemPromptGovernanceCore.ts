@@ -6,6 +6,7 @@
 
 import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
+import { truncateSkillDescription } from './skillDescriptionCore';
 
 /** 技能索引字节预算（索引块目录级护栏，防超长 description 列表撑爆前缀） */
 export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
@@ -57,7 +58,7 @@ export function renderSkillsIndexBlock(
     const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
     const cappedDesc =
       descriptionCap !== undefined && desc.length > descriptionCap
-        ? `${desc.slice(0, descriptionCap)}…`
+        ? truncateSkillDescription(desc, descriptionCap)
         : desc;
     // info 读取入口统一 skill://（插件/工作区外技能模型无法 glob 定位，
     // skill:// 由协议 handler 按装配清单寻址，覆盖全部来源）
@@ -73,7 +74,8 @@ export function renderSkillsIndexBlock(
   if (lines.length === 0) {
     return null;
   }
-  const head = '【可用技能】（匹配到技能时 MUST 先用 read skill://<slug> 获取正文再执行）';
+  // info S8 契约句与蓝本逐字等价：Matching skill → MUST read `skill://<name>` first.
+  const head = 'Matching skill → MUST read `skill://<name>` first.【可用技能】';
   const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 read skill://<slug> 按名读取）` : '';
   return `${[head, ...lines].join('\n')}${tail}`;
 }

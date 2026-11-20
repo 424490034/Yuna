@@ -8,6 +8,12 @@ import * as path from 'node:path';
 import { encodeHeaderLine } from '../sessionJsonlCore';
 import { runSessionMaintenance, scanSessionStore } from '../sessionMaintenanceHost';
 
+jest.mock('../../../../logger', () => ({
+  aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
+import { aiLogger } from '../../../../logger';
+
 /** 构造会话文件 */
 async function createSession(input: {
   root: string;
@@ -67,6 +73,23 @@ describe('会话文件扫描', () => {
     await fs.writeFile(path.join(dir, 'broken.jsonl'), 'not-a-header\n', 'utf-8');
     const scanned = await scanSessionStore(root);
     expect(scanned[0].threadId).toBe('broken');
+  });
+
+  it('损坏 header 只降级该会话，列表其余会话照常加载并告警', async () => {
+    jest.clearAllMocks();
+    await createSession({ root, workspace: 'ws', threadId: 'healthy', payloadBytes: 8 });
+    const dir = path.join(root, 'ws');
+    await fs.writeFile(
+      path.join(dir, 'broken.jsonl'),
+      `not-a-header\n${JSON.stringify({ id: 'broken-m1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: 'x' })}\n`,
+      'utf-8',
+    );
+    const scanned = await scanSessionStore(root);
+    expect(scanned.map((item) => item.threadId).sort()).toEqual(['broken', 'healthy']);
+    expect(aiLogger.warn).toHaveBeenCalledTimes(1);
+    const warnText = String((aiLogger.warn as jest.Mock).mock.calls[0]?.[0]);
+    expect(warnText).toContain('header');
+    expect(warnText).not.toContain('not-a-header');
   });
 
   it('根目录缺失返回空列表', async () => {

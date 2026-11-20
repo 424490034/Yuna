@@ -7,7 +7,12 @@ import { resolveAutoReset } from '../autoResetCore';
 import { createSideTurnStore, isMainHistoryEntry } from '../../chat/sideTurnCore';
 import { resolveSessionGc } from '../sessionGcCore';
 import { checkSessionWrite, createSessionWriteGuard } from '../sessionWriteGuardCore';
-import { buildResumeHint, planSessionResume } from '../sessionReloadCore';
+import {
+  buildResumeHint,
+  normalizeCwdForComparison,
+  planSessionResume,
+  resolveSessionCwdRecovery,
+} from '../sessionReloadCore';
 
 describe('会话自动重置', () => {
   it('上下文超出阈值比例时建议重置', () => {
@@ -168,5 +173,86 @@ describe('会话重载续跑', () => {
     const hint = buildResumeHint({ sessionId: 's1', title: '标题', modelId: 'gpt-4o', lastActiveAt: now });
     expect(hint).toContain('s1');
     expect(hint).toContain('gpt-4o');
+  });
+
+  it('存在未投递结果的会话进入补投递清单', () => {
+    const plan = planSessionResume(
+      [
+        { sessionId: 's1', lastActiveAt: now - 60_000, hasUndeliveredResult: true },
+        { sessionId: 's2', lastActiveAt: now - 60_000 },
+      ],
+      { now },
+    );
+    expect(plan.pendingResults.map((item) => item.sessionId)).toEqual(['s1']);
+  });
+
+  it('只恢复未投递结果时无待补投递的会话只读保留', () => {
+    const plan = planSessionResume(
+      [
+        { sessionId: 's1', lastActiveAt: now - 60_000, hasUndeliveredResult: true },
+        { sessionId: 's2', lastActiveAt: now - 60_000 },
+      ],
+      { now, pendingResultsOnly: true },
+    );
+    expect(plan.resumable.map((item) => item.sessionId)).toEqual(['s1']);
+    expect(plan.readOnly.map((item) => item.sessionId)).toEqual(['s2']);
+    expect(plan.notes.join(' ')).toContain('不自动重跑');
+  });
+});
+
+describe('会话目录恢复', () => {
+  it('目录可用时原地恢复，不重建索引', () => {
+    const recovery = resolveSessionCwdRecovery({
+      recordedCwd: '/work/project',
+      currentCwd: '/work/project',
+      recordedAvailable: true,
+    });
+    expect(recovery).toMatchObject({
+      cwd: '/work/project',
+      directoryUnavailable: false,
+      relocated: false,
+      rebuildIndex: false,
+      warning: null,
+    });
+  });
+
+  it('目录缺失时在当前目录恢复并标记重建', () => {
+    const recovery = resolveSessionCwdRecovery({
+      recordedCwd: '/work/old',
+      currentCwd: '/work/new',
+      recordedAvailable: false,
+    });
+    expect(recovery).toMatchObject({
+      cwd: '/work/new',
+      recordedCwd: '/work/old',
+      directoryUnavailable: true,
+      relocated: true,
+      rebuildIndex: true,
+    });
+    expect(recovery?.warning).toContain('/work/old');
+    expect(recovery?.warning).toContain('/work/new');
+  });
+
+  it('缺失目录与当前目录等价时不重建（同目录不重建树）', () => {
+    const recovery = resolveSessionCwdRecovery({
+      recordedCwd: 'D:\\Work\\Project\\',
+      currentCwd: 'd:/work/project',
+      recordedAvailable: false,
+    });
+    expect(recovery?.rebuildIndex).toBe(false);
+    expect(recovery?.relocated).toBe(false);
+  });
+
+  it('无当前目录可回落时返回 null（由上层报错）', () => {
+    expect(
+      resolveSessionCwdRecovery({ recordedCwd: '/work/old', recordedAvailable: false }),
+    ).toBeNull();
+    expect(resolveSessionCwdRecovery({ recordedAvailable: false })).toBeNull();
+  });
+
+  it('比较归一：斜杠统一、去尾斜杠、盘符路径忽略大小写', () => {
+    expect(normalizeCwdForComparison('D:\\A\\B\\')).toBe('d:/a/b');
+    expect(normalizeCwdForComparison('/Work/Project/')).toBe('/Work/Project');
+    expect(normalizeCwdForComparison('   ')).toBe('');
   });
 });

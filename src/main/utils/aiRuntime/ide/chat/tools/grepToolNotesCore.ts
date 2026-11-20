@@ -110,8 +110,10 @@ export function buildGrepNotes(input: GrepNotesInput): string {
     notes.push(`\n(match limit reached at ${hitLimit} hits — results are INCOMPLETE, not proof of absence; narrow the pattern or paths)`);
   }
 
-  // 每文件上限：筛出保留命中数少于观测总数的文件
-  const cappedFiles = input.selection.files.filter((f) => f.matches.length < f.count);
+  // 每文件上限：筛出保留命中数（不含上下文行）少于观测总数的文件
+  const cappedFiles = input.selection.files.filter(
+    (f) => f.matches.filter((m) => m.isContext !== true).length < f.count,
+  );
 
   if (cappedFiles.length > 0) {
     // 被裁剪文件的路径列表

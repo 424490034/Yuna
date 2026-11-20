@@ -107,6 +107,8 @@ export class FsScanCache {
   #byKey = new Map<string, FsScanCacheEntry>();
   #policy: FsScanCachePolicy;
   #now: () => number;
+  /** 失效代数：外部改动后递增，阻止在途扫描写回陈旧结果 */
+  #generation = 0;
 
   constructor(policy: FsScanCachePolicy = DEFAULT_FS_SCAN_CACHE_POLICY, now: () => number = Date.now) {
     this.#policy = policy;
@@ -118,9 +120,15 @@ export class FsScanCache {
     return this.#byKey.size;
   }
 
-  /** 清除所有条目 */
+  /** 当前失效代数（供观测/测试） */
+  get generation(): number {
+    return this.#generation;
+  }
+
+  /** 清除所有条目并推进代数 */
   clear(): void {
     this.#byKey.clear();
+    this.#generation += 1;
   }
 
   /** 移除全部过期条目 */
@@ -157,9 +165,18 @@ export class FsScanCache {
    * @param root 扫描根
    * @param options 遍历选项
    * @param entries 扫描结果
+   * @param startGeneration 扫描开始时的失效代数（传入后中途失效则拒绝写回）
    */
-  store(root: string, options: FsWalkOptions, entries: readonly string[]): void {
+  store(
+    root: string,
+    options: FsWalkOptions,
+    entries: readonly string[],
+    startGeneration?: number,
+  ): void {
     if (this.#policy.ttlMs <= 0 || this.#policy.maxEntries <= 0 || this.#policy.maxBytes <= 0) {
+      return;
+    }
+    if (startGeneration !== undefined && startGeneration !== this.#generation) {
       return;
     }
     const bytes = estimateScanBytes(entries);
@@ -203,21 +220,55 @@ export class FsScanCache {
    */
   invalidate(targetPath?: string): void {
     if (!targetPath) {
+      this.#generation += 1;
       this.#byKey.clear();
       return;
     }
-    const target = normalizeScanRoot(targetPath);
+    this.invalidateMany([targetPath]);
+  }
+
+  /**
+   * 批量失效：一次递增代数并删除命中任一路径前缀的条目。
+   * @param targetPaths 目标路径列表（空数组不作废任何在途扫描）
+   */
+  invalidateMany(targetPaths: readonly string[]): void {
+    if (targetPaths.length === 0) {
+      return;
+    }
+    this.#generation += 1;
+    const targets = targetPaths.map(normalizeScanRoot).filter((target) => target.length > 0);
     for (const [key, entry] of this.#byKey) {
-      if (target === entry.root || target.startsWith(`${entry.root}/`)) {
+      if (targets.some((target) => target === entry.root || target.startsWith(`${entry.root}/`))) {
         this.#byKey.delete(key);
       }
     }
   }
 }
 
+/** 在途扫描（同一缓存 + 键只执行一次） */
+interface ScanFlight {
+  /** 扫描开始时的失效代数 */
+  generation: number;
+  /** 扫描结果 */
+  promise: Promise<string[]>;
+}
+
+/** 每个缓存实例的在途扫描表 */
+const scanFlights = new WeakMap<FsScanCache, Map<string, ScanFlight>>();
+
+/** 取缓存实例的在途扫描表 */
+function flightsOf(cache: FsScanCache): Map<string, ScanFlight> {
+  let flights = scanFlights.get(cache);
+  if (!flights) {
+    flights = new Map();
+    scanFlights.set(cache, flights);
+  }
+  return flights;
+}
+
 /**
- * 带缓存的异步扫描执行：命中即返回副本；空结果且缓存年龄达标时未缓存重跑一次；
- * 未命中则执行扫描并写缓存。
+ * 带缓存的异步扫描执行：命中即返回副本；空结果且缓存年龄达标时重跑一次；
+ * 未命中则执行扫描并写缓存。并发同键扫描合并为一次，失效代变化后拒绝陈旧写回。
  * @param cache 缓存实例
  * @param root 扫描根
  * @param options 遍历选项
@@ -232,14 +283,29 @@ export async function runCachedScanAsync(
   policy: FsScanCachePolicy = DEFAULT_FS_SCAN_CACHE_POLICY,
 ): Promise<string[]> {
   const lookup = cache.lookup(root, options);
-  if (lookup.hit) {
-    const recheckMs = policy.emptyRecheckMs;
-    if (recheckMs > 0 && lookup.entries.length === 0 && lookup.ageMs >= recheckMs) {
-      return scan(root, options);
-    }
+  const recheckMs = policy.emptyRecheckMs;
+  if (lookup.hit && !(recheckMs > 0 && lookup.entries.length === 0 && lookup.ageMs >= recheckMs)) {
     return lookup.entries;
   }
-  const entries = await scan(root, options);
-  cache.store(root, options, entries);
-  return entries;
+  const key = computeFsScanCacheKey(root, options);
+  const flights = flightsOf(cache);
+  const existing = flights.get(key);
+  if (existing && existing.generation === cache.generation) {
+    return existing.promise;
+  }
+  const startGeneration = cache.generation;
+  const promise = (async (): Promise<string[]> => {
+    const entries = await scan(root, options);
+    cache.store(root, options, entries, startGeneration);
+    return entries;
+  })();
+  flights.set(key, { generation: startGeneration, promise });
+  try {
+    return await promise;
+  } finally {
+    const current = flights.get(key);
+    if (current?.promise === promise) {
+      flights.delete(key);
+    }
+  }
 }

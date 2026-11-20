@@ -9,6 +9,11 @@ jest.mock('node:child_process', () => ({
   spawn: jest.fn(),
 }));
 
+// info 播放进程增益打桩：只校验调用参数，不触碰真实音频设备
+jest.mock('../audioSessionGain', () => ({
+  setProcessAudioGain: jest.fn(async () => true),
+}));
+
 // info 入口 profile 解析打桩：系统语音参数统一由 profile 注入
 jest.mock('../voiceSettingsCore', () => ({
   resolveTtsProfileForEntry: jest.fn(),
@@ -20,9 +25,11 @@ import { spawn } from 'node:child_process';
 import {
   createSystemTtsHost,
   defaultTtsSegmentRunner,
+  setSystemOutputGain,
   type TtsSegmentRunner,
 } from '../systemTtsHost';
 import { resolveTtsProfileForEntry } from '../voiceSettingsCore';
+import { setProcessAudioGain } from '../audioSessionGain';
 
 /** 被 mock 的 spawn 句柄 */
 const mockSpawn = spawn as jest.MockedFunction<typeof spawn>;
@@ -30,6 +37,8 @@ const mockSpawn = spawn as jest.MockedFunction<typeof spawn>;
 const mockResolveProfile = resolveTtsProfileForEntry as jest.MockedFunction<
   typeof resolveTtsProfileForEntry
 >;
+/** 被 mock 的进程增益应用 */
+const mockSetProcessGain = setProcessAudioGain as jest.MockedFunction<typeof setProcessAudioGain>;
 
 /** 构造可控假子进程（EventEmitter + kill 桩） */
 function makeFakeChild(): EventEmitter & { kill: jest.Mock } {
@@ -70,6 +79,8 @@ function makeProfile(patch: Partial<ReturnType<typeof resolveTtsProfileForEntry>
 beforeEach(() => {
   mockSpawn.mockReset();
   mockResolveProfile.mockReset();
+  mockSetProcessGain.mockReset();
+  mockSetProcessGain.mockResolvedValue(true);
   mockResolveProfile.mockImplementation(() => makeProfile());
 });
 
@@ -128,6 +139,25 @@ describe('defaultTtsSegmentRunner Windows 传文本', () => {
     expect(options.env.TTS_RATE).toBe('2');
   });
 
+  it('避让增益应用到活动朗读进程且不改播放文本', async () => {
+    setPlatform('win32');
+    const child = makeFakeChild() as EventEmitter & { kill: jest.Mock; pid?: number };
+    child.pid = 4242;
+    mockSpawn.mockImplementation(() => child as unknown as ChildProcess);
+
+    const running = defaultTtsSegmentRunner('需要避让的文本');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const applied = await setSystemOutputGain(0.25);
+
+    expect(applied).toBe(true);
+    expect(mockSetProcessGain).toHaveBeenCalledWith(4242, 0.25);
+
+    child.emit('close', 0);
+    await running;
+    // info 复位模块级增益，避免影响后续用例
+    await setSystemOutputGain(1);
+  });
+
   it('空文本不启动进程', async () => {
     setPlatform('win32');
     await defaultTtsSegmentRunner(' \n\t ');
@@ -170,6 +200,52 @@ describe('systemTtsHost', () => {
     const host = createSystemTtsHost(runner);
     await host.speak('   ');
     expect(runner).not.toHaveBeenCalled();
+  });
+
+  it('新会话丢弃旧会话尚未开始的待播片段', async () => {
+    const log: string[] = [];
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async (text: string) => {
+      log.push(text);
+      if (text === 'A1') {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+    });
+    const host = createSystemTtsHost(runner);
+    const first = host.speak('A1', 0, { sessionId: 'a' });
+    const queued = host.speak('A2', 0, { sessionId: 'a' });
+    const latest = host.speak('B1', 0, { sessionId: 'b' });
+
+    expect(host.queue.pending().map((segment) => segment.text)).toEqual(['B1']);
+    gate.release?.();
+    await Promise.all([first, queued, latest]);
+    expect(log).toEqual(['A1', 'B1']);
+  });
+
+  it('旧会话迟到分片不会抢回播放权', async () => {
+    const log: string[] = [];
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async (text: string) => {
+      log.push(text);
+      if (text === 'A1') {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+    });
+    const host = createSystemTtsHost(runner);
+    const first = host.speak('A1', 0, { sessionId: 'a' });
+    const queuedOld = host.speak('A2', 0, { sessionId: 'a' });
+    const latest = host.speak('B1', 0, { sessionId: 'b' });
+    // 旧会话在切换后才到达的后续分片
+    const lateOld = host.speak('A3', 0, { sessionId: 'a' });
+
+    expect(host.queue.pending().map((segment) => segment.text)).toEqual(['B1']);
+    gate.release?.();
+    await Promise.all([first, queuedOld, latest, lateOld]);
+    expect(log).toEqual(['A1', 'B1']);
   });
 
   it('中断清空待播并结算等待者', async () => {

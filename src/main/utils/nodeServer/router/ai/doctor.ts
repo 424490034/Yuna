@@ -5,6 +5,8 @@ import {
   getDoctorStateHandler,
   cancelDoctorHandler,
   fixDoctorHandler,
+  exportDoctorReportHandler,
+  exportDoctorBundleHandler,
 } from '../../server/ai/doctor';
 
 export default {
@@ -12,4 +14,6 @@ export default {
   [NodeIPCServerUrl.DoctorState]: getDoctorStateHandler,
   [NodeIPCServerUrl.DoctorCancel]: cancelDoctorHandler,
   [NodeIPCServerUrl.DoctorFix]: fixDoctorHandler,
+  [NodeIPCServerUrl.DoctorReport]: exportDoctorReportHandler,
+  [NodeIPCServerUrl.DoctorExport]: exportDoctorBundleHandler,
 };

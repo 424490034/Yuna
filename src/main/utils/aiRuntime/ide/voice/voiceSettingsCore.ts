@@ -42,12 +42,20 @@ export {
   EDGE_TTS_VOICES,
   TTS_ENTRY_IDS,
   DEFAULT_TTS_VOLUME,
+  DEFAULT_TTS_DUCK_GAIN,
+  DEFAULT_TTS_CACHE_ENABLED,
+  DEFAULT_TTS_CACHE_LIMIT_MB,
+  TTS_CACHE_LIMIT_MIN_MB,
+  TTS_CACHE_LIMIT_MAX_MB,
+  normalizeTtsCacheEnabled,
+  normalizeTtsCacheLimitMb,
   resolveTtsProfile,
   hasTtsOverride,
   isTtsEntryId,
   normalizeTtsOverride,
   normalizeTtsOverrides,
   normalizeTtsVolume,
+  normalizeTtsDuckGain,
   VOICE_TTS_ENGINES,
   normalizeEdgeVoice,
   normalizeLocalTtsModel,
@@ -106,6 +114,12 @@ export function resolveStreamReadAloudEnabled(
   input?: ResolveVoiceSettingsInput,
 ): boolean {
   return resolveVoiceTtsSettings(input).streamReadAloud;
+}
+
+/** 解析避让增益（0-1）：把设置的百分比换算为播放增益 */
+export function resolveTtsDuckGain(input?: ResolveVoiceSettingsInput): number {
+  const percent = resolveVoiceTtsSettings(input).duckGain;
+  return Math.max(0, Math.min(1, percent / 100));
 }
 
 /** 从环境变量读取语速（未设置/非法回落 null） */

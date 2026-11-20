@@ -14,6 +14,7 @@ describe('normalizeWebSearchConfig', () => {
       enabled: false,
       defaultSearchProvider: 'deepseek',
       defaultFetchProvider: 'fetch',
+      timeoutSeconds: 60,
       providers: [
         {
           id: 'deepseek',
@@ -61,6 +62,19 @@ describe('normalizeWebSearchConfig', () => {
     expect(config.providers).toEqual([
       { id: 'jina', name: 'jina', type: 'search', apiKey: '', baseUrl: '', enabled: true },
     ]);
+  });
+
+  // info 检索超时保留并夹取到 1~300 秒
+  it('归一化检索超时并在越界时夹取', () => {
+    expect(normalizeWebSearchConfig({ timeoutSeconds: 45 }).timeoutSeconds).toBe(45);
+    expect(normalizeWebSearchConfig({ timeoutSeconds: 0 }).timeoutSeconds).toBe(60);
+    expect(normalizeWebSearchConfig({ timeoutSeconds: 9999 }).timeoutSeconds).toBe(300);
+    expect(normalizeWebSearchConfig({ timeoutSeconds: 'nope' }).timeoutSeconds).toBe(60);
+  });
+
+  // info 缺失超时补默认值，避免读取时丢字段
+  it('缺失检索超时补默认值', () => {
+    expect(normalizeWebSearchConfig({}).timeoutSeconds).toBe(60);
   });
 });
 

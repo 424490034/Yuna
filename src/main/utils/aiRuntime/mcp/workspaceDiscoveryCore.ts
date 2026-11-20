@@ -4,7 +4,8 @@
  * 口径：
  * - 支持顶级 `mcpServers`、顶级 `servers`、`mcp.servers` 三种承载结构；
  * - 传输类型按声明与字段推断，缺命令与 URL 的条目视为非法并丢弃；
- * - 合并时同名首见优先，与既有配置同名的一律跳过（不覆盖用户配置）。
+ * - 跨来源去重与同名冲突语义统一由 capability 聚合层（capabilityShadowCore）承接，
+ *   本文件只负责解析与归一，不再自带合并实现。
  */
 
 /** 工作区 MCP 配置文件候选路径（按优先级从高到低） */
@@ -34,14 +35,6 @@ export interface DiscoveredMcpServer {
   headers: Record<string, string>;
   /** 来源配置文件（工作区相对路径） */
   configPath: string;
-}
-
-/** 合并结果 */
-export interface DiscoveredMergeResult {
-  /** 可导入条目（同名首见） */
-  accepted: DiscoveredMcpServer[];
-  /** 被跳过条目及原因 */
-  skipped: Array<{ name: string; reason: 'duplicate' | 'existing' }>;
 }
 
 /** 名称归一（去首尾空白并转小写，用于同名判定） */
@@ -160,34 +153,4 @@ export function parseWorkspaceMcpConfig(params: {
     }
   }
   return out;
-}
-
-/** 合并发现条目（同名首见优先；与既有配置重名跳过） */
-export function mergeDiscoveredMcpServers(params: {
-  discovered: readonly DiscoveredMcpServer[];
-  existingNames: readonly string[];
-}): DiscoveredMergeResult {
-  const existing = new Set(params.existingNames.map(normalizeMcpServerName));
-  const seen = new Set<string>();
-  const accepted: DiscoveredMcpServer[] = [];
-  const skipped: Array<{ name: string; reason: 'duplicate' | 'existing' }> = [];
-  for (const entry of params.discovered) {
-    const key = normalizeMcpServerName(entry.name);
-    if (!key) {
-      continue;
-    }
-    // info 既有配置同名：不覆盖用户手写配置
-    if (existing.has(key)) {
-      skipped.push({ name: entry.name, reason: 'existing' });
-      continue;
-    }
-    // info 多来源重复：先扫描到的配置优先
-    if (seen.has(key)) {
-      skipped.push({ name: entry.name, reason: 'duplicate' });
-      continue;
-    }
-    seen.add(key);
-    accepted.push(entry);
-  }
-  return { accepted, skipped };
 }

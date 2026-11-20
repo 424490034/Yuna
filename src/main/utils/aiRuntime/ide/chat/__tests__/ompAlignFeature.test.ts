@@ -119,7 +119,7 @@ describe('provider 信号量 · omp 口径', () => {
     expect(first.limit).toBe(3);
   });
 
-  it('窄括号在流结算后释放名额', async () => {
+  it('窄括号在请求结束即释放名额，结算回调不阻塞', async () => {
     let settle: (value: string) => void = () => undefined;
     const settled = new Promise<string>((resolve) => {
       settle = resolve;
@@ -132,9 +132,9 @@ describe('provider 信号量 · omp 口径', () => {
     });
     await expect(pending).resolves.toBe('stream');
     const semaphore = getProviderSemaphore('bracket', 1);
-    expect(semaphore.inFlight).toBe(1);
+    // info 请求结束立即释放，不等待结算回调，派生树不会互相占槽死锁
+    expect(semaphore.inFlight).toBe(0);
     settle('done');
-    await Promise.resolve();
     await Promise.resolve();
     expect(semaphore.inFlight).toBe(0);
   });

@@ -5,6 +5,16 @@
  * 给出 token 占比与排序，用于压缩策略调优与用户可解释性。
  */
 
+import {
+  fitPromptTokens,
+  resolvePromptSourceSlots,
+  type ContextPromptSegment,
+  type ContextPromptSource,
+  type ContextPromptSourceCategory,
+  type ContextPromptSourceSlot,
+  type ContextPromptSlotResolution,
+} from './contextPromptSlotsCore';
+
 /** 上下文来源类型 */
 export type ContextSourceKind =
   | 'system'
@@ -367,43 +377,14 @@ export type ContextPromptSectionId =
   | 'tools'
   | 'dynamic';
 
-/** 提示词段归属的报告类别 */
-export type ContextPromptSegmentSection = 'system-prompt' | 'dynamic';
-
-/** 指令文件/技能来源类别 */
-export type ContextPromptSourceCategory = 'instruction-files' | 'skills';
-
-/** 系统提示段（用于定位来源与去重计费） */
-export interface ContextPromptSegment {
-  /** 段 id（来源用它声明归属） */
-  id: string;
-  /** 段展示名 */
-  label: string;
-  /** 有效提示词文本 */
-  text: string;
-  /** 段 token 估算 */
-  tokens: number;
-  /** 段归属的报告类别 */
-  section: ContextPromptSegmentSection;
-}
-
-/** 待归因的指令文件/技能来源 */
-export interface ContextPromptSource {
-  /** 来源 id（同类内重复只计一次） */
-  id: string;
-  /** 来源类别 */
-  category: ContextPromptSourceCategory;
-  /** 展示名 */
-  label: string;
-  /** 文件路径（可选） */
-  path?: string;
-  /** 声明所在段 id */
-  segmentId: string;
-  /** 构建时写入 system 的精确片段 */
-  fragment: string;
-  /** 片段 token 估算 */
-  tokens: number;
-}
+export type {
+  ContextPromptSegment,
+  ContextPromptSegmentSection,
+  ContextPromptSource,
+  ContextPromptSourceCategory,
+  ContextPromptSourceSlot,
+  ContextPromptSlotResolution,
+} from './contextPromptSlotsCore';
 
 /** 工具定义来源 */
 export interface ContextPromptToolSource {
@@ -423,6 +404,8 @@ export interface ContextPromptSourceInput {
   tools: readonly ContextPromptToolSource[];
   /** 工具定义整体预算（缺省按明细合计；用于保证跨类别总量不超过实际注入量） */
   toolsBudget?: number;
+  /** 装配期已解析的槽位（提供时报告直接消费，不再重扫段文本） */
+  resolved?: ContextPromptSlotResolution;
 }
 
 /** 提示词来源报告条目 */
@@ -439,6 +422,15 @@ export interface ContextPromptSourceItem {
   position?: string;
   /** 从 system 文本中移出的位置标记 */
   markers?: string[];
+  /** 来源片段在实际生效段中的精确区间（终点不含） */
+  range?: {
+    /** 目标段 id */
+    segmentId: string;
+    /** 片段起点 */
+    start: number;
+    /** 片段终点（不含） */
+    end: number;
+  };
 }
 
 /** 提示词来源报告分类 */
@@ -481,153 +473,26 @@ const PROMPT_SOURCE_LABELS: Record<ContextPromptSourceCategory, string> = {
   skills: '技能',
 };
 
-/** 已定位的候选来源片段 */
-interface ContextPromptClaim {
-  /** 来源定义 */
-  source: ContextPromptSource;
-  /** 所在段下标 */
-  segmentIndex: number;
-  /** 片段起点 */
-  start: number;
-  /** 片段终点（exclusive） */
-  end: number;
-  /** 参与计费的 token（已按段预算收缩） */
-  tokens: number;
-}
-
-/** 统计片段在文本中的出现次数 */
-function countPromptFragment(text: string, fragment: string): number {
-  if (!fragment) {
-    return 0;
-  }
-  let count = 0;
-  let cursor = text.indexOf(fragment);
-  while (cursor >= 0) {
-    count += 1;
-    cursor = text.indexOf(fragment, cursor + fragment.length);
-  }
-  return count;
-}
-
-/** 来源去重键：同一文件/同类只保留首次出现 */
-function promptSourceIdentity(source: ContextPromptSource): string {
-  return `${source.category}\u0001${source.path ?? source.label}`;
-}
-
-/**
- * 按段预算收缩 token 列表（仅在合计超预算时按最大余数法等比下调）
- *
- * @param tokens 原始 token 列表
- * @param budget 段预算
- * @returns 收缩后的 token 列表（合计不超过预算）
- */
-function fitPromptTokens(tokens: readonly number[], budget: number): number[] {
-  const safeBudget = Math.max(0, Math.floor(budget));
-  const safeTokens = tokens.map((token) => Math.max(0, Math.floor(token)));
-  const sum = safeTokens.reduce((total, token) => total + token, 0);
-  if (sum <= safeBudget) {
-    return safeTokens;
-  }
-  if (safeBudget === 0) {
-    return safeTokens.map(() => 0);
-  }
-  const scaled = safeTokens.map((token, index) => {
-    const exact = (token * safeBudget) / sum;
-    return { index, tokens: Math.floor(exact), remainder: exact - Math.floor(exact) };
-  });
-  const remainder = safeBudget - scaled.reduce((total, item) => total + item.tokens, 0);
-  const ranked = [...scaled].sort((left, right) => right.remainder - left.remainder || left.index - right.index);
-  for (let index = 0; index < remainder; index += 1) {
-    ranked[index % ranked.length].tokens += 1;
-  }
-  return scaled.map((item) => item.tokens);
-}
-
 /**
  * 构建提示词来源分类报告
  *
  * 去重口径：
  * - 同一类别同一路径（无路径则同标签）只计首次出现；
  * - 同一片段只归属一个类别，重复/重叠/被移动的片段一律不归因，保留在系统主体计费；
- * - 每个段内归因 token 合计不超过段预算，跨类别总量不超过实际注入量。
+ * - 每个段内归因 token 合计不超过段预算，跨类别总量不超过实际注入量；
+ * - 装配期已解析槽位时直接消费，保证报告区间与实际发送文本一致且不重复扫描。
  *
  * @param input 段、来源与工具定义
  * @returns 五类来源报告
  */
 export function buildContextSourceReport(input: ContextPromptSourceInput): ContextPromptSourceReport {
-  const segmentIndexById = new Map<string, number>();
-  input.segments.forEach((segment, index) => {
-    segmentIndexById.set(segment.id, index);
-  });
-
-  const seenIdentities = new Set<string>();
-  const candidates: ContextPromptClaim[] = [];
-  let unattributedCount = 0;
-  for (const source of input.sources) {
-    const identity = promptSourceIdentity(source);
-    if (seenIdentities.has(identity)) {
-      continue;
-    }
-    seenIdentities.add(identity);
-    if (!source.fragment) {
-      unattributedCount += 1;
-      continue;
-    }
-    const segmentIndex = segmentIndexById.get(source.segmentId);
-    if (segmentIndex === undefined) {
-      unattributedCount += 1;
-      continue;
-    }
-    const segment = input.segments[segmentIndex];
-    const localCount = countPromptFragment(segment.text, source.fragment);
-    const totalCount = input.segments.reduce(
-      (count, item) => count + countPromptFragment(item.text, source.fragment),
-      0,
-    );
-    if (localCount !== 1 || totalCount !== 1) {
-      unattributedCount += 1;
-      continue;
-    }
-    const start = segment.text.indexOf(source.fragment);
-    candidates.push({
-      source,
-      segmentIndex,
-      start,
-      end: start + source.fragment.length,
-      tokens: Math.max(0, Math.floor(source.tokens)),
-    });
-  }
-
-  // 同段内重叠候选互相排斥：任何重叠都不得归因，避免同一内容重复计费
-  const claimedBySegment = new Map<number, ContextPromptClaim[]>();
-  for (const claim of candidates) {
-    const overlaps = candidates.some(
-      (other) =>
-        other !== claim &&
-        other.segmentIndex === claim.segmentIndex &&
-        claim.start < other.end &&
-        claim.end > other.start,
-    );
-    if (overlaps) {
-      unattributedCount += 1;
-      continue;
-    }
-    const list = claimedBySegment.get(claim.segmentIndex) ?? [];
-    list.push(claim);
-    claimedBySegment.set(claim.segmentIndex, list);
-  }
-
-  // 段内 token 收缩：保证归因合计不超过段自身预算
-  for (const [segmentIndex, claims] of claimedBySegment) {
-    const segment = input.segments[segmentIndex];
-    const fitted = fitPromptTokens(
-      claims.map((claim) => claim.tokens),
-      segment.tokens,
-    );
-    claims.forEach((claim, index) => {
-      claim.tokens = fitted[index];
-    });
-    claims.sort((left, right) => left.start - right.start);
+  const resolution: ContextPromptSlotResolution =
+    input.resolved ?? resolvePromptSourceSlots(input.segments, input.sources);
+  const slotsBySegment = new Map<number, ContextPromptSourceSlot[]>();
+  for (const slot of resolution.slots) {
+    const list = slotsBySegment.get(slot.segmentIndex) ?? [];
+    list.push(slot);
+    slotsBySegment.set(slot.segmentIndex, list);
   }
 
   const sectionItems = new Map<ContextPromptSectionId, ContextPromptSourceItem[]>();
@@ -636,12 +501,11 @@ export function buildContextSourceReport(input: ContextPromptSourceInput): Conte
   }
 
   input.segments.forEach((segment, segmentIndex) => {
-    const claims = claimedBySegment.get(segmentIndex) ?? [];
-    const claimedTokens = claims.reduce((sum, claim) => sum + claim.tokens, 0);
+    const slots = slotsBySegment.get(segmentIndex) ?? [];
+    const claimedTokens = slots.reduce((sum, slot) => sum + slot.tokens, 0);
     const remaining = Math.max(0, Math.floor(segment.tokens) - claimedTokens);
-    const markers = claims.map(
-      (claim) =>
-        `[→ ${PROMPT_SOURCE_LABELS[claim.source.category]}: ${claim.source.label}]`,
+    const markers = slots.map(
+      (slot) => `[→ ${PROMPT_SOURCE_LABELS[slot.source.category]}: ${slot.source.label}]`,
     );
     const item: ContextPromptSourceItem = {
       id: `segment-${segment.id}`,
@@ -650,14 +514,15 @@ export function buildContextSourceReport(input: ContextPromptSourceInput): Conte
       ...(markers.length > 0 ? { markers } : {}),
     };
     sectionItems.get(segment.section)?.push(item);
-    for (const claim of claims) {
-      const categoryItems = sectionItems.get(claim.source.category);
+    for (const slot of slots) {
+      const categoryItems = sectionItems.get(slot.source.category);
       categoryItems?.push({
-        id: claim.source.id,
-        label: claim.source.label,
-        path: claim.source.path,
-        tokens: claim.tokens,
+        id: slot.source.id,
+        label: slot.source.label,
+        path: slot.source.path,
+        tokens: slot.tokens,
         position: `system #${segmentIndex + 1} (${segment.label})`,
+        range: { segmentId: slot.segmentId, start: slot.start, end: slot.end },
       });
     }
   });
@@ -686,9 +551,9 @@ export function buildContextSourceReport(input: ContextPromptSourceInput): Conte
   });
 
   const notices: string[] = [];
-  if (unattributedCount > 0) {
+  if (resolution.unattributedCount > 0) {
     notices.push(
-      `检测到构建后提示词被改写或来源位置变化，${unattributedCount} 个来源未能归因，已保留在系统提示主体中计费。`,
+      `检测到构建后提示词被改写或来源位置变化，${resolution.unattributedCount} 个来源未能归因，已保留在系统提示主体中计费。`,
     );
   }
   return { sections, notices, complete: notices.length === 0 };
@@ -712,8 +577,11 @@ export function formatContextPromptSourceReport(report: ContextPromptSourceRepor
     }
     for (const item of section.items) {
       const position = item.position ? ` · ${item.position}` : '';
+      const range = item.range
+        ? ` · @${item.range.segmentId}[${item.range.start}-${item.range.end}]`
+        : '';
       const markers = item.markers?.length ? ` · ${item.markers.join(' ')}` : '';
-      lines.push(`    - ${item.label}${position}：${item.tokens} token${markers}`);
+      lines.push(`    - ${item.label}${position}：${item.tokens} token${range}${markers}`);
     }
   }
   if (report.notices.length > 0) {
@@ -936,4 +804,221 @@ export function parsePromptSourceRecords(input: PromptSourceParseInput): Context
     );
   }
   return sources;
+}
+
+// ─── 逐轮上下文 / 缓存指标 ───
+
+/** 逐轮 wire 用量（provider 报告原值，指标唯一数据源） */
+export interface TurnWireUsage {
+  /** 输入 token（含缓存） */
+  inputTokens: number;
+  /** 输出 token */
+  outputTokens: number;
+  /** 缓存读取 token */
+  cacheReadTokens: number;
+  /** 缓存写入 token */
+  cacheWriteTokens: number;
+}
+
+/** 逐轮上下文指标入参 */
+export interface TurnContextMetricsInput {
+  /** wire 用量（provider 报告原值） */
+  usage: TurnWireUsage;
+  /** 本轮发送上下文占用（token） */
+  contextUsedTokens: number;
+  /** 上下文窗口（token） */
+  contextWindowTokens: number;
+  /** 压缩前上下文（发生压缩时） */
+  preCompactTokens?: number;
+  /** 压缩动作（缺省 none） */
+  compactionLevel?: 'none' | 'budget' | 'summary' | 'fallback';
+}
+
+/** 逐轮上下文 / 缓存指标（仅数值与枚举，不含任何会话正文） */
+export interface TurnContextMetrics {
+  /** 缓存读取 token（wire 原值） */
+  cacheReadTokens: number;
+  /** 缓存写入 token（wire 原值） */
+  cacheWriteTokens: number;
+  /** 本轮发送上下文占用 */
+  contextUsedTokens: number;
+  /** 上下文窗口 */
+  contextWindowTokens: number;
+  /** 上下文占用占比（0~1；窗口未知时为 0） */
+  contextUsageRatio: number;
+  /** 压缩前上下文（未压缩时缺省） */
+  preCompactTokens?: number;
+  /** 压缩后上下文（未压缩时缺省） */
+  postCompactTokens?: number;
+  /** 压缩动作（未压缩时为 none） */
+  compactionLevel: 'none' | 'budget' | 'summary' | 'fallback';
+}
+
+/** 压缩前占比的展示精度（四位小数，与展示百分比同精度） */
+const RATIO_PRECISION = 10_000;
+
+/** 取非负整数（非法值归零） */
+function toNonNegativeInt(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+/** 计算占比（保留四位小数；分母非正时为 0） */
+function toRatio(numerator: number, denominator: number): number {
+  if (!(denominator > 0)) {
+    return 0;
+  }
+  return Math.round((numerator / denominator) * RATIO_PRECISION) / RATIO_PRECISION;
+}
+
+/**
+ * 构建逐轮上下文 / 缓存指标
+ *
+ * 口径：缓存读写直接取 wire 用量原值（不做二次换算），压缩前后仅在真正发生压缩时记录，
+ * 未压缩轮次的 postCompactTokens 缺省，避免把「未压缩」误读成「压缩后等于压缩前」。
+ *
+ * @param input wire 用量与上下文占用
+ * @returns 逐轮指标
+ */
+export function buildTurnContextMetrics(input: TurnContextMetricsInput): TurnContextMetrics {
+  const contextUsedTokens = toNonNegativeInt(input.contextUsedTokens);
+  const contextWindowTokens = toNonNegativeInt(input.contextWindowTokens);
+  const compactionLevel = input.compactionLevel ?? 'none';
+  const compacted = compactionLevel !== 'none';
+  const preCompactTokens = compacted
+    ? toNonNegativeInt(input.preCompactTokens ?? contextUsedTokens)
+    : undefined;
+  return {
+    cacheReadTokens: toNonNegativeInt(input.usage.cacheReadTokens),
+    cacheWriteTokens: toNonNegativeInt(input.usage.cacheWriteTokens),
+    contextUsedTokens,
+    contextWindowTokens,
+    contextUsageRatio: toRatio(contextUsedTokens, contextWindowTokens),
+    ...(compacted && preCompactTokens !== undefined ? { preCompactTokens } : {}),
+    ...(compacted ? { postCompactTokens: contextUsedTokens } : {}),
+    compactionLevel,
+  };
+}
+
+/**
+ * 校验逐轮指标与 wire 用量一致
+ *
+ * 缓存读写必须等于 provider 报告值；上下文占用不得超过窗口（窗口未知时跳过该检查）。
+ *
+ * @param metrics 逐轮指标
+ * @param usage wire 用量
+ * @returns 是否一致
+ */
+export function isTurnContextMetricsConsistent(
+  metrics: TurnContextMetrics,
+  usage: TurnWireUsage,
+): boolean {
+  if (metrics.cacheReadTokens !== toNonNegativeInt(usage.cacheReadTokens)) {
+    return false;
+  }
+  if (metrics.cacheWriteTokens !== toNonNegativeInt(usage.cacheWriteTokens)) {
+    return false;
+  }
+  if (metrics.contextWindowTokens > 0 && metrics.contextUsedTokens > metrics.contextWindowTokens) {
+    return false;
+  }
+  return true;
+}
+
+/** 带时间戳的逐轮指标样本 */
+export interface TurnContextMetricSample extends TurnContextMetrics {
+  /** 记录时刻 */
+  at: number;
+}
+
+/** 逐轮指标聚合 */
+export interface TurnContextMetricsAggregate {
+  /** 轮次数 */
+  turns: number;
+  /** 缓存读取合计 */
+  cacheReadTokens: number;
+  /** 缓存写入合计 */
+  cacheWriteTokens: number;
+  /** 平均上下文占用占比（无轮次时为 null） */
+  averageContextUsageRatio: number | null;
+  /** 最高上下文占用占比（无轮次时为 null） */
+  peakContextUsageRatio: number | null;
+  /** 发生压缩的轮次数 */
+  compactedTurns: number;
+  /** 平均压缩释放 token（无压缩轮次时为 null） */
+  averageCompactionFreedTokens: number | null;
+}
+
+/**
+ * 聚合逐轮指标（回读口径）
+ *
+ * @param samples 逐轮样本
+ * @returns 聚合指标
+ */
+export function aggregateTurnContextMetrics(
+  samples: readonly TurnContextMetricSample[],
+): TurnContextMetricsAggregate {
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let ratioSum = 0;
+  let peakRatio = 0;
+  let compactedTurns = 0;
+  let freedSum = 0;
+  for (const sample of samples) {
+    cacheReadTokens += toNonNegativeInt(sample.cacheReadTokens);
+    cacheWriteTokens += toNonNegativeInt(sample.cacheWriteTokens);
+    ratioSum += sample.contextUsageRatio;
+    peakRatio = Math.max(peakRatio, sample.contextUsageRatio);
+    if (sample.compactionLevel !== 'none' && sample.preCompactTokens !== undefined) {
+      compactedTurns += 1;
+      freedSum += Math.max(0, sample.preCompactTokens - (sample.postCompactTokens ?? 0));
+    }
+  }
+  const turns = samples.length;
+  return {
+    turns,
+    cacheReadTokens,
+    cacheWriteTokens,
+    averageContextUsageRatio: turns > 0 ? Math.round((ratioSum / turns) * RATIO_PRECISION) / RATIO_PRECISION : null,
+    peakContextUsageRatio: turns > 0 ? peakContextUsageRatioOrNull(peakRatio) : null,
+    compactedTurns,
+    averageCompactionFreedTokens:
+      compactedTurns > 0 ? Math.round(freedSum / compactedTurns) : null,
+  };
+}
+
+/** 最高占比包装（保持与平均占比同精度） */
+function peakContextUsageRatioOrNull(value: number): number {
+  return Math.round(value * RATIO_PRECISION) / RATIO_PRECISION;
+}
+
+/** 占比格式化（保留一位小数百分比） */
+function formatRatioPercent(ratio: number | null): string {
+  return ratio === null ? 'n/a' : `${(ratio * 100).toFixed(1)}%`;
+}
+
+/**
+ * 格式化逐轮上下文指标聚合（/context 追加段）
+ *
+ * @param aggregate 逐轮指标聚合
+ * @returns 多行文本
+ */
+export function formatTurnContextMetrics(
+  aggregate: TurnContextMetricsAggregate,
+): string {
+  if (aggregate.turns === 0) {
+    return 'Recent turn metrics: no recorded turns.';
+  }
+  const lines = [
+    `Recent turn metrics: ${aggregate.turns} turns, cache read ${aggregate.cacheReadTokens}, cache write ${aggregate.cacheWriteTokens}`,
+    `Context usage: avg ${formatRatioPercent(aggregate.averageContextUsageRatio)}, peak ${formatRatioPercent(aggregate.peakContextUsageRatio)}`,
+  ];
+  if (aggregate.compactedTurns > 0) {
+    lines.push(
+      `Compactions: ${aggregate.compactedTurns} turns, avg freed ${aggregate.averageCompactionFreedTokens ?? 0} tokens`,
+    );
+  }
+  return lines.join('\n');
 }

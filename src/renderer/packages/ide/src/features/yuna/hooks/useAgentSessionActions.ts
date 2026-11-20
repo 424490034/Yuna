@@ -158,10 +158,11 @@ export function useAgentSessionActions(
 			}
 			const result = (await shell.invoke('agent:userInputRespond', {
 				requestId,
-				answers: submission.answers,
+				data: submission.data,
 				...(submission.optionNotes?.length
 					? { optionNotes: submission.optionNotes }
 					: {}),
+				...(submission.aborted ? { aborted: true } : {}),
 			})) as { ok?: boolean; error?: string; code?: string; message?: string };
 			if (!result?.ok) {
 				showTransientToast(

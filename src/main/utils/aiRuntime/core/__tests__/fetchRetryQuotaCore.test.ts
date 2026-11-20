@@ -2,7 +2,8 @@
  * @jest-environment node
  */
 // info fetchRetryQuotaCore 单元测试：body 配额 8 类正则抽取、最长匹配、0 保留、无信号兜底
-import { extractQuotaResetMs } from '../fetchRetryQuotaCore';
+// info 附带零额度响应头识别（x-ratelimit-limit*）
+import { extractQuotaResetMs, getZeroRateLimitHeader } from '../fetchRetryQuotaCore';
 
 describe('extractQuotaResetMs', () => {
   it('reset after 18h31m10s（复合余数）', () => {
@@ -58,5 +59,31 @@ describe('extractQuotaResetMs', () => {
   it('无任何信号返回 undefined（由调用方走 naive 兜底）', () => {
     expect(extractQuotaResetMs('something went wrong')).toBeUndefined();
     expect(extractQuotaResetMs(undefined)).toBeUndefined();
+  });
+});
+
+describe('getZeroRateLimitHeader 零额度响应头', () => {
+  it('识别 Headers 中限值为 0 的 x-ratelimit-limit* 头', () => {
+    const headers = new Headers({
+      'x-ratelimit-limit-req-minute': '0',
+      'x-ratelimit-remaining-req-minute': '0',
+    });
+    expect(getZeroRateLimitHeader(headers)).toBe('x-ratelimit-limit-req-minute');
+  });
+
+  it('识别普通对象并忽略大小写与首尾空白', () => {
+    expect(
+      getZeroRateLimitHeader({ 'X-RateLimit-Limit-Requests': ' 0 ' }),
+    ).toBe('x-ratelimit-limit-requests');
+  });
+
+  it('兼容标准 x-ratelimit-limit 头', () => {
+    expect(getZeroRateLimitHeader({ 'x-ratelimit-limit': '0' })).toBe('x-ratelimit-limit');
+  });
+
+  it('非零限值或缺失头返回 undefined', () => {
+    expect(getZeroRateLimitHeader({ 'x-ratelimit-limit-req-minute': '60' })).toBeUndefined();
+    expect(getZeroRateLimitHeader({ 'x-ratelimit-remaining-req-minute': '0' })).toBeUndefined();
+    expect(getZeroRateLimitHeader(undefined)).toBeUndefined();
   });
 });

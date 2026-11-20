@@ -1,5 +1,6 @@
 // info 计划角色模型迁移单测：进出目标、流式延后、失败回退与记录
 import {
+  applyPlanModelOutcomeToThreadState,
   resolvePlanModelTransition,
   runPlanModelTransition,
 } from '../planModelTransitionCore';
@@ -176,5 +177,81 @@ describe('runPlanModelTransition', () => {
     });
     expect(outcome).toEqual({ applied: false, deferred: false });
     expect(switchModel).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyPlanModelOutcomeToThreadState', () => {
+  it('进入计划切换成功：记录进入前模型并落计划模型', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'enter',
+        currentModelId: 'session-model',
+        outcome: { applied: true, deferred: false, modelId: 'plan-model' },
+      }),
+    ).toEqual({ modelId: 'plan-model', previousModelId: 'session-model' });
+  });
+
+  it('进入计划流式延后：保持当前模型但先记录回退目标', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'enter',
+        currentModelId: 'session-model',
+        outcome: { applied: false, deferred: true, modelId: 'plan-model' },
+      }),
+    ).toEqual({ modelId: 'session-model', previousModelId: 'session-model' });
+  });
+
+  it('进入计划切换失败：保持会话模型并记录回退目标', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'enter',
+        currentModelId: 'session-model',
+        outcome: { applied: false, deferred: false, error: '模型不可用' },
+      }),
+    ).toEqual({ modelId: 'session-model', previousModelId: 'session-model' });
+  });
+
+  it('退出计划恢复成功：清空进入前模型记录', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'exit',
+        currentModelId: 'plan-model',
+        previousModelId: 'session-model',
+        outcome: { applied: true, deferred: false, modelId: 'session-model' },
+      }),
+    ).toEqual({ modelId: 'session-model' });
+  });
+
+  it('退出计划恢复失败：保留原记录供下次重试', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'exit',
+        currentModelId: 'plan-model',
+        previousModelId: 'session-model',
+        outcome: { applied: false, deferred: false, error: '模型不可用' },
+      }),
+    ).toEqual({ modelId: 'plan-model', previousModelId: 'session-model' });
+  });
+
+  it('退出计划时已在恢复目标模型：清空记录且保持当前模型', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'exit',
+        currentModelId: 'session-model',
+        previousModelId: 'session-model',
+        outcome: { applied: false, deferred: false },
+      }),
+    ).toEqual({ modelId: 'session-model' });
+  });
+
+  it('退出计划流式延后：保持计划模型与回退记录', () => {
+    expect(
+      applyPlanModelOutcomeToThreadState({
+        phase: 'exit',
+        currentModelId: 'plan-model',
+        previousModelId: 'session-model',
+        outcome: { applied: false, deferred: true, modelId: 'session-model' },
+      }),
+    ).toEqual({ modelId: 'plan-model', previousModelId: 'session-model' });
   });
 });

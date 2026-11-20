@@ -54,6 +54,16 @@ describe('LSP_CLIENT_CAPABILITIES', () => {
 		expect(LSP_CLIENT_CAPABILITIES.workspace?.didChangeWatchedFiles).toEqual({ dynamicRegistration: true });
 	});
 
+	it('声明重命名与代码操作能力', () => {
+		const textDocument = LSP_CLIENT_CAPABILITIES.textDocument;
+		expect(textDocument?.rename).toEqual({ dynamicRegistration: false, prepareSupport: true });
+		expect(textDocument?.codeAction?.codeActionLiteralSupport?.codeActionKind?.valueSet).toEqual(
+			expect.arrayContaining(['quickfix', 'refactor', 'source', 'source.organizeImports', 'source.fixAll'])
+		);
+		// info 已实现 applyEdit，服务器可在 codeAction 解析阶段下发编辑
+		expect(textDocument?.codeAction?.resolveSupport?.properties).toEqual(['edit']);
+	});
+
 	it('声明拉取诊断能力', () => {
 		expect(LSP_CLIENT_CAPABILITIES.textDocument?.diagnostic).toEqual({
 			dynamicRegistration: false,

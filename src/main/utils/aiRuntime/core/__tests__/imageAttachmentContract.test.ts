@@ -10,6 +10,7 @@ import {
 	resolveImageAttachmentDataUrl,
 	resetImageAttachmentAdaptersForTest,
 	type ImageAttachmentAdapter,
+	type ImageAttachmentResolveOptions,
 } from '../imageAttachmentContract';
 
 /** 构造测试适配器（记录调用入参，返回固定决议） */
@@ -17,13 +18,31 @@ function makeAdapter(
 	prefix: string,
 	dataUrl: string | null,
 	stale = false,
-): ImageAttachmentAdapter & { calls: Array<{ relPath: string; sha256?: string }> } {
-	const calls: Array<{ relPath: string; sha256?: string }> = [];
+): ImageAttachmentAdapter & {
+	calls: Array<{
+		relPath: string;
+		sha256?: string;
+		options?: ImageAttachmentResolveOptions;
+	}>;
+} {
+	const calls: Array<{
+		relPath: string;
+		sha256?: string;
+		options?: ImageAttachmentResolveOptions;
+	}> = [];
 	return {
 		prefix,
 		calls,
-		async resolveDataUrl(relPath: string, expectedSha256?: string) {
-			calls.push({ relPath, ...(expectedSha256 ? { sha256: expectedSha256 } : {}) });
+		async resolveDataUrl(
+			relPath: string,
+			expectedSha256?: string,
+			options?: ImageAttachmentResolveOptions,
+		) {
+			calls.push({
+				relPath,
+				...(expectedSha256 ? { sha256: expectedSha256 } : {}),
+				...(options ? { options } : {}),
+			});
 			return { dataUrl, stale };
 		},
 	};
@@ -80,5 +99,19 @@ describe('resolveImageAttachmentDataUrl 前缀路由', () => {
 		registerImageAttachmentAdapter(makeAdapter('.yuna/attachments/', 'ok', true));
 		const r = await resolveImageAttachmentDataUrl('.yuna/attachments/x.png');
 		expect(r?.stale).toBe(true);
+	});
+
+	it('provider 预算身份透传给适配器', async () => {
+		const adapter = makeAdapter('.yuna/attachments/', 'ok');
+		registerImageAttachmentAdapter(adapter);
+		const providerIdentity = {
+			vendorId: 'factory-droid',
+			apiProtocol: 'openai-completions',
+			baseUrl: 'https://api.factory.ai/v1',
+		};
+		await resolveImageAttachmentDataUrl('.yuna/attachments/x.png', undefined, {
+			providerIdentity,
+		});
+		expect(adapter.calls[0]?.options).toEqual({ providerIdentity });
 	});
 });

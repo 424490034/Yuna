@@ -1,4 +1,8 @@
 import { StoreStorageKey } from '../../../../consts';
+import {
+  DEFAULT_SEARCH_TIMEOUT_SECONDS,
+  normalizeSearchTimeoutSeconds,
+} from '../../../ai/tools/websearch/timeoutCore';
 import { ListModel } from '../listModel';
 
 // WebSearch 配置存储结构
@@ -41,6 +45,7 @@ export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchStoreConfig = {
   enabled: true,
   defaultSearchProvider: 'jina',
   defaultFetchProvider: 'jina-reader',
+  timeoutSeconds: DEFAULT_SEARCH_TIMEOUT_SECONDS,
   providers: [
     { id: 'jina', name: 'Jina AI', type: 'search', apiKey: '', baseUrl: 'https://s.jina.ai', enabled: true },
     { id: 'tavily', name: 'Tavily', type: 'search', apiKey: '', baseUrl: 'https://api.tavily.com', enabled: false },
@@ -55,6 +60,7 @@ function createDefaultConfig(): WebSearchStoreConfig {
     enabled: DEFAULT_WEB_SEARCH_CONFIG.enabled,
     defaultSearchProvider: DEFAULT_WEB_SEARCH_CONFIG.defaultSearchProvider,
     defaultFetchProvider: DEFAULT_WEB_SEARCH_CONFIG.defaultFetchProvider,
+    timeoutSeconds: DEFAULT_WEB_SEARCH_CONFIG.timeoutSeconds,
     providers: DEFAULT_WEB_SEARCH_CONFIG.providers.map((provider) => ({ ...provider })),
   };
 }
@@ -97,6 +103,8 @@ export function normalizeWebSearchConfig(raw: unknown): WebSearchStoreConfig {
       typeof raw.defaultFetchProvider === 'string' && raw.defaultFetchProvider.length > 0
         ? raw.defaultFetchProvider
         : DEFAULT_WEB_SEARCH_CONFIG.defaultFetchProvider,
+    // info 超时字段必须持久保留，缺失/非法回退缺省 60 秒
+    timeoutSeconds: normalizeSearchTimeoutSeconds(raw.timeoutSeconds),
     providers: Array.isArray(raw.providers)
       ? raw.providers
           .map((provider) => normalizeProvider(provider))

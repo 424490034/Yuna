@@ -53,6 +53,20 @@ describe('applyManualSkillPatterns', () => {
     expect(applyManualSkillPatterns(skills, [])).toBe(skills);
   });
 
+  it('技能索引描述按词边界截断，不截半个英文词', () => {
+    const description = 'word '.repeat(30).trim();
+    const block = renderSkillsIndexBlock(
+      [{ slug: 'alpha', content: 'a', description }],
+      { descriptionCap: 80 },
+    );
+    const line = block?.split('\n').find((item) => item.startsWith('- alpha')) ?? '';
+    const capped = line.slice(line.indexOf(': ') + 2);
+    const cut = capped.slice(0, -1);
+    expect(capped.endsWith('…')).toBe(true);
+    expect(description.startsWith(cut)).toBe(true);
+    expect(description.charAt(cut.length)).toBe(' ');
+  });
+
   it('命中项从模型技能索引过滤，未命中项保留', () => {
     const applied = applyManualSkillPatterns(
       [

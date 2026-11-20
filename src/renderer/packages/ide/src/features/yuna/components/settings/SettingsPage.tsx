@@ -41,6 +41,11 @@ const SchedulerSettingsPanel = lazy(() =>
 const LocalModelsPanel = lazy(() =>
 	import('./tools/LocalModelsPanel').then((m) => ({ default: m.LocalModelsPanel })),
 );
+const SettingsSessionTransferPanel = lazy(() =>
+	import('./sessionTransfer/SettingsSessionTransferPanel').then((m) => ({
+		default: m.SettingsSessionTransferPanel,
+	})),
+);
 
 /** 将旧导航解析出的 tab 映射为生态页 tab（旧能力源深链落到来源视图） */
 function toEcosystemTab(tab: SettingsNavTabId | undefined): EcosystemTabId | null {
@@ -65,6 +70,7 @@ const NAV_TITLE_KEY: Record<SettingsNavId, string> = {
 	pet: 'settings.title.pet',
 	persona: 'settings.title.persona',
 	diagnostics: 'settings.title.diagnostics',
+	sessionTransfer: 'settings.title.sessionTransfer',
 };
 
 /** 生成侧栏导航项（按白名单顺序） */
@@ -228,6 +234,16 @@ function IconPersonaNav({ className }: { className?: string }) {
 	);
 }
 
+/** 会话传输图标（双向箭头） */
+function IconSessionTransferNav({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M4 8h13M14 5l3 3-3 3" strokeLinecap="round" strokeLinejoin="round" />
+			<path d="M20 16H7M10 13l-3 3 3 3" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 /** 返回图标 */
 function IconBack({ className }: { className?: string }) {
 	return (
@@ -276,6 +292,8 @@ function navIcon(id: SettingsNavId) {
 			return <IconPawNav />;
 		case 'persona':
 			return <IconPersonaNav />;
+		case 'sessionTransfer':
+			return <IconSessionTransferNav />;
 		default:
 			return <IconSlidersNav />;
 	}
@@ -344,6 +362,8 @@ export const SettingsPage = memo(function SettingsPage({
 	onChangeAppearanceSettings,
 	showTransientToast,
 	threadId,
+	threadTitle,
+	workspaceRoot,
 }: SettingsPageProps) {
 	const { t, locale, setLocale } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
@@ -698,6 +718,16 @@ export const SettingsPage = memo(function SettingsPage({
 							{nav === 'diagnostics' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
 									<SettingsDiagnosticsPanel shell={shell} />
+								</Suspense>
+							) : null}
+
+							{nav === 'sessionTransfer' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<SettingsSessionTransferPanel
+										threadId={threadId ?? null}
+										threadTitle={threadTitle ?? null}
+										workspaceRoot={workspaceRoot ?? null}
+									/>
 								</Suspense>
 							) : null}
 						</div>

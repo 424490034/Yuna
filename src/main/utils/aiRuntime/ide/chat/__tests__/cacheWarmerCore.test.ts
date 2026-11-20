@@ -5,9 +5,11 @@ import {
   getCacheWarmingDelayMs,
   evaluateCacheWarmingDecision,
   parseCacheWarmingMode,
+  IDLE_CONTINUATION_PROBABILITY,
   MAX_IDLE_WARMING_AGE_MS,
   MAX_WARMING_AGE_MS,
   MIN_EXPECTED_SAVINGS_TOKEN_UNITS,
+  STREAMING_CONTINUATION_PROBABILITY,
   type CacheWarmReplayResult,
   type PromptCacheWarmingMode,
 } from '../cacheWarmerCore';
@@ -112,6 +114,18 @@ describe('evaluateCacheWarmingDecision', () => {
   it('节省下限常量对齐基准（16k token 单位）', () => {
     expect(MIN_EXPECTED_SAVINGS_TOKEN_UNITS).toBe(16_000);
     expect(MAX_IDLE_WARMING_AGE_MS).toBe(30 * 60_000);
+  });
+
+  it('运行时内核参数校准（W6 核对记录）', () => {
+    // info 双相位窗口：活跃轮期 60min / 空闲期 30min
+    expect(MAX_WARMING_AGE_MS).toBe(60 * 60_000);
+    expect(MAX_IDLE_WARMING_AGE_MS).toBe(30 * 60_000);
+    // info 续接概率：空闲期经验常数 0.15；活跃轮期下一步请求必然到来（恒 1）
+    expect(IDLE_CONTINUATION_PROBABILITY).toBe(0.15);
+    expect(STREAMING_CONTINUATION_PROBABILITY).toBe(1);
+    // info 延迟公式：90% TTL 且至少保留 10 秒余量；TTL ≤ 10s 返回 undefined
+    expect(getCacheWarmingDelayMs(300_000)).toBe(270_000);
+    expect(getCacheWarmingDelayMs(9_999)).toBeUndefined();
   });
 });
 

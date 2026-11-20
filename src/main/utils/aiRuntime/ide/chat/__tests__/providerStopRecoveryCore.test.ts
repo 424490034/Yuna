@@ -2,8 +2,11 @@
 import {
   classifyProviderStop,
   createProviderStopRecoveryState,
+  createSoftToolEscalationState,
   DSML_LEAK_NUDGE_LIMIT,
+  MAX_SOFT_TOOL_ESCALATIONS,
   observeProviderStop,
+  observeSoftToolEscalation,
   PAUSED_TURN_CONTINUATION_LIMIT,
   resetProviderStopRecoveryState,
   type ProviderStopObservation,
@@ -124,5 +127,59 @@ describe('observeProviderStop', () => {
 
     resetProviderStopRecoveryState(state);
     expect(state).toEqual({ pausedTurnRounds: 0, dsmlLeakNudges: 0 });
+  });
+});
+
+describe('observeSoftToolEscalation', () => {
+  it('未满足前连续 force，第 4 次放弃强制', () => {
+    const state = createSoftToolEscalationState();
+    for (let round = 1; round <= MAX_SOFT_TOOL_ESCALATIONS; round += 1) {
+      expect(observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false })).toEqual({
+        action: 'force',
+      });
+      expect(state.escalations).toBe(round);
+    }
+    const decision = observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false });
+    expect(decision.action).toBe('abandon');
+    if (decision.action === 'abandon') {
+      expect(decision.message).toContain('req-1');
+    }
+    // info 放弃后状态复位，可承载新需求
+    expect(state.requirementId).toBeNull();
+    expect(state.escalations).toBe(0);
+  });
+
+  it('需求满足即复位计数', () => {
+    const state = createSoftToolEscalationState();
+    observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false });
+    observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false });
+    expect(observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: true })).toEqual({ action: 'none' });
+    expect(state.escalations).toBe(0);
+    // info 复位后可再次完整走满升级阶梯
+    expect(observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false })).toEqual({
+      action: 'force',
+    });
+  });
+
+  it('需求 id 变化或清除即复位', () => {
+    const state = createSoftToolEscalationState();
+    observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false });
+    observeSoftToolEscalation(state, { requirementId: 'req-1', satisfied: false });
+    expect(observeSoftToolEscalation(state, { requirementId: 'req-2', satisfied: false })).toEqual({
+      action: 'force',
+    });
+    expect(state.requirementId).toBe('req-2');
+    expect(state.escalations).toBe(1);
+
+    expect(observeSoftToolEscalation(state, { requirementId: null, satisfied: false })).toEqual({ action: 'none' });
+    expect(state.requirementId).toBeNull();
+    expect(state.escalations).toBe(0);
+  });
+
+  it('无需求观测返回 none', () => {
+    const state = createSoftToolEscalationState();
+    expect(observeSoftToolEscalation(state, { requirementId: undefined, satisfied: false })).toEqual({
+      action: 'none',
+    });
   });
 });

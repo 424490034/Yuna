@@ -104,6 +104,40 @@ describe('buildHandoffCompactionEntry', () => {
     });
     expect(Object.keys(entry)).not.toContain('sessionId');
   });
+
+  it('finishReason=length 时拒绝构造压缩条目（截断文档不得提交）', () => {
+    expect(() =>
+      buildHandoffCompactionEntry({
+        document: '## 目标\n半截交接文档',
+        finishReason: 'length',
+        firstKeptEntryId: 'e-1',
+        tokensBefore: 100,
+        tokensAfter: 10,
+      }),
+    ).toThrow('交接产物不可提交');
+  });
+
+  it('空白文档拒绝构造压缩条目', () => {
+    expect(() =>
+      buildHandoffCompactionEntry({
+        document: '   \n ',
+        firstKeptEntryId: 'e-1',
+        tokensBefore: 100,
+        tokensAfter: 10,
+      }),
+    ).toThrow('交接产物不可提交');
+  });
+
+  it('完整文档（finishReason=stop）正常构造', () => {
+    const entry = buildHandoffCompactionEntry({
+      document: '## 目标\n完整交接文档',
+      finishReason: 'stop',
+      firstKeptEntryId: 'e-1',
+      tokensBefore: 100,
+      tokensAfter: 10,
+    });
+    expect(entry.summary).toBe('## 目标\n完整交接文档');
+  });
 });
 
 describe('hasHandoffContent', () => {

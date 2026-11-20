@@ -168,6 +168,7 @@ export function restoreAcpStreamSnapshot(
     turnIdleTimeoutMs?: number;
     queue: { id: string; text: string }[];
     pendingPermissions: unknown[];
+    pendingElicitations?: unknown[];
     supportsYolo?: boolean;
     yoloAutoAnswer?: boolean;
   }
@@ -191,6 +192,9 @@ export function restoreAcpStreamSnapshot(
     sessionState: snapshot.state as AcpChatDraft['sessionState'],
     queue: snapshot.queue,
     pendingPermissions: snapshot.pendingPermissions as AcpChatDraft['pendingPermissions'],
+    ...(snapshot.pendingElicitations
+      ? { pendingElicitations: snapshot.pendingElicitations as AcpChatDraft['pendingElicitations'] }
+      : {}),
     // info 回合已结束：清除残留卡死提示；仍在回合中则保留/合成
     stall: snapshot.turnActive ? draft.stall ?? staleStall : null,
   };

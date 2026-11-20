@@ -73,6 +73,7 @@ function makeActions(): ReferenceScmActions {
 		cancelDanger: jest.fn(),
 		listBranches: jest.fn(async () => null),
 		checkoutBranch: jest.fn(async () => true),
+		checkoutRemoteBranch: jest.fn(async () => true),
 		abort: jest.fn(async () => true),
 	};
 }
@@ -175,8 +176,8 @@ describe('ReferenceScmGroup 主动作文案', () => {
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
 		expect(row).toHaveAttribute('data-primary-kind', 'sync');
-		expect(button).toHaveTextContent('同步更改 1↓ 2↑');
 		expect(button).toHaveAttribute('title', '同步更改 1↓ 2↑');
+		expect(button).toHaveAttribute('aria-label', '同步更改 1↓ 2↑');
 	});
 
 	it('发布分支按钮文案保持简短，提示包含分支名', () => {
@@ -186,20 +187,19 @@ describe('ReferenceScmGroup 主动作文案', () => {
 		});
 		const button = container.querySelector('.ref-scmv-action-btn') as HTMLElement;
 
-		expect(button).toHaveTextContent('发布分支');
 		expect(button).toHaveAttribute('title', '发布分支 "feat/x"');
 	});
 
 	it('创建分支事件仅展开该根分支列表', () => {
 		const actions = makeActions();
-		const { container } = renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions);
+		renderGroup(['a.ts'], { 'a.ts': { xy: ' M', label: 'M' } }, actions);
 
-		expect(container.querySelector('.ref-scm-branch-list')).toBeNull();
+		expect(document.querySelector('.ref-quick-open-panel')).toBeNull();
 		act(() => {
 			window.dispatchEvent(new CustomEvent('yuna:scm-create-branch', { detail: { rootKey: 'ref1' } }));
 		});
 
-		expect(container.querySelector('.ref-scm-branch-list')).not.toBeNull();
+		expect(document.querySelector('.ref-quick-open-panel')).not.toBeNull();
 	});
 });
 

@@ -6,8 +6,8 @@
 
 import type { IdeAsyncJob } from './asyncJobManagerCore';
 
-/** 小组件输入类别（text/stat/meter 为已支持类型，其余类别由渲染层降级为文本） */
-export type IdeAsyncJobWidgetKind = 'text' | 'stat' | 'meter';
+/** 小组件输入类别（terminal/text/stat/meter 为已支持类型，其余类别由渲染层降级为文本） */
+export type IdeAsyncJobWidgetKind = 'terminal' | 'text' | 'stat' | 'meter';
 
 /** 后台任务小组件输入 */
 export interface IdeAsyncJobWidgetInput {
@@ -15,7 +15,7 @@ export interface IdeAsyncJobWidgetInput {
   kind: IdeAsyncJobWidgetKind | string;
   /** 展示标签 */
   label?: string;
-  /** 文本内容（text 类） */
+  /** 文本内容（terminal/text 类） */
   text?: string;
   /** 数值（stat/meter 类） */
   value?: number;
@@ -42,6 +42,10 @@ export type IdeAsyncJobSnapshotSource = Pick<
   resultText?: string;
   /** 失败原因文本 */
   errorText?: string;
+  /** 结果是否已投递或已被前台消费 */
+  delivered?: boolean;
+  /** 结果是否仍在自动投递队列中 */
+  deliveryPending?: boolean;
   /** 输出管道（主进程任务行提供） */
   streams?: IdeAsyncJob['streams'];
 };
@@ -66,6 +70,10 @@ export interface IdeAsyncJobSnapshot {
   progressText: string;
   /** 输出/结果是否被截断 */
   truncated: boolean;
+  /** 结果是否已投递或已被前台消费（客户端状态与投递事件同源） */
+  delivered: boolean;
+  /** 结果是否仍在自动投递队列中 */
+  deliveryPending: boolean;
   /** 小组件输入（按真实数据派生，缺失项不生成） */
   widgetInputs: IdeAsyncJobWidgetInput[];
 }
@@ -169,7 +177,7 @@ function buildWidgetInputs(
   const fallback = job.status === 'running' ? '任务仍在运行，暂无输出尾。' : '任务无输出。';
   const widgets: IdeAsyncJobWidgetInput[] = [
     {
-      kind: 'text',
+      kind: 'terminal',
       label: '输出',
       text: tail.text || fallback,
       fallbackText: fallback,
@@ -228,6 +236,8 @@ export function buildIdeAsyncJobSnapshot(
     ...(job.endTime !== undefined ? { endTime: job.endTime } : {}),
     progressText: buildProgressText(job, output.bytes, now),
     truncated,
+    delivered: job.delivered === true,
+    deliveryPending: job.deliveryPending === true,
     widgetInputs: buildWidgetInputs(job, output, truncated, now),
   };
 }

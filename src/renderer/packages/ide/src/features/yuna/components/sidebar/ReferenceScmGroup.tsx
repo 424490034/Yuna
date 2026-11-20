@@ -12,11 +12,12 @@ import { ScmStashMessageModal } from './scm/ScmStashMessageModal';
 import { useScmRepoViewModel } from './scm/useScmRepoViewModel';
 import { useScmReferenceCommit } from './scm/useScmReferenceCommit';
 import { useScmReferenceBranchList } from './scm/useScmReferenceBranchList';
+import { useScmRemoteBranchList } from './scm/useScmRemoteBranchList';
 import { useScmStashList } from './scm/useScmStashList';
 import { useScmRevealToken } from './scm/useScmTreeSelection';
 import { useScmGroupConfirm } from './scm/useScmGroupConfirm';
 import { buildScmDiscardFileCopy, normalizeScmRel } from './scm/scmGroupActions';
-import { ScmRefBranchList } from './scm/ScmRefBranchList';
+import { ScmBranchQuickPick } from './scm/ScmBranchQuickPick';
 import { ScmStashList } from './scm/ScmStashList';
 import { useScmStashView } from './scm/hooks/useScmStashView';
 import { ScmDiffTextModal } from './scm/compare/ScmDiffTextModal';
@@ -178,6 +179,12 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 	const checkoutBranch = useCallback((name: string) => void actions.checkoutBranch(folder.rootKey, name), [actions, folder.rootKey]);
 	// 分支列表状态
 	const branchState = useScmReferenceBranchList({ list: listBranches, checkout: checkoutBranch });
+	// 远程分支列表（弹框打开时拉取，与本地分支分组展示）
+	const remoteBranchState = useScmRemoteBranchList({
+		shell,
+		rootKey: folder.rootKey,
+		open: branchState.open,
+	});
 	// 变更分区（视图模型与提交范围共用）
 	const currentBranch = branchState.current;
 	const status = useMemo(
@@ -599,15 +606,20 @@ export const ReferenceScmGroup = memo(function ReferenceScmGroup({
 				openDiffOnClick={prefs.openDiffOnClick}
 				hideRepoHeader={hideRepoHeader}
 			/>
-			{branchState.open ? (
-				<ScmRefBranchList
-					loading={branchState.loading}
-					branches={branchState.branches}
-					current={branchState.current}
-					loadingLabel={t('common.loading')}
-					onSelect={branchState.select}
-				/>
-			) : null}
+			<ScmBranchQuickPick
+				open={branchState.open}
+				loading={branchState.loading}
+				branches={branchState.branches}
+				remoteBranches={remoteBranchState.remoteBranches}
+				current={branchState.current}
+				loadingLabel={t('common.loading')}
+				onSelect={branchState.select}
+				onSelectRemote={(name) => {
+					branchState.toggle();
+					void actions.checkoutRemoteBranch(folder.rootKey, name);
+				}}
+				onClose={branchState.toggle}
+			/>
 			{stash.open ? (
 				<ScmStashList
 					items={stash.items}

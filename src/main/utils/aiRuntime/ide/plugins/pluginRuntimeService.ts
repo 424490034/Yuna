@@ -27,9 +27,16 @@ import {
   resolveContributionPaths,
   type PluginCommandItem,
   type PluginContributionView,
+  type PluginLspServerItem,
   type PluginMcpServerItem,
   type PluginSkillItem,
 } from './pluginContribution';
+import {
+  arbitratePluginContributions,
+  type PluginContributionCandidate,
+  type PluginContributionConflict,
+} from './pluginContributionArbitration';
+import { loadScopedServersForPluginDir } from './loadPluginLspConfig';
 import {
   parsePluginExtendedContributions,
   type PluginHookItem,
@@ -38,6 +45,8 @@ import {
 } from './pluginContributionExtended';
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
+import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
+import { verifyInstalledPluginIntegrity } from './pluginIntegrityCore';
 import {
   isLegacyYunaManifestPath,
   pluginContentRootFromManifestPath,
@@ -71,6 +80,10 @@ export interface PluginRuntimeState {
   commands: PluginCommandItem[];
   /** 全部 MCP server 贡献（override 已应用） */
   mcpServers: PluginMcpServerItem[];
+  /** 全部 LSP server 贡献 */
+  lspServers: PluginLspServerItem[];
+  /** 贡献冲突记录（项目域优先，同域先到先得） */
+  contributionConflicts: PluginContributionConflict[];
   /** 全部工具贡献 */
   tools: PluginToolItem[];
   /** 全部钩子贡献 */
@@ -118,11 +131,6 @@ let runtimeCache: {
   key: string;
   state: PluginRuntimeState;
 } | null = null;
-
-/** 工作区缓存键（规范化路径，跨盘符大小写稳定） */
-function normalizeWorkspaceKey(workspaceRoot: string | null): string {
-  return workspaceRoot ? path.resolve(workspaceRoot).replace(/\\/g, '/').toLowerCase() : '(none)';
-}
 
 /** 读取清单文件（宽松解析为生态清单对象） */
 function readEcosystemManifest(filePath: string | null): EcosystemPluginManifest | null {
@@ -191,13 +199,17 @@ function commandItemsFromLegacyManifest(params: {
 }
 
 /** 读取单插件贡献（双生态 + 自有格式；停用插件返回 null） */
-function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
+export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
   const manifestPath = resolvePluginManifestPathSync(pluginDir);
   if (!manifestPath) {
     return null;
   }
   const installMeta = readYunaPluginInstallMetaSync(pluginDir);
   if (installMeta?.disabled === true) {
+    return null;
+  }
+  // info 哈希锁定：安装后内容被篡改时不产生任何贡献
+  if (!verifyInstalledPluginIntegrity(pluginDir, installMeta?.digest)) {
     return null;
   }
   const contributionKey = buildContributionKey(scope, pluginDir);
@@ -244,6 +256,7 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
       skills,
       commands,
       mcpServers: [],
+      lspServers: [],
       tools: extended.tools,
       hooks: extended.hooks,
       settings: extended.settings,
@@ -327,6 +340,7 @@ function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'projec
     skills: mergeSkillsBySlug([...claudeSkills, ...codexSkills], agentSkills),
     commands,
     mcpServers,
+    lspServers: [],
     tools: [],
     hooks: [],
     settings: [],
@@ -362,21 +376,103 @@ function isRecognizedDirectoryRoot(root: string): boolean {
   }
 }
 
-/** 聚合贡献为扁平运行态（user 技能在前，project 命令在前） */
+/** 为单个插件附加 LSP 贡献（与 LSP 生效链路共用同一加载器） */
+async function attachLspContributions(plugins: PluginContributionView[]): Promise<void> {
+  for (const plugin of plugins) {
+    const scoped = await loadScopedServersForPluginDir(plugin.installDir).catch(() => ({}));
+    const prefix = `plugin:${plugin.pluginName}:`;
+    plugin.lspServers = Object.entries(scoped)
+      .map(([id, config]) => ({
+        id,
+        name: id.startsWith(prefix) ? id.slice(prefix.length) : id,
+        command: config.command,
+        args: config.args,
+        extensionToLanguage: config.extensionToLanguage,
+        env: config.env,
+        workspaceFolder: config.workspaceFolder,
+        cwdRelative: config.cwdRelative,
+        requestTimeoutMs: config.requestTimeoutMs,
+        isLinter: config.isLinter,
+        pluginSourceName: plugin.pluginName,
+        origin: plugin.scope,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+}
+
+/** 构造贡献候选（统一冲突键口径） */
+function buildContributionCandidates(
+  plugins: readonly PluginContributionView[],
+): PluginContributionCandidate<AnyContributionItem>[] {
+  const candidates: PluginContributionCandidate<AnyContributionItem>[] = [];
+  const base = (plugin: PluginContributionView) => ({
+    scope: plugin.scope,
+    pluginName: plugin.pluginName,
+    pluginId: plugin.pluginId,
+  });
+  for (const plugin of plugins) {
+    for (const skill of plugin.skills) {
+      candidates.push({
+        item: skill,
+        key: skill.slug,
+        type: skill.pluginSourceKind === 'agent' ? 'agent' : 'skill',
+        ...base(plugin),
+      });
+    }
+    for (const command of plugin.commands) {
+      candidates.push({ item: command, key: command.slash, type: 'command', ...base(plugin) });
+    }
+    for (const server of plugin.mcpServers) {
+      candidates.push({ item: server, key: server.name, type: 'mcp', ...base(plugin) });
+    }
+    for (const server of plugin.lspServers) {
+      candidates.push({ item: server, key: server.id, type: 'lsp', ...base(plugin) });
+    }
+    for (const tool of plugin.tools ?? []) {
+      candidates.push({ item: tool, key: tool.name, type: 'tool', ...base(plugin) });
+    }
+    for (const hook of plugin.hooks ?? []) {
+      candidates.push({ item: hook, key: hook.name, type: 'hook', ...base(plugin) });
+    }
+    for (const setting of plugin.settings ?? []) {
+      candidates.push({ item: setting, key: setting.id, type: 'setting', ...base(plugin) });
+    }
+  }
+  return candidates;
+}
+
+/** 贡献联合类型（裁决结果统一形状） */
+type AnyContributionItem =
+  | PluginSkillItem
+  | PluginCommandItem
+  | PluginMcpServerItem
+  | PluginLspServerItem
+  | PluginToolItem
+  | PluginHookItem
+  | PluginSettingItem;
+
+/** 按类型筛选裁决后的贡献 */
+function pickContributionType<T extends AnyContributionItem>(
+  items: readonly AnyContributionItem[],
+  predicate: (item: AnyContributionItem) => boolean,
+): T[] {
+  return items.filter(predicate) as T[];
+}
+
+/** 聚合贡献为扁平运行态（项目域优先，同域先到先得） */
 function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeState {
-  const pluginSkillsUser = plugins.filter((plugin) => plugin.scope === 'user').flatMap((plugin) => plugin.skills);
-  const pluginSkillsProject = plugins.filter((plugin) => plugin.scope === 'project').flatMap((plugin) => plugin.skills);
-  const pluginCommandsProject = plugins.filter((plugin) => plugin.scope === 'project').flatMap((plugin) => plugin.commands);
-  const pluginCommandsUser = plugins.filter((plugin) => plugin.scope === 'user').flatMap((plugin) => plugin.commands);
-  const pluginMcpServers = plugins.flatMap((plugin) => plugin.mcpServers);
+  const arbitration = arbitratePluginContributions(buildContributionCandidates(plugins));
+  const items = arbitration.items;
   return {
     plugins,
-    skills: [...pluginSkillsUser, ...pluginSkillsProject],
-    commands: [...pluginCommandsProject, ...pluginCommandsUser],
-    mcpServers: pluginMcpServers,
-    tools: plugins.flatMap((plugin) => plugin.tools ?? []),
-    hooks: plugins.flatMap((plugin) => plugin.hooks ?? []),
-    settings: plugins.flatMap((plugin) => plugin.settings ?? []),
+    skills: pickContributionType<PluginSkillItem>(items, (item) => 'slug' in item),
+    commands: pickContributionType<PluginCommandItem>(items, (item) => 'slash' in item),
+    mcpServers: pickContributionType<PluginMcpServerItem>(items, (item) => 'transport' in item),
+    lspServers: pickContributionType<PluginLspServerItem>(items, (item) => 'extensionToLanguage' in item),
+    contributionConflicts: arbitration.conflicts,
+    tools: pickContributionType<PluginToolItem>(items, (item) => 'inputSchema' in item),
+    hooks: pickContributionType<PluginHookItem>(items, (item) => 'kind' in item && 'timeoutMs' in item),
+    settings: pickContributionType<PluginSettingItem>(items, (item) => 'defaultValue' in item),
   };
 }
 
@@ -413,11 +509,18 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
   const userRoot = options?.userPluginsRoot ?? runtimeProviders.getUserRoot();
   const overrides = options?.overrides ?? runtimeProviders.getOverrides();
-  const cacheKey = `${getPluginDiscoveryVersion()}|${normalizeWorkspaceKey(workspaceRoot)}|${pluginMcpOverridesCacheKey(overrides)}`;
+  const cacheKey = buildPluginRuntimeCacheKey({
+    discoveryVersion: getPluginDiscoveryVersion(),
+    workspaceRoot,
+    userPluginsRoot: userRoot,
+    overridesKey: pluginMcpOverridesCacheKey(overrides),
+  });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
   }
   const plugins = [...scanContributionsInRoot(userRoot, 'user'), ...scanContributionsInRoot(projectRoot, 'project')];
+  // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
+  await attachLspContributions(plugins);
   const baseState = aggregatePluginState(plugins);
   const state: PluginRuntimeState = {
     ...baseState,

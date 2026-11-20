@@ -146,3 +146,46 @@ describe('trackJobSlots · 槽位占用', () => {
     expect(result.notes.join(' ')).toContain('槽位');
   });
 });
+
+describe('resolveReviveJobs · 重启对账', () => {
+  it('已投递结果不再恢复', () => {
+    const result = resolveReviveJobs(
+      [makeJob({ id: 'job-delivered', status: 'completed', delivered: true })],
+      { policy: 'resume', heartbeatTimeoutMs: TIMEOUT, now: NOW },
+    );
+    expect(result.resumed).toHaveLength(0);
+    expect(result.undelivered).toHaveLength(0);
+    expect(result.discarded.map((job) => job.id)).toEqual(['job-delivered']);
+    expect(result.notes[0]).toContain('已投递');
+  });
+
+  it('已结算未投递只补一次回执，不重跑任务体', () => {
+    const result = resolveReviveJobs(
+      [makeJob({ id: 'job-late', status: 'failed', delivered: false })],
+      { policy: 'resume', heartbeatTimeoutMs: TIMEOUT, now: NOW },
+    );
+    expect(result.undelivered.map((job) => job.id)).toEqual(['job-late']);
+    expect(result.resumed).toHaveLength(0);
+    expect(result.notes[0]).toContain('补投一次');
+    expect(result.notes[0]).toContain('不重跑');
+  });
+
+  it('已取消任务不产生补投递', () => {
+    const result = resolveReviveJobs(
+      [makeJob({ id: 'job-cancelled', status: 'cancelled' })],
+      { policy: 'resume', heartbeatTimeoutMs: TIMEOUT, now: NOW },
+    );
+    expect(result.resumed).toHaveLength(0);
+    expect(result.undelivered).toHaveLength(0);
+    expect(result.discarded.map((job) => job.id)).toEqual(['job-cancelled']);
+  });
+
+  it('worker 记录由登记表恢复，不在主进程复活', () => {
+    const result = resolveReviveJobs(
+      [makeJob({ id: 'job-worker', origin: 'worker' })],
+      { policy: 'resume', heartbeatTimeoutMs: TIMEOUT, now: NOW },
+    );
+    expect(result.resumed).toHaveLength(0);
+    expect(result.discarded.map((job) => job.id)).toEqual(['job-worker']);
+  });
+});

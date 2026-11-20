@@ -19,6 +19,7 @@ import {
 	isBinaryDiffChunk,
 	normalizeGitFailureMessage,
 	parseBranchList,
+	parseTrackingLocalBranch,
 	splitUnifiedDiff,
 	wsRelToRepoRel,
 } from './gitCore';
@@ -553,6 +554,34 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       );
       return initResp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
     }
+    // info 选择性提交可显式指定仓库路径（外部仓库不受工作区根限制）
+    if (action === 'git:commitSelective') {
+      const rawOptions = argAt(args, 0);
+      const options =
+        rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions)
+          ? (rawOptions as Record<string, unknown>)
+          : {};
+      const repoRaw = asString(options.repo).trim();
+      const fallback = resolveGitCwd(root, rootKey, winFolders);
+      const base = repoRaw
+        ? path.isAbsolute(repoRaw)
+          ? repoRaw
+          : path.resolve(root, repoRaw)
+        : fallback?.cwd;
+      if (!base) {
+        return { ok: false, error: 'unknown-root' };
+      }
+      const probe = await probeGitContext(base);
+      if (!probe.ok) {
+        return { ok: false, error: probe.message };
+      }
+      const resp = await handleExtendedGitAction(
+        action,
+        { cwd: base, topLevel: probe.topLevel, rootKey: rootKey || 'main' },
+        args,
+      );
+      return resp ?? { ok: false, error: `unknown-ide-git-action: ${action}` };
+    }
     const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
     if (!probe.ok) {
       return probe.resp;
@@ -1006,6 +1035,37 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       }
       const r = await retryGitWrite(
         () => runGit(probe.topLevel, ['switch', '--', safeName], { rootKey }),
+        (x) => x.errorCode,
+      );
+      return r.ok ? { ok: true } : gitFailureResp(r);
+    }
+
+    // info 切换到远程分支（VS Code 语义）：已有本地分支跟踪该远程引用时切本地，否则 checkout --track 建本地跟踪分支
+    case 'git:checkoutRemoteBranch': {
+      let safeRef: string;
+      try {
+        safeRef = assertSafeRef(asString(argAt(args, 0)));
+      } catch {
+        return { ok: false, error: 'invalid-ref' };
+      }
+      const rootKey = asString(argAt(args, 1)) || 'main';
+      const probe = await resolveAndProbeGitRoot(root, rootKey, winFolders);
+      if (!probe.ok) {
+        return probe.resp;
+      }
+      const refs = await runGit(probe.topLevel, [
+        'for-each-ref',
+        '--format=%(refname:short)\t%(upstream:short)',
+        'refs/heads',
+      ]);
+      const trackingLocal = refs.ok
+        ? parseTrackingLocalBranch(refs.stdout, safeRef)
+        : undefined;
+      const r = await retryGitWrite(
+        () =>
+          trackingLocal
+            ? runGit(probe.topLevel, ['switch', '--', trackingLocal], { rootKey })
+            : runGit(probe.topLevel, ['checkout', '--track', safeRef], { rootKey }),
         (x) => x.errorCode,
       );
       return r.ok ? { ok: true } : gitFailureResp(r);

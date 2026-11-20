@@ -8,6 +8,7 @@
  */
 
 import type { ArchiveFormat, MediaReadTarget } from './mediaReadCoreTypes';
+import { isValidPdfPage } from './pdfPageCore';
 
 /** 归档后缀与格式（长后缀在前，避免 `.tar.gz` 被 `.tar` 提前命中） */
 const ARCHIVE_SUFFIXES: ReadonlyArray<{ suffix: string; format: ArchiveFormat }> = [
@@ -15,6 +16,18 @@ const ARCHIVE_SUFFIXES: ReadonlyArray<{ suffix: string; format: ArchiveFormat }>
   { suffix: '.tgz', format: 'tar' },
   { suffix: '.tar', format: 'tar' },
   { suffix: '.zip', format: 'zip' },
+  { suffix: '.asar', format: 'asar' },
+  { suffix: '.iso', format: 'iso' },
+];
+
+/** Office 文档后缀 */
+const OFFICE_SUFFIXES: ReadonlyArray<{
+  suffix: string;
+  format: 'docx' | 'xlsx' | 'pptx';
+}> = [
+  { suffix: '.docx', format: 'docx' },
+  { suffix: '.xlsx', format: 'xlsx' },
+  { suffix: '.pptx', format: 'pptx' },
 ];
 
 /**
@@ -41,9 +54,23 @@ export function parseMediaReadTarget(rawPath: string): MediaReadTarget | null {
     return null;
   }
   const lower = rawPath.toLowerCase();
-  // PDF 仅识别整路径结尾形态；带页选择器等后缀时交回原管道
+  // PDF 页图选择器：`<file>.pdf:page-N` / `<file>.pdf:pN`（单页有界）
+  const pageMatch = /^(.+\.pdf):(?:page[-_]?|p)(\d+)$/i.exec(rawPath);
+  if (pageMatch) {
+    const page = Number(pageMatch[2]);
+    return isValidPdfPage(page)
+      ? { kind: 'pdf-page', filePath: pageMatch[1], page }
+      : null;
+  }
+  // PDF 仅识别整路径结尾形态；带其它后缀时交回原管道
   if (lower.endsWith('.pdf')) {
     return { kind: 'pdf', filePath: rawPath };
+  }
+  // Office 文档按扩展名分流到文本抽取
+  for (const { suffix, format } of OFFICE_SUFFIXES) {
+    if (lower.endsWith(suffix)) {
+      return { kind: 'office', filePath: rawPath, format };
+    }
   }
   // 归档后缀可能出现在目录名中：逐个出现位置检查其后是否紧跟结尾或成员分隔符
   for (const { suffix, format } of ARCHIVE_SUFFIXES) {

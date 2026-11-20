@@ -55,79 +55,9 @@ interface BuiltinSettingsResponse {
   filesystem?: { allowedRoots?: string[] };
   fetch?: { timeoutMs?: number; maxContentLength?: number; allowPrivateNetwork?: boolean };
   memory?: { graphFilePath?: string };
-  braveSearch?: { apiKey?: string };
-  difyKnowledge?: { apiKey?: string; apiHost?: string };
-  didiMcp?: { apiKey?: string };
 }
 
 const BUILTIN_CONFIG_MAP: Record<string, BuiltinConfigFields> = {
-  'builtin.brave-search': {
-    title: 'Brave 搜索',
-    description: '通过 Brave Search API 进行网页搜索和本地搜索。填写 API Key 后该 server 将自动启动。',
-    fields: [
-      {
-        name: 'apiKey',
-        label: 'Brave Search API Key',
-        placeholder: '输入 Brave Search API Key',
-        tooltip: 'https://brave.com/search/api/',
-        isPassword: true,
-      },
-    ],
-    extractValues: (settings) => ({
-      apiKey: settings.braveSearch?.apiKey ?? '',
-    }),
-    buildPatch: (values) => ({
-      braveSearch: { apiKey: values.apiKey?.trim() ?? '' },
-    }),
-  },
-  'builtin.dify-knowledge': {
-    title: 'Dify 知识库',
-    description: '连接 Dify 知识库进行知识检索和搜索。需要 API Key 和 API 地址。',
-    fields: [
-      {
-        name: 'apiKey',
-        label: 'Dify API Key',
-        placeholder: '输入 Dify API Key',
-        tooltip: 'Dify 应用设置 → API 访问 → API Secret',
-        isPassword: true,
-      },
-      {
-        name: 'apiHost',
-        label: 'Dify API 地址',
-        placeholder: 'https://api.dify.ai/v1',
-        tooltip: '官方云: https://api.dify.ai/v1，自部署: http://your-host/v1',
-      },
-    ],
-    extractValues: (settings) => ({
-      apiKey: settings.difyKnowledge?.apiKey ?? '',
-      apiHost: settings.difyKnowledge?.apiHost ?? '',
-    }),
-    buildPatch: (values) => ({
-      difyKnowledge: {
-        apiKey: values.apiKey?.trim() ?? '',
-        apiHost: values.apiHost?.trim() ?? '',
-      },
-    }),
-  },
-  'builtin.didi-mcp': {
-    title: '滴滴出行',
-    description: '地图搜索、价格预估、订单管理、司机跟踪等出行服务（仅中国大陆可用）。',
-    fields: [
-      {
-        name: 'apiKey',
-        label: '滴滴出行 API Key',
-        placeholder: '输入滴滴出行 API Key',
-        tooltip: 'https://mcp.didichuxing.com',
-        isPassword: true,
-      },
-    ],
-    extractValues: (settings) => ({
-      apiKey: settings.didiMcp?.apiKey ?? '',
-    }),
-    buildPatch: (values) => ({
-      didiMcp: { apiKey: values.apiKey?.trim() ?? '' },
-    }),
-  },
   'builtin.memory': {
     title: '记忆',
     description: '知识图谱持久化记忆。默认使用程序数据目录，可自定义图谱文件路径。',

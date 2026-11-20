@@ -4,7 +4,8 @@
 import { CollabRegistry } from '../collabRegistry';
 import type { CollabSessionSource } from '../sessionSource';
 import { defaultCollabSettings } from '../settingsCore';
-import type { CollabEntry } from '../types';
+import { COLLAB_MAX_FRAME_BYTES, type CollabEntry } from '../types';
+import { estimateJsonBytes } from '../queueCore';
 
 /** 可手动触发变化的假会话源 */
 interface FakeSource extends CollabSessionSource {
@@ -153,6 +154,34 @@ describe('CollabRegistry', () => {
     now += 100;
     expect(registry.sweep().endedRooms).toHaveLength(1);
     expect(registry.status(roomId, 'h1').ok).toBe(false);
+  });
+
+  it('大条目快照按字节预算分块，单帧不超过协议上限', () => {
+    const entries = Array.from({ length: 50 }, (_, index) => ({
+      id: `e${index}`,
+      kind: 'message',
+      content: 'x'.repeat(20_000),
+    }));
+    const source = createFakeSource(entries);
+    const registry = new CollabRegistry({ source });
+    const created = registry.createRoom({ hostId: 'h1', sessionId: 'thread-1' });
+    if (!created.ok) {
+      throw new Error('create failed');
+    }
+    const snapshots = created.value.frames.filter((frame) => frame.t === 'snapshot-chunk');
+    expect(snapshots.length).toBeGreaterThan(1);
+    for (const frame of snapshots) {
+      expect(estimateJsonBytes(frame)).toBeLessThanOrEqual(COLLAB_MAX_FRAME_BYTES);
+    }
+    const joined = registry.joinRoom({ roomId: created.value.room.roomId, guestId: 'g1' });
+    expect(joined.ok).toBe(true);
+    if (joined.ok) {
+      const joinedSnapshots = joined.value.frames.filter((frame) => frame.t === 'snapshot-chunk');
+      for (const frame of joinedSnapshots) {
+        expect(estimateJsonBytes(frame)).toBeLessThanOrEqual(COLLAB_MAX_FRAME_BYTES);
+      }
+    }
+    registry.dispose();
   });
 
   it('marks a guest for resync when its queue overflows', () => {

@@ -69,6 +69,32 @@ describe('reviveSubagentWithDeps', () => {
     expect(receivedModel).toBe('provider/model-1');
   });
 
+  it('provider 钉住随冷恢复重派回传', async () => {
+    let receivedPin: unknown;
+    await reviveSubagentWithDeps({
+      record: makeRecord({
+        providerPin: { providerKey: 'provider-a', vendorId: 'vendor-x', modelId: 'model-a' },
+      }),
+      deps: {
+        tools: {
+          TaskCreate: {
+            execute: async (input: Record<string, unknown>) => {
+              receivedPin = input.providerPin;
+              return 'task created: ta-2';
+            },
+          },
+        },
+        listTaskIds: () => ['ta-1'],
+        markResumed: async () => undefined,
+      },
+    });
+    expect(receivedPin).toEqual({
+      providerKey: 'provider-a',
+      vendorId: 'vendor-x',
+      modelId: 'model-a',
+    });
+  });
+
   it('记录缺省按调用模型时不额外传参', async () => {
     let receivedModel: unknown = 'sentinel';
     await reviveSubagentWithDeps({

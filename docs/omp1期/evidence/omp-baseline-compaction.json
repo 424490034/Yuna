@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T08:01:51.714Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794816102160-6aaa9e",
+    "workspaceRoot": "<path>",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "compaction",
+      "title": "长上下文压缩",
+      "status": "pass",
+      "durationMs": 9532,
+      "replyPreview": "已从模型上下文移除最旧的 1 条消息（原文仍可查看），保留最近 1 条；估算释放约 21701 tokens",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 27666,
+        "outputTokens": 2,
+        "cacheReadTokens": 4096,
+        "cacheWriteTokens": 0,
+        "totalTokens": 27668,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 4090,
+        "durationP95Ms": 4090,
+        "ttftP50Ms": 4085,
+        "ttftP95Ms": 4085,
+        "inputTokens": 27666,
+        "outputTokens": 2,
+        "cacheReadTokens": 4096,
+        "cacheWriteTokens": 0,
+        "hitRate": 14.81,
+        "tokensPerSecond": 0.49,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwiz5zqh_1",
+              "inputTokens": 27666,
+              "cacheReadTokens": 4096,
+              "cacheWriteTokens": 0,
+              "hitRate": 14.81,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 14.81,
+          "steadyStateHitRate": 14.81,
+          "steadyStateInputTokens": 27666,
+          "steadyStateCacheReadTokens": 4096
+        }
+      },
+      "toolCalls": {},
+      "thread": {
+        "turns": 1,
+        "inputTokens": 27666,
+        "cacheReadTokens": 4096,
+        "cacheWriteTokens": 0,
+        "hitRate": 14.81,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 1,
+      "failed": 0,
+      "inputTokens": 27666,
+      "outputTokens": 2,
+      "cacheReadTokens": 4096,
+      "cacheWriteTokens": 0,
+      "totalTokens": 27668,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 1,
+      "inputTokens": 27666,
+      "cacheReadTokens": 4096,
+      "cacheWriteTokens": 0,
+      "hitRate": 14.81,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 1,
+      "completed": 1,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 4090,
+      "durationP95Ms": 4090,
+      "ttftP50Ms": 4085,
+      "ttftP95Ms": 4085,
+      "inputTokens": 27666,
+      "outputTokens": 2,
+      "cacheReadTokens": 4096,
+      "cacheWriteTokens": 0,
+      "hitRate": 14.81,
+      "tokensPerSecond": 0.49,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwiz5zqh_1",
+            "inputTokens": 27666,
+            "cacheReadTokens": 4096,
+            "cacheWriteTokens": 0,
+            "hitRate": 14.81,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 1,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 14.81,
+        "steadyStateHitRate": 14.81,
+        "steadyStateInputTokens": 27666,
+        "steadyStateCacheReadTokens": 4096
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794816101235"
+  }
+}

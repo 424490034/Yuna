@@ -4,56 +4,10 @@
  * 全程注入 fake 发现/执行器/事件推送，不起真实子进程与子代理。
  */
 
-import {
-  getCleanseRunSnapshot,
-  startCleanseRun,
-  type CleanseRunSnapshot,
-  type CleanseServiceDeps,
-} from '../cleanseService';
+import { getCleanseRunSnapshot, startCleanseRun } from '../cleanseService';
+import { makeDeps, makeDiagnostic, waitForRun } from './helpers/cleanseServiceFixture';
 import type { CleanseDiagnostic, CleanseProgressEvent } from '../types';
-
-/** 构造诊断 */
-function makeDiagnostic(file: string, rule: string): CleanseDiagnostic {
-  return { checker: 'tsc', file, line: 1, rule, severity: 'error', message: `msg-${rule}`, language: 'typescript' };
-}
-
-/** 轮询等待快照进入终态（异步运行收尾） */
-async function waitForRun(runId: string): Promise<CleanseRunSnapshot> {
-  for (let i = 0; i < 50; i += 1) {
-    const snapshot = getCleanseRunSnapshot(runId);
-    if (snapshot && snapshot.status !== 'running') {
-      return snapshot;
-    }
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error('cleanse run not settled');
-}
-
-/** 构造注入依赖（事件/轮次记录外露便于断言） */
-function makeDeps(): CleanseServiceDeps & {
-  events: Array<Record<string, unknown>>;
-  discovered: number;
-} {
-  const events: Array<Record<string, unknown>> = [];
-  return {
-    events,
-    discovered: 0,
-    threadExists: () => true,
-    pushEvent: (payload) => {
-      events.push(payload);
-    },
-    discoverCheckers: async () => {
-      return [] as unknown as Awaited<ReturnType<NonNullable<CleanseServiceDeps['discoverCheckers']>>>;
-    },
-    buildExecutor: () => ({
-      run: async (batch) => ({ batchIndex: batch.index, success: true, output: '' }),
-    }),
-    buildVerifyRunner: () => ({
-      run: async () => [] as CleanseDiagnostic[],
-    }),
-  };
-}
-
+import type { CleanseDiscoveryResult } from '../cleanseTypes';
 describe('startCleanseRun 入参校验', () => {
   it('缺工作区根拒绝', async () => {
     const deps = makeDeps();
@@ -175,6 +129,34 @@ describe('startCleanseRun 端到端（注入 fake 循环）', () => {
     const snapshot = await waitForRun(res.runId ?? '');
     expect(snapshot.status).toBe('failed');
     expect(deps.events.some((event) => event.type === 'cleanse_failed')).toBe(true);
+  });
+});
+
+describe('startCleanseRun 缺失检查器提示', () => {
+  it('缺失检查器进入报告事件并写入会话文本（明确提示）', async () => {
+    const deps = makeDeps();
+    const appended: string[] = [];
+    deps.appendResult = (_threadId, text) => {
+      appended.push(text);
+    };
+    const skipped: CleanseDiscoveryResult = {
+      checkers: [],
+      skipped: [
+        { label: 'cargo clippy (.)', language: 'Rust', reason: 'executable not found: cargo' },
+      ],
+    };
+    deps.discoverSuite = async () => skipped;
+    const res = await startCleanseRun(deps, { workspaceRoot: 'D:/proj', threadId: 't-skip' });
+    expect(res.ok).toBe(true);
+    await waitForRun(res.runId ?? '');
+    const reportEvent = deps.events.find((event) => event.type === 'cleanse_report') as {
+      skipped?: Array<{ label: string; reason: string }>;
+    };
+    expect(reportEvent.skipped?.[0]?.label).toBe('cargo clippy (.)');
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).toContain('cargo clippy (.)');
+    expect(appended[0]).toContain('executable not found: cargo');
+    expect(getCleanseRunSnapshot(res.runId ?? '')?.skipped).toHaveLength(1);
   });
 });
 

@@ -38,6 +38,8 @@ interface ExtensionCaptureCardProps {
   onCopyPath: () => void;
   /** 打开扩展目录 */
   onOpenFolder: () => void;
+  /** 安装或更新扩展 */
+  onInstallExtension?: () => void;
   /** 准备标准清单 */
   onPrepareManifest?: (browser: ExtensionInstallBrowser) => void;
   /** 复制扩展 ID */
@@ -62,6 +64,7 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
     clients = [],
     onCopyPath,
     onOpenFolder,
+    onInstallExtension,
     onPrepareManifest,
     onCopyExtensionId,
     onApplyDetectedIds,
@@ -84,7 +87,7 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
       <Steps>
         <li>
           {t(
-            'Load the matching browser manifest from resources/download-extension.',
+            'Install the extension first, then load the prepared manifest from the extension directory.',
           )}
         </li>
         <li>
@@ -107,7 +110,25 @@ export const ExtensionCaptureCard: React.FC<ExtensionCaptureCardProps> = (
           <Mono>{info?.directory ?? '-'}</Mono>
         </Value>
       </InfoRow>
+      <Hint>
+        {available
+          ? t(
+              'If the extension was loaded from the old folder, reload it once from this directory.',
+            )
+          : t(
+              'Extension not installed yet. Click install to write the extension files.',
+            )}
+      </Hint>
       <Actions>
+        {onInstallExtension ? (
+          <DownloaderButton
+            variant="primary"
+            loading={pendingAction === 'install-extension'}
+            onClick={onInstallExtension}
+          >
+            {t('Install / update extension')}
+          </DownloaderButton>
+        ) : null}
         <DownloaderButton
           loading={pendingAction === 'copy-extension'}
           disabled={!info?.directory}

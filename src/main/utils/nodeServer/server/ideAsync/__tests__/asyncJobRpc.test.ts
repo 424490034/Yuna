@@ -43,6 +43,41 @@ describe('后台任务快照', () => {
     expect(result.ok).toBe(true);
     expect(result.jobs?.map((job) => job.id)).toEqual(['bg_1']);
   });
+
+  it('主进程任务快照带出已投递与待投递状态', async () => {
+    mockGetManager.mockReturnValue({
+      list: () => [
+        {
+          id: 'job_delivered',
+          threadId: 't1',
+          type: 'bash',
+          status: 'completed',
+          startTime: 100,
+          endTime: 200,
+          label: 'build',
+          delivered: true,
+          abortController: new AbortController(),
+        },
+        {
+          id: 'job_pending',
+          threadId: 't1',
+          type: 'bash',
+          status: 'completed',
+          startTime: 300,
+          endTime: 400,
+          label: 'test',
+          delivered: false,
+          abortController: new AbortController(),
+        },
+      ],
+      isDeliveryPending: (jobId: string) => jobId === 'job_pending',
+    });
+    const result = await handleAsyncJobRpc({ action: 'snapshot' });
+    expect(result.jobs?.map((job) => [job.id, job.delivered, job.deliveryPending])).toEqual([
+      ['job_pending', false, true],
+      ['job_delivered', true, false],
+    ]);
+  });
 });
 
 describe('后台任务取消', () => {

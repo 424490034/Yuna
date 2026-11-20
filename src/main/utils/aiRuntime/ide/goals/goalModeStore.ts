@@ -18,6 +18,14 @@ const GOALS_TABLE = 'goals';
 /** 参与新记账态查询的状态集合 */
 const ACTIVE_STATUSES: ReadonlyArray<GoalStatus> = ['active', 'budget-limited'];
 
+/** 可重挂状态集合（重启后恢复状态条、恢复与续跑入口） */
+const MOUNTABLE_STATUSES: ReadonlyArray<GoalStatus> = [
+  'active',
+  'budget-limited',
+  'paused',
+  'complete',
+];
+
 /** 旧枚举 → 新枚举一次性迁移映射 */
 const LEGACY_STATUS_MAP: Readonly<Record<string, GoalStatus>> = {
   registered: 'paused',
@@ -176,11 +184,18 @@ export async function upsertGoalState(
       page: 1,
       pageSize: 100,
     });
+    // info 中止为终态：清线程挂载并落 dropped，避免 /goal list 出现 paused 幽灵目标
+    const finishedAt = Date.now();
     for (const row of rows.list) {
       await KnexDatabase.updateSql({
         name: GOALS_TABLE,
         id: String(row.id),
-        data: { thread_id: null, status: 'paused', updated_at: Date.now() },
+        data: {
+          thread_id: null,
+          status: 'dropped',
+          updated_at: finishedAt,
+          finished_at: finishedAt,
+        },
       });
     }
     return;
@@ -198,23 +213,23 @@ export async function upsertGoalState(
 }
 
 /**
- * 查线程挂载的记账态 goal（active/budget-limited 优先返回）
+ * 查线程可重挂的 goal（active/budget-limited/paused/complete 最新返回）
  * @param threadId 线程 id
  */
 export async function findThreadGoalState(
   threadId: string,
 ): Promise<GoalModeState | null> {
   await ensureGoalModeSchema();
-  // info DAO 无 whereIn/orWhere 面：按线程取全部挂载行后内存过滤记账态（避免 status 多值 AND 歧义）
+  // info DAO 无 whereIn/orWhere 面：按线程取全部挂载行后内存过滤可重挂态（避免 status 多值 AND 歧义）
   const result = await KnexDatabase.getSql<Record<string, unknown>>({
     name: GOALS_TABLE,
     where: ['thread_id', threadId],
     orderBy: ['created_at', 'desc'],
     page: 1,
-    pageSize: 10,
+    pageSize: 20,
   });
   const hit = result.list.find((row) =>
-    ACTIVE_STATUSES.includes(String(row.status) as GoalStatus),
+    MOUNTABLE_STATUSES.includes(String(row.status) as GoalStatus),
   );
   return hit ? rowToModeState(hit) : null;
 }
@@ -253,25 +268,31 @@ export async function getGoalStateById(
 }
 
 /**
- * 列出全部记账态挂载行（goalBoot 恢复扫描数据源）
- * @returns 线程 id / 工作区键 / 模式态 三元组（仅 active/budget-limited）
+ * 列出全部可重挂行（goalBoot 恢复扫描数据源，每线程仅取最新一条）
+ * @returns 线程 id / 工作区键 / 模式态 三元组（active/budget-limited/paused/complete）
  */
-export async function listMountedActiveGoalStates(): Promise<
+export async function listMountedGoalStates(): Promise<
   Array<{ threadId: string; workspaceId: string; state: GoalModeState }>
 > {
   await ensureGoalModeSchema();
   const result = await KnexDatabase.getSql<Record<string, unknown>>({
     name: GOALS_TABLE,
+    orderBy: ['created_at', 'desc'],
     page: 1,
     pageSize: 1000,
   });
   const out: Array<{ threadId: string; workspaceId: string; state: GoalModeState }> = [];
+  const seenThreads = new Set<string>();
   for (const row of result.list) {
     const status = String(row.status);
     const threadId = row.thread_id === null || row.thread_id === undefined ? null : String(row.thread_id);
-    if (!threadId || !ACTIVE_STATUSES.includes(status as GoalStatus)) {
+    if (!threadId || seenThreads.has(threadId)) {
       continue;
     }
+    if (!MOUNTABLE_STATUSES.includes(status as GoalStatus)) {
+      continue;
+    }
+    seenThreads.add(threadId);
     out.push({
       threadId,
       workspaceId: String(row.workspace_id),

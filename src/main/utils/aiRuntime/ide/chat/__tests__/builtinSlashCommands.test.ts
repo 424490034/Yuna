@@ -74,4 +74,13 @@ describe('listBuiltinSlashCommands', () => {
       'transcribe',
     ]);
   });
+
+  it('暴露参数提示与子命令元数据', () => {
+    const list = listBuiltinSlashCommands();
+    const loop = list.find((item) => item.name === 'loop');
+    const compact = list.find((item) => item.name === 'compact');
+    expect(loop?.inlineHint).toContain('stop');
+    expect(loop?.subcommands?.map((item) => item.name)).toContain('stop');
+    expect(compact?.inlineHint).toContain('soft');
+  });
 });

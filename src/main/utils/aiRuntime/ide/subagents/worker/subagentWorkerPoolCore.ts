@@ -76,6 +76,26 @@ export interface SubagentWorkerPoolStats {
   crashed: number;
   /** 是否已关闭 */
   shutdown: boolean;
+  /** 当前未归还租约数（用于发现租约泄漏） */
+  activeLeases: number;
+  /** 配额已满而进入等待队列的 acquire 次数 */
+  queuedAcquires: number;
+  /** 排队累计时长（毫秒） */
+  queueWaitMsTotal: number;
+  /** 排队最长单次时长（毫秒） */
+  queueWaitMsMax: number;
+  /** 租约获取累计等待（毫秒；含建连与排队） */
+  leaseWaitMsTotal: number;
+  /** 租约获取最长等待（毫秒） */
+  leaseWaitMsMax: number;
+  /** 复用已存在 worker 交付租约次数 */
+  reused: number;
+  /** worker 复用率（reused / (reused + created)，无交付时为 0） */
+  reuseRate: number;
+  /** 空闲超时回收的 worker 数 */
+  idleReclaimed: number;
+  /** 发现不健康 worker 并跳过复用的次数 */
+  healthFailures: number;
 }
 
 /** acquire 排队/启动等待超时（缺省 10 秒） */
@@ -117,6 +137,10 @@ interface WorkerRecord {
   detachPoolExit: () => void;
   /** 当前租约的退出监听 */
   leaseExitHandlers: Set<(reason: string) => void>;
+  /** 是否已服务过租约（用于区分首次使用与复用） */
+  hasServed: boolean;
+  /** 不健康状态是否已计入健康失败（避免重复计数） */
+  healthFailureCounted: boolean;
 }
 
 /** 等待中的 acquire */
@@ -127,6 +151,10 @@ interface WaitingAcquire {
   reject(error: Error): void;
   /** 是否已结算（超时后迟到的创建结果直接丢弃） */
   settled: boolean;
+  /** acquire 发起时刻（租约等待起点） */
+  startedAt: number;
+  /** 进入排队队列时刻（未排队为空） */
+  enqueuedAt?: number;
   /** 等待超时定时器 */
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -143,6 +171,15 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
   let crashed = 0;
   let shuttingDown = false;
   let shutdownReason = 'pool shutdown';
+  let activeLeases = 0;
+  let queuedAcquires = 0;
+  let queueWaitMsTotal = 0;
+  let queueWaitMsMax = 0;
+  let leaseWaitMsTotal = 0;
+  let leaseWaitMsMax = 0;
+  let reused = 0;
+  let idleReclaimed = 0;
+  let healthFailures = 0;
 
   /** 清空等待者超时定时器 */
   const clearWaiterTimer = (waiter: WaitingAcquire): void => {
@@ -152,7 +189,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
     }
   };
 
-  /** 成功结算等待者（幂等，先清定时器再 resolve） */
+  /** 成功结算等待者（幂等，先清定时器再 resolve，并登记等待指标） */
   const resolveWaiter = (waiter: WaitingAcquire, lease: SubagentWorkerLease): void => {
     if (waiter.settled) {
       lease.release();
@@ -160,6 +197,16 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
     }
     waiter.settled = true;
     clearWaiterTimer(waiter);
+    const now = Date.now();
+    // info 租约等待从 acquire 发起到交付为止，包含排队与 worker 建连耗时
+    const leaseWaitMs = Math.max(0, now - waiter.startedAt);
+    leaseWaitMsTotal += leaseWaitMs;
+    leaseWaitMsMax = Math.max(leaseWaitMsMax, leaseWaitMs);
+    if (waiter.enqueuedAt !== undefined) {
+      const queueWaitMs = Math.max(0, now - waiter.enqueuedAt);
+      queueWaitMsTotal += queueWaitMs;
+      queueWaitMsMax = Math.max(queueWaitMsMax, queueWaitMs);
+    }
     waiter.resolve(lease);
   };
 
@@ -186,6 +233,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       if (record.busy || record.dead || shuttingDown) {
         return;
       }
+      idleReclaimed += 1;
       forget(record);
       void record.handle.terminate(
         record.handle.isHealthy() ? 'idle-timeout' : 'worker 不健康',
@@ -216,6 +264,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       void reason;
     };
     record.leaseExitHandlers.add(exitHandler);
+    activeLeases += 1;
     const lease: SubagentWorkerLease = {
       workerId: record.handle.id,
       call<T>(method: string, ...args: unknown[]): Promise<T> {
@@ -266,6 +315,7 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
           return;
         }
         released = true;
+        activeLeases = Math.max(0, activeLeases - 1);
         record.leaseExitHandlers.delete(exitHandler);
         for (const detach of eventDetachers) {
           detach();
@@ -302,14 +352,27 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
       record.idleTimer = undefined;
     }
     record.busy = true;
+    // info 已服务过的空闲 worker 再次交付记为复用，首次交付不计复用
+    if (record.hasServed) {
+      reused += 1;
+    }
+    record.hasServed = true;
     resolveWaiter(waiter, createLease(record));
   };
 
   /** 寻找空闲且健康的 worker（启动超时/退出的 host 永不复用） */
   const findIdle = (): WorkerRecord | undefined => {
     for (const record of workers.values()) {
-      if (!record.busy && !record.dead && record.handle.isHealthy()) {
+      if (record.busy || record.dead) {
+        continue;
+      }
+      if (record.handle.isHealthy()) {
         return record;
+      }
+      // info 不健康 worker 不再复用；同一 worker 只计一次，便于发现反复失败的宿主
+      if (!record.healthFailureCounted) {
+        record.healthFailureCounted = true;
+        healthFailures += 1;
       }
     }
     return undefined;
@@ -339,6 +402,8 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         draining: false,
         detachPoolExit: () => undefined,
         leaseExitHandlers: new Set(),
+        hasServed: false,
+        healthFailureCounted: false,
       };
       workers.set(handle.id, record);
       record.detachPoolExit = handle.onExit((reason) => onWorkerExit(record, reason));
@@ -402,7 +467,12 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         );
       }
       return new Promise((resolve, reject) => {
-        const waiter: WaitingAcquire = { resolve, reject, settled: false };
+        const waiter: WaitingAcquire = {
+          resolve,
+          reject,
+          settled: false,
+          startedAt: Date.now(),
+        };
         // info 排队/启动都纳入统一等待超时，worker 卡死时调用方可确定回退
         waiter.timer = setTimeout(() => {
           rejectWaiter(
@@ -424,6 +494,9 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
           void spawnFor(waiter);
           return;
         }
+        // info 仅容量已满进入队列时记录排队指标；等待起点用于区分排队与建连耗时
+        waiter.enqueuedAt = Date.now();
+        queuedAcquires += 1;
         waiting.push(waiter);
       });
     },
@@ -443,6 +516,16 @@ export function createSubagentWorkerPool(options: SubagentWorkerPoolOptions): Su
         created,
         crashed,
         shutdown: shuttingDown,
+        activeLeases,
+        queuedAcquires,
+        queueWaitMsTotal,
+        queueWaitMsMax,
+        leaseWaitMsTotal,
+        leaseWaitMsMax,
+        reused,
+        reuseRate: reused + created > 0 ? reused / (reused + created) : 0,
+        idleReclaimed,
+        healthFailures,
       };
     },
     async shutdown(reason = 'pool shutdown'): Promise<void> {

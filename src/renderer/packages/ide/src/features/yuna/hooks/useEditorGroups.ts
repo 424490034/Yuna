@@ -1,4 +1,4 @@
-/**
+﻿/**
  * useEditorGroupsCore：编辑器分组服务（状态 owner）。
  * 持有分组列表（每组 tabIds/activeTabId/mru）+ 活动组 id；tab 对象池由外部
  * （useEditorTabs 的 openTabs）持有，本服务仅按 id 引用池记录。
@@ -12,23 +12,26 @@ import { applyEditorLayout, collectLeafIds, type EditorPartLayout } from '../com
 import type { UseGridLayoutApi } from '../components/editor/grid/useGridLayout';
 import { clearEditorViewStatesForGroup } from '../utils/monacoModelRegistry';
 import type { EditorTab } from '../components/editor/EditorTabBar';
+import type { EditorGroupModel } from './editorGroupStickySelectionModel';
+import { computeStickyCloseCleanup, normalizeStickyTabIds } from './editorGroupStickySelectionModel';
+import { useGroupStickySelection } from './useGroupStickySelection';
 
 /** 初始组 id（与 grid 初始叶 id 一致） */
 export const INITIAL_GROUP_ID = 'g1';
 
-/** 分组模型：组内 tab 引用序列 + 活动编辑器 + 最近使用栈 + 预览/固定标记 */
-export interface EditorGroupModel {
-	id: string;
-	tabIds: string[];
-	activeTabId: string | null;
-	mru: string[];
-	/** 组内预览态 tab id（null=无预览；enablePreview 开启时新开替换预览） */
-	previewTabId?: string | null;
-	/** 组内 pinned tab id 集合（排序置顶、不被预览替换、批量关闭保留） */
-	pinnedTabIds?: string[];
-	/** 组锁定：锁定组不接收新打开的编辑器（打开路由回落第一个未锁定组，全锁定时新建组） */
-	locked?: boolean;
-}
+/**
+ * sticky/多选模型纯函数集外置于 editorGroupStickySelectionModel.ts；此处转发保持既有 import 兼容
+ */
+export type { EditorGroupModel } from './editorGroupStickySelectionModel';
+export {
+	computeStickyMoveAdjust,
+	normalizeStickyTabIds,
+	computeStickyCloseCleanup,
+	computeToggleSelection,
+	computeRangeSelection,
+	computeUnselectEditor,
+	shouldClearSelectionOnMouseUp,
+} from './editorGroupStickySelectionModel';
 
 /** 组操作选项 */
 export interface AddGroupOpts {
@@ -327,6 +330,10 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		);
 	}, [setGroups]);
 
+	// info 钉住区/多选动作经拆分 hook 注入（同 setGroups 作用域，模型纯函数外置）
+	const stickySelection = useGroupStickySelection({ setGroups, groups: groupsRef.current });
+	const { stickTab, unstickTab } = stickySelection;
+
 	/** 组锁定开关（锁定组不接收新打开的编辑器；勾选态经组模型 locked 呈现） */
 	const toggleGroupLock = useCallback((groupId: string) => {
 		setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g)));
@@ -353,7 +360,24 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 				// 活动回退限定组内剩余成员：mru 悬空残留不得成为 activeTabId（幽灵编辑器防御）
 				const activeTabId =
 					g.activeTabId === tabId ? (mru.find((t) => tabIds.includes(t)) ?? null) : g.activeTabId;
-				return { ...g, tabIds, mru, activeTabId };
+				// sticky/pinned/多选集合同步回收被关闭成员（钉住区索引收缩，多选残留引用剔除）
+				const stickyTabIds = computeStickyCloseCleanup(g.stickyTabIds ?? [], tabId);
+				const pinnedTabIds = (g.pinnedTabIds ?? []).filter((t) => t !== tabId);
+				const selectedTabIds = (g.selectedTabIds ?? []).filter((t) => t !== tabId);
+				return {
+					...g,
+					tabIds,
+					mru,
+					activeTabId,
+					stickyTabIds,
+					pinnedTabIds,
+					selectedTabIds:
+						selectedTabIds.length > 1
+							? selectedTabIds
+							: activeTabId != null
+								? [activeTabId]
+								: [],
+				};
 			});
 			const finalGroups = willDropGroup ? next.filter((g) => g.id !== groupId) : next;
 			commitGroups(finalGroups);
@@ -422,7 +446,7 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		);
 	}, [setGroups]);
 
-	/** 激活某组某编辑器（含组焦点切换，登记组级 MRU） */
+	/** 激活某组某编辑器（含组焦点切换，登记组级 MRU；激活收敛多选为单选） */
 	const setActiveEditor = useCallback(
 		(groupId: string, tabId: string) => {
 			// info 立即同步焦点 ref（同 activateGroup：批内后续写入依赖最新焦点组）
@@ -432,7 +456,13 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 			setGroups((prev) =>
 				prev.map((g) => {
 					if (g.id !== groupId || !g.tabIds.includes(tabId)) return g;
-					return { ...g, activeTabId: tabId, mru: [tabId, ...g.mru.filter((t) => t !== tabId)] };
+					return {
+						...g,
+						activeTabId: tabId,
+						mru: [tabId, ...g.mru.filter((t) => t !== tabId)],
+						// 激活动作清除多选（官方：普通点击激活收敛为单选；selection 首位=active）
+						selectedTabIds: [tabId],
+					};
 				})
 			);
 		},
@@ -513,15 +543,33 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		gridRef.current.replaceRoot(null);
 	}, [commitGroups]);
 
-	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组）。
+	/** 恢复持久化组状态（布局恢复路径：整体替换组列表与活动组；v2 扩展字段同步灌入）。
 	 *  info 新组 id 序号下限同步为「恢复组 id 数字最大值+1」，防刷新恢复后拆分新建组 id 与既有叶冲突（叶重复导致 grid 错位） */
 	const restoreGroups = useCallback(
 		(
-			restored: Array<{ id: string; tabIds: string[]; activeTabId: string | null; mru: string[] }>,
+			restored: Array<{
+				id: string;
+				tabIds: string[];
+				activeTabId: string | null;
+				mru: string[];
+				previewTabId?: string | null;
+				pinnedTabIds?: string[];
+				stickyTabIds?: string[];
+				locked?: boolean;
+			}>,
 			activeId: string
 		) => {
 			setGroups(() =>
-				restored.map((g) => ({ id: g.id, tabIds: [...g.tabIds], activeTabId: g.activeTabId, mru: [...g.mru] }))
+				restored.map((g) => ({
+					id: g.id,
+					tabIds: [...g.tabIds],
+					activeTabId: g.activeTabId,
+					mru: [...g.mru],
+					previewTabId: g.previewTabId ?? null,
+					pinnedTabIds: [...(g.pinnedTabIds ?? [])],
+					stickyTabIds: normalizeStickyTabIds(g.stickyTabIds ?? [], g.tabIds),
+					locked: g.locked === true,
+				}))
 			);
 			// info 活动组防御：持久化快照可能携带已销毁组 id（历史悬空残留），不在恢复列表则回退首组
 			const effectiveActiveId = restored.some((g) => g.id === activeId) ? activeId : restored[0]?.id ?? INITIAL_GROUP_ID;
@@ -662,6 +710,13 @@ export function useEditorGroupsCore({ openTabs, grid, closeEmptyGroups = true }:
 		keepEditor,
 		pinTab,
 		unpinTab,
+		stickTab,
+		unstickTab,
+		getSelection: stickySelection.getSelection,
+		toggleSelection: stickySelection.toggleSelection,
+		rangeSelection: stickySelection.rangeSelection,
+		unselectTab: stickySelection.unselectTab,
+		clearSelection: stickySelection.clearSelection,
 		toggleGroupLock,
 		addGroup,
 		removeGroup,

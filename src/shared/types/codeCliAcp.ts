@@ -23,6 +23,31 @@ export interface CodeCliAcpBinding {
   yoloAutoAnswer?: boolean;
 }
 
+// info ACP MCP server 声明（随 session/new / session/load 下发）
+export type AcpMcpServer =
+  | {
+      // info server 名称
+      name: string;
+      // info 本地进程传输
+      type: 'stdio';
+      // info 可执行命令
+      command: string;
+      // info 命令参数
+      args: string[];
+      // info 环境变量
+      env?: Record<string, string>;
+    }
+  | {
+      // info server 名称
+      name: string;
+      // info 远程传输
+      type: 'http' | 'sse';
+      // info 服务地址
+      url: string;
+      // info 请求头
+      headers?: Record<string, string>;
+    };
+
 // info ACP 会话状态机：idle 未建连 / connecting 握手中 / active 已连接 / suspending 挂起执行中
 // info dormant 已挂起（进程已杀 sid 保留）/ recovering 意外退出自动重启窗口 / error 失败态
 export type AcpSessionState =
@@ -144,6 +169,98 @@ export interface PendingPermission {
   epoch: number;
 }
 
+// info elicitation 字段值（表单单项）
+export type AcpElicitationValue = string | number | boolean | string[];
+
+// info elicitation 字段（form 投影后）
+export interface AcpElicitationField {
+  // info 字段名（schema property 名）
+  name: string;
+  // info 展示标题
+  title: string;
+  // info 字段类型
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'array';
+  // info 补充说明
+  description?: string;
+  // info 是否必填
+  required: boolean;
+  // info 默认值
+  defaultValue?: AcpElicitationValue;
+  // info 枚举候选
+  options?: { value: string; title: string }[];
+  // info 数组最多选择数
+  maxItems?: number;
+  // info 数组最少选择数
+  minItems?: number;
+  // info 是否为“其他”自由输入字段（`<name>__other`）
+  other: boolean;
+}
+
+// info elicitation 表单（去重后）
+export interface AcpElicitationForm {
+  // info 已去重的提示文案
+  message: string;
+  // info 去重后的字段列表
+  fields: AcpElicitationField[];
+  // info 去重后的必填字段名
+  required: string[];
+  // info 去重后的 JSON Schema
+  schema: Record<string, unknown>;
+}
+
+// info elicitation 响应动作
+export type AcpElicitationAction = 'accept' | 'decline' | 'cancel';
+
+// info elicitation 响应载荷
+export interface AcpElicitationResponsePayload {
+  // info 用户动作
+  action: AcpElicitationAction;
+  // info 接受时的字段值
+  content?: Record<string, AcpElicitationValue>;
+}
+
+// info 等待用户填写的 elicitation（可恢复：切回会话从主进程拉取重建表单）
+export interface PendingElicitation {
+  // info 请求 id（JSON-RPC id）
+  requestId: string;
+  // info 表单投影
+  form: AcpElicitationForm;
+  // info 初始值（默认值，超时无变更判定依据）
+  initialValues: Record<string, AcpElicitationValue>;
+  // info 创建时间（epoch ms）
+  createdAt: number;
+  // info 超时截止时间（epoch ms）
+  deadline: number;
+}
+
+// info usage 成本（CLI 上报的会话累计金额）
+export interface AcpUsageCostInfo {
+  // info 金额
+  amount: number;
+  // info 币种（ISO 4217）
+  currency: string;
+}
+
+// info 会话用量上报（简形状 used/size 与富形状 token 分腿/累计成本兼容）
+export interface AcpUsageReport {
+  // info 上下文已用 token
+  used?: number;
+  // info 上下文窗口 token
+  total?: number;
+  // info 累计输入 token
+  inputTokens?: number;
+  // info 累计输出 token
+  outputTokens?: number;
+  // info 累计缓存读取 token
+  cacheReadTokens?: number;
+  // info 累计缓存写入 token
+  cacheWriteTokens?: number;
+  // info 累计总 token
+  totalTokens?: number;
+  // info 会话累计成本
+  cost?: AcpUsageCostInfo;
+}
+
 // info 工具调用内容块：正文或 diff（文件编辑展示）
 export type AcpToolCallContent =
   | { type: 'content'; text: string }
@@ -197,7 +314,7 @@ export type NormalizedAcpUpdate =
       kind: 'config_sync';
       model?: string;
       mode?: string;
-      usage?: { used?: number; total?: number };
+      usage?: AcpUsageReport;
       // info YOLO 开关态回推（T26：setConfig 变更后同步渲染层展示）
       yoloAutoAnswer?: boolean;
     }
@@ -240,7 +357,13 @@ export type AcpLifecycleEvent =
   | { kind: 'state_change'; state: AcpSessionState; errorKind?: AcpErrorKind; message?: string }
   | { kind: 'session_assigned'; acpSessionId: string }
   | { kind: 'session_reassigned'; oldSessionId: string; newSessionId: string }
+  // info /session delete 完成（渲染层清空本地消息并停留在懒后继线程）
+  | { kind: 'session_deleted' }
   | { kind: 'permission_pending'; list: PendingPermission[] }
+  // info elicitation 表单待填写（全量同步；空列表表示已全部关闭）
+  | { kind: 'elicitation_pending'; list: PendingElicitation[] }
+  // info elicitation 关闭（用户提交/超时/取消后收敛渲染层卡片）
+  | { kind: 'elicitation_closed'; requestId: string }
   | { kind: 'queue_sync'; items: { id: string; text: string }[] }
   // info 回合终结（正文已落库；渲染层收敛等待态并从消息存储恢复历史）
   | { kind: 'turn_finished'; error?: string }

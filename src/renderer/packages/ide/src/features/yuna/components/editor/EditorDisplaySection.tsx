@@ -1,9 +1,11 @@
 /**
- * EditorDisplaySection — 编辑器设置「显示」分区（行号、小地图、粘性滚动等）。
+ * EditorDisplaySection — 编辑器设置「显示」分区（行号、小地图、粘性滚动、面包屑等）。
  */
 
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
+import { useBreadcrumbSettings } from '../../hooks/useBreadcrumbSettings';
+import type { BreadcrumbDisplayMode } from '../../utils/breadcrumbSettings';
 import type { EditorSettings } from './EditorSettingsPanel';
 
 /** 分区入参 */
@@ -14,12 +16,87 @@ type Props = {
 	onPatch: (patch: Partial<EditorSettings>) => void;
 };
 
+/** 面包屑三态选项（官方 on/off/last 枚举） */
+const BREADCRUMB_MODE_OPTIONS: Array<{ value: BreadcrumbDisplayMode; labelKey: string }> = [
+	{ value: 'on', labelKey: 'editorSettings.breadcrumbModeOn' },
+	{ value: 'off', labelKey: 'editorSettings.breadcrumbModeOff' },
+	{ value: 'last', labelKey: 'editorSettings.breadcrumbModeLast' },
+];
+
 export function EditorDisplaySection({ value: v, onPatch }: Props) {
 	const { t } = useI18n();
+	// 面包屑配置流（独立持久化键；官方 breadcrumbs.filePath/symbolPath/icons 三项）
+	const breadcrumb = useBreadcrumbSettings();
 
 	return (
 		<section className="ref-settings-agent-section" aria-labelledby="editor-display-h">
 			<h2 id="editor-display-h" className="ref-settings-agent-section-title">{t('editorSettings.display')}</h2>
+
+			<div className="ref-settings-agent-card">
+				<div className="ref-settings-agent-card-row">
+					<div>
+						<div className="ref-settings-agent-card-title">{t('editorSettings.breadcrumbsEnabled')}</div>
+						<p className="ref-settings-agent-card-desc">{t('editorSettings.breadcrumbsEnabledDesc')}</p>
+					</div>
+					<button
+						type="button"
+						className={`ref-settings-toggle ${v.breadcrumbsEnabled ? 'is-on' : ''}`}
+						role="switch"
+						aria-checked={v.breadcrumbsEnabled}
+						onClick={() => onPatch({ breadcrumbsEnabled: !v.breadcrumbsEnabled })}
+					>
+						<span className="ref-settings-toggle-knob" />
+					</button>
+				</div>
+			</div>
+
+			{v.breadcrumbsEnabled ? (
+				<>
+					<label className="ref-settings-field ref-settings-field--compact">
+						<span>{t('editorSettings.breadcrumbFilePath')}</span>
+						<VoidSelect
+							ariaLabel={t('editorSettings.breadcrumbFilePath')}
+							value={breadcrumb.settings.filePath}
+							onChange={(s) => breadcrumb.patch({ filePath: s as BreadcrumbDisplayMode })}
+							options={BREADCRUMB_MODE_OPTIONS.map((opt) => ({
+								value: opt.value,
+								label: t(opt.labelKey),
+							}))}
+						/>
+					</label>
+
+					<label className="ref-settings-field ref-settings-field--compact">
+						<span>{t('editorSettings.breadcrumbSymbolPath')}</span>
+						<VoidSelect
+							ariaLabel={t('editorSettings.breadcrumbSymbolPath')}
+							value={breadcrumb.settings.symbolPath}
+							onChange={(s) => breadcrumb.patch({ symbolPath: s as BreadcrumbDisplayMode })}
+							options={BREADCRUMB_MODE_OPTIONS.map((opt) => ({
+								value: opt.value,
+								label: t(opt.labelKey),
+							}))}
+						/>
+					</label>
+
+					<div className="ref-settings-agent-card">
+						<div className="ref-settings-agent-card-row">
+							<div>
+								<div className="ref-settings-agent-card-title">{t('editorSettings.breadcrumbIcons')}</div>
+								<p className="ref-settings-agent-card-desc">{t('editorSettings.breadcrumbIconsDesc')}</p>
+							</div>
+							<button
+								type="button"
+								className={`ref-settings-toggle ${breadcrumb.settings.icons ? 'is-on' : ''}`}
+								role="switch"
+								aria-checked={breadcrumb.settings.icons}
+								onClick={() => breadcrumb.patch({ icons: !breadcrumb.settings.icons })}
+							>
+								<span className="ref-settings-toggle-knob" />
+							</button>
+						</div>
+					</div>
+				</>
+			) : null}
 
 			<label className="ref-settings-field ref-settings-field--compact">
 				<span>{t('editorSettings.lineNumbers')}</span>

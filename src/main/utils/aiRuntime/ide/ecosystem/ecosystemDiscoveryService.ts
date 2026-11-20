@@ -7,8 +7,6 @@
  * - 结果按工作区缓存，面板刷新或文件变更时显式失效。
  */
 
-import os from 'node:os';
-import path from 'node:path';
 import { YUNA_BUILTIN_SLASH_COMMANDS } from '../../../../../shared/ai/agentSlashCommands';
 import type { CapabilitySourceOverrides } from '../../../../../shared/ide/capabilitySources';
 import type { SkillProviderOverrides } from '../../../../../shared/ide/skillProviders';
@@ -17,6 +15,7 @@ import { getSystemPresetSkills } from '../../skills/systemSkillSources';
 import {
   buildDiscoveryCacheKey,
   isDiscoveryItemDisabled,
+  isDiscoverySourceDisabled,
 } from './ecosystemProviderFilterCore';
 import {
   dedupeEcosystemItems,
@@ -26,9 +25,14 @@ import {
   type EcosystemScanSource,
 } from './ecosystemScanCore';
 import {
+  isEquivalentDiscoveredItem,
+  type DedupeOptions,
+} from '../plugins/ecosystemDiscoveryCore';
+import {
   buildEcosystemSummary,
   type EcosystemDiscoverySummary,
 } from './ecosystemSummaryCore';
+import { createEcosystemScanSources } from './ecosystemScanSources';
 
 /** 发现缓存时长（毫秒） */
 export const ECOSYSTEM_DISCOVERY_TTL_MS = 15_000;
@@ -43,6 +47,12 @@ export interface EcosystemDiscoverySnapshot {
   items: EcosystemItem[];
   /** 停用来源条目（不占同名键，供排查） */
   disabled: EcosystemItem[];
+  /** 预过滤条目（能力源整体关闭，不占同名键） */
+  filtered: EcosystemItem[];
+  /** 被抑制条目（隐藏技能，占同名键但不注入） */
+  suppressed: EcosystemItem[];
+  /** 等效遮挡条目（同一文件跨来源别名） */
+  equivalentShadowed: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: EcosystemScanResult['duplicates'];
   /** 来源统计 */
@@ -61,55 +71,19 @@ export interface DiscoverEcosystemOptions {
   providerOverrides?: SkillProviderOverrides;
   /** 能力源启停覆盖（缺省全部启用） */
   capabilityOverrides?: CapabilitySourceOverrides;
+  /** 去重前完全剔除判定（不占用同名键） */
+  filterItem?: (item: EcosystemItem) => boolean;
+  /** 剔除但占用同名键判定（不存活、不做等价遮蔽） */
+  suppressItem?: (item: EcosystemItem) => boolean;
+  /** 跨键等价判定（不同名称视为同一资源） */
+  equivalentItem?: (left: EcosystemItem, right: EcosystemItem) => boolean;
 }
 
 /** 模块级缓存 */
 let cache: { key: string; at: number; snapshot: EcosystemDiscoverySnapshot } | null = null;
 
-/**
- * 构造磁盘扫描来源
- *
- * @param workspaceRoot 工作区根（null 时仅用户级）
- * @returns 来源目录集合
- */
-export function createEcosystemScanSources(workspaceRoot: string | null): EcosystemScanSource[] {
-  const home = os.homedir();
-  const sources: EcosystemScanSource[] = [
-    {
-      source: 'user',
-      provider: 'user',
-      skillsRoot: path.join(home, '.yuna', 'skills'),
-      commandsRoot: path.join(home, '.yuna', 'commands'),
-    },
-    // info 兼容其他生态：用户级 .claude 技能/命令/代理
-    {
-      source: 'user',
-      provider: 'claude',
-      skillsRoot: path.join(home, '.claude', 'skills'),
-      commandsRoot: path.join(home, '.claude', 'commands'),
-      agentsRoot: path.join(home, '.claude', 'agents'),
-    },
-  ];
-  if (workspaceRoot?.trim()) {
-    const root = path.resolve(workspaceRoot);
-    sources.push({
-      source: 'project',
-      provider: 'workspace',
-      skillsRoot: path.join(root, '.yuna', 'skills'),
-      commandsRoot: path.join(root, '.yuna', 'commands'),
-      agentsRoot: path.join(root, '.yuna', 'agents'),
-    });
-    // info 兼容其他生态：项目级 .claude 技能/命令/代理
-    sources.push({
-      source: 'project',
-      provider: 'claude',
-      skillsRoot: path.join(root, '.claude', 'skills'),
-      commandsRoot: path.join(root, '.claude', 'commands'),
-      agentsRoot: path.join(root, '.claude', 'agents'),
-    });
-  }
-  return sources;
-}
+// info 扫描来源目录拆分到独立文件，服务层与测试共用同一入口
+export { createEcosystemScanSources };
 
 /**
  * 构造内置条目（平台命令 + 系统预设技能）
@@ -204,26 +178,44 @@ export async function discoverEcosystem(
   }
   const isItemDisabled = (item: EcosystemItem): boolean =>
     isDiscoveryItemDisabled(item, providerOverrides, capabilityOverrides);
+  const dedupeOptions: DedupeOptions = {
+    isItemDisabled,
+    // info 技能停用走 isItemDisabled 保留登记；命令/代理/插件的能力源关闭直接剔除
+    filter: (item) =>
+      (item.kind !== 'skill' &&
+        isDiscoverySourceDisabled(item as EcosystemItem, capabilityOverrides)) ||
+      options?.filterItem?.(item) === true,
+    // info 隐藏技能与显式 suppressItem 都占同名键但不注入
+    suppress: (item) =>
+      (item.kind === 'skill' && item.hide === true) ||
+      options?.suppressItem?.(item) === true,
+    equivalent: options?.equivalentItem ?? isEquivalentDiscoveredItem,
+  };
   const scanned = scanEcosystem(
     options?.sourcesOverride ?? createEcosystemScanSources(workspaceRoot),
-    { isItemDisabled },
+    dedupeOptions,
   );
   const plugin = await createPluginItems(workspaceRoot);
-  // info 回收扫描阶段被来源优先级遮挡的候选，统一按 provider 口径重算冲突
+  // info 回收扫描阶段被来源优先级遮挡或被 suppress 占键的候选，统一按 provider 口径重算冲突
   const scannedCandidates = [
     ...scanned.items,
     ...scanned.duplicates.flatMap((duplicate) => duplicate.dropped),
     ...scanned.disabled,
+    ...scanned.suppressed,
+    ...(scanned.filtered ?? []),
   ];
   const merged = dedupeEcosystemItems(
     [...scannedCandidates, ...plugin.items, ...createBuiltinItems()],
-    { isItemDisabled },
+    dedupeOptions,
   );
   const snapshot: EcosystemDiscoverySnapshot = {
     workspaceRoot,
     scannedAt: Date.now(),
     items: merged.items,
     disabled: merged.disabled,
+    filtered: merged.filtered ?? [],
+    suppressed: merged.suppressed,
+    equivalentShadowed: merged.equivalentShadowed ?? [],
     duplicates: merged.duplicates,
     summary: buildEcosystemSummary(merged.items),
     errors: [...scanned.errors, ...plugin.errors],

@@ -11,8 +11,13 @@ import {
 } from '../utils/webFetchUtils';
 import { detectBotWall } from './botWallCore';
 import { createBotWallError } from './botWallError';
+import { renderHtmlWithBrowser } from '../../websearch/jsRenderHost';
 import { extractWithReaderChain } from './readerPipeline';
-import type { ReaderAttempt, ReaderMethod } from './readerChainCore';
+import {
+  REMOTE_READER_MAX_MS,
+  type ReaderAttempt,
+  type ReaderMethod,
+} from './readerChainCore';
 import {
   DEFAULT_CACHE_TTL_MINUTES,
   DEFAULT_TIMEOUT_SECONDS,
@@ -473,6 +478,8 @@ export async function fetchFirecrawlContent(params: {
   proxy: 'auto' | 'basic' | 'stealth';
   storeInCache: boolean;
   timeoutSeconds: number;
+  // 上层预算中止信号（用于远端超时有界）
+  signal?: AbortSignal;
 }): Promise<{
   text: string;
   title?: string;
@@ -503,7 +510,7 @@ export async function fetchFirecrawlContent(params: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(body),
-          signal: withTimeout(undefined, params.timeoutSeconds * 1000),
+          signal: withTimeout(params.signal, params.timeoutSeconds * 1000),
         });
 
         const payload = (await res.json()) as {
@@ -550,6 +557,8 @@ export async function fetchFirecrawlContent(params: {
         minDelayMs: 500,
         maxDelayMs: 10000,
         jitter: 0.1,
+        // 预算中止后不再重试，避免拖长远端超时
+        shouldRetry: () => !params.signal?.aborted,
         onRetry: (info) => {
           aiToolLogger.debug(
             `[web-fetch] Firecrawl retry attempt ${info.attempt}/${info.maxAttempts} after ${info.delayMs}ms, error: ${info.err instanceof Error ? info.err.message : String(info.err)}`,
@@ -575,7 +584,11 @@ function toFirecrawlContentParams(
     maxAgeMs: params.firecrawlMaxAgeMs,
     proxy: params.firecrawlProxy,
     storeInCache: params.firecrawlStoreInCache,
-    timeoutSeconds: params.firecrawlTimeoutSeconds,
+    // 远端单次预算封顶，避免挂起端点耗尽整条 reader 链
+    timeoutSeconds: Math.min(
+      params.firecrawlTimeoutSeconds,
+      REMOTE_READER_MAX_MS / 1000,
+    ),
   };
 }
 
@@ -754,6 +767,40 @@ async function runWebFetch(
         body: rawDetail,
       });
       if (wall.blocked) {
+        const rendered = await tryBrowserFetchFallback({
+          url: finalUrl,
+          timeoutMs: params.timeoutSeconds * 1000,
+          extractMode: params.extractMode,
+        });
+        if (rendered) {
+          const sliced = sliceUrlBody(rendered.text, params.selector);
+          const wrapped = wrapWebFetchContent(sliced.text, params.maxChars);
+          const payload = {
+            url: params.url,
+            finalUrl: rendered.finalUrl,
+            status: 200,
+            contentType: 'text/html',
+            title: rendered.title ? wrapWebFetchField(rendered.title) : undefined,
+            extractMode: params.extractMode,
+            extractor: 'browser',
+            ...(params.selector.kind !== 'none' ? { readSelector: params.selector } : {}),
+            ...(params.selector.kind === 'lines' || params.selector.kind === 'tail'
+              ? { selectedLines: sliced.selectedLines }
+              : {}),
+            ...(rendered.readerAttempts ? { readerAttempts: rendered.readerAttempts } : {}),
+            externalContent: { untrusted: true, source: 'web_fetch', wrapped: true },
+            truncated: wrapped.truncated,
+            length: wrapped.wrappedLength,
+            rawLength: wrapped.rawLength,
+            wrappedLength: wrapped.wrappedLength,
+            fetchedAt: new Date().toISOString(),
+            tookMs: Date.now() - start,
+            text: wrapped.text,
+            warning: undefined,
+          };
+          writeCache(FETCH_CACHE, cacheKey, payload, params.cacheTtlMs);
+          return payload;
+        }
         throw createBotWallError(wall, res.status);
       }
       const detail = formatWebFetchErrorDetail({
@@ -813,21 +860,33 @@ async function runWebFetch(
         })
       : null;
     if (wall.blocked) {
-      const firecrawl = params.firecrawlEnabled
-        ? await tryFirecrawlFallback({ ...params, url: finalUrl })
-        : null;
-      if (!firecrawl) {
-        throw createBotWallError(wall, res.status);
+      const rendered = await tryBrowserFetchFallback({
+        url: finalUrl,
+        timeoutMs: params.timeoutSeconds * 1000,
+        extractMode: params.extractMode,
+      });
+      if (rendered) {
+        text = rendered.text;
+        title = rendered.title;
+        extractor = 'browser';
+        readerAttempts = rendered.readerAttempts;
+      } else {
+        const firecrawl = params.firecrawlEnabled
+          ? await tryFirecrawlFallback({ ...params, url: finalUrl })
+          : null;
+        if (!firecrawl) {
+          throw createBotWallError(wall, res.status);
+        }
+        text = firecrawl.text;
+        title = firecrawl.title;
+        extractor = 'firecrawl';
       }
-      text = firecrawl.text;
-      title = firecrawl.title;
-      extractor = 'firecrawl';
     } else if (rawMode) {
       extractor = 'raw';
     } else if (feed) {
       text = params.extractMode === 'text' ? markdownToText(feed.text) : feed.text;
       title = feed.title;
-      extractor = 'feed';
+      extractor = feed.kind === 'markdown' ? 'alternate-markdown' : 'feed';
     } else if (contentType.includes('text/markdown')) {
       // Cloudflare Markdown for Agents: server returned pre-rendered markdown
       extractor = 'cf-markdown';
@@ -842,8 +901,11 @@ async function runWebFetch(
         readabilityEnabled: params.readabilityEnabled,
         firecrawlEnabled: params.firecrawlEnabled,
         siteReadersEnabled: params.siteReadersEnabled,
+        overallTimeoutMs: params.timeoutSeconds * 1000,
+        remoteTimeoutMs: params.firecrawlTimeoutSeconds * 1000,
         firecrawl: params.firecrawlEnabled
-          ? async () => tryFirecrawlFallback({ ...params, url: finalUrl })
+          ? async (signal) =>
+              tryFirecrawlFallback({ ...params, url: finalUrl }, signal)
           : undefined,
       });
       if (!chain.ok) {
@@ -912,15 +974,86 @@ async function runWebFetch(
   }
 }
 
+/** 浏览器 JS 兜底结果 */
+interface BrowserFetchFallbackResult {
+  /** 抽取后的正文 */
+  text: string;
+  /** 页面标题 */
+  title?: string;
+  /** 最终 URL */
+  finalUrl: string;
+  /** reader 链尝试记录 */
+  readerAttempts?: ReaderAttempt[];
+}
+
+/**
+ * 静态抓取遇墙时用隐藏浏览器重新渲染并抽取正文。
+ * @param input 目标地址、超时、抽取模式与取消信号
+ * @returns 兜底结果；渲染失败或仍为墙页时返回 null
+ */
+async function tryBrowserFetchFallback(input: {
+  url: string;
+  timeoutMs: number;
+  extractMode: ExtractMode;
+  signal?: AbortSignal;
+}): Promise<BrowserFetchFallbackResult | null> {
+  try {
+    const page = await renderHtmlWithBrowser({
+      url: input.url,
+      timeoutMs: input.timeoutMs,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    if (!page) {
+      return null;
+    }
+    const wall = detectBotWall({
+      status: 200,
+      contentType: 'text/html',
+      headers: {},
+      body: page.html,
+    });
+    if (wall.blocked) {
+      return null;
+    }
+    const chain = await extractWithReaderChain({
+      url: page.url,
+      html: page.html,
+      extractMode: input.extractMode,
+      readabilityEnabled: true,
+      firecrawlEnabled: false,
+      siteReadersEnabled: true,
+      overallTimeoutMs: input.timeoutMs,
+    });
+    if (!chain.ok) {
+      return null;
+    }
+    return {
+      text: chain.text,
+      ...(chain.title ? { title: chain.title } : {}),
+      finalUrl: page.url,
+      readerAttempts: chain.attempts,
+    };
+  } catch (error) {
+    aiToolLogger.debug(
+      `[web-fetch] 浏览器兜底失败 ${redactUrlForDebugLog(input.url)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
 async function tryFirecrawlFallback(
   params: FirecrawlRuntimeParams & { url: string; extractMode: ExtractMode },
+  signal?: AbortSignal,
 ): Promise<{ text: string; title?: string } | null> {
   const firecrawlParams = toFirecrawlContentParams(params);
   if (!firecrawlParams) {
     return null;
   }
   try {
-    const firecrawl = await fetchFirecrawlContent(firecrawlParams);
+    const firecrawl = await fetchFirecrawlContent({
+      ...firecrawlParams,
+      signal,
+    });
     return { text: firecrawl.text, title: firecrawl.title };
   } catch (error) {
     aiToolLogger.debug(

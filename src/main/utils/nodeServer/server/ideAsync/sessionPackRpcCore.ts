@@ -17,9 +17,15 @@ import {
 import { listForeignSessions } from '../../../aiRuntime/ide/session/foreignSessionDiscoveryService';
 import { importForeignSession } from '../../../aiRuntime/ide/session/foreignSessionImportService';
 import {
+  handleArchiveExport,
+  handleArchiveImport,
+  handleSubSessionTranscripts,
+} from './sessionPackRpcArchiveHandlers';
+import {
   asFiniteNumber,
   asString,
   defaultFileName,
+  isArchiveRequest,
   parseAttachments,
   parseChildPolicy,
   parseForeignSource,
@@ -81,16 +87,26 @@ async function handleImport(
   if (!fileName) {
     return { ok: false, error: '导入缺少 fileName' };
   }
+  const workspaceKey = asString(body.workspaceKey);
+  if (!workspaceKey) {
+    return { ok: false, error: '导入缺少 workspaceKey' };
+  }
+  const threadId = asString(body.threadId);
   const maxPayloadBytes = asFiniteNumber(body.maxPayloadBytes);
   const result = await importSessionPackFile({
     storage: deps.storage,
     directory: deps.packsDirectory,
     fileName,
+    workspaceKey,
+    ...(threadId ? { threadId } : {}),
     ...(maxPayloadBytes !== undefined ? { maxPayloadBytes } : {}),
   });
   return {
     ok: true,
     filePath: result.filePath,
+    restored: result.restored,
+    ...(result.threadId ? { threadId: result.threadId } : {}),
+    ...(result.sessionFilePath ? { sessionFilePath: result.sessionFilePath } : {}),
     payload: result.payload,
     warnings: result.warnings,
     payloadBytes: result.payloadBytes,
@@ -160,11 +176,21 @@ export async function handleSessionPackRpc(
 ): Promise<SessionPackRpcResp> {
   const action = asString(body.action);
   try {
+    if (action === 'archive-export') {
+      return await handleArchiveExport(body, deps);
+    }
+    if (action === 'archive-import') {
+      return await handleArchiveImport(body, deps);
+    }
     if (action === 'export') {
-      return await handleExport(body, deps);
+      return isArchiveRequest(body)
+        ? await handleArchiveExport(body, deps)
+        : await handleExport(body, deps);
     }
     if (action === 'import') {
-      return await handleImport(body, deps);
+      return isArchiveRequest(body)
+        ? await handleArchiveImport(body, deps)
+        : await handleImport(body, deps);
     }
     if (action === 'foreign-list') {
       return await handleForeignList(body, deps);
@@ -172,7 +198,13 @@ export async function handleSessionPackRpc(
     if (action === 'foreign-import') {
       return await handleForeignImport(body, deps);
     }
+    if (action === 'subsession-transcripts') {
+      return await handleSubSessionTranscripts(body, deps);
+    }
     if (action === 'subsession-tree') {
+      if (body.records === undefined && asString(body.threadId)) {
+        return await handleSubSessionTranscripts(body, deps);
+      }
       const maxDepth = asFiniteNumber(body.maxDepth);
       const tree = buildSessionPackSubTree(parseRecords(body.records), {
         ...(maxDepth !== undefined ? { maxDepth } : {}),

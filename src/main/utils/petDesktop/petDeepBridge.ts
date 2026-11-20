@@ -61,7 +61,7 @@ const TOOL_LABELS: Record<string, string> = {
   bash: '跑命令',
   TaskCreate: '派子任务',
   web_search: '上网搜',
-  request_user_input: '问你问题',
+  ask: '问你问题',
 };
 
 /** 工具名 → 展示名（未知工具回退原名） */

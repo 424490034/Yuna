@@ -7,8 +7,16 @@
  * 动态加载的原因：cleanse 纯核与单测须脱离主进程重依赖图。
  */
 
-import { buildIdeToolSet, isSubAgentTaskActive, getSubAgentTaskStatus, listSubAgentSnapshotViews } from '../chat/ideChatService';
+import {
+  buildIdeToolSet,
+  isSubAgentTaskActive,
+  getSubAgentTaskStatus,
+  listSubAgentSnapshotViews,
+  sendSubAgentTaskInput,
+} from '../chat/ideChatService';
+import { formatDiagnosticContext } from './dispatchCore';
 import type { TaskCreateLike } from './cleanseSubagentTypes';
+import type { CleanseDiagnostic } from './types';
 
 /** 轮询等待子代理终态的单次间隔（毫秒） */
 const POLL_INTERVAL_MS = 500;
@@ -22,12 +30,15 @@ const POLL_TIMEOUT_MS = 30 * 60_000;
  * @param request 修复任务书与工作区/线程
  * @returns 产出文本或失败原因
  */
-export async function dispatchCleanseSubagent(request: {
-  prompt: string;
-  workspaceRoot: string;
-  threadId: string;
-  batchIndex: number;
-}): Promise<{ ok: boolean; output?: string; taskId?: string; error?: string }> {
+export async function dispatchCleanseSubagent(
+  request: {
+    prompt: string;
+    workspaceRoot: string;
+    threadId: string;
+    batchIndex: number;
+  },
+  hooks?: { onTaskCreated?: (taskId: string) => void },
+): Promise<{ ok: boolean; output?: string; taskId?: string; error?: string }> {
   const tools = await buildIdeToolSet(request.workspaceRoot, request.threadId);
   const taskCreate = (tools as Record<string, unknown>)['TaskCreate'] as TaskCreateLike | undefined;
   if (typeof taskCreate?.execute !== 'function') {
@@ -45,12 +56,41 @@ export async function dispatchCleanseSubagent(request: {
     // info 未识别到新任务：按派发受理处理（结果不可回收按失败回收，不悬挂）
     return { ok: false, error: '子代理任务创建未确认' };
   }
+  // info 任务创建即回传 taskId：迟到诊断可经真实消息队列 steer 原代理
+  hooks?.onTaskCreated?.(taskId);
   const settled = await waitForSubagentSettled(taskId);
   if (!settled.ok) {
     return { ok: false, taskId, error: settled.error };
   }
   const view = listSubAgentSnapshotViews(request.threadId).find((item) => item.id === taskId);
   return { ok: true, taskId, output: view?.lastResultSummary ?? '' };
+}
+
+/**
+ * 向仍运行的 cleanse 子代理投递迟到诊断（同文件粘性 steer）
+ *
+ * @param taskId 原代理任务 id
+ * @param diagnostics 迟到诊断
+ * @returns 是否成功入队
+ */
+export async function sendCleanseFollowUp(
+  taskId: string,
+  diagnostics: readonly CleanseDiagnostic[],
+): Promise<boolean> {
+  if (diagnostics.length === 0) {
+    return false;
+  }
+  const lines = [
+    '# 同文件新增诊断（继续在当前任务内修复，不要另起提交）',
+    '',
+    ...diagnostics.map(formatDiagnosticContext),
+    '',
+    '## 约束',
+    '- 只修改诊断指明的行及其必要局部上下文，禁止无关重构',
+    '- 禁止执行任何提交动作（git add / git commit / git push / 创建分支）',
+  ];
+  const queued = sendSubAgentTaskInput(taskId, lines.join('\n'), false);
+  return queued.ok === true;
 }
 
 /**

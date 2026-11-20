@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T07:59:17.638Z",
+  "git": {
+    "commit": "109feeee1",
+    "branch": "port/omp-phase6-7"
+  },
+  "runtime": {
+    "node": "v24.13.0",
+    "platform": "win32",
+    "modelId": "deepseek-v4.1-flash",
+    "threadId": "thread-1794815927162-10be1d",
+    "workspaceRoot": "<path>",
+    "controls": {
+      "speculativeRead": false,
+      "latencyTrace": true,
+      "thinkingLevel": "low"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "browser",
+      "title": "浏览器打开与读取",
+      "status": "pass",
+      "durationMs": 30454,
+      "replyPreview": "<begin_outcome/> Example Domain",
+      "usage": {
+        "requests": 1,
+        "failed": 0,
+        "inputTokens": 100661,
+        "outputTokens": 248,
+        "cacheReadTokens": 74624,
+        "cacheWriteTokens": 0,
+        "totalTokens": 100909,
+        "costTotal": 0
+      },
+      "latency": {
+        "turns": 1,
+        "completed": 1,
+        "failed": 0,
+        "aborted": 0,
+        "durationP50Ms": 30078,
+        "durationP95Ms": 30078,
+        "ttftP50Ms": 29941,
+        "ttftP95Ms": 29941,
+        "inputTokens": 100661,
+        "outputTokens": 248,
+        "cacheReadTokens": 74624,
+        "cacheWriteTokens": 0,
+        "hitRate": 74.13,
+        "tokensPerSecond": 8.25,
+        "cache": {
+          "turns": [
+            {
+              "index": 1,
+              "turnId": "turn_mwiz28pv_1",
+              "inputTokens": 100661,
+              "cacheReadTokens": 74624,
+              "cacheWriteTokens": 0,
+              "hitRate": 74.13,
+              "cold": false,
+              "warm": true,
+              "outcome": "completed"
+            }
+          ],
+          "coldTurns": 0,
+          "warmTurns": 1,
+          "unmeasuredTurns": 0,
+          "blendedHitRate": 74.13,
+          "steadyStateHitRate": 74.13,
+          "steadyStateInputTokens": 100661,
+          "steadyStateCacheReadTokens": 74624
+        }
+      },
+      "toolCalls": {
+        "read": 1,
+        "write": 2
+      },
+      "thread": {
+        "turns": 1,
+        "inputTokens": 100661,
+        "cacheReadTokens": 74624,
+        "cacheWriteTokens": 0,
+        "hitRate": 74.13,
+        "subagentTurns": 0,
+        "subagentInputTokens": 0,
+        "subagentCacheReadTokens": 0,
+        "subagentHitRate": null,
+        "warmRequests": 0,
+        "warmCacheReadTokens": 0
+      }
+    }
+  ],
+  "totals": {
+    "usage": {
+      "requests": 1,
+      "failed": 0,
+      "inputTokens": 100661,
+      "outputTokens": 248,
+      "cacheReadTokens": 74624,
+      "cacheWriteTokens": 0,
+      "totalTokens": 100909,
+      "costTotal": 0
+    },
+    "thread": {
+      "turns": 1,
+      "inputTokens": 100661,
+      "cacheReadTokens": 74624,
+      "cacheWriteTokens": 0,
+      "hitRate": 74.13,
+      "subagentTurns": 0,
+      "subagentInputTokens": 0,
+      "subagentCacheReadTokens": 0,
+      "subagentHitRate": null,
+      "warmRequests": 0,
+      "warmCacheReadTokens": 0
+    },
+    "latency": {
+      "turns": 1,
+      "completed": 1,
+      "failed": 0,
+      "aborted": 0,
+      "durationP50Ms": 30078,
+      "durationP95Ms": 30078,
+      "ttftP50Ms": 29941,
+      "ttftP95Ms": 29941,
+      "inputTokens": 100661,
+      "outputTokens": 248,
+      "cacheReadTokens": 74624,
+      "cacheWriteTokens": 0,
+      "hitRate": 74.13,
+      "tokensPerSecond": 8.25,
+      "cache": {
+        "turns": [
+          {
+            "index": 1,
+            "turnId": "turn_mwiz28pv_1",
+            "inputTokens": 100661,
+            "cacheReadTokens": 74624,
+            "cacheWriteTokens": 0,
+            "hitRate": 74.13,
+            "cold": false,
+            "warm": true,
+            "outcome": "completed"
+          }
+        ],
+        "coldTurns": 0,
+        "warmTurns": 1,
+        "unmeasuredTurns": 0,
+        "blendedHitRate": 74.13,
+        "steadyStateHitRate": 74.13,
+        "steadyStateInputTokens": 100661,
+        "steadyStateCacheReadTokens": 74624
+      }
+    }
+  },
+  "logs": {
+    "launcher": "node_modules\\.cache\\omp-baseline\\vite.log",
+    "usageDir": "node_modules\\.cache\\omp-baseline\\usage\\1794815926460"
+  }
+}

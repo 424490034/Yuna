@@ -156,3 +156,53 @@ describe('管理器与日志联动', () => {
     manager.dispose();
   });
 });
+
+describe('重启对账', () => {
+  it('已结算未投递记录进入补投递范围，已投递记录不再出现', async () => {
+    const { storage } = createMemoryStorage();
+    const journal = createAsyncJobJournal(storage);
+    journal.start({ id: 'pending', threadId: 't1', type: 'bash', label: 'a', createdAt: 1000 });
+    journal.settle('pending', 'completed', 2000);
+    journal.start({ id: 'delivered', threadId: 't1', type: 'bash', label: 'b', createdAt: 1000 });
+    journal.settle('delivered', 'completed', 2000);
+    journal.markDelivered('delivered', 2100);
+    journal.start({ id: 'run', threadId: 't1', type: 'bash', label: 'c', createdAt: 1000 });
+    await flush();
+    const plan = await journal.planInterrupted(10_000, 5000);
+    expect(plan.undelivered.map((record) => record.id)).toEqual(['pending']);
+    expect(plan.interrupted.map((item) => item.record.id)).toEqual(['run']);
+    expect(await journal.pendingDeliveryThreadIds()).toEqual(['t1']);
+  });
+
+  it('补投后标记已投递，二次启动不重复恢复', async () => {
+    const { storage } = createMemoryStorage();
+    const journal = createAsyncJobJournal(storage);
+    journal.start({ id: 'run', threadId: 't1', type: 'bash', label: 'c', createdAt: 1000 });
+    await flush();
+    const first = await journal.planInterrupted(10_000, 5000);
+    expect(first.interrupted.map((item) => item.record.id)).toEqual(['run']);
+    await journal.settle('run', 'failed', 10_000);
+    await journal.markDelivered('run', 10_000);
+    const second = await journal.planInterrupted(20_000, 5000);
+    expect(second.interrupted).toEqual([]);
+    expect(second.undelivered).toEqual([]);
+    expect(await journal.pendingDeliveryThreadIds()).toEqual([]);
+  });
+
+  it('worker 记录不进入主进程中断恢复', async () => {
+    const { storage } = createMemoryStorage();
+    const journal = createAsyncJobJournal(storage);
+    journal.start({
+      id: 'worker-run',
+      threadId: 't1',
+      type: 'bash',
+      label: 'w',
+      createdAt: 1000,
+      origin: 'worker',
+    });
+    await flush();
+    const plan = await journal.planInterrupted(10_000, 5000);
+    expect(plan.interrupted).toEqual([]);
+    expect(plan.undelivered).toEqual([]);
+  });
+});

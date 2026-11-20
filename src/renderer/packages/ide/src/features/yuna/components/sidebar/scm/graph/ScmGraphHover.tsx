@@ -45,7 +45,7 @@ export function ScmGraphHover({ rect, commit }: Props) {
 	const { t } = useI18n();
 	const panelRef = useRef<HTMLDivElement>(null);
 	// 视口钳制后的定位（null = 尚未测量）
-	const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+	const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
 	// 相对时间文案
 	const relativeTime = useMemo(() => formatRelativeTime(commit.date, t), [commit.date, t]);
 	// 绝对时间（悬停标题）
@@ -58,7 +58,7 @@ export function ScmGraphHover({ rect, commit }: Props) {
 	// 变更统计
 	const stats = commit.statistics;
 
-	// 挂载后按实际尺寸钳制到视口内（右侧放不下则翻到左侧）
+	// 挂载后按实际尺寸钳制到视口内（右侧放不下翻左侧，下方放不下翻上方并限制高度）
 	useEffect(() => {
 		const el = panelRef.current;
 		if (!el) {
@@ -71,8 +71,14 @@ export function ScmGraphHover({ rect, commit }: Props) {
 			left = rect.left - width - OFFSET;
 		}
 		left = Math.max(VIEWPORT_MARGIN, Math.min(left, window.innerWidth - width - VIEWPORT_MARGIN));
-		const top = Math.max(VIEWPORT_MARGIN, Math.min(rect.top, window.innerHeight - height - VIEWPORT_MARGIN));
-		setPos({ left, top });
+		// 下方可用空间不足且上方更宽裕时，卡片翻到锚点上方
+		const spaceBelow = window.innerHeight - VIEWPORT_MARGIN - rect.top;
+		const spaceAbove = rect.top - OFFSET - VIEWPORT_MARGIN;
+		const placeAbove = spaceBelow < height && spaceAbove > spaceBelow;
+		const top = Math.max(VIEWPORT_MARGIN, placeAbove ? rect.top - Math.min(height, spaceAbove) - OFFSET : rect.top);
+		// 卡片高度不超过其所在方向的实际可用空间，避免越过软件底部
+		const maxHeight = Math.max(120, Math.min(height, placeAbove ? spaceAbove : spaceBelow));
+		setPos({ left, top, maxHeight });
 	}, [rect]);
 
 	return createPortal(
@@ -80,8 +86,13 @@ export function ScmGraphHover({ rect, commit }: Props) {
 			ref={panelRef}
 			className="ref-scm-gv-hover"
 			role="tooltip"
-			// 定位样式仅承载视口钳制后的 left/top（尺寸与外观全部由 CSS 类承载）
-			style={{ left: pos?.left ?? rect.right + OFFSET, top: pos?.top ?? rect.top, visibility: pos ? 'visible' : 'hidden' }}
+			// 定位样式仅承载视口钳制后的 left/top 与最大高度（尺寸与外观全部由 CSS 类承载）
+			style={{
+				left: pos?.left ?? rect.right + OFFSET,
+				top: pos?.top ?? rect.top,
+				maxHeight: pos?.maxHeight,
+				visibility: pos ? 'visible' : 'hidden',
+			}}
 		>
 			<div className="ref-scm-gv-hover-meta">
 				<span className="ref-scm-gv-hover-author">{commit.author}</span>

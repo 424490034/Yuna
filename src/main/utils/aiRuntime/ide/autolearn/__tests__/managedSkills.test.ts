@@ -86,6 +86,18 @@ describe('受管技能写入符号链接边界', () => {
     }
   });
 
+  itWithDirSymlink('根为符号链接时仍能列举目标目录中的受管技能', async () => {
+    const realRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-managed-list-real-'));
+    try {
+      await createDirSymlink(realRoot, skillsRoot);
+      const result = await writeManagedSkill({ workspaceRoot, draft: makeDraft('beta') });
+      expect(await fs.realpath(result.filePath)).toContain(await fs.realpath(realRoot));
+      expect(await listManagedSkillSlugs(workspaceRoot)).toContain('beta');
+    } finally {
+      await fs.rm(realRoot, { recursive: true, force: true });
+    }
+  });
+
   itWithDirSymlink('根为断链：拒绝写入', async () => {
     const missing = path.join(workspaceRoot, 'missing-root');
     await createDirSymlink(missing, skillsRoot);

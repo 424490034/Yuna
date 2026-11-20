@@ -163,4 +163,6 @@ export interface EditorLeftSidebarProps {
 	notifyError?: (msg: string) => void;
 	/** 导入目标只读判定（系统剪贴板导入门禁；缺省按非只读处理） */
 	isReadonlyRel?: (rootKey: string, rel: string) => boolean;
+	/** 切换左侧栏整体显隐（官方 iconClickBehavior=toggle 语义；缺省降级为面板内折叠） */
+	onToggleSidebarCollapsed?: () => void;
 }

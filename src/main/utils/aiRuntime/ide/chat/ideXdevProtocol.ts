@@ -38,10 +38,11 @@ import type {
 	WriteContext,
 } from './ideUrlRouterTypes';
 
-/** xd:// scheme 声明：device backing、无读选择器、不可变、转录卡片折叠 */
+/** xd:// scheme 声明：device backing、文档行选择器、不可变、转录卡片折叠 */
 const XD_SPEC: SchemeSpec = {
 	backing: 'device',
-	selectors: 'none',
+	// 文档读取接受尾部行选择器（xd://<tool>/<topic>:1-200）；写入侧由路由层拒绝任何选择器
+	selectors: 'lines',
 	immutable: true,
 	compactTranscript: true,
 	write: {

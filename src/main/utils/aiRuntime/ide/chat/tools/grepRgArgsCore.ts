@@ -19,6 +19,7 @@ import {
 } from '../../../../../../shared/ide/searchSettings';
 import { GREP_TYPE_EXTENSIONS, isPathInsideRoot } from '../workspaceToolsCore';
 import { splitPathSelector, type LineRange } from './grepSelectorCore';
+import { GREP_RG_PER_FILE_MULTI, GREP_RG_PER_FILE_SINGLE } from './grepRgSelectCore';
 import { resolveAiRetrievalScope } from './aiRetrievalScopeCore';
 
 /** 单文件检索窗口上限（超过仅检索前 4MiB，与主流 grep 工具一致） */
@@ -30,11 +31,11 @@ export const GREP_RG_INTERNAL_TOTAL_CAP = 2000;
 /** 上下文行数上限（前后各自，防止单次输出膨胀） */
 export const GREP_CONTEXT_MAX = 20;
 
-/** 默认命中前上下文行数（未显式传参时生效） */
-export const GREP_DEFAULT_CONTEXT_BEFORE = 1;
+/** 默认命中前上下文行数（未显式传参时生效；默认不附带上下文） */
+export const GREP_DEFAULT_CONTEXT_BEFORE = 0;
 
-/** 默认命中后上下文行数（未显式传参时生效） */
-export const GREP_DEFAULT_CONTEXT_AFTER = 3;
+/** 默认命中后上下文行数（未显式传参时生效；默认不附带上下文） */
+export const GREP_DEFAULT_CONTEXT_AFTER = 0;
 
 /** 归一上下文行数：非有限值/负数按 0，超过上限截断 */
 function normalizeContextLines(value: number | undefined): number {
@@ -294,7 +295,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
       ? GREP_RG_INTERNAL_TOTAL_CAP
       : Math.min(userMaxResults, GREP_RG_INTERNAL_TOTAL_CAP);
   // info 上下文行：context 同时作用于前后，before/after 显式值优先；
-  // info 未显式传参时采用默认口径（前 1 行、后 3 行），显式 0 可关闭
+  // info 未显式传参时默认不附带上下文（0），显式正数才启用
   const explicitContext =
     input.context !== undefined ? normalizeContextLines(input.context) : undefined;
   const contextBefore =
@@ -306,6 +307,25 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
       ? normalizeContextLines(input.after)
       : (explicitContext ?? GREP_DEFAULT_CONTEXT_AFTER);
 
+  // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径
+  const singleFileOnly =
+    pathItems.length === 1 &&
+    isExplicitFile(pathItems[0], confirmedFiles) &&
+    !input.type?.trim() &&
+    !input.glob?.trim();
+  // info 每文件命中预算：多文件 10、单文件 50；多取 1 条用于上层探测是否发生截断
+  const perFileCap = singleFileOnly ? GREP_RG_PER_FILE_SINGLE : GREP_RG_PER_FILE_MULTI;
+  const basePerFileBudget = perFileCap + 1;
+  // info 行范围选择器在 JS 侧过滤，范围外命中同样消耗预算：按范围终点放大每文件预算
+  let perFileBudget = basePerFileBudget;
+  for (const selector of selectors) {
+    for (const range of selector.ranges) {
+      const reach = range.endLine ?? range.startLine - 1 + basePerFileBudget;
+      perFileBudget = Math.max(perFileBudget, reach);
+    }
+  }
+  perFileBudget = Math.min(perFileBudget, GREP_RG_INTERNAL_TOTAL_CAP);
+
   const rg: RgSearchParams = {
     directory: input.root,
     query: input.pattern,
@@ -316,6 +336,7 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     maxFileSize,
     maxResults,
     maxFilesScanned: GREP_RG_MAX_FILES_SCANNED,
+    maxCountPerFile: perFileBudget,
     // info 显式命名文件按文本搜索；目录/glob 扫描保持 rg 默认跳过二进制
     ...(isExplicitFileScope(pathItems, input.type, input.glob, input.explicitFilePaths)
       ? { textMode: true }
@@ -335,13 +356,6 @@ export function buildGrepRgSearchParams(input: GrepRgInput): GrepRgParamsResult 
     ...(include.length > 0 ? { include } : {}),
     exclude,
   };
-
-  // info 单文件 scope 判定：路径恰为一个文件目标且无 type/glob 过滤 → 单文件口径（per-file 上限 200）
-  const singleFileOnly =
-    pathItems.length === 1 &&
-    isExplicitFile(pathItems[0], confirmedFiles) &&
-    !input.type?.trim() &&
-    !input.glob?.trim();
 
   return { rg, isMultiScope: !singleFileOnly, selectors };
 }

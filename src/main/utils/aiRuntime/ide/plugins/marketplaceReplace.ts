@@ -129,8 +129,15 @@ export function cleanupMarketplaceReplacementResidues(
   return removed;
 }
 
-/** 复制路径并替换目标（目录复制时剔除 .git；先落临时目录再原子切换） */
-export function copyPathReplacing(sourcePath: string, targetPath: string): void {
+/**
+ * 复制路径并替换目标（内部实现）。
+ * beforeCommit 在新副本落位后、旧目录切换前调用；抛错则丢弃新副本并保留旧目录。
+ */
+function copyPathReplacingInternal(
+  sourcePath: string,
+  targetPath: string,
+  beforeCommit?: (stagingPath: string) => void,
+): void {
   // info 下次替换前先回收同目标的陈年残留
   cleanupReplacementResiduesForTarget(targetPath);
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -150,6 +157,7 @@ export function copyPathReplacing(sourcePath: string, targetPath: string): void 
         recursive: true,
         filter: (src) => path.basename(src) !== '.git',
       });
+      beforeCommit?.(stagingPath);
       let movedAside = false;
       try {
         // info 旧目录先改名备份：Windows 目标被占用时同样走有界重试
@@ -192,6 +200,7 @@ export function copyPathReplacing(sourcePath: string, targetPath: string): void 
   activeResiduePaths.add(stagingKey);
   try {
     fs.copyFileSync(sourcePath, stagingPath);
+    beforeCommit?.(stagingPath);
     replacePathAtomicallySync(stagingPath, targetPath);
   } catch (error) {
     safeRemove(stagingPath);
@@ -199,4 +208,23 @@ export function copyPathReplacing(sourcePath: string, targetPath: string): void 
   } finally {
     activeResiduePaths.delete(stagingKey);
   }
+}
+
+/** 复制路径并替换目标（目录复制时剔除 .git；先落临时目录再原子切换） */
+export function copyPathReplacing(sourcePath: string, targetPath: string): void {
+  copyPathReplacingInternal(sourcePath, targetPath);
+}
+
+/**
+ * 复制路径并在提交前校验新副本；校验失败时丢弃副本、保留旧目录。
+ * @param sourcePath 源路径
+ * @param targetPath 目标路径
+ * @param validate 新副本校验（抛错即拒绝提交）
+ */
+export function copyPathReplacingWithValidation(
+  sourcePath: string,
+  targetPath: string,
+  validate: (stagingPath: string) => void,
+): void {
+  copyPathReplacingInternal(sourcePath, targetPath, validate);
 }

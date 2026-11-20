@@ -84,7 +84,31 @@ const WRITE_TOOLS = new Set([
   // info 其他写入副作用
   'browserDownloadCaptured',
   'generateDailyReport',
+  // info 桌面输入注入：默认逐次审批，独立审批键为 computer.control
+  // info desktopControl 仅为历史持久化规则兼容保留，线上工具名为 computer
+  'desktopControl',
+  'computer',
 ]);
+
+/** 工具名 → 独立审批键（规则匹配时两个键都参与，任一命中即生效） */
+const APPROVAL_KEY_ALIASES: Readonly<Record<string, string>> = {
+  desktopControl: 'computer.control',
+  computer: 'computer.control',
+};
+
+/** 按规则表从后往前匹配工具名，未命中返回 null */
+function resolveRuleFromList(
+  rules: readonly ToolPolicyRule[],
+  toolName: string,
+): ToolAccess | null {
+  for (let index = rules.length - 1; index >= 0; index -= 1) {
+    const rule = rules[index];
+    if (rule && matchWildcard(rule.toolName, toolName)) {
+      return { approval: rule.approval };
+    }
+  }
+  return null;
+}
 
 // info 工具策略快照类
 export class ToolPolicySnapshot {
@@ -106,12 +130,17 @@ export class ToolPolicySnapshot {
       return { approval: 'auto' };
     }
 
+    // info 独立审批键优先：computer.control 规则可控制桌面输入工具
+    const alias = APPROVAL_KEY_ALIASES[toolName];
+    const aliasAccess = alias ? resolveRuleFromList(this.rules, alias) : null;
+    if (aliasAccess) {
+      return aliasAccess;
+    }
+
     // info 按规则列表匹配（后注册的规则优先）
-    for (let i = this.rules.length - 1; i >= 0; i--) {
-      const rule = this.rules[i];
-      if (matchWildcard(rule.toolName, toolName)) {
-        return { approval: rule.approval };
-      }
+    const directAccess = resolveRuleFromList(this.rules, toolName);
+    if (directAccess) {
+      return directAccess;
     }
 
     // info 写入黑名单判定：仅写入/危险工具需审批，其余（含未知工具）自动放行

@@ -5,6 +5,10 @@ import type {
   SttEndpointRequest,
   SttEndpointResponse,
 } from '../../../../../../../shared/ide/sttEndpoint';
+import type {
+  SttPreviewRequest,
+  SttPreviewResponse,
+} from '../../../../../../../shared/ide/sttPreview';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 
@@ -12,6 +16,22 @@ import { NodeIPCServerUrl } from '../../../consts/request';
 export interface VoiceRpcResponse {
   /** 是否受理成功 */
   ok: boolean;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** TTS 缓存状态响应 */
+export interface TtsCacheStatsResponse {
+  /** 查询/清理是否成功 */
+  ok: boolean;
+  /** 缓存开关 */
+  enabled: boolean;
+  /** 已占用字节数 */
+  usedBytes: number;
+  /** 容量上限字节数 */
+  limitBytes: number;
+  /** 缓存文件数 */
+  fileCount: number;
   /** 失败原因 */
   error?: string;
 }
@@ -64,7 +84,13 @@ export const useLocalTtsStatus = () =>
     { manual: true },
   );
 
-export type { SttEndpointEvent, SttEndpointRequest, SttEndpointResponse };
+export type {
+  SttEndpointEvent,
+  SttEndpointRequest,
+  SttEndpointResponse,
+  SttPreviewRequest,
+  SttPreviewResponse,
+};
 
 /** 朗读文本（手动触发，不等待播放完成） */
 export const useSpeakVoice = () =>
@@ -86,6 +112,32 @@ export const useStopVoice = () =>
     { manual: true },
   );
 
+/** 避让请求体（缺省使用设置中的避让音量） */
+export interface VoiceDuckBody {
+  /** 目标增益（0-1） */
+  gain?: number;
+}
+
+/** 避让当前朗读（降低播放增益，不重播当前段） */
+export const useDuckVoice = () =>
+  useRequest<VoiceRpcResponse, VoiceDuckBody>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceDuck,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 恢复当前朗读增益 */
+export const useUnduckVoice = () =>
+  useRequest<VoiceRpcResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceUnduck,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** STT 端点检测会话（逐帧能量 → 语音段边界） */
 export const useSttEndpoint = () =>
   useRequest<SttEndpointResponse, SttEndpointRequest>(
@@ -96,11 +148,41 @@ export const useSttEndpoint = () =>
     { manual: true },
   );
 
+/** 查询 TTS 缓存占用 */
+export const useTtsCacheStats = () =>
+  useRequest<TtsCacheStatsResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceCacheStats,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 清理 TTS 缓存 */
+export const useClearTtsCache = () =>
+  useRequest<TtsCacheStatsResponse>(
+    {
+      url: NodeIPCServerUrl.IdeVoiceCacheClear,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
 /** 语音转写 */
 export const useSttTranscribe = () =>
   useRequest<SttTranscribeResponse, SttTranscribeBody>(
     {
       url: NodeIPCServerUrl.AIAudioSTT,
+      method: 'post',
+    },
+    { manual: true },
+  );
+
+/** 录音期间的本地预览转写（服务端慢预览节流） */
+export const useSttPreview = () =>
+  useRequest<SttPreviewResponse, SttPreviewRequest>(
+    {
+      url: NodeIPCServerUrl.AIAudioSTTPreview,
       method: 'post',
     },
     { manual: true },

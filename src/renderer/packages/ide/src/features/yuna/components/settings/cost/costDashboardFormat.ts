@@ -1,7 +1,14 @@
 // info 消耗统计展示格式化：金额、token 缩写、补零日序列与 CSV
 import { priceCurrencySymbol, type PriceCurrency } from '../../../../../../../../../shared/ide/petPricing';
-import { formatLocalDayKey, listLocalDayKeys } from '../../../../../../../../../shared/ide/usagePeriod';
+import {
+	bucketRangeOf,
+	formatLocalDayKey,
+	listLocalDayKeys,
+	listUsageBucketKeys,
+	type UsageBucketGranularity,
+} from '../../../../../../../../../shared/ide/usagePeriod';
 import type {
+	CostDashboardBucket,
 	CostDashboardData,
 	CostDashboardDay,
 	CostDashboardDetailRow,
@@ -58,6 +65,65 @@ export function fillCostDays(
 				turnCount: 0,
 			}),
 			dayLabel: dayKey.slice(5),
+		};
+	});
+}
+
+/** 单位单价展示（每百万 token，去掉尾部多余零） */
+export function formatUnitPrice(amount: number, currency: PriceCurrency): string {
+	if (!Number.isFinite(amount) || amount <= 0) {
+		return `${priceCurrencySymbol(currency)}0`;
+	}
+	return `${priceCurrencySymbol(currency)}${amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`;
+}
+
+/** 由桶键还原本地桶范围（周键为周一日期，月键为 YYYY-MM） */
+function bucketRangeFromKey(
+	key: string,
+	granularity: UsageBucketGranularity
+): { startMs: number; endMs: number } {
+	if (granularity === 'month') {
+		const year = Number(key.slice(0, 4));
+		const month = Number(key.slice(5, 7)) - 1;
+		const start = new Date(year, month, 1, 0, 0, 0, 0);
+		const range = bucketRangeOf(start.getTime(), 'month');
+		return { startMs: range.startMs, endMs: range.endMs };
+	}
+	const year = Number(key.slice(0, 4));
+	const month = Number(key.slice(5, 7)) - 1;
+	const day = Number(key.slice(8, 10));
+	const start = new Date(year, month, day, 0, 0, 0, 0);
+	const range = bucketRangeOf(start.getTime(), granularity);
+	return { startMs: range.startMs, endMs: range.endMs };
+}
+
+/** 周/月桶补齐（缺失桶补零，便于曲线连续） */
+export function fillCostBuckets(
+	data: CostDashboardData,
+	fromMs: number,
+	toMs: number,
+	granularity: 'week' | 'month'
+): Array<CostDashboardBucket & { bucketLabel: string }> {
+	const source = granularity === 'week' ? data.weekly : data.monthly;
+	const byKey = new Map(source.map((row) => [row.bucketKey, row]));
+	return listUsageBucketKeys(fromMs, toMs, granularity).map((bucketKey) => {
+		const row = byKey.get(bucketKey);
+		const range = bucketRangeFromKey(bucketKey, granularity);
+		return {
+			...(row ?? {
+				currency: data.currency,
+				bucketKey,
+				startMs: range.startMs,
+				endMs: range.endMs,
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				total: 0,
+				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				turnCount: 0,
+			}),
+			bucketLabel: granularity === 'month' ? bucketKey : bucketKey.slice(5),
 		};
 	});
 }

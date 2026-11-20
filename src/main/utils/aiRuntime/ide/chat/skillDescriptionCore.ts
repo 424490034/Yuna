@@ -29,16 +29,33 @@ function toSingleLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 截断到单行长度上限（有空格时回退到最后一个词边界，不截半个词） */
-function truncateDescription(text: string): string {
-  if (text.length <= SKILL_DESCRIPTION_MAX_CHARS) {
+/**
+ * 截断描述到指定预算（有空格时回退到最后一个词边界，不截半个英文词）
+ *
+ * CJK 等无空格文本按预算截断；词边界过早（如 CJK 中夹一个英文词）
+ * 时回退预算截断，避免丢弃过多内容。
+ *
+ * @param text 已折叠为单行的描述
+ * @param maxChars 最大字符数（含省略号）
+ * @returns 截断后的描述
+ */
+export function truncateSkillDescription(
+  text: string,
+  maxChars: number = SKILL_DESCRIPTION_MAX_CHARS,
+): string {
+  const limit = Math.max(1, Math.floor(maxChars));
+  if (text.length <= limit) {
     return text;
   }
-  const boundary = text.slice(0, SKILL_DESCRIPTION_MAX_CHARS - 1);
-  // info 词边界过早（如 CJK 中夹一个英文词）时按预算截断，避免丢弃过多内容
+  const boundary = text.slice(0, Math.max(0, limit - 1));
   const space = boundary.lastIndexOf(' ');
   const cut = space >= SKILL_DESCRIPTION_MIN_WORD_CUT ? boundary.slice(0, space) : boundary;
   return `${cut.trimEnd()}…`;
+}
+
+/** 截断到单行长度上限（有空格时回退到最后一个词边界，不截半个词） */
+function truncateDescription(text: string): string {
+  return truncateSkillDescription(text, SKILL_DESCRIPTION_MAX_CHARS);
 }
 
 /** 判断是否为应跳过的结构行 */

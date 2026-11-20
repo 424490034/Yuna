@@ -85,11 +85,12 @@ describe('分享密封包导入校验', () => {
   });
 
   it('版本不兼容给出可读错误', () => {
-    const text = envelopeOf(JSON.stringify(createSampleSnapshot()), SHARE_PACKAGE_VERSION + 1);
+    const unsupportedVersion = 999;
+    const text = envelopeOf(JSON.stringify(createSampleSnapshot()), unsupportedVersion);
     const error = captureError(() => openSharePackage(text));
 
     expect(error.code).toBe('UNSUPPORTED_VERSION');
-    expect(error.message).toContain(String(SHARE_PACKAGE_VERSION + 1));
+    expect(error.message).toContain(String(unsupportedVersion));
     expect(error.message).toContain(String(SHARE_PACKAGE_VERSION));
   });
 

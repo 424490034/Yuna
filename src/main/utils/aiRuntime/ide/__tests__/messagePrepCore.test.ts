@@ -195,6 +195,49 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.rulesSystemBlock).toContain('Style.md');
   });
 
+  it('prepareAgentUserTurn inline_body 技能全文走 user 消息而非 system', () => {
+    const inlineSkills = [
+      {
+        slug: 'dynamic-ui',
+        content: '可视化契约正文',
+        name: 'dynamic-ui',
+        description: '内联可视化',
+        inlineBody: true,
+        skillDir: 'D:/ws/.yuna/skills/dynamic-ui',
+      },
+    ];
+    const prep = prepareAgentUserTurn({
+      userText: './dynamic-ui 画一个对比图',
+      commands,
+      skills: inlineSkills,
+      rules: [],
+    });
+    // info userText 保留业务正文（前缀已剥离）
+    expect(prep.userText).toBe('画一个对比图');
+    // info system 块仅触发头 + 指引，不含正文全文（防 system 每轮重复计费）
+    expect(prep.skillSystemBlock).toContain('#### Skill: dynamic-ui');
+    expect(prep.skillSystemBlock).toContain('已随本轮用户消息注入');
+    expect(prep.skillSystemBlock).not.toContain('可视化契约正文');
+    // info 全文按 user-invocation 模板注入 skillPromptMessage（user 消息通道）：
+    // 触发来源声明 + 全文 + 技能目录相对路径解析指引 + 可选用户参数行
+    expect(prep.skillPromptMessage).toContain('[IMPORTANT: User invoked the "dynamic-ui" skill');
+    expect(prep.skillPromptMessage).toContain('可视化契约正文');
+    expect(prep.skillPromptMessage).toContain('[Skill directory: D:/ws/.yuna/skills/dynamic-ui]');
+    expect(prep.skillPromptMessage).toContain('read referenced assets and templates');
+    expect(prep.skillPromptMessage).toContain('User: 画一个对比图');
+  });
+
+  it('prepareAgentUserTurn 非 inline_body 技能不产生 user 正文注入', () => {
+    const prep = prepareAgentUserTurn({
+      userText: './code-review 检查 src',
+      commands,
+      skills,
+      rules: [],
+    });
+    expect(prep.skillPromptMessage).toBeNull();
+    expect(prep.skillSystemBlock).toContain('read skill://code-review');
+  });
+
   it('normalizeUserSkillsRaw 宽松归一设置域 skills（slug 剥 ./ 前缀 + content frontmatter 剥离）', () => {
     const normalized = normalizeUserSkillsRaw([
       {
@@ -838,9 +881,10 @@ describe('agentMessagePrepCore 磁盘规则 frontmatter 分桶（G1）', () => {
 });
 
 describe('detectMagicKeywords 魔法关键词检测', () => {
-  it('独立小写词命中：ultrathink / orchestrate', () => {
+  it('独立小写词命中：ultrathink / orchestrate / chillax', () => {
     expect(detectMagicKeywords('ultrathink 这个 API 的失败模式')).toEqual(['ultrathink']);
     expect(detectMagicKeywords('帮我 orchestrate docs/plan.md 里的迁移')).toEqual(['orchestrate']);
+    expect(detectMagicKeywords('chillax 直接给结论')).toEqual(['chillax']);
     // info 同句多关键词按出现顺序去重返回
     expect(detectMagicKeywords('ultrathink 后 orchestrate 全部迁移')).toEqual([
       'ultrathink',
@@ -852,6 +896,9 @@ describe('detectMagicKeywords 魔法关键词检测', () => {
     expect(detectMagicKeywords('Ultrathink 大写不触发')).toEqual([]);
     expect(detectMagicKeywords('orchestrated / orchestrate.ts / foo::orchestrate / orchestrate()')).toEqual([]);
     expect(detectMagicKeywords('orchestrate-migration 连字符不触发')).toEqual([]);
+    expect(detectMagicKeywords('Chillax 大写不触发')).toEqual([]);
+    expect(detectMagicKeywords('chillaxed / chillax.ts / foo::chillax / chillax()')).toEqual([]);
+    expect(detectMagicKeywords('chillax-mode 连字符不触发')).toEqual([]);
   });
 
   it('代码块与行内代码中的关键词不触发', () => {
@@ -876,6 +923,13 @@ describe('renderMagicKeywordNotice 提示渲染', () => {
     expect(notice).toContain('<system-notice>');
     expect(notice).toContain('Multi-step reasoning');
     expect(notice).toContain('subagents');
+  });
+
+  it('chillax 渲染轻量推理隐藏提示', () => {
+    const notice = renderMagicKeywordNotice(['chillax']);
+    expect(notice).toContain('<system-notice>');
+    expect(notice).toContain('Light touch: keep reasoning brief');
+    expect(notice).not.toContain('subagents');
   });
 
   it('空命中返回 null（不注入）', () => {

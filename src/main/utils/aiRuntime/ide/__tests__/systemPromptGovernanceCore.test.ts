@@ -26,13 +26,15 @@ describe('renderSkillsIndexBlock', () => {
     expect(renderSkillsIndexBlock([])).toBeNull();
   });
 
-  it('逐条渲染 slug: description 并含 MUST read skill:// 头指令（统一读取入口）', () => {
+  it('逐条渲染 slug: description 并含 MUST read skill:// 头指令（S8 契约句逐字等价）', () => {
     const block = renderSkillsIndexBlock([
       { slug: 'demo', content: '正文', description: '演示技能' },
       { slug: 'review', content: '正文' },
     ]);
+    // info S8：契约句与蓝本逐字等价
+    expect(block).toContain('Matching skill → MUST read `skill://<name>` first.');
     expect(block).toContain('【可用技能】');
-    expect(block).toContain('read skill://<slug>');
+    expect(block).toContain('skill://');
     expect(block).not.toContain('read_file');
     expect(block).toContain('- demo: 演示技能');
     expect(block).toContain('- review');

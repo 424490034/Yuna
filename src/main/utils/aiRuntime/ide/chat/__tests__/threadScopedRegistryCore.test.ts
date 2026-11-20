@@ -42,6 +42,18 @@ describe('createThreadScopedRegistry 线程级容量受限注册表', () => {
     expect(registry.size).toBe(1);
   });
 
+  it('清空后条目与容量计数归零', () => {
+    const registry = createThreadScopedRegistry<number>(10);
+    registry.set('thread-a', 1);
+    registry.set('thread-b', 2);
+
+    registry.clear();
+
+    expect(registry.size).toBe(0);
+    expect(registry.has('thread-a')).toBe(false);
+    expect(registry.get('thread-b')).toBeUndefined();
+  });
+
   it('非法容量回退为至少 1，保证注册表有界', () => {
     const registry = createThreadScopedRegistry<number>(0);
     registry.set('thread-a', 1);

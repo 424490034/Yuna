@@ -105,4 +105,42 @@ describe('WorkspaceWalkCache', () => {
     expect(cache.size).toBe(1);
     expect(cache.lookup('/w/b', opts()).hit).toBe(true);
   });
+
+  it('同目录迁移不重建，已有缓存继续命中', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/w', opts(), ['x'], 8);
+    const generation = cache.generation;
+
+    const same = cache.rebaseRoot('/w/', '/w');
+
+    expect(same.rebuilt).toBe(false);
+    expect(cache.generation).toBe(generation);
+    expect(cache.lookup('/w', opts()).hit).toBe(true);
+  });
+
+  it('目录迁移丢弃旧根条目并换代，其它根不受影响', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/old', opts(), ['a'], 8);
+    cache.store('/other', opts(), ['b'], 8);
+    const generation = cache.generation;
+
+    const result = cache.rebaseRoot('/old', '/new');
+
+    expect(result).toEqual({ rebuilt: true, root: '/new', dropped: 1 });
+    expect(cache.generation).toBe(generation + 1);
+    expect(cache.lookup('/old', opts()).hit).toBe(false);
+    expect(cache.lookup('/other', opts()).hit).toBe(true);
+  });
+
+  it('同一迁移只重建一次（恢复路径可逐轮调用）', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/old', opts(), ['a'], 8);
+
+    expect(cache.rebaseRoot('/old', '/new').rebuilt).toBe(true);
+    const generation = cache.generation;
+    const again = cache.rebaseRoot('/old', '/new');
+
+    expect(again.rebuilt).toBe(false);
+    expect(cache.generation).toBe(generation);
+  });
 });

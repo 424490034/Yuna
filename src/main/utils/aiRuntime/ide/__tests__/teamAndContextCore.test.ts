@@ -6,7 +6,6 @@ import {
   applyTurnToolResultBudget,
 } from '../chat/chatContextCore';
 import {
-  normalizeInteractionQuestions,
   resolveMistakeLimit,
   resolveToolApproval,
   resolveUserInput,
@@ -85,16 +84,6 @@ describe('chatContextCore 上下文治理', () => {
 });
 
 describe('agentInteractionCore 交互门', () => {
-  it('问题归一化过滤非法项并截断到 3', () => {
-    const r = normalizeInteractionQuestions([
-      { question: '选哪个?', options: [{ label: 'A' }, { label: 'B' }] },
-      { question: '无效', options: [{ label: 'only' }] },
-    ]);
-    expect(r.ok).toBe(true);
-    expect(r.questions).toHaveLength(1);
-    expect(r.questions[0].options).toHaveLength(2);
-  });
-
   it('resolve 系列函数对未知 id 返回 false', () => {
     expect(resolveToolApproval('nope', true)).toBe(false);
     expect(resolveUserInput('nope', {})).toBe(false);

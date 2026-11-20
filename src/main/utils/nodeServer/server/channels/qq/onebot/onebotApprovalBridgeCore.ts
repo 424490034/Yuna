@@ -49,8 +49,10 @@ export interface PendingInteraction {
   requestId?: string;
   /** 审批 id */
   approvalId?: string;
-  /** 首个问题 id */
+  /** 首个字段 id */
   questionId?: string;
+  /** 选择题选项映射 */
+  options?: { label: string; value: string }[];
   /** 过期时间戳 */
   expiresAt: number;
   /** 超时计时器 */
@@ -112,7 +114,7 @@ export function buildRejectArgs(pending: PendingInteraction): [string, unknown[]
   if (pending.type === 'user_input') {
     return [
       'agent:userInputRespond',
-      [{ requestId: pending.requestId, answers: {} }],
+      [{ requestId: pending.requestId, aborted: true }],
     ];
   }
   return [
@@ -128,9 +130,10 @@ export function buildAnswerArgs(
 ): [string, unknown[]] {
   if (pending.type === 'user_input') {
     const key = pending.questionId || 'answer';
+    const mapped = pending.options?.find((option) => option.label === answer.trim());
     return [
       'agent:userInputRespond',
-      [{ requestId: pending.requestId, answers: { [key]: answer } }],
+      [{ requestId: pending.requestId, data: { [key]: mapped?.value ?? answer } }],
     ];
   }
   return [

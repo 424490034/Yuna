@@ -25,8 +25,21 @@ import {
 } from './reconnectStormGuardCore';
 import { computeReconnectDelayMs, isRemoteTransport } from './mcpReconnectLadderCore';
 import { isRetryableMcpConnectFailure } from './mcpTransportFailureCore';
+import {
+  createRouterOutboundUrlResolver,
+  prepareOutboundMcpArgs,
+  resolveMcpToolCallRetry,
+} from './mcpToolBridgeCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
+import {
+  parseAuthChallengeList,
+  parseWwwAuthenticateChallenge,
+  resolveProtectedResourceMetadataUrl,
+} from './mcpOAuthResourceMetadataCore';
+import { resolveMcpStartupTimeoutMs } from './mcpStartupCore';
+import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
+import type { OAuthAuthResourceHint } from './oauth/types';
 import {
   buildMcpReplayBlockedMessage,
   classifyMcpReplayRisk,
@@ -54,6 +67,7 @@ import {
 } from './toolDefsCacheCore';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { resolvePromptArguments } from './promptArgumentsCore';
+import { createMcpToolRefreshBarrier } from './mcpToolRefreshBarrier';
 import { mcpServerLogBuffer } from './ServerLogBuffer';
 import { aiLogger } from '../../logger';
 import { IpcMainKey } from '../../../consts';
@@ -111,9 +125,6 @@ interface ManagedServer {
 const MAX_RECONNECT_ATTEMPTS = 5;
 const HEALTH_CHECK_INTERVAL = 60_000;
 
-// info 有界预热超时(ms):启动时预热 MCP 工具,超时后跳过避免阻塞启动
-const PREWARM_TIMEOUT = 3000;
-
 // info 重试退避时间常量
 const EMPTY_TOOLS_RETRY_MS = 5 * 60 * 1000; // info 空工具列表 5 分钟退避
 const FAILED_TOOLS_RETRY_MS = 30 * 1000; // info 失败连接 30 秒退避
@@ -163,6 +174,9 @@ class McpClientRuntimeClass {
 
   // info 进度广播节流记账（serverId:callId → 窗口状态；调用结束冲刷并清理）
   private progressThrottleStates = new Map<string, McpProgressThrottleEntry>();
+
+  // info 工具列表刷新屏障：调用收尾前等待通知触发的在途刷新，避免新增工具被误判为全局增量
+  private toolRefreshBarrier = createMcpToolRefreshBarrier();
 
   // info 工具列表变更回调（由 McpService 注册，通知 ToolRegistry 同步）
   private onToolListChangedCallback: ((serverId: string) => void) | null = null;
@@ -383,7 +397,11 @@ class McpClientRuntimeClass {
   // info 超时后跳过,避免阻塞启动;会话启动后可再次调用异步刷新
   // info 同一 server 的并发预热只执行一次(去重)
   // info 退避期内跳过连接,避免重复失败请求
-  async warmToolsCache(serverId: string, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+  async warmToolsCache(serverId: string, timeoutMs?: number): Promise<void> {
+    const resolvedTimeoutMs =
+      typeof timeoutMs === 'number'
+        ? timeoutMs
+        : resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
     // info 已有缓存数据时直接返回
     const managed = this.servers.get(serverId);
     if (managed && managed.tools.length > 0) return;
@@ -403,7 +421,7 @@ class McpClientRuntimeClass {
     const existing = this.warmRefreshInFlight.get(serverId);
     if (existing) return existing;
 
-    const promise = this.doWarmToolsCache(serverId, timeoutMs)
+    const promise = this.doWarmToolsCache(serverId, resolvedTimeoutMs)
       .catch((error) => {
         aiLogger.warn(`[McpClientRuntime] 预热 ${serverId} 失败`, { error: String(error) });
         // info 连接失败时设置失败退避
@@ -421,30 +439,47 @@ class McpClientRuntimeClass {
   }
 
   // info 预热实现:带超时的连接 + 工具发现
+  // info 超时后连接仍在途时，迟到连接落定后立即关闭，避免窗口外遗留连接/子进程
   private async doWarmToolsCache(serverId: string, timeoutMs: number): Promise<void> {
-    const timer = new Promise<void>((_, reject) => {
-      const handle = setTimeout(() => reject(new Error(`预热超时 ${timeoutMs}ms`)), timeoutMs);
-      handle.unref?.();
+    let timedOut = false;
+    let timerHandle: ReturnType<typeof setTimeout> | null = null;
+    const timer = new Promise<never>((_, reject) => {
+      timerHandle = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`预热超时 ${timeoutMs}ms`));
+      }, timeoutMs);
+      timerHandle.unref?.();
     });
-
+    const connectPromise = this.connect(serverId);
     try {
-      await Promise.race([
-        this.connect(serverId),
-        timer,
-      ]);
+      await Promise.race([connectPromise, timer]);
     } catch {
       // info 超时或连接失败,静默处理,会话启动后可再次刷新
+      if (timedOut) {
+        void connectPromise
+          .then(() => this.disconnect(serverId))
+          .catch(() => {
+            // info 迟到连接本身失败：无需再关闭
+          });
+      }
+    } finally {
+      if (timerHandle) clearTimeout(timerHandle);
     }
   }
 
   // info 批量并发预热:对多个 server 进行并发受控的预热
   // info 使用 batch slice + Promise.allSettled 模式,每批最多并发 concurrency 个
   // info 失败 server 不阻塞其他 server,已缓存 server 由 warmToolsCache 自动跳过
-  async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs = PREWARM_TIMEOUT): Promise<void> {
+  async prewarmBatch(serverIds: string[], concurrency = 3, timeoutMs?: number): Promise<void> {
+    const resolvedTimeoutMs =
+      typeof timeoutMs === 'number'
+        ? timeoutMs
+        : resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
+    // info 窗口为 0 时等待全部连接落定；否则每批按窗口并行等待
     for (let i = 0; i < serverIds.length; i += concurrency) {
       const batch = serverIds.slice(i, i + concurrency);
       await Promise.allSettled(
-        batch.map((serverId) => this.warmToolsCache(serverId, timeoutMs)),
+        batch.map((serverId) => this.warmToolsCache(serverId, resolvedTimeoutMs)),
       );
     }
   }
@@ -728,6 +763,48 @@ class McpClientRuntimeClass {
     mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '已断开连接' });
   }
 
+  // info 读取已持久化的授权资源线索（刷新路径复现 challenge 声明的 RFC 9728 元数据地址）
+  private async loadAuthResourceHint(
+    config: McpServerConfig,
+  ): Promise<OAuthAuthResourceHint | undefined> {
+    if (!config.baseUrl) return undefined;
+    try {
+      const { ElectronOAuthStorage } = await import('./oauth/storage');
+      const hash = crypto.createHash('md5').update(config.baseUrl).digest('hex');
+      return await new ElectronOAuthStorage(hash).getAuthResourceHint();
+    } catch {
+      return undefined;
+    }
+  }
+
+  // info 持久化授权资源线索：challenge 同源地址优先，否则按 RFC 9728 路径推导；
+  // info 保存前先脱敏（只保留地址与 scope，不含任何凭据原文）
+  private async persistAuthChallengeHint(
+    config: McpServerConfig,
+    headers: readonly string[],
+  ): Promise<void> {
+    if (config.transport !== 'sse' && config.transport !== 'streamableHttp') return;
+    if (!config.baseUrl) return;
+    const parsed = parseAuthChallengeList(headers);
+    const resourceMetadataUrl = resolveProtectedResourceMetadataUrl({
+      serverUrl: config.baseUrl,
+      ...(parsed.resourceMetadataUrl ? { challengeUrl: parsed.resourceMetadataUrl } : {}),
+    });
+    if (!resourceMetadataUrl && !parsed.scope) return;
+    try {
+      const { ElectronOAuthStorage } = await import('./oauth/storage');
+      const hash = crypto.createHash('md5').update(config.baseUrl).digest('hex');
+      await new ElectronOAuthStorage(hash).saveAuthResourceHint({
+        ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+        ...(parsed.scope ? { scope: parsed.scope } : {}),
+      });
+    } catch (err) {
+      aiLogger.warn(
+        `[McpRuntime] ${config.name} 授权资源线索写入失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   // info 会话中凭据刷新（401/WWW-Authenticate 重试支撑）：
   // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
   // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
@@ -742,6 +819,11 @@ class McpClientRuntimeClass {
         const provider = await this.loadPersistentAuthProvider(config);
         if (provider) {
           const baseUrl = config.baseUrl;
+          // info RFC 9728：刷新时复现 challenge 声明的资源元数据地址与 scope，
+          // info 使 token 请求携带正确 audience（不再退化为缺资源的默认刷新）
+          const hint = await this.loadAuthResourceHint(config);
+          const resourceMetadataUrl =
+            hint?.resourceMetadataUrl ?? resolveProtectedResourceMetadataUrl({ serverUrl: baseUrl });
           try {
             // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
             const result = await this.oauthRefreshCoordinator.run({
@@ -751,6 +833,8 @@ class McpClientRuntimeClass {
                 const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
                 return auth(provider, {
                   serverUrl: new URL(baseUrl),
+                  ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
+                  ...(hint?.scope ? { scope: hint.scope } : {}),
                   fetchFn: (input, init) =>
                     fetch(input, { ...init, signal: refreshSignal }),
                 });
@@ -773,6 +857,21 @@ class McpClientRuntimeClass {
       return info.status === 'connected';
     } catch (err) {
       aiLogger.warn(`[McpRuntime] 凭证刷新重连失败: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
+  // info 工具调用级重连（无鉴权刷新）：断开旧连接后重建，成功返回 true。
+  // info 仅服务「连接对象已陈旧」场景（对端重启/网络瞬断），重试恰一次由调用方判定把守
+  private async reconnectForToolRetry(serverId: string): Promise<boolean> {
+    try {
+      await this.disconnect(serverId);
+      const info = await this.connect(serverId);
+      return info.status === 'connected';
+    } catch (err) {
+      aiLogger.warn(
+        `[McpRuntime] 工具重试重连失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return false;
     }
   }
@@ -903,6 +1002,11 @@ class McpClientRuntimeClass {
         if ((errName === 'UnauthorizedError' || errMsg.includes('Unauthorized')) &&
             (config.transport === 'sse' || config.transport === 'streamableHttp')) {
           aiLogger.info(`[McpRuntime] ${config.name} 需要 OAuth 授权，启动回调服务器...`);
+          // info challenge 若随错误文本透出 resource_metadata/scope，先固化供后续刷新复现
+          const challengeParams = parseWwwAuthenticateChallenge(errMsg);
+          if (challengeParams.resourceMetadataUrl || challengeParams.scope) {
+            await this.persistAuthChallengeHint(config, [errMsg]);
+          }
           // info 失败清理：旧 transport 已不可用（stdio 子进程/SSE socket 防泄漏），OAuth 走全新 transport
           await transport.close().catch(() => {});
           await this.handleOAuthFlow(
@@ -1010,31 +1114,38 @@ class McpClientRuntimeClass {
       aiLogger.info(`[McpRuntime] ${serverId} 工具列表变更，重新发现`);
       mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'info', message: '工具列表变更，自动刷新' });
       const managed = this.servers.get(serverId);
-      if (managed?.client) {
-        try {
-          // info cursor 分页聚合（与 doConnect 同语义）
-          const all: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
-          let cursor: string | undefined = undefined;
-          do {
-            const result = await managed.client.listTools({ cursor });
-            all.push(...(result.tools || []));
-            cursor = result.nextCursor;
-          } while (cursor);
-          // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
-          this.writeToolsCache(serverId, all.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: normalizeMcpInputSchema(t.inputSchema),
-            // info 注解提取（与连接时工具发现同语义）
-            annotations: extractToolAnnotations(t.annotations),
-            serverId: managed.config.id,
-            serverName: managed.config.name,
-          })));
-          // info 工具列表热更新后同步持久化落库
-          void this.persistToolsCache(serverId, managed.config, managed.tools);
-          // info 通知 ToolRegistry 同步
-          this.notifyToolListChanged(serverId);
-        } catch { /* 静默处理 */ }
+      const client = managed?.client;
+      if (!managed || !client) return;
+      // info 登记刷新任务：调用收尾的视图归属需要等这次刷新落库后再取工具快照
+      const refresh = (async (): Promise<void> => {
+        // info cursor 分页聚合（与 doConnect 同语义）
+        const all: Array<{ name: string; description?: string; inputSchema?: unknown; annotations?: unknown }> = [];
+        let cursor: string | undefined = undefined;
+        do {
+          const result = await client.listTools({ cursor });
+          all.push(...(result.tools || []));
+          cursor = result.nextCursor;
+        } while (cursor);
+        // info 通过统一写入入口更新缓存,触发 onToolsCacheUpdated 事件
+        this.writeToolsCache(serverId, all.map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: normalizeMcpInputSchema(t.inputSchema),
+          // info 注解提取（与连接时工具发现同语义）
+          annotations: extractToolAnnotations(t.annotations),
+          serverId: managed.config.id,
+          serverName: managed.config.name,
+        })));
+        // info 工具列表热更新后同步持久化落库
+        void this.persistToolsCache(serverId, managed.config, managed.tools);
+        // info 通知 ToolRegistry 同步
+        this.notifyToolListChanged(serverId);
+      })();
+      this.toolRefreshBarrier.track(serverId, refresh);
+      try {
+        await refresh;
+      } catch {
+        // info 刷新失败保留旧工具快照，由后续同步或重连恢复
       }
     });
 
@@ -1172,6 +1283,14 @@ class McpClientRuntimeClass {
     };
 
     try {
+      // info 出参三步清洗（剥习惯性意图字段 / 省略未填可选空占位 / 内部 URL 换本地路径）：
+      // strict-schema server 拒收多余占位，外部进程无法读取内部 URL
+      const toolDef = managed.tools.find((tool) => tool.name === toolName);
+      const outboundArgs = await prepareOutboundMcpArgs({
+        args,
+        inputSchema: toolDef?.inputSchema,
+        resolveUrl: createRouterOutboundUrlResolver(),
+      });
       let result: {
         content?: unknown;
         structuredContent?: unknown;
@@ -1180,7 +1299,7 @@ class McpClientRuntimeClass {
       };
       try {
         result = await managed.client.callTool(
-          { name: toolName, arguments: args as Record<string, unknown> },
+          { name: toolName, arguments: outboundArgs },
           undefined,
           requestOptions,
         );
@@ -1208,7 +1327,7 @@ class McpClientRuntimeClass {
             const retryManaged = this.servers.get(serverId);
             if (retryManaged?.client && retryManaged.status === 'connected') {
               result = await retryManaged.client.callTool(
-                { name: toolName, arguments: args as Record<string, unknown> },
+                { name: toolName, arguments: outboundArgs },
                 undefined,
                 requestOptions,
               );
@@ -1219,7 +1338,33 @@ class McpClientRuntimeClass {
             throw callErr;
           }
         } else {
-          throw callErr;
+          // info 工具调用级重试判定：网络级/陈旧会话错误 → 重连恰一次后单次重试；
+          // 非命中模式不重试；发送后断连的副作用工具由外层防重放拦截
+          const retryDecision = resolveMcpToolCallRetry({
+            error: callErr,
+            readonlyTool: isMcpToolReadonly(this.findToolAnnotations(serverId, toolName)),
+          });
+          if (!retryDecision.retry || ctrl.signal.aborted) {
+            throw callErr;
+          }
+          aiLogger.warn(
+            `[McpRuntime] ${managed.config.name} 工具调用遇连接级失败（${retryDecision.reason}），重连后重试一次: ${toolName}`,
+          );
+          mcpServerLogBuffer.append(serverId, {
+            timestamp: Date.now(), level: 'warn',
+            message: `工具调用遇连接级失败，重连后重试一次: ${toolName}`,
+          });
+          const reconnected = await this.reconnectForToolRetry(serverId);
+          const retryManaged = this.servers.get(serverId);
+          if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
+            result = await retryManaged.client.callTool(
+              { name: toolName, arguments: outboundArgs },
+              undefined,
+              requestOptions,
+            );
+          } else {
+            throw callErr;
+          }
         }
       }
 
@@ -1227,6 +1372,8 @@ class McpClientRuntimeClass {
       const challenge = getMcpAuthChallenge(result);
       if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
+        // info 先固化 challenge 声明的资源元数据地址与 scope，供刷新路径按 RFC 9728 复现
+        await this.persistAuthChallengeHint(managed.config, challenge.wwwAuthenticate);
         const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
         const retryManaged = this.servers.get(serverId);
         if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
@@ -1497,6 +1644,11 @@ class McpClientRuntimeClass {
       },
       managed.tools,
     );
+  }
+
+  // info 等待通知触发的工具列表刷新结算（调用收尾的会话视图归属用；永不抛出）
+  async waitForToolListRefresh(serverId: string, timeoutMs?: number): Promise<void> {
+    await this.toolRefreshBarrier.wait(serverId, timeoutMs);
   }
 
   // info 获取 server 日志

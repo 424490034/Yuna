@@ -5,15 +5,21 @@ import { Radius } from '../../../../styles/Radius';
 import {
 	buildWidgetSrcDoc,
 	clampWidgetHeight,
+	clampWidgetPrompt,
 	isWidgetResizeMessage,
+	isWidgetSendPromptMessage,
 	readHostPalette,
 	WIDGET_HEIGHT_INITIAL,
+	type WidgetOverflowMessage,
+	type WidgetReplayMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
 
 interface WidgetBlockProps {
 	/** dynamic-ui 围栏内容（完整 widget HTML） */
 	content: string;
+	/** widget 内 sendPrompt 追问回调：缺省时追问消息静默忽略 */
+	onSendPrompt?: (prompt: string) => void;
 }
 
 /** 读取宿主当前明暗主题（data-color-scheme 挂在 documentElement 上） */
@@ -21,25 +27,51 @@ function readHostTheme(): 'light' | 'dark' {
 	return document.documentElement.getAttribute('data-color-scheme') === 'dark' ? 'dark' : 'light';
 }
 
-// info 容器：卡片壳，与代码块视觉一致（明暗主题经设计令牌自适应）
+// info 容器：只承载间距与圆角裁切，无背景无边框——widget 卡片视觉由模板 root 自带
+// info（root 圆角 12px > wrapper 10px，双层壳会在四角月牙缝隙透出 wrapper 底色形成白边）
 const Wrapper = styled.div`
 	margin: 8px 0;
 	position: relative;
-	background: var(--void-bg-1);
-	border: 1px solid var(--void-border-soft);
-	border-radius: ${Radius.Large};
+	border-radius: ${Radius.XLarge};
 	overflow: hidden;
+	animation: widget-block-enter 200ms ease both;
+
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+
+	@keyframes widget-block-enter {
+		from {
+			opacity: 0;
+			transform: translateY(6px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
 `;
 
 // info 沙箱 iframe：allow-scripts 且不含 allow-same-origin，widget 无法触达宿主 DOM/存储
+// info border-radius 继承卡片壳：iframe 自身边角与 wrapper 圆角一致，杜绝圆角缝隙白边
 const WidgetFrame = styled.iframe<{ $loaded: boolean; $height: number }>`
 	display: block;
 	width: 100%;
 	border: none;
 	background: transparent;
+	border-radius: inherit;
 	transition: height 120ms ease;
 	opacity: ${(props) => (props.$loaded ? 1 : 0)};
 	height: ${(props) => props.$height}px;
+`;
+
+// info 超限提示条：内容高度超上限被夹取时展示，告知用户 widget 内部可滚动
+const OverflowNotice = styled.div`
+	padding: 6px 12px;
+	font-size: ${FontSize.Small};
+	color: var(--void-fg-2);
+	border-top: 1px solid var(--void-border-soft);
+	background: var(--void-bg-2);
 `;
 
 // info 加载遮罩：iframe onLoad 前占位，避免空白卡片闪烁
@@ -75,7 +107,7 @@ const LoadingSpinner = styled.span`
  * dynamic-ui 围栏渲染块：把模型输出的 widget HTML 放进沙箱 iframe 执行。
  * 主题由宿主下发（data-widget-theme），高度由 iframe 内引导脚本上报自适应。
  */
-export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockProps) {
+export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: WidgetBlockProps) {
 	// info 挂载实例 nonce：过滤跨组件 iframe 消息串扰（沙箱内 origin 为 null 无法按域校验）
 	const [nonce] = useState(() => `w-${Math.random().toString(36).slice(2)}`);
 	// info 宿主当前主题（MutationObserver 跟随切换）
@@ -84,6 +116,10 @@ export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockPro
 	const [height, setHeight] = useState(WIDGET_HEIGHT_INITIAL);
 	// info iframe 加载完成标记（隐藏加载遮罩）
 	const [loaded, setLoaded] = useState(false);
+	// info 内容超限标记：上报高度被上限夹取时置位，恢复 iframe 内部滚动并展示提示
+	const [overflowed, setOverflowed] = useState(false);
+	// info 动效重播标记：iframe 首次进入视口后置位（防重复下发）
+	const replaySentRef = useRef(false);
 	// info iframe 元素引用（主题下发用）
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -112,16 +148,24 @@ export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockPro
 		[nonce]
 	);
 
-	// info iframe 高度上报监听：按 nonce 校验后夹取更新
+	// info iframe 消息监听：高度上报按 nonce 校验后夹取更新；追问上报收敛后回调宿主发送
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			if (isWidgetResizeMessage(event.data, nonce)) {
-				setHeight(clampWidgetHeight(event.data.height));
+				// info 高度夹取：超上限置超限标记（内部滚动+提示条），正常区间清除标记
+				const raw = event.data.height;
+				const clamped = clampWidgetHeight(raw);
+				setOverflowed(raw > clamped);
+				setHeight(clamped);
+				return;
+			}
+			if (onSendPrompt && isWidgetSendPromptMessage(event.data, nonce)) {
+				onSendPrompt(clampWidgetPrompt(event.data.prompt));
 			}
 		};
 		window.addEventListener('message', onMessage);
 		return () => window.removeEventListener('message', onMessage);
-	}, [nonce]);
+	}, [nonce, onSendPrompt]);
 
 	// info 宿主主题跟随：data-color-scheme / style / class 变化时更新状态并同步 iframe（style/class 覆盖主题预设切换与 accent 内联覆盖；同明暗下的外观变化也重发色板）
 	useEffect(() => {
@@ -143,6 +187,44 @@ export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockPro
 			postTheme(theme);
 		}
 	}, [loaded, theme, postTheme]);
+
+	// info 超限下发：overflowed 置位时通知 iframe 放开 body 内部滚动（防超限内容被 overflow:hidden 裁死）
+	useEffect(() => {
+		const win = frameRef.current?.contentWindow;
+		if (!loaded || !overflowed || !win) {
+			return;
+		}
+		const message: WidgetOverflowMessage = { source: 'dynamic-ui-host', nonce, type: 'overflow' };
+		win.postMessage(message, '*');
+	}, [loaded, overflowed, nonce]);
+
+	// info 可见性重播：iframe 挂载瞬间常处于视口外，动画时钟冻结/突进致用户必然错过；
+	// IntersectionObserver 检测首次进入视口（已加载）后下发 replay，iframe 内 getAnimations 从头重播
+	useEffect(() => {
+		const frame = frameRef.current;
+		// info jsdom 等测试环境无 IntersectionObserver，防御跳过（Electron 运行时恒存在）
+		if (!frame || !loaded || typeof IntersectionObserver === 'undefined') {
+			return;
+		}
+		const observer = new IntersectionObserver(
+			(entries) => {
+				const visible = entries.some((entry) => entry.isIntersecting);
+				if (!visible || replaySentRef.current) {
+					return;
+				}
+				replaySentRef.current = true;
+				const win = frame.contentWindow;
+				if (!win) {
+					return;
+				}
+				const message: WidgetReplayMessage = { source: 'dynamic-ui-host', nonce, type: 'replay' };
+				win.postMessage(message, '*');
+			},
+			{ threshold: 0.1 }
+		);
+		observer.observe(frame);
+		return () => observer.disconnect();
+	}, [loaded, nonce]);
 
 	// info iframe 加载完成回调：隐藏遮罩
 	const onFrameLoad = useCallback(() => setLoaded(true), []);
@@ -169,6 +251,7 @@ export const WidgetBlock = memo(function WidgetBlock({ content }: WidgetBlockPro
 					正在加载可视化组件…
 				</LoadingMask>
 			) : null}
+			{overflowed ? <OverflowNotice>内容高度超出展示上限，可在卡片内滚动查看全部</OverflowNotice> : null}
 		</Wrapper>
 	);
 });

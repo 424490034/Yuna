@@ -51,7 +51,7 @@ describe('browserCapabilityTool', () => {
     expect(actions.enum).toEqual(['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors']);
   });
 
-  it('targets 动作在 relay 不可用时回退专用 profile', async () => {
+  it('targets 动作在 relay 不可用时以 auto 回退专用 profile', async () => {
     const calls: unknown[] = [];
     const factory: BrowserPreludeFactory = () => ({
       name: 'browser',
@@ -62,8 +62,8 @@ describe('browserCapabilityTool', () => {
     });
     const tool = createBrowserCapabilityTool(makeSession(), factory);
     await tool.invoke({ action: 'targets' });
-    // info relay 不可用时 auto 回退专用 profile
-    expect(calls[0]).toEqual({ action: 'targets', app: { relay: false } });
+    // info relay 不可用时注入引擎内建的 auto（不含 relay）
+    expect(calls[0]).toEqual({ action: 'targets', app: 'auto' });
   });
 
   it('参数 schema 必填动作', () => {
@@ -119,7 +119,24 @@ describe('browserCapabilityTool', () => {
     });
   });
 
-  it('open 动作在 relay 不可用时回退专用 profile', async () => {
+  it('缺省链参数在 worker 侧补空数组后再下发', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'call', chain: [{ method: 'text' }] });
+    expect(calls[0]).toEqual({
+      action: 'call',
+      chain: [{ method: 'text', args: [] }],
+    });
+  });
+
+  it('open 动作在 relay 不可用时以 auto 回退专用 profile', async () => {
     const calls: unknown[] = [];
     const factory: BrowserPreludeFactory = () => ({
       name: 'browser',
@@ -130,15 +147,30 @@ describe('browserCapabilityTool', () => {
     });
     const tool = createBrowserCapabilityTool(makeSession(), factory);
     await tool.invoke({ action: 'open', url: 'https://example.com' });
-    // info relay 不可用时 auto 回退专用 profile
+    // info relay 不可用时注入引擎内建的 auto（不含 relay）
     expect(calls[0]).toEqual({
       action: 'open',
       url: 'https://example.com',
-      app: { relay: false },
+      app: 'auto',
     });
   });
 
-  it('dedicated 模式强制跳过 relay，保留显式 app 参数', async () => {
+  it('未指定 app 且 relay 已连接时不做注入（引擎按 relay 设置选择）', async () => {
+    mockRelayState.connected = true;
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(makeSession(), factory);
+    await tool.invoke({ action: 'open', url: 'https://example.com' });
+    expect(calls[0]).toEqual({ action: 'open', url: 'https://example.com' });
+  });
+
+  it('dedicated 模式未指定 app 时注入 auto，非 relay 的显式 app 原样保留', async () => {
     const calls: unknown[] = [];
     const factory: BrowserPreludeFactory = () => ({
       name: 'browser',
@@ -158,21 +190,49 @@ describe('browserCapabilityTool', () => {
     await tool.invoke({
       action: 'open',
       url: 'https://example.com',
-      app: { args: ['--lang=zh-CN'] },
+      app: 'chromium',
+      argv: ['--lang=zh-CN'],
     });
     expect(calls[0]).toEqual({
       action: 'open',
       url: 'https://example.com',
-      app: { relay: false },
+      app: 'auto',
     });
     expect(calls[1]).toEqual({
       action: 'open',
       url: 'https://example.com',
-      app: { args: ['--lang=zh-CN'], relay: false },
+      app: 'chromium',
+      argv: ['--lang=zh-CN'],
     });
   });
 
-  it('auto + relay 已连接时强制走常用浏览器，忽略 path/cdp_url', async () => {
+  it('dedicated 模式连显式 relay 关键字与 relay 端点也改写为 auto', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
+      },
+    });
+    const tool = createBrowserCapabilityTool(
+      {
+        ...makeSession(),
+        getExternalBrowserMode: () => 'dedicated',
+      },
+      factory,
+    );
+    await tool.invoke({ action: 'open', url: 'https://example.com', app: 'relay' });
+    await tool.invoke({
+      action: 'open',
+      url: 'https://example.com',
+      app: 'http://127.0.0.1:9224/',
+    });
+    expect(calls[0]).toEqual({ action: 'open', url: 'https://example.com', app: 'auto' });
+    expect(calls[1]).toEqual({ action: 'open', url: 'https://example.com', app: 'auto' });
+  });
+
+  it('auto + relay 已连接时显式 app 仍按引擎优先级生效', async () => {
     mockRelayState.connected = true;
     const calls: unknown[] = [];
     const factory: BrowserPreludeFactory = () => ({
@@ -186,15 +246,40 @@ describe('browserCapabilityTool', () => {
     await tool.invoke({
       action: 'open',
       url: 'https://example.com',
-      app: { path: 'C:\\chrome.exe', cdp_url: 'http://127.0.0.1:9222' },
+      app: 'http://127.0.0.1:9222',
+      target: 'example',
     });
     expect(calls[0]).toEqual({
       action: 'open',
       url: 'https://example.com',
-      app: {
-        relay: true,
+      app: 'http://127.0.0.1:9222',
+      target: 'example',
+    });
+  });
+
+  it('app 永远以字符串形态下发，绝不注入对象默认值', async () => {
+    const calls: unknown[] = [];
+    const factory: BrowserPreludeFactory = () => ({
+      name: 'browser',
+      invoke: async (params) => {
+        calls.push(params);
+        return { content: [] };
       },
     });
+    for (const connected of [false, true]) {
+      mockRelayState.connected = connected;
+      for (const mode of ['auto', 'dedicated'] as const) {
+        const tool = createBrowserCapabilityTool(
+          { ...makeSession(), getExternalBrowserMode: () => mode },
+          factory,
+        );
+        await tool.invoke({ action: 'open', url: 'https://example.com' });
+        await tool.invoke({ action: 'targets' });
+      }
+    }
+    for (const call of calls as Array<Record<string, unknown>>) {
+      expect(call.app === undefined || typeof call.app === 'string').toBe(true);
+    }
   });
 
   it('宿主动作结果经转译后产出内容块', async () => {

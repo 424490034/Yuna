@@ -98,11 +98,18 @@ export async function buildAgentMcpServers(
   }
 
   // info 外部 server 桥接：仅非 builtin 的跨进程传输（stdio/sse/streamableHttp）
-  // info inMemory 属 builtin 路径；未信任的 stdio server 跳过（不绕过信任机制）
+  // info inMemory 属 builtin 路径；未信任的 stdio server 跳过（不绕过信任机制）但必须留痕——
+  // info 静默跳过会让「为什么没加载」对模型与用户同时不可见（信任门根因 R1）
   for (const config of params.externalServers ?? []) {
     if (config.isBuiltin) continue;
     if (config.transport === 'inMemory') continue;
-    if (config.transport === 'stdio' && !config.isTrusted) continue;
+    if (config.transport === 'stdio' && !config.isTrusted) {
+      aiLogger.warn(
+        `[agentMcpServers] 未信任 stdio server 跳过挂载（待用户确认信任）: ${config.name}`,
+        { serverId: config.id },
+      );
+      continue;
+    }
     const name = config.name.toLowerCase();
     if (usedNames.has(name)) continue;
     usedNames.add(name);

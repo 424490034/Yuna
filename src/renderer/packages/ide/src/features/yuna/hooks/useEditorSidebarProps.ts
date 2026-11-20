@@ -26,6 +26,8 @@ export type UseEditorSidebarPropsParams = {
 	ipcOk: string;
 	editorLeftSidebarView: EditorLeftSidebarView;
 	setEditorLeftSidebarView: (v: EditorLeftSidebarView) => void;
+	/** 活动栏点击当前激活图标切整体显隐（官方 toggleSidebarVisibility 语义） */
+	onToggleSidebarCollapsed?: () => void;
 	editorExplorerCollapsed: boolean;
 	toggleEditorExplorerCollapsed: () => void;
 	editorSidebarRevealTarget: ExplorerRevealTarget | null;
@@ -117,6 +119,7 @@ export function useEditorSidebarProps(p: UseEditorSidebarPropsParams): EditorSid
 			ipcOk: p.ipcOk,
 			editorLeftSidebarView: p.editorLeftSidebarView,
 			setEditorLeftSidebarView: p.setEditorLeftSidebarView,
+			onToggleSidebarCollapsed: p.onToggleSidebarCollapsed,
 			editorExplorerCollapsed: p.editorExplorerCollapsed,
 			toggleEditorExplorerCollapsed: p.toggleEditorExplorerCollapsed,
 			editorSidebarRevealTarget: p.editorSidebarRevealTarget,
@@ -182,6 +185,7 @@ export function useEditorSidebarProps(p: UseEditorSidebarPropsParams): EditorSid
 			p.ipcOk,
 			p.editorLeftSidebarView,
 			p.setEditorLeftSidebarView,
+			p.onToggleSidebarCollapsed,
 			p.editorExplorerCollapsed,
 			p.toggleEditorExplorerCollapsed,
 			p.editorSidebarRevealTarget,

@@ -21,7 +21,13 @@ export type EditorTabContextAction = {
 		| 'copyPath'
 		| 'keepOpen'
 		| 'addToChat'
-		| 'addToNewChat';
+		| 'addToNewChat'
+		| 'reopenWith'
+		| 'moveToNewWindow'
+		| 'copyToNewWindow'
+		| 'stick'
+		| 'unstick'
+		| 'closeSelected';
 	/** 展示文案 */
 	label: string;
 	/** 是否禁用 */
@@ -70,20 +76,31 @@ export function EditorTabContextMenu({ x, y, tab, onAction, onClose }: EditorTab
 		};
 	}, [onClose]);
 
-	/** 菜单项定义（按 delta spec 顺序；Pin/KeepOpen 随 tab 状态互斥） */
+	/** 菜单项定义（分组次序：Close 系 → Reopen → Preview/Pin → Split → Window → Path → Chat） */
 	const items: EditorTabContextAction[] = [
 			{ id: 'close', label: label('editor.tabMenu.close', 'Close') },
 			{ id: 'closeOthers', label: label('editor.tabMenu.closeOthers', 'Close Others') },
 			{ id: 'closeToTheRight', label: label('editor.tabMenu.closeToTheRight', 'Close to the Right') },
 			{ id: 'closeSaved', label: label('editor.tabMenu.closeSaved', 'Close Saved') },
 			{ id: 'closeAll', label: label('editor.tabMenu.closeAll', 'Close All') },
+			// Reopen Editor With…（编辑器类型切换菜单占位，接入解析器时填充子菜单）
+			{ id: 'reopenWith', label: label('editor.tabMenu.reopenWith', 'Reopen Editor With...') },
 			...(tab.pinned
 				? [{ id: 'unpin' as const, label: label('editor.tabMenu.unpin', 'Unpin') }]
 				: [{ id: 'pin' as const, label: label('editor.tabMenu.pin', 'Pin') }]),
+			// 钉住区互斥项（stick 语义 = pin + 入钉住区；已 sticky 显示解除项）
+			...(tab.sticky
+				? [{ id: 'unstick' as const, label: label('editor.tabMenu.unstick', 'Unstick') }]
+				: [{ id: 'stick' as const, label: label('editor.tabMenu.stick', 'Stick') }]),
+			// 多选批量关闭（选中数 > 1 时展示，官方 Close Selected 语义）
+			...(tab.selected ? [{ id: 'closeSelected' as const, label: label('editor.tabMenu.closeSelected', 'Close Selected') }] : []),
 			{ id: 'splitRight', label: label('editor.tabMenu.splitRight', 'Split Right') },
 			{ id: 'splitDown', label: label('editor.tabMenu.splitDown', 'Split Down') },
 			{ id: 'splitLeft', label: label('editor.tabMenu.splitLeft', 'Split Left') },
 			{ id: 'splitUp', label: label('editor.tabMenu.splitUp', 'Split Up') },
+			// Move/Copy into New Window（窗口拖出菜单占位，接线归拖出窗口域）
+			{ id: 'moveToNewWindow', label: label('editor.tabMenu.moveToNewWindow', 'Move into New Window') },
+			{ id: 'copyToNewWindow', label: label('editor.tabMenu.copyToNewWindow', 'Copy into New Window') },
 		{ id: 'copyPath', label: label('editor.tabMenu.copyPath', 'Copy Path') },
 		...(tab.preview ? [{ id: 'keepOpen' as const, label: label('editor.tabMenu.keepOpen', 'Keep Open') }] : []),
 		// info 资源管理器右键同款保留项置尾（外部/虚拟文档无归属根，不展示）

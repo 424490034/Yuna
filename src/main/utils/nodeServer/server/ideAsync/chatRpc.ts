@@ -11,10 +11,11 @@ import {
   appendFileSync,
   readFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StoreStorageKey } from '../../../../consts';
+import { LOG_PATH } from '../../../../config/folderAssets';
 import type { LogicFuncProps } from '../../router';
 import {
   createTurnLatencyCollector,
@@ -42,6 +43,8 @@ import {
   type TitleDriftSourceMessage,
 } from '../../../aiRuntime/ide/chat/titleDriftCore';
 import { judgeTitleDrift } from '../../../aiRuntime/ide/chat/titleDriftJudge';
+import { restoreInboundMessages } from '../../../aiRuntime/core/secrets/messageTransformCore';
+import { createRuntimeSecretRestorer } from '../../../aiRuntime/ide/chat/secretsRuntimeRestoreCore';
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
 // info 终端域 claude/opencode 分流到 yuna ACP（resident/非终端保持 ide 轮次）
 import {
@@ -64,6 +67,7 @@ import {
   readIdeUsageStatsSetting,
   registerSubAgentLiveTextSink,
   registerSubAgentProgressSink,
+  registerTaskStepsProgressStore,
   removeSubAgentTasksForThread,
   resolveIdeThreadModelRuntime,
   runIdeChatTurn,
@@ -73,6 +77,7 @@ import {
   resolveIdeAuxiliaryModelConfig,
   resolveAdvisorModelConfig,
   resolveIdeModelRuntimeConfig,
+  registerIdeThreadModelOverrideReader,
   readAutoContinuationSettings,
   readIdeRetryFallbackSettings,
   resetThreadLoopGuard,
@@ -82,6 +87,9 @@ import {
   isSubAgentRunning,
   readIdeSettingsRootSnapshot,
   readAgentSettingsSnapshot,
+  cancelBtwQuestion,
+  clearBtwHistory,
+  readBtwBackfill,
   resolveSideCommandForSend,
   resumeSubagentFromInit,
   runBtwQuestion,
@@ -101,6 +109,13 @@ import {
   type CompactionReuseRuntime,
   type ThreadCompactionReuseState,
 } from '../../../aiRuntime/ide/chat/nativeCompaction/compactionReusePersistCore';
+import {
+  appendPlanApprovalRecord,
+  isPlanApprovedForExecution,
+  normalizePlanApprovalRecords,
+  resolveApprovedPlanReference,
+  type PlanApprovalRecord,
+} from '../../../aiRuntime/ide/chat/planApprovalCore';
 // info 子代理冷恢复：启动扫描 init sidecar + 墓碑，按策略续跑未完成轮次
 import { planSubagentRestore } from '../../../aiRuntime/ide/chat/subagentInitCore';
 import {
@@ -126,6 +141,10 @@ import {
 } from '../../../aiRuntime/ide/chat/compactCommandCore';
 // info 显示用短摘要：从压缩正文派生折叠态预览，只挂展示元数据
 import { buildCompactionDisplaySummary } from '../../../aiRuntime/ide/chat/compactionDisplaySummaryCore';
+// info 压缩分相：全量历史重写归入 session.rewrite 相位（阻塞可归因）
+import { SESSION_REWRITE_PHASE, withLoopPhase } from '../../../aiRuntime/ide/chat/compactionPhaseCore';
+// info 压缩节省账目：与轮内压缩共用同一口径（持久层不重算释放量）
+import { buildCompactionSavingsLedger } from '../../../aiRuntime/ide/chat/chatContextCore';
 // info /compact 模式与 focus 参数解析（soft / remote / snapcompact + focus）
 import {
   appendCompactModeReport,
@@ -150,10 +169,17 @@ import {
 } from '../../../aiRuntime/ide/review/reviewCheckoutService';
 import { parseReviewTargetArgs } from '../../../aiRuntime/ide/review/reviewTargetCore';
 import { formatReviewReport } from '../../../aiRuntime/ide/review/reviewResultCore';
+import { recordReviewShardUsages } from '../../../aiRuntime/ide/review/reviewCostService';
 // info /loop 循环命令桥（命令拦截 + 轮末驱动）
 import { handleLoopCommand, settleLoopTurn } from '../../../aiRuntime/ide/chat/loopChatBridge';
 // info cleanse 修复循环服务（触发入口 + 进度事件挂接）
-import { startCleanseRun, getCleanseRunSnapshot, type CleanseServiceDeps } from '../../../aiRuntime/ide/cleanse/cleanseService';
+import {
+  startCleanseRun,
+  getCleanseRunSnapshot,
+  getActiveCleanseRunId,
+  type CleanseServiceDeps,
+} from '../../../aiRuntime/ide/cleanse/cleanseService';
+import { controlCleanseRun, type CleanseControlAction } from '../../../aiRuntime/ide/cleanse/cleanseRunControl';
 // info 会话回退（rewind）：核心计划 + 宿主桥接注册
 import { buildRewindSummary, planResumeFromSummary, planRewind } from '../../../aiRuntime/ide/chat/rewindCore';
 // info 检查点回退：锚点反查 + 活动检查点清理
@@ -190,6 +216,7 @@ import {
   buildMessageUsages,
   formatContextPromptSourceReport,
   formatContextSourceReport,
+  formatTurnContextMetrics,
 } from '../../../aiRuntime/ide/chat/contextReportCore';
 // info 上下文归因快照（六类来源 + 窗口/缓冲/剩余，与计量条同源）
 import {
@@ -219,10 +246,21 @@ import {
   toHtmlSessionMessages,
 } from '../../../aiRuntime/ide/docs/sessionDocExportCore';
 // info 会话 HTML / EPUB 导出（单文件 HTML 与 EPUB 3 包）
-import { buildSessionHtml } from '../../../aiRuntime/ide/docs/htmlBuildCore';
-import { buildSessionEpub } from '../../../aiRuntime/ide/docs/epubBuildCore';
-// info 会话片段装配（脱敏、截断、有效期）
-import { createClipPayload } from '../../../aiRuntime/ide/docs/sessionClipCore';
+import { exportSessionHtmlFile } from '../../../aiRuntime/ide/docs/htmlExportService';
+import { exportSessionEpubFile } from '../../../aiRuntime/ide/docs/epubExportService';
+// info 会话片段装配（脱敏、截断、有效期、定位锚点）与文件库
+import {
+  createClipPayload,
+  createClipStore,
+  formatClipLocator,
+  type ClipAnchor,
+} from '../../../aiRuntime/ide/docs/sessionClipCore';
+import { parseSessionClipCommand } from '../../../aiRuntime/ide/docs/sessionClipCommandCore';
+import {
+  readSessionClip,
+  sweepSessionClips,
+  writeSessionClip,
+} from '../../../aiRuntime/ide/docs/sessionClipStoreService';
 // info 自定义分享脚本（受控目录加载，失败回退默认分享）
 import {
   CUSTOM_SHARE_DIR_NAME,
@@ -242,10 +280,21 @@ import { toSpeechText } from '../../../aiRuntime/ide/voice/speechText';
 import { extractSpeakableAssistantText } from '../../../aiRuntime/ide/voice/speakableReplyText';
 // info 朗读分片
 import { splitSpeechChunks } from './voiceRpc';
-// info 语音转写（复用现有 GPT 音频代理）
-import { GPTAudioAgent } from '../../../aiAudio/gptAudio';
+// info 语音文件转写（本地优先、云端回退）
+import {
+  describeVoiceTranscriptionError,
+  transcribeVoiceFile,
+} from '../../../aiRuntime/ide/voice/voiceFileTranscription';
 // info 运行时调试包（事件/耗时/用量）
-import { writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
+import { recordTurnUsage, writeRuntimeDebugBundle } from '../../../aiRuntime/ide/chat/runtimeObservabilityHost';
+// info 压缩/等待指标计数器（指标核对数据源）
+import { readMetricsCounters } from '../../../aiRuntime/ide/stats/metricsCountersCore';
+// info 浏览器命令指标（只读进程内窗口）
+import { readBrowserCommandMetrics } from '../../../aiRuntime/ide/browser/browserMetricsCore';
+// info LSP/SSH/DAP 连接错误归因与重连/降级指标（只读进程内窗口）
+import { readConnectionObservabilitySnapshot } from '../../../aiRuntime/ide/observability/connectionObservabilityCore';
+// info 指标核对纯函数（账本/事实/延迟/运行时事件）
+import { buildMetricsAudit } from '../../../aiRuntime/ide/stats/metricsAuditCore';
 // info 批准计划落盘（工作区 .yuna/plans）
 import { saveApprovedPlanToWorkspace } from '../../../aiRuntime/ide/chat/planFileStore';
 // info 历史 token 估算（/compact 释放量回显与轮末压缩阈值判定）+ usage 锚定口径
@@ -304,6 +353,7 @@ import {
   appendMessageEntry,
   appendNewContextBoundary,
   appendRewindRemounts,
+  baseSessionFilePath,
   cacheThreadSessionEntries,
   getCachedSessionEntries,
   loadSession,
@@ -314,6 +364,11 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 分支树等价层（#33）：切分支收集 + LLM 摘要生成（注入回调走 aux 通道）
+import {
+  collectEntriesForBranchSummary,
+  generateBranchSummary,
+} from '../../../aiRuntime/ide/session/branchTreeCore';
 // info 日期/工作目录 journal：仅变化时注入，恢复后沿用历史记录
 import {
   DATE_CWD_JOURNAL_CUSTOM_TYPE,
@@ -323,18 +378,26 @@ import {
   resolveThreadDateCwdJournal,
   resetDateCwdJournalState,
 } from '../../../aiRuntime/ide/session/dateCwdJournalHost';
-// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链）
+// info 会话空闲维护（内存索引轻量清理；不触碰落盘写链；切换/新建/删除统一作废旧代际）
 import {
+  applySessionIdleFocusChange,
   disposeSessionIdleMaintenance,
   noteSessionIdleActivity,
   noteSessionIdleSettled,
 } from '../../../aiRuntime/ide/session/sessionIdleMaintenanceHost';
+// info 会话目录恢复：记录目录缺失/移动时在当前目录恢复，并按一次性迁移重建索引
+import { resolveSessionCwdRecovery } from '../../../aiRuntime/ide/session/sessionReloadCore';
+// info 工作区文件索引根迁移重建（目录恢复后只重建一次）
+import { rebaseWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 // info 会话 JSONL 通用写入（guarded 追加：model_mention 授权条目落库用）
 import { appendEntriesGuarded } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 会话 entry 类型与推断（model_mention 条目形状 + 当前分支 leaf 推断）
 import {
   buildBranch,
   inferLeaf,
+  readTaskStepProgress,
+  TASK_STEPS_PROGRESS_TYPE,
+  TASK_STEPS_PROGRESS_VERSION,
   type ModelMentionEntry,
   type SessionEntry,
 } from '../../../aiRuntime/ide/session/sessionEntriesCore';
@@ -345,6 +408,8 @@ import { MODEL_MENTION_AGENT_RE } from '../../../aiRuntime/core/modelMentionCore
 import type { MessageContentBlock } from '../../../aiRuntime/ide/session/sessionMessageBlocksCore';
 // info 会话文件维护（磁盘扫描 → GC 判定 → 续跑规划；活跃线程由在途写入判定）
 import { runSessionMaintenance } from '../../../aiRuntime/ide/session/sessionMaintenanceHost';
+// info 会话 blob 清理：删除会话后回收无引用 blob（写保护窗口内延迟）
+import { scheduleSessionBlobCleanup } from '../../../aiRuntime/ide/chat/blobGcService';
 // info 当前视图折叠（JSONL 权威读取时按 compaction/branch 折叠为当前视图）
 import {
   collectArchivedMessageIds,
@@ -418,6 +483,7 @@ import {
 import { aiLogger } from '../../../logger';
 import {
   abortInteractionWaitersForThread,
+  cancelPlanQuestionsForThread,
   listPendingInteractionsForThread,
   resolveFirstChunkGate,
   resolveMistakeLimit,
@@ -428,10 +494,20 @@ import {
 // info 会话范围审批记忆（approve-for-session：线程删除时会话结束记忆失效）
 import { clearSessionApprovals } from '../../../aiRuntime/core/tools/approvalSessionMemory';
 // info 会话锚点：只读快照包装（跨会话索引消费）
-import { toReadonlySnapshot } from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+import {
+  resolveThreadArtifactsDir,
+  toReadonlySnapshot,
+} from '../../../aiRuntime/ide/registry/sessionAnchorCore';
+// info 会话置顶：列表排序与状态持久化
+import { loadPinnedSessionIds, setSessionPinned } from '../../../aiRuntime/ide/chat/sessionPinPersistence';
+import { sortPinnedFirst } from '../../../aiRuntime/ide/chat/sessionPinCore';
 // info 桌宠费用内核（会话费用聚合；价目取桌宠设置）
 import { aggregateLastTurnUsage, aggregateThreadUsage, buildPeakContext } from '../../../petDesktop/petUsageCost';
-import { buildCostDashboard } from '../../../aiRuntime/ide/stats/costDashboardCore';
+import {
+  queryCostDashboard,
+  stopCostDashboardQuery,
+} from '../../../aiRuntime/ide/stats/statsQueryWorkerClient';
+import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPush';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
 import { buildPetTaskGroups } from '../../../petDesktop/petTaskGroups';
@@ -487,6 +563,8 @@ import {
   resolveTurnResumePlan,
   type ResumeTurnMessage,
 } from '../../../aiRuntime/ide/chat/turnResumeCore';
+// info 原生续跑上下文构造：只剔除截断轮，保留原始 prompt 原样（不新增用户消息）
+import { buildNativeResumeMessages } from '../../../aiRuntime/ide/chat/chatContinuationCore';
 import {
   createLongTaskProgressState,
   observeLongTaskRound,
@@ -587,7 +665,15 @@ import {
   searchSessionHistory,
   type SessionSearchMessage,
 } from '../../../aiRuntime/ide/chat/sessionSearchCore';
-import { computeThreadCacheMetrics, readAgentLineByDay, readUsageStatsRange, recordAgentLineDelta } from '../../../aiRuntime/ide/chat/usageStatsService';
+import {
+  computeThreadCacheMetrics,
+  purgeThreadUsage,
+  readAgentLineByDay,
+  readThreadTurnContextMetrics,
+  readUsageStatsRange,
+  recordAgentLineDelta,
+  recordUsageEvent,
+} from '../../../aiRuntime/ide/chat/usageStatsService';
 // info cache_control 拒绝学习（端点拒绝 prompt cache 时闩锁，后续该模型退化为无断点请求）
 import {
   isCacheControlRejectionError,
@@ -596,6 +682,7 @@ import {
 // info 门记录持久化 sink 注入接口 + 恢复态门两段式续跑（模块初始化调用，SP-1）
 import {
   closeSubAgentTask,
+  generateBranchSummaryText,
   generateIdeThreadTitle,
   getSubAgentTaskStatus,
   hasRunningIdeTurn,
@@ -608,6 +695,7 @@ import {
 import type { AgentWaitStatus } from '../../../aiRuntime/ide/chat/agentActionsCore';
 // info 编码 CLI ACP 绑定类型（T20 会话锁定；与渲染层/服务层共享同一类型源）
 import type { CodeCliAcpBinding } from '../../../../../shared/types/codeCliAcp';
+import type { AcpUsageSnapshot } from '../../../codeCliAcp/acpUsageCostCore';
 // info 结构化助手消息解析（工具计数与空判定）+ 可读轨迹展开（规划上下文组装）
 import {
   flattenStructuredAssistantText,
@@ -768,6 +856,8 @@ interface IdeChatThread {
   fileStates?: Record<string, number>;
   /** 线程级模型覆盖（线程记忆的模型条目 id；缺省回落全局默认模型） */
   modelId?: string;
+  /** 进入计划模式前的会话模型（退出时恢复；非计划态缺省） */
+  planPreviousModelId?: string;
   /** 线程归属工作区根（按工作区 scope 存取线程；null=无工作区时段创建） */
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
@@ -840,6 +930,8 @@ interface IdeChatSnapshot {
   plans: Record<string, IdeThreadPlan>;
   /** 每线程已执行 plan 的 pathKey 列表 */
   executedPlanKeys: Record<string, string[]>;
+  /** 每线程计划模式/批准记录（恢复反向重放数据源；仅记录过的批准路径可注入执行参考） */
+  planApprovals: Record<string, PlanApprovalRecord[]>;
   /** 每线程记忆抽取进度（hasExtracted + 抽取时消息总数 + 抽取时工具调用累计数） */
   memoryState: Record<
     string,
@@ -875,6 +967,8 @@ interface IdeChatSnapshot {
   compactionSavings?: Record<string, CompactionSavingsJournal>;
   /** 每线程编码 CLI ACP 绑定（T20 threadId:cliId 会话锁定；进程注册表/acpSessionId 重放恢复数据源） */
   codeCliAcpBindings: Record<string, CodeCliAcpBinding>;
+  /** 每线程 ACP 会话累计用量快照（用量/成本回读与重载恢复基线） */
+  codeCliAcpUsage: Record<string, AcpUsageSnapshot>;
   /** 待补偿丢弃轮标记（threadId → 已从快照移除但 JSONL 折叠未完成的 entry id，重载时过滤防复活） */
   pendingTurnDiscards?: Record<string, string[]>;
 }
@@ -901,6 +995,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   currentIdByWin: {},
   plans: {},
   executedPlanKeys: {},
+  planApprovals: {},
   memoryState: {},
   agentSessions: {},
   compactState: {},
@@ -912,6 +1007,7 @@ const EMPTY_SNAPSHOT: () => IdeChatSnapshot = () => ({
   pendingQueues: {},
   pausedQueueThreads: {},
   codeCliAcpBindings: {},
+  codeCliAcpUsage: {},
 });
 
 /** 默认新建线程标题（渲染层「新会话」语义一致） */
@@ -1000,6 +1096,93 @@ function normalizePendingTurnDiscards(raw: unknown): Record<string, string[]> {
   return result;
 }
 
+/**
+ * 规范化计划批准记录映射（读盘容错：非法项丢弃，空记录不保留键）。
+ * @param raw 原始快照字段
+ * @returns 归一后的线程批准记录映射
+ */
+function normalizePlanApprovalMap(raw: unknown): Record<string, PlanApprovalRecord[]> {
+  const result: Record<string, PlanApprovalRecord[]> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return result;
+  }
+  for (const [threadId, value] of Object.entries(raw as Record<string, unknown>)) {
+    const records = normalizePlanApprovalRecords(value);
+    if (records.length > 0) {
+      result[threadId] = records;
+    }
+  }
+  return result;
+}
+
+/**
+ * 读取线程计划批准记录（缺失为空数组）。
+ * @param threadId 线程 id
+ * @returns 批准记录（时间正序）
+ */
+function readPlanApprovalRecords(threadId: string): PlanApprovalRecord[] {
+  return readSnapshot().planApprovals[threadId] ?? [];
+}
+
+/**
+ * 追加一条计划批准/模式记录（去重由纯核保证；无变化不落盘）。
+ * @param threadId 线程 id
+ * @param record 待追加记录
+ */
+function appendPlanApproval(threadId: string, record: PlanApprovalRecord): void {
+  const snapshot = readSnapshot();
+  const current = snapshot.planApprovals[threadId] ?? [];
+  const next = appendPlanApprovalRecord(current, record);
+  if (next === current) {
+    return;
+  }
+  snapshot.planApprovals[threadId] = next;
+  writeSnapshot(snapshot);
+}
+
+/**
+ * 记录计划模式转换：进入 plan 追加边界；plan → 非 plan 追加暂停边界。
+ * 批准记录由显式批准入口写入，本函数不承担批准语义。
+ * @param threadId 线程 id
+ * @param mode 本轮会话模式
+ */
+function recordPlanModeTransition(threadId: string, mode: string): void {
+  const records = readPlanApprovalRecords(threadId);
+  if (mode === 'plan') {
+    appendPlanApproval(threadId, { mode: 'plan' });
+    return;
+  }
+  const last = records[records.length - 1];
+  if (last?.mode === 'plan') {
+    appendPlanApproval(threadId, { mode: 'plan_paused' });
+  }
+}
+
+/**
+ * 执行参考门禁：仅记录过批准路径/标题的载荷允许注入执行参考。
+ * @param threadId 线程 id
+ * @param planExecute 渲染层执行载荷
+ * @returns 放行载荷；未记录批准时 undefined（并留痕）
+ */
+function gatePlanExecute(
+  threadId: string,
+  planExecute: IdePlanExecutePayload,
+): IdePlanExecutePayload | undefined {
+  const reference = resolveApprovedPlanReference(readPlanApprovalRecords(threadId));
+  const approved = isPlanApprovedForExecution(reference, {
+    path: planExecute.fromAbsPath,
+    title: planExecute.planTitle,
+  });
+  if (!approved) {
+    aiLogger.warn(
+      `[ide-chat] 未记录批准的计划载荷已阻断执行参考注入: thread=${threadId} ` +
+        `path=${planExecute.fromAbsPath ?? '<none>'} title=${planExecute.planTitle ?? '<none>'}`,
+    );
+    return undefined;
+  }
+  return planExecute;
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
   const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
@@ -1012,6 +1195,7 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
     currentIdByWin: raw?.currentIdByWin ?? EMPTY_SNAPSHOT().currentIdByWin,
     plans: raw?.plans ?? EMPTY_SNAPSHOT().plans,
     executedPlanKeys: raw?.executedPlanKeys ?? EMPTY_SNAPSHOT().executedPlanKeys,
+    planApprovals: normalizePlanApprovalMap(raw?.planApprovals),
     memoryState: raw?.memoryState ?? EMPTY_SNAPSHOT().memoryState,
     agentSessions: raw?.agentSessions ?? EMPTY_SNAPSHOT().agentSessions,
     compactState: normalizeCompactStateMap(raw?.compactState),
@@ -1037,6 +1221,10 @@ function loadSnapshotFromStore(): IdeChatSnapshot {
       raw?.codeCliAcpBindings && typeof raw.codeCliAcpBindings === 'object'
         ? (raw.codeCliAcpBindings as Record<string, CodeCliAcpBinding>)
         : EMPTY_SNAPSHOT().codeCliAcpBindings,
+    codeCliAcpUsage:
+      raw?.codeCliAcpUsage && typeof raw.codeCliAcpUsage === 'object'
+        ? (raw.codeCliAcpUsage as Record<string, AcpUsageSnapshot>)
+        : EMPTY_SNAPSHOT().codeCliAcpUsage,
     // info 待补偿丢弃轮标记：重载后据此过滤未折叠空轮，避免被丢弃轮复活
     pendingTurnDiscards: normalizePendingTurnDiscards(raw?.pendingTurnDiscards),
     // info xd 挂载 notice 历史回读（resume 重播种源；缺失时为空对象，防重启后重复公告破前缀缓存）
@@ -1153,12 +1341,33 @@ function markJsonlWriteEnd(threadId: string): void {
   pendingJsonlWrites.set(threadId, next);
 }
 
+/** 线程 JSONL 写入取消代次（删除会话时递增，旧队列任务落空） */
+const jsonlWriteEpochs = new Map<string, number>();
+
+/**
+ * 取消线程排队中的 JSONL 写入（会话删除专用）
+ * 递增代次并断开串行链；旧任务执行前发现代次变化即跳过，避免删除后重建空文件
+ * @param threadId 线程 id
+ */
+function cancelJsonlWrites(threadId: string): void {
+  jsonlWriteEpochs.set(threadId, (jsonlWriteEpochs.get(threadId) ?? 0) + 1);
+  jsonlWriteChains.delete(threadId);
+  pendingJsonlWrites.delete(threadId);
+}
+
 /** 串行化线程 JSONL 写入任务 */
 function enqueueJsonlWrite(threadId: string, task: () => Promise<unknown>): Promise<void> {
   markJsonlWriteStart(threadId);
+  const epoch = jsonlWriteEpochs.get(threadId) ?? 0;
   const prev = jsonlWriteChains.get(threadId) ?? Promise.resolve();
   const next = prev
-    .then(() => task())
+    .then(() => {
+      // info 会话已删除：跳过删除前排队的写入，防止空文件/旧消息复活
+      if ((jsonlWriteEpochs.get(threadId) ?? 0) !== epoch) {
+        return undefined;
+      }
+      return task();
+    })
     .then(() => undefined)
     .catch(() => undefined)
     .finally(() => markJsonlWriteEnd(threadId));
@@ -1222,12 +1431,19 @@ function scheduleWorkspaceTtlCleanup(root: string): void {
         const maintenance = await runSessionMaintenance({
           root,
           isActive: (threadId) => (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+          // info 重启对账只恢复未投递结果：其他会话只读保留，不自动重跑
+          resumePendingOnly: true,
+          pendingResultThreadIds: () => asyncJobJournal.pendingDeliveryThreadIds(),
         });
         if (maintenance.removed.length > 0) {
           aiLogger.info(`[ideChat] 会话文件 GC: root=${root}, removed=${maintenance.removed.length}`);
+          // info 被 GC 的会话不再提供引用：立即回收其独占 blob
+          scheduleSessionBlobCleanup(root, { force: true });
         }
-        if (maintenance.resume.resumable.length > 0) {
-          aiLogger.info(`[ideChat] 可续跑会话: root=${root}, resumable=${maintenance.resume.resumable.length}`);
+        if (maintenance.resume.pendingResults.length > 0) {
+          aiLogger.info(
+            `[ideChat] 待补投递会话: root=${root}, pending=${maintenance.resume.pendingResults.length}`,
+          );
         }
         // info 回放数据剥离与 GC 共用触发入口；设置缺省关闭，启用后缺省干跑
         if (maintenance.strip && (maintenance.strip.wouldStrip > 0 || maintenance.strip.stripped > 0)) {
@@ -1285,21 +1501,37 @@ function sessionStoreContext(threadId: string): { root: string; meta: SessionThr
   if (thread.workspaceRoot) {
     scheduleMediaDocumentCleanup(thread.workspaceRoot);
   }
+  // info 会话 blob 清理（限频）：回收历史上删除会话/附件遗留的孤儿文件
+  scheduleSessionBlobCleanup(root);
   return {
     root,
     meta: { workspaceKey: thread.workspaceRoot ?? 'untitled', title: thread.title, createdAt: thread.createdAt },
   };
 }
 
-/** 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默） */
-function removeThreadSessionFiles(threadId: string): void {
+/**
+ * 删除线程的 JSONL 会话文件（线程删除联动；缺失/失败静默）。
+ * @param threadId 线程 id
+ * @returns 会话文件是否删除成功（失败时调用方不得清理统计）
+ */
+async function removeThreadSessionFiles(threadId: string): Promise<boolean> {
   // info 线程删除联动：清空日期/工作目录 journal 与空闲维护调度器
   resetDateCwdJournalState(threadId);
   disposeSessionIdleMaintenance(threadId);
   const ctx = sessionStoreContext(threadId);
-  if (!ctx) return;
+  // info 无会话文件可删时视为删除成功：仅清理统计，避免残留孤儿行
+  if (!ctx) return true;
   const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
-  void fs.rm(file, { force: true }).catch(() => undefined);
+  let removed = false;
+  try {
+    await fs.rm(file, { force: true });
+    removed = true;
+  } catch {
+    removed = false;
+  }
+  // info 会话文件删除完成后立即回收无引用 blob（写保护窗口内的新内容延迟）
+  scheduleSessionBlobCleanup(ctx.root, { force: true });
+  return removed;
 }
 
 /** 统一 append 入口：把线程当前消息镜像到 JSONL（追加缺失、幂等、后台串行） */
@@ -1351,12 +1583,24 @@ function resolveTurnDateCwdReminder(
     return null;
   }
   try {
-    const entries = getCachedSessionEntries(threadId) ?? [];
+    const cached = getCachedSessionEntries(threadId);
+    const ctx = sessionStoreContext(threadId);
+    // info 会话文件已存在但 entries 未加载：基线未知，本轮不记录（防恢复后重放旧日期）
+    const sessionExists = ctx
+      ? existsSync(
+          sessionFilePath({
+            root: ctx.root,
+            workspaceKey: ctx.meta.workspaceKey,
+            threadId,
+          }),
+        )
+      : false;
     const result = resolveThreadDateCwdJournal({
       threadId,
       cwd,
       now: Date.now(),
-      entries,
+      ...(cached ? { entries: cached } : {}),
+      sessionExists,
     });
     if (result.appended) {
       persistDateCwdJournalEntry(threadId, result.appended);
@@ -2040,13 +2284,33 @@ async function rewindThreadToMessage(
   // info 先镜像当前快照，保证 JSONL 含完整历史后再追加分支
   await syncSnapshotToJsonl({ root: ctx.root, meta: ctx.meta, threadId, messages: current });
   // info 回退前 leaf：镜像后的完整历史末条（撤销回退时以它为分支父节点恢复全量视图）
-  const leafEntryId = inferLeaf(await readSessionEntries(file));
+  const fullEntries = await readSessionEntries(file);
+  const leafEntryId = inferLeaf(fullEntries);
+  // info #33 切分支摘要：被离开分支经分支树核心收集 + LLM 摘要（含读取/修改文件清单），
+  // info 失败/中止回退既有静态摘要文案（回退主流程不因摘要失败中断）
+  let branchSummaryText = options?.summary?.trim() || '';
+  if (!branchSummaryText) {
+    const collected = collectEntriesForBranchSummary(
+      fullEntries,
+      leafEntryId ?? null,
+      plan.anchorEntryId,
+    );
+    if (collected.entries.length > 0) {
+      const summaryResult = await generateBranchSummary(collected.entries, {
+        summarize: generateBranchSummaryText,
+      });
+      if (summaryResult.summary && !summaryResult.aborted && !summaryResult.error) {
+        branchSummaryText = summaryResult.summary;
+      }
+    }
+  }
   const branch = await appendBranchEntry({
     root: ctx.root,
     meta: ctx.meta,
     threadId,
     fromEntryId: plan.anchorEntryId,
-    summary: options?.summary?.trim() || buildRewindSummary(plan),
+    // info LLM 摘要优先（含文件清单尾段）；空缺回退既有静态摘要文案
+    summary: branchSummaryText || buildRewindSummary(plan),
   });
   if (!branch.ok) {
     return { ok: false, error: 'branch-failed' };
@@ -2704,6 +2968,9 @@ export function readIdeThreadModelOverride(threadId: string): string {
   return thread?.modelId?.trim() ?? '';
 }
 
+// info 辅助服务策略按「当前会话 provider」判定：把线程模型覆盖读取器注册给解析链
+registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
+
 /** 读取线程的 xd 挂载 notice 历史（resume 重播种源；无记录返回空数组） */
 export function readXdevMountNotices(threadId: string): string[] {
   return readSnapshot().xdevMountNotices?.[threadId] ?? [];
@@ -2739,6 +3006,30 @@ export function clearIdeAcpBinding(threadId: string): void {
   if (snapshot.codeCliAcpBindings[threadId]) {
     delete snapshot.codeCliAcpBindings[threadId];
     writeSnapshot(snapshot);
+  }
+}
+
+/** 读取线程的 ACP 会话累计用量快照（重载恢复基线；无记录返回 null） */
+export function readIdeAcpUsage(threadId: string): AcpUsageSnapshot | null {
+  return readSnapshot().codeCliAcpUsage[threadId] ?? null;
+}
+
+/** 写入线程的 ACP 会话累计用量快照（线程已删时忽略） */
+export function persistIdeAcpUsage(threadId: string, snapshot: AcpUsageSnapshot): void {
+  const snapshotState = readSnapshot();
+  if (!snapshotState.threads.some((t) => t.id === threadId)) {
+    return;
+  }
+  snapshotState.codeCliAcpUsage[threadId] = snapshot;
+  writeSnapshot(snapshotState);
+}
+
+/** 清除线程的 ACP 用量快照（会话删除/线程删除联动） */
+export function clearIdeAcpUsage(threadId: string): void {
+  const snapshotState = readSnapshot();
+  if (snapshotState.codeCliAcpUsage[threadId]) {
+    delete snapshotState.codeCliAcpUsage[threadId];
+    writeSnapshot(snapshotState);
   }
 }
 
@@ -2838,6 +3129,70 @@ export function appendIdeAcpAssistantMessage(threadId: string, text: string, cli
   // info 统一 append 入口：ACP 助手消息镜像到磁盘 JSONL
   appendSessionEntry(threadId);
   return id;
+}
+
+/**
+ * ACP /session delete 后继：清空当前线程内容并保留线程作为懒后继
+ * - 删除磁盘 JSONL / 消息 / 计划 / 队列 / 绑定等会话数据
+ * - 线程保留但 hasUserMessages=false：侧栏不展示空壳，下一条消息落库时再出现
+ * - 幂等：无内容且无绑定时返回 deleted=false
+ * @param threadId 线程 id
+ */
+export async function resetIdeAcpThreadAfterDelete(threadId: string): Promise<{ deleted: boolean }> {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((item) => item.id === threadId);
+  if (!thread) {
+    return { deleted: false };
+  }
+  const hadMessages = (snapshot.messages[threadId] ?? []).length > 0 || thread.hasUserMessages;
+  const hadBinding = Boolean(snapshot.codeCliAcpBindings[threadId]);
+  if (!hadMessages && !hadBinding) {
+    return { deleted: false };
+  }
+  // info 删除旧会话文件（JSONL）；await 保证返回后旧数据已不可见，线程条目保留为懒后继
+  // info 丢弃删除前排队的 JSONL 写入，避免删除完成后旧队列重建文件
+  cancelJsonlWrites(threadId);
+  const ctx = sessionStoreContext(threadId);
+  if (ctx) {
+    resetDateCwdJournalState(threadId);
+    disposeSessionIdleMaintenance(threadId);
+    const pathInput = { root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId };
+    // info 同时删除基础文件与续写副本：仅删 active 路径会残留压缩前的基础 JSONL
+    const activeFile = sessionFilePath(pathInput);
+    const baseFile = baseSessionFilePath(pathInput);
+    await fs.rm(activeFile, { force: true }).catch(() => undefined);
+    if (path.resolve(activeFile) !== path.resolve(baseFile)) {
+      await fs.rm(baseFile, { force: true }).catch(() => undefined);
+    }
+  }
+  delete snapshot.messages[threadId];
+  delete snapshot.plans[threadId];
+  delete snapshot.executedPlanKeys[threadId];
+  delete snapshot.planApprovals[threadId];
+  delete snapshot.compactState[threadId];
+  delete snapshot.compactionReuse[threadId];
+  delete snapshot.discoveredTools[threadId];
+  delete snapshot.skillToolState[threadId];
+  delete snapshot.agentSessions[threadId];
+  delete snapshot.memoryState[threadId];
+  delete snapshot.pendingInteractions[threadId];
+  delete snapshot.pendingQueues[threadId];
+  if (snapshot.pausedQueueThreads) {
+    delete snapshot.pausedQueueThreads[threadId];
+  }
+  delete snapshot.codeCliAcpBindings[threadId];
+  delete snapshot.codeCliAcpUsage[threadId];
+  delete thread.tokenUsage;
+  delete thread.fileStates;
+  delete thread.titleSource;
+  thread.title = DEFAULT_THREAD_TITLE;
+  thread.hasUserMessages = false;
+  thread.previewCount = 0;
+  thread.updatedAt = Date.now();
+  // info 懒后继不落盘：先把镜像签名置为空，writeSnapshot 不会把空消息镜像成 JSONL（有内容时再创建）
+  lastMirroredSignatures.set(threadId, computeThreadMessageSignature([]));
+  writeSnapshot(snapshot);
+  return { deleted: true };
 }
 
 /** 应用退出前兜底：立即落盘挂起快照（供 before-quit 调用） */
@@ -3090,6 +3445,46 @@ registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
 /** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
 registerSubAgentProgressSink((yunaWinId, threadId) => {
   scheduleAgentSessionSync(yunaWinId, threadId);
+});
+
+/**
+ * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
+ * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
+ */
+registerTaskStepsProgressStore({
+  read: async (threadId) => {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return undefined;
+    }
+    const file = sessionFilePath({
+      root: ctx.root,
+      workspaceKey: ctx.meta.workspaceKey,
+      threadId,
+    });
+    const entries = await readSessionEntries(file);
+    return readTaskStepProgress(buildBranch(entries));
+  },
+  write: (threadId, progress) => {
+    const ctx = sessionStoreContext(threadId);
+    if (!ctx) {
+      return;
+    }
+    void enqueueJsonlWrite(threadId, () =>
+      appendCustomEntry({
+        root: ctx.root,
+        meta: ctx.meta,
+        threadId,
+        data: {
+          type: TASK_STEPS_PROGRESS_TYPE,
+          version: TASK_STEPS_PROGRESS_VERSION,
+          prompts: [...progress.prompts],
+          sent: progress.sent,
+          sentStepIds: [...progress.sentStepIds],
+        },
+      }),
+    );
+  },
 });
 
 /**
@@ -3580,7 +3975,12 @@ async function upgradeThreadTitleByModel(
   modelId?: string,
 ): Promise<void> {
   try {
-    const generated = await generateIdeThreadTitle(modelId, userText, assistantPreview);
+    const generated = await generateIdeThreadTitle({
+      ...(modelId ? { modelId } : {}),
+      threadId,
+      userText,
+      assistantPreview,
+    });
     if (!generated) {
       return;
     }
@@ -3789,7 +4189,11 @@ async function maybeRefreshThreadTitleByDrift(params: {
   if (!drifted) {
     return;
   }
-  const generated = await generateIdeThreadTitle(params.modelId, renderTitleDriftContext(recent));
+  const generated = await generateIdeThreadTitle({
+    ...(params.modelId ? { modelId: params.modelId } : {}),
+    threadId: params.threadId,
+    userText: renderTitleDriftContext(recent),
+  });
   if (!generated) {
     return;
   }
@@ -4318,6 +4722,44 @@ export function resolveThreadWorkspaceRoot(
   );
 }
 
+/** 已提示过目录恢复的线程（每线程只提示一次，避免每轮重复提示） */
+const threadWorkspaceRecoveryNotified = new Set<string>();
+
+/**
+ * 线程工作目录恢复
+ *
+ * 会话记录的目录缺失或无法进入（被删除/移动/权限变化）时回落到当前工作区根，
+ * 并在目录确实迁移时触发一次工作区索引重建；警告文案只在该线程首次恢复时返回。
+ */
+export function recoverThreadWorkspaceRoot(input: {
+  /** 线程 id（警告去重键） */
+  threadId: string;
+  /** 线程归属工作区根（记录值） */
+  workspaceRoot: string | undefined;
+}): { root: string | undefined; warning: string | null } {
+  const { threadId, workspaceRoot } = input;
+  if (!workspaceRoot) {
+    return { root: workspaceRoot, warning: null };
+  }
+  const recovery = resolveSessionCwdRecovery({
+    recordedCwd: workspaceRoot,
+    currentCwd: readIdeWorkspaceRoot() ?? undefined,
+    recordedAvailable: isValidWorkspaceDir(workspaceRoot),
+  });
+  if (!recovery) {
+    return { root: workspaceRoot, warning: null };
+  }
+  if (recovery.rebuildIndex) {
+    // info 迁移后索引只重建一次（同一迁移的重复调用由缓存层去重）
+    rebaseWorkspaceFileIndex(recovery.recordedCwd, recovery.cwd);
+  }
+  if (!recovery.warning || threadWorkspaceRecoveryNotified.has(threadId)) {
+    return { root: recovery.cwd, warning: null };
+  }
+  threadWorkspaceRecoveryNotified.add(threadId);
+  return { root: recovery.cwd, warning: recovery.warning };
+}
+
 /** 线程最近派发窗口记忆（后台任务投递/steer 续跑的事件路由与 dispatchTurn 窗口身份来源） */
 const threadWinByThread = new Map<string, string>();
 
@@ -4487,6 +4929,17 @@ function persistAsyncResultConsumedMessage(
   }
   const history = snapshot.messages[threadId] ?? [];
   const head = message.jobs[0];
+  // info 同一任务结果只落一次可见卡片（投递重试/跨 prompt 合并不重复展示）
+  if (
+    head &&
+    history.some(
+      (item) =>
+        item.role === 'user' &&
+        item.meta?.asyncJob?.jobId === head.jobId,
+    )
+  ) {
+    return;
+  }
   history.push({
     id: createIdeChatMessageId('user'),
     role: 'user',
@@ -4518,6 +4971,14 @@ function persistAsyncResultConsumedMessage(
     threadId,
     kind: 'async_result',
   });
+}
+
+/** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
+export function persistDeferredAsyncResultAside(
+  threadId: string,
+  message: BuiltAsyncResultMessage,
+): void {
+  persistAsyncResultConsumedMessage(threadId, message);
 }
 
 // info 后台任务日志：单文件 JSON，写盘原子；路径不可用时降级为空存储
@@ -4578,9 +5039,27 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
         reason,
       });
       await asyncJobJournal.settle(item.record.id, 'failed', Date.now());
+      // info 回执只补一次：标记已投递，下次启动不再重复恢复
+      await asyncJobJournal.markDelivered(item.record.id, Date.now());
     }
-    if (plan.interrupted.length > 0) {
-      aiLogger.info(`[ide-chat] 后台任务中断恢复: count=${plan.interrupted.length}`);
+    for (const record of plan.undelivered) {
+      // info 已结算但结果未投递：补投中断回执，不重跑任务体（避免重复副作用）
+      manager.restoreInterrupted({
+        id: record.id,
+        threadId: record.threadId,
+        type: record.type,
+        label: record.label || record.type,
+        startTime: record.createdAt,
+        ...(record.modelId ? { modelId: record.modelId } : {}),
+        reason: `后台任务 ${record.id} 在重启前已结算但结果未投递，本次仅补投回执，不会重跑该命令。`,
+      });
+      await asyncJobJournal.markDelivered(record.id, Date.now());
+    }
+    const recoveredCount = plan.interrupted.length + plan.undelivered.length;
+    if (recoveredCount > 0) {
+      aiLogger.info(
+        `[ide-chat] 后台任务恢复: interrupted=${plan.interrupted.length} undelivered=${plan.undelivered.length}`,
+      );
     }
     await asyncJobJournal.prune();
   } catch (err) {
@@ -4593,6 +5072,11 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
+  // info 外部宿主线程（ACP 绑定/显式标记）空闲时后台结果只暂存到下一轮，不自动开轮
+  shouldDeferAutonomousTurn: (threadId) => Boolean(readSnapshot().codeCliAcpBindings[threadId]),
+  // info ACP 无轮内折入通道：始终走暂存；内置线程按运行态折入当前轮
+  hasClientPromptInFlight: (threadId) =>
+    readSnapshot().codeCliAcpBindings[threadId] ? false : isIdeChatRunning(threadId),
   // info 线程存在性判据（常驻服务完成通知的投递前提：来源线程已删除则丢弃）
   isThreadKnown: (threadId) => readSnapshot().threads.some((t) => t.id === threadId),
   dispatchFollowUp: (entry) => dispatchFollowUpEntry(entry),
@@ -4604,6 +5088,7 @@ initIdeAsyncJobs({
     start: (input) => asyncJobJournal.start(input),
     heartbeat: (ids, now) => asyncJobJournal.heartbeat(ids, now),
     settle: (id, status, now) => asyncJobJournal.settle(id, status, now),
+    deliver: (id, now) => asyncJobJournal.markDelivered(id, now),
   },
   onJobSettled: (info) => {
     pushIdeChatEvent(readThreadWin(info.threadId), {
@@ -5754,7 +6239,9 @@ function projectResumeTurnMessages(
       !meta?.compaction &&
       !meta?.asyncJob &&
       !meta?.advisor;
-    return { role: message.role, text, hasToolCall, conversational };
+    // info 纯附件提问没有正文，但仍是真实未回答 prompt
+    const hasParts = Array.isArray(message.parts) && message.parts.length > 0;
+    return { role: message.role, text, hasToolCall, conversational, hasParts };
   });
 }
 
@@ -5798,7 +6285,21 @@ function dispatchTurn(
 
   // info 记忆抽取节奏判定：首抽与两次抽取间分别满足消息阈值与工具调用阈值才派发抽取
   // info 工作区根按线程归属解析：切工作区不漂移记忆作用域
-  const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  const recordedWorkspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId);
+  // info 目录缺失/移动：在当前目录恢复（索引一次性重建），首次恢复给出提示
+  const workspaceRecovery = recoverThreadWorkspaceRoot({
+    threadId,
+    workspaceRoot: recordedWorkspaceRoot,
+  });
+  const workspaceRoot = workspaceRecovery.root;
+  if (workspaceRecovery.warning) {
+    pushIdeChatEvent(yunaWinId, {
+      type: 'agent_ui_hint',
+      threadId,
+      ok: true,
+      message: workspaceRecovery.warning,
+    });
+  }
   // info 多根参考根：按线程归属身份取（与 workspaceRoot 同源；否则 editor 窗口下全局身份槽为空导致模型读不到参考项目）
   const referenceRoots = resolveReferenceRoots(
     resolveThreadWorkspaceIdentity(snapshot, threadId, yunaWinId),
@@ -5826,11 +6327,15 @@ function dispatchTurn(
     noToolsLastTurn;
   const shouldExtract = !!workspaceRoot && messageQuotaMet && toolQuotaMet;
 
-  // info 计划执行载荷透传（存在时计划全文注入 system 上下文）
-  const planExecute =
+  // info 本轮会话模式：计划模式/暂停记录与执行参考门禁共用同一解析结果
+  const turnMode = parseIdeComposerMode(payload.mode);
+  recordPlanModeTransition(threadId, turnMode);
+  // info 计划执行载荷透传（仅记录过批准路径/标题时放行，未批准载荷不注入执行参考）
+  const rawPlanExecute =
     payload.planExecute && typeof payload.planExecute === 'object'
       ? (payload.planExecute as IdePlanExecutePayload)
       : undefined;
+  const planExecute = rawPlanExecute ? gatePlanExecute(threadId, rawPlanExecute) : undefined;
   // info 批准计划落盘工作区 `.yuna/plans/`（既有文件复用；失败不阻断执行）
   if (planExecute) {
     void saveApprovedPlanToWorkspace(workspaceRoot, planExecute).catch((err) => {
@@ -5942,8 +6447,31 @@ function dispatchTurn(
     threadId,
     ...(latencyCollector ? { latencyCollector } : {}),
     modelId: effectiveTurnModelId,
+    // info 计划前模型透传（退出 plan 恢复；进入时由迁移结果回写线程记录）
+    ...(threadRecord?.planPreviousModelId
+      ? { planPreviousModelId: threadRecord.planPreviousModelId }
+      : {}),
+    // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）
+    onPlanModelChange: (info) => {
+      const snapshotForModel = readSnapshot();
+      const threadForModel = snapshotForModel.threads.find((item) => item.id === threadId);
+      if (!threadForModel) {
+        return;
+      }
+      if (info.modelId) {
+        threadForModel.modelId = info.modelId;
+      } else {
+        delete threadForModel.modelId;
+      }
+      if (info.previousModelId) {
+        threadForModel.planPreviousModelId = info.previousModelId;
+      } else {
+        delete threadForModel.planPreviousModelId;
+      }
+      writeSnapshot(snapshotForModel);
+    },
     // info 模式透传（plan/ask/debug 生效；team 已在入口分流到团队编排器；非法值回退 agent）
-    mode: parseIdeComposerMode(payload.mode),
+    mode: turnMode,
     // info 特性归属与上下文透传（信封解析结果；缺省 app 且无上下文时不注入）
     ...(featureTurn ? { featureType: featureTurn.featureType } : {}),
     ...(featureContext ? { featureContext } : {}),
@@ -6308,12 +6836,25 @@ function dispatchTurn(
       if (!hasCompactableRealMessages(prev, payload.retainedFrom)) {
         return;
       }
-      const keptTail = prev.slice(payload.retainedFrom);
-      // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
-      const tokensAfter = estimateHistoryTokens([
-        { role: 'user', content: payload.summaryText },
-        ...keptTail,
-      ]);
+      // info 全量重写相位：整份历史序列化与节省账目计算（同步重活，阻塞可归因）
+      const persistPlan = withLoopPhase(SESSION_REWRITE_PHASE, () => {
+        const tail = prev.slice(payload.retainedFrom);
+        // info 压缩后历史体量（进压缩标记：磁盘侧可还原压缩后口径）
+        const tokensAfter = estimateHistoryTokens([
+          { role: 'user', content: payload.summaryText },
+          ...tail,
+        ]);
+        // info 节省账目：优先采用轮内压缩账目（与压缩卡/逐轮指标同源），缺失时按同一构造器兜底
+        const savings =
+          payload.savings ??
+          buildCompactionSavingsLedger({
+            tokensBefore: estimateHistoryTokens(prev),
+            tokensAfter,
+          });
+        return { keptTail: tail, savings, tokensAfter };
+      });
+      const keptTail = persistPlan.keptTail;
+      const tokensAfter = persistPlan.tokensAfter;
       // info 压缩提示元数据（渲染层系统卡片数据源）：压缩条数 / 保留条数 / 估算释放 token
     // info 压缩线路落库口径：snapcompact 归入 local-summary，避免扩展持久化枚举
     const summaryDisplaySummary = buildCompactionDisplaySummary(payload.summaryText);
@@ -6322,7 +6863,7 @@ function dispatchTurn(
           level: payload.level,
           compressedCount: payload.retainedFrom,
           keptCount: keptTail.length,
-          freedTokens: Math.max(0, estimateHistoryTokens(prev) - tokensAfter),
+          freedTokens: persistPlan.savings.freedTokens,
           at: Date.now(),
           ...(summaryDisplaySummary ? { displaySummary: summaryDisplaySummary } : {}),
           ...(payload.line ? { line: payload.line } : {}),
@@ -6336,12 +6877,14 @@ function dispatchTurn(
         prev,
         payload.retainedFrom,
       );
-      const rewritten = rewriteCompactedHistory(
-        prev,
-        payload.retainedFrom,
-        payload.summaryText,
-        createIdeChatMessageId,
-        noticeMeta,
+      const rewritten = withLoopPhase(SESSION_REWRITE_PHASE, () =>
+        rewriteCompactedHistory(
+          prev,
+          payload.retainedFrom,
+          payload.summaryText,
+          createIdeChatMessageId,
+          noticeMeta,
+        ),
       );
       if (!rewritten) {
         return;
@@ -6662,10 +7205,12 @@ function settleLoopTurnBridge(
  *
  * @param yunaWinId 窗口 id
  * @param threadId 线程 id
+ * @param text 命令原文（/cleanse 或 /cleanse stop）
  */
 function interceptCleanseCommand(
   yunaWinId: string,
   threadId: string,
+  text: string,
 ): IdeChatRpcResp {
   const snapshot = readSnapshot();
   const thread = snapshot.threads.find((t) => t.id === threadId);
@@ -6674,11 +7219,27 @@ function interceptCleanseCommand(
   }
   // info 命令原文落库（与 /compact 同款语义，命令可见于会话流）
   const history = snapshot.messages[threadId] ?? [];
-  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: '/cleanse' });
+  history.push({ id: createIdeChatMessageId('user'), role: 'user', content: text });
   snapshot.messages[threadId] = history;
   thread.updatedAt = Date.now();
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
+  // info /cleanse stop：取消线程当前运行（未运行时明确回执，不误启动新运行）
+  const argsText = text.replace(/^\/cleanse\b/i, '').trim().toLowerCase();
+  if (argsText === 'stop') {
+    const runId = getActiveCleanseRunId(threadId);
+    if (!runId) {
+      appendCompactCommandResult(yunaWinId, threadId, '清理修复未在运行，无需停止。');
+      return { ok: false, error: 'cleanse-run-not-active' };
+    }
+    const result = controlCleanseRun(runId, 'cancel');
+    appendCompactCommandResult(
+      yunaWinId,
+      threadId,
+      result.ok ? `已请求停止清理修复（运行 ${runId}）。` : `停止清理修复失败：${result.error ?? '未知原因'}`,
+    );
+    return result.ok ? { ok: true } : { ok: false, error: result.error ?? 'cleanse-stop-failed' };
+  }
   // info 工作区根按线程归属解析（与轮次派发同源；无归属根时空串交由服务端校验拒绝）
   const workspaceRoot = resolveThreadWorkspaceRoot(snapshot, threadId, yunaWinId) ?? '';
   const deps: CleanseServiceDeps = {
@@ -6798,6 +7359,8 @@ function interceptContextCommand(
     if (sourceReport) {
       lines.push(formatContextPromptSourceReport(sourceReport));
     }
+    // info 逐轮上下文/缓存指标回读：从用量事件重建（缓存读写、占用与压缩前后）
+    lines.push(formatTurnContextMetrics(readThreadTurnContextMetrics(threadId)));
     appendCompactCommandResult(yunaWinId, threadId, lines.join('\n\n'));
     return { ok: true };
   }
@@ -6821,6 +7384,29 @@ function interceptContextCommand(
   const report = buildContextReport(usages, { topN: 15 });
   appendCompactCommandResult(yunaWinId, threadId, formatContextSourceReport(report));
   return { ok: true };
+}
+
+/** HTML 导出默认体积上限（2 MiB） */
+const HTML_EXPORT_DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+
+/** HTML 导出体积上限下限（256 KiB） */
+const HTML_EXPORT_MIN_MAX_BYTES = 256 * 1024;
+
+/** HTML 导出体积上限上限（64 MiB） */
+const HTML_EXPORT_MAX_MAX_BYTES = 64 * 1024 * 1024;
+
+/**
+ * 读取 HTML 导出体积上限（设置值夹在允许区间内）
+ *
+ * @returns 生效字节数
+ */
+function resolveHtmlExportMaxBytes(): number {
+  const raw = readAgentSettingsSnapshot().htmlExportMaxBytes;
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN;
+  if (!Number.isFinite(value) || value <= 0) {
+    return HTML_EXPORT_DEFAULT_MAX_BYTES;
+  }
+  return Math.min(HTML_EXPORT_MAX_MAX_BYTES, Math.max(HTML_EXPORT_MIN_MAX_BYTES, Math.floor(value)));
 }
 
 /**
@@ -6893,11 +7479,46 @@ function interceptExportCommand(
     const safeExportable = anonymizeDocMessages(exportable, anonymizeText);
     if (parsed.format === 'html') {
       const htmlMessages = toHtmlSessionMessages(safeExportable);
-      await fs.writeFile(file, buildSessionHtml(htmlMessages, safeTitle), 'utf8');
+      // info 子会话与附件一并收集，按设置上限流式落盘，避免大载荷整段驻留
+      const result = await exportSessionHtmlFile({
+        filePath: file,
+        title: safeTitle,
+        messages: htmlMessages,
+        subSessionDirectory: resolveThreadArtifactsDir(threadId),
+        workspaceRoot: thread.workspaceRoot ?? undefined,
+        maxBytes: resolveHtmlExportMaxBytes(),
+        sanitizeText: anonymizeText,
+      });
+      const extras = [
+        result.subSessionCount > 0 ? `${result.subSessionCount} 个子会话` : '',
+        result.attachmentCount > 0 ? `${result.attachmentCount} 个附件` : '',
+      ].filter((item) => item.length > 0);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `已导出 ${exportable.length} 条消息：${file}`,
+        `已导出 ${exportable.length} 条消息${extras.length > 0 ? `（含 ${extras.join('、')}）` : ''}：${file}`,
+      );
+      return;
+    }
+    if (parsed.format === 'epub') {
+      // info EPUB 与 HTML 共用附件/子会话收集与体积上限，落盘后回读校验
+      const result = await exportSessionEpubFile({
+        filePath: file,
+        title: safeTitle,
+        messages: toHtmlSessionMessages(safeExportable),
+        subSessionDirectory: resolveThreadArtifactsDir(threadId),
+        workspaceRoot: thread.workspaceRoot ?? undefined,
+        maxBytes: resolveHtmlExportMaxBytes(),
+        sanitizeText: anonymizeText,
+      });
+      const extras = [
+        result.chapterCount > 0 ? `${result.chapterCount} 章` : '',
+        result.resources > 0 ? `${result.resources} 个内联资源` : '',
+      ].filter((item) => item.length > 0);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `已导出 ${exportable.length} 条消息${extras.length > 0 ? `（${extras.join('、')}）` : ''}：${file}`,
       );
       return;
     }
@@ -6906,9 +7527,7 @@ function interceptExportCommand(
         ? buildSessionDocx(safeExportable, safeTitle)
         : parsed.format === 'xlsx'
           ? buildSessionXlsx(safeExportable, safeTitle)
-          : parsed.format === 'pptx'
-            ? buildSessionPptx(safeExportable, safeTitle)
-            : buildSessionEpub(safeExportable, safeTitle);
+          : buildSessionPptx(safeExportable, safeTitle);
     await fs.writeFile(file, buffer);
     appendCompactCommandResult(
       yunaWinId,
@@ -6951,11 +7570,25 @@ function interceptDebugBundleCommand(
   writeSnapshot(snapshot);
 
   const dir = path.join(app.getPath('userData'), 'runtime-debug');
-  appendCompactCommandResult(yunaWinId, threadId, '正在生成运行时调试包…');
+  const storeRoot = sessionStoreRoot();
+  // info 会话文件与产物目录同源：<root>/<workspaceKey>/<threadId>.jsonl 与同名目录
+  const sessionFile = storeRoot
+    ? sessionFilePath({
+        root: storeRoot,
+        workspaceKey: thread.workspaceRoot ?? 'untitled',
+        threadId,
+      })
+    : undefined;
+  const artifactsDir = sessionFile ? sessionFile.replace(/\.jsonl$/, '') : undefined;
+  appendCompactCommandResult(yunaWinId, threadId, '正在生成运行时调试包');
   void writeRuntimeDebugBundle({
     threadId,
     modelId: '',
     dir,
+    archive: true,
+    ...(sessionFile ? { sessionFile } : {}),
+    ...(artifactsDir ? { artifactsDir } : {}),
+    logsDir: LOG_PATH,
     notes: ['source=slash-command'],
   })
     .then((file) => {
@@ -6981,22 +7614,54 @@ function interceptDebugBundleCommand(
 /**
  * /share 内置命令：生成脱敏会话片段并复制文件路径（本地分享，不进 LLM 流）
  */
-/** 清理超过有效期的会话片段文件 */
+/** 进程内片段库（文件写入失败时仍可按定位地址读回） */
+const sessionClipStore = createClipStore();
+
+/** 清理超过有效期的会话片段文件与索引项 */
 async function sweepExpiredClipFiles(dir: string): Promise<void> {
-  const ttlMs = 60 * 60 * 1000;
-  const now = Date.now();
-  const names = await fs.readdir(dir).catch(() => []);
-  await Promise.all(
-    names
-      .filter((name) => name.endsWith('.md'))
-      .map(async (name) => {
-        const file = path.join(dir, name);
-        const info = await fs.stat(file).catch(() => null);
-        if (info && now - info.mtimeMs > ttlMs) {
-          await fs.rm(file, { force: true }).catch(() => undefined);
-        }
-      }),
-  );
+  await sweepSessionClips({ dir });
+}
+
+/** 从历史消息构造片段来源锚点 */
+function buildClipAnchor(
+  threadId: string,
+  history: readonly { id: string; role: string }[],
+): ClipAnchor {
+  const ids = history
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .map((message) => message.id);
+  return {
+    threadId,
+    messageIds: ids,
+    startIndex: 0,
+    endIndex: Math.max(0, ids.length - 1),
+  };
+}
+
+/**
+ * 读取已创建的会话片段（优先内存，其次文件库）
+ *
+ * @param dir 片段目录
+ * @param id 片段编号
+ * @returns 展示文本
+ */
+async function readClipForShare(dir: string, id: string): Promise<string> {
+  const memory = sessionClipStore.get(id);
+  if (memory) {
+    return `已读取内存片段：${formatClipLocator(memory.id)}\n\n${memory.text}`;
+  }
+  const disk = await readSessionClip({ dir, id });
+  if (disk.ok) {
+    sessionClipStore.put(disk.payload);
+    return `已读取片段：${formatClipLocator(disk.payload.id)}\n路径：${disk.filePath}\n\n${disk.text}`;
+  }
+  if (disk.kind === 'expired') {
+    return `片段已过期：${formatClipLocator(id)}（${disk.filePath}）`;
+  }
+  if (disk.kind === 'read-failed') {
+    return `片段读取失败：${disk.detail}`;
+  }
+  return `片段不存在：${formatClipLocator(id)}`;
 }
 
 /**
@@ -7034,13 +7699,33 @@ function interceptShareCommand(
   thread.hasUserMessages = true;
   writeSnapshot(snapshot);
 
+  // info 片段定位地址读回：/share session-clip://<id>
+  const command = parseSessionClipCommand(text) ?? { kind: 'create' as const };
+  if (command.kind === 'read') {
+    const dir = path.join(app.getPath('userData'), 'yuna-clips');
+    void readClipForShare(dir, command.id)
+      .then((message) => appendCompactCommandResult(yunaWinId, threadId, message))
+      .catch((err) => {
+        aiLogger.warn(
+          `[ide-chat] /share 读取失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        appendCompactCommandResult(
+          yunaWinId,
+          threadId,
+          `/share 读取失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+    return { ok: true };
+  }
+
   if (shareable.length === 0) {
     appendCompactCommandResult(yunaWinId, threadId, '当前会话暂无可分享的消息');
     return { ok: true };
   }
 
-  // info 密封包模式：/share seal 生成带校验和的 JSON 包
-  const sealRequested = /^\/share\s+seal\b/i.test(text.trim());
+  // info 密封模式：/share seal [口令] 走 AES-GCM 加密包（缺省时自动生成）
+  const sealRequested = command.kind === 'seal';
+  const sealPassphrase = command.kind === 'seal' ? command.passphrase : undefined;
 
   void (async () => {
     // info 片段正文统一脱敏（凭据/邮箱/用户目录/绝对路径/私网地址）
@@ -7048,41 +7733,82 @@ function interceptShareCommand(
       title: thread.title,
       redact: (value) => anonymizeExport(value).text,
       maxChars: 20000,
+      anchor: buildClipAnchor(threadId, history),
     });
+    // info 先入内存库：文件写入失败时仍可按定位地址读回
+    sessionClipStore.put(payload);
     const dir = path.join(app.getPath('userData'), 'yuna-clips');
     await fs.mkdir(dir, { recursive: true });
-    // info 写入前清理过期片段，避免文件永久留存
+    // info 写前清理过期片段，避免文件无限增长
     await sweepExpiredClipFiles(dir);
     if (sealRequested) {
-      // info 密封包按字段类型脱敏并附带校验和
-      const sealed = createSharePackage({
-        schema: 'yuna-session-share',
-        schemaVersion: 1,
-        title: thread.title,
-        createdAt: payload.createdAt,
-        context: {},
-        messages: shareable.map((message) => ({
-          role: message.role === 'assistant' ? 'assistant' : 'user',
-          content: message.content,
-          ...(message.at ? { at: message.at } : {}),
-        })),
-      });
+      // info 密封包按字段类型脱敏后用 AES-GCM 加密；未给口令时生成一次性口令
+      const passphrase = sealPassphrase || randomBytes(18).toString('base64url');
+      const sealed = createSharePackage(
+        {
+          schema: 'yuna-session-share',
+          schemaVersion: 1,
+          title: thread.title,
+          createdAt: payload.createdAt,
+          context: {},
+          messages: shareable.map((message) => ({
+            role: message.role === 'assistant' ? 'assistant' : 'user',
+            content: message.content,
+            ...(message.at ? { at: message.at } : {}),
+          })),
+        },
+        { passphrase },
+      );
       const sealFile = path.join(dir, `${payload.id}.yshare`);
       await fs.writeFile(sealFile, sealed.text, 'utf8');
+      // info 密封包同样支持自定义分享脚本，失败回退本地路径
+      const custom = await runCustomShare({
+        dir: path.join(app.getPath('userData'), CUSTOM_SHARE_DIR_NAME),
+        filePath: sealFile,
+      });
+      if (custom.handled) {
+        appendCompactCommandResult(
+          yunaWinId,
+          threadId,
+          `${formatCustomShareOutcome(custom, sealFile)}\n解密口令：${passphrase}（请与分享包分开传递）`,
+        );
+        return;
+      }
+      if (custom.error) {
+        aiLogger.warn(
+          `[ide-chat] /share seal 自定义分享失败，已回退本地分享: ${custom.error}`,
+        );
+      }
       clipboard.writeText(sealFile);
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `已生成会话密封包（${payload.messageCount} 条）并复制路径：${sealFile}`,
+        `已生成 AES-GCM 加密会话密封包（${payload.messageCount} 条）并复制路径：${sealFile}\n` +
+          `解密口令：${passphrase}（请与分享包分开传递）`,
       );
       return;
     }
-    const file = path.join(dir, `${payload.id}.md`);
-    const header =
-      `# ${payload.title}\n\n` +
-      `> 片段 ${payload.id} · ${new Date(payload.createdAt).toISOString()} · ` +
-      `过期 ${new Date(payload.expiresAt).toISOString()}\n\n`;
-    await fs.writeFile(file, `${header}${payload.text}`, 'utf8');
+    // info 原子写入片段文件与索引：失败时保留内存副本，仍可按定位地址读回
+    let written: Awaited<ReturnType<typeof writeSessionClip>> | null = null;
+    let writeError: string | undefined;
+    try {
+      written = await writeSessionClip({ dir, payload, text: payload.text });
+    } catch (error) {
+      writeError = error instanceof Error ? error.message : String(error);
+      aiLogger.warn(`[ide-chat] /share 片段落盘失败，已保留内存副本: ${writeError}`);
+    }
+    if (!written) {
+      const locator = formatClipLocator(payload.id);
+      clipboard.writeText(locator);
+      appendCompactCommandResult(
+        yunaWinId,
+        threadId,
+        `会话片段已保留在内存（定位地址）：${locator}` +
+          (writeError ? `\n落盘失败：${writeError}` : ''),
+      );
+      return;
+    }
+    const file = written.filePath;
     // info 自定义分享脚本优先：仅从受控目录加载，失败回退默认本地分享
     const custom = await runCustomShare({
       dir: path.join(app.getPath('userData'), CUSTOM_SHARE_DIR_NAME),
@@ -7106,7 +7832,8 @@ function interceptShareCommand(
     appendCompactCommandResult(
       yunaWinId,
       threadId,
-      `已生成会话片段（${payload.messageCount} 条${payload.truncated ? '，已截断' : ''}）并复制路径：${file}`,
+      `已生成会话片段（${payload.messageCount} 条${payload.truncated ? '，已截断' : ''}）并复制路径：${file}\n` +
+        `定位地址：${written.locator}${written.indexUpdated ? '' : '（索引未更新，可按文件名定位）'}`,
     );
   })().catch((err) => {
     aiLogger.warn(
@@ -7191,9 +7918,11 @@ function interceptSpeakCommand(
   const chunks = splitSpeechChunks(content);
   // info 手动朗读抢占：先结束自动朗读会话，避免两路语音叠加
   cancelStreamingReadAloud();
+  /** 本次 /speak 的朗读会话标识：新朗读会丢弃旧朗读尚未播放的片段 */
+  const speakSessionId = randomUUID();
   for (const chunk of chunks) {
     // info 语音参数：由朗读宿主按 readAloud 入口 profile 统一解析，与消息朗读共用同一份配置
-    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud' }).catch((err) => {
+    void systemTtsHost.speak(chunk, 0, { entry: 'readAloud', sessionId: speakSessionId }).catch((err) => {
       aiLogger.warn(
         `[ide-chat] /speak 失败: ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -7258,16 +7987,15 @@ function interceptTranscribeCommand(
   }
 
   appendCompactCommandResult(yunaWinId, threadId, `正在转写：${rawPath}`);
-  void GPTAudioAgent.getInstance()
-    .speechToText(absolute)
-    .then((transcript) => {
-      const normalized = transcript.trim();
+  void transcribeVoiceFile({ audioPath: absolute })
+    .then(({ text, engine }) => {
+      const normalized = text.trim();
       appendCompactCommandResult(
         yunaWinId,
         threadId,
         normalized
-          ? `转写结果：\n${normalized.slice(0, 4000)}`
-          : '转写结果为空（音频可能没有可识别语音）',
+          ? `转写结果（${engine === 'local' ? '本地模型' : '云端'}）：\n${normalized.slice(0, 4000)}`
+          : '转写结果为空（音频可能没有可识别语音）。请确认音频包含清晰人声，或改用更短的片段后重试。',
       );
     })
     .catch((err) => {
@@ -7277,7 +8005,7 @@ function interceptTranscribeCommand(
       appendCompactCommandResult(
         yunaWinId,
         threadId,
-        `/transcribe 执行失败：${err instanceof Error ? err.message : String(err)}`,
+        `/transcribe 执行失败：${describeVoiceTranscriptionError(err)}`,
       );
     });
   return { ok: true };
@@ -7875,6 +8603,41 @@ function reportReviewOutcome(yunaWinId: string, threadId: string, outcome: CodeR
 }
 
 /**
+ * 把审查分片用量写入父会话：用量事件、成本归因与成本闸三路同键入账，
+ * 同一审查批次的分片重复上报只计一次。
+ */
+function recordReviewOutcomeUsage(
+  threadId: string,
+  reviewId: string,
+  outcome: CodeReviewOutcome,
+): void {
+  if (outcome.shardUsages.length === 0) {
+    return;
+  }
+  recordReviewShardUsages({
+    threadId,
+    reviewId,
+    shards: outcome.shardUsages,
+    sinks: {
+      recordUsageEvent: (event) => recordUsageEvent(event),
+      recordTurnUsage: (input) => {
+        recordTurnUsage(input);
+      },
+      recordCostGateTurn: (input) => {
+        costGateStore.recordTurn({
+          threadId,
+          modelId: input.modelId,
+          usage: input.usage,
+          usageKey: input.usageKey,
+          ...resolveCostGatePricing(),
+          nowMs: input.nowMs,
+        });
+      },
+    },
+  });
+}
+
+/**
  * /review 命令：主进程解析审查目标（工作区 / 外部 checkout / PR），
  * 只读采集 diff 并并行审查，结果作为助手消息返回；修复由用户确认后通过普通轮次执行。
  */
@@ -7919,6 +8682,8 @@ function interceptReviewCommand(yunaWinId: string, threadId: string, args: strin
         ...(repositoryInstruction ? { repositoryInstruction } : {}),
         resolveModelConfig: (rosterModel) => resolveAdvisorModelConfig(threadId, rosterModel, fallbackModelId),
       });
+      // info 审查分片成本按父会话归集：先入账再回写结论，关闭/失败分片不产生用量
+      recordReviewOutcomeUsage(threadId, randomUUID(), outcome);
       reportReviewOutcome(yunaWinId, threadId, outcome);
     } catch (error) {
       appendCompactCommandResult(
@@ -7964,6 +8729,10 @@ async function tryRunSideFileCommand(
       message: result.ok
         ? `BTW：${result.answer ?? ''}`
         : `侧路提问失败：${result.error ?? '未知原因'}`,
+      // info 结果回填所需定位信息（不写入主会话历史）
+      ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+      ...(result.turnId ? { sideCommand: side.slash } : {}),
+      ...(result.cancelled ? { sideCancelled: true } : {}),
     });
   });
   return true;
@@ -8093,6 +8862,8 @@ function startChatSendCore(
         message: result.ok
           ? `BTW：${result.answer ?? ''}`
           : `侧路提问失败：${result.error ?? '未知原因'}`,
+        ...(result.turnId ? { sideTurnId: result.turnId } : {}),
+        ...(result.cancelled ? { sideCancelled: true } : {}),
       });
     });
     return { ok: true };
@@ -8118,7 +8889,7 @@ function startChatSendCore(
   }
   // info /cleanse 主进程本地命令拦截：触发清理修复循环（不进 LLM 流，进度/报告经事件通道推送）
   if (builtinCommand?.name === 'cleanse') {
-    return interceptCleanseCommand(yunaWinId, threadId);
+    return interceptCleanseCommand(yunaWinId, threadId, text);
   }
   // info /goal 内置命令拦截：主进程直执行不进 LLM 流（异步处理，同步返回受理）
   if (isGoalCommandText(text)) {
@@ -8440,7 +9211,9 @@ type ThreadSidebarLightRow = {
   isToday: boolean;
   tokenUsage?: { totalInput: number; totalOutput: number };
   fileStateCount: number;
-  /** 线程级模型覆盖（缺省回落全局默认模型） */
+  /** 是否置顶（置顶行排在列表中其余会话之前） */
+  pinned: boolean;
+  /** 线程级模型覆盖（缺省表示全局默认模型） */
   modelId?: string;
 };
 
@@ -8501,7 +9274,9 @@ function buildThreadSidebarLightRow(
       ? { tokenUsage: { totalInput: tu.inputTokens, totalOutput: tu.outputTokens } }
       : {}),
     fileStateCount: t.fileStates ? Object.keys(t.fileStates).length : 0,
-    // info 线程级模型覆盖透传（模型选择器按线程显示）
+    // info 置顶标记由列表入口按持久化置顶集合覆盖
+    pinned: false,
+    // info 线程级模型覆盖透传，供模型选择器随线程显示
     ...(t.modelId ? { modelId: t.modelId } : {}),
   };
 }
@@ -8565,9 +9340,12 @@ async function dispatchChatRpcAction(
       const scoped = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       // info 拉取时对账：侧栏可见线程中的孤儿条目收敛（仅可疑状态做活跃判定，纯内存零 IO）
       reconcileStaleAgentSession(snapshot, yunaWinId, scoped.map((t) => t.id));
-      const threads = scoped.map((t) =>
-        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
-      );
+      // info 置顶只看列表展示：焦点回退仍按原始顺序，避免置顶改变当前会话语义
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+        ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
+        pinned: pinnedIds.has(t.id),
+      }));
       const focusedId = resolveScopedCurrentId(snapshot, yunaWinId, scoped);
       return {
         ok: true,
@@ -8582,11 +9360,13 @@ async function dispatchChatRpcAction(
       // info 与 listLight 同源按当前工作区身份键过滤；摘要缓存按全量清理防其他工作区命中抖动
       // info 身份按调用窗口解析（窗口级工作区隔离）
       const raw = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const ordered = sortPinnedFirst(raw, pinnedIds);
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
-      for (const t of raw) {
+      for (const t of ordered) {
         if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
           continue;
         }
@@ -8595,7 +9375,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
-        threads.push(row);
+        threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
         if (
@@ -8627,9 +9407,11 @@ async function dispatchChatRpcAction(
         snapshot,
         identityKeyForExplicitRoot(scopeRoot),
       );
-      const threads = scoped.map((t) =>
-        buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now)
-      );
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+        ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
+        pinned: pinnedIds.has(t.id),
+      }));
       return { ok: true, threads };
     }
     // info 嵌入抽屉线程详情（显式作用域根；摘要增量重算与全量列表同口径）
@@ -8644,11 +9426,13 @@ async function dispatchChatRpcAction(
         snapshot,
         identityKeyForExplicitRoot(scopeRoot),
       );
+      const pinnedIds = new Set(loadPinnedSessionIds());
+      const ordered = sortPinnedFirst(raw, pinnedIds);
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 1));
       const threads: ThreadSidebarDetailRow[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
-      for (const t of raw) {
+      for (const t of ordered) {
         if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
           continue;
         }
@@ -8657,7 +9441,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
-        threads.push(row);
+        threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
         if (
@@ -8691,6 +9475,7 @@ async function dispatchChatRpcAction(
       // info editor 窗口可能是 file/untitled 挂载（身份键非 folder 形态），用全局身份映射会查不到本窗口工作区的线程
       const snapIdentity = readIdeIdentityForWindow(yunaWinId);
       const snapWsRoot = readIdeRootForWindow(yunaWinId);
+      const pinnedIds = new Set(loadPinnedSessionIds());
       const workspaces: Array<{
         requestedPath: string;
         resolvedPath: string | null;
@@ -8703,9 +9488,12 @@ async function dispatchChatRpcAction(
         // info 请求路径 → 身份键映射：当前挂载 root 命中当前身份（untitled/file 态），
         // 其余路径按 folder 键兜底（独立打开的其它历史项目）
         const scoped = resolvedPath
-          ? threadsForWorkspaceRoot(
-              snapshot,
-              identityKeyForPath(snapWsRoot, snapIdentity, resolvedPath)
+          ? sortPinnedFirst(
+              threadsForWorkspaceRoot(
+                snapshot,
+                identityKeyForPath(snapWsRoot, snapIdentity, resolvedPath)
+              ),
+              pinnedIds,
             )
           : [];
         const threads: ThreadSidebarDetailRow[] = [];
@@ -8717,7 +9505,7 @@ async function dispatchChatRpcAction(
             snapshot.messages[t.id] ?? [],
             now
           );
-          threads.push(row);
+          threads.push({ ...row, pinned: pinnedIds.has(t.id) });
           cacheMissesSinceYield += cacheHit ? 0 : 1;
           rowsSinceYield += 1;
           if (
@@ -8779,9 +9567,13 @@ async function dispatchChatRpcAction(
         // info 工作区调用窗口进行区分，editor 窗口建线程归属其项目，agent 窗口以窗口作用域为准
         workspaceRoot: readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId),
       };
+      // info 新建前记录原焦点线程：新建即切换，切换前的旧会话维护须立即作废
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       snapshot.threads.unshift(thread);
       writeCurrentId(snapshot, yunaWinId, thread.id);
       writeSnapshot(snapshot);
+      // info 切换焦点串行生效：作废切出线程维护，并清掉新 id 可能复用的旧调度器
+      void applySessionIdleFocusChange(previousThreadId, thread.id);
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 嵌入抽屉新建线程（显式作用域根；不登记窗口根、不写窗口焦点，四入口互不干扰）
@@ -8831,6 +9623,20 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       return { ok: true };
     }
+    // info 设置/取消会话置顶：置顶记录独立持久化，不改线程更新时间与列表排序依据
+    case 'threads:setPinned': {
+      const threadId = asString(argAt(args, 0));
+      const pinnedArg = argAt(args, 1);
+      if (!threadId || typeof pinnedArg !== 'boolean') {
+        return { ok: false, error: 'invalid-pin-payload' };
+      }
+      const snapshot = readSnapshot();
+      if (!snapshot.threads.some((t) => t.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      const pinned = setSessionPinned(threadId, pinnedArg);
+      return { ok: true, pinned };
+    }
     // info 设置线程级模型覆盖（会话各自记忆模型；空值清除覆盖回落全局默认）
     case 'threads:setModelId': {
       const threadId = asString(argAt(args, 0));
@@ -8870,6 +9676,9 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-delete-payload' };
       }
       abortIdeChat(threadId);
+      // info 侧路问答联动取消并清理侧路历史（防删除线程后仍在途推送）
+      cancelBtwQuestion(threadId);
+      clearBtwHistory(threadId);
       // info 团队会话联动取消（与 chat:abort 同款语义；无团队会话时 no-op）
       abortTeamSessionIfRunning(threadId);
       // info 联动删除团队持久化记录（避免恢复链路读到孤儿团队快照）
@@ -8887,6 +9696,8 @@ async function dispatchChatRpcAction(
       onIdeThreadEnded(threadId);
       // info 联动清理线程快照（磁盘快照残留会导致误回滚）
       clearThreadSnapshots(threadId);
+      // info 清掉置顶记录，避免陈旧 id 占用列表容量
+      setSessionPinned(threadId, false);
       const snapshot = readSnapshot();
       // info 先记被删线程归属（焦点回退需在同一工作区内取首个存活线程）
       const deletedRoot = snapshot.threads.find((t) => t.id === threadId)?.workspaceRoot ?? null;
@@ -8904,11 +9715,13 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       chatSnapshotPersist.flush();
       // info 再删 JSONL 会话文件（线程元信息仍在快照内，路径可解析；缺失/失败静默）
-      removeThreadSessionFiles(threadId);
+      // info 删除成功后才清统计：失败保留事件，避免会话文件仍在但统计被提前抹掉
+      const sessionRemoval = removeThreadSessionFiles(threadId);
       snapshot.threads = snapshot.threads.filter((t) => t.id !== threadId);
       delete snapshot.messages[threadId];
       delete snapshot.plans[threadId];
       delete snapshot.executedPlanKeys[threadId];
+      delete snapshot.planApprovals[threadId];
       // info 联动清理轮次扩展状态（压缩基线/已发现工具/会话快照/实时输出缓冲）
       delete snapshot.compactState[threadId];
       // info 联动清理压缩复用快照（线程已删，preserve/中止锚点随之失效）
@@ -8927,6 +9740,8 @@ async function dispatchChatRpcAction(
       }
       // info 联动清理编码 CLI ACP 绑定（T20 会话锁定解除）并关闭 ACP 子进程
       // info （延迟 require 打断循环：codeCliAcp handler 依赖本模块的 persist/append 导出）
+      // info 线程删除联动：ACP 用量快照一并清理（防同 id 线程复用历史成本）
+      delete snapshot.codeCliAcpUsage[threadId];
       if (snapshot.codeCliAcpBindings[threadId]) {
         delete snapshot.codeCliAcpBindings[threadId];
         try {
@@ -8948,6 +9763,14 @@ async function dispatchChatRpcAction(
       dropFollowUpsForThread(threadId);
       // info 其余清理结果二次落盘（线程条目与消息等联动数据移除）
       writeSnapshot(snapshot);
+      // info 历史删除成功后清统计（history → stats → rollup）；失败保留原统计
+      void sessionRemoval
+        .then((removed) => {
+          if (removed) {
+            purgeThreadUsage(threadId);
+          }
+        })
+        .catch(() => undefined);
       return { ok: true };
     }
     // info 读取线程消息
@@ -8975,12 +9798,19 @@ async function dispatchChatRpcAction(
       const teamSession = threadId ? getIdeTeamSessionSnapshot(threadId) : null;
       // info 该线程全部团队轮次快照（历史时间线混排数据源）
       const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
+      // info 入站凭据还原只作用于模型自产内容（assistant 正文与模型摘要），快照原值保持不变
+      const transcriptMessages = await loadThreadTranscriptMessages(
+        threadId,
+        snapshot.messages[threadId] ?? [],
+      );
+      const secretRestorer = await createRuntimeSecretRestorer().catch(() => null);
+      const displayMessages = secretRestorer
+        ? restoreInboundMessages(transcriptMessages, secretRestorer)
+        : transcriptMessages;
       return {
         ok: true,
         // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
-        messages: (
-          await loadThreadTranscriptMessages(threadId, snapshot.messages[threadId] ?? [])
-        ).map((message) =>
+        messages: displayMessages.map((message) =>
           typeof message.content === 'string'
             ? { ...message, content: stripReasoningIntegrityFromPayloadJson(message.content) }
             : message,
@@ -9243,8 +10073,14 @@ async function dispatchChatRpcAction(
     case 'threads:select': {
       const threadId = asString(argAt(args, 0));
       const snapshot = readSnapshot();
+      const previousThreadId = readCurrentId(snapshot, yunaWinId);
       writeCurrentId(snapshot, yunaWinId, threadId || null);
       writeSnapshot(snapshot);
+      // info 切换会话即作废旧会话的空闲维护（串行应用，并发切换最终状态确定）；
+      // info 同一线程重复选中不算切换，保留其已排程维护
+      if (previousThreadId !== (threadId || null)) {
+        void applySessionIdleFocusChange(previousThreadId, threadId || null);
+      }
       // info 焦点登记变更定向推送发起窗口：渲染层 currentId 仅在 UI 选择路径更新，
       // 外部直连（自动化/调试）登记焦点后渲染层无感知，审批卡等门事件会被旧焦点门控丢弃
       pushIdeChatEvent(yunaWinId, { type: 'threads_focus_changed', threadId });
@@ -9576,6 +10412,16 @@ async function dispatchChatRpcAction(
       }
       return { ok: true, run: snapshot };
     }
+    // info cleanse 运行控制（暂停/恢复/取消；同文件所有权冲突时按需暂停或取消）
+    case 'cleanse:control': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const runId = asString(payload.runId);
+      const action = asString(payload.action);
+      if (!runId || (action !== 'pause' && action !== 'resume' && action !== 'cancel')) {
+        return { ok: false, error: 'invalid-cleanse-payload' };
+      }
+      return controlCleanseRun(runId, action as CleanseControlAction);
+    }
     // info 用户「继续」：优先原样续跑未被回答的 prompt，否则注入隐藏续跑指令
     case 'chat:continue': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
@@ -9616,12 +10462,12 @@ async function dispatchChatRpcAction(
           .map((index) => history[index]?.id)
           .filter((id): id is string => !!id);
         if (plan.dropIndexes.length > 0) {
-          const dropIndexSet = new Set(plan.dropIndexes);
+          // info 按原生续跑计划剔除截断助手轮：保留原始 prompt 原样在历史中，不新增用户消息
           const next = readSnapshot();
-          // info 按下标剔除：未落库 id 的截断轮同样必须移出上下文
-          next.messages[threadId] = (next.messages[threadId] ?? []).filter(
-            (_message, index) => !dropIndexSet.has(index),
-          );
+          next.messages[threadId] = buildNativeResumeMessages(
+            next.messages[threadId] ?? [],
+            plan,
+          ) as IdeChatMessage[];
           writeSnapshot(next);
           persistTrailingTurnDiscard(threadId, dropIds);
         }
@@ -9660,6 +10506,8 @@ async function dispatchChatRpcAction(
         queueAbortPolicyByThread.set(threadId, 'flush');
       }
       abortIdeChat(threadId);
+      // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
+      cancelBtwQuestion(threadId);
       // info 用户中止即抢占：重置通用续跑计数并取消待派发定时；断跨轮循环防护连续序列
       resetGenericContinuation(threadId);
       resetThreadLoopGuard(threadId);
@@ -9668,6 +10516,16 @@ async function dispatchChatRpcAction(
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
       return { ok: true };
+    }
+    // info 侧路问答结果回填：按侧路轮读取一次性上下文（不写主会话历史）
+    case 'chat:btwBackfill': {
+      const threadId = asString(argAt(args, 0));
+      const turnId = asString(argAt(args, 1));
+      if (!threadId || !turnId) {
+        return { ok: false, error: 'invalid-btw-backfill-payload' };
+      }
+      const text = readBtwBackfill(threadId, turnId);
+      return text ? { ok: true, text } : { ok: false, error: 'btw-backfill-missing' };
     }
     // info 进程级暂停门：开启暂停（幂等；已暂停时返回当前态）
     case 'chat:pause': {
@@ -9774,18 +10632,19 @@ async function dispatchChatRpcAction(
     case 'cfg:pendingApprovals': {
       return { ok: true, items: listPendingCfgApprovals().map((approvalId) => ({ approvalId })) };
     }
-    // info 用户输入响应（解锁 request_user_input 工具挂起；未命中走快照恢复态门续跑）
+    // info ask 表单响应（解锁 ask 工具挂起；未命中走快照恢复态门续跑）
     case 'agent:userInputRespond': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const requestId = asString(payload.requestId);
       if (!requestId) {
         return { ok: false, error: 'invalid-request-id' };
       }
-      const resolved = resolveUserInput(
-        requestId,
-        payload.answers,
-        payload.optionNotes,
-      );
+      const resolved = resolveUserInput(requestId, {
+        data: payload.data,
+        optionNotes: payload.optionNotes,
+        timedOut: payload.timedOut,
+        aborted: payload.aborted,
+      });
       if (resolved) {
         return { ok: true };
       }
@@ -10262,6 +11121,33 @@ async function dispatchChatRpcAction(
         };
       }
     }
+    // info 显式计划批准：只有记录过批准路径/标题的载荷才允许注入执行参考
+    case 'plan:approve': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const path = asString(payload.path).trim();
+      const title = asString(payload.title).trim();
+      if (!threadId || (!path && !title)) {
+        return { ok: false, error: 'invalid-plan-approval-payload' };
+      }
+      appendPlanApproval(threadId, {
+        mode: 'none',
+        ...(path ? { approvedPlanFilePath: path } : {}),
+        ...(title ? { approvedPlanTitle: title } : {}),
+      });
+      return { ok: true };
+    }
+    // info 计划暂停：旧批准失效并关闭待审计划提问（离开计划模式时调用）
+    case 'plan:pause': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      appendPlanApproval(threadId, { mode: 'plan_paused' });
+      cancelPlanQuestionsForThread(threadId);
+      return { ok: true };
+    }
     // info 结构化 plan 落库（每线程保留最新一份，宽松承载渲染层结构）
     case 'plan:saveStructured': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
@@ -10396,14 +11282,55 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-range' };
       }
       const settings = getPetSettingsStore().getSettings();
-      const dashboard = buildCostDashboard({
-        events: readIdeUsageEvents(),
+      const ctx = buildPeakContext(settings);
+      const scope = asString(payload.scope).trim() || 'default';
+      // info 缓存键包含数据版本/价目/峰值上下文：任一变化即重算，避免旧价目残留
+      const key = [
         fromMs,
         toMs,
-        pricing: settings.pricing,
-        ctx: buildPeakContext(settings),
-      });
-      return { ok: true, ...dashboard };
+        readUsageStatsVersion(),
+        JSON.stringify(settings.pricing),
+        JSON.stringify(ctx),
+      ].join('|');
+      const outcome = await queryCostDashboard(
+        {
+          events: readIdeUsageEvents(),
+          fromMs,
+          toMs,
+          pricing: settings.pricing,
+          ctx,
+        },
+        {
+          key,
+          scope,
+          refresh: payload.refresh === true,
+          ...(typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
+            ? { timeoutMs: payload.timeoutMs }
+            : {}),
+        },
+      );
+      if (outcome.result) {
+        return {
+          ok: true,
+          ...outcome.result,
+          cache: outcome.status,
+          stale: outcome.status === 'stale',
+        };
+      }
+      return {
+        ok: false,
+        reason: outcome.status,
+        ...(outcome.error instanceof Error ? { error: outcome.error.message } : {}),
+      };
+    }
+    // info 停止消耗统计构建（看板关闭/切换区间时释放慢查询线程）
+    case 'usageStats:costDashboardStop': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const scope = asString(payload.scope).trim();
+      if (scope) {
+        stopCostDashboardQuery(scope);
+      }
+      return { ok: true };
     }
     // info 逐会话缓存效果指标（核对 90-95% 命中率：hitRate=cacheRead/input）
     case 'usageStats:threadMetrics': {
@@ -10412,6 +11339,45 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-thread-id' };
       }
       return { ok: true, metrics: computeThreadCacheMetrics(threadId) };
+    }
+    // info 指标核对：账本事件 vs 范围事实 / 主轮延迟 / 子代理 / 压缩 / 等待 / 浏览器，只读
+    case 'metrics:audit': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      if (!threadId) {
+        return { ok: false, error: 'invalid-thread-id' };
+      }
+      const fromMs = typeof payload.fromMs === 'number' ? payload.fromMs : 0;
+      const toMs = typeof payload.toMs === 'number' ? payload.toMs : Date.now() + 1;
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
+        return { ok: false, error: 'invalid-range' };
+      }
+      // info 账本口径：只取本线程且落在范围内的事件
+      const usageEvents = readIdeUsageEvents()
+        .filter((event) => event.at >= fromMs && event.at <= toMs)
+        .filter((event) => event.threadId === undefined || event.threadId === threadId);
+      const setting = readIdeUsageStatsSetting();
+      // info 范围事实仅在统计开启时可比，关闭时由账本自身校验
+      const facts = setting.enabled ? readUsageStatsRange(fromMs, toMs).facts : undefined;
+      // info 延迟摘要按 usage 子对象展开为核对口径（缺失按 0，避免把子代理混入主轮）
+      const latencyTurns = readRecentTurnLatency(threadId, 20).map((turn) => ({
+        turnId: turn.turnId,
+        inputTokens: turn.usage?.inputTokens ?? 0,
+        outputTokens: turn.usage?.outputTokens ?? 0,
+        cacheReadTokens: turn.usage?.cacheReadTokens ?? 0,
+        cacheWriteTokens: turn.usage?.cacheWriteTokens ?? 0,
+        outcome: turn.outcome,
+      }));
+      const report = buildMetricsAudit({
+        threadId,
+        usageEvents,
+        ...(facts ? { facts } : {}),
+        latencyTurns,
+        counters: readMetricsCounters(),
+        browser: readBrowserCommandMetrics(),
+      });
+      // info 连接面（LSP/SSH/DAP）错误归因与重连/降级指标：随指标核对一并暴露
+      return { ok: report.ok, report, connections: readConnectionObservabilitySnapshot() };
     }
     // info 轮次耗时只读查询：last/recent（默认关闭时返回 null/空数组，不报错）
     case 'chat:latencyMetrics': {

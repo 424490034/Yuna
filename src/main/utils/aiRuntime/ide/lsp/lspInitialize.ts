@@ -65,6 +65,33 @@ export const LSP_CLIENT_CAPABILITIES: ClientCapabilities = {
 			linkSupport: true,
 		},
 		references: { dynamicRegistration: false },
+		// info 已实现 textDocument/rename：声明准备阶段支持，服务器可先返回占位符再计算编辑
+		rename: {
+			dynamicRegistration: false,
+			prepareSupport: true,
+		},
+		// info 已实现 textDocument/codeAction：声明字面量种类与编辑解析能力
+		codeAction: {
+			dynamicRegistration: false,
+			isPreferredSupport: true,
+			disabledSupport: true,
+			dataSupport: true,
+			codeActionLiteralSupport: {
+				codeActionKind: {
+					valueSet: [
+						'quickfix',
+						'refactor',
+						'refactor.extract',
+						'refactor.inline',
+						'refactor.rewrite',
+						'source',
+						'source.organizeImports',
+						'source.fixAll',
+					],
+				},
+			},
+			resolveSupport: { properties: ['edit'] },
+		},
 		formatting: { dynamicRegistration: false },
 	},
 };

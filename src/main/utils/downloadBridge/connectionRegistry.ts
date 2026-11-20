@@ -61,6 +61,25 @@ export class BridgeConnectionRegistry {
   }
 
   /**
+   * 向所有已认证连接广播消息
+   * @param message 消息体
+   * @returns 实际发送的连接数
+   */
+  sendToAll(message: Record<string, unknown>): number {
+    let sent = 0;
+    const payload = JSON.stringify(message);
+    this.connections.forEach((set) =>
+      set.forEach((socket) => {
+        if (socket.readyState === socket.OPEN) {
+          socket.send(payload);
+          sent += 1;
+        }
+      }),
+    );
+    return sent;
+  }
+
+  /**
    * 获取已连接客户端标识
    * @returns 标识集合
    */

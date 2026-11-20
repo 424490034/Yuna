@@ -1,7 +1,12 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { ScmCodicon, type ScmCodiconName } from './scm/ScmCodicon';
+import {
+	computePopoverLayout,
+	computeSubmenuLayout,
+	type PopoverLayout,
+} from './scm/popoverLayout';
 
 /** 菜单项定义（渲染即菜单；动作由调用方闭包提供） */
 export type ScmMenuItem = {
@@ -26,41 +31,75 @@ type Props = {
 	y: number;
 	items: ScmMenuItem[];
 	onClose: () => void;
+	/** 层级（缺省 12000；需要盖住快速选择浮层时传入更高值） */
+	zIndex?: number;
 };
 
 /** 子菜单面板宽度估算（与 .ref-explorer-ctx-menu min-width 一致，用于左侧翻转与视口钳制） */
 const SUB_WIDTH = 220;
-/** 菜单面板与视口边缘的安全边距 */
-const VIEWPORT_MARGIN = 8;
 
 /**
  * SCM 右键菜单（轻量自绘，复用资源管理器菜单样式与视口钳制模式）。
  * 支持勾选态、分隔线与一层子菜单（hover 展开，fixed 定位不受父级滚动裁剪）。
  */
-export function ScmContextMenu({ x, y, items, onClose }: Props) {
+export function ScmContextMenu({ x, y, items, onClose, zIndex }: Props) {
 	const { t } = useI18n();
 	const menuRef = useRef<HTMLDivElement>(null);
 	// 子菜单 portal 根（渲染于 document.body，脱离菜单根的 backdrop-filter/overflow 影响）
 	const subPortalRef = useRef<HTMLDivElement>(null);
-	const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
+	// 子菜单面板（用于测量内容高度后再次钳制）
+	const subPanelRef = useRef<HTMLDivElement>(null);
+	const [pos, setPos] = useState<PopoverLayout | null>(null);
 	// 当前展开的子菜单（key + 触发行视口矩形，用于子面板定位）
 	const [openSub, setOpenSub] = useState<{ key: string; rect: DOMRect } | null>(null);
+	// 实测后的子菜单布局（key 与当前展开项一致时生效）
+	const [subLayout, setSubLayout] = useState<{ key: string; layout: PopoverLayout } | null>(null);
 	// 子菜单 hover 关闭延迟计时器（父项与子面板之间的移动桥接）
 	const subCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	useEffect(() => {
-		const el = menuRef.current;
-		if (!el || typeof window === 'undefined') {
-			setPos(null);
+	// 主菜单定位：按内容高度把面板完整钳制在视口内
+	useLayoutEffect(() => {
+		const measure = () => {
+			const el = menuRef.current;
+			if (!el || typeof window === 'undefined') {
+				setPos(null);
+				return;
+			}
+			setPos(
+				computePopoverLayout({
+					x,
+					y,
+					width: el.offsetWidth,
+					contentHeight: el.scrollHeight,
+					viewport: { width: window.innerWidth, height: window.innerHeight },
+				}),
+			);
+		};
+		measure();
+		window.addEventListener('resize', measure);
+		return () => window.removeEventListener('resize', measure);
+	}, [x, y]);
+
+	// 子菜单实测：内容可能很高，测量后用真实高度重新钳制底部位置
+	useLayoutEffect(() => {
+		if (!openSub || typeof window === 'undefined') {
+			setSubLayout(null);
 			return;
 		}
-		const margin = 8;
-		setPos({
-			left: Math.max(margin, Math.min(x, window.innerWidth - el.offsetWidth - margin)),
-			top: Math.max(margin, Math.min(y, window.innerHeight - el.offsetHeight - margin)),
-			maxHeight: Math.max(160, window.innerHeight - margin * 2),
-		});
-	}, [x, y]);
+		const measure = () => {
+			const el = subPanelRef.current;
+			const layout = computeSubmenuLayout({
+				anchor: openSub.rect,
+				width: SUB_WIDTH,
+				contentHeight: el?.scrollHeight ?? 120,
+				viewport: { width: window.innerWidth, height: window.innerHeight },
+			});
+			setSubLayout({ key: openSub.key, layout });
+		};
+		measure();
+		window.addEventListener('resize', measure);
+		return () => window.removeEventListener('resize', measure);
+	}, [openSub]);
 
 	// 菜单坐标变化（重新打开）时收起子菜单
 	useEffect(() => {
@@ -124,20 +163,22 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 		setOpenSub(null);
 	}, []);
 
-	/** 子菜单面板视口钳制位置（右侧放不下翻转左侧，垂直方向夹取） */
-	const subPos = (() => {
-		if (!openSub) {
-			return null;
-		}
-		const rect = openSub.rect;
-		let left = rect.right + 2;
-		if (left + SUB_WIDTH > window.innerWidth - VIEWPORT_MARGIN) {
-			left = rect.left - SUB_WIDTH - 2;
-		}
-		left = Math.max(VIEWPORT_MARGIN, Math.min(left, window.innerWidth - SUB_WIDTH - VIEWPORT_MARGIN));
-		const top = Math.max(VIEWPORT_MARGIN, Math.min(rect.top - 4, window.innerHeight - VIEWPORT_MARGIN - 120));
-		return { left, top };
-	})();
+	// 子菜单当前使用的布局（先按估算高度占位，实测后替换）
+	const activeSubLayout: PopoverLayout | null = openSub
+		? (subLayout?.key === openSub.key
+			? subLayout.layout
+			: computeSubmenuLayout({
+					anchor: openSub.rect,
+					width: SUB_WIDTH,
+					contentHeight: 120,
+					viewport: {
+						width: typeof window === 'undefined' ? 0 : window.innerWidth,
+						height: typeof window === 'undefined' ? 0 : window.innerHeight,
+					},
+				}))
+		: null;
+	// 子菜单是否已完成实测（未完成时隐藏，避免错误位置闪烁）
+	const subMeasured = openSub !== null && subLayout?.key === openSub.key;
 
 	/** 渲染单条菜单项内容（勾选前缀 + 标签） */
 	const renderItemContent = (item: ScmMenuItem): ReactNode => (
@@ -215,7 +256,7 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 	const openSubParent = openSub ? items.find((it) => it.key === openSub.key) : undefined;
 	const openSubRect = openSub?.rect;
 
-	return (
+	return createPortal(
 		<div
 			ref={menuRef}
 			className="ref-explorer-ctx-menu ref-scm-ctx"
@@ -225,6 +266,7 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 				top: pos?.top ?? y,
 				maxHeight: pos?.maxHeight,
 				visibility: pos ? 'visible' : 'hidden',
+				...(zIndex ? { zIndex } : null),
 			}}
 			onMouseDown={(e) => e.stopPropagation()}
 			aria-label={t('scm.contextMenuLabel')}
@@ -232,13 +274,22 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 			{renderItems()}
 			{/* 子菜单面板：portal 渲染到 body —— 主题会给菜单根加 backdrop-filter（成为 fixed 后代的包含块），
 			    在菜单根内渲染会被其 overflow 裁剪并撑出滚动区；portal 到 body 后 fixed 定位回归视口基准 */}
-			{openSubParent?.children && subPos && openSubRect
+			{openSubParent?.children && activeSubLayout && openSubRect
 				? createPortal(
 						<div
-							ref={subPortalRef}
+							ref={(node) => {
+								subPortalRef.current = node;
+								subPanelRef.current = node;
+							}}
 							className="ref-explorer-ctx-menu ref-explorer-ctx-menu--sub"
 							role="menu"
-							style={{ left: subPos.left, top: subPos.top, visibility: 'visible' }}
+							style={{
+								left: activeSubLayout.left,
+								top: activeSubLayout.top,
+								maxHeight: activeSubLayout.maxHeight,
+								visibility: subMeasured ? 'visible' : 'hidden',
+								...(zIndex ? { zIndex: zIndex + 100 } : null),
+							}}
 							onMouseDown={(e) => e.stopPropagation()}
 							onMouseEnter={() => enterSub(openSubParent.key, openSubRect)}
 							onMouseLeave={leaveSub}
@@ -251,6 +302,7 @@ export function ScmContextMenu({ x, y, items, onClose }: Props) {
 						document.body,
 					)
 				: null}
-		</div>
+		</div>,
+		document.body,
 	);
 }

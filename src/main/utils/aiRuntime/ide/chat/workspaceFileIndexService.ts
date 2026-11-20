@@ -44,6 +44,10 @@ export interface WorkspaceFileIndexService {
   status(root: string): 'ready' | 'building';
   /** 失效：按根前缀丢弃缓存（无参数清空），并按既有遍历组合调度后台预热 */
   invalidate(prefix?: string): void;
+  /** 迁移重建：会话目录缺失/移动后重建索引；同目录不重建，同一迁移只重建一次 */
+  rebaseRoot(recordedRoot: string, currentRoot: string): boolean;
+  /** 批量失效：一次匹配多个路径前缀，避免逐路径重复调度预取 */
+  invalidateMany(prefixes: readonly string[]): void;
 }
 
 /** 空结果再校验的最小缓存年龄（毫秒）：覆盖「首次扫描时目录尚空、随后文件出现」 */
@@ -207,6 +211,33 @@ export function createWorkspaceFileIndexService(deps?: {
     invalidate(prefix) {
       cache.invalidate(prefix);
       schedulePrewarm(prefix);
+    },
+    rebaseRoot(recordedRoot, currentRoot) {
+      const result = cache.rebaseRoot(recordedRoot, currentRoot);
+      if (!result.rebuilt) {
+        return false;
+      }
+      // info 旧根的预热登记与定时器作废：目录已迁移，重走旧根没有意义
+      const previousKey = normalizeRootKey(recordedRoot);
+      combosByRoot.delete(previousKey);
+      const pendingTimer = prewarmTimers.get(previousKey);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        prewarmTimers.delete(previousKey);
+      }
+      // info 新根按既有遍历组合后台预热（未消费过则等首次查询自然遍历）
+      schedulePrewarm(currentRoot);
+      return true;
+    },
+    invalidateMany(prefixes) {
+      if (prefixes.length === 0) {
+        return;
+      }
+      cache.invalidateMany(prefixes);
+      // info 同一根下的多个路径共用一次去抖预热（schedulePrewarm 会重置同根定时器）
+      for (const prefix of new Set(prefixes)) {
+        schedulePrewarm(prefix);
+      }
     },
   };
 }

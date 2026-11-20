@@ -48,6 +48,7 @@ export const IntegrationPage: React.FC = () => {
       onOpenCliFolder={cliIntegration.openCliFolder}
       onCopyExtensionPath={cliIntegration.copyExtensionPath}
       onOpenExtensionFolder={cliIntegration.openExtensionFolder}
+      onInstallExtension={cliIntegration.installExtension}
       onOpenProtocolSettings={cliIntegration.openProtocolSettings}
       onPrepareManifest={cliIntegration.prepareManifest}
       onCopyExtensionId={cliIntegration.copyExtensionId}

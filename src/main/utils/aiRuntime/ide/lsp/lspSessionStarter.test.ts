@@ -75,4 +75,9 @@ describe('resolveLspServerSpec', () => {
 	it('未声明 env 时不设置 env 字段', () => {
 		expect(resolveLspServerSpec('py', mkConfig(), '/ws').env).toBeUndefined();
 	});
+
+	it('单服务器请求超时透传到启动参数', () => {
+		expect(resolveLspServerSpec('py', mkConfig({ requestTimeoutMs: 45_000 }), '/ws').requestTimeoutMs).toBe(45_000);
+		expect(resolveLspServerSpec('py', mkConfig(), '/ws').requestTimeoutMs).toBeUndefined();
+	});
 });

@@ -1,4 +1,4 @@
-﻿// info 按需内置工具启用状态（真实运行态 + 启停开关调用）
+// info 按需内置工具启用状态（真实运行态 + 启停开关调用）
 import { useCallback, useMemo, useState } from 'react';
 import {
   useBuiltinMcpSetEnabled,
@@ -6,8 +6,13 @@ import {
 } from '../../../apis/builtinTools';
 import { GITHUB_BUILTIN_ID } from '../../../hooks/builtinToolCards';
 
-// info 按需启用内置 server 的 builtinId 清单（与卡片 enableSwitch 标记保持一致）
-const ON_DEMAND_BUILTIN_IDS = [GITHUB_BUILTIN_ID, 'builtin.video-vision', 'builtin.feed-scroll'] as const;
+// info 按需启用内置 server 的 builtinId 清单（与卡片 enableSwitch 标记保持一致，含 filee 独立面板共用同一启停接口）
+const ON_DEMAND_BUILTIN_IDS = [
+  GITHUB_BUILTIN_ID,
+  'builtin.video-vision',
+  'builtin.feed-scroll',
+  'builtin.filee',
+] as const;
 
 // info 启用开关状态与操作
 export interface BuiltinToolEnableState {

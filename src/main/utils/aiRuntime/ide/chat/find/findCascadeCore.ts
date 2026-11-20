@@ -173,6 +173,31 @@ function throwIfAborted(signal?: AbortSignal): void {
 	}
 }
 
+/**
+ * 让判官调用与中止信号赛跑：信号中止即拒绝，不再等待迟到的判官结果，
+ * 避免返回后的统计被尚未结束的请求改写。
+ * @param signal 合并后的中止信号
+ * @param work 实际判官调用
+ * @returns 判官结果
+ */
+function untilAborted<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+	throwIfAborted(signal);
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = (): void => reject(signal.reason ?? new Error('aborted'));
+		signal.addEventListener('abort', onAbort, { once: true });
+		work().then(
+			(value) => {
+				signal.removeEventListener('abort', onAbort);
+				resolve(value);
+			},
+			(error: unknown) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(error);
+			},
+		);
+	});
+}
+
 /** 解析 scopePath 为工作区相对路径（工作区外/空返回 undefined） */
 function resolveScopeRel(root: string, scopePath?: string): string | undefined {
 	if (!scopePath || !scopePath.trim()) {
@@ -219,16 +244,25 @@ async function dispatch<J extends { request: FindJudgeRequest }>(
 				return;
 			}
 			try {
-				const answers = await judge.judge(job.request, signal);
+				const answers = await untilAborted(signal, () => judge.judge(job.request, signal));
 				settle(job, { ok: true, answers });
 			} catch (error) {
+				// info 中止不是判官失败：向上抛出，让调用方区分取消/截止
+				if (signal.aborted) {
+					throw error;
+				}
 				settle(job, { ok: false, error });
 			}
 		}
 	};
-	await Promise.all(
+	// info 等待所有 worker 停下再抛：遗留判官结果不得在返回后改写统计
+	const settled = await Promise.allSettled(
 		Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker),
 	);
+	const stopped = settled.find((result) => result.status === 'rejected');
+	if (stopped && stopped.status === 'rejected') {
+		throw stopped.reason;
+	}
 }
 
 /** 记录失败消息（去重、限长） */

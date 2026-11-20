@@ -26,6 +26,10 @@ export type EditorTab = {
 	pinned?: boolean;
 	/** 预览态标签（斜体渲染，下一个预览打开时被替换；组内以 previewTabId 为准，池记录供 UI 渲染） */
 	preview?: boolean;
+	/** 钉住区标签（tab 栏最左固定可见区；组内以 stickyTabIds 为准，视图投影字段） */
+	sticky?: boolean;
+	/** 多选态标签（顶条高亮；组内以 selectedTabIds 为准，视图投影字段） */
+	selected?: boolean;
 	/** 只读标签：禁止任何写入路径（保存/另存为/还原/替换），编辑器进入只读模式 */
 	readonly?: boolean;
 	/** 虚拟只读文档（Git 错误输出等）：内容由内存提供，不落盘、不参与布局持久化恢复 */

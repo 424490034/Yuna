@@ -9,7 +9,7 @@
  */
 
 import { aiLogger } from '../../logger';
-import { customFetch } from '../observability/customFetch';
+import { customFetch, systemProxyFetch } from '../observability/customFetch';
 import { resolveProxyFetch } from './proxyFetch';
 import type { ModelCapabilities } from './types';
 import { isProviderOwnedEndpoint, type FetchLike } from './requestCompressionCore';
@@ -114,10 +114,13 @@ export async function prewarmModelConnection(
 export async function resolvePrewarmFetch(
   proxyUrl?: string,
   proxyNoProxy?: string[],
+  useSystemProxy?: boolean,
 ): Promise<FetchLike> {
-  if (!proxyUrl?.trim()) return customFetch;
+  // info 未配置模型代理：默认直连；用户开启跟随系统代理时用默认会话 fetch
+  const directFetch = useSystemProxy ? systemProxyFetch : customFetch;
+  if (!proxyUrl?.trim()) return directFetch;
   const proxied = await resolveProxyFetch(proxyUrl, proxyNoProxy);
-  return (proxied ?? customFetch) as FetchLike;
+  return (proxied ?? directFetch) as FetchLike;
 }
 
 /** 后台预热入参（fetch 由代理配置解析，调用方无需注入） */
@@ -126,6 +129,8 @@ export interface PrewarmInBackgroundInput extends PrewarmOriginInput {
   proxyUrl?: string;
   /** 代理绕过规则 */
   proxyNoProxy?: string[];
+  /** 未配置模型代理时是否跟随系统代理 */
+  useSystemProxy?: boolean;
 }
 
 /**
@@ -136,7 +141,11 @@ export async function prewarmConnectionInBackground(
   input: PrewarmInBackgroundInput,
 ): Promise<void> {
   try {
-    const fetch = await resolvePrewarmFetch(input.proxyUrl, input.proxyNoProxy);
+    const fetch = await resolvePrewarmFetch(
+      input.proxyUrl,
+      input.proxyNoProxy,
+      input.useSystemProxy,
+    );
     await prewarmModelConnection(fetch, input);
   } catch (error) {
     aiLogger.info(

@@ -22,6 +22,8 @@ import { readEcosystemFrontmatter } from './ecosystemFrontmatterCore';
 export interface EcosystemItem extends DiscoveredItem {
   /** 描述（frontmatter 或来源合成） */
   description?: string;
+  /** 是否隐藏（frontmatter hide / disable-model-invocation）：占同名键但不注入 */
+  hide?: boolean;
 }
 
 /** 扫描来源入参 */
@@ -44,12 +46,18 @@ export interface EcosystemScanResult {
   items: EcosystemItem[];
   /** 停用来源条目（不占键） */
   disabled: EcosystemItem[];
+  /** 预过滤丢弃条目（filter 态，不占键） */
+  filtered?: EcosystemItem[];
+  /** 被 suppress 的条目（占键但不存活） */
+  suppressed: EcosystemItem[];
+  /** 等效遮挡条目（equivalent 态） */
+  equivalentShadowed?: EcosystemItem[];
   /** 覆盖记录 */
   duplicates: Array<{
     kind: EcosystemItemKind;
     name: string;
-    kept: DiscoveredItem;
-    dropped: DiscoveredItem[];
+    kept: EcosystemItem;
+    dropped: EcosystemItem[];
   }>;
   /** 扫描错误 */
   errors: string[];
@@ -86,7 +94,10 @@ export function scanEcosystem(
   return {
     items: deduped.items,
     disabled: deduped.disabled,
+    suppressed: deduped.suppressed,
     duplicates: deduped.duplicates,
+    ...(deduped.filtered ? { filtered: deduped.filtered } : {}),
+    ...(deduped.equivalentShadowed ? { equivalentShadowed: deduped.equivalentShadowed } : {}),
     errors,
   };
 }
@@ -104,13 +115,25 @@ export function dedupeEcosystemItems(
 ): {
   items: EcosystemItem[];
   disabled: EcosystemItem[];
+  filtered?: EcosystemItem[];
+  suppressed: EcosystemItem[];
+  equivalentShadowed?: EcosystemItem[];
   duplicates: EcosystemScanResult['duplicates'];
 } {
   const deduped = dedupeDiscoveredItems(items, options);
   return {
     items: deduped.items as EcosystemItem[],
     disabled: deduped.disabled as EcosystemItem[],
-    duplicates: deduped.duplicates,
+    suppressed: deduped.suppressed as EcosystemItem[],
+    duplicates: deduped.duplicates.map((duplicate) => ({
+      ...duplicate,
+      kept: duplicate.kept as EcosystemItem,
+      dropped: duplicate.dropped as EcosystemItem[],
+    })),
+    ...(deduped.filtered ? { filtered: deduped.filtered as EcosystemItem[] } : {}),
+    ...(deduped.equivalentShadowed
+      ? { equivalentShadowed: deduped.equivalentShadowed as EcosystemItem[] }
+      : {}),
   };
 }
 
@@ -138,6 +161,7 @@ function scanSkillDirs(source: EcosystemScanSource, errors: string[]): Ecosystem
       ...(source.provider ? { provider: source.provider } : {}),
       ...(meta.version ? { version: meta.version } : {}),
       ...(meta.description ? { description: meta.description } : {}),
+      ...(meta.hide ? { hide: true } : {}),
     });
   }
   return out;

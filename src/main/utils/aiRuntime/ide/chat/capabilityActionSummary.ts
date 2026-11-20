@@ -1,6 +1,6 @@
 // info 能力动作可读摘要（主进程侧）：审批卡展示完整动作链与关键风险入参
 // info 桌面 / 浏览器方法链按逐步语义拼接（定位窗口 → 输入文本），避免只读档文案掩盖真实写操作
-// info 关键风险入参（启动程序、启动参数、接管既有调试端点、接管用户浏览器、本地文件访问、忽略证书错误）一并展示
+// info 关键风险入参（启动程序、启动参数、接管既有调试端点、接管用户浏览器、页面选择、忽略证书错误）一并展示
 
 import {
   BROWSER_ACTION_LABELS,
@@ -12,6 +12,7 @@ import {
 } from './capabilityActionLabels';
 // info 桌面脚本只读标记的入参事实判定（仅用于文案标注，不参与审批分档）
 import { isReadOnlyComputerRunRequest } from '../../../ai/tools/ide/computerActionPolicy';
+import { BROWSER_APP_KEYWORDS as BROWSER_APP_KEYWORD_LIST } from '../../../ai/tools/ide/capabilityToolCatalog';
 
 /** 能力调用参数视图（只读取已知字段，未知字段一律忽略） */
 export interface CapabilityActionParams {
@@ -31,58 +32,46 @@ export interface CapabilityActionParams {
   chain?: unknown;
   /** console/errors 捕获条数上限 */
   limit?: unknown;
-  /** 浏览器应用模式子参数 */
+  /** 浏览器后端：关键字 / CDP 端点 URL / 可执行文件路径 */
   app?: unknown;
-  /** 允许读取本地文件 */
-  allow_file_access?: unknown;
+  /** 可执行文件启动参数 */
+  argv?: unknown;
+  /** 接管页面选择（URL/标题子串） */
+  target?: unknown;
   /** 忽略 HTTPS 证书错误 */
-  ignore_https_errors?: unknown;
+  insecure?: unknown;
 }
 
-/** 浏览器应用模式子参数视图 */
-interface BrowserAppParams {
-  /** 待启动的可执行文件路径 */
-  path?: unknown;
-  /** 启动参数 */
-  args?: unknown;
-  /** 既有 CDP 调试端点 */
-  cdp_url?: unknown;
-  /** 是否经 relay 驱动用户自己的浏览器 */
-  relay?: unknown;
-}
+/** 浏览器后端关键字（关键字不指向可执行文件或端点） */
+const BROWSER_APP_KEYWORDS = new Set<string>(BROWSER_APP_KEYWORD_LIST);
 
-/** 读取浏览器应用模式子参数（非法结构返回空对象） */
-function readBrowserAppParams(view: CapabilityActionParams): BrowserAppParams {
-  const app = view.app;
-  if (!app || typeof app !== 'object' || Array.isArray(app)) {
-    return {};
-  }
-  return app as BrowserAppParams;
-}
+/** scheme:// 形态（CDP 端点；Windows 盘符 C:\ 不匹配） */
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** 生成浏览器打开页的关键风险入参提示（逐项类型守卫，非法入参一律忽略） */
 function browserOpenRiskNotes(view: CapabilityActionParams): string[] {
   const notes: string[] = [];
-  const app = readBrowserAppParams(view);
-  if (typeof app.path === 'string' && app.path) {
-    notes.push(`启动应用 ${truncateSummaryText(app.path, SUMMARY_PATH_LIMIT)}`);
-  }
-  if (Array.isArray(app.args)) {
-    const args = app.args.filter((item): item is string => typeof item === 'string' && item.length > 0);
-    if (args.length > 0) {
-      notes.push(`启动参数 ${truncateSummaryText(args.join(' '), SUMMARY_PATH_LIMIT)}`);
+  const app = typeof view.app === 'string' ? view.app.trim() : '';
+  if (app && !BROWSER_APP_KEYWORDS.has(app)) {
+    if (URL_SCHEME.test(app)) {
+      notes.push(`接管既有调试端点 ${truncateSummaryText(app, SUMMARY_PATH_LIMIT)}`);
+    } else {
+      notes.push(`启动应用 ${truncateSummaryText(app, SUMMARY_PATH_LIMIT)}`);
     }
   }
-  if (typeof app.cdp_url === 'string' && app.cdp_url) {
-    notes.push(`接管既有调试端点 ${truncateSummaryText(app.cdp_url, SUMMARY_PATH_LIMIT)}`);
+  if (Array.isArray(view.argv)) {
+    const argv = view.argv.filter((item): item is string => typeof item === 'string' && item.length > 0);
+    if (argv.length > 0) {
+      notes.push(`启动参数 ${truncateSummaryText(argv.join(' '), SUMMARY_PATH_LIMIT)}`);
+    }
   }
-  if (app.relay === true) {
+  if (app === 'relay') {
     notes.push('接管用户自己的浏览器');
   }
-  if (view.allow_file_access === true) {
-    notes.push('允许读取本地文件');
+  if (typeof view.target === 'string' && view.target) {
+    notes.push(`选择页面 ${truncateSummaryText(view.target, SUMMARY_PATH_LIMIT)}`);
   }
-  if (view.ignore_https_errors === true) {
+  if (view.insecure === true) {
     notes.push('忽略 HTTPS 证书错误');
   }
   return notes;

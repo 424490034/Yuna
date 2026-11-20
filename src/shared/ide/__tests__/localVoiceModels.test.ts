@@ -29,10 +29,17 @@ describe('localVoiceModels 目录契约', () => {
     expect(LOCAL_STT_MODELS.small.approxSizeMb).toBe(500);
   });
 
-  it('包含 MMS、GPT-SoVITS 与 Kokoro 三个 TTS 模型', () => {
-    expect(Object.keys(LOCAL_TTS_MODELS).sort()).toEqual(['gptsovits', 'kokoro', 'mms-en']);
+  it('包含 MMS、GPT-SoVITS、Kokoro 与 Piper 中文四个 TTS 模型', () => {
+    expect(Object.keys(LOCAL_TTS_MODELS).sort()).toEqual([
+      'gptsovits',
+      'kokoro',
+      'mms-en',
+      'piper-zh',
+    ]);
     expect(LOCAL_TTS_MODELS.gptsovits.backend).toBe('gptsovits');
     expect(LOCAL_TTS_MODELS.kokoro.backend).toBe('kokoro');
+    expect(LOCAL_TTS_MODELS['piper-zh'].backend).toBe('piper');
+    expect(LOCAL_TTS_MODELS['piper-zh'].supportsVoice).toBe(false);
     expect(LOCAL_TTS_MODELS['mms-en'].backend).toBe('transformers');
     expect(LOCAL_TTS_MODELS['mms-en'].repo).toBe('Xenova/mms-tts-eng');
   });

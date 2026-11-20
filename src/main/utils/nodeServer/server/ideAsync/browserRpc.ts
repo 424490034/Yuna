@@ -13,7 +13,7 @@ export type IdeBrowserRpcResp = Record<string, unknown>;
 
 type Props = LogicFuncProps<IdeBrowserRpcReq, IdeBrowserRpcResp>;
 
-/** 打开设置页导航白名单（与渲染层 ALL_SETTINGS_NAV_IDS 的 14 项一级导航同步） */
+/** 打开设置页导航白名单（与渲染层 ALL_SETTINGS_NAV_IDS 的 15 项一级导航同步） */
 const SETTINGS_NAV_WHITELIST = new Set([
   'general',
   'knowledge',
@@ -29,6 +29,7 @@ const SETTINGS_NAV_WHITELIST = new Set([
   'pet',
   'persona',
   'diagnostics',
+  'sessionTransfer',
 ]);
 
 /** 打开设置页 tab 白名单（与渲染层 SettingsNavTabId 同步，仅接受 `?tab=` 深链） */
@@ -146,6 +147,10 @@ export default async function (props: Props): Promise<IdeBrowserRpcResp> {
     }
     case 'commandResult':
       return { ok: control.resolveBrowserCommandResult(args[0] as Record<string, unknown>) };
+    case 'getMetrics': {
+      // info 指标回读：只返回计数、延迟与固定分类，不携带页面内容
+      return { ok: true, metrics: control.getBrowserCommandMetrics() };
+    }
     case 'getActiveTabInfo': {
       // info @Browser 引用：向独立浏览器窗口查询活动标签页信息（复用控制命令回执通道）
       const result = await control.awaitBrowserCommandResult(hostKey, { type: 'getActiveTab' }, 5000);

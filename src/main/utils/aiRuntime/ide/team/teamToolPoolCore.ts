@@ -25,7 +25,7 @@ export const READ_ONLY_TOOL_NAMES = new Set([
   'request_from_peer',
   'escalate_to_lead',
   'ask_plan_question',
-  'request_user_input',
+  'ask',
 ]);
 
 /** 团队通信工具（白名单过滤后强制补回，防止专家失联） */

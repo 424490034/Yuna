@@ -208,6 +208,8 @@ export interface IdeAsyncJobJournalHooks {
   heartbeat(ids: readonly string[], now: number): void;
   /** 记录结算 */
   settle(id: string, status: DeliverableJobStatus | 'cancelled', now: number): void;
+  /** 记录结果已投递或已被前台快照消费（重启对账只补未投递结果） */
+  deliver?(id: string, now: number): void;
 }
 
 export interface IdeAsyncJobManagerOptions {
@@ -272,12 +274,16 @@ export class IdeAsyncJobManagerCore {
   private delivering = false;
   /** 已确认（抑制自动投递）的任务 id 集：前台快照/竞速已把结果交给模型 */
   private readonly acknowledgedJobs = new Set<string>();
+  /** 被前台快照取代的排队推送 id 集：用于投递文案区分「快照接管」与「迟到结果」 */
+  private readonly supersededDeliveries = new Set<string>();
   /** 模型正在盯（轮询）的任务 id 集：盯住期间不自动投递，避免与前台读取重复 */
   private readonly watchedJobs = new Set<string>();
   /** watch 抑制窗口定时器（到期自动解抑并补投递） */
   private readonly watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 任务结算 Promise（consumeJobResultWhenSettled 结算挂钩子用） */
   private readonly jobPromises = new Map<string, Promise<void>>();
+  /** 每线程任务变更订阅：结算/取消时即时唤醒等待方，避免轮询延迟 */
+  private readonly threadJobListeners = new Map<string, Set<() => void>>();
   /** 心跳定时器（仅注入 journal 时启用） */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -440,6 +446,8 @@ export class IdeAsyncJobManagerCore {
       startTime: job.startTime,
       label: job.label,
     });
+    // info 事件唤醒该线程等待方：结算即通知，等待内核无需等下一个轮询周期
+    this.notifyThreadJobs(job.threadId);
     if (job.status === 'cancelled') {
       return;
     }
@@ -525,6 +533,8 @@ export class IdeAsyncJobManagerCore {
         const job = this.jobs.get(entry.info.jobId);
         if (job && job.delivered !== true) {
           job.delivered = true;
+          // info 投递成功落盘：重启对账据此跳过已投递结果，避免重复补投
+          this.opts.journal?.deliver?.(job.id, Date.now());
           // info 强制改调 consumed 短窗口（覆盖结算时的 retention 长窗口计时器）
           this.scheduleEviction(job.id, this.opts.consumedEvictionMs, true);
         }
@@ -568,9 +578,46 @@ export class IdeAsyncJobManagerCore {
       this.jobs.delete(jobId);
       this.jobPromises.delete(jobId);
       this.acknowledgedJobs.delete(jobId);
+      this.supersededDeliveries.delete(jobId);
       this.unwatchJob(jobId);
     }, delayMs);
     this.evictionTimers.set(jobId, timer);
+  }
+
+  /**
+   * 订阅线程的任务变更（结算/取消）：返回注销函数，供等待方事件唤醒。
+   * @param threadId 线程 id
+   * @param listener 变更回调
+   * @returns 注销函数（幂等）
+   */
+  subscribeJobs(threadId: string, listener: () => void): () => void {
+    let listeners = this.threadJobListeners.get(threadId);
+    if (!listeners) {
+      listeners = new Set();
+      this.threadJobListeners.set(threadId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.threadJobListeners.get(threadId);
+      if (!current) {
+        return;
+      }
+      current.delete(listener);
+      if (current.size === 0) {
+        this.threadJobListeners.delete(threadId);
+      }
+    };
+  }
+
+  /** 通知线程等待方：任务状态已变更（结算/取消） */
+  private notifyThreadJobs(threadId: string): void {
+    const listeners = this.threadJobListeners.get(threadId);
+    if (!listeners) {
+      return;
+    }
+    for (const listener of [...listeners]) {
+      listener();
+    }
   }
 
   /** 是否还有运行容量（false 时调用方回退前台直跑） */
@@ -620,6 +667,8 @@ export class IdeAsyncJobManagerCore {
     if (idx >= 0) {
       this.pendingDeliveries.splice(idx, 1);
     }
+    // info 前台已消费即等同投递完成：落盘标记避免重启后重复补投
+    this.opts.journal?.deliver?.(jobId, Date.now());
     // info 消费即解除既有抑制（确认/盯住），改调 consumed 短窗口回收
     this.acknowledgedJobs.delete(jobId);
     this.unwatchJob(jobId);
@@ -721,6 +770,13 @@ export class IdeAsyncJobManagerCore {
 
   /** 消费一组已结算结果（前台快照/列表读到即消费，抑制其自动投递） */
   consumeJobResults(jobIds: string[]): number {
+    // info 先记录被取代的排队推送：确认会移除队列条目，之后再判定就分不清「接管」与「迟到」
+    for (const rawId of jobIds) {
+      const jobId = rawId.trim();
+      if (jobId && this.isDeliveryPending(jobId)) {
+        this.supersededDeliveries.add(jobId);
+      }
+    }
     this.acknowledgeDeliveries(jobIds);
     let consumed = 0;
     for (const rawId of jobIds) {
@@ -738,12 +794,23 @@ export class IdeAsyncJobManagerCore {
         continue;
       }
       job.delivered = true;
+      // info 前台快照消费即结果已交付：落盘标记供重启对账跳过
+      this.opts.journal?.deliver?.(jobId, Date.now());
       this.acknowledgedJobs.delete(jobId);
       this.unwatchJob(jobId);
       this.scheduleEviction(jobId, this.opts.consumedEvictionMs, true);
       consumed += 1;
     }
     return consumed;
+  }
+
+  /**
+   * 结果是否由前台快照取代了排队中的完成推送。
+   * @param jobId 任务 id
+   * @returns 是否曾接管排队推送
+   */
+  isDeliverySuperseded(jobId: string): boolean {
+    return this.supersededDeliveries.has(jobId);
   }
 
   /** 结算后消费：前台竞速先赢时注册，任务结算即消费结果（防竞态窗口丢消费） */
@@ -797,6 +864,8 @@ export class IdeAsyncJobManagerCore {
         (job.status === 'completed' || job.status === 'failed')
       ) {
         job.delivered = true;
+        // info 线程删除后的结果永不再投：落盘标记防止重启后复活
+        this.opts.journal?.deliver?.(job.id, Date.now());
       }
     }
     return dropped;
@@ -817,6 +886,8 @@ export class IdeAsyncJobManagerCore {
     if (idx >= 0) {
       this.pendingDeliveries.splice(idx, 1);
     }
+    // info 取消是可见状态变更：立即唤醒等待方，避免等待方空等到超时
+    this.notifyThreadJobs(job.threadId);
     return true;
   }
 
@@ -911,11 +982,13 @@ export class IdeAsyncJobManagerCore {
     this.jobs.clear();
     this.jobPromises.clear();
     this.acknowledgedJobs.clear();
+    this.supersededDeliveries.clear();
     for (const timer of this.watchTimers.values()) {
       clearTimeout(timer);
     }
     this.watchTimers.clear();
     this.watchedJobs.clear();
     this.pendingDeliveries.length = 0;
+    this.threadJobListeners.clear();
   }
 }

@@ -5,8 +5,16 @@ import {
 	pruneSnapshotGhostTabs,
 	saveEditorLayout,
 	type SavedEditorLayout,
+	type SavedEditorLayoutV1,
 } from '../editorLayoutStorage';
 import { resetLocalStoreForTests, writeLocal } from '../../../utils/localStore';
+
+/** v1 组快照构造（迁移测试输入形态） */
+const v1Group = (
+	id: string,
+	tabIds: string[],
+	activeTabId: string | null = tabIds[tabIds.length - 1] ?? null
+): SavedEditorLayoutV1['groups'][number] => ({ id, tabIds, activeTabId, mru: [...tabIds] });
 
 /** 测试用布局键（等价于某个工作区根派生键） */
 const KEY = editorLayoutStorageKeyFor('D:/code/app') as string;
@@ -16,8 +24,8 @@ describe('editorLayoutStorage', () => {
 		resetLocalStoreForTests();
 	});
 
-	it('save 后 load 返回同构数据', () => {
-		const saved: SavedEditorLayout = {
+	it('save 后 load 返回同构数据（v1 快照迁移升级为 v2）', () => {
+		const saved: SavedEditorLayoutV1 = {
 			version: 1,
 			grid: {
 				orientation: 'horizontal',
@@ -33,12 +41,39 @@ describe('editorLayoutStorage', () => {
 			},
 			activeGroupId: 'g2',
 			groups: [
-				{ id: 'g1', tabIds: ['tab:a'], activeTabId: 'tab:a', mru: ['tab:a'] },
-				{ id: 'g2', tabIds: [], activeTabId: null, mru: [] },
+				v1Group('g1', ['tab:a']),
+				v1Group('g2', []),
 			],
 		};
 		saveEditorLayout(KEY, saved);
-		expect(loadEditorLayout(KEY)).toEqual(saved);
+		// info v1 快照读取时迁移为 v2：网格/组身份保持，扩展字段补默认值
+		expect(loadEditorLayout(KEY)).toEqual({
+			version: 2,
+			grid: saved.grid,
+			activeGroupId: 'g2',
+			groups: [
+				{
+					id: 'g1',
+					tabIds: ['tab:a'],
+					activeTabId: 'tab:a',
+					mru: ['tab:a'],
+					previewTabId: null,
+					pinnedTabIds: [],
+					stickyTabIds: [],
+					locked: false,
+				},
+				{
+					id: 'g2',
+					tabIds: [],
+					activeTabId: null,
+					mru: [],
+					previewTabId: null,
+					pinnedTabIds: [],
+					stickyTabIds: [],
+					locked: false,
+				},
+			],
+		});
 	});
 
 	it('无数据时返回 null', () => {
@@ -47,7 +82,7 @@ describe('editorLayoutStorage', () => {
 
 	it('版本不符返回 null', () => {
 		saveEditorLayout(KEY, {
-			version: 2 as unknown as 1,
+			version: 3 as unknown as SavedEditorLayout['version'],
 			grid: { orientation: 'horizontal', root: { type: 'branch', orientation: 'horizontal', size: 1, children: [] } },
 			activeGroupId: 'g1',
 			groups: [],
@@ -62,7 +97,7 @@ describe('editorLayoutStorage', () => {
 
 	it('grid 结构非法返回 null', () => {
 		saveEditorLayout(KEY, {
-			version: 1,
+			version: 2,
 			grid: { orientation: 'diagonal', root: { type: 'leaf', id: 'g1', size: 1 } } as unknown as SavedEditorLayout['grid'],
 			activeGroupId: 'g1',
 			groups: [],
@@ -71,7 +106,7 @@ describe('editorLayoutStorage', () => {
 	});
 
 	it('净化重复叶 id：重复叶剔除，保留叶的组数据不动', () => {
-		const saved: SavedEditorLayout = {
+		const saved: SavedEditorLayoutV1 = {
 			version: 1,
 			grid: {
 				orientation: 'horizontal',
@@ -89,8 +124,8 @@ describe('editorLayoutStorage', () => {
 			},
 			activeGroupId: 'g2',
 			groups: [
-				{ id: 'g2', tabIds: ['tab:a'], activeTabId: 'tab:a', mru: ['tab:a'] },
-				{ id: 'g3', tabIds: [], activeTabId: null, mru: [] },
+				v1Group('g2', ['tab:a']),
+				v1Group('g3', []),
 			],
 		};
 		saveEditorLayout(KEY, saved);
@@ -114,7 +149,7 @@ describe('editorLayoutStorage', () => {
 	});
 
 	it('全部叶均为脏数据时返回 null（回落单组）', () => {
-		const saved: SavedEditorLayout = {
+		const saved: SavedEditorLayoutV1 = {
 			version: 1,
 			grid: {
 				orientation: 'horizontal',
@@ -129,14 +164,14 @@ describe('editorLayoutStorage', () => {
 				},
 			},
 			activeGroupId: 'g9',
-			groups: [{ id: 'g1', tabIds: [], activeTabId: null, mru: [] }],
+			groups: [v1Group('g1', [])],
 		};
 		saveEditorLayout(KEY, saved);
 		expect(loadEditorLayout(KEY)).toBeNull();
 	});
 
 	it('活动组指向被剔除的叶时回退首个保留叶', () => {
-		const saved: SavedEditorLayout = {
+		const saved: SavedEditorLayoutV1 = {
 			version: 1,
 			grid: {
 				orientation: 'horizontal',
@@ -151,7 +186,7 @@ describe('editorLayoutStorage', () => {
 				},
 			},
 			activeGroupId: 'g5',
-			groups: [{ id: 'g1', tabIds: ['tab:x'], activeTabId: 'tab:x', mru: ['tab:x'] }],
+			groups: [v1Group('g1', ['tab:x'])],
 		};
 		saveEditorLayout(KEY, saved);
 		const loaded = loadEditorLayout(KEY);
@@ -160,12 +195,12 @@ describe('editorLayoutStorage', () => {
 });
 
 describe('pruneSnapshotGhostTabs', () => {
-	/** 组快照构造（mru 缺省复制 tabIds） */
+	/** 组快照构造（mru 缺省复制 tabIds；泛型透传下仅基础字段即可） */
 	const group = (
 		id: string,
 		tabIds: string[],
 		activeTabId: string | null = tabIds[tabIds.length - 1] ?? null
-	): SavedEditorLayout['groups'][number] => ({ id, tabIds, activeTabId, mru: [...tabIds] });
+	): { id: string; tabIds: string[]; activeTabId: string | null; mru: string[] } => ({ id, tabIds, activeTabId, mru: [...tabIds] });
 
 	/** 存活判定：仅 tab:alive 系列可补建实体（模拟 git 虚拟文档/不可解析 id 的跳过语义） */
 	const isAlive = (tid: string): boolean => tid.startsWith('tab:alive');

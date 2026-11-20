@@ -84,11 +84,12 @@ const FALLBACK_AGENT_PROMPT_DOC = [
 /** proc:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-proc.md 一致） */
 const FALLBACK_PROC_PROMPT_DOC = [
 	'proc:// — 后台任务、运行中子代理与常驻服务列表；proc://<id> — 单目标状态（任务给结果/错误，子代理给活动与 agent:// 转录指针，服务附日志尾部与日志文件定位）。',
-	'proc://<id>/streams 列出后台任务保留的管道流；proc://<id>/streams/<n> 读取第 n 条流的保留字节（仅挂载了流记录器的任务可读）。',
-	'流式输出被 `| tail`/`| grep` 等管道截留期间，读 /streams/<n> 即可看到已流出的字节；禁止为看到输出而重跑原命令。',
-	'write proc://<id>/kill 终止任务/子代理/服务（无需内容，可省略 content）；write proc://<service>（content 为其 stdin，空 content 为回车）向常驻服务写入输入；write proc://<service>/mode content 为 persist、session 或 detached 切换服务生命周期。',
-	'stdin 与 mode 仅常驻服务可用；进程内任务与子代理无输入通道，写入会被拒绝并引导用 kill。读取 /kill、/mode 不产生任何效果（只可写入）。',
+	'write proc://<id>/kill 终止任务/子代理/服务（无需内容，可省略 content）；被取代或缺失的任务用 agent://<id>、history://<id> 追踪。',
 ].join('\n');
+
+/** proc:// 长尾语法 fallback（按需文档 xd://read/urls 正文） */
+const FALLBACK_PROC_REFERENCE_DOC =
+	'proc://<id>/streams 列出后台任务保留的管道流；proc://<id>/streams/<n> 读取第 n 条流的保留字节。流式输出被管道截留期间读 /streams/<n> 即可看到已流出的字节，禁止为看输出重跑原命令。write proc://<service>（content 为 stdin，空 content 为回车）向常驻服务写入输入；write proc://<service>/mode content 为 persist、session 或 detached 切换服务生命周期。stdin 与 mode 仅常驻服务可用；进程内任务与子代理无输入通道。';
 
 /** local:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-local.md 一致） */
 const FALLBACK_LOCAL_PROMPT_DOC = [
@@ -108,12 +109,11 @@ const FALLBACK_IDE_PROMPT_DOC = [
 const FALLBACK_SSH_PROMPT_DOC = [
 	'ssh://<profile>/<远程路径> — 读取远端文件内容（目录给单层列表）；write 同样可用：经 SFTP 上传写回远端文件（exec 档审批），并非只读。',
 	'裸 `ssh://`（或 `ssh:///`）不带 host 时列出全部已配置 SSH 主机的索引清单。',
-	'profile 为终端配置的 SSH 连接名（见终端面板；名称含特殊字符时用百分号编码）；仅按名寻址已配置的 Profile 目标，不接受 user@/端口覆盖，未配置的任意目的地请改用 shell 命令。',
-	'路径中字面出现 `:` `?` `#` 时须百分号编码为 %3A %3F %23（`:N-M` 行选择器与 authority 尾部端口除外），否则会被误解析为选择器/查询/片段。',
-	'路径 `/~` 与 `/~/...` 展开为该连接账号的远端 HOME（`/~user` 具名用户路径不支持）。',
-	'远端须以 POSIX 语义寻址：`/` 分隔的绝对路径；读取仅接受 UTF-8 文本且单文件 ≤1 MiB（超限/二进制/特殊文件显式拒绝，改用 sshfs 挂载或远端 shell 命令）。',
-	'远端资源不可本地定位（无本地后备路径），搜索走虚拟资源通道。',
 ].join('\n');
+
+/** ssh:// 长尾语法 fallback（按需文档 xd://read/urls 正文） */
+const FALLBACK_SSH_REFERENCE_DOC =
+	'ssh://host/<path>：profile 为终端配置的 SSH 连接名（名称含特殊字符时用百分号编码），仅按名寻址已配置目标，不接受 user@/端口覆盖。路径中字面出现 : ? # 时须编码为 %3A %3F %23（:N-M 行选择器与 authority 尾部端口除外）。路径 /~ 与 /~/... 展开为该连接账号的远端 HOME，/~user 不支持。远端须以 POSIX 语义寻址；读取仅接受 UTF-8 文本且单文件 ≤1 MiB，超限/二进制/特殊文件显式拒绝。';
 
 /** artifact:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-artifact.md 一致） */
 const FALLBACK_ARTIFACT_PROMPT_DOC = [
@@ -164,6 +164,38 @@ export const ARTIFACT_PROMPT_DOC = resolveSchemePromptDoc('artifact', FALLBACK_A
 /** cfg:// 文档面（设置项读写；数据源=urlscheme/url-cfg.md） */
 export const CFG_PROMPT_DOC = resolveSchemePromptDoc('cfg', FALLBACK_CFG_PROMPT_DOC);
 
+/** 解析长尾语法文案：内置目录优先，缺条目回退内置文本 */
+function resolveSchemeReferenceDoc(scheme: string, fallback: string): string {
+	return resolveSchemePromptDoc(`${scheme}.reference`, fallback);
+}
+
+/** proc:// 长尾语法（按需文档 xd://read/urls 正文） */
+export const PROC_REFERENCE_DOC = resolveSchemeReferenceDoc('proc', FALLBACK_PROC_REFERENCE_DOC);
+
+/** ssh:// 长尾语法（按需文档 xd://read/urls 正文） */
+export const SSH_REFERENCE_DOC = resolveSchemeReferenceDoc('ssh', FALLBACK_SSH_REFERENCE_DOC);
+
+/** issue:// 长尾语法 fallback */
+const FALLBACK_ISSUE_REFERENCE_DOC =
+	'issue:// 与 issue://<owner>/<repo> 列出近期 issue，支持 ?state=&limit=&author=&label=；?comments=0 抑制评论。单条经本地缓存并注记新鲜度，刷新失败降级缓存并警示；缓存按凭据指纹分账户隔离。需 gh CLI 在 PATH 且会话可解析 git origin。';
+
+/** issue:// 长尾语法（按需文档 xd://read/urls 正文） */
+export const ISSUE_REFERENCE_DOC = resolveSchemeReferenceDoc('issue', FALLBACK_ISSUE_REFERENCE_DOC);
+
+/** pr:// 长尾语法 fallback */
+const FALLBACK_PR_REFERENCE_DOC =
+	'PR diff 三态：pr://<N>/diff（文件清单）、/diff/all（全量 unified diff）、/diff/<i>（单文件，1 起）；追加 ?at=<fetchedAt> 钉住缓存代次快照。超限大 PR 自动降级为文件级接口重组 diff，无 patch 文件标记 patch unavailable。列表支持 ?state=&limit=&author=&label=，?comments=0 抑制评论；单条/diff 经本地缓存并注记新鲜度。';
+
+/** pr:// 长尾语法（按需文档 xd://read/urls 正文） */
+export const PR_REFERENCE_DOC = resolveSchemeReferenceDoc('pr', FALLBACK_PR_REFERENCE_DOC);
+
+/** mr:// 长尾语法 fallback */
+const FALLBACK_MR_REFERENCE_DOC =
+	'mr://<host>/<group>/<project>/<iid>/diff 读取指定项目；/diff/all 全量 unified diff，/diff/<i> 单文件（1 起）。mr://<iid>/diff 短形按会话 git origin 解析项目。抓取前校验目标 host 受信（gitlab.com / GITLAB_HOST / glab 配置 / 本仓库 git origin）；环境变量携带 GitLab 令牌时非受信 host 拒绝抓取。';
+
+/** mr:// 长尾语法（按需文档 xd://read/urls 正文） */
+export const MR_REFERENCE_DOC = resolveSchemeReferenceDoc('mr', FALLBACK_MR_REFERENCE_DOC);
+
 /**
  * 会话交互事实（settingsApproval 门禁数据源）。
  * 由装配侧按轮次真实计算：交互 UI 有无来自审批门上下文，子代理来自嵌套派发打标，
@@ -176,6 +208,8 @@ export interface SchemeHostFacts {
 	isSubagent?: boolean;
 	/** 本轮工具集存在读工具（read_file/read）；缺省 false（无读工具不广告读协议） */
 	hasSkillReader?: boolean;
+	/** 本轮工具集存在读工具：可按需读取 xd://read/urls；缺省 false 时内联长尾说明 */
+	hasReadTool?: boolean;
 }
 
 /** 记忆后端读取器（装配侧注入；缺省 local 文件后端） */
@@ -239,6 +273,8 @@ export function buildSchemeHost(facts?: SchemeHostFacts, context?: ResolveContex
 		outReplies: facts?.hasInteractiveUi === true,
 		// info 设置写审批能力（子代理/无界面会话为 false）
 		settingsApproval: computeSettingsApproval(facts),
+		// info 本轮存在读工具才可按需读取 xd://read/urls 长尾语法
+		readTool: facts?.hasReadTool === true,
 	};
 }
 
@@ -313,5 +349,25 @@ export function buildAlwaysOnSchemeDocsSection(
 	const host = buildSchemeHost(facts, context);
 	const docs = IdeUrlRouter.instance().describe(host);
 	if (docs.length === 0) return '';
-	return ['### 内部 URL 资源', '', ...compactPromptDocs(docs)].join('\n');
+	return renderSchemeDocsSection(host, docs);
+}
+
+/**
+ * 渲染内部 URL 文档段：每个 scheme 只保留首行入口；
+ * 有读工具时指向 xd://read/urls，否则内联长尾语法保证必要说明仍在。
+ * @param host 会话事实快照
+ * @param docs 已注册 scheme 的完整文档面
+ * @returns system 段文本
+ */
+export function renderSchemeDocsSection(host: SchemeHost, docs: readonly string[]): string {
+	const lines = compactPromptDocs(docs);
+	if (host.readTool) {
+		lines.push('', '进一步子路径/查询/上限：read xd://read/urls。');
+	} else {
+		const references = IdeUrlRouter.instance().reference();
+		if (references.length > 0) {
+			lines.push('', ...references.map((line) => `- ${line}`));
+		}
+	}
+	return ['### 内部 URL 资源', '', ...lines].join('\n');
 }

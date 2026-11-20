@@ -111,6 +111,27 @@ describe('searchExtensions', () => {
 		expect(items[0].downloadCount).toBe(0);
 	});
 
+	it('透传市场展示字段（图标/评分/蓝勾/发布时间戳）', async () => {
+		const payload = {
+			extensions: [
+				{
+					name: 'x',
+					namespace: 'p',
+					version: '1.0.0',
+					files: { icon: 'https://open-vsx.org/icon.png' },
+					averageRating: 4.5,
+					verified: true,
+					timestamp: '2024-01-02T03:04:05Z',
+				},
+			],
+		};
+		const items = await searchExtensions('x', { deps: depsReturning(200, payload) });
+		expect(items[0].iconUrl).toBe('https://open-vsx.org/icon.png');
+		expect(items[0].rating).toBe(4.5);
+		expect(items[0].verified).toBe(true);
+		expect(items[0].publishedDate).toBe(Date.parse('2024-01-02T03:04:05Z'));
+	});
+
 	it('响应缺少 extensions 数组时抛错', async () => {
 		await expect(searchExtensions('x', { deps: depsReturning(200, { totalSize: 0 }) })).rejects.toThrow(
 			/缺少 extensions 数组/

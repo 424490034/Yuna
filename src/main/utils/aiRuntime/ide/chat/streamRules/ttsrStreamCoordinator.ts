@@ -8,10 +8,18 @@ import { compileTtsrRules } from './ttsrRuleCompile';
 import { TtsrStreamRuleEngine } from './ttsrStreamEngine';
 import type { TtsrStreamPushInput } from './ttsrStreamEngine';
 import {
+  TTSR_JUDGE_THRESHOLD,
   TTSR_STREAM_DEFAULT_HOLDBACK_CHARS,
   TTSR_STREAM_DEFAULT_MAX_BUFFER_CHARS,
+  TTSR_STREAM_EXCERPT_MAX_CHARS,
+  type TtsrAstMatcher,
+  type TtsrAstSnapshotInput,
+  type TtsrJudge,
+  type TtsrJudgeOutputInput,
   type TtsrRuleCompileIssue,
   type TtsrStreamDecision,
+  type TtsrStreamMatch,
+  type TtsrStreamNotice,
   type TtsrStreamRuleConfig,
   type TtsrStreamSource,
   type TtsrStreamStats,
@@ -21,6 +29,12 @@ import {
 export { TTSR_STREAM_MAX_CORRECTIONS } from './ttsrRuleTypes';
 export { buildTtsrCorrectionInstruction } from './ttsrCorrectionText';
 export type {
+  TtsrAstMatchInput,
+  TtsrAstMatcher,
+  TtsrAstSnapshotInput,
+  TtsrJudge,
+  TtsrJudgeInput,
+  TtsrJudgeOutputInput,
   TtsrRuleCompileIssue,
   TtsrStreamAction,
   TtsrStreamDecision,
@@ -39,6 +53,10 @@ export interface CreateTtsrStreamCoordinatorOptions {
   config: TtsrStreamRuleConfig;
   /** 遥测回调（误触发 / 降级观测） */
   onTelemetry?: (event: TtsrStreamTelemetryEvent) => void;
+  /** ast-grep 匹配器（缺省不做结构匹配） */
+  astMatcher?: TtsrAstMatcher;
+  /** 判官（缺省不做完成后判定） */
+  judge?: TtsrJudge;
 }
 
 /** 流规则协调器 */
@@ -47,6 +65,10 @@ export interface TtsrStreamCoordinator {
   readonly enabled: boolean;
   /** 投喂增量 */
   push: (input: TtsrStreamPushInput) => TtsrStreamDecision;
+  /** 投喂工具快照并执行结构匹配 */
+  pushAstSnapshot: (input: TtsrAstSnapshotInput) => Promise<TtsrStreamDecision>;
+  /** 对完成输出执行判官规则 */
+  judgeOutput: (input: TtsrJudgeOutputInput) => Promise<TtsrStreamDecision>;
   /** 重置单条流 */
   resetStream: (streamKey: string) => void;
   /** 重置全部流 */
@@ -71,6 +93,10 @@ interface StatsAccumulator {
   replacements: number;
   /** 迟到命中 */
   lateMatches: number;
+  /** 结构命中 */
+  astMatches: number;
+  /** 判官命中 */
+  judgedMatches: number;
 }
 
 /** 直通决策 */
@@ -101,12 +127,17 @@ export function createTtsrStreamCoordinator(
     degraded: 0,
     replacements: 0,
     lateMatches: 0,
+    astMatches: 0,
+    judgedMatches: 0,
   };
   const handleTelemetry = (event: TtsrStreamTelemetryEvent): void => {
     if (event.kind === 'match') {
       stats.matches += 1;
       if (event.action === 'replace') {
         stats.replacements += 1;
+      }
+      if (event.source === 'tool') {
+        stats.astMatches += 1;
       }
     } else if (event.kind === 'repeat_suppressed') {
       stats.suppressed += 1;
@@ -123,9 +154,75 @@ export function createTtsrStreamCoordinator(
           rules: compiled.rules,
           holdbackChars: config.holdbackChars ?? TTSR_STREAM_DEFAULT_HOLDBACK_CHARS,
           maxBufferChars: config.maxBufferChars ?? TTSR_STREAM_DEFAULT_MAX_BUFFER_CHARS,
+          ...(options.astMatcher ? { astMatcher: options.astMatcher } : {}),
           onTelemetry: handleTelemetry,
         })
       : undefined;
+  // info 判官规则每轮最多一次（按规则名跨回复/工具输出）
+  const judgedFired = new Set<string>();
+  const judgeOutput = async (input: TtsrJudgeOutputInput): Promise<TtsrStreamDecision> => {
+    const source = input.source ?? 'text';
+    if (!engine || !options.judge) {
+      return passthrough('');
+    }
+    const matches: TtsrStreamMatch[] = [];
+    const notices: TtsrStreamNotice[] = [];
+    const content = input.content.trim();
+    if (content.length === 0) {
+      return passthrough('');
+    }
+    for (const rule of compiled.rules) {
+      if (!rule.question || !rule.scopes.has(source) || judgedFired.has(rule.name)) {
+        continue;
+      }
+      let score = 0;
+      try {
+        score = await options.judge({
+          question: rule.question,
+          content,
+          subject: input.subject,
+        });
+      } catch {
+        handleTelemetry({
+          kind: 'rule_degraded',
+          ruleName: rule.name,
+          source,
+          reason: '判官调用失败，已跳过',
+        });
+        continue;
+      }
+      if (!Number.isFinite(score) || score < TTSR_JUDGE_THRESHOLD) {
+        continue;
+      }
+      judgedFired.add(rule.name);
+      stats.judgedMatches += 1;
+      const excerpt = content.slice(0, TTSR_STREAM_EXCERPT_MAX_CHARS);
+      const match: TtsrStreamMatch = {
+        ruleName: rule.name,
+        action: 'warn',
+        excerpt,
+        start: -1,
+        end: -1,
+        applied: false,
+      };
+      matches.push(match);
+      notices.push({
+        ruleName: rule.name,
+        action: 'warn',
+        excerpt,
+        correction: rule.correction ?? `请遵守规则「${rule.name}」，修正后继续。`,
+      });
+      handleTelemetry({
+        kind: 'match',
+        ruleName: rule.name,
+        source,
+        action: 'warn',
+        excerpt,
+        reason: `判官判定命中（${input.subject}）`,
+      });
+    }
+    return { text: '', matches, notices, interrupt: false };
+  };
   for (const issue of compiled.issues) {
     handleTelemetry({
       kind: 'rule_degraded',
@@ -136,6 +233,9 @@ export function createTtsrStreamCoordinator(
   return {
     enabled: engine !== undefined,
     push: (input) => (engine ? engine.push(input) : passthrough(input.delta)),
+    pushAstSnapshot: async (input) =>
+      engine ? await engine.pushAstSnapshot(input) : passthrough(''),
+    judgeOutput,
     resetStream: (streamKey) => engine?.resetStream(streamKey),
     resetAll: () => engine?.resetAll(),
     getCompileIssues: () => compiled.issues,
@@ -146,6 +246,8 @@ export function createTtsrStreamCoordinator(
       degraded: stats.degraded,
       replacements: stats.replacements,
       lateMatches: stats.lateMatches,
+      astMatches: stats.astMatches,
+      judgedMatches: stats.judgedMatches,
     }),
     hasRulesForSource: (source) => compiled.rules.some((rule) => rule.scopes.has(source)),
   };

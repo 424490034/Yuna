@@ -24,6 +24,7 @@ import {
   normalizeSkillProviderOverrides,
   type SkillProviderOverrides,
 } from '../../../../../shared/ide/skillProviders';
+import { normalizeCapabilitySourceOverrides } from '../../../../../shared/ide/capabilitySources';
 
 /** 请求体 */
 export type IdeEcosystemRpcReq = {
@@ -89,8 +90,9 @@ async function buildState(options: BuildStateOptions): Promise<IdeEcosystemRpcRe
   const enabled = readHooksEnabled();
   const agentSettings = readAgentSettingsSnapshot();
   // info 渲染层显式传入覆盖表时以其为准：设置落盘有 debounce，避免切回启用后仍读到旧快照
-  const overrides =
-    options.capabilitySourceOverrides ?? agentSettings.capabilitySourceOverrides;
+  const overrides = normalizeCapabilitySourceOverrides(
+    options.capabilitySourceOverrides ?? agentSettings.capabilitySourceOverrides,
+  );
   const providerOverrides: SkillProviderOverrides = normalizeSkillProviderOverrides(
     options.skillProviderOverrides ??
       agentSettings.skillProviderOverrides ??
@@ -100,6 +102,8 @@ async function buildState(options: BuildStateOptions): Promise<IdeEcosystemRpcRe
     discoverEcosystem(workspaceRoot, {
       ...(options.force ? { force: true } : {}),
       providerOverrides,
+      // info 能力源禁用与 provider 禁用同源：发现清单同步遮蔽，避免禁用来源回流
+      capabilityOverrides: overrides,
     }),
     readWorkspaceHooksStatus({ workspaceRoot, enabled }),
     collectCapabilitySources(workspaceRoot, overrides, providerOverrides),

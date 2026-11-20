@@ -91,6 +91,42 @@ jest.mock('../../../../ai/tools/ide/IdeToolWorkerClient', () => ({
   }),
 }));
 
+// info 电脑工具已改走本地桌面后端；此处只验证接线与审批门，不拉起真实显示/输入进程
+const mockComputerAction = jest.fn(
+  async (
+    _request?: unknown,
+    _options?: unknown,
+  ): Promise<{
+    content: Array<{ type: string; text: string }>;
+    details?: unknown;
+    isError?: boolean;
+  }> => ({
+    content: [{ type: 'text', text: 'local-ok' }],
+  }),
+);
+jest.mock('../../computer/localToolRuntime', () => ({
+  executeComputerToolAction: (request: unknown, options: unknown) =>
+    mockComputerAction(request, options),
+}));
+
+// info 显示生命周期在接线测试内不启动真实断言进程
+jest.mock('../../computer/displayLifecycle', () => ({
+  beginComputerDisplayTurn: jest.fn(),
+  endComputerDisplayTurn: jest.fn(),
+  noteComputerActivity: jest.fn(),
+  pauseComputerDisplayForDialog: jest.fn(),
+  resumeComputerDisplayAfterDialog: jest.fn(),
+  getDisplayLifecycle: jest.fn(),
+}));
+
+// info Doctor 服务替身：只验证工具接线与输出转译，不跑真实环境探测
+const mockDoctorRun = jest.fn();
+jest.mock('../../../../diagnostics/doctor/service', () => ({
+  doctorService: {
+    run: (tier: 'quick' | 'live') => mockDoctorRun(tier),
+  },
+}));
+
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -124,6 +160,7 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     mockCapabilitySettings.browserEngine = 'builtin';
     mockCapabilitySettings.computerEnabled = false;
     mockWorkerCalls.length = 0;
+    mockComputerAction.mockClear();
     mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
   });
 
@@ -170,8 +207,11 @@ describe('buildIdeToolSet — 能力工具门控', () => {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
     const output = await tool.execute({ action: 'capabilities' });
-    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
-    expect((mockWorkerCalls[0] as { tool: string }).tool).toBe('computer');
+    expect(output.value).toEqual([{ type: 'text', text: 'local-ok' }]);
+    expect(mockComputerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'capabilities' }),
+      expect.objectContaining({ readOnly: false }),
+    );
   });
 
   it('电脑截图临时路径复制进工作区并改写为可读路径', async () => {
@@ -179,8 +219,8 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     const shotDir = mkdtempSync(path.join(tmpdir(), 'yuna-shot-outside-'));
     const shotPath = path.join(shotDir, 'omp-computer-1.png');
     writeFileSync(shotPath, Buffer.from([1, 2, 3]));
-    mockWorkerCallImpl = async () => ({
-      content: [{ type: 'text', text: `screenshot desktop 1×1 → ${shotPath}` }],
+    mockComputerAction.mockResolvedValueOnce({
+      content: [{ type: 'text', text: `screenshot desktop 1x1 at ${shotPath}` }],
       details: {
         screenshots: [{ path: shotPath, width: 1, height: 1, target: 'desktop' }],
       },
@@ -216,6 +256,32 @@ describe('buildIdeToolSet — 能力工具门控', () => {
     expect(set['browser']).toBeDefined();
     expect(set['computer']).toBeDefined();
   });
+
+  it('Doctor 工具已接线并返回脱敏报告', async () => {
+    mockDoctorRun.mockResolvedValueOnce({
+      status: 'completed',
+      report: {
+        schemaVersion: 1,
+        runId: 'run-test',
+        tier: 'quick',
+        selectedCheckIds: ['runtime-node-version'],
+        startedAt: '2026-11-19T00:00:00.000Z',
+        finishedAt: '2026-11-19T00:00:01.000Z',
+        expiresAt: '2026-11-19T00:10:00.000Z',
+        basics: { version: '0.0.3', platform: 'win32', arch: 'x64' },
+        results: [{ id: 'runtime-node-version', status: 'pass', durationMs: 5 }],
+        summary: { pass: 1, warn: 0, fail: 0, skip: 0, error: 0 },
+      },
+    });
+    const set = await buildSet(workspaceRoot);
+    const tool = set['doctor'] as {
+      execute: (input: unknown) => Promise<string>;
+    };
+    expect(tool).toBeDefined();
+    const output = await tool.execute({ tier: 'quick' });
+    expect(output).toContain('pass=1');
+    expect(mockDoctorRun).toHaveBeenCalledWith('quick');
+  });
 });
 
 describe('buildIdeToolSet — 只读模式剥离清单', () => {
@@ -242,6 +308,7 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
 
   beforeEach(() => {
     mockWorkerCalls.length = 0;
+    mockComputerAction.mockClear();
     mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
   });
 
@@ -251,7 +318,11 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
     await tool.execute({ action: 'capabilities' });
-    expect((mockWorkerCalls[0] as { timeoutMs?: number }).timeoutMs).toBe(130_000);
+    expect(mockComputerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'capabilities' }),
+      expect.any(Object),
+    );
+    expect(mockWorkerCalls).toHaveLength(0);
   });
 
   it('能力调用按入参 timeout 秒数换算 RPC 超时', async () => {
@@ -264,15 +335,16 @@ describe('buildIdeToolSet — 能力调用超时与错误转译', () => {
   });
 
   it('工具级失败转为可读结果（不中断整轮对话）', async () => {
-    mockWorkerCallImpl = async () => {
-      throw new IdeToolRpcError('TOOL_ERROR', '脚本执行失败', false);
-    };
+    mockComputerAction.mockResolvedValueOnce({
+      isError: true,
+      content: [{ type: 'text', text: '本地执行失败' }],
+    });
     const set = await buildSet(workspaceRoot);
     const tool = set['computer'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
     const output = await tool.execute({ action: 'capabilities' });
-    expect(output.value).toEqual([{ type: 'text', text: 'error: 脚本执行失败' }]);
+    expect(output.value).toEqual([{ type: 'text', text: 'error: 本地执行失败' }]);
   });
 
   it('非工具级错误保持上抛语义（超时不被吞掉）', async () => {
@@ -342,6 +414,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
 
   beforeEach(() => {
     mockWorkerCalls.length = 0;
+    mockComputerAction.mockClear();
     mockWorkerCallImpl = async () => ({ content: [{ type: 'text', text: 'worker-ok' }] });
     mockNotifyRejection.mockClear();
     mockWindowKindById.clear();
@@ -439,6 +512,29 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
   it('缺少交互上下文时执行类动作按拒绝结算（fail-closed）', async () => {
     const set = (await buildIdeToolSet(workspaceRoot, 'thread-capability')) as Record<string, unknown>;
     const tool = set['computer'] as {
+      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
+    };
+    const result = await tool.execute({
+      action: 'call',
+      chain: [{ method: 'click', args: [1, 2] }],
+    });
+    expect(result.value).toEqual([
+      { type: 'text', text: 'error: 当前会话缺少可交互界面，无法请求用户批准桌面控制' },
+    ]);
+    expect(mockWorkerCalls).toHaveLength(0);
+    expect(mockComputerAction).not.toHaveBeenCalled();
+  });
+
+  it('总是执行档位下电脑控制仍需审批（无交互时按拒绝结算）', async () => {
+    // info 规格：电脑控制默认 always-ask，不随 shell 放行策略静默执行
+    const controller = new AbortController();
+    controller.abort();
+    const set = (await buildIdeToolSet(
+      workspaceRoot,
+      'thread-capability',
+      makeInteraction('none', controller.signal),
+    )) as Record<string, unknown>;
+    const tool = set['computer'] as {
       execute: (input: unknown) => Promise<string>;
     };
     const result = await tool.execute({
@@ -447,24 +543,7 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     });
     expect(result).toContain('error:');
     expect(mockWorkerCalls).toHaveLength(0);
-  });
-
-  it('总是执行档位下执行类动作直接放行（全局策略覆盖能力工具）', async () => {
-    // info 规格：全局执行策略为「总是执行」时，能力工具不再逐次弹审批卡
-    const set = (await buildIdeToolSet(
-      workspaceRoot,
-      'thread-capability',
-      makeInteraction('none'),
-    )) as Record<string, unknown>;
-    const tool = set['computer'] as {
-      execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
-    };
-    const output = await tool.execute({
-      action: 'call',
-      chain: [{ method: 'click', args: [1, 2] }],
-    });
-    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
-    expect(mockWorkerCalls).toHaveLength(1);
+    expect(mockComputerAction).not.toHaveBeenCalled();
   });
 
   it('规则档位下无预授权规则时执行类动作逐次询问', async () => {
@@ -500,8 +579,11 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
     const output = await tool.execute({ action: 'capabilities' });
-    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
-    expect(mockWorkerCalls).toHaveLength(1);
+    expect(output.value).toEqual([{ type: 'text', text: 'local-ok' }]);
+    expect(mockComputerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'capabilities' }),
+      expect.any(Object),
+    );
   });
 
   it('read_only 的 run 按只读档执行（桌面控制器只读快照）', async () => {
@@ -517,9 +599,18 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
     const tool = set['computer'] as {
       execute: (input: unknown) => Promise<{ type: string; value: unknown[] }>;
     };
+    mockComputerAction.mockResolvedValueOnce({
+      isError: true,
+      content: [{ type: 'text', text: '本地桌面后端不执行任意脚本' }],
+    });
     const output = await tool.execute({ action: 'run', code: 'return 1;', read_only: true });
-    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
-    expect(mockWorkerCalls).toHaveLength(1);
+    expect(output.value).toEqual([
+      { type: 'text', text: 'error: 本地桌面后端不执行任意脚本' },
+    ]);
+    expect(mockComputerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'run', read_only: true }),
+      expect.any(Object),
+    );
   });
 
   it('规则预授权放行执行动作（不挂审批门）', async () => {
@@ -536,8 +627,11 @@ describe('buildIdeToolSet — 能力工具审批门', () => {
       action: 'call',
       chain: [{ method: 'screenshot', args: [] }],
     });
-    expect(output.value).toEqual([{ type: 'text', text: 'worker-ok' }]);
-    expect(mockWorkerCalls).toHaveLength(1);
+    expect(output.value).toEqual([{ type: 'text', text: 'local-ok' }]);
+    expect(mockComputerAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'call' }),
+      expect.objectContaining({ readOnly: false }),
+    );
   });
 
   it('浏览器执行类动作被权限规则拒绝：返回可读错误且不落到 worker', async () => {

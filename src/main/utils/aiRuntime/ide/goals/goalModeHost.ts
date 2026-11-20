@@ -193,6 +193,7 @@ export function readGoalThreadWorkspaceId(threadId: string): string | null {
 
 /**
  * 从持久层重挂线程 goal（goalBoot 恢复扫描消费，PAR-19 preserveActiveGoal 语义）
+ * active/budget-limited 恢复记账水位；paused/complete 仅恢复状态供恢复/状态条使用
  * @param threadId 线程 id
  * @param workspaceId 工作区身份键
  */
@@ -201,13 +202,15 @@ export async function remountGoalForThread(
   workspaceId: string,
 ): Promise<GoalModeState | undefined> {
   const persisted = await findThreadGoalState(threadId);
-  if (!persisted || !persisted.enabled) {
+  if (!persisted) {
     return undefined;
   }
   const mount = ensureMount(threadId, workspaceId);
   mount.state = persisted;
-  // info 重置记账水位（IDE onThreadResumed preserveActiveGoal → markActiveAccounting）
-  await mount.runtime.onThreadResumed({ preserveActiveGoal: true });
+  if (persisted.enabled) {
+    // info 重置记账水位（IDE onThreadResumed preserveActiveGoal → markActiveAccounting）
+    await mount.runtime.onThreadResumed({ preserveActiveGoal: true });
+  }
   return peekGoalModeStateForThread(threadId);
 }
 

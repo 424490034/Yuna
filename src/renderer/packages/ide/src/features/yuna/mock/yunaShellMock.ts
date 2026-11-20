@@ -77,6 +77,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'threads:listDetailsScoped',
   'threads:createScoped',
   'threads:rename',
+  'threads:setPinned',
   'threads:setModelId',
   'threads:clearStaleModelOverrides',
   'threads:delete',
@@ -96,6 +97,9 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'usageStats:get',
   'usageStats:range',
   'usageStats:threadCost',
+  // info 线程缓存指标与轮次延迟查询：同走 IdeChatRpc，未注册会落 null 导致面板与基线永远为 0
+  'usageStats:threadMetrics',
+  'chat:latencyMetrics',
   // info 消息等待队列通道：与 chat:send 同走 IdeChatRpc，未注册会落到 default 分支返回 null 导致队列整体失效
   'queue:enqueue',
   'queue:list',
@@ -642,12 +646,20 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:refreshMarketplace',
   'plugins:removeMarketplace',
   'plugins:install',
+  'plugins:startInstall',
+  'plugins:installJob',
+  'plugins:listInstallJobs',
+  'plugins:cancelInstall',
   'plugins:previewUpgrade',
   'plugins:upgrade',
   'plugins:setEnabled',
   'plugins:uninstall',
   'plugins:pickUserDirectory',
   'plugins:setUserDirectory',
+  'plugins:getAutoUpdate',
+  'plugins:setAutoUpdate',
+  'plugins:checkUpdates',
+  'plugins:upgradeAll',
 ]);
 
 /** IDE 插件 RPC（单 payload 对象语义：invoke(channel, payload) → body.payload） */
@@ -2008,7 +2020,55 @@ const invokeHandler = async (
       return { plugins: [], skills: [], commands: [], mcpServers: [] };
     case channel === 'plugins:importCliMarketplaces':
       // info 非平台环境无 CLI 配置可导入，静默空结果
-      return { ok: true, imported: [], failed: [] };
+      return { ok: true, imported: [], failed: [], skipped: [] };
+    case channel === 'plugins:getAutoUpdate':
+      // info 浏览器演示态：默认 notify，无历史执行记录
+      return { ok: true, mode: 'notify', status: null };
+    case channel === 'plugins:setAutoUpdate':
+      return { ok: true, mode: (args[0] as { mode?: string } | undefined)?.mode ?? 'notify' };
+    case channel === 'plugins:checkUpdates':
+      return { ok: true, rows: [] };
+    case channel === 'plugins:upgradeAll':
+      return { ok: true, mode: 'notify', updates: [], upgraded: [], failed: [] };
+    case channel === 'plugins:startInstall': {
+      // info 浏览器演示态：直接返回已完成任务，避免轮询悬挂
+      const payload = (args[0] ?? {}) as { marketplaceName?: string; pluginName?: string; scope?: 'user' | 'project' };
+      return {
+        ok: true,
+        job: {
+          id: 'mock-install-job',
+          marketplaceName: payload.marketplaceName ?? null,
+          pluginName: payload.pluginName ?? 'mock-plugin',
+          scope: payload.scope ?? 'user',
+          status: 'succeeded',
+          phase: 'done',
+          cancelRequested: false,
+          hadPreviousInstall: false,
+          startedAt: Date.now(),
+          finishedAt: Date.now(),
+        },
+      };
+    }
+    case channel === 'plugins:installJob':
+      return {
+        ok: true,
+        job: {
+          id: (args[0] as { jobId?: string } | undefined)?.jobId ?? 'mock-install-job',
+          marketplaceName: null,
+          pluginName: 'mock-plugin',
+          scope: 'user',
+          status: 'succeeded',
+          phase: 'done',
+          cancelRequested: false,
+          hadPreviousInstall: false,
+          startedAt: Date.now(),
+          finishedAt: Date.now(),
+        },
+      };
+    case channel === 'plugins:listInstallJobs':
+      return { ok: true, jobs: [] };
+    case channel === 'plugins:cancelInstall':
+      return { ok: false, error: 'install-job-not-running' };
 
     // info 主题
     case channel === 'theme:applyChrome':
@@ -2368,6 +2428,7 @@ const invokeHandler = async (
     // info 线程与 plan
     case channel === 'threads:delete':
     case channel === 'threads:rename':
+    case channel === 'threads:setPinned':
     case channel === 'plan:saveStructured':
     case channel === 'team:planApprovalRespond':
       return { ok: true };

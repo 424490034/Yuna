@@ -23,9 +23,14 @@ function renderSection(value: { enabled: boolean; url: string; noProxy: string }
 describe('GeneralDownloadProxySection', () => {
 	it('关闭时不展示地址与绕过列表字段', () => {
 		renderSection({ enabled: false, url: '', noProxy: '' });
-		expect(screen.getAllByText('本地下载代理').length).toBeGreaterThan(0);
-		expect(screen.getByText('启用本地下载代理')).toBeInTheDocument();
+		expect(screen.getAllByText('IDE 内部下载与更新代理').length).toBeGreaterThan(0);
+		expect(screen.getByText('启用 IDE 内部下载代理')).toBeInTheDocument();
 		expect(screen.queryByLabelText('代理地址')).not.toBeInTheDocument();
+	});
+
+	it('说明文案明确不作用于下载中心任务', () => {
+		renderSection({ enabled: false, url: '', noProxy: '' });
+		expect(screen.getByText(/不作用于下载中心任务/)).toBeInTheDocument();
 	});
 
 	it('开启时展示地址与绕过列表，并支持切换开关', () => {

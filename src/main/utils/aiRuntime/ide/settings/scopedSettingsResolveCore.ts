@@ -1,5 +1,6 @@
 // info 分层解析：默认 < 用户 < 项目 < 路径作用域（就近覆盖），非法值回退并只告警一次
 import type { SettingHandle } from './settingsRegistryCore';
+import { readSettingEnvValue, settingEnvYieldsToConfigured } from './settingsValueGuardCore';
 import { selectMatchingPathScopes } from './settingsScopeMatchCore';
 import { prepareScopedSettingValue, resolveScopedCommandValue, isScopedCommandValue } from './settingsScopedValueAdapter';
 import type {
@@ -17,6 +18,7 @@ const SOURCE_LABELS: Record<SettingsValueSource, string> = {
   user: '用户层',
   project: '项目层',
   path: '路径作用域',
+  env: '环境变量',
 };
 
 // info 构造告警接收器：按消息去重，logger 缺省写控制台
@@ -135,22 +137,43 @@ export async function resolveScopedSettingValue(input: ResolveScopedSettingInput
     input.layers,
     matches.map((match) => match.scope),
   );
+  let layeredResult: ResolvedScopedSetting;
   if (input.handle.type === 'array') {
-    return await resolveArrayValue(input.handle, entries, sink, input.resolveCommand);
+    layeredResult = await resolveArrayValue(input.handle, entries, sink, input.resolveCommand);
+  } else {
+    layeredResult = await resolveSingleValue(input.handle, entries, sink, input.resolveCommand);
   }
-  // info 单值从高到低扫描：路径作用域窄 → 宽，再项目层、用户层
+  // info 环境变量优先级最高；声明 fallback 时让位于已配置的持久层值
+  const env = readSettingEnvValue(input.handle.definition, input.env ?? process.env);
+  if (
+    env.hit &&
+    (!layeredResult.matched ||
+      !settingEnvYieldsToConfigured(input.handle.definition, layeredResult.value))
+  ) {
+    return { matched: true, value: env.value, provenance: 'env' };
+  }
+  return layeredResult;
+}
+
+// info 单值从高到低扫描：路径作用域窄 → 宽，再项目层、用户层
+async function resolveSingleValue(
+  handle: SettingHandle,
+  entries: readonly LayerEntry[],
+  sink: SettingsWarnSink,
+  resolveCommand?: (value: string) => Promise<string | undefined>,
+): Promise<ResolvedScopedSetting> {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
-    const raw = entry.values[input.handle.id];
+    const raw = entry.values[handle.id];
     if (raw === undefined || raw === null) {
       continue;
     }
-    const prepared = prepareLayerValue(input.handle, raw, entry.source, sink);
+    const prepared = prepareLayerValue(handle, raw, entry.source, sink);
     if (!prepared.ok) {
       continue;
     }
-    const value = await resolveCommandLayerValue(input.handle, prepared.value, input.resolveCommand);
+    const value = await resolveCommandLayerValue(handle, prepared.value, resolveCommand);
     return { matched: true, value, provenance: entry.source };
   }
-  return { matched: false, value: input.handle.default, provenance: 'default' };
+  return { matched: false, value: handle.default, provenance: 'default' };
 }

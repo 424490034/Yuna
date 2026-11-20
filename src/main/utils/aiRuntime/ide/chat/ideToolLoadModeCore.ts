@@ -100,7 +100,7 @@ export const ESSENTIAL_TOOL_NAMES: Record<string, true> = {
 	context_notes: true,
 	new_context: true,
 	begin_outcome: true,
-	request_user_input: true,
+	ask: true,
 	plan_submit_draft: true,
 	ask_plan_question: true,
 	list_dir: true,
@@ -156,6 +156,7 @@ export const DISCOVERABLE_TOOL_NAMES: Record<string, true> = {
 	checkpoint: true,
 	rewind: true,
 	think: true,
+	doctor: true,
 };
 
 /**

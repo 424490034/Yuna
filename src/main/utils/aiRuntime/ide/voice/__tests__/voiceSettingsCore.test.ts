@@ -10,6 +10,7 @@ import {
   normalizeVoiceSttSettings,
   normalizeVoiceTtsSettings,
   resolveStreamReadAloudEnabled,
+  resolveTtsDuckGain,
   resolveTtsEngine,
   resolveTtsProfileForEntry,
   resolveVoiceSttLanguageCode,
@@ -80,8 +81,11 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: '',
       rate: null,
       volume: 100,
+      duckGain: 25,
       streamReadAloud: false,
       overrides: {},
+      ttsCacheEnabled: false,
+      ttsCacheLimitMb: 200,
     });
   });
 
@@ -97,6 +101,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
             systemVoice: ' Microsoft Huihui ',
             ttsRate: 3,
             ttsVolume: 60,
+            ttsCacheEnabled: true,
+            ttsCacheLimitMb: 512,
           },
         },
       }),
@@ -108,8 +114,11 @@ describe('voiceSettingsCore 语音合成设置', () => {
       systemVoice: 'Microsoft Huihui',
       rate: 3,
       volume: 60,
+      duckGain: 25,
       streamReadAloud: false,
       overrides: {},
+      ttsCacheEnabled: true,
+      ttsCacheLimitMb: 512,
     });
   });
 
@@ -131,6 +140,24 @@ describe('voiceSettingsCore 语音合成设置', () => {
     expect(resolveVoiceTtsSettings({ settingsRoot: { voice: [] } })).toEqual(
       DEFAULT_VOICE_TTS_SETTINGS,
     );
+  });
+
+  it('避让增益按百分比换算为 0-1 增益', () => {
+    expect(resolveTtsDuckGain({ settingsRoot: {} })).toBeCloseTo(0.25);
+    expect(resolveTtsDuckGain({ settingsRoot: { voice: { duckGain: 40 } } })).toBeCloseTo(0.4);
+    expect(resolveTtsDuckGain({ settingsRoot: { voice: { duckGain: 180 } } })).toBeCloseTo(1);
+  });
+
+  it('缓存开关仅显式 true 生效，容量夹取到 16~4096', () => {
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: 'yes', ttsCacheLimitMb: 1 }),
+    ).toMatchObject({ ttsCacheEnabled: false, ttsCacheLimitMb: 16 });
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: true, ttsCacheLimitMb: 99999 }),
+    ).toMatchObject({ ttsCacheEnabled: true, ttsCacheLimitMb: 4096 });
+    expect(
+      normalizeVoiceTtsSettings({ ttsCacheEnabled: true, ttsCacheLimitMb: 256 }),
+    ).toMatchObject({ ttsCacheEnabled: true, ttsCacheLimitMb: 256 });
   });
 
   it('流式朗读开关默认关闭且仅显式 true 生效', () => {

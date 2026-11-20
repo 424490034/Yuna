@@ -14,6 +14,7 @@ import {
 import {
   YUNA_BUILTIN_SLASH_COMMANDS,
   type YunaBuiltinSlashCommandName,
+  type YunaBuiltinSlashCommandSubcommand,
 } from '../../../../../shared/ai/agentSlashCommands';
 
 /** 内置命令规范名 */
@@ -28,7 +29,13 @@ const canonicalNameByAlias = new Map<string, BuiltinSlashCommandName>();
 for (const command of YUNA_BUILTIN_SLASH_COMMANDS) {
   const names = [command.name, ...(command.aliases ?? [])];
   for (const name of names) {
-    registry.register({ name, source: 'builtin', description: command.description });
+    registry.register({
+      name,
+      source: 'builtin',
+      description: command.description,
+      ...(command.inlineHint ? { inlineHint: command.inlineHint } : {}),
+      ...(command.subcommands ? { subcommands: command.subcommands } : {}),
+    });
     canonicalNameByAlias.set(normalizeCommandName(name), command.name);
   }
 }
@@ -68,12 +75,19 @@ export function resolveBuiltinSlashCommand(text: string): ResolvedBuiltinCommand
   return { name: canonical, args: tokens.slice(1) };
 }
 
-/** 列出内置命令（按规范名升序） */
+/** 列出内置命令（按规范名升序；含参数提示与子命令元数据） */
 export function listBuiltinSlashCommands(): Array<{
   name: BuiltinSlashCommandName;
   description: string;
+  inlineHint?: string;
+  subcommands?: readonly YunaBuiltinSlashCommandSubcommand[];
 }> {
   return [...YUNA_BUILTIN_SLASH_COMMANDS]
-    .map((command) => ({ name: command.name, description: command.description }))
+    .map((command) => ({
+      name: command.name,
+      description: command.description,
+      ...(command.inlineHint ? { inlineHint: command.inlineHint } : {}),
+      ...(command.subcommands ? { subcommands: command.subcommands } : {}),
+    }))
     .sort((left, right) => left.name.localeCompare(right.name));
 }

@@ -15,7 +15,13 @@ import {
   type ForeignSessionInfo,
   type ForeignSessionSource,
 } from './foreignSessionTypes';
-import { foreignString, foreignTimestamp, isForeignRecord, parseForeignJsonl } from './foreignSessionRecordCore';
+import {
+  foreignPreview,
+  foreignString,
+  foreignTimestamp,
+  isForeignRecord,
+  parseForeignJsonl,
+} from './foreignSessionRecordCore';
 
 /** 列表依赖目录 */
 export interface ForeignSessionRoots {
@@ -81,6 +87,23 @@ export async function readForeignPrefix(file: string): Promise<string> {
   }
 }
 
+/** 读取消息内容中的文本 */
+function readForeignText(content: unknown): string | undefined {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  const texts: string[] = [];
+  for (const item of content) {
+    if (isForeignRecord(item) && item.type === 'text' && typeof item.text === 'string') {
+      texts.push(item.text);
+    }
+  }
+  return texts.length > 0 ? texts.join(' ') : undefined;
+}
+
 /** 从前缀中提取工作目录与首条用户消息 */
 function readClaudePrefixMeta(prefix: string): { cwd?: string; firstMessage?: string } {
   let cwd: string | undefined;
@@ -100,10 +123,7 @@ function readClaudePrefixMeta(prefix: string): { cwd?: string; firstMessage?: st
     }
     cwd ??= foreignString(value, 'cwd');
     if (!firstMessage && value.type === 'user' && isForeignRecord(value.message)) {
-      const content = value.message.content;
-      if (typeof content === 'string') {
-        firstMessage = content.replace(/\s+/g, ' ').trim() || undefined;
-      }
+      firstMessage = foreignPreview(readForeignText(value.message.content));
     }
     if (cwd && firstMessage) {
       break;
@@ -112,12 +132,15 @@ function readClaudePrefixMeta(prefix: string): { cwd?: string; firstMessage?: st
   return { ...(cwd ? { cwd } : {}), ...(firstMessage ? { firstMessage } : {}) };
 }
 
-/** 读取 Claude 侧栏标题 */
-async function readClaudeSidecarTitle(transcript: string, sessionId: string): Promise<string | undefined> {
+/** 读取 Claude 侧栏标题（去控制字符并折叠空白） */
+export async function readClaudeSidecarTitle(
+  transcript: string,
+  sessionId: string,
+): Promise<string | undefined> {
   const file = path.join(path.dirname(transcript), sessionId, 'custom-title.json');
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
-    return isForeignRecord(parsed) ? foreignString(parsed, 'customTitle') : undefined;
+    return isForeignRecord(parsed) ? foreignPreview(foreignString(parsed, 'customTitle')) : undefined;
   } catch {
     return undefined;
   }
@@ -180,7 +203,7 @@ async function readCodexIndex(root: string): Promise<Map<string, string>> {
       const value: unknown = JSON.parse(line);
       if (isForeignRecord(value)) {
         const id = foreignString(value, 'id');
-        const name = foreignString(value, 'thread_name');
+        const name = foreignPreview(foreignString(value, 'thread_name'));
         if (id && name) {
           titles.set(id, name);
         }

@@ -3,14 +3,21 @@
  * 高度夹取与消息校验。
  */
 import {
+	buildStreamingSrcDoc,
 	buildWidgetSrcDoc,
 	clampWidgetHeight,
+	clampWidgetPrompt,
+	ensureWidgetMotionBaseline,
 	isDynamicUiFenceLanguage,
+	isWidgetContentMessage,
 	isWidgetResizeMessage,
+	isWidgetSendPromptMessage,
 	readHostPalette,
 	stripDynamicUiFences,
+	stripStreamingWidgetScripts,
 	WIDGET_HEIGHT_MAX,
 	WIDGET_HEIGHT_MIN,
+	WIDGET_PROMPT_MAX_CHARS,
 } from '../widgetBlockUtils';
 
 /** 判定：命中 language-dynamic-ui */
@@ -102,4 +109,146 @@ it('stripDynamicUiFences 剥离闭合与未闭合围栏', () => {
 	// info 其他语言围栏不受影响
 	const other = '```js\nconst a = 1;\n```';
 	expect(stripDynamicUiFences(other)).toBe(other);
+});
+
+/** 追问消息校验：来源、nonce、类型与文本非空 */
+it('isWidgetSendPromptMessage 校验来源 nonce 与追问文本', () => {
+	const good = { source: 'dynamic-ui-widget', nonce: 'n1', type: 'sendPrompt', prompt: '解释一下' };
+	expect(isWidgetSendPromptMessage(good, 'n1')).toBe(true);
+	// info nonce 不匹配拒绝（防跨组件串扰）
+	expect(isWidgetSendPromptMessage(good, 'n2')).toBe(false);
+	expect(isWidgetSendPromptMessage({ ...good, source: 'other' }, 'n1')).toBe(false);
+	expect(isWidgetSendPromptMessage({ ...good, type: 'resize' }, 'n1')).toBe(false);
+	// info 空白追问拒绝
+	expect(isWidgetSendPromptMessage({ ...good, prompt: '   ' }, 'n1')).toBe(false);
+	expect(isWidgetSendPromptMessage({ ...good, prompt: 42 }, 'n1')).toBe(false);
+	expect(isWidgetSendPromptMessage(null, 'n1')).toBe(false);
+});
+
+/** 流式内容推送消息校验：来源、nonce、类型与 html 字段 */
+it('isWidgetContentMessage 校验来源 nonce 与 html 字段', () => {
+	const good = { source: 'dynamic-ui-host', nonce: 'n1', type: 'content', html: '<style>a{}</style>' };
+	expect(isWidgetContentMessage(good, 'n1')).toBe(true);
+	expect(isWidgetContentMessage(good, 'n2')).toBe(false);
+	expect(isWidgetContentMessage({ ...good, type: 'theme' }, 'n1')).toBe(false);
+	expect(isWidgetContentMessage({ ...good, html: 7 }, 'n1')).toBe(false);
+	expect(isWidgetContentMessage(undefined, 'n1')).toBe(false);
+});
+
+/** 追问文本收敛：trim + 上限截断 */
+it('clampWidgetPrompt 收敛追问文本', () => {
+	expect(clampWidgetPrompt('  你好  ')).toBe('你好');
+	expect(clampWidgetPrompt('x'.repeat(WIDGET_PROMPT_MAX_CHARS + 10)).length).toBe(WIDGET_PROMPT_MAX_CHARS);
+});
+
+/** 脚本剥离：完整脚本段移除、未闭合起始截断、非脚本内容保留 */
+it('stripStreamingWidgetScripts 剥离完整与未闭合脚本段', () => {
+	const complete = '<style>a{}</style><div>x</div><script>alert(1)</script>';
+	expect(stripStreamingWidgetScripts(complete)).toBe('<style>a{}</style><div>x</div>');
+	// info 未闭合 script 起始：截断到末尾防半截脚本文本渗入渲染
+	const dangling = '<div>x</div><script>var a =';
+	expect(stripStreamingWidgetScripts(dangling)).toBe('<div>x</div>');
+	// info 多段脚本均剥离
+	const multi = '<script>a()</script><div>y</script2><script>b()</script>';
+	expect(stripStreamingWidgetScripts(multi)).toBe('<div>y</script2>');
+});
+
+/** 流式 srcDoc：含根容器、主题引导与 CSP，且不包含 widget 原文（内容走消息通道） */
+it('buildStreamingSrcDoc 组装流式渐进渲染沙箱', () => {
+	const doc = buildStreamingSrcDoc({ theme: 'dark', nonce: 'sn1' });
+	expect(doc).toContain('id="widget-stream-root"');
+	expect(doc).toContain('window.__DYNAMIC_UI_THEME__="dark"');
+	expect(doc).toContain('var NONCE="sn1"');
+	expect(doc).toContain('http-equiv="Content-Security-Policy"');
+	// info content 消息监听存在（渐进渲染入口）
+	expect(doc).toContain("d.type!=='content'");
+});
+
+/** 完整 srcDoc：引导脚本注入 sendPrompt 追问通道 */
+it('buildWidgetSrcDoc 引导脚本包含 sendPrompt shim', () => {
+	const doc = buildWidgetSrcDoc({ html: '<div>x</div>', theme: 'light', nonce: 'n1' });
+	expect(doc).toContain('window.sendPrompt=function');
+	expect(doc).toContain("type:'sendPrompt'");
+});
+
+/** 动效重播通道：引导脚本监听 replay 消息并经 getAnimations 从头重播（修复视口外挂载动画时钟冻结） */
+it('buildWidgetSrcDoc 引导脚本包含可见性重播监听', () => {
+	const doc = buildWidgetSrcDoc({ html: '<div>x</div>', theme: 'light', nonce: 'n1' });
+	expect(doc).toContain("d.type==='replay'");
+	expect(doc).toContain('getAnimations');
+});
+
+/** 动效基线兜底：无标记 HTML 注入基线 CSS（含 dui-enter/dui-fade/dui-grow keyframes 与内容级选择器） */
+it('ensureWidgetMotionBaseline 无标记时在 style 尾部注入动效基线', () => {
+	const html = '<style>.widget{color:red;}</style><div class="widget" data-dynamic-ui-widget>x</div>';
+	const out = ensureWidgetMotionBaseline(html);
+	// info 基线含标记注释与完整动效契约
+	expect(out).toContain('motion-baseline-injected');
+	expect(out).toContain('@keyframes dui-enter');
+	expect(out).toContain('@keyframes dui-fade');
+	expect(out).toContain('@keyframes dui-grow');
+	expect(out).toContain('@keyframes dui-draw');
+	expect(out).toContain('@keyframes dui-flow');
+	expect(out).toContain('@keyframes dui-pop');
+	expect(out).toContain('[class*="fill"]');
+	expect(out).toContain('stroke-dasharray: 9 17');
+	expect(out).toContain('svg path[stroke]');
+	expect(out).toContain('dui-flow 2.6s linear infinite');
+	expect(out).toContain('@media (prefers-reduced-motion: no-preference)');
+	// info 基线插入到最后一个 </style> 之前（级联后置生效），模型原样式保留
+	expect(out).toContain('<style>.widget{color:red;}');
+	expect(out).toContain('<div class="widget" data-dynamic-ui-widget>x</div>');
+	expect(out.indexOf('motion-baseline-injected')).toBeLessThan(out.toLowerCase().lastIndexOf('</style>'));
+});
+
+/** 动效基线兜底：已含标记的模板 HTML 原样返回（幂等） */
+it('ensureWidgetMotionBaseline 有标记时原样返回', () => {
+	const html = '<style>/* motion-baseline-injected */ @keyframes dui-enter{}</style><div>x</div>';
+	expect(ensureWidgetMotionBaseline(html)).toBe(html);
+});
+
+/** 动效基线兜底：重复注入结果一致（幂等） */
+it('ensureWidgetMotionBaseline 重复调用结果一致', () => {
+	const html = '<style>.a{}</style><div>x</div>';
+	const once = ensureWidgetMotionBaseline(html);
+	expect(ensureWidgetMotionBaseline(once)).toBe(once);
+});
+
+/** 动效基线兜底：无 style 标签的完整文档在 head 内嵌独立 style 块 */
+it('ensureWidgetMotionBaseline 无 style 时在 head 内嵌样式块', () => {
+	const html = '<html><head><title>t</title></head><body><div>x</div></body></html>';
+	const out = ensureWidgetMotionBaseline(html);
+	expect(out).toContain('motion-baseline-injected');
+	// info 样式块插入在 </head> 之前
+	expect(out.indexOf('<style>')).toBeLessThan(out.toLowerCase().lastIndexOf('</head>'));
+});
+
+/** 动效基线兜底：纯片段（无 style 无 head）在开头前置样式块 */
+it('ensureWidgetMotionBaseline 纯片段时开头前置样式块', () => {
+	const html = '<div class="widget" data-dynamic-ui-widget>x</div>';
+	const out = ensureWidgetMotionBaseline(html);
+	expect(out.startsWith('<style>')).toBe(true);
+	expect(out).toContain('motion-baseline-injected');
+	// info 原片段完整保留在样式块之后
+	expect(out.endsWith(html)).toBe(true);
+});
+
+/** srcDoc 出口兜底：模型 HTML 未带基线时由宿主补齐动效契约 */
+it('buildWidgetSrcDoc 兜底注入动效基线', () => {
+	const doc = buildWidgetSrcDoc({
+		html: '<div class="widget" data-dynamic-ui-widget>x</div>',
+		theme: 'light',
+		nonce: 'n1',
+	});
+	expect(doc).toContain('motion-baseline-injected');
+	expect(doc).toContain('@keyframes dui-enter');
+	expect(doc).toContain('@keyframes dui-fade');
+});
+
+/** srcDoc 出口兜底：模板 HTML 自带基线时不重复注入 */
+it('buildWidgetSrcDoc 已带基线时不重复注入', () => {
+	const html = '<style>/* motion-baseline-injected */</style><div>x</div>';
+	const doc = buildWidgetSrcDoc({ html, theme: 'light', nonce: 'n1' });
+	// info 标记仅出现一次（幂等透传）
+	expect(doc.split('motion-baseline-injected').length - 1).toBe(1);
 });

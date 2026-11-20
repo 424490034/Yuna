@@ -195,4 +195,38 @@ describe('SARIF 导入与比较', () => {
 		expect(stored.ok).toBe(false);
 		expect(stored.warnings).toContain('SARIF 文档损坏');
 	});
+
+	it('私有存储权限：POSIX 目录 0700 / 文件 0600，Windows 降级为可观测读写', async () => {
+		const repo = path.join(tempRoot, 'repo-permission');
+		await fs.mkdir(repo);
+		const outcome = importSarifDocuments({ documents: [makeSarif()], repositoryRoot: repo });
+		const stored = await storeImportedSarif({
+			repositoryRoot: repo,
+			outcome,
+			baseRoot: tempRoot,
+			scanId: 'scan-permission',
+			createdAt: '2026-01-01T00:00:00.000Z',
+		});
+		expect(stored.ok).toBe(true);
+		const root = resolveSecurityScanRoot(repo, tempRoot);
+		const findingsFile = path.join(root, 'findings', 'scan-permission.json');
+		const indexFile = path.join(root, 'index.json');
+		const fileStat = await fs.stat(findingsFile);
+		const indexStat = await fs.stat(indexFile);
+		expect(fileStat.isFile()).toBe(true);
+		expect(indexStat.isFile()).toBe(true);
+		// 平台不支持 POSIX 位语义时（win32）明确降级：只验证可读可解析
+		if (process.platform !== 'win32') {
+			expect((await fs.stat(root)).mode & 0o777).toBe(0o700);
+			expect((await fs.stat(path.join(root, 'findings'))).mode & 0o777).toBe(0o700);
+			expect(fileStat.mode & 0o777).toBe(0o600);
+			expect(indexStat.mode & 0o777).toBe(0o600);
+		} else {
+			expect(JSON.parse(await fs.readFile(findingsFile, 'utf8'))).toHaveLength(2);
+			expect(JSON.parse(await fs.readFile(indexFile, 'utf8'))).toMatchObject({
+				version: 1,
+				scans: { 'scan-permission': { id: 'scan-permission' } },
+			});
+		}
+	});
 });

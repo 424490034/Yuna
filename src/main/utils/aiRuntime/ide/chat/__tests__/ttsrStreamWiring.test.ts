@@ -73,4 +73,17 @@ describe('流中规则 · 接线', () => {
     expect(chatServiceSource).toContain("type: 'ttsr_rule_triggered'");
     expect(chatServiceSource).toContain("`[ide-ttsr] ${event.kind}");
   });
+
+  it('思考与工具来源接入规则状态机', () => {
+    expect(chatServiceSource).toContain('pushTtsrThinking(evt.content)');
+    expect(chatServiceSource).toContain('pushTtsrToolDelta(evt.toolCallId ?? \'\', evt.delta)');
+    expect(chatServiceSource).toContain('flushTtsrToolStream(evt.toolCallId ?? \'\')');
+  });
+
+  it('结构匹配与判官规则接入真实回复链', () => {
+    expect(chatServiceSource).toContain('astMatcher: createTtsrAstMatcher()');
+    expect(chatServiceSource).toContain('judge: createTtsrJudge({');
+    expect(chatServiceSource).toContain('pushTtsrToolSnapshot({');
+    expect(chatServiceSource).toContain("void runTtsrJudge(extracted.resultText");
+  });
 });

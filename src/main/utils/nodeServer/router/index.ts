@@ -507,6 +507,8 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
 
   // info 协作 guest 事件流：仅 GET（EventSource 只支持 GET），首帧补发 + 后续增量
   [NodeIPCServerUrl.IdeCollabEvents]: RequestRequestEnum.Get,
+  // info 本地 TTS 连续 PCM 流（渲染层 EventSource 订阅）
+  [NodeIPCServerUrl.IdeVoicePcmStream]: RequestRequestEnum.Get,
 
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };

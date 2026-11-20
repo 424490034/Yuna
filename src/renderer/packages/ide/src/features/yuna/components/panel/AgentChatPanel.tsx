@@ -38,6 +38,7 @@ import { ServiceListMount } from '../services/ServiceListPanel';
 import { AgentChatAcpStream } from './AgentChatAcpStream';
 import { AgentChatAcpStallBanner } from './AgentChatAcpStallBanner';
 import { AgentChatAcpPermissionCard } from './AgentChatAcpPermissionCard';
+import { AgentChatAcpElicitationCard } from './AgentChatAcpElicitationCard';
 import { AgentChatAcpStatusCard } from './AgentChatAcpStatusCard';
 import { AgentChatAcpQueueBar } from './AgentChatAcpQueueBar';
 import { AgentChatUsageBar } from './AgentChatUsageBar';
@@ -50,7 +51,7 @@ import type { ComposerOverlaysCapability } from './ComposerOverlays';
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import { ModelPickerPopover, type ModelPickerOptionsCapability } from './ModelPickerPopover';
 import { PlanQuestionDialog } from './PlanQuestionDialog';
-import { UserInputRequestDialog } from './UserInputRequestDialog';
+import { AskFormDialog } from './AskFormDialog';
 // info 宿主注入的输入区动作（发送文本等）：IDE 布局经 Context 注入，未经 sharedComposerProps
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { SkillScopeDialog } from './SkillScopeDialog';
@@ -2280,21 +2281,40 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								turnFocusFillPx={assistantTurnFocusFillPx}
 						/>
 						)}
-						{canSpeak || i === reviewBarAnchorIndex ? (
+						{canSpeak || i === reviewBarAnchorIndex || m.id ? (
 							<div className="ref-msg-actions-row">
-								{canSpeak ? (
-									<AssistantSpeakButton
-										state={speechPlayback.stateFor(speakKey)}
-										failed={speechPlayback.failedKey === speakKey}
-										onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
-									/>
-								) : null}
-								{i === reviewBarAnchorIndex ? (
-									<ReviewChangesButton
-										visible={reviewChangesVisible}
-										onToggle={handleToggleReviewChanges}
-									/>
-								) : null}
+								<TurnActionsBar
+									items={m.id ? turnActions.actionsFor(i) : []}
+									ariaLabel={turnActionsMenuLabel}
+									onRun={(action) => turnActions.runAction(i, action)}
+									className="ref-turn-actions--assistant"
+									active={
+										(i === reviewBarAnchorIndex && reviewChangesVisible) ||
+										speechPlayback.stateFor(speakKey) === 'playing' ||
+										speechPlayback.stateFor(speakKey) === 'pending'
+									}
+									extraActions={
+										canSpeak || i === reviewBarAnchorIndex ? (
+											<>
+												{canSpeak ? (
+													<AssistantSpeakButton
+														inline
+														state={speechPlayback.stateFor(speakKey)}
+														failed={speechPlayback.failedKey === speakKey}
+														onToggle={() => void speechPlayback.toggle(speakKey, m.content)}
+													/>
+												) : null}
+												{i === reviewBarAnchorIndex ? (
+													<ReviewChangesButton
+														inline
+														visible={reviewChangesVisible}
+														onToggle={handleToggleReviewChanges}
+													/>
+												) : null}
+											</>
+										) : undefined
+									}
+								/>
 							</div>
 						) : null}
 						{isFailedPartial && onRetryFailedAssistant ? (
@@ -2353,13 +2373,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							/>
 						) : null}
 					</div>
-					{m.id ? (
-						<TurnActionsBar
-							items={turnActions.actionsFor(i)}
-							ariaLabel={turnActionsMenuLabel}
-							onRun={(action) => turnActions.runAction(i, action)}
-						/>
-					) : null}
 					{turnActionsMenuIndex === i ? (
 						<TurnActionsContextMenu
 							items={turnActions.actionsFor(i)}
@@ -3095,6 +3108,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				<AgentChatAcpStallBanner />
 				{/* info 编码 CLI ACP 权限内联卡（T25：挂起权限四选项应答，订阅 acpStreamStore，无挂起不渲染） */}
 				<AgentChatAcpPermissionCard />
+				<AgentChatAcpElicitationCard />
+
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
 			</div>
@@ -3223,7 +3238,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				/>
 			) : null}
 			{hasConversation && userInputRequest ? (
-				<UserInputRequestDialog request={userInputRequest} onSubmit={onUserInputSubmit} />
+				<AskFormDialog
+					request={userInputRequest}
+					onSubmit={onUserInputSubmit}
+					askReadAloud={dividerAgentCustomization.askReadAloud === true}
+				/>
 			) : null}
 
 			{wizardPending?.kind === 'create-skill' ? (
@@ -3490,3 +3509,4 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		</>
 	);
 });
+

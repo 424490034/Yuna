@@ -52,6 +52,8 @@ export interface ScmResourceRowProps {
 	onStage?(): void;
 	/** 取消暂存 */
 	onUnstage?(): void;
+	/** 放弃更改（工作区/未跟踪文件行内动作，缺省不渲染） */
+	onDiscard?(): void;
 	/** 右键菜单 */
 	onContextMenu(event: ReactMouseEvent): void;
 	/** 中键点击 */
@@ -104,6 +106,7 @@ export function ScmResourceRow({
 	onOpenFile,
 	onStage,
 	onUnstage,
+	onDiscard,
 	onContextMenu,
 	onMiddleClick,
 }: ScmResourceRowProps) {
@@ -191,6 +194,22 @@ export function ScmResourceRow({
 						}}
 					>
 						<ScmCodicon name={openAction === 'file' ? 'openFile' : 'openChange'} />
+					</button>
+				) : null}
+				{onDiscard ? (
+					<button
+						type="button"
+						className="ref-scmv-row-action"
+						data-icon="discard"
+						title={labels.discard}
+						aria-label={labels.discard}
+						onClick={(event) => {
+							// 行内按钮不触发行选择与打开
+							event.stopPropagation();
+							onDiscard();
+						}}
+					>
+						<ScmCodicon name="discard" />
 					</button>
 				) : null}
 				{onStage ? (

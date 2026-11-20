@@ -18,12 +18,8 @@ import {
   isYunaBrowserRelayConnected,
 } from './browserRelayHost';
 import { reapOrphanBrowsers } from './orphanBrowserReaper';
-import {
-  appendIdeCdpHint,
-  applyIdeCdpEndpoint,
-  isIdeCdpRequest,
-  resolveIdeCdpEndpoint,
-} from './ideCdpEndpoint';
+import { appendIdeCdpHint } from './ideCdpEndpoint';
+import { normalizeCapabilityChainArgs } from './capabilityChainArgs';
 
 export { BROWSER_CAPABILITY_DESCRIPTION, BROWSER_CAPABILITY_PARAMETERS };
 
@@ -106,19 +102,30 @@ async function settleWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<
 /** 需要按登录态策略分流的动作（其余动作沿用当前浏览器实例） */
 const BROWSER_ROUTE_ACTIONS = new Set(['open', 'targets']);
 
-/** 读取 app 子对象（非法结构返回空对象） */
-function readBrowserApp(params: Record<string, unknown>): Record<string, unknown> {
+/** 内建 relay 端点（与 capabilitySession 注入的 browser.relayUrl 一致） */
+const BROWSER_RELAY_ENDPOINT = 'http://127.0.0.1:9224';
+
+/** 读取模型显式传入的 app（仅字符串形态有效，去掉首尾空白后返回） */
+function readBrowserApp(params: Record<string, unknown>): string | undefined {
   const app = params.app;
-  if (!app || typeof app !== 'object' || Array.isArray(app)) {
-    return {};
+  if (typeof app !== 'string') {
+    return undefined;
   }
-  return app as Record<string, unknown>;
+  const trimmed = app.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** 判定 app 是否指向 relay（关键字或内建 relay 端点） */
+function isRelayBrowserApp(app: string): boolean {
+  return app === 'relay' || app.replace(/\/+$/, '') === BROWSER_RELAY_ENDPOINT;
 }
 
 /**
- * 按登录态策略改写本次浏览器动作：
- * - dedicated：强制跳过 relay（保留 app.path / app.cdp_url 等显式方式）；
- * - auto：relay 已连接则保持 relay，未连接则回退专用 profile。
+ * 按登录态策略补全本次浏览器动作的 app（上游自 18.19 起 app 只接受字符串）：
+ * - 其余情况模型显式指定的 app 优先（与上游「显式 app 覆盖一切」的语义一致）；
+ * - dedicated：绝不走 relay（显式 relay 关键字/端点同样改写为 "auto"）；
+ * - auto：未显式指定时，relay 已连接则交给上游 browser.relay 设置，
+ *   未连接则用 "auto" 兜底，避免上游等待或报错导致动作不可用。
  */
 function applyBrowserMode(
   params: unknown,
@@ -133,22 +140,21 @@ function applyBrowserMode(
   if (typeof action !== 'string' || !BROWSER_ROUTE_ACTIONS.has(action)) {
     return params;
   }
-  const app = readBrowserApp(record);
-  // info dedicated 是用户显式选择：即使模型传入 relay:true 也强制关闭
+  const explicit = readBrowserApp(record);
+  const withExplicit = explicit === record.app ? params : { ...record, app: explicit };
   if (mode === 'dedicated') {
-    return { ...record, app: { ...app, relay: false } };
+    if (explicit !== undefined && !isRelayBrowserApp(explicit)) {
+      return withExplicit;
+    }
+    return { ...record, app: 'auto' };
   }
-  // info auto + relay 可用：忽略模型传入的 path/cdp_url，强制走常用浏览器，
-  // info 避免模型按提示词自行选择独立 Chromium 导致登录态丢失。
+  if (explicit !== undefined) {
+    return withExplicit;
+  }
   if (relayConnected) {
-    const relayApp = { ...app };
-    delete relayApp.path;
-    delete relayApp.cdp_url;
-    relayApp.relay = true;
-    return { ...record, app: relayApp };
+    return params;
   }
-  // info relay 不可用：统一回退专用 profile；显式 path/cdp_url 仍由上游优先使用
-  return { ...record, app: { ...app, relay: false } };
+  return { ...record, app: 'auto' };
 }
 
 /** 创建外置浏览器能力处理器 */
@@ -193,17 +199,9 @@ export function createBrowserCapabilityTool(
           relayConnected = false;
         }
       }
-      // info 模型请求接管 IDE 渲染进程时用真实端点替换占位参数，端点缺失明确报错
-      const ideRequested = isIdeCdpRequest(params);
-      const ideEndpoint = ideRequested ? resolveIdeCdpEndpoint() : null;
-      if (ideRequested && !ideEndpoint) {
-        return {
-          content: [{ type: 'text', text: '无法接管 IDE 渲染进程：未检测到可用的 CDP 端点。' }],
-          isError: true,
-        };
-      }
-      const routedParams = applyBrowserMode(params, mode, relayConnected);
-      const normalizedParams = ideEndpoint ? applyIdeCdpEndpoint(routedParams, ideEndpoint) : routedParams;
+      const normalizedParams = normalizeCapabilityChainArgs(
+        applyBrowserMode(params, mode, relayConnected),
+      );
       const prelude = await ensurePrelude();
       // info console/errors 是扩展动作：上游能力只暴露 call，需要先翻译为方法链再执行
       const upstreamParams =

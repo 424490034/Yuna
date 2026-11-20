@@ -4,7 +4,15 @@
  * @jest-environment node
  */
 
-import { getBuiltinSlashCommands } from '../agentSlashCommands';
+import {
+  getBuiltinSlashCommands,
+  YUNA_BUILTIN_SLASH_COMMANDS,
+} from '../agentSlashCommands';
+
+/** 平台内置命令的菜单形式（与实现导出的清单同源，避免新增命令后计数过期） */
+const platformMenuCommands = YUNA_BUILTIN_SLASH_COMMANDS.map(
+  (item) => `/${item.name}`,
+);
 
 describe('getBuiltinSlashCommands', () => {
   it('非 Claude Code 会话返回平台内置命令', () => {
@@ -26,8 +34,12 @@ describe('getBuiltinSlashCommands', () => {
   });
 
   it('团队/未知 Agent 类型也返回平台内置命令', () => {
-    expect(getBuiltinSlashCommands('team').length).toBe(11);
-    expect(getBuiltinSlashCommands('unknown-agent').length).toBe(11);
+    expect(getBuiltinSlashCommands('team').map((item) => item.command)).toEqual(
+      platformMenuCommands,
+    );
+    expect(
+      getBuiltinSlashCommands('unknown-agent').map((item) => item.command),
+    ).toEqual(platformMenuCommands);
   });
 
   it('Claude Code 会话保持自身命令集', () => {

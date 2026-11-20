@@ -154,4 +154,44 @@ describe('runCachedScanAsync 异步扫描缓存', () => {
     await runCachedScanAsync(cache, '/ws', baseOptions, scan);
     expect(scan).toHaveBeenCalledTimes(2);
   });
+
+  it('并发同键扫描合并为一次执行', async () => {
+    const cache = new FsScanCache();
+    let release: ((entries: string[]) => void) | undefined;
+    const scan = jest.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const first = runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    const second = runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    expect(scan).toHaveBeenCalledTimes(1);
+    release?.(['a.ts']);
+    await expect(Promise.all([first, second])).resolves.toEqual([['a.ts'], ['a.ts']]);
+    expect(cache.lookup('/ws', baseOptions).entries).toEqual(['a.ts']);
+  });
+
+  it('失效后拒绝在途扫描写回陈旧结果，下次调用重新扫描', async () => {
+    const cache = new FsScanCache();
+    let release: ((entries: string[]) => void) | undefined;
+    let calls = 0;
+    const scan = jest.fn((_root: string, _options: FsWalkOptions): Promise<string[]> => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<string[]>((resolve) => {
+          release = resolve;
+        });
+      }
+      return Promise.resolve(['b.ts']);
+    });
+    const stale = runCachedScanAsync(cache, '/ws', baseOptions, scan);
+    cache.invalidate('/ws');
+    release?.(['a.ts']);
+    await expect(stale).resolves.toEqual(['a.ts']);
+    expect(cache.lookup('/ws', baseOptions).hit).toBe(false);
+    await expect(runCachedScanAsync(cache, '/ws', baseOptions, scan)).resolves.toEqual(['b.ts']);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(cache.lookup('/ws', baseOptions).entries).toEqual(['b.ts']);
+  });
 });

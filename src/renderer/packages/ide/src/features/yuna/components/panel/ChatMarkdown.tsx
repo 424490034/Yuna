@@ -26,7 +26,9 @@ import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevD
 import { AgentDiffCard } from './AgentDiffCard';
 import { AgentStreamingFenceCard } from './AgentStreamingFenceCard';
 import { WidgetBlock } from './WidgetBlock';
+import { WidgetStreamingBlock } from './WidgetStreamingBlock';
 import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
+import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentResultCard } from './AgentResultCard';
 import { AgentToolCard } from './AgentToolCard';
@@ -196,10 +198,18 @@ type DynamicUiFenceSlotProps = { content: string };
 /** dynamic-ui 围栏渲染槽位：按最近 Provider 的模式分派占位卡或完整可视化组件 */
 function DynamicUiFenceSlot({ content }: DynamicUiFenceSlotProps) {
 	const mode = useContext(DynamicUiFenceModeContext);
+	// info widget 追问通道：经 App 根 ComposerActionsContext 的 onSendText 直接发送新用户消息
+	const composerActions = useContext(ComposerActionsContext);
+	const handleWidgetPrompt = useCallback(
+		(prompt: string) => {
+			composerActions?.onSendText?.(prompt);
+		},
+		[composerActions]
+	);
 	if (mode === 'placeholder') {
 		return <AgentStreamingFenceCard lang={DYNAMIC_UI_FENCE_LANGUAGE} body="" />;
 	}
-	return <WidgetBlock content={content} />;
+	return <WidgetBlock content={content} onSendPrompt={handleWidgetPrompt} />;
 }
 
 function thinkingGroupRenderMeta(
@@ -796,6 +806,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					/>
 				);
 			case 'streaming_code':
+				// info dynamic-ui 围栏流式渐进渲染：未闭合即沙箱上屏（剥离脚本渐进推送），
+				// 闭合后切 dynamic_ui 段由完整 WidgetBlock 沙箱接管执行脚本
+				if (seg.lang === DYNAMIC_UI_FENCE_LANGUAGE && dynamicUiFenceMode === 'full') {
+					return <WidgetStreamingBlock key={`u-${i}`} content={seg.body} />;
+				}
 				return <AgentStreamingFenceCard key={`u-${i}`} lang={seg.lang} body={seg.body} />;
 			case 'dynamic_ui':
 				return <DynamicUiFenceSlot key={`u-${i}`} content={seg.content} />;

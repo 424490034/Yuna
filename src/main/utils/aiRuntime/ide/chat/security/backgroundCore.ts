@@ -74,14 +74,15 @@ export function runSecurityScanInBackground(input: {
 				);
 				return;
 			}
+			// info 超时先停止子代理再落失败态：落库可能较慢，避免停止动作被持久化阻塞
+			if (deps.stopSubagent) await deps.stopSubagent(taskId).catch(() => false);
 			await finalizeSecurityScanFailed({
 				deps,
 				operationId,
 				scanId,
 				target,
-				message: `扫描超时（超过 ${formatSecurityScanElapsed(timeoutMs)}）`,
+				message: `扫描超时（已等待 ${formatSecurityScanElapsed(timeoutMs)}）`,
 			});
-			if (deps.stopSubagent) await deps.stopSubagent(taskId).catch(() => false);
 		});
 	}, timeoutMs);
 	timeout.unref?.();

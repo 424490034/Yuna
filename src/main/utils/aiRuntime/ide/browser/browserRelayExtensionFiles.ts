@@ -128,6 +128,27 @@ export async function readInstalledRelayExtensionInfo(
   };
 }
 
+/** Firefox 源清单（下载中心可为 Firefox 准备专用 manifest.json） */
+const FIREFOX_MANIFEST_FILE = 'manifest.firefox.json';
+
+/** 判断已安装清单是否由 Firefox 变体准备（含 gecko 段） */
+async function isPreparedFirefoxManifest(dir: string): Promise<boolean> {
+  try {
+    const manifest = JSON.parse(
+      await readFile(path.join(dir, 'manifest.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const specific = manifest.browser_specific_settings;
+    return Boolean(
+      specific &&
+        typeof specific === 'object' &&
+        !Array.isArray(specific) &&
+        (specific as Record<string, unknown>).gecko,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 读取扩展源中的展示名，用于识别品牌是否被改写 */
 export async function readSourceRelayExtensionName(
   sourceDir: string,
@@ -155,12 +176,17 @@ export async function writeRelayExtensionFiles(
   if (!manifestRelative) {
     throw new Error(`扩展资源缺失清单: ${sourceDir}`);
   }
+  // info 下载中心可能已把目标清单准备为 Firefox 变体，重写时沿用，避免升级后 Firefox 无法加载
+  const preferFirefox =
+    (await isPreparedFirefoxManifest(targetDir)) &&
+    (await pathExists(path.join(sourceDir, FIREFOX_MANIFEST_FILE)));
+  const selectedManifest = preferFirefox ? FIREFOX_MANIFEST_FILE : manifestRelative;
 
   // info 完整复制源目录，保证 popup/shared/vendor/icons 等运行文件不缺失
   await rm(targetDir, { recursive: true, force: true });
   await cp(sourceDir, targetDir, { recursive: true });
 
-  const manifestRaw = await readFile(path.join(sourceDir, manifestRelative), 'utf8');
+  const manifestRaw = await readFile(path.join(sourceDir, selectedManifest), 'utf8');
   const manifest = JSON.parse(manifestRaw) as Record<string, unknown>;
   manifest.version_name = engineVersion;
   await writeFileIfChanged(

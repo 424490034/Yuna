@@ -13,7 +13,6 @@ import {
 	formatWaitOutcome,
 	hasSettledWaitTarget,
 	resolveWaitDeliveryState,
-	resolveWaitLimit,
 	resolveWaitRung,
 	resolveWaitTargets,
 	runWaitKernel,
@@ -74,34 +73,31 @@ describe('空闲等待阶梯', () => {
 	});
 });
 
-describe('resolveWaitLimit', () => {
-	it('未提供上限时取当前阶梯窗口', () => {
-		expect(resolveWaitLimit(undefined, 0)).toBe(5_000);
-		expect(resolveWaitLimit(undefined, 2)).toBe(30_000);
-	});
-
-	it('非法值回落阶梯窗口', () => {
-		expect(resolveWaitLimit(0, 1)).toBe(10_000);
-		expect(resolveWaitLimit(Number.NaN, 1)).toBe(10_000);
-	});
-
-	it('更短的上限生效，更长的上限被阶梯窗口截断', () => {
-		expect(resolveWaitLimit(1_000, 0)).toBe(1_000);
-		expect(resolveWaitLimit(30 * 60 * 1000, 0)).toBe(5_000);
-	});
-});
-
 describe('formatWaitElapsedReport', () => {
-	it('同时说明已等待时长与下次额度', () => {
-		const text = formatWaitElapsedReport({ what: 'No job finished', waitedMs: 5_000, rung: 0 });
-		expect(text).toContain('No job finished after 5.0s');
-		expect(text).toContain('up to 10.0s');
+	it('同时说明等待对象、已等待时长、档位与下次额度', () => {
+		const text = formatWaitElapsedReport({ subject: 'the build command', waitedMs: 5_000, rung: 0 });
+		expect(text).toContain('Wait limit reached for the build command after 5.0s');
+		expect(text).toContain('(rung 0)');
+		expect(text).toContain('call wait again right away to block up to 10.0s');
 	});
 
 	it('顶层额度保持顶层', () => {
-		const text = formatWaitElapsedReport({ what: 'No service finished', waitedMs: 300_000, rung: 4 });
+		const text = formatWaitElapsedReport({ subject: 'the service', waitedMs: 300_000, rung: 4 });
 		expect(text).toContain('after 5m');
 		expect(text).toContain('up to 5m');
+	});
+
+	it('中文文案包含等待对象、已等待时长、档位与建议', () => {
+		const text = formatWaitElapsedReport({
+			subject: '构建命令',
+			waitedMs: 5_000,
+			rung: 1,
+			locale: 'zh-CN',
+		});
+		expect(text).toContain('构建命令');
+		expect(text).toContain('已等待 5.0s');
+		expect(text).toContain('第 1 档');
+		expect(text).toContain('再次调用 wait');
 	});
 });
 
@@ -115,6 +111,13 @@ describe('formatWaitIdleNotice', () => {
 
 	it('提醒级别从第二级开始', () => {
 		expect(WAIT_IDLE_NOTICE_RUNG).toBe(1);
+	});
+
+	it('中文提醒同样说明等待不是进展并禁止 sleep 任务', () => {
+		const text = formatWaitIdleNotice(15_000, 'zh-CN');
+		expect(text).toContain('15.0s');
+		expect(text).toContain('等待不是进展');
+		expect(text).toContain('sleep');
 	});
 });
 
@@ -159,7 +162,7 @@ describe('runWaitKernel', () => {
 		});
 		expect(result.outcome).toBe('timeout');
 		expect(result.text).toContain('after');
-		expect(result.text).toContain('a back-to-back wait allows up to 10.0s');
+		expect(result.text).toContain('call wait again right away to block up to 10.0s');
 	});
 
 	it('中止信号触发时按中止结束', async () => {
@@ -278,17 +281,60 @@ describe('wait 目标选择', () => {
 });
 
 describe('formatWaitOutcome', () => {
+	it('wait_agent timeout uses subject/elapsed/rung/next guidance without internal ids', () => {
+		const english = formatWaitOutcome(
+			'timeout',
+			'the sub-agent task',
+			{ waitedMs: 300_000, rung: 4, nextWindowMs: 300_000 },
+			'en',
+		);
+		expect(english).toContain('the sub-agent task');
+		expect(english).toContain('after 5m');
+		expect(english).toContain('(rung 4)');
+		expect(english).toContain('call wait again');
+		expect(english).not.toMatch(/ta-\d+/);
+		const chinese = formatWaitOutcome(
+			'timeout',
+			'the sub-agent task',
+			{ waitedMs: 300_000, rung: 4, nextWindowMs: 300_000 },
+			'zh-CN',
+		);
+		expect(chinese).toContain('the sub-agent task');
+		expect(chinese).toContain('已等待');
+		expect(chinese).toContain('第 4 档');
+		expect(chinese).toContain('再次调用 wait');
+		expect(chinese).not.toMatch(/ta-\d+/);
+	});
 	it('各类结束原因有可辨文案', () => {
-		expect(formatWaitOutcome('completed', 'job_1')).toContain('job_1');
+		expect(formatWaitOutcome('completed', 'the build')).toContain('the build');
 		expect(formatWaitOutcome('message')).toContain('message');
 		expect(formatWaitOutcome('timeout')).toContain('limit reached');
 		expect(formatWaitOutcome('aborted')).toContain('aborted');
 	});
 
-	it('超时带阶梯信息时同时说明已等待与下次额度', () => {
-		const text = formatWaitOutcome('timeout', 'job_1', { waitedMs: 5_000, rung: 0 });
-		expect(text).toContain('job_1');
+	it('超时带阶梯信息时同时说明对象、已等待、档位与建议', () => {
+		const text = formatWaitOutcome('timeout', 'the build command', { waitedMs: 5_000, rung: 2 });
+		expect(text).toContain('the build command');
 		expect(text).toContain('after 5.0s');
-		expect(text).toContain('up to 10.0s');
+		expect(text).toContain('(rung 2)');
+		expect(text).toContain('up to 1m');
+	});
+
+	it('超时文案不泄露内部任务 id', () => {
+		const text = formatWaitOutcome('timeout', 'the test command', { waitedMs: 1_000, rung: 0 });
+		expect(text).not.toMatch(/job_\d/);
+	});
+
+	it('中文超时文案含对象、时长、档位与建议', () => {
+		const text = formatWaitOutcome(
+			'timeout',
+			'测试命令',
+			{ waitedMs: 5_000, rung: 1, nextWindowMs: 30_000 },
+			'zh-CN',
+		);
+		expect(text).toContain('测试命令');
+		expect(text).toContain('已等待 5.0s');
+		expect(text).toContain('第 1 档');
+		expect(text).toContain('再次调用 wait');
 	});
 });

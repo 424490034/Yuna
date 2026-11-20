@@ -106,6 +106,34 @@ export interface PluginMcpServerItem {
 }
 
 
+/** 插件贡献的 LSP server 项（来源回显 + 生效配置最小面） */
+export interface PluginLspServerItem {
+  /** 唯一 id（plugin:<插件展示名>:<server>） */
+  id: string;
+  /** server 名（不含插件前缀） */
+  name: string;
+  /** 启动命令 */
+  command: string;
+  /** 启动参数 */
+  args?: string[];
+  /** 扩展名 → 语言映射 */
+  extensionToLanguage: Record<string, string>;
+  /** 环境变量 */
+  env?: Record<string, string>;
+  /** 工作区目录 */
+  workspaceFolder?: string;
+  /** 相对工作区目录 */
+  cwdRelative?: string;
+  /** 请求超时（毫秒） */
+  requestTimeoutMs?: number;
+  /** 是否 linter */
+  isLinter?: boolean;
+  /** 插件来源展示名 */
+  pluginSourceName: string;
+  /** 来源域 */
+  origin: 'user' | 'project';
+}
+
 export interface PluginContributionView {
   /** 贡献键（scope:installDir） */
   pluginId: string;
@@ -121,6 +149,8 @@ export interface PluginContributionView {
   commands: PluginCommandItem[];
   /** MCP server 贡献 */
   mcpServers: PluginMcpServerItem[];
+  /** LSP server 贡献 */
+  lspServers: PluginLspServerItem[];
   /** 工具贡献（JSON Schema + 执行入口） */
   tools?: PluginToolItem[];
   /** 钩子贡献（hooksService 事件） */

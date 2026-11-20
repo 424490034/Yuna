@@ -25,6 +25,7 @@ import { ComposerSlashMenu } from '../menus/ComposerSlashMenu';
 import { GitBranchPickerDropdown } from '../menus/GitBranchPickerDropdown';
 import { ModelPickerDropdown, type ModelPickerItem } from '../menus/ModelPickerDropdown';
 import { OpenWorkspaceModal } from '../sidebar/OpenWorkspaceModal';
+import { AsyncJobsPanel } from '../asyncJobs/AsyncJobsPanel';
 import { QuickOpenPalette } from '../common/quickOpenPalette';
 import { executeExtensionCommand, listExtensionCommands } from '../../extensions/extCommandRuntime';
 import type { QuickOpenSearchFn } from '../../hooks/useWorkspaceManager';
@@ -46,9 +47,6 @@ import type { AgentSidebarWorkspace } from '../sidebar/AgentLeftSidebar';
 import type { ShellLayoutMode } from './shellLayoutStorage';
 import { useAppShellGitActions, useAppShellGitMeta } from './appShellContexts';
 
-const DrawerPtyTerminal = lazy(() =>
-	import('../editor/DrawerPtyTerminal').then((m) => ({ default: m.DrawerPtyTerminal }))
-);
 const SettingsPage = lazy(() => import('../settings/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 /** 分支选择器：内部订阅 Git Meta/Actions，避免父组件因 pathStatus/diff 等大对象更新而带动整层 overlays props 失效 */
@@ -116,9 +114,9 @@ export type AppShellOverlaysProps = {
 	removeWorkspaceFromSidebar: (path: string) => void;
 	/** 从「···」菜单为该工作区绑定子项目（打开目录选择） */
 	onBindReferenceFromMenu: (path: string) => void;
-	/** 终端抽屉 */
-	workspaceToolsOpen: boolean;
-	handleCloseWorkspaceTools: () => void;
+	/** 后台任务抽屉（编辑器对话栏更多菜单入口） */
+	asyncJobsDrawerOpen: boolean;
+	handleCloseAsyncJobsDrawer: () => void;
 	/** 打开工作区 */
 	workspacePickerOpen: boolean;
 	handleCloseWorkspacePicker: () => void;
@@ -261,8 +259,8 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	beginWorkspaceAliasEdit,
 	removeWorkspaceFromSidebar,
 	onBindReferenceFromMenu,
-	workspaceToolsOpen,
-	handleCloseWorkspaceTools,
+	asyncJobsDrawerOpen,
+	handleCloseAsyncJobsDrawer,
 	workspacePickerOpen,
 	handleCloseWorkspacePicker,
 	setWorkspacePickerOpen,
@@ -448,18 +446,10 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				</div>
 			) : null}
 
-			{workspaceToolsOpen ? (
-				<section className="ref-drawer ref-drawer--terminal-only">
-					<div className="ref-drawer-head">
-						<span className="ref-drawer-title">{t('app.terminalDrawer')}</span>
-						<button type="button" className="ref-drawer-close" onClick={handleCloseWorkspaceTools}>
-							{t('app.terminalCollapse')}
-						</button>
-					</div>
-					<div className="ref-drawer-terminal">
-						<Suspense fallback={<div className="ref-drawer-terminal-loading" />}>
-							<DrawerPtyTerminal placeholder={t('app.terminalStarting')} />
-						</Suspense>
+			{asyncJobsDrawerOpen ? (
+				<section className="ref-drawer ref-drawer--async-jobs">
+					<div className="ref-drawer-async-jobs-body">
+						<AsyncJobsPanel onClose={handleCloseAsyncJobsDrawer} />
 					</div>
 				</section>
 			) : null}

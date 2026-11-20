@@ -950,6 +950,27 @@ describe('ideNativeTools write 读投影回声守卫', () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('截断读不登记完整可见，后续整文件回写被 read-before-write 拒绝', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ide-native-projection-seen-'));
+    try {
+      await fs.writeFile(path.join(root, 'a.ts'), 'a\nb\nc\nd\ne\nf\ng\nh\ni', 'utf8');
+      const mock = createMockClient({
+        content: [
+          { type: 'text', text: 'a\nb\n\n[Showing lines 1-2 of 9. Use offset=3 to continue]' },
+        ],
+      });
+      const { options } = buildOptions({ client: mock, workspaceRoot: root });
+      const entries = await buildIdeNativeToolEntries(options);
+      await entries.read.execute({ path: 'a.ts' });
+      const output = await entries.write.execute({ path: 'a.ts', content: 'fresh content' });
+      expect(String(output)).toContain('read_required');
+      // info 截断读未满足完整可见，写请求不进入 worker
+      expect(mock.calls).toHaveLength(1);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('ideNativeTools write/edit 审批键与审批提示数据接线', () => {

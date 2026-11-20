@@ -334,8 +334,8 @@ export const P0_KEYBINDINGS: KeybindingTable = {
 	'shift+f7': 'editor.action.accessibleDiffViewer.prev',
 	'ctrl+shift+t': 'workbench.action.reopenClosedEditor',
 	// ---- 最近使用标签切换与导航历史（Windows/Linux 默认） ----
-	'ctrl+tab': 'workbench.action.openNextRecentlyUsedEditor',
-	'ctrl+shift+tab': 'workbench.action.openPreviousRecentlyUsedEditor',
+	// info ctrl+tab / ctrl+shift+tab 由工作区级「按住预览」键序接管（keydown 循环 + keyup 确认），
+	// info 此处不注册直切键位，避免同一次按键双通道分发
 	'alt+arrowleft': 'workbench.action.navigateBack',
 	'alt+arrowright': 'workbench.action.navigateForward',
 };

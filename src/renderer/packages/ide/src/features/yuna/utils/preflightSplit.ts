@@ -11,7 +11,7 @@
  *   1) 找到第一个「强结果」单元（file_edit / command / streaming_code 等）→ 它之前归 preflight，
  *      从它开始全部归 outcome（强结果在外面 assistant 气泡里始终可见，没有抖动风险）。
  *   2) **用户澄清**：一旦序列中出现 `purpose: user_clarification` 的工具活动（如 ask_plan_question /
- *      request_user_input），从该项起（连同紧挨其上的连续 markdown 题面）必须归 outcome，
+ *      ask），从该项起（连同紧挨其上的连续 markdown 题面）必须归 outcome，
  *      让用户在 assistant 正文区就看到澄清，而不被收起在壳内。
  *   3) 没有强结果时：
  *      - 回合已结束（!liveTurn）→ 把末尾连续 markdown 切到 outcome 当收尾总结；

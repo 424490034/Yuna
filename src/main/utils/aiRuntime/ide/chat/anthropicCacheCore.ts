@@ -14,6 +14,76 @@ export type CacheBreakpointMessage = {
   providerOptions?: Record<string, unknown>;
 };
 
+/** 已知注入信封前缀：只识别系统事件/步骤报告/旁注，避免把真实轮首 user 误判为注入 */
+const INJECTED_USER_PREFIXES = [
+  '<task-step-report',
+  '<system-notice>',
+  '<advisor-notes>',
+] as const;
+
+/** 提取消息正文中的文本片段（兼容字符串与多模态 part 数组） */
+function readMessageTexts(content: unknown): string[] {
+  if (typeof content === 'string') {
+    return [content];
+  }
+  if (!Array.isArray(content)) {
+    return [];
+  }
+  const texts: string[] = [];
+  for (const part of content) {
+    if (!part || typeof part !== 'object') {
+      continue;
+    }
+    const text = (part as { text?: unknown }).text;
+    if (typeof text === 'string') {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+/** 消息是否带已知注入信封前缀（步骤报告/后台结果/旁注） */
+function isInjectedUserContent(content: unknown): boolean {
+  return readMessageTexts(content).some((text) => {
+    const trimmed = text.trimStart();
+    return INJECTED_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+  });
+}
+
+/**
+ * 解析尾部注入区起点：末条为 user，且其前一段是模型产出（assistant/tool）时，
+ * 视为注入区（steering / 唤醒结果 / 步骤报告 / 旁注 / 重定向等追加的 user 消息）。
+ * assistant 后的 user 仅在其携带已知注入信封时判定为注入，避免把真实轮首
+ * user（上一轮以 assistant 收尾）误判为注入并改变断点集合。
+ * 连续注入批次只看尾部连续 user 块，避免把更早的真实 user 轮次误判为注入。
+ * @param messages 消息序列
+ * @returns 尾部连续 user 块的起始下标；非注入形态返回 undefined
+ */
+export function resolveInjectionTailStart(
+  messages: readonly CacheBreakpointMessage[],
+): number | undefined {
+  if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+    return undefined;
+  }
+  let start = messages.length - 1;
+  while (start > 0 && messages[start - 1].role === 'user') {
+    start -= 1;
+  }
+  const before = start > 0 ? messages[start - 1].role : undefined;
+  if (before === 'tool') {
+    return start;
+  }
+  if (before !== 'assistant') {
+    return undefined;
+  }
+  for (let index = start; index < messages.length; index += 1) {
+    if (isInjectedUserContent(messages[index].content)) {
+      return start;
+    }
+  }
+  return undefined;
+}
+
 /**
  * env DISABLE_PROMPT_CACHING 真值（1/true/on/yes）时全局关闭——
  * 第三方 Anthropic 兼容网关不支持 cache_control 时可经此开关降级为普通请求
@@ -84,8 +154,8 @@ export function isCacheControlRejectionError(error: unknown): boolean {
  * 优先级 1 尾部候选：最后一条非 assistant 消息（本轮新 user/tool_result，写入下轮缓存条目）；
  * 优先级 2 最新 decimation 锚点：第 interval 倍数的 user turn 起始消息（达标时入选，长会话稳定锚点）；
  * 优先级 3 stable-prefix 主断点：倒数第二条非 assistant（仅一条时取它本身）；
- *   尾部注入区形态（末条 user 且其前最近非 user 为 tool，steering/hook 逐 step 重注入）下改为
- *   取注入区前最近的边界 user——该位置跨 step 不迁移，滚动命中链不因注入区迁移断裂。
+ *   尾部注入区形态（末条 user 且其前一段为 assistant/tool，steering/步骤报告/唤醒批次逐 step 重注入）下
+ *   改为取注入区前最近的边界 user——该位置跨 step 不迁移，滚动命中链不因注入区迁移断裂。
  * 按优先级去重取前 budget 个后升序输出；assistant 消息永不承载。
  */
 export function selectCacheBreakpointIndexes(
@@ -114,42 +184,36 @@ export function selectCacheBreakpointIndexes(
   }
   // info 尾部候选（本轮新 user/tool_result）
   const tail = nonAssistant[nonAssistant.length - 1];
-  // info 尾部注入区形态判定：末条为 user 且其前最近一条非 user 消息是 tool——
-  // info 轮内注入（steer/后台结果/旁注等）逐 step 重注入并随新工具结果后移的典型形态
-  let injectionTail = false;
-  if (messages[messages.length - 1]?.role === 'user') {
-    for (let i = messages.length - 2; i >= 0; i -= 1) {
-      const role = messages[i].role;
-      if (role === 'user') {
-        continue;
-      }
-      injectionTail = role === 'tool';
-      break;
-    }
-  }
+  // info 尾部注入区形态判定：末条为 user、其前一段是模型产出（assistant/tool）。
+  // info 覆盖 tool 后注入、步骤报告追加在 assistant 后、连续唤醒批次（中间无新 tool 结果）等形态
+  const injectionStart = resolveInjectionTailStart(messages);
   // info 默认 stable-prefix：尾部前第二条非 assistant（仅一条时取它本身）
-  let stablePrefix = nonAssistant.length >= 2 ? nonAssistant[nonAssistant.length - 2] : tail;
-  if (injectionTail) {
-    // info 注入区不变量锚位：跳过尾部 user 连续段与其前 tool/assistant 连续段后的最近一条 user——
-    // info 该位置在注入活跃期内不随工具结果追加而移动，断点条目可跨 step 续命中；
-    // info 默认候选（本 step 新到达的工具结果）必然没有既有条目可命中（字节本 step 才首次出现）
-    let cursor = messages.length - 1;
-    while (cursor >= 0 && messages[cursor].role === 'user') {
-      cursor -= 1;
-    }
+  const defaultStablePrefix = nonAssistant.length >= 2 ? nonAssistant[nonAssistant.length - 2] : tail;
+  let injectionAnchor: number | undefined;
+  if (injectionStart !== undefined) {
+    // info 注入区不变量锚位：跳过注入区与其前 tool/assistant 连续段后的最近一条 user——
+    // info 该位置在注入活跃期内不随工具结果追加或注入批次累加而移动，断点条目可跨 step 续命中；
+    // info 默认候选（本 step 新到达的工具结果/注入消息）必然没有既有条目可命中
+    let cursor = injectionStart - 1;
     while (cursor >= 0 && (messages[cursor].role === 'tool' || messages[cursor].role === 'assistant')) {
       cursor -= 1;
     }
     if (cursor >= 0 && messages[cursor].role === 'user') {
-      stablePrefix = cursor;
+      injectionAnchor = cursor;
     }
   }
   // info 最新 decimation 锚点：已达标 turn 数（向下取整到 interval 倍数）对应的最新一个起始消息
   const reached = userTurnStarts.length - (userTurnStarts.length % interval);
   const anchor = reached >= interval ? userTurnStarts[reached - 1] : undefined;
-  // info 按优先级（尾 > 锚点 > stable-prefix）去重取前 budget 个后升序
+  // info 候选：尾 > decimation 锚点 > 注入区不变量锚位 > 默认 stable-prefix；
+  // info 注入形态同时保留注入锚位与默认前缀，避免真实当前轮 user 或既有锚点被挤出
+  const candidates =
+    injectionAnchor !== undefined
+      ? [tail, anchor, injectionAnchor, defaultStablePrefix]
+      : [tail, anchor, defaultStablePrefix];
+  // info 按优先级去重取前 budget 个后升序
   const picked: number[] = [];
-  for (const idx of [tail, anchor, stablePrefix]) {
+  for (const idx of candidates) {
     if (idx === undefined || picked.includes(idx)) {
       continue;
     }

@@ -1,6 +1,12 @@
 import { t } from '../../../i18n';
 import { useCallback, type MutableRefObject } from 'react';
+import type {
+  BrowserRelayRpcRequest,
+  BrowserRelayRpcResponse,
+} from '../../../../../../../shared/ide/browserRelay';
 import type { ExtensionInstallBrowser } from '../../../../../../../main/utils/downloadBridge/extensionInstall';
+import { NodeIPCServerUrl } from '../../../../../../../main/utils/nodeServer/consts/router';
+import { useRequest } from '../../../../../hooks/useRequest';
 import type { CliIntegrationAction } from '../types';
 import {
   copyIntegrationText,
@@ -32,6 +38,8 @@ export interface UseCliIntegrationExtrasOptions {
 
 /** CLI 扩展操作 */
 export interface CliIntegrationExtras {
+  /** 安装或更新浏览器扩展 */
+  installExtension: () => void;
   /** 准备标准清单 */
   prepareManifest: (browser: ExtensionInstallBrowser) => void;
   /** 复制扩展 ID */
@@ -53,6 +61,39 @@ export const useCliIntegrationExtras = (
   options: UseCliIntegrationExtrasOptions,
 ): CliIntegrationExtras => {
   const { messageRef, mountedRef, refreshRef, setPendingAction } = options;
+  const [, installRelayFetch] = useRequest<
+    BrowserRelayRpcResponse,
+    BrowserRelayRpcRequest
+  >(
+    {
+      url: NodeIPCServerUrl.IdeBrowserRelayRpc,
+      method: 'post',
+      data: { action: 'install' },
+    },
+    { manual: true },
+  );
+
+  /** 安装或更新浏览器扩展（与 IDE 外部调用共用 relay 安装逻辑） */
+  const handleInstallExtension = useCallback(async () => {
+    setPendingAction('install-extension');
+    try {
+      const response = await installRelayFetch({ data: { action: 'install' } });
+      if (response.data.ok) {
+        messageRef.current.success(t('Browser extension installed'));
+        await refreshRef.current();
+      } else {
+        messageRef.current.error(
+          response.data.error || t('Failed to install browser extension'),
+        );
+      }
+    } catch {
+      messageRef.current.error(t('Failed to install browser extension'));
+    } finally {
+      if (mountedRef.current) {
+        setPendingAction(null);
+      }
+    }
+  }, [installRelayFetch, messageRef, mountedRef, refreshRef, setPendingAction]);
 
   /** 准备标准扩展清单 */
   const handlePrepareManifest = useCallback(
@@ -158,6 +199,9 @@ export const useCliIntegrationExtras = (
   );
 
   return {
+    installExtension: () => {
+      void handleInstallExtension();
+    },
     prepareManifest: (browser) => {
       void handlePrepareManifest(browser);
     },

@@ -15,6 +15,7 @@ import {
   type CapabilityToolSession,
 } from './capabilityToolTypes';
 import { createDesktopController } from './computerDesktopSession';
+import { normalizeCapabilityChainArgs } from './capabilityChainArgs';
 
 export {
   COMPUTER_CAPABILITY_DESCRIPTION,
@@ -73,7 +74,7 @@ export function createComputerCapabilityTool(
     parameters: COMPUTER_CAPABILITY_PARAMETERS,
     invoke: async (params: unknown, signal?: AbortSignal) => {
       const prelude = await ensurePrelude();
-      const result = await prelude.invoke(params, {
+      const result = await prelude.invoke(normalizeCapabilityChainArgs(params), {
         session,
         toolCallId: 'computer',
         signal,

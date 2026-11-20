@@ -37,7 +37,17 @@
     }
     /** 处理解密后的业务帧 */
     function handleMessage(message) {
-      if (!message || message.type !== 'submitResult') {
+      if (!message) {
+        return;
+      }
+      if (message.type === 'reload') {
+        var api = global.chrome || global.browser;
+        if (api && api.runtime && typeof api.runtime.reload === 'function') {
+          api.runtime.reload();
+        }
+        return;
+      }
+      if (message.type !== 'submitResult') {
         return;
       }
       var entry = pending.get(message.requestId);

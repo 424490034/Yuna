@@ -187,4 +187,24 @@ describe('WebSearchService 配置解析', () => {
     const config = await resolveEngineConfig();
     expect(config.timeoutMs).toBe(90_000);
   });
+
+  it('部分源失败时仍返回成功结果并上报失败源详情', async () => {
+    mockGetConfig.mockResolvedValue(makeStoreConfig([makeProvider('deepseek', 'search', 'store-key')]));
+    fetchMock.mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('deepseek')) {
+        return Promise.resolve(new Response('upstream error', { status: 500 }));
+      }
+      return Promise.resolve(
+        new Response('<a class="result__a" href="https://example.com/free">Free</a>', { status: 200 }),
+      );
+    });
+
+    const response = await webSearchService.searchKeywords({ keywords: ['partial failure'] });
+
+    expect(response.results.length).toBeGreaterThan(0);
+    expect(response.providerId).toBe('duckduckgo');
+    expect(response.failures?.some((failure) => failure.providerId === 'deepseek')).toBe(true);
+    expect(response.failures?.every((failure) => failure.message.length > 0)).toBe(true);
+  });
 });

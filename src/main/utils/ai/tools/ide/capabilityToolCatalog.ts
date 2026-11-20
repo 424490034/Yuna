@@ -20,6 +20,9 @@ export const BROWSER_CAPABILITY_DESCRIPTION = [
 /** 外置浏览器动作枚举（与能力执行面动作集合严格一致） */
 export const BROWSER_CAPABILITY_ACTIONS = ['open', 'close', 'run', 'call', 'tabs', 'targets', 'console', 'errors'] as const;
 
+/** 外置浏览器后端关键字（其余 app 取值按 CDP 端点 URL 或可执行文件路径解释） */
+export const BROWSER_APP_KEYWORDS = ['relay', 'tern', 'webkit', 'chromium', 'own', 'auto'] as const;
+
 /** 外置浏览器参数 wire schema */
 export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
   type: 'object',
@@ -38,17 +41,19 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
       description: 'URL to open (action=open).',
     },
     app: {
-      type: 'object',
-      description: 'Application mode: launch a specific browser, attach to an existing CDP endpoint, or drive the user browser via relay.',
-      properties: {
-        path: { type: 'string', description: 'Browser or Electron executable to launch.' },
-        cdp_url: { type: 'string', description: 'Existing CDP endpoint to attach to.' },
-        relay: { type: 'boolean', description: 'Drive the user own Chrome through the relay bridge.' },
-        tern: { type: 'boolean', description: 'Force or opt out of the picture-in-picture surface.' },
-        args: { type: 'array', items: { type: 'string' }, description: 'Extra CLI args for the launched browser.' },
-        target: { type: 'string', description: 'Substring used to pick a window of the attached browser.' },
-      },
-      additionalProperties: false,
+      type: 'string',
+      description:
+        'Browser to drive: "relay" (the user\'s Chrome through the relay), "tern" (Tern picture-in-picture), "webkit", "chromium" (managed), "own" (Yuna\'s own browser: WebKit if installed, else Chromium), "auto" (default choice without the relay), a CDP endpoint URL to attach to, or an executable path to spawn.',
+    },
+    argv: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Extra CLI args when app is an executable path.',
+    },
+    target: {
+      type: 'string',
+      description:
+        'URL/title substring picking the page to drive; inside Tern, adopts the user\'s browser block (or its id).',
     },
     viewport: {
       type: 'object',
@@ -88,13 +93,9 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
       type: 'string',
       description: 'Tab user agent override.',
     },
-    ignore_https_errors: {
+    insecure: {
       type: 'boolean',
       description: 'Ignore invalid HTTPS certificates.',
-    },
-    allow_file_access: {
-      type: 'boolean',
-      description: 'Allow file URLs to read local files.',
     },
     persist: {
       type: 'boolean',
@@ -102,14 +103,16 @@ export const BROWSER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method call chain (action=call). Each item is { method, args }. args is optional and defaults to []; pass [] for zero-argument methods.',
+      minItems: 1,
+      description: 'Method call chain (action=call). Each item is { method, args }; pass [] for zero-argument methods.',
       items: {
         type: 'object',
         properties: {
           method: { type: 'string' },
           args: { type: 'array', items: {} },
         },
-        required: ['method'],
+        required: ['method', 'args'],
+        additionalProperties: false,
       },
     },
     level: {
@@ -171,14 +174,17 @@ export const COMPUTER_CAPABILITY_PARAMETERS: Record<string, unknown> = {
     },
     chain: {
       type: 'array',
-      description: 'Method chain (action=call). Each item is { method, args }. args is optional and defaults to []. At most two steps (one handle hop).',
+      minItems: 1,
+      maxItems: 2,
+      description: 'Method chain (action=call). Each item is { method, args }; pass [] for zero-argument methods. At most two steps (one handle hop).',
       items: {
         type: 'object',
         properties: {
           method: { type: 'string' },
           args: { type: 'array', items: {} },
         },
-        required: ['method'],
+        required: ['method', 'args'],
+        additionalProperties: false,
       },
     },
     code: { type: 'string', description: 'Desktop script source (action=run).' },
