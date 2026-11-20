@@ -1,0 +1,130 @@
+/**
+ * 七期能力设置面板：分区字段编辑、保存、重置与恢复默认。
+ */
+
+import { useCallback } from 'react';
+import { useI18n } from '../../i18n';
+import { usePhase7Settings } from '../../../../../../../src/hooks/usePhase7Settings';
+import type { Phase7SettingValue } from '../../../../../../../src/services/phase7SettingsModel';
+import { SettingsPhase7Field } from './SettingsPhase7Field';
+
+/** 七期能力设置面板 */
+export function SettingsPhase7Panel() {
+  // 国际化翻译函数
+  const { t } = useI18n();
+  // 七期设置表单状态与操作
+  const {
+    sections,
+    values,
+    errors,
+    dirty,
+    loading,
+    saving,
+    loadError,
+    saveError,
+    lastSaveSucceeded,
+    save,
+    reset,
+    resetToDefaults,
+    setValue,
+  } = usePhase7Settings({ auto: true });
+  // 加载或保存期间禁用全部操作
+  const busy = loading || saving;
+
+  /** 同步单个字段值 */
+  const handleValueChange = useCallback(
+    (path: string, value: Phase7SettingValue) => {
+      setValue(path, value);
+    },
+    [setValue],
+  );
+
+  /** 提交保存 */
+  const handleSave = useCallback(() => {
+    void save();
+  }, [save]);
+
+  /** 恢复到最近一次基线 */
+  const handleReset = useCallback(() => {
+    reset();
+  }, [reset]);
+
+  /** 恢复安全默认值 */
+  const handleRestoreDefaults = useCallback(() => {
+    resetToDefaults();
+  }, [resetToDefaults]);
+
+  return (
+    <div className="ref-settings-panel">
+      <div className="ref-settings-agent-card">
+        <div className="ref-settings-agent-card-row">
+          <div className="ref-settings-agent-card-title">{t('settings.phase7.title')}</div>
+          <div className="ref-settings-agent-card-row">
+            <button
+              type="button"
+              className="ref-settings-agent-new-btn"
+              disabled={busy || !dirty}
+              onClick={handleSave}
+            >
+              {saving ? t('settings.phase7.loading') : t('settings.phase7.save')}
+            </button>
+            <button
+              type="button"
+              className="ref-settings-agent-new-btn"
+              disabled={busy || !dirty}
+              onClick={handleReset}
+            >
+              {t('settings.phase7.reset')}
+            </button>
+            <button
+              type="button"
+              className="ref-settings-agent-new-btn"
+              disabled={busy}
+              onClick={handleRestoreDefaults}
+            >
+              {t('settings.phase7.restore')}
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <p className="ref-settings-field-hint ref-settings-a-row-top16" role="status">
+            {t('settings.phase7.loading')}
+          </p>
+        ) : null}
+        {lastSaveSucceeded && !dirty ? (
+          <div className="ref-settings-plugins-inline-notice ref-settings-a-row-top16" role="status">
+            {t('settings.phase7.saved')}
+          </div>
+        ) : null}
+        {loadError ? (
+          <div className="ref-settings-plugins-inline-error ref-settings-a-row-top16" role="alert">
+            {t('settings.phase7.failed')}: {loadError}
+          </div>
+        ) : null}
+        {saveError ? (
+          <div className="ref-settings-plugins-inline-error ref-settings-a-row-top16" role="alert">
+            {t('settings.phase7.failed')}: {saveError}
+          </div>
+        ) : null}
+      </div>
+
+      {sections.map((section) => (
+        <div key={section.key} className="ref-settings-agent-card">
+          <div className="ref-settings-agent-card-title">{section.label}</div>
+          <p className="ref-settings-agent-card-desc">{section.description}</p>
+          {section.fields.map((field) => (
+            <SettingsPhase7Field
+              key={field.path}
+              field={field}
+              value={values[field.path]}
+              error={errors[field.path]}
+              disabled={busy}
+              onValueChange={handleValueChange}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
