@@ -121,6 +121,7 @@ describe('predictServiceCore daemon 模式启停', () => {
     /** 停止结果 */
     const stopped = await service.stop();
     expect(stopped.ok).toBe(true);
+    if (!stopped.ok) return;
     expect(stopped.status.mode).toBe('stopped');
     expect(stopped.status.endpoint).toBeNull();
 

@@ -62,7 +62,11 @@ export class ProToolJobStore {
     const completion = new Promise<ProToolJobSnapshot | null>((resolve) => {
       resolveCompletion = resolve;
     });
-    const rejected = preparation.accepted ? null : preparation;
+    // 先按接受状态取值，避免联合类型在快照对象里失去收窄
+    const timeoutMs = preparation.accepted ? preparation.request.timeoutMs : preparation.timeoutMs;
+    const maxOutputBytes = preparation.accepted ? preparation.request.maxOutputBytes : preparation.maxOutputBytes;
+    const summary = preparation.accepted ? preparation.request.summary : preparation.summary;
+    const preparedRequest = preparation.accepted ? preparation.request : null;
     return {
       snapshot: {
         id: randomUUID(),
@@ -71,16 +75,16 @@ export class ProToolJobStore {
         submittedAt: Date.now(),
         startedAt: null,
         finishedAt: null,
-        timeoutMs: rejected ? rejected.timeoutMs : preparation.request.timeoutMs,
-        maxOutputBytes: rejected ? rejected.maxOutputBytes : preparation.request.maxOutputBytes,
-        request: rejected ? rejected.summary : preparation.request.summary,
+        timeoutMs,
+        maxOutputBytes,
+        request: summary,
         result: null,
         failure: null,
       },
       controller: new AbortController(),
       completion,
       resolveCompletion,
-      request: preparation.accepted ? preparation.request : null,
+      request: preparedRequest,
       settled: false,
     };
   }
