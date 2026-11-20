@@ -4,7 +4,7 @@
 
 import { NodeIPCServerUrl } from '../../consts/router';
 import type { LogicFuncProps } from '../../router';
-import { dispatchPhase7Runtime } from './phase7Runtime/core';
+import { dispatchPhase7RuntimeWithGate } from './phase7Runtime/gatedDispatch';
 import { isRecord } from './phase7Runtime/support';
 import type {
   Phase7RuntimeRequest,
@@ -27,7 +27,7 @@ export default async function phase7RuntimeRpc(props: Props): Promise<IdePhase7R
   if (!isRecord(body)) {
     return { ok: false, code: 'invalid-request', error: 'request body must be an object' };
   }
-  return dispatchPhase7Runtime({
+  return dispatchPhase7RuntimeWithGate({
     domain: body.domain,
     action: body.action,
     payload: body.payload,
