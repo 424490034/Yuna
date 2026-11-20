@@ -107,6 +107,7 @@
     "omp:c8": "tsx scripts/omp-c8/collect.ts",
     "omp:phase7:probe": "tsx scripts/omp-phase7/cli.ts",
     "omp:phase7:acceptance": "tsx scripts/omp-phase7/acceptance-cli.ts",
+    "omp:phase7:residuals": "tsx scripts/omp-phase7/residual-closure-cli.ts",
     "omp:phase7:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p scripts/omp-phase7/tsconfig.json",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
