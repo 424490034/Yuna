@@ -15,9 +15,11 @@ import type {
   OvnfsTaskRegistryStatusResult,
 } from './ovnfsTaskRegistryTypes';
 import { selectOvnfsWorkspaceBackend } from './ovnfsWorkspaceBackendCore';
+import type { OvnfsTaskServiceReserveResult } from './ovnfsTaskServiceCore';
 import {
   buildPrepareFailure,
   buildPrepareSuccess,
+  buildTaskServiceFailure,
   type OvnfsFacadeContext,
 } from './ovnfsServiceFacadeSupport';
 import type {
@@ -41,6 +43,23 @@ export async function prepareFacadeTask(
 ): Promise<OvnfsFacadePrepareResult> {
   // 所有者元数据
   const owner = input.owner ?? { id: input.taskId.trim() };
+  // 后端选择结果，用于判断是否需要预留 OVNFS 服务
+  const selection = selectOvnfsWorkspaceBackend({
+    policy: input.policy,
+    ovnfsAvailable: input.ovnfsAvailable,
+    worktreeAvailable: input.worktreeAvailable,
+  });
+  // 任务级 OVNFS 服务预留结果
+  let reservation: OvnfsTaskServiceReserveResult | undefined;
+  if (selection.ok && selection.backend === 'ovnfs') {
+    reservation = context.taskServices.reserve({
+      taskId: input.taskId,
+      preferred: input.service,
+    });
+    if (!reservation.ok) {
+      return buildTaskServiceFailure(reservation.code, reservation.reason, selection);
+    }
+  }
   // 注册表准备入参
   const prepare: OvnfsTaskRegistryPrepareInput = {
     mainRoot: input.mainRoot,
@@ -48,14 +67,18 @@ export async function prepareFacadeTask(
     ovnfsAvailable: input.ovnfsAvailable,
     worktreeAvailable: input.worktreeAvailable,
     worktree: input.worktree,
-    service: input.service,
+    service: reservation?.service ?? input.service,
     virtualRoot: input.virtualRoot,
     mountId: input.mountId,
     list: input.list,
   };
   // 注册表获取结果
   const result = await context.registry.acquire({ taskId: input.taskId, owner, prepare });
-  if (!result.ok) return buildPrepareFailure(result);
+  if (!result.ok) {
+    if (reservation !== undefined) context.taskServices.cancel(input.taskId);
+    return buildPrepareFailure(result);
+  }
+  if (reservation !== undefined) context.taskServices.commit(result.entry.taskId);
   context.handles.set(result.entry.taskId, result.entry.handle);
   return buildPrepareSuccess(result.entry, result.prepared);
 }
@@ -103,7 +126,10 @@ export async function releaseFacadeTask(
   const taskId = input.taskId.trim();
   // 注册表释放结果
   const result = await context.registry.release({ ...input, taskId });
-  if (result.ok) context.handles.delete(taskId);
+  if (result.ok) {
+    context.handles.delete(taskId);
+    context.taskServices.release(taskId);
+  }
   return result;
 }
 
@@ -121,7 +147,10 @@ export async function cleanupAllFacadeTasks(
   // 注册表全量清理结果
   const result = await context.registry.cleanupAll(input);
   for (const item of result.results) {
-    if (item.ok) context.handles.delete(item.taskId);
+    if (item.ok) {
+      context.handles.delete(item.taskId);
+      context.taskServices.release(item.taskId);
+    }
   }
   return result;
 }
@@ -154,6 +183,7 @@ export function readFacadeBackendStatus(
     fallback: selection.fallback,
     message: selection.message,
     ovnfsEnabled: policy.enabled,
+    maxOvnfsTasks: context.taskServices.limit(),
     activeTasks: snapshot.active.length,
     releasedTasks: snapshot.released.length,
     worktreeTasks: snapshot.active.filter((task) => task.backend === 'worktree').length,

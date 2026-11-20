@@ -5,6 +5,7 @@
  * 准备、状态、列表、读写、释放、全量清理与后端状态。
  */
 import { createOvnfsTaskRegistry } from './ovnfsTaskRegistryCore';
+import { createOvnfsTaskServiceCore } from './ovnfsTaskServiceCore';
 import {
   createFacadeList,
   readFacadeTask,
@@ -37,6 +38,7 @@ export type {
   OvnfsFacadeWorkspaceListInput,
   OvnfsFacadeWriteInput,
   OvnfsServiceFacade,
+  OvnfsServiceFacadeErrorCode,
   OvnfsServiceFacadeOptions,
 } from './ovnfsServiceFacadeTypes';
 
@@ -60,8 +62,13 @@ export function createOvnfsServiceFacade(
   });
   // 任务工作区句柄映射
   const handles = new Map<string, OvnfsTaskWorkspaceHandle>();
+  // 任务级 OVNFS 服务分配器
+  const taskServices = createOvnfsTaskServiceCore({
+    maxOvnfsTasks: options.maxOvnfsTasks,
+    factory: options.serviceFactory,
+  });
   // 门面运行上下文
-  const context: OvnfsFacadeContext = { registry, handles };
+  const context: OvnfsFacadeContext = { registry, handles, taskServices };
   return {
     prepare: (input) => prepareFacadeTask(input, context),
     status: (taskId) => statusFacadeTask(taskId, context),
