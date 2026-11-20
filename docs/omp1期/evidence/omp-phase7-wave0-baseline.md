@@ -1,8 +1,8 @@
 # 七期 Wave 0 基线报告
 
-- 生成时间：2026-11-20T01:25:23.134Z
+- 生成时间：2026-11-20T02:00:37.120Z
 - 分支：port/omp-phase7
-- 提交：890e8b562
+- 提交：5e689db84
 - 外部源码：已验证 (887509b77e)
 
 ## 1. 结论
@@ -89,7 +89,7 @@
 | phase7:WS-76 | phase7-workflow | Graph/Stream/Live/Vibe/Widgets | cli | planned | 否 | 无 |
 | phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | partial | 否 | 无 |
 | phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | partial | 否 | 无 |
-| phase7:WS-79 | phase7-workflow | 对等验收与收口 | core | planned | 否 | 无 |
+| phase7:WS-79 | phase7-workflow | 对等验收与收口 | core | partial | 否 | 无 |
 
 ## 4. 残余登记
 
@@ -161,4 +161,4 @@
 - phase7:WS-76 (planned)：manifest 标记为 planned
 - phase7:WS-77 (partial)：manifest 标记为 partial
 - phase7:WS-78 (partial)：manifest 标记为 partial
-- phase7:WS-79 (planned)：manifest 标记为 planned
+- phase7:WS-79 (partial)：manifest 标记为 partial
