@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T03:01:58.057Z",
+  "generatedAt": "2026-11-20T03:39:20.092Z",
   "git": {
-    "commit": "2effa6e45",
+    "commit": "2dde1018c",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -1576,7 +1576,9 @@
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitUpdateCore.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerService.test.ts",
         "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitInstallerServiceGuard.test.ts",
-        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts"
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/webkitActions.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserWebkitEnsureInstallCore.test.ts",
+        "src/main/utils/aiRuntime/ide/browser/__tests__/browserEngineEnsureAdapter.webkitInstall.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1646,7 +1648,9 @@
         "src/main/utils/aiRuntime/ide/launch/__tests__/terminalLaunchServiceLifecycle.test.ts",
         "src/main/utils/aiRuntime/ide/launch/__tests__/terminalPtyService.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/downloadsActions.test.ts",
-        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchWrite.test.ts"
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchWrite.test.ts",
+        "src/main/utils/terminalSession/__tests__/terminalSessionPtyBridgeCore.test.ts",
+        "src/main/utils/terminalSession/__tests__/terminalSessionPtyFactoryIntegration.test.ts"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
@@ -1761,6 +1765,8 @@
         "scripts/omp-phase7/__tests__/acceptance.test.ts",
         "scripts/omp-phase7/__tests__/residual-closure.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+        "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
+        "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
         "docs/omp1期/evidence/omp-phase7-acceptance.json",
         "docs/omp1期/evidence/omp-phase7-residual-closure.json"
       ],
