@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T06:10:03.733Z",
+  "generatedAt": "2026-11-20T06:28:18.114Z",
   "git": {
-    "commit": "914fb9cb1",
+    "commit": "5e5fdf73b",
     "branch": "port/omp-phase7"
   },
   "rootName": "omp-phase7",
@@ -482,6 +482,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -496,7 +499,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 32/32",
+        "证据可用 35/35",
         "负责单元状态: partial:2"
       ]
     },
@@ -542,6 +545,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -556,7 +562,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 16/16",
+        "证据可用 19/19",
         "负责单元状态: implemented:1, partial:1"
       ]
     },
@@ -587,6 +593,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -601,7 +610,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -667,6 +676,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -681,7 +693,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 32/32",
+        "证据可用 35/35",
         "负责单元状态: partial:2"
       ]
     },
@@ -712,6 +724,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -726,7 +741,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -757,6 +772,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -771,7 +789,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -802,6 +820,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -816,7 +837,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -847,6 +868,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -861,7 +885,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -903,6 +927,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -917,7 +944,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: planned:1, partial:1"
       ]
     },
@@ -948,6 +975,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -962,7 +992,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -993,6 +1023,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -1007,7 +1040,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -1038,6 +1071,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -1052,7 +1088,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     },
@@ -1083,6 +1119,9 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+            "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
             "docs/omp1期/evidence/omp-phase7-acceptance.json",
             "docs/omp1期/evidence/omp-phase7-residual-closure.json"
           ],
@@ -1097,7 +1136,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 15/15",
+        "证据可用 18/18",
         "负责单元状态: partial:1"
       ]
     }
