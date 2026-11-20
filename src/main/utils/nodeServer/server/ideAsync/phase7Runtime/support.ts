@@ -52,6 +52,33 @@ export function readOptionalBoolean(
   return value;
 }
 
+/** 读取必填布尔值（缺失即失败） */
+export function readRequiredBoolean(
+  payload: Record<string, unknown>,
+  key: string,
+): boolean {
+  const value = readOptionalBoolean(payload, key);
+  if (value === undefined) {
+    throw new Phase7RuntimeDomainError('invalid-payload', `${key} is required`);
+  }
+  return value;
+}
+
+/** 读取可选字符串数组（缺失返回 undefined，非法元素即失败） */
+export function readStringArray(
+  payload: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = payload[key];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new Phase7RuntimeDomainError('invalid-payload', `${key} must be a string array`);
+  }
+  return [...(value as string[])];
+}
+
 /** 读取可选数字并夹取到区间 */
 export function readBoundedNumber(
   payload: Record<string, unknown>,
