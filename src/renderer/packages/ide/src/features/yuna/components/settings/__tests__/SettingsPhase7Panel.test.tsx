@@ -186,7 +186,7 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getByText('不能大于 1000')).toBeInTheDocument();
 	});
 
-	it('展开运行时工具后挂载三个运行卡片', () => {
+	it('展开运行时工具后挂载运行卡片', () => {
 		renderPanel(createState());
 		fireEvent.click(screen.getByRole('button', { name: '展开' }));
 		expect(screen.getByText('沙箱执行')).toBeInTheDocument();
@@ -195,5 +195,8 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getByText('下载队列')).toBeInTheDocument();
 		expect(screen.getByText('Spotlight 搜索')).toBeInTheDocument();
 		expect(screen.getByText('OVNFS 工作区')).toBeInTheDocument();
+		expect(screen.getAllByText('本地预测').length).toBeGreaterThan(1);
+		expect(screen.getAllByText('专业工具').length).toBeGreaterThan(1);
+		expect(screen.getByText('WebKit 安装与更新')).toBeInTheDocument();
 	});
 });

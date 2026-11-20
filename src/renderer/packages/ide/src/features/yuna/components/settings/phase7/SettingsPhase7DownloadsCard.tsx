@@ -7,19 +7,11 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Phase7CapabilitySettings } from '../../../../../../../../../shared/ide/capabilityPhase7Settings';
 import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
-
-/** 下载任务快照 */
-interface DownloadsTask {
-	id: string;
-	url: string;
-	destPath: string;
-	status: string;
-	receivedBytes: number;
-	totalBytes: number | null;
-	error?: string | null;
-	resumed?: boolean;
-	failure?: { code?: string; message?: string } | null;
-}
+import {
+	DownloadsField,
+	DownloadsTaskItem,
+	type DownloadsTask,
+} from './SettingsPhase7DownloadsFields';
 
 /** 下载状态响应 */
 interface DownloadsStatusResponse {
@@ -34,86 +26,7 @@ interface SettingsPhase7DownloadsCardProps {
 	settings: Phase7CapabilitySettings;
 }
 
-/** 字段入参 */
-interface DownloadsFieldProps {
-	id: string;
-	label: string;
-	value: string | number;
-	type?: 'text' | 'number';
-	onChange: (value: string) => void;
-}
-
-/** 任务行入参 */
-interface DownloadsTaskItemProps {
-	task: DownloadsTask;
-	loading: boolean;
-	onCancel?: (id: string) => void;
-}
-
-/** 读取任务错误说明 */
-function readTaskError(task: DownloadsTask): string {
-	if (task.error) {
-		return task.error;
-	}
-	return task.failure?.message ?? '';
-}
-
-/** 格式化任务字节进度 */
-function formatTaskBytes(task: DownloadsTask): string {
-	/** 总字节数文案 */
-	const total = task.totalBytes === null ? '未知' : String(task.totalBytes);
-	return `已接收 ${task.receivedBytes} / ${total} 字节`;
-}
-
-/** 渲染通用输入字段 */
-function DownloadsField({ id, label, value, type = 'text', onChange }: DownloadsFieldProps) {
-	return (
-		<div className="ref-settings-field">
-			<label className="ref-settings-git-label" htmlFor={id}>
-				{label}
-			</label>
-			<input
-				id={id}
-				className="ref-settings-a-input-full"
-				aria-label={label}
-				type={type}
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-			/>
-		</div>
-	);
-}
-
-/** 渲染单个下载任务 */
-function DownloadsTaskItem({ task, loading, onCancel }: DownloadsTaskItemProps) {
-	/** 任务错误说明 */
-	const taskError = readTaskError(task);
-	return (
-		<div className="ref-settings-field">
-			<div className="ref-settings-field-row">
-				<span className="ref-settings-git-label">{task.id}</span>
-				<span className="ref-settings-field-hint">{task.status}</span>
-			</div>
-			<p className="ref-settings-field-hint">{task.url}</p>
-			<p className="ref-settings-field-hint">{task.destPath}</p>
-			<p className="ref-settings-field-hint">{formatTaskBytes(task)}</p>
-			{task.resumed ? <p className="ref-settings-field-hint">断点续传</p> : null}
-			{taskError ? <p className="ref-settings-field-hint">{taskError}</p> : null}
-			{onCancel ? (
-				<button
-					type="button"
-					className="ref-settings-agent-new-btn"
-					disabled={loading}
-					onClick={() => onCancel(task.id)}
-				>
-					取消
-				</button>
-			) : null}
-		</div>
-	);
-}
-
-/** 七期下载队列卡片 */
+/** 渲染下载队列卡片 */
 export function SettingsPhase7DownloadsCard({ settings }: SettingsPhase7DownloadsCardProps) {
 	/** 下载地址输入 */
 	const [url, setUrl] = useState('');

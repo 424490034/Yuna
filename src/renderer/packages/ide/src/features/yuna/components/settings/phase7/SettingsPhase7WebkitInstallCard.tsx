@@ -7,6 +7,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Phase7CapabilitySettings } from '../../../../../../../../../shared/ide/capabilityPhase7Settings';
 import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import {
+	WebkitInstallField,
+	WebkitInstallToggle,
+} from './SettingsPhase7WebkitInstallFields';
 
 /** 卡片属性 */
 interface SettingsPhase7WebkitInstallCardProps {
@@ -14,67 +18,7 @@ interface SettingsPhase7WebkitInstallCardProps {
 	settings: Phase7CapabilitySettings;
 }
 
-/** 输入字段属性 */
-interface WebkitInstallFieldProps {
-	/** 字段标识 */
-	id: string;
-	/** 字段标签 */
-	label: string;
-	/** 字段值 */
-	value: string;
-	/** 变更回调 */
-	onChange: (value: string) => void;
-}
-
-/** 开关属性 */
-interface WebkitInstallToggleProps {
-	/** 开关标签 */
-	label: string;
-	/** 是否开启 */
-	checked: boolean;
-	/** 变更回调 */
-	onChange: (checked: boolean) => void;
-}
-
-/** 渲染文本输入字段 */
-function WebkitInstallField({ id, label, value, onChange }: WebkitInstallFieldProps) {
-	return (
-		<div className="ref-settings-field">
-			<label className="ref-settings-git-label" htmlFor={id}>
-				{label}
-			</label>
-			<input
-				id={id}
-				className="ref-settings-a-input-full"
-				aria-label={label}
-				type="text"
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-			/>
-		</div>
-	);
-}
-
-/** 渲染布尔开关 */
-function WebkitInstallToggle({ label, checked, onChange }: WebkitInstallToggleProps) {
-	return (
-		<div className="ref-settings-field ref-settings-field--toggle">
-			<span>{label}</span>
-			<button
-				type="button"
-				className={`ref-settings-toggle ${checked ? 'is-on' : ''}`}
-				role="switch"
-				aria-label={label}
-				aria-checked={checked}
-				onClick={() => onChange(!checked)}
-			>
-				<span className="ref-settings-toggle-knob" />
-			</button>
-		</div>
-	);
-}
-
-/** 七期 WebKit 安装与更新卡片 */
+/** 渲染 WebKit 安装与更新卡片 */
 export function SettingsPhase7WebkitInstallCard({ settings }: SettingsPhase7WebkitInstallCardProps) {
 	/** 安装目录输入 */
 	const [installDir, setInstallDir] = useState('');
@@ -110,7 +54,8 @@ export function SettingsPhase7WebkitInstallCard({ settings }: SettingsPhase7Webk
 	const updateDisabled =
 		loading || trimmedInstallDir.length === 0 || trimmedSourceDir.length === 0;
 	/** 回滚按钮是否禁用 */
-	const rollbackDisabled = loading || trimmedInstallDir.length === 0;
+	const rollbackDisabled =
+		loading || trimmedInstallDir.length === 0 || trimmedSourceDir.length === 0;
 	/** 刷新按钮是否禁用 */
 	const refreshDisabled = loading;
 

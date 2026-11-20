@@ -103,16 +103,17 @@ describe('SettingsPhase7WebkitInstallCard 状态', () => {
 		expect(screen.getByRole('button', { name: '刷新状态' })).toBeEnabled();
 	});
 
-	it('只填写安装目录时回滚可用，补全来源目录后安装与更新可用', () => {
+	it('只填写安装目录时全部操作禁用，补全来源目录后安装、更新与回滚可用', () => {
 		renderCard(createState());
 		fireEvent.change(screen.getByLabelText('安装目录'), { target: { value: '/opt/webkit' } });
-		expect(screen.getByRole('button', { name: '回滚' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: '回滚' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: '安装' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: '更新' })).toBeDisabled();
 
 		fireEvent.change(screen.getByLabelText('来源目录'), { target: { value: '/src/webkit' } });
 		expect(screen.getByRole('button', { name: '安装' })).toBeEnabled();
 		expect(screen.getByRole('button', { name: '更新' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: '回滚' })).toBeEnabled();
 	});
 
 	it('加载时展示执行中并禁用全部按钮', () => {
