@@ -10,6 +10,9 @@ import { SettingsPhase7Field } from './SettingsPhase7Field';
 import { SettingsPhase7EvalCard } from './phase7/SettingsPhase7EvalCard';
 import { SettingsPhase7TinyCard } from './phase7/SettingsPhase7TinyCard';
 import { SettingsPhase7WebkitCard } from './phase7/SettingsPhase7WebkitCard';
+import { SettingsPhase7DownloadsCard } from './phase7/SettingsPhase7DownloadsCard';
+import { SettingsPhase7SpotlightCard } from './phase7/SettingsPhase7SpotlightCard';
+import { SettingsPhase7OvnfsCard } from './phase7/SettingsPhase7OvnfsCard';
 
 /** 七期能力设置面板 */
 export function SettingsPhase7Panel() {
@@ -141,6 +144,9 @@ export function SettingsPhase7Panel() {
           <SettingsPhase7EvalCard settings={normalized} />
           <SettingsPhase7TinyCard />
           <SettingsPhase7WebkitCard />
+          <SettingsPhase7DownloadsCard settings={normalized} />
+          <SettingsPhase7SpotlightCard settings={normalized} />
+          <SettingsPhase7OvnfsCard />
         </>
       ) : null}
 

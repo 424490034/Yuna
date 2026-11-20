@@ -70,7 +70,7 @@ function buildEntryKey(entry: TinyCacheEntry): string {
 /** 七期 Tiny 模型缓存卡 */
 export function SettingsPhase7TinyCard() {
   // 列表数据与动作状态
-  const { data, error, loading, refresh, run } = usePhase7Runtime<TinyCacheResponse>({
+  const { data, error, loading, run } = usePhase7Runtime<TinyCacheResponse>({
     domain: 'tiny',
     action: 'list',
     auto: true,
@@ -84,8 +84,8 @@ export function SettingsPhase7TinyCard() {
 
   /** 刷新缓存列表 */
   const handleRefresh = useCallback(() => {
-    void refresh();
-  }, [refresh]);
+    void run('list');
+  }, [run]);
 
   /** 进入删除二次确认 */
   const handleRequestDelete = useCallback((entry: TinyCacheEntry) => {
@@ -110,10 +110,10 @@ export function SettingsPhase7TinyCard() {
       if (!result.ok) {
         return;
       }
-      await refresh();
+      await run('list');
       setDeleteSucceeded(true);
     },
-    [refresh, run],
+    [run],
   );
 
   return (

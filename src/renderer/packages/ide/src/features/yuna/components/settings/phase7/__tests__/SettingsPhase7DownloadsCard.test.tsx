@@ -135,11 +135,11 @@ describe('SettingsPhase7DownloadsCard 状态', () => {
 	});
 
 	it('无任务时展示空态并支持刷新队列', () => {
-		const refresh = jest.fn(async () => ({ ok: true as const, data: createResponse() }));
-		renderCard(createState({ refresh }));
+		const run = jest.fn(async () => ({ ok: true as const, data: createResponse() }));
+		renderCard(createState({ run }));
 		expect(screen.getByText('暂无下载任务')).toBeInTheDocument();
 		fireEvent.click(screen.getByRole('button', { name: '刷新队列' }));
-		expect(refresh).toHaveBeenCalledTimes(1);
+		expect(run).toHaveBeenCalledWith('status', {});
 	});
 
 	it('失败时展示 RPC 错误提示', () => {
@@ -156,11 +156,12 @@ describe('SettingsPhase7DownloadsCard 状态', () => {
 
 describe('SettingsPhase7DownloadsCard 开始下载', () => {
 	it('携带输入与设置默认值调用 start 并刷新队列', async () => {
-		/** start 调用 */
-		const run = jest.fn(async () => ({ ok: true as const, data: createResponse() }));
-		/** 刷新调用 */
-		const refresh = jest.fn(async () => ({ ok: true as const, data: createResponse() }));
-		renderCard(createState({ run, refresh }));
+		/** start 与刷新调用（返回自定义根目录） */
+		const run = jest.fn(async () => ({
+			ok: true as const,
+			data: createResponse({ rootDir: '/tmp/custom' }),
+		}));
+		renderCard(createState({ run }));
 
 		fireEvent.change(screen.getByLabelText('下载地址'), {
 			target: { value: 'https://example.com/file.bin' },
@@ -182,7 +183,9 @@ describe('SettingsPhase7DownloadsCard 开始下载', () => {
 				timeoutMs: 5000,
 			}),
 		);
-		await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+		await waitFor(() =>
+			expect(run).toHaveBeenCalledWith('status', { rootDir: '/tmp/custom' }),
+		);
 		expect(await screen.findByText('已开始下载')).toBeInTheDocument();
 	});
 
@@ -240,11 +243,9 @@ describe('SettingsPhase7DownloadsCard 任务', () => {
 			active: [active],
 			history: [history],
 		});
-		/** 取消调用 */
+		/** 取消与刷新调用 */
 		const run = jest.fn(async () => ({ ok: true as const, data: response }));
-		/** 刷新调用 */
-		const refresh = jest.fn(async () => ({ ok: true as const, data: response }));
-		renderCard(createState({ data: response, result: { ok: true, data: response }, run, refresh }));
+		renderCard(createState({ data: response, result: { ok: true, data: response }, run }));
 
 		expect(screen.getByText('active-1')).toBeInTheDocument();
 		expect(screen.getByText('https://example.com/file.bin')).toBeInTheDocument();
@@ -258,6 +259,6 @@ describe('SettingsPhase7DownloadsCard 任务', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: '取消' }));
 		await waitFor(() => expect(run).toHaveBeenCalledWith('cancel', { id: 'active-1' }));
-		await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(run).toHaveBeenCalledWith('status', {}));
 	});
 });

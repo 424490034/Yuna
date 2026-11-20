@@ -192,5 +192,8 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getByText('沙箱执行')).toBeInTheDocument();
 		expect(screen.getAllByText('Tiny 模型').length).toBeGreaterThan(1);
 		expect(screen.getByText('WebKit 宿主')).toBeInTheDocument();
+		expect(screen.getByText('下载队列')).toBeInTheDocument();
+		expect(screen.getByText('Spotlight 搜索')).toBeInTheDocument();
+		expect(screen.getByText('OVNFS 工作区')).toBeInTheDocument();
 	});
 });

@@ -164,14 +164,12 @@ describe('SettingsPhase7TinyCard 删除流程', () => {
     expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument();
   });
 
-  it('确认删除调用 run 并在成功后 refresh 与展示提示', async () => {
+  it('确认删除调用 run 并在成功后重新列取与展示提示', async () => {
     // 默认数据
     const data = createResponse();
-    // 删除动作
+    // 删除与列取动作
     const run = jest.fn(async () => ({ ok: true as const, data }));
-    // 刷新动作
-    const refresh = jest.fn(async () => ({ ok: true as const, data }));
-    renderCard(createState({ run, refresh }));
+    renderCard(createState({ run }));
 
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
@@ -182,7 +180,7 @@ describe('SettingsPhase7TinyCard 删除流程', () => {
         version: '1.0.0',
       }),
     );
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(run).toHaveBeenCalledWith('list'));
     expect(await screen.findByText('删除成功，列表已刷新')).toBeInTheDocument();
   });
 });

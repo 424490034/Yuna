@@ -90,7 +90,7 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
   /** 最近一次策略状态快照（查询会覆盖 Hook 数据，需单独留存） */
   const [statusSnapshot, setStatusSnapshot] = useState<SpotlightStatus | null>(null);
   /** 七期 Spotlight 运行时状态 */
-  const { data, error, loading, refresh, run } = usePhase7Runtime<SpotlightRuntimeData>({
+  const { data, error, loading, run } = usePhase7Runtime<SpotlightRuntimeData>({
     domain: 'spotlight',
     action: 'status',
     auto: true,
@@ -140,8 +140,8 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
 
   /** 刷新策略状态 */
   const handleRefresh = useCallback(() => {
-    void refresh();
-  }, [refresh]);
+    void run('status');
+  }, [run]);
 
   /** 查询汇总文案 */
   const querySummary = useMemo(() => {

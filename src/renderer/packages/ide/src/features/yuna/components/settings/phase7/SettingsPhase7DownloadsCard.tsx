@@ -127,8 +127,10 @@ export function SettingsPhase7DownloadsCard({ settings }: SettingsPhase7Download
 	const [timeoutMs, setTimeoutMs] = useState(settings.downloads.timeoutMs);
 	/** 是否刚刚成功发起下载 */
 	const [startSucceeded, setStartSucceeded] = useState(false);
+	/** 当前下载服务实际使用的根目录 */
+	const [activeRootDir, setActiveRootDir] = useState('');
 	/** 下载队列运行时状态 */
-	const { data, error, loading, refresh, run } = usePhase7Runtime<DownloadsStatusResponse>({
+	const { data, error, loading, run } = usePhase7Runtime<DownloadsStatusResponse>({
 		domain: 'downloads',
 		action: 'status',
 		auto: true,
@@ -165,24 +167,29 @@ export function SettingsPhase7DownloadsCard({ settings }: SettingsPhase7Download
 		if (!result.ok) {
 			return;
 		}
-		await refresh();
+		/** 此次下载实际使用的根目录 */
+		const startedRootDir = result.data?.rootDir ?? trimmedRootDir;
+		setActiveRootDir(startedRootDir);
+		await run('status', startedRootDir ? { rootDir: startedRootDir } : {});
 		setStartSucceeded(true);
-	}, [startDisabled, run, trimmedUrl, trimmedDestPath, trimmedRootDir, maxBytes, timeoutMs, refresh]);
+	}, [startDisabled, run, trimmedUrl, trimmedDestPath, trimmedRootDir, maxBytes, timeoutMs]);
 	/** 刷新下载队列 */
 	const handleRefresh = useCallback(() => {
 		if (!loading) {
-			void refresh();
+			void run('status', activeRootDir ? { rootDir: activeRootDir } : {});
 		}
-	}, [loading, refresh]);
+	}, [activeRootDir, loading, run]);
 
 	/** 取消指定任务 */
 	const handleCancel = useCallback(async (id: string) => {
+		/** 取消请求参数 */
+		const payload = { id, ...(activeRootDir ? { rootDir: activeRootDir } : {}) };
 		/** 取消结果 */
-		const result = await run('cancel', { id });
+		const result = await run('cancel', payload);
 		if (result.ok) {
-			await refresh();
+			await run('status', activeRootDir ? { rootDir: activeRootDir } : {});
 		}
-	}, [refresh, run]);
+	}, [activeRootDir, run]);
 
 	return (
 		<div className="ref-settings-agent-card" data-testid="settings-phase7-downloads-card">
