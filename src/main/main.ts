@@ -382,6 +382,10 @@ if (!gotTheLock) {
     processErrorListen();
     // info 网络优化预热（非阻塞），提前缓存 Google 204 探测结果，避免 Gateway 启动时等待 2 秒超时
     void warmupNetworkOptimization();
+    // info 分词表启动预热（非阻塞）：空闲期按默认模型加载本地词表，避免首轮流次 tokenize 承担词表读盘解析成本
+    void import('./utils/aiRuntime/ide/chat/ideChatService').then((m) =>
+      m.warmupIdeChatTokenizer(),
+    );
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）

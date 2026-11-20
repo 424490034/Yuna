@@ -96,6 +96,8 @@ import { diffThinkingReplayGuardStats, getThinkingReplayGuardStats } from '../..
 import { recordMeasuredUsage } from './tokenizer/tokenizerFacade';
 // info 官方 count_tokens 端点：预算临界复核（失败自动降级本地）
 import { configureOfficialEndpoint, countTokensAsync } from './tokenizer/tokenizerFacade';
+// info 分词表启动预热纯核心（默认模型目标解析 + 短文本触发词表加载）
+import { resolveTokenizerWarmupTarget, warmupTokenizerTable } from './tokenizer/tokenizerWarmupCore';
 import { buildBlockCountMessages } from './tokenizer/anthropicCountBlockMessages';
 // info 溢出错误签名归类（27 正则 + 413 no body + cause 链；DSH 侧同源复用）
 import { isContextOverflowError } from '../../runtimes/dsh/dshSessionMaintenance';
@@ -5442,6 +5444,25 @@ export function readIdeSettingsRootSnapshot(): Record<string, unknown> {
 }
 
 /**
+ * 分词表启动预热（非阻塞）：空闲延迟后按默认模型触发本地词表加载，
+ * 把首轮流次约 1~2s 的词表读盘 + SHA 校验 + 解析成本移出 TTFT 关键路径；
+ * 未配置默认模型时不预热，失败静默（词表缺失由计量门面统一降级）
+ */
+export function warmupIdeChatTokenizer(): void {
+  const timer = setTimeout(() => {
+    const snapshot = ideSettingsStore.get(
+      StoreStorageKey.IdeYunaSettingsStore,
+    ) as IdeModelSettingsSnapshot | undefined;
+    const target = resolveTokenizerWarmupTarget(snapshot);
+    if (target) {
+      warmupTokenizerTable(target);
+    }
+  }, 4_000);
+  // info 预热定时器不阻止进程退出
+  timer.unref?.();
+}
+
+/**
  * 读取命令执行通道能力开关（pty 通道 / 后台化命令）。
  * 语义：未设置时默认开启（设置注册表默认值为准）；显式 false 时关闭。
  */
@@ -6201,6 +6222,11 @@ async function buildTurnSystemAppend(
   addedModelMentions: ModelMention[];
 }> {
   try {
+    // info [prep-timing] 临时插桩：prep 分段耗时（归因稳态 prep 构成用，验证后移除）
+    const prepTimingStart = Date.now();
+    const prepMark = (label: string): void => {
+      aiLogger.info(`[ide-agent] prep-timing: ${label} +${Date.now() - prepTimingStart}ms`);
+    };
     // info 记忆召回并行层：与其余装配并发启动（线程内只召回一次：
     // info 首次计算后落线程快照，后续轮复用同一块字节零等待、零重复调用）
     const recallBlockPromise: Promise<string> = (async () => {
@@ -6222,7 +6248,9 @@ async function buildTurnSystemAppend(
         return '';
       }
     })();
-    const [diskSkills, loadedRules, gitBlock, subagentPool] = await Promise.all([
+    // info 磁盘命令与设置域规则并入起始并行层：两者相互独立且不依赖前序结果，
+    // info 串行 await 会白白拉长召回判官之前的串行链（预热目标：压低 prep 关键路径）
+    const [diskSkills, loadedRules, gitBlock, subagentPool, diskCommands, configuredRulesRaw] = await Promise.all([
       loadWorkspaceDiskSkills(workspaceRoot),
       loadWorkspaceRules(workspaceRoot),
       getGitContextBlock(workspaceRoot),
@@ -6236,16 +6264,16 @@ async function buildTurnSystemAppend(
           ),
         )
         .catch(() => [...IDE_BUILTIN_SUBAGENTS]),
+      // info 磁盘命令并入（设置域优先，disk 补位；读取失败降级空数组）
+      loadDiskCommands(workspaceRoot).catch(() => [] as AgentPrepCommand[]),
+      loadConfiguredRules(workspaceRoot),
     ]);
+    prepMark('parallel-io');
     // info 能力源整源启停：禁用来源的规则/技能/命令/插件贡献不再进入装配
     const capabilityOverrides = readCapabilitySourceOverridesFromSettings();
     const rules = filterByCapabilitySource(loadedRules, capabilityOverrides);
     const pluginSourceEnabled = capabilityOverrides.plugin !== false;
     // info 插件贡献结构化合并（skills 同 slug 用户优先、commands 追加在用户命令之后）；失败降级为仅用户贡献
-    // info 磁盘命令并入（设置域优先，disk 补位；读取失败降级空数组）
-    const diskCommands = await loadDiskCommands(workspaceRoot).catch(
-      () => [] as AgentPrepCommand[],
-    );
     // info 设置域 skills 补位（磁盘/插件同 slug 优先，与渲染层洋葱圈合并优先级一致）；
     // info 缺此补位时设置新建 skill 仅菜单可见，./slug 发送后 agent 侧查无此 slug 不注入正文
     const userSkills = normalizeUserSkillsRaw(readAgentSettingsSnapshot().skills).map(
@@ -6303,10 +6331,11 @@ async function buildTurnSystemAppend(
     );
     // info 来源粒度启停与同名冲突：停用 provider 不占键，启用项按优先级首胜
     skills = assembleAgentSkills(skills, capabilityOverrides);
+    prepMark('plugin-merge');
     commands = filterByCapabilitySource(commands, capabilityOverrides);
-    // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）
+    // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）；并行层已取回，此处仅做映射过滤
     const configuredRules = filterByCapabilitySource(
-      (await loadConfiguredRules(workspaceRoot)).map((rule) => ({
+      configuredRulesRaw.map((rule) => ({
         ...rule,
         source: rule.origin === 'user' ? ('user' as const) : ('workspace' as const),
       })),
@@ -6317,6 +6346,7 @@ async function buildTurnSystemAppend(
       workspaceFiles ?? (await listWorkspaceFilesCached(workspaceRoot));
     // info 线程记忆召回精选（并行启动的召回层在此收口）：经 K6 developer 块注入面渲染
     const relevantBlock = await recallBlockPromise;
+    prepMark('recall-await');
     const memoryInjectionLimits = resolveMemoryInjectionLimits(readIdeSettingsRootSnapshot());
     const prep = prepareAgentUserTurn({
       userText,
@@ -6355,6 +6385,7 @@ async function buildTurnSystemAppend(
         `rules=${prep.rulesSystemBlock?.length ?? 0} configured=${(prep.configuredRuleBlocks ?? []).reduce((n, b) => n + b.length, 0)} ` +
         `rulesIndex=${prep.rulesIndexBlock?.length ?? 0}`,
     );
+    prepMark('prepare-core');
     // info 技能会话公告与索引前缀冻结：描述变化只发增量公告，不重写 system 技能索引
     const skillPresentation = stabilizeThreadSkillPresentation({
       ...(threadId ? { threadId } : {}),
@@ -6372,6 +6403,7 @@ async function buildTurnSystemAppend(
     // info skill:// 与 rule:// 数据源同步：装配清单并入项目已安装技能补位后编译为 URL 元数据
     // （read skill://<name> / read rule://<name> 的上下文缺省兜底源）
     syncProcessSkills(await mergeInstalledSkillLikes(skills));
+    prepMark('sync-skills');
     // info 技能重发现缝：skill:// 读取发现清单漂移时重跑收集 + 刷新进程快照并返回新鲜清单
     setSkillRediscoveryHook(async () => syncProcessSkills(await recollectAssemblySkills(workspaceRoot)));
     // info 技能重发现能力注入：重指清单回写装配（回写后仍带命名空间名）、
@@ -7775,6 +7807,11 @@ export async function buildIdeToolSet(
     threadId,
     agentId: interaction?.agentId,
   });
+  // info [toolset-timing] 临时插桩：构建期分段耗时（归因 toolSet 冷启动用，验证后移除）
+  const toolSetTimingStart = Date.now();
+  const toolSetMark = (label: string): void => {
+    aiLogger.info(`[ide-agent] toolset-timing: ${label} +${Date.now() - toolSetTimingStart}ms`);
+  };
   // info 智能体注入的执行环境变量（已过滤危险键；空对象表示零注入）
   const agentEnv = resolveIdeAgentEnvVars(agentToolPolicy);
   const agentEnvActive = Object.keys(agentEnv).length > 0;
@@ -7826,6 +7863,7 @@ export async function buildIdeToolSet(
       `[ide-agent] 插件工具装配失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  toolSetMark('plugin');
   // info 能力工具门控：引擎互斥（内置 / 外置二选一）+ 电脑操作开关
   // info 工具集在会话构建期快照：设置变更后新会话生效
   // info Edge 内嵌浏览器窗口强制内置 webview，避免全局外置引擎把浏览器动作发给系统 Chrome
@@ -7861,6 +7899,7 @@ export async function buildIdeToolSet(
     const isolationCapabilityEnabled = isWorktreeIsolationEnabled();
     const isolationAvailable =
       isolationCapabilityEnabled && (await isWorktreeRepoAvailable(workspaceRoot));
+    toolSetMark('capability');
     // info 广告能力开关不进指纹：设置变化不重建表面，仅在表面重建时按快照刷新
     const surfaceFingerprint = buildIdeToolDefFingerprint({
       workspaceRoot,
@@ -15697,6 +15736,7 @@ export async function buildIdeToolSet(
     });
   }
   // info MCP 资源工具组：复用宿主 McpClientRuntime 资源能力（此前从未暴露给 agent）
+  toolSetMark('builtin-defs');
   try {
     const runtimeInfos = McpClientRuntime.getAllRuntimeInfos();
     // info 连接中 server 的 id/显示名双口径表（模型从工具名
@@ -16222,6 +16262,7 @@ export async function buildIdeToolSet(
       `[ide-agent] MCP 工具注入失败: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  toolSetMark('mcp-inject');
   // info IDE 模式灰度：文件类工具（read_file/write_file/edit_file/glob/grep）由 IDE 五件套接管
   // info IDE 工具以原名注入（read/write/edit/grep/glob），描述/参数与 IDE 官方契约一致；执行经 Bun worker RPC
   // info nativeOptions 提升到块外：xd 挂载计划在五件套注入后计算，届时回填 urlSession（execute 闭包按引用晚绑定）
@@ -16275,6 +16316,7 @@ export async function buildIdeToolSet(
       }
       // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
+      toolSetMark('native-tools');
       // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 xd://read/* 承托
       if (nativeEntries.read) {
         ensureRouterRegistered();
@@ -16792,6 +16834,7 @@ export async function buildIdeToolSet(
       `[ide-hooks] 工具钩子接线失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  toolSetMark('hooks');
   return bindToolSetConversationScope(finalTools, toolScopeBaseKey);
 }
 
@@ -21015,6 +21058,24 @@ export async function runIdeChatTurn(
     }
     // info 无工作区回退路径同样注入魔法关键词隐藏提示（与工作区装配分支同源）
     const magicKeywordNotice = renderMagicKeywordNotice(detectMagicKeywords(lastUserText));
+    // info 判官分类前置并行（omp 判官超时上限沿用）：thinking=auto 时把难度分类提前到轮首发起，
+    // 与 prep/assemble/contextBuild 重叠执行；结果在原 await 点收口（异常传播语义与原串行一致）。
+    // info 条件与原收口点完全一致：魔法关键词不升级为 auto、文本非空才发起判定
+    const magicThinkingEarly = resolveMagicKeywordThinkingLevel({
+      level: resolution.thinkingLevel,
+      keywords: detectMagicKeywords(lastUserText),
+    });
+    const autoThinkingClassifyPromise =
+      magicThinkingEarly.level === 'auto' && lastUserText.trim()
+        ? classifyAutoThinkingLevelViaLlm(resolution.config, lastUserText, threadId)
+        : null;
+    // info 并行挂起防未处理拒绝告警（原 await 点仍会重新等待并按原语义上抛）
+    void autoThinkingClassifyPromise?.catch(() => undefined);
+    // info 轮次准备子阶段打点（技能/规则/记忆召回/@ 展开；用于拆解 dispatch→assemble 空隙构成）
+    const prepStage = latency?.stage('turn.prep', {
+      mode: options.mode ?? 'agent',
+      hasWorkspace: Boolean(workspaceRoot),
+    });
     const prep: {
       systemAppend: string | null;
       systemAppendStable: string | null;
@@ -21047,6 +21108,7 @@ export async function runIdeChatTurn(
           readableRoots: [],
           addedModelMentions: [],
         };
+    prepStage?.end({ usedSkillSlug: prep.usedSkillSlug ?? '' });
     turnUsedSkillSlug = prep.usedSkillSlug;
     // info 日期/工作目录提醒（journal 化）：仅在日期跨天/工作目录变化时由宿主产出；
     // info 归入轮次易变块（末条 user 尾部），不进入 system 缓存前缀。未接线调用方回退旧的每轮现算行为
@@ -21146,6 +21208,10 @@ export async function runIdeChatTurn(
           modelId: resolution.entryId,
         }
       : undefined;
+    // info 工具集装配子阶段打点（含内置工具/MCP 注入/LSP 启动；用于拆解 assemble 首构建耗时构成）
+    const toolSetStage = latency?.stage('turn.toolSet', {
+      mode: options.mode ?? 'agent',
+    });
     const tools = await buildIdeToolSet(
       workspaceRoot,
       threadId,
@@ -21187,6 +21253,7 @@ export async function runIdeChatTurn(
       prep.subagentsCatalog,
       parentProviderPin,
     );
+    toolSetStage?.end({ tools: Object.keys(tools as Record<string, unknown>).length });
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
     if (terminalDomain) {
       // info 平台窗口（host/terminal，surface 为空）的终端在渲染层，按窗口定向桥接；
@@ -22392,11 +22459,10 @@ export async function runIdeChatTurn(
       );
     }
     if (effectiveThinkingLevel === 'auto' && lastUserText.trim()) {
-      effectiveThinkingLevel = await classifyAutoThinkingLevelViaLlm(
-        resolution.config,
-        lastUserText,
-        threadId,
-      );
+      // info 收口轮首并行发起的分类结果（autoThinkingClassifyPromise）；极少数兜底（前置判定被跳过）走原串行路径
+      effectiveThinkingLevel = autoThinkingClassifyPromise
+        ? await autoThinkingClassifyPromise
+        : await classifyAutoThinkingLevelViaLlm(resolution.config, lastUserText, threadId);
       aiLogger.info(
         `[ide-agent] auto-thinking 分类: threadId=${threadId}, level=${effectiveThinkingLevel}`,
       );
