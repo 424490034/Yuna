@@ -33,6 +33,8 @@ export interface IntegrationContext {
   allowedRoots: string[];
   /** 下载夹具 URL */
   fixtureUrl: string;
+  /** 下载夹具根地址 */
+  fixtureBaseUrl: string;
 }
 
 /** 断言条件 */

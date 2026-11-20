@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createSettings, createWorkspace, startFixtureServer } from './integration-live-fixtures';
 import { runIntegrationCases } from './integration-live-cases';
-import type { IntegrationCaseResult } from './integration-live-support';
+import { dataOf, rpc, type IntegrationCaseResult, type IntegrationContext } from './integration-live-support';
 
 /** 联调报告 */
 interface IntegrationReport {
@@ -20,6 +20,37 @@ interface IntegrationReport {
   cases: IntegrationCaseResult[];
   /** 汇总 */
   summary: { total: number; passed: number; failed: number };
+}
+
+/** 释放联调期间创建的运行时资源 */
+async function cleanup(context: IntegrationContext): Promise<void> {
+  try {
+    await rpc(context, 'predict', 'stop');
+  } catch {
+    // 忽略已停止
+  }
+  try {
+    await rpc(context, 'eval', 'reset', { settings: context.settings.eval });
+  } catch {
+    // 忽略未创建
+  }
+  try {
+    const list = dataOf(await rpc(context, 'launch', 'list'));
+    const processes = Array.isArray(list.processes) ? list.processes : [];
+    for (const process of processes) {
+      const snapshot = process as Record<string, unknown>;
+      if (snapshot.running === true) {
+        await rpc(context, 'launch', 'stop', { launchId: String(snapshot.id) });
+      }
+    }
+  } catch {
+    // 忽略无活动进程
+  }
+  try {
+    await rpc(context, 'ovnfs', 'cleanupAll', { success: true });
+  } catch {
+    // 忽略无活动任务
+  }
 }
 
 /** 生成 Markdown 报告 */
@@ -48,16 +79,19 @@ async function main(): Promise<void> {
   const workspace = createWorkspace();
   const repo = path.join(workspace, 'repo');
   const fixture = await startFixtureServer();
+  const context: IntegrationContext = {
+    settings,
+    workspace,
+    repo,
+    allowedRoots: [repo],
+    fixtureUrl: fixture.url,
+    fixtureBaseUrl: fixture.baseUrl,
+  };
   let cases: IntegrationCaseResult[] = [];
   try {
-    cases = await runIntegrationCases({
-      settings,
-      workspace,
-      repo,
-      allowedRoots: [repo],
-      fixtureUrl: fixture.url,
-    });
+    cases = await runIntegrationCases(context);
   } finally {
+    await cleanup(context);
     await fixture.close();
   }
   const report: IntegrationReport = {
@@ -83,7 +117,10 @@ async function main(): Promise<void> {
   console.log(`integration=${outFile}`);
   console.log(`report=${reportFile}`);
   console.log(`failed=${report.summary.failed}`);
-  process.exit(report.summary.failed === 0 ? 0 : 1);
+  process.exitCode = report.summary.failed === 0 ? 0 : 1;
+  // 兜底退出，避免运行时残留句柄让命令挂起
+  const watchdog = setTimeout(() => process.exit(process.exitCode ?? 1), 3000);
+  watchdog.unref();
 }
 
 void main().catch((error) => {

@@ -15,6 +15,7 @@ import {
   type IntegrationCaseResult,
   type IntegrationContext,
 } from './integration-live-support';
+import { runExtraCases } from './integration-live-extra-cases';
 
 /** 执行全部联调用例 */
 export async function runIntegrationCases(
@@ -159,6 +160,9 @@ export async function runIntegrationCases(
     assert(prepared.ok === true, 'ovnfs prepare failed');
     const read = dataOf(await rpc(context, 'ovnfs', 'read', { taskId, relativePath: 'hello.txt' }));
     assert(String(read.text).includes('hello phase7'), 'ovnfs read mismatch');
+    dataOf(await rpc(context, 'ovnfs', 'write', { taskId, relativePath: 'note.txt', content: 'note-ok' }));
+    const listed = dataOf(await rpc(context, 'ovnfs', 'list', { taskId, maxEntries: 50 }));
+    assert(JSON.stringify(listed).includes('note.txt'), 'ovnfs list missing note.txt');
     dataOf(await rpc(context, 'ovnfs', 'release', { taskId, success: true }));
     return 'worktree 后端准备、读取、释放';
   }));
@@ -187,6 +191,8 @@ export async function runIntegrationCases(
     assert(results.every((result) => result.ok), 'health action failed');
     return '九个运行域 health 均返回成功';
   }));
+
+  cases.push(...await runExtraCases(context));
 
   return cases;
 }

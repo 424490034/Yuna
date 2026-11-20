@@ -1,60 +1,60 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T08:27:42.742Z",
-  "workspace": "C:\\Users\\1\\AppData\\Local\\Temp\\yuna-phase7-integration-eHdIMU",
+  "generatedAt": "2026-11-20T08:54:29.546Z",
+  "workspace": "C:\\Users\\1\\AppData\\Local\\Temp\\yuna-phase7-integration-AcXesT",
   "cases": [
     {
       "name": "eval.run.js",
       "ok": true,
-      "durationMs": 29,
+      "durationMs": 28,
       "detail": "JS 输出包含 42"
     },
     {
       "name": "eval.run.python",
       "ok": true,
-      "durationMs": 59,
+      "durationMs": 55,
       "detail": "Python 输出包含 42"
     },
     {
       "name": "downloads.start",
       "ok": true,
-      "durationMs": 212,
+      "durationMs": 210,
       "detail": "下载 64 KiB 并校验文件大小"
     },
     {
       "name": "spotlight.query",
       "ok": true,
-      "durationMs": 1,
+      "durationMs": 2,
       "detail": "本地查询命中 hello.txt"
     },
     {
       "name": "predict.lifecycle",
       "ok": true,
-      "durationMs": 2,
+      "durationMs": 1,
       "detail": "启动、补全、反馈、同步、停止"
     },
     {
       "name": "launch.process",
       "ok": true,
-      "durationMs": 980,
+      "durationMs": 982,
       "detail": "进程输出包含 launch-ok"
     },
     {
       "name": "launch.pty",
       "ok": true,
-      "durationMs": 1462,
+      "durationMs": 1469,
       "detail": "PTY 写入、读取、调整尺寸、停止"
     },
     {
       "name": "ovnfs.workspace",
       "ok": true,
-      "durationMs": 488,
+      "durationMs": 506,
       "detail": "worktree 后端准备、读取、释放"
     },
     {
       "name": "webkit.install",
       "ok": true,
-      "durationMs": 1001,
+      "durationMs": 977,
       "detail": "夹具宿主安装并探测可用"
     },
     {
@@ -68,11 +68,29 @@
       "ok": true,
       "durationMs": 1,
       "detail": "九个运行域 health 均返回成功"
+    },
+    {
+      "name": "tiny.download",
+      "ok": true,
+      "durationMs": 8,
+      "detail": "本地目录下载、安装、列出、删除 Tiny 模型"
+    },
+    {
+      "name": "proTools.submit",
+      "ok": true,
+      "durationMs": 320,
+      "detail": "专业工具任务提交与取消"
+    },
+    {
+      "name": "feature.gates",
+      "ok": true,
+      "durationMs": 0,
+      "detail": "默认关闭时五个写入口均被门禁拒绝"
     }
   ],
   "summary": {
-    "total": 11,
-    "passed": 11,
+    "total": 14,
+    "passed": 14,
     "failed": 0
   }
 }

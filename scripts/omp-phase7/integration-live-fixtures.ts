@@ -3,6 +3,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -39,6 +40,7 @@ export function createWorkspace(): string {
   }
   fs.writeFileSync(path.join(root, 'repo', 'hello.txt'), 'hello phase7\n');
   fs.writeFileSync(path.join(root, 'repo', 'README.md'), '# Phase7 Integration\n');
+  fs.writeFileSync(path.join(root, 'repo', 'slow.js'), 'setTimeout(() => {}, 5000);\n');
   execFileSync('git', ['init', '-q'], { cwd: path.join(root, 'repo') });
   execFileSync('git', ['config', 'user.email', 'phase7@example.invalid'], { cwd: path.join(root, 'repo') });
   execFileSync('git', ['config', 'user.name', 'Phase7 Integration'], { cwd: path.join(root, 'repo') });
@@ -46,11 +48,22 @@ export function createWorkspace(): string {
   execFileSync('git', ['commit', '-q', '-m', 'fixture: init'], { cwd: path.join(root, 'repo') });
   fs.copyFileSync(process.execPath, path.join(root, 'webkit-src', 'ABHost.exe'));
   fs.copyFileSync(process.execPath, path.join(root, 'repo', 'node.exe'));
+  fs.copyFileSync(process.execPath, path.join(root, 'repo', 'markit.exe'));
   return root;
 }
 
 /** 启动本地下载夹具 */
-export async function startFixtureServer(): Promise<{ url: string; close: () => Promise<void> }> {
+export const FIXTURE_MODEL_CONTENT = Buffer.from('{"name":"fixture-model"}\n');
+
+/** 夹具模型 SHA-256 */
+export const FIXTURE_MODEL_SHA256 = createHash('sha256').update(FIXTURE_MODEL_CONTENT).digest('hex');
+
+/** 启动本地下载夹具 */
+export async function startFixtureServer(): Promise<{
+  url: string;
+  baseUrl: string;
+  close: () => Promise<void>;
+}> {
   const payload = Buffer.alloc(64 * 1024, 0x41);
   const server = http.createServer((request, response) => {
     if (request.url === '/fixture.bin') {
@@ -61,6 +74,14 @@ export async function startFixtureServer(): Promise<{ url: string; close: () => 
       response.end(payload);
       return;
     }
+    if (request.url === '/model.json') {
+      response.writeHead(200, {
+        'content-type': 'application/json',
+        'content-length': String(FIXTURE_MODEL_CONTENT.length),
+      });
+      response.end(FIXTURE_MODEL_CONTENT);
+      return;
+    }
     response.writeHead(404);
     response.end('not found');
   });
@@ -68,6 +89,7 @@ export async function startFixtureServer(): Promise<{ url: string; close: () => 
   const port = (server.address() as AddressInfo).port;
   return {
     url: `http://127.0.0.1:${port}/fixture.bin`,
+    baseUrl: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
