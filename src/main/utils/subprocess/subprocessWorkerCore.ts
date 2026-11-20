@@ -6,7 +6,6 @@ import {
   DEFAULT_WORKER_REQUEST_TIMEOUT_MS,
   type ControlMessage,
   type JsonlWorkerOptions,
-  type RequestMessage,
   type WorkerClientErrorCode,
   type WorkerRequestOptions,
 } from './subprocessWorkerTypes'
@@ -148,7 +147,7 @@ export class JsonlWorkerClient {
   }
 
   /** 尽力写入一行 JSON（关闭后忽略） */
-  private writeQuiet(message: RequestMessage | ControlMessage): void {
+  private writeQuiet(message: ControlMessage): void {
     try {
       this.writeLine(this.security.encodeControl(message))
     } catch {

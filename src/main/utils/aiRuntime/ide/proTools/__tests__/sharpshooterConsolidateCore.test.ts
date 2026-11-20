@@ -174,7 +174,7 @@ describe('sharpshooterConsolidateCore 有界历史与排序', () => {
       state = { existing: result.state.memories, history: result.state.history, candidates: [] };
     }
     expect(state.history).toHaveLength(2);
-    expect(state.history[1].type).toBe('merged');
+    expect(state.history?.at(-1)?.type).toBe('merged');
   });
 
   it('输出按状态与类别确定性排序', () => {
