@@ -71,7 +71,7 @@ it('构造 POSIX 提供方命令与参数', () => {
     writeExecutable(tempDir, name)
   }
   // POSIX 探测基础选项
-  const base = { platform: 'posix' as const, env: { PATH: tempDir }, cwd: workDir }
+  const base = { platform: 'linux' as const, env: { PATH: tempDir }, cwd: workDir }
 
   for (const id of ['bash', 'zsh', 'sh']) {
     expect(commandOf({ ...base, providerId: id })).toMatchObject({

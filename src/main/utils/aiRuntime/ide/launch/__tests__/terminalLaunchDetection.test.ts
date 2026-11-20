@@ -77,7 +77,7 @@ it('从 POSIX PATH 探测 shell 与 tmux', () => {
     writeExecutable(tempDir, name)
   }
   // POSIX 平台探测结果
-  const results = detectTerminalProviders({ platform: 'posix', env: { PATH: tempDir } })
+  const results = detectTerminalProviders({ platform: 'linux', env: { PATH: tempDir } })
 
   for (const id of ['bash', 'zsh', 'sh', 'tmux']) {
     expect(pick(results, id)).toMatchObject({

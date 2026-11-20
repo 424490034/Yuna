@@ -132,7 +132,7 @@ export function validateTinyModelCatalogEntry(
   const minRuntimeVersion =
     value.minRuntimeVersion === undefined
       ? undefined
-      : normalizeCatalogSegment(value.minRuntimeVersion, '最低运行时版本');
+      : normalizeCatalogSegment(value.minRuntimeVersion, '最低运行时版本') ?? undefined;
   if (value.minRuntimeVersion !== undefined && !minRuntimeVersion) {
     return {
       entry: null,
@@ -147,7 +147,7 @@ export function validateTinyModelCatalogEntry(
   const maxRuntimeVersion =
     value.maxRuntimeVersion === undefined
       ? undefined
-      : normalizeCatalogSegment(value.maxRuntimeVersion, '最高运行时版本');
+      : normalizeCatalogSegment(value.maxRuntimeVersion, '最高运行时版本') ?? undefined;
   if (value.maxRuntimeVersion !== undefined && !maxRuntimeVersion) {
     return {
       entry: null,
