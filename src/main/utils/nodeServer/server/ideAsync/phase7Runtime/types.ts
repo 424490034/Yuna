@@ -24,6 +24,9 @@ export type Phase7RuntimeErrorCode =
   | 'unknown-domain'
   | 'unknown-action'
   | 'invalid-payload'
+  | 'unsafe-input'
+  | 'disabled'
+  | 'denied'
   | 'domain-error';
 
 /** 七期运行时成功响应 */
