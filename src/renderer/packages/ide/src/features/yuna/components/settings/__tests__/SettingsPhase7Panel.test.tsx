@@ -203,6 +203,7 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getAllByText('专业工具').length).toBeGreaterThan(1);
 		expect(screen.getByText('WebKit 安装与更新')).toBeInTheDocument();
 		expect(screen.getByText('进程启动')).toBeInTheDocument();
+		expect(screen.getByText('PTY 终端')).toBeInTheDocument();
 		expect(screen.getByText('OVNFS 准备任务')).toBeInTheDocument();
 		expect(screen.getByText('运行时健康')).toBeInTheDocument();
 	});

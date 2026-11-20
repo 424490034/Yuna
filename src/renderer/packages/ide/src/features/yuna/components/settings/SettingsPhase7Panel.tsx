@@ -17,6 +17,7 @@ import { SettingsPhase7PredictCard } from './phase7/SettingsPhase7PredictCard';
 import { SettingsPhase7ProToolsCard } from './phase7/SettingsPhase7ProToolsCard';
 import { SettingsPhase7WebkitInstallCard } from './phase7/SettingsPhase7WebkitInstallCard';
 import { SettingsPhase7LaunchCard } from './phase7/SettingsPhase7LaunchCard';
+import { SettingsPhase7PtyCard } from './phase7/SettingsPhase7PtyCard';
 import { SettingsPhase7OvnfsPrepareCard } from './phase7/SettingsPhase7OvnfsPrepareCard';
 import { SettingsPhase7HealthCard } from './phase7/SettingsPhase7HealthCard';
 
@@ -157,6 +158,7 @@ export function SettingsPhase7Panel() {
           <SettingsPhase7ProToolsCard />
           <SettingsPhase7WebkitInstallCard settings={normalized} />
           <SettingsPhase7LaunchCard />
+          <SettingsPhase7PtyCard />
           <SettingsPhase7OvnfsPrepareCard />
           <SettingsPhase7HealthCard />
         </>
