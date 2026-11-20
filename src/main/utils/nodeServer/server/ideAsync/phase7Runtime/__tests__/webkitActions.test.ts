@@ -146,6 +146,7 @@ describe('webkit 域动作', () => {
 
       /** 安装后状态 */
       const status = await callOk('webkit', 'status', { installDir, versionTimeoutMs: 10_000 });
+      expect(status.available).toBe(true);
       /** 安装器状态 */
       const installer = status.installer as { state: string; version?: string } | undefined;
       expect(installer?.state).toBe('ready');

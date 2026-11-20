@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T07:50:23.034Z",
+  "generatedAt": "2026-11-20T08:30:46.503Z",
   "git": {
-    "commit": "c5fa9b9bf",
+    "commit": "b6320df93",
     "branch": "port/omp-phase7"
   },
   "rootName": "omp-phase7",
@@ -481,6 +481,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -508,7 +510,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 44/44",
+        "证据可用 46/46",
         "负责单元状态: partial:2"
       ]
     },
@@ -553,6 +555,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -580,7 +584,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 28/28",
+        "证据可用 30/30",
         "负责单元状态: implemented:1, partial:1"
       ]
     },
@@ -610,6 +614,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -637,7 +643,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -702,6 +708,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -729,7 +737,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 44/44",
+        "证据可用 46/46",
         "负责单元状态: partial:2"
       ]
     },
@@ -759,6 +767,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -786,7 +796,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -816,6 +826,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -843,7 +855,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -873,6 +885,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -900,7 +914,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -930,6 +944,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -957,7 +973,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -998,6 +1014,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1025,7 +1043,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: planned:1, partial:1"
       ]
     },
@@ -1055,6 +1073,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1082,7 +1102,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -1112,6 +1132,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1139,7 +1161,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -1169,6 +1191,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1196,7 +1220,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     },
@@ -1226,6 +1250,8 @@
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
             "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+            "docs/omp1期/evidence/omp-phase7-integration.json",
+            "docs/omp1期/evidence/omp-phase7-integration.md",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
             "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
@@ -1253,7 +1279,7 @@
       "status": "partial",
       "deferred": false,
       "reasons": [
-        "证据可用 27/27",
+        "证据可用 29/29",
         "负责单元状态: partial:1"
       ]
     }

@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T05:35:30.644Z",
+  "generatedAt": "2026-11-20T08:29:51.329Z",
   "git": {
-    "commit": "fc4fda785",
+    "commit": "b6320df93",
     "branch": "port/omp-phase7"
   },
   "reference": {
@@ -14,16 +14,16 @@
     "counts": {
       "total": 61,
       "remaining": 25,
-      "delivered": 27,
-      "implemented": 27,
+      "delivered": 29,
+      "implemented": 29,
       "adapted": 0,
-      "partial": 12,
+      "partial": 10,
       "planned": 22,
       "excluded": 0
     },
     "dispositionRate": 1,
     "remainingDispositionRate": 1,
-    "deliveryRate": 0.4426229508196721,
+    "deliveryRate": 0.47540983606557374,
     "weightedScore": 79.3,
     "targetScore": 97.65,
     "targetGap": 18.35000000000001,
@@ -443,11 +443,9 @@
       },
       {
         "unitId": "phase7:WS-72",
-        "status": "partial",
-        "delivered": false,
-        "reasons": [
-          "manifest 标记为 partial"
-        ]
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
       },
       {
         "unitId": "phase7:WS-73",
@@ -467,11 +465,9 @@
       },
       {
         "unitId": "phase7:WS-75",
-        "status": "partial",
-        "delivered": false,
-        "reasons": [
-          "manifest 标记为 partial"
-        ]
+        "status": "implemented",
+        "delivered": true,
+        "reasons": []
       },
       {
         "unitId": "phase7:WS-76",
@@ -1519,8 +1515,8 @@
       "kind": "phase7-workflow",
       "title": "Eval 沙箱运行时",
       "domain": "core",
-      "status": "partial",
-      "delivered": false,
+      "status": "implemented",
+      "delivered": true,
       "localFound": [
         "src/main/utils/aiRuntime/ide/eval"
       ],
@@ -1539,14 +1535,14 @@
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalSettingsSession.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalHostServiceCore.test.ts",
         "src/main/utils/aiRuntime/ide/eval/__tests__/evalHostServiceApproval.test.ts",
-        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/evalActions.test.ts"
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/evalActions.test.ts",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
+        "docs/omp1期/evidence/omp-phase7-integration.json"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
-      "reasons": [
-        "manifest 标记为 partial"
-      ]
+      "reasons": []
     },
     {
       "id": "phase7:WS-73",
@@ -1626,8 +1622,8 @@
       "kind": "phase7-workflow",
       "title": "Downloads/Launch/Subprocess",
       "domain": "cli",
-      "status": "partial",
-      "delivered": false,
+      "status": "implemented",
+      "delivered": true,
       "localFound": [
         "src/main/utils/aiRuntime/ide/downloads",
         "src/main/utils/aiRuntime/ide/launch",
@@ -1654,14 +1650,16 @@
         "src/main/utils/terminalSession/__tests__/terminalSessionPtyBridgeCore.test.ts",
         "src/main/utils/terminalSession/__tests__/terminalSessionPtyFactoryIntegration.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchPtyActions.test.ts",
-        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchPtySafety.test.ts"
+        "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/launchPtySafety.test.ts",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7LaunchCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7PtyCard.test.tsx",
+        "docs/omp1期/evidence/omp-phase7-integration.json"
       ],
       "evidenceMissing": [],
       "evidenceEmpty": [],
       "upstreamVerified": false,
-      "reasons": [
-        "manifest 标记为 partial"
-      ]
+      "reasons": []
     },
     {
       "id": "phase7:WS-76",
@@ -1769,6 +1767,7 @@
         "scripts/omp-phase7/__tests__/acceptance.test.ts",
         "scripts/omp-phase7/__tests__/residual-closure.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/__tests__/phase7RuntimeRpc.test.ts",
+        "src/main/utils/nodeServer/server/ideAsync/__tests__/browserRpc.test.ts",
         "src/shared/ide/__tests__/capabilityPhase7Settings.test.ts",
         "src/renderer/src/services/__tests__/phase7RuntimeService.test.ts",
         "src/main/utils/nodeServer/server/ideAsync/phase7Runtime/__tests__/phase7FeatureGateCore.test.ts",
@@ -1776,6 +1775,22 @@
         "src/renderer/src/hooks/__tests__/usePhase7Settings.test.ts",
         "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPhase7Panel.test.tsx",
         "src/renderer/packages/ide/src/features/yuna/components/settings/__tests__/SettingsPage.phase7.test.tsx",
+        "docs/omp1期/evidence/omp-phase7-ui-walkthrough.md",
+        "docs/omp1期/evidence/omp-phase7-integration.json",
+        "docs/omp1期/evidence/omp-phase7-integration.md",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7EvalCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7TinyCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7DownloadsCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7SpotlightCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7PredictCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7ProToolsCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7WebkitInstallCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7LaunchCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7OvnfsPrepareCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7HealthCard.test.tsx",
+        "src/renderer/packages/ide/src/features/yuna/components/settings/phase7/__tests__/SettingsPhase7PtyCard.test.tsx",
         "docs/omp1期/evidence/omp-phase7-acceptance.json",
         "docs/omp1期/evidence/omp-phase7-residual-closure.json"
       ],

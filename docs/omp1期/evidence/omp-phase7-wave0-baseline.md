@@ -1,17 +1,17 @@
 # 七期 Wave 0 基线报告
 
-- 生成时间：2026-11-20T05:35:30.644Z
+- 生成时间：2026-11-20T08:29:51.329Z
 - 分支：port/omp-phase7
-- 提交：fc4fda785
+- 提交：b6320df93
 - 外部源码：已验证 (887509b77e)
 
 ## 1. 结论
 
 - 基线清单：61/61 有状态
 - 剩余单元：25/25 有去向
-- 已交付：27 项
+- 已交付：29 项
 - 处置率：100.0%
-- 交付率：44.3%
+- 交付率：47.5%
 - 加权分：79.30（estimated-baseline）
 - 目标分：97.65；目标差：18.35
 
@@ -82,10 +82,10 @@
 | phase6:WS-CU | phase6-workflow | 电脑控制/Computer Use | ide | implemented | 是 | 无 |
 | phase6:WS-PL | phase6-workflow | 插件生态/Plugin Runtime | ide | implemented | 是 | 无 |
 | phase7:WS-71 | phase7-workflow | CLI/TUI/Headless 宿主面 | cli | planned | 否 | 无 |
-| phase7:WS-72 | phase7-workflow | Eval 沙箱运行时 | core | partial | 否 | 无 |
+| phase7:WS-72 | phase7-workflow | Eval 沙箱运行时 | core | implemented | 是 | 无 |
 | phase7:WS-73 | phase7-workflow | 浏览器引擎扩展 | browser | partial | 否 | 无 |
 | phase7:WS-74 | phase7-workflow | 专业工具 | special | partial | 否 | 无 |
-| phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | partial | 否 | 无 |
+| phase7:WS-75 | phase7-workflow | Downloads/Launch/Subprocess | cli | implemented | 是 | 无 |
 | phase7:WS-76 | phase7-workflow | Graph/Stream/Live/Vibe/Widgets | cli | planned | 否 | 无 |
 | phase7:WS-77 | phase7-workflow | AutoResearch/Predict/Tiny/Spotlight | special | partial | 否 | 无 |
 | phase7:WS-78 | phase7-workflow | OVNFS/工作区虚拟化 | core | partial | 否 | 无 |
@@ -154,10 +154,8 @@
 - remaining:cursor.ts (planned)：manifest 标记为 planned
 - remaining:cursor-bridge-tools.ts (planned)：manifest 标记为 planned
 - phase7:WS-71 (planned)：manifest 标记为 planned
-- phase7:WS-72 (partial)：manifest 标记为 partial
 - phase7:WS-73 (partial)：manifest 标记为 partial
 - phase7:WS-74 (partial)：manifest 标记为 partial
-- phase7:WS-75 (partial)：manifest 标记为 partial
 - phase7:WS-76 (planned)：manifest 标记为 planned
 - phase7:WS-77 (partial)：manifest 标记为 partial
 - phase7:WS-78 (partial)：manifest 标记为 partial

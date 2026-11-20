@@ -146,12 +146,12 @@ describe('phase7 manifest', () => {
       expect(unit.evidencePaths.length).toBeGreaterThan(0);
     }
     for (const unit of PHASE7_UNITS.filter((item) => item.kind === 'phase7-workflow')) {
-      expect(['planned', 'partial']).toContain(unit.status);
+      expect(['planned', 'partial', 'implemented']).toContain(unit.status);
     }
   });
 
-  it('WS-72/73/77 首切片标记为 partial', () => {
-    for (const id of ['phase7:WS-72', 'phase7:WS-73', 'phase7:WS-77']) {
+  it('WS-73/77 首切片标记为 partial', () => {
+    for (const id of ['phase7:WS-73', 'phase7:WS-77']) {
       const unit = PHASE7_UNITS.find((item) => item.id === id);
       expect(unit?.status).toBe('partial');
       expect(unit?.localCandidates.length).toBeGreaterThan(0);

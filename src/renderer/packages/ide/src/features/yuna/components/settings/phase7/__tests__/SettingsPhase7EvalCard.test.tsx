@@ -83,7 +83,7 @@ describe('SettingsPhase7EvalCard', () => {
 			target: { value: '1 + 1' },
 		});
 		fireEvent.click(screen.getByRole('button', { name: '运行' }));
-		expect(state.run).toHaveBeenCalledWith('run', { settings, code: '1 + 1' });
+		expect(state.run).toHaveBeenCalledWith('run', { settings: settings.eval, code: '1 + 1' });
 	});
 
 	it('加载中禁用运行并显示执行中', () => {

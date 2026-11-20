@@ -118,19 +118,19 @@ function assertWebkitResult(result: WebkitInstallerResult): void {
 
 /** 探测 WebKit 宿主状态，提供安装目录时附带安装器状态 */
 async function readWebkitStatus(context: Phase7DomainContext): Promise<Record<string, unknown>> {
-  /** 调用方显式配置的宿主路径 */
-  const configuredPath = readOptionalString(context.payload, 'configuredPath');
+  /** 是否请求安装器状态 */
+  const hasInstallDir = readOptionalString(context.payload, 'installDir') !== undefined;
+  /** 安装服务配置（仅安装目录存在时读取） */
+  const config = hasInstallDir ? readInstallerConfig(context.payload) : null;
+  /** 调用方显式配置的宿主路径；缺省回落到安装目录 */
+  const configuredPath = readOptionalString(context.payload, 'configuredPath') ?? config?.installDir;
   /** 版本查询超时（毫秒，限制在 100~10000） */
   const versionTimeoutMs = readBoundedNumber(context.payload, 'versionTimeoutMs', 100, 10_000);
   /** 宿主可用性探测结果 */
   const availability = await probeWebkitHost({ configuredPath, versionTimeoutMs });
-  /** 是否请求安装器状态 */
-  const hasInstallDir = readOptionalString(context.payload, 'installDir') !== undefined;
-  if (!hasInstallDir) {
+  if (!config) {
     return { domain: 'webkit', ...availability };
   }
-  /** 安装服务配置 */
-  const config = readInstallerConfig(context.payload);
   /** 安装器状态 */
   const installer = await getInstallerService(config).status();
   return { domain: 'webkit', ...availability, installer };

@@ -61,7 +61,7 @@ export function SettingsPhase7EvalCard({ settings }: SettingsPhase7EvalCardProps
 		if (runDisabled) {
 			return;
 		}
-		void run('run', { settings, code });
+		void run('run', { settings: settings.eval, code });
 	}, [run, runDisabled, settings, code]);
 
 	/** 重置会话 */
@@ -69,7 +69,7 @@ export function SettingsPhase7EvalCard({ settings }: SettingsPhase7EvalCardProps
 		if (resetDisabled) {
 			return;
 		}
-		void run('reset', { settings });
+		void run('reset', { settings: settings.eval });
 	}, [run, resetDisabled, settings]);
 
 	/** 刷新审批 */
@@ -77,7 +77,7 @@ export function SettingsPhase7EvalCard({ settings }: SettingsPhase7EvalCardProps
 		if (approvalsDisabled) {
 			return;
 		}
-		void run('approvals', { settings });
+		void run('approvals', { settings: settings.eval });
 	}, [run, approvalsDisabled, settings]);
 
 	/** 待审批数量 */
