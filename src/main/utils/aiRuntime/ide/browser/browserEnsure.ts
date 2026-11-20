@@ -8,6 +8,7 @@ import {
   openYunaBrowserWindow,
 } from '../../../routerWin/ide/yunaAppWindow';
 import type { BrowserEngineKind } from './browserEngineCapabilityCore';
+import type { WebkitEnsureInstallOptions } from './browserWebkitEnsureInstallCore';
 
 /** 渲染层就绪轮询间隔（毫秒） */
 const READY_POLL_INTERVAL_MS = 120;
@@ -102,6 +103,8 @@ export interface EnsureBrowserWindowOptions {
   engine?: BrowserEngineKind;
   /** 是否允许显式回退到其他可用引擎（默认 false） */
   allowEngineFallback?: boolean;
+  /** WebKit 显式本地安装钩子（缺省不安装、不下载） */
+  webkitInstall?: WebkitEnsureInstallOptions;
 }
 
 /** 按需自启结果 */
@@ -119,7 +122,6 @@ export type EnsureBrowserWindowResult = {
   /** 引擎选择或回退的用户可见说明（仅调用方指定 engine 时存在） */
   engineExplanation?: string;
 };
-
 /** 宿主窗口是否仍存活 */
 const isBrowserWindowAlive = (hostKey: string): boolean => {
   const win = getYunaChildWindow(hostKey, 'browser');
@@ -128,7 +130,6 @@ const isBrowserWindowAlive = (hostKey: string): boolean => {
 
 /** 同宿主冷启动单飞表：并发调用共享同一次开窗与就绪等待 */
 const coldStarts = new Map<string, Promise<EnsureBrowserWindowResult>>();
-
 /**
  * 冷启动浏览器窗口并等待渲染层就绪（同一宿主并发调用只执行一次）
  * @param hostKey 宿主窗口 id
@@ -219,6 +220,7 @@ export const ensureYunaBrowserWindowReady = async (
     ? await (await import('./browserEngineEnsureAdapter')).openBrowserEnsureEngineGate({
         engine: opts.engine,
         allowFallback: opts.allowEngineFallback === true,
+        ...(opts.webkitInstall ? { webkitInstall: opts.webkitInstall } : {}),
       })
     : null;
   if (gate?.failure) {

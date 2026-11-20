@@ -134,6 +134,30 @@ describe('ensureYunaBrowserWindowReady 引擎选择', () => {
     });
   });
 
+  it('显式传入 WebKit 安装钩子时原样透传给引擎门禁', async () => {
+    stubReadyWindow();
+    mockOpenGate.mockResolvedValue(
+      gateOf({
+        engine: 'webkit',
+        explanation: 'requested engine webkit is available after installed.',
+      }),
+    );
+
+    /** WebKit 安装钩子 */
+    const webkitInstall = { sourceDir: '/tmp/source', allowInstall: true };
+    const result = await ensureYunaBrowserWindowReady('host-1', {
+      engine: 'webkit',
+      webkitInstall,
+    });
+
+    expect(result).toMatchObject({ ok: true, engine: 'webkit' });
+    expect(mockOpenGate).toHaveBeenCalledWith({
+      engine: 'webkit',
+      allowFallback: false,
+      webkitInstall,
+    });
+  });
+
   it('请求引擎不可用且未开启回退时不打开窗口并返回原因', async () => {
     mockOpenGate.mockResolvedValue(
       gateOf({
