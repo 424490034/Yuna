@@ -67,7 +67,7 @@ export async function prepareFacadeTask(
     ovnfsAvailable: input.ovnfsAvailable,
     worktreeAvailable: input.worktreeAvailable,
     worktree: input.worktree,
-    service: reservation?.service ?? input.service,
+    service: reservation?.ok ? reservation.service : input.service,
     virtualRoot: input.virtualRoot,
     mountId: input.mountId,
     list: input.list,
