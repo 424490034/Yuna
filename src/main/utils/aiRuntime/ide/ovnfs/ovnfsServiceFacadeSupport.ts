@@ -11,6 +11,10 @@ import type {
   OvnfsTaskRegistryEntry,
 } from './ovnfsTaskRegistryTypes';
 import { toTask } from './ovnfsTaskRegistrySupport';
+import type {
+  OvnfsTaskServiceCore,
+  OvnfsTaskServiceFailureCode,
+} from './ovnfsTaskServiceCore';
 import { getOvnfsTaskWorkspaceStatus } from './ovnfsTaskWorkspaceCleanup';
 import type {
   OvnfsTaskWorkspaceHandle,
@@ -18,6 +22,7 @@ import type {
 } from './ovnfsTaskWorkspaceTypes';
 import { createWorkspaceFailure } from './ovnfsWorkspaceServiceAccess';
 import type { OvnfsWorkspaceFailure } from './ovnfsWorkspaceServiceTypes';
+import type { OvnfsWorkspaceBackendSelection } from './ovnfsWorkspaceBackendCore';
 import type {
   OvnfsFacadePrepareFailure,
   OvnfsFacadePrepareSuccess,
@@ -30,6 +35,8 @@ export interface OvnfsFacadeContext {
   registry: OvnfsTaskRegistry;
   /** 任务工作区句柄映射 */
   handles: Map<string, OvnfsTaskWorkspaceHandle>;
+  /** 任务级 OVNFS 服务分配器 */
+  taskServices: OvnfsTaskServiceCore;
 }
 
 /** 虚拟路径映射结果 */
@@ -110,6 +117,29 @@ export function buildPrepareFailure(
     fallback: detail?.fallback ?? false,
     ...(detail?.fallbackReason === undefined ? {} : { fallbackReason: detail.fallbackReason }),
     ...(prepared === undefined ? {} : { prepared }),
+  };
+}
+
+/**
+ * 构建任务级服务预留失败结果
+ *
+ * @param code 预留失败码
+ * @param reason 可读原因
+ * @param selection 后端选择结果
+ * @returns 门面准备失败结果
+ */
+export function buildTaskServiceFailure(
+  code: OvnfsTaskServiceFailureCode,
+  reason: string,
+  selection: OvnfsWorkspaceBackendSelection,
+): OvnfsFacadePrepareFailure {
+  return {
+    ok: false,
+    code,
+    reason,
+    backend: selection.backend,
+    selectionReason: selection.reason,
+    fallback: selection.fallback,
   };
 }
 

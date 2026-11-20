@@ -44,12 +44,16 @@ import type {
 export interface OvnfsServiceFacadeOptions {
   /** 最大并发任务数，缺省沿用注册表默认值 */
   maxTasks?: number;
+  /** 最大并发 OVNFS 任务数，缺省 16 */
+  maxOvnfsTasks?: number;
   /** 已完成历史上限，缺省沿用注册表默认值 */
   maxHistory?: number;
   /** 时间源，缺省 Date.now */
   now?: () => number;
   /** 可注入的任务注册表，缺省新建 */
   registry?: OvnfsTaskRegistry;
+  /** 每个 OVNFS 任务的独立服务工厂，缺省创建真实工作区服务 */
+  serviceFactory?: () => OvnfsWorkspaceService;
 }
 
 /** 门面准备入参 */
@@ -108,12 +112,15 @@ export interface OvnfsFacadePrepareSuccess {
   message: string;
 }
 
+/** 门面失败码：注册表失败码与门面并发上限码的统一集合 */
+export type OvnfsServiceFacadeErrorCode = OvnfsTaskRegistryErrorCode | 'max_ovnfs_tasks';
+
 /** 门面准备失败结果 */
 export interface OvnfsFacadePrepareFailure {
   /** 失败标记 */
   ok: false;
   /** 稳定失败码 */
-  code: OvnfsTaskRegistryErrorCode;
+  code: OvnfsServiceFacadeErrorCode;
   /** 可读原因 */
   reason: string;
   /** 选中的后端 */
@@ -192,6 +199,8 @@ export interface OvnfsFacadeBackendStatus {
   message: string;
   /** OVNFS 是否显式启用 */
   ovnfsEnabled: boolean;
+  /** 最大并发 OVNFS 任务数 */
+  maxOvnfsTasks: number;
   /** 活跃任务数 */
   activeTasks: number;
   /** 已完成任务数 */
