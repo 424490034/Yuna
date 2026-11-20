@@ -64,7 +64,7 @@ describe('SettingsPhase7HealthCard', () => {
     expect(await screen.findByText('可用 9 / 9')).toBeInTheDocument();
     expect(screen.getByText('运行时健康')).toBeInTheDocument();
     expect(
-      screen.getByText('并行探测九个七期运行域，展示可用状态与失败原因。'),
+      screen.getByText('并行探测九个扩展运行域，展示可用状态与失败原因。'),
     ).toBeInTheDocument();
   });
 

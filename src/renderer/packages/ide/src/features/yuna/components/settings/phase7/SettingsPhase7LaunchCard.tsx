@@ -150,7 +150,7 @@ export function SettingsPhase7LaunchCard() {
 		<div className="ref-settings-agent-card" data-testid="settings-phase7-launch-card">
 			<div className="ref-settings-agent-card-title">进程启动</div>
 			<p className="ref-settings-agent-card-desc">
-				通过七期启动服务运行本地可执行文件，查看 stdout/stderr 并停止进程。
+				通过扩展启动服务运行本地可执行文件，查看 stdout/stderr 并停止进程。
 			</p>
 			<label className="ref-settings-field">
 				<span className="ref-settings-git-label">提供方 ID</span>

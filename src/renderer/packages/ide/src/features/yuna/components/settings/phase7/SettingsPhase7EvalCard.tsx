@@ -105,7 +105,7 @@ export function SettingsPhase7EvalCard({ settings }: SettingsPhase7EvalCardProps
 		<div className="ref-settings-agent-card" data-testid="settings-phase7-eval-card">
 			<div className="ref-settings-agent-card-title">沙箱执行</div>
 			<p className="ref-settings-agent-card-desc">
-				在受控 QuickJS/Python 会话中执行代码，结果通过七期运行时 RPC 返回。
+				在受控 QuickJS/Python 会话中执行代码，结果通过扩展能力 RPC 返回。
 			</p>
 
 			{!enabled ? (

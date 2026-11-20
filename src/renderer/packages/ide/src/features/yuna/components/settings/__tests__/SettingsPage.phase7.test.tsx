@@ -137,7 +137,7 @@ function renderPage(initialNav: SettingsPageProps['initialNav'] = 'phase7') {
 describe('SettingsPage 七期导航', () => {
 	it('侧栏展示七期导航并渲染七期面板', async () => {
 		renderPage('phase7');
-		expect(screen.getByRole('button', { name: '七期能力' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: '扩展能力' })).toBeInTheDocument();
 		expect(await screen.findByText('启用 Eval')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
 	});

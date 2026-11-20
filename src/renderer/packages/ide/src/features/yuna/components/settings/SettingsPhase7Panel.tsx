@@ -132,7 +132,7 @@ export function SettingsPhase7Panel() {
 
       <div className="ref-settings-agent-card">
         <div className="ref-settings-agent-card-row">
-          <div className="ref-settings-agent-card-title">运行时工具</div>
+          <div className="ref-settings-agent-card-title">扩展工具</div>
           <button
             type="button"
             className="ref-settings-agent-new-btn"
@@ -142,7 +142,7 @@ export function SettingsPhase7Panel() {
           </button>
         </div>
         <p className="ref-settings-agent-card-desc">
-          按需展开沙箱、模型、浏览器、下载、搜索与任务隔离工具，操作直接调用七期运行时 RPC。
+          按需展开沙箱、模型、浏览器、下载、搜索与任务隔离工具，操作直接调用扩展能力 RPC。
         </p>
       </div>
 

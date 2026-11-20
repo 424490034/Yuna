@@ -83,7 +83,7 @@ export function SettingsPhase7HealthCard() {
     <div className="ref-settings-agent-card" data-testid="settings-phase7-health-card">
       <div className="ref-settings-agent-card-title">运行时健康</div>
       <p className="ref-settings-agent-card-desc">
-        并行探测九个七期运行域，展示可用状态与失败原因。
+        并行探测九个扩展运行域，展示可用状态与失败原因。
       </p>
 
       <div className="ref-settings-field-row">

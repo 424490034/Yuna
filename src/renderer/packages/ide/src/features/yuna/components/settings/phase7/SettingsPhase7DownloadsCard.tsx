@@ -108,7 +108,7 @@ export function SettingsPhase7DownloadsCard({ settings }: SettingsPhase7Download
 		<div className="ref-settings-agent-card" data-testid="settings-phase7-downloads-card">
 			<div className="ref-settings-agent-card-title">下载队列</div>
 			<p className="ref-settings-agent-card-desc">
-				通过七期运行时下载服务发起 HTTP(S) 下载、查看活动/历史任务并取消。
+				通过扩展下载服务发起 HTTP(S) 下载、查看活动/历史任务并取消。
 			</p>
 			<DownloadsField id="phase7-downloads-url" label="下载地址" value={url} onChange={setUrl} />
 			<DownloadsField id="phase7-downloads-dest" label="目标文件" value={destPath} onChange={setDestPath} />

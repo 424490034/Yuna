@@ -98,7 +98,7 @@ describe('SettingsPhase7Panel 渲染', () => {
 
 	it('渲染面板标题与三个操作按钮', () => {
 		renderPanel();
-		expect(screen.getByText('七期能力设置')).toBeInTheDocument();
+		expect(screen.getByText('扩展能力')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: '重置' })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: '恢复默认' })).toBeInTheDocument();
@@ -190,7 +190,7 @@ describe('SettingsPhase7Panel 操作与状态', () => {
 		expect(screen.getByText('不能大于 1000')).toBeInTheDocument();
 	});
 
-	it('展开运行时工具后挂载运行卡片', () => {
+	it('展开扩展工具后挂载扩展卡片', () => {
 		renderPanel(createState());
 		fireEvent.click(screen.getByRole('button', { name: '展开' }));
 		expect(screen.getByText('沙箱执行')).toBeInTheDocument();
