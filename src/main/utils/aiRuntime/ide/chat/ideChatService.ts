@@ -475,6 +475,8 @@ import {
 // info buildAlwaysOnSchemeDocsSection：xdev 关闭时恒注入 scheme 文档段（describe 不依赖 xd 运行时）
 import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUrlPromptDocs';
 import { buildReadDocTopics, formatReadDocTopicsInline } from './ideReadDocTopics';
+// info help:// 文档主题会话注入（工具集声明的 docTopics → 读路径解析器）
+import { collectToolDocTopics } from './ideHelpUrlCore';
 // info cfg:// 写审批宿主（有交互 UI 且非子代理时装配）
 import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
 // info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
@@ -16317,7 +16319,7 @@ export async function buildIdeToolSet(
       // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
       toolSetMark('native-tools');
-      // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 xd://read/* 承托
+      // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 help://read/* 承托
       if (nativeEntries.read) {
         ensureRouterRegistered();
         nativeEntries.read.docTopics = buildReadDocTopics();
@@ -16746,6 +16748,8 @@ export async function buildIdeToolSet(
     nativeOptions.urlSession = {
       workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
       threadId,
+      // info 工具文档主题会话注入：help://<tool>/<topic> 数据源（不依赖 xd 设备是否启用）
+      toolDocTopics: collectToolDocTopics(set as Record<string, unknown>),
       // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
       ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
       // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
@@ -21374,7 +21378,7 @@ export async function runIdeChatTurn(
           hasSkillReader:
             'read_file' in (turnTools as Record<string, unknown>) ||
             'read' in (turnTools as Record<string, unknown>),
-          // info xdev 未启用时 xd://read/urls 不可达：内联长尾语法而非指向空文档
+          // info xdev 未启用时无设备态：内联长尾语法而非指向空文档（help:// 仍经工具主题可达）
           hasReadTool: false,
         },
         { skills: getProcessSkills(), rules: getProcessRules() },

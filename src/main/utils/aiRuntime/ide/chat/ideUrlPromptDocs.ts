@@ -87,7 +87,7 @@ const FALLBACK_PROC_PROMPT_DOC = [
 	'write proc://<id>/kill 终止任务/子代理/服务（无需内容，可省略 content）；被取代或缺失的任务用 agent://<id>、history://<id> 追踪。',
 ].join('\n');
 
-/** proc:// 长尾语法 fallback（按需文档 xd://read/urls 正文） */
+/** proc:// 长尾语法 fallback（按需文档 help://read/urls 正文） */
 const FALLBACK_PROC_REFERENCE_DOC =
 	'proc://<id>/streams 列出后台任务保留的管道流；proc://<id>/streams/<n> 读取第 n 条流的保留字节。流式输出被管道截留期间读 /streams/<n> 即可看到已流出的字节，禁止为看输出重跑原命令。write proc://<service>（content 为 stdin，空 content 为回车）向常驻服务写入输入；write proc://<service>/mode content 为 persist、session 或 detached 切换服务生命周期。stdin 与 mode 仅常驻服务可用；进程内任务与子代理无输入通道。';
 
@@ -111,7 +111,7 @@ const FALLBACK_SSH_PROMPT_DOC = [
 	'裸 `ssh://`（或 `ssh:///`）不带 host 时列出全部已配置 SSH 主机的索引清单。',
 ].join('\n');
 
-/** ssh:// 长尾语法 fallback（按需文档 xd://read/urls 正文） */
+/** ssh:// 长尾语法 fallback（按需文档 help://read/urls 正文） */
 const FALLBACK_SSH_REFERENCE_DOC =
 	'ssh://host/<path>：profile 为终端配置的 SSH 连接名（名称含特殊字符时用百分号编码），仅按名寻址已配置目标，不接受 user@/端口覆盖。路径中字面出现 : ? # 时须编码为 %3A %3F %23（:N-M 行选择器与 authority 尾部端口除外）。路径 /~ 与 /~/... 展开为该连接账号的远端 HOME，/~user 不支持。远端须以 POSIX 语义寻址；读取仅接受 UTF-8 文本且单文件 ≤1 MiB，超限/二进制/特殊文件显式拒绝。';
 
@@ -169,31 +169,31 @@ function resolveSchemeReferenceDoc(scheme: string, fallback: string): string {
 	return resolveSchemePromptDoc(`${scheme}.reference`, fallback);
 }
 
-/** proc:// 长尾语法（按需文档 xd://read/urls 正文） */
+/** proc:// 长尾语法（按需文档 help://read/urls 正文） */
 export const PROC_REFERENCE_DOC = resolveSchemeReferenceDoc('proc', FALLBACK_PROC_REFERENCE_DOC);
 
-/** ssh:// 长尾语法（按需文档 xd://read/urls 正文） */
+/** ssh:// 长尾语法（按需文档 help://read/urls 正文） */
 export const SSH_REFERENCE_DOC = resolveSchemeReferenceDoc('ssh', FALLBACK_SSH_REFERENCE_DOC);
 
 /** issue:// 长尾语法 fallback */
 const FALLBACK_ISSUE_REFERENCE_DOC =
 	'issue:// 与 issue://<owner>/<repo> 列出近期 issue，支持 ?state=&limit=&author=&label=；?comments=0 抑制评论。单条经本地缓存并注记新鲜度，刷新失败降级缓存并警示；缓存按凭据指纹分账户隔离。需 gh CLI 在 PATH 且会话可解析 git origin。';
 
-/** issue:// 长尾语法（按需文档 xd://read/urls 正文） */
+/** issue:// 长尾语法（按需文档 help://read/urls 正文） */
 export const ISSUE_REFERENCE_DOC = resolveSchemeReferenceDoc('issue', FALLBACK_ISSUE_REFERENCE_DOC);
 
 /** pr:// 长尾语法 fallback */
 const FALLBACK_PR_REFERENCE_DOC =
 	'PR diff 三态：pr://<N>/diff（文件清单）、/diff/all（全量 unified diff）、/diff/<i>（单文件，1 起）；追加 ?at=<fetchedAt> 钉住缓存代次快照。超限大 PR 自动降级为文件级接口重组 diff，无 patch 文件标记 patch unavailable。列表支持 ?state=&limit=&author=&label=，?comments=0 抑制评论；单条/diff 经本地缓存并注记新鲜度。';
 
-/** pr:// 长尾语法（按需文档 xd://read/urls 正文） */
+/** pr:// 长尾语法（按需文档 help://read/urls 正文） */
 export const PR_REFERENCE_DOC = resolveSchemeReferenceDoc('pr', FALLBACK_PR_REFERENCE_DOC);
 
 /** mr:// 长尾语法 fallback */
 const FALLBACK_MR_REFERENCE_DOC =
 	'mr://<host>/<group>/<project>/<iid>/diff 读取指定项目；/diff/all 全量 unified diff，/diff/<i> 单文件（1 起）。mr://<iid>/diff 短形按会话 git origin 解析项目。抓取前校验目标 host 受信（gitlab.com / GITLAB_HOST / glab 配置 / 本仓库 git origin）；环境变量携带 GitLab 令牌时非受信 host 拒绝抓取。';
 
-/** mr:// 长尾语法（按需文档 xd://read/urls 正文） */
+/** mr:// 长尾语法（按需文档 help://read/urls 正文） */
 export const MR_REFERENCE_DOC = resolveSchemeReferenceDoc('mr', FALLBACK_MR_REFERENCE_DOC);
 
 /**
@@ -208,7 +208,7 @@ export interface SchemeHostFacts {
 	isSubagent?: boolean;
 	/** 本轮工具集存在读工具（read_file/read）；缺省 false（无读工具不广告读协议） */
 	hasSkillReader?: boolean;
-	/** 本轮工具集存在读工具：可按需读取 xd://read/urls；缺省 false 时内联长尾说明 */
+	/** 本轮工具集存在读工具：可按需读取 help://read/urls；缺省 false 时内联长尾说明 */
 	hasReadTool?: boolean;
 }
 
@@ -273,7 +273,7 @@ export function buildSchemeHost(facts?: SchemeHostFacts, context?: ResolveContex
 		outReplies: facts?.hasInteractiveUi === true,
 		// info 设置写审批能力（子代理/无界面会话为 false）
 		settingsApproval: computeSettingsApproval(facts),
-		// info 本轮存在读工具才可按需读取 xd://read/urls 长尾语法
+		// info 本轮存在读工具才可按需读取 help://read/urls 长尾语法
 		readTool: facts?.hasReadTool === true,
 	};
 }
@@ -354,7 +354,7 @@ export function buildAlwaysOnSchemeDocsSection(
 
 /**
  * 渲染内部 URL 文档段：每个 scheme 只保留首行入口；
- * 有读工具时指向 xd://read/urls，否则内联长尾语法保证必要说明仍在。
+ * 有读工具时指向 help://read/urls，否则内联长尾语法保证必要说明仍在。
  * @param host 会话事实快照
  * @param docs 已注册 scheme 的完整文档面
  * @returns system 段文本
@@ -362,7 +362,7 @@ export function buildAlwaysOnSchemeDocsSection(
 export function renderSchemeDocsSection(host: SchemeHost, docs: readonly string[]): string {
 	const lines = compactPromptDocs(docs);
 	if (host.readTool) {
-		lines.push('', '进一步子路径/查询/上限：read xd://read/urls。');
+		lines.push('', '进一步子路径/查询/上限：read help://read/urls。');
 	} else {
 		const references = IdeUrlRouter.instance().reference();
 		if (references.length > 0) {

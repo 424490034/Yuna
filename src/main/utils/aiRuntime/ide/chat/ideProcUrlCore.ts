@@ -338,7 +338,7 @@ export class IdeProcUrlHandler implements ProtocolHandler {
 		return PROC_PROMPT_DOC;
 	}
 
-	/** 长尾语法：/streams、stdin 与 mode（按需文档 xd://read/urls） */
+	/** 长尾语法：/streams、stdin 与 mode（按需文档 help://read/urls） */
 	promptReference(): string | undefined {
 		return PROC_REFERENCE_DOC;
 	}

@@ -12,6 +12,7 @@ import { extractJsonSchemaContent, resolveToolInputSchema } from '../../../ai/to
 
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
+import { IdeHelpUrlHandler } from './ideHelpUrlCore';
 import { IdeSkillUrlHandler, getProcessSkills, setProcessSkills, setSkillMcpReader } from './ideSkillUrlCore';
 import { IdeRuleUrlHandler, getProcessRules, setProcessRules } from './ideRuleUrlCore';
 import { IdeMemoryUrlHandler } from './ideMemoryUrlCore';
@@ -184,6 +185,8 @@ export function ensureRouterRegistered(): void {
 	// info 冲突块（conflict:// 读整块/单侧 + splice 写解析）
 	router.register(new IdeConflictUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
+	// info 工具文档协议（help://<tool>/<topic> 只读；系统提示与工具描述的按需文档入口）
+	router.register(new IdeHelpUrlHandler());
 	// info 安全扫描结果树（只读；agent.securityEnabled 门禁）
 	router.register(new IdeSecurityUrlHandler());
 	// info GitHub issue 只读（gh CLI 实时渲染；PATH 门禁）

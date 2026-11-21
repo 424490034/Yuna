@@ -764,7 +764,12 @@ function buildIdeNativeTool(
                 ? { seanceSourceArtifactsDir: session.seanceSourceArtifactsDir }
                 : {}),
               // info 会话绑定（xd:// 设备状态等会话资源读路径必需）
-              session: { threadId: session.threadId, xdevState: session.xdevSessionState },
+              session: {
+                threadId: session.threadId,
+                xdevState: session.xdevSessionState,
+                // info help:// 文档主题解析（不依赖 xd 设备是否启用）
+                getToolDocTopics: (name) => session.toolDocTopics?.[name],
+              },
             },
           });
           if (urlResult !== null) {

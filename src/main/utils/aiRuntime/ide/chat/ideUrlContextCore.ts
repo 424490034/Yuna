@@ -39,6 +39,8 @@ export interface IdeUrlSessionShape {
 	attachments?: UrlAttachmentMeta[];
 	/** local:// scratch 根选项（缺省时由 local handler 按线程派生） */
 	localProtocolOptions?: LocalProtocolOptions;
+	/** 工具文档主题映射（工具名 → 主题 → 正文；help://<tool>/<topic> 数据源） */
+	toolDocTopics?: Record<string, Record<string, string>>;
 	/** xd:// 设备状态（装配侧注入；read/write 路径设备派发必需；完整状态含内置名单） */
 	xdevSessionState?: {
 		tools: Map<string, unknown>;
@@ -155,6 +157,8 @@ export function buildUrlToolSession(session: IdeUrlSessionShape): UrlToolSession
 	return {
 		threadId: session.threadId,
 		signal: session.signal,
+		// info help:// 文档主题解析（工具名 → 主题映射；缺省时按设备工具表兜底）
+		getToolDocTopics: (name) => session.toolDocTopics?.[name],
 	};
 }
 
