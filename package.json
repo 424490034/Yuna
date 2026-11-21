@@ -909,6 +909,10 @@
         "to": "resources/shell-integration/"
       },
       {
+        "from": "./resources/disasm/",
+        "to": "disasm/"
+      },
+      {
         "from": "./src/build/Release",
         "to": "native",
         "filter": [

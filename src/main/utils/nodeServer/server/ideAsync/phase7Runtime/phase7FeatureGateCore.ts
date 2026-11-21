@@ -35,6 +35,8 @@ const PHASE7_GATED_ACTIONS: Record<Phase7RuntimeDomain, readonly string[]> = {
   predict: ['start', 'complete', 'feedback', 'sync'],
   tiny: ['download'],
   spotlight: ['query'],
+  // 反汇编可用性由 disassembler.backend 与安装探测决定，域内自行降级
+  disasm: [],
 };
 
 /** 判断字符串是否为已注册的七期域 */
@@ -80,6 +82,8 @@ function isDomainFeatureEnabled(
       return settings.tiny.networkEnabled;
     case 'spotlight':
       return settings.spotlight.enabled;
+    case 'disasm':
+      return true;
     default:
       return false;
   }

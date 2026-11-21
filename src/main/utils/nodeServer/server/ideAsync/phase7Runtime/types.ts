@@ -13,6 +13,7 @@ export const PHASE7_RUNTIME_DOMAINS = [
   'predict',
   'tiny',
   'spotlight',
+  'disasm',
 ] as const;
 
 /** 七期运行时域标识 */
