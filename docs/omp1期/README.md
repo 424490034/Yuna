@@ -193,6 +193,12 @@
 | [40-七期Wave0基线设计](./40-七期Wave0基线设计.md) | **Wave 0 基线设计**：61 项清单、静态探针、估算计分、证据索引、残余登记；无模型依赖 |
 | [41-七期Wave0任务](./41-七期Wave0任务.md) | **Wave 0 任务拆解**：9 个 TDD 任务 / 约 12.5h；先测试后实现，不改生产代码 |
 | [42-七期残余登记](./42-七期残余登记.md) | **残余 ID 人读索引**（manifest 生成）：形态适配、产品限制、六期残余收口、monorepo/crates 汇总 |
+| [43-第八期升级差异清单](./43-第八期升级差异清单.md) | **19.x 升级总账**：1576 commits / 4322 files；P0 协议、daemon、MCP host、dsm、Browser Relay v2、magic edit；已搬运落后项与验收口径 |
+| [44-第八期深挖与迁移设计](./44-第八期深挖与迁移设计.md) | **P0 深挖**：tool commands、local://、help://、统一宿主、MCP host、dsm、Browser Relay v2、magic edit 的迁移切片、依赖、风险与验收 |
+| [45-第八期配套工具与资源迁移清单](./45-第八期配套工具与资源迁移清单.md) | **配套审计与多轮扫描**：IDE worker bundle、浏览器扩展/native host、电脑控制原生桌面层、shell/builtins、local/help、daemon、MCP、dsm、magic、edit/AST、eval、VCS、task 隔离、扩展/hooks、prompts/LSP/provider/记忆等 |
+| [46-第八期edit与AST深挖](./46-第八期edit与AST深挖.md) | **接口级深挖**：18.20.2 worker 基线、hashline/apply_patch/patch/replace/sloppy/magic、AST grammar/store/session、18→19 差异、配套迁移与测试矩阵 |
+| [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | **四条并行线**：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan 的差异、配套、波次与验收 |
+| [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | **Wave 0.5**：停止模块扫描；只验证 worker、浏览器扩展、电脑控制原生层、provider、VCS/CoW 五个高风险项，并落定六个决策 |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
 | [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
@@ -301,4 +307,17 @@
 8. **advisor 真实模型与 G8 公网页**：advisor 真实模型调用无本机模型配置，opt-in 用例 `skipped`；G8 以本地 JS 门页与挂起端口验证，未访问公网反爬页。
 
 完整风险登记见 [10-风险登记与决策记录](./10-风险登记与决策记录.md#1-风险登记) 的 R13；未实测项不得以「环境差异」豁免或估算回填。
+
+## 9. 第八期（OMP 19.x 升级）
+
+| 文档 | 说明 |
+|---|---|
+| [43-第八期升级差异清单](./43-第八期升级差异清单.md) | 以上游 `887509b77e` → `517aaf00c4` 为基线，登记 P0/P1/P2 未搬运能力、已搬运落后项与第七期历史残余 |
+| [44-第八期深挖与迁移设计](./44-第八期深挖与迁移设计.md) | P0 深挖：tool commands、`local://`、`help://`、统一后台宿主、MCP host、`dsm`、Browser Relay v2、magic edit |
+| [45-第八期配套工具与资源迁移清单](./45-第八期配套工具与资源迁移清单.md) | 破坏性变更的伴生组件审计与多轮扫描：IDE worker bundle、浏览器扩展/native host、电脑控制原生桌面层、shell/builtins、local/help、daemon、MCP、`dsm`、magic、edit/AST、eval、VCS、task 隔离、扩展/hooks、prompts/LSP/provider/记忆等 |
+| [46-第八期edit与AST深挖](./46-第八期edit与AST深挖.md) | 接口级深挖：18.20.2 worker 基线、edit 各模式、magic、AST grammar/store/session、18→19 差异与验收 |
+| [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | 四条并行线：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan |
+| [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | Wave 0.5：停止模块扫描；五个高风险验证项 + 六个决策点 + 通过/停止条件 |
+
+> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；当前只优化文档与 Wave 0 拆解，不开始生产代码迁移。
 
