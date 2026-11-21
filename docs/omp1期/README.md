@@ -199,6 +199,7 @@
 | [46-第八期edit与AST深挖](./46-第八期edit与AST深挖.md) | **接口级深挖**：18.20.2 worker 基线、hashline/apply_patch/patch/replace/sloppy/magic、AST grammar/store/session、18→19 差异、配套迁移与测试矩阵 |
 | [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | **四条并行线**：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan 的差异、配套、波次与验收 |
 | [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | **Wave 0.5**：停止模块扫描；只验证 worker、浏览器扩展、电脑控制原生层、provider、VCS/CoW 五个高风险项，并落定六个决策 |
+| [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | **八路并行**：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
 | [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
@@ -318,6 +319,7 @@
 | [46-第八期edit与AST深挖](./46-第八期edit与AST深挖.md) | 接口级深挖：18.20.2 worker 基线、edit 各模式、magic、AST grammar/store/session、18→19 差异与验收 |
 | [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | 四条并行线：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan |
 | [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | Wave 0.5：停止模块扫描；五个高风险验证项 + 六个决策点 + 通过/停止条件 |
+| [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | 八路并行：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
 
-> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；当前只优化文档与 Wave 0 拆解，不开始生产代码迁移。
+> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；已确认八路并行开发，全部任务完成后统一检查与合并。
 
