@@ -1400,6 +1400,8 @@ export enum NodeIPCServerUrl {
   IdeServiceRpc = '/ide/service/rpc',
   // info IDE 后台任务 RPC（快照列举/取消）
   IdeAsyncJobRpc = '/ide/async-job/rpc',
+  // info IDE 七期运行时 RPC（eval/webkit/专业工具/下载/启动/OVNFS/预测/小模型/聚光）
+  IdePhase7RuntimeRpc = '/ide/phase7-runtime/rpc',
   // info IDE 目标模式状态 RPC（当前线程 goal 快照）
   IdeGoalStateRpc = '/ide/goal-state/rpc',
   // info IDE 代理运行时 RPC（账户池配额统计 / worker 池统计）

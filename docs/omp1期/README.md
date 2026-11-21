@@ -188,8 +188,14 @@
 | [24-完成内容总览](./24-完成内容总览.md) | **当前完成内容一页总览**：数字概览、主线/副线提交清单、一期 Wave 0~6 与二期 P-1~P-7 落点、两轮审查记录、测试与门禁、未完成与待决策、验证命令 |
 | [36-六期计划](./36-六期计划.md) | **六期全量计划**：649 提交基线；主线 WS-S~WS-X + 两批扩展包共 27 工作流、203 任务/≈234 人日；含电脑控制、插件生态、指标、DoD、批次与风险 |
 | [37-六期对照矩阵](./37-六期对照矩阵.md) | **全量裁决**：649 提交按能力聚合；扩展包两批逐项审计；五期遗留三层登记；76 目录 + 14 根文件全目录对账与落点索引 |
-| [38-七期计划](./38-七期计划.md) | **全功能对等收口**：剩余 18 目录 + 7 根文件；9 工作流 / 72 任务 / ≈127 人日；目标加权 ≥96%，最低 90% |
-| [39-七期对照矩阵](./39-七期对照矩阵.md) | **25 单元逐项处置 + 覆盖率计分**：CLI/TUI/Headless、Eval、WebKit/Tern、专业工具、Downloads/Launch/Subprocess、Graph/Stream、AutoResearch/Predict/Tiny、OVNFS 与验收 |
+| [38-七期计划](./38-七期计划.md) | **全功能对等收口**：剩余 18 目录 + 7 根文件；9 工作流 / 75 任务 / ≈131 人日；目标加权 ≥96%，最低 90% |
+| [39-七期对照矩阵](./39-七期对照矩阵.md) | **61 项基线 + 25 单元硬门禁 + 覆盖率计分**：CLI/TUI/Headless、Eval、WebKit/Tern、专业工具、Downloads/Launch/Subprocess、Graph/Stream/Live、AutoResearch/Predict/Tiny/Spotlight、OVNFS 与验收 |
+| [40-七期Wave0基线设计](./40-七期Wave0基线设计.md) | **Wave 0 基线设计**：61 项清单、静态探针、估算计分、证据索引、残余登记；无模型依赖 |
+| [41-七期Wave0任务](./41-七期Wave0任务.md) | **Wave 0 任务拆解**：9 个 TDD 任务 / 约 12.5h；先测试后实现，不改生产代码 |
+| [42-七期残余登记](./42-七期残余登记.md) | **残余 ID 人读索引**（manifest 生成）：形态适配、产品限制、六期残余收口、monorepo/crates 汇总 |
+| [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
+| [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
+| [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
 | [omp-baseline-full.json](./evidence/omp-baseline-full.json) | X1 六期基线原始采集（S1~S5；S5 浏览器调用未验证） |
 | [omp-wave6-x4-compare.md](./evidence/omp-wave6-x4-compare.md) | X4 S1~S4/S6 同环境配对重跑对比；S5 浏览器调用未验证说明 |
 

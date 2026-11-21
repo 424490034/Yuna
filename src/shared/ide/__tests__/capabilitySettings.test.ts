@@ -5,6 +5,7 @@ import {
   normalizeCapabilitySettings,
   normalizeExternalBrowserMode,
 } from '../capabilitySettings';
+import { DEFAULT_PHASE7_CAPABILITY_SETTINGS } from '../capabilityPhase7Settings';
 
 describe('capabilitySettings', () => {
   it('缺省输入回落默认值', () => {
@@ -45,6 +46,7 @@ describe('capabilitySettings', () => {
       browserEngine: 'external',
       externalBrowserMode: 'dedicated',
       computerEnabled: true,
+      phase7: DEFAULT_PHASE7_CAPABILITY_SETTINGS,
     });
   });
 

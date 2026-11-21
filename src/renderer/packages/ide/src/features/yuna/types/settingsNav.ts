@@ -29,7 +29,8 @@ export type SettingsNavId =
   | 'pet'
   | 'persona'
   | 'diagnostics'
-  | 'sessionTransfer';
+  | 'sessionTransfer'
+  | 'phase7';
 
 /** 与 `app:requestOpenSettings` 白名单及侧栏顺序保持一致，供运行时校验导航 id */
 export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
@@ -48,6 +49,7 @@ export const ALL_SETTINGS_NAV_IDS: SettingsNavId[] = [
   'persona',
   'diagnostics',
   'sessionTransfer',
+  'phase7',
 ];
 
 /** 聚合面板内 tab id（旧导航经重定向落到对应面板的对应 tab） */

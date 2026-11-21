@@ -24655,6 +24655,11 @@ button.ref-scm-section-head--toggle:hover {
   padding: 12px 0;
 }
 
+.ref-settings-field-row--wrap {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
 .ref-settings-field-label-group {
   display: flex;
   flex-direction: column;
