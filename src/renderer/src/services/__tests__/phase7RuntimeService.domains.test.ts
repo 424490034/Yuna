@@ -44,10 +44,12 @@ describe('七期运行时域动作表', () => {
       'predict',
       'tiny',
       'spotlight',
+      'disasm',
     ]);
     expect(PHASE7_RUNTIME_ACTIONS.eval).toContain('run');
     expect(PHASE7_RUNTIME_ACTIONS.ovnfs).toContain('write');
     expect(PHASE7_RUNTIME_ACTIONS.spotlight).toContain('query');
+    expect(PHASE7_RUNTIME_ACTIONS.disasm).toContain('open');
   });
 
   it('预置全部域的客户端并绑定域标识', () => {
