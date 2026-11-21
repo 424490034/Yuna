@@ -477,7 +477,13 @@ declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor' {
   ): Promise<number>;
 }
 
-// info 上游 daemon broker 入口声明（浏览器共享 profile / 跨进程存活依赖）
+// info 上游统一 daemon 入口声明（新版本守护进程；旧版本无此子路径）
+declare module '@oh-my-pi/pi-coding-agent/daemon/server' {
+  /** 按 CLI worker 宿主注入的环境启动每用户守护进程 */
+  export function startDaemonFromEnvironment(): Promise<void>;
+}
+
+// info 上游 daemon broker 入口声明（旧版本入口；浏览器共享 profile / 跨进程存活依赖）
 declare module '@oh-my-pi/pi-coding-agent/launch/broker' {
   /** 按 CLI worker 宿主注入的环境启动 detached broker */
   export function startDaemonBrokerFromEnvironment(options?: {
