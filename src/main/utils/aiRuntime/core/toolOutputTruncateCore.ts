@@ -8,8 +8,8 @@
  *   行数先耗尽按行截断（truncatedBy='lines'）、字节先耗尽按字节截断（truncatedBy='bytes'）；
  * - truncateMiddle 头尾窗口 + 中段省略标记，头窗默认半预算、行数半上限；
  * - enforceInlineByteCap 最终防线：头 60% + 尾 25% 行边界保留，
- *   余 15% 留给省略标记与可选 `[raw output: artifact://<id>]` footer——
- *   模型可经 artifact URL 取全量；
+ *   余 15% 留给省略标记与可选 `[raw output: local://<id>.log]` footer——
+ *   模型可经 local:// 地址取全量；
  * - UTF-8 多字节边界截断永不劈开字符（头尾窗口、列上限同口径）。
  *
  * 与项目既有体系的两层边界：
@@ -432,8 +432,8 @@ export interface InlineByteCapOptions {
   /** 内联字节预算（缺省 50KB） */
   maxBytes?: number;
   /**
-   * 全文落盘回调（artifact 持久化注入面；返回 id 时追加
-   * `[raw output: artifact://<id>]` footer，返回 undefined 表示落盘失败无 footer）。
+   * 全文落盘回调（溢出持久化注入面；返回编号时追加
+   * `[raw output: local://<id>.log]` footer，返回 undefined 表示落盘失败无 footer）。
    */
   saveArtifact?: (full: string) => string | undefined | Promise<string | undefined>;
 }
@@ -452,11 +452,11 @@ function trimTailToLineBoundary(text: string): string {
 }
 
 /**
- * 构造 artifact footer（截断尾可见的取全量提示）。
- * @param artifactId artifact 编号
+ * 构造溢出 footer（截断尾可见的取全量提示）。
+ * @param artifactId 溢出编号
  */
 export function formatArtifactFooter(artifactId: string): string {
-  return `[raw output: artifact://${artifactId}]`;
+  return `[raw output: local://${artifactId}.log]`;
 }
 
 /**

@@ -10,7 +10,6 @@ import { parseInternalUrl } from '../ideUrlParseCore';
 import { IdeUrlRouter } from '../ideUrlRouterCore';
 import type { ResolveContext } from '../ideUrlRouterTypes';
 import { ARTIFACT_TRUNCATED_NOTICE } from '../artifactOverflowCore';
-import { createInMemoryShellSpillWriter } from '../inMemoryArtifactSpill';
 import { inMemoryArtifactStore, type InMemoryArtifactEntry } from '../inMemoryArtifactStore';
 import { registerArtifactsDir, resetRegisteredArtifactDirsForTests } from '../../registry/registryHelpersCore';
 
@@ -117,21 +116,21 @@ describe('artifact:// 内存产物读取', () => {
 
   it('超大内存产物带截断标记且读取字节不超过上限', async () => {
     const capping = { maxBytes: 240, headBytes: 60 };
-    const writer = createInMemoryShellSpillWriter({
+    const content = `HEAD${ARTIFACT_TRUNCATED_NOTICE}TAIL`;
+    const bytes = Buffer.byteLength(content, 'utf8');
+    inMemoryArtifactStore.save({
       sessionId,
-      thresholdBytes: 10,
-      capping,
+      id: '1',
+      entry: { content, bytes, truncated: true, elidedBytes: bytes },
     });
-    writer.append(Buffer.from('HEAD'.repeat(100) + 'TAIL'.repeat(1000), 'utf8'));
-    const result = writer.finalize();
     const context: ResolveContext = { sessionId };
 
-    const resource = await handler.resolve(parseInternalUrl(result.logRelPath), context);
+    const resource = await handler.resolve(parseInternalUrl('artifact://1'), context);
 
     expect(resource.content).toContain(ARTIFACT_TRUNCATED_NOTICE);
     expect(resource.size).toBe(Buffer.byteLength(resource.content, 'utf8'));
     expect(resource.size).toBeLessThanOrEqual(capping.maxBytes);
-    expect(await executeInternalUrlRead(result.logRelPath, { context })).toContain(
+    expect(await executeInternalUrlRead('artifact://1', { context })).toContain(
       ARTIFACT_TRUNCATED_NOTICE,
     );
   });

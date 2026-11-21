@@ -41,6 +41,7 @@ import {
 	type IdeHistorySnapshotAccessor,
 } from './ideXdevProvidersCore';
 import type { SubAgentRegistry } from './subAgentCore';
+import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import { IDE_READONLY_MODE_STRIP_TOOLS } from './chatModeCore';
@@ -724,7 +725,9 @@ export function createDeviceOnlyWriteTransport(
 				context: {
 					cwd: session.workspaceRoot,
 					sessionId: session.threadId,
-					localProtocolOptions: session.threadId ? { sessionId: session.threadId } : undefined,
+					localProtocolOptions: session.threadId
+						? { sessionId: session.threadId, artifactsDir: resolveThreadArtifactsDir(session.threadId) }
+						: undefined,
 				},
 				writeContext: {
 					session: { threadId: session.threadId, xdevState: session.xdevSessionState },
