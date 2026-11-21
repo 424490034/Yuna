@@ -196,8 +196,13 @@ export interface UrlToolSession {
 	threadId?: string;
 	/** 轮次中止信号 */
 	signal?: AbortSignal;
-	/** 按名解析工具实例（设备执行需要） */
-	getToolByName?: (name: string) => { name: string; description?: string } | undefined;
+	/** 按名解析工具实例（设备执行需要；可携带文档主题） */
+	getToolByName?: (name: string) => { name: string; description?: string; docTopics?: Record<string, string> } | undefined;
+	/**
+	 * 按名解析工具文档主题（help://<tool>/<topic> 数据源）。
+	 * 装配侧注入后，help:// 不依赖 xd 设备是否启用。
+	 */
+	getToolDocTopics?: (name: string) => Record<string, string> | undefined;
 	/**
 	 * xd:// 设备状态（装配侧注入；handler 经形状校验消费）。
 	 * 以结构化字段承载而非 unknown 断言，保持协议契约显式。
@@ -337,7 +342,7 @@ export interface SchemeHost {
 	settingsApproval: boolean;
 	/** 对等回复类写（reply 档）在本会话可达（缺省 false 不广告） */
 	outReplies?: boolean;
-	/** 本轮存在读工具：可经 xd://read/urls 按需读取子路径语法 */
+	/** 本轮存在读工具：可经 help://read/urls 按需读取子路径语法 */
 	readTool?: boolean;
 }
 
@@ -613,7 +618,7 @@ export interface ProtocolHandler {
 	 */
 	promptDoc?(host: SchemeHost): string | undefined;
 	/**
-	 * 子路径/查询/上限等长尾语法，按需在 xd://read/urls 提供；
+	 * 子路径/查询/上限等长尾语法，按需在 help://read/urls 提供；
 	 * 只读取廉价进程事实，undefined 表示当前会话省略该 scheme。
 	 */
 	promptReference?(): string | undefined;
