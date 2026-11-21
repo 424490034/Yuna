@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-20T16:42:21.753Z",
-  "workspace": "C:\\Users\\1\\AppData\\Local\\Temp\\yuna-phase7-integration-ZKBaRc",
+  "generatedAt": "2026-11-21T09:53:13.009Z",
+  "workspace": "C:\\Users\\1\\AppData\\Local\\Temp\\yuna-phase7-integration-eNeuxg",
   "cases": [
     {
       "name": "eval.run.js",
       "ok": true,
-      "durationMs": 138,
+      "durationMs": 133,
       "detail": "JS 输出包含 console 文本与 42"
     },
     {
       "name": "eval.run.python",
       "ok": true,
-      "durationMs": 120,
+      "durationMs": 114,
       "detail": "Python 输出包含 42"
     },
     {
       "name": "downloads.start",
       "ok": true,
-      "durationMs": 203,
+      "durationMs": 207,
       "detail": "下载 64 KiB 并校验文件大小"
     },
     {
       "name": "spotlight.query",
       "ok": true,
-      "durationMs": 2,
+      "durationMs": 1,
       "detail": "本地查询命中 hello.txt"
     },
     {
@@ -36,25 +36,25 @@
     {
       "name": "launch.process",
       "ok": true,
-      "durationMs": 979,
+      "durationMs": 983,
       "detail": "进程输出包含 launch-ok"
     },
     {
       "name": "launch.pty",
       "ok": true,
-      "durationMs": 1537,
+      "durationMs": 1541,
       "detail": "PTY 写入、读取、调整尺寸、停止"
     },
     {
       "name": "ovnfs.workspace",
       "ok": true,
-      "durationMs": 525,
+      "durationMs": 522,
       "detail": "worktree 后端准备、读取、释放"
     },
     {
       "name": "webkit.install",
       "ok": true,
-      "durationMs": 979,
+      "durationMs": 965,
       "detail": "夹具宿主安装并探测可用"
     },
     {
@@ -72,31 +72,31 @@
     {
       "name": "tiny.download",
       "ok": true,
-      "durationMs": 10,
+      "durationMs": 11,
       "detail": "本地目录下载、安装、列出、删除 Tiny 模型"
     },
     {
       "name": "proTools.submit",
       "ok": true,
-      "durationMs": 323,
+      "durationMs": 327,
       "detail": "专业工具任务提交与取消"
     },
     {
       "name": "research.run",
       "ok": true,
-      "durationMs": 51,
+      "durationMs": 49,
       "detail": "Research 真实命令、状态与存储"
     },
     {
       "name": "browser.engine.sim",
       "ok": true,
-      "durationMs": 1,
+      "durationMs": 0,
       "detail": "浏览器引擎回退与 Tern 工具分发模拟通过"
     },
     {
       "name": "ovnfs.native.sim",
       "ok": true,
-      "durationMs": 2,
+      "durationMs": 3,
       "detail": "OVNFS 原生后端选择、读写与释放模拟通过"
     },
     {
