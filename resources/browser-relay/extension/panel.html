@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yuna 浏览器中继</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <main class="relay-panel">
+      <header class="relay-header">
+        <div>
+          <h1 class="relay-title">Yuna 侧边栏</h1>
+          <p class="relay-subtitle">通过原生消息驱动当前浏览器</p>
+        </div>
+        <span id="relay-dot" class="relay-dot" aria-hidden="true"></span>
+      </header>
+
+      <section class="relay-card" aria-labelledby="relay-status-title">
+        <h2 id="relay-status-title" class="relay-card-title">连接状态</h2>
+        <p id="relay-status" class="relay-status">正在连接…</p>
+        <div class="relay-actions">
+          <button id="relay-refresh" type="button" class="relay-button">刷新状态</button>
+          <button id="relay-capture" type="button" class="relay-button">截取当前标签</button>
+          <button id="relay-reload" type="button" class="relay-button relay-button-muted">重载扩展</button>
+        </div>
+      </section>
+
+      <section class="relay-card" aria-labelledby="relay-tabs-title">
+        <h2 id="relay-tabs-title" class="relay-card-title">打开的标签</h2>
+        <ul id="relay-tabs" class="relay-tabs"></ul>
+      </section>
+
+      <section id="relay-capture-card" class="relay-card relay-capture-card" hidden>
+        <h2 class="relay-card-title">最近截图</h2>
+        <img id="relay-capture-image" class="relay-capture-image" alt="当前标签截图" />
+        <p id="relay-capture-meta" class="relay-status"></p>
+      </section>
+
+      <p id="relay-error" class="relay-error" role="alert" hidden></p>
+    </main>
+    <script src="panel.js"></script>
+  </body>
+</html>

@@ -10,6 +10,12 @@ import {
   type RelayProbeSnapshot,
 } from './browserRelayState';
 import type { BrowserRelayServerHandle } from './browserRelayHostTypes';
+// info v2 发现端点：原生消息主机通过发现文件定位 relay，扩展不再配置固定端口
+import {
+  createRelayToken,
+  publishRelayEndpoint,
+  resolveRelaySharedDir,
+} from '../../../../aiRuntime/ide/browser/v2/runtime';
 
 /** Yuna relay 默认端口（与扩展 options 默认值保持一致） */
 const RELAY_PORT = 9224;
@@ -53,11 +59,33 @@ export async function startYunaBrowserRelayServer(): Promise<BrowserRelayServerH
   const { startRelayServer } = await import(
     '@oh-my-pi/pi-coding-agent/tools/browser/relay/server'
   );
-  return startRelayServer({
+  const server = startRelayServer({
     port: RELAY_PORT,
     group: { title: 'Yuna', color: 'cyan' },
     // info 引擎自更新只写 omp 原生扩展资产：用隔离目录，绝不指向 Yuna 扩展安装目录
     // info Yuna 扩展写盘与重载由主进程自行负责（browserRelayUpgradeAssembly）
     extensionDir: resolveEngineRelayStagingDir(),
   });
+  // info 发布发现端点失败不阻断旧 relay 回退，只影响 v2 原生消息链路
+  let releaseLease: (() => Promise<void>) | undefined;
+  try {
+    const lease = await publishRelayEndpoint({
+      sharedDir: resolveRelaySharedDir(),
+      port: server.port,
+      token: createRelayToken(),
+    });
+    releaseLease = lease.release;
+  } catch (error) {
+    console.warn(
+      `[browserRelay] 发布 relay 发现端点失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return {
+    stop: () => {
+      if (releaseLease) {
+        void releaseLease();
+      }
+      server.stop();
+    },
+  };
 }
