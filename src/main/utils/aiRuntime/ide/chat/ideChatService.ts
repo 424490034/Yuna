@@ -8964,7 +8964,13 @@ export async function buildIdeToolSet(
           context: {
             cwd: effectiveCwd ?? workspaceRoot,
             ...(threadId
-              ? { sessionId: threadId, localProtocolOptions: { sessionId: threadId } }
+              ? {
+                  sessionId: threadId,
+                  localProtocolOptions: {
+                    sessionId: threadId,
+                    artifactsDir: resolveThreadArtifactsDir(threadId),
+                  },
+                }
               : {}),
             ...(interaction ? { signal: interaction.signal } : {}),
           },
@@ -9197,7 +9203,12 @@ export async function buildIdeToolSet(
             const stdoutBuf = new TailBuffer();
             const stderrBuf = new TailBuffer();
             // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
-            const spillWriter = createShellOutputSpillWriter(workspaceRoot, threadId);
+            const spillWriter = threadId
+              ? createShellOutputSpillWriter({
+                  sessionId: threadId,
+                  artifactsDir: resolveThreadArtifactsDir(threadId),
+                })
+              : null;
             let settled = false;
             const snapshotShellChanges = async (): Promise<void> => {
               // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
@@ -9228,11 +9239,9 @@ export async function buildIdeToolSet(
                 const spillResult = spillWriter?.finalize();
                 const artifactPath =
                   spillResult?.spilled === true ? spillResult.logRelPath : undefined;
-                // info 内存产物无文件路径：提示用 read 选择器回读，避免 grep 文件路径落空
+                // info 溢出产物统一落 local:// 根：提示 read/grep 回读，不再有内存产物分支
                 const spillNotice = artifactPath
-                  ? spillResult?.inMemory === true
-                    ? `\n[full output kept in memory at ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); read it with selectors such as ${artifactPath}:1-3000]`
-                    : `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
+                  ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
                   : '';
                 resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
               });
@@ -16748,8 +16757,10 @@ export async function buildIdeToolSet(
       threadId,
       // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
       ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
-      // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
-      localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+      // info local:// 会话根映射（scratch 按线程派生；工件目录优先，无时退临时短根）
+      localProtocolOptions: threadId
+        ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+        : undefined,
       // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
       settingsApproval,
       alwaysAllow: alwaysAllowExecution,

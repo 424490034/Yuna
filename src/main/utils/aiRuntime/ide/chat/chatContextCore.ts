@@ -2016,7 +2016,11 @@ function isShakeProtectedTool(tool: string, args?: Record<string, unknown>): boo
   }
   if (tool === 'read') {
     const rawPath = typeof args?.path === 'string' ? args.path : '';
-    if (rawPath.startsWith('skill://') || rawPath.startsWith('artifact://')) {
+    if (
+      rawPath.startsWith('skill://') ||
+      rawPath.startsWith('local://') ||
+      rawPath.startsWith('artifact://')
+    ) {
       return true;
     }
     if (rawPath.includes('.yuna/plans') || rawPath.includes('.yuna\\plans')) {

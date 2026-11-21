@@ -6,8 +6,8 @@
  * - truncateHead/truncateTail 行+字节双限：整行保留、行数先于字节触发时按行截断；
  * - truncateMiddle 头尾窗口 + 省略标记，组合体不超预算；
  * - truncateLineBytes 512 字节列上限（预留省略标记字节、多字节边界不劈开）；
- * - enforceInlineByteCap 最终防线：头 60% + 尾 25% + artifact footer；
- * - artifact://<id> footer 文案逐字等价；
+ * - enforceInlineByteCap 最终防线：头 60% + 尾 25% + local footer；
+ * - local://<id>.log footer 文案逐字等价；
  * - UTF-8 多字节边界截断不产生 replacement 字符。
  */
 import {
@@ -207,7 +207,7 @@ describe('enforceInlineByteCap 最终防线', () => {
     expect(out).toContain('data-499');
   });
 
-  it('超限且提供 artifact 保存回调：追加 [raw output: artifact://<id>] footer', async () => {
+  it('超限且提供保存回调：追加 [raw output: local://<id>.log] footer', async () => {
     const lines = Array.from({ length: 500 }, (_, i) => `data-${i}`).join('\n');
     let saved = '';
     const out = await enforceInlineByteCap(lines, {
@@ -218,8 +218,8 @@ describe('enforceInlineByteCap 最终防线', () => {
       },
     });
     expect(saved).toBe(lines);
-    expect(out).toContain('[raw output: artifact://7]');
-    expect(formatArtifactFooter('7')).toBe('[raw output: artifact://7]');
+    expect(out).toContain('[raw output: local://7.log]');
+    expect(formatArtifactFooter('7')).toBe('[raw output: local://7.log]');
   });
 
   it('saveArtifact 返回 undefined 时无 footer（落盘失败的诚实降级）', async () => {
@@ -228,7 +228,7 @@ describe('enforceInlineByteCap 最终防线', () => {
       maxBytes: 2000,
       saveArtifact: () => undefined,
     });
-    expect(out).not.toContain('artifact://');
+    expect(out).not.toContain('local://7.log');
   });
 
   it('输出行边界截断不劈开行（首尾为完整行文本）', async () => {
