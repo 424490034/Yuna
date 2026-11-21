@@ -120,7 +120,17 @@ export function SettingsExternalCallsPanel({ value, onChange, shell = null }: Pr
 
   /** 执行 Relay RPC 并更新状态 */
   const runRelay = useCallback(
-    async (action: 'status' | 'ensure' | 'install' | 'openExtensions' | 'openFolder') => {
+    async (
+      action:
+        | 'status'
+        | 'ensure'
+        | 'install'
+        | 'openExtensions'
+        | 'openFolder'
+        | 'installV2'
+        | 'rollbackV2'
+        | 'installNativeHost',
+    ) => {
       setBusy(action);
       setError('');
       try {

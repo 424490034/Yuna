@@ -96,10 +96,72 @@ export interface BrowserRelayStatus {
   browser: BrowserRelayBrowserInfo;
   /** 当前引擎版本 */
   engineVersion?: string;
+  /** v2 side panel 扩展状态 */
+  v2?: BrowserRelayV2Info;
+}
+
+/** v2 relay 连接通道 */
+export type BrowserRelayTransport = 'native' | 'legacy-websocket' | 'none';
+
+/** 旧 popup 迁移提示 */
+export interface BrowserRelayLegacyMigrationNotice {
+  /** 是否需要提示迁移 */
+  required: boolean;
+  /** 提示级别 */
+  level: 'none' | 'info' | 'warning';
+  /** 提示标题 */
+  title: string;
+  /** 提示说明 */
+  message: string;
+  /** 迁移步骤 */
+  steps: string[];
+  /** 旧扩展目录 */
+  legacyDir?: string;
+  /** 新扩展目录 */
+  targetDir?: string;
+}
+
+/** v2 side panel 扩展状态 */
+export interface BrowserRelayV2Info {
+  /** side panel 扩展是否已安装 */
+  sidePanelInstalled: boolean;
+  /** side panel 扩展版本 */
+  sidePanelVersion?: string;
+  /** 构建标识 */
+  build?: string;
+  /** 清单是否合法 */
+  manifestValid: boolean;
+  /** 原生消息主机是否已注册 */
+  nativeHostInstalled: boolean;
+  /** relay 发现文件是否可用 */
+  discoveryAvailable: boolean;
+  /** 选中的连接通道 */
+  transport: BrowserRelayTransport;
+  /** 通道判定原因 */
+  transportReason: string;
+  /** 通道提示 */
+  transportHint: string;
+  /** 是否可用旧 WebSocket 回退 */
+  legacyFallback: boolean;
+  /** 是否存在可回滚备份 */
+  rollbackAvailable: boolean;
+  /** 旧 popup 迁移提示 */
+  legacyMigration?: BrowserRelayLegacyMigrationNotice;
+  /** side panel 扩展目录 */
+  sidePanelDir: string;
 }
 
 /** Relay RPC 动作 */
-export type BrowserRelayRpcAction = 'status' | 'ensure' | 'install' | 'openExtensions' | 'openFolder';
+export type BrowserRelayRpcAction =
+  | 'status'
+  | 'ensure'
+  | 'install'
+  | 'openExtensions'
+  | 'openFolder'
+  | 'installV2'
+  | 'rollbackV2'
+  | 'installNativeHost'
+  | 'migrateLegacy';
 
 /** Relay RPC 请求体 */
 export interface BrowserRelayRpcRequest {

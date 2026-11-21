@@ -935,6 +935,10 @@
         "to": "download-extension/"
       },
       {
+        "from": "./resources/browser-relay/",
+        "to": "browser-relay/"
+      },
+      {
         "from": "./resources/native-host/",
         "to": "native-host/"
       },

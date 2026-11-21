@@ -30,6 +30,7 @@ import {
   isRelayExtensionVersionOlder,
   planRelayExtensionUpgrade,
 } from '../../../ai/tools/ide/worker/browserRelayUpgrade';
+import { readBrowserRelayV2Status } from './v2/status';
 
 import {
   BROWSER_RELAY_EXTENSION_DIR_NAME,
@@ -168,6 +169,11 @@ export async function readBrowserRelayStatus(
   // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
   const needsReload =
     versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
+  // info v2 状态与旧扩展状态并列返回，旧 popup 迁移提示由状态层统一给出
+  const v2 = await readBrowserRelayV2Status({
+    userDataDir: app.getPath('userData'),
+    legacyDir: extensionDir,
+  });
   return {
     service: {
       url: relayUrl,
@@ -207,6 +213,7 @@ export async function readBrowserRelayStatus(
     },
     browser,
     ...(effectiveEngineVersion ? { engineVersion: effectiveEngineVersion } : {}),
+    v2,
   };
 }
 

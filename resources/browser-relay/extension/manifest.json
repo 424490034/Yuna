@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Yuna 浏览器中继",
+  "version": "2.0.0",
+  "description": "Yuna 浏览器中继侧边栏：通过原生消息连接本地中继，驱动真实标签页并提供截图与定时任务。",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "scripting",
+    "downloads",
+    "sidePanel",
+    "nativeMessaging",
+    "notifications"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "action": {
+    "default_title": "打开 Yuna 侧边栏",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "commands": {
+    "toggle-side-panel": {
+      "description": "打开 Yuna 侧边栏",
+      "suggested_key": {
+        "default": "Ctrl+E",
+        "mac": "Command+E"
+      }
+    }
+  }
+}

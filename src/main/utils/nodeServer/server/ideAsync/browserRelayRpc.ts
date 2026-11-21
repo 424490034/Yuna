@@ -12,6 +12,11 @@ import {
   readBrowserRelayStatus,
 } from '../../../aiRuntime/ide/browser/browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from '../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly';
+import {
+  installV2BrowserRelayExtension,
+  installV2BrowserRelayNativeHost,
+  rollbackV2BrowserRelayExtension,
+} from '../../../aiRuntime/ide/browser/v2/actions';
 // info 扩展文件重装后请求已连接扩展立即重载（引擎 relay 不再改写 Yuna 扩展目录）
 import { requestDownloadExtensionReload } from '../../../downloadBridge/extensionReload';
 import type { LogicFuncProps } from '../../router';
@@ -38,14 +43,19 @@ export default async function browserRelayRpc(
     action !== 'ensure' &&
     action !== 'install' &&
     action !== 'openExtensions' &&
-    action !== 'openFolder'
+    action !== 'openFolder' &&
+    action !== 'installV2' &&
+    action !== 'rollbackV2' &&
+    action !== 'installNativeHost' &&
+    action !== 'migrateLegacy'
   ) {
     return { ok: false, error: 'invalid-action' };
   }
 
   try {
-    // info 仅 ensure/install 需要引擎版本；状态与打开页不启动 worker
-    const needsEngineVersion = action === 'ensure' || action === 'install';
+    // info ensure/install/installV2 需要引擎版本，状态查询不触发 worker
+    const needsEngineVersion =
+      action === 'ensure' || action === 'install' || action === 'installV2';
     const engineVersion = needsEngineVersion ? await readEngineVersion() : '';
     if (action === 'ensure') {
       await ensureBrowserRelayExtensionUpgrade(engineVersion);
@@ -55,6 +65,27 @@ export default async function browserRelayRpc(
     if (action === 'install') {
       await installBrowserRelayExtension(engineVersion);
       requestDownloadExtensionReload();
+    }
+    if (action === 'installV2') {
+      const result = await installV2BrowserRelayExtension(engineVersion);
+      if (!result.ok) {
+        const status = await readBrowserRelayStatus(engineVersion || undefined);
+        return { ok: false, status, error: result.error ?? 'install-v2-failed' };
+      }
+    }
+    if (action === 'rollbackV2') {
+      const result = await rollbackV2BrowserRelayExtension();
+      if (!result.ok) {
+        const status = await readBrowserRelayStatus(engineVersion || undefined);
+        return { ok: false, status, error: result.error ?? 'rollback-v2-failed' };
+      }
+    }
+    if (action === 'installNativeHost') {
+      const result = await installV2BrowserRelayNativeHost();
+      if (!result.ok) {
+        const status = await readBrowserRelayStatus(engineVersion || undefined);
+        return { ok: false, status, error: result.reason ?? 'install-native-host-failed' };
+      }
     }
     const status = await readBrowserRelayStatus(engineVersion || undefined);
     if (action === 'openExtensions') {
