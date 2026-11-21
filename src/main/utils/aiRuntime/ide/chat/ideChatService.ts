@@ -471,6 +471,8 @@ import {
   seedXdevAnnouncementsFromHistory,
   setActiveToolNameResolver,
 } from './ideXdevRuntimeCore';
+// info 工具命令：bash 内纯工具命令行派发（--help/参数校验/审批/输出记录）
+import { runToolCommandLine, takeToolCommandDispatches } from './ideToolCommandShellCore';
 // info 会话交互事实门禁真源（settingsApproval 计算；docs 段与 cfg:// 写门共用）
 // info buildAlwaysOnSchemeDocsSection：xdev 关闭时恒注入 scheme 文档段（describe 不依赖 xd 运行时）
 import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUrlPromptDocs';
@@ -8814,6 +8816,40 @@ export async function buildIdeToolSet(
       },
       }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });
     }
+    // info 工具命令审批：read 免审；write/exec 复用既有规则门与审批卡（无交互时失败关闭）
+    const approveToolCommand = async (request: {
+      tool: string;
+      args: Record<string, unknown>;
+      tier: UrlToolTier;
+    }): Promise<boolean> => {
+      if (request.tier === 'read') return true;
+      if (!interaction) return false;
+      const gate = resolveToolGateDecision(interaction, request.tool, request.args);
+      if (gate.action === 'reject') {
+        interaction.notifyUserRejection?.();
+        return false;
+      }
+      if (gate.action === 'pass') return true;
+      const approved =
+        consumeGateResumeApproval(interaction) ??
+        (await waitToolApproval({
+          threadId: interaction.threadId,
+          signal: interaction.signal,
+          emit: (req) =>
+            pushIdeChatEvent(interaction.yunaWinId, {
+              type: 'tool_approval_request',
+              threadId: interaction.threadId,
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              ...req,
+            }),
+          toolName: request.tool,
+          args: request.args,
+          ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+          decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+        }));
+      if (!approved) interaction.notifyUserRejection?.();
+      return approved;
+    };
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
       ...toolDefs.get('run_command', () => ({
@@ -8857,7 +8893,31 @@ export async function buildIdeToolSet(
             : ''),
         inputSchema: buildRunCommandInputSchema(execCapabilities),
       })),
-      execute: async (input: RunCommandInput): Promise<string> => {
+      execute: async (
+        input: RunCommandInput,
+        // info AI SDK 工具执行第二参：toolCallId 作为命令执行记录键
+        options: { toolCallId?: string } = {},
+      ): Promise<string> => {
+        // info 工具命令：纯单条命令且首词为挂载工具时，绕过外层 shell 与粗粒度审批；
+        // info 每个工具仍按自身 tier 与规则门审批，执行记录写入 toolCommands 暂存。
+        const toolCommandState = getThreadXdevRuntime(threadId)?.state;
+        if (
+          toolCommandState &&
+          input.pty !== true &&
+          input.async !== true &&
+          input.name === undefined
+        ) {
+          const toolCommandResult = await runToolCommandLine({
+            command: input.command,
+            state: toolCommandState,
+            cwd: input.cwd ?? workspaceRoot,
+            ...(interaction ? { signal: interaction.signal } : {}),
+            ...(options.toolCallId ? { context: { toolCallId: options.toolCallId } } : {}),
+            ...(options.toolCallId ? { toolCallId: options.toolCallId } : {}),
+            approve: approveToolCommand,
+          });
+          if (toolCommandResult) return toolCommandResult.text;
+        }
         // info 能力关闭时显式传入被拒绝（不静默忽略）；仅「显式请求开启」算违规
         if (!execCapabilities.ptyEnabled && input.pty === true) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
@@ -24158,6 +24218,8 @@ export async function runIdeChatTurn(
           } else {
             consecutiveToolFailures = 0;
           }
+          // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
+          const mainToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24165,6 +24227,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(mainToolCommandDispatches.length > 0 ? { toolCommands: mainToolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info goal 记账工具完成（PAR-15/16：goal 工具走 suppressed；其余 allowed 可发 steer）
@@ -24205,6 +24268,8 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 工具命令执行记录（失败命令同样下发）
+          const mainToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24212,6 +24277,7 @@ export async function runIdeChatTurn(
             result: String(evt.error) + errHintText,
             success: false,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(mainToolCommandErrorDispatches.length > 0 ? { toolCommands: mainToolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 错误上限门：连续失败达阈值时暂停轮次，等待用户选择继续/停止/补充说明
@@ -24469,6 +24535,8 @@ export async function runIdeChatTurn(
             true,
             persisted.persisted ? undefined : extracted.resultStructured,
           );
+          // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
+          const toolCommandDispatches = takeToolCommandDispatches(tc.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24476,6 +24544,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText,
             success: true,
             toolCallId: tc.toolCallId,
+            ...(toolCommandDispatches.length > 0 ? { toolCommands: toolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
         } catch (execErr) {
@@ -24483,6 +24552,8 @@ export async function runIdeChatTurn(
           const execText = execErr instanceof Error ? execErr.message : String(execErr);
           realResults.set(tc.toolCallId, { resultText: execText, success: false });
           turnBuilder.fillResult(tc.toolCallId, execText, false);
+          // info 工具命令执行记录（失败命令同样下发）
+          const toolCommandErrorDispatches = takeToolCommandDispatches(tc.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24490,6 +24561,7 @@ export async function runIdeChatTurn(
             result: execText,
             success: false,
             toolCallId: tc.toolCallId,
+            ...(toolCommandErrorDispatches.length > 0 ? { toolCommands: toolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
         }
@@ -24626,6 +24698,8 @@ export async function runIdeChatTurn(
           } else {
             consecutiveToolFailures = 0;
           }
+          // info 工具命令执行记录（恢复轮同样下发）
+          const salvageToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24633,6 +24707,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(salvageToolCommandDispatches.length > 0 ? { toolCommands: salvageToolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           await runMistakeLimitGate();
@@ -24657,6 +24732,8 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 工具命令执行记录（恢复轮失败命令同样下发）
+          const salvageToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24664,6 +24741,7 @@ export async function runIdeChatTurn(
             result: String(evt.error) + errHintText,
             success: false,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(salvageToolCommandErrorDispatches.length > 0 ? { toolCommands: salvageToolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           await runMistakeLimitGate();
