@@ -66,6 +66,7 @@ import {
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
 import { buildSchemeHost, renderSchemeDocsSection } from './ideUrlPromptDocs';
+import { renderToolCommandCatalog } from './ideToolCommandShellCore';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -864,12 +865,15 @@ export function buildXdevDocsSection(
 	);
 	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
 	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames, visibleMountedNames);
+	// info 工具命令目录：新会话挂载工具可经 bash 直接调用（与 xd:// 并行广告，兼容迁移期）
+	const commandCatalog = renderToolCommandCatalog(state);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',
 		listing,
 		'',
 		docsRendered,
+		commandCatalog,
 		schemeDocs.length > 0 ? renderSchemeDocsSection(schemeHost, schemeDocs) : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');
