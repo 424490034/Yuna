@@ -337,6 +337,21 @@ app.on('will-quit', () => {
   })();
 });
 
+// info 统一守护进程：应用就绪后确认可用（按需拉起），失败不阻塞窗口创建
+app.whenReady().then(() => {
+  void (async () => {
+    try {
+      const { startUnifiedDaemonForApp } = await import(
+        './utils/aiRuntime/ide/services/daemon/unified/appRuntime'
+      );
+      await startUnifiedDaemonForApp();
+      log.info('[daemon] 统一守护进程已就绪');
+    } catch (daemonErr) {
+      log.warn(`[daemon] 统一守护进程启动失败: ${daemonErr}`);
+    }
+  })();
+});
+
 // info Filee 子进程收割：退出前终止 watch 常驻与运行中转换进程，防孤儿进程
 app.on('will-quit', () => {
   void (async () => {
@@ -1137,6 +1152,17 @@ function runShutdownCleanupOnce(): Promise<void> {
       await AIKnowledgeStore.destroy();
     } catch (akErr) {
       log.error(`[shutdown] 销毁知识库存储出错: ${akErr}`);
+    }
+
+    // info 收敛统一守护进程：停止全部单位并确认进程消失，避免应用退出后残留后台进程
+    try {
+      log.info('[shutdown] 收敛统一守护进程');
+      const { shutdownUnifiedDaemonForApp } = await import(
+        './utils/aiRuntime/ide/services/daemon/unified/appRuntime'
+      );
+      await shutdownUnifiedDaemonForApp();
+    } catch (daemonErr) {
+      log.error(`[shutdown] 收敛统一守护进程失败: ${daemonErr}`);
     }
 
     log.info('[shutdown] 关闭 Aria2');
