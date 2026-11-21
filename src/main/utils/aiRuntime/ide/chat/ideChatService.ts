@@ -446,6 +446,9 @@ import {
 } from './speculativeReadSession';
 import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, resolveOmpTierModelName } from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
+import { createMagicCompleter } from './magic/magicApplier';
+import { resolveMagicModelSelection } from './magic/magicModelSelectionCore';
+import { MagicEditError } from './magic/magicTypes';
 import {
   applyIdeAgentPermissionOverlay,
   applyIdeAgentToolPolicy,
@@ -16304,6 +16307,38 @@ export async function buildIdeToolSet(
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
     };
+    // info magic 编辑模式：显式开启且解析到辅助模型时把 edit 工具切换为逐文件段落输入
+    const editSettings = readAgentSettingsSnapshot();
+    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'hashline';
+    if (editMode === 'magic') {
+      const selection = resolveMagicModelSelection({
+        magicModel: editSettings.editMagicModel,
+        smolRole: readIdeRoleModelsSnapshot().smol,
+      });
+      const resolution = selection.modelId
+        ? resolveIdeModelRuntimeConfig(selection.modelId, threadId, undefined, 'aux:smol')
+        : null;
+      if (resolution?.ok && 'config' in resolution) {
+        const modelName = selection.modelId ?? 'smol';
+        nativeOptions.magicEdit = {
+          complete: createMagicCompleter({ modelConfig: resolution.config, name: modelName }),
+          modelName,
+        };
+      } else {
+        // info 未配置模型/凭据时明确失败，不静默回退 hashline
+        const modelName = selection.modelId ?? 'unconfigured';
+        nativeOptions.magicEdit = {
+          complete: async () => {
+            throw new MagicEditError(
+              selection.modelId
+                ? `magic edit 模型 ${selection.modelId} 不可用：请检查凭据或模型配置。`
+                : '`edit.mode: magic` 需要配置 `smol` 角色或 `agent.editMagicModel`。',
+            );
+          },
+          modelName,
+        };
+      }
+    }
     try {
       const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
       // info 原生注册成功后再移除旧文件工具，注册失败时保留其余可用工具
