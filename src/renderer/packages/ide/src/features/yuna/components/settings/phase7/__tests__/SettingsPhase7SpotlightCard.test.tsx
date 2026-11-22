@@ -258,6 +258,27 @@ describe('SettingsPhase7SpotlightCard', () => {
     expect(screen.getAllByText('查询中...').length).toBeGreaterThan(0);
   });
 
+  it('结果路径带 title 便于查看完整路径', async () => {
+    /** 查询结果 */
+    const queryResult = createQueryResult();
+    /** 查询动作 */
+    const run = jest.fn(async () => ({ ok: true as const, data: queryResult }));
+    renderCard(createState({ run }));
+
+    fillQueryFields();
+    fireEvent.click(screen.getByRole('button', { name: '查询' }));
+
+    expect(await screen.findByText('src/index.ts')).toHaveAttribute('title', 'src/index.ts');
+  });
+
+  it('加载中不重复展示查询文案且标记 aria-busy', () => {
+    const { container } = renderCard(createState({ loading: true }));
+    expect(screen.getAllByText('查询中...')).toHaveLength(1);
+    expect(
+      container.querySelector('[data-testid="settings-phase7-spotlight-card"]'),
+    ).toHaveAttribute('aria-busy', 'true');
+  });
+
   it('RPC 失败时展示错误告警', () => {
     renderCard(
       createState({

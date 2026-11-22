@@ -141,4 +141,19 @@ describe('SettingsUsageLedgerCard', () => {
     renderCard(createState({ loading: true }));
     expect(screen.getByRole('button', { name: '加载中...' })).toBeDisabled();
   });
+
+  it('聚合表包裹横向滚动容器且 KPI 使用三列布局', () => {
+    const { container } = renderCard(createState({ data: createData() }));
+    expect(container.querySelectorAll('.ref-settings-observability-table-scroll').length).toBe(3);
+    expect(container.querySelector('.ref-settings-usage-kpis')).toHaveClass(
+      'ref-settings-usage-kpis--ledger',
+    );
+  });
+
+  it('加载中标记 aria-busy', () => {
+    const { container } = renderCard(createState({ loading: true }));
+    expect(
+      container.querySelector('[data-testid="settings-usage-ledger-card"]'),
+    ).toHaveAttribute('aria-busy', 'true');
+  });
 });

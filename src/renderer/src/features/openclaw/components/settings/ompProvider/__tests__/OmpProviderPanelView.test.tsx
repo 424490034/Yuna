@@ -111,9 +111,9 @@ describe('OmpProviderPanelView', () => {
     expect(buttons[1].closest('button')).toBeDisabled();
   });
 
-  it('加载态、错误态与空态分别渲染', () => {
+  it('加载态、错误态与空态分别渲染并具备可访问语义', () => {
     const { rerender } = renderView({ loading: true });
-    expect(screen.getByText('加载中...')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('加载中...');
 
     rerender(
       <OmpProviderPanelView
@@ -126,7 +126,7 @@ describe('OmpProviderPanelView', () => {
         onDiscover={jest.fn()}
       />,
     );
-    expect(screen.getByText('加载 OMP 提供商失败')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('加载 OMP 提供商失败');
 
     rerender(
       <OmpProviderPanelView
@@ -139,7 +139,15 @@ describe('OmpProviderPanelView', () => {
         onDiscover={jest.fn()}
       />,
     );
-    expect(screen.getByText('暂无 OMP 提供商')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('暂无 OMP 提供商');
+  });
+
+  it('长文本节点带 title 便于完整信息查看', () => {
+    renderView();
+    expect(screen.getByText('Kiro')).toHaveAttribute('title', 'Kiro');
+    expect(
+      screen.getByText('https://runtime.us-east-1.kiro.dev'),
+    ).toHaveAttribute('title', 'https://runtime.us-east-1.kiro.dev');
   });
 
   it('展示每个 Provider 的操作提示', () => {

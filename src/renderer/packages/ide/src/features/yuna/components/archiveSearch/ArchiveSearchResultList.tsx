@@ -56,7 +56,10 @@ export function ArchiveSearchResultList({ t, records, onSelect }: Props) {
               title={t('archiveSearch.open')}
             >
               <span className="ref-archive-search-item-head">
-                <span className="ref-archive-search-item-title">
+                <span
+                  className="ref-archive-search-item-title"
+                  title={hit.title || t('archiveSearch.untitled')}
+                >
                   {hit.title || t('archiveSearch.untitled')}
                 </span>
                 {titleHit ? (
@@ -65,7 +68,7 @@ export function ArchiveSearchResultList({ t, records, onSelect }: Props) {
                   </span>
                 ) : null}
               </span>
-              <span className="ref-archive-search-item-meta">
+              <span className="ref-archive-search-item-meta" title={hit.workspaceKey}>
                 {t('archiveSearch.meta', {
                   messages: String(hit.messages),
                   time: formatTime(hit.updatedAt),

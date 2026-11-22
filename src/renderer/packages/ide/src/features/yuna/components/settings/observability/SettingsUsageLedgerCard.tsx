@@ -78,7 +78,11 @@ export function SettingsUsageLedgerCard() {
     row.decision ? t('settings.observability.decisionYes') : t('settings.observability.decisionNo');
 
   return (
-    <div className="ref-settings-agent-card" data-testid="settings-usage-ledger-card">
+    <div
+      className="ref-settings-agent-card"
+      data-testid="settings-usage-ledger-card"
+      aria-busy={loading}
+    >
       <div className="ref-settings-agent-card-title">{t('settings.observability.usageTitle')}</div>
       <p className="ref-settings-agent-card-desc">{t('settings.observability.usageDesc')}</p>
 
@@ -119,7 +123,7 @@ export function SettingsUsageLedgerCard() {
 
       {aggregate && requests > 0 ? (
         <>
-          <div className="ref-settings-usage-kpis">
+          <div className="ref-settings-usage-kpis ref-settings-usage-kpis--ledger">
             <div>
               <div className="ref-settings-usage-kpi-label">{t('settings.observability.requests')}</div>
               <div className="ref-settings-usage-kpi-val">{formatNumber(aggregate.total.requests)}</div>
@@ -136,46 +140,54 @@ export function SettingsUsageLedgerCard() {
 
           <section className="ref-settings-usage-section" aria-label={t('settings.observability.byModel')}>
             <h2 className="ref-settings-usage-h2">{t('settings.observability.byModel')}</h2>
-            <table className="ref-settings-usage-table">
-              <thead>
-                <tr>
-                  <th>{t('settings.observability.model')}</th>
-                  <th>{t('settings.observability.requests')}</th>
-                  <th>{t('settings.observability.tokens')}</th>
-                  <th>{t('settings.observability.cost')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {aggregate.byModel.map((row) => (
-                  <tr key={`${row.modelId}-${row.providerId ?? ''}`}>
-                    <td className="ref-settings-usage-mono">{row.modelId}</td>
-                    {renderTotals(row)}
+            <div className="ref-settings-observability-table-scroll">
+              <table className="ref-settings-usage-table">
+                <thead>
+                  <tr>
+                    <th>{t('settings.observability.model')}</th>
+                    <th>{t('settings.observability.requests')}</th>
+                    <th>{t('settings.observability.tokens')}</th>
+                    <th>{t('settings.observability.cost')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {aggregate.byModel.map((row) => (
+                    <tr key={`${row.modelId}-${row.providerId ?? ''}`}>
+                      <td className="ref-settings-usage-mono" title={row.modelId}>
+                        {row.modelId}
+                      </td>
+                      {renderTotals(row)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section className="ref-settings-usage-section" aria-label={t('settings.observability.byPurpose')}>
             <h2 className="ref-settings-usage-h2">{t('settings.observability.byPurpose')}</h2>
-            <table className="ref-settings-usage-table">
-              <thead>
-                <tr>
-                  <th>{t('settings.observability.purpose')}</th>
-                  <th>{t('settings.observability.requests')}</th>
-                  <th>{t('settings.observability.tokens')}</th>
-                  <th>{t('settings.observability.cost')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {aggregate.byPurpose.map((row) => (
-                  <tr key={row.purpose}>
-                    <td className="ref-settings-usage-mono">{row.purpose}</td>
-                    {renderTotals(row)}
+            <div className="ref-settings-observability-table-scroll">
+              <table className="ref-settings-usage-table">
+                <thead>
+                  <tr>
+                    <th>{t('settings.observability.purpose')}</th>
+                    <th>{t('settings.observability.requests')}</th>
+                    <th>{t('settings.observability.tokens')}</th>
+                    <th>{t('settings.observability.cost')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {aggregate.byPurpose.map((row) => (
+                    <tr key={row.purpose}>
+                      <td className="ref-settings-usage-mono" title={row.purpose}>
+                        {row.purpose}
+                      </td>
+                      {renderTotals(row)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
 
           <section
@@ -183,26 +195,30 @@ export function SettingsUsageLedgerCard() {
             aria-label={t('settings.observability.bySideChannel')}
           >
             <h2 className="ref-settings-usage-h2">{t('settings.observability.bySideChannel')}</h2>
-            <table className="ref-settings-usage-table">
-              <thead>
-                <tr>
-                  <th>{t('settings.observability.category')}</th>
-                  <th>{t('settings.observability.decision')}</th>
-                  <th>{t('settings.observability.requests')}</th>
-                  <th>{t('settings.observability.tokens')}</th>
-                  <th>{t('settings.observability.cost')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {aggregate.bySideChannel.map((row) => (
-                  <tr key={`${row.category}-${row.decision ? '1' : '0'}`}>
-                    <td className="ref-settings-usage-mono">{row.category}</td>
-                    <td>{decisionLabel(row)}</td>
-                    {renderTotals(row)}
+            <div className="ref-settings-observability-table-scroll">
+              <table className="ref-settings-usage-table">
+                <thead>
+                  <tr>
+                    <th>{t('settings.observability.category')}</th>
+                    <th>{t('settings.observability.decision')}</th>
+                    <th>{t('settings.observability.requests')}</th>
+                    <th>{t('settings.observability.tokens')}</th>
+                    <th>{t('settings.observability.cost')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {aggregate.bySideChannel.map((row) => (
+                    <tr key={`${row.category}-${row.decision ? '1' : '0'}`}>
+                      <td className="ref-settings-usage-mono" title={row.category}>
+                        {row.category}
+                      </td>
+                      <td>{decisionLabel(row)}</td>
+                      {renderTotals(row)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         </>
       ) : null}

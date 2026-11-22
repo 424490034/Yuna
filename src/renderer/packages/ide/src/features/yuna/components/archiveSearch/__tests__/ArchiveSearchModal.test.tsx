@@ -48,6 +48,7 @@ describe('ArchiveSearchModal', () => {
     renderModal();
     expect(screen.getByText('输入关键词后按回车或点击搜索，检索全部归档会话。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '搜索' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('输入关键词后按回车或点击搜索');
   });
 
   it('检索命中展示标题与片段并可跳转会话', async () => {
@@ -101,6 +102,8 @@ describe('ArchiveSearchModal', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     expect(await screen.findByText('正在检索归档会话…')).toBeInTheDocument();
+    /* 检索进行中禁用输入，避免并发请求 */
+    expect(screen.getByLabelText('输入标题或消息关键词')).toBeDisabled();
     resolveRun({ records: [], text: '', caughtUp: true });
     await waitFor(() =>
       expect(screen.queryByText('正在检索归档会话…')).not.toBeInTheDocument(),
@@ -115,6 +118,7 @@ describe('ArchiveSearchModal', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     expect(await screen.findByText('没有匹配的归档会话。')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('没有匹配的归档会话。');
   });
 
   it('检索失败展示错误', async () => {

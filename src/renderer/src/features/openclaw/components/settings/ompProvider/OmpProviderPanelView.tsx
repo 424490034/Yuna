@@ -54,30 +54,36 @@ function ProviderCard({
   onDiscover: (providerId: string) => void;
 }) {
   return (
-    <div className="p-4 rounded-2xl border border-border bg-card">
+    <div className="p-4 rounded-2xl border border-border bg-card min-w-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <p className="text-[15px] font-semibold text-foreground truncate">
+          <div className="flex items-center gap-2 min-w-0">
+            <p
+              className="text-[15px] font-semibold text-foreground truncate"
+              title={provider.name}
+            >
               {provider.name}
             </p>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0">
               {provider.apiProtocol}
             </span>
           </div>
-          <p className="text-[12px] text-muted-foreground mt-1 truncate">
+          <p
+            className="text-[12px] text-muted-foreground mt-1 truncate"
+            title={provider.baseUrl || undefined}
+          >
             {provider.baseUrl || '未配置端点'}
           </p>
         </div>
         <span
-          className={`text-[12px] font-medium shrink-0 ${credentialClass(provider.credential.status)}`}
+          className={`text-[12px] font-medium shrink-0 whitespace-nowrap ${credentialClass(provider.credential.status)}`}
         >
           {credentialLabel(provider.credential.status)}
         </span>
       </div>
 
-      <p className="text-[12px] text-foreground/70 mt-2">{provider.loginHint}</p>
-      <p className="text-[12px] text-muted-foreground mt-1">
+      <p className="text-[12px] text-foreground/70 mt-2 break-words">{provider.loginHint}</p>
+      <p className="text-[12px] text-muted-foreground mt-1 break-words">
         {provider.credential.maskedCredential
           ? `${provider.credential.source === 'oauth' ? 'OAuth' : 'API Key'}：${provider.credential.maskedCredential}`
           : provider.credential.message}
@@ -111,17 +117,18 @@ function ProviderCard({
       </div>
 
       {provider.discoveryStatus !== 'ready' ? (
-        <p className="text-[12px] text-muted-foreground mt-2">
+        <p className="text-[12px] text-muted-foreground mt-2 break-words">
           模型发现不可用：{provider.discoveryReason || 'unknown'}
         </p>
       ) : null}
 
-      <div className="flex flex-wrap gap-1.5 mt-3">
+      <div className="flex flex-wrap gap-1.5 mt-3 min-w-0">
         {provider.models.length > 0 ? (
           provider.models.map((model) => (
             <span
               key={model.id}
-              className="text-[12px] px-2 py-0.5 rounded-md bg-muted text-foreground"
+              className="text-[12px] px-2 py-0.5 rounded-md bg-muted text-foreground max-w-full break-words"
+              title={model.name}
             >
               {model.name}
             </span>
@@ -132,7 +139,7 @@ function ProviderCard({
       </div>
 
       {message ? (
-        <p className="text-[12px] text-muted-foreground mt-2">{message}</p>
+        <p className="text-[12px] text-muted-foreground mt-2 break-words">{message}</p>
       ) : null}
     </div>
   );
@@ -160,16 +167,26 @@ export function OmpProviderPanelView({
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-10 text-muted-foreground bg-muted rounded-2xl border border-dashed border-border">
-          <LoadingOutlined className="animate-spin mr-2" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-center py-10 text-muted-foreground bg-muted rounded-2xl border border-dashed border-border"
+        >
+          <LoadingOutlined className="animate-spin mr-2" aria-hidden />
           加载中...
         </div>
       ) : error ? (
-        <div className="py-6 px-4 rounded-2xl border border-border bg-card text-[13px] text-destructive">
+        <div
+          role="alert"
+          className="py-6 px-4 rounded-2xl border border-border bg-card text-[13px] text-destructive break-words"
+        >
           {error}
         </div>
       ) : providers.length === 0 ? (
-        <div className="py-10 text-center text-[13px] text-muted-foreground bg-muted rounded-2xl border border-dashed border-border">
+        <div
+          role="status"
+          className="py-10 text-center text-[13px] text-muted-foreground bg-muted rounded-2xl border border-dashed border-border"
+        >
           暂无 OMP 提供商
         </div>
       ) : (
