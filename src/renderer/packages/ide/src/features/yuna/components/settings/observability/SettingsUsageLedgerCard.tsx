@@ -82,17 +82,28 @@ export function SettingsUsageLedgerCard() {
       className="ref-settings-agent-card"
       data-testid="settings-usage-ledger-card"
       aria-busy={loading}
+      aria-labelledby="settings-usage-ledger-title"
     >
-      <div className="ref-settings-agent-card-title">{t('settings.observability.usageTitle')}</div>
+      <div
+        id="settings-usage-ledger-title"
+        className="ref-settings-agent-card-title"
+      >
+        {t('settings.observability.usageTitle')}
+      </div>
       <p className="ref-settings-agent-card-desc">{t('settings.observability.usageDesc')}</p>
 
       <div className="ref-settings-usage-toolbar">
-        <div className="ref-settings-usage-seg">
+        <div
+          className="ref-settings-usage-seg"
+          role="group"
+          aria-label={t('settings.observability.periodGroup')}
+        >
           {USAGE_PERIODS.map((item) => (
             <button
               key={item}
               type="button"
               className={period === item ? 'is-active' : ''}
+              aria-pressed={period === item}
               onClick={() => setPeriod(item)}
             >
               {t(`settings.costStats.period.${item}`)}
@@ -103,6 +114,11 @@ export function SettingsUsageLedgerCard() {
           type="button"
           className="ref-settings-usage-refresh"
           disabled={loading}
+          aria-label={
+            loading
+              ? t('settings.observability.loadingAria')
+              : t('settings.observability.loadAria')
+          }
           onClick={() => void handleLoad()}
         >
           {loading ? t('settings.observability.loading') : t('settings.observability.load')}
@@ -141,13 +157,16 @@ export function SettingsUsageLedgerCard() {
           <section className="ref-settings-usage-section" aria-label={t('settings.observability.byModel')}>
             <h2 className="ref-settings-usage-h2">{t('settings.observability.byModel')}</h2>
             <div className="ref-settings-observability-table-scroll">
-              <table className="ref-settings-usage-table">
+              <table
+                className="ref-settings-usage-table"
+                aria-label={t('settings.observability.byModel')}
+              >
                 <thead>
                   <tr>
-                    <th>{t('settings.observability.model')}</th>
-                    <th>{t('settings.observability.requests')}</th>
-                    <th>{t('settings.observability.tokens')}</th>
-                    <th>{t('settings.observability.cost')}</th>
+                    <th scope="col">{t('settings.observability.model')}</th>
+                    <th scope="col">{t('settings.observability.requests')}</th>
+                    <th scope="col">{t('settings.observability.tokens')}</th>
+                    <th scope="col">{t('settings.observability.cost')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -167,13 +186,16 @@ export function SettingsUsageLedgerCard() {
           <section className="ref-settings-usage-section" aria-label={t('settings.observability.byPurpose')}>
             <h2 className="ref-settings-usage-h2">{t('settings.observability.byPurpose')}</h2>
             <div className="ref-settings-observability-table-scroll">
-              <table className="ref-settings-usage-table">
+              <table
+                className="ref-settings-usage-table"
+                aria-label={t('settings.observability.byPurpose')}
+              >
                 <thead>
                   <tr>
-                    <th>{t('settings.observability.purpose')}</th>
-                    <th>{t('settings.observability.requests')}</th>
-                    <th>{t('settings.observability.tokens')}</th>
-                    <th>{t('settings.observability.cost')}</th>
+                    <th scope="col">{t('settings.observability.purpose')}</th>
+                    <th scope="col">{t('settings.observability.requests')}</th>
+                    <th scope="col">{t('settings.observability.tokens')}</th>
+                    <th scope="col">{t('settings.observability.cost')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -196,14 +218,17 @@ export function SettingsUsageLedgerCard() {
           >
             <h2 className="ref-settings-usage-h2">{t('settings.observability.bySideChannel')}</h2>
             <div className="ref-settings-observability-table-scroll">
-              <table className="ref-settings-usage-table">
+              <table
+                className="ref-settings-usage-table"
+                aria-label={t('settings.observability.bySideChannel')}
+              >
                 <thead>
                   <tr>
-                    <th>{t('settings.observability.category')}</th>
-                    <th>{t('settings.observability.decision')}</th>
-                    <th>{t('settings.observability.requests')}</th>
-                    <th>{t('settings.observability.tokens')}</th>
-                    <th>{t('settings.observability.cost')}</th>
+                    <th scope="col">{t('settings.observability.category')}</th>
+                    <th scope="col">{t('settings.observability.decision')}</th>
+                    <th scope="col">{t('settings.observability.requests')}</th>
+                    <th scope="col">{t('settings.observability.tokens')}</th>
+                    <th scope="col">{t('settings.observability.cost')}</th>
                   </tr>
                 </thead>
                 <tbody>

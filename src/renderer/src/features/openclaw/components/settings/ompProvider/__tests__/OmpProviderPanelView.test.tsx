@@ -154,4 +154,32 @@ describe('OmpProviderPanelView', () => {
     renderView({ messageByProvider: { kiro: '登录暂不可用' } });
     expect(screen.getByText('登录暂不可用')).toBeInTheDocument();
   });
+
+  it('提供区块、列表与账户卡片语义，并为操作按钮补充账户名', () => {
+    renderView();
+
+    expect(screen.getByRole('region', { name: 'OMP 提供商' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'OMP 提供商列表' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Kiro' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '登录 Kiro' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新 Kiro 的模型' })).toBeInTheDocument();
+  });
+
+  it('英文语言下渲染英文文案与可访问名称', () => {
+    renderView({ locale: 'en' });
+
+    expect(screen.getByText('OMP Providers')).toBeInTheDocument();
+    expect(screen.getByText('Credential ready')).toBeInTheDocument();
+    expect(screen.getByText('Missing credential')).toBeInTheDocument();
+    expect(screen.getByText('No model catalog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Log in to Kiro' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh models for Kiro' })).toBeInTheDocument();
+  });
+
+  it('加载态标记 aria-busy 并保持状态语义', () => {
+    const { container } = renderView({ loading: true });
+    expect(container.querySelector('section')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('加载中...');
+  });
 });

@@ -16,6 +16,8 @@ interface Props {
   t: TFunction;
   /** 命中会话 */
   records: readonly ArchiveSearchHit[];
+  /** 列表可访问名称 */
+  listLabel: string;
   /** 打开会话 */
   onSelect: (hit: ArchiveSearchHit) => void;
 }
@@ -41,9 +43,9 @@ function formatTime(at: number): string {
 }
 
 /** 归档检索结果列表 */
-export function ArchiveSearchResultList({ t, records, onSelect }: Props) {
+export function ArchiveSearchResultList({ t, records, listLabel, onSelect }: Props) {
   return (
-    <ul className="ref-archive-search-list" role="list">
+    <ul className="ref-archive-search-list" role="list" aria-label={listLabel}>
       {records.map((hit) => {
         const snippets = snippetMatches(hit.matches);
         const titleHit = hit.matches.some((match) => match.source === 'title');
@@ -86,7 +88,9 @@ export function ArchiveSearchResultList({ t, records, onSelect }: Props) {
                       <span className="ref-archive-search-snippet-source">
                         {sourceLabel(t, match.source)}
                       </span>
-                      <span className="ref-archive-search-snippet-text">{match.text}</span>
+                      <span className="ref-archive-search-snippet-text" title={match.text}>
+                        {match.text}
+                      </span>
                     </span>
                   ))}
                 </span>

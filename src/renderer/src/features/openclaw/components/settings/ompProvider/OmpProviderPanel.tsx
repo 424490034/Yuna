@@ -10,6 +10,10 @@ import {
   type OmpProviderModelView,
 } from '../../../apis/ompProvider';
 import { OmpProviderPanelView } from './OmpProviderPanelView';
+import {
+  createOmpProviderTranslate,
+  detectOmpProviderLocale,
+} from './ompProviderMessages';
 
 /* 读取错误信息文本 */
 function readErrorMessage(error: unknown): string | null {
@@ -24,6 +28,10 @@ function readErrorMessage(error: unknown): string | null {
 
 /* OMP Provider 账户/目录容器 */
 export function OmpProviderPanel() {
+  /* 面板语言 */
+  const locale = useMemo(() => detectOmpProviderLocale(), []);
+  /* 面板文案 */
+  const translate = useMemo(() => createOmpProviderTranslate(locale), [locale]);
   const [listRes] = useOmpProviderList();
   const [, discoverFetch] = useOmpProviderDiscover();
   const [, loginFetch] = useOmpProviderLogin();
@@ -56,9 +64,9 @@ export function OmpProviderPanel() {
       return requestError;
     }
     return listRes.data && listRes.data.success === false
-      ? listRes.data.error ?? '加载 OMP 提供商失败'
+      ? listRes.data.error ?? translate('loadFailed')
       : null;
-  }, [listRes.error, listRes.data]);
+  }, [listRes.error, listRes.data, translate]);
 
   /* 登录入口：调用 RPC 并回显跳过/就绪提示 */
   const handleLogin = useCallback(
@@ -72,15 +80,22 @@ export function OmpProviderPanel() {
         const text =
           body?.message ||
           body?.error ||
-          (body?.alreadyConfigured ? '凭据已就绪' : '登录未完成');
+          (body?.alreadyConfigured
+            ? translate('credentialReady')
+            : translate('loginIncomplete'));
         setMessage(providerId, text);
       } catch (err) {
-        setMessage(providerId, `登录失败：${readErrorMessage(err) ?? '未知错误'}`);
+        setMessage(
+          providerId,
+          translate('loginFailed', {
+            error: readErrorMessage(err) ?? translate('unknown'),
+          }),
+        );
       } finally {
         setBusyProviderId(null);
       }
     },
-    [loginFetch, setMessage],
+    [loginFetch, setMessage, translate],
   );
 
   /* 模型发现：成功后覆盖该 Provider 的模型目录 */
@@ -94,23 +109,28 @@ export function OmpProviderPanel() {
         const body = response.data;
         if (body?.status === 'ok' && body.models) {
           setDiscovered((prev) => ({ ...prev, [providerId]: body.models ?? [] }));
-          setMessage(providerId, `已发现 ${body.models.length} 个模型`);
+          setMessage(
+            providerId,
+            translate('discoverSuccess', { count: body.models.length }),
+          );
         } else {
           setMessage(
             providerId,
-            body?.message || body?.error || '模型发现未完成',
+            body?.message || body?.error || translate('discoverIncomplete'),
           );
         }
       } catch (err) {
         setMessage(
           providerId,
-          `模型发现失败：${readErrorMessage(err) ?? '未知错误'}`,
+          translate('discoverFailed', {
+            error: readErrorMessage(err) ?? translate('unknown'),
+          }),
         );
       } finally {
         setBusyProviderId(null);
       }
     },
-    [discoverFetch, setMessage],
+    [discoverFetch, setMessage, translate],
   );
 
   return (
@@ -120,6 +140,7 @@ export function OmpProviderPanel() {
       error={error}
       messageByProvider={messageByProvider}
       busyProviderId={busyProviderId}
+      locale={locale}
       onLogin={handleLogin}
       onDiscover={handleDiscover}
     />

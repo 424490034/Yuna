@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Phase7CapabilitySettings } from '../../../../../../../../../shared/ide/capabilityPhase7Settings';
 import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { useI18n, type TFunction } from '../../../i18n';
 
 /** Spotlight 策略状态载荷 */
 interface SpotlightStatus {
@@ -104,21 +105,24 @@ function isSpotlightQueryResult(data: SpotlightRuntimeData): data is SpotlightQu
 function buildItemKey(item: SpotlightRankedItemSummary): string {
   return item.candidate.id ?? item.candidate.path;
 }
-/** 意图标签展示文案 */
-const SPOTLIGHT_INTENT_LABELS: Record<string, string> = {
-  empty: '空查询',
-  path: '路径',
-  filename: '文件名',
-  symbol: '符号',
-  content: '内容',
+/** 意图标签文案键 */
+const SPOTLIGHT_INTENT_KEYS: Record<string, string> = {
+  empty: 'settings.phase7.spotlight.intent.empty',
+  path: 'settings.phase7.spotlight.intent.path',
+  filename: 'settings.phase7.spotlight.intent.filename',
+  symbol: 'settings.phase7.spotlight.intent.symbol',
+  content: 'settings.phase7.spotlight.intent.content',
 };
 /** 读取意图标签展示文案 */
-function spotlightIntentLabel(label: string): string {
-  return SPOTLIGHT_INTENT_LABELS[label] ?? label;
+function spotlightIntentLabel(t: TFunction, label: string): string {
+  const key = SPOTLIGHT_INTENT_KEYS[label];
+  return key ? t(key) : label;
 }
 
 /** 七期 Spotlight 查询卡 */
 export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7SpotlightCardProps) {
+  /** 国际化 */
+  const { t } = useI18n();
   /** 工作区根目录输入 */
   const [root, setRoot] = useState('');
   /** 查询词输入 */
@@ -187,52 +191,88 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
       return '';
     }
     // 截断后缀
-    const truncatedSuffix = queryResult.truncated ? ' · 结果已截断' : '';
-    return `扫描 ${queryResult.scanned} · 候选 ${queryResult.considered} · 命中 ${queryResult.matched}${truncatedSuffix}`;
-  }, [queryResult]);
+    const truncatedSuffix = queryResult.truncated
+      ? t('settings.phase7.spotlight.truncated')
+      : '';
+    return t('settings.phase7.spotlight.summary', {
+      scanned: queryResult.scanned,
+      considered: queryResult.considered,
+      matched: queryResult.matched,
+      truncated: truncatedSuffix,
+    });
+  }, [queryResult, t]);
 
   return (
     <div
       className="ref-settings-agent-card"
       data-testid="settings-phase7-spotlight-card"
       aria-busy={loading}
+      aria-labelledby="settings-phase7-spotlight-title"
     >
-      <div className="ref-settings-agent-card-title">Spotlight 搜索</div>
-      <p className="ref-settings-agent-card-desc">
-        在本地工作区执行文件名/路径排序查询，不上传内容、不调用模型。
-      </p>
+      <div
+        id="settings-phase7-spotlight-title"
+        className="ref-settings-agent-card-title"
+      >
+        {t('settings.phase7.spotlight.title')}
+      </div>
+      <p className="ref-settings-agent-card-desc">{t('settings.phase7.spotlight.desc')}</p>
 
       {!enabled ? (
-        <p className="ref-settings-field-hint">Spotlight 未启用，请先在设置中开启。</p>
+        <p className="ref-settings-field-hint" role="status">
+          {t('settings.phase7.spotlight.disabled')}
+        </p>
       ) : null}
 
       {statusView ? (
         <p className="ref-settings-field-hint">
-          {`策略：${statusView.enabled ? '已启用' : '未启用'} · ${
-            statusView.localOnly ? '仅本地' : '允许远程'
-          } · 候选上限 ${statusView.maxCandidates} · 返回上限 ${statusView.maxTopN}`}
+          {t('settings.phase7.spotlight.policy', {
+            enabled: statusView.enabled
+              ? t('settings.phase7.spotlight.enabled')
+              : t('settings.phase7.spotlight.disabledState'),
+            scope: statusView.localOnly
+              ? t('settings.phase7.spotlight.localOnly')
+              : t('settings.phase7.spotlight.remoteAllowed'),
+            candidates: statusView.maxCandidates,
+            top: statusView.maxTopN,
+          })}
         </p>
       ) : null}
 
       <label className="ref-settings-field" htmlFor="phase7-spotlight-root">
-        <span className="ref-settings-git-label">工作区根目录</span>
+        <span className="ref-settings-git-label">
+          {t('settings.phase7.spotlight.rootLabel')}
+        </span>
         <input
           id="phase7-spotlight-root"
           className="ref-settings-a-input-full"
-          aria-label="工作区根目录"
+          aria-label={t('settings.phase7.spotlight.rootLabel')}
+          placeholder={t('settings.phase7.spotlight.rootPlaceholder')}
           value={root}
           onChange={(event) => setRoot(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              void handleQuery();
+            }
+          }}
         />
       </label>
 
       <label className="ref-settings-field" htmlFor="phase7-spotlight-query">
-        <span className="ref-settings-git-label">查询词</span>
+        <span className="ref-settings-git-label">
+          {t('settings.phase7.spotlight.queryLabel')}
+        </span>
         <input
           id="phase7-spotlight-query"
           className="ref-settings-a-input-full"
-          aria-label="查询词"
+          aria-label={t('settings.phase7.spotlight.queryLabel')}
+          placeholder={t('settings.phase7.spotlight.queryPlaceholder')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              void handleQuery();
+            }
+          }}
         />
       </label>
 
@@ -241,66 +281,94 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
           type="button"
           className="ref-settings-agent-new-btn"
           disabled={queryDisabled}
+          aria-busy={loading}
           onClick={() => void handleQuery()}
         >
-          {loading ? '查询中...' : '查询'}
+          {loading
+            ? t('settings.phase7.spotlight.querying')
+            : t('settings.phase7.spotlight.query')}
         </button>
         <button
           type="button"
           className="ref-settings-agent-new-btn"
           disabled={refreshDisabled}
+          aria-busy={loading}
           onClick={handleRefresh}
         >
-          刷新状态
+          {t('settings.phase7.spotlight.refresh')}
         </button>
       </div>
 
       {error ? (
         <div className="ref-settings-plugins-inline-error" role="alert">
-          {`查询失败：${error.error}`}
+          {t('settings.phase7.spotlight.failed', { error: error.error })}
         </div>
       ) : null}
 
-      {querySummary ? <p className="ref-settings-field-hint">{querySummary}</p> : null}
+      {querySummary ? (
+        <p className="ref-settings-field-hint" role="status">
+          {querySummary}
+        </p>
+      ) : null}
 
       {queryResult?.intent ? (
         <p className="ref-settings-field-hint">
-          {`意图：${spotlightIntentLabel(queryResult.intent.label)} · 词项 ${queryResult.intent.tokens.length}`}
+          {t('settings.phase7.spotlight.intentLabel', {
+            label: spotlightIntentLabel(t, queryResult.intent.label),
+            count: queryResult.intent.tokens.length,
+          })}
         </p>
       ) : null}
 
       {queryResult && queryResult.items.length === 0 ? (
         <p className="ref-settings-field-hint" role="status">
-          没有匹配结果
+          {t('settings.phase7.spotlight.noResults')}
         </p>
       ) : null}
 
-      {queryResult?.items.map((item) => (
-        <div key={buildItemKey(item)} className="ref-settings-spotlight-item">
-          <div className="ref-settings-field-row">
-            <span
-              className="ref-settings-git-label ref-settings-spotlight-path"
-              title={item.candidate.path}
+      {queryResult && queryResult.items.length > 0 ? (
+        <div
+          className="ref-settings-spotlight-list"
+          role="list"
+          aria-label={t('settings.phase7.spotlight.results')}
+        >
+          {queryResult.items.map((item) => (
+            <div
+              key={buildItemKey(item)}
+              className="ref-settings-spotlight-item"
+              role="listitem"
             >
-              {item.candidate.path}
-            </span>
-            <span className="ref-settings-field-hint ref-settings-spotlight-score">
-              {item.candidate.name ? `${item.candidate.name} · ` : ''}
-              {`${item.score.total} · ${item.score.matchKind}`}
-            </span>
-          </div>
-          {item.passage ? (
-            <div className="ref-settings-spotlight-passage">
-              <div className="ref-settings-spotlight-passage-meta">
-                {`第 ${item.passage.startLine}-${item.passage.endLine} 行 · 命中 ${item.passage.hitLines.length} 行${
-                  item.passage.clipped ? ' · 已裁剪' : ''
-                }`}
+              <div className="ref-settings-field-row">
+                <span
+                  className="ref-settings-git-label ref-settings-spotlight-path"
+                  title={item.candidate.path}
+                >
+                  {item.candidate.path}
+                </span>
+                <span className="ref-settings-field-hint ref-settings-spotlight-score">
+                  {item.candidate.name ? `${item.candidate.name} · ` : ''}
+                  {`${item.score.total} · ${item.score.matchKind}`}
+                </span>
               </div>
-              <pre className="ref-settings-spotlight-passage-text">{item.passage.text}</pre>
+              {item.passage ? (
+                <div className="ref-settings-spotlight-passage">
+                  <div className="ref-settings-spotlight-passage-meta">
+                    {t('settings.phase7.spotlight.passage', {
+                      start: item.passage.startLine,
+                      end: item.passage.endLine,
+                      count: item.passage.hitLines.length,
+                      clipped: item.passage.clipped
+                        ? t('settings.phase7.spotlight.clipped')
+                        : '',
+                    })}
+                  </div>
+                  <pre className="ref-settings-spotlight-passage-text">{item.passage.text}</pre>
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          ))}
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }
