@@ -202,6 +202,7 @@
 | [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | **八路并行**：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
 | [50-第八期P1八路并行计划](./50-第八期P1八路并行计划.md) | **P1 八路并行**：会话索引、异步通知、审批记录、provider refusal、用量账本、shell 执行、provider/catalog、worktree/OVNFS |
 | [51-第八期P1收尾八路并行计划](./51-第八期P1收尾八路并行计划.md) | **P1 收尾八路**：TTS、IRC mesh、stats range、正则/工具库、commit、spotlight、LSP、computer |
+| [52-第八期P1接线与平台收尾八路并行计划](./52-第八期P1接线与平台收尾八路并行计划.md) | **接线与平台收尾八路**：builtins、browser native/panel、provider UI、session search UI、observability UI、daemon modules、computer platform |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
 | [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
@@ -324,6 +325,7 @@
 | [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | 八路并行：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
 | [50-第八期P1八路并行计划](./50-第八期P1八路并行计划.md) | P1 八路并行：会话索引、异步通知、审批记录、provider refusal、用量账本、shell 执行、provider/catalog、worktree/OVNFS |
 | [51-第八期P1收尾八路并行计划](./51-第八期P1收尾八路并行计划.md) | P1 收尾八路：TTS、IRC mesh、stats range、正则/工具库、commit、spotlight、LSP、computer |
+| [52-第八期P1接线与平台收尾八路并行计划](./52-第八期P1接线与平台收尾八路并行计划.md) | 接线与平台收尾八路：builtins、browser native/panel、provider UI、session search UI、observability UI、daemon modules、computer platform |
 
-> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；P0 与 P1 首批已合并，P1 收尾采用八路并行，全部完成后才合入 `vite`。
+> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；P0、P1 首批与 P1 收尾已合并，当前进入接线与平台收尾八路，全部完成后才合入 `vite`。
 
