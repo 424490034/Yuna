@@ -2,7 +2,10 @@
  * @jest-environment node
  */
 // info 被测模块经 LspLanguageService 间接加载协议包运行时常量，jsdom 下解析失败
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { LspLanguageService, LspQueryInput } from '../../../../aiRuntime/ide/lsp/lspLanguageService';
 import { runGenericLspAction } from '../lspRpcCore';
 
@@ -253,5 +256,107 @@ describe('runGenericLspAction 诊断', () => {
 		service.failed = ['c'];
 		const resp = await run({ op: 'diagnostics', relPath: 'a.py' }, service);
 		expect(resp).toMatchObject({ ok: true, unreported: ['a'], unchanged: ['b'], failed: ['c'] });
+	});
+});
+
+describe('runGenericLspAction 符号定位', () => {
+	/** 临时工作区 */
+	let tempDir: string | undefined;
+
+	afterEach(async () => {
+		if (tempDir) {
+			await fs.rm(tempDir, { recursive: true, force: true });
+			tempDir = undefined;
+		}
+	});
+
+	/** 创建工作区并写入文件，返回根与相对路径 */
+	async function makeWorkspace(files: Record<string, string>): Promise<{ root: string; rel: string }> {
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lsp-rpc-symbol-'));
+		const rel = Object.keys(files)[0] ?? 'a.ts';
+		for (const [name, content] of Object.entries(files)) {
+			const filePath = path.join(tempDir, name);
+			await fs.mkdir(path.dirname(filePath), { recursive: true });
+			await fs.writeFile(filePath, content, 'utf8');
+		}
+		return { root: tempDir, rel };
+	}
+
+	it('符号不存在时返回 symbol-not-found 且不发起查询', async () => {
+		const { root, rel } = await makeWorkspace({ 'a.ts': 'const value = 1;\n' });
+		const service = new FakeService();
+		const resp = await run({ op: 'definition', relPath: rel, symbol: 'missing' }, service, root);
+		expect(resp).toMatchObject({ ok: false, error: 'symbol-not-found' });
+		expect(service.queries).toHaveLength(0);
+	});
+
+	it('无行号时按首个整词出现换算查询位置（1 起始）', async () => {
+		const { root, rel } = await makeWorkspace({ 'a.ts': 'const target = 1;\n' });
+		const service = new FakeService();
+		await run({ op: 'definition', relPath: rel, symbol: 'target' }, service, root);
+		expect(service.queries[0]).toMatchObject({ line: 1, character: 7 });
+	});
+
+	it('指定行号时只解析该行内的符号列', async () => {
+		const { root, rel } = await makeWorkspace({ 'a.ts': 'const x = 1;\nconst target = 2;\n' });
+		const service = new FakeService();
+		await run({ op: 'hover', relPath: rel, line: 2, symbol: 'target' }, service, root);
+		expect(service.queries[0]).toMatchObject({ line: 2, character: 7 });
+	});
+
+	it('location 查询附加文本完整性提示且不影响结果', async () => {
+		const { root, rel } = await makeWorkspace({ 'a.ts': 'const target = 1;\ntarget();\n' });
+		const filePath = path.join(root, rel);
+		const service = new FakeService();
+		service.queryResult = [
+			{
+				uri: pathToFileURL(filePath).toString(),
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } },
+			},
+		];
+		const resp = await run({ op: 'definition', relPath: rel, symbol: 'target' }, service, root);
+		expect(resp.ok).toBe(true);
+		expect(Array.isArray(resp.notes)).toBe(true);
+		expect((resp.notes as string[]).join('\n')).toContain('textual occurrence(s)');
+	});
+
+	it('文本扫描不可用时仅省略提示，查询仍成功', async () => {
+		const { root, rel } = await makeWorkspace({ 'a.ts': 'const target = 1;\n' });
+		const service = new FakeService();
+		service.queryResult = [
+			{
+				uri: pathToFileURL(path.join(root, rel)).toString(),
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } },
+			},
+		];
+		const resp = await run({ op: 'references', relPath: rel, symbol: 'target' }, service, root);
+		expect(resp.ok).toBe(true);
+		expect(resp.notes).toBeUndefined();
+	});
+});
+
+describe('runGenericLspAction 文件内符号查询', () => {
+	it('query 返回匹配符号并标注容器', async () => {
+		const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+		const service = new FakeService();
+		service.queryResult = [
+			{
+				name: 'Schema',
+				kind: 12,
+				range,
+				selectionRange: range,
+				children: [{ name: 'isInt', kind: 12, range: { start: { line: 4, character: 0 }, end: { line: 4, character: 1 } }, selectionRange: { start: { line: 4, character: 0 }, end: { line: 4, character: 1 } } }],
+			},
+		];
+		const resp = await run({ op: 'documentSymbol', relPath: 'a.ts', query: 'isint' }, service);
+		expect(resp.matches).toEqual(['function isInt @ line 5 (in Schema)']);
+	});
+
+	it('无匹配时返回空数组而不是失败', async () => {
+		const service = new FakeService();
+		service.queryResult = [];
+		const resp = await run({ op: 'documentSymbol', relPath: 'a.ts', query: 'missing' }, service);
+		expect(resp.ok).toBe(true);
+		expect(resp.matches).toEqual([]);
 	});
 });
