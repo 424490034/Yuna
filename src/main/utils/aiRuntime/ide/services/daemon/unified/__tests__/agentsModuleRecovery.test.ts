@@ -132,12 +132,12 @@ describe('agents 模块端到端恢复', () => {
     const logs = await harness.table.logs({
       op: 'logs',
       unit: opened.unit.id,
-      lines: 5,
+      lines: 50,
       head: true,
       follow: false,
       timeoutMs: 0,
     });
-    expect(logs.text).toBe('');
+    expect(logs.text).toContain('peer joined');
     expect(unitByKey(harness, AGENT_MESH_ROOM_KEY)?.label).toBe('agent mesh');
 
     if (!opened.lease) throw new Error('expected lease');

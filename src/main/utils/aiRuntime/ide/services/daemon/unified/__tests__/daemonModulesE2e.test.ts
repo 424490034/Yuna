@@ -164,7 +164,8 @@ describe('五类 daemon 模块端到端', () => {
         follow: false,
         timeoutMs: 0,
       });
-      expect(logs.text).toBe('');
+      expect(logs.text).toContain('open');
+      expect(logs.text).not.toContain(harness.dir);
     }
 
     for (const result of results) {

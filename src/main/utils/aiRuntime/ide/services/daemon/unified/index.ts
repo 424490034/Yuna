@@ -49,6 +49,22 @@ export type {
 	ModuleTunnel,
 	ModuleUnit,
 } from './module';
+export {
+	createModuleLog,
+	createModuleLogger,
+	MODULE_LOG_DEFAULT_ENTRIES,
+	MODULE_LOG_DEFAULT_MESSAGE_CHARS,
+	MODULE_LOG_DEFAULT_TOTAL_CHARS,
+	redactModuleLogMessage,
+} from './moduleLogCore';
+export type {
+	ModuleLog,
+	ModuleLogEntry,
+	ModuleLogLevel,
+	ModuleLogger,
+	ModuleLogOptions,
+	ModuleLogQuery,
+} from './moduleLogCore';
 export { createUnifiedDaemonClient } from './client';
 export type { UnifiedDaemonClientOptions } from './client';
 export { createDaemonSupervisor, shutdownDaemon } from './supervisor';

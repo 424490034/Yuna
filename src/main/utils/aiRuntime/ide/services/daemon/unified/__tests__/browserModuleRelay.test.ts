@@ -69,7 +69,7 @@ describe('browser 模块端到端', () => {
       follow: false,
       timeoutMs: 0,
     });
-    expect(logs.text).toBe('');
+    expect(logs.text).toContain('open');
     await harness.table.stop({ op: 'stop', unit: opened.unit.id, timeoutMs: 1_000 });
     await waitFor(() => stateOf(harness, opened.unit.id) === 'exited');
     expect(unitByKey(harness, 'browser-lifecycle')?.state).toBe('exited');

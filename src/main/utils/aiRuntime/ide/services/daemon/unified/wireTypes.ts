@@ -155,6 +155,18 @@ export interface DaemonClient {
 		options?: { unit?: UnitRef; signal?: AbortSignal },
 	): Promise<T>;
 	attach(unit: UnitRef, channel?: string, signal?: AbortSignal): Promise<DaemonTunnel>;
+	logs(
+		unit: UnitRef,
+		options?: {
+			lines?: number;
+			head?: boolean;
+			grep?: string;
+			follow?: boolean;
+			cursor?: number;
+			timeoutMs?: number;
+		},
+		signal?: AbortSignal,
+	): Promise<DaemonLogs>;
 	onCompletion(owner: string, sink: (event: DaemonCompletionEvent) => void): () => void;
 	onNotify(owner: string, sink: (event: DaemonNotifyEvent) => void): () => void;
 	onUnit(sink: (event: DaemonUnitEvent) => void): () => void;

@@ -17,6 +17,7 @@ import {
 } from './unitLease';
 
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from './module';
+import { createModuleLogger } from './moduleLogCore';
 import type {
 	DaemonEvent,
 	DaemonLogs,
@@ -253,7 +254,7 @@ export class UnitTable implements LifecycleHost {
 	async logs(operation: Op<'logs'>, signal?: AbortSignal): Promise<DaemonLogs> {
 		const entry = this.#resolve(operation.unit);
 		if (!entry.procRuntime) {
-			return { text: '', terminalOutput: '', cursor: entry.snapshot.outputBytes, unit: copyUnitSnapshot(entry.snapshot) };
+			return this.#moduleLogs(entry, operation, signal);
 		}
 		const runtime = entry.procRuntime;
 		let cursor = operation.follow ? (operation.cursor ?? 0) : Math.max(0, operation.cursor ?? 0);
@@ -282,6 +283,47 @@ export class UnitTable implements LifecycleHost {
 			text,
 			terminalOutput: '',
 			cursor: entry.snapshot.outputBytes,
+			unit: copyUnitSnapshot(entry.snapshot),
+		};
+	}
+
+	/** 读取模块单位日志 */
+	async #moduleLogs(entry: UnitEntry, operation: Op<'logs'>, signal?: AbortSignal): Promise<DaemonLogs> {
+		const log = entry.moduleRuntime?.log;
+		if (!log) {
+			return {
+				text: '',
+				terminalOutput: '',
+				cursor: entry.snapshot.outputBytes,
+				unit: copyUnitSnapshot(entry.snapshot),
+			};
+		}
+		if (!operation.follow) {
+			const text = log.text({ lines: operation.lines, head: operation.head, grep: operation.grep });
+			return {
+				text,
+				terminalOutput: '',
+				cursor: log.nextCursor(),
+				unit: copyUnitSnapshot(entry.snapshot),
+			};
+		}
+		let cursor = Math.max(0, operation.cursor ?? 0);
+		let text = '';
+		const deadline = Date.now() + Math.max(0, operation.timeoutMs);
+		while (!signal?.aborted) {
+			const chunk = log.readSince(cursor);
+			cursor = chunk.cursor;
+			if (chunk.text !== '') {
+				text = operation.grep ? grepText(chunk.text, operation.grep) : chunk.text;
+				break;
+			}
+			if (isTerminalState(entry.snapshot.state) || Date.now() >= deadline) break;
+			await delay(25);
+		}
+		return {
+			text,
+			terminalOutput: '',
+			cursor,
 			unit: copyUnitSnapshot(entry.snapshot),
 		};
 	}
@@ -328,6 +370,7 @@ export class UnitTable implements LifecycleHost {
 			throw new Error(`unit ${entry.snapshot.key} is not a ${operation.module} unit`);
 		}
 		if (runtime) runtime.calls += 1;
+		const logger = runtime ? createModuleLogger(runtime.log) : undefined;
 		try {
 			const result = await module.call(
 				{
@@ -337,6 +380,7 @@ export class UnitTable implements LifecycleHost {
 						if (changed) this.changed(changed);
 					},
 					unit: (scope, key) => this.findModuleUnit(module.kind, scope, key),
+					log: logger,
 				},
 				operation.method,
 				operation.params,
@@ -346,6 +390,9 @@ export class UnitTable implements LifecycleHost {
 					: undefined,
 			);
 			return { result };
+		} catch (error) {
+			logger?.error(`call ${operation.method} failed: ${errorMessage(error)}`);
+			throw error;
 		} finally {
 			if (runtime) {
 				runtime.calls = Math.max(0, runtime.calls - 1);
@@ -381,6 +428,7 @@ export class UnitTable implements LifecycleHost {
 		const unit = entry.moduleRuntime?.unit;
 		if (!unit) throw new Error(`unit ${entry.snapshot.key} cannot be attached`);
 		await unit.attach(tunnel, channel);
+		entry.moduleRuntime?.log.append('info', 'tunnel attached');
 	}
 
 	/** 登记外部单位 */

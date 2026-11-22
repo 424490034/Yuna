@@ -11,6 +11,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { Writable } from 'node:stream';
 
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from '../services/daemon/unified/module';
+import type { ModuleLogger } from '../services/daemon/unified/moduleLogCore';
 import {
 	encodeFrame,
 	FrameDecoder,
@@ -97,6 +98,8 @@ class SpeechDaemonUnit implements ModuleUnit {
 	#gone = false;
 	/** 退出是否已结算 */
 	#settled = false;
+	/** 统一日志写入器 */
+	#log: ModuleLogger | undefined;
 
 	constructor(child: ChildProcess, key: string) {
 		this.#child = child;
@@ -135,6 +138,11 @@ class SpeechDaemonUnit implements ModuleUnit {
 				this.#settle(resolve, { reason: error.message });
 			});
 		});
+	}
+
+	/** 绑定统一日志 */
+	bindLogger(logger: ModuleLogger): void {
+		this.#log = logger;
 	}
 
 	/** 返回 worker 进程 id */
@@ -193,6 +201,7 @@ class SpeechDaemonUnit implements ModuleUnit {
 		if (this.#settled) return;
 		this.#settled = true;
 		this.#gone = true;
+		this.#log?.info(`worker exited: ${exit.reason ?? exit.exitCode ?? 'unknown'}`);
 		this.#childWriter.close();
 		this.#routes.clear();
 		for (const state of this.#tunnels) state.tunnel.close();
@@ -270,7 +279,7 @@ export const speechDaemonModule: DaemonModule = {
 	kind: SPEECH_MODULE_KIND,
 	version: 1,
 	policy: () => ({ ...SPEECH_UNIT_POLICY }),
-	open(_context, request) {
+	open(context, request) {
 		const params: SpeechUnitParams = parseSpeechUnitParams(request.params);
 		const [application, ...args] = params.command;
 		if (!application) throw new Error('speech: command 为空');
@@ -280,6 +289,7 @@ export const speechDaemonModule: DaemonModule = {
 			stdio: ['pipe', 'pipe', 'pipe'],
 			windowsHide: true,
 		});
+		context.log?.info(`worker spawned: ${request.key}`);
 		return new SpeechDaemonUnit(child, request.key);
 	},
 };

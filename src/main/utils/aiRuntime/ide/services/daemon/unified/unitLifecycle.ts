@@ -10,6 +10,7 @@ import fs from 'node:fs';
 
 import { killProcessTree } from '../processTree';
 import type { DaemonModule, ModuleClient, ModuleUnit } from './module';
+import { createModuleLog, createModuleLogger } from './moduleLogCore';
 import type { OpenRequest, ProcSpec } from './protocol';
 import { defaultProcPolicy, isTerminalState } from './protocol';
 import { ProcRuntime } from './procRuntime';
@@ -150,6 +151,7 @@ async function createModuleUnit(
 		calls: 0,
 		readySettled: false,
 		client: connection.client,
+		log: createModuleLog(),
 	};
 	host.install(entry);
 	try {
@@ -172,11 +174,14 @@ export async function openModuleUnit(
 	const module = runtime.module;
 	const stateDir = `${host.dir}/modules/${module.kind}`;
 	fs.mkdirSync(stateDir, { recursive: true });
+	const logger = createModuleLogger(runtime.log);
+	logger.info(`open ${module.kind}/${entry.snapshot.key}`);
 	const unit = await module.open(
 		{
 			stateDir,
 			changed: () => host.changed(entry),
 			unit: (scope, key) => host.findModuleUnit(module.kind, scope, key),
+			log: logger,
 		},
 		{
 			unitId: entry.snapshot.id,
@@ -188,6 +193,7 @@ export async function openModuleUnit(
 		},
 	);
 	runtime.unit = unit;
+	unit.bindLogger?.(logger);
 	entry.snapshot.label = unit.label;
 	entry.snapshot.pids = unit.pids();
 	unit.ready
@@ -196,6 +202,7 @@ export async function openModuleUnit(
 			entry.snapshot.readyAt = Date.now();
 			runtime.readySettled = true;
 			entry.resolveReady();
+			logger.info('ready');
 			host.changed(entry);
 		})
 		.catch((error: unknown) => {
@@ -203,10 +210,14 @@ export async function openModuleUnit(
 			entry.snapshot.exitReason = error instanceof Error ? error.message : String(error);
 			runtime.readySettled = true;
 			entry.resolveReady();
+			logger.error(`ready failed: ${entry.snapshot.exitReason}`);
 			host.changed(entry);
 		});
 	void unit.exited.then((exit) => {
 		if (entry.moduleRuntime !== runtime) return;
+		const exitLine = `exited${exit.reason ? `: ${exit.reason}` : ''}`;
+		if (exit.exitCode === 0) logger.info(exitLine);
+		else logger.error(exitLine);
 		entry.snapshot.state = exit.exitCode === 0 ? 'exited' : 'failed';
 		entry.snapshot.exitedAt = Date.now();
 		entry.snapshot.exitCode = exit.exitCode;
@@ -246,6 +257,7 @@ export async function stopUnit(
 	entry.tunnels.clear();
 	const runtime = entry.moduleRuntime;
 	if (runtime?.unit) {
+		runtime.log.append('info', `stopping: ${reason}`);
 		// 换届时保留模块快照，普通停止清空，避免下次重启复活已停止单位
 		let preserved: unknown;
 		if (reason === 'daemon re-exec') {
@@ -488,6 +500,9 @@ function installRestoredUnit(
 	});
 	entry.snapshot = { ...snapshot, pids: unit.pids(), leases: 0 };
 	entry.pendingCompletions = stored.pendingCompletions ? [...stored.pendingCompletions] : [];
+	const log = createModuleLog();
+	log.append('info', `restored ${module.kind}/${snapshot.key}`);
+	unit.bindLogger?.(createModuleLogger(log));
 	entry.moduleRuntime = {
 		module,
 		unit,
@@ -496,6 +511,7 @@ function installRestoredUnit(
 		calls: 0,
 		readySettled: true,
 		client: { connectionId: 'restore', pid: process.pid, build: 'restore' },
+		log,
 	};
 	host.install(entry);
 	return entry;

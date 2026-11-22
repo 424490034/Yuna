@@ -142,7 +142,9 @@ describe('speech 模块端到端恢复', () => {
       follow: false,
       timeoutMs: 0,
     });
-    expect(logs.text).toBe('');
+    expect(logs.text).toContain('open');
+    expect(logs.text).toContain('worker spawned');
+    expect(logs.text).not.toContain(harness.dir);
     expect(unitByKey(harness, 'tts:e2e:auto')?.label).toContain('speech');
 
     process.kill(firstPid!, 'SIGKILL');

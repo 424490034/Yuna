@@ -6,6 +6,7 @@
  * 模块不得自行实现 idle 或 find-or-start。
  */
 
+import type { ModuleLogger } from './moduleLogCore';
 import type { ProcSpec, UnitPolicy, UnitScope, UnitSnapshot } from './protocol';
 
 /** 请求来源客户端 */
@@ -34,6 +35,8 @@ export interface ModuleContext {
 	changed(unitId: string): void;
 	/** 查找本模块同作用域内存活单位 */
 	unit(scope: UnitScope, key: string): ModuleUnit | undefined;
+	/** 写入本单位的统一日志；核心未绑定时为空 */
+	log?: ModuleLogger;
 }
 
 /** 模块打开请求 */
@@ -67,6 +70,8 @@ export interface ModuleUnit {
 	exited: Promise<ModuleExit>;
 	/** 换届快照；undefined 表示不能存活，换届前先停止 */
 	snapshot?(): unknown;
+	/** 绑定单位统一日志（核心在打开或恢复后调用） */
+	bindLogger?(logger: ModuleLogger): void;
 }
 
 /** 守护进程单位模块 */
