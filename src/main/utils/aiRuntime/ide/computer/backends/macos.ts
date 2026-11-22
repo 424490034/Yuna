@@ -15,7 +15,7 @@ import {
 import { absoluteRect, normalizeRegion, parseDisplays, resolveDisplay } from '../coordinates';
 import { DesktopError } from '../errors';
 import { MAC_DISPLAYS_JXA, MAC_WINDOWS_JXA } from '../scripts/macos';
-import { captureMacImage, probeMacAx, probeMacCapture } from './macosCapture';
+import { captureMacImage, probeMacAx, probeMacCapture, probeMacInput } from './macosCapture';
 import { mapMacWindows, parseMacWindows } from './macosWindows';
 
 export { parseMacWindows } from './macosWindows';
@@ -81,9 +81,10 @@ export class MacDesktopBackend implements DesktopBackend {
     const hints: string[] = [
       'macOS 输入注入后端未接入：电脑控制默认拒绝，只允许截图与窗口读取。',
     ];
-    const [capturePermission, axPermission] = await Promise.all([
+    const [capturePermission, axPermission, inputPermission] = await Promise.all([
       probeMacCapture(this.#runner),
       probeMacAx(this.#runner),
+      probeMacInput(this.#runner),
     ]);
     let displayCount = 0;
     try {
@@ -95,13 +96,22 @@ export class MacDesktopBackend implements DesktopBackend {
       hints.push('截图权限被拒绝：请在系统设置 → 隐私与安全性 → 屏幕录制中授权后重试。');
     }
     const skipped = [
-      { feature: 'input', reason: '输入注入后端未接入，仅提供只读桌面探测' },
+      {
+        feature: 'input',
+        reason:
+          inputPermission === 'granted'
+            ? '辅助功能已授权，但输入注入后端仅在 Windows 实现，macOS 输入跳过'
+            : '辅助功能未授权且输入注入后端未接入，macOS 输入跳过',
+      },
       ...(axPermission === 'granted'
         ? []
         : [{ feature: 'ax', reason: '辅助功能未授权，控件树读取跳过' }]),
     ];
     if (axPermission !== 'granted') {
       hints.push(AX_HINT);
+    }
+    if (inputPermission === 'granted') {
+      hints.push('macOS 辅助功能已授权：窗口与输入权限可读，但输入注入仍仅在 Windows 实现。');
     }
     return buildReadOnlyCapabilities({
       backend: 'macos',

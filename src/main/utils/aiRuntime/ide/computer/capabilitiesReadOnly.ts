@@ -62,7 +62,7 @@ export function unsupportedCapabilities(
 /** 只读平台能力输入 */
 export interface ReadOnlyCapabilitiesInput {
   /** 后端种类 */
-  backend: 'macos' | 'linux';
+  backend: 'macos' | 'linux' | 'wayland';
   /** 平台标识 */
   platform: DesktopPlatform;
   /** 截图权限 */

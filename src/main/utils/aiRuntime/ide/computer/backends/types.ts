@@ -53,5 +53,6 @@ export interface CreateDesktopBackendOptions {
   refs?: AxRefRegistry;
   commandRunner?: CommandRunner;
   sessionType?: LinuxSessionType;
+  env?: NodeJS.ProcessEnv;
   now?: Date;
 }

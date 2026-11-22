@@ -5,7 +5,7 @@
 export type DesktopPlatform = 'win32' | 'darwin' | 'linux' | 'other';
 
 /** 后端种类 */
-export type DesktopBackendKind = 'windows' | 'macos' | 'linux' | 'unsupported';
+export type DesktopBackendKind = 'windows' | 'macos' | 'linux' | 'wayland' | 'unsupported';
 
 /** 权限探测状态 */
 export type DesktopPermissionStatus =
