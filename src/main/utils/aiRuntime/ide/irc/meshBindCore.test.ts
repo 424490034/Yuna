@@ -217,6 +217,3 @@ describe('bindAgentMesh', () => {
     expect((await bus.send({ from: 'main', to: 'local', body: 'x' })).outcome).toBe('injected');
   });
 });
-
-
-

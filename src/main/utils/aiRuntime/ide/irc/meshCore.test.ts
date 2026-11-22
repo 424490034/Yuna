@@ -364,4 +364,3 @@ describe('AgentMesh', () => {
     expect(client.released).toEqual(['lease-1001']);
   });
 });
-
