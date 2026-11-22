@@ -156,6 +156,27 @@ export async function listTopLevelSessionFiles(
 }
 
 /**
+ * 判断已索引偏移是否落在完整行边界
+ *
+ * @param input 文件、偏移与当前体积
+ * @returns 偏移为 0、超出体积或前一字节非换行时返回 false
+ */
+export async function isIndexOffsetValid(input: {
+  file: string;
+  indexed: number;
+  sizeBytes: number;
+}): Promise<boolean> {
+  if (input.indexed <= 0) {
+    return true;
+  }
+  if (input.indexed > input.sizeBytes) {
+    return false;
+  }
+  const boundary = await readSlice(input.file, input.indexed - 1, input.indexed);
+  return boundary.length === 1 && boundary[0] === NEWLINE;
+}
+
+/**
  * 索引单个会话文件（增量或重建）
  *
  * @param handle 索引句柄
@@ -171,13 +192,18 @@ export async function indexSessionFile(
   const header = parsedHeader && !parsedHeader.damaged ? parsedHeader : undefined;
   const fallbackId = path.basename(input.file, '.jsonl');
   const fallbackWorkspace = path.basename(path.dirname(input.file));
-  let reset = existing === undefined || input.sizeBytes < existing.indexed;
+  // 同尺寸但修改时间变化说明内容被整体重写（追加会改变尺寸），需重建
+  const rewrittenSameSize =
+    existing !== undefined && input.sizeBytes === existing.indexed && existing.updatedAt !== input.updatedAt;
+  let reset = existing === undefined || input.sizeBytes < existing.indexed || rewrittenSameSize;
   // 旧偏移前一字节非换行说明文件被整体重写，放弃增量改为重建
-  if (!reset && existing && existing.indexed > 0) {
-    const boundary = await readSlice(input.file, existing.indexed - 1, existing.indexed);
-    if (boundary.length !== 1 || boundary[0] !== NEWLINE) {
-      reset = true;
-    }
+  if (!reset && existing) {
+    const valid = await isIndexOffsetValid({
+      file: input.file,
+      indexed: existing.indexed,
+      sizeBytes: input.sizeBytes,
+    });
+    reset = !valid;
   }
   let offset = reset || existing === undefined ? 0 : existing.indexed;
   let title = header?.title || existing?.title || '';
