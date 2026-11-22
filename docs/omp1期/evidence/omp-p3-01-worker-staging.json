@@ -1,0 +1,99 @@
+{
+  "generatedAt": "2026-11-22T06:11:49.888Z",
+  "platform": "win32-x64",
+  "bunVersion": "1.4.5",
+  "targetVersion": "19.0.1",
+  "stages": [
+    {
+      "name": "prepare",
+      "status": "pass",
+      "detail": "staging 19.0.1"
+    },
+    {
+      "name": "install",
+      "status": "pass",
+      "detail": "@oh-my-pi/pi-coding-agent@19.0.1"
+    },
+    {
+      "name": "natives",
+      "status": "pass",
+      "detail": "pi-natives,pi-natives-win32-x64"
+    },
+    {
+      "name": "build",
+      "status": "pass",
+      "detail": "ide-tool-worker.js (32.42 MB)"
+    },
+    {
+      "name": "handshake",
+      "status": "pass",
+      "detail": "version=19.0.1 tools=31 ping=true"
+    },
+    {
+      "name": "native-call",
+      "status": "pass",
+      "detail": "hash=8DB0 diff=2"
+    },
+    {
+      "name": "daemon-entry",
+      "status": "pass",
+      "detail": "daemon/server"
+    }
+  ],
+  "handshake": {
+    "version": "19.0.1",
+    "tools": [
+      "read",
+      "security_scan",
+      "bash",
+      "edit",
+      "ast_grep",
+      "ast_edit",
+      "ask",
+      "debug",
+      "eval",
+      "github",
+      "glob",
+      "grep",
+      "find",
+      "lsp",
+      "checkpoint",
+      "rewind",
+      "context_notes",
+      "new_context",
+      "task",
+      "wait",
+      "todo",
+      "web_search",
+      "write",
+      "memory_edit",
+      "retain",
+      "recall",
+      "reflect",
+      "learn",
+      "manage_skill",
+      "browser",
+      "computer"
+    ],
+    "pingOk": true
+  },
+  "native": {
+    "packages": [
+      "pi-natives",
+      "pi-natives-win32-x64"
+    ],
+    "hash": "8DB0",
+    "diffCount": 2
+  },
+  "fallback": {
+    "version": "18.20.2",
+    "handshakeVersion": "18.20.2",
+    "pingOk": true
+  },
+  "probe": {
+    "version": "19.1.0",
+    "status": "blocked",
+    "firstBreakpoint": "browser-relay/extension/messages 发布包缺失",
+    "message": "error: Cannot find module '../../../../../browser-relay/extension/messages'"
+  }
+}
