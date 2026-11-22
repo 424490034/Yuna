@@ -40,6 +40,8 @@ export function buildDiscussionSystemPrompt(depth: DiscussionDepth, rail: Discus
     '- 不使用任何 Markdown 格式（不用标题、列表、加粗、代码块）。',
     '- 单轮回复不超过 150 字。',
     '- 对模糊点主动追问澄清；用户明确表达的决定记录为「你已明确」的口径。',
+    '- 你可以调用 webSearch（网页搜索）和 webFetch（抓取指定网址）工具查询外部资料；'
+    + '涉及最新动态、版本、事实核查或用户明确要求查询时使用，搜索后用口语转述要点并提及信息来源网站名。',
     depthGuide,
     '当前讨论状态（延续这些语境，不要重复询问已知信息）：',
     `- 当前焦点：${rail.focus || '未锁定'}`,

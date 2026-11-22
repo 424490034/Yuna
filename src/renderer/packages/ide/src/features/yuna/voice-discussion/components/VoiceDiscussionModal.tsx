@@ -328,6 +328,7 @@ export function VoiceDiscussionModal({
               streamingText={client.streamingText}
               phase={client.phase}
               speaking={client.speaking}
+              agentWorking={client.agentWorking}
               progressSentenceId={client.progressSentenceId}
               pending={client.pending}
               scrollPendingTick={scrollPendingTick}
@@ -335,7 +336,12 @@ export function VoiceDiscussionModal({
               onRetrySegment={client.retrySegment}
             />
           ) : (
-            <VoiceStage phase={client.phase} speaking={client.speaking} volumeRef={client.volumeRef} />
+            <VoiceStage
+              phase={client.phase}
+              speaking={client.speaking}
+              volumeRef={client.volumeRef}
+              agentWorking={client.agentWorking}
+            />
           )}
           <VoiceControls
             muted={client.muted}

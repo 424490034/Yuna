@@ -16,43 +16,137 @@
  * - endSession converging → brief-ready（真实收敛：静态回退 + checkpoint 降级广播）
  * - depth 切换下回合生效
  * - 多会话隔离
- * - C1：真实 runDiscussionTurn 集成（用户消息单次入历史 + 单次广播；独立路径仍入历史）
- * - C1 附件：handleAttachment + 真实 runDiscussionTurn（file 消息单次入历史 + message 单次广播）
  * - I1：pending-change 回写 state.pending 且 confirmPending 命中
  * - I2：转写挂起时 endSession 竞态守卫（会话不复活）
  * - M1/M2/M4：收敛幂等复用、VAD 表项清理、快照拷贝
  * - M7：backchannel lastText 让位（3s 窗口内短应答不打断，超窗/长文本正常打断）
+ * - 线程桥模式：回合经主对话 agent 线程（chat:send + 线程事件订阅）；delta 切句入 TTS、tool_call 广播 agent-working、done 入字幕流
  */
 
 import type { DiscussionEvent } from '../../../../../../../shared/ide/discussionSettings';
-import type { DiscussionTurnHost, DiscussionTurnInput } from '../chat';
-import { runDiscussionTurn, type DiscussionTurnDeps } from '../chat';
 import type { DiscussionSessionState } from '../discussionSessionHost';
-import { DiscussionTurnHostImpl } from '../discussionSessionHost';
 import { discussionEventBus } from '../discussionEventBus';
 import { DiscussionSessionCore } from '../discussionSessionCore';
+import type { DiscussionThreadBridge, DiscussionThreadBridgeDeps } from '../discussionThreadBridge';
 
 /** mock STT 转写 */
 const mockTranscribe = jest.fn();
-/** mock LLM 回合 */
-const mockRunTurn = jest.fn();
 /** mock TTS 合成绑定 */
 const mockSynthesize = jest.fn();
+
+/** 最近一次 subscribe 捕获的线程事件 sink（模拟主线程事件流用；声明在 mockSubscribe 前规避 TDZ） */
+let capturedSink: ((payload: unknown) => void) | null = null;
 
 // info mock 源头模块：核心构造默认值引用它们（工厂只建闭包不读变量，规避 TDZ）
 jest.mock('../sttEngines', () => ({
   transcribeSegment: (...args: unknown[]) => mockTranscribe(...args),
 }));
-jest.mock('../chatDeps', () => ({
-  defaultDiscussionTurnDeps: {
-    streamText: jest.fn(),
-    generateOnce: jest.fn(),
-    getModelLabel: () => 'mock-model',
-  },
-}));
 jest.mock('../ttsEngines', () => ({
   synthesizeSentence: (...args: unknown[]) => mockSynthesize(...args),
 }));
+// info 收敛通道（generateBrief → chatDeps.generateOnce）mock：返回空串走静态回退，避免触网
+jest.mock('../chatDeps', () => ({
+  defaultDiscussionTurnDeps: {
+    streamText: jest.fn(),
+    generateOnce: jest.fn(async () => ''),
+    getModelLabel: () => 'mock-model',
+  },
+}));
+
+/** mock 线程桥动作派发（chat:send 触发测试可控的线程事件流） */
+const mockRunAction = jest.fn();
+/** mock 线程事件订阅（捕获 sink 供测试发事件流；返回空取消函数） */
+const mockSubscribe = jest.fn((_threadId: string, sink: (payload: unknown) => void) => {
+  capturedSink = sink;
+  return () => undefined;
+});
+
+/** 构造线程桥 mock 依赖（同步伪桥：start 即回填，规避 handleSegment 早于桥就绪的时序） */
+function makeBridgeDeps(): DiscussionThreadBridgeDeps {
+  return {
+    createBridgeSync: (yunaWinId: string): DiscussionThreadBridge => {
+      const threadId = `thread-${Math.random().toString(36).slice(2, 8)}`;
+      return {
+        threadId,
+        sendTurn: (text, observer) =>
+          new Promise<string>((resolve, reject) => {
+            let finished = false;
+            let fullText = '';
+            const settle = (fn: () => void): void => {
+              if (finished) {
+                return;
+              }
+              finished = true;
+              clearTimeout(timer);
+              fn();
+            };
+            const timer = setTimeout(() => settle(() => {
+              observer.onError('agent-turn-timeout');
+              reject(new Error('agent-turn-timeout'));
+            }), 120000);
+            mockSubscribe(threadId, (payload) => {
+              const evt = (payload ?? {}) as { type?: string; text?: string; name?: string; message?: string };
+              if (finished) {
+                return;
+              }
+              if (evt.type === 'delta' && typeof evt.text === 'string') {
+                fullText += evt.text;
+                observer.onDelta('obs', evt.text);
+              } else if (evt.type === 'tool_call' && typeof evt.name === 'string') {
+                observer.onToolUse(evt.name);
+              } else if (evt.type === 'done') {
+                const finalText = typeof evt.text === 'string' && evt.text.length > 0 ? evt.text : fullText;
+                settle(() => {
+                  observer.onDone(finalText);
+                  resolve(finalText);
+                });
+              } else if (evt.type === 'error') {
+                const message = typeof evt.message === 'string' ? evt.message : 'agent-error';
+                settle(() => {
+                  observer.onError(message);
+                  reject(new Error(message));
+                });
+              }
+            });
+            void Promise.resolve(mockRunAction('chat:send', [{ threadId, text }], yunaWinId)).then(
+              (resp: unknown) => {
+                const r = (resp ?? {}) as { ok?: boolean; error?: string };
+                if (!r.ok) {
+                  settle(() => reject(new Error(r.error ?? 'chat-send-failed')));
+                }
+              },
+              (err: unknown) => settle(() => reject(err instanceof Error ? err : new Error(String(err)))),
+            );
+          }),
+        sendConverge: (prompt, observer) =>
+          Promise.resolve('').then(() => {
+            void prompt;
+            void observer;
+            return '';
+          }),
+        abort: () => Promise.resolve(mockRunAction('chat:abort', [threadId], yunaWinId)).then(() => undefined),
+        dispose: () => undefined,
+      };
+    },
+  };
+}
+
+/** 默认线程动作替身：threads:createScoped 成功建线程；chat:send ok 后自动补 done（空正文，回合立即结算） */
+function stubBridgeDone(): void {
+  mockRunAction.mockImplementation((action: string) => {
+    if (action === 'threads:createScoped') {
+      return Promise.resolve({ ok: true, id: `thread-${Math.random().toString(36).slice(2, 8)}` });
+    }
+    if (action === 'chat:send') {
+      return Promise.resolve({ ok: true }).then((r) => {
+        // info 派发成功即补 done 空正文（无显式事件流的用例回合立即结算）
+        setImmediate(() => emitThreadEvent({ type: 'done', text: '' }));
+        return r;
+      });
+    }
+    return Promise.resolve({ ok: true });
+  });
+}
 
 /** 构造被测核心（注入 mock 依赖 + 经总线收集广播事件） */
 function makeCore(): {
@@ -62,9 +156,9 @@ function makeCore(): {
   const events: DiscussionEvent[] = [];
   const core = new DiscussionSessionCore({
     transcribe: mockTranscribe,
-    runTurn: mockRunTurn,
     synthesize: mockSynthesize,
     now: () => Date.now(),
+    bridgeDeps: makeBridgeDeps(),
   });
   discussionEventBus.subscribe((evt) => {
     events.push(evt);
@@ -72,27 +166,24 @@ function makeCore(): {
   return { core, events };
 }
 
-/** 默认 runTurn 替身：追加一条 assistant 消息模拟回合产物 */
-function stubRunTurnDone(): void {
-  mockRunTurn.mockImplementation(async () => {
-    // info 模拟 chat 在回合末入历史的行为（宿主由核心传入）
-  });
-}
-
-/** 捕获最近一次 runTurn 收到的宿主 */
-let capturedHost: DiscussionTurnHost | null = null;
-
-/** 生成挂起回合：runTurn 返回未决 promise，测试手动 resolve 控制时序 */
+/** 生成挂起回合：chat:send 返回未决 promise，测试手动 resolve 控制时序 */
 function makePendingTurn(): { pending: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((r) => {
     resolve = r;
   });
-  mockRunTurn.mockImplementation(async (host: DiscussionTurnHost) => {
-    capturedHost = host;
-    return promise;
+  mockRunAction.mockImplementation((action: string) => {
+    if (action === 'chat:send') {
+      return promise as unknown as Promise<unknown>;
+    }
+    return Promise.resolve({ ok: true, id: `thread-${Math.random().toString(36).slice(2, 8)}` });
   });
-  return { pending: promise, resolve };
+  return { pending: promise as unknown as Promise<void>, resolve };
+}
+
+/** 向当前挂起回合的线程订阅发一条事件（delta/done/error 形状宽松） */
+function emitThreadEvent(payload: unknown): void {
+  capturedSink?.(payload);
 }
 
 /** 排空微任务与宏任务队列（等待 async 链推进到下一个 await 点） */
@@ -159,9 +250,13 @@ function expectRail(events: DiscussionEvent[], index: number): Extract<Discussio
 beforeEach(() => {
   discussionEventBus.resetListeners();
   mockTranscribe.mockReset();
-  mockRunTurn.mockReset();
+  mockRunAction.mockReset();
+  mockSubscribe.mockClear();
+  // info 合成默认实现：立即成功（个别用例可覆盖为挂起/计数实现）
   mockSynthesize.mockReset();
-  capturedHost = null;
+  mockSynthesize.mockImplementation(() =>
+    Promise.resolve({ audio: Buffer.from('audio', 'utf8'), mime: 'audio/mp3' }));
+  capturedSink = null;
 });
 
 describe('DiscussionSessionCore 广播归属注入（I2 多窗口）', () => {
@@ -174,7 +269,7 @@ describe('DiscussionSessionCore 广播归属注入（I2 多窗口）', () => {
   });
 
   it('handleSegment 主链广播（message/asr-final/state）均带该会话归属', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -229,7 +324,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('handleSegment 正常流：finalizing → message+asr-final → agent-speaking → runTurn → listening', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -241,7 +336,7 @@ describe('DiscussionSessionCore', () => {
     await flushMicro(10);
     expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
     expect(core.getSnapshot(sessionId).messages.map((m) => m.text)).toEqual(['用户问题']);
-    expect(mockRunTurn).toHaveBeenCalledTimes(1);
+    expect(mockRunAction).toHaveBeenCalledWith('chat:send', expect.anything(), '');
     // info 广播序列：state(listening，start) → state(finalizing) → message → asr-final → state(agent-speaking)
     expect(expectState(events, 0).phase).toBe('listening');
     expect(expectState(events, 1).phase).toBe('finalizing');
@@ -258,7 +353,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('转写空文本：回 listening，无 message/asr-final 广播且不跑回合', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -268,11 +363,11 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).phase).toBe('listening');
     expect(events.some((e) => e.type === 'message')).toBe(false);
     expect(events.some((e) => e.type === 'asr-final')).toBe(false);
-    expect(mockRunTurn).not.toHaveBeenCalled();
+    expect(mockRunAction).not.toHaveBeenCalledWith('chat:send', expect.anything(), expect.anything());
   });
 
   it('转写抛错：asr-error 广播 + 回 listening 且不抛出', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -283,11 +378,11 @@ describe('DiscussionSessionCore', () => {
     const errEvt = events.find((e): e is Extract<DiscussionEvent, { type: 'asr-error' }> => e.type === 'asr-error');
     expect(errEvt?.segmentId).toBe('seg-9');
     expect(errEvt?.message).toContain('stt-down');
-    expect(mockRunTurn).not.toHaveBeenCalled();
+    expect(mockRunAction).not.toHaveBeenCalledWith('chat:send', expect.anything(), expect.anything());
   });
 
   it('非 listening/muted 时 handleSegment 忽略', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -295,13 +390,13 @@ describe('DiscussionSessionCore', () => {
     core.setMuted(sessionId, true);
     await core.handleSegment(sessionId, 'seg-mute', '...');
     expect(mockTranscribe).not.toHaveBeenCalled();
-    expect(mockRunTurn).not.toHaveBeenCalled();
+    expect(mockRunAction).not.toHaveBeenCalledWith('chat:send', expect.anything(), expect.anything());
 
     // info 回合进行中（agent-speaking）忽略后续段
     core.setMuted(sessionId, false);
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     await core.handleSegment(sessionId, 'seg-late', '...');
-    expect(mockRunTurn).toHaveBeenCalledTimes(1);
+    expect(mockRunAction).toHaveBeenCalledWith('chat:send', expect.anything(), '');
     expect(mockTranscribe).toHaveBeenCalledTimes(1);
 
     resolve();
@@ -309,7 +404,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('VAD 滑窗：连续 hot 帧触发打断（epoch 递增 + abort + interrupted + listening）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -324,9 +419,9 @@ describe('DiscussionSessionCore', () => {
     const fired = hot(core, sessionId, 260);
     expect(fired).toBe(true);
 
-    // info 打断后果：epoch+1、abort 被调、interrupted 广播、回 listening
+    // info 打断后果：epoch+1、主线程 chat:abort 被派发、interrupted 广播、回 listening
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
-    expect(capturedHost?.getAbortSignal()?.aborted).toBe(true);
+    expect(mockRunAction).toHaveBeenCalledWith('chat:abort', expect.anything(), '');
     const interrupted = events.find((e): e is Extract<DiscussionEvent, { type: 'interrupted' }> => e.type === 'interrupted');
     expect(interrupted?.epoch).toBe(epochBefore + 1);
     expect(core.getSnapshot(sessionId).phase).toBe('listening');
@@ -342,7 +437,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('VAD 让位冷却：跨回合仍压制 1.5s，冷却后可再次触发', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -368,7 +463,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('setMuted 后 VAD 无效，解除后可触发', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -416,14 +511,14 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('endSession：converging 可观察 → brief-ready + 真实收敛（chatDeps mock 下走静态回退 + checkpoint 降级）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     const briefPromise = core.endSession(sessionId);
-    // info endSession 同步前缀：abort 回合 + 置 converging
-    expect(capturedHost?.getAbortSignal()?.aborted).toBe(true);
+    // info endSession 同步前缀：abort 回合（主线程 chat:abort）+ 置 converging
+    expect(mockRunAction).toHaveBeenCalledWith('chat:abort', expect.anything(), '');
     expect(core.getSnapshot(sessionId).phase).toBe('converging');
 
     const brief = await briefPromise;
@@ -453,21 +548,20 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
   });
 
-  it('depth 切换即时生效（下回合 getDepth 返回新值）', async () => {
-    stubRunTurnDone();
+  it('depth 切换即时生效（下回合语境前缀带新深度）', async () => {
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
     core.handleAction('depth', { sessionId, depth: 3 });
     expect(core.getSnapshot(sessionId).depth).toBe(3);
 
-    let depthSeen = 0;
-    mockRunTurn.mockImplementation(async (host: DiscussionTurnHost) => {
-      depthSeen = host.getDepth();
-    });
+    // info 回合经线程桥发 chat:send：首轮文本含深度 3 的口语化语境前缀
     mockTranscribe.mockResolvedValue({ text: '文本', engine: 'local' });
     await core.handleSegment(sessionId, 'seg-1', '...');
-    expect(depthSeen).toBe(3);
+    expect(mockRunAction).toHaveBeenCalledWith('chat:send', expect.anything(), '');
+    const payload = mockRunAction.mock.calls.find((c) => c[0] === 'chat:send')?.[1]?.[0] as { text?: string };
+    expect(payload?.text).toContain('多角度推演');
   });
 
   it('handleAction end → converging（重复 end 幂等）', async () => {
@@ -495,14 +589,14 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('多会话隔离（两个 sessionId 互不干扰）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const s1 = core.start();
     const s2 = core.start();
 
     // info 会话 1 挂起在 agent-speaking，会话 2 独立跑完一回合
     const { resolve, pending } = await enterAgentSpeaking(core, s1.sessionId);
-    mockRunTurn.mockImplementation(async () => undefined);
+    stubBridgeDone();
     mockTranscribe.mockResolvedValue({ text: '文本', engine: 'local' });
     await core.handleSegment(s2.sessionId, 'seg-1', '...');
     expect(core.getSnapshot(s2.sessionId).phase).toBe('listening');
@@ -520,171 +614,96 @@ describe('DiscussionSessionCore', () => {
     await pending;
   });
 
-  it('C1 集成：真实 runDiscussionTurn 下用户消息只入历史一次、message 只广播一次', async () => {
+  it('线程桥集成：回合正文经 delta 事件切句入 TTS + done 后 assistant 消息入字幕流', async () => {
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
-    // info runTurn 注入真实 runDiscussionTurn（mock deps.streamText/generateOnce 不触网）
-    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
-      runDiscussionTurn(host, input, deps),
-    );
     mockTranscribe.mockResolvedValue({ text: '用户问题', engine: 'local' });
+    // info chat:send 挂起：显式事件流驱动回合（避免 stubBridgeDone 自动 done 抢先结算）
+    const { resolve, pending } = makePendingTurn();
+    const running = core.handleSegment(sessionId, 'seg-1', 'audio');
+    await flushMicro(10);
 
-    // info 核心先入历史（id=seg-1，非 msg- 前缀），再由真实 chat 回合判重跳过
-    const messageBroadcasts = (): number => events.filter((e) => e.type === 'message' && e.message.text === '用户问题').length;
+    // info 模拟主线程事件流：两段正文增量 → done
+    emitThreadEvent({ type: 'delta', text: '回答第一句。' });
+    emitThreadEvent({ type: 'delta', text: '回答第二句。' });
+    emitThreadEvent({ type: 'done', text: '回答第一句。回答第二句。' });
+    resolve();
+    await Promise.all([running, pending]);
+    // info 排空 TTS drain 微任务（第二句合成在收尾后仍需一拍）
+    await flushMicro(5);
 
-    // info 直接走核心正常流（用挂起方式拿 host 断言流式输入）
-    let streamMessages: Array<{ role: string; content: string }> = [];
-    // info runTurn 的 deps 参数由核心传入 defaultDiscussionTurnDeps；替换其 streamText/generateOnce
-    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
-    const original = chatDepsModule.defaultDiscussionTurnDeps;
-    chatDepsModule.defaultDiscussionTurnDeps = {
-      streamText: async function* (params) {
-        streamMessages = params.messages;
-        yield { type: 'text-delta' as const, textDelta: '回答第一句。' };
-      },
-      generateOnce: async () => 'not-json',
-    };
-    try {
-      await core.handleSegment(sessionId, 'seg-1', 'audio');
-    } finally {
-      chatDepsModule.defaultDiscussionTurnDeps = original;
-    }
-
-    // info 历史只有 1 条用户消息（id 为 segmentId，chat 未重复追加 msg- 前缀副本）
+    // info 字幕流镜像：user（segmentId）+ assistant（聚合正文）各一条
     const history = core.getSnapshot(sessionId).messages;
     expect(history.filter((m) => m.role === 'user')).toHaveLength(1);
     expect(history[0]?.id).toBe('seg-1');
-    expect(history[0]?.text).toBe('用户问题');
-    // info 回合产物 assistant 消息正常入历史
-    expect(history.some((m) => m.role === 'assistant' && m.text === '回答第一句。')).toBe(true);
-    // info 同文本 message 事件只广播 1 次（核心入历史广播一次，chat 跳过双发）
-    expect(messageBroadcasts()).toBe(1);
-    // info LLM 流式输入含本轮用户文本（去重只跳过入历史，不剥离上下文）
-    const joined = streamMessages.map((m) => m.content).join('\n');
-    expect(joined).toContain('用户问题');
-    expect(streamMessages[streamMessages.length - 1]?.content).toContain('[当前讨论状态]');
+    expect(history.some((m) => m.role === 'assistant' && m.text === '回答第一句。回答第二句。')).toBe(true);
+    // info llm-delta 广播两次（每段增量一次）
+    const deltas = events.filter((e) => e.type === 'llm-delta');
+    expect(deltas).toHaveLength(2);
+    // info TTS 合成按句发起（两句各一次）
+    expect(mockSynthesize).toHaveBeenCalledTimes(2);
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
   });
 
-  it('C1 独立路径：不经核心直接调真实 runDiscussionTurn 时仍入历史', async () => {
+  it('线程桥工具反馈：tool_call 事件广播 agent-working（toolBeep 等价物）', async () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    mockTranscribe.mockResolvedValue({ text: '查一下', engine: 'local' });
+    // info chat:send 挂起：显式事件流驱动回合
+    const { resolve, pending } = makePendingTurn();
+    const running = core.handleSegment(sessionId, 'seg-tool', 'audio');
+    await flushMicro(10);
+
+    emitThreadEvent({ type: 'tool_call', name: 'webSearch' });
+    emitThreadEvent({ type: 'delta', text: '查到了。' });
+    emitThreadEvent({ type: 'done', text: '查到了。' });
+    resolve();
+    await Promise.all([running, pending]);
+
+    const working = events.find((e): e is Extract<DiscussionEvent, { type: 'agent-working' }> => e.type === 'agent-working');
+    expect(working?.toolName).toBe('webSearch');
+    expect(working?.sessionId).toBe(sessionId);
+  });
+
+  it('线程桥错误：error 事件广播 llm-error 且回合收尾回 listening', async () => {
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    mockTranscribe.mockResolvedValue({ text: '用户问题', engine: 'local' });
+    // info chat:send 挂起：error 事件驱动结算
+    const { resolve, pending } = makePendingTurn();
+    const running = core.handleSegment(sessionId, 'seg-err', 'audio');
+    await flushMicro(10);
+
+    emitThreadEvent({ type: 'error', message: '上游超时' });
+    resolve();
+    await Promise.all([running, pending]);
+
+    const errEvt = events.find((e): e is Extract<DiscussionEvent, { type: 'error' }> => e.type === 'error' && e.code === 'llm-error');
+    expect(errEvt?.message).toContain('上游超时');
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
+    // info 无 assistant 消息入字幕流（回合失败）
+    expect(core.getSnapshot(sessionId).messages.some((m) => m.role === 'assistant')).toBe(false);
+  });
+
+  it('I1：pending-change 白盒注入后 confirmPending 可命中（线程桥模式变更检测随主对话 agent 走）', async () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
 
-    // info 独立调用场景：历史为空（不经 handleSegment），chat 自行入历史并广播（Task 6 独立可用性）
-    const state = getState(core, sessionId);
-    const host = new DiscussionTurnHostImpl(state, (evt) => discussionEventBus.publish(evt));
-    const chatDeps: DiscussionTurnDeps = {
-      streamText: async function* () {
-        yield { type: 'text-delta' as const, textDelta: '独立回复。' };
-      },
-      generateOnce: async () => 'not-json',
-    };
-    await runDiscussionTurn(host, { text: '独立问题' }, chatDeps);
-
-    const history = core.getSnapshot(sessionId).messages;
-    // info chat 自建的用户消息（msg- 前缀）与 assistant 回复都入历史
-    expect(history.filter((m) => m.role === 'user')).toHaveLength(1);
-    expect(history[0]?.id.startsWith('msg-')).toBe(true);
-    expect(history[0]?.text).toBe('独立问题');
-    expect(history.some((m) => m.role === 'assistant' && m.text === '独立回复。')).toBe(true);
-  });
-
-  it('I1 集成：变更检测触发 pending-change 后回写 state.pending 且 confirmPending 可命中', async () => {
-    const { core } = makeCore();
-    const { sessionId } = core.start();
-
-    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
-      runDiscussionTurn(host, input, deps),
-    );
-    mockTranscribe.mockResolvedValue({ text: '我们换个方向吧', engine: 'local' });
-
-    // info 锁定根问题后变更检测才会启动：白盒注入 rail
+    // info 线程桥模式：根问题变更检测由主对话 agent 回合末执行；会话侧仅保留确认路径
     const state = getState(core, sessionId);
     state.rail = { focus: '导出', rootQuestion: '旧根问题', you: '', understanding: '', advice: '', persisted: false };
+    state.pending = { id: 'chg-bridge', oldQuestion: '旧根问题', newQuestion: '新根问题', status: 'pending' };
 
-    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
-    const original = chatDepsModule.defaultDiscussionTurnDeps;
-    chatDepsModule.defaultDiscussionTurnDeps = {
-      streamText: async function* () {
-        yield { type: 'text-delta' as const, textDelta: '收到。' };
-      },
-      // info Rail 提取返回 not-json 保持 rail；变更检测返回 changed=true
-      generateOnce: async (params) => {
-        if (params.prompt.includes('changed')) {
-          return '{"changed":true,"newQuestion":"新根问题"}';
-        }
-        return 'not-json';
-      },
-    };
-    try {
-      await core.handleSegment(sessionId, 'seg-turn', 'audio');
-    } finally {
-      chatDepsModule.defaultDiscussionTurnDeps = original;
-    }
-
-    // info pending-change 广播已回写 state.pending（I1），快照可见
-    const snap = core.getSnapshot(sessionId);
-    expect(snap.pending).not.toBeNull();
-    expect(snap.pending?.oldQuestion).toBe('旧根问题');
-    expect(snap.pending?.newQuestion).toBe('新根问题');
-    expect(snap.pending?.status).toBe('pending');
-    // info confirmPending 能命中回写的 pending
-    core.confirmPending(sessionId, snap.pending!.id, true);
+    core.confirmPending(sessionId, 'chg-bridge', true);
     expect(core.getSnapshot(sessionId).pending?.status).toBe('accepted');
     expect(core.getSnapshot(sessionId).rail.rootQuestion).toBe('新根问题');
   });
 
-  it('C1 附件集成：handleAttachment + 真实 runDiscussionTurn 下 file 消息只入历史一次、message 只广播一次', async () => {
-    const { core, events } = makeCore();
-    const { sessionId } = core.start();
-
-    // info runTurn 注入真实 runDiscussionTurn（mock deps.streamText/generateOnce 不触网）
-    mockRunTurn.mockImplementation((host: DiscussionTurnHost, input: DiscussionTurnInput, deps: DiscussionTurnDeps) =>
-      runDiscussionTurn(host, input, deps),
-    );
-
-    // info 替换 chat 回合 deps：流式吐一句回复并捕获 LLM 输入，Rail 提取返回 not-json 保持 rail
-    let streamMessages: Array<{ role: string; content: string }> = [];
-    const chatDepsModule = jest.requireMock('../chatDeps') as { defaultDiscussionTurnDeps: DiscussionTurnDeps };
-    const original = chatDepsModule.defaultDiscussionTurnDeps;
-    chatDepsModule.defaultDiscussionTurnDeps = {
-      streamText: async function* (params) {
-        streamMessages = params.messages;
-        yield { type: 'text-delta' as const, textDelta: '收到附件。' };
-      },
-      generateOnce: async () => 'not-json',
-    };
-    try {
-      // info handleAttachment 为异步即忘（void），排空微任务等回合跑完再恢复 deps
-      core.handleAttachment(sessionId, 'note.md', '附件正文');
-      await flushMicro(10);
-    } finally {
-      chatDepsModule.defaultDiscussionTurnDeps = original;
-    }
-
-    // info 历史 file 消息总数 === 1（核心 attach-<n> 入历史，chat 判重跳过双写）
-    const history = core.getSnapshot(sessionId).messages;
-    const fileMsgs = history.filter((m) => m.kind === 'file');
-    expect(fileMsgs).toHaveLength(1);
-    expect(fileMsgs[0]?.id).toMatch(/^attach-/);
-    expect(fileMsgs[0]?.attachment?.name).toBe('note.md');
-    // info assistant 回复正常入历史（回合照常）
-    expect(history.some((m) => m.role === 'assistant' && m.text === '收到附件。')).toBe(true);
-    // info message 事件只广播 2 次（file 一次 + assistant 一次，无 chat 双发）
-    const messageBroadcasts = events.filter((e) => e.type === 'message');
-    expect(messageBroadcasts).toHaveLength(2);
-    // info LLM 上下文附件正文只注入一次（file 消息展开附件块；排除 rail 状态尾块后 user 消息仅 file 一条）
-    const realUserContents = streamMessages
-      .filter((m) => m.role === 'user' && !m.content.startsWith('[当前讨论状态]'))
-      .map((m) => m.content);
-    expect(realUserContents).toHaveLength(1);
-    expect(realUserContents[0]).toContain('[附件] note.md');
-    expect(realUserContents[0]).toContain('附件正文');
-    expect(core.getSnapshot(sessionId).phase).toBe('listening');
-  });
-
   it('I2 竞态：转写挂起时 endSession，转写 resolve 后会话保持 brief-ready 不复活', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -708,7 +727,7 @@ describe('DiscussionSessionCore', () => {
     resolveTranscribe({ text: '迟到的文本', engine: 'local' });
     await running;
     expect(core.getSnapshot(sessionId).phase).toBe('brief-ready');
-    expect(mockRunTurn).not.toHaveBeenCalled();
+    expect(mockRunAction).not.toHaveBeenCalledWith('chat:send', expect.anything(), expect.anything());
     // info 无 message/asr-final 广播（迟到的用户文本不入历史不广播）
     expect(events.some((e) => e.type === 'message')).toBe(false);
     expect(events.some((e) => e.type === 'asr-final')).toBe(false);
@@ -716,7 +735,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M2 幂等：converging 进行中重复 endSession 复用首次收敛返回同一 brief', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -730,7 +749,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M1/M4：收敛后 VAD 表项清理 + 快照 rail/pending 为拷贝', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -767,7 +786,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('I3：endSession 后 resume 返回该会话快照（phase brief-ready），isActive 为 true', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -785,7 +804,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('I3：再次 resume（继续讨论）phase 回 listening 且消息历史与 brief 保留', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
 
@@ -808,7 +827,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('I3：多会话 resume 取最近的会话（listening 优先于更早的 brief-ready）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const s1 = core.start();
     const s2 = core.start();
@@ -821,7 +840,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('I3：不存在会话 resumeSession 抛错；converging 不参与 resume 查询', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 
@@ -834,7 +853,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M1：start 超限淘汰最老的非活跃会话（9 个 brief-ready 后 Map ≤8 且淘汰最老）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const ids: string[] = [];
     for (let i = 0; i < 9; i += 1) {
@@ -853,7 +872,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M1：活跃会话不被淘汰（1 个 listening + 8 个 brief-ready 共 9 个时 listening 保留）', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const active = core.start();
     for (let i = 0; i < 8; i += 1) {
@@ -881,17 +900,11 @@ describe('DiscussionSessionCore', () => {
       return new Promise<{ audio: Buffer; mime: string }>(() => undefined);
     });
 
-    // info 回合挂起：经宿主入队 3 句（drain 串行合成前 2 句）
+    // info 回合挂起：经线程 delta 事件入队 3 句（runSegmentTurn 切句器喂队列；drain 串行合成前 2 句）
     const { resolve, pending } = makePendingTurn();
     const running = core.handleSegment(sessionId, 'seg-m3', 'audio');
     await flushMicro(10);
-    const host = capturedHost;
-    if (!host) {
-      throw new Error('runTurn 未捕获宿主');
-    }
-    host.getTtsQueue().enqueue('第一句。', host.getTtsEpoch());
-    host.getTtsQueue().enqueue('第二句。', host.getTtsEpoch());
-    host.getTtsQueue().enqueue('第三句。', host.getTtsEpoch());
+    emitThreadEvent({ type: 'delta', text: '第一句。第二句。第三句。' });
     await flushMicro(10);
     // info 前 2 句已合成播报，第 3 句仍在途
     expect(mockSynthesize).toHaveBeenCalledTimes(3);
@@ -928,11 +941,7 @@ describe('DiscussionSessionCore', () => {
     const { resolve, pending } = makePendingTurn();
     const running = core.handleSegment(sessionId, 'seg-m3b', 'audio');
     await flushMicro(10);
-    const host = capturedHost;
-    if (!host) {
-      throw new Error('runTurn 未捕获宿主');
-    }
-    host.getTtsQueue().enqueue('第一句。', host.getTtsEpoch());
+    emitThreadEvent({ type: 'delta', text: '第一句。' });
     await flushMicro(5);
 
     // info 打断（三帧触发）
@@ -951,7 +960,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M7 backchannel：lastText 为让位词且 <3s 时窗口达标不打断并进入让位冷却', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core, events } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
@@ -977,7 +986,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M7 超窗：lastText 距今超过 3s 时让位词不再生效照常打断', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
@@ -994,7 +1003,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M7 非让位词：lastText 为正常语句时不让位照常打断', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
@@ -1011,7 +1020,7 @@ describe('DiscussionSessionCore', () => {
   });
 
   it('M7 边界：让位词恰在 3s 窗口内让位，恰满 3s 打断', async () => {
-    stubRunTurnDone();
+    stubBridgeDone();
     const { core } = makeCore();
     const { sessionId } = core.start();
 

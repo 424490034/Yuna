@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 简体中文文案（国内软件常用说法）
  */
 import { scmMessagesZhCN } from './scmMessages';
@@ -2163,6 +2163,27 @@ export const messagesZhCN: Record<string, string> = {
   'settings.gptsovits.trainStep.train_s2': '训练音色模型（SoVITS）',
   'settings.gptsovits.trainStep.train_s1': '训练韵律模型（GPT）',
   'settings.gptsovits.trainStep.register': '注册音色',
+  'settings.gptsovits.serviceFailureOpenLog': '打开日志',
+  'settings.gptsovits.quickTitle': '快捷语音生成',
+  'settings.gptsovits.quickDesc': '粘贴文本快速合成语音文件；长文本自动切句合成后拼接为一个 WAV。',
+  'settings.gptsovits.quickOutputDir': '生成目录',
+  'settings.gptsovits.quickOutputPick': '选择目录',
+  'settings.gptsovits.quickOutputNone': '尚未选择生成目录',
+  'settings.gptsovits.quickOutputPickTitle': '选择语音文件保存目录',
+  'settings.gptsovits.quickText': '合成文本',
+  'settings.gptsovits.quickTextPlaceholder': '输入要合成的文本，长文本会自动切句',
+  'settings.gptsovits.quickImport': '导入文本文件',
+  'settings.gptsovits.quickImportTitle': '选择文本文件（.txt / .md）',
+  'settings.gptsovits.quickImportHint': '支持 .txt / .md，内容会填入下方文本框',
+  'settings.gptsovits.quickVoice': '音色',
+  'settings.gptsovits.quickVoiceDefault': '默认音色',
+  'settings.gptsovits.quickSpeed': '语速',
+  'settings.gptsovits.quickGenerate': '生成语音',
+  'settings.gptsovits.quickGenerateHint': '长文本合成需要一些时间，请耐心等待',
+  'settings.gptsovits.quickPlay': '试听',
+  'settings.gptsovits.quickOpenDir': '打开目录',
+  'settings.gptsovits.quickDone': '已生成 {{sentences}} 句，约 {{duration}} 秒音频',
+  'settings.gptsovits.quickSaved': '已保存到 {{path}}',
   'settings.localModels.unsupportedNotice': '当前平台（Intel Mac）不支持运行本地模型',
   'settings.localModels.etaPrefix': '剩余',
   'settings.localModels.etaSeconds': '{{count}} 秒',
@@ -6191,6 +6212,7 @@ export const messagesZhCN: Record<string, string> = {
   'vc.hearing': '正在听',
   'vc.canInterrupt': '可以继续说话来打断',
   'vc.playing': '播放中',
+  'vc.agentWorking': '正在查询...',
   'vc.end': '结束',
   'vc.subtitleOn': '开启字幕',
   'vc.subtitleOff': '关闭字幕',

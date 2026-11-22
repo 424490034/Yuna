@@ -34,6 +34,8 @@ export interface GptSovitsSettings {
   autoStart: boolean
   /** 引擎缺失时首次合成前自动下载 */
   autoDownload: boolean
+  /** 快捷语音生成输出目录 */
+  quickOutputDir: string
 }
 
 /** 默认下载源（引擎分片清单目录） */
@@ -106,6 +108,7 @@ export function defaultGptSovitsSettings(): GptSovitsSettings {
     idleUnloadSec: DEFAULT_IDLE_UNLOAD_SEC,
     autoStart: true,
     autoDownload: false,
+    quickOutputDir: '',
   }
 }
 
@@ -127,6 +130,7 @@ export function getGptSovitsSettings(): GptSovitsSettings {
       idleUnloadSec: normalizeIdleUnload(raw.idleUnloadSec),
       autoStart: normalizeBoolean(raw.autoStart, true),
       autoDownload: normalizeBoolean(raw.autoDownload, false),
+      quickOutputDir: normalizePath(raw.quickOutputDir),
     }
   } catch {
     return defaultGptSovitsSettings()
@@ -155,6 +159,10 @@ export function updateGptSovitsSettings(patch: Partial<GptSovitsSettings>): GptS
       patch.autoDownload !== undefined
         ? normalizeBoolean(patch.autoDownload, false)
         : current.autoDownload,
+    quickOutputDir:
+      patch.quickOutputDir !== undefined
+        ? normalizePath(patch.quickOutputDir)
+        : current.quickOutputDir,
   }
   store.set(StoreStorageKey.GptSovitsSettingsStore, next)
   return next

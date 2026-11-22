@@ -36,6 +36,8 @@ export interface DiscussionCoreState {
   pending: PendingFrameChange | null;
   /** Brief */
   brief: DesignBrief | null;
+  /** 主对话 agent 工具调用中（agent-working 事件置位，done/新阶段回落） */
+  agentWorking: boolean;
 }
 
 /** 核心聚合状态初始值（idle / 全空） */
@@ -49,6 +51,7 @@ export const INITIAL_CORE_STATE: DiscussionCoreState = {
   rail: null,
   pending: null,
   brief: null,
+  agentWorking: false,
 };
 
 /** 由服务端快照构建核心状态（全量替换基准） */
@@ -63,6 +66,7 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
     rail: snapshot.rail,
     pending: snapshot.pending,
     brief: snapshot.brief,
+    agentWorking: false,
   };
 }
 
@@ -83,7 +87,11 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return evt.state ? buildCoreFromSnapshot(evt.state) : state;
 
     case 'state':
-      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec };
+      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec, agentWorking: false };
+
+    // info 主对话 agent 工具调用中（toolBeep 等价物）：置 working 态（state/message/llm-delta 事件回落）
+    case 'agent-working':
+      return { ...state, agentWorking: true };
 
     // info 用户语音段落历史：同 segmentId 去重（重传/重复事件只保留一条）
     case 'asr-final': {
@@ -113,12 +121,12 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return { ...state, messages };
     }
 
-    // info 流式增量：同 turnId 追加，换代直接重起
+    // info 流式增量：同 turnId 追加，换代直接重起（正文到达即回落 working 态）
     case 'llm-delta':
       if (state.streamTurnId === evt.turnId) {
-        return { ...state, streamingText: state.streamingText + evt.delta };
+        return { ...state, streamingText: state.streamingText + evt.delta, agentWorking: false };
       }
-      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId };
+      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId, agentWorking: false };
 
     // info 最终消息：同 id 替换、否则追加；assistant 消息入历史即清流式文本
     case 'message': {

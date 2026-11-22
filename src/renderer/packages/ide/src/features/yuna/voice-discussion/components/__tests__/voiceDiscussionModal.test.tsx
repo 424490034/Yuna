@@ -72,6 +72,7 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
     elapsedSec: 0,
     messages: [],
     streamingText: '',
+    agentWorking: false,
     rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
     pending: null,
     brief: null,

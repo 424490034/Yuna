@@ -110,12 +110,19 @@ describe('朗读接口 · speak', () => {
       order.push(chunk);
     });
 
+    // info 两段均明显超过最短片段长度，应各自独立串行朗读
     const result = await ideVoiceSpeak(
-      buildProps({ text: '第一段\n第二段', awaitCompletion: true }),
+      buildProps({
+        text: '这是第一段足够长的完整句子内容，用于验证串行等待行为是否符合预期。\n这是第二段足够长的完整句子内容，用于验证串行等待行为是否符合预期。',
+        awaitCompletion: true,
+      }),
     );
 
     expect(result).toEqual({ ok: true });
-    expect(order).toEqual(['第一段', '第二段']);
+    expect(order).toEqual([
+      '这是第一段足够长的完整句子内容，用于验证串行等待行为是否符合预期。',
+      '这是第二段足够长的完整句子内容，用于验证串行等待行为是否符合预期。',
+    ]);
   });
 
   it('入口与等待语义透传给朗读宿主', async () => {
@@ -158,8 +165,10 @@ describe('朗读接口 · stop', () => {
 });
 
 describe('朗读分片 · splitSpeechChunks', () => {
-  it('按行切分并丢弃空行', () => {
-    expect(splitSpeechChunks('第一行\n\n第二行\n')).toEqual(['第一行', '第二行']);
+  it('按行切分并丢弃空行，短行合并到最短长度', () => {
+    // info 单行不足最短片段长度时合并为一段，不再逐行碎片化
+    const chunks = splitSpeechChunks('第一行\n\n第二行\n');
+    expect(chunks).toEqual(['第一行 第二行']);
   });
 
   it('超长行按句末标点切分且每段不超过上限', () => {

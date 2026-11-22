@@ -1,4 +1,4 @@
-﻿/** English UI copy */
+/** English UI copy */
 import { scmMessagesEn } from './scmMessages';
 
 export const messagesEn: Record<string, string> = {
@@ -2195,6 +2195,27 @@ export const messagesEn: Record<string, string> = {
   'settings.gptsovits.trainStep.train_s2': 'SoVITS training',
   'settings.gptsovits.trainStep.train_s1': 'GPT training',
   'settings.gptsovits.trainStep.register': 'Register',
+  'settings.gptsovits.serviceFailureOpenLog': 'Open log',
+  'settings.gptsovits.quickTitle': 'Quick Voice Generation',
+  'settings.gptsovits.quickDesc': 'Paste text to synthesize a voice file; long text is split into sentences and merged into one WAV.',
+  'settings.gptsovits.quickOutputDir': 'Output directory',
+  'settings.gptsovits.quickOutputPick': 'Choose folder',
+  'settings.gptsovits.quickOutputNone': 'No output directory selected',
+  'settings.gptsovits.quickOutputPickTitle': 'Choose a folder for generated audio files',
+  'settings.gptsovits.quickText': 'Text',
+  'settings.gptsovits.quickTextPlaceholder': 'Enter text to synthesize; long text is split automatically',
+  'settings.gptsovits.quickImport': 'Import text file',
+  'settings.gptsovits.quickImportTitle': 'Choose a text file (.txt / .md)',
+  'settings.gptsovits.quickImportHint': '.txt / .md supported; content fills the box below',
+  'settings.gptsovits.quickVoice': 'Voice',
+  'settings.gptsovits.quickVoiceDefault': 'Default voice',
+  'settings.gptsovits.quickSpeed': 'Speed',
+  'settings.gptsovits.quickGenerate': 'Generate',
+  'settings.gptsovits.quickGenerateHint': 'Long text synthesis may take a while',
+  'settings.gptsovits.quickPlay': 'Preview',
+  'settings.gptsovits.quickOpenDir': 'Open folder',
+  'settings.gptsovits.quickDone': 'Generated {{sentences}} sentences, about {{duration}}s of audio',
+  'settings.gptsovits.quickSaved': 'Saved to {{path}}',
   'settings.localModels.unsupportedNotice': 'The current platform (Intel Mac) does not support local models.',
   'settings.localModels.etaPrefix': 'ETA',
   'settings.localModels.etaSeconds': '{{count}}s',
@@ -6280,6 +6301,7 @@ export const messagesEn: Record<string, string> = {
   'vc.hearing': 'Listening',
   'vc.canInterrupt': 'Keep talking to interrupt',
   'vc.playing': 'Playing',
+  'vc.agentWorking': 'Searching...',
   'vc.end': 'End',
   'vc.subtitleOn': 'Turn on subtitles',
   'vc.subtitleOff': 'Turn off subtitles',

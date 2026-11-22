@@ -1,14 +1,15 @@
-// info 语音讨论会话核心：状态机真相源 + 消息历史 + STT/VAD/TTS/LLM 接线；动作层拆至 discussionSessionActions.ts
+// info 语音讨论会话核心：状态机 + 消息字幕流镜像 + STT/VAD/TTS 接线；动作层拆至 discussionSessionActions.ts
+// info 线程桥模式：LLM 回合发入主对话 agent 线程（全量工具可用），本核心只管语音壳层域（阶段/Rail/TTS/打断）
 import { randomUUID } from 'node:crypto';
 import type { DesignBrief, DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import { UNLOCKED_ROOT_QUESTION } from '../../../../../../shared/ide/discussionSettings';
-import { runDiscussionTurn } from './chat';
-import { defaultDiscussionTurnDeps } from './chatDeps';
 import { discussionEventBus } from './discussionEventBus';
 import { DiscussionTtsQueue } from './ttsQueue';
 import { synthesizeSentence } from './ttsEngines';
 import { transcribeSegment } from './sttEngines';
 import { loadDiscussionVoiceSettings } from './discussionVoiceLoader';
+import { defaultDiscussionTurnDeps } from './chatDeps';
+import { createThreadBridge, type DiscussionThreadBridgeDeps } from './discussionThreadBridge';
 import type { DiscussionSessionState } from './discussionSessionHost';
 import { VadSlideWindow } from './discussionSessionVad';
 import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, latestResumeTarget, pruneSessions, resumeSession, resumeTargetOf, runSegmentTurn, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
@@ -17,12 +18,14 @@ import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionA
 export interface DiscussionSessionDeps {
   /** STT 转写（默认 transcribeSegment） */
   transcribe?: typeof transcribeSegment;
-  /** LLM 回合（默认 runDiscussionTurn） */
-  runTurn?: typeof runDiscussionTurn;
-  /** TTS 合成函数绑定（注入队列） */
-  synthesize?: (text: string) => Promise<{ audio: Buffer; mime: string }>;
   /** 墙钟（测试可注入固定时间源） */
   now?: () => number;
+  /** TTS 合成函数绑定（注入队列） */
+  synthesize?: (text: string) => Promise<{ audio: Buffer; mime: string }>;
+  /** 线程桥工厂依赖（测试注入 mock runAction/subscribe；缺省真实现连主对话 agent） */
+  bridgeDeps?: DiscussionThreadBridgeDeps;
+  /** 发起窗口 id（start 时由端点透传；线程桥 chat:send 归属用） */
+  yunaWinId?: string;
 }
 
 /** VAD 上行携带的渲染层最近转写信息（backchannel 让位裁决用） */
@@ -38,15 +41,17 @@ function generateSessionId(): string {
   return `disc-${Date.now()}-${randomUUID().slice(0, 6)}`;
 }
 /**
- * 语音讨论会话核心：状态机真相源 + 消息历史 + 打断裁决（动作层拆至 discussionSessionActions）
+ * 语音讨论会话核心：状态机 + 字幕流镜像 + 打断裁决（动作层拆至 discussionSessionActions）
  */
 export class DiscussionSessionCore {
   /** 会话表（sessionId → 内部状态） */
   private readonly sessions = new Map<string, DiscussionSessionState>();
   /** 可注入依赖（缺省用真实现；synthesize 在 start 时按生效配置绑定） */
-  private readonly deps: Required<Omit<DiscussionSessionDeps, 'synthesize'>> & {
+  private readonly deps: Required<Omit<DiscussionSessionDeps, 'synthesize' | 'bridgeDeps'>> & {
     /** TTS 合成绑定（start 时按生效配置构建队列） */
     synthesize: (text: string) => Promise<{ audio: Buffer; mime: string }>;
+    /** 线程桥工厂依赖（可选；缺省真实现连主对话 agent） */
+    bridgeDeps?: DiscussionThreadBridgeDeps;
   };
   /** 动作层上下文（会话表 + 广播回调装配一次） */
   private readonly actionCtx: SessionActionContext;
@@ -54,9 +59,10 @@ export class DiscussionSessionCore {
   constructor(deps?: DiscussionSessionDeps) {
     this.deps = {
       transcribe: deps?.transcribe ?? transcribeSegment,
-      runTurn: deps?.runTurn ?? runDiscussionTurn,
       now: deps?.now ?? Date.now,
+      yunaWinId: deps?.yunaWinId ?? '',
       synthesize: deps?.synthesize ?? ((text) => synthesizeSentence(text, loadDiscussionVoiceSettings().tts)),
+      ...(deps?.bridgeDeps ? { bridgeDeps: deps.bridgeDeps } : {}),
     };
     this.actionCtx = {
       sessions: this.sessions,
@@ -65,8 +71,8 @@ export class DiscussionSessionCore {
       onSessionClosed: (sessionId) => this.clearVadEntries(sessionId),
     };
   }
-  /** 开始新会话：按当前生效配置构建 TTS 队列，置 listening 并广播 */
-  start(): SessionActionResult {
+  /** 开始新会话：异步建主对话线程桥（失败回落纯壳层模式：STT/字幕可用，回合派发降级报错），先同步回快照 */
+  start(yunaWinId?: string): SessionActionResult {
     const sessionId = generateSessionId();
     const state: DiscussionSessionState = {
       sessionId,
@@ -74,6 +80,7 @@ export class DiscussionSessionCore {
       depth: 2,
       muted: false,
       startedAt: this.deps.now(),
+      bridge: null,
       messages: [],
       rail: { focus: '', rootQuestion: UNLOCKED_ROOT_QUESTION, you: '', understanding: '', advice: '', persisted: false },
       pending: null,
@@ -83,6 +90,26 @@ export class DiscussionSessionCore {
       brief: null,
     };
     this.sessions.set(sessionId, state);
+    const winId = yunaWinId ?? this.deps.yunaWinId;
+    // info 测试同步伪桥：跳过异步建桥直接回填（规避 handleSegment 早于桥就绪的时序）
+    const syncBridge = this.deps.bridgeDeps?.createBridgeSync?.(winId, state.depth);
+    if (syncBridge) {
+      state.bridge = syncBridge;
+    } else {
+      // info 异步建桥：成功回填 state.bridge；失败广播 error 且会话保持（壳层降级，用户可 X 关闭重开）
+      void createThreadBridge(winId, state.depth, this.deps.bridgeDeps)
+        .then((bridge) => {
+          state.bridge = bridge;
+        })
+        .catch((err) => {
+          discussionEventBus.publish({
+            type: 'error',
+            code: 'thread-bridge-failed',
+            message: err instanceof Error ? err.message : String(err),
+            sessionId,
+          });
+        });
+    }
     // info M1：入表后淘汰超限最老非活跃会话（新会话自身为 listening 活跃态不受影响）
     pruneSessions(this.actionCtx);
     this.broadcastState(state);
@@ -131,15 +158,22 @@ export class DiscussionSessionCore {
       this.broadcastState(state);
       return;
     }
-    // info 入历史 + 广播 message + asr-final（C1：核心为历史唯一写入方，chat 去重跳过不会重复）
+    // info 入历史 + 广播 message + asr-final（字幕流镜像；线程历史由 chat:send 落库）
     state.messages.push({ id: segmentId, role: 'user', kind: 'text', text, createdAt: this.deps.now() });
     discussionEventBus.publish({ type: 'message', message: state.messages[state.messages.length - 1]!, sessionId });
     discussionEventBus.publish({ type: 'asr-final', segmentId, text, sessionId });
+    // info 桥未就绪（线程创建仍在途/失败）：报错回 listening（用户重说或重开）
+    if (!state.bridge) {
+      discussionEventBus.publish({ type: 'error', code: 'thread-not-ready', message: '讨论线程尚未就绪，请稍后重说', sessionId });
+      state.phase = 'listening';
+      this.broadcastState(state);
+      return;
+    }
     // info 置 agent-speaking（回合开始即播报态）并启动回合（回合运行与收尾在动作层）
     state.phase = 'agent-speaking';
     state.abortController = new AbortController();
     this.broadcastState(state);
-    await runSegmentTurn(this.actionCtx, state, this.deps.runTurn, { text });
+    await runSegmentTurn(this.actionCtx, state, { text });
   }
   /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断（让位/打断裁决在动作层） */
   handleVadFrame(sessionId: string, level: number, ts: number, lastTextInfo?: VadLastTextInfo): boolean {
@@ -178,6 +212,7 @@ export class DiscussionSessionCore {
     }
     let modelLabel = '';
     try {
+      // info 线程桥模式：模型标签走主对话 agent 同源解析（经 chatDeps getter；与主对话 Rail 芯片一致）
       modelLabel = defaultDiscussionTurnDeps.getModelLabel?.() ?? '';
     } catch {
       // info 模型解析失败给空串（Rail 芯片只读展示）
@@ -233,9 +268,9 @@ export class DiscussionSessionCore {
   private broadcastState(state: DiscussionSessionState): void {
     discussionEventBus.publish({ type: 'state', phase: state.phase, elapsedSec: Math.floor((this.deps.now() - state.startedAt) / 1000), sessionId: state.sessionId });
   }
-  /** 上行附件：file 消息入历史并触发 LLM 回合（仅 listening 有效；逻辑在动作层） */
+  /** 上行附件：file 消息入历史并触发主对话 agent 回合（仅 listening 有效；逻辑在动作层） */
   handleAttachment(sessionId: string, name: string, content: string): void {
-    void handleSessionAttachment({ ...this.actionCtx, runTurn: this.deps.runTurn, now: this.deps.now }, sessionId, name, content);
+    void handleSessionAttachment({ ...this.actionCtx, now: this.deps.now }, sessionId, name, content);
   }
 }
 export const discussionSessionCore = new DiscussionSessionCore();

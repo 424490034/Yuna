@@ -9,6 +9,7 @@ const TASK_FILES = [
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsConfigSection.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsEngineCard.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsOptionalConfig.tsx',
+  'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsQuickCard.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsTrainCard.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsTrainProgress.tsx',
   'src/renderer/packages/ide/src/features/yuna/components/settings/tools/gptsovits/GptSovitsVoiceListCard.tsx',

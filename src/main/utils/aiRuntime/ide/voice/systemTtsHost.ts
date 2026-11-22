@@ -40,6 +40,8 @@ export type TtsSegmentRunner = ((
 export interface SystemTtsHost {
   /** 朗读文本（返回本段播放完成） */
   speak(text: string, priority?: number, options?: TtsSegmentOptions): Promise<void>;
+  /** 预合成文本（不播放；引擎不支持时直接返回） */
+  prepare(text: string, options?: TtsSegmentOptions): Promise<void>;
   /** 中断并清空队列 */
   stop(): void;
   /** 调整当前播放增益（0-1），不打断当前段 */
@@ -52,6 +54,8 @@ export interface SystemTtsHost {
 export interface SystemTtsHostDeps {
   /** 单段失败上报（错误不阻断队列） */
   onError?: (error: unknown, text: string) => void;
+  /** 预合成下一段（可选）：播放当前段期间后台准备音频，消除段间合成等待 */
+  prepare?: (text: string, options?: TtsSegmentOptions) => Promise<void>;
 }
 
 /** Windows PowerShell 朗读脚本（文本经 base64 环境变量解码，绕开控制台代码页） */
@@ -262,6 +266,14 @@ export function subscribeTtsFallback(
   };
 }
 
+/** 预合成一段文本（不播放）：交给调度层，引擎不支持时静默跳过 */
+export async function prepareTtsSegment(
+  text: string,
+  options?: TtsSegmentOptions,
+): Promise<void> {
+  await ttsDispatcher.prepare(text, options);
+}
+
 /** 默认执行器：按设置调度引擎，在线/本地失败回退系统语音 */
 export const defaultTtsSegmentRunner: TtsSegmentRunner = Object.assign(
   (text: string, options?: TtsSegmentOptions) => ttsDispatcher.run(text, options),
@@ -290,6 +302,31 @@ export function createSystemTtsHost(
   let currentSessionId: string | null = null;
   // 已被新会话取代的会话：迟到的旧分片直接丢弃，避免回调旧会话
   const supersededSessions = new Set<string>();
+  // 已发出的预合成任务（按文本去重，避免同一段重复预取）
+  const preparing = new Map<string, Promise<void>>();
+  // 当前正在播放的片段文本（预取时跳过，避免重复合成当前段）
+  let currentText: string | null = null;
+
+  /** 预合成队首片段（去重；失败静默，播放时仍有正常合成兜底） */
+  const prefetchHead = (): void => {
+    const prepare = deps?.prepare;
+    if (!prepare) {
+      return;
+    }
+    const head = queue.pending()[0];
+    // info 正在播放的片段与已在预取的片段不再重复发起
+    if (!head || head.text === currentText || preparing.has(head.text)) {
+      return;
+    }
+    const task = prepare(head.text, head.options)
+      .catch(() => undefined)
+      .finally(() => {
+        if (preparing.get(head.text) === task) {
+          preparing.delete(head.text);
+        }
+      });
+    preparing.set(head.text, task);
+  };
 
   const drain = async (): Promise<void> => {
     if (draining) {
@@ -303,6 +340,9 @@ export function createSystemTtsHost(
           break;
         }
         queue.begin();
+        currentText = segment.text;
+        // info 双缓冲关键点：播放当前段的同时预合成下一段，使其在播放结束时已就绪
+        prefetchHead();
         /** 本段执行错误（awaitCompletion=true 时回传给调用方） */
         let segmentError: unknown;
         try {
@@ -312,6 +352,9 @@ export function createSystemTtsHost(
           // info 单段失败不阻断后续片段，错误经钩子上报
           deps?.onError?.(error, segment.text);
         } finally {
+          if (currentText === segment.text) {
+            currentText = null;
+          }
           queue.end();
           const waiter = waiters.get(segment.id);
           waiters.delete(segment.id);
@@ -328,6 +371,14 @@ export function createSystemTtsHost(
   };
 
   return {
+    /** 预合成一段文本（不播放）：交给调度层，引擎不支持时静默跳过 */
+    prepare(text: string, options?: TtsSegmentOptions): Promise<void> {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return Promise.resolve();
+      }
+      return prepareTtsSegment(trimmed, options);
+    },
     speak(text: string, priority = 0, options?: TtsSegmentOptions): Promise<void> {
       const trimmed = text.trim();
       if (!trimmed) {
@@ -372,6 +423,8 @@ export function createSystemTtsHost(
       const done = new Promise<void>((resolve, reject) => {
         waiters.set(segment.id, { resolve, reject });
       });
+      // info 每次入队都预取队首：空闲时缩短首声；播放中则让新到达的下一段立即开始合成
+      prefetchHead();
       void drain();
       return done;
     },
@@ -382,6 +435,8 @@ export function createSystemTtsHost(
       runner.stop?.();
       // info 新一段朗读开始时同步清空渲染层连续 PCM 队列，避免上一段残留
       stopPcmStream();
+      preparing.clear();
+      currentText = null;
       for (const waiter of waiters.values()) {
         waiter.resolve();
       }
@@ -397,4 +452,7 @@ export const systemTtsHost = createSystemTtsHost(undefined, {
   onError: (error) => {
     console.warn('[tts] 朗读失败:', error);
   },
+  // info 双缓冲：手动朗读（如「朗读这条回复」）播放当前段期间预合成下一段，
+  // info 消除在线/本地引擎段间「等合成」静默；引擎不支持预取时静默跳过
+  prepare: (text, options) => prepareTtsSegment(text, options),
 });

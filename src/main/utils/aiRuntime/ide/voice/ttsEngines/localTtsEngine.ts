@@ -18,11 +18,9 @@ import {
 import { TTS_MODELS_DIR } from '../../../inference/localModelPaths';
 import { loadTtsPipeline } from '../../../inference/localVoicePipeline';
 import {
-  callGptSovitsServer,
   ensureGptSovitsServer,
   stopGptSovitsPlayback,
   synthesizeGptSovitsWav,
-  waitGptSovitsPlayback,
 } from '../../../inference/gptsovits/gptsovitsServer';
 import { getDefaultGptSovitsVoice } from '../../../inference/gptsovits/gptsovitsVoices';
 import { getGptSovitsSettings } from '../../../inference/gptsovits/gptsovitsSettings';
@@ -30,6 +28,7 @@ import { isLocalTtsModelReady } from '../localTtsReadiness';
 import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import { playWavFile, stopWavPlayback } from './playAudio';
 import { kokoroTtsEngine } from './kokoroTtsEngine';
+import { PreparedAudioCache } from './preparedAudioCache';
 import {
   applyWavRate,
   applyWavVolume,
@@ -89,47 +88,6 @@ async function loadLocalPipeline(model: LocalTtsModelId): Promise<LocalTtsPipeli
 }
 
 /**
- * 调用 GPT-SoVITS 本地服务合成并播放
- * @param text 待合成文本
- * @param volume 播放音量（0-100；缺省服务默认）
- * @param awaitCompletion 是否等待播放结束
- * @param rate 语速（-10~10；按倍数叠加到服务默认语速）
- */
-async function speakGptSovits(
-  text: string,
-  volume: number | undefined,
-  awaitCompletion: boolean,
-  rate?: number | null,
-): Promise<void> {
-  const voice = await getDefaultGptSovitsVoice();
-  if (!voice) {
-    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
-  }
-  if (!(await ensureGptSovitsServer())) {
-    throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
-  }
-  const settings = getGptSovitsSettings();
-  // info 语速叠加：服务默认语速 × 对称变速倍数，夹取到 0.5~2 倍
-  const tempo = rateToTempo(rate);
-  const speed = tempo === null ? settings.speed : Math.min(2, Math.max(0.5, settings.speed * tempo));
-  const result = await callGptSovitsServer<{ ok?: boolean; seq?: number }>('/speak', {
-    body: {
-      text,
-      voice: '',
-      speed,
-      text_lang: voice.textLang || 'zh',
-      ...(volume !== undefined ? { volume } : {}),
-      wait: awaitCompletion,
-    },
-    timeoutMs: awaitCompletion ? 90_000 : 20_000,
-  });
-  // info 等待模式要求拿到真实播放终态，服务端已同步等待；这里再兜底轮询一次
-  if (awaitCompletion && typeof result?.seq === 'number') {
-    await waitGptSovitsPlayback(result.seq);
-  }
-}
-
-/**
  * 创建本地模型语音引擎
  * @param deps 可注入依赖
  * @returns 引擎实例
@@ -144,24 +102,23 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
   const cachePolicy = deps.cachePolicy ?? resolveTtsCachePolicy;
   // info 生成序号：stop 后旧的推理结果不再播放
   let generation = 0;
+  // info 预合成双缓冲：播放当前段期间提前合成下一段，消除本地合成段间等待
+  const prepared = new PreparedAudioCache();
 
-  /** GPT-SoVITS 缓存路径：/synthesize 取 WAV → 音量处理 → 缓存 → 本地播放 */
-  const speakGptSovitsCached = async (
+  /**
+   * 解析 GPT-SoVITS 会话参数（音色 + 生效语速 + 音频指纹）
+   * @returns 会话参数（音色不可用时抛 LOCAL_TTS_NOT_READY）
+   */
+  const resolveGptSovitsSession = async (
     context: TtsSpeakContext,
-    current: number,
-    policy: TtsCachePolicy,
-  ): Promise<void> => {
-    const { profile } = context;
-    const text = context.text.trim();
+  ): Promise<{ voiceId: string; textLang: string; speed: number; key: string }> => {
     const voice = await getDefaultGptSovitsVoice();
     if (!voice) {
       throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
     }
-    if (!(await ensureGptSovitsServer())) {
-      throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
-    }
     const settings = getGptSovitsSettings();
-    const tempo = rateToTempo(profile.rate);
+    const tempo = rateToTempo(context.profile.rate);
+    // info 服务默认语速 × 对称变速倍数，夹取到 0.5~2 倍
     const speed =
       tempo === null
         ? settings.speed
@@ -171,11 +128,71 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       model: 'gptsovits',
       voice: voice.id,
       rate: speed,
-      volume: profile.volume,
+      volume: context.profile.volume,
       extra: `${voice.gpt}|${voice.sovits}|${voice.promptText}`,
-      text,
+      text: context.text.trim(),
     });
-    const cached = await findTtsCache(key, cacheDir());
+    return { voiceId: voice.id, textLang: voice.textLang || 'zh', speed, key };
+  };
+
+  /**
+   * 合成 GPT-SoVITS 音频到临时 wav（不播放）
+   * @returns 音频路径与缓存键（调用方负责清理文件）
+   */
+  const renderGptSovitsFile = async (
+    context: TtsSpeakContext,
+  ): Promise<{ path: string; key: string }> => {
+    const { profile } = context;
+    const text = context.text.trim();
+    const { textLang, speed, key } = await resolveGptSovitsSession(context);
+    if (!(await ensureGptSovitsServer())) {
+      throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
+    }
+    const baseName = `gptsovits-${randomUUID()}`;
+    const rawPath = path.join(tempDir(), `${baseName}-raw.wav`);
+    const volumePath = path.join(tempDir(), `${baseName}.wav`);
+    let audio: Buffer;
+    try {
+      audio = await synthesizeGptSovitsWav(
+        {
+          text,
+          voice: '',
+          speed,
+          text_lang: textLang,
+        },
+        90_000,
+      );
+    } catch (error) {
+      throw new TtsEngineError(
+        'LOCAL_TTS_FAILED',
+        `GPT-SoVITS 合成失败：${toErrorMessage(error)}`,
+        error,
+      );
+    }
+    try {
+      await fs.promises.writeFile(rawPath, audio);
+      await applyWavVolume(rawPath, volumePath, profile.volume);
+    } finally {
+      try {
+        await fs.promises.unlink(rawPath);
+      } catch {
+        // info 中间文件未创建或已清理
+      }
+    }
+    return { path: volumePath, key };
+  };
+  /** GPT-SoVITS 播放路径：本地合成 → 音量处理 → 播放（磁盘/预取命中时跳过合成） */
+  const speakGptSovitsCached = async (
+    context: TtsSpeakContext,
+    current: number,
+    policy: TtsCachePolicy,
+  ): Promise<void> => {
+    const { key } = await resolveGptSovitsSession(context);
+    if (!(await ensureGptSovitsServer())) {
+      throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
+    }
+    // info 磁盘缓存命中（开关关闭时跳过查询）：直接播放
+    const cached = policy.enabled ? await findTtsCache(key, cacheDir()) : null;
     if (cached) {
       if (current !== generation) {
         throw createAbortError();
@@ -183,60 +200,110 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       await play(cached);
       return;
     }
-    const baseName = `gptsovits-${randomUUID()}`;
-    const rawPath = path.join(tempDir(), `${baseName}-raw.wav`);
-    const volumePath = path.join(tempDir(), `${baseName}.wav`);
-    try {
-      let audio: Buffer;
+    // info 预合成命中：取走播放，跳过等待合成（段间连贯关键路径）
+    let preparedHit = prepared.take(key);
+    // info 预取仍在途时等同其完成后再取，避免同段被并发合成两次
+    if (!preparedHit) {
+      const inflight = prepared.pending(key);
+      if (inflight) {
+        await inflight.catch(() => undefined);
+        preparedHit = prepared.take(key);
+      }
+    }
+    if (preparedHit) {
+      // info 预取产物同样写入磁盘缓存，供下次同文本直接命中；写盘与播放并行
+      const exportPromise = policy.enabled
+        ? storeTtsCache(key, preparedHit.filePath, cacheDir(), policy.limitBytes).catch(() => null)
+        : null;
       try {
-        audio = await synthesizeGptSovitsWav(
-          {
-            text,
-            voice: '',
-            speed,
-            text_lang: voice.textLang || 'zh',
-          },
-          90_000,
-        );
-      } catch (error) {
-        throw new TtsEngineError(
-          'LOCAL_TTS_FAILED',
-          `GPT-SoVITS 合成失败：${toErrorMessage(error)}`,
-          error,
-        );
-      }
-      if (current !== generation) {
-        throw createAbortError();
-      }
-      await fs.promises.writeFile(rawPath, audio);
-      await applyWavVolume(rawPath, volumePath, profile.volume);
-      if (current !== generation) {
-        throw createAbortError();
-      }
-      // info 直接播放刚生成的音频，同时并行导出缓存
-      const exportPromise = storeTtsCache(
-        key,
-        volumePath,
-        cacheDir(),
-        policy.limitBytes,
-      ).catch(() => null);
-      try {
-        await play(volumePath);
+        if (current !== generation) {
+          throw createAbortError();
+        }
+        await play(preparedHit.filePath);
       } finally {
+        if (exportPromise) {
+          await exportPromise;
+        }
+        try {
+          await fs.promises.unlink(preparedHit.filePath);
+        } catch {
+          // info 已清理
+        }
+      }
+      return;
+    }
+    const rendered = await renderGptSovitsFile(context);
+    if (current !== generation) {
+      try {
+        await fs.promises.unlink(rendered.path);
+      } catch {
+        // info 已清理
+      }
+      throw createAbortError();
+    }
+    // info 直接播放刚生成的音频，缓存开启时并行导出
+    const exportPromise = policy.enabled
+      ? storeTtsCache(key, rendered.path, cacheDir(), policy.limitBytes).catch(() => null)
+      : null;
+    try {
+      await play(rendered.path);
+    } finally {
+      if (exportPromise) {
         await exportPromise;
       }
-    } finally {
-      for (const file of [rawPath, volumePath]) {
-        try {
-          await fs.promises.unlink(file);
-        } catch {
-          // info 文件未创建或已清理
-        }
+      try {
+        await fs.promises.unlink(rendered.path);
+      } catch {
+        // info 已清理
       }
     }
   };
 
   return {
+    /** 预合成一段文本（不播放）：为下一段提前准备音频 */
+    async prepare(context: TtsSpeakContext): Promise<void> {
+      const text = context.text.trim();
+      if (!text || context.profile.localTtsModel !== 'gptsovits') {
+        return;
+      }
+      // info 会话（音色/语速/音量/文本）指纹：与 speak 命中口径一致
+      const { key } = await resolveGptSovitsSession(context);
+      // info 代次：中断清空后在途预取不得写入新缓存
+      const epoch = prepared.epoch;
+      // info 同文本已有在途预合成时直接复用，避免重复占用推理
+      await prepared
+        .runInflight(key, async () => {
+          // info 磁盘已缓存则无需再合成
+          if (await findTtsCache(key, cacheDir())) {
+            return;
+          }
+          const rendered = await renderGptSovitsFile(context);
+          // info 期间被中断：丢弃产物
+          if (epoch !== prepared.epoch) {
+            await fs.promises.unlink(rendered.path).catch(() => undefined);
+            return;
+          }
+          // info 已预取过同文本则丢弃本次重复产物
+          if (prepared.peek(key)) {
+            await fs.promises.unlink(rendered.path).catch(() => undefined);
+            return;
+          }
+          const size = await fs.promises
+            .stat(rendered.path)
+            .then((stat) => stat.size)
+            .catch(() => 0);
+          for (const entry of prepared.put(key, rendered.path, size)) {
+            await fs.promises.unlink(entry.filePath).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    },
+    /** 丢弃全部预合成产物 */
+    discardPrepared(): void {
+      for (const entry of prepared.clear()) {
+        void fs.promises.unlink(entry.filePath).catch(() => undefined);
+      }
+    },
     /** 生成并播放一段文本 */
     async speak(context: TtsSpeakContext): Promise<void> {
       const text = context.text.trim();
@@ -257,16 +324,9 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
         if (!(await isReady(model))) {
           throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
         }
-        if (policy.enabled) {
-          await speakGptSovitsCached(context, current, policy);
-          return;
-        }
-        await speakGptSovits(
-          text,
-          profile.volume,
-          context.options?.awaitCompletion === true,
-          profile.rate,
-        );
+        // info 统一走「本地合成 + 本地播放」：服务端 /speak 自播会在下一段开始时
+        // info SND_PURGE 掐掉上一段（多段朗读只剩开头），且无法被本地预取与避让
+        await speakGptSovitsCached(context, current, policy);
         return;
       }
       if (!(await isReady(model))) {
@@ -363,6 +423,10 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       stopPlayback();
       kokoroTtsEngine.stop();
       void stopGptSovitsPlayback();
+      // info 中断时丢弃预合成产物，避免临时文件与内存滞留
+      for (const entry of prepared.clear()) {
+        void fs.promises.unlink(entry.filePath).catch(() => undefined);
+      }
     },
   };
 }

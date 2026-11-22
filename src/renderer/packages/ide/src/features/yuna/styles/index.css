@@ -39102,6 +39102,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	word-break: break-all;
 }
 
+/* 日志入口链接按钮（错误行内）：去默认内边距并沿用错误色 */
+.ref-gptsovits-log-link {
+	padding: 0;
+	color: var(--void-status-error);
+	vertical-align: baseline;
+}
+
 .ref-gptsovits-progress {
 	display: flex;
 	flex-direction: column;

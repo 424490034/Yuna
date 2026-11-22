@@ -318,4 +318,92 @@ describe('systemTtsHost', () => {
     await host.speak('你好');
     expect(runner).toHaveBeenCalledWith('你好', undefined);
   });
+
+  it('播放当前段时预取下一段（双缓冲）', async () => {
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async () => {
+      await new Promise<void>((resolve) => {
+        gate.release = resolve;
+      });
+    });
+    const prepare = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, { prepare });
+
+    host.speak('第一段', 0, { sessionId: 's' });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    host.speak('第二段', 0, { sessionId: 's' });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    // info 首段播放期间，第二段应已被预取
+    expect(prepare).toHaveBeenCalledWith('第二段', expect.objectContaining({ sessionId: 's' }));
+    gate.release?.();
+    host.stop();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+
+  it('队列空闲入队时预热首段', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const prepare = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, { prepare });
+
+    host.speak('首段文本');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(prepare).toHaveBeenCalledWith('首段文本', undefined);
+    host.stop();
+  });
+
+  it('预取失败静默不阻断播放', async () => {
+    const runner = jest.fn().mockResolvedValue(undefined);
+    const prepare = jest.fn().mockRejectedValue(new Error('engine down'));
+    const host = createSystemTtsHost(runner, { prepare });
+
+    await host.speak('预取失败的文本');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(runner).toHaveBeenCalledTimes(1);
+    host.stop();
+  });
+
+  it('正在播放的片段不重复预取', async () => {
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async (text: string) => {
+      if (text === '同段文本' && !gate.release) {
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+        });
+      }
+    });
+    const prepare = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, { prepare });
+
+    const first = host.speak('同段文本');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    // info 首段仍在播放时再次入队同文本：在途预取去重，不应重复发起
+    const second = host.speak('同段文本');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(prepare).toHaveBeenCalledTimes(1);
+    gate.release?.();
+    await Promise.all([first, second]);
+    host.stop();
+  });
+
+  it('stop 后不再登记预取', async () => {
+    const gate: { release?: () => void } = {};
+    const runner = jest.fn(async () => {
+      await new Promise<void>((resolve) => {
+        gate.release = resolve;
+      });
+    });
+    const prepare = jest.fn().mockResolvedValue(undefined);
+    const host = createSystemTtsHost(runner, { prepare });
+
+    host.speak('第一段', 0, { sessionId: 's' });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    host.stop();
+    gate.release?.();
+    host.speak('停止后的新段');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(prepare).toHaveBeenCalledWith('停止后的新段', undefined);
+    host.stop();
+  });
 });

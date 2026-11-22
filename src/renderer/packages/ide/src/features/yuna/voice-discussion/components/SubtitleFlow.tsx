@@ -22,6 +22,8 @@ interface SubtitleFlowProps {
   phase: DiscussionPhase | 'idle';
   /** TTS 播放中 */
   speaking: boolean;
+  /** 主对话 agent 工具调用中（底部状态条显示「正在查询…」） */
+  agentWorking?: boolean;
   /** 播放进度句 id（≥0 时对最后一条 AI 消息高亮） */
   progressSentenceId: number;
   /** Pending 变更 */
@@ -92,6 +94,7 @@ export function SubtitleFlow({
   streamingText,
   phase,
   speaking,
+  agentWorking,
   progressSentenceId,
   pending,
   scrollPendingTick,
@@ -129,9 +132,10 @@ export function SubtitleFlow({
     return undefined;
   }, [messages]);
 
-  /** 状态条文案：收音中 / 可打断 / 播放中（无适用项则不渲染） */
-  const statusText =
-    phase === 'finalizing'
+  /** 状态条文案：工具调用中 / 收音中 / 可打断 / 播放中（无适用项则不渲染） */
+  const statusText = agentWorking
+    ? t('vc.agentWorking')
+    : phase === 'finalizing'
       ? t('vc.hearing')
       : phase === 'agent-speaking'
         ? t('vc.canInterrupt')

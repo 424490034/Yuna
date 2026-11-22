@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../../../i18n';
 import { GptSovitsEngineCard } from './GptSovitsEngineCard';
 import { GptSovitsOptionalConfig } from './GptSovitsOptionalConfig';
+import { GptSovitsQuickCard } from './GptSovitsQuickCard';
 import { GptSovitsTrainCard } from './GptSovitsTrainCard';
 import { GptSovitsVoiceListCard } from './GptSovitsVoiceListCard';
 import { GptSovitsVoiceSetupCard } from './GptSovitsVoiceSetupCard';
@@ -72,6 +73,7 @@ export function GptSovitsConfigSection() {
         onResume={() => void controller.resumeService()}
         onWarmup={() => void controller.warmupService()}
         onRefresh={() => void controller.refresh()}
+        onOpenLog={() => void controller.openServiceLog()}
       />
       <GptSovitsVoiceSetupCard
         status={controller.status}
@@ -89,6 +91,15 @@ export function GptSovitsConfigSection() {
         onSetDefault={(id) => void handleSetDefault(id)}
         onEdit={(id) => setEditingId(id)}
         onRemove={(id) => void handleRemove(id)}
+      />
+      <GptSovitsQuickCard
+        status={controller.status}
+        busy={controller.busy}
+        onGenerate={controller.quickSynthesize}
+        onPlay={controller.quickPlay}
+        onOpenDir={controller.quickOpenDir}
+        onSaveDir={(dir) => controller.saveConfig({ quickOutputDir: dir })}
+        onReadText={controller.quickReadText}
       />
       <GptSovitsTrainCard
         busy={controller.busy}

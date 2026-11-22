@@ -191,20 +191,25 @@ describe('StreamingVocalizer', () => {
     expect(speak).toHaveBeenCalledTimes(2);
   });
 
-  it('待播片段超上限时丢弃最旧片段并计数', () => {
+  it('待播片段堆积时不丢弃任何片段', () => {
     const { sink } = createControlledSink();
     const vocalizer = new StreamingVocalizer({
       sink,
-      maxPendingSegments: 2,
       idleFlushMs: 60_000,
     });
     vocalizer.begin();
-    vocalizer.push(FIRST);
-    vocalizer.push(SECOND);
-    vocalizer.push(THIRD);
-    vocalizer.push('这是第四句话用来验证背压上限触发丢弃逻辑的一段文字。');
-    expect(vocalizer.pendingCount).toBeLessThanOrEqual(2);
-    expect(vocalizer.droppedSegments).toBeGreaterThan(0);
+    const texts = [
+      FIRST,
+      SECOND,
+      THIRD,
+      '这是第四句话用来验证缓冲不再触发丢弃逻辑的一段文字。',
+      '这是第五句话继续验证全部片段按序保留的一段文字。',
+    ];
+    for (const text of texts) {
+      vocalizer.push(text);
+    }
+    // info 首段已进入播放位，其余四段全部缓冲（不再触发丢弃）
+    expect(vocalizer.pendingCount).toBe(texts.length - 1);
     vocalizer.clear();
   });
 

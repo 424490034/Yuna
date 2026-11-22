@@ -1,5 +1,5 @@
-// info 语音讨论会话核心内部状态与回合宿主实现：DiscussionTurnHost 适配会话状态
-// info 宿主只读会话状态并透传广播，回合逻辑全部在 chat.ts，保持单一职责
+// info 语音讨论会话核心内部状态：DiscussionTurnHost 适配（线程桥模式）
+// info 消息历史/工具执行/上下文由主对话线程承载（真相源），本状态只保留语音壳层域（阶段/Rail/TTS/打断）
 import type {
   DiscussionEvent,
   DiscussionMessage,
@@ -9,6 +9,7 @@ import type {
   DesignBrief,
 } from '../../../../../../shared/ide/discussionSettings';
 import type { DiscussionTtsQueue } from './ttsQueue';
+import type { DiscussionThreadBridge } from './discussionThreadBridge';
 
 /** 会话内部状态（核心 Map 持有；测试白盒注入 pending 用） */
 export interface DiscussionSessionState {
@@ -22,7 +23,9 @@ export interface DiscussionSessionState {
   muted: boolean;
   /** 创建墙钟（毫秒） */
   startedAt: number;
-  /** 消息历史 */
+  /** 主对话线程桥（消息历史与工具执行真相源） */
+  bridge: DiscussionThreadBridge | null;
+  /** 消息历史（字幕流镜像：从线程事件归约，供快照/检查点/收敛上下文） */
   messages: DiscussionMessage[];
   /** Rail 状态 */
   rail: DiscussionRail;
