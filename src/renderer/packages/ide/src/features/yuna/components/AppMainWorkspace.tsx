@@ -71,6 +71,7 @@ import {
 } from './shell/appShellContexts';
 import { AppShellMenubar } from './shell/AppShellMenubar';
 import { AppShellOverlays } from './shell/AppShellOverlays';
+import { ArchiveSearchModal } from './archiveSearch/ArchiveSearchModal';
 import { CloseDirtyConfirmDialog } from './editor/CloseDirtyConfirmDialog';
 import { UntitledWorkspaceSaveDialog } from './shell/UntitledWorkspaceSaveDialog';
 import { EditorTerminalFolderPickerModal } from './shell/EditorTerminalFolderPickerModal';
@@ -1974,6 +1975,8 @@ function AppMainWorkspaceInner() {
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   /** 快速打开初始关键字 */
   const [quickOpenSeed, setQuickOpenSeed] = useState('');
+  /** 归档会话检索弹窗展开状态 */
+  const [archiveSearchOpen, setArchiveSearchOpen] = useState(false);
 
   /** 快速打开面板打开时确保文件索引已加载 */
   useEffect(() => {
@@ -3768,6 +3771,14 @@ function AppMainWorkspaceInner() {
     setQuickOpenOpen(false);
     setQuickOpenSeed('');
   }, []);
+  /** 打开归档会话检索（先收起快速打开） */
+  const openArchiveSearch = useCallback(() => {
+    setQuickOpenOpen(false);
+    setQuickOpenSeed('');
+    setArchiveSearchOpen(true);
+  }, []);
+  /** 关闭归档会话检索 */
+  const handleCloseArchiveSearch = useCallback(() => setArchiveSearchOpen(false), []);
   /** 关闭后台任务抽屉 */
   const handleCloseAsyncJobsDrawer = useCallback(
     () => setAsyncJobsDrawerOpen(false),
@@ -10500,6 +10511,7 @@ function AppMainWorkspaceInner() {
             quickOpenGitChangedPaths={gitChangedPaths}
             onExplorerOpenFile={onExplorerOpenFile}
             handleOpenSettingsGeneral={handleOpenSettingsGeneral}
+            onOpenArchiveSearch={openArchiveSearch}
             focusSearchSidebarFromQuickOpen={focusSearchSidebarFromQuickOpen}
             goToLineInEditor={goToLineInEditor}
             settingsPageOpen={settingsPageOpen}
@@ -10588,6 +10600,15 @@ function AppMainWorkspaceInner() {
             composerAttachErr={composerAttachErr}
             onSubAgentToastClick={onSubAgentToastClick}
             onThreadToastClick={onThreadToastClick}
+          />
+
+          {/* 归档会话检索：命中后跳转对应会话（跨工作区时先切换工作区） */}
+          <ArchiveSearchModal
+            open={archiveSearchOpen}
+            onClose={handleCloseArchiveSearch}
+            onSelectThread={(threadId, workspaceKey) => {
+              void onSelectThread(threadId, workspaceKey);
+            }}
           />
 
           {/* editor 布局子任务/团队详情降级出口：右侧栏仅在 agent 布局渲染（ShellWorkspaceColumns），

@@ -132,6 +132,8 @@ export type AppShellOverlaysProps = {
 	quickOpenGitChangedPaths?: string[];
 	onExplorerOpenFile: (rel: string, a?: number, b?: number) => void | Promise<void>;
 	handleOpenSettingsGeneral: () => void;
+	/** 打开归档会话检索 */
+	onOpenArchiveSearch?: () => void;
 	focusSearchSidebarFromQuickOpen: (q: string) => void;
 	goToLineInEditor: (line: number) => void;
 	/** 设置全屏 */
@@ -272,6 +274,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 	quickOpenGitChangedPaths,
 	onExplorerOpenFile,
 	handleOpenSettingsGeneral,
+	onOpenArchiveSearch,
 	focusSearchSidebarFromQuickOpen,
 	goToLineInEditor,
 	settingsPageOpen,
@@ -477,6 +480,7 @@ export const AppShellOverlays = memo(function AppShellOverlays({
 				onOpenWorkspaceFolder={(p) => void openWorkspaceByPath(p)}
 				onOpenWorkspacePicker={() => setWorkspacePickerOpen(true)}
 				onOpenSettings={handleOpenSettingsGeneral}
+				onOpenArchiveSearch={onOpenArchiveSearch}
 				onFocusSearchSidebar={(q) => focusSearchSidebarFromQuickOpen(q)}
 				onGoToLine={goToLineInEditor}
 				initialQuery={quickOpenSeed}
