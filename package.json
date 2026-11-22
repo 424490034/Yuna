@@ -103,6 +103,7 @@
     "preinstall": "node ./.erb/scripts/cache-ripgrep.js",
     "postinstall": "node scripts/postinstall-better-sqlite3.cjs && node scripts/patch-browser-hint.mjs && node scripts/fix-lobe-icons.mjs && pnpm --filter @yuan-platform/dsh-bridge build && node scripts/gen-ext-engine-version.mjs",
     "test": "jest",
+    "verify:worker-staging": "tsx scripts/verify-worker-staging.ts",
     "omp:baseline": "tsx scripts/omp-baseline/run.ts",
     "omp:c8": "tsx scripts/omp-c8/collect.ts",
     "omp:phase7:probe": "tsx scripts/omp-phase7/cli.ts",
