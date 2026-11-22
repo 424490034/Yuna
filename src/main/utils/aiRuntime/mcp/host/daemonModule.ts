@@ -13,18 +13,17 @@ import type {
 import type { UnitPolicy } from '../../ide/services/daemon/unified/protocol';
 import {
   encodeHostError,
-  isRecord,
   MCP_MODULE_KIND,
   MCP_MODULE_VERSION,
   MCP_RESOLVE_METHOD,
   mcpIdentity,
-  type McpEra,
   type McpResolveReply,
   type McpResolveResult,
   type McpServerSpec,
   type McpTunnel,
   type McpUnitParams,
 } from './contract';
+import { readSpec, readUnitParams } from './daemonModuleParams';
 import { McpEndpoint } from './endpoint';
 import { normalizeMCPTransportError } from './errors';
 import type { McpPeerDeps } from './peer';
@@ -35,99 +34,15 @@ import { McpStore } from './store';
 // info 模块级共享 store：era 记录与缓存跨 unit 共享
 let store: McpStore | undefined;
 
-// info 读取字符串字段
-function readString(source: Record<string, unknown>, key: string): string | undefined {
-  const value = source[key];
-  return typeof value === 'string' ? value : undefined;
-}
-
-// info 读取数字字段
-function readNumber(source: Record<string, unknown>, key: string): number | undefined {
-  const value = source[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-// info 校验 era
-function readEra(value: unknown): McpEra {
-  if (value !== 'modern' && value !== 'legacy') {
-    throw new Error(`invalid mcp era: ${String(value)}`);
-  }
-  return value;
-}
-
-// info 校验 stdio spec
-function readStdioSpec(value: Record<string, unknown>): McpServerSpec {
-  const command = readString(value, 'command');
-  const cwd = readString(value, 'cwd');
-  if (command === undefined || cwd === undefined) {
-    throw new Error('invalid mcp stdio spec: command and cwd are required');
-  }
-  const args = Array.isArray(value.args) ? value.args.filter((item): item is string => typeof item === 'string') : [];
-  const env = isRecord(value.env) ? stringRecord(value.env) : {};
-  const spawnEnv = isRecord(value.spawnEnv) ? stringRecord(value.spawnEnv) : {};
-  return {
-    transport: 'stdio',
-    command,
-    args,
-    cwd,
-    env,
-    spawnEnv,
-    timeoutMs: readNumber(value, 'timeoutMs') ?? 0,
-    ...(value.requestIdFormat === 'number' || value.requestIdFormat === 'string'
-      ? { requestIdFormat: value.requestIdFormat }
-      : {}),
-  };
-}
-
-// info 校验远程 spec
-function readRemoteSpec(value: Record<string, unknown>): McpServerSpec {
-  const transport = value.transport;
-  const url = readString(value, 'url');
-  if ((transport !== 'http' && transport !== 'sse') || url === undefined) {
-    throw new Error('invalid mcp remote spec: transport and url are required');
-  }
-  return {
-    transport,
-    url,
-    headers: isRecord(value.headers) ? stringRecord(value.headers) : {},
-    timeoutMs: readNumber(value, 'timeoutMs') ?? 0,
-    ...(value.headerPolicy === 'origin-locked' ? { headerPolicy: 'origin-locked' } : {}),
-    ...(value.requestIdFormat === 'number' || value.requestIdFormat === 'string'
-      ? { requestIdFormat: value.requestIdFormat }
-      : {}),
-  };
-}
-
-// info 校验 server spec
-function readSpec(value: unknown): McpServerSpec {
-  if (!isRecord(value)) throw new Error('invalid mcp server spec');
-  return value.transport === 'stdio' ? readStdioSpec(value) : readRemoteSpec(value);
-}
-
-// info 把普通对象收敛为字符串字典
-function stringRecord(value: Record<string, unknown>): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const key of Object.keys(value)) {
-    const entry = value[key];
-    if (typeof entry === 'string') result[key] = entry;
-  }
-  return result;
-}
-
-// info 校验 unit 参数
-function readUnitParams(value: unknown): McpUnitParams {
-  if (!isRecord(value)) throw new Error('invalid mcp unit params');
-  const name = readString(value, 'name');
-  const idleMs = readNumber(value, 'idleMs');
-  if (name === undefined || idleMs === undefined) {
-    throw new Error('invalid mcp unit params: name and idleMs are required');
-  }
-  return { spec: readSpec(value.spec), era: readEra(value.era), name, idleMs };
-}
-
 // info 上游依赖：daemon 进程内直接管理子进程
 function peerDeps(): McpPeerDeps {
   return { spawn: spawnNodeChild, roots: () => [] };
+}
+
+// info 读取 discover 结果的 TTL
+function ttlOf(discover: Record<string, unknown>): number {
+  const ttl = discover.ttlMs;
+  return typeof ttl === 'number' && Number.isFinite(ttl) ? ttl : 0;
 }
 
 // info 解析 server era，命中 store 时直接返回
@@ -139,8 +54,7 @@ async function resolveEra(spec: McpServerSpec): Promise<McpResolveResult> {
   const result = await mcpUpstreams.probe(spec, peerDeps());
   store.setEra(identity, result.era);
   if (result.discover) {
-    const ttl = readNumber(result.discover, 'ttlMs') ?? 0;
-    store.put(identity, 'server/discover', '{}', result.discover, ttl);
+    store.put(identity, 'server/discover', '{}', result.discover, ttlOf(result.discover));
   }
   return { era: result.era };
 }
