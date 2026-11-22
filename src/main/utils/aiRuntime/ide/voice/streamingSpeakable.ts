@@ -168,9 +168,17 @@ export class SpeakableStream {
     }
   }
 
-  /** 换行即完整语义单元，立即排空 */
+  /** 换行边界：短行不立即产出，累积到最短片段长度再排空（避免 1~2 字符碎片） */
   #hardBreak(out: string[]): void {
     this.#mode = 'lineStart';
+    // info 缓冲不足最短片段长度时继续累积：Markdown 列表/标题等短行合并为一段可朗读文本，
+    // info 否则每行都会触发一次独立合成与播放，导致逐段被打断、听感只剩开头一两个字
+    const pending = this.#buf.trim();
+    if (pending && pending.length < MIN_SEGMENT) {
+      // info 保留行间分隔空白，语义上仍连续可读
+      this.#buf += ' ';
+      return;
+    }
     this.#drain(out);
   }
 

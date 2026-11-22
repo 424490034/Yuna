@@ -107,6 +107,8 @@ export interface GptSovitsRuntimeSettings {
   autoStart: boolean
   /** 引擎缺失时自动下载 */
   autoDownload: boolean
+  /** 快捷语音生成输出目录 */
+  quickOutputDir: string
 }
 
 /** 聚合状态 */
@@ -121,10 +123,24 @@ export interface GptSovitsStatusPayload {
   service: boolean
   /** 模型是否加载 */
   loaded: boolean
+  /** 最近一次服务启动失败原因（服务在线时为空） */
+  serviceFailure?: string
   /** 运行设置 */
   settings: GptSovitsRuntimeSettings
   /** 数据目录 */
   dataDir: string
+}
+
+/** 快捷语音生成结果 */
+export interface GptSovitsQuickSynthResult {
+  /** 生成文件绝对路径 */
+  path: string
+  /** 实际合成的句段数 */
+  sentences: number
+  /** 文件字节数 */
+  bytes: number
+  /** 音频总时长秒数（按 PCM 估算） */
+  durationSec: number
 }
 
 /** 训练阶段 key */

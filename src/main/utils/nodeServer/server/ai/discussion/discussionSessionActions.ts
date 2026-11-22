@@ -1,5 +1,6 @@
 // info 语音讨论会话动作层：指令分派 / pending 确认 / 收敛 / VAD 打断（自核心拆分，保持核心 ≤250 行）
 // info 经 SessionActionContext 注入会话表与广播回调，核心类只保留状态机主流程（handleSegment/VAD 上行/快照）
+// info 线程桥模式：消息历史/工具执行由主对话线程承载，回合经 bridge.sendTurn 发入主对话 agent（全量工具可用）
 import type {
   DesignBrief,
   DiscussionDepth,
@@ -8,9 +9,9 @@ import type {
   DiscussionPhase,
 } from '../../../../../../shared/ide/discussionSettings';
 import { isBackchannel } from '../../../../../../shared/ide/discussionBackchannel';
-import { DiscussionTurnHostImpl, type DiscussionSessionState } from './discussionSessionHost';
-import type { runDiscussionTurn } from './chat';
-import { defaultDiscussionTurnDeps } from './chatDeps';
+import type { DiscussionSessionState } from './discussionSessionHost';
+import { buildDiscussionContextPrefix } from './discussionThreadBridge';
+import { SentenceSegmenter } from './sentenceSplitter';
 import { generateBrief } from './brief';
 import { writeCheckpoint } from './checkpoint';
 import { YIELD_MS } from './discussionSessionVad';
@@ -117,18 +118,22 @@ export async function endSession(ctx: SessionActionContext, sessionId: string): 
   }
 }
 
-/** 收敛主流程：置 converging → abort 在途回合 → 真实收敛（generateBrief + writeCheckpoint）→ brief-ready */
+/** 收敛主流程：置 converging → abort 在途回合 → 收敛生成（Brief prompt 独立 LLM 调用，不入线程）→ 检查点落盘 → brief-ready */
 async function runConverging(
   ctx: SessionActionContext,
   sessionId: string,
   state: DiscussionSessionState,
 ): Promise<DesignBrief> {
   state.phase = 'converging';
-  // info abort 在途回合（converging 不再接受 VAD/段）
+  // info abort 在途回合（主线程 chat:abort + TTS 清队；converging 不再接受 VAD/段）
   state.abortController?.abort();
+  if (state.bridge) {
+    await state.bridge.abort().catch(() => undefined);
+  }
   state.ttsQueue.dispose();
   ctx.broadcastState(state);
   const elapsedSec = Math.floor((Date.now() - state.startedAt) / 1000);
+  // info 收敛走独立 LLM 调用（generateBrief 内置 30s 超时 + 静态回退；不入线程——元操作不产生用户可见消息）
   const brief = await generateBrief({
     sessionId,
     depth: state.depth,
@@ -204,6 +209,8 @@ export function interruptSession(ctx: SessionActionContext, state: DiscussionSes
   const spokenSentences = state.ttsQueue.getEnqueuedSentences().slice(0, spokenCount);
   state.ttsEpoch = state.ttsQueue.bumpEpoch();
   state.abortController?.abort();
+  // info 线程桥模式：联动取消主对话线程在途回合（chat:abort；静默失败——回合可能已自然结束）
+  void state.bridge?.abort().catch(() => undefined);
   ctx.publish({ type: 'interrupted', epoch: state.ttsEpoch }, state.sessionId);
   appendInterruptedAssistant(ctx, state, spokenCount, spokenSentences);
   if (state.phase === 'agent-speaking') {
@@ -245,28 +252,86 @@ function appendInterruptedAssistant(
   ctx.publish({ type: 'message', message }, state.sessionId);
 }
 
-/** 附件回合上下文：在会话动作上下文上追加 LLM 回合函数与墙钟（核心构造时注入） */
+/** 附件回合上下文：在会话动作上下文上追加墙钟（核心构造时注入；线程桥模式下 LLM 回合函数退场） */
 export interface SessionAttachmentContext extends SessionActionContext {
-  /** LLM 回合（默认 runDiscussionTurn） */
-  runTurn: typeof runDiscussionTurn;
   /** 墙钟（毫秒；消息 createdAt 取值） */
   now: () => number;
 }
 
-/** 回合段输入（文本或附件，二选一透传 chat） */
+/** 回合段输入（文本或附件；线程桥下附件内容拼入消息文本） */
 type SegmentTurnInput = { text: string } | { attachment: { name: string; content: string } };
 
-/** 运行一段 LLM 回合并收尾：异常兜底不重复广播；打断/结束不覆盖新阶段（附件与语音段共用） */
+/**
+ * 运行一段主对话 agent 回合并收尾（线程桥模式）：
+ * 桥缺省（旧测试路径）时静默返回；语境前缀首轮注入；delta 喂切句器→TTS；done 后 assistant 消息入字幕流。
+ * 打断/结束不覆盖新阶段（附件与语音段共用）。
+ */
 export async function runSegmentTurn(
   ctx: SessionActionContext,
   state: DiscussionSessionState,
-  runTurn: typeof runDiscussionTurn,
   input: SegmentTurnInput,
 ): Promise<void> {
+  const bridge = state.bridge;
+  if (!bridge) {
+    return;
+  }
+  // info 组装本轮文本：附件内容内联（主对话线程历史是纯文本消息流）
+  const turnText =
+    'attachment' in input
+      ? `[附件] ${input.attachment.name}\n${input.attachment.content}`
+      : input.text;
+  // info 首轮注入口语化语境前缀（随线程历史进入模型上下文，不污染全局设置）
+  const isFirstTurn = !state.messages.some((m) => m.role === 'assistant');
+  const text = isFirstTurn ? `${buildDiscussionContextPrefix(state.depth)}\n\n${turnText}` : turnText;
+  const segmenter = new SentenceSegmenter();
+  const ttsEpoch = state.ttsEpoch;
+  /** 聚合正文（done 后作为 assistant 消息入字幕流） */
+  let fullReply = '';
   try {
-    await runTurn(new DiscussionTurnHostImpl(state, ctx.publish), input, defaultDiscussionTurnDeps);
+    const finalText = await bridge.sendTurn(text, {
+      onDelta: (_turnId, delta) => {
+        fullReply += delta;
+        // info 增量广播 + 切句入 TTS（与旧 chat 流水线同构；epoch 双校验在队列侧）
+        ctx.publish({ type: 'llm-delta', turnId: 'turn', delta }, state.sessionId);
+        for (const sentence of segmenter.push(delta)) {
+          state.ttsQueue.enqueue(sentence, ttsEpoch);
+        }
+        // info 打断即止读：世代已递增说明用户开口打断，停止喂句（在途合成由 epoch 清队）
+        if (state.ttsEpoch !== ttsEpoch) {
+          return;
+        }
+      },
+      onToolUse: (toolName) => {
+        // info toolBeep 等价物：工具调用状态反馈（渲染层状态条显示「正在查询…」）
+        ctx.publish({ type: 'agent-working', toolName }, state.sessionId);
+      },
+      onDone: (agentText) => {
+        // info 以主线程 done 事件的聚合正文为准（含 ttsr 改写后的落库文本）
+        fullReply = agentText.length > 0 ? agentText : fullReply;
+      },
+      onError: (message) => {
+        ctx.publish({ type: 'error', code: 'llm-error', message }, state.sessionId);
+      },
+    });
+    fullReply = finalText.length > 0 ? finalText : fullReply;
+    // info 冲出切句器残余
+    for (const sentence of segmenter.flush()) {
+      state.ttsQueue.enqueue(sentence, ttsEpoch);
+    }
+    // info assistant 消息入字幕流镜像并广播（历史真相源在线程，此处仅字幕流镜像）
+    if (fullReply.trim().length > 0 && state.ttsEpoch === ttsEpoch) {
+      const assistantMsg: DiscussionMessage = {
+        id: `msg-agent-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        role: 'assistant',
+        kind: 'text',
+        text: fullReply,
+        createdAt: Date.now(),
+      };
+      state.messages.push(assistantMsg);
+      ctx.publish({ type: 'message', message: assistantMsg }, state.sessionId);
+    }
   } catch {
-    // info chat 内部已广播 llm-error；此处兜底不重复广播
+    // info sendTurn 异常（chat:send 派发失败）：错误已由 onError 广播，此处兜底不重复
   } finally {
     // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
     if (state.phase === 'agent-speaking') {
@@ -307,7 +372,7 @@ export async function handleSessionAttachment(
   state.phase = 'agent-speaking';
   state.abortController = new AbortController();
   ctx.broadcastState(state);
-  await runSegmentTurn(ctx, state, ctx.runTurn, { attachment: { name, content } });
+  await runSegmentTurn(ctx, state, { attachment: { name, content } });
 }
 
 /** 可恢复判定：非 closed 且非 converging（brief-ready 可恢复供继续讨论；在途收敛不抢恢复位） */

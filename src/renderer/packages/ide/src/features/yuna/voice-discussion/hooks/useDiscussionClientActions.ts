@@ -51,6 +51,14 @@ function extractError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** 读取当前窗口 id（URL query；主进程线程桥 chat:send 归属用，与 apis/service.ts 同源） */
+function readYunaWinId(): string {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return new URLSearchParams(window.location.search).get('yunaWinId') ?? '';
+}
+
 /** 语音讨论会话指令 hook */
 export function useDiscussionClientActions(ctx: DiscussionActionsContext): DiscussionClientActions {
   /** 会话指令请求（手动触发） */
@@ -85,7 +93,7 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     ctx.resetCore();
     ctx.clearError();
     try {
-      const resp = await runSessionRef.current({ data: { action: 'start' } });
+      const resp = await runSessionRef.current({ data: { action: 'start', yunaWinId: readYunaWinId() } });
       const snapshot = resp?.data?.snapshot ?? null;
       if (snapshot) {
         ctx.applySnapshot(snapshot);
@@ -102,7 +110,9 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
   const resume = useCallback(
     async (targetSessionId?: string): Promise<boolean> => {
       try {
-        const resp = await runSessionRef.current({ data: { action: 'resume', sessionId: targetSessionId } });
+        const resp = await runSessionRef.current({
+          data: { action: 'resume', sessionId: targetSessionId, yunaWinId: readYunaWinId() },
+        });
         const snapshot = resp?.data?.snapshot ?? null;
         if (!snapshot) {
           return false;

@@ -26,6 +26,7 @@ import {
   readGptSovitsStartupLock,
   writeGptSovitsStartupLock,
 } from './gptsovitsStartupLock'
+import { appendGptSovitsServerLog } from './gptsovitsSpawnLog'
 
 /** 服务启动最长等待（毫秒；覆盖慢机 torch 导入与模型预热） */
 const STARTUP_WAIT_MS = 20 * 60_000
@@ -312,7 +313,8 @@ async function spawnGptSovitsServer(): Promise<ChildProcess> {
   const child = spawn(paths.pythonPath, ['-u', paths.serverScript], {
     cwd: paths.repoPath,
     detached: true,
-    stdio: 'ignore',
+    // info stderr 管道采集：服务崩溃输出落日志（此前 stdio 全 ignore 导致启动即崩完全无迹可循）
+    stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...process.env,
       PYTHONIOENCODING: 'utf-8',
@@ -324,6 +326,10 @@ async function spawnGptSovitsServer(): Promise<ChildProcess> {
     },
   })
   child.unref()
+  // info stderr 逐块追加写入服务日志（fire-and-forget；日志帮手失败静默）
+  child.stderr?.on('data', (chunk) => {
+    void appendGptSovitsServerLog(paths.logPath, chunk)
+  })
   child.once('exit', () => {
     if (child.pid) {
       clearGptSovitsStartupLock(child.pid)
@@ -397,9 +403,30 @@ function startAutoInstallIfNeeded(): void {
     })
 }
 
+/** 最近一次服务启动失败原因（空串表示无记录；服务在线时清空） */
+let lastServiceFailure = ''
+
+/** 读取最近一次服务启动失败原因（供设置页展示；空串表示无失败记录） */
+export function gptSovitsServiceFailure(): string {
+  return lastServiceFailure
+}
+
+/** 记录服务启动失败原因（幂等覆盖） */
+function markServiceFailure(reason: string): void {
+  lastServiceFailure = reason
+}
+
+/** 服务未就绪错误文案（附服务日志路径：启动即崩等场景排查有入口） */
+export function gptSovitsNotReadyError(): Error {
+  const settings = getGptSovitsSettings()
+  const logPath = settings.logPath || path.join(resolveGptSovitsDataDir(), 'server.log')
+  return new Error(`合成服务未就绪（服务日志：${logPath}）`)
+}
+
 /** 确保服务在线（未安装或启动失败返回 false） */
 export async function ensureGptSovitsServer(): Promise<boolean> {
   if (shuttingDown) {
+    markServiceFailure('应用正在关闭，服务不再拉起')
     return false
   }
   /** 本次启动等待代次 */
@@ -414,6 +441,7 @@ export async function ensureGptSovitsServer(): Promise<boolean> {
       clearGptSovitsStartupLock(lock.pid)
     }
     startHeartbeat()
+    lastServiceFailure = ''
     return true
   }
   if (startingPromise) return startingPromise
@@ -428,6 +456,7 @@ export async function ensureGptSovitsServer(): Promise<boolean> {
         return false
       }
       if (!paths.engine.installed && !fs.existsSync(paths.pythonPath)) {
+        markServiceFailure('语音引擎未安装且未配置 python，无法拉起服务')
         startAutoInstallIfNeeded()
         return false
       }
@@ -469,6 +498,7 @@ export async function ensureGptSovitsServer(): Promise<boolean> {
       }
     } catch (error) {
       aiLogger.error('[gptsovits] 拉起服务失败', error)
+      markServiceFailure(`拉起服务进程失败：${error instanceof Error ? error.message : String(error)}`)
       return false
     }
     /** 启动截止时间（冷启动需等待 torch 导入与模型预热） */
@@ -489,6 +519,7 @@ export async function ensureGptSovitsServer(): Promise<boolean> {
           clearGptSovitsStartupLock(foreignPid)
         }
         startHeartbeat()
+        lastServiceFailure = ''
         return true
       }
       if (foreignPid !== null && !isProcessAlive(foreignPid)) {
@@ -503,15 +534,18 @@ export async function ensureGptSovitsServer(): Promise<boolean> {
           }
         } catch (error) {
           aiLogger.error('[gptsovits] 重新拉起服务失败', error)
+          markServiceFailure(`重新拉起服务进程失败：${error instanceof Error ? error.message : String(error)}`)
           return false
         }
       }
       if (child && isChildGone(child)) {
         aiLogger.warn('[gptsovits] 服务进程提前退出，停止等待')
+        markServiceFailure('服务进程提前退出（崩溃原因详见服务日志）')
         return false
       }
     }
     aiLogger.warn(`[gptsovits] 服务启动等待超时（${STARTUP_WAIT_MS / 60_000} 分钟）`)
+    markServiceFailure(`服务启动等待超时（${STARTUP_WAIT_MS / 60_000} 分钟），模型预热未完成`)
     return false
   })()
   startingPromise = currentPromise

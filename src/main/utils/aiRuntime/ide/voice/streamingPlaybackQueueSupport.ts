@@ -1,11 +1,8 @@
 /**
- * 流式播放队列辅助：上限归一、宿主停止兜底与失败回退。
+ * 流式播放队列辅助：宿主停止兜底与失败回退。
  */
 
 import type { PlaybackSink } from './streamingPlaybackQueue';
-
-/** 默认待播片段上限 */
-export const DEFAULT_MAX_PENDING_SEGMENTS = 24;
 
 /** 默认避让增益（用户说话时降低到原音量 25%） */
 export const DEFAULT_DUCK_GAIN = 0.25;
@@ -15,22 +12,6 @@ export function normalizeDuckGain(value: number | undefined): number {
   return value !== undefined && Number.isFinite(value)
     ? Math.max(0, Math.min(1, value))
     : DEFAULT_DUCK_GAIN;
-}
-
-/**
- * 归一化待播片段上限（至少保留一段）
- *
- * @param value 配置上限
- * @param fallback 缺省上限
- * @returns 可用上限
- */
-export function normalizeMaxPendingSegments(
-  value: number | undefined,
-  fallback = DEFAULT_MAX_PENDING_SEGMENTS,
-): number {
-  return value !== undefined && Number.isFinite(value)
-    ? Math.max(1, Math.floor(value))
-    : fallback;
 }
 
 /**

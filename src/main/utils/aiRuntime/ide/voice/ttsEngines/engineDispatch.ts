@@ -51,6 +51,8 @@ export interface TtsDispatcherDeps {
 export interface TtsDispatcher {
   /** 朗读一段文本 */
   run(text: string, options?: TtsSpeakOptions): Promise<void>;
+  /** 预合成一段文本（不播放；引擎不支持时静默跳过） */
+  prepare(text: string, options?: TtsSpeakOptions): Promise<void>;
   /** 中断当前引擎 */
   stop(): void;
 }
@@ -108,6 +110,23 @@ export function createTtsDispatcher(deps: TtsDispatcherDeps): TtsDispatcher {
         deps.onFallback?.({ engine: engineId, reason: error });
         active = deps.system;
         await deps.system.speak(context);
+      }
+    },
+    /** 预合成一段文本：仅远端引擎支持，系统引擎直接跳过 */
+    async prepare(text: string, options?: TtsSpeakOptions): Promise<void> {
+      const profile = deps.resolveProfile(options?.entry);
+      const engineId = profile.engine;
+      if (engineId === 'system') {
+        return;
+      }
+      try {
+        const engine = await getEngine(engineId);
+        if (!engine.prepare) {
+          return;
+        }
+        await engine.prepare({ text, profile, ...(options ? { options } : {}) });
+      } catch {
+        // info 预合成失败静默：播放时仍会走正常合成路径
       }
     },
     /** 终止当前引擎并标记中断 */

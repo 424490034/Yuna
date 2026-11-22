@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import type {
+  GptSovitsQuickSynthResult,
   GptSovitsStatusPayload,
   GptSovitsTrainStatus,
   GptSovitsVoiceList,
@@ -61,6 +62,21 @@ export interface GptSovitsController {
   resumeService: () => Promise<void>;
   /** 预热模型 */
   warmupService: () => Promise<void>;
+  /** 打开服务日志（资源管理器定位） */
+  openServiceLog: () => Promise<void>;
+  /** 快捷语音生成 */
+  quickSynthesize: (payload: {
+    text: string;
+    voiceId: string;
+    speed: number;
+    outputDir: string;
+  }) => Promise<GptSovitsQuickSynthResult>;
+  /** 试听生成文件 */
+  quickPlay: (path: string) => Promise<void>;
+  /** 打开生成目录 */
+  quickOpenDir: (dir: string) => Promise<void>;
+  /** 读取文本文件为合成源 */
+  quickReadText: (path: string) => Promise<{ text: string }>;
   /** 识别参考音频 */
   transcribeRef: (path: string) => Promise<{ text: string; engine: 'local' | 'cloud' }>;
   /** 查询训练素材时长 */
@@ -194,6 +210,30 @@ export function useGptSovits(): GptSovitsController {
     warmupService: useCallback(async () => {
       await run('service-warmup');
     }, [run]),
+    openServiceLog: useCallback(async () => {
+      await run('service-open-log');
+    }, [run]),
+    quickSynthesize: useCallback(
+      async (payload) =>
+        run<GptSovitsQuickSynthResult>('quick-synthesize', payload as Record<string, unknown>),
+      [run],
+    ),
+    quickPlay: useCallback(
+      async (path) => {
+        await run('quick-play', { path });
+      },
+      [run],
+    ),
+    quickOpenDir: useCallback(
+      async (dir) => {
+        await run('quick-open-dir', { dir });
+      },
+      [run],
+    ),
+    quickReadText: useCallback(
+      async (path) => run<{ text: string }>('quick-read-text', { path }),
+      [run],
+    ),
     transcribeRef: useCallback(
       async (path: string) =>
         run<{ text: string; engine: 'local' | 'cloud' }>('transcribe-ref', { path }),

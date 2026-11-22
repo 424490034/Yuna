@@ -1,4 +1,4 @@
-﻿// info GPT-SoVITS 引擎卡片：安装状态、下载进度与已有目录接入
+// info GPT-SoVITS 引擎卡片：安装状态、下载进度与已有目录接入
 
 import { useCallback } from 'react';
 import { Button, Progress } from 'antd';
@@ -28,6 +28,8 @@ export interface GptSovitsEngineCardProps {
   onWarmup: () => void;
   /** 刷新状态 */
   onRefresh: () => void;
+  /** 打开服务日志（资源管理器定位） */
+  onOpenLog: () => void;
 }
 
 /**
@@ -45,6 +47,7 @@ export function GptSovitsEngineCard(props: GptSovitsEngineCardProps) {
     onResume,
     onWarmup,
     onRefresh,
+    onOpenLog,
   } = props;
   const { t } = useI18n();
   const [, pickDirectory] = useYunaWindowPick();
@@ -105,6 +108,21 @@ export function GptSovitsEngineCard(props: GptSovitsEngineCardProps) {
           {status?.loaded
             ? t('settings.gptsovits.engineModelLoaded')
             : t('settings.gptsovits.engineModelUnloaded')}
+        </p>
+      ) : null}
+      {/* 服务离线且存在失败记录：展示崩溃原因与日志入口 */}
+      {engine?.installed && status?.service === false && status?.serviceFailure ? (
+        <p role="alert" className="ref-gptsovits-error">
+          {status.serviceFailure}
+          {' '}
+          <Button
+            type="link"
+            size="small"
+            className="ref-gptsovits-log-link"
+            onClick={onOpenLog}
+          >
+            {t('settings.gptsovits.serviceFailureOpenLog')}
+          </Button>
         </p>
       ) : null}
       {installing ? (

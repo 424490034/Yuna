@@ -16,6 +16,8 @@ import {
   callGptSovitsServer,
   ensureGptSovitsServer,
   getGptSovitsServiceStatus,
+  gptSovitsNotReadyError,
+  gptSovitsServiceFailure,
   refreshGptSovitsVoicesCache,
 } from '../../../aiRuntime/inference/gptsovits/gptsovitsServer'
 import {
@@ -31,6 +33,7 @@ import {
   setDefaultGptSovitsVoice,
   updateGptSovitsVoice,
 } from '../../../aiRuntime/inference/gptsovits/gptsovitsVoices'
+import { openQuickOutputDir, playQuickSynthFile, readQuickTextFile, runQuickSynthesis } from '../../../aiRuntime/inference/gptsovits/quickSynthService'
 import { applyExistingEngineDir, saveGptSovitsConfig } from './gptsovitsActionConfig'
 import {
   queryTrainingDuration,
@@ -63,6 +66,7 @@ async function buildStatus(): Promise<GptSovitsStatusPayload> {
     voices,
     service: service.service,
     loaded: service.loaded,
+    serviceFailure: service.service ? undefined : gptSovitsServiceFailure() || undefined,
     settings: getGptSovitsSettings(),
     dataDir: resolveGptSovitsDataDir(),
   }
@@ -155,7 +159,7 @@ export async function handleGptSovitsAction(
         return { ok: true, data: result }
       }
       case 'voice-preview': {
-        if (!(await ensureGptSovitsServer())) throw new Error('合成服务未就绪')
+        if (!(await ensureGptSovitsServer())) throw gptSovitsNotReadyError()
         await refreshGptSovitsVoicesCache()
         const result = await callGptSovitsServer('/preview', {
           body: {
@@ -167,7 +171,7 @@ export async function handleGptSovitsAction(
         return { ok: true, data: result }
       }
       case 'speak': {
-        if (!(await ensureGptSovitsServer())) throw new Error('合成服务未就绪')
+        if (!(await ensureGptSovitsServer())) throw gptSovitsNotReadyError()
         const result = await callGptSovitsServer('/speak', {
           body: {
             text: str(payload, 'text'),
@@ -180,7 +184,7 @@ export async function handleGptSovitsAction(
         return { ok: true, data: result }
       }
       case 'train-start': {
-        if (!(await ensureGptSovitsServer())) throw new Error('合成服务未就绪')
+        if (!(await ensureGptSovitsServer())) throw gptSovitsNotReadyError()
         const result = await callGptSovitsServer('/train/start', { body: payload, timeoutMs: 30_000 })
         return { ok: true, data: result }
       }
@@ -224,6 +228,16 @@ export async function handleGptSovitsAction(
       case 'config-save':
         await saveGptSovitsConfig(payload)
         return { ok: true, data: await buildStatus() }
+      case 'quick-synthesize':
+        return { ok: true, data: await runQuickSynthesis(payload) }
+      case 'quick-play':
+        await playQuickSynthFile(payload)
+        return { ok: true, data: {} }
+      case 'quick-read-text':
+        return { ok: true, data: await readQuickTextFile(payload) }
+      case 'quick-open-dir':
+        await openQuickOutputDir(payload)
+        return { ok: true, data: {} }
       default:
         return { ok: false, error: `未知动作：${body.action}` }
     }

@@ -17,7 +17,16 @@ import {
   storeTtsCache,
 } from './ttsCache';
 import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
+import {
+  endPcmStream,
+  hasPcmStreamClient,
+  pushPcmStreamChunk,
+  startPcmStream,
+  stopPcmStream,
+} from '../pcmStreamHub';
 import { EDGE_TTS_TIMEOUT_MS, synthesizeEdgeAudio } from './edgeProtocol';
+import { PreparedAudioCache } from './preparedAudioCache';
+import { decodePcmWav } from './ttsWav';
 import {
   TtsEngineError,
   createAbortError,
@@ -62,6 +71,19 @@ export interface EdgeTtsEngineDeps {
   cachePolicy?: () => TtsCachePolicy;
   /** 超时毫秒 */
   timeoutMs?: number;
+  /** 连续 PCM 通道能力（缺省使用进程级中枢；stop 用于即时清空渲染层队列） */
+  pcmStream?: {
+    /** 是否存在订阅者 */
+    hasClient?: () => boolean;
+    /** 开始流 */
+    start?: (sampleRate: number) => boolean;
+    /** 推送分片 */
+    push?: (samples: Float32Array) => boolean;
+    /** 结束流 */
+    end?: () => void;
+    /** 立即停止并清空渲染层队列 */
+    stop?: () => void;
+  };
 }
 
 /** ffmpeg 转 16kHz 单声道 wav（音量小于 100 时应用 volume 滤镜） */
@@ -112,26 +134,150 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
   const play = deps.play ?? playWavFile;
   const stopPlayback = deps.stopPlayback ?? stopWavPlayback;
   const convert = deps.convert ?? convertToWav;
-  let activeAbort: ((error: Error) => void) | null = null;
+  // info 并发会话集合：播放中段与预取段同时存在，stop 时必须全部中断，单个槽位会漏掉另一路
+  const activeAborts = new Set<(error: Error) => void>();
   let aborted = false;
+  // info 预合成双缓冲：播放当前段期间提前合成下一段，消除段间等待（用户关闭磁盘缓存时同样生效）
+  const prepared = new PreparedAudioCache();
+
+  /** 解析音频指纹（音色/语速/音量/文本；磁盘缓存与内存预取共用同一口径） */
+  const buildFingerprint = (context: TtsSpeakContext): string =>
+    buildTtsCacheKey({
+      engine: 'edge',
+      voice: context.profile.edgeVoice || FALLBACK_VOICE,
+      rate: context.profile.rate,
+      volume: context.profile.volume,
+      text: context.text.trim(),
+    });
 
   const synthesize =
     deps.synthesize ??
-    ((text: string, voice: string, rate?: number | null) =>
-      synthesizeEdgeAudio(
+    ((text: string, voice: string, rate?: number | null) => {
+      /** 本次会话的中断函数（会话建立后登记，结算时注销） */
+      let abort: ((error: Error) => void) | null = null;
+      return synthesizeEdgeAudio(
         text,
         voice,
         {
           timeoutMs,
           onSession: (session) => {
-            activeAbort = session.abort;
+            abort = session.abort;
+            activeAborts.add(session.abort);
           },
           onSettled: () => {
-            activeAbort = null;
+            if (abort) {
+              activeAborts.delete(abort);
+            }
           },
         },
         rate,
-      ));
+      );
+    });
+
+  /**
+   * 合成一段音频并转为播放可用的 wav（含音量处理），返回 wav 临时文件路径
+   * @param context 朗读上下文
+   * @returns wav 路径（调用方负责清理）
+   */
+  const renderSpeechFile = async (context: TtsSpeakContext): Promise<string> => {
+    const text = context.text.trim();
+    const voice = context.profile.edgeVoice || FALLBACK_VOICE;
+    const base = path.join(tempDir(), `edge-tts-${randomUUID()}`);
+    const mp3Path = `${base}.mp3`;
+    const wavPath = `${base}.wav`;
+    let audio: Buffer;
+    try {
+      audio = await synthesize(text, voice, context.profile.rate);
+    } catch (error) {
+      if (error instanceof TtsEngineError) {
+        throw error;
+      }
+      throw new TtsEngineError(
+        'EDGE_TTS_FAILED',
+        `Edge 语音合成失败：${toErrorMessage(error)}`,
+        error,
+      );
+    }
+    try {
+      await fs.promises.writeFile(mp3Path, audio);
+      await convert(mp3Path, wavPath, context.profile.volume);
+    } catch (error) {
+      throw new TtsEngineError(
+        'EDGE_TTS_FAILED',
+        `Edge 音频转码失败：${toErrorMessage(error)}`,
+        error,
+      );
+    } finally {
+      await cleanupFiles([mp3Path]);
+    }
+    return wavPath;
+  }
+
+  /** 连续 PCM 通道能力（缺省使用进程级中枢） */
+  const pcmStream = {
+    hasClient: deps.pcmStream?.hasClient ?? hasPcmStreamClient,
+    start: deps.pcmStream?.start ?? startPcmStream,
+    push: deps.pcmStream?.push ?? pushPcmStreamChunk,
+    end: deps.pcmStream?.end ?? endPcmStream,
+    stop: deps.pcmStream?.stop ?? stopPcmStream,
+  };
+
+  /**
+   * 等待渲染层连续流的排程播放完成（可被 stop 中断）
+   * @param ms 估算播放时长（毫秒）
+   */
+  const waitStreamPlayback = (ms: number): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      if (aborted) {
+        reject(createAbortError());
+        return;
+      }
+      /** 估算时长耗尽即视为本段播完 */
+      const timer = setTimeout(() => {
+        activeAborts.delete(cancel);
+        resolve();
+      }, Math.max(0, ms));
+      (timer as { unref?: () => void }).unref?.();
+      /** 中断时立即结束等待 */
+      const cancel = (error: Error): void => {
+        clearTimeout(timer);
+        activeAborts.delete(cancel);
+        reject(error);
+      };
+      activeAborts.add(cancel);
+    });
+
+  /**
+   * 播放一段已合成的 wav
+   *
+   * 有 PCM 订阅者时推送到渲染层 AudioContext 排程（片段间零间隙、避让更平滑），
+   * 并等待估算播放时长以维持宿主串行语义；
+   * 无订阅者、推送失败或推送后未能排程时回退本地 WAV 播放。
+   * @param wavPath wav 文件路径
+   */
+  const playRendered = async (wavPath: string): Promise<void> => {
+    if (pcmStream.hasClient()) {
+      try {
+        const buffer = await fs.promises.readFile(wavPath);
+        const { samples, sampleRate } = decodePcmWav(buffer);
+        if (samples.length > 0 && sampleRate > 0 && pcmStream.start(sampleRate)) {
+          if (pcmStream.push(samples)) {
+            pcmStream.end();
+            // info 渲染层按时间线连续排程，这里等待本段时长即可保持串行且无进程空转
+            await waitStreamPlayback((samples.length / sampleRate) * 1000);
+            return;
+          }
+          pcmStream.end();
+        }
+      } catch (error) {
+        // info 中断继续上抛，其余连续流异常回退本地 WAV 播放
+        if (error instanceof TtsEngineError && error.code === 'TTS_ABORTED') {
+          throw error;
+        }
+      }
+    }
+    await play(wavPath);
+  };
 
   return {
     /** 合成并播放一段文本 */
@@ -141,85 +287,112 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         return;
       }
       aborted = false;
-      const voice = context.profile.edgeVoice || FALLBACK_VOICE;
       const policy = cachePolicy();
-      // info 文本 + 音色 + 语速 + 音量一致时直接播放缓存，跳过在线合成
-      const cacheKey = policy.enabled
-        ? buildTtsCacheKey({
-            engine: 'edge',
-            voice,
-            rate: context.profile.rate,
-            volume: context.profile.volume,
-            text,
-          })
-        : '';
-      const cached = policy.enabled
-        ? await findTtsCache(cacheKey, cacheDir())
-        : null;
+      // info 指纹口径固定：磁盘缓存开关只影响是否落盘，不影响预取与命中判断
+      const fingerprint = buildFingerprint(context);
+      const cacheKey = policy.enabled ? fingerprint : '';
+      // info 磁盘缓存命中：直接播放，跳过在线合成
+      const cached = cacheKey ? await findTtsCache(cacheKey, cacheDir()) : null;
       if (cached) {
         if (aborted) {
           throw createAbortError();
         }
-        await play(cached);
+        await playRendered(cached);
         return;
       }
-      const base = path.join(tempDir(), `edge-tts-${randomUUID()}`);
-      const mp3Path = `${base}.mp3`;
-      const wavPath = `${base}.wav`;
-      try {
-        let audio: Buffer;
-        try {
-          audio = await synthesize(text, voice, context.profile.rate);
-        } catch (error) {
-          if (aborted) {
-            throw createAbortError();
-          }
-          if (error instanceof TtsEngineError) {
-            throw error;
-          }
-          throw new TtsEngineError(
-            'EDGE_TTS_FAILED',
-            `Edge 语音合成失败：${toErrorMessage(error)}`,
-            error,
-          );
+      // info 预合成命中：取走播放，无需等待在线合成（段间连贯的关键路径）
+      let preparedHit = prepared.take(fingerprint);
+      // info 预取仍在途时等同其完成后再取，避免同段被并发合成两次
+      if (!preparedHit) {
+        const inflight = prepared.pending(fingerprint);
+        if (inflight) {
+          await inflight.catch(() => undefined);
+          preparedHit = prepared.take(fingerprint);
         }
-        if (aborted) {
-          throw createAbortError();
-        }
-        await fs.promises.writeFile(mp3Path, audio);
-        try {
-          await convert(mp3Path, wavPath, context.profile.volume);
-        } catch (error) {
-          throw new TtsEngineError(
-            'EDGE_TTS_FAILED',
-            `Edge 音频转码失败：${toErrorMessage(error)}`,
-            error,
-          );
-        }
-        if (aborted) {
-          throw createAbortError();
-        }
-        // info 直接播放刚生成的音频，同时并行导出缓存；导出失败不阻断播放
-        const exportPromise = policy.enabled
-          ? storeTtsCache(cacheKey, wavPath, cacheDir(), policy.limitBytes).catch(
+      }
+      if (preparedHit) {
+        // info 预取产物同样写入磁盘缓存，供下次同文本直接命中；写盘与播放并行
+        const exportPromise = cacheKey
+          ? storeTtsCache(cacheKey, preparedHit.filePath, cacheDir(), policy.limitBytes).catch(
               () => null,
             )
           : null;
         try {
-          await play(wavPath);
+          if (aborted) {
+            throw createAbortError();
+          }
+          await playRendered(preparedHit.filePath);
         } finally {
-          await exportPromise;
+          if (exportPromise) {
+            await exportPromise;
+          }
+          await cleanupFiles([preparedHit.filePath]);
         }
-      } finally {
-        activeAbort = null;
-        await cleanupFiles([mp3Path, wavPath]);
+        return;
       }
+      const wavPath = await renderSpeechFile(context);
+      if (aborted) {
+        await cleanupFiles([wavPath]);
+        throw createAbortError();
+      }
+      // info 直接播放刚生成的音频，同时并行导出缓存；导出失败不阻断播放
+      const exportPromise = cacheKey
+        ? storeTtsCache(cacheKey, wavPath, cacheDir(), policy.limitBytes).catch(() => null)
+        : null;
+      try {
+        await playRendered(wavPath);
+      } finally {
+        await exportPromise;
+        await cleanupFiles([wavPath]);
+      }
+    },
+    /** 预合成一段文本（不播放）：为下一段提前准备音频，消除段间等待合成的静默 */
+    async prepare(context: TtsSpeakContext): Promise<void> {
+      const text = context.text.trim();
+      if (!text) {
+        return;
+      }
+      // info 指纹口径与 speak 命中一致（磁盘缓存关闭时同样以音频指纹预取）
+      const key = buildFingerprint(context);
+      // info 同文本已有在途预合成时直接复用，避免重复请求在线合成
+      await prepared.runInflight(key, async () => {
+        if (prepared.peek(key)) {
+          return;
+        }
+        if (cachePolicy().enabled && (await findTtsCache(key, cacheDir()))) {
+          return;
+        }
+        const epoch = prepared.epoch;
+        const wavPath = await renderSpeechFile(context);
+        // info 预取期间被中断或已换流：直接清理，避免临时文件滞留
+        if (aborted || epoch !== prepared.epoch) {
+          await cleanupFiles([wavPath]);
+          return;
+        }
+        const size = await fs.promises
+          .stat(wavPath)
+          .then((stat) => stat.size)
+          .catch(() => 0);
+        const dropped = prepared.put(key, wavPath, size);
+        await cleanupFiles(dropped.map((entry) => entry.filePath));
+      }).catch(() => undefined);
+    },
+    /** 丢弃全部预合成产物（换流/中断时调用，避免临时文件与内存滞留） */
+    discardPrepared(): void {
+      const dropped = prepared.clear();
+      void cleanupFiles(dropped.map((entry) => entry.filePath));
     },
     /** 中断连接与播放 */
     stop(): void {
       aborted = true;
-      activeAbort?.(createAbortError());
-      activeAbort = null;
+      const abort = createAbortError();
+      for (const cancel of activeAborts) {
+        cancel(abort);
+      }
+      activeAborts.clear();
+      this.discardPrepared?.();
+      // info 连续流在渲染层排程，必须下发 stop 才能立即静音
+      pcmStream.stop();
       stopPlayback();
     },
   };

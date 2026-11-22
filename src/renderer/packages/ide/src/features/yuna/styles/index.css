@@ -39107,6 +39107,13 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	word-break: break-all;
 }
 
+/* 日志入口链接按钮（错误行内）：去默认内边距并沿用错误色 */
+.ref-gptsovits-log-link {
+	padding: 0;
+	color: var(--void-status-error);
+	vertical-align: baseline;
+}
+
 .ref-gptsovits-progress {
 	display: flex;
 	flex-direction: column;
@@ -44110,6 +44117,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-items: flex-end;
 	gap: 12px;
 	margin-bottom: 12px;
+}
+
+/* 字段自带 margin-bottom 会抬高 flex 底部基准线，导致右侧按钮下沉错位 */
+.ref-settings-session-transfer-foreign-bar .ref-settings-field {
+	margin-bottom: 0;
 }
 
 .ref-settings-session-transfer-empty {

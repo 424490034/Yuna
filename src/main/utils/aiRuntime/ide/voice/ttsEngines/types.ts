@@ -36,6 +36,13 @@ export interface TtsEngine {
   speak(context: TtsSpeakContext): Promise<void>;
   /** 中断当前播放 */
   stop(): void;
+  /**
+   * 预合成一段文本（不播放）：为下一段提前准备音频，消除段间等待合成的静默。
+   * 未实现该能力的引擎由调度层直接跳过（保持串行行为）。
+   */
+  prepare?(context: TtsSpeakContext): Promise<void>;
+  /** 丢弃全部预合成产物（换流/中断时调用，避免内存滞留） */
+  discardPrepared?(): void;
 }
 
 /** 引擎错误码 */

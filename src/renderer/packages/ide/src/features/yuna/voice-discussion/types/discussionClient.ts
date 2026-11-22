@@ -23,6 +23,8 @@ export interface DiscussionClientState {
   messages: DiscussionMessage[];
   /** 进行中 AI 消息的流式文本（llm-delta 累积，assistant 消息入历史后清空） */
   streamingText: string;
+  /** 主对话 agent 工具调用中（agent-working 事件置位，正文到达/阶段切换回落） */
+  agentWorking: boolean;
   /** Rail 状态 */
   rail: DiscussionRail | null;
   /** Pending 变更 */
@@ -84,6 +86,8 @@ export type DiscussionClientApi = DiscussionClientState & DiscussionClientAction
 export interface DiscussionSessionBody {
   /** 指令 */
   action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  /** 发起窗口 id（start/resume 必填：主进程据此派发主对话线程 chat:send 与事件归属） */
+  yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
   sessionId?: string;
   /** 深度（depth 必填） */

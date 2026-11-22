@@ -121,6 +121,7 @@ export type DiscussionEvent = (
   | { type: 'pending-change'; change: PendingFrameChange }
   | { type: 'message'; message: DiscussionMessage }
   | { type: 'brief-ready'; brief: DesignBrief }
+  | { type: 'agent-working'; toolName: string }
   | { type: 'error'; code: string; message: string }
 ) & {
   /** 事件归属会话 id（主进程广播时注入；缺省为无归属，订阅端不过滤） */
@@ -141,6 +142,7 @@ const DISCUSSION_EVENT_TYPES: readonly string[] = [
   'pending-change',
   'message',
   'brief-ready',
+  'agent-working',
   'error',
 ];
 

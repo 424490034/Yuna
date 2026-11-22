@@ -15,11 +15,10 @@ import type { DiscussionEvent } from '../../../../../../../shared/ide/discussion
 import { discussionEventBus } from '../discussionEventBus';
 import { DiscussionSessionCore } from '../discussionSessionCore';
 import { briefDepsRef } from '../brief';
+import type { DiscussionThreadBridge } from '../discussionThreadBridge';
 
 /** mock STT 转写 */
 const mockTranscribe = jest.fn();
-/** mock LLM 回合 */
-const mockRunTurn = jest.fn();
 /** mock TTS 合成绑定 */
 const mockSynthesize = jest.fn();
 /** mock 收敛生成 */
@@ -60,14 +59,21 @@ const LLM_OUTPUT = [
   '超时',
 ].join('\n');
 
-/** 构造被测核心（注入 mock 依赖 + 经总线收集广播事件） */
+/** 构造被测核心（注入 mock 依赖 + 经总线收集广播事件；同步伪桥规避建桥失败广播） */
 function makeCore(): { core: DiscussionSessionCore; events: DiscussionEvent[] } {
   const events: DiscussionEvent[] = [];
+  const fakeBridge: DiscussionThreadBridge = {
+    threadId: 'thread-converge',
+    sendTurn: () => Promise.resolve(''),
+    sendConverge: () => Promise.resolve(''),
+    abort: () => Promise.resolve(),
+    dispose: () => undefined,
+  };
   const core = new DiscussionSessionCore({
     transcribe: mockTranscribe,
-    runTurn: mockRunTurn,
     synthesize: mockSynthesize,
     now: () => Date.now(),
+    bridgeDeps: { createBridgeSync: () => fakeBridge },
   });
   discussionEventBus.subscribe((evt) => {
     events.push(evt);
@@ -78,7 +84,6 @@ function makeCore(): { core: DiscussionSessionCore; events: DiscussionEvent[] } 
 beforeEach(() => {
   discussionEventBus.resetListeners();
   mockTranscribe.mockReset();
-  mockRunTurn.mockReset();
   mockSynthesize.mockReset();
   mockGenerate.mockReset();
 });

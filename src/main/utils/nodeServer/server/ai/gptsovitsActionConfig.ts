@@ -62,6 +62,7 @@ export async function saveGptSovitsConfig(payload: Record<string, unknown>): Pro
     ...(typeof payload.baseURL === 'string' ? { baseURL: payload.baseURL } : {}),
     ...(typeof payload.autoStart === 'boolean' ? { autoStart: payload.autoStart } : {}),
     ...(typeof payload.autoDownload === 'boolean' ? { autoDownload: payload.autoDownload } : {}),
+    ...(typeof payload.quickOutputDir === 'string' ? { quickOutputDir: payload.quickOutputDir } : {}),
   })
   if (idle !== undefined) {
     await saveIdleUnloadSec(idle)

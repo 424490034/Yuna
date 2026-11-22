@@ -183,7 +183,7 @@ describe('useDiscussionClient', () => {
     const { result } = renderHook(() => useDiscussionClient());
     expect(result.current.snapshot).toBeNull();
     await startSession(result);
-    expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'start' } });
+    expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'start', yunaWinId: '' } });
     expect(result.current.snapshot?.sessionId).toBe('sess-1');
     expect(result.current.phase).toBe('listening');
     expect(FakeEventSource.instances).toHaveLength(1);
@@ -233,7 +233,7 @@ describe('useDiscussionClient', () => {
       const resumed = await result.current.resume('sess-9');
       expect(resumed).toBe(true);
     });
-    expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'resume', sessionId: 'sess-9' } });
+    expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'resume', sessionId: 'sess-9', yunaWinId: '' } });
     expect(FakeEventSource.instances[0].url).toBe(
       'http://localhost:14520/api/ai/discussion/events?sessionId=sess-9',
     );

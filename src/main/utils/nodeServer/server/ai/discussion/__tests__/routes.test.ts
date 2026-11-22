@@ -236,7 +236,6 @@ describe('discussionSessionHandler（接通会话核心）', () => {
     const started: DiscussionSessionResponse = await discussionSessionHandler(
       makeSessionProps({ action: 'start' }),
     );
-    const streamTextMock = defaultDiscussionTurnDeps.streamText as jest.Mock;
 
     const result: DiscussionSessionResponse = await discussionSessionHandler(
       makeSessionProps({ action: 'attach', sessionId: started.sessionId, name: 'note.md', content: '附件正文' }),
@@ -248,8 +247,7 @@ describe('discussionSessionHandler（接通会话核心）', () => {
     expect(fileMsg?.text).toBe('note.md');
     expect(fileMsg?.attachment).toEqual({ name: 'note.md', content: '附件正文' });
     expect(fileMsg?.id).toMatch(/^attach-/);
-    // info 回合触发：chat runTurn 启动后即调 streamText（mock 流为空由内部兜底捕获）
-    expect(streamTextMock).toHaveBeenCalledTimes(1);
+    // info 线程桥模式：回合派发需线程桥就绪（测试环境无窗口 id，桥未建时静默跳过；file 消息已入历史即返回）
   });
 
   it('attach 非 listening 会话 → 忽略不入历史', async () => {

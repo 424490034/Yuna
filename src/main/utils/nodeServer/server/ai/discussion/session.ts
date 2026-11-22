@@ -8,6 +8,8 @@ import { discussionSessionCore } from './discussionSessionCore';
 export interface DiscussionSessionRequest {
   /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
   action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  /** 发起窗口 id（start 必填：主进程据此派发主对话线程 chat:send） */
+  yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
   sessionId?: string;
   /** 深度（depth 必填） */
@@ -48,7 +50,7 @@ function requireParam(value: string | boolean | undefined, name: string): void {
 async function discussionSessionHandler(
   requestData: DiscussionSessionProps,
 ): Promise<DiscussionSessionResponse> {
-  const { action, sessionId, depth, muted, changeId, accept, name, content } = requestData.requestBody.body;
+  const { action, sessionId, depth, muted, changeId, accept, name, content, yunaWinId } = requestData.requestBody.body;
 
   // info resume：缺省为恢复查询（回最近可恢复会话快照，brief-ready 不变相）；带 sessionId 为继续讨论（I3：brief-ready 会话回 listening，历史与 brief 保留）
   if (action === 'resume') {
@@ -61,9 +63,9 @@ async function discussionSessionHandler(
   }
 
   switch (action) {
-    // info 开新会话：核心生成 id 并广播 listening
+    // info 开新会话：核心生成 id 并广播 listening（yunaWinId 透传给线程桥 chat:send 归属）
     case 'start': {
-      const { sessionId: id } = discussionSessionCore.start();
+      const { sessionId: id } = discussionSessionCore.start(yunaWinId);
       return { ok: true, sessionId: id, snapshot: discussionSessionCore.getSnapshot(id) };
     }
 

@@ -11,6 +11,7 @@
 
 import type { TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 import { systemTtsHost } from './systemTtsHost';
+import type { TtsSegmentOptions } from './systemTtsHost';
 import { SpeakableStream } from './streamingSpeakable';
 import {
   StreamingPlaybackQueue,
@@ -26,8 +27,8 @@ export interface StreamingVocalizerDeps {
   entry?: TtsEntryId;
   /** 单段失败回退（非流式路径） */
   fallback?: (text: string) => Promise<void> | void;
-  /** 待播片段上限 */
-  maxPendingSegments?: number;
+  /** 预合成下一段（消除在线引擎段间等待） */
+  prepare?: (text: string, options?: TtsSegmentOptions) => Promise<void>;
   /** 生成停顿后的排空时间（毫秒） */
   idleFlushMs?: number;
 }
@@ -57,11 +58,6 @@ export class StreamingVocalizer {
   constructor(deps: StreamingVocalizerDeps) {
     this.#queue = new StreamingPlaybackQueue(deps);
     this.#idleFlushMs = deps.idleFlushMs ?? DEFAULT_IDLE_FLUSH_MS;
-  }
-
-  /** 背压丢弃片段数 */
-  get droppedSegments(): number {
-    return this.#queue.droppedSegments;
   }
 
   /** 失败片段数 */
@@ -178,4 +174,10 @@ export const streamingVocalizer = new StreamingVocalizer({
   sink: systemSink,
   entry: 'readAloud',
   fallback: (text) => systemTtsHost.speak(text, 0, { entry: 'readAloud' }),
+  // info 双缓冲：播放当前段期间预合成下一段，消除在线引擎段间「等合成」静默
+  // info 宿主未提供预取能力（如测试替身/旧宿主）时直接跳过，播放仍走正常合成路径
+  prepare: (text, options) =>
+    typeof systemTtsHost.prepare === 'function'
+      ? systemTtsHost.prepare(text, options)
+      : Promise.resolve(),
 });

@@ -1,15 +1,14 @@
 /**
  * TTS 流式播放队列
  *
- * 口径：片段严格串行；新流清空旧流与既有播放；支持跳过、清空、让位与恢复；
- * 待播片段有上限，超限丢弃最旧片段；单段失败回退非流式路径且不阻断后续。
+ * 口径：片段严格串行；全量保留不丢句（句级文本开销可忽略，慢消费只表现为缓冲增长）；
+ * 新流清空旧流与既有播放；支持跳过、清空、让位与恢复；单段失败回退非流式路径且不阻断后续。
  */
 
 import type { TtsEntryId } from '../../../../../shared/ide/voiceTtsSettings';
 import type { TtsSegmentOptions } from './systemTtsHost';
 import {
   normalizeDuckGain,
-  normalizeMaxPendingSegments,
   runPlaybackFallback,
   stopPlaybackSink,
 } from './streamingPlaybackQueueSupport';
@@ -31,8 +30,11 @@ export interface StreamingPlaybackQueueDeps {
   entry?: TtsEntryId;
   /** 单段失败回退（非流式路径） */
   fallback?: (text: string) => Promise<void> | void;
-  /** 待播片段上限 */
-  maxPendingSegments?: number;
+  /**
+   * 预合成下一段（可选）：播放当前段期间后台准备下一段音频，
+   * 消除在线引擎「等下一个语音生成」造成的段间静默。
+   */
+  prepare?: (text: string, options?: TtsSegmentOptions) => Promise<void>;
 }
 /** 开始流参数 */
 export interface BeginQueueOptions {
@@ -49,8 +51,10 @@ export class StreamingPlaybackQueue {
   #entry: TtsEntryId;
   /** 单段失败回退 */
   #fallback: ((text: string) => Promise<void> | void) | undefined;
-  /** 待播片段上限 */
-  #maxPending: number;
+  /** 预合成下一段（可选） */
+  #prepare: ((text: string, options?: TtsSegmentOptions) => Promise<void>) | undefined;
+  /** 已发出的预合成任务（按文本去重，避免同一段重复预取） */
+  #preparing = new Map<string, Promise<void>>();
   /** 待播片段队列 */
   #pending: string[] = [];
   /** 当前播放段 */
@@ -67,8 +71,6 @@ export class StreamingPlaybackQueue {
   #gain = 1;
   /** 输入是否已结束 */
   #inputClosed = false;
-  /** 因背压丢弃的片段数 */
-  #dropped = 0;
   /** 失败片段数 */
   #failed = 0;
   /** 排空完成器 */
@@ -78,12 +80,7 @@ export class StreamingPlaybackQueue {
     this.#defaultEntry = deps.entry ?? 'readAloud';
     this.#entry = this.#defaultEntry;
     this.#fallback = deps.fallback;
-    // info 上限至少保留一段，避免非法配置把新片段也全部丢弃
-    this.#maxPending = normalizeMaxPendingSegments(deps.maxPendingSegments);
-  }
-  /** 背压丢弃片段数 */
-  get droppedSegments(): number {
-    return this.#dropped;
+    this.#prepare = deps.prepare;
   }
   /** 失败片段数 */
   get failedSegments(): number {
@@ -116,11 +113,10 @@ export class StreamingPlaybackQueue {
     }
     this.#ducked = false;
     this.#inputClosed = false;
-    this.#dropped = 0;
     this.#failed = 0;
     this.#resetDone();
   }
-  /** 追加就绪片段并按上限丢弃最旧片段 */
+  /** 追加就绪片段（全量保留，不丢弃） */
   enqueue(segments: string[]): void {
     if (segments.length === 0) {
       return;
@@ -128,10 +124,9 @@ export class StreamingPlaybackQueue {
     for (const segment of segments) {
       this.#pending.push(segment);
     }
-    while (this.#pending.length > this.#maxPending) {
-      this.#pending.shift();
-      this.#dropped += 1;
-    }
+    // info 每次入队都预取队首：空闲时缩短首声；播放中则让新到达的下一段立即开始合成，
+    // info 使当前段播放结束时下一段音频已就绪（在线引擎段间静默的根因）
+    this.#prefetchHead();
     this.#drain();
   }
   /** 标记输入结束，返回全部播完的 Promise */
@@ -203,6 +198,9 @@ export class StreamingPlaybackQueue {
         }
         this.#current = text;
         this.#cancelCurrent = false;
+        // info 双缓冲关键点：开始播放当前段的同时，后台合成下一段，
+        // info 使下一段在播放结束时已就绪，消除在线引擎段间「等合成」的静默
+        this.#prefetchHead();
         try {
           await this.#sink.speak(text, { entry: this.#entry, awaitCompletion: true });
         } catch {
@@ -230,6 +228,27 @@ export class StreamingPlaybackQueue {
         }
       }
     }
+  }
+
+  /** 预合成队首片段（去重；失败静默，播放时仍有正常合成兜底） */
+  #prefetchHead(): void {
+    const prepare = this.#prepare;
+    if (!prepare) {
+      return;
+    }
+    const head = this.#pending[0];
+    // info 正在播放的片段无需再预取，避免重复合成当前段
+    if (!head || head === this.#current || this.#preparing.has(head)) {
+      return;
+    }
+    const task = prepare(head, { entry: this.#entry, awaitCompletion: true })
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.#preparing.get(head) === task) {
+          this.#preparing.delete(head);
+        }
+      });
+    this.#preparing.set(head, task);
   }
   /** 应用播放增益（宿主不支持时保持原音量） */
   #applyGain(gain: number): void {

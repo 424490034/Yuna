@@ -72,18 +72,21 @@ function toErrorMessage(error: unknown): string {
 /** 单段朗读最大字符数（受 Windows 环境块上限约束，留足余量） */
 const SPEECH_CHUNK_MAX_CHARS = 400;
 
+/** 单段朗读最短字符数（短于此值的相邻片段合并，避免逐行碎片化朗读） */
+const SPEECH_CHUNK_MIN_CHARS = 24;
+
 /**
- * 将长文本切分为可朗读片段（优先按行与句末标点，兜底硬切）
+ * 将长文本切分为可朗读片段（优先按行与句末标点，短行合并，兜底硬切）
  * @param text 原始文本
  * @returns 片段数组（保持原顺序）
  */
 export function splitSpeechChunks(text: string): string[] {
-  const chunks: string[] = [];
+  const raw: string[] = [];
   /** 追加非空片段 */
   const push = (piece: string): void => {
     const value = piece.trim();
     if (value) {
-      chunks.push(value);
+      raw.push(value);
     }
   };
   for (const line of text.split(/\r?\n/)) {
@@ -108,6 +111,20 @@ export function splitSpeechChunks(text: string): string[] {
       rest = rest.slice(size);
     }
     push(rest);
+  }
+  // info 短片段向后合并：Markdown 列表/标题等短行原样入队会被逐段合成播放，
+  // info 每段都要独立一次合成往返，听感上只剩开头一两个字；合并到最短长度后再产出
+  const chunks: string[] = [];
+  let merged = '';
+  for (const piece of raw) {
+    merged = merged ? `${merged} ${piece}` : piece;
+    if (merged.length >= SPEECH_CHUNK_MIN_CHARS) {
+      chunks.push(merged);
+      merged = '';
+    }
+  }
+  if (merged) {
+    chunks.push(merged);
   }
   return chunks;
 }

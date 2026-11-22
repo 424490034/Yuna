@@ -15,6 +15,8 @@ interface VoiceStageProps {
   speaking: boolean;
   /** 麦克风音量镜像 ref（每帧覆盖写入 0~1；rAF 读取驱动感应条） */
   volumeRef?: React.MutableRefObject<number>;
+  /** 主对话 agent 工具调用中（状态条显示「正在查询…」） */
+  agentWorking?: boolean;
 }
 
 /** 音量条平滑系数（帧间上冲直取、下落指数衰减，兼顾响应速度与视觉柔和） */
@@ -23,7 +25,7 @@ const VOLUME_SMOOTH_DOWN = 0.82;
 const VOLUME_GAIN = 2.4;
 
 /** 空态舞台组件 */
-export function VoiceStage({ phase, speaking, volumeRef }: VoiceStageProps) {
+export function VoiceStage({ phase, speaking, volumeRef, agentWorking }: VoiceStageProps) {
   const { t } = useI18n();
   /** 音量条元素引用（rAF 直接写 CSS 变量，不走 React 状态避免重渲染风暴） */
   const meterRef = useRef<HTMLDivElement | null>(null);
@@ -49,9 +51,14 @@ export function VoiceStage({ phase, speaking, volumeRef }: VoiceStageProps) {
     };
   }, [volumeRef]);
 
-  /** 状态文案：收音中 → 正在听；AI 播报 → 打断提示；默认 → 请说，我在听 */
-  const statusText =
-    phase === 'finalizing' ? t('vc.hearing') : phase === 'agent-speaking' ? t('vc.canInterrupt') : t('vc.listening');
+  /** 状态文案：工具调用中 → 正在查询；收音中 → 正在听；AI 播报 → 打断提示；默认 → 请说，我在听 */
+  const statusText = agentWorking
+    ? t('vc.agentWorking')
+    : phase === 'finalizing'
+      ? t('vc.hearing')
+      : phase === 'agent-speaking'
+        ? t('vc.canInterrupt')
+        : t('vc.listening');
   return (
     <div className="ref-vc-stage">
       <ParticleSphere active={speaking} />

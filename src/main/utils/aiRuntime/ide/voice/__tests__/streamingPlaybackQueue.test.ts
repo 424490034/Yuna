@@ -1,5 +1,5 @@
 /**
- * 流式播放队列测试：背压丢最旧、失败回退、停止清空与宿主异常兜底
+ * 流式播放队列测试：全量保留不丢句、失败回退、停止清空与宿主异常兜底
  *
  * @jest-environment node
  */
@@ -40,24 +40,29 @@ function createControlledSink() {
 }
 
 describe('StreamingPlaybackQueue', () => {
-  it('待播片段超过上限时丢弃最旧片段并保留最新', async () => {
+  it('待播片段堆积时全量保留并按序播放，不丢弃任何片段', async () => {
     const { sink, calls } = createAutoSink();
-    const queue = new StreamingPlaybackQueue({ sink, maxPendingSegments: 2 });
+    const queue = new StreamingPlaybackQueue({ sink });
     queue.begin();
-    queue.enqueue(['第一段', '第二段', '第三段', '第四段']);
+    const texts = ['第一段', '第二段', '第三段', '第四段', '第五段'];
+    queue.enqueue(texts);
+    // info 首段已进入播放位，其余仍在缓冲
+    expect(queue.pendingCount).toBe(texts.length - 1);
     await queue.seal();
-    expect(calls).toEqual(['第三段', '第四段']);
-    expect(queue.droppedSegments).toBe(2);
+    expect(calls).toEqual(texts);
   });
 
-  it('上限非法时至少保留一段', async () => {
+  it('长回复场景前段不被丢弃（朗读完整）', async () => {
     const { sink, calls } = createAutoSink();
-    const queue = new StreamingPlaybackQueue({ sink, maxPendingSegments: 0 });
+    const queue = new StreamingPlaybackQueue({ sink });
     queue.begin();
-    queue.enqueue(['第一段', '第二段']);
+    // info 模拟生成侧快速流入 30 句、播放侧逐句慢速消费
+    const texts = Array.from({ length: 30 }, (_, index) => `这是第 ${index + 1} 句话的内容，用于验证不丢句。`);
+    for (const text of texts) {
+      queue.enqueue([text]);
+    }
     await queue.seal();
-    expect(calls).toEqual(['第二段']);
-    expect(queue.droppedSegments).toBe(1);
+    expect(calls).toEqual(texts);
   });
 
   it('单段失败回退非流式路径并继续后续片段', async () => {
