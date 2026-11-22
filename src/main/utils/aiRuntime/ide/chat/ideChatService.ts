@@ -1802,6 +1802,8 @@ import { lookupSetting } from '../settings/settingsRegistryCore';
  * 门决策超时（毫秒）：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟。
  * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
  */
+let threadModelOverrideReader: ((threadId: string) => string | undefined) | undefined;
+
 const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
 
 /**
@@ -18375,6 +18377,7 @@ function resolveIdeAuxiliaryServiceKind(role: IdeAuxiliaryRole): IdeAuxiliarySer
   return role === 'judge' || role === 'advisor' ? 'judge' : 'auxiliary';
 }
 
+
 /** 解析当前会话 provider（辅助请求限定当前 provider 时的比较基准；解析失败返回 undefined） */
 function resolveIdeAuxiliarySessionProvider(threadId?: string): string | undefined {
   // info 优先使用线程当前选择模型；读取器未注册时回落默认模型解析链
@@ -18423,8 +18426,6 @@ function readIdeThinkingSettingRawValue(entryId: string): unknown {
 /** 线程级智能体小模型覆盖（轮次内生效；辅助场景优先使用 agent.smallModelRef） */
 const threadAgentSmallModelRefs = new Map<string, string>();
 
-/** 线程当前模型覆盖读取器（由会话 RPC 注册；供辅助策略解析当前 provider） */
-let threadModelOverrideReader: ((threadId: string) => string | undefined) | undefined;
 
 /**
  * 注册线程模型覆盖读取器（传 null 注销）。

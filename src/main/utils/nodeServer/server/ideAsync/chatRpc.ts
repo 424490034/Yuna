@@ -2746,6 +2746,9 @@ function registerContextNotesStoreHost(): void {
 function ensureHistoryProviderWired(): void {
   if (historyProviderWired) return;
   historyProviderWired = true;
+  installChatRpcRegistrationSinks();
+  installChatRpcSubAgentSinks();
+  registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
   ensureIrcWired();
   ensureMemoryWired();
   registerContextNotesStoreHost();
@@ -2992,7 +2995,6 @@ export function readIdeThreadModelOverride(threadId: string): string {
 }
 
 // info 辅助服务策略按「当前会话 provider」判定：把线程模型覆盖读取器注册给解析链
-registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
 
 /** 读取线程的 xd 挂载 notice 历史（resume 重播种源；无记录返回空数组） */
 export function readXdevMountNotices(threadId: string): string[] {
@@ -3287,47 +3289,50 @@ function refreshThreadPendingGateRecords(threadId: string, partialTurn: string):
 }
 
 // info 审批记录落盘宿主（模块初始化一次；审批链事件按线程写入会话 JSONL）
-installToolApprovalRecordHost({
-  resolveContext: (threadId) => sessionStoreContext(threadId),
-  enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
-});
-
-// info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
-setPendingGateSink({
-  add: addPendingGateRecord,
-  remove: removePendingGateRecord,
-  refresh: refreshThreadPendingGateRecords,
-});
-
-// info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
-// info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
-setAbortReconcileSink((threadId) => {
-  finishAgentSessionEntry(readThreadWin(threadId), threadId, {
-    outcome: 'aborted',
-    error: '主对话已中止（对账强制收敛）',
-    lastUserText: '',
-    lastAssistantText: '',
+function installChatRpcRegistrationSinks(): void {
+  installToolApprovalRecordHost({
+    resolveContext: (threadId) => sessionStoreContext(threadId),
+    enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
   });
-  // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
-  // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
-  scheduleQueueDrain(threadId);
-});
 
-// info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
-// threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
-registerIdentityMigrationSink((fromIdentity, toIdentity) => {
-  const snapshot = readSnapshot();
-  let migrated = 0;
-  for (const t of snapshot.threads) {
-    if (t.workspaceRoot === fromIdentity) {
-      t.workspaceRoot = toIdentity;
-      migrated += 1;
+  // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
+  setPendingGateSink({
+    add: addPendingGateRecord,
+    remove: removePendingGateRecord,
+    refresh: refreshThreadPendingGateRecords,
+  });
+
+  // info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
+  // info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
+  setAbortReconcileSink((threadId) => {
+    finishAgentSessionEntry(readThreadWin(threadId), threadId, {
+      outcome: 'aborted',
+      error: '主对话已中止（对账强制收敛）',
+      lastUserText: '',
+      lastAssistantText: '',
+    });
+    // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
+    // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
+    scheduleQueueDrain(threadId);
+  });
+
+  // info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
+  // threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
+  registerIdentityMigrationSink((fromIdentity, toIdentity) => {
+    const snapshot = readSnapshot();
+    let migrated = 0;
+    for (const t of snapshot.threads) {
+      if (t.workspaceRoot === fromIdentity) {
+        t.workspaceRoot = toIdentity;
+        migrated += 1;
+      }
     }
-  }
-  if (migrated > 0) {
-    writeSnapshot(snapshot);
-  }
-});
+    if (migrated > 0) {
+      writeSnapshot(snapshot);
+    }
+  });
+}
+
 
 /**
  * 恢复态门续跑分流（SP-1 两段式续跑）：
@@ -3442,79 +3447,82 @@ const subAgentTranscriptAppender = createTranscriptAppender(subAgentTranscriptRo
 });
 
 /** 注册轨迹 sink 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
-registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
-  // info 清段信号：live 三字段同时为空串 = 终态清空该 agent 段
-  // info（竞态防护：清段前先同步推送一次清段前的累积内容，再清段补推空态收敛）
-  const isClear =
-    patch.thinking === '' &&
-    patch.output === '' &&
-    patch.assistant === '';
-  if (isClear) {
-    const before = subAgentLiveStreams.get(threadId);
-    if (before && agentId in before) {
-      pushAgentSessionSync(yunaWinId, threadId);
+function installChatRpcSubAgentSinks(): void {
+  registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
+    // info 清段信号：live 三字段同时为空串 = 终态清空该 agent 段
+    // info（竞态防护：清段前先同步推送一次清段前的累积内容，再清段补推空态收敛）
+    const isClear =
+      patch.thinking === '' &&
+      patch.output === '' &&
+      patch.assistant === '';
+    if (isClear) {
+      const before = subAgentLiveStreams.get(threadId);
+      if (before && agentId in before) {
+        pushAgentSessionSync(yunaWinId, threadId);
+      }
+      // info 子代理任务终态：活跃子任务是齐活阻塞源，其完成此前没有出队触发点（队首会永久滞留），此处补触发
+      scheduleQueueDrain(threadId);
     }
-    // info 子代理任务终态：活跃子任务是齐活阻塞源，其完成此前没有出队触发点（队首会永久滞留），此处补触发
-    scheduleQueueDrain(threadId);
-  }
-  const byAgent = subAgentLiveStreams.get(threadId) ?? {};
-  const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
-  const next = {
-    thinking: isClear ? '' : current.thinking + (patch.thinking ?? ''),
-    output: isClear ? '' : current.output + (patch.output ?? ''),
-    assistant: isClear ? '' : current.assistant + (patch.assistant ?? ''),
-  };
-  subAgentLiveStreams.set(threadId, { ...byAgent, [agentId]: next });
-  if (patch.transcript) {
-    subAgentTranscriptAppender(threadId, agentId, patch.transcript);
-  }
-  scheduleAgentSessionSync(yunaWinId, threadId);
-});
+    const byAgent = subAgentLiveStreams.get(threadId) ?? {};
+    const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
+    const next = {
+      thinking: isClear ? '' : current.thinking + (patch.thinking ?? ''),
+      output: isClear ? '' : current.output + (patch.output ?? ''),
+      assistant: isClear ? '' : current.assistant + (patch.assistant ?? ''),
+    };
+    subAgentLiveStreams.set(threadId, { ...byAgent, [agentId]: next });
+    if (patch.transcript) {
+      subAgentTranscriptAppender(threadId, agentId, patch.transcript);
+    }
+    scheduleAgentSessionSync(yunaWinId, threadId);
+  });
 
-/** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
-registerSubAgentProgressSink((yunaWinId, threadId) => {
-  scheduleAgentSessionSync(yunaWinId, threadId);
-});
+  /** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
+  registerSubAgentProgressSink((yunaWinId, threadId) => {
+    scheduleAgentSessionSync(yunaWinId, threadId);
+  });
 
-/**
- * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
- * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
- */
-registerTaskStepsProgressStore({
-  read: async (threadId) => {
-    const ctx = sessionStoreContext(threadId);
-    if (!ctx) {
-      return undefined;
-    }
-    const file = sessionFilePath({
-      root: ctx.root,
-      workspaceKey: ctx.meta.workspaceKey,
-      threadId,
-    });
-    const entries = await readSessionEntries(file);
-    return readTaskStepProgress(buildBranch(entries));
-  },
-  write: (threadId, progress) => {
-    const ctx = sessionStoreContext(threadId);
-    if (!ctx) {
-      return;
-    }
-    void enqueueJsonlWrite(threadId, () =>
-      appendCustomEntry({
+  /**
+   * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
+   * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
+   */
+  registerTaskStepsProgressStore({
+    read: async (threadId) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return undefined;
+      }
+      const file = sessionFilePath({
         root: ctx.root,
-        meta: ctx.meta,
+        workspaceKey: ctx.meta.workspaceKey,
         threadId,
-        data: {
-          type: TASK_STEPS_PROGRESS_TYPE,
-          version: TASK_STEPS_PROGRESS_VERSION,
-          prompts: [...progress.prompts],
-          sent: progress.sent,
-          sentStepIds: [...progress.sentStepIds],
-        },
-      }),
-    );
-  },
-});
+      });
+      const entries = await readSessionEntries(file);
+      return readTaskStepProgress(buildBranch(entries));
+    },
+    write: (threadId, progress) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return;
+      }
+      void enqueueJsonlWrite(threadId, () =>
+        appendCustomEntry({
+          root: ctx.root,
+          meta: ctx.meta,
+          threadId,
+          data: {
+            type: TASK_STEPS_PROGRESS_TYPE,
+            version: TASK_STEPS_PROGRESS_VERSION,
+            prompts: [...progress.prompts],
+            sent: progress.sent,
+            sentStepIds: [...progress.sentStepIds],
+          },
+        }),
+      );
+    },
+  });
+}
+
 
 /**
  * 为会话快照注入子 agent 条目（推送与拉取路径共用；与多 agent 字典语义一致）

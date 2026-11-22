@@ -18,7 +18,7 @@ const WECHAT_STATE_DIR = join(OPENCLAW_DIR, 'openclaw-weixin');
 const WECHAT_ACCOUNT_INDEX_FILE = join(WECHAT_STATE_DIR, 'accounts.json');
 const WECHAT_ACCOUNTS_DIR = join(WECHAT_STATE_DIR, 'accounts');
 // rolldown 打包 CJS 时会把 import.meta.url 求值为 undefined，改用 __filename 作为等价解析基准
-const require = createRequire(__filename);
+const localRequire = createRequire(__filename);
 
 type QrCodeMatrix = {
   addData(input: string): void;
@@ -48,8 +48,8 @@ function getQrRenderDeps(): QrRenderDeps {
   const qrCodeModulePath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/index.js');
   const qrErrorCorrectLevelPath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js');
   qrRenderDeps = {
-    QRCode: require(qrCodeModulePath),
-    QRErrorCorrectLevel: require(qrErrorCorrectLevelPath),
+    QRCode: localRequire(qrCodeModulePath),
+    QRErrorCorrectLevel: localRequire(qrErrorCorrectLevelPath),
   };
   return qrRenderDeps;
 }

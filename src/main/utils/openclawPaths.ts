@@ -8,7 +8,7 @@ import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'fs';
 
 // rolldown 打包 CJS 时会把 import.meta.url 求值为 undefined，改用 __filename 作为等价解析基准
-const require = createRequire(__filename);
+const localRequire = createRequire(__filename);
 
 type ElectronAppLike = Pick<
   typeof import('electron').app,
@@ -17,7 +17,7 @@ type ElectronAppLike = Pick<
 
 function getElectronApp(): ElectronAppLike {
   if (process.versions?.electron) {
-    return (require('electron') as typeof import('electron')).app;
+    return (localRequire('electron') as typeof import('electron')).app;
   }
 
   const fallbackUserData =

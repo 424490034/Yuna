@@ -7,7 +7,6 @@ import WindowClass from '../../../nodeServer/mainWindow';
 import { IpcMainKey } from '../../../../consts';
 import { ProjectEventTrack } from '../../../nodeServer/store/eventTrack/project';
 import { EventTrackActionTypes } from '../../../nodeServer/types/eventTrack/projectEventTrack';
-import { openTerminalIntegrationWin } from '../../../routerWin/terminalIntegration/win';
 import type { AnyAgentTool } from '../_shared/toolTypes';
 
 // info openProjectTerminal 工具参数定义
@@ -34,6 +33,10 @@ export const openProjectTerminal: AnyAgentTool<OpenProjectTerminalParams> = {
     const { projectId, order, title } = params;
 
     try {
+      // info 终端窗口模块会静态引用 main（PreloadPath）；按需加载避免工具模块把主入口带入单测依赖图
+      const { openTerminalIntegrationWin } = await import(
+        '../../../routerWin/terminalIntegration/win'
+      );
       const detail = await BasicsProject.get(projectId);
       if (!detail) {
         return `未找到ID为 ${projectId} 的项目`;
