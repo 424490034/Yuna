@@ -3,6 +3,7 @@
  */
 import type { IdeUsageEvent } from '../usageStatsService';
 import {
+  TITLE_SIDE_CHANNEL_CATEGORY,
   TITLE_USAGE_PURPOSE,
   buildTitleUsageEvent,
   buildTitleUsageKey,
@@ -34,6 +35,10 @@ function makeInput(overrides: Partial<Parameters<typeof buildTitleUsageEvent>[0]
 describe('titleUsageCore', () => {
   beforeEach(() => {
     resetTitleUsageLedgerForTest();
+  });
+
+  it('标题用途归入 side channel 类别 title', () => {
+    expect(TITLE_SIDE_CHANNEL_CATEGORY).toBe('title');
   });
 
   it('标题调用按 purpose=title 归因并携带会话与模型', () => {

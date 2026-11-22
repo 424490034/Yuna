@@ -34,6 +34,16 @@ import {
   type UsageRollupState,
   type UsageRangeRead,
 } from '../stats/usageRollupStore';
+// info 持久用量账本：文件存储模式下按调用逐条追加，支持按模型/用途聚合查询
+import {
+  appendUsageJournalRecord,
+  clearUsageJournal,
+  flushUsageJournal,
+  readUsageJournalAggregate,
+  usageJournalFileOf,
+} from '../stats/usageJournalService';
+import type { UsageJournalRecord } from '../stats/usageJournalCore';
+import type { UsageJournalAggregate } from '../stats/usageJournalAggregate';
 // info 逐轮上下文/缓存指标：与压缩侧共用同一构造与聚合口径（回读不重算）
 import {
   aggregateTurnContextMetrics,
@@ -59,6 +69,8 @@ export interface IdeUsageEvent {
   modelId: string;
   /** 运行时 provider key（与模型计价配置的 providerId 同源；旧事件可缺省） */
   providerId?: string;
+  /** 模型 api 名（判定类模型识别用；旧事件可缺省） */
+  api?: string;
   /** 会话线程 id（逐会话缓存效果聚合键；warm 事件为 cache-warm 目的标记） */
   threadId?: string;
   input?: number;
@@ -134,6 +146,28 @@ function toRollupEvent(event: IdeUsageEvent): UsageEventFacts {
     // info 带错误信息的事件计入 rollup 失败数（成功事件无该字段，口径与既有保持一致）
     failed: Boolean(event.errorMessage),
   };
+}
+
+/** 用量事件 → 持久账本记录（按调用保留模型/用量/错误） */
+function toUsageJournalRecord(event: IdeUsageEvent): UsageJournalRecord {
+  const record: UsageJournalRecord = { at: event.at, modelId: event.modelId };
+  if (event.providerId) record.providerId = event.providerId;
+  if (event.api) record.api = event.api;
+  if (event.threadId) record.threadId = event.threadId;
+  if (event.purpose) record.purpose = event.purpose;
+  if (event.usageKey) {
+    record.usageKey = event.usageKey;
+    record.callId = event.usageKey;
+  }
+  if (event.input !== undefined) record.input = event.input;
+  if (event.output !== undefined) record.output = event.output;
+  if (event.cacheRead !== undefined) record.cacheRead = event.cacheRead;
+  if (event.cacheWrite !== undefined) record.cacheWrite = event.cacheWrite;
+  if (event.errorMessage) {
+    record.failed = true;
+    record.errorMessage = event.errorMessage;
+  }
+  return record;
 }
 
 /** 读取用量统计设置（settings.usageStats；与 ideChatService readIdeUsageStatsSetting 同语义，避免反向依赖） */
@@ -490,7 +524,8 @@ export function readThreadTurnContextMetrics(
  * 带 usageKey 的事件按逻辑用量去重：同键重复提交（重试/补账重入）不再入账。
  */
 export function recordUsageEvent(event: IdeUsageEvent): void {
-  if (resolveStorageTarget().mode === 'disabled') {
+  const target = resolveStorageTarget();
+  if (target.mode === 'disabled') {
     return;
   }
   if (event.usageKey && !usageEventLedger.claim(event.usageKey)) {
@@ -505,6 +540,10 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   shape.rollupState = markRollupHourDirty(rollupStateOf(shape), event.at);
   pendingShape = shape;
   usagePersistCadence.schedule();
+  // info 文件存储模式：保留窗口内的事件按调用追加持久账本（fire-and-forget，失败不影响统计主链路）
+  if (target.mode === 'file' && event.at >= cutoff) {
+    appendUsageJournalRecord(usageJournalFileOf(target.file), toUsageJournalRecord(event));
+  }
   // info 用量数据变更：请求版本递增（节流合并后广播给渲染层）
   notifyUsageStatsChanged();
 }
@@ -653,10 +692,36 @@ export function clearIdeUsageStore(): void {
     } catch {
       /* 文件清理失败静默 */
     }
+    // info 账本与用量快照同目录：清空即一并删除（排队删除，避免在途追加残留）
+    void clearUsageJournal(usageJournalFileOf(target.file));
   }
 }
 
 /** 退出前强制落盘（before-quit 兜底：有未落盘脏数据时同步写入，防最近用量丢失） */
 export function flushIdeUsageStore(): void {
   usagePersistCadence.flushNow();
+}
+
+/**
+ * 等待持久账本写入完成（测试与退出前使用）
+ */
+export async function flushIdeUsageJournal(): Promise<void> {
+  const target = resolveStorageTarget();
+  if (target.mode === 'file') {
+    await flushUsageJournal(usageJournalFileOf(target.file));
+  }
+}
+
+/**
+ * 读取持久账本聚合（分模型/用途/side channel/本地日）。
+ * 仅文件存储模式可用；未配置 dataDir 时返回 null，沿用既有统计口径。
+ *
+ * @returns 聚合结果或 null
+ */
+export async function readIdeUsageJournalAggregate(): Promise<UsageJournalAggregate | null> {
+  const target = resolveStorageTarget();
+  if (target.mode !== 'file') {
+    return null;
+  }
+  return readUsageJournalAggregate(usageJournalFileOf(target.file));
 }
