@@ -32,6 +32,9 @@ export interface IrcRecipientRef {
   needsRevive?: boolean;
 }
 
+// info 跨实例路由钩子：返回投递承诺表示远端目标；undefined 表示继续本地投递
+export type IrcRemoteRouter = (message: IrcMessage) => Promise<IrcDeliveryReceipt> | undefined;
+
 // info 投递目标适配（registry/lifecycle 注入；解耦总线与注册表）
 export interface IrcDeliveryTarget {
   // info 解析收件人可投递性（undefined=未知）
@@ -91,9 +94,17 @@ export class IrcBus {
   // info 投递目标（装配侧注入）
   private target: IrcDeliveryTarget | undefined;
 
+  // info 跨实例路由钩子（mesh 装配侧注入；缺省纯本地总线）
+  private remoteRouter: IrcRemoteRouter | undefined;
+
   // info 设置投递目标
   setDeliveryTarget(target: IrcDeliveryTarget | undefined): void {
     this.target = target;
+  }
+
+  // info 设置跨实例路由钩子（undefined 恢复纯本地总线）
+  setRemoteRouter(router: IrcRemoteRouter | undefined): void {
+    this.remoteRouter = router;
   }
 
   // info 取邮箱快照（副本）
@@ -159,11 +170,43 @@ export class IrcBus {
     return this.box.drain(agentId, filter);
   }
 
+  // info 询问跨实例路由：未接入或本地目标返回 undefined
+  private routeRemote(message: IrcMessage): Promise<IrcDeliveryReceipt> | undefined {
+    const router = this.remoteRouter;
+    if (!router) {
+      return undefined;
+    }
+    try {
+      return router(message);
+    } catch (error) {
+      // info 路由钩子异常不得拖垮本地总线
+      return Promise.resolve({
+        to: message.to,
+        outcome: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   // info 执行一次投递
   private async deliver(
     message: IrcMessage,
     opts?: { suppressRelay?: boolean },
   ): Promise<IrcDeliveryReceipt> {
+    // info 远端目标优先走 mesh；钩子只对已知远端地址返回承诺
+    const remote = this.routeRemote(message);
+    if (remote) {
+      try {
+        return await remote;
+      } catch (error) {
+        // info 远端路由异常转失败回执，避免拖垮本地总线调用方
+        return {
+          to: message.to,
+          outcome: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
     const target = this.target;
     if (!target) {
       return { to: message.to, outcome: 'failed', error: 'IRC 投递目标未注入。' };

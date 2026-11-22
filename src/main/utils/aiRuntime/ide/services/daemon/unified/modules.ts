@@ -5,8 +5,9 @@
  * 会把注册表交给单位表，模块自身不再管理空闲与查找。
  */
 
+import { agentMeshModule } from '../../../irc/meshAgentsModuleCore';
 import { speechDaemonModule } from '../../../voice/speechDaemonModule';
 import type { DaemonModule } from './module';
 
-/** 内建模块（后续专项按契约追加） */
-export const DAEMON_MODULES: readonly DaemonModule[] = [speechDaemonModule];
+/** 内建模块（按需按字母追加） */
+export const DAEMON_MODULES: readonly DaemonModule[] = [agentMeshModule, speechDaemonModule];
