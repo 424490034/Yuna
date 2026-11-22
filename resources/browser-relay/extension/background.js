@@ -8,6 +8,11 @@ importScripts(
   'worker/calls.js',
   'worker/capture.js',
   'worker/schedules.js',
+  'worker/overlay-host.js',
+  'worker/teach.js',
+  'worker/side-panel.js',
+  'worker/content-bridge.js',
+  'worker/panel-handlers.js',
   'worker/relay-rpc.js',
   'worker/relay-events.js',
   'worker/relay.js',
@@ -33,6 +38,21 @@ let relayStatus = { connected: false, mode: 'none', extensionVersion: OMP_INSTAL
 
 /** 是否已完成初始化 */
 let initialized = false;
+
+/** 教学录制汇聚器 */
+const teachCollector = globalThis.YunaRelay.teach.collector.createTeachCollector({
+  now: function () {
+    return Date.now();
+  },
+  capture: async function (tabId) {
+    try {
+      const capture = await globalThis.YunaRelay.capture.captureTab(tabId, { mode: 'viewport' });
+      return capture && capture.image ? capture.image : null;
+    } catch (error) {
+      return null;
+    }
+  },
+});
 
 /**
  * 广播事件到全部 side panel
@@ -87,34 +107,14 @@ async function readActiveTab(windowId) {
   };
 }
 
-/**
- * 处理 side panel 请求
- * @param {object} request 请求
- * @returns {Promise<unknown>} 结果
- */
-async function handlePanelRequest(request) {
-  if (!request || typeof request.op !== 'string') {
-    throw new Error('请求格式不合法');
-  }
-  switch (request.op) {
-    case 'relayStatus':
-      return relayStatus;
-    case 'tabs':
-      return await globalThis.YunaRelay.tabs.listTabSnapshots();
-    case 'activeTab':
-      return await readActiveTab(request.windowId);
-    case 'activateTab':
-      await globalThis.YunaRelay.tabs.focusTab(request.tabId);
-      return null;
-    case 'capture':
-      return await globalThis.YunaRelay.capture.captureTab(request.tabId, request);
-    case 'reload':
-      chrome.runtime.reload();
-      return null;
-    default:
-      throw new Error('不支持的请求: ' + request.op);
-  }
-}
+/** 侧边栏请求处理器 */
+const handlePanelRequest = globalThis.YunaRelay.panelHandlers.createPanelRequestHandler({
+  getRelayStatus: function () {
+    return relayStatus;
+  },
+  readActiveTab: readActiveTab,
+  teachCollector: teachCollector,
+});
 
 /**
  * 安装 side panel 端口服务
@@ -200,49 +200,6 @@ function installScheduledJobs() {
 }
 
 /**
- * 打开指定窗口的侧边栏
- * @param {number} windowId 窗口 id
- */
-function openSidePanel(windowId) {
-  if (!chrome.sidePanel || typeof chrome.sidePanel.open !== 'function') {
-    return;
-  }
-  chrome.sidePanel.open({ windowId: windowId }).catch(function (error) {
-    console.error('打开侧边栏失败:', error);
-  });
-}
-
-/**
- * 安装侧边栏入口
- */
-function installSidePanelEntry() {
-  if (!chrome.sidePanel) {
-    return;
-  }
-  chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch(function (error) {
-      console.error('设置侧边栏行为失败:', error);
-    });
-  chrome.action.onClicked.addListener(function (tab) {
-    if (tab && typeof tab.windowId === 'number') {
-      openSidePanel(tab.windowId);
-    }
-  });
-  chrome.commands.onCommand.addListener(function (command) {
-    if (command !== 'toggle-side-panel') {
-      return;
-    }
-    chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(function (tabs) {
-      const tab = tabs[0];
-      if (tab && typeof tab.windowId === 'number') {
-        openSidePanel(tab.windowId);
-      }
-    });
-  });
-}
-
-/**
  * 启动中继连接
  */
 function startRelay() {
@@ -266,8 +223,16 @@ function initialize() {
     return;
   }
   initialized = true;
-  installSidePanelEntry();
+  globalThis.YunaRelay.sidePanel.installSidePanelEntry({
+    isOpen: function (windowId) {
+      return false;
+    },
+  });
   installPanelHub();
+  globalThis.YunaRelay.contentBridge.installContentBridge({
+    broadcastPanelEvent: broadcastPanelEvent,
+    teachCollector: teachCollector,
+  });
   globalThis.YunaRelay.relayEvents.installRelayEvents(emitRelayEvent);
   installScheduledJobs();
   startRelay();

@@ -11,11 +11,19 @@
   var PANEL_PORT = 'yuna-panel';
   /** 能力协议版本 */
   var PROTOCOL = {
-    panel: 1,
-    overlay: 1,
+    panel: 2,
+    overlay: 2,
     downloads: 1,
     reload: 1,
     discardedTabs: 1,
+    teach: 1,
+  };
+
+  /** 侧边栏本地存储键 */
+  var PANEL_STORAGE = {
+    state: 'yuna.panel.state',
+    models: 'yuna.panel.models',
+    teachSteps: 'yuna.panel.teachSteps',
   };
 
   /** 判断是否为普通对象 */
@@ -84,6 +92,7 @@
     LEGACY_RELAY_PORT: LEGACY_RELAY_PORT,
     PANEL_PORT: PANEL_PORT,
     PROTOCOL: PROTOCOL,
+    PANEL_STORAGE: PANEL_STORAGE,
     isRecord: isRecord,
     errorMessage: errorMessage,
     parseLine: parseLine,

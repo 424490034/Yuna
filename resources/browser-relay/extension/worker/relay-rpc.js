@@ -50,11 +50,7 @@
       case 'findDownload':
         return null;
       case 'overlay':
-        await chrome.tabs.sendMessage(
-          request.tabId,
-          { omp: 'overlay', op: request.action },
-          { frameId: 0 },
-        );
+        await root.YunaRelay.overlayHost.command(request.tabId, { omp: 'overlay', op: request.action });
         return {};
       default:
         throw new Error('不支持的 RPC: ' + String(request.op));

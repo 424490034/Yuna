@@ -1,34 +1,24 @@
-// info Yuna 浏览器中继侧边栏脚本：连接后台服务，展示中继状态与标签并触发截图
-// info 所有请求都带编号与超时，避免后台无响应时界面永久等待
+// info Yuna 侧边栏控制器：连接后台、维护会话状态并绑定视图动作
+// info 请求带编号与超时，状态变化自动持久化到 chrome.storage.local
 (function () {
   'use strict';
 
-  /** side panel 端口名 */
-  var PANEL_PORT = 'yuna-panel';
+  var api = globalThis.YunaRelay;
+  var view = api.panel.view;
+  var store = api.panel.session.createPanelStore({});
+  var transcript = api.panel.transcript;
+  var modelPicker = api.panel.modelPicker;
+  var state = { chips: [], teachSteps: [], recording: false };
+
   /** 请求超时（毫秒） */
   var REQUEST_TIMEOUT_MS = 15000;
-
   var port = null;
   var nextRequestId = 1;
   var pending = new Map();
-
-  /** 读取元素 */
-  function byId(id) {
-    return document.getElementById(id);
-  }
-
-  /** 显示错误 */
-  function showError(message) {
-    var element = byId('relay-error');
-    if (!element) {
-      return;
-    }
-    element.textContent = message;
-    element.hidden = message.length === 0;
-  }
+  var saveTimer = null;
 
   /** 发送请求 */
-  function request(requestBody) {
+  function request(body) {
     return new Promise(function (resolve, reject) {
       if (!port) {
         reject(new Error('后台服务未连接'));
@@ -42,7 +32,7 @@
       }, REQUEST_TIMEOUT_MS);
       pending.set(id, { resolve: resolve, reject: reject, timer: timer });
       try {
-        port.postMessage({ kind: 'request', id: id, request: requestBody });
+        port.postMessage({ kind: 'request', id: id, request: body });
       } catch (error) {
         clearTimeout(timer);
         pending.delete(id);
@@ -51,100 +41,69 @@
     });
   }
 
-  /** 渲染连接状态 */
-  function renderStatus(status) {
-    var dot = byId('relay-dot');
-    var label = byId('relay-status');
-    if (dot) {
-      dot.classList.toggle('is-on', Boolean(status && status.connected));
+  /** 持久化状态 */
+  function scheduleSave() {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
     }
-    if (!label) {
-      return;
-    }
-    if (!status) {
-      label.textContent = '未知状态';
-      return;
-    }
-    var modeText = status.mode === 'native' ? '原生消息' : status.mode === 'legacy' ? '旧版 WebSocket' : '未连接';
-    var version = status.extensionVersion ? ' · 版本 ' + status.extensionVersion : '';
-    label.textContent = (status.connected ? '已连接' : '未连接') + ' · ' + modeText + version;
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      var payload = {};
+      payload[api.protocol.PANEL_STORAGE.state] = store.serialize();
+      chrome.storage.local.set(payload).catch(function () {});
+    }, 200);
   }
 
-  /** 渲染标签列表 */
-  function renderTabs(tabs) {
-    var list = byId('relay-tabs');
-    if (!list) {
+  /** 当前活动标签 */
+  async function activeTab() {
+    var current = await chrome.windows.getCurrent();
+    return await request({ op: 'activeTab', windowId: current.id });
+  }
+
+  /** 重新渲染 */
+  function render() {
+    var snapshot = store.getSnapshot();
+    view.renderSessions(snapshot);
+    view.renderTranscript(transcript.buildTranscript(snapshot.active ? snapshot.active.messages : []));
+    view.renderChips(state.chips);
+  }
+
+  /** 切换模型菜单 */
+  function toggleModelMenu() {
+    var menu = view.byId('relay-model-menu');
+    if (menu) {
+      menu.hidden = !menu.hidden;
+    }
+  }
+
+  /** 渲染模型菜单 */
+  function renderModelMenu() {
+    var menu = view.byId('relay-model-menu');
+    if (!menu) {
       return;
     }
-    list.textContent = '';
-    if (!Array.isArray(tabs) || tabs.length === 0) {
-      var empty = document.createElement('li');
-      empty.className = 'relay-status';
-      empty.textContent = '没有可显示的标签';
-      list.appendChild(empty);
-      return;
-    }
-    tabs.forEach(function (tab) {
-      var item = document.createElement('li');
-      var button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'relay-tab';
-      var title = document.createElement('span');
-      title.className = 'relay-tab-title';
-      title.textContent = tab.title || tab.url || '未命名标签';
-      var url = document.createElement('span');
-      url.className = 'relay-tab-url';
-      url.textContent = tab.url || '';
-      button.appendChild(title);
-      button.appendChild(url);
-      button.addEventListener('click', function () {
-        request({ op: 'activateTab', tabId: tab.tabId }).catch(function (error) {
-          showError(error.message);
-        });
-      });
-      item.appendChild(button);
-      list.appendChild(item);
+    var snapshot = store.getSnapshot();
+    var search = view.byId('relay-model-search');
+    var query = search && typeof search.value === 'string' ? search.value : '';
+    var models = modelPicker.filterModels(snapshot.models, query);
+    view.renderModels(menu, models, snapshot.modelKey, function (model) {
+      store.selectModel(model.key);
+      scheduleSave();
+      menu.hidden = true;
     });
   }
 
-  /** 刷新状态与标签 */
-  async function refresh() {
-    showError('');
+  /** 刷新标签列表 */
+  async function refreshTabs() {
     try {
-      var status = await request({ op: 'relayStatus' });
-      renderStatus(status);
       var tabs = await request({ op: 'tabs' });
-      renderTabs(tabs);
+      view.renderTabs(tabs, function (tab) {
+        request({ op: 'activateTab', tabId: tab.tabId }).catch(function (error) {
+          view.showError(error.message);
+        });
+      });
     } catch (error) {
-      showError(error.message);
-    }
-  }
-
-  /** 截取当前活动标签 */
-  async function captureActive() {
-    showError('');
-    try {
-      var current = await chrome.windows.getCurrent();
-      var active = await request({ op: 'activeTab', windowId: current.id });
-      if (!active) {
-        throw new Error('当前窗口没有活动标签');
-      }
-      var capture = await request({ op: 'capture', tabId: active.tabId, mode: 'viewport' });
-      if (!capture || !capture.image) {
-        throw new Error('截图失败');
-      }
-      var card = byId('relay-capture-card');
-      var image = byId('relay-capture-image');
-      var meta = byId('relay-capture-meta');
-      if (card && image) {
-        image.src = 'data:' + capture.image.mimeType + ';base64,' + capture.image.data;
-        card.hidden = false;
-      }
-      if (meta) {
-        meta.textContent = capture.width + ' x ' + capture.height + ' · ' + (capture.url || '');
-      }
-    } catch (error) {
-      showError(error.message);
+      view.showError(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -154,17 +113,20 @@
       return;
     }
     if (event.event === 'relay') {
-      renderStatus(event.status);
+      view.renderStatus(event.status);
       return;
     }
-    if (event.event === 'scheduledRun') {
-      showError('定时任务已触发: ' + String(event.shortcutId));
+    if (event.event === 'teachStep' && state.recording) {
+      state.teachSteps.push(event.step);
+      view.renderTeachSteps(state.teachSteps, actions.removeStep);
+      return;
     }
+    store.ingestEvent(event);
   }
 
   /** 连接后台端口 */
   function connect() {
-    port = chrome.runtime.connect({ name: PANEL_PORT });
+    port = chrome.runtime.connect({ name: api.protocol.PANEL_PORT });
     port.onMessage.addListener(function (message) {
       if (!message || typeof message !== 'object') {
         return;
@@ -194,39 +156,82 @@
         entry.reject(new Error('后台端口已断开'));
       });
       pending.clear();
-      showError('后台服务已断开，正在重连…');
+      view.showError('后台服务已断开，正在重连…');
       setTimeout(connect, 1500);
     });
     port.postMessage({ kind: 'hello' });
-    void refresh();
+    void refreshTabs();
   }
 
-  chrome.windows.getCurrent().then(function (current) {
-    if (typeof current.id === 'number') {
-      window.yunaWindowId = current.id;
+  /** 初始化状态与连接 */
+  async function initialize() {
+    var stored = await chrome.storage.local.get([
+      api.protocol.PANEL_STORAGE.state,
+      api.protocol.PANEL_STORAGE.models,
+    ]);
+    store.hydrate(stored[api.protocol.PANEL_STORAGE.state]);
+    var savedModels = modelPicker.normalizeModels(stored[api.protocol.PANEL_STORAGE.models]);
+    store.setModels(savedModels, store.getSnapshot().modelKey);
+    render();
+    store.subscribe(render);
+    store.subscribe(scheduleSave);
+    connect();
+    try {
+      var remote = await request({ op: 'models' });
+      var merged = modelPicker.normalizeModels(Array.isArray(remote) ? remote : []);
+      if (merged.length > 0) {
+        store.setModels(merged, store.getSnapshot().modelKey);
+        var patch = {};
+        patch[api.protocol.PANEL_STORAGE.models] = merged;
+        await chrome.storage.local.set(patch);
+      }
+    } catch (error) {
+      // 模型目录缺失时保留本地模型
     }
+  }
+
+  var actions = api.panel.actions.createActions({
+    view: view,
+    store: store,
+    composer: api.panel.composer,
+    tutorial: api.teach.tutorial,
+    request: request,
+    activeTab: activeTab,
+    refreshTabs: refreshTabs,
+    toggleModelMenu: toggleModelMenu,
+    state: state,
   });
 
-  var refreshButton = byId('relay-refresh');
-  if (refreshButton) {
-    refreshButton.addEventListener('click', function () {
-      void refresh();
-    });
-  }
-  var captureButton = byId('relay-capture');
-  if (captureButton) {
-    captureButton.addEventListener('click', function () {
-      void captureActive();
-    });
-  }
-  var reloadButton = byId('relay-reload');
-  if (reloadButton) {
-    reloadButton.addEventListener('click', function () {
-      request({ op: 'reload' }).catch(function () {
-        chrome.runtime.reload();
-      });
-    });
-  }
-
-  connect();
+  view.byId('relay-new-session').addEventListener('click', function () {
+    store.newSession();
+  });
+  view.byId('relay-session-select').addEventListener('change', function (event) {
+    store.selectSession(event.target.value);
+  });
+  view.byId('relay-model-button').addEventListener('click', function () {
+    renderModelMenu();
+    toggleModelMenu();
+  });
+  view.byId('relay-model-search').addEventListener('input', function () {
+    renderModelMenu();
+  });
+  view.byId('relay-add-tab').addEventListener('click', function () {
+    void actions.addTab();
+  });
+  view.byId('relay-capture').addEventListener('click', function () {
+    void actions.captureActive();
+  });
+  view.byId('relay-send').addEventListener('click', function () {
+    void actions.submit();
+  });
+  view.byId('relay-teach-start').addEventListener('click', function () {
+    void actions.startTeach();
+  });
+  view.byId('relay-teach-stop').addEventListener('click', function () {
+    void actions.stopTeach();
+  });
+  view.byId('relay-composer').addEventListener('input', function (event) {
+    store.setDraft(event.target.value);
+  });
+  void initialize();
 })();
