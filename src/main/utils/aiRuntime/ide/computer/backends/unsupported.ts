@@ -13,6 +13,7 @@ import type {
   DesktopOpenRequest,
   DesktopOpenResult,
   DesktopPlatform,
+  DesktopSkippedFeature,
   DesktopWindow,
 } from '../types';
 import type {
@@ -27,6 +28,7 @@ export interface UnsupportedBackendOptions {
   platform: DesktopPlatform;
   reason: string;
   hint: string;
+  skipped?: DesktopSkippedFeature[];
 }
 
 /** 未接入平台后端 */
@@ -43,10 +45,14 @@ export class UnsupportedDesktopBackend implements DesktopBackend {
   /** 可操作提示 */
   readonly #hint: string;
 
+  /** 明确跳过的能力项 */
+  readonly #skipped: DesktopSkippedFeature[] | undefined;
+
   constructor(options: UnsupportedBackendOptions) {
     this.platform = options.platform;
     this.#reason = options.reason;
     this.#hint = options.hint;
+    this.#skipped = options.skipped;
   }
 
   /** 返回真实不可用能力 */
@@ -54,6 +60,7 @@ export class UnsupportedDesktopBackend implements DesktopBackend {
     return unsupportedCapabilities(this.platform, new Date().toISOString(), {
       reason: this.#reason,
       hint: this.#hint,
+      ...(this.#skipped ? { skipped: this.#skipped } : {}),
     });
   }
 

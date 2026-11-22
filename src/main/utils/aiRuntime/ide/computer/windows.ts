@@ -6,6 +6,7 @@ import { DesktopError } from './errors';
 import { parsePowerShellJson, type PowerShellRunner } from './powershell';
 import { WINDOWS_SCRIPT, type RawWindowProbe } from './scripts/windows';
 import type { DesktopDisplay, DesktopWindow } from './types';
+import { applyWindowCoverage } from './windowCoverage';
 
 export type { RawWindowProbe } from './scripts/windows';
 
@@ -69,9 +70,10 @@ export function mapWindows(
       bounds,
       minimized: item.minimized === true,
       active: item.active === true,
+      onScreen: item.minimized === true ? false : true,
     });
   }
-  return windows;
+  return applyWindowCoverage(windows);
 }
 
 /** 真实读取窗口列表 */

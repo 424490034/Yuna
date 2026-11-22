@@ -66,6 +66,8 @@ export interface DesktopCapabilities {
   screenState: DesktopScreenState;
   controlPolicy: DesktopControlPolicy;
   hints: string[];
+  /** 明确跳过的能力及原因，未接入平台必须列出 */
+  skipped?: DesktopSkippedFeature[];
   probedAt: string;
 }
 
@@ -82,6 +84,18 @@ export interface DesktopWindow {
   bounds: DesktopRect;
   minimized: boolean;
   active: boolean;
+  /** 是否在屏幕上（最小化或位于其他空间时为 false），未知时省略 */
+  onScreen?: boolean;
+  /** 是否被前置窗口完全遮挡，未知时为 false */
+  covered?: boolean;
+}
+
+/** 无法读取或未接入的能力项 */
+export interface DesktopSkippedFeature {
+  /** 能力标识 */
+  feature: string;
+  /** 跳过原因 */
+  reason: string;
 }
 
 /** 运行中的应用（按进程聚合其窗口） */
