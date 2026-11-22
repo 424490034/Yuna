@@ -2,10 +2,11 @@
  * SettingsUsageLedgerCard 测试 — 周期查询、配置原因、空态与聚合表展示。
  */
 
+import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { aggregateUsageJournal } from '../../../../../../../../../../main/utils/aiRuntime/ide/stats/usageJournalAggregate';
-import { I18nProvider } from '../../../../i18n';
+import { I18nProvider, useI18n } from '../../../../i18n';
 import type { UseObservabilityRpcState } from '../../../../../../../../../src/hooks/useObservabilityRpc';
 import type { UsageJournalRangeData } from '../../../../../../../../../src/services/observabilityService';
 
@@ -59,11 +60,24 @@ function createState(
   };
 }
 
+/** 切换英文语言 */
+function SwitchToEnglish() {
+  const { setLocale } = useI18n();
+  React.useEffect(() => {
+    setLocale('en');
+  }, [setLocale]);
+  return null;
+}
+
 /** 渲染卡片 */
-function renderCard(state: UseObservabilityRpcState<UsageJournalRangeData>) {
+function renderCard(
+  state: UseObservabilityRpcState<UsageJournalRangeData>,
+  english = false,
+) {
   mockUseObservabilityRpc.mockReturnValue(state);
   return render(
     <I18nProvider>
+      {english ? <SwitchToEnglish /> : null}
       <SettingsUsageLedgerCard />
     </I18nProvider>,
   );
@@ -84,7 +98,7 @@ describe('SettingsUsageLedgerCard', () => {
     const run = jest.fn(async () => ({ ok: true as const, data: createData() }));
     renderCard(createState({ run }));
 
-    fireEvent.click(screen.getByRole('button', { name: '加载记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '加载用量账本记录' }));
 
     await waitFor(() =>
       expect(run).toHaveBeenCalledWith({
@@ -139,7 +153,7 @@ describe('SettingsUsageLedgerCard', () => {
 
   it('加载中禁用按钮并展示加载文案', () => {
     renderCard(createState({ loading: true }));
-    expect(screen.getByRole('button', { name: '加载中...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '正在加载记录' })).toBeDisabled();
   });
 
   it('聚合表包裹横向滚动容器且 KPI 使用三列布局', () => {
@@ -155,5 +169,44 @@ describe('SettingsUsageLedgerCard', () => {
     expect(
       container.querySelector('[data-testid="settings-usage-ledger-card"]'),
     ).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('周期切换为单选按钮组并标记 aria-pressed', () => {
+    renderCard(createState({ data: createData() }));
+
+    expect(screen.getByRole('group', { name: '统计周期' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本月' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '7天' }));
+    expect(screen.getByRole('button', { name: '7天' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: '本月' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+  });
+
+  it('聚合表具备可访问名称与列作用域', () => {
+    renderCard(createState({ data: createData() }));
+
+    expect(screen.getByRole('table', { name: '按模型' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: '按用途' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: '按 side channel' })).toBeInTheDocument();
+    for (const header of screen.getAllByRole('columnheader')) {
+      expect(header).toHaveAttribute('scope', 'col');
+    }
+  });
+
+  it('英文语言下渲染英文标题、表名与周期按钮', () => {
+    renderCard(createState({ data: createData() }), true);
+
+    expect(screen.getByText('Usage ledger range')).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'By model' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Statistics period' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'This month' })).toBeInTheDocument();
   });
 });

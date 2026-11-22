@@ -7,8 +7,10 @@
  * - 索引未追平时给出提示，不阻塞已有结果。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { Input } from 'antd';
+import type { InputRef } from 'antd';
 
 import { useI18n } from '../../i18n';
 import { useArchiveSearch, type ArchiveSearchOutput } from '../../apis/archiveSearch';
@@ -31,6 +33,8 @@ interface Props {
 export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
   const { t } = useI18n();
   const { run } = useArchiveSearch();
+  /** 搜索输入框引用 */
+  const inputRef = useRef<InputRef>(null);
 
   /** 检索词 */
   const [query, setQuery] = useState('');
@@ -50,6 +54,11 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
     setBusy(false);
     setError('');
     setResult(null);
+    /** 打开后把焦点落到搜索框，键盘用户可直接输入 */
+    const frame = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
   /** 执行检索 */
@@ -80,6 +89,17 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
       onClose();
     },
     [onClose, onSelectThread],
+  );
+
+  /** 弹窗内按 Esc 关闭，保证焦点在输入框时也可退出 */
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      }
+    },
+    [onClose],
   );
 
   /** 结果区内容 */
@@ -120,7 +140,12 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
             {t('archiveSearch.caughtUpPending')}
           </p>
         ) : null}
-        <ArchiveSearchResultList t={t} records={result.records} onSelect={handleSelect} />
+        <ArchiveSearchResultList
+          t={t}
+          records={result.records}
+          listLabel={t('archiveSearch.results')}
+          onSelect={handleSelect}
+        />
       </>
     );
   };
@@ -139,8 +164,9 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
       width={640}
       getContainer={getYunaRootPopupContainer}
     >
-      <div className="ref-archive-search">
+      <div className="ref-archive-search" onKeyDown={handleKeyDown}>
         <Input
+          ref={inputRef}
           allowClear
           value={query}
           disabled={busy}
@@ -149,7 +175,12 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
           onChange={(event) => setQuery(event.target.value)}
           onPressEnter={() => void handleSearch()}
         />
-        <div className="ref-archive-search-body" aria-busy={busy}>
+        <div
+          className="ref-archive-search-body"
+          role="region"
+          aria-busy={busy}
+          aria-label={t('archiveSearch.results')}
+        >
           {renderBody()}
         </div>
       </div>

@@ -77,8 +77,14 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
       className="ref-settings-agent-card"
       data-testid="settings-approval-records-card"
       aria-busy={loading}
+      aria-labelledby="settings-approval-records-title"
     >
-      <div className="ref-settings-agent-card-title">{t('settings.observability.approvalTitle')}</div>
+      <div
+        id="settings-approval-records-title"
+        className="ref-settings-agent-card-title"
+      >
+        {t('settings.observability.approvalTitle')}
+      </div>
       <p className="ref-settings-agent-card-desc">{t('settings.observability.approvalDesc')}</p>
 
       <label className="ref-settings-field" htmlFor="observability-approval-thread">
@@ -90,6 +96,11 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
           placeholder={t('settings.observability.threadIdPlaceholder')}
           value={threadId}
           onChange={(event) => setThreadId(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              void handleLoad();
+            }
+          }}
         />
       </label>
 
@@ -102,6 +113,11 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
           placeholder={t('settings.observability.toolNamePlaceholder')}
           value={toolName}
           onChange={(event) => setToolName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              void handleLoad();
+            }
+          }}
         />
       </label>
 
@@ -110,6 +126,11 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
           type="button"
           className="ref-settings-agent-new-btn"
           disabled={loadDisabled}
+          aria-label={
+            loading
+              ? t('settings.observability.loadingAria')
+              : t('settings.observability.approvalLoadAria')
+          }
           onClick={() => void handleLoad()}
         >
           {loading ? t('settings.observability.loading') : t('settings.observability.load')}
@@ -133,9 +154,17 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
       ) : null}
 
       {entries.length > 0 ? (
-        <div className="ref-settings-observability-list">
+        <div
+          className="ref-settings-observability-list"
+          role="list"
+          aria-label={t('settings.observability.approvalList')}
+        >
           {entries.map((entry) => (
-            <div key={entry.approvalId} className="ref-settings-observability-row">
+            <div
+              key={entry.approvalId}
+              className="ref-settings-observability-row"
+              role="listitem"
+            >
               <div className="ref-settings-observability-row-head">
                 <span className="ref-settings-observability-name" title={entry.toolName}>
                   {entry.toolName}
@@ -149,11 +178,11 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
                 {`${t('settings.observability.resolvedAt')}: ${formatTime(entry.resolvedAt, locale)}`}
               </div>
               {entry.reason ? (
-                <div className="ref-settings-observability-meta">
+                <div className="ref-settings-observability-meta" title={entry.reason}>
                   {`${t('settings.observability.reason')}: ${entry.reason}`}
                 </div>
               ) : null}
-              <div className="ref-settings-observability-meta">
+              <div className="ref-settings-observability-meta" title={entry.approvalId}>
                 {entry.approvalId}
                 {entry.stale ? ` · ${t('settings.observability.stale')}` : ''}
                 {entry.duplicateRequests + entry.duplicateResolutions > 0

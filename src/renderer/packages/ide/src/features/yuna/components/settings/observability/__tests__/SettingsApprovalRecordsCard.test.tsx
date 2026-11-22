@@ -2,9 +2,10 @@
  * SettingsApprovalRecordsCard 测试 — 回放查询、空态、错误态与条目展示。
  */
 
+import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { I18nProvider } from '../../../../i18n';
+import { I18nProvider, useI18n } from '../../../../i18n';
 import type { UseObservabilityRpcState } from '../../../../../../../../../src/hooks/useObservabilityRpc';
 import type { ApprovalReplayData } from '../../../../../../../../../src/services/observabilityService';
 import type { ToolApprovalReplayEntry } from '../../../../../../../../../../main/utils/aiRuntime/ide/session/toolApprovalRecordsCore';
@@ -51,14 +52,25 @@ function createState(
   };
 }
 
+/** 切换英文语言 */
+function SwitchToEnglish() {
+  const { setLocale } = useI18n();
+  React.useEffect(() => {
+    setLocale('en');
+  }, [setLocale]);
+  return null;
+}
+
 /** 渲染卡片 */
 function renderCard(
   state: UseObservabilityRpcState<ApprovalReplayData>,
   defaultThreadId = 't1',
+  english = false,
 ) {
   mockUseObservabilityRpc.mockReturnValue(state);
   return render(
     <I18nProvider>
+      {english ? <SwitchToEnglish /> : null}
       <SettingsApprovalRecordsCard defaultThreadId={defaultThreadId} />
     </I18nProvider>,
   );
@@ -77,7 +89,7 @@ describe('SettingsApprovalRecordsCard', () => {
 
   it('缺少线程 id 时禁用加载并提示', () => {
     renderCard(createState(), '');
-    expect(screen.getByRole('button', { name: '加载记录' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '加载审批记录' })).toBeDisabled();
     expect(screen.getByText('请先填写会话线程 id。')).toBeInTheDocument();
   });
 
@@ -88,7 +100,7 @@ describe('SettingsApprovalRecordsCard', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '工具名过滤' }), {
       target: { value: 'shell' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '加载记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '加载审批记录' }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith({ threadId: 't1', toolName: 'shell' }));
   });
@@ -126,7 +138,7 @@ describe('SettingsApprovalRecordsCard', () => {
 
   it('加载中禁用按钮并展示加载文案', () => {
     renderCard(createState({ loading: true }));
-    expect(screen.getByRole('button', { name: '加载中...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '正在加载记录' })).toBeDisabled();
   });
 
   it('长工具名带 title 且加载中标记 aria-busy', () => {
@@ -138,5 +150,30 @@ describe('SettingsApprovalRecordsCard', () => {
     expect(
       container.querySelector('[data-testid="settings-approval-records-card"]'),
     ).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('线程 id 输入框回车触发加载', async () => {
+    const run = jest.fn(async () => ({ ok: true as const, data: { entries: [] } }));
+    renderCard(createState({ run }));
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '会话线程 id' }), {
+      key: 'Enter',
+    });
+
+    await waitFor(() => expect(run).toHaveBeenCalledWith({ threadId: 't1' }));
+  });
+
+  it('审批记录列表具备可访问名称与条目语义', () => {
+    renderCard(createState({ data: { entries: [entry()] } }));
+
+    expect(screen.getByRole('list', { name: '审批记录列表' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('英文语言下渲染英文标题与加载按钮', () => {
+    renderCard(createState(), 't1', true);
+
+    expect(screen.getByText('Approval replay')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load approval records' })).toBeInTheDocument();
   });
 });
