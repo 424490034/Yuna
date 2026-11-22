@@ -10,14 +10,15 @@ import { guardFileSyntax } from '../editSyntaxGuardCore';
 
 import { blockHints, compileLineEdits } from './magicLinesCore';
 import { buildMagicApplyRequest } from './magicPromptCore';
+import { aggregateMagicSectionOutcomes, type MagicSectionOutcome } from './magicResultAggregateCore';
 import { parseMagicInput, type MagicSection } from './magicSectionsCore';
 import { normalizeMagicToLF, stripMagicBom } from './magicTextCore';
 import {
   MagicEditError,
   type MagicApplyOutcome,
   type MagicCompleter,
-  type MagicPerFileResult,
   type MagicReplaceEdit,
+  type MagicRuntimeInfo,
   type MagicToolResult,
 } from './magicTypes';
 import { fileViews, type FileView } from './magicViewCore';
@@ -209,33 +210,24 @@ export interface RunMagicEditOptions {
   contextWindow?: number;
   /** 外部取消信号（透传到完成器） */
   signal?: AbortSignal;
-  /** 逐文件审批（缺省视为已批准） */
-  approve?: (section: MagicSection) => Promise<boolean>;
+  /** 逐文件审批（缺省视为已批准；absolute 为校验后的受控路径） */
+  approve?: (section: MagicSection, absolutePath: string) => Promise<boolean>;
   /** 语法校验覆盖（测试可注入真实守卫） */
   parses?: (code: string, path: string) => Promise<boolean>;
-}
-
-/** 单文件执行结果（成功带结果，失败带原因） */
-interface SectionOutcome {
-  /** 段落 */
-  section: MagicSection;
-  /** 成功结果 */
-  result?: MagicApplyOutcome;
-  /** 失败原因 */
-  failure?: string;
+  /** 运行时来源（本地回退原因写入结果） */
+  runtime?: MagicRuntimeInfo;
 }
 
 /** 单文件执行：读文件、算视图、请求辅助模型、应用替换 */
 async function applySection(options: {
   section: MagicSection;
+  absolute: string;
   complete: MagicCompleter;
   parses?: (code: string, path: string) => Promise<boolean>;
   io: MagicEditFileIO;
-  resolvePath: (target: string) => Promise<string>;
   contextWindow?: number;
 }): Promise<MagicApplyOutcome> {
-  const { section, complete, parses, io, resolvePath, contextWindow } = options;
-  const absolute = await resolvePath(section.path);
+  const { section, absolute, complete, parses, io, contextWindow } = options;
   let raw: string;
   try {
     raw = await io.read(absolute);
@@ -287,50 +279,27 @@ export async function runMagicEdit(options: RunMagicEditOptions): Promise<MagicT
     },
   };
   const settled = await Promise.all(
-    sections.map(async (section): Promise<SectionOutcome> => {
+    sections.map(async (section): Promise<MagicSectionOutcome> => {
       try {
-        if (options.approve && !(await options.approve(section))) {
-          return { section, failure: '用户未批准此次文件写入。' };
+        const absolute = await options.resolvePath(section.path);
+        if (options.approve && !(await options.approve(section, absolute))) {
+          return { path: section.path, diff: '', failure: '用户未批准此次文件写入。' };
         }
         const result = await applySection({
           section,
+          absolute,
           complete: options.complete,
           ...(options.parses !== undefined ? { parses: options.parses } : {}),
           io: serializedIo,
-          resolvePath: options.resolvePath,
           ...(options.contextWindow !== undefined ? { contextWindow: options.contextWindow } : {}),
         });
-        return { section, result };
+        return { path: section.path, diff: result.diff };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { section, failure: message };
+        return { path: section.path, diff: '', failure: message };
       }
     }),
   );
 
-  const content: MagicToolResult['content'] = [];
-  const perFileResults: MagicPerFileResult[] = [];
-  for (const { section, result, failure } of settled) {
-    if (result) {
-      content.push({ type: 'text', text: `Updated ${section.path}.` });
-      perFileResults.push({ path: section.path, diff: result.diff });
-    } else {
-      content.push({ type: 'text', text: `[${section.path}] not applied: ${failure ?? 'unknown error'}` });
-      perFileResults.push({
-        path: section.path,
-        diff: '',
-        isError: true,
-        errorText: failure ?? 'unknown error',
-      });
-    }
-  }
-  const applied = perFileResults.filter((file) => file.isError !== true);
-  return {
-    content,
-    details: {
-      diff: applied.map((file) => file.diff).join('\n'),
-      perFileResults,
-    },
-    ...(applied.length === 0 ? { isError: true } : {}),
-  };
+  return aggregateMagicSectionOutcomes(settled, options.runtime);
 }

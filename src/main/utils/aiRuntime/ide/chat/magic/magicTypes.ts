@@ -48,6 +48,18 @@ export interface MagicPerFileResult {
   firstChangedLine?: number;
 }
 
+/** magic 运行时来源（原生 worker 或本地完成器） */
+export interface MagicRuntimeInfo {
+  /** native=worker 原生 magic；local=本地完成器 */
+  mode: 'native' | 'local';
+  /** 回退或本地模式的明确原因 */
+  reason?: string;
+  /** 探测到的 worker 引擎版本 */
+  engineVersion?: string;
+  /** 原生执行失败后改用本地完成器的逐文件说明 */
+  fallbacks?: string[];
+}
+
 /** magic 工具结果（与本地 edit 工具结果形状兼容） */
 export interface MagicToolResult {
   /** 模型可见内容块 */
@@ -58,9 +70,24 @@ export interface MagicToolResult {
     diff: string;
     /** 逐文件结果 */
     perFileResults: MagicPerFileResult[];
+    /** 运行时来源与回退原因 */
+    runtime?: MagicRuntimeInfo;
   };
   /** 仅当全部文件都失败时为 true */
   isError?: boolean;
+}
+
+/** worker 原生 magic 单次调用（返回值由本地解析，避免信任未校验结构） */
+export type MagicNativeRunner = (input: string, signal?: AbortSignal) => Promise<unknown>;
+
+/** worker 原生 magic 探测与执行入口 */
+export interface MagicWorkerRuntime {
+  /** worker 引擎版本（探测失败时缺省） */
+  engineVersion?: string;
+  /** 版本探测失败原因 */
+  probeError?: string;
+  /** 原生 magic 执行入口 */
+  runNative?: MagicNativeRunner;
 }
 
 /** magic 编辑错误（携带模型可读原因） */
