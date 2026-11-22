@@ -51,8 +51,12 @@ export type {
   McpProbeResult,
   McpRoot,
   McpSpawnRequest,
+  McpUpstream,
   McpUpstreams,
 } from './peer';
+export { HttpUpstream, type HttpUpstreamMode } from './remoteHttp';
+export { SseUpstream } from './remoteSse';
+export { readSseEvents, type SseEvent } from './sseParser';
 export {
   MCP_PROTOCOL_VERSION,
   MCP_SUBSCRIPTION_ACKNOWLEDGED,

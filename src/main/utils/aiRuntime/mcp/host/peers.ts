@@ -15,6 +15,7 @@ import type {
   McpPeerRequestOptions,
   McpPeerSubscription,
   McpProbeResult,
+  McpUpstream,
   McpUpstreams,
 } from './peer';
 import {
@@ -25,6 +26,8 @@ import {
   subscriptionIdOf,
   type McpSubscriptionFilter,
 } from './protocol';
+import { HttpUpstream } from './remoteHttp';
+import { SseUpstream } from './remoteSse';
 import { MCP_LEGACY_TTL_MS } from './store';
 import { StdioUpstream } from './stdio';
 
@@ -126,13 +129,16 @@ function subscriptionFilterOf(value: unknown): McpSubscriptionFilter {
   return filter;
 }
 
-// info 打开 legacy 会话：initialize → notifications/initialized
-async function openLegacySession(upstream: StdioUpstream, signal?: AbortSignal): Promise<LegacySession> {
+// info 打开 legacy 会话：initialize → notifications/initialized → 可选 GET 监听
+async function openLegacySession(upstream: McpUpstream, signal?: AbortSignal): Promise<LegacySession> {
   const session = parseInitializeResult(
     await upstream.request('initialize', { ...MCP_LEGACY_INITIALIZE_PARAMS }, { signal }),
   );
   signal?.throwIfAborted();
-  upstream.notify('notifications/initialized');
+  upstream.setProtocolVersion?.(session.protocolVersion);
+  await upstream.notify('notifications/initialized');
+  signal?.throwIfAborted();
+  if (upstream instanceof HttpUpstream) await upstream.startSSEListener(signal);
   return session;
 }
 
@@ -141,29 +147,129 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// info 按 spec 与 era 选择上游实现
+function upstreamFor(spec: McpServerSpec, era: McpEra): McpUpstream {
+  if (spec.transport === 'stdio') return new StdioUpstream(spec);
+  if (spec.transport === 'http') return new HttpUpstream(spec, era);
+  if (era === 'modern') {
+    throw new MCPTransportError({
+      transport: 'http',
+      stage: 'connect',
+      failure: 'unknown',
+      message: 'The HTTP+SSE transport predates MCP 2026-07-28; configure the server as http',
+      retryable: false,
+    });
+  }
+  return new SseUpstream(spec);
+}
+
+// info 连接上游：stdio 需要注入子进程启动器，远程自行建连
+function connectUpstream(upstream: McpUpstream, deps: McpPeerDeps, signal?: AbortSignal): Promise<void> {
+  if (upstream instanceof StdioUpstream) return upstream.connect(deps.spawn, signal);
+  if (upstream instanceof SseUpstream) return upstream.connect(signal);
+  if (upstream instanceof HttpUpstream) return upstream.connect();
+  return Promise.resolve();
+}
+
+// info peer 与上游之间的统一线缆：请求恒抛 MCPTransportError，通知与进度分流
+class PeerWire {
+  readonly upstream: McpUpstream;
+  readonly kind: 'stdio' | 'http';
+  readonly closed: Promise<McpUpstreamExit>;
+  // info 除 progress 之外的服务器通知
+  onNotification: (method: string, params: Record<string, unknown>) => void = () => undefined;
+
+  constructor(upstream: McpUpstream) {
+    this.upstream = upstream;
+    this.kind = upstream instanceof StdioUpstream ? 'stdio' : 'http';
+    this.closed = upstream.exited;
+    upstream.onNotification = (method, params) => {
+      // info progress 属于单个请求，由上游交给该请求的回调
+      if (method === MCP_NOTIFICATION.progress) return;
+      try {
+        this.onNotification(method, isRecord(params) ? params : {});
+      } catch {
+        // info 通知处理器失败不影响传输
+      }
+    };
+  }
+
+  // info stdio 子进程 pid
+  get pid(): number | undefined {
+    return this.upstream instanceof StdioUpstream ? this.upstream.pid : undefined;
+  }
+
+  // info 发送请求并归一化错误
+  async call(
+    method: string,
+    params: Record<string, unknown>,
+    options?: McpPeerRequestOptions,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const result = await this.upstream.request(method, params, options);
+      if (!isRecord(result)) {
+        throw new MCPTransportError({
+          transport: this.kind,
+          stage: 'decode',
+          failure: 'malformed_response',
+          message: `MCP server answered ${method} with a result that is not an object`,
+          retryable: false,
+        });
+      }
+      return result;
+    } catch (error) {
+      throw normalizeMCPTransportError(error, { transport: this.kind, stage: 'receive' });
+    }
+  }
+
+  // info 尽力发送通知
+  notify(method: string, params: Record<string, unknown>): void {
+    void Promise.resolve(this.upstream.notify(method, params)).catch(() => undefined);
+  }
+
+  // info 上游已消失
+  lost(): MCPTransportError {
+    return new MCPTransportError({
+      transport: this.kind,
+      stage: 'receive',
+      failure: 'closed',
+      message: 'MCP upstream went away',
+      retryable: false,
+    });
+  }
+
+  // info 调用方 signal 已取消
+  aborted(signal: AbortSignal | undefined): MCPTransportError {
+    return normalizeMCPTransportError(signal?.reason ?? new Error('Aborted'), {
+      transport: this.kind,
+      stage: 'receive',
+    });
+  }
+}
+
 // info modern peer：MCP 2026-07-28 直接转发
 class ModernPeer implements McpPeer {
   readonly era: McpEra = 'modern';
   readonly closed: Promise<McpUpstreamExit>;
-  readonly #upstream: StdioUpstream;
+  readonly #wire: PeerWire;
   readonly #listens = new Map<string | number, {
     sink: (method: string, params: Record<string, unknown>) => void;
     acknowledge(filter: McpSubscriptionFilter): void;
     close(): void;
   }>();
 
-  constructor(upstream: StdioUpstream) {
-    this.#upstream = upstream;
-    this.closed = upstream.exited;
-    upstream.onNotification = (method, params) => this.#onNotification(method, isRecord(params) ? params : {});
-    void upstream.exited.then(() => {
+  constructor(wire: PeerWire) {
+    this.#wire = wire;
+    this.closed = wire.closed;
+    wire.onNotification = (method, params) => this.#onNotification(method, params);
+    void wire.closed.then(() => {
       for (const listen of this.#listens.values()) listen.close();
       this.#listens.clear();
     });
   }
 
   get pid(): number | undefined {
-    return this.#upstream.pid;
+    return this.#wire.pid;
   }
 
   // info 分发订阅通知
@@ -190,10 +296,7 @@ class ModernPeer implements McpPeer {
     params: Record<string, unknown>,
     options?: McpPeerRequestOptions,
   ): Promise<Record<string, unknown>> {
-    return this.#upstream.request(method, params, {
-      signal: options?.signal,
-      onProgress: options?.onProgress,
-    });
+    return this.#wire.call(method, params, options);
   }
 
   listen(
@@ -205,20 +308,23 @@ class ModernPeer implements McpPeer {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
     const acknowledged = deferred<McpSubscriptionFilter>();
     const ended = deferred<void>();
+    const controller = new AbortController();
+    const listenSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     let id: string | number | undefined;
     const end = (): void => {
       if (id !== undefined) this.#listens.delete(id);
       ended.resolve();
+      if (!controller.signal.aborted) controller.abort();
     };
     const close = (): void => {
       end();
     };
-    void this.#upstream
-      .request(
+    void this.#wire
+      .call(
         'subscriptions/listen',
         { notifications: filter, _meta: meta },
         {
-          signal,
+          signal: listenSignal,
           onRequestId: (allocated) => {
             id = allocated;
             this.#listens.set(allocated, {
@@ -232,13 +338,13 @@ class ModernPeer implements McpPeer {
       .then(
         () => end(),
         (error: unknown) => {
-          acknowledged.reject(normalizeMCPTransportError(error, { transport: 'stdio', stage: 'receive' }));
+          acknowledged.reject(normalizeMCPTransportError(error, { transport: this.#wire.kind, stage: 'receive' }));
           end();
         },
       );
     const onAbort = (): void => {
       close();
-      acknowledged.reject(abortReason(signal as AbortSignal));
+      acknowledged.reject(this.#wire.aborted(signal));
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     return acknowledged.promise.then(
@@ -255,7 +361,7 @@ class ModernPeer implements McpPeer {
 
   async close(reason: string): Promise<void> {
     void reason;
-    await this.#upstream.close();
+    await this.#wire.upstream.close();
   }
 }
 
@@ -263,7 +369,7 @@ class ModernPeer implements McpPeer {
 class LegacyPeer implements McpPeer {
   readonly era: McpEra = 'legacy';
   readonly closed: Promise<McpUpstreamExit>;
-  readonly #upstream: StdioUpstream;
+  readonly #wire: PeerWire;
   readonly #session: LegacySession;
   readonly #listens = new Set<{
     acknowledged: McpSubscriptionFilter;
@@ -274,13 +380,13 @@ class LegacyPeer implements McpPeer {
   readonly #subscribed = new Set<string>();
   readonly #backlog: ServerNotification[] = [];
 
-  constructor(upstream: StdioUpstream, session: LegacySession, earlier: ServerNotification[]) {
-    this.#upstream = upstream;
+  constructor(wire: PeerWire, session: LegacySession, earlier: ServerNotification[]) {
+    this.#wire = wire;
     this.#session = session;
-    this.closed = upstream.exited;
+    this.closed = wire.closed;
     for (const notification of earlier) this.#onNotification(notification.method, notification.params);
-    upstream.onNotification = (method, params) => this.#onNotification(method, isRecord(params) ? params : {});
-    void upstream.exited.then(() => {
+    wire.onNotification = (method, params) => this.#onNotification(method, params);
+    void wire.closed.then(() => {
       this.#subscribed.clear();
       for (const listen of this.#listens) listen.end();
       this.#listens.clear();
@@ -288,7 +394,7 @@ class LegacyPeer implements McpPeer {
   }
 
   get pid(): number | undefined {
-    return this.#upstream.pid;
+    return this.#wire.pid;
   }
 
   // info legacy 通知按能力与订阅过滤
@@ -356,10 +462,7 @@ class LegacyPeer implements McpPeer {
     }
     let result: Record<string, unknown>;
     try {
-      result = await this.#upstream.request(method, legacyParams, {
-        signal: options?.signal,
-        onProgress: options?.onProgress,
-      });
+      result = await this.#wire.call(method, legacyParams, options);
     } catch (error) {
       const unsupported =
         error instanceof MCPTransportError && error.rpc !== undefined && error.rpc.code === -32601;
@@ -406,7 +509,7 @@ class LegacyPeer implements McpPeer {
     );
     if (uris.size > 0) acknowledged.resourceSubscriptions = [...uris];
     for (const uri of uris) {
-      await this.#upstream.request('resources/subscribe', { uri }, { signal });
+      await this.#wire.call('resources/subscribe', { uri }, { signal });
       this.#subscribed.add(uri);
     }
     const ended = deferred<void>();
@@ -418,7 +521,7 @@ class LegacyPeer implements McpPeer {
         if (!this.#listens.delete(listen)) return;
         for (const uri of uris) {
           if (!this.#subscribed.delete(uri)) continue;
-          this.#upstream.notify('resources/unsubscribe', { uri });
+          this.#wire.notify('resources/unsubscribe', { uri });
         }
         ended.resolve();
       },
@@ -430,7 +533,7 @@ class LegacyPeer implements McpPeer {
 
   async close(reason: string): Promise<void> {
     void reason;
-    await this.#upstream.close();
+    await this.#wire.upstream.close();
   }
 }
 
@@ -503,10 +606,11 @@ async function probeStdio(
   return { era: 'legacy', discover: legacyDiscover(parseInitializeResult(initialized.value)) };
 }
 
-// info 给启动错误补齐 stderr 尾部
-function startError(error: unknown, upstream: StdioUpstream): MCPTransportError {
-  const normalized = normalizeMCPTransportError(error, { transport: 'stdio', stage: 'connect' });
-  const stderr = upstream.stderrTail().trim();
+// info 给启动错误补齐 stderr 尾部（仅 stdio）
+function startError(error: unknown, upstream: McpUpstream): MCPTransportError {
+  const kind = upstream instanceof StdioUpstream ? 'stdio' : 'http';
+  const normalized = normalizeMCPTransportError(error, { transport: kind, stage: 'connect' });
+  const stderr = upstream instanceof StdioUpstream ? upstream.stderrTail().trim() : '';
   if (stderr.length === 0) return normalized;
   return new MCPTransportError({
     transport: normalized.transport,
@@ -522,32 +626,74 @@ function startError(error: unknown, upstream: StdioUpstream): MCPTransportError 
   });
 }
 
-// info 拒绝尚未接入的远程上游
-function unsupportedRemote(spec: McpServerSpec): MCPTransportError {
-  return new MCPTransportError({
-    transport: 'http',
-    stage: 'connect',
-    failure: 'connect',
-    message: `MCP host P0 尚未接入 ${spec.transport} 上游；请使用 stdio server 或等待 P8-05 远程切片`,
-    retryable: false,
-  });
+// info HTTP 状态失败可回退到 legacy 的状态码
+const LEGACY_HTTP_STATUS: Record<number, true> = { 400: true, 404: true, 405: true };
+
+// info 取失败背后的 HTTP 状态码
+function httpStatusOf(error: MCPTransportError): number | undefined {
+  const status = error.failure === 'http_status' ? error : error.cause;
+  return status instanceof MCPTransportError && status.failure === 'http_status' && typeof status.code === 'number'
+    ? status.code
+    : undefined;
+}
+
+// info 探测 Streamable HTTP：先试 modern discover，明确拒绝再回退 legacy 握手
+async function probeHttp(
+  spec: McpServerSpec,
+  deps: McpPeerDeps,
+  signal: AbortSignal,
+): Promise<McpProbeResult> {
+  const modern = upstreamFor(spec, 'modern');
+  try {
+    await connectUpstream(modern, deps, signal);
+    const result = discoverResultOf(await modern.request('server/discover', { _meta: requestMeta() }, { signal }));
+    if (result) return { era: 'modern', discover: result };
+  } catch (error) {
+    if (isModernError(error)) return { era: 'modern' };
+    // info 鉴权挑战、网络故障等属于调用方可见错误，不视为 legacy 证据
+    if (!(error instanceof MCPTransportError)) throw error;
+    const status = httpStatusOf(error);
+    const refused = status === undefined ? error.failure === 'json_rpc' : Object.hasOwn(LEGACY_HTTP_STATUS, status);
+    if (!refused) throw error;
+  } finally {
+    await modern.close();
+  }
+  return probeHandshake(spec, deps, signal);
+}
+
+// info 用一次 initialize 确认 legacy 远程 server
+async function probeHandshake(
+  spec: McpServerSpec,
+  deps: McpPeerDeps,
+  signal: AbortSignal,
+): Promise<McpProbeResult> {
+  const legacy = upstreamFor(spec, 'legacy');
+  legacy.onRequest = legacyRequestHandler(deps);
+  try {
+    await connectUpstream(legacy, deps, signal);
+    return { era: 'legacy', discover: legacyDiscover(await openLegacySession(legacy, signal)) };
+  } finally {
+    await legacy.close().catch(() => {});
+  }
 }
 
 // info host 访问上游的默认实现
 export const mcpUpstreams: McpUpstreams = {
   async probe(spec, deps, signal) {
-    if (spec.transport !== 'stdio') throw unsupportedRemote(spec);
     const timeoutMs = spec.timeoutMs > 0 ? spec.timeoutMs : PROBE_TIMEOUT_MS;
     const bound = AbortSignal.timeout(timeoutMs);
     const probeSignal = signal ? AbortSignal.any([signal, bound]) : bound;
-    const upstream = new StdioUpstream(spec);
+    const stdio = spec.transport === 'stdio' ? new StdioUpstream(spec) : undefined;
     try {
-      return await probeStdio(upstream, deps, probeSignal);
+      if (stdio) return await probeStdio(stdio, deps, probeSignal);
+      if (spec.transport === 'sse') return await probeHandshake(spec, deps, probeSignal);
+      return await probeHttp(spec, deps, probeSignal);
     } catch (error) {
+      const kind = stdio ? 'stdio' : 'http';
       if (bound.aborted && !signal?.aborted) {
-        const stderr = upstream.stderrTail().trim();
+        const stderr = stdio?.stderrTail().trim();
         throw new MCPTransportError({
-          transport: 'stdio',
+          transport: kind,
           stage: 'connect',
           failure: 'timeout',
           message: `MCP server did not answer within ${timeoutMs}ms${stderr ? `\n${stderr}` : ''}`,
@@ -555,29 +701,31 @@ export const mcpUpstreams: McpUpstreams = {
           cause: error,
         });
       }
-      throw startError(error, upstream);
+      if (stdio) throw startError(error, stdio);
+      throw normalizeMCPTransportError(error, { transport: kind, stage: 'connect' });
     } finally {
-      await upstream.close().catch(() => {});
+      await stdio?.close().catch(() => {});
     }
   },
 
   async start(spec, era, deps, signal) {
-    if (spec.transport !== 'stdio') throw unsupportedRemote(spec);
-    const upstream = new StdioUpstream(spec);
+    const upstream = upstreamFor(spec, era);
+    const wire = new PeerWire(upstream);
     try {
       if (era === 'modern') {
-        await upstream.connect(deps.spawn, signal);
-        return new ModernPeer(upstream);
+        const peer = new ModernPeer(wire);
+        await connectUpstream(upstream, deps, signal);
+        return peer;
       }
       upstream.onRequest = legacyRequestHandler(deps);
       // info server 可能在 initialize 后立刻通知，先收集再交给 peer
       const earlier: ServerNotification[] = [];
-      upstream.onNotification = (method, params) => {
-        earlier.push({ method, params: isRecord(params) ? params : {} });
+      wire.onNotification = (method, params) => {
+        earlier.push({ method, params });
       };
-      await upstream.connect(deps.spawn, signal);
+      await connectUpstream(upstream, deps, signal);
       const session = await openLegacySession(upstream, signal);
-      return new LegacyPeer(upstream, session, earlier);
+      return new LegacyPeer(wire, session, earlier);
     } catch (error) {
       await upstream.close().catch(() => {});
       throw startError(error, upstream);
