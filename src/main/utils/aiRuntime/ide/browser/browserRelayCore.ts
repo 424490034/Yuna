@@ -38,9 +38,19 @@ import {
   type BrowserRelayBrowserInfo,
   type BrowserRelayStatus,
 } from '../../../../../shared/ide/browserRelay';
+import { readRelayEndpoint, resolveRelaySharedDir } from './v2/runtime';
 
 /** relay 探活超时（毫秒） */
 const RELAY_PROBE_TIMEOUT_MS = 1500;
+
+/** 解析当前 relay 端点：优先动态发现文件，缺失时回退旧固定端口 */
+async function resolveActiveRelayUrl(explicit?: string): Promise<string> {
+  if (explicit) {
+    return explicit;
+  }
+  const discovery = await readRelayEndpoint(resolveRelaySharedDir());
+  return discovery.info ? `http://127.0.0.1:${discovery.info.port}` : DEFAULT_BROWSER_RELAY_URL;
+}
 
 /** 扩展安装目录（Yuna userData 下独立目录） */
 export function resolveBrowserRelayExtensionDir(): string {
@@ -123,7 +133,7 @@ export async function readBrowserRelayStatus(
   engineVersion?: string,
   options?: { relayUrl?: string },
 ): Promise<BrowserRelayStatus> {
-  const relayUrl = options?.relayUrl ?? DEFAULT_BROWSER_RELAY_URL;
+  const relayUrl = await resolveActiveRelayUrl(options?.relayUrl);
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService(relayUrl);
