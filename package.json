@@ -112,6 +112,8 @@
     "omp:phase7:residuals": "tsx scripts/omp-phase7/residual-closure-cli.ts",
     "omp:phase7:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p scripts/omp-phase7/tsconfig.json",
     "omp:phase7:integration": "tsx scripts/omp-phase7/integration-live.ts",
+    "omp:shards": "tsx scripts/omp-test-shards/run.ts",
+    "omp:shards:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p scripts/omp-test-shards/tsconfig.json",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
     "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
     "test:e2e:extension": "tsx scripts/e2e-browser/extension/run.ts",
