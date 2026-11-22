@@ -1497,7 +1497,9 @@ function scheduleMediaDocumentCleanup(workspaceRoot: string): void {
 }
 
 /** 线程 JSONL 存储上下文（root + meta；app/线程缺失返回 null） */
-function sessionStoreContext(threadId: string): { root: string; meta: SessionThreadMeta } | null {
+export function sessionStoreContext(
+  threadId: string,
+): { root: string; meta: SessionThreadMeta } | null {
   const root = sessionStoreRoot();
   if (!root) {
     return null;
