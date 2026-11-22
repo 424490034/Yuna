@@ -94,6 +94,52 @@ const MAC_WINDOWS = [
   },
 ];
 
+/** macOS 控件树原始节点 */
+const MAC_AX_NODES = [
+  {
+    path: [0],
+    runtimeId: [0],
+    role: 'AXWindow',
+    name: '备忘录',
+    automationId: '',
+    className: '',
+    value: null,
+    bounds: { x: 10, y: 20, width: 800, height: 600 },
+    enabled: true,
+    offscreen: false,
+    childCount: 1,
+    depth: 0,
+  },
+  {
+    path: [0, 0],
+    runtimeId: [0, 0],
+    role: 'AXTextArea',
+    name: '正文',
+    automationId: '',
+    className: '',
+    value: '内容',
+    bounds: { x: 20, y: 60, width: 700, height: 500 },
+    enabled: true,
+    offscreen: false,
+    childCount: 0,
+    depth: 1,
+  },
+];
+
+/** 构造 macOS 控件树命令路由 */
+function macAxRunner(axResult: CommandResult): FakeRunner {
+  return new FakeRunner((file, args) => {
+    const script = args.join('\n');
+    if (script.includes('applicationProcesses')) {
+      return axResult;
+    }
+    if (script.includes('CGWindowListCopyWindowInfo')) {
+      return ok(JSON.stringify(MAC_WINDOWS));
+    }
+    return ok(JSON.stringify(MAC_DISPLAYS));
+  });
+}
+
 describe('跨平台后端选择', () => {
   it('macOS 选择真实命令后端', () => {
     const backend = createDesktopBackend({
@@ -185,11 +231,35 @@ describe('macOS 后端', () => {
     await fs.unlink(outputPath).catch(() => undefined);
   });
 
-  it('控件树读取明确拒绝并提示辅助功能授权', async () => {
-    const runner = new FakeRunner(() => ok(JSON.stringify(MAC_DISPLAYS)));
+  it('控件树读取通过 System Events 返回真实节点', async () => {
+    const runner = macAxRunner(
+      ok(
+        JSON.stringify({
+          ok: true,
+          windowTitle: '备忘录',
+          nodes: MAC_AX_NODES,
+          truncated: false,
+        }),
+      ),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const snapshot = await backend.axSnapshot({ windowId: '101' });
+    expect(snapshot.nodes).toHaveLength(2);
+    expect(snapshot.nodes[0]?.role).toBe('axwindow');
+    expect(snapshot.nodes[1]?.value).toBe('内容');
+    const children = await backend.axChildren({
+      ref: snapshot.nodes[0]!.ref,
+      windowId: '101',
+    });
+    expect(children).toHaveLength(1);
+    expect(children[0]?.name).toBe('正文');
+  });
+
+  it('控件树读取被拒绝时提示辅助功能授权', async () => {
+    const runner = macAxRunner(failed('not allowed'));
     const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
     await expect(backend.axSnapshot({ windowId: '101' })).rejects.toMatchObject({
-      code: 'AX_UNAVAILABLE',
+      code: 'PROBE_FAILED',
       hint: expect.stringContaining('辅助功能'),
     });
   });
@@ -452,7 +522,7 @@ describe('平台能力探测', () => {
     expect(capabilities.controlPolicy.approvalKey).toBe('computer.control');
     expect(capabilities.controlPolicy.defaultDecision).toBe('always-ask');
     expect(capabilities.controlPolicy.controlAllowed).toBe(false);
-    expect(capabilities.controlPolicy.refusalReason).toContain('只读');
+    expect(capabilities.controlPolicy.refusalReason).toContain('审批');
   });
 
   it('Linux 能力结果明确控件树不可用', async () => {

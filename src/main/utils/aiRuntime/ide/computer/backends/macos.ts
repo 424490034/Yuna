@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { groupApplications } from '../applications';
+import { AxRefRegistry } from '../axRefs';
 import { buildReadOnlyCapabilities } from '../capabilities';
 import {
   commandFailure,
@@ -16,6 +17,16 @@ import { absoluteRect, normalizeRegion, parseDisplays, resolveDisplay } from '..
 import { DesktopError } from '../errors';
 import { MAC_DISPLAYS_JXA, MAC_WINDOWS_JXA } from '../scripts/macos';
 import { captureMacImage, probeMacAx, probeMacCapture, probeMacInput } from './macosCapture';
+import {
+  macAxAttributes,
+  macAxChildren,
+  macAxNode,
+  macAxQuery,
+  macAxSnapshot,
+  type MacAxContext,
+  type MacAxTarget,
+} from './macosAx';
+import { probeMacInputTool } from './macosInput';
 import { mapMacWindows, parseMacWindows } from './macosWindows';
 
 export { parseMacWindows } from './macosWindows';
@@ -40,14 +51,12 @@ import type {
   DesktopBackend,
 } from './types';
 
-/** 辅助功能授权提示 */
-const AX_HINT =
-  '请在系统设置 → 隐私与安全性 → 辅助功能中授予本应用权限后重试；未授权时不会读取控件树。';
-
 /** macOS 后端选项 */
 export interface MacDesktopBackendOptions {
   runner: CommandRunner;
   platform?: DesktopPlatform;
+  /** 元素引用登记表 */
+  refs?: AxRefRegistry;
 }
 
 /** 执行系统脚本并解析 JSON */
@@ -71,20 +80,25 @@ export class MacDesktopBackend implements DesktopBackend {
   /** 命令执行器 */
   readonly #runner: CommandRunner;
 
+  /** 元素引用登记表 */
+  readonly #refs: AxRefRegistry;
+
   constructor(options: MacDesktopBackendOptions) {
     this.platform = options.platform ?? 'darwin';
     this.#runner = options.runner;
+    this.#refs = options.refs ?? new AxRefRegistry();
   }
 
   /** 读取能力 */
   async capabilities(): Promise<DesktopCapabilities> {
     const hints: string[] = [
-      'macOS 输入注入后端未接入：电脑控制默认拒绝，只允许截图与窗口读取。',
+      'macOS 截图、窗口与辅助功能树走真实系统接口；输入注入使用 cliclick。',
     ];
-    const [capturePermission, axPermission, inputPermission] = await Promise.all([
+    const [capturePermission, axPermission, inputPermission, inputTool] = await Promise.all([
       probeMacCapture(this.#runner),
       probeMacAx(this.#runner),
       probeMacInput(this.#runner),
+      probeMacInputTool(this.#runner),
     ]);
     let displayCount = 0;
     try {
@@ -95,23 +109,31 @@ export class MacDesktopBackend implements DesktopBackend {
     if (capturePermission === 'denied') {
       hints.push('截图权限被拒绝：请在系统设置 → 隐私与安全性 → 屏幕录制中授权后重试。');
     }
+    const inputBlocked = !inputTool || inputPermission !== 'granted';
     const skipped = [
-      {
-        feature: 'input',
-        reason:
-          inputPermission === 'granted'
-            ? '辅助功能已授权，但输入注入后端仅在 Windows 实现，macOS 输入跳过'
-            : '辅助功能未授权且输入注入后端未接入，macOS 输入跳过',
-      },
+      ...(inputBlocked
+        ? [
+            {
+              feature: 'input',
+              reason: !inputTool
+                ? '未安装 cliclick，macOS 输入注入跳过'
+                : '辅助功能未授权，macOS 输入注入跳过',
+            },
+          ]
+        : []),
       ...(axPermission === 'granted'
         ? []
         : [{ feature: 'ax', reason: '辅助功能未授权，控件树读取跳过' }]),
     ];
     if (axPermission !== 'granted') {
-      hints.push(AX_HINT);
+      hints.push('请在系统设置 → 隐私与安全性 → 辅助功能中授予本应用权限后重试。');
     }
-    if (inputPermission === 'granted') {
-      hints.push('macOS 辅助功能已授权：窗口与输入权限可读，但输入注入仍仅在 Windows 实现。');
+    if (!inputTool) {
+      hints.push('未找到 cliclick：安装后可注入指针与键盘事件，未安装时不会伪造输入。');
+    } else if (inputPermission !== 'granted') {
+      hints.push('cliclick 已安装但辅助功能未授权：输入注入保持不可用。');
+    } else {
+      hints.push('macOS 辅助功能已授权：控件树与 cliclick 输入注入路径可用，仍需逐次审批。');
     }
     return buildReadOnlyCapabilities({
       backend: 'macos',
@@ -122,6 +144,7 @@ export class MacDesktopBackend implements DesktopBackend {
       displayCount,
       hints,
       skipped,
+      inputImplemented: inputTool,
     });
   }
 
@@ -214,25 +237,52 @@ export class MacDesktopBackend implements DesktopBackend {
     };
   }
 
-  /** 控件树未接入 */
+  /** 控件树上下文 */
+  #axContext(): MacAxContext {
+    return {
+      runner: this.#runner,
+      refs: this.#refs,
+      resolveTarget: (windowId) => this.#resolveAxTarget(windowId),
+    };
+  }
+
+  /** 解析窗口对应的真实进程与标题 */
+  async #resolveAxTarget(windowId: string): Promise<MacAxTarget> {
+    const windows = await this.listWindows();
+    const target = windows.find((item) => item.id === windowId);
+    if (!target) {
+      throw new DesktopError(
+        'WINDOW_NOT_FOUND',
+        `未找到窗口 ${windowId}`,
+        '请先执行 windows 获取最新窗口 id，并确认窗口未被关闭。',
+      );
+    }
+    return { pid: target.processId, windowTitle: target.title };
+  }
+
+  /** 读取控件树快照 */
   async axSnapshot(request: AxSnapshotRequest): Promise<DesktopAxSnapshot> {
-    return this.#rejectAx(request.windowId ?? '');
+    return macAxSnapshot(this.#axContext(), request);
   }
 
+  /** 按条件查询控件节点 */
   async axQuery(request: AxQueryRequest): Promise<DesktopAxSnapshot> {
-    return this.#rejectAx(request.windowId ?? '');
+    return macAxQuery(this.#axContext(), request);
   }
 
+  /** 按 ref 读取单个节点 */
   async axNode(request: AxRefRequest): Promise<DesktopAxNode> {
-    return this.#rejectAx(request.windowId ?? '');
+    return macAxNode(this.#axContext(), request);
   }
 
+  /** 按 ref 读取子节点 */
   async axChildren(request: AxRefRequest): Promise<DesktopAxNode[]> {
-    return this.#rejectAx(request.windowId ?? '');
+    return macAxChildren(this.#axContext(), request);
   }
 
+  /** 按 ref 读取属性列表 */
   async axAttributes(request: AxRefRequest): Promise<Array<[string, string]>> {
-    return this.#rejectAx(request.windowId ?? '');
+    return macAxAttributes(this.#axContext(), request);
   }
 
   /** 打开应用或文档 */
@@ -253,14 +303,5 @@ export class MacDesktopBackend implements DesktopBackend {
       processId: null,
       note: '已发起启动；窗口出现需要短暂等待，可用 windows 动作确认。',
     };
-  }
-
-  /** 统一拒绝控件树读取 */
-  #rejectAx(windowId: string): never {
-    throw new DesktopError(
-      'AX_UNAVAILABLE',
-      `当前 macOS 后端未接入控件树读取（窗口 ${windowId || '未知'}）`,
-      AX_HINT,
-    );
   }
 }

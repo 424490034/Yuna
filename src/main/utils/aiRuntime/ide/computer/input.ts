@@ -2,6 +2,12 @@
 // info 输入注入只在通过安全门后发送，拒绝路径返回明确原因与可操作提示
 
 import { createDesktopBackend, type DesktopBackend } from './backend';
+import {
+  CliclickInputInjector,
+  readMacSessionState,
+  type MacInputInjector,
+} from './backends/macosInput';
+import { createCommandRunner, type CommandRunner } from './commandRunner';
 import { resolveControlGate, type ControlGateCode } from './controlGate';
 import { DesktopError, type DesktopErrorCode } from './errors';
 import {
@@ -21,7 +27,7 @@ import {
   type PowerShellRunner,
 } from './powershell';
 import { readSessionState } from './sessionState';
-import type { DesktopDisplay } from './types';
+import type { DesktopDisplay, DesktopScreenState } from './types';
 import {
   killProcessTree,
   spawnPowerShellInputWorker,
@@ -45,6 +51,10 @@ export interface DesktopInputControllerOptions {
   backend?: DesktopBackend;
   /** 可注入 PowerShell 执行器 */
   runner?: PowerShellRunner;
+  /** 可注入系统命令执行器（macOS 会话与注入） */
+  commandRunner?: CommandRunner;
+  /** 可注入 macOS 输入注入器 */
+  macInjector?: MacInputInjector;
   /** 监督器选项 */
   supervisor?: Partial<InputSupervisorOptions>;
 }
@@ -135,15 +145,37 @@ export class DesktopInputController {
   /** worker 监督器 */
   readonly #supervisor: DesktopInputSupervisor;
 
+  /** 系统命令执行器（macOS 会话与注入） */
+  readonly #commandRunner: CommandRunner;
+
+  /** macOS 输入注入器（懒创建） */
+  #macInjector: MacInputInjector | null;
+
   constructor(options: DesktopInputControllerOptions = {}) {
     const runner = options.runner ?? createWindowsPowerShellRunner();
     this.#runner = runner;
+    this.#commandRunner = options.commandRunner ?? createCommandRunner();
+    this.#macInjector = options.macInjector ?? null;
     this.#backend = options.backend ?? createDesktopBackend({ runner });
     this.#supervisor = new DesktopInputSupervisor({
       spawn: spawnPowerShellInputWorker,
       killTree: killProcessTree,
       ...options.supervisor,
     });
+  }
+
+  /** 读取当前平台会话状态 */
+  async #readScreenState(): Promise<DesktopScreenState | null> {
+    if (this.#backend.platform === 'darwin') {
+      return readMacSessionState(this.#commandRunner).catch(() => null);
+    }
+    return readSessionState(this.#runner).catch(() => null);
+  }
+
+  /** 读取或创建 macOS 输入注入器 */
+  #resolveMacInjector(): MacInputInjector {
+    this.#macInjector ??= new CliclickInputInjector({ runner: this.#commandRunner });
+    return this.#macInjector;
   }
 
   /** 读取监督器状态 */
@@ -153,7 +185,7 @@ export class DesktopInputController {
 
   /** 执行输入动作 */
   async execute(request: DesktopInputRequest): Promise<InputOutcomeSummary> {
-    const state = await readSessionState(this.#runner).catch(() => null);
+    const state = await this.#readScreenState();
     const decision = resolveControlGate({
       actionKind: request.action.kind,
       readOnlyMode: request.readOnlyMode,
@@ -185,6 +217,10 @@ export class DesktopInputController {
         await this.#backend.listDisplays(),
         request.displayId,
       );
+    }
+    if (this.#backend.platform === 'darwin') {
+      const macResult = await this.#resolveMacInjector().inject(action);
+      return summarizeOutcome(action, macResult);
     }
     const wire = toWireAction(action, {
       from: this.#supervisor.pointer(),
