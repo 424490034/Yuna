@@ -332,6 +332,7 @@
 | [53-第八期P2集成硬化八路并行计划](./53-第八期P2集成硬化八路并行计划.md) | 集成硬化八路：shell runtime、MCP remote、dsm prelude、browser E2E、magic native、UI hardening、computer deep、session index hardening |
 | [54-第八期P3发布准备八路并行计划](./54-第八期P3发布准备八路并行计划.md) | 发布准备八路：worker staging、native host 打包、MCP OAuth、索引降级、daemon E2E、UI a11y、性能冒烟、打包资源 |
 | [55-第八期P4质量收口八路并行计划](./55-第八期P4质量收口八路并行计划.md) | 质量收口八路：CJS/ESM 测试修复、wiring、性能拆分、全量分片、UI/浏览器冒烟、daemon 日志 |
+| [omp-phase8-real-machine.md](./evidence/omp-phase8-real-machine.md) | 实机回归：UI、扩展、CLI、媒体、原生浏览器 E2E 结果与剩余边界 |
 
 > 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；功能线已合并，当前进入质量收口八路，全部完成后才合入 `vite`。
 
