@@ -19,6 +19,9 @@ import type {
   EvalKernelOptions,
   EvalOutputLimits,
 } from './evalTypes';
+import type { EvalPreludeHost } from './evalPreludeHostCore';
+import { registerJsPreludeBridge } from './jsPreludeBridgeCore';
+import type { JsPreludeBridgeHost } from './jsPreludeBridgeCore';
 import { installJsPrelude, readJsConsole, resetJsConsole } from './jsPreludeCore';
 import { registerJsToolBridge } from './jsToolBridgeCore';
 import type { JsToolBridgeHost } from './jsToolBridgeCore';
@@ -30,6 +33,8 @@ export interface JsKernelOptions extends EvalKernelOptions {
   toolBridge?: EvalToolBridge;
   // 追加注入的 prelude 代码
   prelude?: string;
+  // prelude 宿主，提供 __yuna_prelude__ 回调
+  preludeHost?: EvalPreludeHost;
 }
 
 // 持久 JS 单元格内核
@@ -60,6 +65,8 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
 
   // 工具桥宿主注册，未启用时保持为 null
   let toolHost: JsToolBridgeHost | null = null;
+  // prelude 桥宿主注册，未启用时保持为 null
+  let preludeHost: JsPreludeBridgeHost | null = null;
   try {
     if (options.toolBridge) {
       toolHost = registerJsToolBridge({
@@ -68,11 +75,20 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
         getSignal: () => activeSignal,
       });
     }
+    const activePreludeHost = options.preludeHost;
+    if (activePreludeHost) {
+      preludeHost = registerJsPreludeBridge({
+        vm,
+        dispatch: (namespace, parameters) => activePreludeHost.invoke(namespace, parameters),
+        getSignal: () => activeSignal,
+      });
+    }
     installJsPrelude(vm, {
       withToolHelpers: Boolean(options.toolBridge),
       additional: options.prelude,
     });
   } catch (error) {
+    preludeHost?.dispose();
     toolHost?.dispose();
     vm.dispose();
     throw error;
@@ -171,6 +187,7 @@ export async function createJsKernel(options: JsKernelOptions = {}): Promise<JsK
     disposed = true;
     activeBudget = null;
     activeSignal = undefined;
+    preludeHost?.dispose();
     toolHost?.dispose();
     budget.dispose();
     vm.dispose();

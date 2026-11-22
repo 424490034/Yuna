@@ -5,6 +5,7 @@ import type {
   EvalToolBridge,
   EvalToolRegistry,
 } from './evalToolBridgeTypes';
+import type { EvalPreludeBinding } from './evalPreludeHostCore';
 import type { EvalToolPolicy } from './evalToolPolicyCore';
 import type { EvalResourceOptions, EvalResourceReport, EvalResourceViolation } from './evalResourceCore';
 import type { EvalCellRequest, EvalCellResult, EvalOutputLimits } from './evalTypes';
@@ -57,6 +58,8 @@ export interface EvalSessionOptions {
   tools?: EvalSessionToolOptions;
   // 前置代码
   prelude?: string;
+  // 挂载的 prelude 能力
+  preludes?: EvalPreludeBinding[];
   // 单单元格超时
   perCellTimeoutMs?: number;
   // 会话总预算

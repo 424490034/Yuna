@@ -39,6 +39,18 @@ describe('安装探测与后端选择', () => {
     };
   }
 
+  function writeGhidraInstall(dir: string): string {
+    writeTempFile(dir, 'Ghidra/application.properties', 'application.version=12.2\n');
+    writeTempFile(dir, 'Ghidra/Features/PyGhidra/lib/PyGhidra.jar', 'jar');
+    return dir;
+  }
+
+  function writeJdk(dir: string): string {
+    writeTempFile(dir, 'release', 'JAVA_VERSION="21.0.1"\n');
+    writeTempFile(dir, 'bin/java.exe', '');
+    return dir;
+  }
+
   it('通过 IDADIR 定位含 idalib 的 IDA', () => {
     const ida = temp('ida');
     writeTempFile(ida, 'idalib.dll', 'x');
@@ -91,14 +103,28 @@ describe('安装探测与后端选择', () => {
     writeTempFile(ida, 'idalib.dll', 'x');
     const binja = temp('binja-avail');
     writeTempFile(binja, 'binaryninjacore.dll', 'x');
+    const ghidra = writeGhidraInstall(temp('ghidra-avail'));
+    const jdk = writeJdk(temp('jdk-avail'));
     const availability = resolveDisasmAvailability({
       settings: normalizeDisassemblerSettings({
         'disassembler.idaInstallDir': ida,
         'disassembler.binjaInstallDir': binja,
+        'disassembler.ghidraInstallDir': ghidra,
       }),
-      host: host({ env: {} }),
+      host: host({ env: { JAVA_HOME: jdk } }),
     });
-    expect(availability).toEqual({ ida, ghidra: true, binja });
+    expect(availability).toMatchObject({ ida, ghidra: true, binja });
+    expect(availability.ghidraReadiness?.state).toBe('ready');
+  });
+
+  it('Ghidra 未安装时不可用并给出明确状态', () => {
+    const availability = resolveDisasmAvailability({
+      settings: normalizeDisassemblerSettings({}),
+      host: host({ env: {} }),
+      storeRoot: temp('ghidra-avail-missing'),
+    });
+    expect(availability.ghidra).toBe(false);
+    expect(availability.ghidraReadiness?.state).toBe('missing');
   });
 
   it('解析目录时忽略末尾空格', () => {

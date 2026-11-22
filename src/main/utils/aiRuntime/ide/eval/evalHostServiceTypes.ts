@@ -1,4 +1,5 @@
 import type { EvalApprovalStatus } from './evalApprovalCore';
+import type { EvalPreludeBinding } from './evalPreludeHostCore';
 import type { EvalSessionCellResult, EvalSessionPythonOptions, EvalSessionStatus } from './evalSessionTypes';
 import type { EvalSettings, EvalSettingsLanguage } from './evalSettingsCore';
 import type { EvalToolAuditRecord, EvalToolRegistry } from './evalToolBridgeTypes';
@@ -74,6 +75,8 @@ export interface EvalHostServiceOptions {
   baseDir?: string;
   // 前置代码
   prelude?: string;
+  // 挂载的 prelude 能力
+  preludes?: EvalPreludeBinding[];
   // Python 专属选项
   python?: EvalSessionPythonOptions;
   // 审批等待超时

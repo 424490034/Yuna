@@ -130,6 +130,28 @@ export class DsmService {
     return this.host.availability;
   }
 
+  /** 计算后端不可用时的明确原因 */
+  #skipReason(): string {
+    switch (this.settings.backend) {
+      case 'none':
+        return 'binary analysis is disabled (disassembler.backend=none)';
+      case 'ida':
+        return this.availability.ida
+          ? 'IDA backend failed to start'
+          : 'IDA with idalib is not installed';
+      case 'ghidra':
+        return this.availability.ghidraReadiness?.reason ?? 'Ghidra is not ready';
+      case 'binja':
+        return this.availability.binja
+          ? 'Binary Ninja backend failed to start'
+          : 'Binary Ninja is not installed';
+      case 'auto':
+        return (
+          this.availability.ghidraReadiness?.reason ?? 'no disassembler backend is available'
+        );
+    }
+  }
+
   /** 状态快照 */
   status(): Record<string, unknown> {
     const backend = this.host.backend;
@@ -137,6 +159,8 @@ export class DsmService {
     return {
       backend: backend ?? null,
       choice: this.settings.backend,
+      skipped: backend === undefined,
+      skipReason: backend === undefined ? this.#skipReason() : undefined,
       settings: this.settings,
       availability: this.availability,
       openCount: units.length,

@@ -358,7 +358,8 @@ export class DisasmHost {
     this.#settings = options.settings;
     this.#storeRoot = path.resolve(options.storeRoot ?? resolveDefaultStoreRoot());
     this.#availability =
-      options.availability ?? resolveDisasmAvailability({ settings: options.settings });
+      options.availability ??
+      resolveDisasmAvailability({ settings: options.settings, storeRoot: this.#storeRoot });
     this.#resolveRuntime =
       options.resolveRuntime ??
       ((backend) =>
@@ -395,8 +396,13 @@ export class DisasmHost {
   async open(input: OpenDatabaseInput): Promise<OpenDatabaseResult> {
     const backend = this.backend;
     if (!backend) {
+      const readiness = this.#availability.ghidraReadiness;
+      const detail =
+        readiness && this.#settings.backend !== 'none' && readiness.state !== 'ready'
+          ? ` Ghidra: ${readiness.reason ?? readiness.state}.`
+          : '';
       throw new DisasmUnavailableError(
-        `Binary analysis is disabled or unavailable; set disassembler.backend to auto, ida, ghidra, or binja (current: ${this.#settings.backend}).`,
+        `Binary analysis is disabled or unavailable; set disassembler.backend to auto, ida, ghidra, or binja (current: ${this.#settings.backend}).${detail}`,
       );
     }
     const absolutePath = path.resolve(input.sourcePath);
