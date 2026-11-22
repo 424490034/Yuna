@@ -94,6 +94,12 @@ export class MacDesktopBackend implements DesktopBackend {
     if (capturePermission === 'denied') {
       hints.push('截图权限被拒绝：请在系统设置 → 隐私与安全性 → 屏幕录制中授权后重试。');
     }
+    const skipped = [
+      { feature: 'input', reason: '输入注入后端未接入，仅提供只读桌面探测' },
+      ...(axPermission === 'granted'
+        ? []
+        : [{ feature: 'ax', reason: '辅助功能未授权，控件树读取跳过' }]),
+    ];
     if (axPermission !== 'granted') {
       hints.push(AX_HINT);
     }
@@ -105,6 +111,7 @@ export class MacDesktopBackend implements DesktopBackend {
       axPermission,
       displayCount,
       hints,
+      skipped,
     });
   }
 

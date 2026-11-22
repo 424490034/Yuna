@@ -6,6 +6,7 @@ import type {
   DesktopCapabilities,
   DesktopPermissionStatus,
   DesktopPlatform,
+  DesktopSkippedFeature,
 } from './types';
 
 /** 去重提示 */
@@ -19,6 +20,8 @@ export interface UnsupportedDetail {
   reason?: string;
   /** 可操作提示 */
   hint?: string;
+  /** 明确跳过的能力项 */
+  skipped?: DesktopSkippedFeature[];
 }
 
 /** 构造不支持平台的能力结果 */
@@ -46,6 +49,12 @@ export function unsupportedCapabilities(
     hints: [
       detail.hint ?? `当前平台 ${platform} 未接入桌面后端；相关能力不会降级为可用。`,
     ],
+    skipped: detail.skipped ?? [
+      {
+        feature: 'desktop',
+        reason: detail.reason ?? `当前平台 ${platform} 未接入桌面后端`,
+      },
+    ],
     probedAt,
   };
 }
@@ -66,6 +75,8 @@ export interface ReadOnlyCapabilitiesInput {
   displayCount: number;
   /** 记忆提示 */
   hints: string[];
+  /** 明确跳过的能力项 */
+  skipped?: DesktopSkippedFeature[];
   /** 探测时间 */
   now?: Date;
 }
@@ -92,6 +103,12 @@ export function buildReadOnlyCapabilities(
         '当前平台仅提供只读桌面探测：输入注入后端未接入，默认拒绝桌面控制。',
     },
     hints: uniqueHints(input.hints),
+    skipped: input.skipped ?? [
+      {
+        feature: 'input',
+        reason: '输入注入后端未接入，仅提供只读桌面探测',
+      },
+    ],
     probedAt: (input.now ?? new Date()).toISOString(),
   };
 }

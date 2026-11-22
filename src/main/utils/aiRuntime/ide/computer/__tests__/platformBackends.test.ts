@@ -14,6 +14,7 @@ import {
 } from '../backends/linux';
 import type { CommandResult, CommandRunner } from '../commandRunner';
 import { readPngSize } from '../pngSize';
+import { MAC_WINDOWS_JXA } from '../scripts/macos';
 import type { DesktopRect } from '../types';
 
 /** 构造成功命令结果 */
@@ -114,6 +115,7 @@ describe('跨平台后端选择', () => {
     expect(capabilities.backend).toBe('unsupported');
     expect(capabilities.controlPolicy.controlAllowed).toBe(false);
     expect(capabilities.hints.join('\n')).toContain('Wayland');
+    expect(capabilities.skipped?.map((item) => item.feature)).toContain('wayland');
     await expect(backend.listWindows()).rejects.toMatchObject({
       code: 'UNSUPPORTED_PLATFORM',
     });
@@ -196,6 +198,56 @@ describe('macOS 后端', () => {
     expect(result.launched).toBe(true);
     expect(runner.calls[0]).toEqual({ file: 'open', args: ['-a', 'Calculator', 'Calculator'] });
   });
+
+  it('窗口枚举包含最小化与其他空间窗口并计算遮挡', async () => {
+    const raw = [
+      {
+        handle: 1,
+        title: '前置全屏',
+        processId: 1,
+        processName: 'Cover',
+        x: 0,
+        y: 0,
+        width: 2560,
+        height: 1440,
+        onScreen: true,
+      },
+      {
+        handle: 2,
+        title: '被遮挡',
+        processId: 2,
+        processName: 'Target',
+        x: 100,
+        y: 100,
+        width: 400,
+        height: 300,
+        onScreen: true,
+      },
+      {
+        handle: 3,
+        title: '最小化',
+        processId: 3,
+        processName: 'Hidden',
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        onScreen: false,
+      },
+    ];
+    const runner = new FakeRunner((file) =>
+      ok(file === 'osascript' && runner.calls.length === 2 ? JSON.stringify(raw) : JSON.stringify(MAC_DISPLAYS)),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const windows = await backend.listWindows();
+    expect(windows).toHaveLength(3);
+    expect(windows.find((item) => item.handle === 2)?.covered).toBe(true);
+    expect(windows.find((item) => item.handle === 1)?.covered).toBe(false);
+    expect(windows.find((item) => item.handle === 3)?.minimized).toBe(true);
+    expect(windows.find((item) => item.handle === 3)?.onScreen).toBe(false);
+    expect(windows.find((item) => item.handle === 3)?.covered).toBe(false);
+    expect(MAC_WINDOWS_JXA).toContain('kCGWindowListOptionAll');
+  });
 });
 
 describe('Linux X11 后端', () => {
@@ -277,6 +329,64 @@ describe('Linux X11 后端', () => {
     const result = await backend.openApplication({ target: '/tmp/demo.txt' });
     expect(result.launched).toBe(true);
     expect(runner.calls[0]).toEqual({ file: 'xdg-open', args: ['/tmp/demo.txt'] });
+  });
+
+  it('读取堆叠顺序并标记活动、最小化与遮挡窗口', async () => {
+    const WMCTRL = [
+      '0x00200001  0 501  100 100  400 300  Demo.Target  目标',
+      '0x00200002  0 502  0 0  1920 1080  Demo.Cover  覆盖',
+      '0x00200003  0 503  0 0  300 200  Demo.Hidden  隐藏',
+    ].join('\n');
+    const runner = new FakeRunner((file, args) => {
+      if (file === 'xrandr') return ok(XRANDR);
+      if (file === 'wmctrl') return ok(WMCTRL);
+      if (file === 'xprop' && args[0] === '-root') {
+        return ok(
+          [
+            '_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x200001, 0x200002',
+            '_NET_ACTIVE_WINDOW(WINDOW): window id # 0x200001',
+          ].join('\n'),
+        );
+      }
+      if (file === 'xprop' && args[1] === '0x200003') {
+        return ok('_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN');
+      }
+      return ok('_NET_WM_STATE(ATOM) =');
+    });
+    const backend = createDesktopBackend({
+      platform: 'linux',
+      commandRunner: runner,
+      sessionType: 'x11',
+    });
+    const windows = await backend.listWindows();
+    const byHandle = new Map(windows.map((item) => [item.handle, item]));
+    expect(byHandle.get(0x200001)?.active).toBe(true);
+    expect(byHandle.get(0x200001)?.covered).toBe(true);
+    expect(byHandle.get(0x200002)?.covered).toBe(false);
+    expect(byHandle.get(0x200003)?.minimized).toBe(true);
+    expect(byHandle.get(0x200003)?.onScreen).toBe(false);
+  });
+
+  it('xprop 不可用时窗口读取不伪造最小化状态', async () => {
+    const runner = new FakeRunner((file) => {
+      if (file === 'xrandr') return ok(XRANDR);
+      if (file === 'wmctrl') {
+        return ok('0x00200001  0 501  100 100  400 300  Demo.Target  目标');
+      }
+      if (file === 'xprop') return failed('', 'ENOENT');
+      return failed('', null);
+    });
+    const backend = createDesktopBackend({
+      platform: 'linux',
+      commandRunner: runner,
+      sessionType: 'x11',
+    });
+    const windows = await backend.listWindows();
+    expect(windows).toHaveLength(1);
+    expect(windows[0]?.minimized).toBe(false);
+    expect(windows[0]?.covered).toBe(false);
+    const capabilities = await backend.capabilities();
+    expect(capabilities.skipped?.map((item) => item.feature)).toContain('window-state');
   });
 });
 

@@ -64,6 +64,12 @@ export function createDesktopBackend(
         platform: 'linux',
         reason: '当前为 Wayland 会话，桌面只读后端未接入 Wayland 协议',
         hint: 'Wayland 限制截屏与窗口枚举：请在 X11 会话中使用，或安装支持屏幕共享门户的桌面环境后等待后端接入；不会伪造截图或窗口。',
+        skipped: [
+          {
+            feature: 'wayland',
+            reason: 'Wayland portal/pipewire 原生读取未接入，窗口与截图能力跳过',
+          },
+        ],
       });
     }
     return new LinuxDesktopBackend({ runner: commandRunner });

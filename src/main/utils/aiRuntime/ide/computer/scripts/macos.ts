@@ -28,15 +28,17 @@ for (let i = 0; i < screens.count; i++) {
 JSON.stringify(out);
 `;
 
-/** 窗口枚举 JXA */
+/** 窗口枚举 JXA：包含最小化与其他空间窗口，并标记是否在屏幕上 */
 export const MAC_WINDOWS_JXA = `
 ObjC.import('CoreGraphics');
-const options = $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements;
+const options = $.kCGWindowListOptionAll | $.kCGWindowListExcludeDesktopElements;
 const raw = $.CGWindowListCopyWindowInfo(options, $.kCGNullWindowID).js || [];
 const out = [];
 for (const item of raw) {
   if (Number(item.kCGWindowLayer) !== 0) continue;
   const bounds = item.kCGWindowBounds || {};
+  const onscreenValue = item.kCGWindowIsOnscreen;
+  const onScreen = !(onscreenValue === undefined || onscreenValue === false || Number(onscreenValue) === 0);
   out.push({
     handle: Number(item.kCGWindowNumber),
     title: String(item.kCGWindowName || ''),
@@ -45,7 +47,8 @@ for (const item of raw) {
     x: Number(bounds.X || bounds.x || 0),
     y: Number(bounds.Y || bounds.y || 0),
     width: Number(bounds.Width || bounds.width || 0),
-    height: Number(bounds.Height || bounds.height || 0)
+    height: Number(bounds.Height || bounds.height || 0),
+    onScreen
   });
 }
 JSON.stringify(out);
