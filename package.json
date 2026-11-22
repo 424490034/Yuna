@@ -76,6 +76,7 @@
     "sbom": "node scripts/generate-sbom.mjs",
     "package": "node scripts/package-timer.mjs",
     "package:preflight": "node scripts/package-timer.mjs --preflight",
+    "check:package-resources": "node scripts/check-package-resources.cjs",
     "package:win": "node scripts/package-timer.mjs --win",
     "package:win:x64": "node scripts/package-timer.mjs --win --x64",
     "package:win:arm64": "node scripts/package-timer.mjs --win --arm64",

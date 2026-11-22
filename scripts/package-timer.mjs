@@ -27,8 +27,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import packageTarget from './package-target.cjs';
+import packageResources from './package-resources.cjs';
 
 const { resolveTarget, checkTargetResources, printPreflightResult } = packageTarget;
+const { readBuildConfig, validateExtraResources, formatValidationReport } = packageResources;
 
 // 当前脚本所在目录与项目根目录
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -81,7 +83,14 @@ const publishTarget = process.env.PUBLISH || 'never';
 if (isPreflight) {
   const result = checkTargetResources(target, ROOT);
   printPreflightResult(target, result);
-  if (!result.ok) {
+  // 预检阶段构建产物尚未生成，只校验源码侧 extraResources 与安装布局
+  const layout = validateExtraResources({
+    buildConfig: readBuildConfig(ROOT),
+    platformId: target.platformId,
+    root: ROOT,
+  });
+  console.log(formatValidationReport(layout));
+  if (!result.ok || !layout.ok) {
     console.log('❌ 预检失败：请先补齐缺失资源，再执行打包');
     process.exit(1);
   }
@@ -307,6 +316,19 @@ try {
 
   const parallelResults = await runParallel(parallelTasks);
   records.push(...parallelResults);
+
+  // 构建产物复核：安装布局与产物文件必须就位（测试模式跳过未构建的 Worker）
+  const layout = validateExtraResources({
+    buildConfig: readBuildConfig(ROOT),
+    platformId: target.platformId,
+    root: ROOT,
+    requireBuildOutputs: !isTestMode,
+  });
+  console.log(formatValidationReport(layout));
+  if (!layout.ok) {
+    throw new Error('打包资源布局校验失败');
+  }
+  console.log('');
 
   // 阶段 3：预打包处理（串行，依赖前面所有构建产物）
   records.push(runSerial('预打包处理', 'pnpm run prepackage'));
