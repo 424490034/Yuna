@@ -2,6 +2,7 @@
  * autoRetryGateCore 测试。
  * 覆盖：重放安全门四条否决路径、预算边界、退避倍增/封顶/抖动区间。
  */
+import { classifyProviderFailure } from '../../session/providerRefusalCore';
 import {
   AUTO_RETRY_BACKOFF_CEILING_MS,
   AUTO_RETRY_BASE_DELAY_MS,
@@ -42,6 +43,41 @@ describe('shouldAutoRetryTurn 重放安全门', () => {
   it('预算耗尽后不再重跑', () => {
     expect(shouldAutoRetryTurn({ ...base, attempt: IDE_TURN_AUTO_RETRY_MAX })).toBe(false);
     expect(shouldAutoRetryTurn({ ...base, attempt: IDE_TURN_AUTO_RETRY_MAX - 1 })).toBe(true);
+  });
+});
+
+describe('shouldAutoRetryTurn provider 分类门控', () => {
+  const base = {
+    aborted: false,
+    hasVisibleOutput: false,
+    retryable: true,
+    usageLimit: false,
+    attempt: 0,
+  };
+
+  it('内容拒绝即使上游标记可重试也不重跑', () => {
+    const providerFailure = classifyProviderFailure({ stopType: 'refusal' });
+    expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(false);
+  });
+
+  it('鉴权失败不参与同模型重跑', () => {
+    const providerFailure = classifyProviderFailure({ status: 401 });
+    expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(false);
+  });
+
+  it('余额不足不参与同模型重跑', () => {
+    const providerFailure = classifyProviderFailure({ message: 'insufficient balance' });
+    expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(false);
+  });
+
+  it('限流仍允许同模型退避重试', () => {
+    const providerFailure = classifyProviderFailure({ status: 429 });
+    expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(true);
+  });
+
+  it('未知分类不额外否决既有可重试判定', () => {
+    const providerFailure = classifyProviderFailure({ message: 'unexpected failure' });
+    expect(shouldAutoRetryTurn({ ...base, providerFailure })).toBe(true);
   });
 });
 

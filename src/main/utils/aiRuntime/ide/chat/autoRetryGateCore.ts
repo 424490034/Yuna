@@ -7,8 +7,14 @@
  * - 已有可见产出绝不重放——重发整轮会重复展示/重复执行，改为保留 partial 交由
  *   用户手动「重试本轮」；
  * - 用量上限类失败不参与同模型重跑（同模型重试必然复现，应交给模型回退链/凭据轮换）；
+ * - provider 统一分类为内容拒绝、鉴权失败或余额不足时同样禁止同模型重跑；
  * - 退避 500ms 起倍增、封顶 8s、75-100% 抖动（防并发请求同时重试形成尖峰）。
  */
+
+import {
+  shouldBlockSameModelRetry,
+  type ProviderFailureClassification,
+} from '../session/providerRefusalCore';
 
 /** 同模型自动重试预算（含首轮；耗尽后进入既有回退链/终态收尾） */
 export const IDE_TURN_AUTO_RETRY_MAX = 3;
@@ -33,6 +39,8 @@ export interface AutoRetryGateInput {
   attempt: number;
   /** 预算上限（缺省 IDE_TURN_AUTO_RETRY_MAX，注入便于测试） */
   maxAttempts?: number;
+  /** provider 统一分类（内容拒绝/鉴权/余额会额外否决同模型重跑） */
+  providerFailure?: ProviderFailureClassification;
 }
 
 /** 重放安全门结论：是否执行同模型自动重跑 */
@@ -41,6 +49,10 @@ export function shouldAutoRetryTurn(input: AutoRetryGateInput): boolean {
     return false;
   }
   if (input.hasVisibleOutput) {
+    return false;
+  }
+  // provider 分类独立否决：即便上游误标 retryable，内容拒绝等也不得重放
+  if (input.providerFailure && shouldBlockSameModelRetry(input.providerFailure)) {
     return false;
   }
   if (!input.retryable || input.usageLimit) {
