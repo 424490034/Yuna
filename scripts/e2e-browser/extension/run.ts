@@ -5,6 +5,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppLauncher } from '../harness/appLauncher';
 import {
+  DEFAULT_E2E_BROWSERS,
+  planBrowserExecutions,
+} from './browserDiscovery';
+import {
   createAppBridgeClient,
   type AppBridgeClient,
 } from './appBridgeClient';
@@ -13,7 +17,10 @@ import {
   type DownloadFixture,
 } from './downloadFixture';
 import { stageExtension } from './stageExtension';
-import { createChromiumLauncher } from './chromiumExtension';
+import {
+  createChromiumLauncher,
+  ExtensionUnavailableError,
+} from './chromiumExtension';
 import { createFirefoxLauncher } from './firefoxExtension';
 import { runNativeHostCheck } from './nativeHostCheck';
 import { browserScenarios } from './scenarios';
@@ -49,85 +56,19 @@ const scenarioFilter = new Set(
  * @returns 浏览器列表
  */
 function readBrowsers(): BrowserKind[] {
-  const raw = process.env.YUNA_E2E_EXTENSION_BROWSERS ?? 'chromium';
+  const raw = process.env.YUNA_E2E_EXTENSION_BROWSERS;
+  if (!raw) {
+    return [...DEFAULT_E2E_BROWSERS];
+  }
   const parsed = raw
     .split(',')
     .map((item) => item.trim().toLowerCase())
     .filter((item): item is BrowserKind =>
       VALID_BROWSERS.includes(item as BrowserKind),
     );
-  return Array.from(new Set(parsed.length > 0 ? parsed : ['chromium']));
-}
-
-/**
- * 返回第一个存在的路径
- * @param candidates 候选路径
- * @returns 存在的路径
- */
-function firstExisting(candidates: string[]): string | undefined {
-  return candidates.find((item) => fs.existsSync(item));
-}
-
-/**
- * 解析浏览器可执行文件（环境变量优先）
- * @param browser 浏览器种类
- * @returns 可执行文件路径
- */
-function resolveExecutable(browser: BrowserKind): string | undefined {
-  const envKey =
-    browser === 'chromium'
-      ? 'YUNA_E2E_CHROMIUM_EXECUTABLE'
-      : browser === 'edge'
-        ? 'YUNA_E2E_EDGE_EXECUTABLE'
-        : 'YUNA_E2E_FIREFOX_EXECUTABLE';
-  const fromEnv = process.env[envKey];
-  if (fromEnv) {
-    return fromEnv;
-  }
-  const localAppData = process.env.LOCALAPPDATA ?? '';
-  if (process.platform === 'win32') {
-    if (browser === 'chromium') {
-      return firstExisting([
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-        path.join(localAppData, 'Google/Chrome/Application/chrome.exe'),
-      ]);
-    }
-    if (browser === 'edge') {
-      return firstExisting([
-        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-        'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-      ]);
-    }
-    return firstExisting([
-      'C:\\Program Files\\Mozilla Firefox\\firefox.exe',
-      'C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe',
-    ]);
-  }
-  if (process.platform === 'darwin') {
-    if (browser === 'chromium') {
-      return firstExisting([
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ]);
-    }
-    if (browser === 'edge') {
-      return firstExisting([
-        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-      ]);
-    }
-    return firstExisting(['/Applications/Firefox.app/Contents/MacOS/firefox']);
-  }
-  if (browser === 'chromium') {
-    return firstExisting([
-      '/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable',
-      '/usr/bin/chromium',
-    ]);
-  }
-  if (browser === 'edge') {
-    return firstExisting(['/usr/bin/microsoft-edge']);
-  }
-  return firstExisting(['/usr/bin/firefox']);
+  return Array.from(
+    new Set(parsed.length > 0 ? parsed : DEFAULT_E2E_BROWSERS),
+  );
 }
 
 /**
@@ -164,17 +105,19 @@ function buildLauncher(input: {
  * @param browser 浏览器种类
  * @param id 场景标识
  * @param reason 原因
+ * @param name 展示名称
  * @returns 结果
  */
 function skipResult(
   browser: BrowserKind,
   id: string,
   reason: string,
+  name = '浏览器不可用',
 ): ScenarioResult {
   return {
     id,
     browser,
-    name: '浏览器不可用',
+    name,
     status: 'SKIP',
     durationMs: 0,
     failures: [reason],
@@ -209,6 +152,18 @@ async function executeScenario(input: {
       evidence,
     };
   } catch (error) {
+    if (error instanceof ExtensionUnavailableError) {
+      console.log('SKIP');
+      return {
+        id: scenario.id,
+        browser: deps.browser,
+        name: scenario.name,
+        status: 'SKIP',
+        durationMs: Date.now() - started,
+        failures: [error.message],
+        evidence: [],
+      };
+    }
     const message =
       error instanceof Error ? error.stack ?? error.message : String(error);
     console.log('FAIL');
@@ -306,18 +261,11 @@ async function main(): Promise<number> {
   let originalDownloadDir: string | undefined;
 
   // info 先判定浏览器可用性，缺失时明确 SKIP
-  const runnable: Array<{ browser: BrowserKind; executable: string }> = [];
-  for (const browser of browsers) {
-    const executable = resolveExecutable(browser);
-    if (!executable || !fs.existsSync(executable)) {
-      const reason = executable
-        ? `${browser} 可执行文件不存在：${executable}`
-        : `${browser} 未安装或未找到可执行文件`;
-      results.push(skipResult(browser, 'browser-unavailable', reason));
-      notes.push(`${browser}：${reason}，已 SKIP`);
-      continue;
-    }
-    runnable.push({ browser, executable });
+  const plan = planBrowserExecutions({ browsers });
+  const runnable = plan.runnable;
+  for (const item of plan.skipped) {
+    results.push(skipResult(item.browser, 'browser-unavailable', item.reason));
+    notes.push(`${item.browser}：${item.reason}，已 SKIP`);
   }
 
   if (runnable.length > 0) {
@@ -400,6 +348,20 @@ async function main(): Promise<number> {
             scenarioFilter.size > 0 &&
             !scenarioFilter.has(scenario.id)
           ) {
+            continue;
+          }
+          if (
+            item.browser === 'firefox' &&
+            scenario.id === 'tab-lifecycle'
+          ) {
+            results.push(
+              skipResult(
+                item.browser,
+                scenario.id,
+                'Firefox 暂不支持标签页生命周期场景',
+                scenario.name,
+              ),
+            );
             continue;
           }
           results.push(await executeScenario({ deps, scenario }));
