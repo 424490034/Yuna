@@ -18,11 +18,22 @@ import {
   type UsageJournalParseResult,
   type UsageJournalRecord,
 } from './usageJournalCore';
+import {
+  readStatsStoreFileLockFree,
+  withStatsStoreLock,
+  type StatsStoreLockOptions,
+} from './statsStoreLock';
 
 /** 存储选项 */
 export interface UsageJournalStoreOptions {
   /** 账本文件绝对路径 */
   file: string;
+  /** 写锁等待超时（毫秒；缺省沿用统计存储默认） */
+  lockTimeoutMs?: number;
+  /** 陈旧锁回收阈值（毫秒；缺省沿用统计存储默认） */
+  lockStaleMs?: number;
+  /** 写锁重试间隔（毫秒；缺省沿用统计存储默认） */
+  lockPollMs?: number;
 }
 
 /** 读取结果 */
@@ -81,6 +92,11 @@ export function createUsageJournalStore(options: UsageJournalStoreOptions): Usag
   let tail: Promise<unknown> = Promise.resolve();
   // info 仅在首次追加时检查结尾换行，减少读取开销
   let newlineReady = false;
+  // info 写锁选项：跨进程串行化追加，超时由调用方处理
+  const lockOptions: StatsStoreLockOptions = {};
+  if (options.lockTimeoutMs !== undefined) lockOptions.timeoutMs = options.lockTimeoutMs;
+  if (options.lockStaleMs !== undefined) lockOptions.staleMs = options.lockStaleMs;
+  if (options.lockPollMs !== undefined) lockOptions.pollMs = options.lockPollMs;
 
   /** 串行执行任务 */
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -92,14 +108,29 @@ export function createUsageJournalStore(options: UsageJournalStoreOptions): Usag
     return run;
   }
 
-  /** 写入文本行（先建目录，再保证结尾换行） */
+  /** 写入文本行（先建目录，再在写锁内保证结尾换行并追加） */
   async function writeLines(lines: string): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true });
-    if (!newlineReady) {
-      await ensureTrailingNewline(file);
-      newlineReady = true;
+    await withStatsStoreLock(
+      file,
+      async () => {
+        if (!newlineReady) {
+          await ensureTrailingNewline(file);
+          newlineReady = true;
+        }
+        await fs.appendFile(file, lines, 'utf8');
+      },
+      lockOptions,
+    );
+  }
+
+  /** 读取已提交账本（不获取写锁，避免被在途写入阻塞） */
+  async function readCommitted(): Promise<UsageJournalReadResult> {
+    const text = await readStatsStoreFileLockFree(file);
+    if (text === null) {
+      return { records: [], corruptLines: 0, fileExists: false };
     }
-    await fs.appendFile(file, lines, 'utf8');
+    return { ...parseUsageJournalText(text), fileExists: true };
   }
 
   return {
@@ -132,19 +163,13 @@ export function createUsageJournalStore(options: UsageJournalStoreOptions): Usag
       });
     },
     read() {
-      return enqueue(async () => {
-        try {
-          const text = await fs.readFile(file, 'utf8');
-          return { ...parseUsageJournalText(text), fileExists: true };
-        } catch {
-          return { records: [], corruptLines: 0, fileExists: false };
-        }
-      });
+      // info 读取走锁外路径：写锁被占用时仍返回最后一次提交内容
+      return readCommitted();
     },
     clear() {
       return enqueue(async () => {
         newlineReady = false;
-        await fs.rm(file, { force: true });
+        await withStatsStoreLock(file, () => fs.rm(file, { force: true }), lockOptions);
       });
     },
     flush() {

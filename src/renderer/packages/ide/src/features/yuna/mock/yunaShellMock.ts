@@ -96,6 +96,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   // info 用量统计通道：设置面板与桌宠费用 pill 同走 IdeChatRpc，未注册会落 mock 兜底拿不到真实数据
   'usageStats:get',
   'usageStats:range',
+  'usageStats:rangeStop',
   'usageStats:threadCost',
   // info 线程缓存指标与轮次延迟查询：同走 IdeChatRpc，未注册会落 null 导致面板与基线永远为 0
   'usageStats:threadMetrics',
@@ -138,6 +139,7 @@ const IDE_CHAT_RPC_CHANNELS = new Set<string>([
   'agent:firstChunkGateRespond',
   'usageStats:get',
   'usageStats:range',
+  'usageStats:rangeStop',
   // info 从摘要续聊（AC3「查看压缩前」跳回入口；压缩分隔线卡片挂载点触发）
   'thread:resumeFromSummary',
   // info 消息轮次动作：回退、撤销回退、从消息分叉，平台环境统一转发 chatRpc
@@ -2828,6 +2830,8 @@ const invokeHandler = async (
       return { ok: false, message: 'mock 环境不支持连接测试' };
     case channel === 'plugins:refreshMarketplace':
       return { ok: false, error: 'mock 环境不支持刷新市场' };
+    case channel === 'usageStats:rangeStop':
+      return { ok: true };
     case channel === 'usageStats:get':
     case channel === 'usageStats:range':
       return { ok: false, reason: 'no-directory' };

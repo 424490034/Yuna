@@ -151,6 +151,40 @@ function ensureRow<T extends UsageJournalTotals>(
 }
 
 /**
+ * 聚合 side channel 归属（会话轮次不入列；按类别 + 判定模型分列）
+ *
+ * @param records 账本记录
+ * @returns side channel 行（请求数降序）
+ */
+export function aggregateSideChannels(
+  records: readonly UsageJournalRecord[],
+): UsageJournalSideChannelRow[] {
+  const sideChannels = new Map<string, UsageJournalSideChannelRow>();
+  for (const record of records) {
+    const category = sideChannelCategory(record.purpose);
+    if (category === null) {
+      continue;
+    }
+    const decision = isDecisionModelApi(record.api);
+    const sideKey = `${decision ? '1' : '0'}\u0000${category}`;
+    accumulate(
+      ensureRow(sideChannels, sideKey, () => ({
+        category,
+        decision,
+        ...emptyUsageJournalTotals(),
+      })),
+      record,
+    );
+  }
+  return [...sideChannels.values()].sort(
+    (left, right) =>
+      right.requests - left.requests ||
+      left.category.localeCompare(right.category) ||
+      Number(right.decision) - Number(left.decision),
+  );
+}
+
+/**
  * 聚合账本记录
  *
  * @param records 账本记录
@@ -162,7 +196,6 @@ export function aggregateUsageJournal(
   const total = emptyUsageJournalTotals();
   const models = new Map<string, UsageJournalModelRow>();
   const purposes = new Map<string, UsageJournalPurposeRow>();
-  const sideChannels = new Map<string, UsageJournalSideChannelRow>();
   const days = new Map<string, UsageJournalDayRow>();
   for (const record of records) {
     accumulate(total, record);
@@ -180,19 +213,6 @@ export function aggregateUsageJournal(
       ensureRow(purposes, purpose, () => ({ purpose, ...emptyUsageJournalTotals() })),
       record,
     );
-    const category = sideChannelCategory(record.purpose);
-    if (category !== null) {
-      const decision = isDecisionModelApi(record.api);
-      const sideKey = `${decision ? '1' : '0'}\u0000${category}`;
-      accumulate(
-        ensureRow(sideChannels, sideKey, () => ({
-          category,
-          decision,
-          ...emptyUsageJournalTotals(),
-        })),
-        record,
-      );
-    }
     const day = formatLocalDayKey(new Date(record.at));
     accumulate(ensureRow(days, day, () => ({ day, ...emptyUsageJournalTotals() })), record);
   }
@@ -208,12 +228,7 @@ export function aggregateUsageJournal(
       (left, right) =>
         right.requests - left.requests || left.purpose.localeCompare(right.purpose),
     ),
-    bySideChannel: [...sideChannels.values()].sort(
-      (left, right) =>
-        right.requests - left.requests ||
-        left.category.localeCompare(right.category) ||
-        Number(right.decision) - Number(left.decision),
-    ),
+    bySideChannel: aggregateSideChannels(records),
     byDay: [...days.values()].sort((left, right) => left.day.localeCompare(right.day)),
     hourly: [...buildUsageRollupFromJournal(records).entries()]
       .map(([hour, facts]) => ({ hour, facts }))
