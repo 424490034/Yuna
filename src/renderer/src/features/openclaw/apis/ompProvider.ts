@@ -1,0 +1,142 @@
+/**
+ * OMP Provider 账户/目录 RPC hooks
+ * 通过 nodeServer POST 读写账户列表、凭据状态与模型目录
+ */
+import { NodeIPCServerUrl } from '../../../consts/request';
+import { useRequest } from '../../../hooks/useRequest';
+
+/* 凭据状态视图 */
+export interface OmpProviderCredentialView {
+  /* 是否具备可用凭据 */
+  status: 'ready' | 'skipped';
+  /* 跳过原因 */
+  reason?: string;
+  /* 凭据来源 */
+  source?: string;
+  /* 命中的鉴权方式 */
+  authMode?: string;
+  /* 脱敏凭据 */
+  maskedCredential?: string;
+  /* 面向用户的说明 */
+  message: string;
+}
+
+/* 模型目录项视图 */
+export interface OmpProviderModelView {
+  /* 模型 id */
+  id: string;
+  /* 展示名 */
+  name: string;
+}
+
+/* Provider 账户/目录视图 */
+export interface OmpProviderView {
+  /* Provider 标识 */
+  id: string;
+  /* 展示名 */
+  name: string;
+  /* 协议族 */
+  apiProtocol: string;
+  /* 支持的鉴权方式 */
+  authModes: string[];
+  /* 默认鉴权方式 */
+  defaultAuthMode: string;
+  /* 有效端点 */
+  baseUrl?: string;
+  /* 默认模型 id */
+  defaultModelId?: string;
+  /* 登录提示 */
+  loginHint: string;
+  /* 是否支持动态模型发现 */
+  supportsDynamicModels: boolean;
+  /* 是否支持连接预热 */
+  supportsConnectionPrewarm: boolean;
+  /* 是否支持思考探测 */
+  supportsThinkingProbe: boolean;
+  /* 凭据状态 */
+  credential: OmpProviderCredentialView;
+  /* 模型目录 */
+  models: OmpProviderModelView[];
+  /* 模型发现可用性 */
+  discoveryStatus: 'ready' | 'skipped' | 'unsupported';
+  /* 模型发现跳过原因 */
+  discoveryReason?: string;
+}
+
+/* 列表响应 */
+export interface OmpProviderListResponse {
+  /* 是否成功 */
+  success: boolean;
+  /* 账户/目录视图 */
+  providers?: OmpProviderView[];
+  /* 错误信息 */
+  error?: string;
+}
+
+/* 模型发现响应 */
+export interface OmpProviderDiscoverResponse {
+  /* 是否成功 */
+  success: boolean;
+  /* 结论 */
+  status: 'ok' | 'skipped' | 'failed';
+  /* 发现的模型 */
+  models?: OmpProviderModelView[];
+  /* 实际端点 */
+  baseUrl?: string;
+  /* 跳过原因 */
+  reason?: string;
+  /* 面向用户的说明 */
+  message?: string;
+  /* 错误信息 */
+  error?: string;
+}
+
+/* 登录入口响应 */
+export interface OmpProviderLoginResponse {
+  /* 是否成功 */
+  success: boolean;
+  /* 凭据已存在 */
+  alreadyConfigured?: boolean;
+  /* 直接跳过 */
+  skipped?: boolean;
+  /* 原因码 */
+  reason?: string;
+  /* 面向用户的说明 */
+  message?: string;
+  /* 错误信息 */
+  error?: string;
+}
+
+/* 请求参数 */
+export interface OmpProviderParams {
+  /* 动作 */
+  action: 'list' | 'discover' | 'login';
+  /* Provider 标识 */
+  providerId?: string;
+  /* 显式 API Key（不持久化） */
+  apiKey?: string;
+  /* 端点覆盖 */
+  baseUrl?: string;
+}
+
+/* 账户/目录列表（挂载自动拉取） */
+export const useOmpProviderList = () =>
+  useRequest<OmpProviderListResponse, OmpProviderParams>({
+    url: NodeIPCServerUrl.AiOmpProvider,
+    method: 'post',
+    data: { action: 'list' },
+  });
+
+/* 模型发现（手动触发） */
+export const useOmpProviderDiscover = () =>
+  useRequest<OmpProviderDiscoverResponse, OmpProviderParams>(
+    { url: NodeIPCServerUrl.AiOmpProvider, method: 'post' },
+    { manual: true },
+  );
+
+/* 登录入口（手动触发） */
+export const useOmpProviderLogin = () =>
+  useRequest<OmpProviderLoginResponse, OmpProviderParams>(
+    { url: NodeIPCServerUrl.AiOmpProvider, method: 'post' },
+    { manual: true },
+  );
