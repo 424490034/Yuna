@@ -8,6 +8,7 @@ import type { XdevState } from '../chat/ideXdevCore';
 import type { ToolCommandApprove, ToolCommandRunResult } from '../chat/ideToolCommandHostCore';
 import { parseToolCommandLine, runToolCommandLine } from '../chat/ideToolCommandShellCore';
 import { applyPatchShellInput } from './applyPatchShellCore';
+import { dispatchBuiltinCommand, type BuiltinCommandDispatchOptions } from './shellBuiltinCore';
 import { runShellProcess } from './shellProcessCore';
 import type { ShellProcessOptions, ShellProcessResult } from './shellProcessTypes';
 
@@ -37,6 +38,8 @@ export interface ShellCommandDispatchOptions {
 	applyPatch?: (patch: string) => Promise<ShellProcessResult> | ShellProcessResult;
 	/** 工具命令宿主选项；缺省时不接管工具命令 */
 	toolCommand?: ToolCommandDispatchOptions;
+	/** 内建命令派发选项；缺省启用默认内建命令 */
+	builtin?: BuiltinCommandDispatchOptions;
 	/** 宿主 shell 进程选项 */
 	shell?: ShellProcessOptions;
 }
@@ -118,5 +121,17 @@ export async function dispatchShellCommand(
 			if (result) return fromToolCommand(command, result);
 		}
 	}
+	// info 内建命令优先于系统 shell；未注册或含 shell 语法时返回 null 回退
+	const builtinSignal = options.builtin?.signal ?? options.shell?.signal;
+	const builtinOptions: BuiltinCommandDispatchOptions = {
+		cwd: options.builtin?.cwd ?? options.shell?.cwd,
+		env: options.builtin?.env ?? options.shell?.env,
+		...(options.builtin?.stdin !== undefined ? { stdin: options.builtin.stdin } : {}),
+		...(options.builtin?.registry ? { registry: options.builtin.registry } : {}),
+		...(options.builtin?.enabled !== undefined ? { enabled: options.builtin.enabled } : {}),
+		...(builtinSignal ? { signal: builtinSignal } : {}),
+	};
+	const builtinResult = await dispatchBuiltinCommand(command, builtinOptions);
+	if (builtinResult) return builtinResult;
 	return runShellProcess({ command }, options.shell);
 }
