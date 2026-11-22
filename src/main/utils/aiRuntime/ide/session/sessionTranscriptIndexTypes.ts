@@ -4,6 +4,8 @@
  * 口径：索引派生自会话 JSONL 文件，可随时重建；只收录 user/assistant 文本。
  */
 
+import type { Fts5Probe } from './sessionTranscriptIndexFts';
+
 /** 索引收录的消息角色 */
 export type TranscriptRole = 'user' | 'assistant';
 
@@ -16,6 +18,8 @@ export interface TranscriptSyncOptions {
   sessionsRoot: string;
   /** 索引库路径；缺省按 {@link defaultTranscriptIndexDbPath} 推导 */
   dbPath?: string;
+  /** 可选 FTS5 能力探测器（测试或宿主可注入） */
+  ftsProbe?: Fts5Probe;
 }
 
 /** 一次同步的结果 */

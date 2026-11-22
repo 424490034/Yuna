@@ -36,7 +36,10 @@ import type {
   TranscriptSyncOptions,
   TranscriptSyncResult,
 } from './sessionTranscriptIndexTypes';
-import type { TranscriptIndexHandle } from './sessionTranscriptIndexStore';
+import type { Fts5Probe } from './sessionTranscriptIndexFts';
+import type { TranscriptIndexDiagnostics, TranscriptIndexHandle } from './sessionTranscriptIndexStore';
+
+export type { TranscriptIndexDiagnostics } from './sessionTranscriptIndexStore';
 
 /** 正在同步的库（同库并发调用直接返回 busy） */
 const activeSyncs = new Map<string, Promise<TranscriptSyncResult>>();
@@ -118,16 +121,21 @@ function acquireSyncLock(dbPath: string): ReturnType<typeof tryAcquireTranscript
  *
  * @param dbPath 索引库路径
  * @param sessionsRoot 会话存储根
+ * @param probe 可选 FTS5 能力探测器
  * @returns 同步结果
  */
-async function runExclusiveSync(dbPath: string, sessionsRoot: string): Promise<TranscriptSyncResult> {
+async function runExclusiveSync(
+  dbPath: string,
+  sessionsRoot: string,
+  probe?: Fts5Probe,
+): Promise<TranscriptSyncResult> {
   const lock = acquireSyncLock(dbPath);
   if (!lock) {
     return { outcome: 'busy', files: 0, messages: 0 };
   }
   try {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const handle = openTranscriptIndex(dbPath);
+      const handle = openTranscriptIndex(dbPath, probe);
       if (!handle) {
         return { outcome: 'unavailable', files: 0, messages: 0 };
       }
@@ -165,7 +173,7 @@ export async function syncTranscriptIndex(options: TranscriptSyncOptions): Promi
   if (activeSyncs.has(dbPath)) {
     return { outcome: 'busy', files: 0, messages: 0 };
   }
-  const task = runExclusiveSync(dbPath, options.sessionsRoot);
+  const task = runExclusiveSync(dbPath, options.sessionsRoot, options.ftsProbe);
   activeSyncs.set(dbPath, task);
   try {
     return await task;
@@ -238,7 +246,7 @@ export async function repairTranscriptIndex(options: TranscriptRepairOptions): P
     };
   }
   try {
-    let handle = openTranscriptIndex(dbPath);
+    let handle = openTranscriptIndex(dbPath, options.ftsProbe);
     if (!handle) {
       return {
         outcome: 'unavailable',
@@ -264,7 +272,7 @@ export async function repairTranscriptIndex(options: TranscriptRepairOptions): P
       // 完整性检查发现损坏：隔离后重开再维护一次
       closeTranscriptIndex(dbPath);
       quarantined = recoverBrokenStore(dbPath);
-      handle = quarantined ? openTranscriptIndex(dbPath) : undefined;
+      handle = quarantined ? openTranscriptIndex(dbPath, options.ftsProbe) : undefined;
       if (!handle) {
         return {
           outcome: 'unavailable',
@@ -334,4 +342,18 @@ export function queryTranscriptMessages(input: {
 }): TranscriptMessageHit[] {
   const handle = openTranscriptIndex(input.dbPath);
   return handle ? handle.sessionMatches(input.match, input.sessionIds, input.perSession) : [];
+}
+
+/**
+ * 读取索引检索能力诊断
+ *
+ * @param dbPath 索引库路径
+ * @returns 当前检索模式与降级原因；库不可用时按 LIKE 降级处理
+ */
+export function inspectTranscriptIndex(dbPath: string): TranscriptIndexDiagnostics {
+  const handle = openTranscriptIndex(dbPath);
+  if (!handle) {
+    return { mode: 'like', ftsAvailable: false, degradedReason: '索引库不可用' };
+  }
+  return handle.diagnostics();
 }
