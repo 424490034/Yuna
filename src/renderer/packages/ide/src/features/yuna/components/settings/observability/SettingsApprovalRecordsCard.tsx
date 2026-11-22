@@ -73,7 +73,11 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
   );
 
   return (
-    <div className="ref-settings-agent-card" data-testid="settings-approval-records-card">
+    <div
+      className="ref-settings-agent-card"
+      data-testid="settings-approval-records-card"
+      aria-busy={loading}
+    >
       <div className="ref-settings-agent-card-title">{t('settings.observability.approvalTitle')}</div>
       <p className="ref-settings-agent-card-desc">{t('settings.observability.approvalDesc')}</p>
 
@@ -133,7 +137,9 @@ export function SettingsApprovalRecordsCard({ defaultThreadId = '' }: SettingsAp
           {entries.map((entry) => (
             <div key={entry.approvalId} className="ref-settings-observability-row">
               <div className="ref-settings-observability-row-head">
-                <span>{entry.toolName}</span>
+                <span className="ref-settings-observability-name" title={entry.toolName}>
+                  {entry.toolName}
+                </span>
                 <span className="ref-settings-observability-badge">{statusLabel(entry.status)}</span>
               </div>
               <div className="ref-settings-observability-meta">

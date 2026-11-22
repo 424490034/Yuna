@@ -100,10 +100,18 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
       );
     }
     if (!result) {
-      return <p className="ref-archive-search-idle">{t('archiveSearch.idle')}</p>;
+      return (
+        <p className="ref-archive-search-idle" role="status">
+          {t('archiveSearch.idle')}
+        </p>
+      );
     }
     if (result.records.length === 0) {
-      return <p className="ref-archive-search-empty">{t('archiveSearch.empty')}</p>;
+      return (
+        <p className="ref-archive-search-empty" role="status">
+          {t('archiveSearch.empty')}
+        </p>
+      );
     }
     return (
       <>
@@ -135,12 +143,15 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
         <Input
           allowClear
           value={query}
+          disabled={busy}
           placeholder={t('archiveSearch.placeholder')}
           aria-label={t('archiveSearch.placeholder')}
           onChange={(event) => setQuery(event.target.value)}
           onPressEnter={() => void handleSearch()}
         />
-        <div className="ref-archive-search-body">{renderBody()}</div>
+        <div className="ref-archive-search-body" aria-busy={busy}>
+          {renderBody()}
+        </div>
       </div>
     </ThemeModal>
   );

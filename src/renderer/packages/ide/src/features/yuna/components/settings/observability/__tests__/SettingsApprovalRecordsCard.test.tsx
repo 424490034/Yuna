@@ -128,4 +128,15 @@ describe('SettingsApprovalRecordsCard', () => {
     renderCard(createState({ loading: true }));
     expect(screen.getByRole('button', { name: '加载中...' })).toBeDisabled();
   });
+
+  it('长工具名带 title 且加载中标记 aria-busy', () => {
+    const longTool = `shell-${'x'.repeat(80)}`;
+    const { container } = renderCard(
+      createState({ loading: true, data: { entries: [entry({ toolName: longTool })] } }),
+    );
+    expect(screen.getByText(longTool)).toHaveAttribute('title', longTool);
+    expect(
+      container.querySelector('[data-testid="settings-approval-records-card"]'),
+    ).toHaveAttribute('aria-busy', 'true');
+  });
 });

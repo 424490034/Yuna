@@ -192,7 +192,11 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
   }, [queryResult]);
 
   return (
-    <div className="ref-settings-agent-card" data-testid="settings-phase7-spotlight-card">
+    <div
+      className="ref-settings-agent-card"
+      data-testid="settings-phase7-spotlight-card"
+      aria-busy={loading}
+    >
       <div className="ref-settings-agent-card-title">Spotlight 搜索</div>
       <p className="ref-settings-agent-card-desc">
         在本地工作区执行文件名/路径排序查询，不上传内容、不调用模型。
@@ -251,12 +255,6 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
         </button>
       </div>
 
-      {loading ? (
-        <p className="ref-settings-field-hint" role="status">
-          查询中...
-        </p>
-      ) : null}
-
       {error ? (
         <div className="ref-settings-plugins-inline-error" role="alert">
           {`查询失败：${error.error}`}
@@ -280,8 +278,13 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
       {queryResult?.items.map((item) => (
         <div key={buildItemKey(item)} className="ref-settings-spotlight-item">
           <div className="ref-settings-field-row">
-            <span className="ref-settings-git-label">{item.candidate.path}</span>
-            <span className="ref-settings-field-hint">
+            <span
+              className="ref-settings-git-label ref-settings-spotlight-path"
+              title={item.candidate.path}
+            >
+              {item.candidate.path}
+            </span>
+            <span className="ref-settings-field-hint ref-settings-spotlight-score">
               {item.candidate.name ? `${item.candidate.name} · ` : ''}
               {`${item.score.total} · ${item.score.matchKind}`}
             </span>
