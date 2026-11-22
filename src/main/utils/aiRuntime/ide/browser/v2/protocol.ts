@@ -4,10 +4,13 @@
 import { isSelectOptionInput, type SelectOptionInput } from './selectOptions';
 
 /** 扩展 side panel 能力协议版本 */
-export const PANEL_PROTOCOL_VERSION = 1;
+export const PANEL_PROTOCOL_VERSION = 2;
 
 /** 扩展页面 overlay 能力协议版本 */
-export const OVERLAY_PROTOCOL_VERSION = 1;
+export const OVERLAY_PROTOCOL_VERSION = 2;
+
+/** 扩展教学录制能力协议版本 */
+export const TEACH_PROTOCOL_VERSION = 1;
 
 /** 扩展下载配对能力协议版本 */
 export const DOWNLOADS_PROTOCOL_VERSION = 1;
@@ -16,7 +19,7 @@ export const DOWNLOADS_PROTOCOL_VERSION = 1;
 export const EXTENSION_RELOAD_PROTOCOL_VERSION = 1;
 
 /** side panel 扩展能力协议版本 */
-export const SIDE_PANEL_PROTOCOL_VERSION = 1;
+export const SIDE_PANEL_PROTOCOL_VERSION = 2;
 
 /** 原生消息主机名（Chrome/Edge/Firefox 注册使用） */
 export const BROWSER_RELAY_NATIVE_HOST_NAME = 'com.yuna.browser_relay';
@@ -138,6 +141,7 @@ export type ExtensionToRelayMessage =
       downloadsProtocol?: number;
       overlayProtocol?: number;
       panelProtocol?: number;
+      teachProtocol?: number;
     }
   | { t: 'call'; id: number; call: PanelCall }
   | { t: 'busy'; busy: boolean }

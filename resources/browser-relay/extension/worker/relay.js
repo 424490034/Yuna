@@ -91,6 +91,10 @@
           instanceId: instances[0],
           browserSession: instances[1],
           panelProtocol: protocol.PROTOCOL.panel,
+          overlayProtocol: protocol.PROTOCOL.overlay,
+          teachProtocol: protocol.PROTOCOL.teach,
+          downloadsProtocol: protocol.PROTOCOL.downloads,
+          reloadProtocol: protocol.PROTOCOL.reload,
         };
         if (typeof install.version === 'string') {
           hello.ompVersion = install.version;
@@ -119,8 +123,9 @@
         return;
       }
       if (message.t === 'input') {
-        chrome.tabs
-          .sendMessage(message.tabId, { omp: 'overlay', op: 'input', input: message.input }, { frameId: 0 })
+        // info 浮层可能尚未注入，统一走 overlayHost 确保脚本存在
+        root.YunaRelay.overlayHost
+          .command(message.tabId, { omp: 'overlay', op: 'input', input: message.input })
           .catch(function () {});
         return;
       }

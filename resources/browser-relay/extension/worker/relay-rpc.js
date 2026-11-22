@@ -50,11 +50,7 @@
       case 'findDownload':
         return null;
       case 'overlay':
-        await chrome.tabs.sendMessage(
-          request.tabId,
-          { omp: 'overlay', op: request.action },
-          { frameId: 0 },
-        );
+        await root.YunaRelay.overlayHost.command(request.tabId, { omp: 'overlay', op: request.action });
         return {};
       case 'selectOptions':
         return await root.YunaRelay.selectOptions.run(chrome, request);
