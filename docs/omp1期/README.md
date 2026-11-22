@@ -204,6 +204,7 @@
 | [51-第八期P1收尾八路并行计划](./51-第八期P1收尾八路并行计划.md) | **P1 收尾八路**：TTS、IRC mesh、stats range、正则/工具库、commit、spotlight、LSP、computer |
 | [52-第八期P1接线与平台收尾八路并行计划](./52-第八期P1接线与平台收尾八路并行计划.md) | **接线与平台收尾八路**：builtins、browser native/panel、provider UI、session search UI、observability UI、daemon modules、computer platform |
 | [53-第八期P2集成硬化八路并行计划](./53-第八期P2集成硬化八路并行计划.md) | **集成硬化八路**：shell runtime、MCP remote、dsm prelude、browser E2E、magic native、UI hardening、computer deep、session index hardening |
+| [54-第八期P3发布准备八路并行计划](./54-第八期P3发布准备八路并行计划.md) | **发布准备八路**：worker staging、native host 打包、MCP OAuth、索引降级、daemon E2E、UI a11y、性能冒烟、打包资源 |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
 | [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
@@ -328,6 +329,7 @@
 | [51-第八期P1收尾八路并行计划](./51-第八期P1收尾八路并行计划.md) | P1 收尾八路：TTS、IRC mesh、stats range、正则/工具库、commit、spotlight、LSP、computer |
 | [52-第八期P1接线与平台收尾八路并行计划](./52-第八期P1接线与平台收尾八路并行计划.md) | 接线与平台收尾八路：builtins、browser native/panel、provider UI、session search UI、observability UI、daemon modules、computer platform |
 | [53-第八期P2集成硬化八路并行计划](./53-第八期P2集成硬化八路并行计划.md) | 集成硬化八路：shell runtime、MCP remote、dsm prelude、browser E2E、magic native、UI hardening、computer deep、session index hardening |
+| [54-第八期P3发布准备八路并行计划](./54-第八期P3发布准备八路并行计划.md) | 发布准备八路：worker staging、native host 打包、MCP OAuth、索引降级、daemon E2E、UI a11y、性能冒烟、打包资源 |
 
-> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；P0、P1 与接线收尾已合并，当前进入集成硬化八路，全部完成后才合入 `vite`。
+> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；P0/P1/P2 已合并，当前进入发布准备八路，全部完成后才合入 `vite`。
 
