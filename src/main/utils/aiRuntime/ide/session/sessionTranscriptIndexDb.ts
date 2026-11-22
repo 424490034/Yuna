@@ -14,10 +14,18 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { aiLogger } from '../../../logger';
 import { tryAcquireTranscriptIndexLock } from './sessionTranscriptIndexLock';
+import {
+  dropFtsObjects,
+  ensureFtsObjects,
+  probeFts5,
+  trimFtsReason,
+  type Fts5Probe,
+  type TranscriptSearchMode,
+} from './sessionTranscriptIndexFts';
 import { TranscriptIndexHandle } from './sessionTranscriptIndexStore';
 
-/** 索引库表结构（WAL + 规范化文本上的 FTS5 + 同步触发器） */
-const TRANSCRIPT_INDEX_DDL = `
+/** 索引库基础表结构（WAL + 会话/消息/meta，不含 FTS） */
+const TRANSCRIPT_BASE_DDL = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
@@ -46,14 +54,20 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value INTEGER NOT NULL
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(search_text, content='messages', content_rowid='id');
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-  INSERT INTO messages_fts(rowid, search_text) VALUES (new.id, new.search_text);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-  INSERT INTO messages_fts(messages_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
-END;
+CREATE TABLE IF NOT EXISTS meta_text (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
+
+/** meta 键：检索模式（1 FTS5 / 0 LIKE） */
+const FTS_MODE_KEY = 'fts_mode';
+
+/** meta 键：降级原因文本 */
+const FTS_REASON_KEY = 'fts_reason';
+
+/** meta 键：降级时间 */
+const FTS_DEGRADED_AT_KEY = 'fts_degraded_at';
 
 /** 库文件及其 WAL/SHM 旁路文件 */
 const STORE_SUFFIXES = ['-wal', '-shm', ''] as const;
@@ -118,13 +132,107 @@ function closeCachedHandle(resolved: string): void {
   openHandles.delete(resolved);
 }
 
+/** 读取 meta 数值；表不存在或读取失败时返回 undefined */
+function readMetaNumber(db: DatabaseSync, key: string): number | undefined {
+  try {
+    const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as unknown as
+      | { value?: number }
+      | undefined;
+    return row?.value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 写入 meta 数值 */
+function writeMetaNumber(db: DatabaseSync, key: string, value: number): void {
+  db.prepare(
+    'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
+}
+
+/** 读取 meta 文本；缺失时返回 undefined */
+function readMetaText(db: DatabaseSync, key: string): string | undefined {
+  try {
+    const row = db.prepare('SELECT value FROM meta_text WHERE key = ?').get(key) as unknown as
+      | { value?: string }
+      | undefined;
+    return row?.value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 写入 meta 文本 */
+function writeMetaText(db: DatabaseSync, key: string, value: string): void {
+  db.prepare(
+    'INSERT INTO meta_text (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(key, value);
+}
+
+/** 持久化降级状态（模式、原因与时间） */
+function persistDegraded(db: DatabaseSync, reason: string): void {
+  writeMetaNumber(db, FTS_MODE_KEY, 0);
+  writeMetaText(db, FTS_REASON_KEY, trimFtsReason(reason));
+  writeMetaNumber(db, FTS_DEGRADED_AT_KEY, Date.now());
+}
+
+/** 持久化 FTS 可用状态并清除降级原因 */
+function persistFts(db: DatabaseSync): void {
+  writeMetaNumber(db, FTS_MODE_KEY, 1);
+  writeMetaText(db, FTS_REASON_KEY, '');
+  writeMetaNumber(db, FTS_DEGRADED_AT_KEY, 0);
+}
+
+/**
+ * 决定检索模式：优先沿用已持久化结论，否则探测后落库
+ *
+ * @param db 已打开连接
+ * @param probe 可选能力探测器
+ * @returns 模式与降级原因
+ */
+function resolveSearchMode(db: DatabaseSync, probe?: Fts5Probe): { mode: TranscriptSearchMode; reason?: string } {
+  const persisted = readMetaNumber(db, FTS_MODE_KEY);
+  if (persisted === 1) {
+    return { mode: 'fts' };
+  }
+  if (persisted === 0) {
+    const reason = readMetaText(db, FTS_REASON_KEY);
+    return { mode: 'like', ...(reason ? { reason } : {}) };
+  }
+  const result = (probe ?? probeFts5)(db);
+  if (result.available) {
+    persistFts(db);
+    return { mode: 'fts' };
+  }
+  const reason = result.reason ?? 'FTS5 不可用';
+  persistDegraded(db, reason);
+  return { mode: 'like', reason };
+}
+
 /** 创建连接并初始化表结构；初始化失败时关闭连接后抛出 */
-function createHandle(resolved: string): TranscriptIndexHandle {
+function createHandle(resolved: string, probe?: Fts5Probe): TranscriptIndexHandle {
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   const db = new DatabaseSync(resolved);
   try {
-    db.exec(TRANSCRIPT_INDEX_DDL);
-    return new TranscriptIndexHandle(resolved, db);
+    db.exec(TRANSCRIPT_BASE_DDL);
+    const resolvedMode = resolveSearchMode(db, probe);
+    let mode = resolvedMode.mode;
+    let reason = resolvedMode.reason;
+    if (mode === 'fts') {
+      try {
+        ensureFtsObjects(db);
+      } catch (error) {
+        // 运行期缺少 FTS5 模块：降级为 LIKE，避免建表失败阻断索引
+        mode = 'like';
+        reason = `FTS5 对象初始化失败: ${String(error)}`;
+        dropFtsObjects(db);
+        persistDegraded(db, reason);
+      }
+    } else {
+      dropFtsObjects(db);
+    }
+    return new TranscriptIndexHandle(resolved, db, mode, reason);
   } catch (error) {
     const corrupted = isTranscriptIndexCorruption(error) || probeCorruption(db);
     try {
@@ -234,9 +342,10 @@ export function recoverTranscriptIndexStore(dbPath: string): string | undefined 
  * 打开索引库（按绝对路径缓存）
  *
  * @param dbPath 索引库路径
+ * @param probe 可选 FTS5 能力探测器
  * @returns 句柄；无法打开时返回 undefined
  */
-export function openTranscriptIndex(dbPath: string): TranscriptIndexHandle | undefined {
+export function openTranscriptIndex(dbPath: string, probe?: Fts5Probe): TranscriptIndexHandle | undefined {
   const resolved = path.resolve(dbPath);
   const identity = storeIdentity(resolved);
   const cached = openHandles.get(resolved);
@@ -251,7 +360,9 @@ export function openTranscriptIndex(dbPath: string): TranscriptIndexHandle | und
     return undefined;
   }
   try {
-    const handle = createHandle(resolved);
+    const handle = createHandle(resolved, probe);
+    // 打开即校准 FTS 收录：迁移或历史丢索引时就地重建，失败则已降级
+    handle.healFtsCoverage();
     openHandles.set(resolved, { handle, identity: storeIdentity(resolved) });
     failedPaths.delete(resolved);
     return handle;
@@ -263,7 +374,8 @@ export function openTranscriptIndex(dbPath: string): TranscriptIndexHandle | und
         return undefined;
       }
       try {
-        const handle = createHandle(resolved);
+        const handle = createHandle(resolved, probe);
+        handle.healFtsCoverage();
         openHandles.set(resolved, { handle, identity: storeIdentity(resolved) });
         return handle;
       } catch (retryError) {

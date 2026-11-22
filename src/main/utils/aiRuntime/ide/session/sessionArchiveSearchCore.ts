@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { wordQuery, type SessionWordQuery } from './sessionSearchQueryCore';
 import {
   defaultTranscriptIndexDbPath,
+  inspectTranscriptIndex,
   listIndexedSessions,
   queryTranscriptMessages,
   queryTranscriptSessionIds,
@@ -60,6 +61,8 @@ export interface ArchiveSearchResult {
   text: string;
   /** 索引是否已追平磁盘（busy/unavailable 时为 false） */
   caughtUp: boolean;
+  /** 是否因 FTS5 不可用而降级为 LIKE 检索 */
+  degraded?: boolean;
 }
 
 /** 检索入参 */
@@ -126,11 +129,23 @@ function buildMatches(
   return matches;
 }
 
+/** 可读文本渲染入参 */
+interface ArchiveRenderInput {
+  /** 原始检索词 */
+  query: string;
+  /** 命中会话 */
+  records: readonly ArchiveSearchHit[];
+  /** 索引是否已追平磁盘 */
+  caughtUp: boolean;
+  /** 是否处于降级检索 */
+  degraded: boolean;
+}
+
 /** 渲染为可读文本 */
-function renderText(query: string, records: readonly ArchiveSearchHit[], caughtUp: boolean): string {
-  const subject = `匹配「${query}」的会话`;
-  const lines = records.length === 0 ? [`没有${subject}。`] : [`${subject}，按最近活动倒序：`];
-  for (const hit of records) {
+function renderText(input: ArchiveRenderInput): string {
+  const subject = `匹配「${input.query}」的会话`;
+  const lines = input.records.length === 0 ? [`没有${subject}。`] : [`${subject}，按最近活动倒序：`];
+  for (const hit of input.records) {
     const title = hit.title || '（无标题）';
     lines.push(`- ${hit.threadId} · ${title} · ${hit.workspaceKey} · ${hit.messages} 条消息`);
     const shown = hit.matches.filter((match) => match.source !== 'title');
@@ -141,8 +156,11 @@ function renderText(query: string, records: readonly ArchiveSearchHit[], caughtU
       lines.push(`  … 另有 ${shown.length - RENDERED_MATCH_LINES} 条`);
     }
   }
-  if (!caughtUp) {
+  if (!input.caughtUp) {
     lines.push('索引仍在追赶：最近或尚未索引会话的消息可能缺失。');
+  }
+  if (input.degraded) {
+    lines.push('索引检索已降级（FTS5 不可用）：结果基于文本匹配，可能不完整。');
   }
   return lines.join('\n');
 }
@@ -159,10 +177,15 @@ export async function searchArchiveSessions(input: ArchiveSearchInput): Promise<
   const perSession = Math.max(0, input.perSessionMessages ?? DEFAULT_PER_SESSION_MESSAGES);
   const words = wordQuery(input.query);
   if (!words) {
-    return { records: [], text: renderText(input.query, [], true), caughtUp: true };
+    return {
+      records: [],
+      text: renderText({ query: input.query, records: [], caughtUp: true, degraded: false }),
+      caughtUp: true,
+    };
   }
   const sync = await syncTranscriptIndex({ sessionsRoot: input.sessionsRoot, dbPath });
   const caughtUp = sync.outcome === 'synced';
+  const degraded = inspectTranscriptIndex(dbPath).mode !== 'fts';
   const scopedFiles = listIndexedSessions(dbPath).filter(
     (file) => input.workspaceKey === undefined || file.workspaceKey === input.workspaceKey,
   );
@@ -196,5 +219,10 @@ export async function searchArchiveSessions(input: ArchiveSearchInput): Promise<
     messages: file.messages,
     matches: buildMatches(file, words, messagesBySession.get(file.threadId) ?? []),
   }));
-  return { records, text: renderText(input.query, records, caughtUp), caughtUp };
+  return {
+    records,
+    text: renderText({ query: input.query, records, caughtUp, degraded }),
+    caughtUp,
+    ...(degraded ? { degraded } : {}),
+  };
 }
