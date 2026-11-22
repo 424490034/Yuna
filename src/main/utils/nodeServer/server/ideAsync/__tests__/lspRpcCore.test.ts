@@ -320,7 +320,7 @@ describe('runGenericLspAction 符号定位', () => {
 		expect((resp.notes as string[]).join('\n')).toContain('textual occurrence(s)');
 	});
 
-	it('文本扫描不可用时仅省略提示，查询仍成功', async () => {
+	it('全部出现均被结果覆盖时省略提示', async () => {
 		const { root, rel } = await makeWorkspace({ 'a.ts': 'const target = 1;\n' });
 		const service = new FakeService();
 		service.queryResult = [
