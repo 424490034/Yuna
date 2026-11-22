@@ -4,13 +4,20 @@ param(
   [string]$ExtensionId,
   [ValidateSet('chrome', 'edge', 'firefox')]
   [string[]]$Browsers = @('chrome', 'edge'),
-  [string]$HostPath
+  [string]$HostPath,
+  [string]$ExecutablePath
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $HostPath) {
-  $HostPath = Join-Path $root 'yuna-browser-relay-host.cmd'
+  $exePath = Join-Path $root 'yuna-browser-relay-host.exe'
+  $HostPath = if (Test-Path -LiteralPath $exePath) { $exePath } else { Join-Path $root 'yuna-browser-relay-host.cmd' }
+}
+if ($HostPath.EndsWith('.exe') -and $ExecutablePath) {
+  $configPath = Join-Path $root 'launcher.conf'
+  $config = "node=$ExecutablePath`nrunAsNode=1`n"
+  Set-Content -LiteralPath $configPath -Value $config -Encoding UTF8
 }
 
 $manifestDir = Join-Path $root 'manifests'

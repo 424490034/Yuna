@@ -18,6 +18,14 @@ import {
   type LegacyPopupMigrationNotice,
   type RelayManifestValidation,
 } from './manifest';
+import {
+  rollbackRelayNativeHost,
+  upgradeRelayNativeHost,
+  type RollbackRelayNativeHostInput,
+  type RollbackRelayNativeHostResult,
+  type UpgradeRelayNativeHostInput,
+  type UpgradeRelayNativeHostResult,
+} from './nativeHost';
 
 /** v2 扩展安装子目录（相对 userData） */
 export const BROWSER_RELAY_V2_EXTENSION_DIR = path.join('browser-relay', 'v2-extension');
@@ -352,4 +360,84 @@ export async function buildMigrationNotice(input: {
     legacyDir: input.legacyDir,
     targetDir: input.targetDir,
   });
+}
+
+/** 组合升级参数 */
+export interface UpgradeV2BrowserRelayInput {
+  /** side panel 扩展安装参数 */
+  extension: InstallV2ExtensionInput;
+  /** 原生主机升级参数 */
+  nativeHost: UpgradeRelayNativeHostInput;
+}
+
+/** 组合升级结果 */
+export interface UpgradeV2BrowserRelayResult {
+  /** 是否全部成功 */
+  ok: boolean;
+  /** 扩展升级结果 */
+  extension?: InstallV2ExtensionResult;
+  /** 原生主机升级结果 */
+  nativeHost?: UpgradeRelayNativeHostResult;
+  /** 失败原因 */
+  reason?: string;
+}
+
+/** 组合回滚参数 */
+export interface RollbackV2BrowserRelayInput {
+  /** side panel 扩展回滚参数 */
+  extension: {
+    /** 扩展安装目录 */
+    targetDir: string;
+    /** 扩展备份根目录 */
+    backupRoot: string;
+  };
+  /** 原生主机回滚参数 */
+  nativeHost: RollbackRelayNativeHostInput;
+}
+
+/** 组合回滚结果 */
+export interface RollbackV2BrowserRelayResult {
+  /** 扩展回滚结果 */
+  extension: RollbackV2ExtensionResult;
+  /** 原生主机回滚结果 */
+  nativeHost: RollbackRelayNativeHostResult;
+  /** 是否全部成功 */
+  ok: boolean;
+}
+
+/** 升级 side panel 扩展与原生主机，原生主机失败时回滚扩展 */
+export async function upgradeV2BrowserRelay(
+  input: UpgradeV2BrowserRelayInput,
+): Promise<UpgradeV2BrowserRelayResult> {
+  const extension = await installV2Extension(input.extension);
+  if (!extension.ok) {
+    return { ok: false, extension, reason: 'extension-install-failed' };
+  }
+  const nativeHost = await upgradeRelayNativeHost(input.nativeHost);
+  if (!nativeHost.ok) {
+    const extensionRollback = await rollbackV2Extension({
+      targetDir: input.extension.targetDir,
+      backupRoot: input.extension.backupRoot ?? path.join(path.dirname(path.dirname(input.extension.targetDir)), 'v2-backups'),
+    });
+    return {
+      ok: false,
+      extension: extensionRollback,
+      nativeHost,
+      reason: 'native-host-upgrade-failed',
+    };
+  }
+  return { ok: true, extension, nativeHost };
+}
+
+/** 同时回滚 side panel 扩展与原生主机 */
+export async function rollbackV2BrowserRelay(
+  input: RollbackV2BrowserRelayInput,
+): Promise<RollbackV2BrowserRelayResult> {
+  const nativeHost = await rollbackRelayNativeHost(input.nativeHost);
+  const extension = await rollbackV2Extension(input.extension);
+  return {
+    extension,
+    nativeHost,
+    ok: extension.ok && nativeHost.ok,
+  };
 }

@@ -28,3 +28,10 @@ foreach ($browser in $Browsers) {
   }
   Write-Output ("已移除 {0}" -f $browser)
 }
+
+foreach ($name in @('yuna-browser-relay-host.exe', 'yuna-browser-relay-host.cmd', 'launcher.conf')) {
+  $target = Join-Path $root $name
+  if (Test-Path -LiteralPath $target) {
+    Remove-Item -LiteralPath $target -Force
+  }
+}
