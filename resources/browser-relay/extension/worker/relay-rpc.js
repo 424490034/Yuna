@@ -56,6 +56,10 @@
           { frameId: 0 },
         );
         return {};
+      case 'selectOptions':
+        return await root.YunaRelay.selectOptions.run(chrome, request);
+      case 'pageShot':
+        return await root.YunaRelay.pageShot.capturePageShot(chrome, request);
       default:
         throw new Error('不支持的 RPC: ' + String(request.op));
     }
