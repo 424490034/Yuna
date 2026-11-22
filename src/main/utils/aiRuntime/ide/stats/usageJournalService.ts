@@ -1,0 +1,84 @@
+/**
+ * usageJournalService — 持久用量账本服务
+ *
+ * 职责：
+ * - 提供账本文件路径推导、追加、读取、聚合、清空与刷盘；
+ * - 追加为 fire-and-forget，失败静默，不影响统计主链路；
+ * - 账本与用量快照同目录，按调用逐条落盘。
+ */
+
+import * as path from 'node:path';
+
+import {
+  getUsageJournalStore,
+  type UsageJournalReadResult,
+} from './usageJournalStore';
+import type { UsageJournalRecord } from './usageJournalCore';
+import {
+  aggregateUsageJournal,
+  type UsageJournalAggregate,
+} from './usageJournalAggregate';
+
+/** 账本文件名 */
+export const USAGE_JOURNAL_FILE_NAME = 'usage-journal.jsonl';
+
+/**
+ * 由用量快照文件推导账本文件路径（同目录）
+ *
+ * @param usageStatsFile 用量快照文件路径
+ * @returns 账本文件路径
+ */
+export function usageJournalFileOf(usageStatsFile: string): string {
+  return path.join(path.dirname(usageStatsFile), USAGE_JOURNAL_FILE_NAME);
+}
+
+/**
+ * 追加一条用量记录（fire-and-forget）
+ *
+ * @param file 账本文件路径
+ * @param record 用量记录
+ */
+export function appendUsageJournalRecord(file: string, record: UsageJournalRecord): void {
+  void getUsageJournalStore(file)
+    .append(record)
+    .catch(() => undefined);
+}
+
+/**
+ * 读取全部有效用量记录
+ *
+ * @param file 账本文件路径
+ * @returns 记录与损坏行统计
+ */
+export function readUsageJournal(file: string): Promise<UsageJournalReadResult> {
+  return getUsageJournalStore(file).read();
+}
+
+/**
+ * 读取账本聚合（分模型/用途/side channel/本地日）
+ *
+ * @param file 账本文件路径
+ * @returns 聚合结果
+ */
+export async function readUsageJournalAggregate(file: string): Promise<UsageJournalAggregate> {
+  const result = await getUsageJournalStore(file).read();
+  return aggregateUsageJournal(result.records);
+}
+
+/**
+ * 等待账本写入完成
+ *
+ * @param file 账本文件路径
+ */
+export function flushUsageJournal(file: string): Promise<void> {
+  return getUsageJournalStore(file).flush();
+}
+
+/**
+ * 清空账本文件
+ *
+ * @param file 账本文件路径
+ */
+export function clearUsageJournal(file: string): Promise<void> {
+  return getUsageJournalStore(file).clear();
+}
