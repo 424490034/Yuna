@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-21T09:53:13.009Z",
+  "workspace": "C:\\Users\\1\\AppData\\Local\\Temp\\yuna-phase7-integration-eNeuxg",
+  "cases": [
+    {
+      "name": "eval.run.js",
+      "ok": true,
+      "durationMs": 133,
+      "detail": "JS 输出包含 console 文本与 42"
+    },
+    {
+      "name": "eval.run.python",
+      "ok": true,
+      "durationMs": 114,
+      "detail": "Python 输出包含 42"
+    },
+    {
+      "name": "downloads.start",
+      "ok": true,
+      "durationMs": 207,
+      "detail": "下载 64 KiB 并校验文件大小"
+    },
+    {
+      "name": "spotlight.query",
+      "ok": true,
+      "durationMs": 1,
+      "detail": "本地查询命中 hello.txt"
+    },
+    {
+      "name": "predict.lifecycle",
+      "ok": true,
+      "durationMs": 2,
+      "detail": "启动、补全、反馈、同步、停止"
+    },
+    {
+      "name": "launch.process",
+      "ok": true,
+      "durationMs": 983,
+      "detail": "进程输出包含 launch-ok"
+    },
+    {
+      "name": "launch.pty",
+      "ok": true,
+      "durationMs": 1541,
+      "detail": "PTY 写入、读取、调整尺寸、停止"
+    },
+    {
+      "name": "ovnfs.workspace",
+      "ok": true,
+      "durationMs": 522,
+      "detail": "worktree 后端准备、读取、释放"
+    },
+    {
+      "name": "webkit.install",
+      "ok": true,
+      "durationMs": 965,
+      "detail": "夹具宿主安装并探测可用"
+    },
+    {
+      "name": "readonly.status",
+      "ok": true,
+      "durationMs": 0,
+      "detail": "Tiny 列表与专业工具状态可读"
+    },
+    {
+      "name": "runtime.health",
+      "ok": true,
+      "durationMs": 1,
+      "detail": "九个运行域 health 均返回成功"
+    },
+    {
+      "name": "tiny.download",
+      "ok": true,
+      "durationMs": 11,
+      "detail": "本地目录下载、安装、列出、删除 Tiny 模型"
+    },
+    {
+      "name": "proTools.submit",
+      "ok": true,
+      "durationMs": 327,
+      "detail": "专业工具任务提交与取消"
+    },
+    {
+      "name": "research.run",
+      "ok": true,
+      "durationMs": 49,
+      "detail": "Research 真实命令、状态与存储"
+    },
+    {
+      "name": "browser.engine.sim",
+      "ok": true,
+      "durationMs": 0,
+      "detail": "浏览器引擎回退与 Tern 工具分发模拟通过"
+    },
+    {
+      "name": "ovnfs.native.sim",
+      "ok": true,
+      "durationMs": 3,
+      "detail": "OVNFS 原生后端选择、读写与释放模拟通过"
+    },
+    {
+      "name": "feature.gates",
+      "ok": true,
+      "durationMs": 0,
+      "detail": "默认关闭时五个写入口均被门禁拒绝"
+    }
+  ],
+  "summary": {
+    "total": 17,
+    "passed": 17,
+    "failed": 0
+  }
+}

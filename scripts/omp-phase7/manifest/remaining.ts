@@ -1,0 +1,30 @@
+import type { Phase7Unit } from '../types';
+
+/** 六期剩余单元：18 个目录 + 7 个根文件。 */
+export const REMAINING_UNITS: Phase7Unit[] = [
+  { id: 'remaining:auto-graph', kind: 'remaining', title: 'auto-graph', domain: 'cli', upstreamPath: 'packages/coding-agent/src/auto-graph', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:autoresearch', kind: 'remaining', title: 'autoresearch', domain: 'special', upstreamPath: 'packages/coding-agent/src/autoresearch', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:cli', kind: 'remaining', title: 'cli', domain: 'cli', upstreamPath: 'packages/coding-agent/src/cli', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:downloads', kind: 'remaining', title: 'downloads', domain: 'cli', upstreamPath: 'packages/coding-agent/src/downloads', localCandidates: ['src/main/utils/filee', 'src/renderer/src/features/downloadFiles'], evidencePaths: [], status: 'partial' },
+  { id: 'remaining:eval', kind: 'remaining', title: 'eval', domain: 'core', upstreamPath: 'packages/coding-agent/src/eval', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:ida', kind: 'remaining', title: 'ida', domain: 'special', upstreamPath: 'packages/coding-agent/src/ida', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:job-widgets', kind: 'remaining', title: 'job-widgets', domain: 'cli', upstreamPath: 'packages/coding-agent/src/job-widgets', localCandidates: ['src/renderer/src/features/waitWork'], evidencePaths: [], status: 'partial' },
+  { id: 'remaining:launch', kind: 'remaining', title: 'launch', domain: 'cli', upstreamPath: 'packages/coding-agent/src/launch', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:live', kind: 'remaining', title: 'live', domain: 'cli', upstreamPath: 'packages/coding-agent/src/live', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:markit', kind: 'remaining', title: 'markit', domain: 'special', upstreamPath: 'packages/coding-agent/src/markit', localCandidates: ['src/main/utils/aiRuntime/ide/docs'], evidencePaths: [], status: 'partial' },
+  { id: 'remaining:ovnfs', kind: 'remaining', title: 'ovnfs', domain: 'core', upstreamPath: 'packages/coding-agent/src/ovnfs', localCandidates: ['src/main/utils/aiRuntime/ide/worktree'], evidencePaths: [], status: 'partial' },
+  { id: 'remaining:predict', kind: 'remaining', title: 'predict', domain: 'special', upstreamPath: 'packages/coding-agent/src/predict', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:spotlight', kind: 'remaining', title: 'spotlight', domain: 'special', upstreamPath: 'packages/coding-agent/src/spotlight', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:stencil', kind: 'remaining', title: 'stencil', domain: 'special', upstreamPath: 'packages/coding-agent/src/stencil', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:stream', kind: 'remaining', title: 'stream', domain: 'cli', upstreamPath: 'packages/coding-agent/src/stream', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:subprocess', kind: 'remaining', title: 'subprocess', domain: 'cli', upstreamPath: 'packages/coding-agent/src/subprocess', localCandidates: ['src/main/utils/aiRuntime/ide/terminal'], evidencePaths: [], status: 'partial' },
+  { id: 'remaining:tiny', kind: 'remaining', title: 'tiny', domain: 'special', upstreamPath: 'packages/coding-agent/src/tiny', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:vibe', kind: 'remaining', title: 'vibe', domain: 'cli', upstreamPath: 'packages/coding-agent/src/vibe', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:cli.ts', kind: 'remaining', title: 'cli.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/cli.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:cli-commands.ts', kind: 'remaining', title: 'cli-commands.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/cli-commands.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:main.ts', kind: 'remaining', title: 'main.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/main.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:index.ts', kind: 'remaining', title: 'index.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/index.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:startup-splash.ts', kind: 'remaining', title: 'startup-splash.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/startup-splash.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:cursor.ts', kind: 'remaining', title: 'cursor.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/cursor.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+  { id: 'remaining:cursor-bridge-tools.ts', kind: 'remaining', title: 'cursor-bridge-tools.ts', domain: 'cli', upstreamPath: 'packages/coding-agent/src/cursor-bridge-tools.ts', localCandidates: [], evidencePaths: [], status: 'planned' },
+];

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-21T10:05:06.976Z",
+  "git": {
+    "commit": "49ebec478",
+    "branch": "port/omp-phase7"
+  },
+  "rootName": "omp-phase7",
+  "reference": {
+    "provided": true,
+    "rootName": "oh-my-pi"
+  },
+  "strict": true,
+  "requireTests": true,
+  "checks": [
+    {
+      "id": "manifest",
+      "title": "清单 61 项与残余唯一性",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "evidence",
+      "title": "证据路径存在且非空",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "local-candidates",
+      "title": "本仓候选路径存在",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "delivered-evidence",
+      "title": "implemented/adapted 单元证据",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "residual-doc",
+      "title": "残余登记文档与清单一致",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "key-directories",
+      "title": "WS-72/73/74/75/77/78 源码目录",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "domain-tests",
+      "title": "各域测试文件存在",
+      "status": "pass",
+      "details": []
+    },
+    {
+      "id": "reference",
+      "title": "外部源码路径",
+      "status": "pass",
+      "details": []
+    }
+  ],
+  "summary": {
+    "total": 8,
+    "passed": 8,
+    "failed": 0,
+    "warnings": 0,
+    "skipped": 0
+  },
+  "ok": true,
+  "exitCode": 0
+}

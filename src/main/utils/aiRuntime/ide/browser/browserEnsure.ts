@@ -7,6 +7,8 @@ import {
   getYunaChildWindow,
   openYunaBrowserWindow,
 } from '../../../routerWin/ide/yunaAppWindow';
+import type { BrowserEngineKind } from './browserEngineCapabilityCore';
+import type { WebkitEnsureInstallOptions } from './browserWebkitEnsureInstallCore';
 
 /** 渲染层就绪轮询间隔（毫秒） */
 const READY_POLL_INTERVAL_MS = 120;
@@ -91,6 +93,20 @@ const waitUntil = async (predicate: () => boolean, timeoutMs: number): Promise<b
   return predicate();
 };
 
+/** 按需自启选项 */
+export interface EnsureBrowserWindowOptions {
+  /** 新建窗口时作为初始标签页的导航目标（原始输入） */
+  initialUrl?: string;
+  /** 等待渲染层就绪的上限（毫秒） */
+  timeoutMs?: number;
+  /** 显式请求的浏览器引擎（缺省保持现有 Chromium 窗口行为） */
+  engine?: BrowserEngineKind;
+  /** 是否允许显式回退到其他可用引擎（默认 false） */
+  allowEngineFallback?: boolean;
+  /** WebKit 显式本地安装钩子（缺省不安装、不下载） */
+  webkitInstall?: WebkitEnsureInstallOptions;
+}
+
 /** 按需自启结果 */
 export type EnsureBrowserWindowResult = {
   /** 浏览器渲染层是否已就绪 */
@@ -101,8 +117,11 @@ export type EnsureBrowserWindowResult = {
   hasWebview: boolean;
   /** 失败原因（ok 为 false 时存在） */
   error?: string;
+  /** 显式选中的浏览器引擎（仅调用方指定 engine 时存在） */
+  engine?: BrowserEngineKind;
+  /** 引擎选择或回退的用户可见说明（仅调用方指定 engine 时存在） */
+  engineExplanation?: string;
 };
-
 /** 宿主窗口是否仍存活 */
 const isBrowserWindowAlive = (hostKey: string): boolean => {
   const win = getYunaChildWindow(hostKey, 'browser');
@@ -111,7 +130,6 @@ const isBrowserWindowAlive = (hostKey: string): boolean => {
 
 /** 同宿主冷启动单飞表：并发调用共享同一次开窗与就绪等待 */
 const coldStarts = new Map<string, Promise<EnsureBrowserWindowResult>>();
-
 /**
  * 冷启动浏览器窗口并等待渲染层就绪（同一宿主并发调用只执行一次）
  * @param hostKey 宿主窗口 id
@@ -119,7 +137,7 @@ const coldStarts = new Map<string, Promise<EnsureBrowserWindowResult>>();
  */
 const coldStartBrowserWindow = async (
   hostKey: string,
-  opts?: { initialUrl?: string; timeoutMs?: number },
+  opts?: EnsureBrowserWindowOptions,
 ): Promise<EnsureBrowserWindowResult> => {
   const seedUrl = normalizeBrowserSeedUrl(opts?.initialUrl ?? '');
   // info 开窗前重放持久化会话配置（动态引入规避 electron-store 于模块加载期初始化）
@@ -161,7 +179,7 @@ const coldStartBrowserWindow = async (
  */
 const reuseBrowserWindow = async (
   hostKey: string,
-  opts?: { initialUrl?: string; timeoutMs?: number },
+  opts?: EnsureBrowserWindowOptions,
 ): Promise<EnsureBrowserWindowResult> => {
   const rawTarget = opts?.initialUrl ?? '';
   const seedUrl = normalizeBrowserSeedUrl(rawTarget);
@@ -191,25 +209,38 @@ const reuseBrowserWindow = async (
  * 确保宿主的独立浏览器窗口已打开且渲染层就绪
  * 已运行实例直接复用；冷启动按宿主单飞，避免并发调用重复拉起窗口
  * @param hostKey 宿主窗口 id
- * @param opts.initialUrl 新建窗口时作为初始标签页的导航目标（原始输入，内部归一为可加载 URL）
- * @param opts.timeoutMs 等待渲染层就绪的上限（毫秒）
+ * @param opts 初始目标、就绪上限与显式引擎请求
  */
 export const ensureYunaBrowserWindowReady = async (
   hostKey: string,
-  opts?: { initialUrl?: string; timeoutMs?: number },
+  opts?: EnsureBrowserWindowOptions,
 ): Promise<EnsureBrowserWindowResult> => {
+  // info 仅显式请求引擎时才探测，缺省保持原有开窗行为
+  const gate = opts?.engine
+    ? await (await import('./browserEngineEnsureAdapter')).openBrowserEnsureEngineGate({
+        engine: opts.engine,
+        allowFallback: opts.allowEngineFallback === true,
+        ...(opts.webkitInstall ? { webkitInstall: opts.webkitInstall } : {}),
+      })
+    : null;
+  if (gate?.failure) {
+    return gate.failure;
+  }
+  /** 把引擎信息写入结果（未请求引擎时原样返回） */
+  const decorate = <T extends EnsureBrowserWindowResult>(result: T): T =>
+    gate ? gate.decorate(result) : result;
   if (isBrowserWindowAlive(hostKey)) {
-    return await reuseBrowserWindow(hostKey, opts);
+    return decorate(await reuseBrowserWindow(hostKey, opts));
   }
   const inflight = coldStarts.get(hostKey);
   if (inflight) {
     // info 并发调用共享首次冷启动结果：后到调用同样按「入口时无窗口」报告 opened
-    return { ...(await inflight), opened: true };
+    return decorate({ ...(await inflight), opened: true });
   }
   const flight = coldStartBrowserWindow(hostKey, opts);
   coldStarts.set(hostKey, flight);
   try {
-    return await flight;
+    return decorate(await flight);
   } finally {
     // info 无论成功失败都释放单飞槽位：失败后下一次调用可重试，不会被失败结果粘住
     if (coldStarts.get(hostKey) === flight) {

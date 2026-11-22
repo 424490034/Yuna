@@ -1,6 +1,8 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
+// info 七期能力设置叶子键（默认关闭且安全）
+import { phase7SettingDefinitions } from './phase7SettingsCatalog';
 import {
   normalizeWaitWindowMs,
   WAIT_WINDOW_DEFAULT_MS,
@@ -166,6 +168,8 @@ function normalizeStreamRules(value: unknown): unknown {
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
   ...lspSettingDefinitions(),
+  // info 七期能力设置（Eval/WebKit/专业工具/下载/预测/Tiny/Spotlight/OVNFS）
+  ...phase7SettingDefinitions(),
   // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
   {
     id: WAIT_WINDOW_SETTING_ID,

@@ -1,14 +1,14 @@
-import * as pty from '@lydell/node-pty';
 import * as os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import kill from 'tree-kill';
-import {
-  buildPowerShellInteractiveArgs,
-  resolvePowerShellPath,
-} from '../shell';
 import { IpcMainKey } from '../../consts';
+import {
+  defaultTerminalSessionPtyFactory,
+  type TerminalSessionPtyFactory,
+  type TerminalSessionPtyHandle,
+} from './terminalSessionPtyFactory';
 import type {
   TerminalSessionCreateParams,
   TerminalSessionExitEvent,
@@ -56,7 +56,7 @@ interface TerminalSessionEntity {
   pid: number;
   cwd: string;
   status: TerminalSessionStatus;
-  term: pty.IPty;
+  term: TerminalSessionPtyHandle;
   attachedWebContents: Set<Electron.WebContents>;
   outputBuffer: string;
   // info 攒批广播待发数据块队列（合并高频小 chunk，减少 IPC 碎片写入）
@@ -99,9 +99,15 @@ const createExitEvent = (
 });
 
 // 终端会话管理器
-class TerminalSessionManager {
+export class TerminalSessionManager {
   // 终端会话集合
   private readonly sessions = new Map<string, TerminalSessionEntity>();
+  // 会话 PTY 工厂
+  private readonly ptyFactory: TerminalSessionPtyFactory;
+
+  constructor(ptyFactory: TerminalSessionPtyFactory = defaultTerminalSessionPtyFactory) {
+    this.ptyFactory = ptyFactory;
+  }
 
   // 创建终端会话
   create(
@@ -119,19 +125,19 @@ class TerminalSessionManager {
       return this.createSnapshot(existsSession);
     }
 
-    const shell = os.platform() === 'win32' ? resolvePowerShellPath() : 'bash';
     const cwd = resolveTerminalCwd(params.cwd);
-    // info PowerShell 强制 UTF-8 编码启动：中文 Windows 默认 GBK，
-    // info agent TUI 的 UTF-8 输出被 conpty 按 GBK 解码会多字节边界错乱，TUI 内容错位
-    const spawnArgs =
-      os.platform() === 'win32' ? buildPowerShellInteractiveArgs() : [];
-    // info 环境变量仅继承主进程环境，不额外注入 TERM 声明
-    const term = pty.spawn(shell, spawnArgs, {
-      name: 'xterm-256color',
+    // 终端会话列数
+    const cols = params.cols || DEFAULT_TERMINAL_COLS;
+    // 终端会话行数
+    const rows = params.rows || DEFAULT_TERMINAL_ROWS;
+    // 会话 PTY 句柄（默认工厂保持原有 node-pty 启动行为）
+    const term = this.ptyFactory.spawn({
+      sessionId,
       cwd,
-      env: { ...(process as unknown as NodeJS.Process).env },
-      cols: params.cols || DEFAULT_TERMINAL_COLS,
-      rows: params.rows || DEFAULT_TERMINAL_ROWS,
+      cols,
+      rows,
+      providerId: params.providerId,
+      ownerId: params.ownerId,
     });
     const session: TerminalSessionEntity = {
       sessionId,
@@ -460,6 +466,13 @@ class TerminalSessionManager {
       signal: session.signal,
     };
   }
+}
+
+// 创建终端会话管理器
+export function createTerminalSessionManager(
+  ptyFactory: TerminalSessionPtyFactory = defaultTerminalSessionPtyFactory,
+): TerminalSessionManager {
+  return new TerminalSessionManager(ptyFactory);
 }
 
 // 终端会话管理器单例
