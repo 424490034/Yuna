@@ -38,15 +38,19 @@ export interface MCPTransportErrorOptions {
 
 // info 消息最大长度
 const MAX_MESSAGE_CHARS = 1000;
-// info 脱敏模式：Bearer/Basic 凭据、查询串凭据、键值凭据
+// info 脱敏模式：Bearer/Basic 凭据、JSON 凭据、查询串凭据、键值凭据
 const BEARER = /\b(Bearer|Basic)\s+(?![\w.~+/-]+\s*=\s*")[^\s,;]+/gi;
-const QUERY_SECRET = /([?&](?:access[-_]?token|api[-_]?key|key|token|secret|password)=)[^&#\s]+/gi;
+const JSON_SECRET =
+  /("(?:access_token|refresh_token|id_token|token|client_secret|authorization|api_key|secret|password|authorization_code|code_verifier)"\s*:\s*")[^"]*(")/gi;
+const QUERY_SECRET =
+  /([?&](?:access[-_]?token|refresh[-_]?token|id[-_]?token|token|api[-_]?key|key|secret|client[-_]?secret|password|code|code[-_]?verifier|state)=)[^&#\s]+/gi;
 const KEY_VALUE_SECRET =
-  /((?:authorization|api[-_]?key|private[-_]?key|access[-_]?key|token|secret|passw(?:or)?d|pwd|credential)\s*[:=]\s*)[^\s,;}]+/gi;
+  /((?:authorization|access[-_]?token|refresh[-_]?token|id[-_]?token|token|api[-_]?key|private[-_]?key|access[-_]?key|client[-_]?secret|secret|passw(?:or)?d|pwd|credential|authorization[-_]?code|code[-_]?verifier)\s*[:=]\s*)[^\s,;}]+/gi;
 
 // info 文本脱敏并截断
 export function sanitizeDiagnosticText(value: string, maxChars = MAX_MESSAGE_CHARS): string {
   return value
+    .replace(JSON_SECRET, '$1[redacted]$2')
     .replace(BEARER, '$1 [redacted]')
     .replace(QUERY_SECRET, '$1[redacted]')
     .replace(KEY_VALUE_SECRET, '$1[redacted]')

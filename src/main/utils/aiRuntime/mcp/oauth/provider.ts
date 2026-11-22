@@ -11,6 +11,7 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { aiLogger } from '../../../logger';
+import { sanitizeDiagnosticText } from '../host/errors';
 import { ElectronOAuthStorage } from './storage';
 import type { OAuthAuthResourceHint } from './types';
 
@@ -97,7 +98,8 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       throw new Error('silent OAuth provider requires interactive authorization');
     }
     const url = authorizationUrl.toString();
-    aiLogger.info(`[OAuthProvider] 打开浏览器进行 OAuth 授权: ${url}`);
+    // info 授权地址含 state/code_challenge 等一次性参数，日志只保留脱敏结果
+    aiLogger.info(`[OAuthProvider] 打开浏览器进行 OAuth 授权: ${sanitizeDiagnosticText(url)}`);
     await shell.openExternal(url);
   }
 
