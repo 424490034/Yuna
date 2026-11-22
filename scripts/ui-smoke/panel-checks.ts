@@ -185,26 +185,17 @@ async function revealRuntimeTools(cdp: CdpClient): Promise<boolean> {
 // 打开归档会话搜索面板
 export async function openArchiveSearch(cdp: CdpClient): Promise<void> {
   await closeSettings(cdp);
-  const triggerClicked = await cdp.evalJs(`(() => {
-    const candidates = [
-      document.querySelector('.ref-global-search-btn'),
-      ...document.querySelectorAll('.ref-agent-nav-item'),
-      ...document.querySelectorAll('.ref-agent-sidebar-icon-btn'),
-    ];
-    const target = candidates.find((node) => {
-      if (!node || node.getClientRects().length === 0) return false;
-      const text = [
-        node.textContent || '',
-        node.getAttribute('aria-label') || '',
-        node.getAttribute('title') || '',
-      ].join(' ');
-      return /搜索|search/i.test(text);
-    });
-    if (!target) return false;
-    target.click();
-    return true;
-  })()`);
-  if (triggerClicked !== true || !(await waitForSelector(cdp, '.ref-quick-open-row--action', 8000))) {
+  await cdp.evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'p',
+    code: 'KeyP',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  }))`);
+  if (!(await waitForSelector(cdp, '.ref-quick-open-input', 8000))) {
+    throw new Error('未找到快速打开输入框');
+  }
+  if (!(await waitForSelector(cdp, '.ref-quick-open-row--action', 8000))) {
     throw new Error('未找到快速打开中的归档搜索入口');
   }
   const rowClicked = await cdp.evalJs(`(() => {
