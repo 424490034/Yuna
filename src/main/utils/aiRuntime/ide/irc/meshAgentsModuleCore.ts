@@ -1,5 +1,6 @@
 // info 守护进程 agents room 模块：只转发同项目实例之间的 mesh 消息，不承载投递语义
 import type { DaemonModule, ModuleExit, ModuleTunnel, ModuleUnit } from '../services/daemon/unified/module';
+import type { ModuleLogger } from '../services/daemon/unified/moduleLogCore';
 import { createExitDeferred, isRecord, type PendingSend, type RoomTunnel } from './meshModuleSupport';
 import {
   AGENT_MESH_KIND,
@@ -30,6 +31,13 @@ export class AgentMeshRoom implements ModuleUnit {
   readonly ready: Promise<void> = Promise.resolve();
   // info 退出承诺
   readonly exited: Promise<ModuleExit> = this.exit.promise;
+  // info 统一日志写入器
+  private log: ModuleLogger | undefined;
+
+  // info 绑定统一日志
+  bindLogger(logger: ModuleLogger): void {
+    this.log = logger;
+  }
 
   // info 房间进程集合（已握手实例）
   pids(): number[] {
@@ -66,6 +74,7 @@ export class AgentMeshRoom implements ModuleUnit {
     for (const record of [...this.tunnels.values()]) {
       record.tunnel.close();
     }
+    this.log?.info(`room stopped: ${reason}`);
     this.tunnels.clear();
     this.byPid.clear();
     this.states.clear();
@@ -94,9 +103,11 @@ export class AgentMeshRoom implements ModuleUnit {
 
   // info 更新实例状态并广播名单/单实例变化
   private onState(record: RoomTunnel, state: MeshState): void {
+    const joined = !this.states.has(record.pid);
     record.state = state;
     this.states.set(record.pid, state);
     this.byPid.set(record.pid, record);
+    if (joined) this.log?.info(`peer joined ${record.pid}`);
     this.sendTo(record, { t: 'roster', peers: this.snapshotPeers() });
     const peer: MeshPeer = { pid: record.pid, ...state };
     for (const other of this.tunnels.values()) {
@@ -164,6 +175,7 @@ export class AgentMeshRoom implements ModuleUnit {
     if (this.byPid.get(record.pid) === record) {
       this.byPid.delete(record.pid);
       this.states.delete(record.pid);
+      this.log?.info(`peer left ${record.pid}`);
     }
     for (const [id, pending] of this.pending) {
       // info 发送方断开直接丢弃；目标断开给发送方补失败回执
@@ -223,5 +235,8 @@ export const agentMeshModule: DaemonModule = {
     restart: 'no',
     survive: 'none',
   }),
-  open: () => new AgentMeshRoom(),
+  open: (context) => {
+    context.log?.info('room opened');
+    return new AgentMeshRoom();
+  },
 };

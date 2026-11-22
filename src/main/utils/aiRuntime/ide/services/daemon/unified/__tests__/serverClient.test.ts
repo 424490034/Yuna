@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { AGENT_MESH_KIND, AGENT_MESH_ROOM_KEY } from '../../../../irc/meshProtocolCore';
 import { createUnifiedDaemonClient } from '../client';
 import type { DaemonUnitEvent } from '../protocol';
 import { startUnifiedDaemon, type UnifiedDaemon } from '../server';
@@ -108,6 +109,24 @@ describe('统一守护进程端到端', () => {
 			});
 			const event = await seen;
 			expect(event.unit.kind).toBe('proc');
+		} finally {
+			client.close();
+		}
+	});
+
+	it('客户端可读取模块单位统一日志', async () => {
+		const client = createUnifiedDaemonClient({ dir, build: '1.0.0+1' });
+		try {
+			const opened = await client.open({
+				kind: AGENT_MESH_KIND,
+				scope: { kind: 'project', dir },
+				key: AGENT_MESH_ROOM_KEY,
+				awaitReady: true,
+			});
+			const logs = await client.logs(opened.unit.id, { lines: 50, head: true });
+			expect(logs.text).toContain('open');
+			expect(logs.text).toContain('room opened');
+			expect(logs.unit.id).toBe(opened.unit.id);
 		} finally {
 			client.close();
 		}

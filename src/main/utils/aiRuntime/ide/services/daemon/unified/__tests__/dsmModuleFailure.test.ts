@@ -84,7 +84,8 @@ describe('dsm 模块端到端失败恢复', () => {
       follow: false,
       timeoutMs: 0,
     });
-    expect(logs.text).toBe('');
+    expect(logs.text).toContain('open');
+    expect(logs.text).not.toContain(harness.dir);
 
     await harness.table.stop({ op: 'stop', unit: opened.unit.id, timeoutMs: 1_000 });
     await waitFor(() => stateOf(harness, opened.unit.id) === 'exited');

@@ -10,6 +10,7 @@ import type {
   ModuleTunnel,
   ModuleUnit,
 } from '../services/daemon/unified/module';
+import type { ModuleLogger } from '../services/daemon/unified/moduleLogCore';
 import type { UnitPolicy } from '../services/daemon/unified/protocol';
 import { createYunaBrowserRelayHost } from '../../../ai/tools/ide/worker/browserRelayHostCore';
 import type {
@@ -81,6 +82,8 @@ class BrowserRelayDaemonUnit implements ModuleUnit {
   #settleExit: (exit: ModuleExit) => void = () => undefined;
   // info 是否已停止
   #stopped = false;
+  // info 统一日志写入器
+  #log: ModuleLogger | undefined;
 
   constructor(host: BrowserRelayHost, state: BrowserRelayUnitParams) {
     this.host = host;
@@ -88,6 +91,11 @@ class BrowserRelayDaemonUnit implements ModuleUnit {
     this.exited = new Promise<ModuleExit>((resolve) => {
       this.#settleExit = resolve;
     });
+  }
+
+  // info 绑定统一日志
+  bindLogger(logger: ModuleLogger): void {
+    this.#log = logger;
   }
 
   // info relay 服务不暴露子进程
@@ -120,6 +128,7 @@ class BrowserRelayDaemonUnit implements ModuleUnit {
     if (this.#stopped) return Promise.resolve();
     this.#stopped = true;
     this.host.dispose();
+    this.#log?.info(`host disposed: ${reason}`);
     this.#settleExit({ exitCode: 0, reason });
     return Promise.resolve();
   }
@@ -154,13 +163,14 @@ export const browserRelayDaemonModule: DaemonModule = {
     };
   },
   // info 创建一个 relay 宿主 unit
-  open(_context: ModuleContext, request: ModuleOpen): ModuleUnit {
+  open(context: ModuleContext, request: ModuleOpen): ModuleUnit {
     const state = readUnitParams(request.params);
+    context.log?.info(`relay idleMs=${state.idleMs}`);
     return new BrowserRelayDaemonUnit(createHost(state), state);
   },
   // info 分发 relay 操作：ensure 与 status
   async call(
-    _context: ModuleContext,
+    context: ModuleContext,
     method: string,
     _params: unknown,
     _client: ModuleClient,
@@ -174,7 +184,9 @@ export const browserRelayDaemonModule: DaemonModule = {
     if (method !== 'ensure') throw new Error(`unknown browser method: ${method}`);
     target.beginCall();
     try {
-      return await target.host.ensure();
+      const result = await target.host.ensure();
+      context.log?.info(`ensure status=${result.status} attempts=${result.attempts}`);
+      return result;
     } finally {
       target.endCall();
     }

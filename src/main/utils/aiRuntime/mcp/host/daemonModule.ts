@@ -10,6 +10,7 @@ import type {
   ModuleTunnel,
   ModuleUnit,
 } from '../../ide/services/daemon/unified/module';
+import type { ModuleLogger } from '../../ide/services/daemon/unified/moduleLogCore';
 import type { UnitPolicy } from '../../ide/services/daemon/unified/protocol';
 import {
   encodeHostError,
@@ -85,6 +86,8 @@ class McpDaemonUnit implements ModuleUnit {
   #settleExit: (exit: ModuleExit) => void = () => undefined;
   // info 是否已停止
   #stopped = false;
+  // info 统一日志写入器
+  #log: ModuleLogger | undefined;
 
   constructor(endpoint: McpEndpoint, state: McpUnitParams) {
     this.#endpoint = endpoint;
@@ -93,6 +96,11 @@ class McpDaemonUnit implements ModuleUnit {
     this.exited = new Promise<ModuleExit>((resolve) => {
       this.#settleExit = resolve;
     });
+  }
+
+  // info 绑定统一日志
+  bindLogger(logger: ModuleLogger): void {
+    this.#log = logger;
   }
 
   // info 当前上游进程
@@ -116,6 +124,7 @@ class McpDaemonUnit implements ModuleUnit {
     if (this.#stopped) return;
     this.#stopped = true;
     await this.#endpoint.stop(reason);
+    this.#log?.info(`upstream stopped: ${reason}`);
     this.#settleExit({ exitCode: 0, reason });
   }
 
@@ -145,9 +154,10 @@ export const mcpDaemonModule: DaemonModule = {
     store = McpStore.open(context.stateDir);
   },
   // info 新建一个上游 unit
-  open(_context: ModuleContext, request: ModuleOpen): ModuleUnit {
+  open(context: ModuleContext, request: ModuleOpen): ModuleUnit {
     if (!store) throw new Error('mcp module is not initialized');
     const params = readUnitParams(request.params);
+    context.log?.info(`upstream ${params.name} transport=${params.spec.transport}`);
     const endpoint = new McpEndpoint({
       unitId: request.unitId,
       spec: params.spec,

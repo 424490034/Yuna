@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { DaemonModule, ModuleClient, ModuleTunnel, ModuleUnit } from './module';
+import type { ModuleLog } from './moduleLogCore';
 import type {
 	DaemonCompletionEvent,
 	DaemonEvent,
@@ -37,6 +38,8 @@ export interface ModuleRuntime {
 	readySettled: boolean;
 	/** 首次打开该单位的客户端，重开时沿用 */
 	client: ModuleClient;
+	/** 单位统一日志缓冲区 */
+	log: ModuleLog;
 }
 
 /** 单位条目 */

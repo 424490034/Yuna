@@ -10,6 +10,7 @@ import type {
   ModuleTunnel,
   ModuleUnit,
 } from '../services/daemon/unified/module';
+import type { ModuleLogger } from '../services/daemon/unified/moduleLogCore';
 import type { UnitPolicy } from '../services/daemon/unified/protocol';
 import { DsmService } from './service';
 import {
@@ -83,6 +84,8 @@ class DisasmDaemonUnit implements ModuleUnit {
   #settleExit: (exit: ModuleExit) => void = () => undefined;
   // info 是否已停止
   #stopped = false;
+  // info 统一日志写入器
+  #log: ModuleLogger | undefined;
 
   constructor(service: DsmService, state: DisasmUnitParams) {
     this.service = service;
@@ -90,6 +93,11 @@ class DisasmDaemonUnit implements ModuleUnit {
     this.exited = new Promise<ModuleExit>((resolve) => {
       this.#settleExit = resolve;
     });
+  }
+
+  // info 绑定统一日志
+  bindLogger(logger: ModuleLogger): void {
+    this.#log = logger;
   }
 
   // info dsm 的 worker 由服务内部管理，不对外暴露 pid
@@ -122,6 +130,7 @@ class DisasmDaemonUnit implements ModuleUnit {
     if (this.#stopped) return;
     this.#stopped = true;
     await this.service.host.dispose();
+    this.#log?.info(`service disposed: ${reason}`);
     this.#settleExit({ exitCode: 0, reason });
   }
 
@@ -155,8 +164,9 @@ export const disasmDaemonModule: DaemonModule = {
     };
   },
   // info 创建一个反汇编服务 unit
-  open(_context: ModuleContext, request: ModuleOpen): ModuleUnit {
+  open(context: ModuleContext, request: ModuleOpen): ModuleUnit {
     const params = readUnitParams(request.params);
+    context.log?.info(`backend=${params.settings.backend} maxOpen=${params.maxOpen}`);
     const service = new DsmService({
       settings: params.settings,
       storeRoot: params.storeRoot,
@@ -166,7 +176,7 @@ export const disasmDaemonModule: DaemonModule = {
   },
   // info 分发 dsm 动作；method 可为 invoke 或直接的动作名
   async call(
-    _context: ModuleContext,
+    context: ModuleContext,
     method: string,
     params: unknown,
     _client: ModuleClient,
@@ -179,6 +189,7 @@ export const disasmDaemonModule: DaemonModule = {
     const payload = readCallParams(params);
     const action = method === 'invoke' ? payload.action : method;
     if (typeof action !== 'string') throw new Error('dsm action is required');
+    context.log?.info(`action ${action}`);
     target.beginCall();
     try {
       return await target.service.invoke({ ...payload, action });

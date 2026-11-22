@@ -197,6 +197,33 @@ class UnifiedDaemonClient implements DaemonClient {
 		return result.result as T;
 	}
 
+	async logs(
+		unit: UnitRef,
+		options?: {
+			lines?: number;
+			head?: boolean;
+			grep?: string;
+			follow?: boolean;
+			cursor?: number;
+			timeoutMs?: number;
+		},
+		signal?: AbortSignal,
+	): Promise<DaemonResult<'logs'>> {
+		return this.request(
+			{
+				op: 'logs',
+				unit,
+				lines: options?.lines ?? 200,
+				head: options?.head ?? false,
+				follow: options?.follow ?? false,
+				...(options?.grep === undefined ? {} : { grep: options.grep }),
+				...(options?.cursor === undefined ? {} : { cursor: options.cursor }),
+				timeoutMs: options?.timeoutMs ?? 1_000,
+			},
+			signal,
+		);
+	}
+
 	async attach(unit: UnitRef, channel?: string, signal?: AbortSignal): Promise<DaemonTunnel> {
 		const link = await this.#dialWithHello();
 		const id = randomUUID();
