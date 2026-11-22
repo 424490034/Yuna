@@ -8,7 +8,11 @@ import type { XdevState } from '../chat/ideXdevCore';
 import type { ToolCommandApprove, ToolCommandRunResult } from '../chat/ideToolCommandHostCore';
 import { parseToolCommandLine, runToolCommandLine } from '../chat/ideToolCommandShellCore';
 import { applyPatchShellInput } from './applyPatchShellCore';
-import { dispatchBuiltinCommand, type BuiltinCommandDispatchOptions } from './shellBuiltinCore';
+import {
+	runCommandBuiltin,
+	type RunCommandBuiltinResult,
+} from './runCommandBuiltinCore';
+import type { BuiltinCommandDispatchOptions } from './shellBuiltinCore';
 import { runShellProcess } from './shellProcessCore';
 import type { ShellProcessOptions, ShellProcessResult } from './shellProcessTypes';
 
@@ -42,6 +46,8 @@ export interface ShellCommandDispatchOptions {
 	builtin?: BuiltinCommandDispatchOptions;
 	/** 宿主 shell 进程选项 */
 	shell?: ShellProcessOptions;
+	/** 仅做前置接管（补丁/工具命令/内建）；未接管时返回 null，不启动宿主 shell */
+	preDispatchOnly?: boolean;
 }
 
 /**
@@ -86,15 +92,49 @@ function fromToolCommand(command: string, result: ToolCommandRunResult): ShellPr
 }
 
 /**
+ * 把内建命令结果映射为 shell 结果。
+ * @param command 命令文本
+ * @param result 内建命令结果
+ * @returns shell 执行结果
+ */
+function fromBuiltinCommand(command: string, result: RunCommandBuiltinResult): ShellProcessResult {
+	return {
+		command,
+		stdout: result.stdout,
+		stderr: result.stderr,
+		exitCode: result.exitCode,
+		signal: null,
+		timedOut: result.timedOut,
+		canceled: result.canceled,
+		failed: result.failed,
+		durationMs: result.durationMs,
+	};
+}
+
+/**
+ * 派发一条 shell 命令（仅前置接管：未接管时返回 null）。
+ * @param command 命令文本
+ * @param options 派发选项
+ * @returns 执行结果；未接管时 null
+ */
+export function dispatchShellCommand(
+	command: string,
+	options: ShellCommandDispatchOptions & { preDispatchOnly: true },
+): Promise<ShellProcessResult | null>;
+/**
  * 派发一条 shell 命令。
  * @param command 命令文本
  * @param options 派发选项
  * @returns 执行结果
  */
+export function dispatchShellCommand(
+	command: string,
+	options?: ShellCommandDispatchOptions,
+): Promise<ShellProcessResult>;
 export async function dispatchShellCommand(
 	command: string,
 	options: ShellCommandDispatchOptions = {},
-): Promise<ShellProcessResult> {
+): Promise<ShellProcessResult | null> {
 	const patch = applyPatchShellInput(command);
 	// info 补丁处理器存在即接管 apply_patch，避免宿主 shell 缺少该程序
 	if (options.applyPatch && patch !== undefined) {
@@ -121,17 +161,21 @@ export async function dispatchShellCommand(
 			if (result) return fromToolCommand(command, result);
 		}
 	}
-	// info 内建命令优先于系统 shell；未注册或含 shell 语法时返回 null 回退
-	const builtinSignal = options.builtin?.signal ?? options.shell?.signal;
-	const builtinOptions: BuiltinCommandDispatchOptions = {
-		cwd: options.builtin?.cwd ?? options.shell?.cwd,
-		env: options.builtin?.env ?? options.shell?.env,
-		...(options.builtin?.stdin !== undefined ? { stdin: options.builtin.stdin } : {}),
-		...(options.builtin?.registry ? { registry: options.builtin.registry } : {}),
-		...(options.builtin?.enabled !== undefined ? { enabled: options.builtin.enabled } : {}),
-		...(builtinSignal ? { signal: builtinSignal } : {}),
-	};
-	const builtinResult = await dispatchBuiltinCommand(command, builtinOptions);
-	if (builtinResult) return builtinResult;
+	// info 内建命令优先于系统 shell；未注册或含 shell 语法时回退宿主 shell
+	if (options.builtin?.enabled !== false) {
+		const builtinSignal = options.builtin?.signal ?? options.shell?.signal;
+		const builtinEnv = options.builtin?.env ?? options.shell?.env;
+		const builtinResult = await runCommandBuiltin({
+			command,
+			cwd: options.builtin?.cwd ?? options.shell?.cwd ?? process.cwd(),
+			...(builtinEnv ? { env: builtinEnv } : {}),
+			...(options.builtin?.stdin !== undefined ? { stdin: options.builtin.stdin } : {}),
+			...(builtinSignal ? { signal: builtinSignal } : {}),
+			...(options.builtin?.registry ? { registry: options.builtin.registry } : {}),
+		});
+		if (builtinResult) return fromBuiltinCommand(command, builtinResult);
+	}
+	// info 仅前置接管模式不启动宿主 shell，由调用方决定回退方式
+	if (options.preDispatchOnly) return null;
 	return runShellProcess({ command }, options.shell);
 }

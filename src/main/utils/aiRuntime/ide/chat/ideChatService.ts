@@ -509,6 +509,9 @@ import {
   buildKnowledgeDocumentSection,
 } from './knowledgeContextCore';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
+// info run_command 前置派发（补丁/工具命令/内建 coreutils；未接管时回退真实系统 shell）
+import { dispatchShellCommand } from '../exec/shellCommandCore';
+import type { ShellProcessResult } from '../exec/shellProcessTypes';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 import { createShellOutputSpillWriter } from './commandOutputSpill';
@@ -9253,6 +9256,12 @@ export async function buildIdeToolSet(
             });
           });
         }
+        // info 智能体环境变量叠加（内建命令与真实 shell 共用同一份非交互环境）
+        const commandEnv = buildNonInteractiveEnv({
+          baseEnv: process.env,
+          overrides: agentEnv,
+          platform: process.platform,
+        });
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
         // info abortSignal 挂 kill 监听（用户中止→杀进程树）；deadlineMs 为 null 时不装计时器
         const startCommandProcess = (
@@ -9273,45 +9282,25 @@ export async function buildIdeToolSet(
           // info 超时/输出封顶等强制终止标记：close 不得把失败退出码覆盖回成功
           let forcedFailure = false;
           const promise = new Promise<string>((resolve) => {
-            // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
-            const child = spawn(shellCommand, shellArgs, {
-              cwd: effectiveCwd,
-              // info 智能体环境变量叠加到进程环境（已过滤危险键；无配置时保持原样）
-              env: buildNonInteractiveEnv({
-                baseEnv: process.env,
-                overrides: agentEnv,
-                platform: process.platform,
-              }),
-              windowsHide: true,
-              ...(process.platform !== 'win32' ? { detached: true } : {}),
-            });
-            // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
-            // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
-            const onAbortKill = (): void => {
-              try {
-                if (process.platform === 'win32') {
-                  spawn(
-                    resolveTrustedWindowsSystemTool('taskkill.exe'),
-                    ['/pid', String(child.pid), '/T', '/F'],
-                    { windowsHide: true },
-                  );
-                } else if (child.pid) {
-                  process.kill(-child.pid, 'SIGKILL');
-                }
-              } catch {
-                /* 进程已退出时静默 */
-              }
-            };
-            killChildTree = onAbortKill;
+            // info 内建命令执行信号：真实 shell 启动前由 kill 中止
+            const builtinController = new AbortController();
+            // info 真实 shell 中止监听解绑（内建阶段先转发外部中止）
+            let detachAbort = (): void => undefined;
+            // info 外部中止在内建执行期间直接中止进程内命令
             if (abortSignal) {
               if (abortSignal.aborted) {
-                onAbortKill();
+                builtinController.abort();
               } else {
-                abortSignal.addEventListener('abort', onAbortKill, {
-                  once: true,
-                });
+                const onAbortBuiltin = (): void => builtinController.abort();
+                abortSignal.addEventListener('abort', onAbortBuiltin, { once: true });
+                detachAbort = () => abortSignal.removeEventListener('abort', onAbortBuiltin);
               }
             }
+            // info 当前阶段 kill 句柄（内建 → 真实进程），后台路由统一经由 killChildTree 转接
+            let killCurrent = (): void => {
+              builtinController.abort();
+            };
+            killChildTree = () => killCurrent();
             // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
             const stdoutBuf = new TailBuffer();
             const stderrBuf = new TailBuffer();
@@ -9344,9 +9333,7 @@ export async function buildIdeToolSet(
               }
               settled = true;
               cancelTimer();
-              if (abortSignal) {
-                abortSignal.removeEventListener('abort', onAbortKill);
-              }
+              detachAbort();
               // info 快照对账 + 溢出落盘判定完成后才返回命令结果（await 语义），保证轮次收尾补丁含命令变更
               void snapshotShellChanges().finally(() => {
                 const spillResult = spillWriter?.finalize();
@@ -9364,7 +9351,7 @@ export async function buildIdeToolSet(
               const timer = setTimeout(() => {
                 forcedFailure = true;
                 exitCode = -1;
-                onAbortKill();
+                killCurrent();
                 // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
                 finish(
                   `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${deadlineMs}ms）`.trim(),
@@ -9385,13 +9372,14 @@ export async function buildIdeToolSet(
               outputLimitHit = true;
               forcedFailure = true;
               exitCode = -1;
-              onAbortKill();
+              killCurrent();
               finish(
                 `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\n` +
                   `error: 输出超过 ${COMMAND_MAX_TOTAL_OUTPUT_BYTES} 字节，已终止命令（疑似失控递归扫描；请改用 glob/grep 并限定路径）`.trim(),
               );
             };
-            child.stdout.on('data', (chunk: Buffer) => {
+            // info 输出进入共享管线：缓冲、溢出落盘、后台流、notify 与输出封顶
+            const appendStdout = (chunk: Buffer): void => {
               stdoutBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStdoutStreamId, chunk);
@@ -9401,8 +9389,9 @@ export async function buildIdeToolSet(
                 else notifier?.skip();
               }
               finishOnOutputLimit();
-            });
-            child.stderr.on('data', (chunk: Buffer) => {
+            };
+            // info 标准错误走同一管线（独立流标识）
+            const appendStderr = (chunk: Buffer): void => {
               stderrBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStderrStreamId, chunk);
@@ -9412,34 +9401,127 @@ export async function buildIdeToolSet(
                 else notifier?.skip();
               }
               finishOnOutputLimit();
-            });
-            child.on('error', (err) => {
-              finish(`error: ${err.message}`);
-            });
-            child.on('close', (code) => {
-              // info 强制终止（超时/输出封顶）保留失败退出码，防后台结算误判 completed
-              if (!forcedFailure) {
-                exitCode = code;
+            };
+            // info 真实系统 shell 回退：spawn 进程并接管输出/退出/中止
+            const startRealShell = (): void => {
+              // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
+              const child = spawn(shellCommand, shellArgs, {
+                cwd: effectiveCwd,
+                env: commandEnv,
+                windowsHide: true,
+                ...(process.platform !== 'win32' ? { detached: true } : {}),
+              });
+              // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
+              // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
+              const onAbortKill = (): void => {
+                try {
+                  if (process.platform === 'win32') {
+                    spawn(
+                      resolveTrustedWindowsSystemTool('taskkill.exe'),
+                      ['/pid', String(child.pid), '/T', '/F'],
+                      { windowsHide: true },
+                    );
+                  } else if (child.pid) {
+                    process.kill(-child.pid, 'SIGKILL');
+                  }
+                } catch {
+                  /* 进程已退出时静默 */
+                }
+              };
+              killCurrent = onAbortKill;
+              // info 真实 shell 接管中止：先解绑内建阶段的转发监听，再挂杀进程树
+              detachAbort();
+              detachAbort = (): void => undefined;
+              if (abortSignal) {
+                if (abortSignal.aborted) {
+                  onAbortKill();
+                } else {
+                  abortSignal.addEventListener('abort', onAbortKill, {
+                    once: true,
+                  });
+                  detachAbort = () =>
+                    abortSignal.removeEventListener('abort', onAbortKill);
+                }
               }
-              // info 命令成功（exit 0）才按 bash 结果精确失效 forge PR 缓存（git push 目标仓）；
-              // info 失败/中止/超时路径不失效（一次陈旧优于误清）
-              if (!forcedFailure && code === 0) {
-                void invalidateForgeCacheForBashResult(
-                  preparedCommand,
-                  effectiveCwd ?? workspaceRoot,
-                  { exitCode: code },
-                ).catch(() => undefined);
+              child.stdout.on('data', (chunk: Buffer) => {
+                appendStdout(chunk);
+              });
+              child.stderr.on('data', (chunk: Buffer) => {
+                appendStderr(chunk);
+              });
+              child.on('error', (err) => {
+                finish(`error: ${err.message}`);
+              });
+              child.on('close', (code) => {
+                // info 强制终止（超时/输出封顶）保留失败退出码，防后台结算误判 completed
+                if (!forcedFailure) {
+                  exitCode = code;
+                }
+                // info 命令成功（exit 0）才按 bash 结果精确失效 forge PR 缓存（git push 目标仓）；
+                // info 失败/中止/超时路径不失效（一次陈旧优于误清）
+                if (!forcedFailure && code === 0) {
+                  void invalidateForgeCacheForBashResult(
+                    preparedCommand,
+                    effectiveCwd ?? workspaceRoot,
+                    { exitCode: code },
+                  ).catch(() => undefined);
+                }
+                const output =
+                  `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
+                // info 非零退出码标记错误语义（ exitCode 非 0/非 null），模型可识别失败而非当成功推进
+                const isFailed = code !== 0 && code !== null;
+                const body =
+                  output.length > 0
+                    ? `${output}\n[exit code: ${code ?? 0}]`
+                    : `[exit code: ${code ?? 0}]（无输出）`;
+                finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
+              });
+            };
+            // info 内建命令优先：位于外层 run_command 审批门之后，接管成功走同一输出管线
+            // info 未接管（复合命令/未知命令）才回退真实系统 shell
+            void (async () => {
+              let builtinResult: ShellProcessResult | null = null;
+              try {
+                builtinResult = await dispatchShellCommand(preparedCommand, {
+                  builtin: {
+                    cwd: effectiveCwd ?? workspaceRoot,
+                    env: commandEnv,
+                    signal: builtinController.signal,
+                  },
+                  preDispatchOnly: true,
+                });
+              } catch {
+                // info 内建异常按未接管处理，保持真实系统 shell 能力
+                builtinResult = null;
               }
+              // info 已由超时/输出封顶结算：不再启动真实 shell
+              if (settled) {
+                return;
+              }
+              if (!builtinResult) {
+                startRealShell();
+                return;
+              }
+              const stdoutChunk = Buffer.from(builtinResult.stdout, 'utf8');
+              if (stdoutChunk.length > 0) appendStdout(stdoutChunk);
+              const stderrChunk = Buffer.from(builtinResult.stderr, 'utf8');
+              if (stderrChunk.length > 0) appendStderr(stderrChunk);
+              if (settled) {
+                return;
+              }
+              const builtinExitCode = builtinResult.exitCode ?? -1;
+              exitCode = builtinExitCode;
+              forcedFailure = builtinResult.failed;
               const output =
                 `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
-              // info 非零退出码标记错误语义（ exitCode 非 0/非 null），模型可识别失败而非当成功推进
-              const isFailed = code !== 0 && code !== null;
+              const isFailed = builtinExitCode !== 0;
               const body =
                 output.length > 0
-                  ? `${output}\n[exit code: ${code ?? 0}]`
-                  : `[exit code: ${code ?? 0}]（无输出）`;
-              finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
-            });
+                  ? `${output}\n[exit code: ${builtinExitCode}]`
+                  : `[exit code: ${builtinExitCode}]（无输出）`;
+              // info 内建命令不经过宿主 shell，不回显 shell 方言回退提示
+              finish(isFailed ? `error: ${body}` : body);
+            })();
           });
           return {
             promise,

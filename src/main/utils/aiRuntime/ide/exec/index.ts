@@ -33,3 +33,8 @@ export {
 	type ShellCommandDispatchOptions,
 	type ToolCommandDispatchOptions,
 } from './shellCommandCore';
+export {
+	runCommandBuiltin,
+	type RunCommandBuiltinOptions,
+	type RunCommandBuiltinResult,
+} from './runCommandBuiltinCore';
