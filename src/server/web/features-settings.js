@@ -72,6 +72,14 @@
       var payload = await ctx.api.request('/api/settings');
       var settings = payload && payload.settings ? payload.settings : {};
       elements.proxyUrl.value = settings.proxyUrl || '';
+      elements.proxyUsername.value = settings.proxyUsername || '';
+      elements.proxyPassword.value = '';
+      elements.proxyPassword.placeholder = settings.proxyPasswordConfigured
+        ? '留空保持不变'
+        : '可留空';
+      elements.proxyPasswordHint.textContent = settings.proxyPasswordConfigured
+        ? '已配置密码；留空保持不变，填写新值覆盖'
+        : '可留空；用户名留空会清除代理认证';
       elements.trackerSource.value = settings.sourceUrl || '';
       elements.trackers.value = Array.isArray(settings.trackers)
         ? settings.trackers.join('\n')
@@ -628,21 +636,25 @@
     ui.clearError(elements.settingsError);
     var trackers = splitLines(elements.trackers.value);
     var blacklist = splitLines(elements.trackerBlacklist.value);
+    var payload = {
+      proxyUrl: elements.proxyUrl.value.trim(),
+      proxyUsername: elements.proxyUsername.value.trim(),
+      trackers: trackers,
+      blacklist: blacklist,
+      sourceUrl: elements.trackerSource.value.trim(),
+      probeEnabled: elements.trackerProbeEnabled.checked,
+      autoSyncHours: Number(elements.trackerAutoSyncHours.value || 0),
+      minSuccessRate: Number(elements.trackerMinSuccessRate.value || 0.5),
+    };
+    var proxyPassword = elements.proxyPassword.value;
+    if (proxyPassword) {
+      payload.proxyPassword = proxyPassword;
+    }
     setButtonBusy(elements.saveSettings, true, '应用中');
     try {
       await ctx.api.request('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify({
-          proxyUrl: elements.proxyUrl.value.trim(),
-          trackers: trackers,
-          blacklist: blacklist,
-          sourceUrl: elements.trackerSource.value.trim(),
-          probeEnabled: elements.trackerProbeEnabled.checked,
-          autoSyncHours: Number(elements.trackerAutoSyncHours.value || 0),
-          minSuccessRate: Number(
-            elements.trackerMinSuccessRate.value || 0.5,
-          ),
-        }),
+        body: JSON.stringify(payload),
       });
       await loadSettings({ silent: true });
       ctx.notify('网络设置已应用');
@@ -1083,6 +1095,9 @@
       pairError: document.getElementById('pair-error'),
       settingsForm: document.getElementById('settings-form'),
       proxyUrl: document.getElementById('proxy-url'),
+      proxyUsername: document.getElementById('proxy-username'),
+      proxyPassword: document.getElementById('proxy-password'),
+      proxyPasswordHint: document.getElementById('proxy-password-hint'),
       trackerSource: document.getElementById('tracker-source'),
       trackers: document.getElementById('trackers'),
       trackerBlacklist: document.getElementById('tracker-blacklist'),

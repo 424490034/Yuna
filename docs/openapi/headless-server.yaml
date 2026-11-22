@@ -4143,9 +4143,11 @@ components:
     ServerSettings:
       type: object
       required:
-        [proxyUrl, noProxy, trackers, blacklist, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications]
+        [proxyUrl, proxyUsername, proxyPasswordConfigured, noProxy, trackers, blacklist, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications]
       properties:
-        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址；aria2 1.36 不支持 SOCKS5' }
+        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址，不包含账号密码；aria2 1.36 不支持 SOCKS5' }
+        proxyUsername: { type: string, description: '代理用户名，与 proxyUrl 分离存储' }
+        proxyPasswordConfigured: { type: boolean, description: '是否已配置代理密码；密码本身不回传' }
         noProxy: { type: string, description: '逗号分隔的域名、IP 或 CIDR；空字符串表示不绕过' }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
         blacklist: { type: array, maxItems: 1000, items: { type: string } }
@@ -4161,7 +4163,9 @@ components:
     ServerSettingsPatch:
       type: object
       properties:
-        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址；aria2 1.36 不支持 SOCKS5' }
+        proxyUrl: { type: string, description: 'HTTP/HTTPS 代理地址；可携带 userinfo，服务端会拆分后存储；aria2 1.36 不支持 SOCKS5' }
+        proxyUsername: { type: string, description: '代理用户名；与 proxyUrl 分离存储' }
+        proxyPassword: { type: string, writeOnly: true, description: '代理密码；读取设置时不回传；空字符串表示清除' }
         noProxy: { type: string, description: '逗号分隔的域名、IP 或 CIDR' }
         trackers: { type: array, maxItems: 1000, items: { type: string } }
         blacklist: { type: array, maxItems: 1000, items: { type: string } }

@@ -23,7 +23,10 @@ import {
   type TuningSettings,
 } from './tuning';
 import { validateBypassRules } from '../../main/utils/aria2/proxy/validation';
-import { redactProxyUrl } from '../../main/utils/aria2/proxy/serializers';
+import {
+  redactProxyUrl,
+  splitProxyCredentials,
+} from '../../main/utils/aria2/proxy/serializers';
 import { HttpError } from './errors';
 
 export {
@@ -40,6 +43,10 @@ export {
 export interface ServerSettings {
   /** 全局代理地址，空字符串表示不使用代理 */
   proxyUrl: string;
+  /** 代理用户名；与代理地址分离存储 */
+  proxyUsername: string;
+  /** 代理密码；仅服务端使用，API 不回传 */
+  proxyPassword: string;
   /** 不走代理的主机或 IP/CIDR 列表，逗号分隔 */
   noProxy: string;
   /** BT Tracker 列表 */
@@ -114,6 +121,8 @@ export interface UpdateSettingsOptions {
 export const createDefaultSettings = (): ServerSettings => {
   return {
     proxyUrl: '',
+    proxyUsername: '',
+    proxyPassword: '',
     noProxy: '',
     trackers: [],
     blacklist: [],
@@ -197,6 +206,31 @@ export const normalizeProxyUrl = (value: unknown): string => {
     throw new HttpError(400, 'INVALID_PROXY', '代理端口必须在 1-65535 之间');
   }
   return trimmed;
+};
+
+/** 代理凭据最大长度 */
+const MAX_PROXY_CREDENTIAL_LENGTH = 512;
+
+/**
+ * 校验并规范化代理凭据字段
+ * @param value 原始值
+ * @param field 字段名
+ * @returns 规范化后的凭据
+ */
+export const normalizeProxyCredential = (
+  value: unknown,
+  field: 'proxyUsername' | 'proxyPassword',
+): string => {
+  if (typeof value !== 'string') {
+    throw new HttpError(400, 'INVALID_PROXY', `${field} 必须为字符串`);
+  }
+  if (value.length > MAX_PROXY_CREDENTIAL_LENGTH) {
+    throw new HttpError(400, 'INVALID_PROXY', `${field} 长度超出限制`);
+  }
+  if (hasControlChars(value)) {
+    throw new HttpError(400, 'INVALID_PROXY', `${field} 不能包含控制字符`);
+  }
+  return field === 'proxyUsername' ? value.trim() : value;
 };
 
 /**
@@ -476,6 +510,14 @@ export const mergeSettings = (
   }
   const record = input as Record<string, unknown>;
   const hasProxy = Object.prototype.hasOwnProperty.call(record, 'proxyUrl');
+  const hasProxyUsername = Object.prototype.hasOwnProperty.call(
+    record,
+    'proxyUsername',
+  );
+  const hasProxyPassword = Object.prototype.hasOwnProperty.call(
+    record,
+    'proxyPassword',
+  );
   const hasNoProxy = Object.prototype.hasOwnProperty.call(record, 'noProxy');
   const hasTrackers = Object.prototype.hasOwnProperty.call(record, 'trackers');
   const hasBlacklist = Object.prototype.hasOwnProperty.call(
@@ -505,8 +547,46 @@ export const mergeSettings = (
   );
   const notificationsBase =
     current.notifications ?? createDefaultNotificationSettings();
+  let proxyUrl = current.proxyUrl;
+  let proxyUsername = current.proxyUsername ?? '';
+  let proxyPassword = current.proxyPassword ?? '';
+  if (hasProxy) {
+    const normalizedUrl = normalizeProxyUrl(record.proxyUrl);
+    const parts = splitProxyCredentials(normalizedUrl);
+    const urlChanged = parts.url !== current.proxyUrl;
+    proxyUrl = parts.url;
+    if (parts.user || parts.password) {
+      proxyUsername = parts.user;
+      proxyPassword = parts.password;
+    } else if (urlChanged) {
+      proxyUsername = '';
+      proxyPassword = '';
+    }
+  }
+  if (hasProxyUsername) {
+    const nextUsername = normalizeProxyCredential(
+      record.proxyUsername,
+      'proxyUsername',
+    );
+    if (!hasProxyPassword && !nextUsername) {
+      proxyPassword = '';
+    }
+    proxyUsername = nextUsername;
+  }
+  if (hasProxyPassword) {
+    proxyPassword = normalizeProxyCredential(
+      record.proxyPassword,
+      'proxyPassword',
+    );
+  }
+  if (!proxyUrl) {
+    proxyUsername = '';
+    proxyPassword = '';
+  }
   return {
-    proxyUrl: hasProxy ? normalizeProxyUrl(record.proxyUrl) : current.proxyUrl,
+    proxyUrl,
+    proxyUsername,
+    proxyPassword,
     noProxy: hasNoProxy
       ? normalizeNoProxy(record.noProxy)
       : (current.noProxy ?? ''),

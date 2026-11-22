@@ -5,6 +5,7 @@ import { createEmbeddingModel } from '../../../aiRuntime/core/modelFactory';
 import {
   resolveRuntimeConfigForAccount,
 } from '../../../aiRuntime/core/resolveAIAssistantRuntimeConfig';
+import { initializeAiHelper } from '../../../aiHelper/ai/integration';
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
 import { aiLogger } from '../../../logger';
 import { VectorModelStore } from '../../../nodeServer/store/ai/vectorModel';
@@ -68,6 +69,8 @@ class EmbeddingServiceClass {
 
       // info 本地 Embedding 路由：仅当 provider 已注册时才路由本地
       if (providerKey === LOCAL_EMBEDDING_PROVIDER_KEY) {
+        // info 应用重启后 AI 运行时可能尚未初始化，先补齐 Provider Extension 注册
+        initializeAiHelper();
         if (!(await isLocalEmbeddingRegistered())) {
           aiLogger.warn(
             `[EmbeddingService] 本地 Embedding provider 未注册，无法使用 "${embeddingModelId}"`,

@@ -36,6 +36,7 @@ import {
   type SettingsPersistence,
   type UpdateSettingsOptions,
 } from './settings';
+import { splitProxyCredentials } from '../../main/utils/aria2/proxy/serializers';
 import { buildTuningOptions } from './tuning';
 import {
   acquireBtInfoHashAdmission,
@@ -1349,7 +1350,7 @@ export class Aria2DownloadCore implements DownloadCore {
   }
 
   /**
-   * 更新设置：先应用 aria2 全局选项，成功后再持久化
+   * 更新设置：全局选项应用期间独占任务闸门
    * @param input 待更新字段
    * @param options 本次下发覆盖项
    * @returns 更新后的设置
@@ -1358,15 +1359,43 @@ export class Aria2DownloadCore implements DownloadCore {
     input: Partial<ServerSettings>,
     options: UpdateSettingsOptions = {},
   ): Promise<ServerSettings> {
+    return this.gate.runGlobal(() =>
+      this.updateSettingsUnlocked(input, options),
+    );
+  }
+
+  /**
+   * 应用设置并在成功后持久化
+   * @param input 待更新字段
+   * @param options 本次下发覆盖项
+   * @returns 更新后的设置
+   */
+  private async updateSettingsUnlocked(
+    input: Partial<ServerSettings>,
+    options: UpdateSettingsOptions = {},
+  ): Promise<ServerSettings> {
     const current = await this.getSettings();
     const next = mergeSettings(current, input);
-    const proxyChanged = next.proxyUrl !== current.proxyUrl;
-    if (proxyChanged) {
+    const proxyUrlChanged = next.proxyUrl !== current.proxyUrl;
+    const proxyChanged =
+      proxyUrlChanged ||
+      next.proxyUsername !== current.proxyUsername ||
+      next.proxyPassword !== current.proxyPassword;
+    if (proxyUrlChanged) {
       assertAria2ProxyUrl(next.proxyUrl);
     }
     const engineProxyUrl = isAria2ProxySupported(next.proxyUrl)
       ? next.proxyUrl
       : '';
+    const proxyParts = splitProxyCredentials(engineProxyUrl);
+    const proxyUser = next.proxyUsername || proxyParts.user;
+    const proxyPassword = next.proxyPassword || proxyParts.password;
+    const includeProxyAuth = Boolean(
+      proxyUser ||
+        proxyPassword ||
+        current.proxyUsername ||
+        current.proxyPassword,
+    );
     if (next.proxyUrl && !engineProxyUrl) {
       logWarn('已保存的代理协议不受 aria2 支持，本次按直连应用；请改为 HTTP/HTTPS 代理');
     }
@@ -1388,7 +1417,13 @@ export class Aria2DownloadCore implements DownloadCore {
 
     try {
       await this.rpc.changeGlobalOption({
-        'all-proxy': engineProxyUrl,
+        'all-proxy': proxyParts.url,
+        ...(includeProxyAuth
+          ? {
+              'all-proxy-user': proxyUser,
+              'all-proxy-passwd': proxyPassword,
+            }
+          : {}),
         'no-proxy': next.noProxy,
         'bt-tracker': effectiveTrackers.join(','),
         'bt-exclude-tracker': next.blacklist.join(','),

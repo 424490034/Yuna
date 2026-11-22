@@ -283,6 +283,8 @@ const fetchMock = jest.fn(async (input: unknown) => {
     return okResponse({
       settings: {
         proxyUrl: '',
+        proxyUsername: '',
+        proxyPasswordConfigured: false,
         trackers: [],
         blacklist: ['http://blocked.example/announce'],
         sourceUrl: 'https://example.com/trackers.txt',

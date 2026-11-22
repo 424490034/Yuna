@@ -8,6 +8,7 @@ services:
     environment:
       ARIA2_SECRET: ${ARIA2_SECRET:?������ ARIA2_SECRET}
       ARIA2_MAX_CONCURRENT_DOWNLOADS: ${ARIA2_MAX_CONCURRENT_DOWNLOADS:-5}
+      ARIA2_CA_CERTIFICATE: ${ARIA2_CA_CERTIFICATE:-/etc/ssl/certs/ca-certificates.crt}
       YUNA_CONTAINER_ROLE: aria2
     volumes:
       - ./downloads:/downloads

@@ -185,7 +185,7 @@ curl -fsS -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 | 任务排队 | `/api/stats` 中活动数与等待数 | 在设置中调整 `maxConcurrentDownloads`，不要盲目拉满 |
 | 单任务连接不足 | 调优参数 `split`、`maxConnectionPerServer` | 源站允许时提高分段与每服务器连接；`split` 不应大于每服务器连接上限 |
 | 限速生效 | `/api/speed-limit` 的档位与原因 | 切换到常规档位或关闭低速模式；检查限速日程 |
-| 代理不可用或绕行 | `proxyUrl` 与代理日志 | 修正代理地址；确认代理支持目标协议 |
+| 代理不可用或绕行 | `proxyUrl`、`proxyUsername`、`proxyPasswordConfigured` 与代理日志 | 修正代理地址；确认代理支持目标协议并补全认证；密码不回传，留空表示保留 |
 | 磁盘写入瓶颈 | 调优建议中的 `diskCache`、`fileAllocation` | 按建议提高磁盘缓存；空间紧张时关闭预分配 |
 | 源站限速 | 单个 URL 慢、其他任务正常 | 换源或错峰下载；服务端无法突破源站限速 |
 
@@ -210,6 +210,7 @@ BT 任务的速度问题见下一节；不要用提高 HTTP 分段数的方式�
 | 导入系统代理提示未检测到 | 系统未启用代理，或 PAC 无法解析为固定代理 | 改为手动填写固定 HTTP/HTTPS/SOCKS5 代理，或关闭代理使用直连 |
 | 保存代理后被回退 | 代理端口不可达、认证失败或引擎拒绝 | 查看设置页“代理失败 / 恢复建议”，修正后重新保存并重试失败任务 |
 | 部分站点仍走代理 | no-proxy 未命中 | 在绕过列表填写精确域名、`.example.com`、IP 或 CIDR，逗号或换行分隔 |
+| HTTPS 下载报 `unable to get local issuer certificate` | aria2 使用 OpenSSL，未配置 CA 证书链；系统证书库不一定可用 | 桌面端使用随包 `ca-bundle.crt`；容器检查 `ARIA2_CA_CERTIFICATE`；外部 aria2 启动参数增加 `--ca-certificate` |
 
 边界说明：
 

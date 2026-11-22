@@ -112,8 +112,8 @@ src/server/
 | GET | `/api/stats` | 全局下载/上传速度与任务计数 |
 | GET | `/api/metrics` | 稳定 JSON 指标快照，含运行时长、内存、任务计数、通知计数与引擎状态，仅 operator/admin |
 | GET | `/api/diagnostics` | 可下载诊断包，含版本、运行时长、健康、脱敏配置摘要、日志尾部与指标快照，仅 operator/admin |
-| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速、调优与通知偏好 |
-| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, noProxy?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
+| GET | `/api/settings` | 读取代理、Tracker、NAT、GeoIP、限速、调优与通知偏好；代理密码不回传，仅返回 `proxyPasswordConfigured` |
+| PUT | `/api/settings` | 更新设置，body：`{ proxyUrl?, proxyUsername?, proxyPassword?, noProxy?, trackers?, blacklist?, sourceUrl?, probeEnabled?, autoSyncHours?, minSuccessRate?, nat?, geoip?, speedLimit?, tuning?, notifications? }` |
 | GET | `/api/settings/tuning` | 读取全局下载调优参数 |
 | PUT | `/api/settings/tuning` | 更新调优参数，body：`{ tuning }`，支持部分字段并返回 `{ settings, tuning }` |
 | GET | `/api/settings/tuning/recommendation` | 基于引擎统计、下载目录磁盘空间与当前设置返回确定性调优建议 |
@@ -553,16 +553,21 @@ curl -s -X POST -H "Authorization: Bearer $YUNA_AUTH_TOKEN" \
 
 ### 代理、Tracker 与历史记录
 
-`GET /api/settings` 返回 `{ settings: { proxyUrl, noProxy, trackers, blacklist, sourceUrl, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications } }`。`PUT /api/settings` 支持只提交需要修改的字段：
+`GET /api/settings` 返回 `{ settings: { proxyUrl, proxyUsername, proxyPasswordConfigured, noProxy, trackers, blacklist, sourceUrl, probeEnabled, autoSyncHours, minSuccessRate, nat, geoip, speedLimit, tuning, notifications } }`，不回传 `proxyPassword`。`PUT /api/settings` 支持只提交需要修改的字段：
 
-- `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`。aria2 1.36 不原生支持 SOCKS5/SOCKS5H，提交 `socks5://` 或 `socks5h://` 会返回 `400 PROXY_UNSUPPORTED`；桌面端可使用本地 SOCKS5 桥接。旧版本已保存的 SOCKS5 配置在未修改代理时按直连降级并记录告警，修改为 HTTP/HTTPS 后恢复代理。
+- `proxyUrl`：空字符串表示不使用代理；非空时仅允许 `http://`、`https://`。URL 中携带的 `user:pass@` 会在服务端拆分到 `proxyUsername`/`proxyPassword` 后存储，`proxyUrl` 本身不再包含凭据；旧设置文件中的带凭据 URL 读取时自动迁移。aria2 1.36 不原生支持 SOCKS5/SOCKS5H，提交 `socks5://` 或 `socks5h://` 会返回 `400 PROXY_UNSUPPORTED`；桌面端可使用本地 SOCKS5 桥接。旧版本已保存的 SOCKS5 配置在未修改代理时按直连降级并记录告警，修改为 HTTP/HTTPS 后恢复代理。
+- `proxyUsername` / `proxyPassword`：可单独更新；`proxyPassword` 空字符串表示清除密码，省略表示保留当前密码；`proxyUsername` 为空会同时清除密码。`GET` 只返回 `proxyPasswordConfigured`，不返回密码原文。
 - `noProxy`：逗号分隔的域名、可选前导点的后缀域名、IPv4/IPv6 或 CIDR；非法规则返回 `400 INVALID_PROXY`，空字符串表示不使用绕过列表。
 - `trackers`：仅允许 `udp://`、`http://`、`https://`，自动去空、去重，最多 1000 条，拒绝控制字符与换行。
 - `blacklist`：与 `trackers` 同规则校验，命中的 Tracker 不参与下发。
 - `sourceUrl`：Tracker 订阅源，仅允许 `http/https` 且不能携带账号信息。
 - `probeEnabled`：默认开启健康探测；`autoSyncHours` 默认 0（关闭），最大 720；`minSuccessRate` 默认 0.5。
 
-服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": proxyUrl, "no-proxy": noProxy, "bt-tracker": 有效列表, "bt-exclude-tracker": blacklist }`，aria2 应用成功后才写入设置文件；代理变更下发失败返回 `502 PROXY_APPLY_FAILED`，其他下发失败返回 502，均不会持久化，原有设置与任务保持不变。Headless 不支持 PAC：aria2 不会读取 PAC 文件，需要代理时请填写固定 HTTP/HTTPS 代理。有效列表为 `trackers` 去掉 `blacklist`，健康样本足够且成功率低于阈值时也会被过滤；全部被过滤时回退为最佳候选，避免空列表。设置文件采用“临时文件 + 原子 rename”的写入方式，文件不存在时返回默认设置，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
+服务端校验通过后调用 `aria2.changeGlobalOption` 下发 `{ "all-proxy": 不含凭据的 proxyUrl, "all-proxy-user": proxyUsername, "all-proxy-passwd": proxyPassword, "no-proxy": noProxy, "bt-tracker": 有效列表, "bt-exclude-tracker": blacklist }`，aria2 应用成功后才写入设置文件；代理变更下发失败返回 `502 PROXY_APPLY_FAILED`，其他下发失败返回 502，均不会持久化，原有设置与任务保持不变。Headless 不支持 PAC：aria2 不会读取 PAC 文件，需要代理时请填写固定 HTTP/HTTPS 代理。有效列表为 `trackers` 去掉 `blacklist`，健康样本足够且成功率低于阈值时也会被过滤；全部被过滤时回退为最佳候选，避免空列表。设置文件采用“临时文件 + 原子 rename”的写入方式，文件不存在时返回默认设置，JSON 损坏时回退默认值，POSIX 平台尽力将权限收紧为 `0600`。服务启动时若设置文件存在，会自动读取并重新应用；应用失败只记录日志，不阻止服务启动。
+
+设置应用通过任务操作闸门独占执行：`changeGlobalOption` 下发与持久化完成前，新增任务、任务控制等操作会等待，避免代理/调优参数与任务添加交错。设置下发失败时闸门立即释放，后续任务操作恢复。
+
+Headless 不管理 aria2 进程，CA 证书链必须由外部 aria2 启动参数提供。`deploy/nas/aria2-entrypoint.sh` 默认传入 `--ca-certificate=/etc/ssl/certs/ca-certificates.crt`，可用 `ARIA2_CA_CERTIFICATE` 指向自定义 PEM；自建 aria2 未传该参数时，HTTPS 代理下载会报 `unable to get local issuer certificate`。`changeGlobalOption` 不能补设 CA 证书，必须在 aria2 启动时配置。
 
 健康状态独立写入 `$YUNA_DATA_DIR/tracker-state.json`，保存每个 Tracker 的最近样本、成功率、最近探测时间与最近同步时间；文件损坏时回退空状态。HTTP/HTTPS 探测使用 5 秒超时、最多 5 次重定向并限制读取体积；UDP 使用 BEP 15 `connect` 请求，3 秒超时，环境不支持 UDP 时记录错误但不影响进程。批量探测并发上限 8，按地址去重并受 1000 条上限约束，拒绝账号信息与 `http/https/udp` 之外的协议。
 

@@ -55,6 +55,41 @@ describe('server settings validation', () => {
     }
   });
 
+  it('拆分代理 URL 中的账号密码并支持独立更新', () => {
+    const defaults = createDefaultSettings();
+    const merged = mergeSettings(defaults, {
+      proxyUrl: 'http://user:pass@127.0.0.1:7890',
+    });
+    expect(merged.proxyUrl).toBe('http://127.0.0.1:7890');
+    expect(merged.proxyUsername).toBe('user');
+    expect(merged.proxyPassword).toBe('pass');
+
+    const updated = mergeSettings(merged, { proxyUsername: 'next-user' });
+    expect(updated.proxyUrl).toBe('http://127.0.0.1:7890');
+    expect(updated.proxyUsername).toBe('next-user');
+    expect(updated.proxyPassword).toBe('pass');
+
+    const cleared = mergeSettings(updated, { proxyPassword: '' });
+    expect(cleared.proxyUsername).toBe('next-user');
+    expect(cleared.proxyPassword).toBe('');
+  });
+
+  it('清空代理地址时清除代理凭据，拒绝非法凭据', () => {
+    const merged = mergeSettings(createDefaultSettings(), {
+      proxyUrl: 'http://user:pass@127.0.0.1:7890',
+    });
+    const cleared = mergeSettings(merged, { proxyUrl: '' });
+    expect(cleared.proxyUrl).toBe('');
+    expect(cleared.proxyUsername).toBe('');
+    expect(cleared.proxyPassword).toBe('');
+    expect(() => mergeSettings(merged, { proxyPassword: 1 as never })).toThrow(
+      HttpError,
+    );
+    expect(() =>
+      mergeSettings(merged, { proxyUsername: 'bad\u0000name' }),
+    ).toThrow(HttpError);
+  });
+
   it('拒绝非法代理地址', () => {
     const proxies = [
       'ftp://127.0.0.1:21',

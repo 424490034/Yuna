@@ -87,6 +87,24 @@ describe('settings store', () => {
     });
   });
 
+  it('旧版代理 URL 中的凭据读取时拆分并去除 URL 凭据', async () => {
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        proxyUrl: 'http://user:pass@127.0.0.1:7890',
+        noProxy: 'localhost',
+      }),
+    );
+    const store = createSettingsStore(filePath);
+    expect(await store.read()).toMatchObject({
+      proxyUrl: 'http://127.0.0.1:7890',
+      proxyUsername: 'user',
+      proxyPassword: 'pass',
+      noProxy: 'localhost',
+    });
+  });
+
   it('POSIX 下文件权限为 0600', async () => {
     if (process.platform === 'win32') {
       return;

@@ -2,13 +2,30 @@
  * @jest-environment node
  */
 import type http from 'node:http';
-import { createDefaultSettings } from '../core/settings';
+import {
+  createDefaultSettings,
+  type ServerSettings,
+} from '../core/settings';
 import type { TaskDto } from '../core/types';
 import {
   authHeaders,
   request,
   startHarness,
 } from './helpers/serverHarness';
+
+/**
+ * 构造与路由一致的脱敏设置
+ * @param settings 原始设置
+ * @returns 不含密码的响应设置
+ */
+type RedactedSettings = Omit<ServerSettings, 'proxyPassword'> & {
+  proxyPasswordConfigured: boolean;
+};
+
+const redactSettings = (settings: ServerSettings): RedactedSettings => {
+  const { proxyPassword, ...safe } = settings;
+  return { ...safe, proxyPasswordConfigured: Boolean(proxyPassword) };
+};
 
 /** 当前测试服务 */
 let server: http.Server | null = null;
@@ -60,7 +77,7 @@ describe('settings and history routes', () => {
       headers: authHeaders,
     });
     expect(response.status).toBe(200);
-    expect(response.body?.settings).toEqual(createDefaultSettings());
+    expect(response.body?.settings).toEqual(redactSettings(createDefaultSettings()));
     expect(fake.getSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -77,7 +94,7 @@ describe('settings and history routes', () => {
     });
     expect(response.status).toBe(200);
     expect(response.body?.settings).toEqual({
-      ...createDefaultSettings(),
+      ...redactSettings(createDefaultSettings()),
       proxyUrl: 'http://127.0.0.1:7890',
       noProxy: 'localhost,192.168.1.0/24',
       trackers: ['udp://tracker.example:6969/announce'],
@@ -87,6 +104,42 @@ describe('settings and history routes', () => {
       noProxy: 'localhost,192.168.1.0/24',
       trackers: ['udp://tracker.example:6969/announce'],
     });
+  });
+
+  it('代理密码不回传，读写均拆分账号密码', async () => {
+    const fake = await start();
+    const write = await request(port, '/api/settings', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: {
+        proxyUrl: 'http://user:pass@127.0.0.1:7890',
+        proxyUsername: 'user',
+        proxyPassword: 'next-pass',
+      },
+    });
+    expect(write.status).toBe(200);
+    expect(write.body?.settings).toMatchObject({
+      proxyUrl: 'http://127.0.0.1:7890',
+      proxyUsername: 'user',
+      proxyPasswordConfigured: true,
+    });
+    expect(write.body?.settings).not.toHaveProperty('proxyPassword');
+    expect(fake.updateSettings).toHaveBeenCalledWith({
+      proxyUrl: 'http://user:pass@127.0.0.1:7890',
+      proxyUsername: 'user',
+      proxyPassword: 'next-pass',
+    });
+
+    const read = await request(port, '/api/settings', {
+      headers: authHeaders,
+    });
+    expect(read.status).toBe(200);
+    expect(read.body?.settings).toMatchObject({
+      proxyUrl: 'http://127.0.0.1:7890',
+      proxyUsername: 'user',
+      proxyPasswordConfigured: true,
+    });
+    expect(read.body?.settings).not.toHaveProperty('proxyPassword');
   });
 
   it('允许清空代理与 Tracker', async () => {
@@ -105,7 +158,7 @@ describe('settings and history routes', () => {
       body: { proxyUrl: '', trackers: [] },
     });
     expect(response.status).toBe(200);
-    expect(response.body?.settings).toEqual(createDefaultSettings());
+    expect(response.body?.settings).toEqual(redactSettings(createDefaultSettings()));
     expect(fake.updateSettings).toHaveBeenLastCalledWith({
       proxyUrl: '',
       trackers: [],
@@ -162,7 +215,7 @@ describe('settings and history routes', () => {
       },
     });
     expect(response.status).toBe(200);
-    const defaults = createDefaultSettings();
+    const defaults = redactSettings(createDefaultSettings());
     expect(response.body?.settings).toEqual({
       ...defaults,
       notifications: {
@@ -191,7 +244,7 @@ describe('settings and history routes', () => {
       },
     });
     expect(response.status).toBe(200);
-    const defaults = createDefaultSettings();
+    const defaults = redactSettings(createDefaultSettings());
     expect(response.body?.settings).toEqual({
       ...defaults,
       notifications: {
@@ -263,7 +316,7 @@ describe('settings and history routes', () => {
       },
     });
     expect(response.status).toBe(200);
-    const defaults = createDefaultSettings();
+    const defaults = redactSettings(createDefaultSettings());
     expect(response.body?.settings).toEqual({
       ...defaults,
       notifications: {
@@ -305,7 +358,7 @@ describe('settings and history routes', () => {
     });
     expect(response.status).toBe(200);
     expect(response.body?.settings).toEqual({
-      ...createDefaultSettings(),
+      ...redactSettings(createDefaultSettings()),
       trackers: ['udp://tracker.example:6969/announce'],
     });
     expect(fake.syncTrackers).toHaveBeenCalledWith(

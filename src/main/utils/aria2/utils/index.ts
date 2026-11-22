@@ -11,6 +11,7 @@ import {
   PORTABLE_EXECUTABLE_DIR,
 } from '../shared/constants';
 import { engineBinMap, engineArchMap } from '../configs/engine';
+import { resolveAria2CaCertPath } from './caCert';
 import { aria2Logger } from '../../logger';
 import { systemKeys, userKeys } from '../configs/configKeys';
 import {
@@ -225,6 +226,21 @@ export const getAria2ConfPath = (
 ) => {
   const base = getEnginePath(platform, arch);
   return resolve(base, './aria2.conf');
+};
+
+/**
+ * 获取 Aria2 CA 证书链路径
+ * 统一证书链与引擎目录同级，开发和生产路径保持一致
+ * @param platform 平台类型
+ * @param arch 架构类型
+ * @returns CA 证书链路径
+ */
+export const getAria2CaCertPath = (
+  platform: keyof typeof engineArchMap,
+  arch: keyof (typeof engineArchMap)[keyof typeof engineArchMap],
+) => {
+  const base = getEnginePath(platform, arch);
+  return resolveAria2CaCertPath(base);
 };
 
 /**

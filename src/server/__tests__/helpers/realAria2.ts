@@ -97,6 +97,25 @@ export const resolveRealAria2Binary = (): string | null => {
 };
 
 /**
+ * 解析测试用 CA 证书链
+ * 优先环境变量，其次仓库内置证书链
+ * @returns CA 证书路径，缺失时返回 null
+ */
+const resolveRealAria2CaCert = (): string | null => {
+  const override = process.env.YUNA_ARIA2_CA_CERTIFICATE?.trim();
+  if (override && fs.existsSync(override)) {
+    return override;
+  }
+  const bundled = path.resolve(
+    process.cwd(),
+    'assets',
+    'aria2',
+    'ca-bundle.crt',
+  );
+  return fs.existsSync(bundled) ? bundled : null;
+};
+
+/**
  * 获取本地空闲端口
  * @returns 端口号
  */
@@ -154,6 +173,7 @@ export const startRealAria2 = async (
   const secret =
     options.secret ?? `yuna-e2e-${process.pid}-${Date.now()}`;
   const maxConcurrent = options.maxConcurrentDownloads ?? 4;
+  const caCert = resolveRealAria2CaCert();
   const sessionFile = options.sessionFile;
   const sessionArgs = sessionFile
     ? [
@@ -186,6 +206,7 @@ export const startRealAria2 = async (
       '--log-level=warn',
       '--no-proxy=localhost,127.0.0.1',
       `--stop-with-process=${process.pid}`,
+      ...(caCert ? [`--ca-certificate=${caCert}`] : []),
       ...sessionArgs,
     ],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },

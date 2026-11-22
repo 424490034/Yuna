@@ -605,6 +605,39 @@ describe('aria2 download core', () => {
     expect(await settingsCore.getSettings()).toEqual(updated);
   });
 
+  it('代理凭据拆分下发 aria2 user/pass，all-proxy 不含凭据', async () => {
+    const memory = createMemoryStore();
+    const settingsCore = new Aria2DownloadCore({
+      rpc,
+      policy: { defaultDir: root, allowedDirs: [root] },
+      allowedSchemes: ['http', 'https', 'magnet'],
+      maxTasksPerAdd: 5,
+      settingsStore: memory.store,
+    });
+
+    const updated = await settingsCore.updateSettings({
+      proxyUrl: 'http://user:pass@127.0.0.1:7890',
+    });
+
+    expect(updated).toMatchObject({
+      proxyUrl: 'http://127.0.0.1:7890',
+      proxyUsername: 'user',
+      proxyPassword: 'pass',
+    });
+    const call = calls.find(
+      (item) => item.method === 'aria2.changeGlobalOption',
+    );
+    expect(call?.params[1]).toEqual(
+      expect.objectContaining({
+        'all-proxy': 'http://127.0.0.1:7890',
+        'all-proxy-user': 'user',
+        'all-proxy-passwd': 'pass',
+      }),
+    );
+    expect(JSON.stringify(call?.params[1])).not.toContain('pass@');
+    expect(memory.write).toHaveBeenCalledWith(updated);
+  });
+
   it('应用黑名单时同时下发 bt-tracker 与 bt-exclude-tracker', async () => {
     const memory = createMemoryStore();
     const settingsCore = new Aria2DownloadCore({

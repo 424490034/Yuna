@@ -267,6 +267,7 @@ Compose 实际读取的变量：
 | `ARIA2_SECRET` | 是 | aria2 RPC 密钥，同时传给 `aria2` 与 `server` |
 | `YUNA_AUTH_TOKEN` | 是 | Web UI 与 API 的操作员令牌 |
 | `ARIA2_MAX_CONCURRENT_DOWNLOADS` | 否 | 默认 `5` |
+| `ARIA2_CA_CERTIFICATE` | 否 | aria2 CA 证书链，默认 `/etc/ssl/certs/ca-certificates.crt` |
 | `YUNA_ALLOW_INSECURE_PUBLIC` | 否 | 默认 `0`；内网明文直连才临时设为 `1` |
 
 `.env.example` 中其余 `YUNA_*` 是直接运行服务的配置，compose 不会自动注入。
@@ -412,11 +413,12 @@ YUNA_CLEANUP_INTERVAL_MS=21600000
 
 ### 3.9 代理配置与恢复
 
-- Headless `PUT /api/settings` 的 `proxyUrl` 仅支持 `http://`、`https://`；aria2 1.36 不原生支持 SOCKS5，提交 `socks5://` 会返回 `400 PROXY_UNSUPPORTED`。桌面端可通过本地 HTTP 桥接使用 SOCKS5。
+- Headless `PUT /api/settings` 的 `proxyUrl` 仅支持 `http://`、`https://`；URL 中的账号密码会拆分到 `proxyUsername`/`proxyPassword`，`proxyUrl` 保存时不含凭据。`GET /api/settings` 只返回 `proxyUsername` 与 `proxyPasswordConfigured`，不回传密码。aria2 1.36 不原生支持 SOCKS5，提交 `socks5://` 会返回 `400 PROXY_UNSUPPORTED`。桌面端可通过本地 HTTP 桥接使用 SOCKS5。
 - `noProxy` 为逗号分隔的域名、`.example.com` 后缀、IPv4/IPv6 或 CIDR；服务端校验后随 `changeGlobalOption` 下发 `no-proxy`，非法规则返回 `400 INVALID_PROXY`。
 - 代理变更下发失败时返回 `502 PROXY_APPLY_FAILED`，不会写入设置文件，原有代理与任务保持不变；修正代理地址、端口或认证后重试即可。
 - Headless 不支持 PAC：aria2 不会读取 PAC 文件。需要代理时请填写固定 HTTP/HTTPS 代理；桌面端“导入系统代理”只使用系统或 Electron 解析出的固定代理，解析失败会提示并回退直连。
 - 代理凭据以 `all-proxy-user` / `all-proxy-passwd` 下发；日志与错误信息对 userinfo 脱敏。备份文件仍包含代理凭据，应按敏感数据保管。
+- aria2 的 OpenSSL 构建不读取 Windows 证书库。桌面端启动时自动注入随包 `assets/aria2/ca-bundle.crt`；Headless 容器入口默认使用 `/etc/ssl/certs/ca-certificates.crt`，可通过 `ARIA2_CA_CERTIFICATE` 覆盖。自建外部 aria2 时必须自行传入 `--ca-certificate`，否则 HTTPS 代理下载会报 `unable to get local issuer certificate`。
 
 ### 3.10 优雅关闭与崩溃恢复
 

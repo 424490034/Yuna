@@ -33,6 +33,21 @@ const readFlag = (value: unknown): boolean => {
 };
 
 /**
+ * 构造不回传代理密码的设置响应
+ * @param settings 设置
+ * @returns 脱敏设置
+ */
+const toSettingsResponse = (
+  settings: ServerSettings,
+): Record<string, unknown> => {
+  const { proxyPassword, ...safe } = settings;
+  return {
+    ...safe,
+    proxyPasswordConfigured: Boolean(proxyPassword),
+  };
+};
+
+/**
  * 创建设置与 Tracker 同步路由
  * @param deps 路由依赖
  * @returns 路由实例
@@ -44,7 +59,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
     '/settings',
     asyncHandler(async (_req, res) => {
       const settings = await deps.core.getSettings();
-      res.status(200).json({ settings });
+      res.status(200).json({ settings: toSettingsResponse(settings) });
     }),
   );
 
@@ -101,7 +116,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
       const settings = await deps.core.updateSettings({
         tuning: patch,
       } as unknown as Partial<ServerSettings>);
-      res.status(200).json({ settings, tuning: settings.tuning });
+      res.status(200).json({ settings: toSettingsResponse(settings), tuning: settings.tuning });
     }),
   );
 
@@ -133,6 +148,26 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
         }
         input.proxyUrl = body.proxyUrl;
       }
+      if (Object.prototype.hasOwnProperty.call(body, 'proxyUsername')) {
+        if (typeof body.proxyUsername !== 'string') {
+          throw new HttpError(
+            400,
+            'INVALID_BODY',
+            'proxyUsername 必须为字符串',
+          );
+        }
+        input.proxyUsername = body.proxyUsername;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'proxyPassword')) {
+        if (typeof body.proxyPassword !== 'string') {
+          throw new HttpError(
+            400,
+            'INVALID_BODY',
+            'proxyPassword 必须为字符串',
+          );
+        }
+        input.proxyPassword = body.proxyPassword;
+      }
       if (Object.prototype.hasOwnProperty.call(body, 'noProxy')) {
         if (typeof body.noProxy !== 'string') {
           throw new HttpError(400, 'INVALID_BODY', 'noProxy 必须为字符串');
@@ -149,7 +184,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
         normalizeTuningPatch(body.tuning);
       }
       const settings = await deps.core.updateSettings(input);
-      res.status(200).json({ settings });
+      res.status(200).json({ settings: toSettingsResponse(settings) });
     }),
   );
 
@@ -159,7 +194,7 @@ export const createSettingsRouter = (deps: RouteDeps): Router => {
       const body = readBodyObject(req.body);
       const url = readRequiredString(body.url ?? body.sourceUrl, 'url');
       const settings = await deps.core.syncTrackers(url);
-      res.status(200).json({ settings });
+      res.status(200).json({ settings: toSettingsResponse(settings) });
     }),
   );
 
