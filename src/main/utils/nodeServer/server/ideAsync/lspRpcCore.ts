@@ -7,9 +7,12 @@
  */
 import { app } from 'electron';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import type { ScopedLspServerConfig } from '../../../aiRuntime/ide/plugins/pluginLspTypes';
 import { readInstallState } from '../../../aiRuntime/ide/lsp/lspInstallState';
 import { stateFileUnder } from '../../../aiRuntime/ide/lsp/lspInstallPaths';
 import { LspLanguageService } from '../../../aiRuntime/ide/lsp/lspLanguageService';
+import { describeMissingRootMarkers, resolveNestedServers } from '../../../aiRuntime/ide/lsp/lspNestedRoot';
+import { buildQueryExtras, prepareQueryPosition } from '../../../aiRuntime/ide/lsp/lspQueryEnrichment';
 import { resolveYunaLspSettings } from '../../../aiRuntime/ide/settings/lspSettings';
 import { resolveInRoot } from './workspacePath';
 import type { LspQueryKind } from '../../../aiRuntime/ide/lsp/lspLanguageService';
@@ -65,6 +68,10 @@ export interface GenericLspPayload {
 	arguments?: unknown;
 	/** 服务器标识（serverReload 使用） */
 	serverId?: unknown;
+	/** 符号规格（name 或 name#N；用于位置解析与完整性提示） */
+	symbol?: unknown;
+	/** 查询文本（文件内符号过滤使用） */
+	query?: unknown;
 }
 
 /** 通用 LSP 查询动作集合 */
@@ -81,6 +88,9 @@ const QUERY_OPS: readonly LspQueryKind[] = [
 	'documentSymbol',
 ];
 
+/** 各工作区未找到根标记的服务器（查询无结果时说明原因） */
+const unresolvedServersByRoot = new Map<string, Record<string, ScopedLspServerConfig>>();
+
 /** 进程级单例（惰性创建：避免模块加载期触碰 electron 依赖） */
 let serviceSingleton: LspLanguageService | null = null;
 
@@ -92,13 +102,19 @@ export function getGenericLspService(): LspLanguageService {
 			resolveServers: async (workspaceRoot) => {
 				const state = await readInstallState(stateFileUnder(app.getPath('userData')));
 				if (!state.enabled) {
+					unresolvedServersByRoot.set(workspaceRoot, {});
 					return {};
 				}
 				const servers = await getEffectiveLspServers(workspaceRoot || null);
+				// info 嵌套项目根按标记展开，标记缺失的服务器留作失败说明
+				const resolution = workspaceRoot
+					? resolveNestedServers(servers, workspaceRoot)
+					: { servers, unresolved: {} };
+				unresolvedServersByRoot.set(workspaceRoot, resolution.unresolved);
 				// info 全局请求超时作为单服务器缺省；服务器显式配置优先
 				const defaultTimeoutMs = resolveYunaLspSettings().requestTimeout * 1000;
 				return Object.fromEntries(
-					Object.entries(servers).map(([serverId, config]) => [
+					Object.entries(resolution.servers).map(([serverId, config]) => [
 						serverId,
 						config.requestTimeoutMs ? config : { ...config, requestTimeoutMs: defaultTimeoutMs },
 					])
@@ -197,19 +213,49 @@ export async function runGenericLspAction(
 	const kind = op as LspQueryKind;
 	/** 代码操作 kind 过滤（仅 codeAction 使用） */
 	const only = stringArrayOf(payload.only);
+	const symbolSpec = typeof payload.symbol === 'string' ? payload.symbol.trim() : '';
+	const queryText = typeof payload.query === 'string' ? payload.query.trim() : '';
+	const position = await prepareQueryPosition({
+		kind,
+		filePath,
+		symbolSpec,
+		rawLine: payload.line,
+		fallbackLine: positiveInt(payload.line),
+		fallbackCharacter: positiveInt(payload.character),
+	});
+	if (position.failure) {
+		return { ok: false, ...position.failure };
+	}
 	const result = await service.query({
 		workspaceRoot: absRoot,
 		filePath,
 		kind,
-		line: positiveInt(payload.line),
-		character: positiveInt(payload.character),
+		line: position.line,
+		character: position.character,
 		...(typeof payload.newName === 'string' ? { newName: payload.newName } : {}),
 		...(payload.endLine !== undefined ? { endLine: positiveInt(payload.endLine) } : {}),
 		...(payload.endCharacter !== undefined ? { endCharacter: positiveInt(payload.endCharacter) } : {}),
 		...(only ? { only } : {}),
 		...(typeof payload.text === 'string' ? { content: payload.text } : {}),
 	});
-	return { ok: true, ...toQueryPayload(kind, result) };
+	const response = toQueryPayload(kind, result);
+	const extras = await buildQueryExtras({
+		kind,
+		symbolName: position.symbolName,
+		queryText,
+		root: absRoot,
+		filePath,
+		result,
+	});
+	Object.assign(response, extras);
+	if (result === null && !position.symbolName) {
+		// info 无结果且无符号定位时，补充根标记缺失说明（不能把配置缺失当成干净结果）
+		const hint = describeMissingRootMarkers(unresolvedServersByRoot.get(absRoot) ?? {}, filePath);
+		if (hint) {
+			response.note = hint;
+		}
+	}
+	return { ok: true, ...response };
 }
 
 /** 把查询结果换算为响应载荷 */

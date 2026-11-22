@@ -66,6 +66,18 @@ describe('.lsp.json 与清单 lspServers 加载', () => {
     expect(servers.golop?.command).toBe('gopls');
   });
 
+  test('rootMarkers 接受非空字符串并过滤空值', async () => {
+    writeJsonAtomic(path.join(pluginDir, '.lsp.json'), {
+      'xyz-ls': {
+        command: 'xyz-ls',
+        extensionToLanguage: { '.xyz': 'xyz' },
+        rootMarkers: ['xyz.project', '  ', 42],
+      },
+    });
+    const servers = await loadPluginLspFromDirectory(pluginDir, 'demo');
+    expect(servers['xyz-ls']?.rootMarkers).toEqual(['xyz.project']);
+  });
+
   test('清单字符串 lspServers 声明（穿越路径被拒绝）', async () => {
     writeJsonAtomic(path.join(pluginDir, 'plugin.json'), {
       name: 'demo',
