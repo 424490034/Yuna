@@ -43,6 +43,7 @@ import {
   type TitleDriftSourceMessage,
 } from '../../../aiRuntime/ide/chat/titleDriftCore';
 import { judgeTitleDrift } from '../../../aiRuntime/ide/chat/titleDriftJudge';
+import { installToolApprovalRecordHost } from '../../../aiRuntime/ide/session/toolApprovalRecordHost';
 import { restoreInboundMessages } from '../../../aiRuntime/core/secrets/messageTransformCore';
 import { createRuntimeSecretRestorer } from '../../../aiRuntime/ide/chat/secretsRuntimeRestoreCore';
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
@@ -3262,6 +3263,12 @@ function refreshThreadPendingGateRecords(threadId: string, partialTurn: string):
     lastGateRefreshFlushAt = now;
   }
 }
+
+// info 审批记录落盘宿主（模块初始化一次；审批链事件按线程写入会话 JSONL）
+installToolApprovalRecordHost({
+  resolveContext: (threadId) => sessionStoreContext(threadId),
+  enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
+});
 
 // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
 setPendingGateSink({
