@@ -60,4 +60,3 @@
 ```powershell
 pnpm verify:worker-staging -- --bun <path-to-bun-1.4.5>
 ```
-
