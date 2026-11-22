@@ -41,6 +41,12 @@ import { withProviderConcurrencyFetch } from '../ide/chat/providerConcurrencyCor
 import { withAuthKeyRotation } from './authRotationFetch';
 import { createProviderCompatContext } from '../compat/providerCompatRegistry';
 import { getProviderBackendConfig } from '../../openclaw/shared/providers/registry';
+// info OMP 新增 Provider（Kiro/Devin/Modal/Bifrost）默认端点与凭据门控
+import {
+  getOmpProviderDefinition,
+  resolveOmpProviderBaseUrlForVendor,
+} from '../../aiHelper/ai/provider/omp/registry';
+import { evaluateOmpProviderCredential } from '../../aiHelper/ai/provider/omp/credentialGate';
 import {
   createAntigravityOAuthFetch,
   createClaudeOAuthFetch,
@@ -95,6 +101,10 @@ function resolveBaseUrlWithFallback(
   // info 2. ProviderDefinition 的后端配置
   const backendConfig = getProviderBackendConfig(vendorId);
   if (backendConfig?.baseUrl) return backendConfig.baseUrl;
+
+  // info 2.5 OMP 新增 Provider 定义端点（环境变量 / 区域模板 / 默认端点）
+  const ompBaseUrl = resolveOmpProviderBaseUrlForVendor(vendorId);
+  if (ompBaseUrl) return ompBaseUrl;
 
   // info 3. 厂商已知默认端点
   const vendorDefault = VENDOR_DEFAULT_BASE_URLS[vendorId];
@@ -184,6 +194,19 @@ export function createLanguageModel(
   const { apiProtocol, apiKey, baseUrl, modelId, headers, vendorId, apiKeys } = config;
   // info 请求前统一策略断言：停用 provider 直接返回可读原因，不发网络请求
   assertProviderEnabled(config.providerKey, [config.accountId, config.vendorId]);
+  // info 新 Provider 凭据门控：无可用凭据直接给出可读错误，禁止发无意义请求
+  const ompDefinition = getOmpProviderDefinition(vendorId);
+  if (ompDefinition) {
+    const credential = evaluateOmpProviderCredential({
+      definition: ompDefinition,
+      source: apiKey ? { apiKey } : {},
+    });
+    if (credential.status !== 'ready') {
+      throw new Error(
+        `[AiRuntimeCore] ${ompDefinition.name} 缺少可用凭据（${credential.reason ?? 'missing_credentials'}），请先完成登录或配置 API Key`,
+      );
+    }
+  }
   const compatContext =
     config.compatContext ?? createProviderCompatContext(config);
 
