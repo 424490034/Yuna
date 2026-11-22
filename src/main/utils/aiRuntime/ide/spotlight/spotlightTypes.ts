@@ -46,12 +46,41 @@ export interface SpotlightScoreBreakdown {
   total: number;
 }
 
+/** 查询意图标签 */
+export type SpotlightIntentLabel = 'empty' | 'path' | 'filename' | 'symbol' | 'content';
+
+/** 查询意图（由查询串确定性推导） */
+export interface SpotlightIntent {
+  /** 意图标签 */
+  label: SpotlightIntentLabel;
+  /** 去重后的归一化查询词 */
+  tokens: string[];
+  /** 是否为多词查询 */
+  multiWord: boolean;
+}
+
+/** 源码片段（真实文件行窗口） */
+export interface SpotlightSourcePassage {
+  /** 起始行（1 基，含） */
+  startLine: number;
+  /** 结束行（1 基，含） */
+  endLine: number;
+  /** 片段文本（统一 LF） */
+  text: string;
+  /** 命中行号（1 基，升序去重） */
+  hitLines: number[];
+  /** 是否有行因长度上限被裁剪 */
+  clipped: boolean;
+}
+
 /** 排序结果条目 */
 export interface SpotlightRankedItem {
   /** 原始候选 */
   candidate: SpotlightCandidate;
   /** 评分明细 */
   score: SpotlightScoreBreakdown;
+  /** 可选的源码片段（工作区查询整形后附带） */
+  passage?: SpotlightSourcePassage;
 }
 
 /** Spotlight 生效策略 */
@@ -96,6 +125,8 @@ export interface SpotlightRankResult {
   enabled: boolean;
   /** 是否仅本地执行 */
   localOnly: boolean;
+  /** 查询意图 */
+  intent: SpotlightIntent;
   /** 实际参与排序的候选数量 */
   considered: number;
   /** 命中数量（截断前） */

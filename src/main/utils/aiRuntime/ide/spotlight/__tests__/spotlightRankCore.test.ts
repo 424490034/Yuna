@@ -146,6 +146,47 @@ describe('spotlightPolicyCore 默认关闭与本地限定', () => {
   });
 });
 
+describe('rankSpotlight 意图与去重', () => {
+  it('返回查询意图标签且不改变既有排序', () => {
+    const candidates: SpotlightCandidate[] = [
+      { id: 'substring', path: 'src/myAuthService.ts' },
+      { id: 'exact', path: 'src/auth' },
+    ];
+
+    const result = rankSpotlight({ query: 'auth', candidates, policy: ENABLED_POLICY });
+
+    expect(result.intent.label).toBe('filename');
+    expect(result.intent.tokens).toEqual(['auth']);
+    expect(result.items.map((item) => item.candidate.id)).toEqual(['exact', 'substring']);
+  });
+
+  it('重复稳定 id 只保留首个候选', () => {
+    const candidates: SpotlightCandidate[] = [
+      { id: 'a', path: 'first/auth.ts' },
+      { id: 'a', path: 'second/auth.ts' },
+      { id: 'b', path: 'auth.ts' },
+    ];
+
+    const result = rankSpotlight({ query: 'auth', candidates, policy: ENABLED_POLICY });
+
+    expect(result.considered).toBe(2);
+    expect(result.items.map((item) => item.candidate.path)).toEqual(['auth.ts', 'first/auth.ts']);
+  });
+
+  it('全量重复候选去重后仅剩一条', () => {
+    const candidates: SpotlightCandidate[] = [
+      { id: 'same', path: 'a/auth.ts' },
+      { id: 'same', path: 'b/auth.ts' },
+    ];
+
+    const result = rankSpotlight({ query: 'auth', candidates, policy: ENABLED_POLICY });
+
+    expect(result.considered).toBe(1);
+    expect(result.matched).toBe(1);
+    expect(result.items).toHaveLength(1);
+  });
+});
+
 describe('无外部评分与网络依赖', () => {
   it('核心源码不引用网络模块或外部评分客户端', () => {
     const coreDir = path.join(__dirname, '..');
