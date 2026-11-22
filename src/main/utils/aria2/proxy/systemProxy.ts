@@ -2,6 +2,22 @@ import SystemProxyDetector from '../core/SystemProxyDetector';
 import type { ProxyProtocol, SystemProxyResult } from './types';
 
 /** 代理环境变量键 */
+/** 本机地址默认直连，避免系统代理把 127.0.0.1/localhost 下载转发到外部代理 */
+const DEFAULT_LOCAL_BYPASS = ['localhost', '127.0.0.1', '::1'] as const;
+
+/**
+ * 合并本机直连地址与用户/系统 bypass。
+ * @param bypass 原始 bypass 列表
+ * @returns 去重后的 bypass 列表
+ */
+const mergeLocalBypass = (bypass: string[] | undefined): string[] => {
+  const merged = new Set<string>(DEFAULT_LOCAL_BYPASS);
+  for (const entry of bypass ?? []) {
+    merged.add(entry);
+  }
+  return [...merged];
+};
+
 const PROXY_ENVIRONMENT_KEYS = [
   'HTTPS_PROXY',
   'https_proxy',
@@ -118,7 +134,7 @@ export const parseProxyEnvironment = (
     port,
     ...(user ? { user } : {}),
     ...(password ? { password } : {}),
-    ...(bypass.length > 0 ? { bypass } : {}),
+    bypass: mergeLocalBypass(bypass),
   };
 };
 
@@ -178,5 +194,8 @@ export const importSystemProxy = async (
 ): Promise<SystemProxyResult | null> => {
   const detected = await detector.detect();
   const parsed = detected ? parseSystemProxyUrl(detected.proxyUrl) : null;
-  return parsed ?? parseProxyEnvironment(environment);
+  if (parsed) {
+    return { ...parsed, bypass: mergeLocalBypass(parsed.bypass) };
+  }
+  return parseProxyEnvironment(environment);
 };
