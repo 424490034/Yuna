@@ -44119,6 +44119,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	margin-bottom: 12px;
 }
 
+/* 字段自带 margin-bottom 会抬高 flex 底部基准线，导致右侧按钮下沉错位 */
+.ref-settings-session-transfer-foreign-bar .ref-settings-field {
+	margin-bottom: 0;
+}
+
 .ref-settings-session-transfer-empty {
 	padding: 20px 12px;
 	border: 1px dashed var(--void-border-soft);
