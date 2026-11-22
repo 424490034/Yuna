@@ -65,6 +65,14 @@ export interface UsageJournalDayRow extends UsageJournalTotals {
   day: string;
 }
 
+/** 分小时 rollup 行 */
+export interface UsageJournalHourRow {
+  /** 小时桶起点（epoch ms） */
+  hour: number;
+  /** 小时可加和事实 */
+  facts: UsageFacts;
+}
+
 /** 聚合结果 */
 export interface UsageJournalAggregate {
   /** 全量合计 */
@@ -77,6 +85,8 @@ export interface UsageJournalAggregate {
   bySideChannel: UsageJournalSideChannelRow[];
   /** 分本地日（日期升序） */
   byDay: UsageJournalDayRow[];
+  /** 分小时 rollup（起点升序；复用通用 rollup 聚合口径） */
+  hourly: UsageJournalHourRow[];
 }
 
 /** 空合计 */
@@ -205,6 +215,9 @@ export function aggregateUsageJournal(
         Number(right.decision) - Number(left.decision),
     ),
     byDay: [...days.values()].sort((left, right) => left.day.localeCompare(right.day)),
+    hourly: [...buildUsageRollupFromJournal(records).entries()]
+      .map(([hour, facts]) => ({ hour, facts }))
+      .sort((left, right) => left.hour - right.hour),
   };
 }
 

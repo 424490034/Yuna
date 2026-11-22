@@ -44,6 +44,7 @@ describe('usageJournalAggregate', () => {
     expect(result.byPurpose).toEqual([]);
     expect(result.bySideChannel).toEqual([]);
     expect(result.byDay).toEqual([]);
+    expect(result.hourly).toEqual([]);
   });
 
   it('按模型（含 provider）累计用量与失败', () => {
@@ -143,6 +144,16 @@ describe('usageJournalAggregate', () => {
       inputTokens: 105,
       outputTokens: 21,
       cacheReadTokens: 10,
+    });
+    // info 聚合结果直接携带小时 rollup，查询侧无需重复构建
+    const aggregate = aggregateUsageJournal([
+      record,
+      { at: hour0 + 2, modelId: 'm', input: 5, output: 1 },
+    ]);
+    expect(aggregate.hourly).toHaveLength(1);
+    expect(aggregate.hourly[0]).toMatchObject({
+      hour: hour0,
+      facts: { requests: 2, inputTokens: 105 },
     });
   });
 });
