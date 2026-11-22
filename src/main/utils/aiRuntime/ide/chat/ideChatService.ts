@@ -516,6 +516,16 @@ import { createShellOutputSpillWriter } from './commandOutputSpill';
 import { inMemoryArtifactStore } from './inMemoryArtifactStore';
 // info 后台任务管道流记录器（proc://<id>/streams 读取；spawn 站点喂入字节）
 import { IdeJobStreamRecorder } from './asyncJobManagerCore';
+// info 异步通知内核：后台命令 notify 命中行聚合（与后台结果共用投递通道）
+import {
+  OutputNotifier,
+  NotifyLineSource,
+  compileNotifyPattern,
+} from './asyncNotifyCore';
+// info 轮次结束接线：轮次收尾状态编码为线缆事件（停驻 / 整轮结束）
+import { buildLoopEndWire } from './loopEndWireCore';
+// info 停滞等待者守卫：轮次结束仍有等待者时投递一次性提醒
+import { runStalledWaiterGuard } from '../irc/stalledWaitersHost';
 // info 命令通道 URL 文件系统（scheme:// 操作数改写 + out:// 回复槽投递）
 import {
   createOutReplyDeliverer,
@@ -532,6 +542,7 @@ import {
 } from './asyncAutoBackground';
 import {
   acquireSteerSignal,
+  enqueueAsyncNotify,
   enqueueSubagentCompletionDelivery,
   flushDeferredAsyncResultsToQueue,
   formatIdeBackgroundNotice,
@@ -540,10 +551,12 @@ import {
   getIdeAsyncJobManager,
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
+  persistAsyncNotifyConsumedEntry,
   persistAsyncResultConsumedEntry,
   persistSteerConsumedEntry,
   releaseSteerSignal,
   resetAsyncDeliveryForThread,
+  takeAsyncNotifyFollowUps,
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
@@ -8959,6 +8972,15 @@ export async function buildIdeToolSet(
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
         }
+        // info notify 模式：后台化后命中行按批次投递；非法正则在此拒绝（不浪费审批）
+        let notifyPattern: ReturnType<typeof compileNotifyPattern> | undefined;
+        if (input.notify?.trim()) {
+          try {
+            notifyPattern = compileNotifyPattern(input.notify.trim());
+          } catch (err) {
+            return `error: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
         // info 失控扫描预检：按解析后的真实 cwd 判定（盘根/工作区外递归枚举直接拒绝）
         const runaway = detectRunawayScanCommand(effectiveCommand, {
           workspaceRoot,
@@ -9205,6 +9227,32 @@ export async function buildIdeToolSet(
         const jobStreams = new IdeJobStreamRecorder();
         const jobStdoutStreamId = jobStreams.add('command stdout', 'job output buffer');
         const jobStderrStreamId = jobStreams.add('command stderr', 'job output buffer');
+        // info 异步通知器：前台阶段只推进行边界（skip），转后台后按批次投递命中行
+        const notifySource = notifyPattern ? new NotifyLineSource() : undefined;
+        // info 任务 id 在转后台后回填（通知器先于 register 创建）
+        const notifyRef: { jobId?: string } = {};
+        let notifyActive = false;
+        let notifier: OutputNotifier | undefined;
+        if (notifyPattern && notifySource) {
+          const pattern = notifyPattern;
+          notifier = new OutputNotifier(pattern, notifySource, (batch) => {
+            const jobId = notifyRef.jobId;
+            const targetThread = threadId ?? '';
+            if (!jobId || !targetThread) {
+              return;
+            }
+            enqueueAsyncNotify({
+              threadId: targetThread,
+              id: jobId,
+              type: 'job',
+              command: effectiveCommand,
+              pattern: pattern.source,
+              running: () =>
+                getIdeAsyncJobManager()?.get(jobId)?.status === 'running',
+              ...batch,
+            });
+          });
+        }
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
         // info abortSignal 挂 kill 监听（用户中止→杀进程树）；deadlineMs 为 null 时不装计时器
         const startCommandProcess = (
@@ -9347,12 +9395,22 @@ export async function buildIdeToolSet(
               stdoutBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStdoutStreamId, chunk);
+              if (notifySource) {
+                notifySource.append(decodeShellOutput(chunk));
+                if (notifyActive) notifier?.poll();
+                else notifier?.skip();
+              }
               finishOnOutputLimit();
             });
             child.stderr.on('data', (chunk: Buffer) => {
               stderrBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStderrStreamId, chunk);
+              if (notifySource) {
+                notifySource.append(decodeShellOutput(chunk));
+                if (notifyActive) notifier?.poll();
+                else notifier?.skip();
+              }
               finishOnOutputLimit();
             });
             child.on('error', (err) => {
@@ -9437,11 +9495,14 @@ export async function buildIdeToolSet(
         // info 前台竞速已结束：注销本次 steer waiter（后台任务不再需要该信号）
         releaseSteerSignal(steerSignal);
         if (typeof settlement === 'string') {
+          // info 前台先完成：notify 不再有后台投递价值，直接停止
+          notifier?.stop();
           // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）+ URL 文件系统收尾
           return withUrlShellFinalize(settlement, false);
         }
         if (settlement.kind === 'aborted') {
           started.kill();
+          notifier?.stop();
           // info 用户中止：out:// 回复不投递，临时物化目录即刻清理
           return 'error: 已由用户中止。' + (await finalizeUrlShell(true));
         }
@@ -9472,6 +9533,12 @@ export async function buildIdeToolSet(
               });
             }
             const text = await started.promise;
+            // info notify 收尾：正常退出交出最后一批命中行，中止则丢弃未发送批次
+            if (jobSignal.aborted) {
+              notifier?.stop();
+            } else {
+              notifier?.finish();
+            }
             // info 后台命令收尾：out:// 回复与 notice 并入任务结果文本（中止不投递回复）
             const urlShellTail = await finalizeUrlShell(jobSignal.aborted);
             // info 非零退出码映射失败结算（采用前台 error: 前缀语义与 IDE bash exit≠0 → failed；
@@ -9485,11 +9552,16 @@ export async function buildIdeToolSet(
         });
         if (!backgroundJob) {
           // info 竞速窗口内容量被占满：回退前台等完（罕见路径，不丢结果）
+          notifier?.stop();
           return withUrlShellFinalize(
             await started.promise,
             interaction?.signal?.aborted === true,
           );
         }
+        // info 已转后台：开启 notify 批次投递（此前输出已被行源吸收，按 skip 不报告）
+        notifyRef.jobId = backgroundJob.id;
+        notifyActive = true;
+        notifier?.poll();
         return withNotice(
           formatIdeBackgroundNotice(
             backgroundJob.id,
@@ -23192,6 +23264,16 @@ export async function runIdeChatTurn(
             `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
           );
         }
+        // info 异步通知轮内折入：notify 命中行与后台结果同一折入点，保证模型在工具让位后即读到
+        const asyncNotifyBatches = takeAsyncNotifyFollowUps(threadId);
+        for (const batch of asyncNotifyBatches) {
+          consumedAsyncResultTexts.push(batch.text);
+          contextEntries = appendPendingSteer(contextEntries, batch.text);
+          persistAsyncNotifyConsumedEntry(threadId, batch);
+          aiLogger.info(
+            `[ide-agent] 异步通知轮内折入: threadId=${threadId}, reports=${batch.reports.length}`,
+          );
+        }
         // info 步骤报告轮内注入：步骤图执行期间产生的进度/失败报告在下一 step 边界进入模型上下文
         const stepReports = takeThreadStepReports(threadId);
         for (const report of stepReports) {
@@ -25418,20 +25500,29 @@ export async function runIdeChatTurn(
       !controller.signal.aborted
     ) {
       const asides = takeAsyncResultFollowUps(threadId);
-      if (asides.length === 0) {
+      // info 异步通知与后台结果共用停止边界折入循环（同一轮内消化，不单独开轮）
+      const notifyAsides = takeAsyncNotifyFollowUps(threadId);
+      if (asides.length === 0 && notifyAsides.length === 0) {
         break;
       }
       asyncAsideRounds += 1;
       for (const aside of asides) {
         persistAsyncResultConsumedEntry(threadId, aside);
       }
+      for (const batch of notifyAsides) {
+        persistAsyncNotifyConsumedEntry(threadId, batch);
+      }
       aiLogger.info(
-        `[ide-agent] 停止边界折入后台结果: threadId=${threadId}, round=${asyncAsideRounds}, batches=${asides.length}`,
+        `[ide-agent] 停止边界折入后台结果/通知: threadId=${threadId}, round=${asyncAsideRounds}, results=${asides.length}, notices=${notifyAsides.length}`,
       );
+      const asideTexts = [
+        ...asides.map((aside) => aside.text),
+        ...notifyAsides.map((batch) => batch.text),
+      ];
       turnMessages = [
         ...turnMessages,
-        ...asides.map(
-          (aside) => ({ role: 'user' as const, content: aside.text }) as ModelMessage,
+        ...asideTexts.map(
+          (text) => ({ role: 'user' as const, content: text }) as ModelMessage,
         ),
       ];
       // info 旁路轮上下文字节预算（推理前拒绝）：超限即停止折入，剩余条目经空闲兜底投递
@@ -26158,6 +26249,8 @@ export async function runIdeChatTurn(
     // info 渲染层据此保持等待态，避免「已结束又插入新轮」的割裂等待
     const awaitingAsyncWork =
       hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
+    // info 轮次结束停滞守卫：仍有等待者时投递一次性提醒（下一轮继续，不改变本轮终态语义）
+    runStalledWaiterGuard(threadId);
     // info 审查策略与轮次调度（写入门控 + 节奏 + 名册覆盖）
     const reviewRoster = workspaceRoot ? await loadAdvisorRoster(workspaceRoot) : null;
     // info 会话类型：显式声明优先，缺省按任务 id 判定子代理场景
@@ -26334,6 +26427,8 @@ export async function runIdeChatTurn(
       ...(pendingAgentPatches.length > 0 ? { pendingAgentPatches } : {}),
       ...(usage ? { usage } : {}),
       ...(awaitingAsyncWork ? { awaitingAsyncWork } : {}),
+      // info 轮次结束接线：停驻编码为 isTerminal=false 的 agent_end，整轮结束为 isTerminal=true
+      loopEnd: buildLoopEndWire({ awaitingAsyncWork }),
       ...(hasNonce ? { streamNonce } : {}),
     });
     // info 结束边界富信号（通用续跑判定输入）：finishReason='tool-calls' 视为含工具调用 + 步数耗尽

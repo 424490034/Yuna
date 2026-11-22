@@ -15,7 +15,12 @@ import {
 /** 已注册调度器（线程 id → 调度器与生效配置） */
 const schedulers = new Map<
   string,
-  { scheduler: IdleMaintenanceScheduler; enabled: boolean; idleMs: number }
+  {
+    scheduler: IdleMaintenanceScheduler;
+    enabled: boolean;
+    idleMs: number;
+    hasExtraTask: boolean;
+  }
 >();
 
 /** 焦点切换串行队列：并发切换按调用顺序逐个生效 */
@@ -29,6 +34,8 @@ export interface SessionIdleMaintenanceOptions {
   isBusy?: () => boolean;
   /** 维护失败回调（默认静默） */
   onError?: (error: unknown) => void;
+  /** 附加轻量任务（与内存清理同批执行；代际失效由 context 判定） */
+  extraTask?: (context: IdleMaintenanceTaskContext) => void | Promise<void>;
 }
 
 /**
@@ -69,7 +76,13 @@ export function noteSessionIdleSettled(
 ): void {
   const config: IdleMaintenanceConfig = resolveIdleMaintenanceConfig(options.config);
   const existing = schedulers.get(threadId);
-  if (existing && existing.enabled === config.enabled && existing.idleMs === config.idleMs) {
+  const hasExtraTask = options.extraTask !== undefined;
+  if (
+    existing &&
+    existing.enabled === config.enabled &&
+    existing.idleMs === config.idleMs &&
+    existing.hasExtraTask === hasExtraTask
+  ) {
     existing.scheduler.markSettled();
     return;
   }
@@ -77,7 +90,13 @@ export function noteSessionIdleSettled(
   existing?.scheduler.dispose();
   const scheduler = createIdleMaintenanceScheduler({
     config,
-    runTask: (context) => runSessionIndexCompaction(threadId, context),
+    // info 先做内存清理，再执行附加任务（如停滞等待者守卫）；代际失效由 context 判定
+    runTask: async (context) => {
+      runSessionIndexCompaction(threadId, context);
+      if (options.extraTask) {
+        await options.extraTask(context);
+      }
+    },
     ...(options.isBusy ? { isBusy: options.isBusy } : {}),
     ...(options.onError ? { onError: options.onError } : {}),
   });
@@ -85,6 +104,7 @@ export function noteSessionIdleSettled(
     scheduler,
     enabled: config.enabled,
     idleMs: config.idleMs,
+    hasExtraTask,
   });
   scheduler.markSettled();
 }

@@ -245,13 +245,17 @@ export class YieldQueue<M> {
   }
 
   /**
-   * 快照并移除全部待投递条目，返回「每种一个惰性 thunk」：
+   * 快照并移除待投递条目，返回「每种一个惰性 thunk」：
    * thunk 在被调用时才执行陈旧过滤与批量构建（消费方在注入当刻决定是否仍值得投递）。
    * 供给宿主在轮内步边界 / 停止边界抽干使用。
+   * @param onlyKind 仅抽干指定种类（缺省抽干全部已注册种类）
    */
-  drainLazy(): Array<() => M | null> {
+  drainLazy(onlyKind?: string): Array<() => M | null> {
     const thunks: Array<() => M | null> = [];
     for (const [kind, dispatcher] of this.dispatchers) {
+      if (onlyKind !== undefined && kind !== onlyKind) {
+        continue;
+      }
       const drained = this.drain(kind);
       if (drained.length === 0) {
         continue;
