@@ -214,7 +214,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes)/))"
+      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes|@codingame\\+monaco-vscode-api)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes|@codingame/monaco-vscode-api)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",
