@@ -116,7 +116,6 @@
     "omp:shards": "tsx scripts/omp-test-shards/run.ts",
     "omp:shards:typecheck": "node node_modules/@typescript/native-preview/bin/tsgo --noEmit -p scripts/omp-test-shards/tsconfig.json",
     "test:e2e:browser": "tsx scripts/e2e-browser/run.ts",
-    "test:e2e:browser:l2": "tsx scripts/e2e-browser/run.ts --l2",
     "test:e2e:extension": "tsx scripts/e2e-browser/extension/run.ts",
     "test:e2e:cli": "tsx scripts/e2e-cli/run.ts",
     "test:e2e:media": "tsx scripts/e2e-media/run.ts",

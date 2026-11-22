@@ -145,6 +145,10 @@ export const TabItem = memo<TabItemProps>(({ tab, onClick, onClose }) => {
       role="tab"
       aria-selected={tab.isActive}
       title={tab.title}
+      data-tab-id={tab.id}
+      data-tab-url={tab.url}
+      data-tab-title={tab.title}
+      data-tab-loading={tab.isLoading ? 'true' : 'false'}
     >
       {/* 加载指示器或图标 */}
       {tab.isLoading ? (

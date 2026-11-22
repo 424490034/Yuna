@@ -16,7 +16,12 @@ import {
   writeConfigFiles,
   type TerminalInfo,
 } from '../harness/cliApi';
-import { removeStaleLaunchScripts, restoreFile, snapshotFile, type FileSnapshot } from '../harness/fileBackup';
+import {
+  removeStaleLaunchScripts,
+  restoreFile,
+  snapshotFile,
+  type FileSnapshot,
+} from '../harness/fileBackup';
 import {
   findNewProcessesByNeedles,
   killAllMatchingProcesses,
@@ -40,7 +45,8 @@ export interface CliE2eCase {
   processNeedles: readonly string[];
   // info 需排除的包装进程命中词（终端外壳、临时 bat 等，不代表 CLI 本体已启动）
   processExcludeNeedles: readonly string[];
-  providerProtocol: 'anthropic-messages' | 'openai-completions' | 'openai-responses';
+  providerProtocol:
+    'anthropic-messages' | 'openai-completions' | 'openai-responses';
   model: string;
 }
 
@@ -86,7 +92,10 @@ function pickTerminal(terminals: TerminalInfo[]): TerminalInfo | null {
 }
 
 /** 执行单个 CLI 的端到端用例（配置写入 → 启动 → 进程断言 → 清理） */
-export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promise<CaseResult> {
+export async function runCliLaunchCase(
+  e2eCase: CliE2eCase,
+  env: CaseEnv,
+): Promise<CaseResult> {
   const startedAt = Date.now();
   const checks = new Checks();
   let snapshot: FileSnapshot | null = null;
@@ -121,7 +130,10 @@ export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promi
     });
     const terminals = await getAvailableTerminals(env.servePort);
     const terminal = pickTerminal(terminals);
-    checks.add(terminal !== null, `可用终端探测（${terminals.map((t) => t.id).join(',') || '空'}）`);
+    checks.add(
+      terminal !== null,
+      `可用终端探测（${terminals.map((t) => t.id).join(',') || '空'}）`,
+    );
     if (!terminal) return finish();
 
     const saved = await saveToolState(env.servePort, e2eCase.toolId, {
@@ -130,12 +142,18 @@ export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promi
       terminal: terminal.id,
       directory: env.workDir,
     });
-    checks.add(saved, '面板状态保存（current / providers / terminal / directory）');
+    checks.add(
+      saved,
+      '面板状态保存（current / providers / terminal / directory）',
+    );
 
     // info 3. 安装：未装时由安装接口自动安装（耗时放宽），已装为幂等
     const install = await installTool(env.servePort, e2eCase.toolId);
     evidenceLines.push(`install: ${JSON.stringify(install)}`);
-    checks.add(install.ok, `安装/确认可执行文件${install.version ? `（v${install.version}）` : ''}`);
+    checks.add(
+      install.ok,
+      `安装/确认可执行文件${install.version ? `（v${install.version}）` : ''}`,
+    );
     if (!install.ok) return finish();
 
     // info 4. 写入配置并校验磁盘内容
@@ -144,7 +162,10 @@ export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promi
       providerId: env.providerId,
       model: e2eCase.model,
     });
-    checks.add(written.success, `配置写入${written.message ? `（${written.message}）` : ''}`);
+    checks.add(
+      written.success,
+      `配置写入${written.message ? `（${written.message}）` : ''}`,
+    );
     if (!written.success) return finish();
 
     const files = await readConfigFiles(env.servePort, e2eCase.toolId);
@@ -170,12 +191,20 @@ export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promi
       modelId: e2eCase.model,
     });
     evidenceLines.push(`launch: ${JSON.stringify(launchedResult)}`);
-    checks.add(launchedResult.success, `启动终端${launchedResult.message ? `（${launchedResult.message}）` : ''}`);
+    checks.add(
+      launchedResult.success,
+      `启动终端${launchedResult.message ? `（${launchedResult.message}）` : ''}`,
+    );
 
     if (launchedResult.success) {
-      launched = await waitForNewProcesses(baselinePids, e2eCase.processNeedles, 120_000, {
-        excludeNeedles: e2eCase.processExcludeNeedles,
-      });
+      launched = await waitForNewProcesses(
+        baselinePids,
+        e2eCase.processNeedles,
+        120_000,
+        {
+          excludeNeedles: e2eCase.processExcludeNeedles,
+        },
+      );
       evidenceLines.push(
         `processes: ${launched.map((item) => `${item.pid}:${item.commandLine.slice(0, 160)}`).join(' | ') || '无'}`,
       );
@@ -192,7 +221,10 @@ export async function runCliLaunchCase(e2eCase: CliE2eCase, env: CaseEnv): Promi
 
     return finish();
   } catch (error) {
-    checks.add(false, `用例异常：${error instanceof Error ? error.message : String(error)}`);
+    checks.add(
+      false,
+      `用例异常：${error instanceof Error ? error.message : String(error)}`,
+    );
     return finish();
   } finally {
     // info 收尾：先杀终端外壳与 CLI 进程树，多轮复扫防派生进程残留，再清受管配置并还原用户配置
@@ -232,8 +264,11 @@ export function buildDefaultCases(): CliE2eCase[] {
       executable: 'claude',
       configFilePath: path.join(home, '.claude', 'settings.json'),
       managedMarker: 'ANTHROPIC_AUTH_TOKEN',
-      // info 命中真实安装路径（npm 后端把 CLI 装在 mise installs 下），排除终端外壳与临时 bat
-      processNeedles: ['npm-anthropic-ai-claude-code'],
+      // info 命中真实安装路径：npm 全局装（@anthropic-ai/claude-code）与 mise 托管装（npm-anthropic-ai-claude-code）两种产物
+      processNeedles: [
+        '@anthropic-ai\\claude-code',
+        'npm-anthropic-ai-claude-code',
+      ],
       processExcludeNeedles: ['.bat', 'code-cli-claude-code'],
       providerProtocol: 'anthropic-messages',
       model: 'claude-sonnet-4-e2e',

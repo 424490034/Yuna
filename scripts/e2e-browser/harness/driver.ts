@@ -14,12 +14,17 @@ export class AppDriver {
 
   // info 遍历所有 context 的页面（新窗口可能落在任一 context）
   private collectPages(): Page[] {
-    return this.browser ? this.browser.contexts().flatMap((c) => c.pages()) : [];
+    return this.browser
+      ? this.browser.contexts().flatMap((c) => c.pages())
+      : [];
   }
 
   // info 按 URL 特征识别 Edge 浏览器窗口（dev 态为 index.html?hashRouter=edgeBrowserRoute）
   private isEdgeUrl(url: string): boolean {
-    return url.includes('hashRouter=edgeBrowserRoute') || /edgewindow|edge-browse/i.test(url);
+    return (
+      url.includes('hashRouter=edgeBrowserRoute') ||
+      /edgewindow|edge-browse/i.test(url)
+    );
   }
 
   // info 按 URL 特征找出全部 Edge 窗口页（按创建顺序，越靠后越新）
@@ -89,7 +94,9 @@ export class AppDriver {
 
   // info 连接 Electron 并定位 Edge 浏览器窗口页；窗口未开时通过主窗口桥接 API 打开
   async connect(cdpPort: number): Promise<void> {
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+    const browser = await chromium.connectOverCDP(
+      `http://127.0.0.1:${cdpPort}`,
+    );
     this.browser = browser;
     if (browser.contexts().length === 0) {
       throw new Error('Electron contexts 为空');
@@ -125,7 +132,8 @@ export class AppDriver {
       if (host) {
         try {
           await host.evaluate(() => {
-            const bridge = (window as unknown as { electron?: ElectronBridge }).electron;
+            const bridge = (window as unknown as { electron?: ElectronBridge })
+              .electron;
             return bridge?.edge?.openWindow?.() ?? null;
           });
         } catch {
@@ -137,7 +145,9 @@ export class AppDriver {
     if (!this.edgePage) {
       // info 未找到时列出所有页面便于诊断
       const urls = this.collectPages().map((p) => p.url());
-      throw new Error(`未找到 Edge 浏览器窗口页。现有页面: ${urls.join(' | ')}`);
+      throw new Error(
+        `未找到 Edge 浏览器窗口页。现有页面: ${urls.join(' | ')}`,
+      );
     }
   }
 
@@ -146,7 +156,11 @@ export class AppDriver {
   // info waitBackendReady(15s 兜底) 才会挂载并按 homeUrl 建默认标签，预算放宽到 6 分钟；
   // info 期间若渲染层长时间空白才按 SOP 重载恢复（阈值需大于 vite 冷编译耗时，
   // info 过早 reload 会中断在途模块转换，导致冷编译反复推倒、页面永不完成）
-  async ensureView(fixtureBase: string): Promise<void> {
+  // info 原生视图内核不渲染 <webview>：以标签栏 data-tab-* 上报的 URL/标题/加载态判定就绪
+  async ensureView(
+    fixtureBase: string,
+    expectedTitle = 'E2E-FORM',
+  ): Promise<void> {
     if (!this.edgePage) {
       throw new Error('driver 未连接');
     }
@@ -160,23 +174,38 @@ export class AppDriver {
     let blankSince: number | null = null;
 
     while (Date.now() < deadline) {
-      // info 轮询中持续补挂：webview guest page 随时可能出现，context.on('page')
+      // info 轮询中持续补挂：原生 guest target 随时可能出现，context.on('page')
       // info 在 auto-attach 时序上可能晚于 guest target 创建，轮询兜底消除窗口期
       this.suppressAutoDialogDismiss();
       const snap = await page
-        .evaluate((base) => ({
-          bodyLen: document.body.innerText.length,
-          hit: Array.from(document.querySelectorAll('webview, iframe')).some((v) => {
-            const src =
-              v.getAttribute('src') ??
-              (v as unknown as { src?: string }).src ??
-              '';
-            return src.startsWith(base);
-          }),
-        }), fixtureBase)
+        .evaluate(
+          ({ base, title }) => {
+            const tabs = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '[role="tab"][data-tab-id]',
+              ),
+            ).map((el) => ({
+              id: el.getAttribute('data-tab-id') ?? '',
+              url: el.getAttribute('data-tab-url') ?? '',
+              title: el.getAttribute('data-tab-title') ?? '',
+              loading: el.getAttribute('data-tab-loading') === 'true',
+            }));
+            return {
+              bodyLen: document.body.innerText.length,
+              tabs,
+              hit: tabs.some(
+                (tab) =>
+                  tab.url.startsWith(base) &&
+                  tab.title.includes(title) &&
+                  !tab.loading,
+              ),
+            };
+          },
+          { base: fixtureBase, title: expectedTitle },
+        )
         .catch(() => null);
 
-      // info 已出现指向 fixture 的 webview 即成功
+      // info 标签栏已上报 fixture 标题且加载结束即成功
       if (snap?.hit) {
         return;
       }
@@ -195,17 +224,25 @@ export class AppDriver {
 
       await new Promise((r) => setTimeout(r, 800));
     }
-    // info 超时附带窗口现场快照（全部 webview/iframe src、默认页 URL、正文摘要）加速定位
+    // info 超时附带窗口现场快照（全部标签 URL/标题、默认页 URL、正文摘要）加速定位
     const diag = await page
       .evaluate(() => ({
-        views: Array.from(document.querySelectorAll('webview, iframe')).map(
-          (v) => v.getAttribute('src') ?? (v as unknown as { src?: string }).src ?? '(无src)',
-        ),
+        tabs: Array.from(
+          document.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]'),
+        ).map((el) => ({
+          id: el.getAttribute('data-tab-id') ?? '',
+          url: el.getAttribute('data-tab-url') ?? '',
+          title: el.getAttribute('data-tab-title') ?? '',
+          loading: el.getAttribute('data-tab-loading') === 'true',
+          active: el.getAttribute('aria-selected') === 'true',
+        })),
         url: location.href,
         bodyText: document.body.innerText.slice(0, 200),
       }))
       .catch((e) => `evaluate 失败: ${String(e)}`);
-    throw new Error(`fixture 视图未加载（未发现指向 fixture 的 webview）。现场: ${JSON.stringify(diag)}`);
+    throw new Error(
+      `fixture 视图未加载（标签栏未上报 fixture 标题）。现场: ${JSON.stringify(diag)}`,
+    );
   }
 
   // info 清理渲染层 Composer 跨运行残留状态（草稿缓存 / 跟进消息队列）
@@ -257,18 +294,37 @@ export class AppDriver {
     return false;
   }
 
-  // info 读取首个已挂载 webview 的 tabId（EdgeWebView 以 edge-webview-<tabId> 作为元素 id）
+  // info 读取 Edge 窗口的 yunaWinId（IDE 对话 RPC 按窗口作用域分流 browser_control 到 Edge 原生视图）
+  getYunaWinId(): string | null {
+    if (!this.edgePage) return null;
+    try {
+      return new URL(this.edgePage.url()).searchParams.get('yunaWinId');
+    } catch {
+      return null;
+    }
+  }
+
+  // info 读取激活标签的 tabId（原生视图内核由标签栏 data-tab-id 上报）
   // info 该 tabId 即会话对话中的视图路由键（chat/stream 的 tabId 参数）
   async getActiveTabId(): Promise<string | null> {
     if (!this.edgePage) return null;
     for (let i = 0; i < 20; i++) {
       const id = await this.edgePage
         .evaluate(() => {
-          const el = document.querySelector('webview[id^="edge-webview-"]');
-          return el?.id ?? null;
+          const active = document.querySelector<HTMLElement>(
+            '[role="tab"][aria-selected="true"][data-tab-id]',
+          );
+          const first = document.querySelector<HTMLElement>(
+            '[role="tab"][data-tab-id]',
+          );
+          return (
+            active?.getAttribute('data-tab-id') ??
+            first?.getAttribute('data-tab-id') ??
+            ''
+          );
         })
-        .catch(() => null);
-      if (id) return id.replace(/^edge-webview-/, '');
+        .catch(() => '');
+      if (id) return id;
       await new Promise((r) => setTimeout(r, 800));
     }
     return null;
@@ -383,11 +439,12 @@ export class AppDriver {
           yunaThread: b.getAttribute('data-yuna-e2e-yuna-thread') ?? '',
           diag: b.getAttribute('data-yuna-e2e-diag') ?? '',
           moduleLoaded: w.__YUNA_EDGE_PAGE_MODULE_LOADED__ ?? 0,
-          aiOpen: document.querySelectorAll('[data-e2e="ai-panel-open"]').length,
-          aiClosed: document.querySelectorAll(
-            '[data-e2e="ai-panel-closed"]',
-          ).length,
-          composer: document.querySelectorAll('[data-ui="chat.composer"]').length,
+          aiOpen: document.querySelectorAll('[data-e2e="ai-panel-open"]')
+            .length,
+          aiClosed: document.querySelectorAll('[data-e2e="ai-panel-closed"]')
+            .length,
+          composer: document.querySelectorAll('[data-ui="chat.composer"]')
+            .length,
           toggleBtn: document.querySelectorAll(
             'button[aria-label="Edge AI 助手"]',
           ).length,
@@ -400,13 +457,13 @@ export class AppDriver {
   // info 读取引导写入的会话 id（SENT 后由应用写入 <body> data 属性）
   private async readProbeSession(page: Page): Promise<string> {
     const sid = await page
-      .evaluate(
-        () => document.body.getAttribute('data-yuna-e2e-session') ?? '',
-      )
+      .evaluate(() => document.body.getAttribute('data-yuna-e2e-session') ?? '')
       .catch(() => '');
     if (!sid) {
       // eslint-disable-next-line no-console
-      console.warn('[e2e][driver] 引导未写入会话 id，UI 用例将回退到最新会话定位');
+      console.warn(
+        '[e2e][driver] 引导未写入会话 id，UI 用例将回退到最新会话定位',
+      );
     }
     return sid;
   }
