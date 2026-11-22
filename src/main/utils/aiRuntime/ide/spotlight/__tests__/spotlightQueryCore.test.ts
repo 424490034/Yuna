@@ -118,6 +118,67 @@ describe('spotlightQueryCore 排序集成', () => {
   });
 });
 
+describe('spotlightQueryCore 源码片段整形', () => {
+  it('命中文件附带源码片段与查询意图', async () => {
+    const content = ['alpha', 'const authService = createAuth();', 'return authService;', 'omega'].join('\n');
+    await writeFixtureFile(tree.root, 'src/authService.ts', content);
+
+    const result = await querySpotlightWorkspace({
+      root: tree.root,
+      query: 'auth',
+      policy: { enabled: true },
+    });
+
+    const passage = result.items[0]?.passage;
+    expect(result.intent.label).toBe('filename');
+    expect(passage).toBeDefined();
+    expect(passage?.hitLines).toEqual([2, 3]);
+    expect(passage?.text).toContain('createAuth');
+  });
+
+  it('无命中内容的文件不附带片段', async () => {
+    await writeFixtureFile(tree.root, 'auth.ts', 'const value = 1;');
+
+    const result = await querySpotlightWorkspace({
+      root: tree.root,
+      query: 'auth',
+      policy: { enabled: true },
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.passage).toBeUndefined();
+  });
+
+  it('可关闭片段整形且不影响排序', async () => {
+    await writeFixtureFile(tree.root, 'auth.ts', 'const auth = 1;');
+
+    const result = await querySpotlightWorkspace({
+      root: tree.root,
+      query: 'auth',
+      policy: { enabled: true },
+      workspace: { passages: false },
+    });
+
+    expect(result.items[0]?.passage).toBeUndefined();
+    expect(result.items[0]?.candidate.path).toBe('auth.ts');
+  });
+
+  it('超长行片段按上限裁剪且不破坏结果', async () => {
+    await writeFixtureFile(tree.root, 'auth.ts', `auth ${'x'.repeat(8000)}`);
+
+    const result = await querySpotlightWorkspace({
+      root: tree.root,
+      query: 'auth',
+      policy: { enabled: true },
+      workspace: { passages: true, maxLineLength: 60 },
+    });
+
+    const passage = result.items[0]?.passage;
+    expect(passage?.clipped).toBe(true);
+    expect(passage?.text.split('\n')[0]?.length).toBe(60);
+  });
+});
+
 describe('spotlightQueryCore 截断与不可用', () => {
   it('top-N 截断被显式标记', async () => {
     for (let index = 0; index < 5; index += 1) {
