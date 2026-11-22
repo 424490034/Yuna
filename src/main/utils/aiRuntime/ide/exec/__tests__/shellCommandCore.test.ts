@@ -104,4 +104,25 @@ describe('shell 命令派发', () => {
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout).toContain('hi');
 	});
+
+	it('前置派发模式：内建接管返回结果，未接管返回 null 不启动 shell', async () => {
+		const builtin = await dispatchShellCommand('echo pre-dispatch', { preDispatchOnly: true });
+		expect(builtin?.stdout).toBe('pre-dispatch\n');
+		expect(
+			await dispatchShellCommand('yuna-pre-dispatch-unknown', { preDispatchOnly: true }),
+		).toBeNull();
+	});
+
+	it('前置派发模式接管工具命令并保留派发记录', async () => {
+		const result = await dispatchShellCommand('demo a.ts', {
+			toolCommand: {
+				state: makeState([makeTool('demo')]),
+				cwd: process.cwd(),
+				toolCallId: 'pre-dispatch-tool',
+			},
+			preDispatchOnly: true,
+		});
+		expect(result?.exitCode).toBe(0);
+		expect(result?.stdout).toBe('ok:a.ts');
+	});
 });
