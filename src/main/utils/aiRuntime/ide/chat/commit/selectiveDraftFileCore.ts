@@ -5,7 +5,7 @@
 import { attribute, historySteps, toLines, type RecordedEdit } from './selectiveAttributionCore';
 import type { CallRecord, ChangeJournal, ChangeRecord } from './changeJournalCore';
 import type { FileChange, WholeReason } from './selectiveDraft';
-import { readHeadBytes, readWorktreeState, resolveRepoPath } from './selectiveRepoCore';
+import { headMovedSince, readHeadBytes, readWorktreeState, resolveRepoPath } from './selectiveRepoCore';
 
 /** 超过该大小的文件按整体提交，不做行归属 */
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
@@ -27,30 +27,22 @@ function decodeText(bytes: Buffer): string | undefined {
 	}
 }
 
-/** 加载一个文件已记录的编辑快照链 */
+/** 加载一个文件已记录的编辑快照链（行增量重放） */
 export async function loadRecordedEdits(
 	journal: ChangeJournal,
 	records: readonly ChangeRecord[],
 	windowAgent: (ms: number | undefined) => string | undefined,
 ): Promise<RecordedEdit[] | undefined> {
-	const edits: RecordedEdit[] = [];
-	for (const record of records) {
-		if (record.before === undefined || record.after === undefined) {
-			return undefined;
-		}
-		const before = record.before === null ? null : await journal.blob(record.before);
-		const after = record.after === null ? null : await journal.blob(record.after);
-		if (before === undefined || after === undefined) {
-			return undefined;
-		}
-		edits.push({
-			actor: record.agent,
-			before: toLines(before),
-			after: toLines(after),
-			gapHint: edits.length > 0 ? windowAgent(record.beforeMtimeMs) : undefined,
-		});
+	const writes = await journal.snapshots(records);
+	if (!writes) {
+		return undefined;
 	}
-	return edits;
+	return writes.map((write, index) => ({
+		actor: write.agent,
+		before: toLines(write.before),
+		after: toLines(write.after),
+		gapHint: index > 0 ? windowAgent(write.beforeMtimeMs) : undefined,
+	}));
 }
 
 /** 加载单个路径的归属结果 */
@@ -116,11 +108,15 @@ export async function loadDraftFile(input: {
 			? await loadRecordedEdits(input.journal, input.records, windowAgent)
 			: undefined;
 	const steps = historySteps(headLines, edits ?? [], workLines, input.windowCall(work.mtimeMs)?.agent);
+	const headMoved =
+		input.repo.head !== null && input.records.length > 0
+			? await headMovedSince(input.repo.topLevel, input.repo.head, input.rel, input.records[0].at)
+			: false;
 	return {
 		...base,
 		head: headText,
 		work: workText,
-		attribution: attribute(headLines, steps, workLines),
+		attribution: attribute(headLines, steps, workLines, headMoved),
 		hint: edits === undefined ? input.windowCall(work.mtimeMs) : undefined,
 	};
 }

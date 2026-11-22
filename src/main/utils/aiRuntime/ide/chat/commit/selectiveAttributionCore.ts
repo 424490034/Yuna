@@ -17,6 +17,8 @@ export const GAP = '~gap';
 export const TAIL = '~tail';
 /** 完全无记录覆盖的行 */
 export const UNRECORDED = '~none';
+/** HEAD 独立前移后重放无法与净差异吻合的行 */
+export const REORDERED = '~reordered';
 /** HEAD 原有行的作者 */
 export const HEAD_ACTOR = '~head';
 
@@ -126,9 +128,15 @@ export function changedRegions(a: readonly string[], b: readonly string[]): Regi
 
 /**
  * 重放步骤，得到 HEAD 到工作区的变更行及其作者。
+ * headMoved：首次记录后 HEAD 又改过该文件，重放可能与净差异错位，需按净差异复核。
  * @throws 链条不连续或未以工作区内容结束时抛出
  */
-export function attribute(head: readonly string[], steps: readonly Step[], work: readonly string[]): Attribution {
+export function attribute(
+	head: readonly string[],
+	steps: readonly Step[],
+	work: readonly string[],
+	headMoved = false,
+): Attribution {
 	let items: Item[] = head.map((text, index) => ({
 		text,
 		alive: true,
@@ -187,7 +195,88 @@ export function attribute(head: readonly string[], steps: readonly Step[], work:
 	if (!linesEqual(alive, work)) {
 		throw new Error('attribution chain does not end at the worktree content');
 	}
-	return deriveOps(items);
+	const replay = deriveOps(items);
+	// info 只有首次记录前已有未提交改动时，HEAD 前移才可能让重放与净差异错位
+	if (!headMoved || steps[0]?.actor !== PRE || replay.ops.length === Math.abs(work.length - head.length)) {
+		return replay;
+	}
+	return reconcileNetHunks(head, work, replay, changedRegions(head, work));
+}
+
+/**
+ * 按 HEAD 到工作区的净差异复核重放结果：只有恰好覆盖一个净变更区块的 hunk 保留，
+ * 其余整块标记为 reordered 交由人工复核，避免只提交一半改动。
+ */
+function reconcileNetHunks(
+	head: readonly string[],
+	work: readonly string[],
+	replay: Attribution,
+	regions: readonly Region[],
+): Attribution {
+	const byRange = new Map(replay.hunks.map((hunk) => [`${hunk.headStart}:${hunk.workStart}`, hunk]));
+	const kept = regions.map((region) => {
+		const hunk = byRange.get(`${region.i1}:${region.j1}`);
+		return hunk && hunk.headCount === region.i2 - region.i1 && hunk.workCount === region.j2 - region.j1
+			? hunk
+			: undefined;
+	});
+	if (regions.length === replay.hunks.length && kept.every((hunk) => hunk !== undefined)) {
+		return replay;
+	}
+	const disputedRemoved = new Set<string>();
+	const disputedAdded = new Set<string>();
+	const dispute = (region: Region) => {
+		for (let index = region.i1; index < region.i2; index++) {
+			disputedRemoved.add(head[index]);
+		}
+		for (let index = region.j1; index < region.j2; index++) {
+			disputedAdded.add(work[index]);
+		}
+	};
+	regions.forEach((region, index) => {
+		if (!kept[index]) {
+			dispute(region);
+		}
+	});
+	// info 保留区块若含争议区块增删的同一行，也可能只提交一半改动，需一并复核
+	for (let grew = true; grew; ) {
+		grew = false;
+		regions.forEach((region, index) => {
+			const hunk = kept[index];
+			if (hunk?.ops.some((op) => (op.kind === '+' ? disputedRemoved : disputedAdded).has(op.text))) {
+				kept[index] = undefined;
+				dispute(region);
+				grew = true;
+			}
+		});
+	}
+	const sources = replay.items.filter((item) => item.op !== undefined);
+	const result: Item[] = [];
+	const base = { by: HEAD_ACTOR, over: [], step: -1 } as const;
+	let index = 0;
+	regions.forEach((region, n) => {
+		for (; index < region.i1; index++) {
+			result.push({ ...base, text: head[index], head: index, alive: true });
+		}
+		const hunk = kept[n];
+		if (hunk) {
+			for (const op of hunk.ops) {
+				result.push(sources[op.id]);
+			}
+			index = region.i2;
+			return;
+		}
+		for (; index < region.i2; index++) {
+			result.push({ ...base, text: head[index], head: index, alive: false, deletedBy: REORDERED });
+		}
+		for (let j = region.j1; j < region.j2; j++) {
+			result.push({ ...base, text: work[j], by: REORDERED, alive: true });
+		}
+	});
+	for (; index < head.length; index++) {
+		result.push({ ...base, text: head[index], head: index, alive: true });
+	}
+	return deriveOps(result);
 }
 
 /** 由重放后的行项派生变更行与区块 */

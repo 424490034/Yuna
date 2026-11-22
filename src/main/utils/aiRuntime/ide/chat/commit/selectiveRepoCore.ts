@@ -240,6 +240,47 @@ export async function readWorktreeState(abs: string): Promise<WorktreeState> {
 	}
 }
 
+/** 提交时间与记录时间的容差 */
+const COMMIT_TIME_SLACK_MS = 90_000;
+
+/**
+ * 首次记录后是否有提交改过该文件。
+ * 以提交时间筛选，比较当前 HEAD 与最早相关提交的父提交中的 blob；
+ * 任一读取失败按未前移处理，归属退回普通重放。
+ */
+export async function headMovedSince(
+	topLevel: string,
+	head: string,
+	rel: string,
+	since: number,
+): Promise<boolean> {
+	const result = await runGitText(topLevel, ['log', '--format=%ct %H %P', '--', rel]);
+	if (!result.ok) {
+		return false;
+	}
+	const commits = result.stdout
+		.split('\n')
+		.filter(Boolean)
+		.map((line) => {
+			const [time, sha, ...parents] = line.trim().split(' ');
+			return { time: Number(time) * 1000, sha, parent: parents[0] };
+		});
+	const after = commits.filter((commit) => commit.time + COMMIT_TIME_SLACK_MS > since);
+	if (after.length === 0) {
+		return false;
+	}
+	const oldest = after[after.length - 1];
+	const [now, then] = await Promise.all([
+		runGitText(topLevel, ['rev-parse', '--verify', `${head}:${rel}`]),
+		oldest.parent
+			? runGitText(topLevel, ['rev-parse', '--verify', `${oldest.parent}:${rel}`])
+			: Promise.resolve(undefined),
+	]);
+	const nowSha = now.ok ? now.stdout.trim() : null;
+	const thenSha = then?.ok ? then.stdout.trim() : null;
+	return nowSha !== thenSha;
+}
+
 /** 仓库相对路径转绝对路径（拒绝越界） */
 export function resolveRepoPath(topLevel: string, rel: string): string | null {
 	const abs = path.resolve(topLevel, rel);
