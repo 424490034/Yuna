@@ -28,6 +28,32 @@ export interface TranscriptSyncResult {
   messages: number;
 }
 
+/** 一次显式修复的入参 */
+export interface TranscriptRepairOptions extends TranscriptSyncOptions {
+  /** 是否在修复后压缩数据库，默认 true */
+  compact?: boolean;
+}
+
+/** 一次显式修复的结论 */
+export interface TranscriptRepairResult {
+  /** 修复结论 */
+  outcome: 'repaired' | 'busy' | 'unavailable';
+  /** 同步新增的会话文件数 */
+  files: number;
+  /** 同步新增的消息数 */
+  messages: number;
+  /** 因偏移非法而重置重建的会话数 */
+  resetFiles: number;
+  /** 清理的孤立消息数 */
+  orphanMessages: number;
+  /** 是否重建了 FTS 索引 */
+  ftsRebuilt: boolean;
+  /** 是否完成压缩 */
+  compacted: boolean;
+  /** 隔离的损坏库备份路径 */
+  quarantined?: string;
+}
+
 /** 索引中的会话文件行 */
 export interface IndexedTranscriptFile {
   /** 自增主键 */

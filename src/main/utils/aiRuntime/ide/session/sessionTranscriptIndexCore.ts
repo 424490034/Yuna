@@ -2,29 +2,47 @@
  * 会话转录索引核心
  *
  * 口径：
- * - 尾随每个会话文件的字节偏移做增量索引，新文件优先、文件缩短则重建；
+ * - 尾随每个会话文件的字节偏移做增量索引，新文件优先、文件缩短或同尺寸重写则重建；
  * - 仅收录 user/assistant 文本，旧版会话经 header 版本迁移后同样收录；
- * - 提供同步入口与会话/消息查询，供 archive 检索装配。
+ * - 同步经跨进程锁串行，锁被占用立即返回 busy，不等待、不阻塞会话主流程；
+ * - 索引损坏时隔离备份并重建，按周期做完整性修复、清理与压缩。
  */
 
 import * as path from 'node:path';
 
 import { aiLogger } from '../../../logger';
-import { openTranscriptIndex } from './sessionTranscriptIndexDb';
+import {
+  closeTranscriptIndex,
+  isTranscriptIndexCorruption,
+  openTranscriptIndex,
+  recoverTranscriptIndexStore,
+} from './sessionTranscriptIndexDb';
+import { tryAcquireTranscriptIndexLock } from './sessionTranscriptIndexLock';
+import {
+  runTranscriptIndexMaintenance,
+  type TranscriptIndexMaintenanceResult,
+} from './sessionTranscriptIndexMaintenance';
 import {
   dropVanishedFiles,
   indexSessionFile,
+  isIndexOffsetValid,
   listTopLevelSessionFiles,
 } from './sessionTranscriptIndexParse';
 import type {
   IndexedTranscriptFile,
   TranscriptMessageHit,
+  TranscriptRepairOptions,
+  TranscriptRepairResult,
   TranscriptSyncOptions,
   TranscriptSyncResult,
 } from './sessionTranscriptIndexTypes';
+import type { TranscriptIndexHandle } from './sessionTranscriptIndexStore';
 
 /** 正在同步的库（同库并发调用直接返回 busy） */
 const activeSyncs = new Map<string, Promise<TranscriptSyncResult>>();
+
+/** 周期维护间隔（毫秒），到期后同步开始前执行修复/清理/压缩 */
+const MAINTENANCE_INTERVAL_MS = 24 * 60 * 60_000;
 
 /**
  * 推导默认索引库路径
@@ -36,12 +54,19 @@ export function defaultTranscriptIndexDbPath(sessionsRoot: string): string {
   return path.join(path.dirname(path.resolve(sessionsRoot)), 'session-index', 'transcripts.db');
 }
 
-/** 执行一次同步 */
-async function runSync(dbPath: string, sessionsRoot: string): Promise<TranscriptSyncResult> {
-  const handle = openTranscriptIndex(dbPath);
-  if (!handle) {
-    return { outcome: 'unavailable', files: 0, messages: 0 };
+/** 到期的轻量维护：完整性检查、偏移修复、孤立消息清理、FTS 重建与压缩 */
+async function maintainIfDue(handle: TranscriptIndexHandle, sessionsRoot: string): Promise<void> {
+  const repairedAt = handle.getMeta('repaired_at') ?? 0;
+  if (Date.now() - repairedAt < MAINTENANCE_INTERVAL_MS) {
+    return;
   }
+  runTranscriptIndexMaintenance(handle, { compact: true });
+  await resetBrokenOffsets(handle, sessionsRoot);
+}
+
+/** 用已打开的句柄执行一次同步 */
+async function runSync(handle: TranscriptIndexHandle, sessionsRoot: string): Promise<TranscriptSyncResult> {
+  await maintainIfDue(handle, sessionsRoot);
   const indexedByPath = new Map(handle.listFiles().map((row) => [row.path, row]));
   const scanned = await listTopLevelSessionFiles(sessionsRoot);
   let files = 0;
@@ -49,7 +74,8 @@ async function runSync(dbPath: string, sessionsRoot: string): Promise<Transcript
   for (const item of scanned) {
     const existing = indexedByPath.get(item.file);
     indexedByPath.delete(item.file);
-    if (existing && existing.indexed === item.sizeBytes) {
+    // 偏移与修改时间都未变才跳过；同尺寸重写靠修改时间触发重建
+    if (existing && existing.indexed === item.sizeBytes && existing.updatedAt === item.updatedAt) {
       continue;
     }
     try {
@@ -76,6 +102,58 @@ async function runSync(dbPath: string, sessionsRoot: string): Promise<Transcript
   return { outcome: 'synced', files, messages };
 }
 
+/** 回收损坏索引并重建；返回隔离备份路径 */
+function recoverBrokenStore(dbPath: string): string | undefined {
+  const backupPath = recoverTranscriptIndexStore(dbPath);
+  return backupPath;
+}
+
+/** 获取跨进程同步锁；被占用返回 undefined */
+function acquireSyncLock(dbPath: string): ReturnType<typeof tryAcquireTranscriptIndexLock> {
+  return tryAcquireTranscriptIndexLock(dbPath, 'sync');
+}
+
+/**
+ * 持锁执行同步；遇到损坏时隔离索引并重试一次
+ *
+ * @param dbPath 索引库路径
+ * @param sessionsRoot 会话存储根
+ * @returns 同步结果
+ */
+async function runExclusiveSync(dbPath: string, sessionsRoot: string): Promise<TranscriptSyncResult> {
+  const lock = acquireSyncLock(dbPath);
+  if (!lock) {
+    return { outcome: 'busy', files: 0, messages: 0 };
+  }
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const handle = openTranscriptIndex(dbPath);
+      if (!handle) {
+        return { outcome: 'unavailable', files: 0, messages: 0 };
+      }
+      try {
+        return await runSync(handle, sessionsRoot);
+      } catch (error) {
+        if (!isTranscriptIndexCorruption(error)) {
+          throw error;
+        }
+        // 损坏：关闭连接、隔离备份、重建后重试一次
+        closeTranscriptIndex(dbPath);
+        if (!recoverBrokenStore(dbPath)) {
+          return { outcome: 'unavailable', files: 0, messages: 0 };
+        }
+      }
+    }
+    return { outcome: 'unavailable', files: 0, messages: 0 };
+  } catch (error) {
+    // info 同步异常时保留既有索引，检索侧按未追平处理
+    aiLogger.warn(`[session-index] 同步异常: ${String(error)}`);
+    return { outcome: 'unavailable', files: 0, messages: 0 };
+  } finally {
+    lock.release();
+  }
+}
+
 /**
  * 将索引同步到会话文件最新状态（增量）
  *
@@ -87,16 +165,147 @@ export async function syncTranscriptIndex(options: TranscriptSyncOptions): Promi
   if (activeSyncs.has(dbPath)) {
     return { outcome: 'busy', files: 0, messages: 0 };
   }
-  const task = runSync(dbPath, options.sessionsRoot).catch((error) => {
-    // info 同步异常时保留既有索引，检索侧按未追平处理
-    aiLogger.warn(`[session-index] 同步异常: ${String(error)}`);
-    return { outcome: 'unavailable', files: 0, messages: 0 } satisfies TranscriptSyncResult;
-  });
+  const task = runExclusiveSync(dbPath, options.sessionsRoot);
   activeSyncs.set(dbPath, task);
   try {
     return await task;
   } finally {
     activeSyncs.delete(dbPath);
+  }
+}
+
+/** 重置偏移非法的会话行，交由随后的同步按完整文件重建 */
+async function resetBrokenOffsets(handle: TranscriptIndexHandle, sessionsRoot: string): Promise<number> {
+  const scanned = await listTopLevelSessionFiles(sessionsRoot);
+  if (scanned.length === 0) {
+    return 0;
+  }
+  const sizes = new Map(scanned.map((item) => [item.file, item.sizeBytes]));
+  let resetFiles = 0;
+  for (const row of handle.listFiles()) {
+    const sizeBytes = sizes.get(row.path);
+    if (sizeBytes === undefined) {
+      continue;
+    }
+    let valid: boolean;
+    try {
+      valid = await isIndexOffsetValid({ file: row.path, indexed: row.indexed, sizeBytes });
+    } catch {
+      // 文件在扫描后消失：交给同步的删除清理
+      continue;
+    }
+    if (valid) {
+      continue;
+    }
+    handle.transaction(() => {
+      handle.clearMessages(row.id);
+      handle.deleteFile(row.id);
+    });
+    resetFiles += 1;
+  }
+  return resetFiles;
+}
+
+/**
+ * 显式修复索引：完整性检查、损坏重建、偏移修复、孤立消息清理、FTS 校验与压缩，然后同步
+ *
+ * @param options 修复入参
+ * @returns 修复结论
+ */
+export async function repairTranscriptIndex(options: TranscriptRepairOptions): Promise<TranscriptRepairResult> {
+  const dbPath = path.resolve(options.dbPath ?? defaultTranscriptIndexDbPath(options.sessionsRoot));
+  if (activeSyncs.has(dbPath)) {
+    return {
+      outcome: 'busy',
+      files: 0,
+      messages: 0,
+      resetFiles: 0,
+      orphanMessages: 0,
+      ftsRebuilt: false,
+      compacted: false,
+    };
+  }
+  const lock = acquireSyncLock(dbPath);
+  if (!lock) {
+    return {
+      outcome: 'busy',
+      files: 0,
+      messages: 0,
+      resetFiles: 0,
+      orphanMessages: 0,
+      ftsRebuilt: false,
+      compacted: false,
+    };
+  }
+  try {
+    let handle = openTranscriptIndex(dbPath);
+    if (!handle) {
+      return {
+        outcome: 'unavailable',
+        files: 0,
+        messages: 0,
+        resetFiles: 0,
+        orphanMessages: 0,
+        ftsRebuilt: false,
+        compacted: false,
+      };
+    }
+    let quarantined: string | undefined;
+    let maintenance: TranscriptIndexMaintenanceResult;
+    try {
+      maintenance = runTranscriptIndexMaintenance(handle, {
+        compact: options.compact !== false,
+        rebuildFts: true,
+      });
+    } catch (error) {
+      if (!isTranscriptIndexCorruption(error)) {
+        throw error;
+      }
+      // 完整性检查发现损坏：隔离后重开再维护一次
+      closeTranscriptIndex(dbPath);
+      quarantined = recoverBrokenStore(dbPath);
+      handle = quarantined ? openTranscriptIndex(dbPath) : undefined;
+      if (!handle) {
+        return {
+          outcome: 'unavailable',
+          files: 0,
+          messages: 0,
+          resetFiles: 0,
+          orphanMessages: 0,
+          ftsRebuilt: false,
+          compacted: false,
+        };
+      }
+      maintenance = runTranscriptIndexMaintenance(handle, {
+        compact: options.compact !== false,
+        rebuildFts: true,
+      });
+    }
+    const resetFiles = await resetBrokenOffsets(handle, options.sessionsRoot);
+    const sync = await runSync(handle, options.sessionsRoot);
+    return {
+      outcome: 'repaired',
+      files: sync.files,
+      messages: sync.messages,
+      resetFiles,
+      orphanMessages: maintenance.orphanMessages,
+      ftsRebuilt: maintenance.ftsRebuilt,
+      compacted: maintenance.compacted,
+      ...(quarantined ? { quarantined } : {}),
+    };
+  } catch (error) {
+    aiLogger.warn(`[session-index] 修复异常: ${String(error)}`);
+    return {
+      outcome: 'unavailable',
+      files: 0,
+      messages: 0,
+      resetFiles: 0,
+      orphanMessages: 0,
+      ftsRebuilt: false,
+      compacted: false,
+    };
+  } finally {
+    lock.release();
   }
 }
 

@@ -182,6 +182,51 @@ RETURNING id`);
     this.#setMeta.run(key, value);
   }
 
+  /** 执行快速完整性检查，返回 quick_check 首列结果 */
+  quickCheck(): string {
+    const rows = this.#db.prepare('PRAGMA quick_check(1)').all() as unknown as { quick_check?: string }[];
+    return rows[0]?.quick_check ?? 'unknown';
+  }
+
+  /** 删除孤立消息（所属会话行已不存在），返回清理条数 */
+  deleteOrphanMessages(): number {
+    const result = this.#db
+      .prepare('DELETE FROM messages WHERE file NOT IN (SELECT id FROM files)')
+      .run() as unknown as { changes?: number };
+    return result.changes ?? 0;
+  }
+
+  /** 校验 FTS 索引与内容表一致；不一致时抛出异常 */
+  verifyFts(): void {
+    this.#db.exec("INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')");
+  }
+
+  /** 判断 FTS 收录条数是否与内容表一致（覆盖影子表丢行） */
+  ftsCoverageMatches(): boolean {
+    try {
+      const row = this.#db
+        .prepare(
+          `SELECT (SELECT count(*) FROM messages) AS content,
+                  (SELECT count(*) FROM messages_fts_docsize) AS indexed`,
+        )
+        .get() as unknown as { content?: number; indexed?: number } | undefined;
+      return row?.content === row?.indexed;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 按内容表重建 FTS 索引 */
+  rebuildFts(): void {
+    this.#db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')");
+  }
+
+  /** 截断 WAL 并回收空闲页（数据库压缩） */
+  compact(): void {
+    this.#db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    this.#db.exec('VACUUM');
+  }
+
   /** 在事务中执行；异常回滚 */
   transaction<T>(task: () => T): T {
     this.#db.exec('BEGIN');
