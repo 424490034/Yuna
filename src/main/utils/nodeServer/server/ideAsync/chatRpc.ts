@@ -2846,6 +2846,11 @@ function ensureIrcWired(): void {
   setIrcSendProvider({
     resolveSenderId: (ctx) => ctx?.session?.threadId ?? 'main',
     canSend: (_senderId, ctx) => {
+      // info 每次发信前重新评估 mesh 接入：设置开启或工作区切换后无需重启即可生效
+      ensureAgentMeshWired({
+        projectDir: readIdeWorkspaceRoot(),
+        settings: readIdeSettingsRootSnapshot(),
+      });
       // info 鉴权链：设置开关（irc=false 关闭）+ taskDepth 门禁
       return isIrcEnabled(readIdeSettingsRootSnapshot(), ctx?.taskDepth)
         ? { ok: true }
