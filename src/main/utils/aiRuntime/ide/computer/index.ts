@@ -31,6 +31,10 @@ export {
 } from './localToolRuntime';
 export { parseXrandrDisplays, parseWmctrlWindows } from './backends/linux';
 export { applyX11WindowState, parseXpropHidden, parseXpropWindowIds, readX11WindowState } from './backends/linuxWindows';
+export { LinuxWaylandDesktopBackend } from './backends/wayland';
+export { buildWaylandCapabilities, type WaylandCapabilitiesOptions } from './backends/waylandCapabilities';
+export { parseWlrRandrDisplays } from './backends/waylandParsers';
+export { parsePortalVersion, probeWaylandCapabilities, type WaylandProbe } from './backends/waylandProbe';
 export { parseMacWindows } from './backends/macos';
 export { applyWindowCoverage, isRectFullyCovered } from './windowCoverage';
 export { readPngSize } from './pngSize';

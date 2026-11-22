@@ -50,7 +50,7 @@ export function mapMacWindows(
       processPath: null,
       bounds,
       minimized: !onScreen,
-      active: false,
+      active: item.active === true,
       onScreen,
     });
   }

@@ -104,18 +104,21 @@ describe('跨平台后端选择', () => {
     expect(backend.platform).toBe('darwin');
   });
 
-  it('Linux Wayland 会话明确拒绝并说明原因', async () => {
+  it('Linux Wayland 会话降级为真实 Wayland 后端并跳过未接入能力', async () => {
     const backend = createDesktopBackend({
       platform: 'linux',
       commandRunner: new FakeRunner(() => ok('')),
       sessionType: 'wayland',
+      env: {},
     });
-    expect(backend.kind).toBe('unsupported');
+    expect(backend.kind).toBe('wayland');
     const capabilities = await backend.capabilities();
-    expect(capabilities.backend).toBe('unsupported');
+    expect(capabilities.backend).toBe('wayland');
     expect(capabilities.controlPolicy.controlAllowed).toBe(false);
     expect(capabilities.hints.join('\n')).toContain('Wayland');
-    expect(capabilities.skipped?.map((item) => item.feature)).toContain('wayland');
+    expect(capabilities.skipped?.map((item) => item.feature)).toEqual(
+      expect.arrayContaining(['window-enumeration', 'ax', 'input']),
+    );
     await expect(backend.listWindows()).rejects.toMatchObject({
       code: 'UNSUPPORTED_PLATFORM',
     });
@@ -197,6 +200,56 @@ describe('macOS 后端', () => {
     const result = await backend.openApplication({ target: 'Calculator', app: 'Calculator' });
     expect(result.launched).toBe(true);
     expect(runner.calls[0]).toEqual({ file: 'open', args: ['-a', 'Calculator', 'Calculator'] });
+  });
+
+  it('前置应用窗口标记为活动，其余窗口保持非活动', async () => {
+    const raw = [
+      {
+        handle: 11,
+        title: '前置',
+        processId: 601,
+        processName: 'Front',
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+        onScreen: true,
+        active: true,
+      },
+      {
+        handle: 12,
+        title: '后台',
+        processId: 602,
+        processName: 'Back',
+        x: 20,
+        y: 20,
+        width: 400,
+        height: 300,
+        onScreen: true,
+        active: false,
+      },
+    ];
+    const runner = new FakeRunner((file) =>
+      ok(file === 'osascript' && runner.calls.length === 2 ? JSON.stringify(raw) : JSON.stringify(MAC_DISPLAYS)),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const windows = await backend.listWindows();
+    expect(windows.find((item) => item.handle === 11)?.active).toBe(true);
+    expect(windows.find((item) => item.handle === 12)?.active).toBe(false);
+  });
+
+  it('能力结果按辅助功能 UI elements enabled 读取输入权限并保持跳过', async () => {
+    const runner = new FakeRunner((file, args) => {
+      if (file === 'osascript' && args.includes('-e')) {
+        return ok('false');
+      }
+      return ok('[]');
+    });
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const capabilities = await backend.capabilities();
+    const skipped = capabilities.skipped?.map((item) => item.feature) ?? [];
+    expect(skipped).toContain('input');
+    expect(capabilities.hints.join('\n')).toContain('输入注入');
   });
 
   it('窗口枚举包含最小化与其他空间窗口并计算遮挡', async () => {
