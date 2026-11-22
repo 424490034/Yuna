@@ -119,7 +119,7 @@
     "test:e2e:media": "tsx scripts/e2e-media/run.ts",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
-    "test:perf:smoke": "jest --runInBand src/main/utils/aiRuntime/perf/__tests__/perfBudgetCore.test.ts src/main/utils/aiRuntime/ide/exec/__tests__/shellBuiltinPerfSmoke.test.ts src/main/utils/aiRuntime/ide/session/__tests__/sessionIndexPerfSmoke.test.ts src/main/utils/aiRuntime/ide/stats/__tests__/usageJournalPerfSmoke.test.ts src/main/utils/aiRuntime/ide/browser/v2/__tests__/browserRelayProtocolPerfSmoke.test.ts",
+    "test:perf:smoke": "jest --config jest.perf.config.cjs --runInBand src/main/utils/aiRuntime/perf/__tests__/perfBudgetCore.test.ts src/main/utils/aiRuntime/ide/exec/__tests__/shellBuiltinPerfSmoke.test.ts src/main/utils/aiRuntime/ide/session/__tests__/sessionIndexPerfSmoke.test.ts src/main/utils/aiRuntime/ide/stats/__tests__/usageJournalPerfSmoke.test.ts src/main/utils/aiRuntime/ide/browser/v2/__tests__/browserRelayProtocolPerfSmoke.test.ts",
     "rules:check": "node scripts/check-rules.mjs && node scripts/check-dependency-placement.mjs && node scripts/check-comment-sanitize.mjs",
     "sync:builtin-team": "node scripts/sync-builtin-team-repo.mjs",
     "docs:lint": "node scripts/docs-lint.mjs",
@@ -224,7 +224,9 @@
       "ci/superpowers/",
       "build/",
       "release/",
-      "tools/download-cli/tests/"
+      "tools/download-cli/tests/",
+      "PerfSmoke\\.test\\.ts$",
+      "aiRuntime[\\\\/]perf[\\\\/]__tests__"
     ],
     "transform": {
       "\\.(ts|tsx|js|jsx)$": [
