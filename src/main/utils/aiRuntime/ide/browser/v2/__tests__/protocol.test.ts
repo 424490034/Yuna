@@ -62,6 +62,30 @@ describe('Browser Relay v2 协议', () => {
     expect(isRelayRpcRequest({ op: 'send', tabId: 1 })).toBe(false);
     expect(isRelayRpcRequest({ op: 'overlay', tabId: 1, action: 'mount' })).toBe(true);
     expect(
+      isRelayRpcRequest({
+        op: 'selectOptions',
+        tabId: 1,
+        selector: '#city',
+        choices: ['北京', { label: '上海' }, { index: 0 }],
+      }),
+    ).toBe(true);
+    expect(isRelayRpcRequest({ op: 'selectOptions', tabId: 1, selector: '', choices: ['a'] })).toBe(
+      false,
+    );
+    expect(
+      isRelayRpcRequest({
+        op: 'selectOptions',
+        tabId: 1,
+        selector: '#city',
+        choices: [{ label: 'a', value: 'b' }],
+      }),
+    ).toBe(false);
+    expect(isRelayRpcRequest({ op: 'pageShot', url: 'https://example.com' })).toBe(true);
+    expect(isRelayRpcRequest({ op: 'pageShot', url: '' })).toBe(false);
+    expect(
+      isRelayRpcRequest({ op: 'pageShot', url: 'https://x', viewport: { width: 0, height: 10 } }),
+    ).toBe(false);
+    expect(
       isExtensionHello({
         t: 'hello',
         userAgent: 'chrome',

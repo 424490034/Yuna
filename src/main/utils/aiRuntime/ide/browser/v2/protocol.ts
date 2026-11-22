@@ -1,6 +1,8 @@
 // info Browser Relay v2 协议契约：扩展、原生消息主机与 relay 之间的消息形状与帧编解码
 // info 本文件不依赖 Electron 与浏览器环境，主进程、扩展与单测共用同一份协议定义
 
+import { isSelectOptionInput, type SelectOptionInput } from './selectOptions';
+
 /** 扩展 side panel 能力协议版本 */
 export const PANEL_PROTOCOL_VERSION = 1;
 
@@ -69,7 +71,9 @@ export type RelayRpcRequest =
   | { op: 'group'; tabIds: number[]; title: string; color: string }
   | { op: 'ungroup'; tabIds: number[] }
   | { op: 'findDownload'; guid: string }
-  | { op: 'overlay'; tabId: number; action: OverlayAction };
+  | { op: 'overlay'; tabId: number; action: OverlayAction }
+  | { op: 'selectOptions'; tabId: number; selector: string; choices: SelectOptionInput[] }
+  | { op: 'pageShot'; url: string; viewport?: { width: number; height: number }; timeoutMs?: number };
 
 /** overlay 生命周期动作 */
 export type OverlayAction = 'mount' | 'unmount' | 'hide' | 'show';
@@ -218,6 +222,11 @@ function readRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
+/** 判断是否为正整数 */
+function isPositiveInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
 /** 判断是否为合法 relay RPC 请求 */
 export function isRelayRpcRequest(value: unknown): value is RelayRpcRequest {
   const record = readRecord(value);
@@ -262,6 +271,25 @@ export function isRelayRpcRequest(value: unknown): value is RelayRpcRequest {
           record.action === 'hide' ||
           record.action === 'show')
       );
+    case 'selectOptions':
+      return (
+        typeof record.tabId === 'number' &&
+        Number.isInteger(record.tabId) &&
+        typeof record.selector === 'string' &&
+        record.selector.length > 0 &&
+        Array.isArray(record.choices) &&
+        record.choices.every(isSelectOptionInput)
+      );
+    case 'pageShot': {
+      if (typeof record.url !== 'string' || record.url.length === 0) {
+        return false;
+      }
+      if (record.viewport === undefined) {
+        return true;
+      }
+      const viewport = readRecord(record.viewport);
+      return Boolean(viewport) && isPositiveInteger(viewport?.width) && isPositiveInteger(viewport?.height);
+    }
     default:
       return false;
   }
