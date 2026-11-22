@@ -1,0 +1,156 @@
+/** 归档会话检索弹窗：加载、空态、错误、命中片段与跳转 */
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import React from 'react';
+
+import { I18nProvider } from '../../../i18n';
+import { ArchiveSearchModal } from '../ArchiveSearchModal';
+
+/** 检索请求替身 */
+const mockRun = jest.fn();
+
+jest.mock('../../../apis/archiveSearch', () => ({
+  useArchiveSearch: () => ({ run: mockRun }),
+}));
+
+/** 渲染弹窗 */
+function renderModal(props?: {
+  onClose?: () => void;
+  onSelectThread?: (threadId: string, workspaceKey: string) => void;
+}) {
+  const onClose = props?.onClose ?? jest.fn();
+  const onSelectThread = props?.onSelectThread ?? jest.fn();
+  render(
+    <I18nProvider>
+      <ArchiveSearchModal open onClose={onClose} onSelectThread={onSelectThread} />
+    </I18nProvider>,
+  );
+  return { onClose, onSelectThread };
+}
+
+/** 打开前提供弹层挂载根 */
+function ensureRoot(): void {
+  if (!document.getElementById('root')) {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+  }
+}
+
+describe('ArchiveSearchModal', () => {
+  beforeEach(() => {
+    mockRun.mockReset();
+    ensureRoot();
+  });
+
+  it('初始展示引导文案且搜索按钮在空词时禁用', () => {
+    renderModal();
+    expect(screen.getByText('输入关键词后按回车或点击搜索，检索全部归档会话。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '搜索' })).toBeDisabled();
+  });
+
+  it('检索命中展示标题与片段并可跳转会话', async () => {
+    mockRun.mockResolvedValue({
+      records: [
+        {
+          threadId: 't1',
+          file: 'D:\\sessions\\ws-a\\t1.jsonl',
+          workspaceKey: 'ws-a',
+          title: '发布记录',
+          createdAt: 1,
+          updatedAt: 2,
+          messages: 3,
+          matches: [
+            { source: 'title', text: '发布记录', at: null },
+            { source: 'user', text: '请检查 release checklist', at: 10 },
+          ],
+        },
+      ],
+      text: '',
+      caughtUp: true,
+    });
+    const { onSelectThread, onClose } = renderModal();
+
+    fireEvent.change(screen.getByLabelText('输入标题或消息关键词'), {
+      target: { value: 'release' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+
+    expect(await screen.findByText('发布记录')).toBeInTheDocument();
+    expect(screen.getByText('请检查 release checklist')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockRun).toHaveBeenCalledWith({ query: 'release' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /发布记录/ }));
+    expect(onSelectThread).toHaveBeenCalledWith('t1', 'ws-a');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('检索进行中展示加载态', async () => {
+    let resolveRun: (value: unknown) => void = () => undefined;
+    mockRun.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRun = resolve;
+      }),
+    );
+    renderModal();
+    fireEvent.change(screen.getByLabelText('输入标题或消息关键词'), {
+      target: { value: 'pending' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    expect(await screen.findByText('正在检索归档会话…')).toBeInTheDocument();
+    resolveRun({ records: [], text: '', caughtUp: true });
+    await waitFor(() =>
+      expect(screen.queryByText('正在检索归档会话…')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('无命中展示空态', async () => {
+    mockRun.mockResolvedValue({ records: [], text: '', caughtUp: true });
+    renderModal();
+    fireEvent.change(screen.getByLabelText('输入标题或消息关键词'), {
+      target: { value: 'missing' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    expect(await screen.findByText('没有匹配的归档会话。')).toBeInTheDocument();
+  });
+
+  it('检索失败展示错误', async () => {
+    mockRun.mockRejectedValue(new Error('索引不可用'));
+    renderModal();
+    fireEvent.change(screen.getByLabelText('输入标题或消息关键词'), {
+      target: { value: 'boom' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('索引不可用');
+  });
+
+  it('索引未追平时展示提示', async () => {
+    mockRun.mockResolvedValue({
+      records: [
+        {
+          threadId: 't1',
+          file: 'f',
+          workspaceKey: 'ws-a',
+          title: 'T',
+          createdAt: 1,
+          updatedAt: 2,
+          messages: 1,
+          matches: [],
+        },
+      ],
+      text: '',
+      caughtUp: false,
+    });
+    renderModal();
+    fireEvent.change(screen.getByLabelText('输入标题或消息关键词'), {
+      target: { value: 'term' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
+    expect(
+      await screen.findByText('索引正在追赶：最近会话的消息可能尚未收录。'),
+    ).toBeInTheDocument();
+  });
+});
