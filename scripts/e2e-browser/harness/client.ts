@@ -12,10 +12,7 @@ export interface ReadyInfo {
 }
 
 // info ready.json 固定路径（与 src/main/utils/debugReady.ts 约定一致）
-const READY_FILE = path.resolve(
-  process.cwd(),
-  'node_modules/.cache/yuna-debug/ready.json',
-);
+const READY_FILE = path.resolve(process.cwd(), 'node_modules/.cache/yuna-debug/ready.json');
 
 // info 轮询等待应用就绪并返回端口信息
 export async function waitForAppReady(timeoutMs = 180000): Promise<ReadyInfo> {
@@ -59,9 +56,7 @@ export async function postApi<T>(
   });
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(
-      `POST ${urlPath} 失败 ${res.status}: ${text.slice(0, 300)}`,
-    );
+    throw new Error(`POST ${urlPath} 失败 ${res.status}: ${text.slice(0, 300)}`);
   }
   try {
     return JSON.parse(text) as T;
@@ -72,10 +67,7 @@ export async function postApi<T>(
 }
 
 // info GET json 到 nodeServer
-export async function getApi<T>(
-  servePort: number,
-  urlPath: string,
-): Promise<T> {
+export async function getApi<T>(servePort: number, urlPath: string): Promise<T> {
   const res = await fetch(`http://127.0.0.1:${servePort}/api${urlPath}`, {
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -97,10 +89,7 @@ export interface EdgeSettingsDTO {
 }
 
 // info 更新 Edge Electron 设置（handler 从 requestBody.body.data 取补丁）
-export async function updateSettings(
-  servePort: number,
-  patch: Partial<EdgeSettingsDTO>,
-): Promise<void> {
+export async function updateSettings(servePort: number, patch: Partial<EdgeSettingsDTO>): Promise<void> {
   await postApi(servePort, '/edge/electron/settings/update', { data: patch });
 }
 
@@ -145,25 +134,15 @@ export interface ProviderSnapshotResult {
 }
 
 // info 拉取 Provider 账户快照
-export async function listProviderAccounts(
-  servePort: number,
-): Promise<ProviderSnapshotResult> {
+export async function listProviderAccounts(servePort: number): Promise<ProviderSnapshotResult> {
   const result = await getApi<{
     success?: boolean;
-    data?: {
-      accounts?: ProviderAccountLite[];
-      statuses?: Array<{ id?: string; hasKey?: boolean }>;
-    };
+    data?: { accounts?: ProviderAccountLite[]; statuses?: Array<{ id?: string; hasKey?: boolean }> };
   }>(servePort, '/openclaw/provider-accounts/snapshot');
   if (result?.data?.accounts) {
-    return {
-      accounts: result.data.accounts,
-      statuses: result.data.statuses ?? [],
-    };
+    return { accounts: result.data.accounts, statuses: result.data.statuses ?? [] };
   }
-  throw new Error(
-    `provider-accounts/snapshot 返回异常: ${JSON.stringify(result).slice(0, 300)}`,
-  );
+  throw new Error(`provider-accounts/snapshot 返回异常: ${JSON.stringify(result).slice(0, 300)}`);
 }
 
 // ---------- IDE Yuna 对话 RPC ----------
@@ -176,12 +155,9 @@ export async function ideRpc<T>(
   yunaWinId: string,
 ): Promise<T & { ok?: boolean; error?: string }> {
   const result = await postApi<
-    | ({ ok?: boolean; error?: string } & T)
-    | { data?: { ok?: boolean; error?: string } & T }
+    ({ ok?: boolean; error?: string } & T) | { data?: { ok?: boolean; error?: string } & T }
   >(servePort, '/ide/chat/rpc', { action, args, yunaWinId });
-  const payload = (
-    'data' in result && result.data ? result.data : result
-  ) as T & {
+  const payload = ('data' in result && result.data ? result.data : result) as T & {
     ok?: boolean;
     error?: string;
   };
@@ -233,10 +209,7 @@ export async function configureMockIdeModel(
 // ---------- 会话与对话 ----------
 
 // info 新建 Edge AI 会话，返回 conversationId
-export async function createAiSession(
-  servePort: number,
-  title?: string,
-): Promise<string> {
+export async function createAiSession(servePort: number, title?: string): Promise<string> {
   const result = await postApi<{ data?: { session?: { id?: string } } }>(
     servePort,
     '/edge/ai/sessions/create',
@@ -244,9 +217,7 @@ export async function createAiSession(
   );
   const id = result?.data?.session?.id;
   if (!id) {
-    throw new Error(
-      `sessions/create 未返回会话 ID: ${JSON.stringify(result).slice(0, 300)}`,
-    );
+    throw new Error(`sessions/create 未返回会话 ID: ${JSON.stringify(result).slice(0, 300)}`);
   }
   return id;
 }
@@ -268,15 +239,9 @@ export async function chatStream(
     tabId?: string;
   },
 ): Promise<{ topicId: string }> {
-  const result = await postApi<StreamChatResult>(
-    servePort,
-    '/edge/ai/chat/stream',
-    params,
-  );
+  const result = await postApi<StreamChatResult>(servePort, '/edge/ai/chat/stream', params);
   if (!result?.data?.topicId) {
-    throw new Error(
-      `chat/stream 未返回 topicId: ${JSON.stringify(result).slice(0, 300)}`,
-    );
+    throw new Error(`chat/stream 未返回 topicId: ${JSON.stringify(result).slice(0, 300)}`);
   }
   return { topicId: result.data.topicId };
 }
@@ -297,10 +262,7 @@ export interface TopicSnapshot {
 }
 
 // info 查询话题快照
-export async function inspectTopic(
-  servePort: number,
-  topicId: string,
-): Promise<TopicSnapshot | null> {
+export async function inspectTopic(servePort: number, topicId: string): Promise<TopicSnapshot | null> {
   const result = await postApi<{ data?: { snapshot?: TopicSnapshot | null } }>(
     servePort,
     '/edge/ai/chat/inspect',
@@ -319,13 +281,10 @@ export async function waitChatDone(
   let last: TopicSnapshot | null = null;
   while (Date.now() < deadline) {
     last = await inspectTopic(servePort, topicId);
-    if (last && (last.status === 'done' || last.status === 'error'))
-      return last;
+    if (last && (last.status === 'done' || last.status === 'error')) return last;
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error(
-    `对话超时未完成: topic=${topicId}, lastStatus=${last?.status ?? 'unknown'}`,
-  );
+  throw new Error(`对话超时未完成: topic=${topicId}, lastStatus=${last?.status ?? 'unknown'}`);
 }
 
 // ---------- 会话查询 ----------
@@ -361,23 +320,13 @@ export interface SessionDetail {
 }
 
 // info 获取会话详情（含持久化消息；nodeServer 路由统一 POST，响应包裹在 data 字段内）
-export async function getSessionDetail(
-  servePort: number,
-  conversationId: string,
-): Promise<SessionDetail> {
-  const result = await postApi<{ data?: SessionDetail }>(
-    servePort,
-    '/edge/ai/sessions/get',
-    { conversationId },
-  );
+export async function getSessionDetail(servePort: number, conversationId: string): Promise<SessionDetail> {
+  const result = await postApi<{ data?: SessionDetail }>(servePort, '/edge/ai/sessions/get', { conversationId });
   return result?.data ?? { meta: null, messages: null };
 }
 
 // info 清空会话
-export async function clearSession(
-  servePort: number,
-  conversationId: string,
-): Promise<void> {
+export async function clearSession(servePort: number, conversationId: string): Promise<void> {
   await postApi(servePort, '/edge/ai/sessions/clear', { conversationId });
 }
 
@@ -398,13 +347,11 @@ export async function getYunaThreadMessages(
   servePort: number,
   threadId: string,
 ): Promise<YunaChatMessageLite[]> {
-  const result = await postApi<{
-    ok?: boolean;
-    messages?: YunaChatMessageLite[];
-  }>(servePort, '/ide/chat/rpc', {
-    action: 'threads:messages',
-    args: [threadId],
-  });
+  const result = await postApi<{ ok?: boolean; messages?: YunaChatMessageLite[] }>(
+    servePort,
+    '/ide/chat/rpc',
+    { action: 'threads:messages', args: [threadId] },
+  );
   return result?.messages ?? [];
 }
 
