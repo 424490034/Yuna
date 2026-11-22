@@ -246,6 +246,15 @@ export async function stopUnit(
 	entry.tunnels.clear();
 	const runtime = entry.moduleRuntime;
 	if (runtime?.unit) {
+		// 换届时保留模块快照，普通停止清空，避免下次重启复活已停止单位
+		let preserved: unknown;
+		if (reason === 'daemon re-exec') {
+			try {
+				preserved = runtime.unit.snapshot?.();
+			} catch {
+				preserved = undefined;
+			}
+		}
 		if (flush) {
 			try {
 				await runtime.unit.flush?.();
@@ -259,6 +268,7 @@ export async function stopUnit(
 			host.log(`module stop failed: ${errorMessage(error)}`);
 		}
 		runtime.unit = undefined;
+		runtime.state = preserved;
 	}
 	if (entry.procRuntime) await entry.procRuntime.stop(timeoutMs, reason);
 	if (!isTerminalState(entry.snapshot.state)) {

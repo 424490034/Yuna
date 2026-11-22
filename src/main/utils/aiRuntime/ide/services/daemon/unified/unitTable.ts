@@ -634,11 +634,13 @@ export class UnitTable implements LifecycleHost {
 
 	/** 持久化 */
 	persist(entry: UnitEntry): void {
-		let moduleState: unknown;
+		const runtime = entry.moduleRuntime;
+		let moduleState: unknown = runtime?.state;
 		try {
-			moduleState = entry.moduleRuntime?.unit?.snapshot?.();
+			const liveState = runtime?.unit?.snapshot?.();
+			if (liveState !== undefined) moduleState = liveState;
 		} catch {
-			moduleState = undefined;
+			moduleState = runtime?.state;
 		}
 		const stored: StoredUnit = {
 			snapshot: copyUnitSnapshot(entry.snapshot),
