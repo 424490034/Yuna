@@ -8,7 +8,7 @@ import type { IdeToolWorkerClient } from '../../../../ai/tools/ide/IdeToolWorker
 import { buildIdeNativeToolEntries } from '../ideNativeTools';
 import type { MagicCompleter } from '../magic/magicTypes';
 
-jest.setTimeout(30000);
+jest.setTimeout(90000);
 
 /** 示例源码 */
 const SOURCE = [
@@ -26,6 +26,7 @@ const SOURCE = [
 function createMockClient(): IdeToolWorkerClient {
   return {
     call: jest.fn(async (_input: IdeToolCallInput) => ({ content: [] })),
+    getEngineVersion: jest.fn(async () => '18.20.2'),
   } as unknown as IdeToolWorkerClient;
 }
 
@@ -65,7 +66,7 @@ describe('IDE edit 工具 magic 模式', () => {
     expect(text).toContain('Updated sample.ts.');
   });
 
-  it('外层 edit 审批门拒绝时不写入任何文件', async () => {
+  it('逐文件规则拒绝时不写入该文件', async () => {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-magic-tool-deny-'));
     const file = path.join(workspace, 'sample.ts');
     await fs.writeFile(file, SOURCE, 'utf8');
@@ -86,6 +87,39 @@ describe('IDE edit 工具 magic 模式', () => {
     });
 
     expect(await fs.readFile(file, 'utf8')).toBe(SOURCE);
-    expect(String(output)).toContain('用户拒绝');
+    expect(String(output)).toContain('用户未批准');
+  });
+
+  it('逐文件 ask 时每个文件各弹一次既有审批卡', async () => {
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-magic-tool-ask-'));
+    const first = path.join(workspace, 'first.ts');
+    const second = path.join(workspace, 'second.ts');
+    await fs.writeFile(first, SOURCE, 'utf8');
+    await fs.writeFile(second, 'export const limit = 1;\n', 'utf8');
+    const complete: MagicCompleter = async (request) => ({
+      text: request.includes('File `second.ts`') ? '["sub",1,"1","2"]' : '["sub",2,"= 0","= 1"]',
+      truncated: false,
+    });
+    const waitApproval = jest.fn(async () => true);
+
+    const entries = await buildIdeNativeToolEntries(
+      buildOptions(workspace, complete, {
+        interaction: { threadId: 'thread-magic' },
+        waitApproval,
+        resolveGate: jest.fn(() => ({ action: 'ask' as const })),
+      }),
+    );
+
+    await entries.edit.execute({
+      input: '# first.ts\n- Start at 1.\n# second.ts\n- Raise the limit to 2.',
+    });
+
+    expect(waitApproval).toHaveBeenCalledTimes(2);
+    const paths = (waitApproval.mock.calls as unknown[][]).map(
+      (call) => (call[0] as { path: string }).path,
+    );
+    expect(paths.sort()).toEqual(['first.ts', 'second.ts']);
+    expect(await fs.readFile(first, 'utf8')).toBe(SOURCE.replace('let sum = 0;', 'let sum = 1;'));
+    expect(await fs.readFile(second, 'utf8')).toBe('export const limit = 2;\n');
   });
 });

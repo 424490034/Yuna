@@ -108,7 +108,9 @@ import { describeApprovalFolderTargetDetail } from './approvalSummaryCore';
 import type { ToolLoadMode } from './ideToolLoadModeCore';
 // info magic 编辑：自然语言逐文件段落 → 辅助模型逐行操作 → 真实文件原子替换
 import { runMagicEditPayload } from './magic/magicEditToolRuntime';
-import type { MagicCompleter } from './magic/magicTypes';
+import { createMagicSectionApprover } from './magic/magicApprovalCore';
+import type { MagicSection } from './magic/magicSectionsCore';
+import type { MagicCompleter, MagicNativeRunner } from './magic/magicTypes';
 
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
@@ -159,8 +161,8 @@ export interface IdeMagicEditOptions {
   contextWindow?: number;
   /** magic 专用可写额外根 */
   writableExtraRoots?: string[];
-  /** 逐文件审批（缺省视为外层 edit 审批门已通过） */
-  approve?: (section: { path: string; change: string }) => Promise<boolean>;
+  /** 逐文件审批（缺省时由 IDE 工具装配层接入现有审批卡；absolute 为受控路径） */
+  approve?: (section: MagicSection, absolutePath: string) => Promise<boolean>;
   /** 语法校验覆盖 */
   parses?: (code: string, path: string) => Promise<boolean>;
 }
@@ -491,16 +493,73 @@ const MAGIC_EDIT_DESCRIPTION =
   'Edit one or more files from a described change. Put one `# path` section per file followed by the changes in words; an auxiliary model turns each section into line operations and applies them atomically per file.';
 
 /**
+ * 构造 magic 逐文件审批器：复用现有写类权限门与审批卡，仅在有交互 UI 时启用。
+ * @param options IDE 工具构建选项
+ * @returns 逐文件审批函数（无交互时缺省）
+ */
+function createMagicEditApprover(
+  options: IdeNativeToolOptions,
+): ((section: MagicSection, absolutePath: string) => Promise<boolean>) | undefined {
+  const interaction = options.interaction;
+  const resolveGate = options.resolveGate;
+  if (interaction === undefined || resolveGate === undefined) {
+    return undefined;
+  }
+  const interactionContext = interaction as IdeInteractionContext;
+  const approve = createMagicSectionApprover({
+    resolveGate: (toolName, args) => resolveGate(interactionContext, toolName, args),
+    waitApproval: async (request) =>
+      await options.waitApproval({
+        threadId: interaction.threadId ?? options.threadId ?? '',
+        signal: interaction.signal ?? NEVER_ABORTED_SIGNAL,
+        emit: options.emitApproval,
+        toolName: request.toolName,
+        path: request.path,
+        detail: request.detail,
+        args: request.args,
+      }),
+    approvalKeyForPath: approvalKeyForFilePath,
+    consumeResume: () => options.consumeResume?.(interactionContext),
+    onReject: () => interactionContext.notifyUserRejection?.(),
+  });
+  return async (section, absolutePath) =>
+    await approve({
+      section,
+      absolutePath,
+      relativePath: toRelativePath(absolutePath, options.workspaceRoot),
+    });
+}
+
+/**
+ * 探测 worker 引擎版本（原生 magic 能力判定输入）。
+ * @param options IDE 工具构建选项
+ * @returns 版本或探测失败原因
+ */
+async function probeMagicWorkerEngine(
+  options: IdeNativeToolOptions,
+): Promise<{ engineVersion?: string; probeError?: string }> {
+  try {
+    const client = options.client ?? getIdeToolWorkerClient();
+    const version = await client.getEngineVersion();
+    return version.trim() !== '' ? { engineVersion: version } : {};
+  } catch (error) {
+    return { probeError: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * 执行 magic 编辑并整理为与 worker edit 结果兼容的形状。
  * @param input 模型载荷
  * @param magic magic 运行选项
  * @param options IDE 工具构建选项
+ * @param nativeRunner worker 原生 magic 入口（缺省仅本地完成器）
  * @returns worker 形状结果（content/details/isError）
  */
 async function executeMagicEdit(
   input: string,
   magic: IdeMagicEditOptions,
   options: IdeNativeToolOptions,
+  nativeRunner?: MagicNativeRunner,
 ): Promise<unknown> {
   if (input.trim() === '') {
     return {
@@ -515,14 +574,19 @@ async function executeMagicEdit(
     };
   }
   try {
+    const workerProbe = nativeRunner !== undefined ? await probeMagicWorkerEngine(options) : {};
+    const approve = magic.approve ?? createMagicEditApprover(options);
     const result = await runMagicEditPayload(input, {
       workspaceRoot: options.workspaceRoot,
       complete: magic.complete,
       modelName: magic.modelName,
       ...(magic.contextWindow !== undefined ? { contextWindow: magic.contextWindow } : {}),
       ...(options.interaction?.signal !== undefined ? { signal: options.interaction.signal } : {}),
-      ...(magic.approve !== undefined ? { approve: magic.approve } : {}),
+      ...(approve !== undefined ? { approve } : {}),
       ...(magic.parses !== undefined ? { parses: magic.parses } : {}),
+      ...(nativeRunner !== undefined
+        ? { worker: { ...workerProbe, runNative: nativeRunner } }
+        : {}),
       writableExtraRoots: [
         ...(magic.writableExtraRoots ?? []),
         ...(options.writableExtraRoots ?? []),
@@ -1032,7 +1096,8 @@ function buildIdeNativeTool(
         }
       }
       // info 写类工具审批门：gate key 沿用 write_file/edit_file（权限规则存量兼容）
-      if (isMutating && options.interaction && options.resolveGate) {
+      // info magic 模式无单一目标路径，审批改由逐文件审批器承担，避免空路径审批卡
+      if (isMutating && !magic && options.interaction && options.resolveGate) {
         // info 审批门 key 映射：edit→edit_file / write→write_file / bash→run_command（复用存量权限规则）
         const gateKey = IDE_TOOL_GATE_KEY[proxyTool.name] ?? 'write_file';
         // info bash：命令正文必须进入门（三档策略/命令内容规则/审批卡展示）；此前仅传 path 致 shell 策略被跳过
@@ -1235,10 +1300,27 @@ function buildIdeNativeTool(
       };
       // info 执行态分档挂点：IDE call 帧经 requestContext.modelId 读活跃模型（IDE 无全局轮次上下文，就地注入）
       let result: unknown;
+      // info magic 原生入口：能力探测通过后把单文件段落交给 worker edit 原生 magic
+      const nativeMagicRunner: MagicNativeRunner | undefined = magic
+        ? async (nativeInput, signal) =>
+            await runWithRequestContext<unknown>(
+              { modelId: options.model, conversationId: options.threadId },
+              async () =>
+                await proxyTool.executeWithContext?.(
+                  { input: nativeInput },
+                  signal !== undefined ? { ...context, signal } : context,
+                ),
+            )
+        : undefined;
       try {
-        // info magic 模式：本地编排逐文件编辑（真实文件、逐文件失败汇总），不再进入 worker 原管道
+        // info magic 模式：优先 worker 原生 magic，能力不可用时回退本地完成器
         result = magic
-          ? await executeMagicEdit(typeof params.input === 'string' ? params.input : '', magic, options)
+          ? await executeMagicEdit(
+              typeof params.input === 'string' ? params.input : '',
+              magic,
+              options,
+              nativeMagicRunner,
+            )
           : await runWithRequestContext<unknown>(
               { modelId: options.model, conversationId: options.threadId },
               async () => await proxyTool.executeWithContext?.(params, context),
@@ -1320,13 +1402,16 @@ function buildIdeNativeTool(
       // info 并追加 hashline 范围告警（body 漏写保留行 / Markdown 跨结构边界），不阻断写入
       if (!resultShaped?.isError && proxyTool.name === 'edit') {
         text = appendEditResultDiff(text, result);
-        const editWarnings = buildHashlineEditWarnings({
-          input: typeof params.input === 'string' ? params.input : '',
-          filePath: relPath ?? abs ?? '',
-          preText: editPreText,
-        });
-        if (editWarnings.length > 0) {
-          text += `\n\n${editWarnings.join('\n')}`;
+        // info magic 载荷不是 hashline 微语言，跳过 hashline 范围告警避免误报
+        if (!magic) {
+          const editWarnings = buildHashlineEditWarnings({
+            input: typeof params.input === 'string' ? params.input : '',
+            filePath: relPath ?? abs ?? '',
+            preText: editPreText,
+          });
+          if (editWarnings.length > 0) {
+            text += `\n\n${editWarnings.join('\n')}`;
+          }
         }
       }
       // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示

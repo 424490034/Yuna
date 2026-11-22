@@ -170,6 +170,122 @@ describe('runMagicEditPayload 多文件编排', () => {
   });
 });
 
+describe('runMagicEditPayload 原生 magic 与回退', () => {
+  it('worker 版本满足门槛时走原生 magic，不调用本地完成器', async () => {
+    const workspace = await makeWorkspace();
+    const file = path.join(workspace, 'sample.ts');
+    await fsp.writeFile(file, SOURCE, 'utf8');
+    let localCalls = 0;
+    const complete: MagicCompleter = async () => {
+      localCalls += 1;
+      return { text: '["sub",7,"sum;","sum + 1;"]', truncated: false };
+    };
+    const runNative = async (input: string): Promise<unknown> => {
+      expect(input).toContain('# sample.ts');
+      const after = SOURCE.replace('return sum;', 'return sum + 1;');
+      await fsp.writeFile(file, after, 'utf8');
+      return {
+        content: [{ type: 'text', text: 'Updated sample.ts.' }],
+        details: {
+          diff: `+${'return sum + 1;'}`,
+          perFileResults: [{ path: 'sample.ts', diff: 'return sum + 1;' }],
+        },
+      };
+    };
+
+    const result = await runMagicEditPayload('# sample.ts\n- Return sum + 1.', {
+      workspaceRoot: workspace,
+      complete,
+      modelName: 'test-model',
+      worker: { engineVersion: '19.1.0', runNative },
+    });
+
+    expect(localCalls).toBe(0);
+    expect(result.details.runtime?.mode).toBe('native');
+    expect(result.details.diff).toContain('return sum + 1;');
+    expect(await fsp.readFile(file, 'utf8')).toBe(SOURCE.replace('return sum;', 'return sum + 1;'));
+  });
+
+  it('worker 版本过低时回退本地完成器并写明原因', async () => {
+    const workspace = await makeWorkspace();
+    const file = path.join(workspace, 'sample.ts');
+    await fsp.writeFile(file, SOURCE, 'utf8');
+    let nativeCalls = 0;
+    const { complete } = scriptedCompleter(() => '["sub",7,"sum;","sum + 1;"]');
+
+    const result = await runMagicEditPayload('# sample.ts\n- Return sum + 1.', {
+      workspaceRoot: workspace,
+      complete,
+      modelName: 'test-model',
+      worker: {
+        engineVersion: '18.20.2',
+        runNative: async () => {
+          nativeCalls += 1;
+          throw new Error('不应调用原生入口');
+        },
+      },
+    });
+
+    expect(nativeCalls).toBe(0);
+    expect(result.details.runtime?.mode).toBe('local');
+    expect(result.details.runtime?.reason).toContain('18.20.2');
+    expect(result.content.map((part) => part.text).join('\n')).toContain('[magic]');
+    expect(await fsp.readFile(file, 'utf8')).toBe(SOURCE.replace('return sum;', 'return sum + 1;'));
+  });
+
+  it('原生入口失败时仅该文件回退本地完成器并记录原因', async () => {
+    const workspace = await makeWorkspace();
+    const file = path.join(workspace, 'sample.ts');
+    await fsp.writeFile(file, SOURCE, 'utf8');
+    const { complete, requests } = scriptedCompleter(() => '["sub",7,"sum;","sum + 1;"]');
+
+    const result = await runMagicEditPayload('# sample.ts\n- Return sum + 1.', {
+      workspaceRoot: workspace,
+      complete,
+      modelName: 'test-model',
+      worker: {
+        engineVersion: '19.1.0',
+        runNative: async () => {
+          throw new Error('`edit.mode: magic` needs a model');
+        },
+      },
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(result.details.runtime?.mode).toBe('native');
+    expect(result.details.runtime?.fallbacks?.[0]).toContain('needs a model');
+    expect(result.details.perFileResults[0].isError).toBeUndefined();
+    expect(await fsp.readFile(file, 'utf8')).toBe(SOURCE.replace('return sum;', 'return sum + 1;'));
+  });
+
+  it('原生失败且本地回退失败时逐文件汇总两侧原因', async () => {
+    const workspace = await makeWorkspace();
+    const file = path.join(workspace, 'sample.ts');
+    await fsp.writeFile(file, SOURCE, 'utf8');
+    const failing: MagicCompleter = async () => {
+      throw new Error('本地模型不可用');
+    };
+
+    const result = await runMagicEditPayload('# sample.ts\n- Return sum + 1.', {
+      workspaceRoot: workspace,
+      complete: failing,
+      modelName: 'test-model',
+      worker: {
+        engineVersion: '19.1.0',
+        runNative: async () => {
+          throw new Error('原生模型未配置');
+        },
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.details.perFileResults[0].isError).toBe(true);
+    expect(result.details.perFileResults[0].errorText).toContain('原生模型未配置');
+    expect(result.details.perFileResults[0].errorText).toContain('本地模型不可用');
+    expect(await fsp.readFile(file, 'utf8')).toBe(SOURCE);
+  });
+});
+
 describe('runMagicEditPayload 边界', () => {
   it('模型作答期间文件被外部修改时拒绝应用', async () => {
     const workspace = await makeWorkspace();

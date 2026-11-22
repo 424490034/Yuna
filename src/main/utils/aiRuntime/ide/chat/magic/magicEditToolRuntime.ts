@@ -12,8 +12,11 @@ import { createTwoFilesPatch } from 'diff';
 
 import { isPathInsideRoot } from '../workspaceToolsCore';
 import { runMagicEdit } from './magicApplyCore';
+import { runNativeMagicSections } from './magicNativeRuntime';
+import { parseMagicInput, type MagicSection } from './magicSectionsCore';
 import { detectMagicLineEnding, normalizeMagicToLF, restoreMagicLineEndings, stripMagicBom } from './magicTextCore';
-import { MagicEditError, type MagicApplyOutcome, type MagicCompleter, type MagicReplaceEdit, type MagicToolResult } from './magicTypes';
+import { MagicEditError, type MagicApplyOutcome, type MagicCompleter, type MagicReplaceEdit, type MagicToolResult, type MagicWorkerRuntime } from './magicTypes';
+import { resolveMagicWorkerCapability } from './magicWorkerCapabilityCore';
 
 /** 非本地 URL 形态（magic 只改真实文件） */
 const REMOTE_URL = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
@@ -32,10 +35,12 @@ export interface MagicEditToolRuntimeOptions {
   signal?: AbortSignal;
   /** 可写额外根（多根工作区） */
   writableExtraRoots?: string[];
-  /** 逐文件审批（外层审批门已通过时通常缺省） */
-  approve?: (section: { path: string; change: string }) => Promise<boolean>;
+  /** 逐文件审批（absolute 为校验后的受控路径；缺省视为已批准） */
+  approve?: (section: MagicSection, absolutePath: string) => Promise<boolean>;
   /** 语法校验覆盖 */
   parses?: (code: string, path: string) => Promise<boolean>;
+  /** worker 原生 magic 探测与执行入口（缺省直接走本地完成器） */
+  worker?: MagicWorkerRuntime;
 }
 
 /**
@@ -139,24 +144,84 @@ export async function runMagicEditPayload(
   input: string,
   runtime: MagicEditToolRuntimeOptions,
 ): Promise<MagicToolResult> {
-  return runMagicEdit({
-    input,
-    complete: runtime.complete,
-    modelName: runtime.modelName,
-    resolvePath: async (target) => resolveTargetPath(target, runtime),
-    io: {
-      read: async (absolute) => fs.readFile(absolute, 'utf8'),
-      apply: async (absolute, edit, rawSnapshot) =>
-        applyExactReplace({
-          absolute,
-          displayPath: path.relative(runtime.workspaceRoot, absolute).replace(/\\/g, '/'),
-          edit,
-          rawSnapshot,
-        }),
-    },
-    ...(runtime.contextWindow !== undefined ? { contextWindow: runtime.contextWindow } : {}),
-    ...(runtime.signal !== undefined ? { signal: runtime.signal } : {}),
+  const resolvePath = async (target: string): Promise<string> => resolveTargetPath(target, runtime);
+  const runLocal = (
+    localInput: string,
+    approve: MagicEditToolRuntimeOptions['approve'],
+  ): Promise<MagicToolResult> =>
+    runMagicEdit({
+      input: localInput,
+      complete: runtime.complete,
+      modelName: runtime.modelName,
+      resolvePath,
+      io: {
+        read: async (absolute) => fs.readFile(absolute, 'utf8'),
+        apply: async (absolute, edit, rawSnapshot) =>
+          applyExactReplace({
+            absolute,
+            displayPath: path.relative(runtime.workspaceRoot, absolute).replace(/\\/g, '/'),
+            edit,
+            rawSnapshot,
+          }),
+      },
+      ...(runtime.contextWindow !== undefined ? { contextWindow: runtime.contextWindow } : {}),
+      ...(runtime.signal !== undefined ? { signal: runtime.signal } : {}),
+      ...(approve !== undefined ? { approve } : {}),
+      ...(runtime.parses !== undefined ? { parses: runtime.parses } : {}),
+    });
+  const local = (localInput: string): Promise<MagicToolResult> =>
+    runLocal(localInput, runtime.approve);
+
+  const worker = runtime.worker;
+  if (worker === undefined) {
+    return local(input);
+  }
+  const capability = resolveMagicWorkerCapability({
+    ...(worker.engineVersion !== undefined ? { engineVersion: worker.engineVersion } : {}),
+    ...(worker.probeError !== undefined ? { probeError: worker.probeError } : {}),
+    nativeRunnerAvailable: worker.runNative !== undefined,
+  });
+  if (capability.mode === 'local') {
+    const result = await local(input);
+    return {
+      ...result,
+      details: {
+        ...result.details,
+        runtime: {
+          mode: 'local',
+          reason: capability.reason,
+          ...(worker.engineVersion !== undefined ? { engineVersion: worker.engineVersion } : {}),
+        },
+      },
+      content: [
+        ...result.content,
+        { type: 'text', text: `[magic] ${capability.reason}` },
+      ],
+    };
+  }
+  if (worker.runNative === undefined) {
+    // 能力结论为 native 时必然存在执行入口，此分支仅作类型收口
+    const result = await local(input);
+    return {
+      ...result,
+      details: {
+        ...result.details,
+        runtime: {
+          mode: 'local',
+          reason: 'IDE worker 未提供原生 magic 执行入口，已回退本地 magic 完成器。',
+          ...(worker.engineVersion !== undefined ? { engineVersion: worker.engineVersion } : {}),
+        },
+      },
+    };
+  }
+  return runNativeMagicSections({
+    sections: parseMagicInput(input),
+    runNative: worker.runNative,
+    // info 原生失败时该文件已通过审批，本地回退不得二次弹卡
+    runLocal: (localInput) => runLocal(localInput, undefined),
+    resolvePath,
     ...(runtime.approve !== undefined ? { approve: runtime.approve } : {}),
-    ...(runtime.parses !== undefined ? { parses: runtime.parses } : {}),
+    ...(runtime.signal !== undefined ? { signal: runtime.signal } : {}),
+    ...(worker.engineVersion !== undefined ? { engineVersion: worker.engineVersion } : {}),
   });
 }
