@@ -1,4 +1,4 @@
-import { t } from '../../i18n';
+import { formatLocalizedDateTime, t } from '../../i18n';
 import type { BridgeBrowser, PairPhase } from '../../../../../../main/utils/downloadBridge/types';
 
 /**
@@ -43,7 +43,7 @@ export const pairPhaseText = (phase: PairPhase): string => {
  * @returns 本地时间文本
  */
 export const formatTime = (timestamp: number): string =>
-  new Date(timestamp).toLocaleString();
+  formatLocalizedDateTime(timestamp);
 
 /**
  * 计算剩余秒数

@@ -16,6 +16,88 @@ export interface ElectronProxyConfig {
   proxyBypassRules: string;
 }
 
+/** 拆分后的代理凭据 */
+export interface ProxyCredentialParts {
+  /** 不含 userinfo 的代理地址 */
+  url: string;
+  /** 用户名 */
+  user: string;
+  /** 密码 */
+  password: string;
+}
+
+/**
+ * 安全解码 URI 组件
+ * @param value 原始值
+ * @returns 解码值，非法编码时保留原文
+ */
+const safeDecode = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * 拆分代理地址中的认证信息
+ * @param proxyUrl 代理地址
+ * @returns 地址与凭据
+ */
+export const splitProxyCredentials = (
+  proxyUrl: string,
+): ProxyCredentialParts => {
+  if (!proxyUrl) {
+    return { url: '', user: '', password: '' };
+  }
+  try {
+    const parsed = new URL(proxyUrl);
+    if (!parsed.username && !parsed.password) {
+      return { url: proxyUrl, user: '', password: '' };
+    }
+    const user = safeDecode(parsed.username);
+    const password = safeDecode(parsed.password);
+    parsed.username = '';
+    parsed.password = '';
+    return {
+      url: parsed.toString().replace(/\/$/, ''),
+      user,
+      password,
+    };
+  } catch {
+    return { url: proxyUrl, user: '', password: '' };
+  }
+};
+
+/**
+ * 脱敏代理地址中的认证信息
+ * @param proxyUrl 代理地址
+ * @returns 可写日志的代理地址
+ */
+export const redactProxyUrl = (proxyUrl: string): string => {
+  if (!proxyUrl) {
+    return '';
+  }
+  try {
+    const parsed = new URL(proxyUrl);
+    if (parsed.username || parsed.password) {
+      parsed.username = '***';
+      parsed.password = '***';
+    }
+    return parsed.toString();
+  } catch {
+    return proxyUrl.replace(/\/\/[^/@\s]+@/, '//***:***@');
+  }
+};
+
+/**
+ * 脱敏文本中出现的代理认证信息
+ * @param text 原始文本
+ * @returns 脱敏文本
+ */
+export const maskProxyCredentialsInText = (text: string): string =>
+  text.replace(/([a-z][a-z\d+.-]*:\/\/)[^/\s@]+@/gi, '$1***:***@');
+
 /**
  * 判断字符是否包含控制字符
  * @param value 文本

@@ -17,6 +17,7 @@ import {
   StatusPill,
 } from '../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../styles/tokens';
+import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadColumn, DownloadTaskView } from '../types';
 import {
   buildGridTemplate,
@@ -26,6 +27,10 @@ import {
   getEtaText,
   getProgress,
 } from '../utils';
+import {
+  buildPluginOperationMenuItems,
+  parsePluginOperationKey,
+} from '../utils/pluginOperations';
 
 /** 任务类型图标 */
 const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
@@ -39,6 +44,7 @@ const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
 /** 行操作 */
 export type DownloadRowAction =
   | 'pause'
+  | 'force-pause'
   | 'resume'
   | 'retry'
   | 'retry-with-params'
@@ -50,7 +56,6 @@ export type DownloadRowAction =
   | 'copy-path'
   | 'copy-error'
   | 'details'
-  | 'remove-files'
   | 'move-top'
   | 'move-up'
   | 'move-down'
@@ -80,6 +85,14 @@ export interface DownloadRowProps {
   onToggle: () => void;
   /** 行操作 */
   onAction: (action: DownloadRowAction, task: DownloadTaskView) => void;
+  /** 可执行任务操作的插件 */
+  pluginOperations?: DownloadPluginDescriptor[];
+  /** 插件任务操作回调 */
+  onPluginOperation?: (
+    pluginId: string,
+    operationId: string,
+    task: DownloadTaskView,
+  ) => void;
 }
 
 /** 行根元素 */
@@ -92,8 +105,8 @@ const Row = styled.div<{
   display: grid;
   grid-template-columns: ${(props) => props.$template};
   align-items: center;
-  height: 36px;
-  padding: 0 4px;
+  height: ${DownloaderTheme.rowHeight};
+  padding: 0 6px;
   font-size: ${DownloaderTheme.fontSize.small};
   color: var(--dl-foreground);
   cursor: default;
@@ -117,7 +130,7 @@ const Row = styled.div<{
 /** 单元格 */
 const Cell = styled.div<{ $numeric?: boolean; $center?: boolean }>`
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 10px;
   overflow: hidden;
   font-variant-numeric: tabular-nums;
   text-align: ${(props) =>
@@ -125,11 +138,15 @@ const Cell = styled.div<{ $numeric?: boolean; $center?: boolean }>`
   white-space: nowrap;
 `;
 
-/** 名称单元格 */
+/** 名称单元格，横向滚动时固定在左侧 */
 const NameCell = styled(Cell)`
+  position: sticky;
+  left: 36px;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  background: inherit;
   font-weight: ${DownloaderTheme.fontWeight.medium};
 `;
 
@@ -161,22 +178,26 @@ const NameText = styled.span`
 const ProgressCell = styled(Cell)`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 `;
 
 /** 进度文本 */
 const ProgressText = styled.span`
-  min-width: 40px;
+  min-width: 44px;
   text-align: right;
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
 `;
 
-/** 复选框单元格 */
+/** 复选框单元格，横向滚动时固定在左侧 */
 const CheckCell = styled.div`
+  position: sticky;
+  left: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: inherit;
 `;
 
 /**
@@ -186,11 +207,13 @@ const CheckCell = styled.div`
  */
 export const buildMenuItems = (
   task: DownloadTaskView,
+  pluginOperations: DownloadPluginDescriptor[] = [],
 ): MenuProps['items'] => {
   const items: MenuProps['items'] = [];
 
   if (task.status === 'active') {
     items.push({ key: 'pause', label: t("Pause") });
+    items.push({ key: 'force-pause', label: t("Force pause") });
   }
   if (task.status === 'paused' || task.status === 'waiting') {
     items.push({ key: 'resume', label: t("Resume") });
@@ -252,13 +275,18 @@ export const buildMenuItems = (
       ? [{ key: 'copy-magnet', label: t("Copy magnet link") }]
       : []),
     { key: 'copy-path', label: t("Copy file path") },
-    ...(task.errorMessage
-      ? [{ key: 'copy-error', label: t("Copy error message") }]
+    ...(task.errorMessage ||
+    task.errorDiagnosis ||
+    (task.errorCode && task.errorCode !== '0')
+      ? [{ key: 'copy-error', label: t("Copy error report") }]
       : []),
     { key: 'details', label: t("View details") },
+  );
+  // 插件任务操作
+  items.push(...(buildPluginOperationMenuItems(task, pluginOperations) ?? []));
+  items.push(
     { type: 'divider' },
     { key: 'remove', label: t("Remove task"), danger: true },
-    { key: 'remove-files', label: t("Remove and delete files"), danger: true },
   );
 
   return items;
@@ -278,6 +306,8 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
   onClick,
   onToggle,
   onAction,
+  pluginOperations = [],
+  onPluginOperation,
 }: DownloadRowProps) => {
   const TypeIconComponent = TYPE_ICONS[task.type];
   const progress = getProgress(task);
@@ -285,9 +315,14 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
   // 菜单点击
   const handleMenuSelect = useCallback(
     (key: string) => {
+      const parsed = parsePluginOperationKey(key);
+      if (parsed) {
+        onPluginOperation?.(parsed.pluginId, parsed.operationId, task);
+        return;
+      }
       onAction(key as DownloadRowAction, task);
     },
-    [onAction, task],
+    [onAction, onPluginOperation, task],
   );
 
   // 复选框点击
@@ -310,8 +345,9 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           $pending={pending}
           onClick={onClick}
           data-pending={pending}
+          data-downloads-row
         >
-          <CheckCell onClick={handleToggle}>
+          <CheckCell onClick={handleToggle} data-frozen="select">
             <DownloaderCheckbox
               checked={selected}
               ariaLabel={t("Select task {0}", { "0": task.name })}
@@ -322,7 +358,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
             switch (column.id) {
               case 'name':
                 return (
-                  <NameCell key={column.id}>
+                  <NameCell key={column.id} data-frozen="name">
                     <TypeIcon>
                       <TypeIconComponent />
                     </TypeIcon>
@@ -352,13 +388,25 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
                 );
               case 'down':
                 return (
-                  <Cell key={column.id} $numeric>
+                  <Cell
+                    key={column.id}
+                    $numeric
+                    className={
+                      task.downloadSpeed > 0 ? 'dl-speed-value' : undefined
+                    }
+                  >
                     {formatSpeed(task.downloadSpeed)}
                   </Cell>
                 );
               case 'up':
                 return (
-                  <Cell key={column.id} $numeric>
+                  <Cell
+                    key={column.id}
+                    $numeric
+                    className={
+                      task.uploadSpeed > 0 ? 'dl-speed-value' : undefined
+                    }
+                  >
                     {formatSpeed(task.uploadSpeed)}
                   </Cell>
                 );
@@ -388,7 +436,7 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
           })}
         </Row>
       }
-      items={buildMenuItems(task)}
+      items={buildMenuItems(task, pluginOperations)}
       onSelect={handleMenuSelect}
       align="start"
     />

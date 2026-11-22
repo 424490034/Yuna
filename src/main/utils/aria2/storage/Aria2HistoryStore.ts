@@ -950,27 +950,6 @@ export default class Aria2HistoryStore {
   }
 
   /**
-   * 清理活动事件与采样
-   */
-  clearActivity() {
-    if (!this.db) {
-      return;
-    }
-    this.db.exec(
-      `DELETE FROM aria2_activity_event;
-       DELETE FROM aria2_task_activity_event;
-       DELETE FROM aria2_stats_sample;`,
-    );
-    this.db
-      .prepare(
-        `UPDATE aria2_activity_meta
-         SET revision = revision + 1, trackingStartedAt = ?
-         WHERE id = 1`,
-      )
-      .run(Date.now());
-  }
-
-  /**
    * 记录任务活动事件
    * @param input 活动事件
    * @returns 新修订信息，重复事件返回 null

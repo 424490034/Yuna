@@ -1,3 +1,4 @@
+import { loadPdfJs } from '../../pdf/pdfjsLoader';
 import { fileProcessorRegistry } from './FileProcessorRegistry';
 import {
   FileProcessorHandler,
@@ -67,7 +68,7 @@ class FileProcessingService {
 
   /** 处理 PDF 文件（文本提取） */
   async processPdf(filePath: string): Promise<{ text: string }> {
-    const pdfjs = await import('pdfjs-dist');
+    const pdfjs = await loadPdfJs();
     const doc = await pdfjs.getDocument(filePath).promise;
     const texts: string[] = [];
     for (let i = 1; i <= doc.numPages; i++) {

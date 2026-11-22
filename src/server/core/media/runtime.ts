@@ -24,45 +24,54 @@ export interface RuntimeTask extends PersistedMediaTask {
   pauseRequested?: boolean;
 }
 
+/** 创建运行时任务选项 */
+export interface CreateRuntimeTaskOptions {
+  /** 创建请求 */
+  input: MediaCreateInput;
+  /** 媒体类型 */
+  kind: MediaDownloadKind;
+  /** 规范化地址 */
+  url: string;
+  /** 目标目录 */
+  dir: string;
+  /** 输出路径 */
+  outputPath: string;
+  /** 探测摘要 */
+  summary: MediaProbeSummary;
+  /** 时间源 */
+  now: () => number;
+  /** 归属身份标识 */
+  ownerId: string;
+}
+
 /**
  * 创建运行时任务
- * @param input 创建请求
- * @param kind 媒体类型
- * @param url 规范化地址
- * @param dir 目标目录
- * @param outputPath 输出路径
- * @param summary 探测摘要
- * @param now 时间源
+ * @param options 创建选项
  * @returns 运行时任务
  */
 export const createRuntimeTask = (
-  input: MediaCreateInput,
-  kind: MediaDownloadKind,
-  url: string,
-  dir: string,
-  outputPath: string,
-  summary: MediaProbeSummary,
-  now: () => number,
+  options: CreateRuntimeTaskOptions,
 ): RuntimeTask => ({
   id: randomUUID(),
-  url,
-  kind,
-  dir,
-  filename: path.basename(outputPath),
-  outputPath,
+  ownerId: options.ownerId,
+  url: options.url,
+  kind: options.kind,
+  dir: options.dir,
+  filename: path.basename(options.outputPath),
+  outputPath: options.outputPath,
   status: 'queued',
   progress: 0,
   downloadedBytes: 0,
   totalBytes: 0,
-  durationMs: summary.durationMs,
-  segmentsTotal: summary.segmentCount,
+  durationMs: options.summary.durationMs,
+  segmentsTotal: options.summary.segmentCount,
   segmentsCompleted: 0,
   error: '',
-  sourcePage: input.sourcePage ?? '',
-  createdAt: now(),
-  updatedAt: now(),
+  sourcePage: options.input.sourcePage ?? '',
+  createdAt: options.now(),
+  updatedAt: options.now(),
   completedAt: 0,
-  input: { ...input, url, kind },
+  input: { ...options.input, url: options.url, kind: options.kind },
   generation: 0,
 });
 
@@ -73,6 +82,7 @@ export const createRuntimeTask = (
  */
 export const snapshotTask = (task: RuntimeTask): MediaTask => ({
   id: task.id,
+  ownerId: task.ownerId,
   url: task.url,
   kind: task.kind,
   dir: task.dir,
@@ -95,14 +105,19 @@ export const snapshotTask = (task: RuntimeTask): MediaTask => ({
 });
 
 /**
- * 生成持久化任务
+ * 生成持久化任务，剥离源站凭据
  * @param task 运行时任务
  * @returns 持久化任务
  */
-export const toPersistedTask = (task: RuntimeTask): PersistedMediaTask => ({
-  ...snapshotTask(task),
-  input: task.input,
-});
+export const toPersistedTask = (task: RuntimeTask): PersistedMediaTask => {
+  const input: MediaCreateInput = { ...task.input };
+  delete input.headers;
+  delete input.cookies;
+  return {
+    ...snapshotTask(task),
+    input,
+  };
+};
 
 /**
  * 从存储恢复任务
@@ -116,7 +131,10 @@ export const restoreTasks = (
 ): Map<string, RuntimeTask> => {
   const tasks = new Map<string, RuntimeTask>();
   for (const persisted of store?.load() ?? []) {
-    const interrupted = !isTerminalStatus(persisted.status);
+    const unfinished = !isTerminalStatus(persisted.status);
+    // 暂停是用户主动状态，重启后保留暂停，等待手动恢复
+    const paused = persisted.status === 'paused';
+    const interrupted = unfinished && !paused;
     tasks.set(persisted.id, {
       ...persisted,
       status: interrupted ? 'failed' : persisted.status,

@@ -106,6 +106,56 @@ export const readMediaCookies = (
 };
 
 /**
+ * 读取手动合并分片列表
+ * @param value 原始值
+ * @returns 分片列表
+ */
+export const readMediaMergeSegments = (value: unknown): string[] => {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new MediaError(
+      400,
+      'MEDIA_MERGE_EMPTY',
+      '请选择需要合并的分片',
+    );
+  }
+  if (value.length > 1000) {
+    throw new MediaError(400, 'MEDIA_MERGE_LIMIT', '分片数量超出限制');
+  }
+  return value.map((item) => {
+    if (
+      typeof item !== 'string' ||
+      !item.trim() ||
+      item.length > 1024 ||
+      item.includes('\0')
+    ) {
+      throw new MediaError(
+        400,
+        'MEDIA_INVALID_REQUEST',
+        '分片路径非法',
+      );
+    }
+    return item.trim();
+  });
+};
+
+/**
+ * 读取手动合并输出文件名
+ * @param value 原始值
+ * @returns 输出文件名或 undefined
+ */
+export const readMediaMergeFilename = (
+  value: unknown,
+): string | undefined => {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+  if (typeof value !== 'string' || value.length > 255) {
+    throw new MediaError(400, 'MEDIA_INVALID_REQUEST', '输出文件名非法');
+  }
+  return value.trim();
+};
+
+/**
  * 读取查询整数
  * @param value 原始值
  * @param fallback 默认值

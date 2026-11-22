@@ -25,69 +25,88 @@ const DEFAULT_PREFERENCES: DownloadViewPreferences = {
   typeFilters: [],
 };
 
-/**
- * 读取合法筛选值集合
- * @param value 原始值
- * @param allowed 允许值
- * @returns 去重后的合法值
- */
+/** 读取合法筛选值集合 */
 const readFilterList = <T extends string>(
   value: unknown,
   allowed: readonly T[],
-): T[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const result: T[] = [];
-  value.forEach((item) => {
-    if (
-      typeof item === 'string' &&
-      (allowed as readonly string[]).includes(item) &&
-      !result.includes(item as T)
-    ) {
-      result.push(item as T);
+): T[] =>
+  Array.isArray(value)
+    ? [
+        ...new Set(
+          (value as unknown[]).filter(
+            (item): item is T =>
+              typeof item === 'string' &&
+              (allowed as readonly string[]).includes(item),
+          ),
+        ),
+      ]
+    : [];
+
+/** 按存储顺序恢复列，未知列忽略，缺失列追加并去重 */
+const readColumns = (value: unknown): DownloadColumn[] => {
+  // 默认列定义
+  const defaults: DownloadColumn[] = DEFAULT_COLUMNS.map((column) => ({
+    ...column,
+  }));
+  // 默认列索引
+  const byId = new Map(defaults.map((column) => [column.id, column] as const));
+  // 已使用列标识
+  const used = new Set<DownloadColumnId>();
+  // 存储列列表
+  const stored: unknown[] = Array.isArray(value) ? value : [];
+  const result = stored.reduce<DownloadColumn[]>((columns, item) => {
+    if (!item || typeof item !== 'object') {
+      return columns;
     }
-  });
-  return result;
+    const record = item as { id?: unknown; visible?: unknown; width?: unknown };
+    if (typeof record.id !== 'string') {
+      return columns;
+    }
+    const base = byId.get(record.id as DownloadColumnId);
+    if (!base || used.has(base.id)) {
+      return columns;
+    }
+    used.add(base.id);
+    columns.push({
+      ...base,
+      visible:
+        typeof record.visible === 'boolean' ? record.visible : base.visible,
+      width:
+        typeof record.width === 'number' && Number.isFinite(record.width)
+          ? Math.max(base.minWidth, Math.round(record.width))
+          : base.width,
+    });
+    return columns;
+  }, []);
+  return [
+    ...result,
+    ...defaults
+      .filter((column) => !used.has(column.id))
+      .map((column) => ({ ...column })),
+  ];
 };
 
-/**
- * 读取持久化偏好
- * @returns 视图偏好
- */
+/** 读取持久化偏好 */
 const readPreferences = (): DownloadViewPreferences => {
   const stored = Storage.get<DownloadViewPreferences | null>(STORAGE_KEY, null);
   if (!stored) {
     return DEFAULT_PREFERENCES;
   }
   return {
-    columns: DEFAULT_PREFERENCES.columns.map((column) => {
-      const matched = Array.isArray(stored.columns)
-        ? stored.columns.find((item) => item.id === column.id)
-        : undefined;
-      return matched
-        ? { ...column, visible: matched.visible, width: matched.width }
-        : column;
-    }),
+    columns: readColumns(stored.columns),
     sortColumn: stored.sortColumn ?? 'createdAt',
     sortDirection: stored.sortDirection ?? 'desc',
     inspectorVisible: Boolean(stored.inspectorVisible),
-    statusFilters: readFilterList(
-      stored.statusFilters,
-      DOWNLOAD_STATUS_FILTERS,
-    ),
+    statusFilters: readFilterList(stored.statusFilters, DOWNLOAD_STATUS_FILTERS),
     typeFilters: readFilterList(stored.typeFilters, DOWNLOAD_TYPE_FILTERS),
   };
 };
 
-/**
- * 下载列表视图偏好
- * @returns 偏好与更新方法
- */
+/** 下载列表视图偏好 */
 export const useDownloadViewPreferences = () => {
   // 当前偏好
   const [preferences, setPreferences] = useState<DownloadViewPreferences>(
-    () => readPreferences(),
+    readPreferences,
   );
 
   // 持久化偏好
@@ -117,10 +136,7 @@ export const useDownloadViewPreferences = () => {
       ...prev,
       columns: prev.columns.map((column) =>
         column.id === id
-          ? {
-              ...column,
-              width: Math.max(column.minWidth, Math.round(width)),
-            }
+          ? { ...column, width: Math.max(column.minWidth, Math.round(width)) }
           : column,
       ),
     }));
@@ -133,6 +149,27 @@ export const useDownloadViewPreferences = () => {
       columns: DEFAULT_COLUMNS.map((column) => ({ ...column })),
     }));
   }, []);
+
+  // 移动列顺序
+  const moveColumn = useCallback(
+    (source: DownloadColumnId, target: DownloadColumnId) => {
+      if (source === target || source === 'name' || target === 'name') {
+        return;
+      }
+      setPreferences((prev) => {
+        const columns = [...prev.columns];
+        const from = columns.findIndex((column) => column.id === source);
+        const to = columns.findIndex((column) => column.id === target);
+        if (from < 0 || to < 0) {
+          return prev;
+        }
+        const [moved] = columns.splice(from, 1);
+        columns.splice(to, 0, moved);
+        return { ...prev, columns };
+      });
+    },
+    [],
+  );
 
   // 设置排序
   const setSort = useCallback(
@@ -155,18 +192,24 @@ export const useDownloadViewPreferences = () => {
     [],
   );
 
+  // 恢复默认排序
+  const resetSort = useCallback(() => {
+    setPreferences((prev) => ({
+      ...prev,
+      sortColumn: 'createdAt',
+      sortDirection: 'desc',
+    }));
+  }, []);
+
   // 切换检查器
   const setInspectorVisible = useCallback((visible: boolean) => {
     setPreferences((prev) => ({ ...prev, inspectorVisible: visible }));
   }, []);
 
   // 设置状态筛选
-  const setStatusFilters = useCallback(
-    (next: DownloadStatusFilter[]) => {
-      setPreferences((prev) => ({ ...prev, statusFilters: [...new Set(next)] }));
-    },
-    [],
-  );
+  const setStatusFilters = useCallback((next: DownloadStatusFilter[]) => {
+    setPreferences((prev) => ({ ...prev, statusFilters: [...new Set(next)] }));
+  }, []);
 
   // 切换状态筛选（多选 OR）
   const toggleStatusFilter = useCallback((status: DownloadStatusFilter) => {
@@ -204,7 +247,9 @@ export const useDownloadViewPreferences = () => {
     toggleColumn,
     setColumnWidth,
     resetColumns,
+    moveColumn,
     setSort,
+    resetSort,
     setInspectorVisible,
     setStatusFilters,
     toggleStatusFilter,

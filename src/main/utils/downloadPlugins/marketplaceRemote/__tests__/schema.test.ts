@@ -29,7 +29,7 @@ const createV2Index = () => ({
       author: { name: 'Example Dev', url: 'https://example.dev' },
       origin: 'community',
       categories: ['post-action'],
-      engines: { yuna: '>=2.0.0 <3.0.0', other: '^1.0.0' },
+      engines: { yuna: '>=2.0.0 <3.0.0' },
       permissions: ['log'],
       hostPermissions: ['https://*.example.com/files/*'],
       package: {
@@ -120,7 +120,6 @@ describe('parseMarketplaceIndex', () => {
           },
           version: '0.1.0',
           author: { name: 'Example Dev' },
-          engines: { host: '^2.0.0' },
         },
       ],
     });
@@ -131,7 +130,38 @@ describe('parseMarketplaceIndex', () => {
     expect(entry.package).toBeUndefined();
     expect(entry.tags).toEqual([]);
     expect(entry.hostPermissions).toBeUndefined();
-    expect(entry.engines).toEqual({ yuna: '^2.0.0' });
+    expect(entry.engines).toBeUndefined();
+  });
+
+  it('拒绝非 Yuna 引擎字段与混合引擎字段', () => {
+    const createIndex = (engines: Record<string, unknown>) => ({
+      version: 2,
+      plugins: [
+        {
+          id: 'example.engine',
+          listing: {
+            defaultLocale: 'en-US',
+            localizations: {
+              'en-US': { name: 'Engine', description: 'Engine test.' },
+            },
+          },
+          version: '1.0.0',
+          author: { name: 'Example Dev' },
+          engines,
+        },
+      ],
+    });
+    expect(() =>
+      parseMarketplaceIndex(createIndex({ host: '^2.0.0' })),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() =>
+      parseMarketplaceIndex(
+        createIndex({ yuna: '^2.0.0', host: '^2.0.0' }),
+      ),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() => parseMarketplaceIndex(createIndex({}))).toThrow(
+      '必须声明 yuna',
+    );
   });
 
   it('v2 默认语言缺少名称或描述时拒绝', () => {

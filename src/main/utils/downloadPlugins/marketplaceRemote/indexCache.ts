@@ -53,6 +53,8 @@ export interface ReadMarketplaceCacheOptions {
   trustedKeys: TrustedPluginKey[];
   /** 是否允许未签名索引 */
   allowUnsignedIndex?: boolean;
+  /** 当前时间 */
+  now?: number;
 }
 
 /** 解析磁盘缓存 */
@@ -87,6 +89,7 @@ const parseCache = (
         raw: Buffer.from(record.raw, 'utf8'),
         signature,
         trustedKeys: options.trustedKeys,
+        now: options.now,
       });
       if (result.status !== 'verified') {
         return null;

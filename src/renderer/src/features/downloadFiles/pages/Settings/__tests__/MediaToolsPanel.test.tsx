@@ -12,6 +12,17 @@ interface MockStatus {
   ffmpegPath: string | null;
   /** ffprobe 路径 */
   ffprobePath: string | null;
+  /** 校验状态 */
+  verification?: {
+    status: 'verified' | 'unverified' | 'failed';
+    message: string;
+    ffmpeg: {
+      status: 'verified' | 'unverified' | 'failed';
+      message: string;
+      trust: { requiresUserAction: boolean; message: string | null };
+    } | null;
+    ffprobe: null;
+  } | null;
 }
 
 /** 当前状态样例 */
@@ -20,6 +31,16 @@ let mockStatus: MockStatus = {
   source: 'system-path',
   ffmpegPath: 'C:/tools/ffmpeg.exe',
   ffprobePath: 'C:/tools/ffprobe.exe',
+  verification: {
+    status: 'verified',
+    message: 'FFmpeg 校验通过（SHA-256）',
+    ffmpeg: {
+      status: 'verified',
+      message: 'FFmpeg 校验通过（SHA-256）',
+      trust: { requiresUserAction: false, message: null },
+    },
+    ffprobe: null,
+  },
 };
 
 /** 刷新回调 */
@@ -71,6 +92,16 @@ beforeEach(() => {
     source: 'system-path',
     ffmpegPath: 'C:/tools/ffmpeg.exe',
     ffprobePath: 'C:/tools/ffprobe.exe',
+    verification: {
+      status: 'verified',
+      message: 'FFmpeg 校验通过（SHA-256）',
+      ffmpeg: {
+        status: 'verified',
+        message: 'FFmpeg 校验通过（SHA-256）',
+        trust: { requiresUserAction: false, message: null },
+      },
+      ffprobe: null,
+    },
   };
   mockRefetch.mockResolvedValue({ data: mockStatus });
 });
@@ -80,6 +111,7 @@ describe('MediaToolsPanel', () => {
     render(<MediaToolsPanel />);
     expect(screen.getByText('FFmpeg 可用')).toBeInTheDocument();
     expect(screen.getByText('FFprobe 可用')).toBeInTheDocument();
+    expect(screen.getByText('已验证')).toBeInTheDocument();
     expect(screen.getByText('C:/tools/ffmpeg.exe')).toBeInTheDocument();
   });
 

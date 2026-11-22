@@ -6,6 +6,7 @@ import type {
   DownloadPluginLogEntry,
   DownloadPluginLogLevel,
   DownloadPluginManifest,
+  DownloadPluginOrderSettings,
 } from './types';
 
 /** 插件注册表接口 */
@@ -26,6 +27,19 @@ export interface DownloadPluginRegistry {
   getEnabled(hook: DownloadPluginHookName): DownloadPluginDefinition[];
   /** 读取插件定义 */
   getDefinition(pluginId: string): DownloadPluginDefinition | undefined;
+  /** 读取插件排序设置 */
+  getOrder(): DownloadPluginOrderSettings;
+  /** 保存插件顺序 */
+  setOrder(order: string[]): DownloadPluginOrderSettings;
+  /** 保存按钩子的排序覆盖 */
+  setHookRank(
+    hook: DownloadPluginHookName,
+    order: string[],
+  ): DownloadPluginOrderSettings;
+  /** 重置插件排序 */
+  resetOrder(): DownloadPluginOrderSettings;
+  /** 清理已不存在的插件顺序 */
+  pruneOrder(): void;
   /** 启用或停用插件 */
   setEnabled(pluginId: string, enabled: boolean): DownloadPluginDescriptor;
   /** 读取插件配置 */

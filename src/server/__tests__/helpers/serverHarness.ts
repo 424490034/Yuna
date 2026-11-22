@@ -11,6 +11,7 @@ import {
 import type {
   AddMetalinkInput,
   AddTaskInput,
+  AddTorrentBufferInput,
   AddTorrentInput,
   BatchTaskResult,
   DeleteFilesInput,
@@ -23,6 +24,7 @@ import type {
 } from '../../core/types';
 import type { AuthRuntime } from '../../routes/deps';
 import type { HeadlessAuthRuntime } from '../../auth/runtime';
+import type { StorageService } from '../../core/btStorage/types';
 import type {
   HistoryActivitySnapshot,
   HistoryQuery,
@@ -39,7 +41,7 @@ export interface RequestOptions {
   /** JSON 请求体 */
   body?: unknown;
   /** 原始请求体 */
-  rawBody?: string;
+  rawBody?: string | Buffer;
   /** 请求头 */
   headers?: Record<string, string>;
 }
@@ -62,6 +64,42 @@ export const task: TaskDto = {
   files: [],
 };
 
+/** 测试检查器任务 */
+export const inspectorTask: TaskDto = {
+  ...task,
+  isBt: true,
+  trackers: [{ uri: 'udp://tracker.example:6969/announce', tier: 0 }],
+  peers: [
+    {
+      peerId: 'peer-1',
+      ip: '127.0.0.2',
+      port: 6881,
+      amChoking: false,
+      peerChoking: false,
+      downloadSpeed: 1,
+      uploadSpeed: 2,
+      seeder: true,
+    },
+  ],
+  servers: [
+    {
+      index: 1,
+      uri: 'https://example.com/file.zip',
+      currentUri: 'https://example.com/file.zip',
+      downloadSpeed: 3,
+    },
+  ],
+  options: { 'max-tries': '3' },
+  uris: [{ uri: 'https://example.com/file.zip', status: 'used' }],
+  pieces: {
+    pieceLength: 16384,
+    numPieces: 4,
+    bitfield: 'f0',
+    bitfieldTruncated: false,
+    completedPieces: 4,
+  },
+};
+
 /**
  * 发送 HTTP 请求
  * @param targetPort 端口
@@ -73,7 +111,11 @@ export const request = (
   targetPort: number,
   route: string,
   options: RequestOptions = {},
-): Promise<{ status: number; body: Record<string, unknown> | null }> => {
+): Promise<{
+  status: number;
+  body: Record<string, unknown> | null;
+  headers: Record<string, string | string[] | undefined>;
+}> => {
   return new Promise((resolve, reject) => {
     const payload =
       options.rawBody !== undefined
@@ -112,7 +154,11 @@ export const request = (
               body = null;
             }
           }
-          resolve({ status: res.statusCode ?? 0, body });
+          resolve({
+            status: res.statusCode ?? 0,
+            body,
+            headers: res.headers,
+          });
         });
       },
     );
@@ -134,6 +180,11 @@ export const createFakeCore = () => {
     '0123456789abcdef',
   ]);
   const addTorrentTasks = jest.fn(async (_input: AddTorrentInput) => ({
+    gids: ['0123456789abcdef'],
+    reused: false,
+    infoHash: 'a'.repeat(40),
+  }));
+  const addTorrentBuffer = jest.fn(async (_input: AddTorrentBufferInput) => ({
     gids: ['0123456789abcdef'],
     reused: false,
     infoHash: 'a'.repeat(40),
@@ -177,6 +228,29 @@ export const createFakeCore = () => {
     successCount: gids.length,
     failedCount: 0,
   }));
+  const updateSeedTarget = jest.fn(
+    async (input: { gid: string; patch: Record<string, number> }) => ({
+      gid: input.gid,
+      success: true,
+      paused: false,
+      applied: input.patch,
+      error: '',
+    }),
+  );
+  const updateSeedTargets = jest.fn(
+    async (input: { gids: string[]; patch: Record<string, number> }) => ({
+      results: input.gids.map((gid) => ({
+        gid,
+        success: true,
+        paused: false,
+        applied: input.patch,
+        error: '',
+      })),
+      totalCount: input.gids.length,
+      successCount: input.gids.length,
+      failedCount: 0,
+    }),
+  );
   const deleteFiles = jest.fn(async (input: DeleteFilesInput) => ({
     results: input.gids.map((gid) => ({
       gid,
@@ -190,6 +264,7 @@ export const createFakeCore = () => {
     deletedFileCount: input.gids.length,
   }));
   const getTask = jest.fn(async (_gid: string) => task);
+  const getTaskInspector = jest.fn(async (_gid: string) => inspectorTask);
   const setTaskFiles = jest.fn(
     async (_gid: string, _indexes: number[]) => undefined,
   );
@@ -232,6 +307,7 @@ export const createFakeCore = () => {
     listTasks,
     addTasks,
     addTorrentTasks,
+    addTorrentBuffer,
     addMetalinkTasks,
     batchPause,
     batchResume,
@@ -239,8 +315,11 @@ export const createFakeCore = () => {
     moveTasks,
     reAddTasks,
     stopSeeding,
+    updateSeedTarget,
+    updateSeedTargets,
     deleteFiles,
     getTask,
+    getTaskInspector,
     setTaskFiles,
     cancelTask,
     pauseTask,
@@ -261,6 +340,7 @@ export const createFakeCore = () => {
     listTasks,
     addTasks,
     addTorrentTasks,
+    addTorrentBuffer,
     addMetalinkTasks,
     batchPause,
     batchResume,
@@ -268,8 +348,11 @@ export const createFakeCore = () => {
     moveTasks,
     reAddTasks,
     stopSeeding,
+    updateSeedTarget,
+    updateSeedTargets,
     deleteFiles,
     getTask,
+    getTaskInspector,
     setTaskFiles,
     cancelTask,
     pauseTask,
@@ -383,6 +466,7 @@ export const startHarness = async (
   auth?: AuthRuntime,
   history?: HistoryQueryService,
   headlessAuth?: HeadlessAuthRuntime,
+  storage?: StorageService,
 ) => {
   const fake = createFakeCore();
   const config: ServerConfig = {
@@ -397,15 +481,23 @@ export const startHarness = async (
     bindLoopback: true,
     downloadDir: path.join(os.tmpdir(), 'yuna-downloads'),
     allowedDirs: [path.join(os.tmpdir(), 'yuna-downloads')],
+    deleteMode: 'permanent',
+    trashDir: '',
     aria2RpcUrl: 'http://127.0.0.1:6800/jsonrpc',
     aria2Secret: 'rpc-secret',
     aria2TimeoutMs: 1000,
     allowedSchemes: ['http', 'https', 'magnet'],
     maxTasksPerAdd: 10,
     maxTaskQuery: 50,
+    maxTorrentUploadBytes: 32 * 1024 * 1024,
     dataDir: path.join(os.tmpdir(), 'yuna-data'),
     settingsFile: path.join(os.tmpdir(), 'yuna-data', 'server-settings.json'),
     historyFile: path.join(os.tmpdir(), 'yuna-data', 'server-history.json'),
+    terminalJournalFile: path.join(
+      os.tmpdir(),
+      'yuna-data',
+      'terminal-finalize-journal.jsonl',
+    ),
     maxHistory: 1000,
     historyPollMs: 10000,
     geoipDbFile: path.join(os.tmpdir(), 'yuna-data', 'geoip-database.txt'),
@@ -430,6 +522,7 @@ export const startHarness = async (
     startedAt: Date.now(),
     history: historyService,
     headlessAuth,
+    ...(storage ? { storage } : {}),
   });
   const server = http.createServer(app);
   await new Promise<void>((resolve) => {

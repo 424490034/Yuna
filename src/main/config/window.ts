@@ -5,5 +5,6 @@ export enum WindowRoute {
   KKDesktopRoute = 'kkDesktopRoute',
   EdgeBrowserRoute = 'edgeBrowserRoute',
   TerminalIntegrationRoute = 'terminalIntegrationRoute',
+  DownloadOnboardingRoute = 'downloadOnboardingRoute',
   FileShareRoute = 'fileShareRoute',
 }

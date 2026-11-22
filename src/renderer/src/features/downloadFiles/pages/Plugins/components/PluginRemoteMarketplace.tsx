@@ -7,6 +7,7 @@ import type {
 import { DownloaderButton } from '../../../components/ui/Button';
 import { DownloaderInput, DownloaderSelect } from '../../../components/ui/Form';
 import type { RemoteMarketplaceController } from '../hooks/useRemoteMarketplace';
+import { matchesPluginSearch, sortMarketplaceItems } from '../utils/pluginList';
 import { PluginConsentDialog } from './PluginConsentDialog';
 import { PluginRemoteMarketplaceCard } from './PluginRemoteMarketplaceCard';
 import {
@@ -34,6 +35,8 @@ export interface PluginRemoteMarketplaceProps {
   onInspect: (item: RemoteMarketplaceItem) => void;
   /** 卸载已安装插件 */
   onUninstall: (item: RemoteMarketplaceItem) => void;
+  /** 搜索词 */
+  query?: string;
 }
 
 /**
@@ -47,9 +50,24 @@ export const PluginRemoteMarketplace: React.FC<
   controller,
   onInspect,
   onUninstall,
+  query = '',
 }: PluginRemoteMarketplaceProps) => {
   const result = controller.result;
+  /** 全部远程插件 */
   const items = useMemo(() => result?.items ?? [], [result]);
+  /** 过滤并排序后的远程插件 */
+  const visibleItems = useMemo(
+    () =>
+      sortMarketplaceItems(items).filter((item) =>
+        matchesPluginSearch(query, {
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          tags: item.tags,
+        }),
+      ),
+    [items, query],
+  );
   const fetchedLabel = useMemo(
     () =>
       result?.fetchedAt
@@ -100,9 +118,12 @@ export const PluginRemoteMarketplace: React.FC<
         <MarketplaceEmpty>{t('No remote plugins available')}</MarketplaceEmpty>
       );
     }
+    if (visibleItems.length === 0) {
+      return <MarketplaceEmpty>{t('No matching plugins')}</MarketplaceEmpty>;
+    }
     return (
       <MarketplaceGrid>
-        {items.map((item) => (
+        {visibleItems.map((item) => (
           <PluginRemoteMarketplaceCard
             key={item.id}
             item={item}
@@ -115,7 +136,7 @@ export const PluginRemoteMarketplace: React.FC<
         ))}
       </MarketplaceGrid>
     );
-  }, [controller, items, result, onInspect, onUninstall]);
+  }, [controller, items, visibleItems, result, onInspect, onUninstall]);
 
   return (
     <MarketplaceSection>

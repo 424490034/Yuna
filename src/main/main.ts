@@ -67,6 +67,17 @@ import {
 } from './utils/debugReady';
 import { registerIpcRendererEvent } from './ipcRenderer';
 import { ipcMainHandle } from './ipcRenderer/ipcMain';
+import {
+  applyHardwareAccelerationPreference,
+  readStartupAppSettings,
+} from './utils/appSettings/startup';
+import {
+  ensureExitConfirmation,
+  registerWindowCloseBehavior,
+  resetExitConfirmation,
+  resolveStartupVisibility,
+  setAppSettingsConfigProvider,
+} from './utils/appSettings/runtime';
 import { IpcMainKey, StoreStorageKey } from './consts';
 // info 扩展宿主（Node 进程）：宿主子进程通道桥（渲染层经 MessagePort 与宿主子进程互通，详见该模块注释）
 import { registerExtHostNodeIpc } from './utils/aiRuntime/ide/extensions/extHostNodeProcess';
@@ -80,6 +91,8 @@ import { ElectronControlModel } from './utils/nodeServer/store/electron/control'
 import isAbsolute from 'is-absolute';
 import { systemArgvHandout } from './utils/fileType';
 import { WindowRoute } from './config/window';
+import { openDownloadOnboardingWindow } from './utils/downloadOnboarding/win';
+import { shouldOpenDownloadOnboarding } from './utils/downloadOnboarding/state';
 import { ElectronControlKey } from './utils/nodeServer/types/electron/control';
 import {
   closeWallpaper,
@@ -191,8 +204,9 @@ app.commandLine.appendSwitch('js-flags', '--max-old-space-size=8192');
 // info AI 浏览器自动化（Playwright over CDP）：注入 remote-debugging-port=0（OS 随机分配），
 // info 启动后由 playwrightBridge 从 <userData>/DevToolsActivePort 读取实际端口（仅监听 127.0.0.1）
 applyAiBrowserStartupSwitches();
-// info 诊断开关 YUNA_DISABLE_GPU=1：禁用硬件加速（二分定位 WebContentsView 合成崩溃是否 GPU 相关）
-if (process.env.YUNA_DISABLE_GPU === '1') {
+// info 按应用设置决定是否启用硬件加速，诊断开关 YUNA_DISABLE_GPU=1 优先禁用
+const hardwareAccelerationEnabled = applyHardwareAccelerationPreference();
+if (process.env.YUNA_DISABLE_GPU === '1' && hardwareAccelerationEnabled) {
   app.disableHardwareAcceleration();
 }
 crashReporter.start({
@@ -205,6 +219,9 @@ crashReporter.start({
 // 生产: org.erb.yuna → 关联安装路径的 yuna.exe
 // 开发: org.erb.yuna.dev → 关联 node_modules 下的 electron.exe
 app.setAppUserModelId(app.isPackaged ? 'org.erb.yuna' : 'org.erb.yuna.dev');
+
+// info 应用设置运行时读取配置管理器，供托盘与退出流程使用
+setAppSettingsConfigProvider(() => Aria2Application.configManager ?? null);
 
 /**
  * 处理证书错误继续访问确认
@@ -281,6 +298,12 @@ export const EdgeBrowserPath = resolveHtmlPath(
 export const TerminalIntegrationPath = resolveHtmlPath(
   'index.html',
   WindowRoute.TerminalIntegrationRoute,
+);
+
+// info 首次启动独立引导窗口路径
+export const DownloadOnboardingPath = resolveHtmlPath(
+  'index.html',
+  WindowRoute.DownloadOnboardingRoute,
 );
 
 // info Electron >= 42.11 下 dev 运行 app.isPackaged 可能为 true，packaged 路径需存在性校验
@@ -427,6 +450,24 @@ if (!gotTheLock) {
       // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
       // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）
       await createIdeDebugSession();
+    } else if (shouldOpenDownloadOnboarding(store, { debug: isDebugMode() })) {
+      // info 首次启动先展示独立引导窗口，完成或关闭后再进入主窗口
+      try {
+        openDownloadOnboardingWindow({
+          onCompleted: () => {
+            void createWindow();
+          },
+          onDismissed: () => {
+            void createWindow();
+          },
+        });
+      } catch (error) {
+        log.warn(
+          '[DownloadOnboarding] 独立引导窗口创建失败，直接进入主窗口:',
+          error,
+        );
+        createWindow();
+      }
     } else {
       createWindow();
     }
@@ -695,8 +736,16 @@ const createWindow = async () => {
       mainWindow,
     );
 
-    // 根据 readyAction 决定窗口显示行为
-    if (readyAction === 'focus') {
+    // info 根据第二个实例、命令行与配置决定窗口显示行为
+    const visibility = resolveStartupVisibility({
+      readyAction,
+      argv: (process as unknown as NodeJS.Process).argv,
+      envStartMinimized: Boolean(
+        (process as unknown as NodeJS.Process).env.START_MINIMIZED,
+      ),
+      startMinimized: readStartupAppSettings().startMinimized,
+    });
+    if (visibility === 'focus') {
       // 有待处理的第二个实例聚焦请求，直接显示并聚焦
       if (mainWindow.isMinimized()) {
         mainWindow.restore();
@@ -704,20 +753,15 @@ const createWindow = async () => {
       mainWindow.show();
       mainWindow.focus();
       log.info('[main] 主窗口就绪，执行延迟的第二个实例聚焦');
-    } else if ((process as unknown as NodeJS.Process).env.START_MINIMIZED) {
+    } else if (visibility === 'minimize') {
       mainWindow.minimize();
+    } else if (visibility === 'hide') {
+      mainWindow.hide();
     } else {
-      if (
-        (process as unknown as NodeJS.Process).argv.indexOf('--openAsHidden') <
-        0
-      ) {
-        if (main.webPreferences.devTools && isDevelopment) {
-          mainWindow.webContents.openDevTools();
-        }
-        mainWindow.show();
-      } else {
-        mainWindow.hide();
+      if (main.webPreferences.devTools && isDevelopment) {
+        mainWindow.webContents.openDevTools();
       }
+      mainWindow.show();
     }
 
     // info 检查是否默认开启桌面窗口
@@ -897,6 +941,9 @@ const createWindow = async () => {
     assetsPath: RESOURCES_PATH,
     isBasics: true,
   });
+
+  // info 应用关闭行为：最小化到托盘或退出，并在需要时确认
+  registerWindowCloseBehavior(mainWindow as BrowserWindow);
 
   mainWindow.on('closed', () => {
     // info 清除指定缓存数据
@@ -1272,6 +1319,12 @@ function quitApplication(): void {
 
 // 退出编排：退出前闸门 → 有序排水 → 既有清理 → 真正退出
 async function handleBeforeQuit(): Promise<void> {
+  // info 退出前确认：用户取消时保留应用与托盘
+  const exitConfirmed = await ensureExitConfirmation();
+  if (!exitConfirmed) {
+    log.info('[shutdown] 用户取消退出');
+    return;
+  }
   const result = await shutdownGate.request();
   if (result.outcome === 'cancelled') {
     // info 已无任何窗口时不允许取消：否则应用会无界面驻留且无法再次触发退出
@@ -1279,6 +1332,7 @@ async function handleBeforeQuit(): Promise<void> {
       log.info('[shutdown] 无剩余窗口，忽略退出前钩子的取消请求');
     } else {
       log.info('[shutdown] 退出前钩子已取消本次退出');
+      resetExitConfirmation();
       return;
     }
   }

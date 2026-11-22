@@ -5,6 +5,19 @@ import type { Aria2MonitorEventPayload } from '../../../../../../../main/utils/a
 import type { DownloadStatsSnapshot } from '../types';
 
 /**
+ * 下载全局统计结果
+ * 在统计快照基础上补充加载、错误与空态标记
+ */
+export interface DownloadStatsResult extends DownloadStatsSnapshot {
+  /** 快照是否加载中 */
+  loading: boolean;
+  /** 快照错误文案 */
+  error: string;
+  /** 是否尚无任何快照数据 */
+  empty: boolean;
+}
+
+/**
  * 下载全局统计
  * 初次读取接口快照，随后由监控事件实时更新
  * @returns 速度与活跃任务数
@@ -34,18 +47,43 @@ export const useDownloadStats = () => {
   }, []);
 
   // 汇总统计
-  const stats = useMemo<DownloadStatsSnapshot>(() => {
-    if (liveStats) {
-      return liveStats;
-    }
+  const stats = useMemo<DownloadStatsResult>(() => {
     const snapshot = snapshotResult.data;
-    return {
+    const base: DownloadStatsSnapshot = liveStats ?? {
       downloadSpeed: Number(snapshot?.downloadSpeed ?? 0),
       uploadSpeed: Number(snapshot?.uploadSpeed ?? 0),
       activeCount: Number(snapshot?.numActive ?? 0),
       createTime: Date.now(),
     };
-  }, [liveStats, snapshotResult.data]);
+    return {
+      ...base,
+      loading: Boolean(snapshotResult.loading) && !liveStats,
+      error: snapshotResult.error
+        ? snapshotResult.error instanceof Error
+          ? snapshotResult.error.message
+          : String(snapshotResult.error)
+        : '',
+      empty: !liveStats && snapshotsEmpty(snapshot),
+    };
+  }, [
+    liveStats,
+    snapshotResult.data,
+    snapshotResult.error,
+    snapshotResult.loading,
+  ]);
 
   return stats;
 };
+
+/**
+ * 判断接口统计是否为空
+ * @param snapshot 接口统计
+ * @returns 是否为空
+ */
+const snapshotsEmpty = (
+  snapshot: { downloadSpeed?: unknown; uploadSpeed?: unknown; numActive?: unknown } | undefined,
+): boolean =>
+  !snapshot ||
+  (Number(snapshot.downloadSpeed ?? 0) === 0 &&
+    Number(snapshot.uploadSpeed ?? 0) === 0 &&
+    Number(snapshot.numActive ?? 0) === 0);

@@ -3,6 +3,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { computePackageDigest } from '../../../main/utils/downloadPlugins/external/packageDigest';
 import {
+  describeUnsupportedPackageFormat,
+  resolvePluginArchiveType,
+  type PluginArchiveType,
+} from '../../../main/utils/downloadPlugins/external/packageFormat';
+import { PluginEngineUnsupportedError } from '../../../main/utils/downloadPlugins/external/manifestValidator';
+import {
   resolveScriptEntry,
   assertExternalManifestComplete,
 } from '../../../main/utils/downloadPlugins/external/scriptEntry';
@@ -16,10 +22,7 @@ import {
   locateManifestRoot,
   readManifestRaw,
 } from './packageFs';
-import {
-  PLUGIN_SIGNATURE_FILE,
-  verifyPluginSignature,
-} from './signature';
+import { verifyPluginSignature } from './signature';
 import type {
   HeadlessPluginManifest,
   HeadlessPluginPackage,
@@ -61,19 +64,17 @@ export const readHeadlessPluginPackage = async ({
       error instanceof Error ? error.message : String(error),
     );
   }
-  const extension = path.extname(sourcePath).toLowerCase();
-  const archiveType: 'zip' | 'moext' | null =
-    extension === '.zip' ? 'zip' : extension === '.moext' ? 'moext' : null;
+  const archiveType = resolvePluginArchiveType(sourcePath);
   if (!stat.isDirectory() && !archiveType) {
     throw new PluginError(
       'PLUGIN_INVALID_MANIFEST',
       400,
-      '插件来源必须是目录、.zip 或 .moext 压缩包',
+      describeUnsupportedPackageFormat(sourcePath),
     );
   }
   const sourceType: PluginSourceType = stat.isDirectory()
     ? 'directory'
-    : (archiveType as 'zip' | 'moext');
+    : (archiveType as PluginArchiveType);
   mkdirSync(stagingRoot, { recursive: true });
   const stagingDir = path.join(
     stagingRoot,
@@ -92,6 +93,13 @@ export const readHeadlessPluginPackage = async ({
     try {
       manifest = parseHeadlessManifest(raw);
     } catch (error) {
+      if (error instanceof PluginEngineUnsupportedError) {
+        throw new PluginError(
+          'PLUGIN_ENGINE_UNSUPPORTED',
+          400,
+          error.message,
+        );
+      }
       throw new PluginError(
         'PLUGIN_INVALID_MANIFEST',
         400,
@@ -100,9 +108,7 @@ export const readHeadlessPluginPackage = async ({
     }
     await resolveScriptEntry(root, manifest);
     assertExternalManifestComplete(manifest);
-    const digest = await computePackageDigest(stagingDir, {
-      exclude: [PLUGIN_SIGNATURE_FILE],
-    });
+    const digest = await computePackageDigest(stagingDir);
     const result = await verifyPluginSignature({
       packageDir: stagingDir,
       manifest,

@@ -232,8 +232,8 @@ export function buildDefaultCases(): CliE2eCase[] {
       executable: 'claude',
       configFilePath: path.join(home, '.claude', 'settings.json'),
       managedMarker: 'ANTHROPIC_AUTH_TOKEN',
-      // info 命中真实安装路径：npm 全局装（@anthropic-ai/claude-code）与 mise 托管装（npm-anthropic-ai-claude-code）两种产物
-      processNeedles: ['@anthropic-ai\\claude-code', 'npm-anthropic-ai-claude-code'],
+      // info 同时命中有管安装（mise/npm 包目录）与系统安装（node_modules/bin 原生可执行文件）路径
+      processNeedles: ['npm-anthropic-ai-claude-code', '@anthropic-ai\\claude-code', 'claude.exe'],
       processExcludeNeedles: ['.bat', 'code-cli-claude-code'],
       providerProtocol: 'anthropic-messages',
       model: 'claude-sonnet-4-e2e',

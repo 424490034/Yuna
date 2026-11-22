@@ -314,20 +314,35 @@ describe('任务/历史/通知隔离', () => {
     expect(after.status).toBe(401);
   });
 
-  it('旧设备令牌仍可访问，且与 OIDC/LDAP 会话互不混淆', async () => {
-    const issued = deviceTokens.issue({ name: 'legacy-device' });
-    const list = await request(port, '/api/tasks', {
-      headers: { authorization: `Bearer ${issued.token}` },
+  it('设备令牌仅能管理自身任务，且与 OIDC/LDAP 会话互不混淆', async () => {
+    const issued = deviceTokens.issue({ name: 'paired-device' });
+    const headers = { authorization: `Bearer ${issued.token}` };
+    fake.addTasks.mockResolvedValueOnce(['dddddddddddddddd']);
+    const created = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers,
+      body: { uris: ['https://example.com/device.zip'] },
     });
+    expect(created.status).toBe(201);
+    expect(runtime.ownership.get('dddddddddddddddd')?.ownerId).toBe(
+      'device:paired',
+    );
+    fake.listTasks.mockResolvedValueOnce([
+      { ...taskA, gid: 'dddddddddddddddd', name: 'device.zip' },
+    ]);
+    const list = await request(port, '/api/tasks', { headers });
     expect(list.status).toBe(200);
-    expect((list.body?.tasks as TaskDto[]).length).toBe(3);
-    const session = await request(port, '/api/auth/session', {
-      headers: { authorization: `Bearer ${issued.token}` },
-    });
+    expect((list.body?.tasks as TaskDto[]).length).toBe(1);
+    const settings = await request(port, '/api/settings', { headers });
+    expect(settings.status).toBe(403);
+    const session = await request(port, '/api/auth/session', { headers });
     expect(session.status).toBe(200);
     expect(
       (session.body?.principal as { kind?: string } | undefined)?.kind,
     ).toBe('device');
+    expect(
+      (session.body?.principal as { roles?: string[] } | undefined)?.roles,
+    ).toEqual(['downloader']);
   });
 
   it('禁用用户后吊销其会话并拒绝后续登录', async () => {

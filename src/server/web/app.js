@@ -1,563 +1,559 @@
 (function () {
   'use strict';
 
-  var TOKEN_KEY = 'yuna.headless.token';
+  var TAB_KEY = 'yuna.headless.tab';
   var POLL_INTERVAL = 4000;
   var ui = window.YunaUi;
+  var api = window.YunaApi;
+  var dialogs = window.YunaDialogs;
+  var features = window.YunaFeatures;
+  var i18n = window.YunaI18n;
+  var t = i18n
+    ? i18n.t
+    : function (value) {
+        return value;
+      };
+  var noticeTimer = null;
+  var pollTimer = null;
+  var pollCount = 0;
+
   var state = {
-    token: '',
-    pollTimer: null,
+    activeTab: 'download',
+    principal: null,
+    lastRefresh: null,
   };
 
   var elements = {
     engineStatus: document.getElementById('engine-status'),
     engineText: document.getElementById('engine-text'),
-    tokenForm: document.getElementById('token-form'),
-    tokenInput: document.getElementById('token'),
-    tokenSubmit: document.getElementById('token-submit'),
-    settingsForm: document.getElementById('settings-form'),
-    proxyUrl: document.getElementById('proxy-url'),
-    trackerSource: document.getElementById('tracker-source'),
-    trackers: document.getElementById('trackers'),
-    saveSettings: document.getElementById('save-settings'),
-    syncTrackers: document.getElementById('sync-trackers'),
-    settingsStatus: document.getElementById('settings-status'),
-    settingsError: document.getElementById('settings-error'),
-    addForm: document.getElementById('add-form'),
-    addSubmit: document.getElementById('add-submit'),
-    uris: document.getElementById('uris'),
-    dir: document.getElementById('dir'),
-    out: document.getElementById('out'),
-    error: document.getElementById('error'),
-    empty: document.getElementById('empty'),
-    table: document.getElementById('tasks-table'),
-    tbody: document.getElementById('tasks-body'),
-    pauseAll: document.getElementById('pause-all'),
-    resumeAll: document.getElementById('resume-all'),
-    clearStopped: document.getElementById('clear-stopped'),
-    refresh: document.getElementById('refresh'),
+    appAlert: document.getElementById('app-alert'),
+    appNotice: document.getElementById('app-notice'),
+    refreshAll: document.getElementById('refresh-all'),
+    authGate: document.getElementById('auth-gate'),
+    appPage: document.getElementById('app-page'),
+    authTokenForm: document.getElementById('auth-token-form'),
+    authToken: document.getElementById('auth-token'),
+    authTokenSubmit: document.getElementById('auth-token-submit'),
+    authLdapSubmit: document.getElementById('auth-ldap-submit'),
+    authError: document.getElementById('auth-error'),
+    authOidcRow: document.getElementById('auth-oidc-row'),
+    authOidcLink: document.getElementById('auth-oidc-link'),
+    authLdapForm: document.getElementById('auth-ldap-form'),
+    authLdapUsername: document.getElementById('auth-ldap-username'),
+    authLdapPassword: document.getElementById('auth-ldap-password'),
+    authUser: document.getElementById('auth-user'),
+    logoutButton: document.getElementById('logout-button'),
+    adminTab: document.getElementById('admin-tab'),
     statDownload: document.getElementById('stat-download'),
     statUpload: document.getElementById('stat-upload'),
     statActive: document.getElementById('stat-active'),
     statWaiting: document.getElementById('stat-waiting'),
     statStopped: document.getElementById('stat-stopped'),
-    pairRefresh: document.getElementById('pair-refresh'),
-    pairEmpty: document.getElementById('pair-empty'),
-    pairList: document.getElementById('pair-list'),
-    pairStatus: document.getElementById('pair-status'),
-    pairError: document.getElementById('pair-error'),
+    tabs: Array.prototype.slice.call(document.querySelectorAll('.tab[data-tab]')),
+    panels: Array.prototype.slice.call(
+      document.querySelectorAll('.tab-panel[data-panel]'),
+    ),
   };
 
-  function readStoredToken() {
-    try {
-      return window.localStorage.getItem(TOKEN_KEY) || '';
-    } catch (_error) {
-      return '';
-    }
-  }
-
-  function storeToken(token) {
-    try {
-      if (token) {
-        window.localStorage.setItem(TOKEN_KEY, token);
-      } else {
-        window.localStorage.removeItem(TOKEN_KEY);
-      }
-    } catch (_error) {
-      return;
-    }
-  }
-
-  function setStatus(kind, text) {
+  /**
+   * 设置引擎状态
+   * @param kind 状态类型
+   * @param text 文本
+   */
+  function setEngineStatus(kind, text) {
     ui.setStatus(elements.engineStatus, elements.engineText, kind, text);
   }
 
-  function showError(message) {
-    ui.showError(elements.error, message);
+  /**
+   * 显示全局提示
+   * @param message 文本
+   */
+  function notify(message) {
+    elements.appNotice.textContent = message;
+    elements.appNotice.hidden = false;
+    if (noticeTimer) {
+      window.clearTimeout(noticeTimer);
+    }
+    noticeTimer = window.setTimeout(function () {
+      elements.appNotice.hidden = true;
+      elements.appNotice.textContent = '';
+    }, 4000);
   }
 
-  function clearError() {
-    ui.clearError(elements.error);
+  /**
+   * 显示全局错误
+   * @param message 文本
+   */
+  function showAlert(message) {
+    ui.showError(elements.appAlert, message);
   }
 
-  function showSettingsError(message) {
-    elements.settingsError.textContent = message;
-    elements.settingsError.hidden = false;
+  /**
+   * 统一处理请求错误
+   * @param error 错误
+   * @param element 局部错误容器
+   * @param fallback 兜底文本
+   */
+  function reportError(error, element, fallback) {
+    var message = (error && error.message) || fallback;
+    if (error && error.status === 401) {
+      setEngineStatus('warn', t('需要访问令牌'));
+      showAlert(t('访问令牌缺失或不正确，请在设置中填写后重试'));
+    }
+    if (ui.recordResult) {
+      ui.recordResult('request', false, message || fallback);
+    }
+    ui.showError(element, message || fallback);
   }
 
-  function clearSettingsError() {
-    elements.settingsError.textContent = '';
-    elements.settingsError.hidden = true;
+  /** 判断是否可进入管理页 */
+  function canManage() {
+    var roles = (state.principal && state.principal.roles) || [];
+    return roles.indexOf('operator') >= 0 || roles.indexOf('admin') >= 0;
   }
 
-  function showSettingsStatus(message) {
-    elements.settingsStatus.textContent = message;
-    elements.settingsStatus.hidden = false;
+  /** 显示登录页 */
+  function showAuthGate() {
+    if (elements.authGate) {
+      elements.authGate.hidden = false;
+    }
+    if (elements.appPage) {
+      elements.appPage.hidden = true;
+    }
   }
 
-  function clearSettingsStatus() {
-    elements.settingsStatus.textContent = '';
-    elements.settingsStatus.hidden = true;
+  /** 显示主应用 */
+  function showApp() {
+    if (elements.authGate) {
+      elements.authGate.hidden = true;
+    }
+    if (elements.appPage) {
+      elements.appPage.hidden = false;
+    }
+    if (elements.authUser && state.principal) {
+      elements.authUser.textContent =
+        state.principal.displayName ||
+        state.principal.username ||
+        state.principal.kind ||
+        t('已登录');
+      elements.authUser.hidden = false;
+    }
+    if (elements.logoutButton) {
+      elements.logoutButton.hidden = false;
+    }
+    if (elements.adminTab) {
+      elements.adminTab.hidden = !canManage();
+    }
   }
 
-  function showPairError(message) {
-    elements.pairError.textContent = message;
-    elements.pairError.hidden = false;
-  }
-
-  function clearPairError() {
-    elements.pairError.textContent = '';
-    elements.pairError.hidden = true;
-  }
-
-  function showPairStatus(message) {
-    elements.pairStatus.textContent = message;
-    elements.pairStatus.hidden = false;
-  }
-
-  function clearPairStatus() {
-    elements.pairStatus.textContent = '';
-    elements.pairStatus.hidden = true;
-  }
-
-  async function decidePair(requestId, approve, button) {
-    clearPairError();
-    clearPairStatus();
-    var original = button.textContent;
-    button.disabled = true;
-    button.textContent = '处理中';
+  /** 加载可用登录方式 */
+  async function loadAuthProviders() {
     try {
-      await api('/api/auth/pair/approve', {
-        method: 'POST',
-        body: JSON.stringify({ requestId: requestId, approve: approve }),
-      });
-      showPairStatus(approve ? '设备已批准' : '设备已拒绝');
-      await loadPairing();
-    } catch (error) {
-      showPairError(error.message || '配对审批失败');
-    } finally {
-      button.disabled = false;
-      button.textContent = original;
-    }
-  }
-
-  function renderPairing(requests) {
-    elements.pairList.textContent = '';
-    elements.pairEmpty.textContent = '暂无待审批设备';
-    elements.pairEmpty.hidden = requests.length > 0;
-    requests.forEach(function (request) {
-      var item = document.createElement('li');
-      item.className = 'pair-item';
-      var body = document.createElement('div');
-      body.className = 'pair-item__body';
-      var code = document.createElement('span');
-      code.className = 'pair-item__code';
-      code.textContent = request.userCode;
-      var meta = document.createElement('span');
-      meta.className = 'pair-item__meta';
-      meta.textContent =
-        request.clientName +
-        ' · ' +
-        new Date(request.createdAt).toLocaleString() +
-        ' 过期';
-      body.appendChild(code);
-      body.appendChild(meta);
-      var actions = document.createElement('div');
-      actions.className = 'pair-item__actions';
-      var approve = document.createElement('button');
-      approve.type = 'button';
-      approve.className = 'button--sm';
-      approve.textContent = '批准';
-      approve.addEventListener('click', function () {
-        decidePair(request.requestId, true, approve);
-      });
-      var deny = document.createElement('button');
-      deny.type = 'button';
-      deny.className = 'button--ghost button--sm';
-      deny.textContent = '拒绝';
-      deny.addEventListener('click', function () {
-        decidePair(request.requestId, false, deny);
-      });
-      actions.appendChild(approve);
-      actions.appendChild(deny);
-      item.appendChild(body);
-      item.appendChild(actions);
-      elements.pairList.appendChild(item);
-    });
-  }
-
-  async function loadPairing() {
-    try {
-      var payload = await api('/api/auth/pair/pending');
-      var requests = payload && Array.isArray(payload.requests) ? payload.requests : [];
-      renderPairing(requests);
-      clearPairError();
-    } catch (error) {
-      if (error.status === 401) {
-        elements.pairList.textContent = '';
-        elements.pairEmpty.hidden = false;
-        elements.pairEmpty.textContent = '需要访问令牌后才能审批配对';
-        return;
+      var status = await api.authStatus();
+      var providers = await api.authProviders();
+      var auth = (status && status.auth) || {};
+      var available = (providers && providers.providers) || {};
+      if (elements.authOidcRow) {
+        elements.authOidcRow.hidden = !(auth.oidcEnabled && available.oidc);
       }
-      if (error.status === 503) {
-        elements.pairList.textContent = '';
-        elements.pairEmpty.hidden = false;
-        elements.pairEmpty.textContent = '需要先配置操作员令牌';
-        return;
+      if (elements.authLdapForm) {
+        elements.authLdapForm.hidden = !(auth.ldapEnabled && available.ldap);
       }
-      showPairError(error.message || '加载待审批设备失败');
-    }
-  }
-
-  async function api(path, options) {
-    var requestOptions = options || {};
-    var headers = Object.assign(
-      { 'Content-Type': 'application/json' },
-      requestOptions.headers || {},
-    );
-    if (state.token) {
-      headers.Authorization = 'Bearer ' + state.token;
-    }
-
-    var response = await fetch(path, {
-      method: requestOptions.method || 'GET',
-      headers: headers,
-      body: requestOptions.body,
-    });
-    var text = await response.text();
-    var payload = null;
-    if (text) {
-      try {
-        payload = JSON.parse(text);
-      } catch (_error) {
-        throw new Error('服务返回了非法响应');
-      }
-    }
-    if (!response.ok) {
-      var message =
-        (payload && payload.error && payload.error.message) ||
-        '请求失败（' + response.status + '）';
-      var error = new Error(message);
-      error.status = response.status;
-      throw error;
-    }
-    return payload;
-  }
-
-  async function loadHealth() {
-    try {
-      var health = await api('/api/health');
-      if (health.engine && health.engine.reachable) {
-        setStatus('ok', 'aria2 ' + (health.engine.version || '已连接'));
-      } else {
-        var reason =
-          (health.engine && health.engine.error) || 'aria2 不可达';
-        setStatus('warn', reason);
-      }
-      return health;
     } catch (_error) {
-      setStatus('error', '服务不可用');
-      return null;
+      // 登录方式探测失败时保留令牌登录
     }
   }
 
-  async function loadConfig() {
+  /** 检查当前认证状态 */
+  async function checkAuth() {
     try {
-      var config = await api('/api/config');
-      if (config.download && config.download.defaultDir) {
-        elements.dir.placeholder = config.download.defaultDir;
-      }
+      var payload = await api.authSession();
+      state.principal = payload && payload.principal ? payload.principal : null;
+      showApp();
+      return true;
     } catch (error) {
-      if (error.status === 401) {
-        setStatus('warn', '需要访问令牌');
+      state.principal = null;
+      showAuthGate();
+      if (error && error.status !== 401) {
+        ui.showError(elements.authError, error.message || t('认证失败'));
       }
+      await loadAuthProviders();
+      return false;
     }
   }
 
-  async function loadSettings() {
-    try {
-      var payload = await api('/api/settings');
-      var settings = payload && payload.settings ? payload.settings : {};
-      elements.proxyUrl.value = settings.proxyUrl || '';
-      elements.trackers.value = Array.isArray(settings.trackers)
-        ? settings.trackers.join('\n')
-        : '';
-      clearSettingsError();
-    } catch (error) {
-      if (error.status === 401) {
-        setStatus('warn', '需要访问令牌');
-      }
+  /** 初始化登录表单 */
+  function initAuthForms() {
+    if (elements.authOidcLink) {
+      var base = api.basePath();
+      elements.authOidcLink.href =
+        api.withBase('/api/auth/oidc/login') +
+        '?returnTo=' +
+        encodeURIComponent((base || '') + '/');
     }
-  }
-
-  async function saveSettings(event) {
-    event.preventDefault();
-    clearSettingsError();
-    clearSettingsStatus();
-    var trackers = elements.trackers.value
-      .split('\n')
-      .map(function (line) {
-        return line.trim();
-      })
-      .filter(function (line) {
-        return line.length > 0;
+    if (elements.authTokenForm) {
+      elements.authTokenForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        ui.clearError(elements.authError);
+        if (elements.authTokenSubmit) {
+          elements.authTokenSubmit.disabled = true;
+        }
+        try {
+          await api.loginOperator(
+            elements.authToken ? elements.authToken.value.trim() : '',
+          );
+          window.location.reload();
+        } catch (error) {
+          ui.showError(elements.authError, error.message || t('令牌无效或权限不足'));
+          if (elements.authTokenSubmit) {
+            elements.authTokenSubmit.disabled = false;
+          }
+        }
       });
-    elements.saveSettings.disabled = true;
-    elements.saveSettings.textContent = '应用中';
-    try {
-      await api('/api/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          proxyUrl: elements.proxyUrl.value.trim(),
-          trackers: trackers,
-        }),
+    }
+    if (elements.authLdapForm) {
+      elements.authLdapForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        ui.clearError(elements.authError);
+        if (elements.authLdapSubmit) {
+          elements.authLdapSubmit.disabled = true;
+        }
+        try {
+          await api.loginLdap(
+            elements.authLdapUsername.value.trim(),
+            elements.authLdapPassword.value,
+          );
+          window.location.reload();
+        } catch (error) {
+          ui.showError(elements.authError, error.message || t('LDAP 登录失败'));
+          if (elements.authLdapSubmit) {
+            elements.authLdapSubmit.disabled = false;
+          }
+        }
       });
-      await loadSettings();
-      showSettingsStatus('网络设置已应用');
-    } catch (error) {
-      showSettingsError(error.message || '应用网络设置失败');
-    } finally {
-      elements.saveSettings.disabled = false;
-      elements.saveSettings.textContent = '保存并应用';
+    }
+    if (elements.logoutButton) {
+      elements.logoutButton.addEventListener('click', async function () {
+        elements.logoutButton.disabled = true;
+        try {
+          await api.logout();
+        } catch (_error) {
+          // 退出失败时仍返回登录页
+        }
+        window.location.reload();
+      });
     }
   }
 
-  async function syncTrackers() {
-    clearSettingsError();
-    clearSettingsStatus();
-    var url = elements.trackerSource.value.trim();
-    if (!url) {
-      showSettingsError('请填写 Tracker 订阅地址');
+  /**
+   * 读取已保存的标签页
+   * @returns 标签页标识
+   */
+  function readStoredTab() {
+    try {
+      return window.localStorage.getItem(TAB_KEY) || 'download';
+    } catch (_error) {
+      return 'download';
+    }
+  }
+
+  /**
+   * 保存标签页
+   * @param tab 标签页标识
+   */
+  function storeTab(tab) {
+    try {
+      window.localStorage.setItem(TAB_KEY, tab);
+    } catch (_error) {
       return;
     }
-    elements.syncTrackers.disabled = true;
-    elements.syncTrackers.textContent = '同步中';
-    try {
-      await api('/api/trackers/sync', {
-        method: 'POST',
-        body: JSON.stringify({ url: url }),
-      });
-      await loadSettings();
-      showSettingsStatus('Tracker 已同步并应用');
-    } catch (error) {
-      showSettingsError(error.message || '同步 Tracker 失败');
-    } finally {
-      elements.syncTrackers.disabled = false;
-      elements.syncTrackers.textContent = '从订阅同步';
+  }
+
+  /**
+   * 激活标签页
+   * @param tab 标签页标识
+   * @param options 激活选项
+   */
+  function setActiveTab(tab, options) {
+    var config = options || {};
+    var target = features[tab] ? tab : 'download';
+    if (target === 'admin' && !canManage()) {
+      target = 'download';
+    }
+    state.activeTab = target;
+    elements.tabs.forEach(function (button) {
+      var active = button.dataset.tab === target;
+      button.classList.toggle('tab--active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+      button.setAttribute('tabindex', active ? '0' : '-1');
+    });
+    elements.panels.forEach(function (panel) {
+      panel.hidden = panel.dataset.panel !== target;
+      panel.setAttribute('aria-hidden', panel.hidden ? 'true' : 'false');
+    });
+    storeTab(target);
+    if (!config.skipActivate && features[target]) {
+      features[target].activate();
     }
   }
 
-  async function runTaskAction(gid, action, button) {
-    clearError();
-    var original = button.textContent;
-    var path = '/api/tasks/' + encodeURIComponent(gid);
-    var method = 'POST';
-    if (action === 'remove') {
-      method = 'DELETE';
-    } else {
-      path += '/' + action;
-    }
-
-    button.disabled = true;
-    button.textContent = '处理中';
+  /**
+   * 加载健康状态
+   */
+  async function loadHealth() {
     try {
-      await api(path, { method: method });
-      await Promise.all([loadTasks(), loadStats()]);
-    } catch (error) {
-      showError(error.message || '任务操作失败');
-    } finally {
-      button.disabled = false;
-      button.textContent = original;
+      var health = await api.request('/api/health');
+      if (health.engine && health.engine.reachable) {
+        setEngineStatus('ok', 'aria2 ' + (health.engine.version || t('已连接')));
+        if (ui.recordResult) {
+          ui.recordResult('health', true, '');
+        }
+      } else {
+        setEngineStatus(
+          'warn',
+          (health.engine && health.engine.error) || t('aria2 不可达'),
+        );
+        if (ui.recordResult) {
+          ui.recordResult('health', false, 'aria2 unreachable');
+        }
+      }
+    } catch (_error) {
+      setEngineStatus('error', t('服务不可用'));
+      if (ui.recordResult) {
+        ui.recordResult('health', false, 'service unavailable');
+      }
     }
   }
 
-  async function runGlobalAction(path, button) {
-    clearError();
-    var original = button.textContent;
-    button.disabled = true;
-    button.textContent = '处理中';
-    try {
-      await api(path, { method: 'POST' });
-      await Promise.all([loadTasks(), loadStats()]);
-    } catch (error) {
-      showError(error.message || '任务操作失败');
-    } finally {
-      button.disabled = false;
-      button.textContent = original;
-    }
-  }
-
-  var taskHandlers = {
-    pause: function (gid, button) {
-      runTaskAction(gid, 'pause', button);
-    },
-    resume: function (gid, button) {
-      runTaskAction(gid, 'resume', button);
-    },
-    remove: function (gid, button) {
-      runTaskAction(gid, 'remove', button);
-    },
-  };
-
+  /**
+   * 加载全局统计
+   */
   async function loadStats() {
     try {
-      var payload = await api('/api/stats');
+      var payload = await api.request('/api/stats');
       ui.renderStats(elements, payload && payload.stats);
+      if (ui.recordResult) {
+        ui.recordResult('stats', true, '');
+      }
     } catch (error) {
       if (error.status === 401) {
-        setStatus('warn', '需要访问令牌');
+        setEngineStatus('warn', t('需要访问令牌'));
+      }
+      if (ui.recordResult) {
+        ui.recordResult('stats', false, error.message || 'stats failed');
       }
     }
   }
 
-  async function loadTasks() {
-    try {
-      var payload = await api('/api/tasks');
-      ui.renderTasks(elements, payload && payload.tasks, taskHandlers);
-      clearError();
-    } catch (error) {
-      elements.empty.hidden = true;
-      elements.table.hidden = true;
-      if (error.status === 401) {
-        setStatus('warn', '需要访问令牌');
-        showError('访问令牌缺失或不正确，请在上方填写后重试');
-        return;
-      }
-      showError(error.message || '加载任务失败');
-    }
-  }
-
+  /**
+   * 刷新全部界面数据
+   * @returns 刷新结果
+   */
   async function refreshAll() {
-    await loadHealth();
-    await Promise.all([
-      loadConfig(),
-      loadSettings(),
-      loadTasks(),
+    ui.clearError(elements.appAlert);
+    if (ui.setLoading) {
+      ui.setLoading(elements.appPage, true);
+    }
+    var active = features[state.activeTab];
+    var jobs = [
+      loadHealth(),
       loadStats(),
-      loadPairing(),
-    ]);
+      features.tasks.refresh(),
+      features.notifications.refreshUnread(),
+    ];
+    if (active && active !== features.tasks) {
+      jobs.push(active.refresh());
+    }
+    var results = await Promise.allSettled(jobs);
+    if (ui.setLoading) {
+      ui.setLoading(elements.appPage, false);
+    }
+    var failures = results.filter(function (item) {
+      return item.status === 'rejected';
+    });
+    state.lastRefresh = {
+      ok: failures.length === 0,
+      at: Date.now(),
+      failures: failures.length,
+    };
+    if (ui.recordResult) {
+      ui.recordResult(
+        'refreshAll',
+        failures.length === 0,
+        failures.length > 0 ? failures.length + ' failed' : '',
+      );
+    }
+    if (failures.length > 0) {
+      showAlert(t('部分任务操作失败'));
+    }
+    return state.lastRefresh;
   }
 
-  function schedulePoll() {
-    if (state.pollTimer) {
-      window.clearTimeout(state.pollTimer);
+  /**
+   * 初始化标签页事件
+   */
+  function initTabs() {
+    var tablist = document.querySelector('.tabs[role="tablist"]');
+    if (tablist) {
+      tablist.setAttribute('aria-orientation', 'horizontal');
     }
-    state.pollTimer = window.setTimeout(async function () {
+    elements.panels.forEach(function (panel) {
+      if (!panel.id) {
+        panel.id = 'panel-' + panel.dataset.panel;
+      }
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('tabindex', '0');
+    });
+    elements.tabs.forEach(function (button) {
+      var tab = button.dataset.tab;
+      if (!button.id) {
+        button.id = 'tab-' + tab;
+      }
+      var panel = document.getElementById('panel-' + tab);
+      if (panel) {
+        button.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('aria-labelledby', button.id);
+      }
+      button.addEventListener('click', function () {
+        setActiveTab(tab);
+      });
+      button.addEventListener('keydown', function (event) {
+        var keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+        if (keys.indexOf(event.key) < 0) {
+          return;
+        }
+        var tabs = elements.tabs.filter(function (item) {
+          return !item.hidden && !item.disabled;
+        });
+        if (tabs.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        var index = tabs.indexOf(button);
+        var next = index;
+        if (event.key === 'Home') {
+          next = 0;
+        } else if (event.key === 'End') {
+          next = tabs.length - 1;
+        } else if (event.key === 'ArrowRight') {
+          next = (index + 1) % tabs.length;
+        } else {
+          next = (index - 1 + tabs.length) % tabs.length;
+        }
+        var target = tabs[next];
+        target.focus();
+        setActiveTab(target.dataset.tab);
+      });
+    });
+  }
+
+  /**
+   * 初始化功能模块
+   */
+  function initFeatures() {
+    var context = {
+      api: api,
+      ui: ui,
+      dialogs: dialogs,
+      notify: notify,
+      reportError: reportError,
+      refreshStats: loadStats,
+      refreshTasks: function () {
+        return features.tasks.refresh();
+      },
+      refreshAll: refreshAll,
+    };
+    Object.keys(features).forEach(function (name) {
+      features[name].init(context);
+    });
+  }
+
+  /**
+   * 调度轮询
+   */
+  function schedulePoll() {
+    if (pollTimer) {
+      window.clearTimeout(pollTimer);
+    }
+    pollTimer = window.setTimeout(async function () {
       if (!document.hidden) {
+        pollCount += 1;
         await loadHealth();
-        await Promise.all([loadTasks(), loadStats(), loadPairing()]);
+        await Promise.all([
+          loadStats(),
+          features.tasks.refresh(),
+          features.notifications.refreshUnread(),
+        ]);
+        if (state.activeTab === 'notifications' && pollCount % 3 === 0) {
+          features.notifications.refresh();
+        }
       }
       schedulePoll();
     }, POLL_INTERVAL);
   }
 
-  elements.tokenForm.addEventListener('submit', async function (event) {
-    event.preventDefault();
-    state.token = elements.tokenInput.value.trim();
-    storeToken(state.token);
-    elements.tokenSubmit.disabled = true;
-    elements.tokenSubmit.textContent = '连接中';
-    try {
-      await refreshAll();
-    } finally {
-      elements.tokenSubmit.disabled = false;
-      elements.tokenSubmit.textContent = '保存并连接';
-    }
-  });
-
-  elements.settingsForm.addEventListener('submit', function (event) {
-    saveSettings(event);
-  });
-
-  elements.syncTrackers.addEventListener('click', function () {
-    syncTrackers();
-  });
-
-  elements.addForm.addEventListener('submit', async function (event) {
-    event.preventDefault();
-    clearError();
-    var uris = elements.uris.value
-      .split('\n')
-      .map(function (line) {
-        return line.trim();
-      })
-      .filter(function (line) {
-        return line.length > 0;
-      });
-    if (uris.length === 0) {
-      showError('请至少填写一个下载地址');
-      return;
-    }
-
-    var body = { uris: uris };
-    var dir = elements.dir.value.trim();
-    var out = elements.out.value.trim();
-    if (dir) {
-      body.dir = dir;
-    }
-    if (out) {
-      body.out = out;
-    }
-
-    elements.addSubmit.disabled = true;
-    elements.addSubmit.textContent = '添加中';
-    try {
-      await api('/api/tasks', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      elements.uris.value = '';
-      elements.out.value = '';
-      await Promise.all([loadTasks(), loadStats()]);
-    } catch (error) {
-      if (error.status === 401) {
-        setStatus('warn', '需要访问令牌');
+  /**
+   * 初始化全局事件
+   */
+  function initGlobalEvents() {
+    elements.refreshAll.addEventListener('click', async function () {
+      elements.refreshAll.disabled = true;
+      if (ui.setLoading) {
+        ui.setLoading(elements.refreshAll, true);
       }
-      showError(error.message || '添加任务失败');
-    } finally {
-      elements.addSubmit.disabled = false;
-      elements.addSubmit.textContent = '开始下载';
-    }
-  });
+      try {
+        var result = await refreshAll();
+        notify(result.ok ? t('已刷新') : t('部分任务操作失败'));
+      } catch (error) {
+        reportError(error, elements.appAlert, t('部分任务操作失败'));
+      } finally {
+        elements.refreshAll.disabled = false;
+        if (ui.setLoading) {
+          ui.setLoading(elements.refreshAll, false);
+        }
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) {
+        refreshAll();
+      }
+    });
+    window.addEventListener('yuna:locale-changed', function () {
+      if (!state.principal) {
+        return;
+      }
+      void refreshAll();
+    });
+  }
 
-  elements.pauseAll.addEventListener('click', function () {
-    runGlobalAction('/api/tasks/pause-all', elements.pauseAll);
-  });
-
-  elements.resumeAll.addEventListener('click', function () {
-    runGlobalAction('/api/tasks/resume-all', elements.resumeAll);
-  });
-
-  elements.clearStopped.addEventListener('click', function () {
-    runGlobalAction('/api/tasks/clear-stopped', elements.clearStopped);
-  });
-
-  elements.refresh.addEventListener('click', async function () {
-    elements.refresh.disabled = true;
+  /**
+   * 启动应用
+   */
+  async function start() {
     try {
-      await refreshAll();
-    } finally {
-      elements.refresh.disabled = false;
+      initAuthForms();
+      if (!(await checkAuth())) {
+        return;
+      }
+      initTabs();
+      initFeatures();
+      initGlobalEvents();
+      var storedTab = readStoredTab();
+      setActiveTab(storedTab, { skipActivate: true });
+      loadHealth();
+      Promise.all([
+        loadStats(),
+        features.tasks.activate(),
+        features.notifications.refreshUnread(),
+      ]);
+      if (state.activeTab !== 'download' && features[state.activeTab]) {
+        features[state.activeTab].activate();
+      }
+      schedulePoll();
+    } catch (error) {
+      reportError(error, elements.appAlert, t('服务不可用'));
     }
-  });
+  }
 
-  elements.pairRefresh.addEventListener('click', async function () {
-    elements.pairRefresh.disabled = true;
-    try {
-      await loadPairing();
-    } finally {
-      elements.pairRefresh.disabled = false;
-    }
-  });
-
-  document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) {
-      refreshAll();
-    }
-  });
-
-  state.token = readStoredToken();
-  elements.tokenInput.value = state.token;
-  refreshAll();
-  schedulePoll();
+  void start();
 })();

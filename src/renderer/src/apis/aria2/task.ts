@@ -3,13 +3,13 @@ import { useRequest } from '../../hooks/useRequest';
 
 // 从后端导入类型定义
 import type { AddUriTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/addUriTask';
+import type { UrlPreflightRequest } from '../../../../main/utils/nodeServer/server/aria2/task/preflightUrl';
+import type { UrlPreflightResult } from '../../../../main/utils/aria2/task/urlPreflightTypes';
 import type { AddTorrentTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/addTorrentTask';
-import type { AddMetalinkTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/addMetalinkTask';
 import type { PauseTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/pauseTask';
 import type { ResumeTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/resumeTask';
 import type { RemoveTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/removeTask';
 import type { ForcePauseTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/forcePauseTask';
-import type { ForceRemoveTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/forceRemoveTask';
 import type {
   BatchPauseTaskRequest,
   BatchOperationResult,
@@ -18,6 +18,7 @@ import type { BatchResumeTaskRequest } from '../../../../main/utils/nodeServer/s
 import type { BatchRemoveTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchRemoveTask';
 import { RestartTaskRequest } from '../../../../main/utils/nodeServer/server/aria2/task/restartTask';
 import type {
+  ReAddTaskOverrides,
   ReAddTaskRequest,
   ReAddTaskResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/task/reAddTask';
@@ -51,6 +52,7 @@ import type {
 } from '../../../../main/utils/aria2/types/btStorage';
 
 export type {
+  ReAddTaskOverrides,
   ReAddTaskRequest,
   ReAddTaskResponse,
   StopSeedingRequest,
@@ -71,6 +73,19 @@ export type {
   CancelBtStorageOperationResponse,
 };
 
+// 预检直链元信息
+export const usePreflightUrlTask = (initConfig: UrlPreflightRequest) =>
+  useRequest<UrlPreflightResult, UrlPreflightRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2PreflightUrlTask,
+      method: 'post',
+      data: initConfig,
+    },
+    {
+      manual: true,
+    },
+  );
+
 // 添加URI任务
 export const useAddUriTask = (initConfig: AddUriTaskRequest) =>
   useRequest<string[], AddUriTaskRequest>(
@@ -89,19 +104,6 @@ export const useAddTorrentTask = (initConfig: AddTorrentTaskRequest) =>
   useRequest<string[], AddTorrentTaskRequest>(
     {
       url: NodeIPCServerUrl.Aria2AddTorrentTask,
-      method: 'post',
-      data: initConfig,
-    },
-    {
-      manual: true,
-    },
-  );
-
-// 添加Metalink任务
-export const useAddMetalinkTask = (initConfig: AddMetalinkTaskRequest) =>
-  useRequest<string[], AddMetalinkTaskRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2AddMetalinkTask,
       method: 'post',
       data: initConfig,
     },
@@ -174,19 +176,6 @@ export const useForcePauseTask = (initConfig: ForcePauseTaskRequest) =>
     },
   );
 
-// 强制移除任务
-export const useForceRemoveTask = (initConfig: ForceRemoveTaskRequest) =>
-  useRequest<string, ForceRemoveTaskRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2ForceRemoveTask,
-      method: 'post',
-      data: initConfig,
-    },
-    {
-      manual: true,
-    },
-  );
-
 // 批量暂停任务
 export const useBatchPauseTask = (initConfig: BatchPauseTaskRequest) =>
   useRequest<BatchOperationResult, BatchPauseTaskRequest>(
@@ -243,18 +232,6 @@ export const useResumeAllTask = () =>
   useRequest<string, null>(
     {
       url: NodeIPCServerUrl.Aria2ResumeAllTask,
-      method: 'post',
-    },
-    {
-      manual: true,
-    },
-  );
-
-// 强制暂停所有任务
-export const useForcePauseAllTask = () =>
-  useRequest<string, null>(
-    {
-      url: NodeIPCServerUrl.Aria2ForcePauseAllTask,
       method: 'post',
     },
     {

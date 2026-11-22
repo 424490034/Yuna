@@ -10,6 +10,7 @@ import {
 } from '../../../../aria2/tracker/taskTrackerPlan';
 import type { TaskTrackerPlan } from '../../../../aria2/tracker/taskTrackerPlan';
 import { normalizeTaskTrackerError } from '../../../../aria2/tracker/taskTrackerApply';
+import type { TrackerHealth } from '../../../../aria2/tracker/types';
 
 /** 任务 Tracker 读取模式 */
 export type TaskTrackerMode = 'write' | 'preview';
@@ -30,6 +31,8 @@ export interface ChangeTaskTrackersResponse {
   trackers: string[];
   /** 任务级 Tracker 计划 */
   plan?: TaskTrackerPlan;
+  /** Tracker 健康记录 */
+  healthMap?: Record<string, TrackerHealth>;
 }
 
 type ChangeTaskTrackersProps = LogicFuncProps<
@@ -60,6 +63,8 @@ interface GlobalTrackerState {
   trackers: string[];
   /** 全局黑名单 Tracker */
   blacklist: string[];
+  /** Tracker 健康记录 */
+  health: Record<string, TrackerHealth>;
 }
 
 /** 种子隐私信息 */
@@ -96,6 +101,7 @@ const readGlobalTrackerState = async (): Promise<GlobalTrackerState> => {
     return {
       trackers: normalizeTaskTrackerList(state.effective),
       blacklist: normalizeTaskTrackerList(state.blacklist),
+      health: state.healthMap,
     };
   }
   if (!Aria2Application.engineClient) {
@@ -105,6 +111,7 @@ const readGlobalTrackerState = async (): Promise<GlobalTrackerState> => {
   return {
     trackers: splitTrackers(options.btTracker),
     blacklist: splitTrackers(options.btExcludeTracker),
+    health: {},
   };
 };
 
@@ -202,7 +209,11 @@ const previewTaskTrackers = async (
     driftCount: plan.driftCount,
   });
 
-  return { trackers: plan.nextTrackers, plan };
+  return {
+    trackers: plan.nextTrackers,
+    plan,
+    healthMap: global.health,
+  };
 };
 
 /**

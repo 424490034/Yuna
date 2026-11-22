@@ -37,8 +37,9 @@ const SCOPES: Array<{ key: keyof ProxySettings['scopes']; label: string }> = loc
 const ScopeRow = styled.label`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-foreground);
 `;
 

@@ -8,6 +8,7 @@ services:
     environment:
       ARIA2_SECRET: ${ARIA2_SECRET:?������ ARIA2_SECRET}
       ARIA2_MAX_CONCURRENT_DOWNLOADS: ${ARIA2_MAX_CONCURRENT_DOWNLOADS:-5}
+      ARIA2_CA_CERTIFICATE: ${ARIA2_CA_CERTIFICATE:-/etc/ssl/certs/ca-certificates.crt}
       YUNA_CONTAINER_ROLE: aria2
     volumes:
       - ./downloads:/downloads
@@ -24,6 +25,7 @@ services:
       test: ['CMD-SHELL', 'aria2c --version >/dev/null 2>&1 || exit 1']
       interval: 30s
       timeout: 5s
+      start_period: 20s
       retries: 3
 
   server:
@@ -48,8 +50,10 @@ services:
       YUNA_ARIA2_TIMEOUT_MS: '5000'
       YUNA_MAX_TASKS_PER_ADD: '50'
       YUNA_MAX_TASK_QUERY: '200'
+      YUNA_MAX_TORRENT_UPLOAD_BYTES: '33554432'
       YUNA_ALLOW_URL_SCHEMES: http,https,ftp,magnet
       YUNA_CONTAINER_ROLE: server
+      YUNA_ALLOW_INSECURE_PUBLIC: ${YUNA_ALLOW_INSECURE_PUBLIC:-0}
     ports:
       - '17800:17800'
     volumes:
@@ -58,6 +62,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # 桌面日志组件在 Linux 下默认写入 /YuanPlatform，这里提供可写的临时目录
+      - /YuanPlatform
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -73,4 +79,5 @@ services:
         ]
       interval: 30s
       timeout: 5s
+      start_period: 20s
       retries: 3

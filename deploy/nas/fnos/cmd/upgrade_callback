@@ -1,0 +1,3 @@
+#!/bin/bash
+# fnOS owns persistent directories; keep user data and downloads across lifecycle callbacks.
+exit 0

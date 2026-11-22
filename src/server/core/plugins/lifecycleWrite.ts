@@ -22,9 +22,47 @@ import {
 } from './paths';
 import { toPluginDescriptor } from './registryState';
 import type {
+  HeadlessPluginManifest,
   PluginInstallOptions,
   PluginInstallResult,
 } from './types';
+
+/**
+ * 回滚已移动的版本目录并清理空插件目录
+ * @param targetDir 版本目录
+ */
+const rollbackVersionDir = async (targetDir: string): Promise<void> => {
+  await fsp.rm(targetDir, { recursive: true, force: true });
+  await fsp.rmdir(path.dirname(targetDir)).catch(() => undefined);
+};
+
+/**
+ * 校验来源声明的插件身份
+ * @param manifest 插件清单
+ * @param expected 期望身份
+ */
+const assertExpectedIdentity = (
+  manifest: HeadlessPluginManifest,
+  expected: PluginInstallOptions['expectedIdentity'],
+): void => {
+  if (!expected) {
+    return;
+  }
+  if (manifest.id !== expected.id) {
+    throw new PluginError(
+      'PLUGIN_INVALID_MANIFEST',
+      400,
+      `来源插件标识不匹配：${manifest.id} ≠ ${expected.id}`,
+    );
+  }
+  if (expected.version && manifest.version !== expected.version) {
+    throw new PluginError(
+      'PLUGIN_INVALID_MANIFEST',
+      400,
+      `来源插件版本不匹配：${manifest.version} ≠ ${expected.version}`,
+    );
+  }
+};
 
 /**
  * 安装插件
@@ -41,6 +79,7 @@ export const installPlugin = async (
   assertTrustRoot(context);
   const pkg = await readPackage(context, sourcePath);
   try {
+    assertExpectedIdentity(pkg.manifest, options.expectedIdentity);
     try {
       assertHeadlessEngineCompatibility(pkg.manifest, context.hostVersion);
     } catch (error) {
@@ -78,13 +117,19 @@ export const installPlugin = async (
     }
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
     await fsp.rename(pkg.stagingDir, targetDir);
-    const record = buildRecord(
-      pkg.manifest,
-      { ...pkg, packageDir: targetDir },
-      preview.grants,
-      context.now(),
-    );
+    let record: ReturnType<typeof buildRecord>;
     try {
+      record = buildRecord({
+        manifest: pkg.manifest,
+        source: {
+          ...pkg,
+          packageDir: targetDir,
+          sourcePath: options.sourceLabel ?? pkg.sourcePath,
+        },
+        grants: preview.grants,
+        timestamp: context.now(),
+        owner: options.owner,
+      });
       context.registry.register({
         manifest: pkg.manifest,
         record,
@@ -94,7 +139,7 @@ export const installPlugin = async (
         logs: [],
       });
     } catch (error) {
-      await fsp.rm(targetDir, { recursive: true, force: true });
+      await rollbackVersionDir(targetDir);
       throw toPluginError(error);
     }
     const plugin = context.registry.get(pkg.manifest.id);
@@ -139,6 +184,7 @@ export const updatePlugin = async (
   );
   const pkg = await readPackage(context, sourcePath);
   try {
+    assertExpectedIdentity(pkg.manifest, options.expectedIdentity);
     if (pkg.manifest.id !== pluginId) {
       throw new PluginError(
         'PLUGIN_INVALID_MANIFEST',
@@ -185,14 +231,23 @@ export const updatePlugin = async (
     }
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
     await fsp.rename(pkg.stagingDir, targetDir);
-    const record = buildRecord(
-      pkg.manifest,
-      { ...pkg, packageDir: targetDir },
-      preview.grants,
-      context.now(),
-    );
-    record.installedAt = previous.record.installedAt;
+    let record: ReturnType<typeof buildRecord>;
     try {
+      record = buildRecord({
+        manifest: pkg.manifest,
+        source: {
+          ...pkg,
+          packageDir: targetDir,
+          sourcePath: options.sourceLabel ?? pkg.sourcePath,
+        },
+        grants: preview.grants,
+        timestamp: context.now(),
+        owner: {
+          id: previous.record.ownerId,
+          tenantId: previous.record.tenantId,
+        },
+      });
+      record.installedAt = previous.record.installedAt;
       context.registry.replace({
         ...previous,
         manifest: pkg.manifest,
@@ -200,7 +255,7 @@ export const updatePlugin = async (
         enabled: previous.enabled,
       });
     } catch (error) {
-      await fsp.rm(targetDir, { recursive: true, force: true });
+      await rollbackVersionDir(targetDir);
       throw toPluginError(error);
     }
     await fsp

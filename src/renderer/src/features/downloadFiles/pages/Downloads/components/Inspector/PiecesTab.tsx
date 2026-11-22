@@ -7,15 +7,15 @@ import { DownloaderTheme } from '../../../../styles/tokens';
 /** 分片画布容器 */
 const Wrap = styled.div`
   display: flex;
-  gap: 16px;
-  min-height: 120px;
+  gap: 20px;
+  min-height: 160px;
 `;
 
 /** 画布滚动区 */
 const CanvasScroll = styled.div`
   flex: 1;
   min-width: 0;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
 `;
 
@@ -29,10 +29,11 @@ const Canvas = styled.canvas`
 const Legend = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   width: 160px;
   flex-shrink: 0;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 
@@ -41,7 +42,7 @@ const Empty = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 120px;
+  min-height: 160px;
   width: 100%;
   font-size: ${DownloaderTheme.fontSize.body};
   color: var(--dl-muted-foreground);

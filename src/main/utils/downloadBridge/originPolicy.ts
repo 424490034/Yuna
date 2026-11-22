@@ -12,8 +12,13 @@ const FIREFOX_ORIGIN_PATTERN =
 /** Chromium 扩展 ID 表达式 */
 const CHROMIUM_ID_PATTERN = /^[a-p]{32}$/;
 
-/** Firefox 扩展 ID 表达式 */
-const FIREFOX_ID_PATTERN = /^[A-Za-z0-9._@-]{1,128}$/;
+/** Firefox 扩展 UUID 表达式 */
+const FIREFOX_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Firefox 扩展 ID 表达式，兼容清单 ID 与来源 UUID */
+const FIREFOX_ID_PATTERN =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+)$/i;
 
 /** 安装标识表达式 */
 const INSTALLATION_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -73,8 +78,18 @@ export const assertExtensionOrigin = (params: {
     throw new BridgeError('origin-rejected', '扩展来源无效', 403);
   }
   if (browser === 'firefox') {
-    if (parsed.kind !== 'firefox' || !FIREFOX_ID_PATTERN.test(extensionId)) {
-      throw new BridgeError('origin-rejected', 'Firefox 扩展来源不匹配', 403);
+    if (
+      parsed.kind !== 'firefox' ||
+      !FIREFOX_UUID_PATTERN.test(extensionId)
+    ) {
+      throw new BridgeError(
+        'origin-rejected',
+        'Firefox 扩展身份必须使用来源 UUID',
+        403,
+      );
+    }
+    if (parsed.host.toLowerCase() !== extensionId.toLowerCase()) {
+      throw new BridgeError('extension-rejected', 'Firefox 扩展 ID 与来源不一致', 403);
     }
     return origin;
   }
@@ -104,7 +119,11 @@ export const isClientOriginValid = (params: {
     return false;
   }
   if (browser === 'firefox') {
-    return parsed.kind === 'firefox';
+    return (
+      parsed.kind === 'firefox' &&
+      FIREFOX_UUID_PATTERN.test(extensionId) &&
+      parsed.host.toLowerCase() === extensionId.toLowerCase()
+    );
   }
   return parsed.kind === 'chromium' && parsed.host === extensionId;
 };
@@ -118,6 +137,14 @@ export const isValidInstallationId = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length <= LIMITS.installationId &&
   INSTALLATION_ID_PATTERN.test(value);
+
+/**
+ * 判断是否为 Firefox 来源 UUID
+ * @param value 扩展标识
+ * @returns 是否为来源 UUID
+ */
+export const isFirefoxSourceUuid = (value: unknown): value is string =>
+  typeof value === 'string' && FIREFOX_UUID_PATTERN.test(value);
 
 /**
  * 校验扩展 ID 格式

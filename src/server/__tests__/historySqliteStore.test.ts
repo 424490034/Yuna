@@ -13,6 +13,12 @@ import {
   type HybridHistoryStore,
 } from '../history/historyStore';
 import { DEFAULT_NOTICE_POLICY } from '../notice/policy';
+import { openSqliteDatabase } from '../history/sqliteDriver';
+import {
+  CURRENT_SQLITE_SCHEMA_VERSION,
+  HistorySchemaTooNewError,
+  SqliteHistoryStore,
+} from '../history/sqliteStore';
 
 /** 构造任务快照 */
 const createTask = (
@@ -234,5 +240,68 @@ describe('sqlite history store', () => {
     expect(status.sqliteAvailable).toBe(false);
     expect(status.degraded).toBe(true);
     expect(status.error).toContain('NODE_MODULE_VERSION');
+  });
+
+  it('隔离损坏数据库并自动重建', async () => {
+    await fs.mkdir(path.dirname(dbFile), { recursive: true });
+    await fs.writeFile(dbFile, 'not a sqlite database');
+    let calls = 0;
+    const store = makeStore({
+      openDatabase: (file) => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            db: null,
+            driver: 'none',
+            error: 'SQLITE_CORRUPT: database disk image is malformed',
+          };
+        }
+        return openSqliteDatabase(file);
+      },
+    });
+    const status = await store.getStatus();
+    expect(calls).toBe(2);
+    expect(status.sqliteAvailable).toBe(true);
+    expect(status.recovered).toBe(true);
+    expect(status.quarantineFile).toContain('.corrupt-');
+    const entries = await fs.readdir(path.dirname(dbFile));
+    expect(entries.some((name) => name.includes('.corrupt-'))).toBe(true);
+  });
+
+  it('一键重建会隔离旧库并从 JSON 恢复历史', async () => {
+    const store = makeStore();
+    const now = Date.now();
+    await store.write([createRecord('a', now)]);
+    const status = await store.rebuildDatabase();
+    expect(status.sqliteAvailable).toBe(true);
+    expect(status.recovered).toBe(true);
+    expect(status.quarantineFile).toContain('.corrupt-');
+    expect((await store.read()).map((record) => record.task.gid)).toEqual([
+      'a',
+    ]);
+  });
+
+  it('写入结构版本并拒绝更高版本', () => {
+    const opened = openSqliteDatabase(dbFile);
+    if (!opened.db) {
+      throw new Error(opened.error || 'SQLite 不可用');
+    }
+    const db = opened.db;
+    const store = new SqliteHistoryStore(db, {
+      maxRecords: 100,
+      policy: { ...DEFAULT_NOTICE_POLICY },
+    });
+    store.init();
+    expect(store.getSchemaVersion()).toBe(CURRENT_SQLITE_SCHEMA_VERSION);
+    db.prepare(
+      'INSERT INTO schema_version (version, appliedAt) VALUES (?, ?)',
+    ).run(CURRENT_SQLITE_SCHEMA_VERSION + 1, Date.now());
+    expect(() =>
+      new SqliteHistoryStore(db, {
+        maxRecords: 100,
+        policy: { ...DEFAULT_NOTICE_POLICY },
+      }).init(),
+    ).toThrow(HistorySchemaTooNewError);
+    store.close();
   });
 });

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { safeStorage } from 'electron';
+import { getElectronRuntime } from '../../electronRuntime';
 import {
   AES_KEY_BYTES,
   AES_NONCE_BYTES,
@@ -20,6 +20,9 @@ import {
   SecretStoreError,
   type SecretCipher,
 } from './secretTypes';
+
+// Headless 进程没有 Electron，安全存储能力按需获取
+const { safeStorage } = getElectronRuntime() as typeof import('electron');
 
 /** 安全存储最小接口 */
 interface SafeStorageLike {

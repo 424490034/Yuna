@@ -1,7 +1,10 @@
+import { BridgeError } from './errors';
+import { assertTrustedExtensionIdentity } from './extensionTrust';
 import { formatPairingCode } from './pairingCode';
 import type { TrustedClientStore } from './tokenStore';
 import type {
   BridgeBrowser,
+  PairClientInfo,
   PairPhase,
   PairRequestInfo,
   PairStatusResult,
@@ -17,6 +20,8 @@ export interface PairingServiceOptions {
   generateCode?: () => string;
   /** 配对会话 ID生成器 */
   createPairId?: () => string;
+  /** 受信扩展 ID 列表 */
+  trustedExtensionIds?: readonly string[];
 }
 
 /** 配对会话 */
@@ -57,7 +62,60 @@ export interface SubmitPairRequestInput {
   installationId: string;
   /** 已验证来源 */
   origin: string;
+  /** 客户端信息 */
+  client?: PairClientInfo;
 }
+
+/**
+ * 校验配对请求的扩展身份与来源
+ * @param input 配对请求
+ * @param trusted 受信扩展 ID 列表
+ */
+export const assertPairRequestTrust = (
+  identity: {
+    origin: string;
+    browser: BridgeBrowser;
+    extensionId: string;
+  },
+  trusted: readonly string[] | undefined,
+): void => {
+  assertTrustedExtensionIdentity({ ...identity, trusted });
+};
+
+/**
+ * 记录身份校验失败并返回拒绝原因
+ * @param session 配对会话
+ * @param error 校验错误
+ * @returns 失败原因
+ */
+export const rejectPairRequest = (
+  session: PairSession,
+  error: unknown,
+): PairStatusResult['reason'] => {
+  const reason = error instanceof BridgeError ? error.reason : 'extension-rejected';
+  session.phase = 'denied';
+  session.reason = reason;
+  return reason;
+};
+
+/**
+ * 批准前再次校验来源，失败时标记拒绝并抛出
+ * @param session 配对会话
+ * @param request 配对请求
+ * @param trusted 受信扩展 ID 列表
+ */
+export const assertApprovalTrust = (
+  session: PairSession,
+  request: PairRequestInfo,
+  trusted: readonly string[],
+): void => {
+  try {
+    assertPairRequestTrust(request, trusted);
+  } catch (error) {
+    rejectPairRequest(session, error);
+    throw error;
+  }
+};
 
 /**
  * 处理会话超时

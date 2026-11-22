@@ -1,8 +1,33 @@
 {
   "name": "yuna-download-cli",
   "version": "1.0.0",
-  "private": true,
-  "description": "Yuna 下载中心本地 CLI 客户端",
+  "description": "Yuna 下载中心命令行客户端，支持本地 nodeServer 与远程 Headless MDXP 连接",
+  "license": "MIT",
+  "author": {
+    "name": "xuli",
+    "url": "https://github.com/424490034"
+  },
+  "keywords": [
+    "yuna",
+    "download",
+    "downloads",
+    "cli",
+    "aria2",
+    "bittorrent",
+    "magnet",
+    "torrent",
+    "mdxp",
+    "headless"
+  ],
+  "homepage": "https://github.com/424490034/yuan-platform#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/424490034/yuan-platform.git",
+    "directory": "tools/download-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/424490034/yuan-platform/issues"
+  },
   "type": "module",
   "bin": {
     "yuna-download": "./bin/yuna-download.js"
@@ -10,13 +35,17 @@
   "engines": {
     "node": ">=22"
   },
-  "scripts": {
-    "test": "node --test",
-    "check": "node --check bin/yuna-download.js && node --check src/cli.js"
-  },
   "files": [
     "bin",
     "src",
-    "README.md"
-  ]
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check bin/yuna-download.js && node --check src/cli.js",
+    "check:release": "node scripts/check-release.mjs",
+    "prepack": "npm run check:release && npm run check",
+    "test": "node --test"
+  }
 }

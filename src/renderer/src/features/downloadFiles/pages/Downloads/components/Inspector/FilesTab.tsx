@@ -1,121 +1,30 @@
 import { t } from '../../../../i18n';
 import React from 'react';
-import styled from 'styled-components';
 import type { FileInfo } from '../../../../../../apis/aria2/query';
 import { DownloaderButton } from '../../../../components/ui/Button';
-import {
-  DownloaderCheckbox,
-  DownloaderSelect,
-} from '../../../../components/ui/Form';
-import { DownloaderProgress } from '../../../../components/ui/Feedback';
-import { DownloaderTheme } from '../../../../styles/tokens';
+import { DownloaderSelect } from '../../../../components/ui/Form';
 import { formatBytes } from '../../utils';
 import type { DownloadFileFilter } from './utils/files';
 import { FILE_FILTER_OPTIONS } from './utils/files';
+import {
+  FILES_INITIAL_LIMIT,
+  FILES_LOAD_STEP,
+} from './utils/limits';
 import { useFileSelection } from './hooks/useFileSelection';
-
-/** 文件列表 */
-const List = styled.div`
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-`;
-
-/** 表头 */
-const Header = styled.div`
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 80px 120px;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--dl-border);
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  color: var(--dl-muted-foreground);
-`;
-
-/** 行 */
-const Row = styled.div`
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 80px 120px;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 50%, transparent);
-  font-size: ${DownloaderTheme.fontSize.small};
-
-  &:last-child {
-    border-bottom: none;
-  }
-`;
-
-/** 文件名 */
-const FileName = styled.span`
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-/** 数值 */
-const Numeric = styled.span`
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--dl-muted-foreground);
-`;
-
-/** 筛选栏 */
-const FilterBar = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-`;
-
-/** 筛选操作 */
-const FilterActions = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-`;
-
-/** 只读提示 */
-const ReadOnlyHint = styled.div`
-  padding: 8px 10px;
-  border: 1px solid var(--dl-border);
-  border-radius: 6px;
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  color: var(--dl-muted-foreground);
-`;
-
-/** 空态 */
-const Empty = styled.div`
-  padding: 16px;
-  text-align: center;
-  font-size: ${DownloaderTheme.fontSize.small};
-  color: var(--dl-muted-foreground);
-`;
-
-/** 底部操作 */
-const Footer = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 8px;
-`;
-
-/** 统计文本 */
-const Summary = styled.span`
-  margin-right: auto;
-  font-size: ${DownloaderTheme.fontSize.tiny};
-  color: var(--dl-muted-foreground);
-`;
+import { useIncrementalLimit } from './hooks/useIncrementalLimit';
+import { FilesTabRows } from './FilesTabRows';
+import {
+  CapabilityHint,
+  Empty,
+  FilterActions,
+  FilterBar,
+  Footer,
+  Header,
+  List,
+  LoadMoreBar,
+  ReadOnlyHint,
+  Summary,
+} from './FilesTab.styles';
 
 /** 文件页属性 */
 export interface FilesTabProps {
@@ -127,11 +36,17 @@ export interface FilesTabProps {
   readOnly: boolean;
   /** 只读原因 */
   readOnlyReason?: string;
+  /** 触发重新校验 */
+  onVerify?: () => void;
+  /** 是否正在触发校验 */
+  verifying?: boolean;
+  /** 是否禁用校验入口 */
+  verifyDisabled?: boolean;
 }
 
 /**
  * 检查器文件页
- * 支持按类型筛选、全选、反选与 select-file 保存
+ * 支持按类型筛选、全选、反选、跳过展示与 select-file 保存
  * @param props 文件页属性
  * @returns 文件页元素
  */
@@ -140,6 +55,9 @@ export const FilesTab: React.FC<FilesTabProps> = ({
   files,
   readOnly,
   readOnlyReason = '',
+  onVerify,
+  verifying = false,
+  verifyDisabled = false,
 }: FilesTabProps) => {
   const {
     selected,
@@ -152,13 +70,26 @@ export const FilesTab: React.FC<FilesTabProps> = ({
     allVisibleSelected,
     totalSize,
     visibleSize,
+    selectedSet,
     selectedCount,
+    skippedCount,
     toggleFile,
     toggleAllVisible,
     invertVisible,
     resetSelection,
     handleSave,
   } = useFileSelection({ gid, files, readOnly });
+
+  // 当前窗口文件，避免一次挂载全部行
+  const fileWindow = useIncrementalLimit({
+    items: visibleFiles,
+    initial: FILES_INITIAL_LIMIT,
+    step: FILES_LOAD_STEP,
+    resetKey: filter,
+  });
+
+  /** 交互是否禁用 */
+  const interactionDisabled = readOnly || saving;
 
   return (
     <>
@@ -167,7 +98,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
           aria-label={t("Filter file types")}
           options={FILE_FILTER_OPTIONS}
           value={filter}
-          disabled={readOnly}
+          disabled={interactionDisabled}
           onChange={(event) =>
             setFilter(event.target.value as DownloadFileFilter)
           }
@@ -176,7 +107,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
           <DownloaderButton
             size="xs"
             variant="outline"
-            disabled={readOnly || visibleIndices.length === 0}
+            disabled={interactionDisabled || visibleIndices.length === 0}
             onClick={toggleAllVisible}
           >
             {allVisibleSelected ? t("Deselect all") : t("Select all")}
@@ -184,55 +115,74 @@ export const FilesTab: React.FC<FilesTabProps> = ({
           <DownloaderButton
             size="xs"
             variant="outline"
-            disabled={readOnly || visibleIndices.length === 0}
+            disabled={interactionDisabled || visibleIndices.length === 0}
             onClick={invertVisible}
           >
             {t("Invert selection")}
           </DownloaderButton>
+          {onVerify ? (
+            <DownloaderButton
+              size="xs"
+              variant="outline"
+              loading={verifying}
+              disabled={verifyDisabled || saving}
+              onClick={onVerify}
+            >
+              {t("Verify again")}
+            </DownloaderButton>
+          ) : null}
         </FilterActions>
       </FilterBar>
       {readOnlyReason ? <ReadOnlyHint>{readOnlyReason}</ReadOnlyHint> : null}
+      {files.length > 1 ? (
+        <CapabilityHint>
+          {t("aria2 only supports selecting or skipping files; unselected files are not written to disk and per-file priority is unsupported (always Normal).")}
+        </CapabilityHint>
+      ) : null}
       <List>
         <Header>
           <span />
           <span>{t("File name")}</span>
           <span>{t("Size")}</span>
           <span>{t("Progress")}</span>
+          <span>{t("Status")}</span>
         </Header>
-        {visibleFiles.map((file) => {
-          const index = Number(file.index);
-          const length = Number(file.length ?? 0);
-          const completed = Number(file.completedLength ?? 0);
-          const percent = length > 0 ? (completed / length) * 100 : 0;
-          return (
-            <Row key={file.index}>
-              <DownloaderCheckbox
-                checked={selected.includes(index)}
-                disabled={readOnly}
-                ariaLabel={t("Select file {0}", { "0": file.path })}
-                onChange={() => toggleFile(index)}
-              />
-              <FileName title={file.path}>{file.path}</FileName>
-              <Numeric>{formatBytes(length)}</Numeric>
-              <DownloaderProgress percent={percent} />
-            </Row>
-          );
-        })}
+        <FilesTabRows
+          files={fileWindow.items}
+          selectedSet={selectedSet}
+          disabled={interactionDisabled}
+          onToggle={toggleFile}
+        />
         {visibleFiles.length === 0 ? (
           <Empty>{t("No matching files of this type")}</Empty>
         ) : null}
       </List>
+      {fileWindow.hasMore ? (
+        <LoadMoreBar>
+          <span>
+            {fileWindow.items.length} / {fileWindow.total}
+          </span>
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            onClick={fileWindow.loadMore}
+          >
+            {t("More")}
+          </DownloaderButton>
+        </LoadMoreBar>
+      ) : null}
       <Footer>
         <Summary>
           {t("Selected")} {selectedCount} / {files.length} {t("files · currently filtered")}{' '}
           {visibleFiles.length} {t("items ·")} {formatBytes(totalSize)}{' '}
-          {t("(filtered {0})", { "0": formatBytes(visibleSize) })}
+          {t("(filtered {0})", { "0": formatBytes(visibleSize) })} ·{' '}
+          {t("Skipped")} {skippedCount}
         </Summary>
         {!readOnly ? (
           <>
             <DownloaderButton
               size="xs"
-              disabled={!dirty}
+              disabled={!dirty || saving}
               onClick={resetSelection}
             >
               {t("Reset")}
@@ -240,7 +190,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({
             <DownloaderButton
               size="xs"
               variant="primary"
-              disabled={!dirty || selected.length === 0}
+              disabled={!dirty || selected.length === 0 || saving}
               loading={saving}
               onClick={() => void handleSave()}
             >

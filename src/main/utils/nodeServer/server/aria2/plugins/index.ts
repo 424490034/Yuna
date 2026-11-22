@@ -4,6 +4,7 @@ import getDownloadPluginLogs from './logs';
 import installDownloadPlugin from './install';
 import listDownloadPlugins from './list';
 import listDownloadPluginMarketplace from './marketplace';
+import updateDownloadPluginOrder from './order';
 import manageDownloadPluginPermissions from './permissions';
 import updateOrReadMarketplaceSource, {
   installRemoteMarketplacePlugin,
@@ -25,6 +26,7 @@ export const downloadPluginsRouter = {
   [DOWNLOAD_PLUGIN_ROUTES.list]: listDownloadPlugins,
   [DOWNLOAD_PLUGIN_ROUTES.toggle]: toggleDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.config]: updateDownloadPluginConfig,
+  [DOWNLOAD_PLUGIN_ROUTES.order]: updateDownloadPluginOrder,
   [DOWNLOAD_PLUGIN_ROUTES.logs]: getDownloadPluginLogs,
   [DOWNLOAD_PLUGIN_ROUTES.install]: installDownloadPlugin,
   [DOWNLOAD_PLUGIN_ROUTES.update]: updateDownloadPlugin,
@@ -65,6 +67,11 @@ export type {
   InstallDownloadPluginResponse,
 } from './install';
 export type { ListDownloadPluginsResponse } from './list';
+export type {
+  DownloadPluginOrderAction,
+  UpdateDownloadPluginOrderRequest,
+  UpdateDownloadPluginOrderResponse,
+} from './order';
 export type {
   ListDownloadPluginMarketplaceResponse,
   DownloadPluginMarketplaceItem,

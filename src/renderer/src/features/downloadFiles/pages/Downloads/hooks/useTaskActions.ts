@@ -28,6 +28,7 @@ import type {
   BatchStopSeedingResponse,
   MoveTasksRequest,
   MoveTasksResponse,
+  ReAddTaskOverrides,
 } from '../../../../../apis/aria2/task';
 import type {
   CheckTaskFileExistsResponse,
@@ -168,6 +169,15 @@ export const useTaskActions = () => {
   const retryTask = useCallback(
     (gid: string) =>
       runSingleAction(gid, () => reAddTask({ data: { gid, mode: 'retry' } })),
+    [reAddTask, runSingleAction],
+  );
+
+  // 带覆盖参数重试任务
+  const retryTaskWithParams = useCallback(
+    (gid: string, overrides: ReAddTaskOverrides) =>
+      runSingleAction(gid, () =>
+        reAddTask({ data: { gid, mode: 'retry', overrides } }),
+      ),
     [reAddTask, runSingleAction],
   );
 
@@ -375,6 +385,7 @@ export const useTaskActions = () => {
     resumeTask,
     restartTask,
     retryTask,
+    retryTaskWithParams,
     removeTask,
     forcePauseTask,
     redownloadTask,

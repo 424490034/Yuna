@@ -24,6 +24,7 @@ const settings = {
 };
 
 jest.mock('../../../../../apis/aria2/proxy', () => ({
+  redactProxyUrl: (value: string) => value,
   useGetAppliedProxy: () => [
     {
       data: {
@@ -43,15 +44,23 @@ jest.mock('../../../../../apis/aria2/proxy', () => ({
           updateTrackers: true,
           plugins: false,
           pluginsReason: '当前宿主未提供插件网络代理接入点',
+          pac: false,
+          pacReason: 'aria2 无法直接读取 PAC',
+          socks5: true,
+          socks5Reason: '桌面端通过本地 HTTP 桥接支持 SOCKS5',
         },
         bridge: { running: false, port: 0 },
+        failure: null,
       },
       loading: false,
     },
     mockRefetch,
   ],
   useImportSystemProxy: () => [{ loading: false }, jest.fn()],
-  useValidateProxy: () => [{ loading: false }, jest.fn()],
+  useValidateProxy: () => [
+    { loading: false },
+    jest.fn().mockResolvedValue({ data: { ok: true, reason: '' } }),
+  ],
 }));
 
 jest.mock('../../../../../apis/aria2/app', () => ({

@@ -146,6 +146,16 @@ export interface HistoryStoreStatus {
   error: string;
   /** 是否已应用 JSON 迁移 */
   migrationApplied: boolean;
+  /** 当前数据库结构版本 */
+  schemaVersion?: number;
+  /** 服务支持的最高数据库结构版本 */
+  supportedSchemaVersion?: number;
+  /** 数据库结构状态 */
+  schemaState?: 'ok' | 'newer' | 'unknown';
+  /** 最近一次损坏库隔离路径 */
+  quarantineFile?: string;
+  /** 是否由损坏库隔离后自动恢复 */
+  recovered?: boolean;
 }
 
 /** 历史查询服务契约 */
@@ -193,6 +203,8 @@ export interface NotificationInsertInput {
   gid: string;
   /** 是否静默 */
   silent: boolean;
+  /** 是否已读，缺省表示未读 */
+  isRead?: boolean;
   /** 创建时间 */
   createTime: number;
 }

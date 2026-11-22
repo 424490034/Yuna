@@ -19,17 +19,28 @@ describe('buildAria2ExtraResources', () => {
     const entries = buildAria2ExtraResources(createEntries(), 'win32', 'x64', ROOT);
     const aria2Entries = entries.filter((entry) => String(entry.to).includes('assets/aria2'));
 
-    expect(aria2Entries).toHaveLength(1);
-    expect(aria2Entries[0].to).toBe('assets/aria2/win32/x64/engine');
-    expect(existsSync(path.join(aria2Entries[0].from, 'aria2c.exe'))).toBe(true);
+    expect(aria2Entries).toHaveLength(2);
+    const engineEntry = aria2Entries.find(
+      (entry) => entry.to === 'assets/aria2/win32/x64/engine',
+    );
+    const caEntry = aria2Entries.find(
+      (entry) => entry.to === 'assets/aria2/ca-bundle.crt',
+    );
+    expect(existsSync(path.join(engineEntry.from, 'aria2c.exe'))).toBe(true);
+    expect(existsSync(caEntry.from)).toBe(true);
   });
 
   test('Windows arm64 复用 x64 引擎目录', () => {
     const entries = buildAria2ExtraResources(createEntries(), 'win32', 'arm64', ROOT);
     const aria2Entries = entries.filter((entry) => String(entry.to).includes('assets/aria2'));
 
-    expect(aria2Entries).toHaveLength(1);
-    expect(aria2Entries[0].to).toBe('assets/aria2/win32/x64/engine');
+    expect(aria2Entries).toHaveLength(2);
+    expect(aria2Entries.map((entry) => entry.to)).toEqual(
+      expect.arrayContaining([
+        'assets/aria2/win32/x64/engine',
+        'assets/aria2/ca-bundle.crt',
+      ]),
+    );
   });
 
   test('目标引擎缺失时直接失败', () => {

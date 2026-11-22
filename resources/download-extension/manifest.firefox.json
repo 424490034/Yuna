@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yuna 浏览器扩展",
-  "version": "1.0.0",
+  "version": "0.0.3",
   "description": "连接 Yuna IDE 的浏览器控制与下载中心，统一管理标签页、页面操作与浏览器下载。",
   "permissions": [
     "downloads",
@@ -23,6 +23,9 @@
     "http://*/*",
     "https://*/*"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src *"
+  },
   "background": {
     "scripts": [
       "shared/constants.js",
@@ -34,7 +37,9 @@
       "shared/bridge-api.js",
       "shared/native-client.js",
       "vendor/secure-bridge.js",
+      "shared/mbp1-envelope.js",
       "src/submit-service.js",
+      "src/socket-handshake.js",
       "src/socket-client.js",
       "src/remote-client.js",
       "src/interception/hold.js",

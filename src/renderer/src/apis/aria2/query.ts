@@ -17,10 +17,6 @@ import type {
   FileInfo,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskFiles';
 import type {
-  GetTaskUrisRequest,
-  UriInfo,
-} from '../../../../main/utils/nodeServer/server/aria2/query/getTaskUris';
-import type {
   GetTaskOptionsRequest,
   TaskOptions,
 } from '../../../../main/utils/nodeServer/server/aria2/query/getTaskOptions';
@@ -32,12 +28,6 @@ import type {
   LookupPeerGeoRequest,
   LookupPeerGeoResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/query/lookupPeerGeo';
-import type {
-  GetTaskServersRequest,
-  ServerInfo,
-} from '../../../../main/utils/nodeServer/server/aria2/query/getTaskServers';
-import type { ChangeTaskPositionRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskPosition';
-import type { ChangeTaskUriRequest } from '../../../../main/utils/nodeServer/server/aria2/query/changeTaskUri';
 import type {
   ChangeTaskTrackersRequest,
   ChangeTaskTrackersResponse,
@@ -62,10 +52,8 @@ export type {
   TaskInfo,
   TaskStatus,
   FileInfo,
-  UriInfo,
   TaskOptions,
   PeerInfo,
-  ServerInfo,
   LookupPeerGeoRequest,
   LookupPeerGeoResponse,
   CheckTaskFileExistsRequest,
@@ -126,19 +114,6 @@ export const useGetTaskFiles = (initConfig: GetTaskFilesRequest) =>
     },
   );
 
-// 获取任务URI
-export const useGetTaskUris = (initConfig: GetTaskUrisRequest) =>
-  useRequest<UriInfo[][], GetTaskUrisRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2GetTaskUris,
-      method: 'post',
-      data: initConfig,
-    },
-    {
-      manual: true,
-    },
-  );
-
 // 获取任务选项
 export const useGetTaskOptions = (initConfig: GetTaskOptionsRequest) =>
   useRequest<TaskOptions, GetTaskOptionsRequest>(
@@ -175,38 +150,6 @@ export const useLookupPeerGeo = () =>
     },
     { manual: true },
   );
-
-// 获取任务服务器
-export const useGetTaskServers = (initConfig: GetTaskServersRequest) =>
-  useRequest<ServerInfo[], GetTaskServersRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2GetTaskServers,
-      method: 'post',
-      data: initConfig,
-    },
-    {
-      manual: true,
-    },
-  );
-
-// 更改任务位置
-export const useChangeTaskPosition = (initConfig: ChangeTaskPositionRequest) =>
-  useRequest<number, ChangeTaskPositionRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2ChangeTaskPosition,
-      method: 'post',
-      data: initConfig,
-    },
-    { manual: true },
-  );
-
-// 更改任务URI
-export const useChangeTaskUri = (initConfig: ChangeTaskUriRequest) =>
-  useRequest<[number, number], ChangeTaskUriRequest>({
-    url: NodeIPCServerUrl.Aria2ChangeTaskUri,
-    method: 'post',
-    data: initConfig,
-  });
 
 // 更改任务选项
 // 修改任务 Tracker

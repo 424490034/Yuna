@@ -1,0 +1,13 @@
+[
+  {
+    "stepTitle": "Yuna Headless",
+    "items": [
+      {
+        "type": "tips",
+        "name": "notice",
+        "label": "使用 fnOS 管理员账号",
+        "helpText": "下载写入 yuna/downloads，可在应用内附加授权共享目录。普通账号只能看到自己的任务，管理员可跨账号查看。网关未注入身份头时请求会被拒绝，这是预期行为。"
+      }
+    ]
+  }
+]

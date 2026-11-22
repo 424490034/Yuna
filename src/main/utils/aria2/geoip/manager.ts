@@ -6,10 +6,10 @@ import type {
   GeoIpStatus,
 } from '../settings/types';
 import { downloadGeoIpDatabase } from './downloader';
+import { GeoIpLookupIndex } from './lookup';
 import {
+  buildGeoIpDatabaseFromDownloads,
   deserializeGeoIpDatabase,
-  lookupCountryCode,
-  parseGeoIpDatabase,
   serializeGeoIpDatabase,
 } from './parser';
 import { resolveGeoIpUrls } from './sources';
@@ -38,6 +38,8 @@ export interface GeoIpManagerDeps {
 export class GeoIpManager {
   /** 已加载数据库 */
   private database: GeoIpDatabase | null = null;
+  /** 查询索引 */
+  private index: GeoIpLookupIndex | null = null;
   /** 是否正在下载 */
   private isDownloading = false;
   /** 是否回退到旧库 */
@@ -84,6 +86,7 @@ export class GeoIpManager {
       this.timer = undefined;
     }
     this.database = null;
+    this.index = null;
     this.sizeBytes = 0;
   }
 
@@ -97,14 +100,14 @@ export class GeoIpManager {
       lastUpdatedAt: settings.lastUpdatedAt,
       databaseVersion: settings.databaseVersion,
       sizeBytes: this.sizeBytes,
-      entryCount:
-        (this.database?.ranges.length ?? 0) +
-        (this.database?.ranges6?.length ?? 0),
+      entryCount: this.index?.entryCount ?? 0,
       isDownloading: this.isDownloading,
       fallbackActive: this.fallbackActive,
       lastError: this.lastError,
       source: settings.source,
       allowRemoteLookup: settings.allowRemoteLookup,
+      databaseFormat: this.database?.format,
+      databaseType: this.database?.databaseType,
     };
   }
 
@@ -115,14 +118,10 @@ export class GeoIpManager {
    */
   lookup(ip: string): GeoIpLookupResult {
     const settings = this.deps.getSettings();
-    if (!settings.enabled || !this.database) {
+    if (!settings.enabled || !this.index) {
       return { ip, countryCode: '', origin: 'none' };
     }
-    const countryCode = lookupCountryCode(
-      this.database.ranges,
-      ip,
-      this.database.ranges6,
-    );
+    const countryCode = this.index.lookup(ip);
     return {
       ip,
       countryCode,
@@ -154,6 +153,7 @@ export class GeoIpManager {
       return;
     }
     this.database = null;
+    this.index = null;
     this.sizeBytes = 0;
   }
 
@@ -180,11 +180,13 @@ export class GeoIpManager {
       }
       const fileStat = await stat(this.deps.dbPath);
       this.database = database;
+      this.index = new GeoIpLookupIndex(database);
       this.sizeBytes = fileStat.size;
       this.fallbackActive = false;
       return true;
     } catch {
       this.database = null;
+      this.index = null;
       this.sizeBytes = 0;
       return false;
     }
@@ -209,28 +211,25 @@ export class GeoIpManager {
       const downloaded = await Promise.all(
         urls.map((url) => this.download(url)),
       );
-      const text = downloaded.map((item) => item.text).join('\n');
-      const version = downloaded.map((item) => item.version).join('+');
-      const parsed = parseGeoIpDatabase(text);
-      if (parsed.count === 0) {
+      const database = buildGeoIpDatabaseFromDownloads(
+        downloaded,
+        settings.source,
+        this.now(),
+      );
+      if (!database) {
         throw new Error('数据库解析失败：未找到有效 IP 段');
       }
-      const database: GeoIpDatabase = {
-        ranges: parsed.ranges,
-        ranges6: parsed.ranges6,
-        version,
-        source: settings.source,
-        generatedAt: this.now(),
-      };
+      const index = new GeoIpLookupIndex(database);
       await this.persist(database);
       this.database = database;
+      this.index = index;
       this.sizeBytes = downloaded.reduce(
         (total, item) => total + item.sizeBytes,
         0,
       );
       this.deps.updateSettings({
         lastUpdatedAt: this.now(),
-        databaseVersion: version,
+        databaseVersion: database.version,
       });
       return this.getStatus();
     } catch (error) {

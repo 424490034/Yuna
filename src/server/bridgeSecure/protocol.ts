@@ -42,6 +42,21 @@ export const PAIRING_FAILURE_LIMIT = 5;
 /** 全局配对锁定时长（毫秒） */
 export const PAIRING_LOCKOUT_MS = 30_000;
 
+/** 升级尝试滑动窗口（毫秒） */
+export const UPGRADE_RATE_WINDOW_MS = 60_000;
+
+/** 单个 IP 窗口内允许的升级尝试次数 */
+export const UPGRADE_IP_ATTEMPT_LIMIT = 30;
+
+/** 全局窗口内允许的升级尝试次数 */
+export const UPGRADE_GLOBAL_ATTEMPT_LIMIT = 300;
+
+/** 单个 IP 超限后的锁定时长（毫秒） */
+export const UPGRADE_IP_LOCKOUT_MS = 60_000;
+
+/** 全局超限后的锁定时长（毫秒） */
+export const UPGRADE_GLOBAL_LOCKOUT_MS = 30_000;
+
 /** 配对 nonce 有效期（毫秒） */
 export const NONCE_TTL_MS = 60_000;
 

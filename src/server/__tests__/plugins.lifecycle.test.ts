@@ -88,6 +88,21 @@ describe('headless plugin lifecycle', () => {
     manager.dispose();
   });
 
+  it('拒绝非 Yuna 引擎清单并返回专用错误码', async () => {
+    const manager = createManager();
+    const directory = await writePluginDirectory(
+      path.join(root, 'non-yuna-engine'),
+      createManifest({
+        id: 'example.non-yuna',
+        engines: { host: '>=1.0.0' },
+      }),
+    );
+    await expect(manager.install(directory)).rejects.toMatchObject({
+      code: 'PLUGIN_ENGINE_UNSUPPORTED',
+    });
+    manager.dispose();
+  });
+
   it('拒绝不兼容 engines、缺失签名与低版本更新', async () => {
     const manager = createManager();
     const incompatible = createManifest({

@@ -21,10 +21,10 @@ describe('download plugin registry', () => {
     const registry = createRegistry();
     const list = registry.list();
     expect(list.map((item) => item.manifest.id)).toEqual([
-      'builtin.url-resolver',
-      'builtin.page-scraper',
-      'builtin.filename-template',
       'builtin.task-notifier',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+      'builtin.url-resolver',
     ]);
     const resolver = registry.get('builtin.url-resolver');
     expect(resolver?.enabled).toBe(true);
@@ -82,5 +82,143 @@ describe('download plugin registry', () => {
       'builtin.page-scraper',
       'builtin.url-resolver',
     ]);
+  });
+
+  it('保存插件顺序并重新加载', () => {
+    const store = createMemoryDownloadPluginStore();
+    const registry = createRegistry(store);
+    const order = [
+      'builtin.task-notifier',
+      'builtin.url-resolver',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+    ];
+    const settings = registry.setOrder(order);
+    expect(settings.order).toEqual(order);
+    expect(settings.customized).toBe(true);
+    expect(store.state.order).toEqual(order);
+
+    const reloaded = createRegistry(store);
+    expect(reloaded.list().map((item) => item.manifest.id)).toEqual(order);
+    expect(
+      reloaded.getEnabled('beforeCreate').map((item) => item.manifest.id),
+    ).toEqual([
+      'builtin.url-resolver',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+    ]);
+  });
+
+  it('保存顺序时忽略未知插件标识', () => {
+    const store = createMemoryDownloadPluginStore();
+    const registry = createRegistry(store);
+    const settings = registry.setOrder([
+      'missing.plugin',
+      'builtin.url-resolver',
+      'builtin.url-resolver',
+    ]);
+    expect(settings.order).toEqual([
+      'builtin.url-resolver',
+      'builtin.task-notifier',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+    ]);
+    expect(store.state.order?.includes('missing.plugin')).toBe(false);
+  });
+
+  it('按钩子覆盖排序只影响目标钩子', () => {
+    const registry = createRegistry();
+    registry.setOrder([
+      'builtin.task-notifier',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+      'builtin.url-resolver',
+    ]);
+    const settings = registry.setHookRank('beforeCreate', [
+      'builtin.url-resolver',
+      'missing.plugin',
+      'builtin.filename-template',
+    ]);
+    expect(settings.hookRanks.beforeCreate).toEqual([
+      'builtin.url-resolver',
+      'builtin.filename-template',
+    ]);
+    expect(
+      registry.getEnabled('beforeCreate').map((item) => item.manifest.id),
+    ).toEqual([
+      'builtin.url-resolver',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+    ]);
+    expect(
+      registry.getEnabled('afterComplete').map((item) => item.manifest.id),
+    ).toEqual(['builtin.task-notifier']);
+  });
+
+  it('不参与钩子的插件不会写入钩子排序', () => {
+    const registry = createRegistry();
+    const settings = registry.setHookRank('beforeCreate', [
+      'builtin.task-notifier',
+    ]);
+    expect(settings.hookRanks).toEqual({});
+  });
+
+  it('重置排序恢复默认顺序', () => {
+    const store = createMemoryDownloadPluginStore();
+    const registry = createRegistry(store);
+    registry.setOrder([
+      'builtin.url-resolver',
+      'builtin.task-notifier',
+      'builtin.filename-template',
+      'builtin.page-scraper',
+    ]);
+    registry.setHookRank('beforeCreate', ['builtin.url-resolver']);
+    const settings = registry.resetOrder();
+    expect(settings).toEqual({
+      order: [
+        'builtin.task-notifier',
+        'builtin.filename-template',
+        'builtin.page-scraper',
+        'builtin.url-resolver',
+      ],
+      hookRanks: {},
+      customized: false,
+    });
+    expect(store.state.order).toBeUndefined();
+    expect(store.state.hookRanks).toBeUndefined();
+  });
+
+  it('清理不存在的插件顺序', () => {
+    const store = createMemoryDownloadPluginStore({
+      version: 1,
+      plugins: {},
+      order: ['builtin.url-resolver', 'missing.plugin'],
+      hookRanks: {
+        beforeCreate: ['missing.plugin', 'builtin.page-scraper'],
+      },
+    });
+    const registry = createRegistry(store);
+    registry.pruneOrder();
+    expect(store.state.order).toEqual(['builtin.url-resolver']);
+    expect(store.state.hookRanks).toEqual({
+      beforeCreate: ['builtin.page-scraper'],
+    });
+  });
+
+  it('清理仅存在于钩子排序中的未知插件', () => {
+    const store = createMemoryDownloadPluginStore({
+      version: 1,
+      plugins: {},
+      order: ['builtin.url-resolver'],
+      hookRanks: {
+        beforeCreate: ['missing.plugin', 'builtin.page-scraper'],
+      },
+    });
+    const registry = createRegistry(store);
+    registry.pruneOrder();
+    expect(store.state.order).toEqual(['builtin.url-resolver']);
+    expect(store.state.hookRanks).toEqual({
+      beforeCreate: ['builtin.page-scraper'],
+    });
   });
 });

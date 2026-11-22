@@ -1,6 +1,6 @@
 # Yuna 下载中心 CLI
 
-`yuna-download` 是 Yuna 下载中心的命令行客户端。本机模式调用主进程 nodeServer 已有的 aria2 POST 路由；远程模式通过 MDXP 兼容 JSON-RPC 连接 Headless 服务，不依赖 Electron。
+`yuna-download` 是 Yuna 下载中心的命令行客户端。本机模式调用主进程 nodeServer 已有的 aria2 POST 路由；远程模式通过 Yuna 自有 MDXP JSON-RPC 连接 Yuna Headless 服务，不依赖 Electron，也不承诺对接其他下载器的客户端或服务端协议。
 
 - 运行环境：Node.js 22+
 - 运行时依赖：无（仅使用 Node 内置 `fetch`、`readline`、`node:test`）
@@ -8,6 +8,8 @@
 - 远程连接：设备码配对 + HTTPS + 设备令牌
 
 ## 安装与运行
+
+### 随 Yuna 安装包分发
 
 CLI 随 Yuna 安装包分发，打包后的目录位于应用资源目录下的 `download-cli/`：
 
@@ -21,13 +23,52 @@ node "<应用资源目录>/download-cli/bin/yuna-download.js" --help
 node "<应用资源目录>/download-cli/bin/yuna-download.js" list
 ```
 
+### 从 npm 安装
+
+`yuna-download-cli` 已按可发布包组织；以下命令在包发布到 npm 后可用：
+
+```bash
+npm install -g yuna-download-cli
+yuna-download --help
+```
+
+当前仓库版本尚未发布到任何包仓库，请以实际发布状态为准。
+
+### 从 tarball 安装
+
+不依赖包仓库，可在 CLI 目录生成本地 tarball 后安装：
+
+```bash
+cd tools/download-cli
+npm pack
+# 将 <version> 替换为 npm pack 输出的版本号
+npm install -g ./yuna-download-cli-<version>.tgz
+yuna-download --version
+```
+
+`npm pack` 产物只包含 `bin/`、`src/`、`README.md`、`CHANGELOG.md`、`LICENSE` 和 `package.json`，不会包含测试或临时文件。
+
+### 源码本地运行
+
 在仓库中开发时可直接运行：
 
 ```bash
 node tools/download-cli/bin/yuna-download.js --help
 ```
 
-如需全局命令，可在 CLI 目录执行：
+如需本地全局命令，可直接执行一键安装命令：
+
+```bash
+node tools/download-cli/bin/yuna-download.js install
+# 确认输出后执行全局链接
+node tools/download-cli/bin/yuna-download.js install --apply
+# 指定包管理器
+node tools/download-cli/bin/yuna-download.js install --apply --manager npm
+```
+
+`install` 会探测当前 shell（Windows PowerShell/CMD、bash/zsh 等）并输出对应命令；默认只打印安全步骤，加 `--apply` 才会在 CLI 目录执行 `pnpm link --global` 或 `npm link --global`。命令不会覆盖或重写 `PATH`，仅在需要时提示当前会话如何追加全局可执行目录。
+
+也可以手动在 CLI 目录执行：
 
 ```bash
 pnpm link --global
@@ -36,6 +77,38 @@ yuna-download --help
 ```
 
 也可以把 CLI 目录加入 `PATH` 后使用 `yuna-download`。Windows PowerShell 中同理，将 `~` 替换为 `$HOME` 或具体路径。
+
+## 运行环境与版本策略
+
+### Node.js 兼容矩阵
+
+| Node.js 版本 | 状态 |
+| --- | --- |
+| 22.x LTS | 支持，`engines.node` 的最低下限 |
+| 24.x LTS | 支持，当前仓库验证环境 |
+| 26.x 及以上 | 尚未验证，升级前请先运行 `node --test` |
+| 23.x / 25.x 等非 LTS | 不承诺支持 |
+| 22 以下 | 不支持，入口会直接提示并退出 |
+
+`bin/yuna-download.js` 在启动时会检查主版本号，低于 22 时输出 `NODE_VERSION` 错误并返回退出码 2。
+
+### 版本策略
+
+CLI 遵循语义化版本（SemVer），版本号同时出现在 `package.json` 的 `version` 与 `src/constants.js` 的 `CLI_VERSION` 中，两者必须保持一致：
+
+- 主版本：不兼容变更，例如参数、退出码、配置格式或远程协议语义变化。
+- 次版本：向后兼容新增，例如新增命令、选项或远程方法。
+- 补丁版本：向后兼容修复，例如缺陷修复、文档与性能改进。
+
+发布前建议执行：
+
+```bash
+cd tools/download-cli
+npm run check:release
+npm run check
+npm test
+npm pack --dry-run
+```
 
 ## 快速开始
 
@@ -181,32 +254,71 @@ yuna-download remove <gid...>
 
 支持一次操作多个 GID。任一任务失败时仍会继续处理其余任务，最终退出码非 0。
 
+### pair
+
+```bash
+# 设备码配对，成功后写入 host/port/protocol/token
+yuna-download pair --remote --host nas.local --port 17800
+
+# 管理员查看待批准配对请求
+yuna-download pair pending --remote --host nas.local --port 17800 --token <token>
+
+# 管理员批准或拒绝配对请求
+yuna-download pair approve <requestId> --remote --host nas.local --port 17800 --token <token>
+yuna-download pair deny <requestId> --remote --host nas.local --port 17800 --token <token>
+```
+
+`pair pending`、`pair approve`、`pair deny` 调用 Headless `/api/auth/pair/*` 接口，必须提供操作员或管理员令牌。`pending` 输出 `requestId`、`userCode`、客户端名称与有效期；批准后客户端仍需按配对轮询获取令牌。加 `--json` 可输出结构化结果。
+
+### install
+
+```bash
+yuna-download install
+yuna-download install --apply
+yuna-download install --json
+```
+
+探测 Windows PowerShell/CMD 与 bash/zsh 等 shell，输出当前环境适用的安装步骤。默认不执行任何命令；`--apply` 在当前 CLI 目录执行 `pnpm link --global` 或 `npm link --global`，不会覆盖 `PATH`。
+
 ## Headless 与远程模式
 
-Headless 服务通过 MDXP 兼容 JSON-RPC 暴露任务能力。首次连接使用设备码配对：
+Headless 服务通过 Yuna 自有 MDXP JSON-RPC 暴露任务能力。首次连接使用设备码配对：
 
 ```bash
 # 远程配对，成功后 host/port/protocol/token 写入 ~/.yuna-download-cli.json
 yuna-download pair --remote --host nas.local --port 17800
 
-# 配对后直接使用
-yuna-download list --remote --host nas.local --port 17800
+# 添加任务（URL / 磁力 / 本地 .torrent）
 yuna-download add https://example.com/file.zip --remote --host nas.local --port 17800
+yuna-download add "magnet:?xt=urn:btih:..." --remote --host nas.local --port 17800
+yuna-download add ./ubuntu.torrent --dir /downloads --remote --host nas.local --port 17800
+
+# 查询任务
+yuna-download list --remote --host nas.local --port 17800
+yuna-download list --status active --remote --host nas.local --port 17800
+yuna-download status <gid> --remote --host nas.local --port 17800
+
+# 暂停 / 恢复 / 删除任务
+yuna-download pause <gid> --remote --host nas.local --port 17800
+yuna-download resume <gid> --remote --host nas.local --port 17800
+yuna-download remove <gid> --remote --host nas.local --port 17800
+
+# 流式统计
 yuna-download watch --stats --remote --host nas.local --port 17800
 ```
 
-远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。
+远程模式默认使用 HTTPS 并自动启用 `--mdxp`。如确需明文 HTTP，必须显式增加 `--allow-insecure`。也可以在用户配置中保存连接信息，避免每次传入。远程模式支持 URL、磁力链接和 `.torrent` 文件；`.torrent` 会读取为 base64 后通过 MDXP `download/add` 的 `torrent` 字段提交，单文件受服务端 MDXP JSON 体积上限约束。
 
 MDXP 支持的方法：
 
-- `yuna/initialize`
+- `yuna/initialize`（固定握手方法，不提供其他生态的初始化别名）
 - `system/ping`
-- `download/add`（URL / magnet）
+- `download/add`（URL / magnet / base64 torrent）
 - `task/list`、`task/get`
 - `task/pause`、`task/resume`、`task/remove`
 - `stats/get`、`engine/status`
 
-`watch --stats` 在 MDXP 模式下轮询真实任务列表；SSE 事件流由服务端 `/mdxp/events` 提供，供其他客户端集成。
+`watch --stats` 在 MDXP 模式下轮询真实任务列表；SSE 事件流由服务端 `/mdxp/events` 提供，供其他客户端集成。未知方法统一返回 JSON-RPC `-32601`（方法不存在），不会回退到外部生态的方法名。
 
 ## 安全说明
 
@@ -251,13 +363,16 @@ node --test
 - endpoint 发现优先级、默认端口与非本机地址拒绝
 - HTTP 请求成功、错误码映射、超时与连接拒绝
 - watch NDJSON 结构与 `--once` 行为
-- 种子文件/磁力链接识别
+- 种子文件/磁力链接识别与远程 MDXP `.torrent` 提交
+- 配对 `pending` / `approve` / `deny` 与认证失败错误码
+- `install` shell 探测、安装计划与 `--apply` 行为
 - token stdin 与配置文件权限提示
 
 ## 限制
 
 - 远程模式默认 HTTPS；明文 HTTP 必须显式 `--allow-insecure`。
-- MDXP 模式暂不支持 `.torrent` 文件，请使用 URL 或磁力链接。
+- MDXP 模式支持 `.torrent` 文件，单个文件受服务端 MDXP JSON 体积上限约束。
 - `watch --stats` 只统计活动与等待/暂停任务，不包含已完成/已失败任务。
 - `--out` 仅支持 URL；种子任务的文件名由 aria2 处理。
 - 本机回环默认免密；远程绑定必须使用操作员令牌或设备令牌。
+- 生态边界：CLI 只对接 Yuna 桌面 nodeServer 与 Yuna Headless MDXP，不提供外部下载器 API 兼容模式。

@@ -31,6 +31,7 @@ export const createBridgePublicRouter = (runtime: BridgeRuntime): Router => {
         version: 1,
         pairing: true,
         reconnect: true,
+        attestation: runtime.attestationDiscovery(),
       },
     });
   });

@@ -12,6 +12,8 @@ import {
   safeEqualCode,
 } from './pairingCode';
 import {
+  assertApprovalTrust,
+  assertPairRequestTrust,
   consumePairAttempt,
   expireSessionIfNeeded,
   toAppStatus,
@@ -36,6 +38,7 @@ export class PairingService {
   private readonly now: () => number;
   private readonly generateCode: () => string;
   private readonly createPairId: () => string;
+  private readonly trustedExtensionIds: readonly string[];
   private session: PairSession | null = null;
 
   constructor(options: PairingServiceOptions) {
@@ -43,6 +46,7 @@ export class PairingService {
     this.now = options.now ?? Date.now;
     this.generateCode = options.generateCode ?? (() => generatePairingCode());
     this.createPairId = options.createPairId ?? (() => crypto.randomUUID());
+    this.trustedExtensionIds = options.trustedExtensionIds ?? [];
   }
 
   /**
@@ -89,6 +93,7 @@ export class PairingService {
       session.reason = 'too-many-attempts';
       throw new BridgeError('too-many-attempts', '配对尝试次数已用尽', 429);
     }
+    assertPairRequestTrust(input, this.trustedExtensionIds);
     const normalized = normalizePairingCode(input.code);
     if (!normalized || !safeEqualCode(normalized, session.code)) {
       consumePairAttempt(session);
@@ -105,6 +110,7 @@ export class PairingService {
       extensionId: input.extensionId,
       installationId: input.installationId,
       origin: input.origin,
+      client: input.client,
       requestedAt: this.now(),
     };
     session.tokenDelivered = false;
@@ -132,6 +138,7 @@ export class PairingService {
       session.reason = 'denied';
       return toAppStatus(session, this.store);
     }
+    assertApprovalTrust(session, session.request, this.trustedExtensionIds);
     const issued = await this.store.add({
       browser: session.request.browser,
       extensionId: session.request.extensionId,

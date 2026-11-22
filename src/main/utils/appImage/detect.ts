@@ -69,15 +69,36 @@ export const isSafeAppImagePath = (value: string): boolean =>
   value.length > 0 && isPosixAbsolute(value) && !hasControlCharacters(value);
 
 /**
- * 读取环境变量中的 AppImage 路径
+ * 判断路径是否形如 AppImage 可执行文件
+ * @param value 可执行路径
+ * @returns 是否为 AppImage
+ */
+const looksLikeAppImage = (value: string | undefined): value is string =>
+  typeof value === 'string' && /\.appimage$/i.test(value.trim());
+
+/**
+ * 读取环境变量或可执行路径中的 AppImage 路径
  * @param env 环境变量
+ * @param execPath 可执行文件路径
+ * @param argv0 启动参数零位
  * @returns AppImage 路径
  */
 export const resolveAppImagePath = (
   env: NodeJS.ProcessEnv = process.env,
+  execPath?: string,
+  argv0?: string,
 ): string | null => {
   const value = env.APPIMAGE?.trim();
-  return value ? value : null;
+  if (value) {
+    return value;
+  }
+  if (looksLikeAppImage(execPath)) {
+    return execPath.trim();
+  }
+  if (looksLikeAppImage(argv0)) {
+    return argv0.trim();
+  }
+  return null;
 };
 
 /**
@@ -91,10 +112,18 @@ export const detectAppImageRuntime = (
     platform?: NodeJS.Platform;
     /** 环境变量 */
     env?: NodeJS.ProcessEnv;
+    /** 可执行文件路径 */
+    execPath?: string;
+    /** 启动参数零位 */
+    argv0?: string;
   } = {},
 ): AppImageRuntimeInfo => {
   const platform = options.platform ?? process.platform;
-  const appImagePath = resolveAppImagePath(options.env ?? process.env);
+  const appImagePath = resolveAppImagePath(
+    options.env ?? process.env,
+    options.execPath,
+    options.argv0,
+  );
   if (
     platform !== 'linux' ||
     appImagePath === null ||

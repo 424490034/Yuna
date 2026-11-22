@@ -3,12 +3,17 @@
  * 这些配置项影响应用界面和用户体验，不直接传递给Aria2引擎
  */
 const userKeys = [
+  'accent-color', // 强调色
   'auto-check-update', // 自动检查更新
   'auto-detect-proxy', // 自动检测系统代理
   'auto-hide-window', // 自动隐藏窗口
   'auto-sync-tracker', // 自动同步tracker
+  'byte-units', // 字节单位制
+  'close-action', // 关闭按钮行为
+  'confirm-before-exit', // 退出前确认
   'cookie', // Cookie设置
   'enable-upnp', // 启用UPnP端口映射
+  'hardware-acceleration', // 启用硬件加速
   'engine-bin-path', // 引擎二进制文件路径
   'engine-max-connection-per-server', // 引擎每服务器最大连接数
   'engine-sqlite3-persistence', // 引擎 sqlite3 持久化开关
@@ -30,6 +35,9 @@ const userKeys = [
   'peer-geo-enable', // 查询节点地理位置
   'protocols', // 协议设置
   'proxy', // 代理设置
+  'reduce-motion', // 减少动画
+  'speed-effect', // 速度特效
+  'date-display', // 日期显示模式
   'resume-all-when-app-launched', // 应用启动时恢复所有任务
   'run-mode', // 运行模式
   'show-progress-bar', // 显示进度条
@@ -39,10 +47,15 @@ const userKeys = [
   'speed-schedule-download-limit', // 限速计划下载限速
   'speed-schedule-upload-limit', // 限速计划上传限速
   'speed-limit', // 双档限速与自适应设置域
+  'start-minimized', // 启动时最小化
   'task-notification', // 任务通知
+  'notification-quiet-hours-enabled', // 桌面通知静默时段开关
+  'notification-quiet-hours-start', // 桌面通知静默开始时间
+  'notification-quiet-hours-end', // 桌面通知静默结束时间
   'theme', // 主题设置
   'tracker-source', // Tracker源
   'tray-speedometer', // 托盘速度计
+  'tray-theme', // 托盘图标主题
   'nat', // NAT 设置域
   'geoip', // GeoIP 设置域
   'settings' // 设置域版本

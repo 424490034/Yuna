@@ -1,5 +1,6 @@
 import { localized, t } from '../../../../../i18n';
 import type { TaskTrackerRowRole } from '../../../../../../../../../main/utils/aria2/tracker/taskTrackerPlan';
+import type { TrackerHealthStatus } from '../../../../../../../../../main/utils/aria2/tracker/types';
 import type { DownloadTaskView } from '../../../types';
 
 /** Tracker 行角色文案 */
@@ -10,6 +11,15 @@ export const TRACKER_ROLE_LABELS: Record<TaskTrackerRowRole, string> = localized
   removed: "Pending removal",
   excluded: "Blocklist",
 });
+
+/** Tracker 健康状态文案 */
+export const TRACKER_HEALTH_LABELS: Record<TrackerHealthStatus, string> =
+  localized({
+    healthy: "Healthy",
+    slow: "Slow",
+    unreachable: "Unreachable",
+    unknown: "Unknown",
+  });
 
 /** Tracker 草稿解析结果 */
 export interface TrackerDraftResult {

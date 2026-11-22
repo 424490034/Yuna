@@ -3,6 +3,7 @@ import type {
   FfmpegOperationStart,
   FfmpegOperationStatus,
 } from '../../../main/utils/downloadPlugins/ffmpeg/ffmpegTypes';
+import { registerTerminableProcess } from '../../utils/processGuard';
 
 /** 默认操作超时 */
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -45,6 +46,14 @@ export const createFfmpegJobRunner = (binary: string): FfmpegJobRunner => {
         .toString(36)
         .slice(2, 8)}`;
       const child = spawn(binary, args, { windowsHide: true });
+      const unregister = registerTerminableProcess({
+        abort: () => {
+          child.kill('SIGKILL');
+        },
+        force: () => {
+          child.kill('SIGKILL');
+        },
+      });
       const job: FfmpegJob = {
         process: child,
         status: { state: 'running' },
@@ -70,6 +79,7 @@ export const createFfmpegJobRunner = (binary: string): FfmpegJobRunner => {
       }, duration);
       job.timer.unref?.();
       child.once('error', (error: Error) => {
+        unregister();
         if (job.timer) {
           clearTimeout(job.timer);
         }
@@ -79,6 +89,7 @@ export const createFfmpegJobRunner = (binary: string): FfmpegJobRunner => {
         };
       });
       child.once('exit', (code) => {
+        unregister();
         if (job.timer) {
           clearTimeout(job.timer);
         }

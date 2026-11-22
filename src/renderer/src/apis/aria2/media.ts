@@ -8,12 +8,21 @@ import type {
   CreateMediaDownloadRequest,
   CreateMediaDownloadResponse,
   ListMediaDownloadsResponse,
+  ListMediaMergeSegmentsRequest,
+  ListMediaMergeSegmentsResponse,
+  MergeMediaSegmentsRequest,
+  MergeMediaSegmentsResponse,
   RetryMediaDownloadResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/media';
 import type { MediaFfmpegInstallResult } from '../../../../main/utils/downloadBridge/mediaFfmpegInstall';
 import type { VideoFfmpegStatusResp } from '../../../../main/utils/nodeServer/server/video/format/ffmpegStatus';
 
 export type { MediaDownloadTask } from '../../../../main/utils/downloadBridge/mediaDownload';
+export type {
+  ListMediaMergeSegmentsResponse,
+  MergeMediaSegmentsResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/media';
+export type { MediaMergeSegmentInfo } from '../../../../main/utils/downloadBridge/mediaDownload';
 
 // 查询媒体下载任务
 export const useListMediaDownloads = () =>
@@ -88,6 +97,28 @@ export const useClearMediaDownloads = () =>
       url: NodeIPCServerUrl.Aria2MediaDownloadClear,
       method: 'post',
       data: null,
+    },
+    { manual: true },
+  );
+
+/** 查询任务可手动合并的分片 */
+export const useListMediaMergeSegments = () =>
+  useRequest<ListMediaMergeSegmentsResponse, ListMediaMergeSegmentsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2MediaMergeSegments,
+      method: 'post',
+      data: { id: '' },
+    },
+    { manual: true },
+  );
+
+/** 手动合并任务分片 */
+export const useMergeMediaSegments = () =>
+  useRequest<MergeMediaSegmentsResponse, MergeMediaSegmentsRequest>(
+    {
+      url: NodeIPCServerUrl.Aria2MediaMerge,
+      method: 'post',
+      data: { id: '', segments: [] },
     },
     { manual: true },
   );

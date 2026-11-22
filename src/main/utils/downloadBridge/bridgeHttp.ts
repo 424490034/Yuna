@@ -23,6 +23,7 @@ import {
   assertExtensionOrigin,
   isValidExtensionId,
   isValidInstallationId,
+  sanitizeUserAgent,
 } from './security';
 import type {
   BridgeHealthInfo,
@@ -101,9 +102,10 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
   const wrap =
     (handler: (req: Request, res: Response) => Promise<void> | void) =>
     (req: Request, res: Response): void => {
-      Promise.resolve(handler(req, res)).catch((error: unknown) =>
-        sendBridgeError(res, error),
-      );
+      // 同步抛出的业务错误也要走统一错误响应
+      Promise.resolve()
+        .then(() => handler(req, res))
+        .catch((error: unknown) => sendBridgeError(res, error));
     };
 
   app.get(
@@ -168,12 +170,14 @@ export const createBridgeHttpApp = (options: BridgeHttpOptions): express.Express
         browser,
         extensionId,
       });
+      const userAgent = sanitizeUserAgent(req.get('user-agent') ?? '');
       const result = pairing.submitPairRequest({
         code: readString(body, 'code') ?? '',
         browser,
         extensionId,
         installationId,
         origin,
+        client: userAgent ? { userAgent } : undefined,
       });
       res.status(200).json(result);
     }),

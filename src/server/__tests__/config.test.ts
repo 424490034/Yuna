@@ -4,6 +4,9 @@
 import os from 'node:os';
 import path from 'node:path';
 import {
+  DEFAULT_MAX_TORRENT_UPLOAD_BYTES,
+  MAX_TORRENT_UPLOAD_BYTES,
+  MIN_TORRENT_UPLOAD_BYTES,
   isLoopbackHost,
   loadServerConfig,
   toPublicConfig,
@@ -118,6 +121,111 @@ describe('server config', () => {
     ).toThrow('YUNA_ARIA2_RPC_URL');
   });
 
+  it('解析原始种子上传上限并收敛区间', () => {
+    const fallback = loadServerConfig({ env: {}, cwd });
+    expect(fallback.maxTorrentUploadBytes).toBe(
+      DEFAULT_MAX_TORRENT_UPLOAD_BYTES,
+    );
+    const custom = loadServerConfig({
+      env: { YUNA_MAX_TORRENT_UPLOAD_BYTES: '4194304' },
+      cwd,
+    });
+    expect(custom.maxTorrentUploadBytes).toBe(4 * 1024 * 1024);
+    const tooSmall = loadServerConfig({
+      env: { YUNA_MAX_TORRENT_UPLOAD_BYTES: '1' },
+      cwd,
+    });
+    expect(tooSmall.maxTorrentUploadBytes).toBe(MIN_TORRENT_UPLOAD_BYTES);
+    const tooLarge = loadServerConfig({
+      env: { YUNA_MAX_TORRENT_UPLOAD_BYTES: '999999999' },
+      cwd,
+    });
+    expect(tooLarge.maxTorrentUploadBytes).toBe(MAX_TORRENT_UPLOAD_BYTES);
+    const invalid = loadServerConfig({
+      env: { YUNA_MAX_TORRENT_UPLOAD_BYTES: 'not-a-number' },
+      cwd,
+    });
+    expect(invalid.maxTorrentUploadBytes).toBe(
+      DEFAULT_MAX_TORRENT_UPLOAD_BYTES,
+    );
+    const publicConfig = toPublicConfig(custom) as {
+      limits: { maxTorrentUploadBytes: number };
+    };
+    expect(publicConfig.limits.maxTorrentUploadBytes).toBe(4 * 1024 * 1024);
+  });
+
+  it('默认不启用远程扩展来源白名单', () => {
+    const config = loadServerConfig({ env: {}, cwd });
+    expect(config.remoteExtensionAllowedOrigins).toEqual([]);
+  });
+
+  it('解析远程扩展来源白名单并去重归一化', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS:
+          ' chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa , moz-extension://123E4567-E89B-42D3-A456-426614174000 ,chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ',
+      },
+      cwd,
+    });
+    expect(config.remoteExtensionAllowedOrigins).toEqual([
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'moz-extension://123e4567-e89b-42d3-a456-426614174000',
+    ]);
+  });
+
+  it('远程扩展来源白名单空值返回空数组', () => {
+    const empty = loadServerConfig({
+      env: { YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS: '' },
+      cwd,
+    });
+    expect(empty.remoteExtensionAllowedOrigins).toEqual([]);
+    const blank = loadServerConfig({
+      env: { YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS: ' , ' },
+      cwd,
+    });
+    expect(blank.remoteExtensionAllowedOrigins).toEqual([]);
+  });
+
+  it('拒绝非法远程扩展来源', () => {
+    const invalidOrigins = [
+      'https://example.com',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaz',
+      'chrome-extension://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      'moz-extension://not-a-uuid',
+      'moz-extension://123e4567-e89b-42d3-a456-42661417400',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/path',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?x=1',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#frag',
+      'chrome-extension://user:pass@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:8080',
+    ];
+    for (const origin of invalidOrigins) {
+      expect(() =>
+        loadServerConfig({
+          env: { YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS: origin },
+          cwd,
+        }),
+      ).toThrow('YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS');
+    }
+  });
+
+  it('公开配置包含远程扩展来源白名单', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_REMOTE_EXTENSION_ALLOWED_ORIGINS:
+          'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+      cwd,
+    });
+    const publicConfig = toPublicConfig(config) as {
+      remoteExtension: { allowedOrigins: string[] };
+    };
+    expect(publicConfig.remoteExtension.allowedOrigins).toEqual([
+      'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ]);
+  });
+
   it('公开配置不包含令牌与 RPC 密钥', () => {
     const config = loadServerConfig({
       env: {
@@ -168,5 +276,83 @@ describe('server config', () => {
     expect(isLoopbackHost('::1')).toBe(true);
     expect(isLoopbackHost('0.0.0.0')).toBe(false);
     expect(isLoopbackHost('192.168.1.10')).toBe(false);
+  });
+
+  it('默认永久删除且未配置回收站目录', () => {
+    const config = loadServerConfig({ env: {}, cwd });
+    expect(config.deleteMode).toBe('permanent');
+    expect(config.trashDir).toBe('');
+    const publicConfig = toPublicConfig(config) as {
+      download: { deleteMode: string; trashDir: string | null };
+    };
+    expect(publicConfig.download.deleteMode).toBe('permanent');
+    expect(publicConfig.download.trashDir).toBeNull();
+  });
+
+  it('配置回收站目录时默认使用回收站模式并暴露公共配置', () => {
+    const config = loadServerConfig({
+      env: { YUNA_TRASH_DIR: 'var/trash' },
+      cwd,
+    });
+    expect(config.deleteMode).toBe('trash');
+    expect(config.trashDir).toBe(path.resolve(cwd, 'var/trash'));
+    const publicConfig = toPublicConfig(config) as {
+      download: { deleteMode: string; trashDir: string | null };
+    };
+    expect(publicConfig.download.deleteMode).toBe('trash');
+    expect(publicConfig.download.trashDir).toBe(
+      path.resolve(cwd, 'var/trash'),
+    );
+  });
+
+  it('显式删除模式优先于回收站目录默认值', () => {
+    const config = loadServerConfig({
+      env: {
+        YUNA_TRASH_DIR: 'var/trash',
+        YUNA_DELETE_MODE: 'permanent',
+      },
+      cwd,
+    });
+    expect(config.deleteMode).toBe('permanent');
+    expect(config.trashDir).toBe(path.resolve(cwd, 'var/trash'));
+  });
+
+  it('拒绝非法删除模式与缺少回收站目录的回收站模式', () => {
+    expect(() =>
+      loadServerConfig({ env: { YUNA_DELETE_MODE: 'delete' }, cwd }),
+    ).toThrow('YUNA_DELETE_MODE');
+    expect(() =>
+      loadServerConfig({ env: { YUNA_DELETE_MODE: 'trash' }, cwd }),
+    ).toThrow('YUNA_TRASH_DIR');
+  });
+
+  it('默认关闭文件日志并解析轮转配置', () => {
+    const fallback = loadServerConfig({ env: {}, cwd });
+    expect(fallback.logFile).toBe('');
+    expect(fallback.logMaxBytes).toBe(10 * 1024 * 1024);
+    expect(fallback.logMaxFiles).toBe(5);
+    expect(
+      (toPublicConfig(fallback) as { logging: { fileEnabled: boolean } })
+        .logging.fileEnabled,
+    ).toBe(false);
+
+    const custom = loadServerConfig({
+      env: {
+        YUNA_LOG_FILE: 'logs/server.log',
+        YUNA_LOG_MAX_BYTES: '2048',
+        YUNA_LOG_MAX_FILES: '2',
+      },
+      cwd,
+    });
+    expect(custom.logFile).toBe(path.resolve(cwd, 'logs/server.log'));
+    expect(custom.logMaxBytes).toBe(2048);
+    expect(custom.logMaxFiles).toBe(2);
+    const publicLogging = (
+      toPublicConfig(custom) as {
+        logging: { fileEnabled: boolean; file: string | null };
+      }
+    ).logging;
+    expect(publicLogging.fileEnabled).toBe(true);
+    expect(publicLogging.file).toBe(path.resolve(cwd, 'logs/server.log'));
   });
 });

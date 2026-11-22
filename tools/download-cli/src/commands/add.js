@@ -15,23 +15,45 @@ function buildEngineOptions(options) {
 async function runMdxpAdd(context, loaded) {
   const { mdxpClient, options, write } = context;
   const uris = loaded.filter((item) => item.kind === 'uri');
-  if (uris.length !== loaded.length) {
-    throw usageError('远程模式暂不支持 .torrent 文件，请使用 URL 或磁力链接');
-  }
+  const magnets = loaded.filter((item) => item.kind === 'magnet');
+  const torrents = loaded.filter((item) => item.kind === 'torrent');
   const outs = options.out ?? [];
   if (outs.length > 0 && outs.length !== uris.length) {
     throw usageError(
       `--out 数量（${outs.length}）必须与 URL 数量（${uris.length}）一致`,
     );
   }
+  if (outs.length > 0 && (magnets.length > 0 || torrents.length > 0)) {
+    throw usageError('--out 仅支持 URL 任务');
+  }
   const gids = [];
   for (let index = 0; index < uris.length; index += 1) {
     const uri = uris[index].uri;
     const result = await mdxpClient.call('download/add', {
-      kind: uri.startsWith('magnet:') ? 'magnet' : 'url',
+      kind: 'url',
       uri,
       saveDir: options.dir,
       filename: outs[index],
+    });
+    if (Array.isArray(result?.gids)) {
+      gids.push(...result.gids);
+    }
+  }
+  for (const item of magnets) {
+    const result = await mdxpClient.call('download/add', {
+      kind: 'magnet',
+      uri: item.torrent,
+      saveDir: options.dir,
+    });
+    if (Array.isArray(result?.gids)) {
+      gids.push(...result.gids);
+    }
+  }
+  for (const item of torrents) {
+    const result = await mdxpClient.call('download/add', {
+      kind: 'torrent',
+      torrent: item.torrent,
+      saveDir: options.dir,
     });
     if (Array.isArray(result?.gids)) {
       gids.push(...result.gids);

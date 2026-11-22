@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { DownloaderCheckbox } from '../../../components/ui/Form';
 import { DownloaderTheme } from '../../../styles/tokens';
@@ -26,6 +26,8 @@ export interface FilterChecklistProps {
   onToggle: (key: string) => void;
   /** 清空选项 */
   onClear: () => void;
+  /** 是否显示搜索框 */
+  searchable?: boolean;
 }
 
 /** 清单容器 */
@@ -105,6 +107,34 @@ const OptionCount = styled.span`
   font-variant-numeric: tabular-nums;
 `;
 
+/** 搜索输入框 */
+const SearchInput = styled.input`
+  height: 28px;
+  margin-bottom: 2px;
+  padding: 0 8px;
+  border: 1px solid var(--dl-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dl-foreground);
+  font-size: ${DownloaderTheme.fontSize.small};
+  outline: none;
+
+  &::placeholder {
+    color: var(--dl-muted-foreground);
+  }
+
+  &:focus {
+    border-color: var(--dl-focus-ring);
+  }
+`;
+
+/** 空结果 */
+const EmptyResult = styled.span`
+  padding: 4px 6px;
+  color: var(--dl-muted-foreground);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+`;
+
 /**
  * 多选筛选清单
  * @param props 清单属性
@@ -116,7 +146,22 @@ export const FilterChecklist: React.FC<FilterChecklistProps> = ({
   selectedKeys,
   onToggle,
   onClear,
+  searchable = false,
 }: FilterChecklistProps) => {
+  // 搜索词
+  const [query, setQuery] = useState('');
+
+  // 按搜索词过滤后的选项
+  const visibleOptions = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) {
+      return options;
+    }
+    return options.filter((option) =>
+      option.label.toLowerCase().includes(keyword),
+    );
+  }, [options, query]);
+
   // 切换选项
   const handleToggle = useCallback(
     (key: string) => {
@@ -137,7 +182,16 @@ export const FilterChecklist: React.FC<FilterChecklistProps> = ({
           {t("Clear filters")}
         </ClearButton>
       </ChecklistHeader>
-      {options.map((option) => (
+      {searchable ? (
+        <SearchInput
+          type="search"
+          value={query}
+          placeholder={t("Search options")}
+          aria-label={t("Search options")}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      ) : null}
+      {visibleOptions.map((option) => (
         <OptionRow key={option.key}>
           <DownloaderCheckbox
             checked={selectedKeys.includes(option.key)}
@@ -148,6 +202,9 @@ export const FilterChecklist: React.FC<FilterChecklistProps> = ({
           <OptionCount>{option.count}</OptionCount>
         </OptionRow>
       ))}
+      {visibleOptions.length === 0 ? (
+        <EmptyResult>{t("No matching options")}</EmptyResult>
+      ) : null}
     </Checklist>
   );
 };

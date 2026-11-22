@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GeoIpService, type GeoIpSettings } from '../core/geoip';
 import { serializeGeoIpDatabase } from '../../main/utils/aria2/geoip/parser';
+import { buildMmdbFixture } from '../../main/utils/aria2/geoip/__tests__/helpers/mmdbFixture';
 
 /** 创建临时目录 */
 const createTempDir = async (): Promise<string> =>
@@ -102,6 +103,48 @@ describe('GeoIpService', () => {
     const reloaded = await service.reload();
     expect(reloaded.loaded).toBe(true);
     expect(service.lookup('8.8.8.8').countryCode).toBe('JP');
+
+    service.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it('MMDB 查询异常时返回 none 而不抛出', async () => {
+    const directory = await createTempDir();
+    const dbPath = join(directory, 'geoip.json');
+    const corrupt = buildMmdbFixture({
+      ipVersion: 4,
+      prefixBytes: [8, 8, 8],
+      prefixLength: 24,
+      countryCode: 'US',
+    });
+    const lastNodeOffset = (24 - 1) * 6;
+    corrupt.writeUIntBE(0xffffff, lastNodeOffset, 3);
+    corrupt.writeUIntBE(0xffffff, lastNodeOffset + 3, 3);
+    await writeFile(
+      dbPath,
+      serializeGeoIpDatabase({
+        ranges: [],
+        version: 'mmdb:test@1',
+        source: 'custom',
+        generatedAt: 1,
+        format: 'mmdb',
+        mmdb: [corrupt.toString('base64')],
+      }),
+      'utf8',
+    );
+    const service = new GeoIpService({
+      dbPath,
+      getSettings: () => createSettings(),
+    });
+
+    await service.start();
+    expect(service.getStatus().loaded).toBe(true);
+    expect(() => service.lookup('8.8.8.8')).not.toThrow();
+    expect(service.lookup('8.8.8.8')).toEqual({
+      ip: '8.8.8.8',
+      countryCode: '',
+      origin: 'none',
+    });
 
     service.stop();
     await rm(directory, { recursive: true, force: true });

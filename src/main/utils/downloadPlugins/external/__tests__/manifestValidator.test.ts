@@ -1,6 +1,8 @@
 import {
   assertSafeRegex,
   parseExternalManifest,
+  PLUGIN_ENGINE_UNSUPPORTED,
+  PluginEngineUnsupportedError,
 } from '../manifestValidator';
 
 /** 创建合法清单 */
@@ -141,6 +143,107 @@ describe('external plugin manifest validator', () => {
     ).toThrow('命令标识重复');
   });
 
+  it('解析任务操作并校验命令引用与状态', () => {
+    const manifest = parseExternalManifest(
+      createManifest({
+        commands: [{ id: 'inspect', title: '检查任务' }],
+        operations: [
+          {
+            id: 'inspect-task',
+            title: '检查任务',
+            command: 'inspect',
+            statuses: ['active', 'complete'],
+            params: {
+              type: 'object',
+              properties: {
+                note: { type: 'string', maxLength: 120 },
+                retries: { type: 'integer', minimum: 0, maximum: 5 },
+                dryRun: { type: 'boolean' },
+              },
+              required: ['note'],
+              additionalProperties: false,
+            },
+          },
+        ],
+      }),
+    );
+    expect(manifest.operations?.[0].command).toBe('inspect');
+    expect(manifest.operations?.[0].statuses).toEqual(['active', 'complete']);
+    expect(manifest.operations?.[0].params?.required).toEqual(['note']);
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            { id: 'inspect-task', title: '检查任务', command: 'missing' },
+          ],
+        }),
+      ),
+    ).toThrow('命令不存在');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            { id: 'inspect-task', title: '检查任务', command: 'inspect' },
+            { id: 'inspect-task', title: '重复', command: 'inspect' },
+          ],
+        }),
+      ),
+    ).toThrow('操作标识重复');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            {
+              id: 'inspect-task',
+              title: '检查任务',
+              command: 'inspect',
+              statuses: ['unknown'],
+            },
+          ],
+        }),
+      ),
+    ).toThrow('任务状态');
+  });
+
+  it('拒绝非法任务操作参数 schema', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            {
+              id: 'inspect-task',
+              title: '检查任务',
+              command: 'inspect',
+              params: { type: 'object', properties: {} },
+            },
+          ],
+        }),
+      ),
+    ).toThrow('至少包含一个字段');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            {
+              id: 'inspect-task',
+              title: '检查任务',
+              command: 'inspect',
+              params: {
+                type: 'object',
+                properties: { nested: { type: 'object' } },
+              },
+            },
+          ],
+        }),
+      ),
+    ).toThrow('type 不受支持');
+  });
+
   it('拒绝非法脚本入口', () => {
     expect(() =>
       parseExternalManifest(createManifest({ main: '../evil.js' })),
@@ -186,11 +289,6 @@ describe('external plugin manifest validator', () => {
     ).toThrow('semver');
     expect(() =>
       parseExternalManifest(
-        createManifest({ engines: { node: '>=18' } }),
-      ),
-    ).toThrow('未知字段');
-    expect(() =>
-      parseExternalManifest(
         createManifest({ hostPermissions: ['example.com/*'] }),
       ),
     ).toThrow('网络作用域');
@@ -199,5 +297,32 @@ describe('external plugin manifest validator', () => {
         createManifest({ hostPermissions: 'https://example.com/*' }),
       ),
     ).toThrow('必须为数组');
+  });
+
+  it('拒绝非 Yuna 引擎并返回专用错误码', () => {
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { host: '>=18' } }),
+      ),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() =>
+      parseExternalManifest(
+        createManifest({ engines: { yuna: '>=18', host: '>=18' } }),
+      ),
+    ).toThrow('仅支持 Yuna 自有生态');
+    expect(() =>
+      parseExternalManifest(createManifest({ engines: {} })),
+    ).toThrow('必须声明 yuna');
+
+    try {
+      parseExternalManifest(
+        createManifest({ engines: { host: '>=18' } }),
+      );
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginEngineUnsupportedError);
+      expect((error as PluginEngineUnsupportedError).code).toBe(
+        PLUGIN_ENGINE_UNSUPPORTED,
+      );
+    }
   });
 });

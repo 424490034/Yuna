@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { getUserDataPath } from '../aria2/utils';
 import { aria2Logger } from '../logger';
+import { normalizeHookRanks, normalizePluginIdList } from './order';
 import type {
   DownloadPluginConfig,
   DownloadPluginLogEntry,
@@ -130,7 +131,12 @@ const normalizeState = (value: unknown): DownloadPluginPersistedState => {
   Object.entries(value.plugins).forEach(([id, plugin]) => {
     plugins[id] = normalizePlugin(plugin);
   });
-  return { version: 1, plugins };
+  return {
+    version: 1,
+    plugins,
+    order: normalizePluginIdList(value.order),
+    hookRanks: normalizeHookRanks(value.hookRanks),
+  };
 };
 
 /**

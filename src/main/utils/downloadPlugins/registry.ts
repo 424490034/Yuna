@@ -9,6 +9,19 @@ import {
   normalizePluginId,
   truncateLog,
 } from './registryHelpers';
+import {
+  buildOrderSettings,
+  isDownloadPluginHookName,
+  normalizeHookRanks,
+  normalizePluginIdList,
+  resolvePluginIdOrder,
+  sortByPluginOrder,
+  toPluginOrderFields,
+} from './order';
+import type {
+  DownloadPluginHookRanks,
+  DownloadPluginOrderSettings,
+} from './orderTypes';
 import type { DownloadPluginRegistry } from './registryTypes';
 import type {
   DownloadPluginConfig,
@@ -55,6 +68,8 @@ export const createDownloadPluginRegistry = ({
 }): DownloadPluginRegistry => {
   const persisted = store.load();
   const entries = new Map<string, PluginEntry>();
+  let explicitOrder = normalizePluginIdList(persisted.order);
+  let hookRanks = normalizeHookRanks(persisted.hookRanks);
   let nextLogId = 1;
   let persistTimer: NodeJS.Timeout | null = null;
 
@@ -100,8 +115,64 @@ export const createDownloadPluginRegistry = ({
         logs: entry.logs.slice(-MAX_LOGS),
       };
     });
-    return { version: 1, plugins };
+    const state: DownloadPluginPersistedState = { version: 1, plugins };
+    if (explicitOrder.length > 0) {
+      state.order = [...explicitOrder];
+    }
+    if (Object.keys(hookRanks).length > 0) {
+      state.hookRanks = cloneHookRanks(hookRanks);
+    }
+    return state;
   };
+
+  /**
+   * 复制按钩子排序覆盖
+   * @param ranks 排序覆盖
+   * @returns 副本
+   */
+  const cloneHookRanks = (
+    ranks: DownloadPluginHookRanks,
+  ): DownloadPluginHookRanks => {
+    const result: DownloadPluginHookRanks = {};
+    Object.entries(ranks).forEach(([hook, ids]) => {
+      result[hook as keyof DownloadPluginHookRanks] = [...ids];
+    });
+    return result;
+  };
+
+  /**
+   * 读取全部插件排序字段
+   * @returns 排序字段列表
+   */
+  const listOrderFields = () =>
+    [...entries.values()].map((entry) =>
+      toPluginOrderFields(entry.definition.manifest),
+    );
+
+  /**
+   * 按顺序读取插件条目
+   * @param preferred 优先顺序
+   * @returns 排序后的条目
+   */
+  const orderedEntries = (
+    preferred: readonly string[] = explicitOrder,
+  ): PluginEntry[] => {
+    const order = resolvePluginIdOrder(listOrderFields(), preferred);
+    return sortByPluginOrder(
+      [...entries.values()].map((entry) => ({
+        id: entry.definition.manifest.id,
+        entry,
+      })),
+      order,
+    ).map((item) => item.entry);
+  };
+
+  /**
+   * 读取排序设置
+   * @returns 排序设置
+   */
+  const readOrderSettings = (): DownloadPluginOrderSettings =>
+    buildOrderSettings(listOrderFields(), explicitOrder, hookRanks);
 
   /**
    * 立即写入持久化状态
@@ -156,7 +227,7 @@ export const createDownloadPluginRegistry = ({
 
   return {
     list(): DownloadPluginDescriptor[] {
-      return [...entries.values()].map(toDescriptor);
+      return orderedEntries().map(toDescriptor);
     },
 
     register(definition: DownloadPluginDefinition): DownloadPluginDescriptor {
@@ -175,6 +246,18 @@ export const createDownloadPluginRegistry = ({
       if (!entries.delete(normalized)) {
         throw new Error(`插件不存在：${pluginId}`);
       }
+      explicitOrder = explicitOrder.filter((id) => id !== normalized);
+      Object.keys(hookRanks).forEach((hook) => {
+        const key = hook as keyof DownloadPluginHookRanks;
+        const remaining = (hookRanks[key] ?? []).filter(
+          (id) => id !== normalized,
+        );
+        if (remaining.length > 0) {
+          hookRanks[key] = remaining;
+        } else {
+          delete hookRanks[key];
+        }
+      });
       flush();
     },
 
@@ -192,17 +275,77 @@ export const createDownloadPluginRegistry = ({
     },
 
     getEnabled(hook: DownloadPluginHookName): DownloadPluginDefinition[] {
-      return [...entries.values()]
+      return orderedEntries([...(hookRanks[hook] ?? []), ...explicitOrder])
         .filter(
           (entry) =>
             entry.enabled && entry.definition.manifest.hooks.includes(hook),
         )
-        .sort((left, right) =>
-          left.definition.manifest.id.localeCompare(
-            right.definition.manifest.id,
-          ),
-        )
         .map((entry) => entry.definition);
+    },
+
+    getOrder(): DownloadPluginOrderSettings {
+      return readOrderSettings();
+    },
+
+    setOrder(order: string[]): DownloadPluginOrderSettings {
+      const normalized = normalizePluginIdList(order);
+      explicitOrder =
+        normalized.length > 0
+          ? resolvePluginIdOrder(listOrderFields(), normalized)
+          : [];
+      flush();
+      return readOrderSettings();
+    },
+
+    setHookRank(
+      hook: DownloadPluginHookName,
+      order: string[],
+    ): DownloadPluginOrderSettings {
+      if (!isDownloadPluginHookName(hook)) {
+        throw new Error(`未知插件钩子：${String(hook)}`);
+      }
+      const eligible = new Set(
+        [...entries.values()]
+          .filter((entry) => entry.definition.manifest.hooks.includes(hook))
+          .map((entry) => entry.definition.manifest.id),
+      );
+      const filtered = normalizePluginIdList(order).filter((id) =>
+        eligible.has(id),
+      );
+      if (filtered.length > 0) {
+        hookRanks[hook] = filtered;
+      } else {
+        delete hookRanks[hook];
+      }
+      flush();
+      return readOrderSettings();
+    },
+
+    resetOrder(): DownloadPluginOrderSettings {
+      explicitOrder = [];
+      hookRanks = {};
+      flush();
+      return readOrderSettings();
+    },
+
+    pruneOrder(): void {
+      const known = new Set(entries.keys());
+      const nextOrder = explicitOrder.filter((id) => known.has(id));
+      const nextRanks: DownloadPluginHookRanks = {};
+      Object.entries(hookRanks).forEach(([hook, ids]) => {
+        const filtered = ids.filter((id) => known.has(id));
+        if (filtered.length > 0) {
+          nextRanks[hook as keyof DownloadPluginHookRanks] = filtered;
+        }
+      });
+      const orderChanged = nextOrder.length !== explicitOrder.length;
+      const ranksChanged =
+        JSON.stringify(nextRanks) !== JSON.stringify(hookRanks);
+      explicitOrder = nextOrder;
+      hookRanks = nextRanks;
+      if (orderChanged || ranksChanged) {
+        flush();
+      }
     },
 
     getDefinition(pluginId: string): DownloadPluginDefinition | undefined {

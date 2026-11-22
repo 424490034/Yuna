@@ -162,3 +162,49 @@ export const zipPluginDirectory = async (
  */
 export const createTempDir = (prefix: string): Promise<string> =>
   fsp.mkdtemp(path.join(process.env.TEMP || '/tmp', `yuna-${prefix}-`));
+
+/** 已签名插件 zip 夹具 */
+export interface SignedPluginZip {
+  /** 插件目录 */
+  directory: string;
+  /** zip 文件路径 */
+  zipPath: string;
+  /** zip 内容 */
+  buffer: Buffer;
+  /** 插件清单 */
+  manifest: Record<string, unknown>;
+}
+
+/**
+ * 创建已签名插件 zip
+ * @param root 临时根目录
+ * @param id 插件标识
+ * @param pair 测试密钥对
+ * @param overrides 清单覆盖字段
+ * @returns zip 夹具
+ */
+export const createSignedPluginZip = async (
+  root: string,
+  id: string,
+  pair: TestKeyPair,
+  overrides: Record<string, unknown> = {},
+): Promise<SignedPluginZip> => {
+  const manifest = createManifest({ id, name: id, ...overrides });
+  const directory = await writePluginDirectory(
+    path.join(root, `src-${id}`),
+    manifest,
+  );
+  await signPluginDirectory(
+    directory,
+    { id: String(manifest.id), version: String(manifest.version) },
+    pair,
+  );
+  const zipPath = path.join(root, `${id}.zip`);
+  await zipPluginDirectory(directory, zipPath);
+  return {
+    directory,
+    zipPath,
+    buffer: await fsp.readFile(zipPath),
+    manifest,
+  };
+};

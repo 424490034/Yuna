@@ -86,7 +86,7 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
       </Field>
       <Row>
         <Field>
-          <FieldLabel htmlFor="create-torrent-comment">Comment</FieldLabel>
+          <FieldLabel htmlFor="create-torrent-comment">{t("Comment")}</FieldLabel>
           <DownloaderInput
             id="create-torrent-comment"
             disabled={disabled}
@@ -96,7 +96,7 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="create-torrent-source">Source</FieldLabel>
+          <FieldLabel htmlFor="create-torrent-source">{t("Source")}</FieldLabel>
           <DownloaderInput
             id="create-torrent-source"
             disabled={disabled}
@@ -119,7 +119,7 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
         </Field>
         <SwitchRow>
           <SwitchText>
-            <FieldLabel>Private</FieldLabel>
+            <FieldLabel>{t("Private")}</FieldLabel>
             <FieldHint>{t("A private torrent needs at least one tracker")}</FieldHint>
           </SwitchText>
           <DownloaderSwitch

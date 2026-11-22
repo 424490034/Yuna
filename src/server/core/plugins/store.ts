@@ -1,16 +1,21 @@
 import {
+  chmodSync,
   mkdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { OPERATOR_PRINCIPAL_ID } from '../../auth/principal';
 import type {
   PluginInstallRecord,
   PluginState,
   PluginStore,
   StoredPluginEntry,
 } from './types';
+
+/** 默认归属租户标识 */
+const DEFAULT_TENANT_ID = 'default';
 
 /** 判断是否为普通对象 */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -80,14 +85,16 @@ const normalizeRecord = (value: unknown): PluginInstallRecord | null => {
   const sourceType =
     value.sourceType === 'zip'
       ? 'zip'
-      : value.sourceType === 'moext'
-        ? 'moext'
+      : value.sourceType === 'yunaext' || value.sourceType === 'moext'
+        ? 'yunaext'
         : 'directory';
   const signatureStatus =
     value.signatureStatus === 'verified' ||
     value.signatureStatus === 'missing' ||
     value.signatureStatus === 'invalid' ||
     value.signatureStatus === 'untrusted' ||
+    value.signatureStatus === 'revoked' ||
+    value.signatureStatus === 'expired' ||
     value.signatureStatus === 'error'
       ? value.signatureStatus
       : 'missing';
@@ -101,6 +108,14 @@ const normalizeRecord = (value: unknown): PluginInstallRecord | null => {
   }
   return {
     id: value.id,
+    ownerId:
+      typeof value.ownerId === 'string' && value.ownerId.trim()
+        ? value.ownerId.trim()
+        : OPERATOR_PRINCIPAL_ID,
+    tenantId:
+      typeof value.tenantId === 'string' && value.tenantId.trim()
+        ? value.tenantId.trim()
+        : DEFAULT_TENANT_ID,
     version: value.version,
     sourceType,
     sourcePath:
@@ -191,9 +206,20 @@ export const createFilePluginStore = (filePath: string): PluginStore => ({
     }
   },
   save(state: PluginState): void {
-    mkdirSync(path.dirname(filePath), { recursive: true });
+    mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     const temporary = `${filePath}.tmp`;
-    writeFileSync(temporary, JSON.stringify(state), 'utf8');
+    writeFileSync(
+      temporary,
+      JSON.stringify(normalizePluginState(state)),
+      { encoding: 'utf8', mode: 0o600 },
+    );
+    if (process.platform !== 'win32') {
+      try {
+        chmodSync(temporary, 0o600);
+      } catch {
+        // 权限收紧失败不阻断状态写入
+      }
+    }
     renameSync(temporary, filePath);
   },
 });

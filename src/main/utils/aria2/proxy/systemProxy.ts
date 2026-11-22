@@ -1,5 +1,9 @@
-import SystemProxyDetector from '../core/SystemProxyDetector';
-import type { ProxyProtocol, SystemProxyResult } from './types';
+import type SystemProxyDetector from '../core/SystemProxyDetector';
+import type {
+  ProxyProtocol,
+  SystemProxyResolution,
+  SystemProxyResult,
+} from './types';
 
 /** 代理环境变量键 */
 /** 本机地址默认直连，避免系统代理把 127.0.0.1/localhost 下载转发到外部代理 */
@@ -182,6 +186,42 @@ export const parseSystemProxyUrl = (
   }
 };
 
+/** PAC 能力边界说明 */
+const PAC_BOUNDARY =
+  'aria2 无法直接读取 PAC；仅支持系统或 Electron 解析出的固定代理，未解析时回退直连';
+
+/**
+ * 解析系统代理并给出降级原因
+ * @param detector 代理检测器
+ * @param environment 环境变量
+ * @returns 解析结果与来源
+ */
+export const resolveSystemProxy = async (
+  detector: SystemProxyDetector,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<SystemProxyResolution> => {
+  const detected = await detector.detect();
+  const parsed = detected ? parseSystemProxyUrl(detected.proxyUrl) : null;
+  if (parsed) {
+    return { result: parsed, source: 'system', reason: '' };
+  }
+  const fromEnvironment = parseProxyEnvironment(environment);
+  if (fromEnvironment) {
+    return {
+      result: fromEnvironment,
+      source: 'environment',
+      reason: detected ? `系统代理或 PAC 无法解析；已回退环境变量代理。${PAC_BOUNDARY}` : '',
+    };
+  }
+  return {
+    result: null,
+    source: 'none',
+    reason: detected
+      ? `系统代理或 PAC 无法解析为可用代理；已回退直连。${PAC_BOUNDARY}`
+      : `未检测到可用的系统代理或 PAC；已保持直连。${PAC_BOUNDARY}`,
+  };
+};
+
 /**
  * 导入系统代理
  * @param detector 代理检测器
@@ -192,10 +232,10 @@ export const importSystemProxy = async (
   detector: SystemProxyDetector,
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<SystemProxyResult | null> => {
-  const detected = await detector.detect();
-  const parsed = detected ? parseSystemProxyUrl(detected.proxyUrl) : null;
-  if (parsed) {
-    return { ...parsed, bypass: mergeLocalBypass(parsed.bypass) };
+  const resolution = await resolveSystemProxy(detector, environment);
+  const result = resolution.result;
+  if (!result) {
+    return null;
   }
-  return parseProxyEnvironment(environment);
+  return { ...result, bypass: mergeLocalBypass(result.bypass) };
 };

@@ -3,7 +3,6 @@ import type { AddressInfo } from 'node:net';
 import {
   DOWNLOAD_BRIDGE_HOST,
   DOWNLOAD_BRIDGE_PORTS,
-  DOWNLOAD_BRIDGE_WS_PROTOCOL,
 } from './constants';
 import { createBridgeAuthenticator } from './bridgeAuth';
 import {
@@ -22,12 +21,11 @@ import { DOWNLOAD_BRIDGE_PROTOCOL_VERSION } from './types';
 import type {
   BridgeHealthInfo,
   ClientsListResult,
-  DownloadSubmitResult,
   PairStartResult,
   PairStatusResult,
-  StoredTrustedClient,
 } from './types';
 import { attachBridgeWebSocket } from './wsBridge';
+import { WS_SECURE_SUBPROTOCOL } from './wsSecureFrames';
 
 /** 桥接服务配置 */
 export interface DownloadBridgeServerOptions {
@@ -178,7 +176,7 @@ export class DownloadBridgeServer {
   async revokeClient(clientId: string): Promise<boolean> {
     const revoked = await this.pairing.revokeClient(clientId);
     if (revoked) {
-      this.connections.closeClient(clientId, 'revoked');
+      this.connections.closeClient(clientId);
     }
     return revoked;
   }
@@ -224,19 +222,6 @@ export class DownloadBridgeServer {
   }
 
   /**
-   * 提交下载任务
-   * @param client 已认证客户端
-   * @param payload 扩展提交内容
-   * @returns 任务结果
-   */
-  async submitDownload(
-    client: StoredTrustedClient,
-    payload: Record<string, unknown>,
-  ): Promise<DownloadSubmitResult> {
-    return this.submission.submit(client, payload);
-  }
-
-  /**
    * 尝试监听端口
    * @param server HTTP 服务
    * @param port 端口
@@ -263,4 +248,4 @@ export class DownloadBridgeServer {
  * 生成 WebSocket 地址说明
  * @returns 子协议说明
  */
-export const getBridgeProtocol = (): string => DOWNLOAD_BRIDGE_WS_PROTOCOL;
+export const getBridgeProtocol = (): string => WS_SECURE_SUBPROTOCOL;

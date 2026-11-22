@@ -17,6 +17,8 @@ import type { AppLocale } from '../i18n/types';
 interface UseOnboardingGateOptions {
   /** 拒绝后关闭下载中心 */
   onDecline: () => void;
+  /** 保存成功后由独立窗口接管，存在时不再在窗口内放行 */
+  onAccepted?: (record: OnboardingRecord) => void;
 }
 
 /** 引导门禁返回值 */
@@ -70,6 +72,9 @@ export const useOnboardingGate = (
   // 拒绝回调引用
   const declineRef = useRef(options.onDecline);
   declineRef.current = options.onDecline;
+  // 成功回调引用
+  const acceptedRef = useRef(options.onAccepted);
+  acceptedRef.current = options.onAccepted;
 
   // 进入语言步骤
   const continueToLanguage = useCallback(() => {
@@ -118,7 +123,11 @@ export const useOnboardingGate = (
         locale: draftLocale,
       };
       saveOnboardingRecord(record);
-      setDone(true);
+      if (acceptedRef.current) {
+        acceptedRef.current(record);
+      } else {
+        setDone(true);
+      }
     } catch {
       setFailed(true);
     } finally {

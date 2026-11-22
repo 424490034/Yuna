@@ -5,9 +5,11 @@ import type {
 } from '../history/types';
 import {
   buildTaskTerminalNotification,
-  shouldSilenceNotice,
+  isNoticeCategoryEnabled,
+  isNoticeUnread,
   type NoticePolicy,
 } from './policy';
+import { isWithinSilentHours } from './preferences';
 
 /** 通知仓储写入能力 */
 export interface NotificationRepository {
@@ -16,6 +18,15 @@ export interface NotificationRepository {
     input: NotificationInsertInput,
   ): NotificationRecord | undefined;
 }
+
+/** 通知写入输入，静默与未读由策略统一补齐 */
+export type NoticeEmitInput = Omit<
+  NotificationInsertInput,
+  'silent' | 'isRead'
+> & {
+  /** 调用方显式静默标记 */
+  silent?: boolean;
+};
 
 /** 通知告警函数 */
 export type NoticeWarn = (message: string, error?: unknown) => void;
@@ -27,8 +38,8 @@ export type NoticeWarn = (message: string, error?: unknown) => void;
 export class NoticeSink {
   /** 通知仓储 */
   private readonly repository: NotificationRepository;
-  /** 通知策略 */
-  private readonly policy: NoticePolicy;
+  /** 通知策略，支持运行时更新 */
+  private policy: NoticePolicy;
   /** 告警函数 */
   private readonly warn: NoticeWarn;
 
@@ -43,8 +54,48 @@ export class NoticeSink {
   }
 
   /**
-   * 生成任务终态通知
+   * 更新通知策略
+   * @param policy 新通知策略
+   */
+  setPolicy(policy: NoticePolicy): void {
+    this.policy = policy;
+  }
+
+  /**
+   * 按分类、静默时段与未读策略写入通知
+   * 关闭的分类不写入；静默时段只标记静默，记录仍保留
    * 写入异常只记录日志，不影响下载主流程
+   * @param input 通知输入
+   * @returns 新通知或 null
+   */
+  emit(input: NoticeEmitInput): NotificationRecord | null {
+    const policy = this.policy;
+    if (!isNoticeCategoryEnabled(policy, input.category)) {
+      return null;
+    }
+    const silent =
+      Boolean(input.silent) ||
+      policy.silent ||
+      isWithinSilentHours(policy.silentHours, input.createTime);
+    try {
+      return (
+        this.repository.insertNotification({
+          ...input,
+          silent,
+          isRead: !isNoticeUnread(policy, silent),
+        }) ?? null
+      );
+    } catch (error) {
+      this.warn(
+        `[yuna-server] 写入通知失败：${input.sourceKey}`,
+        error,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * 生成任务终态通知
    * @param task 任务快照
    * @param now 当前时间
    * @returns 新通知或 null
@@ -57,19 +108,6 @@ export class NoticeSink {
     if (!build) {
       return null;
     }
-    try {
-      return (
-        this.repository.insertNotification({
-          ...build,
-          silent: shouldSilenceNotice(this.policy, build.category),
-        }) ?? null
-      );
-    } catch (error) {
-      this.warn(
-        `[yuna-server] 写入通知失败：${build.sourceKey}`,
-        error,
-      );
-      return null;
-    }
+    return this.emit(build);
   }
 }

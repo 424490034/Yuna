@@ -93,6 +93,55 @@ describe('headless plugin manifest', () => {
     ).toThrow('危险属性');
   });
 
+  it('解析任务操作并与桌面清单校验保持一致', () => {
+    const manifest = parseHeadlessManifest(
+      createManifest({
+        commands: [{ id: 'inspect', title: '检查任务' }],
+        operations: [
+          {
+            id: 'inspect-task',
+            title: '检查任务',
+            command: 'inspect',
+            statuses: ['active', 'complete'],
+            params: {
+              type: 'object',
+              properties: { note: { type: 'string', maxLength: 120 } },
+              required: ['note'],
+              additionalProperties: false,
+            },
+          },
+        ],
+      }),
+    );
+    expect(manifest.operations?.[0].command).toBe('inspect');
+    expect(manifest.operations?.[0].params?.required).toEqual(['note']);
+    expect(() =>
+      parseHeadlessManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            { id: 'inspect-task', title: '检查任务', command: 'missing' },
+          ],
+        }),
+      ),
+    ).toThrow('命令不存在');
+    expect(() =>
+      parseHeadlessManifest(
+        createManifest({
+          commands: [{ id: 'inspect', title: '检查任务' }],
+          operations: [
+            {
+              id: 'inspect-task',
+              title: '检查任务',
+              command: 'inspect',
+              statuses: ['unknown'],
+            },
+          ],
+        }),
+      ),
+    ).toThrow('任务状态');
+  });
+
   it('校验 hostPermissions 与 engines', () => {
     const manifest = parseHeadlessManifest(
       createManifest({

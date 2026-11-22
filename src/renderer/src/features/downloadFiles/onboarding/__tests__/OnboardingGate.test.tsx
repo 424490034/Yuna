@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { DownloadI18nProvider } from '../../i18n';
+import { DownloadI18nProvider, useI18n } from '../../i18n';
 import { DownloadOnboardingGate } from '../index';
 import {
   ONBOARDING_STORAGE_KEY,
@@ -38,6 +38,13 @@ const seedRecord = (overrides: Partial<OnboardingRecord> = {}): void => {
     ONBOARDING_STORAGE_KEY,
     JSON.stringify({ ...RECORD, ...overrides }),
   );
+};
+
+/** 重启后读取语言探针 */
+const LocaleProbe: React.FC = () => {
+  // 国际化上下文
+  const { locale } = useI18n();
+  return <span data-testid="restart-locale">{locale}</span>;
 };
 
 /**
@@ -122,6 +129,23 @@ describe('DownloadOnboardingGate', () => {
     renderGate();
     expect(screen.getByText('使用须知')).toBeInTheDocument();
     expect(screen.queryByText('download center content')).not.toBeInTheDocument();
+  });
+
+  it('选择语言后重启仍保持', async () => {
+    const first = renderGate();
+    fireEvent.click(screen.getByRole('button', { name: '继续' }));
+    fireEvent.click(screen.getByRole('button', { name: /English/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Agree and start' }));
+    expect(await screen.findByText('download center content')).toBeInTheDocument();
+    expect(window.localStorage.getItem('download-center-language')).toBe('en');
+    first.unmount();
+
+    render(
+      <DownloadI18nProvider>
+        <LocaleProbe />
+      </DownloadI18nProvider>,
+    );
+    expect(screen.getByTestId('restart-locale')).toHaveTextContent('en');
   });
 
   it('切换语言不会重置引导步骤', async () => {

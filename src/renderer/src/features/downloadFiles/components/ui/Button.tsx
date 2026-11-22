@@ -36,31 +36,31 @@ const spin = keyframes`
 /** 尺寸样式 */
 const sizeStyles = {
   xs: css`
-    height: 24px;
-    padding: 0 8px;
+    height: 28px;
+    padding: 0 10px;
     font-size: ${DownloaderTheme.fontSize.tiny};
-    gap: 4px;
-  `,
-  sm: css`
-    height: 32px;
-    padding: 0 12px;
-    font-size: ${DownloaderTheme.fontSize.small};
     gap: 6px;
   `,
-  md: css`
-    height: 36px;
+  sm: css`
+    height: 34px;
     padding: 0 14px;
-    font-size: ${DownloaderTheme.fontSize.body};
+    font-size: ${DownloaderTheme.fontSize.small};
     gap: 8px;
   `,
+  md: css`
+    height: 40px;
+    padding: 0 16px;
+    font-size: ${DownloaderTheme.fontSize.body};
+    gap: 10px;
+  `,
   icon: css`
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     padding: 0;
   `,
   'icon-sm': css`
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     padding: 0;
   `,
 } as const;
@@ -68,8 +68,8 @@ const sizeStyles = {
 /** 变体样式 */
 const variantStyles = {
   primary: css`
-    background: var(--dl-primary);
-    color: var(--dl-primary-foreground);
+    background: var(--dl-accent-strong);
+    color: var(--dl-accent-contrast);
     border: 1px solid transparent;
 
     &:hover:not(:disabled) {

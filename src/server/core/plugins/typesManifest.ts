@@ -61,7 +61,7 @@ export interface HeadlessPluginManifest
 }
 
 /** 插件来源类型 */
-export type PluginSourceType = 'directory' | 'zip' | 'moext';
+export type PluginSourceType = 'directory' | 'zip' | 'yunaext';
 
 /** 包签名状态 */
 export type PluginSignatureStatus =
@@ -69,6 +69,8 @@ export type PluginSignatureStatus =
   | 'missing'
   | 'invalid'
   | 'untrusted'
+  | 'revoked'
+  | 'expired'
   | 'error';
 
 /** 包完整性状态 */
@@ -99,6 +101,14 @@ export interface HeadlessPluginPackage {
   totalBytes: number;
 }
 
+/** 插件安装归属 */
+export interface PluginInstallOwner {
+  /** 归属身份标识 */
+  id: string;
+  /** 归属租户标识 */
+  tenantId: string;
+}
+
 /** 插件安装记录 */
 export interface PluginInstallRecord {
   /** 插件标识 */
@@ -117,6 +127,10 @@ export interface PluginInstallRecord {
   signatureStatus: PluginSignatureStatus;
   /** 签名密钥标识 */
   signatureKeyId?: string;
+  /** 归属身份标识 */
+  ownerId?: string;
+  /** 归属租户标识 */
+  tenantId?: string;
   /** 安装时间 */
   installedAt: number;
   /** 更新时间 */
@@ -135,6 +149,17 @@ export interface PluginInstallOptions {
   confirm?: boolean;
   /** 可选权限授予补丁 */
   grants?: Record<string, 'granted' | 'denied'>;
+  /** 安装归属，缺省归内置操作员 */
+  owner?: PluginInstallOwner;
+  /** 来源展示标签，仅内部下载来源使用 */
+  sourceLabel?: string;
+  /** 期望安装的插件身份，用于注册表来源校验 */
+  expectedIdentity?: {
+    /** 期望插件标识 */
+    id: string;
+    /** 期望版本，缺省表示不限制 */
+    version?: string;
+  };
 }
 
 /** 插件安装结果 */

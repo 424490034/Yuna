@@ -1,4 +1,8 @@
 import { HttpError } from './errors';
+import {
+  SeedTargetError,
+  normalizeSeedOptionValues,
+} from '../../main/utils/aria2/seedTarget';
 
 /** 禁止透传的选项，避免命令执行与路径逃逸 */
 const BLOCKED_KEYS = new Set([
@@ -99,5 +103,12 @@ export const sanitizeOptions = (
     }
     result[key] = normalizeValue(key, rawValue);
   }
-  return result;
+  try {
+    return normalizeSeedOptionValues(result) as Record<string, string>;
+  } catch (error) {
+    if (error instanceof SeedTargetError) {
+      throw new HttpError(400, 'INVALID_SEED_TARGET', error.message);
+    }
+    throw error;
+  }
 };

@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import type { DownloadTaskView } from '../types';
+import { useCommandBindings } from '../../../commands/bindings';
+import { matchesAccelerator } from '../../../../../../../shared/download/accelerators';
 
 /** 键盘操作参数 */
 export interface UseDownloadsKeyboardOptions {
@@ -7,6 +9,8 @@ export interface UseDownloadsKeyboardOptions {
   tasks: DownloadTaskView[];
   /** 焦点任务 */
   focusedId: string | null;
+  /** 是否处于下载页 */
+  active?: boolean;
   /** 全选 */
   onSelectAll: () => void;
   /** 选中任务 */
@@ -25,6 +29,18 @@ export interface UseDownloadsKeyboardOptions {
   onRequestRemoveFiles: (task: DownloadTaskView) => void;
   /** 复制链接 */
   onCopyLink: (task: DownloadTaskView) => void;
+  /** 暂停任务 */
+  onPauseTask?: (task: DownloadTaskView) => void;
+  /** 恢复任务 */
+  onResumeTask?: (task: DownloadTaskView) => void;
+  /** 重试任务 */
+  onRetryTask?: (task: DownloadTaskView) => void;
+  /** 重新做种 */
+  onReseedTask?: (task: DownloadTaskView) => void;
+  /** 停止做种 */
+  onStopSeedingTask?: (task: DownloadTaskView) => void;
+  /** 打开任务目录 */
+  onOpenFolderTask?: (task: DownloadTaskView) => void;
 }
 
 /**
@@ -45,12 +61,13 @@ const isDialogOpen = (): boolean =>
 
 /**
  * 下载列表键盘操作
- * 支持全选、检查器、新建、设置、方向键、删除与 Shift+Delete
+ * 支持全选、检查器、新建、设置、方向键、任务操作与删除
  * @param options 键盘操作参数
  */
 export const useDownloadsKeyboard = ({
   tasks,
   focusedId,
+  active = true,
   onSelectAll,
   onSelect,
   onFocus,
@@ -60,30 +77,41 @@ export const useDownloadsKeyboard = ({
   onRequestRemove,
   onRequestRemoveFiles,
   onCopyLink,
+  onPauseTask,
+  onResumeTask,
+  onRetryTask,
+  onReseedTask,
+  onStopSeedingTask,
+  onOpenFolderTask,
 }: UseDownloadsKeyboardOptions) => {
+  const bindings = useCommandBindings();
+
   useEffect(() => {
+    if (!active) {
+      return;
+    }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target)) {
         return;
       }
 
-      const modifier = event.ctrlKey || event.metaKey;
-      if (modifier && event.key.toLowerCase() === 'a') {
+      const effective = bindings.effective;
+      if (matchesAccelerator(event, effective['app.select-all'])) {
         event.preventDefault();
         onSelectAll();
         return;
       }
-      if (modifier && event.key.toLowerCase() === 'i') {
+      if (matchesAccelerator(event, effective['app.toggle-inspector'])) {
         event.preventDefault();
         onToggleInspector();
         return;
       }
-      if (modifier && event.key.toLowerCase() === 'n') {
+      if (matchesAccelerator(event, effective['app.new-task'])) {
         event.preventDefault();
         onOpenAddTask();
         return;
       }
-      if (modifier && event.key === ',') {
+      if (matchesAccelerator(event, effective['app.settings'])) {
         event.preventDefault();
         onOpenSettings();
         return;
@@ -114,19 +142,71 @@ export const useDownloadsKeyboard = ({
       if (!focusedTask) {
         return;
       }
-      if (event.key === 'Delete' && !event.altKey) {
+
+      // 任务操作快捷键仅在状态匹配时触发
+      if (
+        matchesAccelerator(event, effective['task.pause']) &&
+        focusedTask.status === 'active'
+      ) {
+        event.preventDefault();
+        onPauseTask?.(focusedTask);
+        return;
+      }
+      if (
+        matchesAccelerator(event, effective['task.resume']) &&
+        (focusedTask.status === 'paused' || focusedTask.status === 'waiting')
+      ) {
+        event.preventDefault();
+        onResumeTask?.(focusedTask);
+        return;
+      }
+      if (
+        matchesAccelerator(event, effective['task.retry']) &&
+        focusedTask.status === 'error'
+      ) {
+        event.preventDefault();
+        onRetryTask?.(focusedTask);
+        return;
+      }
+      if (
+        matchesAccelerator(event, effective['task.reseed']) &&
+        focusedTask.status === 'complete' &&
+        focusedTask.isBitTorrent
+      ) {
+        event.preventDefault();
+        onReseedTask?.(focusedTask);
+        return;
+      }
+      if (
+        matchesAccelerator(event, effective['task.stop-seeding']) &&
+        focusedTask.isSeeding
+      ) {
+        event.preventDefault();
+        onStopSeedingTask?.(focusedTask);
+        return;
+      }
+      if (matchesAccelerator(event, effective['task.open-folder'])) {
+        event.preventDefault();
+        onOpenFolderTask?.(focusedTask);
+        return;
+      }
+      if (matchesAccelerator(event, effective['task.remove'])) {
         event.preventDefault();
         if (isDialogOpen()) {
           return;
         }
-        if (event.shiftKey) {
-          onRequestRemoveFiles(focusedTask);
-        } else {
-          onRequestRemove(focusedTask);
-        }
+        onRequestRemove(focusedTask);
         return;
       }
-      if (modifier && event.key.toLowerCase() === 'c') {
+      if (matchesAccelerator(event, effective['task.remove-files'])) {
+        event.preventDefault();
+        if (isDialogOpen()) {
+          return;
+        }
+        onRequestRemoveFiles(focusedTask);
+        return;
+      }
+      if (matchesAccelerator(event, effective['task.copy-link'])) {
         event.preventDefault();
         onCopyLink(focusedTask);
       }
@@ -137,15 +217,23 @@ export const useDownloadsKeyboard = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [
+    active,
+    bindings,
     focusedId,
     onCopyLink,
     onFocus,
     onOpenAddTask,
+    onOpenFolderTask,
     onOpenSettings,
+    onPauseTask,
     onRequestRemove,
     onRequestRemoveFiles,
+    onReseedTask,
+    onResumeTask,
+    onRetryTask,
     onSelect,
     onSelectAll,
+    onStopSeedingTask,
     onToggleInspector,
     tasks,
   ]);

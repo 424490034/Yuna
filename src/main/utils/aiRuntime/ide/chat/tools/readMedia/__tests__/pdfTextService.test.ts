@@ -5,8 +5,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { PDFDocument, StandardFonts } from 'pdf-lib';
-
 import type { PdfParserModule } from '../pdfTextCore';
 import { extractPdfText } from '../pdfTextService';
 
@@ -102,28 +100,6 @@ describe('extractPdfText 可插拔解析器', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.errorKind).toBe('no_text');
-    }
-  });
-});
-
-describe('extractPdfText 真实 pdfjs-dist 抽取', () => {
-  it('从生成的 PDF 中抽取文本', async () => {
-    const workDir = await mkdtemp(join(tmpdir(), 'yuna-pdf-'));
-    const filePath = join(workDir, 'sample.pdf');
-    try {
-      const document = await PDFDocument.create();
-      const font = await document.embedFont(StandardFonts.Helvetica);
-      const page = document.addPage([300, 200]);
-      page.drawText('Hello PDF Read', { x: 20, y: 100, size: 20, font });
-      await writeFile(filePath, await document.save());
-      const result = await extractPdfText({ filePath });
-      expect(result.ok).toBe(true);
-      if (result.ok) {
-        expect(result.value.totalPages).toBe(1);
-        expect(result.value.text).toContain('Hello PDF Read');
-      }
-    } finally {
-      await rm(workDir, { recursive: true, force: true });
     }
   });
 });

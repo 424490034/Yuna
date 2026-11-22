@@ -1,5 +1,6 @@
 import type { DownloadPluginLogEntry } from './capabilityTypes';
 import type { DownloadPluginConfig } from './manifestTypes';
+import type { DownloadPluginHookRanks } from './orderTypes';
 
 /** 持久化插件状态 */
 export interface DownloadPluginPersistedPlugin {
@@ -19,6 +20,10 @@ export interface DownloadPluginPersistedState {
   version: 1;
   /** 插件状态集合 */
   plugins: Record<string, DownloadPluginPersistedPlugin>;
+  /** 已保存的插件顺序 */
+  order?: string[];
+  /** 按钩子的排序覆盖 */
+  hookRanks?: DownloadPluginHookRanks;
 }
 
 /** 插件存储接口 */

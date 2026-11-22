@@ -39,6 +39,25 @@ export const bridgeBrowserSchema = z.enum(['chromium', 'firefox']);
 /** 扩展浏览器类型 */
 export type BridgeBrowser = z.infer<typeof bridgeBrowserSchema>;
 
+/** 扩展 attestation 签名算法 */
+export const attestationAlgorithmSchema = z.enum(['ed25519', 'hmac-sha256']);
+
+/** 扩展 attestation 签名算法 */
+export type AttestationAlgorithm = z.infer<typeof attestationAlgorithmSchema>;
+
+/** 扩展 attestation 签名帧 */
+export const attestationProofSchema = z
+  .object({
+    algorithm: attestationAlgorithmSchema,
+    keyId: asciiString().min(1).max(64).optional(),
+    timestampMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    signature: asciiString().min(1).max(512),
+  })
+  .strict();
+
+/** 扩展 attestation 签名帧 */
+export type AttestationProof = z.infer<typeof attestationProofSchema>;
+
 /** 配对请求帧 */
 export const pairHelloFrameSchema = z
   .object({
@@ -47,6 +66,7 @@ export const pairHelloFrameSchema = z
     browser: bridgeBrowserSchema,
     claimedExtensionId: asciiString().min(1).max(256),
     clientInstallationId: asciiString().min(1).max(256),
+    attestation: attestationProofSchema.optional(),
   })
   .strict();
 
@@ -150,6 +170,11 @@ export const PAIR_ERROR_CODES = [
   'authFailed',
   'protocolViolation',
   'pairingFailed',
+  'attestationRequired',
+  'attestationInvalid',
+  'attestationExpired',
+  'attestationReplayed',
+  'attestationRateLimited',
 ] as const;
 
 /** 配对错误码 */

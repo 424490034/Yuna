@@ -212,7 +212,24 @@ const resolveConstructor = (
 const ensureParentDirectory = (filePath: string): void => {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+};
+
+/**
+ * 收紧数据库及 WAL 文件权限
+ * @param filePath 数据库路径
+ */
+const tightenDatabasePermissions = (filePath: string): void => {
+  if (process.platform === 'win32') {
+    return;
+  }
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      fs.chmodSync(`${filePath}${suffix}`, 0o600);
+    } catch {
+      // 文件尚未创建或文件系统不支持 chmod 时忽略
+    }
   }
 };
 
@@ -261,6 +278,7 @@ export const openSqliteDatabase = (filePath: string): SqliteOpenResult => {
       db.exec('PRAGMA journal_mode = WAL;');
       db.exec('PRAGMA synchronous = NORMAL;');
       db.exec('PRAGMA busy_timeout = 3000;');
+      tightenDatabasePermissions(filePath);
       return { db, driver: candidate.driver, error: '' };
     } catch (error) {
       if (raw && isObject(raw) && typeof raw.close === 'function') {

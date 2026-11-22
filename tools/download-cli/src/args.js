@@ -29,7 +29,14 @@ const OPTION_DEFINITIONS = {
   remote: { type: 'boolean' },
   protocol: { type: 'string' },
   'allow-insecure': { type: 'boolean' },
+  apply: { type: 'boolean' },
+  manager: { type: 'string' },
 };
+
+// 配对管理动作
+const PAIR_ACTIONS = ['pending', 'approve', 'deny'];
+// 安装时允许使用的包管理器
+const INSTALL_MANAGERS = ['npm', 'pnpm'];
 
 // 各命令共用的连接类选项
 const COMMON_OPTIONS = [
@@ -59,6 +66,7 @@ const COMMAND_OPTIONS = {
   resume: [...COMMON_OPTIONS],
   remove: [...COMMON_OPTIONS],
   pair: [...COMMON_OPTIONS],
+  install: [...COMMON_OPTIONS, 'apply', 'manager'],
   help: [...COMMON_OPTIONS],
 };
 
@@ -111,6 +119,14 @@ function normalizeOptions(values) {
   ) {
     throw usageError(`--protocol 无效：${options.protocol}（可选 http / https）`);
   }
+  if (
+    options.manager !== undefined &&
+    !INSTALL_MANAGERS.includes(options.manager)
+  ) {
+    throw usageError(
+      `--manager 无效：${options.manager}（可选 ${INSTALL_MANAGERS.join(' / ')}）`,
+    );
+  }
 
   return options;
 }
@@ -132,8 +148,26 @@ function validatePositionals(command, positionals) {
   if (command === 'remove' && positionals.length === 0) {
     throw usageError('remove 至少需要一个 GID');
   }
-  if (command === 'pair' && positionals.length > 0) {
-    throw usageError('pair 不接受位置参数');
+  if (command === 'pair') {
+    const [action, ...rest] = positionals;
+    if (!action) {
+      return;
+    }
+    if (!PAIR_ACTIONS.includes(action)) {
+      throw usageError(
+        `pair 子命令无效：${action}（可选 ${PAIR_ACTIONS.join(' / ')}）`,
+      );
+    }
+    if (action === 'pending' && rest.length > 0) {
+      throw usageError('pair pending 不接受位置参数');
+    }
+    if ((action === 'approve' || action === 'deny') && rest.length !== 1) {
+      throw usageError(`pair ${action} 需要一个 requestId`);
+    }
+    return;
+  }
+  if (command === 'install' && positionals.length > 0) {
+    throw usageError('install 不接受位置参数');
   }
 }
 

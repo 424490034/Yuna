@@ -14,7 +14,9 @@ import { LOCAL_BRIDGE_HEADERS, readErrorText } from './integrationRequest';
 import {
   detectExtensionIds,
   EMPTY_NATIVE_HOST_FORM,
+  findNativeHostIdMismatches,
   parseNativeHostIds,
+  resolveNativeHostIdForm,
   type NativeHostIdForm,
 } from './nativeHostIds';
 
@@ -83,6 +85,7 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
   const statusRef = useRef(fetchStatus);
   statusRef.current = fetchStatus;
   const detected = useMemo(() => detectExtensionIds(clients), [clients]);
+  const fixedIds = statusResult.data?.fixedExtensionIds ?? null;
   const statusIds = useMemo<NativeHostIdForm>(() => {
     const status = statusResult.data;
     return status
@@ -95,12 +98,15 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
   }, [statusResult.data]);
 
   useEffect(() => {
-    setIds((current) => ({
-      chrome: current.chrome || detected.chrome || statusIds.chrome,
-      edge: current.edge || detected.edge || statusIds.edge,
-      firefox: current.firefox || detected.firefox || statusIds.firefox,
-    }));
-  }, [detected, statusIds]);
+    setIds((current) =>
+      resolveNativeHostIdForm({
+        current,
+        detected,
+        installed: statusIds,
+        fixed: fixedIds,
+      }),
+    );
+  }, [detected, fixedIds, statusIds]);
 
   /** 刷新原生主机状态 */
   const refresh = useCallback(async () => {
@@ -160,6 +166,16 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
       setMessage({ text: t('Enter at least one extension ID'), error: true });
       return;
     }
+    const mismatches = findNativeHostIdMismatches(extensionIds, fixedIds);
+    if (mismatches.length > 0) {
+      setMessage({
+        text: t('Extension ID does not match the packaged fixed ID: {0}', {
+          0: mismatches.join(', '),
+        }),
+        error: true,
+      });
+      return;
+    }
     setInstallLoading(true);
     setMessage(null);
     try {
@@ -184,7 +200,7 @@ export const useNativeHost = (clients: TrustedClientInfo[]) => {
     } finally {
       setInstallLoading(false);
     }
-  }, [ids, installFetch]);
+  }, [fixedIds, ids, installFetch]);
 
   /** 卸载原生主机 */
   const uninstall = useCallback(async () => {

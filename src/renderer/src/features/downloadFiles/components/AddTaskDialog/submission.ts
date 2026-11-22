@@ -1,5 +1,20 @@
 import type { DownloadInputLine } from '../../../../../../shared/lib/download-source-input';
 
+/** 预检冲突处理选择 */
+export type LocalConflictChoice = 'rename' | 'overwrite' | 'skip';
+
+/** 预检结果覆盖配置 */
+export interface LinkPreflightOverride {
+  /** 最终文件名 */
+  filename?: string;
+  /** 是否强制覆盖表单已有文件名 */
+  forceFilename?: boolean;
+  /** 是否覆盖同名文件 */
+  allowOverwrite?: boolean;
+  /** 是否跳过提交 */
+  skip?: boolean;
+}
+
 /** 单行提交请求体 */
 export interface LinkSubmissionRequest {
   /** 行号 */
@@ -91,6 +106,8 @@ export const buildLinkPlan = (
 ): LinkSubmissionPlan => {
   const { lines, activeUris, filename, options } = params;
   const skippedDuplicates: string[] = [];
+  // 记录本次输入中已出现的地址，保证同一地址只生成一个任务
+  const seen = new Set<string>();
   const candidates = lines.filter((line) => {
     if (!line.valid) {
       return false;
@@ -100,6 +117,12 @@ export const buildLinkPlan = (
       skippedDuplicates.push(line.url);
       return false;
     }
+    const key = line.url || raw;
+    if (seen.has(key)) {
+      skippedDuplicates.push(line.url);
+      return false;
+    }
+    seen.add(key);
     return true;
   });
 
@@ -119,10 +142,12 @@ export const buildLinkPlan = (
   if (options.allProxy) {
     baseOptions['all-proxy'] = options.allProxy;
   }
+  // Cookie 字段需转换到请求头，aria2 不识别 cookie 输入选项
+  let headers = [...(options.headers ?? [])];
   if (options.cookie) {
-    baseOptions.cookie = options.cookie;
+    headers = headers.filter((line) => !/^cookie\s*:/i.test(line));
+    headers.push(`Cookie: ${options.cookie}`);
   }
-  const headers = [...(options.headers ?? [])];
   if (options.authorization) {
     headers.push(`Authorization: ${options.authorization}`);
   }
@@ -140,6 +165,35 @@ export const buildLinkPlan = (
   }));
   return { requests, skippedDuplicates };
 };
+
+/**
+ * 应用预检覆盖到提交请求
+ * @param requests 原始请求
+ * @param overrides 预检覆盖
+ * @returns 覆盖后的请求
+ */
+export const applyPreflightOverrides = (
+  requests: LinkSubmissionRequest[],
+  overrides: ReadonlyMap<string, LinkPreflightOverride>,
+): LinkSubmissionRequest[] =>
+  requests.map((request) => {
+    const override = overrides.get(request.url);
+    if (!override) {
+      return request;
+    }
+    const next: LinkSubmissionRequest = {
+      ...request,
+      options: { ...request.options },
+    };
+    if (override.filename && (override.forceFilename || !next.outs)) {
+      next.outs = [override.filename];
+    }
+    if (override.allowOverwrite) {
+      next.options['allow-overwrite'] = 'true';
+      next.options['auto-file-renaming'] = 'false';
+    }
+    return next;
+  });
 
 /**
  * 汇总逐行提交结果

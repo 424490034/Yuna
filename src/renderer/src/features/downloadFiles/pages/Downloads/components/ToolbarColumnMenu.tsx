@@ -22,6 +22,8 @@ export interface ToolbarColumnMenuProps {
   onResetColumns: () => void;
   /** 排序 */
   onSort: (column: DownloadSortColumn) => void;
+  /** 恢复默认排序 */
+  onResetSort: () => void;
 }
 
 /**
@@ -35,6 +37,7 @@ export const ToolbarColumnMenu: React.FC<ToolbarColumnMenuProps> = ({
   onToggleColumn,
   onResetColumns,
   onSort,
+  onResetSort,
 }: ToolbarColumnMenuProps) => {
   // 列菜单
   const columnItems: MenuProps['items'] = useMemo(
@@ -54,6 +57,7 @@ export const ToolbarColumnMenu: React.FC<ToolbarColumnMenuProps> = ({
         disabled: column.id === 'name',
       })),
       { type: 'divider' },
+      { key: 'reset-sort', label: t("Restore default sort") },
       { key: 'reset', label: t("Restore default column layout") },
     ],
     [columns, sortColumn],
@@ -62,6 +66,10 @@ export const ToolbarColumnMenu: React.FC<ToolbarColumnMenuProps> = ({
   // 列菜单点击
   const handleColumnSelect = useCallback(
     (key: string) => {
+      if (key === 'reset-sort') {
+        onResetSort();
+        return;
+      }
       if (key === 'reset') {
         onResetColumns();
         return;
@@ -72,7 +80,7 @@ export const ToolbarColumnMenu: React.FC<ToolbarColumnMenuProps> = ({
       }
       onToggleColumn(key as DownloadColumnId);
     },
-    [onResetColumns, onSort, onToggleColumn],
+    [onResetColumns, onResetSort, onSort, onToggleColumn],
   );
 
   return (

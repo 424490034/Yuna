@@ -9,6 +9,7 @@ import type {
 } from './mediaDownloadTypes';
 
 export * from './mediaDownloadTypes';
+export type { MediaMergeSegmentInfo } from '../mediaDownload/manualMerge';
 export { createMediaDownloader } from './mediaDownloadRunner';
 export { createMediaTaskStore } from './mediaTaskStore';
 export { buildMediaFfmpegArgs, applyMediaProgress } from './mediaDownloadModel';

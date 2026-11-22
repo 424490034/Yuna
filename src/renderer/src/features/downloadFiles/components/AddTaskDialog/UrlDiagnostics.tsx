@@ -53,7 +53,7 @@ export const UrlDiagnostics: React.FC<UrlDiagnosticsProps> = ({
   const visible = problems.slice(0, MAX_VISIBLE_DIAGNOSTICS);
 
   return (
-    <DiagnosticPanel>
+    <DiagnosticPanel role="list" aria-label={t('Link line errors')}>
       <DiagnosticSummary>
         <span>{t('Ready to submit {0} items', { '0': accepted })}</span>
         <span>{t('Needs fixing {0} items', { '0': needsCorrection })}</span>
@@ -69,7 +69,11 @@ export const UrlDiagnostics: React.FC<UrlDiagnosticsProps> = ({
             ? ''
             : SOURCE_REASON_MESSAGES[line.analysis.diagnostic.reason];
         return (
-          <DiagnosticRow key={`${line.line}:${line.raw}`}>
+          <DiagnosticRow
+            key={`${line.line}:${line.raw}`}
+            role="listitem"
+            aria-label={t('Line {0} error', { '0': line.line + 1 })}
+          >
             <DiagnosticLine>
               {t('Line {0}', { '0': line.line + 1 })}
             </DiagnosticLine>

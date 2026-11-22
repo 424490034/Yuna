@@ -1,8 +1,17 @@
 import express, { Router } from 'express';
+import type { RequestHandler } from 'express';
 import { PairingError } from '../auth/pairing';
 import { HttpError } from '../core/errors';
-import { createAuthMiddleware } from '../middleware/auth';
+import { createAuthMiddleware, readPrincipal } from '../middleware/auth';
 import { asyncHandler } from '../middleware/asyncHandler';
+import { redactSensitiveText } from '../middleware/security';
+import {
+  createRateLimitMiddleware,
+  recordRateLimitFailure,
+  recordRateLimitSuccess,
+  type RateLimitScope,
+  type SecurityRuntime,
+} from '../middleware/rateLimit';
 import type { RouteDeps } from '../routes/deps';
 import { readBodyObject, readOptionalString, readRequiredString } from '../routes/validation';
 import { MDXP_ERRORS } from './constants';
@@ -62,14 +71,39 @@ const errorResponse = (
  * @param deps 路由依赖
  * @returns 路由实例
  */
-export const createMdxpRouter = (deps: RouteDeps): Router => {
+export const createMdxpRouter = (
+  deps: RouteDeps,
+  security?: SecurityRuntime,
+): Router => {
   const router = Router();
-  const handlers = createMdxpHandlers({ core: deps.core, config: deps.config });
+  const handlers = createMdxpHandlers({
+    core: deps.core,
+    config: deps.config,
+    ...(deps.ownership ? { ownership: deps.ownership } : {}),
+  });
   const auth = createAuthMiddleware({
     token: deps.config.authToken,
     bindLoopback: deps.config.bindLoopback,
     verifyToken: deps.auth?.deviceTokens.verify,
   });
+
+  /**
+   * 生成作用域限流中间件
+   * @param scope 作用域
+   * @returns 中间件列表
+   */
+  const rateLimiters = (scope: RateLimitScope): RequestHandler[] => {
+    if (!security || !security.config.rateLimit.enabled) {
+      return [];
+    }
+    return [
+      createRateLimitMiddleware({
+        limiter: security[scope],
+        scope,
+        audit: security.audit,
+      }),
+    ];
+  };
 
   /** 统一配对错误 */
   const readPairingError = (error: unknown): never => {
@@ -81,6 +115,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
 
   router.post(
     '/mdxp/pair/request',
+    ...rateLimiters('pairing'),
     express.json({ limit: '4kb' }),
     asyncHandler(async (req, res) => {
       if (!deps.auth) {
@@ -92,6 +127,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
           clientName: readOptionalString(body.clientName, 'clientName') ?? 'device',
           deviceId: readOptionalString(body.deviceId, 'deviceId'),
         });
+        recordRateLimitSuccess(res);
         res.status(201).json({
           requestId: request.requestId,
           userCode: request.userCode,
@@ -99,6 +135,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
           interval: 2,
         });
       } catch (error) {
+        recordRateLimitFailure(res);
         return readPairingError(error);
       }
     }),
@@ -106,6 +143,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
 
   router.post(
     '/mdxp/pair/poll',
+    ...rateLimiters('pairing'),
     express.json({ limit: '4kb' }),
     asyncHandler(async (req, res) => {
       if (!deps.auth) {
@@ -116,8 +154,10 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
         const result = deps.auth.pairing.poll(
           readRequiredString(body.requestId, 'requestId'),
         );
+        recordRateLimitSuccess(res);
         res.status(200).json(result);
       } catch (error) {
+        recordRateLimitFailure(res);
         return readPairingError(error);
       }
     }),
@@ -125,6 +165,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
 
   router.post(
     '/mdxp',
+    ...rateLimiters('mdxp'),
     express.json({ limit: '4mb' }),
     auth,
     asyncHandler(async (req, res) => {
@@ -139,15 +180,21 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
             404,
           );
         }
-        const result = await handler(request.params ?? {});
+        const result = await handler(request.params ?? {}, {
+          principal: readPrincipal(res),
+        });
+        recordRateLimitSuccess(res);
         res.status(200).json({ jsonrpc: '2.0', id: request.id ?? null, result });
       } catch (error) {
+        recordRateLimitFailure(res);
         const mdxpError =
           error instanceof MdxpError
             ? error
             : new MdxpError(
                 MDXP_ERRORS.invalidParams,
-                error instanceof Error ? error.message : '参数校验失败',
+                error instanceof Error
+                  ? redactSensitiveText(error.message)
+                  : '参数校验失败',
                 400,
                 { retryable: false },
               );
@@ -158,6 +205,7 @@ export const createMdxpRouter = (deps: RouteDeps): Router => {
 
   router.get(
     '/mdxp/events',
+    ...rateLimiters('mdxp'),
     auth,
     asyncHandler(async (req, res) => {
       await attachMdxpEvents({ deps, req, res });

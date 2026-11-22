@@ -8,14 +8,23 @@ import { useMessage } from '../../../../hooks/useMessage';
 import { ClipboardLabel, ClipboardRow } from './styles';
 import { DirectoryInput } from './DirectoryInput';
 import { UrlDiagnostics } from './UrlDiagnostics';
+import { UrlPreflightPanel } from './UrlPreflightPanel';
 import { builtinInterpreters } from './inputParsers';
 import type { InterpretResult } from './inputParsers';
+import type { UrlPreflightEntry } from './preflightModel';
+import type { LocalConflictChoice } from './submission';
 import type { AddTaskFormValues } from './types';
 
 /** 链接标签页属性 */
 export interface LinksTabProps {
   /** 历史目录 */
   history: string[];
+  /** 收藏目录 */
+  favorites?: string[];
+  /** 切换收藏 */
+  onToggleFavorite?: (directory: string) => void;
+  /** 收藏操作是否进行中 */
+  toggleFavoriteBusy?: boolean;
   /** 是否禁用 */
   disabled?: boolean;
   /** 是否启用剪贴板自动填充 */
@@ -26,7 +35,16 @@ export interface LinksTabProps {
   hasError?: boolean;
   /** 错误提示元素标识 */
   errorId?: string;
+  /** 直链预检状态 */
+  preflightEntries?: UrlPreflightEntry[];
+  /** 修改最终文件名 */
+  onPreflightFilenameChange?: (url: string, value: string) => void;
+  /** 选择冲突处理方式 */
+  onPreflightConflictAction?: (url: string, action: LocalConflictChoice) => void;
 }
+
+/** 空的预检回调 */
+const noop = (): void => undefined;
 
 /**
  * 在光标位置插入链接
@@ -57,11 +75,17 @@ const spliceUrls = (
  */
 export const LinksTab: React.FC<LinksTabProps> = ({
   history,
+  favorites = [],
+  onToggleFavorite,
+  toggleFavoriteBusy = false,
   disabled,
   autoFillClipboard,
   onAutoFillClipboardChange,
   hasError = false,
   errorId = 'dl-add-task-submission-error',
+  preflightEntries = [],
+  onPreflightFilenameChange = noop,
+  onPreflightConflictAction = noop,
 }: LinksTabProps) => {
   const form = Form.useFormInstance<AddTaskFormValues>();
   const message = useMessage();
@@ -217,8 +241,20 @@ export const LinksTab: React.FC<LinksTabProps> = ({
         disabled={disabled}
         onCorrect={handleCorrect}
       />
+      <UrlPreflightPanel
+        entries={preflightEntries}
+        disabled={disabled}
+        onFilenameChange={onPreflightFilenameChange}
+        onConflictAction={onPreflightConflictAction}
+      />
       <Form.Item name="dir" label={t("Save to")}>
-        <DirectoryInput placeholder={t("Select folder...")} history={history} />
+        <DirectoryInput
+          placeholder={t("Select folder...")}
+          history={history}
+          favorites={favorites}
+          onToggleFavorite={onToggleFavorite}
+          toggleFavoriteBusy={toggleFavoriteBusy}
+        />
       </Form.Item>
     </>
   );

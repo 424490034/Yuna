@@ -19,6 +19,16 @@ jest.mock('../../../providers/useDownloadCenterNav', () => ({
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 /** 启用停用 mock */
 const mockToggle = jest.fn().mockResolvedValue({ data: {} });
+/** 插件排序 mock */
+const mockUpdateOrder = jest.fn().mockResolvedValue({
+  data: {
+    settings: {
+      order: ['builtin.rename-demo', 'builtin.filename-template'],
+      hookRanks: {},
+      customized: true,
+    },
+  },
+});
 /** 保存配置 mock */
 const mockUpdateConfig = jest.fn().mockResolvedValue({ data: {} });
 /** 日志刷新 mock */
@@ -96,6 +106,11 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
             logs: [],
           },
         ],
+        order: {
+          order: ['builtin.filename-template', 'builtin.rename-demo'],
+          hookRanks: {},
+          customized: false,
+        },
       },
     },
     mockRefetch,
@@ -146,6 +161,8 @@ jest.mock('../../../../../apis/aria2/plugins', () => ({
   useUpdateDownloadPluginRemote: () => [{}, jest.fn()],
   useToggleDownloadPlugin: () => [{}, mockToggle],
   useUpdateDownloadPluginConfig: () => [{}, mockUpdateConfig],
+  useUpdateDownloadPluginOrder: () => [{}, mockUpdateOrder],
+  useSetDownloadPluginHookRank: () => [{}, jest.fn()],
   useDownloadPluginPermissions: () => [{}, jest.fn()],
   useUpdateDownloadPluginPermissions: () => [{}, jest.fn()],
   useInstallDownloadPlugin: () => [{}, mockInstall],
@@ -271,7 +288,9 @@ describe('PluginsPage', () => {
   it('输入路径安装外部插件', async () => {
     render(<PluginsPage />);
     fireEvent.click(await screen.findByRole('button', { name: '安装插件' }));
-    const input = await screen.findByPlaceholderText('插件目录或 .zip 路径');
+    const input = await screen.findByPlaceholderText(
+      '插件目录、.zip 或 .yunaext 路径',
+    );
     fireEvent.change(input, { target: { value: 'C:/plugins/demo' } });
     fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
     await waitFor(() => {
@@ -298,5 +317,68 @@ describe('PluginsPage', () => {
       });
     });
     expect(await screen.findByText('ok')).toBeInTheDocument();
+  });
+
+  it('刷新插件注册表、诊断与市场数据', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: t('Refresh plugins') }),
+    );
+    await waitFor(() => {
+      expect(mockRefetch).toHaveBeenCalled();
+      expect(mockRefetchMarket).toHaveBeenCalled();
+      expect(mockRefetchDiagnostics).toHaveBeenCalled();
+    });
+  });
+
+  it('调整插件顺序并调用排序接口', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `${t('Move down one')}: 文件名模板`,
+      }),
+    );
+    await waitFor(() => {
+      expect(mockUpdateOrder).toHaveBeenCalledWith({
+        data: {
+          action: 'set',
+          order: ['builtin.rename-demo', 'builtin.filename-template'],
+        },
+      });
+    });
+  });
+
+  it('重置插件顺序并调用排序接口', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(await screen.findByTitle(t('Reset plugin order')));
+    await waitFor(() => {
+      expect(mockUpdateOrder).toHaveBeenCalledWith({
+        data: { action: 'reset' },
+      });
+    });
+  });
+
+  it('打开按钩子的插件排序编辑器', async () => {
+    render(<PluginsPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: t('Edit hook ranks') }),
+    );
+    expect(
+      await screen.findByText(t('Per-hook plugin rank')),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText('builtin.filename-template').length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('搜索已安装与市场插件并过滤列表', async () => {
+    render(<PluginsPage />);
+    fireEvent.click((await screen.findAllByText('重命名插件'))[0]);
+    const search = screen.getByPlaceholderText(
+      t('Search plugins by name, id, description or tags'),
+    );
+    fireEvent.change(search, { target: { value: 'rename' } });
+    expect(screen.getAllByText('重命名插件').length).toBeGreaterThan(0);
+    expect(screen.queryByText('文件名模板')).not.toBeInTheDocument();
   });
 });

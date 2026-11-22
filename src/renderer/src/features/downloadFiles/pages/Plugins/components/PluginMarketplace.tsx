@@ -5,6 +5,7 @@ import type { DownloadPluginMarketplaceItem } from '../../../../../../../main/ut
 import { DownloaderButton } from '../../../components/ui/Button';
 import type { RemoteMarketplaceController } from '../hooks/useRemoteMarketplace';
 import { useMarketplaceDialogs } from '../hooks/useMarketplaceDialogs';
+import { matchesPluginSearch, sortMarketplaceItems } from '../utils/pluginList';
 import { ActionRow, Badge } from '../sectionStyles';
 import { MarketplaceDetailDialog } from './MarketplaceDetailDialog';
 import { MarketplaceUninstallDialog } from './MarketplaceUninstallDialog';
@@ -51,6 +52,8 @@ export interface PluginMarketplaceProps {
   onUninstallRemote: (pluginId: string) => Promise<void>;
   /** 远程市场控制器 */
   remote: RemoteMarketplaceController;
+  /** 搜索词 */
+  query?: string;
 }
 
 /**
@@ -69,6 +72,7 @@ export const PluginMarketplace: React.FC<PluginMarketplaceProps> = ({
   plugins,
   onUninstallRemote,
   remote,
+  query = '',
 }: PluginMarketplaceProps) => {
   const dialogs = useMarketplaceDialogs({ plugins, onUninstallRemote });
 
@@ -77,6 +81,28 @@ export const PluginMarketplace: React.FC<PluginMarketplaceProps> = ({
     () => t('{0} packages were skipped', { '0': warnings.length }),
     [warnings.length],
   );
+
+  /** 过滤并排序后的官方插件 */
+  const visibleItems = useMemo(
+    () =>
+      sortMarketplaceItems(items).filter((item) =>
+        matchesPluginSearch(query, {
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          tags: item.tags,
+        }),
+      ),
+    [items, query],
+  );
+
+  /** 官方插件空态文本 */
+  const emptyText = useMemo(() => {
+    if (items.length > 0) {
+      return t('No matching plugins');
+    }
+    return t('No official plugins available to install');
+  }, [items.length]);
 
   return (
     <>
@@ -95,13 +121,11 @@ export const PluginMarketplace: React.FC<PluginMarketplaceProps> = ({
         </MarketplaceHeader>
         {loading && items.length === 0 ? (
           <MarketplaceEmpty>{t('Loading official plugins')}</MarketplaceEmpty>
-        ) : items.length === 0 ? (
-          <MarketplaceEmpty>
-            {t('No official plugins available to install')}
-          </MarketplaceEmpty>
+        ) : visibleItems.length === 0 ? (
+          <MarketplaceEmpty>{emptyText}</MarketplaceEmpty>
         ) : (
           <MarketplaceGrid>
-            {items.map((item) => {
+            {visibleItems.map((item) => {
               const openable = item.builtinInstalled;
               return (
                 <MarketplaceCard
@@ -206,6 +230,7 @@ export const PluginMarketplace: React.FC<PluginMarketplaceProps> = ({
         controller={remote}
         onInspect={dialogs.openRemote}
         onUninstall={dialogs.requestUninstall}
+        query={query}
       />
       {dialogs.detail ? (
         <MarketplaceDetailDialog

@@ -70,9 +70,9 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayoutItem[] = [
   { i: 'speedUp', x: 3, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
   { i: 'active', x: 0, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
   { i: 'transfer', x: 2, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
-  { i: 'activity', x: 0, y: 2, w: 4, h: 1, minW: 4, minH: 1 },
-  { i: 'tasks', x: 0, y: 3, w: 2, h: 1, minW: 1, minH: 1 },
-  { i: 'nat', x: 2, y: 3, w: 2, h: 1, minW: 1, minH: 1 },
+  { i: 'activity', x: 0, y: 2, w: 2, h: 2, minW: 1, minH: 2 },
+  { i: 'tasks', x: 2, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
+  { i: 'nat', x: 3, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
 ];
 
 /** 默认磁贴占位 */
@@ -219,11 +219,7 @@ export const packDashboardLayout = (
   const occupied: boolean[][] = [];
 
   return items.map((item) => {
-    // 活动磁贴独占整行，避免日历被压缩后与其他磁贴内容互相覆盖
-    const width =
-      item.i === 'activity'
-        ? DASHBOARD_COLUMNS
-        : Math.min(item.w, DASHBOARD_COLUMNS);
+    const width = Math.min(item.w, DASHBOARD_COLUMNS);
     let y = 0;
     let x = 0;
     let placed = false;
@@ -241,12 +237,6 @@ export const packDashboardLayout = (
     }
 
     markPlace(occupied, x, y, width, item.h);
-    return {
-      ...item,
-      x,
-      y,
-      w: width,
-      minW: item.i === 'activity' ? DASHBOARD_COLUMNS : item.minW,
-    };
+    return { ...item, x, y, w: width };
   });
 };

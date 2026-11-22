@@ -76,11 +76,49 @@ describe('headless server routes', () => {
     const tasks = response.body?.tasks as TaskDto[];
     expect(tasks).toHaveLength(1);
     expect(tasks[0].name).toBe('file.zip');
+    expect(response.body?.total).toBe(2);
+    expect(response.body?.query).toEqual({
+      status: 'active',
+      offset: 0,
+      limit: 50,
+    });
     expect(fake.listTasks).toHaveBeenCalledWith({
       status: 'active',
       offset: 0,
       limit: 50,
     });
+  });
+
+  it('任务列表透传分页参数并返回状态总数', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks?status=waiting&offset=20&limit=20',
+      { headers: authHeaders },
+    );
+    expect(response.status).toBe(200);
+    expect(response.body?.total).toBe(3);
+    expect(response.body?.query).toEqual({
+      status: 'waiting',
+      offset: 20,
+      limit: 20,
+    });
+    expect(fake.listTasks).toHaveBeenCalledWith({
+      status: 'waiting',
+      offset: 20,
+      limit: 20,
+    });
+  });
+
+  it('任务列表拒绝非法分页参数', async () => {
+    await start();
+    const response = await request(port, '/api/tasks?offset=-1', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(400);
+    expect(
+      (response.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_QUERY');
   });
 
   it('添加任务校验入参并透传目录', async () => {
@@ -159,6 +197,49 @@ describe('headless server routes', () => {
     expect(fake.getTask).toHaveBeenCalledWith('0123456789abcdef');
   });
 
+  it('返回任务检查器详情', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: authHeaders },
+    );
+    expect(response.status).toBe(200);
+    const detail = response.body?.task as TaskDto;
+    expect(detail.gid).toBe('0123456789abcdef');
+    expect(detail.trackers).toHaveLength(1);
+    expect(detail.peers).toHaveLength(1);
+    expect(detail.servers).toHaveLength(1);
+    expect(detail.options).toEqual({ 'max-tries': '3' });
+    expect(detail.uris).toHaveLength(1);
+    expect(detail.pieces?.numPieces).toBe(4);
+    expect(fake.getTaskInspector).toHaveBeenCalledWith('0123456789abcdef');
+  });
+
+  it('任务检查器拒绝非法 GID 并映射 404', async () => {
+    const fake = await start();
+    const invalid = await request(port, '/api/tasks/not-a-gid/inspector', {
+      headers: authHeaders,
+    });
+    expect(invalid.status).toBe(400);
+    expect(
+      (invalid.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('INVALID_GID');
+
+    fake.getTaskInspector.mockRejectedValueOnce(
+      new HttpError(404, 'TASK_NOT_FOUND', '任务不存在'),
+    );
+    const missing = await request(
+      port,
+      '/api/tasks/0123456789abcdef/inspector',
+      { headers: authHeaders },
+    );
+    expect(missing.status).toBe(404);
+    expect(
+      (missing.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('TASK_NOT_FOUND');
+  });
+
   it('任务详情存在时将 404 错误映射到响应', async () => {
     const fake = await start();
     fake.getTask.mockRejectedValueOnce(
@@ -216,6 +297,40 @@ describe('headless server routes', () => {
       );
       expect(response.status).toBe(400);
     }
+  });
+
+  it('拒绝 aria2 不支持的逐文件优先级', async () => {
+    await start();
+    for (const priority of ['high', 'low', 'urgent']) {
+      const response = await request(
+        port,
+        '/api/tasks/0123456789abcdef/select-files',
+        {
+          method: 'POST',
+          headers: authHeaders,
+          body: { indexes: [1], priority },
+        },
+      );
+      expect(response.status).toBe(400);
+      expect(
+        (response.body?.error as { code?: string } | undefined)?.code,
+      ).toBe('BT_FILE_PRIORITY_UNSUPPORTED');
+    }
+  });
+
+  it('普通优先级按选择文件透传', async () => {
+    const fake = await start();
+    const response = await request(
+      port,
+      '/api/tasks/0123456789abcdef/select-files',
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { indexes: [1], priority: 'normal' },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(fake.setTaskFiles).toHaveBeenCalledWith('0123456789abcdef', [1]);
   });
 
   it('选择文件时将 404 错误映射到响应', async () => {
@@ -418,6 +533,32 @@ describe('headless server routes', () => {
     expect(seed.status).toBe(200);
     expect(fake.stopSeeding).toHaveBeenCalledWith(gids);
 
+    const seedTarget = await request(port, '/api/tasks/batch/seed-target', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { gids, seedRatio: 2, seedTime: 30 },
+    });
+    expect(seedTarget.status).toBe(200);
+    expect(fake.updateSeedTargets).toHaveBeenCalledWith({
+      gids,
+      patch: { seedRatio: 2, seedTime: 30 },
+    });
+
+    const singleSeedTarget = await request(
+      port,
+      `/api/tasks/${gids[0]}/seed-target`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { seedRatio: 3, seedTime: 120 },
+      },
+    );
+    expect(singleSeedTarget.status).toBe(200);
+    expect(fake.updateSeedTarget).toHaveBeenCalledWith({
+      gid: gids[0],
+      patch: { seedRatio: 3, seedTime: 120 },
+    });
+
     const files = await request(port, '/api/tasks/batch/delete-files', {
       method: 'POST',
       headers: authHeaders,
@@ -477,5 +618,34 @@ describe('headless server routes', () => {
       headers: authHeaders,
     });
     expect(notFound.status).toBe(404);
+  });
+
+  it('相同 Idempotency-Key 只创建一次任务', async () => {
+    const fake = await start();
+    const body = { uris: ['https://example.com/idempotent.zip'] };
+    const first = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body,
+    });
+    const second = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body,
+    });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(second.body).toEqual(first.body);
+    expect(fake.addTasks).toHaveBeenCalledTimes(1);
+
+    const conflict = await request(port, '/api/tasks', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Idempotency-Key': 'create-1' },
+      body: { uris: ['https://example.com/other.zip'] },
+    });
+    expect(conflict.status).toBe(409);
+    expect(
+      (conflict.body?.error as { code?: string } | undefined)?.code,
+    ).toBe('IDEMPOTENCY_CONFLICT');
   });
 });

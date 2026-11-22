@@ -29,6 +29,10 @@ export {
 } from './manifest';
 export { getNativeHostStatus } from './status';
 export {
+  readPackagedExtensionIdentity,
+  resolvePackagedExtensionIdentityPath,
+} from './identity';
+export {
   assertNativeHostSafePath,
   buildNativeHostLauncher,
   buildNativeHostLauncherConfig,
@@ -69,6 +73,7 @@ export type {
   NativeHostBrowserStatus,
   NativeHostConfig,
   NativeHostExtensionIds,
+  NativeHostExtensionIdentity,
   NativeHostInstallResult,
   NativeHostLauncherKind,
   NativeHostManifest,

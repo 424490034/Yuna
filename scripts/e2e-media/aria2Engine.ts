@@ -92,6 +92,7 @@ export const startAria2 = async (
   downloadDir: string,
 ): Promise<Aria2Session> => {
   const binary = resolveAria2Binary();
+  const caCert = path.resolve(process.cwd(), 'assets', 'aria2', 'ca-bundle.crt');
   const port = await getFreePort();
   const secret = `yuna-e2e-${process.pid}-${Date.now()}`;
   const args = [
@@ -117,6 +118,7 @@ export const startAria2 = async (
     '--console-log-level=warn',
     '--log-level=warn',
     `--stop-with-process=${process.pid}`,
+    ...(fs.existsSync(caCert) ? [`--ca-certificate=${caCert}`] : []),
   ];
   const child = spawn(binary, args, {
     windowsHide: true,

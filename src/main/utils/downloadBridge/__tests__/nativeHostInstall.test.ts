@@ -18,6 +18,9 @@ const EXT_ID = 'a'.repeat(32);
 /** Firefox 扩展标识 */
 const FIREFOX_ID = 'download-bridge@yuna.local';
 
+/** 测试固定扩展标识 */
+const IDENTITY = { chrome: EXT_ID, edge: EXT_ID, firefox: FIREFOX_ID };
+
 /** 测试用临时根目录集合 */
 interface TestRoots {
   /** 原生路径临时目录（用于 userDataDir） */
@@ -101,6 +104,7 @@ describe('原生消息主机 POSIX 安装与卸载', () => {
       homeDir: roots.posix,
       env: { XDG_CONFIG_HOME: xdg },
       repoRoot: REPO_ROOT,
+      extensionIdentity: IDENTITY,
       permissions: createPermissionAdapter(chmodCalls),
     };
 
@@ -143,6 +147,7 @@ describe('原生消息主机 POSIX 安装与卸载', () => {
     expect(status.launcherExecutable).toBe(true);
     expect(status.extensionIds.chrome).toEqual([EXT_ID]);
     expect(status.extensionIds.firefox).toEqual([FIREFOX_ID]);
+    expect(status.fixedExtensionIds).toEqual(IDENTITY);
     expect(
       status.browsers.find((item) => item.browser === 'chrome')?.registered,
     ).toBe(true);
@@ -156,12 +161,52 @@ describe('原生消息主机 POSIX 安装与卸载', () => {
     expect(fs.existsSync(launcherPath)).toBe(false);
   });
 
+  it('Chromium 扩展标识与固定标识不一致时拒绝安装', async () => {
+    const options = {
+      platform: 'linux' as const,
+      userDataDir: roots.native,
+      homeDir: roots.posix,
+      repoRoot: REPO_ROOT,
+      extensionIdentity: IDENTITY,
+      permissions: createPermissionAdapter([]),
+    };
+
+    const result = await installNativeHost(
+      { extensionIds: { chrome: ['b'.repeat(32)], firefox: [FIREFOX_ID] } },
+      options,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('extension-id-mismatch');
+    expect(result.installed).toEqual([]);
+  });
+
+  it('Firefox 固定标识保持绑定，不受 Chromium 固定标识影响', async () => {
+    const options = {
+      platform: 'linux' as const,
+      userDataDir: roots.native,
+      homeDir: roots.posix,
+      repoRoot: REPO_ROOT,
+      extensionIdentity: IDENTITY,
+      permissions: createPermissionAdapter([]),
+    };
+
+    const result = await installNativeHost(
+      { extensionIds: { firefox: [FIREFOX_ID] } },
+      options,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.installed).toEqual(['firefox']);
+  });
+
   it('macOS 安装写入 Application Support 清单目录', async () => {
     const options = {
       platform: 'darwin' as const,
       userDataDir: roots.native,
       homeDir: roots.posix,
       repoRoot: REPO_ROOT,
+      extensionIdentity: IDENTITY,
       permissions: createPermissionAdapter([]),
     };
 
@@ -220,6 +265,7 @@ describe('原生消息主机 Windows 命令脚本兼容性', () => {
       repoRoot: REPO_ROOT,
       exists: () => false,
       registry,
+      extensionIdentity: IDENTITY,
       permissions: createPermissionAdapter([]),
     };
 

@@ -11,6 +11,51 @@ export interface Aria2UriRaw {
   status?: string;
 }
 
+/** aria2 对等节点原始结构 */
+export interface Aria2PeerRaw {
+  /** 节点标识 */
+  peerId?: string;
+  /** 节点地址 */
+  ip?: string;
+  /** 节点端口 */
+  port?: string;
+  /** 节点位图 */
+  bitfield?: string;
+  /** 是否对当前任务限流 */
+  amChoking?: string;
+  /** 是否被对端限流 */
+  peerChoking?: string;
+  /** 下载速度 */
+  downloadSpeed?: string;
+  /** 上传速度 */
+  uploadSpeed?: string;
+  /** 是否为做种者 */
+  seeder?: string;
+}
+
+/** aria2 单文件服务器集合原始结构 */
+export interface Aria2ServerRaw {
+  /** 文件序号 */
+  index?: string;
+  /** 服务器列表 */
+  servers?: Array<{
+    /** 声明地址 */
+    uri?: string;
+    /** 实际地址 */
+    currentUri?: string;
+    /** 下载速度 */
+    downloadSpeed?: string;
+  }>;
+}
+
+/** aria2 Tracker 原始结构 */
+export interface Aria2TrackerRaw {
+  /** Tracker 地址 */
+  announce?: string;
+  /** Tracker 层级 */
+  tier?: string;
+}
+
 /** aria2 RPC 客户端配置 */
 export interface Aria2RpcClientOptions {
   /** JSON-RPC 地址 */
@@ -100,6 +145,8 @@ export class Aria2RpcClient {
   private readonly timeoutMs: number;
   /** 请求自增 ID */
   private nextId = 1;
+  /** 进行中的请求控制器 */
+  private readonly activeControllers = new Set<AbortController>();
 
   constructor(options: Aria2RpcClientOptions) {
     this.url = options.url;
@@ -125,6 +172,7 @@ export class Aria2RpcClient {
   async call<T>(method: string, params: unknown[] = []): Promise<T> {
     const id = `${Date.now()}-${this.nextId++}`;
     const controller = new AbortController();
+    this.activeControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
@@ -141,35 +189,55 @@ export class Aria2RpcClient {
       });
 
       const text = await response.text();
+      // aria2 在任务不存在或状态冲突时会返回 HTTP 400 和 JSON-RPC 错误体，
+      // 必须先解析错误体，否则会丢失 not found 等状态语义
+      let payload: JsonRpcResponse<T> | null = null;
+      if (text.trim()) {
+        try {
+          payload = JSON.parse(text) as JsonRpcResponse<T>;
+        } catch {
+          payload = null;
+        }
+      }
+
+      if (payload?.error) {
+        throw new Aria2RpcError(
+          payload.error.message || 'aria2 RPC 调用失败',
+          payload.error.code ?? (response.ok ? 0 : response.status),
+        );
+      }
       if (!response.ok) {
         throw new Aria2RpcError(
           `aria2 RPC HTTP ${response.status}`,
           response.status,
         );
       }
-
-      let payload: JsonRpcResponse<T>;
-      try {
-        payload = JSON.parse(text) as JsonRpcResponse<T>;
-      } catch {
+      if (!payload) {
         throw new Aria2RpcError('aria2 RPC 返回了非法 JSON');
-      }
-
-      if (payload.error) {
-        throw new Aria2RpcError(
-          payload.error.message || 'aria2 RPC 调用失败',
-          payload.error.code ?? 0,
-        );
       }
       if (!Object.prototype.hasOwnProperty.call(payload, 'result')) {
         throw new Aria2RpcError('aria2 RPC 返回缺少 result 字段');
       }
       return payload.result as T;
     } catch (error) {
+      if (error instanceof Aria2RpcError) {
+        throw error;
+      }
       throw new Aria2RpcError(toRpcMessage(error));
     } finally {
       clearTimeout(timer);
+      this.activeControllers.delete(controller);
     }
+  }
+
+  /**
+   * 终止全部进行中的 RPC 请求
+   */
+  close(): void {
+    for (const controller of this.activeControllers) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
   }
 
   /**
@@ -251,6 +319,24 @@ export class Aria2RpcClient {
    */
   getFiles(gid: string): Promise<Aria2FileRaw[]> {
     return this.call<Aria2FileRaw[]>('aria2.getFiles', [gid]);
+  }
+
+  /**
+   * 获取任务对等节点列表
+   * @param gid 任务 ID
+   * @returns 节点列表
+   */
+  getPeers(gid: string): Promise<Aria2PeerRaw[]> {
+    return this.call<Aria2PeerRaw[]>('aria2.getPeers', [gid]);
+  }
+
+  /**
+   * 获取任务下载服务器列表
+   * @param gid 任务 ID
+   * @returns 服务器分组列表
+   */
+  getServers(gid: string): Promise<Aria2ServerRaw[]> {
+    return this.call<Aria2ServerRaw[]>('aria2.getServers', [gid]);
   }
 
   /**

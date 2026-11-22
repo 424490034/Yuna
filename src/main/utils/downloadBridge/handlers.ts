@@ -8,10 +8,8 @@ import {
 import type {
   BridgeHealthInfo,
   ClientsListResult,
-  DownloadSubmitResult,
   PairStartResult,
   PairStatusResult,
-  StoredTrustedClient,
 } from './types';
 
 /** 配对创建响应 */
@@ -140,36 +138,16 @@ export const downloadBridgeClientsRevoke = async (
   return { ok, clientId, bridge: server.getHealth() };
 };
 
-/**
- * 应用侧提交下载
- * 保持与扩展提交相同的白名单校验，仅用于本地受信入口
- * @param props 路由参数
- * @returns 提交结果
- */
-export const downloadBridgeSubmit = async (
-  props: LogicFuncProps<unknown, unknown>,
-): Promise<DownloadSubmitResult> => {
-  assertLocalRequest(props);
-  const server = requireServer();
-  const body = asRecord(props.requestBody.body);
-  const localClient: StoredTrustedClient = {
-    id: 'local-app',
-    browser: 'chromium',
-    extensionId: 'local-app',
-    installationId: 'local-app',
-    origin: 'app://yuna',
-    tokenHash: '',
-    createdAt: 0,
-    lastSeenAt: 0,
-  };
-  return server.submitDownload(localClient, body);
-};
-
 export {
   downloadBridgeNativeHostInstall,
   downloadBridgeNativeHostStatus,
   downloadBridgeNativeHostUninstall,
 } from './nativeHost/handlers';
+export {
+  downloadBridgeDesktopIntegrationInstall,
+  downloadBridgeDesktopIntegrationStatus,
+  downloadBridgeDesktopIntegrationUninstall,
+} from './desktopIntegration/handlers';
 
 /**
  * 读取桥接状态

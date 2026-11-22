@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import * as pdfjs from 'pdfjs-dist';
-import 'pdfjs-dist/build/pdf.worker.entry';
 import styled from 'styled-components';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString();
 
 type PdfPreviewCardProps = {
   url: string;

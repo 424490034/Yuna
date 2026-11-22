@@ -65,6 +65,8 @@ interface FakeEngine extends MagnetMetadataEngine {
   forceRemoveCalls: number;
   /** 移除结果次数 */
   removeResultCalls: number;
+  /** 移除结果调用参数 */
+  removeResultArgs: unknown[];
   /** 添加种子是否失败 */
   failAddTorrent: boolean;
   /** 移除是否失败 */
@@ -81,6 +83,7 @@ const createEngine = (): FakeEngine => {
     addTorrentCalls: [],
     forceRemoveCalls: 0,
     removeResultCalls: 0,
+    removeResultArgs: [],
     failAddTorrent: false,
     failRemove: false,
     addUri: async (params) => {
@@ -101,8 +104,9 @@ const createEngine = (): FakeEngine => {
       }
       return 'OK';
     },
-    removeTaskResult: async () => {
+    removeTaskResult: async (gid) => {
       engine.removeResultCalls += 1;
+      engine.removeResultArgs.push(gid);
       if (engine.failRemove) {
         throw new Error('remove result failed');
       }
@@ -252,6 +256,7 @@ describe('MagnetMetadataManager', () => {
     context.manager.observe([{ gid: 'meta-gid', status: 'complete' }]);
     await flush();
     expect(context.engine.addTorrentCalls).toHaveLength(1);
+    expect(context.engine.removeResultArgs).toEqual(['meta-gid']);
     const settled = context.events.find(
       (event) => event.type === 'magnet-metadata-settled',
     );

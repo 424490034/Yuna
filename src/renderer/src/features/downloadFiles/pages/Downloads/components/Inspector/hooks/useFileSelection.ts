@@ -42,8 +42,12 @@ export interface UseFileSelectionResult {
   totalSize: number;
   /** 当前筛选文件大小 */
   visibleSize: number;
+  /** 已选文件集合 */
+  selectedSet: ReadonlySet<number>;
   /** 已选数量 */
   selectedCount: number;
+  /** 跳过数量 */
+  skippedCount: number;
   /** 切换单个文件 */
   toggleFile: (index: number) => void;
   /** 全选或取消全选当前筛选文件 */
@@ -109,12 +113,15 @@ export const useFileSelection = ({
     [visibleFiles],
   );
 
+  // 已选索引集合，避免大文件列表反复线性查找
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
   // 是否全部可见文件已选中
   const allVisibleSelected = useMemo(
     () =>
       visibleIndices.length > 0 &&
-      visibleIndices.every((index) => selected.includes(index)),
-    [selected, visibleIndices],
+      visibleIndices.every((index) => selectedSet.has(index)),
+    [selectedSet, visibleIndices],
   );
 
   // 切换单个文件
@@ -139,8 +146,9 @@ export const useFileSelection = ({
       return;
     }
     setSelected((prev) => {
+      const visible = new Set(visibleIndices);
       if (allVisibleSelected) {
-        return prev.filter((index) => !visibleIndices.includes(index));
+        return prev.filter((index) => !visible.has(index));
       }
       return [...new Set([...prev, ...visibleIndices])];
     });
@@ -154,8 +162,9 @@ export const useFileSelection = ({
     }
     setSelected((prev) => {
       const visible = new Set(visibleIndices);
+      const previousSet = new Set(prev);
       const kept = prev.filter((index) => !visible.has(index));
-      const added = visibleIndices.filter((index) => !prev.includes(index));
+      const added = visibleIndices.filter((index) => !previousSet.has(index));
       return [...kept, ...added];
     });
     setDirty(true);
@@ -214,7 +223,9 @@ export const useFileSelection = ({
     allVisibleSelected,
     totalSize,
     visibleSize,
+    selectedSet,
     selectedCount: selected.length,
+    skippedCount: Math.max(0, files.length - selected.length),
     toggleFile,
     toggleAllVisible,
     invertVisible,

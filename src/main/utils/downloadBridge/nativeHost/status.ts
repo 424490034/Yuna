@@ -9,6 +9,7 @@ import {
   normalizeNativeHostIds,
   readManifestExtensionIds,
 } from './manifest';
+import { readPackagedExtensionIdentity } from './identity';
 import {
   hasExecutableBits,
   isNativeHostPlatformSupported,
@@ -188,6 +189,10 @@ export const getNativeHostStatus = async (
     scriptExists: fileExists(scriptPath),
     browsers,
     extensionIds,
+    fixedExtensionIds:
+      options.extensionIdentity === undefined
+        ? readPackagedExtensionIdentity(options)
+        : options.extensionIdentity,
     warnings,
   };
 };

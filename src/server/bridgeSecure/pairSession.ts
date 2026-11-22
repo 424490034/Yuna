@@ -1,6 +1,7 @@
 // 首次配对会话编排
 
 import type { CredentialStore } from '../../shared/secureBridge';
+import type { ExtensionAttestationVerifier } from './attestation';
 import type { BridgeChannel } from './channelTypes';
 import type { BridgeBrowser } from './frames';
 import { PairCredentialExchange } from './pairCredentialExchange';
@@ -13,6 +14,8 @@ export interface PairSessionDeps {
   pairNonce: string;
   /** 已验证来源 */
   verifiedOrigin: string;
+  /** 来源对应扩展 ID */
+  expectedExtensionId: string;
   /** 来源对应浏览器 */
   browser: BridgeBrowser;
   /** 服务实例标识 */
@@ -21,6 +24,8 @@ export interface PairSessionDeps {
   credentials: CredentialStore;
   /** 配对码服务 */
   pairingCodes: PairingCodeService;
+  /** attestation 校验器 */
+  attestation: ExtensionAttestationVerifier;
   /** 发送文本帧 */
   sendText: (frame: object) => void;
   /** 发送二进制帧 */
@@ -43,9 +48,11 @@ export class PairSession {
     this.handshake = new PairHandshake({
       pairNonce: deps.pairNonce,
       verifiedOrigin: deps.verifiedOrigin,
+      expectedExtensionId: deps.expectedExtensionId,
       browser: deps.browser,
       instanceId: deps.instanceId,
       pairingCodes: deps.pairingCodes,
+      attestation: deps.attestation,
       sendText: deps.sendText,
       close: deps.close,
       random: deps.random,

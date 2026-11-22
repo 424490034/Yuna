@@ -1,6 +1,6 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
+import { OPERATOR_PRINCIPAL_ID } from '../../auth/principal';
+import { writeFileAtomically } from '../../utils/atomicFile';
 import type {
   MediaCreateInput,
   MediaFailureReason,
@@ -75,25 +75,6 @@ const parseInput = (value: unknown): MediaCreateInput | undefined => {
   if (referrer) input.referrer = referrer;
   if (userAgent) input.userAgent = userAgent;
   if (sourcePage) input.sourcePage = sourcePage;
-  if (isRecord(value.headers)) {
-    const headers: Record<string, string> = {};
-    for (const [name, headerValue] of Object.entries(value.headers)) {
-      const text = readString(headerValue);
-      if (text) headers[name] = text;
-    }
-    if (Object.keys(headers).length > 0) input.headers = headers;
-  }
-  if (Array.isArray(value.cookies)) {
-    const cookies = value.cookies
-      .map((item) => {
-        if (!isRecord(item)) return undefined;
-        const name = readString(item.name);
-        const cookieValue = readString(item.value);
-        return name && cookieValue ? { name, value: cookieValue } : undefined;
-      })
-      .filter((item): item is { name: string; value: string } => Boolean(item));
-    if (cookies.length > 0) input.cookies = cookies;
-  }
   return input;
 };
 
@@ -128,6 +109,7 @@ const parseTask = (value: unknown): PersistedMediaTask | undefined => {
   const input = parseInput(value.input) ?? { url, kind, dir, filename };
   const task: PersistedMediaTask = {
     id,
+    ownerId: readString(value.ownerId) || OPERATOR_PRINCIPAL_ID,
     url,
     kind,
     dir,
@@ -178,8 +160,6 @@ export const parsePersistedMediaTasks = (raw: string): PersistedMediaTask[] => {
 export const createJsonMediaTaskStore = (filePath: string): MediaTaskStore => {
   /** 写入链 */
   let chain: Promise<void> = Promise.resolve();
-  /** 临时文件序号 */
-  let sequence = 0;
 
   /** 读取任务列表 */
   const load = (): PersistedMediaTask[] => {
@@ -198,14 +178,8 @@ export const createJsonMediaTaskStore = (filePath: string): MediaTaskStore => {
     } catch {
       return Promise.resolve();
     }
-    sequence += 1;
-    const tempPath = `${filePath}.${process.pid}.${sequence}.tmp`;
     chain = chain
-      .then(async () => {
-        await mkdir(path.dirname(filePath), { recursive: true });
-        await writeFile(tempPath, payload, 'utf8');
-        await rename(tempPath, filePath);
-      })
+      .then(() => writeFileAtomically(filePath, payload))
       .catch(() => undefined);
     return chain;
   };

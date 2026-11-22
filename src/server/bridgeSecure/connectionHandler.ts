@@ -5,6 +5,7 @@ import { randomBytes } from '../../shared/secureBridge';
 import type { CredentialStore } from '../../shared/secureBridge';
 import type { MdxpHandlers } from '../mdxp/handlers';
 import type { BridgeAdmissionResult } from './admission';
+import type { ExtensionAttestationVerifier } from './attestation';
 import type { BridgeBrowser } from './frames';
 import type { BridgeChannel } from './channelTypes';
 import { JsonRpcChannel } from './jsonRpcChannel';
@@ -24,6 +25,8 @@ export interface LiveConnectionInfo {
   browser: BridgeBrowser;
   /** 已验证来源 */
   origin: string;
+  /** 已验证扩展 ID */
+  extensionId: string;
 }
 
 /** 连接处理上下文 */
@@ -38,6 +41,8 @@ export interface BridgeConnectionContext {
   credentials: CredentialStore;
   /** 配对码服务 */
   pairingCodes: PairingCodeService;
+  /** attestation 校验器 */
+  attestation: ExtensionAttestationVerifier;
   /** MDXP 处理器 */
   handlers: MdxpHandlers;
   /** 活动连接表 */
@@ -118,6 +123,7 @@ export const handleBridgeConnection = (
       credentialId,
       browser: admission.browser,
       origin: admission.origin,
+      extensionId: admission.extensionId,
     });
     channel = new JsonRpcChannel({
       channel: bridgeChannel,
@@ -131,10 +137,12 @@ export const handleBridgeConnection = (
     pairSession = new PairSession({
       pairNonce: admission.pairNonce ?? '',
       verifiedOrigin: admission.origin,
+      expectedExtensionId: admission.extensionId,
       browser: admission.browser,
       instanceId: context.instanceId,
       credentials: context.credentials,
       pairingCodes: context.pairingCodes,
+      attestation: context.attestation,
       sendText,
       sendBinary,
       close: closeSocket,

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import net, { type Socket } from 'node:net';
 import tls from 'node:tls';
 import type { LdapConfig } from '../config';
+import { classifyTlsFailure } from '../tlsMaterial';
 import {
   BerError,
   encodeApplication,
@@ -94,6 +95,53 @@ const RESULT_CODES: Record<number, { code: string; message: string }> = {
 };
 
 /**
+ * 读取 CA 内容
+ * @param config LDAP 配置
+ * @returns CA 内容
+ */
+const readCa = (config: LdapConfig): Buffer | string | undefined => {
+  if (config.caPem) {
+    return config.caPem;
+  }
+  return config.caFile ? readFileSync(config.caFile) : undefined;
+};
+
+/**
+ * 构建 TLS 连接选项
+ * @param config LDAP 配置
+ * @returns TLS 选项
+ */
+const toTlsOptions = (config: LdapConfig): tls.ConnectionOptions => {
+  const ca = readCa(config);
+  return {
+    rejectUnauthorized: config.tlsVerify,
+    ...(ca ? { ca } : {}),
+    ...(config.certPem ? { cert: config.certPem } : {}),
+    ...(config.keyPem ? { key: config.keyPem } : {}),
+    ...(config.keyPassphrase ? { passphrase: config.keyPassphrase } : {}),
+  };
+};
+
+/**
+ * 将 TLS 握手错误转为脱敏 LDAP 错误
+ * @param error 原始错误
+ * @returns LDAP 错误
+ */
+const toTlsError = (error: unknown): LdapError => {
+  const failure = classifyTlsFailure(error);
+  if (failure === 'certificate-chain') {
+    return new LdapError('LDAP_TLS_CERT_ERROR', 'LDAP 服务端证书链校验失败');
+  }
+  if (failure === 'hostname') {
+    return new LdapError('LDAP_TLS_HOSTNAME_MISMATCH', 'LDAP 服务端证书域名不匹配');
+  }
+  if (failure === 'client-certificate') {
+    return new LdapError('LDAP_TLS_CLIENT_CERT_ERROR', 'LDAP 客户端证书未通过校验');
+  }
+  return new LdapError('LDAP_UNAVAILABLE', 'LDAP 服务不可达');
+};
+
+/**
  * 将结果码转为错误
  * @param resultCode 结果码
  * @returns LDAP 错误
@@ -173,9 +221,8 @@ export const createLdapClient = (
       return tls.connect({
         host,
         port,
-        servername: host,
-        rejectUnauthorized: config.tlsVerify,
-        ca: config.caFile ? readFileSync(config.caFile) : undefined,
+        servername: net.isIP(host) ? undefined : host,
+        ...toTlsOptions(config),
       });
     }
     return net.connect({ host, port });
@@ -313,8 +360,8 @@ export const createLdapClient = (
       socket.destroy();
     }
   });
-  socket.on('error', () => {
-    failAll(new LdapError('LDAP_UNAVAILABLE', 'LDAP 服务不可达'));
+  socket.on('error', (error) => {
+    failAll(toTlsError(error));
   });
   socket.on('close', () => {
     closed = true;
@@ -393,9 +440,8 @@ export const createLdapClient = (
             socket.removeAllListeners('data');
             const upgraded = tls.connect({
               socket,
-              servername: host,
-              rejectUnauthorized: config.tlsVerify,
-              ca: config.caFile ? readFileSync(config.caFile) : undefined,
+              servername: net.isIP(host) ? undefined : host,
+              ...toTlsOptions(config),
             });
             socket = upgraded;
             buffer = Buffer.alloc(0);
@@ -403,8 +449,8 @@ export const createLdapClient = (
               buffer = Buffer.concat([buffer, chunk]);
               consume();
             });
-            upgraded.on('error', () => {
-              failAll(new LdapError('LDAP_UNAVAILABLE', 'LDAP 服务不可达'));
+            upgraded.on('error', (error) => {
+              failAll(toTlsError(error));
             });
             upgraded.on('close', () => {
               closed = true;

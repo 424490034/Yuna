@@ -2,11 +2,11 @@ import { NodeIPCServerUrl } from '../../consts/request';
 import { useRequest } from '../../hooks/useRequest';
 
 // 从后端导入类型定义
-import type { GetTrackerSourcesResponse } from '../../../../main/utils/nodeServer/server/aria2/tracker/getSources';
-import type { SaveTrackerSourcesRequest } from '../../../../main/utils/nodeServer/server/aria2/tracker/saveSources';
 import type { Aria2TrackerSyncState } from '../../../../main/utils/aria2/types/monitor';
-import type { GetEffectiveTrackersResponse } from '../../../../main/utils/nodeServer/server/aria2/tracker/getEffective';
-import type { SaveTrackerBlacklistRequest } from '../../../../main/utils/nodeServer/server/aria2/tracker/saveBlacklist';
+import type {
+  GetEffectiveTrackersResponse,
+  SaveTrackerBlacklistRequest,
+} from '../../../../main/utils/nodeServer/server/aria2/tracker/saveBlacklist';
 import type {
   ProbeTrackersRequest,
   ProbeTrackersResponse,
@@ -22,7 +22,6 @@ import type {
   Aria2NatStatus,
 } from '../../../../main/utils/aria2/types/monitor';
 
-export type { GetTrackerSourcesResponse, SaveTrackerSourcesRequest };
 export type { Aria2TrackerSyncState, Aria2NatStatus, Aria2ExternalAddressResult };
 export type { GetEffectiveTrackersResponse, SaveTrackerBlacklistRequest };
 export type { ProbeTrackersRequest, ProbeTrackersResponse };
@@ -32,31 +31,6 @@ export type {
   TrackerSource,
   SaveTrackerSettingsRequest,
 };
-
-/**
- * 获取Tracker源与同步状态
- */
-export const useGetTrackerSources = (manual = false) =>
-  useRequest<GetTrackerSourcesResponse, null>(
-    {
-      url: NodeIPCServerUrl.Aria2GetTrackerSources,
-      method: 'post',
-    },
-    { manual },
-  );
-
-/**
- * 保存Tracker源
- */
-export const useSaveTrackerSources = () =>
-  useRequest<Aria2TrackerSyncState, SaveTrackerSourcesRequest>(
-    {
-      url: NodeIPCServerUrl.Aria2SaveTrackerSources,
-      method: 'post',
-      data: { sources: [] },
-    },
-    { manual: true },
-  );
 
 /**
  * 获取Tracker同步状态
@@ -96,7 +70,7 @@ export const useGetNatStatus = (manual = false) =>
   );
 
 /**
- * ˢ��NAT�˿�ӳ��
+ * 刷新 NAT 端口映射
  */
 export const useRefreshNatMapping = () =>
   useRequest<Aria2NatStatus, null>(
@@ -133,13 +107,6 @@ export const useGetNatExternalAddress = () =>
     },
     { manual: true },
   );
-
-/** 获取有效 Tracker 与黑名单 */
-export const useGetEffectiveTrackers = () =>
-  useRequest<GetEffectiveTrackersResponse, null>({
-    url: NodeIPCServerUrl.Aria2GetEffectiveTrackers,
-    method: 'post',
-  });
 
 /** 保存 Tracker 黑名单 */
 export const useSaveTrackerBlacklist = () =>

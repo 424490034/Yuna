@@ -92,6 +92,24 @@ export const normalizeUri = (
 };
 
 /**
+ * 按归一化地址去重并保留首次出现顺序
+ * @param uris 归一化地址列表
+ * @returns 去重后的地址列表
+ */
+export const dedupeUris = (uris: readonly string[]): string[] => {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const uri of uris) {
+    if (seen.has(uri)) {
+      continue;
+    }
+    seen.add(uri);
+    result.push(uri);
+  }
+  return result;
+};
+
+/**
  * 校验并归一化地址列表
  * @param input 原始输入
  * @param options 校验选项

@@ -1,4 +1,8 @@
-import { t } from '../../../../i18n';
+import {
+  formatLocalizedDateTime,
+  formatLocalizedRelativeTime,
+  t,
+} from '../../../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Globe2, RefreshCw } from 'lucide-react';
@@ -187,8 +191,8 @@ export const NatTile: React.FC<NatTileProps> = ({
         <TileCaption title={nat.lastError}>{nat.lastError}</TileCaption>
       ) : null}
       {detailed && nat?.lastAttemptAt ? (
-        <TileCaption title={new Date(nat.lastAttemptAt).toLocaleString()}>
-          {t("Last checked")} {new Date(nat.lastAttemptAt).toLocaleTimeString()}
+        <TileCaption title={formatLocalizedDateTime(nat.lastAttemptAt)}>
+          {t("Last checked")} {formatLocalizedRelativeTime(nat.lastAttemptAt)}
         </TileCaption>
       ) : null}
     </DashboardTile>

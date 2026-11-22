@@ -8,26 +8,24 @@ import { interpretContainer } from '../inputParsers';
 import { resolveMediaKindFromUrl } from '../mediaUrl';
 import { useMediaSubmit } from './useMediaSubmit';
 import {
+  applyPreflightOverrides,
   buildLinkPlan,
-  removeSubmittedLinkLines,
   summarizeLinkSubmission,
 } from '../submission';
 import type {
+  LinkPreflightOverride,
   LinkRequestOptions,
   LinkSubmissionRequest,
   LinkSubmissionResult,
 } from '../submission';
 import type { AddTaskFormValues } from '../types';
 import { toLines } from '../utils';
+import { validateHeaderLine } from '../structuredLines';
 import {
   findLinkConflictCandidates,
   toLinkConflict,
 } from '../duplicates';
-import type {
-  ConflictAction,
-  DuplicateConflict,
-  LinkConflictCandidate,
-} from '../duplicates';
+import type { ConflictAction, DuplicateConflict } from '../duplicates';
 import type { DownloadTaskView } from '../../../pages/Downloads/types';
 
 /** 链接提交参数 */
@@ -38,9 +36,15 @@ export interface UseLinksSubmitParams {
   uriOwners: ReadonlyMap<string, DownloadTaskView>;
   /** InfoHash 归属映射 */
   hashOwners: ReadonlyMap<string, DownloadTaskView>;
+  /** 直链预检覆盖配置 */
+  preflightOverrides?: ReadonlyMap<string, LinkPreflightOverride>;
   /** 提交成功的回调 */
   onSubmitted: () => void;
 }
+
+/** 空预检覆盖配置 */
+const EMPTY_PREFLIGHT_OVERRIDES: ReadonlyMap<string, LinkPreflightOverride> =
+  new Map();
 
 /** 链接提交结果 */
 export interface UseLinksSubmitResult {
@@ -75,8 +79,8 @@ interface LinkConflictState {
   field: LinkField;
   /** 触发冲突时的字段原文 */
   draft: string;
-  /** 容器型输入替换后的链接 */
-  replacement?: string;
+  /** 是否为容器型输入 */
+  container: boolean;
 }
 
 /** 核心请求头 */
@@ -97,17 +101,60 @@ const getHeader = (
   )?.[1];
 
 /**
- * 从字段中移除指定行，字段已被改动时保留原文
+ * 生成用于比较的规范化地址键
+ * @param url 原始地址
+ * @returns 规范化地址
+ */
+const toUrlKey = (url: string): string => {
+  const [analyzed] = analyzeDownloadInput(url);
+  return analyzed?.url || url.trim();
+};
+
+/**
+ * 收集成功请求对应的规范化地址
+ * @param requests 提交请求
+ * @param succeededLines 成功行号
+ * @returns 成功地址集合
+ */
+const collectSucceededUrls = (
+  requests: LinkSubmissionRequest[],
+  succeededLines: number[],
+): Set<string> => {
+  const lines = new Set(succeededLines);
+  return new Set(
+    requests
+      .filter((request) => lines.has(request.line))
+      .map((request) => toUrlKey(request.url)),
+  );
+};
+
+/**
+ * 从多行文本中移除地址命中的行
+ * @param text 原始文本
+ * @param urls 待移除的规范化地址
+ * @returns 剩余文本
+ */
+const removeLinesByUrls = (text: string, urls: Set<string>): string =>
+  text
+    .split('\n')
+    .filter((line) => {
+      const [analyzed] = analyzeDownloadInput(line.trim());
+      return !analyzed || !urls.has(toUrlKey(analyzed.url));
+    })
+    .join('\n');
+
+/**
+ * 从字段中移除与指定地址相同的所有行，字段已被改动时保留原文
  * @param form 表单实例
  * @param field 字段名
  * @param draft 冲突时原文
- * @param line 行号
+ * @param url 冲突地址
  */
-const removeLine = (
+const removeUrlLines = (
   form: FormInstance<AddTaskFormValues>,
   field: LinkField,
   draft: string,
-  line: number,
+  url: string,
 ): void => {
   const current = String(form.getFieldValue(field) ?? '');
   if (current !== draft) {
@@ -115,7 +162,14 @@ const removeLine = (
   }
   const next = current
     .split('\n')
-    .filter((_, index) => index !== line)
+    .filter((text) => {
+      const trimmed = text.trim();
+      if (trimmed === url) {
+        return false;
+      }
+      const [analyzed] = analyzeDownloadInput(trimmed);
+      return analyzed?.url !== url;
+    })
     .join('\n');
   form.setFieldsValue({ [field]: next } as Partial<AddTaskFormValues>);
 };
@@ -129,6 +183,7 @@ export const useLinksSubmit = ({
   form,
   uriOwners,
   hashOwners,
+  preflightOverrides = EMPTY_PREFLIGHT_OVERRIDES,
   onSubmitted,
 }: UseLinksSubmitParams): UseLinksSubmitResult => {
   const message = useMessage();
@@ -146,6 +201,13 @@ export const useLinksSubmit = ({
   const busyRef = useRef(false);
   // 冲突进度，按首次检测的总数逐项推进
   const progressRef = useRef<{ total: number; resolved: number } | null>(null);
+  // 容器输入已解决的地址，保留容器原文以复用其请求参数
+  const resolvedContainerRef = useRef<{
+    /** 冲突时的容器原文 */
+    draft: string;
+    /** 已解决的地址 */
+    urls: Set<string>;
+  } | null>(null);
   const [, addUri] = useAddUriTask({ uris: [] });
   const mediaSubmit = useMediaSubmit();
   const submitMedia = mediaSubmit.submitMedia;
@@ -161,18 +223,48 @@ export const useLinksSubmit = ({
       const values = form.getFieldsValue(true);
       const raw = values.urls ?? '';
       const container = interpretContainer(raw);
+      // 容器原文已变更时丢弃此前的解决记录
+      if (
+        container !== null &&
+        resolvedContainerRef.current !== null &&
+        resolvedContainerRef.current.draft !== raw
+      ) {
+        resolvedContainerRef.current = null;
+      }
       if (container?.rejected) {
         const notice = container.userNotice?.message ?? t("Unable to parse input");
         setError(notice);
         message.error(notice);
         return false;
       }
-      const interpretedUrls = container?.urls ?? [];
+      const containerUrls = container?.urls ?? [];
+      // 仅过滤本份容器原文下已解决的地址，其余地址继续复用容器参数
+      const resolvedState = resolvedContainerRef.current;
+      const resolvedUrls =
+        resolvedState !== null && resolvedState.draft === raw
+          ? resolvedState.urls
+          : null;
+      const pendingContainerUrls =
+        container !== null
+          ? containerUrls.filter((url) => !resolvedUrls?.has(toUrlKey(url)))
+          : [];
+      const extraRaw = values.extraUris ?? '';
+      // 容器内地址全部解决且无附加链接时直接收尾
+      if (
+        container !== null &&
+        containerUrls.length > 0 &&
+        pendingContainerUrls.length === 0 &&
+        extraRaw.trim() === ''
+      ) {
+        form.setFieldsValue({ urls: '' });
+        resolvedContainerRef.current = null;
+        onSubmitted();
+        return false;
+      }
       const lines =
         container !== null
-          ? analyzeDownloadInput(interpretedUrls.join('\n'))
+          ? analyzeDownloadInput(pendingContainerUrls.join('\n'))
           : analyzeDownloadInput(raw);
-      const extraRaw = values.extraUris ?? '';
       const extraLines = analyzeDownloadInput(extraRaw);
       // 媒体清单走应用内媒体下载，其余链接保持 aria2 提交
       const mediaLines = lines.filter(
@@ -181,6 +273,17 @@ export const useLinksSubmit = ({
       const downloadLines = lines.filter(
         (line) => !(line.valid && resolveMediaKindFromUrl(line.url) !== null),
       );
+      // 预检选择跳过的地址不进入提交计划
+      const effectiveDownloadLines = downloadLines.filter(
+        (line) => !preflightOverrides.get(line.url)?.skip,
+      );
+      const headerLines = toLines(values.headers);
+      if (headerLines.some((line) => validateHeaderLine(line) !== null)) {
+        const notice = t('Header name is invalid; use Name: value');
+        setError(notice);
+        message.error(notice);
+        return false;
+      }
       const containerHeaders = container?.headers ?? {};
       const genericHeaders = Object.entries(containerHeaders)
         .filter(([name]) => !CORE_HEADERS.has(name.toLowerCase()))
@@ -193,37 +296,42 @@ export const useLinksSubmit = ({
         referer: values.referer || getHeader(containerHeaders, 'referer'),
         allProxy: values.allProxy || container?.proxy,
         cookie: values.cookie || getHeader(containerHeaders, 'cookie'),
-        headers: [...toLines(values.headers), ...genericHeaders],
+        headers: [...headerLines, ...genericHeaders],
         authorization:
           values.authorization || getHeader(containerHeaders, 'authorization'),
       };
-      const plan = buildLinkPlan({
-        lines: downloadLines,
+      const basePlan = buildLinkPlan({
+        lines: effectiveDownloadLines,
         activeUris: new Set(),
         filename: values.filename || container?.filename,
         options,
       });
+      const plan = {
+        ...basePlan,
+        requests: applyPreflightOverrides(
+          basePlan.requests,
+          preflightOverrides,
+        ),
+      };
       const extraPlan = buildLinkPlan({
         lines: extraLines,
         activeUris: new Set(),
         options,
       });
 
+      // 逐字段收集冲突候选，同一字段同一地址只保留一个
+      const seenConflicts = new Set<string>();
       const conflicts = [
-        ...findLinkConflictCandidates(downloadLines, uriOwners, hashOwners).map(
+        ...findLinkConflictCandidates(
+          effectiveDownloadLines,
+          uriOwners,
+          hashOwners,
+        ).map(
           (candidate) => ({
             candidate,
             field: 'urls' as LinkField,
             draft: raw,
-            replacement:
-              container !== null
-                ? interpretedUrls
-                    .filter((url) => url !== candidate.line.url)
-                    .join('\n')
-                : undefined,
-            request: plan.requests.find(
-              (request) => request.line === candidate.line.line,
-            ),
+            container: container !== null,
           }),
         ),
         ...findLinkConflictCandidates(extraLines, uriOwners, hashOwners).map(
@@ -231,22 +339,26 @@ export const useLinksSubmit = ({
             candidate,
             field: 'extraUris' as LinkField,
             draft: extraRaw,
-            request: extraPlan.requests.find(
-              (request) => request.line === candidate.line.line,
-            ),
+            container: false,
           }),
         ),
-      ].filter(
-        (
-          item,
-        ): item is {
-          candidate: LinkConflictCandidate;
-          field: LinkField;
-          draft: string;
-          replacement?: string;
-          request: LinkSubmissionRequest;
-        } => item.request !== undefined,
-      );
+      ]
+        .filter((item) => {
+          const key = `${item.field}\n${item.candidate.line.url}`;
+          if (seenConflicts.has(key)) {
+            return false;
+          }
+          seenConflicts.add(key);
+          return true;
+        })
+        .flatMap((item) => {
+          const request = (
+            item.field === 'urls' ? plan : extraPlan
+          ).requests.find(
+            (entry) => entry.line === item.candidate.line.line,
+          );
+          return request ? [{ ...item, request }] : [];
+        });
 
       if (conflicts.length > 0) {
         const progress = progressRef.current ?? {
@@ -263,7 +375,7 @@ export const useLinksSubmit = ({
           request: conflicts[0].request,
           field: conflicts[0].field,
           draft: conflicts[0].draft,
-          replacement: conflicts[0].replacement,
+          container: conflicts[0].container,
         });
         return false;
       }
@@ -340,22 +452,27 @@ export const useLinksSubmit = ({
       if (!container) {
         const current = form.getFieldValue('urls');
         if (current === raw) {
+          // 成功地址的重复行一并移除，避免重试时重复建任务
+          const succeededUrls = new Set([
+            ...collectSucceededUrls(plan.requests, summary.succeededLines),
+            ...mediaLines
+              .filter((line) => mediaSummary.succeededLines.includes(line.line))
+              .map((line) => toUrlKey(line.url)),
+          ]);
           form.setFieldsValue({
-            urls: removeSubmittedLinkLines(raw, [
-              ...summary.succeededLines,
-              ...mediaSummary.succeededLines,
-            ]),
+            urls: removeLinesByUrls(raw, succeededUrls),
           });
         }
       } else if (summary.failed === 0 && mediaSummary.failed === 0) {
         form.setFieldsValue({ urls: '' });
+        resolvedContainerRef.current = null;
       }
       const currentExtra = String(form.getFieldValue('extraUris') ?? '');
       if (currentExtra === extraRaw) {
         form.setFieldsValue({
-          extraUris: removeSubmittedLinkLines(
+          extraUris: removeLinesByUrls(
             extraRaw,
-            extraSummary.succeededLines,
+            collectSucceededUrls(extraPlan.requests, extraSummary.succeededLines),
           ),
         });
       }
@@ -398,6 +515,7 @@ export const useLinksSubmit = ({
     hashOwners,
     message,
     onSubmitted,
+    preflightOverrides,
     submitMedia,
     uriOwners,
   ]);
@@ -427,18 +545,25 @@ export const useLinksSubmit = ({
       setResolving(true);
       setError('');
       let shouldContinue = false;
-      /** 从表单中移除已解决的冲突项 */
+      /** 记录容器已解决地址或移除普通输入的冲突行 */
       const applyResolution = (): void => {
-        if (state.replacement !== undefined) {
-          const current = String(form.getFieldValue(state.field) ?? '');
-          if (current === state.draft) {
-            form.setFieldsValue({
-              [state.field]: state.replacement,
-            } as Partial<AddTaskFormValues>);
+        if (state.container) {
+          const current = String(form.getFieldValue('urls') ?? '');
+          if (current !== state.draft) {
+            return;
           }
+          const existing =
+            resolvedContainerRef.current?.draft === state.draft
+              ? resolvedContainerRef.current.urls
+              : new Set<string>();
+          existing.add(toUrlKey(state.conflict.url ?? ''));
+          resolvedContainerRef.current = {
+            draft: state.draft,
+            urls: existing,
+          };
           return;
         }
-        removeLine(form, state.field, state.draft, state.conflict.line ?? -1);
+        removeUrlLines(form, state.field, state.draft, state.conflict.url ?? '');
       };
       try {
         if (action === 'view-existing') {

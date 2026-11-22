@@ -52,6 +52,43 @@ describe('dashboard layout', () => {
     expect(canRemoveTile([], 'engine')).toBe(true);
   });
 
+  it('默认布局为活动区保留两行高度', () => {
+    const layout = buildPresetLayout('all');
+    const find = (id: DashboardTileId) =>
+      layout.find((item) => item.i === id);
+
+    expect(find('activity')).toMatchObject({
+      x: 0,
+      y: 2,
+      w: 2,
+      h: 2,
+      minH: 2,
+    });
+    expect(find('tasks')).toMatchObject({ x: 2, y: 2, w: 1, h: 2 });
+    expect(find('nat')).toMatchObject({ x: 3, y: 2, w: 1, h: 2 });
+
+    const topTileIds: DashboardTileId[] = [
+      'engine',
+      'speedLimit',
+      'speedDown',
+      'speedUp',
+      'active',
+      'transfer',
+    ];
+    topTileIds.forEach((id) => expect(find(id)?.h).toBe(1));
+  });
+
+  it('默认布局紧凑排列后活动区保持两行', () => {
+    const layout = packDashboardLayout(
+      buildPresetLayout('all'),
+      PRESETS.all.visible,
+    );
+
+    expect(layout.find((item) => item.i === 'activity')?.h).toBe(2);
+    expect(layout.find((item) => item.i === 'tasks')?.h).toBe(2);
+    expect(layout.find((item) => item.i === 'nat')?.h).toBe(2);
+  });
+
   it('紧凑预设包含全部磁贴且任务磁贴为宽磁贴', () => {
     const layout = buildPresetLayout('compact');
     expect(layout).toHaveLength(PRESETS.all.visible.length);

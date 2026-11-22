@@ -15,6 +15,7 @@ import { assertEngineCompatibility } from './compatibility';
 import { buildExternalPluginDefinition } from './definition';
 import { readPluginPackage } from './packageReader';
 import { assertRecordDir, pathExists, resolveTargetDir } from './paths';
+import { normalizePluginOwner } from './recordStore';
 import {
   buildPreview,
   PluginConsentRequiredError,
@@ -90,8 +91,11 @@ export const updateExternalPlugin = async (
     await fsp.mkdir(path.dirname(targetDir), { recursive: true });
     await fsp.rename(pkg.stagingDir, targetDir);
 
+    const owner = normalizePluginOwner(previous);
     const record: DownloadPluginInstallRecord = {
       ...previous,
+      ownerId: owner.ownerId,
+      tenantId: owner.tenantId,
       version: pkg.manifest.version,
       sourceType: pkg.sourceType,
       sourcePath: pkg.sourcePath,

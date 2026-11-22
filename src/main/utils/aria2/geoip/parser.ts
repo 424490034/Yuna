@@ -1,5 +1,6 @@
 import type {
   GeoIpDatabase,
+  GeoIpDownloadResult,
   GeoIpParseResult,
   GeoIpRange,
   GeoIpV6Range,
@@ -136,6 +137,80 @@ export const cidrToRange = (cidr: string): GeoIpRange | null => {
   return { start, end, countryCode: '' };
 };
 
+/** 保留 IPv4 区间 */
+const RESERVED_IPV4_RANGES = [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.0.2.0/24',
+  '192.168.0.0/16',
+  '198.18.0.0/15',
+  '198.51.100.0/24',
+  '203.0.113.0/24',
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+]
+  .map(cidrToRange)
+  .filter((range): range is GeoIpRange => range !== null);
+
+/**
+ * 判断 IPv4 是否为私有或保留地址
+ * @param value IPv4 数值
+ * @returns 是否为私有或保留地址
+ */
+const isPrivateOrReservedIpv4 = (value: number): boolean =>
+  RESERVED_IPV4_RANGES.some(
+    (range) => value >= range.start && value <= range.end,
+  );
+
+/**
+ * 判断 IPv6 十六进制是否为私有或保留地址
+ * @param hex 32 位十六进制
+ * @returns 是否为私有或保留地址
+ */
+const isPrivateOrReservedIpv6 = (hex: string): boolean => {
+  if (
+    hex === '0'.repeat(32) ||
+    hex === `${'0'.repeat(31)}1`
+  ) {
+    return true;
+  }
+  const first = hex.slice(0, 2);
+  if (first === 'fc' || first === 'fd' || first === 'ff') {
+    return true;
+  }
+  const firstThree = hex.slice(0, 3);
+  return (
+    firstThree === 'fe8' ||
+    firstThree === 'fe9' ||
+    firstThree === 'fea' ||
+    firstThree === 'feb'
+  );
+};
+
+/**
+ * 判断地址是否为私有或保留地址
+ * @param ip IP 地址
+ * @returns 是否为私有或保留地址
+ */
+export const isPrivateOrReservedIp = (ip: string): boolean => {
+  const v6 = ipv6ToHex(ip);
+  if (v6) {
+    if (v6.startsWith('00000000000000000000ffff')) {
+      return isPrivateOrReservedIpv4(
+        Number.parseInt(v6.slice(24), 16),
+      );
+    }
+    return isPrivateOrReservedIpv6(v6);
+  }
+  const v4 = ipv4ToNumber(ip);
+  return v4 !== null && isPrivateOrReservedIpv4(v4);
+};
+
 /**
  * 拆分 CSV 行（支持引号包裹）
  * @param line 行文本
@@ -244,6 +319,21 @@ export const parseGeoIpLine6 = (line: string): GeoIpV6Range | null => {
   return null;
 };
 
+/**
+ * 排序 IP 区间
+ * @param ranges IPv4 区间
+ * @param ranges6 IPv6 区间
+ * @returns 排序后的区间
+ */
+const sortRanges = (
+  ranges: GeoIpRange[],
+  ranges6: GeoIpV6Range[],
+): { ranges: GeoIpRange[]; ranges6: GeoIpV6Range[] } => {
+  ranges.sort((left, right) => left.start - right.start);
+  ranges6.sort((left, right) => left.start.localeCompare(right.start));
+  return { ranges, ranges6 };
+};
+
 export const parseGeoIpDatabase = (text: string): GeoIpParseResult => {
   const ranges: GeoIpRange[] = [];
   const ranges6: GeoIpV6Range[] = [];
@@ -266,14 +356,79 @@ export const parseGeoIpDatabase = (text: string): GeoIpParseResult => {
     }
   });
 
-  ranges.sort((left, right) => left.start - right.start);
-  ranges6.sort((left, right) => left.start.localeCompare(right.start));
+  sortRanges(ranges, ranges6);
   return {
     ranges,
     ranges6,
     count: ranges.length + ranges6.length,
     skipped,
   };
+};
+
+/**
+ * 合并下载结果并构建本地数据库
+ * @param downloads 下载结果
+ * @param source 数据来源
+ * @param generatedAt 写入时间
+ * @returns 数据库，无有效条目时返回 null
+ */
+export const buildGeoIpDatabaseFromDownloads = (
+  downloads: GeoIpDownloadResult[],
+  source: string,
+  generatedAt: number,
+): GeoIpDatabase | null => {
+  const ranges: GeoIpRange[] = [];
+  const ranges6: GeoIpV6Range[] = [];
+  const mmdb: string[] = [];
+  let format: GeoIpDatabase['format'] | undefined;
+  let databaseType: string | undefined;
+  let buildEpoch: number | undefined;
+  let ipVersion: GeoIpDatabase['ipVersion'];
+  for (const item of downloads) {
+    if (item.database) {
+      ranges.push(...item.database.ranges);
+      ranges6.push(...(item.database.ranges6 ?? []));
+      mmdb.push(...(item.database.mmdb ?? []));
+      format = item.database.format ?? format;
+      databaseType = item.database.databaseType ?? databaseType;
+      buildEpoch = item.database.buildEpoch ?? buildEpoch;
+      ipVersion = item.database.ipVersion ?? ipVersion;
+      continue;
+    }
+    if (item.text) {
+      const parsed = parseGeoIpDatabase(item.text);
+      ranges.push(...parsed.ranges);
+      ranges6.push(...parsed.ranges6);
+      format = format ?? 'csv';
+    }
+  }
+  if (ranges.length === 0 && ranges6.length === 0 && mmdb.length === 0) {
+    return null;
+  }
+  sortRanges(ranges, ranges6);
+  const database: GeoIpDatabase = {
+    ranges,
+    ranges6,
+    version: Array.from(
+      new Set(downloads.map((item) => item.version)),
+    ).join('+'),
+    source,
+    generatedAt,
+    format: format ?? 'csv',
+  };
+  if (mmdb.length > 0) {
+    database.mmdb = mmdb;
+  }
+  if (databaseType) {
+    database.databaseType = databaseType;
+  }
+  if (buildEpoch !== undefined) {
+    database.buildEpoch = buildEpoch;
+  }
+  if (ipVersion) {
+    database.ipVersion = ipVersion;
+  }
+  return database;
 };
 
 /**
@@ -294,15 +449,43 @@ export const lookupCountryCode = (
       return lookupCountryCode(
         ranges,
         numberToIpv4(Number.parseInt(v6.slice(24), 16)),
-        [],
+        ranges6,
       );
+    }
+    if (isPrivateOrReservedIpv6(v6)) {
+      return '';
     }
     return lookupV6CountryCode(ranges6, v6);
   }
   const target = ipv4ToNumber(ip);
-  if (target === null || ranges.length === 0) {
+  if (target === null || isPrivateOrReservedIpv4(target)) {
     return '';
   }
+  const found = lookupV4CountryCode(ranges, target);
+  if (found || ranges6.length === 0) {
+    return found;
+  }
+  const hex = target.toString(16).padStart(32, '0');
+  const zeroExtended = lookupV6CountryCode(ranges6, hex);
+  if (zeroExtended) {
+    return zeroExtended;
+  }
+  return lookupV6CountryCode(
+    ranges6,
+    `00000000000000000000ffff${hex.slice(24)}`,
+  );
+};
+
+/**
+ * 查询 IPv4 国家代码
+ * @param ranges 已排序 IPv4 区间
+ * @param target IPv4 数值
+ * @returns 国家代码，未命中返回空字符串
+ */
+const lookupV4CountryCode = (
+  ranges: GeoIpRange[],
+  target: number,
+): string => {
   let low = 0;
   let high = ranges.length - 1;
   while (low <= high) {
@@ -380,16 +563,41 @@ export const deserializeGeoIpDatabase = (
             COUNTRY_CODE_PATTERN.test(range?.countryCode ?? ''),
         )
       : [];
-    if (ranges.length === 0 && ranges6.length === 0) {
+    const mmdb = Array.isArray(parsed.mmdb)
+      ? parsed.mmdb.filter(
+          (item): item is string =>
+            typeof item === 'string' &&
+            item.length > 0 &&
+            item.length <= 64 * 1024 * 1024,
+        )
+      : [];
+    if (ranges.length === 0 && ranges6.length === 0 && mmdb.length === 0) {
       return null;
     }
-    return {
+    const database: GeoIpDatabase = {
       ranges,
       ranges6,
       version: parsed.version,
       source: String(parsed.source ?? ''),
       generatedAt: Number(parsed.generatedAt) || 0,
     };
+    if (parsed.format === 'csv' || parsed.format === 'mmdb') {
+      database.format = parsed.format;
+    }
+    if (mmdb.length > 0) {
+      database.mmdb = mmdb;
+    }
+    if (typeof parsed.databaseType === 'string' && parsed.databaseType) {
+      database.databaseType = parsed.databaseType.slice(0, 128);
+    }
+    const buildEpoch = Number(parsed.buildEpoch);
+    if (Number.isSafeInteger(buildEpoch) && buildEpoch > 0) {
+      database.buildEpoch = buildEpoch;
+    }
+    if (parsed.ipVersion === 4 || parsed.ipVersion === 6) {
+      database.ipVersion = parsed.ipVersion;
+    }
+    return database;
   } catch {
     return null;
   }

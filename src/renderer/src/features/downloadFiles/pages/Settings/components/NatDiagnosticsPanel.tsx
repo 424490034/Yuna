@@ -1,4 +1,4 @@
-import { localized, t } from '../../../i18n';
+import { formatLocalizedDateTime, localized, t } from '../../../i18n';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Spinner } from '../../../components/ui/Feedback';
 import { DownloaderButton } from '../../../components/ui/Button';
@@ -58,7 +58,7 @@ const formatTime = (value: number): string => {
   if (!value) {
     return '—';
   }
-  return new Date(value).toLocaleString();
+  return formatLocalizedDateTime(value);
 };
 
 /**

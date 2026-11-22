@@ -1,6 +1,9 @@
 import { t } from '../../../i18n';
 import React from 'react';
-import type { GetAppliedProxyResponse } from '../../../../../apis/aria2/proxy';
+import {
+  redactProxyUrl,
+  type GetAppliedProxyResponse,
+} from '../../../../../apis/aria2/proxy';
 import {
   Badge,
   BadgeRow,
@@ -28,7 +31,9 @@ export const ProxyStatusCard: React.FC<ProxyStatusCardProps> = ({
       <span>{t("Download proxy applied")}</span>
       <span>
         {applied?.snapshot
-          ? applied.snapshot.downloadProxy || t("Direct")
+          ? applied.snapshot.downloadProxy
+            ? redactProxyUrl(applied.snapshot.downloadProxy)
+            : t("Direct")
           : t("Unknown (fail closed)")}
       </span>
     </StatusLine>
@@ -57,9 +62,29 @@ export const ProxyStatusCard: React.FC<ProxyStatusCardProps> = ({
       <Badge $tone={applied?.capabilities.plugins ? 'ok' : 'warn'}>
         {t("Plugins")} {applied?.capabilities.plugins ? t("Available") : t("Unavailable")}
       </Badge>
+      <Badge $tone={applied?.capabilities.pac ? 'ok' : 'warn'}>
+        PAC {applied?.capabilities.pac ? t("Available") : t("Unsupported")}
+      </Badge>
+      <Badge $tone={applied?.capabilities.socks5 ? 'ok' : 'warn'}>
+        SOCKS5 {applied?.capabilities.socks5 ? t("Available") : t("Unsupported")}
+      </Badge>
     </BadgeRow>
     {applied?.capabilities.pluginsReason ? (
       <RowHint>{applied.capabilities.pluginsReason}</RowHint>
+    ) : null}
+    {applied?.capabilities.pacReason ? (
+      <RowHint>{applied.capabilities.pacReason}</RowHint>
+    ) : null}
+    {applied?.failure ? (
+      <>
+        <StatusLine>
+          <span>{t("Proxy failure")}</span>
+          <span>{applied.failure.reason}</span>
+        </StatusLine>
+        <RowHint>
+          {t("Recovery")}: {applied.failure.hint}
+        </RowHint>
+      </>
     ) : null}
   </StatusCard>
 );

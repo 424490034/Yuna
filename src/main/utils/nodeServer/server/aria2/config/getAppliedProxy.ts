@@ -3,6 +3,7 @@ import { Aria2Application } from '../../../../aria2/Aria2Application';
 import type {
   AppliedProxySnapshot,
   ProxyCapabilities,
+  ProxyFailureReport,
   ProxySettings,
 } from '../../../../aria2/proxy';
 import type { Socks5BridgeStatus } from '../../../../aria2/core/Socks5Bridge';
@@ -19,6 +20,8 @@ export interface GetAppliedProxyResponse {
   capabilities: ProxyCapabilities;
   /** 桥接状态 */
   bridge: Socks5BridgeStatus | null;
+  /** 最近一次代理失败报告 */
+  failure: ProxyFailureReport | null;
 }
 
 type GetAppliedProxyProps = LogicFuncProps<

@@ -53,25 +53,3 @@ export const useExportNatDiagnostics = () =>
     },
     { manual: true },
   );
-
-/** 启用 NAT 端口映射 */
-export const useEnableNat = () =>
-  useRequest<Aria2SettingsDomains, null>(
-    {
-      url: NodeIPCServerUrl.Aria2EnableNat,
-      method: 'post',
-      data: null,
-    },
-    { manual: true },
-  );
-
-/** 禁用 NAT 端口映射 */
-export const useDisableNat = () =>
-  useRequest<Aria2SettingsDomains, null>(
-    {
-      url: NodeIPCServerUrl.Aria2DisableNat,
-      method: 'post',
-      data: null,
-    },
-    { manual: true },
-  );

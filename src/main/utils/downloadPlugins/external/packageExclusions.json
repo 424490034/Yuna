@@ -1,0 +1,5 @@
+{
+  "ignoredDirectories": [".git", "node_modules", ".staging"],
+  "ignoredFiles": [".DS_Store", "private-key.pem", "trusted-keys.json"],
+  "ignoredFilePatterns": ["\\.test\\.[^.]+$", "\\.spec\\.[^.]+$"]
+}

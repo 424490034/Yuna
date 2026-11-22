@@ -108,6 +108,12 @@ export const PairingCard: React.FC<PairingCardProps> = ({
               <Mono>{pair.request.origin}</Mono>
             </Value>
           </InfoRow>
+          <InfoRow>
+            <Label>{t("Client")}</Label>
+            <Value>
+              <Mono>{pair.request.client?.userAgent ?? t("Unknown client")}</Mono>
+            </Value>
+          </InfoRow>
           <Hint>
             {t("This extension requests access to the download center. Approve only if you trust its origin.")}
           </Hint>

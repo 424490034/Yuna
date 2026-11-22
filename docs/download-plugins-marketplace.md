@@ -1,5 +1,7 @@
 # 下载插件市场
 
+市场只分发 Yuna 自有生态插件。插件清单只识别 `engines.yuna`，包格式固定为目录或 ZIP 容器（`.zip` / `.yunaext`，根目录包含 `plugin.json` 与 `plugin.sig`）；不提供其他下载器的索引格式、插件包格式或握手别名。
+
 ## 1. 官方插件目录结构
 
 官方插件随安装包分发，目录结构如下：
@@ -13,7 +15,7 @@ resources/download-plugins/
         └── plugin.sig             # 安装时必需，签名后生成
 ```
 
-每个一级子目录代表一个官方插件包。`plugin.json` 使用与外部下载插件相同的清单格式（`apiVersion: 2`），可包含声明式规则或 QuickJS 沙箱脚本入口。
+每个一级子目录代表一个官方插件包。`plugin.json` 使用与外部下载插件相同的 Yuna 清单格式（`apiVersion: 2`），只接受 `engines.yuna`，可包含声明式规则或 QuickJS 沙箱脚本入口。
 
 当前内置示例：
 
@@ -28,6 +30,7 @@ resources/download-plugins/
   2. `process.cwd()/resources/download-plugins/official`（开发环境回退）
 - 仅扫描官方目录的一级子目录，不递归。
 - 每个子目录必须包含 `plugin.json`，并使用现有外部插件清单校验器解析；清单中的 `id`、`version`、`hooks`、`rules`、`permissions` 等规则与外部插件完全一致。
+- `engines` 只允许 `yuna`；出现其他引擎字段（例如其他下载器的引擎标识）时整条清单被拒绝，不提供别名或静默兼容。
 - 非法包不会中断整体扫描：跳过该目录并写入 `warnings`，包含路径与原因。
 - 路径安全：
   - 返回的 `packagePath` 始终是扫描得到的绝对路径。
@@ -85,8 +88,9 @@ node scripts/sign-download-plugin.mjs --dir resources/download-plugins/official/
       "tags": ["beforeCreate"],
       "homepage": "https://example.com/plugin",
       "channel": "stable",
+      "engines": { "yuna": ">=1.0.0" },
       "package": {
-        "url": "https://example.com/plugin-1.0.1.moext",
+        "url": "https://example.com/plugin-1.0.1.yunaext",
         "sha256": "<64位sha256>",
         "size": 12345
       }
@@ -103,6 +107,8 @@ node scripts/sign-download-plugin.mjs --dir resources/download-plugins/official/
 - 更新强制要求索引版本高于已安装版本；安装已存在插件会被拒绝。
 - `stable` 源只展示 stable 条目；`beta` 源展示 stable + beta。
 - 条目支持 `revoked: true`，已撤销条目在 UI 中禁用安装。
+- 条目 `engines` 只允许 `yuna`；出现其他引擎字段或缺少 `yuna` 时整份索引解析失败，不降级为宿主默认版本。
+- 远程包下载后仍按 Yuna 清单、包摘要与签名校验；索引与包不承诺兼容其他下载器的插件包。
 
 路由：
 
@@ -112,3 +118,10 @@ node scripts/sign-download-plugin.mjs --dir resources/download-plugins/official/
 - `POST /aria2/plugins/marketplace/remote/update`：`{ id }`。
 
 渲染侧在插件页提供“远程插件市场”区块、市场源 URL/渠道设置、安装与更新按钮；安装/更新期间按钮保持 loading 并禁止并发操作。
+
+## 6. 插件开发入口
+
+- 已提供 `tools/download-plugin-sdk` TypeScript API 与 `tools/plugin-cli` 工具链，支持 `init/validate/package/sign/keygen`；第三方可按 [插件 SDK 与工具链](./download-plugins-sdk.md) 创建、校验、签名与打包插件。
+- 本地安装来源只接受插件目录、`.zip` 或 `.yunaext`；官方市场来源为安装包内 `resources/download-plugins/official`，远程市场来源为用户配置的 HTTPS 索引。
+- 信任锚：官方插件使用 `resources/download-plugins/trusted-keys.json` 中的 Ed25519 公钥，签名载荷绑定 `keyId + id + version + digest`；远程市场索引复用同一密钥生命周期，`notBefore`/`notAfter`/`revokedAt` 失效后索引与缓存均拒绝。
+- 离线市场：先导出索引原文、`.sig` 与可信密钥文件，执行 `pnpm run plugin:market:verify -- <index> --signature <index.sig> --trusted-keys <keys.json>` 校验；通过后执行 `pnpm run plugin:market:import -- <index> --signature <index.sig> --trusted-keys <keys.json> --url <https://私有市场索引> --data-dir <插件数据目录>` 写入 `marketplace-source.json` 与 `marketplace-cache.json`。

@@ -6,8 +6,6 @@ import type {
   QueryActivityRequest,
   QueryActivityResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/activity/query';
-import type { ClearActivityRequest } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
-import type { ClearActivityResponse } from '../../../../main/utils/nodeServer/server/aria2/activity/clear';
 import type {
   QueryTaskActivityRequest,
   QueryTaskActivityResponse,
@@ -31,6 +29,7 @@ import type {
 import type { BatchDeleteFilesRequest } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { BatchDeleteFilesResponse } from '../../../../main/utils/nodeServer/server/aria2/task/batchDeleteFiles';
 import type { ClearNotificationsResponse } from '../../../../main/utils/nodeServer/server/aria2/notification/clear';
+import type { SystemNotificationStatusResponse } from '../../../../main/utils/nodeServer/server/aria2/notification/systemNotificationStatusModel';
 import type {
   ParseTorrentRequest,
   ParseTorrentResponse,
@@ -53,6 +52,7 @@ export type {
   BatchDeleteFilesResponse,
   ParseTorrentRequest,
   ParseTorrentResponse,
+  SystemNotificationStatusResponse,
 };
 
 /**
@@ -74,19 +74,6 @@ export const useQueryTaskActivity = () =>
       url: NodeIPCServerUrl.Aria2QueryTaskActivity,
       method: 'post',
       data: { gid: '', limit: 120 },
-    },
-    { manual: true },
-  );
-
-/**
- * ������ػ����
- */
-export const useClearActivity = () =>
-  useRequest<ClearActivityResponse, ClearActivityRequest | null>(
-    {
-      url: NodeIPCServerUrl.Aria2ClearActivity,
-      method: 'post',
-      data: null,
     },
     { manual: true },
   );
@@ -152,6 +139,19 @@ export const useRemoveNotification = () =>
       data: { id: 0 },
     },
     { manual: true },
+  );
+
+/**
+ * 查询系统通知支持与授权状态
+ */
+export const useGetSystemNotificationStatus = (manual = true) =>
+  useRequest<SystemNotificationStatusResponse, null>(
+    {
+      url: NodeIPCServerUrl.Aria2GetSystemNotificationStatus,
+      method: 'post',
+      data: null,
+    },
+    { manual },
   );
 
 /**

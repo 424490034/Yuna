@@ -562,7 +562,7 @@ export class MagnetMetadataManager {
       this.warn('强制移除磁力元数据任务失败:', error);
     }
     try {
-      await engine.removeTaskResult({ gid: session.gid });
+      await engine.removeTaskResult(session.gid);
       removed = true;
     } catch (error) {
       this.warn('移除磁力元数据任务结果失败:', error);

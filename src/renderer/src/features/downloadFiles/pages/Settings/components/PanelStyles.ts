@@ -5,14 +5,14 @@ import { DownloaderTheme } from '../../../styles/tokens';
 export const PanelBody = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 `;
 
 /** 面板分区 */
 export const PanelSection = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 `;
 
 /** 分区标题 */
@@ -20,6 +20,7 @@ export const PanelTitle = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** 字段行 */
@@ -28,7 +29,7 @@ export const Row = styled.div`
   grid-template-columns: minmax(0, 1fr) 240px;
   align-items: start;
   gap: 16px;
-  padding: 6px 0;
+  padding: 8px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 50%, transparent);
 
   &:last-child {
@@ -41,27 +42,28 @@ export const RowText = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 字段标签 */
 export const RowLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 字段说明 */
 export const RowHint = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
   color: var(--dl-muted-foreground);
-  line-height: 1.5;
+  line-height: 1.6;
 `;
 
 /** 控件列 */
 export const ControlColumn = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 `;
 
@@ -69,12 +71,13 @@ export const ControlColumn = styled.div`
 export const StatusCard = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--dl-muted) 45%, transparent);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
 `;
 
 /** 状态行 */
@@ -83,6 +86,7 @@ export const StatusLine = styled.div`
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  line-height: 1.5;
   color: var(--dl-foreground);
 
   & > span:last-child {
@@ -130,7 +134,7 @@ export const Actions = styled.div`
 /** 分隔线 */
 export const Divider = styled.hr`
   width: 100%;
-  margin: 4px 0;
+  margin: 8px 0;
   border: none;
   border-top: 1px solid var(--dl-border);
 `;

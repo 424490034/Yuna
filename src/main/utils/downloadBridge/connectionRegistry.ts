@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { WS_CLOSE_CODES } from './wsSecureFrames';
 
 /**
  * WebSocket 连接注册表
@@ -42,17 +43,18 @@ export class BridgeConnectionRegistry {
   /**
    * 关闭指定客户端的全部连接
    * @param clientId 客户端标识
-   * @param reason 关闭原因
    */
-  closeClient(clientId: string, reason: string): void {
+  closeClient(clientId: string): void {
     const set = this.connections.get(clientId);
     if (!set) {
       return;
     }
     set.forEach((socket) => {
       if (socket.readyState === socket.OPEN) {
-        socket.send(JSON.stringify({ type: 'revoked', reason }));
-        socket.close(4003, 'revoked');
+        socket.close(
+          WS_CLOSE_CODES.clientRevoked.code,
+          WS_CLOSE_CODES.clientRevoked.reason,
+        );
       }
     });
     this.connections.delete(clientId);

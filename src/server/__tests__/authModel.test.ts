@@ -57,6 +57,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['downloader'],
       provider: 'ldap',
+      subject: 'ldap-subject',
       ttlMs: 5000,
       ip: '127.0.0.1',
     });
@@ -73,6 +74,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['downloader'],
       provider: 'ldap',
+      subject: 'ldap-subject',
       ttlMs: 5000,
     });
     expect(store.revokeByPrincipal('user:a')).toBe(1);
@@ -85,6 +87,7 @@ describe('认证身份模型', () => {
       tenantId: 'default',
       roles: ['viewer'],
       provider: 'oidc',
+      subject: 'oidc-subject',
       ttlMs: 1000,
     });
     now = 4000;
@@ -155,7 +158,8 @@ describe('认证身份模型', () => {
     });
     expect(device.kind).toBe('device');
     expect(device.source).toBe('device-token');
-    expect(canManageAll(device.roles)).toBe(true);
+    expect(canManageAll(device.roles)).toBe(false);
+    expect(canWriteTasks(device.roles)).toBe(true);
   });
 
   it('审计写入、脱敏与分页查询', async () => {

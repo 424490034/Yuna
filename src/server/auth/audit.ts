@@ -18,6 +18,7 @@ export type AuditAction =
   | 'logout'
   | 'permission.denied'
   | 'session.revoke'
+  | 'session.refresh'
   | 'user.role.update'
   | 'user.disable'
   | 'user.enable'
@@ -30,6 +31,7 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'logout',
   'permission.denied',
   'session.revoke',
+  'session.refresh',
   'user.role.update',
   'user.disable',
   'user.enable',

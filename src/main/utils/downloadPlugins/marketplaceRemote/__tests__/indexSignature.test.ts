@@ -91,6 +91,25 @@ describe('远程市场索引签名', () => {
     ).toBe('untrusted');
   });
 
+  it('撤销密钥后索引签名拒绝', () => {
+    const signature = parseMarketplaceIndexSignature(
+      createSignature(keys.keyId, keys.privateKey, raw),
+    );
+    const result = verifyMarketplaceIndexSignature({
+      raw,
+      signature,
+      trustedKeys: [
+        {
+          keyId: keys.keyId,
+          publicKey: keys.publicKey,
+          revokedAt: '2025-01-01T00:00:00.000Z',
+        },
+      ],
+      now: Date.parse('2025-06-01T00:00:00.000Z'),
+    });
+    expect(result.status).toBe('revoked');
+  });
+
   it('派生签名文件地址', () => {
     expect(
       buildMarketplaceIndexSignatureUrl('https://example.com/index.json'),

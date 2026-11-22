@@ -1,0 +1,16 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "yuna",
+        "permission": { "rw": ["yuna"] },
+        "once": true
+      }
+    ]
+  },
+  "web-config": {
+    "nginx-static-config": {
+      "enable": [{ "type": "dsm", "relpath": "app/nginx/yuna.conf" }]
+    }
+  }
+}

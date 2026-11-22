@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import { setCurrentLocale, t } from '../../../i18n';
 import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
+import type { DownloadPluginMarketplaceItem } from '../../../../../../../main/utils/downloadPlugins/marketplaceTypes';
 import type { RemoteMarketplaceItem } from '../../../../../../../main/utils/downloadPlugins/marketplaceRemote/types';
 import type { RemoteMarketplaceController } from '../hooks/useRemoteMarketplace';
 import { PluginMarketplace } from '../components/PluginMarketplace';
@@ -137,6 +138,37 @@ describe('PluginMarketplace', () => {
       screen.getByRole('button', { name: t('Refresh remote marketplace') }),
     );
     expect(controller.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('更新已安装的官方插件', () => {
+    const onUpdate = jest.fn();
+    const item: DownloadPluginMarketplaceItem = {
+      id: 'market.plugin',
+      name: 'Market plugin',
+      version: '1.1.0',
+      description: 'Market plugin description',
+      author: 'Yuna',
+      packagePath: 'C:/plugins/market-plugin',
+      builtinInstalled: true,
+      installedVersion: '1.0.0',
+      updateAvailable: true,
+    };
+    render(
+      <PluginMarketplace
+        items={[item]}
+        warnings={[]}
+        loading={false}
+        busyId={null}
+        onInstall={jest.fn()}
+        onUpdate={onUpdate}
+        onOpenDetail={jest.fn()}
+        plugins={[INSTALLED]}
+        onUninstallRemote={jest.fn()}
+        remote={createController()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('Update') }));
+    expect(onUpdate).toHaveBeenCalledWith(item);
   });
 
   it('确认后卸载已安装的远程插件', async () => {

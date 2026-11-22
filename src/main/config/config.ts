@@ -1,15 +1,18 @@
 import { homedir } from 'node:os';
 import path from 'path';
-import { app } from 'electron';
+import { getElectronRuntime } from '../utils/electronRuntime';
+
+// Headless 进程没有 Electron，按需获取桌面运行时
+const electronApp = getElectronRuntime().app;
 
 export const appPath =
-  app && typeof app.getAppPath === 'function'
-    ? app.getAppPath()
+  electronApp && typeof electronApp.getAppPath === 'function'
+    ? electronApp.getAppPath()
     : (process as unknown as NodeJS.Process).cwd?.() || process.cwd();
 
 export const isDevelopment =
-  app && typeof app.isPackaged === 'boolean'
-    ? !app.isPackaged
+  electronApp && typeof electronApp.isPackaged === 'boolean'
+    ? !electronApp.isPackaged
     : (process as unknown as NodeJS.Process).env.NODE_ENV !== 'production';
 
 // info assets地址

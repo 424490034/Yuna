@@ -79,6 +79,37 @@ describe('torrent and metalink add', () => {
     });
   });
 
+  it('从原始字节添加种子并保持选项校验', async () => {
+    const fake = createFakeRpc();
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.addTorrentBuffer({
+      torrent: torrent.torrent,
+      dir: root,
+      name: 'renamed.bin',
+    });
+    expect(result).toMatchObject({
+      gids: ['bbbbbbbbbbbbbbbb'],
+      reused: false,
+      infoHash: torrent.infoHash,
+    });
+    expect(fake.addTorrent.mock.calls[0][2]).toMatchObject({
+      dir: root,
+      out: 'renamed.bin',
+    });
+
+    await expect(
+      core.addTorrentBuffer({
+        torrent: torrent.torrent,
+        dir: root,
+        options: { dir: '/tmp' },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'BLOCKED_OPTION' });
+    await expect(
+      core.addTorrentBuffer({ torrent: Buffer.alloc(0), dir: root }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'EMPTY_PAYLOAD' });
+  });
+
   it('拒绝空值、非法 base64 与超限种子', async () => {
     const fake = createFakeRpc();
     const core = createCore(fake.rpc, root);
@@ -265,8 +296,20 @@ describe('batch task actions', () => {
 
   it('停止活动任务做种并拒绝非活动任务', async () => {
     const fake = createFakeRpc({
-      active: [{ gid: '1111111111111111', status: 'active' }],
-      stopped: [{ gid: '2222222222222222', status: 'complete' }],
+      active: [
+        {
+          gid: '1111111111111111',
+          status: 'active',
+          infoHash: 'abcdef',
+        },
+      ],
+      stopped: [
+        {
+          gid: '2222222222222222',
+          status: 'complete',
+          infoHash: 'abcdef',
+        },
+      ],
     });
     const core = createCore(fake.rpc, root);
 
@@ -280,12 +323,113 @@ describe('batch task actions', () => {
       success: true,
       stopped: true,
     });
+    // 已完成的 BT 任务属于已经停止，重复停止按幂等成功处理
     expect(result.results[1]).toMatchObject({
       gid: '2222222222222222',
+      success: true,
+      stopped: false,
+    });
+    expect(fake.forcePause).toHaveBeenCalledTimes(1);
+    expect(fake.forcePause).toHaveBeenCalledWith('1111111111111111');
+  });
+
+  it('活动中的 HTTP 任务不得被停止做种暂停', async () => {
+    const fake = createFakeRpc({
+      active: [
+        {
+          gid: '5555555555555555',
+          status: 'active',
+          files: [{ path: path.join(root, 'http.bin') }],
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['5555555555555555']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '5555555555555555',
       success: false,
       stopped: false,
     });
-    expect(fake.forcePause).toHaveBeenCalledWith('1111111111111111');
+    expect(result.results[0].error).toContain('仅 BT 任务支持停止做种');
+    expect(fake.forcePause).not.toHaveBeenCalled();
+  });
+
+  it('等待中的 HTTP 任务不得被停止做种暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '6666666666666666',
+          status: 'waiting',
+          files: [{ path: path.join(root, 'http-waiting.bin') }],
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['6666666666666666']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '6666666666666666',
+      success: false,
+      stopped: false,
+    });
+    expect(result.results[0].error).toContain('仅 BT 任务支持停止做种');
+    expect(fake.forcePause).not.toHaveBeenCalled();
+  });
+
+  it('等待中的 BT 任务停止做种会执行暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '4444444444444444',
+          status: 'waiting',
+          infoHash: 'abcdef',
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['4444444444444444']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '4444444444444444',
+      success: true,
+      stopped: true,
+    });
+    expect(fake.forcePause).toHaveBeenCalledWith('4444444444444444');
+  });
+
+  it('重复停止已暂停做种任务不产生错误或重复暂停', async () => {
+    const fake = createFakeRpc({
+      waiting: [
+        {
+          gid: '3333333333333333',
+          status: 'paused',
+          infoHash: 'abcdef',
+        },
+      ],
+    });
+    const core = createCore(fake.rpc, root);
+
+    const result = await core.stopSeeding(['3333333333333333']);
+
+    expect(result.results[0]).toMatchObject({
+      gid: '3333333333333333',
+      success: true,
+      stopped: false,
+      error: '',
+    });
+    expect(fake.forcePause).not.toHaveBeenCalled();
+
+    // 继续做种走统一恢复路径，暂停任务可正常恢复
+    const resumed = await core.batchResume(['3333333333333333']);
+    expect(resumed.results[0]).toMatchObject({
+      gid: '3333333333333333',
+      success: true,
+    });
+    expect(fake.unpause).toHaveBeenCalledWith('3333333333333333');
   });
 
   it('复用缓存种子重新添加失败任务', async () => {
@@ -420,6 +564,107 @@ describe('batch task actions', () => {
       expect(existsSync(outside)).toBe(true);
     } finally {
       await fs.rm(outside, { force: true });
+    }
+  });
+
+  it('回收站模式删除任务文件时移动到带任务标识的子目录并跳过目录外文件', async () => {
+    const inside = path.join(root, 'a.txt');
+    const outsideRoot = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-trash-outside-')),
+    );
+    const outside = path.join(outsideRoot, 'outside.txt');
+    const trashRoot = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-trash-')),
+    );
+    await fs.writeFile(inside, 'inside');
+    await fs.writeFile(outside, 'outside');
+
+    try {
+      const fake = createFakeRpc({
+        stopped: [
+          {
+            gid: '1111111111111111',
+            status: 'complete',
+            dir: root,
+            files: [{ path: inside }, { path: outside }],
+          },
+        ],
+      });
+      const core = new Aria2DownloadCore({
+        rpc: fake.rpc,
+        policy: { defaultDir: root, allowedDirs: [root] },
+        allowedSchemes: ['http', 'https', 'magnet'],
+        maxTasksPerAdd: 10,
+        fileDeletion: { mode: 'trash', trashDir: trashRoot },
+      });
+
+      const result = await core.deleteFiles({
+        gids: ['1111111111111111'],
+        deleteFiles: true,
+      });
+
+      expect(result).toMatchObject({
+        successCount: 1,
+        failedCount: 0,
+        deletedFileCount: 1,
+      });
+      expect(existsSync(inside)).toBe(false);
+      expect(existsSync(outside)).toBe(true);
+      const folders = await fs.readdir(trashRoot);
+      expect(folders).toHaveLength(1);
+      expect(existsSync(path.join(trashRoot, folders[0], 'a.txt'))).toBe(true);
+    } finally {
+      await fs.rm(outsideRoot, { recursive: true, force: true });
+      await fs.rm(trashRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('批量删除部分任务目录越界时仅失败该项', async () => {
+    const good = path.join(root, 'good.txt');
+    await fs.writeFile(good, 'good');
+    const outsideDir = await fs.realpath(
+      await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-outside-')),
+    );
+
+    try {
+      const fake = createFakeRpc({
+        stopped: [
+          {
+            gid: '1111111111111111',
+            status: 'complete',
+            dir: root,
+            files: [{ path: good }],
+          },
+          {
+            gid: '2222222222222222',
+            status: 'complete',
+            dir: outsideDir,
+            files: [],
+          },
+        ],
+      });
+      const core = createCore(fake.rpc, root);
+
+      const result = await core.deleteFiles({
+        gids: ['1111111111111111', '2222222222222222'],
+        deleteFiles: true,
+      });
+
+      expect(result.successCount).toBe(1);
+      expect(result.failedCount).toBe(1);
+      expect(result.results[0]).toMatchObject({
+        gid: '1111111111111111',
+        success: true,
+      });
+      expect(result.results[1]).toMatchObject({
+        gid: '2222222222222222',
+        success: false,
+      });
+      expect(result.results[1].error).toContain('不在允许范围');
+      expect(existsSync(good)).toBe(false);
+      expect(existsSync(outsideDir)).toBe(true);
+    } finally {
+      await fs.rm(outsideDir, { recursive: true, force: true });
     }
   });
 

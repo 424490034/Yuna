@@ -51,6 +51,11 @@ const buildStatus = (): NativeHostStatus => ({
     },
   ],
   extensionIds: { chrome: ['a'.repeat(32)], edge: [], firefox: [] },
+  fixedExtensionIds: {
+    chrome: EXT_ID,
+    edge: EXT_ID,
+    firefox: 'download-bridge@yuna.local',
+  },
   warnings: [],
 });
 
@@ -71,6 +76,11 @@ describe('AppImage 原生主机状态提示', () => {
       repoRoot: REPO_ROOT,
       env: { APPIMAGE: APPIMAGE_PATH },
       execPath: OLD_RUNTIME,
+      extensionIdentity: {
+        chrome: EXT_ID,
+        edge: EXT_ID,
+        firefox: 'download-bridge@yuna.local',
+      },
       permissions: {
         chmod: async () => undefined,
         mode: () => 0o755,

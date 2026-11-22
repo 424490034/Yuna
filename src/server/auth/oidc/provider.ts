@@ -1,94 +1,39 @@
 import { createHash } from 'node:crypto';
-import { readClaimString, readClaimStringArray } from '../claims';
-import type { OidcConfig } from '../config';
-import type { IdentityProvider } from '../principal';
-import { createLoginStateStore, type LoginStateStore } from '../session/loginState';
+import { createLoginStateStore } from '../session/loginState';
 import {
   createDiscoveryCache,
   createFetchJson,
   OidcError,
   type DiscoveryCache,
-  type FetchJson,
   type OidcDiscovery,
 } from './discovery';
+import { buildIdentity, buildIdentityFromUserInfo } from './identity';
 import { verifyIdToken, type IdTokenClaims } from './idToken';
 import { createJwksCache, type JwksCache } from './jwks';
+import {
+  exchangeAuthorizationCode,
+  exchangeRefreshToken,
+  revokeRefreshToken,
+  type OidcHttpRequest,
+} from './tokenExchange';
+import { createOidcFetch, toOidcTlsOptions as buildTlsOptions } from './tlsFetch';
+import { createUserInfoFetcher } from './userInfo';
+import type {
+  CreateOidcProviderOptions,
+  OidcAuthorizationRequest,
+  OidcCallbackResult,
+  OidcProvider,
+  OidcRefreshResult,
+} from './types';
 
-/** OIDC 登录身份 */
-export interface OidcIdentity {
-  /** 身份提供方 */
-  provider: IdentityProvider;
-  /** 外部主体 */
-  subject: string;
-  /** 登录名 */
-  username: string;
-  /** 展示名 */
-  displayName: string;
-  /** 邮箱 */
-  email: string;
-  /** 分组 */
-  groups: string[];
-}
-
-/** 授权请求结果 */
-export interface OidcAuthorizationRequest {
-  /** 跳转地址 */
-  url: string;
-  /** 防伪状态 */
-  state: string;
-  /** 随机数 */
-  nonce: string;
-}
-
-/** 回调结果 */
-export interface OidcCallbackResult {
-  /** 登录身份 */
-  identity: OidcIdentity;
-  /** ID Token，用于登出提示 */
-  idToken: string;
-  /** 登录后返回路径 */
-  returnTo: string;
-}
-
-/** 令牌端点响应 */
-interface TokenResponse {
-  /** 访问令牌 */
-  accessToken: string;
-  /** ID Token */
-  idToken: string;
-}
-
-/** OIDC 提供方 */
-export interface OidcProvider {
-  /** 创建授权请求 */
-  authorizationRequest(input: {
-    returnTo?: string;
-  }): Promise<OidcAuthorizationRequest>;
-  /** 处理回调 */
-  handleCallback(input: {
-    code?: string;
-    state?: string;
-    error?: string;
-  }): Promise<OidcCallbackResult>;
-  /** 生成登出地址 */
-  logoutUrl(idToken: string): Promise<string>;
-  /** 获取发现文档 */
-  discovery(): Promise<OidcDiscovery>;
-}
-
-/** 创建 OIDC 提供方选项 */
-export interface CreateOidcProviderOptions {
-  /** OIDC 配置 */
-  config: OidcConfig;
-  /** fetch 实现 */
-  fetchImpl?: typeof fetch;
-  /** 时间源 */
-  now?: () => number;
-  /** 登录状态存储 */
-  loginStates?: LoginStateStore;
-  /** JSON 拉取函数 */
-  fetchJson?: FetchJson;
-}
+export type { OidcIdentity } from './identity';
+export type {
+  CreateOidcProviderOptions,
+  OidcAuthorizationRequest,
+  OidcCallbackResult,
+  OidcProvider,
+  OidcRefreshResult,
+} from './types';
 
 /**
  * 生成 PKCE 校验码
@@ -98,36 +43,7 @@ export interface CreateOidcProviderOptions {
 export const createCodeChallenge = (verifier: string): string =>
   createHash('sha256').update(verifier, 'utf8').digest('base64url');
 
-/**
- * 解析令牌响应
- * @param raw 原始响应
- * @returns 令牌
- */
-const parseTokenResponse = (raw: unknown): TokenResponse => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new OidcError('OIDC_TOKEN_INVALID', 'OIDC 令牌响应格式非法');
-  }
-  const record = raw as Record<string, unknown>;
-  const accessToken =
-    typeof record.access_token === 'string' ? record.access_token : '';
-  const idToken = typeof record.id_token === 'string' ? record.id_token : '';
-  if (!idToken) {
-    throw new OidcError('OIDC_TOKEN_INVALID', 'OIDC 令牌响应缺少 ID Token');
-  }
-  return { accessToken, idToken };
-};
-
-/**
- * 读取用户信息响应
- * @param raw 原始响应
- * @returns 声明集合
- */
-const parseUserInfo = (raw: unknown): Record<string, unknown> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {};
-  }
-  return raw as Record<string, unknown>;
-};
+export { toOidcTlsOptions } from './tlsFetch';
 
 /**
  * 创建 OIDC 提供方
@@ -139,7 +55,10 @@ export const createOidcProvider = (
 ): OidcProvider => {
   const config = options.config;
   const now = options.now ?? Date.now;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const tlsOptions = options.fetchImpl ? null : buildTlsOptions(config);
+  const fetchImpl =
+    options.fetchImpl ??
+    (tlsOptions ? createOidcFetch(tlsOptions) : fetch);
   const fetchJson = options.fetchJson ?? createFetchJson(fetchImpl, config.timeoutMs);
   const loginStates = options.loginStates ?? createLoginStateStore(now);
   const discoveryCache: DiscoveryCache = createDiscoveryCache({
@@ -151,10 +70,7 @@ export const createOidcProvider = (
   let jwksUri = '';
 
   /** 带超时的请求 */
-  const request = async (
-    url: string,
-    init: RequestInit,
-  ): Promise<Response> => {
+  const request: OidcHttpRequest = async (url, init) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.timeoutMs);
     timer.unref?.();
@@ -179,91 +95,28 @@ export const createOidcProvider = (
     return jwksCache;
   };
 
-  /** 交换授权码 */
-  const exchangeCode = async (
-    code: string,
-    redirectUri: string,
-    codeVerifier: string,
-    document: OidcDiscovery,
-  ): Promise<TokenResponse> => {
-    const body = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      client_id: config.clientId,
-      code_verifier: codeVerifier,
-    });
-    if (config.clientSecret) {
-      body.set('client_secret', config.clientSecret);
-    }
-    const response = await request(document.tokenEndpoint, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/x-www-form-urlencoded',
-        accept: 'application/json',
-      },
-      body: body.toString(),
-    });
-    if (!response.ok) {
-      throw new OidcError(
-        'OIDC_TOKEN_HTTP_ERROR',
-        `OIDC 令牌交换失败：HTTP ${response.status}`,
-      );
-    }
-    return parseTokenResponse(await response.json());
-  };
-
   /** 拉取用户信息 */
-  const fetchUserInfo = async (
-    accessToken: string,
+  const fetchUserInfo = createUserInfoFetcher(request);
+
+  /** 校验 ID Token */
+  const verifyToken = async (
+    token: string,
     document: OidcDiscovery,
-  ): Promise<Record<string, unknown>> => {
-    if (!accessToken || !document.userinfoEndpoint) {
-      return {};
-    }
-    try {
-      const response = await request(document.userinfoEndpoint, {
-        method: 'GET',
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          accept: 'application/json',
-        },
-      });
-      if (!response.ok) {
-        return {};
-      }
-      return parseUserInfo(await response.json());
-    } catch {
-      return {};
-    }
+    nonce?: string,
+  ): Promise<IdTokenClaims> => {
+    const verified = await verifyIdToken({
+      token,
+      getKey: (kid, alg) => ensureJwks(document).get(kid, alg),
+      issuer: config.issuer,
+      clientId: config.clientId,
+      nonce,
+      now: now(),
+      clockSkewMs: config.clockSkewMs,
+    });
+    return verified.claims;
   };
 
-  /** 构建身份 */
-  const buildIdentity = (
-    claims: IdTokenClaims,
-    userInfo: Record<string, unknown>,
-  ): OidcIdentity => {
-    const merged: Record<string, unknown> = { ...userInfo, ...claims };
-    if (
-      userInfo.sub !== undefined &&
-      typeof userInfo.sub === 'string' &&
-      userInfo.sub !== claims.sub
-    ) {
-      throw new OidcError('OIDC_USERINFO_SUBJECT', '用户信息主体不匹配');
-    }
-    const username =
-      readClaimString(merged, config.usernameClaim) ||
-      readClaimString(merged, 'email') ||
-      claims.sub;
-    return {
-      provider: 'oidc',
-      subject: claims.sub,
-      username,
-      displayName: readClaimString(merged, config.displayNameClaim) || username,
-      email: readClaimString(merged, config.emailClaim),
-      groups: readClaimStringArray(merged, config.roleClaim),
-    };
-  };
+  const exchangeContext = { config, now, request };
 
   return {
     async authorizationRequest(input: {
@@ -304,27 +157,69 @@ export const createOidcProvider = (
         throw new OidcError('OIDC_CODE_MISSING', 'OIDC 回调缺少授权码');
       }
       const document = await discoveryCache.get();
-      const tokens = await exchangeCode(
-        input.code,
-        state.redirectUri,
-        state.codeVerifier,
-        document,
-      );
-      const verified = await verifyIdToken({
-        token: tokens.idToken,
-        getKey: (kid, alg) => ensureJwks(document).get(kid, alg),
-        issuer: config.issuer,
-        clientId: config.clientId,
-        nonce: state.nonce,
-        now: now(),
-        clockSkewMs: config.clockSkewMs,
+      const tokens = await exchangeAuthorizationCode(exchangeContext, {
+        code: input.code,
+        redirectUri: state.redirectUri,
+        codeVerifier: state.codeVerifier,
+        tokenEndpoint: document.tokenEndpoint,
       });
-      const userInfo = await fetchUserInfo(tokens.accessToken, document);
+      const claims = await verifyToken(tokens.idToken, document, state.nonce);
+      const userInfo = await fetchUserInfo(tokens.accessToken, document.userinfoEndpoint);
       return {
-        identity: buildIdentity(verified.claims, userInfo),
+        identity: buildIdentity(config, claims, userInfo),
         idToken: tokens.idToken,
+        refreshToken: tokens.refreshToken,
+        accessTokenExpiresAt:
+          tokens.expiresIn > 0 ? now() + tokens.expiresIn * 1000 : 0,
         returnTo: state.returnTo,
       };
+    },
+    async refresh(input: {
+      refreshToken: string;
+      idToken?: string;
+    }): Promise<OidcRefreshResult> {
+      if (!input.refreshToken) {
+        throw new OidcError('OIDC_REFRESH_TOKEN_MISSING', 'OIDC 缺少刷新令牌');
+      }
+      const document = await discoveryCache.get();
+      const tokens = await exchangeRefreshToken(exchangeContext, {
+        refreshToken: input.refreshToken,
+        tokenEndpoint: document.tokenEndpoint,
+      });
+      const userInfo = await fetchUserInfo(tokens.accessToken, document.userinfoEndpoint);
+      const identity = tokens.idToken
+        ? buildIdentity(
+            config,
+            await verifyToken(tokens.idToken, document),
+            userInfo,
+          )
+        : buildIdentityFromUserInfo(config, userInfo);
+      return {
+        identity,
+        idToken: tokens.idToken || input.idToken || '',
+        refreshToken: tokens.refreshToken || input.refreshToken,
+        accessToken: tokens.accessToken,
+        accessTokenExpiresAt:
+          tokens.expiresIn > 0 ? now() + tokens.expiresIn * 1000 : 0,
+      };
+    },
+    async revoke(refreshToken: string): Promise<boolean> {
+      if (!refreshToken) {
+        return false;
+      }
+      const document = await discoveryCache.get();
+      if (!document.revocationEndpoint) {
+        return false;
+      }
+      try {
+        await revokeRefreshToken(exchangeContext, {
+          refreshToken,
+          revocationEndpoint: document.revocationEndpoint,
+        });
+        return true;
+      } catch {
+        return false;
+      }
     },
     async logoutUrl(idToken: string): Promise<string> {
       const document = await discoveryCache.get();

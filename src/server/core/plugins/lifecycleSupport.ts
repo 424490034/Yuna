@@ -8,14 +8,32 @@ import type {
   PluginConsentPreview,
   PluginGrantsMap,
 } from '../../../main/utils/downloadPlugins/types';
+import { OPERATOR_PRINCIPAL_ID } from '../../auth/principal';
 import { PluginError } from './errors';
 import type { PluginLifecycleContext } from './lifecycleContext';
 import { readHeadlessPluginPackage } from './package';
 import type {
   HeadlessPluginManifest,
   PluginInstallOptions,
+  PluginInstallOwner,
   PluginInstallRecord,
 } from './types';
+
+/** 默认归属租户标识 */
+const DEFAULT_TENANT_ID = 'default';
+
+/**
+ * 归一化安装归属，缺失归属按内置操作员处理
+ * @param owner 归属输入
+ * @returns 归属身份与租户
+ */
+export const resolvePluginOwner = (owner?: {
+  id?: string;
+  tenantId?: string;
+}): PluginInstallOwner => ({
+  id: owner?.id?.trim() || OPERATOR_PRINCIPAL_ID,
+  tenantId: owner?.tenantId?.trim() || DEFAULT_TENANT_ID,
+});
 
 /**
  * 构造权限确认预览
@@ -76,37 +94,56 @@ export const safeBuildConsent = (
 
 /**
  * 构造安装记录
- * @param manifest 插件清单
- * @param source 包信息
- * @param grants 授予记录
- * @param timestamp 时间戳
+ * @param input 记录输入
  * @returns 安装记录
  */
-export const buildRecord = (
-  manifest: HeadlessPluginManifest,
+export const buildRecord = (input: {
+  /** 插件清单 */
+  manifest: HeadlessPluginManifest;
+  /** 包信息 */
   source: {
+    /** 来源类型 */
     sourceType: PluginInstallRecord['sourceType'];
+    /** 原始来源路径 */
     sourcePath: string;
+    /** 安装目录 */
     packageDir: string;
+    /** 包摘要 */
     digest: string;
+    /** 签名状态 */
     signatureStatus: PluginInstallRecord['signatureStatus'];
+    /** 签名密钥标识 */
     signatureKeyId?: string;
-  },
-  grants: PluginGrantsMap,
-  timestamp: number,
-): PluginInstallRecord => ({
-  id: manifest.id,
-  version: manifest.version,
-  sourceType: source.sourceType,
-  sourcePath: source.sourcePath,
-  packageDir: source.packageDir,
-  digest: source.digest,
-  signatureStatus: source.signatureStatus,
-  signatureKeyId: source.signatureKeyId,
-  installedAt: timestamp,
-  updatedAt: timestamp,
-  grants,
-});
+  };
+  /** 授予记录 */
+  grants: PluginGrantsMap;
+  /** 时间戳 */
+  timestamp: number;
+  /** 安装归属 */
+  owner?: {
+    /** 归属身份标识 */
+    id?: string;
+    /** 归属租户标识 */
+    tenantId?: string;
+  };
+}): PluginInstallRecord => {
+  const owner = resolvePluginOwner(input.owner);
+  return {
+    id: input.manifest.id,
+    version: input.manifest.version,
+    sourceType: input.source.sourceType,
+    sourcePath: input.source.sourcePath,
+    packageDir: input.source.packageDir,
+    digest: input.source.digest,
+    signatureStatus: input.source.signatureStatus,
+    signatureKeyId: input.source.signatureKeyId,
+    ownerId: owner.id,
+    tenantId: owner.tenantId,
+    installedAt: input.timestamp,
+    updatedAt: input.timestamp,
+    grants: input.grants,
+  };
+};
 
 /**
  * 确认权限
