@@ -13,4 +13,3 @@ describe('whatsapp-login 模块加载', () => {
     expect(typeof whatsAppLoginManager.stop).toBe('function');
   });
 });
-
