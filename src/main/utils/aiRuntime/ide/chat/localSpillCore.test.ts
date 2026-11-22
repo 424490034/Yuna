@@ -14,6 +14,7 @@ import {
   spillFileName,
   spillIdOfFileName,
   spillUrl,
+  spillUrlIds,
 } from './localSpillCore';
 
 describe('localSpillCore 地址与文件名', () => {
@@ -39,6 +40,24 @@ describe('localSpillCore 地址与文件名', () => {
     expect(spillIdOfFileName('5.log')).toBe(5);
     expect(spillIdOfFileName('5.txt')).toBeUndefined();
     expect(spillIdOfFileName('../5.log')).toBeUndefined();
+  });
+
+  it('spillUrlIds 收集自由文本中的溢出编号并去重排序', () => {
+    expect(spillUrlIds('见 local://7.log 与 local://3.log，重复 local://7.log')).toEqual([3, 7]);
+    expect(spillUrlIds('local://7.log:raw:1-30')).toEqual([7]);
+    expect(spillUrlIds('没有引用')).toEqual([]);
+  });
+
+  it('spillUrlIds 不把更长文件名或越界编号当作溢出', () => {
+    expect(spillUrlIds('local://7.logx')).toEqual([]);
+    expect(spillUrlIds('local://7.log.json')).toEqual([]);
+    expect(spillUrlIds('local://7.log-1')).toEqual([]);
+    expect(spillUrlIds('local://99999999999999999999.log')).toEqual([]);
+  });
+
+  it('越界编号的地址与文件名均不被识别', () => {
+    expect(parseSpillUrl('local://99999999999999999999.log')).toBeUndefined();
+    expect(spillIdOfFileName('99999999999999999999.log')).toBeUndefined();
   });
 });
 

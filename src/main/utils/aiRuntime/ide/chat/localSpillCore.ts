@@ -17,8 +17,17 @@ export const LOCAL_SPILL_SUFFIX = '.log';
 /** 尾部 `local://N.log`（可带行选择器：`local://7.log:raw:1-30`） */
 const LEADING_SPILL_RE = /^local:\/\/(\d+)\.log(?=$|:)/i;
 
+/** 自由文本中所有 `local://N.log`（编号不得并入更长文件名） */
+const EMBEDDED_SPILL_RE = /local:\/\/(\d+)\.log(?![\w.-])/gi;
+
 /** 根内溢出文件名形状 `<N>.log` */
 const SPILL_FILE_NAME_RE = /^(\d+)\.log$/;
+
+/** 编号文本转安全整数（越界返回 undefined） */
+function safeId(text: string): number | undefined {
+  const id = Number(text);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
 
 /**
  * 溢出编号对应的 local:// 地址。
@@ -36,7 +45,26 @@ export function spillUrl(id: number | string): string {
  */
 export function parseSpillUrl(text: string): number | undefined {
   const matched = LEADING_SPILL_RE.exec(text.trim());
-  return matched ? Number(matched[1]) : undefined;
+  return matched ? safeId(matched[1] as string) : undefined;
+}
+
+/**
+ * 自由文本中出现的全部溢出编号（去重升序）。
+ * @param text 待扫描文本
+ * @returns 溢出编号列表；无命中为空数组
+ */
+export function spillUrlIds(text: string): number[] {
+  if (!text.includes(LOCAL_SPILL_URL_PREFIX)) {
+    return [];
+  }
+  const ids = new Set<number>();
+  for (const matched of text.matchAll(EMBEDDED_SPILL_RE)) {
+    const id = safeId(matched[1] as string);
+    if (id !== undefined) {
+      ids.add(id);
+    }
+  }
+  return [...ids].sort((left, right) => left - right);
 }
 
 /**

@@ -6,6 +6,10 @@
  * `select(.field == "x")`（含 ==/!=/</>/<=/>= 与裸字段真值判定）。
  * 不支持的语法一律抛 {@link JsonQueryError}（调用方转成 error 文本），绝不静默返回空。
  */
+import { assertBoundedJsonSize, BoundedJsonReadError } from '../../../../boundedJson';
+
+/** JSON 查询源文本字节上限（超出直接拒绝，避免一次性解析超大文件） */
+export const JSON_QUERY_MAX_SOURCE_BYTES = 16 * 1024 * 1024;
 
 /** JSON 值（查询子集只处理 JSON 数据模型内的值） */
 export type JsonValue =
@@ -527,6 +531,17 @@ function evaluateCondition(condition: SelectCondition, value: JsonValue): boolea
  */
 export function parseJsonDocuments(text: string, filePath: string): JsonValue[] {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  try {
+    assertBoundedJsonSize(source, JSON_QUERY_MAX_SOURCE_BYTES);
+  } catch (error) {
+    if (error instanceof BoundedJsonReadError) {
+      throw new JsonQueryError(
+        `error: ${filePath} is too large for JSON query (limit ${JSON_QUERY_MAX_SOURCE_BYTES} bytes); ` +
+          'narrow the file or query a smaller document',
+      );
+    }
+    throw error;
+  }
   if (/\.(?:jsonl|ndjson)(?:[.~][^/\\]*)?$/i.test(filePath)) {
     const documents: JsonValue[] = [];
     const lines = source.split(/\r?\n/);
