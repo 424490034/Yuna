@@ -2,6 +2,7 @@
 // info 错误消息与 data 都做凭据脱敏，避免进入日志或 UI
 
 import { isRecord, type JsonRpcError, type McpHostErrorLike } from './contract';
+import { classifyMcpTransportFailure, type McpTransportFailureKind } from '../mcpTransportFailureCore';
 
 // info 传输类型
 export type MCPTransportKind = 'http' | 'stdio' | 'unknown';
@@ -127,6 +128,80 @@ export function normalizeMCPTransportError(
     failure: 'unknown',
     message,
     retryable: true,
+    cause: error,
+  });
+}
+
+// info 解析 JSON-RPC 错误对象；非法结构返回 undefined
+export function jsonRpcErrorOf(value: unknown): JsonRpcError | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.code !== 'number' || typeof value.message !== 'string') return undefined;
+  return { code: value.code, message: value.message, data: value.data };
+}
+
+// info 传输失败类别映射到 host 的稳定失败分类
+function hostFailureOf(kind: McpTransportFailureKind): MCPFailureClass {
+  switch (kind) {
+    case 'connect':
+      return 'connect';
+    case 'reset':
+      return 'reset';
+    case 'eof':
+      return 'eof';
+    case 'timeout':
+      return 'timeout';
+    case 'aborted':
+      return 'closed';
+    case 'http-status':
+      return 'http_status';
+    default:
+      return 'unknown';
+  }
+}
+
+// info 用既有失败分类核心归一化任意异常，保留可重试性与错误码
+export function classifyTransportError(
+  error: unknown,
+  context: { transport: MCPTransportKind; stage: MCPFailureStage },
+): MCPTransportError {
+  if (error instanceof MCPTransportError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  // info 解码失败意味着响应已到达但格式非法，不允许自动重放
+  if (context.stage === 'decode' || error instanceof SyntaxError) {
+    return new MCPTransportError({
+      transport: context.transport,
+      stage: 'decode',
+      failure: 'malformed_response',
+      message,
+      retryable: false,
+      cause: error,
+    });
+  }
+  const info = classifyMcpTransportFailure(error, context.stage === 'connect' ? 'connect' : 'send');
+  return new MCPTransportError({
+    transport: context.transport,
+    stage: context.stage,
+    failure: hostFailureOf(info.kind),
+    message,
+    retryable: info.retryable,
+    code: info.code,
+    cause: error,
+  });
+}
+
+// info 标记为不可重试：请求已被服务端接收后失败，自动重放可能重复执行
+export function nonRetryableMCPTransportError(error: MCPTransportError): MCPTransportError {
+  if (!error.retryable) return error;
+  return new MCPTransportError({
+    transport: error.transport,
+    stage: error.stage,
+    failure: error.failure,
+    message: error.message,
+    retryable: false,
+    code: error.code,
+    data: error.data,
+    traceId: error.traceId,
+    rpc: error.rpc,
     cause: error,
   });
 }

@@ -47,6 +47,35 @@ export interface McpPeerRequestOptions {
   signal?: AbortSignal;
   // info 接收每次 `notifications/progress` 的 params（去掉 token）
   onProgress?: (progress: Record<string, unknown>) => void;
+  // info 请求写出后回调分配到的 id（订阅通知靠它路由）
+  onRequestId?: (id: string | number) => void;
+}
+
+// info host 可直接驱动的上游：stdio 子进程、Streamable HTTP、旧版 HTTP+SSE
+// info 统一用 MCP JSON-RPC 语义回答；连接建立方式由各自实现承担
+export interface McpUpstream {
+  // info stdio 子进程 pid；远程上游为空
+  readonly pid: number | undefined;
+  // info 是否可用
+  readonly connected: boolean;
+  // info 上游消失时 resolve，不 reject
+  readonly exited: Promise<McpUpstreamExit>;
+  // info legacy server 请求（ping / roots/list）
+  onRequest?: (method: string, params: unknown) => Promise<unknown>;
+  // info 非 progress 通知
+  onNotification?: (method: string, params: unknown) => void;
+  // info legacy 协商出的协议版本；远程 Streamable HTTP 需要回显
+  setProtocolVersion?(version: string): void;
+  // info 发送请求
+  request(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: McpPeerRequestOptions,
+  ): Promise<Record<string, unknown>>;
+  // info 发送通知
+  notify(method: string, params?: Record<string, unknown>): void | Promise<void>;
+  // info 关闭上游
+  close(): Promise<void>;
 }
 
 // info 一个打开的订阅
