@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { SessionWorktree, WorktreeBackend } from './backend';
 import { isGitRepository, resolveGitCommonDir, runGit } from './worktreeGit';
 import { captureRepoDeltaPatch, captureWorktreeBaseline, discoverNestedRepos, type WorktreeBaseline } from './worktreeBaseline';
 import { applyNestedPatchesToRoot, collectNestedPatches, type NestedRepoPatch } from './worktreeNestedRepo';
@@ -26,6 +27,8 @@ export interface GitWorktreeRunnerOptions {
   cleanupOnSuccess?: boolean;
   /** 保留目录根（缺省主工作区同级 `.yuna-worktrees`） */
   baseDir?: string;
+  /** 工作树后端；缺省沿用内置 git 命令流程 */
+  backend?: WorktreeBackend;
 }
 
 /** 准备结果 */
@@ -83,6 +86,17 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
   const baseDir = options.baseDir ?? resolveWorktreeBaseDir(mainRoot);
   // 隔离基线（prepare 成功时记录，finalize 消费）
   let baseline: WorktreeBaseline | undefined;
+  // 后端创建的工作树（仅注入后端时使用）
+  let session: SessionWorktree | undefined;
+
+  /**
+   * 生成任务隔离分支名
+   *
+   * @param taskId 任务标识
+   * @returns 分支名
+   */
+  const branchName = (taskId: string): string =>
+    `yuna/${sanitize(taskId)}-${shortHash(taskId)}`;
 
   /**
    * 收集自身仓库公共 git 目录集合（隔离目录与主工作区）
@@ -122,10 +136,22 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
       if (!(await isGitRepository(mainRoot))) {
         return { ok: false, reason: 'not-git-repo' };
       }
-      const dir = path.join(baseDir, `${sanitize(taskId)}-${shortHash(taskId)}`);
+      // 缺省目录（内置 git 流程）或后端返回的工作树目录
+      let dir = path.join(baseDir, `${sanitize(taskId)}-${shortHash(taskId)}`);
       try {
         await fs.mkdir(baseDir, { recursive: true });
-        await runGit(mainRoot, ['worktree', 'add', '--detach', dir, 'HEAD']);
+        if (options.backend) {
+          // info 后端创建：将分支与工作树交给后端，失败不降级为伪隔离
+          session = await options.backend.create({
+            branch: branchName(taskId),
+            sourceCwd: mainRoot,
+            baseCommit: (await runGit(mainRoot, ['rev-parse', 'HEAD'])).trim(),
+            keptChanges: true,
+          });
+          dir = session.path;
+        } else {
+          await runGit(mainRoot, ['worktree', 'add', '--detach', dir, 'HEAD']);
+        }
         // info 隔离创建即记录基线：HEAD 快照 + 隔离内嵌套仓，收尾按基线判定会话变更
         baseline = await captureWorktreeBaseline({ isolationDir: dir, ownCommonDirs: await collectOwnCommonDirs(dir) });
         return { ok: true, dir };
@@ -138,7 +164,7 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
     },
 
     async finalize(input) {
-      const branch = `yuna/${sanitize(input.taskId)}-${shortHash(input.taskId)}`;
+      const branch = session?.branch ?? branchName(input.taskId);
       const dirExists = await fs
         .access(input.dir)
         .then(() => true)
@@ -154,7 +180,8 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
       try {
         if (!input.success) {
           // info 失败/中断：清理隔离工作树，不残留供后续清扫
-          await removeWorktree(input.dir);
+          if (session && options.backend) await options.backend.remove(session, false);
+          else await removeWorktree(input.dir);
           return {
             ok: true,
             message: `子任务失败，已清理隔离工作树：${input.dir}`,
@@ -193,7 +220,8 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
           taskId: input.taskId,
         });
         if (cleanupOnSuccess) {
-          await removeWorktree(input.dir);
+          if (session && options.backend) await options.backend.remove(session, branchCreated);
+          else await removeWorktree(input.dir);
         }
         return {
           ok: true,
@@ -234,7 +262,8 @@ export function createGitWorktreeRunner(options: GitWorktreeRunnerOptions): GitW
     if (mode !== 'branch' || !context.hasRootChanges) {
       return false;
     }
-    await runGit(input.dir, ['checkout', '-b', context.branch]);
+    // info 后端创建时已在隔离分支上，无需重复建分支
+    if (!session) await runGit(input.dir, ['checkout', '-b', context.branch]);
     // info 根仓采集已把全部改动入索引，仅存在未提交改动时补一次提交
     const staged = (await runGit(input.dir, ['diff', '--cached', '--shortstat'])).trim();
     if (staged) {
