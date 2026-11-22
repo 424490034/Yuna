@@ -10,14 +10,17 @@ import * as path from 'node:path';
 import {
   clearIdeUsageStore,
   flushIdeUsageJournal,
+  flushIdeUsageStore,
   overrideUsageSettingReaderForTest,
   readIdeUsageJournalAggregate,
+  readUsageStatsRange,
   recordUsageEvent,
 } from '../usageStatsService';
 import {
   USAGE_JOURNAL_FILE_NAME,
   clearUsageJournal,
 } from '../../stats/usageJournalService';
+import { acquireStatsStoreLock } from '../../stats/statsStoreLock';
 import { formatLocalDayKey } from '../../../../../../shared/ide/usagePeriod';
 
 /** 临时数据目录 */
@@ -99,5 +102,23 @@ describe('用量账本接入', () => {
     overrideUsageSettingReaderForTest(() => ({ enabled: true, dataDir: '' }));
     await expect(readIdeUsageJournalAggregate()).resolves.toBeNull();
     overrideUsageSettingReaderForTest(() => ({ enabled: true, dataDir: tempDir }));
+  });
+
+  it('账本写入锁被占用时，范围与账本读取仍返回已提交数据', async () => {
+    const at = Date.now();
+    recordUsageEvent({ at, modelId: 'tiny-model', input: 12, purpose: 'title' });
+    await flushIdeUsageJournal();
+    flushIdeUsageStore();
+    const held = await acquireStatsStoreLock(journalFile);
+    try {
+      // info 读路径不取写锁：范围事实与 side channel 仍可读出已提交记录
+      const range = readUsageStatsRange(at, at);
+      expect(range.facts.requests).toBe(1);
+      expect(range.sideChannels.map((row) => row.category)).toEqual(['title']);
+      const aggregate = await readIdeUsageJournalAggregate();
+      expect(aggregate?.total.requests).toBe(1);
+    } finally {
+      await held.release();
+    }
   });
 });

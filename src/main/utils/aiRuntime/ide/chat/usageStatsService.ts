@@ -43,7 +43,11 @@ import {
   usageJournalFileOf,
 } from '../stats/usageJournalService';
 import type { UsageJournalRecord } from '../stats/usageJournalCore';
-import type { UsageJournalAggregate } from '../stats/usageJournalAggregate';
+import {
+  aggregateSideChannels,
+  type UsageJournalAggregate,
+  type UsageJournalSideChannelRow,
+} from '../stats/usageJournalAggregate';
 // info 逐轮上下文/缓存指标：与压缩侧共用同一构造与聚合口径（回读不重算）
 import {
   aggregateTurnContextMetrics,
@@ -629,19 +633,32 @@ export function recordSideCallFailure(input: SideCallFailureInput): void {
 }
 
 /**
- * 范围用量读取（小时 rollup + 脏小时回扫）。
+ * 范围用量读取结果（小时 rollup 范围事实 + side channel 归属）
+ */
+export interface UsageStatsRangeRead extends UsageRangeRead {
+  /** 区间内 side channel 归属（会话轮次不入列） */
+  sideChannels: UsageJournalSideChannelRow[];
+}
+
+/**
+ * 范围用量读取（小时 rollup + 脏小时回扫；附带区间 side channel 归属）。
  * @param fromMs 范围起点（含）
  * @param toMs 范围终点（含）
- * @returns 范围事实、派生指标与精确性
+ * @returns 范围事实、派生指标、精确性与 side channel 归属
  */
-export function readUsageStatsRange(fromMs: number, toMs: number): UsageRangeRead {
+export function readUsageStatsRange(fromMs: number, toMs: number): UsageStatsRangeRead {
   const shape = readUsageSnapshot();
-  return readUsageRange(
+  const range = readUsageRange(
     rollupStateOf(shape),
     shape.tokenEvents.map(toRollupEvent),
     fromMs,
     toMs,
   );
+  // info 复用账本 side channel 归类口径，仅对范围内事件聚合
+  const records = shape.tokenEvents
+    .filter((event) => typeof event.at === 'number' && event.at >= fromMs && event.at <= toMs)
+    .map(toUsageJournalRecord);
+  return { ...range, sideChannels: aggregateSideChannels(records) };
 }
 
 /** 读取 agent 行变更按日统计（热力图数据源；30 天外旧日期淘汰） */
@@ -692,8 +709,8 @@ export function clearIdeUsageStore(): void {
     } catch {
       /* 文件清理失败静默 */
     }
-    // info 账本与用量快照同目录：清空即一并删除（排队删除，避免在途追加残留）
-    void clearUsageJournal(usageJournalFileOf(target.file));
+    // info 账本与用量快照同目录：清空即一并删除（排队删除，避免在途追加残留；锁超时静默）
+    void clearUsageJournal(usageJournalFileOf(target.file)).catch(() => undefined);
   }
 }
 

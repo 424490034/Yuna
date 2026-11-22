@@ -512,6 +512,11 @@ import {
   queryCostDashboard,
   stopCostDashboardQuery,
 } from '../../../aiRuntime/ide/stats/statsQueryWorkerClient';
+// info 范围用量查询客户端：缓存/单飞/停止/超时与 side channel 归属统一走 statsQueryCore
+import {
+  queryUsageStatsRange,
+  stopUsageStatsRange,
+} from '../../../aiRuntime/ide/stats/statsRangeClient';
 import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPush';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
@@ -11315,16 +11320,45 @@ async function dispatchChatRpcAction(
       if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
         return { ok: false, error: 'invalid-range' };
       }
-      const range = readUsageStatsRange(fromMs, toMs);
-      return {
-        ok: true,
+      const scope = asString(payload.scope).trim();
+      const outcome = await queryUsageStatsRange({
         fromMs,
         toMs,
-        facts: range.facts,
-        metrics: range.metrics,
-        exact: range.exact,
-        dirtyHours: range.dirtyHoursInRange,
+        ...(scope ? { scope } : {}),
+        refresh: payload.refresh === true,
+        ...(typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
+          ? { timeoutMs: payload.timeoutMs }
+          : {}),
+        version: readUsageStatsVersion(),
+      });
+      if (outcome.result) {
+        return {
+          ok: true,
+          fromMs,
+          toMs,
+          facts: outcome.result.facts,
+          metrics: outcome.result.metrics,
+          exact: outcome.result.exact,
+          dirtyHours: outcome.result.dirtyHoursInRange,
+          sideChannels: outcome.result.sideChannels,
+          cache: outcome.status,
+          stale: outcome.status === 'stale',
+        };
+      }
+      return {
+        ok: false,
+        reason: outcome.status,
+        ...(outcome.error instanceof Error ? { error: outcome.error.message } : {}),
       };
+    }
+    // info 停止范围用量查询（面板关闭/切换区间时释放查询作用域）
+    case 'usageStats:rangeStop': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const scope = asString(payload.scope).trim();
+      if (scope) {
+        stopUsageStatsRange(scope);
+      }
+      return { ok: true };
     }
     // info 消耗统计视图（按全局币种聚合区间费用；只读，不写回用量事件）
     case 'usageStats:costDashboard': {

@@ -13,6 +13,7 @@ import {
   getUsageJournalStore,
   resetUsageJournalStoresForTest,
 } from '../usageJournalStore';
+import { StatsStoreLockTimeoutError, acquireStatsStoreLock } from '../statsStoreLock';
 
 /** 每个用例独立的临时目录与账本文件 */
 let tempDir: string;
@@ -112,5 +113,43 @@ describe('usageJournalStore', () => {
     void store.append({ at: 2, modelId: 'b' });
     await store.flush();
     expect((await store.read()).records).toHaveLength(2);
+  });
+
+  it('两个独立存储实例并发追加由文件锁串行，记录不丢失', async () => {
+    const left = createUsageJournalStore({ file: journalFile });
+    const right = createUsageJournalStore({ file: journalFile });
+    const bulkLeft = Array.from({ length: 20 }, (_, index) => ({
+      at: 1000 + index,
+      modelId: 'left',
+    }));
+    const bulkRight = Array.from({ length: 20 }, (_, index) => ({
+      at: 2000 + index,
+      modelId: 'right',
+    }));
+    await Promise.all([left.appendMany(bulkLeft), right.appendMany(bulkRight)]);
+    const result = await left.read();
+    expect(result.records).toHaveLength(40);
+    expect(result.records.filter((record) => record.modelId === 'left')).toHaveLength(20);
+    expect(result.records.filter((record) => record.modelId === 'right')).toHaveLength(20);
+    expect(result.corruptLines).toBe(0);
+  });
+
+  it('写锁被占用时追加按超时失败，读取仍返回已提交内容', async () => {
+    const store = createUsageJournalStore({
+      file: journalFile,
+      lockTimeoutMs: 30,
+      lockPollMs: 5,
+    });
+    await store.append({ at: 1, modelId: 'committed' });
+    const held = await acquireStatsStoreLock(journalFile);
+    try {
+      const pending = store.append({ at: 2, modelId: 'blocked' });
+      // info 读取路径不等待写锁：仍能读到上一次提交的记录
+      const readable = await store.read();
+      expect(readable.records.map((record) => record.modelId)).toEqual(['committed']);
+      await expect(pending).rejects.toBeInstanceOf(StatsStoreLockTimeoutError);
+    } finally {
+      await held.release();
+    }
   });
 });
