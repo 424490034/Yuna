@@ -106,6 +106,11 @@ export class IrcBus {
     return this.box.unreadCount(agentId);
   }
 
+  // info 取 from 最近一次成功发给 to 的时刻（无投递返回 undefined）
+  lastMessageAt(from: string, to: string): number | undefined {
+    return this.tracker.lastMessageAt(from, to);
+  }
+
   // info 自 sinceTs 起 from 是否成功发给过 to
   sentSince(from: string, to: string, sinceTs: number): boolean {
     return this.tracker.sentSince(from, to, sinceTs);

@@ -334,6 +334,8 @@ import { resolveMemoryBackend } from '../../../aiRuntime/ide/memory/resolveMemor
 import { findMnemopiHitById, listMnemopiIds } from '../../../aiRuntime/ide/memory/mnemopiBackend';
 // info IRC 进程总线 + agent 注册表装配
 import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
+// info 停滞等待者守卫：空闲维护时兜底检查（轮次结束时已即时检查，守卫按对去重）
+import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaitersHost';
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
@@ -735,6 +737,7 @@ import {
   initIdeAsyncJobs,
   requestAsyncResultIdleFlush,
   resetAsyncDeliveryForThread,
+  type BuiltAsyncNotifyMessage,
   type BuiltAsyncResultMessage,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
@@ -4830,7 +4833,7 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
   // info 代次二次校验：投递所属对话代次已变更（用户重写 / 主对话中止 / 线程删除）→
   // info 旧对话的回执不再开新轮（防旧 job 回执影响新对话的模型输出）
   if (
-    entry.kind === 'async_result' &&
+    entry.epochExempt !== true &&
     entry.epoch !== undefined &&
     entry.epoch !== getAsyncDeliveryEpoch(entry.threadId)
   ) {
@@ -4973,6 +4976,38 @@ function persistAsyncResultConsumedMessage(
   });
 }
 
+/**
+ * 异步通知轮内消费落库（仅写历史 + 推事件，不开新轮）：
+ * 运行中轮折入的 notify 命中消息必须进入会话历史，否则重载会话时该通知缺条。
+ */
+function persistAsyncNotifyConsumedMessage(
+  threadId: string,
+  message: BuiltAsyncNotifyMessage,
+): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: message.text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 统一 append 入口：通知消费消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
+  pushIdeChatEvent(readThreadWin(threadId), {
+    type: 'async_job_update',
+    threadId,
+    kind: 'async_notify',
+  });
+}
+
 /** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
 export function persistDeferredAsyncResultAside(
   threadId: string,
@@ -5083,6 +5118,8 @@ initIdeAsyncJobs({
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   persistAsyncResultConsumed: (threadId, message) =>
     persistAsyncResultConsumedMessage(threadId, message),
+  persistAsyncNotifyConsumed: (threadId, message) =>
+    persistAsyncNotifyConsumedMessage(threadId, message),
   // info 任务日志钩子：开始/心跳/结算落盘（命令正文与输出不落盘）
   journal: {
     start: (input) => asyncJobJournal.start(input),
@@ -7024,6 +7061,10 @@ function dispatchTurn(
       // info 轮次运行或 JSONL 写入在途时跳过维护，避免与压缩/落盘争用
       isBusy: () =>
         isIdeChatRunning(threadId) || (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+      // info 空闲兜底：停滞等待者守卫（轮次结束已即时检查，此路径只做去重后的补检）
+      extraTask: (context) => {
+        runStalledWaiterGuard(threadId, context);
+      },
     });
   });
 
