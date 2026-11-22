@@ -151,6 +151,8 @@ describe('DsmService 与进程内 host', () => {
     );
     const status = service.status();
     expect(status.backend).toBeNull();
+    expect(status.skipped).toBe(true);
+    expect(String(status.skipReason)).toContain('no disassembler backend');
   });
 
   it('显式后端缺失时明确降级且不回落', async () => {

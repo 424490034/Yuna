@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { DisasmBackendId } from './backend';
+import { resolveGhidraReadiness, type GhidraReadiness } from './ghidraInstall';
 import type { DisassemblerBackendChoice, DisassemblerSettings } from './settings';
+import { resolveDefaultStoreRoot } from './paths';
+
+export { ghidraHostSupported } from './ghidraInstall';
+export type { GhidraReadiness, GhidraReadinessState, GhidraInstallSource } from './ghidraInstall';
 
 /** 安装探测依赖的宿主信息，便于测试注入 */
 export interface DisasmInstallHost {
@@ -23,8 +28,10 @@ export interface DisasmInstallHost {
 export interface DisasmAvailability {
   /** IDA 安装目录（含 idalib） */
   ida?: string;
-  /** Ghidra 是否受当前平台支持（首次分析时按需安装） */
+  /** Ghidra 是否就绪（安装、JDK 与平台均满足） */
   ghidra: boolean;
+  /** Ghidra 就绪探测详情 */
+  ghidraReadiness?: GhidraReadiness;
   /** Binary Ninja 安装目录（含核心库） */
   binja?: string;
 }
@@ -245,28 +252,26 @@ export function binjaPythonDir(
     : path.join(installDir, 'python');
 }
 
-/** Ghidra 是否受当前平台支持 */
-export function ghidraHostSupported(
-  platform: NodeJS.Platform = process.platform,
-  arch: NodeJS.Architecture = process.arch,
-): boolean {
-  return (
-    ((platform === 'darwin' || platform === 'linux') && (arch === 'arm64' || arch === 'x64')) ||
-    (platform === 'win32' && arch === 'x64')
-  );
-}
-
 /** 解析当前环境的三后端可用性 */
 export function resolveDisasmAvailability(options: {
   /** 反汇编设置 */
   settings: DisassemblerSettings;
   /** 宿主信息 */
   host?: DisasmInstallHost;
+  /** 受管数据根目录 */
+  storeRoot?: string;
 }): DisasmAvailability {
   const host = options.host ?? defaultInstallHost();
+  const storeRoot = path.resolve(options.storeRoot ?? resolveDefaultStoreRoot());
+  const ghidraReadiness = resolveGhidraReadiness({
+    settings: options.settings,
+    host,
+    storeRoot,
+  });
   return {
     ida: locateIdaInstall(options.settings.idaInstallDir, host),
-    ghidra: ghidraHostSupported(host.platform, host.arch),
+    ghidra: ghidraReadiness.state === 'ready',
+    ghidraReadiness,
     binja: locateBinjaInstall(options.settings.binjaInstallDir, host),
   };
 }

@@ -1,9 +1,14 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
+import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
 import type { PythonCellFrame } from './pythonResultCore';
-import { createPythonToolFrameHandler } from './pythonToolBridgeCore';
-import type { PythonToolFrame, PythonToolHandler } from './pythonToolBridgeCore';
+import { createPythonPreludeFrameHandler, createPythonToolFrameHandler } from './pythonToolBridgeCore';
+import type {
+  PythonPreludeHandler,
+  PythonToolFrame,
+  PythonToolHandler,
+} from './pythonToolBridgeCore';
 import { PYTHON_WORKER_SOURCE } from './pythonWorkerSource';
 import type { EvalKernelOptions } from './evalTypes';
 
@@ -18,6 +23,8 @@ export interface PythonKernelOptions extends EvalKernelOptions {
   interpreterCandidates?: string[];
   // 宿主工具处理函数
   toolHandler?: PythonToolHandler;
+  // 宿主 prelude 处理函数
+  preludeHandler?: PythonPreludeHandler;
 }
 
 // 工作进程发送结果
@@ -113,6 +120,12 @@ export async function createPythonWorker(
     write: writeLine,
     signal: toolController.signal,
   });
+  // 处理 prelude 调用帧并回写结果
+  const handlePreludeCall = createPythonPreludeFrameHandler({
+    getHandler: () => options.preludeHandler,
+    write: writeLine,
+    signal: toolController.signal,
+  });
 
   // 结束等待中的请求并返回错误
   const failPending = (error: Error): void => {
@@ -152,7 +165,11 @@ export async function createPythonWorker(
         continue;
       }
       if (frame.type === 'tool-call') {
-        handleToolCall(frame);
+        if (frame.name === EVAL_PRELUDE_BRIDGE_NAME) {
+          handlePreludeCall(frame);
+        } else {
+          handleToolCall(frame);
+        }
         continue;
       }
       if (pending && frame.type === 'result' && frame.id === pending.id) {

@@ -96,6 +96,7 @@ export function createEvalHostService(options: EvalHostServiceOptions): EvalHost
       approval: approvals.request,
       baseDir: options.baseDir,
       prelude: options.prelude,
+      preludes: options.preludes,
       python: options.python,
     });
     if (sessionOptions.tools) {

@@ -109,6 +109,15 @@ function buildRuntimeEnv(
       env.BN_USER_DIRECTORY = process.env.BN_USER_DIRECTORY;
     }
   }
+  if (backend === 'ghidra') {
+    const readiness = availability.ghidraReadiness;
+    if (readiness?.installDir) {
+      env.GHIDRA_INSTALL_DIR = readiness.installDir;
+    }
+    if (readiness?.javaHome) {
+      env.JAVA_HOME = readiness.javaHome;
+    }
+  }
   return env;
 }
 
@@ -129,13 +138,20 @@ function requireInstall(backend: DisasmBackendId, availability: DisasmAvailabili
         );
       }
       return availability.binja;
-    case 'ghidra':
+    case 'ghidra': {
+      const readiness = availability.ghidraReadiness;
+      if (readiness && readiness.state !== 'ready') {
+        throw new DisasmUnavailableError(
+          `Ghidra unavailable: ${readiness.reason ?? readiness.state}.`,
+        );
+      }
       if (!availability.ghidra) {
         throw new DisasmUnavailableError(
           'Ghidra unavailable: the current platform is not supported for headless analysis.',
         );
       }
-      return process.env.GHIDRA_INSTALL_DIR ?? '';
+      return readiness?.installDir ?? process.env.GHIDRA_INSTALL_DIR ?? '';
+    }
   }
 }
 

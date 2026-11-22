@@ -1,3 +1,4 @@
+import type { EvalPreludeBinding } from './evalPreludeHostCore';
 import { toEvalToolPolicyOptions } from './evalSettingsCore';
 import type { EvalSettings } from './evalSettingsCore';
 import { createEvalResourceOptionsFromSettings } from './evalResourceCore';
@@ -25,6 +26,8 @@ export interface EvalSessionFromSettingsOptions {
   baseDir?: string;
   // 前置代码
   prelude?: string;
+  // 挂载的 prelude 能力
+  preludes?: EvalPreludeBinding[];
   // Python 专属选项
   python?: EvalSessionPythonOptions;
 }
@@ -47,6 +50,7 @@ export function buildEvalSessionOptionsFromSettings(
     memoryLimitBytes: settings.memoryLimitBytes,
     resources: createEvalResourceOptionsFromSettings(settings),
     prelude: options.prelude,
+    preludes: options.preludes,
     python: options.python,
   };
   if (options.registry) {

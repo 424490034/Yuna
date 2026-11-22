@@ -1,5 +1,7 @@
+import { EVAL_PRELUDE_BRIDGE_NAME } from '../eval/evalPreludeHostCore';
+
 /** eval 宿主桥函数名，供 dsm 命名空间回调 */
-export const DSM_PRELUDE_BRIDGE = '__yuna_prelude__';
+export const DSM_PRELUDE_BRIDGE = EVAL_PRELUDE_BRIDGE_NAME;
 
 /** dsm 预置命名空间名称 */
 export const DSM_PRELUDE_NAMESPACE = 'dsm';
@@ -32,7 +34,7 @@ export async function dispatchDsmPrelude(
 export const DSM_JAVASCRIPT_PRELUDE = `(function () {
   'use strict';
   var scope = globalThis;
-  if (typeof scope.__yuna_prelude__ !== 'function') {
+  if (typeof scope.${DSM_PRELUDE_BRIDGE} !== 'function') {
     return;
   }
   function call(action, parameters) {
@@ -44,7 +46,7 @@ export const DSM_JAVASCRIPT_PRELUDE = `(function () {
       }
     });
     defined.action = action;
-    return scope.__yuna_prelude__('dsm', defined).then(function (response) {
+    return scope.${DSM_PRELUDE_BRIDGE}('dsm', defined).then(function (response) {
       if (!response || typeof response !== 'object' || !response.details || !Object.prototype.hasOwnProperty.call(response.details, 'value')) {
         throw new Error('dsm returned an invalid response');
       }

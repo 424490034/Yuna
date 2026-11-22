@@ -137,6 +137,11 @@ export class DsmService {
     return {
       backend: backend ?? null,
       choice: this.settings.backend,
+      skipped: backend === undefined,
+      skipReason:
+        backend === undefined
+          ? (this.availability.ghidraReadiness?.reason ?? 'no disassembler backend is available')
+          : undefined,
       settings: this.settings,
       availability: this.availability,
       openCount: units.length,
