@@ -7,6 +7,8 @@
 - `host.mjs`：stdin/stdout 原生消息入口，使用 4 字节小端长度前缀 JSON 帧。
 - `host-core.js`：帧编解码、发现文件校验与 relay 地址构造。
 - `manifests/`：Chrome、Edge、Firefox 清单模板。
+- `bin/win32-<arch>/yuna-browser-relay-host.exe`：Windows 可执行启动器（随包提供时优先使用）。
+- `launcher.conf`：Windows 可执行启动器运行配置（`node` 与 `runAsNode`）。
 - `install.ps1` / `uninstall.ps1`：Windows 当前用户注册表登记与移除。
 
 ## 安装
@@ -16,6 +18,8 @@
 1. 在应用内安装 side panel 扩展，记录扩展 ID（`chrome://extensions`）。
 2. 打开本目录，执行 `install.ps1 -ExtensionId <扩展ID>`。
 3. 在浏览器中重新加载扩展，打开侧边栏确认连接状态。
+
+Windows 优先使用 `yuna-browser-relay-host.exe`；缺失时回退 `yuna-browser-relay-host.cmd`，部分 Chromium 版本会拒绝命令脚本。使用可执行启动器且未生成配置时，可追加 `-ExecutablePath <应用可执行文件>` 写入 `launcher.conf`。
 
 Firefox 使用清单中的 `allowed_extensions`，Chrome/Edge 使用 `allowed_origins`。
 

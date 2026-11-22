@@ -161,6 +161,8 @@ export type BrowserRelayRpcAction =
   | 'installV2'
   | 'rollbackV2'
   | 'installNativeHost'
+  | 'rollbackNativeHost'
+  | 'uninstallNativeHost'
   | 'migrateLegacy';
 
 /** Relay RPC 请求体 */

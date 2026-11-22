@@ -14,8 +14,11 @@ import {
   readInstalledV2Extension,
   readLegacyPopupInstall,
   resolveV2ExtensionPaths,
+  rollbackV2BrowserRelay,
   rollbackV2Extension,
+  upgradeV2BrowserRelay,
 } from '../install';
+import { installRelayNativeHost } from '../nativeHost';
 
 /** side panel 清单 */
 function sidePanelManifest(): Record<string, unknown> {
@@ -45,6 +48,14 @@ async function createSource(root: string, manifest: Record<string, unknown>): Pr
   await writeFile(path.join(root, 'manifest.json'), `${JSON.stringify(manifest)}\n`, 'utf8');
   await writeFile(path.join(root, 'background.js'), 'console.log("relay");\n', 'utf8');
   await writeFile(path.join(root, 'panel.html'), '<!doctype html><html></html>\n', 'utf8');
+  return root;
+}
+
+/** 创建原生主机源目录 */
+async function createNativeHostSource(root: string, script: string): Promise<string> {
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, 'host.mjs'), script, 'utf8');
+  await writeFile(path.join(root, 'host-core.js'), 'module.exports = {};\n', 'utf8');
   return root;
 }
 
@@ -166,5 +177,167 @@ describe('Browser Relay v2 安装', () => {
     });
     expect(notice.required).toBe(true);
     expect(notice.level).toBe('warning');
+  });
+
+  it('组合升级同时更新扩展与原生主机', async () => {
+    const userData = path.join(tempRoot, 'userData');
+    const { targetDir, backupRoot } = resolveV2ExtensionPaths(userData);
+    const installDir = path.join(userData, 'browser-relay', 'native-host');
+    const home = path.join(tempRoot, 'home');
+    const configHome = path.join(tempRoot, 'config');
+    const firstExtension = await createSource(
+      path.join(tempRoot, 'ext-v1'),
+      sidePanelManifest(),
+    );
+    const firstHost = await createNativeHostSource(path.join(tempRoot, 'host-v1'), 'old\n');
+    await installV2Extension({
+      sourceDir: firstExtension,
+      targetDir,
+      backupRoot,
+      engineVersion: '19.1.0',
+    });
+    await installRelayNativeHost({
+      chromiumExtensionIds: ['a'.repeat(32)],
+      sourceDir: firstHost,
+      installDir,
+      home,
+      configHome,
+      platform: 'linux',
+      executablePath: '/usr/bin/node',
+    });
+
+    const nextExtension = await createSource(
+      path.join(tempRoot, 'ext-v2'),
+      sidePanelManifest(),
+    );
+    const nextHost = await createNativeHostSource(path.join(tempRoot, 'host-v2'), 'new\n');
+    const result = await upgradeV2BrowserRelay({
+      extension: {
+        sourceDir: nextExtension,
+        targetDir,
+        backupRoot,
+        engineVersion: '19.2.0',
+      },
+      nativeHost: {
+        chromiumExtensionIds: ['b'.repeat(32)],
+        sourceDir: nextHost,
+        installDir,
+        home,
+        configHome,
+        platform: 'linux',
+        executablePath: '/usr/bin/node',
+        backupRoot: path.join(userData, 'browser-relay', 'native-host-backups'),
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.extension?.version).toBe('19.2.0');
+    expect(result.nativeHost?.upgraded.sort()).toEqual(['chrome', 'edge']);
+    expect(await readFile(path.join(installDir, 'host.mjs'), 'utf8')).toContain('new');
+  });
+
+  it('原生主机升级失败时回滚扩展', async () => {
+    const userData = path.join(tempRoot, 'userData');
+    const { targetDir, backupRoot } = resolveV2ExtensionPaths(userData);
+    const installDir = path.join(userData, 'browser-relay', 'native-host');
+    const home = path.join(tempRoot, 'home');
+    const configHome = path.join(tempRoot, 'config');
+    await installV2Extension({
+      sourceDir: await createSource(path.join(tempRoot, 'ext-v1'), sidePanelManifest()),
+      targetDir,
+      backupRoot,
+      engineVersion: '19.1.0',
+    });
+    await installRelayNativeHost({
+      chromiumExtensionIds: ['a'.repeat(32)],
+      sourceDir: await createNativeHostSource(path.join(tempRoot, 'host-v1'), 'old\n'),
+      installDir,
+      home,
+      configHome,
+      platform: 'linux',
+      executablePath: '/usr/bin/node',
+    });
+
+    const result = await upgradeV2BrowserRelay({
+      extension: {
+        sourceDir: await createSource(path.join(tempRoot, 'ext-v2'), sidePanelManifest()),
+        targetDir,
+        backupRoot,
+        engineVersion: '19.2.0',
+      },
+      nativeHost: {
+        chromiumExtensionIds: ['b'.repeat(32)],
+        sourceDir: path.join(tempRoot, 'missing-host'),
+        installDir,
+        home,
+        configHome,
+        platform: 'linux',
+        executablePath: '/usr/bin/node',
+        backupRoot,
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('native-host-upgrade-failed');
+    const installed = await readInstalledV2Extension(targetDir);
+    expect(installed.version).toBe('19.1.0');
+  });
+
+  it('组合回滚同时恢复扩展与原生主机', async () => {
+    const userData = path.join(tempRoot, 'userData');
+    const { targetDir, backupRoot } = resolveV2ExtensionPaths(userData);
+    const installDir = path.join(userData, 'browser-relay', 'native-host');
+    const home = path.join(tempRoot, 'home');
+    const configHome = path.join(tempRoot, 'config');
+    const hostBackupRoot = path.join(userData, 'browser-relay', 'native-host-backups');
+    await installV2Extension({
+      sourceDir: await createSource(path.join(tempRoot, 'ext-v1'), sidePanelManifest()),
+      targetDir,
+      backupRoot,
+      engineVersion: '19.1.0',
+    });
+    await installRelayNativeHost({
+      chromiumExtensionIds: ['a'.repeat(32)],
+      sourceDir: await createNativeHostSource(path.join(tempRoot, 'host-v1'), 'old\n'),
+      installDir,
+      home,
+      configHome,
+      platform: 'linux',
+      executablePath: '/usr/bin/node',
+    });
+    await upgradeV2BrowserRelay({
+      extension: {
+        sourceDir: await createSource(path.join(tempRoot, 'ext-v2'), sidePanelManifest()),
+        targetDir,
+        backupRoot,
+        engineVersion: '19.2.0',
+      },
+      nativeHost: {
+        chromiumExtensionIds: ['b'.repeat(32)],
+        sourceDir: await createNativeHostSource(path.join(tempRoot, 'host-v2'), 'new\n'),
+        installDir,
+        home,
+        configHome,
+        platform: 'linux',
+        executablePath: '/usr/bin/node',
+        backupRoot: hostBackupRoot,
+      },
+    });
+
+    const result = await rollbackV2BrowserRelay({
+      extension: { targetDir, backupRoot },
+      nativeHost: {
+        installDir,
+        home,
+        configHome,
+        platform: 'linux',
+        backupRoot: hostBackupRoot,
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.extension.version).toBe('19.1.0');
+    expect(result.nativeHost.restored.sort()).toEqual(['chrome', 'edge']);
+    expect(await readFile(path.join(installDir, 'host.mjs'), 'utf8')).toContain('old');
   });
 });

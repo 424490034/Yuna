@@ -2,7 +2,7 @@
 // info 扩展只通过原生消息连接，relay 端点由应用写入发现文件，扩展侧不再配置固定端口
 
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
@@ -10,6 +10,30 @@ import {
   BROWSER_RELAY_NATIVE_HOST_NAME,
   NATIVE_HOST_PROTOCOL_VERSION,
 } from './protocol';
+import {
+  buildRelayNativeHostLauncher,
+  buildRelayNativeHostLauncherConfig,
+  planRelayNativeHostLauncher,
+  RELAY_NATIVE_HOST_CMD_LAUNCHER,
+  RELAY_NATIVE_HOST_CMD_WARNING,
+  RELAY_NATIVE_HOST_LAUNCHER_CONFIG,
+  RELAY_NATIVE_HOST_SH_LAUNCHER,
+  type RelayNativeHostLauncherKind,
+  type RelayNativeHostLauncherPlan,
+} from './nativeHostLauncher';
+
+export {
+  buildRelayNativeHostLauncher,
+  buildRelayNativeHostLauncherConfig,
+  RELAY_NATIVE_HOST_CMD_LAUNCHER,
+  RELAY_NATIVE_HOST_CMD_WARNING,
+  RELAY_NATIVE_HOST_EXE_LAUNCHER,
+  RELAY_NATIVE_HOST_LAUNCHER_CONFIG,
+  RELAY_NATIVE_HOST_SH_LAUNCHER,
+  resolveRelayNativeHostExeLauncherCandidates,
+  type RelayNativeHostLauncherKind,
+  type RelayNativeHostLauncherPlan,
+} from './nativeHostLauncher';
 
 /** 支持的浏览器 */
 export type RelayNativeHostBrowser = 'chrome' | 'edge' | 'firefox';
@@ -29,12 +53,18 @@ export const RELAY_NATIVE_HOST_SCRIPT = 'host.mjs';
 /** 原生主机核心脚本文件名 */
 export const RELAY_NATIVE_HOST_CORE = 'host-core.js';
 
-/** 原生主机启动器文件名 */
+/** 原生主机默认启动器文件名 */
 export const RELAY_NATIVE_HOST_LAUNCHER = {
-  win32: 'yuna-browser-relay-host.cmd',
-  darwin: 'yuna-browser-relay-host',
-  linux: 'yuna-browser-relay-host',
+  win32: RELAY_NATIVE_HOST_CMD_LAUNCHER,
+  darwin: RELAY_NATIVE_HOST_SH_LAUNCHER,
+  linux: RELAY_NATIVE_HOST_SH_LAUNCHER,
 } as const;
+
+/** 原生主机备份目录名 */
+export const BROWSER_RELAY_NATIVE_HOST_BACKUP_DIR = 'native-host-backups';
+
+/** 备份中的清单快照子目录 */
+const RELAY_BACKUP_MANIFEST_DIR = '.manifests';
 
 /** 各浏览器清单文件名 */
 export const RELAY_NATIVE_HOST_MANIFEST_FILES: Record<RelayNativeHostBrowser, string> = {
@@ -121,6 +151,8 @@ export interface InstallRelayNativeHostInput extends RelayNativeHostPathInput {
   sourceDir?: string;
   /** 启动器使用的可执行文件 */
   executablePath?: string;
+  /** 目标架构 */
+  arch?: string;
   /** 注册表依赖 */
   registry?: RelayNativeHostRegistry;
 }
@@ -131,10 +163,70 @@ export interface InstallRelayNativeHostResult {
   ok: boolean;
   /** 已安装浏览器 */
   installed: RelayNativeHostBrowser[];
+  /** 启动器类型 */
+  launcherKind?: RelayNativeHostLauncherKind;
+  /** 启动器路径 */
+  launcherPath?: string;
   /** 失败原因 */
   reason?: string;
   /** 警告信息 */
   warnings?: string[];
+}
+
+/** 原生主机升级参数 */
+export interface UpgradeRelayNativeHostInput extends RelayNativeHostPathInput {
+  /** 脚本源目录 */
+  sourceDir: string;
+  /** Chromium 扩展标识，缺省保留现有清单 */
+  chromiumExtensionIds?: string[];
+  /** Firefox 扩展标识，缺省保留现有清单 */
+  firefoxExtensionIds?: string[];
+  /** 启动器使用的可执行文件 */
+  executablePath?: string;
+  /** 目标架构 */
+  arch?: string;
+  /** 备份根目录，缺省按安装目录推导 */
+  backupRoot?: string;
+  /** 注册表依赖 */
+  registry?: RelayNativeHostRegistry;
+  /** 当前时间源 */
+  now?: () => number;
+}
+
+/** 原生主机升级结果 */
+export interface UpgradeRelayNativeHostResult {
+  /** 是否成功 */
+  ok: boolean;
+  /** 已升级浏览器 */
+  upgraded: RelayNativeHostBrowser[];
+  /** 备份目录 */
+  backupDir?: string;
+  /** 启动器类型 */
+  launcherKind?: RelayNativeHostLauncherKind;
+  /** 失败原因 */
+  reason?: string;
+  /** 警告信息 */
+  warnings?: string[];
+}
+
+/** 原生主机回滚参数 */
+export interface RollbackRelayNativeHostInput extends RelayNativeHostPathInput {
+  /** 备份根目录，缺省按安装目录推导 */
+  backupRoot?: string;
+  /** 注册表依赖 */
+  registry?: RelayNativeHostRegistry;
+}
+
+/** 原生主机回滚结果 */
+export interface RollbackRelayNativeHostResult {
+  /** 是否成功 */
+  ok: boolean;
+  /** 已恢复浏览器 */
+  restored: RelayNativeHostBrowser[];
+  /** 恢复来源 */
+  restoredFrom?: string;
+  /** 失败原因 */
+  reason?: string;
 }
 
 /** 解析发现文件路径 */
@@ -371,32 +463,6 @@ export function resolveRelayNativeHostManifestPaths(input: {
   return result;
 }
 
-/** 解析平台对应的启动器文件名 */
-function resolveLauncherName(platform: NodeJS.Platform): string {
-  if (platform === 'win32') {
-    return RELAY_NATIVE_HOST_LAUNCHER.win32;
-  }
-  if (platform === 'darwin') {
-    return RELAY_NATIVE_HOST_LAUNCHER.darwin;
-  }
-  return RELAY_NATIVE_HOST_LAUNCHER.linux;
-}
-
-/** 生成启动器文本 */
-export function buildRelayNativeHostLauncher(
-  platform: NodeJS.Platform,
-  executablePath: string,
-  scriptPath: string,
-): string {
-  if (platform === 'win32') {
-    const exe = executablePath.replace(/%/g, '%%');
-    const script = scriptPath.replace(/%/g, '%%');
-    return `@echo off\r\nsetlocal DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${exe}" "${script}" %*\r\nexit /b %errorlevel%\r\n`;
-  }
-  const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
-  return `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${quote(executablePath)} ${quote(scriptPath)} "$@"\n`;
-}
-
 /** 默认注册表实现 */
 function createRegistry(): RelayNativeHostRegistry {
   const run = (args: string[]): Promise<boolean> =>
@@ -427,6 +493,285 @@ function resolvePlatformDirs(input: RelayNativeHostPathInput): {
   return { platform, home, configHome, installDir };
 }
 
+/** 判断路径是否存在 */
+async function relayPathExists(target: string): Promise<boolean> {
+  try {
+    await fsp.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 注册表写入失败错误 */
+class RelayRegistryWriteError extends Error {
+  /** 固定错误标识 */
+  readonly code = 'registry-write-failed';
+}
+
+/** 把当前安装目录移动到备份区 */
+async function moveToRelayBackup(source: string, backupRoot: string, name: string): Promise<string> {
+  await fsp.mkdir(backupRoot, { recursive: true });
+  const destination = path.join(backupRoot, name);
+  try {
+    await fsp.rename(source, destination);
+  } catch {
+    await fsp.cp(source, destination, { recursive: true });
+    await fsp.rm(source, { recursive: true, force: true });
+  }
+  return destination;
+}
+
+/** 恢复备份到安装目录 */
+async function restoreRelayBackup(backupDir: string, installDir: string): Promise<void> {
+  await fsp.rm(installDir, { recursive: true, force: true });
+  await fsp.cp(backupDir, installDir, { recursive: true });
+}
+
+/** 清单快照 */
+interface RelayManifestSnapshot {
+  /** 浏览器 */
+  browser: RelayNativeHostBrowser;
+  /** 清单内容 */
+  content: string;
+}
+
+/** 读取 Windows 以外平台的清单快照 */
+async function snapshotRelayManifests(
+  platform: NodeJS.Platform,
+  manifestPaths: Record<RelayNativeHostBrowser, string>,
+): Promise<RelayManifestSnapshot[]> {
+  if (platform === 'win32') {
+    return [];
+  }
+  const snapshots: RelayManifestSnapshot[] = [];
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    try {
+      snapshots.push({
+        browser,
+        content: await fsp.readFile(manifestPaths[browser], 'utf8'),
+      });
+    } catch {
+      continue;
+    }
+  }
+  return snapshots;
+}
+
+/** 把清单快照写入备份目录 */
+async function storeRelayManifestSnapshots(
+  platform: NodeJS.Platform,
+  backupDir: string,
+  snapshots: RelayManifestSnapshot[],
+): Promise<void> {
+  if (platform === 'win32' || snapshots.length === 0) {
+    return;
+  }
+  const snapshotDir = path.join(backupDir, RELAY_BACKUP_MANIFEST_DIR);
+  await fsp.mkdir(snapshotDir, { recursive: true });
+  for (const snapshot of snapshots) {
+    await fsp.writeFile(path.join(snapshotDir, `${snapshot.browser}.json`), snapshot.content, 'utf8');
+  }
+}
+
+/** 从备份目录恢复清单快照 */
+async function restoreRelayManifestSnapshots(
+  platform: NodeJS.Platform,
+  backupDir: string,
+  manifestPaths: Record<RelayNativeHostBrowser, string>,
+): Promise<void> {
+  if (platform === 'win32') {
+    return;
+  }
+  const snapshotDir = path.join(backupDir, RELAY_BACKUP_MANIFEST_DIR);
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    try {
+      const content = await fsp.readFile(path.join(snapshotDir, `${browser}.json`), 'utf8');
+      await fsp.mkdir(path.dirname(manifestPaths[browser]), { recursive: true });
+      await fsp.writeFile(manifestPaths[browser], content, 'utf8');
+    } catch {
+      continue;
+    }
+  }
+}
+
+/** 生成备份目录名 */
+function buildRelayBackupName(timestamp: number): string {
+  return `${String(timestamp).padStart(14, '0')}-${randomUUID().slice(0, 8)}`;
+}
+
+/** 解析备份根目录 */
+function resolveRelayBackupRoot(installDir: string, backupRoot?: string): string {
+  return backupRoot ?? path.join(path.dirname(installDir), BROWSER_RELAY_NATIVE_HOST_BACKUP_DIR);
+}
+
+/** 列出备份目录（最新在前） */
+export async function listRelayNativeHostBackups(backupRoot: string): Promise<string[]> {
+  try {
+    const entries = await fsp.readdir(backupRoot, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(backupRoot, entry.name))
+      .sort((left, right) => right.localeCompare(left));
+  } catch {
+    return [];
+  }
+}
+
+/** 读取清单中的扩展标识 */
+function readManifestExtensionIds(
+  browser: RelayNativeHostBrowser,
+  manifest: RelayNativeHostManifest,
+): string[] {
+  if (browser === 'firefox') {
+    return (manifest.allowed_extensions ?? []).filter((value) => typeof value === 'string');
+  }
+  return (manifest.allowed_origins ?? [])
+    .map((origin) => /^chrome-extension:\/\/([a-p]{32})\/$/.exec(origin)?.[1])
+    .filter((value): value is string => Boolean(value));
+}
+
+/** 读取已安装清单的扩展标识 */
+async function readInstalledManifestIds(
+  browser: RelayNativeHostBrowser,
+  manifestPath: string,
+): Promise<string[] | null> {
+  try {
+    const parsed: unknown = JSON.parse(await fsp.readFile(manifestPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return readManifestExtensionIds(browser, parsed as RelayNativeHostManifest);
+  } catch {
+    return null;
+  }
+}
+
+/** 布局写入参数 */
+interface ApplyRelayLayoutInput {
+  /** 目标平台 */
+  platform: NodeJS.Platform;
+  /** 安装目录 */
+  installDir: string;
+  /** 脚本源目录 */
+  sourceDir: string;
+  /** 启动器可执行文件 */
+  executablePath: string;
+  /** 目标架构 */
+  arch?: string;
+  /** 注册表依赖 */
+  registry: RelayNativeHostRegistry;
+  /** 清单扩展标识，null 表示跳过该浏览器 */
+  extensionIds: Record<RelayNativeHostBrowser, string[] | null>;
+  /** 清单路径 */
+  manifestPaths: Record<RelayNativeHostBrowser, string>;
+  /** 注册表写入失败是否抛错 */
+  throwOnRegistryFailure: boolean;
+}
+
+/** 布局写入结果 */
+interface ApplyRelayLayoutResult {
+  /** 启动器路径 */
+  launcherPath: string;
+  /** 启动器类型 */
+  launcherKind: RelayNativeHostLauncherKind;
+  /** 已写入浏览器 */
+  applied: RelayNativeHostBrowser[];
+  /** 警告信息 */
+  warnings: string[];
+}
+
+/** 写入启动器（可执行文件或脚本） */
+async function writeRelayLauncher(input: {
+  platform: NodeJS.Platform;
+  installDir: string;
+  sourceDir: string;
+  arch?: string;
+  executablePath: string;
+  scriptPath: string;
+}): Promise<{ launcherPath: string; plan: RelayNativeHostLauncherPlan; warnings: string[] }> {
+  const plan = await planRelayNativeHostLauncher({
+    platform: input.platform,
+    sourceDir: input.sourceDir,
+    arch: input.arch,
+  });
+  const launcherPath = path.join(input.installDir, plan.filename);
+  if (plan.kind === 'exe') {
+    if (!plan.bundledExePath) {
+      throw new Error('missing-exe-launcher');
+    }
+    await fsp.copyFile(plan.bundledExePath, launcherPath);
+    await fsp.writeFile(
+      path.join(input.installDir, RELAY_NATIVE_HOST_LAUNCHER_CONFIG),
+      buildRelayNativeHostLauncherConfig({ executablePath: input.executablePath }),
+      'utf8',
+    );
+    return { launcherPath, plan, warnings: [] };
+  }
+  await fsp.writeFile(
+    launcherPath,
+    buildRelayNativeHostLauncher(input.platform, input.executablePath, input.scriptPath),
+    'utf8',
+  );
+  if (input.platform !== 'win32') {
+    await fsp.chmod(launcherPath, 0o755);
+  }
+  return {
+    launcherPath,
+    plan,
+    warnings: plan.kind === 'cmd' ? [RELAY_NATIVE_HOST_CMD_WARNING] : [],
+  };
+}
+
+/** 应用原生主机布局（脚本、启动器与清单） */
+async function applyRelayLayout(input: ApplyRelayLayoutInput): Promise<ApplyRelayLayoutResult> {
+  await fsp.mkdir(input.installDir, { recursive: true });
+  const installedScript = path.join(input.installDir, RELAY_NATIVE_HOST_SCRIPT);
+  await fsp.copyFile(path.join(input.sourceDir, RELAY_NATIVE_HOST_SCRIPT), installedScript);
+  await fsp.copyFile(
+    path.join(input.sourceDir, RELAY_NATIVE_HOST_CORE),
+    path.join(input.installDir, RELAY_NATIVE_HOST_CORE),
+  );
+  const launcher = await writeRelayLauncher({
+    platform: input.platform,
+    installDir: input.installDir,
+    sourceDir: input.sourceDir,
+    arch: input.arch,
+    executablePath: input.executablePath,
+    scriptPath: installedScript,
+  });
+  const applied: RelayNativeHostBrowser[] = [];
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    const ids = input.extensionIds[browser];
+    if (!ids || ids.length === 0) {
+      continue;
+    }
+    const manifest = buildRelayNativeHostManifest({
+      browser,
+      launcherPath: launcher.launcherPath,
+      extensionIds: ids,
+    });
+    const manifestPath = input.manifestPaths[browser];
+    await fsp.mkdir(path.dirname(manifestPath), { recursive: true });
+    await fsp.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    if (input.platform === 'win32') {
+      if (!(await input.registry.write(browser, manifestPath))) {
+        if (input.throwOnRegistryFailure) {
+          throw new RelayRegistryWriteError('registry-write-failed');
+        }
+        continue;
+      }
+    }
+    applied.push(browser);
+  }
+  return {
+    launcherPath: launcher.launcherPath,
+    launcherKind: launcher.plan.kind,
+    applied,
+    warnings: launcher.warnings,
+  };
+}
+
 /** 安装原生消息主机 */
 export async function installRelayNativeHost(
   input: InstallRelayNativeHostInput,
@@ -435,12 +780,17 @@ export async function installRelayNativeHost(
   if (!home || !installDir) {
     return { ok: false, installed: [], reason: 'missing-home' };
   }
-  const chromiumIds = normalizeExtensionIds('chrome', input.chromiumExtensionIds);
-  const firefoxIds = normalizeExtensionIds('firefox', input.firefoxExtensionIds ?? []);
+  let chromiumIds: string[];
+  let firefoxIds: string[];
+  try {
+    chromiumIds = normalizeExtensionIds('chrome', input.chromiumExtensionIds);
+    firefoxIds = normalizeExtensionIds('firefox', input.firefoxExtensionIds ?? []);
+  } catch (error) {
+    return { ok: false, installed: [], reason: relayErrorMessage(error) };
+  }
   if (chromiumIds.length === 0 && firefoxIds.length === 0) {
     return { ok: false, installed: [], reason: 'missing-extension-id' };
   }
-
   const sourceDir = input.sourceDir;
   if (!sourceDir) {
     return { ok: false, installed: [], reason: 'missing-source-dir' };
@@ -451,60 +801,157 @@ export async function installRelayNativeHost(
   } catch {
     return { ok: false, installed: [], reason: 'missing-host-script' };
   }
-
-  await fsp.mkdir(installDir, { recursive: true });
-  const installedScript = path.join(installDir, RELAY_NATIVE_HOST_SCRIPT);
-  await fsp.copyFile(path.join(sourceDir, RELAY_NATIVE_HOST_SCRIPT), installedScript);
-  await fsp.copyFile(
-    path.join(sourceDir, RELAY_NATIVE_HOST_CORE),
-    path.join(installDir, RELAY_NATIVE_HOST_CORE),
-  );
-
-  const executablePath = input.executablePath ?? process.execPath;
-  const launcherPath = path.join(installDir, resolveLauncherName(platform));
-  await fsp.writeFile(
-    launcherPath,
-    buildRelayNativeHostLauncher(platform, executablePath, installedScript),
-    'utf8',
-  );
-  if (platform !== 'win32') {
-    await fsp.chmod(launcherPath, 0o755);
-  }
-
-  const manifestPaths = resolveRelayNativeHostManifestPaths({
+  const layout = await applyRelayLayout({
     platform,
     installDir,
-    home,
-    configHome,
+    sourceDir,
+    executablePath: input.executablePath ?? process.execPath,
+    arch: input.arch,
+    registry: input.registry ?? createRegistry(),
+    extensionIds: {
+      chrome: chromiumIds,
+      edge: chromiumIds,
+      firefox: firefoxIds,
+    },
+    manifestPaths: resolveRelayNativeHostManifestPaths({ platform, installDir, home, configHome }),
+    throwOnRegistryFailure: false,
   });
-  const registry = input.registry ?? createRegistry();
-  const installed: RelayNativeHostBrowser[] = [];
-  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
-    const ids = browser === 'firefox' ? firefoxIds : chromiumIds;
-    if (ids.length === 0) {
-      continue;
-    }
-    const manifest = buildRelayNativeHostManifest({ browser, launcherPath, extensionIds: ids });
-    const manifestPath = manifestPaths[browser];
-    await fsp.mkdir(path.dirname(manifestPath), { recursive: true });
-    await fsp.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    if (platform === 'win32') {
-      if (await registry.write(browser, manifestPath)) {
-        installed.push(browser);
-      }
-      continue;
-    }
-    installed.push(browser);
-  }
-
   return {
-    ok: installed.length > 0,
-    installed,
-    ...(installed.length > 0 ? {} : { reason: 'registry-write-failed' }),
-    ...(platform === 'win32'
-      ? { warnings: ['Windows 上的 Chrome/Edge 对原生主机启动器要求可执行文件，命令脚本可能被拒绝；如无法连接请改用打包的可执行启动器。'] }
-      : {}),
+    ok: layout.applied.length > 0,
+    installed: layout.applied,
+    launcherKind: layout.launcherKind,
+    launcherPath: layout.launcherPath,
+    ...(layout.applied.length > 0 ? {} : { reason: 'registry-write-failed' }),
+    ...(layout.warnings.length > 0 ? { warnings: layout.warnings } : {}),
   };
+}
+
+/** 升级原生消息主机：仅刷新已安装浏览器，写盘前先备份 */
+export async function upgradeRelayNativeHost(
+  input: UpgradeRelayNativeHostInput,
+): Promise<UpgradeRelayNativeHostResult> {
+  const { platform, home, configHome, installDir } = resolvePlatformDirs(input);
+  if (!home || !installDir) {
+    return { ok: false, upgraded: [], reason: 'missing-home' };
+  }
+  if (!(await relayPathExists(installDir))) {
+    return { ok: false, upgraded: [], reason: 'not-installed' };
+  }
+  const manifestPaths = resolveRelayNativeHostManifestPaths({ platform, installDir, home, configHome });
+  const currentIds = {} as Record<RelayNativeHostBrowser, string[] | null>;
+  let installedCount = 0;
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    currentIds[browser] = await readInstalledManifestIds(browser, manifestPaths[browser]);
+    if (currentIds[browser] !== null) {
+      installedCount += 1;
+    }
+  }
+  if (installedCount === 0) {
+    return { ok: false, upgraded: [], reason: 'not-installed' };
+  }
+  try {
+    await fsp.access(path.join(input.sourceDir, RELAY_NATIVE_HOST_SCRIPT));
+    await fsp.access(path.join(input.sourceDir, RELAY_NATIVE_HOST_CORE));
+  } catch {
+    return { ok: false, upgraded: [], reason: 'missing-host-script' };
+  }
+  let chromiumIds: string[] | null = null;
+  let firefoxIds: string[] | null = null;
+  try {
+    if (input.chromiumExtensionIds) {
+      chromiumIds = normalizeExtensionIds('chrome', input.chromiumExtensionIds);
+    }
+    if (input.firefoxExtensionIds) {
+      firefoxIds = normalizeExtensionIds('firefox', input.firefoxExtensionIds);
+    }
+  } catch (error) {
+    return { ok: false, upgraded: [], reason: relayErrorMessage(error) };
+  }
+  const extensionIds = {} as Record<RelayNativeHostBrowser, string[] | null>;
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    const provided = browser === 'firefox' ? firefoxIds : chromiumIds;
+    extensionIds[browser] =
+      currentIds[browser] === null
+        ? null
+        : provided && provided.length > 0
+          ? provided
+          : currentIds[browser];
+  }
+  const manifestSnapshots = await snapshotRelayManifests(platform, manifestPaths);
+  const backupRoot = resolveRelayBackupRoot(installDir, input.backupRoot);
+  const backupName = buildRelayBackupName((input.now ?? Date.now)());
+  let backupDir: string;
+  try {
+    backupDir = await moveToRelayBackup(installDir, backupRoot, backupName);
+    await storeRelayManifestSnapshots(platform, backupDir, manifestSnapshots);
+  } catch (error) {
+    return { ok: false, upgraded: [], reason: relayErrorMessage(error) };
+  }
+  try {
+    const layout = await applyRelayLayout({
+      platform,
+      installDir,
+      sourceDir: input.sourceDir,
+      executablePath: input.executablePath ?? process.execPath,
+      arch: input.arch,
+      registry: input.registry ?? createRegistry(),
+      extensionIds,
+      manifestPaths,
+      throwOnRegistryFailure: true,
+    });
+    return {
+      ok: true,
+      upgraded: layout.applied,
+      backupDir,
+      launcherKind: layout.launcherKind,
+      ...(layout.warnings.length > 0 ? { warnings: layout.warnings } : {}),
+    };
+  } catch (error) {
+    await restoreRelayBackup(backupDir, installDir);
+    await restoreRelayManifestSnapshots(platform, backupDir, manifestPaths);
+    return {
+      ok: false,
+      upgraded: [],
+      backupDir,
+      reason: error instanceof RelayRegistryWriteError ? error.code : relayErrorMessage(error),
+    };
+  }
+}
+
+/** 回滚原生消息主机到最近一次备份 */
+export async function rollbackRelayNativeHost(
+  input: RollbackRelayNativeHostInput,
+): Promise<RollbackRelayNativeHostResult> {
+  const { platform, home, configHome, installDir } = resolvePlatformDirs(input);
+  if (!home || !installDir) {
+    return { ok: false, restored: [], reason: 'missing-home' };
+  }
+  const backupRoot = resolveRelayBackupRoot(installDir, input.backupRoot);
+  const backups = await listRelayNativeHostBackups(backupRoot);
+  if (backups.length === 0) {
+    return { ok: false, restored: [], reason: 'no-backup' };
+  }
+  const restoredFrom = backups[0];
+  const manifestPaths = resolveRelayNativeHostManifestPaths({ platform, installDir, home, configHome });
+  try {
+    await restoreRelayBackup(restoredFrom, installDir);
+    await restoreRelayManifestSnapshots(platform, restoredFrom, manifestPaths);
+  } catch (error) {
+    return { ok: false, restored: [], reason: relayErrorMessage(error) };
+  }
+  const registry = input.registry ?? createRegistry();
+  const restored: RelayNativeHostBrowser[] = [];
+  for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
+    const manifestPath = manifestPaths[browser];
+    if (!(await relayPathExists(manifestPath))) {
+      continue;
+    }
+    if (platform === 'win32') {
+      await registry.write(browser, manifestPath).catch(() => false);
+    }
+    restored.push(browser);
+  }
+  return { ok: true, restored, restoredFrom };
 }
 
 /** 卸载原生消息主机 */
@@ -513,6 +960,8 @@ export async function uninstallRelayNativeHost(input: {
   home?: string;
   configHome?: string;
   installDir?: string;
+  backupRoot?: string;
+  removeBackups?: boolean;
   registry?: RelayNativeHostRegistry;
 }): Promise<{ ok: boolean; removed: RelayNativeHostBrowser[] }> {
   const { platform, home, configHome, installDir } = resolvePlatformDirs(input);
@@ -526,10 +975,7 @@ export async function uninstallRelayNativeHost(input: {
   const removed: RelayNativeHostBrowser[] = [];
   for (const browser of RELAY_NATIVE_HOST_BROWSERS) {
     const manifestPath = manifestPaths[browser];
-    const existed = await fsp
-      .access(manifestPath)
-      .then(() => true)
-      .catch(() => false);
+    const existed = await relayPathExists(manifestPath);
     if (platform === 'win32') {
       await registry.delete(browser).catch(() => false);
     }
@@ -539,5 +985,13 @@ export async function uninstallRelayNativeHost(input: {
     }
   }
   await fsp.rm(installDir, { recursive: true, force: true });
+  if (input.removeBackups) {
+    await fsp.rm(resolveRelayBackupRoot(installDir, input.backupRoot), { recursive: true, force: true });
+  }
   return { ok: true, removed };
+}
+
+/** 提取错误信息 */
+function relayErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

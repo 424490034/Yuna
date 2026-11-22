@@ -16,6 +16,8 @@ import {
   installV2BrowserRelayExtension,
   installV2BrowserRelayNativeHost,
   rollbackV2BrowserRelayExtension,
+  rollbackV2BrowserRelayNativeHost,
+  uninstallV2BrowserRelayNativeHost,
 } from '../../../aiRuntime/ide/browser/v2/actions';
 // info 扩展文件重装后请求已连接扩展立即重载（引擎 relay 不再改写 Yuna 扩展目录）
 import { requestDownloadExtensionReload } from '../../../downloadBridge/extensionReload';
@@ -47,6 +49,8 @@ export default async function browserRelayRpc(
     action !== 'installV2' &&
     action !== 'rollbackV2' &&
     action !== 'installNativeHost' &&
+    action !== 'rollbackNativeHost' &&
+    action !== 'uninstallNativeHost' &&
     action !== 'migrateLegacy'
   ) {
     return { ok: false, error: 'invalid-action' };
@@ -85,6 +89,20 @@ export default async function browserRelayRpc(
       if (!result.ok) {
         const status = await readBrowserRelayStatus(engineVersion || undefined);
         return { ok: false, status, error: result.reason ?? 'install-native-host-failed' };
+      }
+    }
+    if (action === 'rollbackNativeHost') {
+      const result = await rollbackV2BrowserRelayNativeHost();
+      if (!result.ok) {
+        const status = await readBrowserRelayStatus(engineVersion || undefined);
+        return { ok: false, status, error: result.reason ?? 'rollback-native-host-failed' };
+      }
+    }
+    if (action === 'uninstallNativeHost') {
+      const result = await uninstallV2BrowserRelayNativeHost();
+      if (!result.ok) {
+        const status = await readBrowserRelayStatus(engineVersion || undefined);
+        return { ok: false, status, error: 'uninstall-native-host-failed' };
       }
     }
     const status = await readBrowserRelayStatus(engineVersion || undefined);

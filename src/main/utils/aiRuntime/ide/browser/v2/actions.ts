@@ -17,8 +17,12 @@ import {
 import {
   installRelayNativeHost,
   resolveRelayDiscoveryPath,
+  rollbackRelayNativeHost,
+  uninstallRelayNativeHost,
   unpackedExtensionId,
+  upgradeRelayNativeHost,
   type InstallRelayNativeHostResult,
+  type RollbackRelayNativeHostResult,
 } from './nativeHost';
 import { resolveRelayNativeHostInstallDir, resolveRelaySharedDir } from './runtime';
 
@@ -72,11 +76,43 @@ export async function installV2BrowserRelayNativeHost(): Promise<InstallRelayNat
   if (!extensionId) {
     return { ok: false, installed: [], reason: 'extension-id-unavailable' };
   }
-  return installRelayNativeHost({
+  const installDir = resolveRelayNativeHostInstallDir(userDataDir);
+  const shared = {
     chromiumExtensionIds: [extensionId],
     sourceDir: resolveV2NativeHostSourceDir(),
-    installDir: resolveRelayNativeHostInstallDir(userDataDir),
+    installDir,
+  };
+  const upgrade = await upgradeRelayNativeHost(shared);
+  if (upgrade.ok) {
+    return {
+      ok: true,
+      installed: upgrade.upgraded,
+      ...(upgrade.launcherKind ? { launcherKind: upgrade.launcherKind } : {}),
+      ...(upgrade.warnings ? { warnings: upgrade.warnings } : {}),
+    };
+  }
+  if (upgrade.reason !== 'not-installed') {
+    return { ok: false, installed: [], reason: upgrade.reason };
+  }
+  return installRelayNativeHost(shared);
+}
+
+/** 回滚原生消息主机到最近一次备份 */
+export async function rollbackV2BrowserRelayNativeHost(): Promise<RollbackRelayNativeHostResult> {
+  return rollbackRelayNativeHost({
+    installDir: resolveRelayNativeHostInstallDir(app.getPath('userData')),
   });
+}
+
+/** 卸载原生消息主机 */
+export async function uninstallV2BrowserRelayNativeHost(): Promise<{
+  ok: boolean;
+  removed: string[];
+}> {
+  const result = await uninstallRelayNativeHost({
+    installDir: resolveRelayNativeHostInstallDir(app.getPath('userData')),
+  });
+  return { ok: result.ok, removed: result.removed };
 }
 
 /** 读取 relay 发现文件路径（供界面提示） */
