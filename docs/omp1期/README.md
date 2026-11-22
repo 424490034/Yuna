@@ -200,6 +200,7 @@
 | [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | **四条并行线**：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan 的差异、配套、波次与验收 |
 | [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | **Wave 0.5**：停止模块扫描；只验证 worker、浏览器扩展、电脑控制原生层、provider、VCS/CoW 五个高风险项，并落定六个决策 |
 | [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | **八路并行**：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
+| [50-第八期P1八路并行计划](./50-第八期P1八路并行计划.md) | **P1 八路并行**：会话索引、异步通知、审批记录、provider refusal、用量账本、shell 执行、provider/catalog、worktree/OVNFS |
 | [omp-phase7-wave0-baseline.json](./evidence/omp-phase7-wave0-baseline.json) | Wave 0 基线 JSON：61 项状态、21 项残余、性能待复跑 |
 | [omp-phase7-wave0-baseline.md](./evidence/omp-phase7-wave0-baseline.md) | Wave 0 基线报告：当前交付 27/61、partial 8、加权 79.30（估算） |
 | [omp-phase7-residuals.md](./evidence/omp-phase7-residuals.md) | 残余校验报告：manifest 与 42 号 ID 一致性 |
@@ -320,6 +321,7 @@
 | [47-第八期并行深挖汇总](./47-第八期并行深挖汇总.md) | 四条并行线：provider/catalog/auth、VCS/commit/task isolation、LSP/DAP/SSH/terminal、extensions/hooks/prompts/slash/plan |
 | [48-第八期停止扫描与验证计划](./48-第八期停止扫描与验证计划.md) | Wave 0.5：停止模块扫描；五个高风险验证项 + 六个决策点 + 通过/停止条件 |
 | [49-第八期八路并行开发与合并计划](./49-第八期八路并行开发与合并计划.md) | 八路并行：P8-01~P8-08 独立 worktree、依赖边界、统一检查与顺序合并门禁 |
+| [50-第八期P1八路并行计划](./50-第八期P1八路并行计划.md) | P1 八路并行：会话索引、异步通知、审批记录、provider refusal、用量账本、shell 执行、provider/catalog、worktree/OVNFS |
 
-> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；已确认八路并行开发，全部任务完成后统一检查与合并。
+> 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；P0 已合并，P1 采用八路并行，全部完成后才合入 `vite`。
 
