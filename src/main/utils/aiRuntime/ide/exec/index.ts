@@ -18,9 +18,14 @@ export type {
 } from './shellProcessTypes';
 export { parseShellProcessArgs, shellProcessArgs, type ShellProcessSpec } from './shellProcessProtocol';
 export {
+	createShellBuiltinCommandRegistry,
 	createShellBuiltinRegistry,
+	dispatchBuiltinCommand,
 	renderShellBuiltins,
+	type BuiltinCommandDispatchOptions,
 	type ShellBuiltin,
+	type ShellBuiltinCommand,
+	type ShellBuiltinCommandRegistry,
 	type ShellBuiltinRegistry,
 } from './shellBuiltinCore';
 export {

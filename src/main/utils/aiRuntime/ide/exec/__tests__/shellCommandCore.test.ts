@@ -86,4 +86,22 @@ describe('shell 命令派发', () => {
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout).toContain('hi');
 	});
+
+	it('常用内建命令在系统 shell 之前接管', async () => {
+		const result = await dispatchShellCommand('echo builtin-dispatch', {
+			toolCommand: { state: makeState([makeTool('demo')]), cwd: process.cwd() },
+			shell: { timeoutMs: 15_000 },
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toBe('builtin-dispatch\n');
+	});
+
+	it('关闭内建派发时仍回落到宿主 shell', async () => {
+		const result = await dispatchShellCommand(PRINT_HI, {
+			builtin: { enabled: false },
+			shell: { timeoutMs: 15_000 },
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain('hi');
+	});
 });
