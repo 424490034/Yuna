@@ -13,6 +13,8 @@ export enum NodeIPCServerUrl {
   // info AI配置相关接口
   AIControlQuery = '/ai/control/query',
   AIControlEdit = '/ai/control/edit',
+  // info OMP 新增 Provider 账户/目录 RPC
+  AiOmpProvider = '/ai/omp-provider',
 
   // info OpenClaw配置相关接口
   OpenClawControlQuery = '/ai/openclawControl/query',
