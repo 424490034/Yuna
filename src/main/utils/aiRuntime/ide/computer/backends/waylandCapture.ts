@@ -18,7 +18,7 @@ export interface GrimSelector {
 
 /** grim 不可用提示 */
 const GRIM_HINT =
-  '请安装 grim（wlroots 合成器）或启用 xdg-desktop-portal 门户后重试；GNOME/KDE 门户截图需要原生 PipeWire 消费端，本版本尚未接入，不会伪造截图。';
+  '请安装 grim（wlroots 合成器），或启用 xdg-desktop-portal 并配置 YUNA_WAYLAND_PIPEWIRE_NODE 使用原生 PipeWire 消费端；不会伪造截图。';
 
 /** 构造 grim 参数 */
 export function buildGrimArgs(selector: GrimSelector, outputPath: string): string[] {

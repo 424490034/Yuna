@@ -77,6 +77,8 @@ export interface ReadOnlyCapabilitiesInput {
   hints: string[];
   /** 明确跳过的能力项 */
   skipped?: DesktopSkippedFeature[];
+  /** 是否已接入输入注入后端 */
+  inputImplemented?: boolean;
   /** 探测时间 */
   now?: Date;
 }
@@ -96,11 +98,13 @@ export function buildReadOnlyCapabilities(
     controlPolicy: {
       approvalKey: 'computer.control',
       defaultDecision: 'always-ask',
-      inputActionsImplemented: false,
+      inputActionsImplemented: input.inputImplemented === true,
       interactiveSession: false,
       controlAllowed: false,
       refusalReason:
-        '当前平台仅提供只读桌面探测：输入注入后端未接入，默认拒绝桌面控制。',
+        input.inputImplemented === true
+          ? '输入注入已接入，但仍需交互式会话与逐次审批后才能执行。'
+          : '当前平台仅提供只读桌面探测：输入注入后端未接入，默认拒绝桌面控制。',
     },
     hints: uniqueHints(input.hints),
     skipped: input.skipped ?? [

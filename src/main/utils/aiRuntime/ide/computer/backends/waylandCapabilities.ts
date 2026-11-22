@@ -9,6 +9,7 @@ import type {
   DesktopSkippedFeature,
 } from '../types';
 import { probeWaylandCapabilities } from './waylandProbe';
+import type { WaylandPipeWireProbe } from './waylandPipeWire';
 
 /** Wayland 能力构造选项 */
 export interface WaylandCapabilitiesOptions {
@@ -16,42 +17,51 @@ export interface WaylandCapabilitiesOptions {
   platform: DesktopPlatform;
   env: NodeJS.ProcessEnv;
   displayCountProbe: () => Promise<number>;
+  /** 门户 PipeWire 消费端探测 */
+  pipeWireProbe: () => Promise<WaylandPipeWireProbe>;
 }
 
 /** 构造 Wayland 只读能力结果 */
 export async function buildWaylandCapabilities(
   options: WaylandCapabilitiesOptions,
 ): Promise<DesktopCapabilities> {
-  const probe = await probeWaylandCapabilities(options.runner, options.env);
+  const [probe, pipeWire] = await Promise.all([
+    probeWaylandCapabilities(options.runner, options.env),
+    options.pipeWireProbe(),
+  ]);
   const hints: string[] = [
     'Wayland 会话提供真实门户与工具链探测；窗口枚举与 AX 读取依赖 AT-SPI，本版本未接入。',
-    'Wayland 门户 ScreenCast 依赖 PipeWire；本版本仅使用 grim 等真实命令行工具截图。',
+    'Wayland 门户 ScreenCast 通过原生 PipeWire 消费端拉取单帧，grim 作为 wlroots 回退。',
   ];
   const skipped: DesktopSkippedFeature[] = [
     { feature: 'window-enumeration', reason: 'Wayland 窗口枚举依赖 AT-SPI，本版本未接入' },
     { feature: 'ax', reason: 'AT-SPI 控件树未接入' },
-    { feature: 'input', reason: '输入注入后端仅在 Windows 实现' },
+    { feature: 'input', reason: 'Wayland 输入注入依赖 libei，本版本未接入' },
   ];
   if (!probe.gdbusAvailable) {
     hints.push('未找到 gdbus：无法探测 xdg-desktop-portal，请安装 glib2 工具后重试。');
   } else if (!probe.portalAvailable) {
     hints.push('未检测到 ScreenCast/RemoteDesktop 门户：请启用 xdg-desktop-portal 或安装 grim。');
   }
-  if (!probe.portalAvailable && !probe.grimAvailable) {
+  if (pipeWire.available) {
+    hints.push('已配置门户 PipeWire 节点，截图优先使用原生 gstreamer 消费端。');
+  } else if (pipeWire.reason) {
+    hints.push(`原生 PipeWire 消费端不可用：${pipeWire.reason}。`);
+  }
+  if (!probe.portalAvailable && !probe.grimAvailable && !pipeWire.available) {
     skipped.push({
       feature: 'wayland-portal',
-      reason: '未检测到桌面门户或 grim，截图能力不可用',
+      reason: '未检测到桌面门户、PipeWire 消费端或 grim，截图能力不可用',
     });
   }
-  if (probe.portalAvailable && !probe.grimAvailable) {
-    hints.push('检测到 ScreenCast 门户，但本版本未接入原生 PipeWire 消费端，截图保持跳过。');
+  if (probe.portalAvailable && !probe.grimAvailable && !pipeWire.available) {
     skipped.push({
       feature: 'wayland-portal-screencast',
-      reason: '门户存在但缺少原生 PipeWire 消费端，截图未接入',
+      reason: `门户存在但原生 PipeWire 消费端不可用：${pipeWire.reason ?? '原因未知'}`,
     });
   }
   if (probe.grimAvailable) {
-    hints.push('截图使用 grim（wlroots）；GNOME/KDE 门户截图等待原生 PipeWire 消费端接入。');
+    hints.push('截图可使用 grim（wlroots）；门户会话优先走原生 PipeWire 消费端。');
   }
   if (!probe.wlrRandrAvailable) {
     hints.push('显示器枚举需要 wlr-randr：请安装后重试，未安装时不会伪造显示器。');
@@ -76,7 +86,7 @@ export async function buildWaylandCapabilities(
   return buildReadOnlyCapabilities({
     backend: 'wayland',
     platform: options.platform,
-    capturePermission: probe.grimAvailable ? 'granted' : 'unavailable',
+    capturePermission: probe.grimAvailable || pipeWire.available ? 'granted' : 'unavailable',
     windowPermission: 'unavailable',
     axPermission: 'unsupported',
     displayCount,

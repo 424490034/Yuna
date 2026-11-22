@@ -30,6 +30,10 @@ import type {
 } from './types';
 import { buildWaylandCapabilities } from './waylandCapabilities';
 import { runWaylandCapture } from './waylandCapture';
+import {
+  GstPipeWireConsumer,
+  type WaylandPipeWireConsumer,
+} from './waylandPipeWire';
 import { parseWlrRandrDisplays } from './waylandParsers';
 
 export { parseWlrRandrDisplays };
@@ -47,6 +51,8 @@ export interface LinuxWaylandDesktopBackendOptions {
   runner: CommandRunner;
   platform?: DesktopPlatform;
   env?: NodeJS.ProcessEnv;
+  /** 门户 PipeWire 原生消费端，缺省使用 gstreamer */
+  pipeWire?: WaylandPipeWireConsumer;
 }
 
 /** Linux Wayland 桌面只读后端 */
@@ -63,10 +69,16 @@ export class LinuxWaylandDesktopBackend implements DesktopBackend {
   /** 环境变量（libei 探测） */
   readonly #env: NodeJS.ProcessEnv;
 
+  /** 门户 PipeWire 原生消费端 */
+  readonly #pipeWire: WaylandPipeWireConsumer;
+
   constructor(options: LinuxWaylandDesktopBackendOptions) {
     this.platform = options.platform ?? 'linux';
     this.#runner = options.runner;
     this.#env = options.env ?? process.env;
+    this.#pipeWire =
+      options.pipeWire ??
+      new GstPipeWireConsumer({ runner: options.runner, env: this.#env });
   }
 
   /** 读取能力：真实探测门户与工具链并明确跳过未接入项 */
@@ -76,6 +88,7 @@ export class LinuxWaylandDesktopBackend implements DesktopBackend {
       platform: this.platform,
       env: this.#env,
       displayCountProbe: () => this.listDisplays().then((displays) => displays.length),
+      pipeWireProbe: () => this.#pipeWire.probe(),
     });
   }
 
@@ -86,7 +99,7 @@ export class LinuxWaylandDesktopBackend implements DesktopBackend {
       throw new DesktopError(
         'UNSUPPORTED_PLATFORM',
         'Wayland 显示器枚举需要 wlr-randr',
-        '请安装 wlr-randr 后重试；GNOME/KDE 门户显示器几何需要原生 PipeWire 消费端，本版本尚未接入。',
+        '请安装 wlr-randr 后重试；GNOME/KDE 门户显示器几何当前未接入，截图可走 PipeWire 消费端。',
       );
     }
     if (result.exitCode !== 0 || result.spawnError) {
@@ -127,10 +140,36 @@ export class LinuxWaylandDesktopBackend implements DesktopBackend {
     throw new DesktopError('UNSUPPORTED_PLATFORM', 'Wayland 应用枚举尚未接入', WINDOW_HINT);
   }
 
-  /** 使用 grim 截图并映射真实坐标帧 */
+  /** 截图：整屏优先门户 PipeWire，原生消费端不可用或指定区域时回退 grim */
   async capture(request: DesktopCaptureRequest = {}): Promise<DesktopCapture> {
     const display = await this.#resolveCaptureDisplay(request.displayId);
     const region = request.region ?? null;
+    const outputPath = request.outputPath ?? join(tmpdir(), `yuna-wayland-${randomUUID()}.png`);
+    if (!region && !request.displayId) {
+      const pipeWire = await this.#pipeWire.probe();
+      if (pipeWire.available && pipeWire.source) {
+        const size = await this.#pipeWire.capture({ source: pipeWire.source, outputPath });
+        return {
+          displayId: display?.id ?? 'wayland-pipewire',
+          path: outputPath,
+          width: size.width,
+          height: size.height,
+          coordinateWidth: display?.bounds.width ?? size.width,
+          coordinateHeight: display?.bounds.height ?? size.height,
+          region,
+          screenState: {
+            sessionId: null,
+            sessionActive: null,
+            screenLocked: null,
+            secureDesktop: null,
+            inputDesktopName: null,
+            inputDesktopError: null,
+            foregroundHandle: null,
+          },
+          notice: '已通过 xdg-desktop-portal PipeWire 原生消费端截图。',
+        };
+      }
+    }
     const absolute = region && display
       ? {
           x: display.bounds.x + region.x,
@@ -139,7 +178,6 @@ export class LinuxWaylandDesktopBackend implements DesktopBackend {
           height: region.height,
         }
       : region;
-    const outputPath = request.outputPath ?? join(tmpdir(), `yuna-wayland-${randomUUID()}.png`);
     const size = await runWaylandCapture(
       this.#runner,
       { region: absolute, displayId: display?.id ?? null },

@@ -56,7 +56,10 @@ export function createDesktopBackend(
     );
   }
   if (platform === 'darwin') {
-    return new MacDesktopBackend({ runner: commandRunner });
+    return new MacDesktopBackend({
+      runner: commandRunner,
+      refs: options.refs ?? new AxRefRegistry(),
+    });
   }
   if (platform === 'linux') {
     const sessionType = options.sessionType ?? detectLinuxSession(options.env);
