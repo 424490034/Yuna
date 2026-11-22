@@ -240,4 +240,3 @@ export function resolveGhidraReadiness(options: {
     reason: `no Ghidra ${GHIDRA_MIN_VERSION}+ install found (set disassembler.ghidraInstallDir, $GHIDRA_INSTALL_DIR, or place one under ${path.join(storeRoot, 'ghidra')})`,
   };
 }
-
