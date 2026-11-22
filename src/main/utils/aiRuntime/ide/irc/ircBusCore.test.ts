@@ -148,6 +148,70 @@ describe('IrcBus', () => {
     expect(bus.unansweredSends('a', 0)).toEqual([]);
   });
 
+  it('跨实例路由：远端钩子命中时不走本地投递也不落邮箱', async () => {
+    const { target, delivered } = makeTarget();
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(target);
+    bus.setRemoteRouter((message) =>
+      message.to.startsWith('1002')
+        ? Promise.resolve({ to: message.to, outcome: 'woken' })
+        : undefined,
+    );
+    const receipt = await bus.send({ from: 'main', to: '1002/sub-1', body: 'remote' });
+    expect(receipt).toEqual({ to: '1002/sub-1', outcome: 'woken' });
+    expect(delivered).toEqual([]);
+    expect(bus.unreadCount('1002/sub-1')).toBe(0);
+  });
+
+  it('跨实例路由：钩子返回 undefined 时继续本地投递', async () => {
+    const { target, delivered } = makeTarget();
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(target);
+    bus.setRemoteRouter(() => undefined);
+    const receipt = await bus.send({ from: 'a', to: 'b', body: 'local' });
+    expect(receipt.outcome).toBe('injected');
+    expect(delivered).toEqual(['b:local']);
+  });
+
+  it('跨实例路由：远端失败不缓存到本地邮箱', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(makeTarget().target);
+    bus.setRemoteRouter(() => Promise.resolve({ to: '1002/x', outcome: 'failed', error: '远端拒绝' }));
+    const receipt = await bus.send({ from: 'a', to: '1002/x', body: 'x' });
+    expect(receipt.outcome).toBe('failed');
+    expect(bus.unreadCount('1002/x')).toBe(0);
+  });
+
+  it('跨实例路由：钩子抛错按失败回执而非崩溃', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(makeTarget().target);
+    bus.setRemoteRouter(() => {
+      throw new Error('router boom');
+    });
+    const receipt = await bus.send({ from: 'a', to: '1002/x', body: 'x' });
+    expect(receipt.outcome).toBe('failed');
+    expect(receipt.error).toContain('router boom');
+  });
+
+  it('跨实例路由：钩子拒绝的承诺按失败回执处理', async () => {
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(makeTarget().target);
+    bus.setRemoteRouter(() => Promise.reject(new Error('remote down')));
+    const receipt = await bus.send({ from: 'a', to: '1002/x', body: 'x' });
+    expect(receipt.outcome).toBe('failed');
+    expect(receipt.error).toContain('remote down');
+  });
+
+  it('跨实例路由：解除钩子后恢复单实例本地投递', async () => {
+    const { target, delivered } = makeTarget();
+    const bus = new IrcBus();
+    bus.setDeliveryTarget(target);
+    bus.setRemoteRouter(() => Promise.resolve({ to: 'x', outcome: 'failed' }));
+    bus.setRemoteRouter(undefined);
+    expect((await bus.send({ from: 'a', to: 'b', body: 'ok' })).outcome).toBe('injected');
+    expect(delivered).toEqual(['b:ok']);
+  });
+
   it('isIrcEnabled：设置关闭 / 缺省启用 / 负深度拒绝', () => {
     expect(isIrcEnabled(undefined, 0)).toBe(true);
     expect(isIrcEnabled({ irc: false }, 0)).toBe(false);

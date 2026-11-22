@@ -339,6 +339,8 @@ import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
 import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaitersHost';
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
+// info 跨实例 mesh 宿主（按设置与项目目录接入；失败保持单实例总线）
+import { ensureAgentMeshWired } from '../../../aiRuntime/ide/irc/meshHost';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
@@ -2862,6 +2864,11 @@ function ensureIrcWired(): void {
     canBroadcast: (senderId) =>
       resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
+  });
+  // info 跨实例 mesh：显式开启 irc.mesh 时接入统一守护进程 room（缺省不改变单实例行为）
+  ensureAgentMeshWired({
+    projectDir: readIdeWorkspaceRoot(),
+    settings: readIdeSettingsRootSnapshot(),
   });
 }
 

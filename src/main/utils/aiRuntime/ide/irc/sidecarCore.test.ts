@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { getAgentTranscriptPath } from '../chat/subAgentTranscriptCore';
-import { cleanStaleSidecar, sidecarPaths, writeSidecar } from './sidecarCore';
+import { cleanStaleSidecar, readSidecar, sidecarPaths, writeSidecar } from './sidecarCore';
 
 describe('sidecarCore', () => {
   let dir = '';
@@ -51,5 +51,24 @@ describe('sidecarCore', () => {
 
   it('cleanStaleSidecar：缺失静默', async () => {
     await expect(cleanStaleSidecar(dir, 'ghost')).resolves.toBeUndefined();
+  });
+
+  it('readSidecar：write 后可跨实例读回 md + json', async () => {
+    const written = await writeSidecar(dir, 'agent-1', { md: '# 产物', json: { ok: true } });
+    const snapshot = await readSidecar(dir, 'agent-1');
+    expect(snapshot?.paths).toEqual({ md: written.md, json: written.json });
+    expect(snapshot?.md).toBe('# 产物');
+    expect(snapshot?.json).toEqual({ ok: true });
+  });
+
+  it('readSidecar：仅 md 或 json 损坏时仍返回正文', async () => {
+    await writeSidecar(dir, 'agent-1', { md: 'plain', json: { v: 1 } });
+    const paths = sidecarPaths(dir, 'agent-1');
+    fs.writeFileSync(paths.json, '{broken', 'utf-8');
+    expect(await readSidecar(dir, 'agent-1')).toEqual({ paths, md: 'plain' });
+  });
+
+  it('readSidecar：产物缺失返回 undefined', async () => {
+    await expect(readSidecar(dir, 'ghost')).resolves.toBeUndefined();
   });
 });
