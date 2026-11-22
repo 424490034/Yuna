@@ -40,6 +40,7 @@ import {
   clearUsageJournal,
   flushUsageJournal,
   readUsageJournalAggregate,
+  readUsageJournalAggregateRange,
   usageJournalFileOf,
 } from '../stats/usageJournalService';
 import type { UsageJournalRecord } from '../stats/usageJournalCore';
@@ -741,4 +742,32 @@ export async function readIdeUsageJournalAggregate(): Promise<UsageJournalAggreg
     return null;
   }
   return readUsageJournalAggregate(usageJournalFileOf(target.file));
+}
+
+/** 范围账本读取结果（区分未启用、缺目录与可用聚合） */
+export type IdeUsageJournalRangeRead =
+  | { available: false; reason: 'disabled' | 'no-directory' }
+  | { available: true; aggregate: UsageJournalAggregate };
+
+/**
+ * 读取指定区间的持久账本聚合。
+ * 仅文件存储模式可用；未启用或缺数据目录时返回稳定原因，供 UI 展示可读状态。
+ *
+ * @param fromMs 范围起点（含）
+ * @param toMs 范围终点（含）
+ * @returns 范围账本读取结果
+ */
+export async function readIdeUsageJournalRange(
+  fromMs: number,
+  toMs: number,
+): Promise<IdeUsageJournalRangeRead> {
+  const setting = settingReader();
+  if (!setting.enabled) {
+    return { available: false, reason: 'disabled' };
+  }
+  if (!setting.dataDir.trim()) {
+    return { available: false, reason: 'no-directory' };
+  }
+  const file = usageJournalFileOf(path.join(setting.dataDir.trim(), 'usage-stats.json'));
+  return { available: true, aggregate: await readUsageJournalAggregateRange(file, fromMs, toMs) };
 }

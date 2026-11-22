@@ -51,6 +51,19 @@ interface SpotlightItemFixture {
     /** 命中类型 */
     matchKind: string;
   };
+  /** 源码片段 */
+  passage?: {
+    /** 起始行 */
+    startLine: number;
+    /** 结束行 */
+    endLine: number;
+    /** 片段文本 */
+    text: string;
+    /** 命中行号 */
+    hitLines: number[];
+    /** 是否裁剪 */
+    clipped: boolean;
+  };
 }
 
 /** 查询结果测试数据 */
@@ -61,6 +74,15 @@ interface SpotlightQueryFixture {
   localOnly: boolean;
   /** 结果原因 */
   reason: string;
+  /** 查询意图 */
+  intent?: {
+    /** 意图标签 */
+    label: string;
+    /** 归一化词项 */
+    tokens: string[];
+    /** 是否多词 */
+    multiWord: boolean;
+  };
   /** 是否发生截断 */
   truncated: boolean;
   /** 扫描条目数 */
@@ -97,6 +119,7 @@ function createQueryResult(
     enabled: true,
     localOnly: true,
     reason: 'ok',
+    intent: { label: 'filename', tokens: ['index'], multiWord: false },
     truncated: false,
     scanned: 12,
     considered: 12,
@@ -105,6 +128,13 @@ function createQueryResult(
       {
         candidate: { id: 'src/index.ts', path: 'src/index.ts', name: 'index.ts' },
         score: { total: 12.5, matchKind: 'exact' },
+        passage: {
+          startLine: 1,
+          endLine: 3,
+          text: 'export const index = 1;\nconst next = 2;\n',
+          hitLines: [1],
+          clipped: false,
+        },
       },
     ],
     ...overrides,
@@ -202,6 +232,9 @@ describe('SettingsPhase7SpotlightCard', () => {
     expect(await screen.findByText('src/index.ts')).toBeInTheDocument();
     expect(screen.getByText('index.ts · 12.5 · exact')).toBeInTheDocument();
     expect(screen.getByText(/扫描 12/)).toHaveTextContent('命中 1');
+    expect(screen.getByText('意图：文件名 · 词项 1')).toBeInTheDocument();
+    expect(screen.getByText('第 1-3 行 · 命中 1 行')).toBeInTheDocument();
+    expect(screen.getByText(/export const index = 1;/)).toBeInTheDocument();
   });
 
   it('无匹配条目时展示空态', async () => {

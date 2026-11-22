@@ -20,6 +20,8 @@ import type { UserLlmProvider, UserModelEntry } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useThreadCacheMetrics } from '../../hooks/useThreadCacheMetrics';
 import { CostDashboardPanel } from './cost/CostDashboardPanel';
+import { SettingsApprovalRecordsCard } from './observability/SettingsApprovalRecordsCard';
+import { SettingsUsageLedgerCard } from './observability/SettingsUsageLedgerCard';
 import {
 	USAGE_PERIODS,
 	resolveUsagePeriodRange,
@@ -953,6 +955,9 @@ export function SettingsUsageStatsPanel({ shell, threadId, modelEntries, modelPr
 			</section>
 				</>
 			) : null}
+
+			<SettingsUsageLedgerCard />
+			<SettingsApprovalRecordsCard defaultThreadId={threadId ?? ''} />
 		</div>
 	);
 }

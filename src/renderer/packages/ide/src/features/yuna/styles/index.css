@@ -44319,3 +44319,79 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-3);
 	word-break: break-word;
 }
+
+/* info 可观测性卡片：审批回放与用量账本共用列表/片段排版 */
+.ref-settings-observability-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.ref-settings-observability-row {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+}
+
+.ref-settings-observability-row-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-1);
+}
+
+.ref-settings-observability-badge {
+	padding: 1px 8px;
+	border-radius: var(--void-radius-chip, 999px);
+	border: 1px solid var(--void-border-soft);
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--void-fg-2);
+}
+
+.ref-settings-observability-meta {
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--void-fg-3);
+	overflow-wrap: anywhere;
+}
+
+.ref-settings-spotlight-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.ref-settings-spotlight-passage {
+	margin-top: 4px;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+}
+
+.ref-settings-spotlight-passage-meta {
+	margin-bottom: 4px;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
+.ref-settings-spotlight-passage-text {
+	margin: 0;
+	max-height: 220px;
+	overflow: auto;
+	font-family: var(--void-font-mono, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--void-fg-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

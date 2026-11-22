@@ -66,6 +66,25 @@ export async function readUsageJournalAggregate(file: string): Promise<UsageJour
 }
 
 /**
+ * 读取指定时间范围内的账本聚合（惰性过滤后复用统一聚合口径）
+ *
+ * @param file 账本文件路径
+ * @param fromMs 范围起点（含）
+ * @param toMs 范围终点（含）
+ * @returns 范围内聚合结果
+ */
+export async function readUsageJournalAggregateRange(
+  file: string,
+  fromMs: number,
+  toMs: number,
+): Promise<UsageJournalAggregate> {
+  const result = await getUsageJournalStore(file).read();
+  // info 仅保留闭区间内的调用记录，聚合口径与全量一致
+  const records = result.records.filter((record) => record.at >= fromMs && record.at <= toMs);
+  return aggregateUsageJournal(records);
+}
+
+/**
  * 等待账本写入完成
  *
  * @param file 账本文件路径

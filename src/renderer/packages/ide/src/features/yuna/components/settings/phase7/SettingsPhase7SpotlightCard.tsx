@@ -33,12 +33,36 @@ interface SpotlightScoreSummary {
   /** 总分 */
   total: number;
 }
+/** Spotlight 源码片段摘要 */
+interface SpotlightPassageSummary {
+  /** 起始行（1 基，含） */
+  startLine: number;
+  /** 结束行（1 基，含） */
+  endLine: number;
+  /** 片段文本 */
+  text: string;
+  /** 命中行号 */
+  hitLines: number[];
+  /** 是否发生裁剪 */
+  clipped: boolean;
+}
 /** Spotlight 排序条目 */
 interface SpotlightRankedItemSummary {
   /** 原始候选 */
   candidate: SpotlightCandidateSummary;
   /** 评分明细 */
   score: SpotlightScoreSummary;
+  /** 源码片段 */
+  passage?: SpotlightPassageSummary;
+}
+/** Spotlight 查询意图摘要 */
+interface SpotlightIntentSummary {
+  /** 意图标签 */
+  label: string;
+  /** 归一化查询词 */
+  tokens: string[];
+  /** 是否多词 */
+  multiWord: boolean;
 }
 /** Spotlight 查询结果载荷 */
 interface SpotlightQueryResult {
@@ -48,6 +72,8 @@ interface SpotlightQueryResult {
   localOnly: boolean;
   /** 结果原因 */
   reason: string;
+  /** 查询意图 */
+  intent?: SpotlightIntentSummary;
   /** 是否发生截断 */
   truncated: boolean;
   /** 工作区扫描条目数 */
@@ -77,6 +103,18 @@ function isSpotlightQueryResult(data: SpotlightRuntimeData): data is SpotlightQu
 /** 生成排序条目的稳定键 */
 function buildItemKey(item: SpotlightRankedItemSummary): string {
   return item.candidate.id ?? item.candidate.path;
+}
+/** 意图标签展示文案 */
+const SPOTLIGHT_INTENT_LABELS: Record<string, string> = {
+  empty: '空查询',
+  path: '路径',
+  filename: '文件名',
+  symbol: '符号',
+  content: '内容',
+};
+/** 读取意图标签展示文案 */
+function spotlightIntentLabel(label: string): string {
+  return SPOTLIGHT_INTENT_LABELS[label] ?? label;
 }
 
 /** 七期 Spotlight 查询卡 */
@@ -227,6 +265,12 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
 
       {querySummary ? <p className="ref-settings-field-hint">{querySummary}</p> : null}
 
+      {queryResult?.intent ? (
+        <p className="ref-settings-field-hint">
+          {`意图：${spotlightIntentLabel(queryResult.intent.label)} · 词项 ${queryResult.intent.tokens.length}`}
+        </p>
+      ) : null}
+
       {queryResult && queryResult.items.length === 0 ? (
         <p className="ref-settings-field-hint" role="status">
           没有匹配结果
@@ -234,12 +278,24 @@ export function SettingsPhase7SpotlightCard({ settings }: SettingsPhase7Spotligh
       ) : null}
 
       {queryResult?.items.map((item) => (
-        <div key={buildItemKey(item)} className="ref-settings-field-row">
-          <span className="ref-settings-git-label">{item.candidate.path}</span>
-          <span className="ref-settings-field-hint">
-            {item.candidate.name ? `${item.candidate.name} · ` : ''}
-            {`${item.score.total} · ${item.score.matchKind}`}
-          </span>
+        <div key={buildItemKey(item)} className="ref-settings-spotlight-item">
+          <div className="ref-settings-field-row">
+            <span className="ref-settings-git-label">{item.candidate.path}</span>
+            <span className="ref-settings-field-hint">
+              {item.candidate.name ? `${item.candidate.name} · ` : ''}
+              {`${item.score.total} · ${item.score.matchKind}`}
+            </span>
+          </div>
+          {item.passage ? (
+            <div className="ref-settings-spotlight-passage">
+              <div className="ref-settings-spotlight-passage-meta">
+                {`第 ${item.passage.startLine}-${item.passage.endLine} 行 · 命中 ${item.passage.hitLines.length} 行${
+                  item.passage.clipped ? ' · 已裁剪' : ''
+                }`}
+              </div>
+              <pre className="ref-settings-spotlight-passage-text">{item.passage.text}</pre>
+            </div>
+          ) : null}
         </div>
       ))}
     </div>
