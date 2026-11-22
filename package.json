@@ -45,6 +45,7 @@
     "start:debug:ide": "cross-env YUNA_DEBUG_CDP_PORT=9223 YUNA_DEBUG_INSPECT_PORT=9230 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-debug-userdata-ide YUNA_PREFIX_DUMP_DIR=node_modules/.cache/yuna-prefix-dumps YUNA_DEBUG_STARTUP=ide vite > output-debug-ide.txt 2>&1",
     "start:debug:extension": "cross-env YUNA_DEBUG_CDP_PORT=9224 YUNA_DEBUG_INSPECT_PORT=9231 YUNA_DEBUG_USER_DATA=node_modules/.cache/yuna-e2e-userdata-extension YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE=1 vite > output-debug-extension.txt 2>&1",
     "test:cdp:e2e": "node scripts/cdp-e2e/run.mjs",
+    "test:ui:smoke": "tsx scripts/ui-smoke/run.ts",
     "build": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build",
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
     "gen:browser-relay": "node scripts/generate-browser-relay-extension.mjs",
