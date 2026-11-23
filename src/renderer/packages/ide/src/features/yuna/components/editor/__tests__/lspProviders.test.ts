@@ -14,6 +14,15 @@ function fakeDisposable() {
 	return { dispose: jest.fn() };
 }
 
+/** 可手动完成的延迟对象 */
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve };
+}
+
 /** 构造假 Monaco / shell 环境 */
 function createHarness() {
 	const languages = {
@@ -265,6 +274,52 @@ describe('provider 让位与降级', () => {
 			expect.objectContaining({ op: 'codeAction', only: ['source'] })
 		);
 		expect(result?.actions[0]).toMatchObject({ title: 'Organize Imports', kind: 'source.organizeImports' });
+	});
+
+	it('同 uri + 位置补全旧响应晚到时不覆盖新结果', async () => {
+		const harness = createHarness();
+		const first = deferred<unknown>();
+		const second = deferred<unknown>();
+		harness.invoke.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		ensureLspProviders(buildOptions(harness));
+		const provider = providerOf(harness.languages.registerCompletionItemProvider);
+		const provide = provider.provideCompletionItems as (
+			m: Monaco.editor.ITextModel,
+			p: Monaco.Position
+		) => Promise<{ suggestions: Array<Record<string, unknown>> } | null>;
+		const position = { lineNumber: 1, column: 3 } as Monaco.Position;
+		const earlier = provide(fakeModel('python'), position);
+		const later = provide(fakeModel('python'), position);
+
+		second.resolve({ ok: true, items: [{ label: 'newer' }] });
+		const newer = await later;
+		expect(newer?.suggestions[0]?.label).toBe('newer');
+
+		first.resolve({ ok: true, items: [{ label: 'older' }] });
+		await expect(earlier).resolves.toBeNull();
+	});
+
+	it('同 uri + 位置悬停旧响应晚到时不覆盖新结果', async () => {
+		const harness = createHarness();
+		const first = deferred<unknown>();
+		const second = deferred<unknown>();
+		harness.invoke.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		ensureLspProviders(buildOptions(harness));
+		const provider = providerOf(harness.languages.registerHoverProvider);
+		const provide = provider.provideHover as (
+			m: Monaco.editor.ITextModel,
+			p: Monaco.Position
+		) => Promise<{ contents: Array<{ value: string }> } | null>;
+		const position = { lineNumber: 2, column: 4 } as Monaco.Position;
+		const earlier = provide(fakeModel('python'), position);
+		const later = provide(fakeModel('python'), position);
+
+		second.resolve({ ok: true, contents: 'newer' });
+		const newer = await later;
+		expect(newer?.contents[0]?.value).toBe('newer');
+
+		first.resolve({ ok: true, contents: 'older' });
+		await expect(earlier).resolves.toBeNull();
 	});
 
 	it('格式化 provider 无编辑时返回 null', async () => {

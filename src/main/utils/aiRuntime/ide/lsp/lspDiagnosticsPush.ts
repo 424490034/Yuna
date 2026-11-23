@@ -8,8 +8,12 @@
 import { BrowserWindow } from 'electron';
 import type { PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import { getGenericLspService } from '../../../nodeServer/server/ideAsync/lspRpcCore';
+import { DiagnosticsCoalescer } from './lspDiagnosticsCoalescer';
 import { toMonacoDiagnostics } from './lspResultMapping';
 import type { MonacoDiagnosticDto } from './lspResultMapping';
+
+/** 诊断推送合并窗口（ms；同一文件高频推送收口为一次 IPC） */
+const DIAGNOSTICS_PUSH_WINDOW_MS = 80;
 
 /** IPC 推送通道名（渲染层 subscribeLspDiagnostics 消费；mock 侧 yunaShellMock.ts 有同值锚定注释，改动须同步） */
 export const LSP_DIAGNOSTICS_CHANNEL = 'yuna-shell:lspDiagnostics';
@@ -49,31 +53,46 @@ export function pushDiagnosticsToWindows(
 	return lastError;
 }
 
-/** 订阅句柄登记（按服务实例登记，供退出清理） */
-const pushUnsubscribers = new WeakMap<object, () => void>();
+/** 订阅与合并器登记（按服务实例登记，供退出清理） */
+interface DiagnosticsPushBinding {
+	/** 解绑函数 */
+	unsubscribe: () => void;
+	/** 窗口合并器 */
+	coalescer: DiagnosticsCoalescer;
+}
 
-/** 挂接诊断推送（幂等）：语言服务器诊断 → IPC 广播；返回解绑函数 */
+/** 订阅句柄登记（按服务实例登记，供退出清理） */
+const pushBindings = new WeakMap<object, DiagnosticsPushBinding>();
+
+/** 挂接诊断推送（幂等）：语言服务器诊断 → 按 uri 合并 → IPC 广播；返回解绑函数 */
 export function attachLspDiagnosticsPush(windows?: readonly BrowserWindow[]): () => void {
 	const service = getGenericLspService();
-	const existing = pushUnsubscribers.get(service);
+	const existing = pushBindings.get(service);
 	if (existing) {
-		return existing;
+		return existing.unsubscribe;
 	}
-	const unsubscribe = service.onDiagnostics((_serverId: string, params: PublishDiagnosticsParams) => {
-		const diagnostics = toMonacoDiagnostics(params.diagnostics ?? []);
-		const targets = windows && windows.length > 0 ? windows : BrowserWindow.getAllWindows();
-		pushDiagnosticsToWindows(params.uri, diagnostics, targets);
+	// info 窗口内合并同文件重复诊断，目标窗口在投递时再解析，避免持有过期窗口
+	const coalescer = new DiagnosticsCoalescer({
+		windowMs: DIAGNOSTICS_PUSH_WINDOW_MS,
+		flush: (uri, diagnostics) => {
+			const targets = windows && windows.length > 0 ? windows : BrowserWindow.getAllWindows();
+			pushDiagnosticsToWindows(uri, diagnostics, targets);
+		},
 	});
-	pushUnsubscribers.set(service, unsubscribe);
+	const unsubscribe = service.onDiagnostics((_serverId: string, params: PublishDiagnosticsParams) => {
+		coalescer.push(params.uri, toMonacoDiagnostics(params.diagnostics ?? []));
+	});
+	pushBindings.set(service, { unsubscribe, coalescer });
 	return unsubscribe;
 }
 
-/** 退出/重建时的清理（解除服务订阅并移除登记） */
+/** 退出/重建时的清理（解除服务订阅、丢弃待投递诊断并移除登记） */
 export function detachLspDiagnosticsPush(): void {
 	const service = getGenericLspService();
-	const unsubscribe = pushUnsubscribers.get(service);
-	if (unsubscribe) {
-		unsubscribe();
-		pushUnsubscribers.delete(service);
+	const binding = pushBindings.get(service);
+	if (binding) {
+		binding.unsubscribe();
+		binding.coalescer.dispose();
+		pushBindings.delete(service);
 	}
 }
