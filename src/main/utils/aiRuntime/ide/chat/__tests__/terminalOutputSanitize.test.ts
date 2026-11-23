@@ -35,4 +35,28 @@ describe('sanitizeTerminalOutputForModel', () => {
 		expect(out.text.length).toBeLessThan(200_000);
 		expect(out.text).toContain('omitted');
 	});
+
+	it('1MB 管道命令跳过分段压缩但仍保留尾部', () => {
+		const head = 'EARLY-ERROR\n';
+		const tail = 'TAIL-SUMMARY\n';
+		const out = sanitizeTerminalOutputForModel({
+			command: 'pnpm build | tee out.log',
+			output: head + 'x'.repeat(1024 * 1024) + tail,
+			exitCode: 0,
+		});
+		expect(out.text).toContain('omitted');
+		expect(out.text).toContain('EARLY-ERROR');
+		expect(out.text).toContain('TAIL-SUMMARY');
+	});
+
+	it('16MB 风格巨量输出单次裁剪并保留尾部', () => {
+		const out = sanitizeTerminalOutputForModel({
+			command: 'pnpm test',
+			output: 'BEGIN\n' + 'y'.repeat(16 * 1024 * 1024) + '\nEND-MARKER',
+			exitCode: 1,
+		});
+		expect(out.text.length).toBeLessThan(200_000);
+		expect(out.text).toContain('BEGIN');
+		expect(out.text).toContain('END-MARKER');
+	});
 });

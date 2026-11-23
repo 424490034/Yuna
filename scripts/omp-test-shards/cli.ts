@@ -19,6 +19,8 @@ export interface CliOptions {
   dryRun: boolean;
   /** 串行执行。 */
   runInBand: boolean;
+  /** 并行分片数（1 = 串行）。 */
+  jobs: number;
   /** 单次 Jest 调用超时（毫秒）。 */
   chunkTimeoutMs: number;
   /** 最大文件数。 */
@@ -51,6 +53,7 @@ export function printHelp(): void {
       '  --max-files <n>               限制收集文件数',
       '  --dry-run                     仅输出分片计划，不执行测试',
       '  --run-in-band                 每个 Jest 调用串行执行',
+      '  --jobs <n>                    并行分片数，默认 1（run-in-band 时强制 1）',
       '  --chunk-timeout <ms>          单次 Jest 调用超时，默认 900000',
       '  --fail-on <category,...>      命中环境/转译/真实失败时返回非零',
       '  --help                        显示帮助',
@@ -84,6 +87,7 @@ export function parseArgs(argv: string[]): CliOptions {
     outDir: path.join('node_modules', '.cache', 'omp-test-shards'),
     dryRun: false,
     runInBand: false,
+    jobs: 1,
     chunkTimeoutMs: DEFAULT_CHUNK_TIMEOUT_MS,
     failOn: [],
     help: false,
@@ -96,6 +100,9 @@ export function parseArgs(argv: string[]): CliOptions {
       options.dryRun = true;
     } else if (arg === '--run-in-band') {
       options.runInBand = true;
+    } else if (arg === '--jobs') {
+      options.jobs = readInteger(argv, index, '--jobs');
+      index += 1;
     } else if (arg === '--chunk-timeout') {
       const value = readInteger(argv, index, '--chunk-timeout');
       if (value < 1000) {

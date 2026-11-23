@@ -52,6 +52,8 @@ export class LaunchProcess {
   private timeoutTimer: NodeJS.Timeout | undefined
   /** 进行中的终止 Promise */
   private terminating: Promise<LaunchExitResult> | undefined
+  /** 输出块回调 */
+  private readonly onOutput: ((channel: 'stdout' | 'stderr', chunk: string) => void) | undefined
 
   constructor(init: LaunchProcessInit) {
     this.id = init.id
@@ -59,6 +61,7 @@ export class LaunchProcess {
     this.child = init.child
     this.stopGraceMs = init.stopGraceMs
     this.terminateTree = init.terminateTree
+    this.onOutput = init.onOutput
     this.stdoutBuffer = new BoundedTail(init.maxOutputChars)
     this.stderrBuffer = new BoundedTail(init.maxOutputChars)
     this.startedAt = Date.now()
@@ -116,8 +119,8 @@ export class LaunchProcess {
   private attach(): void {
     this.child.stdout?.setEncoding('utf8')
     this.child.stderr?.setEncoding('utf8')
-    this.child.stdout?.on('data', (chunk: string) => this.stdoutBuffer.push(chunk))
-    this.child.stderr?.on('data', (chunk: string) => this.stderrBuffer.push(chunk))
+    this.child.stdout?.on('data', (chunk: string) => this.handleOutput('stdout', chunk))
+    this.child.stderr?.on('data', (chunk: string) => this.handleOutput('stderr', chunk))
     this.child.once('error', (error: Error) =>
       this.settle({ code: null, signal: null, error: error.message }),
     )
@@ -126,6 +129,22 @@ export class LaunchProcess {
     )
     this.timeoutTimer = setTimeout(() => this.handleTimeout(), this.request.timeoutMs)
     this.timeoutTimer.unref?.()
+  }
+
+  /** 输出块进入有界尾部缓冲，并可选通知实时订阅者 */
+  private handleOutput(channel: 'stdout' | 'stderr', chunk: string): void {
+    if (channel === 'stdout') {
+      this.stdoutBuffer.push(chunk)
+    } else {
+      this.stderrBuffer.push(chunk)
+    }
+    if (this.onOutput) {
+      try {
+        this.onOutput(channel, chunk)
+      } catch {
+        // info 订阅者异常不得中断进程输出采集
+      }
+    }
   }
 
   /** 超时后发起终止 */

@@ -21,6 +21,7 @@ import { hostCommandUrls } from './hostUrlsCore';
 import { renderShellBuiltins } from './shellBuiltinCore';
 import { ShellProcessHandleImpl } from './shellProcessHandle';
 import type { ShellProcessSpec } from './shellProcessProtocol';
+import { ShellOutputStream } from './shellStreamCore';
 import type {
 	ShellProcessHandle,
 	ShellProcessInvocation,
@@ -162,13 +163,36 @@ export async function createShellProcess(
 		env: resolveEnv(options),
 		timeoutMs: normalizeTimeout(options.timeoutMs),
 	};
+	// info 行缓冲增量流（配置了 onUpdate 才创建；stdout/stderr 各一条独立行缓冲）
+	const stdoutStream = options.onUpdate
+		? new ShellOutputStream({ stream: 'stdout', onUpdate: options.onUpdate })
+		: undefined;
+	const stderrStream = options.onUpdate
+		? new ShellOutputStream({ stream: 'stderr', onUpdate: options.onUpdate })
+		: undefined;
 	const launch = spawnLaunchProcess(request, {
 		id: options.id ?? randomUUID(),
 		...(options.maxOutputChars !== undefined ? { maxOutputChars: options.maxOutputChars } : {}),
 		...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
 		inheritEnv: false,
+		...(stdoutStream || stderrStream
+			? {
+					onOutput: (channel: 'stdout' | 'stderr', chunk: string): void => {
+						if (channel === 'stdout') {
+							stdoutStream?.push(chunk);
+						} else {
+							stderrStream?.push(chunk);
+						}
+					},
+				}
+			: {}),
 	});
-	return new ShellProcessHandleImpl(launch, invocation.command, options.signal);
+	// info 进程结算时冲刷两条行缓冲，保证尾行（无换行结尾）也能投递
+	const flushStreams = (): void => {
+		stdoutStream?.flush();
+		stderrStream?.flush();
+	};
+	return new ShellProcessHandleImpl(launch, invocation.command, options.signal, flushStreams);
 }
 
 /**

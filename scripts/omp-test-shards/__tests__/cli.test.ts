@@ -10,6 +10,7 @@ describe('parseArgs', () => {
     expect(options.outDir).toBe(path.join('node_modules', '.cache', 'omp-test-shards'));
     expect(options.dryRun).toBe(false);
     expect(options.runInBand).toBe(false);
+    expect(options.jobs).toBe(1);
     expect(options.failOn).toEqual([]);
     expect(options.help).toBe(false);
   });
@@ -26,6 +27,8 @@ describe('parseArgs', () => {
       'tmp/report',
       '--max-files',
       '12',
+      '--jobs',
+      '4',
       '--dry-run',
       '--run-in-band',
     ]);
@@ -34,6 +37,7 @@ describe('parseArgs', () => {
     expect(options.match).toBe('src/main');
     expect(options.outDir).toBe('tmp/report');
     expect(options.maxFiles).toBe(12);
+    expect(options.jobs).toBe(4);
     expect(options.dryRun).toBe(true);
     expect(options.runInBand).toBe(true);
   });
@@ -58,6 +62,7 @@ describe('parseArgs', () => {
   it('拒绝非法取值', () => {
     expect(() => parseArgs(['--mode', 'weekly'])).toThrow('未知分片模式');
     expect(() => parseArgs(['--shards', '0'])).toThrow('必须是正整数');
+    expect(() => parseArgs(['--jobs', '0'])).toThrow('必须是正整数');
     expect(() => parseArgs(['--chunk-timeout', '10'])).toThrow('不小于 1000');
     expect(() => parseArgs(['--fail-on', 'unknown'])).toThrow('未知失败归类');
     expect(() => parseArgs(['--match'])).toThrow('缺少取值');

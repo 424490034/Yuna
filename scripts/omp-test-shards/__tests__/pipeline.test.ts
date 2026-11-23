@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runPipeline } from '../pipeline';
+import { runPipeline, runPipelineAsync } from '../pipeline';
 import type { BaselineReport } from '../types';
 
 /** 固定 git 信息，保证报告可重复。 */
@@ -93,6 +93,25 @@ describe('runPipeline', () => {
           mode: 'time',
         }),
       ).toThrow('time 模式需要 --durations');
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('并行分片缺少运行器时按计划顺序安全回退为环境失败', async () => {
+    const rootDir = createRepo();
+    const outDir = path.join(rootDir, 'out');
+    try {
+      const result = await runPipelineAsync({
+        ...baseOptions(rootDir, outDir),
+        dryRun: false,
+        jobs: 4,
+      });
+      const report = readReport(result.jsonPath);
+      expect(report.summary.shardCount).toBe(2);
+      expect(report.shards.map((shard) => shard.id)).toEqual([0, 1]);
+      expect(report.shards.every((shard) => shard.status === 'error')).toBe(true);
+      expect(report.failures).toHaveLength(2);
     } finally {
       fs.rmSync(rootDir, { recursive: true, force: true });
     }

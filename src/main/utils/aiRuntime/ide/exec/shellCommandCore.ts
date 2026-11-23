@@ -15,6 +15,7 @@ import {
 import type { BuiltinCommandDispatchOptions } from './shellBuiltinCore';
 import { runShellProcess } from './shellProcessCore';
 import type { ShellProcessOptions, ShellProcessResult } from './shellProcessTypes';
+import type { ShellStreamUpdate } from './shellStreamCore';
 
 /** 工具命令宿主选项 */
 export interface ToolCommandDispatchOptions {
@@ -46,6 +47,8 @@ export interface ShellCommandDispatchOptions {
 	builtin?: BuiltinCommandDispatchOptions;
 	/** 宿主 shell 进程选项 */
 	shell?: ShellProcessOptions;
+	/** 宿主 shell 输出行级增量回调（工具命令/内建接管时不触发） */
+	onUpdate?: (update: ShellStreamUpdate) => void;
 	/** 仅做前置接管（补丁/工具命令/内建）；未接管时返回 null，不启动宿主 shell */
 	preDispatchOnly?: boolean;
 }
@@ -177,5 +180,10 @@ export async function dispatchShellCommand(
 	}
 	// info 仅前置接管模式不启动宿主 shell，由调用方决定回退方式
 	if (options.preDispatchOnly) return null;
-	return runShellProcess({ command }, options.shell);
+	// info 行级增量回调仅宿主 shell 生效：内建/工具命令已各自有输出通道
+	const shellOptions: ShellProcessOptions = {
+		...(options.shell ?? {}),
+		...(options.onUpdate ? { onUpdate: options.onUpdate } : {}),
+	};
+	return runShellProcess({ command }, shellOptions);
 }

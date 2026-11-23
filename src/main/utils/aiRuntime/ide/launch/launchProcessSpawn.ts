@@ -50,5 +50,6 @@ export function spawnLaunchProcess(
     maxOutputChars,
     stopGraceMs,
     terminateTree,
+    ...(options.onOutput ? { onOutput: options.onOutput } : {}),
   })
 }

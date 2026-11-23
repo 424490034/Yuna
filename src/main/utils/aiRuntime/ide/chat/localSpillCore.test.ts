@@ -116,7 +116,7 @@ describe('溢出地址经 local:// handler 回读', () => {
     const writer = createShellOutputSpillWriter({ sessionId: 'thread-read', localRootOverride: root });
     const payload = 'line-1\nline-2\n' + 'Z'.repeat(SHELL_SPILL_THRESHOLD_BYTES + 10);
     writer?.append(Buffer.from(payload, 'utf8'));
-    const result = writer!.finalize();
+    const result = await writer!.finalizeAsync();
 
     const handler = new IdeLocalUrlHandler();
     const resource = await handler.resolve(parseInternalUrl(result.logRelPath), {

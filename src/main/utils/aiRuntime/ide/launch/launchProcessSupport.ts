@@ -138,6 +138,8 @@ export interface LaunchProcessInit {
   stopGraceMs: number
   /** 是否启用进程树终止 */
   terminateTree: boolean
+  /** 输出块回调（可选；缺省不通知） */
+  onOutput?: (channel: 'stdout' | 'stderr', chunk: string) => void
 }
 
 /** 退出结算输入 */

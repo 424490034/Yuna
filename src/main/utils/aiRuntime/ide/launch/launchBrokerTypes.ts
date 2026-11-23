@@ -46,6 +46,8 @@ export interface LaunchProcessOptions {
   inheritEnv?: boolean
   /** 子进程安全选项（缺省不启用） */
   security?: SubprocessSecurityOptions
+  /** 输出块回调（stdout/stderr 到达即回调；不改变有界尾部缓冲语义） */
+  onOutput?: (channel: 'stdout' | 'stderr', chunk: string) => void
 }
 
 /** 启动代理选项 */

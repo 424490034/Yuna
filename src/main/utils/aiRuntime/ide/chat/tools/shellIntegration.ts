@@ -13,6 +13,7 @@ import {
   DEFAULT_MINIMIZER_CONFIG,
   applyMinimizer,
   isBelowMinimizeThreshold,
+  modeFor,
 } from './minimizer/engine';
 import { judgeShellCommand } from './shellGitGuard';
 
@@ -75,6 +76,14 @@ export function minimizeShellOutput(input: {
     return { text: input.output, notice: '' };
   }
   const config = { ...DEFAULT_MINIMIZER_CONFIG, enabled: true };
+  // info 捕获上限快速判定：字符长度是字节长度的下界，超限直接透传，避免整段字节扫描
+  if (input.output.length > config.maxCaptureBytes) {
+    return { text: input.output, notice: '' };
+  }
+  // info 只有单条可识别命令才值得过滤；管道/复合/未知命令直接透传，避免重复解析与全文扫描
+  if (modeFor(input.command, config) !== 'wholeCommand') {
+    return { text: input.output, notice: '' };
+  }
   const outcome = applyMinimizer(input.command, input.output, input.exitCode, config);
   if (!outcome.changed || outcome.originalText === undefined) {
     return { text: input.output, notice: '' };
