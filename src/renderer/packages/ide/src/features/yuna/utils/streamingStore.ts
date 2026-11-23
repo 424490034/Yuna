@@ -1,8 +1,17 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import {
 	createEmptyLiveAgentBlocks,
+	extractTodosFromLiveBlocks,
 	type LiveAgentBlocksState,
 } from '../utils/liveAgentBlocks';
+
+/** 实时块派生的 Todo 项（与底部 TODO 面板数据结构一致） */
+export type LiveAssistantTodoItem = {
+	id: string;
+	content: string;
+	status: 'pending' | 'in_progress' | 'completed';
+	activeForm?: string;
+};
 
 export type StreamingToolPreview = {
 	name: string;
@@ -128,4 +137,50 @@ export function useLiveAssistantBlocks(): LiveAgentBlocksState {
 
 export function useThinkingTick(): number {
 	return useSyncExternalStore(subscribe, streamingStore.getThinkingTick, streamingStore.getThinkingTick);
+}
+
+/** 判断快照是否已含可展示的 live 助手内容（正文/思考/工具预览/块） */
+function hasLiveAssistantContent(snapshot: StreamingSnapshot): boolean {
+	return (
+		snapshot.streaming.length > 0 ||
+		snapshot.streamingThinking.length > 0 ||
+		snapshot.streamingToolPreview != null ||
+		snapshot.liveAssistantBlocks.blocks.length > 0
+	);
+}
+
+/**
+ * 尾部 live 助手是否可见：等待态成立（即使尚无任何 token）或已收到任意 live 内容。
+ * 返回布尔值，流式 delta 期间保持 true，父级不会因每个 chunk 重渲染。
+ */
+export function useLiveAssistantActive(fallbackAwaiting: boolean): boolean {
+	const getSnapshot = useCallback(
+		() => fallbackAwaiting || hasLiveAssistantContent(committed),
+		[fallbackAwaiting]
+	);
+	return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** 实时块派生的 Todo 缓存：签名不变时复用同一数组引用 */
+let liveTodosCache: LiveAssistantTodoItem[] = [];
+let liveTodosSignature = '';
+
+/** 计算实时块派生的 Todo（仅内容变化时更新缓存引用） */
+function computeLiveTodos(): LiveAssistantTodoItem[] {
+	const next = extractTodosFromLiveBlocks(committed.liveAssistantBlocks.blocks) ?? [];
+	let signature = '';
+	for (const todo of next) {
+		signature += `${todo.id}\u0001${todo.status}\u0001${todo.content}\u0001${todo.activeForm ?? ''}\u0002`;
+	}
+	if (signature === liveTodosSignature) {
+		return liveTodosCache;
+	}
+	liveTodosSignature = signature;
+	liveTodosCache = next;
+	return liveTodosCache;
+}
+
+/** 实时 TODO 订阅：仅当 TODO 内容变化时返回新数组引用，避免无关心跳重渲染 */
+export function useLiveAssistantTodos(): LiveAssistantTodoItem[] {
+	return useSyncExternalStore(subscribe, computeLiveTodos, computeLiveTodos);
 }

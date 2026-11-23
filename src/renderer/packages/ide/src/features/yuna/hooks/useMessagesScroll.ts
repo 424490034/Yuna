@@ -73,15 +73,34 @@ function resolveViewportBottomInset(viewport: HTMLElement): number {
 	return Math.max(0, Math.min(paddingBottom, Math.max(0, viewport.clientHeight - 1)));
 }
 
-export function resolveContentBottomScroll(
+/** sticky user 底部与 preflight 顶端保留的视觉间距（px） */
+const STICKY_USER_BOTTOM_GAP_PX = 16;
+
+/**
+ * 内容底几何：只在布局变化时测量一次后缓存。
+ * 这里的结果与 scrollTop 无关（内部换算为内容坐标），滚动过程中可复用。
+ */
+export type MessagesContentBottomGeometry = {
+	contentBottomScroll: number;
+	activePreflightTopInTrack: number | null;
+	stickyUserHeight: number;
+};
+
+/** 测量内容底几何：查询内容行并换算为内容坐标（布局变化时才需调用） */
+export function measureContentBottomGeometry(
 	viewport: HTMLElement,
 	track: HTMLElement | null,
-	options: { protectActivePreflight?: boolean } = {}
-): number {
-	const { protectActivePreflight = true } = options;
-	const bottomInset = resolveViewportBottomInset(viewport);
+	bottomInset: number
+): MessagesContentBottomGeometry {
 	if (!track) {
-		return Math.max(0, viewport.scrollHeight - viewport.clientHeight - bottomInset);
+		return {
+			contentBottomScroll: Math.max(
+				0,
+				viewport.scrollHeight - viewport.clientHeight - bottomInset
+			),
+			activePreflightTopInTrack: null,
+			stickyUserHeight: 0,
+		};
 	}
 	const contentBottomRows = track.querySelectorAll<HTMLElement>(
 		[
@@ -91,7 +110,14 @@ export function resolveContentBottomScroll(
 		].join(', ')
 	);
 	if (contentBottomRows.length === 0) {
-		return Math.max(0, viewport.scrollHeight - viewport.clientHeight - bottomInset);
+		return {
+			contentBottomScroll: Math.max(
+				0,
+				viewport.scrollHeight - viewport.clientHeight - bottomInset
+			),
+			activePreflightTopInTrack: null,
+			stickyUserHeight: 0,
+		};
 	}
 	const viewportRect = viewport.getBoundingClientRect();
 	let maxBottomInViewport = -Infinity;
@@ -106,31 +132,67 @@ export function resolveContentBottomScroll(
 			activePreflightTopInTrack = viewport.scrollTop + (rect.top - viewportRect.top);
 		}
 	}
+	const stickyEl = viewport.querySelector?.('.ref-msg-sticky-user-wrap') as HTMLElement | null;
+	const stickyUserHeight = stickyEl ? stickyEl.getBoundingClientRect().height : 0;
 	if (!Number.isFinite(maxBottomInViewport)) {
-		return Math.max(0, viewport.scrollHeight - viewport.clientHeight - bottomInset);
+		return {
+			contentBottomScroll: Math.max(
+				0,
+				viewport.scrollHeight - viewport.clientHeight - bottomInset
+			),
+			activePreflightTopInTrack,
+			stickyUserHeight,
+		};
 	}
-	const rawTarget =
-		viewport.scrollTop + maxBottomInViewport - (viewport.clientHeight - bottomInset);
+	return {
+		contentBottomScroll: Math.max(
+			0,
+			viewport.scrollTop + maxBottomInViewport - (viewport.clientHeight - bottomInset)
+		),
+		activePreflightTopInTrack,
+		stickyUserHeight,
+	};
+}
+
+/**
+ * 由缓存的几何计算贴底目标：仅用 scrollTop 做 sticky preflight 保护夹取，无 DOM 读取。
+ */
+export function resolveContentBottomFromGeometry(
+	viewport: Pick<HTMLElement, 'scrollTop'>,
+	geometry: MessagesContentBottomGeometry,
+	options: { protectActivePreflight?: boolean } = {}
+): number {
+	const { protectActivePreflight = true } = options;
 	/* 贴底时不能让"活动 preflight 行"的顶被推到 sticky user 后面 —— 否则
 	   header（"正在分析…"）会被钉在顶部的 user 气泡完全遮住。
 	   计算允许的最大 scrollTop:让 preflight 顶端至少落在 sticky 下沿,并额外
 	   预留 STICKY_USER_BOTTOM_GAP_PX 让 user 气泡视觉上不贴顶。 */
-	const STICKY_USER_BOTTOM_GAP_PX = 16;
-	if (protectActivePreflight && activePreflightTopInTrack != null) {
-		const stickyEl = viewport.querySelector?.('.ref-msg-sticky-user-wrap') as HTMLElement | null;
-		const stickyH = stickyEl ? stickyEl.getBoundingClientRect().height : 0;
-		if (stickyH > 0) {
-			const maxAllowedScroll = Math.max(
-				0,
-				activePreflightTopInTrack - stickyH - STICKY_USER_BOTTOM_GAP_PX,
-			);
-			if (viewport.scrollTop > maxAllowedScroll + 1) {
-				return Math.max(0, rawTarget);
-			}
-			return Math.max(0, Math.min(rawTarget, maxAllowedScroll));
+	if (
+		protectActivePreflight &&
+		geometry.activePreflightTopInTrack != null &&
+		geometry.stickyUserHeight > 0
+	) {
+		const maxAllowedScroll = Math.max(
+			0,
+			geometry.activePreflightTopInTrack - geometry.stickyUserHeight - STICKY_USER_BOTTOM_GAP_PX
+		);
+		if (viewport.scrollTop > maxAllowedScroll + 1) {
+			return geometry.contentBottomScroll;
 		}
+		return Math.max(0, Math.min(geometry.contentBottomScroll, maxAllowedScroll));
 	}
-	return Math.max(0, rawTarget);
+	return geometry.contentBottomScroll;
+}
+
+/** 即时计算内容底目标（需重新测量；用于首次/无缓存场景） */
+export function resolveContentBottomScroll(
+	viewport: HTMLElement,
+	track: HTMLElement | null,
+	options: { protectActivePreflight?: boolean } = {}
+): number {
+	const bottomInset = resolveViewportBottomInset(viewport);
+	const geometry = measureContentBottomGeometry(viewport, track, bottomInset);
+	return resolveContentBottomFromGeometry(viewport, geometry, options);
 }
 
 export function measureMessagesScroll(
@@ -217,6 +279,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
 	const messagesViewportClientHeightRef = useRef(0);
+	/** 内容底几何缓存：布局签名不变时复用，滚动过程不再 querySelectorAll/测 rect */
+	const contentBottomGeometryCacheRef = useRef<{
+		key: string;
+		geometry: MessagesContentBottomGeometry;
+	} | null>(null);
 	const prevMessagesLenForScrollRef = useRef(0);
 	const prevLastUserMessageForScrollRef = useRef<ChatMessage | null>(null);
 	const awaitingReplyRef = useRef(awaitingReply);
@@ -255,6 +322,25 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		[]
 	);
 
+	/** 读取内容底几何：布局签名不变时直接复用缓存，避免滚动路径强制同步布局 */
+	const getContentBottomGeometry = useCallback(
+		(
+			viewport: HTMLElement,
+			track: HTMLElement | null
+		): MessagesContentBottomGeometry => {
+			const key = `${viewport.scrollHeight}:${viewport.clientHeight}:${track?.scrollHeight ?? 0}:${track?.childElementCount ?? 0}`;
+			const cached = contentBottomGeometryCacheRef.current;
+			if (cached && cached.key === key) {
+				return cached.geometry;
+			}
+			const bottomInset = resolveViewportBottomInset(viewport);
+			const geometry = measureContentBottomGeometry(viewport, track, bottomInset);
+			contentBottomGeometryCacheRef.current = { key, geometry };
+			return geometry;
+		},
+		[]
+	);
+
 	const syncMessagesScrollState = useCallback(
 		(source: MessagesScrollSyncSource) => {
 			const el = messagesViewportRef.current;
@@ -265,9 +351,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				source === 'user' && programmaticBottomScrollRef.current ? 'programmatic' : source;
 			const rawMetrics = measureMessagesScroll(el);
 			const track = messagesTrackRef.current;
-			const contentMaxScroll = resolveContentBottomScroll(el, track, {
-				protectActivePreflight: awaitingReplyRef.current,
-			});
+			const contentMaxScroll = resolveContentBottomFromGeometry(
+				el,
+				getContentBottomGeometry(el, track),
+				{ protectActivePreflight: awaitingReplyRef.current }
+			);
 			const metrics: MessagesScrollMetrics = {
 				maxScroll: contentMaxScroll,
 				clampedTop: rawMetrics.clampedTop,
@@ -310,6 +398,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			currentIdRef,
 			messagesThreadIdRef,
 			clearScrollToBottomButtonSuppression,
+			getContentBottomGeometry,
 			messagesTrackRef,
 		]
 	);
@@ -328,10 +417,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				return false;
 			}
 			const track = messagesTrackRef.current;
-			const targetScroll = resolveContentBottomScroll(el, track, {
-				protectActivePreflight:
-					options.protectActivePreflight ?? awaitingReplyRef.current,
-			});
+			const targetScroll = resolveContentBottomFromGeometry(
+				el,
+				getContentBottomGeometry(el, track),
+				{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
+			);
 			if (behavior === 'auto') {
 				el.scrollTop = targetScroll;
 			} else {
@@ -340,7 +430,7 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			syncMessagesScrollState('programmatic');
 			return true;
 		},
-		[syncMessagesScrollState]
+		[getContentBottomGeometry, syncMessagesScrollState]
 	);
 
 	const onMessagesScroll = useCallback(() => {
@@ -405,6 +495,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		setShowScrollToBottomButton(false);
 		messagesTrackScrollHeightRef.current = 0;
 		messagesViewportClientHeightRef.current = 0;
+		// info 切换会话：清空内容底几何缓存，下一帧按新布局重测
+		contentBottomGeometryCacheRef.current = null;
 		if (messagesScrollToBottomRafRef.current !== null) {
 			cancelAnimationFrame(messagesScrollToBottomRafRef.current);
 			messagesScrollToBottomRafRef.current = null;

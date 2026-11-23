@@ -94,6 +94,8 @@ jest.mock('../../../utils/streamingStore', () => ({
 	useStreamingToolPreview: () => null,
 	useLiveAssistantBlocks: () => ({ blocks: [] }),
 	useThinkingTick: () => 0,
+	useLiveAssistantActive: () => false,
+	useLiveAssistantTodos: () => [],
 }));
 
 // info 渲染面板并包裹 yuna 作用域：浮层容器断言依赖真实 .yuna-scope

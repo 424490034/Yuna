@@ -79,12 +79,13 @@ import {
 	extractLastTodosFromContent,
 } from '../../utils/agentChatSegments';
 import {
-	useLiveAssistantBlocks,
-	useStreaming,
-	useStreamingThinking,
-	useStreamingToolPreview,
-	useThinkingTick,
+	useLiveAssistantActive,
+	useLiveAssistantTodos,
 } from '../../utils/streamingStore';
+// info live 助手尾部独立订阅组件：流式 chunk 只重渲染自身，历史列表不重建
+import { LiveAssistantTail } from './LiveAssistantTail';
+// info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
+import { buildChatRowId } from '../../utils/chatRowKey';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
 import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import { useTurnActions } from '../../hooks/useTurnActions';
@@ -117,7 +118,6 @@ import { useBottomQueuePanel } from '../../hooks/useBottomQueuePanel';
 import type { TFunction } from '../../i18n';
 import { isChatAssistantErrorLine } from '../../i18n';
 import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcTypes';
-import { extractTodosFromLiveBlocks } from '../../utils/liveAgentBlocks';
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
@@ -531,12 +531,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	onTeamPlanReject,
 	onChatPanelDropFiles,
 }: AgentChatPanelProps) {
-	const streamingToolPreview = useStreamingToolPreview();
-	const liveAssistantBlocks = useLiveAssistantBlocks();
-	const streaming = useStreaming();
-	const streamingThinking = useStreamingThinking();
-	// 订阅 thinkingTick：仅用于 thinking 阶段每秒刷新耗时显示（订阅成立即可，不需要读值）
-	useThinkingTick();
+	// info live 助手是否可见：仅返回布尔，delta 期间保持不变，父级不随 chunk 重渲染
+	const liveAssistantActive = useLiveAssistantActive(awaitingReply);
+	// info team 模式实时回复由团队快照渲染，不挂 live 助手尾部
+	const hasLiveTail = composerMode !== 'team' && liveAssistantActive;
+	// info 实时 TODO：从 live blocks 派生，仅在 TODO 变化时返回新引用
+	const liveAssistantTodos = useLiveAssistantTodos();
 	// info 压缩展示开关（AC5）：settings 缺失时按缺省开渲染（分隔线与节省徽标可见）
 	const { agentCustomization: dividerAgentCustomization } = useAppShellSettings();
 	const compactionDisplay = useMemo(
@@ -634,15 +634,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		[agentSession]
 	);
 	const persistedMessageCount = chatVisiblePersistedMessages.length;
-	const displayMessages = useMemo<ChatMessage[]>(() => {
-		if (composerMode === 'team' && awaitingReply && streaming === '') {
-			return chatVisiblePersistedMessages;
-		}
-		if (!awaitingReply && streaming === '') {
-			return chatVisiblePersistedMessages;
-		}
-		return [...chatVisiblePersistedMessages, { role: 'assistant' as const, content: streaming }];
-	}, [chatVisiblePersistedMessages, streaming, awaitingReply, composerMode]);
+	// info 历史消息恒为持久化列表：live 助手由尾部独立组件渲染，避免每个 delta 重建整个列表
+	const displayMessages = chatVisiblePersistedMessages;
 	const lastAssistantMessageIndex = useMemo(() => {
 		let idx = -1;
 		for (let j = 0; j < displayMessages.length; j++) {
@@ -1207,9 +1200,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 * 取最近一条 assistant 中的 TodoWrite 快照。
 	 */
 	const bottomTodos = useMemo<AgentTodoItem[]>(() => {
-		const live = extractTodosFromLiveBlocks(liveAssistantBlocks.blocks);
-		if (live && live.length > 0) {
-			return live;
+		if (liveAssistantTodos.length > 0) {
+			return liveAssistantTodos;
 		}
 		for (let i = displayMessages.length - 1; i >= 0; i--) {
 			const m = displayMessages[i];
@@ -1221,7 +1213,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			}
 		}
 		return [];
-	}, [liveAssistantBlocks.blocks, displayMessages]);
+	}, [liveAssistantTodos, displayMessages]);
 
 	/**
 	 * 是否正挂起等待用户交互：模型此刻已停手，任务进度不会再自行推进。
@@ -1352,8 +1344,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		() =>
 			len === 0
 				? '0'
-				: `${lastDisplayedMessage?.role ?? ''}:${(lastDisplayedMessage?.content ?? '').length}:${streaming.length}`,
-		[len, lastDisplayedMessage?.role, lastDisplayedMessage?.content, streaming]
+				: `${lastDisplayedMessage?.role ?? ''}:${(lastDisplayedMessage?.content ?? '').length}:${hasLiveTail ? 'live' : 'idle'}`,
+		[len, lastDisplayedMessage?.role, lastDisplayedMessage?.content, hasLiveTail]
 	);
 	const collectMeasuredTurnRows = useCallback((): MeasuredTurnFocusRow[] => {
 		const viewport = messagesViewportRef.current;
@@ -1879,28 +1871,39 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			return;
 		}
 		let rafId = 0;
-		const schedule = () => {
+		const scheduleImmediate = () => {
 			if (rafId !== 0) {
 				return;
 			}
 			rafId = window.requestAnimationFrame(() => {
 				rafId = 0;
-				// info 滚动路径即时合并测量（不走节流）：sticky 候选需要跟手
+				// info 滚动/视口缩放路径即时合并测量（不走节流）：sticky 候选需要跟手
 				syncTurnMeasurementsRef.current();
 			});
 		};
-		schedule();
-		viewport.addEventListener('scroll', schedule, { passive: true });
-		const resizeObserver = new ResizeObserver(schedule);
-		resizeObserver.observe(track);
+		scheduleImmediate();
+		viewport.addEventListener('scroll', scheduleImmediate, { passive: true });
+		// info 视口尺寸变化（窗口缩放/底部面板推挤）即时测量
+		const viewportResizeObserver = new ResizeObserver(scheduleImmediate);
+		viewportResizeObserver.observe(viewport);
+		// info 轨道高度随流式 chunk 增长：改走 120ms 节流，避免每个 token 全量测量
+		const trackResizeObserver = new ResizeObserver(() => scheduleTurnMeasureSync());
+		trackResizeObserver.observe(track);
 		return () => {
-			viewport.removeEventListener('scroll', schedule);
-			resizeObserver.disconnect();
+			viewport.removeEventListener('scroll', scheduleImmediate);
+			viewportResizeObserver.disconnect();
+			trackResizeObserver.disconnect();
 			if (rafId !== 0) {
 				window.cancelAnimationFrame(rafId);
 			}
 		};
-	}, [hasConversation, conversationRenderKey, messagesViewportRef, messagesTrackRef]);
+	}, [
+		hasConversation,
+		conversationRenderKey,
+		messagesViewportRef,
+		messagesTrackRef,
+		scheduleTurnMeasureSync,
+	]);
 
 	/**
 	 * 数据/布局变化时主动触发一次合并测量（含 sticky 与最新轮补高）。
@@ -2006,44 +2009,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 */
 	const computeAssistantRuntime = (i: number) => {
 		const m = displayMessages[i]!;
-		const isLast = i === displayMessages.length - 1;
-		const stAt = streamStartedAtRef.current;
-		const ftAt = firstTokenAtRef.current;
-		const showLiveThought =
-			isLast && m.role === 'assistant' && awaitingReply && composerMode !== 'team';
-		// info 「等后台任务」：仅本轮、且确为等待态时生效。该状态下不再按「正在生成」渲染，
-		// info 避免常驻后台命令把壳头的「正在分析…」永久钉住（发送键同时恢复为「发送」）
-		const awaitingAsyncWorkHere =
-			isLast && m.role === 'assistant' && awaitingReply && awaitingAsyncWork && composerMode !== 'team';
-		const agentOrPlanStreaming =
-			(composerMode === 'agent' || composerMode === 'plan') &&
-			awaitingReply &&
-			isLast &&
-			!awaitingAsyncWorkHere;
+		// info live 尾部存在时，最后一条历史消息并非「正在流式的末条」
+		const isLast = !hasLiveTail && i === displayMessages.length - 1;
+		// info 历史消息不承载实时过程（live 内容由尾部组件订阅渲染）
+		const agentOrPlanStreaming = false;
+		// info 等后台任务标记仅对本轮末条生效；历史行恒为 false
+		const awaitingAsyncWorkHere = false;
 		const frozenSec =
 			!awaitingReply && isLast && m.role === 'assistant' && currentId
 				? thoughtSecondsByThread[currentId]
 				: undefined;
 
 		let liveThoughtMeta: ComponentProps<typeof ChatMarkdown>['liveThoughtMeta'] = null;
-		if (showLiveThought && stAt) {
-			const assistantTurnHasOutput =
-				streaming.trim().length > 0 ||
-				streamingToolPreview != null ||
-				(agentOrPlanStreaming && liveAssistantBlocks.blocks.length > 0);
-			const phase = assistantTurnHasOutput ? 'streaming' : 'thinking';
-			const elapsed =
-				phase === 'thinking'
-					? Math.max(0, (Date.now() - stAt) / 1000)
-					: ftAt
-						? Math.max(0, (ftAt - stAt) / 1000)
-						: Math.max(0, (Date.now() - stAt) / 1000);
-			liveThoughtMeta = {
-				phase,
-				elapsedSeconds: elapsed,
-				streamingThinking,
-			};
-		} else if (frozenSec != null) {
+		if (frozenSec != null) {
 			liveThoughtMeta = {
 				phase: 'done',
 				elapsedSeconds: frozenSec,
@@ -2066,7 +2044,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			const assistantTurnFocusFillPx =
 				m.role === 'assistant' &&
 				i === lastAssistantMessageIndex &&
-				i === displayMessages.length - 1 &&
+				isLast &&
 				awaitingReply &&
 				m.status !== 'failed' &&
 				m.status !== 'aborted'
@@ -2077,13 +2055,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				m.role === 'assistant' &&
 				m.content.trim() === '' &&
 				awaitingReply &&
-				isLast &&
-				streamingToolPreview == null;
+				isLast;
 			// agent/plan 模式下 outcome 气泡为空但工具块在运行时，显示「执行中」等待指示（修复裸空槽）
 			const agentWorkingEmptyAssistant =
 				pendingEmptyAssistant &&
 				agentOrPlanStreaming &&
-				(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
+				liveThoughtMeta != null;
 			// info aside 投递消息不算可编辑的用户消息；无落库 id 的乐观消息暂不提供编辑（避免锚点漂移）
 			const userMessageIndex =
 				i < persistedMessageCount && m.role === 'user' && !isAsideChatMessage(m) && !!m.id ? i : -1;
@@ -2293,11 +2270,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								workspaceRoot={workspace}
 								onOpenAgentFile={onOpenAgentConversationFile}
 								onRunCommand={onRunCommand}
-								streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
+								streamingToolPreview={null}
 								showAgentWorking={agentOrPlanStreaming}
 								hidePendingActivityTextCluster
-								liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
-								liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
+								liveAgentBlocksState={null}
+								liveThoughtMeta={null}
 								revertedPaths={revertedFiles}
 								revertedChangeKeys={revertedChangeKeys}
 								allowAgentFileActions={
@@ -2433,7 +2410,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			assistantMessageUsesAgentToolProtocol(m.content);
 		if (!useAgentSplit) return null;
 
-		const { agentOrPlanStreaming, liveThoughtMeta, awaitingAsyncWorkHere } =
+		const { agentOrPlanStreaming, awaitingAsyncWorkHere } =
 			computeAssistantRuntime(assistantIdx);
 
 		// 完整复用 assistant 气泡的双层 DOM（slot + body），让浏览器自动产出与下方
@@ -2459,19 +2436,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							workspaceRoot={workspace}
 							onOpenAgentFile={onOpenAgentConversationFile}
 							onRunCommand={onRunCommand}
-							streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
+							streamingToolPreview={null}
 							showAgentWorking={agentOrPlanStreaming}
 							hidePendingActivityTextCluster
-							liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
-							liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
+							liveAgentBlocksState={null}
+							liveThoughtMeta={null}
 							revertedPaths={revertedFiles}
 							revertedChangeKeys={revertedChangeKeys}
 							skipPlanTodo
 							awaitingAsyncWork={awaitingAsyncWorkHere}
 							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
 							renderMode="preflight"
-							preserveLivePreflight={agentOrPlanStreaming}
-							typewriter={agentOrPlanStreaming && awaitingReply}
+							preserveLivePreflight={false}
+							typewriter={false}
 							shouldInstantTogglePreflight={shouldInstantTogglePreflight}
 							onPreflightLayoutChange={notifyPreflightLayoutChange}
 						/>
@@ -2488,7 +2465,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		const message = displayMessages[messageIndex]!;
 		// info aside 投递消息不设轮次锚点/sticky（后台任务卡片不得吸顶覆盖真实用户消息）
 		const isTurnStart = message.role === 'user' && !isAsideChatMessage(message);
-		const rowId = `row-${conversationRenderKey}-${messageIndex}`;
+		// info 稳定 key：有落库 id 用 id，避免历史切片/追加上移导致行重挂载
+		const rowId = buildChatRowId(conversationRenderKey, message, messageIndex);
 		return {
 			key: rowId,
 			rowId,
@@ -2643,7 +2621,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				rows.push(buildMessageRow(i, turnOwnerUserIndex));
 				// info 按轮审阅改动折叠条：挂在每轮最后一条 assistant 行之后（流式进行中的末条除外）
 				const barTurn = barAnchorByAssistantIndex.get(i);
-				if (barTurn && !(awaitingReply && i === displayMessages.length - 1)) {
+				// info live 尾部独立渲染时，历史末条不是正在流式的消息，仍需展示其审阅改动条
+				if (barTurn && !(awaitingReply && !hasLiveTail && i === displayMessages.length - 1)) {
 					rows.push(buildFileChangesBarRow(barTurn, turnOwnerUserIndex));
 				}
 				continue;
@@ -2972,6 +2951,55 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 
 	const renderedChatRows =
 		composerMode === 'team' ? buildTeamTimelineRows() : buildFlatMessageRows();
+	// info live 助手尾部：独立订阅组件，作为最后两行挂在历史列表之后
+	if (hasLiveTail) {
+		const liveTailProps = {
+			t,
+			composerMode,
+			awaitingReply,
+			awaitingAsyncWork,
+			hasActiveSubAgent,
+			workspace,
+			activeTurnFocusFillPx: effectiveActiveTurnSpacerPx,
+			revertedFiles,
+			revertedChangeKeys,
+			streamStartedAtRef,
+			firstTokenAtRef,
+			onOpenAgentConversationFile,
+			onRunCommand,
+			onStopAwaitingAsyncWork,
+			onPreflightLayoutChange: notifyPreflightLayoutChange,
+			shouldInstantTogglePreflight,
+		};
+		const liveTurnOwner = latestUserMessageIndex;
+		// info 过程区行：仅 agent/plan 拆分布局需要（普通聊天不拆）
+		if (composerMode === 'plan' || composerMode === 'agent') {
+			const preflightRowId = `row-${conversationRenderKey}-live-preflight`;
+			renderedChatRows.push({
+				key: preflightRowId,
+				rowId: preflightRowId,
+				messageIndex: null,
+				turnOwnerUserIndex: liveTurnOwner,
+				isTurnStart: false,
+				stickyUserIndex: null,
+				className: 'ref-msg-row-measure ref-msg-preflight-row',
+				dataPreflightFor: displayMessages.length,
+				content: <LiveAssistantTail variant="preflight" {...liveTailProps} />,
+			});
+		}
+		const liveRowId = `row-${conversationRenderKey}-live-assistant`;
+		renderedChatRows.push({
+			key: liveRowId,
+			rowId: liveRowId,
+			messageIndex: null,
+			turnOwnerUserIndex: liveTurnOwner,
+			isTurnStart: false,
+			stickyUserIndex: null,
+			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
+			dataContentBottom: true,
+			content: <LiveAssistantTail variant="assistant" {...liveTailProps} />,
+		});
+	}
 	renderRowsRef.current = renderedChatRows;
 	const renderedChatRowNodes = renderedChatRows.map((row) => {
 		const isStickyRow =

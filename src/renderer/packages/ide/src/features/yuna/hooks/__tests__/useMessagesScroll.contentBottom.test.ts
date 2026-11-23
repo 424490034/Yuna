@@ -1,0 +1,60 @@
+/**
+ * 滚动内容底缓存测试：
+ * 1. 缓存几何与 scrollTop 无关，滚动过程目标稳定（锚点不退化）；
+ * 2. sticky preflight 保护仅在贴近/超过夹取线时生效；
+ * 3. 距离底部/贴底判定口径不变。
+ */
+import {
+	measureMessagesScroll,
+	resolveContentBottomFromGeometry,
+	type MessagesContentBottomGeometry,
+} from '../useMessagesScroll';
+
+/** 构造内容底几何样本：内容底 820，活动 preflight 顶 400，sticky 高 50 */
+function buildGeometry(): MessagesContentBottomGeometry {
+	return {
+		contentBottomScroll: 820,
+		activePreflightTopInTrack: 400,
+		stickyUserHeight: 50,
+	};
+}
+
+describe('resolveContentBottomFromGeometry 锚点稳定', () => {
+	it('不同滚动位置返回同一内容底目标', () => {
+		const geometry = buildGeometry();
+		const options = { protectActivePreflight: false };
+		expect(resolveContentBottomFromGeometry({ scrollTop: 0 }, geometry, options)).toBe(820);
+		expect(resolveContentBottomFromGeometry({ scrollTop: 500 }, geometry, options)).toBe(820);
+		expect(resolveContentBottomFromGeometry({ scrollTop: 820 }, geometry, options)).toBe(820);
+	});
+
+	it('sticky preflight 保护在夹取线内夹取、越线后回落到内容底', () => {
+		const geometry = buildGeometry();
+		// info 夹取上限 = 400 - 50 - 16 = 334
+		expect(resolveContentBottomFromGeometry({ scrollTop: 100 }, geometry)).toBe(334);
+		expect(resolveContentBottomFromGeometry({ scrollTop: 400 }, geometry)).toBe(820);
+	});
+
+	it('无活动 preflight 时不夹取', () => {
+		const geometry: MessagesContentBottomGeometry = {
+			contentBottomScroll: 600,
+			activePreflightTopInTrack: null,
+			stickyUserHeight: 50,
+		};
+		expect(resolveContentBottomFromGeometry({ scrollTop: 0 }, geometry)).toBe(600);
+	});
+});
+
+describe('measureMessagesScroll', () => {
+	it('距离底部与贴底判定口径不变', () => {
+		const metrics = measureMessagesScroll({
+			scrollHeight: 1000,
+			clientHeight: 400,
+			scrollTop: 550,
+		});
+		expect(metrics.maxScroll).toBe(600);
+		expect(metrics.distanceFromBottom).toBe(50);
+		expect(metrics.nearBottom).toBe(true);
+		expect(metrics.canJumpToBottom).toBe(true);
+	});
+});
