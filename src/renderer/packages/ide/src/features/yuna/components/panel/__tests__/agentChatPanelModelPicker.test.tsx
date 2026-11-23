@@ -62,6 +62,8 @@ jest.mock('../../../utils/streamingStore', () => ({
 	useStreamingToolPreview: () => null,
 	useLiveAssistantBlocks: () => ({ blocks: [] }),
 	useThinkingTick: () => 0,
+	useLiveAssistantActive: () => false,
+	useLiveAssistantTodos: () => [],
 }));
 
 // info 模型选择项：第二个用于验证切换

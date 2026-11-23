@@ -64,6 +64,8 @@ jest.mock('../../../utils/streamingStore', () => ({
 	useStreamingToolPreview: () => null,
 	useLiveAssistantBlocks: () => ({ blocks: [] }),
 	useThinkingTick: () => 0,
+	useLiveAssistantActive: () => false,
+	useLiveAssistantTodos: () => [],
 }));
 
 /** 构造面板必填 props：插槽测试不关心业务回调，统一空实现 */
