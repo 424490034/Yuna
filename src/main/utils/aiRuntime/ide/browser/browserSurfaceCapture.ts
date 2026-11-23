@@ -32,6 +32,21 @@ import type {
   BrowserSurfaceTarget,
 } from './browserSurfaceTypes';
 
+/** 截图输出格式 */
+export type BrowserScreenshotFormat = 'png' | 'jpeg';
+
+/** 截图默认字节上限：超过后回落缩略图，避免 IPC/模型读取超大图 */
+export const BROWSER_SCREENSHOT_MAX_BYTES = 1_500_000;
+
+/** 缩略图长边上限（字节超限时进一步收敛） */
+export const BROWSER_SCREENSHOT_THUMBNAIL_MAX_EDGE = 1_024;
+
+/** 缩略图 JPEG 质量 */
+export const BROWSER_SCREENSHOT_THUMBNAIL_QUALITY = 72;
+
+/** 缩略图最小长边（到此后不再继续缩小） */
+const BROWSER_SCREENSHOT_MIN_EDGE = 64;
+
 /** 截图覆盖区域（决定图像坐标对应的 CSS 空间） */
 export type BrowserScreenshotArea = 'viewport' | 'page' | 'element';
 
@@ -43,6 +58,8 @@ export interface BrowserScreenshotPrepareInput {
   area: BrowserScreenshotArea;
   /** 长边上限（缺省 2000px） */
   maxEdge?: number;
+  /** 字节上限（缺省 1500000，超过后回落缩略图） */
+  maxBytes?: number;
 }
 
 /** 浏览器截图缩放结果 */
@@ -63,17 +80,63 @@ export interface BrowserScreenshotPrepareResult {
   decodeFailed: boolean;
   /** 坐标注记（图像即 CSS 像素时缺省） */
   note: string | undefined;
+  /** 实际输出格式（缩略图回落时可能为 jpeg） */
+  format: BrowserScreenshotFormat;
+  /** 是否已回落为缩略图 */
+  thumbnail: boolean;
+  /** 是否因字节上限触发了重新编码 */
+  byteCapApplied: boolean;
+}
+
+/** 按目标尺寸与格式编码截图 */
+async function encodeBrowserScreenshot(input: {
+  /** 原始编码字节 */
+  bytes: Buffer;
+  /** 输出宽 */
+  width: number;
+  /** 输出高 */
+  height: number;
+  /** 输出格式 */
+  format: BrowserScreenshotFormat;
+}): Promise<Buffer> {
+  const pipeline = sharp(input.bytes).resize({
+    width: input.width,
+    height: input.height,
+    fit: 'inside',
+    withoutEnlargement: true,
+  });
+  return input.format === 'jpeg'
+    ? await pipeline.jpeg({ quality: BROWSER_SCREENSHOT_THUMBNAIL_QUALITY }).toBuffer()
+    : await pipeline.png().toBuffer();
+}
+
+/** 按长边目标等比换算输出尺寸 */
+function scaleToLongEdge(input: {
+  /** 原始宽 */
+  originalWidth: number;
+  /** 原始高 */
+  originalHeight: number;
+  /** 目标长边 */
+  longEdge: number;
+}): { width: number; height: number } {
+  const sourceEdge = Math.max(input.originalWidth, input.originalHeight);
+  const ratio = Math.min(1, input.longEdge / sourceEdge);
+  return {
+    width: Math.max(1, Math.round(input.originalWidth * ratio)),
+    height: Math.max(1, Math.round(input.originalHeight * ratio)),
+  };
 }
 
 /**
- * 按模型可见尺寸缩放浏览器截图：CSS 像素优先、长边不超过上限，
- * 超限时保持等比并给出坐标映射注记，避免模型把缩放图上的位置当成页面坐标
- * @param input 原始字节、区域与上限
+ * 按模型可见尺寸缩放浏览器截图：CSS 像素优先、长边与字节均不超过上限，
+ * 字节超限时等比回落为 JPEG 缩略图并给出坐标映射注记，避免模型把缩放图上的位置当成页面坐标
+ * @param input 原始字节、区域、长边与字节上限
  */
 export async function prepareBrowserScreenshot(
   input: BrowserScreenshotPrepareInput,
 ): Promise<BrowserScreenshotPrepareResult> {
   const cap = Math.max(1, Math.floor(input.maxEdge ?? BROWSER_SCREENSHOT_MAX_EDGE));
+  const byteCap = Math.max(1, Math.floor(input.maxBytes ?? BROWSER_SCREENSHOT_MAX_BYTES));
   let meta: Metadata;
   try {
     meta = await sharp(input.bytes).metadata();
@@ -96,6 +159,9 @@ export async function prepareBrowserScreenshot(
         height: 0,
         frame: undefined,
       }),
+      format: 'png',
+      thumbnail: false,
+      byteCapApplied: false,
     };
   }
   const originalWidth = meta.width ?? null;
@@ -118,21 +184,72 @@ export async function prepareBrowserScreenshot(
         height: 0,
         frame: undefined,
       }),
+      format: 'png',
+      thumbnail: false,
+      byteCapApplied: false,
     };
   }
   const longEdge = Math.max(originalWidth, originalHeight);
-  let buffer = input.bytes;
+  const sourceFormat: BrowserScreenshotFormat = meta.format === 'jpeg' ? 'jpeg' : 'png';
+  const sourceIsEncoded = meta.format === 'png' || meta.format === 'jpeg';
+  const withinEdge = longEdge <= cap;
+  const withinBytes = input.bytes.length <= byteCap;
   let width = originalWidth;
   let height = originalHeight;
-  if (longEdge > cap) {
-    const ratio = cap / longEdge;
-    width = Math.max(1, Math.round(originalWidth * ratio));
-    height = Math.max(1, Math.round(originalHeight * ratio));
-    // info 统一输出 PNG（无损），避免 JPEG 重新编码把细线位置糊掉
-    buffer = await sharp(input.bytes)
-      .resize({ width, height, fit: 'inside', withoutEnlargement: true })
-      .png()
-      .toBuffer();
+  let format: BrowserScreenshotFormat = sourceFormat;
+  let buffer: Buffer;
+  if (withinEdge && withinBytes && sourceIsEncoded) {
+    // info 未超限时直接复用原始字节，避免无谓的重新编码
+    buffer = input.bytes;
+  } else {
+    if (!withinEdge) {
+      const scaled = scaleToLongEdge({ originalWidth, originalHeight, longEdge: cap });
+      width = scaled.width;
+      height = scaled.height;
+      // info 超长边统一输出 PNG（无损），避免 JPEG 重新编码把细线位置糊掉
+      format = 'png';
+    }
+    buffer = await encodeBrowserScreenshot({
+      bytes: input.bytes,
+      width,
+      height,
+      format,
+    });
+  }
+  let thumbnail = false;
+  let byteCapApplied = false;
+  if (buffer.length > byteCap) {
+    // info 字节超限：只回传缩略图，先切 JPEG 再逐步缩小长边直到落入上限
+    byteCapApplied = true;
+    thumbnail = true;
+    format = 'jpeg';
+    let targetEdge = Math.min(
+      Math.max(width, height),
+      BROWSER_SCREENSHOT_THUMBNAIL_MAX_EDGE,
+      longEdge,
+    );
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const scaled = scaleToLongEdge({
+        originalWidth,
+        originalHeight,
+        longEdge: targetEdge,
+      });
+      width = scaled.width;
+      height = scaled.height;
+      buffer = await encodeBrowserScreenshot({
+        bytes: input.bytes,
+        width,
+        height,
+        format: 'jpeg',
+      });
+      if (buffer.length <= byteCap || targetEdge <= BROWSER_SCREENSHOT_MIN_EDGE) {
+        break;
+      }
+      targetEdge = Math.max(
+        BROWSER_SCREENSHOT_MIN_EDGE,
+        Math.floor(targetEdge * 0.75),
+      );
+    }
   }
   const frame = buildBrowserPointerFrame({
     area: input.area,
@@ -159,6 +276,9 @@ export async function prepareBrowserScreenshot(
     frame,
     decodeFailed: false,
     note,
+    format,
+    thumbnail,
+    byteCapApplied,
   };
 }
 
