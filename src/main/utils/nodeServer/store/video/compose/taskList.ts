@@ -37,6 +37,14 @@ class ComposeTaskListStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info 列表默认按创建时间倒序，状态筛选再排序：分别补单列与联合索引
+      indexes: [
+        { name: 'idx_video_compose_task_create_time', columns: ['createTime'] },
+        {
+          name: 'idx_video_compose_task_status_create_time',
+          columns: ['status', 'createTime'],
+        },
+      ],
       columns: [
         {
           name: this.modelKey,

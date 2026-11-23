@@ -113,6 +113,9 @@ export interface IdeUsageEvent {
 // info 事件滚动上限（覆盖 62 天保留期，降低淘汰导致的 rollup 与统计失真）；仅模块内使用，不导出
 const MAX_USAGE_EVENTS = 40000;
 
+// info 事件裁剪余量：超过「上限+余量」才整表裁剪一次，使逐条追加摊还成本为 O(1)
+const USAGE_EVENT_TRIM_SLACK = 4096;
+
 /** 用量去重账本（按 usageKey 去重；容量与事件上限同量级，防无界增长） */
 const usageEventLedger = createUsageLedger({ maxKeys: MAX_USAGE_EVENTS });
 
@@ -138,6 +141,43 @@ interface UsageStoreShape {
 /** 快照中读取/初始化 rollup 状态 */
 function rollupStateOf(shape: UsageStoreShape): UsageRollupState {
   return normalizeRollupState(shape.rollupState ?? EMPTY_ROLLUP_STATE);
+}
+
+/**
+ * 原地追加一条用量事件（写路径 O(1)，不复制整表）
+ *
+ * 只有累计超过「上限+余量」时才整体裁剪一次，摊还逐条写入成本；
+ * 读取侧仍按上限截断，保证语义与逐条裁剪一致。
+ *
+ * @param events 目标事件数组（原地修改）
+ * @param event 待追加事件
+ * @param limits 上限与余量（缺省模块口径；测试可注入小值）
+ */
+export function appendUsageEventInPlace(
+  events: IdeUsageEvent[],
+  event: IdeUsageEvent,
+  limits: { maxEvents: number; slack: number } = {
+    maxEvents: MAX_USAGE_EVENTS,
+    slack: USAGE_EVENT_TRIM_SLACK,
+  },
+): void {
+  events.push(event);
+  if (events.length > limits.maxEvents + limits.slack) {
+    events.splice(0, events.length - limits.maxEvents);
+  }
+}
+
+/**
+ * 按保留窗口裁剪事件并截断到上限（落盘前调用）
+ *
+ * @param events 原始事件
+ * @param cutoff 保留窗口起点（含）
+ * @returns 裁剪后事件
+ */
+function pruneUsageEvents(events: IdeUsageEvent[], cutoff: number): IdeUsageEvent[] {
+  return events
+    .filter((event) => typeof event.at !== 'number' || event.at >= cutoff)
+    .slice(-MAX_USAGE_EVENTS);
 }
 
 /** 用量事件 → rollup 事件事实 */
@@ -219,8 +259,32 @@ function resolveStorageTarget(): UsageStorageTarget {
   return { mode: 'store' };
 }
 
+/** 存储目标稳定键（用于快照缓存命中判定） */
+function storageTargetKey(target: UsageStorageTarget): string {
+  return target.mode === 'file' ? `file:${target.file}` : target.mode;
+}
+
+/** 快照磁盘读取次数（写放大回归观测点；测试用） */
+let usageSnapshotDiskReadCount = 0;
+
+/** 最近一次读取/写入的快照缓存（同目标内复用，避免每次写前整文件重读） */
+let cachedShape: UsageStoreShape | null = null;
+
+/** 快照缓存对应的存储目标键 */
+let cachedTargetKey: string | null = null;
+
+/**
+ * 读取快照磁盘加载次数（测试观测读放大用）
+ *
+ * @returns 累计磁盘读取次数
+ */
+export function getUsageSnapshotDiskReadCountForTest(): number {
+  return usageSnapshotDiskReadCount;
+}
+
 /** 从磁盘文件读取快照（失败/缺省兜底空形状） */
 function readShapeFromFile(file: string): UsageStoreShape {
+  usageSnapshotDiskReadCount += 1;
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<UsageStoreShape>;
     return {
@@ -256,19 +320,30 @@ function readUsageSnapshot(): UsageStoreShape {
   if (pendingShape) {
     return pendingShape;
   }
-  if (target.mode === 'file') {
-    return readShapeFromFile(target.file);
+  // info 同目标复用最近快照，避免每次标脏/落盘前整文件重读；目标切换由缓存键失效
+  const targetKey = storageTargetKey(target);
+  if (cachedShape && cachedTargetKey === targetKey) {
+    return cachedShape;
   }
-  const raw = usageStore.get(StoreStorageKey.IdeYunaUsageStore) as
-    | Partial<UsageStoreShape>
-    | undefined;
-  return {
-    tokenEvents: Array.isArray(raw?.tokenEvents) ? (raw.tokenEvents as IdeUsageEvent[]) : [],
-    agentLineByDay: raw?.agentLineByDay && typeof raw.agentLineByDay === 'object'
-      ? (raw.agentLineByDay as AgentLineByDay)
-      : {},
-    rollupState: normalizeRollupState(raw?.rollupState),
-  };
+  let shape: UsageStoreShape;
+  if (target.mode === 'file') {
+    shape = readShapeFromFile(target.file);
+  } else {
+    usageSnapshotDiskReadCount += 1;
+    const raw = usageStore.get(StoreStorageKey.IdeYunaUsageStore) as
+      | Partial<UsageStoreShape>
+      | undefined;
+    shape = {
+      tokenEvents: Array.isArray(raw?.tokenEvents) ? (raw.tokenEvents as IdeUsageEvent[]) : [],
+      agentLineByDay: raw?.agentLineByDay && typeof raw.agentLineByDay === 'object'
+        ? (raw.agentLineByDay as AgentLineByDay)
+        : {},
+      rollupState: normalizeRollupState(raw?.rollupState),
+    };
+  }
+  cachedShape = shape;
+  cachedTargetKey = targetKey;
+  return shape;
 }
 
 /** 写入全量快照（按存储目标分发；disabled 直接丢弃） */
@@ -277,6 +352,9 @@ function writeUsageSnapshot(shape: UsageStoreShape): void {
   if (target.mode === 'disabled') {
     return;
   }
+  // info 落盘对象即最新快照，同步刷新缓存（写失败也在内存中保留最新值，下次继续重试）
+  cachedShape = shape;
+  cachedTargetKey = storageTargetKey(target);
   if (target.mode === 'file') {
     writeShapeToFile(target.file, shape);
     return;
@@ -298,7 +376,8 @@ const usagePersistCadence = new PersistCadence({
     const shape = pendingShape;
     pendingShape = null;
     if (shape) {
-      // info 落盘前按原始事件重建脏小时 rollup（查询侧脏小时回扫与持久 rollup 同源）
+      // info 落盘前统一裁剪保留窗口与上限，再按原始事件重建脏小时 rollup
+      shape.tokenEvents = pruneUsageEvents(shape.tokenEvents, retentionCutoffMs());
       shape.rollupState = rebuildDirtyRollups(
         rollupStateOf(shape),
         shape.tokenEvents.map(toRollupEvent),
@@ -316,12 +395,12 @@ function retentionCutoffMs(): number {
 /** 读取全部 Token 用量事件（按时间升序；30 天外旧事件淘汰） */
 export function readIdeUsageEvents(): IdeUsageEvent[] {
   const cutoff = retentionCutoffMs();
-  return readUsageSnapshot()
-    .tokenEvents.filter(
-      (e): e is IdeUsageEvent =>
-        Boolean(e) && typeof e.at === 'number' && e.at >= cutoff,
-    )
-    .sort((a, b) => a.at - b.at);
+  const events = readUsageSnapshot().tokenEvents.filter(
+    (e): e is IdeUsageEvent =>
+      Boolean(e) && typeof e.at === 'number' && e.at >= cutoff,
+  );
+  // info 排序后按上限取最新，兼容滞留在内存中的超上限余量
+  return events.sort((a, b) => a.at - b.at).slice(-MAX_USAGE_EVENTS);
 }
 
 /** 逐会话缓存效果指标（turn 事件聚合；hitRate=cacheRead/input，warm 事件单列） */
@@ -538,9 +617,10 @@ export function recordUsageEvent(event: IdeUsageEvent): void {
   }
   const cutoff = retentionCutoffMs();
   const shape = readUsageSnapshot();
-  shape.tokenEvents = [...shape.tokenEvents, event]
-    .filter((e) => typeof e.at !== 'number' || e.at >= cutoff)
-    .slice(-MAX_USAGE_EVENTS);
+  // info 保留窗口内（或时间戳非法）才追加；避免旧事件常驻内存，逐条追加为摊还 O(1)
+  if (typeof event.at !== 'number' || event.at >= cutoff) {
+    appendUsageEventInPlace(shape.tokenEvents, event);
+  }
   // info 当前小时标脏：查询侧即使在落盘前也能回扫原始行拿到精确值
   shape.rollupState = markRollupHourDirty(rollupStateOf(shape), event.at);
   pendingShape = shape;
@@ -701,6 +781,9 @@ export function clearIdeUsageStore(): void {
   // info 清空即丢弃语义：取消挂起定时器并丢弃未落盘累积，避免旧数据复活写回
   usagePersistCadence.dispose();
   pendingShape = null;
+  // info 清空即丢弃缓存，避免旧快照在后续读取中复活
+  cachedShape = null;
+  cachedTargetKey = null;
   usageEventLedger.clear();
   usageStore.delete(StoreStorageKey.IdeYunaUsageStore);
   const target = resolveStorageTarget();

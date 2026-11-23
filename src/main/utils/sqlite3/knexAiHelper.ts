@@ -2,6 +2,7 @@ import knex, { type Knex } from 'knex';
 import path from 'path';
 import { DATABASE_PATH } from '../../config/folderAssets';
 import { isDevelopment } from '../../config/config';
+import { createSqliteAfterCreate } from './sqliteConnectionPragmas';
 
 // info aiHelper 专属数据库文件名（开发环境）
 const AI_HELPER_DEV_DB_NAME = 'dev_aihelper.sqlite';
@@ -119,15 +120,12 @@ class AiHelperDatabaseService {
           filename: path.join(DATABASE_PATH, dbPath),
         },
         useNullAsDefault: true,
+        // info 逐连接应用 WAL/NORMAL/busy_timeout/外键，与主库同一套口径
+        pool: {
+          afterCreate: createSqliteAfterCreate(),
+        },
       });
-      // info 设置忙等待时间，避免短暂锁表时直接报错
-      await this.db.raw('PRAGMA busy_timeout = 10000;');
-      // info 使用 WAL 提升读写并发能力，降低锁冲突概率
-      await this.db.raw('PRAGMA journal_mode = WAL;');
-      // info WAL 常用同步级别，兼顾可靠性与性能
-      await this.db.raw('PRAGMA synchronous = NORMAL;');
       await this.invokeAll();
-      this.db.raw('PRAGMA foreign_keys = ON;');
       callback?.();
     }
   }

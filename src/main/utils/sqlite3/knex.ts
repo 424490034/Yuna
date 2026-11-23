@@ -4,6 +4,13 @@ import { DATABASE_PATH } from '../../config/folderAssets';
 import { StoreStorageKey } from '../../consts';
 import { PageTypeProps } from '../nodeServer/types';
 import { isDevelopment } from '../../config/config';
+import {
+  buildCreateIndexStatement,
+  canDeriveTotalFromPage,
+  deriveTotalFromPage,
+  type KnexIndexDefinition,
+} from './sqliteKnexCore';
+import { createSqliteAfterCreate } from './sqliteConnectionPragmas';
 
 const dbBaseName = isDevelopment ? 'dev_database.sqlite' : 'database.sqlite';
 
@@ -18,7 +25,11 @@ export type KnexCreateProps = {
   columns?: ColumnDefinition[];
   // info 需要删除的列名列表（仅对已存在的表生效，列不存在时自动跳过）
   dropColumns?: string[];
+  // info 需要保证存在的索引（新表与存量表都会补齐，幂等）
+  indexes?: KnexIndexDefinition[];
 };
+
+export type { KnexIndexDefinition } from './sqliteKnexCore';
 
 export type KnexInsertProps<T> = {
   data: T | T[];
@@ -147,10 +158,12 @@ class DatabaseService {
           filename: path.join(DATABASE_PATH, dbPath),
         },
         useNullAsDefault: true, // SQLite 特性
+        // info 逐连接应用 WAL/NORMAL/busy_timeout/外键，避免多连接下仅单连接生效
+        pool: {
+          afterCreate: createSqliteAfterCreate(),
+        },
       });
       await this.invokeAll();
-      // 如果需要使用 better-sqlite3 的连接
-      this.db.raw('PRAGMA foreign_keys = ON;');
       callback?.();
       // this.createTable();
     }
@@ -288,12 +301,30 @@ class DatabaseService {
     return tableExists;
   }
 
+  // info 为表补齐索引（CREATE INDEX IF NOT EXISTS，保证存量库与新库一致）
+  private async ensureIndexes({
+    name,
+    indexes,
+  }: {
+    name: StoreStorageKey | string;
+    indexes: KnexIndexDefinition[];
+  }): Promise<void> {
+    if (!this.db || indexes.length === 0) {
+      return;
+    }
+
+    for (const index of indexes) {
+      await this.db.raw(buildCreateIndexStatement(name, index));
+    }
+  }
+
   // info 创建表
   public async create({
     name,
     callback,
     columns,
     dropColumns,
+    indexes,
   }: KnexCreateProps): Promise<void> {
     if (!this.db) {
       await this.connect('database.sqlite', async () => {
@@ -302,6 +333,7 @@ class DatabaseService {
           callback,
           columns,
           dropColumns,
+          indexes,
         });
       });
 
@@ -328,6 +360,11 @@ class DatabaseService {
           columns: dropColumns,
         });
       }
+    }
+
+    // info 索引对新建表与存量表统一补齐（幂等）
+    if (indexes?.length) {
+      await this.ensureIndexes({ name, indexes });
     }
   }
 
@@ -380,7 +417,6 @@ class DatabaseService {
       throw 'not have database';
     }
 
-    let total;
     const db = this.db(name);
 
     if (join && Array.isArray(join)) {
@@ -401,33 +437,23 @@ class DatabaseService {
     if (orderBy) {
       db.orderBy(...(orderBy as [string, string, string]));
     }
-    if (where || andWhere) {
-      total =
-        ((
-          await db
-            .modify((queryBuilder) => {
-              if (where) {
-                queryBuilder.andWhere(
-                  ...(where as [string, string | number | boolean | (string | number)[]]),
-                );
-              }
-              if (andWhere !== undefined) {
-                andWhere.map((res) => {
-                  queryBuilder.andWhere(
-                    ...(res as [string, string | number | boolean | (string | number)[]]),
-                  );
-                });
-              }
-            })
-            .count({ count: '*' })
-        )?.[0]?.count as number) || 0;
-    } else {
-      total =
-        (((await db.count({ count: '*' })) as [{ count: number }])?.[0]
-          ?.count as number) || 0;
-    }
+    // info 条件过滤统一走 modify，空条件自然退化为全表 count，避免重复分支
+    const countRows = (await db.modify((queryBuilder) => {
+      if (where) {
+        queryBuilder.andWhere(
+          ...(where as [string, string | number | boolean | (string | number)[]]),
+        );
+      }
+      if (andWhere !== undefined) {
+        andWhere.map((res) => {
+          queryBuilder.andWhere(
+            ...(res as [string, string | number | boolean | (string | number)[]]),
+          );
+        });
+      }
+    }).count({ count: '*' })) as Array<{ count: number | string }>;
 
-    return total;
+    return Number(countRows?.[0]?.count ?? 0);
   }
 
   // info 查询列表
@@ -490,7 +516,22 @@ class DatabaseService {
     } else {
       users = await db.limit(+pageSize).offset(offset);
     }
-    const total = await this.getTotal(props);
+
+    // info 最后一页可直接由偏移推导总数，跳过重复 count 查询；仅满页或越界非首页才回查
+    const rowCount = users.length;
+    const pageNumber = +page;
+    const pageSizeNumber = +pageSize;
+    const total = canDeriveTotalFromPage({
+      rowCount,
+      page: pageNumber,
+      pageSize: pageSizeNumber,
+    })
+      ? deriveTotalFromPage({
+          rowCount,
+          page: pageNumber,
+          pageSize: pageSizeNumber,
+        })
+      : await this.getTotal(props);
 
     return {
       total,
