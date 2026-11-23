@@ -8,22 +8,23 @@ import {
   argAt,
   type WorkspaceHandlerMap,
 } from './workspaceRpcShared';
-import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
 import { collectFiles } from './workspaceFileListCore';
 import {
   MAX_SYMBOL_HITS,
   searchSymbolsInWorkspace,
 } from './workspaceSymbolSearchCore';
-import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
+import {
+  getWorkspaceIndexStatus,
+  listWorkspaceIndexFiles,
+  toWorkspaceRelativeKey,
+  workspaceIndexFileKey,
+} from './workspaceIndexAdapter';
 import {
   searchScoredFiles,
   highlightSubstringMatches,
   type HighlightRange,
   type ScoredFileItem,
 } from './fuzzyFileSearchCore';
-
-/** 快速打开文件搜索拉取上限（宽松上限：内存评分 5 万条路径仍可在数十 ms 内完成） */
-const MAX_SEARCH_FILES = 50000;
 
 /** 文件列表/模糊搜索/符号搜索动作 */
 export const searchHandlers: WorkspaceHandlerMap = {
@@ -62,18 +63,12 @@ export const searchHandlers: WorkspaceHandlerMap = {
       ? payload.recentPaths.filter((p): p is string => typeof p === 'string')
       : [];
     const absRoot = target.abs;
-    // info quickOpen 文件清单改由工作区文件索引单例提供（共享缓存/增量失效，避免各自全树重扫）
-    const files = await getWorkspaceFileIndex().list(absRoot, {
-      includeDotDirs: false,
-      ignoreDirs: [...IGNORED_DIR_NAMES],
-      maxFiles: MAX_SEARCH_FILES,
-      followLinks: 'never',
-      detail: 'minimal',
-      order: 'path',
-    });
+    // info quickOpen 文件清单由索引适配层统一取数（共享缓存/增量失效，避免各自全树重扫）
+    const files = await listWorkspaceIndexFiles(absRoot);
     // info 相对路径/绝对路径直接命中校验：query 含分隔符时，命中者按原样置顶返回
     const resolveExactPath = (absOrRel: string): boolean => {
-      const normalized = absOrRel.replace(/\\/g, '/').replace(/^\.\//, '');
+      // info 统一键归一：绝对路径按根剥离为相对，再与索引结果比对
+      const normalized = toWorkspaceRelativeKey(absRoot, absOrRel);
       if (files.includes(normalized)) {
         return true;
       }
@@ -98,9 +93,9 @@ export const searchHandlers: WorkspaceHandlerMap = {
     return { ok: true, items };
   },
 
-  // info 文件索引状态：绑定工作区文件索引单例（ready=已挂载且非构建中）
+  // info 文件索引状态：经适配层读取索引单例（ready=已挂载且非构建中）
   'workspaceFileIndex:status': ({ root }) => {
-    const indexStatus = root ? getWorkspaceFileIndex().status(root) : 'building';
+    const indexStatus = root ? getWorkspaceIndexStatus(root) : 'building';
     return { ok: true, ready: !!root && indexStatus === 'ready', status: indexStatus, root };
   },
 
@@ -128,12 +123,12 @@ export const searchHandlers: WorkspaceHandlerMap = {
         );
         rootHits = regexHits.map((it) => ({ ...it, highlights: highlightSubstringMatches(it.name, query) }));
       }
-      // info 合并去重（键=path:name），跨根重复符号只保留首个命中
+      // info 合并去重（键=根键+相对键+名称，统一走索引键适配层），跨根重复符号只保留首个命中
       for (const hit of rootHits) {
         if (hits.length >= MAX_SYMBOL_HITS) {
           break;
         }
-        const key = `${hit.path}:${hit.name}`;
+        const key = `${workspaceIndexFileKey(folder.absPath, hit.path)}\u0000${hit.name}`;
         if (!seen.has(key)) {
           hits.push(hit);
           seen.add(key);

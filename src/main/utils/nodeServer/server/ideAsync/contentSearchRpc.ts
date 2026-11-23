@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import type { LogicFuncProps } from '../../router';
 import { decodeTextBuffer, encodeTextBuffer } from '../../../aiRuntime/core/textEncoding';
 import { runRgSearch, runRgSearchStreaming, type RgSearchParams, DEFAULT_MAX_FILE_SIZE } from './searchRgCore';
+import { createSseEventBatcher } from './sseEventBatcher';
 import { buildReplacer, isPathInsideRoot, resolveDirUnderRoot } from './contentSearchCore';
 import { readWorkspaceSnapshotV2, buildCurrentFolders } from './workspaceSnapshot';
 import { readIdeRootForWindow, readWindowRootEntry, buildFoldersForWindowEntry } from './workspaceWindowRoots';
@@ -355,13 +356,31 @@ export default async function (props: Props): Promise<IdeContentSearchResp | voi
 		});
 		const abort = new AbortController();
 		res.on('close', () => abort.abort());
+		// info 写侧响应语义子集：write 返回背压，drain 解除；兼容测试注入的轻量响应对象
+		const drainTarget = res as unknown as {
+			once?: (event: string, listener: () => void) => void;
+			on: (event: string, listener: () => void) => void;
+		};
+		const batcher = createSseEventBatcher({
+			// info 连接已结束/销毁时不再写（客户端中止后的收尾事件直接丢弃）
+			write: (chunk: string) => (res.writableEnded || res.destroyed ? true : res.write(chunk)),
+			onDrain: (listener: () => void) => {
+				if (typeof drainTarget.once === 'function') {
+					drainTarget.once('drain', listener);
+				} else {
+					drainTarget.on('drain', listener);
+				}
+			},
+		});
+		// info 事件先进批量队列（8-16ms 窗口合并写出），终态前统一 flush，避免万级逐条写
 		const writeEvent = (event: SearchStreamEvent): void => {
-			if (!res.writableEnded) {
-				res.write(formatSseEvent(event));
+			if (!res.writableEnded && !res.destroyed) {
+				batcher.push(formatSseEvent(event));
 			}
 		};
 		if (!opts.query) {
 			writeEvent({ type: 'done', total: 0, truncated: false });
+			batcher.finish();
 			res.end();
 			return;
 		}
@@ -371,6 +390,7 @@ export default async function (props: Props): Promise<IdeContentSearchResp | voi
 		if (roots.length === 0) {
 			writeEvent({ type: 'error', rootKey: '', message: 'no-searchable-root' });
 			writeEvent({ type: 'done', total: 0, truncated: false });
+			batcher.finish();
 			res.end();
 			return;
 		}
@@ -429,6 +449,8 @@ export default async function (props: Props): Promise<IdeContentSearchResp | voi
 		);
 		// info done 前补一次 truncated 汇总（任一根截断即整体截断）
 		writeEvent({ type: 'done', total, truncated });
+		// info 终态收口：批量队列强制写出后再 end，避免窗口内剩余事件随连接关闭丢失
+		batcher.finish();
 		res.end();
 		return;
 	}

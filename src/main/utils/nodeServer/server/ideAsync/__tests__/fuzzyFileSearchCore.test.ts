@@ -210,6 +210,14 @@ describe('searchScoredFiles', () => {
     expect(hits.length).toBeLessThanOrEqual(2);
   });
 
+  it('大规模候选集结果集有界（truncation 至 top-K 且去重）', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => `src/module/file${i}.ts`);
+    const hits = searchScoredFiles(many, 'file', { limit: 20 });
+    expect(hits).toHaveLength(20);
+    // info 结果路径唯一（不因提权/合并产生重复）
+    expect(new Set(hits.map((h) => h.path)).size).toBe(hits.length);
+  });
+
   it('大小写不敏感', () => {
     const lower = searchScoredFiles(files, 'workspacerpc', { limit: 5 });
     const upper = searchScoredFiles(files, 'WORKSPACERPC', { limit: 5 });
