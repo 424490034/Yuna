@@ -348,6 +348,7 @@
 | [omp-phase9-third-eight-track-exploration.md](./evidence/omp-phase9-third-eight-track-exploration.md) | 第三轮八路深挖：OMP 真实链路、18 客户端配置矩阵、registry 修正、自主安装状态机、Skills 生态、插件贡献、架构切片 |
 | [omp-phase9-fourth-eight-track-exploration.md](./evidence/omp-phase9-fourth-eight-track-exploration.md) | 第四轮八路深挖：MCP 2026-07-28 协议、host 回灌、OAuth 安全、配置夹具、Registry 实测、Skills 安装安全、Agent Plugins 1.0 |
 | [58-第九期IDE运行效率与时效优化清单](./58-第九期IDE运行效率与时效优化清单.md) | 第八条专项：启动/每轮/工作区/LSP/IPC/会话/渲染/资源八条链路，P0/P1/P2、波次与预算 |
+| [59-第九期并行开发工作区准备](./59-第九期并行开发工作区准备.md) | 并行开发准备：10 个低冲突任务、11 个 worktree、文件所有权、合并顺序与门禁；不表示已启动 |
 | [omp-phase9-fifth-eight-track-performance.md](./evidence/omp-phase9-fifth-eight-track-performance.md) | 第五轮八路性能证据：热点、重复工作、缓存/失效、基准方法 |
 | [omp-phase9-sixth-eight-track-performance.md](./evidence/omp-phase9-sixth-eight-track-performance.md) | 第六轮八路性能证据：搜索/Git/编辑器/插件/浏览器/Provider/知识/后台任务 |
 | [omp-phase9-seventh-eight-track-performance.md](./evidence/omp-phase9-seventh-eight-track-performance.md) | 第七轮八路性能证据：工具/编辑AST/Shell构建/Web/媒体/设置/下载更新/DB |

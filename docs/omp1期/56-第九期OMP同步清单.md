@@ -227,6 +227,7 @@
 | [omp-phase9-sixth-eight-track-performance.md](./evidence/omp-phase9-sixth-eight-track-performance.md) | 第六轮八路性能证据：搜索/Git/编辑器/插件/浏览器/Provider/知识/后台任务 |
 | [omp-phase9-seventh-eight-track-performance.md](./evidence/omp-phase9-seventh-eight-track-performance.md) | 第七轮八路性能证据：工具/编辑AST/Shell构建/Web/媒体/设置/下载更新/DB |
 | [omp-phase9-eighth-ten-track-performance.md](./evidence/omp-phase9-eighth-ten-track-performance.md) | 最终轮十路性能证据：多窗口/输入IME/主题i18n/事件/远程/导出ACP/Forge/缓存/并发/文件系统 |
+| [59-第九期并行开发工作区准备](./59-第九期并行开发工作区准备.md) | 并行开发准备：10 个低冲突任务、11 个 worktree、文件所有权、合并顺序与门禁；不表示已启动 |
 
 > 性能结论：最大单点是整仓快照同步写、JSONL O(N²)、工作区多套遍历与流式全列表重建；先做 Wave 0 基线，再做低风险快赢，最后做增量持久化/单源索引/前缀复用/面板隔离等结构改造。
 >
