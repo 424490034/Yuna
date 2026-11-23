@@ -44,6 +44,7 @@ import {
 import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSourceResolver';
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
+import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -448,6 +449,8 @@ async function resolvePluginInstallRoot(scope: 'user' | 'project', workspaceRoot
 /** 写安装元数据 */
 function writeInstallMeta(targetDir: string, meta: YunaPluginInstallMeta): void {
   writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), meta);
+  // info 元数据写入即失效目录快照（同大小同毫秒重写时文件戳可能不足以区分）
+  invalidatePluginDirSnapshot(targetDir);
 }
 
 /** 已取消安装时的错误码（任务层识别为 cancelled） */
@@ -647,7 +650,9 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     ...(params.signal ? { signal: params.signal } : {}),
   });
   try {
-    if (!isRecognizedPluginDirectorySync(staged.stageDir) && !canSynthesizePluginMetadata(pluginEntry)) {
+    // info 暂存目录缺清单时才需要安装期合成元数据（合成会新增文件，摘要不能复用）
+    const metadataSynthesized = !isRecognizedPluginDirectorySync(staged.stageDir);
+    if (metadataSynthesized && !canSynthesizePluginMetadata(pluginEntry)) {
       throw new Error(`Plugin "${params.pluginName}" is missing a supported plugin manifest.`);
     }
     if (!isPathInsideRoot(targetDir, targetRoot)) {
@@ -690,9 +695,10 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     if (!isRecognizedPluginDirectorySync(targetDir)) {
       throw new Error(`Plugin "${params.pluginName}" is missing a supported plugin manifest.`);
     }
-    // info 元数据写入后重新计算摘要，作为后续启动的哈希锁定基线
-    const finalDigest = computePluginDigestSync(targetDir);
+    // info 元数据写入后确定摘要基线；未合成元数据时复用校验阶段摘要，避免同目录重复全量哈希
     const verified = verifiedResults[0];
+    const finalDigest =
+      !metadataSynthesized && verified ? verified.digest : computePluginDigestSync(targetDir);
     writeInstallMeta(targetDir, {
       pluginId: `${params.pluginName}@${params.marketplaceName}`,
       pluginName: params.pluginName,

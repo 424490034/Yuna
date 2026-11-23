@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import { parsePluginManifest, type ParsedPluginManifest } from './pluginCore';
+import type { ParsedPluginManifest } from './pluginCore';
 import {
   asStringArray,
   buildContributionKey,
@@ -46,16 +46,8 @@ import {
 import { registerPluginSettingDefinitions } from './pluginSettingsRegistration';
 import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
-import { verifyInstalledPluginIntegrity } from './pluginIntegrityCore';
-import {
-  isLegacyYunaManifestPath,
-  pluginContentRootFromManifestPath,
-  readJsonFile,
-  readYunaPluginInstallMetaSync,
-  resolveClaudePluginManifestPathSync,
-  resolveCodexPluginManifestPathSync,
-  resolvePluginManifestPathSync,
-} from './pluginFs';
+import { pluginContentRootFromManifestPath } from './pluginFs';
+import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import type { McpServerConfig } from '../../mcp/types';
 import { aiLogger } from '../../../logger';
 
@@ -132,18 +124,6 @@ let runtimeCache: {
   state: PluginRuntimeState;
 } | null = null;
 
-/** 读取清单文件（宽松解析为生态清单对象） */
-function readEcosystemManifest(filePath: string | null): EcosystemPluginManifest | null {
-  if (!filePath) {
-    return null;
-  }
-  const parsed = readJsonFile<unknown>(filePath);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null;
-  }
-  return parsed as EcosystemPluginManifest;
-}
-
 /** overrides 缓存键（排序拼接，任一字段变化即失效） */
 export function pluginMcpOverridesCacheKey(overrides: PluginMcpOverridesMap): string {
   if (!overrides || typeof overrides !== 'object') {
@@ -200,29 +180,27 @@ function commandItemsFromLegacyManifest(params: {
 
 /** 读取单插件贡献（双生态 + 自有格式；停用插件返回 null） */
 export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
-  const manifestPath = resolvePluginManifestPathSync(pluginDir);
+  // info 清单/元数据/完整性结论来自共享目录快照：列表扫描与运行态扫描不再重复读取解析
+  const snapshot = readPluginDirSnapshotSync(pluginDir);
+  const manifestPath = snapshot.manifestPath;
   if (!manifestPath) {
     return null;
   }
-  const installMeta = readYunaPluginInstallMetaSync(pluginDir);
+  const installMeta = snapshot.installMeta;
   if (installMeta?.disabled === true) {
     return null;
   }
   // info 哈希锁定：安装后内容被篡改时不产生任何贡献
-  if (!verifyInstalledPluginIntegrity(pluginDir, installMeta?.digest)) {
+  if (!snapshot.integrityOk) {
     return null;
   }
   const contributionKey = buildContributionKey(scope, pluginDir);
   const pluginRoot = pluginContentRootFromManifestPath(manifestPath);
 
   // info 自有 async.plugin.json 格式：skillsDir + 内联命令 + commands 目录约定
-  if (isLegacyYunaManifestPath(manifestPath)) {
-    const raw = readJsonFile<unknown>(manifestPath);
-    if (!raw) {
-      return null;
-    }
-    const parsed = parsePluginManifest(path.basename(pluginDir), JSON.stringify(raw));
-    if (!parsed.ok) {
+  if (snapshot.isLegacyManifest) {
+    const parsed = snapshot.legacyParsed;
+    if (!parsed || !parsed.ok) {
       return null;
     }
     const skills = collectSkillItemsFromDir({
@@ -265,8 +243,8 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
   }
 
   // info 双生态格式：claude 声明 skills/commands/agents；codex 声明 skills/mcpServers/interface
-  const claudeManifest = readEcosystemManifest(resolveClaudePluginManifestPathSync(pluginDir));
-  const codexManifest = readEcosystemManifest(resolveCodexPluginManifestPathSync(pluginDir));
+  const claudeManifest = snapshot.claudeManifest as EcosystemPluginManifest | null;
+  const codexManifest = snapshot.codexManifest as EcosystemPluginManifest | null;
   const manifestDisabled = claudeManifest?.disabled === true || codexManifest?.disabled === true;
   if (manifestDisabled) {
     return null;

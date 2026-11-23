@@ -13,25 +13,20 @@ import { downloadFile, fetchChecksum, removeQuietly, verifyChecksum } from '../l
 import type { DownloadProgress } from '../lsp/lspDownload';
 import { extractZip } from '../lsp/lspArchive';
 import { resolveDownloadUrl } from './extMarketClient';
-import { indexActivationEvents, parseExtensionManifest } from './extManifest';
+import { indexActivationEvents } from './extManifest';
 import type { ExtActivationIndex, ExtManifest } from './extManifest';
 import { resolveExtensionNlsString, resolveExtensionNlsValue } from './extManifestNls';
 import { extensionDirUnder, extensionVersionDirUnder, extensionsRootUnder, registryFileUnder } from './extInstallPaths';
+import { builtinEntryById, builtinExtensionsRoot, isBuiltinExtensionId } from './extBuiltinExtensions';
 import {
-	builtinEntryById,
-	builtinExtensionsRoot,
-	isBuiltinExtensionId,
-	mergeBuiltinEntries,
-} from './extBuiltinExtensions';
-import {
-	listEntries,
-	readRegistry,
+	readRegistryCached,
 	registryEntryOf,
 	removeEntry,
 	upsertEntry,
 	writeRegistry,
 } from './extRegistry';
 import type { ExtInstallSource, ExtRegistryEntry, ExtRegistryFile } from './extRegistry';
+import { getExtensionEntries, getExtensionManifestSnapshot } from './extManifestSnapshot';
 import { resolveInRoot } from '../../../nodeServer/server/ideAsync/workspacePath';
 
 /** 安装依赖集合（便于单测注入替身，避免真实网络） */
@@ -195,7 +190,7 @@ async function pruneOtherVersions(idDir: string, keepVersion: string): Promise<v
 /** 写入单条注册表项并返回该条目 */
 async function writeRegistryEntry(userDataDir: string, entry: ExtRegistryEntry): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(userDataDir);
-	const state = await readRegistry(filePath);
+	const state = await readRegistryCached(filePath);
 	await writeRegistry(filePath, upsertEntry(state, entry));
 	return entry;
 }
@@ -274,35 +269,31 @@ export async function installFromVsix(
 /** 列出已安装扩展（注册表 + 内置扩展；注册表缺失或损坏时仅内置扩展） */
 export async function listInstalledExtensions(options: ExtRegistryOptions): Promise<ExtRegistryEntry[]> {
 	const entries = await readAllEntries(options);
-	return options.withEntryPoints === true ? await attachEntryPointFlags(entries) : entries;
+	return options.withEntryPoints === true ? await attachEntryPointFlags(entries, options) : entries;
 }
 
 /**
  * 补出清单入口点标记（派生字段，不落盘）。
  *
- * 逐条读扩展目录下的 package.json，取 `main` / `browser` 是否声明：扩展宿主引导据此按官方
- * `extensions.webWorker: 'auto'` 口径决定是否创建浏览器（Worker）扩展宿主。
+ * 直接复用清单快照的原文，避免与激活索引/命令/配置扫描重复读取同一份 package.json。
  * 读不到或解析失败时该条不补字段（按「未知」处理），不影响其余条目。
  */
-async function attachEntryPointFlags(entries: readonly ExtRegistryEntry[]): Promise<ExtRegistryEntry[]> {
-	return await Promise.all(
-		entries.map(async (entry) => {
-			try {
-				const parsed: unknown = JSON.parse(await fsp.readFile(path.join(entry.installPath, 'package.json'), 'utf8'));
-				if (!isRecord(parsed)) {
-					return entry;
-				}
-				return {
-					...entry,
-					hasMainEntry: readNonEmptyString(parsed, 'main') !== null,
-					hasBrowserEntry: readNonEmptyString(parsed, 'browser') !== null,
-				};
-			} catch {
-				// info 清单缺失或损坏时不补标记：注册阶段会单独读取并上报该条失败
-				return entry;
-			}
-		})
-	);
+async function attachEntryPointFlags(
+	entries: readonly ExtRegistryEntry[],
+	options: ExtRegistryOptions,
+): Promise<ExtRegistryEntry[]> {
+	const snapshot = await getExtensionManifestSnapshot({ userDataDir: options.userDataDir });
+	return entries.map((entry) => {
+		const parsed = snapshot.rawById.get(entry.id);
+		if (!parsed) {
+			return entry;
+		}
+		return {
+			...entry,
+			hasMainEntry: readNonEmptyString(parsed, 'main') !== null,
+			hasBrowserEntry: readNonEmptyString(parsed, 'browser') !== null,
+		};
+	});
 }
 
 /**
@@ -313,8 +304,7 @@ async function attachEntryPointFlags(entries: readonly ExtRegistryEntry[]): Prom
  * 与已装扩展共用同一口径。
  */
 async function readAllEntries(options: ExtRegistryOptions): Promise<ExtRegistryEntry[]> {
-	const persisted = listEntries(await readRegistry(registryFileUnder(options.userDataDir)));
-	return mergeBuiltinEntries(persisted, builtinExtensionsRoot());
+	return getExtensionEntries({ userDataDir: options.userDataDir });
 }
 
 /**
@@ -538,7 +528,7 @@ export async function uninstallExtension(id: string, options: ExtRegistryOptions
 	}
 	await removeQuietly(target);
 	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
+	const state = await readRegistryCached(filePath);
 	await writeRegistry(filePath, removeEntry(state, id));
 }
 
@@ -586,21 +576,8 @@ export interface ExtConfigurationContribution {
  * 不使整份结果失效。命令面板、设置归口等消费方共用本函数，避免各自重复实现容错。
  */
 async function readEnabledManifests(options: ExtRegistryOptions): Promise<ExtManifest[]> {
-	const entries = await readAllEntries(options);
-	const manifests: ExtManifest[] = [];
-	for (const entry of entries) {
-		if (!entry.enabled) {
-			continue;
-		}
-		try {
-			// info 复用沙箱读取：installPath 来自磁盘注册表，越界形态必须被拦下
-			const file = await readExtensionFile(entry.id, 'package.json', options);
-			manifests.push(parseExtensionManifest(JSON.parse(file.content), entry.installPath));
-		} catch {
-			// info 单扩展清单不可用（损坏/越界/结构非法）时跳过，不影响其余扩展
-		}
-	}
-	return manifests;
+	const snapshot = await getExtensionManifestSnapshot({ userDataDir: options.userDataDir });
+	return snapshot.manifests;
 }
 
 /** 列出已启用扩展在清单中声明的全部命令（供 IDE 命令面板发现与执行） */
@@ -624,16 +601,17 @@ export async function listDeclaredCommands(options: ExtRegistryOptions): Promise
 export async function listConfigurationContributions(
 	options: ExtRegistryOptions
 ): Promise<ExtConfigurationContribution[]> {
-	const entries = await readAllEntries(options);
+	const snapshot = await getExtensionManifestSnapshot({ userDataDir: options.userDataDir });
 	const result: ExtConfigurationContribution[] = [];
-	for (const entry of entries) {
+	for (const entry of snapshot.entries) {
 		if (!entry.enabled) {
 			continue;
 		}
 		try {
-			// info 复用沙箱读取：installPath 来自磁盘注册表，越界形态必须被拦下
-			const file = await readExtensionFile(entry.id, 'package.json', options);
-			const manifest = parseExtensionManifest(JSON.parse(file.content), entry.installPath);
+			const manifest = snapshot.manifestsById.get(entry.id);
+			if (!manifest) {
+				continue;
+			}
 			const configuration = manifest.contributes.configuration;
 			if (!configuration) {
 				continue;
@@ -677,7 +655,7 @@ export async function setExtensionEnabled(
 	options: ExtRegistryOptions
 ): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
+	const state = await readRegistryCached(filePath);
 	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
@@ -695,7 +673,7 @@ export async function setExtensionEnabled(
  */
 export async function markExtensionCrashed(id: string, options: ExtRegistryOptions): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
+	const state = await readRegistryCached(filePath);
 	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
@@ -708,7 +686,7 @@ export async function markExtensionCrashed(id: string, options: ExtRegistryOptio
 /** 手动重启扩展：清除崩溃状态并重新启用（面板「重启」入口调用，熔断计数由调用方一并重置） */
 export async function restartExtension(id: string, options: ExtRegistryOptions): Promise<ExtRegistryEntry> {
 	const filePath = registryFileUnder(options.userDataDir);
-	const state = await readRegistry(filePath);
+	const state = await readRegistryCached(filePath);
 	const current = mutableEntryBase(state, id);
 	if (!current) {
 		throw new Error(`扩展未安装：${id}`);
