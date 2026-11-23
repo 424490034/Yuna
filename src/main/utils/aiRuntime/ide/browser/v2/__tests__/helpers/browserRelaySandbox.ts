@@ -76,7 +76,7 @@ export interface ExtensionSandbox {
       normalizeViewport(viewport: unknown): { width: number; height: number } | null;
       capturePageShot(
         chromeApi: unknown,
-        request: { url: string; viewport?: Record<string, unknown>; timeoutMs?: number },
+        request: { url: string; viewport?: Record<string, unknown>; timeoutMs?: number; maxBytes?: number },
       ): Promise<{ tabId: number; url: string; mimeType: string; data: string }>;
     };
   };

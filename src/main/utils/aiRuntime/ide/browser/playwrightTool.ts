@@ -29,7 +29,18 @@ import {
   getBrowserPointerSpace,
   type BrowserPointerPoint,
 } from "./browserPointerSpace";
-import { prepareBrowserScreenshot } from "./browserSurfaceCapture";
+import {
+  prepareBrowserScreenshot,
+  type BrowserScreenshotFormat,
+} from "./browserSurfaceCapture";
+import {
+  BROWSER_AX_DEFAULT_MAX_CHARS,
+  resolveBrowserAxBudget,
+  serializeBrowserAxTree,
+  type BrowserAxBudgetInput,
+  type BrowserAxNode,
+  type BrowserAxSnapshotBudget,
+} from "./browserAxSnapshot";
 import {
   buildBrowserClickScript,
   buildBrowserInputScript,
@@ -301,30 +312,83 @@ const DRAG_MOVE_STEPS = 12;
 const DIALOG_PENDING_NOTE =
   "该动作触发了原生弹窗，弹窗已暂存到页面队列；请尽快调用 dialog(accept=...) 处理后再继续。";
 
-/** 可访问性树节点（CDP Accessibility.getFullAXTree 形状子集） */
-type AxNode = {
-  nodeId?: string;
-  role?: { value?: string };
-  name?: { value?: string };
-  value?: { value?: string };
-  childIds?: string[];
-  ignored?: boolean;
-};
+/** CDP 会话最小结构（便于测试注入普通对象） */
+interface BrowserCdpSessionLike {
+  /** 发送 CDP 命令 */
+  send(method: string, params?: object): Promise<unknown>;
+}
+
+/** 读取主帧 CDP frameId（拿不到时返回 undefined，由 CDP 默认取根帧） */
+async function readMainFrameId(
+  session: BrowserCdpSessionLike,
+): Promise<string | undefined> {
+  try {
+    const tree = (await withBrowserReadTimeout(
+      session.send("Page.getFrameTree"),
+      remainingBrowserReadMs(),
+      "browser observe frame tree",
+    )) as { frameTree?: { frame?: { id?: string } } };
+    const id = tree.frameTree?.frame?.id;
+    return typeof id === "string" && id ? id : undefined;
+  } catch (error) {
+    // info 帧信息拿不到时不阻塞 AX 读取；读取预算超时仍需上抛给快速读判定
+    if (error instanceof BrowserReadTimeoutError) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+/** 请求主帧 AX 树：优先 frameId + depth，协议不接受时逐级降级 */
+async function sendAccessibilityTree(
+  session: BrowserCdpSessionLike,
+  budget: BrowserAxSnapshotBudget,
+  frameId: string | undefined,
+): Promise<unknown> {
+  const boundedParams: Record<string, unknown> = { depth: budget.maxDepth };
+  if (frameId) {
+    boundedParams.frameId = frameId;
+  }
+  try {
+    return await session.send("Accessibility.getFullAXTree", boundedParams);
+  } catch (error) {
+    if (error instanceof BrowserReadTimeoutError) {
+      throw error;
+    }
+    // info 旧版 CDP 可能不接受 frameId：保留深度预算重试
+    try {
+      return await session.send("Accessibility.getFullAXTree", {
+        depth: budget.maxDepth,
+      });
+    } catch (retryError) {
+      if (retryError instanceof BrowserReadTimeoutError) {
+        throw retryError;
+      }
+      // info 最后回退到无参请求，序列化端仍有深度/节点/字符预算兜底
+      return await session.send("Accessibility.getFullAXTree");
+    }
+  }
+}
 
 /**
- * 通过 CDP 拉取页面可访问性树并渲染为缩进文本（供 AI 读页面结构）
- * @param maxChars 输出字符上限（超出截断）
+ * 通过 CDP 拉取主帧可访问性树，并按主帧/深度/节点预算渲染为缩进文本
+ * @param page Playwright 页面
+ * @param budget 字符/深度/节点预算
+ * @param signal 读取执行域中止信号
  */
 async function snapshotPage(
   page: Page,
-  maxChars: number,
+  budget: BrowserAxBudgetInput,
   signal: AbortSignal,
 ): Promise<{
   title: string;
   url: string;
   tree: string;
+  truncated: boolean;
+  nodeCount: number;
 }> {
-  let nodes: AxNode[] = [];
+  const resolvedBudget = resolveBrowserAxBudget(budget);
+  let nodes: BrowserAxNode[] = [];
   try {
     if (signal.aborted) {
       throw new BrowserReadTimeoutError("browser observe aborted before accessibility read");
@@ -335,11 +399,13 @@ async function snapshotPage(
       remainingBrowserReadMs(),
       "browser observe session",
     );
+    // info 先锁定主帧再按深度抓取，避免整页 AX 树一次性遍历
+    const frameId = await readMainFrameId(session);
     const resp = (await withBrowserReadTimeout(
-      session.send("Accessibility.getFullAXTree"),
+      sendAccessibilityTree(session, resolvedBudget, frameId),
       remainingBrowserReadMs(),
       "browser observe accessibility tree",
-    )) as { nodes?: AxNode[] };
+    )) as { nodes?: BrowserAxNode[] };
     nodes = resp.nodes ?? [];
     await session.detach().catch(() => {});
   } catch (error) {
@@ -349,68 +415,53 @@ async function snapshotPage(
     }
     nodes = [];
   }
-  const byId = new Map<string, AxNode>();
-  for (const n of nodes) {
-    if (n.nodeId) {
-      byId.set(n.nodeId, n);
-    }
-  }
-  // info 被引用的节点均为子节点，未出现在任何 childIds 中的即根节点
-  const childSet = new Set<string>();
-  for (const n of nodes) {
-    for (const c of n.childIds ?? []) {
-      childSet.add(c);
-    }
-  }
-  const roots = nodes.filter((n) => n.nodeId && !childSet.has(n.nodeId));
-
-  /** 递归渲染节点树（ignored 节点不占层级） */
-  function render(node: AxNode | undefined, depth: number, lines: string[]): void {
-    if (!node || node.ignored) {
-      for (const c of node?.childIds ?? []) {
-        render(byId.get(c), depth, lines);
-      }
-      return;
-    }
-    const role = node.role?.value ?? "";
-    const name = node.name?.value ? ` "${node.name.value}"` : "";
-    const value = node.value?.value ? ` =${JSON.stringify(node.value.value)}` : "";
-    if (role && role !== "none" && role !== "presentation") {
-      lines.push(`${"  ".repeat(depth)}- ${role}${name}${value}`);
-      for (const c of node.childIds ?? []) {
-        render(byId.get(c), depth + 1, lines);
-      }
-    } else {
-      for (const c of node.childIds ?? []) {
-        render(byId.get(c), depth, lines);
-      }
-    }
-  }
-  const lines: string[] = [];
-  for (const r of roots) {
-    render(r, 0, lines);
-  }
-  let tree = lines.join("\n");
-  if (!tree) {
-    tree = "(empty accessibility tree)";
-  }
-  if (tree.length > maxChars) {
-    tree = tree.slice(0, maxChars) + "\n... [truncated]";
-  }
+  const serialized = serializeBrowserAxTree(nodes, resolvedBudget);
   const title = await withBrowserReadTimeout(
     page.title().catch(() => ""),
     remainingBrowserReadMs(),
     "browser observe title",
   );
-  return { title, url: page.url(), tree };
+  return {
+    title,
+    url: page.url(),
+    tree: serialized.tree,
+    truncated: serialized.truncated,
+    nodeCount: serialized.nodeCount,
+  };
+}
+
+/** 让落盘扩展名与实际截图编码格式一致 */
+function alignScreenshotExtension(
+  filePath: string,
+  format: BrowserScreenshotFormat,
+): string {
+  const wanted = format === "jpeg" ? ".jpg" : ".png";
+  const ext = path.extname(filePath);
+  const lowered = ext.toLowerCase();
+  if (!ext) {
+    return `${filePath}${wanted}`;
+  }
+  if (lowered === wanted || (format === "jpeg" && lowered === ".jpeg")) {
+    return filePath;
+  }
+  if (lowered === ".png" || lowered === ".jpg" || lowered === ".jpeg") {
+    return `${filePath.slice(0, filePath.length - ext.length)}${wanted}`;
+  }
+  return `${filePath}${wanted}`;
 }
 
 /**
  * 计算截图落盘路径：有工作区时落 <workspace>/.yuna/pw-captures，否则落系统临时目录
+ * @param workspaceRoot 工作区根（无工作区时为 null）
+ * @param format 实际截图格式（决定扩展名）
  * @returns full=绝对路径；rel=工作区相对路径（无工作区时为 null）
  */
-function buildScreenshotPath(workspaceRoot: string | null): { full: string; rel: string | null } {
-  const fileName = `pw-${new Date().toISOString().replace(/[:.]/g, "-").replace(/Z$/, "Z")}.png`;
+function buildScreenshotPath(
+  workspaceRoot: string | null,
+  format: BrowserScreenshotFormat,
+): { full: string; rel: string | null } {
+  const ext = format === "jpeg" ? "jpg" : "png";
+  const fileName = `pw-${new Date().toISOString().replace(/[:.]/g, "-").replace(/Z$/, "Z")}.${ext}`;
   if (workspaceRoot) {
     const rel = path.posix.join(".yuna", "pw-captures", fileName);
     const full = path.resolve(workspaceRoot, rel);
@@ -831,12 +882,18 @@ export async function executePlaywrightTool(
         return jsonResult(call, { ok: true, result: serialized });
       }
       case "snapshot": {
-        const maxChars = readNumberArg(call.arguments, "max_chars", "maxChars") ?? 8_000;
+        const budget: BrowserAxBudgetInput = {
+          maxChars:
+            readNumberArg(call.arguments, "max_chars", "maxChars") ??
+            BROWSER_AX_DEFAULT_MAX_CHARS,
+          maxDepth: readNumberArg(call.arguments, "max_depth", "maxDepth"),
+          maxNodes: readNumberArg(call.arguments, "max_nodes", "maxNodes"),
+        };
         // info 观察读与截图共用同一运行预算，页面卡死时快速返回 unresponsive
         const snap = await runBrowserQuickRead({
           label: "observe (snapshot)",
           target: page,
-          read: (signal) => raceActionWithDialog(page, snapshotPage(page, maxChars, signal)),
+          read: (signal) => raceActionWithDialog(page, snapshotPage(page, budget, signal)),
           probe: () => page.evaluate(() => true),
         });
         if (isDialogPendingInfo(snap)) {
@@ -847,10 +904,6 @@ export async function executePlaywrightTool(
       case "screenshot": {
         const fullPage = readBoolArg(call.arguments, "full_page", "fullPage") ?? false;
         const userPath = readStringArg(call.arguments, "file_path", "filePath");
-        const out = userPath
-          ? { full: path.resolve(ctx.workspaceRoot ?? process.cwd(), userPath), rel: null as string | null }
-          : buildScreenshotPath(ctx.workspaceRoot);
-        fs.mkdirSync(path.dirname(out.full), { recursive: true });
         const rawBuffer = await runBrowserQuickRead({
           label: "screenshot",
           target: page,
@@ -879,12 +932,23 @@ export async function executePlaywrightTool(
             note: DIALOG_PENDING_NOTE,
           });
         }
-        // info 长边超过 2000px 时等比缩小，并记录视口映射帧，保证坐标动作可还原
+        // info 长边/字节超限时统一缩放并按需回落缩略图，同时记录视口映射帧
         const area = fullPage ? "page" : "viewport";
         const prepared = await prepareBrowserScreenshot({
           bytes: Buffer.from(rawBuffer),
           area,
+          maxBytes: readNumberArg(call.arguments, "max_bytes", "maxBytes"),
         });
+        const out = userPath
+          ? {
+              full: alignScreenshotExtension(
+                path.resolve(ctx.workspaceRoot ?? process.cwd(), userPath),
+                prepared.format,
+              ),
+              rel: null as string | null,
+            }
+          : buildScreenshotPath(ctx.workspaceRoot, prepared.format);
+        fs.mkdirSync(path.dirname(out.full), { recursive: true });
         fs.writeFileSync(out.full, prepared.buffer);
         if (area === "viewport") {
           getBrowserPointerSpace(page).use(prepared.frame);
@@ -893,6 +957,9 @@ export async function executePlaywrightTool(
           ok: true,
           path: out.full,
           relPath: out.rel,
+          format: prepared.format,
+          thumbnail: prepared.thumbnail,
+          byteCapApplied: prepared.byteCapApplied,
           sizeBytes: prepared.buffer.length,
           width: prepared.width,
           height: prepared.height,
