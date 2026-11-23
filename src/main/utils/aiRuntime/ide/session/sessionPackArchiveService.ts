@@ -104,8 +104,11 @@ async function restoreBlobs(
   const files = await listArchiveFiles(path.join(stagingDir, 'blobs'));
   let dedupedBlobs = 0;
   for (const relative of files) {
-    const bytes = await fs.readFile(path.join(stagingDir, SESSION_ARCHIVE_BLOBS_PREFIX, ...relative.split('/')));
-    const result = registry.putBytes(bytes);
+    // info 流式导入已校验 blob（copyFile 不整块读入内存），同内容去重
+    const result = await registry.importVerifiedFile(
+      relative,
+      path.join(stagingDir, SESSION_ARCHIVE_BLOBS_PREFIX, ...relative.split('/')),
+    );
     if (result?.deduped) {
       dedupedBlobs += 1;
     }

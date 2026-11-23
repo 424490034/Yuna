@@ -11,6 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import {
+	createReadStream,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -20,7 +21,9 @@ import {
 	utimesSync,
 	writeFileSync,
 } from 'node:fs';
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
 
 import { makeBlobRef, parseBlobRef } from './attachmentRefTextCore';
 import { StoreStorageKey } from '../../../../consts';
@@ -222,6 +225,78 @@ export class BlobRegistry {
 		} catch {
 			return null;
 		}
+	}
+
+	/**
+	 * 按哈希异步流式读取字节内容（不整块读入内存）。
+	 * @param hash 内容哈希
+	 * @returns 可读流；缺失/非法哈希返回 null
+	 */
+	async getStream(hash: string): Promise<Readable | null> {
+		if (!BlobRegistry.isValidHash(hash)) {
+			return null;
+		}
+		const target = this.pathOf(hash);
+		const info = statSync(target, { throwIfNoEntry: false });
+		if (!info || !info.isFile()) {
+			return null;
+		}
+		return createReadStream(target);
+	}
+
+	/**
+	 * 导入已校验的外部文件（同长度内容寻址命中即去重，否则流式复制后原子改名）。
+	 * @param hash 期望的内容哈希（调用方已完成摘要校验）
+	 * @param sourceFile 源文件路径
+	 * @returns 写入结果；非法哈希/复制失败返回 null
+	 */
+	async importVerifiedFile(hash: string, sourceFile: string): Promise<BlobPutResult | null> {
+		if (!BlobRegistry.isValidHash(hash)) {
+			return null;
+		}
+		const sourceInfo = statSync(sourceFile, { throwIfNoEntry: false });
+		if (!sourceInfo || !sourceInfo.isFile() || sourceInfo.size === 0) {
+			return null;
+		}
+		const target = this.pathOf(hash);
+		const existing = statSync(target, { throwIfNoEntry: false });
+		if (existing && existing.size === sourceInfo.size) {
+			// info 内容寻址命中：同长度文件即视为同内容，仅续期
+			this.touch(hash);
+			return {
+				hash,
+				ref: makeBlobRef(hash),
+				path: target,
+				bytes: sourceInfo.size,
+				deduped: true,
+			};
+		}
+		const tempPath = `${target}.${process.pid}.${Date.now()}.tmp`;
+		try {
+			await mkdir(this.dir, { recursive: true });
+			await copyFile(sourceFile, tempPath);
+			try {
+				await rename(tempPath, target);
+			} catch (error) {
+				// info 并发写入方先到且目标完整存在时视为成功
+				const after = statSync(target, { throwIfNoEntry: false });
+				if (after?.size !== sourceInfo.size) {
+					await rm(tempPath, { force: true }).catch(() => undefined);
+					throw error;
+				}
+				await rm(tempPath, { force: true }).catch(() => undefined);
+			}
+		} catch {
+			await rm(tempPath, { force: true }).catch(() => undefined);
+			return null;
+		}
+		return {
+			hash,
+			ref: makeBlobRef(hash),
+			path: target,
+			bytes: sourceInfo.size,
+			deduped: false,
+		};
 	}
 
 	/** 是否存在该哈希的 blob */
