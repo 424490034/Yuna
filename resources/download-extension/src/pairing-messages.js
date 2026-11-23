@@ -38,10 +38,17 @@
         }
         var config = await options.readConfig();
         var port = Number(message.port);
-        if (policy.isValidPort(port)) {
-          config.bridgePort = port;
-          await api.storage.local.set({ bridgePort: port });
+        // info 端口非法时立即报错：静默忽略会让配对打到旧端口/错误实例，
+        // info 只留下「会话不可提交」这类难以定位的下游错误
+        if (!policy.isValidPort(port)) {
+          return {
+            ok: false,
+            reason: 'invalid-port',
+            message: '本地桥端口无效，请填写 1-65535 之间的端口',
+          };
         }
+        config.bridgePort = port;
+        await api.storage.local.set({ bridgePort: port });
         try {
           var exchangeBrowser = options.detectBrowser();
           var exchangeOrigin = api.runtime.getURL('').replace(/\/$/, '');
@@ -204,6 +211,11 @@
             extensionId: api.runtime.id,
             browser: options.detectBrowser(),
             connected: options.socketClient.isConnected(),
+            // info 透出 WS 诊断（端口/最近错误/关闭码/协议不匹配），供弹窗展示
+            socket:
+              typeof options.socketClient.getStatus === 'function'
+                ? options.socketClient.getStatus()
+                : null,
             remoteUrl: current.remoteUrl || '',
             remoteCredential: current.remoteCredential || null,
             remoteInstanceId: current.remoteInstanceId || '',

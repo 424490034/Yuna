@@ -125,6 +125,13 @@
   var localOrigin = api.runtime.getURL('').replace(/\/$/, '');
   var socketClient = socketFactory.createSocketClient({
     getConfig: readConfig,
+    // info 连接前探测真实桥端口，端口漂移时回写配置（WS 侧不读死端口）
+    findPort: function (config) {
+      return bridgeApi.findBridgePort(config);
+    },
+    onPortDiscovered: function (port) {
+      void saveConfig({ bridgePort: port });
+    },
     browser: localBrowser,
     origin: localOrigin,
     extensionId:
@@ -137,7 +144,9 @@
         reason === 'invalid-token' ||
         reason === 'authentication-failed' ||
         reason === 'credentials-rejected' ||
-        reason === 'origin-rejected';
+        reason === 'origin-rejected' ||
+        reason === 'confirmation-failed' ||
+        reason === 'handshake-missing';
       if (rejected) {
         void saveConfig({
           token: '',

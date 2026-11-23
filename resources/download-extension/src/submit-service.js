@@ -184,8 +184,32 @@
           }
         }
       }
+      // info 兜底报错必须携带可诊断状态：WS 诊断 + 原生状态 + 令牌在位，
+      // info 否则用户只看到“通道未就绪”，无法区分端口漂移/版本不匹配/未配对
+      var socketStatus =
+        socketClient && typeof socketClient.getStatus === 'function'
+          ? socketClient.getStatus()
+          : null;
+      var wsPart = socketStatus
+        ? 'ws=' +
+          (socketStatus.connected ? 'connected' : 'disconnected') +
+          ' port=' +
+          (socketStatus.port || config.bridgePort) +
+          (socketStatus.lastCloseCode
+            ? ' close=' + socketStatus.lastCloseCode
+            : '') +
+          (socketStatus.protocolMismatch ? ' protocol-mismatch' : '') +
+          (socketStatus.lastError ? ' err=' + socketStatus.lastError : '')
+        : 'ws=unavailable';
+      var nativePart =
+        'native=' + (nativeStatus ? nativeStatus.lastError || 'ok' : 'absent');
       var secureReason = 'bridge-secure-required';
-      var secureMessage = '本地桥安全通道未就绪，已拒绝明文 token 回退';
+      var secureMessage =
+        '本地桥安全通道未就绪，已拒绝明文 token 回退（' +
+        wsPart +
+        ' ' +
+        nativePart +
+        ' token=present）。请打开扩展弹窗查看连接状态，必要时在下载中心重新配对';
       await options.rememberError(secureReason, secureMessage);
       return { ok: false, reason: secureReason, message: secureMessage };
     }
