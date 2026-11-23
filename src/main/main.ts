@@ -187,6 +187,12 @@ import {
   createSignalQuitHandler,
 } from './utils/openclaw/main';
 import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
+import {
+  createStartupCoordinator,
+  resolveStartupDeferralMode,
+  type StartupTask,
+} from './utils/startup/startupCoordinator';
+import { waitForWindowVisible } from './utils/startup/windowVisibleGate';
 
 (process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
   'true';
@@ -612,6 +618,101 @@ const reconcileStalePendingMessages = async (): Promise<void> => {
   log.info(`[CrashRecovery] 已清理遗留 pending 消息: ${staleIds.length} 条`);
 };
 
+/** 初始化主进程 OTel tracer：主窗口与 IDE 调试会话共用，失败仅告警不阻断启动 */
+const initializeAppTrace = async (): Promise<void> => {
+  try {
+    const traceRootDir = path.join(LOG_PATH, 'aiTrace');
+    const traceStorageService = new TraceStorageService(traceRootDir);
+    const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
+    observabilitySinks.register(localTraceWindowSink);
+    const nodeTraceService = getNodeTraceService(traceStorageService);
+    await nodeTraceService.init();
+  } catch (err) {
+    log.warn(
+      '[main] OTel tracer 初始化失败（非阻断）:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 启动本地下载桥（失败仅告警，不阻断启动） */
+const startDownloadBridgeSafely = async (): Promise<void> => {
+  try {
+    await startDownloadBridge();
+  } catch (err) {
+    log.warn(
+      '[DownloadBridge] 启动失败:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 启动时崩溃恢复：清理遗留 pending 消息（DB 就绪后时序安全，失败仅告警） */
+const reconcileStalePendingMessagesSafely = async (): Promise<void> => {
+  try {
+    await reconcileStalePendingMessages();
+  } catch (err) {
+    log.warn(
+      '[CrashRecovery] 崩溃恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 知识库启动恢复：将中断的索引项标记为失败（失败仅告警） */
+const runKnowledgeStartupRecovery = async (): Promise<void> => {
+  try {
+    const recoveryResult = await KnowledgeStartupRecovery.run();
+    if (recoveryResult.total > 0) {
+      log.info(
+        `[KnowledgeStartupRecovery] 完成: ${recoveryResult.recovered}/${recoveryResult.total} 项已恢复`,
+      );
+    }
+  } catch (err) {
+    log.warn(
+      '[KnowledgeStartupRecovery] 知识库恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 知识库任务队列恢复：标记中断任务并启动处理循环（失败仅告警） */
+const recoverKnowledgeJobs = async (): Promise<void> => {
+  try {
+    await jobManager.recoverJobs();
+    jobManager.startProcessing();
+  } catch (err) {
+    log.warn(
+      '[JobManager] 任务队列恢复跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 知识库搜索服务生命周期初始化（失败仅告警） */
+const initializeKnowledgeSearchService = async (): Promise<void> => {
+  try {
+    await KnowledgeSearchService.init();
+  } catch (err) {
+    log.warn(
+      '[KnowledgeSearchService] 初始化跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
+/** 二进制文件管理服务初始化（失败仅告警） */
+const initializeBinaryManager = async (): Promise<void> => {
+  try {
+    await initBinaryManager();
+  } catch (err) {
+    log.warn(
+      '[BinaryManager] 初始化跳过:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+};
+
 const createWindow = async () => {
   if (isDebug) {
     try {
@@ -646,6 +747,9 @@ const createWindow = async () => {
       preload: PreloadPath,
     },
   });
+
+  // info 捕获当前窗口引用，避免异步阶段模块级 mainWindow 被清空后访问失效
+  const win = mainWindow;
 
   // info 主窗口登记为 yuna 平台窗口：终端 AI 抽屉发送 chat:send 后，
   // info ide-chat 流式/审批事件可凭 URL 中的 yunaWinId 定向投递回本窗口
@@ -773,120 +877,126 @@ const createWindow = async () => {
     );
   }
 
-  // info 立即加载页面（先显示开机动画，后台再初始化后端服务）
+  // info 立即加载页面（先显示开机动画，后端关键链路与后台恢复在加载后推进）
   mainWindow.loadURL(mainWindowUrl);
 
-  // info 后台初始化：创建程序目录 + DB + Express（保持顺序，DB 建表后 Express 才能用）
-  await createProgramFolder();
+  /** Express 关闭函数（窗口关闭时释放端口） */
+  let closeExpress: (() => void) | undefined;
 
-  // info P0-OTel: 初始化 OTel tracer（dev-only 激活）
-  // info 主进程启动时注册 LocalTraceWindowSink + 初始化 NodeTraceService
-  // info 非开发环境时 NodeTraceService.init 内部自动跳过，不阻断启动
-  try {
-    const traceRootDir = path.join(LOG_PATH, 'aiTrace');
-    const traceStorageService = new TraceStorageService(traceRootDir);
-    const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
-    observabilitySinks.register(localTraceWindowSink);
-    const nodeTraceService = getNodeTraceService(traceStorageService);
-    await nodeTraceService.init();
-  } catch (err) {
-    log.warn(
-      '[main] OTel tracer 初始化失败（非阻断）:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 注册桌面扫描进度 invoke 通道（渲染侧 BootScreen 拉取状态用）
-  registerScanProgressIpc();
-
-  // info 提前注册全部 IPC 处理器（handler 均在调用时才执行，不依赖后端初始化），
-  // info 缩小渲染进程冷启动竞态窗口，避免 handler 未注册时 invoke 返回空值导致崩溃
-  registerIpcRendererEvent(mainWindow);
-
-  DesktopTrayLnk.init();
-  await KnexDatabase.connect();
-  const closeExpress = await openServe(mainWindow);
-  // info 启动后写入 CLI endpoint，供 yuna-download 优先发现实际端口与 token
-  syncDownloadCliEndpoint();
-  try {
-    await startDownloadBridge();
-  } catch (err) {
-    log.warn(
-      '[DownloadBridge] 启动失败:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 启动时崩溃恢复 — 清理 zombie pending 消息
-  // info 直接走 SqliteBackend：findPendingMessages 查遗留占位符，markMessagesError 收敛状态
-  // info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），实际查不到任何 pending
-  // info 原 A10 在 app.whenReady().then() 中存在竞态（可能在 KnexDatabase.connect 完成前执行）
-  // info 现位置在 await KnexDatabase.connect() + await openServe() 之后，DB 已就绪，时序安全
-  try {
-    await reconcileStalePendingMessages();
-  } catch (err) {
-    log.warn(
-      '[CrashRecovery] 崩溃恢复跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 知识库启动恢复 — 将中断的索引项标记为失败
-  // info 位置在 DB 已就绪后，与 pending 消息崩溃恢复同级
-  try {
-    const recoveryResult = await KnowledgeStartupRecovery.run();
-    if (recoveryResult.total > 0) {
-      log.info(
-        `[KnowledgeStartupRecovery] 完成: ${recoveryResult.recovered}/${recoveryResult.total} 项已恢复`,
-      );
+  /** 标记后端关键链路就绪并通知渲染层（渲染层收到后关闭开机动画） */
+  const announceBackendReady = (): void => {
+    isBackendReady = true;
+    log.info('[startup] 后端关键链路就绪，渲染层已放行');
+    try {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send(IpcMainKey.BackendReady);
+      }
+    } catch {
+      /* 窗口在就绪瞬间关闭时忽略推送 */
     }
-  } catch (err) {
-    log.warn(
-      '[KnowledgeStartupRecovery] 知识库恢复跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
+  };
 
-  // info 后台目标框架启动：建表注册 + deps 注入 + 里程碑 sink + running 残留恢复扫描（全程容错）
-  await initGoalFrameworkOnBoot();
+  // info 启动任务分两段：关键任务完成即放行首帧；后台恢复/扫描延后到窗口可见后执行。
+  // info 设置 YUNA_STARTUP_STRICT=1 或 YUNA_STARTUP_DEFER=0 可回退到全量等待的旧行为。
+  const startupTasks: StartupTask[] = [
+    {
+      name: 'create-program-folder',
+      phase: 'critical',
+      run: createProgramFolder,
+    },
+    {
+      name: 'init-trace',
+      phase: 'critical',
+      run: initializeAppTrace,
+    },
+    {
+      name: 'register-scan-progress-ipc',
+      phase: 'critical',
+      run: registerScanProgressIpc,
+    },
+    {
+      name: 'register-ipc-handlers',
+      phase: 'critical',
+      run: () => registerIpcRendererEvent(win),
+    },
+    {
+      name: 'init-desktop-tray-lnk',
+      phase: 'critical',
+      // info 保持旧行为：桌面托盘链接初始化不阻塞关键链路（内部自带 Promise 去重）
+      run: () => {
+        void DesktopTrayLnk.init();
+      },
+    },
+    {
+      name: 'connect-database',
+      phase: 'critical',
+      run: () => KnexDatabase.connect(),
+    },
+    {
+      name: 'start-express',
+      phase: 'critical',
+      run: async () => {
+        closeExpress = await openServe(win);
+      },
+    },
+    {
+      name: 'sync-download-cli-endpoint',
+      phase: 'critical',
+      run: syncDownloadCliEndpoint,
+    },
+    {
+      name: 'start-download-bridge',
+      phase: 'deferred',
+      run: startDownloadBridgeSafely,
+    },
+    {
+      name: 'reconcile-stale-pending-messages',
+      phase: 'deferred',
+      run: reconcileStalePendingMessagesSafely,
+    },
+    {
+      name: 'knowledge-startup-recovery',
+      phase: 'deferred',
+      run: runKnowledgeStartupRecovery,
+    },
+    {
+      name: 'init-goal-framework',
+      phase: 'deferred',
+      run: initGoalFrameworkOnBoot,
+    },
+    {
+      name: 'recover-knowledge-jobs',
+      phase: 'deferred',
+      run: recoverKnowledgeJobs,
+    },
+    {
+      name: 'init-knowledge-search-service',
+      phase: 'deferred',
+      run: initializeKnowledgeSearchService,
+    },
+    {
+      name: 'init-binary-manager',
+      phase: 'deferred',
+      run: initializeBinaryManager,
+    },
+  ];
 
-  // info 知识库任务队列恢复 — 标记中断的任务并启动处理循环
-  try {
-    await jobManager.recoverJobs();
-    jobManager.startProcessing();
-  } catch (err) {
-    log.warn(
-      '[JobManager] 任务队列恢复跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
+  const startup = createStartupCoordinator({
+    tasks: startupTasks,
+    mode: resolveStartupDeferralMode(process.env),
+    onReady: announceBackendReady,
+    onTaskError: (task, error) => {
+      log.warn(`[startup] 延后任务 ${task.name} 执行失败:`, error);
+    },
+    // info 延后任务必须等窗口先显示，避免后台恢复抢占首帧
+    deferredStartGate: waitForWindowVisible(win),
+  });
 
-  // info 知识库服务生命周期初始化
-  try {
-    await KnowledgeSearchService.init();
-  } catch (err) {
-    log.warn(
-      '[KnowledgeSearchService] 初始化跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 二进制文件管理服务初始化（非阻塞）
-  try {
-    await initBinaryManager();
-  } catch (err) {
-    log.warn(
-      '[BinaryManager] 初始化跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 标记后端已就绪，并通知渲染进程（渲染进程收到后关闭开机动画，显示真实界面）
-  isBackendReady = true;
-  mainWindow.webContents.send(IpcMainKey.BackendReady);
+  // info 关键链路就绪后立即放行渲染层；后台恢复在函数末尾统一启动
+  await startup.runCritical();
 
   // info 进行注册快捷键
-  mainGlobalShortcut(mainWindow);
+  mainGlobalShortcut(win);
 
   // info 桌宠联动启动：后端就绪后按配置自动拉起桌宠窗口（配置默认关闭，不改变既有行为）
   try {
@@ -943,6 +1053,15 @@ const createWindow = async () => {
 
   Store.initRenderer();
 
+  // info 首帧与交互壳已就绪：启动后台恢复/扫描（窗口可见后按序执行，失败不影响就绪）
+  /** 延后阶段启动时间（埋点用） */
+  const mainDeferredStartedAt = Date.now();
+  void startup.runDeferred().finally(() => {
+    log.info(
+      `[startup] 主窗口延后服务完成，用时 ${Date.now() - mainDeferredStartedAt}ms`,
+    );
+  });
+
   // remote.enable(mainWindow.webContents);
 };
 
@@ -966,76 +1085,98 @@ const createIdeDebugSession = async () => {
 
   // 创建 IDE 窗口（渲染层立即开始加载，与主窗口会话的 loadURL 时序保持一致）
   const ideWin = openIdeWin();
+  /** Express 关闭函数（IDE 窗口关闭时释放端口） */
+  let closeExpress: (() => void) | undefined;
 
-  // 注册全部 IPC 处理器（handler 均在调用时才执行，不依赖后端初始化；
-  // 对话框类 handler 复用 IDE 窗口作为父窗口）
-  registerIpcRendererEvent(ideWin);
+  /** 标记后端关键链路就绪并通知 IDE 窗口（未监听该事件时无副作用） */
+  const announceBackendReady = (): void => {
+    isBackendReady = true;
+    log.info('[startup] IDE 后端关键链路就绪，渲染层已放行');
+    try {
+      if (!ideWin.isDestroyed() && !ideWin.webContents.isDestroyed()) {
+        ideWin.webContents.send(IpcMainKey.BackendReady);
+      }
+    } catch {
+      /* IDE 窗口在就绪瞬间关闭时忽略推送 */
+    }
+  };
 
-  // 后台初始化：创建程序目录（DB 与 nodeServer 依赖）
-  await createProgramFolder();
+  // info IDE 调试会话同样拆两段：关键链路就绪即放行，恢复/扫描延后到窗口可见后执行
+  const startupTasks: StartupTask[] = [
+    {
+      name: 'register-ipc-handlers',
+      phase: 'critical',
+      run: () => registerIpcRendererEvent(ideWin),
+    },
+    {
+      name: 'create-program-folder',
+      phase: 'critical',
+      run: createProgramFolder,
+    },
+    {
+      name: 'init-trace',
+      phase: 'critical',
+      run: initializeAppTrace,
+    },
+    {
+      name: 'connect-database',
+      phase: 'critical',
+      run: () => KnexDatabase.connect(),
+    },
+    {
+      name: 'start-express',
+      phase: 'critical',
+      run: async () => {
+        closeExpress = await openServe(ideWin);
+      },
+    },
+    {
+      name: 'sync-download-cli-endpoint',
+      phase: 'critical',
+      run: syncDownloadCliEndpoint,
+    },
+    {
+      name: 'init-binary-manager',
+      phase: 'critical',
+      // info IDE 内 AI 工具依赖二进制管理服务，必须在 Gateway 之前就绪
+      run: initializeBinaryManager,
+    },
+    {
+      name: 'start-gateway',
+      phase: 'critical',
+      // info IDE 专属会话保留 AI 能力：Gateway 就绪后再放行，避免首轮对话撞上未启动服务
+      run: () => deploySkillsAndStartGateway(null),
+    },
+    {
+      name: 'start-download-bridge',
+      phase: 'deferred',
+      run: startDownloadBridgeSafely,
+    },
+    {
+      name: 'reconcile-stale-pending-messages',
+      phase: 'deferred',
+      run: reconcileStalePendingMessagesSafely,
+    },
+    {
+      name: 'init-goal-framework',
+      phase: 'deferred',
+      run: initGoalFrameworkOnBoot,
+    },
+  ];
 
-  // P0-OTel: 初始化 OTel tracer（IDE 内 AI 功能的 trace 依赖，保持与主窗口会话一致）
-  try {
-    const traceRootDir = path.join(LOG_PATH, 'aiTrace');
-    const traceStorageService = new TraceStorageService(traceRootDir);
-    const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
-    observabilitySinks.register(localTraceWindowSink);
-    const nodeTraceService = getNodeTraceService(traceStorageService);
-    await nodeTraceService.init();
-  } catch (err) {
-    log.warn(
-      '[main] OTel tracer 初始化失败（非阻断）:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
+  const startup = createStartupCoordinator({
+    tasks: startupTasks,
+    mode: resolveStartupDeferralMode(process.env),
+    onReady: announceBackendReady,
+    onTaskError: (task, error) => {
+      log.warn(`[startup] IDE 延后任务 ${task.name} 执行失败:`, error);
+    },
+    // info 延后服务等窗口可见后再启动，避免后台恢复抢占首帧
+    deferredStartGate: waitForWindowVisible(ideWin),
+  });
 
-  // DB + nodeServer/Express（IDE 渲染层 useRequest 依赖 nodeServer；
-  // 窗口引用传 IDE 窗口，会话中它是唯一窗口，广播/对话框父窗口语义均成立；
-  // 监听成功后 debugReady 写入 ready-ide.json 供外部 agent 轮询）
-  await KnexDatabase.connect();
-  const closeExpress = await openServe(ideWin);
-  // info IDE 专属会话同样写入 CLI endpoint，保持发现链路一致
-  syncDownloadCliEndpoint();
-  try {
-    await startDownloadBridge();
-  } catch (err) {
-    log.warn(
-      '[DownloadBridge] 启动失败:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // F17+A10+TD1: 启动时崩溃恢复 — 清理 zombie pending 消息（DB 就绪后时序安全）
-  try {
-    await reconcileStalePendingMessages();
-  } catch (err) {
-    log.warn(
-      '[CrashRecovery] 崩溃恢复跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // info 后台目标框架启动（与主窗口会话同款接线：建表 + deps 注入 + 里程碑 sink + running 恢复扫描）
-  await initGoalFrameworkOnBoot();
-
-  // 二进制文件管理服务初始化（IDE 内 AI 工具依赖，非阻塞）
-  try {
-    await initBinaryManager();
-  } catch (err) {
-    log.warn(
-      '[BinaryManager] 初始化跳过:',
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-
-  // 启动 Gateway（IDE 专属会话保留 AI 能力）
-  await deploySkillsAndStartGateway(null);
-
-  // 标记后端就绪并通知 IDE 窗口（IDE 渲染层未监听该事件时无副作用）
-  isBackendReady = true;
-  if (!ideWin.isDestroyed()) {
-    ideWin.webContents.send(IpcMainKey.BackendReady);
-  }
+  // info 关键链路就绪后立即放行 IDE 渲染层；后台恢复在末尾统一启动
+  await startup.runCritical();
 
   // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
   try {
@@ -1055,6 +1196,15 @@ const createIdeDebugSession = async () => {
     // info IDE 专属会话关闭后同步清理 endpoint
     clearDownloadCliEndpointFile(app.getPath('userData'));
     void stopDownloadBridge();
+  });
+
+  // info IDE 首帧壳已就绪：后台恢复/扫描在窗口可见后按序执行，失败不影响就绪
+  /** IDE 延后阶段启动时间（埋点用） */
+  const ideDeferredStartedAt = Date.now();
+  void startup.runDeferred().finally(() => {
+    log.info(
+      `[startup] IDE 延后服务完成，用时 ${Date.now() - ideDeferredStartedAt}ms`,
+    );
   });
 };
 

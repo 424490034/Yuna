@@ -124,14 +124,27 @@ function raceBootStep<T>(step: Promise<T>, label: string, budgetMs = BOOT_STEP_B
 // 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
-  // info 偏好水合先行：主进程 electron-store 为唯一真源，主题/布局/搜索等首帧读取依赖该缓存
-  await raceBootStep(hydrateLocalStore(), '偏好存储水合', 8_000);
-
-  // info 渲染前应用初始主题，避免首帧无 data-ui-style/data-color-scheme 导致欢迎页闪暗色：
-  // 快照（URL 参数或主进程偏好缓存）优先，回落配色模式 + 系统深浅色
-  const initialThemeSnapshot = readInitialWindowThemeSnapshot(readWindowThemeSearchString(), {
+  // info 偏好水合非阻塞：URL 已携带主题快照时立即放行首帧，localStore 在后台完成水合并回填；
+  // info 无快照时仅做有限等待，避免首帧主题回落到系统色
+  const hydration = hydrateLocalStore();
+  const themeSearch = readWindowThemeSearchString();
+  const urlThemeSnapshot = readInitialWindowThemeSnapshot(themeSearch, {
     prefersDark: readPrefersDark(),
   });
+  if (urlThemeSnapshot) {
+    // info 后台水合失败不影响首帧，主题快照已由主进程注入
+    void hydration.catch(() => undefined);
+  } else {
+    await raceBootStep(hydration, '偏好存储水合', 1_500);
+  }
+
+  // info 渲染前应用初始主题，避免首帧无 data-ui-style/data-color-scheme 导致欢迎页闪暗色：
+  // 快照（URL 参数或水合后的主进程偏好缓存）优先，回落配色模式 + 系统深浅色
+  const initialThemeSnapshot =
+    urlThemeSnapshot ??
+    readInitialWindowThemeSnapshot(themeSearch, {
+      prefersDark: readPrefersDark(),
+    });
   const initialScheme =
     initialThemeSnapshot?.effectiveScheme ??
     resolveEffectiveScheme(readStoredColorMode(), readPrefersDark());
@@ -139,6 +152,22 @@ void (async () => {
   document.documentElement.setAttribute('data-color-scheme', initialScheme);
   if (initialThemeSnapshot) {
     applyAppearanceSettingsToDom(initialThemeSnapshot.appearanceSettings, initialThemeSnapshot.effectiveScheme);
+  }
+
+  // info 后台水合完成后再校正一次主题（无 URL 快照时首帧只能用系统色兜底）
+  if (!urlThemeSnapshot) {
+    void hydration
+      .then(() => {
+        const corrected = readInitialWindowThemeSnapshot(themeSearch, {
+          prefersDark: readPrefersDark(),
+        });
+        if (!corrected) {
+          return;
+        }
+        document.documentElement.setAttribute('data-color-scheme', corrected.effectiveScheme);
+        applyAppearanceSettingsToDom(corrected.appearanceSettings, corrected.effectiveScheme);
+      })
+      .catch(() => undefined);
   }
 
   // info 开机动画：App 动态导入期间挂载（在 monaco 语言包加载前覆盖白屏），App 渲染后两段式淡出
