@@ -55,6 +55,11 @@ jest.mock('ai', () => {
 });
 
 /** mock 模块句柄（测试辅助函数访问用） */
+// info 模型工厂与网络无关：本套件只验证流式聚合，注入空模型避免真实 provider 解析
+jest.mock('../../core/modelFactory', () => ({
+  createLanguageModel: jest.fn(() => ({})),
+}));
+
 const aiMock = jest.requireMock('ai') as {
   __scriptEvents: (events: Array<Record<string, unknown>>) => void;
   __lastParams: () => Record<string, unknown> | null;

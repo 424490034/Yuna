@@ -1,5 +1,5 @@
 /**
- * read 按需文档主题：来源选择器与内部 URL 长尾语法只在 xd://read/* 暴露，
+ * read 按需文档主题：来源选择器与内部 URL 长尾语法只在 help://read/* 暴露，
  * 系统段仅保留入口；无读工具时内联必要说明。
  */
 
@@ -65,7 +65,7 @@ describe('read 按需文档主题', () => {
 
 	it('read 工具描述只保留入口，长尾语法指向按需文档', () => {
 		const description = getIdeToolCatalogEntry('read').description;
-		expect(description).toContain('xd://read/sources');
+		expect(description).toContain('help://read/sources');
 		expect(description).not.toContain('SQLite: file.db tables');
 		expect(description).not.toContain('archive.ext:member');
 	});
@@ -76,7 +76,7 @@ describe('read 按需文档主题', () => {
 		expect(sources).toContain('archive.ext:member');
 		expect(sources).toContain('Merge conflicts');
 		// info 长尾文档自身不再反向指向按需入口
-		expect(sources).not.toContain('xd://read/sources');
+		expect(sources).not.toContain('help://read/sources');
 	});
 
 	it('urls 主题按注册顺序聚合 scheme 长尾语法', () => {
@@ -114,15 +114,15 @@ describe('read 按需文档主题', () => {
 		expect(renderXdevStateDocsTopic(state, 'read', 'urls')).toContain('proc://<id>/streams');
 	});
 
-	it('有读工具时系统段指向 xd://read/urls，无读工具时内联长尾语法', () => {
+	it('有读工具时系统段指向 help://read/urls，无读工具时内联长尾语法', () => {
 		IdeUrlRouter.resetForTests();
 		IdeUrlRouter.instance().register(fakeHandler('proc', 'proc://<id>/streams 列出管道流。'));
 		const withRead = renderSchemeDocsSection(hostWithRead(true), ['proc:// — 入口。']);
-		expect(withRead).toContain('xd://read/urls');
+		expect(withRead).toContain('help://read/urls');
 		expect(withRead).not.toContain('proc://<id>/streams');
 		const withoutRead = renderSchemeDocsSection(hostWithRead(false), ['proc:// — 入口。']);
 		expect(withoutRead).toContain('proc://<id>/streams');
-		expect(withoutRead).not.toContain('xd://read/urls');
+		expect(withoutRead).not.toContain('help://read/urls');
 	});
 
 	it('会话事实接通 readTool 位', () => {
@@ -130,7 +130,7 @@ describe('read 按需文档主题', () => {
 		expect(buildSchemeHost({ hasReadTool: false }).readTool).toBe(false);
 	});
 
-	it('xd:// 不可达时内联文案同时包含来源与 URL 长尾语法', () => {
+	it('按需文档不可达时内联文案同时包含来源与 URL 长尾语法', () => {
 		IdeUrlRouter.resetForTests();
 		IdeUrlRouter.instance().register(fakeHandler('ssh', 'ssh://host/<path> 需要百分号编码。'));
 		const inline = formatReadDocTopicsInline();

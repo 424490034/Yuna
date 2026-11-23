@@ -1,9 +1,15 @@
 // info 真实浏览器扩展 E2E 编排：调试应用 → 本地桥 → fixture → 扩展场景 → 报告
-// info 用法：pnpm test:e2e:extension [--no-launch] [--keep-app]
+// info 用法：pnpm test:e2e:extension [--no-launch] [--keep-app] [--packaged]
 // info 可用 YUNA_E2E_SCENARIOS 指定场景，YUNA_E2E_DEBUG_EXTENSION=1 输出后台日志
+// info --packaged 或 YUNA_E2E_EXTENSION_PACKAGE=1 先打包再加载 dist 干净目录
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppLauncher } from '../harness/appLauncher';
+import {
+  DEFAULT_E2E_BROWSERS,
+  planBrowserExecutions,
+} from './browserDiscovery';
 import {
   createAppBridgeClient,
   type AppBridgeClient,
@@ -13,7 +19,10 @@ import {
   type DownloadFixture,
 } from './downloadFixture';
 import { stageExtension } from './stageExtension';
-import { createChromiumLauncher } from './chromiumExtension';
+import {
+  createChromiumLauncher,
+  ExtensionUnavailableError,
+} from './chromiumExtension';
 import { createFirefoxLauncher } from './firefoxExtension';
 import { runNativeHostCheck } from './nativeHostCheck';
 import { browserScenarios } from './scenarios';
@@ -33,10 +42,18 @@ const VALID_BROWSERS: BrowserKind[] = ['chromium', 'edge', 'firefox'];
 // info 扩展调试脚本名
 const DEBUG_SCRIPT = 'start:debug:extension';
 
+// info 扩展打包脚本
+const PACKAGE_SCRIPT = path.resolve(
+  process.cwd(),
+  'scripts/package-download-extension.mjs',
+);
+
 // info 命令行开关
 const args = process.argv.slice(2);
 const noLaunch = args.includes('--no-launch');
 const keepApp = args.includes('--keep-app');
+const packaged =
+  args.includes('--packaged') || process.env.YUNA_E2E_EXTENSION_PACKAGE === '1';
 const scenarioFilter = new Set(
   (process.env.YUNA_E2E_SCENARIOS ?? '')
     .split(',')
@@ -45,89 +62,41 @@ const scenarioFilter = new Set(
 );
 
 /**
- * 读取参与浏览器列表
+ * 获取浏览器列表
  * @returns 浏览器列表
  */
 function readBrowsers(): BrowserKind[] {
-  const raw = process.env.YUNA_E2E_EXTENSION_BROWSERS ?? 'chromium';
+  const raw = process.env.YUNA_E2E_EXTENSION_BROWSERS;
+  if (!raw) {
+    return [...DEFAULT_E2E_BROWSERS];
+  }
   const parsed = raw
     .split(',')
     .map((item) => item.trim().toLowerCase())
     .filter((item): item is BrowserKind =>
       VALID_BROWSERS.includes(item as BrowserKind),
     );
-  return Array.from(new Set(parsed.length > 0 ? parsed : ['chromium']));
+  return Array.from(
+    new Set(parsed.length > 0 ? parsed : DEFAULT_E2E_BROWSERS),
+  );
 }
 
 /**
- * 返回第一个存在的路径
- * @param candidates 候选路径
- * @returns 存在的路径
+ * 读取打包登记的 Chromium 扩展 ID
+ * @returns 扩展 ID
  */
-function firstExisting(candidates: string[]): string | undefined {
-  return candidates.find((item) => fs.existsSync(item));
-}
-
-/**
- * 解析浏览器可执行文件（环境变量优先）
- * @param browser 浏览器种类
- * @returns 可执行文件路径
- */
-function resolveExecutable(browser: BrowserKind): string | undefined {
-  const envKey =
-    browser === 'chromium'
-      ? 'YUNA_E2E_CHROMIUM_EXECUTABLE'
-      : browser === 'edge'
-        ? 'YUNA_E2E_EDGE_EXECUTABLE'
-        : 'YUNA_E2E_FIREFOX_EXECUTABLE';
-  const fromEnv = process.env[envKey];
-  if (fromEnv) {
-    return fromEnv;
+function readPackagedExtensionId(): string {
+  const file = path.resolve(
+    process.cwd(),
+    'resources/download-extension/extension-id.json',
+  );
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    chrome?: unknown;
+  };
+  if (typeof parsed.chrome !== 'string' || !parsed.chrome) {
+    throw new Error('extension-id.json 缺少 chrome 扩展 ID');
   }
-  const localAppData = process.env.LOCALAPPDATA ?? '';
-  if (process.platform === 'win32') {
-    if (browser === 'chromium') {
-      return firstExisting([
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-        path.join(localAppData, 'Google/Chrome/Application/chrome.exe'),
-      ]);
-    }
-    if (browser === 'edge') {
-      return firstExisting([
-        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-        'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-      ]);
-    }
-    return firstExisting([
-      'C:\\Program Files\\Mozilla Firefox\\firefox.exe',
-      'C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe',
-    ]);
-  }
-  if (process.platform === 'darwin') {
-    if (browser === 'chromium') {
-      return firstExisting([
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ]);
-    }
-    if (browser === 'edge') {
-      return firstExisting([
-        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-      ]);
-    }
-    return firstExisting(['/Applications/Firefox.app/Contents/MacOS/firefox']);
-  }
-  if (browser === 'chromium') {
-    return firstExisting([
-      '/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable',
-      '/usr/bin/chromium',
-    ]);
-  }
-  if (browser === 'edge') {
-    return firstExisting(['/usr/bin/microsoft-edge']);
-  }
-  return firstExisting(['/usr/bin/firefox']);
+  return parsed.chrome;
 }
 
 /**
@@ -164,17 +133,19 @@ function buildLauncher(input: {
  * @param browser 浏览器种类
  * @param id 场景标识
  * @param reason 原因
+ * @param name 展示名称
  * @returns 结果
  */
 function skipResult(
   browser: BrowserKind,
   id: string,
   reason: string,
+  name = '浏览器不可用',
 ): ScenarioResult {
   return {
     id,
     browser,
-    name: '浏览器不可用',
+    name,
     status: 'SKIP',
     durationMs: 0,
     failures: [reason],
@@ -209,6 +180,18 @@ async function executeScenario(input: {
       evidence,
     };
   } catch (error) {
+    if (error instanceof ExtensionUnavailableError) {
+      console.log('SKIP');
+      return {
+        id: scenario.id,
+        browser: deps.browser,
+        name: scenario.name,
+        status: 'SKIP',
+        durationMs: Date.now() - started,
+        failures: [error.message],
+        evidence: [],
+      };
+    }
     const message =
       error instanceof Error ? error.stack ?? error.message : String(error);
     console.log('FAIL');
@@ -306,22 +289,28 @@ async function main(): Promise<number> {
   let originalDownloadDir: string | undefined;
 
   // info 先判定浏览器可用性，缺失时明确 SKIP
-  const runnable: Array<{ browser: BrowserKind; executable: string }> = [];
-  for (const browser of browsers) {
-    const executable = resolveExecutable(browser);
-    if (!executable || !fs.existsSync(executable)) {
-      const reason = executable
-        ? `${browser} 可执行文件不存在：${executable}`
-        : `${browser} 未安装或未找到可执行文件`;
-      results.push(skipResult(browser, 'browser-unavailable', reason));
-      notes.push(`${browser}：${reason}，已 SKIP`);
-      continue;
-    }
-    runnable.push({ browser, executable });
+  const plan = planBrowserExecutions({ browsers });
+  const runnable = plan.runnable;
+  for (const item of plan.skipped) {
+    results.push(skipResult(item.browser, 'browser-unavailable', item.reason));
+    notes.push(`${item.browser}：${item.reason}，已 SKIP`);
   }
 
   if (runnable.length > 0) {
     try {
+      if (packaged) {
+        console.log('[extension-e2e] 打包扩展并准备干净加载目录 ...');
+        const result = spawnSync(process.execPath, [PACKAGE_SCRIPT], {
+          cwd: process.cwd(),
+          stdio: 'inherit',
+        });
+        if (result.status !== 0) {
+          throw new Error(`扩展打包失败（退出码 ${result.status ?? 'unknown'}）`);
+        }
+        notes.push('扩展来源：dist-download-extension 打包产物');
+      } else {
+        notes.push('扩展来源：resources/download-extension 源码');
+      }
       if (!noLaunch) {
         console.log('[extension-e2e] 拉起 start:debug:extension ...');
         await launcher.startDebugWithScriptName(DEBUG_SCRIPT, 'main');
@@ -367,8 +356,8 @@ async function main(): Promise<number> {
       );
       notes.push(`aria2 下载目录已切换到 ${downloadDir}`);
 
-      const chromiumStage = stageExtension('chromium');
-      const firefoxStage = stageExtension('firefox');
+      const chromiumStage = stageExtension('chromium', packaged);
+      const firefoxStage = stageExtension('firefox', packaged);
 
       for (const item of runnable) {
         const extensionDir =
@@ -402,7 +391,40 @@ async function main(): Promise<number> {
           ) {
             continue;
           }
+          if (
+            item.browser === 'firefox' &&
+            scenario.id === 'tab-lifecycle'
+          ) {
+            results.push(
+              skipResult(
+                item.browser,
+                scenario.id,
+                'Firefox 暂不支持标签页生命周期场景',
+                scenario.name,
+              ),
+            );
+            continue;
+          }
           results.push(await executeScenario({ deps, scenario }));
+        }
+        if (packaged && item.browser !== 'firefox') {
+          const loadedId = extensionIds[item.browser];
+          const expected = readPackagedExtensionId();
+          if (loadedId && loadedId !== expected) {
+            results.push({
+              id: 'packaged-extension-id',
+              browser: item.browser,
+              name: '打包产物固定扩展 ID',
+              status: 'FAIL',
+              durationMs: 0,
+              failures: [
+                `浏览器实际扩展 ID=${loadedId}，打包固定 ID=${expected}`,
+              ],
+              evidence: [],
+            });
+          } else if (loadedId) {
+            notes.push(`${item.browser}：打包固定扩展 ID 校验通过`);
+          }
         }
         results.push(
           await executeNativeHost({

@@ -9,6 +9,7 @@ export const GEOIP_SOURCES: Record<string, GeoIpSourceDescriptor> = {
     url: 'https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv',
     ipv6Url:
       'https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv6.csv',
+    format: 'csv',
     direct: true,
     custom: false,
   },
@@ -18,6 +19,17 @@ export const GEOIP_SOURCES: Record<string, GeoIpSourceDescriptor> = {
     url: 'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv4.csv',
     ipv6Url:
       'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv6.csv',
+    format: 'csv',
+    direct: true,
+    custom: false,
+  },
+  'dbip-mmdb': {
+    key: 'dbip-mmdb',
+    label: 'DB-IP Lite（公共 MMDB）',
+    url: 'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv4.mmdb',
+    ipv6Url:
+      'https://github.com/sapics/ip-location-db/releases/download/latest/dbip-country-ipv6.mmdb',
+    format: 'mmdb',
     direct: true,
     custom: false,
   },

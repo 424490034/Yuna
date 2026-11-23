@@ -1,6 +1,6 @@
 import { t } from '../../../i18n';
 import React, { useMemo } from 'react';
-import { Info, ListFilter, Search } from 'lucide-react';
+import { Command, Info, Keyboard, ListFilter, Search } from 'lucide-react';
 import {
   Toolbar,
   ToolbarButton,
@@ -60,6 +60,8 @@ export interface DownloadsToolbarProps {
   sortColumn: DownloadSortColumn;
   /** 排序 */
   onSort: (column: DownloadSortColumn) => void;
+  /** 恢复默认排序 */
+  onResetSort: () => void;
   /** 检查器是否可用 */
   inspectorEnabled: boolean;
   /** 检查器是否可见 */
@@ -68,6 +70,10 @@ export interface DownloadsToolbarProps {
   onToggleInspector: () => void;
   /** 批量操作是否进行中 */
   busy?: boolean;
+  /** 打开命令面板 */
+  onOpenCommandPalette?: () => void;
+  /** 打开快捷键帮助 */
+  onOpenShortcuts?: () => void;
 }
 
 /**
@@ -90,10 +96,13 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
   onResetColumns,
   sortColumn,
   onSort,
+  onResetSort,
   inspectorEnabled,
   inspectorVisible,
   onToggleInspector,
   busy = false,
+  onOpenCommandPalette,
+  onOpenShortcuts,
 }: DownloadsToolbarProps) => {
   // 类型筛选项
   const typeOptions = useMemo<FilterChecklistOption[]>(
@@ -137,6 +146,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
               selectedKeys={typeFilters}
               onToggle={(key) => onToggleType(key as DownloadTaskType)}
               onClear={onClearTypes}
+              searchable
             />
           }
         />
@@ -146,6 +156,7 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
           onToggleColumn={onToggleColumn}
           onResetColumns={onResetColumns}
           onSort={onSort}
+          onResetSort={onResetSort}
         />
         <ToolbarButton
           label={inspectorVisible ? t("Hide details") : t("Show details")}
@@ -154,6 +165,20 @@ export const DownloadsToolbar: React.FC<DownloadsToolbarProps> = ({
           aria-pressed={inspectorVisible}
           onClick={onToggleInspector}
         />
+        {onOpenCommandPalette ? (
+          <ToolbarButton
+            label={t("Command palette")}
+            icon={<Command />}
+            onClick={onOpenCommandPalette}
+          />
+        ) : null}
+        {onOpenShortcuts ? (
+          <ToolbarButton
+            label={t("Keyboard shortcuts")}
+            icon={<Keyboard />}
+            onClick={onOpenShortcuts}
+          />
+        ) : null}
       </ToolbarGroup>
       <ToolbarSearch
         value={search}

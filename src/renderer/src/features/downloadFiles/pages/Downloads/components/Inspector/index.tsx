@@ -18,12 +18,16 @@ import {
   Trash2,
   Users,
   Files,
+  Target,
 } from 'lucide-react';
 import { useQueryActivity } from '../../../../../../apis/aria2/downloader';
-import { copyText } from '../../../../../../utils/copy';
 import { DownloaderTabs } from '../../../../components/ui/Tabs';
 import { DownloaderButton } from '../../../../components/ui/Button';
-import { StatusPill } from '../../../../components/ui/Feedback';
+import {
+  Alert,
+  Spinner,
+  StatusPill,
+} from '../../../../components/ui/Feedback';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { useWindowWrapperConfigContext } from '../../../../../../providers/windowWrapperConfig';
 import type { DownloadTaskView } from '../../types';
@@ -39,6 +43,7 @@ import { ActivityTab } from './ActivityTab';
 import { MultiSelectionSummary } from './MultiSelectionSummary';
 import { MultiSelectionActions } from './MultiSelectionActions';
 import { buildSeedingMetrics } from './utils/seeding';
+import { SeedTargetDialog } from './components/SeedTargetDialog';
 
 /** 抽屉根元素 */
 const Root = styled.section<{ $height: number }>`
@@ -70,8 +75,8 @@ const Head = styled.div`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 4px 16px 8px;
+  gap: 16px;
+  padding: 10px 20px 12px;
 `;
 
 /** 标题区 */
@@ -79,7 +84,7 @@ const TitleBlock = styled.div`
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: 4px;
 `;
 
 /** 名称 */
@@ -116,18 +121,29 @@ const Body = styled.div`
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 12px;
-  padding: 0 16px 16px;
+  gap: 16px;
+  padding: 0 20px 20px;
   overflow: auto;
+`;
+
+/** 详情状态提示 */
+const DetailNotice = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
+  color: var(--dl-muted-foreground);
 `;
 
 /** 操作栏 */
 const ActionBar = styled.div`
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
-  padding: 8px 16px;
+  padding: 12px 20px;
   border-top: 1px solid var(--dl-border);
 `;
 
@@ -165,11 +181,18 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [tab, setTab] = useState('overview');
   const [pendingAction, setPendingAction] =
     useState<DownloadRowAction | null>(null);
+  const [seedTargetOpen, setSeedTargetOpen] = useState(false);
   const [activityResult] = useQueryActivity({ sampleLimit: 1 });
-  const { status, files, peers, options, refresh } = useTaskDetail(
-    task?.id ?? '',
-    visible && Boolean(task),
-  );
+  const {
+    status,
+    files,
+    peers,
+    options,
+    loading: detailLoading,
+    error: detailError,
+    empty: detailEmpty,
+    refresh,
+  } = useTaskDetail(task?.id ?? '', visible && Boolean(task));
 
   // 做种指标
   const seeding = useMemo(
@@ -180,6 +203,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   // 切换任务时回到概览
   useEffect(() => {
     setTab('overview');
+    setSeedTargetOpen(false);
   }, [task?.id]);
 
   // 默认高度
@@ -221,13 +245,11 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   // 复制链接
   const handleCopyLink = useCallback(() => {
-    const uris = files.flatMap((file) =>
-      (file.uris ?? []).map((item) => item.uri),
-    );
-    if (uris.length > 0) {
-      copyText([...new Set(uris)].join('\n'));
+    if (!task) {
+      return;
     }
-  }, [files]);
+    void onAction('copy-link', task);
+  }, [onAction, task]);
 
   // 执行任务动作并防止重复提交
   const runAction = useCallback(
@@ -289,8 +311,14 @@ export const Inspector: React.FC<InspectorProps> = ({
   }
 
   const isBt = Boolean(status?.bittorrent) || task.isBitTorrent;
+  const canEditSeedTarget =
+    isBt &&
+    (task.status === 'active' ||
+      task.status === 'paused' ||
+      task.status === 'waiting');
   const isMetalink = task.type === 'metalink';
   const canSelectFiles = isBt || isMetalink;
+  const canVerify = isBt && (task.status === 'complete' || task.status === 'error');
   // 文件选择只读原因
   const fileReadOnlyReason = !canSelectFiles
     ? t("File selection is only available for BT / Metalink tasks")
@@ -298,9 +326,11 @@ export const Inspector: React.FC<InspectorProps> = ({
       ? t("The task has completed; file selection is read-only")
       : task.status === 'removed'
         ? t("The task was removed; file selection is read-only")
-        : files.length <= 1
-          ? t("The file list is not ready or contains only one file")
-          : '';
+        : task.status === 'error'
+          ? t("The task failed; file selection is read-only")
+          : files.length <= 1
+            ? t("The file list is not ready or contains only one file")
+            : '';
   const filesReadOnly = Boolean(fileReadOnlyReason);
 
   const tabs = [
@@ -326,7 +356,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         aria-label={t("Resize details panel")}
         onMouseDown={handleResizeStart}
       />
-      <Head>
+      <Head data-testid="inspector-head">
         <TitleBlock>
           <Name title={task.name}>{task.name}</Name>
           <PathText title={task.dir}>{task.dir || '—'}</PathText>
@@ -345,7 +375,21 @@ export const Inspector: React.FC<InspectorProps> = ({
           </DownloaderButton>
         </HeadRight>
       </Head>
-      <Body>
+      <Body data-testid="inspector-body">
+        {detailLoading ? (
+          <DetailNotice>
+            <Spinner $size={12} />
+            <span>{t("Loading task details...")}</span>
+          </DetailNotice>
+        ) : null}
+        {detailError ? (
+          <Alert $tone="error" role="alert">
+            {t("Failed to load task")}: {detailError}
+          </Alert>
+        ) : null}
+        {!detailLoading && !detailError && detailEmpty ? (
+          <DetailNotice>{t("Task details unavailable")}</DetailNotice>
+        ) : null}
         <DownloaderTabs items={tabs} value={activeTab} onChange={setTab} />
         {activeTab === 'overview' ? (
           <OverviewTab
@@ -361,6 +405,15 @@ export const Inspector: React.FC<InspectorProps> = ({
             files={files}
             readOnly={filesReadOnly}
             readOnlyReason={fileReadOnlyReason}
+            {...(canVerify
+              ? {
+                  onVerify: () => {
+                    void runAction('bt-recheck');
+                  },
+                  verifying: pendingAction === 'bt-recheck',
+                  verifyDisabled: pendingAction !== null,
+                }
+              : {})}
           />
         ) : null}
         {activeTab === 'pieces' ? <PiecesTab status={status} /> : null}
@@ -375,7 +428,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           />
         ) : null}
       </Body>
-      <ActionBar>
+      <ActionBar data-testid="inspector-action-bar">
         {task.status === 'active' ? (
           <DownloaderButton
             size="xs"
@@ -431,6 +484,16 @@ export const Inspector: React.FC<InspectorProps> = ({
             <Download /> {t("Re-download")}
           </DownloaderButton>
         ) : null}
+        {canEditSeedTarget ? (
+          <DownloaderButton
+            size="xs"
+            variant="outline"
+            disabled={pendingAction !== null}
+            onClick={() => setSeedTargetOpen(true)}
+          >
+            <Target /> {t("Seed target")}
+          </DownloaderButton>
+        ) : null}
         {task.isSeeding ? (
           <DownloaderButton
             size="xs"
@@ -475,6 +538,15 @@ export const Inspector: React.FC<InspectorProps> = ({
           {options?.split ? t("Connections {0}", { "0": options.split }) : ''}
         </span>
       </ActionBar>
+      {canEditSeedTarget ? (
+        <SeedTargetDialog
+          open={seedTargetOpen}
+          task={task}
+          options={options}
+          onClose={() => setSeedTargetOpen(false)}
+          onSaved={() => void refresh()}
+        />
+      ) : null}
     </Root>
   );
 };

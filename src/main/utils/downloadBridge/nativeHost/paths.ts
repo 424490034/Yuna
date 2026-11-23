@@ -20,6 +20,7 @@ import {
 } from './constants';
 import type {
   NativeHostBrowser,
+  NativeHostExtensionIdentity,
   NativeHostLauncherKind,
   NativeHostPermissionAdapter,
   NativeHostRegistryAdapter,
@@ -51,6 +52,8 @@ export interface NativeHostPathOptions {
   registry?: NativeHostRegistryAdapter;
   /** 启动器权限适配器（默认使用文件系统） */
   permissions?: NativeHostPermissionAdapter;
+  /** 打包固定扩展标识；undefined 时读取打包元数据，null 时跳过校验 */
+  extensionIdentity?: NativeHostExtensionIdentity | null;
 }
 
 /** 原生主机 Node 运行环境 */

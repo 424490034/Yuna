@@ -15,5 +15,7 @@ export enum SettingsMenuKeys {
   YuanPlatformAIAgentConfig = 'YUAN_PLATFORM_AI_AGENT_CONFIG',
   // info 外部访问安全 => TOTP 绑定管理页
   Security = 'SECURITY',
+  // info 应用设置 => 启动、关闭、托盘与任务栏行为
+  ApplicationSettings = 'APPLICATION_SETTINGS',
   Init = 'INIT',
 }

@@ -1,3 +1,4 @@
+import { formatLocalizedDateTime } from '../../i18n';
 import type {
   TrackerHealth,
   TrackerListResponse,
@@ -40,7 +41,7 @@ export type TrackerSourceState =
  * @returns 本地时间文本
  */
 export const formatTrackerTime = (value: number | null | undefined): string =>
-  value == null ? '—' : new Date(value).toLocaleString();
+  value == null ? '—' : formatLocalizedDateTime(value);
 
 /**
  * 构建来源标签映射
@@ -78,7 +79,7 @@ export const buildEffectiveRows = (
         health: health?.status ?? 'unknown',
         responseTimeMs: health?.lastProbeMs ?? null,
         lastProbedAt: health?.lastProbeAt
-          ? new Date(health.lastProbeAt).toLocaleString()
+          ? formatLocalizedDateTime(health.lastProbeAt)
           : null,
         sourceLabels,
       };

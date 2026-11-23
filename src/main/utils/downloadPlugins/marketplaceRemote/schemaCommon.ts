@@ -111,7 +111,7 @@ export const parsePackageRef = (
   return ref;
 };
 
-/** 解析引擎约束，忽略未知引擎键以保持向前兼容 */
+/** 解析引擎约束，仅接受 Yuna 自有引擎标识 */
 export const parseEngines = (value: unknown): MarketplaceEngines | undefined => {
   if (value === undefined) {
     return undefined;
@@ -120,17 +120,20 @@ export const parseEngines = (value: unknown): MarketplaceEngines | undefined => 
   if (!record) {
     throw new Error('远程插件 engines 必须为对象');
   }
-  Object.values(record).forEach((range) => {
-    if (range !== undefined && !isNonEmptyString(range)) {
-      throw new Error('远程插件 engines 范围必须为非空字符串');
+  Object.keys(record).forEach((key) => {
+    if (key !== 'yuna') {
+      throw new Error(
+        `远程插件仅支持 Yuna 自有生态：engines 不得声明 ${key}`,
+      );
     }
   });
-  if (isNonEmptyString(record.yuna)) {
-    return { yuna: record.yuna };
+  if (!Object.prototype.hasOwnProperty.call(record, 'yuna')) {
+    throw new Error('远程插件仅支持 Yuna 自有生态：engines 必须声明 yuna');
   }
-  // 单一未知引擎键视为宿主范围，兼容不同发行版的 v2 索引
-  const ranges = Object.values(record).filter(isNonEmptyString);
-  return ranges.length === 1 ? { yuna: ranges[0] } : {};
+  if (!isNonEmptyString(record.yuna)) {
+    throw new Error('远程插件 engines.yuna 范围必须为非空字符串');
+  }
+  return { yuna: record.yuna };
 };
 
 /** 解析单语言文案 */

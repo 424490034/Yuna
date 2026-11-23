@@ -1,6 +1,16 @@
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../styles/tokens';
 
+/** 页面标签行 */
+export const PageTabsRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+`;
+
 /** 页面工具栏 */
 export const PageToolbar = styled.div`
   display: flex;
@@ -9,6 +19,13 @@ export const PageToolbar = styled.div`
   justify-content: flex-end;
   gap: 8px;
   padding-bottom: 12px;
+`;
+
+/** 搜索框容器 */
+export const SearchField = styled.div`
+  flex: 1 1 240px;
+  max-width: 360px;
+  margin-right: auto;
 `;
 
 /** 页面布局 */
@@ -41,11 +58,36 @@ export const ListHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 12px;
+  gap: 10px;
+  padding: 14px;
   border-bottom: 1px solid var(--dl-border);
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
+`;
+
+/** 列表头部操作区 */
+export const ListHeaderActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+/** 排序状态提示 */
+export const OrderStatus = styled.div<{ $error?: boolean }>`
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--dl-border);
+  font-size: ${DownloaderTheme.fontSize.tiny};
+  color: ${(props) =>
+    props.$error ? 'var(--dl-destructive)' : 'var(--dl-muted-foreground)'};
+  overflow-wrap: anywhere;
+`;
+
+/** 行内排序操作区 */
+export const OrderControls = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 2px;
 `;
 
 /** 列表滚动区 */
@@ -62,8 +104,8 @@ export const ListRow = styled.div<{ $active: boolean }>`
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--dl-border) 55%, transparent);
   background: ${(props) =>
     props.$active
@@ -80,11 +122,11 @@ export const SelectArea = styled.button`
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
-  padding: 4px;
+  padding: 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--dl-foreground);
   text-align: left;
@@ -95,6 +137,13 @@ export const SelectArea = styled.button`
   }
 `;
 
+/** 行操作区 */
+export const RowActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
 /** 行标题 */
 export const RowTitle = styled.span`
   max-width: 100%;
@@ -103,11 +152,13 @@ export const RowTitle = styled.span`
   white-space: nowrap;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.4;
 `;
 
 /** 行元信息 */
 export const RowMeta = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -128,7 +179,7 @@ export const DetailHeader = styled.div`
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 20px 14px;
+  padding: 20px 22px 16px;
   border-bottom: 1px solid var(--dl-border);
 `;
 
@@ -136,7 +187,7 @@ export const DetailHeader = styled.div`
 export const DetailTitleBlock = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 `;
 
@@ -145,12 +196,14 @@ export const DetailTitle = styled.h2`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.body};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
   overflow-wrap: anywhere;
 `;
 
 /** 详情元信息 */
 export const DetailMeta = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -166,9 +219,9 @@ export const DetailDesc = styled.p`
 export const MarketplaceSection = styled.section`
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  margin-bottom: 16px;
+  gap: 14px;
+  padding: 18px;
+  margin-bottom: 18px;
   border: 1px solid var(--dl-border);
   border-radius: 10px;
   background: var(--dl-card);
@@ -180,14 +233,14 @@ export const MarketplaceHeader = styled.div`
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
 `;
 
 /** 官方插件市场标题区 */
 export const MarketplaceTitleBlock = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 `;
 
@@ -196,6 +249,7 @@ export const MarketplaceTitle = styled.h3`
   margin: 0;
   font-size: ${DownloaderTheme.fontSize.form};
   font-weight: ${DownloaderTheme.fontWeight.semibold};
+  line-height: 1.4;
 `;
 
 /** 官方插件市场说明 */
@@ -210,15 +264,15 @@ export const MarketplaceHint = styled.p`
 export const MarketplaceGrid = styled.div`
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
+  gap: 14px;
 `;
 
 /** 官方插件卡片 */
 export const MarketplaceCard = styled.article<{ $clickable?: boolean }>`
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: 10px;
+  padding: 14px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: var(--dl-background);
@@ -234,14 +288,14 @@ export const MarketplaceCardHeader = styled.div`
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 `;
 
 /** 官方插件名称区 */
 export const MarketplaceCardTitleBlock = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 `;
 
@@ -255,6 +309,7 @@ export const MarketplaceCardTitle = styled.span`
 /** 官方插件元信息 */
 export const MarketplaceCardMeta = styled.span`
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.5;
   color: var(--dl-muted-foreground);
 `;
 
@@ -278,7 +333,8 @@ export const MarketplaceWarnings = styled.details`
 
 /** 官方插件警告摘要 */
 export const MarketplaceWarningsSummary = styled.summary`
-  padding: 8px 12px;
+  padding: 10px 14px;
+  line-height: 1.5;
   cursor: pointer;
   color: var(--dl-foreground);
 `;
@@ -287,13 +343,13 @@ export const MarketplaceWarningsSummary = styled.summary`
 export const MarketplaceWarningList = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 0 12px 10px;
+  gap: 8px;
+  padding: 0 14px 12px;
 `;
 
 /** 官方插件警告条目 */
 export const MarketplaceWarningRow = styled.span`
-  line-height: 1.5;
+  line-height: 1.7;
   overflow-wrap: anywhere;
 `;
 
@@ -312,8 +368,8 @@ export const MarketplaceEmpty = styled.p`
 export const MarketplaceSourceRow = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 1.2fr);
-  gap: 16px;
-  padding: 12px;
+  gap: 18px;
+  padding: 14px;
   border: 1px solid var(--dl-border);
   border-radius: 8px;
   background: var(--dl-background);
@@ -327,7 +383,7 @@ export const MarketplaceSourceRow = styled.div`
 export const MarketplaceSourceField = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 `;
 
@@ -335,6 +391,7 @@ export const MarketplaceSourceField = styled.div`
 export const MarketplaceSourceLabel = styled.span`
   font-size: ${DownloaderTheme.fontSize.small};
   font-weight: ${DownloaderTheme.fontWeight.medium};
+  line-height: 1.5;
 `;
 
 /** 市场源控件区 */
@@ -342,7 +399,7 @@ export const MarketplaceSourceControls = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 `;
 

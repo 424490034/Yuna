@@ -33,6 +33,12 @@ const ENDPOINT_CHECK_INTERVAL_MS = 5000;
  * @returns 启动结果描述
  */
 async function main(): Promise<void> {
+	// info 统一守护进程模式：同一入口按环境变量分流，避免新增打包入口
+	if (process.env.YUNA_DAEMON_UNIFIED === '1') {
+		const { startDaemonFromEnvironment } = await import('./unified/server');
+		await startDaemonFromEnvironment(process.env.YUNA_DAEMON_BUILD ?? '0.0.0');
+		return;
+	}
 	const projectDir = process.env[ENV_PROJECT_DIR];
 	const runtimeDir = process.env[ENV_RUNTIME_DIR];
 	const userDataDir = process.env[ENV_USER_DATA_DIR];

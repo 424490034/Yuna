@@ -48,6 +48,7 @@ public/prism.js
 public/prism.min.js
 public/react-pwa.js
 resources/download-extension/src/relay/**
+resources/browser-relay/**
 src/renderer/src/components/audioPlayer/lib/**
 
 # eslint ignores hidden directories by default:

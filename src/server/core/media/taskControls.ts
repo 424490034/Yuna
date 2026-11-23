@@ -1,3 +1,5 @@
+import type { Principal } from '../../auth/principal';
+import { canAccessMediaTask } from './access';
 import {
   canPauseStatus,
   canResumeStatus,
@@ -31,17 +33,19 @@ export interface TaskControlState {
 }
 
 /**
- * 获取任务或抛出不存在错误
+ * 获取可访问任务或抛出不存在错误，越权时不泄漏任务存在性
  * @param state 控制上下文
  * @param id 任务标识
+ * @param principal 当前身份
  * @returns 运行时任务
  */
 const requireTask = (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): RuntimeTask => {
   const task = state.tasks.get(id);
-  if (!task) {
+  if (!task || !canAccessMediaTask(task, principal)) {
     throw new MediaError(404, 'MEDIA_TASK_NOT_FOUND', '媒体任务不存在');
   }
   return task;
@@ -56,8 +60,9 @@ const requireTask = (
 export const pauseMediaTask = async (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): Promise<MediaTask> => {
-  const task = requireTask(state, id);
+  const task = requireTask(state, id, principal);
   if (!canPauseStatus(task.status)) {
     throw new MediaError(409, 'MEDIA_TASK_CONFLICT', '当前任务状态不可暂停');
   }
@@ -78,8 +83,9 @@ export const pauseMediaTask = async (
 export const resumeMediaTask = async (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): Promise<MediaTask> => {
-  const task = requireTask(state, id);
+  const task = requireTask(state, id, principal);
   if (!canResumeStatus(task.status)) {
     throw new MediaError(409, 'MEDIA_TASK_CONFLICT', '当前任务状态不可恢复');
   }
@@ -87,6 +93,7 @@ export const resumeMediaTask = async (
     await task.runner.catch(() => undefined);
     task.runner = undefined;
   }
+  await state.removeOutput(task);
   task.pauseRequested = false;
   task.status = 'queued';
   task.error = '';
@@ -105,8 +112,9 @@ export const resumeMediaTask = async (
 export const cancelMediaTask = async (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): Promise<MediaTask> => {
-  const task = requireTask(state, id);
+  const task = requireTask(state, id, principal);
   if (isTerminalStatus(task.status)) {
     throw new MediaError(409, 'MEDIA_TASK_CONFLICT', '任务已经结束，无法取消');
   }
@@ -132,8 +140,9 @@ export const cancelMediaTask = async (
 export const retryMediaTask = async (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): Promise<MediaTask> => {
-  const task = requireTask(state, id);
+  const task = requireTask(state, id, principal);
   if (!canRetryStatus(task.status)) {
     throw new MediaError(
       409,
@@ -172,14 +181,21 @@ export const retryMediaTask = async (
 };
 
 /**
- * 清理已结束任务
+ * 清理身份可访问的已结束任务
  * @param state 控制上下文
+ * @param principal 当前身份
  * @returns 清理数量
  */
-export const clearFinishedMediaTasks = (state: TaskControlState): number => {
+export const clearFinishedMediaTasks = (
+  state: TaskControlState,
+  principal?: Principal,
+): number => {
   let removed = 0;
   for (const [id, task] of state.tasks) {
-    if (isTerminalStatus(task.status)) {
+    if (
+      isTerminalStatus(task.status) &&
+      canAccessMediaTask(task, principal)
+    ) {
       state.tasks.delete(id);
       state.reserved.delete(task.outputPath);
       removed += 1;
@@ -192,17 +208,19 @@ export const clearFinishedMediaTasks = (state: TaskControlState): number => {
 };
 
 /**
- * 等待任务结束
+ * 等待可访问任务结束
  * @param state 控制上下文
  * @param id 任务标识
+ * @param principal 当前身份
  * @returns 任务视图
  */
 export const waitForMediaCompletion = async (
   state: TaskControlState,
   id: string,
+  principal?: Principal,
 ): Promise<MediaTask | undefined> => {
   const task = state.tasks.get(id);
-  if (!task) {
+  if (!task || !canAccessMediaTask(task, principal)) {
     return undefined;
   }
   if (task.runner) {

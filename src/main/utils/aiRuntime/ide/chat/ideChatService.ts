@@ -446,6 +446,9 @@ import {
 } from './speculativeReadSession';
 import { buildIdeNativeToolEntries, clearIdeNativeDescribeCache, resolveOmpTierModelName } from './ideNativeTools';
 import type { IdeNativeToolOptions } from './ideNativeTools';
+import { createMagicCompleter } from './magic/magicApplier';
+import { resolveMagicModelSelection } from './magic/magicModelSelectionCore';
+import { MagicEditError } from './magic/magicTypes';
 import {
   applyIdeAgentPermissionOverlay,
   applyIdeAgentToolPolicy,
@@ -471,10 +474,14 @@ import {
   seedXdevAnnouncementsFromHistory,
   setActiveToolNameResolver,
 } from './ideXdevRuntimeCore';
+// info 工具命令：bash 内纯工具命令行派发（--help/参数校验/审批/输出记录）
+import { runToolCommandLine, takeToolCommandDispatches } from './ideToolCommandShellCore';
 // info 会话交互事实门禁真源（settingsApproval 计算；docs 段与 cfg:// 写门共用）
 // info buildAlwaysOnSchemeDocsSection：xdev 关闭时恒注入 scheme 文档段（describe 不依赖 xd 运行时）
 import { buildAlwaysOnSchemeDocsSection, computeSettingsApproval } from './ideUrlPromptDocs';
 import { buildReadDocTopics, formatReadDocTopicsInline } from './ideReadDocTopics';
+// info help:// 文档主题会话注入（工具集声明的 docTopics → 读路径解析器）
+import { collectToolDocTopics } from './ideHelpUrlCore';
 // info cfg:// 写审批宿主（有交互 UI 且非子代理时装配）
 import { installCfgApprovalHost } from './ideCfgApprovalHostCore';
 // info 设备执行权限门（动态派发路径；外层 write 门已批准时短路）
@@ -502,6 +509,9 @@ import {
   buildKnowledgeDocumentSection,
 } from './knowledgeContextCore';
 import { ensureFreshIdeProviderToken } from './providerTokenRefreshService';
+// info run_command 前置派发（补丁/工具命令/内建 coreutils；未接管时回退真实系统 shell）
+import { dispatchShellCommand } from '../exec/shellCommandCore';
+import type { ShellProcessResult } from '../exec/shellProcessTypes';
 // info run_command 危险模式守卫（CRITICAL 命中强制提权审批）+ 输出溢出落盘（长日志可读回）
 import { detectCriticalShellCommand } from './commandCriticalGuard';
 import { createShellOutputSpillWriter } from './commandOutputSpill';
@@ -509,6 +519,16 @@ import { createShellOutputSpillWriter } from './commandOutputSpill';
 import { inMemoryArtifactStore } from './inMemoryArtifactStore';
 // info 后台任务管道流记录器（proc://<id>/streams 读取；spawn 站点喂入字节）
 import { IdeJobStreamRecorder } from './asyncJobManagerCore';
+// info 异步通知内核：后台命令 notify 命中行聚合（与后台结果共用投递通道）
+import {
+  OutputNotifier,
+  NotifyLineSource,
+  compileNotifyPattern,
+} from './asyncNotifyCore';
+// info 轮次结束接线：轮次收尾状态编码为线缆事件（停驻 / 整轮结束）
+import { buildLoopEndWire } from './loopEndWireCore';
+// info 停滞等待者守卫：轮次结束仍有等待者时投递一次性提醒
+import { runStalledWaiterGuard } from '../irc/stalledWaitersHost';
 // info 命令通道 URL 文件系统（scheme:// 操作数改写 + out:// 回复槽投递）
 import {
   createOutReplyDeliverer,
@@ -525,6 +545,7 @@ import {
 } from './asyncAutoBackground';
 import {
   acquireSteerSignal,
+  enqueueAsyncNotify,
   enqueueSubagentCompletionDelivery,
   flushDeferredAsyncResultsToQueue,
   formatIdeBackgroundNotice,
@@ -533,10 +554,12 @@ import {
   getIdeAsyncJobManager,
   hasPendingFollowUps,
   hasRunningAsyncJobsForThread,
+  persistAsyncNotifyConsumedEntry,
   persistAsyncResultConsumedEntry,
   persistSteerConsumedEntry,
   releaseSteerSignal,
   resetAsyncDeliveryForThread,
+  takeAsyncNotifyFollowUps,
   takeAsyncResultFollowUps,
   takeSteerFollowUp,
 } from './ideAsyncJobs';
@@ -1779,6 +1802,8 @@ import { lookupSetting } from '../settings/settingsRegistryCore';
  * 门决策超时（毫秒）：env YUNA_GATE_DECISION_TIMEOUT_MS 覆盖，默认 30 分钟。
  * 单一解析入口：四类交互门共用，超时按各门中止默认结算，防整轮挂死
  */
+let threadModelOverrideReader: ((threadId: string) => string | undefined) | undefined;
+
 const GATE_DECISION_TIMEOUT_MS = resolveGateDecisionTimeoutMs();
 
 /**
@@ -8814,6 +8839,40 @@ export async function buildIdeToolSet(
       },
       }), { loadMode: 'discoverable', approvalTier: resolveLspDeviceApprovalTier });
     }
+    // info 工具命令审批：read 免审；write/exec 复用既有规则门与审批卡（无交互时失败关闭）
+    const approveToolCommand = async (request: {
+      tool: string;
+      args: Record<string, unknown>;
+      tier: UrlToolTier;
+    }): Promise<boolean> => {
+      if (request.tier === 'read') return true;
+      if (!interaction) return false;
+      const gate = resolveToolGateDecision(interaction, request.tool, request.args);
+      if (gate.action === 'reject') {
+        interaction.notifyUserRejection?.();
+        return false;
+      }
+      if (gate.action === 'pass') return true;
+      const approved =
+        consumeGateResumeApproval(interaction) ??
+        (await waitToolApproval({
+          threadId: interaction.threadId,
+          signal: interaction.signal,
+          emit: (req) =>
+            pushIdeChatEvent(interaction.yunaWinId, {
+              type: 'tool_approval_request',
+              threadId: interaction.threadId,
+              ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+              ...req,
+            }),
+          toolName: request.tool,
+          args: request.args,
+          ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+          decisionTimeoutMs: GATE_DECISION_TIMEOUT_MS,
+        }));
+      if (!approved) interaction.notifyUserRejection?.();
+      return approved;
+    };
     // info 命令执行工具（Bash 等价）：副作用守卫 + 审批门常开 + 超时钳制 + 输出封顶
     set['run_command'] = aiTool({
       ...toolDefs.get('run_command', () => ({
@@ -8857,7 +8916,31 @@ export async function buildIdeToolSet(
             : ''),
         inputSchema: buildRunCommandInputSchema(execCapabilities),
       })),
-      execute: async (input: RunCommandInput): Promise<string> => {
+      execute: async (
+        input: RunCommandInput,
+        // info AI SDK 工具执行第二参：toolCallId 作为命令执行记录键
+        options: { toolCallId?: string } = {},
+      ): Promise<string> => {
+        // info 工具命令：纯单条命令且首词为挂载工具时，绕过外层 shell 与粗粒度审批；
+        // info 每个工具仍按自身 tier 与规则门审批，执行记录写入 toolCommands 暂存。
+        const toolCommandState = getThreadXdevRuntime(threadId)?.state;
+        if (
+          toolCommandState &&
+          input.pty !== true &&
+          input.async !== true &&
+          input.name === undefined
+        ) {
+          const toolCommandResult = await runToolCommandLine({
+            command: input.command,
+            state: toolCommandState,
+            cwd: input.cwd ?? workspaceRoot,
+            ...(interaction ? { signal: interaction.signal } : {}),
+            ...(options.toolCallId ? { context: { toolCallId: options.toolCallId } } : {}),
+            ...(options.toolCallId ? { toolCallId: options.toolCallId } : {}),
+            approve: approveToolCommand,
+          });
+          if (toolCommandResult) return toolCommandResult.text;
+        }
         // info 能力关闭时显式传入被拒绝（不静默忽略）；仅「显式请求开启」算违规
         if (!execCapabilities.ptyEnabled && input.pty === true) {
           return 'error: pty 通道能力未启用（设置项 agent.ptyChannelEnabled 已关闭）。';
@@ -8893,6 +8976,15 @@ export async function buildIdeToolSet(
           effectiveCommand = plan.command;
         } catch (err) {
           return `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        // info notify 模式：后台化后命中行按批次投递；非法正则在此拒绝（不浪费审批）
+        let notifyPattern: ReturnType<typeof compileNotifyPattern> | undefined;
+        if (input.notify?.trim()) {
+          try {
+            notifyPattern = compileNotifyPattern(input.notify.trim());
+          } catch (err) {
+            return `error: ${err instanceof Error ? err.message : String(err)}`;
+          }
         }
         // info 失控扫描预检：按解析后的真实 cwd 判定（盘根/工作区外递归枚举直接拒绝）
         const runaway = detectRunawayScanCommand(effectiveCommand, {
@@ -8964,7 +9056,13 @@ export async function buildIdeToolSet(
           context: {
             cwd: effectiveCwd ?? workspaceRoot,
             ...(threadId
-              ? { sessionId: threadId, localProtocolOptions: { sessionId: threadId } }
+              ? {
+                  sessionId: threadId,
+                  localProtocolOptions: {
+                    sessionId: threadId,
+                    artifactsDir: resolveThreadArtifactsDir(threadId),
+                  },
+                }
               : {}),
             ...(interaction ? { signal: interaction.signal } : {}),
           },
@@ -9134,6 +9232,38 @@ export async function buildIdeToolSet(
         const jobStreams = new IdeJobStreamRecorder();
         const jobStdoutStreamId = jobStreams.add('command stdout', 'job output buffer');
         const jobStderrStreamId = jobStreams.add('command stderr', 'job output buffer');
+        // info 异步通知器：前台阶段只推进行边界（skip），转后台后按批次投递命中行
+        const notifySource = notifyPattern ? new NotifyLineSource() : undefined;
+        // info 任务 id 在转后台后回填（通知器先于 register 创建）
+        const notifyRef: { jobId?: string } = {};
+        let notifyActive = false;
+        let notifier: OutputNotifier | undefined;
+        if (notifyPattern && notifySource) {
+          const pattern = notifyPattern;
+          notifier = new OutputNotifier(pattern, notifySource, (batch) => {
+            const jobId = notifyRef.jobId;
+            const targetThread = threadId ?? '';
+            if (!jobId || !targetThread) {
+              return;
+            }
+            enqueueAsyncNotify({
+              threadId: targetThread,
+              id: jobId,
+              type: 'job',
+              command: effectiveCommand,
+              pattern: pattern.source,
+              running: () =>
+                getIdeAsyncJobManager()?.get(jobId)?.status === 'running',
+              ...batch,
+            });
+          });
+        }
+        // info 智能体环境变量叠加（内建命令与真实 shell 共用同一份非交互环境）
+        const commandEnv = buildNonInteractiveEnv({
+          baseEnv: process.env,
+          overrides: agentEnv,
+          platform: process.platform,
+        });
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
         // info abortSignal 挂 kill 监听（用户中止→杀进程树）；deadlineMs 为 null 时不装计时器
         const startCommandProcess = (
@@ -9154,50 +9284,35 @@ export async function buildIdeToolSet(
           // info 超时/输出封顶等强制终止标记：close 不得把失败退出码覆盖回成功
           let forcedFailure = false;
           const promise = new Promise<string>((resolve) => {
-            // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
-            const child = spawn(shellCommand, shellArgs, {
-              cwd: effectiveCwd,
-              // info 智能体环境变量叠加到进程环境（已过滤危险键；无配置时保持原样）
-              env: buildNonInteractiveEnv({
-                baseEnv: process.env,
-                overrides: agentEnv,
-                platform: process.platform,
-              }),
-              windowsHide: true,
-              ...(process.platform !== 'win32' ? { detached: true } : {}),
-            });
-            // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
-            // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
-            const onAbortKill = (): void => {
-              try {
-                if (process.platform === 'win32') {
-                  spawn(
-                    resolveTrustedWindowsSystemTool('taskkill.exe'),
-                    ['/pid', String(child.pid), '/T', '/F'],
-                    { windowsHide: true },
-                  );
-                } else if (child.pid) {
-                  process.kill(-child.pid, 'SIGKILL');
-                }
-              } catch {
-                /* 进程已退出时静默 */
-              }
-            };
-            killChildTree = onAbortKill;
+            // info 内建命令执行信号：真实 shell 启动前由 kill 中止
+            const builtinController = new AbortController();
+            // info 真实 shell 中止监听解绑（内建阶段先转发外部中止）
+            let detachAbort = (): void => undefined;
+            // info 外部中止在内建执行期间直接中止进程内命令
             if (abortSignal) {
               if (abortSignal.aborted) {
-                onAbortKill();
+                builtinController.abort();
               } else {
-                abortSignal.addEventListener('abort', onAbortKill, {
-                  once: true,
-                });
+                const onAbortBuiltin = (): void => builtinController.abort();
+                abortSignal.addEventListener('abort', onAbortBuiltin, { once: true });
+                detachAbort = () => abortSignal.removeEventListener('abort', onAbortBuiltin);
               }
             }
+            // info 当前阶段 kill 句柄（内建 → 真实进程），后台路由统一经由 killChildTree 转接
+            let killCurrent = (): void => {
+              builtinController.abort();
+            };
+            killChildTree = () => killCurrent();
             // info 输出环形缓冲（5MB 保尾部）+ 编码嗅探解码（GBK 控制台输出不乱码）
             const stdoutBuf = new TailBuffer();
             const stderrBuf = new TailBuffer();
             // info 完整输出溢出落盘（超阈值保留并提示路径，模型可 read/grep 早前输出）
-            const spillWriter = createShellOutputSpillWriter(workspaceRoot, threadId);
+            const spillWriter = threadId
+              ? createShellOutputSpillWriter({
+                  sessionId: threadId,
+                  artifactsDir: resolveThreadArtifactsDir(threadId),
+                })
+              : null;
             let settled = false;
             const snapshotShellChanges = async (): Promise<void> => {
               // info 执行后对账登记：命令前已 dirty 用命令前内容为基线，命令后新 dirty 用 HEAD 版本；内容无变化跳过
@@ -9220,19 +9335,15 @@ export async function buildIdeToolSet(
               }
               settled = true;
               cancelTimer();
-              if (abortSignal) {
-                abortSignal.removeEventListener('abort', onAbortKill);
-              }
+              detachAbort();
               // info 快照对账 + 溢出落盘判定完成后才返回命令结果（await 语义），保证轮次收尾补丁含命令变更
               void snapshotShellChanges().finally(() => {
                 const spillResult = spillWriter?.finalize();
                 const artifactPath =
                   spillResult?.spilled === true ? spillResult.logRelPath : undefined;
-                // info 内存产物无文件路径：提示用 read 选择器回读，避免 grep 文件路径落空
+                // info 溢出产物统一落 local:// 根：提示 read/grep 回读，不再有内存产物分支
                 const spillNotice = artifactPath
-                  ? spillResult?.inMemory === true
-                    ? `\n[full output kept in memory at ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); read it with selectors such as ${artifactPath}:1-3000]`
-                    : `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
+                  ? `\n[full output written to ${artifactPath} (${spillResult?.totalBytes ?? 0} bytes); use read/grep on it for earlier output]`
                   : '';
                 resolve(truncateCommandOutput(result, { artifactPath }) + spillNotice);
               });
@@ -9242,7 +9353,7 @@ export async function buildIdeToolSet(
               const timer = setTimeout(() => {
                 forcedFailure = true;
                 exitCode = -1;
-                onAbortKill();
+                killCurrent();
                 // info 超时输出同走编码嗅探解码（GBK 输出不乱码）
                 finish(
                   `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\nerror: 命令执行超时（${deadlineMs}ms）`.trim(),
@@ -9263,51 +9374,156 @@ export async function buildIdeToolSet(
               outputLimitHit = true;
               forcedFailure = true;
               exitCode = -1;
-              onAbortKill();
+              killCurrent();
               finish(
                 `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}\n` +
                   `error: 输出超过 ${COMMAND_MAX_TOTAL_OUTPUT_BYTES} 字节，已终止命令（疑似失控递归扫描；请改用 glob/grep 并限定路径）`.trim(),
               );
             };
-            child.stdout.on('data', (chunk: Buffer) => {
+            // info 输出进入共享管线：缓冲、溢出落盘、后台流、notify 与输出封顶
+            const appendStdout = (chunk: Buffer): void => {
               stdoutBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStdoutStreamId, chunk);
+              if (notifySource) {
+                notifySource.append(decodeShellOutput(chunk));
+                if (notifyActive) notifier?.poll();
+                else notifier?.skip();
+              }
               finishOnOutputLimit();
-            });
-            child.stderr.on('data', (chunk: Buffer) => {
+            };
+            // info 标准错误走同一管线（独立流标识）
+            const appendStderr = (chunk: Buffer): void => {
               stderrBuf.append(chunk);
               spillWriter?.append(chunk);
               jobStreams.append(jobStderrStreamId, chunk);
+              if (notifySource) {
+                notifySource.append(decodeShellOutput(chunk));
+                if (notifyActive) notifier?.poll();
+                else notifier?.skip();
+              }
               finishOnOutputLimit();
-            });
-            child.on('error', (err) => {
-              finish(`error: ${err.message}`);
-            });
-            child.on('close', (code) => {
-              // info 强制终止（超时/输出封顶）保留失败退出码，防后台结算误判 completed
-              if (!forcedFailure) {
-                exitCode = code;
+            };
+            // info 真实系统 shell 回退：spawn 进程并接管输出/退出/中止
+            const startRealShell = (): void => {
+              // info windowsHide ：GUI 主进程下 spawn 不闪控制台黑框
+              const child = spawn(shellCommand, shellArgs, {
+                cwd: effectiveCwd,
+                env: commandEnv,
+                windowsHide: true,
+                ...(process.platform !== 'win32' ? { detached: true } : {}),
+              });
+              // info 用户中止联动：abort 后杀进程树（commandExecutor abort 即 kill），
+              // 避免 dev server 等长驻子进程在中止后继续占用 CPU/端口
+              const onAbortKill = (): void => {
+                try {
+                  if (process.platform === 'win32') {
+                    spawn(
+                      resolveTrustedWindowsSystemTool('taskkill.exe'),
+                      ['/pid', String(child.pid), '/T', '/F'],
+                      { windowsHide: true },
+                    );
+                  } else if (child.pid) {
+                    process.kill(-child.pid, 'SIGKILL');
+                  }
+                } catch {
+                  /* 进程已退出时静默 */
+                }
+              };
+              killCurrent = onAbortKill;
+              // info 真实 shell 接管中止：先解绑内建阶段的转发监听，再挂杀进程树
+              detachAbort();
+              detachAbort = (): void => undefined;
+              if (abortSignal) {
+                if (abortSignal.aborted) {
+                  onAbortKill();
+                } else {
+                  abortSignal.addEventListener('abort', onAbortKill, {
+                    once: true,
+                  });
+                  detachAbort = () =>
+                    abortSignal.removeEventListener('abort', onAbortKill);
+                }
               }
-              // info 命令成功（exit 0）才按 bash 结果精确失效 forge PR 缓存（git push 目标仓）；
-              // info 失败/中止/超时路径不失效（一次陈旧优于误清）
-              if (!forcedFailure && code === 0) {
-                void invalidateForgeCacheForBashResult(
-                  preparedCommand,
-                  effectiveCwd ?? workspaceRoot,
-                  { exitCode: code },
-                ).catch(() => undefined);
+              child.stdout.on('data', (chunk: Buffer) => {
+                appendStdout(chunk);
+              });
+              child.stderr.on('data', (chunk: Buffer) => {
+                appendStderr(chunk);
+              });
+              child.on('error', (err) => {
+                finish(`error: ${err.message}`);
+              });
+              child.on('close', (code) => {
+                // info 强制终止（超时/输出封顶）保留失败退出码，防后台结算误判 completed
+                if (!forcedFailure) {
+                  exitCode = code;
+                }
+                // info 命令成功（exit 0）才按 bash 结果精确失效 forge PR 缓存（git push 目标仓）；
+                // info 失败/中止/超时路径不失效（一次陈旧优于误清）
+                if (!forcedFailure && code === 0) {
+                  void invalidateForgeCacheForBashResult(
+                    preparedCommand,
+                    effectiveCwd ?? workspaceRoot,
+                    { exitCode: code },
+                  ).catch(() => undefined);
+                }
+                const output =
+                  `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
+                // info 非零退出码标记错误语义（ exitCode 非 0/非 null），模型可识别失败而非当成功推进
+                const isFailed = code !== 0 && code !== null;
+                const body =
+                  output.length > 0
+                    ? `${output}\n[exit code: ${code ?? 0}]`
+                    : `[exit code: ${code ?? 0}]（无输出）`;
+                finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
+              });
+            };
+            // info 内建命令优先：位于外层 run_command 审批门之后，接管成功走同一输出管线
+            // info 未接管（复合命令/未知命令）才回退真实系统 shell
+            void (async () => {
+              let builtinResult: ShellProcessResult | null = null;
+              try {
+                builtinResult = await dispatchShellCommand(preparedCommand, {
+                  builtin: {
+                    cwd: effectiveCwd ?? workspaceRoot,
+                    env: commandEnv,
+                    signal: builtinController.signal,
+                  },
+                  preDispatchOnly: true,
+                });
+              } catch {
+                // info 内建异常按未接管处理，保持真实系统 shell 能力
+                builtinResult = null;
               }
+              // info 已由超时/输出封顶结算：不再启动真实 shell
+              if (settled) {
+                return;
+              }
+              if (!builtinResult) {
+                startRealShell();
+                return;
+              }
+              const stdoutChunk = Buffer.from(builtinResult.stdout, 'utf8');
+              if (stdoutChunk.length > 0) appendStdout(stdoutChunk);
+              const stderrChunk = Buffer.from(builtinResult.stderr, 'utf8');
+              if (stderrChunk.length > 0) appendStderr(stderrChunk);
+              if (settled) {
+                return;
+              }
+              const builtinExitCode = builtinResult.exitCode ?? -1;
+              exitCode = builtinExitCode;
+              forcedFailure = builtinResult.failed;
               const output =
                 `${decodeShellOutput(stdoutBuf.toBuffer())}\n${decodeShellOutput(stderrBuf.toBuffer())}`.trim();
-              // info 非零退出码标记错误语义（ exitCode 非 0/非 null），模型可识别失败而非当成功推进
-              const isFailed = code !== 0 && code !== null;
+              const isFailed = builtinExitCode !== 0;
               const body =
                 output.length > 0
-                  ? `${output}\n[exit code: ${code ?? 0}]`
-                  : `[exit code: ${code ?? 0}]（无输出）`;
-              finish(shellFallbackNote + (isFailed ? `error: ${body}` : body));
-            });
+                  ? `${output}\n[exit code: ${builtinExitCode}]`
+                  : `[exit code: ${builtinExitCode}]（无输出）`;
+              // info 内建命令不经过宿主 shell，不回显 shell 方言回退提示
+              finish(isFailed ? `error: ${body}` : body);
+            })();
           });
           return {
             promise,
@@ -9363,11 +9579,14 @@ export async function buildIdeToolSet(
         // info 前台竞速已结束：注销本次 steer waiter（后台任务不再需要该信号）
         releaseSteerSignal(steerSignal);
         if (typeof settlement === 'string') {
+          // info 前台先完成：notify 不再有后台投递价值，直接停止
+          notifier?.stop();
           // info 前台先完成：直接返回结果（正常路径，行为与改造前一致）+ URL 文件系统收尾
           return withUrlShellFinalize(settlement, false);
         }
         if (settlement.kind === 'aborted') {
           started.kill();
+          notifier?.stop();
           // info 用户中止：out:// 回复不投递，临时物化目录即刻清理
           return 'error: 已由用户中止。' + (await finalizeUrlShell(true));
         }
@@ -9398,6 +9617,12 @@ export async function buildIdeToolSet(
               });
             }
             const text = await started.promise;
+            // info notify 收尾：正常退出交出最后一批命中行，中止则丢弃未发送批次
+            if (jobSignal.aborted) {
+              notifier?.stop();
+            } else {
+              notifier?.finish();
+            }
             // info 后台命令收尾：out:// 回复与 notice 并入任务结果文本（中止不投递回复）
             const urlShellTail = await finalizeUrlShell(jobSignal.aborted);
             // info 非零退出码映射失败结算（采用前台 error: 前缀语义与 IDE bash exit≠0 → failed；
@@ -9411,11 +9636,16 @@ export async function buildIdeToolSet(
         });
         if (!backgroundJob) {
           // info 竞速窗口内容量被占满：回退前台等完（罕见路径，不丢结果）
+          notifier?.stop();
           return withUrlShellFinalize(
             await started.promise,
             interaction?.signal?.aborted === true,
           );
         }
+        // info 已转后台：开启 notify 批次投递（此前输出已被行源吸收，按 skip 不报告）
+        notifyRef.jobId = backgroundJob.id;
+        notifyActive = true;
+        notifier?.poll();
         return withNotice(
           formatIdeBackgroundNotice(
             backgroundJob.id,
@@ -16304,6 +16534,38 @@ export async function buildIdeToolSet(
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
     };
+    // info magic 编辑模式：显式开启且解析到辅助模型时把 edit 工具切换为逐文件段落输入
+    const editSettings = readAgentSettingsSnapshot();
+    const editMode = typeof editSettings.editMode === 'string' ? editSettings.editMode : 'hashline';
+    if (editMode === 'magic') {
+      const selection = resolveMagicModelSelection({
+        magicModel: editSettings.editMagicModel,
+        smolRole: readIdeRoleModelsSnapshot().smol,
+      });
+      const resolution = selection.modelId
+        ? resolveIdeModelRuntimeConfig(selection.modelId, threadId, undefined, 'aux:smol')
+        : null;
+      if (resolution?.ok && 'config' in resolution) {
+        const modelName = selection.modelId ?? 'smol';
+        nativeOptions.magicEdit = {
+          complete: createMagicCompleter({ modelConfig: resolution.config, name: modelName }),
+          modelName,
+        };
+      } else {
+        // info 未配置模型/凭据时明确失败，不静默回退 hashline
+        const modelName = selection.modelId ?? 'unconfigured';
+        nativeOptions.magicEdit = {
+          complete: async () => {
+            throw new MagicEditError(
+              selection.modelId
+                ? `magic edit 模型 ${selection.modelId} 不可用：请检查凭据或模型配置。`
+                : '`edit.mode: magic` 需要配置 `smol` 角色或 `agent.editMagicModel`。',
+            );
+          },
+          modelName,
+        };
+      }
+    }
     try {
       const nativeEntries = await buildIdeNativeToolEntries(nativeOptions);
       // info 原生注册成功后再移除旧文件工具，注册失败时保留其余可用工具
@@ -16317,7 +16579,7 @@ export async function buildIdeToolSet(
       // info 原生 IDE 代理注册成功时替换项目侧 grep/glob 与旧文件工具
       Object.assign(set, filterNativeToolEntries(nativeEntries, useIdeSearchSettings));
       toolSetMark('native-tools');
-      // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 xd://read/* 承托
+      // info read 按需文档主题：来源选择器与内部 URL 子路径语法由 help://read/* 承托
       if (nativeEntries.read) {
         ensureRouterRegistered();
         nativeEntries.read.docTopics = buildReadDocTopics();
@@ -16746,10 +17008,14 @@ export async function buildIdeToolSet(
     nativeOptions.urlSession = {
       workspaceRoot: workspaceRoot ? path.resolve(workspaceRoot) : '',
       threadId,
+      // info 工具文档主题会话注入：help://<tool>/<topic> 数据源（不依赖 xd 设备是否启用）
+      toolDocTopics: collectToolDocTopics(set as Record<string, unknown>),
       // info xdev 开启时注入设备状态（xd:// 设备读 + 写门会话绑定）
       ...(xdevRuntime ? { xdevSessionState: toSessionXdevState(xdevRuntime, threadId) } : {}),
-      // info local:// 会话根映射（scratch 按线程派生；无 artifactsDir 时退临时短根）
-      localProtocolOptions: threadId ? { sessionId: threadId } : undefined,
+      // info local:// 会话根映射（scratch 按线程派生；工件目录优先，无时退临时短根）
+      localProtocolOptions: threadId
+        ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+        : undefined,
       // info cfg:// 写门字段（子代理深度 + 交互审批能力 + 执行策略）
       settingsApproval,
       alwaysAllow: alwaysAllowExecution,
@@ -18111,6 +18377,7 @@ function resolveIdeAuxiliaryServiceKind(role: IdeAuxiliaryRole): IdeAuxiliarySer
   return role === 'judge' || role === 'advisor' ? 'judge' : 'auxiliary';
 }
 
+
 /** 解析当前会话 provider（辅助请求限定当前 provider 时的比较基准；解析失败返回 undefined） */
 function resolveIdeAuxiliarySessionProvider(threadId?: string): string | undefined {
   // info 优先使用线程当前选择模型；读取器未注册时回落默认模型解析链
@@ -18159,8 +18426,6 @@ function readIdeThinkingSettingRawValue(entryId: string): unknown {
 /** 线程级智能体小模型覆盖（轮次内生效；辅助场景优先使用 agent.smallModelRef） */
 const threadAgentSmallModelRefs = new Map<string, string>();
 
-/** 线程当前模型覆盖读取器（由会话 RPC 注册；供辅助策略解析当前 provider） */
-let threadModelOverrideReader: ((threadId: string) => string | undefined) | undefined;
 
 /**
  * 注册线程模型覆盖读取器（传 null 注销）。
@@ -21374,7 +21639,7 @@ export async function runIdeChatTurn(
           hasSkillReader:
             'read_file' in (turnTools as Record<string, unknown>) ||
             'read' in (turnTools as Record<string, unknown>),
-          // info xdev 未启用时 xd://read/urls 不可达：内联长尾语法而非指向空文档
+          // info xdev 未启用时无设备态：内联长尾语法而非指向空文档（help:// 仍经工具主题可达）
           hasReadTool: false,
         },
         { skills: getProcessSkills(), rules: getProcessRules() },
@@ -23082,6 +23347,16 @@ export async function runIdeChatTurn(
             `[ide-agent] 后台结果轮内折入: threadId=${threadId}, jobs=${batch.jobs.length}`,
           );
         }
+        // info 异步通知轮内折入：notify 命中行与后台结果同一折入点，保证模型在工具让位后即读到
+        const asyncNotifyBatches = takeAsyncNotifyFollowUps(threadId);
+        for (const batch of asyncNotifyBatches) {
+          consumedAsyncResultTexts.push(batch.text);
+          contextEntries = appendPendingSteer(contextEntries, batch.text);
+          persistAsyncNotifyConsumedEntry(threadId, batch);
+          aiLogger.info(
+            `[ide-agent] 异步通知轮内折入: threadId=${threadId}, reports=${batch.reports.length}`,
+          );
+        }
         // info 步骤报告轮内注入：步骤图执行期间产生的进度/失败报告在下一 step 边界进入模型上下文
         const stepReports = takeThreadStepReports(threadId);
         for (const report of stepReports) {
@@ -24158,6 +24433,8 @@ export async function runIdeChatTurn(
           } else {
             consecutiveToolFailures = 0;
           }
+          // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
+          const mainToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24165,6 +24442,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(mainToolCommandDispatches.length > 0 ? { toolCommands: mainToolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info goal 记账工具完成（PAR-15/16：goal 工具走 suppressed；其余 allowed 可发 steer）
@@ -24205,6 +24483,8 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 工具命令执行记录（失败命令同样下发）
+          const mainToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24212,6 +24492,7 @@ export async function runIdeChatTurn(
             result: String(evt.error) + errHintText,
             success: false,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(mainToolCommandErrorDispatches.length > 0 ? { toolCommands: mainToolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           // info 错误上限门：连续失败达阈值时暂停轮次，等待用户选择继续/停止/补充说明
@@ -24469,6 +24750,8 @@ export async function runIdeChatTurn(
             true,
             persisted.persisted ? undefined : extracted.resultStructured,
           );
+          // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
+          const toolCommandDispatches = takeToolCommandDispatches(tc.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24476,6 +24759,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText,
             success: true,
             toolCallId: tc.toolCallId,
+            ...(toolCommandDispatches.length > 0 ? { toolCommands: toolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
         } catch (execErr) {
@@ -24483,6 +24767,8 @@ export async function runIdeChatTurn(
           const execText = execErr instanceof Error ? execErr.message : String(execErr);
           realResults.set(tc.toolCallId, { resultText: execText, success: false });
           turnBuilder.fillResult(tc.toolCallId, execText, false);
+          // info 工具命令执行记录（失败命令同样下发）
+          const toolCommandErrorDispatches = takeToolCommandDispatches(tc.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24490,6 +24776,7 @@ export async function runIdeChatTurn(
             result: execText,
             success: false,
             toolCallId: tc.toolCallId,
+            ...(toolCommandErrorDispatches.length > 0 ? { toolCommands: toolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
         }
@@ -24626,6 +24913,8 @@ export async function runIdeChatTurn(
           } else {
             consecutiveToolFailures = 0;
           }
+          // info 工具命令执行记录（恢复轮同样下发）
+          const salvageToolCommandDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24633,6 +24922,7 @@ export async function runIdeChatTurn(
             result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(salvageToolCommandDispatches.length > 0 ? { toolCommands: salvageToolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           await runMistakeLimitGate();
@@ -24657,6 +24947,8 @@ export async function runIdeChatTurn(
             false,
           );
           consecutiveToolFailures += 1;
+          // info 工具命令执行记录（恢复轮失败命令同样下发）
+          const salvageToolCommandErrorDispatches = takeToolCommandDispatches(evt.toolCallId);
           pushIdeChatEvent(yunaWinId, {
             type: 'tool_result',
             threadId,
@@ -24664,6 +24956,7 @@ export async function runIdeChatTurn(
             result: String(evt.error) + errHintText,
             success: false,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(salvageToolCommandErrorDispatches.length > 0 ? { toolCommands: salvageToolCommandErrorDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
           await runMistakeLimitGate();
@@ -25290,20 +25583,29 @@ export async function runIdeChatTurn(
       !controller.signal.aborted
     ) {
       const asides = takeAsyncResultFollowUps(threadId);
-      if (asides.length === 0) {
+      // info 异步通知与后台结果共用停止边界折入循环（同一轮内消化，不单独开轮）
+      const notifyAsides = takeAsyncNotifyFollowUps(threadId);
+      if (asides.length === 0 && notifyAsides.length === 0) {
         break;
       }
       asyncAsideRounds += 1;
       for (const aside of asides) {
         persistAsyncResultConsumedEntry(threadId, aside);
       }
+      for (const batch of notifyAsides) {
+        persistAsyncNotifyConsumedEntry(threadId, batch);
+      }
       aiLogger.info(
-        `[ide-agent] 停止边界折入后台结果: threadId=${threadId}, round=${asyncAsideRounds}, batches=${asides.length}`,
+        `[ide-agent] 停止边界折入后台结果/通知: threadId=${threadId}, round=${asyncAsideRounds}, results=${asides.length}, notices=${notifyAsides.length}`,
       );
+      const asideTexts = [
+        ...asides.map((aside) => aside.text),
+        ...notifyAsides.map((batch) => batch.text),
+      ];
       turnMessages = [
         ...turnMessages,
-        ...asides.map(
-          (aside) => ({ role: 'user' as const, content: aside.text }) as ModelMessage,
+        ...asideTexts.map(
+          (text) => ({ role: 'user' as const, content: text }) as ModelMessage,
         ),
       ];
       // info 旁路轮上下文字节预算（推理前拒绝）：超限即停止折入，剩余条目经空闲兜底投递
@@ -26030,6 +26332,8 @@ export async function runIdeChatTurn(
     // info 渲染层据此保持等待态，避免「已结束又插入新轮」的割裂等待
     const awaitingAsyncWork =
       hasRunningAsyncJobsForThread(threadId) || hasPendingFollowUps(threadId);
+    // info 轮次结束停滞守卫：仍有等待者时投递一次性提醒（下一轮继续，不改变本轮终态语义）
+    runStalledWaiterGuard(threadId);
     // info 审查策略与轮次调度（写入门控 + 节奏 + 名册覆盖）
     const reviewRoster = workspaceRoot ? await loadAdvisorRoster(workspaceRoot) : null;
     // info 会话类型：显式声明优先，缺省按任务 id 判定子代理场景
@@ -26206,6 +26510,8 @@ export async function runIdeChatTurn(
       ...(pendingAgentPatches.length > 0 ? { pendingAgentPatches } : {}),
       ...(usage ? { usage } : {}),
       ...(awaitingAsyncWork ? { awaitingAsyncWork } : {}),
+      // info 轮次结束接线：停驻编码为 isTerminal=false 的 agent_end，整轮结束为 isTerminal=true
+      loopEnd: buildLoopEndWire({ awaitingAsyncWork }),
       ...(hasNonce ? { streamNonce } : {}),
     });
     // info 结束边界富信号（通用续跑判定输入）：finishReason='tool-calls' 视为含工具调用 + 步数耗尽

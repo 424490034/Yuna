@@ -1,6 +1,8 @@
 // info 核心设置目录：声明既有设置键的元数据，建立单一真源（默认值收敛）
 import { registerSetting, lookupSetting, type SettingDefinition } from './settingsRegistryCore';
 import { lspSettingDefinitions } from './lspSettings';
+// info 反汇编设置叶子键
+import { disassemblerSettingDefinitions } from './disassemblerSettingsCatalog';
 // info 七期能力设置叶子键（默认关闭且安全）
 import { phase7SettingDefinitions } from './phase7SettingsCatalog';
 import {
@@ -168,6 +170,8 @@ function normalizeStreamRules(value: unknown): unknown {
 const CORE_SETTINGS: readonly SettingDefinition[] = [
   // info 内核 LSP（8 项会话设置 + servers 映射，定义见 lspSettings）
   ...lspSettingDefinitions(),
+  // info 反汇编后端与数据库生命周期
+  ...disassemblerSettingDefinitions(),
   // info 七期能力设置（Eval/WebKit/专业工具/下载/预测/Tiny/Spotlight/OVNFS）
   ...phase7SettingDefinitions(),
   // info 等待窗口上限（根域 wait.windowMs；0=沿用默认，非法值归一为 0）
@@ -209,6 +213,9 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   { id: 'agent.xdevTools', type: 'boolean', default: true, description: 'xd:// 传输开关', env: 'YUAN_XDEV_TOOLS' },
   { id: 'agent.xdevDocs', type: 'enum', default: 'catalog', enumValues: ['inline', 'builtins', 'catalog'], description: '设备文档模式' },
   { id: 'agent.xdevInlineDevices', type: 'array', default: [], description: '内联设备名单' },
+  // info edit 模式：magic 需配置 smol 角色或 agent.editMagicModel；缺省保持 hashline
+  { id: 'agent.editMode', type: 'enum', default: 'hashline', enumValues: ['hashline', 'magic'], description: '编辑模式' },
+  { id: 'agent.editMagicModel', type: 'string', default: '', description: 'magic 编辑辅助模型（条目 id）' },
   // info security:// 扫描结果读取开关（默认关闭；开启后可读本地预检扫描产物）
   { id: 'agent.securityEnabled', type: 'boolean', default: false, description: 'security:// 扫描结果开关' },
   // info vault:// Obsidian 库工具开关（默认关闭；开启且 CLI 可用时广告）
@@ -395,6 +402,8 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
+  // info 跨实例 agent mesh（缺省关闭；开启后经统一守护进程在同项目实例间路由消息）
+  { id: 'irc.mesh', type: 'boolean', default: false, description: '跨实例 agent mesh' },
   // info 工具能力（浏览器引擎 + 电脑操作开关）
   { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
   { id: 'capabilities.externalBrowserMode', type: 'enum', default: 'auto', enumValues: ['auto', 'dedicated'], description: '外置浏览器登录态策略' },

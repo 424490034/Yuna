@@ -45,6 +45,12 @@ export const ROUTES = {
   remove: '/aria2/task/remove',
 };
 
+// 管理员配对管理路由（Headless /api）
+export const PAIR_ROUTES = {
+  pending: '/auth/pair/pending',
+  approve: '/auth/pair/approve',
+};
+
 // 应用支持的去重策略
 export const DUPLICATE_POLICIES = ['reuse', 'create-copy', 'use-existing'];
 // list 命令支持的状态过滤

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { commandFailure, type CommandRunner } from '../commandRunner';
 import { DesktopError } from '../errors';
 import { readPngSize } from '../pngSize';
-import { MAC_AX_PROBE_OSA } from '../scripts/macos';
+import { MAC_AX_PROBE_OSA, MAC_INPUT_PROBE_OSA } from '../scripts/macos';
 
 /** 截图点位矩形（系统点坐标） */
 export interface MacCaptureRect {
@@ -68,4 +68,18 @@ export async function probeMacAx(
     return 'unavailable';
   }
   return result.exitCode === 0 ? 'granted' : 'denied';
+}
+
+/** 探测输入权限：读取 UI 脚本开关，不发送真实输入 */
+export async function probeMacInput(
+  runner: CommandRunner,
+): Promise<'granted' | 'denied' | 'unavailable'> {
+  const result = await runner.run('osascript', ['-e', MAC_INPUT_PROBE_OSA]);
+  if (result.spawnError) {
+    return 'unavailable';
+  }
+  if (result.exitCode !== 0) {
+    return 'denied';
+  }
+  return result.stdout.trim().toLowerCase() === 'true' ? 'granted' : 'denied';
 }

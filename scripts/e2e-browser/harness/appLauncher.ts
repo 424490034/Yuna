@@ -89,18 +89,23 @@ export class AppLauncher {
   }
 
   // info 非阻塞拉起主窗口调试会话（start:debug）
-  async startDebug(): Promise<void> {
-    return this.startDebugWithScriptName('start:debug', 'main');
+  // info extraEnv 用于按用例隔离 userData/开关（优先于 package.json 脚本内联变量）
+  async startDebug(extraEnv?: NodeJS.ProcessEnv): Promise<void> {
+    return this.startDebugWithScriptName('start:debug', 'main', extraEnv);
   }
 
   // info 非阻塞拉起 IDE 专属调试会话（start:debug:ide；YUNA_DEBUG_STARTUP=ide，ready-ide.json）
-  async startDebugIde(): Promise<void> {
-    return this.startDebugWithScriptName('start:debug:ide', 'ide');
+  async startDebugIde(extraEnv?: NodeJS.ProcessEnv): Promise<void> {
+    return this.startDebugWithScriptName('start:debug:ide', 'ide', extraEnv);
   }
 
   // info 按脚本名非阻塞拉起调试会话：动态解析脚本里的 KEY=VALUE 环境变量，
   // info 日志重定向到带时间戳的独立文件，从源头规避 output-debug.txt 被残留进程锁定导致的重定向失败秒退问题
-  async startDebugWithScriptName(scriptName: string, mode: DebugMode): Promise<void> {
+  async startDebugWithScriptName(
+    scriptName: string,
+    mode: DebugMode,
+    extraEnv?: NodeJS.ProcessEnv,
+  ): Promise<void> {
     this.mode = mode;
     await this.cleanupStaleInstances();
 
@@ -128,7 +133,7 @@ export class AppLauncher {
       shell: true,
       detached: false,
       stdio: ['ignore', outFd, outFd],
-      env: { ...process.env, ...envOverrides },
+      env: { ...process.env, ...envOverrides, ...extraEnv },
     });
     this.child.on('error', () => {
       // 错误在等待 ready 阶段统一超时暴露

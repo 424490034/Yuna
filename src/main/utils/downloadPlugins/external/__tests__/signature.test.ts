@@ -209,6 +209,74 @@ describe('download plugin signature', () => {
     expect(result.status).toBe('untrusted');
   });
 
+  it('撤销密钥后签名状态为 revoked', async () => {
+    const pluginRoot = await writePlugin(path.join(root, 'plugin'), manifest);
+    await signPlugin({
+      root: pluginRoot,
+      manifest,
+      keyId: keys.keyId,
+      privateKey: keys.privateKey,
+    });
+    const digest = await computePackageDigest(pluginRoot, {
+      exclude: [PLUGIN_SIGNATURE_FILE],
+    });
+    const result = await verifyPluginSignature({
+      packageDir: pluginRoot,
+      manifest,
+      digest,
+      trustedKeys: [
+        {
+          keyId: keys.keyId,
+          publicKey: keys.publicKey,
+          revokedAt: '2025-01-01T00:00:00.000Z',
+        },
+      ],
+      now: Date.parse('2025-06-01T00:00:00.000Z'),
+    });
+    expect(result.status).toBe('revoked');
+  });
+
+  it('未生效或过期密钥返回 expired', async () => {
+    const pluginRoot = await writePlugin(path.join(root, 'plugin'), manifest);
+    await signPlugin({
+      root: pluginRoot,
+      manifest,
+      keyId: keys.keyId,
+      privateKey: keys.privateKey,
+    });
+    const digest = await computePackageDigest(pluginRoot, {
+      exclude: [PLUGIN_SIGNATURE_FILE],
+    });
+    const future = await verifyPluginSignature({
+      packageDir: pluginRoot,
+      manifest,
+      digest,
+      trustedKeys: [
+        {
+          keyId: keys.keyId,
+          publicKey: keys.publicKey,
+          notBefore: '2025-06-01T00:00:00.000Z',
+        },
+      ],
+      now: Date.parse('2025-01-01T00:00:00.000Z'),
+    });
+    expect(future.status).toBe('expired');
+    const past = await verifyPluginSignature({
+      packageDir: pluginRoot,
+      manifest,
+      digest,
+      trustedKeys: [
+        {
+          keyId: keys.keyId,
+          publicKey: keys.publicKey,
+          notAfter: '2025-01-01T00:00:00.000Z',
+        },
+      ],
+      now: Date.parse('2025-06-01T00:00:00.000Z'),
+    });
+    expect(past.status).toBe('expired');
+  });
+
   it('默认拒绝未签名插件安装', async () => {
     const baseDir = path.join(root, 'data');
     const pluginRoot = await writePlugin(path.join(root, 'plugin'), manifest);

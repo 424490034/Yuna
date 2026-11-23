@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { t } from '../../../../i18n';
 import { useLoadConfig } from '../../../../../../apis/aria2/app';
 import { useGetGlobalStats } from '../../../../../../apis/aria2/config';
 import { IpcMainKey } from '../../../../../../consts/ipcRenderer';
 import { NodeIPCServerUrl } from '../../../../../../consts/request';
 import { useRequest } from '../../../../../../hooks/useRequest';
 import type {
+  EngineBadgeDetail,
   EngineBadgeStatus,
   NatBadgeStatus,
   StatusBarSources,
@@ -16,6 +18,14 @@ interface EngineStatusData {
   isRunning?: boolean;
   /** RPC 是否就绪 */
   rpcReady?: boolean;
+  /** 进程 PID */
+  pid?: number;
+  /** RPC 端口 */
+  port?: number;
+  /** 引擎版本 */
+  version?: string;
+  /** 失败原因 */
+  reason?: string;
 }
 
 /** NAT 状态最小结构 */
@@ -36,6 +46,18 @@ interface MonitorEventPayload {
   type?: string;
   /** 事件数据 */
   data?: unknown;
+}
+
+/** 引擎事件数据 */
+interface EngineEventData {
+  /** 引擎是否在线 */
+  online?: boolean;
+  /** 引擎版本 */
+  version?: string;
+  /** RPC 端口 */
+  rpcPort?: number;
+  /** 失败原因 */
+  reason?: string;
 }
 
 /** 统计事件数据 */
@@ -74,6 +96,27 @@ const toEngineStatus = (
     return 'offline';
   }
   return data.rpcReady ? 'ready' : 'starting';
+};
+
+/**
+ * 构建引擎徽标详情
+ * @param data 引擎状态
+ * @returns 引擎详情
+ */
+const toEngineDetail = (
+  data: EngineStatusData | null,
+): EngineBadgeDetail => {
+  const isRunning = Boolean(data?.isRunning);
+  const rpcReady = Boolean(data?.rpcReady);
+  return {
+    online: rpcReady,
+    isRunning,
+    rpcReady,
+    version: data?.version ?? '',
+    port: data?.port ?? 0,
+    pid: data?.pid,
+    reason: data?.reason ?? (isRunning ? '' : t('Engine not running')),
+  };
 };
 
 /**
@@ -155,10 +198,13 @@ export const useStatusBarSources = (): StatusBarSources => {
           return;
         }
         if (payload.type === 'engine-state') {
-          const data = payload.data as { online?: boolean } | undefined;
+          const data = payload.data as EngineEventData | undefined;
           setEngine({
             isRunning: data?.online === true,
             rpcReady: data?.online === true,
+            version: data?.version,
+            port: data?.rpcPort,
+            reason: data?.reason,
           });
         }
         if (payload.type === 'nat-changed') {
@@ -177,6 +223,7 @@ export const useStatusBarSources = (): StatusBarSources => {
   return useMemo<StatusBarSources>(() => {
     const liveStats = stats ?? statsResult.data;
     const config = configResult.data;
+    const engineData = engine ?? engineResult.data ?? null;
     return {
       downloadLimit: config
         ? toNumber(config.maxOverallDownloadLimit)
@@ -186,7 +233,8 @@ export const useStatusBarSources = (): StatusBarSources => {
         ? toNumber(liveStats.downloadSpeed)
         : null,
       uploadSpeed: liveStats ? toNumber(liveStats.uploadSpeed) : null,
-      engine: toEngineStatus(engine ?? engineResult.data ?? null),
+      engine: toEngineStatus(engineData),
+      engineDetail: toEngineDetail(engineData),
       nat: toNatStatus(nat ?? natResult.data ?? null),
     };
   }, [

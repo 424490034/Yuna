@@ -6,8 +6,11 @@ import {
   recoverFinalizeJournal,
 } from './finalizeJournal';
 import { subscribeDownloadPluginTasks } from './monitorBridge';
-import { broadcastDownloadPluginNotification } from './notifyBridge';
-import { addDownloadPluginNotificationListener } from './notifyHub';
+import {
+  bindDownloadPluginNotifications,
+  disposeDownloadPluginNotifications,
+  routeDownloadPluginNotification,
+} from './notifyRouting';
 import { createPluginPermissionResolver } from './permissionsStore';
 import {
   disposeDownloadPluginRegistry,
@@ -26,9 +29,6 @@ let runtime: DownloadPluginRuntime | null = null;
 
 /** 取消监控订阅 */
 let unsubscribe: (() => void) | null = null;
-
-/** 取消通知监听 */
-let unsubscribeNotify: (() => void) | null = null;
 
 export {
   getDownloadPluginRegistry,
@@ -53,7 +53,7 @@ export const getDownloadPluginRuntime = (): DownloadPluginRuntime => {
     recoverFinalizeJournal(finalizeJournal);
     runtime = createDownloadPluginRuntime({
       registry: currentRegistry,
-      broadcast: broadcastDownloadPluginNotification,
+      broadcast: routeDownloadPluginNotification,
       resolvePermissions: createPluginPermissionResolver(),
       finalizeJournal,
     });
@@ -67,9 +67,7 @@ export const getDownloadPluginRuntime = (): DownloadPluginRuntime => {
         );
       }
     });
-    unsubscribeNotify = addDownloadPluginNotificationListener(
-      broadcastDownloadPluginNotification,
-    );
+    bindDownloadPluginNotifications();
   }
   return runtime;
 };
@@ -126,8 +124,7 @@ export const executeDownloadPluginCommand = async (
 export const disposeDownloadPluginRuntime = (): void => {
   unsubscribe?.();
   unsubscribe = null;
-  unsubscribeNotify?.();
-  unsubscribeNotify = null;
+  disposeDownloadPluginNotifications();
   runtime?.dispose();
   runtime = null;
   disposeDownloadPluginRegistry();

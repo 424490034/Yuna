@@ -1,9 +1,13 @@
+import {
+  DOWNLOAD_ONBOARDING_STORAGE_KEY,
+  normalizeDownloadOnboardingCompletion,
+} from '../../../../../shared/download/onboarding';
 import { normalizeLocale } from '../i18n/locale';
 import { DISCLAIMER_VERSION } from './types';
 import type { OnboardingRecord } from './types';
 
 /** 引导确认记录持久化键 */
-export const ONBOARDING_STORAGE_KEY = 'download-center-onboarding';
+export const ONBOARDING_STORAGE_KEY = DOWNLOAD_ONBOARDING_STORAGE_KEY;
 
 /** 引导记录持久化失败 */
 export class OnboardingStorageError extends Error {
@@ -12,25 +16,6 @@ export class OnboardingStorageError extends Error {
     this.name = 'OnboardingStorageError';
   }
 }
-
-/**
- * 判断原始值是否为合法引导记录
- * @param value 原始值
- * @returns 是否合法
- */
-const isOnboardingRecord = (value: unknown): value is OnboardingRecord => {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  const candidate = value as Partial<OnboardingRecord>;
-  return (
-    typeof candidate.version === 'number' &&
-    Number.isFinite(candidate.version) &&
-    typeof candidate.acceptedAt === 'string' &&
-    candidate.acceptedAt.length > 0 &&
-    normalizeLocale(candidate.locale) !== null
-  );
-};
 
 /**
  * 解析引导记录字符串
@@ -44,19 +29,7 @@ export const parseOnboardingRecord = (
     return null;
   }
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isOnboardingRecord(parsed)) {
-      return null;
-    }
-    const locale = normalizeLocale(parsed.locale);
-    if (!locale) {
-      return null;
-    }
-    return {
-      version: parsed.version,
-      acceptedAt: parsed.acceptedAt,
-      locale,
-    };
+    return normalizeDownloadOnboardingCompletion(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -86,7 +59,8 @@ export const readOnboardingRecord = (): OnboardingRecord | null => {
  */
 export const isOnboardingSatisfied = (
   record: OnboardingRecord | null,
-): boolean => record !== null && record.version === DISCLAIMER_VERSION;
+): record is OnboardingRecord =>
+  record !== null && record.version === DISCLAIMER_VERSION;
 
 /**
  * 持久化引导记录并回读校验
@@ -96,6 +70,9 @@ export const isOnboardingSatisfied = (
 export const saveOnboardingRecord = (record: OnboardingRecord): void => {
   if (typeof window === 'undefined') {
     throw new OnboardingStorageError('storage-unavailable');
+  }
+  if (!normalizeLocale(record.locale)) {
+    throw new OnboardingStorageError('invalid-locale');
   }
   let serialized: string;
   try {

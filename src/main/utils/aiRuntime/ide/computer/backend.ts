@@ -6,6 +6,7 @@ import { createCommandRunner, type CommandRunner } from './commandRunner';
 import { LinuxDesktopBackend } from './backends/linux';
 import { MacDesktopBackend } from './backends/macos';
 import { UnsupportedDesktopBackend } from './backends/unsupported';
+import { LinuxWaylandDesktopBackend } from './backends/wayland';
 import { WindowsDesktopBackend } from './backends/windows';
 import type {
   CreateDesktopBackendOptions,
@@ -55,15 +56,17 @@ export function createDesktopBackend(
     );
   }
   if (platform === 'darwin') {
-    return new MacDesktopBackend({ runner: commandRunner });
+    return new MacDesktopBackend({
+      runner: commandRunner,
+      refs: options.refs ?? new AxRefRegistry(),
+    });
   }
   if (platform === 'linux') {
-    const sessionType = options.sessionType ?? detectLinuxSession();
+    const sessionType = options.sessionType ?? detectLinuxSession(options.env);
     if (sessionType === 'wayland') {
-      return new UnsupportedDesktopBackend({
-        platform: 'linux',
-        reason: '当前为 Wayland 会话，桌面只读后端未接入 Wayland 协议',
-        hint: 'Wayland 限制截屏与窗口枚举：请在 X11 会话中使用，或安装支持屏幕共享门户的桌面环境后等待后端接入；不会伪造截图或窗口。',
+      return new LinuxWaylandDesktopBackend({
+        runner: commandRunner,
+        env: options.env,
       });
     }
     return new LinuxDesktopBackend({ runner: commandRunner });

@@ -25,4 +25,14 @@ describe('UrlDiagnostics', () => {
       expect.objectContaining({ action: 'usePathSeparators' }),
     );
   });
+
+  it('在链接列表内按行标记解析错误', () => {
+    const lines = analyzeDownloadInput('https://a/f\nnot-a-url');
+    render(<UrlDiagnostics lines={lines} onCorrect={jest.fn()} />);
+
+    expect(screen.getByRole('list', { name: '链接逐行错误' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('listitem', { name: '第 2 行错误' }),
+    ).toHaveTextContent('缺少协议前缀');
+  });
 });

@@ -8,7 +8,7 @@ export const Toolbar = styled.div`
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
 `;
@@ -17,10 +17,10 @@ export const Toolbar = styled.div`
 export const ToolbarGroup = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
-  height: 36px;
-  padding: 2px;
+  height: 40px;
+  padding: 3px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--dl-border) 70%, transparent);
   background: color-mix(in srgb, var(--dl-background) 70%, transparent);
@@ -32,8 +32,8 @@ const ToolButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 999px;
   background: transparent;
@@ -94,12 +94,12 @@ export const ToolbarButton: React.FC<ToolbarButtonProps> = ({
 const SearchRoot = styled.div`
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 36px;
-  width: 220px;
+  gap: 6px;
+  height: 40px;
+  width: 240px;
   flex-shrink: 1;
   min-width: 120px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--dl-border) 70%, transparent);
   background: color-mix(in srgb, var(--dl-background) 70%, transparent);
@@ -121,7 +121,7 @@ const SearchRoot = styled.div`
 const SearchInput = styled.input`
   width: 100%;
   min-width: 0;
-  height: 30px;
+  height: 34px;
   border: none;
   background: transparent;
   color: var(--dl-foreground);

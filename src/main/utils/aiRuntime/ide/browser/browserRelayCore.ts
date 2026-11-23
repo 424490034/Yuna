@@ -30,6 +30,7 @@ import {
   isRelayExtensionVersionOlder,
   planRelayExtensionUpgrade,
 } from '../../../ai/tools/ide/worker/browserRelayUpgrade';
+import { readBrowserRelayV2Status } from './v2/status';
 
 import {
   BROWSER_RELAY_EXTENSION_DIR_NAME,
@@ -37,9 +38,19 @@ import {
   type BrowserRelayBrowserInfo,
   type BrowserRelayStatus,
 } from '../../../../../shared/ide/browserRelay';
+import { readRelayEndpoint, resolveRelaySharedDir } from './v2/runtime';
 
 /** relay 探活超时（毫秒） */
 const RELAY_PROBE_TIMEOUT_MS = 1500;
+
+/** 解析当前 relay 端点：优先动态发现文件，缺失时回退旧固定端口 */
+async function resolveActiveRelayUrl(explicit?: string): Promise<string> {
+  if (explicit) {
+    return explicit;
+  }
+  const discovery = await readRelayEndpoint(resolveRelaySharedDir());
+  return discovery.info ? `http://127.0.0.1:${discovery.info.port}` : DEFAULT_BROWSER_RELAY_URL;
+}
 
 /** 扩展安装目录（Yuna userData 下独立目录） */
 export function resolveBrowserRelayExtensionDir(): string {
@@ -122,7 +133,7 @@ export async function readBrowserRelayStatus(
   engineVersion?: string,
   options?: { relayUrl?: string },
 ): Promise<BrowserRelayStatus> {
-  const relayUrl = options?.relayUrl ?? DEFAULT_BROWSER_RELAY_URL;
+  const relayUrl = await resolveActiveRelayUrl(options?.relayUrl);
   const extensionDir = resolveBrowserRelayExtensionDir();
   const info = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService(relayUrl);
@@ -168,6 +179,11 @@ export async function readBrowserRelayStatus(
   // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
   const needsReload =
     versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
+  // info v2 状态与旧扩展状态并列返回，旧 popup 迁移提示由状态层统一给出
+  const v2 = await readBrowserRelayV2Status({
+    userDataDir: app.getPath('userData'),
+    legacyDir: extensionDir,
+  });
   return {
     service: {
       url: relayUrl,
@@ -207,6 +223,7 @@ export async function readBrowserRelayStatus(
     },
     browser,
     ...(effectiveEngineVersion ? { engineVersion: effectiveEngineVersion } : {}),
+    v2,
   };
 }
 

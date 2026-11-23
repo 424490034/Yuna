@@ -185,8 +185,8 @@ export interface FileeEngineInfo {
 export interface FileeEngineInstallProgress {
   /** 引擎 id */
   engineId: string
-  /** 当前阶段：下载 / 解压 */
-  stage: 'downloading' | 'unpacking'
+  /** 当前阶段：下载 / 解压 / 校验 */
+  stage: 'downloading' | 'unpacking' | 'verifying'
   /** 进度比例 0-1 */
   fraction: number
   /** 已处理字节 */

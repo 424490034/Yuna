@@ -10,6 +10,9 @@ export { resolveAiSdkProviderId } from './aiSdkProviderId';
 export type { AiSdkProviderId } from './aiSdkProviderId';
 export { safeParseSchema, providerConfigSchema, streamChatParamsSchema } from './validation/safeParse';
 
+// info OMP 新增 Provider 能力（Kiro / Devin / Modal / Bifrost）
+export * from './omp';
+
 // info 自定义 Provider 导出
 export {
   createSiliconProvider,

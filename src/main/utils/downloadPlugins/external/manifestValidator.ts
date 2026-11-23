@@ -4,6 +4,7 @@ import type { DownloadPluginManifest } from '../types';
 import { parseCommands } from './commandValidator';
 import { parseExternalConfig } from './configValidator';
 import { parseHostPermissions } from './hostPermissions';
+import { parseOperations } from './operationValidator';
 import { parseRules } from './ruleValidator';
 import { assertScriptEntryName } from './scriptEntry';
 
@@ -28,6 +29,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   'rules',
   'main',
   'commands',
+  'operations',
 ]);
 
 /** 外部插件允许钩子 */
@@ -57,6 +59,24 @@ const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
 
 /** 外部插件标识格式 */
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/;
+
+/** 非 Yuna 引擎清单错误码 */
+export const PLUGIN_ENGINE_UNSUPPORTED = 'PLUGIN_ENGINE_UNSUPPORTED';
+
+/** 非 Yuna 引擎清单错误 */
+export class PluginEngineUnsupportedError extends Error {
+  /** 业务错误码 */
+  readonly code = PLUGIN_ENGINE_UNSUPPORTED;
+
+  /**
+   * 创建非 Yuna 引擎清单错误
+   * @param message 错误说明
+   */
+  constructor(message: string) {
+    super(message);
+    this.name = 'PluginEngineUnsupportedError';
+  }
+}
 
 /** 判断是否为普通对象 */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -107,9 +127,16 @@ const parseEngines = (
   }
   Object.keys(value).forEach((key) => {
     if (key !== 'yuna') {
-      throw new Error(`清单 engines 包含未知字段：${key}`);
+      throw new PluginEngineUnsupportedError(
+        `插件仅支持 Yuna 自有生态：engines 不得声明 ${key}`,
+      );
     }
   });
+  if (!Object.prototype.hasOwnProperty.call(value, 'yuna')) {
+    throw new PluginEngineUnsupportedError(
+      '插件仅支持 Yuna 自有生态：engines 必须声明 yuna',
+    );
+  }
   const yuna = readString(value.yuna, 'engines.yuna', 128);
   if (!semver.validRange(yuna)) {
     throw new Error(`插件 engines.yuna 不是合法 semver 范围：${yuna}`);
@@ -200,6 +227,8 @@ export const parseExternalManifest = (
     value.main === undefined ? undefined : assertScriptEntryName(value.main);
   const rules = value.rules === undefined ? [] : parseRules(value.rules);
   const commands = parseCommands(value.commands);
+  const commandIds = new Set(commands.map((command) => command.id));
+  const operations = parseOperations(value.operations, commandIds);
   if (!main && rules.length > 0 && !hookSet.has('beforeCreate')) {
     throw new Error('声明式规则必须声明 beforeCreate 钩子');
   }
@@ -221,6 +250,7 @@ export const parseExternalManifest = (
     hostPermissions,
     rules,
     commands,
+    operations,
   };
   if (engines) {
     manifest.engines = engines;

@@ -1,0 +1,13 @@
+[
+  {
+    "stepTitle": "Yuna Headless",
+    "items": [
+      {
+        "type": "tips",
+        "name": "notice",
+        "label": "仅限 DSM 管理员使用",
+        "helpText": "使用本地 DSM 管理员账号打开 Yuna。任务与文件按账号隔离，管理员可跨账号查看。安装后请在 /var/packages/yuna/var/directories.json 中填写已授权的共享目录，并授予 yuna 账号读写权限。"
+      }
+    ]
+  }
+]

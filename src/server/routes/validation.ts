@@ -67,6 +67,25 @@ export const readStringArray = (value: unknown, field: string): string[] => {
 };
 
 /**
+ * 读取可选布尔字段
+ * @param value 原始值
+ * @param field 字段名
+ * @returns 布尔值或 undefined
+ */
+export const readOptionalBoolean = (
+  value: unknown,
+  field: string,
+): boolean | undefined => {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'boolean') {
+    throw new HttpError(400, 'INVALID_BODY', `${field} 必须为布尔值`);
+  }
+  return value;
+};
+
+/**
  * 读取数字数组字段
  * @param value 原始值
  * @param field 字段名

@@ -53,19 +53,25 @@ import {
   AppliedProxyPolicy,
   ProxyApplier,
   ProxyBridgeManager,
-  importSystemProxy as detectSystemProxy,
+  classifyProxyFailure,
+  formatProxyFailureReason,
+  maskProxyCredentialsInText,
   migrateLegacyProxySettings,
   needsProxyMigration,
   normalizeProxySettings,
+  resolveSystemProxy,
+  splitProxyCredentials,
   validateProxyEndpoint,
   validateProxySettings,
   type AppliedProxySnapshot,
   type ElectronProxyConfig,
   type ProxyApplyReport,
   type ProxyCapabilities,
+  type ProxyFailureReport,
   type ProxySettings,
   type ProxyValidationResult,
   type SystemProxyResult,
+  type SystemProxySource,
 } from './proxy';
 import { getUserDataPath } from './utils';
 import { reduceTrackerString } from './utils/tracker';
@@ -179,6 +185,8 @@ class Aria2ApplicationClass {
   resolvedFetchProxyUrl = '';
   /** 代理应用进行中 */
   applyingProxySettings = false;
+  /** 最近一次代理失败报告 */
+  proxyFailure: ProxyFailureReport | null = null;
   /** 旧版 all-proxy 的 SOCKS5 桥接 */
   socksBridge: Socks5Bridge | undefined;
   /** 系统代理监控定时器 */
@@ -949,16 +957,6 @@ class Aria2ApplicationClass {
   }
 
   /**
-   * 启用或禁用 NAT 端口映射
-   * @param enabled 是否启用
-   * @returns 最新设置快照
-   */
-  async setNatEnabled(enabled: boolean): Promise<Aria2SettingsDomains> {
-    const snapshot = this.saveSettingsDomains({ nat: { enabled } });
-    return snapshot;
-  }
-
-  /**
    * 读取 GeoIP 状态
    * @returns GeoIP 状态
    */
@@ -1056,6 +1054,13 @@ class Aria2ApplicationClass {
       notifyOnError: Boolean(
         configManager.getUserConfig('notify-on-error', true),
       ),
+    });
+    Aria2Monitor.setQuietHours({
+      enabled: Boolean(
+        configManager.getUserConfig('notification-quiet-hours-enabled', false),
+      ),
+      start: configManager.getUserConfig('notification-quiet-hours-start', '23:00'),
+      end: configManager.getUserConfig('notification-quiet-hours-end', '07:00'),
     });
   }
 
@@ -1289,6 +1294,18 @@ class Aria2ApplicationClass {
       },
     });
     Aria2Monitor.setTaskErrorHandler((task: Aria2MonitorTask) => {
+      const proxyActive =
+        Boolean(this.appliedProxyPolicy.snapshot()?.downloadProxy) ||
+        this.getProxySettings().enabled;
+      const failure = classifyProxyFailure(task.errorMessage);
+      if (proxyActive && failure.kind !== 'unknown') {
+        this.proxyFailure = {
+          reason: maskProxyCredentialsInText(task.errorMessage).slice(0, 300),
+          hint: failure.hint,
+          recoverable: true,
+          at: Date.now(),
+        };
+      }
       void this.dnsFallbackController?.handleTaskError({
         gid: task.gid,
         name: task.name,
@@ -1612,13 +1629,20 @@ class Aria2ApplicationClass {
       aria2Logger.info('[Yuna-Aria2] main save user config keys:', {
         keys: Object.keys(user),
       });
-      this.configManager?.setUserConfig(user);
       const proxyPatch = (user as Record<string, unknown>).proxy;
+      const userWithoutProxy = { ...user };
+      delete (userWithoutProxy as Record<string, unknown>).proxy;
+      if (!isEmpty(userWithoutProxy)) {
+        this.configManager?.setUserConfig(userWithoutProxy);
+      }
       if (proxyPatch) {
-        await this.applyProxySettings(
+        const result = await this.applyProxySettings(
           normalizeProxySettings(proxyPatch),
-          false,
+          true,
         );
+        if (!result.ok) {
+          throw new Error(`代理应用失败：${result.reason}`);
+        }
       }
       this.settingsService?.syncLegacyKeys(
         user as Record<string, unknown>,
@@ -2226,38 +2250,62 @@ class Aria2ApplicationClass {
     snapshot: AppliedProxySnapshot | null;
   }> {
     if (!this.proxyApplier) {
-      return { ok: false, reason: '代理控制器未初始化', snapshot: null };
+      return { ok: false, reason: '代理应用器未初始化', snapshot: null };
+    }
+    if (this.applyingProxySettings) {
+      return {
+        ok: false,
+        reason: '代理设置正在应用，请稍后重试',
+        snapshot: this.appliedProxyPolicy.snapshot(),
+      };
     }
     this.applyingProxySettings = true;
-    const next = normalizeProxySettings(input);
-    const previous = this.getProxySettings();
-    const validation = validateProxySettings(next);
+    const previous = this.activeProxySettings ?? this.getProxySettings();
+    const validation = validateProxySettings(input);
     if (!validation.ok) {
       this.applyingProxySettings = false;
       this.appliedProxyPolicy.markUnavailable();
+      this.proxyFailure = {
+        reason: validation.reason,
+        hint: '修正代理地址、端口、认证或绕过列表后重新保存。',
+        recoverable: true,
+        at: Date.now(),
+      };
       return {
         ok: false,
         reason: validation.reason,
         snapshot: null,
       };
     }
-    if (persist) {
-      this.configManager?.setUserConfig('proxy', next);
-    }
+    const next = normalizeProxySettings(input);
     try {
       const report = await this.proxyApplier.applyAll(next);
       const snapshot = this.buildProxySnapshot(report);
       if (!snapshot) {
         this.appliedProxyPolicy.markUnavailable();
+        await this.rollbackProxySettings(previous);
+        if (persist) {
+          this.configManager?.setUserConfig('proxy', previous);
+        }
+        this.proxyFailure = {
+          reason: '下载代理不可用',
+          hint: '检查代理是否在线，或关闭代理改用直连后重试任务。',
+          recoverable: true,
+          at: Date.now(),
+        };
         return {
           ok: false,
           reason: '下载代理不可用，已关闭代理路由',
           snapshot: null,
         };
       }
+      if (persist) {
+        this.configManager?.setUserConfig('proxy', next);
+      }
       this.activeProxySettings = next;
       this.resolvedFetchProxyUrl = report.updateTrackersProxy ?? '';
       this.appliedProxyPolicy.commit(snapshot);
+      this.proxyFailure = null;
       return {
         ok: true,
         reason: '',
@@ -2266,10 +2314,20 @@ class Aria2ApplicationClass {
     } catch (error) {
       const reason =
         error instanceof Error ? error.message : String(error);
+      const failure = classifyProxyFailure(reason);
+      this.proxyFailure = {
+        reason: maskProxyCredentialsInText(reason).slice(0, 300),
+        hint: failure.hint,
+        recoverable: failure.recoverable,
+        at: Date.now(),
+      };
       await this.rollbackProxySettings(previous);
+      if (persist) {
+        this.configManager?.setUserConfig('proxy', previous);
+      }
       return {
         ok: false,
-        reason: `代理应用失败：${reason}`,
+        reason: formatProxyFailureReason(reason),
         snapshot: this.appliedProxyPolicy.snapshot(),
       };
     } finally {
@@ -2341,21 +2399,10 @@ class Aria2ApplicationClass {
   ): Promise<boolean> {
     const allProxy = options?.allProxy ?? '';
     const noProxy = options?.noProxy ?? '';
-    let proxyUser = '';
-    let proxyPassword = '';
-    let proxyUrl = allProxy;
-    if (allProxy) {
-      try {
-        const parsed = new URL(allProxy);
-        proxyUser = decodeURIComponent(parsed.username);
-        proxyPassword = decodeURIComponent(parsed.password);
-        parsed.username = '';
-        parsed.password = '';
-        proxyUrl = parsed.toString().replace(/\/$/, '');
-      } catch {
-        proxyUrl = allProxy;
-      }
-    }
+    const credentials = splitProxyCredentials(allProxy);
+    const proxyUser = credentials.user;
+    const proxyPassword = credentials.password;
+    const proxyUrl = credentials.url;
     this.configManager?.setSystemConfig('all-proxy', proxyUrl);
     this.configManager?.setSystemConfig('no-proxy', noProxy);
     this.configManager?.setSystemConfig('all-proxy-user', proxyUser);
@@ -2407,23 +2454,38 @@ class Aria2ApplicationClass {
     reason: string;
     settings: ProxySettings;
     snapshot: AppliedProxySnapshot | null;
+    source: SystemProxySource;
+    fallback: boolean;
   }> {
     if (!this.proxyDetector) {
       this.proxyDetector = new SystemProxyDetector();
     }
-    const detected = await detectSystemProxy(this.proxyDetector);
+    const resolution = await resolveSystemProxy(this.proxyDetector);
     const current = this.getProxySettings();
-    if (!detected) {
+    if (!resolution.result) {
+      this.proxyFailure = {
+        reason: resolution.reason,
+        hint: '改用固定 HTTP/HTTPS 代理或关闭代理使用直连，然后重新保存。',
+        recoverable: true,
+        at: Date.now(),
+      };
       return {
         ok: false,
-        reason: '未检测到可用的系统代理',
+        reason: resolution.reason,
         settings: current,
         snapshot: this.appliedProxyPolicy.snapshot(),
+        source: resolution.source,
+        fallback: true,
       };
     }
-    const next = this.buildProxySettingsFromSystem(detected, current);
+    const next = this.buildProxySettingsFromSystem(resolution.result, current);
     const outcome = await this.applyProxySettings(next, true);
-    return { ...outcome, settings: next };
+    return {
+      ...outcome,
+      settings: next,
+      source: resolution.source,
+      fallback: false,
+    };
   }
 
   /**
@@ -2447,6 +2509,7 @@ class Aria2ApplicationClass {
     snapshot: AppliedProxySnapshot | null;
     capabilities: ProxyCapabilities;
     bridge: ReturnType<ProxyBridgeManager['getStatus']> | null;
+    failure: ProxyFailureReport | null;
   } {
     return {
       settings: this.getProxySettings(),
@@ -2458,8 +2521,15 @@ class Aria2ApplicationClass {
         updateTrackers: true,
         plugins: false,
         pluginsReason: '当前宿主未提供插件网络代理接入点',
+        pac: false,
+        pacReason:
+          'aria2 无法直接读取 PAC；导入时仅使用系统或 Electron 解析出的固定代理。',
+        socks5: true,
+        socks5Reason:
+          '桌面端通过本地 HTTP 桥接支持 SOCKS5；Headless 仅支持 HTTP/HTTPS 代理。',
       },
       bridge: this.proxyBridge?.getStatus() ?? null,
+      failure: this.proxyFailure,
     };
   }
 
@@ -2519,8 +2589,8 @@ class Aria2ApplicationClass {
     if (!this.proxyDetector) {
       this.proxyDetector = new SystemProxyDetector();
     }
-    const detected = await detectSystemProxy(this.proxyDetector);
-    if (!detected) {
+    const resolution = await resolveSystemProxy(this.proxyDetector);
+    if (!resolution.result) {
       await this.applyProxySettings(
         normalizeProxySettings({
           ...this.getProxySettings(),
@@ -2531,7 +2601,7 @@ class Aria2ApplicationClass {
       return;
     }
     const next = this.buildProxySettingsFromSystem(
-      detected,
+      resolution.result,
       this.getProxySettings(),
     );
     await this.applyProxySettings(next, false);
@@ -2609,7 +2679,8 @@ class Aria2ApplicationClass {
       this.stopProxyMonitor();
       return;
     }
-    const detected = await detectSystemProxy(this.proxyDetector);
+    const resolution = await resolveSystemProxy(this.proxyDetector);
+    const detected = resolution.result;
     const current = this.getProxySettings();
     const next = detected
       ? this.buildProxySettingsFromSystem(detected, current)

@@ -93,9 +93,13 @@ function buildAria2ExtraResources(extraResources, platformId, arch, root) {
   const engineBin = platformId === 'win32' ? 'aria2c.exe' : 'aria2c';
   const sourceDir = join(root, 'assets', 'aria2', platformId, engineArch, 'engine');
   const sourceBin = join(sourceDir, engineBin);
+  const sourceCaCert = join(root, 'assets', 'aria2', 'ca-bundle.crt');
 
   if (!existsSync(sourceBin)) {
     throw new Error(`缺少 Aria2 引擎: ${platformId}-${engineArch} (${sourceBin})`);
+  }
+  if (!existsSync(sourceCaCert)) {
+    throw new Error(`缺少 Aria2 CA 证书链: ${sourceCaCert}`);
   }
 
   const entries = Array.isArray(extraResources) ? extraResources : extraResources ? [extraResources] : [];
@@ -109,6 +113,10 @@ function buildAria2ExtraResources(extraResources, platformId, arch, root) {
   withoutAria2.push({
     from: sourceDir,
     to: `assets/aria2/${platformId}/${engineArch}/engine`,
+  });
+  withoutAria2.push({
+    from: sourceCaCert,
+    to: 'assets/aria2/ca-bundle.crt',
   });
 
   return withoutAria2;
@@ -181,6 +189,12 @@ function getTargetResourceChecks(target, root) {
       path: join(root, 'assets', 'aria2', platformId, engineArch, 'engine', engineBin),
       type: 'file',
       hint: `补齐 assets/aria2/${platformId}/${engineArch}/engine/${engineBin}`,
+    },
+    {
+      label: 'Aria2 CA 证书链',
+      path: join(root, 'assets', 'aria2', 'ca-bundle.crt'),
+      type: 'file',
+      hint: '补齐 assets/aria2/ca-bundle.crt',
     },
     {
       label: '基础二进制',

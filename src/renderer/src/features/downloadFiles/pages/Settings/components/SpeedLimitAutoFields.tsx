@@ -19,9 +19,9 @@ import { WEEKDAYS, withAuto } from './speedLimitPanelUtils';
 
 /** 星期按钮 */
 const DayButton = styled.button<{ $active: boolean }>`
-  min-width: 30px;
-  height: 28px;
-  border-radius: 6px;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 8px;
   border: 1px solid
     ${(props) => (props.$active ? 'var(--dl-primary)' : 'var(--dl-border)')};
   background: ${(props) =>
@@ -37,7 +37,7 @@ const DayButton = styled.button<{ $active: boolean }>`
 const DayRow = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 `;
 
 /** 自动触发字段属性 */

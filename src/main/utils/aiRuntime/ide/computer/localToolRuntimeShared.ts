@@ -190,6 +190,9 @@ export function toWindowRecord(window: DesktopWindow): Record<string, unknown> {
     width: window.bounds.width,
     height: window.bounds.height,
     focused: window.active,
+    minimized: window.minimized,
+    ...(window.onScreen !== undefined ? { onScreen: window.onScreen } : {}),
+    covered: window.covered === true,
   };
 }
 

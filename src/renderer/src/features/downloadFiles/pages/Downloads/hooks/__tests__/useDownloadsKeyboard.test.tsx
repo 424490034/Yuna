@@ -59,6 +59,9 @@ describe('useDownloadsKeyboard', () => {
       onRequestRemove: jest.fn(),
       onRequestRemoveFiles: jest.fn(),
       onCopyLink: jest.fn(),
+      onPauseTask: jest.fn(),
+      onResumeTask: jest.fn(),
+      onRetryTask: jest.fn(),
     };
     const hook = renderHook(() =>
       useDownloadsKeyboard({
@@ -122,5 +125,31 @@ describe('useDownloadsKeyboard', () => {
 
     expect(callbacks.onSelectAll).toHaveBeenCalledTimes(1);
     expect(callbacks.onRequestRemove).not.toHaveBeenCalled();
+  });
+
+  it('新任务、检查器与暂停快捷键触发真实回调', () => {
+    const { callbacks } = renderKeyboard();
+
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    expect(callbacks.onOpenAddTask).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'i', ctrlKey: true });
+    expect(callbacks.onToggleInspector).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true });
+    expect(callbacks.onPauseTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'gid-1' }),
+    );
+  });
+
+  it('Ctrl+C 复制链接且不触发其他任务操作', () => {
+    const { callbacks } = renderKeyboard();
+
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true });
+
+    expect(callbacks.onCopyLink).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'gid-1' }),
+    );
+    expect(callbacks.onPauseTask).not.toHaveBeenCalled();
   });
 });

@@ -23,6 +23,7 @@ import type {
   ForeignSessionSource,
   ForeignSkippedRecord,
 } from '../../../aiRuntime/ide/session/foreignSessionTypes';
+import type { ArchiveSearchHit } from '../../../aiRuntime/ide/session/sessionArchiveSearchCore';
 
 /** RPC 依赖 */
 export interface SessionPackRpcDeps {
@@ -80,6 +81,12 @@ export interface SessionPackRpcReq {
   sourcePath?: string;
   /** 外部会话列表条数上限 */
   maxSessions?: number;
+  /** 归档检索词 */
+  query?: string;
+  /** 归档检索返回会话数上限 */
+  limit?: number;
+  /** 归档检索每会话消息命中数上限 */
+  perSessionMessages?: number;
 }
 
 /** RPC 响应 */
@@ -138,4 +145,10 @@ export interface SessionPackRpcResp {
   dedupedBlobs?: number;
   /** 解包落位方式 */
   unpackMode?: string;
+  /** 归档检索命中会话 */
+  records?: ArchiveSearchHit[];
+  /** 归档检索可读文本渲染 */
+  text?: string;
+  /** 归档索引是否已追平磁盘 */
+  caughtUp?: boolean;
 }

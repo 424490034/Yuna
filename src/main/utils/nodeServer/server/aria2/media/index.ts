@@ -9,12 +9,22 @@ import {
   type MediaFfmpegInstallResult,
 } from '../../../../downloadBridge/mediaFfmpegInstall';
 import { createMediaDownload } from './create';
+import {
+  listMediaMergeSegments,
+  mergeMediaSegments,
+} from './merge';
 
 export type {
   CreateMediaDownloadRequest,
   CreateMediaDownloadResponse,
   CreateMediaKind,
 } from './create';
+export type {
+  ListMediaMergeSegmentsRequest,
+  ListMediaMergeSegmentsResponse,
+  MergeMediaSegmentsRequest,
+  MergeMediaSegmentsResponse,
+} from './merge';
 
 /** 查询媒体下载任务响应 */
 export interface ListMediaDownloadsResponse {
@@ -173,5 +183,7 @@ export const mediaDownloadRouter = {
   [NodeIPCServerUrl.Aria2MediaDownloadResume]: resumeMediaDownload,
   [NodeIPCServerUrl.Aria2MediaDownloadRetry]: retryMediaDownload,
   [NodeIPCServerUrl.Aria2MediaDownloadClear]: clearMediaDownloads,
+  [NodeIPCServerUrl.Aria2MediaMergeSegments]: listMediaMergeSegments,
+  [NodeIPCServerUrl.Aria2MediaMerge]: mergeMediaSegments,
   [NodeIPCServerUrl.Aria2MediaToolsInstall]: installMediaTools,
 };

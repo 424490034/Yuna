@@ -6,7 +6,15 @@ import type { BrowserRelayStatus } from '../../../../../../../../../shared/ide/b
 import { useI18n } from '../../../i18n';
 
 /** Relay RPC 动作 */
-type RelayAction = 'status' | 'ensure' | 'install' | 'openExtensions' | 'openFolder';
+type RelayAction =
+  | 'status'
+  | 'ensure'
+  | 'install'
+  | 'openExtensions'
+  | 'openFolder'
+  | 'installV2'
+  | 'rollbackV2'
+  | 'installNativeHost';
 
 /** 引导卡属性 */
 interface Props {
@@ -83,6 +91,30 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
         <li>{t('settings.externalCalls.relayStepReload')}</li>
       </ol>
 
+      {status?.v2 ? (
+        <div className="ref-settings-relay-status" role="status" aria-live="polite">
+          <span>
+            {t('settings.externalCalls.relayV2Transport')}: {status.v2.transport}
+          </span>
+          <span className="ref-settings-relay-sep">·</span>
+          <span className="ref-settings-field-hint">{status.v2.transportHint}</span>
+        </div>
+      ) : null}
+
+      {status?.v2?.legacyMigration?.required ? (
+        <div className="ref-settings-relay-status" role="alert">
+          <div>
+            <strong className="ref-settings-relay-warn">{status.v2.legacyMigration.title}</strong>
+            <p className="ref-settings-field-hint">{status.v2.legacyMigration.message}</p>
+            <ol className="ref-settings-relay-steps">
+              {status.v2.legacyMigration.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      ) : null}
+
       <div className="ref-settings-relay-actions">
         <button
           type="button"
@@ -124,6 +156,43 @@ export function BrowserRelayGuideCard({ status, busy, error, onAction }: Props) 
             ? t('settings.externalCalls.relayRefreshing')
             : t('settings.externalCalls.relayRefresh')}
         </button>
+      </div>
+
+      <div className="ref-settings-relay-actions">
+        <button
+          type="button"
+          className="ref-settings-agent-new-btn"
+          disabled={busy !== null}
+          onClick={() => onAction('installV2')}
+        >
+          {busy === 'installV2'
+            ? t('settings.externalCalls.relayV2Installing')
+            : status?.v2?.sidePanelInstalled
+              ? t('settings.externalCalls.relayReinstall')
+              : t('settings.externalCalls.relayV2Install')}
+        </button>
+        <button
+          type="button"
+          className="ref-settings-agent-new-btn"
+          disabled={busy !== null || !status?.v2?.sidePanelInstalled}
+          onClick={() => onAction('installNativeHost')}
+        >
+          {busy === 'installNativeHost'
+            ? t('settings.externalCalls.relayV2InstallingHost')
+            : t('settings.externalCalls.relayV2InstallHost')}
+        </button>
+        {status?.v2?.rollbackAvailable ? (
+          <button
+            type="button"
+            className="ref-settings-agent-new-btn"
+            disabled={busy !== null}
+            onClick={() => onAction('rollbackV2')}
+          >
+            {busy === 'rollbackV2'
+              ? t('settings.externalCalls.relayV2RollingBack')
+              : t('settings.externalCalls.relayV2Rollback')}
+          </button>
+        ) : null}
       </div>
 
       {status?.extension.dir ? (

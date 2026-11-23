@@ -28,7 +28,9 @@ export function applyAiBrowserStartupSwitches(): boolean {
   if (!isDebugSession) {
     app.commandLine.appendSwitch("remote-debugging-port", "0");
   }
-  app.commandLine.appendSwitch("remote-allow-origins", "http://127.0.0.1,http://localhost");
+  // info 下载扩展的 WebSocket Origin 为 chrome-extension://<id>，Chromium 只支持精确 origin 或 *；
+  // info 调试端口仅监听 127.0.0.1，放开 origin 以允许本地扩展通过 CDP 接管下载
+  app.commandLine.appendSwitch("remote-allow-origins", "*");
   return true;
 }
 

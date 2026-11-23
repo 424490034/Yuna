@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+SOCK="${SYNOPKG_PKGVAR:?}/web.sock"
+exec curl --fail --silent --show-error --unix-socket "$SOCK" \
+  http://localhost/api/health

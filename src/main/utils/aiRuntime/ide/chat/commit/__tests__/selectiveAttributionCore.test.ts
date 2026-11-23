@@ -93,6 +93,27 @@ describe('selectiveAttributionCore', () => {
 		expect(patch).toContain('+TWO');
 	});
 
+	it('HEAD 独立前移导致重放与净差异错位时整块标记 reordered', () => {
+		const head = toLines('a\nb\nc\n');
+		// info 首次记录前已有未提交改动，随后 main 再改；HEAD 已独立前移
+		const baseline = toLines('x\nB\na\nc\n');
+		const work = toLines('b\nc\nB\na\n');
+		const attribution = attribute(
+			head,
+			[
+				{ actor: '~pre', before: head, after: baseline },
+				{ actor: 'main', before: baseline, after: work },
+			],
+			work,
+			true,
+		);
+		const { status, reasons } = classify(attribution, new Set(['main']));
+		const reordered = attribution.ops.filter(
+			(op) => status[op.id] === 'review' && reasons.get(op.id)?.kind === 'reordered',
+		);
+		expect(reordered.length).toBeGreaterThan(0);
+	});
+
 	it('BOM 不产生额外变更行', () => {
 		const head = toLines('\uFEFFone\ntwo\n');
 		const work = toLines('\uFEFFone\nTWO\n');

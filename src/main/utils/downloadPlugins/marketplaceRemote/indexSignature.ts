@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 import {
+  evaluateTrustedKey,
   parsePluginSignature,
   type PackageSignatureStatus,
   type PluginSignatureFile,
@@ -38,6 +39,7 @@ export const verifyMarketplaceIndexSignature = ({
   raw,
   signature,
   trustedKeys,
+  now = Date.now(),
 }: {
   /** 索引原始字节 */
   raw: Buffer;
@@ -45,6 +47,8 @@ export const verifyMarketplaceIndexSignature = ({
   signature: PluginSignatureFile | null;
   /** 可信公钥 */
   trustedKeys: TrustedPluginKey[];
+  /** 当前时间 */
+  now?: number;
 }): MarketplaceIndexSignatureResult => {
   if (!signature) {
     return { status: 'missing' };
@@ -54,6 +58,22 @@ export const verifyMarketplaceIndexSignature = ({
   );
   if (!trusted) {
     return { status: 'untrusted', keyId: signature.keyId };
+  }
+  const keyState = evaluateTrustedKey(trusted, now);
+  if (keyState === 'revoked') {
+    return {
+      status: 'revoked',
+      keyId: signature.keyId,
+      error: '签名密钥已撤销',
+    };
+  }
+  if (keyState !== 'active') {
+    return {
+      status: 'expired',
+      keyId: signature.keyId,
+      error:
+        keyState === 'not-yet-valid' ? '签名密钥尚未生效' : '签名密钥已过期',
+    };
   }
   try {
     const valid = verify(

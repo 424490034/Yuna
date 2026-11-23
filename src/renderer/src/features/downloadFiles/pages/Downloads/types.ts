@@ -57,6 +57,10 @@ export interface DownloadTaskView {
   etaSeconds: number | null;
   /** 保存目录 */
   dir: string;
+  /** 主文件路径 */
+  filePath?: string;
+  /** 任务错误码 */
+  errorCode?: string;
   /** 创建时间 */
   createdAt: number;
   /** 完成时间 */

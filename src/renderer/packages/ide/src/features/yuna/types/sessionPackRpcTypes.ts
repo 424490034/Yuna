@@ -3,6 +3,39 @@
 /** 外部会话来源 */
 export type SessionPackForeignSource = 'claude' | 'codex';
 
+/** 归档命中来源：标题 / 用户消息 / 助手消息 */
+export type ArchiveSearchMatchSource = 'title' | 'user' | 'assistant';
+
+/** 归档会话内的一条命中 */
+export interface ArchiveSearchMatch {
+  /** 来源 */
+  source: ArchiveSearchMatchSource;
+  /** 标题全文或消息命中附近片段 */
+  text: string;
+  /** 消息时间（毫秒）；标题为 null */
+  at: number | null;
+}
+
+/** 归档命中的会话 */
+export interface ArchiveSearchHit {
+  /** 线程 id */
+  threadId: string;
+  /** 会话文件路径 */
+  file: string;
+  /** 工作区键 */
+  workspaceKey: string;
+  /** 会话标题 */
+  title: string;
+  /** 创建时间 */
+  createdAt: number;
+  /** 最近修改时间 */
+  updatedAt: number;
+  /** 消息记录数 */
+  messages: number;
+  /** 命中标题与消息 */
+  matches: ArchiveSearchMatch[];
+}
+
 /** 外部会话列表条目 */
 export interface SessionPackForeignSession {
   /** 来源 */
@@ -26,7 +59,12 @@ export interface SessionPackForeignSession {
 /** 会话包 RPC 请求体 */
 export interface SessionPackRpcBody {
   /** 动作 */
-  action?: 'export' | 'import' | 'foreign-list' | 'foreign-import';
+  action?:
+    | 'export'
+    | 'import'
+    | 'foreign-list'
+    | 'foreign-import'
+    | 'archive-search';
   /** 线程 id */
   threadId?: string;
   /** 工作区键 */
@@ -47,6 +85,12 @@ export interface SessionPackRpcBody {
   sourcePath?: string;
   /** 外部会话列表条数上限 */
   maxSessions?: number;
+  /** 归档检索词 */
+  query?: string;
+  /** 归档检索返回会话数上限 */
+  limit?: number;
+  /** 归档检索每会话消息命中数上限 */
+  perSessionMessages?: number;
 }
 
 /** 会话包 RPC 响应体 */
@@ -81,4 +125,10 @@ export interface SessionPackRpcResult {
   title?: string;
   /** 导入的消息条数 */
   messageCount?: number;
+  /** 归档检索命中会话 */
+  records?: ArchiveSearchHit[];
+  /** 归档检索可读文本渲染 */
+  text?: string;
+  /** 归档索引是否已追平磁盘 */
+  caughtUp?: boolean;
 }

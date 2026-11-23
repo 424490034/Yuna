@@ -4,6 +4,7 @@
  * 把外部配置编译为可执行规则：非法正则只记录问题并跳过该模式，
  * 其余规则继续生效；白名单存在时仅名单内规则参与匹配。
  */
+import { LinearRegExp } from '../../../../regex';
 import type {
   CompiledTtsrStreamRule,
   TtsrRepeatPolicy,
@@ -123,8 +124,8 @@ export function compileTtsrRule(rule: TtsrStreamRule): {
   const issues: TtsrRuleCompileIssue[] = [];
   for (const pattern of patterns) {
     try {
-      // info 仅做语法校验，实际匹配使用每流独立实例
-      new RegExp(pattern, flags);
+      // info 编译校验：不支持线性化的语法在此拒绝，绝不回退到回溯执行
+      new LinearRegExp(pattern, flags);
       validPatterns.push(pattern);
     } catch (error) {
       issues.push({
@@ -190,5 +191,5 @@ export function compileTtsrRules(input: {
 
 /** 为单条流克隆规则正则实例（避免并发流共享 lastIndex） */
 export function cloneRuleRegexes(rule: CompiledTtsrStreamRule): RegExp[] {
-  return rule.patterns.map((pattern) => new RegExp(pattern, rule.flags));
+  return rule.patterns.map((pattern) => new LinearRegExp(pattern, rule.flags));
 }

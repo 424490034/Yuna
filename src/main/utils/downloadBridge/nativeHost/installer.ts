@@ -19,6 +19,7 @@ import {
   buildNativeHostManifest,
   normalizeNativeHostIds,
 } from './manifest';
+import { readPackagedExtensionIdentity } from './identity';
 import {
   buildNativeHostLauncher,
   buildNativeHostLauncherConfig,
@@ -44,6 +45,7 @@ import {
 import type {
   NativeHostBrowser,
   NativeHostConfig,
+  NativeHostExtensionIdentity,
   NativeHostExtensionIds,
   NativeHostInstallResult,
   NativeHostLauncherKind,
@@ -65,6 +67,59 @@ const fileExists = (target: string): boolean => {
   } catch {
     return false;
   }
+};
+
+/**
+ * 读取安装校验使用的固定扩展标识
+ * @param options 路径配置
+ * @returns 固定标识，未配置或显式跳过时为 null
+ */
+const resolveExtensionIdentity = (
+  options: NativeHostPathOptions,
+): NativeHostExtensionIdentity | null =>
+  options.extensionIdentity === undefined
+    ? readPackagedExtensionIdentity(options)
+    : options.extensionIdentity;
+
+/**
+ * 校验浏览器扩展标识是否与打包固定标识一致
+ * @param browser 浏览器类型
+ * @param extensionIds 浏览器扩展标识
+ * @param identity 固定标识
+ * @returns 是否一致
+ */
+const matchesFixedIdentity = (
+  browser: NativeHostBrowser,
+  extensionIds: string[],
+  identity: NativeHostExtensionIdentity,
+): boolean => {
+  const expected =
+    browser === 'firefox'
+      ? identity.firefox
+      : browser === 'edge'
+        ? identity.edge
+        : identity.chrome;
+  return extensionIds.every((item) => item === expected);
+};
+
+/**
+ * 校验所选浏览器的扩展标识
+ * @param browsers 浏览器列表
+ * @param ids 扩展标识映射
+ * @param identity 固定标识
+ * @returns 是否全部通过
+ */
+const validateFixedIdentity = (
+  browsers: NativeHostBrowser[],
+  ids: NativeHostExtensionIds,
+  identity: NativeHostExtensionIdentity | null,
+): boolean => {
+  if (!identity) {
+    return true;
+  }
+  return browsers.every((browser) =>
+    matchesFixedIdentity(browser, ids[browser], identity),
+  );
 };
 
 /**
@@ -216,6 +271,11 @@ export const installNativeHost = async (
     : NATIVE_HOST_BROWSERS.filter((browser) => ids[browser].length > 0);
   if (selected.length === 0) {
     return { ok: false, installed: [], reason: 'missing-extension-id' };
+  }
+  const installable = selected.filter((browser) => ids[browser].length > 0);
+  const identity = resolveExtensionIdentity(options);
+  if (!validateFixedIdentity(installable, ids, identity)) {
+    return { ok: false, installed: [], reason: 'extension-id-mismatch' };
   }
   const scriptPath = resolveNativeHostScriptPath(options);
   if (!fileExists(scriptPath)) {

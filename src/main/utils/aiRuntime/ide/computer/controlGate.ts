@@ -69,6 +69,9 @@ const SAFE_ACTION_KINDS: ReadonlySet<ControlActionKind> = new Set([
   'resume',
 ]);
 
+/** 已接入输入注入的平台 */
+const INPUT_PLATFORMS: ReadonlySet<DesktopPlatform> = new Set(['win32', 'darwin']);
+
 /** 构造允许结论 */
 function allow(): ControlGateDecision {
   return {
@@ -99,15 +102,15 @@ function reject(
  * 判定顺序：平台 → 安全动作放行 → 无 UI → 只读模式 → 锁屏/安全桌面 → 无人值守 → 状态未知
  */
 export function resolveControlGate(input: ControlGateInput): ControlGateDecision {
-  if (input.platform !== 'win32') {
+  if (SAFE_ACTION_KINDS.has(input.actionKind)) {
+    return allow();
+  }
+  if (!INPUT_PLATFORMS.has(input.platform)) {
     return reject(
       'UNSUPPORTED_PLATFORM',
       `当前平台 ${input.platform} 未接入桌面输入后端`,
-      '桌面输入当前仅在 Windows 交互式桌面可用；请勿假设其他平台会自动降级为可用。',
+      '桌面输入当前仅在 Windows 与 macOS 交互式桌面可用；请勿假设其他平台会自动降级为可用。',
     );
-  }
-  if (SAFE_ACTION_KINDS.has(input.actionKind)) {
-    return allow();
   }
   if (!input.interactiveUi) {
     return reject(

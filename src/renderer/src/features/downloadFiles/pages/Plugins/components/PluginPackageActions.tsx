@@ -71,7 +71,7 @@ export const PluginPackageActions: React.FC<PluginPackageActionsProps> = ({
   /** 选择插件压缩包 */
   const handlePickArchive = useCallback(async () => {
     const selected = await openSeleteFile(sourcePath, {
-      filters: [{ name: 'Plugin package', extensions: ['zip'] }],
+      filters: [{ name: 'Plugin package', extensions: ['zip', 'yunaext'] }],
     });
     if (selected) {
       setSourcePath(selected);
@@ -181,7 +181,7 @@ export const PluginPackageActions: React.FC<PluginPackageActionsProps> = ({
               <PathRow>
                 <DownloaderInput
                   value={sourcePath}
-                  placeholder={t('Plugin directory or .zip path')}
+                  placeholder={t('Plugin directory, .zip or .yunaext path')}
                   onChange={(event) => setSourcePath(event.target.value)}
                 />
               </PathRow>
@@ -200,7 +200,7 @@ export const PluginPackageActions: React.FC<PluginPackageActionsProps> = ({
                   disabled={busy}
                   onClick={() => void handlePickArchive()}
                 >
-                  {t('Choose .zip')}
+                  {t('Choose package')}
                 </DownloaderButton>
               </ActionRow>
             </>

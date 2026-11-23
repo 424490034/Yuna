@@ -7,6 +7,7 @@ import { buildHeadlessMergeArgs } from './ffmpeg';
 import { buildMediaHeaders } from './request';
 import type { RuntimeTask } from './runtime';
 import { downloadTrack, type SegmentProgressState } from './segmentDownload';
+import { MEDIA_TEMP_PREFIX } from './types';
 import type {
   MediaDownloadKind,
   MediaDownloadPlan,
@@ -90,7 +91,7 @@ export const runMediaTask = async (
 
     const tempDir =
       task.tempDir ??
-      (await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-headless-media-')));
+      (await fs.mkdtemp(path.join(os.tmpdir(), MEDIA_TEMP_PREFIX)));
     task.tempDir = tempDir;
     const state: SegmentProgressState = {
       downloadedBytes: task.downloadedBytes,

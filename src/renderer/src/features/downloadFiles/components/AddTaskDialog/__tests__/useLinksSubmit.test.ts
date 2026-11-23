@@ -151,6 +151,60 @@ describe('useLinksSubmit 冲突处理', () => {
     expect(onSubmitted).toHaveBeenCalledTimes(1);
   });
 
+  it('同一输入内重复链接只创建一个任务并清理重复行', async () => {
+    const onSubmitted = jest.fn();
+    const { form, values } = createForm({
+      urls: 'https://a/f\nhttps://a/f',
+    });
+    const { result } = renderHook(() =>
+      useLinksSubmit({
+        form,
+        uriOwners: new Map(),
+        hashOwners: new Map(),
+        onSubmitted,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.submitLinks();
+    });
+
+    expect(mockAddUri).toHaveBeenCalledTimes(1);
+    expect(mockAddUri.mock.calls[0][0].data.uris).toEqual(['https://a/f']);
+    expect(values.urls).toBe('');
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+
+  it('重复链接只弹一次冲突，解决后移除全部重复行', async () => {
+    const onSubmitted = jest.fn();
+    const { form, values } = createForm({
+      urls: 'https://a/f\nhttps://a/f',
+    });
+    const { result } = renderHook(() =>
+      useLinksSubmit({
+        form,
+        uriOwners: new Map([['https://a/f', createTask()]]),
+        hashOwners: new Map(),
+        onSubmitted,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.submitLinks();
+    });
+    expect(result.current.conflict).not.toBeNull();
+    expect(result.current.conflictPosition?.total).toBe(1);
+
+    await act(async () => {
+      await result.current.resolveConflict('view-existing');
+    });
+
+    expect(mockAddUri).not.toHaveBeenCalled();
+    expect(values.urls).toBe('');
+    expect(result.current.conflict).toBeNull();
+    expect(onSubmitted).toHaveBeenCalledTimes(1);
+  });
+
   it('稍后处理时保留草稿且不提交', async () => {
     const onSubmitted = jest.fn();
     const { form, values } = createForm({ urls: 'https://a/f' });

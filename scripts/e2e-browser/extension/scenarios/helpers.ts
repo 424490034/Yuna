@@ -97,13 +97,22 @@ export async function pairViaPopup(
   await session.fillLabel('本地桥端口', String(port));
   await session.fillLabel('配对码', code);
   await session.clickText('配对');
-  await poll(
-    async () => {
-      const status = await deps.client.pairStatus({ pairId });
-      return status.pair?.status === 'awaiting-confirmation' ? true : null;
-    },
-    { timeoutMs: 20_000, label: '等待扩展提交配对码' },
-  );
+  try {
+    await poll(
+      async () => {
+        const status = await deps.client.pairStatus({ pairId });
+        return status.pair?.status === 'awaiting-confirmation' ? true : null;
+      },
+      { timeoutMs: 20_000, label: '等待扩展提交配对码' },
+    );
+  } catch (error) {
+    const storage = await session.readStorage().catch(() => ({}));
+    const body = await session.readBodyText().catch(() => '');
+    throw new Error(
+      `等待扩展提交配对码失败；storage=${JSON.stringify(storage).slice(0, 2000)}；body=${body.slice(-1000)}`,
+      { cause: error },
+    );
+  }
   await deps.client.approvePair(pairId);
   await poll(
     async () => {
@@ -122,7 +131,17 @@ export async function pairViaPopup(
   if (!installationId) {
     throw new Error('扩展安装标识缺失');
   }
-  const connected = await waitForConnectedClient(deps, installationId);
+  let connected: TrustedClientInfo;
+  try {
+    connected = await waitForConnectedClient(deps, installationId);
+  } catch (error) {
+    const diagnosticStorage = await session.readStorage().catch(() => ({}));
+    const diagnosticBody = await session.readBodyText().catch(() => '');
+    throw new Error(
+      `等待扩展实时连接失败；storage=${JSON.stringify(diagnosticStorage).slice(0, 2000)}；body=${diagnosticBody.slice(-1000)}`,
+      { cause: error },
+    );
+  }
   await session.writeStorage({
     download: {
       ...(download && typeof download === 'object' ? download : {}),

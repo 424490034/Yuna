@@ -1,26 +1,31 @@
+/** GeoIP 数据格式 */
+export type GeoIpSourceFormat = 'csv' | 'mmdb';
+
 /** GeoIP 数据来源描述 */
 export interface GeoIpSourceDescriptor {
-  /** ��Դ�� */
+  /** 来源键 */
   key: string;
-  /** չʾ���� */
+  /** 展示名称 */
   label: string;
-  /** Ĭ�����ص�ַ */
+  /** 默认下载地址 */
   url: string;
-  /** IPv6 ���ص�ַ */
+  /** IPv6 下载地址 */
   ipv6Url?: string;
-  /** �Ƿ�֧��ֱ������ */
+  /** 数据格式 */
+  format?: GeoIpSourceFormat;
+  /** 是否支持直接下载 */
   direct: boolean;
-  /** �Ƿ������Զ����ַ */
+  /** 是否允许自定义地址 */
   custom: boolean;
 }
 
 /** 单条 IP 段记录 */
 export interface GeoIpRange {
-  /** ��ʼ IPv4 ��ֵ */
+  /** 起始 IPv4 数值 */
   start: number;
-  /** ���� IPv4 ��ֵ */
+  /** 结束 IPv4 数值 */
   end: number;
-  /** ���Ҵ��� */
+  /** 国家代码 */
   countryCode: string;
 }
 
@@ -34,37 +39,49 @@ export interface GeoIpV6Range {
   countryCode: string;
 }
 
-/** ������ı������ݿ� */
+/** 可持久化的本地数据库 */
 export interface GeoIpDatabase {
-  /** ��Ŀ */
+  /** IPv4 条目 */
   ranges: GeoIpRange[];
   /** IPv6 条目 */
   ranges6?: GeoIpV6Range[];
-  /** �汾��ʶ */
+  /** 版本标识 */
   version: string;
   /** 数据来源 */
   source: string;
   /** 写入时间 */
   generatedAt: number;
+  /** 数据格式 */
+  format?: GeoIpSourceFormat;
+  /** MMDB 原始数据的 base64 列表 */
+  mmdb?: string[];
+  /** MMDB 数据库类型 */
+  databaseType?: string;
+  /** MMDB 构建时间戳 */
+  buildEpoch?: number;
+  /** MMDB IP 版本 */
+  ipVersion?: 4 | 6;
 }
 
 /** 下载结果 */
 export interface GeoIpDownloadResult {
-  /** 原始文本 */
+  /** 原始文本，MMDB 为空字符串 */
   text: string;
   /** 版本标识 */
   version: string;
   /** 字节数 */
   sizeBytes: number;
+  /** MMDB 下载时的已解析数据库 */
+  database?: GeoIpDatabase;
 }
 
 /** 解析结果 */
 export interface GeoIpParseResult {
-  /** ��¼ */
+  /** IPv4 条目 */
   ranges: GeoIpRange[];
   /** IPv6 条目 */
   ranges6: GeoIpV6Range[];
-  /** ��Ŀ�� */
+  /** 条目数 */
   count: number;
   /** 无法解析的行数 */
   skipped: number;

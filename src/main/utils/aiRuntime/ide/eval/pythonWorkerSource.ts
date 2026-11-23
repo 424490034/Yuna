@@ -144,6 +144,14 @@ def _tool_call(name, **kwargs):
 _namespace["tool"] = _tool_call
 
 
+async def _yuna_prelude(namespace, parameters=None):
+    """Invoke one eval prelude capability through the host prelude bridge."""
+    return _tool_call("__yuna_prelude__", namespace=namespace, parameters=parameters)
+
+
+_namespace["_yuna_prelude"] = _yuna_prelude
+
+
 for _line in _control:
     try:
         _request = json.loads(_line)

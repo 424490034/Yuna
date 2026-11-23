@@ -40,6 +40,11 @@ import type {
   UninstallDownloadPluginResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/plugins/uninstall';
 import type {
+  DownloadPluginOrderAction,
+  UpdateDownloadPluginOrderRequest,
+  UpdateDownloadPluginOrderResponse,
+} from '../../../../main/utils/nodeServer/server/aria2/plugins/order';
+import type {
   MarketplaceSourceRequest,
   MarketplaceSourceResponse,
   RemoteMarketplaceInstallRequest,
@@ -80,6 +85,9 @@ export type {
   UninstallDownloadPluginResponse,
   UpdateDownloadPluginRequest,
   UpdateDownloadPluginResponse,
+  DownloadPluginOrderAction,
+  UpdateDownloadPluginOrderRequest,
+  UpdateDownloadPluginOrderResponse,
 };
 
 /** 查询插件列表 */
@@ -179,6 +187,34 @@ export const useUpdateDownloadPluginConfig = () =>
       url: DOWNLOAD_PLUGIN_ROUTES.config,
       method: 'post',
       data: { id: '', patch: {} },
+    },
+    { manual: true },
+  );
+
+/** 更新插件排序 */
+export const useUpdateDownloadPluginOrder = () =>
+  useRequest<
+    UpdateDownloadPluginOrderResponse,
+    UpdateDownloadPluginOrderRequest
+  >(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.order,
+      method: 'post',
+      data: { action: 'reset' },
+    },
+    { manual: true },
+  );
+
+/** 保存按钩子的插件排序 */
+export const useSetDownloadPluginHookRank = () =>
+  useRequest<
+    UpdateDownloadPluginOrderResponse,
+    UpdateDownloadPluginOrderRequest
+  >(
+    {
+      url: DOWNLOAD_PLUGIN_ROUTES.order,
+      method: 'post',
+      data: { action: 'set-hook', hook: 'beforeCreate', hookOrder: [] },
     },
     { manual: true },
   );

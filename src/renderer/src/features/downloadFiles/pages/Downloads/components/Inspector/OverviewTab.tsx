@@ -16,23 +16,24 @@ import {
   formatTaskTime,
   getProgress,
 } from '../../utils';
-import { buildSeedingMetrics } from './utils/seeding';
+import { buildSeedingMetrics, getSeedingAnomalyText } from './utils/seeding';
 import { TaskErrorDiagnosis } from './components/TaskErrorDiagnosis';
 import { TaskHistory } from './components/TaskHistory';
+import { TransferLifecycle } from './components/TransferLifecycle';
 
 /** 卡片网格 */
 const Grid = styled.div`
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
+  gap: 16px;
 `;
 
 /** 信息卡 */
 const InfoCard = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px;
+  gap: 8px;
+  padding: 14px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--dl-muted) 60%, transparent);
 `;
@@ -53,6 +54,7 @@ const Field = styled.div`
   justify-content: space-between;
   gap: 12px;
   font-size: ${DownloaderTheme.fontSize.small};
+  line-height: 1.6;
 `;
 
 /** 字段标签 */
@@ -109,7 +111,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           <span>{t("Failure reason:")}{' '}{task.errorMessage}</span>
         </Alert>
       ) : null}
+      {seeding.anomaly ? (
+        <Alert $tone="warning">
+          <span>{getSeedingAnomalyText(seeding.anomaly)}</span>
+        </Alert>
+      ) : null}
       <Grid>
+        <TransferLifecycle task={task} status={status} />
         <InfoCard>
           <CardTitle>{t("Transfer")}</CardTitle>
           <Field>
@@ -206,7 +214,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </Field>
           {status?.infoHash ? (
             <Field>
-              <Label>Info Hash</Label>
+              <Label>{t("Info Hash")}</Label>
               <Value title={status.infoHash}>
                 {status.infoHash.slice(0, 12)}
               </Value>

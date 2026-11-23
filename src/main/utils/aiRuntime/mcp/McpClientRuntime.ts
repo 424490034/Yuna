@@ -33,6 +33,12 @@ import {
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
 import {
+  extractMcpAuthStatus,
+  isMcpAuthFailureStatus,
+  sanitizeMcpOAuthDiagnostic,
+} from './mcpOAuthFailureCore';
+import { runMcpOAuthSessionRefresh } from './mcpOAuthSessionCore';
+import {
   parseAuthChallengeList,
   parseWwwAuthenticateChallenge,
   resolveProtectedResourceMetadataUrl,
@@ -53,7 +59,6 @@ import {
   MCP_PROGRESS_THROTTLE_MS,
 } from './mcpProgressThrottleCore';
 import { formatMcpProgressText } from './mcpProgressDisplayCore';
-import { extractAuthStatusFromError, planAuthRetry } from '../core/authRetryPolicyCore';
 import {
   buildMcpToolErrorMessage,
   classifyMcpToolError,
@@ -800,63 +805,85 @@ class McpClientRuntimeClass {
       });
     } catch (err) {
       aiLogger.warn(
-        `[McpRuntime] ${config.name} 授权资源线索写入失败: ${err instanceof Error ? err.message : String(err)}`,
+        `[McpRuntime] ${config.name} 授权资源线索写入失败: ${sanitizeMcpOAuthDiagnostic(
+          err instanceof Error ? err.message : String(err),
+        )}`,
       );
     }
   }
 
-  // info 会话中凭据刷新（401/WWW-Authenticate 重试支撑）：
-  // info 静默断开→重连。重连走标准 connect 入口：带 authProvider 缓存 token 的 transport 在
-  // info 收到 401 时由 SDK 自动用 refresh_token 刷新（provider.tokens()/saveTokens 持久化），
-  // info 无需用户交互。失败返回 false（调用方上抛原错误），不影响主流程
-  private async reconnectForAuthRefresh(serverId: string, signal?: AbortSignal): Promise<boolean> {
+  // info 会话中凭据刷新（401/403 重新附加支撑）：
+  // info 刷新失败按凭据失效/暂时失败分类；失败原因统一脱敏，不把 token 写进日志。
+  // info 返回是否以可用连接重新附加；调用方只重试一次。
+  private async reconnectForAuthRefresh(
+    serverId: string,
+    status: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     if (signal?.aborted) return false;
+    const managed = this.servers.get(serverId);
+    const config = managed?.config;
+    // info 非 OAuth 远程 server 无 baseUrl：不刷新，仅重连一次保持既有自愈行为
+    if (!config?.baseUrl) return this.reconnectForToolRetry(serverId);
     try {
-      // info 401 先在原地用 refresh_token 刷新并持久化，再重连使 transport 拿到新 token
-      const managed = this.servers.get(serverId);
-      const config = managed?.config;
-      if (config && config.baseUrl) {
-        const provider = await this.loadPersistentAuthProvider(config);
-        if (provider) {
-          const baseUrl = config.baseUrl;
-          // info RFC 9728：刷新时复现 challenge 声明的资源元数据地址与 scope，
-          // info 使 token 请求携带正确 audience（不再退化为缺资源的默认刷新）
-          const hint = await this.loadAuthResourceHint(config);
-          const resourceMetadataUrl =
-            hint?.resourceMetadataUrl ?? resolveProtectedResourceMetadataUrl({ serverUrl: baseUrl });
-          try {
-            // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
-            const result = await this.oauthRefreshCoordinator.run({
-              key: baseUrl,
-              signal,
-              task: async (refreshSignal) => {
-                const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
-                return auth(provider, {
-                  serverUrl: new URL(baseUrl),
-                  ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
-                  ...(hint?.scope ? { scope: hint.scope } : {}),
-                  fetchFn: (input, init) =>
-                    fetch(input, { ...init, signal: refreshSignal }),
-                });
-              },
-            });
-            aiLogger.info(
-              `[McpRuntime] ${config.name} OAuth 原地刷新结果: ${result}`,
-            );
-          } catch (refreshErr) {
-            aiLogger.warn(
-              `[McpRuntime] ${config.name} OAuth 原地刷新失败，回退重连: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`,
-            );
-          }
-        }
+      const provider = await this.loadPersistentAuthProvider(config);
+      if (!provider) {
+        const reason = '未检测到 OAuth 凭据，跳过静默刷新后重连一次';
+        aiLogger.warn(`[McpRuntime] ${config.name} ${reason}`);
+        mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level: 'warn', message: reason });
+        return this.reconnectForToolRetry(serverId);
       }
-      // info 调用方已取消（工具超时/中止）时不再重建连接
-      if (signal?.aborted) return false;
-      await this.disconnect(serverId);
-      const info = await this.connect(serverId);
-      return info.status === 'connected';
-    } catch (err) {
-      aiLogger.warn(`[McpRuntime] 凭证刷新重连失败: ${err instanceof Error ? err.message : String(err)}`);
+      const tokens = await provider.tokens();
+      const baseUrl = config.baseUrl;
+      // info RFC 9728：刷新时复现 challenge 声明的资源元数据地址与 scope，
+      // info 使 token 请求携带正确 audience（不再退化为缺资源的默认刷新）
+      const hint = await this.loadAuthResourceHint(config);
+      const resourceMetadataUrl =
+        hint?.resourceMetadataUrl ?? resolveProtectedResourceMetadataUrl({ serverUrl: baseUrl });
+      const result = await runMcpOAuthSessionRefresh({
+        status,
+        signal,
+        hasRefreshToken: Boolean(tokens?.refresh_token),
+        refresh: async (refreshSignal) => {
+          // info 同一 server 的并发刷新合并为一次；调用方取消只解除自身等待，deadline 取消 token 请求
+          const outcome = await this.oauthRefreshCoordinator.run({
+            key: baseUrl,
+            signal: refreshSignal,
+            task: async (taskSignal) => {
+              const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
+              return auth(provider, {
+                serverUrl: new URL(baseUrl),
+                ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
+                ...(hint?.scope ? { scope: hint.scope } : {}),
+                fetchFn: (input, init) =>
+                  fetch(input, { ...init, signal: taskSignal }),
+              });
+            },
+          });
+          if (outcome !== 'AUTHORIZED') {
+            throw new Error('silent OAuth provider requires interactive authorization');
+          }
+        },
+        clearTokens: async () => {
+          await provider.invalidateCredentials?.('tokens');
+        },
+        detach: () => this.disconnect(serverId),
+        attach: async () => {
+          if (signal?.aborted) return false;
+          const info = await this.connect(serverId);
+          return info.status === 'connected';
+        },
+      });
+      const reason = sanitizeMcpOAuthDiagnostic(result.reason);
+      const level = result.ok ? 'info' : 'warn';
+      aiLogger[level](`[McpRuntime] ${config.name} ${reason}`);
+      mcpServerLogBuffer.append(serverId, { timestamp: Date.now(), level, message: reason });
+      return result.ok;
+    } catch (error) {
+      const reason = sanitizeMcpOAuthDiagnostic(
+        error instanceof Error ? error.message : String(error),
+      );
+      aiLogger.warn(`[McpRuntime] ${config.name} 凭证刷新重连失败: ${reason}`);
       return false;
     }
   }
@@ -870,7 +897,9 @@ class McpClientRuntimeClass {
       return info.status === 'connected';
     } catch (err) {
       aiLogger.warn(
-        `[McpRuntime] 工具重试重连失败: ${err instanceof Error ? err.message : String(err)}`,
+        `[McpRuntime] 工具重试重连失败: ${sanitizeMcpOAuthDiagnostic(
+          err instanceof Error ? err.message : String(err),
+        )}`,
       );
       return false;
     }
@@ -966,7 +995,9 @@ class McpClientRuntimeClass {
         this.scheduleReconnect(m);
       };
       transport.onerror = (err: Error) => {
-        aiLogger.warn(`[McpRuntime] ${config.name} transport 错误: ${err?.message ?? String(err)}`);
+        aiLogger.warn(
+          `[McpRuntime] ${config.name} transport 错误: ${sanitizeMcpOAuthDiagnostic(err?.message ?? String(err))}`,
+        );
       };
 
       // info 连接前挂载通知处理器
@@ -996,16 +1027,16 @@ class McpClientRuntimeClass {
         clearTimeout(connectTimeout);
         // info 建连失败后中止信号（幂等），让在途 stdio 创建尽早退出
         if (!connectAbort.signal.aborted) connectAbort.abort(connectErr);
-        const errMsg = connectErr instanceof Error ? connectErr.message : String(connectErr);
+        const rawErrMsg = connectErr instanceof Error ? connectErr.message : String(connectErr);
         const errName = connectErr instanceof Error ? connectErr.name : '';
         // info 仅在 SSE/HTTP 传输的 auth 错误时触发 OAuth
-        if ((errName === 'UnauthorizedError' || errMsg.includes('Unauthorized')) &&
+        if ((errName === 'UnauthorizedError' || rawErrMsg.includes('Unauthorized')) &&
             (config.transport === 'sse' || config.transport === 'streamableHttp')) {
           aiLogger.info(`[McpRuntime] ${config.name} 需要 OAuth 授权，启动回调服务器...`);
           // info challenge 若随错误文本透出 resource_metadata/scope，先固化供后续刷新复现
-          const challengeParams = parseWwwAuthenticateChallenge(errMsg);
+          const challengeParams = parseWwwAuthenticateChallenge(rawErrMsg);
           if (challengeParams.resourceMetadataUrl || challengeParams.scope) {
-            await this.persistAuthChallengeHint(config, [errMsg]);
+            await this.persistAuthChallengeHint(config, [rawErrMsg]);
           }
           // info 失败清理：旧 transport 已不可用（stdio 子进程/SSE socket 防泄漏），OAuth 走全新 transport
           await transport.close().catch(() => {});
@@ -1092,7 +1123,7 @@ class McpClientRuntimeClass {
     } catch (err) {
       // info 失败兜底：中止信号幂等收口，确保在途建连不留悬挂任务
       if (!connectAbort.signal.aborted) connectAbort.abort(err);
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = sanitizeMcpOAuthDiagnostic(err instanceof Error ? err.message : String(err));
       aiLogger.error(`[McpRuntime] ${config.name} 连接失败: ${errorMsg}`);
       // info 先置 lastError 再 setStatus，保证状态事件携带正确 error
       managed.lastError = errorMsg;
@@ -1304,25 +1335,21 @@ class McpClientRuntimeClass {
           requestOptions,
         );
       } catch (callErr) {
-        // info 会话中鉴权失败（401/403/429）：按 a/b/c 策略决策；单凭据场景仅 401 原地刷新后重试一次
-        const authPlan = planAuthRetry({
-          status: extractAuthStatusFromError(callErr),
-          attempt: 0,
-          hasSibling: false,
-        });
+        // info 会话中鉴权失败（401/403）：刷新凭据并以新身份重新附加，只重试一次
+        const authStatus = extractMcpAuthStatus(callErr);
         if (
-          authPlan.action === 'retry-same' &&
+          isMcpAuthFailureStatus(authStatus) &&
           !ctrl.signal.aborted &&
           (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')
         ) {
           aiLogger.warn(
-            `[McpRuntime] ${managed.config.name} 工具调用遇鉴权失败（${authPlan.reason}），刷新凭据后重试: ${toolName}`,
+            `[McpRuntime] ${managed.config.name} 工具调用遇 HTTP ${authStatus}，刷新凭据后重试: ${toolName}`,
           );
           mcpServerLogBuffer.append(serverId, {
             timestamp: Date.now(), level: 'warn',
-            message: `工具调用遇 401，尝试凭据刷新后重试: ${toolName}`,
+            message: `工具调用遇 HTTP ${authStatus}，尝试凭据刷新后重试: ${toolName}`,
           });
-          const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
+          const reconnected = await this.reconnectForAuthRefresh(serverId, authStatus, ctrl.signal);
           if (reconnected) {
             const retryManaged = this.servers.get(serverId);
             if (retryManaged?.client && retryManaged.status === 'connected') {
@@ -1374,7 +1401,7 @@ class McpClientRuntimeClass {
         aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
         // info 先固化 challenge 声明的资源元数据地址与 scope，供刷新路径按 RFC 9728 复现
         await this.persistAuthChallengeHint(managed.config, challenge.wwwAuthenticate);
-        const reconnected = await this.reconnectForAuthRefresh(serverId, ctrl.signal);
+        const reconnected = await this.reconnectForAuthRefresh(serverId, 401, ctrl.signal);
         const retryManaged = this.servers.get(serverId);
         if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
           result = await retryManaged.client.callTool(
@@ -1416,7 +1443,7 @@ class McpClientRuntimeClass {
         throw new Error(replayMsg);
       }
       if (kind !== 'other') {
-        const rawMsg = err instanceof Error ? err.message : String(err);
+        const rawMsg = sanitizeMcpOAuthDiagnostic(err instanceof Error ? err.message : String(err));
         const msg = buildMcpToolErrorMessage(kind, timeoutMs, toolName, rawMsg);
         mcpServerLogBuffer.append(serverId, {
           timestamp: Date.now(), level: kind === 'timeout' ? 'error' : 'warn',

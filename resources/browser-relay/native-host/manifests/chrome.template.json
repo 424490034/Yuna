@@ -1,0 +1,7 @@
+{
+  "name": "com.yuna.browser_relay",
+  "description": "Yuna 浏览器中继原生消息主机",
+  "path": "__HOST_PATH__",
+  "type": "stdio",
+  "allowed_origins": __ALLOWED_ORIGINS__
+}

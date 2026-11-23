@@ -9,6 +9,7 @@ import {
 	isPseudoActor,
 	linesEqual,
 	PRE,
+	REORDERED,
 	TAIL,
 	UNRECORDED,
 	type Attribution,
@@ -39,6 +40,7 @@ export type OpStatus = 'own' | 'other' | 'review';
 
 /** 非简单归属的复核原因 */
 export type ReviewReason =
+	| { kind: 'reordered' }
 	| { kind: 'entangled'; with: readonly string[] }
 	| { kind: 'rewritten'; by: string }
 	| { kind: 'hunk' };
@@ -71,6 +73,13 @@ export function classify(attribution: Attribution, scope: ReadonlySet<string>): 
 		}
 		let review = false;
 		for (const op of hunk.ops) {
+			// info HEAD 前移后的重放无法归因，整块交由人工复核
+			if (op.by === REORDERED) {
+				status[op.id] = 'review';
+				reasons.set(op.id, { kind: 'reordered' });
+				review = true;
+				continue;
+			}
 			if (likelySteps.has(op.step) && isPseudoActor(op.by)) {
 				status[op.id] = 'own';
 				likely.add(op.id);

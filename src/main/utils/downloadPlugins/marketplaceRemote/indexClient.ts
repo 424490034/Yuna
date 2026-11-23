@@ -150,6 +150,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
         trustedKeys: this.trustedKeys,
         allowUnsignedIndex: this.allowUnsignedIndex,
         resolveHost: this.resolveHost,
+        now: this.now,
       });
       if (fetched.notModified) {
         if (!this.cache || this.cache.url !== source.url) {
@@ -267,6 +268,7 @@ export class MarketplaceIndexClient implements MarketplaceIndexProvider {
     this.cache = await readMarketplaceCache(this.cachePath, {
       trustedKeys: this.trustedKeys,
       allowUnsignedIndex: this.allowUnsignedIndex,
+      now: this.now(),
     });
   }
 

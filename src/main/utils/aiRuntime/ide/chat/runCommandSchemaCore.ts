@@ -30,6 +30,7 @@ export type RunCommandInputShape = {
 	command: z.ZodString;
 	timeout: z.ZodOptional<z.ZodNumber>;
 	cwd: z.ZodOptional<z.ZodString>;
+	notify: z.ZodOptional<z.ZodString>;
 };
 
 /** 生命周期模式的枚举取值 */
@@ -57,6 +58,7 @@ export type RunCommandInput = {
 	command: string;
 	timeout?: number;
 	cwd?: string;
+	notify?: string;
 	async?: boolean;
 	pty?: boolean;
 	name?: string;
@@ -85,6 +87,14 @@ export function buildRunCommandInputSchema(capabilities: RunCommandCapabilities)
 			.describe(
 				'Working directory inside the workspace (relative or absolute). ' +
 					'Use it instead of a leading `cd` in the command; a `cd` inside the command still applies on top of it.',
+			),
+		notify: z
+			.string()
+			.optional()
+			.describe(
+				'Regex for background output lines worth reporting while the command still runs. ' +
+					'Matching lines are delivered as system notices (batched); the command keeps running. ' +
+					'Use it for watches/servers (e.g. "ERROR|WARN|listening").',
 			),
 	};
 	const gated = shape as GatedShape;

@@ -4,7 +4,7 @@ export const DOWNLOAD_BRIDGE_PORTS = [17832, 17833, 17834, 17835, 17836] as cons
 /** 本地桥监听地址 */
 export const DOWNLOAD_BRIDGE_HOST = '127.0.0.1';
 
-/** WebSocket 子协议 */
+/** 旧版 WebSocket 子协议，仅用于识别并拒绝 */
 export const DOWNLOAD_BRIDGE_WS_PROTOCOL = 'yuna-download-bridge.v1';
 
 /** 配对码有效时长 */

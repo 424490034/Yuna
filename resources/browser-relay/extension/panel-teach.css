@@ -1,0 +1,70 @@
+/* info 侧边栏教学步骤与教程样式：沿用面板颜色令牌 */
+
+.relay-teach-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.relay-teach-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--relay-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.relay-teach-num {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--relay-bg-soft);
+  text-align: center;
+  line-height: 20px;
+  font-size: 11px;
+}
+
+.relay-teach-desc {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.relay-teach-remove {
+  flex: none;
+  border: 1px solid var(--relay-border);
+  border-radius: 6px;
+  background: var(--relay-bg);
+  color: var(--relay-fg-muted);
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.relay-tutorial {
+  margin: 8px 0 0;
+  padding: 8px;
+  border: 1px solid var(--relay-border);
+  border-radius: 8px;
+  background: var(--relay-bg);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.relay-tutorial[hidden] {
+  display: none;
+}
+
+.relay-empty {
+  color: var(--relay-fg-muted);
+  font-size: 12px;
+}

@@ -81,6 +81,12 @@ export type PairPhase =
   | 'expired'
   | 'failed';
 
+/** 配对客户端信息 */
+export interface PairClientInfo {
+  /** 客户端 User-Agent */
+  userAgent?: string;
+}
+
 /** 配对请求来源信息 */
 export interface PairRequestInfo {
   /** 浏览器类型 */
@@ -91,6 +97,8 @@ export interface PairRequestInfo {
   installationId: string;
   /** 扩展来源 */
   origin: string;
+  /** 客户端信息 */
+  client?: PairClientInfo;
   /** 请求时间 */
   requestedAt: number;
 }

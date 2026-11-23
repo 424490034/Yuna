@@ -43,4 +43,5 @@ declare module 'yauzl' {
   }
 
   export function fromBuffer(buffer: Buffer, options: Options, callback: (err: Error | null, zipfile?: ZipFile) => void): void;
+  export function open(path: string, options: Options, callback: (err: Error | null, zipfile?: ZipFile) => void): void;
 }

@@ -64,9 +64,10 @@ export const StatusPill = styled.span<{ $tone: DownloaderTone; $compact?: boolea
   width: fit-content;
   max-width: 100%;
   flex-shrink: 0;
-  border-radius: ${(props) => (props.$compact ? '4px' : '999px')};
-  padding: ${(props) => (props.$compact ? '2px 6px' : '2px 8px')};
-  font-size: ${DownloaderTheme.fontSize.tiny};
+  min-height: ${(props) => (props.$compact ? '22px' : '24px')};
+  border-radius: ${(props) => (props.$compact ? '5px' : '999px')};
+  padding: ${(props) => (props.$compact ? '3px 8px' : '3px 10px')};
+  font-size: ${DownloaderTheme.fontSize.small};
   line-height: 1.4;
   font-weight: ${(props) =>
     props.$compact
@@ -77,7 +78,7 @@ export const StatusPill = styled.span<{ $tone: DownloaderTone; $compact?: boolea
   text-overflow: ellipsis;
   ${(props) => toneStyles[props.$tone]}
 
-  body[data-theme='dark'] & {
+  .download-center-root[data-theme='dark'] & {
     filter: brightness(0.9) saturate(0.9);
   }
 `;
@@ -86,8 +87,8 @@ export const StatusPill = styled.span<{ $tone: DownloaderTone; $compact?: boolea
 export const Badge = styled.span<{ $variant?: 'outline' | 'secondary' }>`
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 10px;
   border-radius: 999px;
   font-size: ${DownloaderTheme.fontSize.tiny};
   font-weight: ${DownloaderTheme.fontWeight.medium};
@@ -102,7 +103,7 @@ export const Badge = styled.span<{ $variant?: 'outline' | 'secondary' }>`
 const ProgressTrack = styled.div`
   position: relative;
   width: 100%;
-  height: 4px;
+  height: 7px;
   border-radius: 999px;
   background: var(--dl-muted);
   overflow: hidden;
@@ -168,8 +169,8 @@ export const DownloaderProgress: React.FC<DownloaderProgressProps> = ({
 export const Alert = styled.div<{ $tone?: 'error' | 'warning' | 'info' }>`
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px 14px;
   border-radius: 8px;
   border: 1px solid
     ${(props) => {

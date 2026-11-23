@@ -1,8 +1,10 @@
 import {
+  buildTaskTrackerApplyList,
   buildTaskTrackerPlan,
   buildTaskTrackerRows,
   flattenAnnounceList,
   normalizeTaskTrackerList,
+  removeTaskTracker,
 } from '../taskTrackerPlan';
 
 describe('taskTrackerPlan', () => {
@@ -124,9 +126,96 @@ describe('taskTrackerPlan', () => {
     });
 
     expect(buildTaskTrackerRows(plan)).toEqual([
-      { url: 'udp://native.example:80/announce', role: 'original' },
-      { url: 'udp://blocked.example:80/announce', role: 'removed' },
-      { url: 'udp://global.example:80/announce', role: 'added' },
+      {
+        url: 'udp://native.example:80/announce',
+        role: 'original',
+        health: 'unknown',
+        enabled: true,
+      },
+      {
+        url: 'udp://blocked.example:80/announce',
+        role: 'removed',
+        health: 'unknown',
+        enabled: false,
+      },
+      {
+        url: 'udp://global.example:80/announce',
+        role: 'added',
+        health: 'unknown',
+        enabled: true,
+      },
     ]);
+  });
+
+  it('展示行合并健康状态', () => {
+    const plan = buildTaskTrackerPlan({
+      original: ['udp://native.example:80/announce'],
+      effective: ['udp://native.example:80/announce'],
+      globalEffective: [],
+      blacklist: [],
+      isPrivate: false,
+      privateKnown: true,
+      isActive: false,
+    });
+
+    const rows = buildTaskTrackerRows(plan, {
+      'udp://native.example:80/announce': { status: 'healthy' },
+    });
+
+    expect(rows[0].health).toBe('healthy');
+    expect(rows[0].enabled).toBe(true);
+  });
+
+  it('移除单条 Tracker 时合并重复项', () => {
+    expect(
+      removeTaskTracker(
+        [
+          'udp://a.example:80/announce',
+          'udp://b.example:80/announce',
+          ' udp://a.example:80/announce ',
+        ],
+        'udp://a.example:80/announce',
+      ),
+    ).toEqual(['udp://b.example:80/announce']);
+  });
+
+  it('按计划顺序生成编辑后的应用列表', () => {
+    const plan = buildTaskTrackerPlan({
+      original: ['udp://native.example:80/announce'],
+      effective: ['udp://native.example:80/announce'],
+      globalEffective: [
+        'udp://global-a.example:80/announce',
+        'udp://global-b.example:80/announce',
+      ],
+      blacklist: [],
+      isPrivate: false,
+      privateKnown: true,
+      isActive: false,
+    });
+
+    expect(
+      buildTaskTrackerApplyList(plan, [
+        'udp://global-a.example:80/announce',
+      ]),
+    ).toEqual([
+      'udp://native.example:80/announce',
+      'udp://global-b.example:80/announce',
+    ]);
+  });
+
+  it('全部移除后返回空应用列表', () => {
+    const plan = buildTaskTrackerPlan({
+      original: ['udp://native.example:80/announce'],
+      effective: ['udp://native.example:80/announce'],
+      globalEffective: [],
+      blacklist: [],
+      isPrivate: false,
+      privateKnown: true,
+      isActive: false,
+    });
+
+    expect(
+      buildTaskTrackerApplyList(plan, ['udp://native.example:80/announce']),
+    ).toEqual([]);
   });
 });

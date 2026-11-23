@@ -1,3 +1,5 @@
+import type { TrackerHealthStatus } from './types';
+
 /** 任务 Tracker 行角色 */
 export type TaskTrackerRowRole =
   | 'original'
@@ -12,7 +14,17 @@ export interface TaskTrackerRow {
   url: string;
   /** 行角色 */
   role: TaskTrackerRowRole;
+  /** 健康状态 */
+  health: TrackerHealthStatus;
+  /** 是否纳入应用列表 */
+  enabled: boolean;
 }
+
+/** Tracker 健康状态查询表 */
+export type TaskTrackerHealthLookup = Record<
+  string,
+  { status: TrackerHealthStatus }
+>;
 
 /** 任务 Tracker 计划输入 */
 export interface TaskTrackerPlanInput {
@@ -165,23 +177,67 @@ export const buildTaskTrackerPlan = (
  * 构建展示行
  * 同一 Tracker 按原始、移除、新增、保留、排除的优先级归类
  * @param plan 任务级计划
+ * @param healthMap Tracker 健康状态查询表
  * @returns 展示行列表
  */
 export const buildTaskTrackerRows = (
   plan: TaskTrackerPlan,
+  healthMap?: TaskTrackerHealthLookup,
 ): TaskTrackerRow[] => {
   const rows: TaskTrackerRow[] = [];
-  const push = (url: string, role: TaskTrackerRowRole) => {
+  const push = (
+    url: string,
+    role: TaskTrackerRowRole,
+    enabled: boolean,
+  ) => {
     if (!rows.some((row) => row.url === url)) {
-      rows.push({ url, role });
+      rows.push({
+        url,
+        role,
+        health: healthMap?.[url]?.status ?? 'unknown',
+        enabled,
+      });
     }
   };
 
-  plan.original.forEach((url) => push(url, 'original'));
-  plan.removed.forEach((url) => push(url, 'removed'));
-  plan.added.forEach((url) => push(url, 'added'));
-  plan.retained.forEach((url) => push(url, 'retained'));
-  plan.excluded.forEach((url) => push(url, 'excluded'));
+  plan.original.forEach((url) => push(url, 'original', true));
+  plan.removed.forEach((url) => push(url, 'removed', false));
+  plan.added.forEach((url) => push(url, 'added', true));
+  plan.retained.forEach((url) => push(url, 'retained', true));
+  plan.excluded.forEach((url) => push(url, 'excluded', false));
 
   return rows;
 };
+
+/**
+ * 从 Tracker 列表移除指定地址
+ * 同名地址的重复项一并移除，剩余项保持原顺序
+ * @param list Tracker 列表
+ * @param url 待移除地址
+ * @returns 移除后的列表
+ */
+export const removeTaskTracker = (
+  list: readonly string[],
+  url: string,
+): string[] => {
+  const target = toTracker(url);
+  return normalizeTaskTrackerList(
+    list.filter((item) => toTracker(item) !== target),
+  );
+};
+
+/**
+ * 计算编辑后的应用列表
+ * 以计划目标列表为基准剔除用户移除的地址，保持顺序并去重
+ * @param plan 任务级计划
+ * @param removed 用户移除的地址
+ * @returns 应用列表
+ */
+export const buildTaskTrackerApplyList = (
+  plan: TaskTrackerPlan,
+  removed: readonly string[],
+): string[] =>
+  removed.reduce(
+    (list, url) => removeTaskTracker(list, url),
+    normalizeTaskTrackerList(plan.nextTrackers),
+  );

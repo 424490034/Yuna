@@ -6,6 +6,7 @@ import type {
   DesktopCapabilities,
   DesktopPermissionStatus,
   DesktopPlatform,
+  DesktopSkippedFeature,
 } from './types';
 
 /** 去重提示 */
@@ -19,6 +20,8 @@ export interface UnsupportedDetail {
   reason?: string;
   /** 可操作提示 */
   hint?: string;
+  /** 明确跳过的能力项 */
+  skipped?: DesktopSkippedFeature[];
 }
 
 /** 构造不支持平台的能力结果 */
@@ -46,6 +49,12 @@ export function unsupportedCapabilities(
     hints: [
       detail.hint ?? `当前平台 ${platform} 未接入桌面后端；相关能力不会降级为可用。`,
     ],
+    skipped: detail.skipped ?? [
+      {
+        feature: 'desktop',
+        reason: detail.reason ?? `当前平台 ${platform} 未接入桌面后端`,
+      },
+    ],
     probedAt,
   };
 }
@@ -53,7 +62,7 @@ export function unsupportedCapabilities(
 /** 只读平台能力输入 */
 export interface ReadOnlyCapabilitiesInput {
   /** 后端种类 */
-  backend: 'macos' | 'linux';
+  backend: 'macos' | 'linux' | 'wayland';
   /** 平台标识 */
   platform: DesktopPlatform;
   /** 截图权限 */
@@ -66,6 +75,10 @@ export interface ReadOnlyCapabilitiesInput {
   displayCount: number;
   /** 记忆提示 */
   hints: string[];
+  /** 明确跳过的能力项 */
+  skipped?: DesktopSkippedFeature[];
+  /** 是否已接入输入注入后端 */
+  inputImplemented?: boolean;
   /** 探测时间 */
   now?: Date;
 }
@@ -85,13 +98,21 @@ export function buildReadOnlyCapabilities(
     controlPolicy: {
       approvalKey: 'computer.control',
       defaultDecision: 'always-ask',
-      inputActionsImplemented: false,
+      inputActionsImplemented: input.inputImplemented === true,
       interactiveSession: false,
       controlAllowed: false,
       refusalReason:
-        '当前平台仅提供只读桌面探测：输入注入后端未接入，默认拒绝桌面控制。',
+        input.inputImplemented === true
+          ? '输入注入已接入，但仍需交互式会话与逐次审批后才能执行。'
+          : '当前平台仅提供只读桌面探测：输入注入后端未接入，默认拒绝桌面控制。',
     },
     hints: uniqueHints(input.hints),
+    skipped: input.skipped ?? [
+      {
+        feature: 'input',
+        reason: '输入注入后端未接入，仅提供只读桌面探测',
+      },
+    ],
     probedAt: (input.now ?? new Date()).toISOString(),
   };
 }

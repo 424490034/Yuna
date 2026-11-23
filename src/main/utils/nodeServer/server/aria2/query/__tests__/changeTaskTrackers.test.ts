@@ -49,6 +49,18 @@ describe('changeTaskTrackers', () => {
     (Aria2Application.trackerService?.getList as jest.Mock).mockResolvedValue({
       effective: ['udp://global.example:80/announce'],
       blacklist: ['udp://blocked.example:80/announce'],
+      healthMap: {
+        'udp://global.example:80/announce': {
+          url: 'udp://global.example:80/announce',
+          protocol: 'udp',
+          status: 'healthy',
+          lastProbeMs: 20,
+          lastProbeAt: 1,
+          successCount: 1,
+          failCount: 0,
+          successRate: 1,
+        },
+      },
     });
     (getClient().fetchTaskItem as jest.Mock).mockResolvedValue({
       status: 'active',
@@ -83,6 +95,9 @@ describe('changeTaskTrackers', () => {
       'udp://native.example:80/announce',
       'udp://global.example:80/announce',
     ]);
+    expect(result.healthMap?.['udp://global.example:80/announce'].status).toBe(
+      'healthy',
+    );
     expect(getClient().changeOption).not.toHaveBeenCalled();
   });
 
@@ -134,6 +149,38 @@ describe('changeTaskTrackers', () => {
         'bt-tracker':
           'udp://a.example:80/announce,udp://b.example:80/announce',
       },
+    });
+  });
+
+  it('写入模式只写入编辑后的列表', async () => {
+    (getClient().changeOption as jest.Mock).mockResolvedValue('OK');
+
+    const result = await changeTaskTrackers(
+      request({
+        gid: 'gid-1',
+        trackers: ['udp://b.example:80/announce'],
+        mode: 'write',
+      }),
+    );
+
+    expect(result.trackers).toEqual(['udp://b.example:80/announce']);
+    expect(getClient().changeOption).toHaveBeenCalledWith({
+      gid: 'gid-1',
+      options: { 'bt-tracker': 'udp://b.example:80/announce' },
+    });
+  });
+
+  it('写入空列表时清空任务 Tracker', async () => {
+    (getClient().changeOption as jest.Mock).mockResolvedValue('OK');
+
+    const result = await changeTaskTrackers(
+      request({ gid: 'gid-1', trackers: [], mode: 'write' }),
+    );
+
+    expect(result.trackers).toEqual([]);
+    expect(getClient().changeOption).toHaveBeenCalledWith({
+      gid: 'gid-1',
+      options: { 'bt-tracker': '' },
     });
   });
 });

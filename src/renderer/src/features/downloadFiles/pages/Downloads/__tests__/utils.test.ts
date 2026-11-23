@@ -69,6 +69,14 @@ describe('下载列表工具函数', () => {
     expect(task.statusText).toBe('错误');
   });
 
+  it('已移除任务即使带错误码也保持移除状态', () => {
+    const task = toTaskView(
+      createTask({ status: 'removed', errorCode: '31' }),
+    );
+    expect(task.status).toBe('removed');
+    expect(task.statusText).toBe('已移除');
+  });
+
   it('错误任务附带分类与修复建议', () => {
     const auth = toTaskView(
       createTask({

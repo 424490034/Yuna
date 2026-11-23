@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yuna 浏览器中继</title>
+    <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="panel-composer.css" />
+    <link rel="stylesheet" href="panel-teach.css" />
+  </head>
+  <body>
+    <main class="relay-panel">
+      <header class="relay-header">
+        <div>
+          <h1 class="relay-title">Yuna 侧边栏</h1>
+          <p class="relay-subtitle">驱动当前浏览器并记录操作</p>
+        </div>
+        <span id="relay-dot" class="relay-dot" aria-hidden="true"></span>
+      </header>
+
+      <section class="relay-card" aria-labelledby="relay-session-title">
+        <div class="relay-session-head">
+          <h2 id="relay-session-title" class="relay-card-title">会话</h2>
+          <button id="relay-new-session" type="button" class="relay-button">新建会话</button>
+        </div>
+        <div class="relay-session-tools">
+          <select id="relay-session-select" class="relay-select" aria-label="选择会话"></select>
+          <button id="relay-model-button" type="button" class="relay-button">选择模型</button>
+        </div>
+        <div id="relay-model-menu" class="relay-menu" hidden>
+          <input id="relay-model-search" class="relay-input" type="search" placeholder="搜索模型" />
+          <div id="relay-model-list" class="relay-menu-list"></div>
+        </div>
+        <p id="relay-session-meta" class="relay-status">尚未连接</p>
+      </section>
+
+      <section class="relay-card relay-transcript-card" aria-labelledby="relay-transcript-title">
+        <h2 id="relay-transcript-title" class="relay-card-title">对话记录</h2>
+        <ol id="relay-transcript" class="relay-transcript"></ol>
+      </section>
+
+      <section class="relay-card" aria-labelledby="relay-composer-title">
+        <h2 id="relay-composer-title" class="relay-card-title">输入</h2>
+        <textarea
+          id="relay-composer"
+          class="relay-textarea"
+          rows="3"
+          placeholder="输入提示词，或使用 /tabs、/capture、/teach、/new、/help"
+        ></textarea>
+        <div id="relay-chips" class="relay-chips"></div>
+        <div class="relay-actions">
+          <button id="relay-add-tab" type="button" class="relay-button">添加当前标签</button>
+          <button id="relay-capture" type="button" class="relay-button">截取当前标签</button>
+          <button id="relay-send" type="button" class="relay-button relay-button-primary">发送</button>
+        </div>
+      </section>
+
+      <section class="relay-card" aria-labelledby="relay-teach-title">
+        <div class="relay-session-head">
+          <h2 id="relay-teach-title" class="relay-card-title">教学录制</h2>
+          <span id="relay-teach-state" class="relay-status">未开始</span>
+        </div>
+        <div class="relay-actions">
+          <button id="relay-teach-start" type="button" class="relay-button">开始录制</button>
+          <button id="relay-teach-stop" type="button" class="relay-button">停止并生成</button>
+        </div>
+        <ol id="relay-teach-steps" class="relay-teach-steps"></ol>
+        <pre id="relay-tutorial" class="relay-tutorial" hidden></pre>
+      </section>
+
+      <section class="relay-card" aria-labelledby="relay-tabs-title">
+        <h2 id="relay-tabs-title" class="relay-card-title">打开的标签</h2>
+        <ul id="relay-tabs" class="relay-tabs"></ul>
+      </section>
+
+      <section id="relay-capture-card" class="relay-card relay-capture-card" hidden>
+        <h2 class="relay-card-title">最近截图</h2>
+        <img id="relay-capture-image" class="relay-capture-image" alt="当前标签截图" />
+        <p id="relay-capture-meta" class="relay-status"></p>
+      </section>
+
+      <p id="relay-error" class="relay-error" role="alert" hidden></p>
+    </main>
+    <script src="worker/protocol.js"></script>
+    <script src="panel/model-picker.js"></script>
+    <script src="panel/composer.js"></script>
+    <script src="panel/transcript.js"></script>
+    <script src="panel/session-core.js"></script>
+    <script src="panel/session.js"></script>
+    <script src="teach/tutorial.js"></script>
+    <script src="panel/view-transcript.js"></script>
+    <script src="panel/view.js"></script>
+    <script src="panel/actions.js"></script>
+    <script src="panel.js"></script>
+  </body>
+</html>

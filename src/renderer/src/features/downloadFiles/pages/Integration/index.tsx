@@ -2,6 +2,7 @@ import React from 'react';
 import { useDownloadCenterNav } from '../../providers/useDownloadCenterNav';
 import { IntegrationView } from './components/IntegrationView';
 import { useCliIntegration } from './hooks/useCliIntegration';
+import { useDesktopIntegration } from './hooks/useDesktopIntegration';
 import { useIntegrationController } from './hooks/useIntegrationController';
 import { useNativeHost } from './hooks/useNativeHost';
 
@@ -14,6 +15,10 @@ export const IntegrationPage: React.FC = () => {
   const controller = useIntegrationController();
   const cliIntegration = useCliIntegration();
   const nativeHost = useNativeHost(controller.clients);
+  const desktopIntegration = useDesktopIntegration(
+    nativeHost.ids,
+    nativeHost.refresh,
+  );
 
   return (
     <IntegrationView
@@ -61,6 +66,14 @@ export const IntegrationPage: React.FC = () => {
       onInstallNativeHost={nativeHost.install}
       onUninstallNativeHost={nativeHost.uninstall}
       onNativeHostIdChange={nativeHost.setBrowserIds}
+      desktopIntegration={desktopIntegration.status}
+      desktopIntegrationLoading={desktopIntegration.loading}
+      desktopIntegrationInstallLoading={desktopIntegration.installLoading}
+      desktopIntegrationUninstallLoading={desktopIntegration.uninstallLoading}
+      desktopIntegrationMessage={desktopIntegration.message}
+      onRefreshDesktopIntegration={desktopIntegration.refresh}
+      onInstallDesktopIntegration={desktopIntegration.install}
+      onUninstallDesktopIntegration={desktopIntegration.uninstall}
     />
   );
 };

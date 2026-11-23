@@ -6,6 +6,7 @@ import {
   type DashboardTileId,
 } from '../constants';
 import { useDashboardLayoutState } from '../hooks/useDashboardLayoutState';
+import { buildPresetLayout } from '../presets';
 
 describe('useDashboardLayoutState', () => {
   beforeEach(() => {
@@ -43,6 +44,40 @@ describe('useDashboardLayoutState', () => {
     });
     expect(result.current.hidden).toEqual([]);
     expect(result.current.activePreset).toBe('all');
+  });
+
+  it('迁移旧布局时提升活动磁贴高度', () => {
+    Storage.set(DASHBOARD_LAYOUT_KEY, [
+      { i: 'engine', x: 0, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'speedLimit', x: 1, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'speedDown', x: 2, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'speedUp', x: 3, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'active', x: 0, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
+      { i: 'transfer', x: 2, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
+      { i: 'activity', x: 0, y: 2, w: 2, h: 1, minW: 1, minH: 1 },
+      { i: 'tasks', x: 2, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'nat', x: 3, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
+    ]);
+
+    const { result } = renderHook(() => useDashboardLayoutState());
+    const find = (id: DashboardTileId) =>
+      result.current.layout.find((item) => item.i === id);
+
+    expect(find('activity')).toMatchObject({ x: 0, y: 2, w: 2, h: 2 });
+    expect(find('tasks')).toMatchObject({ x: 2, y: 2, w: 1, h: 1 });
+    expect(find('nat')).toMatchObject({ x: 3, y: 2, w: 1, h: 1 });
+  });
+
+  it('旧紧凑布局存在冲突时保持活动磁贴高度', () => {
+    Storage.set(DASHBOARD_LAYOUT_KEY, buildPresetLayout('compact'));
+
+    const { result } = renderHook(() => useDashboardLayoutState());
+    const activity = result.current.layout.find(
+      (item) => item.i === 'activity',
+    );
+
+    expect(activity?.h).toBe(1);
+    expect(result.current.activePreset).toBe('compact');
   });
 
   it('阻止移除最后一个可见磁贴', () => {

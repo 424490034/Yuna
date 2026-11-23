@@ -20,7 +20,7 @@ interface FakeWindowInstance {
 function createFakeWindow(): FakeWindowInstance {
   const win: FakeWindowInstance = {
     id: instances.length + 1,
-    loadURL: jest.fn(),
+    loadURL: jest.fn(() => Promise.resolve()),
     showInactive: jest.fn(),
     isDestroyed: jest.fn(() => false),
     setPosition: jest.fn(),
@@ -54,9 +54,23 @@ jest.mock('electron', () => ({
   },
 }));
 
-jest.mock('../logger', () => ({
-  dynamicLogCreate: () => ({ warn: jest.fn() }),
-}));
+jest.mock('../logger', () => {
+  const warn = jest.fn();
+  return {
+    dynamicLogCreate: () => ({ warn }),
+    __warn: warn,
+  };
+});
+
+/** 通知日志告警桩 */
+const mockLoggerWarn = (
+  jest.requireMock('../logger') as { __warn: jest.Mock }
+).__warn;
+
+/** Electron 模块桩 */
+const electronMock = jest.requireMock('electron') as {
+  BrowserWindow: jest.Mock;
+};
 
 jest.mock('../../config/config', () => ({ RESOURCES_PATH_ICON: 'icon.png' }));
 
@@ -76,6 +90,8 @@ function emitWindowEvent(
 beforeEach(() => {
   __resetNotificationWindowsForTest();
   instances.length = 0;
+  mockLoggerWarn.mockClear();
+  electronMock.BrowserWindow.mockImplementation(() => createFakeWindow());
   jest.useFakeTimers();
 });
 
@@ -162,6 +178,57 @@ describe('winNotification 通知窗行为', () => {
     // info 手动触发 t0 的 closed（模拟窗口销毁完成）
     emitWindowEvent(instances[0], 'closed');
     expect(instances[1].setPosition).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 通知窗失败降级：创建/展示/加载失败均记录日志且不向外抛出 */
+describe('winNotification 失败降级', () => {
+  it('窗口创建失败时记录告警且不向外抛出', () => {
+    electronMock.BrowserWindow.mockImplementationOnce(() => {
+      throw new Error('no window');
+    });
+
+    expect(() => winNotification({ title: 'a', body: 'b' })).not.toThrow();
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      '[winNotification] 通知窗展示失败',
+      expect.any(Error),
+    );
+    expect(instances).toHaveLength(0);
+  });
+
+  it('窗口初始化失败时销毁已创建窗口并记录告警', () => {
+    electronMock.BrowserWindow.mockImplementationOnce(() => {
+      const win = createFakeWindow();
+      win.showInactive.mockImplementationOnce(() => {
+        throw new Error('show failed');
+      });
+      return win;
+    });
+
+    expect(() => winNotification({ title: 'a', body: 'b' })).not.toThrow();
+    expect(instances[0].destroy).toHaveBeenCalledTimes(1);
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      '[winNotification] 通知窗初始化失败',
+      expect.any(Error),
+    );
+  });
+
+  it('通知页面加载失败时记录告警且不向外抛出', async () => {
+    electronMock.BrowserWindow.mockImplementationOnce(() => {
+      const win = createFakeWindow();
+      win.loadURL.mockImplementationOnce(() =>
+        Promise.reject(new Error('load failed')),
+      );
+      return win;
+    });
+
+    expect(() => winNotification({ title: 'a', body: 'b' })).not.toThrow();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      '[winNotification] 通知页加载失败',
+      expect.any(Error),
+    );
   });
 });
 

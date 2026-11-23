@@ -11,6 +11,10 @@
  */
 
 import {
+  classifyProviderFailure,
+  type ProviderFailureKind,
+} from '../session/providerRefusalCore';
+import {
   matchEnvironmentClue,
   QUOTA_PATTERN,
   RATE_LIMIT_PATTERN,
@@ -36,6 +40,10 @@ export interface FailureAttribution {
   retryable: boolean;
   /** 置信度（0~1） */
   confidence: number;
+  /** provider 失败大类（仅模型维度给出） */
+  providerFailureKind?: ProviderFailureKind;
+  /** 是否为内容安全拒绝（仅真实拒绝为 true） */
+  refusal?: boolean;
 }
 
 /** 归因输入 */
@@ -54,6 +62,12 @@ export interface FailureAttributionInput {
   quotaExceeded?: boolean;
   /** 运行环境线索（路径不存在 / 权限 / 超时等） */
   environmentHints?: string[];
+  /** 结束原因（stop/error/aborted 等） */
+  stopReason?: string;
+  /** 结束明细类型（refusal/sensitive 等） */
+  stopType?: string;
+  /** provider 给出的拒答分类 */
+  refusalCategory?: string;
 }
 
 /** 模型类失败的细分结论 */
@@ -209,7 +223,42 @@ export function attributeFailure(input: FailureAttributionInput): FailureAttribu
       confidence: 0.75,
     };
   }
-  // 模型维度：状态码、超时、额度、限流等信号
+  // 模型维度：先做 provider 统一分类，内容拒绝必须显式命中且有独立归因
+  const providerFailure = classifyProviderFailure({
+    message: rawMessage,
+    ...(code ? { code } : {}),
+    ...(typeof input.status === 'number' ? { status: input.status } : {}),
+    ...(input.stopReason ? { stopReason: input.stopReason } : {}),
+    ...(input.stopType ? { stopType: input.stopType } : {}),
+    ...(input.refusalCategory ? { category: input.refusalCategory } : {}),
+    ...(input.quotaExceeded === true ? { quotaExceeded: true } : {}),
+  });
+  if (providerFailure.kind === 'content_refusal') {
+    return {
+      dimension: 'model',
+      label: 'model.content-refusal',
+      message: providerFailure.message,
+      suggestions: [...providerFailure.suggestions],
+      retryable: false,
+      confidence: providerFailure.confidence,
+      providerFailureKind: providerFailure.kind,
+      refusal: true,
+    };
+  }
+  // 余额/额度不足统一归入既有额度标签，避免只靠文案正则漏判余额类文案
+  if (providerFailure.kind === 'insufficient_balance') {
+    return {
+      dimension: 'model',
+      label: 'model.quota-exceeded',
+      message: '模型额度不足，请求被服务端拒绝',
+      suggestions: ['改用额度更充足或更小规格的模型，或等待额度恢复后再试'],
+      retryable: false,
+      confidence: providerFailure.confidence,
+      providerFailureKind: providerFailure.kind,
+      refusal: false,
+    };
+  }
+  // 其余模型失败沿用既有文案与标签，仅补充统一分类结果
   const verdict = resolveModelVerdict(input, rawMessage);
   return {
     dimension: 'model',
@@ -218,6 +267,8 @@ export function attributeFailure(input: FailureAttributionInput): FailureAttribu
     suggestions: verdict.suggestions,
     retryable: verdict.retryable,
     confidence: verdict.confidence,
+    providerFailureKind: providerFailure.kind,
+    refusal: false,
   };
 }
 

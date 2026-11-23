@@ -155,7 +155,7 @@ export class SqliteNotificationRepository implements NotificationRepository {
           `INSERT INTO headless_notification
             (sourceKey, category, severity, title, body, gid, isRead, silent,
              createTime)
-           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.sourceKey,
@@ -164,6 +164,7 @@ export class SqliteNotificationRepository implements NotificationRepository {
           input.title,
           input.body,
           input.gid,
+          input.isRead ? 1 : 0,
           input.silent ? 1 : 0,
           input.createTime,
         );

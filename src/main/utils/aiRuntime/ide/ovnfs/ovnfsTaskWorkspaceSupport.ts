@@ -5,7 +5,9 @@
  * 多个后端共享的纯逻辑，避免准备与清理模块重复。
  */
 import path from 'node:path';
+import { createGitWorktreeBackend } from '../worktree/gitBackend';
 import { createGitWorktreeRunner } from '../worktree/gitWorktreeIsolation';
+import { resolveWorktreeBaseDir } from '../worktree/worktreeCleanup';
 import {
   normalizeOvnfsPolicy,
   type OvnfsIsolationBackend,
@@ -57,7 +59,10 @@ export function buildSelectionFields(selection: OvnfsWorkspaceBackendSelection):
  * @returns 工作树适配器
  */
 export function createDefaultWorktreeAdapter(mainRoot: string): OvnfsTaskWorktreeAdapter {
-  const runner = createGitWorktreeRunner({ mainRoot });
+  // 任务隔离目录与后端保持一致，收尾由同一后端执行
+  const baseDir = resolveWorktreeBaseDir(mainRoot);
+  const backend = createGitWorktreeBackend({ baseDir });
+  const runner = createGitWorktreeRunner({ mainRoot, baseDir, backend });
   return {
     prepare: (request) => runner.prepare(request.taskId),
     cleanup: (request) =>

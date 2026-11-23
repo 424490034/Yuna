@@ -1,6 +1,18 @@
 /* eslint-disable no-console */
-import { Menu, Tray, BrowserWindow, app } from 'electron';
+import { Menu, Tray, BrowserWindow, app, nativeTheme } from 'electron';
 import { isDevelopment, prod_main } from '../../config/config';
+import {
+  getAppSettingsSnapshot,
+  getOpenAtLogin,
+  toggleOpenAtLogin,
+} from '../appSettings/runtime';
+import type { TrayTheme } from '../appSettings/config';
+import {
+  getTraySpeedText,
+  registerTraySpeedSink,
+} from './status';
+
+export { setTraySpeedText } from './status';
 import { ElectronControlModel } from '../nodeServer/store/electron/control';
 import { ElectronControlKey } from '../nodeServer/types/electron/control';
 import {
@@ -31,6 +43,47 @@ import { sendTrayCommand } from '../routerWin/ide/yunaAppTray';
 let tray: Tray | null = null,
   globalMainWindow: BrowserWindow | null = null;
 
+// info 托盘主题与系统主题监听
+let trayTheme: TrayTheme = 'auto';
+let trayThemeListener: (() => void) | null = null;
+
+// info 解析托盘图标路径
+const resolveTrayIconPath = (
+  assetsPath: string,
+  theme: TrayTheme,
+): string => {
+  const useLightIcon =
+    theme === 'dark' || (theme === 'auto' && nativeTheme.shouldUseDarkColors);
+  if (useLightIcon) {
+    return `${assetsPath}/icon_white.png`;
+  }
+  return process.platform === 'win32'
+    ? `${assetsPath}/icon.ico`
+    : `${assetsPath}/icon.png`;
+};
+
+// info 应用托盘主题
+export const applyTrayTheme = (
+  theme: TrayTheme,
+  assetsPath: string = RESOURCES_PATH,
+) => {
+  trayTheme = theme;
+  if (tray && !tray.isDestroyed()) {
+    tray.setImage(resolveTrayIconPath(assetsPath, theme));
+  }
+};
+
+// info 应用托盘速度文本
+const applyTraySpeedText = (text: string) => {
+  if (!tray || tray.isDestroyed()) {
+    return;
+  }
+  tray.setToolTip(text ? `下载速度 ${text}` : '乐享下载');
+  if (process.platform === 'darwin') {
+    tray.setTitle(text ? ` ${text}` : '');
+  }
+};
+
 // info 完整菜单重试次数上限
 const TRAY_RETRY_MAX = 3;
 // info 重试延迟基数（毫秒），按 2s/4s/8s 递增
@@ -59,20 +112,10 @@ const buildMenuParts = (
   const autoStart = {
     type: 'checkbox',
     label: ' 开机启动 ',
-    checked: app.getLoginItemSettings().openAtLogin,
+    checked: getOpenAtLogin(),
     click: function () {
-      if (!app.isPackaged) {
-        app.setLoginItemSettings({
-          openAtLogin: !app.getLoginItemSettings().openAtLogin,
-          path: (process as unknown as NodeJS.Process).execPath,
-          args: ['--openAsHidden'],
-        });
-      } else {
-        app.setLoginItemSettings({
-          openAtLogin: !app.getLoginItemSettings().openAtLogin,
-          args: ['--openAsHidden'],
-        });
-      }
+      // info 统一走应用设置运行时，保证菜单与设置页状态一致
+      toggleOpenAtLogin();
     },
   };
 
@@ -330,12 +373,26 @@ export const handleRegisterTray = async ({
     tray.destroy();
   }
   globalMainWindow = mainWindow;
-  // Windows 使用 ico 格式图标，其他平台使用 png 格式
-  const trayIconPath =
-    process.platform === 'win32'
-      ? `${assetsPath}/icon.ico`
-      : `${assetsPath}/icon.png`;
+  // info 按配置解析托盘主题，自动模式跟随系统
+  trayTheme = getAppSettingsSnapshot().trayTheme;
+  const trayIconPath = resolveTrayIconPath(assetsPath, trayTheme);
   tray = new Tray(trayIconPath);
+  registerTraySpeedSink(applyTraySpeedText);
+  applyTraySpeedText(getTraySpeedText());
+
+  // info 监听系统主题变化，仅自动模式刷新图标
+  if (trayThemeListener) {
+    nativeTheme.removeListener('updated', trayThemeListener);
+  }
+  trayThemeListener = () => {
+    if (trayTheme !== 'auto') {
+      return;
+    }
+    if (tray && !tray.isDestroyed()) {
+      tray.setImage(resolveTrayIconPath(assetsPath, trayTheme));
+    }
+  };
+  nativeTheme.on('updated', trayThemeListener);
   tray.on('click', () => {
     if (mainWindow.isVisible()) {
       clearThumbarMenus();
@@ -375,7 +432,6 @@ export const handleRegisterTray = async ({
           ]
     ) as Array<Electron.MenuItemConstructorOptions | Electron.MenuItem>,
   );
-  tray.setToolTip('Yuna');
   tray.setContextMenu(fallbackMenu);
   // info 兜底菜单同步应用为应用菜单，与原逻辑保持一致（完整菜单加载成功后覆盖）
   Menu.setApplicationMenu(fallbackMenu);
@@ -397,8 +453,13 @@ export async function refreshTrayRegister(isBasics = false) {
 }
 
 export async function destroyTray() {
-  // info 托盘销毁后使旧的重试任务失效
+  // info 递增代际，使托管重试任务失效
   trayGeneration += 1;
+  registerTraySpeedSink(null);
+  if (trayThemeListener) {
+    nativeTheme.removeListener('updated', trayThemeListener);
+    trayThemeListener = null;
+  }
   if (tray) {
     tray.destroy();
     tray = null;

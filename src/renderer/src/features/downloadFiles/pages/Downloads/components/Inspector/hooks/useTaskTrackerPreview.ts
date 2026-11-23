@@ -12,6 +12,7 @@ import type {
   TaskTrackerRow,
 } from '../../../../../../../../../main/utils/aria2/tracker/taskTrackerPlan';
 import { normalizeTaskTrackerError } from '../../../../../../../../../main/utils/aria2/tracker/taskTrackerApply';
+import type { TrackerHealth } from '../../../../../../../../../main/utils/aria2/tracker/types';
 import { getTrackerReadOnlyReason } from '../utils/tracker';
 
 /** Tracker 预览参数 */
@@ -32,6 +33,8 @@ export interface UseTaskTrackerPreviewResult {
   loadingPlan: boolean;
   /** 展示行 */
   rows: TaskTrackerRow[];
+  /** Tracker 健康记录 */
+  healthMap: Record<string, TrackerHealth>;
   /** 是否可编辑 */
   editable: boolean;
   /** 只读原因 */
@@ -57,6 +60,7 @@ export const useTaskTrackerPreview = ({
 }: UseTaskTrackerPreviewParams): UseTaskTrackerPreviewResult => {
   const [, changeTrackers] = useChangeTaskTrackers();
   const [plan, setPlan] = useState<TaskTrackerPlan | null>(null);
+  const [healthMap, setHealthMap] = useState<Record<string, TrackerHealth>>({});
   const [planError, setPlanError] = useState('');
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -73,6 +77,7 @@ export const useTaskTrackerPreview = ({
     let disposed = false;
     if (!editable) {
       setPlan(null);
+      setHealthMap({});
       setPlanError('');
       setLoadingPlan(false);
       return () => {
@@ -94,6 +99,7 @@ export const useTaskTrackerPreview = ({
           return;
         }
         setPlan(next);
+        setHealthMap(response.data?.healthMap ?? {});
       })
       .catch((error: unknown) => {
         if (!disposed) {
@@ -113,12 +119,17 @@ export const useTaskTrackerPreview = ({
   // 展示行，计划不可用时回退到种子原始 announceList
   const rows = useMemo<TaskTrackerRow[]>(() => {
     if (plan) {
-      return buildTaskTrackerRows(plan);
+      return buildTaskTrackerRows(plan, healthMap);
     }
     return flattenAnnounceList(status?.bittorrent?.announceList).map(
-      (url) => ({ url, role: 'original' }),
+      (url) => ({
+        url,
+        role: 'original' as const,
+        health: healthMap[url]?.status ?? 'unknown',
+        enabled: true,
+      }),
     );
-  }, [plan, status?.bittorrent?.announceList]);
+  }, [healthMap, plan, status?.bittorrent?.announceList]);
 
   // 刷新计划
   const refreshPlan = useCallback(() => {
@@ -141,6 +152,7 @@ export const useTaskTrackerPreview = ({
     planError,
     loadingPlan,
     rows,
+    healthMap,
     editable,
     readOnlyReason,
     hasChanges: (plan?.driftCount ?? 0) > 0,

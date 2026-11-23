@@ -25,6 +25,7 @@ import {
   withBtOutputAdmission,
 } from '../../main/utils/aria2/task/btOutputReservation';
 import type {
+  AddTorrentBufferInput,
   AddTorrentInput,
   AddTorrentResult,
   BtDuplicatePolicy,
@@ -239,20 +240,42 @@ const toAddError = (error: unknown): HttpError => {
 };
 
 /**
- * 添加种子任务
+ * 解析种子输出名称，禁止路径穿越
+ * @param metadataName 种子元数据名称
+ * @param requestedName 用户指定名称
+ * @param multiFile 是否多文件任务
+ * @returns 安全名称
+ */
+const resolveOutputName = (
+  metadataName: string,
+  requestedName: string | undefined,
+  multiFile: boolean,
+): string => {
+  if (!requestedName) {
+    return normalizeTorrentName(metadataName);
+  }
+  if (multiFile) {
+    throw new HttpError(
+      400,
+      'INVALID_TORRENT_NAME',
+      '多文件种子不支持自定义名称',
+    );
+  }
+  return normalizeTorrentName(requestedName);
+};
+
+/**
+ * 基于已校验的 base64 添加种子任务
  * @param deps 依赖
  * @param input 添加参数
+ * @param base64 种子 base64
  * @returns 添加结果
  */
-export const addTorrentTask = async (
+const addTorrentFromBase64 = async (
   deps: AddTorrentTaskDeps,
-  input: AddTorrentInput,
+  input: Omit<AddTorrentInput, 'torrent' | 'name'> & { name?: string },
+  base64: string,
 ): Promise<AddTorrentResult> => {
-  const base64 = readBase64Payload(input.torrent, {
-    field: 'torrent',
-    maxBytes: MAX_TORRENT_BYTES,
-  });
-
   let metadata;
   try {
     metadata = parseTorrentMetadata(base64);
@@ -260,7 +283,8 @@ export const addTorrentTask = async (
     const message = error instanceof Error ? error.message : '无效的种子文件';
     throw new HttpError(400, 'INVALID_TORRENT', `种子解析失败：${message}`);
   }
-  const name = normalizeTorrentName(metadata.name);
+  const overrideName = input.name ? normalizeTorrentName(input.name) : '';
+  const name = resolveOutputName(metadata.name, overrideName, metadata.multiFile);
   const saveDir = await ensureDirectory(deps.policy, input.dir);
   const options = sanitizeOptions(input.options);
   const selectedFiles = resolveSelectedFiles(metadata.files, options);
@@ -272,6 +296,14 @@ export const addTorrentTask = async (
           maxTasks: deps.maxTasksPerAdd,
         })
       : [];
+
+  try {
+    deps.torrentCache.save(metadata.infoHash, base64);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : '种子持久化失败';
+    throw new HttpError(500, 'TORRENT_STORE_FAILED', message);
+  }
 
   const release = await acquireBtInfoHashAdmission(metadata.infoHash);
   try {
@@ -315,6 +347,9 @@ export const addTorrentTask = async (
           ...options,
           dir: targetDir,
         };
+        if (overrideName) {
+          engineOptions.out = overrideName;
+        }
         if (selectedFiles.length > 0) {
           engineOptions['select-file'] = selectedFiles.join(',');
         }
@@ -327,7 +362,6 @@ export const addTorrentTask = async (
           throw new Aria2RpcError('aria2 未返回 GID');
         }
         attachBtOutputGid(reservationId, gid);
-        deps.torrentCache.save(metadata.infoHash, base64);
         return {
           gids: [gid],
           reused: false,
@@ -342,4 +376,38 @@ export const addTorrentTask = async (
   } finally {
     release();
   }
+};
+
+/**
+ * 添加种子任务
+ * @param deps 依赖
+ * @param input 添加参数
+ * @returns 添加结果
+ */
+export const addTorrentTask = async (
+  deps: AddTorrentTaskDeps,
+  input: AddTorrentInput,
+): Promise<AddTorrentResult> => {
+  const base64 = readBase64Payload(input.torrent, {
+    field: 'torrent',
+    maxBytes: MAX_TORRENT_BYTES,
+  });
+  return addTorrentFromBase64(deps, input, base64);
+};
+
+/**
+ * 添加原始种子任务
+ * @param deps 依赖
+ * @param input 添加参数
+ * @returns 添加结果
+ */
+export const addTorrentBuffer = async (
+  deps: AddTorrentTaskDeps,
+  input: AddTorrentBufferInput,
+): Promise<AddTorrentResult> => {
+  if (!Buffer.isBuffer(input.torrent) || input.torrent.length === 0) {
+    throw new HttpError(400, 'EMPTY_PAYLOAD', '种子文件不能为空');
+  }
+  const base64 = input.torrent.toString('base64');
+  return addTorrentFromBase64(deps, input, base64);
 };

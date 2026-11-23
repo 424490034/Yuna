@@ -101,7 +101,7 @@ describe('扩展提交通道回退', () => {
     expect(bridgeApi.submitDownload).not.toHaveBeenCalled();
   });
 
-  it('WebSocket 也不可用时回退 HTTP 本机桥', async () => {
+  it('安全通道均不可用时拒绝明文 HTTP 回退', async () => {
     const nativeClient = {
       submit: jest.fn(async () => {
         throw Object.assign(new Error('native-unavailable'), {
@@ -121,6 +121,7 @@ describe('扩展提交通道回退', () => {
     const bridgeApi = {
       submitDownload: jest.fn(async () => ({ taskId: 'bridge-1', duplicate: false })),
     };
+    const rememberError = jest.fn();
     const service = submitModule.createSubmitService({
       api: { storage: createStorage(), cookies: undefined },
       bridgeApi,
@@ -128,12 +129,16 @@ describe('扩展提交通道回退', () => {
       socketClient,
       readConfig: async () => createConfig(),
       setBadge: jest.fn(),
-      rememberError: jest.fn(),
+      rememberError,
       onAuthFailure: jest.fn(),
     });
     const result = await service.submitPayload({ url: 'https://example.com/a.bin' });
-    expect(result).toMatchObject({ ok: true, taskId: 'bridge-1', transport: 'bridge' });
-    expect(bridgeApi.submitDownload).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ ok: false, reason: 'bridge-secure-required' });
+    expect(bridgeApi.submitDownload).not.toHaveBeenCalled();
+    expect(rememberError).toHaveBeenCalledWith(
+      'bridge-secure-required',
+      expect.stringContaining('安全通道'),
+    );
   });
 
   it('媒体受保护时不回退且返回失败', async () => {

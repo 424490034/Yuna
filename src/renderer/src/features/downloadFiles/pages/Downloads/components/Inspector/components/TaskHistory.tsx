@@ -9,8 +9,8 @@ import { formatTaskTime } from '../../../utils';
 const Timeline = styled.div`
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
+  gap: 8px;
+  padding: 14px;
   border: 1px solid var(--dl-border);
   border-radius: 6px;
 `;
@@ -28,8 +28,10 @@ const Title = styled.div`
 const Row = styled.div`
   display: grid;
   grid-template-columns: 96px 80px 1fr;
-  gap: 8px;
+  gap: 10px;
+  min-height: 20px;
   font-size: ${DownloaderTheme.fontSize.tiny};
+  line-height: 1.6;
   color: var(--dl-muted-foreground);
 `;
 

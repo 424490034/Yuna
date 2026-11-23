@@ -8,6 +8,7 @@
  * 故此处按来源层优先级（dynamic > settings > builtin）择一，同层按 serverId 升序，保证结果稳定。
  */
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { isPathWithinRoot } from './lspNestedRoot';
 
 /** 来源层优先级（数值大者优先；下载型为用户显式启用，优先于插件自动发现的配置） */
 const SCOPE_PRIORITY: Readonly<Record<ScopedLspServerConfig['scope'], number>> = {
@@ -67,16 +68,22 @@ export function routeLspServers(
 	if (!ext) {
 		return [];
 	}
-	const routes = listLspServerIdsForExtension(servers, ext).map((serverId) => {
-		const config = servers[serverId]!;
-		const declared = Object.keys(config.extensionToLanguage).find((k) => normalizeLspExtension(k) === ext)!;
-		return {
-			serverId,
-			config,
-			languageId: config.extensionToLanguage[declared]!,
-			isLinter: config.isLinter === true,
-		};
-	});
+	const routes = listLspServerIdsForExtension(servers, ext)
+		// info 嵌套项目根只服务自身目录树；无 projectRoot 的配置保持全局路由
+		.filter((serverId) => {
+			const projectRoot = servers[serverId]?.projectRoot;
+			return !projectRoot || isPathWithinRoot(filePath, projectRoot);
+		})
+		.map((serverId) => {
+			const config = servers[serverId]!;
+			const declared = Object.keys(config.extensionToLanguage).find((k) => normalizeLspExtension(k) === ext)!;
+			return {
+				serverId,
+				config,
+				languageId: config.extensionToLanguage[declared]!,
+				isLinter: config.isLinter === true,
+			};
+		});
 	// info 主服务器优先：无普通服务器时首个 linter 顶替主位，保证诊断之外仍有承接者
 	const primary = routes.find((route) => !route.isLinter) ?? routes[0];
 	return primary ? [primary, ...routes.filter((route) => route !== primary)] : [];

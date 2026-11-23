@@ -236,3 +236,49 @@ describe('formatFailureAttribution', () => {
     expect(text).not.toContain('\n');
   });
 });
+
+describe('attributeFailure · provider 统一分类接入', () => {
+  it('显式 refusal 结束明细归为内容拒绝且不可重试', () => {
+    const attribution = attributeFailure(
+      makeInput({ message: 'stopped', stopReason: 'error', stopType: 'refusal' }),
+    );
+    expect(attribution.dimension).toBe('model');
+    expect(attribution.label).toBe('model.content-refusal');
+    expect(attribution.retryable).toBe(false);
+    expect(attribution.providerFailureKind).toBe('content_refusal');
+    expect(attribution.refusal).toBe(true);
+    expectHasSuggestions(attribution);
+  });
+
+  it('强内容安全文案归为内容拒绝', () => {
+    const attribution = attributeFailure(makeInput({ message: 'blocked by content policy' }));
+    expect(attribution.label).toBe('model.content-refusal');
+    expect(attribution.refusal).toBe(true);
+  });
+
+  it('限流、鉴权、余额与未知仅补充分类不改变既有标签', () => {
+    const limited = attributeFailure(makeInput({ message: 'rate limited', status: 429 }));
+    expect(limited.label).toBe('model.rate-limited');
+    expect(limited.providerFailureKind).toBe('rate_limit');
+    expect(limited.refusal).toBe(false);
+
+    const auth = attributeFailure(makeInput({ message: 'unauthorized', status: 401 }));
+    expect(auth.label).toBe('model.client-error');
+    expect(auth.providerFailureKind).toBe('auth_failure');
+
+    const balance = attributeFailure(makeInput({ message: 'insufficient balance' }));
+    expect(balance.label).toBe('model.quota-exceeded');
+    expect(balance.providerFailureKind).toBe('insufficient_balance');
+
+    const unknown = attributeFailure(makeInput({ message: 'unknown failure' }));
+    expect(unknown.label).toBe('model.unknown');
+    expect(unknown.providerFailureKind).toBe('unknown');
+    expect(unknown.refusal).toBe(false);
+  });
+
+  it('connection refused 不被误判为内容拒绝', () => {
+    const attribution = attributeFailure(makeInput({ message: 'ECONNREFUSED: connection refused' }));
+    expect(attribution.label).not.toBe('model.content-refusal');
+    expect(attribution.refusal).not.toBe(true);
+  });
+});

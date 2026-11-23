@@ -8,6 +8,7 @@
  */
 
 import fs from 'node:fs/promises';
+import { loadPdfJs } from '../../../pdf/pdfjsLoader';
 import TurndownService from 'turndown';
 import JSZip from 'jszip';
 import {
@@ -35,11 +36,10 @@ function missingDependency(name: string, error: unknown): Error {
 async function convertPdf(filePath: string): Promise<string> {
   let pdfjs: typeof import('pdfjs-dist');
   try {
-    pdfjs = await import('pdfjs-dist');
+    pdfjs = await loadPdfJs();
   } catch (error) {
     throw missingDependency('pdfjs-dist', error);
   }
-  pdfjs.GlobalWorkerOptions.workerSrc = '';
   const doc = await pdfjs.getDocument(filePath).promise;
   const sections: string[] = [];
   for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {

@@ -91,6 +91,11 @@ describe('getTargetResourceChecks', () => {
 
     const labels = checks.map((item) => item.label);
 
+    expect(
+      checks.some((item) =>
+        item.path.endsWith(path.join('assets', 'aria2', 'ca-bundle.crt')),
+      ),
+    ).toBe(true);
     expect(labels).toContain('Aria2 引擎');
     expect(labels).toContain('基础二进制');
     expect(labels).toContain('扩展二进制');

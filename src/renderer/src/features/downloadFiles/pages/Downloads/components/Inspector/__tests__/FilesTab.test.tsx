@@ -89,6 +89,56 @@ describe('FilesTab', () => {
     });
   });
 
+  it('展示跳过状态与 aria2 能力边界', () => {
+    const files = [
+      createFile(1, 'movie.mp4', 'true'),
+      createFile(2, 'music.flac', 'false'),
+    ];
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    expect(screen.getByText('已跳过')).toBeInTheDocument();
+    expect(
+      screen.getByText(/逐文件优先级不受支持/),
+    ).toBeInTheDocument();
+  });
+
+  it('触发重新校验入口', () => {
+    const onVerify = jest.fn();
+    render(
+      <FilesTab
+        gid="gid-1"
+        files={[
+          createFile(1, 'movie.mp4', 'true'),
+          createFile(2, 'music.flac', 'false'),
+        ]}
+        readOnly={false}
+        onVerify={onVerify}
+      />,
+    );
+
+    fireEvent.click(screen.getByText('重新校验'));
+    expect(onVerify).toHaveBeenCalledTimes(1);
+  });
+
+  it('大文件列表首屏只渲染上限行并可增量加载', () => {
+    const files = Array.from({ length: 250 }, (_unused, index) =>
+      createFile(index + 1, `movie-${index}.mp4`),
+    );
+
+    render(<FilesTab gid="gid-1" files={files} readOnly={false} />);
+
+    expect(screen.getAllByRole('checkbox')).toHaveLength(100);
+    expect(screen.getByText('更多')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('更多'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(200);
+
+    fireEvent.click(screen.getByText('更多'));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(250);
+    expect(screen.queryByText('更多')).not.toBeInTheDocument();
+  });
+
   it('只读时展示原因并隐藏保存操作', () => {
     render(
       <FilesTab

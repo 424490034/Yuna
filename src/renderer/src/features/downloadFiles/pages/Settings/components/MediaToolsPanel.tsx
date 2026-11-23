@@ -51,10 +51,9 @@ export const MediaToolsPanel: React.FC = () => {
     () => SOURCE_LABELS[status?.source ?? 'none'] ?? t('Unknown'),
     [status?.source],
   );
-
+  const verification = status?.verification?.ffmpeg ?? null;
   // 组件挂载状态
   const mountedRef = useRef(true);
-
   // 同步挂载状态
   useEffect(() => {
     mountedRef.current = true;
@@ -93,7 +92,17 @@ export const MediaToolsPanel: React.FC = () => {
           return;
         }
         const next = await refetch();
-        if (next?.data?.available) {
+        const nextStatus = next?.data;
+        const errorMessage =
+          nextStatus?.installError ??
+          (nextStatus?.verification?.status === 'failed'
+            ? nextStatus.verification.message
+            : null);
+        if (errorMessage) {
+          message.error(errorMessage);
+          return;
+        }
+        if (nextStatus?.available) {
           message.success(t('FFmpeg installed successfully'));
           return;
         }
@@ -154,6 +163,23 @@ export const MediaToolsPanel: React.FC = () => {
             ) : (
               <Badge $tone="warn">{t('FFprobe unavailable')}</Badge>
             )}
+            {verification ? (
+              <Badge
+                $tone={
+                  verification.status === 'failed'
+                    ? 'warn'
+                    : verification.status === 'verified'
+                      ? 'ok'
+                      : 'muted'
+                }
+              >
+                {verification.status === 'failed'
+                  ? t('Verification failed')
+                  : verification.status === 'verified'
+                    ? t('Verified')
+                    : t('Unverified')}
+              </Badge>
+            ) : null}
           </BadgeRow>
           <StatusLine>
             <span>{t('Binary source')}</span>
@@ -167,6 +193,15 @@ export const MediaToolsPanel: React.FC = () => {
             <span>FFprobe</span>
             <span>{status?.ffprobePath || '—'}</span>
           </StatusLine>
+          {verification ? (
+            <StatusLine>
+              <span>{t('Integrity')}</span>
+              <span>{verification.message}</span>
+            </StatusLine>
+          ) : null}
+          {verification?.trust.requiresUserAction && verification.trust.message ? (
+            <RowHint>{verification.trust.message}</RowHint>
+          ) : null}
           <RowHint>
             {t(
               'HLS/DASH media downloads require FFmpeg to merge audio and video. If it is missing, install FFmpeg or set YUNA_FFMPEG_PATH.',

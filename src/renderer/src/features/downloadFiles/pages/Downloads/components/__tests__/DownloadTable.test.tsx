@@ -39,6 +39,7 @@ describe('DownloadTable', () => {
         onSort={jest.fn()}
         onResizeColumn={jest.fn()}
         onToggleColumn={jest.fn()}
+        onMoveColumn={jest.fn()}
         selectedIds={[]}
         focusedId={null}
         allSelected={false}
@@ -57,5 +58,38 @@ describe('DownloadTable', () => {
     expect(screen.getByText('demo.zip')).toBeInTheDocument();
     expect(screen.getByText('下载中')).toBeInTheDocument();
     expect(screen.getByText('40%')).toBeInTheDocument();
+  });
+
+  it('表头与行保留固定的选择列和名称列', () => {
+    const { container } = render(
+      <DownloadTable
+        tasks={[createTask()]}
+        columns={DEFAULT_COLUMNS.map((column) => ({ ...column }))}
+        allColumns={DEFAULT_COLUMNS.map((column) => ({ ...column }))}
+        sortColumn="createdAt"
+        sortDirection="desc"
+        onSort={jest.fn()}
+        onResizeColumn={jest.fn()}
+        onToggleColumn={jest.fn()}
+        onMoveColumn={jest.fn()}
+        selectedIds={[]}
+        focusedId={null}
+        allSelected={false}
+        partiallySelected={false}
+        onSelectAll={jest.fn()}
+        onRowClick={jest.fn()}
+        onToggleRow={jest.fn()}
+        onAction={jest.fn()}
+        pendingIds={[]}
+        height={400}
+        loading={false}
+        empty={<div>暂无下载任务</div>}
+      />,
+    );
+
+    expect(container.querySelector('[data-frozen="select"]')).not.toBeNull();
+    expect(
+      container.querySelectorAll('[data-frozen="name"]').length,
+    ).toBeGreaterThanOrEqual(2);
   });
 });

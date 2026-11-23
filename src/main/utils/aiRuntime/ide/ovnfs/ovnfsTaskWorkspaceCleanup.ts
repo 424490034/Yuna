@@ -4,6 +4,7 @@
  * 职责：按后端类型执行收尾（OVNFS 卸载虚拟挂载，worktree 交由适配器清理），
  * 并实时汇总任务工作区状态。清理异常统一收敛为失败结果。
  */
+import { releaseOvnfsCheckout } from './taskRecord';
 import type {
   OvnfsTaskWorkspaceCleanupInput,
   OvnfsTaskWorkspaceCleanupResult,
@@ -14,10 +15,12 @@ import type {
 /**
  * 清理 OVNFS 后端
  *
+ * 卸载虚拟挂载后释放隔离目录记录的检出，保证任务记录桥与清理同步。
+ *
  * @param handle 工作区句柄
  * @returns 清理结果
  */
-function cleanupOvnfsBackend(handle: OvnfsTaskWorkspaceHandle): OvnfsTaskWorkspaceCleanupResult {
+async function cleanupOvnfsBackend(handle: OvnfsTaskWorkspaceHandle): Promise<OvnfsTaskWorkspaceCleanupResult> {
   if (!handle.service || !handle.mountId) {
     return {
       ok: false,
@@ -29,13 +32,23 @@ function cleanupOvnfsBackend(handle: OvnfsTaskWorkspaceHandle): OvnfsTaskWorkspa
     };
   }
   const status = handle.service.unmount(handle.mountId);
+  // info 任务记录桥：工作区根存在检出记录时一并释放
+  let reason = status.reason;
+  let released = false;
+  let releaseFailed = false;
+  try {
+    released = await releaseOvnfsCheckout(handle.workspaceRoot);
+  } catch (error) {
+    releaseFailed = true;
+    reason = `${reason}；释放检出记录失败：${error instanceof Error ? error.message : String(error)}`;
+  }
   return {
-    ok: status.ok,
+    ok: status.ok && !releaseFailed,
     backend: 'ovnfs',
     mountCleared: status.ok && status.state === 'unmounted',
     worktreeCleaned: false,
     worktreeRetained: false,
-    reason: status.reason,
+    reason: released ? `${reason}；已释放记录的检出` : reason,
   };
 }
 

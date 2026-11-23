@@ -8,7 +8,8 @@ import { deflateSync } from 'zlib';
 import { getOpenClawDir, getOpenClawResolvedDir } from './paths';
 
 // rolldown 打包 CJS 时会把 import.meta.url 求值为 undefined，改用 __filename 作为等价解析基准
-const require = createRequire(__filename);
+// 避免与 CJS 模块包装器自带的 require 重名，防止转译后重复声明
+const moduleRequire = createRequire(__filename);
 
 // Resolve dependencies from OpenClaw package context (pnpm-safe)
 const openclawPath = getOpenClawDir();
@@ -41,27 +42,10 @@ function resolveOpenClawPackageJson(packageName: string): string {
     }
 }
 
-const baileysPath = dirname(resolveOpenClawPackageJson('@whiskeysockets/baileys'));
-const qrCodeModulePath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/index.js');
-const qrErrorCorrectLevelPath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js');
-
-// Load Baileys dependencies dynamically
-const {
-    default: makeWASocket,
-    useMultiFileAuthState: initAuth, // Rename to avoid React hook linter error
-    DisconnectReason,
-    fetchLatestBaileysVersion
-} = require(baileysPath);
-
-// Load QRCode dependencies dynamically
-const QRCodeModule = require(qrCodeModulePath);
-const QRErrorCorrectLevelModule = require(qrErrorCorrectLevelPath);
-
 // Types from Baileys (approximate since we don't have types for dynamic require)
 interface BaileysError extends Error {
     output?: { statusCode?: number };
 }
-type BaileysSocket = ReturnType<typeof makeWASocket>;
 type ConnectionState = {
     connection: 'close' | 'open' | 'connecting';
     lastDisconnect?: {
@@ -69,13 +53,84 @@ type ConnectionState = {
     };
     qr?: string;
 };
+// Baileys 套接字最小类型，仅覆盖本文件使用的成员
+interface BaileysSocket {
+    ev: {
+        on(event: 'creds.update', listener: () => void): void;
+        on(event: 'connection.update', listener: (update: ConnectionState) => void): void;
+        removeAllListeners(event: 'connection.update'): void;
+    };
+    ws?: { close(): void };
+    end(error?: unknown): void;
+}
+type BaileysAuthState = {
+    state: unknown;
+    saveCreds: () => Promise<void>;
+};
+type BaileysModule = {
+    makeWASocket: (config: Record<string, unknown>) => BaileysSocket;
+    initAuth: (authDir: string) => Promise<BaileysAuthState>;
+    DisconnectReason: { loggedOut: number };
+    fetchLatestBaileysVersion: () => Promise<{ version: unknown }>;
+};
+// require 返回的原始模块字段名
+type BaileysRawModule = {
+    default: BaileysModule['makeWASocket'];
+    useMultiFileAuthState: BaileysModule['initAuth'];
+    DisconnectReason: BaileysModule['DisconnectReason'];
+    fetchLatestBaileysVersion: BaileysModule['fetchLatestBaileysVersion'];
+};
+
+let baileysModule: BaileysModule | null = null;
+
+// 懒加载 Baileys，避免 CJS 转译阶段急切加载 ESM 模块导致测试无法启动
+function loadBaileys(): BaileysModule {
+    if (baileysModule) {
+        return baileysModule;
+    }
+    const baileysPath = dirname(resolveOpenClawPackageJson('@whiskeysockets/baileys'));
+    const raw = moduleRequire(baileysPath) as BaileysRawModule;
+    baileysModule = {
+        makeWASocket: raw.default,
+        initAuth: raw.useMultiFileAuthState,
+        DisconnectReason: raw.DisconnectReason,
+        fetchLatestBaileysVersion: raw.fetchLatestBaileysVersion,
+    };
+    return baileysModule;
+}
 
 // --- QR Generation Logic (Adapted from OpenClaw) ---
 
-const QRCode = QRCodeModule;
-const QRErrorCorrectLevel = QRErrorCorrectLevelModule;
+type QrCodeMatrix = {
+    addData(input: string): void;
+    make(): void;
+    getModuleCount(): number;
+    isDark(row: number, col: number): boolean;
+};
+type QrCodeConstructor = new (typeNumber: number, errorCorrectionLevel: unknown) => QrCodeMatrix;
+type QrRenderDeps = {
+    QRCode: QrCodeConstructor;
+    QRErrorCorrectLevel: { L: unknown };
+};
+
+let qrRenderDeps: QrRenderDeps | null = null;
+
+// 懒加载二维码依赖，避免模块导入时解析仅运行时才需要的包
+function getQrRenderDeps(): QrRenderDeps {
+    if (qrRenderDeps) {
+        return qrRenderDeps;
+    }
+    const qrCodeModulePath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/index.js');
+    const qrErrorCorrectLevelPath = openclawRequire.resolve('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js');
+    qrRenderDeps = {
+        QRCode: moduleRequire(qrCodeModulePath) as QrCodeConstructor,
+        QRErrorCorrectLevel: moduleRequire(qrErrorCorrectLevelPath) as { L: unknown },
+    };
+    return qrRenderDeps;
+}
 
 function createQrMatrix(input: string) {
+    const { QRCode, QRErrorCorrectLevel } = getQrRenderDeps();
     const qr = new QRCode(-1, QRErrorCorrectLevel.L);
     qr.addData(input);
     qr.make();
@@ -259,16 +314,18 @@ export class WhatsAppLoginManager extends EventEmitter {
 
             console.log(`[WhatsAppLogin] Connecting for ${accountId} at ${authDir} (Attempt ${this.retryCount + 1})`);
 
+            // 连接时才加载 Baileys，避免模块导入阶段触发 ESM 加载
+            const baileys = loadBaileys();
 
             let pino: (...args: unknown[]) => Record<string, unknown>;
             try {
                 // Try to resolve pino from baileys context since it's a dependency of baileys
-                const baileysRequire = createRequire(join(baileysPath, 'package.json'));
+                const baileysRequire = createRequire(join(dirname(resolveOpenClawPackageJson('@whiskeysockets/baileys')), 'package.json'));
                 pino = baileysRequire('pino');
             } catch (e) {
                 console.warn('[WhatsAppLogin] Could not load pino from baileys, trying root', e);
                 try {
-                    pino = require('pino');
+                    pino = moduleRequire('pino');
                 } catch {
                     console.warn('[WhatsAppLogin] Pino not found, using console fallback');
                     // Mock pino logger if missing
@@ -285,14 +342,14 @@ export class WhatsAppLoginManager extends EventEmitter {
             }
 
             console.log('[WhatsAppLogin] Loading auth state...');
-            const { state, saveCreds } = await initAuth(authDir);
+            const { state, saveCreds } = await baileys.initAuth(authDir);
 
             console.log('[WhatsAppLogin] Fetching latest version...');
-            const { version } = await fetchLatestBaileysVersion();
+            const { version } = await baileys.fetchLatestBaileysVersion();
 
             console.log(`[WhatsAppLogin] Starting login for ${accountId}, version: ${version}`);
 
-            this.socket = makeWASocket({
+            this.socket = baileys.makeWASocket({
                 version,
                 auth: state,
                 printQRInTerminal: false,
@@ -332,7 +389,7 @@ export class WhatsAppLoginManager extends EventEmitter {
                     if (connection === 'close') {
                         const error = lastDisconnect?.error as BaileysError | undefined;
                         const statusCode = error?.output?.statusCode;
-                        const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+                        const isLoggedOut = statusCode === baileys.DisconnectReason.loggedOut;
                         // Treat 401 as transient if we haven't exhausted retries (max 2 attempts)
                         // This handles the case where WhatsApp's session hasn't fully released
                         const shouldReconnect = !isLoggedOut || this.retryCount < 2;
@@ -355,7 +412,7 @@ export class WhatsAppLoginManager extends EventEmitter {
                         } else {
                             // Logged out or explicitly stopped
                             this.active = false;
-                            if (error?.output?.statusCode === DisconnectReason.loggedOut) {
+                            if (error?.output?.statusCode === baileys.DisconnectReason.loggedOut) {
                                 try {
                                     rmSync(authDir, { recursive: true, force: true });
                                 } catch (err) {

@@ -140,6 +140,60 @@ describe('PairingService', () => {
     ).rejects.toThrow('配对请求身份不匹配');
   });
 
+  it('记录配对来源与客户端信息', async () => {
+    const store = await createStore();
+    const service = new PairingService({
+      store,
+      generateCode: () => 'ABCD2345',
+      createPairId: () => 'pair-1',
+    });
+    service.createPairing();
+    service.submitPairRequest({
+      code: 'ABCD2345',
+      browser: 'chromium',
+      extensionId: 'a'.repeat(32),
+      installationId: 'install-0001',
+      origin: `chrome-extension://${'a'.repeat(32)}`,
+      client: { userAgent: 'Chrome/120' },
+    });
+    const status = await service.getAppStatus('pair-1');
+    expect(status?.request?.extensionId).toBe('a'.repeat(32));
+    expect(status?.request?.origin).toBe(
+      `chrome-extension://${'a'.repeat(32)}`,
+    );
+    expect(status?.request?.client?.userAgent).toBe('Chrome/120');
+  });
+
+  it('拒绝不在受信列表的扩展并允许受信扩展批准', async () => {
+    const store = await createStore();
+    const service = new PairingService({
+      store,
+      generateCode: () => 'ABCD2345',
+      createPairId: () => 'pair-1',
+      trustedExtensionIds: ['a'.repeat(32)],
+    });
+    service.createPairing();
+    expect(() =>
+      service.submitPairRequest({
+        code: 'ABCD2345',
+        browser: 'chromium',
+        extensionId: 'b'.repeat(32),
+        installationId: 'install-0001',
+        origin: `chrome-extension://${'b'.repeat(32)}`,
+      }),
+    ).toThrow('扩展 ID 不在受信列表');
+    service.submitPairRequest({
+      code: 'ABCD2345',
+      browser: 'chromium',
+      extensionId: 'a'.repeat(32),
+      installationId: 'install-0001',
+      origin: `chrome-extension://${'a'.repeat(32)}`,
+    });
+    const approved = await service.decide('pair-1', true);
+    expect(approved.status).toBe('approved');
+    expect(approved.client?.extensionId).toBe('a'.repeat(32));
+  });
+
   it('超时后标记过期', async () => {
     const store = await createStore();
     let now = 1_000;

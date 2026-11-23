@@ -177,6 +177,7 @@ const renderToolbar = () =>
       onResetColumns={jest.fn()}
       sortColumn="createdAt"
       onSort={jest.fn()}
+      onResetSort={jest.fn()}
       inspectorEnabled
       inspectorVisible={false}
       onToggleInspector={jest.fn()}
@@ -194,6 +195,8 @@ describe('DownloadsToolbar 完成后关机菜单', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多' }));
     fireEvent.click(await screen.findByText('完成后关机'));
+    expect(shutdownMock.toggle).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: /确\s*定/ }));
 
     expect(shutdownMock.toggle).toHaveBeenCalledTimes(1);
     await waitFor(() =>
@@ -232,6 +235,7 @@ describe('DownloadsToolbar 完成后关机菜单', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '更多' }));
     fireEvent.click(await screen.findByText('完成后关机'));
+    fireEvent.click(await screen.findByRole('button', { name: /确\s*定/ }));
 
     await waitFor(() =>
       expect(messageMock.error).toHaveBeenCalledWith(

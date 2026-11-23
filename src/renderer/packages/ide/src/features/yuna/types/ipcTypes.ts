@@ -760,6 +760,20 @@ export type UsageStatsRangeMetrics = {
 	avgTtftMs: number | null;
 };
 
+/** `usageStats:range` side channel 归属行 */
+export type UsageStatsRangeSideChannelRow = {
+	category: string;
+	decision: boolean;
+	requests: number;
+	failed: number;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	totalTokens: number;
+	costTotal: number;
+};
+
 /** `usageStats:range` 主进程返回 */
 export type UsageStatsRangeResponse =
 	| {
@@ -770,6 +784,12 @@ export type UsageStatsRangeResponse =
 			metrics: UsageStatsRangeMetrics;
 			exact: boolean;
 			dirtyHours: number[];
+			/** 区间内 side channel 归属（会话轮次不入列） */
+			sideChannels?: UsageStatsRangeSideChannelRow[];
+			/** 查询缓存状态（fresh/cached/stale/...） */
+			cache?: string;
+			/** 是否回退旧值 */
+			stale?: boolean;
 	  }
 	| { ok: false; reason: 'disabled' }
 	| { ok: false; reason: 'no-directory' }

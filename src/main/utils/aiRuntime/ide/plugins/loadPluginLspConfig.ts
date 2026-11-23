@@ -151,6 +151,12 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
   }
   const workspaceFolder = typeof o.workspaceFolder === 'string' ? o.workspaceFolder : undefined;
   const cwdRelative = typeof o.cwdRelative === 'string' ? o.cwdRelative : undefined;
+  // info 项目根标记仅接受非空字符串数组；空数组视为未声明
+  const rootMarkers = Array.isArray(o.rootMarkers)
+    ? o.rootMarkers
+        .filter((marker): marker is string => typeof marker === 'string' && marker.trim().length > 0)
+        .map((marker) => marker.trim())
+    : [];
   // info settings 仅接受普通对象，数组与其他形态忽略
   const settings =
     o.settings && typeof o.settings === 'object' && !Array.isArray(o.settings)
@@ -169,6 +175,7 @@ function validateServerConfig(raw: unknown): LspServerConfig | null {
     ...(typeof o.requestTimeoutMs === 'number' && o.requestTimeoutMs > 0
       ? { requestTimeoutMs: o.requestTimeoutMs }
       : {}),
+    ...(rootMarkers.length > 0 ? { rootMarkers } : {}),
   };
 }
 

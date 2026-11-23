@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/usr/bin:/bin
+[ "$(id -u)" != 0 ] || { echo 'yuna must run as the package account' >&2; exit 1; }
+VAR="${SYNOPKG_PKGVAR:?}"
+DEST="${SYNOPKG_PKGDEST:?}"
+mkdir -p "$VAR/data"
+if [ ! -f "$VAR/directories.json" ]; then
+  cp "$DEST/directories.sample.json" "$VAR/directories.json"
+  chmod 600 "$VAR/directories.json"
+fi
+exit 0

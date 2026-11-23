@@ -9,6 +9,42 @@ const SIGNATURE_FILE = 'plugin.sig';
 /** 签名载荷协议版本 */
 const SIGNATURE_SCHEMA = 'yuna-download-plugin-signature-v1';
 
+/** 打包排除规则来源 */
+const EXCLUSIONS_FILE = new URL(
+  '../src/main/utils/downloadPlugins/external/packageExclusions.json',
+  import.meta.url,
+);
+
+/** 打包排除规则 */
+const exclusions = JSON.parse(readFileSync(EXCLUSIONS_FILE, 'utf8'));
+
+/** 忽略目录 */
+const IGNORED_DIRECTORIES = new Set(exclusions.ignoredDirectories);
+
+/** 忽略文件 */
+const IGNORED_FILES = new Set(exclusions.ignoredFiles);
+
+/** 忽略文件模式 */
+const IGNORED_FILE_PATTERNS = exclusions.ignoredFilePatterns.map(
+  (pattern) => new RegExp(pattern, 'i'),
+);
+
+/**
+ * 判断目录是否忽略
+ * @param name 条目名
+ * @returns 是否忽略
+ */
+const isIgnoredDirectory = (name) => IGNORED_DIRECTORIES.has(name);
+
+/**
+ * 判断文件是否忽略
+ * @param name 条目名
+ * @returns 是否忽略
+ */
+const isIgnoredFile = (name) =>
+  IGNORED_FILES.has(name) ||
+  IGNORED_FILE_PATTERNS.some((pattern) => pattern.test(name));
+
 /**
  * 读取命令行参数
  * @returns 参数对象
@@ -50,8 +86,10 @@ const listFiles = (root) => {
         ? `${relative}/${entry.name}`
         : entry.name;
       if (entry.isDirectory()) {
-        walk(source, childRelative);
-      } else if (entry.isFile()) {
+        if (!isIgnoredDirectory(entry.name)) {
+          walk(source, childRelative);
+        }
+      } else if (entry.isFile() && !isIgnoredFile(entry.name)) {
         result.push(childRelative);
       }
     }

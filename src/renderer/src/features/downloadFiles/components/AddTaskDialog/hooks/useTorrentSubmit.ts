@@ -87,6 +87,9 @@ const buildBaseOptions = (
   if (values.seedRatio !== undefined && values.seedRatio !== null) {
     options['seed-ratio'] = String(values.seedRatio);
   }
+  if (values.seedTime !== undefined && values.seedTime !== null) {
+    options['seed-time'] = String(values.seedTime);
+  }
   return options;
 };
 

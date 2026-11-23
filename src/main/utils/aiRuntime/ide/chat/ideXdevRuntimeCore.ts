@@ -12,6 +12,7 @@ import { extractJsonSchemaContent, resolveToolInputSchema } from '../../../ai/to
 
 import { IdeUrlRouter } from './ideUrlRouterCore';
 import { IdeXdevProtocolHandler } from './ideXdevProtocol';
+import { IdeHelpUrlHandler } from './ideHelpUrlCore';
 import { IdeSkillUrlHandler, getProcessSkills, setProcessSkills, setSkillMcpReader } from './ideSkillUrlCore';
 import { IdeRuleUrlHandler, getProcessRules, setProcessRules } from './ideRuleUrlCore';
 import { IdeMemoryUrlHandler } from './ideMemoryUrlCore';
@@ -41,6 +42,7 @@ import {
 	type IdeHistorySnapshotAccessor,
 } from './ideXdevProvidersCore';
 import type { SubAgentRegistry } from './subAgentCore';
+import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 import type { IdeAsyncJobManagerCore } from './asyncJobManagerCore';
 import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import { IDE_READONLY_MODE_STRIP_TOOLS } from './chatModeCore';
@@ -66,6 +68,7 @@ import {
 	type XdevMountDelta,
 } from './ideXdevMountNoticeCore';
 import { buildSchemeHost, renderSchemeDocsSection } from './ideUrlPromptDocs';
+import { renderToolCommandCatalog } from './ideToolCommandShellCore';
 import { setLspSettingsChangeListener } from '../settings/sessionOverridesCore';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
 import { writeKernelLspConfigFile } from './kernelLspConfigBridge';
@@ -184,6 +187,8 @@ export function ensureRouterRegistered(): void {
 	// info 冲突块（conflict:// 读整块/单侧 + splice 写解析）
 	router.register(new IdeConflictUrlHandler());
 	router.register(new IdeXdevProtocolHandler());
+	// info 工具文档协议（help://<tool>/<topic> 只读；系统提示与工具描述的按需文档入口）
+	router.register(new IdeHelpUrlHandler());
 	// info 安全扫描结果树（只读；agent.securityEnabled 门禁）
 	router.register(new IdeSecurityUrlHandler());
 	// info GitHub issue 只读（gh CLI 实时渲染；PATH 门禁）
@@ -723,7 +728,9 @@ export function createDeviceOnlyWriteTransport(
 				context: {
 					cwd: session.workspaceRoot,
 					sessionId: session.threadId,
-					localProtocolOptions: session.threadId ? { sessionId: session.threadId } : undefined,
+					localProtocolOptions: session.threadId
+						? { sessionId: session.threadId, artifactsDir: resolveThreadArtifactsDir(session.threadId) }
+						: undefined,
 				},
 				writeContext: {
 					session: { threadId: session.threadId, xdevState: session.xdevSessionState },
@@ -864,12 +871,15 @@ export function buildXdevDocsSection(
 	);
 	// info 设备清单已逐项列出挂载设备：目录条目不再重复；仅保留按策略内联的文档段
 	const docsRendered = renderXdevPromptDocs(docsPlan, routedCatalogNames, visibleMountedNames);
+	// info 工具命令目录：新会话挂载工具可经 bash 直接调用（与 xd:// 并行广告，兼容迁移期）
+	const commandCatalog = renderToolCommandCatalog(state);
 	const sections = [
 		'## xd:// 工具设备（同轮发现即调用）',
 		'',
 		listing,
 		'',
 		docsRendered,
+		commandCatalog,
 		schemeDocs.length > 0 ? renderSchemeDocsSection(schemeHost, schemeDocs) : '',
 	].filter((section) => section !== '');
 	return sections.join('\n\n');

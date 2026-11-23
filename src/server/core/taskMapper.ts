@@ -59,6 +59,16 @@ export interface Aria2TaskRaw {
   errorCode?: string;
   /** 错误信息 */
   errorMessage?: string;
+  /** Tracker 列表 */
+  trackers?: Array<{ announce?: string; tier?: string }>;
+  /** 任务地址列表 */
+  uris?: Array<{ uri?: string; status?: string }>;
+  /** 分片长度 */
+  pieceLength?: string;
+  /** 分片总数 */
+  numPieces?: string;
+  /** 分片位图 */
+  bitfield?: string;
 }
 
 /**

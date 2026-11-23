@@ -16,6 +16,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideChatService', () => ({
   getIdeRunningTurnSummaries: jest.fn(() => []),
   isIdeChatRunning: jest.fn(() => false),
   pushIdeChatEvent: jest.fn(),
+  readIdeSettingsRootSnapshot: jest.fn(() => ({})),
   readAgentSettingsSnapshot: jest.fn(() => ({})),
   resolveSideCommandForSend: jest.fn(async () => null),
   readIdeMemoryExtractionThresholds: jest.fn(() => ({

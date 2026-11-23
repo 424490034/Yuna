@@ -8,6 +8,7 @@
  */
 
 import { sanitizeTranscriptFilePart } from '../../../aiRuntime/ide/chat/subAgentTranscriptCore';
+import { searchArchiveSessions } from '../../../aiRuntime/ide/session/sessionArchiveSearchCore';
 import {
   packSessionArchiveFile,
   unpackSessionArchiveFile,
@@ -100,6 +101,33 @@ export async function handleArchiveImport(
     blobCount: result.blobCount,
     dedupedBlobs: result.dedupedBlobs,
     unpackMode: result.mode,
+  };
+}
+
+/** 处理归档会话检索（标题 + 转录，索引先增量追平磁盘） */
+export async function handleArchiveSearch(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const query = asString(body.query);
+  if (!query) {
+    return { ok: true, records: [], text: '', caughtUp: true };
+  }
+  const workspaceKey = asString(body.workspaceKey);
+  const limit = asFiniteNumber(body.limit);
+  const perSessionMessages = asFiniteNumber(body.perSessionMessages);
+  const result = await searchArchiveSessions({
+    query,
+    sessionsRoot: deps.sessionRoot,
+    ...(workspaceKey ? { workspaceKey } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(perSessionMessages !== undefined ? { perSessionMessages } : {}),
+  });
+  return {
+    ok: true,
+    records: result.records,
+    text: result.text,
+    caughtUp: result.caughtUp,
   };
 }
 

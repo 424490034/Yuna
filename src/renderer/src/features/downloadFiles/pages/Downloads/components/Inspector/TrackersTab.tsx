@@ -72,6 +72,7 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
     planError,
     loadingPlan,
     rows,
+    healthMap,
     editable,
     readOnlyReason,
     hasChanges,
@@ -186,9 +187,10 @@ export const TrackersTab: React.FC<TrackersTabProps> = ({
       <TrackerPreviewModal
         open={previewOpen}
         plan={plan}
+        healthMap={healthMap}
         applying={busy === 'apply'}
         canApply={hasChanges && busy === null}
-        onApply={() => void handleApply()}
+        onApply={(trackers) => void handleApply(trackers)}
         onClose={() => {
           if (busy === null) {
             setPreviewOpen(false);

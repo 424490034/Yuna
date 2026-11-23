@@ -4,11 +4,15 @@
  */
 import { createHash } from 'node:crypto';
 import type { AccumulatedUsage } from '../../core/usageObserver';
+import { sideChannelCategory } from '../stats/sideChannelsCore';
 import { createUsageLedger } from './usageLedgerCore';
 import type { IdeUsageEvent } from './usageStatsService';
 
 /** 标题副调用用途标记 */
 export const TITLE_USAGE_PURPOSE = 'title';
+
+/** 标题用量所属 side channel 类别（聚合查询直接引用，避免重复映射） */
+export const TITLE_SIDE_CHANNEL_CATEGORY = sideChannelCategory(TITLE_USAGE_PURPOSE);
 
 /** 标题用量逻辑账本（同一次标题请求重复结算只入账一次） */
 const titleUsageLedger = createUsageLedger({ maxKeys: 2048 });

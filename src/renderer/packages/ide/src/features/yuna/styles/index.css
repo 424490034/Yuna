@@ -44183,3 +44183,298 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+/* info 归档会话检索弹窗：搜索输入、状态区与命中列表 */
+.ref-archive-search {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.ref-archive-search-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 420px;
+	overflow-y: auto;
+}
+
+.ref-archive-search-idle,
+.ref-archive-search-empty {
+	margin: 0;
+	padding: 20px 12px;
+	border: 1px dashed var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-0);
+	font-size: 12px;
+	color: var(--void-fg-3);
+	text-align: center;
+}
+
+.ref-archive-search-error {
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--void-status-danger-text);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-1);
+	font-size: 12px;
+	color: var(--void-status-danger-text);
+}
+
+.ref-archive-search-notice {
+	margin: 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-archive-search-loading {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	padding: 14px 18px;
+	align-self: center;
+	margin: auto;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-1);
+	color: var(--void-fg-2);
+	font-size: 13px;
+}
+
+.ref-archive-search-spinner {
+	width: 14px;
+	height: 14px;
+	border-radius: 999px;
+	border: 2px solid var(--void-border-soft);
+	border-top-color: var(--void-ring);
+	animation: ref-settings-spinner 0.9s linear infinite;
+}
+
+.ref-archive-search-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ref-archive-search-item-btn {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-1);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ref-archive-search-item-btn:hover {
+	background: var(--void-bg-2);
+}
+
+.ref-archive-search-item-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ref-archive-search-item-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-1);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-archive-search-item-badge {
+	padding: 0 6px;
+	border-radius: var(--void-radius-sm, 6px);
+	background: var(--void-bg-3);
+	font-size: 11px;
+	color: var(--void-fg-2);
+}
+
+.ref-archive-search-item-meta {
+	font-size: 12px;
+	color: var(--void-fg-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-archive-search-item-snippets {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 2px;
+}
+
+.ref-archive-search-snippet {
+	display: flex;
+	gap: 8px;
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.ref-archive-search-snippet-source {
+	flex: 0 0 auto;
+	color: var(--void-fg-2);
+}
+
+.ref-archive-search-snippet-text {
+	color: var(--void-fg-3);
+	word-break: break-word;
+}
+
+/* info 可观测性卡片：审批回放与用量账本共用列表/片段排版 */
+.ref-settings-observability-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+.ref-settings-observability-row {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+}
+
+.ref-settings-observability-row-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--void-fg-1);
+}
+
+.ref-settings-observability-badge {
+	padding: 1px 8px;
+	border-radius: var(--void-radius-chip, 999px);
+	border: 1px solid var(--void-border-soft);
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--void-fg-2);
+}
+
+.ref-settings-observability-meta {
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--void-fg-3);
+	overflow-wrap: anywhere;
+}
+
+.ref-settings-spotlight-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.ref-settings-spotlight-passage {
+	margin-top: 4px;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-2);
+}
+
+.ref-settings-spotlight-passage-meta {
+	margin-bottom: 4px;
+	font-size: 11px;
+	color: var(--void-fg-3);
+}
+
+.ref-settings-spotlight-passage-text {
+	margin: 0;
+	max-height: 220px;
+	overflow: auto;
+	font-family: var(--void-font-mono, monospace);
+	font-size: 11px;
+	line-height: 1.5;
+	color: var(--void-fg-2);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* info P2-06 UI 硬化：归档检索 / 可观测性 / spotlight */
+/* info 归档命中片段：长链接或无空格文本强制断行，避免撑破弹窗 */
+.ref-archive-search-snippet {
+	min-width: 0;
+}
+
+.ref-archive-search-snippet-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* info 审批回放行标题：工具名过长省略，状态徽标保持不被压缩 */
+.ref-settings-observability-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ref-settings-observability-row-head > span:last-child {
+	flex: 0 0 auto;
+}
+
+/* info 用量账本聚合表：窄面板内横向滚动，长标识可断行 */
+.ref-settings-observability-table-scroll {
+	width: 100%;
+	margin-top: 8px;
+	overflow-x: auto;
+}
+
+.ref-settings-observability-table-scroll .ref-settings-usage-table {
+	min-width: 420px;
+}
+
+.ref-settings-observability-table-scroll .ref-settings-usage-mono {
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+/* info 用量账本 KPI 仅三项，使用三列布局避免尾部空列 */
+.ref-settings-usage-kpis--ledger {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+	.ref-settings-usage-kpis--ledger {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+/* info Spotlight 结果条目：路径可断行，评分摘要不压缩 */
+.ref-settings-spotlight-item {
+	margin-top: 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-sm);
+	background: var(--void-bg-1);
+}
+
+.ref-settings-spotlight-path {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
+
+.ref-settings-spotlight-score {
+	flex: 0 0 auto;
+	margin-left: auto;
+	white-space: nowrap;
+}

@@ -43,6 +43,7 @@ import {
   type TitleDriftSourceMessage,
 } from '../../../aiRuntime/ide/chat/titleDriftCore';
 import { judgeTitleDrift } from '../../../aiRuntime/ide/chat/titleDriftJudge';
+import { installToolApprovalRecordHost } from '../../../aiRuntime/ide/session/toolApprovalRecordHost';
 import { restoreInboundMessages } from '../../../aiRuntime/core/secrets/messageTransformCore';
 import { createRuntimeSecretRestorer } from '../../../aiRuntime/ide/chat/secretsRuntimeRestoreCore';
 import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
@@ -334,8 +335,12 @@ import { resolveMemoryBackend } from '../../../aiRuntime/ide/memory/resolveMemor
 import { findMnemopiHitById, listMnemopiIds } from '../../../aiRuntime/ide/memory/mnemopiBackend';
 // info IRC 进程总线 + agent 注册表装配
 import { IrcBus, isIrcEnabled } from '../../../aiRuntime/ide/irc/ircBusCore';
+// info 停滞等待者守卫：空闲维护时兜底检查（轮次结束时已即时检查，守卫按对去重）
+import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaitersHost';
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
+// info 跨实例 mesh 宿主（按设置与项目目录接入；失败保持单实例总线）
+import { ensureAgentMeshWired } from '../../../aiRuntime/ide/irc/meshHost';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
@@ -507,6 +512,11 @@ import {
   queryCostDashboard,
   stopCostDashboardQuery,
 } from '../../../aiRuntime/ide/stats/statsQueryWorkerClient';
+// info 范围用量查询客户端：缓存/单飞/停止/超时与 side channel 归属统一走 statsQueryCore
+import {
+  queryUsageStatsRange,
+  stopUsageStatsRange,
+} from '../../../aiRuntime/ide/stats/statsRangeClient';
 import { readUsageStatsVersion } from '../../../aiRuntime/ide/stats/usageStatsPush';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 // info 桌宠任务面板聚合（跨工作区分组 + 运行态标记纯函数）
@@ -735,6 +745,7 @@ import {
   initIdeAsyncJobs,
   requestAsyncResultIdleFlush,
   resetAsyncDeliveryForThread,
+  type BuiltAsyncNotifyMessage,
   type BuiltAsyncResultMessage,
   type IdeFollowUpEntry,
 } from '../../../aiRuntime/ide/chat/ideAsyncJobs';
@@ -1486,7 +1497,9 @@ function scheduleMediaDocumentCleanup(workspaceRoot: string): void {
 }
 
 /** 线程 JSONL 存储上下文（root + meta；app/线程缺失返回 null） */
-function sessionStoreContext(threadId: string): { root: string; meta: SessionThreadMeta } | null {
+export function sessionStoreContext(
+  threadId: string,
+): { root: string; meta: SessionThreadMeta } | null {
   const root = sessionStoreRoot();
   if (!root) {
     return null;
@@ -2733,6 +2746,9 @@ function registerContextNotesStoreHost(): void {
 function ensureHistoryProviderWired(): void {
   if (historyProviderWired) return;
   historyProviderWired = true;
+  installChatRpcRegistrationSinks();
+  installChatRpcSubAgentSinks();
+  registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
   ensureIrcWired();
   ensureMemoryWired();
   registerContextNotesStoreHost();
@@ -2840,6 +2856,11 @@ function ensureIrcWired(): void {
   setIrcSendProvider({
     resolveSenderId: (ctx) => ctx?.session?.threadId ?? 'main',
     canSend: (_senderId, ctx) => {
+      // info 每次发信前重新评估 mesh 接入：设置开启或工作区切换后无需重启即可生效
+      ensureAgentMeshWired({
+        projectDir: readIdeWorkspaceRoot(),
+        settings: readIdeSettingsRootSnapshot(),
+      });
       // info 鉴权链：设置开关（irc=false 关闭）+ taskDepth 门禁
       return isIrcEnabled(readIdeSettingsRootSnapshot(), ctx?.taskDepth)
         ? { ok: true }
@@ -2858,6 +2879,11 @@ function ensureIrcWired(): void {
     canBroadcast: (senderId) =>
       resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
+  });
+  // info 跨实例 mesh：显式开启 irc.mesh 时接入统一守护进程 room（缺省不改变单实例行为）
+  ensureAgentMeshWired({
+    projectDir: readIdeWorkspaceRoot(),
+    settings: readIdeSettingsRootSnapshot(),
   });
 }
 
@@ -2969,7 +2995,6 @@ export function readIdeThreadModelOverride(threadId: string): string {
 }
 
 // info 辅助服务策略按「当前会话 provider」判定：把线程模型覆盖读取器注册给解析链
-registerIdeThreadModelOverrideReader((threadId) => readIdeThreadModelOverride(threadId) || undefined);
 
 /** 读取线程的 xd 挂载 notice 历史（resume 重播种源；无记录返回空数组） */
 export function readXdevMountNotices(threadId: string): string[] {
@@ -3263,42 +3288,51 @@ function refreshThreadPendingGateRecords(threadId: string, partialTurn: string):
   }
 }
 
-// info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
-setPendingGateSink({
-  add: addPendingGateRecord,
-  remove: removePendingGateRecord,
-  refresh: refreshThreadPendingGateRecords,
-});
-
-// info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
-// info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
-setAbortReconcileSink((threadId) => {
-  finishAgentSessionEntry(readThreadWin(threadId), threadId, {
-    outcome: 'aborted',
-    error: '主对话已中止（对账强制收敛）',
-    lastUserText: '',
-    lastAssistantText: '',
+// info 审批记录落盘宿主（模块初始化一次；审批链事件按线程写入会话 JSONL）
+function installChatRpcRegistrationSinks(): void {
+  installToolApprovalRecordHost({
+    resolveContext: (threadId) => sessionStoreContext(threadId),
+    enqueue: (threadId, task) => enqueueJsonlWrite(threadId, task),
   });
-  // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
-  // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
-  scheduleQueueDrain(threadId);
-});
 
-// info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
-// threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
-registerIdentityMigrationSink((fromIdentity, toIdentity) => {
-  const snapshot = readSnapshot();
-  let migrated = 0;
-  for (const t of snapshot.threads) {
-    if (t.workspaceRoot === fromIdentity) {
-      t.workspaceRoot = toIdentity;
-      migrated += 1;
+  // info 门记录持久化 sink 注入（模块初始化一次；ideChatService 门观察者经此写快照并强制落盘，SP-1）
+  setPendingGateSink({
+    add: addPendingGateRecord,
+    remove: removePendingGateRecord,
+    refresh: refreshThreadPendingGateRecords,
+  });
+
+  // info 中止对账后处理 sink 注入（模块初始化一次）：对账强制清理 runningTurns 后联动收敛
+  // info 该线程会话快照条目为 aborted 并推送，防子任务/会话卡片永久「运行中」
+  setAbortReconcileSink((threadId) => {
+    finishAgentSessionEntry(readThreadWin(threadId), threadId, {
+      outcome: 'aborted',
+      error: '主对话已中止（对账强制收敛）',
+      lastUserText: '',
+      lastAssistantText: '',
+    });
+    // info 强制收敛后补一次出队：对账路径不会经由 onSettled（轮次悬挂未收尾），
+    // 不补排空会让 keep-head 队列的队首永久滞留，须用户手动重发
+    scheduleQueueDrain(threadId);
+  });
+
+  // info 身份迁移 sink 注册（模块初始化一次；saveUntitled untitled→file 身份切换时由 workspaceRpc 触发，
+  // threads 会话归属随身份迁移以保留用户数据；反向注册避免 workspaceRpc→chatRpc 循环依赖）
+  registerIdentityMigrationSink((fromIdentity, toIdentity) => {
+    const snapshot = readSnapshot();
+    let migrated = 0;
+    for (const t of snapshot.threads) {
+      if (t.workspaceRoot === fromIdentity) {
+        t.workspaceRoot = toIdentity;
+        migrated += 1;
+      }
     }
-  }
-  if (migrated > 0) {
-    writeSnapshot(snapshot);
-  }
-});
+    if (migrated > 0) {
+      writeSnapshot(snapshot);
+    }
+  });
+}
+
 
 /**
  * 恢复态门续跑分流（SP-1 两段式续跑）：
@@ -3413,79 +3447,82 @@ const subAgentTranscriptAppender = createTranscriptAppender(subAgentTranscriptRo
 });
 
 /** 注册轨迹 sink 累积与防抖推送（TaskCreate 流式执行时回调；服务模块加载即接线） */
-registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
-  // info 清段信号：live 三字段同时为空串 = 终态清空该 agent 段
-  // info（竞态防护：清段前先同步推送一次清段前的累积内容，再清段补推空态收敛）
-  const isClear =
-    patch.thinking === '' &&
-    patch.output === '' &&
-    patch.assistant === '';
-  if (isClear) {
-    const before = subAgentLiveStreams.get(threadId);
-    if (before && agentId in before) {
-      pushAgentSessionSync(yunaWinId, threadId);
+function installChatRpcSubAgentSinks(): void {
+  registerSubAgentLiveTextSink((yunaWinId, threadId, agentId, patch) => {
+    // info 清段信号：live 三字段同时为空串 = 终态清空该 agent 段
+    // info（竞态防护：清段前先同步推送一次清段前的累积内容，再清段补推空态收敛）
+    const isClear =
+      patch.thinking === '' &&
+      patch.output === '' &&
+      patch.assistant === '';
+    if (isClear) {
+      const before = subAgentLiveStreams.get(threadId);
+      if (before && agentId in before) {
+        pushAgentSessionSync(yunaWinId, threadId);
+      }
+      // info 子代理任务终态：活跃子任务是齐活阻塞源，其完成此前没有出队触发点（队首会永久滞留），此处补触发
+      scheduleQueueDrain(threadId);
     }
-    // info 子代理任务终态：活跃子任务是齐活阻塞源，其完成此前没有出队触发点（队首会永久滞留），此处补触发
-    scheduleQueueDrain(threadId);
-  }
-  const byAgent = subAgentLiveStreams.get(threadId) ?? {};
-  const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
-  const next = {
-    thinking: isClear ? '' : current.thinking + (patch.thinking ?? ''),
-    output: isClear ? '' : current.output + (patch.output ?? ''),
-    assistant: isClear ? '' : current.assistant + (patch.assistant ?? ''),
-  };
-  subAgentLiveStreams.set(threadId, { ...byAgent, [agentId]: next });
-  if (patch.transcript) {
-    subAgentTranscriptAppender(threadId, agentId, patch.transcript);
-  }
-  scheduleAgentSessionSync(yunaWinId, threadId);
-});
+    const byAgent = subAgentLiveStreams.get(threadId) ?? {};
+    const current = byAgent[agentId] ?? { thinking: '', output: '', assistant: '' };
+    const next = {
+      thinking: isClear ? '' : current.thinking + (patch.thinking ?? ''),
+      output: isClear ? '' : current.output + (patch.output ?? ''),
+      assistant: isClear ? '' : current.assistant + (patch.assistant ?? ''),
+    };
+    subAgentLiveStreams.set(threadId, { ...byAgent, [agentId]: next });
+    if (patch.transcript) {
+      subAgentTranscriptAppender(threadId, agentId, patch.transcript);
+    }
+    scheduleAgentSessionSync(yunaWinId, threadId);
+  });
 
-/** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
-registerSubAgentProgressSink((yunaWinId, threadId) => {
-  scheduleAgentSessionSync(yunaWinId, threadId);
-});
+  /** 注册完成度进度 sink：探测回填即触发会话快照推送（防抖由 scheduleAgentSessionSync 承担） */
+  registerSubAgentProgressSink((yunaWinId, threadId) => {
+    scheduleAgentSessionSync(yunaWinId, threadId);
+  });
 
-/**
- * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
- * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
- */
-registerTaskStepsProgressStore({
-  read: async (threadId) => {
-    const ctx = sessionStoreContext(threadId);
-    if (!ctx) {
-      return undefined;
-    }
-    const file = sessionFilePath({
-      root: ctx.root,
-      workspaceKey: ctx.meta.workspaceKey,
-      threadId,
-    });
-    const entries = await readSessionEntries(file);
-    return readTaskStepProgress(buildBranch(entries));
-  },
-  write: (threadId, progress) => {
-    const ctx = sessionStoreContext(threadId);
-    if (!ctx) {
-      return;
-    }
-    void enqueueJsonlWrite(threadId, () =>
-      appendCustomEntry({
+  /**
+   * 注册步骤图进度存储：读取当前分支最近进度，写入追加 custom entry（断点续跑数据源）。
+   * 会话上下文不可用（线程不存在/测试环境）时读返回 undefined、写静默跳过。
+   */
+  registerTaskStepsProgressStore({
+    read: async (threadId) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return undefined;
+      }
+      const file = sessionFilePath({
         root: ctx.root,
-        meta: ctx.meta,
+        workspaceKey: ctx.meta.workspaceKey,
         threadId,
-        data: {
-          type: TASK_STEPS_PROGRESS_TYPE,
-          version: TASK_STEPS_PROGRESS_VERSION,
-          prompts: [...progress.prompts],
-          sent: progress.sent,
-          sentStepIds: [...progress.sentStepIds],
-        },
-      }),
-    );
-  },
-});
+      });
+      const entries = await readSessionEntries(file);
+      return readTaskStepProgress(buildBranch(entries));
+    },
+    write: (threadId, progress) => {
+      const ctx = sessionStoreContext(threadId);
+      if (!ctx) {
+        return;
+      }
+      void enqueueJsonlWrite(threadId, () =>
+        appendCustomEntry({
+          root: ctx.root,
+          meta: ctx.meta,
+          threadId,
+          data: {
+            type: TASK_STEPS_PROGRESS_TYPE,
+            version: TASK_STEPS_PROGRESS_VERSION,
+            prompts: [...progress.prompts],
+            sent: progress.sent,
+            sentStepIds: [...progress.sentStepIds],
+          },
+        }),
+      );
+    },
+  });
+}
+
 
 /**
  * 为会话快照注入子 agent 条目（推送与拉取路径共用；与多 agent 字典语义一致）
@@ -4830,7 +4867,7 @@ async function dispatchFollowUpEntry(entry: IdeFollowUpEntry): Promise<void> {
   // info 代次二次校验：投递所属对话代次已变更（用户重写 / 主对话中止 / 线程删除）→
   // info 旧对话的回执不再开新轮（防旧 job 回执影响新对话的模型输出）
   if (
-    entry.kind === 'async_result' &&
+    entry.epochExempt !== true &&
     entry.epoch !== undefined &&
     entry.epoch !== getAsyncDeliveryEpoch(entry.threadId)
   ) {
@@ -4973,6 +5010,38 @@ function persistAsyncResultConsumedMessage(
   });
 }
 
+/**
+ * 异步通知轮内消费落库（仅写历史 + 推事件，不开新轮）：
+ * 运行中轮折入的 notify 命中消息必须进入会话历史，否则重载会话时该通知缺条。
+ */
+function persistAsyncNotifyConsumedMessage(
+  threadId: string,
+  message: BuiltAsyncNotifyMessage,
+): void {
+  const snapshot = readSnapshot();
+  const thread = snapshot.threads.find((t) => t.id === threadId);
+  if (!thread) {
+    return;
+  }
+  const history = snapshot.messages[threadId] ?? [];
+  history.push({
+    id: createIdeChatMessageId('user'),
+    role: 'user',
+    content: message.text,
+  });
+  snapshot.messages[threadId] = history;
+  thread.updatedAt = Date.now();
+  thread.hasUserMessages = true;
+  writeSnapshot(snapshot);
+  // info 统一 append 入口：通知消费消息镜像到磁盘 JSONL
+  appendSessionEntry(threadId);
+  pushIdeChatEvent(readThreadWin(threadId), {
+    type: 'async_job_update',
+    threadId,
+    kind: 'async_notify',
+  });
+}
+
 /** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
 export function persistDeferredAsyncResultAside(
   threadId: string,
@@ -5083,6 +5152,8 @@ initIdeAsyncJobs({
   persistSteerConsumed: (threadId, text) => persistSteerConsumedMessage(threadId, text),
   persistAsyncResultConsumed: (threadId, message) =>
     persistAsyncResultConsumedMessage(threadId, message),
+  persistAsyncNotifyConsumed: (threadId, message) =>
+    persistAsyncNotifyConsumedMessage(threadId, message),
   // info 任务日志钩子：开始/心跳/结算落盘（命令正文与输出不落盘）
   journal: {
     start: (input) => asyncJobJournal.start(input),
@@ -7024,6 +7095,10 @@ function dispatchTurn(
       // info 轮次运行或 JSONL 写入在途时跳过维护，避免与压缩/落盘争用
       isBusy: () =>
         isIdeChatRunning(threadId) || (pendingJsonlWrites.get(threadId) ?? 0) > 0,
+      // info 空闲兜底：停滞等待者守卫（轮次结束已即时检查，此路径只做去重后的补检）
+      extraTask: (context) => {
+        runStalledWaiterGuard(threadId, context);
+      },
     });
   });
 
@@ -11255,16 +11330,45 @@ async function dispatchChatRpcAction(
       if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) {
         return { ok: false, error: 'invalid-range' };
       }
-      const range = readUsageStatsRange(fromMs, toMs);
-      return {
-        ok: true,
+      const scope = asString(payload.scope).trim();
+      const outcome = await queryUsageStatsRange({
         fromMs,
         toMs,
-        facts: range.facts,
-        metrics: range.metrics,
-        exact: range.exact,
-        dirtyHours: range.dirtyHoursInRange,
+        ...(scope ? { scope } : {}),
+        refresh: payload.refresh === true,
+        ...(typeof payload.timeoutMs === 'number' && Number.isFinite(payload.timeoutMs)
+          ? { timeoutMs: payload.timeoutMs }
+          : {}),
+        version: readUsageStatsVersion(),
+      });
+      if (outcome.result) {
+        return {
+          ok: true,
+          fromMs,
+          toMs,
+          facts: outcome.result.facts,
+          metrics: outcome.result.metrics,
+          exact: outcome.result.exact,
+          dirtyHours: outcome.result.dirtyHoursInRange,
+          sideChannels: outcome.result.sideChannels,
+          cache: outcome.status,
+          stale: outcome.status === 'stale',
+        };
+      }
+      return {
+        ok: false,
+        reason: outcome.status,
+        ...(outcome.error instanceof Error ? { error: outcome.error.message } : {}),
       };
+    }
+    // info 停止范围用量查询（面板关闭/切换区间时释放查询作用域）
+    case 'usageStats:rangeStop': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const scope = asString(payload.scope).trim();
+      if (scope) {
+        stopUsageStatsRange(scope);
+      }
+      return { ok: true };
     }
     // info 消耗统计视图（按全局币种聚合区间费用；只读，不写回用量事件）
     case 'usageStats:costDashboard': {

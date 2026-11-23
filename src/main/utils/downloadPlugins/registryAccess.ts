@@ -48,6 +48,7 @@ const ensureExternalPluginsLoaded = (
             item.error,
           );
         });
+        currentRegistry.pruneOrder();
       })
       .catch((error: unknown) => {
         aria2Logger.warn(

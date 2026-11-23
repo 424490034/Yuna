@@ -68,8 +68,10 @@ describe('resolveControlGate', () => {
 
   it('非 Windows 平台明确拒绝', () => {
     const decision = resolveControlGate(inputOf({ platform: 'darwin' }));
-    expect(decision.allowed).toBe(false);
-    expect(decision.code).toBe('UNSUPPORTED_PLATFORM');
+    expect(decision.allowed).toBe(true);
+    const linux = resolveControlGate(inputOf({ platform: 'linux' }));
+    expect(linux.allowed).toBe(false);
+    expect(linux.code).toBe('UNSUPPORTED_PLATFORM');
   });
 
   it('锁屏时拒绝输入', () => {

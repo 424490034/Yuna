@@ -9,6 +9,7 @@ import {
 import { resolvePluginPaths } from './paths';
 import { createHeadlessPluginRegistry, toPluginDescriptor } from './registry';
 import { createHeadlessPluginRuntime } from './runtime';
+import { resolvePluginSource } from './sourceResolver';
 import {
   createFilePluginStore,
   createMemoryPluginStore,
@@ -17,6 +18,7 @@ import { resolveHeadlessTrustRoot, toTrustRootStatus } from './trustRoot';
 import type {
   HeadlessPluginManager,
   HeadlessPluginManagerOptions,
+  PluginInstallSource,
   PluginSignaturePolicy,
   PluginStore,
 } from './types';
@@ -81,6 +83,17 @@ export const createHeadlessPluginManager = (
     hostVersion: options.hostVersion,
     allowUnsigned,
     trustRoot,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}),
+    ...(options.marketplaceBaseDir
+      ? { marketplaceBaseDir: options.marketplaceBaseDir }
+      : {}),
+    ...(options.maxSourceBytes !== undefined
+      ? { maxSourceBytes: options.maxSourceBytes }
+      : {}),
+    ...(options.maxSourceRedirects !== undefined
+      ? { maxSourceRedirects: options.maxSourceRedirects }
+      : {}),
   };
   const runtime = createHeadlessPluginRuntime({
     registry,
@@ -110,8 +123,40 @@ export const createHeadlessPluginManager = (
     install(sourcePath, installOptions) {
       return installPlugin(lifecycle, sourcePath, installOptions);
     },
+    async installSource(source: PluginInstallSource, installOptions) {
+      const resolved = await resolvePluginSource(lifecycle, source);
+      try {
+        return await installPlugin(lifecycle, resolved.sourcePath, {
+          ...installOptions,
+          sourceLabel: resolved.sourceLabel,
+          ...(resolved.expectedIdentity
+            ? { expectedIdentity: resolved.expectedIdentity }
+            : {}),
+        });
+      } finally {
+        await resolved.cleanup();
+      }
+    },
     update(pluginId, sourcePath, installOptions) {
       return updatePlugin(lifecycle, pluginId, sourcePath, installOptions);
+    },
+    async updateSource(
+      pluginId: string,
+      source: PluginInstallSource,
+      installOptions,
+    ) {
+      const resolved = await resolvePluginSource(lifecycle, source);
+      try {
+        return await updatePlugin(lifecycle, pluginId, resolved.sourcePath, {
+          ...installOptions,
+          sourceLabel: resolved.sourceLabel,
+          ...(resolved.expectedIdentity
+            ? { expectedIdentity: resolved.expectedIdentity }
+            : {}),
+        });
+      } finally {
+        await resolved.cleanup();
+      }
     },
     uninstall(pluginId) {
       return uninstallPlugin(lifecycle, pluginId);

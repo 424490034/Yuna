@@ -50,12 +50,6 @@ interface AddTorrentParams {
   options?: Record<string, unknown>; // 下载选项
 }
 
-/** 添加Metalink任务参数接口 */
-interface AddMetalinkParams {
-  metalink: string | Buffer; // Metalink文件内容或路径
-  options?: Record<string, unknown>; // 下载选项
-}
-
 /** 任务列表查询参数接口 */
 interface TaskListParams {
   type?: 'active' | 'waiting' | 'stopped'; // 任务类型
@@ -448,28 +442,6 @@ export default class EngineClient {
   }
 
   /**
-   * 添加Metalink下载任务
-   * @param params 包含Metalink文件和选项的参数
-   * @returns 添加任务操作结果
-   */
-  async addMetalink(params: AddMetalinkParams): Promise<string[]> {
-    const { metalink, options } = params;
-    if (!this.client) {
-      throw new Error('Aria2 RPC客户端未初始化');
-    }
-
-    const engineOptions = formatOptionsForEngine(options);
-    const args = compactUndefined([metalink, engineOptions]);
-    const gids = await this.client.call('addMetalink', ...args);
-    if (!Array.isArray(gids)) {
-      return [];
-    }
-    return gids.filter(
-      (gid): gid is string => typeof gid === 'string' && gid.length > 0,
-    );
-  }
-
-  /**
    * 获取正在下载的任务列表（包含活动和等待任务）
    * @param params 分页参数
    * @returns 下载任务列表的Promise
@@ -637,17 +609,6 @@ export default class EngineClient {
   }
 
   /**
-   * 获取任务服务器信息
-   * @param params 包含任务GID的参数
-   * @returns 任务服务器信息
-   */
-  getTaskServers(params: ParamsWithGid) {
-    const { gid } = params;
-    const args = compactUndefined([gid]);
-    return this.client?.call('getServers', ...args);
-  }
-
-  /**
    * 更改任务在队列中的位置
    * @param params 包含任务GID、位置和移动方式的参数
    * @returns 更改位置操作结果
@@ -656,23 +617,6 @@ export default class EngineClient {
     const { gid, pos, how } = params;
     const args = compactUndefined([gid, pos, how]);
     return this.client?.call('changePosition', ...args);
-  }
-
-  /**
-   * 更改任务的URI
-   * @param params 包含任务GID、文件索引、删除URI和添加URI的参数
-   * @returns 更改URI操作结果
-   */
-  changeTaskUri(params: {
-    gid: string;
-    fileIndex: number;
-    delUris: string[];
-    addUris: string[];
-    position?: number;
-  }) {
-    const { gid, fileIndex, delUris, addUris, position } = params;
-    const args = compactUndefined([gid, fileIndex, delUris, addUris, position]);
-    return this.client?.call('changeUri', ...args);
   }
 
   /**
@@ -703,14 +647,6 @@ export default class EngineClient {
     const { gid } = params;
     const args = compactUndefined([gid]);
     return this.client?.call('forcePause', ...args);
-  }
-
-  /**
-   * 强制暂停所有任务
-   * @returns 强制暂停操作结果
-   */
-  forcePauseAllTask() {
-    return this.client?.call('forcePauseAll');
   }
 
   /**

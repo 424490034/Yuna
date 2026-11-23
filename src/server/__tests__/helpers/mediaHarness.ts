@@ -167,6 +167,10 @@ export interface HarnessOptions {
   resolvePlan?: MediaServiceDeps['resolvePlan'];
   /** 限制 */
   limits?: Partial<MediaLimits>;
+  /** 手动合并执行器 */
+  mergeRunner?: MediaServiceDeps['mergeRunner'];
+  /** 是否自动恢复中断任务 */
+  recoverInterrupted?: boolean;
 }
 
 /**
@@ -193,6 +197,10 @@ export const createMediaHarness = (
     resolveHost: async () => ['93.184.216.34'],
     limits: { segmentRetries: 3, ...options.limits },
     ...(options.store ? { taskStore: options.store } : {}),
+    ...(options.mergeRunner ? { mergeRunner: options.mergeRunner } : {}),
+    ...(options.recoverInterrupted === undefined
+      ? {}
+      : { recoverInterrupted: options.recoverInterrupted }),
     now: () => 1000,
   });
   return { service, engine, runner };

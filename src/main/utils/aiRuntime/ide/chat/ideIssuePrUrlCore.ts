@@ -639,13 +639,13 @@ async function resolveRepoOrThrow(scheme: 'issue' | 'pr', repo: string | undefin
 /** issue:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-issue.md 一致） */
 const FALLBACK_ISSUE_PROMPT_DOC = [
 	'issue://<N> / issue://<owner>/<repo>/<N> — 读取 GitHub issue（含评论）；issue:// 列当前仓库近期 issue。',
-	'需 gh CLI 在 PATH 且会话可解析 git origin；列表参数与缓存口径见 xd://read/urls。',
+	'需 gh CLI 在 PATH 且会话可解析 git origin；列表参数与缓存口径见 help://read/urls。',
 ].join('\n');
 
 /** pr:// 内置 fallback 文案（目录缺失时的兜底；正文与 urlscheme/url-pr.md 一致） */
 const FALLBACK_PR_PROMPT_DOC = [
 	'pr://<N> / pr://<owner>/<repo>/<N> — 读取 GitHub PR（含评论与 diff 指引）；pr:// 列近期 PR。',
-	'需 gh CLI 在 PATH；diff 三态、快照锚点与缓存口径见 xd://read/urls。',
+	'需 gh CLI 在 PATH；diff 三态、快照锚点与缓存口径见 help://read/urls。',
 ].join('\n');
 
 /** 文档面解析（内置提示词目录优先，缺条目回退内置文本） */
@@ -1273,7 +1273,7 @@ export class IdeIssueUrlHandler implements ProtocolHandler {
 		return this.#cli.available() ? ISSUE_PROMPT_DOC : undefined;
 	}
 
-	/** 长尾语法：列表参数、评论开关与缓存口径（按需文档 xd://read/urls） */
+	/** 长尾语法：列表参数、评论开关与缓存口径（按需文档 help://read/urls） */
 	promptReference(): string | undefined {
 		return this.#cli.available() ? ISSUE_REFERENCE_DOC : undefined;
 	}
@@ -1336,7 +1336,7 @@ export class IdePrUrlHandler implements ProtocolHandler {
 		return this.#cli.available() ? PR_PROMPT_DOC : undefined;
 	}
 
-	/** 长尾语法：diff 三态、快照锚点与缓存口径（按需文档 xd://read/urls） */
+	/** 长尾语法：diff 三态、快照锚点与缓存口径（按需文档 help://read/urls） */
 	promptReference(): string | undefined {
 		return this.#cli.available() ? PR_REFERENCE_DOC : undefined;
 	}

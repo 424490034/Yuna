@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { IpcMainKey } from '../consts/ipcRenderer';
 import { allApps, AllApps } from '../utils/afApps';
+import { ADD_TASK_WINDOW_ICON } from '../features/downloadFiles/addTaskWindowModel';
 
 let dev = '';
 if ((process as unknown as NodeJS.Process).env.NODE_ENV == 'development') {
@@ -55,7 +56,11 @@ for (let i = 0; i < allApps.length; i++) {
   defState[allApps[i].icon].max = null;
   defState[allApps[i].icon].z = 0;
 
-  if (allApps[i].icon === 'downloadFlat' && allApps[i].dim) {
+  if (
+    (allApps[i].icon === 'downloadFlat' ||
+      allApps[i].icon === ADD_TASK_WINDOW_ICON) &&
+    allApps[i].dim
+  ) {
     defState[allApps[i].icon].size = 'cstm';
     defState[allApps[i].icon].dim = allApps[i].dim;
   }
@@ -247,8 +252,17 @@ const appReducer = (state = defState, action: any) => {
         } else if (action.payload == 'front') {
           obj3.hide = false;
           obj3.max = true;
-          if (obj3.z != tmpState.hz) {
-            tmpState.hz += 1;
+          // 按当前最大层级置顶，避免 hz 落后时窗口仍落在后面
+          const topZ = Object.keys(tmpState).reduce((max, key) => {
+            const item = tmpState[key] as { z?: number } | number | undefined;
+            const value =
+              item && typeof item === 'object' && typeof item.z === 'number'
+                ? item.z
+                : Number.NEGATIVE_INFINITY;
+            return Math.max(max, value);
+          }, Number.NEGATIVE_INFINITY);
+          if (obj3.z <= topZ) {
+            tmpState.hz = topZ + 1;
             obj3.z = tmpState.hz;
           }
           if (action.params) {

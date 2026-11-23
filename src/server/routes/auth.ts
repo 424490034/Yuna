@@ -1,5 +1,12 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from 'express';
 import { HttpError } from '../core/errors';
+import { describeAuthCapabilities } from '../auth/capabilities';
 import { PairingError } from '../auth/pairing';
 import { LdapError } from '../auth/ldap/client';
 import { OidcError } from '../auth/oidc/discovery';
@@ -23,6 +30,13 @@ import {
   readRequestToken,
   tokensMatch,
 } from '../middleware/auth';
+import {
+  createRateLimitMiddleware,
+  recordRateLimitFailure,
+  recordRateLimitSuccess,
+  type RateLimitScope,
+  type SecurityRuntime,
+} from '../middleware/rateLimit';
 import type { RouteDeps } from './deps';
 import {
   readBodyObject,
@@ -53,12 +67,42 @@ const toHttpError = (error: unknown): never => {
   throw error;
 };
 
+/**
+ * 映射 OIDC 错误状态码
+ * @param error OIDC 错误
+ * @returns HTTP 状态码
+ */
+const oidcErrorStatus = (error: OidcError): number =>
+  error.code.startsWith('OIDC_TLS_') ? 502 : 401;
+
 /** 获取认证运行时 */
 const requireAuth = (deps: RouteDeps) => {
   if (!deps.auth) {
     throw new HttpError(503, 'AUTH_UNAVAILABLE', '认证运行时未就绪');
   }
   return deps.auth;
+};
+
+/**
+ * 生成作用域限流中间件
+ * @param security 安全运行时
+ * @param scope 作用域
+ * @returns 中间件列表
+ */
+const rateLimiters = (
+  security: SecurityRuntime | undefined,
+  scope: RateLimitScope,
+): RequestHandler[] => {
+  if (!security || !security.config.rateLimit.enabled) {
+    return [];
+  }
+  return [
+    createRateLimitMiddleware({
+      limiter: security[scope],
+      scope,
+      audit: security.audit,
+    }),
+  ];
 };
 
 /** 读取请求身份（公开路由自行解析） */
@@ -155,7 +199,7 @@ const resolveCurrentSession = (
 const auditLoginFailure = (
   services: HeadlessAuthRuntime | undefined,
   req: Request,
-  provider: 'oidc' | 'ldap',
+  provider: 'oidc' | 'ldap' | 'operator',
   reason: string,
 ): void => {
   audit(services, {
@@ -177,6 +221,7 @@ const auditLoginFailure = (
 export const createPublicAuthRouter = (
   deps: RouteDeps,
   services?: HeadlessAuthRuntime,
+  security?: SecurityRuntime,
 ): Router => {
   const router = Router();
 
@@ -200,9 +245,68 @@ export const createPublicAuthRouter = (
         ldap: Boolean(services?.ldap),
         session: Boolean(services),
         device: Boolean(deps.auth),
+        scim: false,
+        directorySync: false,
       },
     });
   });
+
+  router.get('/auth/capabilities', (_req, res) => {
+    if (!services) {
+      throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+    }
+    res.status(200).json(describeAuthCapabilities(services.config));
+  });
+
+  router.post(
+    '/auth/operator/login',
+    ...rateLimiters(security, 'login'),
+    asyncHandler(async (req, res) => {
+      if (!services) {
+        throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+      }
+      if (!deps.config.authToken) {
+        throw new HttpError(
+          503,
+          'OPERATOR_TOKEN_NOT_CONFIGURED',
+          '操作员令牌未配置',
+        );
+      }
+      const body = readBodyObject(req.body);
+      const token = readRequiredString(body.token, 'token');
+      if (!tokensMatch(deps.config.authToken, token)) {
+        auditLoginFailure(services, req, 'operator', 'invalid-token');
+        recordRateLimitFailure(res);
+        throw new HttpError(401, 'UNAUTHORIZED', '操作员令牌无效');
+      }
+      const issued = services.issueOperatorSession({
+        ip: req.ip ?? '',
+        userAgent: req.header('user-agent') ?? '',
+      });
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookie(issued.token, services.config.cookie),
+      );
+      audit(services, {
+        action: 'login.success',
+        outcome: 'success',
+        principal: {
+          id: issued.principal.id,
+          kind: issued.principal.kind,
+          username: issued.principal.username,
+          tenantId: issued.principal.tenantId,
+        },
+        ip: req.ip ?? '',
+        userAgent: req.header('user-agent') ?? '',
+        target: 'operator',
+      });
+      recordRateLimitSuccess(res);
+      res.status(200).json({
+        principal: toPrincipalSummary(issued.principal),
+        expiresAt: issued.record.expiresAt,
+      });
+    }),
+  );
 
   router.get('/auth/session', (req, res) => {
     const principal = resolvePrincipal(req, deps, services);
@@ -217,6 +321,7 @@ export const createPublicAuthRouter = (
 
   router.get(
     '/auth/oidc/login',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.oidc) {
         throw new HttpError(404, 'OIDC_DISABLED', 'OIDC 登录未启用');
@@ -231,6 +336,7 @@ export const createPublicAuthRouter = (
 
   router.get(
     '/auth/oidc/callback',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.oidc) {
         throw new HttpError(404, 'OIDC_DISABLED', 'OIDC 登录未启用');
@@ -244,6 +350,8 @@ export const createPublicAuthRouter = (
           ip: req.ip ?? '',
           userAgent: req.header('user-agent') ?? '',
           idToken: result.idToken,
+          refreshToken: result.refreshToken,
+          accessTokenExpiresAt: result.accessTokenExpiresAt,
         });
         res.setHeader(
           'Set-Cookie',
@@ -262,16 +370,18 @@ export const createPublicAuthRouter = (
           userAgent: req.header('user-agent') ?? '',
           target: 'oidc',
         });
+        recordRateLimitSuccess(res);
         res.status(302).setHeader('Location', result.returnTo || '/');
         res.end();
       } catch (caught) {
         const reason = caught instanceof OidcError ? caught.code : 'OIDC_LOGIN_FAILED';
         auditLoginFailure(services, req, 'oidc', reason);
+        recordRateLimitFailure(res);
         if (caught instanceof LoginDeniedError) {
           throw new HttpError(403, caught.code, caught.message);
         }
         if (caught instanceof OidcError) {
-          throw new HttpError(401, caught.code, caught.message);
+          throw new HttpError(oidcErrorStatus(caught), caught.code, caught.message);
         }
         throw caught;
       }
@@ -280,6 +390,7 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/ldap/login',
+    ...rateLimiters(security, 'login'),
     asyncHandler(async (req, res) => {
       if (!services?.ldap) {
         throw new HttpError(404, 'LDAP_DISABLED', 'LDAP 登录未启用');
@@ -316,6 +427,7 @@ export const createPublicAuthRouter = (
           userAgent: req.header('user-agent') ?? '',
           target: 'ldap',
         });
+        recordRateLimitSuccess(res);
         res.status(200).json({
           principal: toPrincipalSummary(issued.principal),
           expiresAt: issued.record.expiresAt,
@@ -327,6 +439,7 @@ export const createPublicAuthRouter = (
           'ldap',
           caught instanceof LdapError ? caught.code : 'LDAP_LOGIN_FAILED',
         );
+        recordRateLimitFailure(res);
         if (caught instanceof LoginDeniedError) {
           throw new HttpError(403, caught.code, caught.message);
         }
@@ -338,6 +451,101 @@ export const createPublicAuthRouter = (
                 ? 504
                 : 502;
           throw new HttpError(status, caught.code, caught.message);
+        }
+        throw caught;
+      }
+    }),
+  );
+
+  router.post(
+    '/auth/refresh',
+    ...rateLimiters(security, 'login'),
+    asyncHandler(async (req, res) => {
+      if (!services) {
+        throw new HttpError(503, 'AUTH_UNAVAILABLE', '会话服务未启用');
+      }
+      const token = readSessionCookie(req, services.config.cookie.name);
+      const record = token ? services.sessions.getByToken(token) : null;
+      if (!record) {
+        throw new HttpError(401, 'UNAUTHORIZED', '会话不存在或已过期');
+      }
+      if (record.provider !== 'oidc' || !services.oidc) {
+        throw new HttpError(400, 'REFRESH_UNSUPPORTED', '当前会话不支持刷新');
+      }
+      if (!record.refreshToken) {
+        throw new HttpError(
+          401,
+          'OIDC_REFRESH_TOKEN_MISSING',
+          '会话缺少刷新令牌，请重新登录',
+        );
+      }
+      try {
+        const refreshed = await services.oidc.refresh({
+          refreshToken: record.refreshToken,
+          idToken: record.idToken,
+        });
+        if (
+          record.subject &&
+          refreshed.identity.subject !== record.subject
+        ) {
+          throw new HttpError(
+            401,
+            'OIDC_SUBJECT_MISMATCH',
+            '刷新令牌主体与原会话不一致',
+          );
+        }
+        const issued = services.issueSession(refreshed.identity, {
+          ip: req.ip ?? '',
+          userAgent: req.header('user-agent') ?? '',
+          idToken: refreshed.idToken,
+          refreshToken: refreshed.refreshToken,
+          accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
+        });
+        services.sessions.revoke(record.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildSessionCookie(issued.token, services.config.cookie),
+        );
+        audit(services, {
+          action: 'session.refresh',
+          outcome: 'success',
+          principal: {
+            id: issued.principal.id,
+            kind: issued.principal.kind,
+            username: issued.principal.username,
+            tenantId: issued.principal.tenantId,
+          },
+          ip: req.ip ?? '',
+          userAgent: req.header('user-agent') ?? '',
+          target: record.id,
+        });
+        recordRateLimitSuccess(res);
+        res.status(200).json({
+          principal: toPrincipalSummary(issued.principal),
+          expiresAt: issued.record.expiresAt,
+        });
+      } catch (caught) {
+        auditLoginFailure(
+          services,
+          req,
+          'oidc',
+          caught instanceof OidcError ? caught.code : 'OIDC_REFRESH_FAILED',
+        );
+        recordRateLimitFailure(res);
+        services.sessions.revoke(record.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildClearSessionCookie(services.config.cookie),
+        );
+        if (caught instanceof LoginDeniedError) {
+          throw new HttpError(403, caught.code, caught.message);
+        }
+        if (caught instanceof OidcError) {
+          throw new HttpError(
+            oidcErrorStatus(caught),
+            caught.code,
+            caught.message,
+          );
         }
         throw caught;
       }
@@ -372,6 +580,9 @@ export const createPublicAuthRouter = (
             target: 'session',
           });
         }
+        if (services.oidc && record?.refreshToken) {
+          await services.oidc.revoke(record.refreshToken).catch(() => false);
+        }
         services.sessions.revokeByToken(token);
         if (services.oidc && record?.idToken) {
           try {
@@ -391,6 +602,7 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/pair/request',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
@@ -399,6 +611,7 @@ export const createPublicAuthRouter = (
           clientName: readOptionalString(body.clientName, 'clientName') ?? 'device',
           deviceId: readOptionalString(body.deviceId, 'deviceId'),
         });
+        recordRateLimitSuccess(res);
         res.status(201).json({
           requestId: request.requestId,
           userCode: request.userCode,
@@ -406,6 +619,7 @@ export const createPublicAuthRouter = (
           interval: 2,
         });
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),
@@ -413,13 +627,16 @@ export const createPublicAuthRouter = (
 
   router.post(
     '/auth/pair/poll',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
       try {
         const result = auth.pairing.poll(readRequiredString(body.requestId, 'requestId'));
+        recordRateLimitSuccess(res);
         res.status(200).json(result);
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),
@@ -437,6 +654,7 @@ export const createPublicAuthRouter = (
 export const createAuthRouter = (
   deps: RouteDeps,
   services?: HeadlessAuthRuntime,
+  security?: SecurityRuntime,
 ): Router => {
   const router = Router();
 
@@ -482,6 +700,7 @@ export const createAuthRouter = (
 
   router.post(
     '/auth/pair/approve',
+    ...rateLimiters(security, 'pairing'),
     asyncHandler(async (req, res) => {
       const auth = requireAuth(deps);
       const body = readBodyObject(req.body);
@@ -491,12 +710,14 @@ export const createAuthRouter = (
         const result = approve
           ? auth.pairing.approve(requestId)
           : auth.pairing.deny(requestId);
+        recordRateLimitSuccess(res);
         res.status(200).json({
           requestId: result.requestId,
           status: result.status,
           expiresAt: result.expiresAt,
         });
       } catch (error) {
+        recordRateLimitFailure(res);
         return toHttpError(error);
       }
     }),

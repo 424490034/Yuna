@@ -2,6 +2,14 @@
 
 同一扩展同时提供 Yuna IDE 浏览器控制与下载接管：Chromium 连接 IDE Relay，并可通过本机回环桥把浏览器下载交给下载中心。
 
+本扩展属于 Yuna 自有生态，只与 Yuna 桌面端和 Yuna Headless Server 配对；不兼容其他下载器的浏览器扩展协议、接管通道或插件格式。
+
+## 支持范围
+
+- 当前支持 Chrome、Edge、Firefox：Chrome 与 Edge 共用 `manifest.chrome.json`，Firefox 使用 `manifest.firefox.json`。
+- **当前不支持 Safari**：未接入 Xcode 工程、未提供 App Store 包，也不在本次验收范围内。
+- 安装器、原生消息主机与远程桥来源校验均未登记 Safari；Safari 接入清单见 [`resources/safari-web-extension/README.md`](../safari-web-extension/README.md)。
+
 ## 目录
 
 - `manifest.chrome.json`：Chrome / Edge（MV3）清单，包含 IDE 浏览器控制与下载接管
@@ -16,6 +24,15 @@
 
 IDE 设置 → 扩展集成 会安装同一个扩展目录。扩展同时维护 IDE Browser Relay 连接与下载中心配对，不需要再安装第二个浏览器插件。
 
+## 安装来源与信任锚
+
+- 安装来源只来自 Yuna 应用资源目录下的 `download-extension/`；IDE 扩展集成安装同一目录，不从外部扩展市场拉取代码。
+- 原生消息主机名固定为 `com.yuna.download_host`，主机只接受清单登记的扩展来源，并二次校验令牌、端口、URL 与消息大小。
+- 本机回环桥使用一次性配对码换取令牌；远程模式使用管理员生成的一次性配对码，首次配对走 SPAKE2，之后使用 mutualKey 挑战响应重连，业务帧使用 AES-256-GCM 严格序号信封。
+- 配对身份同时校验扩展 ID 与 `Origin`：Chrome/Edge 为 32 位 `[a-p]`，Firefox 来源与扩展 ID 均为标准 UUID 且必须一致；本地与远程配对都提交来源 UUID，清单 ID 不能作为桥身份。
+- 扩展把配对凭据保存在本地存储，不写入 URL 查询串；管理员可在服务端撤销设备。
+- 生态边界：扩展不加载外部下载器插件，不复用外部扩展 ID 白名单，也不提供外部协议的兼容入口。
+
 ## 下载接管
 
 - Chromium / Edge 使用 `downloads.onDeterminingFilename` 挂起文件名确定，准备完成后再取消原生下载并提交，失败时自动恢复浏览器下载。
@@ -26,19 +43,23 @@ IDE 设置 → 扩展集成 会安装同一个扩展目录。扩展同时维护 
 - 提交结果未知时不会自动重放浏览器下载，避免创建重复任务。
 - 内置敏感域名（政府、银行、医疗等）默认不自动接管。
 
-## 安装（临时加载）
+## 安装（开发与侧载）
 
-1. Chrome / Edge：打开扩展管理页，启用开发者模式，选择“加载已解压的扩展程序”，指向包含 `manifest.chrome.json` 的目录（加载前将其复制为 `manifest.json`）。
-2. Firefox：打开 `about:debugging#/runtime/this-firefox`，选择“临时载入附加组件”，选中 `manifest.firefox.json` 所在目录中的 `manifest.json`。
-3. 在下载中心「扩展集成」页面生成配对码，打开扩展弹窗，填写本地桥端口与配对码后点击配对，并在应用侧确认。
+1. 执行 `pnpm run package:extension`，生成 `dist-download-extension` 下的干净加载目录与 zip。
+2. Chrome / Edge：打开扩展管理页，启用开发者模式，选择“加载已解压的扩展程序”，指向 `dist-download-extension/chrome` 或 `dist-download-extension/edge`。
+3. Firefox：打开 `about:debugging#/runtime/this-firefox`，选择“临时载入附加组件”，选中 `dist-download-extension/firefox/manifest.json`。
+4. 核对 Chrome/Edge 显示 ID 为 `ogfemejcaejnmpkidbcjefgehddmfndh`；Firefox 附加组件 ID 为 `download-bridge@yuna.local`。完整步骤见 `dist-download-extension/INSTALL.md` 与 [`RELEASE.md`](./RELEASE.md)。
+5. 在下载中心「扩展集成」页面生成配对码，打开扩展弹窗，填写本地桥端口与配对码后点击配对，并在应用侧确认。
+
+固定 ID 由 `manifest.chrome.json` 的 `key` 与 `extension-id.json` 共同约束；`pnpm run verify:extension` 会校验两次打包字节一致、加载目录干净且 ID 未漂移。
 
 ## 原生消息通道
 
 扩展优先通过原生消息主机 `com.yuna.download_host` 提交下载；主机未安装、版本不匹配或应用未启动时自动回退到本机回环桥。
 
-- 原生主机由下载中心「扩展集成」页面安装，按浏览器分别填写扩展 ID。
+- 原生主机由下载中心「扩展集成」页面安装，Chrome/Edge 填写固定 ID `ogfemejcaejnmpkidbcjefgehddmfndh`，Firefox 填写 `download-bridge@yuna.local`。
 - 主机只接受清单登记的扩展来源，并再次校验令牌、端口、URL 与消息大小。
-- 主机不可用时，扩展继续使用现有 HTTP/WS 回环桥。
+- 主机不可用时，扩展只继续使用 v2 安全 WebSocket 回环桥；安全通道未就绪时拒绝提交，不回退 HTTP Bearer。
 
 ## 媒体流识别
 
@@ -80,4 +101,5 @@ Chromium 版使用 `debugger`、`tabs`、`tabGroups`、`scripting` 与 `<all_url
 
 - 远程模式需要服务器启用 YUNA_REMOTE_EXTENSION_ENABLED=1 并配置 YUNA_REMOTE_EXTENSION_PUBLIC_URL。
 - 生产环境必须使用受浏览器信任的 wss:// 证书。
+- 若服务端配置了 attestation 受信密钥，扩展需在 pairHello 携带覆盖 nonce、Origin、扩展 ID 与时间戳的 Ed25519/HMAC-SHA256 签名；载荷格式见 docs/download-center-bridge-protocol.md 第 6 节。当前扩展端签名接入尚未实机验证，未完成前不要在生产启用 attestation。
 - 远程配对与凭据存储在扩展本地；管理员可在服务端撤销。

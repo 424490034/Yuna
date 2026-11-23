@@ -81,6 +81,21 @@ export const readPrincipal = (res: Response): Principal | null => {
 };
 
 /**
+ * 写入当前请求身份
+ * @param res 响应对象
+ * @param principal 身份
+ * @param authKind 认证方式
+ */
+export const setRequestPrincipal = (
+  res: Response,
+  principal: Principal,
+  authKind: string,
+): void => {
+  res.locals.authKind = authKind;
+  res.locals[PRINCIPAL_KEY] = principal;
+};
+
+/**
  * 记录权限拒绝审计
  * @param audit 审计日志
  * @param req 请求

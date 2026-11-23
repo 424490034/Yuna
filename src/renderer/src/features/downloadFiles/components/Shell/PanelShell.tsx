@@ -34,10 +34,10 @@ const Header = styled.header`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
   flex-shrink: 0;
-  padding: 24px 24px 12px;
-  min-height: 80px;
+  padding: 26px 24px 14px;
+  min-height: 86px;
 `;
 
 /** 标题 */
@@ -59,11 +59,11 @@ const Actions = styled.div`
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   flex: 1;
   justify-content: flex-end;
-  min-height: 36px;
+  min-height: 40px;
 `;
 
 /** 内容区 */
@@ -80,9 +80,9 @@ const Footer = styled.footer`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-shrink: 0;
-  padding: 12px 24px;
+  padding: 14px 24px;
   border-top: 1px solid var(--dl-border);
 `;
 

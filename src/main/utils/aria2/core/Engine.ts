@@ -8,6 +8,7 @@ import {
   getEnginePidPath,
   getAria2BinPath,
   getAria2ConfPath,
+  getAria2CaCertPath,
   getSessionPath,
   getUserDataPath,
   transformConfig,
@@ -460,6 +461,17 @@ export default class Engine {
     // 转换配置对象为命令行参数格式
     const extra = transformConfig(extraConfig);
     result = [...result, ...extra];
+
+    // 注入随包 CA 证书链，缺失时直接失败避免静默关闭 HTTPS 校验
+    const caCertPath = getAria2CaCertPath(
+      platform as keyof typeof engineArchMap,
+      arch as keyof (typeof engineArchMap)[keyof typeof engineArchMap],
+    );
+    if (!existsSync(caCertPath)) {
+      aria2Logger.error('[Yuna-Aria2] CA certificate is not exist:', caCertPath);
+      throw new Error(`Aria2 CA 证书缺失：${caCertPath}`);
+    }
+    result = [...result, `--ca-certificate=${caCertPath}`];
 
     return result;
   }

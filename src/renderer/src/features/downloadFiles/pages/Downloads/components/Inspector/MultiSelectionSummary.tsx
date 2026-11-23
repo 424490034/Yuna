@@ -3,7 +3,7 @@ import React, { useMemo } from 'react';
 import styled from 'styled-components';
 import { DownloaderTheme } from '../../../../styles/tokens';
 import { StatusPill } from '../../../../components/ui/Feedback';
-import { formatBytes, formatSpeed } from '../../utils';
+import { formatBytes, formatDuration, formatSpeed } from '../../utils';
 import type { DownloadTaskView } from '../../types';
 
 /** 容器 */
@@ -93,6 +93,10 @@ export const MultiSelectionSummary: React.FC<MultiSelectionSummaryProps> = ({
       (sum, task) => sum + task.completedBytes,
       0,
     );
+    const remainingBytes = tasks.reduce(
+      (sum, task) => sum + Math.max(0, task.totalBytes - task.completedBytes),
+      0,
+    );
     const downloadSpeed = tasks.reduce(
       (sum, task) => sum + task.downloadSpeed,
       0,
@@ -108,15 +112,26 @@ export const MultiSelectionSummary: React.FC<MultiSelectionSummaryProps> = ({
       (task) => task.status === 'complete',
     ).length;
     const error = tasks.filter((task) => task.status === 'error').length;
+    // 最长剩余时间只统计仍在进行且提供 ETA 的任务，避免累加造成误导
+    const longestEta = tasks.reduce<number | null>((current, task) => {
+      if (task.status !== 'active' || task.etaSeconds === null) {
+        return current;
+      }
+      return current === null
+        ? task.etaSeconds
+        : Math.max(current, task.etaSeconds);
+    }, null);
     return {
       totalBytes,
       completedBytes,
+      remainingBytes,
       downloadSpeed,
       uploadSpeed,
       active,
       paused,
       completed,
       error,
+      longestEta,
     };
   }, [tasks]);
 
@@ -136,12 +151,20 @@ export const MultiSelectionSummary: React.FC<MultiSelectionSummaryProps> = ({
           <MetricValue>{formatBytes(summary.completedBytes)}</MetricValue>
         </Metric>
         <Metric>
+          <MetricLabel>{t("Remaining size")}</MetricLabel>
+          <MetricValue>{formatBytes(summary.remainingBytes)}</MetricValue>
+        </Metric>
+        <Metric>
           <MetricLabel>{t("Download speed")}</MetricLabel>
           <MetricValue>{formatSpeed(summary.downloadSpeed)}</MetricValue>
         </Metric>
         <Metric>
           <MetricLabel>{t("Upload speed")}</MetricLabel>
           <MetricValue>{formatSpeed(summary.uploadSpeed)}</MetricValue>
+        </Metric>
+        <Metric>
+          <MetricLabel>{t("Longest remaining time")}</MetricLabel>
+          <MetricValue>{formatDuration(summary.longestEta)}</MetricValue>
         </Metric>
         <Metric>
           <MetricLabel>{t("Status distribution")}</MetricLabel>

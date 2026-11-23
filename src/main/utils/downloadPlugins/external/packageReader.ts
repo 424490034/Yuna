@@ -4,10 +4,18 @@ import path from 'node:path';
 import { parseExternalManifest } from './manifestValidator';
 import { computePackageDigest } from './packageDigest';
 import {
-  PLUGIN_SIGNATURE_FILE,
+  isIgnoredPackageDirectory,
+  isIgnoredPackageFile,
+} from './packageExclusions';
+import {
   verifyPluginSignature,
   type TrustedPluginKey,
 } from './signature';
+import {
+  describeUnsupportedPackageFormat,
+  resolvePluginArchiveType,
+  type PluginArchiveType,
+} from './packageFormat';
 import {
   MAX_ENTRY_COUNT,
   MAX_FILE_BYTES,
@@ -24,9 +32,6 @@ import type { DownloadPluginPackage } from './externalTypes';
 
 /** 包内清单文件名 */
 const MANIFEST_FILE = 'plugin.json';
-
-/** 忽略复制目录 */
-const IGNORED_DIRS: ReadonlySet<string> = new Set(['.git', 'node_modules']);
 
 /** 读取文件信息并确认存在 */
 const assertExists = async (target: string): Promise<void> => {
@@ -68,7 +73,7 @@ const copyDirectory = async (
         throw new Error(`插件包禁止使用符号链接：${entry.name}`);
       }
       if (entry.isDirectory()) {
-        if (IGNORED_DIRS.has(entry.name)) {
+        if (isIgnoredPackageDirectory(entry.name)) {
           continue;
         }
         await fsp.mkdir(childTarget, { recursive: true });
@@ -77,6 +82,9 @@ const copyDirectory = async (
       }
       if (!entry.isFile()) {
         throw new Error(`插件包包含不受支持的条目：${entry.name}`);
+      }
+      if (isIgnoredPackageFile(entry.name)) {
+        continue;
       }
       const stat = await fsp.stat(childSource);
       fileCount += 1;
@@ -190,15 +198,13 @@ export const readPluginPackage = async ({
   await assertExists(sourcePath);
   await assertNotSymbolicLink(sourcePath);
   const stat = await fsp.stat(sourcePath);
-  const extension = path.extname(sourcePath).toLowerCase();
-  const archiveType: 'zip' | 'moext' | null =
-    extension === '.zip' ? 'zip' : extension === '.moext' ? 'moext' : null;
+  const archiveType = resolvePluginArchiveType(sourcePath);
   if (!stat.isDirectory() && !archiveType) {
-    throw new Error('插件来源必须是目录、.zip 或 .moext 压缩包');
+    throw new Error(describeUnsupportedPackageFormat(sourcePath));
   }
-  const sourceType: 'directory' | 'zip' | 'moext' = stat.isDirectory()
+  const sourceType: 'directory' | PluginArchiveType = stat.isDirectory()
     ? 'directory'
-    : (archiveType as 'zip' | 'moext');
+    : (archiveType as PluginArchiveType);
 
   mkdirSync(stagingRoot, { recursive: true });
   const stagingDir = path.join(
@@ -217,9 +223,7 @@ export const readPluginPackage = async ({
     const manifest = parseExternalManifest(rawManifest);
     await resolveScriptEntry(root, manifest);
     assertExternalManifestComplete(manifest);
-    const digest = await computePackageDigest(stagingDir, {
-      exclude: [PLUGIN_SIGNATURE_FILE],
-    });
+    const digest = await computePackageDigest(stagingDir);
     const signatureResult = await verifyPluginSignature({
       packageDir: stagingDir,
       manifest,

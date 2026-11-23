@@ -1,9 +1,15 @@
 import { existsSync } from 'node:fs';
-import { lstat, realpath, rm } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors';
 import { isPathInside } from './directoryPolicy';
-import { Aria2RpcError, type Aria2RpcClient } from './aria2RpcClient';
+import {
+  DEFAULT_FILE_DELETION_POLICY,
+  assertFileDeletionPolicy,
+  deleteTaskFiles,
+  type FileDeletionPolicy,
+} from './fileDeletion';
+import type { Aria2RpcClient } from './aria2RpcClient';
 import type { Aria2TaskRaw } from './taskMapper';
 import type { TorrentCache } from './torrentAdd';
 import type {
@@ -29,6 +35,12 @@ import {
   collectTaskTargetPaths,
   isBtTask,
 } from '../../main/utils/aria2/utils/btTask';
+import { getTaskOperationGate } from './taskOperationGate';
+import {
+  isTaskNotFoundError,
+  pauseTaskIdempotently,
+  resumeTaskIdempotently,
+} from './taskControl';
 
 /** 单次批量处理上限 */
 const MAX_BATCH_SIZE = 500;
@@ -46,6 +58,8 @@ export interface TaskActionDeps {
   torrentCache: TorrentCache;
   /** 删除历史记录 */
   removeHistory?: (gid: string) => Promise<void>;
+  /** 任务文件删除策略 */
+  deletion?: FileDeletionPolicy;
 }
 
 /** 重加任务依赖 */
@@ -63,12 +77,8 @@ export interface ReAddTaskDeps {
  * @param error 原始异常
  * @returns 是否不存在
  */
-const isTaskNotFound = (error: unknown): boolean => {
-  if (!(error instanceof Aria2RpcError)) {
-    return false;
-  }
-  return /not found|not exist|不存在/i.test(error.message);
-};
+const isTaskNotFound = (error: unknown): boolean =>
+  isTaskNotFoundError(error);
 
 /**
  * 提取错误消息
@@ -197,7 +207,11 @@ export const batchPauseTasks = (
   deps: TaskActionDeps,
   gids: readonly string[],
 ): Promise<BatchTaskResult> =>
-  runBatch(gids, (gid) => deps.rpc.forcePause(gid).then(() => undefined));
+  runBatch(gids, (gid) =>
+    getTaskOperationGate(deps.rpc).runTask(`task:${gid}`, () =>
+      pauseTaskIdempotently(deps.rpc, gid),
+    ),
+  );
 
 /**
  * 批量恢复任务
@@ -209,7 +223,11 @@ export const batchResumeTasks = (
   deps: TaskActionDeps,
   gids: readonly string[],
 ): Promise<BatchTaskResult> =>
-  runBatch(gids, (gid) => deps.rpc.unpause(gid).then(() => undefined));
+  runBatch(gids, (gid) =>
+    getTaskOperationGate(deps.rpc).runTask(`task:${gid}`, () =>
+      resumeTaskIdempotently(deps.rpc, gid),
+    ),
+  );
 
 /**
  * 批量删除任务
@@ -221,16 +239,18 @@ export const batchRemoveTasks = (
   deps: TaskActionDeps,
   gids: readonly string[],
 ): Promise<BatchTaskResult> =>
-  runBatch(gids, async (gid) => {
-    try {
-      await removeTaskAnyState(deps.rpc, gid);
-    } catch (error) {
-      if (!isTaskNotFound(error)) {
-        throw error;
+  runBatch(gids, (gid) =>
+    getTaskOperationGate(deps.rpc).runTask(`task:${gid}`, async () => {
+      try {
+        await removeTaskAnyState(deps.rpc, gid);
+      } catch (error) {
+        if (!isTaskNotFound(error)) {
+          throw error;
+        }
       }
-    }
-    await deps.removeHistory?.(gid);
-  });
+      await deps.removeHistory?.(gid);
+    }),
+  );
 
 /**
  * 停止做种
@@ -244,14 +264,38 @@ export const stopSeedingTasks = async (
 ): Promise<StopSeedingBatchResult> => {
   const targets = normalizeGids(gids);
   const results: StopSeedingItemResult[] = [];
+  const gate = getTaskOperationGate(deps.rpc);
   for (const gid of targets) {
     try {
-      const task = await deps.rpc.tellStatus(gid, ['status']);
-      if (task.status !== 'active') {
-        throw new Error('任务不是活动状态，无法停止做种');
-      }
-      await deps.rpc.forcePause(gid);
-      results.push({ gid, success: true, stopped: true, error: '' });
+      const item = await gate.runTask(
+        `task:${gid}`,
+        async (): Promise<StopSeedingItemResult> => {
+          const task = await deps.rpc.tellStatus(gid, [
+            'status',
+            'bittorrent',
+            'infoHash',
+            'seeder',
+          ]);
+          const isBt =
+            Boolean(task.bittorrent) ||
+            Boolean(task.infoHash) ||
+            task.seeder !== undefined;
+          // 仅 BT 任务允许暂停，避免误停活动的 HTTP 下载
+          if (!isBt) {
+            throw new Error('仅 BT 任务支持停止做种');
+          }
+          if (task.status === 'active' || task.status === 'waiting') {
+            await deps.rpc.forcePause(gid);
+            return { gid, success: true, stopped: true, error: '' };
+          }
+          // 已暂停或已完成的 BT 任务视为幂等成功，避免重复停止报错
+          if (task.status === 'paused' || task.status === 'complete') {
+            return { gid, success: true, stopped: false, error: '' };
+          }
+          throw new Error('任务当前状态无法停止做种');
+        },
+      );
+      results.push(item);
     } catch (error) {
       results.push({
         gid,
@@ -314,11 +358,9 @@ const resolveMoveDestination = (
   return destination;
 };
 
-/** 等待队列移动串行锁 */
-let pendingMove: Promise<unknown> = Promise.resolve();
-
 /**
  * 批量移动等待队列任务
+ * 队列顺序变化只与其他队列顺序操作串行，不阻塞单任务操作
  * @param deps 依赖
  * @param input 移动参数
  * @returns 移动结果
@@ -326,17 +368,10 @@ let pendingMove: Promise<unknown> = Promise.resolve();
 export const moveTasks = (
   deps: TaskActionDeps,
   input: MoveTasksInput,
-): Promise<MoveTasksResult> => {
-  const operation = pendingMove
-    .catch(() => undefined)
-    .then(() => moveBatch(deps, input));
-  pendingMove = operation;
-  return operation.finally(() => {
-    if (pendingMove === operation) {
-      pendingMove = Promise.resolve();
-    }
-  });
-};
+): Promise<MoveTasksResult> =>
+  getTaskOperationGate(deps.rpc).runQueueOrder(() =>
+    moveBatch(deps, input),
+  );
 
 /**
  * 执行单批次移动
@@ -518,10 +553,13 @@ export const reAddTasks = async (
     throw new HttpError(400, 'INVALID_RE_ADD_MODE', '不支持的任务重加模式');
   }
   const results: ReAddTaskItemResult[] = [];
+  const gate = getTaskOperationGate(deps.rpc);
   for (const gid of targets) {
     try {
       results.push(
-        await reAddOne(deps, gid, input.mode, input.overwrite),
+        await gate.runTask(`task:${gid}`, () =>
+          reAddOne(deps, gid, input.mode, input.overwrite),
+        ),
       );
     } catch (error) {
       results.push({
@@ -575,76 +613,6 @@ const resolveAllowedTaskDir = async (
 };
 
 /**
- * 删除任务目录内的文件
- * @param root 任务目录真实路径
- * @param filePaths 文件路径列表
- * @returns 删除结果
- */
-const deleteTaskFiles = async (
-  root: string,
-  filePaths: readonly string[],
-): Promise<{ deleted: number; failed: number; error: string }> => {
-  let deleted = 0;
-  let failed = 0;
-  let error = '';
-
-  for (const filePath of filePaths) {
-    const target = path.isAbsolute(filePath)
-      ? path.resolve(filePath)
-      : path.resolve(root, filePath);
-    if (!isPathInside(root, target) || target === root) {
-      continue;
-    }
-    let stats;
-    try {
-      stats = await lstat(target);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        continue;
-      }
-      failed += 1;
-      error ||= errorMessage(err, '读取文件信息失败');
-      continue;
-    }
-    // 符号链接可能指向目录外，直接跳过
-    if (stats.isDirectory() || stats.isSymbolicLink()) {
-      continue;
-    }
-
-    let realTarget: string;
-    try {
-      realTarget = await realpath(target);
-    } catch {
-      continue;
-    }
-    if (!isPathInside(root, realTarget) || realTarget === root) {
-      continue;
-    }
-
-    try {
-      await rm(realTarget, { force: true });
-      deleted += 1;
-    } catch (err) {
-      failed += 1;
-      error ||= errorMessage(err, '删除文件失败');
-      continue;
-    }
-
-    let parent = path.dirname(target);
-    while (isPathInside(root, parent) && path.resolve(parent) !== root) {
-      try {
-        await rm(parent, { recursive: false });
-      } catch {
-        break;
-      }
-      parent = path.dirname(parent);
-    }
-  }
-
-  return { deleted, failed, error };
-};
-
-/**
  * 批量删除任务，可选同时删除本地文件
  * @param deps 依赖
  * @param input 删除参数
@@ -656,43 +624,63 @@ export const deleteFiles = async (
 ): Promise<DeleteFilesResult> => {
   const targets = normalizeGids(input.gids);
   const shouldDeleteFiles = input.deleteFiles !== false;
+  const deletion = deps.deletion ?? DEFAULT_FILE_DELETION_POLICY;
+  const actionLabel = deletion.mode === 'trash' ? '移入回收站' : '删除';
   const results: DeleteFilesItemResult[] = [];
   let deletedFileCount = 0;
+  const gate = getTaskOperationGate(deps.rpc);
 
   for (const gid of targets) {
     try {
-      const task = await deps.rpc.tellStatus(gid, ['status', 'dir', 'files']);
-      const dir = task.dir ?? '';
-      const filePaths = shouldDeleteFiles
-        ? (task.files ?? [])
-            .map((file) => file.path ?? '')
-            .filter((file) => file.length > 0)
-        : [];
+      const item = await gate.runTask(
+        `task:${gid}`,
+        async (): Promise<DeleteFilesItemResult> => {
+          const task = await deps.rpc.tellStatus(gid, [
+            'status',
+            'dir',
+            'files',
+          ]);
+          const dir = task.dir ?? '';
+          const filePaths = shouldDeleteFiles
+            ? (task.files ?? [])
+                .map((file) => file.path ?? '')
+                .filter((file) => file.length > 0)
+            : [];
 
-      // 先校验目录安全，避免移除任务后才发现无法删除文件
-      const realDir = shouldDeleteFiles
-        ? await resolveAllowedTaskDir(deps.policy, dir)
-        : '';
+          // 先校验目录安全，避免移除任务后才发现无法删除文件
+          const realDir = shouldDeleteFiles
+            ? await resolveAllowedTaskDir(deps.policy, dir)
+            : '';
+          if (shouldDeleteFiles) {
+            assertFileDeletionPolicy(deletion);
+          }
 
-      await removeTaskAnyState(deps.rpc, gid);
-      await deps.removeHistory?.(gid);
+          await removeTaskAnyState(deps.rpc, gid);
+          await deps.removeHistory?.(gid);
 
-      let deletedFiles = 0;
-      if (shouldDeleteFiles) {
-        const fileResult = await deleteTaskFiles(realDir, filePaths);
-        deletedFiles = fileResult.deleted;
-        deletedFileCount += deletedFiles;
-        if (fileResult.failed > 0) {
-          results.push({
-            gid,
-            success: false,
-            deletedFiles,
-            error: `任务已移除，但 ${fileResult.failed} 个文件删除失败：${fileResult.error}`,
-          });
-          continue;
-        }
-      }
-      results.push({ gid, success: true, deletedFiles, error: '' });
+          let deletedFiles = 0;
+          if (shouldDeleteFiles) {
+            const fileResult = await deleteTaskFiles({
+              root: realDir,
+              filePaths,
+              policy: deletion,
+              gid,
+            });
+            deletedFiles = fileResult.removed;
+            deletedFileCount += deletedFiles;
+            if (fileResult.failed > 0) {
+              return {
+                gid,
+                success: false,
+                deletedFiles,
+                error: `任务已移除，但 ${fileResult.failed} 个文件${actionLabel}失败：${fileResult.error}`,
+              };
+            }
+          }
+          return { gid, success: true, deletedFiles, error: '' };
+        },
+      );
+      results.push(item);
     } catch (error) {
       results.push({
         gid,

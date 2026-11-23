@@ -4,12 +4,15 @@ import {
   resolveExternalPluginBaseDir,
 } from '../../../../downloadPlugins/external';
 import { pruneGrants } from '../../../../downloadPlugins/permissions';
+import type { DownloadPluginOrderSettings } from '../../../../downloadPlugins/orderTypes';
 import type { DownloadPluginDescriptor } from '../../../../downloadPlugins/types';
 
 /** 查询插件列表响应 */
 export interface ListDownloadPluginsResponse {
   /** 插件列表 */
   plugins: DownloadPluginDescriptor[];
+  /** 插件排序设置 */
+  order: DownloadPluginOrderSettings;
 }
 
 /**
@@ -31,5 +34,5 @@ export default async function listDownloadPlugins(): Promise<ListDownloadPlugins
       grants: pruneGrants(plugin.manifest, record?.grants),
     };
   });
-  return { plugins };
+  return { plugins, order: registry.getOrder() };
 }

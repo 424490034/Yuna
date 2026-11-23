@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CACHE_PATH } from '../../../../config/folderAssets';
-import { getShotScreenImg } from '../../../routerWin/screenshot/win';
+
 // info 截图含 display 对象（结构复杂），用宽松 details + 不启用 strict
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 import { toolError, toolOk } from '../_shared/toolResult';
@@ -208,6 +208,8 @@ export const takeScreenshot: AnyAgentTool<TakeScreenshotParams> = {
         });
       }
 
+      // info 截图窗口模块静态引用 main；按需加载避免工具模块把主入口带入单测依赖图
+      const { getShotScreenImg } = await import('../../../routerWin/screenshot/win');
       const shot = await getShotScreenImg(displayId);
       const fileName = outputFileName?.trim() || makeFileName('screen');
       const filePath = await saveDataUrlToCache(shot.img, fileName);

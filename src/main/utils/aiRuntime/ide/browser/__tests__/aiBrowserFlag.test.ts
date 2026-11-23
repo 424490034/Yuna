@@ -58,7 +58,7 @@ describe("aiBrowserFlag", () => {
       expect(appendSwitch).toHaveBeenCalledWith("remote-debugging-port", "0");
       expect(appendSwitch).toHaveBeenCalledWith(
         "remote-allow-origins",
-        "http://127.0.0.1,http://localhost",
+        "*",
       );
     });
 
@@ -69,7 +69,7 @@ describe("aiBrowserFlag", () => {
       expect(appendSwitch).not.toHaveBeenCalledWith("remote-debugging-port", "0");
       expect(appendSwitch).toHaveBeenCalledWith(
         "remote-allow-origins",
-        "http://127.0.0.1,http://localhost",
+        "*",
       );
     });
 

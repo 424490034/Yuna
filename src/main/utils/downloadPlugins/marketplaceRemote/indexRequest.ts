@@ -65,6 +65,8 @@ export interface MarketplaceIndexRequestOptions {
   allowUnsignedIndex?: boolean;
   /** 可注入的主机解析 */
   resolveHost?: ResolveHost;
+  /** 可注入时间源 */
+  now?: () => number;
 }
 
 /** 判断是否为超时错误 */
@@ -161,6 +163,7 @@ export const fetchMarketplaceIndex = async ({
   trustedKeys,
   allowUnsignedIndex = false,
   resolveHost,
+  now = Date.now,
 }: MarketplaceIndexRequestOptions): Promise<MarketplaceIndexFetchResult> => {
   try {
     await assertPublicRemoteUrl(source.url, resolveHost);
@@ -234,6 +237,7 @@ export const fetchMarketplaceIndex = async ({
       raw: Buffer.from(raw, 'utf8'),
       signature: signature?.parsed ?? null,
       trustedKeys,
+      now: now(),
     });
     if (result.status === 'missing') {
       throw new IndexRequestError(

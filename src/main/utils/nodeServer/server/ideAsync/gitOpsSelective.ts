@@ -13,6 +13,7 @@ import { journalForThread } from '../../../aiRuntime/ide/chat/commit/changeJourn
 import type { Draft } from '../../../aiRuntime/ide/chat/commit/selectiveDraft';
 import { createDraft, type ScopeSpec } from '../../../aiRuntime/ide/chat/commit/selectiveDraftCore';
 import { commitSelection, type CommitRequest } from '../../../aiRuntime/ide/chat/commit/selectiveCommitCore';
+import { renderDraftPreview } from '../../../aiRuntime/ide/chat/commit/selectiveDraftPreviewCore';
 
 /** 读取选项对象 */
 function readOptions(args: GitActionArgs): Record<string, unknown> {
@@ -81,16 +82,24 @@ async function selectiveCommit(ctx: GitActionContext, args: GitActionArgs): Prom
 		const journal = journalForThread(threadId);
 		const draft = await createDraft({ cwd: ctx.cwd, journal, caller, agents: scope });
 		applySelection(draft, options);
-		if (asString(options.mode) === 'draft') {
-			return {
+		const mode = asString(options.mode);
+		if (mode === 'draft' || mode === 'preview') {
+			const selected = draft.selection().map((change) => change.path);
+			const base = {
 				ok: true,
-				mode: 'draft',
+				mode,
 				head: draft.head,
 				branch: draft.branch ?? '',
 				paths: draft.paths,
-				selected: draft.selection().map((change) => change.path),
+				selected,
 				summary: draft.summary(),
 			};
+			if (mode === 'draft') {
+				return base;
+			}
+			const columns = typeof options.columns === 'number' && options.columns >= 0 ? options.columns : 0;
+			const preview = await renderDraftPreview({ draft, columns });
+			return { ...base, diff: preview.diff };
 		}
 		const subject = asString(options.subject).trim() || asString(options.message).trim();
 		if (!subject) {

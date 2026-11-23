@@ -110,7 +110,7 @@ export const BlacklistTrackerPanel: React.FC<BlacklistTrackerPanelProps> = ({
 
       <List>
         <HeaderRow $columns={COLUMNS}>
-          <span>Tracker URL</span>
+          <span>{t('Tracker URL')}</span>
           <span>{t('Source')}</span>
         </HeaderRow>
         {rows.length === 0 ? (

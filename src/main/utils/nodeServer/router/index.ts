@@ -55,6 +55,8 @@ import { PublicNodeIPCServerUrl } from '../consts/publicRouter';
 
 // 导入Aria2下载管理路由
 import { aria2Router } from './aria2';
+// info 宿主应用级设置路由
+import { appSettingsRouter } from './appSettings';
 
 // info LTC歌词转换工具 - 子路由
 import { ltcRouter } from './ltc';
@@ -536,6 +538,8 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...ListenToRouter,
   // Aria2下载管理路由
   ...aria2Router,
+  // info 宿主应用级设置路由
+  ...appSettingsRouter,
   // info LTC歌词转换工具 - 子路由
   ...ltcRouter,
   ...screenshotRouter,

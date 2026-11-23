@@ -124,7 +124,8 @@ export type Aria2NotificationCategory =
   | 'task-error'
   | 'task-add'
   | 'engine'
-  | 'tracker';
+  | 'tracker'
+  | 'plugin';
 
 /**
  * 通知级别
@@ -399,7 +400,8 @@ export type Aria2MonitorEventType =
   | 'magnet-metadata-timeout'
   | 'magnet-metadata-failed'
   | 'bt-duplicate-conflict'
-  | 'completion-shutdown-updated';
+  | 'completion-shutdown-updated'
+  | 'plugin-notification';
 
 /**
  * 监控事件载荷
@@ -409,6 +411,29 @@ export interface Aria2MonitorEventPayload {
   type: Aria2MonitorEventType;
   /** 事件数据 */
   data: unknown;
+}
+
+/**
+ * 插件站内通知输入
+ */
+export interface Aria2PluginNotificationInput {
+  /** 通知标题 */
+  title: string;
+  /** 通知正文 */
+  body: string;
+  /** 通知级别 */
+  level?: 'info' | 'warning' | 'error';
+}
+
+/**
+ * 插件通知广播载荷
+ */
+export interface Aria2PluginNotificationPayload
+  extends Aria2PluginNotificationInput {
+  /** 插件标识 */
+  pluginId: string;
+  /** 事件时间戳 */
+  time: number;
 }
 
 /**

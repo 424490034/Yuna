@@ -24,6 +24,10 @@ export type LspServerConfig = {
   isLinter?: boolean;
   /** 单服务器请求超时（毫秒；缺省取全局 lsp.requestTimeout 设置） */
   requestTimeoutMs?: number;
+  /** 项目根标记（标记不存在时不启动该服务器；支持 `*` 通配） */
+  rootMarkers?: string[];
+  /** 嵌套项目根（内部展开时注入；设置后仅路由该根下的文件） */
+  projectRoot?: string;
 };
 
 /** 带来源的 LSP server 配置（四层合并输出形态） */

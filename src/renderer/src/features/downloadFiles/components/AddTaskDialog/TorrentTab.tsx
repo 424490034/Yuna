@@ -23,6 +23,12 @@ export interface TorrentTabProps {
   entries: TorrentEntry[];
   /** 历史目录 */
   history: string[];
+  /** 收藏目录 */
+  favorites?: string[];
+  /** 切换收藏 */
+  onToggleFavorite?: (directory: string) => void;
+  /** 收藏操作是否进行中 */
+  toggleFavoriteBusy?: boolean;
   /** 文件选择 */
   onFileChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   /** 移除条目 */
@@ -39,6 +45,9 @@ export interface TorrentTabProps {
 export const TorrentTab: React.FC<TorrentTabProps> = ({
   entries,
   history,
+  favorites = [],
+  onToggleFavorite,
+  toggleFavoriteBusy = false,
   onFileChange,
   onRemove,
   onSelectionChange,
@@ -91,10 +100,16 @@ export const TorrentTab: React.FC<TorrentTabProps> = ({
         </TorrentList>
       ) : null}
       <Form.Item name="magnet" label={t("Magnet link")}>
-        <Input placeholder="magnet:?xt=urn:btih:…" />
+        <Input placeholder={t("magnet:?xt=urn:btih:…")} />
       </Form.Item>
       <Form.Item name="dir" label={t("Save to")}>
-        <DirectoryInput placeholder={t("Select folder...")} history={history} />
+        <DirectoryInput
+          placeholder={t("Select folder...")}
+          history={history}
+          favorites={favorites}
+          onToggleFavorite={onToggleFavorite}
+          toggleFavoriteBusy={toggleFavoriteBusy}
+        />
       </Form.Item>
     </>
   );

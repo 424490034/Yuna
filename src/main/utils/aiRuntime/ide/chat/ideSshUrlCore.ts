@@ -282,7 +282,7 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 		return isSshAvailable() ? SSH_PROMPT_DOC : undefined;
 	}
 
-	/** 长尾语法：HOME 展开、百分号编码与读取上限（按需文档 xd://read/urls） */
+	/** 长尾语法：HOME 展开、百分号编码与读取上限（按需文档 help://read/urls） */
 	promptReference(): string | undefined {
 		return isSshAvailable() ? SSH_REFERENCE_DOC : undefined;
 	}

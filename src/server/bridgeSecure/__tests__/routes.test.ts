@@ -42,7 +42,10 @@ describe('远程扩展桥路由', () => {
       expect(discovery.status).toBe(200);
       expect(discovery.body).toMatchObject({
         runtime: 'server',
-        bridge: { protocol: 'yuna-bridge.v1' },
+        bridge: {
+          protocol: 'yuna-bridge.v1',
+          attestation: { enabled: false, required: false },
+        },
       });
       const serializedDiscovery = JSON.stringify(discovery.body);
       expect(serializedDiscovery).not.toContain('mutualKey');
@@ -71,6 +74,7 @@ describe('远程扩展桥路由', () => {
         enabled: true,
         credentials: 0,
         pendingPairingCodes: 0,
+        attestation: { enabled: false, required: false, algorithms: [] },
       });
 
       const code = await createCode(harness.port);

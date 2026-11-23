@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../stores/settings';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import { ProvidersSettings } from '../../components/settings/ProvidersSettings';
+import { OmpProviderPanel } from '../../components/settings/ompProvider/OmpProviderPanel';
 import { FeedbackState } from '../../components/common/FeedbackState';
 import { UsageContentPopup } from './components';
 import {
@@ -365,6 +366,9 @@ export function Models() {
         <div className="flex-1 overflow-y-auto pr-2 pb-10 min-h-0 -mr-2 space-y-12">
           {/* AI Providers Section */}
           <ProvidersSettings />
+
+          {/* OMP Provider 账户/目录 Section */}
+          <OmpProviderPanel />
 
           {/* Token Usage History Section */}
           <div>

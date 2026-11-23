@@ -51,24 +51,32 @@ describe('扩展来源校验', () => {
     ).toThrow('扩展来源无效');
   });
 
-  it('Firefox 来源与扩展 ID 不做主机比对', () => {
+  it('Firefox 来源 UUID 与扩展 ID 必须一致', () => {
     const origin =
       'moz-extension://11111111-2222-3333-4444-555555555555';
+    const extensionId = '11111111-2222-3333-4444-555555555555';
     expect(
       assertExtensionOrigin({
         origin,
         browser: 'firefox',
-        extensionId: 'download-bridge@yuna.local',
+        extensionId,
       }),
     ).toBe(origin);
     expect(
       isClientOriginValid({
         origin,
         browser: 'firefox',
-        extensionId: 'download-bridge@yuna.local',
+        extensionId,
         storedOrigin: origin,
       }),
     ).toBe(true);
+    expect(() =>
+      assertExtensionOrigin({
+        origin,
+        browser: 'firefox',
+        extensionId: 'download-bridge@yuna.local',
+      }),
+    ).toThrow('Firefox 扩展身份必须使用来源 UUID');
   });
 
   it('校验 Host 头只允许回环地址', () => {

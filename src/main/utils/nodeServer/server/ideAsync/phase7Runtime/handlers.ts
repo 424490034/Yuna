@@ -11,6 +11,7 @@ import { ovnfsDomain } from './ovnfsDomain';
 import { predictDomain } from './predictDomain';
 import { tinyDomain } from './tinyDomain';
 import { spotlightDomain } from './spotlightDomain';
+import { disasmDomain } from './disasmDomain';
 import type { Phase7DomainHandlerMap } from './types';
 
 /** 全部域的动作映射（缺一即编译失败） */
@@ -24,4 +25,5 @@ export const PHASE7_DOMAIN_HANDLERS: Phase7DomainHandlerMap = {
   predict: predictDomain,
   tiny: tinyDomain,
   spotlight: spotlightDomain,
+  disasm: disasmDomain,
 };

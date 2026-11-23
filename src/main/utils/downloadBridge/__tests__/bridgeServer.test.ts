@@ -31,12 +31,14 @@ const tasksMock = {
 };
 
 /** 创建测试桥 */
-const createServer = async (): Promise<DownloadBridgeServer> => {
+const createServer = async (
+  trustedExtensionIds?: string[],
+): Promise<DownloadBridgeServer> => {
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'download-bridge-http-'));
   const store = new TrustedClientStore({
     filePath: path.join(tempDir, 'clients.json'),
   });
-  const pairing = new PairingService({ store });
+  const pairing = new PairingService({ store, trustedExtensionIds });
   const submitter: DownloadSubmitter = {
     submit: submitMock,
   };
@@ -261,5 +263,65 @@ describe('DownloadBridgeServer', () => {
       },
     });
     expect(queryToken.status).toBe(400);
+  });
+
+  it('拒绝未知扩展与旧客户端缺失身份', async () => {
+    server = await createServer([EXT_ID]);
+    const port = server.getHealth().port as number;
+    const pair = server.startPairing();
+    const unknown = await request(port, '/pair/start', {
+      body: {
+        code: pair.code,
+        browser: 'chromium',
+        extensionId: 'b'.repeat(32),
+        installationId: 'install-0001',
+      },
+      headers: { origin: `chrome-extension://${'b'.repeat(32)}` },
+    });
+    expect(unknown.status).toBe(403);
+    expect((unknown.body?.error as { code?: string }).code).toBe(
+      'EXTENSION_REJECTED',
+    );
+
+    const legacy = await request(port, '/pair/start', {
+      body: { code: pair.code, browser: 'chromium' },
+      headers: { origin: ORIGIN },
+    });
+    expect(legacy.status).toBe(403);
+
+    const missingOrigin = await request(port, '/pair/start', {
+      body: {
+        code: pair.code,
+        browser: 'chromium',
+        extensionId: EXT_ID,
+        installationId: 'install-0001',
+      },
+    });
+    expect(missingOrigin.status).toBe(403);
+  });
+
+  it('待批准请求展示来源与客户端信息', async () => {
+    const firefoxOriginId = '123e4567-e89b-42d3-a456-426614174000';
+    server = await createServer([EXT_ID, firefoxOriginId]);
+    const port = server.getHealth().port as number;
+    const pair = server.startPairing();
+    const start = await request(port, '/pair/start', {
+      body: {
+        code: pair.code,
+        browser: 'firefox',
+        extensionId: firefoxOriginId,
+        installationId: 'install-0001',
+      },
+      headers: {
+        origin: `moz-extension://${firefoxOriginId}`,
+        'user-agent': 'Firefox/121',
+      },
+    });
+    expect(start.status).toBe(200);
+    const status = await server.getPairStatus(pair.pairId);
+    expect(status?.request?.origin).toBe(
+      `moz-extension://${firefoxOriginId}`,
+    );
+    expect(status?.request?.client?.userAgent).toBe('Firefox/121');
   });
 });

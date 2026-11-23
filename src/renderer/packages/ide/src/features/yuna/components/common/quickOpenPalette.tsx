@@ -166,6 +166,8 @@ export type QuickOpenPaletteProps = {
 	onOpenWorkspaceFolder: (fullPath: string) => void;
 	onOpenWorkspacePicker: () => void;
 	onOpenSettings: () => void;
+	/** 打开归档会话检索（缺省则该动作不显示行为） */
+	onOpenArchiveSearch?: () => void;
 	onFocusSearchSidebar: (initialQuery: string) => void;
 	onGoToLine: (line: number) => void;
 	/** 打开时预填输入框（例如命令模式 `>`） */
@@ -208,6 +210,7 @@ export function QuickOpenPalette({
 	onOpenWorkspaceFolder,
 	onOpenWorkspacePicker,
 	onOpenSettings,
+	onOpenArchiveSearch,
 	onFocusSearchSidebar,
 	onGoToLine,
 	initialQuery = '',
@@ -278,6 +281,7 @@ export function QuickOpenPalette({
 			{ id: 'goToSymbol', labelKey: 'quickOpen.action.goToSymbol', kbd: isMacPlatform() ? '⌘⇧O' : 'Ctrl+Shift+O', insertPrefix: '@' },
 			{ id: 'settings', labelKey: 'quickOpen.action.settings' },
 			{ id: 'openWorkspace', labelKey: 'quickOpen.action.openWorkspace' },
+			{ id: 'archiveSearch', labelKey: 'quickOpen.action.archiveSearch' },
 		];
 	}, []);
 
@@ -565,6 +569,11 @@ export function QuickOpenPalette({
 					onClose();
 					return;
 				}
+				if (row.id === 'archiveSearch') {
+					onOpenArchiveSearch?.();
+					onClose();
+					return;
+				}
 				if (row.id === 'goToFile') {
 					setQuery('');
 					setSelected(0);
@@ -611,6 +620,7 @@ export function QuickOpenPalette({
 			onOpenSettings,
 			onOpenWorkspaceFolder,
 			onOpenWorkspacePicker,
+			onOpenArchiveSearch,
 			onFocusSearchSidebar,
 			onRunExtensionCommand,
 			openFileWithParsedLine,

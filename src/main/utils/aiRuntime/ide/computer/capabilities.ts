@@ -196,6 +196,7 @@ export async function probeDesktopCapabilities(
     screenState: state,
     controlPolicy: createControlPolicy(state),
     hints: uniqueHints(hints),
+    skipped: [],
     probedAt,
   };
 }

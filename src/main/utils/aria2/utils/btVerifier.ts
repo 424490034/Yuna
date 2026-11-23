@@ -277,11 +277,25 @@ export const verifyBtFiles = async (
           break;
         }
       }
-      if (
+      const hashValid =
         pieceValid &&
-        hasher.digest().equals(detail.pieces.subarray(piece * 20, piece * 20 + 20))
-      ) {
+        hasher
+          .digest()
+          .equals(detail.pieces.subarray(piece * 20, piece * 20 + 20));
+      if (hashValid) {
         validPieces += 1;
+      } else if (pieceValid) {
+        // 分片哈希不匹配时记录覆盖该分片的选中文件
+        states.forEach((state) => {
+          if (
+            state.selected &&
+            !state.detail.padding &&
+            state.end > pieceStart &&
+            state.start < pieceEnd
+          ) {
+            pushSample(invalidFiles, state.display);
+          }
+        });
       }
       checkedPieces += 1;
       params.onProgress?.(checkedPieces, totalPieces);

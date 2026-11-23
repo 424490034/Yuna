@@ -32,6 +32,8 @@ export interface AddTaskFormValues {
   maxUploadLimit?: number;
   /** 分享率 */
   seedRatio?: number;
+  /** 做种时长（分钟） */
+  seedTime?: number;
 }
 
 /** 新建任务预填数据 */
@@ -70,6 +72,20 @@ export interface TorrentPrefillPayload {
 export interface PendingTorrentPrefill extends TorrentPrefillPayload {
   /** 唯一标识 */
   id: string;
+}
+
+/** 新建任务独立窗口参数 */
+export interface AddTaskWindowParams {
+  /** 打开请求序号，用于重复打开时重新初始化 */
+  requestId: number;
+  /** 默认标签页 */
+  tab?: 'links' | 'torrent';
+  /** 重试预填数据 */
+  prefill?: TaskPrefillInput | null;
+  /** 外部协议带入的链接 */
+  pendingUrl?: string | null;
+  /** 系统入口带入的种子预填 */
+  pendingTorrents?: PendingTorrentPrefill[];
 }
 
 /** 种子条目 */

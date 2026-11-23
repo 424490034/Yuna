@@ -1,0 +1,14 @@
+{
+  "name": "yuna-download-plugin-sdk",
+  "version": "1.0.0",
+  "description": "Yuna 下载插件 TypeScript API",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "README.md"
+  ]
+}

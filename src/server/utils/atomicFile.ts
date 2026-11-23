@@ -16,7 +16,7 @@ export const writeFileAtomically = async (
   mode = FILE_MODE,
 ): Promise<void> => {
   const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     dir,
     `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`,

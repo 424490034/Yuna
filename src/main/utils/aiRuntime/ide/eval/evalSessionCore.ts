@@ -4,6 +4,7 @@ import type { EvalToolAuditRecord, EvalToolBridge } from './evalToolBridgeTypes'
 import { EvalResourceLimitError, createEvalResourceGuard } from './evalResourceCore';
 import type { EvalResourceViolation } from './evalResourceCore';
 import type { EvalCellRequest } from './evalTypes';
+import { createEvalPreludeHost, mergePreludeSources } from './evalPreludeHostCore';
 import { createJsKernel } from './jsKernelCore';
 import { createPythonKernel } from './pythonRunnerCore';
 import type {
@@ -79,7 +80,18 @@ export async function createEvalSession(
     totalBudgetMs: options.totalBudgetMs ?? resources.totalBudgetMs,
     memoryLimitBytes,
   });
-  const prelude = options.prelude && options.prelude.length > 0 ? options.prelude : undefined;
+  const preludeHost =
+    options.preludes && options.preludes.length > 0
+      ? createEvalPreludeHost(options.preludes)
+      : undefined;
+  const preludeSources = preludeHost
+    ? (options.language === 'js'
+        ? preludeHost.javascriptSources()
+        : preludeHost.pythonSources())
+    : [];
+  const prelude = preludeHost
+    ? mergePreludeSources(options.prelude, preludeSources)
+    : options.prelude || undefined;
   const preludeViolation = guard.checkPrelude(prelude);
   if (preludeViolation) {
     throw new EvalResourceLimitError(preludeViolation);
@@ -122,6 +134,7 @@ export async function createEvalSession(
         outputLimits: options.outputLimits,
         memoryLimitBytes,
         prelude,
+        preludeHost,
         toolBridge: bridge ?? undefined,
       });
     } else {
@@ -131,6 +144,9 @@ export async function createEvalSession(
         totalBudgetMs: options.totalBudgetMs,
         outputLimits: options.outputLimits,
         toolHandler: bridge ? createEvalToolBridgePythonHandler(bridge) : undefined,
+        preludeHandler: preludeHost
+          ? (call) => preludeHost.invoke(call.namespace, call.parameters)
+          : undefined,
       });
       if (prelude) {
         await runPythonPrelude(kernel, prelude);

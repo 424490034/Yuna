@@ -1,5 +1,44 @@
 import type { TaskDto } from './types';
 
+/** 任务终态集合 */
+export const TERMINAL_TASK_STATUSES = ['complete', 'error', 'removed'] as const;
+
+/** 任务终态类型 */
+export type TerminalTaskStatus = (typeof TERMINAL_TASK_STATUSES)[number];
+
+/**
+ * 判断任务状态是否为终态
+ * @param status 任务状态
+ * @returns 是否终态
+ */
+export const isTerminalTaskStatus = (
+  status: string,
+): status is TerminalTaskStatus => {
+  return (TERMINAL_TASK_STATUSES as readonly string[]).includes(status);
+};
+
+/** 终态 journal 记录 */
+export interface TerminalJournalEntry {
+  /** 任务标识 */
+  gid: string;
+  /** 终态 */
+  status: TerminalTaskStatus;
+  /** 终态发生时间（毫秒） */
+  occurredAt: number;
+  /** 终态任务快照 */
+  task: TaskDto;
+}
+
+/** 终态 journal 写入接口 */
+export interface TerminalJournalPort {
+  /** 追加终态记录并落盘 */
+  append(entry: TerminalJournalEntry): void;
+  /** 批量追加终态记录并落盘 */
+  appendMany?(entries: TerminalJournalEntry[]): void;
+  /** 标记记录已写入常规历史 */
+  markApplied(gid: string): void;
+}
+
 /** 历史任务记录 */
 export interface HistoryRecord {
   /** 任务快照 */

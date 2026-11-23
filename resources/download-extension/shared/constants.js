@@ -3,7 +3,7 @@
 
   var YunaBridgeConstants = {
     ports: [17832, 17833, 17834, 17835, 17836],
-    protocol: 'yuna-download-bridge.v1',
+    protocol: 'yuna-download-bridge.v2',
     schemes: ['http:', 'https:', 'ftp:', 'magnet:'],
     nativeHostName: 'com.yuna.download_host',
     nativeProtocolVersion: 1,

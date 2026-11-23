@@ -154,3 +154,28 @@ export const formatFileSelection = (indices: readonly number[]): string => {
  */
 export const getSelectedFileSize = (files: readonly FileInfo[]): number =>
   files.reduce((sum, file) => sum + Number(file.length ?? 0), 0);
+
+/** 文件展示状态 */
+export type DownloadFileState = 'skipped' | 'completed' | 'downloading';
+
+/**
+ * 解析文件展示状态
+ * 未选中表示跳过，选中且下载完成表示已完成，其余为下载中
+ * @param file 文件信息
+ * @param selected 是否选中
+ * @returns 文件展示状态
+ */
+export const resolveFileState = (
+  file: FileInfo,
+  selected: boolean,
+): DownloadFileState => {
+  if (!selected) {
+    return 'skipped';
+  }
+  const length = Number(file.length ?? 0);
+  const completed = Number(file.completedLength ?? 0);
+  if (length <= 0) {
+    return 'completed';
+  }
+  return completed >= length ? 'completed' : 'downloading';
+};

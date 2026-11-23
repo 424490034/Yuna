@@ -523,7 +523,7 @@ export class IdeUrlRouter {
 		return lines;
 	}
 
-	/** 按注册顺序渲染长尾语法条目（xd://read/urls 正文）。 */
+	/** 按注册顺序渲染长尾语法条目（help://read/urls 正文）。 */
 	reference(): string[] {
 		const lines: string[] = [];
 		for (const handler of this.#handlers.values()) {

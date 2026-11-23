@@ -36,6 +36,7 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   resolveYunaWindowHostId: jest.fn(() => null),
 }));
 jest.mock('../../plugins/pluginRuntimeService', () => ({
+  configurePluginRuntimeProviders: jest.fn(),
   getPluginRuntimeState: jest.fn(),
   mergeAgentWithPluginRuntime: jest.fn(),
   invalidatePluginRuntimeCache: jest.fn(),

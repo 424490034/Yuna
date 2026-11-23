@@ -47,6 +47,19 @@ jest.mock('../../providers/useDownloadCenterNav', () => ({
   }) => children,
 }));
 
+jest.mock('../../commands/DownloadCommandProvider', () => ({
+  DownloadCommandProvider: ({
+    children,
+  }: {
+    children: React.ReactNode;
+  }) => children,
+  useDownloadCommandUi: () => ({
+    openPalette: jest.fn(),
+    openShortcuts: jest.fn(),
+    setTaskContext: jest.fn(),
+  }),
+}));
+
 jest.mock('../../styles/tokens', () => {
   const actual = jest.requireActual('../../styles/tokens');
   return {

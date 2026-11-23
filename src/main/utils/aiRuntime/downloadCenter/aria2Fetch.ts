@@ -22,9 +22,11 @@ import {
 	startAria2Task,
 	waitForTask,
 } from './aria2Task'
-
-/** 单次读取块大小 */
-const READ_CHUNK_BYTES = 1024 * 1024
+import {
+	READ_CHUNK_BYTES,
+	readSlice,
+	waitForInitialData,
+} from './aria2FetchInitialData'
 
 /** 确保目录存在 */
 async function ensureDir(dir: string): Promise<void> {
@@ -52,23 +54,6 @@ function parseRange(headers?: HeadersInit): { start: number; end?: number } | nu
 	return { start, ...(end !== undefined ? { end } : {}) }
 }
 
-/** 读取文件指定区间并返回 Uint8Array */
-async function readSlice(file: string, start: number, end?: number): Promise<Uint8Array> {
-	const stat = await fs.promises.stat(file)
-	const finalEnd = Math.min(end ?? stat.size - 1, stat.size - 1)
-	if (start > finalEnd) return new Uint8Array(0)
-	const handle = await fs.promises.open(file, 'r')
-	try {
-		const length = finalEnd - start + 1
-		const buffer = Buffer.alloc(length)
-		await handle.read(buffer, 0, length, start)
-		return new Uint8Array(buffer)
-	} finally {
-		await handle.close()
-	}
-}
-
-/** 清理临时目录 */
 async function removeTempDir(dir: string): Promise<void> {
 	await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined)
 }
@@ -123,10 +108,34 @@ export function createAria2Fetch(fallback: (input: RequestInfo | URL, init?: Req
 					},
 				}) as Response
 			}
-			let offset = 0
+			const initialData = await waitForInitialData({
+				engine,
+				gid,
+				dest,
+				signal: init?.signal ?? undefined,
+			})
+			if (initialData.complete) {
+				await removeTempDir(tempDir)
+				const body = new Uint8Array(initialData.complete).buffer as ArrayBuffer
+				return new Response(body, {
+					status: 200,
+					headers: {
+						'content-type': contentTypeFor(dest),
+						'content-length': String(initialData.complete.length),
+					},
+				}) as Response
+			}
+			let prefix = initialData.prefix
+			let offset = prefix?.length ?? 0
 			const stream = new ReadableStream<Uint8Array>({
 				async pull(controller) {
 					try {
+						if (prefix) {
+							const chunk = prefix
+							prefix = null
+							controller.enqueue(chunk)
+							return
+						}
 						for (;;) {
 							if (init?.signal?.aborted) {
 								await cancelTask(engine, gid)
@@ -172,9 +181,8 @@ export function createAria2Fetch(fallback: (input: RequestInfo | URL, init?: Req
 					void removeTempDir(tempDir)
 				},
 			})
-			// 预取一次状态以获取总长度（失败不阻塞流）
-			const initial = await readTaskStatus(engine, gid).catch(() => null)
-			const length = initial?.total && initial.total > 0 ? String(initial.total) : undefined
+			const length =
+				initialData.total && initialData.total > 0 ? String(initialData.total) : undefined
 			return new Response(stream, {
 				status: 200,
 				headers: {

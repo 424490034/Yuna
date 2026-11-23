@@ -3,7 +3,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Aria2RpcClient } from '../core/aria2RpcClient';
+import { Aria2RpcClient, Aria2RpcError } from '../core/aria2RpcClient';
 
 /** RPC 调用记录 */
 interface RpcCall {
@@ -124,6 +124,41 @@ describe('aria2 RPC client torrent and batch methods', () => {
     expect(calls[1].method).toBe('aria2.getFiles');
     expect(calls[2].method).toBe('aria2.getOption');
     expect(calls[3].method).toBe('aria2.getUris');
+  });
+
+  it('解析 HTTP 400 响应中的 JSON-RPC 错误体', async () => {
+    const errorServer = http.createServer((_req, res) => {
+      res.statusCode = 400;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'error',
+          error: { code: 1, message: 'GID 0123456789abcdef is not found' },
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => {
+      errorServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (errorServer.address() as AddressInfo).port;
+    const client = new Aria2RpcClient({
+      url: `http://127.0.0.1:${port}/jsonrpc`,
+      secret: 'secret',
+      timeoutMs: 2000,
+    });
+
+    try {
+      await expect(client.tellStatus('0123456789abcdef')).rejects.toBeInstanceOf(
+        Aria2RpcError,
+      );
+      await expect(client.tellStatus('0123456789abcdef')).rejects.toMatchObject({
+        code: 1,
+        message: 'GID 0123456789abcdef is not found',
+      });
+    } finally {
+      await new Promise<void>((resolve) => errorServer.close(() => resolve()));
+    }
   });
 
   it('通过 system.multicall 批量调用', async () => {

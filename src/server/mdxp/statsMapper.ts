@@ -1,6 +1,6 @@
 import type { GlobalStats } from '../core/types';
 
-/** MDXP 标准统计字段，保留旧的元数据字段以兼容历史客户端 */
+/** MDXP 标准统计字段，保留旧元数据字段供历史客户端读取 */
 export type MdxpStats = GlobalStats & {
   /** 标准下载速度别名 */
   totalDownloadSpeed: number;

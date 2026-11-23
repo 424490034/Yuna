@@ -14,6 +14,7 @@ import {
 } from '../backends/linux';
 import type { CommandResult, CommandRunner } from '../commandRunner';
 import { readPngSize } from '../pngSize';
+import { MAC_WINDOWS_JXA } from '../scripts/macos';
 import type { DesktopRect } from '../types';
 
 /** 构造成功命令结果 */
@@ -93,6 +94,52 @@ const MAC_WINDOWS = [
   },
 ];
 
+/** macOS 控件树原始节点 */
+const MAC_AX_NODES = [
+  {
+    path: [0],
+    runtimeId: [0],
+    role: 'AXWindow',
+    name: '备忘录',
+    automationId: '',
+    className: '',
+    value: null,
+    bounds: { x: 10, y: 20, width: 800, height: 600 },
+    enabled: true,
+    offscreen: false,
+    childCount: 1,
+    depth: 0,
+  },
+  {
+    path: [0, 0],
+    runtimeId: [0, 0],
+    role: 'AXTextArea',
+    name: '正文',
+    automationId: '',
+    className: '',
+    value: '内容',
+    bounds: { x: 20, y: 60, width: 700, height: 500 },
+    enabled: true,
+    offscreen: false,
+    childCount: 0,
+    depth: 1,
+  },
+];
+
+/** 构造 macOS 控件树命令路由 */
+function macAxRunner(axResult: CommandResult): FakeRunner {
+  return new FakeRunner((file, args) => {
+    const script = args.join('\n');
+    if (script.includes('applicationProcesses')) {
+      return axResult;
+    }
+    if (script.includes('CGWindowListCopyWindowInfo')) {
+      return ok(JSON.stringify(MAC_WINDOWS));
+    }
+    return ok(JSON.stringify(MAC_DISPLAYS));
+  });
+}
+
 describe('跨平台后端选择', () => {
   it('macOS 选择真实命令后端', () => {
     const backend = createDesktopBackend({
@@ -103,17 +150,21 @@ describe('跨平台后端选择', () => {
     expect(backend.platform).toBe('darwin');
   });
 
-  it('Linux Wayland 会话明确拒绝并说明原因', async () => {
+  it('Linux Wayland 会话降级为真实 Wayland 后端并跳过未接入能力', async () => {
     const backend = createDesktopBackend({
       platform: 'linux',
       commandRunner: new FakeRunner(() => ok('')),
       sessionType: 'wayland',
+      env: {},
     });
-    expect(backend.kind).toBe('unsupported');
+    expect(backend.kind).toBe('wayland');
     const capabilities = await backend.capabilities();
-    expect(capabilities.backend).toBe('unsupported');
+    expect(capabilities.backend).toBe('wayland');
     expect(capabilities.controlPolicy.controlAllowed).toBe(false);
     expect(capabilities.hints.join('\n')).toContain('Wayland');
+    expect(capabilities.skipped?.map((item) => item.feature)).toEqual(
+      expect.arrayContaining(['window-enumeration', 'ax', 'input']),
+    );
     await expect(backend.listWindows()).rejects.toMatchObject({
       code: 'UNSUPPORTED_PLATFORM',
     });
@@ -180,11 +231,35 @@ describe('macOS 后端', () => {
     await fs.unlink(outputPath).catch(() => undefined);
   });
 
-  it('控件树读取明确拒绝并提示辅助功能授权', async () => {
-    const runner = new FakeRunner(() => ok(JSON.stringify(MAC_DISPLAYS)));
+  it('控件树读取通过 System Events 返回真实节点', async () => {
+    const runner = macAxRunner(
+      ok(
+        JSON.stringify({
+          ok: true,
+          windowTitle: '备忘录',
+          nodes: MAC_AX_NODES,
+          truncated: false,
+        }),
+      ),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const snapshot = await backend.axSnapshot({ windowId: '101' });
+    expect(snapshot.nodes).toHaveLength(2);
+    expect(snapshot.nodes[0]?.role).toBe('axwindow');
+    expect(snapshot.nodes[1]?.value).toBe('内容');
+    const children = await backend.axChildren({
+      ref: snapshot.nodes[0]!.ref,
+      windowId: '101',
+    });
+    expect(children).toHaveLength(1);
+    expect(children[0]?.name).toBe('正文');
+  });
+
+  it('控件树读取被拒绝时提示辅助功能授权', async () => {
+    const runner = macAxRunner(failed('not allowed'));
     const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
     await expect(backend.axSnapshot({ windowId: '101' })).rejects.toMatchObject({
-      code: 'AX_UNAVAILABLE',
+      code: 'PROBE_FAILED',
       hint: expect.stringContaining('辅助功能'),
     });
   });
@@ -195,6 +270,106 @@ describe('macOS 后端', () => {
     const result = await backend.openApplication({ target: 'Calculator', app: 'Calculator' });
     expect(result.launched).toBe(true);
     expect(runner.calls[0]).toEqual({ file: 'open', args: ['-a', 'Calculator', 'Calculator'] });
+  });
+
+  it('前置应用窗口标记为活动，其余窗口保持非活动', async () => {
+    const raw = [
+      {
+        handle: 11,
+        title: '前置',
+        processId: 601,
+        processName: 'Front',
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 600,
+        onScreen: true,
+        active: true,
+      },
+      {
+        handle: 12,
+        title: '后台',
+        processId: 602,
+        processName: 'Back',
+        x: 20,
+        y: 20,
+        width: 400,
+        height: 300,
+        onScreen: true,
+        active: false,
+      },
+    ];
+    const runner = new FakeRunner((file) =>
+      ok(file === 'osascript' && runner.calls.length === 2 ? JSON.stringify(raw) : JSON.stringify(MAC_DISPLAYS)),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const windows = await backend.listWindows();
+    expect(windows.find((item) => item.handle === 11)?.active).toBe(true);
+    expect(windows.find((item) => item.handle === 12)?.active).toBe(false);
+  });
+
+  it('能力结果按辅助功能 UI elements enabled 读取输入权限并保持跳过', async () => {
+    const runner = new FakeRunner((file, args) => {
+      if (file === 'osascript' && args.includes('-e')) {
+        return ok('false');
+      }
+      return ok('[]');
+    });
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const capabilities = await backend.capabilities();
+    const skipped = capabilities.skipped?.map((item) => item.feature) ?? [];
+    expect(skipped).toContain('input');
+    expect(capabilities.hints.join('\n')).toContain('输入注入');
+  });
+
+  it('窗口枚举包含最小化与其他空间窗口并计算遮挡', async () => {
+    const raw = [
+      {
+        handle: 1,
+        title: '前置全屏',
+        processId: 1,
+        processName: 'Cover',
+        x: 0,
+        y: 0,
+        width: 2560,
+        height: 1440,
+        onScreen: true,
+      },
+      {
+        handle: 2,
+        title: '被遮挡',
+        processId: 2,
+        processName: 'Target',
+        x: 100,
+        y: 100,
+        width: 400,
+        height: 300,
+        onScreen: true,
+      },
+      {
+        handle: 3,
+        title: '最小化',
+        processId: 3,
+        processName: 'Hidden',
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        onScreen: false,
+      },
+    ];
+    const runner = new FakeRunner((file) =>
+      ok(file === 'osascript' && runner.calls.length === 2 ? JSON.stringify(raw) : JSON.stringify(MAC_DISPLAYS)),
+    );
+    const backend = createDesktopBackend({ platform: 'darwin', commandRunner: runner });
+    const windows = await backend.listWindows();
+    expect(windows).toHaveLength(3);
+    expect(windows.find((item) => item.handle === 2)?.covered).toBe(true);
+    expect(windows.find((item) => item.handle === 1)?.covered).toBe(false);
+    expect(windows.find((item) => item.handle === 3)?.minimized).toBe(true);
+    expect(windows.find((item) => item.handle === 3)?.onScreen).toBe(false);
+    expect(windows.find((item) => item.handle === 3)?.covered).toBe(false);
+    expect(MAC_WINDOWS_JXA).toContain('kCGWindowListOptionAll');
   });
 });
 
@@ -278,6 +453,64 @@ describe('Linux X11 后端', () => {
     expect(result.launched).toBe(true);
     expect(runner.calls[0]).toEqual({ file: 'xdg-open', args: ['/tmp/demo.txt'] });
   });
+
+  it('读取堆叠顺序并标记活动、最小化与遮挡窗口', async () => {
+    const WMCTRL = [
+      '0x00200001  0 501  100 100  400 300  Demo.Target  目标',
+      '0x00200002  0 502  0 0  1920 1080  Demo.Cover  覆盖',
+      '0x00200003  0 503  0 0  300 200  Demo.Hidden  隐藏',
+    ].join('\n');
+    const runner = new FakeRunner((file, args) => {
+      if (file === 'xrandr') return ok(XRANDR);
+      if (file === 'wmctrl') return ok(WMCTRL);
+      if (file === 'xprop' && args[0] === '-root') {
+        return ok(
+          [
+            '_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x200001, 0x200002',
+            '_NET_ACTIVE_WINDOW(WINDOW): window id # 0x200001',
+          ].join('\n'),
+        );
+      }
+      if (file === 'xprop' && args[1] === '0x200003') {
+        return ok('_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN');
+      }
+      return ok('_NET_WM_STATE(ATOM) =');
+    });
+    const backend = createDesktopBackend({
+      platform: 'linux',
+      commandRunner: runner,
+      sessionType: 'x11',
+    });
+    const windows = await backend.listWindows();
+    const byHandle = new Map(windows.map((item) => [item.handle, item]));
+    expect(byHandle.get(0x200001)?.active).toBe(true);
+    expect(byHandle.get(0x200001)?.covered).toBe(true);
+    expect(byHandle.get(0x200002)?.covered).toBe(false);
+    expect(byHandle.get(0x200003)?.minimized).toBe(true);
+    expect(byHandle.get(0x200003)?.onScreen).toBe(false);
+  });
+
+  it('xprop 不可用时窗口读取不伪造最小化状态', async () => {
+    const runner = new FakeRunner((file) => {
+      if (file === 'xrandr') return ok(XRANDR);
+      if (file === 'wmctrl') {
+        return ok('0x00200001  0 501  100 100  400 300  Demo.Target  目标');
+      }
+      if (file === 'xprop') return failed('', 'ENOENT');
+      return failed('', null);
+    });
+    const backend = createDesktopBackend({
+      platform: 'linux',
+      commandRunner: runner,
+      sessionType: 'x11',
+    });
+    const windows = await backend.listWindows();
+    expect(windows).toHaveLength(1);
+    expect(windows[0]?.minimized).toBe(false);
+    expect(windows[0]?.covered).toBe(false);
+    const capabilities = await backend.capabilities();
+    expect(capabilities.skipped?.map((item) => item.feature)).toContain('window-state');
+  });
 });
 
 describe('平台能力探测', () => {
@@ -289,7 +522,7 @@ describe('平台能力探测', () => {
     expect(capabilities.controlPolicy.approvalKey).toBe('computer.control');
     expect(capabilities.controlPolicy.defaultDecision).toBe('always-ask');
     expect(capabilities.controlPolicy.controlAllowed).toBe(false);
-    expect(capabilities.controlPolicy.refusalReason).toContain('只读');
+    expect(capabilities.controlPolicy.refusalReason).toContain('审批');
   });
 
   it('Linux 能力结果明确控件树不可用', async () => {

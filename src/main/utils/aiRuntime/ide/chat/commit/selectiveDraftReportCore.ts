@@ -68,6 +68,9 @@ function describeReview(file: FileChange, opId: number): string {
 	if (!reason) {
 		return 'needs review';
 	}
+	if (reason.kind === 'reordered') {
+		return 'replayed edits disagree with the HEAD-to-worktree diff after a reorder; review the net change';
+	}
 	if (reason.kind === 'entangled') {
 		return `edits lines added by ${reason.with.join(', ')} that were never committed`;
 	}

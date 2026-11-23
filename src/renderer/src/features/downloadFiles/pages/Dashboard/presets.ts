@@ -40,7 +40,7 @@ const PRESET_LAYOUTS: Record<DashboardPresetId, DashboardLayoutItem[]> = {
     tile('speedLimit', 1, 0, 1, 1),
     tile('active', 2, 0, 2, 1),
     tile('tasks', 0, 1, 2, 2),
-    tile('nat', 2, 1, 2, 1),
+    tile('nat', 2, 1, 2, 2),
   ],
   speedFocus: [
     tile('speedDown', 0, 0, 2, 2),

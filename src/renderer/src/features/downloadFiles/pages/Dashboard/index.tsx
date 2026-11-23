@@ -24,6 +24,7 @@ import {
   type DashboardTileId,
   type DashboardTileSpan,
 } from './constants';
+import { selectRecentTasks } from './utils/taskOrder';
 
 /**
  * 仪表盘页
@@ -33,8 +34,17 @@ export const DashboardPage: React.FC = () => {
   const { tasks } = useDownloadTasks();
   const { samples, stats, transfer, engine, nat, activity } =
     useDashboardData();
-  const { limited, toggle, downloadLimit, uploadLimit, turtle, reason } =
-    useSpeedLimit();
+  const {
+    limited,
+    toggle,
+    setMode,
+    pendingMode,
+    error,
+    downloadLimit,
+    uploadLimit,
+    turtle,
+    reason,
+  } = useSpeedLimit();
   const {
     layout,
     hidden,
@@ -58,17 +68,8 @@ export const DashboardPage: React.FC = () => {
     () => samples.map((sample) => sample.uploadSpeed),
     [samples],
   );
-  // 活跃任务
-  const activeTasks = useMemo(
-    () =>
-      tasks.filter(
-        (task) =>
-          task.status === 'active' ||
-          task.status === 'waiting' ||
-          task.status === 'paused',
-      ),
-    [tasks],
-  );
+  // 近期任务
+  const recentTasks = useMemo(() => selectRecentTasks(tasks), [tasks]);
 
   // 紧凑排列后的布局
   const displayLayout = useMemo(
@@ -107,8 +108,11 @@ export const DashboardPage: React.FC = () => {
             downloadLimit={downloadLimit}
             uploadLimit={uploadLimit}
             onToggle={toggle}
+            onSelectMode={setMode}
             turtle={turtle}
             reason={reason}
+            pendingMode={pendingMode}
+            error={error}
             span={spanOf('speedLimit')}
           />
         ),
@@ -151,11 +155,17 @@ export const DashboardPage: React.FC = () => {
       },
       {
         id: 'activity',
-        node: <ActivityTile activity={activity} span={spanOf('activity')} />,
+        node: (
+          <ActivityTile
+            activity={activity}
+            tasks={tasks}
+            span={spanOf('activity')}
+          />
+        ),
       },
       {
         id: 'tasks',
-        node: <TasksTile tasks={activeTasks} span={spanOf('tasks')} />,
+        node: <TasksTile tasks={recentTasks} span={spanOf('tasks')} />,
       },
       {
         id: 'nat',
@@ -163,14 +173,17 @@ export const DashboardPage: React.FC = () => {
       },
     ],
     [
-      activeTasks,
       activity,
       downValues,
       downloadLimit,
       engine,
+      error,
       limited,
       nat,
+      pendingMode,
       reason,
+      recentTasks,
+      setMode,
       spanOf,
       stats,
       tasks,

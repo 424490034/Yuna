@@ -2,6 +2,8 @@
 *.log
 dist
 dist-server
+# 浏览器扩展发布产物（由 scripts/package-download-extension.mjs 生成，不入仓库）
+dist-download-extension/
 # Headless Server runtime data
 /downloads/
 /data/
@@ -45,6 +47,7 @@ build/openclaw-plugins
 build/preinstalled-skills
 build/.preinstalled-skills-cache
 build/legal
+build/security
 dist-electron
 # 扩展宿主（Node 进程）构建期下载的源码与依赖（由 scripts/ext-host-node/build.mjs 自动获取，不入库）
 vendor/ext-host-node
@@ -133,6 +136,10 @@ omp-*.txt
 output-debug*.txt
 
 # Filee 打包内置产物（由 scripts/prepare-filee.mjs 生成，不入仓库）
+# NAS 打包产物（由 scripts/build-nas-package.ts 生成，不入库）
+release/nas/
+build/nas-*/
+
 resources/filee/
 assets/ffprobe.exe
 assets/video.exe

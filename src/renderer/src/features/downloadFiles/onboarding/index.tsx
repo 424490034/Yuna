@@ -1,4 +1,6 @@
 import React, { type ReactNode } from 'react';
+import { DownloadI18nProvider } from '../i18n';
+import { DownloadOnboardingWindow } from './DownloadOnboardingWindow';
 import { OnboardingSurface } from './components/OnboardingSurface';
 import { useOnboardingGate } from './useOnboardingGate';
 
@@ -41,6 +43,16 @@ export const DownloadOnboardingGate: React.FC<DownloadOnboardingGateProps> = (
     />
   );
 };
+
+/**
+ * 首次启动独立引导窗口页面
+ * 复用下载中心语言资源与主题令牌
+ */
+export const DownloadOnboardingPage = () => (
+  <DownloadI18nProvider>
+    <DownloadOnboardingWindow />
+  </DownloadI18nProvider>
+);
 
 export {
   DISCLAIMER_VERSION,

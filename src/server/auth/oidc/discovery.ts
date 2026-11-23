@@ -12,6 +12,8 @@ export interface OidcDiscovery {
   userinfoEndpoint: string;
   /** 登出端点 */
   endSessionEndpoint: string;
+  /** 令牌撤销端点 */
+  revocationEndpoint: string;
 }
 
 /** JSON 拉取函数 */
@@ -92,6 +94,7 @@ export const parseDiscovery = (
     jwksUri,
     userinfoEndpoint: readString(record, 'userinfo_endpoint'),
     endSessionEndpoint: readString(record, 'end_session_endpoint'),
+    revocationEndpoint: readString(record, 'revocation_endpoint'),
   };
 };
 

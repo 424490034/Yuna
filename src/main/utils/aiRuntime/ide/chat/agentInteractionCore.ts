@@ -40,6 +40,36 @@ export type InteractionApprovalRequest = {
   detail?: string;
 };
 
+/** 审批记录终态（通过/拒绝/取消/超时） */
+export type ToolApprovalRecordOutcome = 'approved' | 'denied' | 'cancelled' | 'timeout';
+
+/** 审批记录事件（供持久化观察者消费；不含 IO） */
+export type ToolApprovalRecordEvent =
+	| {
+			phase: 'requested';
+			threadId: string;
+			approvalId: string;
+			toolName: string;
+			command?: string;
+			path?: string;
+			detail?: string;
+			agentId?: string;
+			at: number;
+	  }
+	| {
+			phase: 'resolved';
+			threadId: string;
+			approvalId: string;
+			toolName: string;
+			approved: boolean;
+			outcome: ToolApprovalRecordOutcome;
+			reason?: string;
+			at: number;
+	  };
+
+/** 审批记录观察者 */
+export type ToolApprovalRecordObserver = (event: ToolApprovalRecordEvent) => void;
+
 /** ask 请求（与渲染层 AgentUserInputRequest 一致；form 由主进程解析后下发） */
 export type InteractionUserInputRequest = {
   requestId: string;
@@ -141,6 +171,46 @@ const firstChunkGateWaiters = new Map<string, FirstChunkGateEntry>();
 
 /** 线程级门观察者注册表（并发轮各注册各的，互不覆盖） */
 const gateObservers = new Map<string, (evt: PendingGateEvent) => void>();
+
+/** 审批记录观察者（进程级单例；缺失时不记录，不影响审批主链） */
+let toolApprovalRecordObserver: ToolApprovalRecordObserver | null = null;
+
+/** 注册/注销审批记录观察者（cb 为 null 时注销） */
+export function setToolApprovalRecordObserver(
+	cb: ToolApprovalRecordObserver | null,
+): void {
+	toolApprovalRecordObserver = cb;
+}
+
+/** 发射审批记录事件（观察者异常不影响审批决策） */
+function notifyToolApprovalRecord(event: ToolApprovalRecordEvent): void {
+	try {
+		toolApprovalRecordObserver?.(event);
+	} catch {
+		// info 记录观察者异常不得改变审批结果
+	}
+}
+
+/** 发射审批结算事件 */
+function notifyToolApprovalResolved(input: {
+	threadId: string;
+	approvalId: string;
+	toolName: string;
+	approved: boolean;
+	outcome: ToolApprovalRecordOutcome;
+	reason?: string;
+}): void {
+	notifyToolApprovalRecord({
+		phase: 'resolved',
+		threadId: input.threadId,
+		approvalId: input.approvalId,
+		toolName: input.toolName,
+		approved: input.approved,
+		outcome: input.outcome,
+		...(input.reason !== undefined ? { reason: input.reason } : {}),
+		at: Date.now(),
+	});
+}
 
 /** 注册/注销指定线程的门观察者（cb 为 null 时注销） */
 export function setPendingGateObserverForThread(
@@ -334,6 +404,14 @@ export function abortInteractionWaitersForThread(threadId: string): void {
     if (entry.threadId === threadId) {
       approvalWaiters.delete(id);
       notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId });
+      notifyToolApprovalResolved({
+        threadId: entry.threadId,
+        approvalId: id,
+        toolName: entry.request.toolName,
+        approved: false,
+        outcome: 'cancelled',
+        reason: '交互门已中止',
+      });
       entry.fn(false);
     }
   }
@@ -461,6 +539,18 @@ export function waitToolApproval(params: {
     // info 提升为活门：emit 审批请求 + 注册等待器 + 快照登记
     const activate = () => {
       activeApprovalIdByThread.set(params.threadId, id);
+      // info 记录先于审批卡下发：会话文件可在提示打开前感知挂起审批
+      notifyToolApprovalRecord({
+        phase: 'requested',
+        threadId: params.threadId,
+        approvalId: id,
+        toolName: request.toolName,
+        ...(request.command !== undefined ? { command: request.command } : {}),
+        ...(request.path !== undefined ? { path: request.path } : {}),
+        ...(request.detail !== undefined ? { detail: request.detail } : {}),
+        ...(params.agentId ? { agentId: params.agentId } : {}),
+        at: Date.now(),
+      });
       params.emit(request);
       // info 审批卡已展示：等待用户回答期间释放显示持有
       pauseComputerDisplayForDialog(params.threadId);
@@ -478,6 +568,14 @@ export function waitToolApproval(params: {
           id,
           threadId: params.threadId,
         });
+        notifyToolApprovalResolved({
+          threadId: params.threadId,
+          approvalId: id,
+          toolName: request.toolName,
+          approved: false,
+          outcome: 'timeout',
+          reason: '等待用户决策超时，已自动拒绝',
+        });
         resolve(false);
         promoteNextApproval(params.threadId);
       });
@@ -493,6 +591,14 @@ export function waitToolApproval(params: {
           threadId: params.threadId,
         });
         // info 轮次中止语义：活门拒绝且全部排队门一并拒绝（全清），不再提升
+        notifyToolApprovalResolved({
+          threadId: params.threadId,
+          approvalId: id,
+          toolName: request.toolName,
+          approved: false,
+          outcome: 'cancelled',
+          reason: '轮次已取消',
+        });
         denyQueuedApprovals(params.threadId);
         settle(() => {
           resumeComputerDisplayAfterDialog(params.threadId);
@@ -604,6 +710,13 @@ export function resolveToolApproval(
     kind: 'tool_approval',
     id: approvalId,
     threadId: entry.threadId,
+  });
+  notifyToolApprovalResolved({
+    threadId: entry.threadId,
+    approvalId,
+    toolName: entry.request.toolName,
+    approved,
+    outcome: approved ? 'approved' : 'denied',
   });
   entry.fn(approved);
   return true;
@@ -1074,6 +1187,14 @@ export function abortMainThreadWaitersForThread(threadId: string): void {
     if (entry.threadId === threadId && entry.agentId == null) {
       approvalWaiters.delete(id);
       notifyGate({ action: 'remove', kind: 'tool_approval', id, threadId });
+      notifyToolApprovalResolved({
+        threadId: entry.threadId,
+        approvalId: id,
+        toolName: entry.request.toolName,
+        approved: false,
+        outcome: 'cancelled',
+        reason: '轮次已结束',
+      });
       entry.fn(false);
     }
   }

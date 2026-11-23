@@ -3,6 +3,7 @@
 
 import { findDisplayForRect, resolveDisplay } from '../coordinates';
 import type { DesktopDisplay, DesktopWindow } from '../types';
+import { applyWindowCoverage } from '../windowCoverage';
 
 /** 解析 macOS 窗口原始条目 */
 export function parseMacWindows(raw: unknown): Array<Record<string, unknown>> {
@@ -36,6 +37,8 @@ export function mapMacWindows(
     if (target && owner?.id !== target.id) {
       continue;
     }
+    // info 不在屏幕上的窗口包含最小化窗口与位于其他空间的窗口，统一接入列表
+    const onScreen = item.onScreen !== false;
     windows.push({
       id: String(handle),
       handle,
@@ -46,9 +49,10 @@ export function mapMacWindows(
       processName: String(item.processName ?? ''),
       processPath: null,
       bounds,
-      minimized: false,
-      active: false,
+      minimized: !onScreen,
+      active: item.active === true,
+      onScreen,
     });
   }
-  return windows;
+  return applyWindowCoverage(windows);
 }

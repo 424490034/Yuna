@@ -1,3 +1,4 @@
+import { assertOperations } from './external/operationValidator';
 import type {
   DownloadPluginCapabilityName,
   DownloadPluginConfig,
@@ -87,6 +88,10 @@ export const assertValidManifest = (
     configKeys.add(field.key);
     assertValidField(field);
   });
+  const commandIds = new Set(
+    (manifest.commands ?? []).map((command) => command.id),
+  );
+  assertOperations(manifest.operations ?? [], commandIds);
 };
 
 /**

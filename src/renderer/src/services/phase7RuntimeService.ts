@@ -182,6 +182,25 @@ export const PHASE7_RUNTIME_ACTIONS = {
   predict: ['status', 'health', 'start', 'stop', 'complete', 'feedback', 'sync'],
   tiny: ['status', 'health', 'list', 'plan', 'download', 'delete'],
   spotlight: ['status', 'health', 'query'],
+  disasm: [
+    'status',
+    'health',
+    'prelude',
+    'reset',
+    'open',
+    'list',
+    'get',
+    'view',
+    'exec',
+    'rename',
+    'comment',
+    'setType',
+    'makeFunction',
+    'save',
+    'close',
+    'handle',
+    'read',
+  ],
 } as const satisfies Record<Phase7RuntimeDomain, readonly string[]>;
 
 /** 指定域的合法动作联合类型 */
@@ -231,4 +250,5 @@ export const phase7RuntimeClients = {
   predict: createPhase7DomainClient('predict'),
   tiny: createPhase7DomainClient('tiny'),
   spotlight: createPhase7DomainClient('spotlight'),
+  disasm: createPhase7DomainClient('disasm'),
 } satisfies { [D in Phase7RuntimeDomain]: Phase7DomainClient<D> };

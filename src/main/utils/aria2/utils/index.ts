@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import path from 'path';
 import { access, constants, existsSync, lstatSync } from 'node:fs';
-import { app, nativeTheme, shell } from 'electron';
 import is from 'electron-is';
+import { getElectronRuntime } from '../../electronRuntime';
 import {
   APP_THEME,
   ENGINE_MAX_CONNECTION_PER_SERVER,
@@ -11,17 +11,58 @@ import {
   PORTABLE_EXECUTABLE_DIR,
 } from '../shared/constants';
 import { engineBinMap, engineArchMap } from '../configs/engine';
+import { resolveAria2CaCertPath } from './caCert';
 import { aria2Logger } from '../../logger';
 import { systemKeys, userKeys } from '../configs/configKeys';
+import {
+  isExplicitUserDataOverride,
+  resolveUserDataDir,
+} from '../../userDataPath';
 import { camelCase, isEmpty, isFunction, kebabCase } from 'lodash';
+
+// Headless 进程没有 Electron，桌面能力按需获取
+const { app, nativeTheme, shell } =
+  getElectronRuntime() as typeof import('electron');
 
 // ============ 路径获取工具函数 ============
 
+/** 显式 userData 接管缓存，避免每次路径读取重复解析 */
+let explicitUserDataOverride: boolean | null = null;
+
+/**
+ * 判断当前进程是否由便携或调试配置接管 userData
+ * @returns 是否接管
+ */
+const usesExplicitUserDataOverride = (): boolean => {
+  if (explicitUserDataOverride !== null) {
+    return explicitUserDataOverride;
+  }
+  try {
+    explicitUserDataOverride = isExplicitUserDataOverride(
+      resolveUserDataDir({
+        env: process.env,
+        argv: process.argv,
+        isPackaged: app.isPackaged === true,
+        cwd: process.cwd(),
+        appData: app.getPath('appData'),
+        execDir: path.dirname(process.execPath),
+      }),
+    );
+  } catch {
+    explicitUserDataOverride = false;
+  }
+  return explicitUserDataOverride;
+};
+
 /**
  * 获取用户数据目录路径
+ * info 便携或调试目录已由启动引导写入 userData，下载配置必须跟随该目录
  * @returns 用户数据目录路径
  */
 export const getUserDataPath = () => {
+  if (usesExplicitUserDataOverride()) {
+    return app.getPath('userData');
+  }
   return IS_PORTABLE ? PORTABLE_EXECUTABLE_DIR : app.getPath('userData');
 };
 
@@ -185,6 +226,21 @@ export const getAria2ConfPath = (
 ) => {
   const base = getEnginePath(platform, arch);
   return resolve(base, './aria2.conf');
+};
+
+/**
+ * 获取 Aria2 CA 证书链路径
+ * 统一证书链与引擎目录同级，开发和生产路径保持一致
+ * @param platform 平台类型
+ * @param arch 架构类型
+ * @returns CA 证书链路径
+ */
+export const getAria2CaCertPath = (
+  platform: keyof typeof engineArchMap,
+  arch: keyof (typeof engineArchMap)[keyof typeof engineArchMap],
+) => {
+  const base = getEnginePath(platform, arch);
+  return resolveAria2CaCertPath(base);
 };
 
 /**

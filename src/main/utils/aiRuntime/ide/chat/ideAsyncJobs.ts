@@ -25,11 +25,21 @@ import {
   type AsyncResultEntry,
   type BuiltAsyncResultMessage,
 } from './asyncResultMessage';
+// info 异步通知批次消息（notify 命中行的统一投递，走同一产出队列）
+import {
+  ASYNC_NOTIFY_KIND,
+  buildAsyncNotifyBatchMessage,
+  type AsyncNotifyEntry,
+  type BuiltAsyncNotifyMessage,
+} from './asyncNotifyMessage';
 // info 批量结果消息类型对外透传（chatRpc 落库出口签名消费）
-export type { BuiltAsyncResultMessage };
+export type { BuiltAsyncResultMessage, BuiltAsyncNotifyMessage };
 
-/** 后续轮派发条目类型：async_result=后台任务结果投递；steer=等待期用户消息续跑 */
-export type IdeFollowUpKind = 'async_result' | 'steer';
+/** 产出队列可承载的投递消息（后台结果 / 异步通知） */
+export type BuiltAsyncMessage = BuiltAsyncResultMessage | BuiltAsyncNotifyMessage;
+
+/** 后续轮派发条目类型：async_result=后台结果；async_notify=通知；stalled_notice=停滞提醒；steer=用户消息续跑 */
+export type IdeFollowUpKind = 'async_result' | 'async_notify' | 'stalled_notice' | 'steer';
 
 /** 后续轮派发条目（FIFO 顺序派发，等线程空闲后落库 + 开新轮） */
 export interface IdeFollowUpEntry {
@@ -82,6 +92,11 @@ export interface IdeAsyncJobsWiring {
     threadId: string,
     message: BuiltAsyncResultMessage,
   ) => void;
+  /** 异步通知轮内消费的落库（仅写历史 + 推事件，不开新轮；可选） */
+  persistAsyncNotifyConsumed?: (
+    threadId: string,
+    message: BuiltAsyncNotifyMessage,
+  ) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
   /** 外部宿主线程判定（ACP/渠道等无客户端 prompt 时不得自动开轮；可选） */
@@ -109,8 +124,8 @@ const followUpQueue = new Map<string, IdeFollowUpEntry[]>();
 let followUpSequence = 0;
 /** 每线程派发泵占用标记（单消费者防重复派发） */
 const pumpBusy = new Set<string>();
-/** 每线程轮内产出队列（后台结果在轮内折入 / 空闲兜底唤起后续轮，线程级隔离） */
-const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncResultMessage>>();
+/** 每线程轮内产出队列（后台结果 / 异步通知在轮内折入或空闲兜底唤起后续轮） */
+const yieldQueueByThread = new Map<string, YieldQueue<BuiltAsyncMessage>>();
 /** 外部宿主线程标记（无客户端 prompt 时后台结果暂存，不自动开轮） */
 const autonomousDeferredThreads = new Set<string>();
 /** 每线程暂存的后台结果（下一条 prompt 合并消费） */
@@ -466,17 +481,29 @@ export function bumpAsyncDeliveryEpoch(threadId: string): number {
  * 取（或懒创建）线程的轮内产出队列：
  * 流式判定 / 空闲兜底注入 / 空闲调度全部在本层装配，队列内核保持纯逻辑可单测。
  */
-function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
+function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncMessage> {
   const existing = yieldQueueByThread.get(threadId);
   if (existing) {
     return existing;
   }
-  const queue = new YieldQueue<BuiltAsyncResultMessage>({
+  const queue = new YieldQueue<BuiltAsyncMessage>({
     // info 流式判定：线程有运行中对话轮即视为流式（入队时不排空闲兜底，改由轮内抽干消费）
     isStreaming: () => wiring?.isThreadRunning(threadId) ?? false,
     // info 空闲兜底出口：线程空闲时按既有后续轮派发机制开新轮（结果不丢）
     injectIdle: async (items) => {
       for (const item of items) {
+        if (item.message.kind === ASYNC_NOTIFY_KIND) {
+          const notify = item.message;
+          await enqueueFollowUpAndWaitIdle({
+            kind: 'async_notify',
+            threadId,
+            text: notify.text,
+            notice: notify.notice,
+            ...(notify.epoch !== undefined ? { epoch: notify.epoch } : {}),
+            ...(notify.epochExempt ? { epochExempt: true } : {}),
+          });
+          continue;
+        }
         const message = item.message;
         const head = message.jobs[0];
         await enqueueFollowUpAndWaitIdle({
@@ -484,9 +511,9 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
           threadId,
           text: message.text,
           // info 代次透传：派发前二次校验（代次变更即丢弃不开轮）
-          epoch: message.epoch,
+          ...(message.epoch !== undefined ? { epoch: message.epoch } : {}),
           // info 代次豁免透传：常驻服务完成通知不受对话代次约束
-          epochExempt: message.epochExempt,
+          ...(message.epochExempt ? { epochExempt: true } : {}),
           // info 信封透传：落库 meta 供渲染层从正文剥离
           notice: message.notice,
           ...(head
@@ -520,6 +547,12 @@ function getYieldQueue(threadId: string): YieldQueue<BuiltAsyncResultMessage> {
       (entry.deferred !== true && (manager?.isDeliverySuppressed(entry.jobId) ?? false)),
     build: (survivors) => buildAsyncResultBatchMessage(survivors),
   });
+  // info async-notify 分派器：同一来源多批合并为一段；代次变更即判失效
+  queue.register<AsyncNotifyEntry>(ASYNC_NOTIFY_KIND, {
+    isStale: (entry) =>
+      entry.epochExempt !== true && entry.epoch !== getAsyncDeliveryEpoch(threadId),
+    build: (survivors) => buildAsyncNotifyBatchMessage(survivors),
+  });
   yieldQueueByThread.set(threadId, queue);
   return queue;
 }
@@ -537,9 +570,9 @@ export function takeAsyncResultFollowUps(
     return [];
   }
   const built: BuiltAsyncResultMessage[] = [];
-  for (const thunk of queue.drainLazy()) {
+  for (const thunk of queue.drainLazy(ASYNC_RESULT_KIND)) {
     const message = thunk();
-    if (message) {
+    if (message && message.kind === ASYNC_RESULT_KIND) {
       // info 立即确认回执：抽干后必然注入并落库，避免投递队列因回执未结算而滞留
       (message as AsideSettlement)[ASIDE_COMMIT]?.();
       built.push(message);
@@ -557,6 +590,58 @@ export function hasPendingAsyncResult(threadId: string): boolean {
   return queue.hasDeliverable(ASYNC_RESULT_KIND);
 }
 
+/**
+ * 投递一条异步通知（notify 命中批次）。
+ * 走与后台结果相同的产出队列：流式进行中折入当前轮，空闲时兜底唤起后续轮。
+ * @param entry 通知批次
+ * @returns 是否入队成功（线程已删除等失效场景返回 false）
+ */
+export function enqueueAsyncNotify(entry: AsyncNotifyEntry): boolean {
+  try {
+    getYieldQueue(entry.threadId).enqueue<AsyncNotifyEntry>(ASYNC_NOTIFY_KIND, {
+      ...entry,
+      epoch: getAsyncDeliveryEpoch(entry.threadId),
+    });
+    return true;
+  } catch {
+    // info 线程已删除 / 队列失效：通知丢弃（进程输出仍可经 proc:// 读回）
+    return false;
+  }
+}
+
+/**
+ * 抽干线程待折入的异步通知。
+ * 与后台结果同一套惰性构建 + 即时回执语义。
+ * @param threadId 线程 id
+ * @returns 批量通知消息
+ */
+export function takeAsyncNotifyFollowUps(
+  threadId: string,
+): BuiltAsyncNotifyMessage[] {
+  const queue = yieldQueueByThread.get(threadId);
+  if (!queue) {
+    return [];
+  }
+  const built: BuiltAsyncNotifyMessage[] = [];
+  for (const thunk of queue.drainLazy(ASYNC_NOTIFY_KIND)) {
+    const message = thunk();
+    if (message && message.kind === ASYNC_NOTIFY_KIND) {
+      (message as AsideSettlement)[ASIDE_COMMIT]?.();
+      built.push(message);
+    }
+  }
+  return built;
+}
+
+/** 查询线程是否有待投递的异步通知 */
+export function hasPendingAsyncNotify(threadId: string): boolean {
+  const queue = yieldQueueByThread.get(threadId);
+  if (!queue) {
+    return false;
+  }
+  return queue.hasDeliverable(ASYNC_NOTIFY_KIND);
+}
+
 /** 轮次收尾补排空闲兜底：线程转为空闲后，滞留条目经兜底唤起后续轮，防结果滞留 */
 export function requestAsyncResultIdleFlush(threadId: string): void {
   yieldQueueByThread.get(threadId)?.requestIdleFlush();
@@ -571,6 +656,14 @@ export function persistAsyncResultConsumedEntry(
   message: BuiltAsyncResultMessage,
 ): void {
   wiring?.persistAsyncResultConsumed?.(threadId, message);
+}
+
+/** 异步通知轮内消费的落库出口（写历史 + 推事件，不开新轮；未装配钩子时 no-op） */
+export function persistAsyncNotifyConsumedEntry(
+  threadId: string,
+  message: BuiltAsyncNotifyMessage,
+): void {
+  wiring?.persistAsyncNotifyConsumed?.(threadId, message);
 }
 
 /**
@@ -723,7 +816,8 @@ function removeFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): void {
  * @returns 是否作废
  */
 function isStaleFollowUpEntry(threadId: string, entry: IdeFollowUpEntry): boolean {
-  if (entry.kind !== 'async_result') {
+  // info steer 是用户消息，不参与对话代次校验
+  if (entry.kind === 'steer') {
     return false;
   }
   if (entry.epochExempt === true) {
@@ -806,7 +900,8 @@ export function hasPendingFollowUps(threadId: string): boolean {
   return (
     (followUpQueue.get(threadId)?.length ?? 0) > 0 ||
     pumpBusy.has(threadId) ||
-    hasPendingAsyncResult(threadId)
+    hasPendingAsyncResult(threadId) ||
+    hasPendingAsyncNotify(threadId)
   );
 }
 
@@ -834,13 +929,14 @@ export function resetAsyncDeliveryForThread(threadId: string, reason: string): n
   bumpAsyncDeliveryEpoch(threadId);
   // info 暂存结果随对话边界作废
   deferredResultsByThread.delete(threadId);
-  // info 轮内产出队列丢弃（保留队列实例与分派器注册）
+  // info 轮内产出队列丢弃（后台结果与异步通知一并作废，保留队列实例与分派器注册）
   yieldQueueByThread.get(threadId)?.clear(ASYNC_RESULT_KIND);
-  // info 待派发后续轮原地过滤：async_result 丢弃、steer 保留（与派发泵捕获的同一数组引用）
+  yieldQueueByThread.get(threadId)?.clear(ASYNC_NOTIFY_KIND);
+  // info 待派发后续轮原地过滤：系统投递（结果/通知/停滞提醒）丢弃、steer 保留
   const queue = followUpQueue.get(threadId);
   if (queue) {
     for (let i = queue.length - 1; i >= 0; i -= 1) {
-      if (queue[i].kind === 'async_result') {
+      if (queue[i].kind !== 'steer') {
         queue.splice(i, 1);
       }
     }

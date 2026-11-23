@@ -4,6 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { getFfmpegPath } from '../node/ffmpeg';
 import { DEFAULT_MEDIA_LIMITS } from '../mediaDownload/constants';
+import {
+  listMergeSegments,
+  MediaMergeError,
+  runManualMerge,
+} from '../mediaDownload/manualMerge';
 import { BridgeError } from './errors';
 import { createPlanRunner } from './mediaDownloadPlan';
 import { createSegmentPollScheduler } from './mediaSegmentEngine';
@@ -186,6 +191,61 @@ export const createMediaDownloader = (
   }
 
   restoreTasks();
+
+  /**
+   * 获取允许手动合并的任务
+   * @param id 任务标识
+   * @returns 运行时任务
+   */
+  const requireMergeTask = (id: string): RuntimeTask => {
+    pruneFinished();
+    const task = tasks.get(id);
+    if (!task) {
+      throw new BridgeError(
+        'media-invalid-request',
+        '媒体任务不存在',
+        404,
+        'MEDIA_TASK_NOT_FOUND',
+      );
+    }
+    if (
+      task.status === 'queued' ||
+      task.status === 'downloading'
+    ) {
+      throw new BridgeError(
+        'media-invalid-request',
+        '媒体任务正在写入，暂不能手动合并',
+        409,
+        'MEDIA_MERGE_ACTIVE',
+      );
+    }
+    return task;
+  };
+
+  /**
+   * 转换手动合并错误
+   * @param error 原始异常
+   * @returns 桥接错误
+   */
+  const toMergeError = (error: unknown): BridgeError => {
+    if (error instanceof BridgeError) {
+      return error;
+    }
+    if (error instanceof MediaMergeError) {
+      return new BridgeError(
+        error.statusCode >= 500 ? 'media-unsupported' : 'media-invalid-request',
+        error.message,
+        error.statusCode,
+        error.code,
+      );
+    }
+    return new BridgeError(
+      'media-invalid-request',
+      error instanceof Error ? error.message : '手动合并失败',
+      500,
+      'MEDIA_MERGE_FAILED',
+    );
+  };
 
   return {
     async start(request: MediaDownloadRequest): Promise<MediaDownloadTask> {
@@ -375,6 +435,42 @@ export const createMediaDownloader = (
         persist();
       }
       return finished.length;
+    },
+
+    async listMergeSegments(id: string) {
+      const task = requireMergeTask(id);
+      try {
+        return await listMergeSegments({
+          taskDir: path.dirname(task.outputPath),
+          excludePaths: [task.outputPath, task.partPath],
+        });
+      } catch (error) {
+        throw toMergeError(error);
+      }
+    },
+
+    async mergeSegments(request) {
+      const task = requireMergeTask(request.id);
+      try {
+        const result = await runManualMerge({
+          taskDir: path.dirname(task.outputPath),
+          segments: request.segments,
+          ...(request.filename ? { filename: request.filename } : {}),
+          fallbackFilename: task.filename,
+          excludePaths: [task.outputPath, task.partPath],
+          reserved: reservedPaths,
+        });
+        reservedPaths.add(result.outputPath);
+        return {
+          taskId: task.id,
+          ...result,
+          tasks: [...tasks.values()]
+            .map(snapshotTask)
+            .sort((left, right) => right.createdAt - left.createdAt),
+        };
+      } catch (error) {
+        throw toMergeError(error);
+      }
     },
 
     dispose(): void {

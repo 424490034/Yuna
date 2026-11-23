@@ -49,7 +49,7 @@ export interface MagnetMetadataEngine {
   /** 强制移除任务 */
   forceRemoveTask(params: { gid: string }): Promise<unknown>;
   /** 移除任务结果 */
-  removeTaskResult(params: { gid: string }): Promise<unknown>;
+  removeTaskResult(gid: string): Promise<unknown>;
   /** 查询任务状态 */
   tellStatus?(params: { gid: string }): Promise<unknown>;
 }

@@ -145,6 +145,67 @@ export async function listProviderAccounts(servePort: number): Promise<ProviderS
   throw new Error(`provider-accounts/snapshot 返回异常: ${JSON.stringify(result).slice(0, 300)}`);
 }
 
+// ---------- IDE Yuna 对话 RPC ----------
+
+// info IDE 对话/设置等窗口作用域 RPC（nodeServer 返回 {ok,...}，部分路由包裹 data）
+export async function ideRpc<T>(
+  servePort: number,
+  action: string,
+  args: unknown[],
+  yunaWinId: string,
+): Promise<T & { ok?: boolean; error?: string }> {
+  const result = await postApi<
+    ({ ok?: boolean; error?: string } & T) | { data?: { ok?: boolean; error?: string } & T }
+  >(servePort, '/ide/chat/rpc', { action, args, yunaWinId });
+  const payload = ('data' in result && result.data ? result.data : result) as T & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (payload.ok === false) {
+    throw new Error(`ideRpc ${action} 失败: ${payload.error ?? 'unknown'}`);
+  }
+  return payload;
+}
+
+// info 写入本地 Mock 模型（IDE 设置）并把默认模型指向 e2e-mock
+export async function configureMockIdeModel(
+  servePort: number,
+  baseUrl: string,
+): Promise<void> {
+  const result = await postApi<{ ok?: boolean; error?: string }>(
+    servePort,
+    '/ide/settings/rpc',
+    {
+      action: 'set',
+      settings: {
+        models: {
+          defaultModel: 'e2e-mock',
+          providers: [
+            {
+              id: 'e2e-mock-provider',
+              displayName: 'E2E Mock Provider',
+              paradigm: 'openai',
+              apiKey: 'sk-e2e-mock',
+              baseURL: baseUrl,
+            },
+          ],
+          entries: [
+            {
+              id: 'e2e-mock',
+              providerId: 'e2e-mock-provider',
+              displayName: 'E2E Mock Model',
+              requestName: 'e2e-mock',
+            },
+          ],
+        },
+      },
+    },
+  );
+  if (result.ok === false) {
+    throw new Error(`写入 Mock 模型失败: ${result.error ?? 'unknown'}`);
+  }
+}
+
 // ---------- 会话与对话 ----------
 
 // info 新建 Edge AI 会话，返回 conversationId

@@ -1,8 +1,26 @@
 import path from 'node:path';
 import type { Role } from './roles';
+import {
+  parseBool,
+  parseList,
+  parsePositiveInt,
+} from './config/env';
+import { buildLdapConfig } from './config/ldap';
+import { buildOidcConfig } from './config/oidc';
 
 /** 会话 Cookie SameSite 取值 */
 export type CookieSameSite = 'lax' | 'strict' | 'none';
+
+/** OIDC 客户端认证方式 */
+export type OidcClientAuthMethod =
+  | 'client_secret_post'
+  | 'client_secret_basic'
+  | 'private_key_jwt'
+  | 'mtls'
+  | 'none';
+
+/** OIDC 客户端断言签名算法 */
+export type OidcSigningAlgorithm = 'RS256' | 'ES256' | 'PS256';
 
 /** 会话 Cookie 配置 */
 export interface SessionCookieConfig {
@@ -44,6 +62,30 @@ export interface OidcConfig {
   timeoutMs: number;
   /** 允许的时钟偏移（毫秒） */
   clockSkewMs: number;
+  /** 客户端认证方式 */
+  clientAuthMethod?: OidcClientAuthMethod;
+  /** private_key_jwt 私钥内容 */
+  privateKeyPem?: string;
+  /** private_key_jwt 密钥标识 */
+  privateKeyId?: string;
+  /** private_key_jwt 签名算法 */
+  privateKeyAlg?: OidcSigningAlgorithm;
+  /** private_key_jwt 断言受众，缺省使用令牌端点 */
+  privateKeyAudience?: string;
+  /** private_key_jwt 私钥口令 */
+  privateKeyPassphrase?: string;
+  /** 刷新时请求范围 */
+  refreshScopes?: string[];
+  /** 自定义 CA 证书链 */
+  caPem?: string;
+  /** 是否校验服务端证书 */
+  tlsVerify?: boolean;
+  /** mTLS 客户端证书 */
+  clientCertPem?: string;
+  /** mTLS 客户端私钥 */
+  clientKeyPem?: string;
+  /** mTLS 客户端私钥口令 */
+  clientKeyPassphrase?: string;
 }
 
 /** LDAP 配置 */
@@ -58,6 +100,14 @@ export interface LdapConfig {
   tlsVerify: boolean;
   /** CA 文件 */
   caFile: string;
+  /** 自定义 CA 证书链 */
+  caPem?: string;
+  /** mTLS 客户端证书 */
+  certPem?: string;
+  /** mTLS 客户端私钥 */
+  keyPem?: string;
+  /** mTLS 客户端私钥口令 */
+  keyPassphrase?: string;
   /** 服务账号 DN */
   bindDn: string;
   /** 服务账号密码 */
@@ -110,71 +160,6 @@ const DEFAULT_TENANT_ID = 'default';
 const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 /** 默认审计保留条数 */
 const DEFAULT_AUDIT_MAX_ENTRIES = 10000;
-/** 默认 OIDC 范围 */
-const DEFAULT_OIDC_SCOPES = ['openid', 'profile', 'email'];
-/** 默认 LDAP 过滤器模板 */
-const DEFAULT_LDAP_USER_FILTER = '(uid={{username}})';
-/** 默认请求超时 */
-const DEFAULT_TIMEOUT_MS = 10000;
-
-/**
- * 解析布尔环境变量
- * @param raw 原始值
- * @param fallback 默认值
- * @param name 变量名
- * @returns 布尔值
- */
-const parseBool = (
-  raw: string | undefined,
-  fallback: boolean,
-  name: string,
-): boolean => {
-  const value = (raw || '').trim().toLowerCase();
-  if (!value) {
-    return fallback;
-  }
-  if (['1', 'true', 'yes', 'on'].includes(value)) {
-    return true;
-  }
-  if (['0', 'false', 'no', 'off'].includes(value)) {
-    return false;
-  }
-  throw new Error(`${name} 非法：${raw}`);
-};
-
-/**
- * 解析正整数环境变量
- * @param raw 原始值
- * @param fallback 默认值
- * @param name 变量名
- * @returns 正整数
- */
-const parsePositiveInt = (
-  raw: string | undefined,
-  fallback: number,
-  name: string,
-): number => {
-  const value = (raw || '').trim();
-  if (!value) {
-    return fallback;
-  }
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`${name} 非法：${raw}`);
-  }
-  return parsed;
-};
-
-/**
- * 解析逗号分隔列表
- * @param raw 原始值
- * @returns 列表
- */
-const parseList = (raw: string | undefined): string[] =>
-  (raw || '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
 
 /**
  * 解析 SameSite
@@ -202,109 +187,6 @@ const parseRoleGroups = (
   downloader: parseList(env.YUNA_AUTH_DOWNLOADER_GROUPS),
   viewer: parseList(env.YUNA_AUTH_VIEWER_GROUPS),
 });
-
-/**
- * 构建 OIDC 配置，缺少必要字段时返回 null
- * @param env 环境变量
- * @returns OIDC 配置
- */
-const buildOidcConfig = (env: NodeJS.ProcessEnv): OidcConfig | null => {
-  const issuer = (env.YUNA_OIDC_ISSUER || '').trim().replace(/\/+$/, '');
-  const clientId = (env.YUNA_OIDC_CLIENT_ID || '').trim();
-  const redirectUri = (env.YUNA_OIDC_REDIRECT_URI || '').trim();
-  if (!issuer || !clientId || !redirectUri) {
-    return null;
-  }
-  try {
-    const parsed = new URL(issuer);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('bad protocol');
-    }
-    new URL(redirectUri);
-  } catch {
-    throw new Error('YUNA_OIDC_ISSUER 或 YUNA_OIDC_REDIRECT_URI 非法');
-  }
-  return {
-    enabled: true,
-    issuer,
-    clientId,
-    clientSecret: (env.YUNA_OIDC_CLIENT_SECRET || '').trim(),
-    redirectUri,
-    scopes:
-      parseList(env.YUNA_OIDC_SCOPES).length > 0
-        ? parseList(env.YUNA_OIDC_SCOPES)
-        : DEFAULT_OIDC_SCOPES,
-    postLogoutRedirectUri: (env.YUNA_OIDC_POST_LOGOUT_REDIRECT_URI || '').trim(),
-    roleClaim: (env.YUNA_OIDC_ROLE_CLAIM || 'groups').trim() || 'groups',
-    usernameClaim:
-      (env.YUNA_OIDC_USERNAME_CLAIM || 'preferred_username').trim() ||
-      'preferred_username',
-    displayNameClaim:
-      (env.YUNA_OIDC_DISPLAY_NAME_CLAIM || 'name').trim() || 'name',
-    emailClaim: (env.YUNA_OIDC_EMAIL_CLAIM || 'email').trim() || 'email',
-    timeoutMs: parsePositiveInt(
-      env.YUNA_OIDC_TIMEOUT_MS,
-      DEFAULT_TIMEOUT_MS,
-      'YUNA_OIDC_TIMEOUT_MS',
-    ),
-    clockSkewMs: parsePositiveInt(
-      env.YUNA_OIDC_CLOCK_SKEW_MS,
-      60000,
-      'YUNA_OIDC_CLOCK_SKEW_MS',
-    ),
-  };
-};
-
-/**
- * 构建 LDAP 配置，缺少必要字段时返回 null
- * @param env 环境变量
- * @param cwd 工作目录
- * @returns LDAP 配置
- */
-const buildLdapConfig = (
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-): LdapConfig | null => {
-  const url = (env.YUNA_LDAP_URL || '').trim();
-  const userBase = (env.YUNA_LDAP_USER_BASE || '').trim();
-  if (!url || !userBase) {
-    return null;
-  }
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'ldap:' && parsed.protocol !== 'ldaps:') {
-      throw new Error('bad protocol');
-    }
-  } catch {
-    throw new Error(`YUNA_LDAP_URL 非法：${url}`);
-  }
-  const caFile = (env.YUNA_LDAP_CA_FILE || '').trim();
-  return {
-    enabled: true,
-    url,
-    startTls: parseBool(env.YUNA_LDAP_STARTTLS, false, 'YUNA_LDAP_STARTTLS'),
-    tlsVerify: parseBool(env.YUNA_LDAP_TLS_VERIFY, true, 'YUNA_LDAP_TLS_VERIFY'),
-    caFile: caFile ? path.resolve(cwd, caFile) : '',
-    bindDn: (env.YUNA_LDAP_BIND_DN || '').trim(),
-    bindPassword: env.YUNA_LDAP_BIND_PASSWORD || '',
-    userBase,
-    userFilter:
-      (env.YUNA_LDAP_USER_FILTER || '').trim() || DEFAULT_LDAP_USER_FILTER,
-    usernameAttribute:
-      (env.YUNA_LDAP_USERNAME_ATTRIBUTE || 'uid').trim() || 'uid',
-    displayNameAttribute:
-      (env.YUNA_LDAP_DISPLAY_NAME_ATTRIBUTE || 'cn').trim() || 'cn',
-    emailAttribute:
-      (env.YUNA_LDAP_EMAIL_ATTRIBUTE || 'mail').trim() || 'mail',
-    groupAttribute:
-      (env.YUNA_LDAP_GROUP_ATTRIBUTE || 'memberOf').trim() || 'memberOf',
-    timeoutMs: parsePositiveInt(
-      env.YUNA_LDAP_TIMEOUT_MS,
-      DEFAULT_TIMEOUT_MS,
-      'YUNA_LDAP_TIMEOUT_MS',
-    ),
-  };
-};
 
 /**
  * 解析认证配置
@@ -343,7 +225,7 @@ export const loadAuthConfig = (
         'YUNA_SESSION_TTL_MS',
       ),
     },
-    oidc: buildOidcConfig(env),
+    oidc: buildOidcConfig(env, cwd),
     ldap: buildLdapConfig(env, cwd),
     sessionFile: path.join(dataDir, 'auth-sessions.json'),
     userFile: path.join(dataDir, 'auth-users.json'),

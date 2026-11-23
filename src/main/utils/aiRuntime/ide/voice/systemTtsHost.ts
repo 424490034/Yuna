@@ -164,7 +164,7 @@ function clampRate(rate: number | undefined): number | undefined {
 }
 
 /** 系统语音执行器：按平台调用系统语音（参数由入口 profile 解析后注入） */
-const systemTtsSegmentRunner = async (
+export const systemTtsSegmentRunner = async (
   text: string,
   params: SystemSpeakParams,
 ): Promise<void> => {

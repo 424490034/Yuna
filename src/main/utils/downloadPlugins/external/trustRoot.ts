@@ -1,8 +1,11 @@
-import { app } from 'electron';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import builtinTrustAnchor from '../../../../../resources/download-plugins/trusted-keys.json';
+import { getElectronRuntime } from '../../electronRuntime';
 import { parseTrustedKeys, type TrustedPluginKey } from './trustKeys';
+
+// Headless 进程没有 Electron，打包状态按非打包处理
+const { app } = getElectronRuntime() as typeof import('electron');
 
 /** 开发环境受控覆盖环境变量名 */
 export const TRUST_ROOT_OVERRIDE_ENV = 'YUNA_DOWNLOAD_PLUGIN_TRUSTED_KEYS';

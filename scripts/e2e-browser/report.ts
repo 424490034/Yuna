@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-// info 单条用例结果（与 cases/l1.ts 的 CaseResult 一致）
+// info 单条用例结果（与 cases/browserControlRunner.ts 的 BrowserCaseResult 对齐）
 export interface ReportCase {
   id: string;
   name: string;

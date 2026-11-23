@@ -37,6 +37,7 @@ import type {
 import { runLinuxCapture } from './linuxCapture';
 import { probeLinuxCapabilities } from './linuxCapabilities';
 import { parseWmctrlWindows, parseXrandrDisplays } from './linuxParsers';
+import { applyX11WindowState, readX11WindowState } from './linuxWindows';
 
 export { parseWmctrlWindows, parseXrandrDisplays };
 
@@ -106,7 +107,9 @@ export class LinuxDesktopBackend implements DesktopBackend {
     if (result.exitCode !== 0) {
       throw commandFailure(result, 'wmctrl 窗口枚举失败', '请确认当前为可访问的 X11 会话。');
     }
-    return parseWmctrlWindows(result.stdout, displays, displayId);
+    const windows = parseWmctrlWindows(result.stdout, displays, displayId);
+    const state = await readX11WindowState(this.#runner, windows);
+    return applyX11WindowState(windows, state);
   }
 
   /** 读取应用 */

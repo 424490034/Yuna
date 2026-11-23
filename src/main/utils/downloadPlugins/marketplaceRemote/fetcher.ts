@@ -34,6 +34,8 @@ export interface DownloadRemotePackageOptions {
   fetchImpl?: typeof fetch;
   /** 可注入的主机解析 */
   resolveHost?: ResolveHost;
+  /** 下载超时（毫秒），未设置表示不限制 */
+  timeoutMs?: number;
 }
 
 /** 判断是否为重定向状态 */
@@ -68,7 +70,7 @@ export const buildRemotePackageFileName = (
   url: string,
 ): string => {
   const pathname = new URL(url).pathname.toLowerCase();
-  const extension = pathname.endsWith('.moext') ? '.moext' : '.zip';
+  const extension = pathname.endsWith('.yunaext') ? '.yunaext' : '.zip';
   return `${toSlug(id)}-${toSlug(version)}${extension}`;
 };
 
@@ -161,6 +163,7 @@ export const downloadRemotePackage = async ({
   stagingDir,
   fetchImpl = fetch,
   resolveHost,
+  timeoutMs = 0,
 }: DownloadRemotePackageOptions): Promise<RemotePackageDownload> => {
   const packageRef = entry.package;
   if (!packageRef || !isHttpsUrl(packageRef.url)) {
@@ -178,7 +181,12 @@ export const downloadRemotePackage = async ({
   let redirects = 0;
   while (redirects <= MAX_REMOTE_PACKAGE_REDIRECTS) {
     await assertPublicRemoteUrl(currentUrl, resolveHost);
-    const response = await fetchImpl(currentUrl, { redirect: 'manual' });
+    const response = await fetchImpl(currentUrl, {
+      redirect: 'manual',
+      ...(timeoutMs > 0
+        ? { signal: AbortSignal.timeout(timeoutMs) }
+        : {}),
+    });
     if (isRedirect(response.status)) {
       if (redirects === MAX_REMOTE_PACKAGE_REDIRECTS) {
         await cancelBody(response);

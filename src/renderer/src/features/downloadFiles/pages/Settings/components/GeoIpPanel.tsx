@@ -31,6 +31,7 @@ import {
 const SOURCE_OPTIONS = localized([
   { label: "IP Location DB (public CSV)", value: 'ip-location-db' },
   { label: "DB-IP Lite (public CSV)", value: 'dbip-lite' },
+  { label: "DB-IP Lite (public MMDB)", value: 'dbip-mmdb' },
   { label: "Custom address", value: 'custom' },
 ]);
 
@@ -195,7 +196,7 @@ export const GeoIpPanel: React.FC = () => {
           <Row>
             <RowText>
               <RowLabel>{t("Data source")}</RowLabel>
-              <RowHint>{t("Built-in sources are public CSV files suitable for direct parsing")}</RowHint>
+              <RowHint>{t("Built-in sources use public CSV or MMDB files")}</RowHint>
             </RowText>
             <ControlColumn>
               <DownloaderSelect
@@ -214,7 +215,7 @@ export const GeoIpPanel: React.FC = () => {
             <Row>
               <RowText>
                 <RowLabel>{t("Custom address")}</RowLabel>
-                <RowHint>{t("Supports HTTP/HTTPS, CSV or plain text")}</RowHint>
+                <RowHint>{t("Supports HTTP/HTTPS, CSV, plain text or MMDB")}</RowHint>
               </RowText>
               <ControlColumn>
                 <DownloaderInput

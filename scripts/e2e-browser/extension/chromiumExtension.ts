@@ -10,6 +10,12 @@ import type {
   BrowserLauncher,
   ExtensionSession,
 } from './types';
+import {
+  closeTab,
+  openTab,
+  readTab,
+  type TabSnapshot,
+} from './tabLifecycle';
 
 // info 扩展后台暴露的 chrome 能力（仅声明用到的部分）
 interface ChromeRuntimeApi {
@@ -39,6 +45,21 @@ interface ChromeApi {
   storage?: { local?: ChromeStorageLocalApi };
   // info 徽标
   action?: ChromeActionApi;
+}
+
+// info 浏览器不支持命令行加载扩展
+export class ExtensionUnavailableError extends Error {
+  // info 固定错误码
+  readonly code = 'extension-unavailable';
+
+  /**
+   * 构造错误
+   * @param message 错误信息
+   */
+  constructor(message: string) {
+    super(message);
+    this.name = 'ExtensionUnavailableError';
+  }
 }
 
 // info 启动参数
@@ -71,6 +92,9 @@ class ChromiumExtensionSession implements ExtensionSession {
 
   // info 弹窗页面
   private popup: Page | null = null;
+
+  // info 标签页生命周期使用的页面
+  private lifecycleTab: Page | null = null;
 
   constructor(input: {
     browser: BrowserKind;
@@ -206,9 +230,36 @@ class ChromiumExtensionSession implements ExtensionSession {
     return typeof text === 'string' ? text : '';
   }
 
+  /** 打开新标签页 */
+  async openTab(url: string): Promise<void> {
+    if (this.lifecycleTab && !this.lifecycleTab.isClosed()) {
+      await this.lifecycleTab.close().catch(() => undefined);
+    }
+    this.lifecycleTab = await openTab(this.context, url);
+  }
+
+  /** 读取当前标签页 */
+  async readActiveTab(): Promise<TabSnapshot> {
+    return readTab(this.requireLifecycleTab());
+  }
+
+  /** 关闭当前标签页 */
+  async closeActiveTab(): Promise<void> {
+    await closeTab(this.requireLifecycleTab());
+    this.lifecycleTab = null;
+  }
+
   /** 关闭上下文 */
   async close(): Promise<void> {
     await this.context.close();
+  }
+
+  /** 确认标签页生命周期页面已创建 */
+  private requireLifecycleTab(): Page {
+    if (!this.lifecycleTab) {
+      throw new Error('标签页尚未打开');
+    }
+    return this.lifecycleTab;
   }
 
   /** 确保弹窗页面存在 */
@@ -256,7 +307,7 @@ export function createChromiumLauncher(
           (await context.waitForEvent('serviceworker', { timeout: 20_000 }));
       } catch (error) {
         await context.close().catch(() => undefined);
-        throw new Error(
+        throw new ExtensionUnavailableError(
           `扩展 service worker 未启动：${error instanceof Error ? error.message : String(error)}；` +
             '若使用 Chrome Stable 157+，该版本已移除 --load-extension，可通过 YUNA_E2E_CHROMIUM_EXECUTABLE 指向 Edge 或 Chrome for Testing',
         );

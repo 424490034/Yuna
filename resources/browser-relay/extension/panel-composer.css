@@ -1,0 +1,195 @@
+/* info 侧边栏会话、输入、教学与模型菜单样式：沿用面板颜色令牌 */
+
+.relay-session-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.relay-session-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.relay-select,
+.relay-input,
+.relay-textarea {
+  width: 100%;
+  border: 1px solid var(--relay-border);
+  border-radius: 8px;
+  background: var(--relay-bg);
+  color: var(--relay-fg);
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.relay-select {
+  flex: 1;
+}
+
+.relay-textarea {
+  resize: vertical;
+  min-height: 64px;
+  margin-bottom: 8px;
+}
+
+.relay-button-primary {
+  background: var(--relay-accent);
+  border-color: var(--relay-accent);
+  color: var(--relay-bg);
+}
+
+.relay-button-primary:hover:not(:disabled) {
+  color: var(--relay-bg);
+  opacity: 0.9;
+}
+
+.relay-menu {
+  margin-top: 8px;
+  border: 1px solid var(--relay-border);
+  border-radius: 8px;
+  background: var(--relay-bg);
+  padding: 8px;
+}
+
+.relay-menu[hidden] {
+  display: none;
+}
+
+.relay-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.relay-menu-item {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--relay-bg-soft);
+  color: var(--relay-fg);
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.relay-menu-item.is-active {
+  border-color: var(--relay-accent);
+  color: var(--relay-accent);
+}
+
+.relay-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.relay-message {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--relay-bg);
+}
+
+.relay-message-user {
+  border-left: 3px solid var(--relay-accent);
+}
+
+.relay-message-reply {
+  border-left: 3px solid #2e9e5b;
+}
+
+.relay-message-notice {
+  background: var(--relay-bg-soft);
+}
+
+.relay-message.is-error {
+  border-left-color: var(--relay-danger);
+}
+
+.relay-message-role {
+  color: var(--relay-fg-muted);
+  font-size: 11px;
+}
+
+.relay-message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.relay-step-group {
+  border: 1px solid var(--relay-border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--relay-bg);
+}
+
+.relay-step-title {
+  margin: 0 0 6px;
+  color: var(--relay-fg-muted);
+  font-size: 12px;
+}
+
+.relay-step-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.relay-step-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.relay-step-row.is-error .relay-step-label {
+  color: var(--relay-danger);
+}
+
+.relay-step-label {
+  font-weight: 600;
+}
+
+.relay-step-detail {
+  color: var(--relay-fg-muted);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.relay-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.relay-chip {
+  border: 1px solid var(--relay-border);
+  border-radius: 999px;
+  background: var(--relay-bg-soft);
+  color: var(--relay-fg-muted);
+  padding: 2px 8px;
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

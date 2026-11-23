@@ -42,6 +42,11 @@ jest.mock('ai', () => ({
   stepCountIs: (n: number) => `stepCountIs(${n})`,
 }));
 
+// info 模型工厂与网络无关：本套件只验证多步聚合，注入空模型避免真实 provider 解析
+jest.mock('../../../core/modelFactory', () => ({
+  createLanguageModel: jest.fn(() => ({})),
+}));
+
 import { requestLlmTurn } from '../index';
 
 describe('requestLlmTurn 多步循环', () => {

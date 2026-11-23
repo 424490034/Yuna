@@ -7,6 +7,16 @@ export type NativeHostLauncherKind = 'cmd' | 'exe' | 'sh';
 /** 浏览器扩展标识映射 */
 export type NativeHostExtensionIds = Record<NativeHostBrowser, string[]>;
 
+/** 打包固定的扩展标识 */
+export interface NativeHostExtensionIdentity {
+  /** Chrome 扩展标识 */
+  chrome: string;
+  /** Edge 扩展标识 */
+  edge: string;
+  /** Firefox 扩展标识 */
+  firefox: string;
+}
+
 /** 原生消息清单结构 */
 export interface NativeHostManifest {
   /** 主机名称 */
@@ -89,6 +99,8 @@ export interface NativeHostStatus {
   browsers: NativeHostBrowserStatus[];
   /** 已配置的扩展标识 */
   extensionIds: NativeHostExtensionIds;
+  /** 打包固定的扩展标识，未打包时可能为 null */
+  fixedExtensionIds: NativeHostExtensionIdentity | null;
   /** 兼容性提示 */
   warnings: string[];
 }

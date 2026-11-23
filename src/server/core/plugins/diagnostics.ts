@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { computePackageDigestSync } from '../../../main/utils/downloadPlugins/external/packageDigest';
 import { hostPermissionRisk } from '../../../main/utils/downloadPlugins/external/hostPermissions';
 import type { TrustedPluginKey } from '../../../main/utils/downloadPlugins/external/trustKeys';
-import { PLUGIN_SIGNATURE_FILE, verifyPluginSignatureSync } from './signature';
+import { verifyPluginSignatureSync } from './signature';
 import type {
   PluginDiagnostics,
   PluginDiagnosticsItem,
@@ -41,9 +41,7 @@ const verifyIntegrity = (
     return { status: 'missing' };
   }
   try {
-    const actualDigest = computePackageDigestSync(packageDir, {
-      exclude: [PLUGIN_SIGNATURE_FILE],
-    });
+    const actualDigest = computePackageDigestSync(packageDir);
     return {
       status:
         actualDigest.toLowerCase() === expectedDigest.toLowerCase()

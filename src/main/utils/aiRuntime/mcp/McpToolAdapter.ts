@@ -2,7 +2,6 @@
 // info 将 MCP 工具注册到 ToolRegistry，注入审批逻辑
 
 import { tool as aiTool, jsonSchema } from 'ai';
-import { getToolRegistry } from '../core/tools';
 import { McpClientRuntime } from './McpClientRuntime';
 import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { isMcpToolForcePromptBySource } from './mcpSourcePolicy';
@@ -149,6 +148,7 @@ export async function registerMcpTools(serverId: string): Promise<string[]> {
     return [];
   }
 
+  const { getToolRegistry } = await import('../core/tools');
   const registry = getToolRegistry();
   const registeredNames: string[] = [];
 
@@ -193,6 +193,7 @@ export async function unregisterMcpTools(serverId: string): Promise<void> {
   if (!config) return;
 
   const tools = McpClientRuntime.getTools(serverId);
+  const { getToolRegistry } = await import('../core/tools');
   const registry = getToolRegistry();
 
   for (const mcpTool of tools) {
@@ -241,6 +242,7 @@ export interface SyncMcpToolsToRegistryOptions {
 export async function syncMcpToolsToRegistry(
   opts: SyncMcpToolsToRegistryOptions = {},
 ): Promise<void> {
+  const { getToolRegistry } = await import('../core/tools');
   const registry = getToolRegistry();
 
   // info 1. 拉取所有活跃 server 配置（isActive=true）

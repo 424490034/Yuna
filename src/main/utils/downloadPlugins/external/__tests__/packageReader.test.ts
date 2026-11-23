@@ -52,6 +52,57 @@ describe('external plugin package reader', () => {
     await fsp.rm(root, { recursive: true, force: true });
   });
 
+  it('目录安装跳过开发密钥、信任文件与测试文件', async () => {
+    const root = await createTempDir();
+    const source = path.join(root, 'source');
+    await fsp.mkdir(path.join(source, '.git'), { recursive: true });
+    await fsp.mkdir(path.join(source, 'node_modules'), { recursive: true });
+    await fsp.mkdir(path.join(source, 'src'), { recursive: true });
+    await fsp.writeFile(
+      path.join(source, 'plugin.json'),
+      JSON.stringify(manifest),
+      'utf8',
+    );
+    await fsp.writeFile(path.join(source, 'README.md'), 'hello', 'utf8');
+    await fsp.writeFile(path.join(source, 'private-key.pem'), 'secret', 'utf8');
+    await fsp.writeFile(
+      path.join(source, 'trusted-keys.json'),
+      '{}',
+      'utf8',
+    );
+    await fsp.writeFile(path.join(source, '.git', 'config'), 'git', 'utf8');
+    await fsp.writeFile(
+      path.join(source, 'node_modules', 'index.js'),
+      'module',
+      'utf8',
+    );
+    await fsp.writeFile(
+      path.join(source, 'src', 'mirror.test.ts'),
+      'test',
+      'utf8',
+    );
+
+    const pkg = await readPluginPackage({
+      sourcePath: source,
+      stagingRoot: path.join(root, 'staging'),
+    });
+
+    expect(pkg.fileCount).toBe(2);
+    await expect(
+      fsp.access(path.join(pkg.stagingDir, 'private-key.pem')),
+    ).rejects.toThrow();
+    await expect(
+      fsp.access(path.join(pkg.stagingDir, 'trusted-keys.json')),
+    ).rejects.toThrow();
+    await expect(
+      fsp.access(path.join(pkg.stagingDir, 'src', 'mirror.test.ts')),
+    ).rejects.toThrow();
+    await expect(
+      fsp.access(path.join(pkg.stagingDir, '.git', 'config')),
+    ).rejects.toThrow();
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+
   it('解压单层根目录的插件压缩包', async () => {
     const root = await createTempDir();
     const archivePath = path.join(root, 'plugin.zip');
@@ -73,7 +124,7 @@ describe('external plugin package reader', () => {
     await fsp.rm(root, { recursive: true, force: true });
   });
 
-  it('自动探测脚本入口并支持 moext 压缩包', async () => {
+  it('自动探测脚本入口并支持 yunaext 压缩包', async () => {
     const root = await createTempDir();
     const scriptManifest = {
       apiVersion: 2,
@@ -84,7 +135,7 @@ describe('external plugin package reader', () => {
       permissions: ['log'],
       config: [],
     };
-    const archivePath = path.join(root, 'plugin.moext');
+    const archivePath = path.join(root, 'plugin.yunaext');
     const zip = new JSZip();
     zip.file('plugin.json', JSON.stringify(scriptManifest));
     zip.file('main.js', 'yuna.registerHook("beforeCreate", function () { return {}; });');
@@ -98,9 +149,23 @@ describe('external plugin package reader', () => {
       stagingRoot: path.join(root, 'staging'),
     });
 
-    expect(pkg.sourceType).toBe('moext');
+    expect(pkg.sourceType).toBe('yunaext');
     expect(pkg.manifest.main).toBe('main.js');
     await fsp.access(path.join(pkg.stagingDir, 'main.js'));
+    await fsp.rm(root, { recursive: true, force: true });
+  });
+
+  it('拒绝非 Yuna 包格式并提示自有格式', async () => {
+    const root = await createTempDir();
+    const archivePath = path.join(root, 'plugin.moext');
+    await fsp.writeFile(archivePath, 'legacy', 'utf8');
+
+    await expect(
+      readPluginPackage({
+        sourcePath: archivePath,
+        stagingRoot: path.join(root, 'staging'),
+      }),
+    ).rejects.toThrow('不属于 Yuna 自有生态');
     await fsp.rm(root, { recursive: true, force: true });
   });
 

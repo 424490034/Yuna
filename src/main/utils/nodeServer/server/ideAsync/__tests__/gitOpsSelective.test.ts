@@ -72,6 +72,27 @@ describe('git:commitSelective', () => {
 		expect(repo.git(['rev-parse', 'HEAD']).trim()).toBe(before);
 	});
 
+	it('preview 模式返回选中内容补丁且不产生提交', async () => {
+		const journal = journalForThread(threadId);
+		await recordTextEdit(journal, {
+			agent: 'main',
+			path: path.join(repo.dir, 'a.txt'),
+			before: repo.read('a.txt'),
+			after: 'one\nAGENT\n',
+		});
+		repo.write('a.txt', 'one\nAGENT\n');
+		const before = repo.git(['rev-parse', 'HEAD']).trim();
+
+		const resp = await gitOpsSelectiveHandlers['git:commitSelective'](
+			{ cwd: repo.dir, topLevel: repo.dir, rootKey: 'main' },
+			[{ threadId, agentId: 'main', mode: 'preview' }],
+		);
+		expect(resp).toMatchObject({ ok: true, mode: 'preview', selected: ['a.txt'] });
+		expect(resp.diff).toContain('-two');
+		expect(resp.diff).toContain('+AGENT');
+		expect(repo.git(['rev-parse', 'HEAD']).trim()).toBe(before);
+	});
+
 	it('only 收敛路径、drop 移除选择后只提交保留内容', async () => {
 		const journal = journalForThread(threadId);
 		await recordTextEdit(journal, {

@@ -59,6 +59,16 @@ const createMedia = (): jest.Mocked<MediaDownloader> => ({
   resume: jest.fn((_id: string) => Promise.resolve(true)),
   retry: jest.fn((_id: string) => null),
   clearFinished: jest.fn(() => 0),
+  listMergeSegments: jest.fn(async (_id: string) => []),
+  mergeSegments: jest.fn(async (request) => ({
+    taskId: request.id,
+    outputPath: '',
+    filename: '',
+    segmentCount: 0,
+    inputBytes: 0,
+    outputBytes: 0,
+    tasks: [],
+  })),
   dispose: jest.fn(),
 });
 

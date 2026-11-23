@@ -5,7 +5,7 @@ import { useLoadConfig } from '../../../../../../apis/aria2/app';
 import { useRestartEngine } from '../../../../../../apis/aria2/config';
 import { useMessage } from '../../../../../../hooks/useMessage';
 import { DashboardTile, TileCaption, TileMetric } from '../DashboardTile';
-import { EngineDiagnosticsDialog } from '../EngineDiagnosticsDialog';
+import { EngineDiagnosticsDialog } from '../../../../components/EngineDiagnosticsDialog';
 import type { EngineDisplay } from '../../hooks/useDashboardData';
 import {
   getTileContentLevel,

@@ -71,7 +71,11 @@ export const SpeedTile: React.FC<SpeedTileProps> = ({
           color={`hsl(var(--dl-chart-${isDown ? 1 : 2}))`}
           fill={`var(--dl-${isDown ? 'download' : 'upload'}-fill)`}
         />
-        <TileMetric $compact={compact} title={speedText}>
+        <TileMetric
+          $compact={compact}
+          title={speedText}
+          className={speed > 0 ? 'dl-speed-value' : undefined}
+        >
           {formatBytes(speed, 1)}
           <TileUnit $compact={compact}>/s</TileUnit>
         </TileMetric>

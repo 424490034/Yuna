@@ -19,6 +19,7 @@ import { importForeignSession } from '../../../aiRuntime/ide/session/foreignSess
 import {
   handleArchiveExport,
   handleArchiveImport,
+  handleArchiveSearch,
   handleSubSessionTranscripts,
 } from './sessionPackRpcArchiveHandlers';
 import {
@@ -181,6 +182,9 @@ export async function handleSessionPackRpc(
     }
     if (action === 'archive-import') {
       return await handleArchiveImport(body, deps);
+    }
+    if (action === 'archive-search') {
+      return await handleArchiveSearch(body, deps);
     }
     if (action === 'export') {
       return isArchiveRequest(body)

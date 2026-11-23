@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import type { MediaProbeResult } from '../mediaDownload/probe';
+import type { MediaMergeSegmentInfo } from '../mediaDownload/manualMerge';
 import type {
   MediaDownloadLimits,
   MediaDownloadPlan,
@@ -150,6 +151,34 @@ export interface MediaDownloaderOptions {
   segmentPollScheduler?: SegmentPollScheduler;
 }
 
+/** 手动合并请求 */
+export interface MediaMergeSegmentsRequest {
+  /** 任务标识 */
+  id: string;
+  /** 按确认顺序排列的分片 */
+  segments: string[];
+  /** 输出文件名 */
+  filename?: string;
+}
+
+/** 手动合并结果 */
+export interface MediaMergeSegmentsResponse {
+  /** 任务标识 */
+  taskId: string;
+  /** 输出完整路径 */
+  outputPath: string;
+  /** 输出文件名 */
+  filename: string;
+  /** 合并分片数 */
+  segmentCount: number;
+  /** 分片总字节 */
+  inputBytes: number;
+  /** 输出字节 */
+  outputBytes: number;
+  /** 最新任务列表 */
+  tasks: MediaDownloadTask[];
+}
+
 /** 媒体下载器 */
 export interface MediaDownloader {
   /** 启动下载 */
@@ -168,6 +197,12 @@ export interface MediaDownloader {
   retry(id: string): MediaDownloadTask | null;
   /** 清理已结束任务并返回清理数量 */
   clearFinished(): number;
+  /** 列出任务可手动合并的分片 */
+  listMergeSegments(id: string): Promise<MediaMergeSegmentInfo[]>;
+  /** 手动合并任务分片 */
+  mergeSegments(
+    request: MediaMergeSegmentsRequest,
+  ): Promise<MediaMergeSegmentsResponse>;
   /** 释放全部任务 */
   dispose(): void;
 }

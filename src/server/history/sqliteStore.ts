@@ -16,7 +16,7 @@ import type {
 import type { HistoryRecord } from '../core/history';
 import type { TaskDto } from '../core/types';
 import { logWarn } from '../logger';
-import { NoticeSink } from '../notice/noticeSink';
+import { NoticeSink, type NoticeEmitInput } from '../notice/noticeSink';
 import type { NoticePolicy } from '../notice/policy';
 import { SqliteNotificationRepository } from '../notice/sqliteNotificationRepository';
 import type { SqliteDatabase } from './sqliteDriver';
@@ -32,6 +32,22 @@ import type {
 
 /** JSON 历史迁移标记 */
 export const JSON_HISTORY_MIGRATION_KEY = 'json-history-v1';
+
+/** 当前 SQLite 结构版本 */
+export const CURRENT_SQLITE_SCHEMA_VERSION = 1;
+
+/** 数据库结构版本过新错误 */
+export class HistorySchemaTooNewError extends Error {
+  constructor(
+    readonly currentVersion: number,
+    readonly supportedVersion: number,
+  ) {
+    super(
+      `数据库结构版本 ${currentVersion} 高于当前服务支持的 ${supportedVersion}`,
+    );
+    this.name = 'HistorySchemaTooNewError';
+  }
+}
 
 /** 事务内的批量应用选项 */
 interface ApplyRecordsOptions {
@@ -115,8 +131,8 @@ export class SqliteHistoryStore {
   private readonly db: SqliteDatabase;
   /** 最大保留条数 */
   private readonly maxRecords: number;
-  /** 通知策略 */
-  private readonly policy: NoticePolicy;
+  /** 通知策略，支持运行时更新 */
+  private policy: NoticePolicy;
   /** 通知仓储 */
   private readonly notifications: SqliteNotificationRepository;
   /** 通知 sink */
@@ -134,7 +150,25 @@ export class SqliteHistoryStore {
   }
 
   /**
-   * 初始化表结构、元数据与过期清理
+   * 更新通知策略，仅影响后续新通知
+   * @param policy 新通知策略
+   */
+  setNoticePolicy(policy: NoticePolicy): void {
+    this.policy = policy;
+    this.sink.setPolicy(policy);
+  }
+
+  /**
+   * 按运行时策略写入任意分类通知
+   * @param input 通知输入
+   * @returns 新通知或 null
+   */
+  emitNotification(input: NoticeEmitInput): NotificationRecord | null {
+    return this.sink.emit(input);
+  }
+
+  /**
+   * 初始化表结构与元数据，启动后立即清理
    * @param now 当前时间
    */
   init(now = Date.now()): void {
@@ -207,10 +241,54 @@ export class SqliteHistoryStore {
         key TEXT PRIMARY KEY,
         appliedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS schema_version (
+        version INTEGER PRIMARY KEY,
+        appliedAt INTEGER NOT NULL
+      );
     `);
     this.notifications.initSchema();
+    this.ensureSchemaVersion(now);
     this.ensureMeta(now);
     this.prune(now);
+  }
+
+  /**
+   * 校验并初始化数据库结构版本
+   * @param now 当前时间
+   */
+  private ensureSchemaVersion(now: number): void {
+    const row = this.db
+      .prepare('SELECT MAX(version) AS version FROM schema_version')
+      .get();
+    const raw = row?.version;
+    const version =
+      typeof raw === 'number' && Number.isSafeInteger(raw) ? raw : 0;
+    if (version > CURRENT_SQLITE_SCHEMA_VERSION) {
+      throw new HistorySchemaTooNewError(
+        version,
+        CURRENT_SQLITE_SCHEMA_VERSION,
+      );
+    }
+    if (version === 0) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO schema_version (version, appliedAt)
+           VALUES (?, ?)`,
+        )
+        .run(CURRENT_SQLITE_SCHEMA_VERSION, now);
+    }
+  }
+
+  /**
+   * 读取数据库结构版本
+   * @returns 结构版本
+   */
+  getSchemaVersion(): number {
+    const row = this.db
+      .prepare('SELECT MAX(version) AS version FROM schema_version')
+      .get();
+    return typeof row?.version === 'number' ? row.version : 0;
   }
 
   /**

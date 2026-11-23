@@ -164,6 +164,183 @@ describe('notifications store', () => {
     expect(await store.countUnread(true)).toBe(1);
   });
 
+  it('运行时更新策略后按分类与静默生效', async () => {
+    const store = makeStore();
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, taskError: false });
+    const now = Date.now();
+    await store.write([
+      createRecord('a', now - 2000),
+      createRecord('b', now - 1000, 'error', 'disk full'),
+    ]);
+
+    const enabledOnly = await store.listNotifications(baseQuery());
+    expect(enabledOnly.total).toBe(1);
+    expect(enabledOnly.notifications[0].category).toBe('task-complete');
+
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, silent: true });
+    await store.write([
+      createRecord('a', now - 2000),
+      createRecord('b', now - 1000, 'error', 'disk full'),
+      createRecord('c', now),
+    ]);
+
+    const hidden = await store.listNotifications(baseQuery());
+    expect(hidden.total).toBe(1);
+    expect(await store.countUnread(false)).toBe(1);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(2);
+  });
+
+  it('系统与插件分类按运行时开关与静默策略生效', async () => {
+    const store = makeStore();
+    store.setNoticePolicy({
+      ...DEFAULT_NOTICE_POLICY,
+      system: false,
+      plugin: true,
+    });
+    const now = Date.now();
+    expect(
+      await store.emitNotification({
+        sourceKey: 'engine:probe',
+        category: 'engine',
+        severity: 'warning',
+        title: '引擎异常',
+        body: '',
+        gid: '',
+        createTime: now,
+      }),
+    ).toBeNull();
+
+    const plugin = await store.emitNotification({
+      sourceKey: 'plugin:demo',
+      category: 'plugin',
+      severity: 'info',
+      title: '插件通知',
+      body: 'demo',
+      gid: '',
+      createTime: now,
+    });
+    expect(plugin?.category).toBe('plugin');
+
+    store.setNoticePolicy({
+      ...DEFAULT_NOTICE_POLICY,
+      system: true,
+      plugin: false,
+      silent: true,
+    });
+    const tracker = await store.emitNotification({
+      sourceKey: 'tracker:sync-failed',
+      category: 'tracker',
+      severity: 'warning',
+      title: 'Tracker 同步失败',
+      body: 'timeout',
+      gid: '',
+      createTime: now + 1,
+    });
+    expect(tracker?.silent).toBe(true);
+    expect((await store.listNotifications(baseQuery())).total).toBe(1);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(2);
+  });
+
+  it('静默时段抑制展示并按未读策略写入记录', async () => {
+    const store = makeStore({
+      policy: {
+        ...DEFAULT_NOTICE_POLICY,
+        silentHours: { enabled: true, start: '22:00', end: '07:00' },
+      },
+    });
+    const silentTime = new Date(2024, 0, 1, 23, 30).getTime();
+    const silent = await store.emitNotification({
+      sourceKey: 'task:silent:task-complete',
+      category: 'task-complete',
+      severity: 'info',
+      title: '完成',
+      body: '',
+      gid: '',
+      createTime: silentTime,
+    });
+    expect(silent?.silent).toBe(true);
+    expect(silent?.isRead).toBe(false);
+    expect((await store.listNotifications(baseQuery())).total).toBe(0);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(1);
+    expect(included.notifications[0].isRead).toBe(false);
+
+    const day = await store.emitNotification({
+      sourceKey: 'task:day:task-complete',
+      category: 'task-complete',
+      severity: 'info',
+      title: '完成',
+      body: '',
+      gid: '',
+      createTime: new Date(2024, 0, 1, 12, 0).getTime(),
+    });
+    expect(day?.silent).toBe(false);
+    expect(day?.isRead).toBe(false);
+    expect(await store.countUnread(false)).toBe(1);
+  });
+
+  it('未读策略可将新通知与静默通知直接标记已读', async () => {
+    const store = makeStore({
+      policy: {
+        ...DEFAULT_NOTICE_POLICY,
+        unreadPolicy: { byDefault: false, silentUnread: true },
+      },
+    });
+    const read = await store.emitNotification({
+      sourceKey: 'task:read:task-complete',
+      category: 'task-complete',
+      severity: 'info',
+      title: '完成',
+      body: '',
+      gid: '',
+      createTime: Date.now(),
+    });
+    expect(read?.isRead).toBe(true);
+    expect(await store.countUnread(false)).toBe(0);
+
+    store.setNoticePolicy({
+      ...DEFAULT_NOTICE_POLICY,
+      silent: true,
+      unreadPolicy: { byDefault: true, silentUnread: false },
+    });
+    const silentRead = await store.emitNotification({
+      sourceKey: 'task:silent-read:task-complete',
+      category: 'task-complete',
+      severity: 'info',
+      title: '完成',
+      body: '',
+      gid: '',
+      createTime: Date.now() + 1,
+    });
+    expect(silentRead?.silent).toBe(true);
+    expect(silentRead?.isRead).toBe(true);
+    expect(await store.countUnread(true)).toBe(0);
+  });
+
+  it('关闭全部分类后不再写入新通知', async () => {
+    const store = makeStore();
+    store.setNoticePolicy({ ...DEFAULT_NOTICE_POLICY, enabled: false });
+    await store.write([createRecord('a', Date.now())]);
+
+    expect((await store.listNotifications(baseQuery())).total).toBe(0);
+    const included = await store.listNotifications({
+      ...baseQuery(),
+      silence: 'include',
+    });
+    expect(included.total).toBe(0);
+  });
+
   it('按分类分页并支持删除与清空', async () => {
     const store = makeStore();
     const now = Date.now();
@@ -252,6 +429,18 @@ describe('notifications routes', () => {
       to: null,
       sinceId: null,
     });
+  });
+
+  it('通知查询支持插件分类', async () => {
+    const fake = createFakeHistory();
+    await start(fake.history);
+    const response = await request(port, '/api/notifications?category=plugin', {
+      headers: authHeaders,
+    });
+    expect(response.status).toBe(200);
+    expect(fake.listNotifications).toHaveBeenCalledWith(
+      expect.objectContaining({ category: 'plugin' }),
+    );
   });
 
   it('通知查询拒绝非法参数', async () => {

@@ -1,7 +1,15 @@
+import {
+  DOWNLOAD_ONBOARDING_DISCLAIMER_VERSION,
+  DOWNLOAD_ONBOARDING_STORAGE_KEY,
+} from '../../../../../shared/download/onboarding';
+import type { DownloadLanguageOption } from '../i18n/types';
 import type { AppLocale } from '../i18n/types';
 
 /** 当前免责声明版本，版本升级后需要重新确认 */
-export const DISCLAIMER_VERSION = 1;
+export const DISCLAIMER_VERSION = DOWNLOAD_ONBOARDING_DISCLAIMER_VERSION;
+
+/** 引导确认记录持久化键 */
+export const ONBOARDING_STORAGE_KEY = DOWNLOAD_ONBOARDING_STORAGE_KEY;
 
 /** 引导步骤 */
 export type OnboardingStep = 'disclaimer' | 'language';
@@ -20,9 +28,4 @@ export interface OnboardingRecord {
 }
 
 /** 语言选项 */
-export interface OnboardingLanguageOption {
-  /** 语言标识 */
-  value: AppLocale;
-  /** 文案键 */
-  labelKey: string;
-}
+export type OnboardingLanguageOption = DownloadLanguageOption;

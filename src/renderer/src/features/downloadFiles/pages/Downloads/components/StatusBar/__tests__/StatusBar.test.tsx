@@ -10,6 +10,15 @@ const sources: StatusBarSources = {
   downloadSpeed: 2_097_152,
   uploadSpeed: 1_048_576,
   engine: 'ready',
+  engineDetail: {
+    online: true,
+    isRunning: true,
+    rpcReady: true,
+    version: '1.37.0',
+    port: 6800,
+    pid: 100,
+    reason: '',
+  },
   nat: 'mapped',
 };
 
@@ -33,6 +42,14 @@ describe('StatusBarView', () => {
           downloadSpeed: null,
           uploadSpeed: null,
           engine: 'unknown',
+          engineDetail: {
+            online: false,
+            isRunning: false,
+            rpcReady: false,
+            version: '',
+            port: 0,
+            reason: '',
+          },
           nat: 'unknown',
         }}
         compact={false}

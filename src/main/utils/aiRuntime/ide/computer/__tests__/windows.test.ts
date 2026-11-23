@@ -83,6 +83,22 @@ describe('mapWindows', () => {
     });
   });
 
+  it('按枚举顺序标记完全遮挡并同步最小化可见性', () => {
+    const windows = mapWindows(
+      [
+        rawWindow({ handle: 5005, title: '覆盖', x: 0, y: 0, width: 1920, height: 1080 }),
+        rawWindow({ handle: 6006, title: '被覆盖', x: 100, y: 100, width: 400, height: 300 }),
+        rawWindow({ handle: 7007, title: '最小化', minimized: true }),
+      ],
+      displays,
+    );
+
+    expect(windows.find((item) => item.handle === 6006)?.covered).toBe(true);
+    expect(windows.find((item) => item.handle === 5005)?.covered).toBe(false);
+    expect(windows.find((item) => item.handle === 7007)?.minimized).toBe(true);
+    expect(windows.find((item) => item.handle === 7007)?.onScreen).toBe(false);
+  });
+
   it('多显示器窗口按最大交叉面积归属', () => {
     const windows = mapWindows(
       [

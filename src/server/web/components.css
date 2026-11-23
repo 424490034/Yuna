@@ -54,6 +54,12 @@
   gap: 12px;
 }
 
+.form__checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -66,7 +72,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border);
@@ -79,7 +86,8 @@ textarea {
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   border-color: var(--accent);
 }
 
@@ -93,8 +101,8 @@ button {
   padding: 9px 16px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-strong);
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -104,7 +112,7 @@ button {
 }
 
 button:hover {
-  background: var(--accent-strong);
+  background: var(--accent-deep);
 }
 
 button:disabled {
@@ -124,6 +132,13 @@ button:disabled {
   background: var(--panel-strong);
 }
 
+a.button--ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .button--danger {
   background: transparent;
   border-color: var(--border);
@@ -134,7 +149,7 @@ button:disabled {
 
 .button--danger:hover {
   border-color: var(--danger);
-  background: rgba(255, 107, 107, 0.08);
+  background: var(--danger-soft-bg);
 }
 
 .button--sm {
@@ -150,7 +165,26 @@ button:disabled {
 }
 
 .table-wrap {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.cell-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  cursor: pointer;
+}
+
+.cell-checkbox .row-checkbox {
+  width: 20px;
+  height: 20px;
 }
 
 .tasks {
@@ -238,8 +272,83 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
+  .form__checks {
+    grid-template-columns: 1fr;
+  }
+
   .stats {
     grid-template-columns: 1fr;
+  }
+
+  .panel {
+    padding: 14px;
+  }
+
+  .panel__head {
+    flex-wrap: wrap;
+  }
+
+  button {
+    min-height: var(--control-height);
+  }
+
+  .button--sm {
+    padding: 8px 12px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']),
+  select {
+    min-height: var(--control-height-lg);
+  }
+
+  .tasks {
+    min-width: 640px;
+  }
+
+  .tasks th,
+  .tasks td {
+    padding: 8px 6px;
+  }
+
+  .task-name,
+  .task-dir {
+    max-width: 180px;
+  }
+
+  .cell-checkbox {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .cell-checkbox .row-checkbox {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+@media (pointer: coarse) {
+  button,
+  a.button--ghost {
+    min-height: var(--touch-target);
+  }
+
+  .button--sm {
+    padding: 8px 12px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']),
+  select {
+    min-height: var(--touch-target);
+  }
+
+  .checkbox-row,
+  .inline-field {
+    min-height: var(--touch-target);
+  }
+
+  .row-checkbox {
+    width: 20px;
+    height: 20px;
   }
 }
 
@@ -285,4 +394,112 @@ button:disabled {
   display: flex;
   gap: 8px;
   flex: none;
+}
+.auth-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-gate__card {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.auth-gate__toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+
+.admin-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-strong);
+}
+
+.admin-card__meta {
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.admin-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .panel {
+    padding: 12px;
+  }
+
+  .stats {
+    gap: 8px;
+  }
+
+  .stat {
+    padding: 10px 12px;
+  }
+
+  .tasks {
+    min-width: 560px;
+  }
+
+  .tasks th,
+  .tasks td {
+    padding: 8px 4px;
+  }
+
+  .task-name,
+  .task-dir {
+    max-width: 140px;
+  }
+
+  .task-name-line {
+    flex-wrap: wrap;
+  }
+
+  .cell-select {
+    width: 48px;
+  }
+
+  .pair-item,
+  .admin-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pair-item__actions,
+  .admin-card__actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .pair-item__actions button,
+  .admin-card__actions button {
+    flex: 1 1 96px;
+  }
+
+  .auth-gate {
+    padding: 12px;
+  }
+
+  .auth-gate__card {
+    padding: 18px;
+  }
 }

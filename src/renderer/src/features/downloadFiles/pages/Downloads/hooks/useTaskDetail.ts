@@ -64,6 +64,32 @@ export const useTaskDetail = (gid: string, active: boolean) => {
     files: filesResult.data ?? [],
     peers: peersResult.data ?? [],
     options: optionsResult.data,
+    loading:
+      Boolean(statusResult.loading) ||
+      Boolean(filesResult.loading) ||
+      Boolean(peersResult.loading) ||
+      Boolean(optionsResult.loading),
+    error: readResultError(statusResult) || readResultError(filesResult),
+    empty:
+      !statusResult.data &&
+      (filesResult.data ?? []).length === 0 &&
+      (peersResult.data ?? []).length === 0,
     refresh,
   };
+};
+
+/**
+ * 读取请求错误文案
+ * @param result 请求结果
+ * @returns 错误文案
+ */
+const readResultError = (result: {
+  error?: unknown;
+}): string => {
+  if (!result.error) {
+    return '';
+  }
+  return result.error instanceof Error
+    ? result.error.message
+    : String(result.error);
 };

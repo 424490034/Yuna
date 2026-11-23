@@ -3,7 +3,7 @@ import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
 import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
-import { winNotification } from '../../ElectronNotification';
+import { tryWinNotification } from '../../ElectronNotification';
 import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
 import {
@@ -19,6 +19,16 @@ import {
   type Aria2SystemNotificationBridge,
 } from '../notice/aria2SystemNotificationBridge';
 import {
+  DEFAULT_QUIET_HOURS,
+  isWithinQuietHours,
+  normalizeQuietHours,
+  type Aria2QuietHoursSettings,
+} from '../notice/aria2QuietHours';
+import {
+  createAria2NotificationDeliveryTracker,
+  type Aria2NotificationDeliverySnapshot,
+} from '../notice/aria2NotificationDeliveryStatus';
+import {
   closeAria2HistoryStore,
   getAria2HistoryStore,
   type CommitTaskOccurrenceInput,
@@ -33,6 +43,10 @@ import {
 } from '../task/magnetMetadataRuntime';
 import { shouldSkipForPendingMagnetMetadata } from '../task/metadataTaskFilter';
 import { appendTaskSample } from '../utils/taskSamples';
+import {
+  clearAppIndicators,
+  syncAppIndicators,
+} from '../../appSettings/indicators';
 import { MonitorEventThrottle } from '../activity/eventThrottle';
 import { TransferStatsAccumulator } from '../activity/transferStats';
 import { publishCompletionShutdownTasks } from '../completionShutdown/taskSnapshot';
@@ -44,6 +58,7 @@ import type {
   Aria2NatStatus,
   Aria2NotificationCategory,
   Aria2PersistedTaskState,
+  Aria2PluginNotificationInput,
   Aria2TaskSpeedSample,
   Aria2NotificationSeverity,
   Aria2TaskOccurrence,
@@ -157,6 +172,11 @@ class Aria2MonitorClass {
   };
   /** 单一系统通知桥 */
   private systemBridge: Aria2SystemNotificationBridge | null = null;
+  /** 桌面通知静默时段 */
+  private quietHours: Aria2QuietHoursSettings = { ...DEFAULT_QUIET_HOURS };
+  /** 系统通知投递状态记录器 */
+  private readonly notificationDelivery =
+    createAria2NotificationDeliveryTracker();
   /** 任务终态事件投递器 */
   private occurrenceDispatcher: Aria2TaskOccurrenceDispatcher | null = null;
   /** 任务失败处理器（供引擎侧 DNS 回退等能力接入） */
@@ -189,6 +209,36 @@ class Aria2MonitorClass {
    */
   setNotificationPreferences(preferences: Aria2NotificationPreferences) {
     this.notificationPreferences = normalizeNotificationPreferences(preferences);
+  }
+
+  /**
+   * 更新桌面通知静默时段
+   * @param settings 静默设置
+   */
+  setQuietHours(
+    settings: Partial<Record<keyof Aria2QuietHoursSettings, unknown>>,
+  ) {
+    this.quietHours = normalizeQuietHours(settings);
+  }
+
+  /**
+   * 获取系统通知运行时状态
+   * @returns 静默时段、当前静默状态与最近投递结果
+   */
+  getSystemNotificationRuntimeState(): {
+    /** 静默时段设置 */
+    quietHours: Aria2QuietHoursSettings;
+    /** 当前是否处于静默时段 */
+    quietActive: boolean;
+    /** 最近投递结果 */
+    delivery: Aria2NotificationDeliverySnapshot;
+  } {
+    const now = Date.now();
+    return {
+      quietHours: { ...this.quietHours },
+      quietActive: isWithinQuietHours(this.quietHours, new Date(now)),
+      delivery: this.notificationDelivery.snapshot(),
+    };
   }
 
   /**
@@ -255,12 +305,14 @@ class Aria2MonitorClass {
           }
           showItemInFolder(target);
         },
-        notify: ({ title, body, onClick }) => {
-          winNotification({ title, body, onClick: () => onClick() });
-        },
+        notify: ({ title, body, onClick }) =>
+          tryWinNotification({ title, body, onClick: () => onClick() }),
         warn: (message, error) => {
           aria2Logger.warn(message, error);
         },
+        getQuietHours: () => this.quietHours,
+        now: () => Date.now(),
+        recordDelivery: (event) => this.notificationDelivery.record(event),
       });
     }
     return this.systemBridge;
@@ -409,6 +461,7 @@ class Aria2MonitorClass {
     this.tasks = [];
     this.taskSamples.clear();
     resetMagnetMetadataRuntime();
+    clearAppIndicators();
     this.emit('task-updated', []);
     this.setEngineOnline(false, '');
   }
@@ -975,7 +1028,7 @@ class Aria2MonitorClass {
    * @param notification 通知内容
    */
   private publishNotification(notification: {
-    sourceKey: string;
+    sourceKey?: string;
     category: Aria2NotificationCategory;
     severity: Aria2NotificationSeverity;
     title: string;
@@ -983,19 +1036,24 @@ class Aria2MonitorClass {
     gid: string;
     createTime: number;
   }) {
-    const store = getAria2HistoryStore();
-    const record = store.insertNotification(notification);
-    // 重复事件不重复写入，也不重复系统弹窗
-    if (!record) {
-      return;
-    }
+    try {
+      const store = getAria2HistoryStore();
+      const record = store.insertNotification(notification);
+      // 重复事件不重复写入，也不重复系统弹窗
+      if (!record) {
+        return;
+      }
 
-    this.emit('notification-added', record);
-    this.emit('notifications-changed', {
-      unread: store.countUnread(this.getHiddenNotificationKinds()),
-    });
-    // 系统通知统一经单一桥投递
-    this.getSystemBridge().handle(record);
+      this.emit('notification-added', record);
+      this.emit('notifications-changed', {
+        unread: store.countUnread(this.getHiddenNotificationKinds()),
+      });
+      // 系统通知统一经单一桥投递
+      this.getSystemBridge().handle(record);
+    } catch (error) {
+      // 通知写入或广播失败只记录日志，不阻断下载主流程
+      aria2Logger.warn('[Aria2-Notice] 通知写入失败', error);
+    }
   }
 
   /**
@@ -1101,6 +1159,13 @@ class Aria2MonitorClass {
       uploadSpeed,
       activeCount,
       createTime: now,
+    });
+
+    // info 同步托盘速度与任务栏进度
+    syncAppIndicators({
+      tasks: this.tasks,
+      downloadSpeed,
+      uploadSpeed,
     });
   }
 
@@ -1242,6 +1307,27 @@ class Aria2MonitorClass {
       body,
       gid,
       createTime: now,
+    });
+  }
+
+  /**
+   * 写入插件站内通知
+   * 插件通知只进入站内通知中心，不触发系统弹窗
+   * @param pluginId 插件标识
+   * @param event 通知内容
+   */
+  addPluginNotification(
+    pluginId: string,
+    event: Aria2PluginNotificationInput,
+  ) {
+    const title = event.title.trim() || `插件通知：${pluginId}`;
+    this.publishNotification({
+      category: 'plugin',
+      severity: event.level ?? 'info',
+      title,
+      body: event.body,
+      gid: '',
+      createTime: Date.now(),
     });
   }
 

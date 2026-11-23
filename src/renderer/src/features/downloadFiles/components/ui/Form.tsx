@@ -17,13 +17,13 @@ export interface DownloaderInputProps
 /** 尺寸样式 */
 const inputSizeStyles = {
   sm: css`
-    height: 32px;
-    padding: 0 10px;
+    height: 34px;
+    padding: 0 12px;
     font-size: ${DownloaderTheme.fontSize.small};
   `,
   md: css`
-    height: 36px;
-    padding: 0 12px;
+    height: 40px;
+    padding: 0 14px;
     font-size: ${DownloaderTheme.fontSize.body};
   `,
 } as const;
@@ -84,8 +84,8 @@ export interface DownloaderTextareaProps
 const TextareaRoot = styled.textarea<{ $invalid?: boolean }>`
   width: 100%;
   min-width: 0;
-  min-height: 72px;
-  padding: 8px 10px;
+  min-height: 88px;
+  padding: 10px 12px;
   border-radius: 6px;
   border: 1px solid
     ${(props) =>
@@ -130,9 +130,9 @@ export interface DownloaderSelectProps
 
 /** 原生下拉根元素 */
 const SelectRoot = styled.select`
-  height: 32px;
+  height: 34px;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 10px;
   border-radius: 6px;
   border: 1px solid var(--dl-input);
   background: var(--dl-background);
@@ -181,12 +181,12 @@ export interface DownloaderSwitchProps {
 /** 开关根元素 */
 const SwitchRoot = styled.button<{ $checked: boolean }>`
   position: relative;
-  width: 32px;
-  height: 18px;
+  width: 38px;
+  height: 22px;
   flex-shrink: 0;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: ${(props) => (props.$checked ? 'var(--dl-primary)' : 'var(--dl-input)')};
+  background: ${(props) => (props.$checked ? 'var(--dl-accent-strong)' : 'var(--dl-input)')};
   cursor: pointer;
   transition: background-color 120ms ease;
   outline: none;
@@ -205,9 +205,9 @@ const SwitchRoot = styled.button<{ $checked: boolean }>`
 const SwitchThumb = styled.span<{ $checked: boolean }>`
   position: absolute;
   top: 1px;
-  left: ${(props) => (props.$checked ? '15px' : '1px')};
-  width: 14px;
-  height: 14px;
+  left: ${(props) => (props.$checked ? '17px' : '1px')};
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: ${(props) =>
     props.$checked
@@ -252,8 +252,8 @@ export interface DownloaderCheckboxProps
 
 /** 复选框根元素 */
 const CheckboxInput = styled.input`
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   accent-color: var(--dl-primary);
   cursor: pointer;
 `;

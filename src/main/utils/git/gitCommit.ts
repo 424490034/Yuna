@@ -1,4 +1,8 @@
-import simpleGit, { SimpleGit } from 'simple-git';
+import {
+  simpleGit,
+  type DefaultLogFields,
+  type SimpleGit,
+} from 'simple-git';
 import { timeDifferenceFromNow } from '../utils/time';
 import dayjs from 'dayjs';
 
@@ -61,7 +65,7 @@ export async function getProjectCommit({
 
   const data = await git.log(order);
 
-  const list = data.all.map((item) => {
+  const list = data.all.map((item: DefaultLogFields) => {
     return {
       ...item,
       message: item.message,

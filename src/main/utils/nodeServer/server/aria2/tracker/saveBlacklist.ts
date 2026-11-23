@@ -1,7 +1,14 @@
 import type { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
-import type { GetEffectiveTrackersResponse } from './getEffective';
+
+/** 有效 Tracker 查询响应 */
+export interface GetEffectiveTrackersResponse {
+  /** 当前生效的 Tracker */
+  trackers: string[];
+  /** 黑名单 Tracker */
+  blacklist: string[];
+}
 
 /** 保存 Tracker 黑名单请求 */
 export interface SaveTrackerBlacklistRequest {

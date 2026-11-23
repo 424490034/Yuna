@@ -1,5 +1,5 @@
 /**
- * ideReadDocTopics — read 工具的按需文档主题（xd://read/sources、xd://read/urls）。
+ * ideReadDocTopics — read 工具的按需文档主题（help://read/sources、help://read/urls）。
  *
  * 长尾选择器与内部 URL 子路径语法不进入每请求的工具描述：
  * 工具描述只保留入口，模型需要时用 read 读取对应主题。

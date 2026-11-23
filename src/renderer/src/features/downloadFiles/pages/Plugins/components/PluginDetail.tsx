@@ -68,8 +68,11 @@ export const PluginDetail: React.FC<PluginDetailProps> = ({
       <DetailTitleBlock>
         <DetailTitle>{plugin.manifest.name}</DetailTitle>
         <DetailMeta>
-          {plugin.manifest.id} · v{plugin.manifest.version} ·{' '}
-          {plugin.manifest.author}
+          {t('{0} · v{1} · {2}', {
+            '0': plugin.manifest.id,
+            '1': plugin.manifest.version,
+            '2': plugin.manifest.author,
+          })}
         </DetailMeta>
         <DetailDesc>{plugin.manifest.description}</DetailDesc>
       </DetailTitleBlock>
