@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
 
 /** Tiny 缓存条目 */
 interface TinyCacheEntry {

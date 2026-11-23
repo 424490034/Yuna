@@ -63,7 +63,7 @@ describe('readSearchSettings 默认值', () => {
 		expect(s.useGlobalIgnoreFiles).toBe(false);
 		expect(s.useParentIgnoreFiles).toBe(false);
 		expect(s.encoding).toBe('utf8');
-		// info AI 检索默认使用 oh-my-pi 宽口径范围，需用户显式开启后才继承 IDE 配置
+		// info AI 检索默认使用宽口径范围，需用户显式开启后才继承 IDE 配置
 		expect(s.aiUseIdeSearchSettings).toBe(false);
 	});
 });

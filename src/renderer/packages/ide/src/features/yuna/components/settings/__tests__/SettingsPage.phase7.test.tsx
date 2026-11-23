@@ -18,7 +18,7 @@ import { defaultEditorSettings } from '../../editor/EditorSettingsPanel';
 import { defaultProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import { DEFAULT_STARTUP_WINDOW_PREFERENCE } from '../../../utils/preferencesSettings';
 import { defaultAppearanceSettings } from '../../../utils/appearanceSettings';
-import type { UsePhase7SettingsState } from '../../../../../../../../src/hooks/usePhase7Settings';
+import type { UsePhase7SettingsState } from '../../../hooks/usePhase7Settings';
 import {
 	PHASE7_SETTINGS_DEFAULT_VALUES,
 	PHASE7_SETTINGS_FIELDS,
@@ -29,7 +29,7 @@ import {
 /** Hook 替身 */
 const mockUsePhase7Settings = jest.fn();
 
-jest.mock('../../../../../../../../src/hooks/usePhase7Settings', () => ({
+jest.mock('../../../hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 

@@ -547,6 +547,8 @@ export function startFixtureServer(preferredPort = 14100): Promise<number> {
 
     server.listen(preferredPort, '127.0.0.1', () => {
       boundPort = preferredPort;
+      // fixture 仅服务测试期间请求，不阻止测试进程退出
+      server.unref();
       resolve(boundPort);
     });
   });
@@ -558,11 +560,12 @@ function tryNext(server: net.Server, nextPort: number, done: (port: number) => v
     reject(new Error('fixture 端口耗尽'));
     return;
   }
-  server.listen(nextPort, '127.0.0.1', () => {
-    boundPort = nextPort;
-    // info 重绑成功后补发回调，避免调用方永久挂起
-    done(boundPort);
-  });
+    server.listen(nextPort, '127.0.0.1', () => {
+      boundPort = nextPort;
+      server.unref();
+      // info 端口成功后备注实际监听端口
+      done(boundPort);
+    });
 }
 
 // info 路由分发

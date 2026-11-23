@@ -6,14 +6,14 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider, useI18n } from '../../../../i18n';
-import type { UseObservabilityRpcState } from '../../../../../../../../../src/hooks/useObservabilityRpc';
-import type { ApprovalReplayData } from '../../../../../../../../../src/services/observabilityService';
+import type { UseObservabilityRpcState } from '../../../../hooks/useObservabilityRpc';
+import type { ApprovalReplayData } from '../../../../utils/observabilityService';
 import type { ToolApprovalReplayEntry } from '../../../../../../../../../../main/utils/aiRuntime/ide/session/toolApprovalRecordsCore';
 
 /** Hook 替身 */
 const mockUseObservabilityRpc = jest.fn();
 
-jest.mock('../../../../../../../../../src/hooks/useObservabilityRpc', () => ({
+jest.mock('../../../../hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: (options: unknown) => mockUseObservabilityRpc(options),
 }));
 

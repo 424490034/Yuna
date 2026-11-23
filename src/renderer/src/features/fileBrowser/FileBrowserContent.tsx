@@ -162,6 +162,7 @@ export const FileBrowserContent: React.FC = () => {
 
       <UploadModal
         uploadRoutePath={response?.uploadRoutePath || ''}
+        currentBaseUrl={baseUrl}
         visible={uploadVisible}
         onClose={() => setUploadVisible(false)}
         onSuccess={handleUploadSuccess}

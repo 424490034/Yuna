@@ -112,12 +112,12 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 	);
 
 	/** 同步 IDE 工具提示词（IDE catalog → 动态注册；成功后刷新列表） */
-	const syncOmp = useCallback(async (): Promise<{ ok: boolean; total?: number; error?: string }> => {
+	const syncToolPrompts = useCallback(async (): Promise<{ ok: boolean; total?: number; error?: string }> => {
 		if (!shell) {
 			return { ok: false, error: 'no-shell' };
 		}
 		try {
-			const result = (await shell.invoke('promptCatalog:syncOmp', {})) as
+			const result = (await shell.invoke('promptCatalog:syncToolPrompts', {})) as
 				| { ok?: boolean; total?: number; error?: string }
 				| undefined;
 			if (result?.ok) {
@@ -137,7 +137,7 @@ export function SettingsPromptPanelContainer({ shell }: Props) {
 			onReload={() => void loadList()}
 			onSaveOverride={saveOverride}
 			onClearOverride={clearOverride}
-			onSyncOmp={syncOmp}
+			onSyncToolPrompts={syncToolPrompts}
 		/>
 	);
 }

@@ -9,6 +9,7 @@ import {
   copyFileSync,
   createWriteStream,
   cpSync,
+  linkSync,
   mkdtempSync,
   readdirSync,
   rmSync,
@@ -671,6 +672,21 @@ function findVendorExecutable(vendorDir: string, binName: string): string {
 }
 
 /**
+ * 将原生二进制暴露到 mise shim 目录。
+ * mise 生成的 shim 默认按 Node 脚本执行 package.json bin，原生 .exe 会触发
+ * ERR_UNKNOWN_FILE_EXTENSION；这里用硬链接替换 shim，跨卷失败时回退复制。
+ */
+function exposeNativeBinaryShim(binName: string, nativePath: string): void {
+  const shimPath = join(getMiseShimsDir(), binName);
+  try {
+    rmSync(shimPath, { force: true });
+    linkSync(nativePath, shimPath);
+  } catch {
+    copyFileSync(nativePath, shimPath);
+  }
+}
+
+/**
  * npmNativeBinary 补装：npm 后端装完 wrapper 后，从 npm registry 下载平台原生二进制包，
  * 解压补全真实二进制（绕过 mise npm 后端 --ignore-scripts=true 跳过的 postinstall）
  * info 场景：claude-code/codex 的 aqua 定义指向 GitHub releases / GCS 直连极慢且镜像难以稳定覆盖；
@@ -735,6 +751,8 @@ export async function patchNpmNativeBinary(
     // info 校验产物为真实二进制（wrapper stub 仅数百字节）
     if (size < 1024 * 1024)
       throw new Error(`原生二进制校验失败（大小异常 ${size} 字节）`);
+    // info mise shim 仍按 Node 脚本解析 bin，需替换为原生二进制入口
+    exposeNativeBinaryShim(binName, destPath);
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
   }

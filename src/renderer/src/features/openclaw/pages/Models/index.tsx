@@ -10,7 +10,7 @@ import { useSettingsStore } from '../../stores/settings';
 import { useRequest } from '../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import { ProvidersSettings } from '../../components/settings/ProvidersSettings';
-import { OmpProviderPanel } from '../../components/settings/ompProvider/OmpProviderPanel';
+import { ModelAccountPanel } from '../../components/settings/modelAccount/ModelAccountPanel';
 import { FeedbackState } from '../../components/common/FeedbackState';
 import { UsageContentPopup } from './components';
 import {
@@ -367,8 +367,8 @@ export function Models() {
           {/* AI Providers Section */}
           <ProvidersSettings />
 
-          {/* OMP Provider 账户/目录 Section */}
-          <OmpProviderPanel />
+          {/* Model account 账户/目录 Section */}
+          <ModelAccountPanel />
 
           {/* Token Usage History Section */}
           <div>

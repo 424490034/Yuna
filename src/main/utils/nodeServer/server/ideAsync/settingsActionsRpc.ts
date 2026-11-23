@@ -586,7 +586,7 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
     }
 
     // info IDE 工具提示词同步：IDE catalog 七件套 description → 提示词目录动态注册（幂等；广播刷新面板）
-    case 'promptCatalog:syncOmp': {
+    case 'promptCatalog:syncToolPrompts': {
       const { buildIdePromptDefs } = await import(
         '../../../aiRuntime/ide/prompts/idePromptSyncCore'
       );
@@ -609,7 +609,7 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
       await notifyPromptCatalogChanged();
       const keys = defs.map((d) => d.key);
       const synced = keys.filter((k) => getBuiltinPrompt(k) !== null);
-      aiLogger.info(`[settings] promptCatalog:syncOmp 完成: count=${synced.length}/${keys.length}`);
+      aiLogger.info(`[settings] promptCatalog:syncToolPrompts 完成: count=${synced.length}/${keys.length}`);
       return { ok: true, keys: synced, total: synced.length };
     }
 

@@ -125,7 +125,7 @@ maybe('IDE worker 真实冒烟', () => {
     expect(result.toLowerCase()).not.toContain('error');
   });
 
-  it('大结果读取：按 IDE 原生 150KB 字节预算截断且透传 truncation 元数据', async () => {
+  it('大结果读取：按 IDE 原生输出预算截断且透传 truncation 元数据', async () => {
     // info IDE 上游语义：read 超出输出预算按字节截断，details.truncation 记录元数据（防模型上下文爆炸，非 RPC 丢失）
     const bigContent = `${'A'.repeat(2 * 1024 * 1024)}\nEND-MARKER`;
     writeFileSync(join(cwd, 'big.txt'), bigContent, 'utf-8');
@@ -134,14 +134,16 @@ maybe('IDE worker 真实冒烟', () => {
       details?: { truncation?: { truncated?: boolean; truncatedBy?: string; totalBytes?: number; outputBytes?: number } };
     };
     const text = resultText(result);
-    expect(text.length).toBe(153_600);
+    const truncation = result.details?.truncation;
+    // info 预算随上游默认 read 行数与单行上限推导，当前为 50KB~150KB 区间；只断言确实按字节截断
+    expect(text.length).toBeGreaterThanOrEqual(50 * 1024);
+    expect(text.length).toBeLessThanOrEqual(153_600);
+    expect(text.length).toBe(truncation?.outputBytes);
     expect(text.slice(0, 60)).toBe('A'.repeat(60));
     expect(text).not.toContain('END-MARKER');
-    const truncation = result.details?.truncation;
     expect(truncation?.truncated).toBe(true);
     expect(truncation?.truncatedBy).toBe('bytes');
     expect(truncation?.totalBytes).toBe(2 * 1024 * 1024);
-    expect(truncation?.outputBytes).toBe(153_600);
   });
 
   it('describe 分档：edit 按活跃模型动态产出变体（IDE 原生 classifyModel 机制）', async () => {

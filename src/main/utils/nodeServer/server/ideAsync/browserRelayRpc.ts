@@ -5,6 +5,7 @@ import type {
   BrowserRelayRpcResponse,
 } from '../../../../../shared/ide/browserRelay';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
+import { readBundledEngineVersion } from '../../../ai/tools/ide/engineVersion';
 import {
   installBrowserRelayExtension,
   openBrowserExtensionsPage,
@@ -25,11 +26,17 @@ import type { LogicFuncProps } from '../../router';
 
 type Props = LogicFuncProps<BrowserRelayRpcRequest, BrowserRelayRpcResponse>;
 
-/** 读取当前引擎版本（worker 未就绪时返回空串，不阻断状态查询） */
+/** 读取当前引擎版本：优先随包清单，缺少时回退 worker 握手版本，失败不阻断状态查询 */
 async function readEngineVersion(): Promise<string> {
+  const bundled = await readBundledEngineVersion();
+  if (bundled) {
+    return bundled;
+  }
   try {
     return await getIdeToolWorkerClient().getEngineVersion();
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[browserRelay] 读取引擎版本失败: ${message}`);
     return '';
   }
 }

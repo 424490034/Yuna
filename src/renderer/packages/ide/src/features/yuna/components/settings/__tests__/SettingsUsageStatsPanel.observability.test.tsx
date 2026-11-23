@@ -17,7 +17,7 @@ jest.mock('../cost/CostDashboardPanel', () => ({
 }));
 
 /** 可观测性 Hook 替身 */
-jest.mock('../../../../../../../../src/hooks/useObservabilityRpc', () => ({
+jest.mock('../../../hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: () => ({
     result: null,
     data: null,

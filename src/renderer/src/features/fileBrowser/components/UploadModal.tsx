@@ -12,6 +12,8 @@ const { Dragger } = Upload;
 type UploadModalProps = {
   /** 上传接口路径 */
   uploadRoutePath: string;
+  /** 当前目录 URL 路径 */
+  currentBaseUrl: string;
   /** 是否显示 */
   visible: boolean;
   /** 关闭回调 */
@@ -22,6 +24,7 @@ type UploadModalProps = {
 
 export const UploadModal: React.FC<UploadModalProps> = ({
   uploadRoutePath,
+  currentBaseUrl,
   visible,
   onClose,
   onSuccess,
@@ -42,29 +45,38 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   /** 执行上传 */
   const handleUpload = useCallback(async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !uploadRoutePath) return;
 
     setUploading(true);
     const formData = new FormData();
     formData.append('file', selectedFile);
 
     try {
-      const response = await fetch(uploadRoutePath, {
+      const target = new URL(uploadRoutePath, window.location.origin);
+      if (currentBaseUrl) {
+        target.searchParams.set('baseUrl', currentBaseUrl);
+      }
+      const response = await fetch(target.toString(), {
         method: 'POST',
         body: formData,
       });
 
-      if (!response.ok) throw new Error('上传失败');
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        throw new Error(payload?.message || '上传失败');
+      }
 
       message.success('上传成功');
       setSelectedFile(null);
       setTimeout(onSuccess, 1500);
-    } catch {
-      message.error('上传失败');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '上传失败');
     } finally {
       setUploading(false);
     }
-  }, [selectedFile, uploadRoutePath, onSuccess]);
+  }, [selectedFile, uploadRoutePath, currentBaseUrl, onSuccess]);
 
   /** 重置状态后关闭 */
   const handleClose = useCallback(() => {

@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
 
 /** 访问模式 */
 type PrepareAccessMode = 'read' | 'write';

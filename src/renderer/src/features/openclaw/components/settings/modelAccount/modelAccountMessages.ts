@@ -1,14 +1,14 @@
 /**
- * OMP Provider 面板文案
+ * Model account 面板文案
  * 复用 IDE 语言设置，缺省简体中文；仅覆盖面板静态文案。
  */
 import { StoreStorageKey } from '../../../../../consts/storage';
 
 /** 面板支持的语言 */
-export type OmpProviderLocale = 'zh-CN' | 'en';
+export type ModelAccountLocale = 'zh-CN' | 'en';
 
 /** 面板文案键 */
-type OmpProviderTextKey =
+type ModelAccountTextKey =
   | 'title'
   | 'description'
   | 'listLabel'
@@ -34,17 +34,17 @@ type OmpProviderTextKey =
   | 'unknown';
 
 /** 文案字典 */
-type OmpProviderMessages = Record<OmpProviderTextKey, string>;
+type ModelAccountMessages = Record<ModelAccountTextKey, string>;
 
 /** 简体中文文案 */
-const ZH_MESSAGES: OmpProviderMessages = {
-  title: 'OMP 提供商',
+const ZH_MESSAGES: ModelAccountMessages = {
+  title: '模型账号',
   description: '查看 Kiro / Devin / Modal / Bifrost 的账户凭据状态与模型目录',
-  listLabel: 'OMP 提供商列表',
+  listLabel: '模型账号列表',
   cardLabel: '{{name}} 账户',
   loading: '加载中...',
-  empty: '暂无 OMP 提供商',
-  loadFailed: '加载 OMP 提供商失败',
+  empty: '暂无模型账号',
+  loadFailed: '加载模型账号失败',
   credentialReady: '凭据已就绪',
   credentialMissing: '缺少凭据',
   credentialLine: '{{source}}：{{value}}',
@@ -64,14 +64,14 @@ const ZH_MESSAGES: OmpProviderMessages = {
 };
 
 /** 英文文案 */
-const EN_MESSAGES: OmpProviderMessages = {
-  title: 'OMP Providers',
+const EN_MESSAGES: ModelAccountMessages = {
+  title: 'Model accounts',
   description: 'Review credential status and model catalog for Kiro / Devin / Modal / Bifrost',
-  listLabel: 'OMP provider list',
+  listLabel: 'Model account list',
   cardLabel: '{{name}} account',
   loading: 'Loading...',
-  empty: 'No OMP providers',
-  loadFailed: 'Failed to load OMP providers',
+  empty: 'No model accounts',
+  loadFailed: 'Failed to load model accounts',
   credentialReady: 'Credential ready',
   credentialMissing: 'Missing credential',
   credentialLine: '{{source}}: {{value}}',
@@ -91,8 +91,8 @@ const EN_MESSAGES: OmpProviderMessages = {
 };
 
 /** 翻译函数 */
-export type OmpProviderTranslate = (
-  key: OmpProviderTextKey,
+export type ModelAccountTranslate = (
+  key: ModelAccountTextKey,
   params?: Record<string, string | number>,
 ) => string;
 
@@ -111,15 +111,15 @@ function interpolate(
 }
 
 /** 按语言创建翻译函数 */
-export function createOmpProviderTranslate(
-  locale: OmpProviderLocale,
-): OmpProviderTranslate {
+export function createModelAccountTranslate(
+  locale: ModelAccountLocale,
+): ModelAccountTranslate {
   const messages = locale === 'en' ? EN_MESSAGES : ZH_MESSAGES;
   return (key, params) => interpolate(messages[key], params);
 }
 
 /** 归一化语言标识 */
-function normalizeLocale(raw: unknown): OmpProviderLocale | null {
+function normalizeLocale(raw: unknown): ModelAccountLocale | null {
   if (typeof raw !== 'string' || !raw.trim()) {
     return null;
   }
@@ -134,7 +134,7 @@ function normalizeLocale(raw: unknown): OmpProviderLocale | null {
 }
 
 /** 读取当前面板语言：优先 IDE 设置，其次浏览器语言 */
-export function detectOmpProviderLocale(): OmpProviderLocale {
+export function detectModelAccountLocale(): ModelAccountLocale {
   if (typeof window !== 'undefined') {
     try {
       const settings = window.electron?.store?.get<Record<string, unknown>>(

@@ -1,6 +1,5 @@
 import { WindowRoute } from '../../../../../main/config/window';
 import { useRouteData } from '../../../hooks/useRouteData';
-import { DownloadOnboardingPage } from '../../downloadFiles/onboarding';
 import { EdgeElectronPage } from '../../edgeElectron';
 import { KKDesktopPage } from '../../kkDesktop';
 import { RecorderFullPage } from '../../recorderFull';
@@ -26,7 +25,6 @@ export const usePageHandOut = function (): (() => JSX.Element) | undefined {
     [WindowRoute.KKDesktopRoute]: KKDesktopPage,
     [WindowRoute.EdgeBrowserRoute]: EdgeElectronPage,
     [WindowRoute.TerminalIntegrationRoute]: TerminalIntegrationPage,
-    [WindowRoute.DownloadOnboardingRoute]: DownloadOnboardingPage,
   };
 
   return reactElementComp?.[hashRouter as keyof typeof reactElementComp];

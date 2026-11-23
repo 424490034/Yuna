@@ -83,7 +83,10 @@ describe('readMediaTarget', () => {
     ).resolves.toBeNull();
   });
 
-  it('抽取 PDF 文本', async () => {
+  // PDF.js 为 ESM 构建，Jest 默认 CJS 运行时无法加载 import.meta；开启实验 VM 模块时执行真实抽取
+  const pdfTextTest =
+    process.env.NODE_OPTIONS?.includes('--experimental-vm-modules') ? it : it.skip;
+  pdfTextTest('抽取 PDF 文本', async () => {
     await createPdf();
     const text = await readMediaTarget({ workspaceRoot, targetPath: 'sample.pdf' });
     expect(expectText(text, '（PDF 文本）')).toContain('Media Read PDF');

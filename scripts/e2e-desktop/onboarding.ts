@@ -1,4 +1,4 @@
-// info DC-MIG-026：首次启动独立引导窗口实机验收（生产构建 + 独立 userData）
+// info 下载中心内联引导验收：首次打开显示使用须知/语言选择，完成后持久化且重启不再出现
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Browser } from 'playwright-core';
@@ -9,43 +9,33 @@ import {
   findMainPage,
   installEvalShim,
   launchBuiltApp,
+  openDownloadCenter,
   readMainWindows,
   sleep,
   stopProcessTree,
+  unlockDesktop,
   waitForJson,
 } from './helpers';
 import type { AcceptancePhase } from './types';
 
-// info 首次引导窗口 CDP 端口
+/** 内联引导验收 CDP 端口 */
 const ONBOARDING_CDP_PORT = 9333;
-// info 首次引导窗口 Inspector 端口
+
+/** 内联引导验收 Inspector 端口 */
 const ONBOARDING_INSPECT_PORT = 9334;
 
-// info 在 userData 中查找引导完成记录
-function findOnboardingStore(userDataDir: string): unknown {
-  for (const file of fs.readdirSync(userDataDir)) {
-    if (!file.endsWith('.json')) {
-      continue;
-    }
-    try {
-      const content = JSON.parse(
-        fs.readFileSync(path.join(userDataDir, file), 'utf-8'),
-      ) as Record<string, unknown>;
-      if (Object.prototype.hasOwnProperty.call(content, 'DOWNLOAD_ONBOARDING_STORE')) {
-        return content.DOWNLOAD_ONBOARDING_STORE;
-      }
-    } catch {
-      // info 非 JSON 文件跳过
-    }
-  }
-  return null;
-}
+/** 引导记录 localStorage 键 */
+const ONBOARDING_STORAGE_KEY = 'download-center-onboarding';
 
-// info 等待引导目标出现并返回 CDP 连接与页面
-async function connectOnboarding(
+/** 启动应用并连接渲染页面 */
+async function connectApp(
   userDataDir: string,
   logFile: string,
-): Promise<{ browser: Browser; page: import('playwright-core').Page; child: import('node:child_process').ChildProcess }> {
+): Promise<{
+  browser: Browser;
+  page: import('playwright-core').Page;
+  child: import('node:child_process').ChildProcess;
+}> {
   const child = launchBuiltApp({
     userDataDir,
     cdpPort: ONBOARDING_CDP_PORT,
@@ -60,133 +50,129 @@ async function connectOnboarding(
   return { browser, page, child };
 }
 
-// info 执行引导窗口验收
+/** 等待开机动画结束并完成锁屏解锁 */
+async function prepareDesktop(page: import('playwright-core').Page): Promise<void> {
+  await page.waitForFunction(
+    () => !document.querySelector('.bootscreen'),
+    null,
+    { timeout: 120_000 },
+  );
+  await unlockDesktop(page);
+  await page.waitForFunction(
+    () => {
+      const lock = document.querySelector('.lockscreen');
+      return !lock || lock.getAttribute('data-unlock') === 'true';
+    },
+    null,
+    { timeout: 30_000 },
+  );
+  await page.waitForTimeout(800);
+}
+
+/** 打开下载中心并等待内联引导出现 */
+async function openInlineOnboarding(page: import('playwright-core').Page): Promise<void> {
+  await prepareDesktop(page);
+  await openDownloadCenter(page);
+  await page.waitForFunction(
+    () => {
+      const root = document.querySelector('#downloadFlatApp');
+      return Boolean(root?.textContent?.includes('使用须知'));
+    },
+    null,
+    { timeout: 60_000 },
+  );
+}
+
+/** 读取当前内联引导文本与按钮 */
+async function readInlineStep(
+  page: import('playwright-core').Page,
+): Promise<{ text: string; buttons: string[] }> {
+  return page.evaluate(() => {
+    const root = document.querySelector('#downloadFlatApp');
+    return {
+      text: root?.textContent ?? '',
+      buttons: Array.from(root?.querySelectorAll('button') ?? []).map((button) =>
+        button.textContent?.trim() ?? '',
+      ),
+    };
+  });
+}
+
+/** 执行内联引导验收 */
 export async function runOnboardingPhase(
   artifactsDir: string,
 ): Promise<AcceptancePhase> {
-  // info 检查项
   const checks: AcceptancePhase['checks'] = [];
-  // info 每个会话独立 userData
   const userDataDir = path.join(artifactsDir, 'onboarding-userdata');
-  // info 日志文件
   const logFile = path.join(artifactsDir, 'onboarding-electron.log');
   fs.rmSync(userDataDir, { recursive: true, force: true });
   fs.mkdirSync(userDataDir, { recursive: true });
   let browser: Browser | null = null;
   let child: import('node:child_process').ChildProcess | null = null;
   try {
-    const session = await connectOnboarding(userDataDir, logFile);
+    const session = await connectApp(userDataDir, logFile);
     browser = session.browser;
     child = session.child;
     const page = session.page;
-    await page.waitForFunction(
-      () => document.body.innerText.includes('使用须知'),
-      null,
-      { timeout: 60_000 },
-    );
-    assertCheck(
-      checks,
-      '独立引导窗口路由',
-      page.url().includes('hashRouter=downloadOnboardingRoute'),
-      page.url(),
-    );
+
     const windows = await readMainWindows(ONBOARDING_INSPECT_PORT);
-    const onboardingWindow = windows.find((item) =>
+    const hasSeparateOnboarding = windows.some((item) =>
       item.url.includes('downloadOnboardingRoute'),
     );
+    const hasMainWindow = windows.some((item) => item.url.includes('index.html'));
     assertCheck(
       checks,
-      '引导窗口真实 BrowserWindow 与尺寸',
-      Boolean(
-        onboardingWindow &&
-          onboardingWindow.bounds.width >= 520 &&
-          onboardingWindow.bounds.height >= 600,
-      ),
-      onboardingWindow ? JSON.stringify(onboardingWindow.bounds) : '未找到窗口',
+      '启动后直接进入主窗口且无独立引导窗口',
+      hasMainWindow && !hasSeparateOnboarding,
+      JSON.stringify(windows.map((item) => item.url)),
     );
-    const stepOne = await page.evaluate(() => ({
-      text: document.body.innerText,
-      buttons: Array.from(document.querySelectorAll('button')).map((button) =>
-        button.innerText.trim(),
-      ),
-      theme: document
-        .querySelector('[data-theme]')
-        ?.getAttribute('data-theme'),
-    }));
+
+    await openInlineOnboarding(page);
+    assertCheck(
+      checks,
+      '使用须知在下载中心内联展示',
+      !page.url().includes('downloadOnboardingRoute'),
+      page.url(),
+    );
+
+    const stepOne = await readInlineStep(page);
     assertCheck(
       checks,
       '使用须知步骤与操作按钮',
       stepOne.text.includes('第 1 步') &&
-        stepOne.buttons.includes('不同意') &&
-        stepOne.buttons.includes('继续'),
-      JSON.stringify({ theme: stepOne.theme, buttons: stepOne.buttons }),
+        stepOne.buttons.includes('继续') &&
+        stepOne.buttons.includes('不同意'),
+      JSON.stringify(stepOne.buttons),
     );
-    const lightShot = await captureScreenshot(
+    await captureScreenshot(
       page,
-      path.join(artifactsDir, 'onboarding-light.png'),
-    );
-    assertCheck(
-      checks,
-      '明色引导页非空白',
-      lightShot.channelMeans.every((mean) => mean > 200),
-      JSON.stringify(lightShot.channelMeans),
-      [lightShot.file],
+      path.join(artifactsDir, 'onboarding-inline-light.png'),
     );
 
-    await page.evaluate(() =>
-      window.localStorage.setItem(
-        'setting',
-        JSON.stringify({ person: { theme: 'dark' } }),
-      ),
-    );
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: '继续' }).click({ timeout: 5000 });
     await page.waitForFunction(
-      () => document.body.innerText.includes('使用须知'),
+      () => {
+        const root = document.querySelector('#downloadFlatApp');
+        return Boolean(root?.textContent?.includes('选择语言'));
+      },
       null,
-      { timeout: 60_000 },
+      { timeout: 10_000 },
     );
-    await page.waitForTimeout(1200);
-    const darkShot = await captureScreenshot(
-      page,
-      path.join(artifactsDir, 'onboarding-dark.png'),
-    );
-    const darkMetrics = await page.evaluate(() => {
-      const surface = document.querySelector('[role="dialog"]');
-      const card = document.querySelector('section');
+    const languageStep = await page.evaluate(() => {
+      const root = document.querySelector('#downloadFlatApp');
       return {
-        attribute:
-          document.querySelector('[data-theme]')?.getAttribute('data-theme') ??
-          '',
-        surface: surface ? getComputedStyle(surface).backgroundColor : '',
-        card: card ? getComputedStyle(card).backgroundColor : '',
-        title: (() => {
-          const title = document.querySelector('h1');
-          return title ? getComputedStyle(title).color : '';
-        })(),
+        text: root?.textContent ?? '',
+        options: Array.from(
+          root?.querySelectorAll('[role="group"] button') ?? [],
+        ).map((button) => ({
+          text: button.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+          pressed: button.getAttribute('aria-pressed'),
+        })),
       };
     });
     assertCheck(
       checks,
-      '暗色引导页实际换色且非空白',
-      darkShot.channelMeans.every((mean) => mean < 120),
-      JSON.stringify({ stats: darkShot.channelMeans, ...darkMetrics }),
-      [darkShot.file],
-    );
-
-    await page.getByRole('button', { name: '继续' }).click({ timeout: 5000 });
-    await page.waitForTimeout(800);
-    const languageStep = await page.evaluate(() => ({
-      text: document.body.innerText,
-      options: Array.from(
-        document.querySelectorAll('[role="group"] button'),
-      ).map((button) => ({
-        text: (button as HTMLElement).innerText.replace(/\s+/g, ' ').trim(),
-        pressed: button.getAttribute('aria-pressed'),
-      })),
-    }));
-    assertCheck(
-      checks,
-      '语言步骤从全局语言资源生成选项',
+      '语言选择在下载中心内联展示',
       languageStep.text.includes('第 2 步') &&
         languageStep.options.length >= 2 &&
         languageStep.options.some((option) => option.text.includes('English')),
@@ -194,65 +180,82 @@ export async function runOnboardingPhase(
     );
     await captureScreenshot(
       page,
-      path.join(artifactsDir, 'onboarding-language-dark.png'),
+      path.join(artifactsDir, 'onboarding-inline-language.png'),
     );
 
     await page
       .getByRole('button', { name: /同意并开始|Agree and start/ })
       .click({ timeout: 5000 });
-    const storeDeadline = Date.now() + 30_000;
-    let record: unknown = null;
-    while (Date.now() < storeDeadline && !record) {
-      record = findOnboardingStore(userDataDir);
-      if (!record) {
-        await sleep(700);
-      }
-    }
+    await page.waitForFunction(
+      (storageKey) => {
+        const root = document.querySelector('#downloadFlatApp');
+        const raw = window.localStorage.getItem(storageKey);
+        return Boolean(
+          raw &&
+            root &&
+            !root.textContent?.includes('使用须知') &&
+            (root.textContent ?? '').trim().length > 0,
+        );
+      },
+      ONBOARDING_STORAGE_KEY,
+      { timeout: 30_000 },
+    );
+    const record = await page.evaluate(
+      (storageKey) => window.localStorage.getItem(storageKey),
+      ONBOARDING_STORAGE_KEY,
+    );
     assertCheck(
       checks,
-      '引导完成记录写入主进程存储',
+      '同意后写入下载中心 localStorage 且进入内容页',
       Boolean(record),
-      JSON.stringify(record),
+      record ?? '',
     );
+
+    // info 留出 localStorage 落盘时间，并走应用退出通道避免强制结束后丢记录
+    await page.waitForTimeout(4000);
+    await page.evaluate(() => {
+      const bridge = (
+        window as unknown as {
+          electron?: { ipcRenderer?: { sendMessage: (channel: string) => void } };
+        }
+      ).electron?.ipcRenderer;
+      bridge?.sendMessage('exit-main-window');
+    });
+    await sleep(3000);
     await browser.close();
     browser = null;
-    await stopProcessTree(child);
+    if (child && child.exitCode === null) {
+      await stopProcessTree(child);
+    }
     child = null;
 
-    // info 重启同 userData，验证不再弹出独立引导
-    const relaunch = launchBuiltApp({
+    const relaunch = await connectApp(
       userDataDir,
-      cdpPort: ONBOARDING_CDP_PORT,
-      inspectPort: ONBOARDING_INSPECT_PORT,
-      logFile: path.join(artifactsDir, 'onboarding-relaunch.log'),
-    });
-    await waitForJson(`http://127.0.0.1:${ONBOARDING_CDP_PORT}/json/list`, 90_000);
-    await sleep(12_000);
-    const targets = await waitForJson<Array<{ type: string; url: string }>>(
-      `http://127.0.0.1:${ONBOARDING_CDP_PORT}/json/list`,
-      15_000,
+      path.join(artifactsDir, 'onboarding-relaunch.log'),
     );
-    const hasOnboarding = targets.some(
-      (target) => target.type === 'page' && target.url.includes('downloadOnboardingRoute'),
-    );
-    const hasMain = targets.some(
-      (target) => target.type === 'page' && !target.url.includes('downloadOnboardingRoute'),
+    browser = relaunch.browser;
+    child = relaunch.child;
+    await prepareDesktop(relaunch.page);
+    await openDownloadCenter(relaunch.page);
+    await sleep(1200);
+    const relaunchText = await relaunch.page.evaluate(
+      () => document.querySelector('#downloadFlatApp')?.textContent ?? '',
     );
     assertCheck(
       checks,
-      '重启后不再弹出独立引导且进入主窗口',
-      !hasOnboarding && hasMain,
-      JSON.stringify(targets.map((target) => target.url)),
+      '重启后下载中心不再显示使用须知',
+      !relaunchText.includes('使用须知'),
+      relaunchText.slice(0, 200),
     );
-    await stopProcessTree(relaunch);
+
     return {
-      name: 'DC-MIG-026 独立引导窗口',
+      name: 'DC-MIG-026 下载中心内联引导',
       status: checks.every((check) => check.passed) ? 'pass' : 'fail',
       checks,
     };
   } catch (error) {
     return {
-      name: 'DC-MIG-026 独立引导窗口',
+      name: 'DC-MIG-026 下载中心内联引导',
       status: 'fail',
       checks,
       error: error instanceof Error ? error.stack : String(error),

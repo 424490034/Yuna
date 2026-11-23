@@ -7,13 +7,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { aggregateUsageJournal } from '../../../../../../../../../../main/utils/aiRuntime/ide/stats/usageJournalAggregate';
 import { I18nProvider, useI18n } from '../../../../i18n';
-import type { UseObservabilityRpcState } from '../../../../../../../../../src/hooks/useObservabilityRpc';
-import type { UsageJournalRangeData } from '../../../../../../../../../src/services/observabilityService';
+import type { UseObservabilityRpcState } from '../../../../hooks/useObservabilityRpc';
+import type { UsageJournalRangeData } from '../../../../utils/observabilityService';
 
 /** Hook 替身 */
 const mockUseObservabilityRpc = jest.fn();
 
-jest.mock('../../../../../../../../../src/hooks/useObservabilityRpc', () => ({
+jest.mock('../../../../hooks/useObservabilityRpc', () => ({
   useObservabilityRpc: (options: unknown) => mockUseObservabilityRpc(options),
 }));
 

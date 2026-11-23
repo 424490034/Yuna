@@ -9,8 +9,8 @@ import {
   type UsagePeriod,
 } from '../../../../../../../../../shared/ide/usagePeriod';
 import { useI18n } from '../../../i18n';
-import { useObservabilityRpc } from '../../../../../../../../src/hooks/useObservabilityRpc';
-import type { UsageJournalRangeData } from '../../../../../../../../src/services/observabilityService';
+import { useObservabilityRpc } from '../../../hooks/useObservabilityRpc';
+import type { UsageJournalRangeData } from '../../../utils/observabilityService';
 import type {
   UsageJournalSideChannelRow,
   UsageJournalTotals,

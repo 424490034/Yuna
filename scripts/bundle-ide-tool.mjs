@@ -22,7 +22,30 @@ const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 // info staging 与源码路径
 const staging = path.join(appRoot, 'build', 'ide');
 const distDir = path.join(staging, 'dist');
-const srcIdeToolDir = path.join(appRoot, 'src', 'main', 'utils', 'ai', 'tools', 'ide');
+const sourceAiDir = path.join(appRoot, 'src', 'main', 'utils', 'ai');
+const sourceRelayV2Dir = path.join(
+  appRoot,
+  'src',
+  'main',
+  'utils',
+  'aiRuntime',
+  'ide',
+  'browser',
+  'v2',
+);
+const stagingAiDir = path.join(staging, 'src', 'main', 'utils', 'ai');
+const stagingRelayV2Dir = path.join(
+  staging,
+  'src',
+  'main',
+  'utils',
+  'aiRuntime',
+  'ide',
+  'browser',
+  'v2',
+);
+const stagingWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideToolWorker.ts';
+const stagingTabWorkerEntry = 'src/main/utils/ai/tools/ide/worker/ideTabWorkerEntry.ts';
 const ideToolPocPackageJson = path.join(appRoot, 'build', 'ide-tool-poc', 'package.json');
 
 // info 捆绑 Bun（binaryResolver 同款平台目录命名：win32-x64 / darwin-arm64 ...）
@@ -98,32 +121,23 @@ if (!existsSync(bunExe)) {
 
 // info 1. staging 清理与源码重拷贝（保留 node_modules / bun.lock / package.json）
 rmSync(path.join(staging, 'worker'), { recursive: true, force: true });
+rmSync(path.join(staging, 'src'), { recursive: true, force: true });
 rmSync(path.join(staging, 'protocol.ts'), { force: true });
 rmSync(path.join(staging, 'clientTypes.ts'), { force: true });
 rmSync(path.join(staging, 'computerActionPolicy.ts'), { force: true });
 rmSync(path.join(staging, 'capabilityToolCatalog.ts'), { force: true });
+rmSync(path.join(staging, 'lspSettingsRuntime.ts'), { force: true });
 rmSync(path.join(staging, 'dist'), { recursive: true, force: true });
-mkdirSync(path.join(staging, 'worker'), { recursive: true });
-// info worker 目录整体拷贝（能力处理器与运行时拆分自入口文件，单文件拷贝会漏依赖）
-cpSync(path.join(srcIdeToolDir, 'worker'), path.join(staging, 'worker'), {
+// info 源码按原始目录镜像，保留 worker 到 aiRuntime 的相对路径（扁平拷贝会导致模块解析失败）
+cpSync(sourceAiDir, stagingAiDir, {
   recursive: true,
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
-cpSync(path.join(srcIdeToolDir, 'protocol.ts'), path.join(staging, 'protocol.ts'));
-// info RPC 错误类型与协议同源（动作分档策略引用该错误类型，缺文件会导致 bundler 解析失败）
-cpSync(path.join(srcIdeToolDir, 'clientTypes.ts'), path.join(staging, 'clientTypes.ts'));
-// info 内核 LSP 设置映射（worker 能力域引用；与协议同级共享）
-cpSync(path.join(srcIdeToolDir, 'lspSettingsRuntime.ts'), path.join(staging, 'lspSettingsRuntime.ts'));
-// info 动作分档策略与模型可见契约与 protocol 同级（worker 与主进程共用同一份定义）
-cpSync(
-  path.join(srcIdeToolDir, 'computerActionPolicy.ts'),
-  path.join(staging, 'computerActionPolicy.ts'),
-);
-cpSync(
-  path.join(srcIdeToolDir, 'capabilityToolCatalog.ts'),
-  path.join(staging, 'capabilityToolCatalog.ts'),
-);
-console.log('[bundle-ide-tool] staging 源码已同步');
+cpSync(sourceRelayV2Dir, stagingRelayV2Dir, {
+  recursive: true,
+  filter: (source) => !source.includes(`${path.sep}__tests__`),
+});
+console.log('[bundle-ide-tool] staging 源码镜像已同步');
 
 // info 2. package.json 引擎版本与 poc 清单对齐（缺失时生成；已存在但版本漂移时重写，防 staging 锁死旧版本）
 const stagingPackageJson = path.join(staging, 'package.json');
@@ -175,12 +189,12 @@ const buildResult = spawnSync(
     '--target=bun',
     ...externalArgs,
     '--external=omp-legacy-pi-modules',
-    'worker/ideToolWorker.ts',
+    path.join(staging, stagingWorkerEntry),
     // info 标签页 worker 独立入口：上游按 `./tab-worker-entry.ts` 约定拉起独立 worker，
     // info 打包产物需提供该路径（同名入口文件由本脚本生成，转发到本产物）
-    'worker/ideTabWorkerEntry.ts',
+    path.join(staging, stagingTabWorkerEntry),
     '--outdir',
-    'dist',
+    distDir,
   ],
   { cwd: staging, stdio: 'inherit' },
 );
@@ -217,6 +231,14 @@ if (!existsSync(bunEntry)) {
 rmSync(workerEntry, { force: true });
 cpSync(bunEntry, workerEntry);
 rmSync(bunEntry, { force: true });
+
+// info 写入引擎版本清单：扩展安装/升级不启动 worker，主进程直接读取该文件
+writeFileSync(
+  path.join(distDir, 'engine-version.json'),
+  `${JSON.stringify({ version: engineVersion }, null, 2)}\n`,
+  'utf8',
+);
+console.log(`[bundle-ide-tool] 引擎版本清单已生成 (${engineVersion})`);
 
 // info 5. 拷贝 natives 到 vendor 目录（electron-builder extraResources 默认排除 node_modules 目录名，
 // info 因此产物侧用 omp/vendor 承载、extraResources 以 to: omp/node_modules/ 映射；每次全量重拷杜绝残留）

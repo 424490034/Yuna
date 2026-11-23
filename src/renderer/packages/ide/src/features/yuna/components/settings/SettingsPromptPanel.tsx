@@ -27,7 +27,7 @@ type Props = {
 	onSaveOverride: (key: string, text: string) => Promise<{ ok: boolean; error?: string }>;
 	onClearOverride: (key: string) => Promise<{ ok: boolean; error?: string }>;
 	/** 同步 IDE 工具提示词（IDE catalog → 动态注册进目录） */
-	onSyncOmp: () => Promise<{ ok: boolean; total?: number; error?: string }>;
+	onSyncToolPrompts: () => Promise<{ ok: boolean; total?: number; error?: string }>;
 };
 
 /** 覆盖文本单条上限（与主进程 PROMPT_OVERRIDE_MAX_CHARS 一致） */
@@ -64,31 +64,31 @@ function itemClass(item: PromptCatalogItem, selectedKey: string | null): string 
 	return `${base}${selected}${overridden}${readonly}`;
 }
 
-export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOverride, onClearOverride, onSyncOmp }: Props) {
+export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOverride, onClearOverride, onSyncToolPrompts }: Props) {
 	const { t } = useI18n();
 	const [selectedKey, setSelectedKey] = useState<string | null>(null);
 	const [draftText, setDraftText] = useState<string | null>(null);
 	const [draftDirty, setDraftDirty] = useState(false);
 	const [saving, setSaving] = useState(false);
 	// IDE 提示词同步进行中（按钮 loading 强制，防重复点击）
-	const [syncingOmp, setSyncingOmp] = useState(false);
+	const [syncingToolPrompts, setSyncingToolPrompts] = useState(false);
 	// IDE 同步结果提示（成功条数 / 错误码；null = 无提示）
 	const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
 	/** 触发 IDE 工具提示词同步（loading 期间禁用按钮；结果经 notice 呈现） */
-	const handleSyncOmp = useCallback(async () => {
-		if (syncingOmp) {
+	const handleSyncToolPrompts = useCallback(async () => {
+		if (syncingToolPrompts) {
 			return;
 		}
-		setSyncingOmp(true);
+		setSyncingToolPrompts(true);
 		setSyncNotice(null);
 		try {
-			const result = await onSyncOmp();
-			setSyncNotice(result.ok ? t('settings.prompt.syncOmpDone', { count: String(result.total ?? 0) }) : t('settings.prompt.syncOmpFailed', { error: result.error ?? '' }));
+			const result = await onSyncToolPrompts();
+			setSyncNotice(result.ok ? t('settings.prompt.syncToolPromptsDone', { count: String(result.total ?? 0) }) : t('settings.prompt.syncToolPromptsFailed', { error: result.error ?? '' }));
 		} finally {
-			setSyncingOmp(false);
+			setSyncingToolPrompts(false);
 		}
-	}, [syncingOmp, onSyncOmp, t]);
+	}, [syncingToolPrompts, onSyncToolPrompts, t]);
 
 	/** 当前选中条目（未选择时默认取首项） */
 	const selected = useMemo(
@@ -174,8 +174,8 @@ export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOve
 			<div className="ref-prompt-lead-row">
 				<p className="ref-settings-lead">{t('settings.prompt.lead')}</p>
 				<div className="ref-prompt-lead-actions">
-					<Button className="ref-prompt-btn" loading={syncingOmp} onClick={() => void handleSyncOmp()}>
-						{t('settings.prompt.syncOmp')}
+					<Button className="ref-prompt-btn" loading={syncingToolPrompts} onClick={() => void handleSyncToolPrompts()}>
+						{t('settings.prompt.syncToolPrompts')}
 					</Button>
 				</div>
 			</div>

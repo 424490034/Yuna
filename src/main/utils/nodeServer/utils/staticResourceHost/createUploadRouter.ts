@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { debugLogger } from '../../../logger';
 import { sendNotification } from '../../../ElectronNotification';
+import { resolveUploadDestination } from './resolveUploadDestination';
 
 type UploadRouterOptions = {
   /** 上传目标目录绝对路径 */
@@ -45,8 +46,19 @@ export function createUploadRouter(
 
   // 配置Multer存储策略
   const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-      cb(null, targetDirectory);
+    destination: (req, _file, cb) => {
+      const rawBaseUrl =
+        typeof req.query.baseUrl === 'string' ? req.query.baseUrl : '';
+      try {
+        const destination = resolveUploadDestination({
+          rootDirectory: targetDirectory,
+          uploadRoutePrefix: routePrefix,
+          baseUrl: rawBaseUrl,
+        });
+        cb(null, destination);
+      } catch (error) {
+        cb(error instanceof Error ? error : new Error(String(error)), '');
+      }
     },
     filename: (req, file, cb) => {
       const raw = Buffer.from(file.originalname, 'binary');
@@ -97,10 +109,30 @@ export function createUploadRouter(
   router.use(
     (
       err: Error & { code?: string },
-      req: express.Request,
+      _req: express.Request,
       res: express.Response,
+      _next: express.NextFunction,
     ) => {
       debugLogger.error(`上传错误: ${err.stack}`);
+
+      // 处理上传目录解析错误（Multer 可能改写错误实例，按稳定错误码识别）
+      const uploadErrorCode = (err as { code?: string }).code;
+      if (
+        uploadErrorCode === 'INVALID_UPLOAD_BASE_URL' ||
+        uploadErrorCode === 'UPLOAD_DIRECTORY_NOT_FOUND' ||
+        uploadErrorCode === 'UPLOAD_OUTSIDE_SHARED_ROOT'
+      ) {
+        const status =
+          uploadErrorCode === 'UPLOAD_OUTSIDE_SHARED_ROOT'
+            ? 403
+            : uploadErrorCode === 'UPLOAD_DIRECTORY_NOT_FOUND'
+              ? 404
+              : 400;
+        return res.status(status).json({
+          code: uploadErrorCode,
+          message: err.message,
+        });
+      }
 
       // 处理Multer错误
       if (err instanceof multer.MulterError) {
