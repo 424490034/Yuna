@@ -143,4 +143,50 @@ describe('WorkspaceWalkCache', () => {
     expect(again.rebuilt).toBe(false);
     expect(cache.generation).toBe(generation);
   });
+
+  it('gitignore 指纹参与缓存键分区', () => {
+    const base = computeWalkCacheKey('/w', opts());
+    expect(computeWalkCacheKey('/w', opts({ gitignoreSignature: 'rules-a' }))).not.toBe(base);
+    expect(computeWalkCacheKey('/w', opts({ gitignoreSignature: 'rules-a' }))).toBe(
+      computeWalkCacheKey('/w', opts({ gitignoreSignature: 'rules-a' })),
+    );
+  });
+
+  it('截断标记与快照指纹随 store 保存并在 lookup 暴露', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/w', opts(), ['a'], 8, undefined, { truncated: true, fingerprint: 'fp-1' });
+    const hit = cache.lookup('/w', opts());
+    expect(hit.hit).toBe(true);
+    expect(hit.truncated).toBe(true);
+    expect(hit.fingerprint).toBe('fp-1');
+  });
+
+  it('replaceValue 原位替换值并刷新写入时间', () => {
+    let now = 0;
+    const cache = new WorkspaceWalkCache<string[]>({ ttlMs: 30_000, maxEntries: 8, maxBytes: 1 << 20 }, () => now);
+    cache.store('/w', opts(), ['a'], 8, undefined, { fingerprint: 'fp-old' });
+    now = 5000;
+    expect(cache.replaceValue('/w', opts(), ['a', 'b'], 16, { fingerprint: 'fp-new' })).toBe(true);
+    const hit = cache.lookup('/w', opts());
+    expect(hit.value).toEqual(['a', 'b']);
+    expect(hit.ageMs).toBe(0);
+    expect(hit.fingerprint).toBe('fp-new');
+  });
+
+  it('deleteEntry 精确删除单条且 markStale 仅换代不清条目', () => {
+    const cache = new WorkspaceWalkCache<string[]>(undefined, () => 0);
+    cache.store('/w/a', opts(), ['x'], 8);
+    cache.store('/w/b', opts(), ['y'], 8);
+    expect(cache.deleteEntry('/w/a', opts())).toBe(true);
+    expect(cache.lookup('/w/a', opts()).hit).toBe(false);
+    expect(cache.lookup('/w/b', opts()).hit).toBe(true);
+
+    const generation = cache.generation;
+    cache.markStale();
+    expect(cache.generation).toBe(generation + 1);
+    // info 条目保留，但旧代际写入被拒绝
+    expect(cache.lookup('/w/b', opts()).hit).toBe(true);
+    cache.store('/w/c', opts(), ['z'], 8, generation);
+    expect(cache.lookup('/w/c', opts()).hit).toBe(false);
+  });
 });

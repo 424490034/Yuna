@@ -61,6 +61,8 @@ export interface WalkRunOptions {
   order: 'unordered' | 'path';
   /** .gitignore 级联（可选；缺省不启用，行为不变） */
   gitignore?: GitignoreCascade;
+  /** .gitignore 级联指纹（可选；参与缓存键，规则变化时区分快照） */
+  gitignoreSignature?: string;
   /** 流式回调：目录按稳定顺序产出条目时调用（只读，异步遍历结束前可能多次触发） */
   onEntries?: (entries: readonly CollectedEntry[]) => void;
   /** 预读策略：auto 仅慢列目录启用，off 关闭，always 强制（网络挂载/验收用） */
@@ -240,9 +242,36 @@ export async function walkWorkspace(
           ? [...listing.entries].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }))
           : listing.entries;
       const batch: CollectedEntry[] = [];
+      // info 先算本目录各条目相对路径：gitignore 判定改为整批并发，避免逐条串行 await
+      const relsOfDir = ordered.map((entry) => (relDir ? `${relDir}/${entry.name}` : entry.name));
+      let ignoredFlags: boolean[] = [];
+      if (options.gitignore && ordered.length > 0) {
+        const cascade = options.gitignore;
+        const checks = ordered.map((entry, entryIndex) => {
+          // info 静态过滤已排除的条目不查级联，减少无谓调用
+          if (entry.isDirectory) {
+            if (ignore.has(entry.name)) {
+              return Promise.resolve(false);
+            }
+            if (!options.includeDotDirs && entry.name.startsWith('.')) {
+              return Promise.resolve(false);
+            }
+            if (entry.isSymbolicLink && options.followLinks !== 'always') {
+              return Promise.resolve(false);
+            }
+            return cascade.isIgnored(relsOfDir[entryIndex]!, true);
+          }
+          if (entry.isFile) {
+            return cascade.isIgnored(relsOfDir[entryIndex]!, false);
+          }
+          return Promise.resolve(false);
+        });
+        ignoredFlags = await Promise.all(checks);
+      }
 
-      for (const entry of ordered) {
-        const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      for (let entryIndex = 0; entryIndex < ordered.length; entryIndex += 1) {
+        const entry = ordered[entryIndex]!;
+        const rel = relsOfDir[entryIndex]!;
         if (entry.isDirectory) {
           if (ignore.has(entry.name)) {
             continue;
@@ -254,7 +283,7 @@ export async function walkWorkspace(
             continue;
           }
           // info gitignore 命中的目录整棵跳过（不消耗名额）
-          if (options.gitignore && (await options.gitignore.isIgnored(rel, true))) {
+          if (ignoredFlags[entryIndex]) {
             continue;
           }
           if (seenDirs.has(rel)) {
@@ -273,7 +302,7 @@ export async function walkWorkspace(
           break;
         }
         // info gitignore 命中的文件不产出，也不占用名额
-        if (options.gitignore && (await options.gitignore.isIgnored(rel, false))) {
+        if (ignoredFlags[entryIndex]) {
           continue;
         }
         if (seenFiles.has(rel)) {

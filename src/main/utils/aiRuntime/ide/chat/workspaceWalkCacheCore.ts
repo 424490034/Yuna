@@ -1,9 +1,10 @@
 /**
  * workspaceWalkCacheCore — 工作区遍历共享缓存纯核心（无 IO）。
  *
- * 缓存键 = 根路径 + 完整遍历选项（纳入点目录/忽略集/文件上限/符号链接策略/细节/排序）。
- * 策略：TTL + 条目数/字节双上限（按最旧淘汰）；`invalidate(prefix?)` 递增代际并按根前缀丢弃，
- * 同趟顺带清除过期条目，避免陈旧快照在写入后滞留。
+ * 缓存键 = 根路径 + 完整遍历选项（纳入点目录/忽略集/文件上限/符号链接策略/细节/排序/gitignore 指纹）。
+ * 策略：TTL + 条目数/字节双上限（按最旧淘汰）；条目可携带「截断标记 + 快照指纹」，
+ * 支持服务层做子树增量刷新（`deleteEntry`/`replaceValue`/`markStale`）；
+ * `invalidate(prefix?)` 递增代际并按根前缀丢弃，同趟顺带清除过期条目，避免陈旧快照在写入后滞留。
  */
 
 /** 一次遍历的有效选项（参与缓存键分区） */
@@ -20,6 +21,8 @@ export interface WalkOptions {
   detail: 'minimal' | 'full';
   /** 目录内访问顺序 */
   order: 'unordered' | 'path';
+  /** .gitignore 级联指纹（可选；规则变化即分属不同缓存键） */
+  gitignoreSignature?: string;
 }
 
 /** 缓存策略参数 */
@@ -51,6 +54,10 @@ interface WalkCacheEntry<T> {
   storedAt: number;
   /** 负载字节估算 */
   bytes: number;
+  /** 快照是否因文件上限被截断（截断快照不可做子树增量） */
+  truncated?: boolean;
+  /** 快照指纹（根/路径规模/mtime/size/gitignore 派生；并发替换守卫用） */
+  fingerprint?: string;
 }
 
 /** 缓存查询结果 */
@@ -61,6 +68,18 @@ export interface WalkCacheLookup<T> {
   value: T | undefined;
   /** 缓存年龄（毫秒；未命中为 0） */
   ageMs: number;
+  /** 快照是否被文件上限截断 */
+  truncated: boolean;
+  /** 快照指纹 */
+  fingerprint: string | undefined;
+}
+
+/** 写入附加元信息（截断标记与指纹） */
+export interface WalkCacheStoreMeta {
+  /** 快照是否被文件上限截断 */
+  truncated?: boolean;
+  /** 快照指纹 */
+  fingerprint?: string;
 }
 
 /** 根迁移重建结论 */
@@ -89,6 +108,7 @@ export function computeWalkCacheKey(root: string, options: WalkOptions): string 
     String(options.order),
     String(options.maxFiles),
     ignore,
+    options.gitignoreSignature ?? '',
   ].join('\u0001');
 }
 
@@ -143,16 +163,30 @@ export class WorkspaceWalkCache<T> {
     this.#evictExpired(this.#now());
     const entry = this.#byKey.get(computeWalkCacheKey(root, options));
     if (!entry) {
-      return { hit: false, value: undefined, ageMs: 0 };
+      return { hit: false, value: undefined, ageMs: 0, truncated: false, fingerprint: undefined };
     }
-    return { hit: true, value: entry.value, ageMs: this.#now() - entry.storedAt };
+    return {
+      hit: true,
+      value: entry.value,
+      ageMs: this.#now() - entry.storedAt,
+      truncated: entry.truncated ?? false,
+      fingerprint: entry.fingerprint,
+    };
   }
 
   /**
    * 写入缓存：超限按最旧淘汰；超大或策略关闭时不保留。
    * 传入 `startGeneration` 时，仅当期间无 `invalidate`（代际未变）才写入（防并发在途写入回填陈旧快照）。
+   * @param meta 截断标记与快照指纹（可选）
    */
-  store(root: string, options: WalkOptions, value: T, bytes: number, startGeneration?: number): void {
+  store(
+    root: string,
+    options: WalkOptions,
+    value: T,
+    bytes: number,
+    startGeneration?: number,
+    meta?: WalkCacheStoreMeta,
+  ): void {
     if (this.#policy.ttlMs <= 0 || this.#policy.maxEntries <= 0 || this.#policy.maxBytes <= 0) {
       return;
     }
@@ -170,8 +204,49 @@ export class WorkspaceWalkCache<T> {
       value,
       storedAt: now,
       bytes,
+      truncated: meta?.truncated,
+      fingerprint: meta?.fingerprint,
     });
     this.#evictOverflow();
+  }
+
+  /** 精确删除单条缓存（子树刷新失败/整根重建前使用）；返回是否命中 */
+  deleteEntry(root: string, options: WalkOptions): boolean {
+    return this.#byKey.delete(computeWalkCacheKey(root, options));
+  }
+
+  /**
+   * 原位替换已缓存条目的值（子树增量刷新用），刷新写入时间但不换代。
+   * 条目缺失时不写入（交由下次查询重建），返回是否替换成功。
+   * @param meta 更新后的截断标记与指纹（可选）
+   */
+  replaceValue(
+    root: string,
+    options: WalkOptions,
+    value: T,
+    bytes: number,
+    meta?: WalkCacheStoreMeta,
+  ): boolean {
+    const entry = this.#byKey.get(computeWalkCacheKey(root, options));
+    if (!entry || bytes > this.#policy.maxBytes) {
+      return false;
+    }
+    entry.value = value;
+    entry.bytes = bytes;
+    entry.storedAt = this.#now();
+    if (meta?.truncated !== undefined) {
+      entry.truncated = meta.truncated;
+    }
+    if (meta?.fingerprint !== undefined) {
+      entry.fingerprint = meta.fingerprint;
+    }
+    this.#evictOverflow();
+    return true;
+  }
+
+  /** 仅递增代际作废在途写入，保留现有条目（子树增量刷新前调用） */
+  markStale(): void {
+    this.#generation += 1;
   }
 
   /** 条目数或负载超限时按写入时间淘汰最旧条目 */

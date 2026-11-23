@@ -5,12 +5,21 @@
  * 文件事件按业主窗口定向广播 / 忽略目录事件不广播。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 
 /** 广播调用记录（mock yunaAppWindow，避免拉入 electron 运行时） */
 const mockBroadcast = jest.fn();
+/** 索引失效调用记录（验证路径级/整根失效分流） */
+const mockInvalidate = jest.fn();
+const mockInvalidateMany = jest.fn();
 
 jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastToYunaWindows: (...args: unknown[]) => mockBroadcast(...args),
+}));
+
+jest.mock('../../../../aiRuntime/ide/chat/workspaceFileIndexSingleton', () => ({
+  invalidateWorkspaceFileIndex: (...args: unknown[]) => mockInvalidate(...args),
+  invalidateWorkspaceFileIndexMany: (...args: unknown[]) => mockInvalidateMany(...args),
 }));
 
 /** 假 watcher 句柄（记录 close 次数并保留事件回调供手动触发） */
@@ -37,6 +46,7 @@ jest.mock('node:fs', () => ({
 }));
 
 import {
+  MAX_WATCH_PENDING_PATHS,
   closeAllWorkspaceWatchers,
   releaseWorkspaceWatchers,
   syncWorkspaceWatchers,
@@ -49,6 +59,8 @@ function entry(absPath: string, rootKey = 'main') {
 
 beforeEach(() => {
   mockBroadcast.mockReset();
+  mockInvalidate.mockReset();
+  mockInvalidateMany.mockReset();
   fakeWatchers.length = 0;
   (fs.watch as unknown as jest.Mock).mockClear();
   closeAllWorkspaceWatchers();
@@ -98,7 +110,7 @@ describe('文件事件定向广播', () => {
     jest.advanceTimersByTime(500);
     expect(mockBroadcast).toHaveBeenCalledWith(
       'yuna-shell:workspaceFsChanged',
-      { rootKey: 'main' },
+      { rootKey: 'main', paths: ['src/index.ts'] },
       { winIds: new Set(['win-a', 'win-b']) },
     );
   });
@@ -109,5 +121,57 @@ describe('文件事件定向广播', () => {
     fakeWatchers[0].emit('node_modules/pkg/index.js');
     jest.advanceTimersByTime(500);
     expect(mockBroadcast).not.toHaveBeenCalled();
+    expect(mockInvalidateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('路径级失效与有界聚合', () => {
+  it('同窗口内多次事件合并为一次路径级失效（不再整根失效）', () => {
+    jest.useFakeTimers();
+    syncWorkspaceWatchers([entry('D:/proj')], 'win-a');
+    const watcher = fakeWatchers[0];
+    watcher.emit('src/a.ts');
+    jest.advanceTimersByTime(100);
+    watcher.emit('src/b.ts');
+    jest.advanceTimersByTime(500);
+    const expected = [
+      path.normalize(path.join('D:/proj', 'src/a.ts')),
+      path.normalize(path.join('D:/proj', 'src/b.ts')),
+    ];
+    expect(mockInvalidateMany).toHaveBeenCalledTimes(1);
+    expect(mockInvalidateMany).toHaveBeenCalledWith(expect.arrayContaining(expected));
+    expect(mockInvalidate).not.toHaveBeenCalled();
+    // info 广播携带相对路径，供下游按子树刷新
+    expect(mockBroadcast).toHaveBeenCalledWith(
+      'yuna-shell:workspaceFsChanged',
+      { rootKey: 'main', paths: ['src/a.ts', 'src/b.ts'] },
+      { winIds: new Set(['win-a']) },
+    );
+  });
+
+  it('缺失文件名回退整根失效', () => {
+    jest.useFakeTimers();
+    syncWorkspaceWatchers([entry('D:/proj')], 'win-a');
+    fakeWatchers[0].emit(null);
+    jest.advanceTimersByTime(500);
+    expect(mockInvalidate).toHaveBeenCalledWith(path.normalize('D:/proj'));
+    expect(mockInvalidateMany).not.toHaveBeenCalled();
+    expect(mockBroadcast).toHaveBeenCalledWith(
+      'yuna-shell:workspaceFsChanged',
+      { rootKey: 'main', paths: [] },
+      { winIds: new Set(['win-a']) },
+    );
+  });
+
+  it('待聚合路径超界时丢弃明细并回退整根失效', () => {
+    jest.useFakeTimers();
+    syncWorkspaceWatchers([entry('D:/proj')], 'win-a');
+    const watcher = fakeWatchers[0];
+    for (let i = 0; i <= MAX_WATCH_PENDING_PATHS; i += 1) {
+      watcher.emit(`src/f${i}.ts`);
+    }
+    jest.advanceTimersByTime(500);
+    expect(mockInvalidate).toHaveBeenCalledWith(path.normalize('D:/proj'));
+    expect(mockInvalidateMany).not.toHaveBeenCalled();
   });
 });
