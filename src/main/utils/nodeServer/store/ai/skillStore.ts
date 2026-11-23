@@ -97,6 +97,11 @@ class SkillStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info skillId/folderName 为高频等值查询键，补索引避免全表扫描
+      indexes: [
+        { name: 'idx_skill_skill_id', columns: ['skillId'] },
+        { name: 'idx_skill_folder_name', columns: ['folderName'] },
+      ],
     });
 
     // info Agent 技能关联表
@@ -110,6 +115,11 @@ class SkillStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info Agent 维度列表与 agent+skill 等值查询补索引
+      indexes: [
+        { name: 'idx_skill_agent_agent_id', columns: ['agentId'] },
+        { name: 'idx_skill_agent_agent_skill', columns: ['agentId', 'skillId'] },
+      ],
     });
   }
 
@@ -248,6 +258,11 @@ class SkillAgentStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info 与技能安装器共用关联表：保证存量库同样具备 agent/skill 索引
+      indexes: [
+        { name: 'idx_skill_agent_agent_id', columns: ['agentId'] },
+        { name: 'idx_skill_agent_agent_skill', columns: ['agentId', 'skillId'] },
+      ],
     });
   }
 

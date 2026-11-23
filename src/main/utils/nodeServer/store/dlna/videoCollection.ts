@@ -80,6 +80,11 @@ class VideoCollectionStoreClass extends ListModel {
         table.integer('updateTime').nullable();
         table.integer('createTime').nullable();
       },
+      // info 绑定关系按集合/视频双向查询，补索引避免全表扫描
+      indexes: [
+        { name: 'idx_video_bind_collection', columns: ['collectionId'] },
+        { name: 'idx_video_bind_video', columns: ['videoId'] },
+      ],
     });
 
     await this.create({
@@ -91,6 +96,8 @@ class VideoCollectionStoreClass extends ListModel {
         table.integer('updateTime').nullable();
         table.integer('createTime').nullable();
       },
+      // info 资产按视频路径幂等查找，补索引避免全表扫描
+      indexes: [{ name: 'idx_video_asset_path', columns: ['videoPath'] }],
     });
   }
 

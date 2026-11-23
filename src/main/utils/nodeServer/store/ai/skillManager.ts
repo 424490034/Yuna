@@ -55,6 +55,8 @@ class SkillManagerStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info 偏好按 slug 等值查询，补索引避免全表扫描
+      indexes: [{ name: 'idx_skill_manager_slug', columns: ['slug'] }],
     });
 
     // info 继承开关表（单行配置）
