@@ -10,7 +10,6 @@
 import {
 	createExecFileCli,
 	parsePositiveDecimalInt,
-	parseUnifiedDiff,
 	renderDiffFamilyResource,
 	resolveCwd,
 	resolveDefaultRepo,
@@ -18,7 +17,14 @@ import {
 	type ForgeCli,
 	type ForgeDiffFile,
 } from './ideIssuePrUrlCore';
-import { defaultForgeCache, formatFreshnessNote, type ForgeCacheApi } from './ideForgeCacheCore';
+import {
+	defaultForgeCache,
+	formatFreshnessNote,
+	writeCachedRowSerialized,
+	type ForgeCacheApi,
+	type ForgeCacheFetchContext,
+} from './ideForgeCacheCore';
+import { parseAndPersistForgeDiff } from './forgeDiffWorker/forgeDiffWorkerClient';
 import { assertGitlabHostTrustedForEnvToken } from './ideMrEnvTokenGuardCore';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import { MR_REFERENCE_DOC } from './ideUrlPromptDocs';
@@ -204,7 +210,8 @@ export class IdeMrUrlHandler implements ProtocolHandler {
 				kind: 'mr-diff',
 				number: parsed.iid,
 				includeComments: false,
-				fetchFresh: async () => {
+				persist: 'caller',
+				fetchFresh: async (fetchContext?: ForgeCacheFetchContext) => {
 					const baseArgs = ['mr', 'diff', String(parsed.iid), '--repo', project];
 					let unified: string;
 					try {
@@ -223,16 +230,53 @@ export class IdeMrUrlHandler implements ProtocolHandler {
 						});
 						rawFallback = true;
 					}
-					// info 缓存行负载存文件清单；渲染正文（unified diff）供三态切片重建
-					return { rendered: unified, payload: parseUnifiedDiff(unified).files };
+					// info 解析与缓存写回交给 diff worker（大 diff 不占主线程）；上下文缺失时仅解析
+					const ctx = fetchContext;
+					const cacheTarget =
+						ctx?.enabled && ctx.authKey && ctx.dbPath
+							? {
+									dbPath: ctx.dbPath,
+									authKey: ctx.authKey,
+									repo: project,
+									kind: 'mr-diff',
+									number: parsed.iid,
+									includeComments: false,
+									fetchedAt: ctx.now,
+								}
+							: undefined;
+					const parsedDiff = await parseAndPersistForgeDiff({
+						source: { kind: 'text', text: unified },
+						...(cacheTarget ? { cacheWrite: cacheTarget } : {}),
+						inlinePersist: (payloadJson, rendered) => {
+							const authKey = ctx?.authKey;
+							if (!ctx?.enabled || !authKey) return false;
+							return writeCachedRowSerialized({
+								authKey,
+								repo: project,
+								kind: 'mr-diff',
+								number: parsed.iid,
+								includeComments: false,
+								fetchedAt: ctx.now,
+								payloadJson,
+								rendered,
+							});
+						},
+					});
+					return { rendered: parsedDiff.rendered, payload: parsedDiff.files };
 				},
 			});
-			const payload = parseUnifiedDiff(lookup.rendered);
-			const resource = renderDiffFamilyResource(url, parsed.mode, parsed.index, payload, {
-				baseUrl: `mr://${project}/${parsed.iid}`,
-				heading: `Merge Request Diff: ${project}!${parsed.iid}`,
-				noun: 'MR',
-			});
+			// info 直接复用缓存行的文件切片，避免每次请求重复解析整份 diff
+			const resource = renderDiffFamilyResource(
+				url,
+				parsed.mode,
+				parsed.index,
+				{ files: lookup.payload, lines: lookup.rendered.split('\n') },
+				{
+					baseUrl: `mr://${project}/${parsed.iid}`,
+					heading: `Merge Request Diff: ${project}!${parsed.iid}`,
+					noun: 'MR',
+				},
+			);
 			const freshness = formatFreshnessNote(lookup.status, lookup.fetchedAt);
 			const notes = [...(resource.notes ?? []), freshness];
 			if (rawFallback) {
