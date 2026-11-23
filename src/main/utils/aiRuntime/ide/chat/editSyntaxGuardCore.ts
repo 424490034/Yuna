@@ -3,8 +3,27 @@
  * ：write_file / edit_file 落盘成功后对新内容做轻量语法检查，
  * 检出问题以提示性警告附加到成功返回文本（成功语义保持 true），
  * 交由主模型在下一步自修复（单次修复，不硬失败以免误报阻塞编辑流程）。
- * 检查分层：JSON 精确解析 → TS/JS 编译器诊断 → 括号平衡启发式降级。
+ * 检查分层：JSON 精确解析 → TS/JS 仅解析诊断（按编辑区间过滤）→ 括号平衡启发式降级。
  */
+
+import {
+  MAX_SYNTAX_ISSUES,
+  guardBracketBalance,
+  guardEditedScriptSyntax,
+  guardScriptSyntax,
+  type EditSyntaxGuardResult,
+  type EditSyntaxIssue,
+  type SyntaxEditRange,
+} from './editSyntaxGuardScriptCore';
+
+// info 语法问题类型与脚本守卫经本模块统一导出（调用方单点引入）
+export {
+  MAX_SYNTAX_ISSUES,
+  guardBracketBalance,
+  guardEditedScriptSyntax,
+  guardScriptSyntax,
+};
+export type { EditSyntaxGuardResult, EditSyntaxIssue, SyntaxEditRange };
 
 /** 受语法检查支持的扩展名集合（小写） */
 const SYNTAX_GUARD_EXTENSIONS = new Set([
@@ -16,23 +35,6 @@ const SYNTAX_GUARD_EXTENSIONS = new Set([
   '.mjs',
   '.cjs',
 ]);
-
-/** 单次报告的语法问题上限（超出丢弃，避免长输出刷屏） */
-export const MAX_SYNTAX_ISSUES = 5;
-
-/** 单条语法问题（line 为 1-based 行号） */
-export interface EditSyntaxIssue {
-  line: number;
-  message: string;
-}
-
-/** 语法检查结果：checked=false 表示扩展名不受支持未检查 */
-export interface EditSyntaxGuardResult {
-  checked: boolean;
-  ok: boolean;
-  source: 'exact' | 'compiler' | 'heuristic';
-  issues: EditSyntaxIssue[];
-}
 
 /** 未检查场景的统一空结果（ok=true 不产生警告） */
 const uncheckedResult: EditSyntaxGuardResult = {
@@ -78,157 +80,70 @@ export function guardJsonSyntax(content: string): EditSyntaxGuardResult {
   }
 }
 
-/** 括号配对表（闭合 → 开启） */
-const BRACKET_PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-
-/** 开括号清单（差值统计用） */
-const OPEN_BRACKETS = ['(', '[', '{'] as const;
-
-/**
- * 字符串/注释感知的括号平衡启发式检查：
- * 仅统计三类括号差值，差值非零才报（提示性，容忍模板字符串 ${} 等极端误报场景）
- */
-export function guardBracketBalance(content: string): EditSyntaxGuardResult {
-  const counts: Record<string, number> = { '(': 0, '[': 0, '{': 0 };
-  // info 扫描状态机：code 正常态 / 行注释 / 块注释 / 单引号 / 双引号 / 模板字符串
-  let state: 'code' | 'line-comment' | 'block-comment' | 'single' | 'double' | 'template' =
-    'code';
-  let firstProblemLine = 0;
-  let line = 1;
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content[i];
-    const next = content[i + 1];
-    if (ch === '\n') {
-      line += 1;
-    }
-    if (state === 'code') {
-      if (ch === '/' && next === '/') {
-        state = 'line-comment';
-        i += 1;
-        continue;
-      }
-      if (ch === '/' && next === '*') {
-        state = 'block-comment';
-        i += 1;
-        continue;
-      }
-      if (ch === "'") {
-        state = 'single';
-        continue;
-      }
-      if (ch === '"') {
-        state = 'double';
-        continue;
-      }
-      if (ch === '`') {
-        state = 'template';
-        continue;
-      }
-      if ((OPEN_BRACKETS as readonly string[]).includes(ch)) {
-        counts[ch] += 1;
-        continue;
-      }
-      const expected = BRACKET_PAIRS[ch];
-      if (expected) {
-        if (counts[expected] > 0) {
-          counts[expected] -= 1;
-        } else if (firstProblemLine === 0) {
-          firstProblemLine = line;
-        }
-      }
-      continue;
-    }
-    // info 行注释：到行尾回到 code 态
-    if (state === 'line-comment') {
-      if (ch === '\n') {
-        state = 'code';
-      }
-      continue;
-    }
-    // info 块注释：遇 */ 回到 code 态
-    if (state === 'block-comment') {
-      if (ch === '*' && next === '/') {
-        state = 'code';
-        i += 1;
-      }
-      continue;
-    }
-    // info 字符串态：转义跳过下一字符（被跳过字符若为换行需补计行数）
-    if (ch === '\\') {
-      i += 1;
-      if (content[i] === '\n') {
-        line += 1;
-      }
-      continue;
-    }
-    if (
-      (state === 'single' && ch === "'") ||
-      (state === 'double' && ch === '"') ||
-      (state === 'template' && ch === '`')
-    ) {
-      state = 'code';
-    }
-  }
-  const mismatches = OPEN_BRACKETS.filter((b) => counts[b] !== 0);
-  if (mismatches.length === 0 && firstProblemLine === 0) {
-    return { checked: true, ok: true, source: 'heuristic', issues: [] };
-  }
-  const detail =
-    mismatches.map((b) => `${b}×${counts[b]}`).join(' ') || '存在多余闭合括号';
-  return {
-    checked: true,
-    ok: false,
-    source: 'heuristic',
-    issues: [{ line: firstProblemLine || line, message: `括号平衡异常（${detail}）` }],
-  };
+/** 扩展名归一（无扩展名返回空串） */
+function extensionOf(relPath: string): string {
+  const dot = relPath.lastIndexOf('.');
+  return dot >= 0 ? relPath.slice(dot).toLowerCase() : '';
 }
 
-/** TS/JS 语法检查（编译器诊断层；typescript 加载失败时降级括号启发式） */
-export async function guardScriptSyntax(
-  content: string,
-  fileName: string,
-): Promise<EditSyntaxGuardResult> {
-  try {
-    const ts = await import('typescript');
-    const result = ts.transpileModule(content, {
-      fileName,
-      reportDiagnostics: true,
-      compilerOptions: {
-        target: ts.ScriptTarget.ESNext,
-        module: ts.ModuleKind.ESNext,
-        jsx: ts.JsxEmit.Preserve,
-      },
-    });
-    const issues = (result.diagnostics ?? [])
-      .filter((diag) => diag.category === ts.DiagnosticCategory.Error)
-      .slice(0, MAX_SYNTAX_ISSUES)
-      .map((diag) => {
-        const message = ts.flattenDiagnosticMessageText(diag.messageText, '\n');
-        // info 行号定位：诊断带源文件与偏移时按偏移换算，缺省第 1 行
-        let lineNo = 1;
-        if (diag.file && typeof diag.start === 'number') {
-          lineNo = diag.file.getText().slice(0, diag.start).split('\n').length;
-        }
-        return { line: lineNo, message: `TS 语法错误: ${message}` };
-      });
-    return { checked: true, ok: issues.length === 0, source: 'compiler', issues };
-  } catch {
-    return guardBracketBalance(content);
-  }
-}
-
-/** 按扩展名分派的语法检查入口（.json 精确 / 脚本扩展编译器 / 其余不检查） */
+/** 按扩展名分派的语法检查入口（.json 精确 / 脚本扩展仅解析诊断 / 其余不检查） */
 export async function guardFileSyntax(
   relPath: string,
   content: string,
 ): Promise<EditSyntaxGuardResult> {
-  const dot = relPath.lastIndexOf('.');
-  const ext = dot >= 0 ? relPath.slice(dot).toLowerCase() : '';
+  const ext = extensionOf(relPath);
   if (ext === '.json') {
     return guardJsonSyntax(content);
   }
   if (ext !== '' && SYNTAX_GUARD_EXTENSIONS.has(ext)) {
     return guardScriptSyntax(content, `source${ext}`);
+  }
+  return uncheckedResult;
+}
+
+/** 按编辑区间守卫的输入（baselineContent 为编辑前内容，用于差集去噪） */
+export interface EditedSyntaxGuardInput {
+  relPath: string;
+  content: string;
+  ranges?: readonly SyntaxEditRange[];
+  baselineContent?: string;
+}
+
+/**
+ * 按编辑区间守卫文件语法：
+ * - JSON 精确解析；两边都坏时只保留落在编辑区间内的问题；
+ * - 脚本按解析诊断差集 + 编辑区间过滤；
+ * - 其余扩展名不检查。
+ */
+export async function guardFileSyntaxForEdit(
+  input: EditedSyntaxGuardInput,
+): Promise<EditSyntaxGuardResult> {
+  const ext = extensionOf(input.relPath);
+  if (ext === '.json') {
+    const after = guardJsonSyntax(input.content);
+    if (after.ok || input.ranges === undefined || input.ranges.length === 0) {
+      return after;
+    }
+    const before =
+      input.baselineContent !== undefined ? guardJsonSyntax(input.baselineContent) : undefined;
+    // info 编辑前已损坏：无法区分新旧问题，只报告区间内问题；编辑前正常则新错误直接报告
+    if (before === undefined || before.ok) {
+      return after;
+    }
+    const within = after.issues.filter((issue) =>
+      input.ranges?.some(
+        (range) => issue.line >= range.startLine - 2 && issue.line <= range.endLine + 2,
+      ),
+    );
+    return { ...after, ok: within.length === 0, issues: within };
+  }
+  if (ext !== '' && SYNTAX_GUARD_EXTENSIONS.has(ext)) {
+    return guardEditedScriptSyntax({
+      content: input.content,
+      fileName: `source${ext}`,
+      ...(input.ranges !== undefined ? { ranges: input.ranges } : {}),
+      ...(input.baselineContent !== undefined ? { baselineContent: input.baselineContent } : {}),
+    });
   }
   return uncheckedResult;
 }

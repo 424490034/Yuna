@@ -146,10 +146,18 @@ export class EditStore {
 
   /** 登记文本并返回内容标签；同路径已存在的相同版本仅刷新 seen-lines 与最近使用 */
   record(path: string, text: string, seenLines?: readonly number[]): string {
-    const hash = fileHash(text);
     this.clock += 1;
     const history = this.histories.get(path) ?? { versions: [], touched: this.clock };
     history.touched = this.clock;
+    // info 复用最近已读 buffer：同一字符串引用/内容命中时直接沿用旧标签，跳过全文归一化哈希
+    const head = history.versions[0];
+    if (head !== undefined && head.text === text) {
+      mergeSeen(head.seenLines, seenLines);
+      this.histories.set(path, history);
+      this.evict();
+      return head.hash;
+    }
+    const hash = fileHash(text);
     const existing = history.versions.find((version) => version.hash === hash && version.text === text);
     if (existing) {
       mergeSeen(existing.seenLines, seenLines);

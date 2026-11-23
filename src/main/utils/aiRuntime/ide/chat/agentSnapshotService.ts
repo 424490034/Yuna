@@ -94,17 +94,45 @@ function getSession(threadId: string): SnapshotSession {
   return session;
 }
 
-/** 持久化线程登记表 */
-function persistSession(threadId: string, session: SnapshotSession): void {
-  const store = readStore();
-  if (session.entries.length > 0) {
-    store.sessions[threadId] = session.entries;
-  } else {
-    delete store.sessions[threadId];
+/** 待落盘会话（同一微任务内多次登记合并为一次 store 全量写入） */
+const pendingPersist = new Map<string, SnapshotSession>();
+/** 当前合并写盘的 promise（同批调用共享，保证返回即已落盘） */
+let persistFlush: Promise<void> | null = null;
+
+/**
+ * 持久化线程登记表（批量合并 + 返回即落盘）：
+ * 同一微任务内的多个线程/多次登记合并成一次 store 写，避免并行工具写触发写盘风暴；
+ * 返回的 promise 在写盘完成后 resolve，写前快照仍保持「登记即持久」语义。
+ */
+function persistSession(threadId: string, session: SnapshotSession): Promise<void> {
+  pendingPersist.set(threadId, session);
+  if (persistFlush === null) {
+    persistFlush = Promise.resolve()
+      .then(() => {
+        // info 取出本批脏会话并复位队列，后续调用重新排队
+        const batch = [...pendingPersist];
+        pendingPersist.clear();
+        persistFlush = null;
+        const store = readStore();
+        for (const [id, latest] of batch) {
+          if (latest.entries.length > 0) {
+            store.sessions[id] = latest.entries;
+          } else {
+            delete store.sessions[id];
+          }
+        }
+        // info 快照保留治理：会话数与总体积双上限，超限淘汰最旧会话（防快照存储无界增长）
+        applySnapshotRetention(store);
+        writeStore(store);
+      })
+      .catch((error: unknown) => {
+        // info 写盘失败：清空队列并上抛，调用方保持写前快照失败语义
+        pendingPersist.clear();
+        persistFlush = null;
+        throw error;
+      });
   }
-  // info 快照保留治理：会话数与总体积双上限，超限淘汰最旧会话（防快照存储无界增长）
-  applySnapshotRetention(store);
-  writeStore(store);
+  return persistFlush;
 }
 
 /** 按会话数/总体积上限淘汰最旧快照会话（写盘前执行；已结算条目由 keepSnapshot 清除） */
@@ -211,7 +239,7 @@ export async function registerSnapshotBeforeWrite(
   }
   const session = getSession(threadId);
   registerSnapshot(session, relPath, resolved.absPath, previous, previous !== null, encoding);
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
   return { ok: true };
 }
 
@@ -439,15 +467,20 @@ export async function recordShellWorkspaceSnapshots(
       ? (beforeState.contentByWsPath.get(entry.wsRel) ?? null)
       : await readGitHeadTextOrNull(gitTopLevel, entry.repoRel);
     let nextContent: string | null = null;
-    let encoding: TextEncoding | undefined;
-    try {
-      // info 编码嗅探解码（对比域与基线一致，GBK 文件不再因解码差异误登记）
-      const buf = await fs.readFile(path.resolve(root, entry.wsRel));
-      const decoded = decodeTextBuffer(buf);
-      nextContent = decoded.text;
-      encoding = decoded.encoding;
-    } catch {
-      nextContent = null;
+    let encoding: TextEncoding | undefined = afterState?.encodingByWsPath.get(entry.wsRel);
+    // info 复用命令后已读 buffer：脏集内容映射已有该文件时不再重复读盘
+    if (afterState?.contentByWsPath.has(entry.wsRel)) {
+      nextContent = afterState.contentByWsPath.get(entry.wsRel) ?? null;
+    } else {
+      try {
+        // info 编码嗅探解码（对比域与基线一致，GBK 文件不再因解码差异误登记）
+        const buf = await fs.readFile(path.resolve(root, entry.wsRel));
+        const decoded = decodeTextBuffer(buf);
+        nextContent = decoded.text;
+        encoding = decoded.encoding;
+      } catch {
+        nextContent = null;
+      }
     }
     if ((previousContent ?? null) === (nextContent ?? null)) {
       continue;
@@ -473,7 +506,7 @@ export async function recordShellWorkspaceSnapshots(
   }
   // info 有实际登记时一次性落库（避免循环内每条全量序列化写盘）
   if (changed) {
-    persistSession(threadId, session);
+    await persistSession(threadId, session);
   }
 }
 
@@ -575,7 +608,7 @@ export async function applyChunkToWorkspace(
     // info 视同已应用放行并清除 pending，不再阻塞审阅面板
     if (isStalePatchError(err)) {
       applySnapshot(session, entry.relPath);
-      persistSession(threadId, session);
+      await persistSession(threadId, session);
       return { ok: true };
     }
     return { ok: false, error: err };
@@ -593,14 +626,14 @@ export async function applyChunkToWorkspace(
   }
   if (diskText !== null && diskText === applied.content) {
     applySnapshot(session, entry.relPath);
-    persistSession(threadId, session);
+    await persistSession(threadId, session);
     return { ok: true };
   }
   const baseline = entry.previousContent ?? '';
   if (diskText !== null && diskText !== baseline) {
     // info 基线漂移（审阅期文件被改动）：属过期，保留磁盘现状不覆盖，清除 pending 放行
     applySnapshot(session, entry.relPath);
-    persistSession(threadId, session);
+    await persistSession(threadId, session);
     return { ok: true };
   }
   // info 全删补丁（agent/命令删除文件的审阅卡）：应用语义为删除文件而非残留空文件；
@@ -622,7 +655,7 @@ export async function applyChunkToWorkspace(
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
   applySnapshot(session, entry.relPath);
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
   return { ok: true };
 }
 
@@ -658,13 +691,13 @@ export async function acceptFileHunkInWorkspace(
   if (diskText !== null && diskText === next.content) {
     // info 磁盘与推进后基线一致：全部变更已确认保留，清除条目（cleared 语义）
     applySnapshot(session, entry.relPath);
-    persistSession(threadId, session);
+    await persistSession(threadId, session);
     return { ok: true, cleared: true };
   }
   // info 仅推进快照基线（nextBaseline），磁盘不动
   entry.previousContent = next.content;
   entry.previousExists = next.content !== null;
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
   return { ok: true, cleared: false };
 }
 
@@ -700,7 +733,7 @@ export async function revertFileHunkInWorkspace(
     // info 新建文件已被手动删除：磁盘状态即登记前状态（不存在），按撤销成功清除条目
     if (!entry.previousExists) {
       applySnapshot(session, entry.relPath);
-      persistSession(threadId, session);
+      await persistSession(threadId, session);
       return { ok: true, cleared: true };
     }
     return { ok: false, error: 'file-not-found' };
@@ -725,7 +758,7 @@ export async function revertFileHunkInWorkspace(
       await fs.rm(entry.absPath, { force: true });
     }
     applySnapshot(session, entry.relPath);
-    persistSession(threadId, session);
+    await persistSession(threadId, session);
   }
   return { ok: true, cleared };
 }
@@ -761,7 +794,7 @@ export async function revertFileToSnapshot(
     return { ok: false, reverted: false, error: err instanceof Error ? err.message : String(err) };
   }
   applySnapshot(session, normalized);
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
   return { ok: true, reverted: true };
 }
 
@@ -801,7 +834,7 @@ export async function keepSnapshots(
   } else {
     session.entries = [];
   }
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
 }
 
 /**
@@ -871,7 +904,7 @@ export async function seedSnapshot(
   }
   const session = getSession(threadId);
   registerSnapshot(session, relPath, resolved.absPath, baseline, baseline !== null);
-  persistSession(threadId, session);
+  await persistSession(threadId, session);
   return { ok: true, seeded: true, previousLength: baseline?.length ?? 0 };
 }
 

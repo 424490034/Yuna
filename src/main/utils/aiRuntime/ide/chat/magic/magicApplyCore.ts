@@ -6,7 +6,7 @@
  * 多文件：各文件的模型补全可并发，写入串行；每个文件独立原子，失败只影响自身。
  */
 
-import { guardFileSyntax } from '../editSyntaxGuardCore';
+import { guardFileSyntax, guardFileSyntaxForEdit } from '../editSyntaxGuardCore';
 
 import { blockHints, compileLineEdits } from './magicLinesCore';
 import { buildMagicApplyRequest } from './magicPromptCore';
@@ -71,6 +71,39 @@ async function defaultParses(code: string, path: string): Promise<boolean> {
   return !result.checked || result.ok;
 }
 
+/** 由精确替换推算编辑区间（行号基于替换前的 LF 快照） */
+function editLineRangeOf(content: string, edit: MagicReplaceEdit): { startLine: number; endLine: number } {
+  const first = content.indexOf(edit.old_string);
+  const startLine = first < 0 ? 1 : content.slice(0, first).split('\n').length;
+  const newLineCount =
+    edit.new_string === ''
+      ? 0
+      : edit.new_string.split('\n').length - (edit.new_string.endsWith('\n') ? 1 : 0);
+  return { startLine, endLine: startLine + newLineCount - 1 };
+}
+
+/**
+ * 默认编辑后语法校验：只检查编辑区间及邻域，
+ * 并与编辑前诊断做差集，避免报告未改动区域的既有语法问题。
+ */
+async function defaultEditedParses(
+  before: string,
+  after: string,
+  path: string,
+  edit: MagicReplaceEdit,
+): Promise<boolean> {
+  if (after === '') {
+    return true;
+  }
+  const result = await guardFileSyntaxForEdit({
+    relPath: path,
+    content: after,
+    baselineContent: before === '' ? '\n' : before,
+    ranges: [editLineRangeOf(before, edit)],
+  });
+  return !result.checked || result.ok;
+}
+
 /** 把唯一 old_string 替换为 new_string */
 function spliced(content: string, edit: MagicReplaceEdit): string {
   const at = content.indexOf(edit.old_string);
@@ -101,7 +134,8 @@ export async function applyDescribedChange(
   options: ApplyDescribedChangeOptions,
 ): Promise<MagicApplyOutcome> {
   const { path, change, content, deps } = options;
-  const parses = deps.parses ?? defaultParses;
+  const injectedParses = deps.parses;
+  const parses = injectedParses ?? defaultParses;
   const views = options.views;
   const parsed = await parses(content, path);
   let view = 0;
@@ -153,7 +187,14 @@ export async function applyDescribedChange(
       const hints = 'edit' in compiled ? blockHints(content, compiled.ranges, currentView) : '';
       const key =
         'edit' in compiled ? `${compiled.edit.old_string}\u0000${compiled.edit.new_string}` : '';
-      if ('edit' in compiled && parsed && !(await parses(spliced(content, compiled.edit), path))) {
+      const nextContent = 'edit' in compiled ? spliced(content, compiled.edit) : '';
+      const afterParses =
+        'edit' in compiled && parsed
+          ? injectedParses !== undefined
+            ? await injectedParses(nextContent, path)
+            : await defaultEditedParses(content, nextContent, path, compiled.edit)
+          : false;
+      if ('edit' in compiled && parsed && !afterParses) {
         rejection = `Nothing was applied: after these operations the file no longer parses, so a range cuts a block in two${hints ? `: ${hints}` : ''}.`;
       } else if (hints && key !== doubted) {
         // 范围与所开启代码块的边界不一致，可能差一行：让模型重复一次以确认
