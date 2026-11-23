@@ -256,7 +256,8 @@ const CONSUMED_EVICTION_MS = 30_000;
 
 export class IdeAsyncJobManagerCore {
   private readonly jobs = new Map<string, IdeAsyncJob>();
-  private readonly pendingDeliveries: PendingDelivery[] = [];
+  /** 按线程分组的待投递队列：线程内 FIFO，线程间并行，避免单个长线程阻塞其他线程 */
+  private readonly pendingDeliveries = new Map<string, PendingDelivery[]>();
   private readonly evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly opts: Required<Omit<IdeAsyncJobManagerOptions, 'retryBaseMs' | 'retryMaxMs' | 'maxRunningJobs' | 'retentionMs' | 'consumedEvictionMs' | 'onSettle' | 'journal' | 'heartbeatMs'>> & {
     maxRunningJobs: number;
@@ -270,8 +271,8 @@ export class IdeAsyncJobManagerCore {
   };
   private counter = 0;
   private disposed = false;
-  /** 投递推进中标志（防重入：多个 settle 相继触发时同一队头条目只投递一次） */
-  private delivering = false;
+  /** 各线程投递在途标记（防重入：同一线程队头条目只投递一次，跨线程互不阻塞） */
+  private readonly deliveringThreads = new Set<string>();
   /** 已确认（抑制自动投递）的任务 id 集：前台快照/竞速已把结果交给模型 */
   private readonly acknowledgedJobs = new Set<string>();
   /** 被前台快照取代的排队推送 id 集：用于投递文案区分「快照接管」与「迟到结果」 */
@@ -488,48 +489,98 @@ export class IdeAsyncJobManagerCore {
     if (this.isDeliverySuppressed(jobId)) {
       return;
     }
-    if (this.pendingDeliveries.some((d) => d.info.jobId === jobId)) {
+    if (this.isDeliveryPending(jobId)) {
       return;
     }
     const text =
       job.status === 'completed' ? (job.resultText ?? '') : (job.errorText ?? '');
-    this.pendingDeliveries.push({
-      info: this.buildDeliveryInfo(job),
-      text,
-      attempt: 0,
-    });
-    this.processDeliveryQueue();
+    const queue = this.pendingDeliveries.get(job.threadId);
+    if (queue) {
+      queue.push({ info: this.buildDeliveryInfo(job), text, attempt: 0 });
+    } else {
+      this.pendingDeliveries.set(job.threadId, [
+        { info: this.buildDeliveryInfo(job), text, attempt: 0 },
+      ]);
+    }
+    this.processDeliveryQueue(job.threadId);
   }
 
-  /** 投递队列推进：串行逐条尝试，失败退避重试（不阻塞后续条目入队） */
-  private processDeliveryQueue(): void {
-    // info 防重入：已有投递在途时直接返回（其完成回调会推进后续条目），
+  /** 查询任务是否仍在某线程投递队列中（含在途条目） */
+  private findDelivery(jobId: string): PendingDelivery | undefined {
+    for (const queue of this.pendingDeliveries.values()) {
+      const found = queue.find((entry) => entry.info.jobId === jobId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /** 按任务 id 定向移除待投递条目（跨线程查找，队列空时清理线程键） */
+  private removeDelivery(jobId: string): boolean {
+    for (const [threadId, queue] of this.pendingDeliveries.entries()) {
+      const index = queue.findIndex((entry) => entry.info.jobId === jobId);
+      if (index < 0) continue;
+      queue.splice(index, 1);
+      if (queue.length === 0) {
+        this.pendingDeliveries.delete(threadId);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** 投递队列深度统计（按线程分组的可观测快照） */
+  getDeliveryQueueStats(): {
+    total: number;
+    threads: Array<{ threadId: string; pending: number; delivering: boolean }>;
+  } {
+    const threads: Array<{
+      threadId: string;
+      pending: number;
+      delivering: boolean;
+    }> = [];
+    let total = 0;
+    for (const [threadId, queue] of this.pendingDeliveries.entries()) {
+      if (queue.length === 0) continue;
+      total += queue.length;
+      threads.push({
+        threadId,
+        pending: queue.length,
+        delivering: this.deliveringThreads.has(threadId),
+      });
+    }
+    return { total, threads };
+  }
+
+  /** 投递队列推进：线程内串行逐条尝试，失败退避重试（线程间互不阻塞） */
+  private processDeliveryQueue(threadId: string): void {
+    // info 防重入：该线程已有投递在途时直接返回（其完成回调会推进后续条目），
     // 避免 pending 期间新 settle 对同一队头重复触发 onDeliver 造成重复投递
-    if (this.delivering) {
+    if (this.disposed || this.deliveringThreads.has(threadId)) {
       return;
     }
-    let entry = this.pendingDeliveries[0];
+    const queue = this.pendingDeliveries.get(threadId);
+    if (!queue || queue.length === 0) {
+      this.pendingDeliveries.delete(threadId);
+      return;
+    }
+    let entry = queue[0];
     // info 抑制感知：队头条目已被消费/确认/盯住时直接出队跳过，不进入投递
     while (entry && this.isDeliverySuppressed(entry.info.jobId)) {
-      this.pendingDeliveries.shift();
-      entry = this.pendingDeliveries[0];
+      queue.shift();
+      entry = queue[0];
     }
     if (!entry) {
+      this.pendingDeliveries.delete(threadId);
       return;
     }
-    this.delivering = true;
+    this.deliveringThreads.add(threadId);
     // info 语义：job 行可能已被 retention 回收，投递仍以自包含快照完成
     this.opts
       .onDeliver(entry.info, entry.text)
       .then(() => {
-        this.delivering = false;
+        this.deliveringThreads.delete(threadId);
         // info 按 jobId 定向移除队头（cancel 可能在在途期间 splice 队列，盲 shift 会错删）
-        const idx = this.pendingDeliveries.findIndex(
-          (d) => d.info.jobId === entry.info.jobId,
-        );
-        if (idx >= 0) {
-          this.pendingDeliveries.splice(idx, 1);
-        }
+        this.removeDelivery(entry.info.jobId);
         const job = this.jobs.get(entry.info.jobId);
         if (job && job.delivered !== true) {
           job.delivered = true;
@@ -538,26 +589,27 @@ export class IdeAsyncJobManagerCore {
           // info 强制改调 consumed 短窗口（覆盖结算时的 retention 长窗口计时器）
           this.scheduleEviction(job.id, this.opts.consumedEvictionMs, true);
         }
-        this.processDeliveryQueue();
+        this.processDeliveryQueue(threadId);
       })
       .catch(() => {
-        this.delivering = false;
+        this.deliveringThreads.delete(threadId);
         // info 指数退避 + 上限封顶（base 500ms / max 30s）：线程忙时等待空闲后重试
         entry.attempt += 1;
         if (entry.attempt >= MAX_DELIVERY_ATTEMPTS) {
           // info 死信：超限丢弃（线程长期不可达，行按 retention 自然回收）
-          const idx = this.pendingDeliveries.indexOf(entry);
-          if (idx >= 0) {
-            this.pendingDeliveries.splice(idx, 1);
-          }
-          this.processDeliveryQueue();
+          this.removeDelivery(entry.info.jobId);
+          this.processDeliveryQueue(threadId);
           return;
         }
         const backoff = Math.min(
           this.opts.retryMaxMs,
           this.opts.retryBaseMs * 2 ** (entry.attempt - 1),
         );
-        setTimeout(() => this.processDeliveryQueue(), backoff);
+        const timer = setTimeout(
+          () => this.processDeliveryQueue(threadId),
+          backoff,
+        );
+        (timer as { unref?: () => void }).unref?.();
       });
   }
 
@@ -661,12 +713,7 @@ export class IdeAsyncJobManagerCore {
       return false;
     }
     job.delivered = true;
-    const idx = this.pendingDeliveries.findIndex(
-      (d) => d.info.jobId === jobId,
-    );
-    if (idx >= 0) {
-      this.pendingDeliveries.splice(idx, 1);
-    }
+    this.removeDelivery(jobId);
     // info 前台已消费即等同投递完成：落盘标记避免重启后重复补投
     this.opts.journal?.deliver?.(jobId, Date.now());
     // info 消费即解除既有抑制（确认/盯住），改调 consumed 短窗口回收
@@ -678,7 +725,7 @@ export class IdeAsyncJobManagerCore {
 
   /** 结果是否仍排在自动投递队列中（含在途投递） */
   isDeliveryPending(jobId: string): boolean {
-    return this.pendingDeliveries.some((entry) => entry.info.jobId === jobId);
+    return this.findDelivery(jobId) !== undefined;
   }
 
   /** 投递是否被抑制（已消费 / 已确认 / 模型正在盯） */
@@ -760,10 +807,7 @@ export class IdeAsyncJobManagerCore {
       }
       this.acknowledgedJobs.add(jobId);
       suppressed += 1;
-      const idx = this.pendingDeliveries.findIndex((d) => d.info.jobId === jobId);
-      if (idx >= 0) {
-        this.pendingDeliveries.splice(idx, 1);
-      }
+      this.removeDelivery(jobId);
     }
     return suppressed;
   }
@@ -844,13 +888,10 @@ export class IdeAsyncJobManagerCore {
 
   /** 丢弃某线程全部待投递条目并永久抑制后续投递（中止/线程删除联动，防已删线程复活轮次） */
   dropDeliveriesForThread(threadId: string): number {
-    let dropped = 0;
-    for (let i = this.pendingDeliveries.length - 1; i >= 0; i -= 1) {
-      if (this.pendingDeliveries[i].info.threadId === threadId) {
-        this.pendingDeliveries.splice(i, 1);
-        dropped += 1;
-      }
-    }
+    // info 仅清理该线程队列，其他线程的投递生命周期不受影响
+    const queue = this.pendingDeliveries.get(threadId);
+    const dropped = queue ? queue.length : 0;
+    this.pendingDeliveries.delete(threadId);
     // info 永久抑制：清 watch 定时器与 acknowledge 抑制表，已结算未投递任务标记 consumed，
     // info 防 watch 窗口到期/unwatch/resume 等后续通路复活投递（终止后仍触发模型输出的根因）
     for (const job of this.jobs.values()) {
@@ -880,12 +921,7 @@ export class IdeAsyncJobManagerCore {
     job.status = 'cancelled';
     job.errorText = reason;
     job.abortController.abort();
-    const idx = this.pendingDeliveries.findIndex(
-      (d) => d.info.jobId === jobId,
-    );
-    if (idx >= 0) {
-      this.pendingDeliveries.splice(idx, 1);
-    }
+    this.removeDelivery(jobId);
     // info 取消是可见状态变更：立即唤醒等待方，避免等待方空等到超时
     this.notifyThreadJobs(job.threadId);
     return true;
@@ -988,7 +1024,8 @@ export class IdeAsyncJobManagerCore {
     }
     this.watchTimers.clear();
     this.watchedJobs.clear();
-    this.pendingDeliveries.length = 0;
+    this.pendingDeliveries.clear();
+    this.deliveringThreads.clear();
     this.threadJobListeners.clear();
   }
 }

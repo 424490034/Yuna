@@ -10,26 +10,6 @@ if (typeof setImmediate === 'undefined') {
   ) => setTimeout(fn, 0, ...args);
 }
 
-// info 模拟真实 SQLite 行（列名保持 snake_case）
-type MockRow = Record<string, unknown>;
-const mockJobRows: MockRow[] = [];
-
-// info 任务表列定义（与 JobStore initSchema 的 INSERT 列序一致）
-const INSERT_COLS = [
-  'id',
-  'type',
-  'status',
-  'base_id',
-  'item_id',
-  'idempotency_key',
-  'progress',
-  'created_at',
-  'updated_at',
-  'retry_count',
-  'max_retries',
-  'metadata',
-];
-
 // info mock electron
 jest.mock('electron', () => ({
   app: {
@@ -65,80 +45,18 @@ jest.mock('../JobHandlers', () => ({
   handleScanJob: jest.fn().mockResolvedValue(undefined),
 }));
 
-// info mock better-sqlite3：按 SQL 特征分发到内存行存储，返回原始 snake_case 行
+// info mock better-sqlite3：复用共享内存替身，还原真实 SELECT * 的 snake_case 行
 jest.mock('better-sqlite3', () => {
-  return jest.fn().mockImplementation(() => ({
-    pragma: jest.fn(),
-    exec: jest.fn(),
-    close: jest.fn(),
-    prepare: (sql: string) => ({
-      run: (...args: unknown[]) => {
-        if (sql.includes('INSERT INTO knowledge_jobs')) {
-          const row: MockRow = {};
-          INSERT_COLS.forEach((col, i) => {
-            row[col] = args[i];
-          });
-          mockJobRows.push(row);
-          return { changes: 1 };
-        }
-        if (sql.includes('UPDATE knowledge_jobs')) {
-          const setPart = sql.slice(sql.indexOf('SET') + 4, sql.indexOf('WHERE'));
-          const setCols = setPart
-            .split(',')
-            .map((s) => s.trim().split(/\s+/)[0])
-            .filter(Boolean);
-          const id = args[args.length - 1];
-          const row = mockJobRows.find((r) => r.id === id);
-          if (row) {
-            setCols.forEach((col, i) => {
-              row[col] = args[i];
-            });
-            return { changes: 1 };
-          }
-          return { changes: 0 };
-        }
-        return { changes: 0 };
-      },
-      all: (...args: unknown[]) => {
-        if (sql.includes('FROM knowledge_jobs WHERE status = ?')) {
-          const status = args[0];
-          const limit = typeof args[1] === 'number' ? args[1] : undefined;
-          let rows = mockJobRows.filter((r) => r.status === status);
-          rows =
-            sql.includes('ORDER BY created_at DESC')
-              ? [...rows].sort((a, b) => (b.created_at as number) - (a.created_at as number))
-              : [...rows].sort((a, b) => (a.created_at as number) - (b.created_at as number));
-          if (limit !== undefined) rows = rows.slice(0, limit);
-          return rows.map((r) => ({ ...r }));
-        }
-        if (sql.includes('FROM knowledge_jobs WHERE base_id = ?')) {
-          return mockJobRows
-            .filter((r) => r.base_id === args[0])
-            .sort((a, b) => (b.created_at as number) - (a.created_at as number))
-            .map((r) => ({ ...r }));
-        }
-        return [];
-      },
-      get: (...args: unknown[]) => {
-        if (sql.includes('FROM knowledge_jobs WHERE id = ?')) {
-          const row = mockJobRows.find((r) => r.id === args[0]);
-          return row ? { ...row } : undefined;
-        }
-        if (sql.includes('WHERE idempotency_key = ?')) {
-          const rows = mockJobRows
-            .filter((r) => r.idempotency_key === args[0])
-            .sort((a, b) => (b.created_at as number) - (a.created_at as number));
-          return rows[0] ? { ...rows[0] } : undefined;
-        }
-        return undefined;
-      },
-    }),
-  }));
+  const { createFakeJobDatabase } = jest.requireActual(
+    './helpers/fakeKnowledgeDb',
+  );
+  return jest.fn().mockImplementation(() => createFakeJobDatabase());
 });
 
 import { jobManager } from '../JobManager';
 import { jobStore } from '../JobStore';
 import { handleScanJob, handleReindexJob, handleAddItemJob } from '../JobHandlers';
+import { getFakeJobDatabase } from './helpers/fakeKnowledgeDb';
 
 // info 轮询等待条件成立（超时抛错，让卡死任务显性失败）
 async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -153,7 +71,7 @@ async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
 
 describe('知识库任务生命周期', () => {
   beforeEach(() => {
-    mockJobRows.length = 0;
+    getFakeJobDatabase().reset();
     jest.clearAllMocks();
   });
 
