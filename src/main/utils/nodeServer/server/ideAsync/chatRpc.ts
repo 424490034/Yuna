@@ -10,6 +10,7 @@ import {
   mkdirSync,
   appendFileSync,
   readFileSync,
+  rmSync,
 } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -369,6 +370,8 @@ import {
   type SessionStoreMessage,
   type SessionThreadMeta,
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
+// info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
+import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
 // info 分支树等价层（#33）：切分支收集 + LLM 摘要生成（注入回调走 aux 通道）
 import {
   collectEntriesForBranchSummary,
@@ -714,12 +717,17 @@ import {
   parseAgentAssistantPayloadRepaired,
   stringifyAgentAssistantPayload,
 } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
-// info 防抖持久化核心（合并高频快照写入）
+// info 快照持久化核心（防抖 + 原子写入 + 崩溃恢复；旧路径开关保留）
 import {
   computeThreadMessageSignature,
-  createDebouncedPersist,
   diffThreadMessageChanges,
 } from '../../../aiRuntime/ide/chat/chatPersistCore';
+import {
+  createSessionSnapshotPersist,
+  readJsonFileWithRecovery,
+  resolveSessionSnapshotPersistMode,
+  type SessionSnapshotEnvelope,
+} from '../../../aiRuntime/ide/session/sessionSnapshotPersistCore';
 // info 跨窗口广播（标题升级后通知全部 async 窗口刷新）
 import {
   broadcastToYunaWindows,
@@ -1035,21 +1043,54 @@ const chatStore = new Store<Record<string, unknown>>({
 // info 防抖落盘窗口（毫秒，值为 100）
 const CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS = 100;
 
-/** 防抖落盘器：窗口内高频 writeSnapshot 合并为最后一次写盘 */
-const chatSnapshotPersist = createDebouncedPersist<IdeChatSnapshot>(
-  (snapshot) => {
-    try {
-      chatStore.set(StoreStorageKey.IdeYunaChatStore, snapshot);
-    } catch (err) {
-      // info 落盘失败仅留痕不中断：内存权威仍可用，下次写入重试
-      aiLogger.error(`[ideChat] snapshot persist failed: ${err}`);
-    }
+/** 快照原子镜像文件名（userData/yuna-sessions 下，供崩溃恢复） */
+const CHAT_SNAPSHOT_MIRROR_FILE = 'ide-chat-snapshot.json';
+
+/**
+ * 解析快照原子镜像文件路径（app 未就绪返回 null，回退旧存储路径）。
+ * @returns 镜像文件绝对路径或 null
+ */
+function chatSnapshotMirrorFile(): string | null {
+  try {
+    return path.join(app.getPath('userData'), 'yuna-sessions', CHAT_SNAPSHOT_MIRROR_FILE);
+  } catch {
+    return null;
+  }
+}
+
+/** 旧路径落盘（electron-store 键写入；异常仅留痕不中断） */
+function persistChatSnapshotLegacy(snapshot: IdeChatSnapshot): void {
+  try {
+    chatStore.set(StoreStorageKey.IdeYunaChatStore, snapshot);
+  } catch (err) {
+    // info 落盘失败仅留痕不中断：内存权威仍可用，下次写入重试
+    aiLogger.error(`[ideChat] snapshot persist failed: ${err}`);
+  }
+}
+
+/** 防抖落盘器：窗口内高频 writeSnapshot 合并为最后一次原子落盘（旧路径可经环境开关回退） */
+const chatSnapshotPersist = createSessionSnapshotPersist<IdeChatSnapshot>({
+  mode: resolveSessionSnapshotPersistMode(),
+  resolveFile: chatSnapshotMirrorFile,
+  debounceMs: CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS,
+  legacyPersist: persistChatSnapshotLegacy,
+  onError: (error) => {
+    aiLogger.error(`[ideChat] snapshot atomic persist failed: ${String(error)}`);
   },
-  CHAT_SNAPSHOT_PERSIST_DEBOUNCE_MS
-);
+});
 
 /** 内存权威快照（惰性首载；readSnapshot/writeSnapshot 均走此缓存，防抖窗口内读-改-写不丢更新） */
 let snapshotCache: IdeChatSnapshot | null = null;
+
+/**
+ * 仅标记快照待防抖落盘（不触发消息镜像与关键同步落盘）。
+ * 供 usage 累加、文件触碰等附属字段使用，避免与 session 消息写路径耦合。
+ * @param snapshot 当前权威快照
+ */
+function persistSnapshotFieldsSoon(snapshot: IdeChatSnapshot): void {
+  snapshotCache = snapshot;
+  chatSnapshotPersist.push(snapshot);
+}
 
 /** 压缩复用快照回写通道（读-改-写合并补丁；空态删除键防残留） */
 function emitCompactionReusePatch(threadId: string, patch: CompactionReusePatch): void {
@@ -1194,11 +1235,55 @@ function gatePlanExecute(
   return planExecute;
 }
 
+/** 快照信封形状校验（崩溃恢复只接受完整可解析信封） */
+function isChatSnapshotEnvelope(
+  value: unknown,
+): value is SessionSnapshotEnvelope<Partial<IdeChatSnapshot>> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const envelope = value as { savedAt?: unknown; payload?: unknown };
+  return (
+    typeof envelope.savedAt === 'number' &&
+    typeof envelope.payload === 'object' &&
+    envelope.payload !== null &&
+    !Array.isArray(envelope.payload)
+  );
+}
+
+/**
+ * 读取快照原子镜像（主文件损坏/缺失时从残留临时文件恢复）。
+ * @returns 镜像载荷；不可用时 undefined（回退旧 electron-store 路径）
+ */
+function readChatSnapshotMirror(): Partial<IdeChatSnapshot> | undefined {
+  if (resolveSessionSnapshotPersistMode() !== 'atomic') {
+    return undefined;
+  }
+  const file = chatSnapshotMirrorFile();
+  if (!file) {
+    return undefined;
+  }
+  const recovered = readJsonFileWithRecovery<SessionSnapshotEnvelope<Partial<IdeChatSnapshot>>>(
+    file,
+    isChatSnapshotEnvelope,
+  );
+  if (!recovered) {
+    return undefined;
+  }
+  if (recovered.recoveredFromTemp) {
+    aiLogger.warn('[ideChat] 快照主文件不可用，已从临时文件恢复最近一次完整写入');
+  }
+  return recovered.value.payload;
+}
+
 /** 从磁盘加载快照（缺省字段兜底，防历史脏数据缺键） */
 function loadSnapshotFromStore(): IdeChatSnapshot {
-  const raw = chatStore.get(StoreStorageKey.IdeYunaChatStore) as
-    | Partial<IdeChatSnapshot>
-    | undefined;
+  // info 原子镜像优先（新路径）；缺失/损坏时回退旧 electron-store 键
+  const raw =
+    readChatSnapshotMirror() ??
+    (chatStore.get(StoreStorageKey.IdeYunaChatStore) as
+      | Partial<IdeChatSnapshot>
+      | undefined);
   const snapshot: IdeChatSnapshot = {
     threads: Array.isArray(raw?.threads) ? raw.threads : EMPTY_SNAPSHOT().threads,
     messages: normalizeMessageMap(raw?.messages),
@@ -1538,6 +1623,8 @@ async function removeThreadSessionFiles(threadId: string): Promise<boolean> {
   let removed = false;
   try {
     await fs.rm(file, { force: true });
+    // info 删除成功后失效 entries 缓存：防后续追加把已删条目当作基线复活
+    invalidateSessionEntriesCache(file);
     removed = true;
   } catch {
     removed = false;
@@ -1853,31 +1940,43 @@ async function persistModelMentionEntries(
   if (valid.length === 0) {
     return;
   }
-  const entries = await readSessionEntries(file);
-  const stat = await fs.stat(file);
-  // info 批内链式成链：首条挂当前分支 leaf，后续依次成链（同批授权保持相邻）
-  let parentId: string | null = inferLeaf(entries) ?? null;
-  const stamp = Date.now();
-  const newEntries: ModelMentionEntry[] = valid.map((item, index) => {
-    const entry: ModelMentionEntry = {
-      id: `mm-${randomUUID().slice(0, 8)}`,
-      parentId,
-      timestamp: stamp + index,
-      kind: 'model_mention',
-      agent: item.agent,
-      selector: item.selector.trim(),
-      name: item.name.trim(),
-    };
-    parentId = entry.id;
-    return entry;
-  });
-  const result = await appendEntriesGuarded({
-    file,
-    entries: newEntries,
-    expected: { version: entries.length, sizeBytes: stat.size, updatedAt: stat.mtimeMs },
-  });
-  if (result.ok) {
-    cacheThreadSessionEntries(threadId, await readSessionEntries(file));
+  // info 并发追加冲突时重读后重试：后台消息镜像可能领先本轮 stat，直接失败会永久丢授权
+  // info 首轮 leaf 固定为授权归属父节点，重试只校准文件快照，避免父节点漂移到并发写入之后
+  let leafParentId: string | null | undefined;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const entries = await readSessionEntries(file);
+    const stat = await fs.stat(file);
+    if (leafParentId === undefined) {
+      leafParentId = inferLeaf(entries) ?? null;
+    }
+    // info 批内链式成链：首条挂当前分支 leaf，后续依次成链（同批授权保持相邻）
+    let parentId: string | null = leafParentId;
+    const stamp = Date.now();
+    const newEntries: ModelMentionEntry[] = valid.map((item, index) => {
+      const entry: ModelMentionEntry = {
+        id: `mm-${randomUUID().slice(0, 8)}`,
+        parentId,
+        timestamp: stamp + index,
+        kind: 'model_mention',
+        agent: item.agent,
+        selector: item.selector.trim(),
+        name: item.name.trim(),
+      };
+      parentId = entry.id;
+      return entry;
+    });
+    const result = await appendEntriesGuarded({
+      file,
+      entries: newEntries,
+      expected: { version: entries.length, sizeBytes: stat.size, updatedAt: stat.mtimeMs },
+    });
+    if (result.conflict) {
+      continue;
+    }
+    if (result.ok) {
+      cacheThreadSessionEntries(threadId, await readSessionEntries(file));
+    }
+    return;
   }
 }
 
@@ -2035,21 +2134,16 @@ export function readSnapshot(): IdeChatSnapshot {
   return snapshotCache;
 }
 
-/** 写入快照（更新内存权威 + 防抖落盘镜像） */
+/** 写入快照（更新内存权威 + 防抖异步落盘镜像） */
 export function writeSnapshot(snapshot: IdeChatSnapshot): void {
   // info 保留治理：超保留数的最老线程降级为归档引用（原文写入归档文件，可回读）
   applyThreadRetention(snapshot);
   snapshotCache = snapshot;
   chatSnapshotPersist.push(snapshot);
-  // info JSONL choke point：快照落盘时镜像已变更线程的消息到 JSONL，
-  // info 覆盖全部 `messages[threadId]` 直改点（队列/goal/compact/空轮丢弃等），防镜像滞后。
-  const messageChanged = mirrorChangedThreadsToJsonl(snapshot);
-  if (messageChanged) {
-    // info 关键消息同步落盘：消息变更立即冲刷防抖窗口（用户消息/助手终态/重发/
-    // info 压缩改写/队列出队/中断轮补写等全部消息写入共用此判定），防进程崩溃
-    // info 窗口丢失对话内容；非消息写入（流式回写/标题/压缩状态）保持防抖合并。
-    chatSnapshotPersist.flush();
-  }
+  // info JSONL choke point：快照落盘时仅镜像已变更线程的消息到 JSONL（增量）。
+  // info 消息变更不再同步冲刷整份快照：JSONL 已是消息权威，崩溃后由 hydrate 重建视图；
+  // info 整份快照交由防抖原子落盘，避免每次追加触发全量序列化写盘。
+  mirrorChangedThreadsToJsonl(snapshot);
 }
 
 /** 保留治理执行间隔（毫秒）：限流降级判定开销 */
@@ -3414,6 +3508,15 @@ export function clearIdeChatStore(): void {
   // info 丢弃挂起写入防清空后复活，再删盘上键并重置内存权威
   chatSnapshotPersist.cancel();
   chatStore.delete(StoreStorageKey.IdeYunaChatStore);
+  // info 原子镜像同源清理：防清空后下次启动从镜像恢复旧数据
+  const mirrorFile = chatSnapshotMirrorFile();
+  if (mirrorFile) {
+    try {
+      rmSync(mirrorFile, { force: true });
+    } catch {
+      // info 镜像删除失败忽略：内存权威已重置
+    }
+  }
   snapshotCache = EMPTY_SNAPSHOT();
 }
 
@@ -7064,7 +7167,8 @@ function dispatchTurn(
         totalTokens:
           (thread.tokenUsage?.totalTokens ?? 0) + (usage.totalTokens ?? 0),
       };
-      writeSnapshot(next);
+      // info usage 与 session 消息写路径解耦：仅标记快照防抖落盘，不触发 JSONL 镜像/同步写盘
+      persistSnapshotFieldsSoon(next);
     },
     // info 轮次 usage 锚捕获（onFinish 落库 assistant 消息时挂载；锚定历史计量数据源）
     onUsageAnchor: (usage) => {
@@ -7086,7 +7190,8 @@ function dispatchTurn(
         return;
       }
       thread.fileStates = { ...(thread.fileStates ?? {}), [relPath]: Date.now() };
-      writeSnapshot(next);
+      // info 文件触碰属侧栏附属字段：仅防抖落盘，不进入消息镜像写路径
+      persistSnapshotFieldsSoon(next);
     },
   })).finally(() => {
     // info 轮次结束进入静默：按配置阈值排程该线程的空闲维护

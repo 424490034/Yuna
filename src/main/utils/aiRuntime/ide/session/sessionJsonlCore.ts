@@ -1,6 +1,8 @@
 // info JSONL 会话存储读写核心：header 定宽首行 + append-only entry 行
 // info 写失败回滚长度；尾行 torn 丢弃；读路径坏行容忍
+// info 热写路径走进程内 entries 缓存（stat 体积/mtime 校验），避免每次追加全量读盘
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 
 import {
   checkSessionWrite,
@@ -24,6 +26,37 @@ export const SESSION_HEADER_SLOT_BYTES = 256;
 
 // info 会话文件当前 schema 版本（header v 字段；0/缺省=旧版会话）
 export const SESSION_FILE_VERSION = 1;
+
+// info 旧路径回退开关（值为 1/true/on 时禁用缓存，恢复每次全量读盘）
+export const SESSION_PERSIST_LEGACY_ENV = 'YUNA_SESSION_PERSIST_LEGACY';
+
+/**
+ * 是否回退旧持久化路径（全量读盘）。
+ * @param env 环境变量读取源（测试可注入）
+ * @returns true=旧路径
+ */
+export function isSessionPersistLegacyMode(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env[SESSION_PERSIST_LEGACY_ENV]?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
+}
+
+// info 全量读盘次数（诊断/测试用：证明热写路径不再重复读全文）
+let fullReadInvocationCount = 0;
+
+/**
+ * 读取全量读盘次数（诊断用）。
+ * @returns 自进程启动或上次重置以来的全量读次数
+ */
+export function readSessionFullReadCount(): number {
+  return fullReadInvocationCount;
+}
+
+/** 重置全量读盘计数（诊断/测试用） */
+export function resetSessionFullReadCount(): void {
+  fullReadInvocationCount = 0;
+}
 
 // info 会话 header 元数据
 export interface SessionHeaderMeta {
@@ -165,26 +198,90 @@ function prepareEntriesForWrite(file: string, entries: readonly object[]): reado
   }
 }
 
+// info 进程内 entries 缓存项（文件 → 已解析条目 + 体积/mtime 校验基线）
+interface SessionEntriesCacheEntry {
+  // info 解析后的 header
+  header: ParsedSessionHeader;
+  // info 已解析条目
+  entries: SessionEntryBase[];
+  // info 尾行是否 torn
+  tornTail: boolean;
+  // info 写入时文件体积基线
+  sizeBytes: number;
+  // info 写入时文件修改时间基线
+  updatedAt: number;
+}
+
+// info 按解析后绝对路径索引的 entries 缓存
+const sessionEntriesCache = new Map<string, SessionEntriesCacheEntry>();
+
+// info 缓存键归一化（同文件不同相对写法命中同一缓存）
+function sessionCacheKey(file: string): string {
+  return path.resolve(file);
+}
+
+// info 登记 entries 缓存（写盘后与全量读后共用）
+function setSessionEntriesCache(
+  file: string,
+  entry: SessionEntriesCacheEntry,
+): void {
+  sessionEntriesCache.set(sessionCacheKey(file), entry);
+}
+
+/**
+ * 失效指定会话文件的 entries 缓存（文件被删除/迁移重写后调用）。
+ * @param file 会话文件路径
+ */
+export function invalidateSessionEntriesCache(file: string): void {
+  sessionEntriesCache.delete(sessionCacheKey(file));
+}
+
+// info 读取文件当前 stat 并生成缓存（体积/mtime 同源）
+async function statCacheBaseline(file: string): Promise<{ sizeBytes: number; updatedAt: number }> {
+  const stat = await fs.stat(file);
+  return { sizeBytes: stat.size, updatedAt: stat.mtimeMs };
+}
+
 // info 写会话文件（header + 初始 entry；覆盖写；落库前经门控前置处理，关闭时原样）
 export async function writeSessionFile(
   file: string,
   meta: SessionHeaderMeta,
   entries: readonly object[],
 ): Promise<void> {
+  await writeSessionFileWithPersisted(file, meta, entries);
+}
+
+// info 写会话文件并返回实际落库条目（迁移/新建路径登记缓存用）
+export async function writeSessionFileWithPersisted(
+  file: string,
+  meta: SessionHeaderMeta,
+  entries: readonly object[],
+): Promise<readonly object[]> {
   // info 整份会话文件重写归入 session.rewrite 相位：长会话序列化阻塞可归因
-  const lines = withLoopPhase(SESSION_REWRITE_PHASE, () => {
+  const outcome = withLoopPhase(SESSION_REWRITE_PHASE, () => {
     const prepared = prepareEntriesForWrite(file, entries);
     const body = [encodeHeaderLine(meta)];
+    const persisted: object[] = [];
     for (const entry of prepared) {
       const line = stringifySessionEntry(entry);
       // info 单条无法序列化时跳过该条，不阻断其余 entry 与 header 落盘
       if (line !== null) {
         body.push(`${line}\n`);
+        persisted.push(entry);
       }
     }
-    return body;
+    return { body, persisted };
   });
-  await fs.writeFile(file, lines.join(''), 'utf-8');
+  await fs.writeFile(file, outcome.body.join(''), 'utf-8');
+  const baseline = await statCacheBaseline(file);
+  setSessionEntriesCache(file, {
+    header: parseHeaderLineSafe(encodeHeaderLine(meta)),
+    entries: outcome.persisted as unknown as SessionEntryBase[],
+    tornTail: false,
+    sizeBytes: baseline.sizeBytes,
+    updatedAt: baseline.updatedAt,
+  });
+  return outcome.persisted;
 }
 
 // info 进程内按文件的写入串行链（追加与迁移回写共用；跨进程仍由 expectedSize 体积校验兜底）
@@ -202,12 +299,11 @@ export interface SessionFileSnapshot {
 
 // info 读取当前写入快照（文件缺失/损坏时抛错，由调用方判定冲突）
 export async function readSessionSnapshot(file: string): Promise<SessionFileSnapshot> {
-  const stat = await fs.stat(file);
-  const read = await readEntries(file);
+  const read = await readEntriesCached(file);
   return {
     version: read.entries.length,
-    sizeBytes: stat.size,
-    updatedAt: stat.mtimeMs,
+    sizeBytes: read.sizeBytes,
+    updatedAt: read.updatedAt,
   };
 }
 
@@ -226,6 +322,8 @@ export async function appendEntriesGuarded(input: {
   ok: boolean;
   // info 写入后长度（冲突时为当前长度）
   length: number;
+  // info 写入后修改时间（成功时非空，供缓存基线更新）
+  updatedAt?: number;
   // info 是否并发冲突
   conflict?: boolean;
   // info 冲突明细
@@ -273,7 +371,7 @@ export async function appendEntries(
   file: string,
   entries: readonly object[],
   expectedSize?: number,
-): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
+): Promise<{ ok: boolean; length: number; updatedAt?: number; conflict?: boolean }> {
   return enqueueFileWriteTask(
     file,
     () => appendEntriesUnlocked(file, prepareEntriesForWrite(file, entries), expectedSize),
@@ -298,8 +396,18 @@ export async function rewriteSessionFileMigrated(input: {
         return false;
       }
       const tmp = `${input.file}.migrate-tmp`;
-      await writeSessionFile(tmp, input.meta, input.entries);
+      const persisted = await writeSessionFileWithPersisted(tmp, input.meta, input.entries);
       await fs.rename(tmp, input.file);
+      // info 重命名后缓存键随文件迁移：删除临时键，按新条目重建目标文件缓存
+      invalidateSessionEntriesCache(tmp);
+      const baseline = await statCacheBaseline(input.file);
+      setSessionEntriesCache(input.file, {
+        header: parseHeaderLineSafe(encodeHeaderLine(input.meta)),
+        entries: persisted as unknown as SessionEntryBase[],
+        tornTail: false,
+        sizeBytes: baseline.sizeBytes,
+        updatedAt: baseline.updatedAt,
+      });
       return true;
     } catch {
       // info 回写失败容忍：旧文件仍在，内存迁移结果已生效，下次装载重试
@@ -308,12 +416,70 @@ export async function rewriteSessionFileMigrated(input: {
   });
 }
 
+// info 查找文件最后一个换行位置（从尾部向前分块扫描；找不到返回 -1）
+async function findLastNewline(
+  handle: fs.FileHandle,
+  size: number,
+): Promise<number> {
+  const chunkBytes = 8192;
+  let end = size;
+  while (end > 0) {
+    const start = Math.max(0, end - chunkBytes);
+    const length = end - start;
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, start);
+    const index = buffer.lastIndexOf(0x0a);
+    if (index >= 0) {
+      return start + index;
+    }
+    end = start;
+  }
+  return -1;
+}
+
+// info 修复尾行半写：末字节非换行时截断到最后一个换行（无换行则前置换行隔离 torn 行）
+async function repairTornTail(
+  handle: fs.FileHandle,
+  size: number,
+): Promise<{ size: number; prefix: string }> {
+  if (size <= 0) {
+    return { size, prefix: '' };
+  }
+  const lastByte = Buffer.alloc(1);
+  await handle.read(lastByte, 0, 1, size - 1);
+  if (lastByte[0] === 0x0a) {
+    return { size, prefix: '' };
+  }
+  const lastNewline = await findLastNewline(handle, size);
+  if (lastNewline < 0) {
+    // info 全文无换行：无法截断（防丢 header），以换行隔离半写行后继续追加
+    return { size, prefix: '\n' };
+  }
+  const truncated = lastNewline + 1;
+  await handle.truncate(truncated);
+  return { size: truncated, prefix: '' };
+}
+
+// info 以读写模式打开会话文件（缺失时先创建；Windows 下追加模式不支持 truncate/read，故用 r+）
+async function openSessionFileForAppend(file: string): Promise<fs.FileHandle> {
+  try {
+    return await fs.open(file, 'r+');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+    const created = await fs.open(file, 'w');
+    await created.close();
+    return fs.open(file, 'r+');
+  }
+}
+
 // info 实际追加（调用方已在进程内串行）
 async function appendEntriesUnlocked(
   file: string,
   entries: readonly object[],
   expectedSize?: number,
-): Promise<{ ok: boolean; length: number; conflict?: boolean }> {
+): Promise<{ ok: boolean; length: number; updatedAt?: number; conflict?: boolean }> {
   let handle: fs.FileHandle | undefined;
   let before = 0;
   try {
@@ -324,23 +490,48 @@ async function appendEntriesUnlocked(
         return { ok: false, length: current, conflict: true };
       }
     }
-    handle = await fs.open(file, 'a');
+    // info 以读写模式打开：先修复半写尾行，再定位末尾追加
+    handle = await openSessionFileForAppend(file);
     before = (await handle.stat()).size;
+    const currentCache = sessionEntriesCache.get(sessionCacheKey(file));
+    // info 热路径跳过尾行探测：缓存与当前体积一致且上次记录非 torn 时，末字节必为换行
+    const needRepair =
+      !currentCache || currentCache.tornTail || currentCache.sizeBytes !== before;
+    if (needRepair) {
+      const repaired = await repairTornTail(handle, before);
+      before = repaired.size;
+      // info 修复前缀（无换行文件）需随本次写入前置
+      if (repaired.prefix) {
+        await handle.write(repaired.prefix, before, 'utf-8');
+        before += Buffer.byteLength(repaired.prefix, 'utf-8');
+      }
+    }
     // info 逐条容错序列化：单条抛错仅跳过该条，避免整批写入失败导致会话停写
     const lines: string[] = [];
+    const persisted: object[] = [];
     for (const entry of entries) {
       const line = stringifySessionEntry(entry);
       if (line !== null) {
         lines.push(line);
+        persisted.push(entry);
       }
     }
     const text = lines.length > 0 ? `${lines.join('\n')}\n` : '';
     if (text.length > 0) {
-      await handle.write(text, undefined, 'utf-8');
+      await handle.write(text, before, 'utf-8');
     }
-    const after = (await handle.stat()).size;
+    const afterStat = await handle.stat();
     await handle.close();
-    return { ok: true, length: after };
+    handle = undefined;
+    // info 增量更新 entries 缓存（无缓存时跳过，下次读取按全量重建）
+    const cached = sessionEntriesCache.get(sessionCacheKey(file));
+    if (cached) {
+      cached.entries.push(...(persisted as unknown as SessionEntryBase[]));
+      cached.sizeBytes = afterStat.size;
+      cached.updatedAt = afterStat.mtimeMs;
+      cached.tornTail = false;
+    }
+    return { ok: true, length: afterStat.size, updatedAt: afterStat.mtimeMs };
   } catch {
     // info 回滚：截断回写入前长度（防半截残留）
     try {
@@ -359,6 +550,8 @@ async function appendEntriesUnlocked(
 export async function readEntries(
   file: string,
 ): Promise<{ header: ParsedSessionHeader; entries: SessionEntryBase[]; tornTail: boolean; sizeBytes: number }> {
+  // info 全量读盘计数：供诊断确认热写路径未反复读全文
+  fullReadInvocationCount += 1;
   const text = await fs.readFile(file, 'utf-8');
   if (text.length === 0) {
     throw new Error('session file empty (missing header)');
@@ -390,4 +583,52 @@ export async function readEntries(
     }
   }
   return { header, entries, tornTail, sizeBytes: Buffer.byteLength(text, 'utf-8') };
+}
+
+// info 缓存读结果（含缓存基线，供写路径快照校验复用）
+export interface CachedSessionEntriesRead {
+  // info 解析后的 header
+  header: ParsedSessionHeader;
+  // info 已解析条目
+  entries: SessionEntryBase[];
+  // info 尾行是否 torn
+  tornTail: boolean;
+  // info 文件体积
+  sizeBytes: number;
+  // info 文件修改时间（毫秒）
+  updatedAt: number;
+}
+
+/**
+ * 读取会话文件 entries（缓存优先，stat 体积/mtime 校验）。
+ * 缓存命中直接返回内存条目；未命中或文件已变则全量读盘并刷新缓存。
+ * @param file 会话文件路径
+ * @returns 读取结果（含体积与修改时间基线）
+ */
+export async function readEntriesCached(file: string): Promise<CachedSessionEntriesRead> {
+  if (isSessionPersistLegacyMode()) {
+    const stat = await fs.stat(file);
+    const read = await readEntries(file);
+    return { ...read, updatedAt: stat.mtimeMs };
+  }
+  const stat = await fs.stat(file);
+  const cached = sessionEntriesCache.get(sessionCacheKey(file));
+  if (cached && cached.sizeBytes === stat.size && cached.updatedAt === stat.mtimeMs) {
+    return {
+      header: cached.header,
+      entries: cached.entries,
+      tornTail: cached.tornTail,
+      sizeBytes: cached.sizeBytes,
+      updatedAt: cached.updatedAt,
+    };
+  }
+  const read = await readEntries(file);
+  setSessionEntriesCache(file, {
+    header: read.header,
+    entries: read.entries,
+    tornTail: read.tornTail,
+    sizeBytes: stat.size,
+    updatedAt: stat.mtimeMs,
+  });
+  return { ...read, sizeBytes: stat.size, updatedAt: stat.mtimeMs };
 }
