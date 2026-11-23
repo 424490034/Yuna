@@ -493,6 +493,7 @@ const invokeIdeWorkspaceRpc = async (
 /** 平台环境下走真实 Git RPC 的通道集合（状态/diff/分支/提交/推送/参考根只读探测） */
 const IDE_GIT_RPC_CHANNELS = new Set<string>([
   'git:status',
+  'git:statusAggregate',
   'git:statusForRoot',
   'git:listBranches',
   'git:diffPreviews',

@@ -154,6 +154,105 @@ export function normalizeGitStatusOptions(value: unknown): GitStatusQueryOptions
   return options;
 }
 
+/** 分支摘要：取自 `status --branch` 头部，等价于独立 rev-parse/rev-list 组合 */
+export interface GitStatusBranchInfo {
+  /** 当前分支名（detached 为 HEAD，未提交仓库为分支名） */
+  branch: string;
+  /** 是否已配置上游 */
+  hasUpstream: boolean;
+  /** 本地领先上游的提交数（outgoing） */
+  ahead: number;
+  /** 本地落后上游的提交数（incoming） */
+  behind: number;
+}
+
+/** 空分支摘要（无头部或非法输入时回退） */
+const EMPTY_BRANCH_INFO: GitStatusBranchInfo = {
+  branch: '',
+  hasUpstream: false,
+  ahead: 0,
+  behind: 0,
+};
+
+/**
+ * 解析 `status --branch -z` 的分支头（`## ...`）。
+ * 兼容：`## main...origin/main [ahead 1, behind 2]` / `## main`（无上游）/
+ * `## HEAD (no branch)`（detached）/ `## No commits yet on main` / `[gone]`。
+ */
+export function parseGitStatusBranchHeader(line: string): GitStatusBranchInfo {
+  const raw = (line ?? '').trim();
+  if (!raw.startsWith('## ')) {
+    return { ...EMPTY_BRANCH_INFO };
+  }
+  let body = raw.slice(3).trim();
+  // info 未提交仓库：`No commits yet on <branch>`
+  const noCommits = /^No commits yet on (.+)$/i.exec(body);
+  if (noCommits) {
+    return { branch: (noCommits[1] ?? '').trim(), hasUpstream: false, ahead: 0, behind: 0 };
+  }
+  // info detached HEAD：`HEAD (no branch)`
+  const detached = /^(.+?)\s+\(no branch\)$/i.exec(body);
+  if (detached) {
+    return { branch: (detached[1] ?? '').trim(), hasUpstream: false, ahead: 0, behind: 0 };
+  }
+  // info 剥离尾部领先/落后计数（`[ahead N, behind M]` 或 `[gone]`）
+  let ahead = 0;
+  let behind = 0;
+  const bracket = /\[([^\]]*)\]\s*$/.exec(body);
+  if (bracket) {
+    const inner = bracket[1] ?? '';
+    const aheadMatch = /ahead\s+(\d+)/i.exec(inner);
+    if (aheadMatch) {
+      ahead = Number(aheadMatch[1]) || 0;
+    }
+    const behindMatch = /behind\s+(\d+)/i.exec(inner);
+    if (behindMatch) {
+      behind = Number(behindMatch[1]) || 0;
+    }
+    body = body.slice(0, bracket.index).trim();
+  }
+  // info 上游分隔符 `...`（分支名规范禁止 `..`，可安全切分）
+  const sep = body.indexOf('...');
+  if (sep < 0) {
+    return { branch: body, hasUpstream: false, ahead: 0, behind: 0 };
+  }
+  const branch = body.slice(0, sep).trim();
+  const upstream = body.slice(sep + 3).trim();
+  return { branch, hasUpstream: upstream.length > 0, ahead, behind };
+}
+
+/**
+ * 组装聚合查询参数：在 `status -z ...` 中插入 `--branch`，
+ * 使分支/上游/领先落后与变更条目在同一次 git 调用内返回。
+ */
+export function buildGitStatusAggregateArgs(options: GitStatusQueryOptions = {}): string[] {
+  const args = buildGitStatusArgs(options);
+  args.splice(1, 0, '--branch');
+  return args;
+}
+
+/** 聚合解析结果：分支摘要 + 变更解析 */
+export type GitStatusAggregateResult = GitStatusBranchInfo & GitStatusZResult;
+
+/**
+ * 解析 `status --branch -z` 输出：首段为分支头则剥离并解析，其余按 v1 记录解析。
+ * 无分支头时等价 parseGitStatusZ（保持旧调用零影响）。
+ */
+export function parseGitStatusAggregateZ(
+  stdout: string,
+  root: string,
+  topLevel: string,
+): GitStatusAggregateResult {
+  const segments = stdout.split('\0');
+  let info: GitStatusBranchInfo = { ...EMPTY_BRANCH_INFO };
+  let body = stdout;
+  if (segments.length > 0 && (segments[0] ?? '').startsWith('## ')) {
+    info = parseGitStatusBranchHeader(segments[0] ?? '');
+    body = segments.slice(1).join('\0');
+  }
+  return { ...parseGitStatusZ(body, root, topLevel), ...info };
+}
+
 /**
  * 组装 `git status` 参数：缺省保持 `status -z -uall`。
  * hidden → -uno；mixed/separate → -uall；忽略子模块与重命名按选项追加。

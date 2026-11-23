@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, startTransition } fr
 import { useI18n } from '../i18n';
 import { useScmViewPrefs } from './useScmViewPrefs';
 import { normalizeWorkspaceRelPathForMatch } from '../utils/agentFileChangesFromGit';
+import { deriveGitStatusView, type GitStatusEntryLike } from '../utils/gitStatusView';
 import type { GitPathStatusMap } from '../explorer/types';
 
 type Shell = NonNullable<Window['yunaShell']>;
@@ -32,6 +33,29 @@ type BranchListOk = { ok: true; branches: string[]; current: string };
 type BranchListFail = { ok: false; error?: string };
 type SyncOk = { ok?: boolean; branch?: string; hasUpstream?: boolean; ahead?: number; behind?: number };
 
+/** 聚合 status 响应（git:statusAggregate；瘦身形态：entries + 分区 + 分支/同步/操作状态） */
+type AggregateOk = {
+  ok: true;
+  aggregated: true;
+  isRepo?: boolean;
+  branch?: string;
+  sync?: SyncOk;
+  branches?: string[];
+  currentBranch?: string;
+  repoState?: string;
+  entries?: GitStatusEntryLike[];
+  stagedRels?: string[];
+  unstagedRels?: string[];
+  untrackedRels?: string[];
+  conflictRels?: string[];
+  truncated?: boolean;
+  truncatedCount?: number;
+};
+
+/** 聚合 status 失败响应（仍带 aggregated 标记，避免渲染层误回退到旧接口） */
+type AggregateFail = { ok: false; aggregated: true; error?: string; isRepo?: boolean; reason?: string };
+type AggregateResp = AggregateOk | AggregateFail;
+
 /** 主项目/参考根与上游的领先·落后（incoming/outgoing 计数；驱动仓库头 Sync 展示） */
 export interface GitSyncSummary {
 	/** 当前分支名 */
@@ -50,11 +74,36 @@ const EMPTY_GIT_SYNC: GitSyncSummary = { branch: '', hasUpstream: false, ahead: 
 /** 大仓库的 diff 预览分批加载，避免一次返回超大对象卡住渲染线程。 */
 const GIT_DIFF_PREVIEW_BATCH_SIZE = 24;
 
+/** 无显式路径（自动预取）时的预算上限：只预取前若干条，避免 10k 变更触发数百次 spawn */
+const GIT_DIFF_PREVIEW_AUTO_LIMIT = 200;
+
 /** git:status 条目上限（超出截断并在渲染层提示） */
 const GIT_STATUS_LIMIT = 10000;
 
 /** git:status 重命名相似度阈值 */
 const GIT_STATUS_SIMILARITY_THRESHOLD = 50;
+
+/** 单条字符串滚动哈希（用于 status 条目快照签名，避免对大数组做整串 JSON 序列化） */
+function rollingHash(text: string, seed: number): number {
+	let hash = seed;
+	for (let i = 0; i < text.length; i += 1) {
+		hash = (hash * 31 + text.charCodeAt(i)) | 0;
+	}
+	return hash;
+}
+
+/**
+ * 条目快照签名：长度 + 两个滚动哈希，等价判定条目集合是否变化而不构造大字符串。
+ * @param entries 聚合返回的条目
+ * @returns 数值签名
+ */
+function hashStatusEntries(entries: readonly GitStatusEntryLike[] | undefined): number {
+	let hash = 17;
+	for (const entry of entries ?? []) {
+		hash = rollingHash(`${entry.rel}\u0000${entry.xy}`, hash);
+	}
+	return hash;
+}
 
 /**
  * 管理所有 Git 相关状态：分支、状态、diff 预览、分支列表。
@@ -106,6 +155,47 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			if (!shell) {
 				return;
 			}
+			// info 参考根只需状态/同步/路径徽标，跳过分支列表 spawn
+			const aggregate = (await shell.invoke(
+				'git:statusAggregate',
+				{
+					untrackedChanges,
+					statusLimit: GIT_STATUS_LIMIT,
+					similarityThreshold: GIT_STATUS_SIMILARITY_THRESHOLD,
+				},
+				rootKey,
+				false
+			)) as AggregateResp | null | undefined;
+			if (aggregate && aggregate.aggregated === true) {
+				const isRepo = Boolean(aggregate.ok && aggregate.isRepo);
+				const view = deriveGitStatusView(aggregate.ok ? aggregate.entries : undefined);
+				const sync = aggregate.ok ? aggregate.sync : undefined;
+				setReferenceSyncStatus((prev) => ({
+					...prev,
+					[rootKey]:
+						isRepo && sync
+							? {
+									branch: sync.branch ?? '',
+									hasUpstream: sync.hasUpstream === true,
+									ahead: sync.ahead ?? 0,
+									behind: sync.behind ?? 0,
+								}
+							: EMPTY_GIT_SYNC,
+				}));
+				setReferencePathStatus((prev) => ({ ...prev, [rootKey]: isRepo ? view.pathStatus : {} }));
+				setReferenceChangedPaths((prev) => ({
+					...prev,
+					[rootKey]: isRepo ? view.changedPaths : [],
+				}));
+				setReferenceIsRepo((prev) => {
+					if (prev[rootKey] === isRepo) {
+						return prev;
+					}
+					return { ...prev, [rootKey]: isRepo };
+				});
+				return;
+			}
+			// info 旧接口回退：聚合通道不可用时保持 statusForRoot + syncStatus 行为
 			const [r, s] = (await Promise.all([
 				shell.invoke('git:statusForRoot', rootKey),
 				shell.invoke('git:syncStatus', rootKey),
@@ -139,7 +229,7 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 				return { ...prev, [rootKey]: isRepo };
 			});
 		},
-		[shell]
+		[shell, untrackedChanges]
 	);
 
 	/** 移除参考项目后清理其徽标状态 */
@@ -188,6 +278,91 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			statusLimit: GIT_STATUS_LIMIT,
 			similarityThreshold: GIT_STATUS_SIMILARITY_THRESHOLD,
 		};
+		// info 优先走聚合通道：一次调用涵盖状态/分支/同步/操作状态（约 3 spawn），旧接口保留回退
+		const aggregate = (await shell.invoke('git:statusAggregate', statusOptions, 'main')) as
+			| AggregateResp
+			| null
+			| undefined;
+		if (aggregate && aggregate.aggregated === true) {
+			const entries = aggregate.ok ? (aggregate.entries ?? []) : [];
+			const branches = aggregate.ok && Array.isArray(aggregate.branches) ? aggregate.branches : [];
+			// info 快照签名：用条目滚动哈希代替整串 JSON，避免 10k 条目序列化开销
+			const snapshot = JSON.stringify([
+				aggregate.ok ? 1 : 0,
+				aggregate.ok ? (aggregate.branch ?? '') : (aggregate.error ?? ''),
+				aggregate.ok && aggregate.sync?.hasUpstream ? 1 : 0,
+				aggregate.ok ? (aggregate.sync?.ahead ?? 0) : 0,
+				aggregate.ok ? (aggregate.sync?.behind ?? 0) : 0,
+				aggregate.ok ? (aggregate.repoState ?? 'none') : '',
+				aggregate.ok && aggregate.truncated ? 1 : 0,
+				aggregate.ok ? (aggregate.truncatedCount ?? 0) : 0,
+				aggregate.ok ? entries.length : 0,
+				aggregate.ok ? hashStatusEntries(entries) : 0,
+				branches,
+			]);
+			if (snapshot === lastGitSnapshotRef.current) {
+				return;
+			}
+			lastGitSnapshotRef.current = snapshot;
+			diffLoadRunIdRef.current += 1;
+			previewLoadActiveCountRef.current = 0;
+			previewPathsInFlightRef.current = new Set();
+			previewPathsLoadedRef.current = new Set();
+			if (aggregate.ok) {
+				if (aggregate.truncated) {
+					setGitActionError(t('scm.validation.tooManyChanges', { count: GIT_STATUS_LIMIT }));
+				}
+				const view = deriveGitStatusView(entries);
+				const currentBranch = aggregate.currentBranch ?? aggregate.branch ?? '';
+				const sync = aggregate.sync;
+				startTransition(() => {
+					setGitStatusOk(true);
+					setGitBranch(currentBranch || aggregate.branch || '—');
+					setGitLines(view.lines);
+					setGitPathStatus(view.pathStatus);
+					setGitChangedPaths(view.changedPaths);
+					setGitStagedRels(aggregate.stagedRels ?? []);
+					setGitUnstagedRels(aggregate.unstagedRels ?? []);
+					setGitUntrackedRels(aggregate.untrackedRels ?? []);
+					setGitConflictRels(aggregate.conflictRels ?? []);
+					setGitSync(
+						sync
+							? {
+									branch: sync.branch ?? '',
+									hasUpstream: sync.hasUpstream === true,
+									ahead: sync.ahead ?? 0,
+									behind: sync.behind ?? 0,
+								}
+							: EMPTY_GIT_SYNC
+					);
+					setGitBranchList(branches);
+					setGitBranchListCurrent(currentBranch);
+					setDiffPreviews({});
+					setDiffLoading(false);
+					setTreeEpoch((n) => n + 1);
+				});
+			} else {
+				startTransition(() => {
+					setGitStatusOk(false);
+					setGitBranch('—');
+					setGitLines([aggregate.error ?? 'Failed to load changes']);
+					setGitPathStatus({});
+					setGitChangedPaths([]);
+					setGitStagedRels([]);
+					setGitUnstagedRels([]);
+					setGitUntrackedRels([]);
+					setGitConflictRels([]);
+					setGitSync(EMPTY_GIT_SYNC);
+					setGitBranchList([]);
+					setGitBranchListCurrent('');
+					setDiffPreviews({});
+					setDiffLoading(false);
+					setTreeEpoch((n) => n + 1);
+				});
+			}
+			return;
+		}
+		// info 旧接口回退：聚合通道不可用（旧主进程/测试桩）时保持三次独立调用
 		const [statusR, branchListR, syncR] = (await Promise.all([
 			shell.invoke('git:status', statusOptions, 'main'),
 			shell.invoke('git:listBranches'),
@@ -336,7 +511,10 @@ export function useGitIntegration(shell: Shell | undefined, workspace: string | 
 			.map((path) => changedPathMap.get(normalizeWorkspaceRelPathForMatch(String(path))) ?? null)
 			.filter((path): path is string => Boolean(path));
 		const uniquePaths = [...new Set(candidatePaths)];
-		const pathsToLoad = uniquePaths.filter((path) => {
+		// info 自动预取（未指定路径）只取有界前缀；显式可见/展开路径不受预算限制
+		const boundedPaths =
+			requestedPaths == null ? uniquePaths.slice(0, GIT_DIFF_PREVIEW_AUTO_LIMIT) : uniquePaths;
+		const pathsToLoad = boundedPaths.filter((path) => {
 			const key = normalizeWorkspaceRelPathForMatch(path);
 			return (
 				!previewPathsLoadedRef.current.has(key) &&

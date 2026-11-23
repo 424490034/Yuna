@@ -4,7 +4,12 @@
  * - 行级暂存算法（修改/插入/删除/选区外保留/多块混排）
  */
 
-import { parseGitStatusZ } from '../gitStatusZCore';
+import {
+	buildGitStatusAggregateArgs,
+	parseGitStatusAggregateZ,
+	parseGitStatusBranchHeader,
+	parseGitStatusZ,
+} from '../gitStatusZCore';
 import {
 	applySelectedChanges,
 	serializeLines,
@@ -92,6 +97,64 @@ describe('parseGitStatusZ', () => {
 		expect(r.changedPaths).toEqual(['inner/a.ts']);
 		expect(r.stagedRels).toEqual([]);
 		expect(r.unstagedRels).toEqual(['inner/a.ts']);
+	});
+});
+
+describe('parseGitStatusBranchHeader / parseGitStatusAggregateZ', () => {
+	const root = '/ws/repo';
+	const topLevel = '/ws/repo';
+
+	it('解析上游与领先/落后计数', () => {
+		expect(parseGitStatusBranchHeader('## main...origin/main [ahead 1, behind 2]')).toEqual({
+			branch: 'main',
+			hasUpstream: true,
+			ahead: 1,
+			behind: 2,
+		});
+		expect(parseGitStatusBranchHeader('## main...origin/main [behind 3]')).toMatchObject({
+			branch: 'main',
+			hasUpstream: true,
+			ahead: 0,
+			behind: 3,
+		});
+	});
+
+	it('兼容无上游 / detached / 未提交仓库', () => {
+		expect(parseGitStatusBranchHeader('## main')).toEqual({
+			branch: 'main',
+			hasUpstream: false,
+			ahead: 0,
+			behind: 0,
+		});
+		expect(parseGitStatusBranchHeader('## HEAD (no branch)')).toMatchObject({
+			branch: 'HEAD',
+			hasUpstream: false,
+		});
+		expect(parseGitStatusBranchHeader('## No commits yet on master')).toMatchObject({
+			branch: 'master',
+			hasUpstream: false,
+		});
+	});
+
+	it('剥离分支头后按 v1 记录解析条目', () => {
+		const stdout = ['## main...origin/main [ahead 1]', 'M  a.txt', '?? b.txt'].join('\0');
+		const r = parseGitStatusAggregateZ(stdout, root, topLevel);
+		expect(r.branch).toBe('main');
+		expect(r.ahead).toBe(1);
+		expect(r.changedPaths).toEqual(['a.txt', 'b.txt']);
+		expect(r.stagedRels).toEqual(['a.txt']);
+		expect(r.untrackedRels).toEqual(['b.txt']);
+	});
+
+	it('无分支头时等价 parseGitStatusZ', () => {
+		const stdout = [' M x.txt', '?? y.txt'].join('\0');
+		const r = parseGitStatusAggregateZ(stdout, root, topLevel);
+		expect(r.branch).toBe('');
+		expect(r.changedPaths).toEqual(parseGitStatusZ(stdout, root, topLevel).changedPaths);
+	});
+
+	it('聚合参数在 status 后插入 --branch', () => {
+		expect(buildGitStatusAggregateArgs()).toEqual(['status', '--branch', '-z', '-uall']);
 	});
 });
 

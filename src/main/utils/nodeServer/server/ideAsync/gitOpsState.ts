@@ -61,7 +61,7 @@ async function pathIsDirectory(target: string): Promise<boolean> {
 }
 
 /** 按优先级探测进行中的操作：merge > rebase-merge > rebase-apply > cherry-pick > revert */
-async function detectOperationState(gitDir: string): Promise<GitRepoOperationState> {
+export async function detectOperationState(gitDir: string): Promise<GitRepoOperationState> {
 	if (await pathExists(`${gitDir}/MERGE_HEAD`)) {
 		return 'merge';
 	}

@@ -25,14 +25,17 @@ import {
 } from './gitCore';
 import { runGit, readableError, abortGitRun, type GitRunResult } from './gitRunCore';
 import { handleExtendedGitAction, isExtendedGitAction } from './gitOpsRegistry';
+import { detectOperationState } from './gitOpsState';
 import { tailGitLog, clearGitLog } from './gitLogBuffer';
 import {
   applyGitStatusLimit,
+  buildGitStatusAggregateArgs,
   buildGitStatusArgs,
   normalizeGitStatusOptions,
   parseGitStatusZ,
   type GitStatusQueryOptions,
 } from './gitStatusZCore';
+import { parseGitStatusOffMain } from './gitParseWorkerClient';
 import {
 	stageFile as actStageFile,
 	unstage as actUnstage,
@@ -148,9 +151,9 @@ interface GitDiffPreview {
   deletions: number;
 }
 
-/** 探测结果：成功返回仓库根，失败返回归类后文案与原始失败文本 */
+/** 探测结果：成功返回仓库顶层与 git 目录，失败返回归类后文案与原始失败文本 */
 type GitProbeResult =
-  | { ok: true; topLevel: string }
+  | { ok: true; topLevel: string; gitDir: string }
   | { ok: false; message: string; detail?: string };
 
 /** 仓库探测缓存（含失败结果，避免 git 未安装时每次面板刷新都重试 spawn） */
@@ -170,10 +173,18 @@ async function probeGitContext(root: string): Promise<GitProbeResult> {
   if (cached && cached.expiresAt > now) {
     return cached.result;
   }
-  const probe = await runGit(root, ['rev-parse', '--show-toplevel']);
+  // info 一次 rev-parse 同时取仓库顶层与 git 目录：后者用于零 spawn 探测进行中操作状态
+  const probe = await runGit(root, ['rev-parse', '--show-toplevel', '--absolute-git-dir']);
+  const probeLines = probe.ok
+    ? probe.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    : [];
   let result: GitProbeResult;
-  if (probe.ok && probe.stdout.trim()) {
-    result = { ok: true, topLevel: probe.stdout.trim().replace(/\\/g, '/') };
+  if (probe.ok && probeLines.length > 0) {
+    result = {
+      ok: true,
+      topLevel: (probeLines[0] ?? '').replace(/\\/g, '/'),
+      gitDir: (probeLines[1] ?? '').replace(/\\/g, '/'),
+    };
   } else {
     const errorText = probe.ok
       ? new Error('git rev-parse --show-toplevel produced no output')
@@ -242,6 +253,64 @@ async function buildDiffPreviewForPath(
   };
 }
 
+/** 空 diff 预览（无 hunk / 不安全路径 / 二进制占位共用形状） */
+function emptyDiffPreview(isBinary = false): GitDiffPreview {
+  return { diff: isBinary ? 'Binary file not shown.' : '', isBinary, additions: 0, deletions: 0 };
+}
+
+/** 单批次 diff 命令携带的最大 pathspec 数（防命令行超长，Windows 单条约 32k） */
+const MAX_DIFF_PATHSPEC_PER_SPAWN = 64;
+
+/** 校验并转换工作区相对路径为可安全用作 pathspec 的仓库相对路径（非法返回 null） */
+function resolveSafeRepoRel(wsRel: string, cwd: string, topLevel: string): string | null {
+  const norm = wsRel.trim().replace(/\\/g, '/');
+  if (!norm || norm.startsWith('-') || norm.startsWith(':') || norm.includes('\0')) {
+    return null;
+  }
+  // info 拒绝路径穿越段；含 `..` 的普通文件名（如 a..b）不受影响
+  if (norm.split('/').includes('..')) {
+    return null;
+  }
+  const repoRel = wsRelToRepoRel(norm, cwd, topLevel);
+  if (!repoRel || repoRel.startsWith('-') || repoRel.startsWith(':') || repoRel.includes('\0')) {
+    return null;
+  }
+  if (repoRel.split('/').includes('..')) {
+    return null;
+  }
+  return repoRel;
+}
+
+/** 把仓库相对路径按批次切分（保持原顺序） */
+function chunkRepoRels(repoRels: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < repoRels.length; i += MAX_DIFF_PATHSPEC_PER_SPAWN) {
+    chunks.push(repoRels.slice(i, i + MAX_DIFF_PATHSPEC_PER_SPAWN));
+  }
+  return chunks;
+}
+
+/** 从按路径切分的 diff 块构造预览（二进制/空块/正常块统一出口） */
+function buildPreviewFromChunk(chunk: string | undefined): GitDiffPreview {
+  if (chunk && isBinaryDiffChunk(chunk)) {
+    return emptyDiffPreview(true);
+  }
+  if (chunk && chunk.trim().length > 0) {
+    const isBinary = chunk.slice(0, 8000).includes('\0');
+    const { additions, deletions } = countDiffLineStats(chunk);
+    return {
+      diff:
+        chunk.length > MAX_DIFF_CHARS
+          ? `${chunk.slice(0, MAX_DIFF_CHARS)}\n... (truncated)`
+          : chunk,
+      isBinary,
+      additions,
+      deletions,
+    };
+  }
+  return emptyDiffPreview(false);
+}
+
 /** RPC 请求动作 → 参数元组 */
 export type IdeGitRpcReq = {
   action?: string;
@@ -301,9 +370,9 @@ function resolveGitCwd(
   return { cwd: folder.absPath, isRef: folder.kind === 'reference' };
 }
 
-/** rootKey 解析 + git 探测结果：成功携带执行根与仓库顶层目录；失败携带统一 RPC 响应 */
+/** rootKey 解析 + git 探测结果：成功携带执行根、仓库顶层与 git 目录；失败携带统一 RPC 响应 */
 type ResolveProbeResult =
-  | { ok: true; cwd: string; topLevel: string }
+  | { ok: true; cwd: string; topLevel: string; gitDir: string }
   | { ok: false; resp: IdeGitRpcResp };
 
 /**
@@ -328,7 +397,7 @@ async function resolveAndProbeGitRoot(
       : probeFailedResp(ctx);
     return { ok: false, resp };
   }
-  return { ok: true, cwd: target.cwd, topLevel: ctx.topLevel };
+  return { ok: true, cwd: target.cwd, topLevel: ctx.topLevel, gitDir: ctx.gitDir };
 }
 
 /**
@@ -370,6 +439,66 @@ async function collectGitStatus(
     ...(limited.truncated
       ? { truncated: true, truncatedCount: limited.truncatedCount }
       : {}),
+  };
+}
+
+/**
+ * 聚合查询：一次 `status --branch` 取分支/上游/领先落后 + 变更条目，
+ * 再按需追加一次分支列表，用零 spawn 的文件探测补进行中操作状态。
+ * 响应为瘦身形态：只回 entries + 分区 + 分支/同步/操作状态，不重复 lines/pathStatus/changedPaths。
+ */
+async function collectGitStatusAggregate(input: {
+  cwd: string;
+  topLevel: string;
+  gitDir: string;
+  options: GitStatusQueryOptions;
+  includeBranches: boolean;
+}): Promise<IdeGitRpcResp> {
+  const status = await runGit(input.topLevel, buildGitStatusAggregateArgs(input.options));
+  if (!status.ok) {
+    return { ok: false, aggregated: true, error: readableError(status.stderr) };
+  }
+  // info 大输出解析下沉 worker（小输出/线程不可用回退同进程），保留 pathspec/重命名/子模块语义
+  const parsed = await parseGitStatusOffMain({
+    stdout: status.stdout,
+    root: input.cwd,
+    topLevel: input.topLevel,
+  });
+  const sync = {
+    branch: parsed.branch,
+    hasUpstream: parsed.hasUpstream,
+    ahead: parsed.ahead,
+    behind: parsed.behind,
+  };
+  const limited = applyGitStatusLimit(parsed, input.options.statusLimit ?? 0);
+  const result = limited.result;
+  let branches: string[] = [];
+  let currentBranch = parsed.branch;
+  if (input.includeBranches) {
+    const list = await runGit(input.topLevel, ['-c', 'color.ui=false', 'branch', '--list', '--sort=-committerdate']);
+    if (list.ok) {
+      const parsedBranches = parseBranchList(list.stdout);
+      branches = parsedBranches.branches;
+      currentBranch = parsedBranches.current || parsed.branch;
+    }
+  }
+  // info 进行中操作状态：直接读 git 目录标记文件，不再起 rev-parse 子进程
+  const repoState = input.gitDir ? await detectOperationState(input.gitDir) : 'none';
+  return {
+    ok: true,
+    aggregated: true,
+    isRepo: true,
+    branch: parsed.branch,
+    sync,
+    branches,
+    currentBranch,
+    repoState,
+    entries: result.entries,
+    stagedRels: result.stagedRels,
+    unstagedRels: result.unstagedRels,
+    untrackedRels: result.untrackedRels,
+    conflictRels: result.conflictRels,
+    ...(limited.truncated ? { truncated: true, truncatedCount: limited.truncatedCount } : {}),
   };
 }
 
@@ -605,6 +734,23 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       return collectGitStatus(probe.cwd, request.options);
     }
 
+    // info 聚合状态：一次除变更外同时取分支/上游/领先落后与进行中操作状态（旧 git:status 保留回退）
+    case 'git:statusAggregate': {
+      const request = parseGitStatusArgs(args);
+      const includeBranches = argAt(args, 2) !== false;
+      const probe = await resolveAndProbeGitRoot(root, request.rootKey, winFolders);
+      if (!probe.ok) {
+        return { ...probe.resp, aggregated: true };
+      }
+      return collectGitStatusAggregate({
+        cwd: probe.cwd,
+        topLevel: probe.topLevel,
+        gitDir: probe.gitDir,
+        options: request.options,
+        includeBranches,
+      });
+    }
+
     // info 参考项目只读状态探测（文件树徽标数据源；无任何写操作/分支操作入口）
     case 'git:statusForRoot': {
       const rootKey = asString(argAt(args, 0)).trim() || 'main';
@@ -648,8 +794,8 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       return { ok: true, branches: parsed.branches, current };
     }
 
-    // info 批量 diff 预览：一次全量 diff 内存切分（避免逐文件起 git 进程）；
-    // info 全量 diff 中无对应块的路径（untracked 等）返回空预览（避免 N 次回退子进程阻塞大仓库）
+    // info 批量 diff 预览：按请求路径 scoped（pathspec）拉取，仅解析目标文件的 diff，
+    // info 不再为每批请求跑全仓 diff；无对应 hunk 的路径（untracked 等）返回空预览
     case 'git:diffPreviews': {
       const probe = await resolveAndProbeGitRoot(root, asString(argAt(args, 1)), winFolders);
       if (!probe.ok) {
@@ -662,41 +808,45 @@ export default async function (props: Props): Promise<IdeGitRpcResp> {
       if (paths.length === 0) {
         return { ok: true, previews };
       }
-      const fullDiff = await runGit(probe.topLevel, [
-        'diff',
-        'HEAD',
-        '--no-ext-diff',
-        '--unified=3',
-      ]);
-      const split = fullDiff.ok ? splitUnifiedDiff(fullDiff.stdout) : {};
+      // info 仓库相对路径 → 该路径对应的全部工作区相对路径（重命名等可能多对一）
+      const repoRelToWsRels = new Map<string, string[]>();
+      const repoTargets: string[] = [];
       for (const wsRel of paths) {
-        const repoRel = wsRelToRepoRel(wsRel, probe.cwd, probe.topLevel);
-        const chunk = repoRel ? split[repoRel] : undefined;
-        if (chunk && isBinaryDiffChunk(chunk)) {
-          previews[wsRel] = {
-            diff: 'Binary file not shown.',
-            isBinary: true,
-            additions: 0,
-            deletions: 0,
-          };
+        const repoRel = resolveSafeRepoRel(wsRel, probe.cwd, probe.topLevel);
+        if (!repoRel) {
+          // info 不安全/越界路径直接空预览，绝不进入 pathspec
+          previews[wsRel] = emptyDiffPreview(false);
           continue;
         }
-        if (chunk && chunk.trim().length > 0) {
-          const isBinary = chunk.slice(0, 8000).includes('\0');
-          const { additions, deletions } = countDiffLineStats(chunk);
-          previews[wsRel] = {
-            diff:
-              chunk.length > MAX_DIFF_CHARS
-                ? `${chunk.slice(0, MAX_DIFF_CHARS)}\n... (truncated)`
-                : chunk,
-            isBinary,
-            additions,
-            deletions,
-          };
-          continue;
+        const existing = repoRelToWsRels.get(repoRel);
+        if (existing) {
+          existing.push(wsRel);
+        } else {
+          repoRelToWsRels.set(repoRel, [wsRel]);
+          repoTargets.push(repoRel);
         }
-        // info 无对应 hunk 的路径（untracked/类型变更等）统一空预览
-        previews[wsRel] = { diff: '', isBinary: false, additions: 0, deletions: 0 };
+      }
+      if (repoTargets.length === 0) {
+        return { ok: true, previews };
+      }
+      for (const chunkRels of chunkRepoRels(repoTargets)) {
+        // info pathspec 限定本次 diff 只覆盖本批路径，避免全仓 diff 的重复解析；
+        // info 以 literal 魔法规避 `[id]` 等文件名字符被当成通配符误匹配
+        const scopedDiff = await runGit(probe.topLevel, [
+          'diff',
+          'HEAD',
+          '--no-ext-diff',
+          '--unified=3',
+          '--',
+          ...chunkRels.map((repoRel) => `:(literal)${repoRel}`),
+        ]);
+        const split = scopedDiff.ok ? splitUnifiedDiff(scopedDiff.stdout) : {};
+        for (const repoRel of chunkRels) {
+          const preview = buildPreviewFromChunk(split[repoRel]);
+          for (const wsRel of repoRelToWsRels.get(repoRel) ?? []) {
+            previews[wsRel] = preview;
+          }
+        }
       }
       return { ok: true, previews };
     }

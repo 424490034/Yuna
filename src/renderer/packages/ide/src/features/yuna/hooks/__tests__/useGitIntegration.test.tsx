@@ -47,6 +47,36 @@ function buildShell(statusResult: ReturnType<typeof statusResponse>) {
 	return { invoke, shell };
 }
 
+/** 构造聚合通道 shell 桩（返回瘦身 entries，由渲染层派生视图） */
+function buildAggregateShell() {
+	const invoke = jest.fn(async (channel: string) => {
+		if (channel === 'git:statusAggregate') {
+			return {
+				ok: true,
+				aggregated: true,
+				isRepo: true,
+				branch: 'main',
+				currentBranch: 'main',
+				sync: { branch: 'main', hasUpstream: true, ahead: 3, behind: 1 },
+				branches: ['main', 'dev'],
+				repoState: 'none',
+				entries: [
+					{ rel: 'a.ts', xy: ' M', label: 'M', staged: false, unstaged: true, untracked: false },
+					{ rel: 'b.ts', xy: '??', label: 'U', staged: false, unstaged: true, untracked: true },
+				],
+				stagedRels: [],
+				unstagedRels: ['a.ts'],
+				untrackedRels: ['b.ts'],
+				conflictRels: [],
+			};
+		}
+		// info 聚合通道命中后不应再触达旧接口；返回标记以便断言
+		return { ok: false, error: `unexpected:${channel}` };
+	});
+	const shell = { invoke } as unknown as NonNullable<Window['yunaShell']>;
+	return { invoke, shell };
+}
+
 beforeEach(() => {
 	// 每个用例先恢复默认偏好，避免模块级共享状态互相污染
 	const reset = renderHook(() => useScmViewPrefs(), { wrapper });
@@ -106,5 +136,92 @@ describe('useGitIntegration git:status 选项', () => {
 
 		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
 		expect(result.current.gitActionError).toBeNull();
+	});
+});
+
+describe('useGitIntegration 聚合通道', () => {
+	it('优先走 git:statusAggregate 并由 entries 派生视图，不再调用旧接口', async () => {
+		const { invoke, shell } = buildAggregateShell();
+		const { result } = renderHook(() => useGitIntegration(shell, '/workspace'), { wrapper });
+
+		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
+		expect(invoke).toHaveBeenCalledWith(
+			'git:statusAggregate',
+			{ untrackedChanges: 'mixed', statusLimit: 10000, similarityThreshold: 50 },
+			'main'
+		);
+		expect(invoke).not.toHaveBeenCalledWith('git:status', expect.anything(), expect.anything());
+		expect(result.current.gitPathStatus).toEqual({
+			'a.ts': { xy: ' M', label: 'M' },
+			'b.ts': { xy: '??', label: 'U' },
+		});
+		expect(result.current.gitLines).toEqual([' M a.ts', '?? b.ts']);
+		expect(result.current.gitChangedPaths).toEqual(['a.ts', 'b.ts']);
+		expect(result.current.gitStagedRels).toEqual([]);
+		expect(result.current.gitUnstagedRels).toEqual(['a.ts']);
+		expect(result.current.gitUntrackedRels).toEqual(['b.ts']);
+		expect(result.current.gitSync).toEqual({ branch: 'main', hasUpstream: true, ahead: 3, behind: 1 });
+		expect(result.current.gitBranchList).toEqual(['main', 'dev']);
+		expect(result.current.gitBranch).toBe('main');
+	});
+
+	it('自动预取只请求有界前缀，避免大仓库海量 diff 请求', async () => {
+		const entries = Array.from({ length: 300 }, (_, i) => ({
+			rel: `f${i}.ts`,
+			xy: ' M',
+			label: 'M',
+			staged: false,
+			unstaged: true,
+			untracked: false,
+		}));
+		const invoke = jest.fn(async (channel: string, ...rest: unknown[]) => {
+			if (channel === 'git:statusAggregate') {
+				return {
+					ok: true,
+					aggregated: true,
+					isRepo: true,
+					branch: 'main',
+					currentBranch: 'main',
+					sync: { branch: 'main', hasUpstream: true, ahead: 0, behind: 0 },
+					branches: ['main'],
+					repoState: 'none',
+					entries,
+					stagedRels: [],
+					unstagedRels: entries.map((e) => e.rel),
+					untrackedRels: [],
+					conflictRels: [],
+				};
+			}
+			if (channel === 'git:diffPreviews') {
+				return { ok: true, previews: {} };
+			}
+			void rest;
+			return { ok: false };
+		});
+		const shell = { invoke } as unknown as NonNullable<Window['yunaShell']>;
+		const { result } = renderHook(() => useGitIntegration(shell, '/workspace'), { wrapper });
+		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
+
+		await act(async () => {
+			await result.current.loadGitDiffPreviews();
+		});
+
+		const diffCalls = invoke.mock.calls.filter((call) => call[0] === 'git:diffPreviews');
+		const requested = diffCalls.reduce((sum, call) => {
+			const paths = call[1];
+			return sum + (Array.isArray(paths) ? paths.length : 0);
+		}, 0);
+		expect(requested).toBe(200);
+		expect(diffCalls.every((call) => Array.isArray(call[1]) && call[1].length <= 24)).toBe(true);
+	});
+
+	it('聚合通道缺失（旧主进程/测试桩）时回退到旧三接口', async () => {
+		const { invoke, shell } = buildShell(statusResponse(false));
+		const { result } = renderHook(() => useGitIntegration(shell, '/workspace'), { wrapper });
+
+		await waitFor(() => expect(result.current.gitStatusOk).toBe(true));
+		expect(invoke).toHaveBeenCalledWith('git:status', expect.anything(), 'main');
+		expect(invoke).toHaveBeenCalledWith('git:listBranches');
+		expect(invoke).toHaveBeenCalledWith('git:syncStatus');
 	});
 });
