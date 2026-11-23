@@ -3,7 +3,9 @@ import {
 	Fragment,
 	createContext,
 	isValidElement,
+	lazy,
 	memo,
+	Suspense,
 	useCallback,
 	useContext,
 	useMemo,
@@ -30,11 +32,17 @@ import { WidgetStreamingBlock } from './WidgetStreamingBlock';
 import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlockUtils';
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
-import { AgentResultCard } from './AgentResultCard';
 import { AgentToolCard } from './AgentToolCard';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
+// info 工具结果结果卡懒加载：其内部链路含 monaco colorize（agentResultMonaco → extHostBoot →
+// info extHostRuntime → monaco 全家桶），静态导入会把整个重包闭包带进轻量窗口的动态导入
+// info 预取表（__vite__mapDeps 在调用瞬间预取全部下标，等于实际下载）。卡片仅在会话含
+// info 工具调用结果时才渲染，懒加载不改变主入口功能，仅让桌宠等轻量窗口详情首帧不再连带重包
+const AgentResultCard = lazy(() =>
+	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
+);
 import {
 	buildStreamingToolSegments,
 	fileEditChangeKey,
@@ -485,15 +493,17 @@ function ActivityLine({
 						<pre className="ref-agent-activity-detail">{seg.detail}</pre>
 					) : null}
 					{hasResultCard ? (
-						<AgentResultCard
-							lines={seg.resultLines!}
-							kind={seg.resultKind!}
-							readSourcePath={seg.agentReadLink?.path}
-							onOpenFile={onOpenAgentFile}
-							animateLineReveal={showAgentWorking}
-							forceExpanded
-							hideToggleChrome
-						/>
+						<Suspense fallback={null}>
+							<AgentResultCard
+								lines={seg.resultLines!}
+								kind={seg.resultKind!}
+								readSourcePath={seg.agentReadLink?.path}
+								onOpenFile={onOpenAgentFile}
+								animateLineReveal={showAgentWorking}
+								forceExpanded
+								hideToggleChrome
+							/>
+						</Suspense>
 					) : null}
 				</AnimatedHeightReveal>
 			) : null}

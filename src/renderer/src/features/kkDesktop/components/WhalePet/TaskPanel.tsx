@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { I18nProvider } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import { I18nProvider } from '../../../../../packages/ide/src/features/yuna/i18n/I18nContext';
 import { usePetDesktopFocusThread } from '../../../../apis/ai/petDesktop';
 import { Theme } from '../../../../consts/theme';
 import { FontSize } from '../../../../styles/FontSize';
@@ -9,7 +9,11 @@ import { Radius } from '../../../../styles/Radius';
 import { YunaScope } from '../../../ai/yunaScope/YunaScope';
 import { usePetTasks } from './hooks/usePetTasks';
 import { TaskList } from './TaskList';
-import { TaskDetail } from './TaskDetail';
+
+/** 详情列懒加载：详情含 markdown 渲染链路，仅在任务面板真正打开后才拉取 */
+const TaskDetail = lazy(() =>
+  import('./TaskDetail').then((mod) => ({ default: mod.TaskDetail })),
+);
 
 /** 面板尺寸（与主进程 PET_TASKS_PANEL 保持一致） */
 const PANEL_WIDTH = 880;
@@ -193,19 +197,21 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({ x, y, onClose }) => {
             selectedThreadId={tasks.selectedThreadId}
             onSelect={tasks.selectThread}
           />
-          <TaskDetail
-            key={tasks.selectedThreadId ?? 'empty'}
-            thread={tasks.selectedThread}
-            messages={tasks.messages}
-            loading={tasks.messagesLoading}
-            error={tasks.messagesError}
-            aborting={tasks.abortingThreadId !== null}
-            abortError={tasks.abortError}
-            opening={opening}
-            onOpenIde={handleOpenIde}
-            onAbort={tasks.abortThread}
-            onClearAbortError={tasks.clearAbortError}
-          />
+          <Suspense fallback={null}>
+            <TaskDetail
+              key={tasks.selectedThreadId ?? 'empty'}
+              thread={tasks.selectedThread}
+              messages={tasks.messages}
+              loading={tasks.messagesLoading}
+              error={tasks.messagesError}
+              aborting={tasks.abortingThreadId !== null}
+              abortError={tasks.abortError}
+              opening={opening}
+              onOpenIde={handleOpenIde}
+              onAbort={tasks.abortThread}
+              onClearAbortError={tasks.clearAbortError}
+            />
+          </Suspense>
         </PanelBody>
         </PanelShell>
       </I18nProvider>

@@ -12,7 +12,9 @@
  * - 用户手动点击 toggle 后：不再自动覆盖，尊重用户选择。
  */
 import {
+	lazy,
 	memo,
+	Suspense,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -22,7 +24,11 @@ import {
 } from 'react';
 import type { ActivityGroupSegment, ActivitySegment } from '../../utils/agentChatSegments';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
-import { AgentResultCard } from './AgentResultCard';
+// info 工具结果卡懒加载（与 ChatMarkdown 同因）：静态导入会把 agentResultMonaco →
+// info extHostBoot → monaco 重包闭包带进轻量窗口的动态导入预取表
+const AgentResultCard = lazy(() =>
+	import('./AgentResultCard').then((mod) => ({ default: mod.AgentResultCard })),
+);
 
 type DisplayState = 'collapsed' | 'preview' | 'expanded';
 
@@ -266,15 +272,17 @@ function ActivityRow({
 						<pre className="ref-agent-activity-detail">{item.detail}</pre>
 					) : null}
 						{hasResultCard ? (
-						<AgentResultCard
-							lines={resultLines}
-							kind={resultKind}
-							readSourcePath={item.agentReadLink?.path}
-							onOpenFile={onOpenFile}
-							animateLineReveal={animateLineReveal}
-							forceExpanded
-							hideToggleChrome
-						/>
+						<Suspense fallback={null}>
+							<AgentResultCard
+								lines={resultLines}
+								kind={resultKind}
+								readSourcePath={item.agentReadLink?.path}
+								onOpenFile={onOpenFile}
+								animateLineReveal={animateLineReveal}
+								forceExpanded
+								hideToggleChrome
+							/>
+						</Suspense>
 					) : null}
 					</div>
 				</AnimatedHeightReveal>

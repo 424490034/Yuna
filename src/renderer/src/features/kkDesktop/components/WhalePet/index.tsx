@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { PetStage } from './PetStage';
 import { PetBubble } from './PetBubble';
@@ -18,9 +18,13 @@ import { useWorkOutputBubble } from './hooks/useWorkOutputBubble';
 import { useFocusThread } from './hooks/useFocusThread';
 import type { UsageReportPayload } from './hooks/useIdeWorkEvents';
 import { UsageBoard } from './UsageBoard';
-import { TaskPanel } from './TaskPanel';
-import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { OrbPet } from '../OrbPet';
+
+/** 任务面板懒加载：含 markdown 渲染链路，仅在首次打开任务列表时才拉取 */
+const TaskPanel = lazy(() =>
+  import('./TaskPanel').then((mod) => ({ default: mod.TaskPanel })),
+);
+import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
@@ -599,7 +603,9 @@ export const WhalePet: React.FC = () => {
       )}
       {/* 🗂 任务列表弹层（跨工作区会话 + 只读详情 + 打开 ide / 终止会话） */}
       {tasksOpen && panelLayout && (
-        <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
+        <Suspense fallback={null}>
+          <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
+        </Suspense>
       )}
       {/* 🐳 鲸鱼娘本体（orb 形态不渲染） */}
       {!isOrb && (

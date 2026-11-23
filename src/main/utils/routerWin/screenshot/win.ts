@@ -22,10 +22,22 @@ import { IpcMainKey } from '../../../consts';
 import { captureScreen } from '../../native/capture';
 
 let shotScreenWin: BrowserWindow | null = null;
-// 兼容旧逻辑的最近一次截图数据（单显示器用）
-// 多显示器模式：不使用单显示器最近截图缓存
-// 新增：多显示器窗口池
+// 多显示器窗口池（按需创建，截图结束后销毁）
 const shotWindows = new Map<number, BrowserWindow>();
+
+// info 每窗口待投递截图载荷（按 webContents.id 索引）：
+// info 按需建窗时渲染层可能尚未完成挂载，先暂存，收到渲染层就绪上报后补投，避免首帧丢失
+const pendingPayloads = new Map<
+  number,
+  { img: string; displayId: number }
+>();
+
+// info 渲染层就绪后补投当前截图载荷（幂等：载荷只保留最近一次）
+ipcMain.on(IpcMainKey.ShotScreenRendererReady, (event) => {
+  const payload = pendingPayloads.get(event.sender.id);
+  if (!payload) return;
+  event.sender.send(IpcMainKey.ShotScreenShowWin, payload);
+});
 
 function createHiddenWindowForDisplay(
   display: Electron.Display,
@@ -51,28 +63,32 @@ function createHiddenWindowForDisplay(
     webPreferences: {
       webSecurity: false,
       devTools: true,
-      nodeIntegration: true,
-      nodeIntegrationInWorker: true,
+      // info 截图页仅通过 preload 桥接与 nodeServer 通信，关闭渲染层 Node 集成以降低每窗口内存
+      nodeIntegration: false,
+      nodeIntegrationInWorker: false,
       contextIsolation: true,
-      webviewTag: true,
+      // info preload 依赖 node 内置模块（electron-store/fs 等），沙箱会禁用其 require 能力，
+      // info 故须显式关闭沙箱，否则 window.electron 桥接缺失、截图载荷无法送达渲染层
+      sandbox: false,
+      webviewTag: false,
       preload: PreloadPath,
     },
   });
 
   // 绑定到对应显示器区域
   win.setBounds(display.bounds);
-  win.loadURL(ScreenshotsPath);
-
-  win.once('ready-to-show', () => {
-    // 初始状态：不可见、不可操作、非置顶
-    try {
-      win.setIgnoreMouseEvents(true);
-      win.setOpacity(0);
-      win.setAlwaysOnTop(false);
-    } catch {
-      void 0;
-    }
-  });
+  // info 初始态在此直接写入：ready-to-show 可能晚于首次 show()，若在那时重置会把已打开的截图窗
+  // info 重新置为透明/置底/不可交互（首次呼出瞬间不可见），故不依赖 ready-to-show 初始化
+  try {
+    win.setIgnoreMouseEvents(true);
+    win.setOpacity(0);
+    win.setAlwaysOnTop(false);
+  } catch {
+    void 0;
+  }
+  // info 页面加载完成前即调用 loadURL 返回的 Promise，供调用方等待首帧；此处不 await，
+  // info 渲染层挂载后就绪上报由 ShotScreenRendererReady 补偿首帧推送
+  void win.loadURL(ScreenshotsPath);
 
   // 显示/隐藏时，控制可聚焦性以避免抢焦点
   win.on('show', () => {
@@ -106,49 +122,45 @@ function resetWindowToInitial(win: BrowserWindow) {
   win.hide();
 }
 
-function syncShotWindows() {
-  const displays = screen.getAllDisplays();
-  const liveIds = new Set(displays.map((d) => d.id));
-
-  // 移除已不存在的显示器窗口
-  for (const [id, w] of shotWindows.entries()) {
-    if (!liveIds.has(id)) {
-      if (!w.isDestroyed()) w.destroy();
-      shotWindows.delete(id);
+// info 销毁全部截图窗口并清理载荷缓存（按需创建策略：截图结束后不保留窗口）
+function destroyAllShotWindows() {
+  for (const [, w] of shotWindows.entries()) {
+    if (w && !w.isDestroyed()) {
+      w.destroy();
     }
   }
+  shotWindows.clear();
+  pendingPayloads.clear();
+  shotScreenWin = null;
+}
 
-  // 为当前显示器创建或更新窗口
-  for (const d of displays) {
-    const existing = shotWindows.get(d.id);
-    if (!existing || existing.isDestroyed()) {
-      const win = createHiddenWindowForDisplay(d);
-      shotWindows.set(d.id, win);
-    } else {
-      existing.setBounds(d.bounds);
-    }
+// info 按需为指定显示器创建截图窗口（已存在则复用）
+function ensureShotWindow(display: Electron.Display): BrowserWindow {
+  let win = shotWindows.get(display.id);
+  if (!win || win.isDestroyed()) {
+    win = createHiddenWindowForDisplay(display);
+    shotWindows.set(display.id, win);
   }
+  win.setBounds(display.bounds);
+  return win;
 }
 
 function initShotScreen() {
-  if (app.isReady()) {
-    syncShotWindows();
-  } else {
-    app.once('ready', () => {
-      syncShotWindows();
-    });
-  }
+  // info 按需创建策略：启动时不预建任何截图窗口，仅在快捷键/托盘触发时建窗
 
-  // 监听显示器变化
-  screen.on('display-added', (_event, newDisplay) => {
-    const win = createHiddenWindowForDisplay(newDisplay);
-    shotWindows.set(newDisplay.id, win);
+  // 监听显示器变化：仅同步已存在窗口的边界，不为新显示器预建窗口
+  screen.on('display-added', () => {
+    // info 已打开截图时为新显示器补建窗口并推送对应截图
+    if (shotWindows.size === 0) return;
+    void openShotScreenWin();
   });
 
   screen.on('display-removed', (_event, oldDisplay) => {
     const win = shotWindows.get(oldDisplay.id);
     if (win && !win.isDestroyed()) win.destroy();
     shotWindows.delete(oldDisplay.id);
+    // info 同步清理该窗口的待投递载荷，避免显示器插拔后缓存无限累积
+    if (win) pendingPayloads.delete(win.webContents.id);
   });
 
   screen.on('display-metrics-changed', (_event, display) => {
@@ -173,49 +185,36 @@ function initShotScreen() {
 
 // ... existing code ...
 function createShotScreenWin(): BrowserWindow {
-  // 兼容旧接口：在主显示器上创建一个隐藏窗口并纳入池
+  // 兼容旧接口：在主显示器上创建一个截图窗口并纳入池
   const primary = screen.getPrimaryDisplay();
-  const win = createHiddenWindowForDisplay(primary);
-  shotWindows.set(primary.id, win);
+  const win = ensureShotWindow(primary);
   shotScreenWin = win;
   return win;
 }
 
-// 关闭截图窗口（改为：还原初始不可见不可操作，不销毁）
+// 关闭截图窗口：销毁全部窗口释放渲染进程资源（下次呼出时按需重建）
 function closeShotScreenWin() {
-  if (!shotScreenWin || shotScreenWin.isDestroyed()) {
-    shotScreenWin = null;
-    return;
-  }
-  // 还原所有截图窗口
-  for (const [, w] of shotWindows.entries()) {
-    if (w && !w.isDestroyed()) {
-      resetWindowToInitial(w);
-    }
-  }
-  shotScreenWin = null;
+  destroyAllShotWindows();
 }
 
 // 打开所有显示器的截图窗口（多显示器可自由切换）
 async function openShotScreenWin() {
   const displays = screen.getAllDisplays();
   const shots: Array<{ display: Electron.Display; img: string | null }> = [];
-  for (const d of displays) {
-    try {
-      const data = await getShotScreenImg(d.id);
-      shots.push({ display: d, img: data?.img ?? null });
-    } catch {
-      shots.push({ display: d, img: null });
-    }
-  }
+  // info 先并发抓屏，再建窗，缩短窗口空等的观测时间
+  await Promise.all(
+    displays.map(async (d) => {
+      try {
+        const data = await getShotScreenImg(d.id);
+        shots.push({ display: d, img: data?.img ?? null });
+      } catch {
+        shots.push({ display: d, img: null });
+      }
+    }),
+  );
 
   for (const d of displays) {
-    let win = shotWindows.get(d.id);
-    if (!win || win.isDestroyed()) {
-      win = createHiddenWindowForDisplay(d);
-      shotWindows.set(d.id, win);
-    }
-    win.setBounds(d.bounds);
+    const win = ensureShotWindow(d);
     try {
       win.setIgnoreMouseEvents(false);
       win.setAlwaysOnTop(true, 'screen-saver');
@@ -225,10 +224,13 @@ async function openShotScreenWin() {
       void 0;
     }
     const shot = shots.find((s) => s.display.id === d.id);
-    const payload = shot?.img
-      ? { img: shot.img, displayId: d.id }
-      : { img: '', displayId: d.id };
-    win.webContents.send(IpcMainKey.ShotScreenShowWin, payload);
+    const payload = { img: shot?.img ?? '', displayId: d.id };
+    // info 载荷先入待投递缓存：窗口刚创建时渲染层可能未挂载，
+    // info 由 ShotScreenRendererReady 上报后补投；已挂载窗口则直接投递
+    pendingPayloads.set(win.webContents.id, payload);
+    if (!win.webContents.isLoading()) {
+      win.webContents.send(IpcMainKey.ShotScreenShowWin, payload);
+    }
     win.show();
     shotScreenWin = win;
   }

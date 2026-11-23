@@ -1,11 +1,18 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { ChatMarkdown, type ChatMessage } from '../../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ChatMessage } from '../../../../../packages/ide/src/features/yuna/types/threadTypes';
 import type { PetTaskSelectedThread } from './hooks/usePetTasks';
 import { FontSize } from '../../../../styles/FontSize';
 import { FontWeight } from '../../../../styles/FontWeight';
 import { Radius } from '../../../../styles/Radius';
 import { formatRunningDuration } from './utils/taskTime';
+
+/** 消息渲染器懒加载：仅在详情出现助手消息时才拉取 markdown 链路，避免桌宠入口静态闭包 */
+const ChatMarkdown = lazy(() =>
+  import('../../../../../packages/ide/src/features/yuna/components/panel/ChatMarkdown').then(
+    (mod) => ({ default: mod.ChatMarkdown }),
+  ),
+);
 
 /** 详情列（右栏，撑满剩余宽度） */
 const DetailShell = styled.div`
@@ -368,7 +375,9 @@ export const TaskDetail: React.FC<TaskDetailProps> = ({
               </UserRow>
             ) : (
               <AssistantBlock key={message.id ?? `assistant-${index}`}>
-                <ChatMarkdown content={message.text} />
+                <Suspense fallback={<Hint>加载渲染器…</Hint>}>
+                  <ChatMarkdown content={message.text} />
+                </Suspense>
               </AssistantBlock>
             ),
           )}

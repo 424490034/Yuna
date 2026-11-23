@@ -102,9 +102,19 @@ export type StoreApi = {
   store: (StoreStorageKey | string)[];
 } & Store;
 
-const store = new Store<Record<StoreStorageKey, unknown>>({
-  projectName: 'Yuna',
-} as Options<Record<StoreStorageKey, unknown>>) as unknown as StoreApi;
+// info electron-store 惰性单例：每个渲染窗口都会执行 preload，顶层构造会为每个窗口
+// info 解析一次配置 JSON；改为首次访问时构造，未使用 store 的窗口（截图/录屏等）零开销
+let storeInstance: StoreApi | null = null;
+
+// info 获取 store 单例（同步，首次调用时构造）
+function getStore(): StoreApi {
+  if (!storeInstance) {
+    storeInstance = new Store<Record<StoreStorageKey, unknown>>({
+      projectName: 'Yuna',
+    } as Options<Record<StoreStorageKey, unknown>>) as unknown as StoreApi;
+  }
+  return storeInstance;
+}
 
 // info 扩展宿主 Stage 1 spike：MessagePort 由 preload 代持。
 // info MessagePort 为 transferable 对象，无法经 contextBridge 交给页面世界，
@@ -359,11 +369,11 @@ contextBridge.exposeInMainWorld('electron', {
   // remote,
   store: {
     set: <T>(key: StoreStorageKey, data: T) => {
-      store.set(key, data);
+      getStore().set(key, data);
     },
-    get: (key: StoreStorageKey) => store.get(key),
-    delete: (key: StoreStorageKey) => store.delete(key),
-    has: (key: StoreStorageKey) => store.has(key),
+    get: (key: StoreStorageKey) => getStore().get(key),
+    delete: (key: StoreStorageKey) => getStore().delete(key),
+    has: (key: StoreStorageKey) => getStore().has(key),
   },
   desktopApp: {
     openRecycleBin,

@@ -650,6 +650,11 @@ export default defineConfig({
       },
       input: {
         index: resolve(__dirname, 'src/renderer/index.html'),
+        // info 辅助窗口独立轻量入口：各自只装配所需模块，不加载主应用入口（monaco/shiki/antd-x 等）
+        wallpaper: resolve(__dirname, 'src/renderer/wallpaper.html'),
+        screenshots: resolve(__dirname, 'src/renderer/screenshots.html'),
+        kkDesktop: resolve(__dirname, 'src/renderer/kk-desktop.html'),
+        recorderFull: resolve(__dirname, 'src/renderer/recorder-full.html'),
         dlnaRemote: resolve(__dirname, 'src/renderer/dlna-remote.html'),
         fileBrowser: resolve(__dirname, 'src/renderer/file-browser.html'),
         manage: resolve(__dirname, 'src/renderer/manage.html'),
@@ -659,39 +664,52 @@ export default defineConfig({
         entryFileNames: '[name].js',
         chunkFileNames: 'chunks/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
-        // info Async 迁移重依赖分包，避免 ide 入口产物过大
-        // info 注意：rolldown（rolldown-vite/Vite 8）仅支持函数形式的 manualChunks，
-        // info 等价改写原对象配置：monaco/xterm/markdown/charts/shiki 五个独立分包
-        manualChunks(id: string): string | undefined {
-          // monaco 编辑器及其 React 封装
-          if (id.includes('monaco-editor')) return 'monaco';
-          // xterm 终端核心与全部插件
-          if (id.includes('@xterm')) return 'xterm';
-          // shiki 代码高亮核心与语言/主题包
-          if (id.includes('shiki') || id.includes('@shikijs')) return 'shiki';
-          // markdown 渲染链路（react-markdown 及 unified 生态）
-          if (
-            id.includes('react-markdown') ||
-            id.includes('remark-') ||
-            id.includes('rehype-') ||
-            id.includes('micromark') ||
-            id.includes('mdast-') ||
-            id.includes('hast') ||
-            id.includes('unist') ||
-            id.includes('vfile') ||
-            id.includes('unified')
-          ) {
-            return 'markdown';
-          }
-          // 图表依赖（recharts 及其 d3 底层）
-          if (
-            id.includes('recharts') ||
-            id.includes('victory-vendor') ||
-            id.includes('d3-')
-          ) {
-            return 'charts';
-          }
-          return undefined;
+        // info 重依赖分包，避免 ide 入口产物过大。
+        // info 注意：vite/rolldown 的 codeSplitting 分组默认会把每个分组的传递依赖一并吞并
+        // info （includeDependenciesRecursively 默认 true），导致 monaco 分组连带 React 等共享库；
+        // info 轻量入口（截图/桌宠/壁纸）为了取用共享库就会静态加载整个 monaco 重包，故显式关闭递归。
+        // info 预载辅助函数（__vitePreload）同理必须单独成块，否则动态导入的轻量窗口会连带重包。
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              name: 'vite-preload',
+              test: /vite[\\/]preload-helper/,
+              priority: 100,
+            },
+            {
+              name: 'vite-preload-polyfill',
+              test: /vite[\\/]modulepreload-polyfill/,
+              priority: 100,
+            },
+            // monaco 编辑器及其 React 封装
+            { name: 'monaco', test: /monaco-editor/, priority: 10 },
+            // xterm 终端核心与全部插件
+            { name: 'xterm', test: /@xterm/, priority: 10 },
+            // shiki 代码高亮核心与语言/主题包
+            { name: 'shiki', test: /(shiki|@shikijs)/, priority: 10 },
+            // markdown 渲染链路（react-markdown 及 unified 生态）
+            // info 组内正则必须覆盖全部直接依赖：includeDependenciesRecursively: false 时
+            // info 组内模块的未命中依赖会留在主 App chunk，形成 markdown→App 静态边，
+            // info 轻量窗口动态加载聊天面板时预取表将连带整个主 App chunk（6.6MB 重包）
+            // info 漏网包实例：rehype-katex 在组内但 katex 留 App；hast-util-raw 在组内但
+            // info parse5 留 App；micromark-extension-gfm-autolink-literal 在组内但
+            // info get-east-asian-width 留 App；hast-util-to-jsx-runtime 在组内但 web-namespaces 留 App
+            {
+              name: 'markdown',
+              // info bail/ccount/unified/hast 需路径边界限定：纯词会误伤项目源码
+              // info （ccount 命中 account、unified 命中 unifiedStreamSender 等 IDE 模块，
+              // info 这些模块引 monaco/设置链，会把重包边带回 markdown 组）
+              test: /(react-markdown|remark-|rehype-|micromark|mdast-|[/.]hast[/.@-]|hastscript|unist|vfile|[/.]unified[/.@]|decode\.entities|[/.]entities[/.@]|numeric-character-reference|character-entitie|character-reference|parse-entities|is-decimal|is-hexadecimal|is-alphabetical|is-alphanumerical|parse5|katex|get-east-asian-width|web-namespaces|property-information|space-separated-tokens|comma-separated-tokens|style-to-js|style-to-object|inline-style-parser|html-url-attributes|zwitch|trim-lines|[/.]bail[/.@]|[/.]ccount[/.@]|devlop|is-plain-obj|remend|longest-streak|trough|escape-string-regexp|markdown-table|estree-|decamelize|react-dom[/-]server|pretext|structured-clone|@ungap|deepmerge|[/.]extend[/.@])/,
+              priority: 10,
+            },
+            // 图表依赖（recharts 及其 d3 底层）
+            {
+              name: 'charts',
+              test: /(recharts|victory-vendor|d3-)/,
+              priority: 10,
+            },
+          ],
         },
       },
     },

@@ -16,8 +16,9 @@ if (!rawArg) {
 // info @前缀从文件读表达式（规避 shell 转义链路），支持 --arg 追加参数透传
 const expr = rawArg.startsWith('@') ? readFileSync(rawArg.slice(1), 'utf8') : rawArg;
 
-// info Inspector ws endpoint 每次 /json/list 动态获取
-const list = await fetch('http://127.0.0.1:9230/json/list').then((r) => r.json());
+// info Inspector ws endpoint 每次 /json/list 动态获取（端口可经 YUNA_DEBUG_INSPECT_PORT 覆盖）
+const INSPECT_PORT = process.env.YUNA_DEBUG_INSPECT_PORT || '9230';
+const list = await fetch(`http://127.0.0.1:${INSPECT_PORT}/json/list`).then((r) => r.json());
 const target = list.find((t) => t.type === 'node');
 if (!target?.webSocketDebuggerUrl) {
   console.error(JSON.stringify({ error: 'Inspector node target 不存在', list: list.map((t) => t.title) }));
