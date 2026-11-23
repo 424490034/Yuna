@@ -229,12 +229,9 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	}
 	_lap('settings state applied');
 
-	void refreshThreads().catch((err) => {
-		console.warn('[renderer-init] refreshThreads failed after settings load', err);
-	});
-
 	hideBootSplash();
 
+	/** 空闲期执行非关键水合，避免线程/Git/MCP 拉取阻塞首帧交互 */
 	const deferNonCritical = (fn: () => void) => {
 		if (typeof requestIdleCallback === 'function') {
 			requestIdleCallback(() => fn(), { timeout: 4000 });
@@ -244,6 +241,19 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 	};
 	deferNonCritical(() => {
 		void (async () => {
+			// info 线程列表属于非关键水合：失败不影响壳可用
+			try {
+				await refreshThreads();
+			} catch (err) {
+				console.warn('[renderer-init] refreshThreads failed after settings load', err);
+			}
+			// info Git 状态属于非关键水合：失败保持空状态
+			try {
+				await refreshGit();
+			} catch (err) {
+				console.warn('[renderer-init] refreshGit failed after settings load', err);
+			}
+			// info MCP 服务与状态属于非关键水合：失败保持空列表
 			try {
 				const [mcpSt, mcpStatusRes] = await Promise.all([
 					shell.invoke('mcp:getServers') as Promise<{ servers?: McpServerConfig[] } | undefined>,
@@ -257,7 +267,6 @@ export async function runDesktopShellInit(ctx: DesktopShellInitContext): Promise
 			}
 		})();
 	});
-	void refreshGit();
 	_lap('init complete');
 	} catch (e) {
 		hideBootSplash();
