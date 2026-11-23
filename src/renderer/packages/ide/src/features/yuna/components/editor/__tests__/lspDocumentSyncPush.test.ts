@@ -17,6 +17,7 @@ function createHarness() {
 		uri: { toString: () => 'file:///d:/ws/err.py' },
 		getLanguageId: () => 'python',
 		getValue: () => 'x = 1',
+		isDisposed: () => false,
 		onDidChangeContent: () => ({ dispose: () => undefined }),
 	};
 	const monaco = {

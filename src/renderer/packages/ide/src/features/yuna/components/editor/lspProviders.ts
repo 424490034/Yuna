@@ -8,6 +8,7 @@ import type * as Monaco from 'monaco-editor';
 import type { YunaShellAPI } from '../../types/yunaShell';
 import type { YunaFolder } from '../../utils/workspaceFolders';
 import { attachDocumentSync, detachDocumentSync, invokeGenericLsp, modelTargetOf } from './lspDocumentSync';
+import { LspRequestCoordinator, lspRequestKey } from './lspRequestCoordinator';
 
 /** provider 注册参数 */
 export interface LspProvidersOptions {
@@ -91,6 +92,9 @@ let registered: Monaco.IDisposable[] = [];
 /** 服务器命令执行动作 id（代码操作的命令型分支） */
 const EXECUTE_COMMAND_ID = 'yuna.lsp.executeCommand';
 
+/** 补全 / 悬停请求取消协调器（同 uri + 位置只保留最新结果） */
+const requestCoordinator = new LspRequestCoordinator();
+
 /** 命令执行动作是否已注册（Monaco 命令注册无句柄，进程内只需一次） */
 let commandRegistered = false;
 
@@ -151,44 +155,55 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 		if (!target) {
 			return null;
 		}
-		const resp = await invokeGenericLsp({
-			op: 'completion',
-			relPath: target.rel,
-			line: position.lineNumber,
-			character: position.column,
-			rootKey: target.rootKey,
-		});
-		const items = Array.isArray(resp?.items) ? (resp.items as CompletionItemDto[]) : [];
-		if (items.length === 0) {
-			return null;
-		}
-		const fallback: MonacoRangeDto = {
-			startLineNumber: position.lineNumber,
-			startColumn: position.column,
-			endLineNumber: position.lineNumber,
-			endColumn: position.column,
-		};
-		return {
-			// info 透传服务器的「结果不完整」声明：Monaco 会据此在用户继续输入时重新请求，
-			// info 否则超出单次窗口的成员（如 JDT LS 50 项之外的 substring）永远无法出现
-			incomplete: resp?.isIncomplete === true,
-			suggestions: items.map((item) => ({
-				label: item.label ?? '',
-				kind: item.kind ?? monaco.languages.CompletionItemKind.Text,
-				detail: item.detail,
-				documentation: item.documentation,
-				insertText: item.insertText ?? item.label ?? '',
-				insertTextRules: item.insertTextRules as Monaco.languages.CompletionItemInsertTextRule | undefined,
-				filterText: item.filterText,
-				sortText: item.sortText,
-				commitCharacters: item.commitCharacters,
-				range: toRange(item.textEdit?.range ?? fallback),
-				additionalTextEdits: item.additionalTextEdits?.map((edit) => ({
-					range: toRange(edit.range ?? fallback),
-					text: edit.newText ?? '',
+		const token = requestCoordinator.begin(
+			lspRequestKey(model.uri.toString(), 'completion', position.lineNumber, position.column)
+		);
+		try {
+			const resp = await invokeGenericLsp({
+				op: 'completion',
+				relPath: target.rel,
+				line: position.lineNumber,
+				character: position.column,
+				rootKey: target.rootKey,
+			});
+			// info 同一位置已有更新的补全请求：丢弃晚到的旧响应
+			if (!requestCoordinator.isLatest(token)) {
+				return null;
+			}
+			const items = Array.isArray(resp?.items) ? (resp.items as CompletionItemDto[]) : [];
+			if (items.length === 0) {
+				return null;
+			}
+			const fallback: MonacoRangeDto = {
+				startLineNumber: position.lineNumber,
+				startColumn: position.column,
+				endLineNumber: position.lineNumber,
+				endColumn: position.column,
+			};
+			return {
+				// info 透传服务器的「结果不完整」声明：Monaco 会据此在用户继续输入时重新请求，
+				// info 否则超出单次窗口的成员（如 JDT LS 50 项之外的 substring）永远无法出现
+				incomplete: resp?.isIncomplete === true,
+				suggestions: items.map((item) => ({
+					label: item.label ?? '',
+					kind: item.kind ?? monaco.languages.CompletionItemKind.Text,
+					detail: item.detail,
+					documentation: item.documentation,
+					insertText: item.insertText ?? item.label ?? '',
+					insertTextRules: item.insertTextRules as Monaco.languages.CompletionItemInsertTextRule | undefined,
+					filterText: item.filterText,
+					sortText: item.sortText,
+					commitCharacters: item.commitCharacters,
+					range: toRange(item.textEdit?.range ?? fallback),
+					additionalTextEdits: item.additionalTextEdits?.map((edit) => ({
+						range: toRange(edit.range ?? fallback),
+						text: edit.newText ?? '',
+					})),
 				})),
-			})),
-		};
+			};
+		} finally {
+			requestCoordinator.complete(token);
+		}
 	};
 
 	/** 查询位置类结果（定义 / 类型定义 / 实现 / 引用共用） */
@@ -234,18 +249,29 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 				if (!target) {
 					return null;
 				}
-				const resp = await invokeGenericLsp({
-					op: 'hover',
-					relPath: target.rel,
-					line: position.lineNumber,
-					character: position.column,
-					rootKey: target.rootKey,
-				});
-				const contents = resp?.contents;
-				if (typeof contents !== 'string' || contents.length === 0) {
-					return null;
+				const token = requestCoordinator.begin(
+					lspRequestKey(model.uri.toString(), 'hover', position.lineNumber, position.column)
+				);
+				try {
+					const resp = await invokeGenericLsp({
+						op: 'hover',
+						relPath: target.rel,
+						line: position.lineNumber,
+						character: position.column,
+						rootKey: target.rootKey,
+					});
+					// info 同一位置已有更新的悬停请求：丢弃晚到的旧响应
+					if (!requestCoordinator.isLatest(token)) {
+						return null;
+					}
+					const contents = resp?.contents;
+					if (typeof contents !== 'string' || contents.length === 0) {
+						return null;
+					}
+					return { contents: [{ value: contents }] };
+				} finally {
+					requestCoordinator.complete(token);
 				}
-				return { contents: [{ value: contents }] };
 			},
 		}),
 		monaco.languages.registerDefinitionProvider('*', {
@@ -357,5 +383,6 @@ export function ensureLspProviders(options: LspProvidersOptions): void {
 export function disposeLspProviders(): void {
 	registered.forEach((disposable) => disposable.dispose());
 	registered = [];
+	requestCoordinator.reset();
 	detachDocumentSync();
 }
