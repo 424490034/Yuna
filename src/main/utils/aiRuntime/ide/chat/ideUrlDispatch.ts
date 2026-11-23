@@ -21,6 +21,8 @@ import type {
 	InternalWriteResult,
 	ResolveContext,
 	SchemeWriteScope,
+	UrlRemoteSearchQuery,
+	UrlRemoteSearchResult,
 	UrlRuleMeta,
 	UrlSkillMeta,
 	UrlToolContext,
@@ -599,6 +601,8 @@ export interface IdeUrlEditResolveOptions {
 	session?: ResolveContext['session'];
 	/** local:// 会话根选项（scratch 根解析） */
 	localProtocolOptions?: ResolveContext['localProtocolOptions'];
+	/** 远端搜索查询（提供时优先单条远端命令，避免逐目录枚举） */
+	searchQuery?: UrlRemoteSearchQuery;
 }
 
 /**
@@ -657,6 +661,35 @@ function buildResolveContext(options?: IdeUrlEditResolveOptions): ResolveContext
 }
 
 /**
+ * 远端搜索结果渲染（grep 按文件分组；glob 仅路径并复用调用方通配匹配）。
+ * @param scope 作用域 URL
+ * @param query 搜索查询
+ * @param result 远端结果
+ * @param matcher 通配匹配器（glob 用）
+ * @returns 模型可读结果文本
+ */
+function formatRemoteSearchResult(
+	scope: string,
+	query: UrlRemoteSearchQuery,
+	result: UrlRemoteSearchResult,
+	matcher: (url: string, content: string) => boolean,
+): string {
+	if (query.kind === 'glob') {
+		const hits = result.hits.filter((hit) => matcher(hit.url, hit.content));
+		if (hits.length === 0) {
+			return `No files matched in ${scope} (${result.scanned} remote entries scanned${result.truncated ? ', truncated' : ''}).`;
+		}
+		return `${hits.map((hit) => hit.url).join('\n')}\n\n[glob: ${hits.length} files${result.truncated ? ', truncated' : ''}]`;
+	}
+	if (result.hits.length === 0) {
+		return `No matches in ${scope} (searched remotely${result.truncated ? ', truncated' : ''}).`;
+	}
+	const body = result.hits.map((hit) => `${hit.url}\n${hit.content}`).join('\n\n');
+	const notice = result.truncated ? '\n\n[truncated: remote search hit its output limit]' : '';
+	return `${body}${notice}`;
+}
+
+/**
  * URL 作用域枚举搜索（enumerate 展开 + 匹配）：
  * 识别 path 参数中的 URL 作用域（如 ide://、skill://alpha），经 handler.enumerate
  * 展开叶子文档清单，对内容执行正则/通配匹配，返回模型可读结果。
@@ -676,7 +709,15 @@ export async function searchInternalUrlScope(
 	const normalized = router.normalize(scopePath.trim());
 	if (!router.canResolve(normalized)) return null;
 	try {
-		const docs = await router.enumerate(normalized, buildResolveContext(options));
+		const context = buildResolveContext(options);
+		// info 远端 scheme 优先单条远端命令检索（一次 RTT，避免逐目录枚举）
+		if (options?.searchQuery) {
+			const remote = await router.searchRemote(normalized, options.searchQuery, context);
+			if (remote !== null) {
+				return formatRemoteSearchResult(normalized, options.searchQuery, remote, matcher);
+			}
+		}
+		const docs = await router.enumerate(normalized, context);
 		// info scheme 不可枚举：null 交回原管道（原管道给出自己的诊断）
 		if (docs === null) return null;
 		const hits = docs.filter((doc) => matcher(doc.url, doc.content));

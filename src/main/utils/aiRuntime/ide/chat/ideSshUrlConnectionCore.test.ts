@@ -7,7 +7,9 @@ import {
 	closeAllSshUrlConnections,
 	resolveSshUrlHomeDirectory,
 	setSshUrlIdleCloseMsForTests,
+	setSshUrlOperationTimeoutMsForTests,
 	resetSshUrlConnectionManagerForTests,
+	SshUrlOperationTimeoutError,
 	withSshUrlConnection,
 } from './ideSshUrlConnectionCore';
 
@@ -130,23 +132,60 @@ describe('ssh:// 连接管理器', () => {
 		expect(mockedOpen).toHaveBeenCalledTimes(1);
 	});
 
-	it('中止联动：运行中中止即关闭连接、以中止错误透出且不重连', async () => {
+	it('取消隔离：中止只失败本次调用，共享连接保留且并发操作继续成功', async () => {
 		const controller = new AbortController();
+		let releaseFirst: () => void = () => undefined;
+		const pendingFirst = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		const first = withSshUrlConnection({
+			snapshot: snapshot(),
+			displayName: 'prod',
+			signal: controller.signal,
+			run: async () => {
+				await pendingFirst;
+				return 'first';
+			},
+		});
+		// info 先让首个操作拿到连接，再发起同 Profile 的并发操作
+		await delay(5);
+		const second = withSshUrlConnection({
+			snapshot: snapshot(),
+			displayName: 'prod',
+			run: async () => 'second',
+		});
+		await expect(second).resolves.toBe('second');
+		controller.abort();
+		await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+		releaseFirst();
+		// info 中止不关闭共享连接：连接仍在池内，后续操作直接复用
+		await withSshUrlConnection({ snapshot: snapshot(), displayName: 'prod', run: async () => 'third' });
+		expect(mockedClose).not.toHaveBeenCalled();
+		expect(mockedOpen).toHaveBeenCalledTimes(1);
+	});
+
+	it('单操作超时：仅本次调用失败，不关闭共享连接且后续复用', async () => {
+		setSshUrlOperationTimeoutMsForTests(20);
+		let releaseHang: () => void = () => undefined;
+		const hang = new Promise<void>((resolve) => {
+			releaseHang = resolve;
+		});
 		await expect(
 			withSshUrlConnection({
 				snapshot: snapshot(),
 				displayName: 'prod',
-				signal: controller.signal,
 				run: async () => {
-					// info 中止发生在远端操作在途时
-					controller.abort();
-					await delay(5);
-					throw new Error('Connection closed');
+					await hang;
+					return 'late';
 				},
 			}),
-		).rejects.toThrow();
-		expect(mockedClose).toHaveBeenCalledTimes(1);
+		).rejects.toBeInstanceOf(SshUrlOperationTimeoutError);
+		expect(mockedClose).not.toHaveBeenCalled();
+		await expect(
+			withSshUrlConnection({ snapshot: snapshot(), displayName: 'prod', run: async () => 'ok' }),
+		).resolves.toBe('ok');
 		expect(mockedOpen).toHaveBeenCalledTimes(1);
+		releaseHang();
 	});
 
 	it('中止前置：signal 已中止时不建连直接拒绝', async () => {

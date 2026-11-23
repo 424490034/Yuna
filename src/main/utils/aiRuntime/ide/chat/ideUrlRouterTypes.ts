@@ -408,6 +408,40 @@ export interface UrlCompletion {
 }
 
 /**
+ * 远端搜索查询（handler 在远端执行单条命令时使用）。
+ */
+export interface UrlRemoteSearchQuery {
+	/** 搜索类型：grep 内容正则 / glob 路径通配 */
+	kind: 'grep' | 'glob';
+	/** grep 内容正则（glob 时为通配模式，供调用方过滤） */
+	pattern: string;
+	/** grep 是否大小写敏感（缺省敏感） */
+	caseSensitive?: boolean;
+}
+
+/**
+ * 远端搜索命中（内容为该文件的命中行块；glob 时为空）。
+ */
+export interface UrlRemoteSearchHit {
+	/** 叶子文档 URL */
+	url: string;
+	/** 命中内容文本 */
+	content: string;
+}
+
+/**
+ * 远端搜索结果。
+ */
+export interface UrlRemoteSearchResult {
+	/** 命中清单 */
+	hits: UrlRemoteSearchHit[];
+	/** 远端实际扫描条目数 */
+	scanned: number;
+	/** 输出是否触达上限被截断 */
+	truncated: boolean;
+}
+
+/**
  * 解析后的内部 URL（保留 host 原始大小写与原始字节）。
  */
 export interface InternalUrl extends URL {
@@ -602,6 +636,15 @@ export interface ProtocolHandler {
 	 * 不可同步解析时返回 undefined；绝不抛错。
 	 */
 	locateSync?(url: InternalUrl, context?: ResolveContext): string | undefined;
+	/**
+	 * 远端搜索（单条远端命令）：内容正则/路径通配在远端完成，避免逐目录往返。
+	 * 返回 null 表示该 handler 当前无法按查询检索（调用方回退 enumerate）。
+	 */
+	searchRemote?(
+		url: InternalUrl,
+		query: UrlRemoteSearchQuery,
+		context?: ResolveContext,
+	): Promise<UrlRemoteSearchResult | null>;
 	/**
 	 * 把虚拟容器 URL 展开为可搜索的叶子文档（grep/find 用）。
 	 * 叶子 url 必须经 resolve 往返成立。

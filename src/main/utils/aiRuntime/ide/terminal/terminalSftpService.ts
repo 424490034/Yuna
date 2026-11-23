@@ -68,6 +68,8 @@ export type TerminalSftpListEntry = {
 	type: string;
 	size: number;
 	modifyTime: number;
+	/** POSIX 权限位（宿主返回时记录，覆盖写用于保留原权限） */
+	mode?: number;
 	rights?: {
 		user?: string;
 		group?: string;
@@ -315,6 +317,7 @@ export async function statTerminalSftpPath(
 		type,
 		size: numericOrZero(stats.size),
 		modifyTime: numericOrZero(stats.modifyTime),
+		...(typeof stats.mode === 'number' ? { mode: stats.mode } : {}),
 		rights: mapRights(stats),
 	};
 }
@@ -347,14 +350,35 @@ export async function deleteTerminalSftpPath(connectionId: string, remotePath: s
 	await connection.client.delete(targetPath, true);
 }
 
-// 重命名远程路径
+// 重命名远程路径（优先原子 posixRename；服务端不支持时回退 rename）
 export async function renameTerminalSftpPath(
 	connectionId: string,
 	fromPath: string,
 	toPath: string
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
-	await connection.client.posixRename(normalizeSshRemotePath(fromPath), normalizeSshRemotePath(toPath));
+	const from = normalizeSshRemotePath(fromPath);
+	const to = normalizeSshRemotePath(toPath);
+	try {
+		await connection.client.posixRename(from, to);
+	} catch (error) {
+		// info 部分服务端未实现 OpenSSH posix-rename 扩展：回退标准 rename
+		try {
+			await connection.client.rename(from, to);
+		} catch {
+			throw error;
+		}
+	}
+}
+
+// 修改远程路径权限（覆盖写保留原文件的 POSIX 权限位）
+export async function chmodTerminalSftpPath(
+	connectionId: string,
+	remotePath: string,
+	mode: number
+): Promise<void> {
+	const connection = requireConnection(connectionId);
+	await connection.client.chmod(normalizeSshRemotePath(remotePath), mode);
 }
 
 // 上传单个文件
@@ -661,6 +685,7 @@ function mapListEntry(parentPath: string, entry: Record<string, unknown>): Termi
 		type: String(entry.type || '-'),
 		size: numericOrZero(entry.size),
 		modifyTime: numericOrZero(entry.modifyTime),
+		...(typeof entry.mode === 'number' ? { mode: entry.mode } : {}),
 		rights: mapRights(entry),
 	};
 }

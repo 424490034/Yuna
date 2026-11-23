@@ -26,17 +26,36 @@ import {
 	type TerminalToolProfileSummary,
 } from '../terminal/terminalProfileStore';
 import {
+	chmodTerminalSftpPath,
+	deleteTerminalSftpPath,
 	downloadTerminalSftpFile,
 	listTerminalSftpDirectory,
+	renameTerminalSftpPath,
 	statTerminalSftpPath,
 	uploadTerminalSftpFile,
+	type TerminalSftpProfileSnapshot,
 } from '../terminal/terminalSftpService';
 import {
+	isSshUrlConnectionLevelError,
 	resolveSshUrlHomeDirectory,
 	throwIfAborted,
 	withSshUrlConnection,
 } from './ideSshUrlConnectionCore';
 import { resolveSshHomeRelativePath } from '../ssh/sshRemotePathCore';
+import {
+	buildRemoteSearchCommand,
+	buildSshRemoteFileUrl,
+	parseRemoteFindOutput,
+	parseRemoteGrepOutput,
+	type SshRemoteExecTarget,
+} from '../ssh/sshExecCore';
+import { runSshRemoteCommand } from '../ssh/sshRemoteExecService';
+import {
+	buildRemoteWriteTempPath,
+	evaluateRemoteWritePrecheck,
+	remoteWriteVersionKey,
+	type RemoteFileVersion,
+} from '../ssh/remoteWriteGuardCore';
 import { SSH_PROMPT_DOC, SSH_REFERENCE_DOC } from './ideUrlPromptDocs';
 import type {
 	InternalResource,
@@ -47,11 +66,64 @@ import type {
 	UrlCompletion,
 	UrlDirectoryEntry,
 	UrlDirectoryFileType,
+	UrlRemoteSearchQuery,
+	UrlRemoteSearchResult,
 	WriteContext,
 } from './ideUrlRouterTypes';
 
 /** 远端文本内联上限（与 local:// 同口径） */
 const SSH_TEXT_MAX_BYTES = 1024 * 1024;
+
+/** 读时远端文件版本缓存（Profile + 远端路径 → mtime/size；写前冲突校验基准） */
+const remoteReadVersions = new Map<string, RemoteFileVersion>();
+
+/** 读时版本缓存上限（超出按插入顺序淘汰最旧项，防长会话无界增长） */
+const REMOTE_READ_VERSION_MAX = 4096;
+
+/** 记录读时版本（刷新插入顺序并封顶） */
+function rememberRemoteReadVersion(key: string, version: RemoteFileVersion): void {
+	remoteReadVersions.delete(key);
+	if (remoteReadVersions.size >= REMOTE_READ_VERSION_MAX) {
+		const oldest = remoteReadVersions.keys().next();
+		if (!oldest.done) {
+			remoteReadVersions.delete(oldest.value);
+		}
+	}
+	remoteReadVersions.set(key, version);
+}
+
+/** 复用键（Profile id 优先，退化为目标三元组） */
+function profileKey(snapshot: TerminalSftpProfileSnapshot): string {
+	return snapshot.id || `${snapshot.sshUser}@${snapshot.sshHost}:${snapshot.sshPort}`;
+}
+
+/** Profile 快照 → 远端一次性执行目标 */
+function toRemoteExecTarget(snapshot: TerminalSftpProfileSnapshot): SshRemoteExecTarget {
+	return {
+		sshHost: snapshot.sshHost,
+		sshPort: snapshot.sshPort,
+		sshUser: snapshot.sshUser,
+		sshIdentityFile: snapshot.sshIdentityFile,
+		sshIdentityFiles: snapshot.sshIdentityFiles,
+		sshProxyCommand: snapshot.sshProxyCommand,
+		sshJumpHost: snapshot.sshJumpHost,
+		sshReadyTimeout: snapshot.sshReadyTimeout,
+		sshKeepAliveInterval: snapshot.sshKeepAliveInterval,
+		sshKeepAliveCountMax: snapshot.sshKeepAliveCountMax,
+	};
+}
+
+/**
+ * 测试用：清空远端读时版本缓存。
+ */
+export function resetRemoteWriteBaselinesForTests(): void {
+	remoteReadVersions.clear();
+}
+
+/** 远端命令超时判定（按错误名判定，避免跨模块类身份差异） */
+function isRemoteExecTimeoutError(error: unknown): boolean {
+	return error instanceof Error && error.name === 'SshRemoteTimeoutError';
+}
 
 /** 完整 UTF-8 文本解码（NUL 或非法字节 → null） */
 function decodeUtf8Text(bytes: Uint8Array): string | null {
@@ -376,6 +448,13 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 							`ssh://: ${remotePath} is a binary or non-UTF-8 file; ssh:// supports UTF-8 text only — use bash with a remote SSH command or an sshfs mount`,
 						);
 					}
+					// info 读成功即记录版本基准：后续写入据此识别外部修改（mtime/size 冲突）
+					if (stat && (!stat.type || stat.type === '-')) {
+						rememberRemoteReadVersion(remoteWriteVersionKey(profileKey(target.snapshot), remotePath), {
+							mtimeMs: stat.modifyTime,
+							size: stat.size,
+						});
+					}
 					// info 无 sourcePath：保持 search 在虚拟资源路径（不落临时路径）
 					return {
 						url: url.href,
@@ -400,7 +479,10 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 		const { target, remotePath } = await this.#resolveTargetAndPath(url, context?.signal);
 		// info 先落本地临时文件：中止检查前置，避免已取消轮次仍发起上传
 		throwIfAborted(context?.signal);
+		const versionKey = remoteWriteVersionKey(profileKey(target.snapshot), remotePath);
+		const baseline = remoteReadVersions.get(versionKey);
 		const tempPath = path.join(os.tmpdir(), `yuna-ssh-w-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+		const remoteTempPath = buildRemoteWriteTempPath(remotePath, `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
 		try {
 			await fs.writeFile(tempPath, content, 'utf8');
 			await withSshUrlConnection({
@@ -409,12 +491,161 @@ export class IdeSshUrlHandler implements ProtocolHandler {
 				signal: context?.signal,
 				run: async (connectionId) => {
 					throwIfAborted(context?.signal);
-					await uploadTerminalSftpFile(connectionId, tempPath, remotePath);
+					// info 写前预检：目录/符号链接/特殊文件拒绝；有读时基准则比对 mtime/size
+					let current: Awaited<ReturnType<typeof statTerminalSftpPath>> | undefined;
+					let exists = false;
+					try {
+						current = await statTerminalSftpPath(connectionId, remotePath);
+						exists = true;
+					} catch (error) {
+						throwIfAborted(context?.signal);
+						// info 连接级错误交给复用层重连；仅「远端无此路径」按新建处理
+						if (error instanceof Error && isSshUrlConnectionLevelError(error.message)) {
+							throw error;
+						}
+					}
+					const precheck = evaluateRemoteWritePrecheck({
+						targetPath: remotePath,
+						baseline,
+						exists,
+						current: current ? { mtimeMs: current.modifyTime, size: current.size } : undefined,
+						currentType: current?.type,
+					});
+					if (!precheck.ok) {
+						throw new Error(precheck.message);
+					}
+					// info 同目录临时文件上传 → 保留原权限 → 原子 rename 覆盖
+					let tempUploaded = false;
+					try {
+						await uploadTerminalSftpFile(connectionId, tempPath, remoteTempPath);
+						tempUploaded = true;
+						if (current && typeof current.mode === 'number') {
+							await chmodTerminalSftpPath(connectionId, remoteTempPath, current.mode);
+						}
+						throwIfAborted(context?.signal);
+						await renameTerminalSftpPath(connectionId, remoteTempPath, remotePath);
+						tempUploaded = false;
+					} finally {
+						if (tempUploaded) {
+							await deleteTerminalSftpPath(connectionId, remoteTempPath, false).catch(() => undefined);
+						}
+					}
+					// info 写入完成：清除读时基准，后续写入以新一次读取为准（避免自冲突）
+					remoteReadVersions.delete(versionKey);
 				},
 			});
 		} finally {
 			await fs.rm(tempPath, { force: true }).catch(() => undefined);
 		}
+	}
+
+	/**
+	 * 远端搜索单条 exec：grep 优先 rg、无 rg 回退 grep；glob 用一次 find 列文件。
+	 * 搜索命令在远端执行，避免逐目录 SFTP 往返；中止/超时只终止本次 exec。
+	 * @param url 已解析 URL
+	 * @param query 搜索查询（类型 + 正则/通配 + 大小写）
+	 * @param context 调用方上下文
+	 * @returns 命中结果；远端不可非交互执行时 null（调用方回退 enumerate）
+	 */
+	async searchRemote(
+		url: InternalUrl,
+		query: UrlRemoteSearchQuery,
+		context?: ResolveContext,
+	): Promise<UrlRemoteSearchResult | null> {
+		const { target, remotePath } = await this.#resolveTargetAndPath(url, context?.signal);
+		const command = buildRemoteSearchCommand({
+			kind: query.kind,
+			pattern: query.pattern,
+			remotePath,
+			caseSensitive: query.caseSensitive,
+		});
+		let result: Awaited<ReturnType<typeof runSshRemoteCommand>>;
+		try {
+			result = await runSshRemoteCommand({
+				target: toRemoteExecTarget(target.snapshot),
+				command,
+				signal: context?.signal,
+			});
+		} catch (error) {
+			if (context?.signal?.aborted || isRemoteExecTimeoutError(error)) {
+				throw error;
+			}
+			// info 非交互 exec 不可用（密码认证被 BatchMode 拒绝等）→ 回退 enumerate
+			return null;
+		}
+		// info rg/grep 退出码 0=有命中、1=无命中、>1=错误；认证类错误回退 enumerate，其余如实抛出
+		if (result.code !== null && result.code > 1) {
+			if (/permission denied|authentication|batchmode|no such file|not found/i.test(result.stderr)) {
+				return null;
+			}
+			throw new Error(`ssh://: remote search failed: ${result.stderr.trim() || `exit ${result.code}`}`);
+		}
+		if (query.kind === 'glob') {
+			const files = parseRemoteFindOutput(result.stdout);
+			return {
+				hits: files.map((file) => ({ url: buildSshRemoteFileUrl(target.name, file), content: '' })),
+				scanned: files.length,
+				truncated: result.truncated,
+			};
+		}
+		const byFile = new Map<string, string[]>();
+		for (const match of parseRemoteGrepOutput(result.stdout)) {
+			const lines = byFile.get(match.path) ?? [];
+			lines.push(`${match.line}:${match.text}`);
+			byFile.set(match.path, lines);
+		}
+		const hits = [...byFile.entries()].map(([file, lines]) => ({
+			url: buildSshRemoteFileUrl(target.name, file),
+			content: lines.join('\n'),
+		}));
+		return { hits, scanned: hits.length, truncated: result.truncated };
+	}
+
+	/**
+	 * 远端叶子枚举（grep/glob 的目录作用域）：单次 `find` 列出文件。
+	 * 内容留空（glob 只匹配路径）；内容检索走 searchRemote 的远端 rg。
+	 * @param url 已解析 URL
+	 * @param context 调用方上下文
+	 * @returns 叶子清单
+	 */
+	async enumerate(url: InternalUrl, context?: ResolveContext): Promise<Array<{ url: string; content: string }>> {
+		const { target, remotePath } = await this.#resolveTargetAndPath(url, context?.signal);
+		const command = buildRemoteSearchCommand({ kind: 'glob', pattern: '', remotePath });
+		let files: string[] = [];
+		try {
+			const result = await runSshRemoteCommand({
+				target: toRemoteExecTarget(target.snapshot),
+				command,
+				signal: context?.signal,
+			});
+			if (result.code !== null && result.code > 1) {
+				throw new Error(result.stderr.trim() || `exit ${result.code}`);
+			}
+			files = parseRemoteFindOutput(result.stdout);
+		} catch (error) {
+			if (context?.signal?.aborted || isRemoteExecTimeoutError(error)) {
+				throw error;
+			}
+			// info exec 不可用时的单文件回退：直接经 SFTP 读取；目录无法枚举则如实报错
+			const resource = await this.resolve(url, { ...context, skipDirectoryListing: true });
+			if (resource.isDirectory) {
+				throw new Error(
+					'ssh://: remote directory search needs non-interactive SSH (BatchMode); configure key/agent auth or pass a single file path',
+				);
+			}
+			return [{ url: resource.url, content: resource.content }];
+		}
+		// info 单文件作用域：exe 可列出但内容为空会让内容检索失效，直接经 SFTP 取内容
+		if (files.length === 1 && files[0] === remotePath) {
+			const resource = await this.resolve(url, context);
+			if (!resource.isDirectory) {
+				return [{ url: resource.url, content: resource.content }];
+			}
+		}
+		return files.map((file) => ({
+			url: buildSshRemoteFileUrl(target.name, file),
+			content: '',
+		}));
 	}
 
 	/**

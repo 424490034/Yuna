@@ -22,6 +22,8 @@ import type {
 	SchemeHost,
 	SchemeSpec,
 	UrlCompletion,
+	UrlRemoteSearchQuery,
+	UrlRemoteSearchResult,
 	UrlToolSession,
 	UrlToolTier,
 	WriteContext,
@@ -463,6 +465,17 @@ export class IdeUrlRouter {
 		const registered = this.#registered(input);
 		if (!registered?.handler.enumerate) return null;
 		return registered.handler.enumerate(parseInternalUrl(registered.url), context);
+	}
+
+	/** input 的远端单条命令检索；scheme 不支持远端搜索时 null。 */
+	async searchRemote(
+		input: string,
+		query: UrlRemoteSearchQuery,
+		context?: ResolveContext,
+	): Promise<UrlRemoteSearchResult | null> {
+		const registered = this.#registered(input);
+		if (!registered?.handler.searchRemote) return null;
+		return registered.handler.searchRemote(parseInternalUrl(registered.url), query, context);
 	}
 
 	/** 已注册 input 的解析 URL 与 spec（write 工具路由与门禁用）；非 URL 时 undefined。 */

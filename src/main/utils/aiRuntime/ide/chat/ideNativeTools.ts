@@ -774,10 +774,23 @@ function buildIdeNativeTool(
             : [];
           const urlSections: string[] = [];
           const unresolvedUrlTargets: string[] = [];
+          // info 查询描述透传：远端 scheme 据此走单条 rg/find exec（无模式时回退 enumerate）
+          const searchPattern = typeof params.pattern === 'string' ? params.pattern : '';
+          const searchQuery =
+            searchPattern.length === 0
+              ? undefined
+              : proxyTool.name === 'grep'
+                ? {
+                    kind: 'grep' as const,
+                    pattern: searchPattern,
+                    caseSensitive: params.case !== false,
+                  }
+                : { kind: 'glob' as const, pattern: searchPattern };
           for (const target of urlTargets) {
             const urlScope = await searchInternalUrlScope(target, matcher, {
               cwd: session.workspaceRoot,
               ...(session.threadId !== undefined ? { sessionId: session.threadId } : {}),
+              ...(searchQuery ? { searchQuery } : {}),
             });
             if (urlScope === null) {
               unresolvedUrlTargets.push(target);
