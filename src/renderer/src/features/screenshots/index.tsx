@@ -42,6 +42,8 @@ export const ScreenshotsPage = () => {
         });
       },
     );
+    // info 通知主进程渲染层已挂载：按需建窗时首帧推送可能早于挂载，主进程据此补投当前截图
+    window.electron?.ipcRenderer.sendMessage(IpcMainKey.ShotScreenRendererReady);
     return () => {
       setScreenShotImg('');
       setDisplayId(undefined);

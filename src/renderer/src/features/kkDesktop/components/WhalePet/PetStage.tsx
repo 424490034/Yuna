@@ -195,6 +195,10 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           void incoming.play().catch(() => undefined);
           window.setTimeout(() => {
             outgoing.pause();
+            // info 释放已切走的旧片源缓冲：仅清 src 与解码器，保留元素用于下次双缓冲切回，
+            // info 不影响当前播放，也不改变 canplay 切换时序
+            outgoing.removeAttribute('src');
+            outgoing.load();
           }, 400);
         };
         incoming.addEventListener('canplay', reveal, { once: true });
@@ -269,6 +273,9 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         for (const video of state.videos) {
           video.pause();
           video.style.opacity = '0';
+          // info 停止即释放片源缓冲（桌宠被隐藏/切换形态时不再占用解码器与网络缓冲）
+          video.removeAttribute('src');
+          video.load();
         }
       },
     }),

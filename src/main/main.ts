@@ -262,29 +262,20 @@ export const PreloadPath = path.join(
   'preload.js',
 );
 
-// info wallpaper路径
+// info wallpaper路径（独立轻量入口，保留查询串承载 wallpaperId/pattern）
 export const WallpaperPath = resolveHtmlPath(
-  'index.html',
+  'wallpaper.html',
   WindowRoute.WallpaperRoute,
 );
 
-// info 截图路径
-export const ScreenshotsPath = resolveHtmlPath(
-  'index.html',
-  WindowRoute.ScreenshotsRoute,
-);
+// info 截图路径（独立轻量入口）
+export const ScreenshotsPath = resolveHtmlPath('screenshots.html');
 
-// info 录屏路径
-export const RecorderFullPath = resolveHtmlPath(
-  'index.html',
-  WindowRoute.RecorderFullRoute,
-);
+// info 录屏路径（独立轻量入口）
+export const RecorderFullPath = resolveHtmlPath('recorder-full.html');
 
-// info KK 桌面助手路径
-export const KKDesktopPath = resolveHtmlPath(
-  'index.html',
-  WindowRoute.KKDesktopRoute,
-);
+// info KK 桌面助手路径（独立轻量入口）
+export const KKDesktopPath = resolveHtmlPath('kk-desktop.html');
 
 // info Edge 浏览器窗口路径
 export const EdgeBrowserPath = resolveHtmlPath(

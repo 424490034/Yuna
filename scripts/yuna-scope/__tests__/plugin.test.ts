@@ -221,16 +221,16 @@ describe('yunaScopePlugin', () => {
       '..',
       'src/renderer/index.css',
     );
-    // 触发 yuna 目录内 CSS 变化
+    // 触发 yuna 目录内 CSS 变化（完整作用域与轻量令牌两个虚拟模块各失效一次）
     server.watcher.emitChange(yunaCss);
-    expect(invalidateModule).toHaveBeenCalledTimes(1);
+    expect(invalidateModule).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledWith({ type: 'full-reload' });
     // 缓存已清空，再次加载触发第二轮 9 次改写
     load(YUNA_SCOPE_RESOLVED_ID);
     expect(transformSpy).toHaveBeenCalledTimes(18);
     // 触发宿主样式变化，不得失效、刷新或清空缓存
     server.watcher.emitChange(hostCss);
-    expect(invalidateModule).toHaveBeenCalledTimes(1);
+    expect(invalidateModule).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenCalledTimes(1);
     load(YUNA_SCOPE_RESOLVED_ID);
     expect(transformSpy).toHaveBeenCalledTimes(18);

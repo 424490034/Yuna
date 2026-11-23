@@ -179,6 +179,8 @@ export enum IpcMainKey {
   ShotScreenHideWin = 'shot-screen-hide-win',
   ShotScreenShowWin = 'shot-screen-show-win',
   ShotScreenFocusDisplay = 'shot-screen-focus-display',
+  // info 截图渲染层已挂载（主进程据此补投当前截图载荷，规避按需建窗时的首帧竞态）
+  ShotScreenRendererReady = 'shot-screen-renderer-ready',
 
   // info macOS壁纸设置变更通知
   MacOSSettingsChanged = 'macos-settings-changed',

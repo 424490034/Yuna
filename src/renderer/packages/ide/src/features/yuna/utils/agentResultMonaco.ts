@@ -13,13 +13,15 @@ import {
 	readWindowThemeSearchString,
 } from '../utils/initialWindowTheme';
 import { resolveEditorThemeForAppearance } from './editorThemeData';
-import { startExtHostBootstrap } from '../extensions/extHostBoot';
 
 let _monacoModule: typeof import('monaco-editor') | null = null;
 
 async function getMonaco(): Promise<typeof import('monaco-editor')> {
 	if (_monacoModule) return _monacoModule;
-	// info Monaco 初始化必须晚于扩展服务编排：先等引导完成（失败放行降级）
+	// info Monaco 初始化必须晚于扩展服务编排：先等引导完成（失败放行降级）。
+	// info 引导模块必须动态加载：若静态 import 会把扩展宿主运行时链路（extHostRuntime →
+	// info monaco 全家桶）带进轻量入口的静态闭包，桌宠任务详情预取表将连带重包
+	const { startExtHostBootstrap } = await import('../extensions/extHostBoot');
 	await startExtHostBootstrap();
 	// 动态加载时先确保主题已注册（monacoSetup 是幂等的，多次 import 安全）
 	const [monacoMod] = await Promise.all([

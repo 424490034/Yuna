@@ -447,12 +447,17 @@ export function createDesktopWindow({
       alwaysOnTop: false,
       focusable: true,
       webPreferences: {
+        // info 壁纸页仅通过 preload 桥接与 nodeServer 通信，关闭渲染层 Node 集成以降低每窗口内存
         webSecurity: false,
         devTools:
           (process as unknown as NodeJS.Process).env.NODE_ENV === 'development',
-        nodeIntegration: true,
-        nodeIntegrationInWorker: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
         contextIsolation: true,
+        // info preload 依赖 node 内置模块（electron-store/fs 等），沙箱会禁用其 require 能力，
+        // info 故须显式关闭沙箱，否则 window.electron 桥接缺失、壁纸 IPC 全链路失效
+        sandbox: false,
+        webviewTag: false,
         preload: preloadSrc,
       },
     });

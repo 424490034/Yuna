@@ -1,0 +1,31 @@
+/* 辅助窗口（壁纸/截图/桌宠/录屏）共享基础样式：仅保留必要重置，不含 tailwind 工具类 */
+
+*::selection {
+  background: initial;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  overflow: hidden !important;
+}
+
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+.App {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
