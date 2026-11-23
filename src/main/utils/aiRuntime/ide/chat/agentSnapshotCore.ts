@@ -89,86 +89,123 @@ function makePatchId(): string {
 /** unified diff 行前缀常量 */
 const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/;
 
-/**
- * 生成 unified diff（简单 LCS 行级 diff + 上下文 2 行 hunk）
- * @param relPath 相对路径
- * @param previous 原内容（null = 新文件）
- * @param current 新内容
- */
-export function buildUnifiedDiff(
-  relPath: string,
-  previous: string | null,
-  current: string,
-): string {
-  const oldLines = previous === null ? [] : previous.split('\n');
-  const newLines = current.split('\n');
-  const isNewFile = previous === null;
+/** 行级 diff 的默认上下文行数 */
+const DEFAULT_DIFF_CONTEXT = 2;
 
-  // info LCS 动态规划表（行数上限保护：超长文件退化为全量替换 hunk）
-  const MAX_LCS_ROWS = 2000;
-  const ops: Array<{ type: 'same' | 'del' | 'add'; line: string }> = [];
-  if (oldLines.length > MAX_LCS_ROWS || newLines.length > MAX_LCS_ROWS) {
-    for (const line of oldLines) ops.push({ type: 'del', line });
-    for (const line of newLines) ops.push({ type: 'add', line });
+/** LCS 动态规划单元格预算（Uint32Array，1M 单元格约 4MB，超出退化为区间替换） */
+const DEFAULT_MAX_LCS_CELLS = 1_000_000;
+
+/** 行级 diff 操作 */
+interface DiffOp {
+  type: 'same' | 'del' | 'add';
+  line: string;
+}
+
+/** 行级 diff 选项 */
+export interface UnifiedDiffOptions {
+  context?: number;
+  maxLcsCells?: number;
+}
+
+/** 计算两段行序列的编辑操作（公共前后缀裁剪 + 有界 LCS / 区间替换回退） */
+function diffLines(
+  oldLines: readonly string[],
+  newLines: readonly string[],
+  maxLcsCells: number,
+): DiffOp[] {
+  // info 公共前后缀裁剪：单点编辑在 10k 行文件中只剩 1×1 单元格，避免整文件 LCS
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const oldMid = oldLines.slice(prefix, oldLines.length - suffix);
+  const newMid = newLines.slice(prefix, newLines.length - suffix);
+  const ops: DiffOp[] = [];
+  for (let i = 0; i < prefix; i += 1) {
+    ops.push({ type: 'same', line: oldLines[i] });
+  }
+  const rows = oldMid.length;
+  const cols = newMid.length;
+  if (rows === 0 || cols === 0 || (rows + 1) * (cols + 1) > maxLcsCells) {
+    // info 空间预算不足：中段整体替换（前后缀仍精确保留，不污染 hunk 头行号）
+    for (const line of oldMid) ops.push({ type: 'del', line });
+    for (const line of newMid) ops.push({ type: 'add', line });
   } else {
-    const rows = oldLines.length;
-    const cols = newLines.length;
-    const dp: number[][] = Array.from({ length: rows + 1 }, () =>
-      new Array<number>(cols + 1).fill(0),
-    );
+    const width = cols + 1;
+    const dp = new Uint32Array((rows + 1) * width);
     for (let i = rows - 1; i >= 0; i -= 1) {
       for (let j = cols - 1; j >= 0; j -= 1) {
-        dp[i][j] =
-          oldLines[i] === newLines[j]
-            ? dp[i + 1][j + 1] + 1
-            : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        const index = i * width + j;
+        dp[index] =
+          oldMid[i] === newMid[j]
+            ? dp[(i + 1) * width + j + 1] + 1
+            : Math.max(dp[(i + 1) * width + j], dp[index + 1]);
       }
     }
     let i = 0;
     let j = 0;
     while (i < rows && j < cols) {
-      if (oldLines[i] === newLines[j]) {
-        ops.push({ type: 'same', line: oldLines[i] });
+      if (oldMid[i] === newMid[j]) {
+        ops.push({ type: 'same', line: oldMid[i] });
         i += 1;
         j += 1;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        ops.push({ type: 'del', line: oldLines[i] });
+      } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
+        ops.push({ type: 'del', line: oldMid[i] });
         i += 1;
       } else {
-        ops.push({ type: 'add', line: newLines[j] });
+        ops.push({ type: 'add', line: newMid[j] });
         j += 1;
       }
     }
     while (i < rows) {
-      ops.push({ type: 'del', line: oldLines[i] });
+      ops.push({ type: 'del', line: oldMid[i] });
       i += 1;
     }
     while (j < cols) {
-      ops.push({ type: 'add', line: newLines[j] });
+      ops.push({ type: 'add', line: newMid[j] });
       j += 1;
     }
   }
+  for (let i = oldLines.length - suffix; i < oldLines.length; i += 1) {
+    ops.push({ type: 'same', line: oldLines[i] });
+  }
+  return ops;
+}
 
-  // info 全 same（无变更）返回空 diff
+/** 把操作序列聚合为 hunk 文本 */
+function renderHunks(
+  relPath: string,
+  ops: readonly DiffOp[],
+  isNewFile: boolean,
+  context: number,
+): string {
   if (ops.every((op) => op.type === 'same')) {
     return '';
   }
-
-  // info 聚合为 hunk（上下文 2 行）
-  const CONTEXT = 2;
-  const header = [`--- ${isNewFile ? '/dev/null' : `a/${relPath}`}`, `+++ b/${relPath}`];
   const changedIdx: number[] = [];
   for (let k = 0; k < ops.length; k += 1) {
     if (ops[k].type !== 'same') {
       changedIdx.push(k);
     }
   }
-  // info 分组：相邻变更（间隔 ≤ 2*CONTEXT）合并为一个 hunk
+  // info 分组：相邻变更（间隔 ≤ 2*context）合并为一个 hunk
   const groups: number[][] = [];
   let currentGroup: number[] = [];
   let prevIdx = -10;
   for (const idx of changedIdx) {
-    if (idx - prevIdx > CONTEXT * 2 + 1) {
+    if (idx - prevIdx > context * 2 + 1) {
       if (currentGroup.length > 0) {
         groups.push(currentGroup);
       }
@@ -180,27 +217,35 @@ export function buildUnifiedDiff(
   if (currentGroup.length > 0) {
     groups.push(currentGroup);
   }
-
   const hunks: string[] = [];
   for (const group of groups) {
-    const start = Math.max(0, group[0] - CONTEXT);
-    const end = Math.min(ops.length - 1, group[group.length - 1] + CONTEXT);
-    // info 计算 hunk 头行号（old/new 各自的实际行计数）
-    let oldStart = 0;
-    let newStart = 0;
+    const start = Math.max(0, group[0] - context);
+    const end = Math.min(ops.length - 1, group[group.length - 1] + context);
+    // info hunk 前的 old/new 行数（多 hunk 含删除/新增时行号按各自侧累计，不能直接用操作下标）
+    let oldBefore = 0;
+    let newBefore = 0;
+    for (let k = 0; k < start; k += 1) {
+      const op = ops[k];
+      if (op.type === 'same' || op.type === 'del') {
+        oldBefore += 1;
+      }
+      if (op.type === 'same' || op.type === 'add') {
+        newBefore += 1;
+      }
+    }
     let oldCount = 0;
     let newCount = 0;
     for (let k = start; k <= end; k += 1) {
       const op = ops[k];
       if (op.type === 'same' || op.type === 'del') {
-        if (oldCount === 0) oldStart = k + 1;
         oldCount += 1;
       }
       if (op.type === 'same' || op.type === 'add') {
-        if (newCount === 0) newStart = k + 1;
         newCount += 1;
       }
     }
+    const oldStart = oldCount === 0 ? 0 : oldBefore + 1;
+    const newStart = newCount === 0 ? 0 : newBefore + 1;
     const hunkLines = [
       `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
       ...ops.slice(start, end + 1).map((op) =>
@@ -209,6 +254,117 @@ export function buildUnifiedDiff(
     ];
     hunks.push(...hunkLines);
   }
+  const header = [`--- ${isNewFile ? '/dev/null' : `a/${relPath}`}`, `+++ b/${relPath}`];
+  return [...header, ...hunks].join('\n');
+}
+
+/**
+ * 生成 unified diff（行级 LCS + 上下文 hunk）。
+ * 公共前后缀裁剪使大文件单点编辑只做局部 LCS；超出单元格预算时中段退化为区间替换。
+ * @param relPath 相对路径
+ * @param previous 原内容（null = 新文件）
+ * @param current 新内容
+ * @param options 上下文行数与 LCS 单元格预算
+ */
+export function buildUnifiedDiff(
+  relPath: string,
+  previous: string | null,
+  current: string,
+  options?: UnifiedDiffOptions,
+): string {
+  const oldLines = previous === null ? [] : previous.split('\n');
+  const newLines = current.split('\n');
+  const ops = diffLines(
+    oldLines,
+    newLines,
+    options?.maxLcsCells ?? DEFAULT_MAX_LCS_CELLS,
+  );
+  return renderHunks(
+    relPath,
+    ops,
+    previous === null,
+    options?.context ?? DEFAULT_DIFF_CONTEXT,
+  );
+}
+
+/** 已知编辑区间（magic 精确替换场景：只按区间生成 hunk，不 diff 全文） */
+export interface EditDiffRange {
+  /** 原文起始行（1 基） */
+  startLine: number;
+  /** 原文被替换的行数 */
+  oldLineCount: number;
+  /** 替换进去的新行（LF 域） */
+  newLines: readonly string[];
+}
+
+/** 区间 diff 选项 */
+export interface RangeDiffOptions {
+  context?: number;
+}
+
+/**
+ * 按已知编辑区间生成 unified diff：只输出区间及邻域上下文，
+ * 复杂度与改动规模成正比，避免对 10k 行文件做全文 LCS。
+ * @param relPath 相对路径
+ * @param previous 原内容（null = 新文件）
+ * @param ranges 编辑区间（按 startLine 升序；重叠区间会被跳过）
+ * @param options 上下文行数
+ */
+export function buildRangeUnifiedDiff(
+  relPath: string,
+  previous: string | null,
+  ranges: readonly EditDiffRange[],
+  options?: RangeDiffOptions,
+): string {
+  const oldLines = previous === null ? [] : previous.split('\n');
+  const context = options?.context ?? 3;
+  const hunks: string[] = [];
+  let consumedOld = 0;
+  let newLineOffset = 0;
+  for (const range of [...ranges].sort((left, right) => left.startLine - right.startLine)) {
+    const oldFrom = Math.max(0, range.startLine - 1);
+    const oldCount = Math.max(0, range.oldLineCount);
+    const oldTo = oldFrom + oldCount;
+    if (oldFrom < consumedOld || oldTo > oldLines.length) {
+      continue;
+    }
+    const unchanged =
+      oldCount === range.newLines.length &&
+      range.newLines.every((line, index) => line === oldLines[oldFrom + index]);
+    if (unchanged) {
+      continue;
+    }
+    const contextBefore = Math.min(context, oldFrom - consumedOld);
+    const contextAfter = Math.min(context, oldLines.length - oldTo);
+    const oldStart = oldFrom - contextBefore + 1;
+    const hunkOldCount = contextBefore + oldCount + contextAfter;
+    const hunkNewCount = contextBefore + range.newLines.length + contextAfter;
+    const hunkOldStart = hunkOldCount === 0 ? 0 : oldStart;
+    const hunkNewStart = hunkNewCount === 0 ? 0 : oldFrom - contextBefore + 1 + newLineOffset;
+    const lines: string[] = [];
+    for (let i = oldFrom - contextBefore; i < oldFrom; i += 1) {
+      lines.push(` ${oldLines[i]}`);
+    }
+    for (let i = oldFrom; i < oldTo; i += 1) {
+      lines.push(`-${oldLines[i]}`);
+    }
+    for (const line of range.newLines) {
+      lines.push(`+${line}`);
+    }
+    for (let i = oldTo; i < oldTo + contextAfter; i += 1) {
+      lines.push(` ${oldLines[i]}`);
+    }
+    hunks.push(
+      `@@ -${hunkOldStart},${hunkOldCount} +${hunkNewStart},${hunkNewCount} @@`,
+      ...lines,
+    );
+    consumedOld = oldTo + contextAfter;
+    newLineOffset += range.newLines.length - oldCount;
+  }
+  if (hunks.length === 0) {
+    return '';
+  }
+  const header = [`--- ${previous === null ? '/dev/null' : `a/${relPath}`}`, `+++ b/${relPath}`];
   return [...header, ...hunks].join('\n');
 }
 

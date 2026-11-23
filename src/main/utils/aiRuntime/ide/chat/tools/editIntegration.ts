@@ -307,12 +307,20 @@ export function resolveEditAnchor(input: {
 
 /** 模糊匹配的载荷行数上限 */
 const FUZZY_MAX_PATTERN_LINES = 200;
-/** 模糊匹配的候选窗口上限 */
-const FUZZY_MAX_WINDOWS = 4000;
+/** 模糊匹配的候选窗口上限（覆盖 10k 行级文件；预筛可绕过该全扫上限） */
+const FUZZY_MAX_WINDOWS = 20_000;
 /** 单次模糊匹配的比较次数上限（防大文件全窗口扫描的二次方开销） */
 const FUZZY_MAX_COMPARISONS = 200_000;
 /** 参与相似度计算的单行字符上限 */
 const FUZZY_LINE_COMPARE_CHARS = 400;
+/** 启用预筛的文件行数下限（小文件直接全窗口扫描更快） */
+const FUZZY_PREFILTER_MIN_LINES = 300;
+/** 预筛候选窗口上限（超出即认为锚点过泛，退回全窗口扫描） */
+const FUZZY_PREFILTER_MAX_STARTS = 512;
+/** 预筛 token 的最短长度（过短 token 命中面太广） */
+const FUZZY_PREFILTER_MIN_TOKEN_CHARS = 4;
+/** 参与锚点挑选的 pattern token 数上限 */
+const FUZZY_PREFILTER_MAX_TOKENS = 64;
 
 /** 阶梯层 → 策略标签（命中档位在结果话术中可见） */
 export const FUZZY_STAGE_LABEL: Record<FuzzyStage, string> = {
@@ -367,6 +375,131 @@ function comparableLine(line: string): string {
     : trimmed;
 }
 
+/** 预筛 token 提取正则（标识符形态） */
+const FUZZY_TOKEN_RE = /[A-Za-z_$][\w$]{3,}/g;
+
+/** 行首偏移表（lineStarts[i] 为第 i 行起始字符偏移） */
+function buildLineStarts(fileLines: readonly string[]): number[] {
+  const lineStarts = new Array<number>(fileLines.length + 1);
+  lineStarts[0] = 0;
+  for (let i = 0; i < fileLines.length; i += 1) {
+    lineStarts[i + 1] = lineStarts[i] + fileLines[i].length + 1;
+  }
+  return lineStarts;
+}
+
+/** 二分查找字符偏移所在行（0 基） */
+function lineIndexOfOffset(lineStarts: readonly number[], offset: number): number {
+  let low = 0;
+  let high = lineStarts.length - 2;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lineStarts[mid] <= offset) {
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return Math.max(0, high);
+}
+
+/** 统计 needle 在文本中的出现次数（达到上限即提前返回，防泛 token 全量计数） */
+function countOccurrences(text: string, needle: string): number {
+  let count = 0;
+  let at = text.indexOf(needle);
+  while (at >= 0) {
+    count += 1;
+    if (count > FUZZY_PREFILTER_MAX_STARTS) {
+      return count;
+    }
+    at = text.indexOf(needle, at + needle.length);
+  }
+  return count;
+}
+
+/** 从 pattern 各行提取去重 token（附带所在 pattern 行号） */
+function collectPatternTokens(
+  patternLines: readonly string[],
+): Array<{ token: string; patternLine: number }> {
+  const seen = new Set<string>();
+  const tokens: Array<{ token: string; patternLine: number }> = [];
+  for (let line = 0; line < patternLines.length; line += 1) {
+    for (const match of patternLines[line].matchAll(FUZZY_TOKEN_RE)) {
+      const token = match[0];
+      if (token.length < FUZZY_PREFILTER_MIN_TOKEN_CHARS || seen.has(token)) {
+        continue;
+      }
+      seen.add(token);
+      tokens.push({ token, patternLine: line });
+      if (tokens.length >= FUZZY_PREFILTER_MAX_TOKENS) {
+        return tokens;
+      }
+    }
+  }
+  return tokens;
+}
+
+/**
+ * 模糊匹配预筛：以 pattern 中最稀有的唯一 token（或首行短语）为锚点，
+ * 只返回锚点命中推算出的候选窗口起点，避免 10k 行文件逐窗口全量相似度计算。
+ * 返回 null 表示不适合预筛（文件小/无锚点/锚点过泛），调用方应全窗口扫描；
+ * 返回空数组表示锚点在文件中不存在，调用方也应回退全窗口扫描以保召回。
+ * @param fileText 文件全文
+ * @param oldString 模糊匹配载荷
+ * @returns 候选窗口起点（0 基行号）或 null
+ */
+export function fuzzyPrefilterStarts(fileText: string, oldString: string): number[] | null {
+  const patternLines = oldString.replace(/\r\n/g, '\n').split('\n');
+  const fileLines = fileText.split('\n');
+  if (
+    fileLines.length < FUZZY_PREFILTER_MIN_LINES ||
+    patternLines.length === 0 ||
+    patternLines.length > FUZZY_MAX_PATTERN_LINES
+  ) {
+    return null;
+  }
+  const windows = fileLines.length - patternLines.length + 1;
+  if (windows <= 0) {
+    return null;
+  }
+  const lineStarts = buildLineStarts(fileLines);
+  // info 锚点候选：稀有 token + 首个非空行短语，按出现次数升序择优
+  const candidates: Array<{ needle: string; patternLine: number; count: number }> = [];
+  for (const token of collectPatternTokens(patternLines)) {
+    const count = countOccurrences(fileText, token.token);
+    if (count > 0 && count <= FUZZY_PREFILTER_MAX_STARTS) {
+      candidates.push({ needle: token.token, patternLine: token.patternLine, count });
+    }
+  }
+  const firstLine = patternLines.find((line) => line.trim().length >= FUZZY_PREFILTER_MIN_TOKEN_CHARS);
+  if (firstLine !== undefined) {
+    const phrase = firstLine.trim();
+    const patternLine = patternLines.indexOf(firstLine);
+    const count = countOccurrences(fileText, phrase);
+    if (count > 0 && count <= FUZZY_PREFILTER_MAX_STARTS) {
+      candidates.push({ needle: phrase, patternLine, count });
+    }
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  candidates.sort((left, right) => left.count - right.count);
+  const anchor = candidates[0];
+  const starts = new Set<number>();
+  let at = fileText.indexOf(anchor.needle);
+  while (at >= 0) {
+    const start = lineIndexOfOffset(lineStarts, at) - anchor.patternLine;
+    if (start >= 0 && start < windows) {
+      starts.add(start);
+      if (starts.size >= FUZZY_PREFILTER_MAX_STARTS) {
+        return null;
+      }
+    }
+    at = fileText.indexOf(anchor.needle, at + anchor.needle.length);
+  }
+  return [...starts].sort((left, right) => left - right);
+}
+
 /**
  * 精确与容差层全部落空后的阈值阶梯模糊匹配：
  * 逐行相似度取均值作为窗口置信度，再按 0.95 / 0.92 / 0.8 三档与主导性判定命中；
@@ -385,30 +518,25 @@ export function resolveFuzzyLadderMatch(
     return { kind: 'none' };
   }
   const windows = fileLines.length - oldLines.length + 1;
-  if (
-    windows <= 0 ||
-    windows > FUZZY_MAX_WINDOWS ||
-    windows * oldLines.length > FUZZY_MAX_COMPARISONS
-  ) {
+  if (windows <= 0) {
     return { kind: 'none' };
   }
-  // info 行首字符偏移表（窗口字符区间与排除判定共用，lineStarts[n] = 全文长度 + 1）
-  const lineStarts = new Array<number>(fileLines.length + 1);
-  lineStarts[0] = 0;
-  for (let i = 0; i < fileLines.length; i += 1) {
-    lineStarts[i + 1] = lineStarts[i] + fileLines[i].length + 1;
-  }
+  // info 全扫预算：仅在预筛不可用时作为硬门槛；预筛可绕过窗口数上限只评估候选
+  const withinFullScanBudget =
+    windows <= FUZZY_MAX_WINDOWS && windows * oldLines.length <= FUZZY_MAX_COMPARISONS;
+  const lineStarts = buildLineStarts(fileLines);
   const excluded = options?.excluded ?? [];
   const pattern = oldLines.map(comparableLine);
   const candidates: FuzzyCandidate[] = [];
-  // info closest 追踪：全窗口（含未过 0.8 门槛的）最优置信度，供报错话术取首差异对
+  // info closest 追踪：已评估窗口（含未过 0.8 门槛的）最优置信度，供报错话术取首差异对
   let closest: FuzzyClosestInfo | undefined;
-  for (let start = 0; start < windows; start += 1) {
+  // info 单窗口评估：相似度均值 → closest 追踪 → 过阈值入候选
+  const visitWindow = (start: number): void => {
     const windowStart = lineStarts[start];
     const windowEnd = lineStarts[start + oldLines.length] - 1;
     // info 区间排除：与任一已命中区间重叠的窗口整体跳过（不参与候选与 closest）
     if (excluded.some((range) => windowStart < range.end && windowEnd > range.start)) {
-      continue;
+      return;
     }
     let sum = 0;
     for (let offset = 0; offset < oldLines.length; offset += 1) {
@@ -420,6 +548,27 @@ export function resolveFuzzyLadderMatch(
     }
     if (confidence >= FALLBACK_THRESHOLD) {
       candidates.push({ index: start, confidence });
+    }
+  };
+  // info 首行/唯一 token 预筛：大文件只评估锚点命中的候选窗口
+  const prefiltered = fuzzyPrefilterStarts(fileText, oldString);
+  if (prefiltered === null) {
+    if (!withinFullScanBudget) {
+      return { kind: 'none' };
+    }
+    for (let start = 0; start < windows; start += 1) {
+      visitWindow(start);
+    }
+  } else {
+    for (const start of prefiltered) {
+      visitWindow(start);
+    }
+    // info 预筛零候选：在预算内回退全窗口扫描以保召回；超预算时保持有界不盲扫
+    if (candidates.length === 0 && withinFullScanBudget) {
+      closest = undefined;
+      for (let start = 0; start < windows; start += 1) {
+        visitWindow(start);
+      }
     }
   }
   const selection = selectFuzzyCandidate(candidates);

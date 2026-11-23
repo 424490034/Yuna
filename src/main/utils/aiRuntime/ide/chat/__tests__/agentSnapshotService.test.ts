@@ -221,6 +221,25 @@ describe('agentSnapshotService shell 对账跨会话归属排除', () => {
     expect(listSnapshotPaths('t-other-ws')).toEqual(['x.ts']);
   });
 
+  it('并发登记不同线程：合并写盘后各线程快照均可读回', async () => {
+    stubDiskContent('base');
+    await Promise.all([
+      registerSnapshotBeforeWrite('t-batch-a', 'a.ts'),
+      registerSnapshotBeforeWrite('t-batch-b', 'b.ts'),
+    ]);
+    expect(listSnapshotPaths('t-batch-a')).toEqual(['a.ts']);
+    expect(listSnapshotPaths('t-batch-b')).toEqual(['b.ts']);
+  });
+
+  it('命令后脏集已含文件内容时复用已读 buffer，不再重复读盘', async () => {
+    readFileMock.mockReset();
+    const { beforeState, afterState } = makeDirtyState('buffer.ts', 'A-before', 'B-command-changed');
+    await recordShellWorkspaceSnapshots('t-buffer', '/ws', beforeState, afterState);
+
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(listSnapshotPaths('t-buffer')).toEqual(['buffer.ts']);
+  });
+
   it('win32 平台：路径大小写不一致仍判定归属并行会话', async () => {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
 

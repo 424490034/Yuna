@@ -8,8 +8,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { createTwoFilesPatch } from 'diff';
-
+import { buildRangeUnifiedDiff } from '../agentSnapshotCore';
 import { isPathInsideRoot } from '../workspaceToolsCore';
 import { runMagicEdit } from './magicApplyCore';
 import { runNativeMagicSections } from './magicNativeRuntime';
@@ -86,9 +85,36 @@ async function atomicWriteFile(absolute: string, content: string): Promise<void>
   }
 }
 
-/** 生成单文件真实 unified diff */
-function buildDiff(displayPath: string, before: string, after: string): string {
-  return createTwoFilesPatch(displayPath, displayPath, before, after, '', '', { context: 3 });
+/** 替换文本按行切分（空串表示零行；末尾换行是分隔符，不额外产生空行） */
+function splitEditLines(text: string): string[] {
+  if (text === '') {
+    return [];
+  }
+  const lines = text.split('\n');
+  if (text.endsWith('\n')) {
+    lines.pop();
+  }
+  return lines;
+}
+
+/**
+ * 按已知编辑区间生成单文件 unified diff（不 diff 全文，10k 行文件只产出改动邻域 hunk）。
+ * @param displayPath 展示路径
+ * @param before 编辑前 LF 内容
+ * @param startLine 被替换区域起始行（1 基）
+ * @param oldLineCount 被替换行数
+ * @param newLines 替换后的行
+ */
+function buildDiff(
+  displayPath: string,
+  before: string,
+  startLine: number,
+  oldLineCount: number,
+  newLines: readonly string[],
+): string {
+  return buildRangeUnifiedDiff(displayPath, before, [
+    { startLine, oldLineCount, newLines },
+  ]);
 }
 
 /**
@@ -131,7 +157,16 @@ async function applyExactReplace(options: {
     throw new MagicEditError(`The operations produce no changes in ${displayPath}.`);
   }
   await atomicWriteFile(absolute, next);
-  return { diff: buildDiff(displayPath, current, next) };
+  const startLine = content.slice(0, first).split('\n').length;
+  return {
+    diff: buildDiff(
+      displayPath,
+      content,
+      startLine,
+      splitEditLines(edit.old_string).length,
+      splitEditLines(edit.new_string),
+    ),
+  };
 }
 
 /**
