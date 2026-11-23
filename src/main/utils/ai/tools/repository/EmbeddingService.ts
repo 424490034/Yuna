@@ -1,216 +1,149 @@
-// info 嵌入服务：将文本查询转换为向量，用于知识库语义搜索
-import type { EmbeddingModelV2, EmbeddingModelV3 } from '@ai-sdk/provider';
-
-import { createEmbeddingModel } from '../../../aiRuntime/core/modelFactory';
-import {
-  resolveRuntimeConfigForAccount,
-} from '../../../aiRuntime/core/resolveAIAssistantRuntimeConfig';
-import { initializeAiHelper } from '../../../aiHelper/ai/integration';
-import type { AIAssistantRuntimeConfig } from '../../../aiRuntime/core/types';
+// info 嵌入服务：文本 → 向量，供知识库语义检索与索引共用
 import { aiLogger } from '../../../logger';
-import { VectorModelStore } from '../../../nodeServer/store/ai/vectorModel';
+import {
+  planEmbeddingBatches,
+  runWithConcurrency,
+  type EmbeddingBatchOptions,
+} from './embeddingBatch';
+import {
+  embeddingQueryCache,
+  makeEmbeddingCacheKey,
+} from './embeddingQueryCache';
+import {
+  isEmbeddingModelV3,
+  resolveCaller,
+  toNumberVector,
+  type EmbeddingCaller,
+} from './embeddingCaller';
 
-// info 本地 Embedding provider 标识
-const LOCAL_EMBEDDING_PROVIDER_KEY = 'local-embedding';
-
-// info 检查本地 Embedding provider 是否已注册
-async function isLocalEmbeddingRegistered(): Promise<boolean> {
-  try {
-    const { extensionRegistry } = await import('../../../aiHelper/aiCore/core/providers');
-    return extensionRegistry.has(LOCAL_EMBEDDING_PROVIDER_KEY);
-  } catch {
-    return false;
-  }
+// info 批量嵌入的执行选项
+interface EmbeddingRunOptions extends Partial<EmbeddingBatchOptions> {
+  concurrency?: number;
 }
 
-// info EmbeddingModel 联合类型
-type AnyEmbeddingModel = EmbeddingModelV2<string> | EmbeddingModelV3;
+// info 本地模型的批次默认值：输入已被 token 精炼，控制单批总量避免 Worker 内存峰值
+const LOCAL_BATCH_DEFAULTS: Required<EmbeddingBatchOptions> & { concurrency: number } = {
+  maxBatchTokens: 2048,
+  maxBatchItems: 8,
+  concurrency: 1,
+};
 
-// info 运行时类型守卫：区分 V2 和 V3 嵌入模型
-function isEmbeddingModelV3(model: AnyEmbeddingModel): model is EmbeddingModelV3 {
-  return 'doEmbed' in model;
-}
+// info 远程模型的批次默认值：合并更多文本以降低请求数
+const REMOTE_BATCH_DEFAULTS: Required<EmbeddingBatchOptions> & { concurrency: number } = {
+  maxBatchTokens: 4096,
+  maxBatchItems: 16,
+  concurrency: 3,
+};
 
-// info 协议映射：VectorModelProtocol → apiProtocol
-function mapProtocolToApiProtocol(
-  protocol: string,
-): 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-gemini' {
-  switch (protocol) {
-    case 'cohere':
-      return 'openai-completions';
-    case 'custom':
-      return 'openai-completions';
-    case 'openai-compatible':
-    default:
-      return 'openai-completions';
+// info 对单批文本执行一次嵌入请求，返回与输入数量一致的向量数组
+async function doEmbedBatch(
+  caller: EmbeddingCaller,
+  texts: string[],
+): Promise<Array<number[] | null>> {
+  if (caller.kind === 'local') {
+    const { embedTexts } = await import('../../../aiRuntime/inference/localEmbeddingProvider');
+    const vectors = await embedTexts(texts);
+    return texts.map((_, index) => (vectors[index] ? toNumberVector(vectors[index]) : null));
   }
+
+  // info V2/V3 均支持 values 数组批量请求，按类型守卫收窄避免联合签名冲突
+  const result: { embeddings: Array<number[] | Float32Array> } = isEmbeddingModelV3(caller.model)
+    ? await caller.model.doEmbed({ values: texts })
+    : await caller.model.doEmbed({ values: texts });
+
+  if (!result.embeddings || result.embeddings.length === 0) {
+    aiLogger.warn('[EmbeddingService] doEmbed 返回空结果');
+    return texts.map(() => null);
+  }
+
+  return texts.map((_, index) => {
+    const vector = result.embeddings[index];
+    return vector ? toNumberVector(vector) : null;
+  });
 }
 
 // info 嵌入服务类
 class EmbeddingServiceClass {
-  // info 根据 embeddingModelId 和配置生成文本嵌入向量
-  // info embeddingModelId 格式: "providerKey/modelId"，如 "openai/text-embedding-3-small"
-  // info 本地 Embedding 格式: "local-embedding/qwen3-embedding-0.6b-onnx"
+  // info 生成单个文本的嵌入向量
+  // info 走查询向量缓存：相同「模型 + 文本」只请求一次，供多个知识库共享
   async generateEmbedding(
     embeddingModelId: string,
     text: string,
   ): Promise<number[] | null> {
+    // info 命中缓存直接返回副本，避免调用方污染缓存内容
+    const cacheKey = makeEmbeddingCacheKey(embeddingModelId, text);
+    const cached = embeddingQueryCache.get(cacheKey);
+    if (cached) {
+      return cached.slice();
+    }
+
+    // info 未命中则走批量入口（单批单条），失败不写缓存以便下次重试
+    const [vector] = await this.generateEmbeddings(embeddingModelId, [text]);
+    if (!vector) {
+      return null;
+    }
+
+    embeddingQueryCache.set(cacheKey, vector);
+    return vector.slice();
+  }
+
+  // info 批量生成嵌入向量：按 token 预算分批 + 有界并发，返回与输入数量一致的结果
+  async generateEmbeddings(
+    embeddingModelId: string,
+    texts: string[],
+    options?: EmbeddingRunOptions,
+  ): Promise<Array<number[] | null>> {
+    if (texts.length === 0) {
+      return [];
+    }
+
+    // info 解析 modelRef 获取 providerKey / modelId
+    const sepIndex = embeddingModelId.indexOf('/');
+    if (sepIndex <= 0 || sepIndex >= embeddingModelId.length - 1) {
+      aiLogger.warn(`[EmbeddingService] 无效的 embeddingModelId 格式: "${embeddingModelId}"`);
+      return texts.map(() => null);
+    }
+
+    const caller = await resolveCaller(
+      embeddingModelId.slice(0, sepIndex),
+      embeddingModelId.slice(sepIndex + 1),
+    );
+    if (!caller) {
+      return texts.map(() => null);
+    }
+
+    // info 合并调用方默认值与显式覆盖项
+    const defaults = caller.kind === 'local' ? LOCAL_BATCH_DEFAULTS : REMOTE_BATCH_DEFAULTS;
+    const batchOptions: EmbeddingBatchOptions = {
+      maxBatchTokens: options?.maxBatchTokens ?? defaults.maxBatchTokens,
+      maxBatchItems: options?.maxBatchItems ?? defaults.maxBatchItems,
+    };
+    const concurrency = options?.concurrency ?? defaults.concurrency;
+
+    // info 预分配结果数组，保证顺序与输入一致
+    const results: Array<number[] | null> = new Array(texts.length).fill(null);
+
     try {
-      // info 解析 modelRef 获取 providerKey
-      const sepIndex = embeddingModelId.indexOf('/');
-      if (sepIndex <= 0 || sepIndex >= embeddingModelId.length - 1) {
-        aiLogger.warn(
-          `[EmbeddingService] 无效的 embeddingModelId 格式: "${embeddingModelId}"`,
-        );
-        return null;
-      }
-
-      const providerKey = embeddingModelId.slice(0, sepIndex);
-
-      // info 本地 Embedding 路由：仅当 provider 已注册时才路由本地
-      if (providerKey === LOCAL_EMBEDDING_PROVIDER_KEY) {
-        // info 应用重启后 AI 运行时可能尚未初始化，先补齐 Provider Extension 注册
-        initializeAiHelper();
-        if (!(await isLocalEmbeddingRegistered())) {
-          aiLogger.warn(
-            `[EmbeddingService] 本地 Embedding provider 未注册，无法使用 "${embeddingModelId}"`,
+      // info 按预算切批后并发处理，单批失败仅影响该批
+      const batches = planEmbeddingBatches(texts, batchOptions);
+      await runWithConcurrency(batches, concurrency, async (indices) => {
+        try {
+          const vectors = await doEmbedBatch(
+            caller,
+            indices.map((index) => texts[index]),
           );
-          return null;
+          for (let offset = 0; offset < indices.length; offset++) {
+            results[indices[offset]] = vectors[offset] ?? null;
+          }
+        } catch (error) {
+          aiLogger.warn(`[EmbeddingService] 批量嵌入失败: ${String(error)}`);
         }
-        return this.generateLocalEmbedding(text);
-      }
-
-      const modelId = embeddingModelId.slice(sepIndex + 1);
-
-      // info 查找 provider 账户配置
-      const runConfig = await resolveRuntimeConfigForAccount(providerKey);
-
-      // info 如果 provider 账户未配置，尝试从 VectorModelStore 回退
-      if (!runConfig) {
-        return this.generateEmbeddingFromVectorModelStore(providerKey, modelId, text);
-      }
-
-      // info 覆盖 modelId 为 embedding 模型
-      const embedConfig = {
-        ...runConfig,
-        modelId,
-      };
-
-      // info 创建嵌入模型
-      const embeddingModel = createEmbeddingModel(embedConfig);
-
-      // info 使用类型守卫区分 V2/V3 并调用 doEmbed
-      let result: { embeddings: Array<number[] | Float32Array> };
-      if (isEmbeddingModelV3(embeddingModel)) {
-        result = await embeddingModel.doEmbed({ values: [text] });
-      } else {
-        // info V2 模型兼容
-        result = await embeddingModel.doEmbed({ values: [text] });
-      }
-
-      if (!result.embeddings || result.embeddings.length === 0) {
-        aiLogger.warn('[EmbeddingService] doEmbed 返回空结果');
-        return null;
-      }
-
-      // info 处理嵌入结果（适配不同返回格式）
-      const embeddings = result.embeddings;
-      const vector = Array.isArray(embeddings[0])
-        ? new Float32Array(embeddings[0] as number[])
-        : embeddings[0] instanceof Float32Array
-          ? embeddings[0] as Float32Array
-          : new Float32Array(Object.values(embeddings[0] as object));
-
-      return Array.from(vector);
+      });
     } catch (error) {
-      aiLogger.error(
-        `[EmbeddingService] 生成嵌入向量失败: ${String(error)}`,
-      );
-      return null;
+      aiLogger.error(`[EmbeddingService] 生成嵌入向量失败: ${String(error)}`);
     }
-  }
 
-  // info 从 VectorModelStore 回退查找并生成嵌入向量
-  private async generateEmbeddingFromVectorModelStore(
-    providerKey: string,
-    modelId: string,
-    text: string,
-  ): Promise<number[] | null> {
-    try {
-      // info 从 VectorModelStore 查找匹配的模型配置
-      const allModels = await VectorModelStore.queryAll();
-      const vectorModel = allModels.find(
-        (m) =>
-          m.provider === providerKey &&
-          m.modelId === modelId &&
-          (m.purpose === 'embedding' || m.purpose === 'both'),
-      );
-
-      if (!vectorModel) {
-        aiLogger.warn(
-          `[EmbeddingService] 未找到 Provider 账户或向量模型: "${providerKey}"`,
-        );
-        return null;
-      }
-
-      // info 使用 VectorModelStore 中的配置构造运行时配置
-      // info capabilities 为可选字段，embedding 不需要 contextWindow/supportsTools 等，故不传
-      const apiProtocol = mapProtocolToApiProtocol(vectorModel.protocol);
-      const embedConfig: AIAssistantRuntimeConfig = {
-        providerKey: vectorModel.provider,
-        accountId: `vector-model-${vectorModel.id}`,
-        vendorId: vectorModel.provider,
-        modelId: vectorModel.modelId,
-        modelRef: `${vectorModel.provider}/${vectorModel.modelId}`,
-        baseUrl: vectorModel.baseUrl,
-        apiKey: vectorModel.apiKey,
-        apiProtocol,
-        headers: {} as Record<string, string>,
-      };
-
-      // info 创建嵌入模型
-      const embeddingModel = createEmbeddingModel(embedConfig);
-
-      // info 调用 doEmbed
-      let result: { embeddings: Array<number[] | Float32Array> };
-      if (isEmbeddingModelV3(embeddingModel)) {
-        result = await embeddingModel.doEmbed({ values: [text] });
-      } else {
-        result = await embeddingModel.doEmbed({ values: [text] });
-      }
-
-      if (!result.embeddings || result.embeddings.length === 0) {
-        aiLogger.warn('[EmbeddingService] doEmbed 返回空结果');
-        return null;
-      }
-
-      // info 处理嵌入结果
-      const embeddings = result.embeddings;
-      const vector = Array.isArray(embeddings[0])
-        ? new Float32Array(embeddings[0] as number[])
-        : embeddings[0] instanceof Float32Array
-          ? embeddings[0] as Float32Array
-          : new Float32Array(Object.values(embeddings[0] as object));
-
-      return Array.from(vector);
-    } catch (error) {
-      aiLogger.error(
-        `[EmbeddingService] 从 VectorModelStore 生成嵌入向量失败: ${String(error)}`,
-      );
-      return null;
-    }
-  }
-
-  // info 使用本地模型生成嵌入向量
-  private async generateLocalEmbedding(text: string): Promise<number[] | null> {
-    try {
-      const { embedTexts } = await import('../../../aiRuntime/inference/localEmbeddingProvider');
-      const results = await embedTexts([text]);
-      return results[0] ?? null;
-    } catch (error) {
-      aiLogger.error(`[EmbeddingService] 本地嵌入生成失败: ${String(error)}`);
-      return null;
-    }
+    return results;
   }
 }
 

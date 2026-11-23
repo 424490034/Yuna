@@ -35,6 +35,16 @@ import type { AIKnowledgeItem } from '../../../nodeServer/types/ai/knowledgeType
 describe('KnowledgeStartupRecovery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    KnowledgeStartupRecovery.resetIndexHealForTests();
+  });
+
+  // info 等待延后的索引对账完成并复位，避免宏任务悬挂到下一个用例
+  afterEach(async () => {
+    const pendingHeal = KnowledgeStartupRecovery.getIndexHealPromise();
+    if (pendingHeal) {
+      await pendingHeal;
+    }
+    KnowledgeStartupRecovery.resetIndexHealForTests();
   });
 
   // info 测试：中断项被正确标记为 failed
