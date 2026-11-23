@@ -1,26 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readSearchSettings, toMaxFileSizeBytes } from '../utils/searchSettings';
 import { runSearchStream, type SearchStreamEvent } from '../utils/searchStreamClient';
+import {
+	createContentSearchAccumulator,
+	type ContentSearchFileGroup,
+} from './contentSearchAccumulator';
 
-/** 单条匹配（与主进程 ContentSearchFileGroup 契约一致） */
-export interface ContentSearchMatch {
-	line: number;
-	/** 1-based 结束行（多行匹配时 > line；结果列表据此显示 +N 标记） */
-	endLine: number;
-	col: number;
-	preview: string;
-	ranges: Array<{ start: number; end: number }>;
-	/** 上下文行（--context 展开模式；不参与命中计数与替换） */
-	isContext?: boolean;
-}
-
-/** 单文件匹配组 */
-export interface ContentSearchFileGroup {
-	rootKey: string;
-	rel: string;
-	fileName: string;
-	matches: ContentSearchMatch[];
-}
+// info 结果类型由累积器模块定义，这里再导出保持既有消费方导入路径不变
+export type { ContentSearchFileGroup, ContentSearchMatch } from './contentSearchAccumulator';
 
 /** 搜索开关与输入集合 */
 export interface ContentSearchInputs {
@@ -51,40 +38,14 @@ export interface ContentSearchError {
 }
 
 /** 防抖时长（ms） */
-const SEARCH_DEBOUNCE_MS = 300;
-
-/** 流式结果累积器：事件 → 分组增量合并（同文件命中聚合到既有分组） */
-class GroupAccumulator {
-	private groupMap = new Map<string, ContentSearchFileGroup>();
-	/** 分组顺序（首条命中到达顺序；渲染顺序稳定） */
-	private order: string[] = [];
-
-	/** 消费一条流式事件（file-start/match 增量；其余事件由调用方处理） */
-	applyMatch(rootKey: string, rel: string, fileName: string, match: ContentSearchMatch): void {
-		const key = `${rootKey}\u0000${rel}`;
-		let group = this.groupMap.get(key);
-		if (!group) {
-			group = { rootKey, rel, fileName, matches: [] };
-			this.groupMap.set(key, group);
-			this.order.push(key);
-		}
-		group.matches.push(match);
-	}
-
-	/** 导出分组快照（按首条命中顺序） */
-	snapshot(): ContentSearchFileGroup[] {
-		return this.order.flatMap((k) => {
-			const g = this.groupMap.get(k);
-			return g ? [{ rootKey: g.rootKey, rel: g.rel, fileName: g.fileName, matches: [...g.matches] }] : [];
-		});
-	}
-}
+export const SEARCH_DEBOUNCE_MS = 300;
 
 /**
  * 全文搜索状态机（流式版）：输入 → 300ms 防抖 → SSE 增量接收 → 分组先到先渲染。
- * 取消语义：新搜索发起/输入变化时 abort 上一次请求，主进程 kill rg 进程组（不残留扫描）。
+ * 单飞/取消语义：新搜索发起/输入变化时 abort 上一次请求（主进程 kill rg），
+ * 且以请求序号兜底丢弃陈旧事件，保证旧结果绝不回填。
  * 正则非法即时校验（不入 RPC）；空查询直接清空结果；
- * 搜索发起时经 onRecord 记录历史（query/include/exclude）。
+ * 搜索发起时经 onRecord 记录历史（query/include/exclude；替换输入不参与）。
  */
 export function useContentSearch(params: {
 	shell: Shell | undefined;
@@ -95,6 +56,9 @@ export function useContentSearch(params: {
 	onRecord?: (kind: 'query' | 'include' | 'exclude', value: string) => void;
 }) {
 	const { shell, inputs, findScope, onRecord } = params;
+	// info 显式解构搜索相关输入：replacement 不参与搜索依赖，替换框输入不触发重搜与历史写入
+	const { query, matchCase, wholeWord, isRegex, include, exclude } = inputs;
+	const { respectGitIgnore, respectExcludeSettings, contextLines } = inputs;
 	const [groups, setGroups] = useState<ContentSearchFileGroup[]>([]);
 	const [total, setTotal] = useState(0);
 	const [truncated, setTruncated] = useState(false);
@@ -117,21 +81,21 @@ export function useContentSearch(params: {
 
 	/** 正则即时校验（非法时标记错误且不发起搜索） */
 	useEffect(() => {
-		if (!inputs.isRegex || !inputs.query) {
+		if (!isRegex || !query) {
 			setRegexError(null);
 			return;
 		}
 		try {
-			new RegExp(inputs.query, inputs.matchCase ? '' : 'i');
+			new RegExp(query, matchCase ? '' : 'i');
 			setRegexError(null);
 		} catch (e) {
 			setRegexError(e instanceof Error ? e.message : String(e));
 		}
-	}, [inputs.isRegex, inputs.query, inputs.matchCase]);
+	}, [isRegex, query, matchCase]);
 
-	/** 防抖执行流式搜索 */
+	/** 防抖执行流式搜索（单飞：先 abort 上一次，再发起本次） */
 	useEffect(() => {
-		const q = inputs.query.trim();
+		const q = query.trim();
 		// info 输入变化/清理：取消上一次流式请求（主进程 rg 进程组同步 kill）
 		abortRef.current?.abort();
 		abortRef.current = null;
@@ -148,13 +112,13 @@ export function useContentSearch(params: {
 		setSearching(true);
 		// info 展示类设置（行号列）随每次搜索一起读取：设置页改动对下一次搜索即时生效
 		setShowLineNumbers(readSearchSettings().showLineNumbers);
-		// info 搜索发起即记录历史（防抖落地后一次）
+		// info 搜索发起即记录历史（防抖落地后一次；替换输入不进入本路径）
 		onRecord?.('query', q);
-		if (inputs.include.trim()) {
-			onRecord?.('include', inputs.include.trim());
+		if (include.trim()) {
+			onRecord?.('include', include.trim());
 		}
-		if (inputs.exclude.trim()) {
-			onRecord?.('exclude', inputs.exclude.trim());
+		if (exclude.trim()) {
+			onRecord?.('exclude', exclude.trim());
 		}
 		const abort = new AbortController();
 		abortRef.current = abort;
@@ -166,8 +130,8 @@ export function useContentSearch(params: {
 					// info 设置在每次搜索发起时读取：设置页改动立即对下一次搜索生效
 					const settings = readSearchSettings();
 					const maxFileSize = toMaxFileSizeBytes(settings.maxFileSizeMb);
-					// info 流式累积器：命中事件先到先合并，节流批量 set 触发渲染
-					const acc = new GroupAccumulator();
+					// info 流式累积器：命中事件先到先合并，节流批量 set 触发渲染（有界 + 增量快照）
+					const acc = createContentSearchAccumulator();
 					const errorsAcc: ContentSearchError[] = [];
 					let doneTotal = 0;
 					let doneTruncated = false;
@@ -190,7 +154,8 @@ export function useContentSearch(params: {
 					};
 					flushTimer = window.setInterval(flush, 16);
 					const handleEvent = (event: SearchStreamEvent): void => {
-						if (runId !== runIdRef.current) {
+						// info 陈旧请求（已被新搜索取代）事件直接丢弃，不得回填
+						if (runId !== runIdRef.current || abort.signal.aborted) {
 							return;
 						}
 						if (event.type === 'match') {
@@ -215,24 +180,24 @@ export function useContentSearch(params: {
 					await runSearchStream(
 						{
 							query: q,
-							matchCase: inputs.matchCase,
-							wholeWord: inputs.wholeWord,
-							isRegex: inputs.isRegex,
-							include: parseGlobs(inputs.include),
-							exclude: parseGlobs(inputs.exclude),
+							matchCase,
+							wholeWord,
+							isRegex,
+							include: parseGlobs(include),
+							exclude: parseGlobs(exclude),
 							searchExclude: settings.searchExclude,
 							filesExclude: settings.filesExclude,
 							// info 面板开关与设置项取交集（与主流编辑器语义一致）：
 							// - 忽略文件层：面板 respectGitIgnore && 设置 useIgnoreFiles
 							// - 排除设置层：面板 respectExcludeSettings && 设置 respectExcludeSettings
-							respectGitIgnore: inputs.respectGitIgnore && settings.useIgnoreFiles,
-							respectExcludeSettings: inputs.respectExcludeSettings && settings.respectExcludeSettings,
+							respectGitIgnore: respectGitIgnore && settings.useIgnoreFiles,
+							respectExcludeSettings: respectExcludeSettings && settings.respectExcludeSettings,
 							respectGlobalIgnore: settings.useGlobalIgnoreFiles,
 							respectParentIgnore: settings.useParentIgnoreFiles,
 							followSymlinks: settings.followSymlinks,
 							smartCase: settings.smartCase,
 							encoding: settings.encoding,
-							contextLines: inputs.contextLines,
+							contextLines,
 							...(maxFileSize ? { maxFileSize } : {}),
 							// info null = 不限量；主进程在缺省时兜底为 20000
 							...(settings.maxResults ? { maxResults: settings.maxResults } : {}),
@@ -256,10 +221,11 @@ export function useContentSearch(params: {
 					// info done.total 是主进程权威计数（含截断裁剪口径）；连接中断时保留流式已收到的计数
 					if (sawDone) {
 						setTotal(doneTotal);
-						setTruncated(doneTruncated);
+						// info 主进程截断与渲染端结果集上限任一触发即整体截断
+						setTruncated(doneTruncated || acc.truncated());
 					} else {
 						setTotal(runningTotal);
-						setTruncated(false);
+						setTruncated(acc.truncated());
 					}
 					setErrors([...errorsAcc]);
 					setSearching(false);
@@ -285,8 +251,28 @@ export function useContentSearch(params: {
 			window.clearTimeout(timer);
 			// info 卸载/依赖变化：中止流式请求（fetch abort → 主进程 res close → kill rg）
 			abort.abort();
+			if (abortRef.current === abort) {
+				abortRef.current = null;
+			}
 		};
-	}, [shell, inputs, findScope, regexError, parseGlobs, refreshKey, onRecord]);
+		// info 依赖仅含搜索相关原语：替换框输入（replacement）不触发重搜
+	}, [
+		shell,
+		query,
+		matchCase,
+		wholeWord,
+		isRegex,
+		include,
+		exclude,
+		respectGitIgnore,
+		respectExcludeSettings,
+		contextLines,
+		findScope,
+		regexError,
+		parseGlobs,
+		refreshKey,
+		onRecord,
+	]);
 
 	return useMemo(
 		() => ({ groups, total, truncated, searching, regexError, errors, showLineNumbers, rerun }),

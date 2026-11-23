@@ -82,6 +82,8 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(mainRoot, 'src', 'a.ts'), 'export const needle = 1;\nneedle twice\n');
 	fs.writeFileSync(path.join(mainRoot, 'b.txt'), 'needle here\n');
 	fs.writeFileSync(path.join(mainRoot, 'ctx.txt'), 'plain line 1\nhas needle line\nplain line 3\n');
+	// info 高频命中文件：用独立词避免污染其它用例，验证批量写出下事件完整、done 仍为终态
+	fs.writeFileSync(path.join(mainRoot, 'many.ts'), Array.from({ length: 200 }, (_, i) => `const zebra${i} = ${i};`).join('\n'));
 	workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, {
 		root: mainRoot,
 		recents: [mainRoot],
@@ -172,6 +174,18 @@ describe('contentSearchStream 流式搜索通道', () => {
 		const events = parseSseEvents(written);
 		expect(events[0]).toEqual({ type: 'error', rootKey: '', message: 'no-searchable-root' });
 		expect(events[events.length - 1]?.type).toBe('done');
+	});
+
+	it('高频命中批量写出：事件完整回传且 done 仍为终态', async () => {
+		const { res, written } = makeMockRes();
+		await contentSearchRpc(makeProps('contentSearchStream', [{ query: 'zebra', include: ['many.ts'] }], res));
+		const events = parseSseEvents(written);
+		const matches = events.filter((e) => e.type === 'match');
+		// info 200 行全部命中，批量窗口不得丢事件
+		expect(matches).toHaveLength(200);
+		expect(events[events.length - 1]?.type).toBe('done');
+		// info 批量写：物理 write 次数显著小于事件数（避免逐条写风暴）
+		expect(written.length).toBeLessThan(matches.length);
 	});
 
 	it('非 SSE 环境（responseBody 无 writeHead）回退聚合 JSON', async () => {

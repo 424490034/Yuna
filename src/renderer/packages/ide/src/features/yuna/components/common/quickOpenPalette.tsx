@@ -229,6 +229,11 @@ export function QuickOpenPalette({
 	const [remoteFileHits, setRemoteFileHits] = useState<FileSearchResultItem[]>([]);
 	const [fileSearchLoading, setFileSearchLoading] = useState(false);
 	const fileSearchSeqRef = useRef(0);
+	// 文件搜索取消控制器（单飞：新查询/关闭时 abort，旧请求结果不得回填）
+	const fileSearchAbortRef = useRef<AbortController | null>(null);
+	// 符号搜索序号与取消控制器（单飞：旧请求结果不得回填）
+	const symbolSearchSeqRef = useRef(0);
+	const symbolSearchAbortRef = useRef<AbortController | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
@@ -472,6 +477,10 @@ export function QuickOpenPalette({
 	}, [open, parsed.mode, listExtensionCommands]);
 
 	useEffect(() => {
+		// info 符号搜索单飞：先中止上一次，再按本次序号发起（旧结果不回填）
+		symbolSearchAbortRef.current?.abort();
+		symbolSearchAbortRef.current = null;
+		const seq = ++symbolSearchSeqRef.current;
 		if (!open || parsed.mode !== 'symbol' || !workspaceOpen || !searchWorkspaceSymbols) {
 			setSymbolHits([]);
 			return;
@@ -481,16 +490,38 @@ export function QuickOpenPalette({
 			setSymbolHits([]);
 			return;
 		}
+		const controller = new AbortController();
+		symbolSearchAbortRef.current = controller;
 		const tid = window.setTimeout(() => {
 			void searchWorkspaceSymbols(q)
-				.then(setSymbolHits)
-				.catch(() => setSymbolHits([]));
+				.then((items) => {
+					if (controller.signal.aborted || seq !== symbolSearchSeqRef.current) {
+						return;
+					}
+					setSymbolHits(items);
+				})
+				.catch(() => {
+					if (controller.signal.aborted || seq !== symbolSearchSeqRef.current) {
+						return;
+					}
+					setSymbolHits([]);
+				});
 		}, 200);
-		return () => window.clearTimeout(tid);
+		return () => {
+			window.clearTimeout(tid);
+			controller.abort();
+			if (symbolSearchAbortRef.current === controller) {
+				symbolSearchAbortRef.current = null;
+			}
+		};
 	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchWorkspaceSymbols]);
 
-	/** 文件模式：主进程评分 top-K（防抖 + 竞态序号 + loading） */
+	/** 文件模式：主进程评分 top-K（防抖 + 单飞取消 + 竞态序号 + loading） */
 	useEffect(() => {
+		// info 文件搜索单飞：先中止上一次，再按本次序号发起（旧结果不回填）
+		fileSearchAbortRef.current?.abort();
+		fileSearchAbortRef.current = null;
+		const seq = ++fileSearchSeqRef.current;
 		if (!open || parsed.mode !== 'files' || !workspaceOpen || !searchFiles) {
 			setRemoteFileHits([]);
 			setFileSearchLoading(false);
@@ -502,25 +533,33 @@ export function QuickOpenPalette({
 			setFileSearchLoading(false);
 			return;
 		}
-		const seq = ++fileSearchSeqRef.current;
+		const controller = new AbortController();
+		fileSearchAbortRef.current = controller;
 		setFileSearchLoading(true);
 		const tid = window.setTimeout(() => {
 			void searchFiles(q, gitChangedPathsRef.current, MAX_FILES, recentFilePathsRef.current)
 				.then((items) => {
-					if (seq !== fileSearchSeqRef.current) {
+					if (controller.signal.aborted || seq !== fileSearchSeqRef.current) {
 						return;
 					}
 					setRemoteFileHits(items);
 					setFileSearchLoading(false);
 				})
 				.catch(() => {
-					if (seq === fileSearchSeqRef.current) {
-						setRemoteFileHits([]);
-						setFileSearchLoading(false);
+					if (controller.signal.aborted || seq !== fileSearchSeqRef.current) {
+						return;
 					}
+					setRemoteFileHits([]);
+					setFileSearchLoading(false);
 				});
 		}, 120);
-		return () => window.clearTimeout(tid);
+		return () => {
+			window.clearTimeout(tid);
+			controller.abort();
+			if (fileSearchAbortRef.current === controller) {
+				fileSearchAbortRef.current = null;
+			}
+		};
 	}, [open, parsed.mode, parsed.filter, workspaceOpen, searchFiles, (gitChangedPaths ?? []).join('\n'), recentFilePaths.join('\n')]);
 
 	useEffect(() => {
