@@ -65,7 +65,10 @@ describe('buildAria2Request', () => {
         { url: 'javascript:alert(1)' },
         { resolveHost: resolvePublic },
       ),
-    ).rejects.toMatchObject({ reason: 'invalid-url' });
+    ).rejects.toMatchObject({
+      reason: 'unsupported-protocol',
+      code: 'INVALID_URL_SCHEME',
+    });
   });
 
   it('过滤 Cookie 注入与非法格式', async () => {

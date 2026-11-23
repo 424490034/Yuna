@@ -1,5 +1,6 @@
 import { shell, app } from 'electron';
 import os from 'os';
+import path from 'path';
 import { SystemSettingKeys } from '../../consts/systemSettings';
 
 /**
@@ -18,7 +19,8 @@ export async function openRecycleBin(): Promise<void> {
  */
 export async function trashFile(filePath: string): Promise<void> {
   try {
-    await shell.trashItem(filePath);
+    // info 外部传入路径可能混用正斜杠，回收站 API 只认系统分隔符
+    await shell.trashItem(path.normalize(filePath.replace(/\//g, path.sep)));
   } catch {
     // ignore error
   }

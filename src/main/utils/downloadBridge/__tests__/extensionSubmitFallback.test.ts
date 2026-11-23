@@ -215,4 +215,40 @@ describe('扩展提交通道回退', () => {
       expect.stringContaining('port=17833'),
     );
   });
+
+  it('协议不支持视为终态错误，不再尝试后续通道', async () => {
+    const nativeClient = {
+      submit: jest.fn(async () => {
+        throw Object.assign(new Error('不支持的下载协议'), {
+          reason: 'unsupported-protocol',
+        });
+      }),
+      getStatus: () => ({ lastError: '' }),
+    };
+    const socketClient = {
+      isConnected: () => true,
+      submit: jest.fn(),
+    };
+    const bridgeApi = { submitDownload: jest.fn() };
+    const rememberError = jest.fn();
+    const service = submitModule.createSubmitService({
+      api: { storage: createStorage(), cookies: undefined },
+      bridgeApi,
+      nativeClient,
+      socketClient,
+      readConfig: async () => createConfig(),
+      setBadge: jest.fn(),
+      rememberError,
+      onAuthFailure: jest.fn(),
+    });
+    const result = await service.submitPayload({
+      url: 'blob:https://example.com/abc',
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'unsupported-protocol',
+    });
+    expect(socketClient.submit).not.toHaveBeenCalled();
+    expect(bridgeApi.submitDownload).not.toHaveBeenCalled();
+  });
 });

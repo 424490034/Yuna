@@ -27,6 +27,14 @@
         return;
       }
       var config = await options.readConfig();
+      // info 页面内生成的 blob/data 地址下载器无法访问，直接引导浏览器原生下载
+      if (!policy.isAllowedScheme(info.linkUrl)) {
+        await options.rememberError(
+          'unsupported-protocol',
+          '页面内生成的视频流无法交给下载器，请在浏览器中直接下载',
+        );
+        return;
+      }
       var verdict = policy.inspectDownloadUrl(
         info.linkUrl,
         config.allowPrivate,

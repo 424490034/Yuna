@@ -260,7 +260,7 @@ function validateUrl(rawUrl, allowPrivate) {
     throw new HostError('invalid-url', '下载地址无法解析');
   }
   if (!ALLOWED_SCHEMES.has(parsed.protocol)) {
-    throw new HostError('invalid-url', '不支持的下载协议');
+    throw new HostError('unsupported-protocol', '不支持的下载协议');
   }
   if (parsed.username || parsed.password) {
     throw new HostError('invalid-url', '下载地址不允许携带凭据');
@@ -276,6 +276,35 @@ function validateUrl(rawUrl, allowPrivate) {
     throw new HostError('private-url', '拒绝私网地址');
   }
   return parsed;
+}
+
+/**
+ * 挑选可用的来源页面地址
+ * 仅接受无凭据、非私网的 http(s) 地址；about:/blob: 等协议静默丢弃，
+ * 与桌面端 sanitizeReferer 的宽松处理保持一致
+ * @param {unknown} value 原始来源页面
+ * @returns {string|undefined} 可用的来源页面
+ */
+function pickHttpReferrer(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 2048) {
+    return undefined;
+  }
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (parsed.username || parsed.password) {
+    return undefined;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return undefined;
+  }
+  if (isPrivateHost(parsed.hostname)) {
+    return undefined;
+  }
+  return value;
 }
 
 /**
@@ -423,14 +452,7 @@ function validateSubmitMessage(message, config, caller) {
     typeof payload.filename === 'string' && payload.filename.length <= 180
       ? payload.filename
       : undefined;
-  let referrer;
-  if (typeof payload.referrer === 'string' && payload.referrer.length <= 2048) {
-    const parsedReferrer = validateUrl(payload.referrer, false);
-    if (parsedReferrer.protocol !== 'http:' && parsedReferrer.protocol !== 'https:') {
-      throw new HostError('invalid-url', '来源页面协议不合法');
-    }
-    referrer = payload.referrer;
-  }
+  const referrer = pickHttpReferrer(payload.referrer);
   const userAgent =
     typeof payload.userAgent === 'string' &&
     payload.userAgent.length <= 512 &&

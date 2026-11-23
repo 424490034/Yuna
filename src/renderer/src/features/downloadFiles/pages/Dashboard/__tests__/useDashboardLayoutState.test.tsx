@@ -46,7 +46,7 @@ describe('useDashboardLayoutState', () => {
     expect(result.current.activePreset).toBe('all');
   });
 
-  it('迁移旧布局时提升活动磁贴高度', () => {
+  it('迁移旧版默认布局为新版默认布局', () => {
     Storage.set(DASHBOARD_LAYOUT_KEY, [
       { i: 'engine', x: 0, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
       { i: 'speedLimit', x: 1, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
@@ -54,21 +54,34 @@ describe('useDashboardLayoutState', () => {
       { i: 'speedUp', x: 3, y: 0, w: 1, h: 1, minW: 1, minH: 1 },
       { i: 'active', x: 0, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
       { i: 'transfer', x: 2, y: 1, w: 2, h: 1, minW: 1, minH: 1 },
-      { i: 'activity', x: 0, y: 2, w: 2, h: 1, minW: 1, minH: 1 },
-      { i: 'tasks', x: 2, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
-      { i: 'nat', x: 3, y: 2, w: 1, h: 1, minW: 1, minH: 1 },
+      { i: 'activity', x: 0, y: 2, w: 2, h: 2, minW: 1, minH: 2 },
+      { i: 'tasks', x: 2, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
+      { i: 'nat', x: 3, y: 2, w: 1, h: 2, minW: 1, minH: 1 },
     ]);
 
     const { result } = renderHook(() => useDashboardLayoutState());
     const find = (id: DashboardTileId) =>
       result.current.layout.find((item) => item.i === id);
 
-    expect(find('activity')).toMatchObject({ x: 0, y: 2, w: 2, h: 2 });
-    expect(find('tasks')).toMatchObject({ x: 2, y: 2, w: 1, h: 1 });
-    expect(find('nat')).toMatchObject({ x: 3, y: 2, w: 1, h: 1 });
+    expect(find('activity')).toMatchObject({ x: 0, y: 2, w: 4, h: 2 });
+    expect(find('tasks')).toMatchObject({ x: 0, y: 4, w: 2, h: 1 });
+    expect(find('nat')).toMatchObject({ x: 2, y: 4, w: 2, h: 1 });
   });
 
-  it('旧紧凑布局存在冲突时保持活动磁贴高度', () => {
+  it('自定义布局不做高度迁移', () => {
+    Storage.set(DASHBOARD_LAYOUT_KEY, buildPresetLayout('all').map((item) =>
+      item.i === 'activity' ? { ...item, y: 6, h: 3 } : item,
+    ));
+
+    const { result } = renderHook(() => useDashboardLayoutState());
+    const activity = result.current.layout.find(
+      (item) => item.i === 'activity',
+    );
+
+    expect(activity).toMatchObject({ y: 6, h: 3 });
+  });
+
+  it('紧凑预设活动磁贴保持一行', () => {
     Storage.set(DASHBOARD_LAYOUT_KEY, buildPresetLayout('compact'));
 
     const { result } = renderHook(() => useDashboardLayoutState());

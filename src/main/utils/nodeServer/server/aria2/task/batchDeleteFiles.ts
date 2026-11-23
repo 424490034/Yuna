@@ -72,6 +72,23 @@ const isInsideDirectory = (target: string, root: string) => {
 };
 
 /**
+ * 清理 aria2 续传控制文件
+ * 控制文件属于下载中间态，永久删除避免残留
+ * @param target 已删除的下载文件路径
+ */
+const removeSidecarFile = (target: string): void => {
+  const sidecar = `${target}.aria2`;
+  if (!existsSync(sidecar)) {
+    return;
+  }
+  try {
+    rmSync(sidecar, { force: true });
+  } catch {
+    // info 控制文件清理失败不影响主文件删除结果
+  }
+};
+
+/**
  * 删除任务对应的本地文件
  * @param dir 任务目录
  * @param filePaths 文件路径列表
@@ -91,7 +108,10 @@ const deleteTaskFiles = async (
   const result: FileDeleteResult = { deleted: 0, failed: 0, error: '' };
 
   for (const filePath of filePaths) {
-    const target = isAbsolute(filePath) ? filePath : resolve(root, filePath);
+    // info aria2 返回的路径用正斜杠，回收站 API 只认系统分隔符，必须先归一化
+    const target = isAbsolute(filePath)
+      ? resolve(filePath)
+      : resolve(root, filePath);
     if (!isInsideDirectory(target, root)) {
       continue;
     }
@@ -99,8 +119,13 @@ const deleteTaskFiles = async (
       continue;
     }
 
-    const stats = lstatSync(target);
-    if (stats.isDirectory()) {
+    let isDirectory = false;
+    try {
+      isDirectory = lstatSync(target).isDirectory();
+    } catch {
+      continue;
+    }
+    if (isDirectory) {
       continue;
     }
 
@@ -113,10 +138,18 @@ const deleteTaskFiles = async (
       }
       result.deleted += 1;
     } catch (err) {
+      // info 文件已被其它进程删除时按成功处理，避免任务已移除却报删除失败
+      if (!existsSync(target)) {
+        result.deleted += 1;
+        removeSidecarFile(target);
+        continue;
+      }
       result.failed += 1;
       result.error ||= (err as Error).message;
       continue;
     }
+
+    removeSidecarFile(target);
 
     // 清理空目录，避免残留种子目录结构
     let parent = dirname(target);

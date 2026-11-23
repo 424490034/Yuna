@@ -8,6 +8,7 @@
     'origin-rejected',
     'private-url',
     'invalid-url',
+    'unsupported-protocol',
     'media-protected',
     'media-unsupported',
     'rate-limited',

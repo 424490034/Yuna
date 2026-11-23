@@ -90,7 +90,13 @@ export const assertSafeDownloadUrl = async (
       url.protocol as (typeof ALLOWED_DOWNLOAD_SCHEMES)[number],
     )
   ) {
-    throw new BridgeError('invalid-url', '不支持的下载协议', 400);
+    // info 协议不支持独立成错误码，便于扩展识别并回退浏览器原生下载
+    throw new BridgeError(
+      'unsupported-protocol',
+      '不支持的下载协议',
+      400,
+      'INVALID_URL_SCHEME',
+    );
   }
   if (url.username || url.password) {
     throw new BridgeError('invalid-url', '下载地址不允许携带凭据', 400);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Yuna 浏览器扩展",
-  "version": "0.0.3",
+  "version": "0.0.5",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx87nJE9o+o7DSEjcYmw/KiSrOcGf4fCjlkgoXZmNasxJUnBdpz/3HeGOvVZYlxLxhgHZy0FWHApZzN/My45iRkaTUV3W1fllYGp6TsLcaCe9rSPkrG9B0XMRr4PUFKykxluXnSsVBES56HqDjcOReCQEU3kumazyXZVBvj8c4bT2HKOqh7dzL5zfXjs7CgXyWECWOidsUinATzO2T3cBNPi7LFLmFqyP6AlMUigKh7K6hPR3DgYOdwPMKFoueEJpHXzgrWgww70xu5R4toKMHnDr10S3B9ZS/7kzGWkXoh1fvLnVqMpnneCY0ZPhR/ej5accbY33oB3hA4UuJBT5DwIDAQAB",
   "description": "连接 Yuna IDE 的浏览器控制与下载中心，统一管理标签页、页面操作与浏览器下载。",
   "minimum_chrome_version": "120",
