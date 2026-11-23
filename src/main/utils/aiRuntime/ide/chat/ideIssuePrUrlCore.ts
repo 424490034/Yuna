@@ -11,8 +11,7 @@
  * 单条/diff 读取经 SQLite 缓存（软 TTL 直读、视图同步刷新、diff 后台刷新、
  * 刷新失败降级 stale 并附新鲜度注记）；列表恒实时。
  */
-import { execFile, execFileSync } from 'node:child_process';
-
+import { execFile } from 'node:child_process';
 import { resolvePromptText } from '../prompts/builtinPromptCatalog';
 import { ISSUE_REFERENCE_DOC, PR_REFERENCE_DOC } from './ideUrlPromptDocs';
 import {
@@ -20,6 +19,12 @@ import {
 	formatFreshnessNote,
 	type ForgeCacheApi,
 } from './ideForgeCacheCore';
+import {
+	ghCli,
+	type ForgeCli,
+} from './ideForgeCliCore';
+import type { ForgeDiffPayload } from './ideForgeDiffParseCore';
+import { resolvePrDiffView } from './ideForgePrDiffCore';
 import type {
 	InternalResource,
 	InternalUrl,
@@ -29,67 +34,27 @@ import type {
 	UrlCompletion,
 } from './ideUrlRouterTypes';
 
+// info 解析/CLI 核心已抽到纯模块，此处保留同名导出以维持既有调用面（mr:// 与测试依赖）。
+export {
+	createExecFileCli,
+	ghCli,
+	type ForgeCli,
+	type ForgeCliStreamOptions,
+	type ForgeCliStreamResult,
+} from './ideForgeCliCore';
+export {
+	buildSyntheticDiffSection,
+	buildSyntheticDiffSummary,
+	formatSyntheticDiffPath,
+	parseUnifiedDiff,
+	type ForgeDiffFile,
+	type ForgeDiffPayload,
+	type GhPrDiffFileEntry,
+} from './ideForgeDiffParseCore';
+
 /** 列表条数缺省/上限 */
 const LIST_LIMIT_DEFAULT = 30;
 const LIST_LIMIT_MAX = 100;
-
-/** CLI 超时（毫秒） */
-const CLI_TIMEOUT_MS = 30_000;
-
-/** CLI 输出截断上限（字节） */
-const CLI_MAX_BYTES = 8 * 1024 * 1024;
-
-/** forge CLI 抽象（gh/glab 共用；测试注入替身） */
-export interface ForgeCli {
-	/** PATH 可用性（缓存探测） */
-	available(): boolean;
-	/** 执行子命令返回 stdout；失败抛出含 stderr 摘要的错误 */
-	run(args: readonly string[], options?: { cwd?: string; signal?: AbortSignal }): Promise<string>;
-}
-
-/** 创建 execFile 形态 CLI（gh/glab 共用工厂） */
-export function createExecFileCli(bin: string): ForgeCli {
-	/** 可用性缓存（探测一次；安装变更需重启会话） */
-	let probe: boolean | undefined;
-	return {
-		available(): boolean {
-			if (probe !== undefined) return probe;
-			try {
-				execFileSync(process.platform === 'win32' ? 'where' : 'which', [bin], { stdio: 'ignore' });
-				probe = true;
-			} catch {
-				probe = false;
-			}
-			return probe;
-		},
-		async run(args, options): Promise<string> {
-			return await new Promise((resolve, reject) => {
-				execFile(
-					bin,
-					[...args],
-					{
-						timeout: CLI_TIMEOUT_MS,
-						windowsHide: true,
-						maxBuffer: CLI_MAX_BYTES,
-						...(options?.cwd ? { cwd: options.cwd } : {}),
-						...(options?.signal ? { signal: options.signal } : {}),
-					},
-					(error, stdout, stderr) => {
-						if (error) {
-							const detail = String(stderr || stdout || error.message).trim().slice(0, 400);
-							reject(new Error(`${bin} failed: ${detail || error.message}`));
-							return;
-						}
-						resolve(String(stdout ?? ''));
-					},
-				);
-			});
-		},
-	};
-}
-
-/** gh CLI 实例（issue:// 与 pr:// 数据源） */
-export const ghCli: ForgeCli = createExecFileCli('gh');
 
 /** gh --json 中的可选字段（旧版 gh 不认识时需剔除重试） */
 const GH_STATE_REASON_FIELD = 'stateReason';
@@ -100,14 +65,15 @@ export const REVIEW_COMMENTS_PAGE_SIZE = 100;
 /** PR 行内评审评论分页页数上限（接口异常时防死循环） */
 const REVIEW_COMMENTS_MAX_PAGES = 100;
 
-/** PR 文件级 diff 分页页大小（聚合 diff 超限的回退通道） */
-export const PR_DIFF_FILES_PAGE_SIZE = 100;
-
-/** PR 文件级 diff 分页页数上限（接口异常时防死循环） */
-const PR_DIFF_FILES_MAX_PAGES = 100;
-
-/** PR 文件级 diff 文件数上限（超出显式报错，防止拉爆内存） */
-export const PR_DIFF_FILES_MAX = 3000;
+// info 文件级 diff 分页常量与抓取实现已抽到 ideForgePrDiffFetchCore，此处保留同名导出。
+export {
+	PR_DIFF_FILES_MAX,
+	PR_DIFF_FILES_PAGE_SIZE,
+	fetchPrDiffFileEntries,
+	fetchPrDiffSummaryViaFilesApi,
+	fetchPrDiffViaFilesApi,
+	isPrDiffTooLargeError,
+} from './ideForgePrDiffFetchCore';
 
 /** 详情文件预览条数上限（超出给省略计数） */
 const FILE_PREVIEW_LIMIT = 50;
@@ -269,123 +235,6 @@ export async function resolveDefaultRepo(cwd: string, signal?: AbortSignal): Pro
 	pending.catch(() => defaultRepoCache.delete(cwd));
 	defaultRepoCache.set(cwd, pending);
 	return await pending;
-}
-
-/** diff 家族文件条目（unified diff 的单文件切片） */
-export interface ForgeDiffFile {
-	/** 新路径 */
-	path: string;
-	/** 旧路径（重命名时） */
-	oldPath?: string;
-	/** 新增行数 */
-	additions: number;
-	/** 删除行数 */
-	deletions: number;
-	/** 变更类型（modified/new/deleted/renamed/binary） */
-	changeType: string;
-	/** 切片起始行下标（含） */
-	startLine: number;
-	/** 切片结束行下标（不含） */
-	endLine: number;
-}
-
-/** diff 载荷（文件清单 + 原文行数组） */
-export interface ForgeDiffPayload {
-	/** 文件切片清单 */
-	files: ForgeDiffFile[];
-	/** unified diff 原文行 */
-	lines: string[];
-}
-
-/** 引号包裹的合成 diff 头（含转义序列；路径含空白/控制字符时的形态） */
-const QUOTED_DIFF_GIT_HEADER = /^diff --git "((?:\\.|[^"\\])*)" "((?:\\.|[^"\\])*)"$/;
-
-/**
- * 还原引号包裹路径中的转义（\n \r \t \\ \" 与八进制控制符）。
- * @param raw 引号内原文
- * @returns 还原后的路径
- */
-function unescapeQuotedDiffPath(raw: string): string {
-	return raw.replace(/\\(?:(\d{1,3})|(.))/g, (_match, octal: string | undefined, escaped: string | undefined) => {
-		if (octal !== undefined) return String.fromCharCode(Number.parseInt(octal, 8));
-		if (escaped === 'n') return '\n';
-		if (escaped === 'r') return '\r';
-		if (escaped === 't') return '\t';
-		return escaped ?? '';
-	});
-}
-
-/**
- * 匹配 diff --git 头为旧/新路径（普通与引号包裹两形态）。
- * @param line diff 头行
- * @returns 路径对；非 diff 头返回 undefined
- */
-function matchDiffGitHeader(line: string): { oldPath: string; path: string } | undefined {
-	const quoted = QUOTED_DIFF_GIT_HEADER.exec(line);
-	if (quoted) {
-		// info 引号内含 a/ b/ 前缀，剥除后得到纯文件路径
-		const oldToken = unescapeQuotedDiffPath(quoted[1] ?? '');
-		const newToken = unescapeQuotedDiffPath(quoted[2] ?? '');
-		return {
-			oldPath: oldToken.startsWith('a/') ? oldToken.slice(2) : oldToken,
-			path: newToken.startsWith('b/') ? newToken.slice(2) : newToken,
-		};
-	}
-	const plain = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-	if (plain) return { oldPath: plain[1] ?? '', path: plain[2] ?? '' };
-	return undefined;
-}
-
-/**
- * 解析 unified diff 为按文件切片的载荷（diff --git 头分隔）。
- * @param unified unified diff 文本
- * @returns 载荷（无文件头时 files 为空）
- */
-export function parseUnifiedDiff(unified: string): ForgeDiffPayload {
-	const lines = unified.length > 0 ? unified.split('\n') : [];
-	const files: ForgeDiffFile[] = [];
-	let current: ForgeDiffFile | undefined;
-	let additions = 0;
-	let deletions = 0;
-	const finish = (endLine: number): void => {
-		if (current) {
-			current.endLine = endLine;
-			current.additions = additions;
-			current.deletions = deletions;
-			files.push(current);
-		}
-	};
-	for (let index = 0; index < lines.length; index += 1) {
-		const line = lines[index] ?? '';
-		const header = matchDiffGitHeader(line);
-		if (header) {
-			finish(index);
-			const oldPath = header.oldPath;
-			const path = header.path;
-			current = {
-				path,
-				additions: 0,
-				deletions: 0,
-				changeType: 'modified',
-				startLine: index,
-				endLine: index,
-			};
-			if (oldPath !== path) current.oldPath = oldPath;
-			additions = 0;
-			deletions = 0;
-			continue;
-		}
-		if (current) {
-			if (/^new file mode /.test(line)) current.changeType = 'new';
-			else if (/^deleted file mode /.test(line)) current.changeType = 'deleted';
-			else if (/^rename from /.test(line)) current.changeType = 'renamed';
-			else if (/^Binary files /.test(line) || /^GIT binary patch/.test(line)) current.changeType = 'binary';
-			else if (line.startsWith('+') && !line.startsWith('+++')) additions += 1;
-			else if (line.startsWith('-') && !line.startsWith('---')) deletions += 1;
-		}
-	}
-	finish(lines.length);
-	return { files, lines };
 }
 
 /** diff 家族渲染标签 */
@@ -797,38 +646,15 @@ async function resolvePrDiffResource(
 			snapshotQuery: query,
 		});
 	}
-	const lookup = await cache.getOrFetchView<ForgeDiffPayload['files']>({
+	const resolved = await resolvePrDiffView({
+		cache,
+		cli,
 		repo,
-		kind: 'pr-diff',
 		number: parsed.number,
-		includeComments: false,
-		fetchFresh: async () => {
-			const cliOptions = { cwd, ...(context?.signal ? { signal: context.signal } : {}) };
-			let unified: string;
-			try {
-				unified = await cli.run(['pr', 'diff', String(parsed.number), '--repo', repo], cliOptions);
-			} catch (error) {
-				// info 聚合 diff 超限（大 PR）：降级为文件级 API 分页重组，其余错误原样上抛
-				if (!isPrDiffTooLargeError(error)) throw error;
-				unified = await fetchPrDiffViaFilesApi(cli, repo, parsed.number, cliOptions);
-			}
-			const payload = parseUnifiedDiff(unified);
-			return { rendered: unified, payload: payload.files };
-		},
+		cwd,
+		...(context?.signal ? { signal: context.signal } : {}),
 	});
-	// info miss/refreshed 代次可钉住：保留快照供后续 ?at= 引用
-	let snapshotQuery: string | undefined;
-	if (lookup.status === 'miss' || lookup.status === 'refreshed') {
-		const retained = cache.retainGeneration({
-			repo,
-			kind: 'pr-diff',
-			number: parsed.number,
-			rendered: lookup.rendered,
-			payload: lookup.payload,
-			fetchedAt: lookup.fetchedAt,
-		});
-		if (retained !== null) snapshotQuery = `?at=${retained}`;
-	}
+	const { lookup, snapshotQuery } = resolved;
 	const resource = renderDiffFamilyResource(
 		url,
 		parsed.mode,
@@ -837,7 +663,15 @@ async function resolvePrDiffResource(
 		{ ...labels, ...(snapshotQuery ? { snapshotQuery } : {}) },
 	);
 	const freshness = formatFreshnessNote(lookup.status, lookup.fetchedAt);
-	return { ...resource, notes: [...(resource.notes ?? []), freshness, ...(snapshotQuery ? [`Pin snapshot: ${baseUrl}/diff${snapshotQuery}`] : [])] };
+	return {
+		...resource,
+		notes: [
+			...(resource.notes ?? []),
+			freshness,
+			...(lookup.degraded ? [lookup.degraded] : []),
+			...(snapshotQuery ? [`Pin snapshot: ${baseUrl}/diff${snapshotQuery}`] : []),
+		],
+	};
 }
 
 /** gh api 行内评审评论项（规范化后的形状） */
@@ -928,164 +762,6 @@ async function fetchPrReviewComments(
 		if (parsed.length < REVIEW_COMMENTS_PAGE_SIZE) break;
 	}
 	return comments;
-}
-
-/** gh api pulls/{n}/files 单条目（patch 对二进制/过大文件缺省） */
-export interface GhPrDiffFileEntry {
-	/** 文件路径 */
-	filename?: string;
-	/** 重命名前路径 */
-	previous_filename?: string;
-	/** 变更状态（added/removed/renamed/modified） */
-	status?: string;
-	/** 新增行数 */
-	additions?: number;
-	/** 删除行数 */
-	deletions?: number;
-	/** unified diff 片段（可缺省） */
-	patch?: string;
-}
-
-/**
- * 识别 gh pr diff 的聚合超限错误（HTTP 406 / 行数上限 / too_large）。
- * @param error 捕获到的错误
- * @returns 是否为聚合 diff 超限错误
- */
-export function isPrDiffTooLargeError(error: unknown): boolean {
-	const message = error instanceof Error ? error.message : String(error);
-	return (
-		/\bHTTP 406\b/.test(message) ||
-		/exceeded the maximum number of lines/i.test(message) ||
-		/\btoo_large\b/.test(message)
-	);
-}
-
-/**
- * 格式化合成 diff 头中的路径（含空白/引号/控制字符时引号包裹并转义）。
- * @param prefix a/ 或 b/ 前缀
- * @param path 文件路径
- * @returns diff 头路径 token
- */
-export function formatSyntheticDiffPath(prefix: 'a/' | 'b/', path: string): string {
-	const prefixedPath = `${prefix}${path}`;
-	// info 控制字符/空白/引号/反斜杠触发引号包裹（否则按原样输出）
-	const needsQuoting = Array.from(prefixedPath).some((char) => {
-		const code = char.charCodeAt(0);
-		return code < 32 || /\s/.test(char) || char === '"' || char === '\\';
-	});
-	if (!needsQuoting) return prefixedPath;
-	let escaped = '';
-	for (const char of prefixedPath) {
-		switch (char) {
-			case '\\':
-				escaped += '\\\\';
-				break;
-			case '"':
-				escaped += '\\"';
-				break;
-			case '\n':
-				escaped += '\\n';
-				break;
-			case '\r':
-				escaped += '\\r';
-				break;
-			case '\t':
-				escaped += '\\t';
-				break;
-			default: {
-				const code = char.charCodeAt(0);
-				escaped += code < 32 ? `\\${code.toString(8).padStart(3, '0')}` : char;
-			}
-		}
-	}
-	return `"${escaped}"`;
-}
-
-/**
- * 由单条文件级 API 条目合成 diff --git 段（段边界与聚合 diff 输出一致）。
- * 无 patch 的条目（二进制/单文件过大）以标记行保留可见性而非丢弃。
- * @param file 文件级条目
- * @returns 合成段；缺 filename 返回 undefined
- */
-export function buildSyntheticDiffSection(file: GhPrDiffFileEntry): string | undefined {
-	const newPath = file.filename;
-	if (!newPath) return undefined;
-	const status = file.status ?? 'modified';
-	const oldPath = file.previous_filename ?? newPath;
-	const oldDiffPath = formatSyntheticDiffPath('a/', oldPath);
-	const newDiffPath = formatSyntheticDiffPath('b/', newPath);
-	const lines: string[] = [`diff --git ${oldDiffPath} ${newDiffPath}`];
-	if (status === 'added') {
-		lines.push('new file mode 100644');
-	} else if (status === 'removed') {
-		lines.push('deleted file mode 100644');
-	} else if (status === 'renamed' || file.previous_filename) {
-		lines.push(`rename from ${oldPath}`, `rename to ${newPath}`);
-	}
-	if (typeof file.patch === 'string' && file.patch.length > 0) {
-		lines.push(status === 'added' ? '--- /dev/null' : `--- ${oldDiffPath}`);
-		lines.push(status === 'removed' ? '+++ /dev/null' : `+++ ${newDiffPath}`);
-		lines.push(file.patch);
-	} else {
-		lines.push(`* patch unavailable (binary or too large); additions ${file.additions ?? 0}, deletions ${file.deletions ?? 0}`);
-	}
-	return lines.join('\n');
-}
-
-/**
- * 分页拉取文件级接口并重组 unified diff（聚合 diff 超限的回退通道）。
- * 文件级 patch 不受聚合行数上限约束，超大 PR 也能重组出完整段边界。
- * @param cli CLI 数据源
- * @param repo 仓库引用（可带 host）
- * @param number PR 编号
- * @param options cwd 与中止信号
- * @returns 重组后的 unified diff 文本
- */
-async function fetchPrDiffViaFilesApi(
-	cli: ForgeCli,
-	repo: string,
-	number: number,
-	options: { cwd: string; signal?: AbortSignal },
-): Promise<string> {
-	const first = repo.trim().split('/')[0] ?? '';
-	const hasHost = first.includes('.');
-	const host = hasHost ? first : undefined;
-	const slug = hasHost ? repo.slice(repo.indexOf('/') + 1) : repo;
-	/** 执行 gh api GET 并解析 JSON */
-	const runApi = async (path: string, extra: readonly string[]): Promise<unknown> => {
-		const args = ['api', ...(host ? ['--hostname', host] : []), '--method', 'GET', path, ...extra];
-		return JSON.parse(await cli.run(args, options)) as unknown;
-	};
-	// info 文件数上限预检：超限显式报错，防止上千文件拉爆内存
-	const pull = await runApi(`/repos/${slug}/pulls/${number}`, []);
-	const changedFiles =
-		pull && typeof pull === 'object' && !Array.isArray(pull) && typeof (pull as Record<string, unknown>).changed_files === 'number'
-			? ((pull as Record<string, unknown>).changed_files as number)
-			: 0;
-	if (changedFiles > PR_DIFF_FILES_MAX) {
-		throw new Error(
-			`pull request changes ${changedFiles} files, exceeding the ${PR_DIFF_FILES_MAX}-file limit for the per-file diff API`,
-		);
-	}
-	const sections: string[] = [];
-	for (let page = 1; page <= PR_DIFF_FILES_MAX_PAGES; page += 1) {
-		const parsed = await runApi(`/repos/${slug}/pulls/${number}/files`, [
-			'-F',
-			`per_page=${PR_DIFF_FILES_PAGE_SIZE}`,
-			'-F',
-			`page=${page}`,
-		]);
-		if (!Array.isArray(parsed)) throw new Error('gh api pull files returned an unexpected JSON payload');
-		for (const raw of parsed) {
-			if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-			const section = buildSyntheticDiffSection(raw as GhPrDiffFileEntry);
-			if (section) sections.push(section);
-		}
-		// info 按原始页长度翻页：坏项被过滤也不提前截断后续分页
-		if (parsed.length < PR_DIFF_FILES_PAGE_SIZE) break;
-	}
-	// info 尾部换行与聚合输出一致，保证按 diff --git 切分的边界相同
-	return sections.length > 0 ? `${sections.join('\n')}\n` : '';
 }
 
 /**

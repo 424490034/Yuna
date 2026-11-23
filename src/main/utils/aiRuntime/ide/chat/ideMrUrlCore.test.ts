@@ -15,7 +15,16 @@ function makeCountingCache(): ForgeCacheApi & { calls: number } {
 			const key = `${opts.repo}|${opts.kind}|${opts.number}`;
 			const cached = rows.get(key);
 			if (cached) return { rendered: cached.rendered, payload: cached.payload as T, status: 'fresh', fetchedAt: cached.fetchedAt };
-			const fresh = await opts.fetchFresh();
+			const fresh = await opts.fetchFresh({
+				enabled: false,
+				authKey: null,
+				dbPath: null,
+				repo: opts.repo,
+				kind: opts.kind,
+				number: opts.number,
+				includeComments: opts.includeComments,
+				now: Date.now(),
+			});
 			const fetchedAt = (seq += 1);
 			rows.set(key, { rendered: fresh.rendered, payload: fresh.payload, fetchedAt });
 			return { ...fresh, status: 'miss', fetchedAt };

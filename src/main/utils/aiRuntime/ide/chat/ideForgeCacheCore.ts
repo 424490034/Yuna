@@ -22,13 +22,16 @@ import * as path from 'node:path';
 
 import { app } from 'electron';
 
-// info 类型-only 引用（运行时零加载）：原生绑定按 Electron ABI 编译，
-// 在系统 Node 的 jest 下静态加载会 NODE_MODULE_VERSION 失配，
-// 故实际 require 延迟到 openDb 内 try/catch（打不开即降级无缓存）。
-import type BetterSqlite3 from 'better-sqlite3';
+import {
+	FORGE_CACHE_SCHEMA_SQL,
+	defaultForgeHost,
+	loadForgeSqlite3,
+	normalizeForgeRepoKey,
+	type ForgeSqliteDatabase,
+} from './ideForgeCacheSqliteCore';
 
-/** better-sqlite3 数据库实例类型 */
-type ForgeSqliteDatabase = BetterSqlite3.Database;
+// info 纯 SQLite 核心同时被 diff worker 使用；此处保留同名导出以维持既有调用面。
+export { normalizeForgeRepoKey } from './ideForgeCacheSqliteCore';
 
 /** 缓存行类别：issue 视图 / PR 视图 / PR diff / MR diff */
 export type ForgeCacheKind = 'issue' | 'pr' | 'pr-diff' | 'mr-diff';
@@ -65,6 +68,26 @@ export interface ForgeCacheTtl {
 	enabled: boolean;
 }
 
+/** 实时抓取上下文（抓取器落库与单飞键需要） */
+export interface ForgeCacheFetchContext {
+	/** 是否允许落库（缓存关闭/库不可用时 false，抓取器不得写回） */
+	enabled: boolean;
+	/** 凭据指纹键；null 表示绕过持久缓存 */
+	authKey: string | null;
+	/** 缓存库路径；无可用路径时 null */
+	dbPath: string | null;
+	/** 仓库引用 */
+	repo: string;
+	/** 行类别 */
+	kind: ForgeCacheKind;
+	/** issue/PR 编号或 MR iid */
+	number: number;
+	/** 行是否含评论 */
+	includeComments: boolean;
+	/** 本次抓取的落库时刻（与结果 fetchedAt 一致） */
+	now: number;
+}
+
 /** 缓存查询选项（repo 为 forge 仓库/项目引用） */
 export interface ForgeCacheLookupOptions<T> {
 	/** 仓库引用（github: owner/repo；gitlab: host/group/project） */
@@ -75,14 +98,18 @@ export interface ForgeCacheLookupOptions<T> {
 	number: number;
 	/** 行是否含评论（视图行区分键） */
 	includeComments: boolean;
-	/** 实时抓取器（miss/刷新时调用） */
-	fetchFresh: () => Promise<ForgeCacheFreshResult<T>>;
+	/** 实时抓取器（miss/刷新时调用；上下文含落库所需键） */
+	fetchFresh: (context: ForgeCacheFetchContext) => Promise<ForgeCacheFreshResult<T>>;
 	/** 凭据指纹键；undefined 按仓库与行类别派生，null 绕过持久缓存 */
 	authKey?: string | null;
 	/** TTL 设置注入（缺省用模块常量） */
 	settings?: ForgeCacheSettings;
 	/** 测试注入：覆盖当前时间 */
 	now?: number;
+	/** 写回策略：cache=主进程写回（默认）；caller=抓取器自行落库（diff worker） */
+	persist?: 'cache' | 'caller';
+	/** 单飞去重键（同键并发抓取共享一次 fetch；缺省按行键去重） */
+	dedupeKey?: string;
 }
 
 /** 实时抓取结果 */
@@ -93,6 +120,8 @@ export interface ForgeCacheFreshResult<T> {
 	payload: T;
 	/** 行来源页面地址（issue/PR 详情页 URL） */
 	sourceUrl?: string;
+	/** 降级说明（如超大 diff 回退文件级摘要；仅实时抓取返回） */
+	degraded?: string;
 }
 
 /** 缓存查询结果 */
@@ -187,6 +216,9 @@ const forgeAuthKeyMemo = new Map<string, ForgeAuthKeyMemoEntry>();
 /** 后台刷新去重键集合 */
 const inflightRefreshes = new Set<string>();
 
+/** 前台抓取单飞去重表（同键并发共享一次 fetch） */
+const inflightFetches = new Map<string, Promise<unknown>>();
+
 /** 模块级连接与状态 */
 let cachedDb: ForgeSqliteDatabase | null = null;
 let openAttempted = false;
@@ -211,6 +243,7 @@ export function resetForgeCacheForTests(dbPath?: string): void {
 	lastSweepAt = 0;
 	invalidationEpoch += 1;
 	inflightRefreshes.clear();
+	inflightFetches.clear();
 	forgeAuthKeyMemo.clear();
 	dbPathOverrideForTests = dbPath;
 }
@@ -218,21 +251,6 @@ export function resetForgeCacheForTests(dbPath?: string): void {
 /** 测试用：清空凭据指纹 memo（环境变量变更后强制重算） */
 export function resetForgeCacheAuthKeyForTests(): void {
 	forgeAuthKeyMemo.clear();
-}
-
-/**
- * host 字面量归一（补 scheme、取 host、小写）。
- * @param value 原始候选（域名或 URL）
- * @returns 归一 host；无法解析返回 undefined
- */
-function normalizeHostLike(value: string | undefined): string | undefined {
-	const trimmed = value?.trim();
-	if (!trimmed) return undefined;
-	try {
-		return new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`).host.toLowerCase();
-	} catch {
-		return undefined;
-	}
 }
 
 /**
@@ -275,17 +293,6 @@ export function resolveGlabConfigPath(env: Record<string, string | undefined>): 
 		}
 	}
 	return candidates[0] ?? path.join(home, '.config', 'glab-cli', 'config.yml');
-}
-
-/**
- * 该 forge 的默认实例 host（仓库键不含 host 时使用）。
- * @param forge 凭据类别
- * @param env 环境变量表
- * @returns 默认 host
- */
-function defaultForgeHost(forge: ForgeCredentialKind, env: Record<string, string | undefined>): string {
-	if (forge === 'github') return normalizeHostLike(env.GH_HOST) || 'github.com';
-	return normalizeHostLike(env.GITLAB_HOST) || 'gitlab.com';
 }
 
 /**
@@ -404,14 +411,17 @@ function defaultDbPath(): string {
 }
 
 /**
- * 惰性加载 better-sqlite3 原生绑定（打不开即上抛，由 openDb 降级）。
- * @returns 构造器
+ * 当前生效的库路径（测试覆盖优先；宿主 app 不可用时返回 null）。
+ * @returns 库文件路径；不可解析 null
  */
-function loadBetterSqlite3(): typeof BetterSqlite3 {
-	// eslint-disable-next-line @typescript-eslint/no-require-imports
-	const mod = require('better-sqlite3') as { default?: typeof BetterSqlite3 } & typeof BetterSqlite3;
-	// info CJS/ESM 互操作：default 导出与命名空间形态均兼容
-	return mod.default ?? mod;
+export function resolveForgeCacheDbPath(): string | null {
+	if (dbPathOverrideForTests) return dbPathOverrideForTests;
+	try {
+		return defaultDbPath();
+	} catch {
+		// info 非 Electron 主进程宿主（如纯 Node 测试）降级无库路径
+		return null;
+	}
 }
 
 /** 确保父目录存在（私有权限；失败非致命） */
@@ -434,36 +444,6 @@ function protectDbFiles(dbPath: string): void {
 	}
 }
 
-/** 当前 schema 建表语句（新库直接建；旧库重建后同样使用） */
-const SCHEMA_SQL = `
-	CREATE TABLE IF NOT EXISTS forge_view_cache (
-		auth_key        TEXT    NOT NULL,
-		repo             TEXT    NOT NULL,
-		kind             TEXT    NOT NULL CHECK (kind IN ('issue','pr','pr-diff','mr-diff')),
-		number           INTEGER NOT NULL,
-		include_comments INTEGER NOT NULL,
-		fetched_at       INTEGER NOT NULL,
-		payload          TEXT    NOT NULL,
-		rendered         TEXT    NOT NULL,
-		source_url       TEXT,
-		PRIMARY KEY (auth_key, repo, kind, number, include_comments)
-	);
-	CREATE TABLE IF NOT EXISTS forge_view_cache_generation (
-		auth_key        TEXT    NOT NULL,
-		repo             TEXT    NOT NULL,
-		kind             TEXT    NOT NULL CHECK (kind IN ('pr-diff')),
-		number           INTEGER NOT NULL,
-		fetched_at       INTEGER NOT NULL,
-		retained_at      INTEGER NOT NULL,
-		payload          TEXT    NOT NULL,
-		rendered         TEXT    NOT NULL,
-		source_url       TEXT,
-		PRIMARY KEY (auth_key, repo, kind, number, fetched_at)
-	);
-	CREATE INDEX IF NOT EXISTS idx_forge_view_cache_fetched ON forge_view_cache(fetched_at);
-	CREATE INDEX IF NOT EXISTS idx_forge_view_cache_generation_retained ON forge_view_cache_generation(retained_at);
-`;
-
 /** 打开（或复用）进程级连接；失败返回 null 降级无缓存 */
 function openDb(): ForgeSqliteDatabase | null {
 	if (cachedDb) return cachedDb;
@@ -474,14 +454,14 @@ function openDb(): ForgeSqliteDatabase | null {
 		ensureParentDir(dbPath);
 		// info 建库前记录文件是否已存在（新库直接走新 schema）
 		const existedBefore = fs.existsSync(dbPath);
-		const db = new (loadBetterSqlite3())(dbPath);
+		const db = new (loadForgeSqlite3())(dbPath);
 		db.exec('PRAGMA busy_timeout = 5000;');
 		db.exec('PRAGMA journal_mode = WAL;');
 		// info 旧库版本不符即整表重建：缓存可再生，重建优于原地 ALTER
 		if (existedBefore && readForgeCacheSchemaVersion(dbPath) !== FORGE_CACHE_SCHEMA_VERSION) {
 			db.exec('DROP TABLE IF EXISTS forge_view_cache; DROP TABLE IF EXISTS forge_view_cache_generation;');
 		}
-		db.exec(SCHEMA_SQL);
+		db.exec(FORGE_CACHE_SCHEMA_SQL);
 		writeForgeCacheSchemaVersion(dbPath);
 		protectDbFiles(dbPath);
 		cachedDb = db;
@@ -490,21 +470,6 @@ function openDb(): ForgeSqliteDatabase | null {
 		// info 库不可用（原生模块缺失/文件锁等）→ 降级无缓存
 		return null;
 	}
-}
-
-/**
- * 行仓库键规范化：默认实例前缀剥离 + 小写（github.com/owner/repo 与 owner/repo
- * 共享一行）；非默认实例的 host 前缀保留，避免跨实例串行。
- * @param repo 原始仓库引用
- * @returns 规范化键
- */
-export function normalizeForgeRepoKey(repo: string): string {
-	const lowered = repo.trim().toLowerCase();
-	const first = lowered.split('/')[0] ?? '';
-	if (!first.includes('.')) return lowered;
-	const isDefaultInstance =
-		first === defaultForgeHost('github', process.env) || first === defaultForgeHost('gitlab', process.env);
-	return isDefaultInstance ? lowered.slice(first.length + 1) : lowered;
 }
 
 /** 清扫落盘过期行（按解析后的硬 TTL 为准） */
@@ -553,7 +518,47 @@ function getCachedRow<T>(
 	}
 }
 
-/** 写缓存行（INSERT OR REPLACE；围栏 epoch 防写回突变前响应） */
+/**
+ * 写已序列化缓存行（worker 回传的 payloadJson 直接落库，避免主线程重复 stringify）。
+ * @param input 行输入
+ * @returns 是否写入成功（库不可用/写失败 false）
+ */
+export function writeCachedRowSerialized(input: {
+	authKey: string;
+	repo: string;
+	kind: ForgeCacheKind;
+	number: number;
+	includeComments: boolean;
+	fetchedAt: number;
+	payloadJson: string;
+	rendered: string;
+	sourceUrl?: string;
+}): boolean {
+	const db = openDb();
+	if (!db) return false;
+	try {
+		db.prepare(
+			'INSERT OR REPLACE INTO forge_view_cache (auth_key, repo, kind, number, include_comments, fetched_at, payload, rendered, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		).run(
+			input.authKey,
+			normalizeForgeRepoKey(input.repo),
+			input.kind,
+			input.number,
+			input.includeComments ? 1 : 0,
+			input.fetchedAt,
+			input.payloadJson,
+			input.rendered,
+			input.sourceUrl ?? null,
+		);
+		protectDbFiles(dbPathOverrideForTests ?? defaultDbPath());
+		return true;
+	} catch {
+		// info 写失败降级（下次读视为 miss）
+		return false;
+	}
+}
+
+/** 写缓存行（序列化后写；围栏 epoch 由调用方判定） */
 function putCachedRow(
 	authKey: string,
 	repo: string,
@@ -565,61 +570,88 @@ function putCachedRow(
 	rendered: string,
 	sourceUrl: string | undefined,
 ): void {
-	const db = openDb();
-	if (!db) return;
-	try {
-		db.prepare(
-			'INSERT OR REPLACE INTO forge_view_cache (auth_key, repo, kind, number, include_comments, fetched_at, payload, rendered, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-		).run(
-			authKey,
-			normalizeForgeRepoKey(repo),
-			kind,
-			number,
-			includeComments ? 1 : 0,
-			fetchedAt,
-			JSON.stringify(payload),
-			rendered,
-			sourceUrl ?? null,
-		);
-		protectDbFiles(dbPathOverrideForTests ?? defaultDbPath());
-	} catch {
-		// info 写失败降级（下次读视为 miss）
-	}
+	writeCachedRowSerialized({
+		authKey,
+		repo,
+		kind,
+		number,
+		includeComments,
+		fetchedAt,
+		payloadJson: JSON.stringify(payload),
+		rendered,
+		...(sourceUrl ? { sourceUrl } : {}),
+	});
 }
 
-/** 拉取并写回；epoch 围栏防突变竞态 */
-async function fetchAndStore<T>(
+/** 单飞键（dedupeKey 优先，否则按行键） */
+function resolveFetchDedupeKey(
+	options: ForgeCacheLookupOptions<unknown>,
 	authKey: string,
-	repo: string,
-	kind: ForgeCacheKind,
-	number: number,
-	includeComments: boolean,
-	fetchFresh: () => Promise<ForgeCacheFreshResult<T>>,
-	status: 'miss' | 'refreshed',
-	now: number,
-): Promise<ForgeCacheLookupResult<T>> {
+): string {
+	if (options.dedupeKey) return `custom|${options.dedupeKey}`;
+	return `row|${authKey}|${normalizeForgeRepoKey(options.repo)}|${options.kind}|${options.number}|${options.includeComments ? 1 : 0}`;
+}
+
+/** 拉取写回请求（内部参数合并，避免长参数列表） */
+interface FetchAndStoreRequest<T> {
+	/** 查询选项 */
+	options: ForgeCacheLookupOptions<T>;
+	/** 凭据指纹键 */
+	authKey: string;
+	/** 命中状态 */
+	status: 'miss' | 'refreshed';
+	/** 抓取时刻 */
+	now: number;
+	/** 单飞键 */
+	dedupeKey: string;
+}
+
+/**
+ * 拉取并写回；epoch 围栏防突变竞态。
+ * persist=caller 时由抓取器落库（如 diff worker），主线程仅在 epoch 变化时兜底失效。
+ */
+async function fetchAndStore<T>(request: FetchAndStoreRequest<T>): Promise<ForgeCacheLookupResult<T>> {
+	const { options, authKey, status, now, dedupeKey } = request;
 	const epoch = invalidationEpoch;
-	const fresh = await fetchFresh();
-	if (epoch === invalidationEpoch) {
-		putCachedRow(authKey, repo, kind, number, includeComments, now, fresh.payload, fresh.rendered, fresh.sourceUrl);
-	}
-	return { ...fresh, status, fetchedAt: now };
+	const context: ForgeCacheFetchContext = {
+		enabled: true,
+		authKey,
+		dbPath: resolveForgeCacheDbPath(),
+		repo: options.repo,
+		kind: options.kind,
+		number: options.number,
+		includeComments: options.includeComments,
+		now,
+	};
+	const run = async (): Promise<ForgeCacheLookupResult<T>> => {
+		const fresh = await options.fetchFresh(context);
+		if (epoch !== invalidationEpoch) {
+			// info 抓取期间发生失效：caller 已落库时删除该行，保持“失效后不写回”语义
+			if (options.persist === 'caller') {
+				invalidateForgeRow(options.repo, options.kind, options.number, options.includeComments);
+			}
+		} else if (options.persist !== 'caller') {
+			putCachedRow(authKey, options.repo, options.kind, options.number, options.includeComments, now, fresh.payload, fresh.rendered, fresh.sourceUrl);
+		}
+		return { ...fresh, status, fetchedAt: now };
+	};
+	// info 同键并发共享一次抓取（含 diff 的 head SHA 键）
+	const existing = inflightFetches.get(dedupeKey);
+	if (existing) return existing as Promise<ForgeCacheLookupResult<T>>;
+	const promise = run().finally(() => {
+		inflightFetches.delete(dedupeKey);
+	});
+	inflightFetches.set(dedupeKey, promise);
+	return promise;
 }
 
 /** 后台刷新（同一行并发去重；错误只吞不抛） */
-function scheduleBackgroundRefresh<T>(
-	authKey: string,
-	repo: string,
-	kind: ForgeCacheKind,
-	number: number,
-	includeComments: boolean,
-	fetchFresh: () => Promise<ForgeCacheFreshResult<T>>,
-): void {
-	const key = `${authKey}|${normalizeForgeRepoKey(repo)}|${kind}|${number}|${includeComments ? 1 : 0}`;
+function scheduleBackgroundRefresh<T>(options: ForgeCacheLookupOptions<T>, authKey: string): void {
+	const key = resolveFetchDedupeKey(options, authKey);
 	if (inflightRefreshes.has(key)) return;
 	inflightRefreshes.add(key);
 	queueMicrotask(() => {
-		fetchAndStore(authKey, repo, kind, number, includeComments, fetchFresh, 'refreshed', Date.now())
+		fetchAndStore({ options, authKey, status: 'refreshed', now: Date.now(), dedupeKey: key })
 			.catch(() => undefined)
 			.finally(() => {
 				inflightRefreshes.delete(key);
@@ -636,15 +668,27 @@ export async function getOrFetchView<T>(options: ForgeCacheLookupOptions<T>): Pr
 	const ttl = resolveForgeCacheTtl(options.settings);
 	const now = options.now ?? Date.now();
 	const authKey = options.authKey === undefined ? deriveAuthKeyForRepo(options.repo, options.kind) : options.authKey;
+	const dedupeKey = resolveFetchDedupeKey(options, authKey ?? 'none');
+	/** 无缓存路径的实时抓取上下文（不落库） */
+	const disabledContext: ForgeCacheFetchContext = {
+		enabled: false,
+		authKey,
+		dbPath: resolveForgeCacheDbPath(),
+		repo: options.repo,
+		kind: options.kind,
+		number: options.number,
+		includeComments: options.includeComments,
+		now,
+	};
 	// info 缓存关闭或无凭据材料：恒实时抓取，绝不跨账号复用行
 	if (!ttl.enabled || authKey === null) {
-		const fresh = await options.fetchFresh();
+		const fresh = await options.fetchFresh(disabledContext);
 		return { ...fresh, status: 'disabled', fetchedAt: now };
 	}
 	sweepIfDue(ttl.hardMs);
 	const db = openDb();
 	if (!db) {
-		const fresh = await options.fetchFresh();
+		const fresh = await options.fetchFresh(disabledContext);
 		return { ...fresh, status: 'disabled', fetchedAt: now };
 	}
 	const cached = getCachedRow<T>(db, authKey, options.repo, options.kind, options.number, options.includeComments);
@@ -655,26 +699,17 @@ export async function getOrFetchView<T>(options: ForgeCacheLookupOptions<T>): Pr
 		} else if (age <= ttl.softMs) {
 			return { ...cached, status: 'fresh', fetchedAt: cached.fetchedAt };
 		} else if (options.kind === 'pr-diff' || options.kind === 'mr-diff') {
-			scheduleBackgroundRefresh(authKey, options.repo, options.kind, options.number, options.includeComments, options.fetchFresh);
+			scheduleBackgroundRefresh(options, authKey);
 			return { ...cached, status: 'stale', fetchedAt: cached.fetchedAt };
 		} else {
 			try {
-				return await fetchAndStore(
-					authKey,
-					options.repo,
-					options.kind,
-					options.number,
-					options.includeComments,
-					options.fetchFresh,
-					'refreshed',
-					now,
-				);
+				return await fetchAndStore({ options, authKey, status: 'refreshed', now, dedupeKey });
 			} catch {
 				return { ...cached, status: 'stale', fetchedAt: cached.fetchedAt };
 			}
 		}
 	}
-	return fetchAndStore(authKey, options.repo, options.kind, options.number, options.includeComments, options.fetchFresh, 'miss', now);
+	return fetchAndStore({ options, authKey, status: 'miss', now, dedupeKey });
 }
 
 /** 删除单行（含代次围栏推进；跨 auth_key 过度失效优于陈旧） */
@@ -696,6 +731,22 @@ function invalidateForgeRow(repo: string, kind: ForgeCacheKind, number: number, 
 	} catch {
 		// info 删除失败忽略
 	}
+}
+
+/**
+ * 失效单行（head SHA 变化/外部失效入口；推进围栏 epoch）。
+ * @param repo 仓库引用
+ * @param kind 行类别
+ * @param number issue/PR 编号或 MR iid
+ * @param includeComments 行是否含评论
+ */
+export function invalidateForgeViewRowForCache(
+	repo: string,
+	kind: ForgeCacheKind,
+	number: number,
+	includeComments: boolean,
+): void {
+	invalidateForgeRow(repo, kind, number, includeComments);
 }
 
 /**

@@ -37,7 +37,16 @@ function makeMemoryCache(options?: { status?: 'miss' | 'fresh' | 'refreshed' | '
 			if (cached && status === 'stale') {
 				return { rendered: cached.rendered, payload: cached.payload as T, status, fetchedAt: cached.fetchedAt };
 			}
-			const fresh = await opts.fetchFresh();
+			const fresh = await opts.fetchFresh({
+				enabled: false,
+				authKey: null,
+				dbPath: null,
+				repo: opts.repo,
+				kind: opts.kind,
+				number: opts.number,
+				includeComments: opts.includeComments,
+				now: Date.now(),
+			});
 			const fetchedAt = options?.fetchedAt ?? (seq += 1);
 			rows.set(key, { rendered: fresh.rendered, payload: fresh.payload, fetchedAt });
 			return { ...fresh, status: status === 'stale' ? 'stale' : status, fetchedAt };
@@ -646,6 +655,8 @@ describe('大 PR diff 降级回退', () => {
 		const seen: string[][] = [];
 		const cli = makeCli({
 			respond: (args) => {
+				// info head SHA 是内部元数据调用，不计入 diff 抓取形态断言
+				if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ headRefOid: 'head-7' });
 				seen.push([...args]);
 				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
 				if (args[0] === 'api' && args.some((a) => a.endsWith('/pulls/7/files'))) return JSON.stringify(FILES_WITH_BINARY);
@@ -675,6 +686,8 @@ describe('大 PR diff 降级回退', () => {
 		const seen: string[][] = [];
 		const cli = makeCli({
 			respond: (args) => {
+				// info head SHA 是内部元数据调用，不计入 diff 抓取形态断言
+				if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ headRefOid: 'head-3' });
 				seen.push([...args]);
 				if (args[0] === 'pr') throw new Error(TOO_LARGE_ERROR);
 				if (args[0] === 'api' && args.includes('/repos/acme/app/pulls/3/files')) return '[]';
