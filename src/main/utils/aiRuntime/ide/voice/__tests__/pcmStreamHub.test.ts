@@ -26,7 +26,9 @@ describe('pcmStreamHub', () => {
   it('订阅后按 start/chunk/end 顺序广播，停止与增益可下发', () => {
     const frames: Array<Record<string, unknown>> = [];
     const unsubscribe = subscribePcmStream({
-      write: (frame) => frames.push(frame as unknown as Record<string, unknown>),
+      write: (frame) => {
+        frames.push(frame as unknown as Record<string, unknown>);
+      },
       close: () => undefined,
     });
     expect(getPcmStreamClientCount()).toBe(1);

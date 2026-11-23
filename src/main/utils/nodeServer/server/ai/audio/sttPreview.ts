@@ -25,6 +25,10 @@ import {
   createSttPreviewThrottle,
   type SttPreviewThrottle,
 } from '../../../../aiRuntime/ide/voice/sttPreviewThrottleCore';
+import {
+  voiceTranscriptionScheduler,
+  VoiceTranscriptionQueueError,
+} from '../../../../aiRuntime/ide/voice/voiceTranscriptionScheduler';
 import type {
   SttPreviewRequest,
   SttPreviewResponse,
@@ -34,6 +38,9 @@ export type { SttPreviewRequest, SttPreviewResponse };
 
 /** 会话空闲回收时间（毫秒） */
 const SESSION_IDLE_TTL_MS = 5 * 60 * 1000;
+
+/** 预览滑窗时长（毫秒）：只解码最近一段，控制单次预览成本 */
+const PREVIEW_WINDOW_MS = 8_000;
 
 /** 预览会话状态 */
 interface PreviewSession {
@@ -99,7 +106,16 @@ export default async function sttPreview(
   await fs.promises.writeFile(tempPath, Buffer.from(payload, 'base64'));
   const startedAt = Date.now();
   try {
-    const text = await transcribeWithLocalStt(tempPath, { tier, language });
+    // info 预览走低优先级有界队列：最终转写永远先出队，同会话新预览取消旧排队
+    const text = await voiceTranscriptionScheduler.run(
+      { priority: 'preview', key: `stt-preview:${sessionId}` },
+      () =>
+        transcribeWithLocalStt(tempPath, {
+          tier,
+          language,
+          windowMs: PREVIEW_WINDOW_MS,
+        }),
+    );
     throttle.noteDecode(Date.now() - startedAt);
     return {
       ok: true,
@@ -107,6 +123,10 @@ export default async function sttPreview(
       text,
     };
   } catch (error) {
+    // info 队列满/被新预览取消：静默按节流处理，不视为预览故障
+    if (error instanceof VoiceTranscriptionQueueError) {
+      return { ok: true, status: 'throttled', text: '' };
+    }
     throttle.noteDecode(Date.now() - startedAt);
     aiLogger.info('[AIAudioSTTPreview] 预览转写失败，停用当前会话预览', error);
     if (!throttle.enabled) {

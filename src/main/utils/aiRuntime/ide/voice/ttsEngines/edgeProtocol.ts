@@ -189,6 +189,8 @@ export interface EdgeSynthesisHooks {
   onSession?: (session: EdgeSynthesisSession) => void;
   /** 会话结束回调 */
   onSettled?: () => void;
+  /** 音频帧到达回调（按到达顺序逐帧下发，用于边合成边转码播放） */
+  onAudioChunk?: (chunk: Buffer) => void;
 }
 
 /** HTTP 响应错误附加信息（用于 403 时钟校正重试） */
@@ -275,6 +277,20 @@ function runEdgeSession(
         const audio = parseEdgeAudioFrame(buffer);
         if (audio) {
           chunks.push(audio);
+          // info 帧级下发：下游可立即转码/推送，缩短首包时间
+          if (hooks.onAudioChunk) {
+            try {
+              hooks.onAudioChunk(audio);
+            } catch (error) {
+              finish(
+                new TtsEngineError(
+                  'EDGE_TTS_FAILED',
+                  `Edge 音频帧处理失败：${toErrorMessage(error)}`,
+                  error,
+                ),
+              );
+            }
+          }
           return;
         }
       }

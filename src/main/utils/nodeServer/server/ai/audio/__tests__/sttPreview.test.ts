@@ -81,7 +81,7 @@ describe('STT 预览路由', () => {
     ).resolves.toEqual({ ok: true, status: 'ok', text: '预览文本' });
     expect(mockTranscribeWithLocalStt).toHaveBeenCalledWith(
       expect.stringContaining('ai-stt-preview-'),
-      { tier: 'base', language: undefined },
+      { tier: 'base', language: undefined, windowMs: 8_000 },
     );
     expect(unlinkSpy).toHaveBeenCalled();
   });

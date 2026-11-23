@@ -18,6 +18,7 @@ import {
 } from './ttsCache';
 import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
 import {
+  awaitPcmStreamDrain,
   endPcmStream,
   hasPcmStreamClient,
   pushPcmStreamChunk,
@@ -27,6 +28,11 @@ import {
 import { EDGE_TTS_TIMEOUT_MS, synthesizeEdgeAudio } from './edgeProtocol';
 import { PreparedAudioCache } from './preparedAudioCache';
 import { decodePcmWav } from './ttsWav';
+import {
+  streamTtsAudioToPcm,
+  TtsPcmStreamError,
+  type PcmTranscoderFactory,
+} from './ttsPcmFrameStream';
 import {
   TtsEngineError,
   createAbortError,
@@ -71,6 +77,15 @@ export interface EdgeTtsEngineDeps {
   cachePolicy?: () => TtsCachePolicy;
   /** 超时毫秒 */
   timeoutMs?: number;
+  /** 帧级流式合成（缺省仅在真实网络合成时启用；测试注入 synthesize 时不启用） */
+  streamSynthesize?: (
+    text: string,
+    voice: string,
+    rate: number | null | undefined,
+    onChunk: (chunk: Buffer) => void,
+  ) => Promise<void>;
+  /** 帧级转码器工厂（缺省 ffmpeg s16le；测试可注入） */
+  createPcmTranscoder?: PcmTranscoderFactory;
   /** 连续 PCM 通道能力（缺省使用进程级中枢；stop 用于即时清空渲染层队列） */
   pcmStream?: {
     /** 是否存在订阅者 */
@@ -173,6 +188,34 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
         rate,
       );
     });
+
+  // info 帧级流式合成：仅在真实网络合成可用时启用；注入替身（测试）保持整段路径
+  const streamSynthesize =
+    deps.streamSynthesize ??
+    (deps.synthesize
+      ? undefined
+      : (text: string, voice: string, rate: number | null | undefined, onChunk: (chunk: Buffer) => void) => {
+          /** 本次会话的中断函数 */
+          let abort: ((error: Error) => void) | null = null;
+          return synthesizeEdgeAudio(
+            text,
+            voice,
+            {
+              timeoutMs,
+              onAudioChunk: onChunk,
+              onSession: (session) => {
+                abort = session.abort;
+                activeAborts.add(session.abort);
+              },
+              onSettled: () => {
+                if (abort) {
+                  activeAborts.delete(abort);
+                }
+              },
+            },
+            rate,
+          ).then(() => undefined);
+        });
 
   /**
    * 合成一段音频并转为播放可用的 wav（含音量处理），返回 wav 临时文件路径
@@ -279,6 +322,61 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
     await play(wavPath);
   };
 
+  /**
+   * 尝试帧级流式合成：边合成边转码推送，缩短首包时间。
+   * @returns true 已接管播放；false 需回退整段 wav 路径
+   */
+  const tryStreamSpeech = async (context: TtsSpeakContext): Promise<boolean> => {
+    if (!streamSynthesize || !pcmStream.hasClient()) {
+      return false;
+    }
+    if (aborted) {
+      throw createAbortError();
+    }
+    const text = context.text.trim();
+    const voice = context.profile.edgeVoice || FALLBACK_VOICE;
+    try {
+      const result = await streamTtsAudioToPcm({
+        synthesize: (onChunk) =>
+          streamSynthesize(text, voice, context.profile.rate, onChunk),
+        sink: {
+          start: pcmStream.start,
+          push: pcmStream.push,
+          end: pcmStream.end,
+          stop: pcmStream.stop,
+          awaitDrain: awaitPcmStreamDrain,
+        },
+        ...(deps.createPcmTranscoder
+          ? { createTranscoder: deps.createPcmTranscoder }
+          : {}),
+      });
+      if (!result.started) {
+        return false;
+      }
+      if (aborted) {
+        throw createAbortError();
+      }
+      // info 渲染层按时间线连续排程：等待本段时长以维持宿主串行语义
+      if (result.samples > 0) {
+        await waitStreamPlayback((result.samples / 16_000) * 1000);
+      }
+      return true;
+    } catch (error) {
+      if (aborted) {
+        throw createAbortError();
+      }
+      if (error instanceof TtsPcmStreamError && error.framesEmitted > 0) {
+        // info 已发出部分帧：结束流并视为本轮完成，避免回退重播叠加
+        return true;
+      }
+      if (error instanceof TtsEngineError && error.code === 'TTS_ABORTED') {
+        throw error;
+      }
+      // info 未发帧：允许回退整段合成路径
+      return false;
+    }
+  };
+
   return {
     /** 合成并播放一段文本 */
     async speak(context: TtsSpeakContext): Promise<void> {
@@ -328,6 +426,10 @@ export function createEdgeTtsEngine(deps: EdgeTtsEngineDeps = {}): TtsEngine {
           }
           await cleanupFiles([preparedHit.filePath]);
         }
+        return;
+      }
+      // info 帧级流式优先：有 PCM 订阅者时边合成边推送，失败再回退整段 wav
+      if (await tryStreamSpeech(context)) {
         return;
       }
       const wavPath = await renderSpeechFile(context);

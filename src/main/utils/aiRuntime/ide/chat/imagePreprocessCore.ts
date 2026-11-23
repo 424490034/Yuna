@@ -1,8 +1,8 @@
 /**
- * imagePreprocessCore — 发送前图片预处理纯核心（洋葱圈 Core 层）
- * imagePreprocess 语义：长边 2048 上限缩放 + 4MB 目标体积 + JPEG 六轮降质，
- * 防止超大截图/照片以 base64 直发触发 provider 限制（Anthropic base64 5MB / 8000px 直接 400）。
- * sharp 内存变换无文件 IO；GIF 不重编码（保动画帧）。
+ * imagePreprocessCore — 发送前图片预处理（洋葱圈 Core 层）
+ * imagePreprocess 定义：长边 2048 内缩放 + 4MB 目标体积 + JPEG 质量阶梯，
+ * 防止超大图/截图以 base64 直发触发 provider 限制（Anthropic base64 5MB / 8000px 直接 400）。
+ * sharp 内存变换与文件 IO；GIF 直接穿透（保留动画帧）。
  */
 
 import sharp, { type Metadata } from 'sharp';
@@ -11,35 +11,13 @@ import {
   type ProviderImageBudgetIdentity,
 } from '../../core/providerImageBudgetCore';
 
-/** 长边上限（px） */
-const IMAGE_LONG_EDGE_CAP = 2048;
-
-/** 目标体积上限（字节） */
-const IMAGE_TARGET_BYTES = 4 * 1024 * 1024;
-
-/** JPEG 质量起始值 / 地板值（每轮 -15） */
-const JPEG_QUALITY_START = 85;
-const JPEG_QUALITY_FLOOR = 40;
-
-/** 最大压缩轮次（质量降档 + 尺寸缩减合计；六轮上限） */
-const MAX_COMPRESS_ROUNDS = 6;
-
-/** 尺寸缩减系数（质量到地板后每轮 ×0.75） */
-const RESIZE_SHRINK_FACTOR = 0.75;
-
-/** 停止缩微的最小长边（避免无意义缩微） */
-const MIN_LONG_EDGE = 512;
-
-/** 支持预处理的输入格式（与 provider 可接受集一致；GIF 直通另行处理） */
-const SUPPORTED_FORMATS = new Set(['png', 'jpeg', 'jpg', 'webp']);
-
-/** 预处理失败类型（四类，io_error 由读文件层承担） */
+/** 预处理失败类型（分类，io_error 由文件层承担） */
 export type ImagePreprocessErrorKind =
   | 'unsupported_format'
   | 'decode_failed'
   | 'too_large_after_downscale';
 
-/** 预处理失败（kind 可区分，调用方按需渲染占位文案） */
+/** 预处理结果（字段语义由渲染占位文案消费） */
 export type ImagePreprocessResult =
   | {
       ok: true;
@@ -52,24 +30,40 @@ export type ImagePreprocessResult =
     }
   | { ok: false; kind: ImagePreprocessErrorKind; detail: string };
 
-/** 质量降档序列（85 → 40，步长 15） */
-function jpegQualitySequence(): number[] {
-  const seq: number[] = [];
-  for (let q = JPEG_QUALITY_START; q >= JPEG_QUALITY_FLOOR; q -= 15) {
-    seq.push(q);
-  }
-  return seq;
-}
-
-/** 预处理预算入参（显式字节预算与 provider 身份二选一，取更严者） */
+/** 预处理预算入参（格式分解预算，provider 依据择优取值） */
 export interface PreprocessImageBudgetOptions {
   /** 显式目标体积（缺省走全局值） */
   imageTargetBytes?: number;
-  /** 本轮 provider 身份（已知宿主按各自内联图片预算收紧） */
+  /** 本轮 provider 依据（已知宿主按各自预算收紧图片预处理终点） */
   providerIdentity?: ProviderImageBudgetIdentity;
 }
 
-/** 归一化正预算（非法返回 undefined） */
+/** sharp 管线最小形状（主进程与 worker 共用同一算法签名） */
+export interface SharpPipelineLike {
+  /** 读取元数据 */
+  metadata(): Promise<Metadata>;
+  /** 缩放 */
+  resize(options: {
+    width: number;
+    height: number;
+    fit: 'inside';
+    withoutEnlargement: boolean;
+  }): SharpPipelineLike;
+  /** 输出 PNG */
+  png(options?: { compressionLevel?: number }): SharpPipelineLike;
+  /** 输出 JPEG */
+  jpeg(options?: { quality?: number; mozjpeg?: boolean }): SharpPipelineLike;
+  /** 输出到内存 */
+  toBuffer(): Promise<Buffer>;
+}
+
+/** sharp 工厂（worker 内通过 createRequire 解析后注入） */
+export type SharpFactory = (input: Buffer) => SharpPipelineLike;
+
+/** 全局目标体积上限（字节） */
+const IMAGE_TARGET_BYTES = 4 * 1024 * 1024;
+
+/** 取正数预算（含 undefined 判定） */
 function positiveBudget(value?: number): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.floor(value)
@@ -101,25 +95,34 @@ export function resolvePreprocessTargetBytes(
 }
 
 /**
- * 图片预处理：长边缩放到 2048 内 → GIF 直通 / alpha 通道走 PNG、其余 JPEG →
- * 最多六轮降质与尺寸缩低压到目标体积内（外部预算更严时按预算收紧，机制不回退）
+ * 图片预处理核心算法（可序列化进 worker：仅依赖注入的 sharp 工厂与入参）。
+ * @param sharpFactory sharp 工厂
  * @param raw 原始图片字节
- * @param options 预算入参（显式预算/provider 身份；缺省走全局 4MB）
+ * @param targetBytes 目标字节上限
+ * @returns 预处理结果
  */
-export async function preprocessImageForSend(
+export async function preprocessImageBuffer(
+  sharpFactory: SharpFactory,
   raw: Buffer,
-  options?: PreprocessImageBudgetOptions,
+  targetBytes: number,
 ): Promise<ImagePreprocessResult> {
-  const targetBytes = resolvePreprocessTargetBytes(
-    options?.imageTargetBytes,
-    options?.providerIdentity,
-  );
+  // info 算法内常量随函数序列化进 worker，保证主进程与 worker 口径一致
+  const longEdgeCap = 2048;
+  const resizeShrinkFactor = 0.75;
+  const minLongEdge = 512;
+  const maxCompressRounds = 6;
+  const supportedFormats = new Set(['png', 'jpeg', 'jpg', 'webp']);
+  const qualities: number[] = [];
+  for (let q = 85; q >= 40; q -= 15) {
+    qualities.push(q);
+  }
+
   if (!raw || raw.length === 0) {
     return { ok: false, kind: 'decode_failed', detail: 'empty buffer' };
   }
   let meta: Metadata;
   try {
-    meta = await sharp(raw).metadata();
+    meta = await sharpFactory(raw).metadata();
   } catch (err) {
     return {
       ok: false,
@@ -128,7 +131,7 @@ export async function preprocessImageForSend(
     };
   }
   const format = (meta.format ?? '').toLowerCase();
-  if (!SUPPORTED_FORMATS.has(format)) {
+  if (!supportedFormats.has(format)) {
     return {
       ok: false,
       kind: 'unsupported_format',
@@ -163,20 +166,17 @@ export async function preprocessImageForSend(
   const hasAlpha = meta.hasAlpha === true;
   // info 长边超限先等比缩放（inside 不放大小图）
   const longEdge = Math.max(srcWidth, srcHeight);
-  const scaleDown = longEdge > IMAGE_LONG_EDGE_CAP
-    ? IMAGE_LONG_EDGE_CAP / longEdge
-    : 1;
+  const scaleDown = longEdge > longEdgeCap ? longEdgeCap / longEdge : 1;
   let curWidth = Math.max(1, Math.round(srcWidth * scaleDown));
   let curHeight = Math.max(1, Math.round(srcHeight * scaleDown));
 
   // info 六轮压缩循环：先降 JPEG 质量，到地板后按 0.75 缩尺寸
-  const qualities = jpegQualitySequence();
   let round = 0;
   let current = raw;
-  while (round < MAX_COMPRESS_ROUNDS) {
+  while (round < maxCompressRounds) {
     let out: Buffer;
     try {
-      const pipeline = sharp(current).resize({
+      const pipeline = sharpFactory(current).resize({
         width: curWidth,
         height: curHeight,
         fit: 'inside',
@@ -212,8 +212,8 @@ export async function preprocessImageForSend(
     round += 1;
     // info 质量档用尽后开始缩尺寸；长边到下限停止缩微
     if (round >= qualities.length) {
-      const nextLong = Math.round(Math.max(curWidth, curHeight) * RESIZE_SHRINK_FACTOR);
-      if (nextLong < MIN_LONG_EDGE) {
+      const nextLong = Math.round(Math.max(curWidth, curHeight) * resizeShrinkFactor);
+      if (nextLong < minLongEdge) {
         break;
       }
       const shrink = nextLong / Math.max(curWidth, curHeight);
@@ -224,6 +224,23 @@ export async function preprocessImageForSend(
   return {
     ok: false,
     kind: 'too_large_after_downscale',
-    detail: `${MAX_COMPRESS_ROUNDS} rounds exhausted (${current.length} bytes)`,
+    detail: `${maxCompressRounds} rounds exhausted (${current.length} bytes)`,
   };
+}
+
+/**
+ * 图片预处理：长边缩放到 2048 内 → GIF 直通 / alpha 通道走 PNG、其余 JPEG →
+ * 最多六轮降质与尺寸缩低压到目标体积内（外部预算更严时按预算收紧，机制不回退）
+ * @param raw 原始图片字节
+ * @param options 预算入参（显式预算/provider 身份；缺省走全局 4MB）
+ */
+export async function preprocessImageForSend(
+  raw: Buffer,
+  options?: PreprocessImageBudgetOptions,
+): Promise<ImagePreprocessResult> {
+  const targetBytes = resolvePreprocessTargetBytes(
+    options?.imageTargetBytes,
+    options?.providerIdentity,
+  );
+  return preprocessImageBuffer(sharp as unknown as SharpFactory, raw, targetBytes);
 }

@@ -150,6 +150,53 @@ async function handleOcr(msg) {
   parentPort.postMessage({ type: 'result', id: msg.id, text: result.text })
 }
 
+// 语音转写管线缓存（按仓库 + 模型目录复用）
+const asrPipelines = new Map()
+
+function asrKey(repo, modelsDir) {
+  return repo + '|' + modelsDir
+}
+
+function getAsrPipeline(repo, modelsDir) {
+  const key = asrKey(repo, modelsDir)
+  let promise = asrPipelines.get(key)
+  if (!promise) {
+    promise = (async () => {
+      const { pipeline, env } = getTransformers()
+      // info 模型已就绪，禁止远程下载，离线缓存缺失时直接报错由上层回退
+      env.allowRemoteModels = false
+      env.cacheDir = modelsDir
+      return pipeline('automatic-speech-recognition', repo, {
+        dtype: 'q8',
+        cache_dir: modelsDir,
+      })
+    })()
+    asrPipelines.set(key, promise)
+    promise.catch(() => asrPipelines.delete(key))
+  }
+  return promise
+}
+
+function extractAsrText(result) {
+  if (Array.isArray(result)) {
+    return result.map((item) => extractAsrText(item)).join(' ').trim()
+  }
+  if (result && typeof result === 'object' && typeof result.text === 'string') {
+    return result.text
+  }
+  return ''
+}
+
+async function handleStt(msg) {
+  const pipeline = await getAsrPipeline(msg.modelRepo, msg.modelsDir)
+  const options = { task: 'transcribe', chunk_length_s: 30 }
+  if (msg.language) {
+    options.language = msg.language
+  }
+  const result = await pipeline(msg.audio, options)
+  parentPort.postMessage({ type: 'result', id: msg.id, text: extractAsrText(result) })
+}
+
 parentPort.on('message', (msg) => {
   if (!msg || typeof msg !== 'object') return
   if (msg.type === 'init') {
@@ -168,7 +215,9 @@ parentPort.on('message', (msg) => {
           ? handleCountTokens
           : msg.type === 'ocr.recognize'
             ? handleOcr
-            : null
+            : msg.type === 'stt.transcribe'
+              ? handleStt
+              : null
   if (!run) {
     parentPort.postMessage({ type: 'error', id: msg.id, message: 'unknown message type: ' + msg.type })
     return

@@ -23,6 +23,7 @@ import {
   LocalSttError,
   transcribeWithLocalStt,
 } from './localSttRuntime';
+import { voiceTranscriptionScheduler } from './voiceTranscriptionScheduler';
 
 /** 转写请求 */
 export interface VoiceFileTranscriptionInput {
@@ -156,7 +157,11 @@ async function runTranscription(
       aiLogger.info('[voiceTranscription] 本地模型不可用，回退云端');
     } else {
       try {
-        const text = await transcribeWithLocalStt(audioPath, { tier, language });
+        // info 最终转写走高优先级队列：优先于预览，且不做预览滑窗截断
+        const text = await voiceTranscriptionScheduler.run(
+          { priority: 'final' },
+          () => transcribeWithLocalStt(audioPath, { tier, language }),
+        );
         return { text, engine: 'local' };
       } catch (error) {
         if (error instanceof LocalSttError && error.code === 'LOCAL_STT_NOT_READY') {
