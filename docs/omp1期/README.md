@@ -336,3 +336,22 @@
 
 > 第八期按 OMP 19.x 原始设计推进，设计基准与锁定决策见 44 号文档第 0 节；功能线已合并，当前进入质量收口八路，全部完成后才合入 `vite`。
 
+## 10. 第九期（OMP `6f3c2844b5` 同步）
+
+| 文档 | 说明 |
+|---|---|
+| [56-第九期OMP同步清单](./56-第九期OMP同步清单.md) | 以上游 `517aaf00c4` → `6f3c2844b5` 为基线，登记 MCP host 接线/最新修复、Skills 单管线、Workspace 单次索引、VCS 整体文件冻结、worker/native 升级路径与 P1/P2 项 |
+| [omp-phase9-six-track-exploration.md](./evidence/omp-phase9-six-track-exploration.md) | 第一轮六路并行探索：session、provider/catalog、VCS/commit、LSP/DAP/SSH、extensions/prompts/plan、browser/computer/native |
+| [omp-phase9-second-six-track-exploration.md](./evidence/omp-phase9-second-six-track-exploration.md) | 第二轮六路深挖：MCP、extension runtime、prompt/context、subagent/wait、工具面、worker/native 迁移 |
+| [57-第九期Skills与MCP载入与自主发现安装设计](./57-第九期Skills与MCP载入与自主发现安装设计.md) | 专项设计：OMP Skills/MCP 载入、市面 MCP 格式兼容、registry 生态、统一 Package/信任/锁/审计、自主发现安装；含第三/第四轮八路修正 |
+| [omp-phase9-skills-mcp-market-scan.md](./evidence/omp-phase9-skills-mcp-market-scan.md) | Skills/MCP 市场扫描证据：客户端配置矩阵、registry API、Skills 生态、官方 URL |
+| [omp-phase9-third-eight-track-exploration.md](./evidence/omp-phase9-third-eight-track-exploration.md) | 第三轮八路深挖：OMP 真实链路、18 客户端配置矩阵、registry 修正、自主安装状态机、Skills 生态、插件贡献、架构切片 |
+| [omp-phase9-fourth-eight-track-exploration.md](./evidence/omp-phase9-fourth-eight-track-exploration.md) | 第四轮八路深挖：MCP 2026-07-28 协议、host 回灌、OAuth 安全、配置夹具、Registry 实测、Skills 安装安全、Agent Plugins 1.0 |
+| [58-第九期IDE运行效率与时效优化清单](./58-第九期IDE运行效率与时效优化清单.md) | 第八条专项：启动/每轮/工作区/LSP/IPC/会话/渲染/资源八条链路，P0/P1/P2、波次与预算 |
+| [omp-phase9-fifth-eight-track-performance.md](./evidence/omp-phase9-fifth-eight-track-performance.md) | 第五轮八路性能证据：热点、重复工作、缓存/失效、基准方法 |
+| [omp-phase9-sixth-eight-track-performance.md](./evidence/omp-phase9-sixth-eight-track-performance.md) | 第六轮八路性能证据：搜索/Git/编辑器/插件/浏览器/Provider/知识/后台任务 |
+| [omp-phase9-seventh-eight-track-performance.md](./evidence/omp-phase9-seventh-eight-track-performance.md) | 第七轮八路性能证据：工具/编辑AST/Shell构建/Web/媒体/设置/下载更新/DB |
+| [omp-phase9-eighth-ten-track-performance.md](./evidence/omp-phase9-eighth-ten-track-performance.md) | 最终轮十路性能证据：多窗口/输入IME/主题i18n/事件/远程/导出ACP/Forge/缓存/并发/文件系统 |
+
+> 第九期从 6f3c 源码基线开始，但生产 worker 仍固定 18.20.2；npm `19.1.0`（tag `c61a4881a5`）既有 `native-host-manifest` 路径缺陷，也不包含 6f3c 的浏览器/电脑修复，未完成重发或源码构建前不升级。当前状态为探索与登记，不表示已实现。
+
