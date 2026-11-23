@@ -8,13 +8,17 @@
  */
 
 import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { pipeline } from 'node:stream/promises';
 
 import { create as createTar } from 'tar';
 
 import { BlobRegistry, blobStoreDirForSessionsRoot } from '../chat/blobRegistryCore';
+import { compressArchive, type ArchiveCompressionResult } from './sessionArchiveCompressCore';
 import { parseHeaderLineSafe } from './sessionJsonlCore';
 import {
   SESSION_ARCHIVE_ARTIFACTS_PREFIX,
@@ -91,6 +95,55 @@ export async function readArchiveSessionHeader(sessionFile: string): Promise<{
   return { bytes, text, header };
 }
 
+/**
+ * 流式扫描文本文件中的 blob 引用（逐行，不整块读入内存）。
+ * @param filePath 文本文件
+ * @param into 摘要收集集合
+ */
+export async function collectBlobHashesFromTextFile(filePath: string, into: Set<string>): Promise<void> {
+  const lines = createInterface({ input: createReadStream(filePath), crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      collectArchiveBlobHashes(line, into);
+    }
+  } finally {
+    lines.close();
+  }
+}
+
+/**
+ * 流式扫描会话文件：读取头部并收集全量 blob 引用（常量内存）。
+ * @param sessionFile 会话 JSONL 文件
+ * @returns 头部与 blob 摘要集合
+ */
+export async function scanArchiveSessionFile(sessionFile: string): Promise<{
+  header: ReturnType<typeof parseHeaderLineSafe>;
+  hashes: Set<string>;
+}> {
+  const hashes = new Set<string>();
+  let firstLine = '';
+  let sawFirstLine = false;
+  const lines = createInterface({ input: createReadStream(sessionFile), crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      if (!sawFirstLine) {
+        firstLine = line;
+        sawFirstLine = true;
+      }
+      collectArchiveBlobHashes(line, hashes);
+    }
+  } catch {
+    throw new SessionPackError('SESSION_FILE_MISSING', `会话文件不存在：${sessionFile}`);
+  } finally {
+    lines.close();
+  }
+  const header = parseHeaderLineSafe(firstLine);
+  if (header.damaged || !header.threadId) {
+    throw new SessionPackError('ARCHIVE_SESSION_INVALID', `会话文件缺少有效头：${sessionFile}`);
+  }
+  return { header, hashes };
+}
+
 /** 构造归档清单 */
 function buildManifest(
   input: PackSessionArchiveInput,
@@ -120,7 +173,8 @@ async function stageArtifacts(
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.copyFile(source, target);
     if (TEXT_EXTENSIONS.has(path.extname(relative).toLowerCase())) {
-      collectArchiveBlobHashes(await fs.readFile(source, 'utf8'), hashes);
+      // info 逐行流式扫描 blob 引用，避免整块读入大附件
+      await collectBlobHashesFromTextFile(source, hashes);
     }
   }
   return files.length;
@@ -136,21 +190,44 @@ async function stageBlobs(
   const missingBlobs: string[] = [];
   let blobCount = 0;
   for (const hash of [...hashes].sort()) {
-    const bytes = registry.get(hash);
-    if (!bytes) {
+    // info 流式读取 blob 并写入暂存，避免整块读入内存
+    const stream = await registry.getStream(hash);
+    if (!stream) {
       missingBlobs.push(hash);
       continue;
     }
     const target = path.join(stagingDir, SESSION_ARCHIVE_BLOBS_PREFIX, hash);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, bytes);
+    try {
+      await pipeline(stream, createWriteStream(target));
+    } catch {
+      // info 读取中途失败：按缺失处理并清理半成品
+      stream.destroy();
+      await fs.rm(target, { force: true }).catch(() => undefined);
+      missingBlobs.push(hash);
+      continue;
+    }
     blobCount += 1;
   }
   return { blobCount, missingBlobs };
 }
 
-/** 写入 tar 归档（临时文件 + 改名） */
-async function writeArchive(stagingDir: string, archiveFile: string): Promise<void> {
+/** 归档写入结论 */
+interface WriteArchiveResult {
+  // info 是否执行压缩
+  compressed: boolean;
+  // info 压缩摘要（仅压缩时返回）
+  sha256?: string;
+  // info 归档字节数（仅压缩时返回）
+  bytes?: number;
+}
+
+/** 写入 tar 归档（临时文件 + 改名；可选流式压缩） */
+async function writeArchive(
+  stagingDir: string,
+  archiveFile: string,
+  options: { compress?: boolean; useWorkerCompression?: boolean },
+): Promise<WriteArchiveResult> {
   await fs.mkdir(path.dirname(archiveFile), { recursive: true });
   const tempArchive = `${archiveFile}.${process.pid}.tmp`;
   const members = [SESSION_ARCHIVE_MANIFEST_MEMBER, SESSION_ARCHIVE_SESSION_MEMBER];
@@ -163,10 +240,24 @@ async function writeArchive(stagingDir: string, archiveFile: string): Promise<vo
     }
   }
   try {
+    // info 先写未压缩 tar，再按需流式压缩，兼容旧读取路径（tar 库自动识别 gzip）
     await createTar({ file: tempArchive, cwd: stagingDir, portable: true }, members);
+    if (options.compress === true) {
+      const gzipTemp = `${tempArchive}.gz`;
+      const compressed: ArchiveCompressionResult = await compressArchive({
+        sourceFile: tempArchive,
+        targetFile: gzipTemp,
+        useWorker: options.useWorkerCompression !== false,
+      });
+      await fs.rm(tempArchive, { force: true });
+      await fs.rename(gzipTemp, archiveFile);
+      return { compressed: true, sha256: compressed.sha256, bytes: compressed.bytes };
+    }
     await fs.rename(tempArchive, archiveFile);
+    return { compressed: false };
   } catch (error) {
     await fs.rm(tempArchive, { force: true });
+    await fs.rm(`${tempArchive}.gz`, { force: true });
     throw error;
   }
 }
@@ -182,8 +273,6 @@ export async function packSessionArchive(
 ): Promise<PackSessionArchiveResult> {
   const sessionFile = path.resolve(input.sessionFile);
   const archiveFile = path.resolve(input.archiveFile);
-  const { bytes, text, header } = await readArchiveSessionHeader(sessionFile);
-  const manifest = buildManifest(input, header);
   const artifactsDir = input.artifactsDir
     ? path.resolve(input.artifactsDir)
     : sessionFile.slice(0, -'.jsonl'.length);
@@ -191,23 +280,36 @@ export async function packSessionArchive(
     input.blobStoreDir ?? blobStoreDirForSessionsRoot(path.dirname(path.dirname(sessionFile)));
   const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-session-pack-'));
   try {
+    // info 会话文件先以流式复制落暂存，避免整块读入内存
+    const stagedSession = path.join(stagingDir, SESSION_ARCHIVE_SESSION_MEMBER);
+    try {
+      await fs.copyFile(sessionFile, stagedSession);
+    } catch {
+      throw new SessionPackError('SESSION_FILE_MISSING', `会话文件不存在：${sessionFile}`);
+    }
+    // info 从暂存副本逐行扫描头部与 blob 引用，保证清单/摘要与归档字节一致
+    const { header, hashes } = await scanArchiveSessionFile(stagedSession);
+    const manifest = buildManifest(input, header);
     await fs.writeFile(
       path.join(stagingDir, SESSION_ARCHIVE_MANIFEST_MEMBER),
       `${JSON.stringify(manifest, null, 2)}\n`,
       'utf8',
     );
-    await fs.writeFile(path.join(stagingDir, SESSION_ARCHIVE_SESSION_MEMBER), bytes);
-    const hashes = new Set<string>();
-    collectArchiveBlobHashes(text, hashes);
     const artifactCount = await stageArtifacts(artifactsDir, stagingDir, hashes);
     const blobs = await stageBlobs([...hashes], storeDir, stagingDir);
-    await writeArchive(stagingDir, archiveFile);
+    const archive = await writeArchive(stagingDir, archiveFile, {
+      compress: input.compress === true,
+      useWorkerCompression: input.useWorkerCompression,
+    });
     return {
       archivePath: archiveFile,
       id: manifest.id,
       artifactCount,
       blobCount: blobs.blobCount,
       missingBlobs: blobs.missingBlobs,
+      compressed: archive.compressed,
+      ...(archive.sha256 !== undefined ? { archiveSha256: archive.sha256 } : {}),
+      ...(archive.bytes !== undefined ? { archiveBytes: archive.bytes } : {}),
     };
   } finally {
     await fs.rm(stagingDir, { recursive: true, force: true });

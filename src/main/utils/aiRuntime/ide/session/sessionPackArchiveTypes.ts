@@ -57,6 +57,10 @@ export interface PackSessionArchiveInput {
   cwd?: string;
   /** 运行时版本标识 */
   runtime?: string;
+  /** 是否 gzip 压缩归档（缺省不压缩，读取端自动识别） */
+  compress?: boolean;
+  /** 压缩是否启用 worker 线程（缺省启用，失败回退流式） */
+  useWorkerCompression?: boolean;
 }
 
 /** 打包结论 */
@@ -71,6 +75,12 @@ export interface PackSessionArchiveResult {
   blobCount: number;
   /** 本地缺失、未归档的 blob 摘要 */
   missingBlobs: string[];
+  /** 是否执行了 gzip 压缩 */
+  compressed?: boolean;
+  /** 归档文件 sha256 摘要（压缩时返回） */
+  archiveSha256?: string;
+  /** 归档文件字节数（压缩时返回） */
+  archiveBytes?: number;
 }
 
 /** 归档校验结论 */

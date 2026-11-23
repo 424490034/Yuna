@@ -59,6 +59,8 @@ export interface SessionPackRpcReq {
   fileName?: string;
   /** 包格式（text=既有文本包，tar=tar 归档） */
   format?: string;
+  /** 归档是否 gzip 压缩（缺省不压缩） */
+  compress?: boolean;
   /** 附件描述 */
   attachments?: unknown;
   /** 最大载荷字节数 */
@@ -141,6 +143,12 @@ export interface SessionPackRpcResp {
   blobCount?: number;
   /** 本地缺失的 blob 摘要 */
   missingBlobs?: string[];
+  /** 是否执行 gzip 压缩 */
+  compressed?: boolean;
+  /** 归档文件 sha256 摘要（压缩时返回） */
+  archiveSha256?: string;
+  /** 归档文件字节数（压缩时返回） */
+  archiveBytes?: number;
   /** 解包命中去重的 blob 数 */
   dedupedBlobs?: number;
   /** 解包落位方式 */

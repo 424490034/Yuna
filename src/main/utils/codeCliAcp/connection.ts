@@ -26,6 +26,8 @@ import { negotiateClientCapabilities } from './client-capabilities';
 import { getAcpClientInfo } from './client-info';
 import { deriveModelsFromConfigOptions, deriveModesFromConfigOptions, normalizeConfigOptions } from './config-catalog';
 import { isNpxPackageCached as defaultIsNpxPackageCached } from './npx-cache';
+import { OrderedUpdateBatcher } from './orderedUpdateBatcher';
+import { StdinDrainWriter } from './stdinDrainWriter';
 import { TerminalDelegate } from './terminal-delegate';
 import type { TerminalCreateParams, TerminalProcess } from './terminal-delegate';
 import { spawnTerminalProcess } from './terminal-spawn';
@@ -34,6 +36,9 @@ import { spawnTerminalProcess } from './terminal-spawn';
 
 // info 终端 wait_for_exit 超时（ms）：长驻命令（dev server/watch）不无限阻塞回合
 const TERMINAL_WAIT_TIMEOUT_MS = 30 * 60_000;
+
+// info 单行缓冲硬上限（字节）：超长未换行数据按连接失效收敛，防内存无界增长
+const MAX_LINE_BUFFER_BYTES = 64 * 1024 * 1024;
 
 // info [acp-timing] 临时插桩：阶段耗时日志（归因首字延迟用，验证完成后整体移除）
 const acpTimingLog = (stage: string, extra?: string): void => {
@@ -100,6 +105,14 @@ export interface CreateAcpConnectionInput {
   events: AcpConnectionEvents;
   // info 测试注入：外部提供的进程句柄（缺省用 spawner 真实 spawn）
   spawnHandle?: AcpProcessHandle;
+  // info update 合帧窗口（ms；缺省 12，落在 8-16 区间，0/非法回退缺省）
+  updateBatchMs?: number;
+  // info update 积压硬上限（缺省 2048，达到即冲刷，防内存无界增长）
+  maxPendingUpdates?: number;
+  // info update 高水位（缺省 256，达到即暂停 stdout 施加背压）
+  updateHighWater?: number;
+  // info 单回合超时（ms；0 或缺省表示不启用，由上层看门狗兜底）
+  promptTimeoutMs?: number;
 }
 
 // info 连接接口
@@ -207,6 +220,55 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   let promptTurnStartedAt = 0;
   let promptTurnFirstUpdateLogged = false;
 
+  // info 连接自引用：service 接线覆盖可写事件回调（update/权限/exit），null 回退构造期 events
+  let self: AcpConnection | null = null;
+
+  // info stdout 是否已被背压暂停
+  let stdoutPaused = false;
+
+  // info 暂停 stdout（update 积压越过高水位时调用，阻止继续读入）
+  function pauseStdout(): void {
+    const out = child.stdout;
+    if (!out || stdoutPaused) {
+      return;
+    }
+    try {
+      out.pause();
+      stdoutPaused = true;
+    } catch {
+      // info 流已关闭：忽略
+    }
+  }
+
+  // info 恢复 stdout（合帧冲刷清空积压后调用）
+  function resumeStdout(): void {
+    const out = child.stdout;
+    if (!out || !stdoutPaused) {
+      return;
+    }
+    stdoutPaused = false;
+    try {
+      out.resume();
+    } catch {
+      // info 流已关闭：忽略
+    }
+  }
+
+  // info update 合帧器：按序批量派发；越线暂停 stdout，冲刷后恢复
+  const updateBatcher = new OrderedUpdateBatcher<NormalizedAcpUpdate>({
+    dispatch: (update) => (self?.onUpdate ?? input.events.onUpdate)(update),
+    intervalMs: input.updateBatchMs,
+    maxPending: input.maxPendingUpdates,
+    highWater: input.updateHighWater,
+    onHighWater: pauseStdout,
+    onDrained: resumeStdout,
+  });
+
+  // info stdin 排水写：缓冲满时按序排队，drain 后继续；越界拒绝防内存上涨
+  const stdinWriter = new StdinDrainWriter({
+    stream: child.stdin ?? null,
+  });
+
   // info 向 CLI 发送 jsonrpc 请求并等待响应
   function request<T>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
     const id = nextId;
@@ -230,30 +292,35 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
           reject(e);
         },
       });
-      child.stdin?.write(payload);
+      // info stdin 排水写失败（流不可用/积压越界）：立即收敛本次请求，防永久等待
+      if (!stdinWriter.write(payload)) {
+        pendingRequests.delete(id);
+        if (timer) clearTimeout(timer);
+        reject(new Error(`${method} stdin write failed`));
+      }
     });
   }
 
   // info 通知（无 id 无响应）
   function notify(method: string, params: unknown): void {
-    child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+    stdinWriter.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
   }
 
   // info 响应请求（回写 server-initiated 请求，防死锁）
   function respondRequest(id: number | string, result: unknown): void {
-    child.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+    stdinWriter.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   }
 
   // info 响应错误（-32601：能力未实现）
   function respondMethodNotFound(id: number | string): void {
-    child.stdin?.write(
+    stdinWriter.write(
       JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }) + '\n',
     );
   }
 
   // info 响应错误（-32603：内部错误，含未知终端 id 等）
   function respondError(id: number | string, message: string): void {
-    child.stdin?.write(
+    stdinWriter.write(
       JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } }) + '\n',
     );
   }
@@ -341,9 +408,6 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     };
   }
 
-  // info 连接自引用：service 接线覆盖可写事件回调（update/权限/exit），null 回退构造期 events
-  let self: AcpConnection | null = null;
-
   // info 进程退出标记（exit/error 只收敛一次）
   let exitNotified = false;
 
@@ -360,14 +424,16 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     }
   }
 
-  // info 进程退出统一收敛：先通知上层（同步复位回合态），再拒绝在途 Promise
+  // info 进程退出统一收敛：先冲刷积压 update，再通知上层，最后拒绝在途 Promise
   function notifyExit(code: number | null): void {
     if (exitNotified) {
       return;
     }
     exitNotified = true;
+    updateBatcher.flush();
     (self?.onExit ?? input.events.onExit)(code);
     rejectPending(new Error('CLI process exited before responding'));
+    updateBatcher.dispose();
   }
 
   // info 方言信号结算：CLI 以非标准 session_end 收尾时结算在途 prompt（否则永久等待）
@@ -387,6 +453,12 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
   let lineBuffer = '';
   child.stdout?.on('data', (chunk: Buffer) => {
     lineBuffer += chunk.toString('utf-8');
+    // info 超长单行防护：无法在硬上限内完成分帧时按连接失效收敛，防内存无界
+    if (lineBuffer.length > MAX_LINE_BUFFER_BYTES) {
+      lineBuffer = '';
+      notifyExit(null);
+      return;
+    }
     let idx = lineBuffer.indexOf('\n');
     while (idx >= 0) {
       const line = lineBuffer.slice(0, idx).trim();
@@ -420,8 +492,9 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     // info 方言预分类：absorb 信号在传输边界消耗，不进 jsonrpc
     const classified = input.dialect.classify(input.cliId, line);
     if (classified.action === 'absorb') {
-      // info 会话终止信号：结算在途回合（部分 CLI 以此收尾而非返回 prompt 响应）
+      // info 会话终止信号：先冲刷积压 update，再结算在途回合（部分 CLI 以此收尾而非返回 prompt 响应）
       if (classified.signal === 'session_end') {
+        updateBatcher.flush();
         resolveInFlightPrompt('end_turn');
       }
       return;
@@ -434,6 +507,8 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       return;
     }
     if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.method === undefined) {
+      // info 响应：先冲刷此前积压的 update，保证「update 先于回合终止」的有序语义
+      updateBatcher.flush();
       // info 响应：优先认领回合表（prompt 响应即终止），否则通用请求表
       const prompt = pendingPrompts.get(msg.id);
       if (prompt) {
@@ -459,6 +534,8 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       return;
     }
     if (msg.id !== undefined && typeof msg.method === 'string') {
+      // info server-initiated 请求：先冲刷积压 update，保证「update 先于反向请求」的有序语义
+      updateBatcher.flush();
       // info server-initiated 请求：必须回写响应（防死锁）
       if (msg.method === 'session/request_permission') {
         const params = (msg.params ?? {}) as Record<string, unknown>;
@@ -522,8 +599,8 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
         promptTurnFirstUpdateLogged = true;
         acpTimingLog('prompt:first-update', `+${Date.now() - promptTurnStartedAt}ms`);
       }
-      // info 更新通知：规范化后派发（同一有序流保证先于 terminal 折叠；service 接线覆盖优先）
-      (self?.onUpdate ?? input.events.onUpdate)(input.normalize(msg.params));
+      // info 更新通知：规范化后进入有序合帧队列（8-16ms 批量派发，保持入队顺序）
+      updateBatcher.enqueue(input.normalize(msg.params));
       return;
     }
     // info 其他通知：忽略
@@ -642,9 +719,31 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
       nextId += 1;
       const payload = JSON.stringify({ jsonrpc: '2.0', id, method: 'session/prompt', params: { sessionId: currentSessionId, prompt: blocks } }) + '\n';
       return new Promise<{ stopReason: string }>((resolve, reject) => {
+        // info 单回合超时兜底（缺省不启用；启用时超时即收敛并释放串行标记）
+        let timeoutTimer: NodeJS.Timeout | null = null;
+        const promptTimeoutMs = input.promptTimeoutMs ?? 0;
+        if (promptTimeoutMs > 0) {
+          timeoutTimer = setTimeout(() => {
+            pendingPrompts.delete(id);
+            inFlightPrompt = false;
+            if (promptTurnStartedAt > 0) {
+              promptTurnStartedAt = 0;
+            }
+            reject(new Error(`session/prompt timeout after ${promptTimeoutMs}ms`));
+          }, promptTimeoutMs);
+          timeoutTimer.unref?.();
+        }
+        // info 清理超时计时器
+        const clearTimeoutTimer = (): void => {
+          if (timeoutTimer) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
+        };
         pendingPrompts.set(id, {
           // info [acp-timing] 临时插桩：回合结束耗时
           resolve: (value) => {
+            clearTimeoutTimer();
             if (promptTurnStartedAt > 0) {
               acpTimingLog('prompt:turn-done', `+${Date.now() - promptTurnStartedAt}ms`);
               promptTurnStartedAt = 0;
@@ -652,6 +751,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
             resolve(value);
           },
           reject: (e) => {
+            clearTimeoutTimer();
             if (promptTurnStartedAt > 0) {
               acpTimingLog('prompt:turn-error', `+${Date.now() - promptTurnStartedAt}ms`);
               promptTurnStartedAt = 0;
@@ -660,10 +760,17 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
           },
         });
         try {
-          child.stdin?.write(payload);
+          // info stdin 排水写失败（流不可用/积压越界）：立即释放串行标记并收敛
+          if (!stdinWriter.write(payload)) {
+            pendingPrompts.delete(id);
+            clearTimeoutTimer();
+            inFlightPrompt = false;
+            reject(new Error('session/prompt stdin write failed'));
+          }
         } catch (error) {
           // info stdin 写入失败（EPIPE）：立即释放串行标记并收敛
           pendingPrompts.delete(id);
+          clearTimeoutTimer();
           inFlightPrompt = false;
           reject(error instanceof Error ? error : new Error(String(error)));
         }
@@ -682,6 +789,7 @@ export function createAcpConnection(input: CreateAcpConnectionInput): AcpConnect
     },
     // info 强杀进程树（kill 后在途 Promise 一律收敛，防 kill 未回 exit 时永久挂起）
     kill: async () => {
+      updateBatcher.flush();
       await handle.kill();
       rejectPending(new Error('CLI connection killed'));
       // info kill 未回 exit（5s 超时兜底）时也通知上层收敛，防状态机滞留 active

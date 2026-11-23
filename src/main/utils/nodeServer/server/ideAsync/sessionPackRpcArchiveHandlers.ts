@@ -57,6 +57,7 @@ export async function handleArchiveExport(
     archiveFile,
     artifactsDir,
     ...(cwd ? { cwd } : {}),
+    ...(body.compress === true ? { compress: true } : {}),
   });
   return {
     ok: true,
@@ -65,6 +66,9 @@ export async function handleArchiveExport(
     artifactCount: result.artifactCount,
     blobCount: result.blobCount,
     missingBlobs: result.missingBlobs,
+    ...(result.compressed !== undefined ? { compressed: result.compressed } : {}),
+    ...(result.archiveSha256 !== undefined ? { archiveSha256: result.archiveSha256 } : {}),
+    ...(result.archiveBytes !== undefined ? { archiveBytes: result.archiveBytes } : {}),
   };
 }
 

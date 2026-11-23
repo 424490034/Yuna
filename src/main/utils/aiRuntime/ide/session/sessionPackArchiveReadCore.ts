@@ -22,7 +22,8 @@ import {
   type SessionArchiveContents,
   type SessionArchiveManifest,
 } from './sessionPackArchiveTypes';
-import { listArchiveFiles, sha256Of } from './sessionPackArchiveCore';
+import { listArchiveFiles } from './sessionPackArchiveCore';
+import { sha256OfFile } from './sessionArchiveCompressCore';
 import { parseHeaderLineSafe } from './sessionJsonlCore';
 import { SessionPackError } from './sessionPackTypes';
 
@@ -183,8 +184,8 @@ async function verifyBlobs(stagingDir: string): Promise<number> {
     if (!BLOB_NAME_RE.test(relative)) {
       throw new SessionPackError('UNSAFE_ARCHIVE_MEMBER', `blob 文件名非法：${relative}`);
     }
-    const bytes = await fs.readFile(path.join(blobsDir, ...relative.split('/')));
-    const actual = sha256Of(bytes);
+    // info 流式计算摘要（常量内存），避免整块读入大 blob
+    const actual = await sha256OfFile(path.join(blobsDir, ...relative.split('/')));
     if (actual !== relative) {
       throw new SessionPackError(
         'ARCHIVE_BLOB_CHECKSUM_MISMATCH',
