@@ -129,13 +129,13 @@ async function reindexItemInternal(
 
     if (hasEmbedding) {
       try {
-        // info 逐块生成嵌入（避免单次请求过大）
-        for (const chunk of finalChunks) {
-          const embedding = await EmbeddingService.generateEmbedding(
-            base.embeddingModelId!,
-            chunk.content,
-          );
-          embeddings.push(embedding ?? []);
+        // info 按 token 预算分批 + 有界并发，合并单条请求以降低往返次数与超时概率
+        const generated = await EmbeddingService.generateEmbeddings(
+          base.embeddingModelId!,
+          finalChunks.map((chunk) => chunk.content),
+        );
+        for (const vector of generated) {
+          embeddings.push(vector ?? []);
         }
       } catch (embedErr) {
         aiLogger.warn(`[ReindexService] 嵌入生成部分失败: ${String(embedErr)}`);

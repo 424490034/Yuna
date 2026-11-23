@@ -146,6 +146,8 @@ export class KnowledgeIndexStore {
       );
       CREATE INDEX IF NOT EXISTS idx_search_text_target ON search_text(target_type, target_id);
       CREATE INDEX IF NOT EXISTS idx_search_text_embedding_hash ON search_text(embedding_text_hash);
+      -- info fts_rowid 索引：FTS 命中后按 fts_rowid 回表取正文，避免逐条全表扫描
+      CREATE INDEX IF NOT EXISTS idx_search_text_fts_rowid ON search_text(fts_rowid);
 
       -- info 嵌入表（去重向量）
       CREATE TABLE IF NOT EXISTS embedding (
@@ -163,16 +165,19 @@ export class KnowledgeIndexStore {
       );
 
       -- info FTS 触发器：插入后同步到 FTS 索引
-      CREATE TRIGGER IF NOT EXISTS search_text_ai AFTER INSERT ON search_text BEGIN
-        UPDATE search_text SET fts_rowid = (SELECT COALESCE(MAX(fts_rowid), 0) + 1 FROM search_text)
-          WHERE search_text_id = NEW.search_text_id;
-        INSERT INTO search_text_fts(rowid, text)
-        SELECT fts_rowid, text FROM search_text WHERE search_text_id = NEW.search_text_id;
+      -- info 直接复用隐式 rowid（单调递增）作为 fts_rowid，替代 MAX(fts_rowid) 子查询，
+      -- info 消除逐行全表扫描叠加的 O(N^2)；rowid 分配本身由 B 树完成，均摊 O(log N)
+      DROP TRIGGER IF EXISTS search_text_ai;
+      CREATE TRIGGER search_text_ai AFTER INSERT ON search_text BEGIN
+        UPDATE search_text SET fts_rowid = NEW.rowid WHERE search_text_id = NEW.search_text_id;
+        INSERT INTO search_text_fts(rowid, text) VALUES (NEW.rowid, NEW.text);
       END;
 
       -- info FTS 触发器：删除后同步从 FTS 索引移除
-      CREATE TRIGGER IF NOT EXISTS search_text_ad AFTER DELETE ON search_text BEGIN
-        INSERT INTO search_text_fts(search_text_fts, rowid, text) VALUES ('delete', OLD.fts_rowid, OLD.text);
+      -- info 与插入侧统一按 rowid 对账，避免旧 fts_rowid 为空时删除失败
+      DROP TRIGGER IF EXISTS search_text_ad;
+      CREATE TRIGGER search_text_ad AFTER DELETE ON search_text BEGIN
+        INSERT INTO search_text_fts(search_text_fts, rowid, text) VALUES ('delete', OLD.rowid, OLD.text);
       END;
     `);
   }

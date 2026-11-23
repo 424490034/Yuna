@@ -1,6 +1,6 @@
 // info 知识库启动恢复服务
 // info 应用启动时，将所有中断的索引项（processing/reading/embedding）标记为 failed
-// info 防止"僵尸"索引任务残留，确保下次索引时不会出现状态冲突
+// info 索引对账属重活，推迟到启动关键路径之后执行，避免阻塞首屏
 import { AIKnowledgeStore } from '../../nodeServer/store/ai/knowledge';
 import { StoreStorageKey } from '../../../consts';
 import { aiLogger } from '../../logger';
@@ -12,12 +12,60 @@ export interface RecoveryResult {
   recovered: number; // 成功标记为 failed 的数量
   failed: number; // 处理失败的数量
   inconsistentItems: number; // 索引对账发现并已入队重索引的问题项数量
+  indexHealScheduled: boolean; // 索引对账是否已延后调度
+}
+
+// info 中断项标记结果
+interface InterruptedMarkResult {
+  total: number;
+  recovered: number;
+  failed: number;
+}
+
+// info 启动恢复选项（测试可注入调度器以确定性验证执行顺序）
+export interface RecoveryRunOptions {
+  deferIndexHeal?: boolean;
+  schedule?: (task: () => void) => void;
+}
+
+// info 默认延后调度：下一个宏任务执行，确保本次恢复先返回
+function scheduleToNextMacrotask(task: () => void): void {
+  setTimeout(task, 0);
 }
 
 export class KnowledgeStartupRecovery {
-  // info 执行启动恢复
-  // info 扫描所有 processing/reading/embedding 状态的知识项，标记为 failed
-  static async run(): Promise<RecoveryResult> {
+  // info 索引对账的进行中 Promise（供业务与测试等待）
+  private static indexHealPromise: Promise<number> | null = null;
+
+  // info 执行启动恢复：先快速标记中断项，再延后执行索引对账
+  static async run(options?: RecoveryRunOptions): Promise<RecoveryResult> {
+    const markResult = await KnowledgeStartupRecovery.failInterruptedItems();
+    const deferIndexHeal = options?.deferIndexHeal ?? true;
+
+    if (!deferIndexHeal) {
+      const inconsistentItems = await KnowledgeStartupRecovery.healIndexInconsistencies();
+      return { ...markResult, inconsistentItems, indexHealScheduled: false };
+    }
+
+    KnowledgeStartupRecovery.scheduleIndexHeal(options?.schedule);
+    aiLogger.info(
+      `[KnowledgeStartupRecovery] 中断项恢复完成: ${markResult.recovered}/${markResult.total} 项已恢复，索引对账已延后`,
+    );
+    return { ...markResult, inconsistentItems: 0, indexHealScheduled: true };
+  }
+
+  // info 等待延后的索引对账完成；未调度时返回 null
+  static getIndexHealPromise(): Promise<number> | null {
+    return KnowledgeStartupRecovery.indexHealPromise;
+  }
+
+  // info 重置延后对账状态（仅测试使用）
+  static resetIndexHealForTests(): void {
+    KnowledgeStartupRecovery.indexHealPromise = null;
+  }
+
+  // info 扫描所有 processing/reading/embedding 状态的知识项并标记为 failed
+  private static async failInterruptedItems(): Promise<InterruptedMarkResult> {
     // 中断状态列表（不包含 preparing，该状态属于初始化阶段，不涉及索引进程）
     const interruptedStates = ['processing', 'reading', 'embedding'];
 
@@ -57,20 +105,25 @@ export class KnowledgeStartupRecovery {
         }
       }
 
-      // info 索引对账自愈：修复「主库有分块但检索召不回」的静默失效
-      const inconsistentItems = await KnowledgeStartupRecovery.healIndexInconsistencies();
-
-      aiLogger.info(
-        `[KnowledgeStartupRecovery] 启动恢复完成: ${recovered}/${total} 项已恢复，索引问题项 ${inconsistentItems} 项`,
-      );
-
-      return { total, recovered, failed, inconsistentItems };
+      return { total, recovered, failed };
     } catch (error) {
       aiLogger.error(
         `[KnowledgeStartupRecovery] 查询中断项失败: ${String(error)}`,
       );
-      return { total: 0, recovered: 0, failed: 0, inconsistentItems: 0 };
+      return { total: 0, recovered: 0, failed: 0 };
     }
+  }
+
+  // info 调度索引对账到启动之后执行，并记录 Promise 供等待
+  private static scheduleIndexHeal(schedule?: (task: () => void) => void): void {
+    const scheduler = schedule ?? scheduleToNextMacrotask;
+    KnowledgeStartupRecovery.indexHealPromise = new Promise<number>((resolve) => {
+      scheduler(() => {
+        KnowledgeStartupRecovery.healIndexInconsistencies()
+          .then((repairedItems) => resolve(repairedItems))
+          .catch(() => resolve(0));
+      });
+    });
   }
 
   // info 索引对账自愈：巡检各知识库的索引一致性，对问题知识项入队重索引
