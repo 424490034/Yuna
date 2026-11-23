@@ -4,6 +4,7 @@
 import type { TerminalShellFamily } from '../terminal/terminalCommandRunnerCore';
 import type { UrlBacking } from './hostUrlsCore';
 import type { ShellBuiltin } from './shellBuiltinCore';
+import type { ShellStreamUpdate } from './shellStreamCore';
 
 /** shell 进程执行选项 */
 export interface ShellProcessOptions {
@@ -27,6 +28,8 @@ export interface ShellProcessOptions {
 	urlBacking?: UrlBacking;
 	/** 启动前注入的内建命令定义 */
 	builtins?: readonly ShellBuiltin[];
+	/** 输出行级增量回调（长命令进度；行缓冲 + 节流 + 有界批次） */
+	onUpdate?: (update: ShellStreamUpdate) => void;
 }
 
 /** shell 进程执行结果 */

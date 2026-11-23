@@ -1,7 +1,7 @@
 /** 分片执行与结果聚合。 */
 import { spawnSync } from 'node:child_process';
 import { classifyFailure } from './classify';
-import { runShard } from './executor';
+import { runShard, runShardAsync } from './executor';
 import { parseJestJson, sanitizeMessage } from './jestJson';
 import type {
   FailureRecord,
@@ -16,6 +16,8 @@ export interface ExecuteOptions {
   runInBand: boolean;
   /** 单次 Jest 调用超时（毫秒）。 */
   chunkTimeoutMs: number;
+  /** 单个 Jest 进程的 worker 上限（并行分片时限制总并发）。 */
+  maxWorkers?: number;
 }
 
 /** 读取 git 信息。 */
@@ -51,7 +53,44 @@ export function buildPlannedShard(plan: ShardPlan): ShardReport {
   };
 }
 
-/** 执行单个分片并汇总失败。 */
+/** 执行器不可用时的分片错误结果。 */
+function runnerError(
+  plan: ShardPlan,
+  startedAt: number,
+  message: string,
+): { report: ShardReport; failures: FailureRecord[] } {
+  return {
+    report: {
+      id: plan.id,
+      mode: plan.mode,
+      status: 'error',
+      durationMs: Date.now() - startedAt,
+      files: plan.files.map((file) => ({
+        path: file.path,
+        testCount: file.testCount,
+        estimatedMs: file.estimatedMs,
+        durationMs: 0,
+        status: 'skipped',
+      })),
+      numTotalTests: 0,
+      numPassedTests: 0,
+      numFailedTests: 0,
+      numPendingTests: 0,
+    },
+    failures: [
+      {
+        shardId: plan.id,
+        file: '<runner>',
+        testName: '<runner>',
+        category: 'environment',
+        reason: 'runner-error',
+        message,
+      },
+    ],
+  };
+}
+
+/** 执行单个分片并汇总失败（同步路径，保留为安全回退）。 */
 export function executeShard(
   plan: ShardPlan,
   rootDir: string,
@@ -59,50 +98,60 @@ export function executeShard(
   options: ExecuteOptions,
 ): { report: ShardReport; failures: FailureRecord[] } {
   const startedAt = Date.now();
-  let runs: ReturnType<typeof runShard>;
   try {
-    runs = runShard({
+    const runs = runShard({
       rootDir,
       plan,
       outputDir: jestDir,
       runInBand: options.runInBand,
       timeoutMs: options.chunkTimeoutMs,
+      ...(options.maxWorkers !== undefined ? { maxWorkers: options.maxWorkers } : {}),
     });
+    return summarizeShard(plan, runs, startedAt, rootDir, options);
   } catch (error) {
     const message = sanitizeMessage(
       error instanceof Error ? error.message : String(error),
       rootDir,
     );
-    return {
-      report: {
-        id: plan.id,
-        mode: plan.mode,
-        status: 'error',
-        durationMs: Date.now() - startedAt,
-        files: plan.files.map((file) => ({
-          path: file.path,
-          testCount: file.testCount,
-          estimatedMs: file.estimatedMs,
-          durationMs: 0,
-          status: 'skipped',
-        })),
-        numTotalTests: 0,
-        numPassedTests: 0,
-        numFailedTests: 0,
-        numPendingTests: 0,
-      },
-      failures: [
-        {
-          shardId: plan.id,
-          file: '<runner>',
-          testName: '<runner>',
-          category: 'environment',
-          reason: 'runner-error',
-          message,
-        },
-      ],
-    };
+    return runnerError(plan, startedAt, message);
   }
+}
+
+/** 异步执行单个分片并汇总失败（分片间可并行）。 */
+export async function executeShardAsync(
+  plan: ShardPlan,
+  rootDir: string,
+  jestDir: string,
+  options: ExecuteOptions,
+): Promise<{ report: ShardReport; failures: FailureRecord[] }> {
+  const startedAt = Date.now();
+  try {
+    const runs = await runShardAsync({
+      rootDir,
+      plan,
+      outputDir: jestDir,
+      runInBand: options.runInBand,
+      timeoutMs: options.chunkTimeoutMs,
+      ...(options.maxWorkers !== undefined ? { maxWorkers: options.maxWorkers } : {}),
+    });
+    return summarizeShard(plan, runs, startedAt, rootDir, options);
+  } catch (error) {
+    const message = sanitizeMessage(
+      error instanceof Error ? error.message : String(error),
+      rootDir,
+    );
+    return runnerError(plan, startedAt, message);
+  }
+}
+
+/** 汇总分片内多次 Jest 调用结果。 */
+function summarizeShard(
+  plan: ShardPlan,
+  runs: ReturnType<typeof runShard>,
+  startedAt: number,
+  rootDir: string,
+  options: ExecuteOptions,
+): { report: ShardReport; failures: FailureRecord[] } {
   const estimateByPath = new Map(plan.files.map((file) => [file.path, file.estimatedMs]));
   const fileReports: ShardFileReport[] = [];
   const failures: FailureRecord[] = [];

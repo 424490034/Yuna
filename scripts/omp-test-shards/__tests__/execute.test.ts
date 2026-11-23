@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildPlannedShard, executeShard } from '../execute';
+import { buildPlannedShard, executeShard, executeShardAsync } from '../execute';
 import type { ShardPlan } from '../types';
 
 /** 构造单个文件的分片计划。 */
@@ -52,6 +52,23 @@ describe('executeShard', () => {
       expect(executed.failures).toHaveLength(1);
       expect(executed.failures[0]?.category).toBe('environment');
       expect(executed.failures[0]?.reason).toBe('runner-error');
+      expect(executed.failures[0]?.message).not.toContain(rootDir);
+    } finally {
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it('异步路径在运行器不可用时同样安全回退', async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omp-shards-exec-async-'));
+    try {
+      const executed = await executeShardAsync(
+        plan(),
+        rootDir,
+        path.join(rootDir, 'jest'),
+        OPTIONS,
+      );
+      expect(executed.report.status).toBe('error');
+      expect(executed.failures[0]?.category).toBe('environment');
       expect(executed.failures[0]?.message).not.toContain(rootDir);
     } finally {
       fs.rmSync(rootDir, { recursive: true, force: true });

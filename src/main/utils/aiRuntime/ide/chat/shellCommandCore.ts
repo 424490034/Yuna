@@ -215,7 +215,11 @@ export function truncateCommandOutput(
       ? truncateHeadBytes(output, headBudget).text
       : headWindow.content;
   const tailWindow = truncateTailWindow(output, { maxBytes: tailBudget, maxLines: COMMAND_MAX_LINES });
-  const tail = (tailWindow.outputLines ?? 0) === 0 ? truncateTailBytes(output, tailBudget).text : tailWindow.content;
+  // info 结尾换行会被 tail 窗口计成一行空内容：空内容必须回退字节尾窗，否则尾部丢失
+  const tail =
+    (tailWindow.outputLines ?? 0) === 0 || tailWindow.content.length === 0
+      ? truncateTailBytes(output, tailBudget).text
+      : tailWindow.content;
   // info 统一截断元数据提示（B2）：middle 方向给出两端行号区间与重读指引
   const meta = buildMiddleTruncateMeta({ original: output, head, tail });
   const tailStart = Math.max(

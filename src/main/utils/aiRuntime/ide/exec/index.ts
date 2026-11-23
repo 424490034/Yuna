@@ -18,6 +18,13 @@ export type {
 } from './shellProcessTypes';
 export { parseShellProcessArgs, shellProcessArgs, type ShellProcessSpec } from './shellProcessProtocol';
 export {
+	ShellOutputStream,
+	type ShellOutputStreamOptions,
+	type ShellOutputStreamStats,
+	type ShellStreamChannel,
+	type ShellStreamUpdate,
+} from './shellStreamCore';
+export {
 	createShellBuiltinCommandRegistry,
 	createShellBuiltinRegistry,
 	dispatchBuiltinCommand,

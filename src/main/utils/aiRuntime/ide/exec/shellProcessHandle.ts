@@ -9,6 +9,7 @@ export class ShellProcessHandleImpl implements ShellProcessHandle {
 	readonly #launch: LaunchProcess;
 	readonly #command: string;
 	readonly #signal: AbortSignal | undefined;
+	readonly #onSettled: (() => void) | undefined;
 	#abortListener: (() => void) | undefined;
 	#cancelPromise: Promise<ShellProcessResult> | undefined;
 
@@ -16,11 +17,18 @@ export class ShellProcessHandleImpl implements ShellProcessHandle {
 	 * @param launch 启动代理进程
 	 * @param command 实际执行的命令文本
 	 * @param signal 外部取消信号
+	 * @param onSettled 结算回调（行缓冲流收尾投递）
 	 */
-	constructor(launch: LaunchProcess, command: string, signal: AbortSignal | undefined) {
+	constructor(
+		launch: LaunchProcess,
+		command: string,
+		signal: AbortSignal | undefined,
+		onSettled?: () => void,
+	) {
 		this.#launch = launch;
 		this.#command = command;
 		this.#signal = signal;
+		this.#onSettled = onSettled;
 		if (signal) {
 			if (signal.aborted) {
 				void this.cancel();
@@ -63,6 +71,7 @@ export class ShellProcessHandleImpl implements ShellProcessHandle {
 	 */
 	async #finish(): Promise<ShellProcessResult> {
 		const exit = await this.#launch.wait();
+		this.#onSettled?.();
 		if (this.#signal && this.#abortListener) {
 			this.#signal.removeEventListener('abort', this.#abortListener);
 			this.#abortListener = undefined;

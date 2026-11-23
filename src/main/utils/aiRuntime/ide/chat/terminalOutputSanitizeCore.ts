@@ -36,7 +36,10 @@ export interface TerminalOutputSanitizeResult {
 
 /** 净化终端通道输出（ANSI 剥离 → 压缩 → 裁剪） */
 export function sanitizeTerminalOutputForModel(input: TerminalOutputSanitizeInput): TerminalOutputSanitizeResult {
-	const stripped = stripAnsiControlSequences(input.output);
+	// info 无 ESC 字节时跳过三遍正则替换，避免对大输出做无收益全文扫描
+	const stripped = input.output.includes('\u001b')
+		? stripAnsiControlSequences(input.output)
+		: input.output;
 	// info 退出码未知时不压缩：minimizer 的成功分支会按退出码选过滤策略，退出码缺失时按失败处理会误删内容
 	const compress = input.compress !== false && input.exitCode !== null;
 	const minimized = compress

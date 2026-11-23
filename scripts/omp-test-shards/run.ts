@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { parseArgs, printHelp } from './cli';
 import { toPosix } from './discover';
-import { runPipeline } from './pipeline';
+import { runPipelineAsync } from './pipeline';
 
 /** 执行完整流程。 */
 async function main(): Promise<void> {
@@ -12,13 +12,14 @@ async function main(): Promise<void> {
     return;
   }
   const rootDir = process.cwd();
-  const result = runPipeline({
+  const result = await runPipelineAsync({
     rootDir,
     mode: options.mode,
     shardCount: options.shardCount,
     outDir: options.outDir,
     dryRun: options.dryRun,
     runInBand: options.runInBand,
+    jobs: options.jobs,
     chunkTimeoutMs: options.chunkTimeoutMs,
     ...(options.match ? { match: options.match } : {}),
     ...(options.maxFiles ? { maxFiles: options.maxFiles } : {}),

@@ -31,6 +31,21 @@ describe('shell 进程真实执行', () => {
 		expect(result.canceled).toBe(false);
 	});
 
+	it('onUpdate 收到行级增量并保留尾行', async () => {
+		const texts: string[] = [];
+		const result = await runShellProcess(
+			{ command: PRINT_HI },
+			{
+				timeoutMs: 15_000,
+				onUpdate: (update) => {
+					texts.push(update.text);
+				},
+			},
+		);
+		expect(result.exitCode).toBe(0);
+		expect(texts.join('')).toContain('hi');
+	});
+
 	it('非零退出码原样透传', async () => {
 		const result = await runShellProcess({ command: EXIT_SEVEN }, { timeoutMs: 15_000 });
 		expect(result.exitCode).toBe(7);
