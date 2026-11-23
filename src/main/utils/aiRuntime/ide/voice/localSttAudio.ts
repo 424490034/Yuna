@@ -29,6 +29,28 @@ export async function readPcm(filePath: string): Promise<Float32Array> {
   return pcm;
 }
 
+/**
+ * 截取 PCM 尾部窗口（预览只解码最近一段，控制单次推理成本）。
+ * @param pcm 完整 PCM 采样
+ * @param windowMs 窗口时长（毫秒；非正数表示不截取）
+ * @param sampleRate 采样率（缺省 16000）
+ * @returns 尾部窗口采样（原数组长度不足时原样返回）
+ */
+export function trimPcmWindowTail(
+  pcm: Float32Array,
+  windowMs: number | undefined,
+  sampleRate = 16_000,
+): Float32Array {
+  if (!windowMs || windowMs <= 0 || sampleRate <= 0) {
+    return pcm;
+  }
+  const windowSamples = Math.max(1, Math.floor((windowMs / 1000) * sampleRate));
+  if (pcm.length <= windowSamples) {
+    return pcm;
+  }
+  return pcm.subarray(pcm.length - windowSamples);
+}
+
 /** 解析推理语言：auto/空返回 undefined */
 export function resolveLanguage(language?: string): string | undefined {
   const value = (language ?? '').trim().toLowerCase();

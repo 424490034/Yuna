@@ -63,11 +63,26 @@ export interface OcrRecognizeMessage {
   imagePath: string
 }
 
+// 本地语音转写（音频驻留 worker 推理，主进程不加载模型）
+export interface SttTranscribeMessage {
+  type: 'stt.transcribe'
+  id: string
+  /** 模型仓库名（已下载到本地缓存） */
+  modelRepo: string
+  /** 模型缓存目录 */
+  modelsDir: string
+  /** 16kHz 单声道采样 */
+  audio: Float32Array
+  /** 识别语言（缺省自动） */
+  language?: string
+}
+
 export type InferenceRequest =
   | EmbeddingLoadMessage
   | EmbeddingEmbedMessage
   | EmbeddingCountTokensMessage
   | OcrRecognizeMessage
+  | SttTranscribeMessage
 
 // worker → main 消息
 

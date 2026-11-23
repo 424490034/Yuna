@@ -17,7 +17,13 @@ import {
   DEFAULT_LOCAL_STT_TIER,
   type LocalSttTier,
 } from '../../../../../shared/ide/voiceSttSettings';
-import { decodeToPcm, extractText, readPcm, resolveLanguage } from './localSttAudio';
+import {
+  decodeToPcm,
+  extractText,
+  readPcm,
+  resolveLanguage,
+  trimPcmWindowTail,
+} from './localSttAudio';
 import {
   isTransformersResolvable,
   loadContractPipeline,
@@ -26,6 +32,10 @@ import {
   type SttPipeline,
 } from './localSttContract';
 import { LocalSttError, toErrorMessage } from './localSttErrors';
+import {
+  sttInferenceService,
+  type SttTranscribeInput,
+} from '../../inference/SttInferenceService';
 
 export {
   LocalSttError,
@@ -39,6 +49,8 @@ export interface TranscribeLocalSttOptions {
   tier: LocalSttTier;
   /** 语言（auto/空=自动） */
   language?: string;
+  /** 预览滑窗时长（毫秒；设置后只解码最近一段，最终转写不传） */
+  windowMs?: number;
 }
 
 /** 运行时构造参数（测试可注入替身） */
@@ -47,10 +59,12 @@ export interface LocalSttRuntimeOptions {
   contract?: LocalSttContract | null;
   /** 推理模块是否可加载 */
   isModuleAvailable?: () => boolean;
-  /** 管线加载器 */
+  /** 管线加载器（显式注入时视为测试替身，不再下沉 worker） */
   loadPipeline?: (tier: LocalSttTier) => Promise<SttPipeline>;
   /** 临时目录 */
   tempDir?: () => string;
+  /** worker 转写入口（缺省使用推理 worker；失败自动回退主进程管线） */
+  transcribeOnWorker?: (input: SttTranscribeInput) => Promise<string>;
 }
 
 /** 运行时能力 */
@@ -145,11 +159,32 @@ export function createLocalSttRuntime(
             error,
           );
         }
+        const language = resolveLanguage(opts.language);
+        // info 预览滑窗：仅解码最近一段，最终转写不传 windowMs 走全量
+        const windowed = trimPcmWindowTail(pcm, opts.windowMs);
+        // info 生产默认下沉推理 worker；显式注入测试管线时保持主进程路径
+        const transcribeOnWorker =
+          options.transcribeOnWorker ??
+          (options.loadPipeline || !contract
+            ? undefined
+            : (input: SttTranscribeInput) => sttInferenceService.transcribe(input));
+        if (transcribeOnWorker && contract) {
+          try {
+            const text = await transcribeOnWorker({
+              audio: windowed,
+              modelRepo: contract.getModelRepo(opts.tier),
+              modelsDir: contract.getModelsDir(),
+              ...(language ? { language } : {}),
+            });
+            return text.trim();
+          } catch {
+            // info worker 不可用或推理失败：回退主进程管线，保持功能可用
+          }
+        }
         try {
           const pipeline = await getPipeline(opts.tier);
-          const language = resolveLanguage(opts.language);
           const result = await runExclusive(() =>
-            pipeline(pcm, {
+            pipeline(windowed, {
               language,
               task: 'transcribe',
               chunk_length_s: 30,

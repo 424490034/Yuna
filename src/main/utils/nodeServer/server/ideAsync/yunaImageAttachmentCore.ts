@@ -17,7 +17,12 @@ import {
 	type ImageAttachmentResolution,
 	type ImageAttachmentResolveOptions,
 } from '../../../aiRuntime/core/imageAttachmentContract';
-import { preprocessImageForSend } from '../../../aiRuntime/ide/chat/imagePreprocessCore';
+import {
+	attachmentDataUrlCache,
+	buildAttachmentCacheKey,
+	buildAttachmentProviderCacheKey,
+} from '../../../aiRuntime/core/attachmentDataUrlCacheCore';
+import { preprocessImageForSendOffMain } from '../../../aiRuntime/ide/chat/imagePreprocessWorker';
 
 /** yuna 附件 relPath 前缀（含尾斜杠；契约路由键） */
 export const YUNA_IDE_ATTACHMENT_PREFIX = '.yuna/ide-attachments/';
@@ -124,7 +129,12 @@ export async function copyYunaDroppedFile(dir: string, fullPath: string): Promis
 	return relPath;
 }
 
-/** 从指定目录读取 yuna 附件为 dataUrl（越界守卫 + sha256 stale 判定 + 发送前压缩） */
+/**
+ * 从指定目录读取 yuna 附件为 dataUrl（越界守卫 + sha256 stale 判定 + 发送前压缩）。
+ *
+ * 每轮模型请求都会读取附件：按 relPath/mtime/size/provider 命中 LRU 时直接复用
+ * 已压缩 dataUrl，跳过读盘、sha256 与 sharp 重编码；磁盘变化由 mtime/size 键入自然失效。
+ */
 export async function readYunaAttachmentDataUrlFrom(
 	dir: string,
 	relPath: string,
@@ -136,6 +146,22 @@ export async function readYunaAttachmentDataUrlFrom(
 		return { dataUrl: null, stale: false };
 	}
 	try {
+		const stat = await fs.stat(target);
+		if (!stat.isFile()) {
+			return { dataUrl: null, stale: false };
+		}
+		const providerKey = buildAttachmentProviderCacheKey(options?.providerIdentity);
+		const cacheKey = buildAttachmentCacheKey({
+			relPath,
+			mtimeMs: stat.mtimeMs,
+			size: stat.size,
+			providerKey,
+		});
+		const cached = attachmentDataUrlCache.get(cacheKey);
+		// info 期望指纹与缓存不符视为附件内容已变化：回读磁盘取当前图像，避免交付旧图
+		if (cached && (!expectedSha256 || expectedSha256 === cached.diskSha256)) {
+			return { dataUrl: cached.dataUrl, stale: false };
+		}
 		const buf = await fs.readFile(target);
 		// info stale 判定：附加时缓存指纹与磁盘不符 = 附件在附加后被修改
 		const diskSha256 = createHash('sha256').update(buf).digest('hex');
@@ -143,8 +169,8 @@ export async function readYunaAttachmentDataUrlFrom(
 		const mime = mimeFromExtension(target);
 		let outBuf: Buffer = buf;
 		let outMime = mime;
-		// info 发送前按本轮 provider 预算降采样；失败回退原图尽力交付
-		const pre = await preprocessImageForSend(buf, {
+		// info 发送前按本轮 provider 预算降采样（worker 优先，失败回退主进程）；失败回退原图尽力交付
+		const pre = await preprocessImageForSendOffMain(buf, {
 			...(options?.providerIdentity
 				? { providerIdentity: options.providerIdentity }
 				: {}),
@@ -153,10 +179,16 @@ export async function readYunaAttachmentDataUrlFrom(
 			outBuf = pre.buffer;
 			outMime = pre.mimeType;
 		}
-		return {
-			dataUrl: `data:${outMime};base64,${outBuf.toString('base64')}`,
-			stale,
-		};
+		const dataUrl = `data:${outMime};base64,${outBuf.toString('base64')}`;
+		attachmentDataUrlCache.set({
+			key: cacheKey,
+			dataUrl,
+			diskSha256,
+			mtimeMs: stat.mtimeMs,
+			size: stat.size,
+			byteLength: dataUrl.length,
+		});
+		return { dataUrl, stale };
 	} catch {
 		return { dataUrl: null, stale: false };
 	}
