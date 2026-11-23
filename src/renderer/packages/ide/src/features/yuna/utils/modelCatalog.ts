@@ -144,7 +144,9 @@ export function mergeEnabledIdsWithAllModels(
 	entries: UserModelEntry[],
 	preferredOrder: string[] | undefined | null
 ): string[] {
+	// info 模型条目 id 清单（1000 模型量级下避免逐项线性查找）
 	const entryIds = entries.map((e) => e.id);
+	// info 有效 id 集合（过滤 preferredOrder 中的陈旧 id）
 	const want = new Set(entryIds);
 	const out: string[] = [];
 	for (const id of preferredOrder ?? []) {
@@ -152,9 +154,12 @@ export function mergeEnabledIdsWithAllModels(
 			out.push(id);
 		}
 	}
+	// info 已入选 id 集合：补齐新模型时 O(1) 判定，替代 out.includes 的 O(n²)
+	const seen = new Set(out);
 	for (const id of entryIds) {
-		if (!out.includes(id)) {
+		if (!seen.has(id)) {
 			out.push(id);
+			seen.add(id);
 		}
 	}
 	return out;

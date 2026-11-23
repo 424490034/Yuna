@@ -16,9 +16,11 @@ import {
 import { clearDiscoveredPricingRegistry } from '../../../../aiRuntime/ide/stats/discoveredPricingRegistry';
 import { queryModelPricingCard, resetPricingCatalogLookupStatsForTest } from '../../../../aiRuntime/ide/stats/pricingCatalog';
 import { IDE_YUNA_SETTINGS_GLOBAL_KEY } from '../../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { resetProviderModelCatalogStorageForTest } from '../providerModelCatalogStorage';
 
 beforeEach(() => {
   delete (globalThis as Record<string, unknown>)[IDE_YUNA_SETTINGS_GLOBAL_KEY];
+  resetProviderModelCatalogStorageForTest();
   resetProviderModelCatalogHydrationForTest();
   clearDiscoveredModelRegistry();
   clearDiscoveredPricingRegistry();

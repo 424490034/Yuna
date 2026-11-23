@@ -12,10 +12,15 @@ import type { McpServerConfig, McpServerStatus } from '../types/mcpTypes';
 import {
 	coerceDefaultModel,
 	mergeEnabledIdsWithAllModels,
-	paradigmForModelEntry,
 	type UserLlmProvider,
 	type UserModelEntry,
 } from '../utils/modelCatalog';
+import {
+	buildModelPickerItems,
+	buildModelSelectorIndex,
+	isModelVisionEnabledByIndex,
+	resolveModelPillLabel,
+} from '../utils/modelSelectorIndex';
 import {
 	defaultProviderIdentitySettings,
 	resolveProviderIdentitySettings,
@@ -555,30 +560,21 @@ export function useSettings(
 		[shell, persistDomainDebounced]
 	);
 
-	const modelPickerItems = useMemo((): ModelPickerItem[] => {
-		const enabledSet = new Set(enabledModelIds);
-		return modelEntries
-		.filter((e) => enabledSet.has(e.id) && ((e.displayName ?? '').trim() || (e.requestName ?? '').trim()))
-		.map((e) => {
-			const paradigm = paradigmForModelEntry(e, modelProviders);
-			const paradigmLabel = paradigm ? t(`settings.paradigm.${paradigm}`) : '—';
-			const provLabel = modelProviders.find((p) => p.id === e.providerId)?.displayName?.trim() ?? '';
-			return {
-				id: e.id,
-				label: (e.displayName ?? '').trim() || e.requestName,
-				description: `${paradigmLabel} · ${e.requestName || t('modelPicker.requestNameMissing')}`,
-				providerLabel: provLabel,
-			};
-		});
-	}, [enabledModelIds, modelEntries, modelProviders, t]);
+	// info 模型选择器索引：条目/启用/提供商变化时重建一次，后续查找与选择均 O(1)
+	const modelSelectorIndex = useMemo(
+		() => buildModelSelectorIndex(modelEntries, enabledModelIds, modelProviders),
+		[modelEntries, enabledModelIds, modelProviders]
+	);
 
-	const modelPillLabel = useMemo(() => {
-		if (!defaultModel.trim()) {
-			return t('modelPicker.selectModel');
-		}
-		const e = modelEntries.find((x) => x.id === defaultModel);
-		return e ? (e.displayName ?? '').trim() || e.requestName || defaultModel : defaultModel;
-	}, [defaultModel, modelEntries, t]);
+	const modelPickerItems = useMemo(
+		(): ModelPickerItem[] => buildModelPickerItems(modelSelectorIndex, t),
+		[modelSelectorIndex, t]
+	);
+
+	const modelPillLabel = useMemo(
+		() => resolveModelPillLabel(modelSelectorIndex, defaultModel, t),
+		[modelSelectorIndex, defaultModel, t]
+	);
 
 	/**
 	 * 判定模型是否启用多模态（视觉）输入：
@@ -586,14 +582,9 @@ export function useSettings(
 	 * 2) 否则回落到条目 supportsVision（openclaw 账户 enableVision 桥接透写）
 	 */
 	const isModelVisionEnabled = useCallback(
-		(modelId: string): boolean => {
-			if (multimodalByModelId[modelId] === true) {
-				return true;
-			}
-			const entry = modelEntries.find((x) => x.id === modelId);
-			return entry?.supportsVision === true;
-		},
-		[modelEntries, multimodalByModelId],
+		(modelId: string): boolean =>
+			isModelVisionEnabledByIndex(modelSelectorIndex, multimodalByModelId, modelId),
+		[modelSelectorIndex, multimodalByModelId],
 	);
 
 	// ── Callbacks ──

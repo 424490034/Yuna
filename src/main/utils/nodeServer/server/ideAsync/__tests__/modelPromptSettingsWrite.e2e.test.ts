@@ -7,6 +7,10 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastYunaSettingsChanged: jest.fn(),
   broadcastYunaUiSettings: jest.fn(),
 }));
+// info 设置变更单广播桩：避免依赖窗口广播链（本用例仅断言写入与提示解析）
+jest.mock('../settingsChangeBroadcast', () => ({
+  broadcastSettingsDomainsChanged: jest.fn(),
+}));
 // info 隔离存量迁移重依赖链
 jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
   runYunaProviderMigrationOnce: jest.fn(),

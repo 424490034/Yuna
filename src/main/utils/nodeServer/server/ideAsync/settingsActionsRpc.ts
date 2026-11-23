@@ -37,6 +37,8 @@ import {
 } from './agentBehaviorSettingsCore';
 import { handlePersonaAction } from './personaRpc';
 import { aiLogger } from '../../../logger';
+import { invalidateJsonFileCache } from './settingsDiskCache';
+import { clearProviderModelCatalogData } from '../../../aiHelper/ai/provider/providerModelCatalogStorage';
 
 export type IdeSettingsActionsReq = {
   action?: string;
@@ -555,6 +557,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
         ...snapshot,
         promptCatalog: { ...(catalogRaw ?? {}), overrides },
       });
+      // info 设置快照已落盘，失效磁盘读取缓存避免同尺寸同毫秒误命中旧内容
+      invalidateJsonFileCache();
       await notifyPromptCatalogChanged();
       const stale = readPromptOverridesSafe()[key]?.baseVersion !== builtin.version;
       return { ok: true, stale };
@@ -580,6 +584,8 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
           ...snapshot,
           promptCatalog: { ...(catalogRaw ?? {}), overrides },
         });
+        // info 设置快照已落盘，失效磁盘读取缓存
+        invalidateJsonFileCache();
         await notifyPromptCatalogChanged();
       }
       return { ok: true };
@@ -650,6 +656,10 @@ export default async function (props: Props): Promise<IdeSettingsActionsResp> {
             settingsStore.delete(key);
           }
         }
+        // info 设置快照已清空，失效磁盘读取缓存
+        invalidateJsonFileCache();
+        // info 模型目录已拆到独立存储，重置时同步清空，避免旧目录残留
+        clearProviderModelCatalogData();
         // info 跨 store 清理（各独立存储文件 + 运行态中止：会话/工作区/快照/用量/插件/团队）
         const { clearIdeChatStore } = await import('./chatRpc');
         const { clearIdeWorkspaceStore } = await import('./workspaceRpc');

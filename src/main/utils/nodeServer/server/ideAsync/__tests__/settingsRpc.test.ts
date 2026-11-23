@@ -3,6 +3,10 @@ jest.mock('../../../../routerWin/ide/yunaAppWindow', () => ({
   broadcastYunaUiSettings: jest.fn(),
   broadcastYunaSettingsChanged: jest.fn(),
 }));
+// info 设置变更单广播函数桩（一次 set 只发一条，携带变更域集合）
+jest.mock('../settingsChangeBroadcast', () => ({
+  broadcastSettingsDomainsChanged: jest.fn(),
+}));
 // info 隔离存量迁移重依赖链（迁移行为由 yunaProviderMigration.test.ts 覆盖）
 jest.mock('../../../../aiRuntime/ide/chat/yunaProviderMigration', () => ({
   runYunaProviderMigrationOnce: jest.fn(),
@@ -44,18 +48,21 @@ import {
   settingsWorkspaceStore,
   readIdeSettingsFromDisk,
   readWorkspaceSettingsFromDisk,
+  resetSettingsSnapshotCacheForTests,
 } from '../settingsRpc';
+import { resetSettingsDiskCacheForTests } from '../settingsDiskCache';
 import { stripLeakedMockModels } from '../settingsSnapshotSanitize';
 import { workspaceStore } from '../workspaceSnapshot';
-import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
+import { broadcastYunaUiSettings } from '../../../../routerWin/ide/yunaAppWindow';
+import { broadcastSettingsDomainsChanged } from '../settingsChangeBroadcast';
 import { readCapabilitySourceOverridesFromSettings } from '../../../../aiRuntime/ide/ecosystem/capabilitySourcesService';
 
 type Props = Parameters<typeof ideSettingsRpc>[0];
 
 /** 广播 mock（jest.fn 断言用） */
 const mockBroadcast = jest.mocked(broadcastYunaUiSettings);
-/** 非 ui 域广播 mock（jest.fn 断言用） */
-const mockSettingsChanged = jest.mocked(broadcastYunaSettingsChanged);
+/** 设置变更单广播 mock（jest.fn 断言用） */
+const mockSettingsChanged = jest.mocked(broadcastSettingsDomainsChanged);
 
 /** 构造 RPC 入参 */
 function makeProps(body: Record<string, unknown>): Props {
@@ -77,6 +84,8 @@ function plainToken(raw: string): string {
 
 beforeEach(() => {
   settingsStore.delete(StoreStorageKey.IdeYunaSettingsStore);
+  resetSettingsSnapshotCacheForTests();
+  resetSettingsDiskCacheForTests();
   mockBroadcast.mockClear();
   mockSettingsChanged.mockClear();
   jest.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(true);
@@ -454,15 +463,14 @@ describe('ideSettingsRpc ui broadcast', () => {
   });
 });
 
-/** 非 ui 域变更广播：设置面板按域重取回显 */
+/** 非 ui 域变更广播：一次 set 单条广播，携带完整变更域集合 */
 describe('ideSettingsRpc non-ui broadcast', () => {
-  it('broadcasts each non-ui domain path on set', async () => {
+  it('broadcasts one message per set carrying all non-ui domains', async () => {
     await ideSettingsRpc(
       makeProps({ action: 'set', settings: { agent: { referencesEditable: false }, language: 'en' } }),
     );
-    expect(mockSettingsChanged).toHaveBeenCalledWith('agent');
-    expect(mockSettingsChanged).toHaveBeenCalledWith('language');
-    expect(mockSettingsChanged).not.toHaveBeenCalledWith('ui');
+    expect(mockSettingsChanged).toHaveBeenCalledTimes(1);
+    expect(mockSettingsChanged).toHaveBeenCalledWith(['agent', 'language']);
   });
 
   it('does not emit non-ui change for ui-only patches', async () => {
