@@ -17,15 +17,35 @@ import { fileProcessorRegistry } from '../inference/FileProcessorRegistry'
 /** 进度事件监听器 */
 export type ProgressListener = (jobId: string, progress: number, status: string) => void
 
+/** 队列深度统计 */
+export interface FileJobQueueStats {
+  total: number
+  pending: number
+  running: number
+  completed: number
+  failed: number
+  cancelled: number
+}
+
 /** 生成唯一作业 ID */
 function generateId(): string {
   return `job_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** 终态作业默认保留时长（毫秒） */
+const JOB_TERMINAL_RETENTION_MS = 30 * 60 * 1000
+
+/** 定时维护间隔（毫秒） */
+const JOB_MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000
+
+/** 内存中保留的作业上限，超出时淘汰最旧的终态作业 */
+const JOB_MAX_TRACKED = 1000
+
 class JobManager {
   private jobs = new Map<string, Job>()
   private abortControllers = new Map<string, AbortController>()
   private progressListeners = new Set<ProgressListener>()
+  private maintenanceTimer: ReturnType<typeof setInterval> | null = null
 
   /**
    * 订阅进度事件
@@ -77,12 +97,65 @@ class JobManager {
     this.jobs.set(jobId, job)
     this.abortControllers.set(jobId, abortController)
 
+    // 首次创建作业时启动定时维护，避免终态作业无限累积
+    this.ensureMaintenance()
+
     // 异步执行，不阻塞调用者
     this.executeJob(jobId, options, abortController.signal, onProgress).catch(() => {
       // 异常已在 executeJob 内部处理
     })
 
     return jobId
+  }
+
+  /** 启动定时维护（解除引用，不阻止进程退出） */
+  private ensureMaintenance(): void {
+    if (this.maintenanceTimer) return
+    this.maintenanceTimer = setInterval(() => {
+      this.runMaintenance()
+    }, JOB_MAINTENANCE_INTERVAL_MS)
+    ;(this.maintenanceTimer as { unref?: () => void }).unref?.()
+  }
+
+  /** 定时维护：按保留时长清理终态作业并收缩到内存上限 */
+  private runMaintenance(): void {
+    this.cleanup(JOB_TERMINAL_RETENTION_MS)
+    this.trimToLimit()
+  }
+
+  /** 淘汰超出上限的最旧终态作业 */
+  private trimToLimit(): void {
+    if (this.jobs.size <= JOB_MAX_TRACKED) return
+
+    const terminal = Array.from(this.jobs.values())
+      .filter(
+        (job) =>
+          job.status === 'completed' ||
+          job.status === 'failed' ||
+          job.status === 'cancelled',
+      )
+      .sort((a, b) => a.updatedAt - b.updatedAt)
+
+    for (const job of terminal) {
+      if (this.jobs.size <= JOB_MAX_TRACKED) break
+      this.jobs.delete(job.id)
+    }
+  }
+
+  /** 获取队列深度统计 */
+  getQueueStats(): FileJobQueueStats {
+    const stats: FileJobQueueStats = {
+      total: this.jobs.size,
+      pending: 0,
+      running: 0,
+      completed: 0,
+      failed: 0,
+      cancelled: 0,
+    }
+    for (const job of this.jobs.values()) {
+      stats[job.status] += 1
+    }
+    return stats
   }
 
   /**
@@ -138,6 +211,12 @@ class JobManager {
       } else {
         // background 模式：直接执行
         result = await this.executeBackground(handler, options, signal, progressCallback)
+      }
+
+      // 取消已请求时不得落为完成态，避免处理器忽略中止信号造成状态错乱
+      if (signal.aborted) {
+        updateJob({ status: 'cancelled' })
+        return
       }
 
       // 更新为完成状态
@@ -211,16 +290,24 @@ class JobManager {
    * 取消作业
    */
   cancel(jobId: string): boolean {
-    const abortController = this.abortControllers.get(jobId)
-    if (!abortController) return false
-
-    abortController.abort()
     const job = this.jobs.get(jobId)
-    if (job && job.status === 'running') {
-      job.status = 'cancelled'
-      job.updatedAt = Date.now()
+    if (!job) return false
+    if (
+      job.status === 'completed' ||
+      job.status === 'failed' ||
+      job.status === 'cancelled'
+    ) {
+      return false
     }
+
+    const abortController = this.abortControllers.get(jobId)
+    if (abortController) {
+      abortController.abort()
+    }
+    job.status = 'cancelled'
+    job.updatedAt = Date.now()
     this.abortControllers.delete(jobId)
+    this.notifyProgress(jobId, job.progress, 'cancelled')
     return true
   }
 

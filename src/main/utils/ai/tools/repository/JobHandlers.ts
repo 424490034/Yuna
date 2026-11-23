@@ -13,11 +13,13 @@ import { jobManager } from './JobManager';
 // info 先扫描目录导入新增文件（按文件名去重），再对既有知识项执行重建
 export async function handleReindexJob(job: Job): Promise<void> {
   aiLogger.info(`[JobHandler] 开始全量重新索引: baseId=${job.baseId}`);
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 5, '扫描目录中...');
 
   // info 追加目录扫描：新增文件按文件名去重后入队索引
   const scan = await knowledgeWorkflowService.scanDirectory(job.baseId);
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(
     job.id,
@@ -30,6 +32,7 @@ export async function handleReindexJob(job: Job): Promise<void> {
     const mappedProgress = 10 + Math.round(progress * 0.9);
     jobManager.updateJobProgress(job.id, mappedProgress, message);
   });
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(
     job.id,
@@ -51,10 +54,12 @@ export async function handleReindexItemJob(job: Job): Promise<void> {
   aiLogger.info(
     `[JobHandler] 开始重新索引项: baseId=${job.baseId}, itemId=${job.itemId}`,
   );
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 10, '准备中...');
 
   const base = await AIKnowledgeStore.getKnowledgeDetail(job.baseId);
+  jobManager.throwIfCancelled(job.id);
   if (!base) {
     throw new Error(`知识库不存在: baseId=${job.baseId}`);
   }
@@ -62,6 +67,7 @@ export async function handleReindexItemJob(job: Job): Promise<void> {
   jobManager.updateJobProgress(job.id, 20, '读取知识项中...');
 
   const item = await AIKnowledgeStore.getItemById(job.itemId);
+  jobManager.throwIfCancelled(job.id);
   if (!item) {
     throw new Error(`知识项不存在: itemId=${job.itemId}`);
   }
@@ -74,6 +80,7 @@ export async function handleReindexItemJob(job: Job): Promise<void> {
     const mappedProgress = 20 + Math.round(progress * 0.8);
     jobManager.updateJobProgress(job.id, mappedProgress, message);
   });
+  jobManager.throwIfCancelled(job.id);
 }
 
 // info 处理删除知识项任务
@@ -86,11 +93,13 @@ export async function handleDeleteItemJob(job: Job): Promise<void> {
   aiLogger.info(
     `[JobHandler] 开始删除知识项: baseId=${job.baseId}, itemId=${job.itemId}`,
   );
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 30, '获取知识块中...');
 
   // info 获取知识块列表（在删除前获取）
   const chunks = await AIKnowledgeStore.getChunksByItemId(job.itemId);
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 50, '清理向量索引中...');
 
@@ -107,6 +116,7 @@ export async function handleDeleteItemJob(job: Job): Promise<void> {
 
   // info 删除知识项及其关联的知识块
   jobManager.updateJobProgress(job.id, 80, '删除知识项中...');
+  jobManager.throwIfCancelled(job.id);
   await AIKnowledgeStore.deleteItem(job.itemId);
 
   jobManager.updateJobProgress(job.id, 100, '删除完成');
@@ -125,10 +135,12 @@ export async function handleAddItemJob(job: Job): Promise<void> {
   aiLogger.info(
     `[JobHandler] 开始索引新知识项: baseId=${job.baseId}, itemId=${job.itemId}`,
   );
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 10, '准备中...');
 
   const base = await AIKnowledgeStore.getKnowledgeDetail(job.baseId);
+  jobManager.throwIfCancelled(job.id);
   if (!base) {
     throw new Error(`知识库不存在: baseId=${job.baseId}`);
   }
@@ -136,6 +148,7 @@ export async function handleAddItemJob(job: Job): Promise<void> {
   jobManager.updateJobProgress(job.id, 20, '读取知识项中...');
 
   const item = await AIKnowledgeStore.getItemById(job.itemId);
+  jobManager.throwIfCancelled(job.id);
   if (!item) {
     throw new Error(`知识项不存在: itemId=${job.itemId}`);
   }
@@ -148,16 +161,19 @@ export async function handleAddItemJob(job: Job): Promise<void> {
     const mappedProgress = 20 + Math.round(progress * 0.8);
     jobManager.updateJobProgress(job.id, mappedProgress, message);
   });
+  jobManager.throwIfCancelled(job.id);
 }
 
 // info 处理目录扫描任务
 // info 扫描 rootPath 下的受支持文件、按文件名去重后批量建项并逐项入队索引
 export async function handleScanJob(job: Job): Promise<void> {
   aiLogger.info(`[JobHandler] 开始目录扫描: baseId=${job.baseId}`);
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(job.id, 5, '统计目录文件中...');
 
   const result = await knowledgeWorkflowService.scanDirectory(job.baseId);
+  jobManager.throwIfCancelled(job.id);
 
   jobManager.updateJobProgress(
     job.id,
