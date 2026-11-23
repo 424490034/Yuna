@@ -3,8 +3,9 @@
  *
  * 组合遍历缓存与遍历核心，作为工作区文件清单的单一来源：
  * - `list` 命中缓存直接返回，未命中异步遍历并回填（非阻塞）；同键并发共享一次遍历（在途单飞）；
- * - 写/删/重命名后 `invalidate(prefix)` 精确失效，并按最近消费过的遍历组合后台去抖预热，
- *   下一轮查询直接命中热缓存（写后全树重走从关键路径移到后台）；
+ * - 写/删/重命名后按变更路径做「子树增量刷新」：只重走变更目录并原位替换该子树条目，
+ *   查询前等待刷新落盘，避免读到半更新快照；同 tick 多路径合并，队列有界，超界回退整根重建；
+ * - 快照携带截断标记与指纹（根/规模/mtime/size/gitignore），截断快照不做子树增量；
  * - `status` 暴露就绪/构建中状态。
  * 默认 IO 基于 fs.promises；测试可注入内存 IO。
  */
@@ -15,6 +16,9 @@ import path from 'node:path';
 import { WorkspaceWalkCache, computeWalkCacheKey, type WalkOptions } from './workspaceWalkCacheCore';
 import { projectFileEntriesWithMtime, projectFilePaths } from './workspaceIndexQueryCore';
 import { walkWorkspace, type CollectedEntry, type WalkIo, type WalkRunOptions } from './workspaceWalkCore';
+
+/** 单根待刷新子树队列上限（超界回退整树重建，防事件风暴下无界增长） */
+const MAX_PENDING_SUBTREES = 64;
 
 /** 默认文件系统适配层（fs.promises） */
 export const defaultWalkIo: WalkIo = {
@@ -42,11 +46,11 @@ export interface WorkspaceFileIndexService {
   listWithMtime(root: string, options: WalkRunOptions): Promise<Array<{ rel: string; mtimeMs: number }>>;
   /** 索引状态：构建中 / 就绪 */
   status(root: string): 'ready' | 'building';
-  /** 失效：按根前缀丢弃缓存（无参数清空），并按既有遍历组合调度后台预热 */
+  /** 失效：根内路径做子树增量刷新，根/无参数回退整根重建；无参数清空全部 */
   invalidate(prefix?: string): void;
   /** 迁移重建：会话目录缺失/移动后重建索引；同目录不重建，同一迁移只重建一次 */
   rebaseRoot(recordedRoot: string, currentRoot: string): boolean;
-  /** 批量失效：一次匹配多个路径前缀，避免逐路径重复调度预取 */
+  /** 批量失效：一次匹配多个路径，同根多路径合并为一次子树刷新 */
   invalidateMany(prefixes: readonly string[]): void;
 }
 
@@ -76,6 +80,64 @@ function estimateBytes(entries: CollectedEntry[]): number {
   return bytes;
 }
 
+/** 计算快照指纹：根/规模/mtime/size 聚合/gitignore 指纹（并发替换守卫与观测用） */
+function computeFingerprint(root: string, options: WalkRunOptions, entries: CollectedEntry[]): string {
+  let mtimeSum = 0;
+  let sizeSum = 0;
+  for (const entry of entries) {
+    mtimeSum += entry.mtimeMs ?? 0;
+    sizeSum += entry.size ?? 0;
+  }
+  return [
+    normalizeRootKey(root),
+    String(options.maxFiles),
+    options.detail,
+    String(entries.length),
+    String(mtimeSum),
+    String(sizeSum),
+    options.gitignoreSignature ?? '',
+  ].join('\u0003');
+}
+
+/** 目标绝对路径相对根的路径；根自身返回空串，不在根下返回 null */
+function relFromRoot(root: string, target: string): string | null {
+  const rootKey = normalizeRootKey(root);
+  const targetKey = normalizeRootKey(target);
+  if (targetKey === rootKey) {
+    return '';
+  }
+  if (!targetKey.startsWith(`${rootKey}/`)) {
+    return null;
+  }
+  return targetKey.slice(rootKey.length + 1);
+}
+
+/** 失效目标解析结果（某根 + 遍历组合对应的子树刷新计划） */
+interface RefreshTarget {
+  /** 遍历根（原始路径） */
+  root: string;
+  /** 遍历选项 */
+  options: WalkRunOptions;
+  /** 缓存键 */
+  cacheKey: string;
+  /** 需重走的子树绝对目录；null 表示整根重建 */
+  absDir: string | null;
+}
+
+/** 待处理子树刷新状态（按缓存键聚合，同 tick 多次失效合并） */
+interface PendingRefresh {
+  /** 遍历根 */
+  root: string;
+  /** 遍历选项 */
+  options: WalkRunOptions;
+  /** 待重走子树绝对目录集合 */
+  dirs: Set<string>;
+  /** 是否退化为整根重建 */
+  full: boolean;
+  /** 进行中的刷新 Promise（查询前需等待，保证读到最新快照） */
+  promise: Promise<void> | null;
+}
+
 /**
  * 创建工作区文件索引服务。
  * @param deps 可选注入（io / cache），缺省用 fs.promises 与默认策略缓存
@@ -93,6 +155,137 @@ export function createWorkspaceFileIndexService(deps?: {
   const combosByRoot = new Map<string, Map<string, { root: string; options: WalkRunOptions }>>();
   /** 每根预热去抖定时器 */
   const prewarmTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 进行中的子树增量刷新（按缓存键聚合；查询前等待，避免读到半更新快照） */
+  const pendingRefresh = new Map<string, PendingRefresh>();
+
+  /**
+   * 解析失效目标：找出所有「根覆盖该路径」的已注册遍历组合；根内路径折算为待重走子树。
+   * 路径等于根时视为整根重建。
+   */
+  const resolveRefreshTargets = (prefix: string): RefreshTarget[] => {
+    const target = normalizeRootKey(prefix);
+    const out: RefreshTarget[] = [];
+    for (const combos of combosByRoot.values()) {
+      for (const [cacheKey, combo] of combos) {
+        const rootKey = normalizeRootKey(combo.root);
+        if (target === rootKey) {
+          out.push({ root: combo.root, options: combo.options, cacheKey, absDir: null });
+          continue;
+        }
+        if (!target.startsWith(`${rootKey}/`)) {
+          continue;
+        }
+        const rel = target.slice(rootKey.length + 1);
+        const slash = rel.lastIndexOf('/');
+        const parentRel = slash < 0 ? '' : rel.slice(0, slash);
+        out.push({
+          root: combo.root,
+          options: combo.options,
+          cacheKey,
+          absDir: parentRel === '' ? null : io.join(combo.root, parentRel),
+        });
+      }
+    }
+    return out;
+  };
+
+  /**
+   * 单子树增量刷新：命中缓存且未截断时，只重走变更目录子树并原位替换该子树条目；
+   * 截断快照、带 gitignore 级联或读失败时回退整根重建（正确性优先）。
+   */
+  const refreshSubtree = async (root: string, options: WalkRunOptions, absDir: string): Promise<void> => {
+    const before = cache.lookup(root, options as WalkOptions);
+    if (!before.hit || !before.value) {
+      return;
+    }
+    if (before.truncated || options.gitignore) {
+      cache.deleteEntry(root, options as WalkOptions);
+      schedulePrewarm(root);
+      return;
+    }
+    const parentRel = relFromRoot(root, absDir);
+    if (!parentRel) {
+      cache.deleteEntry(root, options as WalkOptions);
+      schedulePrewarm(root);
+      return;
+    }
+    // info 先固定基线值：await 期间快照可能被替换，合并只基于本次观测
+    const baseEntries = before.value;
+    let fresh: CollectedEntry[];
+    try {
+      // info 去掉流式回调：增量刷新只回填快照，不重复触达历史消费者
+      const refreshOptions: WalkRunOptions = { ...options, onEntries: undefined };
+      fresh = await walkWorkspace(absDir, refreshOptions, io);
+    } catch {
+      cache.deleteEntry(root, options as WalkOptions);
+      schedulePrewarm(root);
+      return;
+    }
+    const after = cache.lookup(root, options as WalkOptions);
+    // info 指纹变化说明期间已被整体重建/替换，放弃本次合并，避免回退他人结果
+    if (!after.hit || !after.value || after.fingerprint !== before.fingerprint) {
+      return;
+    }
+    const prefix = `${parentRel}/`;
+    const kept = baseEntries.filter((entry) => entry.rel !== parentRel && !entry.rel.startsWith(prefix));
+    const prefixed = fresh.map((entry) => ({ ...entry, rel: `${parentRel}/${entry.rel}` }));
+    const merged = kept.concat(prefixed);
+    cache.replaceValue(root, options as WalkOptions, merged, estimateBytes(merged), {
+      truncated: false,
+      fingerprint: computeFingerprint(root, options, merged),
+    });
+  };
+
+  /** 启动（或续跑）某缓存键的刷新队列：循环取用待重走子树，期间新增目标自动并入 */
+  const runRefresh = async (cacheKey: string, state: PendingRefresh): Promise<void> => {
+    try {
+      // info 先让出微任务：合并同一次事件里先后到达的多条路径
+      await Promise.resolve();
+      for (;;) {
+        if (state.full) {
+          cache.deleteEntry(state.root, state.options as WalkOptions);
+          schedulePrewarm(state.root);
+          return;
+        }
+        const next = state.dirs.values().next();
+        if (next.done) {
+          return;
+        }
+        state.dirs.delete(next.value);
+        await refreshSubtree(state.root, state.options, next.value);
+      }
+    } finally {
+      pendingRefresh.delete(cacheKey);
+    }
+  };
+
+  /** 登记一次子树刷新（同键合并、有界队列；整根/带 gitignore 时退化为整根重建） */
+  const scheduleRefresh = (target: RefreshTarget): void => {
+    // info 根级变更或带 gitignore 级联时子树语义不可靠，回退整根重建
+    if (!target.absDir || target.options.gitignore) {
+      cache.deleteEntry(target.root, target.options as WalkOptions);
+      schedulePrewarm(target.root);
+      return;
+    }
+    let state = pendingRefresh.get(target.cacheKey);
+    if (!state) {
+      state = {
+        root: target.root,
+        options: target.options,
+        dirs: new Set<string>(),
+        full: false,
+        promise: null,
+      };
+      pendingRefresh.set(target.cacheKey, state);
+    }
+    state.dirs.add(target.absDir);
+    if (state.dirs.size > MAX_PENDING_SUBTREES) {
+      state.full = true;
+    }
+    if (!state.promise) {
+      state.promise = runRefresh(target.cacheKey, state);
+    }
+  };
 
   /** 记录组合到预热注册表（根与组合均 LRU 收口容量） */
   const rememberCombination = (root: string, options: WalkRunOptions): void => {
@@ -133,6 +326,15 @@ export function createWorkspaceFileIndexService(deps?: {
   /** 取条目（命中缓存或遍历回填；同键并发共享在途遍历） */
   const collect = async (root: string, options: WalkRunOptions): Promise<CollectedEntry[]> => {
     rememberCombination(root, options);
+    // info 先等在途子树刷新落盘，避免读到半更新快照；刷新失败不阻断查询
+    const pending = pendingRefresh.get(computeWalkCacheKey(root, options as WalkOptions));
+    if (pending?.promise) {
+      try {
+        await pending.promise;
+      } catch {
+        // info 刷新异常已在其内部回退整根重建，这里仅静默等待结束
+      }
+    }
     const cached = cache.lookup(root, options as WalkOptions);
     if (cached.hit && cached.value) {
       // info 空结果再校验：首次扫描目录尚空、随后文件出现；年龄未达标直接复用，达标则未受缓存约束重跑
@@ -152,7 +354,12 @@ export function createWorkspaceFileIndexService(deps?: {
       const startGeneration = cache.generation;
       try {
         const entries = await walkWorkspace(root, options, io);
-        cache.store(root, options as WalkOptions, entries, estimateBytes(entries), startGeneration);
+        // info 达到文件上限视为截断快照：内容可能不完整，不可做子树增量
+        const truncated = options.maxFiles !== Number.POSITIVE_INFINITY && entries.length >= options.maxFiles;
+        cache.store(root, options as WalkOptions, entries, estimateBytes(entries), startGeneration, {
+          truncated,
+          fingerprint: computeFingerprint(root, options, entries),
+        });
         return entries;
       } finally {
         // info 归属守卫：同代际同键不会并行两条遍历，代际一致即代表条目仍属于本次遍历
@@ -196,6 +403,25 @@ export function createWorkspaceFileIndexService(deps?: {
     }
   };
 
+  /** 批量失效实现：按目标路径做子树增量刷新，同一根下多路径合并 */
+  const invalidateManyPaths = (prefixes: readonly string[]): void => {
+    if (prefixes.length === 0) {
+      return;
+    }
+    const targets: RefreshTarget[] = [];
+    for (const prefix of new Set(prefixes)) {
+      targets.push(...resolveRefreshTargets(prefix));
+    }
+    if (targets.length === 0) {
+      return;
+    }
+    // info 递增代际：作废失效前启动的在途整树遍历，防其回填陈旧快照
+    cache.markStale();
+    for (const target of targets) {
+      scheduleRefresh(target);
+    }
+  };
+
   return {
     async list(root, options) {
       return projectFilePaths(await collect(root, options));
@@ -209,8 +435,13 @@ export function createWorkspaceFileIndexService(deps?: {
       return [...building].some((key) => key.startsWith(`${rootKey}\u0001`)) ? 'building' : 'ready';
     },
     invalidate(prefix) {
-      cache.invalidate(prefix);
-      schedulePrewarm(prefix);
+      if (!prefix) {
+        // info 无目标清空全部，并调度全部已注册组合的整树预热
+        cache.invalidate();
+        schedulePrewarm();
+        return;
+      }
+      invalidateManyPaths([prefix]);
     },
     rebaseRoot(recordedRoot, currentRoot) {
       const result = cache.rebaseRoot(recordedRoot, currentRoot);
@@ -230,14 +461,7 @@ export function createWorkspaceFileIndexService(deps?: {
       return true;
     },
     invalidateMany(prefixes) {
-      if (prefixes.length === 0) {
-        return;
-      }
-      cache.invalidateMany(prefixes);
-      // info 同一根下的多个路径共用一次去抖预热（schedulePrewarm 会重置同根定时器）
-      for (const prefix of new Set(prefixes)) {
-        schedulePrewarm(prefix);
-      }
+      invalidateManyPaths(prefixes);
     },
   };
 }

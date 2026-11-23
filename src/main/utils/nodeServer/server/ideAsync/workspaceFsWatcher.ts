@@ -12,7 +12,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { broadcastToYunaWindows } from '../../../routerWin/ide/yunaAppWindow';
-import { invalidateWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
+import {
+  invalidateWorkspaceFileIndex,
+  invalidateWorkspaceFileIndexMany,
+} from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import { WATCHER_IGNORED_DIR_NAMES } from './workspaceGuardCore';
 
 /** 监听同步条目（渲染层 fs:watchSync 传入的 folder 摘要） */
@@ -22,17 +25,29 @@ export type WatchSyncEntry = {
   exists?: boolean;
 };
 
-/** 单根监听上下文（watcher 实例 + 防抖定时器 + 业主窗口集合） */
+/** 单根监听上下文（watcher 实例 + 防抖定时器 + 业主窗口集合 + 待聚合路径） */
 type RootWatchContext = {
   watcher: fs.FSWatcher;
   rootKey: string;
+  /** 监听根绝对路径 */
+  abs: string;
   debounceTimer: NodeJS.Timeout | null;
   /** 监听该根的窗口集合（空集表示无业主绑定，按全量广播的 legacy 语义） */
   owners: Set<string>;
+  /** 防抖窗口内累积的变更路径绝对路径集合（保留路径供下游子树失效） */
+  pending: Set<string>;
+  /** 路径超界或缺失文件名：退化为整根失效标记 */
+  overflow: boolean;
 };
 
 /** 事件防抖窗口（聚合连发事件；与编辑器资源管理器 500ms 去抖节奏一致） */
 const DEBOUNCE_MS = 500;
+
+/** 单根待聚合路径上限（超界回退整根失效，防事件风暴下无界增长） */
+export const MAX_WATCH_PENDING_PATHS = 2000;
+
+/** 单次广播携带的变更路径上限（限制 IPC 负载） */
+const MAX_BROADCAST_PATHS = 200;
 
 /** 按根绝对路径索引的监听集合 */
 const watchersByAbs = new Map<string, RootWatchContext>();
@@ -48,13 +63,49 @@ function isIgnoredEventPath(filename: string | null): boolean {
     .some((seg) => WATCHER_IGNORED_DIR_NAMES.has(seg));
 }
 
-/** 推送单根变更（已按 rootKey 防抖聚合；有业主时仅定向发给挂了该根的窗口） */
-function broadcastChanged(ctx: RootWatchContext): void {
+/** 绝对路径折算为相对根的路径（正斜杠；不在根下返回 null） */
+function toRelPath(rootAbs: string, targetAbs: string): string | null {
+  const rel = path.relative(rootAbs, targetAbs).replace(/\\/g, '/');
+  if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+}
+
+/** 推送单根变更（已按 rootKey 防抖聚合；携带变更相对路径供下游定向刷新） */
+function broadcastChanged(ctx: RootWatchContext, paths: readonly string[]): void {
   broadcastToYunaWindows(
     'yuna-shell:workspaceFsChanged',
-    { rootKey: ctx.rootKey },
+    { rootKey: ctx.rootKey, paths },
     ctx.owners.size > 0 ? { winIds: ctx.owners } : undefined,
   );
+}
+
+/** 刷新一次防抖聚合结果：路径级失效 + 携带相对路径广播 */
+function flushChanged(ctx: RootWatchContext): void {
+  const changed = [...ctx.pending];
+  ctx.pending.clear();
+  const overflow = ctx.overflow;
+  ctx.overflow = false;
+  if (overflow || changed.length === 0) {
+    // info 无法定位具体路径：退化为整根失效（仍只广播一次）
+    invalidateWorkspaceFileIndex(ctx.abs);
+    broadcastChanged(ctx, []);
+    return;
+  }
+  // info 路径级失效：索引按变更目录做子树增量刷新，避免整根重建
+  invalidateWorkspaceFileIndexMany(changed);
+  const rels: string[] = [];
+  for (const absPath of changed) {
+    const rel = toRelPath(ctx.abs, absPath);
+    if (rel) {
+      rels.push(rel);
+    }
+    if (rels.length >= MAX_BROADCAST_PATHS) {
+      break;
+    }
+  }
+  broadcastChanged(ctx, rels);
 }
 
 /** 关闭并移除单根监听 */
@@ -94,17 +145,34 @@ function openWatcher(entry: WatchSyncEntry, ownerWinId?: string): void {
       if (isIgnoredEventPath(filename)) {
         return;
       }
+      if (!filename) {
+        // info 缺失文件名的平台事件：无法定位子树，标记整根失效
+        ctx.overflow = true;
+      } else if (!ctx.overflow) {
+        ctx.pending.add(path.normalize(path.join(ctx.abs, filename)));
+        if (ctx.pending.size > MAX_WATCH_PENDING_PATHS) {
+          // info 超出聚合上限：丢弃明细，退化为整根失效
+          ctx.overflow = true;
+          ctx.pending.clear();
+        }
+      }
       if (ctx.debounceTimer) {
         clearTimeout(ctx.debounceTimer);
       }
       ctx.debounceTimer = setTimeout(() => {
         ctx.debounceTimer = null;
-        // info 文件变更：按根前缀失效工作区文件索引，下次查询重建（增量驱动，避免各自全树重扫）
-        invalidateWorkspaceFileIndex(abs);
-        broadcastChanged(ctx);
+        flushChanged(ctx);
       }, DEBOUNCE_MS);
     });
-    ctx = { watcher, rootKey: entry.rootKey, debounceTimer: null, owners };
+    ctx = {
+      watcher,
+      rootKey: entry.rootKey,
+      abs,
+      debounceTimer: null,
+      owners,
+      pending: new Set(),
+      overflow: false,
+    };
   } catch {
     // info 目录不可达（权限/被删）时放弃本轮监听，等待下次 watchSync 重建
     return;
