@@ -795,9 +795,10 @@ export function createOpenAIResponsesLanguageModel(
         `[ResponsesModel/${config.provider}] doStream url=${responsesUrl}, bodyKeys=[${Object.keys(body).join(', ')}]`,
       );
 
+      // info 工具清单仅记录数量：不再逐轮 stringify 全量 schema（大工具集重复序列化耗 CPU）
       if (Array.isArray(body.tools) && body.tools.length > 0) {
         aiLogger.info(
-          `[ResponsesModel/${config.provider}] tools=${JSON.stringify(body.tools)}`,
+          `[ResponsesModel/${config.provider}] tools=${body.tools.length}`,
         );
       }
 

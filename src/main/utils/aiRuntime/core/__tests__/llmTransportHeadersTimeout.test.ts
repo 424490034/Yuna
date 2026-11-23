@@ -4,8 +4,10 @@
 // info 请求级首包超时测试：超时触发可重试分类、用户中止不误报、响应头返回后解除、
 // info FIRST_CHUNK_MS=0 仅关闭流首包看门狗（请求级预算独立兜底不裸奔）
 import {
+  DEFAULT_CONNECTION_TIMEOUT_MS,
   fetchWithHeadersTimeout,
   isRetryableTransportError,
+  resolveConnectionTimeoutMs,
   resolveHeadersTimeoutMs,
 } from '../llmTransportCore';
 
@@ -79,16 +81,35 @@ const abortAwareHangingFetch: FetchStub = (_url, init) =>
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
 
+describe('resolveConnectionTimeoutMs', () => {
+  it('缺省为 45s（落在 30-60s 区间），env 显式覆盖/0 关闭', () => {
+    withEnv({ YUNA_LLM_CONNECT_TIMEOUT_MS: undefined }, () => {
+      expect(DEFAULT_CONNECTION_TIMEOUT_MS).toBe(45_000);
+      expect(resolveConnectionTimeoutMs()).toBe(45_000);
+    });
+    withEnv({ YUNA_LLM_CONNECT_TIMEOUT_MS: '30000' }, () => {
+      expect(resolveConnectionTimeoutMs()).toBe(30_000);
+    });
+    withEnv({ YUNA_LLM_CONNECT_TIMEOUT_MS: '0' }, () => {
+      expect(resolveConnectionTimeoutMs()).toBe(0);
+    });
+    withEnv({ YUNA_LLM_CONNECT_TIMEOUT_MS: 'bad' }, () => {
+      expect(resolveConnectionTimeoutMs()).toBe(45_000);
+    });
+  });
+});
+
 describe('resolveHeadersTimeoutMs', () => {
-  it('缺省取首事件预算同口径：max(300s 下限, 空闲预算)', () => {
+  it('缺省被连接层上限收窄到 45s（不再等待首事件预算）', () => {
     withEnv(
       {
         YUNA_API_TIMEOUT_MS: undefined,
         YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
       },
       () => {
-        expect(resolveHeadersTimeoutMs()).toBe(900_000);
+        expect(resolveHeadersTimeoutMs()).toBe(45_000);
       },
     );
     withEnv(
@@ -96,9 +117,37 @@ describe('resolveHeadersTimeoutMs', () => {
         YUNA_API_TIMEOUT_MS: undefined,
         YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
         YUNA_AGENT_STREAM_IDLE_MS: '120000',
+        YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
       },
       () => {
-        expect(resolveHeadersTimeoutMs()).toBe(300_000);
+        // info 空闲预算 120s < 300s 下限 → 首事件预算 300s，仍被 45s 连接层上限收窄
+        expect(resolveHeadersTimeoutMs()).toBe(45_000);
+      },
+    );
+  });
+
+  it('连接层上限可被 env 收窄/关闭（0 回落到首事件预算）', () => {
+    withEnv(
+      {
+        YUNA_API_TIMEOUT_MS: undefined,
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
+        YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_LLM_CONNECT_TIMEOUT_MS: '30000',
+      },
+      () => {
+        expect(resolveHeadersTimeoutMs()).toBe(30_000);
+      },
+    );
+    withEnv(
+      {
+        YUNA_API_TIMEOUT_MS: undefined,
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
+        YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_LLM_CONNECT_TIMEOUT_MS: '0',
+      },
+      () => {
+        // info 关闭连接层上限时回落到首事件预算 max(300s, idle 900s)=900s
+        expect(resolveHeadersTimeoutMs()).toBe(900_000);
       },
     );
   });
@@ -113,6 +162,7 @@ describe('resolveHeadersTimeoutMs', () => {
     withEnv(
       { YUNA_API_TIMEOUT_MS: undefined, YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '60000' },
       () => {
+        // info 显式首包预算被尊重，不再受 45s 连接层上限收窄
         expect(resolveHeadersTimeoutMs()).toBe(60_000);
       },
     );
@@ -121,23 +171,25 @@ describe('resolveHeadersTimeoutMs', () => {
         YUNA_API_TIMEOUT_MS: undefined,
         YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '0',
         YUNA_AGENT_STREAM_IDLE_MS: undefined,
+        YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
       },
       () => {
-        // info 0 关闭的是流首包看门狗：请求级首包超时独立推导，回落缺省预算（非 0 裸奔）
-        expect(resolveHeadersTimeoutMs()).toBe(900_000);
+        // info 0 关闭的是流首包看门狗：请求级首包超时独立推导，仍由连接层 45s 上限兜底
+        expect(resolveHeadersTimeoutMs()).toBe(45_000);
       },
     );
   });
 
-  it('FIRST_CHUNK_MS=0 时请求级预算仍与空闲预算取大（max(300s, idle)）', () => {
+  it('FIRST_CHUNK_MS=0 时请求级预算仍由连接层上限兜底', () => {
     withEnv(
       {
         YUNA_API_TIMEOUT_MS: undefined,
         YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '0',
         YUNA_AGENT_STREAM_IDLE_MS: '120000',
+        YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
       },
       () => {
-        expect(resolveHeadersTimeoutMs()).toBe(300_000);
+        expect(resolveHeadersTimeoutMs()).toBe(45_000);
       },
     );
   });
@@ -190,7 +242,7 @@ describe('fetchWithHeadersTimeout', () => {
     });
   });
 
-  it('FIRST_CHUNK_MS=0 不再裸奔：请求级首包超时按缺省预算兜底中止挂死请求', async () => {
+  it('FIRST_CHUNK_MS=0 不再裸奔：连接层 45s 上限兜底中止挂死请求', async () => {
     jest.useFakeTimers();
     try {
       await withEnvAsync(
@@ -198,17 +250,40 @@ describe('fetchWithHeadersTimeout', () => {
           YUNA_API_TIMEOUT_MS: undefined,
           YUNA_AGENT_STREAM_FIRST_CHUNK_MS: '0',
           YUNA_AGENT_STREAM_IDLE_MS: undefined,
+          YUNA_LLM_CONNECT_TIMEOUT_MS: undefined,
         },
         async () => {
-          // info 缺省预算 max(300s, idle 900s)=900s：定时器照常装载，挂死请求到点被中止
+          // info 缺省连接层上限 45s：定时器照常装载，挂死请求到点被中止
           const running = fetchWithHeadersTimeout(abortAwareHangingFetch, 'https://example.invalid', {});
           const pending = expect(running).rejects.toThrow('headers timeout');
-          await jest.advanceTimersByTimeAsync(900_000);
+          await jest.advanceTimersByTimeAsync(45_000);
           await pending;
         },
       );
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('连接层上限可配置：YUNA_LLM_CONNECT_TIMEOUT_MS 缩短响应头等待', async () => {
+    await withEnvAsync(
+      {
+        YUNA_API_TIMEOUT_MS: undefined,
+        YUNA_AGENT_STREAM_FIRST_CHUNK_MS: undefined,
+        YUNA_LLM_CONNECT_TIMEOUT_MS: '50',
+      },
+      async () => {
+        let caught: unknown;
+        try {
+          await fetchWithHeadersTimeout(abortAwareHangingFetch, 'https://example.invalid', {});
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(Error);
+        expect((caught as Error).message).toContain('headers timeout');
+        expect((caught as Error).message).toContain('50');
+        expect(isRetryableTransportError(caught)).toBe(true);
+      },
+    );
   });
 });

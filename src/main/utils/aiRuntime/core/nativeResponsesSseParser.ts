@@ -75,7 +75,8 @@ interface ResponsesToolCallState {
   id: string;
   toolCallId: string;
   toolName: string;
-  argsAcc: string;
+  /** 参数分片数组（收尾一次性 join，避免流式 delta 反复字符串拼接的 O(n²) 开销） */
+  argsChunks: string[];
   started: boolean;
   completed: boolean;
 }
@@ -250,6 +251,21 @@ function readToolCallFromItem(item: Record<string, unknown>): {
   };
 }
 
+// info 追加流式参数分片（数组累计，收尾一次性 join）
+function appendToolArgs(toolCall: ResponsesToolCallState, delta: string): void {
+  toolCall.argsChunks.push(delta);
+}
+
+// info 以完整参数覆盖累计分片（done 事件/item 自带完整 arguments 时）
+function replaceToolArgs(toolCall: ResponsesToolCallState, args: string): void {
+  toolCall.argsChunks = args ? [args] : [];
+}
+
+// info 连接参数分片（保持分片顺序，与既有字符串拼接结果完全一致）
+function joinToolArgs(toolCall: ResponsesToolCallState): string {
+  return toolCall.argsChunks.join('');
+}
+
 // info 确保工具调用状态存在
 function ensureToolCallState(
   state: ResponsesStreamState,
@@ -268,7 +284,7 @@ function ensureToolCallState(
     id: itemCall?.id ?? key,
     toolCallId: itemCall?.toolCallId ?? key,
     toolName: itemCall?.toolName ?? '',
-    argsAcc: itemCall?.args ?? '',
+    argsChunks: itemCall?.args ? [itemCall.args] : [],
     started: false,
     completed: false,
   };
@@ -311,7 +327,7 @@ function* finishToolCall(
     type: 'tool-call',
     toolCallId: toolCall.toolCallId,
     toolName: toolCall.toolName,
-    input: toolCall.argsAcc || '{}',
+    input: joinToolArgs(toolCall) || '{}',
   };
   toolCall.completed = true;
 }
@@ -392,8 +408,8 @@ export function* handleResponsesEvent(
       toolCall.toolCallId = itemCall.toolCallId;
       toolCall.toolName = itemCall.toolName;
       bindToolCallState(state, toolCall, event);
-      if (itemCall.args && !toolCall.argsAcc) {
-        toolCall.argsAcc = itemCall.args;
+      if (itemCall.args && toolCall.argsChunks.length === 0) {
+        replaceToolArgs(toolCall, itemCall.args);
       }
       return;
     }
@@ -402,7 +418,7 @@ export function* handleResponsesEvent(
       const toolCall = ensureToolCallState(state, event);
       yield* startToolInput(toolCall);
       if (event.delta) {
-        toolCall.argsAcc += event.delta;
+        appendToolArgs(toolCall, event.delta);
         yield {
           type: 'tool-input-delta',
           id: toolCall.toolCallId,
@@ -415,7 +431,7 @@ export function* handleResponsesEvent(
     case 'response.function_call_arguments.done': {
       const toolCall = ensureToolCallState(state, event);
       if (typeof event.arguments === 'string') {
-        toolCall.argsAcc = event.arguments;
+        replaceToolArgs(toolCall, event.arguments);
       }
       yield* startToolInput(toolCall);
       yield* finishToolCall(toolCall);
@@ -472,7 +488,7 @@ export function* handleResponsesEvent(
       toolCall.toolName = itemCall.toolName;
       bindToolCallState(state, toolCall, event);
       if (itemCall.args) {
-        toolCall.argsAcc = itemCall.args;
+        replaceToolArgs(toolCall, itemCall.args);
       }
       yield* startToolInput(toolCall);
       yield* finishToolCall(toolCall);
@@ -581,6 +597,8 @@ export async function* parseResponsesSseStream(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  // info 是否自然读完（false 表示提前终止/中止，收尾需显式取消底层流释放连接）
+  let naturallyEnded = false;
 
   // info 处理一个完整 SSE 事件块（块间以空行分隔），多行 data 按规范以 \n 拼接后解析
   function* handleEventBlock(block: string): Generator<LanguageModelV3StreamPart, void> {
@@ -630,6 +648,7 @@ export async function* parseResponsesSseStream(
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
+        naturallyEnded = true;
         break;
       }
 
@@ -665,6 +684,10 @@ export async function* parseResponsesSseStream(
     yield createErrorPart(error);
     state.finishReason = { unified: 'error', raw: 'stream_error' };
   } finally {
+    // info 中止/提前终止时显式取消底层流，立即释放连接；正常读完仅需释放锁
+    if (!naturallyEnded) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 

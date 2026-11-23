@@ -147,13 +147,37 @@ type FetchLike = (
 ) => Promise<Response>;
 
 /**
+ * 连接层响应头超时缺省上限（45s，落在 30-60s 区间）：
+ * 仅用于「发起请求 → 响应头返回」窗口，防网关零字节挂死长期占用；
+ * fetch resolve 后立即解除，不影响流式正文读取。
+ */
+export const DEFAULT_CONNECTION_TIMEOUT_MS = 45_000;
+
+/**
+ * 解析连接层响应头超时上限：env YUNA_LLM_CONNECT_TIMEOUT_MS 显式覆盖
+ * （0/负数 = 关闭连接层上限，沿用请求级预算）；未配置回落 45s。
+ */
+export function resolveConnectionTimeoutMs(): number {
+  const raw = process.env.YUNA_LLM_CONNECT_TIMEOUT_MS;
+  if (raw === undefined) {
+    return DEFAULT_CONNECTION_TIMEOUT_MS;
+  }
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed >= 0) {
+    return parsed;
+  }
+  return DEFAULT_CONNECTION_TIMEOUT_MS;
+}
+
+/**
  * 解析请求级首包超时（覆盖「发起请求 → 响应头返回」阶段）：
  * env YUNA_API_TIMEOUT_MS（部署级显式覆盖，最高）> env YUNA_AGENT_STREAM_FIRST_CHUNK_MS
- * （正值同源收窄；0 只关闭流首包看门狗，不关闭本预算）> 缺省首事件预算同口径
+ * （正值同源收窄；0 只关闭流首包看门狗，不关闭本预算）> 首事件预算基线
  * （300s 下限与空闲预算取大）。
- * info 与流首事件看门狗同口径：首包等待属于「零字节挂死」同链路阶段，
- * 预算不短于空闲预算——首 token 合法地慢于后续事件间隔；
- * info 0/非法值不产生裸奔：请求级预算独立兜底，SDK 缺省超时语义保持生效
+ * info 未显式配置时再套连接层上限（45s，YUNA_LLM_CONNECT_TIMEOUT_MS 可覆盖/关闭）：
+ * info 首包等待属于「零字节挂死」同链路阶段，连接层上限把响应头黑洞的最长占用压到 30-60s；
+ * info 显式配置（YUNA_API_TIMEOUT_MS / 正值 FIRST_CHUNK_MS）原样尊重，不再被上限收窄；
+ * info 0/非法值不产生裸奔：请求级预算独立兜底，连接层上限兜底最坏挂死窗口
  */
 export function resolveHeadersTimeoutMs(): number {
   const apiTimeout = toPositiveMs(process.env.YUNA_API_TIMEOUT_MS);
@@ -164,11 +188,14 @@ export function resolveHeadersTimeoutMs(): number {
   if (firstChunkRaw !== undefined) {
     const parsed = parseInt(firstChunkRaw, 10);
     if (Number.isFinite(parsed) && parsed > 0) {
+      // info 显式收窄首包预算：尊重用户设置，连接层上限不覆盖显式值
       return parsed;
     }
     // info 0/负值显式关闭的是流首包看门狗；请求级首包超时独立推导，仍按缺省预算兜底
   }
-  return Math.max(DEFAULT_FIRST_EVENT_TIMEOUT_MS, resolveStreamTimeoutConfig().idleMs);
+  const base = Math.max(DEFAULT_FIRST_EVENT_TIMEOUT_MS, resolveStreamTimeoutConfig().idleMs);
+  const connectionBound = resolveConnectionTimeoutMs();
+  return connectionBound > 0 ? Math.min(base, connectionBound) : base;
 }
 
 /**
