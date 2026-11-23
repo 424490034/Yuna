@@ -1,4 +1,4 @@
-import { IdeSshUrlHandler } from './ideSshUrlCore';
+import { IdeSshUrlHandler, resetRemoteWriteBaselinesForTests } from './ideSshUrlCore';
 import { parseInternalUrl } from './ideUrlParseCore';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -13,6 +13,9 @@ jest.mock('../terminal/terminalSftpService', () => ({
 	listTerminalSftpDirectory: jest.fn(),
 	downloadTerminalSftpFile: jest.fn(),
 	uploadTerminalSftpFile: jest.fn(),
+	renameTerminalSftpPath: jest.fn(),
+	chmodTerminalSftpPath: jest.fn(),
+	deleteTerminalSftpPath: jest.fn(),
 }));
 
 import { listTerminalToolProfiles, resolveSftpProfileSnapshot } from '../terminal/terminalProfileStore';
@@ -21,6 +24,7 @@ import {
 	downloadTerminalSftpFile,
 	listTerminalSftpDirectory,
 	openTerminalSftpConnection,
+	renameTerminalSftpPath,
 	statTerminalSftpPath,
 	uploadTerminalSftpFile,
 } from '../terminal/terminalSftpService';
@@ -33,6 +37,7 @@ const mockedStat = statTerminalSftpPath as jest.Mock;
 const mockedDownload = downloadTerminalSftpFile as jest.Mock;
 const mockedList = listTerminalSftpDirectory as jest.Mock;
 const mockedUpload = uploadTerminalSftpFile as jest.Mock;
+const mockedRename = renameTerminalSftpPath as jest.Mock;
 const mockedClose = closeTerminalSftpConnection as jest.Mock;
 
 describe('ssh:// 校验与写（全部校验分支 1:1 覆盖）', () => {
@@ -40,8 +45,9 @@ describe('ssh:// 校验与写（全部校验分支 1:1 覆盖）', () => {
 
 	beforeEach(async () => {
 		jest.clearAllMocks();
-		// info 每例复位连接管理器，防复用连接跨例泄漏
+		// info 每例复位连接管理器与写前基准，防状态跨例泄漏
 		await resetSshUrlConnectionManagerForTests();
+		resetRemoteWriteBaselinesForTests();
 		mockedProfiles.mockResolvedValue([{ id: 'p1', name: 'prod', kind: 'ssh', target: 'deploy@10.0.0.1' }]);
 		mockedSnapshot.mockResolvedValue({ id: 'p1', name: 'prod', kind: 'ssh', sshHost: '10.0.0.1', sshPort: 22, sshUser: 'deploy' });
 		mockedClose.mockResolvedValue(true);
@@ -159,14 +165,31 @@ describe('ssh:// 校验与写（全部校验分支 1:1 覆盖）', () => {
 		expect(skipped.content).toBe('');
 	});
 
-	it('write：内容经临时文件上传并清理临时文件（连接复用保留）', async () => {
+	it('write：读后版本一致可覆盖，成功后清除基准（连续写入不自冲突）', async () => {
+		mockedStat.mockResolvedValue({ type: '-', size: 3, modifyTime: 100 });
+		mockedDownload.mockImplementation(async (_c: string, _r: string, local: string) => {
+			await writeFile(local, 'abc', 'utf8');
+		});
 		mockedUpload.mockResolvedValue(undefined);
+		mockedRename.mockResolvedValue(undefined);
+		await handler.resolve(parseInternalUrl('ssh://prod/tmp/note.txt'));
+		await handler.write(parseInternalUrl('ssh://prod/tmp/note.txt'), 'one', {});
+		await handler.write(parseInternalUrl('ssh://prod/tmp/note.txt'), 'two', {});
+		expect(mockedUpload).toHaveBeenCalledTimes(2);
+		expect(mockedRename).toHaveBeenCalledTimes(2);
+	});
+
+	it('write：同目录临时文件上传后原子 rename，清理本地临时文件（连接复用保留）', async () => {
+		mockedStat.mockResolvedValue(undefined);
+		mockedUpload.mockResolvedValue(undefined);
+		mockedRename.mockResolvedValue(undefined);
 		await handler.write(parseInternalUrl('ssh://prod/tmp/note.txt'), '# 你好', {});
 		expect(mockedUpload).toHaveBeenCalledTimes(1);
-		// info 上传的本地临时文件内容为写入内容
-		const [connectionId, localPath, remotePath] = mockedUpload.mock.calls[0] as [string, string, string];
+		// info 上传目标为同目录临时文件（后续 rename 到真实路径）
+		const [connectionId, localPath, remoteTempPath] = mockedUpload.mock.calls[0] as [string, string, string];
 		expect(connectionId).toBe('c1');
-		expect(remotePath).toBe('/tmp/note.txt');
+		expect(remoteTempPath).toMatch(/^\/tmp\/\.note\.txt\.yuna-[a-z0-9]+\.tmp$/);
+		expect(mockedRename).toHaveBeenCalledWith('c1', remoteTempPath, '/tmp/note.txt');
 		// info 临时文件已清理（上传后删除）
 		await expect(readFile(localPath, 'utf8')).rejects.toThrow();
 		// info 连接不由写调用方关闭（复用层负责空闲回收）

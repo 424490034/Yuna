@@ -13,7 +13,7 @@ import { listBuiltinTerminalProfiles } from './terminalBuiltinProfiles';
 import { getTerminalProfilePassword, hasTerminalProfilePassword } from './terminalProfileSecrets';
 import { resolveSshHostConfig, type SshConfigDirectives } from '../ssh/sshConfigCore';
 import { loadSshConfig } from '../ssh/sshConfigLoaderCore';
-import { buildSshControlArgs, ensureSshControlDir, hasSshControlIntent } from '../ssh/sshControlMasterCore';
+import { buildSshControlArgs, ensureSshControlDir } from '../ssh/sshControlMasterCore';
 import { mergeSshConnectionConfig } from '../ssh/sshJumpArgsCore';
 
 /** 用户/内置 profile 的结构化形状（渲染层 TerminalProfile 同构子集） */
@@ -267,8 +267,8 @@ function resolveSshConfigForHost(host: string): SshConfigDirectives | undefined 
 }
 
 /**
- * 追加连接复用参数：仅当 ssh_config 表达了复用意图时生效，
- * 未声明意图或冲突/降级场景保持原有命令行不变。
+ * 追加连接复用参数：Unix 默认开启（无配置意图时自建控制通道），
+ * 平台不支持、配置禁用、端口转发冲突或路径超限时由核心降级为空参数。
  * @param profile 终端 profile
  * @param config 已解析的 ssh_config 指令
  * @returns 追加参数
@@ -277,7 +277,6 @@ function buildSshControlArgsForProfile(
   profile: TerminalProfileRecord,
   config: SshConfigDirectives | undefined,
 ): string[] {
-  if (!hasSshControlIntent(config)) return [];
   const plan = buildSshControlArgs({
     home: os.homedir(),
     config,

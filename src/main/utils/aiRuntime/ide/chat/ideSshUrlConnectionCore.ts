@@ -6,8 +6,9 @@
  * - 复用：同 Profile 的多次远端操作共用一条连接，在途引用计数防误关
  * - 空闲超时：无在途操作超过阈值即关闭，归还宿主连接池名额
  * - 失败重连：连接级错误丢弃复用连接，换新连接重试一次
- * - 中止联动：AbortSignal 触发即关闭连接（宿主 SFTP 客户端无单操作取消 API，
- *   关闭连接是中断在途远端操作的唯一手段），并发操作遇此失败会各自重连自愈
+ * - 单操作超时：15-30s 阈值收口本次调用，不判定连接失效
+ * - 取消隔离：AbortSignal 只结算本次调用；不关闭共享连接，
+ *   同一连接上的其他并发操作不因取消被连带中断（底层请求完成后丢弃结果）
  * - 进程退出清理：首个连接建立时注册一次性退出钩子，池内连接尽力关闭
  *
  * 远端 HOME 事实：宿主建连时以 SFTP 会话起始目录（`client.cwd()`）作为登录初始目录，
@@ -25,6 +26,9 @@ import {
 
 /** 空闲关闭阈值（毫秒；无在途操作达到该时长即关闭复用连接） */
 const SSH_URL_IDLE_CLOSE_MS = 5 * 60 * 1000;
+
+/** 单操作超时阈值（毫秒；防远端挂死占住整条复用连接） */
+const SSH_URL_OPERATION_TIMEOUT_MS = 25 * 1000;
 
 /** 连接级错误特征（复用连接失效 → 丢弃后重连一次） */
 const CONNECTION_LEVEL_ERROR_RE =
@@ -56,6 +60,21 @@ let exitHooksInstalled = false;
 
 /** 空闲关闭阈值（测试可注入更短值以覆盖空闲回收路径） */
 let idleCloseMs = SSH_URL_IDLE_CLOSE_MS;
+
+/** 单操作超时阈值（测试可注入更短值以覆盖超时路径） */
+let operationTimeoutMs = SSH_URL_OPERATION_TIMEOUT_MS;
+
+/** 远端单操作超时错误（超时不关闭共享连接，仅本次调用失败） */
+export class SshUrlOperationTimeoutError extends Error {
+  /** 实际超时阈值（毫秒） */
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`ssh:// 操作超过 ${timeoutMs}ms 未完成，已放弃本次调用（共享连接保持可用）。`);
+    this.name = 'SshUrlOperationTimeoutError';
+    this.timeoutMs = timeoutMs;
+  }
+}
 
 /**
  * 连接复用键：Profile id 优先；无 id 时按目标三元组（用户@主机:端口）。
@@ -215,30 +234,81 @@ async function acquireEntry(
   return promise;
 }
 
-/**
- * 关联中止信号：触发即关闭连接以中断在途远端操作，返回解绑函数。
- * @param signal 中止信号（缺省不关联）
- * @param key 复用键
- * @param entry 复用条目
- * @returns 解绑函数
- */
-function linkAbort(signal: AbortSignal | undefined, key: string, entry: PooledSshConnection): () => void {
-  if (!signal) {
-    return () => undefined;
+/** 由中止信号构造 AbortError（保留原因文本） */
+function abortErrorFromSignal(signal: AbortSignal): Error {
+  const reason = signal.reason;
+  if (reason instanceof Error) {
+    return reason;
   }
-  const onAbort = (): void => {
-    void retireEntry(key, entry);
-  };
-  signal.addEventListener('abort', onAbort, { once: true });
-  return () => signal.removeEventListener('abort', onAbort);
+  const error = new Error(typeof reason === 'string' ? reason : 'This operation was aborted');
+  error.name = 'AbortError';
+  return error;
 }
 
 /**
- * 单次执行：借连接（引用计数 +1）→ 跑操作 → 归还（引用计数 -1，空则调度回收）。
+ * 以超时与中止信号收口单次远端操作。
+ * 关键约束：中止/超时只结算本次调用的 Promise，绝不关闭共享连接；
+ * 底层 SFTP 请求继续在连接上完成（其结果被丢弃），其他并发操作不受连带影响。
+ * @param params 执行参数
+ * @returns 操作结果
+ */
+function runWithOperationLimits<T>(params: {
+  connectionId: string;
+  signal: AbortSignal | undefined;
+  timeoutMs: number;
+  run: (connectionId: string) => Promise<T>;
+}): Promise<T> {
+  const { connectionId, signal, timeoutMs, run } = params;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const cleanup = (): void => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const settle = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      action();
+    };
+    const onAbort = (): void => {
+      if (!signal) return;
+      settle(() => reject(abortErrorFromSignal(signal)));
+    };
+    if (timeoutMs > 0) {
+      timer = setTimeout(
+        () => settle(() => reject(new SshUrlOperationTimeoutError(timeoutMs))),
+        timeoutMs,
+      );
+      timer.unref?.();
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    // info 底层操作继续运行：完成后仅当本调用尚未结算时采纳结果，异常一律吞掉
+    try {
+      run(connectionId).then(
+        (value) => settle(() => resolve(value)),
+        (error) => settle(() => reject(error)),
+      );
+    } catch (error) {
+      settle(() => reject(error));
+    }
+    if (signal?.aborted) {
+      onAbort();
+    }
+  });
+}
+
+/**
+ * 单次执行：借连接（引用计数 +1）→ 带超时/中止跑操作 → 归还（引用计数 -1，空则调度回收）。
  * @param key 复用键
  * @param snapshot Profile 快照
  * @param displayName 报错展示名
  * @param signal 中止信号
+ * @param timeoutMs 单操作超时毫秒
  * @param run 以连接 id 执行的远端操作
  * @returns 操作结果
  */
@@ -247,18 +317,22 @@ async function runOnce<T>(params: {
   snapshot: TerminalSftpProfileSnapshot;
   displayName: string;
   signal: AbortSignal | undefined;
+  timeoutMs: number;
   run: (connectionId: string) => Promise<T>;
 }): Promise<T> {
-  const { key, snapshot, displayName, signal, run } = params;
+  const { key, snapshot, displayName, signal, timeoutMs, run } = params;
   const entry = await acquireEntry(key, snapshot, displayName);
   entry.uses += 1;
   cancelIdleClose(entry);
-  const detachAbort = linkAbort(signal, key, entry);
   try {
     throwIfAborted(signal);
-    return await run(entry.connectionId);
+    return await runWithOperationLimits({
+      connectionId: entry.connectionId,
+      signal,
+      timeoutMs,
+      run,
+    });
   } finally {
-    detachAbort();
     entry.uses = Math.max(0, entry.uses - 1);
     entry.lastUsedAt = Date.now();
     if (entry.uses === 0 && pooledByKey.get(key) === entry) {
@@ -280,18 +354,26 @@ export async function withSshUrlConnection<T>(params: {
   displayName: string;
   /** 调用方中止信号 */
   signal?: AbortSignal;
+  /** 单操作超时毫秒（缺省 25s） */
+  timeoutMs?: number;
   /** 以连接 id 执行的远端操作 */
   run: (connectionId: string) => Promise<T>;
 }): Promise<T> {
   const { snapshot, displayName, signal, run } = params;
+  const timeoutMs = params.timeoutMs ?? operationTimeoutMs;
   throwIfAborted(signal);
   const key = connectionKey(snapshot);
   try {
-    return await runOnce({ key, snapshot, displayName, signal, run });
+    return await runOnce({ key, snapshot, displayName, signal, timeoutMs, run });
   } catch (error) {
-    // info 中止联动已关闭连接：以中止错误透出，不进入重连
+    // info 中止只结算本次调用（共享连接不关闭）：以中止错误透出，不进入重连
     if (signal?.aborted) {
       throwIfAborted(signal);
+    }
+    // info 单操作超时：不判定连接失效、不重试，共享连接留给后续操作复用
+    if (error instanceof SshUrlOperationTimeoutError) {
+      recordConnectionFailure({ surface: 'ssh', error, stage: 'timeout' });
+      throw error;
     }
     if (!isSshUrlConnectionLevelError(errorMessage(error))) {
       recordConnectionFailure({ surface: 'ssh', error, stage: 'run' });
@@ -304,7 +386,7 @@ export async function withSshUrlConnection<T>(params: {
       await retireEntry(key, stale);
     }
     throwIfAborted(signal);
-    const result = await runOnce({ key, snapshot, displayName, signal, run });
+    const result = await runOnce({ key, snapshot, displayName, signal, timeoutMs, run });
     // info 断链后换新连接成功：记一次重连恢复
     recordConnectionRecovery({ surface: 'ssh' });
     return result;
@@ -403,6 +485,7 @@ export async function closeAllSshUrlConnections(removeHooks = true): Promise<voi
  */
 export async function resetSshUrlConnectionManagerForTests(): Promise<void> {
   idleCloseMs = SSH_URL_IDLE_CLOSE_MS;
+  operationTimeoutMs = SSH_URL_OPERATION_TIMEOUT_MS;
   await closeAllSshUrlConnections();
 }
 
@@ -412,4 +495,12 @@ export async function resetSshUrlConnectionManagerForTests(): Promise<void> {
  */
 export function setSshUrlIdleCloseMsForTests(ms?: number): void {
   idleCloseMs = ms ?? SSH_URL_IDLE_CLOSE_MS;
+}
+
+/**
+ * 测试用：注入单操作超时阈值（缺省恢复 25 秒）。
+ * @param ms 超时毫秒数
+ */
+export function setSshUrlOperationTimeoutMsForTests(ms?: number): void {
+  operationTimeoutMs = ms ?? SSH_URL_OPERATION_TIMEOUT_MS;
 }

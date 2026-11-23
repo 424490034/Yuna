@@ -1,4 +1,4 @@
-import { IdeSshUrlHandler } from './ideSshUrlCore';
+import { IdeSshUrlHandler, resetRemoteWriteBaselinesForTests } from './ideSshUrlCore';
 import { parseInternalUrl } from './ideUrlParseCore';
 import { readFile, writeFile } from 'node:fs/promises';
 
@@ -14,6 +14,9 @@ jest.mock('../terminal/terminalSftpService', () => ({
 	listTerminalSftpDirectory: jest.fn(),
 	downloadTerminalSftpFile: jest.fn(),
 	uploadTerminalSftpFile: jest.fn(),
+	renameTerminalSftpPath: jest.fn(),
+	chmodTerminalSftpPath: jest.fn(),
+	deleteTerminalSftpPath: jest.fn(),
 }));
 
 import { listTerminalToolProfiles, resolveSftpProfileSnapshot } from '../terminal/terminalProfileStore';
@@ -23,6 +26,7 @@ import {
 	listTerminalSftpDirectory,
 	openTerminalSftpConnection,
 	statTerminalSftpPath,
+	uploadTerminalSftpFile,
 } from '../terminal/terminalSftpService';
 import { resetSshUrlConnectionManagerForTests } from './ideSshUrlConnectionCore';
 
@@ -32,6 +36,7 @@ const mockedOpen = openTerminalSftpConnection as jest.Mock;
 const mockedStat = statTerminalSftpPath as jest.Mock;
 const mockedList = listTerminalSftpDirectory as jest.Mock;
 const mockedDownload = downloadTerminalSftpFile as jest.Mock;
+const mockedUpload = uploadTerminalSftpFile as jest.Mock;
 const mockedClose = closeTerminalSftpConnection as jest.Mock;
 
 describe('ssh:// handler', () => {
@@ -39,8 +44,9 @@ describe('ssh:// handler', () => {
 
 	beforeEach(async () => {
 		jest.clearAllMocks();
-		// info 每例复位连接管理器：复用连接不跨例泄漏
+		// info 每例复位连接管理器与写前基准：状态不跨例泄漏
 		await resetSshUrlConnectionManagerForTests();
+		resetRemoteWriteBaselinesForTests();
 		mockedProfiles.mockResolvedValue([{ id: 'p1', name: 'prod', kind: 'ssh', target: 'deploy@10.0.0.1' }]);
 		mockedSnapshot.mockResolvedValue({ id: 'p1', name: 'prod', kind: 'ssh', sshHost: '10.0.0.1', sshPort: 22, sshUser: 'deploy' });
 		mockedClose.mockResolvedValue(true);
@@ -145,6 +151,20 @@ describe('ssh:// handler', () => {
 			{ name: 'link', fileType: 'symlink' },
 			{ name: 'sock', fileType: 'socket' },
 		]);
+	});
+
+	it('write 冲突：读后远端 mtime/size 变化即拒绝覆盖（不发起上传）', async () => {
+		mockedStat.mockResolvedValue({ type: '-', size: 3, modifyTime: 100 });
+		mockedDownload.mockImplementation(async (_c: string, _r: string, local: string) => {
+			await writeFile(local, 'abc', 'utf8');
+		});
+		await handler.resolve(parseInternalUrl('ssh://prod/etc/motd'));
+		// info 读后被外部改写：size/mtime 均变化
+		mockedStat.mockResolvedValue({ type: '-', size: 5, modifyTime: 200 });
+		await expect(handler.write(parseInternalUrl('ssh://prod/etc/motd'), 'new', {})).rejects.toThrow(
+			/CONFLICT/,
+		);
+		expect(mockedUpload).not.toHaveBeenCalled();
 	});
 
 	it('complete 仅返回 ssh profile', async () => {

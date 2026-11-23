@@ -211,15 +211,24 @@ describe('terminalProfileStore', () => {
     if (resolved && !('error' in resolved)) {
       expect(resolved.createOpts.shell).toBe(process.platform === 'win32' ? 'ssh.exe' : 'ssh');
       // info 末参为 sh -lc 包装的远端命令（POSIX 单引号转义）
-      expect(resolved.createOpts.args).toEqual([
-        '-tt',
-        '-i',
-        '~/.ssh/id_ed25519',
-        '-p',
-        '2222',
-        'deploy@example.com',
-        `sh -lc 'uname -a'`,
-      ]);
+      const args = resolved.createOpts.args;
+      expect(args).toEqual(
+        expect.arrayContaining([
+          '-tt',
+          '-i',
+          '~/.ssh/id_ed25519',
+          '-p',
+          '2222',
+          'deploy@example.com',
+        ]),
+      );
+      expect(args?.at(-1)).toBe(`sh -lc 'uname -a'`);
+      // info Unix 默认 ControlMaster；Windows OpenSSH 不支持多路复用则降级
+      if (process.platform === 'win32') {
+        expect(args).not.toContain('ControlMaster=auto');
+      } else {
+        expect(args).toContain('ControlMaster=auto');
+      }
       expect(resolved.profile.kind).toBe('ssh');
     }
   });
