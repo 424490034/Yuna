@@ -3,8 +3,12 @@
  */
 // 目录物化策略隔离 / 失败不覆盖成功 / 冷启动单飞与失败重试
 
-import { StoreStorageKey } from '../../../../../consts';
-import { IDE_YUNA_SETTINGS_GLOBAL_KEY, getIdeYunaSettingsStore } from '../../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { IDE_YUNA_SETTINGS_GLOBAL_KEY } from '../../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import {
+  readCatalogDomainFromStore,
+  resetProviderModelCatalogStorageForTest,
+  writeCatalogDomainToStore,
+} from '../providerModelCatalogStorage';
 import {
   discoverProviderModelCatalog,
   getProviderModelDiscoveryFailure,
@@ -26,6 +30,7 @@ import { clearDiscoveredPricingRegistry } from '../../../../aiRuntime/ide/stats/
 /** 重置存储与内存索引 */
 function resetAll(): void {
   delete (globalThis as Record<string, unknown>)[IDE_YUNA_SETTINGS_GLOBAL_KEY];
+  resetProviderModelCatalogStorageForTest();
   resetProviderModelCatalogHydrationForTest();
   resetProviderModelDiscoveryCoordinatorForTest();
   clearDiscoveredModelRegistry();
@@ -34,17 +39,12 @@ function resetAll(): void {
 
 /** 读取原始目录域 */
 function readDomain(): Record<string, unknown> {
-  const root = getIdeYunaSettingsStore().get(StoreStorageKey.IdeYunaSettingsStore) as
-    | Record<string, unknown>
-    | undefined;
-  return (root?.providerModelCatalog as Record<string, unknown>) ?? {};
+  return readCatalogDomainFromStore();
 }
 
 /** 手动写入目录域（模拟旧版直存形状） */
 function writeDomain(domain: Record<string, unknown>): void {
-  getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, {
-    providerModelCatalog: domain,
-  });
+  writeCatalogDomainToStore(domain);
 }
 
 /** 延迟控制 */

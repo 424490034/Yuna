@@ -1,10 +1,11 @@
 import Store from 'electron-store';
-import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import { StoreStorageKey } from '../../../../consts';
 import type { LogicFuncProps } from '../../router';
-import { broadcastYunaSettingsChanged, broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
+import { broadcastYunaUiSettings } from '../../../routerWin/ide/yunaAppWindow';
+import { broadcastSettingsDomainsChanged } from './settingsChangeBroadcast';
+import { invalidateJsonFileCache, readJsonFileWithMtimeCache } from './settingsDiskCache';
 import { runYunaProviderMigrationOnce } from '../../../aiRuntime/ide/chat/yunaProviderMigration';
 import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import {
@@ -53,6 +54,10 @@ export type IdeSettingsRpcResp = {
   ok: boolean;
   /** get 动作返回已持久化的设置快照（未保存过时为 null，由渲染层合并默认值） */
   settings?: Record<string, unknown> | null;
+  /** get 动作返回各设置域的版本快照（域变更即递增，供消费方按域感知陈旧） */
+  versions?: Record<string, number>;
+  /** get 动作返回全量写入版本号（任意域变更即递增） */
+  version?: number;
   error?: string;
 };
 
@@ -63,14 +68,110 @@ type Props = LogicFuncProps<IdeSettingsRpcReq, IdeSettingsRpcResp>;
  * 写入即时对审批门/token 刷新等读取方可见（修复跨实例内存缓存隔离） */
 export const settingsStore = getIdeYunaSettingsStore();
 
+// info 工作区覆盖层 store 的 globalThis 挂载键（跨 chunk 共享同一实例，避免内存缓存隔离）
+const IDE_YUNA_SETTINGS_WORKSPACE_GLOBAL_KEY = '__yuna_ide_yuna_settings_workspace_store__';
+
+// info globalThis 容器形状（避免宽松索引访问）
+interface IdeWorkspaceSettingsGlobalContainer {
+  [IDE_YUNA_SETTINGS_WORKSPACE_GLOBAL_KEY]?: Store<Record<string, unknown>>;
+}
+
+/** 获取工作区覆盖层 electron-store 进程级单例（首次调用创建并挂载 globalThis） */
+function getIdeYunaSettingsWorkspaceStore(): Store<Record<string, unknown>> {
+  const container = globalThis as unknown as IdeWorkspaceSettingsGlobalContainer;
+  if (!container[IDE_YUNA_SETTINGS_WORKSPACE_GLOBAL_KEY]) {
+    container[IDE_YUNA_SETTINGS_WORKSPACE_GLOBAL_KEY] = new Store<Record<string, unknown>>({
+      name: 'ide-yuna-settings-workspace',
+    });
+  }
+  return container[IDE_YUNA_SETTINGS_WORKSPACE_GLOBAL_KEY];
+}
+
 /**
- * IDE Yuna 工作区级设置覆盖层持久化。
+ * IDE Yuna 工作区级设置覆盖层持久化（进程级单例，跨 chunk 共享一份内存缓存）。
  * 值形状：{ [identityKey: string]: Record<string, unknown> }——按工作区身份键存补丁，
  * 读取时与全局设置浅合并（工作区覆盖优先），name 级自定义不落全局 store。
  */
-export const settingsWorkspaceStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-settings-workspace',
-});
+export const settingsWorkspaceStore = getIdeYunaSettingsWorkspaceStore();
+
+// info 各设置域版本号（set 命中即递增，get 快照随响应返回）
+const settingsDomainVersions = new Map<string, number>();
+
+// info 全量写入版本号（任意域变更即递增）
+let settingsWriteVersion = 0;
+
+// info get 快照缓存条目（底层快照实例或窗口身份变化即失效）
+interface SettingsGetCacheEntry {
+  // info 全局设置快照实例引用
+  storeRef: unknown;
+  // info 工作区覆盖层快照实例引用
+  workspaceRef: unknown;
+  // info 调用窗口 id（工作区身份解析输入）
+  winId: string;
+  // info 归一化后的设置快照
+  settings: Record<string, unknown> | null;
+}
+
+// info 已归一化的 get 快照缓存（避免每次 get 重跑迁移与整域遍历）
+let cachedSettingsGet: SettingsGetCacheEntry | null = null;
+
+// info 进行中的 get 任务（同签名并发单飞）
+interface SettingsGetInFlight {
+  // info 全局设置快照实例引用
+  storeRef: unknown;
+  // info 工作区覆盖层快照实例引用
+  workspaceRef: unknown;
+  // info 调用窗口 id
+  winId: string;
+  // info 共享的归一化任务
+  promise: Promise<Record<string, unknown> | null>;
+}
+
+// info 当前进行中的 get 任务（同签名并发复用同一 Promise）
+let settingsGetInFlight: SettingsGetInFlight | null = null;
+
+/** 任意设置写入（含其他模块直写共享单例）后失效磁盘读取缓存与 get 内存快照缓存 */
+function invalidateSettingsCachesOnStoreChange(): void {
+  invalidateJsonFileCache();
+  cachedSettingsGet = null;
+}
+
+// info 订阅共享单例变更：同毫秒同尺寸落盘或同引用就地改写也能可靠失效
+settingsStore.onDidAnyChange(invalidateSettingsCachesOnStoreChange);
+settingsWorkspaceStore.onDidAnyChange(invalidateSettingsCachesOnStoreChange);
+
+/** 递增指定设置域版本号并推高全量版本（每次写操作调用一次） */
+function bumpSettingsDomainVersions(domains: readonly string[]): void {
+  for (const domain of domains) {
+    settingsDomainVersions.set(domain, (settingsDomainVersions.get(domain) ?? 0) + 1);
+  }
+  settingsWriteVersion += 1;
+}
+
+/** 读取各设置域版本快照（克隆为普通对象，避免外部改写内部状态） */
+function readSettingsDomainVersions(): Record<string, number> {
+  return Object.fromEntries(settingsDomainVersions);
+}
+
+/** 写入全局设置快照并使磁盘读取缓存失效（磁盘内容已变化，避免 mtime 命中陈旧缓存） */
+function writeGlobalSettingsSnapshot(next: Record<string, unknown>): void {
+  settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
+  invalidateJsonFileCache();
+}
+
+/** 写入工作区覆盖层快照并使磁盘读取缓存失效 */
+function writeWorkspaceOverridesSnapshot(next: Record<string, unknown>): void {
+  settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, next);
+  invalidateJsonFileCache();
+}
+
+/** 重置设置域版本与 get 单飞/缓存状态（测试用） */
+export function resetSettingsSnapshotCacheForTests(): void {
+  settingsDomainVersions.clear();
+  settingsWriteVersion = 0;
+  cachedSettingsGet = null;
+  settingsGetInFlight = null;
+}
 
 /** workspace 设置域磁盘直读形状（主进程消费侧缺省兜底后的稳定形状） */
 export interface IdeWorkspaceSettingsDisk {
@@ -157,17 +258,10 @@ function readWorkspaceOverridesStoreFromDisk(): Record<string, unknown> | undefi
     // info app 未就绪（如 jest 环境）时忽略该候选
   }
   for (const file of candidates) {
-    try {
-      if (!fs.existsSync(file)) {
-        continue;
-      }
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
-      const stored = parsed?.[StoreStorageKey.IdeYunaSettingsWorkspaceStore];
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-        return stored as Record<string, unknown>;
-      }
-    } catch {
-      // info 单个候选解析失败继续尝试下一个，最终回退内存实例
+    const parsed = readJsonFileWithMtimeCache(file);
+    const stored = parsed?.[StoreStorageKey.IdeYunaSettingsWorkspaceStore];
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      return stored as Record<string, unknown>;
     }
   }
   return settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
@@ -196,17 +290,10 @@ export function readIdeSettingsFromDisk(): Record<string, unknown> | undefined {
     // info app 未就绪（如 jest 环境）时忽略该候选
   }
   for (const file of candidates) {
-    try {
-      if (!fs.existsSync(file)) {
-        continue;
-      }
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>;
-      const stored = parsed?.[StoreStorageKey.IdeYunaSettingsStore];
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-        return stored as Record<string, unknown>;
-      }
-    } catch {
-      // info 单个候选解析失败继续尝试下一个，最终回退内存实例
+    const parsed = readJsonFileWithMtimeCache(file);
+    const stored = parsed?.[StoreStorageKey.IdeYunaSettingsStore];
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      return stored as Record<string, unknown>;
     }
   }
   // info 兜底：内存实例（跨 chunk 隔离问题不存在时与磁盘等价）
@@ -357,6 +444,131 @@ function readScopePersistedSettings(
   return mergeSettings(globalStored, patch as Record<string, unknown>);
 }
 
+/** 读取当前设置快照实例引用（get 缓存与单飞的失效判定依据） */
+function currentSettingsSnapshotRefs(): { storeRef: unknown; workspaceRef: unknown } {
+  return {
+    storeRef: settingsStore.get(StoreStorageKey.IdeYunaSettingsStore),
+    workspaceRef: settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore),
+  };
+}
+
+/**
+ * 计算归一化后的 get 快照（泄漏剥离 + 令牌迁移 + 工作区覆盖层合并）。
+ * 返回写入后的快照引用，供单飞缓存以最新实例判定失效。
+ */
+function computeSettingsGetSnapshot(winId: string): {
+  settings: Record<string, unknown> | null;
+  storeRef: unknown;
+  workspaceRef: unknown;
+} {
+  const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+    | Record<string, unknown>
+    | undefined;
+  // info 剥离历史 mock 泄漏条目（幂等；发生剥离时回写，保证全局存储已干净）
+  const stripped = stripLeakedMockModels(stored);
+  // info 自托管令牌迁移：旧明文自动加密，已编码值保持（回写持久化）
+  const migrated = stripped.next
+    ? encryptBlobBrokerSelfHostedTokenInSettings(stripped.next)
+    : null;
+  if (migrated?.changed) {
+    writeGlobalSettingsSnapshot(migrated.settings);
+  } else if (stripped.changed && stripped.next) {
+    writeGlobalSettingsSnapshot(stripped.next);
+  }
+  // info 语音讨论 apiKey 迁移：旧明文自动加密（回写持久化），已加密值保持
+  const voiceMigrated = migrated?.settings
+    ? encryptDiscussionVoiceKeysInSettings(migrated.settings)
+    : null;
+  if (voiceMigrated?.changed) {
+    writeGlobalSettingsSnapshot(voiceMigrated.settings);
+  }
+  const globalSettings = voiceMigrated?.settings ?? migrated?.settings ?? stripped.next;
+  // info 工作区覆盖层浅合并（workspace 域有覆盖数据时优先于全局剥离结果）
+  // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
+  const identity = readIdeIdentityForWindow(winId);
+  let overrides = workspaceOverridePatch(
+    settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
+      | Record<string, unknown>
+      | undefined,
+    identity,
+  );
+  // info 工作区覆盖层中的旧明文令牌同样迁移并回写
+  const migratedOverrides = encryptBlobBrokerSelfHostedTokenInSettings(overrides);
+  if (migratedOverrides.changed && identity) {
+    overrides = migratedOverrides.settings;
+    const prevLayer = settingsWorkspaceStore.get(
+      StoreStorageKey.IdeYunaSettingsWorkspaceStore,
+    ) as Record<string, unknown> | undefined;
+    const layer =
+      prevLayer && typeof prevLayer === 'object' && !Array.isArray(prevLayer)
+        ? prevLayer
+        : {};
+    writeWorkspaceOverridesSnapshot({
+      ...layer,
+      [identity]: overrides,
+    });
+  }
+  // info 返回前解密语音讨论 apiKey：渲染层回显与消费链路拿到明文
+  const settings =
+    Object.keys(overrides).length === 0
+      ? (decodeDiscussionVoiceKeysInSettingsRoot(globalSettings) ?? null)
+      : (decodeDiscussionVoiceKeysInSettingsRoot({
+          ...(globalSettings ?? {}),
+          ...overrides,
+        }) ?? null);
+  return { settings, ...currentSettingsSnapshotRefs() };
+}
+
+/**
+ * 获取 get 快照：同签名并发单飞复用同一 Promise，实例引用未变时命中缓存。
+ * 避免并发/连续 get 重复执行泄漏剥离、令牌迁移与整域遍历。
+ */
+function getSettingsSnapshot(winId: string): Promise<Record<string, unknown> | null> {
+  const refs = currentSettingsSnapshotRefs();
+  if (
+    cachedSettingsGet &&
+    cachedSettingsGet.storeRef === refs.storeRef &&
+    cachedSettingsGet.workspaceRef === refs.workspaceRef &&
+    cachedSettingsGet.winId === winId
+  ) {
+    return Promise.resolve(cachedSettingsGet.settings);
+  }
+  if (
+    settingsGetInFlight &&
+    settingsGetInFlight.storeRef === refs.storeRef &&
+    settingsGetInFlight.workspaceRef === refs.workspaceRef &&
+    settingsGetInFlight.winId === winId
+  ) {
+    return settingsGetInFlight.promise;
+  }
+  // info 微任务执行计算，保证同 tick 的并发调用能命中下方在飞任务
+  const promise = Promise.resolve().then(() => {
+    const result = computeSettingsGetSnapshot(winId);
+    cachedSettingsGet = {
+      storeRef: result.storeRef,
+      workspaceRef: result.workspaceRef,
+      winId,
+      settings: result.settings,
+    };
+    return result.settings;
+  });
+  const inFlight: SettingsGetInFlight = {
+    storeRef: refs.storeRef,
+    workspaceRef: refs.workspaceRef,
+    winId,
+    promise,
+  };
+  settingsGetInFlight = inFlight;
+  // info 任务结束（成功或失败）后清理在飞标记，仅清理自身避免覆盖新任务
+  const clearInFlight = (): void => {
+    if (settingsGetInFlight === inFlight) {
+      settingsGetInFlight = null;
+    }
+  };
+  void promise.then(clearInFlight, clearInFlight);
+  return promise;
+}
+
 /** /ide/settings/rpc 入口：IDE Yuna 应用设置读取/写入 */
 export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
@@ -364,63 +576,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
   if (action === 'get') {
     // info 触发存量本地模型配置迁移（幂等，fire-and-forget；本次返回迁移前快照）
     void runYunaProviderMigrationOnce();
-    const stored = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
-      | Record<string, unknown>
-      | undefined;
-    // info 剥离历史 mock 泄漏条目（幂等；发生剥离时回写，保证全局存储已干净）
-    const stripped = stripLeakedMockModels(stored);
-    // info 自托管令牌迁移：旧明文自动加密，已编码值保持（回写持久化）
-    const migrated = stripped.next
-      ? encryptBlobBrokerSelfHostedTokenInSettings(stripped.next)
-      : null;
-    if (migrated?.changed) {
-      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, migrated.settings);
-    } else if (stripped.changed) {
-      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, stripped.next);
-    }
-    // info 语音讨论 apiKey 迁移：旧明文自动加密（回写持久化），已加密值保持
-    const voiceMigrated = migrated?.settings
-      ? encryptDiscussionVoiceKeysInSettings(migrated.settings)
-      : null;
-    if (voiceMigrated?.changed) {
-      settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, voiceMigrated.settings);
-    }
-    const globalSettings = voiceMigrated?.settings ?? migrated?.settings ?? stripped.next;
-    // info 工作区覆盖层浅合并（当前身份有覆盖数据时 workspace 域值优先于全局剥离结果）
-    // info 身份按调用窗口解析（窗口级工作区隔离：editor 窗口读自身项目设置）
-    const identity = readIdeIdentityForWindow(asWinId(body.yunaWinId));
-    let overrides = workspaceOverridePatch(
-      settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
-        | Record<string, unknown>
-        | undefined,
-      identity,
-    );
-    // info 工作区覆盖层中的旧明文令牌同样迁移并回写
-    const migratedOverrides = encryptBlobBrokerSelfHostedTokenInSettings(overrides);
-    if (migratedOverrides.changed && identity) {
-      overrides = migratedOverrides.settings;
-      const prevLayer = settingsWorkspaceStore.get(
-        StoreStorageKey.IdeYunaSettingsWorkspaceStore,
-      ) as Record<string, unknown> | undefined;
-      const layer =
-        prevLayer && typeof prevLayer === 'object' && !Array.isArray(prevLayer)
-          ? prevLayer
-          : {};
-      settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
-        ...layer,
-        [identity]: overrides,
-      });
-    }
-    if (Object.keys(overrides).length === 0) {
-      // info 返回前解密语音讨论 apiKey：渲染层回显与消费链路拿到明文
-      return { ok: true, settings: decodeDiscussionVoiceKeysInSettingsRoot(globalSettings) ?? null };
-    }
+    const settings = await getSettingsSnapshot(asWinId(body.yunaWinId));
     return {
       ok: true,
-      settings: decodeDiscussionVoiceKeysInSettingsRoot({
-        ...(globalSettings ?? {}),
-        ...overrides,
-      }),
+      settings,
+      versions: readSettingsDomainVersions(),
+      version: settingsWriteVersion,
     };
   }
   if (action === 'set') {
@@ -524,7 +685,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         layer[identity] && typeof layer[identity] === 'object' && !Array.isArray(layer[identity])
           ? (layer[identity] as Record<string, unknown>)
           : {};
-      settingsWorkspaceStore.set(StoreStorageKey.IdeYunaSettingsWorkspaceStore, {
+      writeWorkspaceOverridesSnapshot({
         ...layer,
         [identity]: mergeSettings(current, settingsPatch),
       });
@@ -532,6 +693,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
       if (modelPromptPatch) {
         await notifyModelPromptSettingsChanged();
+      }
+      // info 工作区覆盖层变更同样只发一条广播并递增域版本，保证多窗口按域重取
+      const workspaceChangedDomains = Object.keys(settingsPatch);
+      bumpSettingsDomainVersions(workspaceChangedDomains);
+      const workspaceNonUiDomains = workspaceChangedDomains.filter((domain) => domain !== 'ui');
+      if (workspaceNonUiDomains.length > 0) {
+        broadcastSettingsDomainsChanged(workspaceNonUiDomains);
       }
       return { ok: true };
     }
@@ -546,7 +714,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
     );
     // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
     const { next } = stripLeakedMockModels(merged);
-    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, next);
+    writeGlobalSettingsSnapshot(next ?? merged);
     // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
     if (modelPromptPatch) {
       await notifyModelPromptSettingsChanged();
@@ -568,11 +736,12 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           // info 重置失败不阻断设置保存主流程
         });
     }
-    // info 非 ui 域变更广播（设置面板按域重取回显；ui 走外观专用通道）
-    for (const domain of Object.keys(settingsPatch)) {
-      if (domain !== 'ui') {
-        broadcastYunaSettingsChanged(domain);
-      }
+    // info 单次广播携带完整变更域集合（设置面板按域重取回显；ui 走外观专用通道）
+    const changedDomains = Object.keys(settingsPatch);
+    bumpSettingsDomainVersions(changedDomains);
+    const nonUiDomains = changedDomains.filter((domain) => domain !== 'ui');
+    if (nonUiDomains.length > 0) {
+      broadcastSettingsDomainsChanged(nonUiDomains);
     }
     // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
     if (Object.prototype.hasOwnProperty.call(settingsPatch, 'voice')) {

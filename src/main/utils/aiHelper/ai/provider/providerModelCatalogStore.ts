@@ -1,8 +1,7 @@
-// info Provider 模型目录权威缓存存储：ide-yuna-settings electron-store 的 providerModelCatalog 域
-// info 沿用既有设置存储链路（getIdeYunaSettingsStore 进程级单例），不新建存储层
+// info Provider 模型目录权威缓存存储：独立 electron-store（ide-yuna-model-catalog）
+// info 从设置大对象拆库，目录写入不再重写整份设置，降低写放大
 
-import { StoreStorageKey } from '../../../../consts';
-import { getIdeYunaSettingsStore } from '../../../aiRuntime/ide/chat/ideYunaSettingsStore';
+import { readCatalogDomainFromStore, writeCatalogDomainToStore } from './providerModelCatalogStorage';
 import type { ModelListItem } from './listModels';
 import {
   DEFAULT_MODEL_MATERIALIZATION_POLICY,
@@ -20,23 +19,13 @@ import {
   registerDiscoveredPricing,
 } from '../../../aiRuntime/ide/stats/discoveredPricingRegistry';
 
-/** 目录域键（settings store 顶层键，域值为 providerId → 目录映射） */
-const CATALOG_DOMAIN_KEY = 'providerModelCatalog';
-
 /** 元数据索引是否已从持久化目录重建 */
 let hydrated = false;
 
 /** 读取目录域映射（providerId → 未知值；缺失/非法返回空对象） */
 function readCatalogDomain(): Record<string, unknown> {
   try {
-    const root = getIdeYunaSettingsStore().get(
-      StoreStorageKey.IdeYunaSettingsStore,
-    ) as Record<string, unknown> | undefined;
-    const domain = root?.[CATALOG_DOMAIN_KEY];
-    if (!domain || typeof domain !== 'object' || Array.isArray(domain)) {
-      return {};
-    }
-    return domain as Record<string, unknown>;
+    return readCatalogDomainFromStore();
   } catch {
     return {};
   }
@@ -96,18 +85,13 @@ export function readProviderModelCatalog(
   };
 }
 
-/** 将目录写入 provider 的策略映射（保留同 provider 其他策略行） */
+/** 将目录写入 provider 的策略映射（保留同 provider 其他策略行，仅写独立目录存储） */
 function writeProviderModelCatalog(providerId: string, catalog: ProviderModelCatalog): void {
   const policy = normalizeModelMaterializationPolicy(catalog.materializationPolicy);
-  const root = getIdeYunaSettingsStore().get(
-    StoreStorageKey.IdeYunaSettingsStore,
-  ) as Record<string, unknown> | undefined;
-  const next = { ...(root ?? {}) };
   const domain = readCatalogDomain();
   const policyMap = readPolicyMap(domain[providerId]);
   policyMap[policy] = { ...catalog, materializationPolicy: policy };
-  next[CATALOG_DOMAIN_KEY] = { ...domain, [providerId]: policyMap };
-  getIdeYunaSettingsStore().set(StoreStorageKey.IdeYunaSettingsStore, next);
+  writeCatalogDomainToStore({ ...domain, [providerId]: policyMap });
 }
 
 /**

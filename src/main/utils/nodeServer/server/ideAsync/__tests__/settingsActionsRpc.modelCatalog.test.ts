@@ -23,6 +23,7 @@ jest.mock('../../../../aiRuntime/ide/chat/ideProviderProxyStore', () => ({
 import settingsActionsRpc from '../settingsActionsRpc';
 import { IDE_YUNA_SETTINGS_GLOBAL_KEY } from '../../../../aiRuntime/ide/chat/ideYunaSettingsStore';
 import { readProviderModelCatalog } from '../../../../aiHelper/ai/provider/providerModelCatalogStore';
+import { resetProviderModelCatalogStorageForTest } from '../../../../aiHelper/ai/provider/providerModelCatalogStorage';
 
 type Props = Parameters<typeof settingsActionsRpc>[0];
 type RpcResp = {
@@ -74,8 +75,9 @@ function installFailingFetch(): void {
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-	// info 重置设置存储单例（每用例全新权威缓存）
+	// info 重置设置存储与模型目录独立存储单例（每用例全新权威缓存）
 	delete (globalThis as Record<string, unknown>)[IDE_YUNA_SETTINGS_GLOBAL_KEY];
+	resetProviderModelCatalogStorageForTest();
 });
 
 afterEach(() => {
