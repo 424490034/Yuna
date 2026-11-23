@@ -11,15 +11,13 @@ import fs from 'node:fs/promises';
 import { app } from 'electron';
 import Store from 'electron-store';
 import { StoreStorageKey } from '../../../../consts';
-import { parsePluginManifest, type ParsedPluginManifest } from './pluginCore';
 import { bumpPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import {
-  isLegacyYunaManifestPath,
   isRecognizedPluginDirectorySync,
   readJsonFile,
   readYunaPluginInstallMetaSync,
-  resolvePluginManifestPathSync,
 } from './pluginFs';
+import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync, type PluginDirSnapshot } from './pluginDirSnapshot';
 import {
   configurePluginRuntimeProviders,
   getPluginRuntimeState,
@@ -412,26 +410,23 @@ configurePluginInstallJobProviders({
   },
 });
 
-/** 目录内读取插件摘要（多形态清单；不可识别返回 null） */
-function readPluginSummaryFromDir(
-  dirAbs: string,
-): { pluginId: string; name: string; version: string | null; description: string | null; manifestPath: string } | null {
-  const manifestPath = resolvePluginManifestPathSync(dirAbs);
-  if (!manifestPath) {
-    return null;
-  }
-  const parsed = readJsonFile<Record<string, unknown>>(manifestPath);
-  if (!parsed) {
+/** 插件目录摘要（从共享快照派生，避免重复定位/读取/解析清单） */
+interface PluginDirSummary {
+  pluginId: string;
+  name: string;
+  version: string | null;
+  description: string | null;
+  manifestPath: string;
+}
+
+/** 由目录快照构建插件摘要（多形态清单；不可识别返回 null） */
+function summaryFromSnapshot(snapshot: PluginDirSnapshot): PluginDirSummary | null {
+  if (!snapshot.manifestPath || !snapshot.rawManifest) {
     return null;
   }
   // info 自有格式走 pluginCore 严格解析（贡献字段语义不同）；双生态走宽松摘要
-  if (isLegacyYunaManifestPath(manifestPath)) {
-    let legacy: ParsedPluginManifest | null = null;
-    try {
-      legacy = parsePluginManifest(path.basename(dirAbs), JSON.stringify(parsed));
-    } catch {
-      return null;
-    }
+  if (snapshot.isLegacyManifest) {
+    const legacy = snapshot.legacyParsed;
     if (!legacy || !legacy.ok) {
       return null;
     }
@@ -440,9 +435,10 @@ function readPluginSummaryFromDir(
       name: legacy.name,
       version: legacy.version,
       description: legacy.description,
-      manifestPath,
+      manifestPath: snapshot.manifestPath,
     };
   }
+  const parsed = snapshot.rawManifest;
   const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : '';
   if (!name) {
     return null;
@@ -452,17 +448,23 @@ function readPluginSummaryFromDir(
     name,
     version: typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : null,
     description: typeof parsed.description === 'string' && parsed.description.trim() ? parsed.description.trim() : null,
-    manifestPath,
+    manifestPath: snapshot.manifestPath,
   };
+}
+
+/** 目录内读取插件摘要（多形态清单；不可识别返回 null） */
+function readPluginSummaryFromDir(dirAbs: string): PluginDirSummary | null {
+  return summaryFromSnapshot(readPluginDirSnapshotSync(dirAbs));
 }
 
 /** 按目录扫描单个插件（含安装元数据关联；清单不可识别返回 null） */
 async function scanPluginAt(dirAbs: string, scope: 'user' | 'project'): Promise<InstalledPluginRecord | null> {
-  const summary = readPluginSummaryFromDir(dirAbs);
+  const snapshot = readPluginDirSnapshotSync(dirAbs);
+  const summary = summaryFromSnapshot(snapshot);
   if (!summary) {
     return null;
   }
-  const meta = readYunaPluginInstallMetaSync(dirAbs);
+  const meta = snapshot.installMeta;
   const pluginName = meta?.pluginName?.trim() || summary.name;
   const marketplaceName = meta?.marketplaceName?.trim() || null;
   return {
@@ -587,8 +589,15 @@ async function marketplaceEntryToView(entry: KnownMarketplaceEntry, installed: I
   }
 }
 
-/** 构建市场视图列表（installs 关联真实安装记录；旧快照惰性迁移） */
-export async function listMarketplaces(yunaWinId?: string): Promise<MarketplaceViewWithPlugins[]> {
+/**
+ * 构建市场视图列表（installs 关联真实安装记录；旧快照惰性迁移）。
+ * @param yunaWinId 调用窗口 id
+ * @param installedRecords 已扫描的安装记录（面板一次扫描后复用，避免重复扫盘）
+ */
+export async function listMarketplaces(
+  yunaWinId?: string,
+  installedRecords?: InstalledPluginRecord[],
+): Promise<MarketplaceViewWithPlugins[]> {
   // info 一期旧快照（本地目录市场）首次访问时迁移到 known-marketplaces 存储
   const snapshot = readSnapshot();
   if (snapshot.marketplaces.length > 0) {
@@ -598,7 +607,7 @@ export async function listMarketplaces(yunaWinId?: string): Promise<MarketplaceV
       writeSnapshot(snapshot);
     }
   }
-  const installed = await scanInstalledPlugins(yunaWinId);
+  const installed = installedRecords ?? (await scanInstalledPlugins(yunaWinId));
   const entries = Object.values(loadKnownMarketplaces()).sort((a, b) => a.name.localeCompare(b.name));
   const views: MarketplaceViewWithPlugins[] = [];
   for (const entry of entries) {
@@ -692,16 +701,19 @@ export async function installPluginFromDirectoryWithTrust(
   try {
     const { writeJsonAtomic, YUNA_PLUGIN_META_FILE } = await import('./pluginFs');
     const verified = verifiedResults[0];
+    // info 校验阶段已对落位目录做过完整摘要，直接复用避免同目录重复全量哈希
+    const digest = verified?.digest ?? computePluginDigestSync(targetDir);
     writeJsonAtomic(path.join(targetDir, YUNA_PLUGIN_META_FILE), {
       pluginId: summary.pluginId,
       pluginName: summary.name,
       installedAt: new Date().toISOString(),
       sourceKind: 'local',
       disabled: wasDisabled,
-      digest: computePluginDigestSync(targetDir),
+      digest,
       ...(verified ? { signatureStatus: verified.signatureStatus } : {}),
       ...(verified?.keyId ? { signatureKeyId: verified.keyId } : {}),
     });
+    invalidatePluginDirSnapshot(targetDir);
   } catch {
     // info 元数据写入失败不阻断安装（记录仅影响来源展示）
   }
@@ -1144,6 +1156,7 @@ async function renameMarketplaceInstallMeta(fromName: string, toName: string): P
       if (meta?.marketplaceName === fromName) {
         meta.marketplaceName = toName;
         writeJsonAtomic(path.join(pluginDir, YUNA_PLUGIN_META_FILE), meta);
+        invalidatePluginDirSnapshot(pluginDir);
       }
     }
   }
@@ -1292,10 +1305,9 @@ export async function getPluginPanelState(yunaWinId?: string): Promise<{
   installed: InstalledPluginRecord[];
   marketplaces: MarketplaceViewWithPlugins[];
 }> {
-  const [installed, marketplaces] = await Promise.all([
-    scanInstalledPlugins(yunaWinId),
-    listMarketplaces(yunaWinId),
-  ]);
+  // info 面板一次扫描提供安装记录：市场视图复用同一份快照，避免同请求重复扫盘
+  const installed = await scanInstalledPlugins(yunaWinId);
+  const marketplaces = await listMarketplaces(yunaWinId, installed);
   return {
     userPluginsRoot: getUserPluginsRoot(),
     defaultUserPluginsRoot: getDefaultUserPluginsRoot(),

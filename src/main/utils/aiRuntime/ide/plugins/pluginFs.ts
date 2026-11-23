@@ -68,29 +68,44 @@ function firstExistingFile(paths: string[]): string | null {
   return null;
 }
 
-/** 定位插件清单（自有格式优先，其次本仓命名空间与双生态位置） */
-export function resolvePluginManifestPathSync(pluginDir: string): string | null {
-  return firstExistingFile([
+/** 插件清单候选路径（自有格式优先，其次本仓命名空间与双生态位置） */
+export function pluginManifestCandidatePaths(pluginDir: string): string[] {
+  return [
     path.join(pluginDir, 'async.plugin.json'),
     path.join(pluginDir, OMP_PLUGIN_DIR, 'plugin.json'),
     path.join(pluginDir, 'plugin.json'),
     path.join(pluginDir, CLAUDE_PLUGIN_DIR, 'plugin.json'),
     path.join(pluginDir, CODEX_PLUGIN_DIR, 'plugin.json'),
-  ]);
+  ];
+}
+
+/** 兼容生态清单候选路径（本仓命名空间优先，其次根位置与 .claude-plugin 目录） */
+export function claudePluginManifestCandidatePaths(pluginDir: string): string[] {
+  return [
+    path.join(pluginDir, OMP_PLUGIN_DIR, 'plugin.json'),
+    path.join(pluginDir, 'plugin.json'),
+    path.join(pluginDir, CLAUDE_PLUGIN_DIR, 'plugin.json'),
+  ];
+}
+
+/** codex 生态清单候选路径（仅 .codex-plugin 目录） */
+export function codexPluginManifestCandidatePaths(pluginDir: string): string[] {
+  return [path.join(pluginDir, CODEX_PLUGIN_DIR, 'plugin.json')];
+}
+
+/** 定位插件清单（自有格式优先，其次本仓命名空间与双生态位置） */
+export function resolvePluginManifestPathSync(pluginDir: string): string | null {
+  return firstExistingFile(pluginManifestCandidatePaths(pluginDir));
 }
 
 /** 定位兼容生态清单（本仓命名空间优先，其次根位置与 .claude-plugin 目录） */
 export function resolveClaudePluginManifestPathSync(pluginDir: string): string | null {
-  return firstExistingFile([
-    path.join(pluginDir, OMP_PLUGIN_DIR, 'plugin.json'),
-    path.join(pluginDir, 'plugin.json'),
-    path.join(pluginDir, CLAUDE_PLUGIN_DIR, 'plugin.json'),
-  ]);
+  return firstExistingFile(claudePluginManifestCandidatePaths(pluginDir));
 }
 
 /** 定位 codex 生态清单（仅 .codex-plugin 目录） */
 export function resolveCodexPluginManifestPathSync(pluginDir: string): string | null {
-  return firstExistingFile([path.join(pluginDir, CODEX_PLUGIN_DIR, 'plugin.json')]);
+  return firstExistingFile(codexPluginManifestCandidatePaths(pluginDir));
 }
 
 /** 判断清单文件是否为自有 async.plugin.json 格式 */

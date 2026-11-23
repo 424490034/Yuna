@@ -8,18 +8,13 @@
  */
 import path from 'node:path';
 
+import { computePluginDigestSync } from './pluginIntegrityCore';
 import {
-  computePluginDigestSync,
-  verifyInstalledPluginIntegrity,
-} from './pluginIntegrityCore';
-import {
-  isLegacyYunaManifestPath,
-  readJsonFile,
   readYunaPluginInstallMetaSync,
-  resolvePluginManifestPathSync,
   writeJsonAtomic,
   YUNA_PLUGIN_META_FILE,
 } from './pluginFs';
+import { invalidatePluginDirSnapshot, readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { validatePluginManifest } from './pluginCatalog';
 
 /**
@@ -27,16 +22,15 @@ import { validatePluginManifest } from './pluginCatalog';
  * @param installDir 安装目录
  */
 export function assertPluginManifestValid(installDir: string): void {
-  const manifestPath = resolvePluginManifestPathSync(installDir);
-  if (!manifestPath || !isLegacyYunaManifestPath(manifestPath)) {
+  const snapshot = readPluginDirSnapshotSync(installDir);
+  if (!snapshot.manifestPath || !snapshot.isLegacyManifest) {
     return;
   }
-  const result = validatePluginManifest(readJsonFile<unknown>(manifestPath));
+  const result = validatePluginManifest(snapshot.rawManifest);
   if (!result.ok) {
     throw new Error(`invalid-manifest: ${result.errors.join('; ')}`);
   }
-  const installMeta = readYunaPluginInstallMetaSync(installDir);
-  if (!verifyInstalledPluginIntegrity(installDir, installMeta?.digest)) {
+  if (!snapshot.integrityOk) {
     throw new Error('plugin-integrity-mismatch');
   }
 }
@@ -54,4 +48,6 @@ export function refreshInstalledPluginIntegrityLock(installDir: string): void {
     ...meta,
     digest: computePluginDigestSync(installDir),
   });
+  // info 摘要基线更新后失效目录快照，下一次读取按新元数据重新校验
+  invalidatePluginDirSnapshot(installDir);
 }

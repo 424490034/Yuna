@@ -136,12 +136,110 @@ export async function readRegistry(filePath: string): Promise<ExtRegistryFile> {
 	}
 }
 
+/** 注册表写入代数（进程内单调递增；写入后使既有缓存键失效） */
+let registryGeneration = 0;
+
+/** 读取当前注册表写入代数 */
+export function getRegistryGeneration(): number {
+	return registryGeneration;
+}
+
+/** 注册表缓存条目 */
+interface RegistryCacheEntry {
+	/** 缓存值（注册表对象按只读方式使用） */
+	state: ExtRegistryFile;
+	/** 最后访问序号（LRU 淘汰依据） */
+	lastAccess: number;
+}
+
+/** 注册表缓存上限（不同 userData 目录数量有限，超出按最久未用淘汰） */
+const MAX_CACHED_REGISTRIES = 8;
+
+/** 注册表缓存表（键含路径、mtime/size 与写入代数） */
+const registryCache = new Map<string, RegistryCacheEntry>();
+
+/** 缓存访问序号 */
+let registryAccessCounter = 0;
+
+/** 注册表缓存统计（供诊断与测试） */
+const registryCacheStats = {
+	/** 磁盘读取次数（未命中） */
+	diskReads: 0,
+	/** 缓存命中次数 */
+	hits: 0,
+};
+
+/** 读取缓存统计（只读快照） */
+export function getRegistryCacheStats(): { diskReads: number; hits: number } {
+	return { ...registryCacheStats };
+}
+
+/** 复位注册表缓存与统计（测试专用） */
+export function resetRegistryCacheForTest(): void {
+	registryCache.clear();
+	registryCacheStats.diskReads = 0;
+	registryCacheStats.hits = 0;
+	registryAccessCounter = 0;
+}
+
+/** 构造注册表缓存键：路径 + mtime/size + 写入代数（写入后必失效） */
+async function buildRegistryCacheKey(filePath: string): Promise<string> {
+	const resolved = path.resolve(filePath);
+	let stamp = 'missing';
+	try {
+		const stat = await fs.stat(resolved);
+		stamp = `${stat.mtimeMs}:${stat.size}`;
+	} catch {
+		// info 文件缺失按固定标记缓存，后续创建时 stamp 变化自然失效
+	}
+	return `${resolved}|${stamp}|${registryGeneration}`;
+}
+
+/**
+ * 读取注册表（按路径与 mtime/size 缓存）。
+ *
+ * statPath / 清单扫描会在同一会话内反复读取同一份注册表；
+ * 以文件戳与写入代数做键，既避免每文件重读，又在写入或外部修改后正确失效。
+ */
+export async function readRegistryCached(filePath: string): Promise<ExtRegistryFile> {
+	const key = await buildRegistryCacheKey(filePath);
+	const cached = registryCache.get(key);
+	if (cached) {
+		registryAccessCounter += 1;
+		cached.lastAccess = registryAccessCounter;
+		registryCacheStats.hits += 1;
+		return cached.state;
+	}
+	const state = await readRegistry(filePath);
+	registryCacheStats.diskReads += 1;
+	registryAccessCounter += 1;
+	registryCache.set(key, { state, lastAccess: registryAccessCounter });
+	// info 有界缓存：超过上限时淘汰最久未使用的条目
+	while (registryCache.size > MAX_CACHED_REGISTRIES) {
+		let oldestKey: string | null = null;
+		let oldestAccess = Number.POSITIVE_INFINITY;
+		for (const [candidateKey, entry] of registryCache) {
+			if (entry.lastAccess < oldestAccess) {
+				oldestAccess = entry.lastAccess;
+				oldestKey = candidateKey;
+			}
+		}
+		if (!oldestKey) {
+			break;
+		}
+		registryCache.delete(oldestKey);
+	}
+	return state;
+}
+
 /** 写入注册表（自动建目录；先写临时文件再原子改名，避免半截文件） */
 export async function writeRegistry(filePath: string, state: ExtRegistryFile): Promise<void> {
 	await fs.mkdir(path.dirname(filePath), { recursive: true });
 	const tmp = `${filePath}.tmp-${process.pid}`;
 	await fs.writeFile(tmp, JSON.stringify(state, null, 2), 'utf-8');
 	await fs.rename(tmp, filePath);
+	// info 写入成功即推进代数：同毫秒内重写也能让缓存键失效
+	registryGeneration += 1;
 }
 
 /** 合并单条注册表项（返回新对象，不修改入参） */

@@ -11,7 +11,10 @@ import path from 'node:path';
 
 import {
   computePluginDigestSync,
+  computePluginFingerprintSync,
+  getPluginIntegrityCacheStats,
   parsePluginIntegritySpec,
+  resetPluginIntegrityCacheForTest,
   verifyInstalledPluginIntegrity,
   type PluginTrustedKey,
 } from '../pluginIntegrityCore';
@@ -55,6 +58,7 @@ function signPlugin(params: {
 }
 
 beforeEach(() => {
+  resetPluginIntegrityCacheForTest();
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-integrity-'));
   pluginDir = path.join(root, 'demo');
   fs.mkdirSync(path.join(pluginDir, 'skills', 'alpha'), { recursive: true });
@@ -169,5 +173,34 @@ describe('verifyInstalledPluginIntegrity 哈希锁定', () => {
     expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(true);
     fs.writeFileSync(path.join(pluginDir, 'skills', 'alpha', 'SKILL.md'), 'changed', 'utf8');
     expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(false);
+  });
+
+  it('目录指纹只取 mtime+size，元数据/签名文件不参与', () => {
+    const first = computePluginFingerprintSync(pluginDir);
+    writeJsonAtomic(path.join(pluginDir, '.yuna-plugin.json'), { disabled: true });
+    writeJsonAtomic(path.join(pluginDir, 'plugin.sig'), { version: 1 });
+    expect(computePluginFingerprintSync(pluginDir)).toBe(first);
+    fs.writeFileSync(path.join(pluginDir, 'skills', 'alpha', 'SKILL.md'), 'changed', 'utf8');
+    expect(computePluginFingerprintSync(pluginDir)).not.toBe(first);
+  });
+
+  it('指纹未变时复用缓存结论，内容变化后缓存失效并拒绝', () => {
+    const locked = computePluginDigestSync(pluginDir);
+    expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(true);
+    expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(true);
+    expect(getPluginIntegrityCacheStats()).toMatchObject({ hits: 1, misses: 1 });
+    fs.writeFileSync(path.join(pluginDir, 'skills', 'alpha', 'SKILL.md'), 'tampered-content', 'utf8');
+    expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(false);
+    expect(getPluginIntegrityCacheStats()).toMatchObject({ hits: 1, misses: 2 });
+  });
+
+  it('mtime 变化但内容未变时回退内容摘要仍放行', () => {
+    const locked = computePluginDigestSync(pluginDir);
+    expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(true);
+    // info 仅触发目录指纹变化，内容摘要保持一致 → 走内容摘要回退，不应误判为篡改
+    const future = new Date(Date.now() + 60_000);
+    fs.utimesSync(path.join(pluginDir, 'skills', 'alpha', 'SKILL.md'), future, future);
+    expect(verifyInstalledPluginIntegrity(pluginDir, locked)).toBe(true);
+    expect(getPluginIntegrityCacheStats()).toMatchObject({ hits: 0, misses: 2 });
   });
 });
