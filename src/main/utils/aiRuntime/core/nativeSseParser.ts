@@ -50,7 +50,10 @@ interface SseChunk {
 interface ToolCallState {
   id: string;
   name: string;
-  argsAcc: string;
+  /** 参数分片数组（收尾一次性 join，避免流式 delta 反复字符串拼接的 O(n²) 开销） */
+  argsChunks: string[];
+  /** 已累计参数字符数（累计上限判定用，免去每次重新统计） */
+  argChars: number;
   started: boolean;
 }
 
@@ -273,6 +276,8 @@ export async function* parseSseStream(
   let buffer = '';
   // info in-band 错误帧终止标记：命中后停止读取后续帧（错误 part 即终态，与既有非 2xx 路径同语义）
   let terminated = false;
+  // info 是否自然读完（false 表示提前终止/中止，收尾需显式取消底层流释放连接）
+  let naturallyEnded = false;
 
   // info 处理一个完整 SSE 事件块（块间以空行分隔），多行 data 按规范以 \n 拼接后解析
   function* handleEventBlock(block: string): Generator<LanguageModelV3StreamPart, void> {
@@ -409,7 +414,8 @@ export async function* parseSseStream(
           toolCallState = {
             id: toolCall.id ?? `tool-${toolCall.index}`,
             name: toolCall.function?.name ?? '',
-            argsAcc: '',
+            argsChunks: [],
+            argChars: 0,
             started: false,
           };
           state.toolCalls.set(toolCall.index, toolCallState);
@@ -438,12 +444,14 @@ export async function* parseSseStream(
           toolCallState.started = true;
         }
 
-        toolCallState.argsAcc += deltaArguments;
+        toolCallState.argsChunks.push(deltaArguments);
+        toolCallState.argChars += deltaArguments.length;
         // info 参数累计上限：异常/恶意网关防内存失控；
         // info 抛错终止整个流（外层 catch 统一产出 error part 与 error finishReason）
-        if (toolCallState.argsAcc.length > maxStreamingToolArgChars()) {
+        const maxArgChars = maxStreamingToolArgChars();
+        if (toolCallState.argChars > maxArgChars) {
           throw new Error(
-            `流式工具参数超过 ${maxStreamingToolArgChars()} 字符上限，已中止（工具 ${toolCallState.name || 'unknown'}）`,
+            `流式工具参数超过 ${maxArgChars} 字符上限，已中止（工具 ${toolCallState.name || 'unknown'}）`,
           );
         }
         yield {
@@ -471,6 +479,7 @@ export async function* parseSseStream(
       }
       const { done, value } = await reader.read();
       if (done) {
+        naturallyEnded = true;
         break;
       }
 
@@ -513,6 +522,10 @@ export async function* parseSseStream(
     yield createErrorPart(error);
     state.finishReason = { unified: 'error', raw: 'stream_error' };
   } finally {
+    // info 中止/提前终止时显式取消底层流，立即释放连接；正常读完仅需释放锁
+    if (!naturallyEnded) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 
@@ -565,7 +578,7 @@ export async function* parseSseStream(
         type: 'tool-call',
         toolCallId: toolCallState.id,
         toolName: toolCallState.name,
-        input: toolCallState.argsAcc,
+        input: toolCallState.argsChunks.join(''),
       };
     }
   }
