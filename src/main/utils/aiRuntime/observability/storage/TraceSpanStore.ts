@@ -19,6 +19,8 @@ export interface TraceSpanQuery {
   traceId: string;
   // info 模型名称
   modelName?: string;
+  // info 返回条数上限（有界查询，缺省不限制）
+  limit?: number;
 }
 
 // info 默认 span 上限 — 超限时驱逐最老的已结束 trace
@@ -30,8 +32,10 @@ export class TraceSpanStore {
   private readonly traceMeta = new Map<string, TraceSpanMeta>();
   // info spanId → SpanEntity 映射
   private readonly spans = new Map<string, SpanEntity>();
-  // info traceId → Set<spanId> 索引 — 用于 O(span-count) 驱逐
+  // info traceId → Set<spanId> 索引 — 用于 O(span-count) 驱逐与按 trace 有界查询
   private readonly traceSpanIds = new Map<string, Set<string>>();
+  // info topicId → Set<traceId> 索引 — 用于按会话定位 trace，避免全量扫描
+  private readonly topicTraceIds = new Map<string, Set<string>>();
   // info traceId → recency 序号 — 值越小越老，每次 setSpan 时递增
   private readonly traceOrder = new Map<string, number>();
   // info 全局递增序号
@@ -42,10 +46,14 @@ export class TraceSpanStore {
   // info 注册 trace 元信息 — 合并已有信息（不覆盖非空字段）
   registerTraceMeta(traceId: string, meta: TraceSpanMeta): void {
     const current = this.traceMeta.get(traceId) ?? {};
-    this.traceMeta.set(traceId, {
+    const next: TraceSpanMeta = {
       topicId: meta.topicId ?? current.topicId,
       modelName: meta.modelName ?? current.modelName,
-    });
+    };
+    this.traceMeta.set(traceId, next);
+    if (next.topicId) {
+      this.trackTopicTrace(next.topicId, traceId);
+    }
   }
 
   // info 获取 trace 元信息
@@ -53,16 +61,21 @@ export class TraceSpanStore {
     return this.traceMeta.get(traceId);
   }
 
-  // info 获取 topic 下的所有 traceId
-  getTraceIdsByTopic(topicId: string): string[] {
-    const traceIds = new Set<string>();
-    for (const [traceId, meta] of this.traceMeta) {
-      if (meta.topicId === topicId) traceIds.add(traceId);
+  // info 获取 topic 下的所有 traceId（有界查询，limit 缺省不限制）
+  getTraceIdsByTopic(topicId: string, limit?: number): string[] {
+    if (limit !== undefined && limit <= 0) {
+      return [];
     }
-    for (const span of this.spans.values()) {
-      if (span.topicId === topicId) traceIds.add(span.traceId);
+    const ids = this.topicTraceIds.get(topicId);
+    if (!ids || ids.size === 0) {
+      return [];
     }
-    return Array.from(traceIds);
+    const result: string[] = [];
+    for (const traceId of ids) {
+      result.push(traceId);
+      if (limit !== undefined && result.length >= limit) break;
+    }
+    return result;
   }
 
   // info 获取单个 span
@@ -98,9 +111,24 @@ export class TraceSpanStore {
     if (span) this.untrackSpan(span.traceId, spanId);
   }
 
-  // info 查询 spans — 按 traceId/topicId/modelName 过滤
+  // info 查询 spans — 按 traceId/topicId/modelName 过滤，支持条数上限
+  // info 先按 traceId 索引限定候选集，再在候选集内过滤，避免全量 span 扫描
   getSpans(query: TraceSpanQuery): SpanEntity[] {
-    return Array.from(this.spans.values()).filter((span) => this.matchesQuery(span, query));
+    if (query.limit !== undefined && query.limit <= 0) {
+      return [];
+    }
+    const spanIds = this.traceSpanIds.get(query.traceId);
+    if (!spanIds || spanIds.size === 0) {
+      return [];
+    }
+    const result: SpanEntity[] = [];
+    for (const spanId of spanIds) {
+      const span = this.spans.get(spanId);
+      if (!span || !this.matchesQuery(span, query)) continue;
+      result.push(span);
+      if (query.limit !== undefined && result.length >= query.limit) break;
+    }
+    return result;
   }
 
   // info 清空所有 span 和元信息
@@ -108,6 +136,7 @@ export class TraceSpanStore {
     this.spans.clear();
     this.traceMeta.clear();
     this.traceSpanIds.clear();
+    this.topicTraceIds.clear();
     this.traceOrder.clear();
   }
 
@@ -120,6 +149,10 @@ export class TraceSpanStore {
       }
     }
     if (!modelName) {
+      const meta = this.traceMeta.get(traceId);
+      if (meta?.topicId) {
+        this.untrackTopicTrace(meta.topicId, traceId);
+      }
       this.traceMeta.delete(traceId);
     }
   }
@@ -178,6 +211,26 @@ export class TraceSpanStore {
     if (ids.size === 0) {
       this.traceSpanIds.delete(traceId);
       this.traceOrder.delete(traceId);
+    }
+  }
+
+  // info 记录 topic → trace 关联
+  private trackTopicTrace(topicId: string, traceId: string): void {
+    let traceIds = this.topicTraceIds.get(topicId);
+    if (!traceIds) {
+      traceIds = new Set<string>();
+      this.topicTraceIds.set(topicId, traceIds);
+    }
+    traceIds.add(traceId);
+  }
+
+  // info 移除 topic → trace 关联，空集合时清理键
+  private untrackTopicTrace(topicId: string, traceId: string): void {
+    const traceIds = this.topicTraceIds.get(topicId);
+    if (!traceIds) return;
+    traceIds.delete(traceId);
+    if (traceIds.size === 0) {
+      this.topicTraceIds.delete(topicId);
     }
   }
 

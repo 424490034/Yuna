@@ -3,6 +3,8 @@ import {
   GetByIdQueryProps,
   IncrementOrDecrementProps,
   KnexCreateProps,
+  KnexCursorQueryProps,
+  KnexCursorQueryReturn,
   KnexDatabase,
   KnexDeleteProps,
   KnexInsertProps,
@@ -65,6 +67,13 @@ export class BasicsModel {
 
   public async querySql<T>(data: KnexQueryProps): Promise<KnexQueryReturn<T>> {
     return await KnexDatabase.getSql<T>(data);
+  }
+
+  // info 游标分页查询（keyset）：不查总数，适合深列表翻页
+  public async queryCursorSql<T>(
+    data: KnexCursorQueryProps,
+  ): Promise<KnexCursorQueryReturn<T>> {
+    return await KnexDatabase.getSqlByCursor<T>(data);
   }
 
   public async updateSql<T>(data: KnexUpdateProps<T>): Promise<boolean> {

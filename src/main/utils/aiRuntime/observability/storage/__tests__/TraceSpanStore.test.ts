@@ -172,4 +172,43 @@ describe('TraceSpanStore', () => {
     expect(smallStore.getSpan('a1')).toBeDefined();
     expect(smallStore.getSpan('b1')).toBeUndefined();
   });
+
+  // info getSpans 按 traceId 索引取候选集，不返回其他 trace 的 span
+  it('getSpans 只返回目标 trace 的 span', () => {
+    store.setSpan(createTestSpan({ id: 'a1', traceId: 'ta' }));
+    store.setSpan(createTestSpan({ id: 'a2', traceId: 'ta' }));
+    store.setSpan(createTestSpan({ id: 'b1', traceId: 'tb' }));
+    store.setSpan(createTestSpan({ id: 'c1', traceId: 'tc' }));
+    const result = store.getSpans({ traceId: 'ta' });
+    expect(result.map((span) => span.id).sort()).toEqual(['a1', 'a2']);
+  });
+
+  // info getSpans 支持 limit 有界查询
+  it('getSpans 按 limit 截断返回条数', () => {
+    store.setSpan(createTestSpan({ id: 's1', traceId: 't1' }));
+    store.setSpan(createTestSpan({ id: 's2', traceId: 't1' }));
+    store.setSpan(createTestSpan({ id: 's3', traceId: 't1' }));
+    expect(store.getSpans({ traceId: 't1', limit: 2 })).toHaveLength(2);
+    expect(store.getSpans({ traceId: 't1', limit: 0 })).toHaveLength(0);
+  });
+
+  // info getTraceIdsByTopic 走 topic 索引，并支持 limit
+  it('getTraceIdsByTopic 返回会话关联 trace 且支持 limit', () => {
+    store.setSpan(createTestSpan({ id: 'a1', traceId: 'ta', topicId: 'topic-1' }));
+    store.setSpan(createTestSpan({ id: 'b1', traceId: 'tb', topicId: 'topic-1' }));
+    store.setSpan(createTestSpan({ id: 'c1', traceId: 'tc', topicId: 'topic-2' }));
+    store.registerTraceMeta('td', { topicId: 'topic-1' });
+    expect(store.getTraceIdsByTopic('topic-1').sort()).toEqual(['ta', 'tb', 'td']);
+    expect(store.getTraceIdsByTopic('topic-1', 2)).toHaveLength(2);
+    expect(store.getTraceIdsByTopic('topic-1', 0)).toEqual([]);
+    expect(store.getTraceIdsByTopic('missing')).toEqual([]);
+  });
+
+  // info clearTrace 清空整体 trace 后同步清理 topic 索引
+  it('clearTrace 后 topic 索引不再返回已清空的 trace', () => {
+    store.setSpan(createTestSpan({ id: 'a1', traceId: 'ta', topicId: 'topic-1' }));
+    store.clearTrace('ta');
+    expect(store.getTraceIdsByTopic('topic-1')).toEqual([]);
+    expect(store.getTraceMeta('ta')).toBeUndefined();
+  });
 });

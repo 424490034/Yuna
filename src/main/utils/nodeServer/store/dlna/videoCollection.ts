@@ -69,6 +69,8 @@ class VideoCollectionStoreClass extends ListModel {
         table.integer('updateTime').nullable();
         table.integer('createTime').nullable();
       },
+      // info 集合列表按 sort 升序分页，补索引避免全表排序
+      indexes: [{ name: 'idx_video_collection_sort', columns: ['sort'] }],
     });
 
     await this.create({

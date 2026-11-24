@@ -119,29 +119,29 @@ class MessageModelClass extends ListModel {
     return await this.insertSql<CreateMessageSql>({ name: this.modelKey, data });
   }
 
-  /* 查询房间消息历史（分页+游标） */
-  public async queryMessagesByRoomId(roomId: string, limit: number, cursorId: string | null) {
+  /* 查询房间消息历史 — (createdAt, id) 复合游标翻页，免 count、无重复漏行 */
+  public async queryMessagesByRoomId(
+    roomId: string,
+    limit: number,
+    cursorId: string | null,
+  ): Promise<{ list: GroupMessageSql[]; hasMore: boolean }> {
+    /* 游标消息存在时以其 (createdAt, id) 定位，缺失则按首页处理 */
+    let cursor: [number, number] | undefined;
     if (cursorId) {
-      /* 游标分页：查找cursor消息的createdAt，返回更早的消息 */
       const cursorMsg = await this.getMessageById(cursorId);
-      const cursorTime = cursorMsg ? cursorMsg.createdAt : Date.now();
-      return await this.querySql<GroupMessageSql>({
-        name: this.modelKey as StoreStorageKey,
-        where: ['roomId', roomId],
-        andWhere: [['createdAt', '<', cursorTime]],
-        pageSize: limit,
-        page: 1,
-        orderBy: ['createdAt', 'desc'],
-      });
+      if (cursorMsg) {
+        cursor = [cursorMsg.createdAt, cursorMsg.id];
+      }
     }
-    /* 首次加载：返回最新的消息 */
-    return await this.querySql<GroupMessageSql>({
+    const result = await this.queryCursorSql<GroupMessageSql>({
       name: this.modelKey as StoreStorageKey,
       where: ['roomId', roomId],
+      cursorColumns: ['createdAt', 'id'],
+      cursor,
+      direction: 'desc',
       pageSize: limit,
-      page: 1,
-      orderBy: ['createdAt', 'desc'],
     });
+    return { list: result.list, hasMore: result.hasMore };
   }
 
   /* 根据messageId查询消息 */
