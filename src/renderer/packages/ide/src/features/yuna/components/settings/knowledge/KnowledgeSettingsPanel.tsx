@@ -111,7 +111,7 @@ export function KnowledgeSettingsPanel() {
   }, [groupController, listController]);
 
   return (
-    <div className="ref-settings-panel ref-kb-panel">
+    <div className="ref-settings-panel ref-kb-panel" data-testid="settings-knowledge-panel">
       <div className="ref-kb-lead-row">
         <p className="ref-settings-lead">
           管理知识库、文档索引与向量模型；知识库将在 AI 对话中作为可检索的上下文来源。

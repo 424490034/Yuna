@@ -133,7 +133,7 @@ export function SettingsDiagnosticsPanel({ shell }: Props) {
 	}, [shell, loadStatus]);
 
 	return (
-		<div className="ref-settings-panel ref-settings-diagnostics">
+		<div className="ref-settings-panel ref-settings-diagnostics" data-testid="settings-diagnostics-panel">
 			<p className="ref-settings-lead">{t('settings.diagnostics.lead')}</p>
 
 			<section className="ref-settings-usage-setup" aria-label={t('settings.diagnostics.enableToggle')}>

@@ -15,14 +15,17 @@ import {
 import {
   PANEL_SPECS,
   capturePanel,
+  cleanupPanel,
   ensureTheme,
   preparePanel,
   readStoredColorMode,
   restoreColorMode,
   waitForSelector,
   type CdpClient,
+  type PanelPrepareContext,
   type PanelSpec,
 } from './panel-checks';
+import { ensureSmokeFixtures } from './fixtures';
 import {
   CACHE_DIR,
   READY_FILE,
@@ -172,6 +175,11 @@ async function saveScreenshot(
     return null;
   }
   try {
+    // 等待两帧，确保面板切换后的画面已合成
+    await cdp.evalJs(
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+      5000,
+    );
     // 截图字节
     const buffer = await cdp.screenshot();
     // 截图路径
@@ -181,6 +189,31 @@ async function saveScreenshot(
   } catch {
     return null;
   }
+}
+
+// 读取页面原始工作区根
+async function readWorkspaceRoot(cdp: CdpClient): Promise<string> {
+  const value = await cdp.evalJs(
+    `(() => window.__yunaExtSyncDebug?.app?.getWorkspaceRoot?.() ?? '')()`,
+  );
+  return typeof value === 'string' ? value : '';
+}
+
+// 还原页面原始工作区
+async function restoreWorkspaceRoot(cdp: CdpClient, root: string): Promise<void> {
+  if (!root) {
+    return;
+  }
+  await cdp.evalJs(`(async () => {
+    const debug = window.__yunaExtSyncDebug;
+    if (!debug || !debug.app) {
+      return false;
+    }
+    if (debug.app.getWorkspaceRoot() === ${JSON.stringify(root)}) {
+      return true;
+    }
+    return debug.app.openWorkspace(${JSON.stringify(root)});
+  })()`);
 }
 
 // 写入报告文件
@@ -210,7 +243,18 @@ async function main(): Promise<void> {
   let phase: 'launch' | 'run' = 'launch';
   // 原始主题模式
   let originalMode = 'system';
+  // 原始工作区根
+  let originalWorkspace = '';
+  // 编辑器类面板夹具
+  let prepareContext: PanelPrepareContext | null = null;
   try {
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    // 本地夹具（工作区 + 大文本预览文件）
+    const fixtures = ensureSmokeFixtures(OUT_DIR);
+    prepareContext = {
+      workspaceRoot: fixtures.workspaceRoot,
+      previewFileAbs: fixtures.previewFileAbs,
+    };
     if (!args.attach) {
       // GUI 探测原因
       const guiReason = detectLocalGuiUnavailable();
@@ -242,6 +286,7 @@ async function main(): Promise<void> {
           throw new Error('IDE 外壳未在 60s 内就绪');
         }
         originalMode = await readStoredColorMode(cdp);
+        originalWorkspace = await readWorkspaceRoot(cdp);
         for (const theme of resolveThemePasses(args.theme)) {
           // 主题切换结果
           const switched = await ensureTheme(cdp, theme);
@@ -251,7 +296,7 @@ async function main(): Promise<void> {
           }
           for (const spec of PANEL_SPECS) {
             try {
-              await preparePanel(cdp, spec);
+              await preparePanel(cdp, spec, prepareContext ?? undefined);
               // 面板快照
               const snapshot = await capturePanel(cdp, spec, theme);
               verdicts.push(evaluatePanelSnapshot(snapshot));
@@ -261,6 +306,7 @@ async function main(): Promise<void> {
                 snapshot,
                 screenshot: await saveScreenshot(cdp, spec, theme),
               });
+              await cleanupPanel(cdp, spec).catch(() => undefined);
             } catch (error) {
               if (isTransportError(error)) {
                 throw error;
@@ -274,6 +320,7 @@ async function main(): Promise<void> {
             }
           }
         }
+        await restoreWorkspaceRoot(cdp, originalWorkspace).catch(() => undefined);
         await restoreColorMode(cdp, originalMode).catch(() => undefined);
       }
     }

@@ -14,7 +14,15 @@ export interface CdpClient {
 }
 
 // 面板打开方式
-type PanelKind = 'settings' | 'archive';
+type PanelKind = 'settings' | 'archive' | 'editor-bottom' | 'editor-preview';
+
+// 面板采集上下文：编辑器类面板需要的本地夹具
+export interface PanelPrepareContext {
+  // 打开终端所需的工作区根目录
+  workspaceRoot: string;
+  // 大文本预览文件绝对路径
+  previewFileAbs: string;
+}
 
 // 关键面板定义
 export interface PanelSpec {
@@ -30,6 +38,8 @@ export interface PanelSpec {
   selectors: string[];
   // 打开后需要的额外展开动作
   reveal?: 'phase7RuntimeTools';
+  // 编辑器底部面板需要聚焦的视图 id
+  viewId?: string;
 }
 
 // 本次冒烟覆盖的关键面板
@@ -56,6 +66,60 @@ export const PANEL_SPECS: readonly PanelSpec[] = [
     nav: 'phase7',
     reveal: 'phase7RuntimeTools',
     selectors: ['[data-testid="settings-phase7-spotlight-card"]'],
+  },
+  {
+    id: 'diagnostics',
+    kind: 'settings',
+    nav: 'diagnostics',
+    selectors: [
+      '[data-testid="settings-diagnostics-panel"]',
+      '.ref-settings-perf',
+    ],
+  },
+  {
+    id: 'search',
+    kind: 'settings',
+    nav: 'search',
+    selectors: [
+      '[data-testid="settings-search-panel"]',
+      '.ref-settings-search-field',
+    ],
+  },
+  {
+    id: 'knowledge',
+    kind: 'settings',
+    nav: 'knowledge',
+    selectors: [
+      '[data-testid="settings-knowledge-panel"]',
+      '.ref-kb-layout',
+    ],
+  },
+  {
+    id: 'sessionTransfer',
+    kind: 'settings',
+    nav: 'sessionTransfer',
+    selectors: [
+      '[data-testid="settings-session-transfer-panel"]',
+      '.ref-settings-session-transfer-fields',
+    ],
+  },
+  {
+    id: 'terminal',
+    kind: 'editor-bottom',
+    viewId: 'workbench.panel.terminal',
+    selectors: [
+      '[data-testid="editor-bottom-panel"]',
+      '.ref-editor-terminal-tabs-scroll',
+      '.pty-term-root',
+    ],
+  },
+  {
+    id: 'largePreview',
+    kind: 'editor-preview',
+    selectors: [
+      '.ref-editor-md-preview-scroll',
+      '.ref-editor-pane--md-preview',
+    ],
   },
   {
     id: 'archive',
@@ -161,6 +225,25 @@ export async function clickSettingsTab(cdp: CdpClient, labelPattern: string): Pr
   return clicked === true;
 }
 
+// 等待指定文案的可见 tab 渲染
+export async function waitForTabLabel(
+  cdp: CdpClient,
+  labelPattern: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  return waitForCondition(
+    cdp,
+    `(() => {
+      const tabs = [...document.querySelectorAll('[role="tab"]')]
+        .filter((node) => node.getClientRects().length > 0);
+      return tabs.some((node) =>
+        new RegExp(${JSON.stringify(labelPattern)}, 'i').test(node.textContent || ''),
+      );
+    })()`,
+    timeoutMs,
+  );
+}
+
 // 关闭设置页
 export async function closeSettings(cdp: CdpClient): Promise<void> {
   if (await isSelectorVisible(cdp, '.ref-settings-back-btn')) {
@@ -213,22 +296,24 @@ export async function openArchiveSearch(cdp: CdpClient): Promise<void> {
 }
 
 // 打开指定面板
-export async function preparePanel(cdp: CdpClient, spec: PanelSpec): Promise<void> {
+export async function preparePanel(
+  cdp: CdpClient,
+  spec: PanelSpec,
+  context?: PanelPrepareContext,
+): Promise<void> {
   if (spec.kind === 'archive') {
     await openArchiveSearch(cdp);
+  } else if (spec.kind === 'editor-bottom') {
+    await openEditorBottomPanel(cdp, spec, context);
+  } else if (spec.kind === 'editor-preview') {
+    await openEditorPreview(cdp, context);
   } else {
     if (!spec.nav) {
       throw new Error(`面板 ${spec.id} 缺少设置导航`);
     }
-    await openSettingsNav(cdp, spec.nav);
-    if (spec.tab === 'plan') {
-      if (!(await waitForSelector(cdp, '[role="tab"]', 8000))) {
-        throw new Error('设置页 tab 未渲染');
-      }
-      if (!(await clickSettingsTab(cdp, '计划|Plan'))) {
-        throw new Error('计划与用量 tab 切换失败');
-      }
-    }
+    // 带 tab 时使用深链直达，避免面板切换动画期间点击丢失
+    const navRequest = spec.tab ? `${spec.nav}?tab=${spec.tab}` : spec.nav;
+    await openSettingsNav(cdp, navRequest);
     if (spec.reveal === 'phase7RuntimeTools') {
       const revealReady = await waitForCondition(
         cdp,
@@ -247,9 +332,135 @@ export async function preparePanel(cdp: CdpClient, spec: PanelSpec): Promise<voi
       }
     }
   }
-  if (!(await waitForAllSelectors(cdp, spec.selectors, 15000))) {
+  if (!(await waitForAllSelectors(cdp, spec.selectors, 20000))) {
     throw new Error(`面板 ${spec.id} 未渲染或不可见`);
   }
+}
+
+// 读取页面表达式返回的对象
+function readEvalRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+}
+
+// 打开编辑器底部终端面板（依赖开发态调试钩子）
+async function openEditorBottomPanel(
+  cdp: CdpClient,
+  spec: PanelSpec,
+  context?: PanelPrepareContext,
+): Promise<void> {
+  await closeSettings(cdp);
+  if (!context?.workspaceRoot) {
+    throw new Error(`面板 ${spec.id} 缺少工作区夹具`);
+  }
+  const value = await cdp.evalJs(`(async () => {
+    const debug = window.__yunaExtSyncDebug;
+    if (!debug || !debug.app || !debug.views) {
+      return { ok: false, reason: '开发态调试钩子不可用' };
+    }
+    if (!debug.app.getWorkspaceRoot()) {
+      const opened = await debug.app.openWorkspace(${JSON.stringify(context.workspaceRoot)});
+      if (opened !== true) {
+        return { ok: false, reason: '工作区夹具打开失败' };
+      }
+    }
+    debug.app.ensureEditorLayout();
+    debug.app.setBottomPanelVisible(true);
+    try {
+      await debug.views.openView(${JSON.stringify(spec.viewId ?? '')}, true);
+    } catch {
+      /* 视图服务未就绪时由底部面板默认 tab 兜底 */
+    }
+    return { ok: true };
+  })()`, 60000);
+  const result = readEvalRecord(value);
+  if (result?.ok !== true) {
+    const reason = typeof result?.reason === 'string' ? result.reason : '终端面板打开失败';
+    throw new Error(reason);
+  }
+  // 等待底部面板挂载后再切到终端页，避免点击丢失
+  if (!(await waitForSelector(cdp, '[data-testid="editor-bottom-panel"]', 15000))) {
+    throw new Error('终端底部面板未挂载');
+  }
+  await cdp.evalJs(`(() => {
+    const tabs = [...document.querySelectorAll('.ref-editor-terminal-tab-main')]
+      .filter((node) => node.getClientRects().length > 0);
+    const target = tabs.find((node) => /终端|Terminal/i.test(node.textContent || ''));
+    target?.click();
+    return true;
+  })()`);
+}
+
+// 打开大文本 Markdown 预览（依赖开发态调试钩子）
+async function openEditorPreview(cdp: CdpClient, context?: PanelPrepareContext): Promise<void> {
+  await closeSettings(cdp);
+  if (!context?.previewFileAbs) {
+    throw new Error('大文本预览缺少夹具文件');
+  }
+  const opened = await cdp.evalJs(`(async () => {
+    const debug = window.__yunaExtSyncDebug;
+    if (!debug || !debug.save) {
+      return false;
+    }
+    return debug.save.openDocument(${JSON.stringify(context.previewFileAbs)});
+  })()`);
+  if (opened !== true) {
+    throw new Error('大文本预览文件打开失败');
+  }
+  // 聚焦预览标签，确保预览模式按钮与预览区挂载在焦点组
+  await cdp.evalJs(`(() => {
+    const tabs = [...document.querySelectorAll('.ref-tab-item')]
+      .filter((node) => node.getClientRects().length > 0);
+    const target = tabs.find((node) => /large-preview/i.test(node.textContent || ''));
+    (target ?? document.querySelector('.ref-tab-item.is-active'))?.querySelector('.ref-tab-main')?.click();
+    return true;
+  })()`);
+  if (await waitForSelector(cdp, '.ref-editor-md-preview-scroll', 15000)) {
+    return;
+  }
+  // 非计划文档默认源码：点击预览按钮兜底
+  await cdp.evalJs(`(() => {
+    const buttons = [...document.querySelectorAll('.ref-editor-md-mode-btn')]
+      .filter((node) => node.getClientRects().length > 0);
+    const target = buttons.find((node) => /预览|Preview/i.test(node.textContent || '')) ?? buttons[1];
+    target?.click();
+    return true;
+  })()`);
+  if (!(await waitForSelector(cdp, '.ref-editor-md-preview-scroll', 15000))) {
+    throw new Error('大文本预览未渲染');
+  }
+}
+
+// 面板采集后的清理，避免浮层影响下一轮主题
+export async function cleanupPanel(cdp: CdpClient, spec: PanelSpec): Promise<void> {
+  if (spec.kind === 'editor-bottom') {
+    await cdp.evalJs(`(() => {
+      window.__yunaExtSyncDebug?.app?.setBottomPanelVisible(false);
+      return true;
+    })()`);
+    await waitForCondition(
+      cdp,
+      `(() => {
+        const panel = document.querySelector('[data-testid="editor-bottom-panel"]');
+        return !panel || panel.getClientRects().length === 0;
+      })()`,
+      5000,
+    );
+    return;
+  }
+  if (spec.kind !== 'archive') {
+    return;
+  }
+  await cdp.evalJs(`(() => {
+    const root = document.querySelector('.ref-archive-search');
+    root?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape',
+      code: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    }));
+    return true;
+  })()`);
+  await waitForCondition(cdp, `!document.querySelector('.ref-archive-search')`, 5000);
 }
 
 // 读取页面当前主题
@@ -280,8 +491,8 @@ export async function ensureTheme(
   if (!(await waitForSelector(cdp, '.ref-settings-root', 8000))) {
     return { ok: false, reason: '设置页未打开' };
   }
-  if (!(await waitForSelector(cdp, '[role="tab"]', 8000))) {
-    return { ok: false, reason: '通用设置 tab 未渲染' };
+  if (!(await waitForTabLabel(cdp, '外观|Appearance', 12000))) {
+    return { ok: false, reason: '外观 tab 未渲染' };
   }
   if (!(await clickSettingsTab(cdp, '外观|Appearance'))) {
     return { ok: false, reason: '外观 tab 切换失败' };
@@ -316,7 +527,7 @@ export async function restoreColorMode(cdp: CdpClient, mode: string): Promise<vo
     return;
   }
   await openSettingsNav(cdp, 'general');
-  if (!(await waitForSelector(cdp, '[role="tab"]', 8000))) {
+  if (!(await waitForTabLabel(cdp, '外观|Appearance', 12000))) {
     return;
   }
   if (!(await clickSettingsTab(cdp, '外观|Appearance'))) {
@@ -343,24 +554,61 @@ export async function capturePanel(
 ): Promise<PanelSnapshot> {
   const raw = await cdp.evalJs(`(() => {
     const selectors = ${JSON.stringify(spec.selectors)};
-    const roots = selectors.flatMap((selector) => [...document.querySelectorAll(selector)]);
+    const roots = [...new Set(selectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
     const visibleRoots = roots.filter((node) => node.getClientRects().length > 0);
-    const headingSelector = 'h1,h2,h3:not(.ref-settings-provider-models-title),.ref-settings-agent-card-title,.ref-settings-usage-h2';
-    const headings = visibleRoots.flatMap((root) =>
-      [...root.querySelectorAll(headingSelector)]
-        .filter((node) => node.getClientRects().length > 0)
-        .map((node) => (node.textContent || '').trim())
-        .filter(Boolean),
+    const outerRoots = visibleRoots.filter(
+      (root) => !visibleRoots.some((other) => other !== root && other.contains(root)),
     );
-    const textLength = visibleRoots.reduce(
+    const scopedElements = new Set();
+    for (const root of visibleRoots) {
+      scopedElements.add(root);
+      for (const node of root.querySelectorAll('*')) {
+        scopedElements.add(node);
+      }
+    }
+    const visibleElements = [...scopedElements].filter((node) => node.getClientRects().length > 0);
+    const headingSelector = 'h1,h2,h3:not(.ref-settings-provider-models-title),.ref-settings-agent-card-title,.ref-settings-usage-h2,.ref-settings-perf-subtitle';
+    const headings = visibleElements
+      .filter((node) => node.matches(headingSelector))
+      .map((node) => (node.textContent || '').trim())
+      .filter(Boolean);
+    const testIds = visibleElements
+      .filter((node) => node.hasAttribute('data-testid'))
+      .map((node) => node.getAttribute('data-testid') || '')
+      .filter(Boolean);
+    const textLength = outerRoots.reduce(
       (total, root) => total + (root.textContent || '').replace(/\\s+/g, '').length,
       0,
     );
-    const elementCount = visibleRoots.reduce(
+    const elementCount = outerRoots.reduce(
       (total, root) => total + [...root.querySelectorAll('*')]
         .filter((node) => node.getClientRects().length > 0).length,
       0,
     );
+    const isClipped = (node) => {
+      if (node.children.length > 0) {
+        return false;
+      }
+      const text = (node.textContent || '').trim();
+      if (!text || node.getClientRects().length === 0) {
+        return false;
+      }
+      const style = getComputedStyle(node);
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+        return false;
+      }
+      if (style.overflowY !== 'hidden' && style.overflowY !== 'clip') {
+        return false;
+      }
+      if (style.textOverflow === 'ellipsis' || style.whiteSpace === 'nowrap') {
+        return false;
+      }
+      if ((style.webkitLineClamp || '') !== '') {
+        return false;
+      }
+      return node.scrollHeight > node.clientHeight + 4;
+    };
+    const clippedCount = visibleElements.filter(isClipped).length;
     const resolveBackground = (node) => {
       let current = node;
       while (current) {
@@ -372,7 +620,7 @@ export async function capturePanel(
       }
       return '';
     };
-    const styleRoot = visibleRoots[0] ?? roots[0] ?? null;
+    const styleRoot = outerRoots[0] ?? visibleRoots[0] ?? roots[0] ?? null;
     return {
       id: ${JSON.stringify(spec.id)},
       theme: ${JSON.stringify(theme)},
@@ -381,6 +629,8 @@ export async function capturePanel(
       textLength,
       elementCount,
       headings,
+      testIds,
+      clippedCount,
       background: styleRoot ? resolveBackground(styleRoot) : '',
       foreground: styleRoot ? getComputedStyle(styleRoot).color : '',
     };
