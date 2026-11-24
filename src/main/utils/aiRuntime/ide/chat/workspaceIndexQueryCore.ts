@@ -4,19 +4,23 @@
  */
 
 import type { CollectedEntry } from './workspaceWalkCore';
+import { samplePerfSync } from '../../perf/perfSampling';
 
 /**
  * 投影为文件相对路径列表（仅文件、保序遍历顺序）。
  * @param entries 遍历条目
  */
 export function projectFilePaths(entries: readonly CollectedEntry[]): string[] {
-  const out: string[] = [];
-  for (const entry of entries) {
-    if (entry.type === 'file') {
-      out.push(entry.rel);
+  // info 索引查询结果投影计时写入 index 指标，供看门狗 P95 阈值匹配
+  return samplePerfSync('index', () => {
+    const out: string[] = [];
+    for (const entry of entries) {
+      if (entry.type === 'file') {
+        out.push(entry.rel);
+      }
     }
-  }
-  return out;
+    return out;
+  });
 }
 
 /**
@@ -26,11 +30,14 @@ export function projectFilePaths(entries: readonly CollectedEntry[]): string[] {
 export function projectFileEntriesWithMtime(
   entries: readonly CollectedEntry[],
 ): Array<{ rel: string; mtimeMs: number }> {
-  const out: Array<{ rel: string; mtimeMs: number }> = [];
-  for (const entry of entries) {
-    if (entry.type === 'file') {
-      out.push({ rel: entry.rel, mtimeMs: entry.mtimeMs ?? 0 });
+  // info 索引查询结果投影计时写入 index 指标，供看门狗 P95 阈值匹配
+  return samplePerfSync('index', () => {
+    const out: Array<{ rel: string; mtimeMs: number }> = [];
+    for (const entry of entries) {
+      if (entry.type === 'file') {
+        out.push({ rel: entry.rel, mtimeMs: entry.mtimeMs ?? 0 });
+      }
     }
-  }
-  return out;
+    return out;
+  });
 }
