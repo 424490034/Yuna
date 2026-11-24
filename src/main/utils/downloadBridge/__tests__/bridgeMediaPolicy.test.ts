@@ -9,7 +9,7 @@ jest.mock('../../aria2/Aria2Application', () => ({
 }));
 
 jest.mock('../../aria2/storage/Aria2HistoryStore', () => ({
-  getAria2HistoryStore: () => ({ upsertTaskUris: jest.fn() }),
+  getAria2HistoryStore: () => ({ upsertTaskUris: jest.fn(), findTaskGidsByUri: () => [] }),
 }));
 
 /** 公网解析结果 */

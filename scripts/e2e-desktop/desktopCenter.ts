@@ -1,4 +1,4 @@
-// info 下载中心主流程验收：原生菜单、空态、任务表、检查器、仪表板、命令面板、快捷键、新建任务窗口、明暗主题
+// info 下载中心主流程验收：原生菜单、空态、任务表、检查器、仪表板、命令面板、快捷键、新建任务弹窗、明暗主题
 import path from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import {
@@ -22,13 +22,10 @@ async function readCenterSnapshot(page: Page): Promise<{
   navCount: number;
   windowCount: number;
   virtualTotal: number;
-  addTaskVisible: boolean;
-  addTaskZ: number;
   centerZ: number;
 }> {
   return page.evaluate(() => {
     const root = document.querySelector('#downloadFlatApp');
-    const taskWindow = document.querySelector('#downloadAddTaskApp');
     const virtual = root?.querySelector('[data-virtual-total]');
     if (!root) {
       return {
@@ -37,8 +34,6 @@ async function readCenterSnapshot(page: Page): Promise<{
         navCount: 0,
         windowCount: 0,
         virtualTotal: 0,
-        addTaskVisible: false,
-        addTaskZ: 0,
         centerZ: 0,
       };
     }
@@ -50,15 +45,12 @@ async function readCenterSnapshot(page: Page): Promise<{
       navCount: root.querySelectorAll('nav').length,
       windowCount: document.querySelectorAll('#downloadFlatApp').length,
       virtualTotal: virtual ? Number(virtual.getAttribute('data-virtual-total')) : 0,
-      addTaskVisible:
-        Boolean(taskWindow) && taskWindow?.getAttribute('data-hide') === 'false',
-      addTaskZ: z(taskWindow),
       centerZ: z(root),
     };
   });
 }
 
-// info 打开新建任务窗口并读取高级字段
+// info 打开内嵌新建任务弹窗并读取高级字段
 async function inspectAddTask(
   page: Page,
   artifactsDir: string,
@@ -69,81 +61,88 @@ async function inspectAddTask(
     .filter({ hasText: '新建任务' })
     .first()
     .click({ timeout: 5000 });
-  await page.waitForFunction(
-    () => {
-      const target = document.querySelector('#downloadAddTaskApp');
-      return target && target.getAttribute('data-hide') === 'false';
-    },
-    null,
-    { timeout: 15_000 },
-  );
-  await page.waitForTimeout(800);
+  await page.waitForSelector('#downloadFlatApp .dl-add-task-modal', {
+    state: 'visible',
+    timeout: 15_000,
+  });
+  await page.waitForTimeout(600);
   const before = await page.evaluate(() => {
-    const center = document.querySelector('#downloadFlatApp');
-    const target = document.querySelector('#downloadAddTaskApp');
-    const rect = target?.getBoundingClientRect();
-    const z = (element: Element | null): number =>
-      element ? Number(getComputedStyle(element).zIndex || 0) : 0;
+    const root = document.querySelector('#downloadFlatApp');
+    const modal = root?.querySelector('.dl-add-task-modal') ?? null;
+    const rect = modal?.getBoundingClientRect();
+    const body = modal?.querySelector('.ant-modal-body');
+    const wrap = root?.querySelector('.ant-modal-wrap');
+    const bodyStyle = body ? getComputedStyle(body) : null;
+    const wrapStyle = wrap ? getComputedStyle(wrap) : null;
     return {
       rect: rect
         ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
         : null,
-      centerZ: z(center),
-      targetZ: z(target),
-      tabs: Array.from(target?.querySelectorAll('[role="tab"]') ?? []).map(
+      withinCenter: Boolean(root && modal && root.contains(modal)),
+      hasSeparateWindow: Boolean(document.querySelector('#downloadAddTaskApp')),
+      bodyOverflowY: bodyStyle?.overflowY ?? '',
+      wrapOverflowY: wrapStyle?.overflowY ?? '',
+      tabs: Array.from(modal?.querySelectorAll('[role="tab"]') ?? []).map(
         (tab) => tab.textContent?.trim() ?? '',
       ),
     };
   });
-  if (before.rect && before.targetZ <= before.centerZ) {
-    await page
-      .locator('#downloadAddTaskApp')
-      .click({ position: { x: 20, y: 20 }, force: true })
-      .catch(() => undefined);
-    await page.waitForTimeout(400);
-  }
+  assertCheck(
+    checks,
+    'DC-MIG-025 新建任务内嵌弹窗与双形态',
+    Boolean(
+      before.rect &&
+        before.rect.width >= 320 &&
+        before.tabs.includes('链接') &&
+        before.tabs.includes('种子'),
+    ),
+    JSON.stringify(before),
+    [path.join(artifactsDir, 'add-task-modal.png')],
+  );
+  assertCheck(
+    checks,
+    'DC-MIG-025 新建任务弹窗封装在下载中心内',
+    before.rect !== null &&
+      before.withinCenter === true &&
+      before.hasSeparateWindow === false,
+    JSON.stringify({
+      hasRect: before.rect !== null,
+      withinCenter: before.withinCenter,
+      hasSeparateWindow: before.hasSeparateWindow,
+    }),
+  );
+  assertCheck(
+    checks,
+    'DC-MIG-025 弹窗滚动容器可滚动',
+    before.bodyOverflowY === 'auto' && before.wrapOverflowY === 'auto',
+    JSON.stringify({
+      bodyOverflowY: before.bodyOverflowY,
+      wrapOverflowY: before.wrapOverflowY,
+    }),
+  );
   await page.evaluate(() => {
-    const target = document.querySelector('#downloadAddTaskApp');
-    const button = Array.from(target?.querySelectorAll('button') ?? []).find(
-      (item) => item.textContent?.includes('高级选项'),
+    const modal = document.querySelector('#downloadFlatApp .dl-add-task-modal');
+    const button = Array.from(modal?.querySelectorAll('button') ?? []).find(
+      (item) => /高级选项|Advanced options/.test(item.textContent ?? ''),
     );
     (button as HTMLElement | undefined)?.click();
   });
   await page.waitForTimeout(800);
   const addInfo = await page.evaluate(() => {
-    const target = document.querySelector('#downloadAddTaskApp');
+    const modal = document.querySelector('#downloadFlatApp .dl-add-task-modal');
     return {
-      text: (target as HTMLElement | null)?.innerText ?? '',
-      labels: Array.from(target?.querySelectorAll('label') ?? []).map((label) =>
+      text: (modal as HTMLElement | null)?.innerText ?? '',
+      labels: Array.from(modal?.querySelectorAll('label') ?? []).map((label) =>
         label.innerText.trim(),
       ),
-      inputs: Array.from(
-        target?.querySelectorAll('input, textarea') ?? [],
-      ).map((input) => ({
-        tag: input.tagName,
-        placeholder: input.getAttribute('placeholder') ?? '',
-      })),
+      inputs: Array.from(modal?.querySelectorAll('input, textarea') ?? []).map(
+        (input) => ({
+          tag: input.tagName,
+          placeholder: input.getAttribute('placeholder') ?? '',
+        }),
+      ),
     };
   });
-  assertCheck(
-    checks,
-    'DC-MIG-025 独立新建任务窗口与双形态',
-    Boolean(
-      before.rect &&
-        before.rect.width >= 420 &&
-        before.rect.height >= 420 &&
-        before.tabs.includes('链接') &&
-        before.tabs.includes('种子'),
-    ),
-    JSON.stringify(before),
-    [path.join(artifactsDir, 'add-task-window.png')],
-  );
-  assertCheck(
-    checks,
-    'DC-MIG-025 新建任务窗口初始置顶',
-    before.targetZ > before.centerZ,
-    JSON.stringify({ targetZ: before.targetZ, centerZ: before.centerZ }),
-  );
   assertCheck(
     checks,
     'DC-MIG-025 高级字段结构（请求头/附加链接）',
@@ -156,11 +155,11 @@ async function inspectAddTask(
     }),
   );
   const textareaCount = await page
-    .locator('#downloadAddTaskApp textarea')
+    .locator('#downloadFlatApp .dl-add-task-modal textarea')
     .count();
   if (textareaCount > 0) {
     await page.evaluate(() => {
-      const target = document.querySelector('#downloadAddTaskApp textarea');
+      const target = document.querySelector('#downloadFlatApp .dl-add-task-modal textarea');
       if (!target) {
         return;
       }
@@ -175,15 +174,15 @@ async function inspectAddTask(
     });
     await page.waitForTimeout(300);
     await page.evaluate(() => {
-      const target = document.querySelector('#downloadAddTaskApp');
-      const button = Array.from(target?.querySelectorAll('button') ?? []).find(
+      const modal = document.querySelector('#downloadFlatApp .dl-add-task-modal');
+      const button = Array.from(modal?.querySelectorAll('button') ?? []).find(
         (item) => /^下载$|^Download$/.test(item.textContent?.trim() ?? ''),
       );
       (button as HTMLElement | undefined)?.click();
     });
     await page.waitForTimeout(1200);
     const errorText = await page.evaluate(
-      () => (document.querySelector('#downloadAddTaskApp') as HTMLElement | null)?.innerText ?? '',
+      () => (document.querySelector('#downloadFlatApp .dl-add-task-modal') as HTMLElement | null)?.innerText ?? '',
     );
     assertCheck(
       checks,
@@ -201,25 +200,21 @@ async function inspectAddTask(
     path: path.join(artifactsDir, 'add-task-advanced.png'),
   });
   await page
-    .locator('#downloadAddTaskApp button[aria-label="Close"], #downloadAddTaskApp button[aria-label="关闭"]')
+    .locator('#downloadFlatApp .dl-add-task-modal button[aria-label="Close"], #downloadFlatApp .dl-add-task-modal button[aria-label="关闭"]')
     .first()
     .click({ timeout: 5000 })
     .catch(() => undefined);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(400);
   await page
-    .locator('#downloadAddTaskApp button')
+    .locator('.dl-confirm-modal button')
     .filter({ hasText: /Discard and close|放弃并关闭|放弃/ })
     .first()
     .click({ timeout: 3000 })
     .catch(() => undefined);
-  await page.waitForFunction(
-    () => {
-      const target = document.querySelector('#downloadAddTaskApp');
-      return !target || target.getAttribute('data-hide') === 'true';
-    },
-    null,
-    { timeout: 5000 },
-  ).catch(() => undefined);
+  await page.waitForSelector('#downloadFlatApp .dl-add-task-modal', {
+    state: 'detached',
+    timeout: 5000,
+  }).catch(() => undefined);
   await page.waitForTimeout(300);
 }
 

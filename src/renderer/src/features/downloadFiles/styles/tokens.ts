@@ -404,4 +404,33 @@ export const DownloaderGlobalStyle = createGlobalStyle`
   .dl-add-task-modal .ant-input-number {
     width: 100%;
   }
+
+  /* 弹窗滚动修复：遮罩层内容靠上排列并由 wrap 承担纵向滚动，避免居中弹窗内容超高时顶部被裁切且无法滚动 */
+  .download-center-root .ant-modal-wrap {
+    display: flex;
+    align-items: center;
+    align-items: safe center;
+    justify-content: center;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 24px 0;
+  }
+
+  /* 关闭居中伪元素，避免与 flex 顶部靠上布局冲突 */
+  .download-center-root .ant-modal-wrap.ant-modal-centered::before {
+    display: none;
+  }
+
+  /* 弹窗卡片按内容高度排布，超出窗口时交由 wrap 滚动 */
+  .download-center-root .ant-modal {
+    top: 0;
+    margin: 0 auto;
+    flex: 0 0 auto;
+  }
+
+  /* 弹窗正文区作为补充滚动容器，内容超高时支持独立滚动 */
+  .download-center-root .ant-modal-body {
+    min-height: 0;
+    overflow-y: auto;
+  }
 `;

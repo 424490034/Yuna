@@ -189,7 +189,28 @@ const parseHeaderLines = (
 };
 
 /**
- * 创建基于 aria2 的下载提交器
+ * 按下载地址查找已存在的任务
+ * @param uri 规范化下载地址
+ * @returns 命中任务标识；未命中返回 null
+ */
+const findExistingTaskIdByUri = (uri: string): string | null => {
+  try {
+    const store = getAria2HistoryStore() as {
+      findTaskGidsByUri?: (value: string) => string[];
+    };
+    const finder = store.findTaskGidsByUri;
+    if (typeof finder !== 'function') {
+      return null;
+    }
+    const matches = finder.call(store, uri);
+    return Array.isArray(matches) && matches.length > 0 ? matches[0] : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 创建基于 aria2 引擎的提交器
  * @param deps 依赖
  * @returns 提交器
  */
@@ -211,6 +232,13 @@ export const createAria2Submitter = (
         resolveHost: deps.resolveHost,
         allowPrivateHosts: deps.allowPrivateHosts,
       });
+      if (!built.media) {
+        // 同一地址已有任务（含已完成）时复用，避免浏览器重复触发造成重下
+        const existingTaskId = findExistingTaskIdByUri(built.url);
+        if (existingTaskId) {
+          return { taskId: existingTaskId, duplicate: true };
+        }
+      }
       if (built.media) {
         const dir = readOptionString(built.options.dir) ?? getDefaultDir();
         if (!dir) {

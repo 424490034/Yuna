@@ -6,6 +6,7 @@ import { aria2Logger } from '../../logger';
 import { getUserDataPath } from '../utils/index';
 import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
 import { buildNotificationHiddenFilter } from '../notice/aria2NotificationPolicy';
+import { containsDownloadUri } from '../task/uriDuplicate';
 import {
   ACTIVITY_RETENTION_DAYS,
   buildActivityDayBoundaries,
@@ -900,6 +901,59 @@ export default class Aria2HistoryStore {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * 按下载地址查找已记录的任务标识
+   * @param uri 目标下载地址
+   * @returns 命中的任务标识列表
+   */
+  findTaskGidsByUri(uri: string): string[] {
+    const target = typeof uri === 'string' ? uri.trim() : '';
+    if (!this.db || !target) {
+      return [];
+    }
+    const escaped = target.replace(/[\\%_]/g, (char) => `\\${char}`);
+    let rows: Array<{ gid: string; uris: string; status: string | null }>;
+    try {
+      rows = this.db
+        .prepare(
+          `SELECT u.gid AS gid, u.uris AS uris, s.status AS status
+           FROM aria2_task_uri u
+           LEFT JOIN aria2_task_state s ON s.gid = u.gid
+           WHERE u.uris LIKE ? ESCAPE '\\'`,
+        )
+        .all(`%${escaped}%`) as Array<{
+        gid: string;
+        uris: string;
+        status: string | null;
+      }>;
+    } catch {
+      return [];
+    }
+    const matched: string[] = [];
+    for (const row of rows) {
+      // 已移除的任务不再参与查重，允许用户重新下载
+      if (row.status === 'removed') {
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(row.uris);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parsed)) {
+        continue;
+      }
+      const uris = parsed.filter(
+        (item): item is string => typeof item === 'string',
+      );
+      if (containsDownloadUri(uris, target)) {
+        matched.push(row.gid);
+      }
+    }
+    return matched;
   }
 
   /**
