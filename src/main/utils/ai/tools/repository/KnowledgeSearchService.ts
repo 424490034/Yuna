@@ -170,7 +170,7 @@ class KnowledgeSearchServiceClass implements ILifecycle {
           ? enriched.filter((r) => r.similarity >= threshold)
           : enriched;
       return filtered
-        .sort((a, b) => b.similarity - a.similarity)
+        .sort((a, b) => b.similarity - a.similarity || a.chunk.id.localeCompare(b.chunk.id))
         .slice(0, topK);
     } catch {
       // info 向量索引不可用时回退到全表扫描
@@ -199,7 +199,9 @@ class KnowledgeSearchServiceClass implements ILifecycle {
           // info 向量解析失败，跳过
         }
       }
-      return scored.sort((a, b) => b.similarity - a.similarity).slice(0, topK);
+      return scored
+        .sort((a, b) => b.similarity - a.similarity || a.chunk.id.localeCompare(b.chunk.id))
+        .slice(0, topK);
     }
   }
 
@@ -257,7 +259,9 @@ class KnowledgeSearchServiceClass implements ILifecycle {
       }
     }
 
-    return scored.sort((a, b) => b.keywordScore - a.keywordScore).slice(0, topK);
+    return scored
+      .sort((a, b) => b.keywordScore - a.keywordScore || a.chunk.id.localeCompare(b.chunk.id))
+      .slice(0, topK);
   }
 
   // info 混合搜索：KnowledgeIndexStore hybrid 模式 + RRF 合并

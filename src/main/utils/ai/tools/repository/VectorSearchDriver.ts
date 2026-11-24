@@ -81,7 +81,7 @@ export class SqliteVecDriver implements VectorSearchDriver {
       WHERE st.target_type = '${KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE}' AND st.kind = 'body'
       ${materialId ? 'AND su.material_id = ?' : ''}
       AND dist IS NOT NULL
-      ORDER BY dist
+      ORDER BY dist ASC, su.unit_id ASC
       LIMIT ?
     `;
 
@@ -185,7 +185,9 @@ export class JsCosineDriver implements VectorSearchDriver {
       scored.push({ unitId: row.unit_id, score: similarity });
     }
 
-    return scored.sort((a, b) => b.score - a.score).slice(0, topK);
+    return scored
+      .sort((a, b) => b.score - a.score || a.unitId.localeCompare(b.unitId))
+      .slice(0, topK);
   }
 
   insert(embeddingTextHash: string, vector: Float32Array): void {
