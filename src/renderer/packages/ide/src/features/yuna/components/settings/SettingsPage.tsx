@@ -5,6 +5,16 @@ import { ALL_SETTINGS_NAV_IDS, hasSettingsNavOwnTitle, resolveSettingsNavRequest
 import type { EcosystemTabId } from './ecosystem/EcosystemPanel';
 import { useI18n } from '../../i18n';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
+import { SettingsDomainsProvider } from './settingsDomains';
+import {
+	AgentsPanelHost,
+	ExternalCallsPanelHost,
+	GeneralPanelHost,
+	ModelsPanelHost,
+	SearchPanelHost,
+	ToolsPanelHost,
+} from './settingsPanelHosts';
+import { EcosystemPanelHost, MarketPanelHost } from './settingsAggregateHosts';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
 // info 兼容导出：历史调用方从本文件导入 SettingsNavId / ALL_SETTINGS_NAV_IDS / SettingsPageProps
@@ -13,16 +23,6 @@ export { ALL_SETTINGS_NAV_IDS } from '../../types/settingsNav';
 
 const KnowledgeSettingsPanel = lazy(() =>
 	import('./knowledge/KnowledgeSettingsPanel').then((m) => ({ default: m.KnowledgeSettingsPanel })),
-);
-const EcosystemPanel = lazy(() => import('./ecosystem/EcosystemPanel').then((m) => ({ default: m.EcosystemPanel })));
-const EcosystemSkillsTab = lazy(() =>
-	import('./ecosystem/EcosystemSkillsTab').then((m) => ({ default: m.EcosystemSkillsTab })),
-);
-const SettingsMcpPanel = lazy(() => import('./SettingsMcpPanel').then((m) => ({ default: m.SettingsMcpPanel })));
-const SettingsPluginsPanel = lazy(() => import('./SettingsPluginsPanel').then((m) => ({ default: m.SettingsPluginsPanel })));
-const MarketPanel = lazy(() => import('./market/MarketPanel').then((m) => ({ default: m.MarketPanel })));
-const SettingsAgentPanel = lazy(() =>
-	import('./SettingsAgentPanel').then((m) => ({ default: m.SettingsAgentPanel })),
 );
 const SettingsDiagnosticsPanel = lazy(() =>
 	import('./SettingsDiagnosticsPanel').then((m) => ({ default: m.SettingsDiagnosticsPanel })),
@@ -41,24 +41,6 @@ const SettingsSessionTransferPanel = lazy(() =>
 const SettingsPhase7Panel = lazy(() =>
 	import('./SettingsPhase7Panel').then((m) => ({ default: m.SettingsPhase7Panel })),
 );
-const GeneralSettingsPanel = lazy(() =>
-	import('./general/GeneralSettingsPanel').then((m) => ({ default: m.GeneralSettingsPanel })),
-);
-const SettingsExternalCallsPanel = lazy(() =>
-	import('./external/SettingsExternalCallsPanel').then((m) => ({ default: m.SettingsExternalCallsPanel })),
-);
-const ModelsSettingsPanel = lazy(() =>
-	import('./models/ModelsSettingsPanel').then((m) => ({ default: m.ModelsSettingsPanel })),
-);
-const AgentsSettingsPanel = lazy(() =>
-	import('./agents/AgentsSettingsPanel').then((m) => ({ default: m.AgentsSettingsPanel })),
-);
-const SearchSettingsPanel = lazy(() =>
-	import('./search/SearchSettingsPanel').then((m) => ({ default: m.SearchSettingsPanel })),
-);
-const ToolsSettingsPanel = lazy(() =>
-	import('./tools/ToolsSettingsPanel').then((m) => ({ default: m.ToolsSettingsPanel })),
-);
 const PetSettingsPanel = lazy(() =>
 	import('./pet/PetSettingsPanel').then((m) => ({ default: m.PetSettingsPanel })),
 );
@@ -66,13 +48,7 @@ const PersonaSettingsPanel = lazy(() =>
 	import('./persona/PersonaSettingsPanel').then((m) => ({ default: m.PersonaSettingsPanel })),
 );
 
-// info 各导航面板按 props 浅比较隔离：无关设置域（MCP 状态、外观等）变化不重渲染当前面板
-const MemoGeneralSettingsPanel = memo(GeneralSettingsPanel);
-const MemoExternalCallsPanel = memo(SettingsExternalCallsPanel);
-const MemoModelsSettingsPanel = memo(ModelsSettingsPanel);
-const MemoAgentsSettingsPanel = memo(AgentsSettingsPanel);
-const MemoSearchSettingsPanel = memo(SearchSettingsPanel);
-const MemoToolsSettingsPanel = memo(ToolsSettingsPanel);
+// info 无设置域依赖的静态面板：壳层变化即可满足刷新
 const MemoPetSettingsPanel = memo(PetSettingsPanel);
 const MemoPersonaSettingsPanel = memo(PersonaSettingsPanel);
 const MemoKnowledgeSettingsPanel = memo(KnowledgeSettingsPanel);
@@ -81,8 +57,6 @@ const MemoLocalModelsPanel = memo(LocalModelsPanel);
 const MemoDiagnosticsPanel = memo(SettingsDiagnosticsPanel);
 const MemoSessionTransferPanel = memo(SettingsSessionTransferPanel);
 const MemoPhase7Panel = memo(SettingsPhase7Panel);
-const MemoMarketPanel = memo(MarketPanel);
-const MemoEcosystemPanel = memo(EcosystemPanel);
 
 /** 将旧导航解析出的 tab 映射为生态页 tab（旧能力源深链落到来源视图） */
 function toEcosystemTab(tab: SettingsNavTabId | undefined): EcosystemTabId | null {
@@ -349,73 +323,47 @@ function navIcon(id: SettingsNavId) {
 	}
 }
 
-export const SettingsPage = memo(function SettingsPage({
-	onClose,
-	initialNav,
-	defaultModel,
-	modelProviders,
-	modelEntries,
-	providerIdentity,
-	providerIdentityOverrides,
-	providerProxyOverrides,
-	globalProxy,
-	downloadProxy,
-	providerPolicies,
-	onChangeGlobalProxy,
-	onChangeDownloadProxy,
-	onChangeProviderPolicies,
-	onChangeModelProviders,
-	onChangeModelEntries,
-	onChangeProviderIdentity,
-	onChangeProviderIdentityOverride,
-	onChangeProviderProxyOverride,
-	onPickDefaultModel,
-	agentCustomization,
-	onChangeAgentCustomization,
-	teamSettings,
-	onChangeTeamSettings,
-	roleModelSettings,
-	onChangeRoleModelSettings,
-	capabilitySettings,
-	onChangeCapabilitySettings,
-	startupWindowPreference,
-	onChangeStartupWindowPreference,
-	botIntegrations,
-	onChangeBotIntegrations,
-	onOpenSkillCreator,
-	onOpenWorkspaceSkillFile,
-	onDeleteWorkspaceSkillDisk,
-	onRefreshDiskSkills,
-	onRefreshGlobalSkills,
-	editorSettings,
-	onChangeEditorSettings,
-	onPersistLanguage,
-	mcpServers,
-	onChangeMcpServers,
-	mcpStatuses,
-	onRefreshMcpStatuses,
-	onStartMcpServer,
-	onStopMcpServer,
-	onRestartMcpServer,
-	inheritedMcpServers,
-	inheritedMcpStatuses,
-	inheritedMcpOverrides,
-	onToggleInheritedMcpServer,
-	onRefreshInheritedMcpStatuses,
-	onRefreshInheritedMcpServers,
-	shell,
-	workspaceOpen,
-	colorMode,
-	onChangeColorMode,
-	effectiveColorScheme,
-	appearanceSettings,
-	onChangeAppearanceSettings,
-	showTransientToast,
-	threadId,
-	threadTitle,
-	workspaceRoot,
-}: SettingsPageProps) {
-	const { t, locale, setLocale } = useI18n();
+export const SettingsPage = memo(function SettingsPage(props: SettingsPageProps) {
+	// info 关闭回调经 ref 读取最新实现，壳层内容仅在结构性 props 变化时重渲染
+	const onCloseRef = useRef(props.onClose);
+	onCloseRef.current = props.onClose;
+	const handleClose = useCallback(() => onCloseRef.current(), []);
+	return (
+		<SettingsDomainsProvider value={props}>
+			<SettingsPageContent
+				onClose={handleClose}
+				initialNav={props.initialNav}
+				threadId={props.threadId}
+				threadTitle={props.threadTitle}
+				workspaceRoot={props.workspaceRoot}
+				shell={props.shell}
+				workspaceOpen={props.workspaceOpen}
+			/>
+		</SettingsDomainsProvider>
+	);
+});
+
+/** 设置页壳层入参：仅结构/会话相关，设置域值由小 context 下发 */
+interface SettingsPageContentProps {
+	/** 关闭设置页 */
+	onClose: () => void;
+	/** 外部导航请求 */
+	initialNav: SettingsPageProps['initialNav'];
+	/** 当前会话 id */
+	threadId?: string | null;
+	/** 当前会话标题 */
+	threadTitle?: string | null;
+	/** 当前工作区根路径 */
+	workspaceRoot?: string | null;
+	/** 渲染进程 shell */
+	shell: SettingsPageProps['shell'];
+	/** 工作区是否打开 */
+	workspaceOpen: boolean;
+}
+
+const SettingsPageContent = memo(function SettingsPageContent(props: SettingsPageContentProps) {
+	const { onClose, initialNav, threadId, threadTitle, workspaceRoot, shell, workspaceOpen } = props;
+	const { t } = useI18n();
 	const navItems = useMemo(() => navItemsForT(t), [t]);
 	// info 旧导航 id 经重定向映射解析为一级导航 + 聚合面板初始 tab
 	const resolvedInitial = useMemo(() => resolveSettingsNavRequest(initialNav), [initialNav]);
@@ -495,103 +443,6 @@ export const SettingsPage = memo(function SettingsPage({
 		});
 	}, []);
 
-	/** 生态页技能 tab 渲染器（引用稳定，隔离无关设置域变化） */
-	const renderEcosystemSkills = useCallback(
-		() => (
-			<EcosystemSkillsTab
-				value={agentCustomization}
-				onChange={onChangeAgentCustomization}
-				workspaceOpen={workspaceOpen}
-				{...(onOpenSkillCreator ? { onOpenSkillCreator } : {})}
-				{...(onOpenWorkspaceSkillFile ? { onOpenWorkspaceSkillFile } : {})}
-				{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
-				{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
-				{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
-			/>
-		),
-		[
-			agentCustomization,
-			onChangeAgentCustomization,
-			workspaceOpen,
-			onOpenSkillCreator,
-			onOpenWorkspaceSkillFile,
-			onDeleteWorkspaceSkillDisk,
-			onRefreshDiskSkills,
-			onRefreshGlobalSkills,
-		],
-	);
-
-	/** 生态页插件 tab 渲染器 */
-	const renderEcosystemPlugins = useCallback(
-		() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />,
-		[shell, workspaceOpen],
-	);
-
-	/** 生态页 MCP tab 渲染器 */
-	const renderEcosystemMcp = useCallback(
-		() => (
-			<SettingsMcpPanel
-				servers={mcpServers}
-				statuses={mcpStatuses}
-				onChangeServers={onChangeMcpServers}
-				onRefreshStatuses={onRefreshMcpStatuses}
-				onStartServer={onStartMcpServer}
-				onStopServer={onStopMcpServer}
-				onRestartServer={onRestartMcpServer}
-				inheritedServers={inheritedMcpServers}
-				inheritedStatuses={inheritedMcpStatuses}
-				inheritedOverrides={inheritedMcpOverrides}
-				onToggleInheritedServer={onToggleInheritedMcpServer}
-				onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
-				onRefreshInheritedServers={onRefreshInheritedMcpServers}
-				shell={shell}
-			/>
-		),
-		[
-			mcpServers,
-			mcpStatuses,
-			onChangeMcpServers,
-			onRefreshMcpStatuses,
-			onStartMcpServer,
-			onStopMcpServer,
-			onRestartMcpServer,
-			inheritedMcpServers,
-			inheritedMcpStatuses,
-			inheritedMcpOverrides,
-			onToggleInheritedMcpServer,
-			onRefreshInheritedMcpStatuses,
-			onRefreshInheritedMcpServers,
-			shell,
-		],
-	);
-
-	/** 生态页规则 tab 渲染器 */
-	const renderEcosystemRules = useCallback(
-		() => (
-			<SettingsAgentPanel
-				value={agentCustomization}
-				onChange={onChangeAgentCustomization}
-				locale={locale}
-				workspaceOpen={workspaceOpen}
-			/>
-		),
-		[agentCustomization, onChangeAgentCustomization, locale, workspaceOpen],
-	);
-
-	/** 市场页继承技能 slug 列表（引用稳定，避免市场面板重渲染） */
-	const marketInheritedSkillSlugs = useMemo(
-		() =>
-			(agentCustomization.skills ?? [])
-				.filter((s) => s.id.startsWith('global-skill-') || s.id.startsWith('plugin-skill-'))
-				.map((s) => s.slug)
-				.filter((slug) => slug.length > 0),
-		[agentCustomization.skills],
-	);
-
-	/** 市场页本地规则/命令列表（引用稳定） */
-	const marketLocalRules = useMemo(() => agentCustomization.rules ?? [], [agentCustomization.rules]);
-	const marketLocalCommands = useMemo(() => agentCustomization.commands ?? [], [agentCustomization.commands]);
-
 	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
 	// info base 注册保证子弹层 effect 先执行时也排在设置页之上
 	useSettingsOverlayEscape(true, onClose, { base: true });
@@ -669,34 +520,9 @@ export const SettingsPage = memo(function SettingsPage({
 							</div>
 
 							{nav === 'general' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoGeneralSettingsPanel
-										initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
-										shell={shell}
-										locale={locale}
-										setLocale={setLocale}
-										onPersistLanguage={onPersistLanguage}
-										startupWindowPreference={startupWindowPreference}
-										onChangeStartupWindowPreference={onChangeStartupWindowPreference}
-										providerIdentity={providerIdentity}
-										onChangeProviderIdentity={onChangeProviderIdentity}
-										globalProxy={globalProxy}
-										onChangeGlobalProxy={onChangeGlobalProxy}
-										downloadProxy={downloadProxy}
-										onChangeDownloadProxy={onChangeDownloadProxy}
-										roleModelSettings={roleModelSettings}
-										onChangeRoleModelSettings={onChangeRoleModelSettings}
-										modelEntries={modelEntries}
-										modelProviders={modelProviders}
-										colorMode={colorMode}
-										onChangeColorMode={onChangeColorMode}
-										effectiveColorScheme={effectiveColorScheme}
-										appearanceSettings={appearanceSettings}
-										onChangeAppearanceSettings={onChangeAppearanceSettings}
-										editorSettings={editorSettings}
-										onChangeEditorSettings={onChangeEditorSettings}
-									/>
-								</Suspense>
+								<GeneralPanelHost
+									initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
+								/>
 							) : null}
 
 							{nav === 'knowledge' ? (
@@ -706,51 +532,21 @@ export const SettingsPage = memo(function SettingsPage({
 							) : null}
 
 							{nav === 'models' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoModelsSettingsPanel
-										initialTab={
-											initialTab === 'models' || initialTab === 'modelPricing' || initialTab === 'plan'
-												? initialTab
-												: undefined
-										}
-										shell={shell}
-										threadId={threadId}
-										locale={locale}
-										defaultModel={defaultModel}
-										modelProviders={modelProviders}
-										modelEntries={modelEntries}
-										providerIdentity={providerIdentity}
-										providerIdentityOverrides={providerIdentityOverrides}
-										providerProxyOverrides={providerProxyOverrides}
-										providerPolicies={providerPolicies}
-										onChangeProviderPolicies={onChangeProviderPolicies}
-										onChangeModelProviders={onChangeModelProviders}
-										onChangeModelEntries={onChangeModelEntries}
-										onPickDefaultModel={onPickDefaultModel}
-										onChangeProviderIdentityOverride={onChangeProviderIdentityOverride}
-										onChangeProviderProxyOverride={onChangeProviderProxyOverride}
-										showTransientToast={showTransientToast}
-									/>
-								</Suspense>
+								<ModelsPanelHost
+									initialTab={
+										initialTab === 'models' || initialTab === 'modelPricing' || initialTab === 'plan'
+											? initialTab
+											: undefined
+									}
+									threadId={threadId}
+								/>
 							) : null}
 
 							{nav === 'agents' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoAgentsSettingsPanel
-										initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
-										shell={shell}
-										workspaceOpen={workspaceOpen}
-										agentCustomization={agentCustomization}
-										onChangeAgentCustomization={onChangeAgentCustomization}
-										teamSettings={teamSettings}
-										onChangeTeamSettings={onChangeTeamSettings}
-										botIntegrations={botIntegrations}
-										onChangeBotIntegrations={onChangeBotIntegrations}
-										modelEntries={modelEntries}
-										modelProviders={modelProviders}
-										threadId={threadId ?? undefined}
-									/>
-								</Suspense>
+								<AgentsPanelHost
+									initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
+									threadId={threadId ?? undefined}
+								/>
 							) : null}
 
 							{nav === 'scheduler' ? (
@@ -760,73 +556,37 @@ export const SettingsPage = memo(function SettingsPage({
 							) : null}
 
 							{nav === 'search' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoSearchSettingsPanel
-										initialTab={initialTab === 'search' || initialTab === 'browser' || initialTab === 'indexing' ? initialTab : undefined}
-										shell={shell}
-										workspaceOpen={workspaceOpen}
-										agentCustomization={agentCustomization}
-										onChangeAgentCustomization={onChangeAgentCustomization}
-									/>
-								</Suspense>
+								<SearchPanelHost
+									initialTab={initialTab === 'search' || initialTab === 'browser' || initialTab === 'indexing' ? initialTab : undefined}
+								/>
 							) : null}
 
-						{nav === 'marketplace' ? (
-							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<MemoMarketPanel
+							{nav === 'marketplace' ? (
+								<MarketPanelHost
 									shell={shell}
 									workspaceOpen={workspaceOpen}
-									mcpServers={mcpServers}
-									inheritedMcpServers={inheritedMcpServers}
-									onChangeMcpServers={onChangeMcpServers}
-									onRefreshMcpStatuses={onRefreshMcpStatuses}
-									onRefreshInheritedMcpStatuses={onRefreshInheritedMcpStatuses}
-									onRefreshInheritedMcpServers={onRefreshInheritedMcpServers}
-									inheritedSkillSlugs={marketInheritedSkillSlugs}
-									onRefreshDiskSkills={onRefreshDiskSkills}
-									onRefreshGlobalSkills={onRefreshGlobalSkills}
 									onManage={handleMarketManage}
-									localRules={marketLocalRules}
-									localCommands={marketLocalCommands}
 								/>
-							</Suspense>
-						) : null}
+							) : null}
 
 							{nav === 'ecosystem' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoEcosystemPanel
-										value={agentCustomization}
-										onChange={onChangeAgentCustomization}
-										initialTab={ecosystemTab ?? undefined}
-										renderSkills={renderEcosystemSkills}
-										renderPlugins={renderEcosystemPlugins}
-										renderMcp={renderEcosystemMcp}
-										renderRules={renderEcosystemRules}
-									/>
-								</Suspense>
+								<EcosystemPanelHost
+									initialTab={ecosystemTab ?? undefined}
+									shell={shell}
+									workspaceOpen={workspaceOpen}
+								/>
 							) : null}
 
-							{nav === 'externalCalls' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoExternalCallsPanel
-										value={capabilitySettings}
-										onChange={onChangeCapabilitySettings}
-										shell={shell}
-									/>
-								</Suspense>
-							) : null}
+							{nav === 'externalCalls' ? <ExternalCallsPanelHost /> : null}
 
 							{nav === 'tools' ? (
-								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<MemoToolsSettingsPanel
-										initialTab={
-											initialTab === 'codeCli' || initialTab === 'languageServers'
-												? initialTab
-												: undefined
-										}
-										shell={shell}
-									/>
-								</Suspense>
+								<ToolsPanelHost
+									initialTab={
+										initialTab === 'codeCli' || initialTab === 'languageServers'
+											? initialTab
+											: undefined
+									}
+								/>
 							) : null}
 
 							{nav === 'localModels' ? (
