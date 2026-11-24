@@ -7,6 +7,12 @@ import { createSessionEntryLoader } from './sessionMigrationCore';
 import { parseHeaderLineSafe } from './sessionJsonlCore';
 import { warnDamagedSessionHeader } from './sessionPersistenceWarnCore';
 import { entryToStoreMessage, type SessionStoreMessage } from './sessionStoreCore';
+import {
+  resolveViewBreakIndexHint,
+  VIEW_BREAKING_MARKERS,
+  VIEW_BREAKING_SCAN_OVERLAP,
+  type ViewBreakIndexHint,
+} from './sessionViewBreakIndex';
 
 // info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 消费版本号；坏行容忍）
 export async function visitEntriesFromFileStream(
@@ -168,18 +174,18 @@ function resolvePageStart(
   return Math.min(cursor.index, messages.length);
 }
 
-// info 视图破坏类 kind 的原始值标记（早停后仅做字节级扫描，不解析 JSON）
-const VIEW_BREAKING_MARKERS: readonly string[] = [
-  '"compaction"',
-  '"branch_summary"',
-  '"reset_boundary"',
-  '"budget_trim"',
-  '"model_usage"',
-];
+// info 早停标记扫描调用计数（诊断/测试用：索引命中时不应自增）
+let pageMarkerScanCount = 0;
 
-// info 标记扫描重叠长度（覆盖跨 chunk 断裂的标记）
-const VIEW_BREAKING_SCAN_OVERLAP =
-  VIEW_BREAKING_MARKERS.reduce((max, marker) => Math.max(max, marker.length), 0) - 1;
+// info 读取早停标记扫描调用计数
+export function readSessionPageMarkerScanCount(): number {
+  return pageMarkerScanCount;
+}
+
+// info 重置早停标记扫描调用计数（测试/诊断用）
+export function resetSessionPageMarkerScanCount(): void {
+  pageMarkerScanCount = 0;
+}
 
 // info 可线性早停的条目 kind（其余 kind 一律降级整文件解析，防未来视图语义漂移）
 const LINEAR_SAFE_ENTRY_KINDS: ReadonlySet<string> = new Set<string>([
@@ -206,10 +212,11 @@ interface EarlyStopPageScan {
  * 流式早停收集本页消息。
  *
  * 边读边投影：线性追加且无压缩/分叉/重置/裁剪等视图破坏条目时，
- * 物化消息覆盖本页范围即停止 JSON 解析，剩余字节只做标记扫描；
- * 父链异常或尾段命中视图破坏标记返回 null，由调用方降级整文件解析。
+ * 物化消息覆盖本页范围即停止 JSON 解析；索引提示可用时据其最大破坏偏移判定，无需扫描剩余字节；
+ * 索引缺失时回退标记扫描；父链异常、尾段命中破坏标记或页尾之后仍有破坏条目返回 null，
+ * 由调用方降级整文件解析。
  *
- * @param input 会话文件、本页条数、游标
+ * @param input 会话文件、本页条数、游标、索引提示
  * @returns 早停/完整扫描结果；需降级时返回 null
  */
 function collectSessionPageEarlyStop(input: {
@@ -219,8 +226,10 @@ function collectSessionPageEarlyStop(input: {
   limit: number;
   // info 分页游标
   cursor?: { id: string; index: number };
+  // info 视图破坏索引提示（缺省时沿用标记扫描）
+  hint: ViewBreakIndexHint | null;
 }): Promise<EarlyStopPageScan | null> {
-  const { file, limit, cursor } = input;
+  const { file, limit, cursor, hint } = input;
   // info 下标游标至少为 1（0 无法用消息下标锚定），直接降级
   if (cursor && cursor.index <= 0) {
     return Promise.resolve(null);
@@ -240,6 +249,8 @@ function collectSessionPageEarlyStop(input: {
     let scanning = false;
     // info 标记扫描跨 chunk 重叠缓存
     let scanTail = '';
+    // info 已消耗的字节数（与索引行偏移同口径）
+    let consumedBytes = 0;
     // info 是否已结算（防止 destroy 后回调重入）
     let settled = false;
 
@@ -259,6 +270,7 @@ function collectSessionPageEarlyStop(input: {
 
     // info 剩余字节标记扫描（命中视图破坏标记即降级）
     const scanChunk = (text: string): void => {
+      pageMarkerScanCount += 1;
       const combined = scanTail + text;
       if (VIEW_BREAKING_MARKERS.some((marker) => combined.includes(marker))) {
         stream.destroy();
@@ -301,7 +313,9 @@ function collectSessionPageEarlyStop(input: {
     };
 
     // info 处理整行（首行 header 消费版本号；坏行静默容忍）
-    const handleLine = (line: string): void => {
+    const handleLine = (line: string, hasNewline: boolean): void => {
+      // info 累计已消耗字节（换行符单独计 1 字节，与索引偏移算法一致）
+      consumedBytes += Buffer.byteLength(line, 'utf-8') + (hasNewline ? 1 : 0);
       const current = lineIndex;
       lineIndex += 1;
       if (!line.trim()) return;
@@ -327,6 +341,16 @@ function collectSessionPageEarlyStop(input: {
         return;
       }
       if (!scanning && pageEndEnough()) {
+        // info 索引可用：据页尾之后是否仍有破坏条目决定早停或降级，无需扫描剩余字节
+        if (hint) {
+          if (hint.maxOffset >= consumedBytes) {
+            stream.destroy();
+            finish(null);
+            return;
+          }
+          finish({ messages, complete: false });
+          return;
+        }
         scanning = true;
       }
     };
@@ -343,7 +367,7 @@ function collectSessionPageEarlyStop(input: {
       while (newlineIndex >= 0) {
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
-        handleLine(line);
+        handleLine(line, true);
         if (settled) return;
         if (scanning) {
           // info 已满足本页范围：剩余缓冲转入标记扫描
@@ -361,7 +385,7 @@ function collectSessionPageEarlyStop(input: {
       if (!scanning && buffer.length > 0) {
         const tail = buffer;
         buffer = '';
-        handleLine(tail);
+        handleLine(tail, false);
         if (settled) return;
       }
       finish({ messages, complete: !scanning });
@@ -401,8 +425,9 @@ export async function loadSessionMessagesReadOnly(file: string): Promise<Session
 /**
  * 按游标分页加载会话消息
  *
- * 线性追加且无视图破坏条目时早停：物化到本页范围即停止 JSON 解析，
- * 剩余字节仅做标记扫描；命中压缩/分叉/重置/裁剪或父链异常时降级整文件解析。
+ * 线性追加且无视图破坏条目时早停：物化到本页范围即停止 JSON 解析；
+ * 视图破坏位置索引命中时直接据页尾之后的破坏条目判定早停/降级，不再扫描剩余字节；
+ * 索引缺失/损坏/过期时回退标记扫描；命中压缩/分叉/重置/裁剪或父链异常时降级整文件解析。
  * 游标记录上一页末尾消息 id 与下标，正常追加场景下继续取页不会重复或漏项。
  *
  * @param file 会话文件
@@ -415,12 +440,26 @@ export async function loadSessionMessagesPage(
 ): Promise<SessionMessagePage> {
   const limit = resolvePageLimit(options.limit);
   const cursor = options.cursor ? decodeSessionMessageCursor(options.cursor) : undefined;
+  // info 解析视图破坏索引提示（缺失/损坏/过期回退标记扫描）
+  const hint = await resolveViewBreakIndexHint(file);
   let scan: EarlyStopPageScan | null = null;
   try {
-    scan = await collectSessionPageEarlyStop({ file, limit, ...(cursor ? { cursor } : {}) });
+    scan = await collectSessionPageEarlyStop({
+      file,
+      limit,
+      hint,
+      ...(cursor ? { cursor } : {}),
+    });
   } catch {
     // info 文件不可读：视为空会话
     return { messages: [], nextCursor: null, hasMore: false };
+  }
+  // info 早停依赖索引快照：读取期间文件被并发写入时丢弃早停结果，降级整文件解析
+  if (scan && !scan.complete && hint) {
+    const fresh = await fs.promises.stat(file).catch(() => null);
+    if (!fresh || fresh.size !== hint.size || fresh.mtimeMs !== hint.updatedAt) {
+      scan = null;
+    }
   }
   if (scan) {
     // info 早停前缀按游标下标定位；完整读取按 id 优先/下标兜底定位
