@@ -136,6 +136,18 @@ interface LspDaemonStarting {
 	promise: Promise<LspDaemonEntry | null>;
 }
 
+/** 守护器运行期统计（soak/观测用） */
+export interface LspDaemonStats {
+	/** 已建立条目数 */
+	entries: number;
+	/** 启动中任务数 */
+	starting: number;
+	/** 活跃心跳定时器数 */
+	keepAliveTimers: number;
+	/** 空闲巡检定时器是否运行 */
+	sweepRunning: boolean;
+}
+
 /** 会话守护器构造参数 */
 export interface LspSessionDaemonOptions {
 	/** 会话构造器 */
@@ -330,11 +342,16 @@ export class LspSessionDaemon {
 		}
 	}
 
-	/** 回收空闲超过阈值的条目，返回回收数量 */
+	/** 回收空闲超过阈值或已崩溃且无引用的条目，返回回收数量 */
 	async sweep(now = this.now()): Promise<number> {
 		const targets: Array<{ id: string; entry: LspDaemonEntry }> = [];
 		for (const [id, entry] of this.entries) {
 			if (entry.refs > 0) {
+				continue;
+			}
+			// info 空闲会话已崩溃时立即剔除，避免心跳定时器空转到 TTL
+			if (!entry.handle.isRunning()) {
+				targets.push({ id, entry });
 				continue;
 			}
 			if (now - entry.lastUsedAt < this.idleTtlMs) {
@@ -349,6 +366,22 @@ export class LspSessionDaemon {
 			this.stopSweepTimer();
 		}
 		return targets.length;
+	}
+
+	/** 读取守护器运行期统计（soak/观测用） */
+	getStats(): LspDaemonStats {
+		let keepAliveTimers = 0;
+		for (const entry of this.entries.values()) {
+			if (entry.keepAliveTimer) {
+				keepAliveTimers += 1;
+			}
+		}
+		return {
+			entries: this.entries.size,
+			starting: this.starting.size,
+			keepAliveTimers,
+			sweepRunning: this.sweepTimer !== null,
+		};
 	}
 
 	/** 强制释放指定根下的全部条目（重启或关闭工作区硬停时使用） */
