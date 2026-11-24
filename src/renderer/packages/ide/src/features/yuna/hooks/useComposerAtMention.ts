@@ -16,7 +16,7 @@ import {
 	useKnowledgeBaseList,
 	useKnowledgeItemSearch,
 } from '../apis/knowledgeBase';
-import type { WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
+import type { WorkspaceFileSearchResult } from '../hooks/useWorkspaceManager';
 import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import {
@@ -68,7 +68,7 @@ export function useComposerAtMention(
 		currentThreadTitle: string;
 		workspaceOpen: boolean;
 		/** 按需搜索工作区文件（IPC，主进程侧过滤） */
-		searchFiles: (query: string, gitChangedPaths: string[], limit?: number) => Promise<WorkspaceFileSearchItem[]>;
+		searchFiles: (query: string, gitChangedPaths: string[], limit?: number) => Promise<WorkspaceFileSearchResult>;
 		onFileChipPreview: (relPath: string) => void;
 		/** 知识库 chip 删除回调（用于同步 + 菜单选中集合） */
 		onKnowledgeChipRemove?: (kind: 'base' | 'item', id: string) => void;
@@ -247,7 +247,7 @@ export function useComposerAtMention(
 		const timer = window.setTimeout(() => {
 			void (async () => {
 				try {
-					const items = await searchArgsRef.current.searchFiles(
+					const result = await searchArgsRef.current.searchFiles(
 						atQuery,
 						searchArgsRef.current.gitChangedPaths,
 						AT_MENU_FILE_RESULTS_LIMIT
@@ -256,7 +256,7 @@ export function useComposerAtMention(
 						return;
 					}
 					setFileItems(
-						items.map((it) => ({
+						result.items.map((it) => ({
 							id: `ws:${it.path}`,
 							label: it.label,
 							subtitle: it.description,

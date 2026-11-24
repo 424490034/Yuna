@@ -44,13 +44,20 @@ export type WorkspaceFileSearchItem = {
 	descriptionHighlights?: { start: number; end: number }[];
 };
 
+/** 工作区文件搜索结果：条目 + 完整性标记（主/参考项目合并后统一给出） */
+export type WorkspaceFileSearchResult = {
+	items: WorkspaceFileSearchItem[];
+	/** 采样近似：部分候选未参与精确评分，可能遗漏命中；缺省视为精确 */
+	approximate?: boolean;
+};
+
 /** 快速打开搜索回调签名（渲染层 QuickOpenPalette 与主进程 searchFiles 桥接） */
 export type QuickOpenSearchFn = (
 	query: string,
 	gitChangedPaths: string[],
 	limit: number,
 	recentPaths: string[],
-) => Promise<WorkspaceFileSearchItem[]>;
+) => Promise<WorkspaceFileSearchResult>;
 
 /** 最近打开统一条目（目录与工作区文件混排 MRU 序） */
 export type RecentWorkspaceEntry = {
@@ -371,18 +378,21 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 	 * 消费方以 `name • rel` 展示、以带前缀 path 回传 openFile（解析出 rootKey 后路由）。
 	 */
 	const searchFiles = useCallback(
-		async (query: string, gitChangedPaths: string[], limit = 60, recentPaths?: string[]): Promise<WorkspaceFileSearchItem[]> => {
-			if (!shell || !workspace) return [];
+		async (query: string, gitChangedPaths: string[], limit = 60, recentPaths?: string[]): Promise<WorkspaceFileSearchResult> => {
+			if (!shell || !workspace) return { items: [], approximate: false };
 			try {
 				const r = (await shell.invoke('workspace:searchFiles', { query, gitChangedPaths, limit, recentPaths })) as {
 					ok: boolean;
 					items: WorkspaceFileSearchItem[];
+					approximate?: boolean;
 				};
 				const mainItems = r.ok ? r.items : [];
+				// info 旧版主进程缺少该字段：仅显式 true 视为近似，其余一律按精确处理（向后兼容）
+				const mainApproximate = r.ok && r.approximate === true;
 				// info 参考项目搜索：逐根评分（沿用主进程同一通道），前缀化合并；参考根不做 recent 提权（recent 属主项目）
 				const refs = folders.filter((f) => f.kind === 'reference');
 				if (refs.length === 0) {
-					return mainItems;
+					return { items: mainItems, approximate: mainApproximate };
 				}
 				const refResults = await Promise.all(
 					refs.map(async (f) => {
@@ -390,23 +400,30 @@ export function useWorkspaceManager(shell: Shell | undefined) {
 							query,
 							limit: Math.max(10, Math.floor(limit / 3)),
 							rootKey: f.rootKey,
-						})) as { ok: boolean; items: WorkspaceFileSearchItem[] };
+						})) as { ok: boolean; items: WorkspaceFileSearchItem[]; approximate?: boolean };
 						if (!rr?.ok) {
-							return [] as WorkspaceFileSearchItem[];
+							return { items: [] as WorkspaceFileSearchItem[], approximate: false };
 						}
-						return rr.items.map((item) => ({
-							...item,
-							path: `${f.rootKey}::${item.path}`,
-							label: item.label,
-							description: `${f.name} • ${item.path}`,
-							// info 参考条目 description 被拼接项目名前缀，原 description 高亮区间失效，仅保留 label 高亮
-							descriptionHighlights: undefined,
-						}));
+						return {
+							approximate: rr.approximate === true,
+							items: rr.items.map((item) => ({
+								...item,
+								path: `${f.rootKey}::${item.path}`,
+								label: item.label,
+								description: `${f.name} • ${item.path}`,
+								// info 参考条目 description 被拼接项目名前缀，原 description 高亮区间失效，仅保留 label 高亮
+								descriptionHighlights: undefined,
+							})),
+						};
 					}),
 				);
-				return [...mainItems, ...refResults.flat()];
+				// info 多结果组统一聚合为一个完整性标记：任一组近似即整体近似，消费方只提示一次
+				return {
+					items: [...mainItems, ...refResults.flatMap((group) => group.items)],
+					approximate: mainApproximate || refResults.some((group) => group.approximate),
+				};
 			} catch {
-				return [];
+				return { items: [], approximate: false };
 			}
 		},
 		[shell, workspace, folders]

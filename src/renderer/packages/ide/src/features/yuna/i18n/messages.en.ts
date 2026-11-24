@@ -183,6 +183,7 @@ export const messagesEn: Record<string, string> = {
   	'Text search: type a query and press Enter to open the Search view, or pick the action below.',
   'quickOpen.hint.symbolMode':
   	'Type a symbol name to search exported symbols in the workspace; pick a row to jump to the definition line.',
+  'quickOpen.hint.approximate': 'Approximate results: some candidates were not fully scored, so a few files may be missing.',
   'quickOpen.searchDraftLabel': 'Search query (sidebar)',
   'app.newAgent': 'New chat',
   'app.universalTerminal': 'Universal Terminal',

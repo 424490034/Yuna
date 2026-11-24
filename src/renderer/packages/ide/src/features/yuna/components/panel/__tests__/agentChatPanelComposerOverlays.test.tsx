@@ -81,7 +81,7 @@ jest.mock('../../shell/appShellContexts', () => ({
 	}),
 	useAppShellWorkspace: () => ({
 		workspace: null,
-		searchFiles: async () => [],
+		searchFiles: async () => ({ items: [] }),
 	}),
 }));
 // info pretext 依赖 ESM 文本测量包，jsdom 下不需要真实排版
