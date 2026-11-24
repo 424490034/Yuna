@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { encodeHeaderLine } from '../sessionJsonlCore';
 import { runSessionMaintenance, scanSessionStore } from '../sessionMaintenanceHost';
 import { createSessionMaintenanceQueue } from '../sessionMaintenanceQueue';
+import { resolveViewBreakIndexPath } from '../sessionViewBreakIndex';
 
 jest.mock('../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -136,6 +137,18 @@ describe('会话维护', () => {
     expect(result.removed).toEqual(['old-large']);
     const remaining = await fs.readdir(path.join(root, 'ws'));
     expect(remaining).toEqual(['new-small.jsonl']);
+  });
+
+  it('清理会话时同步删除视图破坏索引', async () => {
+    const file = path.join(root, 'ws', 'old-large.jsonl');
+    const indexPath = resolveViewBreakIndexPath(file);
+    await fs.writeFile(indexPath, JSON.stringify({ version: 2, offsets: [] }), 'utf-8');
+
+    const result = await runSessionMaintenance({ root, now, maxSizeBytes: 100, maxAgeMs: 60_000 });
+
+    expect(result.removed).toEqual(['old-large']);
+    await expect(fs.access(file)).rejects.toBeDefined();
+    await expect(fs.access(indexPath)).rejects.toBeDefined();
   });
 
   it('活跃线程一律保留', async () => {

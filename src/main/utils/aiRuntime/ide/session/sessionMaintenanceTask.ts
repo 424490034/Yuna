@@ -3,6 +3,7 @@
 import * as fs from 'node:fs/promises';
 
 import { applySessionStrip, planSessionStripFile } from './sessionStripHost';
+import { removeViewBreakIndex } from './sessionViewBreakIndex';
 
 /** 维护目标（来自磁盘扫描） */
 export interface SessionMaintenanceTarget {
@@ -91,6 +92,8 @@ export async function runSessionMaintenanceTask(
   if (options.removable.includes(target.threadId)) {
     try {
       await fs.rm(target.file, { force: true });
+      // info 会话文件删除后同步清理视图破坏索引，避免残留偏移被后续复用
+      await removeViewBreakIndex(target.file);
       outcome.removed = true;
     } catch (error) {
       // info 删除失败留待下次维护，不影响其余会话

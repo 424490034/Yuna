@@ -73,20 +73,25 @@ export async function visitEntriesFromFileStream(
   });
 }
 
-// info 游标版本号（格式变化时拒绝旧游标）
-const SESSION_MESSAGE_CURSOR_VERSION = 1;
+// info 游标版本号：2 起携带源文件指纹（旧版本游标仍可解码）
+const SESSION_MESSAGE_CURSOR_VERSION = 2;
 
-// info 单页最大条数（异常大 limit 直接截断）
+// info 兼容的游标版本集合（1 为无指纹旧游标）
+const SESSION_MESSAGE_CURSOR_SUPPORTED_VERSIONS: ReadonlySet<number> = new Set<number>([1, 2]);
+
+// info 单页最大消息数（异常大 limit 直接截断）
 const MAX_SESSION_MESSAGE_PAGE = 500;
 
-// info 游标载荷：会话内消息位置（id 为主，index 为压缩收缩后的兜底）
+// info 游标载荷（会话消息位置：id 为消息锚点、index 为压缩视图里的条目序）
 interface SessionMessageCursorPayload {
   // info 游标版本
   v: number;
   // info 上一页最后一条消息 id
   id: string;
-  // info 下一页起始下标
+  // info 上一页结束下标
   index: number;
+  // info 源文件指纹（仅文件分页写入；快照/旧游标缺省）
+  fp?: string;
 }
 
 // info 分页游标非法
@@ -128,28 +133,39 @@ function isValidCursorPayload(value: unknown): value is SessionMessageCursorPayl
   if (typeof value !== 'object' || value === null) {
     return false;
   }
-  const candidate = value as { v?: unknown; id?: unknown; index?: unknown };
+  const candidate = value as { v?: unknown; id?: unknown; index?: unknown; fp?: unknown };
   return (
-    candidate.v === SESSION_MESSAGE_CURSOR_VERSION &&
+    typeof candidate.v === 'number' &&
+    SESSION_MESSAGE_CURSOR_SUPPORTED_VERSIONS.has(candidate.v) &&
     typeof candidate.id === 'string' &&
     typeof candidate.index === 'number' &&
     Number.isInteger(candidate.index) &&
-    candidate.index >= 0
+    candidate.index >= 0 &&
+    (candidate.fp === undefined || typeof candidate.fp === 'string')
   );
 }
 
 // info 编码分页游标（base64url，避免调用方拼接内部位置）
-export function encodeSessionMessageCursor(input: { id: string; index: number }): string {
+export function encodeSessionMessageCursor(input: {
+  id: string;
+  index: number;
+  fingerprint?: string;
+}): string {
   const payload: SessionMessageCursorPayload = {
     v: SESSION_MESSAGE_CURSOR_VERSION,
     id: input.id,
     index: input.index,
+    ...(input.fingerprint ? { fp: input.fingerprint } : {}),
   };
   return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
 }
 
 // info 解码分页游标（格式/版本非法时抛错，避免静默错页）
-export function decodeSessionMessageCursor(raw: string): { id: string; index: number } {
+export function decodeSessionMessageCursor(raw: string): {
+  id: string;
+  index: number;
+  fingerprint?: string;
+} {
   let parsed: unknown;
   try {
     parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf-8'));
@@ -159,7 +175,11 @@ export function decodeSessionMessageCursor(raw: string): { id: string; index: nu
   if (!isValidCursorPayload(parsed)) {
     throw new SessionMessageCursorError('会话消息游标版本或字段非法');
   }
-  return { id: parsed.id, index: parsed.index };
+  return {
+    id: parsed.id,
+    index: parsed.index,
+    ...(parsed.fp ? { fingerprint: parsed.fp } : {}),
+  };
 }
 
 // info 定位本页起始下标：优先按消息 id 精确命中，压缩收缩后按记录下标兜底
@@ -185,6 +205,19 @@ export function readSessionPageMarkerScanCount(): number {
 // info 重置早停标记扫描调用计数（测试/诊断用）
 export function resetSessionPageMarkerScanCount(): void {
   pageMarkerScanCount = 0;
+}
+
+// info 游标指纹失配回退计数（诊断/测试用：源压缩/截断后旧游标应回退全量扫描）
+let pageStaleCursorCount = 0;
+
+// info 读取游标指纹失配回退计数
+export function readSessionPageStaleCursorCount(): number {
+  return pageStaleCursorCount;
+}
+
+// info 重置游标指纹失配回退计数（测试/诊断用）
+export function resetSessionPageStaleCursorCount(): void {
+  pageStaleCursorCount = 0;
 }
 
 // info 可线性早停的条目 kind（其余 kind 一律降级整文件解析，防未来视图语义漂移）
@@ -228,8 +261,14 @@ function collectSessionPageEarlyStop(input: {
   cursor?: { id: string; index: number };
   // info 视图破坏索引提示（缺省时沿用标记扫描）
   hint: ViewBreakIndexHint | null;
+  // info 游标指纹与当前源不一致时禁止早停（源已压缩/截断）
+  cursorStale?: boolean;
 }): Promise<EarlyStopPageScan | null> {
-  const { file, limit, cursor, hint } = input;
+  const { file, limit, cursor, hint, cursorStale } = input;
+  // info 旧游标已不可信：直接降级全量扫描并按 id 重新锚定
+  if (cursorStale) {
+    return Promise.resolve(null);
+  }
   // info 下标游标至少为 1（0 无法用消息下标锚定），直接降级
   if (cursor && cursor.index <= 0) {
     return Promise.resolve(null);
@@ -400,13 +439,20 @@ function buildSessionMessagePage(
   messages: readonly SessionStoreMessage[],
   start: number,
   limit: number,
+  fingerprint?: string,
 ): SessionMessagePage {
   const page = messages.slice(start, start + limit);
   const nextIndex = start + page.length;
   const hasMore = nextIndex < messages.length;
   const last = page[page.length - 1];
   const nextCursor =
-    hasMore && last ? encodeSessionMessageCursor({ id: last.id, index: nextIndex }) : null;
+    hasMore && last
+      ? encodeSessionMessageCursor({
+          id: last.id,
+          index: nextIndex,
+          ...(fingerprint ? { fingerprint } : {}),
+        })
+      : null;
   return { messages: page, nextCursor, hasMore };
 }
 
@@ -428,7 +474,8 @@ export async function loadSessionMessagesReadOnly(file: string): Promise<Session
  * 线性追加且无视图破坏条目时早停：物化到本页范围即停止 JSON 解析；
  * 视图破坏位置索引命中时直接据页尾之后的破坏条目判定早停/降级，不再扫描剩余字节；
  * 索引缺失/损坏/过期时回退标记扫描；命中压缩/分叉/重置/裁剪或父链异常时降级整文件解析。
- * 游标记录上一页末尾消息 id 与下标，正常追加场景下继续取页不会重复或漏项。
+ * 游标记录上一页末尾消息 id、下标与源指纹，源文件被压缩/截断后旧游标自动降级全量扫描。
+ * 正常追加场景下继续取页不会重复或漏项。
  *
  * @param file 会话文件
  * @param options 本页条数与游标
@@ -442,6 +489,12 @@ export async function loadSessionMessagesPage(
   const cursor = options.cursor ? decodeSessionMessageCursor(options.cursor) : undefined;
   // info 解析视图破坏索引提示（缺失/损坏/过期回退标记扫描）
   const hint = await resolveViewBreakIndexHint(file);
+  // info 游标内嵌源指纹与当前索引指纹不一致：源已压缩/截断，禁用早停改走全量扫描
+  const cursorStale =
+    cursor?.fingerprint !== undefined && cursor.fingerprint !== hint?.fingerprint;
+  if (cursorStale) {
+    pageStaleCursorCount += 1;
+  }
   let scan: EarlyStopPageScan | null = null;
   try {
     scan = await collectSessionPageEarlyStop({
@@ -449,6 +502,7 @@ export async function loadSessionMessagesPage(
       limit,
       hint,
       ...(cursor ? { cursor } : {}),
+      ...(cursorStale ? { cursorStale } : {}),
     });
   } catch {
     // info 文件不可读：视为空会话
@@ -470,7 +524,7 @@ export async function loadSessionMessagesPage(
       : cursor
         ? cursor.index
         : 0;
-    return buildSessionMessagePage(scan.messages, start, limit);
+    return buildSessionMessagePage(scan.messages, start, limit, hint?.fingerprint);
   }
   // info 降级：整文件流式解析后精确分页（压缩/分叉/重置/裁剪/异常父链）
   const entries: SessionEntry[] = [];
@@ -482,5 +536,5 @@ export async function loadSessionMessagesPage(
   }
   const messages = deriveCurrentView(entries).messages;
   const start = cursor ? resolvePageStart(messages, cursor) : 0;
-  return buildSessionMessagePage(messages, start, limit);
+  return buildSessionMessagePage(messages, start, limit, hint?.fingerprint);
 }

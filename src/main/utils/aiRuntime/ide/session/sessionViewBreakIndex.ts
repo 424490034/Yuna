@@ -1,10 +1,14 @@
 // info 视图破坏条目位置索引：持久化 compaction/branch/reset/budget/model_usage 等条目的行起始字节偏移
 // info 分页早停据索引判断页尾之后是否仍有破坏条目，命中后不再对剩余字节做标记扫描
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 // info 索引落盘 schema 版本（格式变化时拒绝旧索引并重建）
-export const VIEW_BREAK_INDEX_VERSION = 1;
+export const VIEW_BREAK_INDEX_VERSION = 2;
+
+// info 源文件指纹采样字节数（首尾各取一段，兼顾同尺寸同 mtime 的整体重写判定）
+const VIEW_BREAK_INDEX_SAMPLE_BYTES = 4096;
 
 // info 视图破坏类 kind 的原始值标记（与既有早停扫描同源；行内出现即视为破坏条目）
 export const VIEW_BREAKING_MARKERS: readonly string[] = [
@@ -33,6 +37,8 @@ export interface ViewBreakIndexRecord {
   coveredSize: number;
   // info 构建时文件修改时间（毫秒）
   updatedAt: number;
+  // info 源文件指纹（体积 + mtime + 首尾内容采样哈希），用于识别同尺寸同 mtime 的改写
+  fingerprint: string;
   // info 破坏条目行起始字节偏移（升序）
   offsets: number[];
 }
@@ -45,6 +51,8 @@ export interface ViewBreakIndexHint {
   size: number;
   // info 索引覆盖的文件修改时间（用于读取期间并发写校验）
   updatedAt: number;
+  // info 索引对应的源文件指纹（供分页游标校验源是否已压缩/截断）
+  fingerprint: string;
 }
 
 // info 索引诊断计数
@@ -116,6 +124,52 @@ export function scanViewBreakOffsets(buffer: Buffer): {
   return { offsets, coveredSize: lineStart };
 }
 
+// info 计算源文件指纹（体积 + mtime + 首尾采样）
+function computeSourceFingerprint(input: {
+  // info 源文件字节数
+  size: number;
+  // info 源文件修改时间（毫秒）
+  mtimeMs: number;
+  // info 头部采样
+  head: Buffer;
+  // info 尾部采样
+  tail: Buffer;
+}): string {
+  const hash = createHash('sha256');
+  hash.update(`${input.size}:${input.mtimeMs}:`);
+  hash.update(input.head);
+  hash.update(input.tail);
+  return hash.digest('hex');
+}
+
+// info 取缓冲区首尾采样（小文件首尾重叠，仍保证同内容同指纹）
+function sliceBufferSample(buffer: Buffer): { head: Buffer; tail: Buffer } {
+  const length = Math.min(buffer.length, VIEW_BREAK_INDEX_SAMPLE_BYTES);
+  return {
+    head: buffer.subarray(0, length),
+    tail: buffer.subarray(Math.max(0, buffer.length - length)),
+  };
+}
+
+// info 读取文件首尾采样（用于校验落盘指纹是否仍匹配当前内容）
+async function readFileSample(file: string, size: number): Promise<{ head: Buffer; tail: Buffer }> {
+  const handle = await fs.open(file, 'r');
+  try {
+    const length = Math.min(size, VIEW_BREAK_INDEX_SAMPLE_BYTES);
+    const head = Buffer.alloc(length);
+    if (length > 0) {
+      await handle.read(head, 0, length, 0);
+    }
+    const tail = Buffer.alloc(length);
+    if (length > 0) {
+      await handle.read(tail, 0, length, Math.max(0, size - length));
+    }
+    return { head, tail };
+  } finally {
+    await handle.close();
+  }
+}
+
 // info 校验落盘索引结构
 function isValidIndexRecord(value: unknown): value is ViewBreakIndexRecord {
   if (typeof value !== 'object' || value === null) {
@@ -125,6 +179,7 @@ function isValidIndexRecord(value: unknown): value is ViewBreakIndexRecord {
     version?: unknown;
     coveredSize?: unknown;
     updatedAt?: unknown;
+    fingerprint?: unknown;
     offsets?: unknown;
   };
   return (
@@ -133,9 +188,15 @@ function isValidIndexRecord(value: unknown): value is ViewBreakIndexRecord {
     && Number.isInteger(candidate.coveredSize)
     && candidate.coveredSize >= 0
     && typeof candidate.updatedAt === 'number'
+    && typeof candidate.fingerprint === 'string'
+    && candidate.fingerprint.length > 0
     && Array.isArray(candidate.offsets)
     && candidate.offsets.every(
-      (offset) => typeof offset === 'number' && Number.isInteger(offset) && offset >= 0,
+      (offset) =>
+        typeof offset === 'number'
+        && Number.isInteger(offset)
+        && offset >= 0
+        && offset < (candidate.coveredSize as number),
     )
   );
 }
@@ -191,11 +252,18 @@ export async function rebuildViewBreakIndex(file: string): Promise<ViewBreakInde
     if (scanned.coveredSize !== buffer.length) {
       return null;
     }
+    // info 源文件首尾采样，供后续命中校验
+    const sample = sliceBufferSample(buffer);
     // info 待落盘索引
     const record: ViewBreakIndexRecord = {
       version: VIEW_BREAK_INDEX_VERSION,
       coveredSize: scanned.coveredSize,
       updatedAt: before.mtimeMs,
+      fingerprint: computeSourceFingerprint({
+        size: before.size,
+        mtimeMs: before.mtimeMs,
+        ...sample,
+      }),
       offsets: scanned.offsets,
     };
     await persistViewBreakIndex(file, record);
@@ -214,7 +282,7 @@ function resolveMaxOffset(record: ViewBreakIndexRecord): number {
 
 /**
  * 解析当前会话可用的视图破坏索引提示。
- * 索引精确命中（覆盖体积与修改时间一致）直接复用；缺失/损坏/过期则重建扫描；
+ * 索引精确命中（覆盖体积、修改时间与首尾采样指纹一致）直接复用；缺失/损坏/过期则重建扫描；
  * 重建失败（半写尾行/读取失败）返回 null，由调用方回退既有标记扫描。
  *
  * @param file 会话文件路径
@@ -230,18 +298,23 @@ export async function resolveViewBreakIndexHint(file: string): Promise<ViewBreak
     const record = await readViewBreakIndex(file);
     // info 偏移必须落在覆盖范围内，越界索引视为损坏并重建
     const recordMaxOffset = record ? resolveMaxOffset(record) : -1;
-    if (
-      record
-      && recordMaxOffset < record.coveredSize
-      && record.coveredSize === stat.size
-      && record.updatedAt === stat.mtimeMs
-    ) {
-      indexHitCount += 1;
-      return {
-        maxOffset: recordMaxOffset,
-        size: record.coveredSize,
-        updatedAt: record.updatedAt,
-      };
+    if (record && record.coveredSize === stat.size && record.updatedAt === stat.mtimeMs) {
+      // info 同尺寸同 mtime 也可能被整体重写：比对首尾采样指纹后才算命中
+      const sample = await readFileSample(file, stat.size);
+      const fingerprint = computeSourceFingerprint({
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        ...sample,
+      });
+      if (recordMaxOffset < record.coveredSize && record.fingerprint === fingerprint) {
+        indexHitCount += 1;
+        return {
+          maxOffset: recordMaxOffset,
+          size: record.coveredSize,
+          updatedAt: record.updatedAt,
+          fingerprint,
+        };
+      }
     }
     const rebuilt = await rebuildViewBreakIndex(file);
     if (!rebuilt) {
@@ -251,9 +324,24 @@ export async function resolveViewBreakIndexHint(file: string): Promise<ViewBreak
       maxOffset: resolveMaxOffset(rebuilt),
       size: rebuilt.coveredSize,
       updatedAt: rebuilt.updatedAt,
+      fingerprint: rebuilt.fingerprint,
     };
   } catch {
     // info 文件缺失/不可读：交由分页读取统一容错
     return null;
+  }
+}
+
+/**
+ * 删除会话文件对应的视图破坏索引。
+ * 用于会话删除/归档/GC 清理，避免同路径会话重建后命中旧偏移。
+ *
+ * @param file 会话文件路径
+ */
+export async function removeViewBreakIndex(file: string): Promise<void> {
+  try {
+    await fs.rm(resolveViewBreakIndexPath(file), { force: true });
+  } catch {
+    // info 索引缺失或删除失败不阻塞会话删除主流程
   }
 }

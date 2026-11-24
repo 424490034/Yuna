@@ -379,6 +379,8 @@ import {
   loadSessionMessagesPage,
   SessionMessageCursorError,
 } from '../../../aiRuntime/ide/session/sessionLoaderCore';
+// info 会话删除联动清理视图破坏索引，避免同路径会话复用命中旧偏移
+import { removeViewBreakIndex } from '../../../aiRuntime/ide/session/sessionViewBreakIndex';
 // info 分支树等价层（#33）：切分支收集 + LLM 摘要生成（注入回调走 aux 通道）
 import {
   collectEntriesForBranchSummary,
@@ -1644,6 +1646,8 @@ async function removeThreadSessionFiles(threadId: string): Promise<boolean> {
   } catch {
     removed = false;
   }
+  // info 会话文件删除后同步清理视图破坏索引（索引缺失/删除失败不阻塞主流程）
+  await removeViewBreakIndex(file);
   // info 会话文件删除完成后立即回收无引用 blob（写保护窗口内的新内容延迟）
   scheduleSessionBlobCleanup(ctx.root, { force: true });
   return removed;
