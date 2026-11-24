@@ -17,10 +17,10 @@ import '@xterm/xterm/css/xterm.css';
 import {
   applyTerminalOptions,
   applyTerminalTheme,
-  createTerminalInstance,
   type TerminalRenderTheme,
 } from './terminalShared/terminalXtermFactory';
-import { openTerminalLinkInBuiltinBrowser } from './terminalShared/openTerminalLink';
+import { createTerminalWriteBatcher } from './terminalShared/terminalWriteBatcher';
+import { useTerminalXtermInstance } from './terminalWindow/hooks/useTerminalXtermInstance';
 import {
   IconDotsHorizontal,
   IconFolderOpen,
@@ -249,7 +249,7 @@ function TerminalTabView({
     pasteConfirmResolveRef.current = null;
   }, []);
 
-  useXtermTerminal({
+  useTerminalXtermInstance({
     containerRef,
     termRef,
     fitRef,
@@ -526,65 +526,6 @@ function useLatestRef<T>(value: T): LatestRef<T> {
   return ref;
 }
 
-function useXtermTerminal(opts: {
-  containerRef: React.RefObject<HTMLDivElement | null>;
-  termRef: React.MutableRefObject<XTerm | null>;
-  fitRef: React.MutableRefObject<FitAddon | null>;
-  searchAddonRef: React.MutableRefObject<SearchAddon | null>;
-  sessionId: string;
-  shell: ShellBridge;
-  theme: XTermThemeColors;
-  appSettingsRef: React.MutableRefObject<TerminalAppSettings>;
-}): void {
-  const {
-    containerRef,
-    termRef,
-    fitRef,
-    searchAddonRef,
-    sessionId,
-    shell,
-    theme,
-    appSettingsRef,
-  } = opts;
-  // theme 由调用处每次渲染派生新对象，不能直接加入依赖（否则 XTerm 会随渲染反复销毁重建），
-  // 改经 ref 读取建立时最新值，后续主题变化由组件内独立 theme effect 热更新，保持既有运行时语义
-  const themeRef = useLatestRef(theme);
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || !shell?.subscribeTerminalSessionData) {
-      return;
-    }
-    // 统一渲染层装配（与 editor 内部终端共用终端渲染工厂），
-    // 链接点击在 yuna 内置浏览器打开，失败回退外部窗口
-    const instance = createTerminalInstance({
-      container: el,
-      settings: appSettingsRef.current,
-      theme: themeRef.current,
-      openLink: (uri) => {
-        void openTerminalLinkInBuiltinBrowser(uri);
-      },
-    });
-    termRef.current = instance.term;
-    fitRef.current = instance.fit;
-    searchAddonRef.current = instance.searchAddon;
-    return () => {
-      searchAddonRef.current = null;
-      instance.dispose();
-      termRef.current = null;
-      fitRef.current = null;
-    };
-  }, [
-    appSettingsRef,
-    containerRef,
-    fitRef,
-    searchAddonRef,
-    sessionId,
-    shell,
-    termRef,
-    themeRef,
-  ]);
-}
-
 function useTerminalSessionData(opts: {
   termRef: React.MutableRefObject<XTerm | null>;
   seenSeqRef: React.MutableRefObject<number>;
@@ -611,6 +552,13 @@ function useTerminalSessionData(opts: {
     if (!term || !shell?.subscribeTerminalSessionData) {
       return;
     }
+    // 输出合批：回放与实时数据统一入队，同一帧合并一次 write，顺序保持不变
+    const writeBatcher = createTerminalWriteBatcher({
+      write: (data) => {
+        // 终端销毁后不再写出，避免访问已释放实例
+        termRef.current?.write(data);
+      },
+    });
     const loginScriptsState =
       profileRef.current?.loginScripts.map((script) => ({ ...script })) ?? [];
     const subscribeAndReplay = async () => {
@@ -622,7 +570,7 @@ function useTerminalSessionData(opts: {
         }
         seenSeqRef.current = sub.slice.seq;
         if (sub.slice.content) {
-          term.write(sub.slice.content);
+          writeBatcher.enqueue(sub.slice.content);
         }
         if (sub.slice.authPrompt) {
           onAuthPromptRef.current(sessionId, sub.slice.authPrompt);
@@ -644,7 +592,7 @@ function useTerminalSessionData(opts: {
         return;
       }
       seenSeqRef.current = seq || seenSeqRef.current + 1;
-      term.write(data);
+      writeBatcher.enqueue(data);
       void maybeRunLoginScripts(shell, sessionId, data, loginScriptsState);
     });
     const unsubExit =
@@ -657,6 +605,8 @@ function useTerminalSessionData(opts: {
       cancelled = true;
       unsubData?.();
       unsubExit();
+      // 停止合批调度并丢弃挂起输出（终端与 PTY 会话由关闭流程释放）
+      writeBatcher.dispose();
       void shell.invoke('term:sessionUnsubscribe', sessionId).catch(() => {
         /* ignore */
       });
@@ -855,13 +805,18 @@ function useTerminalPaste(opts: {
       }
       void copySelection();
     });
+    // 可视响铃闪烁定时器：卸载时清理，避免面板关闭后残留 timer
+    let bellFlashTimer: number | null = null;
     const bellDisposer = term.onBell(() => {
       if (appSettingsRef.current.bell === 'visual') {
         el.classList.add('ref-uterm-bell-flash');
-        window.setTimeout(
-          () => el.classList.remove('ref-uterm-bell-flash'),
-          160,
-        );
+        if (bellFlashTimer !== null) {
+          window.clearTimeout(bellFlashTimer);
+        }
+        bellFlashTimer = window.setTimeout(() => {
+          bellFlashTimer = null;
+          el.classList.remove('ref-uterm-bell-flash');
+        }, 160);
         return;
       }
       if (appSettingsRef.current.bell === 'audible') {
@@ -912,6 +867,12 @@ function useTerminalPaste(opts: {
       inputDisposer.dispose();
       selectionDisposer.dispose();
       bellDisposer.dispose();
+      // 清理可视响铃闪烁定时器与残留样式
+      if (bellFlashTimer !== null) {
+        window.clearTimeout(bellFlashTimer);
+        bellFlashTimer = null;
+      }
+      el.classList.remove('ref-uterm-bell-flash');
       el.removeEventListener('contextmenu', onContextMenu);
       el.removeEventListener('auxclick', onAuxClick);
       el.removeEventListener('paste', onPasteCapture, true);
