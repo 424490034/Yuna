@@ -163,6 +163,24 @@ describe('快照存储 round-trip', () => {
     expect(names[0]).not.toContain('.tmp-');
   });
 
+  it('盘符根大小写折叠后共享同一快照文件，可按不同大小写加载与删除', async () => {
+    const { store, fs } = makeStore();
+    const snapshot = buildWorkspaceIndexSnapshot({
+      root: 'C:\\Work\\WS\\',
+      options: walkOptions(),
+      entries: ENTRIES,
+      rootMtimeMs: 999,
+      truncated: false,
+      now: 10_000,
+    });
+    expect(await store.save(snapshot)).toBe(true);
+    expect(fs.files.size).toBe(1);
+
+    expect((await store.load({ root: 'c:/work/ws', options: walkOptions(), rootMtimeMs: 999 })).status).toBe('warm');
+    await store.removeRoot('c:\\work\\ws');
+    expect((await store.load({ root: 'C:/Work/WS', options: walkOptions(), rootMtimeMs: 999 })).status).toBe('missing');
+  });
+
   it('同根不同遍历选项互不覆盖', async () => {
     const { store } = makeStore();
     await store.save(makeSnapshot('/ws', walkOptions({ order: 'path' })));

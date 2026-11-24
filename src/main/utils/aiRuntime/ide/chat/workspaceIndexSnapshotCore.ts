@@ -19,8 +19,14 @@ export const DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 /** 深层目录校验不可用时的 warm 年龄上限（毫秒；缩短陈旧窗口） */
 export const DEFAULT_SNAPSHOT_DEEP_UNAVAILABLE_MAX_AGE_MS = 30 * 60 * 1000;
 
-/** 快照记录的深层目录 mtime 采样上限（防大仓把落盘与热加载放大） */
-export const MAX_SNAPSHOT_DIR_MTIMES = 128;
+/** 深层目录 mtime 采样下限（小仓也保留足够覆盖，控制单次 stat 数量） */
+export const MIN_SNAPSHOT_DIR_MTIMES = 64;
+
+/** 深层目录 mtime 采样绝对上限（自适应采样不得超过该值，防大仓把落盘与热加载放大） */
+export const MAX_SNAPSHOT_DIR_MTIMES = 512;
+
+/** 采样规模每增加一层深度追加的采样名额（深层树更易发生关闭期间变更） */
+const DIR_MTIME_DEPTH_BOOST = 16;
 
 /** 快照条目上限（防超大仓库把索引文件写成无界数据） */
 export const MAX_SNAPSHOT_ENTRIES = 80_000;
@@ -148,9 +154,33 @@ export interface EvaluateWarmInput {
   maxAgeMs?: number;
 }
 
-/** 规范化根路径（正斜杠 + 去尾斜杠） */
+/** 判定是否为 Windows 盘符路径（盘符 + 分隔符或盘符结尾；UNC/非 Windows 不命中） */
+export function isWindowsDrivePath(target: string): boolean {
+  return /^[A-Za-z]:($|[\\/])/.test(target);
+}
+
+/**
+ * 规范化根路径（正斜杠 + 去尾斜杠）。
+ * Windows 盘符路径整体折叠大小写，`C:\Foo` 与 `c:\foo` 归一后共享同一根哈希；
+ * UNC 与非 Windows 路径保持原样，避免跨根误合并。
+ */
 export function normalizeSnapshotRoot(root: string): string {
-  return root.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  return isWindowsDrivePath(normalized) ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * 计算深层目录 mtime 自适应采样上限：按目录规模与最大深度放大，收敛到绝对区间。
+ * 目录少时按实际规模取样，目录多/树更深时提高覆盖，超大仓仍受上限约束。
+ * @param input 目录规模、最大深度（相对根路径段数）
+ */
+export function computeSnapshotDirMtimeSampleLimit(input: { dirCount: number; maxDepth: number }): number {
+  if (!Number.isFinite(input.dirCount) || input.dirCount <= 0) {
+    return 0;
+  }
+  const depth = Number.isFinite(input.maxDepth) ? Math.max(0, input.maxDepth - 1) : 0;
+  const scaled = input.dirCount + depth * DIR_MTIME_DEPTH_BOOST;
+  return Math.max(MIN_SNAPSHOT_DIR_MTIMES, Math.min(MAX_SNAPSHOT_DIR_MTIMES, Math.floor(scaled)));
 }
 
 /** 文本哈希（sha256 十六进制） */
@@ -450,16 +480,16 @@ export function parseWorkspaceIndexSnapshot(raw: string): WorkspaceIndexSnapshot
   };
 }
 
-/** 判断深层目录 mtime 是否与快照一致（目录缺失或时间不符视为结构变化） */
+/**
+ * 判断深层目录 mtime 是否与快照一致（目录缺失或时间不符视为结构变化）。
+ * 只校验快照记录过的目录：当前采样多出的目录不单独判错，避免采样集合差异误判合法快照。
+ */
 function matchesDeepDirMtimes(
   recorded: readonly SnapshotDirMtime[],
   current: readonly SnapshotDirMtime[] | undefined,
 ): boolean | null {
   if (recorded.length === 0 || !current) {
     return null;
-  }
-  if (current.length !== recorded.length) {
-    return false;
   }
   const byRel = new Map(current.map((dir) => [dir.rel, dir.mtimeMs]));
   for (const dir of recorded) {
