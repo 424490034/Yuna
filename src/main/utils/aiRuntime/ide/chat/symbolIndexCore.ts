@@ -33,6 +33,8 @@ export type SymbolFileEntry = {
   size?: number;
   /** 内容指纹（FNV-1a 十六进制，用于 mtime 抖动但内容未变时复用符号） */
   fingerprint?: string;
+  /** 短读采样指纹（头部 + 尾部 + 大小，用于 mtime/size 未变时低成本复用符号） */
+  sampleFingerprint?: string;
   /** 文件内提取出的符号列表 */
   symbols: SymbolEntry[];
 };

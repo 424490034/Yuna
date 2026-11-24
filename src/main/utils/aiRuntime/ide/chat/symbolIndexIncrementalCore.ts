@@ -22,13 +22,89 @@ export function computeSymbolContentFingerprint(content: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/** 短读采样内容（头部 + 尾部，按 UTF-8 字节切片） */
+export type SymbolSampleContent = {
+  /** 文件头部文本 */
+  head: string;
+  /** 文件尾部文本 */
+  tail: string;
+};
+
+/** 指纹模式：full 始终全量读盘（默认保守），sample 在 stat 未变时优先短读采样 */
+export type SymbolFingerprintMode = 'full' | 'sample';
+
+/** 默认指纹模式（保守：始终回退全量内容指纹） */
+export const DEFAULT_SYMBOL_FINGERPRINT_MODE: SymbolFingerprintMode = 'full';
+
+/** 默认采样头部字节数 */
+export const DEFAULT_SYMBOL_SAMPLE_HEAD_BYTES = 2048;
+
+/** 默认采样尾部字节数 */
+export const DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES = 2048;
+
+/** 归一化指纹模式：仅显式 sample 才启用短读，其余回退保守 full */
+export function resolveSymbolFingerprintMode(value?: string): SymbolFingerprintMode {
+  return value === 'sample' ? 'sample' : DEFAULT_SYMBOL_FINGERPRINT_MODE;
+}
+
+/** 归一化采样字节数：非正整数回退默认值 */
+function resolveSampleBytes(value: number | undefined, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.floor(value);
+  }
+  return fallback;
+}
+
+/** 短读采样配置（头部/尾部字节数） */
+export type SymbolSampleWindow = {
+  /** 头部字节数 */
+  headBytes: number;
+  /** 尾部字节数 */
+  tailBytes: number;
+};
+
+/** 归一化采样配置：缺省或非法值回退默认窗口 */
+export function resolveSymbolSampleWindow(input?: {
+  headBytes?: number;
+  tailBytes?: number;
+}): SymbolSampleWindow {
+  return {
+    headBytes: resolveSampleBytes(input?.headBytes, DEFAULT_SYMBOL_SAMPLE_HEAD_BYTES),
+    tailBytes: resolveSampleBytes(input?.tailBytes, DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES),
+  };
+}
+
+/** 从完整内容按字节切片出采样文本（与真实短读采样口径一致） */
+export function sliceSymbolSample(
+  content: string,
+  window: SymbolSampleWindow,
+): SymbolSampleContent {
+  const buffer = Buffer.from(content, 'utf8');
+  const headLength = Math.min(window.headBytes, buffer.length);
+  const tailLength = Math.min(window.tailBytes, buffer.length);
+  return {
+    head: buffer.subarray(0, headLength).toString('utf8'),
+    tail: buffer.subarray(buffer.length - tailLength).toString('utf8'),
+  };
+}
+
+/** 采样指纹（头部 + 尾部 + 文件大小）：stat 未变时用于低成本复用判定 */
+export function computeSymbolSampleFingerprint(input: {
+  head: string;
+  tail: string;
+  size: number;
+}): string {
+  return computeSymbolContentFingerprint(`${input.size}\u0000${input.head}\u0000${input.tail}`);
+}
+
 /** 索引条目形状校验（损坏条目触发全量重建回退） */
 export function isValidSymbolFileEntry(entry: SymbolFileEntry): boolean {
   return (
     typeof entry.mtimeMs === 'number' &&
     Array.isArray(entry.symbols) &&
     (entry.size === undefined || typeof entry.size === 'number') &&
-    (entry.fingerprint === undefined || typeof entry.fingerprint === 'string')
+    (entry.fingerprint === undefined || typeof entry.fingerprint === 'string') &&
+    (entry.sampleFingerprint === undefined || typeof entry.sampleFingerprint === 'string')
   );
 }
 
@@ -58,8 +134,17 @@ export function buildSymbolFileEntry(input: {
   content: string;
   stat: SymbolFileStat;
   previous?: SymbolFileEntry;
+  /** 提供采样窗口时附带短读采样指纹（供后续 stat 未变时低成本复用） */
+  sample?: SymbolSampleWindow;
 }): SymbolEntryBuildResult {
   const fingerprint = computeSymbolContentFingerprint(input.content);
+  // info 采样指纹仅在启用采样窗口时维护，full 模式保持旧条目形状
+  const sampleFingerprint = input.sample
+    ? computeSymbolSampleFingerprint({
+        ...sliceSymbolSample(input.content, input.sample),
+        size: input.stat.size,
+      })
+    : undefined;
   if (
     input.previous &&
     isValidSymbolFileEntry(input.previous) &&
@@ -70,6 +155,7 @@ export function buildSymbolFileEntry(input: {
         mtimeMs: input.stat.mtimeMs,
         size: input.stat.size,
         fingerprint,
+        ...(sampleFingerprint ? { sampleFingerprint } : {}),
         symbols: input.previous.symbols,
       },
       recomputed: false,
@@ -80,6 +166,7 @@ export function buildSymbolFileEntry(input: {
       mtimeMs: input.stat.mtimeMs,
       size: input.stat.size,
       fingerprint,
+      ...(sampleFingerprint ? { sampleFingerprint } : {}),
       symbols: extractSymbolsFromContent(input.relPath, input.content),
     },
     recomputed: true,
@@ -94,6 +181,8 @@ export type SymbolIndexIo = {
   readFile(absPath: string): Promise<string>;
   /** 相对路径拼绝对路径 */
   join(root: string, rel: string): string;
+  /** 短读采样（头部 + 尾部）；缺省时采样模式回退全量读盘 */
+  readSample?(absPath: string, window: SymbolSampleWindow): Promise<SymbolSampleContent>;
 };
 
 /** 增量同步输入 */
@@ -112,6 +201,26 @@ export type SyncSymbolIndexOptions = {
   maxFiles?: number;
   /** 强制刷新：忽略 mtime/size/指纹快路径，重算符号（解析规则变化后的兜底） */
   forceRefresh?: boolean;
+  /** 指纹模式（默认 full 保守；sample 启用 stat 未变时的短读采样） */
+  fingerprintMode?: SymbolFingerprintMode;
+  /** 采样头部字节数（默认 DEFAULT_SYMBOL_SAMPLE_HEAD_BYTES） */
+  sampleHeadBytes?: number;
+  /** 采样尾部字节数（默认 DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES） */
+  sampleTailBytes?: number;
+};
+
+/** 指纹指标（采样/全量/命中/重算，便于观测读盘成本） */
+export type SymbolFingerprintMetrics = {
+  /** 实际生效的指纹模式 */
+  mode: SymbolFingerprintMode;
+  /** 短读采样次数（含命中与冲突） */
+  sampled: number;
+  /** 全量内容读取次数 */
+  full: number;
+  /** 采样命中直接复用符号次数 */
+  sampleHit: number;
+  /** 符号重算次数 */
+  recomputed: number;
 };
 
 /** 增量同步结果（供查询缓存失效与观测） */
@@ -134,14 +243,23 @@ export type SyncSymbolIndexResult = {
   scanned: readonly string[];
   /** 是否因文件上限触发降级（候选数 > maxFiles） */
   truncated: boolean;
+  /** 指纹成本指标（采样/全量/命中/重算） */
+  fingerprint: SymbolFingerprintMetrics;
 };
 
-/** 单文件同步结果 */
-type FileSyncOutcome =
-  | { kind: 'reused' }
-  | { kind: 'refreshed'; entry: SymbolFileEntry }
-  | { kind: 'reindexed'; entry: SymbolFileEntry }
-  | { kind: 'failed' };
+/** 单文件同步结果（附带采样/全量读取轨迹用于指标统计） */
+type FileSyncOutcome = {
+  /** 同步结果类型 */
+  kind: 'reused' | 'refreshed' | 'reindexed' | 'failed';
+  /** 新条目（reused/failed 时缺省） */
+  entry?: SymbolFileEntry;
+  /** 是否走了短读采样 */
+  sampled: boolean;
+  /** 是否读取了全量内容 */
+  fullRead: boolean;
+  /** 是否由采样命中直接复用 */
+  sampleHit: boolean;
+};
 
 /** 索引中是否存在损坏条目（触发全量重建回退） */
 function hasInvalidEntry(fileMap: Map<string, SymbolFileEntry>): boolean {
@@ -190,44 +308,117 @@ async function syncOnce(
   let removed = options.store.prune(options.root, validFiles);
   const previousMap = rebuilt ? undefined : reusedEntries;
   const concurrency = Math.max(1, Math.min(options.concurrency ?? 8, files.length || 1));
+  const fingerprintMode = resolveSymbolFingerprintMode(options.fingerprintMode);
+  const sampleWindow = resolveSymbolSampleWindow({
+    headBytes: options.sampleHeadBytes,
+    tailBytes: options.sampleTailBytes,
+  });
+  const canSample = fingerprintMode === 'sample' && typeof options.io.readSample === 'function';
+  // info 全量读取并构建条目：采样缺失/冲突/不确定时的统一回退路径
+  const readFullOutcome = async (
+    rel: string,
+    absPath: string,
+    stat: SymbolFileStat,
+    previous: SymbolFileEntry | undefined,
+    sampled: boolean,
+  ): Promise<FileSyncOutcome> => {
+    const content = await options.io.readFile(absPath);
+    const built = buildSymbolFileEntry({
+      relPath: rel,
+      content,
+      stat,
+      // info 强制刷新时丢弃旧条目，直接重算符号
+      previous: options.forceRefresh ? undefined : previous,
+      sample: fingerprintMode === 'sample' ? sampleWindow : undefined,
+    });
+    if (built.recomputed) {
+      return { kind: 'reindexed', entry: built.entry, sampled, fullRead: true, sampleHit: false };
+    }
+    // info 指纹一致：stat 未变记为复用，stat 变化记为仅刷新
+    if (previous && canReuseSymbolEntry(previous, stat)) {
+      // info 复用但旧条目缺少采样指纹时静默回填，供后续短读命中
+      const needsBackfill = built.entry.sampleFingerprint !== previous.sampleFingerprint;
+      return {
+        kind: 'reused',
+        ...(needsBackfill ? { entry: built.entry } : {}),
+        sampled,
+        fullRead: true,
+        sampleHit: false,
+      };
+    }
+    return { kind: 'refreshed', entry: built.entry, sampled, fullRead: true, sampleHit: false };
+  };
   const outcomes = await mapWithConcurrency(files, concurrency, async (rel) => {
     const absPath = options.io.join(options.root, rel);
     try {
       const stat = await options.io.stat(absPath);
       const previous = previousMap?.get(rel);
-      // info 始终读内容做指纹校验：mtime/size 相同但内容已变也能及时发现（不做全量符号重算）
-      const content = await options.io.readFile(absPath);
-      const built = buildSymbolFileEntry({
-        relPath: rel,
-        content,
-        stat,
-        // info 强制刷新时丢弃旧条目，直接重算符号
-        previous: options.forceRefresh ? undefined : previous,
-      });
-      if (built.recomputed) {
-        return { kind: 'reindexed', entry: built.entry } as FileSyncOutcome;
+      // info stat 完全一致且旧条目带采样指纹时才尝试短读，其余场景直接回退全量
+      const sampleReusable =
+        canSample &&
+        !options.forceRefresh &&
+        previous !== undefined &&
+        isValidSymbolFileEntry(previous) &&
+        typeof previous.fingerprint === 'string' &&
+        typeof previous.sampleFingerprint === 'string' &&
+        previous.mtimeMs === stat.mtimeMs &&
+        previous.size === stat.size;
+      let sampled = false;
+      if (sampleReusable) {
+        try {
+          const sample = await options.io.readSample!(absPath, sampleWindow);
+          sampled = true;
+          const sampleFingerprint = computeSymbolSampleFingerprint({ ...sample, size: stat.size });
+          if (previous && sampleFingerprint === previous.sampleFingerprint) {
+            // info 采样命中：无需全量读取内容，直接复用旧条目
+            return {
+              kind: 'reused',
+              sampled: true,
+              fullRead: false,
+              sampleHit: true,
+              entry: previous,
+            } as FileSyncOutcome;
+          }
+          // info 采样冲突：继续回退全量内容指纹判定
+        } catch {
+          // info 采样读取失败视为不确定，回退全量
+          sampled = false;
+        }
       }
-      // info 指纹一致：stat 未变记为复用，stat 变化记为仅刷新
-      return (previous && canReuseSymbolEntry(previous, stat)
-        ? { kind: 'reused' }
-        : { kind: 'refreshed', entry: built.entry }) as FileSyncOutcome;
+      return await readFullOutcome(rel, absPath, stat, previous, sampled);
     } catch {
       // info 单文件读取/stat 失败：丢弃旧条目，绝不让过期符号继续参与查询
-      return { kind: 'failed' } as FileSyncOutcome;
+      return { kind: 'failed', sampled: false, fullRead: false, sampleHit: false } as FileSyncOutcome;
     }
   });
   let reindexed = 0;
   let refreshed = 0;
   let reused = 0;
+  let sampledCount = 0;
+  let fullReadCount = 0;
+  let sampleHitCount = 0;
   for (let i = 0; i < files.length; i += 1) {
     const outcome = outcomes[i];
+    if (outcome.sampled) {
+      sampledCount += 1;
+    }
+    if (outcome.fullRead) {
+      fullReadCount += 1;
+    }
+    if (outcome.sampleHit) {
+      sampleHitCount += 1;
+    }
     if (outcome.kind === 'reused') {
       reused += 1;
+      // info 复用条目若补齐了采样指纹，静默回填但不计入内容变更
+      if (outcome.entry) {
+        options.store.set(options.root, files[i], outcome.entry);
+      }
     } else if (outcome.kind === 'failed') {
       if (options.store.delete(options.root, files[i])) {
         removed += 1;
       }
-    } else {
+    } else if (outcome.entry) {
       options.store.set(options.root, files[i], outcome.entry);
       if (outcome.kind === 'reindexed') {
         reindexed += 1;
@@ -246,6 +437,13 @@ async function syncOnce(
     totalFiles,
     scanned: files,
     truncated,
+    fingerprint: {
+      mode: fingerprintMode,
+      sampled: sampledCount,
+      full: fullReadCount,
+      sampleHit: sampleHitCount,
+      recomputed: reindexed,
+    },
   };
 }
 
