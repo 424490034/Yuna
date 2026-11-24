@@ -4,14 +4,6 @@ import type { SettingsNavId, SettingsNavTabId, SettingsPageProps } from '../../t
 import { ALL_SETTINGS_NAV_IDS, hasSettingsNavOwnTitle, resolveSettingsNavRequest } from '../../types/settingsNav';
 import type { EcosystemTabId } from './ecosystem/EcosystemPanel';
 import { useI18n } from '../../i18n';
-import { GeneralSettingsPanel } from './general/GeneralSettingsPanel';
-import { SettingsExternalCallsPanel } from './external/SettingsExternalCallsPanel';
-import { ModelsSettingsPanel } from './models/ModelsSettingsPanel';
-import { AgentsSettingsPanel } from './agents/AgentsSettingsPanel';
-import { SearchSettingsPanel } from './search/SearchSettingsPanel';
-import { ToolsSettingsPanel } from './tools/ToolsSettingsPanel';
-import { PetSettingsPanel } from './pet/PetSettingsPanel';
-import { PersonaSettingsPanel } from './persona/PersonaSettingsPanel';
 import { SettingsPanelSkeleton } from './SettingsPanelSkeleton';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
 
@@ -49,6 +41,48 @@ const SettingsSessionTransferPanel = lazy(() =>
 const SettingsPhase7Panel = lazy(() =>
 	import('./SettingsPhase7Panel').then((m) => ({ default: m.SettingsPhase7Panel })),
 );
+const GeneralSettingsPanel = lazy(() =>
+	import('./general/GeneralSettingsPanel').then((m) => ({ default: m.GeneralSettingsPanel })),
+);
+const SettingsExternalCallsPanel = lazy(() =>
+	import('./external/SettingsExternalCallsPanel').then((m) => ({ default: m.SettingsExternalCallsPanel })),
+);
+const ModelsSettingsPanel = lazy(() =>
+	import('./models/ModelsSettingsPanel').then((m) => ({ default: m.ModelsSettingsPanel })),
+);
+const AgentsSettingsPanel = lazy(() =>
+	import('./agents/AgentsSettingsPanel').then((m) => ({ default: m.AgentsSettingsPanel })),
+);
+const SearchSettingsPanel = lazy(() =>
+	import('./search/SearchSettingsPanel').then((m) => ({ default: m.SearchSettingsPanel })),
+);
+const ToolsSettingsPanel = lazy(() =>
+	import('./tools/ToolsSettingsPanel').then((m) => ({ default: m.ToolsSettingsPanel })),
+);
+const PetSettingsPanel = lazy(() =>
+	import('./pet/PetSettingsPanel').then((m) => ({ default: m.PetSettingsPanel })),
+);
+const PersonaSettingsPanel = lazy(() =>
+	import('./persona/PersonaSettingsPanel').then((m) => ({ default: m.PersonaSettingsPanel })),
+);
+
+// info 各导航面板按 props 浅比较隔离：无关设置域（MCP 状态、外观等）变化不重渲染当前面板
+const MemoGeneralSettingsPanel = memo(GeneralSettingsPanel);
+const MemoExternalCallsPanel = memo(SettingsExternalCallsPanel);
+const MemoModelsSettingsPanel = memo(ModelsSettingsPanel);
+const MemoAgentsSettingsPanel = memo(AgentsSettingsPanel);
+const MemoSearchSettingsPanel = memo(SearchSettingsPanel);
+const MemoToolsSettingsPanel = memo(ToolsSettingsPanel);
+const MemoPetSettingsPanel = memo(PetSettingsPanel);
+const MemoPersonaSettingsPanel = memo(PersonaSettingsPanel);
+const MemoKnowledgeSettingsPanel = memo(KnowledgeSettingsPanel);
+const MemoSchedulerSettingsPanel = memo(SchedulerSettingsPanel);
+const MemoLocalModelsPanel = memo(LocalModelsPanel);
+const MemoDiagnosticsPanel = memo(SettingsDiagnosticsPanel);
+const MemoSessionTransferPanel = memo(SettingsSessionTransferPanel);
+const MemoPhase7Panel = memo(SettingsPhase7Panel);
+const MemoMarketPanel = memo(MarketPanel);
+const MemoEcosystemPanel = memo(EcosystemPanel);
 
 /** 将旧导航解析出的 tab 映射为生态页 tab（旧能力源深链落到来源视图） */
 function toEcosystemTab(tab: SettingsNavTabId | undefined): EcosystemTabId | null {
@@ -453,6 +487,111 @@ export const SettingsPage = memo(function SettingsPage({
 		});
 	}, [resolvedInitial]);
 
+	/** 市场页「管理」跳转生态页：引用稳定，避免市场面板因内联回调重渲染 */
+	const handleMarketManage = useCallback((tab: EcosystemTabId) => {
+		startNavTransitionRef.current(() => {
+			setEcosystemTab(tab);
+			setNav('ecosystem');
+		});
+	}, []);
+
+	/** 生态页技能 tab 渲染器（引用稳定，隔离无关设置域变化） */
+	const renderEcosystemSkills = useCallback(
+		() => (
+			<EcosystemSkillsTab
+				value={agentCustomization}
+				onChange={onChangeAgentCustomization}
+				workspaceOpen={workspaceOpen}
+				{...(onOpenSkillCreator ? { onOpenSkillCreator } : {})}
+				{...(onOpenWorkspaceSkillFile ? { onOpenWorkspaceSkillFile } : {})}
+				{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
+				{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
+				{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
+			/>
+		),
+		[
+			agentCustomization,
+			onChangeAgentCustomization,
+			workspaceOpen,
+			onOpenSkillCreator,
+			onOpenWorkspaceSkillFile,
+			onDeleteWorkspaceSkillDisk,
+			onRefreshDiskSkills,
+			onRefreshGlobalSkills,
+		],
+	);
+
+	/** 生态页插件 tab 渲染器 */
+	const renderEcosystemPlugins = useCallback(
+		() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />,
+		[shell, workspaceOpen],
+	);
+
+	/** 生态页 MCP tab 渲染器 */
+	const renderEcosystemMcp = useCallback(
+		() => (
+			<SettingsMcpPanel
+				servers={mcpServers}
+				statuses={mcpStatuses}
+				onChangeServers={onChangeMcpServers}
+				onRefreshStatuses={onRefreshMcpStatuses}
+				onStartServer={onStartMcpServer}
+				onStopServer={onStopMcpServer}
+				onRestartServer={onRestartMcpServer}
+				inheritedServers={inheritedMcpServers}
+				inheritedStatuses={inheritedMcpStatuses}
+				inheritedOverrides={inheritedMcpOverrides}
+				onToggleInheritedServer={onToggleInheritedMcpServer}
+				onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
+				onRefreshInheritedServers={onRefreshInheritedMcpServers}
+				shell={shell}
+			/>
+		),
+		[
+			mcpServers,
+			mcpStatuses,
+			onChangeMcpServers,
+			onRefreshMcpStatuses,
+			onStartMcpServer,
+			onStopMcpServer,
+			onRestartMcpServer,
+			inheritedMcpServers,
+			inheritedMcpStatuses,
+			inheritedMcpOverrides,
+			onToggleInheritedMcpServer,
+			onRefreshInheritedMcpStatuses,
+			onRefreshInheritedMcpServers,
+			shell,
+		],
+	);
+
+	/** 生态页规则 tab 渲染器 */
+	const renderEcosystemRules = useCallback(
+		() => (
+			<SettingsAgentPanel
+				value={agentCustomization}
+				onChange={onChangeAgentCustomization}
+				locale={locale}
+				workspaceOpen={workspaceOpen}
+			/>
+		),
+		[agentCustomization, onChangeAgentCustomization, locale, workspaceOpen],
+	);
+
+	/** 市场页继承技能 slug 列表（引用稳定，避免市场面板重渲染） */
+	const marketInheritedSkillSlugs = useMemo(
+		() =>
+			(agentCustomization.skills ?? [])
+				.filter((s) => s.id.startsWith('global-skill-') || s.id.startsWith('plugin-skill-'))
+				.map((s) => s.slug)
+				.filter((slug) => slug.length > 0),
+		[agentCustomization.skills],
+	);
+
+	/** 市场页本地规则/命令列表（引用稳定） */
+	const marketLocalRules = useMemo(() => agentCustomization.rules ?? [], [agentCustomization.rules]);
+	const marketLocalCommands = useMemo(() => agentCustomization.commands ?? [], [agentCustomization.commands]);
+
 	// info 设置页作为弹层栈底层：无弹层时 Esc 关闭设置页，有弹层时先关弹层
 	// info base 注册保证子弹层 effect 先执行时也排在设置页之上
 	useSettingsOverlayEscape(true, onClose, { base: true });
@@ -530,103 +669,111 @@ export const SettingsPage = memo(function SettingsPage({
 							</div>
 
 							{nav === 'general' ? (
-								<GeneralSettingsPanel
-									initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
-									shell={shell}
-									locale={locale}
-									setLocale={setLocale}
-									onPersistLanguage={onPersistLanguage}
-									startupWindowPreference={startupWindowPreference}
-									onChangeStartupWindowPreference={onChangeStartupWindowPreference}
-									providerIdentity={providerIdentity}
-									onChangeProviderIdentity={onChangeProviderIdentity}
-									globalProxy={globalProxy}
-									onChangeGlobalProxy={onChangeGlobalProxy}
-									downloadProxy={downloadProxy}
-									onChangeDownloadProxy={onChangeDownloadProxy}
-									roleModelSettings={roleModelSettings}
-									onChangeRoleModelSettings={onChangeRoleModelSettings}
-									modelEntries={modelEntries}
-									modelProviders={modelProviders}
-									colorMode={colorMode}
-									onChangeColorMode={onChangeColorMode}
-									effectiveColorScheme={effectiveColorScheme}
-									appearanceSettings={appearanceSettings}
-									onChangeAppearanceSettings={onChangeAppearanceSettings}
-									editorSettings={editorSettings}
-									onChangeEditorSettings={onChangeEditorSettings}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoGeneralSettingsPanel
+										initialTab={initialTab === 'preferences' || initialTab === 'appearance' || initialTab === 'editor' || initialTab === 'autoUpdate' ? initialTab : undefined}
+										shell={shell}
+										locale={locale}
+										setLocale={setLocale}
+										onPersistLanguage={onPersistLanguage}
+										startupWindowPreference={startupWindowPreference}
+										onChangeStartupWindowPreference={onChangeStartupWindowPreference}
+										providerIdentity={providerIdentity}
+										onChangeProviderIdentity={onChangeProviderIdentity}
+										globalProxy={globalProxy}
+										onChangeGlobalProxy={onChangeGlobalProxy}
+										downloadProxy={downloadProxy}
+										onChangeDownloadProxy={onChangeDownloadProxy}
+										roleModelSettings={roleModelSettings}
+										onChangeRoleModelSettings={onChangeRoleModelSettings}
+										modelEntries={modelEntries}
+										modelProviders={modelProviders}
+										colorMode={colorMode}
+										onChangeColorMode={onChangeColorMode}
+										effectiveColorScheme={effectiveColorScheme}
+										appearanceSettings={appearanceSettings}
+										onChangeAppearanceSettings={onChangeAppearanceSettings}
+										editorSettings={editorSettings}
+										onChangeEditorSettings={onChangeEditorSettings}
+									/>
+								</Suspense>
 							) : null}
 
 							{nav === 'knowledge' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<KnowledgeSettingsPanel />
+									<MemoKnowledgeSettingsPanel />
 								</Suspense>
 							) : null}
 
 							{nav === 'models' ? (
-								<ModelsSettingsPanel
-									initialTab={
-										initialTab === 'models' || initialTab === 'modelPricing' || initialTab === 'plan'
-											? initialTab
-											: undefined
-									}
-									shell={shell}
-									threadId={threadId}
-									locale={locale}
-									defaultModel={defaultModel}
-									modelProviders={modelProviders}
-									modelEntries={modelEntries}
-									providerIdentity={providerIdentity}
-									providerIdentityOverrides={providerIdentityOverrides}
-									providerProxyOverrides={providerProxyOverrides}
-									providerPolicies={providerPolicies}
-									onChangeProviderPolicies={onChangeProviderPolicies}
-									onChangeModelProviders={onChangeModelProviders}
-									onChangeModelEntries={onChangeModelEntries}
-									onPickDefaultModel={onPickDefaultModel}
-									onChangeProviderIdentityOverride={onChangeProviderIdentityOverride}
-									onChangeProviderProxyOverride={onChangeProviderProxyOverride}
-									showTransientToast={showTransientToast}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoModelsSettingsPanel
+										initialTab={
+											initialTab === 'models' || initialTab === 'modelPricing' || initialTab === 'plan'
+												? initialTab
+												: undefined
+										}
+										shell={shell}
+										threadId={threadId}
+										locale={locale}
+										defaultModel={defaultModel}
+										modelProviders={modelProviders}
+										modelEntries={modelEntries}
+										providerIdentity={providerIdentity}
+										providerIdentityOverrides={providerIdentityOverrides}
+										providerProxyOverrides={providerProxyOverrides}
+										providerPolicies={providerPolicies}
+										onChangeProviderPolicies={onChangeProviderPolicies}
+										onChangeModelProviders={onChangeModelProviders}
+										onChangeModelEntries={onChangeModelEntries}
+										onPickDefaultModel={onPickDefaultModel}
+										onChangeProviderIdentityOverride={onChangeProviderIdentityOverride}
+										onChangeProviderProxyOverride={onChangeProviderProxyOverride}
+										showTransientToast={showTransientToast}
+									/>
+								</Suspense>
 							) : null}
 
 							{nav === 'agents' ? (
-								<AgentsSettingsPanel
-									initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
-									shell={shell}
-									workspaceOpen={workspaceOpen}
-									agentCustomization={agentCustomization}
-									onChangeAgentCustomization={onChangeAgentCustomization}
-									teamSettings={teamSettings}
-									onChangeTeamSettings={onChangeTeamSettings}
-									botIntegrations={botIntegrations}
-									onChangeBotIntegrations={onChangeBotIntegrations}
-									modelEntries={modelEntries}
-									modelProviders={modelProviders}
-									threadId={threadId ?? undefined}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoAgentsSettingsPanel
+										initialTab={initialTab === 'agents' || initialTab === 'prompts' || initialTab === 'team' || initialTab === 'bots' ? initialTab : undefined}
+										shell={shell}
+										workspaceOpen={workspaceOpen}
+										agentCustomization={agentCustomization}
+										onChangeAgentCustomization={onChangeAgentCustomization}
+										teamSettings={teamSettings}
+										onChangeTeamSettings={onChangeTeamSettings}
+										botIntegrations={botIntegrations}
+										onChangeBotIntegrations={onChangeBotIntegrations}
+										modelEntries={modelEntries}
+										modelProviders={modelProviders}
+										threadId={threadId ?? undefined}
+									/>
+								</Suspense>
 							) : null}
 
 							{nav === 'scheduler' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<SchedulerSettingsPanel />
+									<MemoSchedulerSettingsPanel />
 								</Suspense>
 							) : null}
 
 							{nav === 'search' ? (
-								<SearchSettingsPanel
-									initialTab={initialTab === 'search' || initialTab === 'browser' || initialTab === 'indexing' ? initialTab : undefined}
-									shell={shell}
-									workspaceOpen={workspaceOpen}
-									agentCustomization={agentCustomization}
-									onChangeAgentCustomization={onChangeAgentCustomization}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoSearchSettingsPanel
+										initialTab={initialTab === 'search' || initialTab === 'browser' || initialTab === 'indexing' ? initialTab : undefined}
+										shell={shell}
+										workspaceOpen={workspaceOpen}
+										agentCustomization={agentCustomization}
+										onChangeAgentCustomization={onChangeAgentCustomization}
+									/>
+								</Suspense>
 							) : null}
 
 						{nav === 'marketplace' ? (
 							<Suspense fallback={<SettingsPanelSkeleton />}>
-								<MarketPanel
+								<MemoMarketPanel
 									shell={shell}
 									workspaceOpen={workspaceOpen}
 									mcpServers={mcpServers}
@@ -635,111 +782,80 @@ export const SettingsPage = memo(function SettingsPage({
 									onRefreshMcpStatuses={onRefreshMcpStatuses}
 									onRefreshInheritedMcpStatuses={onRefreshInheritedMcpStatuses}
 									onRefreshInheritedMcpServers={onRefreshInheritedMcpServers}
-									inheritedSkillSlugs={(agentCustomization.skills ?? [])
-										.filter((s) => s.id.startsWith('global-skill-') || s.id.startsWith('plugin-skill-'))
-										.map((s) => s.slug)
-										.filter((slug) => slug.length > 0)}
+									inheritedSkillSlugs={marketInheritedSkillSlugs}
 									onRefreshDiskSkills={onRefreshDiskSkills}
 									onRefreshGlobalSkills={onRefreshGlobalSkills}
-									onManage={(tab) => {
-										startNavTransition(() => {
-											setEcosystemTab(tab);
-											setNav('ecosystem');
-										});
-									}}
-									localRules={agentCustomization.rules ?? []}
-									localCommands={agentCustomization.commands ?? []}
+									onManage={handleMarketManage}
+									localRules={marketLocalRules}
+									localCommands={marketLocalCommands}
 								/>
 							</Suspense>
 						) : null}
 
 							{nav === 'ecosystem' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<EcosystemPanel
+									<MemoEcosystemPanel
 										value={agentCustomization}
 										onChange={onChangeAgentCustomization}
 										initialTab={ecosystemTab ?? undefined}
-										renderSkills={() => (
-											<EcosystemSkillsTab
-												value={agentCustomization}
-												onChange={onChangeAgentCustomization}
-												workspaceOpen={workspaceOpen}
-												{...(onOpenSkillCreator ? { onOpenSkillCreator } : {})}
-												{...(onOpenWorkspaceSkillFile ? { onOpenWorkspaceSkillFile } : {})}
-												{...(onDeleteWorkspaceSkillDisk ? { onDeleteWorkspaceSkillDisk } : {})}
-												{...(onRefreshDiskSkills ? { onRefreshDiskSkills } : {})}
-												{...(onRefreshGlobalSkills ? { onRefreshGlobalSkills } : {})}
-											/>
-										)}
-										renderPlugins={() => <SettingsPluginsPanel shell={shell} workspaceOpen={workspaceOpen} />}
-										renderMcp={() => (
-											<SettingsMcpPanel
-												servers={mcpServers}
-												statuses={mcpStatuses}
-												onChangeServers={onChangeMcpServers}
-												onRefreshStatuses={onRefreshMcpStatuses}
-												onStartServer={onStartMcpServer}
-												onStopServer={onStopMcpServer}
-												onRestartServer={onRestartMcpServer}
-												inheritedServers={inheritedMcpServers}
-												inheritedStatuses={inheritedMcpStatuses}
-												inheritedOverrides={inheritedMcpOverrides}
-												onToggleInheritedServer={onToggleInheritedMcpServer}
-												onRefreshInheritedStatuses={onRefreshInheritedMcpStatuses}
-												onRefreshInheritedServers={onRefreshInheritedMcpServers}
-												shell={shell}
-											/>
-										)}
-										renderRules={() => (
-											<SettingsAgentPanel
-												value={agentCustomization}
-												onChange={onChangeAgentCustomization}
-												locale={locale}
-												workspaceOpen={workspaceOpen}
-											/>
-										)}
+										renderSkills={renderEcosystemSkills}
+										renderPlugins={renderEcosystemPlugins}
+										renderMcp={renderEcosystemMcp}
+										renderRules={renderEcosystemRules}
 									/>
 								</Suspense>
 							) : null}
 
 							{nav === 'externalCalls' ? (
-								<SettingsExternalCallsPanel
-									value={capabilitySettings}
-									onChange={onChangeCapabilitySettings}
-									shell={shell}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoExternalCallsPanel
+										value={capabilitySettings}
+										onChange={onChangeCapabilitySettings}
+										shell={shell}
+									/>
+								</Suspense>
 							) : null}
 
 							{nav === 'tools' ? (
-								<ToolsSettingsPanel
-									initialTab={
-										initialTab === 'codeCli' || initialTab === 'languageServers'
-											? initialTab
-											: undefined
-									}
-									shell={shell}
-								/>
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoToolsSettingsPanel
+										initialTab={
+											initialTab === 'codeCli' || initialTab === 'languageServers'
+												? initialTab
+												: undefined
+										}
+										shell={shell}
+									/>
+								</Suspense>
 							) : null}
 
 							{nav === 'localModels' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<LocalModelsPanel shell={shell} />
+									<MemoLocalModelsPanel shell={shell} />
 								</Suspense>
 							) : null}
 
-							{nav === 'pet' ? <PetSettingsPanel /> : null}
+							{nav === 'pet' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoPetSettingsPanel />
+								</Suspense>
+							) : null}
 
-							{nav === 'persona' ? <PersonaSettingsPanel shell={shell} /> : null}
+							{nav === 'persona' ? (
+								<Suspense fallback={<SettingsPanelSkeleton />}>
+									<MemoPersonaSettingsPanel shell={shell} />
+								</Suspense>
+							) : null}
 
 							{nav === 'diagnostics' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<SettingsDiagnosticsPanel shell={shell} />
+									<MemoDiagnosticsPanel shell={shell} />
 								</Suspense>
 							) : null}
 
 							{nav === 'sessionTransfer' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<SettingsSessionTransferPanel
+									<MemoSessionTransferPanel
 										threadId={threadId ?? null}
 										threadTitle={threadTitle ?? null}
 										workspaceRoot={workspaceRoot ?? null}
@@ -749,7 +865,7 @@ export const SettingsPage = memo(function SettingsPage({
 
 							{nav === 'phase7' ? (
 								<Suspense fallback={<SettingsPanelSkeleton />}>
-									<SettingsPhase7Panel />
+									<MemoPhase7Panel />
 								</Suspense>
 							) : null}
 						</div>
