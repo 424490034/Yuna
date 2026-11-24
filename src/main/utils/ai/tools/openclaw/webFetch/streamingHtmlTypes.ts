@@ -64,6 +64,8 @@ export interface StreamingHtmlReadResult {
   rawHtml: string;
   /** 是否截断 */
   truncated: boolean;
+  /** 保留的原始 HTML 是否因字节上限被截断 */
+  rawTruncated?: boolean;
   /** 是否超时 */
   timedOut: boolean;
   /** 回退原因 */

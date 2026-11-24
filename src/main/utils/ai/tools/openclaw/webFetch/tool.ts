@@ -18,6 +18,8 @@ import {
   type ReaderAttempt,
   type ReaderMethod,
 } from './readerChainCore';
+import { readHtmlStreaming } from './streamingHtmlFetch';
+import { extractHtmlOffMain } from './webExtractWorkerClient';
 import {
   DEFAULT_CACHE_TTL_MINUTES,
   DEFAULT_TIMEOUT_SECONDS,
@@ -50,6 +52,8 @@ function normalizeSecretInput(value: unknown): string {
 const EXTRACT_MODES = ['markdown', 'text'] as const;
 
 const DEFAULT_FETCH_MAX_CHARS = 50_000;
+// 流式提取正文内部上限：高于最终预算，避免提前停止影响反爬/订阅识别
+const STREAMING_HTML_MAX_TEXT_CHARS = 1_000_000;
 const DEFAULT_FETCH_MAX_RESPONSE_BYTES = 2_000_000;
 const FETCH_MAX_RESPONSE_BYTES_MIN = 32_000;
 const FETCH_MAX_RESPONSE_BYTES_MAX = 10_000_000;
@@ -451,6 +455,34 @@ const READER_METHOD_LABELS: Record<ReaderMethod, string> = {
   plain: 'plain-text',
 };
 
+// 合并 firecrawl 尝试记录到本地回退链：成功时截断其后的本地尝试，失败时保留兜底级
+function withFirecrawlAttempt(
+  attempts: ReaderAttempt[],
+  ok: boolean,
+  chars: number,
+): ReaderAttempt[] {
+  const firecrawlAttempt: ReaderAttempt = {
+    method: 'firecrawl',
+    ok,
+    reason: ok ? 'ok' : 'empty',
+    chars,
+  };
+  const boundary = attempts.findIndex(
+    (item) => item.method === 'basic' || item.method === 'plain',
+  );
+  if (boundary < 0) {
+    return [...attempts, firecrawlAttempt];
+  }
+  if (ok) {
+    return [...attempts.slice(0, boundary), firecrawlAttempt];
+  }
+  return [
+    ...attempts.slice(0, boundary),
+    firecrawlAttempt,
+    ...attempts.slice(boundary),
+  ];
+}
+
 function resolveFirecrawlEndpoint(baseUrl: string): string {
   const trimmed = baseUrl.trim();
   if (!trimmed) {
@@ -821,11 +853,47 @@ async function runWebFetch(
       res.headers.get('content-type') ?? 'application/octet-stream';
     const normalizedContentType =
       normalizeContentType(contentType) ?? 'application/octet-stream';
-    const bodyResult = await readResponseText(res, {
-      maxBytes: params.maxResponseBytes,
-    });
-    const body = bodyResult.text;
-    const responseTruncatedWarning = bodyResult.truncated
+    // info raw 模式跳过正文抽取，直接对原始响应体切片
+    const rawMode =
+      params.selector.kind === 'raw' ||
+      (params.selector.kind === 'lines' && params.selector.raw) ||
+      (params.selector.kind === 'tail' && params.selector.raw);
+    // info HTML 响应复用流式提取：一次读取同时得到有界原文与增量正文（raw 模式保持整页字节语义）
+    const isHtmlResponse =
+      contentType.toLowerCase().includes('text/html') && !rawMode;
+    let body: string;
+    let bodyTruncated: boolean;
+    let streamedText: string | undefined;
+    let streamedTitle: string | undefined;
+    if (isHtmlResponse) {
+      const streamed = await readHtmlStreaming({
+        response: res,
+        contentType,
+        limits: {
+          maxChars: Math.max(
+            params.maxChars,
+            Math.min(params.maxResponseBytes, STREAMING_HTML_MAX_TEXT_CHARS),
+          ),
+          maxBytes: params.maxResponseBytes,
+          maxDurationMs: params.timeoutSeconds * 1000,
+        },
+        stopWhenRawFull: true,
+      });
+      body = streamed.rawHtml;
+      bodyTruncated = Boolean(streamed.rawTruncated);
+      // info 未截断的流式正文可作为基础清洗级复用，避免整页重复解析
+      if (streamed.mode === 'stream' && !streamed.truncated) {
+        streamedText = streamed.text;
+        streamedTitle = streamed.title;
+      }
+    } else {
+      const bodyResult = await readResponseText(res, {
+        maxBytes: params.maxResponseBytes,
+      });
+      body = bodyResult.text;
+      bodyTruncated = bodyResult.truncated;
+    }
+    const responseTruncatedWarning = bodyTruncated
       ? `Response body truncated after ${params.maxResponseBytes} bytes.`
       : undefined;
 
@@ -841,11 +909,10 @@ async function runWebFetch(
     let extractor = 'raw';
     let text = body;
     let readerAttempts: ReaderAttempt[] | undefined;
-    // info raw 模式跳过正文抽取，直接对原始响应体切片
-    const rawMode =
-      params.selector.kind === 'raw' ||
-      (params.selector.kind === 'lines' && params.selector.raw) ||
-      (params.selector.kind === 'tail' && params.selector.raw);
+    // worker 已按选择器切片时的命中行数
+    let localSelectedLines: number | undefined;
+    // 当前正文是否已按选择器切片（避免重复切片）
+    let textAlreadySliced = false;
     // 订阅源识别：未命中反爬墙且非 raw 模式时，直接响应为 RSS/Atom 或页面声明 alternate 订阅链接
     const feedCandidate =
       !wall.blocked &&
@@ -894,21 +961,56 @@ async function runWebFetch(
         text = markdownToText(body);
       }
     } else if (contentType.includes('text/html')) {
-      const chain = await extractWithReaderChain({
-        url: finalUrl,
-        html: body,
-        extractMode: params.extractMode,
-        readabilityEnabled: params.readabilityEnabled,
-        firecrawlEnabled: params.firecrawlEnabled,
-        siteReadersEnabled: params.siteReadersEnabled,
-        overallTimeoutMs: params.timeoutSeconds * 1000,
-        remoteTimeoutMs: params.firecrawlTimeoutSeconds * 1000,
-        firecrawl: params.firecrawlEnabled
-          ? async (signal) =>
-              tryFirecrawlFallback({ ...params, url: finalUrl }, signal)
-          : undefined,
-      });
-      if (!chain.ok) {
+      // info 本地正文抽取下沉 worker（大页面），小页面/线程失败同进程提取
+      const offMain = await extractHtmlOffMain(
+        {
+          url: finalUrl,
+          html: body,
+          extractMode: params.extractMode,
+          readabilityEnabled: params.readabilityEnabled,
+          siteReadersEnabled: params.siteReadersEnabled,
+          maxChars: params.maxChars,
+          selector: params.selector,
+          ...(streamedText ? { streamText: streamedText } : {}),
+          ...(streamedTitle ? { streamTitle: streamedTitle } : {}),
+        },
+        { timeoutMs: params.timeoutSeconds * 1000 },
+      );
+      const chain = offMain.result;
+      // info 与原链一致：本地仅命中基础清洗/纯文本时，远端提取器优先
+      const firecrawlNeeded =
+        params.firecrawlEnabled &&
+        (!chain.ok || chain.method === 'basic' || chain.method === 'plain');
+      const firecrawlCandidate = firecrawlNeeded
+        ? await tryFirecrawlFallback({ ...params, url: finalUrl })
+        : null;
+      const firecrawl =
+        firecrawlCandidate && firecrawlCandidate.text.trim()
+          ? firecrawlCandidate
+          : null;
+      if (firecrawl) {
+        text = firecrawl.text;
+        title = firecrawl.title;
+        extractor = 'firecrawl';
+        readerAttempts = withFirecrawlAttempt(
+          chain.attempts,
+          true,
+          firecrawl.text.length,
+        );
+      } else if (chain.ok) {
+        text = chain.text;
+        title = chain.title;
+        extractor =
+          chain.method === 'none'
+            ? 'raw-html'
+            : READER_METHOD_LABELS[chain.method];
+        readerAttempts = firecrawlNeeded
+          ? withFirecrawlAttempt(chain.attempts, false, 0)
+          : chain.attempts;
+        // info worker 已按选择器切片并裁剪，主线程不再重复切片
+        textAlreadySliced = true;
+        localSelectedLines = chain.selectedLines;
+      } else {
         const detail = chain.attempts
           .map((item) => `${item.method}:${item.reason}`)
           .join(', ');
@@ -916,11 +1018,6 @@ async function runWebFetch(
           `Web fetch extraction failed: ${detail || 'no extractor produced content'}.`,
         );
       }
-      text = chain.text;
-      title = chain.title;
-      extractor =
-        chain.method === 'none' ? 'raw-html' : READER_METHOD_LABELS[chain.method];
-      readerAttempts = chain.attempts;
     } else if (contentType.includes('application/json')) {
       try {
         text = JSON.stringify(JSON.parse(body), null, 2);
@@ -932,7 +1029,9 @@ async function runWebFetch(
     }
 
     // info 行范围/tail 选择器对抽取后的正文切片；none/raw 原样返回
-    const sliced = sliceUrlBody(text, params.selector);
+    const sliced = textAlreadySliced
+      ? { text, selectedLines: localSelectedLines ?? 0 }
+      : sliceUrlBody(text, params.selector);
     text = sliced.text;
 
     const wrapped = wrapWebFetchContent(text, params.maxChars);
