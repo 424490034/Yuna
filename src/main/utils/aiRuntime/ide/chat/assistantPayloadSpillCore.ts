@@ -7,8 +7,9 @@
  * 口径截断载荷内工具结果，保留头部与可回读指引。
  */
 
-import { buildTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
+import { formatTruncateNotice } from './toolOutputMetaCore';
 import { thresholdCharsForTool } from './toolResultPersistenceCore';
+import { truncateHeadSinglePass } from './toolResultTruncationCore';
 
 /** 截断后保留的结果字符数（与既有持久化 preview 口径一致） */
 export const PAYLOAD_SPILL_PREVIEW_CHARS = 4_000;
@@ -36,17 +37,15 @@ interface PayloadShape {
   [key: string]: unknown;
 }
 
-/** 截断单个工具结果文本（保留头部 + 截断元数据 + 回读指引） */
-function truncateToolResult(toolName: string, result: string): string {
-  const preview = result.slice(0, PAYLOAD_SPILL_PREVIEW_CHARS);
-  const notice = formatTruncateNotice(
-    buildTruncateMeta({
-      original: result,
-      kept: preview,
-      direction: 'head',
-    }),
-  );
-  return `${preview}\n${notice}\n(Full output truncated in stored transcript — re-run the tool or read the persisted result file for the complete text.)`;
+/** 截断单个工具结果文本（单遍扫描保留头部 + 截断元数据 + 回读指引） */
+function truncateToolResult(result: string): string {
+  // info 单遍截断：一次扫描求原文行数，仅物化最终保留头部，避免重复扫描大结果
+  const truncation = truncateHeadSinglePass(result, PAYLOAD_SPILL_PREVIEW_CHARS);
+  if (!truncation) {
+    return result;
+  }
+  const notice = formatTruncateNotice(truncation.meta);
+  return `${truncation.body}\n${notice}\n(Full output truncated in stored transcript — re-run the tool or read the persisted result file for the complete text.)`;
 }
 
 /** parts 级工具结果截断结果 */
@@ -127,7 +126,7 @@ export function truncateAssistantPayloadParts<T extends ToolResultPart>(
     let result = part.result;
     if (typeof result === 'string' && threshold !== null && result.length > threshold) {
       truncated += 1;
-      result = truncateToolResult(toolName, result);
+      result = truncateToolResult(result);
     }
     if (options?.spillImage && part.resultStructured !== undefined) {
       const spilled = spillStructuredImage(part.resultStructured, options.spillImage);
