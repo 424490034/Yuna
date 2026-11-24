@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
+import { SettingsDiagnosticsPerfSection } from './SettingsDiagnosticsPerfSection';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -187,6 +188,8 @@ export function SettingsDiagnosticsPanel({ shell }: Props) {
 					</p>
 				</section>
 			) : null}
+
+			<SettingsDiagnosticsPerfSection />
 		</div>
 	);
 }
