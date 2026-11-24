@@ -179,9 +179,8 @@ export const groupChatMessageRoutes = {
     );
     /* 转换为前端格式（倒序→正序） */
     const messages = result.list.map(sqlToMessage).reverse();
-    /* 判断是否有更多 */
-    const hasMore = result.total >= limit;
-    return { success: true, data: { messages, hasMore }, error: null };
+    /* 游标分页已多取一条判定，无需再依据 count 猜测 */
+    return { success: true, data: { messages, hasMore: result.hasMore }, error: null };
   },
 
   /* 搜索消息 */

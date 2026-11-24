@@ -6,9 +6,13 @@ import { PageTypeProps } from '../nodeServer/types';
 import { isDevelopment } from '../../config/config';
 import {
   buildCreateIndexStatement,
+  buildKeysetWhereGroups,
   canDeriveTotalFromPage,
   deriveTotalFromPage,
+  sliceKeysetPage,
+  type KeysetWhereGroup,
   type KnexIndexDefinition,
+  type ScalarCursorValue,
 } from './sqliteKnexCore';
 import { createSqliteAfterCreate } from './sqliteConnectionPragmas';
 
@@ -51,6 +55,35 @@ export type KnexQueryProps = PageTypeProps & {
 export type KnexQueryReturn<T> = PageTypeProps & {
   total: number;
   list: T[];
+};
+
+export type { ScalarCursorValue } from './sqliteKnexCore';
+
+// info 游标分页入参（可选能力，不改变既有 page 分页语义）
+export type KnexCursorQueryProps = Omit<
+  KnexQueryProps,
+  'page' | 'pageSize' | 'orderBy'
+> & {
+  // info 排序列（按优先级，最后一列建议唯一 id 兜底）
+  cursorColumns: string[];
+  // info 当前游标；缺省表示首页
+  cursor?: ScalarCursorValue[];
+  // info 排序方向，默认倒序
+  direction?: 'asc' | 'desc';
+  // info 每页条数，默认 20
+  pageSize?: number;
+};
+
+// info 游标分页返回结构（不查总数，按需继续翻页）
+export type KnexCursorQueryReturn<T> = {
+  // info 当前页数据
+  list: T[];
+  // info 下一页游标；无更多数据时为 null
+  nextCursor: ScalarCursorValue[] | null;
+  // info 是否还有下一页
+  hasMore: boolean;
+  // info 本页条数上限
+  pageSize: number;
 };
 
 export type KnexUpdateProps<T> = {
@@ -540,6 +573,119 @@ class DatabaseService {
       pageSize,
     };
   }
+  // info 应用 keyset 游标条件（组内 AND，组间 OR）
+  private applyKeysetGroups(
+    query: Knex.QueryBuilder,
+    groups: KeysetWhereGroup[],
+  ): void {
+    query.where((outer) => {
+      groups.forEach((group, index) => {
+        const applyGroup = (builder: Knex.QueryBuilder) => {
+          group.conditions.forEach((condition) => {
+            builder.andWhere(
+              condition.column,
+              condition.operator,
+              condition.value,
+            );
+          });
+        };
+        if (index === 0) {
+          outer.where(applyGroup);
+        } else {
+          outer.orWhere(applyGroup);
+        }
+      });
+    });
+  }
+
+  // info 游标分页查询 — 基于排序列做 keyset 定位，不执行 count、不做 offset 扫描
+  public async getSqlByCursor<T>(
+    props: KnexCursorQueryProps,
+  ): Promise<KnexCursorQueryReturn<T>> {
+    if (!this.db) {
+      throw 'not have database';
+    }
+
+    const {
+      name,
+      select = '*',
+      where,
+      andWhere,
+      join,
+      leftJoin,
+      cursorColumns,
+      cursor,
+      direction = 'desc',
+      pageSize = 20,
+    } = props;
+    const normalizedPageSize = Math.floor(pageSize);
+    if (!Number.isFinite(normalizedPageSize) || normalizedPageSize <= 0) {
+      throw new Error('游标分页每页条数必须为正整数');
+    }
+
+    const db = this.db(name);
+
+    join?.forEach((item) => {
+      db.join(...(item as [string, string, string]));
+    });
+    leftJoin?.forEach((item) => {
+      db.leftJoin(...(item as [string, string, string]));
+    });
+
+    if (Array.isArray(select)) {
+      db.select(...select);
+    } else {
+      db.select(select);
+    }
+
+    db.modify((queryBuilder) => {
+      if (where) {
+        queryBuilder.andWhere(
+          ...(where as [string, string | number | boolean | (string | number)[]]),
+        );
+      }
+      if (andWhere !== undefined) {
+        andWhere.forEach((res) => {
+          queryBuilder.andWhere(
+            ...(res as [string, string | number | boolean | (string | number)[]]),
+          );
+        });
+      }
+    });
+
+    // info 有游标时按字典序定位到游标之后，首页则不加条件
+    if (cursor && cursor.length > 0) {
+      this.applyKeysetGroups(
+        db,
+        buildKeysetWhereGroups({
+          columns: cursorColumns,
+          values: cursor,
+          direction,
+        }),
+      );
+    }
+
+    // info 按游标列逐级排序，保证翻页稳定无重复
+    cursorColumns.forEach((column) => {
+      db.orderBy(column, direction);
+    });
+
+    // info 多取一条用于判定 hasMore，避免额外 count 查询
+    const rows = (await db.limit(normalizedPageSize + 1)) as unknown as T[];
+    const sliced = sliceKeysetPage({
+      rows,
+      pageSize: normalizedPageSize,
+      columns: cursorColumns,
+    });
+
+    return {
+      list: sliced.list,
+      nextCursor: sliced.nextCursor,
+      hasMore: sliced.hasMore,
+      pageSize: normalizedPageSize,
+    };
+  }
+
   // 根据 ID 查询指定数据
   public async getById<T>({
     name,

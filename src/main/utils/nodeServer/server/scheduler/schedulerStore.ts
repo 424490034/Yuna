@@ -71,6 +71,10 @@ class SchedulerTaskStoreClass extends ListModel {
         table.integer('createTime').nullable();
         table.integer('updateTime').nullable();
       },
+      // info 列表按创建时间倒序，补索引避免全表排序
+      indexes: [
+        { name: 'idx_scheduler_task_create_time', columns: ['createTime'] },
+      ],
     });
   }
 
