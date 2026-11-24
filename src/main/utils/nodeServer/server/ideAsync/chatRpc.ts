@@ -746,6 +746,14 @@ import {
   pruneSummaryCache,
   summarizeThreadForSidebarWithMeta,
 } from './threadListSummary';
+// info 线程列表稳定版本（id/updatedAt/消息摘要有界聚合；增量与全量校准共用）
+import {
+  computeThreadListVersion,
+  computeThreadRowVersion,
+  isThreadVersionUnchanged,
+  parseThreadVersionHints,
+  type ThreadVersionHint,
+} from './threadListVersion';
 // info 恢复态门响应组装（respond 载荷 → 续跑响应；SP-1）
 import { buildGateResumeResponse } from '../../../aiRuntime/ide/chat/gateResumeCore';
 // info 后台任务接线（auto-background 结果投递 + steer 续跑）：装配 sink 与线程运行态查询
@@ -9480,12 +9488,6 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-/** 渲染层传入的线程版本指纹（id → updatedAt） */
-type ThreadListVersion = {
-  id: string;
-  updatedAt: number;
-};
-
 /** 侧栏轻量行（不扫 diff；形状与渲染层 ThreadInfo 一致） */
 type ThreadSidebarLightRow = {
   id: string;
@@ -9511,23 +9513,80 @@ type ThreadSidebarDetailRow = ThreadSidebarLightRow & ThreadRowSummaryShape;
 type ThreadRowSummaryShape = import('./threadListSummary').ThreadRowSummary;
 
 /** 解析渲染层线程版本参数（空/畸形返回 null → 全量重算） */
-function parseRequestedThreadVersions(rawVersions: unknown): Map<string, number> | null {
-  if (!Array.isArray(rawVersions) || rawVersions.length === 0) {
-    return null;
+function parseRequestedThreadVersions(rawVersions: unknown): Map<string, ThreadVersionHint> | null {
+  return parseThreadVersionHints(rawVersions);
+}
+
+/** 线程行版本计算所需的快照上下文 */
+type ThreadVersionContext = {
+  messagesByThread: Record<string, IdeChatMessage[] | undefined>;
+  pinnedIds: ReadonlySet<string>;
+};
+
+/** 计算当前快照下各线程行版本（按传入线程顺序返回，供列表与详情共用） */
+function computeRowVersions(
+  threads: readonly IdeChatThread[],
+  context: ThreadVersionContext,
+): Map<string, string> {
+  const versions = new Map<string, string>();
+  for (const thread of threads) {
+    const messages = context.messagesByThread[thread.id] ?? [];
+    versions.set(
+      thread.id,
+      computeThreadRowVersion({
+        id: thread.id,
+        updatedAt: thread.updatedAt,
+        title: thread.title,
+        modelId: thread.modelId,
+        hasUserMessages: thread.hasUserMessages,
+        tokenUsage: thread.tokenUsage,
+        fileStateCount: thread.fileStates ? Object.keys(thread.fileStates).length : 0,
+        pinned: context.pinnedIds.has(thread.id),
+        messages,
+      }),
+    );
   }
-  const versions = new Map<string, number>();
-  for (const item of rawVersions) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-    const rec = item as Partial<ThreadListVersion>;
-    const id = typeof rec.id === 'string' ? rec.id : '';
-    const updatedAt = typeof rec.updatedAt === 'number' ? rec.updatedAt : Number.NaN;
-    if (id && Number.isFinite(updatedAt)) {
-      versions.set(id, updatedAt);
+  return versions;
+}
+
+/** 将版本映射转换为按传入顺序的列表版本口令 */
+function toListVersionRows(
+  threads: readonly IdeChatThread[],
+  versions: ReadonlyMap<string, string>,
+): Array<{ id: string; version: string }> {
+  return threads.map((thread) => ({ id: thread.id, version: versions.get(thread.id) ?? '' }));
+}
+
+/** 仅抽取指定线程的版本映射（增量响应只回传变化行版本） */
+function pickVersions(
+  threads: readonly IdeChatThread[],
+  versions: ReadonlyMap<string, string>,
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const thread of threads) {
+    const version = versions.get(thread.id);
+    if (version) {
+      picked[thread.id] = version;
     }
   }
-  return versions.size > 0 ? versions : null;
+  return picked;
+}
+
+/** 计算提示中已消失的线程 id（增量响应供渲染层删行） */
+function collectRemovedIds(
+  hints: Map<string, ThreadVersionHint> | null,
+  versions: ReadonlyMap<string, string>,
+): string[] {
+  if (!hints) {
+    return [];
+  }
+  const removed: string[] = [];
+  for (const id of hints.keys()) {
+    if (!versions.has(id)) {
+      removed.push(id);
+    }
+  }
+  return removed;
 }
 
 /** 构建侧栏轻量行（单遍轻扫描：只看角色与非空判定，不解析内容） */
@@ -9629,15 +9688,38 @@ async function dispatchChatRpcAction(
       reconcileStaleAgentSession(snapshot, yunaWinId, scoped.map((t) => t.id));
       // info 置顶只看列表展示：焦点回退仍按原始顺序，避免置顶改变当前会话语义
       const pinnedIds = new Set(loadPinnedSessionIds());
-      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+      const ordered = sortPinnedFirst(scoped, pinnedIds);
+      const versions = computeRowVersions(ordered, {
+        messagesByThread: snapshot.messages,
+        pinnedIds,
+      });
+      const listVersion = computeThreadListVersion(toListVersionRows(ordered, versions));
+      const hints = parseRequestedThreadVersions(argAt(args, 0));
+      const changed = hints
+        ? ordered.filter(
+            (t) => !isThreadVersionUnchanged(hints.get(t.id), versions.get(t.id) ?? '', t.updatedAt),
+          )
+        : ordered;
+      const threads = changed.map((t) => ({
         ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
         pinned: pinnedIds.has(t.id),
       }));
-      const focusedId = resolveScopedCurrentId(snapshot, yunaWinId, scoped);
-      return {
+      const focusedId = resolveScopedCurrentId(snapshot, yunaWinId, ordered);
+      const base = {
         ok: true,
         threads,
         currentId: focusedId,
+        listVersion,
+        versions: hints ? pickVersions(changed, versions) : Object.fromEntries(versions),
+      };
+      if (!hints) {
+        return base;
+      }
+      return {
+        ...base,
+        incremental: true,
+        order: ordered.map((t) => t.id),
+        removedIds: collectRemovedIds(hints, versions),
       };
     }
     // info 线程详情（按渲染层版本指纹增量重算摘要；签名命中走 LRU 缓存）
@@ -9649,12 +9731,18 @@ async function dispatchChatRpcAction(
       const raw = threadsForWorkspaceRoot(snapshot, readIdeIdentityForWindow(yunaWinId) ?? readIdeRootForWindow(yunaWinId));
       const pinnedIds = new Set(loadPinnedSessionIds());
       const ordered = sortPinnedFirst(raw, pinnedIds);
+      const versions = computeRowVersions(ordered, {
+        messagesByThread: snapshot.messages,
+        pinnedIds,
+      });
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 0));
       const threads: ThreadSidebarDetailRow[] = [];
+      const changed: IdeChatThread[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
       for (const t of ordered) {
-        if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
+        const version = versions.get(t.id) ?? '';
+        if (isThreadVersionUnchanged(requestedVersions?.get(t.id), version, t.updatedAt)) {
           continue;
         }
         const { row, cacheHit } = buildThreadSidebarRow(
@@ -9662,6 +9750,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
+        changed.push(t);
         threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
@@ -9680,6 +9769,7 @@ async function dispatchChatRpcAction(
         ok: true,
         threads,
         currentId: resolveScopedCurrentId(snapshot, yunaWinId, raw),
+        versions: pickVersions(changed, versions),
       };
     }
     // info 嵌入抽屉线程列表（显式作用域根；不读写窗口根与焦点，四入口各自隔离）
@@ -9695,11 +9785,37 @@ async function dispatchChatRpcAction(
         identityKeyForExplicitRoot(scopeRoot),
       );
       const pinnedIds = new Set(loadPinnedSessionIds());
-      const threads = sortPinnedFirst(scoped, pinnedIds).map((t) => ({
+      const ordered = sortPinnedFirst(scoped, pinnedIds);
+      const versions = computeRowVersions(ordered, {
+        messagesByThread: snapshot.messages,
+        pinnedIds,
+      });
+      const listVersion = computeThreadListVersion(toListVersionRows(ordered, versions));
+      const hints = parseRequestedThreadVersions(argAt(args, 1));
+      const changed = hints
+        ? ordered.filter(
+            (t) => !isThreadVersionUnchanged(hints.get(t.id), versions.get(t.id) ?? '', t.updatedAt),
+          )
+        : ordered;
+      const threads = changed.map((t) => ({
         ...buildThreadSidebarLightRow(t, snapshot.messages[t.id] ?? [], now),
         pinned: pinnedIds.has(t.id),
       }));
-      return { ok: true, threads };
+      const base = {
+        ok: true,
+        threads,
+        listVersion,
+        versions: hints ? pickVersions(changed, versions) : Object.fromEntries(versions),
+      };
+      if (!hints) {
+        return base;
+      }
+      return {
+        ...base,
+        incremental: true,
+        order: ordered.map((t) => t.id),
+        removedIds: collectRemovedIds(hints, versions),
+      };
     }
     // info 嵌入抽屉线程详情（显式作用域根；摘要增量重算与全量列表同口径）
     case 'threads:listDetailsScoped': {
@@ -9715,12 +9831,18 @@ async function dispatchChatRpcAction(
       );
       const pinnedIds = new Set(loadPinnedSessionIds());
       const ordered = sortPinnedFirst(raw, pinnedIds);
+      const versions = computeRowVersions(ordered, {
+        messagesByThread: snapshot.messages,
+        pinnedIds,
+      });
       const requestedVersions = parseRequestedThreadVersions(argAt(args, 1));
       const threads: ThreadSidebarDetailRow[] = [];
+      const changed: IdeChatThread[] = [];
       let cacheMissesSinceYield = 0;
       let rowsSinceYield = 0;
       for (const t of ordered) {
-        if (requestedVersions && requestedVersions.get(t.id) !== t.updatedAt) {
+        const version = versions.get(t.id) ?? '';
+        if (isThreadVersionUnchanged(requestedVersions?.get(t.id), version, t.updatedAt)) {
           continue;
         }
         const { row, cacheHit } = buildThreadSidebarRow(
@@ -9728,6 +9850,7 @@ async function dispatchChatRpcAction(
           snapshot.messages[t.id] ?? [],
           now
         );
+        changed.push(t);
         threads.push({ ...row, pinned: pinnedIds.has(t.id) });
         cacheMissesSinceYield += cacheHit ? 0 : 1;
         rowsSinceYield += 1;
@@ -9741,7 +9864,7 @@ async function dispatchChatRpcAction(
         }
       }
       pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
-      return { ok: true, threads };
+      return { ok: true, threads, versions: pickVersions(changed, versions) };
     }
     // info agent 侧栏线程列表（按请求工作区 path 逐项过滤各自归属线程；listThreads(resolved) scope 语义）
     case 'threads:listAgentSidebar': {
@@ -9768,6 +9891,7 @@ async function dispatchChatRpcAction(
         resolvedPath: string | null;
         threads: ThreadSidebarDetailRow[];
         currentId: string | null;
+        listVersion: string;
       }> = [];
       for (const p of paths) {
         // info 无效 path 回 null + 空列表（目录不存在/非目录不给任何线程）
@@ -9783,6 +9907,10 @@ async function dispatchChatRpcAction(
               pinnedIds,
             )
           : [];
+        const versions = computeRowVersions(scoped, {
+          messagesByThread: snapshot.messages,
+          pinnedIds,
+        });
         const threads: ThreadSidebarDetailRow[] = [];
         let cacheMissesSinceYield = 0;
         let rowsSinceYield = 0;
@@ -9804,7 +9932,13 @@ async function dispatchChatRpcAction(
             await yieldToEventLoop();
           }
         }
-        workspaces.push({ requestedPath: p, resolvedPath, threads, currentId });
+        workspaces.push({
+          requestedPath: p,
+          resolvedPath,
+          threads,
+          currentId,
+          listVersion: computeThreadListVersion(toListVersionRows(scoped, versions)),
+        });
       }
       // info 摘要缓存按全量线程清理（防止过滤后误剪其他工作区条目引发重复重算）
       pruneSummaryCache(new Set(snapshot.threads.map((t) => t.id)));
