@@ -25,6 +25,11 @@ describe('projectFilePaths', () => {
     projectFilePaths(ENTRIES);
     expect(getPerfWatchdog().getSampleCount('index')).toBe(1);
   });
+
+  it('投影成功后写入根规模维度样本', () => {
+    projectFilePaths(ENTRIES);
+    expect(getPerfWatchdog().getDimensionSampleCount('index|rootScale=small')).toBe(1);
+  });
 });
 
 describe('projectFileEntriesWithMtime', () => {
@@ -42,5 +47,10 @@ describe('projectFileEntriesWithMtime', () => {
   it('投影成功后写入 index 样本', () => {
     projectFileEntriesWithMtime(ENTRIES);
     expect(getPerfWatchdog().getSampleCount('index')).toBe(1);
+  });
+
+  it('投影成功后写入根规模维度样本', () => {
+    projectFileEntriesWithMtime(ENTRIES);
+    expect(getPerfWatchdog().getDimensionSampleCount('index|rootScale=small')).toBe(1);
   });
 });

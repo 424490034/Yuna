@@ -65,8 +65,29 @@ export {
 } from '../perf/perfSampling';
 export { PerfPercentileWindow, computePercentile } from '../perf/perfPercentileWindow';
 export type { PerfPercentileSnapshot } from '../perf/perfPercentileWindow';
+export {
+  buildIndexPerfDimensions,
+  buildLspPerfDimensions,
+  buildRpcPerfDimensions,
+  bucketRootScaleByFileCount,
+  bucketRootScaleByRootCount,
+  formatDimensionKey,
+  normalizeLspOperation,
+  normalizeLspServer,
+  normalizeRpcIoClass,
+  normalizeRpcRouteGroup,
+} from '../perf/perfDimensions';
+export type {
+  LspOperationBucket,
+  LspServerBucket,
+  PerfSampleDimensions,
+  RpcIoClass,
+  RpcRouteGroup,
+  RootScaleBucket,
+} from '../perf/perfDimensions';
 export type {
   PerfAlert,
+  PerfDimensionSnapshot,
   PerfMetricName,
   PerfMetricSnapshot,
   PerfThresholdEvaluation,

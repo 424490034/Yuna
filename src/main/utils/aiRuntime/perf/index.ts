@@ -3,6 +3,7 @@
  */
 
 export * from './perfBudgetCore';
+export * from './perfDimensions';
 export * from './perfPercentileWindow';
 export * from './perfWatchdogCore';
 export * from './perfWatchdogRuntime';

@@ -20,6 +20,11 @@ import {
 import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
 import { samplePerfAsync } from '../../perf/perfSampling';
+import {
+	bucketRootScaleByRootCount,
+	buildLspPerfDimensions,
+	type RootScaleBucket,
+} from '../../perf/perfDimensions';
 import { LspRegistrationBus } from './lspRegistrationBus';
 import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
 import { createProtocolLogger, disposeAll, LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS, withTimeout } from './lspRpcSupport';
@@ -46,6 +51,8 @@ export class LspJsonRpcClient {
 	private capabilities: ServerCapabilities | null = null;
 	/** 是否已请求关闭（stop 后置真） */
 	private closed = false;
+	/** 根规模桶（握手时按工作区根数量确定，供后续请求维度采样） */
+	private rootScale: RootScaleBucket = 'empty';
 	/** 连接建立时注册的订阅句柄（诊断与反向请求应答） */
 	private readonly subscriptions: Disposable[] = [];
 	/** 服务器动态注册能力（注册 id → 方法名） */
@@ -122,13 +129,24 @@ export class LspJsonRpcClient {
 		this.registerReverseHandlers(connection, initParams.rootUri ?? null);
 		this.subscribeDiagnostics(connection);
 		connection.listen();
-		// info 握手请求按 LSP JSON-RPC 往返计时写入 lsp 指标
-		const result = await samplePerfAsync('lsp', () =>
-			withTimeout(
-				connection.sendRequest(InitializeRequest.type, initParams),
-				this.requestTimeoutMs(),
-				InitializeRequest.method
-			)
+		// info 握手前按工作区根数量锁定根规模桶，后续请求沿用同一维度
+		const rootCount = initParams.workspaceFolders?.length ?? (initParams.rootUri ? 1 : 0);
+		this.rootScale = bucketRootScaleByRootCount(rootCount);
+		const dimensions = buildLspPerfDimensions({
+			serverId: this.spec.serverId,
+			method: InitializeRequest.method,
+			rootScale: this.rootScale,
+		});
+		// info 握手请求按 LSP JSON-RPC 往返计时写入 lsp 指标（含 server/操作/根规模维度）
+		const result = await samplePerfAsync(
+			'lsp',
+			() =>
+				withTimeout(
+					connection.sendRequest(InitializeRequest.type, initParams),
+					this.requestTimeoutMs(),
+					InitializeRequest.method
+				),
+			dimensions
 		);
 		this.capabilities = result.capabilities ?? {};
 		this.process.touch();
@@ -145,9 +163,17 @@ export class LspJsonRpcClient {
 	): Promise<R> {
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
-		// info 请求/响应往返计时写入 lsp 指标；超时或失败不写样本
-		return samplePerfAsync('lsp', () =>
-			withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method)
+		const dimensions = buildLspPerfDimensions({
+			serverId: this.spec.serverId,
+			method: type.method,
+			rootScale: this.rootScale,
+		});
+		// info 请求/响应往返计时写入 lsp 指标（含 server/操作/根规模维度）；超时或失败不写样本
+		return samplePerfAsync(
+			'lsp',
+			() =>
+				withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method),
+			dimensions
 		);
 	}
 

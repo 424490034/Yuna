@@ -4,6 +4,7 @@
 
 import { getPerfWatchdog, resetPerfWatchdog } from '../perfWatchdogRuntime';
 import { recordPerfDuration, samplePerfAsync, samplePerfSync } from '../perfSampling';
+import { buildIndexPerfDimensions, buildRpcPerfDimensions } from '../perfDimensions';
 import * as runtime from '../perfWatchdogRuntime';
 
 describe('samplePerfSync / samplePerfAsync 成功写入', () => {
@@ -25,6 +26,32 @@ describe('samplePerfSync / samplePerfAsync 成功写入', () => {
     await expect(samplePerfAsync('lsp', async () => 'ok')).resolves.toBe('ok');
     expect(getPerfWatchdog().getSampleCount('rpc')).toBe(1);
     expect(getPerfWatchdog().getSampleCount('lsp')).toBe(1);
+  });
+});
+
+describe('维度采样写入', () => {
+  beforeEach(() => {
+    resetPerfWatchdog();
+  });
+
+  afterEach(() => {
+    resetPerfWatchdog();
+  });
+
+  it('同步任务成功后同时写入总览与维度窗口', () => {
+    const dimensions = buildIndexPerfDimensions(10);
+    expect(samplePerfSync('index', () => ['a.ts'], dimensions)).toEqual(['a.ts']);
+    expect(getPerfWatchdog().getSampleCount('index')).toBe(1);
+    expect(getPerfWatchdog().getDimensionSampleCount('index|rootScale=small')).toBe(1);
+  });
+
+  it('下载维度样本只落维度窗口，不影响 RPC 总览', async () => {
+    const dimensions = buildRpcPerfDimensions('/common/files/download');
+    await expect(samplePerfAsync('rpc', async () => 'ok', dimensions)).resolves.toBe('ok');
+    expect(getPerfWatchdog().getSampleCount('rpc')).toBe(0);
+    expect(
+      getPerfWatchdog().getDimensionSampleCount('rpc|routeGroup=common|ioClass=download|stream=0'),
+    ).toBe(1);
   });
 });
 
@@ -102,5 +129,15 @@ describe('采样自身异常隔离', () => {
       throw new Error('record boom');
     });
     await expect(samplePerfAsync('rpc', async () => 'done')).resolves.toBe('done');
+  });
+
+  it('维度采样写入抛错时不影响任务结果且不落维度', async () => {
+    jest.spyOn(runtime, 'recordPerfSample').mockImplementation(() => {
+      throw new Error('record boom');
+    });
+    const dimensions = buildIndexPerfDimensions(10);
+    expect(samplePerfSync('index', () => 'done', dimensions)).toBe('done');
+    expect(recordPerfDuration('index', 10, dimensions)).toBeNull();
+    expect(getPerfWatchdog().getDimensionSampleCount('index|rootScale=small')).toBe(0);
   });
 });
