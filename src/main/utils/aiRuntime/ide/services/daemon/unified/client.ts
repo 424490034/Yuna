@@ -23,7 +23,9 @@ import type {
 	UnitRef,
 } from './protocol';
 import { compareDaemonBuilds, DAEMON_PROTOCOL_VERSION, DAEMON_WORKER_ARG } from './protocol';
+import { clearTimedCache, createTimedCache, readTimedCache, writeTimedCache } from '../daemonCacheCore';
 import { ensureDaemonDir, readOrCreateDaemonToken, resolveDaemonEndpoint } from './paths';
+import { CompletionAckQueue } from './subscriptionAcks';
 import {
 	connectToEndpoint,
 	describeEndpoint,
@@ -38,6 +40,15 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 
 /** 常规请求超时（毫秒） */
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/** 凭据缓存有效期（毫秒） */
+const TOKEN_CACHE_TTL_MS = 60_000;
+
+/** 回执合并失败后的重试间隔（毫秒） */
+const ACK_RETRY_MS = 250;
+
+/** 回执合并最大重试次数 */
+const MAX_ACK_RETRIES = 3;
 
 /** 客户端选项 */
 export interface UnifiedDaemonClientOptions {
@@ -141,12 +152,16 @@ class UnifiedDaemonClient implements DaemonClient {
 	readonly #subscriptions = new Map<string, Subscription>();
 	readonly #unitSinks = new Set<(event: DaemonUnitEvent) => void>();
 	readonly #reconnectSinks = new Set<() => void>();
-	#token = '';
+	readonly #tokenCache = createTimedCache<string>();
+	readonly #ackQueue = new CompletionAckQueue();
 	#link: Link | undefined;
 	#connecting: Promise<Link> | undefined;
 	#closed = false;
 	#watching = false;
 	#reconnectTimer: NodeJS.Timeout | undefined;
+	#ackScheduled = false;
+	#ackRetryTimer: NodeJS.Timeout | undefined;
+	#ackRetryAttempts = 0;
 	#hadLink = false;
 	#upgradeAttempts = new Set<string>();
 
@@ -308,6 +323,11 @@ class UnifiedDaemonClient implements DaemonClient {
 		this.#closed = true;
 		clearTimeout(this.#reconnectTimer);
 		this.#reconnectTimer = undefined;
+		clearTimeout(this.#ackRetryTimer);
+		this.#ackRetryTimer = undefined;
+		this.#ackRetryAttempts = 0;
+		this.#ackQueue.clear();
+		clearTimedCache(this.#tokenCache);
 		this.#link?.conn.destroy();
 		this.#link = undefined;
 		for (const [id, pending] of this.#pending) {
@@ -330,12 +350,69 @@ class UnifiedDaemonClient implements DaemonClient {
 	}
 
 	/** 发布订阅 */
-	async #publishSubscription(owner: string, subscription: Subscription, acks?: string[]): Promise<void> {
+	async #publishSubscription(owner: string, subscription: Subscription): Promise<void> {
 		try {
-			await this.request({ op: 'subscribe', subscriptionId: subscription.subscriptionId, owners: [owner], acks });
+			await this.request({ op: 'subscribe', subscriptionId: subscription.subscriptionId, owners: [owner] });
 		} catch {
 			// 订阅失败不阻塞调用方；重连后会再次发布。
 		}
+	}
+
+	/** 累积一条完成回执并调度批量提交 */
+	#queueAck(owner: string, completionId: string): void {
+		this.#ackQueue.add(owner, completionId);
+		// 新回执到达说明链路仍活跃，重置重试预算。
+		this.#ackRetryAttempts = 0;
+		this.#scheduleAcks();
+	}
+
+	/** 调度回执批量提交（同一微任务只提交一次） */
+	#scheduleAcks(): void {
+		if (this.#ackScheduled || this.#closed) return;
+		this.#ackScheduled = true;
+		queueMicrotask(() => {
+			this.#ackScheduled = false;
+			void this.#flushAcks();
+		});
+	}
+
+	/** 批量提交回执；失败时恢复并稍后重试 */
+	async #flushAcks(): Promise<void> {
+		if (this.#closed) return;
+		const groups = this.#ackQueue.drain();
+		if (!groups) return;
+		const owners = groups.map((group) => group.owner);
+		const acks = groups.flatMap((group) => group.completionIds);
+		const subscriptionId = this.#subscriptionIdOf(owners);
+		try {
+			await this.request({ op: 'subscribe', subscriptionId, owners, acks });
+			this.#ackRetryAttempts = 0;
+		} catch {
+			if (this.#closed) return;
+			this.#ackQueue.restore(groups);
+			this.#scheduleAckRetry();
+		}
+	}
+
+	/** 取回执批次使用的订阅标识 */
+	#subscriptionIdOf(owners: readonly string[]): string {
+		for (const owner of owners) {
+			const subscription = this.#subscriptions.get(owner);
+			if (subscription) return subscription.subscriptionId;
+		}
+		return randomUUID();
+	}
+
+	/** 回执提交失败后的有界延迟重试；超出预算后等待下次事件或重连 */
+	#scheduleAckRetry(): void {
+		if (this.#ackRetryTimer || this.#closed || this.#ackRetryAttempts >= MAX_ACK_RETRIES) return;
+		const delay = ACK_RETRY_MS * 2 ** this.#ackRetryAttempts;
+		this.#ackRetryAttempts += 1;
+		this.#ackRetryTimer = setTimeout(() => {
+			this.#ackRetryTimer = undefined;
+			this.#scheduleAcks();
+		}, delay);
+		this.#ackRetryTimer.unref?.();
 	}
 
 	/** 确保 watch 已发送 */
@@ -439,6 +516,10 @@ class UnifiedDaemonClient implements DaemonClient {
 			for (const [owner, subscription] of this.#subscriptions) {
 				void this.#publishSubscription(owner, subscription);
 			}
+			if (this.#ackQueue.size > 0) {
+				this.#ackRetryAttempts = 0;
+				this.#scheduleAcks();
+			}
 			if (this.#unitSinks.size > 0) void this.#ensureWatch();
 		}
 		this.#hadLink = true;
@@ -510,7 +591,7 @@ class UnifiedDaemonClient implements DaemonClient {
 			const event = parsed as unknown as DaemonCompletionEvent;
 			const subscription = this.#subscriptions.get(event.owner);
 			for (const sink of subscription?.completions ?? []) sink(event);
-			if (subscription) void this.#publishSubscription(event.owner, subscription, [event.completionId]);
+			if (subscription) this.#queueAck(event.owner, event.completionId);
 			return;
 		}
 		if (parsed.ev === 'notify') {
@@ -525,8 +606,8 @@ class UnifiedDaemonClient implements DaemonClient {
 		const endpoint = resolveDaemonEndpoint(this.#options.dir);
 		const conn = await connectToEndpoint(endpoint, 2_000);
 		try {
-			this.#token = await readOrCreateDaemonToken(this.#options.dir);
-			const welcome = await this.#handshake(conn);
+			const token = await this.#readToken();
+			const welcome = await this.#handshake(conn, token);
 			return { conn, welcome };
 		} catch (error) {
 			conn.destroy();
@@ -534,8 +615,17 @@ class UnifiedDaemonClient implements DaemonClient {
 		}
 	}
 
+	/** 读取凭据（短 TTL 缓存，失败不缓存） */
+	async #readToken(): Promise<string> {
+		const cached = readTimedCache(this.#tokenCache);
+		if (cached !== undefined) return cached;
+		const token = await readOrCreateDaemonToken(this.#options.dir);
+		writeTimedCache(this.#tokenCache, token, { ttlMs: TOKEN_CACHE_TTL_MS });
+		return token;
+	}
+
 	/** hello 握手 */
-	#handshake(conn: LineConnection): Promise<DaemonWelcome> {
+	#handshake(conn: LineConnection, token: string): Promise<DaemonWelcome> {
 		return new Promise<DaemonWelcome>((resolve, reject) => {
 			let welcomed = false;
 			const timer = setTimeout(() => {
@@ -551,6 +641,8 @@ class UnifiedDaemonClient implements DaemonClient {
 					try {
 						const parsed: unknown = JSON.parse(line);
 						if (isRecord(parsed) && typeof parsed.error === 'string') {
+							// 鉴权失败说明缓存凭据可能已轮换，下一轮重新读取。
+							if (parsed.error.includes('authentication')) clearTimedCache(this.#tokenCache);
 							reject(new Error(parsed.error));
 							return;
 						}
@@ -572,7 +664,7 @@ class UnifiedDaemonClient implements DaemonClient {
 			);
 			const hello: DaemonHello = {
 				v: DAEMON_PROTOCOL_VERSION,
-				token: this.#token,
+				token,
 				client: {
 					pid: process.pid,
 					build: this.#options.build,

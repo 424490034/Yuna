@@ -52,6 +52,12 @@ export class LineConnection {
 		this.#socket.write(`${line}\n`);
 	}
 
+	/** 一次写出多行控制消息（保持传入顺序） */
+	sendLines(lines: readonly string[]): void {
+		if (this.#closed || this.#socket.destroyed || lines.length === 0) return;
+		this.#socket.write(`${lines.join('\n')}\n`);
+	}
+
 	/** 发送原始字节（隧道模式） */
 	sendRaw(data: Uint8Array): boolean {
 		if (this.#closed || this.#socket.destroyed) return false;

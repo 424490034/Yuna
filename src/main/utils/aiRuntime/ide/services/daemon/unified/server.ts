@@ -32,6 +32,7 @@ import {
 	readOrCreateDaemonToken,
 	writeDaemonPid,
 } from './paths';
+import { EventBatchQueue } from './eventBatch';
 import { acquireDaemonLock, type DaemonLock } from './lock';
 import { openDaemonStore, type DaemonStore } from './store';
 import type { UnitConnection } from './unitEntry';
@@ -74,6 +75,8 @@ interface Session extends UnitConnection {
 	hello?: DaemonHello;
 	tunnel?: ServerTunnel;
 	readonly inFlight: Map<string, AbortController>;
+	/** 控制事件发送批次 */
+	readonly events: EventBatchQueue<string>;
 }
 
 /** 守护进程侧隧道 */
@@ -226,6 +229,13 @@ class DaemonRunner {
 
 	/** 接受连接 */
 	#accept(connection: LineConnection): void {
+		// 同一微任务内的控制事件合并为一次写入，顺序与入队一致。
+		const holder: { session?: Session } = {};
+		const events = new EventBatchQueue<string>((lines) => {
+			const current = holder.session;
+			if (!current || current.tunnel || connection.closed) return;
+			connection.sendLines(lines);
+		});
 		const session: Session = {
 			conn: connection,
 			client: { connectionId: randomUUID(), pid: 0, build: '' },
@@ -234,10 +244,12 @@ class DaemonRunner {
 			},
 			send: (event: DaemonEvent) => {
 				if (session.tunnel || connection.closed) return;
-				connection.send(JSON.stringify(event));
+				session.events.push(JSON.stringify(event));
 			},
 			inFlight: new Map<string, AbortController>(),
+			events,
 		};
+		holder.session = session;
 		this.#connections.add(session);
 		clearTimeout(this.#idleTimer);
 		this.#idleTimer = undefined;
@@ -250,6 +262,7 @@ class DaemonRunner {
 	/** 连接关闭 */
 	#onClose(session: Session): void {
 		this.#connections.delete(session);
+		session.events.clear();
 		for (const controller of session.inFlight.values()) controller.abort();
 		session.inFlight.clear();
 		session.tunnel?.ended();
@@ -283,6 +296,8 @@ class DaemonRunner {
 			} finally {
 				if (controller && session.inFlight.get(id) === controller) session.inFlight.delete(id);
 			}
+			// 操作期间产生的事件先于响应写出，保持旧有的可见顺序。
+			session.events.flush();
 			session.conn.send(JSON.stringify({ id, ok: true, result }));
 			if (request.op === 'shutdown') setTimeout(() => void this.shutdown(true), 10);
 			if (request.op === 'upgrade' && (result as DaemonResults['upgrade']).reexec) {
@@ -293,6 +308,7 @@ class DaemonRunner {
 				});
 			}
 		} catch (error) {
+			session.events.flush();
 			if (!session.conn.closed) {
 				session.conn.send(JSON.stringify({ id, ok: false, error: errorMessage(error) }));
 			}
@@ -328,6 +344,8 @@ class DaemonRunner {
 		const unit = this.#table.attachable(request.unit);
 		const tunnel = new ServerTunnel(session.client, session.conn);
 		session.conn.send(JSON.stringify({ id: request.id, ok: true, result: { unit } }));
+		// 隧道接管连接后控制事件不能再写入同一连接。
+		session.events.clear();
 		session.tunnel = tunnel;
 		session.conn.upgradeRaw((chunk) => tunnel.push(chunk));
 		try {

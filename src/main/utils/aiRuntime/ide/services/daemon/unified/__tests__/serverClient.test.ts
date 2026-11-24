@@ -114,6 +114,41 @@ describe('统一守护进程端到端', () => {
 		}
 	});
 
+	it('完成事件投递后由客户端批量回执清除', async () => {
+		const client = createUnifiedDaemonClient({ dir, build: '1.0.0+1' });
+		try {
+			const owner = 'owner-complete';
+			const seen = new Promise<string>((resolve) => {
+				client.onCompletion(owner, (event) => resolve(event.completionId));
+			});
+			const opened = await client.open({
+				kind: 'proc',
+				scope: { kind: 'global' },
+				key: 'complete-svc',
+				owner,
+				awaitReady: false,
+				lease: false,
+				policy: { hold: 'persist', idleMs: 0, onIdle: 'stop', restart: 'no', survive: 'none' },
+				proc: {
+					application: process.execPath,
+					args: ['-e', 'process.exit(0)'],
+					env: envOfProcess(),
+					cwd: dir,
+					pty: false,
+				},
+			});
+			const completionId = await seen;
+			expect(completionId).toContain(opened.unit.id);
+			await waitFor(async () => {
+				const entry = daemon.table.units.get(opened.unit.id);
+				if (!entry) return undefined;
+				return entry.pendingCompletions.length === 0 ? true : undefined;
+			});
+		} finally {
+			client.close();
+		}
+	});
+
 	it('客户端可读取模块单位统一日志', async () => {
 		const client = createUnifiedDaemonClient({ dir, build: '1.0.0+1' });
 		try {
