@@ -9,12 +9,20 @@ import fs from 'node:fs';
 
 import { previousServiceLogPath, serviceLogPath } from './serviceLogCore';
 
+/** 增量读取分块大小（字节） */
+const LOG_READ_CHUNK_BYTES = 64 * 1024;
+
+/** 单次增量读取上限（字节） */
+const LOG_READ_MAX_BYTES = 256 * 1024;
+
 /** 日志落盘句柄 */
 export type DaemonLogStore = {
 	/** 追加写入 */
 	append: (text: string) => void;
-	/** 读取当前代全文 */
-	read: () => string;
+	/** 按字节游标增量读取（游标越界时从文件头重读） */
+	readFrom: (cursor: number, maxBytes?: number) => { text: string; cursor: number };
+	/** 读取文件尾部窗口 */
+	readTail: (maxBytes?: number) => string;
 	/** 当前代字节数 */
 	bytes: () => number;
 	/** 关闭并落盘 */
@@ -22,6 +30,68 @@ export type DaemonLogStore = {
 	/** 轮转：当前代改名为上一代并新建当前代 */
 	rotate: () => void;
 };
+
+/**
+ * 读取文件大小（文件缺失按 0 处理）。
+ * @param filePath 文件路径
+ * @returns 字节数
+ */
+function statSize(filePath: string): number {
+	try {
+		return fs.statSync(filePath).size;
+	} catch {
+		// info 文件不存在或不可读：按空文件处理
+		return 0;
+	}
+}
+
+/**
+ * 按 64KB 分块读取指定区间。
+ * @param filePath 文件路径
+ * @param start 起始偏移
+ * @param length 读取长度
+ * @returns 文本与结束偏移
+ */
+function readRange(
+	filePath: string,
+	start: number,
+	length: number,
+): { text: string; end: number } {
+	if (length <= 0) {
+		return { text: '', end: start };
+	}
+	const handle = fs.openSync(filePath, 'r');
+	let text = '';
+	let position = start;
+	const end = start + length;
+	try {
+		while (position < end) {
+			const chunkBytes = Math.min(LOG_READ_CHUNK_BYTES, end - position);
+			const buffer = Buffer.allocUnsafe(chunkBytes);
+			const bytesRead = fs.readSync(handle, buffer, 0, chunkBytes, position);
+			if (bytesRead <= 0) {
+				break;
+			}
+			text += buffer.subarray(0, bytesRead).toString('utf8');
+			position += bytesRead;
+		}
+	} finally {
+		fs.closeSync(handle);
+	}
+	return { text, end: position };
+}
+
+/**
+ * 约束单次读取字节数（非法值回退默认上限）。
+ * @param maxBytes 请求字节数
+ * @returns 合法读取字节数
+ */
+function clampReadBytes(maxBytes: number): number {
+	const safe = Number.isFinite(maxBytes)
+		? Math.floor(maxBytes)
+		: LOG_READ_MAX_BYTES;
+	return Math.max(1, Math.min(LOG_READ_MAX_BYTES, safe));
+}
 
 /**
  * 创建日志存储（新建当前代，保留磁盘上可能存在的上一代）。
@@ -64,13 +134,20 @@ export function createDaemonLogStore(serviceDir: string): DaemonLogStore {
 			fs.writeSync(handle, text, undefined, 'utf8');
 			currentBytes += size;
 		},
-		read: () => {
-			try {
-				return fs.readFileSync(logPath, 'utf8');
-			} catch {
-				// info 日志文件不可读：按空内容处理
-				return '';
-			}
+		readFrom: (cursor: number, maxBytes = LOG_READ_MAX_BYTES) => {
+			const size = statSize(logPath);
+			const limit = clampReadBytes(maxBytes);
+			// info 游标越界（轮转/截断）时从文件头重读，避免永远读不到新内容
+			const start = cursor < 0 || cursor > size ? 0 : cursor;
+			const length = Math.min(size - start, limit);
+			const range = readRange(logPath, start, length);
+			return { text: range.text, cursor: range.end };
+		},
+		readTail: (maxBytes = LOG_READ_MAX_BYTES) => {
+			const size = statSize(logPath);
+			const limit = clampReadBytes(maxBytes);
+			const start = Math.max(0, size - limit);
+			return readRange(logPath, start, size - start).text;
 		},
 		bytes: () => currentBytes,
 		close,

@@ -30,24 +30,26 @@ describe('createProcessRegistry', () => {
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   });
 
-  // info 注册后可列出
-  it('register 后 list 返回条目', () => {
+  // info 注册后可列出，flush 后落盘
+  it('register 后 list 返回条目并异步落盘', async () => {
     const registry = createProcessRegistry(registryPath);
     registry.register(makeEntry(123));
     expect(registry.list()).toHaveLength(1);
     expect(registry.list()[0]).toMatchObject({ pid: 123, threadId: 'thread-123' });
-    // info 文件已持久化
+    expect(existsSync(registryPath)).toBe(false);
+    await registry.flush();
     expect(existsSync(registryPath)).toBe(true);
   });
 
   // info 注销后移除
-  it('unregister 后 list 不再包含该条目', () => {
+  it('unregister 后 list 不再包含该条目', async () => {
     const registry = createProcessRegistry(registryPath);
     registry.register(makeEntry(123));
     registry.register(makeEntry(456));
     registry.unregister(123);
     expect(registry.list()).toHaveLength(1);
     expect(registry.list()[0]?.pid).toBe(456);
+    await registry.flush();
   });
 
   // info 文件损坏时兜底为空（不崩溃）

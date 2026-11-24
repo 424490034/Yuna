@@ -33,7 +33,7 @@ import type {
 	DaemonWireRequest,
 } from './protocolTypes';
 import { matchReadinessLog, probePort, resolveServiceSpawnPlan } from './serviceSpawn';
-import { filterLinesByKeyword, readSinceCursor, sliceLines } from './serviceLogCore';
+import { filterLinesByKeyword, sliceLines } from './serviceLogCore';
 import { killProcessTree, terminateProcessTree } from './processTree';
 import {
 	hasLiveDaemonPresence,
@@ -629,10 +629,16 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
 					throw new Error(`service ${operation.name} not found`);
 				}
 				const store = logStoreOf(operation.name);
-				// info 读取窗口：按游标取增量 → 关键字过滤 → 头/尾行数截取 → 字节上限
-				const full = store.read();
-				const since = readSinceCursor(full, operation.cursor ?? 0);
-				let text = since.text;
+				// info 读取窗口：显式游标走增量读取，缺省游标按头/尾方向只读对应窗口
+				const cursor = operation.cursor;
+				const readLimit = LOG_RESPONSE_MAX_CHARS;
+				const windowText =
+					typeof cursor === 'number'
+						? store.readFrom(cursor, readLimit).text
+						: operation.head
+							? store.readFrom(0, readLimit).text
+							: store.readTail(readLimit);
+				let text = windowText;
 				if (operation.grep) {
 					text = filterLinesByKeyword(text, operation.grep);
 				}
