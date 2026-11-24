@@ -107,6 +107,7 @@
     "server:restore": "tsx src/server/backup/cli.ts restore",
     "server:history:rebuild": "tsx src/server/history/rebuildCli.ts",
     "bench:download-center": "tsx scripts/bench-download-center.ts",
+    "perf:calibrate": "tsx scripts/perf-calibration/run.ts",
     "build:nas": "tsx scripts/build-nas-package.ts",
     "docker:preflight": "node scripts/docker-preflight.mjs",
     "verify:desktop-package": "tsx scripts/verify-desktop-package-cli.ts",
