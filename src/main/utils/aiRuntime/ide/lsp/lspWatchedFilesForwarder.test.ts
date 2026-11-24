@@ -202,7 +202,8 @@ describe('LspWatchedFilesForwarder', () => {
 		expect(() =>
 			forwarder.register({ serverId: 'ts', registrationId: 'r1', options: { watchers: [{ globPattern: '**/*.ts' }] } })
 		).not.toThrow();
-		jest.advanceTimersByTime(400);
+		// info 指数退避：100 + 200 + 400 毫秒，需覆盖完整退避序列
+		jest.advanceTimersByTime(1000);
 		expect(watchers.alive).toBe(0);
 		expect(logs.some((entry) => entry.message.includes('耗尽'))).toBe(true);
 	});

@@ -179,7 +179,10 @@ export async function fetchChecksum(url: string): Promise<string | null> {
 	}
 }
 
-/** 校验文件摘要；不一致时抛错（含两侧摘要便于排查） */
+/**
+ * 校验文件摘要；不一致时抛错（含两侧摘要便于排查）。
+ * 完整性校验按设计不做缓存：内容变化可能不改变 mtime+size，缓存会掩盖校验失败。
+ */
 export async function verifyChecksum(filePath: string, expectedHex: string): Promise<void> {
 	const actual = await sha256OfFile(filePath);
 	if (actual !== expectedHex.toLowerCase()) {

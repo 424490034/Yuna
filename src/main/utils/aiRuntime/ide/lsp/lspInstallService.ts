@@ -10,9 +10,10 @@ import { checkDiskSpace, removeQuietly, verifyChecksum } from './lspDownload';
 import type { DownloadProgress } from './lspDownload';
 import { createDefaultInstallDeps } from './lspInstallDeps';
 import type { LspInstallDeps } from './lspInstallDeps';
-import { readInstallState, upsertServerState, writeInstallState } from './lspInstallState';
+import { readInstallState, serverStateOf, upsertServerState, writeInstallState } from './lspInstallState';
 import { languageServersRootUnder, serverInstallDirUnder, stateFileUnder } from './lspInstallPaths';
 import { checkNodeVersion } from './lspRuntimeCompat';
+import { readFileStamp, stampKeyOf } from './lspStampCache';
 import { getRegistryEntry, resolveDownloadUrl } from './lspServerRegistry';
 import type { LspRegistryEntry } from './lspServerRegistry';
 import type { LspServerId, LspServerInstallState } from './lspServerTypes';
@@ -58,11 +59,19 @@ export async function installFromEntry(
 	if (!entry.autoDownload) {
 		throw new Error('该语言服务器无官方分发，请通过插件或设置自行提供');
 	}
+	const installDir = serverInstallDirUnder(options.userDataDir, entry.id, entry.version);
+	const existing = serverStateOf(await readInstallState(statePath), entry.id);
+	if (existing.status === 'installed' && existing.version === entry.version && existing.installStamp) {
+		const currentStamp = stampKeyOf(await readFileStamp(installDir));
+		// info 安装目录指纹与上次一致说明产物完好，重复安装直接复用，避免重复下载
+		if (currentStamp && currentStamp === existing.installStamp) {
+			return existing;
+		}
+	}
 	const url = resolveDownloadUrl(entry, `${platform}-${arch}`);
 	if (!url) {
 		throw new Error('当前平台无可用下载地址');
 	}
-	const installDir = serverInstallDirUnder(options.userDataDir, entry.id, entry.version);
 	const disk = await checkDiskSpace(path.dirname(installDir), entry.estimatedBytes);
 	if (!disk.ok) {
 		throw new Error(disk.reason ?? '磁盘空间不足，无法下载语言服务器');
@@ -111,6 +120,7 @@ export async function installFromEntry(
 		status: 'installed',
 		enabled: true,
 		installedAt: Date.now(),
+		installStamp: stampKeyOf(await readFileStamp(installDir)),
 	});
 }
 

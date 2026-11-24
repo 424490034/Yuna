@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LspStampCache, readFileStamp, stampKeyOf } from './lspStampCache';
 
 /** 文本扫描默认上限（避开超大仓库与公共短名） */
 const DEFAULT_MAX_MATCHES = 2000;
@@ -16,6 +17,34 @@ const DEFAULT_MAX_FILES = 800;
 const DEFAULT_TIMEOUT_MS = 3000;
 /** 提示中最多列出的示例数 */
 const EXAMPLE_LIMIT = 5;
+/** 按行缓存的最大文件数（有界，避免完整性检查反复全文读取） */
+const MAX_CACHED_FILES = 256;
+/** 单个文件最大缓存字节数（超限只读不缓存，控制内存） */
+const MAX_CACHED_FILE_BYTES = 512 * 1024;
+
+/** 文件行内容缓存：文件 mtime+size 不变时复用 */
+const linesCache = new LspStampCache<string[]>(MAX_CACHED_FILES);
+
+/** 读取文件行（带指纹缓存；读取失败返回 null） */
+async function readLinesCached(filePath: string): Promise<string[] | null> {
+	const stamp = await readFileStamp(filePath);
+	if (stamp) {
+		const cached = linesCache.get(filePath, stampKeyOf(stamp));
+		if (cached) {
+			return cached;
+		}
+	}
+	try {
+		const lines = (await fs.readFile(filePath, 'utf8')).split(/\r?\n/);
+		// info 小文件才入缓存；大文件不缓存，避免长驻内存
+		if (stamp && stamp.size <= MAX_CACHED_FILE_BYTES) {
+			linesCache.set(filePath, stampKeyOf(stamp), lines);
+		}
+		return lines;
+	} catch {
+		return null;
+	}
+}
 
 /** 扫描时跳过的目录 */
 const SKIPPED_DIRS: ReadonlySet<string> = new Set([
@@ -134,13 +163,10 @@ async function scanOccurrences(
 			if (scannedFiles > options.maxFiles) {
 				return null;
 			}
-			let text: string;
-			try {
-				text = await fs.readFile(target, 'utf8');
-			} catch {
+			const lines = await readLinesCached(target);
+			if (!lines) {
 				continue;
 			}
-			const lines = text.split(/\r?\n/);
 			for (let index = 0; index < lines.length; index++) {
 				if (pattern.test(lines[index] ?? '')) {
 					matches.push({ file: target, line: index + 1 });
@@ -214,7 +240,6 @@ export async function locationsNotMentioning(
 	const pattern = wordPattern(name);
 	const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const deadline = Date.now() + timeout;
-	const linesByFile = new Map<string, string[] | null>();
 	const misses: CompletenessLocation[] = [];
 	for (const location of locations) {
 		if (Date.now() > deadline) {
@@ -224,14 +249,8 @@ export async function locationsNotMentioning(
 		if (!file) {
 			continue;
 		}
-		if (!linesByFile.has(file)) {
-			try {
-				linesByFile.set(file, (await fs.readFile(file, 'utf8')).split(/\r?\n/));
-			} catch {
-				linesByFile.set(file, null);
-			}
-		}
-		const lines = linesByFile.get(file);
+		// info 行内容按文件指纹缓存，同一文件多个位置只读取一次
+		const lines = await readLinesCached(file);
 		const line = lines?.[location.startLine];
 		if (line !== undefined && !pattern.test(line)) {
 			misses.push(location);

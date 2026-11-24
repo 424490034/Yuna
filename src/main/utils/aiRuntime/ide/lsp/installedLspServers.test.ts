@@ -10,7 +10,7 @@ import {
 	mergeDownloadedLspConfigs,
 } from './installedLspServers';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
-import { stateFileUnder } from './lspInstallPaths';
+import { jreInstallDirUnder, serverInstallDirUnder, stateFileUnder } from './lspInstallPaths';
 import { createEmptyStateFile } from './lspServerTypes';
 import type { LspInstallStateFile } from './lspServerTypes';
 import { writeInstallState } from './lspInstallState';
@@ -78,6 +78,67 @@ describe('collectInstalledLspServers', () => {
 		state.servers.java = { id: 'java', version: '1.61.0', status: 'installed', enabled: true };
 		await seedState(workDir, state);
 		await expect(collectInstalledLspServers(workDir, 'win32', 'x64')).resolves.toEqual({});
+	});
+
+	/** 落位 Java 安装目录、托管 JRE 与 launcher jar */
+	async function seedJavaInstall(launcherName: string): Promise<string> {
+		const installDir = serverInstallDirUnder(workDir, 'java', '1.61.0');
+		const plugins = path.join(installDir, 'plugins');
+		await fsp.mkdir(plugins, { recursive: true });
+		await fsp.writeFile(path.join(plugins, launcherName), '', 'utf-8');
+		const jreDir = jreInstallDirUnder(workDir, 'win32-x64', '21');
+		await fsp.mkdir(path.join(jreDir, 'bin'), { recursive: true });
+		await fsp.writeFile(path.join(jreDir, 'bin', 'java.exe'), '', 'utf-8');
+		return plugins;
+	}
+
+	it('重复收集命中指纹缓存，不重复扫描启动器目录', async () => {
+		const plugins = await seedJavaInstall('org.eclipse.equinox.launcher_1.6.700.jar');
+		const state = createEmptyStateFile();
+		state.enabled = true;
+		state.servers.java = { id: 'java', version: '1.61.0', status: 'installed', enabled: true };
+		await seedState(workDir, state);
+		const spy = jest.spyOn(fsp, 'readdir');
+		try {
+			const first = await collectInstalledLspServers(workDir, 'win32', 'x64');
+			const second = await collectInstalledLspServers(workDir, 'win32', 'x64');
+			expect(first[`${DOWNLOADED_SERVER_PREFIX}java`]?.args).toContain(
+				path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar')
+			);
+			expect(second).toBe(first);
+			// info 两次收集只触发一次启动器目录扫描
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('启动器目录变化后缓存失效并重新定位', async () => {
+		const plugins = await seedJavaInstall('org.eclipse.equinox.launcher_1.6.700.jar');
+		const state = createEmptyStateFile();
+		state.enabled = true;
+		state.servers.java = { id: 'java', version: '1.61.0', status: 'installed', enabled: true };
+		await seedState(workDir, state);
+		const key = `${DOWNLOADED_SERVER_PREFIX}java`;
+		const first = await collectInstalledLspServers(workDir, 'win32', 'x64');
+		expect(first[key]?.args).toContain(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar'));
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await fsp.writeFile(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.900.jar'), '', 'utf-8');
+		const second = await collectInstalledLspServers(workDir, 'win32', 'x64');
+		expect(second[key]?.args).toContain(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.900.jar'));
+	});
+
+	it('安装目录被清理后缓存失效并跳过该条目', async () => {
+		await seedJavaInstall('org.eclipse.equinox.launcher_1.6.700.jar');
+		const state = createEmptyStateFile();
+		state.enabled = true;
+		state.servers.java = { id: 'java', version: '1.61.0', status: 'installed', enabled: true };
+		await seedState(workDir, state);
+		const key = `${DOWNLOADED_SERVER_PREFIX}java`;
+		await expect(collectInstalledLspServers(workDir, 'win32', 'x64')).resolves.toHaveProperty(key);
+		await fsp.rm(serverInstallDirUnder(workDir, 'java', '1.61.0'), { recursive: true, force: true });
+		const after = await collectInstalledLspServers(workDir, 'win32', 'x64');
+		expect(after[key]).toBeUndefined();
 	});
 });
 

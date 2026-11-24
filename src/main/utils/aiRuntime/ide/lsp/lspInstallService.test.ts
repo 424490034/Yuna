@@ -103,6 +103,34 @@ describe('installLspServer', () => {
 		await expect(exists(path.join(jreDir, 'bin', 'java.exe'))).resolves.toBe(true);
 	});
 
+	it('已安装且目录指纹一致时重复安装不再下载', async () => {
+		await installLspServer('python', { userDataDir: workDir, deps: createFakeDeps() });
+		const download = jest.fn(async (_url: string, dest: string) => {
+			await fsp.mkdir(path.dirname(dest), { recursive: true });
+			await fsp.writeFile(dest, 'archive-placeholder', 'utf-8');
+		});
+		const state = await installLspServer('python', {
+			userDataDir: workDir,
+			deps: createFakeDeps({ download }),
+		});
+		expect(download).not.toHaveBeenCalled();
+		expect(state).toMatchObject({ status: 'installed', version: '1.40.2' });
+	});
+
+	it('安装目录指纹变化后重新下载', async () => {
+		await installLspServer('python', { userDataDir: workDir, deps: createFakeDeps() });
+		const installDir = serverInstallDirUnder(workDir, 'python', '1.40.2');
+		// info 等待目录 mtime 变化后写入新文件，模拟产物被外部改动
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await fsp.writeFile(path.join(installDir, 'tampered.marker'), '', 'utf-8');
+		const download = jest.fn(async (_url: string, dest: string) => {
+			await fsp.mkdir(path.dirname(dest), { recursive: true });
+			await fsp.writeFile(dest, 'archive-placeholder', 'utf-8');
+		});
+		await installLspServer('python', { userDataDir: workDir, deps: createFakeDeps({ download }) });
+		expect(download).toHaveBeenCalledTimes(1);
+	});
+
 	it('卸载删除安装目录并复位状态', async () => {
 		await installLspServer('python', { userDataDir: workDir, deps: createFakeDeps() });
 		const installDir = serverInstallDirUnder(workDir, 'python', '1.40.2');
