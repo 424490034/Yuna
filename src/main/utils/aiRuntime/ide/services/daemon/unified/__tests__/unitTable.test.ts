@@ -113,6 +113,48 @@ describe('统一单位表', () => {
 		await waitFor(() => !isAlive(pid));
 	});
 
+	it('完成事件回执批量移除且重复回执幂等', async () => {
+		const { connection } = makeConnection('c-owner');
+		const opened = await harness.table.open(connection, {
+			kind: 'proc',
+			scope: { kind: 'global' },
+			key: 'completion-svc',
+			owner: 'owner-ack',
+			awaitReady: false,
+			lease: false,
+			policy: { hold: 'persist', idleMs: 0, onIdle: 'stop', restart: 'no', survive: 'none' },
+			proc: {
+				application: process.execPath,
+				args: ['-e', 'process.exit(0)'],
+				env: envOfProcess(),
+				cwd: harness.dir,
+				pty: false,
+			},
+		});
+		const entry = harness.table.units.get(opened.unit.id);
+		if (!entry) throw new Error('unit entry missing');
+		await waitFor(() => entry.pendingCompletions.length === 1);
+		const completionId = entry.pendingCompletions[0].completionId;
+
+		const { connection: subscriber } = makeConnection('c-sub');
+		harness.table.subscribe(subscriber, {
+			op: 'subscribe',
+			subscriptionId: 'sub-1',
+			owners: ['owner-ack'],
+			acks: [completionId, completionId],
+		});
+		expect(entry.pendingCompletions).toHaveLength(0);
+
+		// 重复回执不得报错，也不得影响其他待投递项。
+		harness.table.subscribe(subscriber, {
+			op: 'subscribe',
+			subscriptionId: 'sub-1',
+			owners: [],
+			acks: [completionId],
+		});
+		expect(entry.pendingCompletions).toHaveLength(0);
+	});
+
 	it('停止与重启产生新的进程代次', async () => {
 		const { connection } = makeConnection();
 		const opened = await harness.table.open(connection, {
