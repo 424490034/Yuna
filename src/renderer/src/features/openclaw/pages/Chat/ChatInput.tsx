@@ -27,6 +27,7 @@ import { rendererExtensionRegistry } from '../../extensions/registry';
 import { collectDroppedFiles } from '../../lib/collect-dropped-files';
 import { fetchQuickAccessSkills } from '../../lib/quick-access-skills';
 import { DEFAULT_WORKSPACE_CWD, isDefaultWorkspacePath, normalizeWorkspacePath } from '../../lib/workspace-context';
+import { isImeComposingEvent } from '../../../../utils/imeComposition';
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -741,6 +742,10 @@ export function ChatInput({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // 输入法组合期间 Enter/方向键/退格/Esc 属于候选词操作，不触发发送、跳词与面板关闭
+      if (isComposingRef.current || isImeComposingEvent(e)) {
+        return;
+      }
       if (e.key === 'Backspace') {
         const textarea = textareaRef.current;
         const selectionStart = textarea?.selectionStart ?? 0;

@@ -7,6 +7,7 @@ import { SendOutlined, CloseOutlined } from '@ant-design/icons';
 import { useMessageStore } from '../stores/messageStore';
 import { useMentionStore } from '../stores/mentionStore';
 import { useMentionInput } from '../hooks/useMentionInput';
+import { isImeComposingEvent } from '../../../../../utils/imeComposition';
 import { MentionPicker } from './MentionPicker';
 import type { RoleDefinition } from '../types/role';
 import {
@@ -118,6 +119,10 @@ export const MessageInput: React.FC<MessageInputProps> = ({
   /* 键盘事件（集成@提及Esc关闭） */
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      /* 输入法组合期间 Enter/Esc 属于候选词操作，不交给提及选择器与发送逻辑 */
+      if (isImeComposingEvent(e)) {
+        return;
+      }
       /* 先交给提及选择器处理 */
       mentionKeyDown(e);
       /* Enter发送，Shift+Enter换行 */

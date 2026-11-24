@@ -186,31 +186,46 @@ describe('ChatComposer 语音输入', () => {
     expect(isVoiceTurnPending()).toBe(false);
   });
 
-  it('转写命中填入策略时写入草稿且不标记语音轮次', () => {
-    const onSendText = jest.fn();
-    const setSegments = jest.fn();
-    mockedSttSettings.mockReturnValue({
-      enabled: true,
-      language: 'auto',
-      submitTrigger: 'never',
-    });
-    renderComposer(<ChatComposer {...buildProps({ onSendText, setSegments })} />);
+  it('转写命中填入策略时写入草稿并防抖回流，不标记语音轮次', () => {
+    jest.useFakeTimers();
+    try {
+      const onSendText = jest.fn();
+      const setSegments = jest.fn();
+      mockedSttSettings.mockReturnValue({
+        enabled: true,
+        language: 'auto',
+        submitTrigger: 'never',
+      });
+      renderComposer(
+        <ChatComposer
+          {...buildProps({
+            onSendText,
+            setSegments,
+            segments: [{ id: 'seg-1', kind: 'text', text: '你好' }],
+          })}
+        />,
+      );
 
-    expect(lastVoiceParams?.submitTrigger).toBe('never');
-    act(() => {
-      lastVoiceParams?.onInsert(' 继续 ');
-    });
+      expect(lastVoiceParams?.submitTrigger).toBe('never');
+      act(() => {
+        lastVoiceParams?.onInsert(' 继续 ');
+      });
 
-    expect(onSendText).not.toHaveBeenCalled();
-    expect(setSegments).toHaveBeenCalledTimes(1);
-    expect(isVoiceTurnPending()).toBe(false);
-    /** 与已有文本衔接时补空格，避免中英文粘连 */
-    const updater = setSegments.mock.calls[0]?.[0] as (
-      prev: Array<{ id: string; kind: 'text'; text: string }>,
-    ) => Array<{ id: string; kind: 'text'; text: string }>;
-    expect(updater([{ id: 'seg-1', kind: 'text', text: '你好' }])).toEqual([
-      { id: 'seg-1', kind: 'text', text: '你好 继续' },
-    ]);
+      expect(onSendText).not.toHaveBeenCalled();
+      expect(isVoiceTurnPending()).toBe(false);
+      // info 草稿下沉：回流窗口内宿主状态尚未更新
+      expect(setSegments).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(120);
+      });
+      // info 与已有文本衔接时补空格，避免中英文粘连
+      expect(setSegments).toHaveBeenCalledTimes(1);
+      expect(setSegments.mock.calls[0]?.[0]).toEqual([
+        { id: 'seg-1', kind: 'text', text: '你好 继续' },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('录音期间展示本地预览文本', () => {

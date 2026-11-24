@@ -3,7 +3,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { TFunction } from '../../../i18n';
-import { QuickOpenPalette } from '../quickOpenPalette';
+import { MAX_COMMAND_ROWS, QuickOpenPalette, type FileSearchResultItem } from '../quickOpenPalette';
 
 // info 图标模块经 react-dom/server 渲染，jsdom 下会留下 MessagePort 句柄：测试内替换为轻量占位
 jest.mock('../fileTypeIcons', () => ({
@@ -90,5 +90,136 @@ describe('QuickOpenPalette 符号搜索单飞', () => {
 			await Promise.resolve();
 		});
 		expect(screen.getByText('freshSymbol')).toBeTruthy();
+	});
+});
+
+describe('QuickOpenPalette 组合输入与有界渲染', () => {
+	beforeAll(() => {
+		Element.prototype.scrollIntoView = jest.fn();
+	});
+
+	beforeEach(() => {
+		jest.useFakeTimers();
+	});
+
+	afterEach(() => {
+		jest.clearAllTimers();
+		jest.useRealTimers();
+	});
+
+	/** 渲染基础面板（文件模式） */
+	function renderPalette(overrides: Partial<Parameters<typeof QuickOpenPalette>[0]> = {}) {
+		return render(
+			<QuickOpenPalette
+				open
+				onClose={jest.fn()}
+				workspaceOpen
+				workspaceFiles={['src/app.ts']}
+				recentFilePaths={[]}
+				homeRecentFolders={[]}
+				activeFilePath="src/app.ts"
+				onOpenFile={jest.fn()}
+				onOpenWorkspaceFolder={jest.fn()}
+				onOpenWorkspacePicker={jest.fn()}
+				onOpenSettings={jest.fn()}
+				onFocusSearchSidebar={jest.fn()}
+				onGoToLine={jest.fn()}
+				t={t}
+				{...overrides}
+			/>,
+		);
+	}
+
+	it('组合输入中的 Enter 不打开文件，组合结束后的 Enter 正常打开', () => {
+		const onOpenFile = jest.fn();
+		renderPalette({ onOpenFile });
+		const input = screen.getByRole('textbox');
+		fireEvent.change(input, { target: { value: 'app' } });
+
+		fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+		expect(onOpenFile).not.toHaveBeenCalled();
+
+		const legacyComposing = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
+		Object.defineProperty(legacyComposing, 'keyCode', { value: 229 });
+		input.dispatchEvent(legacyComposing);
+		expect(onOpenFile).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onOpenFile).toHaveBeenCalledWith('src/app.ts');
+	});
+
+	it('组合输入中的方向键与 Esc 不移动选中、不关闭面板', () => {
+		const onClose = jest.fn();
+		renderPalette({ onClose });
+		const input = screen.getByRole('textbox');
+		fireEvent.change(input, { target: { value: 'app' } });
+
+		fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true });
+		fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+		expect(onClose).not.toHaveBeenCalled();
+		// info 组合结束后 Esc 正常关闭
+		fireEvent.keyDown(input, { key: 'Escape' });
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it('命令模式下行数有界，超出部分不渲染到 DOM', async () => {
+		const listExtensionCommands = jest.fn(async () =>
+			Array.from({ length: MAX_COMMAND_ROWS + 300 }, (_, i) => ({
+				id: `ext.cmd.${i}`,
+				title: `扩展命令 ${i}`,
+				extensionId: 'ext',
+			})),
+		);
+		renderPalette({ listExtensionCommands, initialQuery: '>' });
+
+		await act(async () => {
+			await Promise.resolve();
+		});
+		const optionCount = screen.getAllByRole('option').length;
+		// info 7 个内置动作 + 有界命令行数
+		expect(optionCount).toBeLessThanOrEqual(MAX_COMMAND_ROWS + 8);
+		expect(optionCount).toBeGreaterThan(MAX_COMMAND_ROWS);
+	});
+
+	it('文件搜索单飞：旧请求迟到结果不回填', async () => {
+		const pending: { query: string; resolve: (hits: FileSearchResultItem[]) => void }[] = [];
+		const searchFiles = jest.fn(
+			(query: string) =>
+				new Promise<FileSearchResultItem[]>((resolve) => {
+					pending.push({ query, resolve });
+				}),
+		);
+		renderPalette({ searchFiles });
+		const input = screen.getByRole('textbox');
+
+		fireEvent.change(input, { target: { value: 'foo' } });
+		act(() => {
+			jest.advanceTimersByTime(130);
+		});
+		expect(searchFiles).toHaveBeenCalledTimes(1);
+
+		fireEvent.change(input, { target: { value: 'foobar' } });
+		act(() => {
+			jest.advanceTimersByTime(130);
+		});
+		expect(searchFiles).toHaveBeenCalledTimes(2);
+		expect(searchFiles).toHaveBeenLastCalledWith('foobar', [], 80, []);
+
+		// info 旧查询结果迟到：不得回填
+		await act(async () => {
+			pending[0]?.resolve([
+				{ path: 'stale.ts', label: 'stale.ts', description: 'stale' },
+			]);
+			await Promise.resolve();
+		});
+		expect(screen.queryByText('stale.ts')).toBeNull();
+
+		await act(async () => {
+			pending[1]?.resolve([
+				{ path: 'fresh.ts', label: 'fresh.ts', description: 'fresh' },
+			]);
+			await Promise.resolve();
+		});
+		expect(screen.getByText('fresh.ts')).toBeTruthy();
 	});
 });

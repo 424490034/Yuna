@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import { isApprovalShortcutArmed } from '../utils/toolApprovalInteraction';
+import { isImeComposingEvent } from '../utils/composerImeGuard';
 
 /** 键盘 hook 入参 */
 export interface ToolApprovalKeyboardParams {
@@ -40,6 +41,10 @@ export function useToolApprovalKeyboard(params: ToolApprovalKeyboardParams): voi
       return;
     }
     const onKey = (e: KeyboardEvent): void => {
+      // info 输入法组合期间 Enter/Esc 属于候选词操作，不触发允许/拒绝
+      if (isImeComposingEvent(e)) {
+        return;
+      }
       const current = paramsRef.current;
       if (current.actionsDisabled) {
         return;

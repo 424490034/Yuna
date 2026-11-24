@@ -16,6 +16,7 @@ import { useI18n } from '../../i18n';
 import { useArchiveSearch, type ArchiveSearchOutput } from '../../apis/archiveSearch';
 import type { ArchiveSearchHit } from '../../types/sessionPackRpcTypes';
 import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
+import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
 import { ThemeModal } from '../settings/codeCli/dialogs/configEdit.styles';
 import { ArchiveSearchResultList } from './ArchiveSearchResultList';
 
@@ -94,12 +95,27 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
   /** 弹窗内按 Esc 关闭，保证焦点在输入框时也可退出 */
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      // info 输入法组合期间 Esc 用于取消候选，不关闭弹窗
+      if (shouldIgnoreComposerKeyForIme(event)) {
+        return;
+      }
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
       }
     },
     [onClose],
+  );
+
+  /** 回车检索：组合输入确认候选词时不触发检索 */
+  const handlePressEnter = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (shouldIgnoreComposerKeyForIme(event)) {
+        return;
+      }
+      void handleSearch();
+    },
+    [handleSearch],
   );
 
   /** 结果区内容 */
@@ -173,7 +189,7 @@ export function ArchiveSearchModal({ open, onClose, onSelectThread }: Props) {
           placeholder={t('archiveSearch.placeholder')}
           aria-label={t('archiveSearch.placeholder')}
           onChange={(event) => setQuery(event.target.value)}
-          onPressEnter={() => void handleSearch()}
+          onPressEnter={handlePressEnter}
         />
         <div
           className="ref-archive-search-body"
