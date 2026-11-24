@@ -640,17 +640,28 @@ async function runCommitPreflight(input: {
   };
 }
 
+/** 解析 git 根为真实路径；路径不存在或不可访问时保留原值，兼容新建仓库目标 */
+async function resolveGitRootPath(input: string): Promise<string> {
+  try {
+    return await fs.realpath(input);
+  } catch {
+    return input;
+  }
+}
+
 export default async function (props: Props): Promise<IdeGitRpcResp> {
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = asString(body.action);
   const args = Array.isArray(body.args) ? body.args : [];
   const yunaWinId = asString(body.yunaWinId);
-  // info 窗口级工作区隔离：已注册窗口按自身根解析 git 仓库，未注册窗口回落全局快照
+  // info 窗口级解析：已注册窗口按其工作区根解析 git 仓库，未注册窗口回退全局快照
   const rootRaw = readIdeRootForWindow(yunaWinId);
   if (!rootRaw) {
     return noRootResp();
   }
-  const root = path.resolve(rootRaw);
+  // info git 视角统一用真实路径：工作区经 junction/symlink 打开时，仓库 topLevel 是真实路径，
+  // info 否则 status 的仓库相对路径无法映射回工作区，变更会被全部丢弃
+  const root = await resolveGitRootPath(path.resolve(rootRaw));
   // info 窗口根注册表条目：.yuna-workspace 文件挂载的窗口按窗口根组装 folder 集合
   const winRootEntry = yunaWinId ? readWindowRootEntry(yunaWinId) : undefined;
 
