@@ -10,7 +10,30 @@ import {
   SessionMessageCursorError,
   visitEntriesFromFileStream,
 } from './sessionLoaderCore';
+import type { SessionEntry } from './sessionEntriesCore';
 import { writeSessionFile } from './sessionJsonlCore';
+
+// info 顺序消息条目种子（parentId 线性串联，供大文件/分叉场景构造）
+function chainEntries(contents: string[]): SessionEntry[] {
+  const entries: SessionEntry[] = [];
+  let parentId: string | null = null;
+  contents.forEach((content, index) => {
+    const id = `m${index + 1}`;
+    entries.push({
+      id,
+      parentId,
+      timestamp: index + 1,
+      kind: 'message',
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content,
+    });
+    parentId = id;
+  });
+  return entries;
+}
+
+// info 会话 header（与既有用例同源）
+const TEST_HEADER = { threadId: 't', workspaceKey: 'w', title: 'x', createdAt: 1 };
 
 jest.mock('../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -163,5 +186,87 @@ describe('sessionLoaderCore', () => {
     const warnText = String((aiLogger.warn as jest.Mock).mock.calls[0]?.[0]);
     expect(warnText).toContain('bad');
     expect(warnText).toContain('message');
+  });
+
+  it('分页早停：大文件只解析到本页范围，不整文件解析', async () => {
+    const total = 2000;
+    const contents = Array.from({ length: total }, (_, index) => `内容-${index + 1}-${'x'.repeat(160)}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    const parseSpy = jest.spyOn(JSON, 'parse');
+    try {
+      const page = await loadSessionMessagesPage(file, { limit: 3 });
+      expect(page.messages.map((message) => message.id)).toEqual(['m1', 'm2', 'm3']);
+      expect(page.hasMore).toBe(true);
+      // info header 1 次 + 本页 3 条 + 探测下一条 1 次，远小于 2000 条
+      expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(8);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('分页早停：游标续页仍只解析到本页范围', async () => {
+    const total = 2000;
+    const contents = Array.from({ length: total }, (_, index) => `内容-${index + 1}-${'x'.repeat(160)}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    const first = await loadSessionMessagesPage(file, { limit: 3 });
+    expect(first.messages.map((message) => message.id)).toEqual(['m1', 'm2', 'm3']);
+    const parseSpy = jest.spyOn(JSON, 'parse');
+    try {
+      const second = await loadSessionMessagesPage(file, {
+        limit: 3,
+        cursor: String(first.nextCursor),
+      });
+      expect(second.messages.map((message) => message.id)).toEqual(['m4', 'm5', 'm6']);
+      expect(second.hasMore).toBe(true);
+      // info 游标解码 1 次 + header 1 次 + 7 条消息，远小于 2000 条
+      expect(parseSpy.mock.calls.length).toBeLessThanOrEqual(12);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('分页：页范围外存在压缩条目时按折叠视图返回（降级全量语义）', async () => {
+    const entries = chainEntries(['a', 'b', 'c', 'd', 'e']);
+    entries.push({
+      id: 'cmp1',
+      parentId: 'm5',
+      timestamp: 6,
+      kind: 'compaction',
+      summary: '压缩摘要',
+      firstKeptEntryId: 'm3',
+      tokensBefore: 100,
+    });
+    entries.push({ id: 'm6', parentId: 'cmp1', timestamp: 7, kind: 'message', role: 'assistant', content: 'f' });
+    await writeSessionFile(file, TEST_HEADER, entries);
+    const first = await loadSessionMessagesPage(file, { limit: 2 });
+    // info 压缩折叠：m1/m2 被折叠，页首为摘要卡
+    expect(first.messages.map((message) => message.id)).toEqual(['cmp1', 'm3']);
+    expect(first.hasMore).toBe(true);
+    const rest = await loadSessionMessagesPage(file, { limit: 10, cursor: String(first.nextCursor) });
+    expect(rest.messages.map((message) => message.id)).toEqual(['m4', 'm5', 'm6']);
+    expect(rest.hasMore).toBe(false);
+  });
+
+  it('分页：页范围外存在分叉摘要时按折叠视图返回（降级全量语义）', async () => {
+    const entries = chainEntries(['a', 'b', 'c']);
+    entries.push({ id: 'br1', parentId: 'm1', timestamp: 4, kind: 'branch_summary', summary: '分叉摘要' });
+    entries.push({ id: 'm4', parentId: 'br1', timestamp: 5, kind: 'message', role: 'assistant', content: 'd' });
+    await writeSessionFile(file, TEST_HEADER, entries);
+    const first = await loadSessionMessagesPage(file, { limit: 1 });
+    expect(first.messages.map((message) => message.id)).toEqual(['m1']);
+    expect(first.hasMore).toBe(true);
+    const rest = await loadSessionMessagesPage(file, { limit: 10, cursor: String(first.nextCursor) });
+    expect(rest.messages.map((message) => message.id)).toEqual(['br1', 'm4']);
+    expect(rest.hasMore).toBe(false);
+  });
+
+  it('旧全量路径：loadSessionMessagesReadOnly 仍返回全部消息', async () => {
+    const total = 200;
+    const contents = Array.from({ length: total }, (_, index) => `消息-${index + 1}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    const messages = await loadSessionMessagesReadOnly(file);
+    expect(messages).toHaveLength(total);
+    expect(messages[0]?.id).toBe('m1');
+    expect(messages[total - 1]?.id).toBe(`m${total}`);
   });
 });

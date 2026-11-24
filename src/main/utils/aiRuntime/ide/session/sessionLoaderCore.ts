@@ -6,7 +6,7 @@ import type { SessionEntry } from './sessionEntriesCore';
 import { createSessionEntryLoader } from './sessionMigrationCore';
 import { parseHeaderLineSafe } from './sessionJsonlCore';
 import { warnDamagedSessionHeader } from './sessionPersistenceWarnCore';
-import type { SessionStoreMessage } from './sessionStoreCore';
+import { entryToStoreMessage, type SessionStoreMessage } from './sessionStoreCore';
 
 // info 流式读取会话文件 entries（fs.createReadStream 增量分帧；首行 header 消费版本号；坏行容忍）
 export async function visitEntriesFromFileStream(
@@ -168,6 +168,224 @@ function resolvePageStart(
   return Math.min(cursor.index, messages.length);
 }
 
+// info 视图破坏类 kind 的原始值标记（早停后仅做字节级扫描，不解析 JSON）
+const VIEW_BREAKING_MARKERS: readonly string[] = [
+  '"compaction"',
+  '"branch_summary"',
+  '"reset_boundary"',
+  '"budget_trim"',
+  '"model_usage"',
+];
+
+// info 标记扫描重叠长度（覆盖跨 chunk 断裂的标记）
+const VIEW_BREAKING_SCAN_OVERLAP =
+  VIEW_BREAKING_MARKERS.reduce((max, marker) => Math.max(max, marker.length), 0) - 1;
+
+// info 可线性早停的条目 kind（其余 kind 一律降级整文件解析，防未来视图语义漂移）
+const LINEAR_SAFE_ENTRY_KINDS: ReadonlySet<string> = new Set<string>([
+  'message',
+  'custom_message',
+  'custom',
+  'label',
+  'title_change',
+  'mode_change',
+  'thinking_level_change',
+  'model_change',
+  'model_mention',
+]);
+
+// info 早停扫描结果
+interface EarlyStopPageScan {
+  // info 已物化消息（早停为页范围前缀；完整读取为全量视图）
+  messages: SessionStoreMessage[];
+  // info 是否已解析到文件末尾（未触发早停）
+  complete: boolean;
+}
+
+/**
+ * 流式早停收集本页消息。
+ *
+ * 边读边投影：线性追加且无压缩/分叉/重置/裁剪等视图破坏条目时，
+ * 物化消息覆盖本页范围即停止 JSON 解析，剩余字节只做标记扫描；
+ * 父链异常或尾段命中视图破坏标记返回 null，由调用方降级整文件解析。
+ *
+ * @param input 会话文件、本页条数、游标
+ * @returns 早停/完整扫描结果；需降级时返回 null
+ */
+function collectSessionPageEarlyStop(input: {
+  // info 会话文件
+  file: string;
+  // info 本页条数（已归一化）
+  limit: number;
+  // info 分页游标
+  cursor?: { id: string; index: number };
+}): Promise<EarlyStopPageScan | null> {
+  const { file, limit, cursor } = input;
+  // info 下标游标至少为 1（0 无法用消息下标锚定），直接降级
+  if (cursor && cursor.index <= 0) {
+    return Promise.resolve(null);
+  }
+  return new Promise<EarlyStopPageScan | null>((resolve, reject) => {
+    const stream = fs.createReadStream(file, { encoding: 'utf-8' });
+    let buffer = '';
+    let lineIndex = 0;
+    let loadEntry = createSessionEntryLoader({ headerVersion: 0 });
+    // info 本页范围内已物化消息
+    const messages: SessionStoreMessage[] = [];
+    // info 线性父链期望（上一条条目 id）
+    let expectedParentId: string | null | undefined;
+    // info 是否已见首条条目
+    let seenEntry = false;
+    // info 是否已停止 JSON 解析并转入标记扫描
+    let scanning = false;
+    // info 标记扫描跨 chunk 重叠缓存
+    let scanTail = '';
+    // info 是否已结算（防止 destroy 后回调重入）
+    let settled = false;
+
+    // info 安全结算
+    const finish = (result: EarlyStopPageScan | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    // info 安全失败结算
+    const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    // info 剩余字节标记扫描（命中视图破坏标记即降级）
+    const scanChunk = (text: string): void => {
+      const combined = scanTail + text;
+      if (VIEW_BREAKING_MARKERS.some((marker) => combined.includes(marker))) {
+        stream.destroy();
+        finish(null);
+        return;
+      }
+      scanTail = combined.slice(-VIEW_BREAKING_SCAN_OVERLAP);
+    };
+
+    // info 本页所需物化消息数（含探测下一条判定 hasMore）
+    const pageEndEnough = (): boolean => {
+      const start = cursor ? cursor.index : 0;
+      return messages.length >= start + limit + 1;
+    };
+
+    // info 接收单条条目；返回 false 表示需降级整文件解析
+    const acceptEntry = (entry: SessionEntry): boolean => {
+      // info 空 id 无法参与分支链推断（会改变视图），降级整文件解析
+      if (!entry.id) {
+        return false;
+      }
+      // info 仅线性安全条目可早停
+      if (!LINEAR_SAFE_ENTRY_KINDS.has(entry.kind)) {
+        return false;
+      }
+      // info 父链必须顺序追加，分叉/回退会改变当前分支
+      if (seenEntry && entry.parentId !== expectedParentId) {
+        return false;
+      }
+      seenEntry = true;
+      expectedParentId = entry.id;
+      if (entry.kind === 'message' || entry.kind === 'custom_message') {
+        messages.push(entryToStoreMessage(entry));
+        // info 游标下标锚定校验：命中位置必须与游标签名一致
+        if (cursor && messages.length === cursor.index && messages[cursor.index - 1]?.id !== cursor.id) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    // info 处理整行（首行 header 消费版本号；坏行静默容忍）
+    const handleLine = (line: string): void => {
+      const current = lineIndex;
+      lineIndex += 1;
+      if (!line.trim()) return;
+      if (current === 0) {
+        const header = parseHeaderLineSafe(line);
+        if (header.damaged) {
+          warnDamagedSessionHeader({ file, reason: 'invalid-header' });
+        }
+        loadEntry = createSessionEntryLoader({ headerVersion: header.version });
+        return;
+      }
+      let entry: SessionEntry | null = null;
+      try {
+        entry = loadEntry(JSON.parse(line));
+      } catch {
+        // info 坏行跳过不中断
+        entry = null;
+      }
+      if (!entry) return;
+      if (!acceptEntry(entry)) {
+        stream.destroy();
+        finish(null);
+        return;
+      }
+      if (!scanning && pageEndEnough()) {
+        scanning = true;
+      }
+    };
+
+    stream.on('data', (chunk: string | Buffer) => {
+      if (settled) return;
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf-8');
+      if (scanning) {
+        scanChunk(text);
+        return;
+      }
+      buffer += text;
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex >= 0) {
+        const line = buffer.slice(0, newlineIndex);
+        buffer = buffer.slice(newlineIndex + 1);
+        handleLine(line);
+        if (settled) return;
+        if (scanning) {
+          // info 已满足本页范围：剩余缓冲转入标记扫描
+          const rest = buffer;
+          buffer = '';
+          scanChunk(rest);
+          return;
+        }
+        newlineIndex = buffer.indexOf('\n');
+      }
+    });
+
+    stream.on('end', () => {
+      if (settled) return;
+      if (!scanning && buffer.length > 0) {
+        const tail = buffer;
+        buffer = '';
+        handleLine(tail);
+        if (settled) return;
+      }
+      finish({ messages, complete: !scanning });
+    });
+
+    stream.on('error', (error) => fail(error));
+  });
+}
+
+// info 按起点切片生成分页结果（早停与降级路径共用）
+function buildSessionMessagePage(
+  messages: readonly SessionStoreMessage[],
+  start: number,
+  limit: number,
+): SessionMessagePage {
+  const page = messages.slice(start, start + limit);
+  const nextIndex = start + page.length;
+  const hasMore = nextIndex < messages.length;
+  const last = page[page.length - 1];
+  const nextCursor =
+    hasMore && last ? encodeSessionMessageCursor({ id: last.id, index: nextIndex }) : null;
+  return { messages: page, nextCursor, hasMore };
+}
+
 // info 只读加载会话消息（派生当前视图；文件缺失/损坏返回空数组）
 export async function loadSessionMessagesReadOnly(file: string): Promise<SessionStoreMessage[]> {
   const entries: SessionEntry[] = [];
@@ -183,8 +401,9 @@ export async function loadSessionMessagesReadOnly(file: string): Promise<Session
 /**
  * 按游标分页加载会话消息
  *
- * 流式解析文件后只返回本页消息；游标记录上一页末尾消息 id 与下标，
- * 正常追加场景下继续取页不会重复或漏项。
+ * 线性追加且无视图破坏条目时早停：物化到本页范围即停止 JSON 解析，
+ * 剩余字节仅做标记扫描；命中压缩/分叉/重置/裁剪或父链异常时降级整文件解析。
+ * 游标记录上一页末尾消息 id 与下标，正常追加场景下继续取页不会重复或漏项。
  *
  * @param file 会话文件
  * @param options 本页条数与游标
@@ -196,6 +415,25 @@ export async function loadSessionMessagesPage(
 ): Promise<SessionMessagePage> {
   const limit = resolvePageLimit(options.limit);
   const cursor = options.cursor ? decodeSessionMessageCursor(options.cursor) : undefined;
+  let scan: EarlyStopPageScan | null = null;
+  try {
+    scan = await collectSessionPageEarlyStop({ file, limit, ...(cursor ? { cursor } : {}) });
+  } catch {
+    // info 文件不可读：视为空会话
+    return { messages: [], nextCursor: null, hasMore: false };
+  }
+  if (scan) {
+    // info 早停前缀按游标下标定位；完整读取按 id 优先/下标兜底定位
+    const start = scan.complete
+      ? cursor
+        ? resolvePageStart(scan.messages, cursor)
+        : 0
+      : cursor
+        ? cursor.index
+        : 0;
+    return buildSessionMessagePage(scan.messages, start, limit);
+  }
+  // info 降级：整文件流式解析后精确分页（压缩/分叉/重置/裁剪/异常父链）
   const entries: SessionEntry[] = [];
   try {
     await visitEntriesFromFileStream(file, (entry) => entries.push(entry));
@@ -205,11 +443,5 @@ export async function loadSessionMessagesPage(
   }
   const messages = deriveCurrentView(entries).messages;
   const start = cursor ? resolvePageStart(messages, cursor) : 0;
-  const page = messages.slice(start, start + limit);
-  const nextIndex = start + page.length;
-  const hasMore = nextIndex < messages.length;
-  const last = page[page.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeSessionMessageCursor({ id: last.id, index: nextIndex }) : null;
-  return { messages: page, nextCursor, hasMore };
+  return buildSessionMessagePage(messages, start, limit);
 }
