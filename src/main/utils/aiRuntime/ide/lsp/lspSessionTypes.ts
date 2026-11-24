@@ -38,6 +38,8 @@ export interface LspSessionHandle {
 	notify<P>(type: NotificationType<P>, params: RequestParam<P>): Promise<void>;
 	/** 关闭会话 */
 	stop(): Promise<void>;
+	/** 进程退出时的同步关闭（终止子进程，不等待协议收尾） */
+	disposeSync?: () => void;
 	/** 服务器是否支持拉取诊断（diagnosticProvider 能力） */
 	supportsPullDiagnostics?: () => boolean;
 	/** 订阅服务器动态注册能力；返回解绑函数 */

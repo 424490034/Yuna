@@ -2,6 +2,7 @@
  * lspLanguageServiceOptions — 服务构造与热重载选项。
  */
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import type { LspSessionDaemon } from './lspSessionDaemon';
 import type { LspSessionStarter } from './lspSessionTypes';
 
 /** 拉取诊断策略 */
@@ -22,6 +23,10 @@ export interface LspLanguageServiceOptions {
 	resolveServers: (workspaceRoot: string) => Promise<Record<string, ScopedLspServerConfig>>;
 	/** 会话构造器（缺省走真实 JSON-RPC 客户端；单测注入替身） */
 	createSession?: LspSessionStarter;
+	/** 进程级会话守护器（缺省按本服务创建；测试可注入可控时钟/巡检） */
+	sessionDaemon?: LspSessionDaemon;
+	/** 空闲会话保留阈值（毫秒，缺省 10 分钟） */
+	idleSessionTtlMs?: number;
 	/** 拉取诊断策略（缺省 3 秒超时、1 次重试） */
 	pull?: LspPullPolicy;
 	/** 文档空闲关闭与磁盘对账巡检间隔（毫秒，缺省 60 秒；0 关闭周期巡检） */

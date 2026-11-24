@@ -17,6 +17,7 @@ import { routesForUri, safeNotifySession } from './lspSessionSyncSupport';
 import { replaySessionDocuments } from './lspDocumentState';
 import { LspDocumentState } from './lspDocumentState';
 import type { LspCapabilityRegistration, LspSessionStarter } from './lspSessionTypes';
+import type { LspSessionDaemon } from './lspSessionDaemon';
 import { LspSessionPool } from './lspSessionPool';
 import { LspSessionDocuments } from './lspSessionDocuments';
 import type { DiskReadResult, DiskReconcileAction, SweepReconcileResult } from './lspDocumentLifecycle';
@@ -47,6 +48,8 @@ export interface LspSessionManagerOptions {
 	idleDocumentMs?: number;
 	/** 文档对账巡检间隔（毫秒，缺省 60 秒；0 表示关闭周期巡检） */
 	documentMaintenanceIntervalMs?: number;
+	/** 进程级会话守护器（提供时按同根同配置复用空闲会话） */
+	sessionDaemon?: LspSessionDaemon;
 }
 
 /** 默认空闲关闭阈值：服务器只为有打开文档的项目保留索引 */
@@ -103,6 +106,7 @@ export class LspSessionManager {
 			servers: options.servers,
 			workspaceRoot: options.workspaceRoot,
 			startSession: options.startSession,
+			...(options.sessionDaemon ? { sessionDaemon: options.sessionDaemon } : {}),
 			getOpenDocument: (uri) => this.state.getOpenDocument(uri),
 			onSessionReady: async (serverId, session) => {
 				await replaySessionDocuments({
@@ -175,14 +179,18 @@ export class LspSessionManager {
 		return handled;
 	}
 
-	/** 关闭文档并通知全部归属会话 */
+	/** 关闭文档并通知全部归属会话；没有文档的服务器转入空闲复用 */
 	async closeDocument(uri: string): Promise<boolean> {
-		return this.documents.close(uri);
+		const handled = await this.documents.close(uri);
+		this.releaseIdleSessions();
+		return handled;
 	}
 
 	/** 关闭空闲超过阈值的文档，返回关闭的 uri */
 	async closeIdleDocuments(now?: number): Promise<string[]> {
-		return this.documents.closeIdle(now);
+		const closed = await this.documents.closeIdle(now);
+		this.releaseIdleSessions();
+		return closed;
 	}
 
 	/** 按磁盘内容对账单个已打开文档 */
@@ -191,12 +199,20 @@ export class LspSessionManager {
 		absPath: string,
 		options?: DiskReconcileOptions
 	): Promise<DiskReconcileAction> {
-		return this.documents.reconcile(uri, absPath, options);
+		const action = await this.documents.reconcile(uri, absPath, options);
+		if (action === 'didClose') {
+			this.releaseIdleSessions();
+		}
+		return action;
 	}
 
 	/** 巡检全部已打开文档与磁盘的一致性 */
 	async sweepOpenDocumentsFromDisk(): Promise<SweepReconcileResult> {
-		return this.documents.sweep();
+		const result = await this.documents.sweep();
+		if (result.closed > 0) {
+			this.releaseIdleSessions();
+		}
+		return result;
 	}
 
 	/** 登记在途磁盘写入（写入期间缓冲领先磁盘，对账跳过） */
@@ -277,10 +293,29 @@ export class LspSessionManager {
 			// info 巡检为兜底路径，单次失败不中断后续周期
 		} finally {
 			this.maintenanceInFlight = false;
+			this.releaseIdleSessions();
 			if (this.state.snapshot().length === 0) {
 				this.stopMaintenanceTimer();
 			}
 		}
+	}
+
+	/** 释放无打开文档的会话引用（守护器保留进程供复用，TTL 到期回收） */
+	releaseIdleSessions(): void {
+		const active = new Set<string>();
+		for (const owners of this.state.ownerSets()) {
+			for (const serverId of owners) {
+				active.add(serverId);
+			}
+		}
+		this.pool.releaseIdle(active);
+	}
+
+	/** 关闭工作区：清空文档并释放全部会话引用（空闲进程留待 TTL 回收） */
+	async releaseAll(): Promise<void> {
+		this.stopMaintenanceTimer();
+		this.state.clear();
+		await this.pool.releaseAll();
 	}
 
 	/** 停止全部会话并清空文档状态 */

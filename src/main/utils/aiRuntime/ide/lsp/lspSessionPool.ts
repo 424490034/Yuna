@@ -12,6 +12,7 @@ import {
 } from '../observability/connectionObservabilityCore';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import type { LspCapabilityRegistration, LspSessionHandle, LspSessionStarter } from './lspSessionTypes';
+import type { LspSessionDaemon } from './lspSessionDaemon';
 import type { OpenDocumentSnapshot } from './lspWorkspaceEditApply';
 
 /** 会话池构造参数 */
@@ -26,6 +27,8 @@ export interface LspSessionPoolOptions {
 	getOpenDocument: (uri: string) => OpenDocumentSnapshot | null;
 	/** 会话建立后的补发回调（补发 didOpen 等） */
 	onSessionReady?: (serverId: string, session: LspSessionHandle) => Promise<void>;
+	/** 进程级会话守护器（提供时按「根 + 服务器 + 配置」复用会话） */
+	sessionDaemon?: LspSessionDaemon;
 }
 
 /** 服务器会话池 */
@@ -40,8 +43,12 @@ export class LspSessionPool {
 	private readonly getOpenDocument: (uri: string) => OpenDocumentSnapshot | null;
 	/** 会话建立回调 */
 	private readonly onSessionReady?: (serverId: string, session: LspSessionHandle) => Promise<void>;
+	/** 进程级会话守护器（缺省时每次直接构造会话） */
+	private readonly daemon?: LspSessionDaemon;
 	/** 已启动会话 */
 	private readonly sessions = new Map<string, LspSessionHandle>();
+	/** 会话建立时使用的配置（归还守护器引用时保持键一致） */
+	private readonly sessionConfigs = new Map<string, ScopedLspServerConfig>();
 	/** 启动中会话（并发去重） */
 	private readonly starting = new Map<string, Promise<LspSessionHandle | null>>();
 	/** 动态注册监听器 */
@@ -63,6 +70,7 @@ export class LspSessionPool {
 		this.startSession = options.startSession;
 		this.getOpenDocument = options.getOpenDocument;
 		this.onSessionReady = options.onSessionReady;
+		this.daemon = options.sessionDaemon;
 	}
 
 	/** 当前生效配置 */
@@ -107,7 +115,10 @@ export class LspSessionPool {
 			return existing;
 		}
 		if (existing) {
+			// info 崩溃会话先摘除订阅并归还引用，随后按需重建
 			this.sessions.delete(serverId);
+			this.disposeSessionSubscriptions(serverId);
+			this.releaseDaemonRef(serverId);
 		}
 		const pending = this.starting.get(serverId);
 		if (pending) {
@@ -134,17 +145,60 @@ export class LspSessionPool {
 		}
 	}
 
+	/**
+	 * 释放无文档占用的会话：进程保留在守护器中进入空闲保留期，下次按同配置复用。
+	 * @param activeServerIds 仍有打开文档的服务器标识
+	 */
+	releaseIdle(activeServerIds: ReadonlySet<string>): void {
+		if (!this.daemon) {
+			return;
+		}
+		for (const serverId of [...this.sessions.keys()]) {
+			if (activeServerIds.has(serverId)) {
+				continue;
+			}
+			this.releaseServer(serverId);
+		}
+	}
+
+	/** 关闭工作区时释放全部会话引用（保留空闲进程供复用，由守护器 TTL 回收） */
+	async releaseAll(): Promise<void> {
+		if (!this.daemon) {
+			return;
+		}
+		const starts = [...this.starting.values()];
+		await Promise.all(starts.map((pending) => pending.then(() => undefined, () => undefined)));
+		for (const serverId of [...this.sessions.keys()]) {
+			this.releaseServer(serverId);
+		}
+	}
+
+	/** 释放单个会话引用并摘除本地登记（守护器保留空闲进程） */
+	releaseServer(serverId: string): void {
+		const session = this.sessions.get(serverId);
+		if (!session || !this.daemon) {
+			return;
+		}
+		this.sessions.delete(serverId);
+		this.disposeSessionSubscriptions(serverId);
+		this.releaseDaemonRef(serverId);
+		this.sessionConfigs.delete(serverId);
+	}
+
 	/** 停止全部会话（含启动中的会话），幂等且可再次开启 */
 	async stopAll(): Promise<void> {
 		this.stopped = true;
 		const starts = [...this.starting.values()];
 		const handles = [...this.sessions.values()];
 		this.sessions.clear();
+		this.sessionConfigs.clear();
 		this.clearSessionSubscriptions();
 		await Promise.all([
 			...handles.map((session) => this.stopQuietly(session)),
 			...starts.map((pending) => pending.then(() => undefined, () => undefined)),
 		]);
+		// info 硬停需连同空闲保留条目一起释放，避免退出后残留子进程
+		await this.daemon?.disposeRoot(this.workspaceRoot);
 		this.stopped = false;
 	}
 
@@ -157,10 +211,13 @@ export class LspSessionPool {
 		);
 		const existing = this.sessions.get(serverId);
 		this.sessions.delete(serverId);
+		this.sessionConfigs.delete(serverId);
 		this.disposeSessionSubscriptions(serverId);
 		if (existing) {
 			await this.stopQuietly(existing);
 		}
+		// info 配置变更必须隔离旧进程：连同该服务器的空闲保留条目一起释放
+		await this.daemon?.disposeServer(this.workspaceRoot, serverId);
 		this.servers = { ...this.servers, [serverId]: config };
 	}
 
@@ -170,22 +227,36 @@ export class LspSessionPool {
 		await Promise.all(starts.map((pending) => pending.then(() => undefined, () => undefined)));
 		const handles = [...this.sessions.values()];
 		this.sessions.clear();
+		this.sessionConfigs.clear();
 		this.clearSessionSubscriptions();
 		await Promise.all(handles.map((session) => this.stopQuietly(session)));
+		// info 整表重载视为该根下配置变更：旧配置的空闲条目不再复用
+		await this.daemon?.disposeRoot(this.workspaceRoot);
 		this.servers = servers;
 	}
 
 	/** 启动会话并登记；失败仅记录日志并返回 null（失败隔离） */
 	private async launchSession(serverId: string, config: ScopedLspServerConfig): Promise<LspSessionHandle | null> {
+		const context = { getOpenDocument: (uri: string) => this.getOpenDocument(uri) };
 		try {
-			const session = await this.startSession(serverId, config, this.workspaceRoot, {
-				getOpenDocument: (uri) => this.getOpenDocument(uri),
-			});
+			const session = this.daemon
+				? await this.daemon.acquire({ workspaceRoot: this.workspaceRoot, serverId, config, context })
+				: await this.startSession(serverId, config, this.workspaceRoot, context);
+			if (!session) {
+				this.failedServers.add(serverId);
+				return null;
+			}
 			if (this.stopped) {
-				await this.stopQuietly(session);
+				// info 已整体停止：守护器场景只归还引用，避免误杀其他复用方
+				if (this.daemon) {
+					this.daemon.release({ workspaceRoot: this.workspaceRoot, serverId, config });
+				} else {
+					await this.stopQuietly(session);
+				}
 				return null;
 			}
 			this.sessions.set(serverId, session);
+			this.sessionConfigs.set(serverId, config);
 			this.disposeSessionSubscriptions(serverId);
 			this.subscribeSessionEvents(serverId, session);
 			await this.onSessionReady?.(serverId, session);
@@ -241,6 +312,15 @@ export class LspSessionPool {
 			dispose();
 		}
 		this.sessionSubscriptions.delete(serverId);
+	}
+
+	/** 归还守护器引用（按会话建立时的配置保持键一致） */
+	private releaseDaemonRef(serverId: string): void {
+		const config = this.sessionConfigs.get(serverId);
+		if (!this.daemon || !config) {
+			return;
+		}
+		this.daemon.release({ workspaceRoot: this.workspaceRoot, serverId, config });
 	}
 
 	/** 关闭单个会话并吞掉异常 */

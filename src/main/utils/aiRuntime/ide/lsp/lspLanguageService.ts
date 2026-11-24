@@ -18,6 +18,7 @@ import type { LspServerReloadOutcome } from './lspServerReload';
 import { serversFingerprint } from './lspServerFingerprint';
 import { LspSessionManager } from './lspSessionManager';
 import type { LspSessionStarter } from './lspSessionManager';
+import { LspSessionDaemon } from './lspSessionDaemon';
 import { createLspSessionStarter } from './lspSessionStarter';
 import { bindWatchedFiles, unbindWatchedFiles } from './lspWatchedFilesBinding';
 import type { WatchedFilesBinding } from './lspWatchedFilesBinding';
@@ -49,6 +50,8 @@ export class LspLanguageService {
 	private readonly serverResolver: LspLanguageServiceOptions['resolveServers'];
 	/** 会话构造器 */
 	private readonly createSession: LspSessionStarter;
+	/** 进程级会话守护器（跨工作区关闭复用空闲会话） */
+	private readonly sessionDaemon: LspSessionDaemon;
 	/** 诊断缓存（推送与拉取分源合并） */
 	private readonly diagnostics = new LspDiagnosticsStore();
 	/** 诊断转发回调 */
@@ -61,6 +64,12 @@ export class LspLanguageService {
 	constructor(options: LspLanguageServiceOptions) {
 		this.serverResolver = options.resolveServers;
 		this.createSession = options.createSession ?? createLspSessionStarter({ onDiagnostics: (id, p) => this.ingestDiagnostics(id, p) });
+		this.sessionDaemon =
+			options.sessionDaemon ??
+			new LspSessionDaemon({
+				startSession: this.createSession,
+				...(options.idleSessionTtlMs !== undefined ? { idleTtlMs: options.idleSessionTtlMs } : {}),
+			});
 		this.pulls = new LspPullCoordinator(options.pull);
 		this.maintenanceIntervalMs = options.documentMaintenanceIntervalMs;
 	}
@@ -129,6 +138,21 @@ export class LspLanguageService {
 				await entry.manager.stopAll();
 			})
 		);
+		// info 应用退出/总开关关闭：连同空闲保留条目一起释放，避免残留子进程
+		await this.sessionDaemon.disposeAll();
+	}
+
+	/** 关闭工作区：释放文档与会话引用，空闲进程留待 TTL 回收以便快速重开 */
+	async closeWorkspace(workspaceRoot: string): Promise<void> {
+		const entry = this.entries.get(workspaceRoot);
+		if (!entry) {
+			return;
+		}
+		this.pulls.abortAll();
+		this.entries.delete(workspaceRoot);
+		this.unbindEntry(entry);
+		await entry.ready.catch(() => undefined);
+		await entry.manager.releaseAll();
 	}
 	/** 打开文档并同步到全部归属会话；无归属返回 false */
 	async openDocument(workspaceRoot: string, filePath: string, text: string): Promise<boolean> {
@@ -236,6 +260,7 @@ export class LspLanguageService {
 			servers,
 			workspaceRoot,
 			startSession: this.createSession,
+			sessionDaemon: this.sessionDaemon,
 			...(this.maintenanceIntervalMs !== undefined
 				? { documentMaintenanceIntervalMs: this.maintenanceIntervalMs }
 				: {}),
