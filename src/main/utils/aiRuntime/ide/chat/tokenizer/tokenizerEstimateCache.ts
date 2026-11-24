@@ -6,7 +6,16 @@
  * - 版本号变化（配置或后端切换）→ 整体失效。
  *
  * 缓存仅用于「估算结果」，不缓存 provider 实测值。
+ *
+ * 兼容口径：
+ * - `readEstimateCache` / `writeEstimateCache` 保留旧的整段键入口；
+ * - 实际 tokenizer 调用链走 `tokenizerFragmentCache` 的分片 LRU，历史片段增量复用。
  */
+import {
+  invalidateFragmentTokens,
+  readFragmentCacheStats,
+  resetFragmentCacheStats,
+} from './tokenizerFragmentCache';
 
 /** 缓存条目 */
 interface EstimateCacheEntry {
@@ -22,7 +31,7 @@ const cache = new Map<string, EstimateCacheEntry>();
 /** 缓存容量上限（超出按插入顺序淘汰最早条目） */
 const MAX_CACHE_ENTRIES = 512;
 
-/** 单段文本缓存上限（超过不入缓存，避免大段流式文本驱逐可复用短片段） */
+/** 整段入口单段文本上限（兼容旧口径，超过不入缓存） */
 export const ESTIMATE_CACHE_MAX_TEXT_LENGTH = 16 * 1024;
 
 /** 全局版本号（配置变更时自增，整表失效） */
@@ -51,14 +60,22 @@ let estimateCacheStats: EstimateCacheStats = {
   skip: 0,
 };
 
-/** 读取计数快照（副本，防外部修改） */
+/** 读取计数快照（整段入口 + 分片入口合并，防外部修改） */
 export function readEstimateCacheStats(): EstimateCacheStats {
-  return { ...estimateCacheStats };
+  const fragment = readFragmentCacheStats();
+  return {
+    hit: estimateCacheStats.hit + fragment.hit,
+    miss: estimateCacheStats.miss + fragment.miss,
+    evict: estimateCacheStats.evict + fragment.evict,
+    invalidate: estimateCacheStats.invalidate + fragment.invalidate,
+    skip: estimateCacheStats.skip + fragment.skip,
+  };
 }
 
-/** 重置计数（仅测试使用） */
+/** 重置计数（整段入口 + 分片入口，仅测试使用） */
 export function resetEstimateCacheStats(): void {
   estimateCacheStats = { hit: 0, miss: 0, evict: 0, invalidate: 0, skip: 0 };
+  resetFragmentCacheStats();
 }
 
 /** 判定文本片段是否适合入缓存 */
@@ -144,11 +161,12 @@ export function writeEstimateCache(
   cache.set(buildCacheKey(modelId, level, texts), { version: cacheVersion, tokens });
 }
 
-/** 递增版本号并清空缓存（后端切换或配置变更时调用） */
+/** 递增版本号并清空缓存（后端切换或配置变更时调用，整段入口与分片入口同步失效） */
 export function invalidateEstimateCache(): void {
   cacheVersion += 1;
   cache.clear();
   estimateCacheStats.invalidate += 1;
+  invalidateFragmentTokens();
 }
 
 /** 当前缓存版本号 */

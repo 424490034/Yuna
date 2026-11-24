@@ -120,18 +120,54 @@ export function readToolSchema(tool: unknown): unknown {
   return tool.inputSchema ?? tool.parameters ?? null;
 }
 
+/** 单工具序列化缓存条目（WeakMap 随工具/schema 对象回收） */
+interface ToolTextCacheEntry {
+  /** 写入时工具名 */
+  name: string;
+  /** 写入时描述 */
+  description: string;
+  /** 序列化文本 */
+  text: string;
+}
+
+/** 按 schema 引用缓存的序列化文本（工具包装对象每轮重建时仍可复用） */
+let schemaTextCache = new WeakMap<object, ToolTextCacheEntry>();
+
+/** 按工具引用缓存的序列化文本（无对象 schema 时兜底） */
+let toolTextCache = new WeakMap<object, ToolTextCacheEntry>();
+
 /**
  * 序列化单个工具（名称 + 描述 + schema）
+ *
+ * schema 为对象时按 schema 引用复用序列化结果，避免每轮对未变工具重复规范化；
+ * 其余情况按工具引用缓存。
  *
  * @param tool 工具定义
  * @returns 序列化文本
  */
 function serializeTool(tool: unknown): string {
-  return stableStringify({
-    description: readToolDescription(tool),
-    inputSchema: readToolSchema(tool),
-    name: readToolName(tool),
-  });
+  const name = readToolName(tool);
+  const description = readToolDescription(tool);
+  const schema = readToolSchema(tool);
+  if (typeof schema === 'object' && schema !== null) {
+    const cached = schemaTextCache.get(schema);
+    if (cached && cached.name === name && cached.description === description) {
+      return cached.text;
+    }
+    const text = stableStringify({ description, inputSchema: schema, name });
+    schemaTextCache.set(schema, { name, description, text });
+    return text;
+  }
+  if (isRecord(tool)) {
+    const cached = toolTextCache.get(tool);
+    if (cached && cached.name === name && cached.description === description) {
+      return cached.text;
+    }
+    const text = stableStringify({ description, inputSchema: schema, name });
+    toolTextCache.set(tool, { name, description, text });
+    return text;
+  }
+  return stableStringify({ description, inputSchema: schema, name });
 }
 
 /**
@@ -174,8 +210,144 @@ export function buildToolSetFingerprint(tools: unknown[]): string {
   return hashText(serializeTools(tools).join(SEGMENT_SEPARATOR));
 }
 
+/** 前缀结果 memo 条目上限（跨轮复用同身份前缀，避免重复全量 hash） */
+const PREFIX_MEMO_MAX_ENTRIES = 8;
+
+/** 单条前缀 memo 最大字节数（超出不驻留，防大前缀占用内存） */
+const PREFIX_MEMO_MAX_BYTES = 512 * 1024;
+
+/** 前缀结果 memo 条目 */
+interface PrefixMemoEntry {
+  /** system 正文 */
+  system: string;
+  /** 工具集修订号 */
+  toolsRevision: string;
+  /** 逐工具身份键 */
+  identities: readonly ToolPrefixIdentity[];
+  /** 冻结快照 */
+  prefix: StablePrefix;
+}
+
+/** 前缀结果 memo（按最近使用顺序排列） */
+let prefixMemoEntries: PrefixMemoEntry[] = [];
+
+/** memo 命中计数 */
+let prefixMemoHit = 0;
+
+/** memo 未命中计数 */
+let prefixMemoMiss = 0;
+
+/**
+ * 读取前缀 memo 计数（测试与观测使用）
+ *
+ * @returns memo 命中/未命中计数副本
+ */
+export function readStablePrefixMemoStats(): { hit: number; miss: number } {
+  return { hit: prefixMemoHit, miss: prefixMemoMiss };
+}
+
+/** 重置前缀 memo 与工具序列化缓存（测试使用） */
+export function resetStablePrefixMemo(): void {
+  prefixMemoEntries = [];
+  schemaTextCache = new WeakMap<object, ToolTextCacheEntry>();
+  toolTextCache = new WeakMap<object, ToolTextCacheEntry>();
+  prefixMemoHit = 0;
+  prefixMemoMiss = 0;
+}
+
+/**
+ * 判定 memo 条目身份是否一致（system + 修订号 + 逐工具身份）
+ *
+ * @param entry memo 条目
+ * @param system system 正文
+ * @param toolsRevision 工具集修订号
+ * @param identities 逐工具身份键
+ * @returns 是否一致
+ */
+function isSamePrefixMemo(
+  entry: PrefixMemoEntry,
+  system: string,
+  toolsRevision: string,
+  identities: readonly ToolPrefixIdentity[],
+): boolean {
+  if (entry.system !== system || entry.toolsRevision !== toolsRevision) {
+    return false;
+  }
+  if (entry.identities.length !== identities.length) {
+    return false;
+  }
+  for (let index = 0; index < identities.length; index += 1) {
+    const stored = entry.identities[index];
+    const live = identities[index];
+    if (
+      stored.name !== live.name ||
+      stored.description !== live.description ||
+      stored.schemaToken !== live.schemaToken
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 取出身份一致的前缀 memo（命中后刷新 LRU 次序）
+ *
+ * @param system system 正文
+ * @param toolsRevision 工具集修订号
+ * @param identities 逐工具身份键
+ * @returns 命中的快照；未命中返回 null
+ */
+function takePrefixMemo(
+  system: string,
+  toolsRevision: string,
+  identities: readonly ToolPrefixIdentity[],
+): StablePrefix | null {
+  const index = prefixMemoEntries.findIndex((entry) =>
+    isSamePrefixMemo(entry, system, toolsRevision, identities),
+  );
+  if (index < 0) {
+    return null;
+  }
+  const [entry] = prefixMemoEntries.splice(index, 1);
+  prefixMemoEntries.push(entry);
+  return entry.prefix;
+}
+
+/**
+ * 记录前缀 memo（有界 LRU，超大前缀不驻留）
+ *
+ * @param system system 正文
+ * @param toolsRevision 工具集修订号
+ * @param identities 逐工具身份键
+ * @param prefix 冻结快照
+ */
+function rememberPrefixMemo(
+  system: string,
+  toolsRevision: string,
+  identities: readonly ToolPrefixIdentity[],
+  prefix: StablePrefix,
+): void {
+  if (prefix.byteLength > PREFIX_MEMO_MAX_BYTES) {
+    return;
+  }
+  const index = prefixMemoEntries.findIndex((entry) =>
+    isSamePrefixMemo(entry, system, toolsRevision, identities),
+  );
+  if (index >= 0) {
+    prefixMemoEntries.splice(index, 1);
+  }
+  prefixMemoEntries.push({ system, toolsRevision, identities, prefix });
+  if (prefixMemoEntries.length > PREFIX_MEMO_MAX_ENTRIES) {
+    prefixMemoEntries.shift();
+  }
+}
+
 /**
  * 计算稳定前缀快照
+ *
+ * 身份（system/修订号/工具键）一致时复用 memo，避免重复全量序列化与 hash；
+ * 产物与现算结果逐字节一致，返回副本避免外部共享可变引用。
  *
  * @param input 稳定前缀入参
  * @returns 稳定前缀快照
@@ -184,13 +356,22 @@ export function computeStablePrefix(input: StablePrefixInput): StablePrefix {
   const system = input.system ?? '';
   const tools = input.tools ?? [];
   const toolsRevision = input.toolsRevision ?? '';
+  const identities = tools.map((tool) => buildToolPrefixIdentity(tool));
+  const memoized = takePrefixMemo(system, toolsRevision, identities);
+  if (memoized) {
+    prefixMemoHit += 1;
+    return { ...memoized };
+  }
+  prefixMemoMiss += 1;
   const bytes = [system, ...serializeTools(tools)].join(SEGMENT_SEPARATOR);
-  return {
+  const prefix: StablePrefix = {
     bytes,
     byteLength: Buffer.byteLength(bytes, 'utf8'),
     toolsRevision,
     fingerprint: hashText(`${toolsRevision}\u0000${bytes}`),
   };
+  rememberPrefixMemo(system, toolsRevision, identities, prefix);
+  return prefix;
 }
 
 /**

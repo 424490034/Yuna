@@ -45,6 +45,8 @@ export interface StablePrefixTurnReuseRequest {
   system: string;
   /** wire 工具定义（与发送工具同源；数组顺序即线上序） */
   tools: readonly unknown[];
+  /** 工具集修订号（变化即前缀身份失效；缺省为空串） */
+  toolsRevision?: string;
 }
 
 /** 构建回调集合 */
@@ -94,6 +96,8 @@ export interface StablePrefixTurnReuseResult {
 interface CompactionSlot {
   /** 驻留产物对应的前缀指纹 */
   fingerprint: string;
+  /** 驻留产物对应的工具集修订号 */
+  toolsRevision: string;
   /** 线上工具序签名（工具名按序拼接） */
   orderSignature: string;
   /** 驻留的压缩前缀产物 */
@@ -137,10 +141,11 @@ export function createStablePrefixTurnReuser(
       request: StablePrefixTurnReuseRequest,
       callbacks: StablePrefixTurnRebuildCallbacks,
     ): StablePrefixTurnReuseResult {
+      const toolsRevision = request.toolsRevision ?? '';
       // 前缀判定：身份一致直接复用，漂移经重建后按指纹比对
       const frozen = freezer.get(
         request.scope,
-        { system: request.system, tools: request.tools },
+        { system: request.system, tools: request.tools, toolsRevision },
         callbacks.buildPrefix,
       );
       // 线上工具序签名（廉价字符串拼接，不做序列化）
@@ -150,9 +155,10 @@ export function createStablePrefixTurnReuser(
       if (stored) {
         slots.delete(request.scope);
       }
-      // 复用判定：指纹一致且工具序一致时驻留产物可直接复用
+      // 复用判定：修订号、指纹与工具序均一致时驻留产物可直接复用
       if (
         stored &&
+        stored.toolsRevision === toolsRevision &&
         stored.fingerprint === frozen.prefix.fingerprint &&
         stored.orderSignature === orderSignature
       ) {
@@ -170,10 +176,11 @@ export function createStablePrefixTurnReuser(
           turnReason: stored.turnArtifacts !== null ? 'hit' : 'slot-miss',
         };
       }
-      // 未复用原因归因：槽位缺失 / 指纹变化 / 工具序漂移
+      // 未复用原因归因：槽位缺失 / 身份（修订号/指纹）变化 / 工具序漂移
       const compactionReason = !stored
         ? 'slot-miss'
-        : stored.fingerprint !== frozen.prefix.fingerprint
+        : stored.toolsRevision !== toolsRevision ||
+            stored.fingerprint !== frozen.prefix.fingerprint
           ? 'prefix-miss'
           : 'order-drift';
       recordStablePrefixMiss(compactionReason);
@@ -183,6 +190,7 @@ export function createStablePrefixTurnReuser(
       const turnArtifacts = callbacks.buildTurn ? callbacks.buildTurn() : null;
       slots.set(request.scope, {
         fingerprint: frozen.prefix.fingerprint,
+        toolsRevision,
         orderSignature,
         artifacts,
         turnArtifacts,

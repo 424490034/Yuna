@@ -1,9 +1,9 @@
 /**
  * 稳定前缀冻结器（身份键复用）
  *
- * 口径：同 scope 下身份一致（system 值 + 工具名/描述/schema 内容引用）时直接复用
- * 冻结产物，跳过工具序列化与哈希；身份漂移时重建并按指纹比对——指纹一致复用旧对象，
- * 变化替换冻结。
+ * 口径：同 scope 下身份一致（system 值 + 工具集修订号 + 工具名/描述/schema 内容引用）
+ * 时直接复用冻结产物，跳过工具序列化与哈希；身份漂移时重建并按指纹比对——
+ * 指纹一致复用旧对象，变化替换冻结。修订号变化同样视为身份失效（准确失效）。
  *
  * 行为等价保证：身份判定只做值/引用比较，不做任何序列化；身份一致必蕴含内容一致，
  * 从而复用产物与现算产物逐字节一致（schema 令牌仅解包厂商标识包装的内容引用，
@@ -22,6 +22,8 @@ export interface StablePrefixIdentityInput {
   system: string;
   /** 工具定义集合（与现算入参同源；schema 按内容引用判定） */
   tools: readonly unknown[];
+  /** 工具集修订号（变化即身份失效；缺省为空串） */
+  toolsRevision?: string;
 }
 
 /** 冻结读取结果（含复用信号） */
@@ -83,6 +85,8 @@ interface FrozenEntry {
   prefix: StablePrefix;
   /** system 正文身份 */
   system: string;
+  /** 工具集修订号身份 */
+  toolsRevision: string;
   /** 工具身份快照（与产物构建同源） */
   tools: ToolIdentity[];
 }
@@ -145,6 +149,9 @@ function isSameIdentity(entry: FrozenEntry, input: StablePrefixIdentityInput): b
   if (entry.system !== input.system) {
     return false;
   }
+  if (entry.toolsRevision !== (input.toolsRevision ?? '')) {
+    return false;
+  }
   if (entry.tools.length !== input.tools.length) {
     return false;
   }
@@ -192,11 +199,21 @@ export function createStablePrefixFreezer(
       const next = build(input);
       // 指纹比对：身份漂移但内容同指纹（如 schema 引用更换内容未变），复用旧冻结产物
       if (stored && stored.prefix.fingerprint === next.fingerprint) {
-        cache.set(scope, { prefix: stored.prefix, system: input.system, tools: extractIdentities(input) });
+        cache.set(scope, {
+          prefix: stored.prefix,
+          system: input.system,
+          toolsRevision: input.toolsRevision ?? '',
+          tools: extractIdentities(input),
+        });
         return { prefix: stored.prefix, reused: false, reason: 'drift-align' };
       }
       // 指纹变化（或首建）：替换冻结
-      cache.set(scope, { prefix: next, system: input.system, tools: extractIdentities(input) });
+      cache.set(scope, {
+        prefix: next,
+        system: input.system,
+        toolsRevision: input.toolsRevision ?? '',
+        tools: extractIdentities(input),
+      });
       if (cache.size > maxEntries) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) {

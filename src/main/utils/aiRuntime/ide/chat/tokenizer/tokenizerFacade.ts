@@ -19,7 +19,12 @@ import { kimiBpeCounter } from './kimiBpeCounter';
 import { localApproximationCore } from './localApproximationCore';
 import { resolveTokenizerRoute, type TokenizerRoute } from './tokenizerCatalog';
 import { warnTokenizerDegradeOnce } from './tokenizerDegradeLog';
-import { invalidateEstimateCache, readEstimateCache, writeEstimateCache } from './tokenizerEstimateCache';
+import { invalidateEstimateCache } from './tokenizerEstimateCache';
+import {
+  buildFragmentScopeKey,
+  planFragmentCounts,
+  writeFragmentTokens,
+} from './tokenizerFragmentCache';
 import { isTokenizerTableProvidedForTableId, resolveTokenizerFamily } from './tokenizerTableCore';
 import {
   TokenDegradeReason,
@@ -296,13 +301,14 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       }
       continue;
     }
-    // info 缓存键纳入 vendor/messageCount，避免同名模型跨厂商互相污染
-    const estimateKey = `${input.vendorId ?? ''}|${input.modelId}|${input.messageCount ?? 0}`;
-    const cached = readEstimateCache(estimateKey, level, input.texts);
-    if (cached !== undefined) {
+    // info 分片键纳入 vendor，避免同名模型跨厂商互相污染；后端计数与 messageCount 无关
+    const fragmentScope = buildFragmentScopeKey(input.vendorId, input.modelId, level);
+    const plan = planFragmentCounts(fragmentScope, input.texts);
+    // info 全片段命中：历史部分直接复用，不再进入后端分词
+    if (plan.missingTexts.length === 0) {
       return finalizeSyncOutcome(
         {
-          tokens: cached,
+          tokens: plan.cachedTokens,
           level,
           exact: isExactLevel(level),
           source: backend.id,
@@ -313,8 +319,13 @@ export function countTokensSync(input: TokenCountInput): TokenCountOutcome {
       );
     }
     try {
-      const tokens = backend.count(input.texts, context);
-      writeEstimateCache(estimateKey, level, input.texts, tokens);
+      // info 只对新增/变化片段计数；各后端按文本逐段累加，求和口径与整段一致
+      let tokens = plan.cachedTokens;
+      for (const text of plan.missingTexts) {
+        const fragmentTokens = backend.count([text], context);
+        writeFragmentTokens(fragmentScope, text, fragmentTokens);
+        tokens += fragmentTokens;
+      }
       return finalizeSyncOutcome(
         {
           tokens,
