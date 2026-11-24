@@ -70,6 +70,39 @@ export type SearchAdaptiveOptions = {
   triggerRatio?: number;
   /** 全量文件数（用于占比判断） */
   totalCount?: number;
+  /** 补扫预算：短名单外未评分候选不超过该值时全量补扫，保证结果精确（缺省 4000） */
+  refillBudget?: number;
+  /** 是否允许近似结果：false 时短名单外候选一律补扫，绝不漏命中（缺省 true） */
+  allowApproximate?: boolean;
+  /** 强制精确回退：忽略采样，短名单外候选全部补扫（缺省 false） */
+  forceExact?: boolean;
+};
+
+/** 自适应评分触发/回退原因（可观测，供调用方诊断） */
+export type SearchAdaptiveReason =
+  /** 未采样，全量精确评分 */
+  | 'full'
+  /** 采样后预算内全量补扫，结果仍精确 */
+  | 'refill'
+  /** 采样外仍有未评分候选，结果为近似（可能漏命中） */
+  | 'approximate';
+
+/** 搜索结果完整性元信息（供调用方提示是否可能漏命中） */
+export type SearchScoredReport = {
+  /** 排序后的 top-K 命中 */
+  items: ScoredFileItem[];
+  /** exact=已覆盖全部候选；approximate=采样导致未评分候选可能含命中 */
+  completeness: 'exact' | 'approximate';
+  /** 命中数超过 limit 被截断 */
+  truncated: boolean;
+  /** 候选池总数 */
+  candidateCount: number;
+  /** 已参与精确评分的候选数 */
+  scoredCount: number;
+  /** 未参与精确评分的候选数（approximate 时大于 0） */
+  unscoredCount: number;
+  /** 自适应评分原因 */
+  reason: SearchAdaptiveReason;
 };
 
 /** searchScoredFiles 选项 */
@@ -833,6 +866,14 @@ const ADAPTIVE_SCORE_BUDGET = 4000;
 /** 自适应评分默认候选占比触发阈值 */
 const ADAPTIVE_TRIGGER_RATIO = 0.6;
 
+/** 自适应评分默认补扫预算（短名单外未评分候选不超过该值时全量补扫保证精确） */
+const ADAPTIVE_REFILL_BUDGET = 4000;
+
+/** 解析非负整数选项，非法值回退缺省 */
+function resolveBudget(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
 /** 自适应候选：路径、分层（0 前缀 / 1 后缀 / 2 包含 / 3 其他）、标签长度 */
 type AdaptiveCandidate = { path: string; tier: number; labelLength: number };
 
@@ -941,11 +982,16 @@ function planAdaptiveShortlist(
  * 主入口：对工作区相对路径集合做模糊评分排序，返回 top-K 命中（含高亮区间）。
  *
  * 优先级：recent 提权 > git 变更提权 > 相对路径直接命中 > 评分排序 top-K。
+ * 自适应采样触发时按补扫预算精确回退，无法精确覆盖时以近似状态返回，避免静默漏命中。
  * @param paths 工作区相对路径（正斜杠；不含目录项）
  * @param query 原始查询
  * @param options 搜索选项
  */
-export function searchScoredFiles(paths: string[], query: string, options: SearchScoredOptions): ScoredFileItem[] {
+export function searchScoredFilesReport(
+  paths: string[],
+  query: string,
+  options: SearchScoredOptions,
+): SearchScoredReport {
   const prepared = prepareQuery(query);
   const limit = options.limit > 0 ? options.limit : 1;
 
@@ -980,7 +1026,15 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
       .filter((p) => !seen.has(p))
       .sort((a, b) => numericCollator().compare(a, b));
     pushAll(rest, false, false);
-    return all.slice(0, limit);
+    return {
+      items: all.slice(0, limit),
+      completeness: 'exact',
+      truncated: all.length > limit,
+      candidateCount: all.length,
+      scoredCount: all.length,
+      unscoredCount: 0,
+      reason: 'full',
+    };
   }
 
   // 相对路径/绝对路径直接命中（query 含分隔符时校验磁盘存在，置顶返回）
@@ -997,17 +1051,31 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
   const recentSet = new Set((options.recentPaths ?? []).map((p) => p.replace(/\\/g, '/')));
   const gitSet = new Set((options.gitChangedPaths ?? []).map((p) => p.replace(/\\/g, '/')));
 
-  // 高频/候选过大时先规划有界短名单，避免对近乎全量条目做精确评分
-  const shortlist = planAdaptiveShortlist(paths, prepared, [...recentSet, ...gitSet], options.adaptive);
+  // 高频/候选过大时先规划有界短名单；规划异常回退全量，绝不因优化漏结果
+  let shortlist: string[] | null = null;
+  try {
+    shortlist = planAdaptiveShortlist(paths, prepared, [...recentSet, ...gitSet], options.adaptive);
+  } catch {
+    shortlist = null;
+  }
   const candidatePool = shortlist ?? paths;
+  const pool = shortlist === null ? null : new Set(shortlist);
+  // 短名单外未评分候选（全量模式下为空）；按集合去重后回填
+  const unscoredPaths = pool ? paths.filter((p) => !pool.has(p)) : [];
+  const refillBudget = resolveBudget(options.adaptive?.refillBudget, ADAPTIVE_REFILL_BUDGET);
+  const allowApproximate = options.adaptive?.allowApproximate !== false;
+  const forceExact = options.adaptive?.forceExact === true;
+  // 精确回退条件：预算内可补扫、强制精确或不允许近似
+  const shouldRefill =
+    unscoredPaths.length > 0 && (forceExact || !allowApproximate || unscoredPaths.length <= refillBudget);
 
   const scored: ScoredEntry[] = [];
-  for (const p of candidatePool) {
+  const scoreInto = (p: string): void => {
     const label = fileBasename(p);
     const description = parentDir(p);
     const { score, labelMatch, descriptionMatch } = scoreItemFuzzy(label, description || undefined, p, prepared);
     if (score === 0) {
-      continue;
+      return;
     }
     scored.push({
       item: {
@@ -1023,7 +1091,27 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
       labelMatch,
       descriptionMatch,
     });
+  };
+  for (const p of candidatePool) {
+    scoreInto(p);
   }
+  // 预算内补扫：把短名单外候选纳入精确评分，保持排序/截断语义一致
+  if (shouldRefill) {
+    for (const p of unscoredPaths) {
+      scoreInto(p);
+    }
+  }
+  const unscoredCount = shouldRefill ? 0 : unscoredPaths.length;
+  const completeness: SearchScoredReport['completeness'] = unscoredCount > 0 ? 'approximate' : 'exact';
+  let reason: SearchAdaptiveReason;
+  if (pool === null || unscoredPaths.length === 0) {
+    reason = 'full';
+  } else if (shouldRefill) {
+    reason = 'refill';
+  } else {
+    reason = 'approximate';
+  }
+  const scoredCount = candidatePool.length + (shouldRefill ? unscoredPaths.length : 0);
 
   // 兜底层需要查询词做前缀/后缀优先比较，故用带 lookFor 的包装
   scored.sort((a, b) => compareItemsByFuzzyScore(a, b, prepared.normalized));
@@ -1077,17 +1165,27 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
     out.push(entry.item);
   }
 
-  // 4) 其余按得分降序
+  // 4) 其余按得分降序（构建完整命中集以准确判定截断）
   for (const entry of scored) {
     if (seen.has(entry.item.path)) {
       continue;
     }
     seen.add(entry.item.path);
     out.push(entry.item);
-    if (out.length >= limit) {
-      break;
-    }
   }
 
-  return out.slice(0, limit);
+  return {
+    items: out.slice(0, limit),
+    completeness,
+    truncated: out.length > limit,
+    candidateCount: paths.length,
+    scoredCount,
+    unscoredCount,
+    reason,
+  };
+}
+
+/** 主入口便捷包装：仅返回排序后的 top-K 命中 */
+export function searchScoredFiles(paths: string[], query: string, options: SearchScoredOptions): ScoredFileItem[] {
+  return searchScoredFilesReport(paths, query, options).items;
 }

@@ -7,7 +7,9 @@ import {
   scoreItemFuzzy,
   compareItemsByFuzzyScore,
   searchScoredFiles,
+  searchScoredFilesReport,
   type PreparedQuery,
+  type SearchAdaptiveOptions,
 } from '../fuzzyFileSearchCore';
 
 function baseQuery(q: string): PreparedQuery {
@@ -310,5 +312,119 @@ describe('searchScoredFiles 自适应有界策略', () => {
     });
     expect(hits).toHaveLength(5);
     expect(new Set(hits.map((item) => item.path)).size).toBe(5);
+  });
+});
+
+describe('searchScoredFiles 采样超限回退与完整性标记', () => {
+  /** 构造全部为强候选（标签包含查询词）的大规模候选集 */
+  function strongFiles(count: number): string[] {
+    return Array.from({ length: count }, (_, i) => `src/bulk${i}/z-file${i}.ts`);
+  }
+
+  it('采样超限时标记 approximate 并暴露未评分数量，不静默丢弃', () => {
+    const out = strongFiles(12000);
+    const report = searchScoredFilesReport(out, 'file', {
+      limit: 20,
+      adaptive: { minItems: 100, scoreBudget: 200 },
+    });
+    expect(report.completeness).toBe('approximate');
+    expect(report.reason).toBe('approximate');
+    expect(report.candidateCount).toBe(out.length);
+    expect(report.scoredCount).toBe(200);
+    expect(report.unscoredCount).toBe(out.length - 200);
+    expect(report.items).toHaveLength(20);
+    expect(report.unscoredCount).toBeGreaterThan(0);
+  });
+
+  it('未评分候选在补扫预算内时全量补扫，结果与全量精确一致', () => {
+    const out = strongFiles(6000);
+    const report = searchScoredFilesReport(out, 'file', {
+      limit: 30,
+      adaptive: { minItems: 100, scoreBudget: 500, refillBudget: 10000 },
+    });
+    expect(report.completeness).toBe('exact');
+    expect(report.reason).toBe('refill');
+    expect(report.unscoredCount).toBe(0);
+    expect(report.scoredCount).toBe(out.length);
+    expect(report.items).toEqual(searchScoredFiles(out, 'file', { limit: 30 }));
+  });
+
+  it('allowApproximate=false 时始终精确回退，忽略补扫预算上限', () => {
+    const out = strongFiles(12000);
+    const report = searchScoredFilesReport(out, 'file', {
+      limit: 10,
+      adaptive: { minItems: 100, scoreBudget: 100, allowApproximate: false },
+    });
+    expect(report.completeness).toBe('exact');
+    expect(report.reason).toBe('refill');
+    expect(report.unscoredCount).toBe(0);
+    expect(report.items).toEqual(searchScoredFiles(out, 'file', { limit: 10 }));
+  });
+
+  it('forceExact 强制全量补扫覆盖全部候选且排序不变', () => {
+    const out = strongFiles(12000);
+    const report = searchScoredFilesReport(out, 'file', {
+      limit: 10,
+      adaptive: { minItems: 100, scoreBudget: 100, forceExact: true },
+    });
+    expect(report.completeness).toBe('exact');
+    expect(report.scoredCount).toBe(out.length);
+    expect(report.items).toEqual(searchScoredFiles(out, 'file', { limit: 10 }));
+  });
+
+  it('小结果集的真实命中若落在采样区外，预算内补扫可精确找回', () => {
+    // 799 个不含查询词的弱候选 + 1 个位于采样区外的真实命中（末位）
+    const out = Array.from({ length: 799 }, (_, i) => `src/weak/a${i}.ts`);
+    const truth = 'src/x/quickOpenLayout.ts';
+    out.push(truth);
+    // scoreBudget=700 均匀采样 800 条时最大采样下标为 798，真实命中（下标 799）落在采样区外
+    const report = searchScoredFilesReport(out, 'qol', {
+      limit: 5,
+      adaptive: { minItems: 100, scoreBudget: 700 },
+    });
+    expect(report.completeness).toBe('exact');
+    expect(report.reason).toBe('refill');
+    expect(report.items.some((item) => item.path === truth)).toBe(true);
+  });
+
+  it('采样区外命中且补扫超预算时标记 approximate 而非静默漏掉', () => {
+    const out = Array.from({ length: 799 }, (_, i) => `src/weak/a${i}.ts`);
+    out.push('src/x/quickOpenLayout.ts');
+    const report = searchScoredFilesReport(out, 'qol', {
+      limit: 5,
+      adaptive: { minItems: 100, scoreBudget: 100, refillBudget: 10 },
+    });
+    expect(report.completeness).toBe('approximate');
+    expect(report.unscoredCount).toBe(700);
+    expect(report.items.some((item) => item.path === 'src/x/quickOpenLayout.ts')).toBe(false);
+  });
+
+  it('自适应规划失败时回退全量精确评分', () => {
+    const out = strongFiles(12000);
+    const adaptive: SearchAdaptiveOptions = { minItems: 100, scoreBudget: 100 };
+    // 读取 totalCount 时抛错，验证规划异常被捕获后回退全量
+    Object.defineProperty(adaptive, 'totalCount', {
+      get(): number {
+        throw new Error('plan failed');
+      },
+    });
+    const report = searchScoredFilesReport(out, 'file', { limit: 5, adaptive });
+    expect(report.completeness).toBe('exact');
+    expect(report.reason).toBe('full');
+    expect(report.unscoredCount).toBe(0);
+    expect(report.items).toEqual(searchScoredFiles(out, 'file', { limit: 5 }));
+  });
+
+  it('未触发自适应时不标记 approximate 且截断状态准确', () => {
+    const out = strongFiles(300);
+    const report = searchScoredFilesReport(out, 'file', {
+      limit: 10,
+      adaptive: { minItems: 4000 },
+    });
+    expect(report.completeness).toBe('exact');
+    expect(report.reason).toBe('full');
+    expect(report.unscoredCount).toBe(0);
+    expect(report.truncated).toBe(true);
+    expect(report.items).toHaveLength(10);
   });
 });
