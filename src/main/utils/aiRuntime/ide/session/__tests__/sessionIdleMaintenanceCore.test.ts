@@ -186,6 +186,21 @@ describe('会话空闲维护调度器', () => {
     await jest.advanceTimersByTimeAsync(5000);
     expect(runTask).not.toHaveBeenCalled();
   });
+
+  it('空闲维护计时器 unref 避免阻止进程退出', () => {
+    const unref = jest.fn();
+    // info 用可控句柄替换计时器，验证 unref 被调用
+    const handle = { unref } as unknown as ReturnType<typeof setTimeout>;
+    const spy = jest.spyOn(global, 'setTimeout').mockImplementationOnce(() => handle);
+    const scheduler = buildScheduler();
+
+    scheduler.markSettled();
+
+    expect(spy).toHaveBeenCalledWith(expect.any(Function), 1000);
+    expect(unref).toHaveBeenCalledTimes(1);
+    scheduler.dispose();
+    spy.mockRestore();
+  });
 });
 
 describe('会话空闲维护代际（epoch）', () => {

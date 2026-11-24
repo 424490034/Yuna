@@ -13,6 +13,11 @@ import * as fs from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 
+import { createSessionMaintenanceQueue } from './sessionMaintenanceQueue';
+
+/** 归档压缩后台队列：同一目标串行、全局并发有界，避免压缩风暴 */
+const archiveCompressionQueue = createSessionMaintenanceQueue();
+
 /** worker 压缩入口源码（eval 加载，无需独立产物文件） */
 const COMPRESS_WORKER_SOURCE = `
 'use strict';
@@ -81,6 +86,8 @@ export interface CompressArchiveInput {
   workerTimeoutMs?: number;
   // info 测试注入 worker 工厂（缺省用 eval 源码创建）
   workerFactory?: (payload: ArchiveCompressionWorkerPayload) => import('node:worker_threads').Worker;
+  // info 取消信号（关闭/切换时中止排队或执行中的压缩）
+  signal?: AbortSignal;
 }
 
 // info 取正整数值（非法回退默认）
@@ -165,12 +172,8 @@ async function compressWithWorker(input: CompressArchiveInput): Promise<ArchiveC
   });
 }
 
-/**
- * 压缩归档文件并计算摘要：worker 优先，失败回退主线程流式。
- * @param input 源文件、目标文件与执行选项
- * @returns 摘要与字节数
- */
-export async function compressArchive(input: CompressArchiveInput): Promise<ArchiveCompressionResult> {
+/** 执行一次压缩：worker 优先，失败回退主线程流式 */
+async function executeArchiveCompression(input: CompressArchiveInput): Promise<ArchiveCompressionResult> {
   if (input.useWorker !== false) {
     try {
       return await compressWithWorker(input);
@@ -180,4 +183,21 @@ export async function compressArchive(input: CompressArchiveInput): Promise<Arch
     }
   }
   return compressWithStream(input);
+}
+
+/**
+ * 压缩归档文件并计算摘要：worker 优先，失败回退主线程流式。
+ *
+ * 压缩任务进入后台队列：同一目标文件串行执行，全局并发受上限约束，
+ * 关闭/切换时可通过 signal 取消排队任务。
+ *
+ * @param input 源文件、目标文件与执行选项
+ * @returns 摘要与字节数
+ */
+export async function compressArchive(input: CompressArchiveInput): Promise<ArchiveCompressionResult> {
+  return archiveCompressionQueue.schedule(
+    input.targetFile,
+    () => executeArchiveCompression(input),
+    input.signal,
+  );
 }

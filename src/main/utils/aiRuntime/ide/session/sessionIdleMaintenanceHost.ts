@@ -2,6 +2,10 @@
 // info 维护任务不读写会话文件，避免与压缩/落盘竞争同一写锁
 // info 切换/新建/删除统一走串行队列 + 代际判定：旧会话的迟到维护不得落到新焦点
 
+import {
+  cancelAllSessionMaintenanceTasks,
+  cancelSessionMaintenanceTasks,
+} from './sessionMaintenanceRunner';
 import { pruneCachedSessionEntries } from './sessionStoreCore';
 import {
   createIdleMaintenanceScheduler,
@@ -59,11 +63,14 @@ export function runSessionIndexCompaction(
 /** 会话出现新活动：换代作废待执行与在途维护（迟到结果不再生效） */
 export function noteSessionIdleActivity(threadId: string): void {
   schedulers.get(threadId)?.scheduler.markActivity();
+  // info 新活动同时取消该会话排队中的文件删除/剥离任务，避免与新写入竞争
+  cancelSessionMaintenanceTasks(threadId);
 }
 
 /** 取消待执行与在途维护（保留调度器与配置，供后续静默重新排程） */
 export function cancelSessionIdleMaintenance(threadId: string): void {
   schedulers.get(threadId)?.scheduler.cancel();
+  cancelSessionMaintenanceTasks(threadId);
 }
 
 /**
@@ -111,6 +118,8 @@ export function noteSessionIdleSettled(
 
 /** 销毁线程空闲维护（线程删除/工作区切换时调用） */
 export function disposeSessionIdleMaintenance(threadId: string): void {
+  // info 线程销毁同时取消排队中的维护任务（关闭语义）
+  cancelSessionMaintenanceTasks(threadId);
   const existing = schedulers.get(threadId);
   if (!existing) {
     return;
@@ -125,6 +134,8 @@ export function disposeAllSessionIdleMaintenance(): void {
     entry.scheduler.dispose();
   }
   schedulers.clear();
+  // info 进程退出/测试清理时一并取消全部排队维护任务
+  cancelAllSessionMaintenanceTasks();
 }
 
 /**
