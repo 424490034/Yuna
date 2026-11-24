@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { pipeline } from 'node:stream/promises';
@@ -14,6 +13,7 @@ import axios from 'axios';
 import { resolveDownloadProxy } from '../../core/downloadProxyStore';
 import { resolveDownloadProxyFetch } from '../../core/downloadProxyFetch';
 import { downloadToFile } from '../../inference/resilientDownload';
+import { hashFileSha256OffMain } from '../downloads/downloadHashWorkerClient';
 
 /** 传输层空闲超时（毫秒；大文件下载整体耗时不受限，仅防连接挂死） */
 const TRANSFER_IDLE_TIMEOUT_MS = 120_000;
@@ -131,11 +131,9 @@ async function downloadViaProxyFetch(
 	}
 }
 
-/** 计算文件 SHA-256（小写十六进制） */
+/** 计算文件 SHA-256（小写十六进制；大文件下沉 worker，避免主线程整读阻塞） */
 export async function sha256OfFile(filePath: string): Promise<string> {
-	const hash = crypto.createHash('sha256');
-	await pipeline(fs.createReadStream(filePath), hash);
-	return hash.digest('hex').toLowerCase();
+	return (await hashFileSha256OffMain(filePath)).toLowerCase();
 }
 
 /** 从校验文件内容中取首个十六进制串（官方 .sha256 形如 `<hex>  <filename>`） */

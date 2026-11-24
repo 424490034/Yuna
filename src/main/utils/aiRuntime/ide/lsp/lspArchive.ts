@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { extract } from 'tar';
-import { fromBuffer } from 'yauzl';
+import { open } from 'yauzl';
 import type { Entry, ZipFile } from 'yauzl';
 
 /** 归档条目名是否安全（拒绝绝对路径、路径穿越与空字节） */
@@ -47,12 +47,11 @@ export async function collapseSingleRootDir(destDir: string): Promise<boolean> {
 	return true;
 }
 
-/** 解包 zip（逐条目校验路径后写盘；stripRoot 为真时折叠单一顶层目录） */
+/** 解包 zip（从磁盘流式读取条目，避免整包读入内存；stripRoot 为真时折叠单一顶层目录） */
 export async function extractZip(archivePath: string, destDir: string, stripRoot = false): Promise<void> {
-	const buffer = await fsp.readFile(archivePath);
 	await fsp.mkdir(destDir, { recursive: true });
 	await new Promise<void>((resolve, reject) => {
-		fromBuffer(buffer, { lazyEntries: true }, (error, zipFile) => {
+		open(archivePath, { lazyEntries: true, validateEntrySizes: true }, (error, zipFile) => {
 			if (error || !zipFile) {
 				reject(error ?? new Error('ZIP 解析失败'));
 				return;
