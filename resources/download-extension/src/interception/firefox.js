@@ -87,6 +87,7 @@
           item,
           api.runtime.id,
         ) ||
+        global.YunaTakeover.isRestoredDownload(item, deps.bootTime) ||
         deps.isEarlyCancelled(item.url) ||
         (deps.isFallback && deps.isFallback(item.url))
       ) {
@@ -129,14 +130,29 @@
       return;
     }
     var item = await metadata.wait(initial.id);
+    if (!item) {
+      return;
+    }
+    var downloadUrl = global.YunaTakeover.pickDownloadUrl(item);
+    // info 浏览器已处理过的地址：取消本次重复触发，不重下也不建任务
     if (
-      !item ||
-      (item.state !== 'in_progress' && !deps.allowCompleted)
+      typeof deps.isBrowserHandled === 'function' &&
+      (await deps.isBrowserHandled(downloadUrl))
     ) {
+      if (item.state === 'in_progress') {
+        await cancelDownload(api, item.id);
+      }
+      if (typeof deps.setBadge === 'function') {
+        deps.setBadge('↺');
+      }
+      return;
+    }
+    // info 浏览器早已下载完成时直接跳过，完成事件已负责记账
+    if (item.state !== 'in_progress') {
       return;
     }
     var target = global.YunaTakeover.normalizeTarget({
-      url: global.YunaTakeover.pickDownloadUrl(item),
+      url: downloadUrl,
       referrer: item.referrer,
       suggestedFilename: item.filename,
       mime: item.mime,
@@ -201,7 +217,7 @@
         }
         if (active.state === 'in_progress') {
           await cancelDownload(api, item.id);
-        } else if (!deps.allowCompleted) {
+        } else {
           throw new Error('download no longer active');
         }
       },

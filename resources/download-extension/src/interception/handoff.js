@@ -9,6 +9,41 @@
   var SUBMITTABLE_PROTOCOLS = ['http:', 'https:', 'ftp:', 'magnet:'];
 
   /**
+   * 计算字符串的 64 位 FNV-1a 摘要
+   * @param {string} value 原始文本
+   * @returns {string} 16 位十六进制摘要
+   */
+  function hashKey(value) {
+    var hash = 0xcbf29ce484222325n;
+    var prime = 0x100000001b3n;
+    var mask = 0xffffffffffffffffn;
+    for (var index = 0; index < value.length; index += 1) {
+      hash ^= BigInt(value.charCodeAt(index));
+      hash = (hash * prime) & mask;
+    }
+    return hash.toString(16).padStart(16, '0');
+  }
+
+  /**
+   * 生成稳定的提交标识
+   * 同一地址在浏览器重启后仍得到相同标识，主进程据此做持久幂等
+   * @param {string} url 下载地址
+   * @returns {string} 提交标识
+   */
+  function buildSubmitId(url) {
+    var normalized = String(url || '').trim();
+    try {
+      var parsed = new URL(normalized);
+      parsed.hash = '';
+      normalized = parsed.toString();
+    } catch {
+      // 无法解析时直接使用原始文本
+    }
+    // 附带长度，进一步降低不同地址摘要碰撞的概率
+    return 'url:' + hashKey(normalized) + ':' + normalized.length;
+  }
+
+  /**
    * 判断地址是否可交给下载器
    * 页面内生成的 blob/data/filesystem 地址只存在于浏览器上下文，
    * 下载器无法访问，必须保留浏览器原生下载
@@ -146,7 +181,7 @@
         userAgent: userAgent,
         cookies: useCookies ? cookies : [],
         headers: extraHeaders,
-        submitId: crypto.randomUUID(),
+        submitId: buildSubmitId(target.url),
       };
     }
 
@@ -248,6 +283,7 @@
     parseExtraHeaders: parseExtraHeaders,
     defaultOptions: defaultOptions,
     isSubmittableUrl: isSubmittableUrl,
+    buildSubmitId: buildSubmitId,
     createHandoffService: createHandoffService,
   };
 })(globalThis);

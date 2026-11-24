@@ -16,6 +16,7 @@ import type { DownloadSubmitter } from './downloadSubmit';
 import { BridgeError } from './errors';
 import type { MdxpEngineStatus } from './mdxpTypes';
 import type { PairingService } from './pairingService';
+import type { SubmitReceiptStore } from './submitReceiptStore';
 import type { TrustedClientStore } from './tokenStore';
 import { DOWNLOAD_BRIDGE_PROTOCOL_VERSION } from './types';
 import type {
@@ -35,6 +36,8 @@ export interface DownloadBridgeServerOptions {
   pairing: PairingService;
   /** 下载提交器 */
   submitter: DownloadSubmitter;
+  /** 持久幂等回执存储 */
+  receipts?: SubmitReceiptStore;
   /** Optional local task controller */
   tasks?: BridgeTaskController;
   /** 候选端口 */
@@ -72,6 +75,7 @@ export class DownloadBridgeServer {
     this.submission = createBridgeSubmissionService({
       submitter: options.submitter,
       store: options.store,
+      receipts: options.receipts,
       now: options.now,
     });
   }

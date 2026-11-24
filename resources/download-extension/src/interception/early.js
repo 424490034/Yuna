@@ -108,6 +108,13 @@
     if (!current.token) {
       return null;
     }
+    // info 浏览器已处理过的地址直接放行，避免恢复会话后再次取消并重复提交
+    if (
+      typeof deps.isBrowserHandled === 'function' &&
+      (await deps.isBrowserHandled(details.url))
+    ) {
+      return null;
+    }
     var target = global.YunaTakeover.normalizeTarget({
       url: details.url,
       referrer: details.originUrl || details.documentUrl,

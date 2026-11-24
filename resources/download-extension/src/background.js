@@ -10,6 +10,7 @@
       api.runtime.getURL('shared/url-policy.js'),
       api.runtime.getURL('shared/media-policy.js'),
       api.runtime.getURL('shared/takeover.js'),
+      api.runtime.getURL('shared/download-ledger.js'),
       api.runtime.getURL('shared/takeover-probe.js'),
       api.runtime.getURL('shared/takeover-config.js'),
       api.runtime.getURL('shared/bridge-api.js'),
@@ -44,6 +45,7 @@
   var mediaDetectorFactory = globalThis.YunaMediaDetector;
   var takeoverPolicy = globalThis.YunaTakeover;
   var takeoverConfig = globalThis.YunaTakeoverConfig;
+  var ledgerFactory = globalThis.YunaDownloadLedger;
   var handoffFactory = globalThis.YunaInterceptionHandoff;
   var confirmationFactory = globalThis.YunaInterceptionConfirmation;
   var chromiumInterception = globalThis.YunaInterceptionChromium;
@@ -51,6 +53,8 @@
   var earlyInterception = globalThis.YunaInterceptionEarly;
   var MENU_ID = 'yuna-download-link';
   var badgeTimer = null;
+  // info 本轮服务工作线程启动时间：早于该时间的下载项视为浏览器重启恢复项，不重复接管
+  var bootTime = Date.now();
 
   /** 下载配置存储键（与 IDE relay 的 token/port 隔离） */
   var DOWNLOAD_CONFIG_KEY = 'download';
@@ -207,6 +211,9 @@
     return takeoverConfig.read(api, takeoverPolicy);
   }
 
+  // info 浏览器下载台账：跨重启记住已由浏览器处理的地址，避免恢复会话后重复接管
+  var downloadLedger = ledgerFactory.createLedger(api);
+
   var handoff = handoffFactory.createHandoffService({
     submitService: submitService,
     getTakeoverConfig: getTakeoverConfig,
@@ -216,6 +223,34 @@
   function fallbackToBrowser(url) {
     handoff.markFallback(url);
     return api.downloads.download({ url: url });
+  }
+
+  /** 浏览器自行下载完成时持久记账，恢复会话后不再重复接管 */
+  function watchBrowserDownloads() {
+    if (!api.downloads || !api.downloads.onChanged) {
+      return;
+    }
+    api.downloads.onChanged.addListener(function (delta) {
+      if (!delta || !delta.state || delta.state.current !== 'complete') {
+        return;
+      }
+      Promise.resolve(api.downloads.search({ id: delta.id }))
+        .then(function (items) {
+          var item = items && items[0];
+          if (!item) {
+            return;
+          }
+          // info 同时记录原始地址与最终地址，规避重定向后两侧键不一致
+          var finalUrl = takeoverPolicy.pickDownloadUrl(item);
+          if (finalUrl) {
+            void downloadLedger.mark(finalUrl);
+          }
+          if (item.url && item.url !== finalUrl) {
+            void downloadLedger.mark(item.url);
+          }
+        })
+        .catch(function () {});
+    });
   }
 
   var confirmation = confirmationFactory.createConfirmationService({
@@ -254,6 +289,7 @@
     getTakeoverConfig: getTakeoverConfig,
     readConfig: readConfig,
     isFirefox: detectBrowser() === 'firefox',
+    isBrowserHandled: downloadLedger.isMarked,
   });
   var isEarlyCancelled = earlyRuntime
     ? earlyRuntime.isEarlyCancelled
@@ -266,6 +302,9 @@
     confirmation: confirmation,
     getTakeoverConfig: getTakeoverConfig,
     readConfig: readConfig,
+    bootTime: bootTime,
+    isBrowserHandled: downloadLedger.isMarked,
+    setBadge: setBadge,
   });
   firefoxInterception.register({
     api: api,
@@ -276,7 +315,9 @@
     isEarlyCancelled: isEarlyCancelled,
     isHeld: chromiumRuntime ? chromiumRuntime.isHeld : null,
     isFallback: handoff.isFallback,
-    allowCompleted: Boolean(chromiumRuntime),
+    bootTime: bootTime,
+    isBrowserHandled: downloadLedger.isMarked,
+    setBadge: setBadge,
   });
 
   /** 处理扩展消息 */
@@ -555,5 +596,6 @@
     return true;
   });
 
+  watchBrowserDownloads();
   bootstrap();
 })();

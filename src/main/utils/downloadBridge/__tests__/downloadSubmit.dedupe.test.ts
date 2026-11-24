@@ -17,9 +17,10 @@ jest.mock('../../aria2/storage/Aria2HistoryStore', () => {
   return { getAria2HistoryStore: () => store };
 });
 
-jest.mock('../mediaDownload', () => ({
-  getSharedMediaDownloader: () => ({ start: jest.fn() }),
-}));
+jest.mock('../mediaDownload', () => {
+  const downloader = { start: jest.fn(), list: jest.fn() };
+  return { getSharedMediaDownloader: () => downloader };
+});
 
 /** 引擎添加入口替身 */
 const mockAddUri = (
@@ -31,6 +32,16 @@ const mockStore = getAria2HistoryStore() as unknown as {
   findTaskGidsByUri: jest.Mock;
 };
 
+/** 媒体下载器替身 */
+const mockMediaDownloader = (
+  jest.requireMock('../mediaDownload') as {
+    getSharedMediaDownloader: () => {
+      start: jest.Mock;
+      list: jest.Mock;
+    };
+  }
+).getSharedMediaDownloader();
+
 /** 公网解析结果 */
 const resolvePublic = async (): Promise<string[]> => ['93.184.216.34'];
 
@@ -39,6 +50,9 @@ describe('桥接提交地址去重', () => {
     mockAddUri.mockReset();
     mockStore.upsertTaskUris.mockReset();
     mockStore.findTaskGidsByUri.mockReset();
+    mockMediaDownloader.start.mockReset();
+    mockMediaDownloader.list.mockReset();
+    mockMediaDownloader.list.mockReturnValue([]);
   });
 
   // 已存在同一地址任务时复用且不再创建
@@ -73,5 +87,52 @@ describe('桥接提交地址去重', () => {
     expect(mockAddUri).toHaveBeenCalledTimes(1);
     expect(mockStore.upsertTaskUris).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ taskId: 'gid-new', duplicate: false });
+  });
+
+  // 媒体清单地址已存在时复用，重启后用持久任务表兜底
+  it('媒体地址已存在时返回既有任务且不重复下载', async () => {
+    mockMediaDownloader.list.mockReturnValue([
+      {
+        id: 'media-existing',
+        url: 'https://cdn.example.com/index.m3u8',
+        status: 'downloading',
+      },
+    ]);
+    const submitter = createAria2Submitter({
+      getDefaultDir: () => '/downloads',
+      resolveHost: resolvePublic,
+    });
+
+    const result = await submitter.submit({
+      url: 'https://cdn.example.com/index.m3u8',
+      media: { kind: 'hls' },
+    });
+
+    expect(result).toEqual({ taskId: 'media-existing', duplicate: true });
+    expect(mockMediaDownloader.start).not.toHaveBeenCalled();
+  });
+
+  // 媒体任务已被取消时不再复用
+  it('已取消的媒体任务不参与去重', async () => {
+    mockMediaDownloader.list.mockReturnValue([
+      {
+        id: 'media-cancelled',
+        url: 'https://cdn.example.com/index.m3u8',
+        status: 'cancelled',
+      },
+    ]);
+    mockMediaDownloader.start.mockResolvedValue({ id: 'media-new' });
+    const submitter = createAria2Submitter({
+      getDefaultDir: () => '/downloads',
+      resolveHost: resolvePublic,
+    });
+
+    const result = await submitter.submit({
+      url: 'https://cdn.example.com/index.m3u8',
+      media: { kind: 'hls' },
+    });
+
+    expect(mockMediaDownloader.start).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ taskId: 'media-new', duplicate: false });
   });
 });
