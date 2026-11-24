@@ -1,7 +1,14 @@
 import * as z from 'zod';
 // info 语义搜索知识库工具
 import { KnowledgeSearchService } from './KnowledgeSearchService';
+import type { KnowledgeSearchOutputItem } from './KnowledgeSearchService';
 import { EmbeddingService } from './EmbeddingService';
+import { knowledgeIndexStoreCache } from './KnowledgeIndexStoreCache';
+import {
+  knowledgeSearchQueryCache,
+  makeKnowledgeQueryCacheKey,
+} from './knowledgeQueryCache';
+import type { AIKnowledgeModel } from '../../../nodeServer/types/ai/knowledgeType';
 import type { AnyAgentTool, ToolModelOutput } from '../_shared/toolTypes';
 
 // info 搜索知识库参数类型
@@ -86,6 +93,34 @@ function knowledgeSearchModelOutput(output: unknown): ToolModelOutput {
   return { type: 'json', value: result };
 }
 
+// info 读取知识库当前索引版本，失败时降级为 0 不阻断搜索
+function resolveBaseIndexVersion(base: AIKnowledgeModel): number {
+  try {
+    return knowledgeIndexStoreCache.get(String(base.id)).getIndexVersion();
+  } catch {
+    return 0;
+  }
+}
+
+// info 组合目标知识库的索引版本与配置签名，作为缓存失效依据
+function makeBaseIndexSignature(base: AIKnowledgeModel): string {
+  return [
+    base.id,
+    resolveBaseIndexVersion(base),
+    base.updateTime ?? 0,
+    base.searchMode ?? '',
+    base.threshold ?? '',
+    base.hybridAlpha ?? '',
+    base.embeddingModelId ?? '',
+    base.rerankModelId ?? '',
+  ].join(':');
+}
+
+// info 复制搜索结果，避免调用方修改污染缓存
+function cloneSearchResults(results: KnowledgeSearchOutputItem[]): KnowledgeSearchOutputItem[] {
+  return results.map((result) => ({ ...result }));
+}
+
 // info 语义搜索知识库工具
 export const searchKnowledge: AnyAgentTool<SearchKnowledgeParams> = {
   name: 'searchKnowledge',
@@ -122,8 +157,24 @@ export const searchKnowledge: AnyAgentTool<SearchKnowledgeParams> = {
         return { query, results: [] };
       }
 
+      // info 查询结果缓存键：query + 各目标库索引版本/配置，命中则跳过向量化与检索
+      const indexSignature = bases.map((base) => makeBaseIndexSignature(base)).join('|');
+      const cacheKey = makeKnowledgeQueryCacheKey({
+        query,
+        topK,
+        knowledgeBaseName,
+        indexSignature,
+      });
+      const cached = knowledgeSearchQueryCache.get(cacheKey);
+      if (cached) {
+        return {
+          query: cached.query,
+          results: cloneSearchResults(cached.results as KnowledgeSearchOutputItem[]),
+        };
+      }
+
       // info 跨知识库搜索
-      const allResults: unknown[] = [];
+      const allResults: KnowledgeSearchOutputItem[] = [];
 
       for (const base of bases) {
         // info 如果知识库配置了向量搜索模式，尝试生成查询向量
@@ -136,6 +187,7 @@ export const searchKnowledge: AnyAgentTool<SearchKnowledgeParams> = {
             (await EmbeddingService.generateEmbedding(
               base.embeddingModelId,
               query,
+              { indexVersion: resolveBaseIndexVersion(base) },
             )) ?? undefined;
         }
 
@@ -148,13 +200,16 @@ export const searchKnowledge: AnyAgentTool<SearchKnowledgeParams> = {
         allResults.push(...results);
       }
 
-      // info 按 score 降序排列，截断 topK
+      // info 按 score 降序排列，同分按 chunkId 稳定，截断 topK
       const sorted = allResults
-        .sort(
-          (a, b) =>
-            (b as { score: number }).score - (a as { score: number }).score,
-        )
+        .sort((a, b) => b.score - a.score || a.chunkId.localeCompare(b.chunkId))
         .slice(0, topK);
+
+      // info 仅缓存成功结果；失败不写缓存，下次查询仍会重试
+      knowledgeSearchQueryCache.set(cacheKey, {
+        query,
+        results: cloneSearchResults(sorted),
+      });
 
       // info D5: 返回结构化对象（不再 JSON.stringify）
       return { query, results: sorted };

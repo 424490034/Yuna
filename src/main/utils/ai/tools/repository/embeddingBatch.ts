@@ -93,3 +93,239 @@ export async function runWithConcurrency<T>(
 
   await Promise.all(workers);
 }
+
+// info 重试策略：次数、基础退避、退避上限与抖动比例
+export interface RetryPolicy {
+  maxAttempts: number;
+  baseDelayMs: number;
+  maxDelayMs: number;
+  jitterRatio: number;
+}
+
+// info 重试执行选项
+export interface RetryRunOptions {
+  policy?: Partial<RetryPolicy>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
+
+// info 默认嵌入重试策略：最多 3 次，250ms 起退避，抖动 ±30%
+export const DEFAULT_EMBEDDING_RETRY_POLICY: RetryPolicy = {
+  maxAttempts: 3,
+  baseDelayMs: 250,
+  maxDelayMs: 2000,
+  jitterRatio: 0.3,
+};
+
+// info 收敛重试配置，防御非法值导致死循环或负延迟
+export function resolveRetryPolicy(overrides?: Partial<RetryPolicy>): RetryPolicy {
+  const maxAttempts = Math.max(
+    1,
+    Math.floor(overrides?.maxAttempts ?? DEFAULT_EMBEDDING_RETRY_POLICY.maxAttempts),
+  );
+  const baseDelayMs = Math.max(
+    0,
+    Math.floor(overrides?.baseDelayMs ?? DEFAULT_EMBEDDING_RETRY_POLICY.baseDelayMs),
+  );
+  const maxDelayMs = Math.max(
+    baseDelayMs,
+    Math.floor(overrides?.maxDelayMs ?? DEFAULT_EMBEDDING_RETRY_POLICY.maxDelayMs),
+  );
+  const jitterRatio = Math.min(
+    1,
+    Math.max(0, overrides?.jitterRatio ?? DEFAULT_EMBEDDING_RETRY_POLICY.jitterRatio),
+  );
+  return { maxAttempts, baseDelayMs, maxDelayMs, jitterRatio };
+}
+
+// info 计算第 attempt 次失败后的退避时长：指数增长、上限截断、按比例抖动
+export function computeRetryDelayMs(
+  attempt: number,
+  policy: RetryPolicy,
+  random: () => number = Math.random,
+): number {
+  // info 尝试序号至少为 1
+  const normalizedAttempt = Math.max(1, Math.floor(attempt));
+  const rawDelay = Math.min(
+    policy.maxDelayMs,
+    policy.baseDelayMs * 2 ** (normalizedAttempt - 1),
+  );
+  if (rawDelay <= 0) {
+    return 0;
+  }
+
+  // info 抖动系数落在 [1 - ratio, 1 + ratio]
+  const jitterRatio = Math.min(1, Math.max(0, policy.jitterRatio));
+  const randomValue = Math.min(1, Math.max(0, random()));
+  const factor = 1 - jitterRatio + randomValue * 2 * jitterRatio;
+  return Math.max(0, Math.min(policy.maxDelayMs, Math.round(rawDelay * factor)));
+}
+
+// info 构造取消错误，统一 name 便于上层识别并停止重试
+function createAbortError(): Error {
+  const error = new Error('操作已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
+// info 判断错误是否为取消
+export function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+// info 构造超时错误
+function createTimeoutError(timeoutMs: number): Error {
+  return new Error(`重试操作超时（${timeoutMs}ms）`);
+}
+
+// info 已取消信号直接拒绝，避免发起无意义请求
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+}
+
+// info 允许进程退出，不因休眠/超时定时器挂起
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  const candidate = timer as unknown as { unref?: () => void };
+  candidate.unref?.();
+}
+
+// info 默认休眠实现
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    unrefTimer(timer);
+  });
+}
+
+// info 可被取消的休眠：取消时立即退出等待
+async function sleepWithAbort(
+  ms: number,
+  signal: AbortSignal | undefined,
+  sleepImpl: (ms: number) => Promise<void>,
+): Promise<void> {
+  if (ms <= 0) {
+    return;
+  }
+  if (!signal) {
+    await sleepImpl(ms);
+    return;
+  }
+  if (signal.aborted) {
+    throw createAbortError();
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      reject(createAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleepImpl(ms).then(
+      () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+// info 执行单次尝试：支持外部取消与单次超时，任一触发即结束等待
+async function runAttempt<T>(
+  task: (attempt: number, signal: AbortSignal) => Promise<T>,
+  attempt: number,
+  options: RetryRunOptions,
+): Promise<T> {
+  throwIfAborted(options.signal);
+
+  const attemptController = new AbortController();
+  const externalSignal = options.signal;
+  const linkAbort = (): void => attemptController.abort();
+  externalSignal?.addEventListener('abort', linkAbort, { once: true });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let detachAbort: (() => void) | undefined;
+
+  try {
+    const contestants: Array<Promise<T>> = [task(attempt, attemptController.signal)];
+
+    const timeoutMs = options.timeoutMs ?? 0;
+    if (timeoutMs > 0) {
+      contestants.push(
+        new Promise<T>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            attemptController.abort();
+            reject(createTimeoutError(timeoutMs));
+          }, timeoutMs);
+          unrefTimer(timer);
+        }),
+      );
+    }
+
+    if (externalSignal) {
+      contestants.push(
+        new Promise<T>((_resolve, reject) => {
+          if (externalSignal.aborted) {
+            reject(createAbortError());
+            return;
+          }
+          const onAbort = (): void => reject(createAbortError());
+          externalSignal.addEventListener('abort', onAbort, { once: true });
+          detachAbort = () => externalSignal.removeEventListener('abort', onAbort);
+        }),
+      );
+    }
+
+    return await Promise.race(contestants);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    detachAbort?.();
+    externalSignal?.removeEventListener('abort', linkAbort);
+  }
+}
+
+// info 带重试执行：指数退避 + 抖动 + 上限，取消/超时立即退出
+export async function runWithRetry<T>(
+  task: (attempt: number, signal: AbortSignal) => Promise<T>,
+  options: RetryRunOptions = {},
+): Promise<T> {
+  const policy = resolveRetryPolicy(options.policy);
+  const random = options.random ?? Math.random;
+  const sleepImpl = options.sleep ?? defaultSleep;
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
+    throwIfAborted(options.signal);
+    try {
+      return await runAttempt(task, attempt, options);
+    } catch (error) {
+      lastError = error;
+      // info 外部取消不重试；单次超时按普通失败处理
+      if (options.signal?.aborted) {
+        throw isAbortError(error) ? error : createAbortError();
+      }
+      if (attempt >= policy.maxAttempts) {
+        throw error;
+      }
+      const delay = computeRetryDelayMs(attempt, policy, random);
+      await sleepWithAbort(delay, options.signal, sleepImpl);
+    }
+  }
+
+  throw lastError ?? new Error('重试失败');
+}

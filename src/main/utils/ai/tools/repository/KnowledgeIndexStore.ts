@@ -56,6 +56,8 @@ export class KnowledgeIndexStore {
   private db: Database.Database | null = null;
   private readonly baseId: string;
   private searchDriver: VectorSearchDriver | null = null;
+  // info 索引版本：写入/删除后递增，供查询结果缓存按版本失效
+  private indexVersion = 0;
 
   constructor(baseId: string) {
     this.baseId = baseId;
@@ -88,6 +90,16 @@ export class KnowledgeIndexStore {
       aiLogger.warn('[KnowledgeIndexStore] 已回退到 JsCosineDriver（JS 余弦相似度）');
     }
     this.searchDriver = driver;
+  }
+
+  // info 当前索引版本：任何索引写入/删除都会推进
+  getIndexVersion(): number {
+    return this.indexVersion;
+  }
+
+  // info 推进索引版本，使按版本缓存的查询结果失效
+  private bumpIndexVersion(): void {
+    this.indexVersion += 1;
   }
 
   // info 获取索引存储目录
@@ -205,6 +217,9 @@ export class KnowledgeIndexStore {
         await new Promise<void>((resolve) => setImmediate(() => resolve()));
       }
     }
+
+    // info 索引内容已变化，推进版本使查询缓存失效
+    this.bumpIndexVersion();
   }
 
   // info 获取数据库实例（含空安全守卫）
@@ -336,6 +351,9 @@ export class KnowledgeIndexStore {
       }
     });
     transaction();
+
+    // info 材料索引已原子替换，推进版本使查询缓存失效
+    this.bumpIndexVersion();
   }
 
   // info 搜索入口：支持 bm25 / vector / hybrid 三种模式
@@ -390,7 +408,7 @@ export class KnowledgeIndexStore {
         JOIN search_unit su ON su.unit_id = st.target_id
         WHERE search_text_fts MATCH ?
         ${input.materialId ? 'AND su.material_id = ?' : ''}
-        ORDER BY score
+        ORDER BY score ASC, su.unit_id ASC
         LIMIT ?
       `;
       const params = input.materialId
@@ -450,7 +468,9 @@ export class KnowledgeIndexStore {
       return { unitId: r.unit_id, body: r.body, score };
     });
 
-    return scoredResults.sort((a, b) => b.score - a.score).slice(0, input.topK);
+    return scoredResults
+      .sort((a, b) => b.score - a.score || a.unitId.localeCompare(b.unitId))
+      .slice(0, input.topK);
   }
 
   // info 向量搜索（使用 VectorSearchDriver）
@@ -526,7 +546,9 @@ export class KnowledgeIndexStore {
       });
     }
 
-    return merged.sort((a, b) => b.score - a.score).slice(0, input.topK);
+    return merged
+      .sort((a, b) => b.score - a.score || a.unitId.localeCompare(b.unitId))
+      .slice(0, input.topK);
   }
 
   // info 索引一致性对账：检出「有分块无正文行」「有正文行无向量」「正文行指向已删除分块」三类静默失效
@@ -602,7 +624,12 @@ export class KnowledgeIndexStore {
            AND target_id NOT IN (SELECT unit_id FROM search_unit)`,
       )
       .run(KNOWLEDGE_SEARCH_TEXT_UNIT_TARGET_TYPE);
-    return Number(result.changes ?? 0);
+    const removed = Number(result.changes ?? 0);
+    // info 有实际删除时才推进版本
+    if (removed > 0) {
+      this.bumpIndexVersion();
+    }
+    return removed;
   }
 
   // info 列出索引中已有的材料 ID（material_id 即知识项 ID）
@@ -686,6 +713,11 @@ export class KnowledgeIndexStore {
       aiLogger.warn(
         `[KnowledgeIndexStore] 清理孤儿内容超过预算: ${contentElapsed}ms（${orphanContent.length} 条）`,
       );
+    }
+
+    // info 清理到垃圾时推进版本，避免查询缓存继续命中旧结果
+    if (removedContent > 0 || removedEmbedding > 0) {
+      this.bumpIndexVersion();
     }
 
     return { removedContent, removedEmbedding };
