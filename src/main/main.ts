@@ -35,7 +35,7 @@ import {
   disposeBrowserRelayAutoConnect,
   scheduleBrowserRelayAutoConnect,
 } from './utils/aiRuntime/ide/browser/browserRelayBoot';
-import { bootstrapLanguageSupport } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
+import { bootstrapLanguageSupportAt } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
 import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
 // info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
 // info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
@@ -190,8 +190,12 @@ import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
 import {
   createStartupCoordinator,
   resolveStartupDeferralMode,
+  type StartupCoordinator,
+  type StartupRetryPolicy,
   type StartupTask,
+  type StartupTaskState,
 } from './utils/startup/startupCoordinator';
+import { createStartupIdleGate } from './utils/startup/startupIdle';
 import { waitForWindowVisible } from './utils/startup/windowVisibleGate';
 
 (process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
@@ -349,20 +353,7 @@ app.on('will-quit', () => {
   })();
 });
 
-// info 统一守护进程：应用就绪后确认可用（按需拉起），失败不阻塞窗口创建
-app.whenReady().then(() => {
-  void (async () => {
-    try {
-      const { startUnifiedDaemonForApp } = await import(
-        './utils/aiRuntime/ide/services/daemon/unified/appRuntime'
-      );
-      await startUnifiedDaemonForApp();
-      log.info('[daemon] 统一守护进程已就绪');
-    } catch (daemonErr) {
-      log.warn(`[daemon] 统一守护进程启动失败: ${daemonErr}`);
-    }
-  })();
-});
+// info 统一守护进程改由启动编排器在首帧后延后拉起（失败可重试，关闭时取消）
 
 // info Filee 子进程收割：退出前终止 watch 常驻与运行中转换进程，防孤儿进程
 app.on('will-quit', () => {
@@ -407,31 +398,16 @@ if (!gotTheLock) {
   // 创建主窗口
   app.on('ready', async () => {
     processErrorListen();
-    // info 网络优化预热（非阻塞），提前缓存 Google 204 探测结果，避免 Gateway 启动时等待 2 秒超时
-    void warmupNetworkOptimization();
-    // info 分词表启动预热（非阻塞）：空闲期按默认模型加载本地词表，避免首轮流次 tokenize 承担词表读盘解析成本
-    void import('./utils/aiRuntime/ide/chat/ideChatService').then((m) =>
-      m.warmupIdeChatTokenizer(),
-    );
+    // info 网络优化、分词表、语言支持、DAP/ACP 预热等非首屏能力改由启动编排器首帧后延后执行
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
     installGoogleLoginWebviewPolicy();
-    // info 语言支持：启动时读总开关，关闭则零开销（不解析配置、不起任何语言服务器）
-    void bootstrapLanguageSupport();
     // info LSP 诊断推送：语言服务器 publishDiagnostics 实时广播到全部窗口（渲染层落 markers）
     attachLspDiagnosticsPush();
-    // info DAP 状态事件推送：调试会话状态变更广播到全部窗口（渲染层 debugStateStore 消费；非阻塞）
-    void import('./utils/aiRuntime/ide/dap/dapEventPublisher').then((m) =>
-      m.startDapEventPublisher(),
-    );
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
     getEdgeIpcBridge();
-    // info 编码 CLI ACP：广播注入 + 孤儿 CLI 进程收割（非阻塞，失败不拦截启动）
-    void import('./utils/nodeServer/server/ai/codeCliAcp').then((m) =>
-      m.initCodeCliAcp(),
-    );
     // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
     getEdgeViewRegistry().initialize();
@@ -459,6 +435,9 @@ if (!gotTheLock) {
 export const RESOURCES_PATH = resolveAssetsRoot();
 
 let mainWindow: BrowserWindow | null = null;
+
+// info 活跃启动编排器：应用关闭时统一取消尚未执行的延后任务
+const activeStartupCoordinators: StartupCoordinator[] = [];
 
 // info 后端服务是否已就绪（主进程内部状态）
 // info 渲染进程通过 invoke 查询此状态，规避 backend:ready 推送早于渲染进程注册监听而丢失的竞态
@@ -713,6 +692,135 @@ const initializeBinaryManager = async (): Promise<void> => {
   }
 };
 
+/** 延后任务统一重试策略：最多两次，间隔 800ms */
+const DEFERRED_TASK_RETRY: StartupRetryPolicy = {
+  maxAttempts: 2,
+  delayMs: 800,
+};
+
+/** 统一守护进程启动（失败抛出，交由编排器重试） */
+const startUnifiedDaemonTask = async (): Promise<void> => {
+  const { startUnifiedDaemonForApp } = await import(
+    './utils/aiRuntime/ide/services/daemon/unified/appRuntime'
+  );
+  await startUnifiedDaemonForApp();
+  log.info('[daemon] 统一守护进程已就绪');
+};
+
+/** 网络优化预热（内部容错，失败不影响后续任务） */
+const warmupNetworkTask = async (): Promise<void> => {
+  await warmupNetworkOptimization();
+};
+
+/** 分词表预热（动态加载重型聊天模块，避免阻塞首帧） */
+const warmupChatTokenizerTask = async (): Promise<void> => {
+  const { warmupIdeChatTokenizer } = await import(
+    './utils/aiRuntime/ide/chat/ideChatService'
+  );
+  warmupIdeChatTokenizer();
+};
+
+/** 语言支持启动加载（失败抛出，交由编排器重试） */
+const loadLanguageSupportTask = async (): Promise<void> => {
+  await bootstrapLanguageSupportAt(app.getPath('userData'));
+};
+
+/** DAP 状态事件推送接线 */
+const startDapEventPublisherTask = async (): Promise<void> => {
+  const { startDapEventPublisher } = await import(
+    './utils/aiRuntime/ide/dap/dapEventPublisher'
+  );
+  startDapEventPublisher();
+};
+
+/** 编码 CLI ACP 广播与孤儿进程收割 */
+const initCodeCliAcpTask = async (): Promise<void> => {
+  const { initCodeCliAcp } = await import(
+    './utils/nodeServer/server/ai/codeCliAcp'
+  );
+  await initCodeCliAcp();
+};
+
+/** 桌面快捷方式托盘扫描（内部去重与进度上报） */
+const scanDesktopLnkTrayTask = async (): Promise<void> => {
+  await DesktopTrayLnk.init();
+};
+
+/** Gateway 自动启动（技能部署 + 插件安装 + Gateway 拉起） */
+const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
+  // info 延后执行时窗口可能已关闭，仅向存活窗口回传 Gateway 错误
+  const target = win && !win.isDestroyed() ? win : null;
+  await deploySkillsAndStartGateway(target);
+};
+
+/**
+ * 构建主进程通用延后任务：daemon/Gateway/LSP/依赖扫描与预热统一在首帧后执行。
+ * 顺序保证网络预热先于 Gateway、二进制依赖扫描先于 Gateway。
+ */
+const createSharedDeferredTasks = (
+  win: BrowserWindow | null,
+): StartupTask[] => [
+  { name: 'warmup-network', phase: 'deferred', run: warmupNetworkTask },
+  {
+    name: 'warmup-chat-tokenizer',
+    phase: 'deferred',
+    run: warmupChatTokenizerTask,
+  },
+  {
+    name: 'init-language-support',
+    phase: 'deferred',
+    run: loadLanguageSupportTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
+  {
+    name: 'start-dap-event-publisher',
+    phase: 'deferred',
+    run: startDapEventPublisherTask,
+  },
+  { name: 'init-code-cli-acp', phase: 'deferred', run: initCodeCliAcpTask },
+  {
+    name: 'init-binary-manager',
+    phase: 'deferred',
+    run: initializeBinaryManager,
+    retry: DEFERRED_TASK_RETRY,
+  },
+  {
+    name: 'start-unified-daemon',
+    phase: 'deferred',
+    run: startUnifiedDaemonTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
+  { name: 'start-gateway', phase: 'deferred', run: () => startGatewayTask(win) },
+  {
+    name: 'scan-desktop-lnk-tray',
+    phase: 'deferred',
+    run: scanDesktopLnkTrayTask,
+    retry: DEFERRED_TASK_RETRY,
+  },
+];
+
+/** 启动任务状态变更日志：延迟项可在日志中观测，不会变成孤儿 */
+const logStartupTaskStatus = (state: StartupTaskState): void => {
+  if (state.status === 'running') {
+    log.info(`[startup] 任务开始: ${state.name}（第 ${state.attempts} 次）`);
+    return;
+  }
+  if (state.status === 'succeeded') {
+    log.info(`[startup] 任务完成: ${state.name}（尝试 ${state.attempts} 次）`);
+    return;
+  }
+  if (state.status === 'failed') {
+    log.warn(
+      `[startup] 任务失败: ${state.name}（尝试 ${state.attempts} 次）`,
+      state.error,
+    );
+    return;
+  }
+  if (state.status === 'skipped') {
+    log.info(`[startup] 任务已跳过: ${state.name}`);
+  }
+};
+
 const createWindow = async () => {
   if (isDebug) {
     try {
@@ -857,9 +965,6 @@ const createWindow = async () => {
 
     // info 清理7天前日志文件
     cleanExpiredLogs();
-
-    // info 预安装技能部署 + Gateway 自动启动（技能部署必须在 Gateway 启动前完成）
-    deploySkillsAndStartGateway(mainWindow);
   });
 
   // info 确保 yuna-ai 全局工作区目录，并把无法归属抽屉的历史会话归集到 legacy
@@ -920,14 +1025,6 @@ const createWindow = async () => {
       run: () => registerIpcRendererEvent(win),
     },
     {
-      name: 'init-desktop-tray-lnk',
-      phase: 'critical',
-      // info 保持旧行为：桌面托盘链接初始化不阻塞关键链路（内部自带 Promise 去重）
-      run: () => {
-        void DesktopTrayLnk.init();
-      },
-    },
-    {
       name: 'connect-database',
       phase: 'critical',
       run: () => KnexDatabase.connect(),
@@ -974,11 +1071,8 @@ const createWindow = async () => {
       phase: 'deferred',
       run: initializeKnowledgeSearchService,
     },
-    {
-      name: 'init-binary-manager',
-      phase: 'deferred',
-      run: initializeBinaryManager,
-    },
+    // info daemon/Gateway/LSP/依赖扫描与预热统一延后到首帧后执行
+    ...createSharedDeferredTasks(win),
   ];
 
   const startup = createStartupCoordinator({
@@ -986,11 +1080,13 @@ const createWindow = async () => {
     mode: resolveStartupDeferralMode(process.env),
     onReady: announceBackendReady,
     onTaskError: (task, error) => {
-      log.warn(`[startup] 延后任务 ${task.name} 执行失败:`, error);
+      log.warn(`[startup] 延后任务 ${task.name} 最终失败:`, error);
     },
-    // info 延后任务必须等窗口先显示，避免后台恢复抢占首帧
-    deferredStartGate: waitForWindowVisible(win),
+    onTaskStatusChange: logStartupTaskStatus,
+    // info 延后任务必须等窗口显示并越过首帧空闲期，避免后台恢复抢占首帧与首轮输入
+    deferredStartGate: createStartupIdleGate(waitForWindowVisible(win)),
   });
+  activeStartupCoordinators.push(startup);
 
   // info 关键链路就绪后立即放行渲染层；后台恢复在函数末尾统一启动
   await startup.runCritical();
@@ -1022,6 +1118,13 @@ const createWindow = async () => {
   registerWindowCloseBehavior(mainWindow as BrowserWindow);
 
   mainWindow.on('closed', () => {
+    // info 关闭窗口时取消尚未执行的延后任务，避免孤儿后台工作
+    startup.cancel();
+    /** 编排器在活跃列表中的下标 */
+    const coordinatorIndex = activeStartupCoordinators.indexOf(startup);
+    if (coordinatorIndex >= 0) {
+      activeStartupCoordinators.splice(coordinatorIndex, 1);
+    }
     // info 清除指定缓存数据
     FormatControlModel.clearFormatControl();
     if (closeExpress) closeExpress();
@@ -1136,18 +1239,6 @@ const createIdeDebugSession = async () => {
       run: syncDownloadCliEndpoint,
     },
     {
-      name: 'init-binary-manager',
-      phase: 'critical',
-      // info IDE 内 AI 工具依赖二进制管理服务，必须在 Gateway 之前就绪
-      run: initializeBinaryManager,
-    },
-    {
-      name: 'start-gateway',
-      phase: 'critical',
-      // info IDE 专属会话保留 AI 能力：Gateway 就绪后再放行，避免首轮对话撞上未启动服务
-      run: () => deploySkillsAndStartGateway(null),
-    },
-    {
       name: 'start-download-bridge',
       phase: 'deferred',
       run: startDownloadBridgeSafely,
@@ -1162,6 +1253,8 @@ const createIdeDebugSession = async () => {
       phase: 'deferred',
       run: initGoalFrameworkOnBoot,
     },
+    // info daemon/Gateway/LSP/依赖扫描与预热统一延后到首帧后执行
+    ...createSharedDeferredTasks(null),
   ];
 
   const startup = createStartupCoordinator({
@@ -1169,11 +1262,13 @@ const createIdeDebugSession = async () => {
     mode: resolveStartupDeferralMode(process.env),
     onReady: announceBackendReady,
     onTaskError: (task, error) => {
-      log.warn(`[startup] IDE 延后任务 ${task.name} 执行失败:`, error);
+      log.warn(`[startup] IDE 延后任务 ${task.name} 最终失败:`, error);
     },
-    // info 延后服务等窗口可见后再启动，避免后台恢复抢占首帧
-    deferredStartGate: waitForWindowVisible(ideWin),
+    onTaskStatusChange: logStartupTaskStatus,
+    // info 延后服务等窗口显示并越过首帧空闲期后再启动，避免后台恢复抢占首帧
+    deferredStartGate: createStartupIdleGate(waitForWindowVisible(ideWin)),
   });
+  activeStartupCoordinators.push(startup);
 
   // info 关键链路就绪后立即放行 IDE 渲染层；后台恢复在末尾统一启动
   await startup.runCritical();
@@ -1192,6 +1287,13 @@ const createIdeDebugSession = async () => {
 
   // IDE 窗口关闭时释放 Express 端口（IDE 菜单"退出"仅关 IDE 窗口时由 yunaQuitState 标记避免整应用退出）
   ideWin.on('closed', () => {
+    // info 关闭窗口时取消尚未执行的延后任务，避免孤儿后台工作
+    startup.cancel();
+    /** 编排器在活跃列表中的下标 */
+    const coordinatorIndex = activeStartupCoordinators.indexOf(startup);
+    if (coordinatorIndex >= 0) {
+      activeStartupCoordinators.splice(coordinatorIndex, 1);
+    }
     if (closeExpress) closeExpress();
     // info IDE 专属会话关闭后同步清理 endpoint
     clearDownloadCliEndpointFile(app.getPath('userData'));
@@ -1219,6 +1321,17 @@ function runShutdownCleanupOnce(): Promise<void> {
   if (!shutdownCleanupPromise) {
     shutdownCleanupPromise = (async () => {
       try {
+    // info 退出前取消全部启动编排器，阻止未执行的延后任务在关机过程中启动
+    if (activeStartupCoordinators.length > 0) {
+      log.info(
+        `[shutdown] 取消 ${activeStartupCoordinators.length} 个启动编排器的延后任务`,
+      );
+      for (const coordinator of activeStartupCoordinators) {
+        coordinator.cancel();
+      }
+      activeStartupCoordinators.length = 0;
+    }
+
     // info IDE 会话快照防抖落盘兜底（退出前强制刷盘，防挂起窗口丢失最近变更）
     try {
       const { flushIdeChatStore } = await import(
