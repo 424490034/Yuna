@@ -211,4 +211,61 @@ describe('TraceSpanStore', () => {
     expect(store.getTraceIdsByTopic('topic-1')).toEqual([]);
     expect(store.getTraceMeta('ta')).toBeUndefined();
   });
+
+  // info 分页遍历完整 trace 且不重复
+  it('getSpanPage 分页遍历完整 trace 且不重复', () => {
+    const ids = ['s1', 's2', 's3', 's4', 's5'];
+    for (const id of ids) store.setSpan(createTestSpan({ id, traceId: 't1' }));
+
+    const collected: string[] = [];
+    let cursor: number | undefined;
+    let hasMore = true;
+    while (hasMore) {
+      const page = store.getSpanPage({ traceId: 't1', limit: 2, cursor });
+      collected.push(...page.spans.map((span) => span.id));
+      hasMore = page.hasMore;
+      cursor = page.nextCursor ?? undefined;
+    }
+
+    expect(collected).toEqual(ids);
+    expect(new Set(collected).size).toBe(ids.length);
+  });
+
+  // info 游标在追加新 span 后保持稳定
+  it('getSpanPage 游标在追加后保持稳定', () => {
+    store.setSpan(createTestSpan({ id: 'a', traceId: 't1' }));
+    store.setSpan(createTestSpan({ id: 'b', traceId: 't1' }));
+    const first = store.getSpanPage({ traceId: 't1', limit: 1 });
+    expect(first.spans.map((span) => span.id)).toEqual(['a']);
+
+    store.setSpan(createTestSpan({ id: 'c', traceId: 't1' }));
+    const second = store.getSpanPage({ traceId: 't1', limit: 1, cursor: first.nextCursor ?? undefined });
+    expect(second.spans.map((span) => span.id)).toEqual(['b']);
+
+    const third = store.getSpanPage({ traceId: 't1', limit: 1, cursor: second.nextCursor ?? undefined });
+    expect(third.spans.map((span) => span.id)).toEqual(['c']);
+    expect(third.hasMore).toBe(false);
+  });
+
+  // info 更新已有 span 不重复返回，已删除 span 自动跳过
+  it('getSpanPage 更新不重复且跳过已删除 span', () => {
+    store.setSpan(createTestSpan({ id: 'a', traceId: 't1', name: 'old-a' }));
+    store.setSpan(createTestSpan({ id: 'b', traceId: 't1' }));
+    const first = store.getSpanPage({ traceId: 't1', limit: 1 });
+    expect(first.spans[0].name).toBe('old-a');
+
+    store.setSpan(createTestSpan({ id: 'a', traceId: 't1', name: 'new-a' }));
+    store.deleteSpan('a');
+    store.setSpan(createTestSpan({ id: 'c', traceId: 't1' }));
+
+    const rest = store.getSpanPage({ traceId: 't1', limit: 10, cursor: first.nextCursor ?? undefined });
+    expect(rest.spans.map((span) => span.id)).toEqual(['b', 'c']);
+  });
+
+  // info 旧查询入口与分页首屏结果一致
+  it('getSpans 旧入口与分页首屏结果一致', () => {
+    for (const id of ['s1', 's2', 's3']) store.setSpan(createTestSpan({ id, traceId: 't1' }));
+    const page = store.getSpanPage({ traceId: 't1', limit: 2 });
+    expect(store.getSpans({ traceId: 't1', limit: 2 })).toEqual(page.spans);
+  });
 });

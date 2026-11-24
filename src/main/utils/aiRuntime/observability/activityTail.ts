@@ -1,9 +1,9 @@
 /**
  * activityTail — 增量 tail 读取（IO，字节偏移 + 半行缓冲）
  * 对持续追加的 transcript 文件按字节偏移增量读取：首次只取尾部 INITIAL_TAIL_BYTES，
- * 之后仅读新增字节；文件被轮转/截断（路径变化、size < offset、size 不变而 mtime 变化）
+ * 之后仅读新增字节；文件被轮转/截断（标识变化、size 小于水位、size 不变而 mtime 变化）
  * 时重置状态并丢弃首行残片。半行以字节缓冲保留到下次读取，避免多字节字符被切断；
- * 单次读取行数上限 MAX_LINES_PER_SYNC，未消费部分不回退偏移（下轮继续消费，不丢数据）；
+ * 单次读取行数上限 min(maxLines, MAX_LINES_PER_SYNC)，未消费部分不回退偏移（下轮继续消费，不丢数据）；
  * 行窗口只保留最近 maxLines 行（活动面板语义）。
  */
 
@@ -20,15 +20,18 @@ export const DEFAULT_MAX_LINES = 256;
 
 /** 单文件读取状态 */
 interface TranscriptTailState {
-  path: string;
-  /** 已消费到的字节偏移 */
+  /** 待消费区间起始字节（pending 即从此处开始） */
   offset: number;
   /** 上次读取时的 mtime（毫秒） */
   mtimeMs: number;
+  /** 文件标识（dev:ino），用于轮转检测 */
+  identity?: string;
   /** 半行字节缓冲（保留跨块的多字节字符） */
   pending: Buffer;
   /** 最近行窗口 */
   window: string[];
+  /** 首轮从文件中段开始，需丢弃首行残片 */
+  discardLeadingPartial: boolean;
 }
 
 /** 读取结果 */
@@ -45,6 +48,8 @@ export interface TailReadResult {
 export interface TailFileStat {
   size: number;
   mtimeMs: number;
+  /** 文件标识（可选，用于轮转判定） */
+  identity?: string;
 }
 
 /**
@@ -65,12 +70,16 @@ export class IncrementalJsonlTail {
     let stat: TailFileStat;
     try {
       const raw = await fs.stat(filePath);
-      stat = { size: raw.size, mtimeMs: raw.mtimeMs };
+      stat = {
+        size: raw.size,
+        mtimeMs: raw.mtimeMs,
+        identity: `${raw.dev}:${raw.ino}:${raw.birthtimeMs}`,
+      };
     } catch {
       return { lines: [], reset: false, added: 0 };
     }
     return this.readWindowWithStat(filePath, stat, (start, end) =>
-      fs.readFile(filePath).then((buf) => buf.subarray(start, end)),
+      readRange(filePath, start, end),
     );
   }
 
@@ -85,34 +94,31 @@ export class IncrementalJsonlTail {
   ): Promise<TailReadResult> {
     let state = this.states.get(filePath);
     let reset = false;
-    if (
-      !state ||
-      state.path !== filePath ||
-      stat.size < state.offset ||
-      (stat.size === state.offset && stat.mtimeMs !== state.mtimeMs)
-    ) {
+    if (!state || this.shouldReset(state, stat)) {
       // info 首次读取或文件被轮转/截断：回到尾部窗口并清空缓冲
-      reset = state !== undefined;
+      const start = Math.max(0, stat.size - this.initialTailBytes);
       state = {
-        path: filePath,
-        offset: Math.max(0, stat.size - this.initialTailBytes),
+        offset: start,
         mtimeMs: 0,
+        identity: stat.identity,
         pending: Buffer.alloc(0),
         window: [],
+        discardLeadingPartial: start > 0,
       };
       this.states.set(filePath, state);
       reset = true;
     }
-    if (stat.size === state.offset && stat.mtimeMs === state.mtimeMs) {
-      return { lines: [...state.window], reset: false, added: 0 };
+    const watermark = state.offset + state.pending.length;
+    if (stat.size === watermark && stat.mtimeMs === state.mtimeMs) {
+      return { lines: [...state.window], reset, added: 0 };
     }
     let chunk: Buffer;
     try {
-      chunk = await reader(state.offset, stat.size);
+      chunk = await reader(watermark, stat.size);
     } catch {
       return { lines: [...state.window], reset, added: 0 };
     }
-    const added = this.consume(state, chunk, stat);
+    const added = this.consume(state, chunk);
     state.mtimeMs = stat.mtimeMs;
     return { lines: [...state.window], reset, added };
   }
@@ -127,54 +133,74 @@ export class IncrementalJsonlTail {
     this.states.clear();
   }
 
+  /** 判断是否需要重置（路径变化 / 标识变化 / 截断 / 同水位改写） */
+  private shouldReset(state: TranscriptTailState, stat: TailFileStat): boolean {
+    const watermark = state.offset + state.pending.length;
+    if (stat.size < watermark) return true;
+    if (state.identity && stat.identity && state.identity !== stat.identity) return true;
+    return stat.size === watermark && stat.mtimeMs !== state.mtimeMs;
+  }
+
   /**
-   * 消费字节块：半行缓冲 → 完整行拆分 → 行数上限 → 窗口裁剪
-   * 超过上限时偏移只推进到已消费行，未消费行留待下轮（不丢数据）
+   * 消费字节块：丢弃首行残片 → 完整行拆分 → 行数上限 → 窗口裁剪
+   * 超过上限时 offset 只推进到已消费行，未消费字节留待下轮（不丢数据）
    */
-  private consume(
-    state: TranscriptTailState,
-    chunk: Buffer,
-    stat: TailFileStat,
-  ): number {
-    const text = Buffer.concat([state.pending, chunk]);
-    // info 仅消费到最后一个换行符：其后为半行，保留为字节缓冲
-    const lastNewline = text.lastIndexOf(0x0a);
-    if (lastNewline < 0) {
-      state.pending = text;
-      state.offset = stat.size;
-      return 0;
+  private consume(state: TranscriptTailState, chunk: Buffer): number {
+    const text = state.pending.length > 0 ? Buffer.concat([state.pending, chunk]) : chunk;
+    let consumedBytes = 0;
+    if (state.discardLeadingPartial) {
+      const newline = text.indexOf(0x0a);
+      // info 尚无换行，保留缓冲等待下一轮补齐，offset 不推进
+      if (newline < 0) {
+        state.pending = text;
+        return 0;
+      }
+      consumedBytes = newline + 1;
+      state.discardLeadingPartial = false;
     }
-    const completePortion = text.subarray(0, lastNewline + 1);
-    const allLines = splitLines(completePortion);
-    const limit = this.maxLines;
-    const consumedLines = allLines.length > limit ? allLines.slice(0, limit) : allLines;
-    const consumedBytes = consumedLines.reduce(
-      (sum, line) => sum + Buffer.byteLength(line, 'utf8') + 1,
-      0,
-    );
-    const consumed = consumedLines.filter((line) => line.trim().length > 0);
-    state.offset += consumedBytes;
-    if (consumedLines.length < allLines.length) {
-      // info 未消费的完整行 + 半行一起留到下一轮，偏移不回退也不丢数据
-      state.pending = text.subarray(consumedBytes);
-    } else {
-      state.pending = text.subarray(lastNewline + 1);
+    const body = text.subarray(consumedBytes);
+    const lineLimit = Math.min(this.maxLines, MAX_LINES_PER_SYNC);
+    const lines: string[] = [];
+    let cursor = 0;
+    while (lines.length < lineLimit) {
+      const newline = body.indexOf(0x0a, cursor);
+      if (newline < 0) break;
+      const decoded = decodeLine(body.subarray(cursor, newline));
+      cursor = newline + 1;
+      if (decoded.trim().length > 0) lines.push(decoded);
     }
-    if (consumed.length > 0) {
-      const merged = [...state.window, ...consumed];
+    state.offset += consumedBytes + cursor;
+    state.pending = body.subarray(cursor);
+    if (lines.length > 0) {
+      const merged = [...state.window, ...lines];
       state.window =
         merged.length > this.maxLines ? merged.slice(merged.length - this.maxLines) : merged;
     }
-    return consumed.length;
+    return lines.length;
   }
 }
 
-/** 按 \n 拆行并去掉行尾 \r */
-function splitLines(buffer: Buffer): string[] {
-  const lines = buffer.toString('utf8').split('\n');
-  // info 完整块以换行结尾时会多出末尾空串，不属于一行，移除后偏移计算才准确
-  if (lines.length > 0 && lines[lines.length - 1] === '') {
-    lines.pop();
+/** 按字节区间读取文件（只读所需片段，避免整文件载入） */
+async function readRange(filePath: string, start: number, end: number): Promise<Buffer> {
+  const length = end - start;
+  if (length <= 0) return Buffer.alloc(0);
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(length);
+    let total = 0;
+    while (total < length) {
+      const { bytesRead } = await handle.read(buffer, total, length - total, start + total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    return buffer.subarray(0, total);
+  } finally {
+    await handle.close();
   }
-  return lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+}
+
+/** 解码单行并去掉行尾 \r */
+function decodeLine(bytes: Buffer): string {
+  const line = bytes.toString('utf8');
+  return line.endsWith('\r') ? line.slice(0, -1) : line;
 }
