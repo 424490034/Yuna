@@ -10,6 +10,12 @@ import { decideMcpCapabilityConsumption } from './mcpCapabilityProbeCore';
 import { sanitizeMcpToolResult } from './mcpResultSanitizer';
 import { mcpResultToTextSummary } from './mcpResultSummaryCore';
 import { createMcpToolName, sortMcpToolsByName } from '../core/tools/mcp/mcpToolsCore';
+import {
+  ensureBuiltinServerReadyWithin,
+  ensureEnabledBuiltinServers,
+  MCP_BUILTIN_TOOL_READY_TIMEOUT_MS,
+  type BuiltinServersEnsureSummary,
+} from './mcpBuiltinLazyService';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
 import { aiLogger } from '../../logger';
@@ -86,13 +92,31 @@ function buildMcpToolEntry(
         }
         // info 延迟连接语义:缓存水合的工具可能属于尚未连接的 server
         // info 调用前等待就绪(冷启动时按需连接),避免"工具可见但调用立即失败"
-        try {
-          await McpClientRuntime.waitForReady(server.id);
-        } catch (error) {
-          aiLogger.warn(
-            `[McpToolAdapter] 工具 "${mcpTool.name}" 等待 server 就绪失败: ${error instanceof Error ? error.message : String(error)}`,
+        if (server.isBuiltin) {
+          // info 内置 server 走按需连接服务：并发单飞、失败冷却/重试与懒连接一致
+          const readiness = await ensureBuiltinServerReadyWithin(
+            server.id,
+            MCP_BUILTIN_TOOL_READY_TIMEOUT_MS,
           );
-          throw error;
+          if (readiness.state !== 'ready') {
+            const reason =
+              readiness.state === 'timeout'
+                ? `内置 MCP server "${server.name}" 就绪超时(${MCP_BUILTIN_TOOL_READY_TIMEOUT_MS}ms)`
+                : `内置 MCP server "${server.name}" 未就绪: ${readiness.error ?? '未知原因'}`;
+            aiLogger.warn(
+              `[McpToolAdapter] 工具 "${mcpTool.name}" ${reason}`,
+            );
+            throw new Error(reason);
+          }
+        } else {
+          try {
+            await McpClientRuntime.waitForReady(server.id);
+          } catch (error) {
+            aiLogger.warn(
+              `[McpToolAdapter] 工具 "${mcpTool.name}" 等待 server 就绪失败: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            throw error;
+          }
         }
         const result = await McpClientRuntime.callTool(
           server.id,
@@ -224,6 +248,12 @@ function filterServersByToolIds(
   });
 }
 
+// info 工具发现结果（内置 server 就绪摘要显式返回，超时不静默缺工具）
+export interface McpToolsSyncResult {
+  // info 内置 server 就绪摘要（无内置目标时为 null）
+  builtin: BuiltinServersEnsureSummary | null;
+}
+
 // info syncMcpToolsToRegistry 的可选参数
 export interface SyncMcpToolsToRegistryOptions {
   // info 缩范围：只对拥有被选 tool id 的 server 读 tools
@@ -241,11 +271,11 @@ export interface SyncMcpToolsToRegistryOptions {
 // info @param opts 可选参数，selectedToolIds 用于缩小 reconcile 范围
 export async function syncMcpToolsToRegistry(
   opts: SyncMcpToolsToRegistryOptions = {},
-): Promise<void> {
+): Promise<McpToolsSyncResult> {
   // info 工具发现即“需要工具”信号：确保已启用的内置 server 按需连接（失败不阻塞 reconcile）
+  let builtin: BuiltinServersEnsureSummary | null = null;
   try {
-    const { ensureEnabledBuiltinServers } = await import('./mcpBuiltinLazyService');
-    await ensureEnabledBuiltinServers();
+    builtin = await ensureEnabledBuiltinServers();
   } catch (error) {
     aiLogger.warn(`[McpToolAdapter] 内置 server 按需连接失败: ${String(error)}`);
   }
@@ -330,4 +360,5 @@ export async function syncMcpToolsToRegistry(
   aiLogger.info(
     `[McpToolAdapter] reconcile 完成：活跃 ${activeServers.length} 个 server，目标 ${targetServers.length} 个 server，新鲜 ${freshNames.size} 个工具`,
   );
+  return { builtin };
 }

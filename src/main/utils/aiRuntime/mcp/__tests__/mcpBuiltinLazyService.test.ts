@@ -144,12 +144,14 @@ describe('mcpBuiltinLazyService', () => {
 
   it('打开设置时仅连接启用中的内置 server', async () => {
     const { ensureEnabledBuiltinServers } = await import('../mcpBuiltinLazyService');
-    await ensureEnabledBuiltinServers({ windowMs: 500 });
+    const summary = await ensureEnabledBuiltinServers({ windowMs: 500 });
 
     expect(mockGetOrCreate).toHaveBeenCalledTimes(1);
     expect(mockGetOrCreate).toHaveBeenCalledWith('builtin.a');
     expect(mockConnectBuiltin).not.toHaveBeenCalledWith('builtin.b');
     expect(mockConnectBuiltin).not.toHaveBeenCalledWith('user.one');
+    expect(summary.total).toBe(1);
+    expect(summary.ready).toEqual(['builtin.a']);
   });
 
   it('连接失败标记 failed，强制重试可恢复 ready', async () => {
@@ -206,6 +208,99 @@ describe('mcpBuiltinLazyService', () => {
 
     expect(result.state).toBe('failed');
     expect(mockGetOrCreate).not.toHaveBeenCalled();
+  });
+
+  it('有界等待超时显式返回 timeout 且并发复用同一连接', async () => {
+    const deferred: { resolve?: (value: { serverId: string; status: string }) => void } = {};
+    mockConnectBuiltin.mockReturnValue(
+      new Promise<{ serverId: string; status: string }>((resolve) => {
+        deferred.resolve = resolve;
+      }),
+    );
+    const { ensureBuiltinServerReadyWithin } = await import('../mcpBuiltinLazyService');
+
+    const timedOut = await ensureBuiltinServerReadyWithin('builtin.a', 10);
+    expect(timedOut.state).toBe('timeout');
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+
+    const first = ensureBuiltinServerReadyWithin('builtin.a', 1_000);
+    const second = ensureBuiltinServerReadyWithin('builtin.a', 1_000);
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+    deferred.resolve?.({ serverId: 'builtin.a', status: 'connected' });
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult.state).toBe('ready');
+    expect(secondResult.state).toBe('ready');
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+    expect(mockRegisterMcpTools).toHaveBeenCalledTimes(1);
+  });
+
+  it('失败冷却期内不重复发起连接', async () => {
+    mockConnectBuiltin.mockResolvedValue({
+      serverId: 'builtin.a',
+      status: 'error',
+      error: '连接失败',
+    });
+    const { ensureBuiltinServerReadyWithin } = await import('../mcpBuiltinLazyService');
+
+    const first = await ensureBuiltinServerReadyWithin('builtin.a', 1_000);
+    expect(first.state).toBe('failed');
+    expect(first.error).toBe('连接失败');
+
+    const second = await ensureBuiltinServerReadyWithin('builtin.a', 1_000);
+    expect(second.state).toBe('failed');
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+  });
+
+  it('工具发现入口对外部 server 返回 not-builtin', async () => {
+    mockGetById.mockResolvedValue(USER_SERVER);
+    const { ensureBuiltinServerToolsReady } = await import('../mcpBuiltinLazyService');
+
+    const readiness = await ensureBuiltinServerToolsReady('user.one');
+    expect(readiness.state).toBe('not-builtin');
+    expect(mockConnectBuiltin).not.toHaveBeenCalled();
+  });
+
+  it('工具发现入口对内置 server 有界等待并返回就绪', async () => {
+    const { ensureBuiltinServerToolsReady } = await import('../mcpBuiltinLazyService');
+
+    const readiness = await ensureBuiltinServerToolsReady('builtin.a', 1_000);
+    expect(readiness.state).toBe('ready');
+    expect(readiness.toolCount).toBe(1);
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+  });
+
+  it('工具发现窗口超时显式返回 timedOut，不静默缺工具', async () => {
+    const BUILTIN_C = {
+      id: 'builtin.c',
+      name: 'c',
+      transport: 'inMemory',
+      isBuiltin: true,
+      builtinId: 'builtin.c',
+      autoStart: true,
+      isActive: true,
+    };
+    const deferred: { resolve?: (value: { serverId: string; status: string }) => void } = {};
+    mockGetAll.mockResolvedValue([BUILTIN_A, BUILTIN_C]);
+    mockGetById.mockImplementation((serverId: unknown) =>
+      Promise.resolve(serverId === 'builtin.c' ? BUILTIN_C : BUILTIN_A),
+    );
+    mockConnectBuiltin.mockImplementation((serverId: unknown) =>
+      serverId === 'builtin.c'
+        ? new Promise<{ serverId: string; status: string }>((resolve) => {
+            deferred.resolve = resolve;
+          })
+        : Promise.resolve({ serverId: 'builtin.a', status: 'connected' }),
+    );
+    const { ensureEnabledBuiltinServers } = await import('../mcpBuiltinLazyService');
+
+    const summary = await ensureEnabledBuiltinServers({ windowMs: 30 });
+    expect(summary.total).toBe(2);
+    expect(summary.ready).toEqual(['builtin.a']);
+    expect(summary.timedOut).toEqual(['builtin.c']);
+    expect(summary.failed).toEqual([]);
+
+    deferred.resolve?.({ serverId: 'builtin.c', status: 'connected' });
+    await Promise.resolve();
   });
 });
 

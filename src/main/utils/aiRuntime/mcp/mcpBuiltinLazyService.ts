@@ -10,6 +10,7 @@ import {
   type BuiltinLazyConnectContext,
   type BuiltinLazyConnectOutcome,
   type BuiltinLazyCoordinator,
+  type BuiltinLazyWaitResult,
 } from './mcpBuiltinLazyCore';
 import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
@@ -19,6 +20,34 @@ import type {
   McpBuiltinLazyStateInfo,
   McpServerConfig,
 } from './types';
+
+// info 工具调用等待内置 server 就绪的有界超时（超时显式失败，底层连接继续供后续复用）
+export const MCP_BUILTIN_TOOL_READY_TIMEOUT_MS = 30_000;
+
+// info 显式工具发现请求的有界超时（设置页拉取工具列表）
+export const MCP_BUILTIN_DISCOVERY_TIMEOUT_MS = 5_000;
+
+// info 内置工具就绪状态（non-builtin 不参与按需等待）
+export interface McpBuiltinToolsReadiness {
+  // info 就绪状态：not-builtin 表示外部 server 无需等待
+  state: 'ready' | 'failed' | 'timeout' | 'not-builtin';
+  // info 失败原因（failed 时有效）
+  error?: string;
+  // info 工具数量（ready 时有效）
+  toolCount?: number;
+}
+
+// info 批量确保的显式结果（ready/failed/timedOut 均为 serverId）
+export interface BuiltinServersEnsureSummary {
+  // info 目标内置 server 总数
+  total: number;
+  // info 窗口内就绪的 serverId
+  ready: string[];
+  // info 窗口内连接失败的 serverId
+  failed: string[];
+  // info 窗口到期仍未就绪的 serverId（后台继续就绪）
+  timedOut: string[];
+}
 
 // info 本服务创建/接管的内置实例（关闭时逐一释放）
 const managedBuiltinIds = new Set<BuiltinId>();
@@ -115,13 +144,43 @@ export async function ensureBuiltinServerReady(
   return coordinator.ensure(serverId, options);
 }
 
+// info 在有界窗口内等待内置 server 就绪：超时不取消底层连接，显式返回 timeout
+export async function ensureBuiltinServerReadyWithin(
+  serverId: string,
+  timeoutMs: number,
+  options?: { force?: boolean },
+): Promise<BuiltinLazyWaitResult> {
+  initMcpBuiltinLazyService();
+  return coordinator.ensureWithin(serverId, timeoutMs, options);
+}
+
+// info 工具发现入口：内置 server 有界等待就绪，外部 server 不参与按需等待
+export async function ensureBuiltinServerToolsReady(
+  serverId: string,
+  timeoutMs: number = MCP_BUILTIN_DISCOVERY_TIMEOUT_MS,
+): Promise<McpBuiltinToolsReadiness> {
+  initMcpBuiltinLazyService();
+  const config = await McpServerStore.getById(serverId);
+  if (!config?.isBuiltin || !config.builtinId) {
+    return { state: 'not-builtin' };
+  }
+  return coordinator.ensureWithin(serverId, timeoutMs);
+}
+
 // info 连接所有已启用的内置 server（autoStart 或用户显式启用）
 // info 有界等待：窗口内完成的立即可用，窗口外继续后台完成，不阻塞调用方
+// info 显式返回 ready/failed/timedOut：超时不再静默缺工具，调用方可据此提示
 export async function ensureEnabledBuiltinServers(options?: {
   windowMs?: number;
   force?: boolean;
-}): Promise<void> {
+}): Promise<BuiltinServersEnsureSummary> {
   initMcpBuiltinLazyService();
+  const summary: BuiltinServersEnsureSummary = {
+    total: 0,
+    ready: [],
+    failed: [],
+    timedOut: [],
+  };
   const servers = await McpServerStore.getAll();
   const targets = servers.filter(
     (server: McpServerConfig) =>
@@ -129,20 +188,69 @@ export async function ensureEnabledBuiltinServers(options?: {
       server.isActive !== false &&
       isBuiltinServerEnabled(server.builtinId, server.autoStart),
   );
+  summary.total = targets.length;
   if (targets.length === 0) {
-    return;
+    return summary;
   }
   const windowMs =
     options?.windowMs ?? resolveMcpStartupTimeoutMs(readMcpStartupTimeoutMsSetting());
-  const tasks = targets.map((server: McpServerConfig) =>
-    ensureBuiltinServerReady(server.id, { force: options?.force }),
-  );
-  const window = await runMcpStartupWindow({ tasks, timeoutMs: windowMs });
-  if (window.timedOut) {
-    aiLogger.info(
-      `[MCPBuiltinLazy] 启动窗口 ${windowMs}ms 到期，${window.pending.length} 个内置 server 转后台就绪`,
+  // info 任务结果携带 serverId，窗口外未完成的由 pending 反查
+  interface EnsureTaskResult {
+    // info server id
+    serverId: string;
+    // info 按需连接状态
+    result: McpBuiltinLazyStateInfo;
+  }
+  const taskServerIds = new Map<Promise<EnsureTaskResult>, string>();
+  const tasks = targets.map((server: McpServerConfig) => {
+    const task = ensureBuiltinServerReady(server.id, { force: options?.force }).then(
+      (result): EnsureTaskResult => ({ serverId: server.id, result }),
+      (error): EnsureTaskResult => ({
+        serverId: server.id,
+        result: { state: 'failed', error: error instanceof Error ? error.message : String(error) },
+      }),
+    );
+    taskServerIds.set(task, server.id);
+    return task;
+  });
+  const window = await runMcpStartupWindow({
+    tasks,
+    timeoutMs: windowMs,
+    // info 窗口外迟到的连接由 connectBuiltinForLazy 直接注册工具，这里只做可观测
+    onLateSettled: (settled) => {
+      if (settled.status === 'fulfilled' && settled.value.result.state === 'ready') {
+        aiLogger.info(
+          `[MCPBuiltinLazy] ${settled.value.serverId} 窗口外就绪（工具已注册）`,
+        );
+      }
+    },
+  });
+  for (const settled of window.results) {
+    if (settled.status === 'fulfilled' && settled.value.result.state === 'ready') {
+      summary.ready.push(settled.value.serverId);
+    } else {
+      const failedId =
+        settled.status === 'fulfilled' ? settled.value.serverId : 'unknown';
+      summary.failed.push(failedId);
+    }
+  }
+  for (const pending of window.pending) {
+    const serverId = taskServerIds.get(pending);
+    if (serverId) {
+      summary.timedOut.push(serverId);
+    }
+  }
+  if (summary.failed.length > 0) {
+    aiLogger.warn(
+      `[MCPBuiltinLazy] 内置 server 连接失败：${summary.failed.join(', ')}`,
     );
   }
+  if (summary.timedOut.length > 0) {
+    aiLogger.info(
+      `[MCPBuiltinLazy] 发现窗口 ${windowMs}ms 内未就绪：${summary.timedOut.join(', ')}（后台继续就绪）`,
+    );
+  }
+  return summary;
 }
 
 // info 重建并重连内置 server（失败重试入口：inMemory transport 一次性消费，必须重建实例）
