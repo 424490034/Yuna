@@ -22,10 +22,12 @@ export interface LspCapabilityRegistration {
 /** 动态能力变更回调的解绑函数 */
 export type LspRegistrationListener = (registration: LspCapabilityRegistration) => void;
 
-/** 会话上下文（随会话注入的打开缓冲查询能力） */
+/** 会话上下文（随会话注入的打开缓冲查询与生命周期参数） */
 export interface LspSessionContext {
 	/** 按 uri 取打开缓冲快照，未打开返回 null */
 	getOpenDocument?: (uri: string) => OpenDocumentSnapshot | null;
+	/** 语言服务器子进程空闲回收阈值（由守护器按 TTL 下发） */
+	serverIdleTimeoutMs?: number;
 }
 
 /** 会话对外能力（真实实现包装 JSON-RPC 客户端，测试注入替身） */
@@ -38,6 +40,8 @@ export interface LspSessionHandle {
 	notify<P>(type: NotificationType<P>, params: RequestParam<P>): Promise<void>;
 	/** 关闭会话 */
 	stop(): Promise<void>;
+	/** 保持子进程存活（重置空闲回收计时，不发协议消息） */
+	keepAlive?: () => void;
 	/** 进程退出时的同步关闭（终止子进程，不等待协议收尾） */
 	disposeSync?: () => void;
 	/** 服务器是否支持拉取诊断（diagnosticProvider 能力） */

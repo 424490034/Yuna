@@ -109,6 +109,13 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void
 	throw new Error('waitFor 超时');
 }
 
+/** 延时指定毫秒 */
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+}
+
 /** 文档位置参数 */
 const POSITION_PARAMS = {
 	textDocument: { uri: 'file:///fake.py' },
@@ -214,6 +221,30 @@ describe('LspJsonRpcClient 性能采样', () => {
 		} finally {
 			await client.stop();
 		}
+	});
+});
+
+describe('LspJsonRpcClient 空闲保活', () => {
+	it('keepAlive 重置空闲计时，子进程在保留期内不自终止', async () => {
+		const client = createClient({}, 400);
+		try {
+			await client.start(initParams());
+			await sleep(250);
+			client.keepAlive();
+			await sleep(250);
+			// info 累计 500ms 已超过原始 400ms：若 keepAlive 未重置计时，进程必已被回收
+			expect(client.isRunning()).toBe(true);
+			await waitFor(() => !client.isRunning(), 5000);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	it('关闭后 keepAlive 为空操作', async () => {
+		const client = createClient();
+		await client.start(initParams());
+		await client.stop();
+		expect(() => client.keepAlive()).not.toThrow();
 	});
 });
 

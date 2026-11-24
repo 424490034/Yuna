@@ -16,6 +16,23 @@ import { aiLogger } from '../../../logger';
 /** 空闲回收阈值（毫秒；语言服务器冷启动代价高，与 TS 通道同样放宽至 10 分钟） */
 export const LSP_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** 守护器空闲 TTL 与子进程空闲回收之间的安全余量（毫秒） */
+export const LSP_DAEMON_ALIGN_MARGIN_MS = 60 * 1000;
+
+/**
+ * 根据守护器空闲 TTL 计算子进程空闲回收阈值。
+ * 子进程阈值严格晚于 TTL，保证守护器先回收复用条目、避免误判子进程崩溃。
+ * @param daemonIdleTtlMs 守护器空闲保留阈值
+ * @param keepAliveIntervalMs 空闲心跳间隔（毫秒）
+ * @returns 计算后的子进程空闲回收阈值
+ */
+export function alignServerIdleTimeoutMs(daemonIdleTtlMs: number, keepAliveIntervalMs = 0): number {
+	const ttl = Math.max(0, daemonIdleTtlMs);
+	// info 余量至少覆盖一个标准回收周期，心跳更长时按两倍心跳窗口放宽
+	const margin = Math.max(LSP_DAEMON_ALIGN_MARGIN_MS, Math.max(0, keepAliveIntervalMs) * 2);
+	return ttl + margin;
+}
+
 /** 终止宽限期（毫秒；先请求退出，超时后强杀进程树） */
 export const LSP_TERMINATE_GRACE_MS = 3_000;
 

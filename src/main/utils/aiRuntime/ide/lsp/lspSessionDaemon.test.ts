@@ -5,9 +5,28 @@
 import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { LspSessionDaemon } from './lspSessionDaemon';
-import type { LspSessionHandle } from './lspSessionTypes';
+import type { LspSessionContext, LspSessionHandle } from './lspSessionTypes';
 
-/** 会话替身：记录停止与同步释放次数，可模拟崩溃 */
+/** 延时指定毫秒 */
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+}
+
+/** 轮询等待条件成立，超时抛错 */
+async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) {
+			return;
+		}
+		await sleep(10);
+	}
+	throw new Error('waitFor 超时');
+}
+
+/** 会话替身：记录停止与同步释放次数，可模拟崩溃与心跳能力 */
 class FakeSession implements LspSessionHandle {
 	/** 运行中标记 */
 	running = true;
@@ -15,6 +34,19 @@ class FakeSession implements LspSessionHandle {
 	stops = 0;
 	/** 同步释放次数 */
 	syncDisposes = 0;
+	/** 心跳次数 */
+	keepAlives = 0;
+	/** 心跳能力（不具备时模拟无法控制的外部 server） */
+	keepAlive?: () => void;
+
+	/** 构造替身；支持心跳时挂载计数方法 */
+	constructor(supportsKeepAlive = false) {
+		if (supportsKeepAlive) {
+			this.keepAlive = () => {
+				this.keepAlives += 1;
+			};
+		}
+	}
 
 	/** 会话是否可用 */
 	isRunning(): boolean {
@@ -49,16 +81,34 @@ class SessionFactory {
 	/** 创建的会话 */
 	readonly created: FakeSession[] = [];
 	/** 构造参数 */
-	readonly calls: Array<{ serverId: string; workspaceRoot: string; command: string }> = [];
+	readonly calls: Array<{
+		serverId: string;
+		workspaceRoot: string;
+		command: string;
+		serverIdleTimeoutMs?: number;
+	}> = [];
+	/** 是否让替身具备心跳能力 */
+	private readonly supportsKeepAlive: boolean;
+
+	/** 构造工厂 */
+	constructor(options: { keepAlive?: boolean } = {}) {
+		this.supportsKeepAlive = options.keepAlive === true;
+	}
 
 	/** 会话构造器 */
 	readonly start = async (
 		serverId: string,
 		config: ScopedLspServerConfig,
-		workspaceRoot: string
+		workspaceRoot: string,
+		context?: LspSessionContext
 	): Promise<LspSessionHandle> => {
-		this.calls.push({ serverId, workspaceRoot, command: config.command });
-		const session = new FakeSession();
+		this.calls.push({
+			serverId,
+			workspaceRoot,
+			command: config.command,
+			serverIdleTimeoutMs: context?.serverIdleTimeoutMs,
+		});
+		const session = new FakeSession(this.supportsKeepAlive);
 		this.created.push(session);
 		return session;
 	};
@@ -70,18 +120,22 @@ function mkConfig(command = 'x'): ScopedLspServerConfig {
 }
 
 /** 搭建守护器：注入可控时钟并关闭自动巡检 */
-function setup(ttlMs = 1000): {
+function setup(
+	ttlMs = 1000,
+	options: { keepAlive?: boolean; keepAliveIntervalMs?: number } = {}
+): {
 	daemon: LspSessionDaemon;
 	factory: SessionFactory;
 	advance: (ms: number) => void;
 } {
-	const factory = new SessionFactory();
+	const factory = new SessionFactory({ keepAlive: options.keepAlive });
 	let now = 10_000;
 	const daemon = new LspSessionDaemon({
 		startSession: factory.start,
 		now: () => now,
 		idleTtlMs: ttlMs,
 		autoSweep: false,
+		...(options.keepAliveIntervalMs !== undefined ? { keepAliveIntervalMs: options.keepAliveIntervalMs } : {}),
 	});
 	return {
 		daemon,
@@ -213,5 +267,112 @@ describe('LspSessionDaemon 崩溃与释放', () => {
 		expect(factory.created[0]!.syncDisposes).toBe(1);
 		expect(factory.created[0]!.isRunning()).toBe(false);
 		await daemon.disposeAll();
+	});
+});
+
+describe('LspSessionDaemon TTL 对齐', () => {
+	it('向会话下发晚于守护器 TTL 的子进程空闲阈值', async () => {
+		const { daemon, factory } = setup(1000);
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		expect(factory.calls[0]!.serverIdleTimeoutMs).toBeGreaterThan(1000);
+		await daemon.disposeAll();
+	});
+});
+
+describe('LspSessionDaemon 空闲心跳', () => {
+	it('引用归零后立即并周期心跳，TTL 回收后停止', async () => {
+		const { daemon, factory, advance } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		const handle = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		// info 释放瞬间立即心跳一次，避免会话在下次周期前自终止
+		expect(session.keepAlives).toBe(1);
+		await waitFor(() => session.keepAlives >= 3);
+		expect(handle!.isRunning()).toBe(true);
+
+		advance(1000);
+		await expect(daemon.sweep()).resolves.toBe(1);
+		expect(handle!.isRunning()).toBe(false);
+		const frozen = session.keepAlives;
+		await sleep(80);
+		expect(session.keepAlives).toBe(frozen);
+	});
+
+	it('仍有引用时不做空闲心跳（由协议活动驱动）', async () => {
+		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		await sleep(80);
+		expect(factory.created[0]!.keepAlives).toBe(0);
+		await daemon.disposeAll();
+	});
+
+	it('子进程提前退出后按需重建，心跳不阻塞复用方', async () => {
+		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		const first = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		factory.created[0]!.running = false;
+		const second = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		expect(factory.calls).toHaveLength(2);
+		expect(second).not.toBe(first);
+		expect(second?.isRunning()).toBe(true);
+		await daemon.disposeAll();
+	});
+
+	it('无法提供心跳的外部会话仍按崩溃重建兜底', async () => {
+		const { daemon, factory } = setup(1000);
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		factory.created[0]!.running = false;
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		expect(factory.calls).toHaveLength(2);
+		await daemon.disposeAll();
+	});
+
+	it('disposeAll 停止心跳并释放会话', async () => {
+		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		await waitFor(() => session.keepAlives >= 2);
+		await daemon.disposeAll();
+		expect(session.isRunning()).toBe(false);
+		const frozen = session.keepAlives;
+		await sleep(80);
+		expect(session.keepAlives).toBe(frozen);
+	});
+
+	it('disposeSync 停止心跳并同步释放会话', async () => {
+		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		await waitFor(() => session.keepAlives >= 2);
+		daemon.disposeSync();
+		expect(session.syncDisposes).toBe(1);
+		expect(session.isRunning()).toBe(false);
+		const frozen = session.keepAlives;
+		await sleep(80);
+		expect(session.keepAlives).toBe(frozen);
+	});
+
+	it('disposeServer 在配置变更时停止心跳并释放该服务器', async () => {
+		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		daemon.release({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		await waitFor(() => session.keepAlives >= 2);
+		await daemon.disposeServer('/ws', 'py');
+		expect(session.isRunning()).toBe(false);
+		const frozen = session.keepAlives;
+		await sleep(80);
+		expect(session.keepAlives).toBe(frozen);
 	});
 });

@@ -5,9 +5,11 @@
  * 已有进程与 initialize 结果，不重复 spawn / 握手；不同根、配置或语言各自隔离。
  * 引用计数为 0 的空闲条目由 TTL 巡检回收，进程退出时同步终止子进程。
  */
+import { setInterval as nodeSetInterval } from 'node:timers';
 import { aiLogger } from '../../../logger';
 import { recordConnectionFailure } from '../observability/connectionObservabilityCore';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { alignServerIdleTimeoutMs } from './lspServerProcess';
 import type { LspSessionContext, LspSessionHandle, LspSessionStarter } from './lspSessionTypes';
 
 /** 空闲保留默认阈值（毫秒；语言服务器冷启动代价高） */
@@ -15,6 +17,25 @@ export const LSP_DAEMON_IDLE_TTL_MS = 10 * 60 * 1000;
 
 /** 空闲巡检默认间隔（毫秒） */
 const LSP_DAEMON_SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** 空闲心跳默认上限（毫秒；心跳仅用于延迟子进程 idle 退出） */
+const LSP_DAEMON_KEEPALIVE_MAX_INTERVAL_MS = 60 * 1000;
+
+/**
+ * 推导空闲心跳间隔：缺省取 TTL 的一半并封顶，保证回收前至少一次心跳。
+ * @param idleTtlMs 空闲保留阈值
+ * @param override 显式覆盖值（0 表示关闭心跳）
+ * @returns 心跳间隔（毫秒）
+ */
+function resolveKeepAliveIntervalMs(idleTtlMs: number, override?: number): number {
+	if (override !== undefined) {
+		return Math.max(0, override);
+	}
+	if (idleTtlMs <= 0) {
+		return 0;
+	}
+	return Math.max(1, Math.min(Math.floor(idleTtlMs / 2), LSP_DAEMON_KEEPALIVE_MAX_INTERVAL_MS));
+}
 
 /** 进程退出同步释放回调集合（模块级单例监听，避免重复挂载） */
 const exitDisposers = new Set<() => void>();
@@ -97,6 +118,8 @@ interface LspDaemonEntry {
 	refs: number;
 	/** 最近使用时间 */
 	lastUsedAt: number;
+	/** 空闲心跳定时器（仅引用归零时运行） */
+	keepAliveTimer: ReturnType<typeof setInterval> | null;
 }
 
 /** 启动中任务（并发去重与按根/服务器清理需要保留键） */
@@ -119,6 +142,10 @@ export interface LspSessionDaemonOptions {
 	autoSweep?: boolean;
 	/** 巡检间隔（毫秒，缺省 60 秒） */
 	sweepIntervalMs?: number;
+	/** 空闲心跳间隔（毫秒，缺省按 TTL 推导；0 关闭心跳） */
+	keepAliveIntervalMs?: number;
+	/** 子进程空闲回收阈值（毫秒，缺省由 TTL 推导） */
+	serverIdleTimeoutMs?: number;
 }
 
 /** 对象键排序后的稳定序列化（数组保持顺序，undefined 字段忽略） */
@@ -174,6 +201,10 @@ export class LspSessionDaemon {
 	private readonly now: () => number;
 	/** 空闲保留阈值 */
 	private readonly idleTtlMs: number;
+	/** 空闲心跳间隔（0 表示关闭） */
+	private readonly keepAliveIntervalMs: number;
+	/** 子进程空闲回收阈值（由守护器按 TTL 下发） */
+	private readonly serverIdleTimeoutMs: number;
 	/** 已建立条目（复用键 id → 条目） */
 	private readonly entries = new Map<string, LspDaemonEntry>();
 	/** 启动中任务（复用键 id → 任务） */
@@ -189,6 +220,11 @@ export class LspSessionDaemon {
 		this.options = options;
 		this.now = options.now ?? Date.now;
 		this.idleTtlMs = Math.max(0, options.idleTtlMs ?? LSP_DAEMON_IDLE_TTL_MS);
+		this.keepAliveIntervalMs = resolveKeepAliveIntervalMs(this.idleTtlMs, options.keepAliveIntervalMs);
+		this.serverIdleTimeoutMs = Math.max(
+			0,
+			options.serverIdleTimeoutMs ?? alignServerIdleTimeoutMs(this.idleTtlMs, this.keepAliveIntervalMs)
+		);
 		this.unregisterExit = registerLspDaemonExitDisposer(() => this.disposeSync());
 	}
 
@@ -199,6 +235,8 @@ export class LspSessionDaemon {
 		const existing = this.entries.get(id);
 		if (existing) {
 			if (existing.handle.isRunning()) {
+				// info 转入活跃使用：停止空闲心跳，改由协议活动刷新空闲计时
+				this.stopKeepAlive(existing);
 				existing.holder.context = input.context;
 				existing.refs += 1;
 				existing.lastUsedAt = this.now();
@@ -222,7 +260,7 @@ export class LspSessionDaemon {
 		return entry.handle;
 	}
 
-	/** 释放一次引用（引用归零后条目进入空闲保留期） */
+	/** 释放一次引用（引用归零后条目进入空闲保留期并启动心跳） */
 	release(input: LspDaemonReleaseInput): void {
 		const id = keyId(lspDaemonKeyOf(input));
 		const entry = this.entries.get(id);
@@ -231,6 +269,9 @@ export class LspSessionDaemon {
 		}
 		entry.refs = Math.max(0, entry.refs - 1);
 		entry.lastUsedAt = this.now();
+		if (entry.refs === 0) {
+			this.startKeepAlive(entry);
+		}
 	}
 
 	/** 回收空闲超过阈值的条目，返回回收数量 */
@@ -281,6 +322,7 @@ export class LspSessionDaemon {
 		const entries = [...this.entries.values()];
 		this.entries.clear();
 		for (const entry of entries) {
+			this.stopKeepAlive(entry);
 			try {
 				entry.handle.disposeSync?.();
 			} catch {
@@ -299,6 +341,8 @@ export class LspSessionDaemon {
 		const holder: LspContextHolder = { context: input.context };
 		const context: LspSessionContext = {
 			getOpenDocument: (uri) => holder.context?.getOpenDocument?.(uri) ?? null,
+			// info 下发给启动器的空闲阈值严格晚于守护器 TTL，避免复用窗口内子进程先退出
+			serverIdleTimeoutMs: this.serverIdleTimeoutMs,
 		};
 		try {
 			const handle = await this.options.startSession(input.serverId, input.config, input.workspaceRoot, context);
@@ -306,7 +350,14 @@ export class LspSessionDaemon {
 				await this.stopQuietly(handle);
 				return null;
 			}
-			const entry: LspDaemonEntry = { key, handle, holder, refs: 0, lastUsedAt: this.now() };
+			const entry: LspDaemonEntry = {
+				key,
+				handle,
+				holder,
+				refs: 0,
+				lastUsedAt: this.now(),
+				keepAliveTimer: null,
+			};
 			this.entries.set(id, entry);
 			this.ensureSweepTimer();
 			return entry;
@@ -343,7 +394,42 @@ export class LspSessionDaemon {
 			return;
 		}
 		this.entries.delete(id);
+		this.stopKeepAlive(entry);
 		await this.stopQuietly(entry.handle);
+	}
+
+	/** 启动空闲心跳：立即刷新一次空闲计时，随后按间隔保持 */
+	private startKeepAlive(entry: LspDaemonEntry): void {
+		if (this.keepAliveIntervalMs <= 0 || !entry.handle.keepAlive) {
+			return;
+		}
+		this.stopKeepAlive(entry);
+		// info 释放瞬间立即心跳，覆盖“上次活动早于释放”导致的提前到期
+		this.touchQuietly(entry);
+		const timer = nodeSetInterval(() => {
+			this.touchQuietly(entry);
+		}, this.keepAliveIntervalMs);
+		// info 心跳不阻止进程退出
+		timer.unref?.();
+		entry.keepAliveTimer = timer;
+	}
+
+	/** 停止空闲心跳 */
+	private stopKeepAlive(entry: LspDaemonEntry): void {
+		if (!entry.keepAliveTimer) {
+			return;
+		}
+		clearInterval(entry.keepAliveTimer);
+		entry.keepAliveTimer = null;
+	}
+
+	/** 执行一次心跳并吞掉异常（外部 server 可能已提前退出） */
+	private touchQuietly(entry: LspDaemonEntry): void {
+		try {
+			entry.handle.keepAlive?.();
+		} catch (err: unknown) {
+			this.logger.error(`[ide-lsp] ${entry.key.serverId} 空闲心跳失败: ${String(err)}`);
+		}
 	}
 
 	/** 关闭会话并吞掉异常 */

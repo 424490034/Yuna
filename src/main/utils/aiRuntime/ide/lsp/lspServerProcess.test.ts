@@ -4,7 +4,7 @@
 // info 主进程用例运行真实子进程，须用 node 环境：jsdom 环境下 setTimeout 返回数字
 // info （Node Timeout 才带 unref），且依赖解析会命中依赖包的 browser/ESM 条件
 import type { Readable } from 'node:stream';
-import { LspServerProcess } from './lspServerProcess';
+import { alignServerIdleTimeoutMs, LSP_DAEMON_ALIGN_MARGIN_MS, LspServerProcess } from './lspServerProcess';
 import type { LspServerExitInfo } from './lspServerProcess';
 
 /** 假服务器：常驻不退出（用于验证启动、终止与空闲回收） */
@@ -114,6 +114,17 @@ describe('LspServerProcess 退出语义', () => {
 		await waitFor(() => exits.length === 1);
 		await expect(proc.terminate()).resolves.toBeUndefined();
 		expect(exits).toHaveLength(1);
+	});
+});
+
+describe('LspServerProcess 空闲窗口对齐', () => {
+	it('对齐阈值严格晚于守护器 TTL，预留标准余量', () => {
+		expect(alignServerIdleTimeoutMs(1000)).toBe(1000 + LSP_DAEMON_ALIGN_MARGIN_MS);
+		expect(alignServerIdleTimeoutMs(0)).toBe(LSP_DAEMON_ALIGN_MARGIN_MS);
+	});
+
+	it('心跳间隔更大时按两倍心跳窗口放宽余量', () => {
+		expect(alignServerIdleTimeoutMs(1000, 40_000)).toBe(1000 + 80_000);
 	});
 });
 

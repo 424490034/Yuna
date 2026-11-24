@@ -69,6 +69,12 @@ export class LspLanguageService {
 			new LspSessionDaemon({
 				startSession: this.createSession,
 				...(options.idleSessionTtlMs !== undefined ? { idleTtlMs: options.idleSessionTtlMs } : {}),
+				...(options.keepAliveIntervalMs !== undefined
+					? { keepAliveIntervalMs: options.keepAliveIntervalMs }
+					: {}),
+				...(options.serverIdleTimeoutMs !== undefined
+					? { serverIdleTimeoutMs: options.serverIdleTimeoutMs }
+					: {}),
 			});
 		this.pulls = new LspPullCoordinator(options.pull);
 		this.maintenanceIntervalMs = options.documentMaintenanceIntervalMs;

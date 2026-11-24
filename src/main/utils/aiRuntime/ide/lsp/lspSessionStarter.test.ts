@@ -4,7 +4,7 @@
 // info 本模块经 lspJsonRpcClient 间接加载协议运行时，jsdom 会命中 browser/ESM 条件解析失败
 import path from 'node:path';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
-import { expandEnvPlaceholders, resolveLspServerSpec } from './lspSessionStarter';
+import { expandEnvPlaceholders, resolveLspServerSpec, resolveSessionSpec } from './lspSessionStarter';
 
 /** 构造最小可用配置 */
 function mkConfig(overrides: Partial<ScopedLspServerConfig> = {}): ScopedLspServerConfig {
@@ -79,5 +79,22 @@ describe('resolveLspServerSpec', () => {
 	it('单服务器请求超时透传到启动参数', () => {
 		expect(resolveLspServerSpec('py', mkConfig({ requestTimeoutMs: 45_000 }), '/ws').requestTimeoutMs).toBe(45_000);
 		expect(resolveLspServerSpec('py', mkConfig(), '/ws').requestTimeoutMs).toBeUndefined();
+	});
+});
+
+describe('resolveSessionSpec', () => {
+	it('守护器下发的对齐空闲阈值覆盖缺省值', () => {
+		const spec = resolveSessionSpec({
+			serverId: 'py',
+			config: mkConfig(),
+			workspaceRoot: '/ws',
+			serverIdleTimeoutMs: 123_000,
+		});
+		expect(spec.idleTimeoutMs).toBe(123_000);
+	});
+
+	it('未下发对齐阈值时保持启动参数缺省', () => {
+		const spec = resolveSessionSpec({ serverId: 'py', config: mkConfig(), workspaceRoot: '/ws' });
+		expect(spec.idleTimeoutMs).toBeUndefined();
 	});
 });
