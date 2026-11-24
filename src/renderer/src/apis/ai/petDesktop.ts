@@ -10,7 +10,7 @@ import type {
   PetTaskThreadRow,
   PetTaskWorkspaceGroup,
 } from '../../../../main/utils/petDesktop/petTaskGroups';
-import type { ChatMessage } from '../../../packages/ide/src/features/yuna/types/threadTypes';
+import type { ChatMessage } from '../../../packages/ide/src/features/yuna/panelEntry';
 
 /** 桌宠窗口状态查询 */
 export const usePetDesktopStatus = (manual = true) =>

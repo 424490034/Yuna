@@ -233,15 +233,17 @@ function errorText(error: unknown): string {
 
 /** 移入系统回收站；回收站不可用时回退永久删除 */
 async function trashPath(abs: string): Promise<void> {
+	// info 归一化为系统分隔符，避免正斜杠导致回收站 API 解析失败
+	const target = path.resolve(abs);
 	try {
 		// info 延迟加载 electron：纯逻辑单测可注入 shell.trashItem
 		const { shell } = await import('electron');
-		await shell.trashItem(abs);
+		await shell.trashItem(target);
 		return;
 	} catch (trashError) {
 		// info 回收站失败时仅在永久删除成功时才视为完成
 		try {
-			await fs.rm(abs, { recursive: true, force: true });
+			await fs.rm(target, { recursive: true, force: true });
 		} catch {
 			throw trashError;
 		}

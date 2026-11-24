@@ -5,6 +5,27 @@
   var RESERVED_HEADERS =
     /^(host|connection|content-length|transfer-encoding|upgrade|proxy-connection|keep-alive|te|trailer|user-agent|referer|cookie|authorization)$/i;
 
+  /** 可交给下载器的协议 */
+  var SUBMITTABLE_PROTOCOLS = ['http:', 'https:', 'ftp:', 'magnet:'];
+
+  /**
+   * 判断地址是否可交给下载器
+   * 页面内生成的 blob/data/filesystem 地址只存在于浏览器上下文，
+   * 下载器无法访问，必须保留浏览器原生下载
+   * @param {string} url 下载地址
+   * @returns {boolean} 是否可提交
+   */
+  function isSubmittableUrl(url) {
+    if (typeof url !== 'string' || url.length === 0) {
+      return false;
+    }
+    try {
+      return SUBMITTABLE_PROTOCOLS.indexOf(new URL(url).protocol) >= 0;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * 解析额外请求头
    * @param {string} value 多行请求头
@@ -93,7 +114,10 @@
       var extraHeaders =
         parseExtraHeaders(taskOptions.extraHeaders) || {};
       var userAgent = taskOptions.userAgent || navigator.userAgent;
-      var referer = taskOptions.referer || target.pageUrl;
+      // info about:/blob: 等页面地址不能作为 referrer，避免主程序按协议拒单
+      var referer =
+        taskOptions.referer ||
+        (/^https?:\/\//i.test(target.pageUrl) ? target.pageUrl : '');
       if (userAgent) {
         extraHeaders['User-Agent'] = userAgent;
       }
@@ -133,6 +157,9 @@
      * @returns {Promise<object>} 提交结果
      */
     async function submitTarget(target, taskOptions) {
+      if (!isSubmittableUrl(target.url)) {
+        return { kind: 'skipped', reason: 'unsupported-protocol' };
+      }
       var cookies = [];
       if (taskOptions.useBrowserCookies && !taskOptions.cookie) {
         cookies = await submitService.readCookies(target.url);
@@ -175,6 +202,10 @@
       if (isSensitiveTarget(target) && config.downloadMode !== 'confirm') {
         return { kind: 'skipped', reason: 'sensitive-domain' };
       }
+      // info 不可提交协议必须在取消原生下载之前放行，避免接管失败还丢掉浏览器下载
+      if (!isSubmittableUrl(target.url)) {
+        return { kind: 'skipped', reason: 'unsupported-protocol' };
+      }
       try {
         await actions.cancelNative();
       } catch (error) {
@@ -204,6 +235,7 @@
     return {
       defaultOptions: defaultOptions,
       parseExtraHeaders: parseExtraHeaders,
+      isSubmittableUrl: isSubmittableUrl,
       submitTarget: submitTarget,
       isSensitiveTarget: isSensitiveTarget,
       runAutomatic: runAutomatic,
@@ -215,6 +247,7 @@
   global.YunaInterceptionHandoff = {
     parseExtraHeaders: parseExtraHeaders,
     defaultOptions: defaultOptions,
+    isSubmittableUrl: isSubmittableUrl,
     createHandoffService: createHandoffService,
   };
 })(globalThis);

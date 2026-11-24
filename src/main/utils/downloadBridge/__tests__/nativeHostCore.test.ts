@@ -231,6 +231,60 @@ describe('原生消息安全校验', () => {
     ).toThrow('媒体地址不是受支持的清单');
   });
 
+  it('丢弃非 http(s) 来源页面而不是拒绝整单', () => {
+    const origin = { origin: `chrome-extension://${EXT_ID}` };
+    const nonHttpReferrers = [
+      'about:client',
+      'blob:https://vdownload.example.com/407484',
+      'file:///C:/tmp/page.html',
+      `chrome-extension://${EXT_ID}/page.html`,
+      'http://127.0.0.1/page',
+    ];
+    for (const referrer of nonHttpReferrers) {
+      const result = core.validateSubmitMessage(
+        buildSubmit({
+          payload: {
+            url: 'https://cdn.example.com/a.mp4',
+            media: undefined,
+            referrer,
+          },
+        }),
+        CONFIG,
+        origin,
+      );
+      expect(result.payload.url).toBe('https://cdn.example.com/a.mp4');
+      expect(result.payload.referrer).toBeUndefined();
+    }
+
+    const kept = core.validateSubmitMessage(
+      buildSubmit({
+        payload: {
+          url: 'https://cdn.example.com/a.mp4',
+          media: undefined,
+          referrer: 'https://hanime1.me/',
+        },
+      }),
+      CONFIG,
+      origin,
+    );
+    expect(kept.payload.referrer).toBe('https://hanime1.me/');
+  });
+
+  it('主下载地址非白名单协议仍然拒绝', () => {
+    expect(() =>
+      core.validateSubmitMessage(
+        buildSubmit({
+          payload: {
+            url: 'blob:https://vdownload.example.com/407484',
+            media: undefined,
+          },
+        }),
+        CONFIG,
+        { origin: `chrome-extension://${EXT_ID}` },
+      ),
+    ).toThrow('不支持的下载协议');
+  });
+
   it('识别私网地址', () => {
     expect(core.isPrivateHost('192.168.1.1')).toBe(true);
     expect(core.isPrivateHost('8.8.8.8')).toBe(false);
@@ -239,5 +293,10 @@ describe('原生消息安全校验', () => {
     expect(() => core.validateUrl('file:///etc/passwd', false)).toThrow(
       '不支持的下载协议',
     );
+    try {
+      core.validateUrl('file:///etc/passwd', false);
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe('unsupported-protocol');
+    }
   });
 });

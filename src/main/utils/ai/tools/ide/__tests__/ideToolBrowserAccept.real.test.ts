@@ -205,7 +205,7 @@ maybe('外置浏览器实机验收', () => {
 			timeout: 10,
 		});
 		const errorText = String((hung as { __error?: string }).__error ?? '');
-		expect(errorText).toMatch(/hung past grace|tab killed/i);
+		expect(errorText).toMatch(/hung past .*budget|released tab|tab killed/i);
 
 		// info 宿主存活判据：随后仍能列举标签
 		const tabs = await callBrowser({ action: 'tabs' });

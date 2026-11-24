@@ -85,7 +85,9 @@ describe('AppImage 检测补充可执行路径', () => {
   });
 });
 
-describe('Linux 桌面集成安装与卸载', () => {
+// Linux 桌面集成依赖 POSIX 根路径与 Linux 原生主机注册，Windows 上无法真实写入
+const linuxSuite = process.platform === 'linux' ? describe : describe.skip;
+linuxSuite('Linux 桌面集成安装与卸载', () => {
   let home: string;
 
   beforeEach(() => {

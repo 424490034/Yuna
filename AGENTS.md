@@ -135,6 +135,7 @@ src/
 - Never 在渲染路径中执行耗时操作
 - Never 在列表渲染中省略 key
 - Never 硬编码敏感信息
+- Never 在 renderer 源码或用户界面中出现 OMP / Oh My Pi 等内部引擎标识；统一使用业务名称，由 `pnpm run rules:check` 强制拦截
 - Never 修改 lock 文件
 - Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
 

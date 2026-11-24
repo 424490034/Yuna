@@ -66,8 +66,8 @@ export async function launchIde() {
 export async function waitReady(child, maxMs = 180_000) {
   const deadline = Date.now() + maxMs;
   while (Date.now() < deadline) {
-    if (child && child.exitCode !== null) {
-      throw new Error(`IDE 进程提前退出，code=${child.exitCode}`);
+    if (child && (typeof child.exitCode === 'number' || child.signalCode)) {
+      throw new Error(`IDE 进程提前退出，code=${child.exitCode ?? child.signalCode}`);
     }
     if (fs.existsSync(READY_FILE)) {
       try {

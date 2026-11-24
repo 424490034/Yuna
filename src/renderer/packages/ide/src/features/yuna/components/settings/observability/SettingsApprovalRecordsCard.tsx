@@ -4,9 +4,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
-import { useObservabilityRpc } from '../../../../../../../../src/hooks/useObservabilityRpc';
-import type { ApprovalReplayData } from '../../../../../../../../src/services/observabilityService';
-import type { ToolApprovalReplayEntry } from '../../../../../../../../../main/utils/aiRuntime/ide/session/toolApprovalRecordsCore';
+import { useObservabilityRpc } from '../../../hooks/useObservabilityRpc';
+import type {
+  ApprovalReplayData,
+  ToolApprovalReplayEntry,
+} from '../../../utils/observabilityService';
 
 /** 回放状态展示键 */
 const STATUS_LABEL_KEYS: Record<string, string> = {

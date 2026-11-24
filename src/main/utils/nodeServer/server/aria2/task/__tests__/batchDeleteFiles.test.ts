@@ -123,6 +123,65 @@ describe('batchDeleteFiles', () => {
     });
   });
 
+  it('aria2 返回正斜杠路径时归一化为系统分隔符再移入回收站', async () => {
+    const client = Aria2Application.engineClient as NonNullable<
+      typeof Aria2Application.engineClient
+    >;
+    (client.getTaskFiles as jest.Mock).mockResolvedValue([
+      { path: 'C:/downloads/ok.bin' },
+    ]);
+
+    const result = await batchDeleteFiles(request);
+
+    expect(shell.trashItem).toHaveBeenCalledWith('C:\\downloads\\ok.bin');
+    expect(shell.trashItem).not.toHaveBeenCalledWith('C:/downloads/ok.bin');
+    expect(result.successCount).toBe(1);
+    expect(result.deletedFileCount).toBe(1);
+  });
+
+  it('永久删除模式下同样归一化正斜杠路径', async () => {
+    const userConfigMock = Aria2Application.configManager
+      ?.getUserConfig as unknown as jest.Mock;
+    userConfigMock.mockImplementation(
+      (key: string, fallback: unknown) =>
+        key === 'file-deletion-mode' ? 'permanent' : fallback,
+    );
+    const client = Aria2Application.engineClient as NonNullable<
+      typeof Aria2Application.engineClient
+    >;
+    (client.getTaskFiles as jest.Mock).mockResolvedValue([
+      { path: 'C:/downloads/ok.bin' },
+    ]);
+
+    await batchDeleteFiles(request);
+
+    expect(rmSync).toHaveBeenCalledWith('C:\\downloads\\ok.bin', {
+      force: true,
+    });
+  });
+
+  it('删除文件后清理 aria2 续传控制文件', async () => {
+    const client = Aria2Application.engineClient as NonNullable<
+      typeof Aria2Application.engineClient
+    >;
+    (client.getTaskFiles as jest.Mock).mockResolvedValue([
+      { path: 'C:/downloads/movie.mp4' },
+    ]);
+    (existsSync as jest.Mock).mockImplementation(
+      (target: string) =>
+        target === 'C:\\downloads\\movie.mp4' ||
+        target === 'C:\\downloads\\movie.mp4.aria2',
+    );
+
+    const result = await batchDeleteFiles(request);
+
+    expect(shell.trashItem).toHaveBeenCalledWith('C:\\downloads\\movie.mp4');
+    expect(rmSync).toHaveBeenCalledWith('C:\\downloads\\movie.mp4.aria2', {
+      force: true,
+    });
+    expect(result.successCount).toBe(1);
+  });
+
   it('进行中任务先移除任务再删除文件', async () => {
     const client = Aria2Application.engineClient as NonNullable<
       typeof Aria2Application.engineClient

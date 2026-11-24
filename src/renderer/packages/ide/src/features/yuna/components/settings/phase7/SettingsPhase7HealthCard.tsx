@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   phase7RuntimeRequest,
   type Phase7RuntimeDomain,
-} from '../../../../../../../../src/services/phase7RuntimeService';
+} from '../../../utils/phase7RuntimeService';
 
 /** 固定探测顺序的九个运行域 */
 const HEALTH_DOMAINS: readonly Phase7RuntimeDomain[] = [

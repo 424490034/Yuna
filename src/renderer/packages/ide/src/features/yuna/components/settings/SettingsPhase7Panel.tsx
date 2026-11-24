@@ -4,7 +4,7 @@
 
 import { useCallback, useState } from 'react';
 import { useI18n } from '../../i18n';
-import { usePhase7Settings } from '../../../../../../../src/hooks/usePhase7Settings';
+import { usePhase7Settings } from '../../hooks/usePhase7Settings';
 import type { Phase7SettingValue } from '../../../../../../../src/services/phase7SettingsModel';
 import { SettingsPhase7Field } from './SettingsPhase7Field';
 import { SettingsPhase7EvalCard } from './phase7/SettingsPhase7EvalCard';

@@ -38,7 +38,7 @@ async function main(): Promise<number> {
     phases: [],
   };
   if (only === 'all' || only === 'onboarding') {
-    console.log('[desktop-acceptance] 开始独立引导窗口验收...');
+    console.log('[desktop-acceptance] 开始下载中心内联引导验收...');
     report.phases.push(await runOnboardingPhase(artifactsDir));
   }
   if (only === 'all' || only === 'desktop') {

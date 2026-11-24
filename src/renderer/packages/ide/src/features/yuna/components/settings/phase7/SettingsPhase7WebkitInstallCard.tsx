@@ -6,7 +6,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import type { Phase7CapabilitySettings } from '../../../../../../../../../shared/ide/capabilityPhase7Settings';
-import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
 import {
 	WebkitInstallField,
 	WebkitInstallToggle,

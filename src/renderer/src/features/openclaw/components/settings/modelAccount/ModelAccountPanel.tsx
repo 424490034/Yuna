@@ -1,19 +1,19 @@
 /**
- * OMP Provider 账户/目录容器
+ * Model account 账户/目录容器
  * 通过 useRequest 调用 nodeServer POST，组合展示视图
  */
 import { useCallback, useMemo, useState } from 'react';
 import {
-  useOmpProviderDiscover,
-  useOmpProviderLogin,
-  useOmpProviderList,
-  type OmpProviderModelView,
-} from '../../../apis/ompProvider';
-import { OmpProviderPanelView } from './OmpProviderPanelView';
+  useModelAccountDiscover,
+  useModelAccountLogin,
+  useModelAccountList,
+  type ModelAccountModelView,
+} from '../../../apis/modelAccount';
+import { ModelAccountPanelView } from './ModelAccountPanelView';
 import {
-  createOmpProviderTranslate,
-  detectOmpProviderLocale,
-} from './ompProviderMessages';
+  createModelAccountTranslate,
+  detectModelAccountLocale,
+} from './modelAccountMessages';
 
 /* 读取错误信息文本 */
 function readErrorMessage(error: unknown): string | null {
@@ -26,17 +26,17 @@ function readErrorMessage(error: unknown): string | null {
   return String(error);
 }
 
-/* OMP Provider 账户/目录容器 */
-export function OmpProviderPanel() {
+/* Model account 账户/目录容器 */
+export function ModelAccountPanel() {
   /* 面板语言 */
-  const locale = useMemo(() => detectOmpProviderLocale(), []);
+  const locale = useMemo(() => detectModelAccountLocale(), []);
   /* 面板文案 */
-  const translate = useMemo(() => createOmpProviderTranslate(locale), [locale]);
-  const [listRes] = useOmpProviderList();
-  const [, discoverFetch] = useOmpProviderDiscover();
-  const [, loginFetch] = useOmpProviderLogin();
+  const translate = useMemo(() => createModelAccountTranslate(locale), [locale]);
+  const [listRes] = useModelAccountList();
+  const [, discoverFetch] = useModelAccountDiscover();
+  const [, loginFetch] = useModelAccountLogin();
   const [discovered, setDiscovered] = useState<
-    Readonly<Record<string, OmpProviderModelView[]>>
+    Readonly<Record<string, ModelAccountModelView[]>>
   >({});
   const [messageByProvider, setMessageByProvider] = useState<
     Readonly<Record<string, string>>
@@ -134,7 +134,7 @@ export function OmpProviderPanel() {
   );
 
   return (
-    <OmpProviderPanelView
+    <ModelAccountPanelView
       providers={providers}
       loading={listRes.loading}
       error={error}

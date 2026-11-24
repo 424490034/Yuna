@@ -19,6 +19,12 @@ interface SubmitService {
   submitPayload: (payload: Record<string, unknown>) => Promise<SubmitResult>;
 }
 
+/** 提交失败结果（含消息） */
+interface FailedSubmitResult extends SubmitResult {
+  /** 失败消息 */
+  message?: string;
+}
+
 /** 提交服务工厂 */
 interface SubmitServiceModule {
   /** 创建提交服务 */
@@ -160,6 +166,89 @@ describe('扩展提交通道回退', () => {
     });
     const result = await service.submitPayload({ url: 'https://example.com/a.m3u8' });
     expect(result).toMatchObject({ ok: false, reason: 'media-protected' });
+    expect(bridgeApi.submitDownload).not.toHaveBeenCalled();
+  });
+
+  it('安全通道不可用时错误消息携带可诊断状态与自救指引', async () => {
+    const nativeClient = {
+      submit: jest.fn(async () => {
+        throw Object.assign(new Error('native-unavailable'), {
+          reason: 'native-unavailable',
+        });
+      }),
+      getStatus: () => ({ lastError: 'native-unavailable' }),
+    };
+    const socketClient = {
+      isConnected: () => false,
+      getStatus: () => ({
+        connected: false,
+        port: 17833,
+        lastError: 'bridge-unavailable',
+        lastCloseCode: 1006,
+        protocolMismatch: false,
+        fatal: false,
+      }),
+      submit: jest.fn(),
+    };
+    const rememberError = jest.fn();
+    const service = submitModule.createSubmitService({
+      api: { storage: createStorage(), cookies: undefined },
+      bridgeApi: { submitDownload: jest.fn() },
+      nativeClient,
+      socketClient,
+      readConfig: async () => createConfig(),
+      setBadge: jest.fn(),
+      rememberError,
+      onAuthFailure: jest.fn(),
+    });
+    const result = (await service.submitPayload({
+      url: 'https://example.com/a.bin',
+    })) as FailedSubmitResult;
+    expect(result).toMatchObject({ ok: false, reason: 'bridge-secure-required' });
+    expect(result.message).toContain('ws=disconnected');
+    expect(result.message).toContain('port=17833');
+    expect(result.message).toContain('bridge-unavailable');
+    expect(result.message).toContain('native-unavailable');
+    expect(result.message).toContain('重新配对');
+    expect(rememberError).toHaveBeenCalledWith(
+      'bridge-secure-required',
+      expect.stringContaining('port=17833'),
+    );
+  });
+
+  it('协议不支持视为终态错误，不再尝试后续通道', async () => {
+    const nativeClient = {
+      submit: jest.fn(async () => {
+        throw Object.assign(new Error('不支持的下载协议'), {
+          reason: 'unsupported-protocol',
+        });
+      }),
+      getStatus: () => ({ lastError: '' }),
+    };
+    const socketClient = {
+      isConnected: () => true,
+      submit: jest.fn(),
+    };
+    const bridgeApi = { submitDownload: jest.fn() };
+    const rememberError = jest.fn();
+    const service = submitModule.createSubmitService({
+      api: { storage: createStorage(), cookies: undefined },
+      bridgeApi,
+      nativeClient,
+      socketClient,
+      readConfig: async () => createConfig(),
+      setBadge: jest.fn(),
+      rememberError,
+      onAuthFailure: jest.fn(),
+    });
+    const result = await service.submitPayload({
+      url: 'blob:https://example.com/abc',
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'unsupported-protocol',
+    });
+    expect(socketClient.submit).not.toHaveBeenCalled();
     expect(bridgeApi.submitDownload).not.toHaveBeenCalled();
   });
 });

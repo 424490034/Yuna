@@ -30,48 +30,50 @@ const clampNumber = (
   return Math.max(min, Math.min(max, Math.round(numberValue)));
 };
 
-/** 活动磁贴最小行高 */
-const ACTIVITY_MIN_HEIGHT = 2;
+/** 旧版默认布局几何（活动 2×2、任务与 NAT 各 1×2） */
+const LEGACY_DEFAULT_GEOMETRY: Array<{
+  /** 磁贴标识 */
+  i: DashboardTileId;
+  /** 起始列 */
+  x: number;
+  /** 起始行 */
+  y: number;
+  /** 宽度 */
+  w: number;
+  /** 高度 */
+  h: number;
+}> = [
+  { i: 'engine', x: 0, y: 0, w: 1, h: 1 },
+  { i: 'speedLimit', x: 1, y: 0, w: 1, h: 1 },
+  { i: 'speedDown', x: 2, y: 0, w: 1, h: 1 },
+  { i: 'speedUp', x: 3, y: 0, w: 1, h: 1 },
+  { i: 'active', x: 0, y: 1, w: 2, h: 1 },
+  { i: 'transfer', x: 2, y: 1, w: 2, h: 1 },
+  { i: 'activity', x: 0, y: 2, w: 2, h: 2 },
+  { i: 'tasks', x: 2, y: 2, w: 1, h: 2 },
+  { i: 'nat', x: 3, y: 2, w: 1, h: 2 },
+];
 
 /**
- * 判断两个布局项是否重叠
- * @param left 布局项
- * @param right 布局项
- * @returns 是否重叠
- */
-const isOverlapping = (
-  left: DashboardLayoutItem,
-  right: DashboardLayoutItem,
-): boolean =>
-  left.x < right.x + right.w &&
-  right.x < left.x + left.w &&
-  left.y < right.y + right.h &&
-  right.y < left.y + left.h;
-
-/**
- * 提升旧布局中的活动磁贴高度
- * 旧版本活动磁贴仅占一行，读取时提升为两行；若会与其它磁贴重叠则保持原样
+ * 判断是否为旧版默认布局
+ * 仅命中完整旧默认几何时才迁移，避免覆盖用户自定义布局
  * @param layout 布局列表
- * @returns 迁移后的布局
+ * @returns 是否为旧版默认布局
  */
-const migrateActivityHeight = (
-  layout: DashboardLayoutItem[],
-): DashboardLayoutItem[] => {
-  const activity = layout.find((item) => item.i === 'activity');
-  if (!activity || activity.h >= ACTIVITY_MIN_HEIGHT) {
-    return layout;
+const isLegacyDefaultLayout = (layout: DashboardLayoutItem[]): boolean => {
+  if (layout.length !== LEGACY_DEFAULT_GEOMETRY.length) {
+    return false;
   }
-  const candidate: DashboardLayoutItem = {
-    ...activity,
-    h: ACTIVITY_MIN_HEIGHT,
-  };
-  const conflict = layout.some(
-    (item) => item.i !== 'activity' && isOverlapping(candidate, item),
-  );
-  if (conflict) {
-    return layout;
-  }
-  return layout.map((item) => (item.i === 'activity' ? candidate : item));
+  return LEGACY_DEFAULT_GEOMETRY.every((legacy) => {
+    const item = layout.find((entry) => entry.i === legacy.i);
+    return (
+      item !== undefined &&
+      item.x === legacy.x &&
+      item.y === legacy.y &&
+      item.w === legacy.w &&
+      item.h === legacy.h
+    );
+  });
 };
 
 /**
@@ -113,7 +115,10 @@ const readLayout = (): DashboardLayoutItem[] => {
   const merged = DEFAULT_DASHBOARD_LAYOUT.map(
     (item) => saved.get(item.i) ?? { ...item },
   );
-  return migrateActivityHeight(merged);
+  // info 旧版默认布局一次性迁移到新版默认几何（活动降为一行、任务与 NAT 各两列）
+  return isLegacyDefaultLayout(merged)
+    ? DEFAULT_DASHBOARD_LAYOUT.map((item) => ({ ...item }))
+    : merged;
 };
 
 /**

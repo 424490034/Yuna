@@ -94,7 +94,7 @@ chmod +x Yuna-<version>.AppImage
 - `yuan-user.json`：界面与用户设置。
 - `aria2/`：GeoIP、NAT 诊断、Tracker 状态、CLI 端点等数据。
 - `download-plugins/`：插件市场源与缓存。
-- `config.json` 的 `DOWNLOAD_ONBOARDING_STORE`：独立引导完成记录；删除该键并重启可重新触发首次引导。
+- 浏览器 `localStorage` 的 `download-center-onboarding`：下载中心使用须知与语言选择记录；删除该键或清空站点数据后可重新触发内联引导。
 - 下载文件默认写入系统下载目录，新建任务时可改到其他可写目录。
 
 ### 2.5.1 安装包校验与卸载验收

@@ -10,7 +10,7 @@ import '@testing-library/jest-dom';
 /** 健康探测服务替身 */
 const mockPhase7RuntimeRequest = jest.fn();
 
-jest.mock('../../../../../../../../../src/services/phase7RuntimeService', () => ({
+jest.mock('../../../../utils/phase7RuntimeService', () => ({
   phase7RuntimeRequest: (input: unknown) => mockPhase7RuntimeRequest(input),
 }));
 

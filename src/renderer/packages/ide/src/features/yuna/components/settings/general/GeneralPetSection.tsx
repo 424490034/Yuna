@@ -108,7 +108,11 @@ export function GeneralPetSection(props: GeneralPetSectionProps) {
 		return (
 			<SettingsSection className="ref-pet-section">
 				<SectionTitle>{t('settings.general.petTitle')}</SectionTitle>
-				{loadFailed ? <FieldHint>{t('settings.general.petLoadFailed')}</FieldHint> : null}
+				{loadFailed ? (
+					<FieldHint>{t('settings.general.petLoadFailed')}</FieldHint>
+				) : (
+					<FieldHint>{t('common.loading')}</FieldHint>
+				)}
 			</SettingsSection>
 		);
 	}

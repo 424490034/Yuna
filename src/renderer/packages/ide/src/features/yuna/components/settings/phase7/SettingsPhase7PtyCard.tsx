@@ -4,7 +4,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
 
 /** PTY 会话快照（字段可能缺省） */
 interface PtySessionSnapshot {

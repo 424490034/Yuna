@@ -1,21 +1,21 @@
 /**
- * OMP Provider 账户/目录展示视图
+ * Model account 账户/目录展示视图
  * 纯展示组件：账户列表、凭据状态、登录入口、模型目录与错误提示
  */
 import { useMemo } from 'react';
 import { LoadingOutlined, LoginOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button } from '../../ui/button';
-import type { OmpProviderView } from '../../../apis/ompProvider';
+import type { ModelAccountView } from '../../../apis/modelAccount';
 import {
-  createOmpProviderTranslate,
-  type OmpProviderLocale,
-  type OmpProviderTranslate,
-} from './ompProviderMessages';
+  createModelAccountTranslate,
+  type ModelAccountLocale,
+  type ModelAccountTranslate,
+} from './modelAccountMessages';
 
 /* 视图入参 */
-export interface OmpProviderPanelViewProps {
+export interface ModelAccountPanelViewProps {
   /* Provider 账户/目录列表 */
-  providers: OmpProviderView[];
+  providers: ModelAccountView[];
   /* 列表加载态 */
   loading: boolean;
   /* 列表错误信息 */
@@ -29,7 +29,7 @@ export interface OmpProviderPanelViewProps {
   /* 模型发现回调 */
   onDiscover: (providerId: string) => void;
   /* 面板语言（缺省简体中文） */
-  locale?: OmpProviderLocale;
+  locale?: ModelAccountLocale;
 }
 
 /* 判断是否支持 OAuth 登录 */
@@ -38,14 +38,14 @@ function hasOAuth(authModes: string[]): boolean {
 }
 
 /* 凭据状态徽标样式 */
-function credentialClass(status: OmpProviderView['credential']['status']): string {
+function credentialClass(status: ModelAccountView['credential']['status']): string {
   return status === 'ready' ? 'text-primary' : 'text-destructive';
 }
 
 /* 凭据状态文案 */
 function credentialLabel(
-  translate: OmpProviderTranslate,
-  status: OmpProviderView['credential']['status'],
+  translate: ModelAccountTranslate,
+  status: ModelAccountView['credential']['status'],
 ): string {
   return status === 'ready' ? translate('credentialReady') : translate('credentialMissing');
 }
@@ -53,13 +53,13 @@ function credentialLabel(
 /* 单个 Provider 卡片属性 */
 interface ProviderCardProps {
   /* Provider 视图 */
-  provider: OmpProviderView;
+  provider: ModelAccountView;
   /* 是否执行中 */
   busy: boolean;
   /* 操作提示 */
   message?: string;
   /* 翻译函数 */
-  translate: OmpProviderTranslate;
+  translate: ModelAccountTranslate;
   /* 登录入口 */
   onLogin: (providerId: string) => void;
   /* 模型发现 */
@@ -179,8 +179,8 @@ function ProviderCard({
   );
 }
 
-/* OMP Provider 账户/目录展示视图 */
-export function OmpProviderPanelView({
+/* Model account 账户/目录展示视图 */
+export function ModelAccountPanelView({
   providers,
   loading,
   error,
@@ -189,11 +189,11 @@ export function OmpProviderPanelView({
   onLogin,
   onDiscover,
   locale = 'zh-CN',
-}: OmpProviderPanelViewProps) {
+}: ModelAccountPanelViewProps) {
   /* 翻译函数 */
-  const translate = useMemo(() => createOmpProviderTranslate(locale), [locale]);
+  const translate = useMemo(() => createModelAccountTranslate(locale), [locale]);
   /* 标题 id */
-  const titleId = 'omp-provider-panel-title';
+  const titleId = 'model-account-panel-title';
 
   return (
     <section className="space-y-4" aria-labelledby={titleId} aria-busy={loading}>

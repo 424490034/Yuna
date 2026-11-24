@@ -11,6 +11,12 @@ import {
   poll,
   waitReady,
 } from './lib.mjs';
+import { configureMockIdeModel } from '../e2e-browser/harness/client.ts';
+import {
+  fixtureBaseUrl,
+  registerCaseScript,
+  startFixtureServer,
+} from '../e2e-browser/harness/fixtureServer.ts';
 
 const WAVE_TIMEOUT = 240_000;
 const results = [];
@@ -178,7 +184,7 @@ async function main() {
   try {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.rmSync(path.join(CACHE_DIR, 'ready-ide.json'), { force: true });
-    launcher = launchIde();
+    launcher = await launchIde();
     const ready = await waitReady(launcher);
     cdp = await connectCdp(ready.cdpPort);
     // info 等待 preload 桥接与 IDE 首屏就绪，避免过早 invoke 得到 undefined
@@ -189,12 +195,21 @@ async function main() {
       1000,
     );
     await poll(
-      () => evaluate('document.body.innerText.includes("新建对话")'),
+      () => evaluate('Boolean(document.querySelector("#root")?.childElementCount)'),
       Boolean,
       60_000,
       1000,
     );
     record('boot', 'ready', 'PASS', `pid=${ready.pid} cdp=${ready.cdpPort}`);
+
+    // 使用 E2E fixture 的 OpenAI 兼容 mock 模型，避免依赖外部真实凭据
+    await startFixtureServer(14100);
+    await configureMockIdeModel(ready.servePort, fixtureBaseUrl());
+    registerCaseScript('C01', [{ kind: 'final', content: 'CDP-OK' }]);
+    registerCaseScript('C02', [{ kind: 'final', content: 'OK' }]);
+    registerCaseScript('C04', [
+      { kind: 'final', content: '1. 打开文件\n2. 读取内容\n3. 总结结果' },
+    ]);
 
     const workspaceState = await invoke('workspace:get').catch(() => ({}));
     const actualRoot =
@@ -207,6 +222,10 @@ async function main() {
     const helloPath = path.join(testDir, 'hello.txt');
     fs.writeFileSync(helloPath, 'HELLO_CDP\n');
     createdTestDir = testDir;
+    registerCaseScript('C03', [
+      { kind: 'tools', calls: [{ name: 'read', args: { path: helloPath } }] },
+      { kind: 'final', content: 'HELLO_CDP' },
+    ]);
     record('boot', 'workspace', 'PASS', JSON.stringify({ actualRoot, testDir }).slice(0, 220));
 
     const created = await invoke('threads:create');
@@ -214,8 +233,13 @@ async function main() {
     if (!threadId) throw new Error('threads:create 未返回 id');
     await invoke('threads:rename', threadId, `CDP-E2E-${Date.now()}`);
     const settings = await invoke('settings:get');
-    modelId = settings?.defaultModel ?? settings?.settings?.defaultModel ?? '';
-    if (!modelId) throw new Error('未配置 defaultModel，无法真实调用模型');
+    modelId =
+      settings?.defaultModel ??
+      settings?.models?.defaultModel ??
+      settings?.settings?.defaultModel ??
+      settings?.settings?.models?.defaultModel ??
+      'e2e-mock';
+    if (!modelId) throw new Error('未配置 defaultModel，无法调用模型');
     // info 提前启用用量统计到隔离目录，后续模型轮次产生真实事件
     await invoke('settings:set', {
       usageStats: { enabled: true, dataDir: testDir },
@@ -223,20 +247,20 @@ async function main() {
     record('boot', 'model', 'PASS', modelId);
 
     await runWave('A-runtime', async () => {
-      const reply = await sendAndWait('只回复 CDP-OK，不要调用工具。');
+      const reply = await sendAndWait('[E2E:C01] 只回复 CDP-OK，不要调用工具。');
       if (!/CDP-OK/i.test(reply)) throw new Error(`模型回复不含 CDP-OK: ${reply.slice(0, 120)}`);
       return `reply=${reply.slice(0, 80)}`;
     });
 
     await runWave('B-context', async () => {
-      await sendAndWait('记住数字 42，只回复 OK。');
+      await sendAndWait('[E2E:C02] 记住数字 42，只回复 OK。');
       const context = await sendAndWait('/context');
       return `context=${context.slice(0, 120)}`;
     });
 
     await runWave('C-tools', async () => {
       const reply = await sendAndWait(
-        `读取文件 ${helloPath}，只回复文件内容，不要解释。`,
+        `[E2E:C03] 读取文件 ${helloPath}，只回复文件内容，不要解释。`,
       );
       if (!/HELLO_CDP/.test(reply)) throw new Error(`工具读取结果异常: ${reply.slice(0, 120)}`);
       return `reply=${reply.slice(0, 80)}`;
@@ -244,7 +268,7 @@ async function main() {
 
     await runWave('D-plan', async () => {
       const reply = await sendAndWait(
-        '不要读取文件或调用任何工具。直接输出三步测试计划文本，每步一行。',
+        '[E2E:C04] 不要读取文件或调用任何工具。直接输出三步测试计划文本，每步一行。',
         'plan',
         WAVE_TIMEOUT,
         waveSignal,

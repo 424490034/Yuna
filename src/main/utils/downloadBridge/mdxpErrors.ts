@@ -20,6 +20,7 @@ const RATE_LIMIT_REASONS = new Set(['rate-limited']);
 const INVALID_REASONS = new Set([
   'protocol',
   'invalid-url',
+  'unsupported-protocol',
   'private-url',
   'media-protected',
   'media-unsupported',

@@ -2,7 +2,7 @@
  * 文件共享浏览器 — 页面状态与交互 Hook
  * 汇总 URL 参数、主题、移动端断点、分类/搜索、弹窗开关、目录导航等页面级状态
  */
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   CategoryKey,
   FileItem,
@@ -78,12 +78,12 @@ interface UseFileBrowserStateResult {
  * 页面状态与交互管理 Hook
  */
 export const useFileBrowserState = (): UseFileBrowserStateResult => {
-  /** 从 URL 参数中提取 baseUrl */
-  const baseUrl = useMemo(() => {
+  /** 当前目录 URL 路径（随文件夹导航更新） */
+  const [baseUrl, setBaseUrl] = useState(() => {
     const params = new URLSearchParams(window.location.search);
 
     return params.get('baseUrl') || '';
-  }, []);
+  });
 
   /** 主题模式管理 */
   const { isDark, toggleTheme } = useThemeMode();
@@ -115,6 +115,9 @@ export const useFileBrowserState = (): UseFileBrowserStateResult => {
       const url = new URL(window.location.href);
       url.searchParams.set('baseUrl', href);
       window.history.pushState(null, '', url.toString());
+
+      // 同步当前目录，供上传/新建文件夹使用同一路径
+      setBaseUrl(href);
 
       // 重新获取新目录数据
       fetch(href);
@@ -169,6 +172,7 @@ export const useFileBrowserState = (): UseFileBrowserStateResult => {
       const params = new URLSearchParams(window.location.search);
       const newBaseUrl = params.get('baseUrl') || '';
 
+      setBaseUrl(newBaseUrl);
       if (newBaseUrl) {
         fetch(newBaseUrl);
       }

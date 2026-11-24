@@ -1,14 +1,14 @@
 /**
- * OMP Provider 展示视图测试
+ * Model account 展示视图测试
  * 覆盖账户列表、凭据状态、模型目录、登录入口与错误/空态
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { OmpProviderPanelView } from '../OmpProviderPanelView';
-import type { OmpProviderView } from '../../../../apis/ompProvider';
+import { ModelAccountPanelView } from '../ModelAccountPanelView';
+import type { ModelAccountView } from '../../../../apis/modelAccount';
 
 /* 已就绪的 Kiro 账户 */
-const READY_PROVIDER: OmpProviderView = {
+const READY_PROVIDER: ModelAccountView = {
   id: 'kiro',
   name: 'Kiro',
   apiProtocol: 'kiro-api',
@@ -32,7 +32,7 @@ const READY_PROVIDER: OmpProviderView = {
 };
 
 /* 缺少凭据的 Modal 账户 */
-const MISSING_PROVIDER: OmpProviderView = {
+const MISSING_PROVIDER: ModelAccountView = {
   id: 'modal',
   name: 'Modal',
   apiProtocol: 'openai-completions',
@@ -54,9 +54,9 @@ const MISSING_PROVIDER: OmpProviderView = {
 };
 
 /* 渲染视图 */
-function renderView(overrides?: Partial<Parameters<typeof OmpProviderPanelView>[0]>) {
+function renderView(overrides?: Partial<Parameters<typeof ModelAccountPanelView>[0]>) {
   return render(
-    <OmpProviderPanelView
+    <ModelAccountPanelView
       providers={[READY_PROVIDER, MISSING_PROVIDER]}
       loading={false}
       error={null}
@@ -69,7 +69,7 @@ function renderView(overrides?: Partial<Parameters<typeof OmpProviderPanelView>[
   );
 }
 
-describe('OmpProviderPanelView', () => {
+describe('ModelAccountPanelView', () => {
   it('渲染账户列表与凭据状态', () => {
     renderView();
     expect(screen.getByText('Kiro')).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe('OmpProviderPanelView', () => {
     const onLogin = jest.fn();
     const onDiscover = jest.fn();
     /* Modal 具备动态发现能力时刷新按钮可点击 */
-    const discoverable: OmpProviderView = {
+    const discoverable: ModelAccountView = {
       ...MISSING_PROVIDER,
       credential: { status: 'ready', message: '凭据已就绪' },
       discoveryStatus: 'ready',
@@ -116,20 +116,20 @@ describe('OmpProviderPanelView', () => {
     expect(screen.getByRole('status')).toHaveTextContent('加载中...');
 
     rerender(
-      <OmpProviderPanelView
+      <ModelAccountPanelView
         providers={[]}
         loading={false}
-        error="加载 OMP 提供商失败"
+        error="加载模型账号失败"
         messageByProvider={{}}
         busyProviderId={null}
         onLogin={jest.fn()}
         onDiscover={jest.fn()}
       />,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('加载 OMP 提供商失败');
+    expect(screen.getByRole('alert')).toHaveTextContent('加载模型账号失败');
 
     rerender(
-      <OmpProviderPanelView
+      <ModelAccountPanelView
         providers={[]}
         loading={false}
         error={null}
@@ -139,7 +139,7 @@ describe('OmpProviderPanelView', () => {
         onDiscover={jest.fn()}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('暂无 OMP 提供商');
+    expect(screen.getByRole('status')).toHaveTextContent('暂无模型账号');
   });
 
   it('长文本节点带 title 便于完整信息查看', () => {
@@ -158,8 +158,8 @@ describe('OmpProviderPanelView', () => {
   it('提供区块、列表与账户卡片语义，并为操作按钮补充账户名', () => {
     renderView();
 
-    expect(screen.getByRole('region', { name: 'OMP 提供商' })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'OMP 提供商列表' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '模型账号' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: '模型账号列表' })).toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByRole('heading', { name: 'Kiro' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '登录 Kiro' })).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('OmpProviderPanelView', () => {
   it('英文语言下渲染英文文案与可访问名称', () => {
     renderView({ locale: 'en' });
 
-    expect(screen.getByText('OMP Providers')).toBeInTheDocument();
+    expect(screen.getByText('Model accounts')).toBeInTheDocument();
     expect(screen.getByText('Credential ready')).toBeInTheDocument();
     expect(screen.getByText('Missing credential')).toBeInTheDocument();
     expect(screen.getByText('No model catalog')).toBeInTheDocument();

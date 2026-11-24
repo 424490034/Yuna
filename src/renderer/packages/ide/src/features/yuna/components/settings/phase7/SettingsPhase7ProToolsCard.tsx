@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import { usePhase7Runtime } from '../../../../../../../../src/hooks/usePhase7Runtime';
+import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
 
 /** 单个专业工具状态 */
 interface ProToolStatusItem {

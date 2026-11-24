@@ -137,7 +137,7 @@ describe('sessionTranscriptIndexFts', () => {
     expect(queryTranscriptSessionIds(matchOf('marker'), dbPath)).toEqual(['t1']);
 
     // 连接仍缓存时损坏 FTS 倒排：查询应降级而非抛错
-    execOnDatabase(dbPath, 'DROP TABLE messages_fts_data');
+    execOnDatabase(dbPath, 'DROP TABLE messages_fts');
 
     expect(queryTranscriptSessionIds(matchOf('marker'), dbPath)).toEqual(['t1']);
     const diagnostics = inspectTranscriptIndex(dbPath);
@@ -148,7 +148,7 @@ describe('sessionTranscriptIndexFts', () => {
   it('显式修复从降级状态恢复 FTS5', async () => {
     await writeSession(root, 'ws-a', 't1', 'Recover', [messageEntry('a1', 'user', 'recover marker topic', 10)]);
     await syncTranscriptIndex({ sessionsRoot: root, dbPath });
-    execOnDatabase(dbPath, 'DROP TABLE messages_fts_data');
+    execOnDatabase(dbPath, 'DROP TABLE messages_fts');
     expect(queryTranscriptSessionIds(matchOf('marker'), dbPath)).toEqual(['t1']);
     expect(inspectTranscriptIndex(dbPath).mode).toBe('like');
 

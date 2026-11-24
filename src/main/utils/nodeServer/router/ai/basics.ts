@@ -68,7 +68,7 @@ import * as FileProcessingFunc from '../../server/ai/fileProcessing';
 import * as WebSearchFunc from '../../server/ai/webSearch';
 import * as CodeCliFunc from '../../server/ai/codeCli';
 import AIApprovalPolicyManageFunc from '../../server/ai/approvalPolicy';
-import OmpProviderFunc from '../../server/ai/ompProvider';
+import ModelAccountFunc from '../../server/ai/ompProvider';
 import { NodeIPCServerUrl } from '../../consts/router';
 
 export default {
@@ -222,8 +222,8 @@ export default {
   [NodeIPCServerUrl.CodeCliCheckVersion]: CodeCliFunc.checkVersionHandler,
   [NodeIPCServerUrl.CodeCliGetLatestVersion]: CodeCliFunc.getLatestVersionHandler,
 
-  // info OMP 新增 Provider 账户/目录 RPC
-  [NodeIPCServerUrl.AiOmpProvider]: OmpProviderFunc,
+  // info Model account 新增 Provider 账户/目录 RPC
+  [NodeIPCServerUrl.AiModelAccount]: ModelAccountFunc,
 
   // info 工具审批策略管理（始终允许工具持久化）
   [NodeIPCServerUrl.AIApprovalPolicyManage]: AIApprovalPolicyManageFunc,

@@ -18,6 +18,7 @@ export type BridgeFailureReason =
   | 'invalid-token'
   | 'token-revoked'
   | 'invalid-url'
+  | 'unsupported-protocol'
   | 'private-url'
   | 'engine-unavailable'
   | 'store-error'

@@ -8,7 +8,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { I18nProvider } from '../../../i18n';
-import type { UsePhase7SettingsState } from '../../../../../../../../src/hooks/usePhase7Settings';
+import type { UsePhase7SettingsState } from '../../../hooks/usePhase7Settings';
 import {
 	PHASE7_SETTINGS_DEFAULT_VALUES,
 	PHASE7_SETTINGS_FIELDS,
@@ -19,15 +19,15 @@ import {
 /** Hook 替身 */
 const mockUsePhase7Settings = jest.fn();
 
-jest.mock('../../../../../../../../src/hooks/usePhase7Settings', () => ({
+jest.mock('../../../hooks/usePhase7Settings', () => ({
 	usePhase7Settings: (options?: { auto?: boolean }) => mockUsePhase7Settings(options),
 }));
 
-jest.mock('../../../../../../../../src/services/phase7RuntimeService', () => ({
+jest.mock('../../../utils/phase7RuntimeService', () => ({
 	phase7RuntimeRequest: jest.fn(() => new Promise(() => undefined)),
 }));
 
-jest.mock('../../../../../../../../src/hooks/usePhase7Runtime', () => ({
+jest.mock('../../../hooks/usePhase7Runtime', () => ({
 	usePhase7Runtime: () => ({
 		data: null,
 		error: null,

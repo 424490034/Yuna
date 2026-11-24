@@ -4,6 +4,8 @@
   var api = globalThis.browser || globalThis.chrome;
   var ORIGINS = ['http://*/*', 'https://*/*'];
   var currentTakeover = null;
+  /** 用户是否手动改过本地桥端口（状态刷新不得覆盖，否则会提交到错误实例） */
+  var portTouched = false;
 
   /** 查询元素 */
   function byId(id) {
@@ -67,7 +69,11 @@
       ? health.address
       : 'http://127.0.0.1:' + port;
     byId('extension-id').textContent = config.extensionId || '-';
-    byId('port-input').value = String(port);
+    // info 状态刷新只回填未被用户改过的端口：否则会把刚填的端口冲回默认值，
+    // info 配对请求随之打到另一个 Yuna 实例并报「没有进行中的配对会话」
+    if (!portTouched) {
+      byId('port-input').value = String(port);
+    }
     var takeover = config.takeover || currentTakeover || {};
     currentTakeover = takeover;
     byId('auto-intercept').checked = Boolean(takeover.enabled);
@@ -87,6 +93,17 @@
         ? '可用'
         : '可用，应用未运行'
       : native.lastError || '不可用';
+    // info 安全通道诊断：区分已连接/版本不匹配/连接中/未连接原因，便于用户自救
+    var socketStatus = state.socket || {};
+    byId('ws-status').textContent = socketStatus.connected
+      ? '已连接' + (socketStatus.port ? ' : ' + socketStatus.port : '')
+      : socketStatus.protocolMismatch
+        ? '协议不匹配，请升级 Yuna'
+        : socketStatus.lastError
+          ? '未连接：' + socketStatus.lastError
+          : isPaired
+            ? '连接中'
+            : '未配对';
     byId('remote-url-input').value = config.remoteUrl || '';
     byId('remote-status').textContent = config.remoteConnected
       ? '已连接'
@@ -536,6 +553,12 @@
     await loadState();
   }
 
+  /** 记录用户手动修改本地桥端口（E2E fill 也会派发 input/change） */
+  function markPortTouched() {
+    portTouched = true;
+  }
+  byId('port-input').addEventListener('input', markPortTouched);
+  byId('port-input').addEventListener('change', markPortTouched);
   byId('pair-button').addEventListener('click', function () {
     void handlePair();
   });

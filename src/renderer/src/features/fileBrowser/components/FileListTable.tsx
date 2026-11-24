@@ -82,7 +82,15 @@ export const FileListTable: React.FC<FileListTableProps> = ({
                   {record.name}
                 </FileLink>
               ) : (
-                <FolderLink href={record.href} isDark={isDark}>
+                <FolderLink
+                  href={record.href}
+                  isDark={isDark}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onFolderNavigate(record.href);
+                  }}
+                >
                   {record.name}
                 </FolderLink>
               )}
@@ -122,7 +130,7 @@ export const FileListTable: React.FC<FileListTableProps> = ({
         ),
       },
     ],
-    [isDark],
+    [isDark, onFolderNavigate],
   );
 
   /** 行点击事件处理 */

@@ -237,12 +237,14 @@ export const fsWriteHandlers: WorkspaceHandlerMap = {
     if (path.resolve(target.abs) === path.resolve(target.folder.absPath)) {
       return { ok: false, error: 'root-not-allowed' };
     }
-    if (!nodeFsExistsSync(target.abs)) {
+    // info 归一化为系统分隔符，避免正斜杠导致回收站 API 解析失败
+    const trashTarget = path.resolve(target.abs);
+    if (!nodeFsExistsSync(trashTarget)) {
       return { ok: false, error: 'not found' };
     }
     try {
       // info shell.trashItem 成功 resolve（Promise<void>），失败 reject——resolve 即视为成功
-      await shell.trashItem(target.abs);
+      await shell.trashItem(trashTarget);
       return { ok: true };
     } catch (err) {
       return {
