@@ -59,6 +59,9 @@ export const DEFAULT_PERF_SAMPLE_INTERVAL_MS = 30 * 1000;
 /** 默认维度窗口上限（维度标签已归一化，仍设上限兜底防高基数） */
 export const DEFAULT_MAX_PERF_DIMENSION_WINDOWS = 256;
 
+/** 默认最近告警保留条数（快照只暴露有界尾部） */
+export const DEFAULT_MAX_PERF_RECENT_ALERTS = 20;
+
 /** 下载维度默认预算放大上限（毫秒） */
 export const DEFAULT_DOWNLOAD_DIMENSION_LIMIT_MS = 60 * 1000;
 
@@ -156,6 +159,12 @@ export interface PerfMetricSnapshot extends PerfPercentileSnapshot {
   unit: PerfMetricUnit;
   /** 最小样本数 */
   minSamples: number;
+  /** 当前是否超阈值 */
+  exceeded: boolean;
+  /** 冷却期内被抑制的告警次数 */
+  suppressed: number;
+  /** 最近一次告警时间戳（无则 null） */
+  lastAlertAt: number | null;
 }
 
 /** 单维度快照 */
@@ -176,6 +185,8 @@ export interface PerfWatchdogSnapshot {
   metrics: Record<PerfMetricName, PerfMetricSnapshot>;
   /** 各维度快照（键为有界维度键） */
   dimensions: Record<string, PerfDimensionSnapshot>;
+  /** 最近告警（有界，按时间先后） */
+  recentAlerts: PerfAlert[];
 }
 
 /** 运行时资源采样结果 */
@@ -214,6 +225,8 @@ export interface PerfWatchdogOptions {
   dimensionThresholds?: Record<string, Partial<PerfMetricThreshold>>;
   /** 维度窗口上限（默认 128） */
   maxDimensionWindows?: number;
+  /** 最近告警保留条数（默认 20） */
+  maxRecentAlerts?: number;
   /** 分位窗口容量 */
   windowCapacity?: number;
   /** 告警冷却时长 */
@@ -312,6 +325,11 @@ function formatValue(value: number): string {
   return String(rounded);
 }
 
+/** 构造告警冷却键：总览用指标名，维度用有界维度键 */
+function buildAlertKey(target: string, mode: PerfThresholdMode): string {
+  return `${target}:${mode}`;
+}
+
 /** 性能看门狗 */
 export class PerfWatchdog {
   /** 各指标有界窗口 */
@@ -324,6 +342,8 @@ export class PerfWatchdog {
   private readonly dimensionThresholds: Record<string, Partial<PerfMetricThreshold>>;
   /** 维度窗口上限 */
   private readonly maxDimensionWindows: number;
+  /** 最近告警保留条数 */
+  private readonly maxRecentAlerts: number;
   /** 维度窗口容量 */
   private readonly windowCapacity?: number;
   /** 告警冷却时长 */
@@ -342,6 +362,8 @@ export class PerfWatchdog {
   private readonly lastAlertAt = new Map<string, number>();
   /** 各判定键冷却期抑制次数 */
   private readonly suppressedCounts = new Map<string, number>();
+  /** 最近告警有界尾部 */
+  private readonly recentAlerts: PerfAlert[] = [];
   /** 当前定时器句柄 */
   private timerHandle: PerfTimerHandle | null = null;
   /** 告警日志出口 */
@@ -353,6 +375,10 @@ export class PerfWatchdog {
     this.maxDimensionWindows = Math.max(
       0,
       Math.floor(options.maxDimensionWindows ?? DEFAULT_MAX_PERF_DIMENSION_WINDOWS),
+    );
+    this.maxRecentAlerts = Math.max(
+      0,
+      Math.floor(options.maxRecentAlerts ?? DEFAULT_MAX_PERF_RECENT_ALERTS),
     );
     this.windowCapacity = options.windowCapacity ?? undefined;
     this.cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_PERF_COOLDOWN_MS);
@@ -493,37 +519,47 @@ export class PerfWatchdog {
     };
   }
 
-  /** 生成看门狗快照 */
+  /** 生成看门狗快照（总览 + 分维 + 有界最近告警） */
   snapshot(): PerfWatchdogSnapshot {
     const metrics: Partial<Record<PerfMetricName, PerfMetricSnapshot>> = {};
     for (const metric of PERF_METRIC_NAMES) {
       const threshold = this.thresholds[metric];
       const window = this.windows.get(metric);
       const snapshot = window?.snapshot() ?? { count: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 };
+      const latest = window?.latest() ?? 0;
+      const key = buildAlertKey(metric, threshold.mode);
       metrics[metric] = {
         ...snapshot,
         metric,
-        latest: window?.latest() ?? 0,
+        latest,
         mode: threshold.mode,
         limit: threshold.limit,
         unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
         minSamples: Math.max(1, threshold.minSamples ?? 1),
+        exceeded: this.isSnapshotExceeded(snapshot, latest, threshold),
+        suppressed: this.suppressedCounts.get(key) ?? 0,
+        lastAlertAt: this.lastAlertAt.get(key) ?? null,
       };
     }
     const dimensions: Record<string, PerfDimensionSnapshot> = {};
     for (const entry of this.dimensionWindows.values()) {
       const snapshot = entry.window.snapshot();
       const threshold = this.resolveDimensionThreshold(entry);
+      const latest = entry.window.latest();
+      const key = buildAlertKey(entry.key, threshold.mode);
       dimensions[entry.key] = {
         ...snapshot,
         dimension: entry.key,
         labels: { ...entry.labels },
         metric: entry.metric,
-        latest: entry.window.latest(),
+        latest,
         mode: threshold.mode,
         limit: threshold.limit,
         unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
         minSamples: Math.max(1, threshold.minSamples ?? 1),
+        exceeded: this.isSnapshotExceeded(snapshot, latest, threshold),
+        suppressed: this.suppressedCounts.get(key) ?? 0,
+        lastAlertAt: this.lastAlertAt.get(key) ?? null,
       };
     }
     return {
@@ -531,6 +567,7 @@ export class PerfWatchdog {
       cooldownMs: this.cooldownMs,
       metrics: metrics as Record<PerfMetricName, PerfMetricSnapshot>,
       dimensions,
+      recentAlerts: this.recentAlerts.map((alert) => ({ ...alert })),
     };
   }
 
@@ -542,6 +579,18 @@ export class PerfWatchdog {
     this.dimensionWindows.clear();
     this.lastAlertAt.clear();
     this.suppressedCounts.clear();
+    this.recentAlerts.length = 0;
+  }
+
+  /** 依据快照与阈值计算当前是否超限 */
+  private isSnapshotExceeded(
+    snapshot: PerfPercentileSnapshot,
+    latest: number,
+    threshold: PerfMetricThreshold,
+  ): boolean {
+    const observed = threshold.mode === 'p95' ? snapshot.p95 : latest;
+    const minSamples = Math.max(1, threshold.minSamples ?? 1);
+    return snapshot.count >= minSamples && observed > threshold.limit;
   }
 
   /** 构造阈值判定结果 */
@@ -569,6 +618,17 @@ export class PerfWatchdog {
       sampleCount: snapshot.count,
       exceeded: snapshot.count >= minSamples && observed > threshold.limit,
     };
+  }
+
+  /** 写入有界最近告警，超出上限淘汰最旧条目 */
+  private pushRecentAlert(alert: PerfAlert): void {
+    if (this.maxRecentAlerts <= 0) {
+      return;
+    }
+    this.recentAlerts.push(alert);
+    if (this.recentAlerts.length > this.maxRecentAlerts) {
+      this.recentAlerts.splice(0, this.recentAlerts.length - this.maxRecentAlerts);
+    }
   }
 
   /** 判定维度窗口条目是否超阈值 */
@@ -622,7 +682,7 @@ export class PerfWatchdog {
 
   /** 按冷却策略发出结构化告警 */
   private emitAlert(evaluation: PerfThresholdEvaluation): void {
-    const key = `${evaluation.dimension ?? evaluation.metric}:${evaluation.mode}`;
+    const key = buildAlertKey(evaluation.dimension ?? evaluation.metric, evaluation.mode);
     const now = this.now();
     const lastAt = this.lastAlertAt.get(key);
     if (lastAt !== undefined && now - lastAt < this.cooldownMs) {
@@ -654,6 +714,7 @@ export class PerfWatchdog {
         evaluation.unit === 'ms' ? 'ms' : ''
       }${suppressedLabel}`,
     };
+    this.pushRecentAlert(alert);
     this.logger?.warn(alert.message, alert);
     for (const listener of [...this.listeners]) {
       try {
