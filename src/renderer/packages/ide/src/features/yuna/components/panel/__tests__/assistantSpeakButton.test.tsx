@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { useSpeechPlayback } from '../../../hooks/useSpeechPlayback';
 import { AssistantSpeakButton } from '../AssistantSpeakButton';
@@ -68,7 +68,7 @@ describe('AssistantSpeakButton 状态流转', () => {
     expect(screen.getByRole('button').querySelector('rect')).not.toBeNull();
   });
 
-  it('结构化消息只朗读正文并清洗代码块与表格', () => {
+  it('结构化消息只朗读正文并清洗代码块与表格', async () => {
     mockSpeak.mockResolvedValue({ data: { ok: true } });
     const content = JSON.stringify({
       _asyncAssistant: 1,
@@ -84,7 +84,10 @@ describe('AssistantSpeakButton 状态流转', () => {
       </I18nProvider>
     );
 
-    fireEvent.click(screen.getByRole('button'));
+    // info 朗读请求成功后异步复位 pending 态，需在 act 内等待微任务收敛
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button'));
+    });
 
     expect(mockSpeak).toHaveBeenCalledWith({ data: { text: '标题 A B 结尾。' } });
   });
@@ -136,7 +139,11 @@ describe('AssistantSpeakButton 状态流转', () => {
       expect(screen.getByRole('button').getAttribute('aria-label')).toBe('停止朗读')
     );
 
-    view.unmount();
+    // info 卸载清理异步停止播放，需在 act 内等待状态复位收敛
+    await act(async () => {
+      view.unmount();
+      await Promise.resolve();
+    });
 
     expect(mockStop).toHaveBeenCalled();
   });

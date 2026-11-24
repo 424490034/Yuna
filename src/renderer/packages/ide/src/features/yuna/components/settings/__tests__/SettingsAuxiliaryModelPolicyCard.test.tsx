@@ -4,8 +4,15 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { I18nProvider } from '../../../i18n';
 import { SettingsAuxiliaryModelPolicyCard } from '../SettingsAuxiliaryModelPolicyCard';
+
+/** 屏蔽全局提示的异步浮层更新，避免落在测试 act 之外 */
+beforeEach(() => {
+	jest.spyOn(message, 'success').mockReturnValue(undefined as unknown as ReturnType<typeof message.success>);
+	jest.spyOn(message, 'error').mockReturnValue(undefined as unknown as ReturnType<typeof message.error>);
+});
 
 /** 渲染进程 shell 替身类型 */
 type Shell = NonNullable<Window['yunaShell']>;
@@ -61,12 +68,18 @@ describe('SettingsAuxiliaryModelPolicyCard', () => {
     await waitFor(() => expect(judgeTrigger).toHaveTextContent('允许任意 provider'));
     fireEvent.click(judgeTrigger);
     fireEvent.click(screen.getByRole('option', { name: '关闭' }));
+    // info 下拉关闭态由异步浮层回写，先等选中态收敛再提交
+    await waitFor(() => expect(judgeTrigger).toHaveTextContent('关闭'));
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith('settings:set', {
         agent: { auxiliaryModelPolicy: { judge: 'off', auxiliary: 'allow' } },
       }),
+    );
+    // info 保存完成后的 loading 复位需等待，避免状态更新落在测试结束之后
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /保\s*存/ })).not.toHaveClass('ant-btn-loading'),
     );
   });
 

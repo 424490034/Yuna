@@ -3,7 +3,7 @@
  *
  * 覆盖：七期导航进入白名单、设置页渲染七期面板、Hook 自动加载。
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { I18nProvider } from '../../../i18n';
@@ -148,8 +148,10 @@ describe('SettingsPage 七期导航', () => {
 		expect(mockUsePhase7Settings).toHaveBeenCalledWith({ auto: true });
 	});
 
-	it('其他导航不渲染七期面板', () => {
+	it('其他导航不渲染七期面板', async () => {
 		renderPage('general');
+		// info 懒加载面板在渲染后异步完成，先冲刷挂起资源再断言
+		await act(async () => {});
 		expect(screen.queryByText('启用 Eval')).toBeNull();
 	});
 });

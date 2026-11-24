@@ -39,7 +39,8 @@ describe('perfBudgetCore', () => {
   });
 
   it('异步多次取样返回耗时最优值', async () => {
-    const delays = [30, 5, 15];
+    // info 取样间隔拉开梯度，避免测试框架追踪定时器时把最短样本抬高到相邻样本
+    const delays = [20, 240, 120];
     let index = 0;
     const best = await bestPerfAsync(async () => {
       const delay = delays[index];
@@ -47,7 +48,7 @@ describe('perfBudgetCore', () => {
       await new Promise((resolve) => setTimeout(resolve, delay));
       return delay;
     }, delays.length);
-    expect(best.result).toBe(5);
+    expect(best.result).toBe(20);
     expect(index).toBe(delays.length);
   });
 

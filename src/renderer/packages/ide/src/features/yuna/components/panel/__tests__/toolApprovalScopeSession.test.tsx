@@ -3,7 +3,7 @@
  * 勾选「本会话内同类操作不再询问」后点允许携带 scope=session；
  * 未勾选时不携带 scope；载荷变更重置勾选。
  */
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import React from 'react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { ToolApprovalInlineCard, type ToolApprovalPayload } from '../ToolApprovalCard';
@@ -30,19 +30,22 @@ const labels = {
 };
 
 describe('ToolApprovalInlineCard 会话范围', () => {
-	it('默认未勾选：允许回调不携带 scope', () => {
+	it('默认未勾选：允许回调不携带 scope', async () => {
 		const onAllow = jest.fn();
 		const { getByText } = render(
 			<I18nProvider>
 				<ToolApprovalInlineCard {...labels} onAllow={onAllow} payload={makeApproval()} />
 			</I18nProvider>,
 		);
-		fireEvent.click(getByText('允许'));
+		// info 允许操作异步复位回写门闩，需在 act 内等待微任务收敛
+		await act(async () => {
+			fireEvent.click(getByText('允许'));
+		});
 		expect(onAllow).toHaveBeenCalledTimes(1);
 		expect(onAllow).toHaveBeenCalledWith(undefined);
 	});
 
-	it('勾选会话范围后允许：回调携带 scope=session', () => {
+	it('勾选会话范围后允许：回调携带 scope=session', async () => {
 		const onAllow = jest.fn();
 		const { container, getByText } = render(
 			<I18nProvider>
@@ -54,11 +57,13 @@ describe('ToolApprovalInlineCard 会话范围', () => {
 		expect((checkbox as HTMLInputElement).checked).toBe(false);
 		fireEvent.click(getByText('本会话内同类操作不再询问'));
 		expect((checkbox as HTMLInputElement).checked).toBe(true);
-		fireEvent.click(getByText('允许'));
+		await act(async () => {
+			fireEvent.click(getByText('允许'));
+		});
 		expect(onAllow).toHaveBeenCalledWith('session');
 	});
 
-	it('再次点击取消勾选：允许回调回到不携带 scope', () => {
+	it('再次点击取消勾选：允许回调回到不携带 scope', async () => {
 		const onAllow = jest.fn();
 		const { container, getByText } = render(
 			<I18nProvider>
@@ -69,11 +74,13 @@ describe('ToolApprovalInlineCard 会话范围', () => {
 		fireEvent.click(getByText('本会话内同类操作不再询问'));
 		fireEvent.click(getByText('本会话内同类操作不再询问'));
 		expect(checkbox.checked).toBe(false);
-		fireEvent.click(getByText('允许'));
+		await act(async () => {
+			fireEvent.click(getByText('允许'));
+		});
 		expect(onAllow).toHaveBeenCalledWith(undefined);
 	});
 
-	it('载荷变更重置勾选（新审批卡不继承上一张卡的会话范围）', () => {
+	it('载荷变更重置勾选（新审批卡不继承上一张卡的会话范围）', async () => {
 		const onAllow = jest.fn();
 		const { container, getByText, rerender } = render(
 			<I18nProvider>
@@ -94,7 +101,9 @@ describe('ToolApprovalInlineCard 会话范围', () => {
 		);
 		const nextCheckbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
 		expect(nextCheckbox.checked).toBe(false);
-		fireEvent.click(getByText('允许'));
+		await act(async () => {
+			fireEvent.click(getByText('允许'));
+		});
 		expect(onAllow).toHaveBeenCalledWith(undefined);
 	});
 });
