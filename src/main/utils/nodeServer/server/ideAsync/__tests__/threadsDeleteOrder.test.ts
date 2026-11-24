@@ -21,6 +21,7 @@ import Store from 'electron-store';
 import chatRpc, { clearIdeChatStore, readSnapshot, writeSnapshot } from '../chatRpc';
 import { clearWindowRootsForTest } from '../workspaceWindowRoots';
 import { sessionFilePath } from '../../../../aiRuntime/ide/session/sessionStoreCore';
+import { resolveViewBreakIndexPath } from '../../../../aiRuntime/ide/session/sessionViewBreakIndex';
 import {
   BlobRegistry,
   blobStoreDirForSessionsRoot,
@@ -270,6 +271,23 @@ describe('threads:delete 焦点切换与文件删除顺序', () => {
     expect(registry.has(shared.hash)).toBe(true);
   });
 
+  it('删除会话时同步清理视图破坏索引文件', async () => {
+    seedSnapshot({
+      threads: [{ id: 't-sidecar', workspaceRoot: ROOT }],
+      currentIdByWin: { 'win-a': 't-sidecar' },
+      currentId: 't-sidecar',
+    });
+    const file = seedSessionFile('t-sidecar', ROOT);
+    const indexPath = resolveViewBreakIndexPath(file);
+    fs.writeFileSync(indexPath, JSON.stringify({ version: 2, offsets: [] }), 'utf-8');
+    seededFiles.push(indexPath);
+
+    expect(await deleteThread('t-sidecar')).toMatchObject({ ok: true });
+
+    await until(() => !fs.existsSync(file) && !fs.existsSync(indexPath));
+    expect(fs.existsSync(indexPath)).toBe(false);
+  });
+
   it('先切换焦点并落盘，再删除会话文件', async () => {
     seedSnapshot({
       threads: [
@@ -288,7 +306,8 @@ describe('threads:delete 焦点切换与文件删除顺序', () => {
       threadStillResolvable: boolean;
     }> = [];
     jest.spyOn(fsp, 'rm').mockImplementation(async (target) => {
-      if (String(target).includes('t-cur')) {
+      // info 仅观测会话文件本体删除（同目录索引清理不参与焦点顺序断言）
+      if (String(target) === file) {
         const snapshot = readSnapshot();
         observed.push({
           focusInMemory: snapshot.currentIdByWin['win-a'] ?? null,

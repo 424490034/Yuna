@@ -8,6 +8,7 @@ import {
   readViewBreakIndex,
   readViewBreakIndexStats,
   rebuildViewBreakIndex,
+  removeViewBreakIndex,
   resetViewBreakIndexStats,
   resolveViewBreakIndexHint,
   resolveViewBreakIndexPath,
@@ -110,6 +111,9 @@ describe('sessionViewBreakIndex', () => {
     // info 落盘索引可被读取
     const persisted = await readViewBreakIndex(file);
     expect(persisted?.offsets).toEqual(record?.offsets);
+    // info 落盘索引携带源指纹
+    expect(record?.fingerprint).toBeTruthy();
+    expect(persisted?.fingerprint).toBe(record?.fingerprint);
     expect(fs.existsSync(resolveViewBreakIndexPath(file))).toBe(true);
   });
 
@@ -148,6 +152,54 @@ describe('sessionViewBreakIndex', () => {
     expect(readViewBreakIndexStats().builds).toBe(1);
     const persisted = await readViewBreakIndex(file);
     expect(persisted?.version).toBe(VIEW_BREAK_INDEX_VERSION);
+  });
+
+  it('resolveViewBreakIndexHint：指纹失配（同尺寸同 mtime 改写）时重建', async () => {
+    await writeSessionFile(file, TEST_HEADER, chainEntries(40, 120));
+    const record = await rebuildViewBreakIndex(file);
+    expect(record).not.toBeNull();
+    // info 伪造：体积与 mtime 保持一致，仅指纹过期（模拟内容整体重写）
+    fs.writeFileSync(
+      resolveViewBreakIndexPath(file),
+      JSON.stringify({ ...record, fingerprint: 'stale-fingerprint' }),
+      'utf-8',
+    );
+    resetViewBreakIndexStats();
+    const hint = await resolveViewBreakIndexHint(file);
+    expect(hint).toMatchObject({ maxOffset: -1 });
+    expect(readViewBreakIndexStats().builds).toBe(1);
+    const persisted = await readViewBreakIndex(file);
+    expect(persisted?.fingerprint).toBeTruthy();
+    expect(persisted?.fingerprint).not.toBe('stale-fingerprint');
+  });
+
+  it('resolveViewBreakIndexHint：版本不匹配时忽略旧索引并重建', async () => {
+    await writeSessionFile(file, TEST_HEADER, chainEntries(40, 120));
+    const record = await rebuildViewBreakIndex(file);
+    expect(record).not.toBeNull();
+    // info 伪造低版本索引：字段齐全但版本不匹配
+    fs.writeFileSync(
+      resolveViewBreakIndexPath(file),
+      JSON.stringify({ ...record, version: VIEW_BREAK_INDEX_VERSION - 1 }),
+      'utf-8',
+    );
+    resetViewBreakIndexStats();
+    const hint = await resolveViewBreakIndexHint(file);
+    expect(hint).toMatchObject({ maxOffset: -1 });
+    expect(readViewBreakIndexStats().builds).toBe(1);
+    const persisted = await readViewBreakIndex(file);
+    expect(persisted?.version).toBe(VIEW_BREAK_INDEX_VERSION);
+  });
+
+  it('removeViewBreakIndex：删除索引文件且缺失时不抛错', async () => {
+    await writeSessionFile(file, TEST_HEADER, chainEntries(40, 120));
+    await rebuildViewBreakIndex(file);
+    const indexPath = resolveViewBreakIndexPath(file);
+    expect(fs.existsSync(indexPath)).toBe(true);
+    await removeViewBreakIndex(file);
+    expect(fs.existsSync(indexPath)).toBe(false);
+    // info 索引已缺失：重复删除保持静默
+    await expect(removeViewBreakIndex(file)).resolves.toBeUndefined();
   });
 
   it('resolveViewBreakIndexHint：小文件不建索引、回退既有扫描', async () => {

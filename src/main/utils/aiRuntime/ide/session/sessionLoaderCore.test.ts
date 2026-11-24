@@ -8,7 +8,9 @@ import {
   loadSessionMessagesPage,
   loadSessionMessagesReadOnly,
   readSessionPageMarkerScanCount,
+  readSessionPageStaleCursorCount,
   resetSessionPageMarkerScanCount,
+  resetSessionPageStaleCursorCount,
   SessionMessageCursorError,
   visitEntriesFromFileStream,
 } from './sessionLoaderCore';
@@ -18,6 +20,7 @@ import {
   readViewBreakIndexStats,
   resetViewBreakIndexStats,
   resolveViewBreakIndexPath,
+  VIEW_BREAK_INDEX_VERSION,
 } from './sessionViewBreakIndex';
 
 // info 顺序消息条目种子（parentId 线性串联，供大文件/分叉场景构造）
@@ -367,10 +370,94 @@ describe('sessionLoaderCore', () => {
     const rebuilt = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as {
       version: number;
       coveredSize: number;
+      fingerprint?: string;
     };
-    expect(rebuilt.version).toBe(1);
+    expect(rebuilt.version).toBe(VIEW_BREAK_INDEX_VERSION);
     expect(rebuilt.coveredSize).toBe(fs.statSync(file).size);
+    expect(rebuilt.fingerprint).toBeTruthy();
     expect(readViewBreakIndexStats().builds).toBe(1);
+  });
+
+  it('游标：文件分页携带源指纹，旧版 v1 游标仍可分页', async () => {
+    const contents = Array.from({ length: 40 }, (_, index) => `内容-${index + 1}-${'x'.repeat(120)}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    resetSessionPageStaleCursorCount();
+    const first = await loadSessionMessagesPage(file, { limit: 3 });
+    const decoded = decodeSessionMessageCursor(String(first.nextCursor));
+    expect(decoded.fingerprint).toBeTruthy();
+    // info 旧版 v1 游标（无指纹）仍按 id/下标正常续页
+    const legacyCursor = Buffer.from(
+      JSON.stringify({ v: 1, id: 'm3', index: 3 }),
+      'utf-8',
+    ).toString('base64url');
+    const second = await loadSessionMessagesPage(file, { limit: 3, cursor: legacyCursor });
+    expect(second.messages.map((message) => message.id)).toEqual(['m4', 'm5', 'm6']);
+    expect(readSessionPageStaleCursorCount()).toBe(0);
+  });
+
+  it('游标：压缩后源指纹失配回退全量扫描并返回正确切片', async () => {
+    const contents = Array.from({ length: 40 }, (_, index) => `内容-${index + 1}-${'x'.repeat(120)}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    const first = await loadSessionMessagesPage(file, { limit: 3 });
+    const staleCursor = String(first.nextCursor);
+    // info 追加重压缩（保留 m38 起），源指纹随之变化
+    fs.appendFileSync(
+      file,
+      `${JSON.stringify({ id: 'cmp1', parentId: 'm40', timestamp: 900, kind: 'compaction', summary: '压缩摘要', firstKeptEntryId: 'm38', tokensBefore: 100 })}\n`,
+    );
+    resetSessionPageStaleCursorCount();
+    const page = await loadSessionMessagesPage(file, { limit: 3, cursor: staleCursor });
+    // info 旧游标检测到源指纹失配：禁用早停，回退全量折叠视图切片
+    expect(readSessionPageStaleCursorCount()).toBe(1);
+    const folded = await loadSessionMessagesReadOnly(file);
+    const expectedStart = Math.min(3, folded.length);
+    expect(page.messages.map((message) => message.id)).toEqual(
+      folded.slice(expectedStart, expectedStart + 3).map((message) => message.id),
+    );
+    // info 折叠视图首条为摘要卡，不是原始 m4/m5 前缀
+    expect(page.messages.map((message) => message.id)).not.toEqual(['m4', 'm5', 'm6']);
+  });
+
+  it('游标边界：start==end、越过 EOF、空会话均返回空页', async () => {
+    await writeSessionFile(file, TEST_HEADER, [
+      { id: 'm1', parentId: null, timestamp: 1, kind: 'message', role: 'user', content: '1' },
+      { id: 'm2', parentId: 'm1', timestamp: 2, kind: 'message', role: 'assistant', content: '2' },
+      { id: 'm3', parentId: 'm2', timestamp: 3, kind: 'message', role: 'user', content: '3' },
+    ]);
+    const atEnd = encodeSessionMessageCursor({ id: 'm3', index: 3 });
+    expect(await loadSessionMessagesPage(file, { limit: 2, cursor: atEnd })).toEqual({
+      messages: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const beyondEof = encodeSessionMessageCursor({ id: 'ghost', index: 999 });
+    expect(await loadSessionMessagesPage(file, { limit: 2, cursor: beyondEof })).toEqual({
+      messages: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const emptyFile = path.join(dir, 'empty.jsonl');
+    await writeSessionFile(emptyFile, TEST_HEADER, []);
+    expect(await loadSessionMessagesPage(emptyFile, { limit: 2 })).toEqual({
+      messages: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+    // info 大文件（索引命中路径）同样遵守 start==end 与越过 EOF 边界
+    const contents = Array.from({ length: 40 }, (_, index) => `内容-${index + 1}-${'x'.repeat(120)}`);
+    await writeSessionFile(file, TEST_HEADER, chainEntries(contents));
+    const largeEnd = encodeSessionMessageCursor({ id: 'm40', index: 40 });
+    expect(await loadSessionMessagesPage(file, { limit: 2, cursor: largeEnd })).toEqual({
+      messages: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const largeBeyond = encodeSessionMessageCursor({ id: 'ghost', index: 999 });
+    expect(await loadSessionMessagesPage(file, { limit: 2, cursor: largeBeyond })).toEqual({
+      messages: [],
+      nextCursor: null,
+      hasMore: false,
+    });
   });
 
   it('旧全量路径：loadSessionMessagesReadOnly 仍返回全部消息', async () => {
