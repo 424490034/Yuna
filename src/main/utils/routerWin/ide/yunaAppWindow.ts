@@ -19,6 +19,11 @@ import { PreloadPath } from '../../../main';
 import { attachMediaPermissionPolicy } from '../../mediaPermissionPolicy';
 import { appPath, isDevelopment } from '../../../config/config';
 import { IpcMainKey } from '../../../consts';
+import { resolveBroadcastThrottle } from '../../windowBroadcast/throttlePolicies';
+import {
+  windowBroadcastCenter,
+  type BroadcastTarget,
+} from '../../windowBroadcast/windowBroadcastCenter';
 import { pickYunaUiAppearance } from './yunaUiAppearanceBroadcast';
 import { isGoogleLoginUrl } from './googleLoginHosts';
 import {
@@ -260,6 +265,8 @@ const reapOrphanTerminalSessions = (): void => {
 /** 窗口关闭时清理注册表与 host 索引 */
 const cleanupEntry = (entry: YunaWindowEntry): void => {
   entriesByYunaId.delete(entry.yunaWinId);
+  // info 注销该窗口的全部主题订阅，避免窗口关闭后订阅表残留
+  windowBroadcastCenter.removeWindow('yuna', entry.yunaWinId);
   // info 窗口销毁即释放其持有的进程级暂停，避免暂停门永久泄漏
   releaseWindowPause(entry.yunaWinId);
   // info 注销窗口工作区根与 watcher 业主身份：窗口销毁后其挂载语义随之失效
@@ -347,6 +354,8 @@ export const registerYunaHostWindow = (win: BrowserWindow): string => {
     releaseWindowWatchers(yunaWinId);
     entriesByYunaId.delete(yunaWinId);
     childIdsByHost.delete(yunaWinId);
+    // info 注销该宿主窗口的全部主题订阅
+    windowBroadcastCenter.removeWindow('yuna', yunaWinId);
     reapOrphanTerminalSessions();
   });
   return yunaWinId;
@@ -399,6 +408,8 @@ export const registerYunaPlatformWindow = (
     unregisterWindowRoot(yunaWinId);
     entriesByYunaId.delete(yunaWinId);
     childIdsByHost.delete(yunaWinId);
+    // info 注销该平台窗口的全部主题订阅
+    windowBroadcastCenter.removeWindow('yuna', yunaWinId);
   });
   return { yunaWinId, url: withYunaWinIdParam(baseUrl, yunaWinId) };
 };
@@ -445,6 +456,8 @@ export const registerYunaEdgeBrowserWindow = (
     platformWindowIds.delete(win);
     entriesByYunaId.delete(yunaWinId);
     childIdsByHost.delete(yunaWinId);
+    // info 注销该 Edge 窗口的全部主题订阅
+    windowBroadcastCenter.removeWindow('yuna', yunaWinId);
     if (resolvedHost !== yunaWinId) {
       childIdsByHost.get(resolvedHost)?.delete('edgeBrowser');
     }
@@ -864,27 +877,73 @@ export const resolveYunaWindowHostId = (yunaWinId: string): string | null => {
 /** 广播选项：winIds 提供时仅发给集合内的窗口（按窗口定向刷新，避免跨窗口多余刷新） */
 export type BroadcastToYunaWindowsOptions = {
   winIds?: ReadonlySet<string>;
+  /** 订阅主题；缺省取 channel（同一通道可按业务域进一步裁剪） */
+  topic?: string;
+};
+
+/** 订阅一个 yuna 窗口主题：该主题存在订阅后按订阅裁剪，未订阅主题保持全量语义 */
+export const subscribeYunaWindowTopic = (yunaWinId: string, topic: string): void => {
+  windowBroadcastCenter.subscribe('yuna', topic, yunaWinId);
+};
+
+/** 取消一个 yuna 窗口主题订阅 */
+export const unsubscribeYunaWindowTopic = (yunaWinId: string, topic: string): void => {
+  windowBroadcastCenter.unsubscribe('yuna', topic, yunaWinId);
+};
+
+/** 按调用方 webContents 订阅主题（IPC 入口无 yunaWinId 时使用） */
+export const subscribeYunaWindowTopicBySender = (
+  webContentsId: number,
+  topic: string,
+): string | null => {
+  // info 反查调用方窗口身份，未登记窗口不建立订阅
+  const yunaWinId = getYunaWindowIdByWebContentsId(webContentsId);
+  if (!yunaWinId) {
+    return null;
+  }
+  windowBroadcastCenter.subscribe('yuna', topic, yunaWinId);
+  return yunaWinId;
 };
 
 /**
  * 广播消息到存活 async 窗口（插件变更等跨窗口刷新）
  * @param opts.winIds 提供时仅发给集合内窗口（工作区文件变更按业主窗口定向）
+ * @param opts.topic 订阅主题（缺省取 channel），已订阅时按订阅窗口裁剪
+ *
+ * 主题订阅语义：通道已进入订阅裁剪模式时只发给订阅窗口；
+ * 未订阅主题或显式 winIds 时保持旧的全量/定向语义。
+ * 进度通道经共享广播层按 100-250ms 尾部节流合并，终态立即发送。
  */
 export const broadcastToYunaWindows = (
   channel: string,
   payload?: unknown,
   opts?: BroadcastToYunaWindowsOptions,
 ): void => {
-  const filter = opts?.winIds;
+  // info 收集当前候选窗口（快照，避免投递期间注册表变化影响遍历）
+  const targets: BroadcastTarget[] = [];
   for (const entry of entriesByYunaId.values()) {
-    if (entry.win.isDestroyed()) {
-      continue;
-    }
-    if (filter && !filter.has(entry.yunaWinId)) {
-      continue;
-    }
-    entry.win.webContents.send(channel, payload);
+    targets.push({
+      winId: entry.yunaWinId,
+      isAlive: () => !entry.win.isDestroyed(),
+      send: (targetChannel, args) => entry.win.webContents.send(targetChannel, ...args),
+    });
   }
+  // info 载荷参数原样转发（payload 缺省时仍发送 undefined，保持既有 send 参数形状）
+  const args: readonly unknown[] = [payload];
+  // info 解析该通道的进度节流计划（未注册通道返回 null，保持立即发送）
+  const throttlePlan = resolveBroadcastThrottle('yuna', channel, args);
+  // info 统一经广播中心投递：显式 winIds > 主题订阅 > 全量
+  windowBroadcastCenter.broadcast({
+    channel,
+    args,
+    scope: 'yuna',
+    targets,
+    topic: opts?.topic ?? channel,
+    winIds: opts?.winIds,
+    throttleMs: throttlePlan?.intervalMs,
+    throttleKey: throttlePlan?.key,
+    immediate: throttlePlan?.immediate === true,
+  });
 };
 
 /**
