@@ -1,30 +1,17 @@
 // info TraceSpanStore — 内存 span 存储，支持查询/清除/LRU 驱逐
 // info 默认上限 50000 spans，超限时驱逐最老的已结束 trace（in-flight trace 绝不被驱逐）
+// info 查询走 trace → span 覆盖索引与游标分页，避免全量扫描与大结果一次性物化
 
 import type { SpanEntity } from '../traceCore/types/config';
+import { TraceSpanIndex } from './TraceSpanIndex';
+import type {
+  TraceSpanMeta,
+  TraceSpanPage,
+  TraceSpanPageQuery,
+  TraceSpanQuery,
+} from './TraceSpanStoreTypes';
 
-// info trace 元信息
-export interface TraceSpanMeta {
-  // info 会话标识
-  topicId?: string;
-  // info 模型名称
-  modelName?: string;
-}
-
-// info span 查询条件
-export interface TraceSpanQuery {
-  // info 会话标识
-  topicId?: string;
-  // info trace ID（必需）
-  traceId: string;
-  // info 模型名称
-  modelName?: string;
-  // info 返回条数上限（有界查询，缺省不限制）
-  limit?: number;
-}
-
-// info 默认 span 上限 — 超限时驱逐最老的已结束 trace
-// info in-flight trace 绝不被驱逐，避免流式 span 中途丢失
+// info 默认 span 上限 — 超限时驱逐最老已结束 trace，in-flight trace 不驱逐
 const DEFAULT_MAX_SPANS = 50_000;
 
 export class TraceSpanStore {
@@ -32,13 +19,13 @@ export class TraceSpanStore {
   private readonly traceMeta = new Map<string, TraceSpanMeta>();
   // info spanId → SpanEntity 映射
   private readonly spans = new Map<string, SpanEntity>();
-  // info traceId → Set<spanId> 索引 — 用于 O(span-count) 驱逐与按 trace 有界查询
-  private readonly traceSpanIds = new Map<string, Set<string>>();
+  // info trace → span 覆盖索引（有序条目 + 存活计数）
+  private readonly index = new TraceSpanIndex();
   // info topicId → Set<traceId> 索引 — 用于按会话定位 trace，避免全量扫描
   private readonly topicTraceIds = new Map<string, Set<string>>();
   // info traceId → recency 序号 — 值越小越老，每次 setSpan 时递增
   private readonly traceOrder = new Map<string, number>();
-  // info 全局递增序号
+  // info 全局递增序号（索引插入与 recency 共用）
   private orderSeq = 0;
 
   constructor(private readonly maxSpans = DEFAULT_MAX_SPANS) {}
@@ -85,15 +72,19 @@ export class TraceSpanStore {
 
   // info 设置 span — 更新索引和元信息，触发驱逐检查
   setSpan(span: SpanEntity): void {
+    const previous = this.spans.get(span.id);
+    if (previous && previous.traceId !== span.traceId) {
+      this.removeSpan(previous);
+    }
+    const indexed = this.index.has(span.id);
     this.spans.set(span.id, span);
     if (span.traceId) {
-      let ids = this.traceSpanIds.get(span.traceId);
-      if (!ids) {
-        ids = new Set<string>();
-        this.traceSpanIds.set(span.traceId, ids);
+      if (!indexed) {
+        this.index.add(span.traceId, span.id, this.orderSeq);
       }
-      ids.add(span.id);
-      this.traceOrder.set(span.traceId, this.orderSeq++);
+      this.orderSeq += 1;
+      this.traceOrder.set(span.traceId, this.orderSeq);
+      this.orderSeq += 1;
     }
     if (span.traceId && (span.topicId || span.modelName)) {
       this.registerTraceMeta(span.traceId, {
@@ -107,45 +98,54 @@ export class TraceSpanStore {
   // info 删除单个 span
   deleteSpan(spanId: string): void {
     const span = this.spans.get(spanId);
-    this.spans.delete(spanId);
-    if (span) this.untrackSpan(span.traceId, spanId);
+    if (span) this.removeSpan(span);
   }
 
-  // info 查询 spans — 按 traceId/topicId/modelName 过滤，支持条数上限
-  // info 先按 traceId 索引限定候选集，再在候选集内过滤，避免全量 span 扫描
+  // info 查询 spans — 旧入口，等价于无游标分页
   getSpans(query: TraceSpanQuery): SpanEntity[] {
+    return this.getSpanPage(query).spans;
+  }
+
+  // info 游标分页查询 — 按 trace 索引有序遍历，仅物化本页结果
+  getSpanPage(query: TraceSpanPageQuery): TraceSpanPage {
     if (query.limit !== undefined && query.limit <= 0) {
-      return [];
+      return { spans: [], nextCursor: null, hasMore: false };
     }
-    const spanIds = this.traceSpanIds.get(query.traceId);
-    if (!spanIds || spanIds.size === 0) {
-      return [];
-    }
-    const result: SpanEntity[] = [];
-    for (const spanId of spanIds) {
-      const span = this.spans.get(spanId);
+    const entries = this.index.entriesOf(query.traceId);
+    const start = this.index.firstIndexAfter(query.traceId, query.cursor);
+    const spans: SpanEntity[] = [];
+    let nextCursor: number | null = query.cursor ?? null;
+    for (let position = start; position < entries.length; position += 1) {
+      const entry = entries[position];
+      if (entry.deleted) continue;
+      const span = this.spans.get(entry.id);
       if (!span || !this.matchesQuery(span, query)) continue;
-      result.push(span);
-      if (query.limit !== undefined && result.length >= query.limit) break;
+      if (query.limit !== undefined && spans.length >= query.limit) {
+        return { spans, nextCursor, hasMore: true };
+      }
+      spans.push(span);
+      nextCursor = entry.seq;
     }
-    return result;
+    return { spans, nextCursor, hasMore: false };
   }
 
   // info 清空所有 span 和元信息
   clear(): void {
     this.spans.clear();
     this.traceMeta.clear();
-    this.traceSpanIds.clear();
+    this.index.clear();
     this.topicTraceIds.clear();
     this.traceOrder.clear();
   }
 
-  // info 清空指定 trace 的所有 span
+  // info 清空指定 trace 的所有 span（可按模型名限定）
   clearTrace(traceId: string, modelName?: string): void {
-    for (const span of this.spans.values()) {
+    const entries = [...this.index.entriesOf(traceId)];
+    for (const entry of entries) {
+      const span = this.spans.get(entry.id);
+      if (!span) continue;
       if (span.traceId === traceId && this.matchesModel(span, modelName, false)) {
-        this.spans.delete(span.id);
-        this.untrackSpan(span.traceId, span.id);
+        this.removeSpan(span);
       }
     }
     if (!modelName) {
@@ -154,6 +154,8 @@ export class TraceSpanStore {
         this.untrackTopicTrace(meta.topicId, traceId);
       }
       this.traceMeta.delete(traceId);
+      this.index.drop(traceId);
+      this.traceOrder.delete(traceId);
     }
   }
 
@@ -161,16 +163,22 @@ export class TraceSpanStore {
   clearSpans(ids: string[]): void {
     for (const id of ids) {
       const span = this.spans.get(id);
-      if (!span) continue;
-      this.spans.delete(id);
-      this.untrackSpan(span.traceId, span.id);
+      if (span) this.removeSpan(span);
+    }
+  }
+
+  // info 删除 span 并同步索引/recency
+  private removeSpan(span: SpanEntity): void {
+    this.spans.delete(span.id);
+    if (!span.traceId) return;
+    const removed = this.index.remove(span.id);
+    if (removed?.empty) {
+      this.traceOrder.delete(removed.traceId);
     }
   }
 
   // info 驱逐最老的已结束 trace，直到 span 总数在上限内
-  // info "已结束" 指该 trace 的所有 span 的 isEnd 都为 true
   // info in-flight trace 被跳过，避免流式 span 中途丢失
-  // info 无已结束 trace 时停止驱逐，允许临时超限
   private enforceSpanLimit(): void {
     while (this.spans.size > this.maxSpans) {
       const victim = this.oldestEndedTraceId();
@@ -180,15 +188,16 @@ export class TraceSpanStore {
     }
   }
 
-  // info 查找最老的已结束 traceId
+  // info 查找最老的已结束 traceId（只遍历存活索引条目）
   private oldestEndedTraceId(): string | undefined {
     let oldestTraceId: string | undefined;
     let oldestOrder = Number.POSITIVE_INFINITY;
-    for (const [traceId, ids] of this.traceSpanIds) {
-      if (ids.size === 0) continue;
+    for (const traceId of this.index.traceIds()) {
+      if (this.index.liveCount(traceId) === 0) continue;
       let allEnded = true;
-      for (const spanId of ids) {
-        if (!this.spans.get(spanId)?.isEnd) {
+      for (const entry of this.index.entriesOf(traceId)) {
+        if (entry.deleted) continue;
+        if (!this.spans.get(entry.id)?.isEnd) {
           allEnded = false;
           break;
         }
@@ -201,17 +210,6 @@ export class TraceSpanStore {
       }
     }
     return oldestTraceId;
-  }
-
-  // info 取消跟踪某个 span（从 trace 索引中移除）
-  private untrackSpan(traceId: string, spanId: string): void {
-    const ids = this.traceSpanIds.get(traceId);
-    if (!ids) return;
-    ids.delete(spanId);
-    if (ids.size === 0) {
-      this.traceSpanIds.delete(traceId);
-      this.traceOrder.delete(traceId);
-    }
   }
 
   // info 记录 topic → trace 关联

@@ -6,11 +6,17 @@ import { SpanStatusCode } from '@opentelemetry/api';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-base';
 import { convertSpanToSpanEntity } from '../traceCore/core/spanConvert';
 import type { TraceStore } from '../traceCore/core/traceStore';
-import type { Attributes, AttributeValue, SpanEntity } from '../traceCore/types/config';
+import type { Attributes, SpanEntity } from '../traceCore/types/config';
 import { TraceSpanStore } from './TraceSpanStore';
+import { mergeSpanAttributes } from './spanAttributeMerge';
 import { mergeSpansById } from './spanMerger';
+import { collectSpanPage, type TraceSpanPage, type TraceSpanPageOptions } from './traceQueryPager';
+import { iterateHistorySpans } from './traceHistoryStream';
 import { getHistoryData } from './traceHistoryReader';
 import { cleanTraceDir, writeTraceFile } from './traceFileWriter';
+
+// info 复用分页结果类型给上层调用方
+export type { TraceSpanPage, TraceSpanPageOptions } from './traceQueryPager';
 
 export class TraceStorageService implements TraceStore {
   // info 内存 span 存储
@@ -109,11 +115,25 @@ export class TraceStorageService implements TraceStore {
     }
   }
 
-  // info 获取 trace 所有 span — 合并磁盘历史 + 内存实时（实时优先覆盖历史）
-  async getSpans(topicId: string, traceId: string): Promise<SpanEntity[]> {
+  // info 获取 trace span — 旧入口，支持可选分页参数并返回当页数组
+  async getSpans(
+    topicId: string,
+    traceId: string,
+    options?: TraceSpanPageOptions,
+  ): Promise<SpanEntity[]> {
+    const page = await this.getSpanPage(topicId, traceId, options);
+    return page.spans;
+  }
+
+  // info 获取 trace span 分页 — 流式读取历史并合并内存实时，避免大结果一次性物化
+  async getSpanPage(
+    topicId: string,
+    traceId: string,
+    options?: TraceSpanPageOptions,
+  ): Promise<TraceSpanPage> {
     const live = this.store.getSpans({ topicId, traceId });
-    const history = await getHistoryData(this.traceRootDir, topicId, traceId);
-    return mergeSpansById(history, live);
+    const history = iterateHistorySpans(this.traceRootDir, topicId, traceId);
+    return collectSpanPage({ topicId, traceId, live, history, options });
   }
 
   // info 应用 trace 元信息 — 从 attributes/span 继承 topicId/modelName
@@ -166,7 +186,7 @@ export class TraceStorageService implements TraceStore {
         return;
       }
       if (key === 'attributes') {
-        this.mergeAttributes(savedEntity, value);
+        mergeSpanAttributes(savedEntity, value);
       } else {
         target[key] = value;
       }
@@ -174,39 +194,6 @@ export class TraceStorageService implements TraceStore {
     this.applyTraceMeta(savedEntity);
     // info 用合并后的 savedEntity 调用 updateModelName（内部会 store.setSpan）
     this.updateModelName(savedEntity);
-  }
-
-  // info 合并 attributes — 对象深合并，{ 开头的字符串尝试 JSON 解析
-  private mergeAttributes(savedEntity: SpanEntity, value: unknown): void {
-    const savedAttrs = savedEntity.attributes || {};
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      savedEntity.attributes = value as Attributes;
-      return;
-    }
-    Object.keys(value).forEach((attrKey) => {
-      const rawValue = (value as Record<string, AttributeValue>)[attrKey];
-      // info {- 开头的字符串不保证是有效 JSON — 解析失败时回退原值
-      let jsonData: unknown = rawValue;
-      if (typeof rawValue === 'string' && rawValue.startsWith('{')) {
-        try {
-          jsonData = JSON.parse(rawValue);
-        } catch {
-          jsonData = rawValue;
-        }
-      }
-      if (
-        savedAttrs[attrKey] !== undefined &&
-        typeof jsonData === 'object' &&
-        jsonData !== null &&
-        typeof savedAttrs[attrKey] === 'object' &&
-        savedAttrs[attrKey] !== null
-      ) {
-        savedAttrs[attrKey] = { ...savedAttrs[attrKey], ...jsonData } as AttributeValue;
-      } else {
-        savedAttrs[attrKey] = rawValue;
-      }
-    });
-    savedEntity.attributes = savedAttrs;
   }
 
   // info flush 单个 trace 到磁盘 — 合并已有历史文件
