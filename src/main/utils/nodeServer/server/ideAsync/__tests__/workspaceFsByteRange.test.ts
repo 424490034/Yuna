@@ -201,8 +201,11 @@ describe('fs:readTextPreview 预览窗口化', () => {
       expect(r.encoding).toBe('utf8');
       expect(r.content).toBe('中'.repeat(10));
       expect(r.content).not.toContain('\uFFFD');
-      // info 预览改为 open+read 定位读取，不再整文件 readFile
-      expect(readSpy).not.toHaveBeenCalled();
+      // info 预览改为 open+read 定位读取；只断言目标预览文件，避免并行测试的会话读取干扰
+      const previewReads = readSpy.mock.calls.filter(([target]) =>
+        String(target).includes('preview-large.txt'),
+      );
+      expect(previewReads).toHaveLength(0);
     } finally {
       readSpy.mockRestore();
     }
