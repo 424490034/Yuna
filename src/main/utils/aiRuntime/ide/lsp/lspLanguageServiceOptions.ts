@@ -27,6 +27,10 @@ export interface LspLanguageServiceOptions {
 	sessionDaemon?: LspSessionDaemon;
 	/** 空闲会话保留阈值（毫秒，缺省 10 分钟） */
 	idleSessionTtlMs?: number;
+	/** 空闲心跳间隔（毫秒，缺省按 TTL 推导；0 关闭心跳） */
+	keepAliveIntervalMs?: number;
+	/** 语言服务器子进程空闲回收阈值（毫秒，缺省由 TTL 推导） */
+	serverIdleTimeoutMs?: number;
 	/** 拉取诊断策略（缺省 3 秒超时、1 次重试） */
 	pull?: LspPullPolicy;
 	/** 文档空闲关闭与磁盘对账巡检间隔（毫秒，缺省 60 秒；0 关闭周期巡检） */

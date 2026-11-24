@@ -95,6 +95,14 @@ export class LspJsonRpcClient {
 		return !this.closed && this.connection !== null && this.process.isRunning();
 	}
 
+	/** 保持子进程存活：仅重置空闲回收计时，不发送协议消息 */
+	keepAlive(): void {
+		if (this.closed) {
+			return;
+		}
+		this.process.touch();
+	}
+
 	/** 建立连接并完成 initialize / initialized 握手 */
 	async start(initParams: InitializeParams): Promise<ServerCapabilities> {
 		if (this.connection) {
