@@ -158,35 +158,35 @@ jest.mock('../../lib/api-client', () => ({
 /*  测试用例                                                           */
 /* ------------------------------------------------------------------ */
 
-describe('ProvidersSettings - ProviderCard 编辑模式', () => {
-  it('编辑模式下 model ID 输入框可编辑（主模型编辑放开）', async () => {
+describe('ProvidersSettings - Provider 编辑抽屉', () => {
+  it('打开编辑抽屉后 model ID 输入框可编辑（主模型编辑放开）', async () => {
     render(<ProvidersSettings />);
 
     // info 等待组件渲染完成
     expect(screen.getByText('Test Provider')).toBeInTheDocument();
 
-    // info 点击编辑按钮进入编辑模式
-    const editButton = screen.getByTitle('编辑密钥');
+    // info 点击编辑按钮打开抽屉
+    const editButton = screen.getByTitle('编辑');
     fireEvent.click(editButton);
 
     // info 验证模型 ID 输入框出现且可编辑
-    const modelIdInput = screen.getByPlaceholderText('your-provider/model-id');
+    const modelIdInput = await screen.findByPlaceholderText('your-provider/model-id');
     expect(modelIdInput).toBeInTheDocument();
     expect(modelIdInput).toBeEnabled();
   });
 
-  it('编辑模式下显示多模型配置区块且模型列表可直接编辑', async () => {
+  it('打开编辑抽屉后显示多模型配置区块且模型列表可直接编辑', async () => {
     render(<ProvidersSettings />);
 
     // info 等待组件渲染完成
     expect(screen.getByText('Test Provider')).toBeInTheDocument();
 
-    // info 点击编辑按钮进入编辑模式
-    const editButton = screen.getByTitle('编辑密钥');
+    // info 点击编辑按钮打开抽屉
+    const editButton = screen.getByTitle('编辑');
     fireEvent.click(editButton);
 
     // info 验证多模型配置区块标题出现
-    expect(screen.getByText('多模型配置')).toBeInTheDocument();
+    expect(await screen.findByText('多模型配置')).toBeInTheDocument();
 
     // info 验证模型列表 textarea 出现且可直接编辑（无需展开折叠面板）
     const modelsTextarea = screen.getByLabelText(/模型列表/);
@@ -199,10 +199,10 @@ describe('ProvidersSettings - ProviderCard 编辑模式', () => {
     ).toBeInTheDocument();
   });
 
-  it('非编辑模式下 model ID 输入框不存在（即不为 disabled）', () => {
+  it('未打开抽屉时 model ID 输入框不存在', () => {
     render(<ProvidersSettings />);
 
-    // info 非编辑模式下，模型 ID 输入框不应出现在 DOM 中
+    // info 抽屉未打开时，模型 ID 输入框不应出现在 DOM 中
     expect(screen.queryByPlaceholderText('your-provider/model-id')).not.toBeInTheDocument();
   });
 });
