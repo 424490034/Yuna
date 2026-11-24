@@ -279,6 +279,65 @@
     return true;
   }
 
+  /** 网页 MIME 类型 */
+  var WEBPAGE_MIME_TYPES = ['text/html', 'application/xhtml+xml'];
+
+  /** 网页文件扩展名 */
+  var WEBPAGE_EXTENSIONS = [
+    '.html',
+    '.htm',
+    '.xhtml',
+    '.php',
+    '.asp',
+    '.aspx',
+    '.jsp',
+    '.cgi',
+  ];
+
+  /**
+   * 判断目标是否疑似网页
+   * @param {object} target 接管目标
+   * @returns {boolean} 是否疑似网页
+   */
+  function isWebPageTarget(target) {
+    var mime = String(target.mime || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (mime && WEBPAGE_MIME_TYPES.indexOf(mime) >= 0) {
+      return true;
+    }
+    var name = String(target.suggestedFilename || '').toLowerCase();
+    if (!name) {
+      return false;
+    }
+    return WEBPAGE_EXTENSIONS.some(function (extension) {
+      return name.slice(-extension.length) === extension;
+    });
+  }
+
+  /**
+   * 判断目标是否可判定为文件下载
+   * 明确非网页 MIME 或带合法文件扩展名时视为文件
+   * @param {object} target 接管目标
+   * @returns {boolean} 是否可判定为文件
+   */
+  function isLikelyFileTarget(target) {
+    var mime = String(target.mime || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (mime) {
+      return WEBPAGE_MIME_TYPES.indexOf(mime) < 0;
+    }
+    var name = String(target.suggestedFilename || '').toLowerCase();
+    if (!name || isWebPageTarget(target)) {
+      return false;
+    }
+    var lastDot = name.lastIndexOf('.');
+    return lastDot > 0 && lastDot < name.length - 1;
+  }
+
   /**
    * 判断接管去向
    * @param {object} config 接管配置
@@ -298,9 +357,13 @@
         return rule.action === 'motrix' ? 'motrix' : 'chrome';
       }
     }
-    return target.sizeBytes === null
-      ? config.unknownSizeAction || 'chrome'
-      : config.defaultAction;
+    if (target.sizeBytes === null) {
+      // 无法得知文件大小时：能判定为文件按默认策略接管，疑似网页才放行
+      return isLikelyFileTarget(target)
+        ? config.defaultAction
+        : config.unknownSizeAction || 'chrome';
+    }
+    return config.defaultAction;
   }
 
   /** 取下载地址 */
@@ -384,6 +447,8 @@
     isMagnetUrl: isMagnetUrl,
     sanitizeFilename: sanitizeFilename,
     normalizeTarget: normalizeTarget,
+    isWebPageTarget: isWebPageTarget,
+    isLikelyFileTarget: isLikelyFileTarget,
     decideTakeover: decideTakeover,
     pickDownloadUrl: pickDownloadUrl,
     isEligibleDownload: isEligibleDownload,

@@ -98,8 +98,23 @@
     });
 
     if (config.downloadMode === 'confirm') {
-      hold.release();
-      await deps.confirmation.request(target);
+      // 确认模式先保持原生下载挂起，避免用户选择下载中心时浏览器同时下载造成双下载
+      hold.dispose();
+      var confirmation = await deps.confirmation.request(target);
+      var action = confirmation && confirmation.action;
+      if (
+        action === 'browser' ||
+        action === 'unsupported' ||
+        action === 'unavailable'
+      ) {
+        hold.release();
+        return;
+      }
+      try {
+        await hold.cancelNative();
+      } catch {
+        hold.release();
+      }
       return;
     }
     if (deps.handoff.isSensitiveTarget(target)) {
@@ -112,6 +127,10 @@
         3000,
       );
       target.sizeBytes = probeResult.sizeBytes;
+      // 探测到的内容类型用于判定未知大小目标是否为文件
+      if (!target.mime && probeResult.contentType) {
+        target.mime = probeResult.contentType;
+      }
     }
     var decision = global.YunaTakeover.decideTakeover(config, target);
     if (decision !== 'motrix') {
