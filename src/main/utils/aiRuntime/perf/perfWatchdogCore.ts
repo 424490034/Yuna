@@ -1,0 +1,449 @@
+/**
+ * perfWatchdogCore — 主进程性能 P95 看门狗核心。
+ *
+ * 口径：
+ * - 启动/RPC/索引/LSP 按 P95 判定；heap/handles 按最新采样值判定；
+ * - 全部指标复用有界分位窗口，长会话不产生无界内存；
+ * - 告警按「指标 + 判定方式」冷却去重，冷却期内的超限只累计抑制次数，不重复上报；
+ * - 时间源与定时器均可注入，定时器必须 unref，避免阻塞主进程退出。
+ */
+
+import { PerfPercentileWindow, type PerfPercentileSnapshot } from './perfPercentileWindow';
+
+/** 指标清单 */
+export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles'] as const;
+
+/** 指标名 */
+export type PerfMetricName = (typeof PERF_METRIC_NAMES)[number];
+
+/** 阈值判定方式 */
+export type PerfThresholdMode = 'p95' | 'latest';
+
+/** 指标单位 */
+export type PerfMetricUnit = 'ms' | 'bytes' | 'count';
+
+/** 告警级别 */
+export type PerfAlertSeverity = 'warn' | 'critical';
+
+/** 单指标阈值配置 */
+export interface PerfMetricThreshold {
+  /** 阈值上限 */
+  limit: number;
+  /** 判定方式 */
+  mode: PerfThresholdMode;
+  /** 告警级别 */
+  severity?: PerfAlertSeverity;
+  /** 单位 */
+  unit?: PerfMetricUnit;
+  /** 触发告警前的最小样本数 */
+  minSamples?: number;
+}
+
+/** 阈值表 */
+export type PerfThresholdTable = Record<PerfMetricName, PerfMetricThreshold>;
+
+/** 阈值覆盖项 */
+export type PerfThresholdOverrides = Partial<Record<PerfMetricName, Partial<PerfMetricThreshold>>>;
+
+/** 默认告警冷却（5 分钟） */
+export const DEFAULT_PERF_COOLDOWN_MS = 5 * 60 * 1000;
+
+/** 默认运行时采样间隔（30 秒） */
+export const DEFAULT_PERF_SAMPLE_INTERVAL_MS = 30 * 1000;
+
+/** 默认阈值表 */
+export const DEFAULT_PERF_THRESHOLDS: PerfThresholdTable = {
+  startup: { limit: 2_500, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
+  rpc: { limit: 120, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
+  index: { limit: 1_500, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
+  lsp: { limit: 300, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
+  heap: { limit: 1_610_612_736, mode: 'latest', severity: 'critical', unit: 'bytes', minSamples: 1 },
+  handles: { limit: 2_048, mode: 'latest', severity: 'warn', unit: 'count', minSamples: 1 },
+};
+
+/** 单指标阈值判定结果 */
+export interface PerfThresholdEvaluation {
+  /** 指标名 */
+  metric: PerfMetricName;
+  /** 判定方式 */
+  mode: PerfThresholdMode;
+  /** 分位快照 */
+  window: PerfPercentileSnapshot;
+  /** 最新值 */
+  latest: number;
+  /** 实际参与判定的值（P95 或最新值） */
+  observed: number;
+  /** 分位窗口 P95 */
+  p95: number;
+  /** 阈值上限 */
+  limit: number;
+  /** 单位 */
+  unit: PerfMetricUnit;
+  /** 告警级别 */
+  severity: PerfAlertSeverity;
+  /** 样本数 */
+  sampleCount: number;
+  /** 是否超阈值 */
+  exceeded: boolean;
+}
+
+/** 结构化性能告警 */
+export interface PerfAlert {
+  /** 指标名 */
+  metric: PerfMetricName;
+  /** 判定方式 */
+  mode: PerfThresholdMode;
+  /** 告警级别 */
+  severity: PerfAlertSeverity;
+  /** 实际参与判定的值 */
+  value: number;
+  /** 阈值 */
+  threshold: number;
+  /** P95（仅 P95 指标有意义） */
+  p95: number;
+  /** 最新值 */
+  latest: number;
+  /** 单位 */
+  unit: PerfMetricUnit;
+  /** 样本数 */
+  sampleCount: number;
+  /** 告警时间戳 */
+  at: number;
+  /** 冷却期内被抑制的次数 */
+  suppressed: number;
+  /** 人类可读说明 */
+  message: string;
+}
+
+/** 单指标快照 */
+export interface PerfMetricSnapshot extends PerfPercentileSnapshot {
+  /** 指标名 */
+  metric: PerfMetricName;
+  /** 最新值 */
+  latest: number;
+  /** 判定方式 */
+  mode: PerfThresholdMode;
+  /** 阈值 */
+  limit: number;
+  /** 单位 */
+  unit: PerfMetricUnit;
+  /** 最小样本数 */
+  minSamples: number;
+}
+
+/** 看门狗快照 */
+export interface PerfWatchdogSnapshot {
+  /** 采样时间戳 */
+  capturedAt: number;
+  /** 告警冷却时长 */
+  cooldownMs: number;
+  /** 各指标快照 */
+  metrics: Record<PerfMetricName, PerfMetricSnapshot>;
+}
+
+/** 运行时资源采样结果 */
+export interface PerfRuntimeSample {
+  /** 堆使用字节数 */
+  heapUsedBytes: number;
+  /** 活动句柄数 */
+  handleCount: number;
+}
+
+/** 定时器句柄（支持 unref） */
+export interface PerfTimerHandle {
+  /** 解除对事件循环的引用 */
+  unref?: () => void;
+}
+
+/** 定时器宿主（便于测试注入） */
+export interface PerfTimerHost {
+  /** 创建周期定时器 */
+  setInterval: (handler: () => void, intervalMs: number) => PerfTimerHandle;
+  /** 清理周期定时器 */
+  clearInterval: (handle: PerfTimerHandle) => void;
+}
+
+/** 告警日志出口 */
+export interface PerfAlertLogger {
+  /** 输出告警日志 */
+  warn: (message: string, meta: PerfAlert) => void;
+}
+
+/** 看门狗选项 */
+export interface PerfWatchdogOptions {
+  /** 阈值覆盖 */
+  thresholds?: PerfThresholdOverrides;
+  /** 分位窗口容量 */
+  windowCapacity?: number;
+  /** 告警冷却时长 */
+  cooldownMs?: number;
+  /** 运行时采样间隔 */
+  sampleIntervalMs?: number;
+  /** 时间源注入 */
+  now?: () => number;
+  /** 定时器注入 */
+  timers?: PerfTimerHost;
+  /** 运行时资源采样注入 */
+  sampleRuntime?: () => PerfRuntimeSample;
+  /** 告警回调 */
+  onAlert?: (alert: PerfAlert) => void;
+  /** 告警日志 */
+  logger?: PerfAlertLogger;
+}
+
+/** 合并阈值表 */
+function mergeThresholds(overrides?: PerfThresholdOverrides): PerfThresholdTable {
+  const merged: Partial<Record<PerfMetricName, PerfMetricThreshold>> = {};
+  for (const metric of PERF_METRIC_NAMES) {
+    merged[metric] = { ...DEFAULT_PERF_THRESHOLDS[metric], ...overrides?.[metric] };
+  }
+  return merged as PerfThresholdTable;
+}
+
+/** 默认定时器宿主 */
+const DEFAULT_TIMER_HOST: PerfTimerHost = {
+  setInterval: (handler, intervalMs) =>
+    setInterval(handler, intervalMs) as unknown as PerfTimerHandle,
+  clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+};
+
+/** 读取进程运行时资源（heap 与活动句柄） */
+export function readProcessRuntimeSample(): PerfRuntimeSample {
+  const memory = process.memoryUsage();
+  const resources = process.getActiveResourcesInfo();
+  return {
+    heapUsedBytes: memory.heapUsed,
+    handleCount: Array.isArray(resources) ? resources.length : 0,
+  };
+}
+
+/** 格式化数值用于告警文案 */
+function formatValue(value: number): string {
+  const rounded = Number.isInteger(value) ? value : Number(value.toFixed(2));
+  return String(rounded);
+}
+
+/** 性能看门狗 */
+export class PerfWatchdog {
+  /** 各指标有界窗口 */
+  private readonly windows = new Map<PerfMetricName, PerfPercentileWindow>();
+  /** 阈值表 */
+  private readonly thresholds: PerfThresholdTable;
+  /** 告警冷却时长 */
+  private readonly cooldownMs: number;
+  /** 运行时采样间隔 */
+  private readonly sampleIntervalMs: number;
+  /** 时间源 */
+  private readonly now: () => number;
+  /** 定时器宿主 */
+  private readonly timers: PerfTimerHost;
+  /** 运行时资源采样 */
+  private readonly runtimeSampler: () => PerfRuntimeSample;
+  /** 告警监听器 */
+  private readonly listeners = new Set<(alert: PerfAlert) => void>();
+  /** 各判定键最近告警时间 */
+  private readonly lastAlertAt = new Map<string, number>();
+  /** 各判定键冷却期抑制次数 */
+  private readonly suppressedCounts = new Map<string, number>();
+  /** 当前定时器句柄 */
+  private timerHandle: PerfTimerHandle | null = null;
+  /** 告警日志出口 */
+  private readonly logger?: PerfAlertLogger;
+
+  constructor(options: PerfWatchdogOptions = {}) {
+    this.thresholds = mergeThresholds(options.thresholds);
+    this.cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_PERF_COOLDOWN_MS);
+    this.sampleIntervalMs = Math.max(1, options.sampleIntervalMs ?? DEFAULT_PERF_SAMPLE_INTERVAL_MS);
+    this.now = options.now ?? Date.now;
+    this.timers = options.timers ?? DEFAULT_TIMER_HOST;
+    this.runtimeSampler = options.sampleRuntime ?? readProcessRuntimeSample;
+    this.logger = options.logger;
+    const capacity = options.windowCapacity ?? undefined;
+    for (const metric of PERF_METRIC_NAMES) {
+      this.windows.set(metric, new PerfPercentileWindow(capacity));
+    }
+    if (options.onAlert) {
+      this.listeners.add(options.onAlert);
+    }
+  }
+
+  /**
+   * 记录一条指标样本；非有限值或负值被忽略。
+   * @param metric 指标名
+   * @param value 样本值
+   */
+  record(metric: PerfMetricName, value: number): PerfThresholdEvaluation {
+    const window = this.windows.get(metric);
+    if (window?.record(value)) {
+      const evaluation = this.evaluate(metric);
+      if (evaluation.exceeded) {
+        this.emitAlert(evaluation);
+      }
+      return evaluation;
+    }
+    return this.evaluate(metric);
+  }
+
+  /**
+   * 判定指定指标当前是否超阈值。
+   * @param metric 指标名
+   */
+  evaluate(metric: PerfMetricName): PerfThresholdEvaluation {
+    const window = this.windows.get(metric);
+    const threshold = this.thresholds[metric];
+    const snapshot = window?.snapshot() ?? { count: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 };
+    const latest = window?.latest() ?? 0;
+    const observed = threshold.mode === 'p95' ? snapshot.p95 : latest;
+    const minSamples = Math.max(1, threshold.minSamples ?? 1);
+    return {
+      metric,
+      mode: threshold.mode,
+      window: snapshot,
+      latest,
+      observed,
+      p95: snapshot.p95,
+      limit: threshold.limit,
+      unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
+      severity: threshold.severity ?? 'warn',
+      sampleCount: snapshot.count,
+      exceeded: snapshot.count >= minSamples && observed > threshold.limit,
+    };
+  }
+
+  /** 读取指标当前样本数 */
+  getSampleCount(metric: PerfMetricName): number {
+    return this.windows.get(metric)?.size ?? 0;
+  }
+
+  /** 读取指标最新样本值 */
+  getLatestValue(metric: PerfMetricName): number {
+    return this.windows.get(metric)?.latest() ?? 0;
+  }
+
+  /** 记录一次运行时资源采样（heap + handles） */
+  sampleRuntimeStats(): PerfRuntimeSample {
+    const sample = this.runtimeSampler();
+    this.record('heap', sample.heapUsedBytes);
+    this.record('handles', sample.handleCount);
+    return sample;
+  }
+
+  /** 启动看门狗：立即采样一次并安装 unref 周期定时器 */
+  start(): boolean {
+    if (this.timerHandle) {
+      return false;
+    }
+    this.safeSampleRuntime();
+    const handle = this.timers.setInterval(() => this.safeSampleRuntime(), this.sampleIntervalMs);
+    handle.unref?.();
+    this.timerHandle = handle;
+    return true;
+  }
+
+  /** 停止看门狗并清理周期定时器 */
+  stop(): boolean {
+    if (!this.timerHandle) {
+      return false;
+    }
+    this.timers.clearInterval(this.timerHandle);
+    this.timerHandle = null;
+    return true;
+  }
+
+  /** 是否运行中 */
+  isRunning(): boolean {
+    return this.timerHandle !== null;
+  }
+
+  /** 订阅告警；返回取消订阅函数 */
+  onAlert(listener: (alert: PerfAlert) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 生成看门狗快照 */
+  snapshot(): PerfWatchdogSnapshot {
+    const metrics: Partial<Record<PerfMetricName, PerfMetricSnapshot>> = {};
+    for (const metric of PERF_METRIC_NAMES) {
+      const threshold = this.thresholds[metric];
+      const window = this.windows.get(metric);
+      const snapshot = window?.snapshot() ?? { count: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 };
+      metrics[metric] = {
+        ...snapshot,
+        metric,
+        latest: window?.latest() ?? 0,
+        mode: threshold.mode,
+        limit: threshold.limit,
+        unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
+        minSamples: Math.max(1, threshold.minSamples ?? 1),
+      };
+    }
+    return {
+      capturedAt: this.now(),
+      cooldownMs: this.cooldownMs,
+      metrics: metrics as Record<PerfMetricName, PerfMetricSnapshot>,
+    };
+  }
+
+  /** 清空全部窗口与冷却状态（保留定时器状态） */
+  resetMetrics(): void {
+    for (const window of this.windows.values()) {
+      window.clear();
+    }
+    this.lastAlertAt.clear();
+    this.suppressedCounts.clear();
+  }
+
+  /** 采样失败时不打断主线程 */
+  private safeSampleRuntime(): void {
+    try {
+      this.sampleRuntimeStats();
+    } catch {
+      /* 采样异常不影响看门狗与主流程 */
+    }
+  }
+
+  /** 按冷却策略发出结构化告警 */
+  private emitAlert(evaluation: PerfThresholdEvaluation): void {
+    const key = `${evaluation.metric}:${evaluation.mode}`;
+    const now = this.now();
+    const lastAt = this.lastAlertAt.get(key);
+    if (lastAt !== undefined && now - lastAt < this.cooldownMs) {
+      this.suppressedCounts.set(key, (this.suppressedCounts.get(key) ?? 0) + 1);
+      return;
+    }
+    const suppressed = this.suppressedCounts.get(key) ?? 0;
+    this.suppressedCounts.set(key, 0);
+    this.lastAlertAt.set(key, now);
+    const modeLabel = evaluation.mode === 'p95' ? 'P95' : '当前值';
+    const suppressedLabel = suppressed > 0 ? `（冷却期内已抑制 ${suppressed} 次）` : '';
+    const alert: PerfAlert = {
+      metric: evaluation.metric,
+      mode: evaluation.mode,
+      severity: evaluation.severity,
+      value: evaluation.observed,
+      threshold: evaluation.limit,
+      p95: evaluation.window.p95,
+      latest: evaluation.latest,
+      unit: evaluation.unit,
+      sampleCount: evaluation.sampleCount,
+      at: now,
+      suppressed,
+      message: `[perf-watchdog] ${evaluation.metric} ${modeLabel}=${formatValue(
+        evaluation.observed,
+      )}${evaluation.unit === 'ms' ? 'ms' : ''} 超阈值 ${formatValue(evaluation.limit)}${
+        evaluation.unit === 'ms' ? 'ms' : ''
+      }${suppressedLabel}`,
+    };
+    this.logger?.warn(alert.message, alert);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(alert);
+      } catch {
+        /* 单个监听器异常不影响其他监听器 */
+      }
+    }
+  }
+}

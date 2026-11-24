@@ -46,3 +46,24 @@ export type { Attributes, AttributeValue, SpanEntity, TokenUsage } from './trace
 
 // info constants
 export { TRACER_NAME } from './constants';
+
+// info perf watchdog — P95 分位窗口与阈值看门狗（随主进程启动/关闭接入）
+export {
+  getPerfWatchdog,
+  startPerfWatchdog,
+  stopPerfWatchdog,
+  recordPerfSample,
+  recordStartupPerfSample,
+  samplePerfRuntimeStats,
+  readPerfWatchdogSnapshot,
+  subscribePerfWatchdogAlerts,
+} from '../perf/perfWatchdogRuntime';
+export { PerfPercentileWindow, computePercentile } from '../perf/perfPercentileWindow';
+export type { PerfPercentileSnapshot } from '../perf/perfPercentileWindow';
+export type {
+  PerfAlert,
+  PerfMetricName,
+  PerfMetricSnapshot,
+  PerfThresholdEvaluation,
+  PerfWatchdogSnapshot,
+} from '../perf/perfWatchdogCore';
