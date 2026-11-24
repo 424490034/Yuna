@@ -8,6 +8,7 @@ import {
   type BridgeTaskEngineClient,
 } from './bridgeTasks';
 import { createAria2Submitter } from './downloadSubmit';
+import { createSubmitReceiptStore } from './submitReceiptStore';
 import {
   parseTrustedExtensionIds,
   TRUSTED_EXTENSION_IDS_ENV,
@@ -125,6 +126,7 @@ export const startDownloadBridge = async (): Promise<void> => {
           (process as unknown as NodeJS.Process).env
             .YUNA_DOWNLOAD_BRIDGE_ALLOW_PRIVATE === '1',
       }),
+      receipts: createSubmitReceiptStore(),
       tasks: createBridgeTaskController({
         getClient: () =>
           Aria2Application.engineClient as unknown as

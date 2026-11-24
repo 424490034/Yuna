@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { Aria2Application } from '../aria2/Aria2Application';
 import { getAria2HistoryStore } from '../aria2/storage/Aria2HistoryStore';
+import { isSameDownloadUri } from '../aria2/task/uriDuplicate';
 import { getSharedMediaDownloader } from './mediaDownload';
 
 /** 构建结果 */
@@ -240,6 +241,17 @@ export const createAria2Submitter = (
         }
       }
       if (built.media) {
+        // 媒体清单地址相同同样视为重复提交，重启后依旧生效
+        const existingMedia = mediaDownloader
+          .list()
+          .find(
+            (task) =>
+              task.status !== 'cancelled' &&
+              isSameDownloadUri(task.url, built.url),
+          );
+        if (existingMedia) {
+          return { taskId: existingMedia.id, duplicate: true };
+        }
         const dir = readOptionString(built.options.dir) ?? getDefaultDir();
         if (!dir) {
           throw new BridgeError('protocol', '缺少媒体下载目录', 400);

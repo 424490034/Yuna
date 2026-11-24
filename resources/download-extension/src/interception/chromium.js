@@ -41,7 +41,8 @@
         !global.YunaTakeover.isEligibleDownload(
           item,
           api.runtime.id,
-        )
+        ) ||
+        global.YunaTakeover.isRestoredDownload(item, deps.bootTime)
       ) {
         return undefined;
       }
@@ -85,8 +86,24 @@
     if (!current.token) {
       return;
     }
+    var downloadUrl = global.YunaTakeover.pickDownloadUrl(item);
+    // info 浏览器已处理过的地址：静默取消本次重复触发，既不重下也不建任务
+    if (
+      typeof deps.isBrowserHandled === 'function' &&
+      (await deps.isBrowserHandled(downloadUrl))
+    ) {
+      try {
+        await hold.cancelNative();
+        if (typeof deps.setBadge === 'function') {
+          deps.setBadge('↺');
+        }
+      } catch {
+        hold.release();
+      }
+      return;
+    }
     var target = global.YunaTakeover.normalizeTarget({
-      url: global.YunaTakeover.pickDownloadUrl(item),
+      url: downloadUrl,
       referrer: item.referrer,
       suggestedFilename: item.filename,
       mime: item.mime,
@@ -107,13 +124,15 @@
         action === 'unsupported' ||
         action === 'unavailable'
       ) {
+        // info 浏览器完成勾选后由完成事件记账，避免下载失败也污染台账
         hold.release();
         return;
       }
+      // info 已确认交给下载中心时绝不再释放原生下载，否则会出现浏览器与任务双下载
       try {
         await hold.cancelNative();
       } catch {
-        hold.release();
+        // 原生下载已在进行，保留浏览器结果，避免二次下载
       }
       return;
     }

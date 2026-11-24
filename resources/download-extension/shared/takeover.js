@@ -373,6 +373,26 @@
       : item.url;
   }
 
+  /** 启动时间容差，避免把刚创建的下载误判为恢复项 */
+  var RESTORE_TOLERANCE_MS = 1000;
+
+  /**
+   * 判断下载项是否为浏览器重启恢复的旧项
+   * @param {object} item 下载项
+   * @param {number} bootTime 扩展本轮启动时间
+   * @returns {boolean} 是否为旧项
+   */
+  function isRestoredDownload(item, bootTime) {
+    if (!bootTime || !item || typeof item.startTime !== 'string') {
+      return false;
+    }
+    var startedAt = Date.parse(item.startTime);
+    return (
+      Number.isFinite(startedAt) &&
+      startedAt < bootTime - RESTORE_TOLERANCE_MS
+    );
+  }
+
   /**
    * 判断下载是否可接管
    * @param {object} item 浏览器下载项
@@ -451,6 +471,7 @@
     isLikelyFileTarget: isLikelyFileTarget,
     decideTakeover: decideTakeover,
     pickDownloadUrl: pickDownloadUrl,
+    isRestoredDownload: isRestoredDownload,
     isEligibleDownload: isEligibleDownload,
     readRuleSettings: readRuleSettings,
     buildRules: buildRules,
