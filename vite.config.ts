@@ -579,6 +579,7 @@ export default defineConfig({
         },
       },
       {
+      {
         // info Web 正文提取 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
         // info 主进程按 __dirname/webExtractWorkerEntry.js 以 node:worker_threads 拉起；
         // info 单独构建保证生产打包包含该入口，大页面 Readability/Markdown 提取不占用主线程事件循环。
@@ -588,6 +589,90 @@ export default defineConfig({
         ),
         onstart() {
           // info worker 入口产物变化无需重启应用：下一次提取创建新 worker 即加载新产物
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/main'),
+            emptyOutDir: false,
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+                chunkFileNames: 'chunks/[name]-[hash].cjs',
+                interop: 'auto',
+                exports: 'auto',
+                banner: [
+                  '// -- NODE_PATH bootstrap (injected by vite.config.ts) --',
+                  'const __np = require("path");',
+                  'if (process.resourcesPath && __dirname.includes(".asar")) {',
+                  '  process.env.NODE_PATH = [',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "openclaw", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "openclaw", "node_modules"),',
+                  '  ].join(__np.delimiter);',
+                  '  require("module").Module._initPaths();',
+                  '}',
+                  '// -- end NODE_PATH bootstrap --',
+                ].join('\n'),
+              },
+            },
+          },
+        },
+      },
+      {
+        // info 下载摘要 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
+        // info 主进程按 __dirname/downloadHashWorkerEntry.js 以 node:worker_threads 拉起；
+        // info 单独构建保证大文件 SHA-256 不占用主线程事件循环。
+        entry: resolve(
+          __dirname,
+          'src/main/utils/aiRuntime/ide/downloads/downloadHashWorkerEntry.ts',
+        ),
+        onstart() {
+          // info worker 入口产物变化无需重启应用：下一次摘要创建新 worker 即加载新产物
+        },
+        vite: {
+          customLogger,
+          build: {
+            outDir: resolve(__dirname, 'dist-electron/main'),
+            emptyOutDir: false,
+            rolldownOptions: {
+              external: isMainProcessExternal,
+              output: {
+                format: 'cjs',
+                entryFileNames: '[name].js',
+                chunkFileNames: 'chunks/[name]-[hash].cjs',
+                interop: 'auto',
+                exports: 'auto',
+                banner: [
+                  '// -- NODE_PATH bootstrap (injected by vite.config.ts) --',
+                  'const __np = require("path");',
+                  'if (process.resourcesPath && __dirname.includes(".asar")) {',
+                  '  process.env.NODE_PATH = [',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "openclaw", "node_modules"),',
+                  '    __np.join(process.resourcesPath, "openclaw", "node_modules"),',
+                  '  ].join(__np.delimiter);',
+                  '  require("module").Module._initPaths();',
+                  '}',
+                  '// -- end NODE_PATH bootstrap --',
+                ].join('\n'),
+              },
+            },
+          },
+        },
+      },
+      {
+        // info ZIP 解包 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
+        // info 主进程按 __dirname/zipExtractWorkerEntry.js 以 node:worker_threads 拉起；
+        // info 单独构建保证大归档解包不占用主线程事件循环。
+        entry: resolve(
+          __dirname,
+          'src/main/utils/downloadPlugins/external/zipExtractWorkerEntry.ts',
+        ),
+        onstart() {
+          // info worker 入口产物变化无需重启应用：下一次解包创建新 worker 即加载新产物
         },
         vite: {
           customLogger,

@@ -4,8 +4,9 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import JSZip from 'jszip';
 import { create } from 'tar';
-import { collapseSingleRootDir, extractTarGz, isSafeArchiveEntry } from './lspArchive';
+import { collapseSingleRootDir, extractTarGz, extractZip, isSafeArchiveEntry } from './lspArchive';
 
 describe('isSafeArchiveEntry', () => {
 	it('接受普通相对路径与子目录', () => {
@@ -58,6 +59,43 @@ describe('extractTarGz', () => {
 		const dest = path.join(workDir, 'out2');
 		await extractTarGz(archive, dest, true);
 		await expect(fsp.readFile(path.join(dest, 'lib', 'cli.mjs'), 'utf-8')).resolves.toBe('x');
+	});
+});
+
+describe('extractZip 流式解包', () => {
+	let workDir = '';
+
+	beforeEach(async () => {
+		workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lsp-zip-stream-'));
+	});
+
+	afterEach(async () => {
+		await fsp.rm(workDir, { recursive: true, force: true });
+	});
+
+	it('大条目流式落盘且内容完整', async () => {
+		const payload = Buffer.alloc(2 * 1024 * 1024, 9);
+		const zip = new JSZip();
+		zip.file('package/lib/big.bin', payload);
+		const archive = path.join(workDir, 'large.zip');
+		await fsp.writeFile(archive, await zip.generateAsync({ type: 'nodebuffer' }));
+		const dest = path.join(workDir, 'out');
+
+		await extractZip(archive, dest, true);
+
+		const written = await fsp.readFile(path.join(dest, 'lib', 'big.bin'));
+		expect(written.length).toBe(payload.length);
+		expect(written.equals(payload)).toBe(true);
+	});
+
+	it('拒绝路径穿越条目', async () => {
+		const zip = new JSZip();
+		zip.file('../escape.txt', 'evil');
+		const archive = path.join(workDir, 'traversal.zip');
+		await fsp.writeFile(archive, await zip.generateAsync({ type: 'nodebuffer' }));
+
+		await expect(extractZip(archive, path.join(workDir, 'out2'))).rejects.toThrow();
+		await expect(fsp.access(path.join(workDir, 'escape.txt'))).rejects.toThrow();
 	});
 });
 
