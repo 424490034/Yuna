@@ -6,6 +6,8 @@
  * 引用计数为 0 的空闲条目由 TTL 巡检回收，进程退出时同步终止子进程。
  */
 import { setInterval as nodeSetInterval } from 'node:timers';
+import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
+import type { FileEvent } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
 import { recordConnectionFailure } from '../observability/connectionObservabilityCore';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
@@ -110,15 +112,19 @@ interface LspContextHolder {
 interface LspDaemonEntry {
 	/** 复用键 */
 	key: LspDaemonSessionKey;
-	/** 会话句柄 */
+	/** 会话句柄（内部真实实例，供停止与同步释放） */
 	handle: LspSessionHandle;
+	/** 对外会话（记录协议活动后原样委托） */
+	exposed: LspSessionHandle;
 	/** 上下文持有者（每次获取时刷新） */
 	holder: LspContextHolder;
 	/** 引用计数（>0 表示有活跃使用者） */
 	refs: number;
 	/** 最近使用时间 */
 	lastUsedAt: number;
-	/** 空闲心跳定时器（仅引用归零时运行） */
+	/** 最近协议活动时间（请求/通知/文件变更） */
+	lastActivityAt: number;
+	/** 心跳定时器（活跃与空闲共用同一计时器） */
 	keepAliveTimer: ReturnType<typeof setInterval> | null;
 }
 
@@ -193,6 +199,50 @@ function keyId(key: LspDaemonSessionKey): string {
 	return `${key.workspaceRoot}\u0000${key.serverId}\u0000${key.configFingerprint}`;
 }
 
+/**
+ * 包装会话能力：真实协议收发时回报活动，其余能力原样委托。
+ * 仅上报请求、通知与文件变更通知，保活本身不计入协议活动。
+ * @param handle 原始会话
+ * @param onActivity 协议活动回调
+ * @returns 带活动追踪的会话
+ */
+function createActivityAwareHandle(handle: LspSessionHandle, onActivity: () => void): LspSessionHandle {
+	const wrapped: LspSessionHandle = {
+		isRunning: () => handle.isRunning(),
+		request: <P, R, E>(type: RequestType<P, R, E>, params: RequestParam<P>, timeoutMs?: number) => {
+			onActivity();
+			return handle.request(type, params, timeoutMs);
+		},
+		notify: <P>(type: NotificationType<P>, params: RequestParam<P>) => {
+			onActivity();
+			return handle.notify(type, params);
+		},
+		stop: () => handle.stop(),
+	};
+	if (handle.keepAlive) {
+		wrapped.keepAlive = () => handle.keepAlive?.();
+	}
+	if (handle.disposeSync) {
+		wrapped.disposeSync = () => handle.disposeSync?.();
+	}
+	if (handle.supportsPullDiagnostics) {
+		wrapped.supportsPullDiagnostics = () => handle.supportsPullDiagnostics?.() ?? false;
+	}
+	if (handle.onRegistration) {
+		wrapped.onRegistration = (listener) => handle.onRegistration?.(listener) ?? (() => undefined);
+	}
+	if (handle.onUnregistration) {
+		wrapped.onUnregistration = (listener) => handle.onUnregistration?.(listener) ?? (() => undefined);
+	}
+	if (handle.notifyWatchedFiles) {
+		wrapped.notifyWatchedFiles = (changes: FileEvent[]) => {
+			onActivity();
+			return handle.notifyWatchedFiles?.(changes) ?? Promise.resolve();
+		};
+	}
+	return wrapped;
+}
+
 /** 进程级会话守护器 */
 export class LspSessionDaemon {
 	/** 构造参数 */
@@ -235,12 +285,14 @@ export class LspSessionDaemon {
 		const existing = this.entries.get(id);
 		if (existing) {
 			if (existing.handle.isRunning()) {
-				// info 转入活跃使用：停止空闲心跳，改由协议活动刷新空闲计时
-				this.stopKeepAlive(existing);
+				// info 转入活跃使用：定时器保留，改由协议活动决定是否补心跳
 				existing.holder.context = input.context;
 				existing.refs += 1;
 				existing.lastUsedAt = this.now();
-				return existing.handle;
+				// info 接入即视为活跃起点，避免复用空闲条目时立刻补一次心跳
+				existing.lastActivityAt = this.now();
+				this.ensureKeepAliveTimer(existing);
+				return existing.exposed;
 			}
 			// info 已崩溃的条目先摘除，再走重建路径
 			await this.dropEntry(id, existing);
@@ -257,10 +309,12 @@ export class LspSessionDaemon {
 		entry.holder.context = input.context;
 		entry.refs += 1;
 		entry.lastUsedAt = this.now();
-		return entry.handle;
+		entry.lastActivityAt = this.now();
+		this.ensureKeepAliveTimer(entry);
+		return entry.exposed;
 	}
 
-	/** 释放一次引用（引用归零后条目进入空闲保留期并启动心跳） */
+	/** 释放一次引用（引用归零后条目进入空闲保留期并立即补一次心跳） */
 	release(input: LspDaemonReleaseInput): void {
 		const id = keyId(lspDaemonKeyOf(input));
 		const entry = this.entries.get(id);
@@ -270,7 +324,9 @@ export class LspSessionDaemon {
 		entry.refs = Math.max(0, entry.refs - 1);
 		entry.lastUsedAt = this.now();
 		if (entry.refs === 0) {
-			this.startKeepAlive(entry);
+			this.ensureKeepAliveTimer(entry);
+			// info 释放瞬间立即心跳，覆盖“上次活动早于释放”导致的提前到期
+			this.touchQuietly(entry);
 		}
 	}
 
@@ -353,13 +409,18 @@ export class LspSessionDaemon {
 			const entry: LspDaemonEntry = {
 				key,
 				handle,
+				exposed: handle,
 				holder,
 				refs: 0,
 				lastUsedAt: this.now(),
+				lastActivityAt: this.now(),
 				keepAliveTimer: null,
 			};
+			// info 对外句柄回报协议活动，供活跃与空闲共用同一个心跳定时器判断
+			entry.exposed = createActivityAwareHandle(handle, () => this.noteActivity(entry));
 			this.entries.set(id, entry);
 			this.ensureSweepTimer();
+			this.ensureKeepAliveTimer(entry);
 			return entry;
 		} catch (err: unknown) {
 			recordConnectionFailure({ surface: 'lsp', error: err, stage: 'launch' });
@@ -398,23 +459,35 @@ export class LspSessionDaemon {
 		await this.stopQuietly(entry.handle);
 	}
 
-	/** 启动空闲心跳：立即刷新一次空闲计时，随后按间隔保持 */
-	private startKeepAlive(entry: LspDaemonEntry): void {
-		if (this.keepAliveIntervalMs <= 0 || !entry.handle.keepAlive) {
+	/** 记录一次协议活动（请求、通知与文件变更通知触发） */
+	private noteActivity(entry: LspDaemonEntry): void {
+		entry.lastActivityAt = this.now();
+	}
+
+	/** 启动心跳定时器（幂等：已存在则复用，避免重复计时器） */
+	private ensureKeepAliveTimer(entry: LspDaemonEntry): void {
+		if (this.keepAliveIntervalMs <= 0 || !entry.handle.keepAlive || entry.keepAliveTimer) {
 			return;
 		}
-		this.stopKeepAlive(entry);
-		// info 释放瞬间立即心跳，覆盖“上次活动早于释放”导致的提前到期
-		this.touchQuietly(entry);
 		const timer = nodeSetInterval(() => {
-			this.touchQuietly(entry);
+			this.heartbeatTick(entry);
 		}, this.keepAliveIntervalMs);
 		// info 心跳不阻止进程退出
 		timer.unref?.();
 		entry.keepAliveTimer = timer;
 	}
 
-	/** 停止空闲心跳 */
+	/** 心跳节拍：空闲条目无条件补心跳，活跃条目仅在协议活动过期后补心跳 */
+	private heartbeatTick(entry: LspDaemonEntry): void {
+		if (!entry.handle.isRunning()) {
+			return;
+		}
+		if (entry.refs === 0 || this.now() - entry.lastActivityAt >= this.keepAliveIntervalMs) {
+			this.touchQuietly(entry);
+		}
+	}
+
+	/** 停止心跳定时器 */
 	private stopKeepAlive(entry: LspDaemonEntry): void {
 		if (!entry.keepAliveTimer) {
 			return;
