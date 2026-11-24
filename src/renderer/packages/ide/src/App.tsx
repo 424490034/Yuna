@@ -13,19 +13,17 @@ import { Menus, MenusPath } from './consts/menu';
 import { getMenuRoutes } from './utils/menu';
 import { UserThemeProvider } from './providers/userThemeConfig';
 import React, { useEffect, useState } from 'react';
-import { App as AntdApp, ConfigProvider, type ThemeConfig } from 'antd';
+import { App as AntdApp, ConfigProvider } from 'antd';
 import { IdeLayout } from './features/ide';
-import { readAntdThemeConfig } from './features/yuna/utils/antdTheme';
+import { useAntdThemeConfig } from './features/yuna/utils/useAntdThemeConfig';
 import { antdLocaleOf, ANTD_LOCALE_EVENT } from './features/yuna/utils/antdLocale';
 import { normalizeLocale } from './features/yuna/i18n/createTranslate';
 import { axiosInstance } from './config/setupAxios';
 
 /** IDE 根组件 */
 export default function App() {
-  // antd 主题跟随 Yuna --void-* 令牌（明暗、强调色、字体统一由 CSS 变量驱动）
-  const [antdThemeConfig, setAntdThemeConfig] = useState<ThemeConfig>(
-    readAntdThemeConfig,
-  );
+  // antd 主题跟随 Yuna --void-* 令牌（首帧同步读取，后续节流跟随主题变化，共享主题观察器）
+  const antdThemeConfig = useAntdThemeConfig();
   // antd 语言包跟随 IDE 语言设置（组件内置文案：分页/空态/日期与静态 Modal.confirm 等）
   const [antdLocale, setAntdLocale] = useState(antdLocaleOf('zh-CN'));
 
@@ -62,28 +60,6 @@ export default function App() {
     window.addEventListener(ANTD_LOCALE_EVENT, handler);
     return () => {
       window.removeEventListener(ANTD_LOCALE_EVENT, handler);
-    };
-  }, []);
-
-  // 监听主题属性与根节点样式变化，重建 antd 主题配置
-  useEffect(() => {
-    // info 挂载后先同步一次：窗口挂载早于主题应用时，初始快照可能读到旧值
-    setAntdThemeConfig(readAntdThemeConfig());
-    // info CSS 变量写入晚于属性变更，统一延迟一帧读取
-    let frame = 0;
-    const observer = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        setAntdThemeConfig(readAntdThemeConfig());
-      });
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-color-scheme', 'data-ui-style', 'style'],
-    });
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
     };
   }, []);
 

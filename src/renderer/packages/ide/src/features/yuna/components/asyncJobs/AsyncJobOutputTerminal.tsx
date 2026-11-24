@@ -6,6 +6,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { TerminalRenderTheme } from '../terminalShared/terminalXtermFactory';
 import { loadTerminalSettings, type TerminalAppSettings } from '../editor/terminalShared/terminalSettings';
+import { subscribeColorSchemeChange } from '../../utils/themeChangeBus';
 
 /** 组件参数 */
 interface Props {
@@ -122,17 +123,14 @@ export function AsyncJobOutputTerminal({ text, ariaLabel }: Props) {
 		const observer = new ResizeObserver(resize);
 		observer.observe(container);
 
-		/** 主题变化时同步 xterm 配色 */
-		const onSchemeChange = () => applyTheme(term, readTerminalTheme());
-		const schemeObserver = new MutationObserver(onSchemeChange);
-		schemeObserver.observe(document.documentElement, {
-			attributes: true,
-			attributeFilter: ['data-color-scheme'],
+		/** 主题变化时同步 xterm 配色（共享主题观察器） */
+		const unsubscribeScheme = subscribeColorSchemeChange(() => {
+			applyTheme(term, readTerminalTheme());
 		});
 
 		return () => {
 			observer.disconnect();
-			schemeObserver.disconnect();
+			unsubscribeScheme();
 			term.dispose();
 			termRef.current = null;
 			writtenRef.current = '';

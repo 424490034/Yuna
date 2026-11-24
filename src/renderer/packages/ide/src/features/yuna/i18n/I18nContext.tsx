@@ -1,6 +1,6 @@
-import { createContext, useContext, useMemo, useState, type Context, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type Context, type ReactNode } from 'react';
 import type { AppLocale, TFunction } from './types';
-import { createTranslate, normalizeLocale } from './createTranslate';
+import { createTranslate, isMessagesEnLoaded, loadMessagesEn, normalizeLocale } from './createTranslate';
 import { dispatchAntdLocaleChange } from '../utils/antdLocale';
 
 type I18nContextValue = {
@@ -25,7 +25,30 @@ globalForI18nContext.__yunaI18nContext = I18nContext;
 
 export function I18nProvider({ children }: { children: ReactNode }) {
 	const [locale, setLocaleState] = useState<AppLocale>('zh-CN');
-	const t = useMemo(() => createTranslate(locale), [locale]);
+	// info 次语言包加载版本：英文语言包异步到达后递增，驱动翻译函数重建与文案刷新
+	const [messagesVersion, setMessagesVersion] = useState(0);
+	// info 语言 + 语言包版本组成翻译失效键，英文包到达后重建翻译函数
+	const translateKey = useMemo(() => ({ locale, messagesVersion }), [locale, messagesVersion]);
+	const t = useMemo(() => createTranslate(translateKey.locale), [translateKey]);
+
+	// info 切换英文时按需加载语言包；加载期间保持默认语言回退，失败不阻塞界面
+	useEffect(() => {
+		if (locale !== 'en' || isMessagesEnLoaded()) {
+			return;
+		}
+		let cancelled = false;
+		void loadMessagesEn()
+			.then(() => {
+				if (!cancelled) {
+					setMessagesVersion((current) => current + 1);
+				}
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+		};
+	}, [locale]);
+
 	// info 语言切换同步派发 antd locale 事件：App 层 ConfigProvider 监听后切语言包（组件内置文案/静态 Modal.confirm）
 	const setLocale = useMemo(
 		() =>

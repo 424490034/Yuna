@@ -1,12 +1,18 @@
-import { createTranslate } from '../../i18n/createTranslate';
+import { createTranslate, loadMessagesEn } from '../../i18n/createTranslate';
 import {
   classifyGitUnavailableReason,
   gitBranchTriggerTitle,
   gitUnavailableCopy,
 } from '../gitAvailability';
+import type { TFunction } from '../../i18n/types';
 
 describe('gitAvailability', () => {
-  const t = createTranslate('en');
+  let t: TFunction = createTranslate('zh-CN');
+
+  beforeAll(async () => {
+    await loadMessagesEn();
+    t = createTranslate('en');
+  });
 
   it('classifies missing Git distinctly', () => {
     expect(classifyGitUnavailableReason('Git is not installed')).toBe('missing');

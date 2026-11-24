@@ -6,6 +6,7 @@ import {
 	subscribeTerminalSettings,
 	type TerminalAppSettings,
 } from '../terminalShared/terminalSettings';
+import { subscribeColorSchemeChange } from '../../../utils/themeChangeBus';
 
 // 读取 CSS 变量值，失败回退默认色
 function readCssVar(name: string, fallback: string): string {
@@ -68,13 +69,11 @@ export function usePtyTerminalEnvironment(): {
 		});
 	}, []);
 
-	// 监听全局 data-color-scheme 属性变化，同步刷新主题色
+	// 订阅全局 data-color-scheme 变化（共享主题观察器），同步刷新主题色
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
+		return subscribeColorSchemeChange(() => {
 			setThemeColors(readPtyThemeColors());
 		});
-		observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme'] });
-		return () => observer.disconnect();
 	}, []);
 
 	return { settings, settingsRef, themeColors, themeRef };

@@ -1,4 +1,5 @@
 import { readLocal, writeLocal, removeLocal } from '../utils/localStore';
+import { subscribeColorSchemeChange } from '../utils/themeChangeBus';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import type * as React from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1644,14 +1645,9 @@ export const TerminalWindowSurface = memo(function TerminalWindowSurface({
   }, [shell, refreshList]);
 
   useEffect(() => {
-    const observer = new MutationObserver(() => {
+    return subscribeColorSchemeChange(() => {
       setThemeColors(readXtermThemeColors());
     });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-color-scheme'],
-    });
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {

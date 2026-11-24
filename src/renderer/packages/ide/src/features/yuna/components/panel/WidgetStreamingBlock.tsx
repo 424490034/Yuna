@@ -12,6 +12,7 @@ import {
 	type WidgetContentMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
+import { subscribeThemeSurfaceChange } from '../../utils/themeChangeBus';
 
 interface WidgetStreamingBlockProps {
 	/** 流式累计围栏 body（模型输出原样，脚本由宿主剥离） */
@@ -179,16 +180,11 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		return () => window.removeEventListener('message', onMessage);
 	}, [nonce]);
 
-	// info 宿主主题跟随：data-color-scheme / style / class 变化时同步 iframe
+	// info 宿主主题跟随：data-color-scheme / style / class 变化时同步 iframe（共享主题观察器）
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
+		return subscribeThemeSurfaceChange(() => {
 			postTheme(readHostTheme());
 		});
-		observer.observe(document.documentElement, {
-			attributes: true,
-			attributeFilter: ['data-color-scheme', 'style', 'class'],
-		});
-		return () => observer.disconnect();
 	}, [postTheme]);
 
 	// info iframe 加载完成：隐藏遮罩并补推当前累计内容与主题

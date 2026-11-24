@@ -201,10 +201,10 @@ describe('SettingsUsageLedgerCard', () => {
     }
   });
 
-  it('英文语言下渲染英文标题、表名与周期按钮', () => {
+  it('英文语言下渲染英文标题、表名与周期按钮', async () => {
     renderCard(createState({ data: createData() }), true);
 
-    expect(screen.getByText('Usage ledger range')).toBeInTheDocument();
+    expect(await screen.findByText('Usage ledger range')).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'By model' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Statistics period' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'This month' })).toBeInTheDocument();

@@ -2,11 +2,17 @@
  * SCM 标题动作文案测试：中英文键存在且菜单标签可解析。
  */
 
-import { createTranslate } from '../../../../../i18n';
+import { createTranslate, loadMessagesEn } from '../../../../../i18n';
 import { buildScmActionMenuItems, type ScmActionMenuHandlers } from '../scmActionMenu';
 
 const zh = createTranslate('zh-CN');
-const en = createTranslate('en');
+/** 英文翻译函数：语言包按需加载，beforeAll 中就绪 */
+let en = createTranslate('zh-CN');
+
+beforeAll(async () => {
+	await loadMessagesEn();
+	en = createTranslate('en');
+});
 
 /** 构造全部动作回调 */
 function createHandlers(): ScmActionMenuHandlers {
