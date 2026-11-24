@@ -1,13 +1,17 @@
 /**
  * 种子工作区生成与清理：每个 run 独立目录，产出 README/源码/大日志/Unicode 路径/git 仓库/pdf/xlsx/待办
- * 路径：node_modules/.cache/yuna-stress/ws-<runId>/
+ * 路径：系统临时目录/yuna-stress-ws/ws-<runId>/
+ * 说明：不放在仓库 node_modules 下，避免 junction/symlink 导致 git realpath 与工作区路径不一致。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-/** 种子根目录 */
-export const STRESS_ROOT = path.resolve('node_modules/.cache/yuna-stress');
+/** 种子根目录（默认系统临时目录，可用 STRESS_WORKSPACE_ROOT 覆盖） */
+export const STRESS_ROOT = path.resolve(
+  process.env.STRESS_WORKSPACE_ROOT || path.join(os.tmpdir(), 'yuna-stress-ws'),
+);
 
 /** 锚点常量（与计划文档第六节一致） */
 export const ANCHORS = {
