@@ -4481,6 +4481,16 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   flex-shrink: 0;
 }
 
+/* 历史消息正文惰性布局与绘制（长会话滚动优化）：
+   视口外的正文跳过排版与绘制；contain-intrinsic-size 的 auto 关键字会记住最近一次
+   真实高度，向上懒加载的行高预算与滚动测量仍按真实尺寸工作。
+   浮层（右键菜单等）挂在正文之外的行容器上，不受 paint 包含影响。 */
+.ref-msg-assistant-body--lazy,
+.ref-msg-user--lazy {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 .ref-turn-container {
   display: flex;
   flex-direction: column;

@@ -86,6 +86,8 @@ import {
 import { LiveAssistantTail } from './LiveAssistantTail';
 // info 消息行稳定 key：优先用落库消息 id，避免下标漂移导致重挂载
 import { buildChatRowId } from '../../utils/chatRowKey';
+// info 长会话窗口预算：贴底时回收顶部多余挂载行，限制同时挂载的 DOM 行数
+import { resolveTrimmedWindowStart, shouldUseLazyRowVisibility } from '../../utils/chatVirtualWindow';
 import { useAgentTurnFileChanges } from '../../hooks/useAgentTurnFileChanges';
 import { useCompactionDividerResume } from '../../hooks/useCompactionDividerResume';
 import { useTurnActions } from '../../hooks/useTurnActions';
@@ -371,6 +373,13 @@ function expandStartIndexByPixelBudget(
 		add += getRowHeight(newStart) + gapPx;
 	}
 	return newStart;
+}
+
+/** 未挂载前的视口高度预算估算：用窗口高度兜底，保证首帧切片不铺满整段历史 */
+function resolveHeightBudgetGuessPx(): number {
+	return typeof window !== 'undefined'
+		? window.innerHeight * HEIGHT_BUDGET_VIEWPORT_MULT + HEIGHT_BUDGET_OVERSCAN_PX
+		: 1200;
 }
 
 function sanitizeTeamCriteria(criteria?: readonly string[]): string[] {
@@ -1308,7 +1317,44 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 */
 	const preflightRowHeightsRef = useRef<Map<number, number>>(new Map());
 	const renderRowsRef = useRef<ChatRenderRow[]>([]);
-	const [messageStartIndex, setMessageStartIndex] = useState(0);
+	/**
+	 * 首帧高度预算起点：与会话/消息长度绑定，
+	 * 切换会话时直接用于同步重置窗口，避免先挂载整段历史再收缩。
+	 */
+	const heightBudgetStartIndex = useMemo(
+		() =>
+			startIndexForHeightBudget(
+				displayMessages.length,
+				resolveHeightBudgetGuessPx(),
+				() => ESTIMATED_MESSAGE_ROW_PX,
+				trackGapPx
+			),
+		[displayMessages.length, trackGapPx]
+	);
+	/**
+	 * 窗口起点状态与会话键绑定：切换会话时在渲染期同步重置，
+	 * 首帧只挂载预算内切片，不再经历「全量挂载一帧」。
+	 */
+	const [messageWindowState, setMessageWindowState] = useState<{ key: string; start: number }>(
+		() => ({ key: conversationRenderKey, start: heightBudgetStartIndex })
+	);
+	if (messageWindowState.key !== conversationRenderKey) {
+		setMessageWindowState({ key: conversationRenderKey, start: heightBudgetStartIndex });
+	}
+	const messageStartIndex =
+		messageWindowState.key === conversationRenderKey
+			? messageWindowState.start
+			: heightBudgetStartIndex;
+	/** 窗口起点更新：函数式更新作用于当前会话，避免状态串会话 */
+	const setMessageStartIndex = useCallback<Dispatch<SetStateAction<number>>>((action) => {
+		setMessageWindowState((prev) => {
+			const nextStart =
+				typeof action === 'function'
+					? (action as (start: number) => number)(prev.start)
+					: action;
+			return prev.start === nextStart ? prev : { key: prev.key, start: nextStart };
+		});
+	}, []);
 	const [activeTurnSpacerPx, setActiveTurnSpacerPx] = useState(0);
 	const [stickyUserIndex, setStickyUserIndex] = useState<number | null>(null);
 	const [stickyUserTopPx, setStickyUserTopPx] = useState(0);
@@ -1421,10 +1467,6 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 */
 	useEffect(() => {
 		const n = displayMessages.length;
-		const vpGuess =
-			typeof window !== 'undefined'
-				? window.innerHeight * HEIGHT_BUDGET_VIEWPORT_MULT + HEIGHT_BUDGET_OVERSCAN_PX
-				: 1200;
 		const prevConv = prevConversationForLenRef.current;
 		if (prevConv !== conversationRenderKey) {
 			prevConversationForLenRef.current = conversationRenderKey;
@@ -1432,19 +1474,15 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			pendingPrependScrollRef.current = null;
 			messageRowHeightsRef.current.clear();
 			preflightRowHeightsRef.current.clear();
-			setMessageStartIndex(
-				startIndexForHeightBudget(n, vpGuess, () => ESTIMATED_MESSAGE_ROW_PX, trackGapPx)
-			);
+			// info 窗口起点已由渲染期同步重置（首帧只挂载预算内切片），这里只需清理测量缓存
 			return;
 		}
 		const prevLen = prevDisplayMessagesLenRef.current;
 		if (n < prevLen) {
-			setMessageStartIndex(
-				startIndexForHeightBudget(n, vpGuess, () => ESTIMATED_MESSAGE_ROW_PX, trackGapPx)
-			);
+			setMessageStartIndex(heightBudgetStartIndex);
 		}
 		prevDisplayMessagesLenRef.current = n;
-	}, [displayMessages.length, conversationRenderKey, trackGapPx]);
+	}, [displayMessages.length, conversationRenderKey, heightBudgetStartIndex, setMessageStartIndex]);
 
 	useLayoutEffect(() => {
 		pendingJumpIndexRef.current = null;
@@ -1507,6 +1545,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		getRowHeightForBudget,
 		trackGapPx,
 		messagesViewportRef,
+		setMessageStartIndex,
 	]);
 
 	useLayoutEffect(() => {
@@ -1557,7 +1596,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			pendingPrependScrollRef.current = { prevScrollHeight: viewport.scrollHeight };
 			setMessageStartIndex((start) => Math.min(start, Math.max(0, messageIndex)));
 		},
-		[messagesViewportRef, scrollToMessageRow]
+		[messagesViewportRef, scrollToMessageRow, setMessageStartIndex]
 	);
 
 	/** 时间轴跳转：扩片渲染完成后定位到目标用户轮（在 prepend 位置保持效应之后执行） */
@@ -1771,6 +1810,24 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			distFromBottom <= 16 || viewport.scrollHeight <= viewport.clientHeight + 16;
 		bottomTodoAtBottomRef.current = isAtBottom;
 		pinnedToBottomRef.current = isAtBottom;
+		/**
+		 * 贴底时回收顶部多余挂载行：限制同时挂载的 DOM 行数与内容高度。
+		 * 仅在真正贴底时执行——上方内容都在视口之外，浏览器会把 scrollTop 夹回底部，
+		 * 不改变用户可见内容；跳转定位进行中跳过，避免把目标行回收掉。
+		 */
+		if (isAtBottom && pendingJumpIndexRef.current == null) {
+			const trimmedStart = resolveTrimmedWindowStart({
+				startIndex: messageStartIndex,
+				length: displayMessages.length,
+				viewportHeight: viewport.clientHeight,
+				getRowHeight: getRowHeightForBudget,
+				gapPx: trackGapPx,
+				renderedContentPx: track.scrollHeight,
+			});
+			if (trimmedStart > messageStartIndex) {
+				setMessageStartIndex(trimmedStart);
+			}
+		}
 		const renderedRows = collectMeasuredTurnRows();
 		const nextStickyIndex = findStickyUserIndexForViewport({
 			renderedRows,
@@ -2147,7 +2204,12 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					>
 						<button
 							type="button"
-							className="ref-msg-user"
+							className={
+								// info 吸顶用户行保持真实绘制，其余历史气泡启用惰性布局
+								shouldUseLazyRowVisibility({ isStickyRow: stickyUserIndex === i })
+									? 'ref-msg-user ref-msg-user--lazy'
+									: 'ref-msg-user'
+							}
 							disabled={awaitingReply}
 							title={awaitingReply ? t('app.userMsgGenerating') : t('app.userMsgEditHint')}
 							onClick={() => {
@@ -2221,7 +2283,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						setTurnActionsMenuIndex(i);
 					}}
 				>
-					<div className="ref-msg-assistant-body">
+					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
 							// info 文案按活动来源区分：有子 Agent 会话在跑才提示「子任务」，否则为主循环工具执行，避免误导用户去侧栏找子 Agent
@@ -2427,7 +2489,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataPreflightFor: assistantIdx,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
-					<div className="ref-msg-assistant-body">
+					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
 						<ChatMarkdown
 							content={m.content}
 							thinking={m.thinking}
@@ -2494,7 +2556,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 		content: (
 			<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--sub-agents">
-				<div className="ref-msg-assistant-body">{grid}</div>
+				<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">{grid}</div>
 			</div>
 		),
 	});
@@ -2515,7 +2577,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--tcb">
-					<div className="ref-msg-assistant-body">
+					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
 						<ChangeSummaryBar
 							turn={turn}
 							expanded={expandedTurnIds.has(turn.turnId)}
@@ -2748,7 +2810,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataContentBottom: true,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant">
-					<div className="ref-msg-assistant-body">
+					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
 						<ChatMarkdown
 							content={content}
 							agentUi
