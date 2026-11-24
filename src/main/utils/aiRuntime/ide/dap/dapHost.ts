@@ -57,6 +57,56 @@ export interface DapRequestOptions {
   signal?: AbortSignal;
 }
 
+/** 请求耗时历史（按命令类型统计） */
+export interface DapTimeoutHistory {
+  /** 指数加权平均耗时（毫秒） */
+  ewmaMs: number;
+  /** 采样次数 */
+  samples: number;
+}
+
+/** 自适应超时输入 */
+export interface DapTimeoutInput {
+  /** 调用方显式指定的超时（毫秒） */
+  explicitMs?: number;
+  /** 会话默认基础超时（毫秒） */
+  baseMs: number;
+  /** 该命令的历史耗时 */
+  history?: DapTimeoutHistory;
+}
+
+/** 请求超时下限（毫秒） */
+export const DAP_REQUEST_MIN_TIMEOUT_MS = 1_000;
+
+/** 请求超时硬上限（毫秒） */
+export const DAP_REQUEST_HARD_TIMEOUT_MS = 120_000;
+
+/** 历史耗时放大系数（留出抖动余量） */
+const DAP_TIMEOUT_ADAPTIVE_FACTOR = 4;
+
+/** 历史耗时权重（新样本占比） */
+const DAP_TIMEOUT_SAMPLE_WEIGHT = 0.3;
+
+/**
+ * 解析单次请求超时：显式值优先并受硬上限约束，否则按历史耗时自适应。
+ * @param input 超时输入
+ * @returns 最终超时毫秒数
+ */
+export function resolveDapRequestTimeout(input: DapTimeoutInput): number {
+  if (input.explicitMs !== undefined) {
+    return Math.min(input.explicitMs, DAP_REQUEST_HARD_TIMEOUT_MS);
+  }
+  let timeout = input.baseMs;
+  if (input.history && input.history.samples > 0) {
+    const adaptive = input.history.ewmaMs * DAP_TIMEOUT_ADAPTIVE_FACTOR;
+    if (adaptive > timeout) {
+      timeout = adaptive;
+    }
+  }
+  const bounded = Math.max(timeout, DAP_REQUEST_MIN_TIMEOUT_MS);
+  return Math.min(bounded, DAP_REQUEST_HARD_TIMEOUT_MS);
+}
+
 /** 反向请求处理器 */
 export type DapReverseHandler = (
   args: Record<string, unknown> | undefined,
@@ -119,12 +169,18 @@ interface EventWaiter {
 
 /** 在途请求 */
 interface PendingResponse {
+  /** 命令名 */
+  command: string;
+  /** 发起时刻（毫秒时间戳） */
+  startedAt: number;
   /** 完成回调 */
   resolve: (response: DapResponse) => void;
   /** 失败回调 */
   reject: (error: Error) => void;
   /** 定时器 */
   timer: NodeJS.Timeout;
+  /** 移除中止监听 */
+  removeAbort: () => void;
 }
 
 /** 输出缓冲上限（字节） */
@@ -209,12 +265,15 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   let socket: Socket | undefined;
   let alive = true;
   let lastExitCode: number | null = null;
+  // info 按命令记录历史耗时，供后续同类请求自适应放宽超时
+  const timeoutStats = new Map<string, DapTimeoutHistory>();
 
   // info 统一失败结算：请求 reject、事件等待者 resolve(undefined)，避免适配器退出后悬挂
   const failAll = (reason: string): void => {
     alive = false;
     for (const [seq, record] of pending) {
       clearTimeout(record.timer);
+      record.removeAbort();
       record.reject(new Error(reason));
       pending.delete(seq);
     }
@@ -292,6 +351,22 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     writeFrame(`Content-Length: ${Buffer.byteLength(json, 'utf8')}\r\n\r\n${json}`);
   };
 
+  // info 记录命令耗时（新样本占三成），超时不受样本影响
+  const recordTiming = (command: string, durationMs: number): void => {
+    const previous = timeoutStats.get(command);
+    const next: DapTimeoutHistory =
+      previous && previous.samples > 0
+        ? {
+            ewmaMs:
+              previous.ewmaMs * (1 - DAP_TIMEOUT_SAMPLE_WEIGHT) +
+              durationMs * DAP_TIMEOUT_SAMPLE_WEIGHT,
+            samples: previous.samples + 1,
+          }
+        : { ewmaMs: durationMs, samples: 1 };
+    timeoutStats.set(command, next);
+  };
+
+  // info 结算成功/失败响应，并移除超时与中止监听，避免监听器泄漏
   const settle = (message: DapResponse): void => {
     const record = pending.get(message.request_seq);
     if (!record) {
@@ -299,6 +374,8 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     }
     pending.delete(message.request_seq);
     clearTimeout(record.timer);
+    record.removeAbort();
+    recordTiming(record.command, Date.now() - record.startedAt);
     if (message.success) {
       record.resolve(message);
     } else {
@@ -412,17 +489,31 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     const frame = client.encodeRequest(command, requestArgs);
     const separator = frame.indexOf('\r\n\r\n');
     const payload = JSON.parse(frame.slice(separator + 4)) as { seq: number };
-    const timeoutMs = options?.timeoutMs ?? defaultTimeout;
+    // info 按命令历史耗时自适应放宽超时，显式超时仍受硬上限约束
+    const timeoutMs = resolveDapRequestTimeout({
+      ...(options?.timeoutMs !== undefined ? { explicitMs: options.timeoutMs } : {}),
+      baseMs: defaultTimeout,
+      ...(timeoutStats.has(command) ? { history: timeoutStats.get(command) as DapTimeoutHistory } : {}),
+    });
     return new Promise<DapResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(payload.seq);
-        reject(new Error(`${command} 超时`));
-      }, timeoutMs);
+      // info 用持有对象传递定时器，避免取消回调与超时回调互相前置引用
+      const timerHolder: { id?: NodeJS.Timeout } = {};
       const onAbort = (): void => {
         pending.delete(payload.seq);
-        clearTimeout(timer);
+        if (timerHolder.id) {
+          clearTimeout(timerHolder.id);
+        }
         reject(new Error(`${command} 已取消`));
       };
+      const removeAbort = (): void => {
+        options?.signal?.removeEventListener('abort', onAbort);
+      };
+      const timer = setTimeout(() => {
+        pending.delete(payload.seq);
+        removeAbort();
+        reject(new Error(`${command} 超时`));
+      }, timeoutMs);
+      timerHolder.id = timer;
       if (options?.signal) {
         if (options.signal.aborted) {
           clearTimeout(timer);
@@ -432,15 +523,12 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
         options.signal.addEventListener('abort', onAbort, { once: true });
       }
       pending.set(payload.seq, {
-        resolve: (value) => {
-          options?.signal?.removeEventListener('abort', onAbort);
-          resolve(value);
-        },
-        reject: (error) => {
-          options?.signal?.removeEventListener('abort', onAbort);
-          reject(error);
-        },
+        command,
+        startedAt: Date.now(),
+        resolve,
+        reject,
         timer,
+        removeAbort,
       });
       writeFrame(frame);
     });

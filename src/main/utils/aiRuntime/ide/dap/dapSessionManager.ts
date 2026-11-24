@@ -268,12 +268,34 @@ interface ManagedSession {
   disposeOutput?: () => void;
   /** 断点变更串行队列 */
   breakpointQueue: Promise<void>;
+  /** 待同步源码断点文件集合 */
+  sourceSyncDirty: Set<string>;
+  /** 源码断点同步等待者（按绝对路径聚合） */
+  sourceSyncWaiters: Map<string, SourceSyncWaiter[]>;
+  /** 源码断点同步是否已排程 */
+  sourceSyncScheduled: boolean;
   /** 调试目标退出码（DAP exited 事件捕获） */
   debuggeeExitCode?: number;
+  /** 退出收尾定时器（grace 窗口后强制清理） */
+  exitGraceTimer?: NodeJS.Timeout;
+}
+
+/** 源码断点同步等待者 */
+interface SourceSyncWaiter {
+  /** 成功回调（主会话响应体） */
+  resolve: (body: Record<string, unknown> | undefined) => void;
+  /** 失败回调 */
+  reject: (error: Error) => void;
 }
 
 /** 默认启动等待停止时长（毫秒） */
 const DEFAULT_STOP_WAIT_MS = 3000;
+
+/** debuggee 退出后的收尾宽限窗口（毫秒） */
+const EXIT_GRACE_MS = 300;
+
+/** 适配器 terminated 事件后的强制清理延迟（毫秒） */
+const TERMINATED_FLUSH_MS = 50;
 
 /** 断点文件归一（斜杠统一，供跨平台比较） */
 function normalizeBreakpointFile(file: string): string {
@@ -559,18 +581,18 @@ export class DapSessionManager {
       summary.capabilities = init.body ?? {};
       summary.needsConfigurationDone =
         summary.capabilities.supportsConfigurationDoneRequest === true;
-      for (const breakpoint of mergeLaunchBreakpoints(
-        input.breakpoints ?? [],
-        pendingBreakpoints,
-      )) {
-        await this.setBreakpoint(
-          breakpoint.file,
-          breakpoint.line,
-          breakpoint.condition,
-          breakpoint.hitCondition,
-          input.threadId,
-        );
-      }
+      // info 同一轮初始断点按文件合帧：同文件仅发一次 setBreakpoints
+      await Promise.all(
+        mergeLaunchBreakpoints(input.breakpoints ?? [], pendingBreakpoints).map((breakpoint) =>
+          this.setBreakpoint(
+            breakpoint.file,
+            breakpoint.line,
+            breakpoint.condition,
+            breakpoint.hitCondition,
+            input.threadId,
+          ),
+        ),
+      );
       if (input.functionBreakpoints && input.functionBreakpoints.length > 0) {
         await host.request('setFunctionBreakpoints', {
           breakpoints: input.functionBreakpoints.map((name) => ({ name })),
@@ -768,20 +790,20 @@ export class DapSessionManager {
       return this.setPendingBreakpoint(threadId ?? '', file, line, condition, hitCondition);
     }
     const managed = this.requireSession(threadId);
-    return this.enqueueBreakpoint(managed, async () => {
-      const absolute = path.resolve(managed.cwd, file);
-      const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
-        (entry) => entry.line !== line,
-      );
-      current.push({
-        file: absolute,
-        line,
-        ...(condition ? { condition } : {}),
-        ...(hitCondition ? { hitCondition } : {}),
-      });
-      current.sort((left, right) => left.line - right.line);
-      return this.syncSourceBreakpoints(managed, absolute, current);
+    const absolute = path.resolve(managed.cwd, file);
+    // info 先在会话断点表内合并目标状态，再由合帧器按文件统一下发
+    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+      (entry) => entry.line !== line,
+    );
+    current.push({
+      file: absolute,
+      line,
+      ...(condition ? { condition } : {}),
+      ...(hitCondition ? { hitCondition } : {}),
     });
+    current.sort((left, right) => left.line - right.line);
+    managed.sourceBreakpoints.set(absolute, current);
+    return this.stageSourceSync(managed, absolute);
   }
 
   /** 移除源断点（保留其它行；无会话时从待应用表移除） */
@@ -791,13 +813,16 @@ export class DapSessionManager {
       return;
     }
     const managed = this.requireSession(threadId);
-    await this.enqueueBreakpoint(managed, async () => {
-      const absolute = path.resolve(managed.cwd, file);
-      const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
-        (entry) => entry.line !== line,
-      );
-      await this.syncSourceBreakpoints(managed, absolute, current);
-    });
+    const absolute = path.resolve(managed.cwd, file);
+    const current = (managed.sourceBreakpoints.get(absolute) ?? []).filter(
+      (entry) => entry.line !== line,
+    );
+    if (current.length === 0) {
+      managed.sourceBreakpoints.delete(absolute);
+    } else {
+      managed.sourceBreakpoints.set(absolute, current);
+    }
+    await this.stageSourceSync(managed, absolute);
   }
 
   /** 列出会话源码断点（file 缺省返回全部；threadId 缺省聚合全部会话） */
@@ -1009,7 +1034,61 @@ export class DapSessionManager {
     return result;
   }
 
-  /** 同步源断点到会话树 */
+  /** 登记源断点同步等待者并排程合帧下发 */
+  private stageSourceSync(
+    managed: ManagedSession,
+    absolute: string,
+  ): Promise<Record<string, unknown> | undefined> {
+    const deferred = new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
+      const waiters = managed.sourceSyncWaiters.get(absolute) ?? [];
+      waiters.push({ resolve, reject });
+      managed.sourceSyncWaiters.set(absolute, waiters);
+    });
+    managed.sourceSyncDirty.add(absolute);
+    this.scheduleSourceSync(managed);
+    return deferred;
+  }
+
+  /** 在微任务内排程一次源码断点合帧（同轮多次变更合并） */
+  private scheduleSourceSync(managed: ManagedSession): void {
+    if (managed.sourceSyncScheduled) {
+      return;
+    }
+    managed.sourceSyncScheduled = true;
+    queueMicrotask(() => {
+      managed.sourceSyncScheduled = false;
+      // info 单文件错误已回送给等待者，这里仅兜底避免后台任务产生未处理拒绝
+      void this.enqueueBreakpoint(managed, () => this.flushSourceSync(managed)).catch(
+        () => undefined,
+      );
+    });
+  }
+
+  /** 按文件顺序串行下发 dirty 源断点，直至本轮全部落定 */
+  private async flushSourceSync(managed: ManagedSession): Promise<void> {
+    while (managed.sourceSyncDirty.size > 0) {
+      const files = [...managed.sourceSyncDirty];
+      managed.sourceSyncDirty.clear();
+      for (const absolute of files) {
+        const waiters = managed.sourceSyncWaiters.get(absolute) ?? [];
+        managed.sourceSyncWaiters.delete(absolute);
+        const current = [...(managed.sourceBreakpoints.get(absolute) ?? [])];
+        try {
+          const body = await this.syncSourceBreakpoints(managed, absolute, current);
+          for (const waiter of waiters) {
+            waiter.resolve(body);
+          }
+        } catch (error) {
+          const reason = error instanceof Error ? error : new Error(String(error));
+          for (const waiter of waiters) {
+            waiter.reject(reason);
+          }
+        }
+      }
+    }
+  }
+
+  /** 同步源断点到会话树（主会话保留同步期间的新编辑，仅回写确认状态） */
   private async syncSourceBreakpoints(
     managed: ManagedSession,
     absolute: string,
@@ -1026,28 +1105,35 @@ export class DapSessionManager {
             ...(entry.hitCondition ? { hitCondition: entry.hitCondition } : {}),
           })),
         });
-        if (current.length === 0) {
-          target.sourceBreakpoints.delete(absolute);
-        } else {
-          const responseBreakpoints = Array.isArray(response.body?.breakpoints)
-            ? (response.body?.breakpoints as Array<Record<string, unknown>>)
-            : [];
-          target.sourceBreakpoints.set(
-            absolute,
-            current.map((entry, index) => {
-              const adapterBreakpoint = responseBreakpoints[index];
-              return {
-                ...entry,
-                verified: adapterBreakpoint?.verified === true,
-                ...(typeof adapterBreakpoint?.message === 'string'
-                  ? { message: adapterBreakpoint.message }
-                  : {}),
-              };
-            }),
-          );
-        }
+        const responseBreakpoints = Array.isArray(response.body?.breakpoints)
+          ? (response.body?.breakpoints as Array<Record<string, unknown>>)
+          : [];
         if (target === managed) {
           primary = response.body;
+          // info 主会话以请求返回时刻的最新编辑为准，仅按本次下发顺序回写确认状态
+          const sentIndex = new Map(current.map((entry, index) => [entry.line, index]));
+          const latest = managed.sourceBreakpoints.get(absolute) ?? [];
+          if (latest.length === 0) {
+            managed.sourceBreakpoints.delete(absolute);
+          } else {
+            managed.sourceBreakpoints.set(
+              absolute,
+              latest.map((entry) => {
+                const index = sentIndex.get(entry.line);
+                return this.withAdapterResult(
+                  entry,
+                  index !== undefined ? responseBreakpoints[index] : undefined,
+                );
+              }),
+            );
+          }
+        } else if (current.length === 0) {
+          target.sourceBreakpoints.delete(absolute);
+        } else {
+          target.sourceBreakpoints.set(
+            absolute,
+            current.map((entry, index) => this.withAdapterResult(entry, responseBreakpoints[index])),
+          );
         }
       } catch (error) {
         if (target === managed) {
@@ -1058,6 +1144,20 @@ export class DapSessionManager {
     // info 验证结果已回写会话断点表：通知渲染层拉取最新列表
     this.notifyBreakpointsChanged(managed.summary.threadId, managed);
     return primary;
+  }
+
+  /** 合并适配器确认结果到断点条目 */
+  private withAdapterResult(
+    entry: DapSourceBreakpointInput,
+    adapterBreakpoint: Record<string, unknown> | undefined,
+  ): DapSourceBreakpointInput {
+    return {
+      ...entry,
+      verified: adapterBreakpoint?.verified === true,
+      ...(typeof adapterBreakpoint?.message === 'string'
+        ? { message: adapterBreakpoint.message }
+        : {}),
+    };
   }
 
   /** 同步函数断点到会话树 */
@@ -1394,6 +1494,19 @@ export class DapSessionManager {
     if (!managed) {
       return;
     }
+    // info 清理退出宽限定时器，避免重复触发
+    if (managed.exitGraceTimer) {
+      clearTimeout(managed.exitGraceTimer);
+      managed.exitGraceTimer = undefined;
+    }
+    // info 拒绝尚未落定的断点同步等待者，避免调用方悬挂
+    for (const waiters of managed.sourceSyncWaiters.values()) {
+      for (const waiter of waiters) {
+        waiter.reject(new Error('调试会话已关闭'));
+      }
+    }
+    managed.sourceSyncWaiters.clear();
+    managed.sourceSyncDirty.clear();
     for (const child of [...managed.children]) {
       this.disposeThread(child);
     }
@@ -1498,6 +1611,9 @@ export class DapSessionManager {
       dataBreakpoints: new Map(),
       children: new Set(),
       breakpointQueue: Promise.resolve(),
+      sourceSyncDirty: new Set(),
+      sourceSyncWaiters: new Map(),
+      sourceSyncScheduled: false,
       ...(parentThreadId ? { parentThreadId } : {}),
       ...(input.approveReverseRequest
         ? { approveReverseRequest: input.approveReverseRequest }
@@ -1607,13 +1723,30 @@ export class DapSessionManager {
         }
         summary.state = 'terminated';
         this.notifyChange('exited', managed);
+        // info debuggee 退出后留出短窗口收取 terminated 等收尾事件，再强制清理
+        this.scheduleExitCleanup(managed, EXIT_GRACE_MS);
         return;
       }
       if (event.event === 'terminated') {
         summary.state = 'terminated';
         this.notifyChange('terminated', managed);
+        // info 适配器已终止：缩短宽限窗口并尽快回收监听器/定时器/socket
+        this.scheduleExitCleanup(managed, TERMINATED_FLUSH_MS);
       }
     });
+  }
+
+  /** 排程退出收尾清理（重复事件按最新窗口重置，不阻塞进程退出） */
+  private scheduleExitCleanup(managed: ManagedSession, delayMs: number): void {
+    if (managed.exitGraceTimer) {
+      clearTimeout(managed.exitGraceTimer);
+    }
+    const timer = setTimeout(() => {
+      managed.exitGraceTimer = undefined;
+      this.disposeThread(managed.summary.threadId);
+    }, delayMs);
+    timer.unref?.();
+    managed.exitGraceTimer = timer;
   }
 
   /** 发送继续/步进并等待停止 */
