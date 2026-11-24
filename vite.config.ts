@@ -579,7 +579,6 @@ export default defineConfig({
         },
       },
       {
-      {
         // info Web 正文提取 worker 线程入口：独立产物（与主进程同目录、不参与主 bundle），
         // info 主进程按 __dirname/webExtractWorkerEntry.js 以 node:worker_threads 拉起；
         // info 单独构建保证生产打包包含该入口，大页面 Readability/Markdown 提取不占用主线程事件循环。
