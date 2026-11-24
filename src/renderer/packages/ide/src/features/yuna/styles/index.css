@@ -22476,7 +22476,7 @@ button.ref-scm-section-head--toggle:hover {
   width: 100%;
   height: 100%;
   color: var(--void-fg-0);
-  animation: ref-settings-root-in 0.42s var(--void-ease-out-expo) both;
+  /* 打开动效由 backdrop 统一承担，根容器不再叠加位移动画，减少首帧合成开销 */
   background: var(--void-bg-0);
   border-radius: 0;
   box-shadow: none;
@@ -22500,8 +22500,9 @@ button.ref-scm-section-head--toggle:hover {
   -webkit-touch-callout: default;
 }
 
+/* 导航切换保持即时呈现：高频切换不再对整块内容做淡入，避免重复合成与布局抖动 */
 .ref-settings-nav-swap {
-  animation: ref-settings-nav-swap-in 0.16s ease-out both;
+  animation: none;
 }
 
 .ref-settings-layout {
@@ -22726,7 +22727,7 @@ button.ref-scm-section-head--toggle:hover {
   border-radius: 14px;
   background: var(--void-bg-1);
   border: 1px solid var(--void-border-soft);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 18px 46px color-mix(in srgb, var(--void-fg-0) 22%, transparent);
 }
 
 .ref-settings-nav-loading-spinner,
@@ -22734,7 +22735,7 @@ button.ref-scm-section-head--toggle:hover {
   width: 14px;
   height: 14px;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.14);
+  border: 2px solid var(--void-border-soft);
   border-top-color: var(--void-ring);
   animation: ref-settings-spinner 0.9s linear infinite;
 }
@@ -22760,9 +22761,9 @@ button.ref-scm-section-head--toggle:hover {
   border-radius: 999px;
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.05) 0%,
-    rgba(255, 255, 255, 0.14) 50%,
-    rgba(255, 255, 255, 0.05) 100%
+    color-mix(in srgb, var(--void-fg-0) 5%, transparent) 0%,
+    color-mix(in srgb, var(--void-fg-0) 14%, transparent) 50%,
+    color-mix(in srgb, var(--void-fg-0) 5%, transparent) 100%
   );
   background-size: 200% 100%;
   animation: ref-settings-skeleton-shimmer 1.2s linear infinite;
@@ -22789,7 +22790,7 @@ button.ref-scm-section-head--toggle:hover {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(7, 9, 12, 0.56);
+  background: color-mix(in srgb, var(--void-bg-0) 62%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
@@ -22802,7 +22803,7 @@ button.ref-scm-section-head--toggle:hover {
   border-radius: 18px;
   border: 1px solid var(--void-border-soft);
   background: color-mix(in srgb, var(--void-bg-1) 94%, transparent);
-  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 22px 56px color-mix(in srgb, var(--void-fg-0) 30%, transparent);
 }
 
 .ref-layout-switch-loading-logo {
@@ -27145,15 +27146,6 @@ select.ref-settings-native-select:focus {
   }
 }
 
-@keyframes ref-settings-nav-swap-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes ref-settings-spinner {
   from {
     transform: rotate(0deg);
@@ -30032,6 +30024,9 @@ select.ref-settings-native-select:focus {
   .ref-settings-backdrop,
   .ref-settings-root,
   .ref-settings-nav-swap,
+  .ref-settings-skeleton-line,
+  .ref-settings-nav-loading-spinner,
+  .ref-settings-open-loading-spinner,
   .ref-drawer,
   .ws-modal-backdrop,
   .ws-modal,
@@ -32608,7 +32603,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-radius: 999px;
   background: var(--void-accent);
   animation: team-pulse-ring 1.5s ease-in-out infinite;
-  will-change: opacity, transform;
   contain: strict;
 }
 
