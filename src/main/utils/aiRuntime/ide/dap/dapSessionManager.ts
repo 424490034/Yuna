@@ -24,6 +24,11 @@ import {
   runDapTerminalProgram,
 } from './dapReverseRequestCore';
 import { fetchDapVariableTree } from './dapEvalCore';
+import {
+  DapSessionPool,
+  buildDapSessionSignature,
+  type DapPoolEntry,
+} from './dapSessionPool';
 
 /** 会话状态 */
 export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
@@ -266,6 +271,10 @@ interface ManagedSession {
   children: Set<string>;
   /** 终端输出订阅清理 */
   disposeOutput?: () => void;
+  /** 状态机监听清理 */
+  disposeStateMachine?: () => void;
+  /** 反向请求处理器清理 */
+  disposeReverseHandlers?: () => void;
   /** 断点变更串行队列 */
   breakpointQueue: Promise<void>;
   /** 待同步源码断点文件集合 */
@@ -278,6 +287,42 @@ interface ManagedSession {
   debuggeeExitCode?: number;
   /** 退出收尾定时器（grace 窗口后强制清理） */
   exitGraceTimer?: NodeJS.Timeout;
+  /** 启动签名（会话复用键） */
+  signature?: string;
+  /** 是否允许自然结束后入池复用 */
+  reuseEligible?: boolean;
+  /** 复用的池条目（来自池时存在） */
+  poolEntry?: DapPoolEntry<DapHostSession, DapPoolPayload>;
+  /** 复用时预置的 launch 载荷 */
+  launchPayload?: Record<string, unknown>;
+}
+
+/** 池化会话复用载荷 */
+interface DapPoolPayload extends Record<string, unknown> {
+  /** 适配器能力 */
+  capabilities: Record<string, unknown>;
+  /** launch 请求载荷 */
+  launchPayload: Record<string, unknown>;
+  /** 上一轮断点队列（复用时先等其落定） */
+  settle: Promise<void>;
+  /** 上一轮已设置的源断点文件 */
+  sourceFiles: string[];
+  /** 上一轮已设置的函数断点 */
+  functionBreakpoints: string[];
+  /** 上一轮已设置的指令断点 */
+  instructionBreakpoints: Array<{
+    reference: string;
+    offset: number;
+    condition?: string;
+    hitCondition?: string;
+  }>;
+  /** 上一轮已设置的数据断点 */
+  dataBreakpoints: Array<{
+    dataId: string;
+    accessType: string;
+    condition?: string;
+    hitCondition?: string;
+  }>;
 }
 
 /** 源码断点同步等待者 */
@@ -296,6 +341,12 @@ const EXIT_GRACE_MS = 300;
 
 /** 适配器 terminated 事件后的强制清理延迟（毫秒） */
 const TERMINATED_FLUSH_MS = 50;
+
+/** 复用会话等待再次 initialized 的上限（毫秒，超时按已初始化继续） */
+const REUSE_INITIALIZED_WAIT_MS = 400;
+
+/** 复用前等待上一轮断点队列落定的上限（毫秒，超时回退全量启动） */
+const REUSE_SETTLE_WAIT_MS = 800;
 
 /** 断点文件归一（斜杠统一，供跨平台比较） */
 function normalizeBreakpointFile(file: string): string {
@@ -364,6 +415,8 @@ export class DapSessionManager {
   private cleanupTimer: NodeJS.Timeout | undefined;
   /** 会话状态变更监听器集合 */
   private readonly changeListeners = new Set<DapSessionChangeListener>();
+  /** 空闲会话复用池 */
+  private readonly idlePool = new DapSessionPool<DapHostSession, DapPoolPayload>();
 
   /** 订阅会话状态变更（返回退订函数） */
   onChange(listener: DapSessionChangeListener): () => void {
@@ -457,12 +510,12 @@ export class DapSessionManager {
     if (input.processApproved !== true) {
       throw new Error('DAP 启动需要用户审批');
     }
-    // info 启动内 disposeThread 会清空 pending：先取快照，失败时回滚
-    const pendingBreakpoints = this.listPendingBreakpoints(input.threadId);
     this.ensureCleanupTimer();
+    // info 先回收/池化已结束会话，再把其断点转回待应用表后取快照
     if (!input.parentThreadId) {
       this.ensureLaunchSlot();
     }
+    const pendingBreakpoints = this.listPendingBreakpoints(input.threadId);
     const configs = loadDapAdapterConfigs(input.cwd);
     let adapter: DapAdapterDefinition;
     let commandPath: string;
@@ -507,12 +560,50 @@ export class DapSessionManager {
           ? { mode: 'debug' }
           : { mode: 'exec' }
         : {};
-    this.disposeThread(input.threadId);
     const portToken = '${port}';
     const hasPortToken = adapter.args.some((arg) => arg.includes(portToken));
     const args = hasPortToken
       ? adapter.args.filter((arg) => !arg.includes(portToken))
       : adapter.args;
+    // info launch 载荷在复用与非复用路径保持一致，签名变化即触发重建
+    const launchPayload: Record<string, unknown> = {
+      ...(adapter.launchDefaults ?? {}),
+      ...launchOverrides,
+      ...(input.launchArgs ?? {}),
+      program: programPath,
+      cwd: input.cwd,
+      ...(input.args !== undefined ? { args: [...input.args] } : {}),
+    };
+    const signature = input.parentThreadId
+      ? undefined
+      : buildDapSessionSignature({
+          adapterId: adapter.id,
+          command: commandPath,
+          args,
+          cwd: input.cwd,
+          program: programPath,
+          ...(adapter.transport ? { transport: adapter.transport } : {}),
+          launch: launchPayload,
+        });
+    if (signature) {
+      const pooled = this.idlePool.acquire(signature);
+      if (pooled) {
+        try {
+          return await this.reviveLaunch({
+            entry: pooled,
+            input,
+            pendingBreakpoints,
+            launchPayload,
+            adapterId: adapter.id,
+            programPath,
+          });
+        } catch {
+          // info 复用链路失败：丢弃池条目并回退到全量启动，保证调试功能可用
+          this.idlePool.discard(pooled);
+        }
+      }
+    }
+    this.disposeThread(input.threadId);
     // info 回连模式：宿主监听随机端口，适配器以 --client-addr 拨回
     const host =
       adapter.transport === 'reverse'
@@ -553,10 +644,13 @@ export class DapSessionManager {
         ? { approveReverseRequest: input.approveReverseRequest }
         : {}),
     });
+    managed.signature = signature;
+    managed.reuseEligible = !input.parentThreadId;
+    managed.launchPayload = launchPayload;
     this.sessions.set(input.threadId, managed);
     this.activeThreadId = input.threadId;
-    this.installReverseHandlers(host, input.threadId);
-    this.attachStateMachine(host, managed);
+    managed.disposeReverseHandlers = this.installReverseHandlers(host, input.threadId);
+    managed.disposeStateMachine = this.attachStateMachine(host, managed);
     this.notifyChange('sessionListChanged', managed);
     try {
       summary.state = 'configuring';
@@ -603,14 +697,7 @@ export class DapSessionManager {
       const initialized = host.waitForEvent('initialized', 2000);
       const launchPromise = host.request(
         'launch',
-        {
-          ...(adapter.launchDefaults ?? {}),
-          ...launchOverrides,
-          ...(input.launchArgs ?? {}),
-          program: programPath,
-          cwd: input.cwd,
-          ...(input.args !== undefined ? { args: [...input.args] } : {}),
-        },
+        launchPayload,
         { ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}) },
       );
       launchPromise.catch(() => undefined);
@@ -635,6 +722,148 @@ export class DapSessionManager {
       // info 启动失败：回滚待应用断点，避免用户 gutter 断点丢失
       this.restorePendingBreakpoints(input.threadId, pendingBreakpoints);
       recordConnectionFailure({ surface: 'dap', error, stage: 'launch' });
+      throw error;
+    }
+  }
+
+  /** 等待上一轮断点队列落定（超时返回 false） */
+  private awaitSettle(settle: Promise<void>): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), REUSE_SETTLE_WAIT_MS);
+      timer.unref?.();
+      const finish = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      settle.then(finish, finish);
+    });
+  }
+
+  /** 复用池化会话：跳过 initialize，仅重建断点并完成 launch/配置握手 */
+  private async reviveLaunch(context: {
+    /** 池条目 */
+    entry: DapPoolEntry<DapHostSession, DapPoolPayload>;
+    /** 启动输入 */
+    input: DapLaunchInput;
+    /** 启动前待应用断点快照 */
+    pendingBreakpoints: DapBreakpointItem[];
+    /** 预置 launch 载荷 */
+    launchPayload: Record<string, unknown>;
+    /** 适配器标识 */
+    adapterId: string;
+    /** 调试目标 */
+    programPath: string;
+  }): Promise<DapSessionSummary> {
+    const { entry, input, pendingBreakpoints, launchPayload, adapterId, programPath } = context;
+    const host = entry.host;
+    // info 先等上一轮断点队列落定，超时说明宿主状态不明，回退全量启动
+    const settled = await this.awaitSettle(entry.payload.settle);
+    if (!settled) {
+      throw new Error('池化调试会话仍在处理上一轮请求');
+    }
+    if (!host.alive) {
+      throw new Error('池化调试会话已结束');
+    }
+    // info 清空上一轮遗留事件，避免陈旧 stopped/initialized 干扰新一次启动
+    for (const event of ['stopped', 'initialized', 'exited', 'terminated']) {
+      host.clearEventBacklog(event);
+    }
+    const summary = this.initialSummary(input.threadId, adapterId, programPath, input.cwd);
+    summary.state = 'configuring';
+    summary.capabilities = entry.payload.capabilities;
+    summary.needsConfigurationDone =
+      summary.capabilities.supportsConfigurationDoneRequest === true;
+    const managed = this.createManaged({
+      summary,
+      host,
+      cwd: input.cwd,
+      ...(input.approveReverseRequest
+        ? { approveReverseRequest: input.approveReverseRequest }
+        : {}),
+    });
+    managed.signature = entry.signature;
+    managed.reuseEligible = true;
+    managed.launchPayload = launchPayload;
+    managed.poolEntry = entry;
+    this.sessions.set(input.threadId, managed);
+    this.activeThreadId = input.threadId;
+    managed.disposeReverseHandlers = this.installReverseHandlers(host, input.threadId);
+    managed.disposeStateMachine = this.attachStateMachine(host, managed);
+    this.notifyChange('sessionListChanged', managed);
+    try {
+      const desired = mergeLaunchBreakpoints(input.breakpoints ?? [], pendingBreakpoints);
+      const desiredFiles = new Set(
+        desired.map((breakpoint) => path.resolve(input.cwd, breakpoint.file)),
+      );
+      // info 上一轮存在但本轮不再需要的源断点必须显式清空，避免适配器残留
+      for (const file of entry.payload.sourceFiles) {
+        if (desiredFiles.has(file)) {
+          continue;
+        }
+        await host.request('setBreakpoints', {
+          source: { path: file, name: path.basename(file) },
+          breakpoints: [],
+        });
+      }
+      if (
+        entry.payload.functionBreakpoints.length > 0 &&
+        summary.capabilities.supportsFunctionBreakpoints === true
+      ) {
+        await host.request('setFunctionBreakpoints', { breakpoints: [] });
+      }
+      if (
+        entry.payload.instructionBreakpoints.length > 0 &&
+        summary.capabilities.supportsInstructionBreakpoints === true
+      ) {
+        await host.request('setInstructionBreakpoints', { breakpoints: [] });
+      }
+      if (
+        entry.payload.dataBreakpoints.length > 0 &&
+        summary.capabilities.supportsDataBreakpoints === true
+      ) {
+        await host.request('setDataBreakpoints', { breakpoints: [] });
+      }
+      await Promise.all(
+        desired.map((breakpoint) =>
+          this.setBreakpoint(
+            breakpoint.file,
+            breakpoint.line,
+            breakpoint.condition,
+            breakpoint.hitCondition,
+            input.threadId,
+          ),
+        ),
+      );
+      if (input.functionBreakpoints && input.functionBreakpoints.length > 0) {
+        await host.request('setFunctionBreakpoints', {
+          breakpoints: input.functionBreakpoints.map((name) => ({ name })),
+        });
+      }
+      const initialStop = host.waitForEvent('stopped', 5000);
+      // info 复用会话已初始化过：适配器若再次发送 initialized 则即时消费，超时按已初始化继续
+      const initialized = host.waitForEvent('initialized', REUSE_INITIALIZED_WAIT_MS);
+      const launchPromise = host.request(
+        'launch',
+        launchPayload,
+        { ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}) },
+      );
+      launchPromise.catch(() => undefined);
+      await initialized;
+      if (summary.capabilities.supportsConfigurationDoneRequest === true) {
+        await host.request('configurationDone');
+      }
+      summary.needsConfigurationDone = false;
+      await launchPromise;
+      const stopped = await initialStop;
+      if (stopped) {
+        await this.captureStop(managed, stopped);
+      } else {
+        summary.state = 'running';
+      }
+      this.pendingBreakpoints.delete(input.threadId);
+      return this.snapshot(managed);
+    } catch (error) {
+      this.disposeThread(input.threadId);
       throw error;
     }
   }
@@ -712,8 +941,8 @@ export class DapSessionManager {
     });
     this.sessions.set(input.threadId, managed);
     this.activeThreadId = input.threadId;
-    this.installReverseHandlers(host, input.threadId);
-    this.attachStateMachine(host, managed);
+    managed.disposeReverseHandlers = this.installReverseHandlers(host, input.threadId);
+    managed.disposeStateMachine = this.attachStateMachine(host, managed);
     this.notifyChange('sessionListChanged', managed);
     try {
       summary.state = 'configuring';
@@ -1456,11 +1685,22 @@ export class DapSessionManager {
     return closed;
   }
 
+  /** 清理空闲复用池（崩溃宿主 + 超时条目），返回回收数 */
+  cleanupIdlePool(now = Date.now()): number {
+    return this.idlePool.sweep(now);
+  }
+
+  /** 当前空闲复用池条目数（观测/测试用） */
+  getIdleSessionCount(): number {
+    return this.idlePool.size();
+  }
+
   /** 确保同一时间只有一个根调试会话 */
   private ensureLaunchSlot(): void {
     for (const [threadId, managed] of [...this.sessions.entries()]) {
       if (managed.summary.state === 'terminated' || !managed.host.alive) {
-        this.disposeThread(threadId);
+        // info 结束后会话优先入池复用，必要时再硬清理
+        this.retireThread(threadId);
       }
     }
     const root = [...this.sessions.values()].find((managed) => !managed.parentThreadId);
@@ -1485,6 +1725,8 @@ export class DapSessionManager {
     for (const threadId of [...this.sessions.keys()]) {
       await this.terminate(threadId);
     }
+    // info 应用退出/测试清理时连同空闲复用池一并释放
+    this.idlePool.disposeAll();
   }
 
   /** 清理线程会话（级联子会话；同时清空该线程待应用断点） */
@@ -1512,17 +1754,142 @@ export class DapSessionManager {
     }
     managed.summary.state = 'terminated';
     this.notifyChange('terminated', managed);
+    this.detachSessionListeners(managed);
     managed.disposeOutput?.();
+    managed.disposeOutput = undefined;
+    // info 来自复用池的会话按条目统一回收宿主，避免重复释放
+    if (managed.poolEntry) {
+      this.idlePool.discard(managed.poolEntry);
+      managed.poolEntry = undefined;
+    }
     managed.host.dispose();
     this.sessions.delete(threadId);
     if (managed.parentThreadId) {
       this.sessions.get(managed.parentThreadId)?.children.delete(threadId);
     }
-    if (this.activeThreadId === threadId) {
-      const remaining = [...this.sessions.values()];
-      const root = remaining.find((managed) => !managed.parentThreadId);
-      this.activeThreadId = (root ?? remaining[0])?.summary.threadId;
+    this.refreshActiveThread(threadId);
+  }
+
+  /** 结束会话：可复用时入池，否则硬清理 */
+  private retireThread(threadId: string): void {
+    const managed = this.sessions.get(threadId);
+    if (!managed) {
+      return;
     }
+    const canReuse =
+      managed.reuseEligible === true &&
+      managed.host.alive &&
+      managed.signature !== undefined &&
+      managed.launchPayload !== undefined;
+    if (!canReuse) {
+      this.disposeThread(threadId);
+      return;
+    }
+    this.parkThread(managed);
+  }
+
+  /** 将已结束会话放入空闲池，同时保留断点供下次复用重建 */
+  private parkThread(managed: ManagedSession): void {
+    const threadId = managed.summary.threadId;
+    if (managed.exitGraceTimer) {
+      clearTimeout(managed.exitGraceTimer);
+      managed.exitGraceTimer = undefined;
+    }
+    for (const waiters of managed.sourceSyncWaiters.values()) {
+      for (const waiter of waiters) {
+        waiter.reject(new Error('调试会话已关闭'));
+      }
+    }
+    managed.sourceSyncWaiters.clear();
+    managed.sourceSyncDirty.clear();
+    for (const child of [...managed.children]) {
+      this.disposeThread(child);
+    }
+    // info 自然结束后断点转回待应用表，下次启动按配置变化重建
+    this.stashSessionBreakpoints(managed);
+    managed.summary.state = 'terminated';
+    this.notifyChange('terminated', managed);
+    this.detachSessionListeners(managed);
+    managed.disposeOutput?.();
+    managed.disposeOutput = undefined;
+    this.sessions.delete(threadId);
+    if (managed.parentThreadId) {
+      this.sessions.get(managed.parentThreadId)?.children.delete(threadId);
+    }
+    this.refreshActiveThread(threadId);
+    const sourceFiles = [...managed.sourceBreakpoints.keys()];
+    const functionBreakpoints = [...managed.functionBreakpoints.keys()];
+    const instructionBreakpoints = [...managed.instructionBreakpoints.values()];
+    const dataBreakpoints = [...managed.dataBreakpoints.values()];
+    const settle = managed.breakpointQueue.catch(() => undefined);
+    if (managed.poolEntry) {
+      this.idlePool.release(managed.poolEntry, {
+        settle,
+        sourceFiles,
+        functionBreakpoints,
+        instructionBreakpoints,
+        dataBreakpoints,
+      });
+      managed.poolEntry = undefined;
+      return;
+    }
+    const entry = managed.signature
+      ? this.idlePool.park({
+          signature: managed.signature,
+          host: managed.host,
+          payload: {
+            capabilities: { ...managed.summary.capabilities },
+            launchPayload: managed.launchPayload ?? {},
+            settle,
+            sourceFiles,
+            functionBreakpoints,
+            instructionBreakpoints,
+            dataBreakpoints,
+          },
+        })
+      : undefined;
+    if (!entry) {
+      managed.host.dispose();
+    }
+  }
+
+  /** 卸载会话的状态机与反向请求监听 */
+  private detachSessionListeners(managed: ManagedSession): void {
+    managed.disposeStateMachine?.();
+    managed.disposeStateMachine = undefined;
+    managed.disposeReverseHandlers?.();
+    managed.disposeReverseHandlers = undefined;
+  }
+
+  /** 将会话断点并入该线程待应用表（同文件同位置覆盖） */
+  private stashSessionBreakpoints(managed: ManagedSession): void {
+    if (managed.sourceBreakpoints.size === 0) {
+      return;
+    }
+    const threadId = managed.summary.threadId;
+    const table =
+      this.pendingBreakpoints.get(threadId) ?? new Map<string, DapSourceBreakpointInput[]>();
+    for (const [file, entries] of managed.sourceBreakpoints) {
+      const merged = new Map<number, DapSourceBreakpointInput>();
+      for (const entry of table.get(file) ?? []) {
+        merged.set(entry.line, entry);
+      }
+      for (const entry of entries) {
+        merged.set(entry.line, entry);
+      }
+      table.set(file, [...merged.values()].sort((left, right) => left.line - right.line));
+    }
+    this.pendingBreakpoints.set(threadId, table);
+  }
+
+  /** 会话移除后重算活跃线程 */
+  private refreshActiveThread(threadId: string): void {
+    if (this.activeThreadId !== threadId) {
+      return;
+    }
+    const remaining = [...this.sessions.values()];
+    const root = remaining.find((managed) => !managed.parentThreadId);
+    this.activeThreadId = (root ?? remaining[0])?.summary.threadId;
   }
 
   /** 校验适配器能力 */
@@ -1634,11 +2001,11 @@ export class DapSessionManager {
     return run;
   }
 
-  /** 安装反向请求处理器（统一走审批门，缺省拒绝） */
-  private installReverseHandlers(host: DapHostSession, threadId: string): void {
+  /** 安装反向请求处理器（统一走审批门，缺省拒绝），返回卸载函数 */
+  private installReverseHandlers(host: DapHostSession, threadId: string): () => void {
     const managed = this.sessions.get(threadId);
     const adapterId = managed?.summary.adapter;
-    installDapReverseRequestHandlers({
+    return installDapReverseRequestHandlers({
       host,
       ...(adapterId ? { adapterId } : {}),
       // info 每次审批实时读取最新回调，保证 setReverseApproval 刷新生效
@@ -1694,9 +2061,9 @@ export class DapSessionManager {
     return {};
   }
 
-  /** 订阅适配器事件驱动会话状态机（覆盖无等待者的异步事件） */
-  private attachStateMachine(host: DapHostSession, managed: ManagedSession): void {
-    host.onEvent((event) => {
+  /** 订阅适配器事件驱动会话状态机（覆盖无等待者的异步事件），返回退订 */
+  private attachStateMachine(host: DapHostSession, managed: ManagedSession): () => void {
+    return host.onEvent((event) => {
       const summary = managed.summary;
       if (event.event === 'stopped') {
         this.applyStopEvent(managed, event);
@@ -1743,7 +2110,8 @@ export class DapSessionManager {
     }
     const timer = setTimeout(() => {
       managed.exitGraceTimer = undefined;
-      this.disposeThread(managed.summary.threadId);
+      // info 自然结束后优先入池复用，适配器已退出时再硬清理
+      this.retireThread(managed.summary.threadId);
     }, delayMs);
     timer.unref?.();
     managed.exitGraceTimer = timer;

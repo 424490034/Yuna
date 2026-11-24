@@ -284,6 +284,13 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     waiters.clear();
     eventBacklog.clear();
     eventListeners.clear();
+    // info 崩溃路径也回收套接字，避免池化期间残留连接与监听器
+    if (socket) {
+      socket.removeAllListeners('data');
+      socket.removeAllListeners('close');
+      socket.destroy();
+      socket = undefined;
+    }
     client.dispose(reason);
   };
 
@@ -606,12 +613,18 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       return Array.isArray(frames) ? (frames as Array<Record<string, unknown>>) : [];
     },
     dispose() {
-      if (!alive) {
-        return;
+      if (alive) {
+        alive = false;
+        failAll('调试会话已关闭');
       }
-      alive = false;
-      failAll('调试会话已关闭');
+      // info 已崩溃宿主同样清理套接字与子进程监听器，防止池化后残留
+      socket?.removeAllListeners();
       socket?.destroy();
+      socket = undefined;
+      child.stdout.removeAllListeners();
+      child.stderr.removeAllListeners();
+      child.stdin.removeAllListeners();
+      child.removeAllListeners();
       try {
         child.kill();
       } catch {
