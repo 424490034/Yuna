@@ -14,6 +14,7 @@ import { IconCloseSmall, IconDoc, IconGlobe, IconSettings } from '../common/icon
 import type { TFunction } from '../../i18n';
 import type { PlanTodoItem, ParsedPlan } from '../../utils/planParser';
 import type { AgentFilePreviewState } from '../../hooks/useAgentFileReview';
+import { useAgentFileRangePreview } from '../../hooks/useAgentFileRangePreview';
 import { useAppShellChromeCore, useAppShellSettings } from '../shell/appShellContexts';
 import type { TeamSessionState } from '../../hooks/useTeamSession';
 import { TeamRoleWorkflowPanel } from '../panel/TeamRoleWorkflowPanel';
@@ -401,6 +402,8 @@ const AgentRightSidebarFilePanel = memo(function AgentRightSidebarFilePanel({
 	agentFilePreviewBusyPatch: string | null;
 }) {
 	const { shell, t } = useAppShellChromeCore();
+	// info 大文本按字节区间续读：首窗口截断时滚动/点击继续加载，避免整文件进入渲染层
+	const rangePreview = useAgentFileRangePreview({ shell: shell ?? undefined, preview: agentFilePreview });
 	const agentFilePreviewTitle =
 		agentFilePreview?.relPath?.split('/').pop() || agentFilePreview?.relPath || t('app.filePreview');
 	const absolutePreviewPath = agentFilePreview
@@ -426,7 +429,7 @@ const AgentRightSidebarFilePanel = memo(function AgentRightSidebarFilePanel({
 			<div className="ref-right-panel-stage">
 				<AgentFilePreviewPanel
 					filePath={agentFilePreview.relPath}
-					content={agentFilePreview.content}
+					content={rangePreview.content}
 					diff={agentFilePreview.diff}
 					loading={agentFilePreview.loading}
 					readError={agentFilePreview.readError}
@@ -468,6 +471,12 @@ const AgentRightSidebarFilePanel = memo(function AgentRightSidebarFilePanel({
 							: undefined
 					}
 					busyHunkPatch={agentFilePreviewBusyPatch}
+					rangeHasMore={rangePreview.hasMore}
+					rangeLoading={rangePreview.loadingMore}
+					rangeError={rangePreview.rangeError}
+					rangeBinaryDetected={rangePreview.binaryDetected}
+					onLoadMore={rangePreview.loadMore}
+					previewToken={agentFilePreview.previewToken}
 				/>
 			</div>
 		</div>
