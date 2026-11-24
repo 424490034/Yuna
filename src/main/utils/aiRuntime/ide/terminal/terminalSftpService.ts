@@ -17,6 +17,8 @@ import { getTerminalProfilePassword } from './terminalProfileSecrets';
 // 连接池策略：并发上限、空闲回收与断链退避
 import { createSshPool } from '../ssh/sshPoolCore';
 import { joinSshRemotePath, normalizeSshRemotePath } from '../ssh/sshRemotePathCore';
+// 远端写入预检与同目录临时路径（保证原子 rename 且不跨文件系统）
+import { buildRemoteWriteTempPath, evaluateRemoteWritePrecheck } from '../ssh/remoteWriteGuardCore';
 import {
 	planSftpTunnel,
 	resolveEffectiveSftpTarget,
@@ -381,7 +383,13 @@ export async function chmodTerminalSftpPath(
 	await connection.client.chmod(normalizeSshRemotePath(remotePath), mode);
 }
 
-// 上传单个文件
+// 远端写入目标状态（不存在时为 null）
+type TerminalSftpWriteTarget = {
+	type: string;
+	mode?: number;
+};
+
+// 上传单个文件：同目录临时文件上传后原子 rename，失败清理临时文件
 export async function uploadTerminalSftpFile(
 	connectionId: string,
 	localPath: string,
@@ -389,7 +397,83 @@ export async function uploadTerminalSftpFile(
 ): Promise<void> {
 	const connection = requireConnection(connectionId);
 	await ensureLocalFile(localPath);
-	await connection.client.put(localPath, normalizeSshRemotePath(remotePath));
+	const targetPath = normalizeSshRemotePath(remotePath);
+	const current = await readRemoteWriteTarget(connection, targetPath);
+	const precheck = evaluateRemoteWritePrecheck({
+		targetPath,
+		exists: current !== null,
+		...(current ? { currentType: current.type } : {}),
+	});
+	if (!precheck.ok) {
+		// info 目录/符号链接/FIFO 等特殊类型一律拒绝直写
+		throw new Error(precheck.message);
+	}
+
+	const tempPath = buildRemoteWriteTempPath(targetPath, randomUUID());
+	// info 上传前即标记：上传中断可能留下半截临时文件，失败路径统一清理
+	let tempPending = true;
+	try {
+		await connection.client.put(localPath, tempPath);
+		// info rename 会替换 inode：覆盖已有文件前把原权限位带到临时文件
+		if (current && typeof current.mode === 'number') {
+			await connection.client.chmod(tempPath, current.mode & 0o7777);
+		}
+		await renameTerminalSftpPath(connectionId, tempPath, targetPath);
+		tempPending = false;
+	} catch (error) {
+		throw describeAtomicUploadError(error, targetPath);
+	} finally {
+		// info 失败路径清理临时文件，避免远端残留
+		if (tempPending) {
+			await connection.client.delete(tempPath, true).catch(() => undefined);
+		}
+	}
+}
+
+// 读取远端写入目标状态：不存在返回 null，非「无此文件」错误直接抛出
+async function readRemoteWriteTarget(
+	connection: TerminalSftpConnection,
+	targetPath: string
+): Promise<TerminalSftpWriteTarget | null> {
+	const sftp = connection.client as SftpClient & { lstat?: (remotePath: string) => Promise<unknown> };
+	let rawStats: unknown;
+	try {
+		rawStats = typeof sftp.lstat === 'function' ? await sftp.lstat(targetPath) : await connection.client.stat(targetPath);
+	} catch (error) {
+		if (isRemotePathMissingError(error)) {
+			return null;
+		}
+		throw error;
+	}
+	const stats = rawStats as Record<string, unknown>;
+	return {
+		type: inferStatType(stats),
+		...(typeof stats.mode === 'number' ? { mode: stats.mode } : {}),
+	};
+}
+
+// 判断错误是否为远端路径不存在
+function isRemotePathMissingError(error: unknown): boolean {
+	const record = error as { code?: unknown; message?: unknown } | null;
+	if (record && (record.code === 'ENOENT' || record.code === 2)) {
+		return true;
+	}
+	const message = error instanceof Error ? error.message : typeof record?.message === 'string' ? record.message : '';
+	return /no such file|not found|no such path/i.test(message);
+}
+
+// 原子写入失败错误：跨文件系统与权限不足给出明确提示
+function describeAtomicUploadError(error: unknown, targetPath: string): Error {
+	const record = error as { code?: unknown; message?: unknown } | null;
+	const rawMessage =
+		error instanceof Error ? error.message : typeof record?.message === 'string' ? record.message : String(error);
+	if (record?.code === 'EXDEV' || /cross-device|EXDEV/i.test(rawMessage)) {
+		return new Error(`远端原子写入失败：跨文件系统无法原子 rename（${targetPath}）：${rawMessage}`);
+	}
+	if (record?.code === 'EACCES' || record?.code === 3 || /permission denied|EACCES/i.test(rawMessage)) {
+		return new Error(`远端原子写入失败：权限不足（${targetPath}）：${rawMessage}`);
+	}
+	return new Error(`远端原子写入失败（${targetPath}）：${rawMessage}`);
 }
 
 // 上传整个目录
@@ -704,13 +788,25 @@ function mapRights(source: Record<string, unknown>): TerminalSftpListEntry['righ
 	};
 }
 
-// 由 stat 结果推断类型（目录/链接/普通）
+// 由 stat 结果推断类型（目录/链接/FIFO/套接字/设备/普通）
 function inferStatType(stats: Record<string, unknown>): string {
 	if (stats.isDirectory) {
 		return 'd';
 	}
 	if (stats.isSymbolicLink) {
 		return 'l';
+	}
+	if (stats.isFIFO) {
+		return 'p';
+	}
+	if (stats.isSocket) {
+		return 's';
+	}
+	if (stats.isCharacterDevice) {
+		return 'c';
+	}
+	if (stats.isBlockDevice) {
+		return 'b';
 	}
 	return '-';
 }
