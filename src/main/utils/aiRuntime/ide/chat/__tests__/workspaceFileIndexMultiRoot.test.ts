@@ -5,6 +5,8 @@
 import { createWorkspaceFileIndexService } from '../workspaceFileIndexService';
 import {
   DEFAULT_SNAPSHOT_DEEP_UNAVAILABLE_MAX_AGE_MS,
+  MAX_SNAPSHOT_DIR_MTIMES,
+  computeSnapshotDirMtimeSampleLimit,
   buildWorkspaceIndexSnapshot,
 } from '../workspaceIndexSnapshotCore';
 import {
@@ -348,5 +350,129 @@ describe('多根快照隔离', () => {
     const beforeB = callsOf('/ws-b');
     expect(await restarted.list('/ws-b', opts())).toEqual(['b.ts']);
     expect(callsOf('/ws-b')).toBe(beforeB);
+  });
+});
+
+/** Windows 语义内存 io（盘符路径查找大小写不敏感，模拟 NTFS） */
+function makeWindowsIo(
+  tree: Record<string, WalkDirEntry[]>,
+): { io: WalkIo; calls: () => number; callsOf: (target: string) => number } {
+  let count = 0;
+  const perDir = new Map<string, number>();
+  const norm = (target: string): string =>
+    target.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase();
+  const io: WalkIo = {
+    readdir: async (target) => {
+      count += 1;
+      const key = norm(target);
+      perDir.set(key, (perDir.get(key) ?? 0) + 1);
+      return tree[key] ?? [];
+    },
+    stat: async () => ({ mtimeMs: 0, size: 0, isFile: true }),
+    join: (...parts) => parts.join('/'),
+  };
+  return { io, calls: () => count, callsOf: (target) => perDir.get(norm(target)) ?? 0 };
+}
+
+describe('Windows 盘符根大小写折叠', () => {
+  const TREE_WIN: Record<string, WalkDirEntry[]> = {
+    'c:/foo': [file('Root.ts'), dir('Sub')],
+    'c:/foo/sub': [file('Child.ts')],
+  };
+
+  it('盘符/路径大小写不同共享同一次遍历与缓存', async () => {
+    const { io, calls } = makeWindowsIo(TREE_WIN);
+    const service = createWorkspaceFileIndexService({ io });
+
+    expect(await service.list('C:\\Foo', opts())).toEqual(['Root.ts', 'Sub/Child.ts']);
+    expect(await service.list('c:\\foo', opts())).toEqual(['Root.ts', 'Sub/Child.ts']);
+    expect(await service.list('C:/FOO/', opts())).toEqual(['Root.ts', 'Sub/Child.ts']);
+    // info 单次遍历 = 根 + Sub 共 2 次 readdir
+    expect(calls()).toBe(2);
+  });
+
+  it('大小写不同的事件路径仍按子树增量刷新且保留磁盘真实大小写', async () => {
+    const tree: Record<string, WalkDirEntry[]> = {
+      'c:/foo': [file('Root.ts'), dir('Sub')],
+      'c:/foo/sub': [file('Child.ts')],
+    };
+    const { io, callsOf } = makeWindowsIo(tree);
+    const service = createWorkspaceFileIndexService({ io });
+    await service.list('C:\\Foo', opts());
+
+    tree['c:/foo/sub'] = [file('Child.ts'), file('New.ts')];
+    service.invalidate('C:\\Foo\\Sub\\New.ts');
+    expect(await service.list('c:\\foo', opts())).toEqual(['Root.ts', 'Sub/Child.ts', 'Sub/New.ts']);
+    expect(callsOf('c:/foo/Sub')).toBe(2);
+  });
+});
+
+describe('UNC 与非 Windows 根保持大小写语义', () => {
+  const TREE_CASE: Record<string, WalkDirEntry[]> = {
+    '/Server/Share': [file('upper.ts')],
+    '/server/share': [file('lower.ts')],
+    '/WS': [file('upper-root.ts')],
+    '/ws': [file('lower-root.ts')],
+  };
+
+  it('UNC 大小写不同视为不同根，同大小写尾斜杠共享', async () => {
+    const { io, calls } = makeIo(TREE_CASE);
+    const service = createWorkspaceFileIndexService({ io });
+
+    expect(await service.list('\\\\Server\\Share', opts())).toEqual(['upper.ts']);
+    expect(await service.list('//Server/Share/', opts())).toEqual(['upper.ts']);
+    const afterUpper = calls();
+    expect(await service.list('\\\\server\\share', opts())).toEqual(['lower.ts']);
+    expect(calls()).toBe(afterUpper + 1);
+  });
+
+  it('非 Windows 根大小写不同视为不同根', async () => {
+    const { io, calls } = makeIo(TREE_CASE);
+    const service = createWorkspaceFileIndexService({ io });
+
+    expect(await service.list('/WS', opts())).toEqual(['upper-root.ts']);
+    const afterUpper = calls();
+    expect(await service.list('/ws', opts())).toEqual(['lower-root.ts']);
+    expect(calls()).toBe(afterUpper + 1);
+  });
+});
+
+describe('深层目录 mtime 自适应采样', () => {
+  /** 构造指定数量同深度目录的树与 stat 表 */
+  function makeWideTree(count: number): {
+    tree: Record<string, WalkDirEntry[]>;
+    stats: Record<string, WalkStatInfo>;
+  } {
+    const tree: Record<string, WalkDirEntry[]> = { '/ws': [] };
+    const stats: Record<string, WalkStatInfo> = {};
+    for (let index = 0; index < count; index += 1) {
+      const name = `d${String(index).padStart(3, '0')}`;
+      tree['/ws']!.push(dir(name));
+      tree[`/ws/${name}`] = [file('f.ts')];
+      stats[`/ws/${name}`] = { mtimeMs: 100, size: 0, isFile: false };
+    }
+    return { tree, stats };
+  }
+
+  it('目录规模超过固定 128 时自适应采样覆盖全部目录并检出深层变化', async () => {
+    const count = 200;
+    expect(computeSnapshotDirMtimeSampleLimit({ dirCount: count, maxDepth: 1 })).toBe(count);
+    expect(MAX_SNAPSHOT_DIR_MTIMES).toBeGreaterThan(128);
+
+    const { tree, stats } = makeWideTree(count);
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io, calls } = makeIo(tree, stats);
+
+    const first = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    expect(await first.list('/ws', opts())).toHaveLength(count);
+    await first.flush();
+
+    // info 改动排序末端的目录：固定 128 采样会遗漏，自适应采样应覆盖
+    stats['/ws/d199'] = { mtimeMs: 999, size: 0, isFile: false };
+    const afterFirst = calls();
+    const restarted = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    expect(await restarted.list('/ws', opts())).toHaveLength(count);
+    expect(calls()).toBeGreaterThan(afterFirst);
   });
 });

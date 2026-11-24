@@ -20,7 +20,12 @@ import path from 'node:path';
 
 import { WorkspaceWalkCache, computeWalkCacheKey, type WalkOptions } from './workspaceWalkCacheCore';
 import { projectFileEntriesWithMtime, projectFilePaths } from './workspaceIndexQueryCore';
-import { MAX_SNAPSHOT_DIR_MTIMES, buildWorkspaceIndexSnapshot, type SnapshotDirMtime } from './workspaceIndexSnapshotCore';
+import {
+  buildWorkspaceIndexSnapshot,
+  computeSnapshotDirMtimeSampleLimit,
+  isWindowsDrivePath,
+  type SnapshotDirMtime,
+} from './workspaceIndexSnapshotCore';
 import type { SnapshotLoadResult, WorkspaceIndexSnapshotStore } from './workspaceIndexSnapshotStore';
 import { walkWorkspace, type CollectedEntry, type WalkIo, type WalkRunOptions } from './workspaceWalkCore';
 
@@ -75,8 +80,8 @@ const MAX_PREWARM_ROOTS = 8;
 /** 每根预热的遍历组合上限（LRU） */
 const MAX_PREWARM_COMBOS = 3;
 
-/** 规范化根键（正斜杠 + 折叠重复分隔符 + 去尾斜杠；多根隔离键） */
-function normalizeRootKey(root: string): string {
+/** 规范化路径形态（正斜杠 + 折叠重复分隔符 + 去尾斜杠；保留原始大小写） */
+function canonicalRootPath(root: string): string {
   let key = root.replace(/\\/g, '/');
   // info 保留 UNC 前缀双斜杠，不参与重复分隔符折叠
   const isUnc = key.startsWith('//');
@@ -96,6 +101,34 @@ function normalizeRootKey(root: string): string {
     key = `${key}/`;
   }
   return key;
+}
+
+/**
+ * 规范化根键（多根隔离键）。
+ * Windows 盘符路径整体折叠大小写，避免 `C:\Foo` 与 `c:\foo` 重复索引；
+ * UNC 与非 Windows 路径保持原样。
+ */
+function normalizeRootKey(root: string): string {
+  const key = canonicalRootPath(root);
+  return isWindowsDrivePath(key) ? key.toLowerCase() : key;
+}
+
+/** 判定两路径是否等价（Windows 盘符路径大小写不敏感） */
+function pathsEqual(left: string, right: string): boolean {
+  if (isWindowsDrivePath(left)) {
+    return left.toLowerCase() === right.toLowerCase();
+  }
+  return left === right;
+}
+
+/** 判定 target 是否等于 root 或位于 root 之下（Windows 盘符路径大小写不敏感） */
+function pathUnderOrEqual(target: string, root: string): boolean {
+  if (isWindowsDrivePath(root)) {
+    const lowerTarget = target.toLowerCase();
+    const lowerRoot = root.toLowerCase();
+    return lowerTarget === lowerRoot || lowerTarget.startsWith(`${lowerRoot}/`);
+  }
+  return target === root || target.startsWith(`${root}/`);
 }
 
 /** 路径段数（深层目录采样优先级） */
@@ -165,17 +198,55 @@ function computeFingerprint(root: string, options: WalkRunOptions, entries: Coll
   ].join('\u0003');
 }
 
-/** 目标绝对路径相对根的路径；根自身返回空串，不在根下返回 null */
+/**
+ * 目标绝对路径相对根的路径；根自身返回空串，不在根下返回 null。
+ * 比较按盘符路径大小写不敏感，但返回值保留目标原始大小写，避免索引路径逐层被小写化。
+ */
 function relFromRoot(root: string, target: string): string | null {
-  const rootKey = normalizeRootKey(root);
-  const targetKey = normalizeRootKey(target);
-  if (targetKey === rootKey) {
+  const rootPath = canonicalRootPath(root);
+  const targetPath = canonicalRootPath(target);
+  if (pathsEqual(targetPath, rootPath)) {
     return '';
   }
-  if (!targetKey.startsWith(`${rootKey}/`)) {
+  if (!pathUnderOrEqual(targetPath, rootPath)) {
     return null;
   }
-  return targetKey.slice(rootKey.length + 1);
+  // info 两侧规范化后长度可能仅大小写不同，按根长度切分即可保留目标大小写
+  return targetPath.slice(rootPath.length + 1);
+}
+
+/** 从已有条目中取实际大小写的相对前缀（盘符路径大小写不敏感时还原磁盘真实形态） */
+function canonicalizeRelPrefix(
+  entries: readonly CollectedEntry[],
+  rel: string,
+  caseInsensitive: boolean,
+): string {
+  if (!caseInsensitive || rel === '') {
+    return rel;
+  }
+  const depth = rel.split('/').length;
+  const lowerRel = rel.toLowerCase();
+  for (const entry of entries) {
+    const segments = entry.rel.split('/');
+    if (segments.length < depth) {
+      continue;
+    }
+    const candidate = segments.slice(0, depth).join('/');
+    if (candidate.toLowerCase() === lowerRel) {
+      return candidate;
+    }
+  }
+  return rel;
+}
+
+/** 条目是否等于或位于指定相对目录下（可大小写不敏感） */
+function relUnderOrEqual(entryRel: string, rel: string, caseInsensitive: boolean): boolean {
+  if (caseInsensitive) {
+    const lowerEntry = entryRel.toLowerCase();
+    const lowerRel = rel.toLowerCase();
+    return lowerEntry === lowerRel || lowerEntry.startsWith(`${lowerRel}/`);
+  }
+  return entryRel === rel || entryRel.startsWith(`${rel}/`);
 }
 
 /** 失效目标解析结果（某根 + 遍历组合对应的子树刷新计划） */
@@ -259,6 +330,7 @@ export function createWorkspaceFileIndexService(deps?: {
    */
   const collectDirMtimes = async (root: string, entries: readonly CollectedEntry[]): Promise<SnapshotDirMtime[]> => {
     const dirs = new Set<string>();
+    let maxDepth = 0;
     for (const entry of entries) {
       const segments = entry.rel.split('/').filter(Boolean);
       const limit = entry.type === 'dir' ? segments.length : segments.length - 1;
@@ -267,15 +339,18 @@ export function createWorkspaceFileIndexService(deps?: {
         const segment = segments[index]!;
         acc = acc === '' ? segment : `${acc}/${segment}`;
         dirs.add(acc);
+        maxDepth = Math.max(maxDepth, pathDepth(acc));
       }
     }
     if (dirs.size === 0) {
       return [];
     }
+    // info 采样上限随目录规模与深度自适应：小仓全量覆盖，大仓收敛到绝对上限
+    const sampleLimit = computeSnapshotDirMtimeSampleLimit({ dirCount: dirs.size, maxDepth });
     // info 深层目录优先采样：根 mtime 覆盖顶层变化，深层链专门弥补关闭期间的子树增删
     const sampled = [...dirs]
       .sort((left, right) => pathDepth(right) - pathDepth(left) || left.localeCompare(right))
-      .slice(0, MAX_SNAPSHOT_DIR_MTIMES);
+      .slice(0, sampleLimit);
     const out: SnapshotDirMtime[] = [];
     for (const rel of sampled) {
       try {
@@ -455,19 +530,20 @@ export function createWorkspaceFileIndexService(deps?: {
    * 路径等于根时视为整根重建。
    */
   const resolveRefreshTargets = (prefix: string): RefreshTarget[] => {
-    const target = normalizeRootKey(prefix);
+    // info 保留事件路径原始大小写：子树前缀用于拼接回真实路径
+    const targetPath = canonicalRootPath(prefix);
     const out: RefreshTarget[] = [];
     for (const combos of combosByRoot.values()) {
       for (const [cacheKey, combo] of combos) {
-        const rootKey = normalizeRootKey(combo.root);
-        if (target === rootKey) {
+        const rootPath = canonicalRootPath(combo.root);
+        if (pathsEqual(targetPath, rootPath)) {
           out.push({ root: combo.root, options: combo.options, cacheKey, absDir: null });
           continue;
         }
-        if (!target.startsWith(`${rootKey}/`)) {
+        if (!pathUnderOrEqual(targetPath, rootPath)) {
           continue;
         }
-        const rel = target.slice(rootKey.length + 1);
+        const rel = targetPath.slice(rootPath.length + 1);
         const slash = rel.lastIndexOf('/');
         const parentRel = slash < 0 ? '' : rel.slice(0, slash);
         out.push({
@@ -523,9 +599,11 @@ export function createWorkspaceFileIndexService(deps?: {
     if (!after.hit || !after.value || after.fingerprint !== before.fingerprint) {
       return;
     }
-    const prefix = `${parentRel}/`;
-    const kept = baseEntries.filter((entry) => entry.rel !== parentRel && !entry.rel.startsWith(prefix));
-    const prefixed = fresh.map((entry) => ({ ...entry, rel: `${parentRel}/${entry.rel}` }));
+    // info 盘符根下沿用磁盘真实大小写，替换子树时不因大小写差异留下重复条目
+    const caseInsensitive = isWindowsDrivePath(canonicalRootPath(root));
+    const canonicalParent = canonicalizeRelPrefix(baseEntries, parentRel, caseInsensitive);
+    const kept = baseEntries.filter((entry) => !relUnderOrEqual(entry.rel, canonicalParent, caseInsensitive));
+    const prefixed = fresh.map((entry) => ({ ...entry, rel: `${canonicalParent}/${entry.rel}` }));
     const merged = kept.concat(prefixed);
     const replaced = cache.replaceValue(root, options as WalkOptions, merged, estimateBytes(merged), {
       truncated: false,
@@ -725,7 +803,14 @@ export function createWorkspaceFileIndexService(deps?: {
       return;
     }
     const targets: RefreshTarget[] = [];
-    for (const prefix of new Set(prefixes)) {
+    // info 以折叠大小写后的根键去重，但解析子树仍用原始事件路径保留真实大小写
+    const seen = new Set<string>();
+    for (const prefix of prefixes) {
+      const key = normalizeRootKey(prefix);
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
       targets.push(...resolveRefreshTargets(prefix));
     }
     if (targets.length === 0) {
@@ -762,7 +847,7 @@ export function createWorkspaceFileIndexService(deps?: {
         enqueueClearPersistedSnapshots();
         return;
       }
-      invalidateManyPaths([normalizeRootKey(prefix)]);
+      invalidateManyPaths([prefix]);
     },
     rebaseRoot(recordedRoot, currentRoot) {
       const from = normalizeRootKey(recordedRoot);
@@ -786,7 +871,7 @@ export function createWorkspaceFileIndexService(deps?: {
       return true;
     },
     invalidateMany(prefixes) {
-      invalidateManyPaths(prefixes.map((prefix) => normalizeRootKey(prefix)));
+      invalidateManyPaths(prefixes);
     },
     flush() {
       return persistChain;
