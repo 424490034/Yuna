@@ -882,6 +882,13 @@ export default defineConfig({
     exclude: ['monaco-editor'],
   },
 
+  // info 渲染进程 Web Worker 统一按 ES 模块产出：
+  // info 聊天面板的渲染 worker（diff 解析 / Shiki 高亮）内部动态 import shiki 语言包，
+  // info iife 产物不支持动态 import 代码分割，必须使用 es 格式才能产出独立 chunk。
+  worker: {
+    format: 'es',
+  },
+
   server: {
     port: 3000,
     strictPort: false,
