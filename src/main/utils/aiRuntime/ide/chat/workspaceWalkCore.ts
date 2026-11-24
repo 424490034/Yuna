@@ -13,6 +13,7 @@
  */
 
 import type { GitignoreCascade } from '../../../gitignoreCascadeCore';
+import { isIgnoredDirName, normalizeIgnoreDirNames } from '../../../nodeServer/server/ideAsync/workspaceIgnoreSet';
 
 /** 目录项（readdir 适配产物） */
 export interface WalkDirEntry {
@@ -54,6 +55,7 @@ export interface CollectedEntry {
 /** 遍历选项（与缓存层同段，向 workspaceWalkCacheCore.WalkOptions 的结构子集） */
 export interface WalkRunOptions {
   includeDotDirs: boolean;
+  /** 忽略目录集（调用方可取 workspaceIgnoreSet 的单一来源默认集） */
   ignoreDirs: readonly string[];
   maxFiles: number;
   followLinks: 'never' | 'roots' | 'always';
@@ -189,7 +191,8 @@ export async function walkWorkspace(
   io: WalkIo,
   onDirError?: (dir: string, err: unknown) => void,
 ): Promise<CollectedEntry[]> {
-  const ignore = new Set(options.ignoreDirs);
+  // info 忽略集经单一来源归一（去空白/去重；win32 目录名大小写不敏感）
+  const ignore = new Set(normalizeIgnoreDirNames(options.ignoreDirs));
   const limit = createTaskLimiter(WALK_DIR_CONCURRENCY);
   const files: CollectedEntry[] = [];
   // info 文件/目录已收集集合：预读与重复目录项都只保留一条
@@ -250,7 +253,7 @@ export async function walkWorkspace(
         const checks = ordered.map((entry, entryIndex) => {
           // info 静态过滤已排除的条目不查级联，减少无谓调用
           if (entry.isDirectory) {
-            if (ignore.has(entry.name)) {
+            if (isIgnoredDirName(entry.name, ignore)) {
               return Promise.resolve(false);
             }
             if (!options.includeDotDirs && entry.name.startsWith('.')) {
@@ -273,7 +276,7 @@ export async function walkWorkspace(
         const entry = ordered[entryIndex]!;
         const rel = relsOfDir[entryIndex]!;
         if (entry.isDirectory) {
-          if (ignore.has(entry.name)) {
+          if (isIgnoredDirName(entry.name, ignore)) {
             continue;
           }
           if (!options.includeDotDirs && entry.name.startsWith('.')) {
