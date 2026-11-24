@@ -105,12 +105,27 @@ export interface McpStatusEvent {
   error?: string;
 }
 
+// info 内置 server 按需连接状态（启动不连接，首次使用/打开设置时连接）
+export type McpBuiltinLazyState = 'idle' | 'connecting' | 'ready' | 'failed';
+
+// info 内置 server 按需连接状态详情
+export interface McpBuiltinLazyStateInfo {
+  // info 当前状态
+  state: McpBuiltinLazyState;
+  // info 失败原因（仅 failed 携带）
+  error?: string;
+  // info 工具数量（ready 时有效）
+  toolCount?: number;
+}
+
 // info MCP 列表 API 响应
 export interface McpListResponse {
   // info 配置列表
   servers: McpServerConfig[];
   // info 运行时状态映射（serverId → runtime info）
   runtimes: Record<string, McpServerRuntimeInfo>;
+  // info 内置 server 按需连接状态映射（仅内置 server）
+  builtinConnections?: Record<string, McpBuiltinLazyStateInfo>;
 }
 
 // info 通用操作响应
