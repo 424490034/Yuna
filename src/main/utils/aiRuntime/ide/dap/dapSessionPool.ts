@@ -188,6 +188,17 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
     return this.entries.size;
   }
 
+  /** 当前无租约的空闲条目数 */
+  idleSize(): number {
+    let idle = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.refCount === 0) {
+        idle += 1;
+      }
+    }
+    return idle;
+  }
+
   /** 全部签名（观测用） */
   signatures(): string[] {
     return [...this.entries.keys()];

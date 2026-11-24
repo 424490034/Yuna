@@ -1889,16 +1889,21 @@ export class DapSessionManager {
     return this.idlePool.sweep(now);
   }
 
-  /** 当前空闲复用池条目数（观测/测试用） */
+  /** 当前无租约的空闲复用池条目数（观测/测试用） */
   getIdleSessionCount(): number {
-    return this.idlePool.size();
+    return this.idlePool.idleSize();
+  }
+
+  /** 空闲清理定时器是否已排程（观测/soak 用） */
+  isIdleCleanupScheduled(): boolean {
+    return this.cleanupTimer !== undefined;
   }
 
   /** 读取复用可观测快照（含池与能力缓存规模） */
   getReuseSnapshot(): DapReuseManagerSnapshot {
     return {
       ...this.reuseObservability.snapshot(),
-      idleSessions: this.idlePool.size(),
+      idleSessions: this.idlePool.idleSize(),
       capabilityCacheEntries: this.reuseCapabilities.size(),
       policy: { ...this.reusePolicy },
     };
@@ -1970,6 +1975,11 @@ export class DapSessionManager {
     }
     // info 应用退出/测试清理时连同空闲复用池一并释放
     this.idlePool.disposeAll();
+    // info 全部会话结束后停止空闲清理定时器，避免残留未清理的周期句柄
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = undefined;
+    }
   }
 
   /** 清理线程会话（级联子会话；同时清空该线程待应用断点） */
