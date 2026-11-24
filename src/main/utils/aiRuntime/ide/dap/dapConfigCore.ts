@@ -70,7 +70,7 @@ export function dapConfigFilePaths(cwd: string): string[] {
 }
 
 /** 解析 JSON 或 YAML 配置 */
-function parseConfigFile(file: string): unknown {
+export function parseDapConfigFile(file: string): unknown {
   const content = readFileSync(file, 'utf8');
   if (file.endsWith('.yaml') || file.endsWith('.yml')) {
     return parseYaml(content) as unknown;
@@ -198,7 +198,7 @@ export function loadDapAdapterConfigs(
       continue;
     }
     try {
-      mergeAdapters(adapters, parseConfigFile(file));
+      mergeAdapters(adapters, parseDapConfigFile(file));
     } catch {
       // info 配置损坏时跳过，保留上一优先级结果
     }

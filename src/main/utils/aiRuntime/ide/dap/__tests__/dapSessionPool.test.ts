@@ -105,4 +105,25 @@ describe('DapSessionPool', () => {
     expect(pool.size()).toBe(0);
     pool.disposeAll();
   });
+
+  it('回收事件携带 TTL/崩溃/退出原因', () => {
+    const now = { value: 1_000 };
+    const reasons: string[] = [];
+    const pool = new DapSessionPool<TestHost, TestPayload>({
+      ttlMs: 1_000,
+      sweepMs: 60_000,
+      now: () => now.value,
+      onDiscard: (event) => reasons.push(event.reason),
+    });
+    pool.park({ signature: 'ttl', host: new TestHost(), payload: PAYLOAD });
+    now.value += 2_000;
+    pool.sweep(now.value);
+    const crashed = new TestHost();
+    pool.park({ signature: 'crash', host: crashed, payload: PAYLOAD });
+    crashed.alive = false;
+    pool.sweep(now.value);
+    pool.park({ signature: 'shutdown', host: new TestHost(), payload: PAYLOAD });
+    pool.disposeAll();
+    expect(reasons).toEqual(['ttl', 'crash', 'shutdown']);
+  });
 });

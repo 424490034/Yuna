@@ -21,12 +21,18 @@ export interface DapReuseCacheEntry {
   versionToken: string;
   /** 是否支持同一连接多轮 launch */
   supported: boolean;
+  /** 写入时间（毫秒） */
+  storedAt: number;
 }
 
 /** 缓存选项 */
 export interface DapReuseCapabilityCacheOptions {
   /** 条目上限 */
   maxEntries?: number;
+  /** 条目存活时长（毫秒，0 表示不过期） */
+  ttlMs?: number;
+  /** 时钟（测试注入） */
+  now?: () => number;
 }
 
 /**
@@ -68,18 +74,37 @@ export class DapReuseCapabilityCache {
   /** 缓存条目 */
   private readonly entries = new Map<string, DapReuseCacheEntry>();
   /** 条目上限 */
-  private readonly maxEntries: number;
+  private maxEntries: number;
+  /** 条目存活时长（0 表示不过期） */
+  private ttlMs: number;
+  /** 时钟 */
+  private readonly now: () => number;
 
   /**
    * @param options 缓存选项
    */
   constructor(options: DapReuseCapabilityCacheOptions = {}) {
-    const configured = options.maxEntries ?? DAP_REUSE_CAPABILITY_CACHE_MAX;
-    this.maxEntries = Math.max(1, configured);
+    this.maxEntries = Math.max(1, options.maxEntries ?? DAP_REUSE_CAPABILITY_CACHE_MAX);
+    this.ttlMs = Math.max(0, options.ttlMs ?? 0);
+    this.now = options.now ?? (() => Date.now());
   }
 
   /**
-   * 按版本令牌读取能力；版本不匹配时立即失效。
+   * 运行期更新容量与存活时长，超出容量立即淘汰最久未使用条目。
+   * @param options 缓存选项（时钟不可在运行期更换）
+   */
+  configure(options: Omit<DapReuseCapabilityCacheOptions, 'now'>): void {
+    if (options.maxEntries !== undefined) {
+      this.maxEntries = Math.max(1, Math.floor(options.maxEntries));
+    }
+    if (options.ttlMs !== undefined) {
+      this.ttlMs = Math.max(0, options.ttlMs);
+    }
+    this.trim();
+  }
+
+  /**
+   * 按版本令牌读取能力；版本不匹配或超过存活时长时立即失效。
    * @param cacheKey 缓存键
    * @param versionToken 命令版本令牌
    * @returns 缓存能力；无命中返回 undefined
@@ -90,6 +115,10 @@ export class DapReuseCapabilityCache {
       return undefined;
     }
     if (entry.versionToken !== versionToken) {
+      this.entries.delete(cacheKey);
+      return undefined;
+    }
+    if (this.ttlMs > 0 && this.now() - entry.storedAt >= this.ttlMs) {
       this.entries.delete(cacheKey);
       return undefined;
     }
@@ -107,14 +136,8 @@ export class DapReuseCapabilityCache {
    */
   set(cacheKey: string, versionToken: string, supported: boolean): void {
     this.entries.delete(cacheKey);
-    this.entries.set(cacheKey, { versionToken, supported });
-    while (this.entries.size > this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest === undefined) {
-        break;
-      }
-      this.entries.delete(oldest);
-    }
+    this.entries.set(cacheKey, { versionToken, supported, storedAt: this.now() });
+    this.trim();
   }
 
   /**
@@ -133,6 +156,17 @@ export class DapReuseCapabilityCache {
   /** 当前缓存键（观测/测试用） */
   keys(): string[] {
     return [...this.entries.keys()];
+  }
+
+  /** 超出容量时淘汰最久未使用条目 */
+  private trim(): void {
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      this.entries.delete(oldest);
+    }
   }
 }
 
@@ -224,6 +258,14 @@ export class DapReuseCapabilityRegistry {
    */
   invalidate(cacheKey: string): void {
     this.cache.invalidate(cacheKey);
+  }
+
+  /**
+   * 运行期更新能力缓存容量与存活时长。
+   * @param options 缓存选项（时钟不可在运行期更换）
+   */
+  configure(options: Omit<DapReuseCapabilityCacheOptions, 'now'>): void {
+    this.cache.configure(options);
   }
 
   /** 当前缓存条目数（观测/测试用） */
