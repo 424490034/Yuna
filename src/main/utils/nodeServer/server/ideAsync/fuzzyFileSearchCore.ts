@@ -60,6 +60,18 @@ export type ScoredFileItem = {
   descriptionHighlights: HighlightRange[];
 };
 
+/** 自适应有界评分选项（高频/候选过大时限制精确评分条目数） */
+export type SearchAdaptiveOptions = {
+  /** 触发自适应的最少候选数（缺省 4000） */
+  minItems?: number;
+  /** 参与精确评分的条目上限（缺省 4000） */
+  scoreBudget?: number;
+  /** 候选/全量占比触发阈值（缺省 0.6；未提供 totalCount 时忽略） */
+  triggerRatio?: number;
+  /** 全量文件数（用于占比判断） */
+  totalCount?: number;
+};
+
 /** searchScoredFiles 选项 */
 export type SearchScoredOptions = {
   /** 返回条数上限 */
@@ -70,6 +82,8 @@ export type SearchScoredOptions = {
   gitChangedPaths?: string[];
   /** 相对路径/绝对路径直接命中校验（query 含路径分隔符时启用） */
   resolveExactPath?: (absOrRel: string) => boolean;
+  /** 自适应有界评分（高频字符/候选过大时启用，避免全量 O(n) 精确评分） */
+  adaptive?: SearchAdaptiveOptions;
 };
 
 const NO_SCORE: FuzzyScore = [0, []];
@@ -810,6 +824,119 @@ function parentDir(rel: string): string {
   return i <= 0 ? '' : n.slice(0, i);
 }
 
+/** 自适应评分默认触发条数 */
+const ADAPTIVE_MIN_ITEMS = 4000;
+
+/** 自适应评分默认预算（参与精确评分的条目上限） */
+const ADAPTIVE_SCORE_BUDGET = 4000;
+
+/** 自适应评分默认候选占比触发阈值 */
+const ADAPTIVE_TRIGGER_RATIO = 0.6;
+
+/** 自适应候选：路径、分层（0 前缀 / 1 后缀 / 2 包含 / 3 其他）、标签长度 */
+type AdaptiveCandidate = { path: string; tier: number; labelLength: number };
+
+/**
+ * 规划自适应短名单：前缀/后缀/包含候选项按层与长度优先，其余按预算均匀采样。
+ * 返回 null 表示不启用有界评分（走全量）。
+ */
+function planAdaptiveShortlist(
+  paths: readonly string[],
+  prepared: PreparedQuery,
+  priorityPaths: readonly string[],
+  adaptive: SearchAdaptiveOptions | undefined,
+): string[] | null {
+  if (!adaptive || !prepared.normalized) {
+    return null;
+  }
+  const minItems = adaptive.minItems ?? ADAPTIVE_MIN_ITEMS;
+  if (paths.length < Math.max(1, minItems)) {
+    return null;
+  }
+  if (typeof adaptive.totalCount === 'number' && adaptive.totalCount > 0) {
+    const ratio = paths.length / adaptive.totalCount;
+    if (ratio < (adaptive.triggerRatio ?? ADAPTIVE_TRIGGER_RATIO)) {
+      return null;
+    }
+  }
+  const budget = Math.max(1, Math.floor(adaptive.scoreBudget ?? ADAPTIVE_SCORE_BUDGET));
+  // 路径统一正斜杠后再做廉价分层匹配（与候选清单键形态一致，Windows 反斜杠归一）
+  const queryLower = prepared.normalizedLowercase.replace(/\\/g, '/');
+  const pieces = (prepared.values && prepared.values.length > 1
+    ? prepared.values.map((piece) => piece.normalizedLowercase)
+    : [prepared.normalizedLowercase]
+  ).map((piece) => piece.replace(/\\/g, '/'));
+  const prioritySet = new Set(priorityPaths);
+  const strong: AdaptiveCandidate[] = [];
+  const weak: AdaptiveCandidate[] = [];
+  const priorityHits: string[] = [];
+  for (const path of paths) {
+    const slash = path.lastIndexOf('/');
+    const label = slash >= 0 ? path.slice(slash + 1) : path;
+    const labelLower = label.toLowerCase();
+    let tier: number;
+    if (queryLower && labelLower.startsWith(queryLower)) {
+      tier = 0;
+    } else if (queryLower && labelLower.endsWith(queryLower)) {
+      tier = 1;
+    } else if (queryLower && labelLower.includes(queryLower)) {
+      tier = 2;
+    } else {
+      const pathLower = path.toLowerCase();
+      tier = pieces.every((piece) => pathLower.includes(piece)) ? 2 : 3;
+    }
+    if (prioritySet.has(path)) {
+      priorityHits.push(path);
+    }
+    if (tier === 3) {
+      weak.push({ path, tier, labelLength: label.length });
+    } else {
+      strong.push({ path, tier, labelLength: label.length });
+    }
+  }
+  // 强候选按层 → 短标签 → 字典序排序，保持排序语义稳定
+  strong.sort((a, b) => {
+    if (a.tier !== b.tier) {
+      return a.tier - b.tier;
+    }
+    if (a.labelLength !== b.labelLength) {
+      return a.labelLength - b.labelLength;
+    }
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+  });
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  const push = (path: string): void => {
+    if (selected.length >= budget || seen.has(path)) {
+      return;
+    }
+    seen.add(path);
+    selected.push(path);
+  };
+  // 最近打开/git 变更优先保留，不受采样裁剪
+  for (const path of priorityHits) {
+    push(path);
+  }
+  for (const candidate of strong) {
+    push(candidate.path);
+  }
+  const remaining = budget - selected.length;
+  if (remaining > 0 && weak.length > 0) {
+    if (weak.length <= remaining) {
+      for (const candidate of weak) {
+        push(candidate.path);
+      }
+    } else {
+      // 均匀采样覆盖整个弱候选区间，避免只命中字典序靠前片段
+      const step = weak.length / remaining;
+      for (let index = 0; index < remaining; index += 1) {
+        push(weak[Math.floor(index * step)].path);
+      }
+    }
+  }
+  return selected;
+}
+
 /**
  * 主入口：对工作区相对路径集合做模糊评分排序，返回 top-K 命中（含高亮区间）。
  *
@@ -870,8 +997,12 @@ export function searchScoredFiles(paths: string[], query: string, options: Searc
   const recentSet = new Set((options.recentPaths ?? []).map((p) => p.replace(/\\/g, '/')));
   const gitSet = new Set((options.gitChangedPaths ?? []).map((p) => p.replace(/\\/g, '/')));
 
+  // 高频/候选过大时先规划有界短名单，避免对近乎全量条目做精确评分
+  const shortlist = planAdaptiveShortlist(paths, prepared, [...recentSet, ...gitSet], options.adaptive);
+  const candidatePool = shortlist ?? paths;
+
   const scored: ScoredEntry[] = [];
-  for (const p of paths) {
+  for (const p of candidatePool) {
     const label = fileBasename(p);
     const description = parentDir(p);
     const { score, labelMatch, descriptionMatch } = scoreItemFuzzy(label, description || undefined, p, prepared);

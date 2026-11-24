@@ -77,13 +77,16 @@ export const searchHandlers: WorkspaceHandlerMap = {
       return nodeFsExistsSync(path.join(absRoot, normalized));
     };
     // info 倒排候选收窄：先按字符位图缩小候选，再走精确评分；不可收窄时回退全量清单
-    const candidatePaths = narrowWorkspaceFileSearchCandidates(absRoot, files, prepareQuery(query));
-    const searchPool = candidatePaths ?? files;
+    const narrowing = narrowWorkspaceFileSearchCandidates(absRoot, files, prepareQuery(query));
+    const searchPool = narrowing.candidates ?? files;
+    // info 高频字符/候选过大时启用前缀/后缀/长度/采样有界评分，避免全量 O(n) 评分
+    const adaptive = narrowing.oversized ? { totalCount: narrowing.totalCount } : undefined;
     const scored = searchScoredFiles(searchPool, query, {
       limit,
       recentPaths,
       gitChangedPaths,
       resolveExactPath,
+      adaptive,
     });
     // info 参考项目结果经渲染层前缀化；此处仅标注 isReference（rootKey 由渲染层拼）
     const items = scored.map((it: ScoredFileItem) => ({

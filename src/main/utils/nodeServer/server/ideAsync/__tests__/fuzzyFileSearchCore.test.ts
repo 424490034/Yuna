@@ -224,3 +224,91 @@ describe('searchScoredFiles', () => {
     expect(lower[0].path).toBe(upper[0].path);
   });
 });
+
+describe('searchScoredFiles 自适应有界策略', () => {
+  /** 构造大规模高频候选：少量前缀命中 + 大量非前缀命中 */
+  function largeFiles(): string[] {
+    const out = Array.from({ length: 10 }, (_, i) => `src/prefix/file${i}.ts`);
+    for (let i = 0; i < 20000; i += 1) {
+      out.push(`src/bulk${i}/z-file${i}.ts`);
+    }
+    return out;
+  }
+
+  it('低于触发阈值时与全量结果一致', () => {
+    const out = largeFiles();
+    const options = { limit: 10, adaptive: { minItems: 50000 } };
+    expect(searchScoredFiles(out, 'file', options)).toEqual(searchScoredFiles(out, 'file', { limit: 10 }));
+  });
+
+  it('预算为 1 时有界评分最多只产出 1 条，避免全量 O(n) 评分', () => {
+    const out = largeFiles();
+    const hits = searchScoredFiles(out, 'file', {
+      limit: 10,
+      adaptive: { minItems: 100, scoreBudget: 1 },
+    });
+    expect(hits).toHaveLength(1);
+  });
+
+  it('有界策略保留前缀命中且排序语义不变', () => {
+    const out = largeFiles();
+    const hits = searchScoredFiles(out, 'file', {
+      limit: 20,
+      adaptive: { minItems: 100, scoreBudget: 500 },
+    });
+    expect(hits).toHaveLength(20);
+    // 前缀命中全部进入预算并排在最前
+    for (let i = 0; i < 10; i += 1) {
+      expect(hits[i].path.startsWith('src/prefix/file')).toBe(true);
+    }
+    // 返回结果仍按同一评分排序（与对候选短名单全量评分一致）
+    const shortlist = new Set(hits.map((item) => item.path));
+    const rescored = searchScoredFiles(
+      out.filter((p) => shortlist.has(p)),
+      'file',
+      { limit: 20 },
+    );
+    expect(hits).toEqual(rescored);
+  });
+
+  it('recent 提权路径不受评分预算裁剪', () => {
+    const out = largeFiles();
+    const recent = 'src/bulk19999/z-file19999.ts';
+    const hits = searchScoredFiles(out, 'file', {
+      limit: 5,
+      recentPaths: [recent],
+      adaptive: { minItems: 100, scoreBudget: 3 },
+    });
+    expect(hits[0].path).toBe(recent);
+    expect(hits[0].recent).toBe(true);
+  });
+
+  it('有界策略大小写语义一致且结果确定', () => {
+    const out = largeFiles();
+    const options = { limit: 20, adaptive: { minItems: 100, scoreBudget: 300 } };
+    const lower = searchScoredFiles(out, 'file', options);
+    const upper = searchScoredFiles(out, 'FILE', options);
+    expect(upper.map((item) => item.path)).toEqual(lower.map((item) => item.path));
+    expect(searchScoredFiles(out, 'file', options)).toEqual(lower);
+  });
+
+  it('含路径分隔符的查询在预算内保留路径命中（分隔符归一）', () => {
+    const out = ['src/feature/fileMain.ts', ...Array.from({ length: 5000 }, (_, i) => `src/bulk${i}/other.ts`)];
+    const hits = searchScoredFiles(out, 'src/feature/fileMain', {
+      limit: 3,
+      adaptive: { minItems: 100, scoreBudget: 50 },
+    });
+    expect(hits[0].path).toBe('src/feature/fileMain.ts');
+  });
+
+  it('弱候选按预算均匀采样：预算内跨区间产出且结果唯一', () => {
+    // 仅能按字符跳跃命中（路径含 f…z 但不连续），全部落入弱候选采样层
+    const out = Array.from({ length: 5000 }, (_, i) => `src/a/f${i}z/b${i}.ts`);
+    const hits = searchScoredFiles(out, 'fz', {
+      limit: 5,
+      adaptive: { minItems: 100, scoreBudget: 10 },
+    });
+    expect(hits).toHaveLength(5);
+    expect(new Set(hits.map((item) => item.path)).size).toBe(5);
+  });
+});

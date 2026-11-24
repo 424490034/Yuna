@@ -8,7 +8,11 @@
 import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
 import type { PreparedQuery } from './fuzzyFileSearchCore';
-import { createWorkspaceSearchIndex, type WorkspaceSearchIndex } from './workspaceSearchIndexCore';
+import {
+	createWorkspaceSearchIndex,
+	type WorkspaceSearchIndex,
+	type WorkspaceSearchIndexOptions,
+} from './workspaceSearchIndexCore';
 
 /** 快速打开文件清单拉取上限（宽松上限：内存评分 5 万条路径可在数十 ms 内完成） */
 export const WORKSPACE_SEARCH_MAX_FILES = 50000;
@@ -71,6 +75,29 @@ const MAX_CACHED_SEARCH_INDEX_ROOTS = 8;
 /** 根键 → 倒排候选索引（按最近使用排序，越靠后越新） */
 const searchIndexCache = new Map<string, WorkspaceSearchIndex>();
 
+/** 读取环境变量数值（非法/未设置返回 undefined，回退核心缺省值） */
+function envNumber(name: string): number | undefined {
+	const raw = process.env[name];
+	if (!raw) {
+		return undefined;
+	}
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** 从环境变量组装自适应阈值（大目录部署可调，缺省值由核心模块定义） */
+function resolveSearchIndexOptions(): WorkspaceSearchIndexOptions {
+	return {
+		maxFiles: envNumber('YUNA_SEARCH_INDEX_MAX_FILES'),
+		highFrequencyRatio: envNumber('YUNA_SEARCH_INDEX_HIGH_FREQUENCY_RATIO'),
+		oversizedRatio: envNumber('YUNA_SEARCH_INDEX_OVERSIZED_RATIO'),
+		oversizedMinFiles: envNumber('YUNA_SEARCH_INDEX_OVERSIZED_MIN_FILES'),
+		compactHoleThreshold: envNumber('YUNA_SEARCH_INDEX_COMPACT_HOLE_THRESHOLD'),
+		compactRatio: envNumber('YUNA_SEARCH_INDEX_COMPACT_RATIO'),
+		rebuildChurnRatio: envNumber('YUNA_SEARCH_INDEX_REBUILD_CHURN_RATIO'),
+	};
+}
+
 /** 取根对应的倒排索引并刷新 LRU 位置 */
 function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 	const key = normalizeWorkspaceRootKey(rootAbs);
@@ -80,7 +107,7 @@ function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 		searchIndexCache.set(key, existing);
 		return existing;
 	}
-	const created = createWorkspaceSearchIndex();
+	const created = createWorkspaceSearchIndex(resolveSearchIndexOptions());
 	searchIndexCache.set(key, created);
 	while (searchIndexCache.size > MAX_CACHED_SEARCH_INDEX_ROOTS) {
 		const oldest = searchIndexCache.keys().next().value;
@@ -92,27 +119,45 @@ function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 	return created;
 }
 
+/** 候选收窄结果：candidates=null 表示回退全量；oversized 提示启用有界评分 */
+export interface WorkspaceSearchCandidatePool {
+	/** 候选相对路径（保持清单原顺序）；null 表示索引不可用或无法收窄 */
+	candidates: string[] | null;
+	/** 候选过大/高频字符，建议上层启用前缀/后缀/长度/采样有界评分 */
+	oversized: boolean;
+	/** 候选数量（回退时为 0） */
+	candidateCount: number;
+	/** 参与判定的文件总数 */
+	totalCount: number;
+}
+
 /**
  * 文件名/路径搜索候选收窄：与最新索引清单增量同步后返回候选路径（保持清单原顺序）。
- * 返回 null 表示索引不可用/查询无法收窄，调用方回退全量扫描。
+ * candidates=null 表示索引不可用/查询无法收窄，调用方回退全量扫描。
  */
 export function narrowWorkspaceFileSearchCandidates(
 	rootAbs: string,
 	files: readonly string[],
 	query: PreparedQuery,
-): string[] | null {
+): WorkspaceSearchCandidatePool {
 	try {
 		const index = acquireSearchIndex(rootAbs);
 		index.sync(files);
-		const candidates = index.narrow(query);
-		if (candidates === null) {
-			return null;
+		const result = index.narrow(query);
+		if (!result.paths) {
+			return {
+				candidates: null,
+				oversized: result.oversized,
+				candidateCount: result.candidateCount,
+				totalCount: files.length,
+			};
 		}
 		// 以集合回填清单顺序，保证候选集相对顺序与全量扫描一致（排序/截断语义不变）
-		const candidateSet = new Set(candidates);
-		return files.filter((file) => candidateSet.has(file));
+		const candidateSet = new Set(result.paths);
+		const candidates = files.filter((file) => candidateSet.has(file));
+		return { candidates, oversized: false, candidateCount: candidates.length, totalCount: files.length };
 	} catch {
-		return null;
+		return { candidates: null, oversized: false, candidateCount: 0, totalCount: files.length };
 	}
 }
 
