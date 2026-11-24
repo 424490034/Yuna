@@ -34,6 +34,8 @@ export interface DapAdapterDefinition {
   transport?: 'stdio' | 'socket' | 'reverse';
   /** socket 模式监听参数（缺省 --listen host:port） */
   socketArgs?: (port: number) => string[];
+  /** 是否支持同一连接多轮 launch（缺省按未知处理） */
+  supportsConnectionReuse?: boolean;
 }
 
 /** 内置适配器 */
