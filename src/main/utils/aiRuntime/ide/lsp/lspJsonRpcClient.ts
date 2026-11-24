@@ -19,6 +19,7 @@ import {
 } from 'vscode-languageserver-protocol';
 import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
+import { samplePerfAsync } from '../../perf/perfSampling';
 import { LspRegistrationBus } from './lspRegistrationBus';
 import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
 import { createProtocolLogger, disposeAll, LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS, withTimeout } from './lspRpcSupport';
@@ -113,10 +114,13 @@ export class LspJsonRpcClient {
 		this.registerReverseHandlers(connection, initParams.rootUri ?? null);
 		this.subscribeDiagnostics(connection);
 		connection.listen();
-		const result = await withTimeout(
-			connection.sendRequest(InitializeRequest.type, initParams),
-			this.requestTimeoutMs(),
-			InitializeRequest.method
+		// info 握手请求按 LSP JSON-RPC 往返计时写入 lsp 指标
+		const result = await samplePerfAsync('lsp', () =>
+			withTimeout(
+				connection.sendRequest(InitializeRequest.type, initParams),
+				this.requestTimeoutMs(),
+				InitializeRequest.method
+			)
 		);
 		this.capabilities = result.capabilities ?? {};
 		this.process.touch();
@@ -133,7 +137,10 @@ export class LspJsonRpcClient {
 	): Promise<R> {
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
-		return withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method);
+		// info 请求/响应往返计时写入 lsp 指标；超时或失败不写样本
+		return samplePerfAsync('lsp', () =>
+			withTimeout(connection.sendRequest(type, params), timeoutMs ?? this.requestTimeoutMs(), type.method)
+		);
 	}
 
 	/** 发送通知（不等待响应；写入失败会拒绝） */

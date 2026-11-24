@@ -58,6 +58,11 @@ export {
   readPerfWatchdogSnapshot,
   subscribePerfWatchdogAlerts,
 } from '../perf/perfWatchdogRuntime';
+export {
+  recordPerfDuration,
+  samplePerfSync,
+  samplePerfAsync,
+} from '../perf/perfSampling';
 export { PerfPercentileWindow, computePercentile } from '../perf/perfPercentileWindow';
 export type { PerfPercentileSnapshot } from '../perf/perfPercentileWindow';
 export type {

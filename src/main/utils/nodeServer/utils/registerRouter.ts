@@ -21,6 +21,7 @@ import {
   isToolError,
 } from '../../ai/errors';
 import { errorLogger } from '../../logger';
+import { samplePerfAsync } from '../../aiRuntime/perf/perfSampling';
 import { StoreApi } from 'src/main/preload';
 
 type ErrorResponseBody = {
@@ -210,14 +211,17 @@ const registerFunc = async (
 
       try {
         const logic = LogicStrategyPattern[NodeIPCServerUrl[key]];
-        const data = await (typeof logic === 'function'
-          ? logic({
-              ...datas,
-              source: SourceEnum.Request,
-              requestBody: req,
-              responseBody: res,
-            })
-          : undefined);
+        // info 统一分发点按请求计时写入 rpc 指标；处理失败不写样本，避免污染 P95
+        const data = await samplePerfAsync('rpc', async () =>
+          typeof logic === 'function'
+            ? logic({
+                ...datas,
+                source: SourceEnum.Request,
+                requestBody: req,
+                responseBody: res,
+              })
+            : undefined,
+        );
 
         if (!res.headersSent) {
           if (data?.status === 'info') {

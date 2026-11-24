@@ -7,6 +7,7 @@ import type { InitializeParams, PublishDiagnosticsParams } from 'vscode-language
 import { HoverRequest, ReferencesRequest, DefinitionRequest } from 'vscode-languageserver-protocol';
 import { LspJsonRpcClient } from './lspJsonRpcClient';
 import type { LspClientHandlers } from './lspJsonRpcClient';
+import { getPerfWatchdog, resetPerfWatchdog } from '../../perf/perfWatchdogRuntime';
 
 /**
  * 假语言服务器：按 LSP 帧格式读写 stdio。
@@ -178,6 +179,38 @@ describe('LspJsonRpcClient 请求与通知', () => {
 		try {
 			await client.start(initParams());
 			await expect(client.request(DefinitionRequest.type, POSITION_PARAMS)).rejects.toThrow(/超时（250ms）/);
+		} finally {
+			await client.stop();
+		}
+	});
+});
+
+describe('LspJsonRpcClient 性能采样', () => {
+	afterEach(() => {
+		resetPerfWatchdog();
+	});
+
+	it('成功请求写入 lsp 样本', async () => {
+		resetPerfWatchdog();
+		const client = createClient();
+		try {
+			await client.start(initParams());
+			const before = getPerfWatchdog().getSampleCount('lsp');
+			await client.request(HoverRequest.type, POSITION_PARAMS);
+			expect(getPerfWatchdog().getSampleCount('lsp')).toBe(before + 1);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	it('超时请求不写入 lsp 样本', async () => {
+		resetPerfWatchdog();
+		const client = createClient();
+		try {
+			await client.start(initParams());
+			const before = getPerfWatchdog().getSampleCount('lsp');
+			await expect(client.request(DefinitionRequest.type, POSITION_PARAMS, 300)).rejects.toThrow(/超时/);
+			expect(getPerfWatchdog().getSampleCount('lsp')).toBe(before);
 		} finally {
 			await client.stop();
 		}
