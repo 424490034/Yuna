@@ -16,6 +16,10 @@ import {
   MCP_BUILTIN_TOOL_READY_TIMEOUT_MS,
   type BuiltinServersEnsureSummary,
 } from './mcpBuiltinLazyService';
+import {
+  recordBuiltinToolSnapshot,
+  resolveBuiltinToolSnapshot,
+} from './mcpBuiltinToolCatalogService';
 import type { ToolEntry } from '../core/tools/types';
 import type { McpCallToolResponse, McpServerConfig, McpTool } from './types';
 import { aiLogger } from '../../logger';
@@ -272,16 +276,23 @@ export interface SyncMcpToolsToRegistryOptions {
 export async function syncMcpToolsToRegistry(
   opts: SyncMcpToolsToRegistryOptions = {},
 ): Promise<McpToolsSyncResult> {
-  // info 工具发现即“需要工具”信号：确保已启用的内置 server 按需连接（失败不阻塞 reconcile）
+  // info 工具发现即“需要工具”信号：只派发内置 server 后台连接，首轮列表不等待窗口
   let builtin: BuiltinServersEnsureSummary | null = null;
   try {
-    builtin = await ensureEnabledBuiltinServers();
+    builtin = await ensureEnabledBuiltinServers({ wait: false });
   } catch (error) {
     aiLogger.warn(`[McpToolAdapter] 内置 server 按需连接失败: ${String(error)}`);
   }
 
   const { getToolRegistry } = await import('../core/tools');
   const registry = getToolRegistry();
+
+  // info 本轮已启用的内置 server（含窗口外后台继续的连接目标）
+  const enabledBuiltinIds = new Set<string>([
+    ...(builtin?.ready ?? []),
+    ...(builtin?.failed ?? []),
+    ...(builtin?.timedOut ?? []),
+  ]);
 
   // info 1. 拉取所有活跃 server 配置（isActive=true）
   const allServers = await McpServerStore.getAll();
@@ -318,14 +329,30 @@ export async function syncMcpToolsToRegistry(
       status: runtimeInfo.status,
       error: runtimeInfo.error,
     });
-    if (consumption.decision !== 'register') {
+    const isBuiltin = Boolean(server.isBuiltin && server.builtinId);
+    let tools: McpTool[];
+    if (consumption.decision === 'register') {
+      // info 已连接：读取实时工具并刷新有界快照
+      tools = McpClientRuntime.getTools(server.id);
+      if (isBuiltin) {
+        recordBuiltinToolSnapshot(server.id, tools);
+      }
+    } else if (isBuiltin && enabledBuiltinIds.has(server.id)) {
+      // info 未连接：返回已知真实快照（无快照则本轮跳过，绝不构造占位工具）
+      tools = await resolveBuiltinToolSnapshot(server.id, server);
+      if (tools.length === 0) {
+        aiLogger.warn(
+          `[McpToolAdapter] server "${server.name}" 能力状态为 ${consumption.plan.state}，无已知工具快照，跳过 reconcile 保留旧工具`,
+        );
+        continue;
+      }
+    } else {
       aiLogger.warn(
         `[McpToolAdapter] server "${server.name}" 能力状态为 ${consumption.plan.state}，跳过 reconcile 保留旧工具`,
       );
       continue;
     }
 
-    const tools = McpClientRuntime.getTools(server.id);
     // info 稳定排序：注册顺序确定性（防 prompt cache 漂移）
     for (const mcpTool of sortMcpToolsByName(tools)) {
       const entry = buildMcpToolEntry(server, mcpTool);

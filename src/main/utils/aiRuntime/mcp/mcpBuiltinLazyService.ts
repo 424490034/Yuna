@@ -12,6 +12,14 @@ import {
   type BuiltinLazyCoordinator,
   type BuiltinLazyWaitResult,
 } from './mcpBuiltinLazyCore';
+import { createBuiltinPrewarmScheduler } from './mcpBuiltinPrewarmCore';
+import {
+  clearBuiltinToolCatalog,
+  invalidateBuiltinToolCatalog,
+  reconcileBuiltinToolCatalog,
+  recordBuiltinToolSnapshot,
+  resolveBuiltinToolSnapshot,
+} from './mcpBuiltinToolCatalogService';
 import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
 import { McpClientRuntime } from './McpClientRuntime';
@@ -55,6 +63,12 @@ const managedBuiltinIds = new Set<BuiltinId>();
 // info 工具列表变更监听是否已安装
 let listenerInstalled = false;
 
+// info 连接失败统一失效工具快照，避免继续暴露旧工具
+function failBuiltinConnect(serverId: string, error: string): BuiltinLazyConnectOutcome {
+  invalidateBuiltinToolCatalog(serverId);
+  return { ok: false, error };
+}
+
 // info 实际连接单个内置 server：创建实例 → 连接 → 注册工具
 async function connectBuiltinForLazy(
   serverId: string,
@@ -77,42 +91,100 @@ async function connectBuiltinForLazy(
         await BuiltinMcpRegistry.recreate(builtinId);
       }
     } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
+      return failBuiltinConnect(
+        serverId,
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 
   if (!BuiltinMcpRegistry.has(builtinId)) {
     const created = await BuiltinMcpRegistry.getOrCreate(builtinId);
     if (!created) {
-      return { ok: false, error: `内置 server ${config.name} 无可用创建工厂` };
+      return failBuiltinConnect(
+        serverId,
+        `内置 server ${config.name} 无可用创建工厂`,
+      );
     }
   }
 
   const result = await McpClientRuntime.connectBuiltin(serverId);
   if (result.status !== 'connected') {
-    return { ok: false, error: result.error ?? `连接状态 ${result.status}` };
+    return failBuiltinConnect(serverId, result.error ?? `连接状态 ${result.status}`);
   }
 
   try {
     const { registerMcpTools } = await import('./McpToolAdapter');
     await registerMcpTools(serverId);
   } catch (error) {
-    return {
-      ok: false,
-      error: `注册工具失败: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return failBuiltinConnect(
+      serverId,
+      `注册工具失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 
-  return { ok: true, toolCount: McpClientRuntime.getTools(serverId).length };
+  const tools = McpClientRuntime.getTools(serverId);
+  recordBuiltinToolSnapshot(serverId, tools);
+  return { ok: true, toolCount: tools.length };
 }
 
 // info 按需连接协调器（模块级单例）
 const coordinator: BuiltinLazyCoordinator = createBuiltinLazyCoordinator({
   connect: connectBuiltinForLazy,
 });
+
+// info 列出已启用且活跃的内置 server 配置
+async function listEnabledBuiltinServers(): Promise<McpServerConfig[]> {
+  const servers = await McpServerStore.getAll();
+  return servers.filter(
+    (server: McpServerConfig) =>
+      Boolean(server.isBuiltin && server.builtinId) &&
+      server.isActive !== false &&
+      isBuiltinServerEnabled(server.builtinId, server.autoStart),
+  );
+}
+
+// info 空闲预热执行体：先回填持久快照，再逐批复用单飞连接
+async function runBuiltinPrewarm(signal: AbortSignal): Promise<void> {
+  const targets = await listEnabledBuiltinServers();
+  if (signal.aborted || targets.length === 0) {
+    return;
+  }
+  // info 预填已知工具快照，连接期间首轮列表也能立即返回真实工具
+  await Promise.allSettled(
+    targets.map((server) => resolveBuiltinToolSnapshot(server.id, server)),
+  );
+  if (signal.aborted) {
+    return;
+  }
+  // info 逐批预热，避免与其他后台任务抢占
+  const concurrency = 2;
+  for (let index = 0; index < targets.length; index += concurrency) {
+    if (signal.aborted) {
+      return;
+    }
+    const batch = targets.slice(index, index + concurrency);
+    await Promise.allSettled(
+      batch.map((server) => ensureBuiltinServerReady(server.id)),
+    );
+  }
+  if (!signal.aborted) {
+    aiLogger.info(`[MCPBuiltinLazy] 空闲预热完成 ${targets.length} 个内置 server`);
+  }
+}
+
+// info 空闲预热调度器（单飞、可取消）
+const prewarmScheduler = createBuiltinPrewarmScheduler({ run: runBuiltinPrewarm });
+
+// info 安排空闲预热（配置/运行时就绪后由生命周期调用，不阻塞启动）
+export function scheduleBuiltinPrewarm(delayMs?: number): void {
+  prewarmScheduler.schedule(delayMs);
+}
+
+// info 取消空闲预热（关闭或配置变更时调用）
+export function cancelBuiltinPrewarm(): void {
+  prewarmScheduler.cancel();
+}
 
 // info 安装工具列表变更监听（一次即可，拉取式 reconcile）
 function installToolListListener(): void {
@@ -169,10 +241,12 @@ export async function ensureBuiltinServerToolsReady(
 
 // info 连接所有已启用的内置 server（autoStart 或用户显式启用）
 // info 有界等待：窗口内完成的立即可用，窗口外继续后台完成，不阻塞调用方
+// info wait=false 时仅派发后台连接并立即返回，供首轮工具列表避免等待窗口
 // info 显式返回 ready/failed/timedOut：超时不再静默缺工具，调用方可据此提示
 export async function ensureEnabledBuiltinServers(options?: {
   windowMs?: number;
   force?: boolean;
+  wait?: boolean;
 }): Promise<BuiltinServersEnsureSummary> {
   initMcpBuiltinLazyService();
   const summary: BuiltinServersEnsureSummary = {
@@ -181,15 +255,35 @@ export async function ensureEnabledBuiltinServers(options?: {
     failed: [],
     timedOut: [],
   };
-  const servers = await McpServerStore.getAll();
-  const targets = servers.filter(
-    (server: McpServerConfig) =>
-      Boolean(server.isBuiltin && server.builtinId) &&
-      server.isActive !== false &&
-      isBuiltinServerEnabled(server.builtinId, server.autoStart),
-  );
+  const targets = await listEnabledBuiltinServers();
   summary.total = targets.length;
+  // info 按活跃集合收敛快照，配置移除的 server 立即不再暴露
+  reconcileBuiltinToolCatalog(targets.map((server) => server.id));
   if (targets.length === 0) {
+    return summary;
+  }
+  // info 首轮列表不等待连接：已就绪记账，未就绪只派发并立即返回
+  if (options?.wait === false) {
+    for (const server of targets) {
+      const state = coordinator.getState(server.id);
+      if (state.state === 'ready') {
+        summary.ready.push(server.id);
+        continue;
+      }
+      if (state.state === 'failed') {
+        summary.failed.push(server.id);
+        continue;
+      }
+      void ensureBuiltinServerReady(server.id, { force: options?.force }).catch(
+        () => undefined,
+      );
+      summary.timedOut.push(server.id);
+    }
+    if (summary.timedOut.length > 0) {
+      aiLogger.info(
+        `[MCPBuiltinLazy] 首轮工具列表不等待内置连接：${summary.timedOut.join(', ')}（后台继续就绪）`,
+      );
+    }
     return summary;
   }
   const windowMs =
@@ -289,9 +383,10 @@ export function markBuiltinServerReady(
     managedBuiltinIds.add(builtinId as BuiltinId);
   }
   coordinator.markReady(serverId, toolCount);
+  recordBuiltinToolSnapshot(serverId, McpClientRuntime.getTools(serverId));
 }
 
-// info 外部连接失败时同步状态
+// info 外部连接失败时同步状态并失效工具快照
 export function markBuiltinServerFailed(
   serverId: string,
   error: string,
@@ -300,6 +395,7 @@ export function markBuiltinServerFailed(
   if (builtinId) {
     managedBuiltinIds.add(builtinId as BuiltinId);
   }
+  invalidateBuiltinToolCatalog(serverId);
   coordinator.markFailed(serverId, error);
 }
 
@@ -313,8 +409,10 @@ export function resetBuiltinLazyState(serverId?: string): void {
   coordinator.reset(serverId);
 }
 
-// info 关闭按需连接服务：断开内置连接并释放已创建的注册表实例
+// info 关闭按需连接服务：取消空闲预热、断开内置连接并释放已创建的注册表实例
 export async function shutdownBuiltinLazyService(): Promise<void> {
+  // info 先取消定时器与执行中的预热，避免关闭后继续连接
+  cancelBuiltinPrewarm();
   for (const [serverId, info] of Object.entries(coordinator.getAllStates())) {
     if (info.state === 'idle') {
       continue;
@@ -338,4 +436,6 @@ export async function shutdownBuiltinLazyService(): Promise<void> {
 
   managedBuiltinIds.clear();
   coordinator.reset();
+  // info 释放首轮工具快照，避免关闭后残留
+  clearBuiltinToolCatalog();
 }
