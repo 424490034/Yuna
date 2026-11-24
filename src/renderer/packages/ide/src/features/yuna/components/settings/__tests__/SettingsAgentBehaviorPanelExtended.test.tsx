@@ -3,7 +3,7 @@
  * 覆盖：三组设置项渲染 / 受控变更回调载荷 / 缺省值（0=不限、关、关）。
  * 受限目录编辑器（AA4）见 SettingsRestrictedFoldersCard.test.tsx。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { I18nProvider } from '../../../i18n';
@@ -22,13 +22,16 @@ function ControlledHost({ initial }: { initial: AgentCustomization }) {
 	);
 }
 
-/** 渲染受控宿主（包 i18n Provider） */
-function renderHost(initial?: Partial<AgentCustomization>) {
-	return render(
+/** 渲染受控宿主并等待运行时统计初始加载收敛 */
+async function renderHost(initial?: Partial<AgentCustomization>) {
+	const view = render(
 		<I18nProvider>
 			<ControlledHost initial={{ ...defaultAgentCustomization(), ...initial }} />
 		</I18nProvider>,
 	);
+	// info worker/账户池统计在挂载后异步回填，空 act 冲刷微任务避免 act 警告
+	await act(async () => {});
+	return view;
 }
 
 /** 断言某个开关当前状态 */
@@ -37,8 +40,8 @@ function expectSwitch(name: RegExp, checked: boolean): void {
 }
 
 describe('X5 成本预算设置卡', () => {
-	it('渲染会话预算与单日预算两数字输入', () => {
-		renderHost();
+	it('渲染会话预算与单日预算两数字输入', async () => {
+		await renderHost();
 		expect(
 			screen.getByLabelText(new RegExp('会话预算（美元）')),
 		).toBeInTheDocument();
@@ -47,8 +50,8 @@ describe('X5 成本预算设置卡', () => {
 		).toBeInTheDocument();
 	});
 
-	it('缺省两档为 0（不限）', () => {
-		renderHost();
+	it('缺省两档为 0（不限）', async () => {
+		await renderHost();
 		expect(
 			(screen.getByLabelText(new RegExp('会话预算（美元）')) as HTMLInputElement).value,
 		).toBe('0');
@@ -57,15 +60,15 @@ describe('X5 成本预算设置卡', () => {
 		).toBe('0');
 	});
 
-	it('修改会话预算回调携带 costGate 分区补丁', () => {
-		renderHost();
+	it('修改会话预算回调携带 costGate 分区补丁', async () => {
+		await renderHost();
 		const input = screen.getByLabelText(new RegExp('会话预算（美元）')) as HTMLInputElement;
 		fireEvent.change(input, { target: { value: '5' } });
 		expect(input.value).toBe('5');
 	});
 
-	it('负数输入被钳制回 0（不限）', () => {
-		renderHost();
+	it('负数输入被钳制回 0（不限）', async () => {
+		await renderHost();
 		const input = screen.getByLabelText(new RegExp('单日预算（美元）')) as HTMLInputElement;
 		fireEvent.change(input, { target: { value: '-3' } });
 		expect(input.value).toBe('0');
@@ -73,23 +76,23 @@ describe('X5 成本预算设置卡', () => {
 });
 
 describe('AB7 blob 外置设置卡', () => {
-	it('渲染外置开关与 TTL 输入，缺省关闭', () => {
-		renderHost();
+	it('渲染外置开关与 TTL 输入，缺省关闭', async () => {
+		await renderHost();
 		expectSwitch(new RegExp('附件外置存储'), false);
 		// info 关闭态 TTL 输入不渲染（仅开启后展示配置项）
 		expect(screen.queryByLabelText(new RegExp('引用保留窗口（小时）'))).not.toBeInTheDocument();
 	});
 
-	it('开启开关后展示 TTL 输入（缺省 168 小时）', () => {
-		renderHost();
+	it('开启开关后展示 TTL 输入（缺省 168 小时）', async () => {
+		await renderHost();
 		fireEvent.click(screen.getByRole('switch', { name: new RegExp('附件外置存储') }));
 		expectSwitch(new RegExp('附件外置存储'), true);
 		const ttl = screen.getByLabelText(new RegExp('引用保留窗口（小时）')) as HTMLInputElement;
 		expect(ttl.value).toBe('168');
 	});
 
-	it('TTL 非法输入回退缺省 168', () => {
-		renderHost({ blob: { enabled: true, ttlHours: 48 } });
+	it('TTL 非法输入回退缺省 168', async () => {
+		await renderHost({ blob: { enabled: true, ttlHours: 48 } });
 		const ttl = screen.getByLabelText(new RegExp('引用保留窗口（小时）')) as HTMLInputElement;
 		fireEvent.change(ttl, { target: { value: '-1' } });
 		expect(ttl.value).toBe('168');
@@ -97,26 +100,26 @@ describe('AB7 blob 外置设置卡', () => {
 });
 
 describe('行为档位迁移', () => {
-	it('执行与安全页不再渲染行为档位卡', () => {
-		renderHost();
+	it('执行与安全页不再渲染行为档位卡', async () => {
+		await renderHost();
 		expect(screen.queryByText('行为档位')).not.toBeInTheDocument();
 	});
 });
 
 describe('AF5 稳定知识块设置卡', () => {
-	it('渲染启用开关，缺省关闭', () => {
-		renderHost();
+	it('渲染启用开关，缺省关闭', async () => {
+		await renderHost();
 		expectSwitch(new RegExp('稳定知识块'), false);
 	});
 
-	it('开启开关后回调携带 stableKnowledge=true', () => {
-		renderHost();
+	it('开启开关后回调携带 stableKnowledge=true', async () => {
+		await renderHost();
 		fireEvent.click(screen.getByRole('switch', { name: new RegExp('稳定知识块') }));
 		expectSwitch(new RegExp('稳定知识块'), true);
 	});
 
-	it('已开启时再次点击回调关闭', () => {
-		renderHost({ stableKnowledge: true });
+	it('已开启时再次点击回调关闭', async () => {
+		await renderHost({ stableKnowledge: true });
 		expectSwitch(new RegExp('稳定知识块'), true);
 		fireEvent.click(screen.getByRole('switch', { name: new RegExp('稳定知识块') }));
 		expectSwitch(new RegExp('稳定知识块'), false);

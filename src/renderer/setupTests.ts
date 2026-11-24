@@ -4,6 +4,7 @@
 // learn more: https://github.com/testing-library/jest-dom
 import '@testing-library/jest-dom';
 import { mockMatchMedia } from './src/tests/matchMedia.mock';
+import { closeTestMessageChannels } from '../../tests/support/jestCleanup';
 
 /* axios-hooks mock（仅 jsdom 环境有意义，但 jest.mock 注册本身不报错） */
 jest.mock('axios-hooks', () => ({
@@ -32,4 +33,9 @@ beforeEach(() => {
   if (typeof window !== 'undefined') {
     mockMatchMedia();
   }
+});
+
+/* 每个测试文件结束后关闭 polyfill 消息通道，避免 react-dom/server 模块级通道悬挂 */
+afterAll(() => {
+  closeTestMessageChannels();
 });

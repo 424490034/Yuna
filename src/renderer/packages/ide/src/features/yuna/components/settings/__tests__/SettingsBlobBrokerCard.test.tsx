@@ -3,7 +3,7 @@
  *
  * 统计 RPC 用 mock 替换，避免组件测试发起真实网络请求。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import {
@@ -36,28 +36,30 @@ jest.mock('../../../apis/blobBroker', () => ({
 	useBlobBrokerRpc: () => [{}, mockFetchRpc],
 }));
 
-/** 渲染卡片 */
-function renderCard(value: AgentCustomization) {
+/** 渲染卡片并等待统计初始加载收敛 */
+async function renderCard(value: AgentCustomization) {
 	const onChange = jest.fn();
 	render(
 		<I18nProvider>
 			<SettingsBlobBrokerCard value={value} onChange={onChange} />
 		</I18nProvider>,
 	);
+	// info 统计 RPC 在挂载后异步回填，空 act 冲刷微任务避免 act 警告
+	await act(async () => {});
 	return { onChange };
 }
 
 describe('SettingsBlobBrokerCard', () => {
-	it('缺省关闭时只渲染开关', () => {
-		renderCard(defaultAgentCustomization());
+	it('缺省关闭时只渲染开关', async () => {
+		await renderCard(defaultAgentCustomization());
 		expect(screen.getByTestId('settings-blob-broker-card')).toBeInTheDocument();
 		expect(
 			screen.queryByLabelText(/上传器优先级/),
 		).not.toBeInTheDocument();
 	});
 
-	it('点击开关回调携带 blobBroker.enabled=true', () => {
-		const { onChange } = renderCard(defaultAgentCustomization());
+	it('点击开关回调携带 blobBroker.enabled=true', async () => {
+		const { onChange } = await renderCard(defaultAgentCustomization());
 		fireEvent.click(screen.getByRole('switch', { name: '启用图像外链托管' }));
 		expect(onChange).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -66,8 +68,8 @@ describe('SettingsBlobBrokerCard', () => {
 		);
 	});
 
-	it('已保存自托管令牌只显示占位，不回显明文/密文', () => {
-		renderCard({
+	it('已保存自托管令牌只显示占位，不回显明文/密文', async () => {
+		await renderCard({
 			...defaultAgentCustomization(),
 			blobBroker: {
 				enabled: true,
@@ -85,7 +87,7 @@ describe('SettingsBlobBrokerCard', () => {
 	});
 
 	it('开启后渲染优先级、provider 文件、自托管、缓存与统计字段', async () => {
-		renderCard({
+		await renderCard({
 			...defaultAgentCustomization(),
 			blobBroker: { enabled: true },
 		});

@@ -14,11 +14,14 @@ const { MessageChannel, MessagePort, MessageEvent } = require('node:worker_threa
 
 /* 仅为未定义时设置，避免覆盖 jsdom 原生实现 */
 if (typeof globalThis.MessageChannel === 'undefined') {
+  /* 记录 polyfill 创建的通道，供测试收尾显式关闭 */
+  const trackedMessageChannels = [];
   // worker_threads 的 MessagePort 会持有事件循环（react-dom/server 模块初始化即建 channel），
   // 不 unref 会让 jest worker 挂起直到强退；unref 后仅保留 API 兼容，不影响消息收发语义
   class UnrefedMessageChannel extends MessageChannel {
     constructor() {
       super();
+      trackedMessageChannels.push(this);
       if (typeof this.port1.unref === 'function') {
         this.port1.unref();
         this.port2.unref();
@@ -28,6 +31,22 @@ if (typeof globalThis.MessageChannel === 'undefined') {
   globalThis.MessageChannel = UnrefedMessageChannel;
   globalThis.MessagePort = MessagePort;
   globalThis.MessageEvent = MessageEvent;
+  // 关闭全部测试通道：仅在测试收尾调用，避免 react-dom/server 模块级通道残留
+  globalThis.__yunaCloseTestMessageChannels = () => {
+    while (trackedMessageChannels.length > 0) {
+      const channel = trackedMessageChannels.pop();
+      try {
+        channel.port1.close();
+      } catch {
+        /* 已关闭通道忽略 */
+      }
+      try {
+        channel.port2.close();
+      } catch {
+        /* 已关闭通道忽略 */
+      }
+    }
+  };
 }
 if (typeof globalThis.TransformStream === 'undefined') {
   globalThis.TransformStream = TransformStream;

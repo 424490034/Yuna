@@ -1,7 +1,7 @@
 /**
  * ask 表单对话框测试：选项、其他输入、校验、备注与取消。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 jest.mock('../../../apis/voice', () => ({
@@ -35,7 +35,7 @@ function renderDialog(html: string, onSubmit = jest.fn().mockResolvedValue(undef
 }
 
 describe('AskFormDialog', () => {
-	it('渲染上下文与字段，并提交表单数据', () => {
+	it('渲染上下文与字段，并提交表单数据', async () => {
 		const onSubmit = renderDialog(`
 			<form>
 				<p>选择数据库</p>
@@ -53,7 +53,10 @@ describe('AskFormDialog', () => {
 		fireEvent.click(screen.getAllByRole('checkbox')[0] as HTMLElement);
 		const noteBox = screen.getAllByRole('textbox').find((node) => node.tagName === 'TEXTAREA');
 		fireEvent.change(noteBox as HTMLTextAreaElement, { target: { value: '说明' } });
-		fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		// info 提交流程异步复位 submitting，需在 act 内等待微任务收敛
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({
 			data: { db: 'sqlite', conn: 5, flags: ['a'], note: '说明' },
 		});
@@ -70,7 +73,7 @@ describe('AskFormDialog', () => {
 		expect(screen.getByText('Required')).toBeInTheDocument();
 	});
 
-	it('“其他”自由输入覆盖单选取值', () => {
+	it('“其他”自由输入覆盖单选取值', async () => {
 		const onSubmit = renderDialog(`
 			<form>
 				<p>选择</p>
@@ -82,11 +85,13 @@ describe('AskFormDialog', () => {
 		fireEvent.change(screen.getByPlaceholderText('请输入自定义答案'), {
 			target: { value: '自定义' },
 		});
-		fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({ data: { pick: '自定义' } });
 	});
 
-	it('选项备注随提交回传', () => {
+	it('选项备注随提交回传', async () => {
 		const onSubmit = renderDialog(`
 			<form>
 				<p>选择</p>
@@ -99,7 +104,9 @@ describe('AskFormDialog', () => {
 		fireEvent.change(screen.getByPlaceholderText('为该选项补充说明（可选）'), {
 			target: { value: '补充' },
 		});
-		fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({
 			data: { pick: 'a' },
 			optionNotes: [
@@ -108,26 +115,30 @@ describe('AskFormDialog', () => {
 		});
 	});
 
-	it('下拉字段提交选中值', () => {
+	it('下拉字段提交选中值', async () => {
 		const onSubmit = renderDialog(`
 			<form>
 				<label>环境 <select name="env"><option value="dev">开发</option><option value="prod" selected>生产</option></select></label>
 			</form>
 		`);
 		fireEvent.change(screen.getByRole('combobox'), { target: { value: 'prod' } });
-		fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({ data: { env: 'prod' } });
 	});
 
-	it('取消回传取消标记', () => {
+	it('取消回传取消标记', async () => {
 		const onSubmit = renderDialog(
 			'<form><label><input name="x"></label></form>',
 		);
-		fireEvent.click(screen.getByRole('button', { name: '取消' }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '取消' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({ data: {}, aborted: true });
 	});
 
-	it('下拉选择题默认可选“其他”并手动输入', () => {
+	it('下拉选择题默认可选“其他”并手动输入', async () => {
 		const onSubmit = renderDialog(
 			'<form><label>环境 <select name="env"><option>开发</option><option>生产</option></select></label></form>',
 		);
@@ -138,7 +149,9 @@ describe('AskFormDialog', () => {
 		fireEvent.change(screen.getByPlaceholderText('请输入自定义答案'), {
 			target: { value: '自定义环境' },
 		});
-		fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: '提交' }));
+		});
 		expect(onSubmit).toHaveBeenCalledWith({ data: { env: '自定义环境' } });
 	});
 });

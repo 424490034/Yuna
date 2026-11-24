@@ -3,7 +3,7 @@
  * interruptedReason 存在时四类门卡片展示「已中断」提示并禁用操作按钮；
  * 无 interruptedReason 时按钮保持可用。
  */
-import { render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 jest.mock('../../../apis/voice', () => ({
 	useSpeakVoice: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
@@ -68,7 +68,7 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(container.querySelector('.ref-tool-approval-inline-notice')).toBeNull();
 	});
 
-	it('提供 allowAlways 文案与回调时渲染「始终允许」按钮并可点击', () => {
+	it('提供 allowAlways 文案与回调时渲染「始终允许」按钮并可点击', async () => {
 		const onAllowAlways = jest.fn();
 		const { container } = render(
 			<I18nProvider>
@@ -84,7 +84,10 @@ describe('ToolApprovalInlineCard interrupted', () => {
 		expect(btn).not.toBeNull();
 		expect(btn?.textContent).toBe('始终允许');
 		expect(btn?.disabled).toBe(false);
-		btn?.click();
+		// info 点击经异步回写门闩复位，需在 act 内等待微任务收敛
+		await act(async () => {
+			fireEvent.click(btn as HTMLButtonElement);
+		});
 		expect(onAllowAlways).toHaveBeenCalledTimes(1);
 	});
 
