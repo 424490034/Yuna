@@ -41,28 +41,33 @@ export function runTranscriptIndexMaintenance(
   options: { compact: boolean; rebuildFts?: boolean },
 ): TranscriptIndexMaintenanceResult {
   let check = handle.quickCheck();
+  // info 本轮是否已完成 FTS 重建：多个修复信号只触发一次全量重建，缩短持锁时间
+  let ftsRebuilt = false;
   if (check !== 'ok' && isFtsQuickCheckIssue(check) && handle.rebuildFtsSafe()) {
     // FTS 倒排损坏：定点重建后复查，避免隔离整个索引
     aiLogger.warn(`[session-index] FTS 完整性异常已定点重建: ${check}`);
+    ftsRebuilt = true;
     check = handle.quickCheck();
   }
   if (check !== 'ok') {
     throw corruptionError(`quick_check ${check}`);
   }
   const orphanMessages = handle.deleteOrphanMessages();
-  let ftsRebuilt = false;
-  if (options.rebuildFts === true) {
+  if (!ftsRebuilt && options.rebuildFts === true) {
     // 显式修复按内容表完整重建 FTS，覆盖绕过触发器的历史不一致；LIKE 模式下尝试恢复 FTS
     ftsRebuilt = handle.rebuildFtsSafe();
-  } else if (handle.searchMode === 'fts') {
-    try {
-      if (!handle.ftsCoverageMatches()) {
-        throw new Error('FTS 收录条数与内容表不一致');
+  } else if (!ftsRebuilt && handle.searchMode === 'fts') {
+    // info 覆盖条数不一致直接合并为一次重建；一致时只做完整性校验，异常再重建
+    let needRebuild = !handle.ftsCoverageMatches();
+    if (!needRebuild) {
+      try {
+        handle.verifyFts();
+      } catch (error) {
+        aiLogger.warn(`[session-index] FTS 校验失败，重建索引: ${String(error)}`);
+        needRebuild = true;
       }
-      handle.verifyFts();
-    } catch (error) {
-      // FTS 影子表与内容表不一致时按内容表重建；重建失败已在句柄内降级
-      aiLogger.warn(`[session-index] FTS 校验失败，重建索引: ${String(error)}`);
+    }
+    if (needRebuild) {
       ftsRebuilt = handle.rebuildFtsSafe();
     }
   }

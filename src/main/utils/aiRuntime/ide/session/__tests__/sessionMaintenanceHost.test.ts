@@ -7,6 +7,7 @@ import * as path from 'node:path';
 
 import { encodeHeaderLine } from '../sessionJsonlCore';
 import { runSessionMaintenance, scanSessionStore } from '../sessionMaintenanceHost';
+import { createSessionMaintenanceQueue } from '../sessionMaintenanceQueue';
 
 jest.mock('../../../../logger', () => ({
   aiLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -171,5 +172,36 @@ describe('会话维护', () => {
     } finally {
       await fs.rm(empty, { recursive: true, force: true });
     }
+  });
+
+  it('注入串行队列时仍按会话完成全部清理', async () => {
+    const queue = createSessionMaintenanceQueue({ concurrency: 1 });
+    const result = await runSessionMaintenance({
+      root,
+      now,
+      maxSizeBytes: 100,
+      maxAgeMs: 60_000,
+      queue,
+    });
+    expect(result.removed).toEqual(['old-large']);
+    expect(result.errors).toEqual([]);
+    expect(result.cancelled).toBe(false);
+    queue.dispose();
+  });
+
+  it('取消信号中止后台维护并保留会话文件', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await runSessionMaintenance({
+      root,
+      now,
+      maxSizeBytes: 100,
+      maxAgeMs: 60_000,
+      signal: controller.signal,
+    });
+    expect(result.removed).toEqual([]);
+    expect(result.cancelled).toBe(true);
+    const remaining = await fs.readdir(path.join(root, 'ws'));
+    expect(remaining.sort()).toEqual(['new-small.jsonl', 'old-large.jsonl']);
   });
 });
