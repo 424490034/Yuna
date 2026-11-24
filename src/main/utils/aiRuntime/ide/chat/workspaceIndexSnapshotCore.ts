@@ -1,0 +1,393 @@
+/**
+ * workspaceIndexSnapshotCore — 工作区文件索引快照序列化与校验纯核心（无 IO）。
+ *
+ * 快照只记录工作区相对路径、类型与 mtime/size：不落绝对路径；
+ * 根路径与遍历选项以哈希形式参与命名和校验，避免敏感绝对路径进入可持久化数据。
+ * 解析失败、版本不符、指纹不符一律返回 null，由调用方按损坏做安全重建。
+ */
+
+import { createHash } from 'node:crypto';
+
+import type { CollectedEntry } from './workspaceWalkCore';
+
+/** 快照结构版本（不兼容变更时递增，旧文件按损坏安全重建） */
+export const SNAPSHOT_SCHEMA_VERSION = 1;
+
+/** 快照可用于 warm 加载的最大年龄（毫秒；超龄视为陈旧，安全重建） */
+export const DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/** 快照条目上限（防超大仓库把索引文件写成无界数据） */
+export const MAX_SNAPSHOT_ENTRIES = 80_000;
+
+/** 快照文件字节上限（序列化后超限则不落盘） */
+export const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+
+/** 未来时间容忍度（毫秒；明显晚于当前时间视为时钟异常，按不匹配处理） */
+const FUTURE_TOLERANCE_MS = 60_000;
+
+/** 单条快照条目（相对路径 + 类型 + 可选 mtime/size） */
+export interface SnapshotEntry {
+  /** 工作区相对路径（正斜杠分隔，禁止绝对路径/回退段） */
+  rel: string;
+  /** 条目类型 */
+  type: 'file' | 'dir';
+  /** 文件 mtime（毫秒；仅文件且 detail=full 时有值） */
+  mtimeMs?: number;
+  /** 文件字节大小（仅文件且 detail=full 时有值） */
+  size?: number;
+}
+
+/** 快照参与哈希的遍历选项子集（剔除回调等不可序列化字段） */
+export interface SnapshotWalkOptionsLike {
+  /** 是否纳入点开头目录 */
+  includeDotDirs: boolean;
+  /** 忽略目录集 */
+  ignoreDirs: readonly string[];
+  /** 文件枚举上限 */
+  maxFiles: number;
+  /** 符号链接跟随策略 */
+  followLinks: 'never' | 'roots' | 'always';
+  /** 采集细节 */
+  detail: 'minimal' | 'full';
+  /** 目录内访问顺序 */
+  order: 'unordered' | 'path';
+  /** .gitignore 级联指纹 */
+  gitignoreSignature?: string;
+}
+
+/** 遍历选项归一签名（忽略集排序、缺省指纹归一） */
+export interface SnapshotOptionsSignature {
+  /** 是否纳入点开头目录 */
+  includeDotDirs: boolean;
+  /** 排序去重后的忽略目录名 */
+  ignoreDirs: string[];
+  /** 文件枚举上限 */
+  maxFiles: number;
+  /** 符号链接跟随策略 */
+  followLinks: 'never' | 'roots' | 'always';
+  /** 采集细节 */
+  detail: 'minimal' | 'full';
+  /** 目录内访问顺序 */
+  order: 'unordered' | 'path';
+  /** .gitignore 级联指纹（缺省空串） */
+  gitignoreSignature: string;
+}
+
+/** 持久化快照结构 */
+export interface WorkspaceIndexSnapshot {
+  /** 结构版本 */
+  schemaVersion: number;
+  /** 根路径哈希（不落明文绝对路径） */
+  rootHash: string;
+  /** 遍历选项哈希 */
+  optionsHash: string;
+  /** 保存时根目录 mtime（毫秒；校验目录级变更） */
+  rootMtimeMs: number;
+  /** 保存时间戳（毫秒） */
+  savedAt: number;
+  /** 是否因文件上限被截断 */
+  truncated: boolean;
+  /** 内容指纹（根/选项/逐条 rel+type+mtime+size 派生） */
+  fingerprint: string;
+  /** 条目列表（仅相对路径） */
+  entries: SnapshotEntry[];
+}
+
+/** warm 校验结论 */
+export type SnapshotWarmVerdict = 'warm' | 'stale' | 'mismatch';
+
+/** 快照构建入参 */
+export interface BuildSnapshotInput {
+  /** 工作区根路径 */
+  root: string;
+  /** 遍历选项 */
+  options: SnapshotWalkOptionsLike;
+  /** 遍历条目 */
+  entries: readonly CollectedEntry[];
+  /** 根目录 mtime（毫秒） */
+  rootMtimeMs: number;
+  /** 是否因文件上限截断 */
+  truncated: boolean;
+  /** 当前时间（测试可注入） */
+  now?: number;
+}
+
+/** warm 校验入参 */
+export interface EvaluateWarmInput {
+  /** 待校验快照 */
+  snapshot: WorkspaceIndexSnapshot;
+  /** 期望根哈希 */
+  rootHash: string;
+  /** 期望选项哈希 */
+  optionsHash: string;
+  /** 当前根目录 mtime（毫秒） */
+  rootMtimeMs: number;
+  /** 当前时间（毫秒） */
+  now: number;
+  /** 最大可接受年龄（毫秒；缺省用默认值） */
+  maxAgeMs?: number;
+}
+
+/** 规范化根路径（正斜杠 + 去尾斜杠） */
+export function normalizeSnapshotRoot(root: string): string {
+  return root.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+/** 文本哈希（sha256 十六进制） */
+function hashText(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/** 计算根路径哈希（明文绝对路径不进入快照与文件名） */
+export function computeSnapshotRootHash(root: string): string {
+  return hashText(normalizeSnapshotRoot(root));
+}
+
+/** 归一遍历选项签名（忽略集排序，去空项） */
+export function buildSnapshotOptionsSignature(options: SnapshotWalkOptionsLike): SnapshotOptionsSignature {
+  return {
+    includeDotDirs: options.includeDotDirs,
+    ignoreDirs: options.ignoreDirs
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .sort(),
+    maxFiles: options.maxFiles,
+    followLinks: options.followLinks,
+    detail: options.detail,
+    order: options.order,
+    gitignoreSignature: options.gitignoreSignature ?? '',
+  };
+}
+
+/** 计算遍历选项哈希 */
+export function computeSnapshotOptionsHash(signature: SnapshotOptionsSignature): string {
+  return hashText(
+    [
+      String(signature.includeDotDirs),
+      String(signature.maxFiles),
+      signature.followLinks,
+      signature.detail,
+      signature.order,
+      signature.ignoreDirs.join('\u0000'),
+      signature.gitignoreSignature,
+    ].join('\u0001'),
+  );
+}
+
+/** 计算内容指纹（逐条覆盖 rel/type/mtime/size，防手工篡改与写坏） */
+export function computeSnapshotFingerprint(input: {
+  /** 根哈希 */
+  rootHash: string;
+  /** 选项哈希 */
+  optionsHash: string;
+  /** 条目列表 */
+  entries: readonly SnapshotEntry[];
+}): string {
+  const hash = createHash('sha256');
+  hash.update(input.rootHash);
+  hash.update('\u0003');
+  hash.update(input.optionsHash);
+  for (const entry of input.entries) {
+    hash.update('\u0001');
+    hash.update(entry.rel);
+    hash.update('\u0002');
+    hash.update(entry.type);
+    hash.update('\u0002');
+    hash.update(String(entry.mtimeMs ?? 0));
+    hash.update('\u0002');
+    hash.update(String(entry.size ?? 0));
+  }
+  return hash.digest('hex');
+}
+
+/** 遍历条目转快照条目（目录不带 mtime/size） */
+function toSnapshotEntry(entry: CollectedEntry): SnapshotEntry {
+  const record: SnapshotEntry = { rel: entry.rel, type: entry.type };
+  if (entry.type === 'file') {
+    if (entry.mtimeMs !== undefined) {
+      record.mtimeMs = entry.mtimeMs;
+    }
+    if (entry.size !== undefined) {
+      record.size = entry.size;
+    }
+  }
+  return record;
+}
+
+/** 构建快照（条目超上限时截断并标记 truncated） */
+export function buildWorkspaceIndexSnapshot(input: BuildSnapshotInput): WorkspaceIndexSnapshot {
+  const limited =
+    input.entries.length > MAX_SNAPSHOT_ENTRIES ? input.entries.slice(0, MAX_SNAPSHOT_ENTRIES) : input.entries;
+  const entries = limited.map(toSnapshotEntry);
+  const rootHash = computeSnapshotRootHash(input.root);
+  const optionsHash = computeSnapshotOptionsHash(buildSnapshotOptionsSignature(input.options));
+  return {
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    rootHash,
+    optionsHash,
+    rootMtimeMs: input.rootMtimeMs,
+    savedAt: input.now ?? Date.now(),
+    truncated: input.truncated || limited.length !== input.entries.length,
+    fingerprint: computeSnapshotFingerprint({ rootHash, optionsHash, entries }),
+    entries,
+  };
+}
+
+/** 序列化快照（紧凑数组形式，控制文件体积） */
+export function serializeWorkspaceIndexSnapshot(snapshot: WorkspaceIndexSnapshot): string {
+  return JSON.stringify({
+    v: snapshot.schemaVersion,
+    rh: snapshot.rootHash,
+    oh: snapshot.optionsHash,
+    rm: snapshot.rootMtimeMs,
+    at: snapshot.savedAt,
+    tr: snapshot.truncated,
+    fp: snapshot.fingerprint,
+    e: snapshot.entries.map((entry) => [
+      entry.rel,
+      entry.type === 'file' ? 0 : 1,
+      entry.mtimeMs ?? 0,
+      entry.size ?? 0,
+    ]),
+  });
+}
+
+/** 读取 unknown 为普通对象 */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+/** 校验哈希字段（十六进制定长范围） */
+function asHash(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^[a-f0-9]{16,128}$/i.test(value)) {
+    return null;
+  }
+  return value.toLowerCase();
+}
+
+/** 校验非负有限数字 */
+function asNonNegativeNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return value;
+}
+
+/** 判定安全相对路径（拒绝绝对路径、盘符、回退段与空段） */
+function isSafeRelativePath(rel: string): boolean {
+  if (rel.length === 0 || rel.length > 4096) {
+    return false;
+  }
+  if (rel.startsWith('/') || rel.includes('\\') || rel.includes('\u0000')) {
+    return false;
+  }
+  if (/^[A-Za-z]:/.test(rel)) {
+    return false;
+  }
+  return rel.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+/** 解析单条快照条目（任何非法字段返回 null） */
+function parseSnapshotEntry(raw: unknown): SnapshotEntry | null {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > 4) {
+    return null;
+  }
+  const rel = raw[0];
+  if (typeof rel !== 'string' || !isSafeRelativePath(rel)) {
+    return null;
+  }
+  const typeCode = raw[1];
+  if (typeCode !== 0 && typeCode !== 1) {
+    return null;
+  }
+  const mtimeMs = raw.length > 2 ? asNonNegativeNumber(raw[2]) : 0;
+  const size = raw.length > 3 ? asNonNegativeNumber(raw[3]) : 0;
+  if (mtimeMs === null || size === null) {
+    return null;
+  }
+  const entry: SnapshotEntry = { rel, type: typeCode === 0 ? 'file' : 'dir' };
+  if (mtimeMs > 0) {
+    entry.mtimeMs = mtimeMs;
+  }
+  if (size > 0) {
+    entry.size = size;
+  }
+  return entry;
+}
+
+/** 解析持久化快照（损坏/版本不符/指纹不符返回 null） */
+export function parseWorkspaceIndexSnapshot(raw: string): WorkspaceIndexSnapshot | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SNAPSHOT_BYTES) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const record = asRecord(parsed);
+  if (!record || record.v !== SNAPSHOT_SCHEMA_VERSION) {
+    return null;
+  }
+  const rootHash = asHash(record.rh);
+  const optionsHash = asHash(record.oh);
+  const rootMtimeMs = asNonNegativeNumber(record.rm);
+  const savedAt = asNonNegativeNumber(record.at);
+  const fingerprint = asHash(record.fp);
+  if (!rootHash || !optionsHash || rootMtimeMs === null || savedAt === null || !fingerprint) {
+    return null;
+  }
+  const rawEntries = record.e;
+  if (typeof record.tr !== 'boolean' || !Array.isArray(rawEntries) || rawEntries.length > MAX_SNAPSHOT_ENTRIES) {
+    return null;
+  }
+  const entries: SnapshotEntry[] = [];
+  const seen = new Set<string>();
+  for (const rawEntry of rawEntries) {
+    const entry = parseSnapshotEntry(rawEntry);
+    if (!entry || seen.has(entry.rel)) {
+      return null;
+    }
+    seen.add(entry.rel);
+    entries.push(entry);
+  }
+  const computed = computeSnapshotFingerprint({ rootHash, optionsHash, entries });
+  if (computed !== fingerprint) {
+    return null;
+  }
+  return {
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    rootHash,
+    optionsHash,
+    rootMtimeMs,
+    savedAt,
+    truncated: record.tr,
+    fingerprint,
+    entries,
+  };
+}
+
+/** 判断快照能否 warm 加载（不匹配/超龄分别返回原因，调用方清理后重建） */
+export function evaluateSnapshotForWarm(input: EvaluateWarmInput): SnapshotWarmVerdict {
+  if (input.snapshot.rootHash !== input.rootHash) {
+    return 'mismatch';
+  }
+  if (input.snapshot.optionsHash !== input.optionsHash) {
+    return 'mismatch';
+  }
+  if (Math.round(input.snapshot.rootMtimeMs) !== Math.round(input.rootMtimeMs)) {
+    return 'mismatch';
+  }
+  if (input.snapshot.savedAt - input.now > FUTURE_TOLERANCE_MS) {
+    return 'mismatch';
+  }
+  const maxAgeMs = input.maxAgeMs ?? DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS;
+  if (input.now - input.snapshot.savedAt > maxAgeMs) {
+    return 'stale';
+  }
+  return 'warm';
+}
