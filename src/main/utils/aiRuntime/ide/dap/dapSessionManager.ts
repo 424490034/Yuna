@@ -29,6 +29,10 @@ import {
   buildDapSessionSignature,
   type DapPoolEntry,
 } from './dapSessionPool';
+import {
+  DapReuseCapabilityRegistry,
+  type DapReuseProbeResult,
+} from './dapReuseCapability';
 
 /** 会话状态 */
 export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
@@ -295,6 +299,12 @@ interface ManagedSession {
   poolEntry?: DapPoolEntry<DapHostSession, DapPoolPayload>;
   /** 复用时预置的 launch 载荷 */
   launchPayload?: Record<string, unknown>;
+  /** 复用能力缓存键 */
+  reuseCacheKey?: string;
+  /** 命令版本令牌 */
+  reuseVersionToken?: string;
+  /** 能力探测是否允许复用 */
+  reuseSupported?: boolean;
 }
 
 /** 池化会话复用载荷 */
@@ -343,10 +353,37 @@ const EXIT_GRACE_MS = 300;
 const TERMINATED_FLUSH_MS = 50;
 
 /** 复用会话等待再次 initialized 的上限（毫秒，超时按已初始化继续） */
-const REUSE_INITIALIZED_WAIT_MS = 400;
+const REUSE_INITIALIZED_WAIT_MS = 200;
 
 /** 复用前等待上一轮断点队列落定的上限（毫秒，超时回退全量启动） */
-const REUSE_SETTLE_WAIT_MS = 800;
+const REUSE_SETTLE_WAIT_MS = 300;
+
+/** 复用会话断点重建上限（毫秒，超时回退全量启动） */
+const REUSE_BREAKPOINT_TIMEOUT_MS = 600;
+
+/**
+ * 限时执行复用步骤，超时抛错以触发全量回退。
+ * @param promise 待执行步骤
+ * @param timeoutMs 超时毫秒数
+ * @param message 超时错误信息
+ * @returns 步骤结果
+ */
+function withDapTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 /** 断点文件归一（斜杠统一，供跨平台比较） */
 function normalizeBreakpointFile(file: string): string {
@@ -417,6 +454,8 @@ export class DapSessionManager {
   private readonly changeListeners = new Set<DapSessionChangeListener>();
   /** 空闲会话复用池 */
   private readonly idlePool = new DapSessionPool<DapHostSession, DapPoolPayload>();
+  /** 复用能力注册表（声明 + 观测缓存） */
+  private readonly reuseCapabilities = new DapReuseCapabilityRegistry();
 
   /** 订阅会话状态变更（返回退订函数） */
   onChange(listener: DapSessionChangeListener): () => void {
@@ -585,20 +624,42 @@ export class DapSessionManager {
           ...(adapter.transport ? { transport: adapter.transport } : {}),
           launch: launchPayload,
         });
-    if (signature) {
+    const reuseCapability = signature
+      ? this.probeReuseCapability({
+          adapter,
+          commandPath,
+          custom: input.customAdapter !== undefined,
+        })
+      : undefined;
+    let reuseSupported = reuseCapability?.supported === true;
+    if (signature && reuseCapability && reuseSupported) {
       const pooled = this.idlePool.acquire(signature);
       if (pooled) {
         try {
-          return await this.reviveLaunch({
+          const revived = await this.reviveLaunch({
             entry: pooled,
             input,
             pendingBreakpoints,
             launchPayload,
             adapterId: adapter.id,
             programPath,
+            reuseCacheKey: reuseCapability.cacheKey,
+            reuseVersionToken: reuseCapability.versionToken,
           });
+          this.reuseCapabilities.record({
+            cacheKey: reuseCapability.cacheKey,
+            versionToken: reuseCapability.versionToken,
+            supported: true,
+          });
+          return revived;
         } catch {
-          // info 复用链路失败：丢弃池条目并回退到全量启动，保证调试功能可用
+          // info 复用失败：按版本记住不支持，丢弃池条目后回退全量启动
+          reuseSupported = false;
+          this.reuseCapabilities.record({
+            cacheKey: reuseCapability.cacheKey,
+            versionToken: reuseCapability.versionToken,
+            supported: false,
+          });
           this.idlePool.discard(pooled);
         }
       }
@@ -646,6 +707,11 @@ export class DapSessionManager {
     });
     managed.signature = signature;
     managed.reuseEligible = !input.parentThreadId;
+    managed.reuseSupported = reuseSupported;
+    if (reuseCapability) {
+      managed.reuseCacheKey = reuseCapability.cacheKey;
+      managed.reuseVersionToken = reuseCapability.versionToken;
+    }
     managed.launchPayload = launchPayload;
     this.sessions.set(input.threadId, managed);
     this.activeThreadId = input.threadId;
@@ -726,6 +792,25 @@ export class DapSessionManager {
     }
   }
 
+  /** 探测适配器是否支持同一连接多轮 launch */
+  private probeReuseCapability(input: {
+    /** 适配器定义 */
+    adapter: DapAdapterDefinition;
+    /** 解析后的命令路径 */
+    commandPath: string;
+    /** 是否调用方自定义适配器 */
+    custom: boolean;
+  }): DapReuseProbeResult {
+    return this.reuseCapabilities.probe({
+      adapterId: input.adapter.id,
+      commandPath: input.commandPath,
+      custom: input.custom,
+      ...(input.adapter.supportsConnectionReuse !== undefined
+        ? { declared: input.adapter.supportsConnectionReuse }
+        : {}),
+    });
+  }
+
   /** 等待上一轮断点队列落定（超时返回 false） */
   private awaitSettle(settle: Promise<void>): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
@@ -753,6 +838,10 @@ export class DapSessionManager {
     adapterId: string;
     /** 调试目标 */
     programPath: string;
+    /** 复用能力缓存键 */
+    reuseCacheKey: string;
+    /** 命令版本令牌 */
+    reuseVersionToken: string;
   }): Promise<DapSessionSummary> {
     const { entry, input, pendingBreakpoints, launchPayload, adapterId, programPath } = context;
     const host = entry.host;
@@ -783,6 +872,9 @@ export class DapSessionManager {
     });
     managed.signature = entry.signature;
     managed.reuseEligible = true;
+    managed.reuseSupported = true;
+    managed.reuseCacheKey = context.reuseCacheKey;
+    managed.reuseVersionToken = context.reuseVersionToken;
     managed.launchPayload = launchPayload;
     managed.poolEntry = entry;
     this.sessions.set(input.threadId, managed);
@@ -791,54 +883,18 @@ export class DapSessionManager {
     managed.disposeStateMachine = this.attachStateMachine(host, managed);
     this.notifyChange('sessionListChanged', managed);
     try {
-      const desired = mergeLaunchBreakpoints(input.breakpoints ?? [], pendingBreakpoints);
-      const desiredFiles = new Set(
-        desired.map((breakpoint) => path.resolve(input.cwd, breakpoint.file)),
+      // info 断点重建限时完成，超时回退全量启动，避免长时间卡在复用链路
+      await withDapTimeout(
+        this.rebuildReuseBreakpoints({
+          host,
+          managed,
+          input,
+          entry,
+          pendingBreakpoints,
+        }),
+        REUSE_BREAKPOINT_TIMEOUT_MS,
+        '复用调试会话断点重建超时',
       );
-      // info 上一轮存在但本轮不再需要的源断点必须显式清空，避免适配器残留
-      for (const file of entry.payload.sourceFiles) {
-        if (desiredFiles.has(file)) {
-          continue;
-        }
-        await host.request('setBreakpoints', {
-          source: { path: file, name: path.basename(file) },
-          breakpoints: [],
-        });
-      }
-      if (
-        entry.payload.functionBreakpoints.length > 0 &&
-        summary.capabilities.supportsFunctionBreakpoints === true
-      ) {
-        await host.request('setFunctionBreakpoints', { breakpoints: [] });
-      }
-      if (
-        entry.payload.instructionBreakpoints.length > 0 &&
-        summary.capabilities.supportsInstructionBreakpoints === true
-      ) {
-        await host.request('setInstructionBreakpoints', { breakpoints: [] });
-      }
-      if (
-        entry.payload.dataBreakpoints.length > 0 &&
-        summary.capabilities.supportsDataBreakpoints === true
-      ) {
-        await host.request('setDataBreakpoints', { breakpoints: [] });
-      }
-      await Promise.all(
-        desired.map((breakpoint) =>
-          this.setBreakpoint(
-            breakpoint.file,
-            breakpoint.line,
-            breakpoint.condition,
-            breakpoint.hitCondition,
-            input.threadId,
-          ),
-        ),
-      );
-      if (input.functionBreakpoints && input.functionBreakpoints.length > 0) {
-        await host.request('setFunctionBreakpoints', {
-          breakpoints: input.functionBreakpoints.map((name) => ({ name })),
-        });
-      }
       const initialStop = host.waitForEvent('stopped', 5000);
       // info 复用会话已初始化过：适配器若再次发送 initialized 则即时消费，超时按已初始化继续
       const initialized = host.waitForEvent('initialized', REUSE_INITIALIZED_WAIT_MS);
@@ -863,8 +919,73 @@ export class DapSessionManager {
       this.pendingBreakpoints.delete(input.threadId);
       return this.snapshot(managed);
     } catch (error) {
-      this.disposeThread(input.threadId);
+      // info 仅清理本次复用创建的会话，避免误伤同线程的新会话
+      this.disposeSessionIfMatches(input.threadId, managed);
       throw error;
+    }
+  }
+
+  /** 重建复用会话的断点（清空上一轮残留后按本轮期望重新下发） */
+  private async rebuildReuseBreakpoints(input: {
+    /** 宿主 */
+    host: DapHostSession;
+    /** 托管会话 */
+    managed: ManagedSession;
+    /** 启动输入 */
+    input: DapLaunchInput;
+    /** 池条目 */
+    entry: DapPoolEntry<DapHostSession, DapPoolPayload>;
+    /** 启动前待应用断点快照 */
+    pendingBreakpoints: DapBreakpointItem[];
+  }): Promise<void> {
+    const { host, managed, entry } = input;
+    const desired = mergeLaunchBreakpoints(input.input.breakpoints ?? [], input.pendingBreakpoints);
+    const desiredFiles = new Set(
+      desired.map((breakpoint) => path.resolve(input.input.cwd, breakpoint.file)),
+    );
+    // info 上一轮存在但本轮不再需要的源断点必须显式清空，避免适配器残留
+    for (const file of entry.payload.sourceFiles) {
+      if (desiredFiles.has(file)) {
+        continue;
+      }
+      await host.request('setBreakpoints', {
+        source: { path: file, name: path.basename(file) },
+        breakpoints: [],
+      });
+    }
+    if (
+      entry.payload.functionBreakpoints.length > 0 &&
+      managed.summary.capabilities.supportsFunctionBreakpoints === true
+    ) {
+      await host.request('setFunctionBreakpoints', { breakpoints: [] });
+    }
+    if (
+      entry.payload.instructionBreakpoints.length > 0 &&
+      managed.summary.capabilities.supportsInstructionBreakpoints === true
+    ) {
+      await host.request('setInstructionBreakpoints', { breakpoints: [] });
+    }
+    if (
+      entry.payload.dataBreakpoints.length > 0 &&
+      managed.summary.capabilities.supportsDataBreakpoints === true
+    ) {
+      await host.request('setDataBreakpoints', { breakpoints: [] });
+    }
+    await Promise.all(
+      desired.map((breakpoint) =>
+        this.setBreakpoint(
+          breakpoint.file,
+          breakpoint.line,
+          breakpoint.condition,
+          breakpoint.hitCondition,
+          input.input.threadId,
+        ),
+      ),
+    );
+    if (input.input.functionBreakpoints && input.input.functionBreakpoints.length > 0) {
+      await host.request('setFunctionBreakpoints', {
+        breakpoints: input.input.functionBreakpoints.map((name) => ({ name })),
+      });
     }
   }
 
@@ -1770,6 +1891,14 @@ export class DapSessionManager {
     this.refreshActiveThread(threadId);
   }
 
+  /** 仅当线程仍归该会话所有时清理，避免误伤同线程的新会话 */
+  private disposeSessionIfMatches(threadId: string, managed: ManagedSession): void {
+    if (this.sessions.get(threadId) !== managed) {
+      return;
+    }
+    this.disposeThread(threadId);
+  }
+
   /** 结束会话：可复用时入池，否则硬清理 */
   private retireThread(threadId: string): void {
     const managed = this.sessions.get(threadId);
@@ -1778,6 +1907,7 @@ export class DapSessionManager {
     }
     const canReuse =
       managed.reuseEligible === true &&
+      managed.reuseSupported === true &&
       managed.host.alive &&
       managed.signature !== undefined &&
       managed.launchPayload !== undefined;

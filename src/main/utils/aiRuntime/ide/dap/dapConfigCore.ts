@@ -115,6 +115,9 @@ function normalizeAdapter(name: string, raw: unknown): DapAdapterDefinition | nu
     attachDefaults: record(value.attachDefaults),
     acceptsDirectoryProgram: value.acceptsDirectoryProgram === true,
     ...(connectMode ? { transport: connectMode } : {}),
+    ...(typeof value.supportsConnectionReuse === 'boolean'
+      ? { supportsConnectionReuse: value.supportsConnectionReuse }
+      : {}),
   };
 }
 
