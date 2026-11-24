@@ -4,6 +4,7 @@ import type { EditorTab } from '../editor/EditorTabBar';
 import { useContentSearch, type ContentSearchFileGroup, type ContentSearchMatch, type FindScope } from '../../hooks/useContentSearch';
 import { useSearchHistory } from '../../hooks/useSearchHistory';
 import { buildTextReplacer, replaceOneMatch, type TextReplaceOptions } from '../../utils/contentReplaceUtils';
+import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
 import { byteOffsetToColumn } from '../../utils/searchMatchColumns';
 import { formatAllResultsForClipboard } from '../../utils/searchResultFormat';
 import {
@@ -252,6 +253,10 @@ export const SearchPanel = memo(function SearchPanel({
 	/** 查询输入框 ↑↓ 键循环历史（VS Code 语义：↑ 上一条，↓ 回到草稿） */
 	const handleQueryKeyDown = useCallback(
 		(e: React.KeyboardEvent<HTMLInputElement>) => {
+			// info 输入法组合期间 ↑↓ 用于移动候选词，不触发历史切换与焦点跳转
+			if (shouldIgnoreComposerKeyForIme(e)) {
+				return;
+			}
 			// info Ctrl+↓ 切到替换输入框；替换区收起时改为聚焦结果列表（输入框与结果列表之间循环）
 			if (e.ctrlKey && e.key === 'ArrowDown') {
 				e.preventDefault();

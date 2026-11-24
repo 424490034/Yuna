@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTypeIcon } from './fileTypeIcons';
 import { useExplorerQuickCommands } from './explorerQuickCommands';
+import { shouldIgnoreComposerKeyForIme } from '../../utils/composerImeGuard';
 import type { TFunction } from '../../i18n';
 
 type QuickMode = 'files' | 'commands' | 'symbol' | 'text' | 'goline';
@@ -154,6 +155,9 @@ type NavRow =
 
 const MAX_FILES = 80;
 
+/** 命令模式最多展示的命令行数（有界渲染，避免 10k 命令一次性铺满 DOM） */
+export const MAX_COMMAND_ROWS = 200;
+
 export type QuickOpenPaletteProps = {
 	open: boolean;
 	onClose: () => void;
@@ -248,34 +252,55 @@ export function QuickOpenPalette({
 	const recentFilePathsRef = useRef(recentFilePaths);
 	recentFilePathsRef.current = recentFilePaths;
 
-	/** 空查询时本地兜底：recent 优先 + 字典序（主进程返回为空时用） */
-	const localFallbackFiles = useMemo(() => {
-		const f = parsed.filter;
-		if (parsed.mode !== 'files') {
-			return [];
-		}
+	/**
+	 * 本地文件兜底小写索引：recent 优先 + 工作区文件去重，
+	 * 预计算 path/base 小写串，避免每次按键对全量文件重复 toLowerCase。
+	 */
+	const localFileIndex = useMemo(() => {
 		const recentSet = new Set(recentFilePaths);
 		const gitSet = new Set((gitChangedPaths ?? []).map((p) => p.replace(/\\/g, '/')));
 		const seen = new Set<string>();
-		const out: FileSearchResultItem[] = [];
-		for (const p of recentFilePaths) {
-			const norm = p.replace(/\\/g, '/');
+		const out: { item: FileSearchResultItem; pathLower: string; baseLower: string }[] = [];
+		const push = (raw: string, recent: boolean): void => {
+			const norm = raw.replace(/\\/g, '/');
 			if (seen.has(norm)) {
-				continue;
+				return;
 			}
 			seen.add(norm);
-			out.push({ path: norm, label: fileBasename(norm), description: parentDir(norm), recent: true, gitChanged: gitSet.has(norm) });
+			const base = fileBasename(norm);
+			out.push({
+				item: { path: norm, label: base, description: parentDir(norm), recent, gitChanged: gitSet.has(norm) },
+				pathLower: norm.toLowerCase(),
+				baseLower: base.toLowerCase(),
+			});
+		};
+		for (const p of recentFilePaths) {
+			push(p, true);
 		}
 		for (const p of workspaceFiles) {
-			const norm = p.replace(/\\/g, '/');
-			if (seen.has(norm)) {
+			push(p, recentSet.has(p.replace(/\\/g, '/')));
+		}
+		return out;
+	}, [workspaceFiles, recentFilePaths.join('\n'), (gitChangedPaths ?? []).join('\n')]);
+
+	/** 空查询时本地兜底：recent 优先 + 字典序（主进程返回为空时用） */
+	const localFallbackFiles = useMemo(() => {
+		if (parsed.mode !== 'files') {
+			return [];
+		}
+		const f = parsed.filter.trim().toLowerCase();
+		const out: FileSearchResultItem[] = [];
+		for (const entry of localFileIndex) {
+			if (f && !entry.pathLower.includes(f) && !entry.baseLower.includes(f)) {
 				continue;
 			}
-			seen.add(norm);
-			out.push({ path: norm, label: fileBasename(norm), description: parentDir(norm), recent: recentSet.has(norm), gitChanged: gitSet.has(norm) });
+			out.push(entry.item);
+			if (out.length >= MAX_FILES) {
+				break;
+			}
 		}
-		return out.filter((i) => !f || i.path.toLowerCase().includes(f.toLowerCase()) || fileBasename(i.path).toLowerCase().includes(f.toLowerCase())).slice(0, MAX_FILES);
-	}, [parsed.mode, parsed.filter, workspaceFiles, recentFilePaths.join('\n'), (gitChangedPaths ?? []).join('\n')]);
+		return out;
+	}, [parsed.mode, parsed.filter, localFileIndex]);
 
 	const actionsAll = useMemo((): ActionDef[] => {
 		const p = kbdPrimary();
@@ -318,15 +343,34 @@ export function QuickOpenPalette({
 			.slice(0, MAX_FILES);
 	}, [parsed.mode, parsed.filter, remoteFileHits, localFallbackFiles, searchFiles]);
 
+	/** 最近项目小写索引（无工作区时文件模式兜底列表） */
+	const recentFolderIndex = useMemo(
+		() =>
+			homeRecentFolders.map((p) => ({
+				path: p,
+				pathLower: p.toLowerCase(),
+				baseLower: fileBasename(p).toLowerCase(),
+			})),
+		[homeRecentFolders],
+	);
+
 	const filteredFolders = useMemo(() => {
 		if (workspaceOpen || parsed.mode !== 'files') {
 			return [];
 		}
 		const q = parsed.filter.trim().toLowerCase();
-		return homeRecentFolders
-			.filter((p) => !q || p.toLowerCase().includes(q) || fileBasename(p).toLowerCase().includes(q))
-			.slice(0, 24);
-	}, [workspaceOpen, parsed.mode, parsed.filter, homeRecentFolders]);
+		const out: string[] = [];
+		for (const entry of recentFolderIndex) {
+			if (q && !entry.pathLower.includes(q) && !entry.baseLower.includes(q)) {
+				continue;
+			}
+			out.push(entry.path);
+			if (out.length >= 24) {
+				break;
+			}
+		}
+		return out;
+	}, [workspaceOpen, parsed.mode, parsed.filter, recentFolderIndex]);
 
 	const topHint = useMemo((): string | null => {
 		if (parsed.mode === 'goline') {
@@ -344,13 +388,30 @@ export function QuickOpenPalette({
 		return null;
 	}, [parsed, t, activeFilePath]);
 
+	/** 命令清单小写索引：过滤词只转一次小写，避免每次按键对全量命令重复 toLowerCase */
+	const commandIndex = useMemo(
+		() => ({
+			extension: extensionCommands.map((command) => ({
+				command,
+				titleLower: command.title.toLowerCase(),
+				idLower: command.id.toLowerCase(),
+			})),
+			explorer: explorerQuickCommands.map((command) => ({
+				command,
+				labelLower: command.label.toLowerCase(),
+				idLower: command.id.toLowerCase(),
+			})),
+		}),
+		[extensionCommands, explorerQuickCommands],
+	);
+
 	const navRows = useMemo((): NavRow[] => {
 		const out: NavRow[] = [];
 		const addActions = (defs: ActionDef[]) => {
-			const f = parsed.mode === 'commands' ? parsed.filter : '';
+			const f = parsed.mode === 'commands' ? parsed.filter.trim().toLowerCase() : '';
 			for (const a of defs) {
 				const label = t(a.labelKey);
-				if (f && !label.toLowerCase().includes(f.toLowerCase()) && !a.id.toLowerCase().includes(f.toLowerCase())) {
+				if (f && !label.toLowerCase().includes(f) && !a.id.toLowerCase().includes(f)) {
 					continue;
 				}
 				out.push({
@@ -366,18 +427,29 @@ export function QuickOpenPalette({
 		if (parsed.mode === 'commands') {
 			addActions(actionsAll);
 			// info 扩展命令按同一过滤词匹配标题与 id（与内置动作同规则）
-			const f = parsed.filter.toLowerCase();
-			for (const command of extensionCommands) {
-				if (f && !command.title.toLowerCase().includes(f) && !command.id.toLowerCase().includes(f)) {
+			const f = parsed.filter.trim().toLowerCase();
+			// info 命令行数有界：过滤后最多渲染 MAX_COMMAND_ROWS 条，避免 10k 命令铺满 DOM
+			let commandRows = 0;
+			for (const entry of commandIndex.extension) {
+				if (commandRows >= MAX_COMMAND_ROWS) {
+					break;
+				}
+				if (f && !entry.titleLower.includes(f) && !entry.idLower.includes(f)) {
 					continue;
 				}
+				const command = entry.command;
 				out.push({ kind: 'command', id: command.id, label: command.title, source: command.extensionId });
+				commandRows += 1;
 			}
 			// info 资源管理器命令同样参与标题/id 过滤（禁用项保留展示但不执行）
-			for (const command of explorerQuickCommands) {
-				if (f && !command.label.toLowerCase().includes(f) && !command.id.toLowerCase().includes(f)) {
+			for (const entry of commandIndex.explorer) {
+				if (commandRows >= MAX_COMMAND_ROWS) {
+					break;
+				}
+				if (f && !entry.labelLower.includes(f) && !entry.idLower.includes(f)) {
 					continue;
 				}
+				const command = entry.command;
 				out.push({
 					kind: 'explorerCommand',
 					id: command.id,
@@ -385,6 +457,7 @@ export function QuickOpenPalette({
 					enabled: command.enabled,
 					run: command.run,
 				});
+				commandRows += 1;
 			}
 			return out;
 		}
@@ -441,7 +514,7 @@ export function QuickOpenPalette({
 		}
 
 		return out;
-	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits, extensionCommands, explorerQuickCommands]);
+	}, [parsed, actionsAll, t, filteredFiles, filteredFolders, workspaceOpen, searchWorkspaceSymbols, symbolHits, commandIndex]);
 
 	useEffect(() => {
 		if (!open) {
@@ -668,6 +741,10 @@ export function QuickOpenPalette({
 	);
 
 	const onKeyDown = (e: React.KeyboardEvent) => {
+		// info 输入法组合期间 Enter/方向键/Esc 属于候选词操作，不触发打开/关闭/移动选中
+		if (shouldIgnoreComposerKeyForIme(e)) {
+			return;
+		}
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			onClose();

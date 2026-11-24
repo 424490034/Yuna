@@ -75,6 +75,8 @@ export function ComposerRichInput({
 	innerRef,
 }: Props) {
 	const focusedRef = useRef(false);
+	// info 输入法组合态：组合期间跳过浮层重同步与高度重算，避免候选词按键触发额外渲染
+	const composingRef = useRef(false);
 	const lastEmittedRef = useRef<string>('');
 	const dragDepthRef = useRef(0);
 	const [fileDragOver, setFileDragOver] = useState(false);
@@ -360,6 +362,13 @@ export function ComposerRichInput({
 				}}
 				onBlur={() => {
 					focusedRef.current = false;
+					composingRef.current = false;
+				}}
+				onCompositionStart={() => {
+					composingRef.current = true;
+				}}
+				onCompositionEnd={() => {
+					composingRef.current = false;
 				}}
 				onInput={handleInput}
 				onPaste={onPaste}
@@ -372,6 +381,10 @@ export function ComposerRichInput({
 					}
 				}}
 				onKeyUp={(e) => {
+					// info 组合输入确认候选时的按键不触发浮层同步与高度重算
+					if (composingRef.current) {
+						return;
+					}
 					const el = innerRef.current;
 					/* onInput 已同步可打印字符；此处避免每键重复 syncComposerOverlays 造成卡顿 */
 					if (el && KEYS_NEED_RICH_OVERLAY_RESYNC.has(e.key)) {

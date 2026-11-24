@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { useExecApprovalStore } from '../../stores/exec-approval';
 import type { ApprovalDecision } from '../../types/exec-approval';
+import { isImeComposingEvent } from '../../../../utils/imeComposition';
 import { approvalStyles } from './ExecApprovalStyles';
 
 /** 自动确认超时时间 (毫秒) */
@@ -137,6 +138,10 @@ export function ExecApprovalDialog({ open }: ExecApprovalDialogProps) {
    */
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // 输入法组合期间 Esc 用于取消候选，不触发拒绝
+      if (isImeComposingEvent(e)) {
+        return;
+      }
       if (e.key === 'Escape' && !isProcessing && currentRequest) {
         e.preventDefault();
         markInteracted();

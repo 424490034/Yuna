@@ -8,6 +8,7 @@ import {
 	useContext,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from 'react';
 
@@ -37,6 +38,7 @@ import { useSttSettings } from '../../hooks/useSttSettings';
 import { useVoiceConversation } from '../../hooks/useVoiceConversation';
 import type { ComposerCostData } from './ComposerCostPill';
 import { markVoiceTurnPending } from '../../utils/voiceTurnSignal';
+import { useComposerDraftIsolation } from '../../hooks/useComposerDraftIsolation';
 
 export type ComposerAnchorSlot = 'hero' | 'bottom' | 'inline';
 
@@ -186,6 +188,15 @@ export function ChatComposer({
 	const onAbortFn = injected?.onAbort ?? onAbort;
 	const onNewThreadFn = injected?.onNewThread ?? onNewThread;
 	const onExplorerOpenFileFn = injected?.onExplorerOpenFile ?? onExplorerOpenFile;
+	// info 发送入口的渲染期镜像：草稿同步回流后按最新宿主闭包派发，保证发送读到完整内容
+	const onSendLatestRef = useRef<(() => void) | undefined>(onSendFn);
+	onSendLatestRef.current = onSendFn;
+	// info 输入草稿下沉：按键只驱动输入区自身重渲染，宿主状态按防抖窗口合并回流
+	const {
+		draft: draftSegments,
+		setDraft: setDraftSegments,
+		flush: flushDraftSegments,
+	} = useComposerDraftIsolation({ value: segments, onCommit: setSegments });
 	if (!onSendFn || !onAbortFn || !onNewThreadFn || !onExplorerOpenFileFn) {
 		throw new Error('ChatComposer requires onSend/onAbort/onNewThread/onExplorerOpenFile or ComposerActionsProvider');
 	}
@@ -200,7 +211,7 @@ export function ChatComposer({
 			if (!trimmed) {
 				return;
 			}
-			setSegments((prev) => {
+			setDraftSegments((prev) => {
 				const last = prev[prev.length - 1];
 				// info 与已有行内文本衔接时补一个空格，避免中英文粘连
 				if (last?.kind === 'text' && last.text && !/\s$/.test(last.text)) {
@@ -211,7 +222,7 @@ export function ChatComposer({
 				return [...prev, { id: newSegmentId(), kind: 'text', text: trimmed }];
 			});
 		},
-		[setSegments],
+		[setDraftSegments],
 	);
 	/** 语音转写按策略提交：发送成功后再标记语音轮次，失败交由状态机回退草稿 */
 	const handleVoiceTranscript = useCallback(
@@ -359,7 +370,7 @@ export function ChatComposer({
 			const root = richRef.current;
 			if (historyFn && root) {
 				// 输入框是否为空（wire 文本无有效内容；chip 占位不计入有效文本）
-				const isEmptyInput = segmentsToWireText(segments).trim() === '';
+				const isEmptyInput = segmentsToWireText(draftSegments).trim() === '';
 				// 浏览态外且有内容：↑↓ 一律放行为光标移动
 				if (!isEmptyInput && !(browsingFn?.() ?? false)) {
 					return;
@@ -373,9 +384,9 @@ export function ChatComposer({
 						const hitSegments = partsToSegments(hit.parts);
 						writeSegmentsToRoot(root, hitSegments, {
 							onPreview: (rel, lineRange) => onExplorerOpenFileFn(rel, lineRange),
-							onStructureChange: () => setSegments(readSegmentsFromRoot(root)),
+							onStructureChange: () => setDraftSegments(readSegmentsFromRoot(root)),
 						});
-						setSegments(readSegmentsFromRoot(root));
+						setDraftSegments(readSegmentsFromRoot(root));
 						if (hit.anchor === 'start') {
 							placeCaretAtStartOfRichRoot(root);
 						} else {
@@ -397,7 +408,9 @@ export function ChatComposer({
 		}
 		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
-			onSendFn();
+			// info 发送前同步回流草稿：宿主发送读取到最新输入（含防抖窗口内未回流的末段）
+			flushDraftSegments(true);
+			onSendLatestRef.current?.();
 		}
 	};
 
@@ -418,8 +431,8 @@ export function ChatComposer({
 			>
 				<ComposerRichInput
 					innerRef={richRef}
-					segments={segments}
-					onSegmentsChange={setSegments}
+					segments={draftSegments}
+					onSegmentsChange={setDraftSegments}
 					className={isHero ? 'ref-capsule-input' : 'ref-capsule-input ref-capsule-input--stacked-chat'}
 					placeholder={inputPlaceholder}
 					onFilePreview={(rel, lineRange) => onExplorerOpenFileFn(rel, lineRange)}
@@ -554,7 +567,9 @@ export function ChatComposer({
 								onAbortFn();
 								return;
 							}
-							onSendFn();
+							// info 点击发送同样先同步回流草稿，避免防抖窗口内末段内容丢失
+							flushDraftSegments(true);
+							onSendLatestRef.current?.();
 						}}
 					>
 						{pendingStop ? (
