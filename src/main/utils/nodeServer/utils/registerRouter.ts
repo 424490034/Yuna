@@ -272,7 +272,16 @@ const registerOrBatchRegister = ({
   registerFunc(rest, routerType);
 };
 
+// info 已注册的路由实例，避免同一 Router 重复注册
+const registeredRouters = new WeakSet<Router>();
+
 export const registerRouter = (router: Router) => {
+  if (registeredRouters.has(router)) {
+    return router;
+  }
+
+  registeredRouters.add(router);
+
   const registerKeys = Object.keys(NodeIPCServerUrl);
 
   registerKeys.forEach((registerKey) => {
