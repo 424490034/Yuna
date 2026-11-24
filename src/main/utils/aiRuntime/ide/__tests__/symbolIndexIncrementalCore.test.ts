@@ -13,7 +13,10 @@ import {
   buildSymbolFileEntry,
   canReuseSymbolEntry,
   computeSymbolContentFingerprint,
+  computeSymbolSampleFingerprint,
+  resolveSymbolFingerprintMode,
   syncSymbolIndex,
+  type SymbolSampleContent,
 } from '../chat/symbolIndexIncrementalCore';
 import { createSymbolSearchRuntime } from '../../../nodeServer/server/ideAsync/workspaceSymbolSearchCore';
 
@@ -69,6 +72,47 @@ function createFakeWorkspace() {
 /** 工作区 IO 适配为符号索引 IO */
 function toSymbolIo(ws: ReturnType<typeof createFakeWorkspace>) {
   return { stat: ws.deps.stat, readFile: ws.deps.readFile, join: ws.deps.join };
+}
+
+/** 按字节切片模拟真实短读采样（头部 + 尾部） */
+function sampleOf(
+  ws: ReturnType<typeof createFakeWorkspace>,
+  absPath: string,
+  options: { headBytes: number; tailBytes: number },
+): SymbolSampleContent {
+  const content = ws.files.get(absPath.slice(ROOT.length + 1))?.content ?? '';
+  const buffer = Buffer.from(content, 'utf8');
+  const headLength = Math.min(options.headBytes, buffer.length);
+  const tailLength = Math.min(options.tailBytes, buffer.length);
+  return {
+    head: buffer.subarray(0, headLength).toString('utf8'),
+    tail: buffer.subarray(buffer.length - tailLength).toString('utf8'),
+  };
+}
+
+/** 构造带读取计数的符号索引 IO（区分全量读与短读采样） */
+function createCountingIo(ws: ReturnType<typeof createFakeWorkspace>) {
+  const base = toSymbolIo(ws);
+  const reads = { full: 0, sample: 0 };
+  return {
+    reads,
+    io: {
+      ...base,
+      /** 记录全量读取次数 */
+      readFile: async (absPath: string): Promise<string> => {
+        reads.full += 1;
+        return base.readFile(absPath);
+      },
+      /** 记录采样读取次数并返回短读内容 */
+      readSample: async (
+        absPath: string,
+        options: { headBytes: number; tailBytes: number },
+      ): Promise<SymbolSampleContent> => {
+        reads.sample += 1;
+        return sampleOf(ws, absPath, options);
+      },
+    },
+  };
 }
 
 describe('symbolIndexCore 指纹与条目构建', () => {
@@ -342,5 +386,134 @@ describe('createSymbolSearchRuntime 真实查询路径', () => {
     expect(warnings[0]).toContain('2/3');
     expect(hits.map((h) => h.name)).toEqual(['alpha']);
     expect((await runtime.search(ROOT, 'gamma', 10))).toEqual([]);
+  });
+});
+
+describe('symbolIndexIncrementalCore 短读采样指纹', () => {
+  it('fingerprintMode 默认保守为 full，非法值回退 full', () => {
+    expect(resolveSymbolFingerprintMode()).toBe('full');
+    expect(resolveSymbolFingerprintMode('bogus')).toBe('full');
+    expect(resolveSymbolFingerprintMode('sample')).toBe('sample');
+  });
+
+  it('采样指纹包含大小且稳定可区分', () => {
+    const base = { head: 'abc', tail: 'xyz', size: 100 };
+    expect(computeSymbolSampleFingerprint(base)).toBe(computeSymbolSampleFingerprint(base));
+    expect(computeSymbolSampleFingerprint(base)).not.toBe(
+      computeSymbolSampleFingerprint({ ...base, size: 101 }),
+    );
+    expect(computeSymbolSampleFingerprint(base)).not.toBe(
+      computeSymbolSampleFingerprint({ ...base, head: 'abd' }),
+    );
+  });
+
+  it('采样命中时不再读取全量内容即可复用符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() { return 1; }', 1000);
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    const first = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(first.fingerprint.mode).toBe('sample');
+    expect(first.fingerprint.full).toBe(1);
+    expect(first.fingerprint.sampled).toBe(0);
+    expect(first.fingerprint.recomputed).toBe(1);
+    expect(reads.full).toBe(1);
+    // info 第二次 stat 与采样均未变：仅短读采样即复用，不读全量
+    const second = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(reads.full).toBe(1);
+    expect(reads.sample).toBe(1);
+    expect(second.fingerprint.sampled).toBe(1);
+    expect(second.fingerprint.sampleHit).toBe(1);
+    expect(second.fingerprint.full).toBe(0);
+    expect(second.fingerprint.recomputed).toBe(0);
+    expect(second.reused).toBe(1);
+    expect(store.get(ROOT)?.get('a.ts')?.sampleFingerprint).toBeTruthy();
+  });
+
+  it('采样冲突时回退全量指纹并重算符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample' });
+    // info 同长度替换且 mtime 不变：采样冲突，必须回退全量重算
+    ws.write('a.ts', 'export function omega() {}', 1000);
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(result.fingerprint.sampled).toBe(1);
+    expect(result.fingerprint.sampleHit).toBe(0);
+    expect(result.fingerprint.full).toBe(1);
+    expect(result.fingerprint.recomputed).toBe(1);
+    expect(reads.full).toBe(2);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toContain('omega');
+    expect(names).not.toContain('alpha');
+  });
+
+  it('旧条目缺少采样指纹时回退全量而非误判命中', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const { io } = createCountingIo(ws);
+    // info 先用 full 模式建索引：条目只有全量指纹，没有采样指纹
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'full' });
+    expect(store.get(ROOT)?.get('a.ts')?.sampleFingerprint).toBeUndefined();
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(result.fingerprint.sampled).toBe(0);
+    expect(result.fingerprint.sampleHit).toBe(0);
+    expect(result.fingerprint.full).toBe(1);
+    expect(result.reused).toBe(1);
+    // info 回退全量后补齐采样指纹，供后续短读复用
+    expect(store.get(ROOT)?.get('a.ts')?.sampleFingerprint).toBeTruthy();
+  });
+
+  it('采样读取失败时回退全量且不丢弃索引条目', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const { io } = createCountingIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample' });
+    const failingSampleIo = {
+      ...io,
+      /** 模拟短读失败：应回退全量而不是删除条目 */
+      readSample: async (): Promise<SymbolSampleContent> => {
+        throw new Error('EIO');
+      },
+    };
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io: failingSampleIo,
+      fingerprintMode: 'sample',
+    });
+    expect(result.fingerprint.sampled).toBe(0);
+    expect(result.fingerprint.full).toBe(1);
+    expect(result.removed).toBe(0);
+    expect(store.get(ROOT)?.has('a.ts')).toBe(true);
+    expect(result.reused).toBe(1);
   });
 });

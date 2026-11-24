@@ -18,7 +18,12 @@ import {
   type SymbolFileStat,
   type SymbolIndexStore,
 } from '../../../aiRuntime/ide/chat/symbolIndexCore';
-import { syncSymbolIndex } from '../../../aiRuntime/ide/chat/symbolIndexIncrementalCore';
+import {
+  syncSymbolIndex,
+  type SymbolFingerprintMode,
+  type SymbolSampleContent,
+  type SymbolSampleWindow,
+} from '../../../aiRuntime/ide/chat/symbolIndexIncrementalCore';
 import {
   createSymbolQueryCache,
   type SymbolQueryCache,
@@ -36,6 +41,8 @@ export type SymbolSearchRuntimeDeps = {
   readFile(absPath: string): Promise<string>;
   /** 相对路径拼绝对路径 */
   join(root: string, rel: string): string;
+  /** 短读采样（头部 + 尾部）；缺省时采样模式回退全量读盘 */
+  readSample?(absPath: string, window: SymbolSampleWindow): Promise<SymbolSampleContent>;
   /** 覆盖索引存储（默认新建） */
   store?: SymbolIndexStore;
   /** 覆盖查询缓存（默认新建） */
@@ -44,6 +51,12 @@ export type SymbolSearchRuntimeDeps = {
   maxFiles?: number;
   /** 降级告警回调（候选文件超出上限时触发，便于日志观测） */
   warn?: (message: string) => void;
+  /** 指纹模式（默认 full 保守；sample 启用 stat 未变时的短读采样） */
+  fingerprintMode?: SymbolFingerprintMode;
+  /** 采样头部字节数（默认核心默认值） */
+  sampleHeadBytes?: number;
+  /** 采样尾部字节数（默认核心默认值） */
+  sampleTailBytes?: number;
 };
 
 /** 符号搜索运行时句柄 */
@@ -79,7 +92,15 @@ export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): Symbol
         root,
         files,
         maxFiles,
-        io: { stat: deps.stat, readFile: deps.readFile, join: deps.join },
+        fingerprintMode: deps.fingerprintMode,
+        sampleHeadBytes: deps.sampleHeadBytes,
+        sampleTailBytes: deps.sampleTailBytes,
+        io: {
+          stat: deps.stat,
+          readFile: deps.readFile,
+          join: deps.join,
+          readSample: deps.readSample,
+        },
       });
       // info 超出上限时明确降级告警（日志可观测），仅扫描前 maxFiles 个文件
       if (result.truncated) {
@@ -110,6 +131,31 @@ export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): Symbol
   };
 }
 
+/** 按字节读取文件头部与尾部（短读采样，避免整文件读盘） */
+async function readFileSample(absPath: string, window: SymbolSampleWindow): Promise<SymbolSampleContent> {
+  const handle = await fs.open(absPath, 'r');
+  try {
+    const stat = await handle.stat();
+    const total = stat.size;
+    const headLength = Math.max(0, Math.min(window.headBytes, total));
+    const tailLength = Math.max(0, Math.min(window.tailBytes, total));
+    /** 读取指定区间字节（EOF 提前结束时返回实际读到的字节） */
+    const readRange = async (length: number, position: number): Promise<Buffer> => {
+      if (length <= 0) {
+        return Buffer.alloc(0);
+      }
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, position);
+      return buffer.subarray(0, bytesRead);
+    };
+    const headBuffer = await readRange(headLength, 0);
+    const tailBuffer = await readRange(tailLength, Math.max(0, total - tailLength));
+    return { head: headBuffer.toString('utf8'), tail: tailBuffer.toString('utf8') };
+  } finally {
+    await handle.close();
+  }
+}
+
 /** 默认运行时（工作区文件索引 + fs） */
 const defaultRuntime = createSymbolSearchRuntime({
   listFiles: (root) => collectFiles(root),
@@ -118,6 +164,7 @@ const defaultRuntime = createSymbolSearchRuntime({
     return { mtimeMs: stat.mtimeMs, size: stat.size };
   },
   readFile: (absPath) => fs.readFile(absPath, 'utf-8'),
+  readSample: (absPath, window) => readFileSample(absPath, window),
   join: (root, rel) => path.join(root, rel),
   warn: (message) => console.warn(message),
 });
