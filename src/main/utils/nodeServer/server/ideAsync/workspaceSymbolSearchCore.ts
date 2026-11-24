@@ -7,12 +7,13 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { collectFiles } from './workspaceFileListCore';
 import {
-  MAX_SYMBOL_FILES,
+  DEFAULT_MAX_SYMBOL_FILES,
   MAX_SYMBOL_HITS,
   SYMBOL_FILE_EXTENSIONS,
   collectSymbolsFromIndex,
   createSymbolIndexStore,
   matchSymbolHits,
+  resolveSymbolFileLimit,
   type SymbolEntry,
   type SymbolFileStat,
   type SymbolIndexStore,
@@ -23,7 +24,7 @@ import {
   type SymbolQueryCache,
 } from '../../../aiRuntime/ide/chat/symbolQueryCacheCore';
 
-export { MAX_SYMBOL_HITS };
+export { MAX_SYMBOL_HITS, DEFAULT_MAX_SYMBOL_FILES };
 
 /** 符号搜索运行时依赖（默认走工作区文件索引 + fs，测试可注入内存实现） */
 export type SymbolSearchRuntimeDeps = {
@@ -39,6 +40,10 @@ export type SymbolSearchRuntimeDeps = {
   store?: SymbolIndexStore;
   /** 覆盖查询缓存（默认新建） */
   queryCache?: SymbolQueryCache;
+  /** 单根文件上限（默认 DEFAULT_MAX_SYMBOL_FILES，有界防大仓库拖慢） */
+  maxFiles?: number;
+  /** 降级告警回调（候选文件超出上限时触发，便于日志观测） */
+  warn?: (message: string) => void;
 };
 
 /** 符号搜索运行时句柄 */
@@ -49,16 +54,18 @@ export type SymbolSearchRuntime = {
   clear(): void;
 };
 
-/** 过滤符号扫描目标（仅源码扩展名，按路径顺序截断上限） */
+/** 过滤符号扫描目标（仅源码扩展名；上限由同步阶段统一截断并上报） */
 function collectSymbolTargets(all: readonly string[]): string[] {
-  return all
-    .filter((p) => !p.endsWith('/') && SYMBOL_FILE_EXTENSIONS.has(path.extname(p).toLowerCase()))
-    .slice(0, MAX_SYMBOL_FILES);
+  return all.filter(
+    (p) => !p.endsWith('/') && SYMBOL_FILE_EXTENSIONS.has(path.extname(p).toLowerCase()),
+  );
 }
 
 /** 创建符号搜索运行时（索引/缓存单例由调用方持有） */
 export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): SymbolSearchRuntime {
-  const store = deps.store ?? createSymbolIndexStore();
+  // info 存储容量与同步上限保持一致，避免写入淘汰与扫描截断口径不一致
+  const maxFiles = resolveSymbolFileLimit(deps.maxFiles);
+  const store = deps.store ?? createSymbolIndexStore({ maxFiles });
   const queryCache = deps.queryCache ?? createSymbolQueryCache();
   return {
     search: async (root, query, limit) => {
@@ -71,8 +78,15 @@ export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): Symbol
         store,
         root,
         files,
+        maxFiles,
         io: { stat: deps.stat, readFile: deps.readFile, join: deps.join },
       });
+      // info 超出上限时明确降级告警（日志可观测），仅扫描前 maxFiles 个文件
+      if (result.truncated) {
+        deps.warn?.(
+          `[symbolIndex] 文件数超上限，已降级扫描 ${result.scanned.length}/${result.totalFiles} 个文件（上限 ${maxFiles}）`,
+        );
+      }
       // info 索引有任何写入变更即失效该根查询缓存，保证查询与索引一致
       if (result.changed) {
         queryCache.invalidateRoot(root);
@@ -81,7 +95,11 @@ export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): Symbol
       if (cached) {
         return cached;
       }
-      const hits = matchSymbolHits(collectSymbolsFromIndex(store.get(root), files), keyword, limit);
+      const hits = matchSymbolHits(
+        collectSymbolsFromIndex(store.get(root), result.scanned),
+        keyword,
+        limit,
+      );
       queryCache.set(root, keyword, limit, hits);
       return hits;
     },
@@ -101,6 +119,7 @@ const defaultRuntime = createSymbolSearchRuntime({
   },
   readFile: (absPath) => fs.readFile(absPath, 'utf-8'),
   join: (root, rel) => path.join(root, rel),
+  warn: (message) => console.warn(message),
 });
 
 /**

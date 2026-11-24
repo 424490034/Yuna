@@ -5,8 +5,8 @@
  */
 
 import {
-  MAX_SYMBOL_FILES,
   extractSymbolsFromContent,
+  resolveSymbolFileLimit,
   type SymbolFileEntry,
   type SymbolFileStat,
   type SymbolIndexStore,
@@ -102,12 +102,16 @@ export type SyncSymbolIndexOptions = {
   store: SymbolIndexStore;
   /** 工作区根绝对路径 */
   root: string;
-  /** 本次有效文件相对路径（已排序并截断上限） */
+  /** 候选文件相对路径（未截断，由同步按 maxFiles 归一边界） */
   files: readonly string[];
   /** 注入的文件 IO */
   io: SymbolIndexIo;
   /** 并发上限（默认 8，防止大仓库首次建索引阻塞） */
   concurrency?: number;
+  /** 覆盖单根文件上限（缺省取 store.maxFiles） */
+  maxFiles?: number;
+  /** 强制刷新：忽略 mtime/size/指纹快路径，重算符号（解析规则变化后的兜底） */
+  forceRefresh?: boolean;
 };
 
 /** 增量同步结果（供查询缓存失效与观测） */
@@ -118,12 +122,18 @@ export type SyncSymbolIndexResult = {
   reindexed: number;
   /** mtime/size 变化但内容指纹一致、仅刷新条目的文件数 */
   refreshed: number;
-  /** stat 未变直接复用的文件数 */
+  /** stat 未变且内容指纹一致、直接复用的文件数 */
   reused: number;
   /** 清理（删除/重命名/读取失败）的旧条目数 */
   removed: number;
   /** 是否因索引损坏触发全量重建 */
   rebuilt: boolean;
+  /** 候选文件总数（未截断） */
+  totalFiles: number;
+  /** 本次实际扫描（已按上限截断）的文件相对路径 */
+  scanned: readonly string[];
+  /** 是否因文件上限触发降级（候选数 > maxFiles） */
+  truncated: boolean;
 };
 
 /** 单文件同步结果 */
@@ -164,7 +174,11 @@ async function syncOnce(
   reusedEntries: Map<string, SymbolFileEntry> | undefined,
   inputRebuilt: boolean,
 ): Promise<SyncSymbolIndexResult> {
-  const files = options.files.slice(0, MAX_SYMBOL_FILES);
+  // info 文件上限可配置：优先选项，其次存储容量，统一归一边界
+  const maxFiles = resolveSymbolFileLimit(options.maxFiles ?? options.store.maxFiles);
+  const totalFiles = options.files.length;
+  const files = options.files.slice(0, maxFiles);
+  const truncated = totalFiles > files.length;
   const validFiles = new Set(files);
   let rebuilt = inputRebuilt;
   // info 损坏索引无法安全复用：整根清空后按全量重建
@@ -181,14 +195,21 @@ async function syncOnce(
     try {
       const stat = await options.io.stat(absPath);
       const previous = previousMap?.get(rel);
-      // info mtime + size 未变：直接复用，节省读盘与提取
-      if (previous && canReuseSymbolEntry(previous, stat)) {
-        return { kind: 'reused' } as FileSyncOutcome;
-      }
+      // info 始终读内容做指纹校验：mtime/size 相同但内容已变也能及时发现（不做全量符号重算）
       const content = await options.io.readFile(absPath);
-      const built = buildSymbolFileEntry({ relPath: rel, content, stat, previous });
-      return (built.recomputed
-        ? { kind: 'reindexed', entry: built.entry }
+      const built = buildSymbolFileEntry({
+        relPath: rel,
+        content,
+        stat,
+        // info 强制刷新时丢弃旧条目，直接重算符号
+        previous: options.forceRefresh ? undefined : previous,
+      });
+      if (built.recomputed) {
+        return { kind: 'reindexed', entry: built.entry } as FileSyncOutcome;
+      }
+      // info 指纹一致：stat 未变记为复用，stat 变化记为仅刷新
+      return (previous && canReuseSymbolEntry(previous, stat)
+        ? { kind: 'reused' }
         : { kind: 'refreshed', entry: built.entry }) as FileSyncOutcome;
     } catch {
       // info 单文件读取/stat 失败：丢弃旧条目，绝不让过期符号继续参与查询
@@ -222,6 +243,9 @@ async function syncOnce(
     reused,
     removed,
     rebuilt,
+    totalFiles,
+    scanned: files,
+    truncated,
   };
 }
 

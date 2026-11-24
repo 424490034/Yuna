@@ -207,6 +207,77 @@ describe('syncSymbolIndex 增量维护', () => {
   });
 });
 
+describe('symbolIndexIncrementalCore 内容一致性与容量边界', () => {
+  it('mtime 与 size 均相同但内容变化时重算符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    // info 同名长度替换：size 与 mtime 完全不变，仅内容不同
+    ws.write('a.ts', 'export function omega() {}', 1000);
+    const result = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(result.reindexed).toBe(1);
+    expect(result.reused).toBe(0);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toContain('omega');
+    expect(names).not.toContain('alpha');
+  });
+
+  it('forceRefresh 强制重算符号（忽略指纹快路径）', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    const cached = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(cached.reused).toBe(1);
+    // info 内容完全一致但强制刷新仍重算符号
+    const forced = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      forceRefresh: true,
+    });
+    expect(forced.reindexed).toBe(1);
+    expect(forced.reused).toBe(0);
+  });
+
+  it('超出可配置文件上限时截断并上报降级信息', async () => {
+    const ws = createFakeWorkspace();
+    for (let i = 0; i < 5; i += 1) {
+      ws.write(`f${i}.ts`, `export function fn${i}() {}`, 1000 + i);
+    }
+    const store = createSymbolIndexStore({ maxFiles: 2 });
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io: toSymbolIo(ws),
+      maxFiles: 2,
+    });
+    expect(result.totalFiles).toBe(5);
+    expect(result.scanned).toEqual(['f0.ts', 'f1.ts']);
+    expect(result.truncated).toBe(true);
+    expect(store.size(ROOT)).toBe(2);
+  });
+
+  it('未超上限时不标记降级', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const result = await syncSymbolIndex({
+      store: createSymbolIndexStore(),
+      root: ROOT,
+      files: ws.list(),
+      io: toSymbolIo(ws),
+    });
+    expect(result.totalFiles).toBe(1);
+    expect(result.truncated).toBe(false);
+    expect(result.scanned).toEqual(['a.ts']);
+  });
+});
+
 describe('createSymbolSearchRuntime 真实查询路径', () => {
   it('命中排序语义不变（前缀优先，其次名称字典序）', async () => {
     const ws = createFakeWorkspace();
@@ -241,5 +312,35 @@ describe('createSymbolSearchRuntime 真实查询路径', () => {
     await runtime.search(ROOT, 'alpha', 10);
     runtime.clear();
     expect((await runtime.search(ROOT, 'alpha', 10)).map((h) => h.name)).toEqual(['alpha']);
+  });
+
+  it('查询缓存返回副本，调用方修改不污染后续查询', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1);
+    const runtime = createSymbolSearchRuntime(ws.deps);
+    const first = await runtime.search(ROOT, 'alpha', 10);
+    // info 原地篡改数组与条目，再次查询应返回未污染的原始结果
+    first[0].name = 'hacked';
+    first.push({ name: 'ghost', path: 'x.ts', line: 9, kind: 'function' });
+    const second = await runtime.search(ROOT, 'alpha', 10);
+    expect(second.map((h) => h.name)).toEqual(['alpha']);
+  });
+
+  it('超出文件上限时通过 warn 上报降级并只扫描前 N 个文件', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1);
+    ws.write('b.ts', 'export function beta() {}', 1);
+    ws.write('c.ts', 'export function gamma() {}', 1);
+    const warnings: string[] = [];
+    const runtime = createSymbolSearchRuntime({
+      ...ws.deps,
+      maxFiles: 2,
+      warn: (message) => warnings.push(message),
+    });
+    const hits = await runtime.search(ROOT, 'alpha', 10);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('2/3');
+    expect(hits.map((h) => h.name)).toEqual(['alpha']);
+    expect((await runtime.search(ROOT, 'gamma', 10))).toEqual([]);
   });
 });

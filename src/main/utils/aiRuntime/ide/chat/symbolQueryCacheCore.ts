@@ -22,6 +22,11 @@ export type SymbolQueryCache = {
   size(): number;
 };
 
+/** 复制命中条目（隔离调用方对数组/对象的原地修改，避免污染缓存） */
+function cloneHits(hits: readonly SymbolEntry[]): SymbolEntry[] {
+  return hits.map((hit) => ({ ...hit }));
+}
+
 /** 创建有界查询结果缓存（LRU，默认 64 条） */
 export function createSymbolQueryCache(
   maxEntries: number = MAX_SYMBOL_QUERY_CACHE_ENTRIES,
@@ -39,7 +44,8 @@ export function createSymbolQueryCache(
       }
       cache.delete(key);
       cache.set(key, hit);
-      return hit;
+      // info 返回副本：调用方修改结果不会反向污染缓存
+      return cloneHits(hit);
     },
     set: (root, query, limit, hits) => {
       const key = keyOf(root, query, limit);
@@ -51,7 +57,8 @@ export function createSymbolQueryCache(
           cache.delete(oldest.value);
         }
       }
-      cache.set(key, hits);
+      // info 写入副本：调用方后续修改入参不影响已缓存结果
+      cache.set(key, cloneHits(hits));
     },
     invalidateRoot: (root) => {
       const prefix = `${root}\u0000`;
