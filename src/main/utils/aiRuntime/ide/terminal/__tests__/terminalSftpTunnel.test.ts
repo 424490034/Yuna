@@ -51,6 +51,8 @@ jest.mock('node:child_process', () => {
 				stdout: new PassThrough(),
 				stderr: new PassThrough(),
 				kill: jest.fn(),
+				on: jest.fn(),
+				once: jest.fn(),
 			};
 			tunnelChildren.push(child);
 			return child;
@@ -61,6 +63,7 @@ jest.mock('node:child_process', () => {
 import { spawn } from 'node:child_process';
 import { closeTerminalSftpConnection, openTerminalSftpConnection } from '../terminalSftpService';
 import type { TerminalSftpProfileSnapshot } from '../terminalSftpService';
+import { spawnSshTunnel, stopSshTunnel } from '../terminalSftpTunnel';
 
 /** 带跳板的 SSH Profile */
 const PROFILE: TerminalSftpProfileSnapshot = {
@@ -101,5 +104,33 @@ describe('terminalSftpService 跳板隧道', () => {
 		const opened = await openTerminalSftpConnection({ ...PROFILE, sshJumpHost: 'bad host' });
 		expect(opened.ok).toBe(false);
 		expect(spawn).not.toHaveBeenCalled();
+	});
+});
+
+describe('spawnSshTunnel 有界分片写入', () => {
+	beforeEach(() => {
+		tunnelChildren.length = 0;
+		(spawn as jest.Mock).mockClear();
+	});
+
+	it('大 payload 经有界队列按序分片送达子进程 stdin', async () => {
+		const tunnel = spawnSshTunnel({ kind: 'command', command: 'ssh', args: [], shell: false });
+		expect(tunnel).not.toBeNull();
+		if (!tunnel) {
+			return;
+		}
+		const received: Buffer[] = [];
+		tunnel.child.stdin!.on('data', (chunk: Buffer) => received.push(Buffer.from(chunk)));
+		// info 超过单帧上限的 payload：由发送队列切片后按序写入
+		const payload = Buffer.alloc(64 * 1024 + 10, 7);
+		await new Promise<void>((resolve) => {
+			tunnel.sock.write(payload, () => resolve());
+		});
+		await tunnel.sender.drained();
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(received.length).toBeGreaterThanOrEqual(2);
+		expect(Buffer.concat(received).equals(payload)).toBe(true);
+		expect(tunnel.sender.queuedFrames).toBe(0);
+		stopSshTunnel(tunnel);
 	});
 });

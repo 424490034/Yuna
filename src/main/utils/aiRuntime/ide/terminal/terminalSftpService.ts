@@ -5,7 +5,6 @@
  * 重命名/删除、远程编辑会话（本地临时文件 + 变更自动回传）等能力。
  */
 
-import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import { promises as fs } from 'node:fs';
@@ -24,6 +23,7 @@ import {
 	spawnSshTunnel,
 	stopSshTunnel,
 	type SftpEffectiveTarget,
+	type SshTunnelProcess,
 } from './terminalSftpTunnel';
 
 /* eslint-disable @typescript-eslint/no-require-imports -- ssh2 常量为无类型声明的 CJS 模块，按要求以 require 方式加载 */
@@ -83,8 +83,8 @@ type TerminalSftpConnection = {
 	client: SftpClient;
 	profile: TerminalSftpProfileSnapshot;
 	editSessionIds: Set<string>;
-	// 跳板/代理隧道子进程（无隧道时缺省）
-	tunnel?: ChildProcess;
+	// 跳板/代理隧道（含子进程与有界发送队列，无隧道时缺省）
+	tunnel?: SshTunnelProcess;
 };
 
 // 远程编辑会话实体
@@ -193,7 +193,7 @@ export async function openTerminalSftpConnection(
 			client,
 			profile,
 			editSessionIds: new Set(),
-			...(tunnel ? { tunnel: tunnel.child } : {}),
+			...(tunnel ? { tunnel } : {}),
 		});
 		poolLeaseByConnectionId.set(connectionId, lease.connectionId);
 		connectionIdByPoolLease.set(lease.connectionId, connectionId);
@@ -205,7 +205,7 @@ export async function openTerminalSftpConnection(
 		}
 		return { ok: true, connectionId, initialPath };
 	} catch (error) {
-		stopSshTunnel(tunnel?.child);
+		stopSshTunnel(tunnel);
 		await safeEnd(client);
 		const message = error instanceof Error ? error.message : String(error);
 		if (isAuthenticationError(message)) {
