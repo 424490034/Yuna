@@ -98,8 +98,6 @@ export type StoreApi = {
   get: <T>(key: StoreStorageKey | string) => T;
   delete: (key: StoreStorageKey | string) => void;
   has: (key: StoreStorageKey | string) => boolean;
-  openInEditor(): Promise<void>;
-  store: (StoreStorageKey | string)[];
 } & Store;
 
 // info electron-store 惰性单例：每个渲染窗口都会执行 preload，顶层构造会为每个窗口

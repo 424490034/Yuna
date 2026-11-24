@@ -25,6 +25,11 @@ let shotScreenWin: BrowserWindow | null = null;
 // 多显示器窗口池（按需创建，截图结束后销毁）
 const shotWindows = new Map<number, BrowserWindow>();
 
+// info 将窗口登记为当前操作目标：多显示器下置顶/最小化/边界等操作只作用于用户正在交互的窗口
+function markActiveShotWindow(win: BrowserWindow): void {
+  shotScreenWin = win;
+}
+
 // info 每窗口待投递截图载荷（按 webContents.id 索引）：
 // info 按需建窗时渲染层可能尚未完成挂载，先暂存，收到渲染层就绪上报后补投，避免首帧丢失
 const pendingPayloads = new Map<
@@ -170,11 +175,15 @@ function initShotScreen() {
     }
   });
 
-  // 独占显示器选择：收到渲染端上报后，隐藏其他显示器窗口
+  // 无障碍式独占：渲染端上报当前交互显示器，同时登记为活跃窗口，供置顶/边界操作定位
   ipcMain.on(IpcMainKey.ShotScreenFocusDisplay, (_event, payload) => {
     const id =
       typeof payload === 'number' ? payload : (payload?.displayId as number);
     if (!id) return;
+    const activeWin = shotWindows.get(id);
+    if (activeWin && !activeWin.isDestroyed()) {
+      markActiveShotWindow(activeWin);
+    }
     for (const [wid, w] of shotWindows.entries()) {
       if (wid !== id && w && !w.isDestroyed()) {
         resetWindowToInitial(w);
@@ -188,7 +197,7 @@ function createShotScreenWin(): BrowserWindow {
   // 兼容旧接口：在主显示器上创建一个截图窗口并纳入池
   const primary = screen.getPrimaryDisplay();
   const win = ensureShotWindow(primary);
-  shotScreenWin = win;
+  markActiveShotWindow(win);
   return win;
 }
 
@@ -232,7 +241,7 @@ async function openShotScreenWin() {
       win.webContents.send(IpcMainKey.ShotScreenShowWin, payload);
     }
     win.show();
-    shotScreenWin = win;
+    markActiveShotWindow(win);
   }
 }
 
@@ -250,16 +259,25 @@ function hideShotScreenWin() {
   }
 }
 
+// info 遍历窗口池中的全部存活窗口（辅助函数统一作用于所有显示器的截图窗）
+function forEachShotWindow(fn: (win: BrowserWindow) => void): void {
+  for (const [, win] of shotWindows.entries()) {
+    if (win && !win.isDestroyed()) {
+      fn(win);
+    }
+  }
+}
+
 function minimizeShotScreenWin() {
-  shotScreenWin?.minimize();
+  forEachShotWindow((win) => win.minimize());
 }
 
 function maximizeShotScreenWin() {
-  shotScreenWin?.maximize();
+  forEachShotWindow((win) => win.maximize());
 }
 
 function unmaximizeShotScreenWin() {
-  shotScreenWin?.unmaximize();
+  forEachShotWindow((win) => win.unmaximize());
 }
 
 // 保存图片到本地（默认到 Yuna Files/ss）
@@ -308,7 +326,7 @@ function copyImg(filePath: string) {
 }
 
 function setShotScreenAlwaysOnTop(isOnTop: boolean) {
-  shotScreenWin?.setAlwaysOnTop(!!isOnTop, 'screen-saver');
+  forEachShotWindow((win) => win.setAlwaysOnTop(!!isOnTop, 'screen-saver'));
 }
 
 function setShotScreenBounds(bounds: Electron.Rectangle) {
