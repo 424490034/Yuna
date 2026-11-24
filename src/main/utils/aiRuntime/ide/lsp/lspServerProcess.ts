@@ -149,6 +149,22 @@ export class LspServerProcess {
 		await Promise.race([exited, this.delay(LSP_TERMINATE_GRACE_MS)]);
 	}
 
+	/** 进程退出时的同步终止（不等待宽限期，供父进程退出钩子调用） */
+	killNow(): void {
+		if (this.exited || this.child.pid === undefined) {
+			return;
+		}
+		this.expectedExit = true;
+		this.clearIdleTimer();
+		try {
+			// info 先同步终止直系进程，保证退出钩子内必定生效；进程树清理再尽力而为
+			this.child.kill();
+		} catch {
+			// 进程可能已自行退出，忽略
+		}
+		this.killTree(this.child);
+	}
+
 	/** 启动子进程并挂接退出 / 错误 / stderr 事件 */
 	private spawnChild(): ChildProcess {
 		const child = spawn(this.spec.command, this.spec.args, {

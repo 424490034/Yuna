@@ -72,6 +72,7 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 			request: (type, params, timeoutMs) => client.request(type, params, timeoutMs),
 			notify: (type, params) => client.notify(type, params),
 			stop: () => client.stop(),
+			disposeSync: () => client.disposeSync(),
 			supportsPullDiagnostics: () => client.supportsDocumentDiagnostics,
 			onRegistration: (listener) => client.onRegistration(listener),
 			onUnregistration: (listener) => client.onUnregistration(listener),

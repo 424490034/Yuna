@@ -173,6 +173,17 @@ export class LspJsonRpcClient {
 		this.logger.info(`[ide-lsp] ${this.spec.serverId} 会话已关闭`);
 	}
 
+	/** 进程退出时的同步关闭：丢弃连接与订阅并终止子进程（不能等待异步收尾） */
+	disposeSync(): void {
+		this.closed = true;
+		disposeAll(this.subscriptions);
+		if (this.connection) {
+			this.connection.dispose();
+			this.connection = null;
+		}
+		this.process.killNow();
+	}
+
 	/** 当前会话的请求超时：服务器单独配置优先，否则取全局默认 */
 	private requestTimeoutMs(): number {
 		return this.spec.requestTimeoutMs ?? LSP_REQUEST_TIMEOUT_MS;

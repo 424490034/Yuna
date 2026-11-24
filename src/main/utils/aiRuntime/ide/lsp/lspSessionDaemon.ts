@@ -1,0 +1,380 @@
+/**
+ * lspSessionDaemon — 进程级语言服务器会话复用与空闲回收。
+ *
+ * 复用键为「工作区根 + serverId + 配置指纹」：同一键上的会话在空闲保留期内复用
+ * 已有进程与 initialize 结果，不重复 spawn / 握手；不同根、配置或语言各自隔离。
+ * 引用计数为 0 的空闲条目由 TTL 巡检回收，进程退出时同步终止子进程。
+ */
+import { aiLogger } from '../../../logger';
+import { recordConnectionFailure } from '../observability/connectionObservabilityCore';
+import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import type { LspSessionContext, LspSessionHandle, LspSessionStarter } from './lspSessionTypes';
+
+/** 空闲保留默认阈值（毫秒；语言服务器冷启动代价高） */
+export const LSP_DAEMON_IDLE_TTL_MS = 10 * 60 * 1000;
+
+/** 空闲巡检默认间隔（毫秒） */
+const LSP_DAEMON_SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** 进程退出同步释放回调集合（模块级单例监听，避免重复挂载） */
+const exitDisposers = new Set<() => void>();
+
+/** 进程退出监听是否已挂载 */
+let exitHookInstalled = false;
+
+/**
+ * 登记进程退出同步释放回调。
+ * @param disposer 退出时同步执行的释放函数
+ * @returns 解绑函数
+ */
+export function registerLspDaemonExitDisposer(disposer: () => void): () => void {
+	if (!exitHookInstalled) {
+		process.once('exit', () => {
+			for (const item of [...exitDisposers]) {
+				try {
+					item();
+				} catch {
+					// info 退出阶段不再抛出，确保其余条目仍被释放
+				}
+			}
+			exitDisposers.clear();
+		});
+		exitHookInstalled = true;
+	}
+	exitDisposers.add(disposer);
+	return () => {
+		exitDisposers.delete(disposer);
+	};
+}
+
+/** 会话复用键 */
+export interface LspDaemonSessionKey {
+	/** 工作区根（空串表示无工作区） */
+	workspaceRoot: string;
+	/** 服务器标识 */
+	serverId: string;
+	/** 配置指纹（键排序后的稳定序列化） */
+	configFingerprint: string;
+}
+
+/** 获取会话入参 */
+export interface LspDaemonAcquireInput {
+	/** 工作区根 */
+	workspaceRoot: string;
+	/** 服务器标识 */
+	serverId: string;
+	/** 生效配置 */
+	config: ScopedLspServerConfig;
+	/** 会话上下文（打开缓冲查询） */
+	context?: LspSessionContext;
+}
+
+/** 会话释放入参 */
+export interface LspDaemonReleaseInput {
+	/** 工作区根 */
+	workspaceRoot: string;
+	/** 服务器标识 */
+	serverId: string;
+	/** 生效配置 */
+	config: ScopedLspServerConfig;
+}
+
+/** 会话上下文持有者（复用会话的反向请求始终读取最新使用方状态） */
+interface LspContextHolder {
+	/** 当前上下文 */
+	context?: LspSessionContext;
+}
+
+/** 会话复用条目 */
+interface LspDaemonEntry {
+	/** 复用键 */
+	key: LspDaemonSessionKey;
+	/** 会话句柄 */
+	handle: LspSessionHandle;
+	/** 上下文持有者（每次获取时刷新） */
+	holder: LspContextHolder;
+	/** 引用计数（>0 表示有活跃使用者） */
+	refs: number;
+	/** 最近使用时间 */
+	lastUsedAt: number;
+}
+
+/** 启动中任务（并发去重与按根/服务器清理需要保留键） */
+interface LspDaemonStarting {
+	/** 复用键 */
+	key: LspDaemonSessionKey;
+	/** 启动任务 */
+	promise: Promise<LspDaemonEntry | null>;
+}
+
+/** 会话守护器构造参数 */
+export interface LspSessionDaemonOptions {
+	/** 会话构造器 */
+	startSession: LspSessionStarter;
+	/** 当前时间（测试注入） */
+	now?: () => number;
+	/** 空闲保留阈值（毫秒，缺省 10 分钟） */
+	idleTtlMs?: number;
+	/** 是否自动巡检（测试可关闭后手动 sweep） */
+	autoSweep?: boolean;
+	/** 巡检间隔（毫秒，缺省 60 秒） */
+	sweepIntervalMs?: number;
+}
+
+/** 对象键排序后的稳定序列化（数组保持顺序，undefined 字段忽略） */
+function stableValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item) => stableValue(item));
+	}
+	if (value !== null && typeof value === 'object') {
+		const source = value as Record<string, unknown>;
+		const result: Record<string, unknown> = {};
+		for (const key of Object.keys(source).sort()) {
+			if (source[key] !== undefined) {
+				result[key] = stableValue(source[key]);
+			}
+		}
+		return result;
+	}
+	return value;
+}
+
+/**
+ * 计算服务器配置指纹（同一配置得到稳定字符串）。
+ * @param config 服务器配置
+ * @returns 配置指纹
+ */
+export function lspConfigFingerprint(config: ScopedLspServerConfig): string {
+	return JSON.stringify(stableValue(config));
+}
+
+/**
+ * 由工作区根、服务器与配置生成复用键。
+ * @param input 复用入参
+ * @returns 复用键
+ */
+export function lspDaemonKeyOf(input: LspDaemonAcquireInput | LspDaemonReleaseInput): LspDaemonSessionKey {
+	return {
+		workspaceRoot: input.workspaceRoot,
+		serverId: input.serverId,
+		configFingerprint: lspConfigFingerprint(input.config),
+	};
+}
+
+/** 复用键转为 Map 键（避免分隔符碰撞，使用不可见分隔） */
+function keyId(key: LspDaemonSessionKey): string {
+	return `${key.workspaceRoot}\u0000${key.serverId}\u0000${key.configFingerprint}`;
+}
+
+/** 进程级会话守护器 */
+export class LspSessionDaemon {
+	/** 构造参数 */
+	private readonly options: LspSessionDaemonOptions;
+	/** 当前时间 */
+	private readonly now: () => number;
+	/** 空闲保留阈值 */
+	private readonly idleTtlMs: number;
+	/** 已建立条目（复用键 id → 条目） */
+	private readonly entries = new Map<string, LspDaemonEntry>();
+	/** 启动中任务（复用键 id → 任务） */
+	private readonly starting = new Map<string, LspDaemonStarting>();
+	/** 空闲巡检定时器 */
+	private sweepTimer: ReturnType<typeof setInterval> | null = null;
+	/** 退出同步释放解绑函数 */
+	private readonly unregisterExit: () => void;
+	/** 日志器 */
+	private readonly logger = aiLogger;
+
+	constructor(options: LspSessionDaemonOptions) {
+		this.options = options;
+		this.now = options.now ?? Date.now;
+		this.idleTtlMs = Math.max(0, options.idleTtlMs ?? LSP_DAEMON_IDLE_TTL_MS);
+		this.unregisterExit = registerLspDaemonExitDisposer(() => this.disposeSync());
+	}
+
+	/** 获取会话：同键运行中复用并增加引用，崩溃或缺失时重建 */
+	async acquire(input: LspDaemonAcquireInput): Promise<LspSessionHandle | null> {
+		const key = lspDaemonKeyOf(input);
+		const id = keyId(key);
+		const existing = this.entries.get(id);
+		if (existing) {
+			if (existing.handle.isRunning()) {
+				existing.holder.context = input.context;
+				existing.refs += 1;
+				existing.lastUsedAt = this.now();
+				return existing.handle;
+			}
+			// info 已崩溃的条目先摘除，再走重建路径
+			await this.dropEntry(id, existing);
+		}
+		let pending = this.starting.get(id)?.promise;
+		if (!pending) {
+			pending = this.launch(input, key, id);
+			this.starting.set(id, { key, promise: pending });
+		}
+		const entry = await pending;
+		if (!entry || this.entries.get(id) !== entry) {
+			return null;
+		}
+		entry.holder.context = input.context;
+		entry.refs += 1;
+		entry.lastUsedAt = this.now();
+		return entry.handle;
+	}
+
+	/** 释放一次引用（引用归零后条目进入空闲保留期） */
+	release(input: LspDaemonReleaseInput): void {
+		const id = keyId(lspDaemonKeyOf(input));
+		const entry = this.entries.get(id);
+		if (!entry) {
+			return;
+		}
+		entry.refs = Math.max(0, entry.refs - 1);
+		entry.lastUsedAt = this.now();
+	}
+
+	/** 回收空闲超过阈值的条目，返回回收数量 */
+	async sweep(now = this.now()): Promise<number> {
+		const targets: Array<{ id: string; entry: LspDaemonEntry }> = [];
+		for (const [id, entry] of this.entries) {
+			if (entry.refs > 0) {
+				continue;
+			}
+			if (now - entry.lastUsedAt < this.idleTtlMs) {
+				continue;
+			}
+			targets.push({ id, entry });
+		}
+		for (const { id, entry } of targets) {
+			await this.dropEntry(id, entry);
+		}
+		if (this.entries.size === 0) {
+			this.stopSweepTimer();
+		}
+		return targets.length;
+	}
+
+	/** 强制释放指定根下的全部条目（重启或关闭工作区硬停时使用） */
+	async disposeRoot(workspaceRoot: string): Promise<void> {
+		await this.awaitStarting((key) => key.workspaceRoot === workspaceRoot);
+		await this.dropWhere((key) => key.workspaceRoot === workspaceRoot);
+	}
+
+	/** 强制释放指定根与服务器的全部条目（单服务器重启时使用） */
+	async disposeServer(workspaceRoot: string, serverId: string): Promise<void> {
+		await this.awaitStarting((key) => key.workspaceRoot === workspaceRoot && key.serverId === serverId);
+		await this.dropWhere((key) => key.workspaceRoot === workspaceRoot && key.serverId === serverId);
+	}
+
+	/** 关闭守护器：解绑退出钩子、停止巡检并释放全部条目 */
+	async disposeAll(): Promise<void> {
+		this.stopSweepTimer();
+		this.unregisterExit();
+		await this.awaitStarting(() => true);
+		await this.dropWhere(() => true);
+	}
+
+	/** 进程退出同步释放（终止子进程，不能等待异步关闭） */
+	disposeSync(): void {
+		this.stopSweepTimer();
+		this.unregisterExit();
+		const entries = [...this.entries.values()];
+		this.entries.clear();
+		for (const entry of entries) {
+			try {
+				entry.handle.disposeSync?.();
+			} catch {
+				// info 退出阶段同步释放失败不再抛出
+			}
+		}
+	}
+
+	/** 启动新会话并登记条目；失败仅记录并返回 null（失败隔离） */
+	private async launch(
+		input: LspDaemonAcquireInput,
+		key: LspDaemonSessionKey,
+		id: string
+	): Promise<LspDaemonEntry | null> {
+		// info 上下文经持有者间接读取：会话复用于新使用方时反向请求仍取最新打开缓冲
+		const holder: LspContextHolder = { context: input.context };
+		const context: LspSessionContext = {
+			getOpenDocument: (uri) => holder.context?.getOpenDocument?.(uri) ?? null,
+		};
+		try {
+			const handle = await this.options.startSession(input.serverId, input.config, input.workspaceRoot, context);
+			if (!handle.isRunning()) {
+				await this.stopQuietly(handle);
+				return null;
+			}
+			const entry: LspDaemonEntry = { key, handle, holder, refs: 0, lastUsedAt: this.now() };
+			this.entries.set(id, entry);
+			this.ensureSweepTimer();
+			return entry;
+		} catch (err: unknown) {
+			recordConnectionFailure({ surface: 'lsp', error: err, stage: 'launch' });
+			this.logger.error(`[ide-lsp] ${key.serverId} 会话启动失败: ${String(err)}`);
+			return null;
+		} finally {
+			this.starting.delete(id);
+		}
+	}
+
+	/** 等待匹配的启动中任务结束 */
+	private async awaitStarting(match: (key: LspDaemonSessionKey) => boolean): Promise<void> {
+		const pending = [...this.starting.values()]
+			.filter((item) => match(item.key))
+			.map((item) => item.promise.then(() => undefined, () => undefined));
+		if (pending.length > 0) {
+			await Promise.all(pending);
+		}
+	}
+
+	/** 按条件强制释放条目 */
+	private async dropWhere(match: (key: LspDaemonSessionKey) => boolean): Promise<void> {
+		const targets = [...this.entries.entries()].filter(([, entry]) => match(entry.key));
+		for (const [id, entry] of targets) {
+			await this.dropEntry(id, entry);
+		}
+	}
+
+	/** 摘除条目并关闭会话 */
+	private async dropEntry(id: string, entry: LspDaemonEntry): Promise<void> {
+		if (this.entries.get(id) !== entry) {
+			return;
+		}
+		this.entries.delete(id);
+		await this.stopQuietly(entry.handle);
+	}
+
+	/** 关闭会话并吞掉异常 */
+	private async stopQuietly(handle: LspSessionHandle): Promise<void> {
+		try {
+			await handle.stop();
+		} catch (err: unknown) {
+			this.logger.error(`[ide-lsp] 关闭复用会话失败: ${String(err)}`);
+		}
+	}
+
+	/** 启动空闲巡检（幂等；关闭自动巡检时跳过） */
+	private ensureSweepTimer(): void {
+		if (this.options.autoSweep === false || this.sweepTimer) {
+			return;
+		}
+		const interval = Math.max(1, this.options.sweepIntervalMs ?? LSP_DAEMON_SWEEP_INTERVAL_MS);
+		const timer = setInterval(() => {
+			void this.sweep();
+		}, interval);
+		// info 巡检不阻止进程退出
+		timer.unref?.();
+		this.sweepTimer = timer;
+	}
+
+	/** 停止空闲巡检 */
+	private stopSweepTimer(): void {
+		if (!this.sweepTimer) {
+			return;
+		}
+		clearInterval(this.sweepTimer);
+		this.sweepTimer = null;
+	}
+}
