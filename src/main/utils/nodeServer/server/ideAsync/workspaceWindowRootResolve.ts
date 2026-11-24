@@ -5,8 +5,7 @@
  * 平台窗口仅借用身份解析，不参与业主查询与打开/聚焦目标。
  */
 
-import path from 'node:path';
-import { normRootKey } from '../../types/ide/workspaceFolders';
+import { isSameWorkspacePath, isWithinWorkspaceRoot } from './workspacePathCanonical';
 import { folderIdentityOf, readWorkspaceSnapshotV2, workspaceFileIdentityOf } from './workspaceSnapshot';
 import {
   isPlatformWindow,
@@ -93,24 +92,22 @@ export function hasOtherWindowHoldingIdentity(
   return false;
 }
 
-/** 按根路径查找持有该工作区的窗口 id（归一比较；未命中返回 null） */
+/** 按根路径查找持有该工作区的窗口 id（规范化 + realpath 去重比较；未命中返回 null） */
 export function findWindowRootByPath(absRoot: string): string | null {
-  const target = normRootKey(path.resolve(absRoot));
   for (const [winId, entry] of listWindowRootEntries()) {
     // info 平台窗口不作为打开/聚焦目标
     if (isPlatformWindow(winId)) {
       continue;
     }
-    if (entry.root && normRootKey(entry.root) === target) {
+    if (entry.root && isSameWorkspacePath(entry.root, absRoot)) {
       return winId;
     }
   }
   return null;
 }
 
-/** 按文件绝对路径查找包含它的窗口根（路径包含；未命中返回 null） */
+/** 按文件绝对路径查找包含它的窗口根（规范化 + realpath 包含判定；未命中返回 null） */
 export function findWindowRootContainingFile(absFile: string): string | null {
-  const fileNorm = normRootKey(path.resolve(absFile));
   for (const [winId, entry] of listWindowRootEntries()) {
     // info 平台窗口不作为打开/聚焦目标
     if (isPlatformWindow(winId)) {
@@ -119,8 +116,7 @@ export function findWindowRootContainingFile(absFile: string): string | null {
     if (!entry.root) {
       continue;
     }
-    const rootNorm = normRootKey(entry.root);
-    if (fileNorm === rootNorm || fileNorm.startsWith(`${rootNorm}/`)) {
+    if (isWithinWorkspaceRoot(entry.root, absFile)) {
       return winId;
     }
   }

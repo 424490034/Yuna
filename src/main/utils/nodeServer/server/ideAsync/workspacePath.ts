@@ -7,10 +7,15 @@
 
 import path from 'node:path';
 
+import { isWithinWorkspaceRoot, isWithinWorkspaceRootLexical } from './workspacePathCanonical';
+
 /**
  * 将相对路径解析到工作区根内。
  * @returns 根内绝对路径；空串/`.` 返回根本身；越界或非法返回 null
  * （leading `../` 不做剥离重映射——明确拒绝语义，防止写错位置无感知）
+ *
+ * 越界判定两层：先词法前缀快速拒绝，再 realpath 校验堵 junction/符号链接逃逸；
+ * 目标不存在或无法 realpath 时自动降级词法，不影响新建文件/目录的解析。
  */
 export function resolveInRoot(root: string, rel: string): string | null {
   if (path.isAbsolute(rel)) {
@@ -23,12 +28,14 @@ export function resolveInRoot(root: string, rel: string): string | null {
     return normalizedRoot;
   }
   const target = path.resolve(normalizedRoot, normalized);
-  const rootWithSep = normalizedRoot.endsWith(path.sep)
-    ? normalizedRoot
-    : normalizedRoot + path.sep;
-  return target === normalizedRoot || target.startsWith(rootWithSep)
-    ? target
-    : null;
+  // info 先词法判定（零 IO 快速拒绝），再做 realpath 判定（防符号链接/junction 逃逸）
+  if (!isWithinWorkspaceRootLexical(normalizedRoot, target)) {
+    return null;
+  }
+  if (!isWithinWorkspaceRoot(normalizedRoot, target)) {
+    return null;
+  }
+  return target;
 }
 
 /**

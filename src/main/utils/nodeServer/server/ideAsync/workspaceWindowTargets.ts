@@ -13,6 +13,7 @@ import {
   workspaceFileIdentityOf,
   type IdeWorkspaceSnapshotV2,
 } from './workspaceSnapshot';
+import { dedupeWorkspacePaths } from './workspacePathCanonical';
 import { readWindowRootEntry, type WindowRootEntry } from './workspaceWindowRootRegistry';
 import {
   findWindowRootByPath,
@@ -129,7 +130,11 @@ export function buildFoldersForWindowRoot(
     identityOverride ??
     (configPath ? workspaceFileIdentityOf(configPath) : folderIdentityOf(root));
   const refPaths = readRefsForIdentityWithFile(snapshot, identity);
-  const refs = refPaths.map((p) => buildFolder('reference', p));
+  // info 多根去重：规范化 + realpath 合并同一根（含主根自身/符号链接别名），避免同一文件多份
+  const uniqueRefs = dedupeWorkspacePaths([root, ...refPaths]).filter(
+    (candidate) => normRootKey(candidate) !== normRootKey(root),
+  );
+  const refs = uniqueRefs.map((p) => buildFolder('reference', p));
   return [buildFolder('main', root), ...refs];
 }
 

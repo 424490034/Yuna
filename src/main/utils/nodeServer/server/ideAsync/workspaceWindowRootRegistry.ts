@@ -12,12 +12,12 @@
  */
 
 import path from 'node:path';
-import { normRootKey } from '../../types/ide/workspaceFolders';
 import {
   mergeRecentPaths,
   readWorkspaceSnapshotV2,
   writeWorkspaceSnapshotV2,
 } from './workspaceSnapshot';
+import { isSameWorkspacePath } from './workspacePathCanonical';
 
 /** 窗口根注册表条目：root=null 表示已注册但无项目；configPath 为 .yuna-workspace 文件挂载来源 */
 export type WindowRootEntry = {
@@ -74,13 +74,12 @@ export function registerWindowRootIfVacant(
   root: string,
 ): RegisterWindowRootIfVacantResult {
   const entry = windowRootsByYunaWinId.get(yunaWinId);
-  const targetNorm = normRootKey(path.resolve(root));
   if (!entry || (!entry.root && !entry.configPath)) {
     registerWindowRoot(yunaWinId, root);
     return 'registered';
   }
   // info 同根幂等：不重写条目（防 configPath 被目录形态覆盖），身份键维持载体文件语义
-  if (entry.root && normRootKey(entry.root) === targetNorm) {
+  if (entry.root && isSameWorkspacePath(entry.root, root)) {
     return 'idempotent';
   }
   return 'rejected';
