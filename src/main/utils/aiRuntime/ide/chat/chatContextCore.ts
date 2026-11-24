@@ -23,6 +23,8 @@ import {
 } from './toolTrimGuardCore';
 // info 无用结果置空判定（protectedResult 在轮内裁剪 elide 决策点消费；计划读保护经该入口接线）
 import { shouldElideUselessResult } from './compactionGuardCore';
+// info 压缩预算一次预扫：各裁剪阶段仅重算变更条目，避免重复全量分词
+import { createCompactionTokenBudget } from './compactionBudgetCore';
 // info 计划相关工具结果保护（计划族工具/计划路径读取/计划路径命令产物）
 import { isPlanProtectedToolResult } from './planProtectedResultCore';
 // info AI SDK 消息类型（仅类型导入；轮内 step 边界裁剪作用于 ModelMessage 形态）
@@ -2195,12 +2197,18 @@ export function compactHistoryForSend(
   if (history.length === 0) {
     return { items: history, level: 'none', skipReason: 'no-messages' };
   }
-  // info 非消息前缀（system prompt + 工具定义）估算：从历史内锚一次推导，
+  // info 压缩预算预扫：历史条目只分词一次，各阶段按变更条目增量复算
+  const budget = createCompactionTokenBudget({
+    items: history,
+    estimateText: (text) => estimateTextTokens(text),
+    imageTokens: IMAGE_LOW_DETAIL_TOKENS,
+  });
+  // info 非消息前缀（system prompt + 工具定义）估算：由预扫前缀累计一次推导，
   // 供全部锚定判定与压缩后残余守卫共用——「system 主导」会话缺失该值时，
   // 清锚后的残余回退纯本地口径会低估至接近零，进度守卫失效导致每轮重复压缩
-  const prefixTokens = deriveNonMessagePrefixTokens(history);
+  const prefixTokens = budget.prefixTokens();
   // info 压缩区间起点（token 预算保留尾部 + 前移到 user 消息边界）——跨轮预算与 L1 共用切点
-  const keepStart = computeRetainStart(history, recentKeep, tokenLimit);
+  const keepStart = budget.retainStart(recentKeep, tokenLimit);
   // info 常规单轮工具结果预算：超长结果正文裁剪（无变化保持原引用，满足"原样"语义）
   let base = history;
   for (let i = 0; i < base.length; i += 1) {
@@ -2223,7 +2231,7 @@ export function compactHistoryForSend(
   const supersededPruned = base !== beforeSupersededPrune;
   // info 跨轮工具结果总预算：仅在本轮确实超限（或强制压缩）时执行；
   // info 与轮末/超限剪枝语义一致，避免未超限时为少量 body 改写前缀缓存
-  const anchoredBeforeBudget = estimateHistoryTokensAnchored(history, prefixTokens);
+  const anchoredBeforeBudget = budget.anchoredTokens(prefixTokens);
   const overLimit = anchoredBeforeBudget > tokenLimit;
   const globalBudget =
     overLimit || force
@@ -2236,12 +2244,13 @@ export function compactHistoryForSend(
         )
       : { items: base, changed: false, trimmedResultCount: 0, freedTokens: 0 };
   base = globalBudget.items;
+  budget.reconcile(base);
   // info 未超限（非 force）：常规预算 + 跨轮预算 + 尾部 superseded 裁剪即为终点
   // info 发生过任一体量裁剪时标记 budget 级别，供外层观测与持久化判断
   // info 判定口径与计量条/外层门禁同源（usage 锚定 + 非消息前缀）：本地估算不含 system prompt
   // 与工具定义，锚定超限而本地未超限时若在此早退，压缩将永远不执行（每轮全量重发滚雪球）
   const budgetLevelChanged = globalBudget.changed || supersededPruned;
-  if (!force && estimateHistoryTokensAnchored(base, prefixTokens) <= tokenLimit) {
+  if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
     return {
       items: base,
       level: budgetLevelChanged ? 'budget' : 'none',
@@ -2256,8 +2265,9 @@ export function compactHistoryForSend(
   // info 压缩已触发：superseded read 裁剪作为 budget 级补充步骤（同路径旧读替换占位；
   // info 不单独触发——未压缩请求不执行，避免额外破坏 prompt cache 前缀）
   base = applySupersededReadPruning(base);
+  budget.reconcile(base);
   // info 补充裁剪后达标（非 force）：budget 级即为终点（省去 L1 收紧）
-  if (!force && estimateHistoryTokensAnchored(base, prefixTokens) <= tokenLimit) {
+  if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
     return {
       items: base,
       level: 'budget',
@@ -2286,8 +2296,9 @@ export function compactHistoryForSend(
     }
       if (roundChanged) {
         tightened = next;
+        budget.reconcile(tightened);
         // info 收紧后达标（非 force）：L1 即为终点
-        if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+        if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
           return {
             items: tightened,
             level: 'budget',
@@ -2320,8 +2331,9 @@ export function compactHistoryForSend(
   );
   if (deepTrim.changed) {
     tightened = deepTrim.items;
+    budget.reconcile(tightened);
     // info 深度折叠后达标（非 force）：budget 级即为终点，历史全保留
-    if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+    if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
       return {
         items: tightened,
         level: 'budget',
@@ -2342,7 +2354,8 @@ export function compactHistoryForSend(
     });
     if (autoShake.changed) {
       tightened = autoShake.items;
-      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+      budget.reconcile(tightened);
+      if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
         return {
           items: tightened,
           level: 'budget',
@@ -2358,7 +2371,8 @@ export function compactHistoryForSend(
     });
     if (rescueShake.changed) {
       tightened = rescueShake.items;
-      if (!force && estimateHistoryTokensAnchored(tightened, prefixTokens) <= tokenLimit) {
+      budget.reconcile(tightened);
+      if (!force && budget.anchoredTokens(prefixTokens) <= tokenLimit) {
         return {
           items: tightened,
           level: 'budget',
@@ -2392,10 +2406,10 @@ export function compactHistoryForSend(
   // info remaining 初始值 = 本地历史 + 非消息前缀（真实残余口径，与触发判定同源）；
   // 逐条扣减用本地单条估算——prefix 部分不受丢条影响，天然留底（保守少丢）
   let compactCount = 0;
-  let remaining = estimateHistoryTokens(tightened) + prefixTokens;
+  let remaining = budget.totalTokens() + prefixTokens;
   for (let i = 0; i < keepStart; i += 1) {
-    // info 单条扣减与主估算同口径（CJK 加权，含图片档）——chars/4 行内估算会让中文会话丢消息数量偏少
-    remaining -= estimateHistoryTokens([tightened[i]]);
+    // info 单条扣减复用预扫 token 表（与主估算同口径，避免重复全量分词）
+    remaining -= budget.tokensOf(i);
     compactCount += 1;
     // info 移除到预算内即停
     if (remaining <= tokenLimit) {

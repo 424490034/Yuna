@@ -23,6 +23,11 @@ import {
   type TranscriptSearchMode,
 } from './sessionTranscriptIndexFts';
 import { TranscriptIndexHandle } from './sessionTranscriptIndexStore';
+import {
+  TRANSCRIPT_ARCHIVE_INDEX_META_KEY,
+  TRANSCRIPT_ARCHIVE_INDEX_NAME,
+  TRANSCRIPT_ARCHIVE_INDEX_VERSION,
+} from './sessionTranscriptIndexTypes';
 
 /** 索引库基础表结构（WAL + 会话/消息/meta，不含 FTS） */
 const TRANSCRIPT_BASE_DDL = `
@@ -44,12 +49,16 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY,
   file INTEGER NOT NULL,
+  thread_id TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL,
   at INTEGER NOT NULL,
   text TEXT NOT NULL,
   search_text TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_file ON messages(file);
+CREATE INDEX IF NOT EXISTS idx_files_thread_path ON files(thread_id, path);
+CREATE INDEX IF NOT EXISTS idx_files_workspace_updated ON files(workspace_key, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_files_updated ON files(updated_at DESC);
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value INTEGER NOT NULL
@@ -210,12 +219,64 @@ function resolveSearchMode(db: DatabaseSync, probe?: Fts5Probe): { mode: Transcr
   return { mode: 'like', reason };
 }
 
+/** 判定表是否已存在指定列（迁移探测） */
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  try {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name?: string }[];
+    return rows.some((row) => row.name === column);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 建立/迁移归档检索复合索引（(threadId, at)）。
+ * 旧库补 thread_id 列并回填；全过程单事务，失败回滚，下次打开可重试。
+ * @param db 已打开连接
+ */
+export function ensureTranscriptArchiveIndex(db: DatabaseSync): void {
+  const version = readMetaNumber(db, TRANSCRIPT_ARCHIVE_INDEX_META_KEY) ?? 0;
+  const hasThreadId = hasColumn(db, 'messages', 'thread_id');
+  // info 已是当前版本且列存在：仅确保索引存在（幂等）
+  if (version >= TRANSCRIPT_ARCHIVE_INDEX_VERSION && hasThreadId) {
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS ${TRANSCRIPT_ARCHIVE_INDEX_NAME} ON messages(thread_id, at DESC)`,
+    );
+    return;
+  }
+  db.exec('BEGIN');
+  try {
+    if (!hasThreadId) {
+      db.exec("ALTER TABLE messages ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''");
+    }
+    // info 旧消息按所属文件行回填线程 id；空线程保持空串（查询侧按已归档数据兜底）
+    db.exec(`
+      UPDATE messages
+      SET thread_id = COALESCE((SELECT f.thread_id FROM files f WHERE f.id = messages.file), '')
+      WHERE thread_id = '' OR thread_id IS NULL
+    `);
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS ${TRANSCRIPT_ARCHIVE_INDEX_NAME} ON messages(thread_id, at DESC)`,
+    );
+    writeMetaNumber(db, TRANSCRIPT_ARCHIVE_INDEX_META_KEY, TRANSCRIPT_ARCHIVE_INDEX_VERSION);
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // info 回滚失败：保留原始异常，交由打开层隔离重建
+    }
+    throw error;
+  }
+}
+
 /** 创建连接并初始化表结构；初始化失败时关闭连接后抛出 */
 function createHandle(resolved: string, probe?: Fts5Probe): TranscriptIndexHandle {
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   const db = new DatabaseSync(resolved);
   try {
     db.exec(TRANSCRIPT_BASE_DDL);
+    ensureTranscriptArchiveIndex(db);
     const resolvedMode = resolveSearchMode(db, probe);
     let mode = resolvedMode.mode;
     let reason = resolvedMode.reason;

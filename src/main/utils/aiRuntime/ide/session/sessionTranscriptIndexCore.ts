@@ -323,6 +323,20 @@ export function listIndexedSessions(dbPath: string): IndexedTranscriptFile[] {
   return handle ? handle.listFiles() : [];
 }
 
+/**
+ * 按作用域列出索引会话行（工作区索引 + 最近活动倒序）。
+ * @param dbPath 索引库路径
+ * @param options 工作区过滤与条数上限
+ * @returns 会话行
+ */
+export function listIndexedSessionsScoped(
+  dbPath: string,
+  options: { workspaceKey?: string; limit?: number } = {},
+): IndexedTranscriptFile[] {
+  const handle = openTranscriptIndex(dbPath);
+  return handle ? handle.listFilesScoped(options) : [];
+}
+
 /** 匹配检索词的会话 id（可选工作区过滤） */
 export function queryTranscriptSessionIds(match: string, dbPath: string, workspaceKey?: string): string[] {
   const handle = openTranscriptIndex(dbPath);
