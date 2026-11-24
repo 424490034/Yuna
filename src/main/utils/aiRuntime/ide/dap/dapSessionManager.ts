@@ -27,12 +27,26 @@ import { fetchDapVariableTree } from './dapEvalCore';
 import {
   DapSessionPool,
   buildDapSessionSignature,
+  type DapPoolDiscardEvent,
   type DapPoolEntry,
+  type DapSessionPoolOptions,
 } from './dapSessionPool';
 import {
   DapReuseCapabilityRegistry,
   type DapReuseProbeResult,
 } from './dapReuseCapability';
+import {
+  DapReuseObservability,
+  DapReuseTimeoutError,
+  isDapReuseTimeoutError,
+  type DapReuseSnapshot,
+} from './dapReuseObservability';
+import {
+  DAP_REUSE_DEFAULT_POLICY,
+  loadDapReusePolicy,
+  type DapReusePolicy,
+} from './dapReusePolicy';
+import { aiLogger } from '../../../logger';
 
 /** 会话状态 */
 export type DapState = 'launching' | 'configuring' | 'stopped' | 'running' | 'terminated';
@@ -370,7 +384,7 @@ const REUSE_BREAKPOINT_TIMEOUT_MS = 600;
  */
 function withDapTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    const timer = setTimeout(() => reject(new DapReuseTimeoutError(message)), timeoutMs);
     timer.unref?.();
     promise.then(
       (value) => {
@@ -437,6 +451,28 @@ function mergeLaunchBreakpoints(
   return merged;
 }
 
+/** 会话管理器选项 */
+export interface DapSessionManagerOptions {
+  /** 复用策略程序化覆盖（优先级最高） */
+  reusePolicy?: Partial<DapReusePolicy>;
+  /** 复用可观测器（测试注入） */
+  reuseObservability?: DapReuseObservability;
+  /** 复用汇总日志出口（缺省不输出） */
+  reuseLogSink?: (line: string) => void;
+  /** 空闲池选项（测试注入） */
+  idlePoolOptions?: DapSessionPoolOptions<DapHostSession, DapPoolPayload>;
+}
+
+/** 管理器级复用快照 */
+export interface DapReuseManagerSnapshot extends DapReuseSnapshot {
+  /** 当前空闲池条目数 */
+  idleSessions: number;
+  /** 能力缓存条目数 */
+  capabilityCacheEntries: number;
+  /** 当前生效的复用策略 */
+  policy: DapReusePolicy;
+}
+
 /** 会话管理器 */
 export class DapSessionManager {
   /** 线程 → 会话 */
@@ -453,9 +489,40 @@ export class DapSessionManager {
   /** 会话状态变更监听器集合 */
   private readonly changeListeners = new Set<DapSessionChangeListener>();
   /** 空闲会话复用池 */
-  private readonly idlePool = new DapSessionPool<DapHostSession, DapPoolPayload>();
+  private readonly idlePool: DapSessionPool<DapHostSession, DapPoolPayload>;
   /** 复用能力注册表（声明 + 观测缓存） */
-  private readonly reuseCapabilities = new DapReuseCapabilityRegistry();
+  private readonly reuseCapabilities: DapReuseCapabilityRegistry;
+  /** 复用可观测器 */
+  private readonly reuseObservability: DapReuseObservability;
+  /** 复用策略程序化覆盖 */
+  private readonly reusePolicyOverrides: Partial<DapReusePolicy> | undefined;
+  /** 当前生效的复用策略 */
+  private reusePolicy: DapReusePolicy;
+
+  /**
+   * @param options 管理器选项
+   */
+  constructor(options: DapSessionManagerOptions = {}) {
+    this.reuseObservability =
+      options.reuseObservability ??
+      new DapReuseObservability(
+        options.reuseLogSink ? { logSink: options.reuseLogSink } : {},
+      );
+    this.reusePolicyOverrides = options.reusePolicy;
+    this.reusePolicy = {
+      ...DAP_REUSE_DEFAULT_POLICY,
+      ...(options.reusePolicy ?? {}),
+    };
+    this.idlePool = new DapSessionPool<DapHostSession, DapPoolPayload>({
+      ...(options.idlePoolOptions ?? {}),
+      onDiscard: (event) => this.handlePoolDiscard(event),
+    });
+    this.reuseCapabilities = new DapReuseCapabilityRegistry();
+    this.reuseCapabilities.configure({
+      maxEntries: this.reusePolicy.capabilityCacheMax,
+      ttlMs: this.reusePolicy.capabilityCacheTtlMs,
+    });
+  }
 
   /** 订阅会话状态变更（返回退订函数） */
   onChange(listener: DapSessionChangeListener): () => void {
@@ -556,6 +623,8 @@ export class DapSessionManager {
     }
     const pendingBreakpoints = this.listPendingBreakpoints(input.threadId);
     const configs = loadDapAdapterConfigs(input.cwd);
+    // info 子会话不参与复用；根会话按工作区配置解析复用策略
+    const reusePolicy = input.parentThreadId ? undefined : this.resolveReusePolicy(input.cwd);
     let adapter: DapAdapterDefinition;
     let commandPath: string;
     if (input.customAdapter) {
@@ -624,13 +693,14 @@ export class DapSessionManager {
           ...(adapter.transport ? { transport: adapter.transport } : {}),
           launch: launchPayload,
         });
-    const reuseCapability = signature
-      ? this.probeReuseCapability({
-          adapter,
-          commandPath,
-          custom: input.customAdapter !== undefined,
-        })
-      : undefined;
+    const reuseCapability =
+      signature && reusePolicy?.enabled === true
+        ? this.probeReuseCapability({
+            adapter,
+            commandPath,
+            custom: input.customAdapter !== undefined,
+          })
+        : undefined;
     let reuseSupported = reuseCapability?.supported === true;
     if (signature && reuseCapability && reuseSupported) {
       const pooled = this.idlePool.acquire(signature);
@@ -651,8 +721,9 @@ export class DapSessionManager {
             versionToken: reuseCapability.versionToken,
             supported: true,
           });
+          this.reuseObservability.recordHit();
           return revived;
-        } catch {
+        } catch (error) {
           // info 复用失败：按版本记住不支持，丢弃池条目后回退全量启动
           reuseSupported = false;
           this.reuseCapabilities.record({
@@ -660,8 +731,15 @@ export class DapSessionManager {
             versionToken: reuseCapability.versionToken,
             supported: false,
           });
-          this.idlePool.discard(pooled);
+          this.idlePool.discard(pooled, 'fallback');
+          this.reuseObservability.recordFallback({
+            reason: error instanceof Error ? error.message : String(error),
+            timedOut: isDapReuseTimeoutError(error),
+          });
         }
+      } else {
+        // info 能力允许复用但池内无可用会话：计入未命中
+        this.reuseObservability.recordMiss();
       }
     }
     this.disposeThread(input.threadId);
@@ -848,7 +926,7 @@ export class DapSessionManager {
     // info 先等上一轮断点队列落定，超时说明宿主状态不明，回退全量启动
     const settled = await this.awaitSettle(entry.payload.settle);
     if (!settled) {
-      throw new Error('池化调试会话仍在处理上一轮请求');
+      throw new DapReuseTimeoutError('池化调试会话仍在处理上一轮请求');
     }
     if (!host.alive) {
       throw new Error('池化调试会话已结束');
@@ -1816,6 +1894,50 @@ export class DapSessionManager {
     return this.idlePool.size();
   }
 
+  /** 读取复用可观测快照（含池与能力缓存规模） */
+  getReuseSnapshot(): DapReuseManagerSnapshot {
+    return {
+      ...this.reuseObservability.snapshot(),
+      idleSessions: this.idlePool.size(),
+      capabilityCacheEntries: this.reuseCapabilities.size(),
+      policy: { ...this.reusePolicy },
+    };
+  }
+
+  /**
+   * 解析工作区复用策略并同步能力缓存容量/存活时长。
+   * @param cwd 工作目录
+   * @returns 当前生效策略
+   */
+  private resolveReusePolicy(cwd: string): DapReusePolicy {
+    let policy: DapReusePolicy;
+    try {
+      policy = loadDapReusePolicy({
+        cwd,
+        ...(this.reusePolicyOverrides ? { overrides: this.reusePolicyOverrides } : {}),
+      });
+    } catch {
+      // info 策略读取失败时退回默认值 + 程序化覆盖，避免阻断启动
+      policy = { ...DAP_REUSE_DEFAULT_POLICY, ...(this.reusePolicyOverrides ?? {}) };
+    }
+    this.reuseCapabilities.configure({
+      maxEntries: policy.capabilityCacheMax,
+      ttlMs: policy.capabilityCacheTtlMs,
+    });
+    this.reusePolicy = policy;
+    return policy;
+  }
+
+  /**
+   * 承接空闲池条目回收事件，仅统计 TTL/崩溃/退出清理。
+   * @param event 回收事件
+   */
+  private handlePoolDiscard(event: DapPoolDiscardEvent<DapHostSession, DapPoolPayload>): void {
+    if (event.reason === 'ttl' || event.reason === 'crash' || event.reason === 'shutdown') {
+      this.reuseObservability.recordCleanup(event.reason);
+    }
+  }
+
   /** 确保同一时间只有一个根调试会话 */
   private ensureLaunchSlot(): void {
     for (const [threadId, managed] of [...this.sessions.entries()]) {
@@ -1880,7 +2002,7 @@ export class DapSessionManager {
     managed.disposeOutput = undefined;
     // info 来自复用池的会话按条目统一回收宿主，避免重复释放
     if (managed.poolEntry) {
-      this.idlePool.discard(managed.poolEntry);
+      this.idlePool.discard(managed.poolEntry, 'session-dispose');
       managed.poolEntry = undefined;
     }
     managed.host.dispose();
@@ -2397,4 +2519,6 @@ export class DapSessionManager {
 }
 
 /** 进程级会话管理器 */
-export const dapSessionManager = new DapSessionManager();
+export const dapSessionManager = new DapSessionManager({
+  reuseLogSink: (line) => aiLogger.info(line),
+});

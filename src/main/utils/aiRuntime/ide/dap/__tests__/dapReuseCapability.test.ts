@@ -48,6 +48,36 @@ describe('DapReuseCapabilityCache', () => {
     expect(cache.size()).toBe(0);
     expect(cache.get('k', 'v1')).toBeUndefined();
   });
+
+  it('超过存活时长后条目自动失效', () => {
+    const now = { value: 1_000 };
+    const cache = new DapReuseCapabilityCache({ ttlMs: 1_000, now: () => now.value });
+    cache.set('k', 'v1', true);
+    now.value += 999;
+    expect(cache.get('k', 'v1')).toBe(true);
+    now.value += 1;
+    expect(cache.get('k', 'v1')).toBeUndefined();
+    expect(cache.size()).toBe(0);
+  });
+
+  it('TTL 为 0 时条目不过期', () => {
+    const now = { value: 1_000 };
+    const cache = new DapReuseCapabilityCache({ ttlMs: 0, now: () => now.value });
+    cache.set('k', 'v1', false);
+    now.value += 10 * 60_000;
+    expect(cache.get('k', 'v1')).toBe(false);
+  });
+
+  it('运行期收缩容量时淘汰最久未使用条目', () => {
+    const cache = new DapReuseCapabilityCache({ maxEntries: 3 });
+    cache.set('a', 'v1', true);
+    cache.set('b', 'v1', true);
+    cache.set('c', 'v1', true);
+    cache.configure({ maxEntries: 1 });
+    expect(cache.size()).toBe(1);
+    expect(cache.get('c', 'v1')).toBe(true);
+    expect(cache.get('a', 'v1')).toBeUndefined();
+  });
 });
 
 describe('buildDapReuseCacheKey', () => {
@@ -166,5 +196,34 @@ describe('DapReuseCapabilityRegistry', () => {
     });
     expect(next.supported).toBe(true);
     expect(next.source).toBe('default');
+  });
+
+  it('运行期配置容量后缓存条目有界', () => {
+    const registry = new DapReuseCapabilityRegistry();
+    const first = registry.probe({
+      adapterId: 'adapter-a',
+      commandPath: process.execPath,
+      custom: true,
+      versionToken: 'v1',
+    });
+    registry.record({ cacheKey: first.cacheKey, versionToken: 'v1', supported: true });
+    const second = registry.probe({
+      adapterId: 'adapter-b',
+      commandPath: process.execPath,
+      custom: true,
+      versionToken: 'v1',
+    });
+    registry.record({ cacheKey: second.cacheKey, versionToken: 'v1', supported: true });
+    expect(registry.size()).toBe(2);
+    registry.configure({ maxEntries: 1 });
+    expect(registry.size()).toBe(1);
+    const cached = registry.probe({
+      adapterId: 'adapter-b',
+      commandPath: process.execPath,
+      custom: true,
+      versionToken: 'v1',
+    });
+    expect(cached.source).toBe('cached');
+    expect(cached.supported).toBe(true);
   });
 });

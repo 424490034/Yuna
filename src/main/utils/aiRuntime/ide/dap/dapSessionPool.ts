@@ -39,14 +39,36 @@ export interface DapPoolEntry<T extends DapPoolHost, P extends object> {
   timer?: NodeJS.Timeout;
 }
 
+/** 条目回收原因 */
+export type DapPoolDiscardReason =
+  | 'ttl'
+  | 'crash'
+  | 'replaced'
+  | 'fallback'
+  | 'session-dispose'
+  | 'shutdown'
+  | 'manual';
+
+/** 条目回收事件 */
+export interface DapPoolDiscardEvent<T extends DapPoolHost, P extends object> {
+  /** 启动签名 */
+  signature: string;
+  /** 回收原因 */
+  reason: DapPoolDiscardReason;
+  /** 被回收条目 */
+  entry: DapPoolEntry<T, P>;
+}
+
 /** 池选项 */
-export interface DapSessionPoolOptions {
+export interface DapSessionPoolOptions<T extends DapPoolHost, P extends object> {
   /** 空闲保留时长（毫秒） */
   ttlMs?: number;
   /** 崩溃巡检间隔（毫秒） */
   sweepMs?: number;
   /** 时钟（测试注入） */
   now?: () => number;
+  /** 条目回收回调（观测/测试） */
+  onDiscard?: (event: DapPoolDiscardEvent<T, P>) => void;
 }
 
 /** 入池输入 */
@@ -146,16 +168,19 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
   private readonly sweepMs: number;
   /** 时钟 */
   private readonly now: () => number;
+  /** 条目回收回调 */
+  private readonly onDiscard: ((event: DapPoolDiscardEvent<T, P>) => void) | undefined;
   /** 巡检定时器 */
   private sweepTimer: NodeJS.Timeout | undefined;
 
   /**
    * @param options 池选项
    */
-  constructor(options: DapSessionPoolOptions = {}) {
+  constructor(options: DapSessionPoolOptions<T, P> = {}) {
     this.ttlMs = options.ttlMs ?? DAP_IDLE_SESSION_TTL_MS;
     this.sweepMs = options.sweepMs ?? DAP_IDLE_SESSION_SWEEP_MS;
     this.now = options.now ?? (() => Date.now());
+    this.onDiscard = options.onDiscard;
   }
 
   /** 当前池条目数 */
@@ -180,7 +205,7 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
     const existing = this.entries.get(input.signature);
     if (existing && existing.host !== input.host) {
       // info 同签名仅保留最新宿主，旧宿主立即回收避免进程堆积
-      this.discard(existing);
+      this.discard(existing, 'replaced');
     }
     const at = this.now();
     const entry: DapPoolEntry<T, P> = {
@@ -208,7 +233,7 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
       return undefined;
     }
     if (!entry.host.alive) {
-      this.discard(entry);
+      this.discard(entry, 'crash');
       return undefined;
     }
     entry.refCount += 1;
@@ -239,13 +264,15 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
   /**
    * 丢弃条目并释放宿主。
    * @param entry 条目
+   * @param reason 回收原因
    */
-  discard(entry: DapPoolEntry<T, P>): void {
+  discard(entry: DapPoolEntry<T, P>, reason: DapPoolDiscardReason = 'manual'): void {
     if (this.entries.get(entry.signature) === entry) {
       this.entries.delete(entry.signature);
     }
     this.clearTtl(entry);
     entry.host.dispose();
+    this.onDiscard?.({ signature: entry.signature, reason, entry });
     if (this.entries.size === 0) {
       this.stopSweepTimer();
     }
@@ -260,12 +287,12 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
     let removed = 0;
     for (const entry of [...this.entries.values()]) {
       if (!entry.host.alive) {
-        this.discard(entry);
+        this.discard(entry, 'crash');
         removed += 1;
         continue;
       }
       if (entry.refCount === 0 && now - entry.lastUsedAt >= this.ttlMs) {
-        this.discard(entry);
+        this.discard(entry, 'ttl');
         removed += 1;
       }
     }
@@ -275,7 +302,7 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
   /** 释放全部条目并停止巡检 */
   disposeAll(): void {
     for (const entry of [...this.entries.values()]) {
-      this.discard(entry);
+      this.discard(entry, 'shutdown');
     }
     this.stopSweepTimer();
   }
@@ -296,7 +323,7 @@ export class DapSessionPool<T extends DapPoolHost, P extends object> {
         this.armTtl(entry);
         return;
       }
-      this.discard(entry);
+      this.discard(entry, 'ttl');
     }, remaining);
     timer.unref?.();
     entry.timer = timer;
