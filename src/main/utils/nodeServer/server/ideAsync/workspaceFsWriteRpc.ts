@@ -7,6 +7,7 @@ import {
   assertFolderWritable,
   rootKeyFromOptions,
   writeOptionsFromArgs,
+  asRecord,
   asString,
   argAt,
   type WorkspaceHandlerMap,
@@ -18,7 +19,9 @@ import {
 } from './explorerReadonlyCore';
 import {
   decodeTextBuffer,
-  encodeTextBuffer,
+  detectLineEndings,
+  normalizeLineEndings,
+  writeTextFileAtomic,
 } from '../../../aiRuntime/core/textEncoding';
 import { getIdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 import type { YunaFolder } from '../../types/ide/workspaceFolders';
@@ -62,9 +65,8 @@ export const fsWriteHandlers: WorkspaceHandlerMap = {
       targetFolder = target.folder;
     }
     try {
-      await fs.mkdir(path.dirname(abs), { recursive: true });
       // info 写入编码（写前嗅探保留原编码）：
-      // 显式 encoding 参数优先（渲染层从读响应透传）；未传且覆盖已有文件时嗅探原编码回写，
+      // 显式 encoding 参数优先（渲染层从读响应透传，命中时零整读）；未传且覆盖已有文件时嗅探原编码回写，
       // 避免 GBK/UTF-16 文件被强制 utf-8 重编码；新建文件恒 utf-8
       let writeEncoding = asString(argAt(args, 2)).trim();
       if (!writeEncoding) {
@@ -75,18 +77,26 @@ export const fsWriteHandlers: WorkspaceHandlerMap = {
           writeEncoding = 'utf8';
         }
       }
-      const outBuf =
-        writeEncoding && writeEncoding.toLowerCase() !== 'utf-8' && writeEncoding.toLowerCase() !== 'utf8'
-          ? encodeTextBuffer(content, writeEncoding)
-          : Buffer.from(content, 'utf8');
-      await fs.writeFile(abs, outBuf);
+      // info 行尾保留：渲染层透传读盘时的行尾类型（编辑器缓冲通常为 LF），按原行尾归一化再落盘
+      const writeOptionsRecord = asRecord(writeOptions);
+      const targetLineEndings =
+        typeof writeOptionsRecord.lineEndings === 'string' ? writeOptionsRecord.lineEndings : undefined;
+      const normalizedContent = normalizeLineEndings(content, targetLineEndings);
+      // info 原子写：临时文件 + fsync + rename（失败清理/回滚），避免半写与截断；返回磁盘 size/mtime 供渲染层登记基线
+      const written = await writeTextFileAtomic(abs, normalizedContent, writeEncoding || 'utf8');
       // info 写盘后经内核 LSP 直写同步（fire-and-forget；worker 不可用时静默；外部文件不参与）
       if (targetFolder) {
         void getIdeToolWorkerClient()
-          .lspSync(targetFolder.absPath, abs, content, 'workspace-fs-write', 'write', true)
+          .lspSync(targetFolder.absPath, abs, normalizedContent, 'workspace-fs-write', 'write', true)
           .catch(() => undefined);
       }
-      return { ok: true };
+      return {
+        ok: true,
+        encoding: writeEncoding || 'utf8',
+        lineEndings: detectLineEndings(normalizedContent),
+        size: written.size,
+        mtimeMs: written.mtimeMs,
+      };
     } catch (err) {
       return {
         ok: false,

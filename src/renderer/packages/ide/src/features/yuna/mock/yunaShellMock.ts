@@ -2922,12 +2922,12 @@ export const createYunaShellMock = () => ({
       ),
     ),
   subscribeWorkspaceFileIndexReady: noopUnsubscribe,
-  // info 主进程 workspaceFsWatcher 变更广播（资源管理器自动刷新；payload 带 rootKey）
+  // info 主进程 workspaceFsWatcher 变更广播（资源管理器自动刷新；payload 带 rootKey 与相对变更路径）
   subscribeWorkspaceFsChanged: (
-    callback: (payload: { rootKey?: string }) => void,
+    callback: (payload: { rootKey?: string; paths?: string[] }) => void,
   ) =>
     subscribePlatformChannel('yuna-shell:workspaceFsChanged', (payload) =>
-      callback((payload ?? {}) as { rootKey?: string }),
+      callback((payload ?? {}) as { rootKey?: string; paths?: string[] }),
     ),
   // info 主进程参考项目增删广播（跨窗口同步资源管理器根清单）
   subscribeWorkspaceRefsChanged: (callback: () => void) =>
