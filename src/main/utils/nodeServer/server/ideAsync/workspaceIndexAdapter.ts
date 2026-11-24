@@ -10,9 +10,16 @@ import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
 import type { PreparedQuery } from './fuzzyFileSearchCore';
 import {
 	createWorkspaceSearchIndex,
+	resolveWorkspaceSearchIndexOptions,
 	type WorkspaceSearchIndex,
 	type WorkspaceSearchIndexOptions,
 } from './workspaceSearchIndexCore';
+import {
+	computeSearchIndexFileFingerprint,
+	computeSearchIndexOptionsHash,
+	createDefaultWorkspaceSearchIndexStore,
+	type WorkspaceSearchIndexStore,
+} from './workspaceSearchIndexStore';
 
 /** 快速打开文件清单拉取上限（宽松上限：内存评分 5 万条路径可在数十 ms 内完成） */
 export const WORKSPACE_SEARCH_MAX_FILES = 50000;
@@ -53,8 +60,8 @@ export function workspaceIndexFileKey(rootAbs: string, target: string): string {
 }
 
 /** 列取工作区文件相对路径（委托索引单例，统一遍历选项，避免各消费方各扫全树） */
-export function listWorkspaceIndexFiles(rootAbs: string): Promise<string[]> {
-	return getWorkspaceFileIndex().list(rootAbs, {
+export async function listWorkspaceIndexFiles(rootAbs: string): Promise<string[]> {
+	const files = await getWorkspaceFileIndex().list(rootAbs, {
 		includeDotDirs: false,
 		ignoreDirs: [...IGNORED_DIR_NAMES],
 		maxFiles: WORKSPACE_SEARCH_MAX_FILES,
@@ -62,6 +69,9 @@ export function listWorkspaceIndexFiles(rootAbs: string): Promise<string[]> {
 		detail: 'minimal',
 		order: 'path',
 	});
+	// info 清单到手后先预热倒排快照：命中则首查直接复用位图；未命中/损坏由查询重建并回写
+	await warmWorkspaceSearchIndex(rootAbs, files);
+	return files;
 }
 
 /** 工作区索引状态（ready=已构建完成；building=构建中） */
@@ -74,6 +84,12 @@ const MAX_CACHED_SEARCH_INDEX_ROOTS = 8;
 
 /** 根键 → 倒排候选索引（按最近使用排序，越靠后越新） */
 const searchIndexCache = new Map<string, WorkspaceSearchIndex>();
+
+/** 倒排快照持久化存储（undefined=未创建，null=目录不可用退化为纯内存） */
+let searchIndexStore: WorkspaceSearchIndexStore | null | undefined;
+
+/** 正在预热加载的根（避免同一根并发重复读盘） */
+const searchIndexWarmInFlight = new Map<string, Promise<void>>();
 
 /** 读取环境变量数值（非法/未设置返回 undefined，回退核心缺省值） */
 function envNumber(name: string): number | undefined {
@@ -98,6 +114,23 @@ function resolveSearchIndexOptions(): WorkspaceSearchIndexOptions {
 	};
 }
 
+/** 取生效选项与对应指纹哈希（选项变更即换快照文件名，旧快照自然失效） */
+function resolveEffectiveSearchIndexOptions(): { options: WorkspaceSearchIndexOptions; hash: string } {
+	const resolved = resolveWorkspaceSearchIndexOptions(resolveSearchIndexOptions());
+	return { options: resolved, hash: computeSearchIndexOptionsHash(resolved) };
+}
+
+/** 取持久化存储（首次创建后清理过期快照，失败静默） */
+function acquireSearchIndexStore(): WorkspaceSearchIndexStore | null {
+	if (searchIndexStore === undefined) {
+		searchIndexStore = createDefaultWorkspaceSearchIndexStore();
+		if (searchIndexStore) {
+			void searchIndexStore.prune().catch(() => {});
+		}
+	}
+	return searchIndexStore;
+}
+
 /** 取根对应的倒排索引并刷新 LRU 位置 */
 function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 	const key = normalizeWorkspaceRootKey(rootAbs);
@@ -107,7 +140,7 @@ function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 		searchIndexCache.set(key, existing);
 		return existing;
 	}
-	const created = createWorkspaceSearchIndex(resolveSearchIndexOptions());
+	const created = createWorkspaceSearchIndex(resolveWorkspaceSearchIndexOptions(resolveSearchIndexOptions()));
 	searchIndexCache.set(key, created);
 	while (searchIndexCache.size > MAX_CACHED_SEARCH_INDEX_ROOTS) {
 		const oldest = searchIndexCache.keys().next().value;
@@ -117,6 +150,84 @@ function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
 		searchIndexCache.delete(oldest);
 	}
 	return created;
+}
+
+/** 落盘当前索引快照（异步合并写入，不阻塞查询） */
+function scheduleSearchIndexPersist(rootAbs: string, index: WorkspaceSearchIndex, files: readonly string[]): void {
+	const store = acquireSearchIndexStore();
+	if (!store) {
+		return;
+	}
+	const effective = resolveEffectiveSearchIndexOptions();
+	store.scheduleSave({
+		root: rootAbs,
+		optionsHash: effective.hash,
+		fingerprint: () => computeSearchIndexFileFingerprint(files),
+		snapshot: () => index.snapshot(),
+	});
+}
+
+/** 预热加载：指纹命中则恢复位图，避免启动后首查全量重建；未命中由查询重建并回写 */
+async function runSearchIndexWarm(rootAbs: string, files: readonly string[]): Promise<void> {
+	const store = acquireSearchIndexStore();
+	if (!store) {
+		return;
+	}
+	const cached = searchIndexCache.get(normalizeWorkspaceRootKey(rootAbs));
+	if (cached && (cached.size() > 0 || cached.degraded())) {
+		return;
+	}
+	const effective = resolveEffectiveSearchIndexOptions();
+	const result = await store.load({
+		root: rootAbs,
+		optionsHash: effective.hash,
+		fingerprint: computeSearchIndexFileFingerprint(files),
+	});
+	if (result.status !== 'warm' || !result.snapshot) {
+		return;
+	}
+	// info 读盘期间查询可能已完成内存构建，此时不覆盖以免丢弃更新的清单
+	const target = acquireSearchIndex(rootAbs);
+	if (target.size() > 0 || target.degraded()) {
+		return;
+	}
+	if (target.restore(result.snapshot)) {
+		// info 使索引记录当前清单顺序，避免快照内位序与清单位序不同被误判为变化而重复落盘
+		target.sync(files);
+	}
+}
+
+/**
+ * 预热倒排候选索引：按根去重并发加载持久化快照。
+ * 不可用/指纹不符/损坏时静默跳过，查询路径会自动回退内存构建。
+ */
+export function warmWorkspaceSearchIndex(rootAbs: string, files: readonly string[]): Promise<void> {
+	const key = normalizeWorkspaceRootKey(rootAbs);
+	const inFlight = searchIndexWarmInFlight.get(key);
+	if (inFlight) {
+		return inFlight;
+	}
+	const task = runSearchIndexWarm(rootAbs, files)
+		.catch(() => {})
+		.finally(() => {
+			searchIndexWarmInFlight.delete(key);
+		});
+	searchIndexWarmInFlight.set(key, task);
+	return task;
+}
+
+/** 倒排索引诊断快照（观测/测试用；未创建返回 null） */
+export function getWorkspaceSearchIndexDiagnostics(rootAbs: string): { size: number; degraded: boolean } | null {
+	const index = searchIndexCache.get(normalizeWorkspaceRootKey(rootAbs));
+	if (!index) {
+		return null;
+	}
+	return { size: index.size(), degraded: index.degraded() };
+}
+
+/** 测试注入持久化存储（传 null 关闭持久化；仅测试使用） */
+export function setWorkspaceSearchIndexStoreForTest(store: WorkspaceSearchIndexStore | null): void {
+	searchIndexStore = store;
 }
 
 /** 候选收窄结果：candidates=null 表示回退全量；oversized 提示启用有界评分 */
@@ -142,7 +253,11 @@ export function narrowWorkspaceFileSearchCandidates(
 ): WorkspaceSearchCandidatePool {
 	try {
 		const index = acquireSearchIndex(rootAbs);
-		index.sync(files);
+		const changed = index.sync(files);
+		if (changed) {
+			// info 清单实际变化才调度落盘，未变化查询零额外开销
+			scheduleSearchIndexPersist(rootAbs, index, files);
+		}
 		const result = index.narrow(query);
 		if (!result.paths) {
 			return {
