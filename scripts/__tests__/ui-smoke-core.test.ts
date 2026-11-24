@@ -3,6 +3,7 @@ import {
   detectGuiUnavailable,
   evaluatePanelSnapshot,
   findDuplicateHeadings,
+  findDuplicateTestIds,
   isTransparentColor,
   normalizeHeading,
   parseSmokeArgs,
@@ -54,6 +55,13 @@ describe('ui-smoke-core', () => {
       expect(isTransparentColor('rgba(0, 0, 0, 0)')).toBe(true);
       expect(isTransparentColor('rgb(1, 2, 3)')).toBe(false);
     });
+
+    it('检测重复测试标识并忽略空值', () => {
+      expect(findDuplicateTestIds(['settings-search-panel', ' editor-bottom-panel ', 'settings-search-panel', ''])).toEqual([
+        'settings-search-panel',
+      ]);
+      expect(findDuplicateTestIds(['a', 'b'])).toEqual([]);
+    });
   });
 
   describe('参数解析', () => {
@@ -99,6 +107,20 @@ describe('ui-smoke-core', () => {
       );
       expect(verdict.status).toBe('fail');
       expect(verdict.reasons.some((reason) => reason.includes('重复标题'))).toBe(true);
+    });
+
+    it('重复测试标识判定失败', () => {
+      const verdict = evaluatePanelSnapshot(
+        makeSnapshot({ testIds: ['settings-search-panel', 'settings-search-panel'], id: 'search' }),
+      );
+      expect(verdict.status).toBe('fail');
+      expect(verdict.reasons.some((reason) => reason.includes('重复测试标识'))).toBe(true);
+    });
+
+    it('文本裁剪判定失败', () => {
+      const verdict = evaluatePanelSnapshot(makeSnapshot({ clippedCount: 2, id: 'diagnostics' }));
+      expect(verdict.status).toBe('fail');
+      expect(verdict.reasons).toContain('文本裁剪：2 处');
     });
 
     it('主题不一致与透明颜色判定失败', () => {

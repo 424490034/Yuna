@@ -242,6 +242,7 @@ export const EditorBottomPanel = memo(function EditorBottomPanel({
       />
       <div
         className={`ref-editor-split-bottom ${isMaximized ? 'is-maximized' : ''}`}
+        data-testid="editor-bottom-panel"
         style={
           isMaximized
             ? undefined

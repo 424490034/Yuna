@@ -213,7 +213,7 @@ export function SettingsSessionTransferPanel({ threadId, threadTitle, workspaceR
   );
 
   return (
-    <div className="ref-settings-panel ref-settings-panel--session-transfer">
+    <div className="ref-settings-panel ref-settings-panel--session-transfer" data-testid="settings-session-transfer-panel">
       <section className="ref-settings-section">
         <div className="ref-settings-agent-card">
           <div className="ref-settings-agent-card-title">{t('settings.sessionTransfer.title')}</div>

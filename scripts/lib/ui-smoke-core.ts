@@ -22,6 +22,10 @@ export interface PanelSnapshot {
   elementCount: number;
   // 标题文本列表
   headings: string[];
+  // 可见测试标识列表（重复即视为同一界面重复渲染）
+  testIds?: string[];
+  // 文本被裁剪的叶子元素数量（保守统计）
+  clippedCount?: number;
   // 根节点实际背景色
   background: string;
   // 根节点实际前景色
@@ -109,6 +113,22 @@ export function findDuplicateHeadings(headings: string[]): string[] {
   return [...duplicates];
 }
 
+// 查找重复测试标识，返回重复出现的标识
+export function findDuplicateTestIds(testIds: string[]): string[] {
+  // 标识出现次数
+  const counts = new Map<string, number>();
+  for (const testId of testIds) {
+    const key = testId.trim();
+    if (!key) {
+      continue;
+    }
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([testId]) => testId);
+}
+
 // 判断颜色是否为空或透明
 export function isTransparentColor(color: string): boolean {
   return TRANSPARENT_COLORS.has(color.replace(/\s+/g, ' ').trim().toLowerCase());
@@ -130,6 +150,15 @@ export function evaluatePanelSnapshot(snapshot: PanelSnapshot): PanelVerdict {
   const duplicates = findDuplicateHeadings(snapshot.headings);
   if (duplicates.length > 0) {
     reasons.push(`重复标题：${duplicates.join('、')}`);
+  }
+  // 重复测试标识
+  const duplicateTestIds = findDuplicateTestIds(snapshot.testIds ?? []);
+  if (duplicateTestIds.length > 0) {
+    reasons.push(`重复测试标识：${duplicateTestIds.join('、')}`);
+  }
+  // 文本裁剪
+  if ((snapshot.clippedCount ?? 0) > 0) {
+    reasons.push(`文本裁剪：${snapshot.clippedCount} 处`);
   }
   if (snapshot.scheme !== snapshot.theme) {
     reasons.push(`主题不一致：期望 ${snapshot.theme}，实际 ${snapshot.scheme || '未知'}`);
