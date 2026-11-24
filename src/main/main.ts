@@ -116,6 +116,9 @@ import {
   LocalTraceWindowSink,
   observabilitySinks,
   getNodeTraceService,
+  recordStartupPerfSample,
+  startPerfWatchdog,
+  stopPerfWatchdog,
 } from './utils/aiRuntime/observability';
 import { KnexDatabase } from './utils/sqlite3/knex';
 // info agent/agent_channel 表建表注册（副作用加载：必须在 KnexDatabase.connect 前完成静态加载）
@@ -407,6 +410,8 @@ if (!gotTheLock) {
   // 创建主窗口
   app.on('ready', async () => {
     processErrorListen();
+    // info 启动性能看门狗：立即采样 heap/handles，之后低频 unref 定时器持续采样
+    startPerfWatchdog();
     // info 网络优化预热（非阻塞），提前缓存 Google 204 探测结果，避免 Gateway 启动时等待 2 秒超时
     void warmupNetworkOptimization();
     // info 分词表启动预热（非阻塞）：空闲期按默认模型加载本地词表，避免首轮流次 tokenize 承担词表读盘解析成本
@@ -886,6 +891,8 @@ const createWindow = async () => {
   /** 标记后端关键链路就绪并通知渲染层（渲染层收到后关闭开机动画） */
   const announceBackendReady = (): void => {
     isBackendReady = true;
+    // info 记录进程启动到后端关键链路就绪的耗时（P95 看门狗只取首次）
+    recordStartupPerfSample(process.uptime() * 1000);
     log.info('[startup] 后端关键链路就绪，渲染层已放行');
     try {
       if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
@@ -1091,6 +1098,8 @@ const createIdeDebugSession = async () => {
   /** 标记后端关键链路就绪并通知 IDE 窗口（未监听该事件时无副作用） */
   const announceBackendReady = (): void => {
     isBackendReady = true;
+    // info IDE 窗口同样记录启动耗时（看门狗只取进程内首次样本）
+    recordStartupPerfSample(process.uptime() * 1000);
     log.info('[startup] IDE 后端关键链路就绪，渲染层已放行');
     try {
       if (!ideWin.isDestroyed() && !ideWin.webContents.isDestroyed()) {
@@ -1355,6 +1364,14 @@ function runShutdownCleanupOnce(): Promise<void> {
       await disposePlaywrightBridge();
     } catch (browserErr) {
       log.error(`[shutdown] 释放浏览器控制链路出错: ${browserErr}`);
+    }
+
+    // info 停止性能看门狗，清理 heap/handles 采样定时器
+    try {
+      log.info('[shutdown] 停止性能看门狗');
+      stopPerfWatchdog();
+    } catch (perfErr) {
+      log.error(`[shutdown] 停止性能看门狗出错: ${perfErr}`);
     }
 
     // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）
