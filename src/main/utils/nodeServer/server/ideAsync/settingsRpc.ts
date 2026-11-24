@@ -140,12 +140,75 @@ function invalidateSettingsCachesOnStoreChange(): void {
 settingsStore.onDidAnyChange(invalidateSettingsCachesOnStoreChange);
 settingsWorkspaceStore.onDidAnyChange(invalidateSettingsCachesOnStoreChange);
 
-/** 递增指定设置域版本号并推高全量版本（每次写操作调用一次） */
-function bumpSettingsDomainVersions(domains: readonly string[]): void {
+/** 递增指定设置域版本号并推高全量版本，返回写入后的全量版本号 */
+function bumpSettingsDomainVersions(domains: readonly string[]): number {
   for (const domain of domains) {
     settingsDomainVersions.set(domain, (settingsDomainVersions.get(domain) ?? 0) + 1);
   }
   settingsWriteVersion += 1;
+  return settingsWriteVersion;
+}
+
+/** 判定未知值是否为普通对象（排除数组与 null） */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * 布局窗口级合并写入：把本次 ui.sidebarLayout 按窗口 id 落到 ui.sidebarLayoutByWindow，
+ * 避免同根多窗互相覆盖；未携带窗口 id 时保持旧的全量语义（legacy 回退）。
+ */
+function withWindowScopedUiPatch(
+  patch: Record<string, unknown>,
+  winId: string,
+  persistedUi: unknown,
+): Record<string, unknown> {
+  const ui = patch.ui;
+  if (!winId || !isPlainRecord(ui) || !isPlainRecord(ui.sidebarLayout)) {
+    return patch;
+  }
+  const persistedMap = isPlainRecord(persistedUi) ? persistedUi.sidebarLayoutByWindow : undefined;
+  const nextMap: Record<string, unknown> = isPlainRecord(persistedMap) ? { ...persistedMap } : {};
+  nextMap[winId] = { ...ui.sidebarLayout };
+  return {
+    ...patch,
+    ui: {
+      ...ui,
+      sidebarLayoutByWindow: nextMap,
+    },
+  };
+}
+
+/**
+ * 布局窗口级投影：get 时把调用窗口自己的 sidebarLayout 投影到 ui.sidebarLayout。
+ * 无窗口条目时保留持久化值（legacy 与外部写入回退）。
+ */
+function projectWindowScopedSettings(
+  settings: Record<string, unknown> | null,
+  winId: string,
+): Record<string, unknown> | null {
+  if (!settings || !winId) {
+    return settings;
+  }
+  const ui = settings.ui;
+  if (!isPlainRecord(ui)) {
+    return settings;
+  }
+  const map = ui.sidebarLayoutByWindow;
+  if (!isPlainRecord(map)) {
+    return settings;
+  }
+  const entry = map[winId];
+  if (!isPlainRecord(entry)) {
+    return settings;
+  }
+  // info 只投影调用窗口的布局，不把整张窗口映射下发给渲染层
+  const projectedUi: Record<string, unknown> = { ...ui, sidebarLayout: { ...entry } };
+  delete projectedUi.sidebarLayoutByWindow;
+  return {
+    ...settings,
+    ui: projectedUi,
+  };
 }
 
 /** 读取各设置域版本快照（克隆为普通对象，避免外部改写内部状态） */
@@ -344,6 +407,20 @@ const mergeSettings = (
   return next;
 };
 
+/** 从完整补丁中裁剪出指定域（广播载荷只携带变更域，接收端无需整包） */
+function pickSettingsPatchDomains(
+  patch: Record<string, unknown>,
+  domains: readonly string[],
+): Record<string, unknown> {
+  const picked: Record<string, unknown> = {};
+  for (const domain of domains) {
+    if (Object.prototype.hasOwnProperty.call(patch, domain)) {
+      picked[domain] = patch[domain];
+    }
+  }
+  return picked;
+}
+
 /**
  * 归一 wait 域写入补丁：仅显式携带 windowMs 时归一，非法值写 0。
  * @param raw wait 域原始值
@@ -516,7 +593,8 @@ function computeSettingsGetSnapshot(winId: string): {
           ...(globalSettings ?? {}),
           ...overrides,
         }) ?? null);
-  return { settings, ...currentSettingsSnapshotRefs() };
+  // info 布局按调用窗口投影：同根多窗各自读取自己的侧栏布局，无条目回退持久化全量值
+  return { settings: projectWindowScopedSettings(settings, winId), ...currentSettingsSnapshotRefs() };
 }
 
 /**
@@ -677,6 +755,17 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
+      // info 布局按窗口 id 落覆盖层，避免同根多窗互相覆盖（ui 域同样走窗口级合并）
+      const persistedGlobalUi = (
+        settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+          | Record<string, unknown>
+          | undefined
+      )?.ui;
+      const workspaceSettingsPatch = withWindowScopedUiPatch(
+        settingsPatch,
+        asWinId(body.yunaWinId),
+        persistedGlobalUi,
+      );
       const prev = settingsWorkspaceStore.get(StoreStorageKey.IdeYunaSettingsWorkspaceStore) as
         | Record<string, unknown>
         | undefined;
@@ -687,7 +776,7 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           : {};
       writeWorkspaceOverridesSnapshot({
         ...layer,
-        [identity]: mergeSettings(current, settingsPatch),
+        [identity]: mergeSettings(current, workspaceSettingsPatch),
       });
       triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
       // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
@@ -695,23 +784,35 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         await notifyModelPromptSettingsChanged();
       }
       // info 工作区覆盖层变更同样只发一条广播并递增域版本，保证多窗口按域重取
-      const workspaceChangedDomains = Object.keys(settingsPatch);
-      bumpSettingsDomainVersions(workspaceChangedDomains);
+      const workspaceChangedDomains = Object.keys(workspaceSettingsPatch);
+      const workspaceVersion = bumpSettingsDomainVersions(workspaceChangedDomains);
       const workspaceNonUiDomains = workspaceChangedDomains.filter((domain) => domain !== 'ui');
       if (workspaceNonUiDomains.length > 0) {
-        broadcastSettingsDomainsChanged(workspaceNonUiDomains);
+        broadcastSettingsDomainsChanged(workspaceNonUiDomains, {
+          version: workspaceVersion,
+          versions: readSettingsDomainVersions(),
+          patch: pickSettingsPatchDomains(workspaceSettingsPatch, workspaceNonUiDomains),
+          originWinId: asWinId(body.yunaWinId),
+          scope: 'workspace',
+          identity,
+        });
       }
       return { ok: true };
     }
     // info MCP 启动窗口写入前归一（非法值移除，保证 MCP manager 与 ACP 读到同一份合法值）
     normalizeMcpStartupTimeoutSettings(settingsPatch);
-    // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
-    const merged = mergeSettings(
-      settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
-        | Record<string, unknown>
-        | undefined,
+    const globalWinId = asWinId(body.yunaWinId);
+    // info 已持久化 ui 作为窗口级布局合并基底（保留其他窗口的 sidebarLayout 条目）
+    const prevGlobal = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+      | Record<string, unknown>
+      | undefined;
+    const globalSettingsPatch = withWindowScopedUiPatch(
       settingsPatch,
+      globalWinId,
+      prevGlobal?.ui,
     );
+    // info 部分补丁浅合并写入（避免覆盖未携带的其他设置域）
+    const merged = mergeSettings(prevGlobal, globalSettingsPatch);
     // info 写入前剥离 mock 泄漏条目（防陈旧渲染层状态回灌造成二次污染）
     const { next } = stripLeakedMockModels(merged);
     writeGlobalSettingsSnapshot(next ?? merged);
@@ -720,13 +821,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       await notifyModelPromptSettingsChanged();
     }
     // info 写入包含 models 域时触发存量迁移（幂等，fire-and-forget）
-    if ((settingsPatch as { models?: unknown }).models) {
+    if ((globalSettingsPatch as { models?: unknown }).models) {
       void runYunaProviderMigrationOnce();
     }
     // info 凭据轮换：models.providers 变更（改 key/baseUrl）时重置账号级状态，
     // info 避免换 key 后仍沿用旧失效配置/模型目录（GAP-6）。经迁移同步到账号库前先行失效，
     // info 与 provider-service.updateAccount 侧互为兜底（两处幂等重复清无害）
-    const modelsDomain = (settingsPatch as { models?: { providers?: unknown } }).models;
+    const modelsDomain = (globalSettingsPatch as { models?: { providers?: unknown } }).models;
     if (modelsDomain && Array.isArray(modelsDomain.providers) && modelsDomain.providers.length > 0) {
       void import('../../../aiRuntime/core/credentialRotationReset')
         .then(({ resetAccountStateOnCredentialChange }) => {
@@ -736,15 +837,21 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           // info 重置失败不阻断设置保存主流程
         });
     }
-    // info 单次广播携带完整变更域集合（设置面板按域重取回显；ui 走外观专用通道）
-    const changedDomains = Object.keys(settingsPatch);
-    bumpSettingsDomainVersions(changedDomains);
+    // info 单次广播携带完整变更域集合、目标窗口、版本与补丁（设置面板本地合并回显，避免每窗全量 get）
+    const changedDomains = Object.keys(globalSettingsPatch);
+    const writeVersion = bumpSettingsDomainVersions(changedDomains);
     const nonUiDomains = changedDomains.filter((domain) => domain !== 'ui');
     if (nonUiDomains.length > 0) {
-      broadcastSettingsDomainsChanged(nonUiDomains);
+      broadcastSettingsDomainsChanged(nonUiDomains, {
+        version: writeVersion,
+        versions: readSettingsDomainVersions(),
+        patch: pickSettingsPatchDomains(globalSettingsPatch, nonUiDomains),
+        originWinId: globalWinId,
+        scope: 'global',
+      });
     }
     // info 语音设置变更后通知桌宠刷新 TTS 自检（音量/引擎）；动态引入避免加载期循环依赖
-    if (Object.prototype.hasOwnProperty.call(settingsPatch, 'voice')) {
+    if (Object.prototype.hasOwnProperty.call(globalSettingsPatch, 'voice')) {
       void import('../../../petDesktop/petIdeEventBridge')
         .then(({ pushPetVoiceSettingsChanged }) => {
           pushPetVoiceSettingsChanged();
@@ -752,11 +859,11 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         .catch(() => undefined);
     }
     // info ui 外观域变更广播（多窗口主题/配色/字体跟随；载荷携带完整 ui 补丁）
-    const ui = (settingsPatch as { ui?: unknown }).ui;
+    const ui = (globalSettingsPatch as { ui?: unknown }).ui;
     if (ui && typeof ui === 'object') {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }
-    triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
+    triggerWorkspaceMcpDiscovery(globalWinId);
     return { ok: true };
   }
   return { ok: false, error: 'invalid-action' };

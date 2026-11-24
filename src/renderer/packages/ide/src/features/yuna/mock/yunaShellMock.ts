@@ -13,6 +13,7 @@ import {
 } from './data';
 import { getBuiltinTerminalProfiles } from '../components/terminalWindow/terminalSettings';
 import { axiosInstance } from '../../../config/setupAxios';
+import type { SettingsChangePayload } from '../hooks/settingsChangePatch';
 
 /** 平台 Electron IPC 渲染端最小接口（与 preload 暴露的 window.electron.ipcRenderer 一致） */
 type PlatformIpcLike = {
@@ -2908,9 +2909,9 @@ export const createYunaShellMock = () => ({
       callback(payload),
     ),
   // info 主进程设置变更广播（cfg:// 写后设置面板重取回显）
-  subscribeSettingsChanged: (callback: (payload: { path?: string }) => void) =>
+  subscribeSettingsChanged: (callback: (payload: SettingsChangePayload) => void) =>
     subscribePlatformChannel('yuna-shell:settingsChanged', (payload) =>
-      callback((payload ?? {}) as { path?: string }),
+      callback((payload ?? {}) as SettingsChangePayload),
     ),
   // info 主进程 IDE 打开参数推送（Dock 拖放项目路径，单例复用窗口时切换工作区）
   subscribeIdeOpenParams: (

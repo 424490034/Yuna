@@ -841,6 +841,17 @@ export const getYunaWindowIdByWebContentsId = (
   return null;
 };
 
+/** 列出全部存活 yuna 窗口 id（设置广播按窗口集合定向投递用） */
+export const listYunaWindowIds = (): string[] => {
+  const ids: string[] = [];
+  for (const entry of entriesByYunaId.values()) {
+    if (!entry.win.isDestroyed()) {
+      ids.push(entry.yunaWinId);
+    }
+  }
+  return ids;
+};
+
 /** 按 yunaWinId 解析其宿主窗口 id（host 窗口返回自身 id，未知返回 null） */
 export const resolveYunaWindowHostId = (yunaWinId: string): string | null => {
   const entry = entriesByYunaId.get(yunaWinId);

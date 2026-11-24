@@ -470,7 +470,13 @@ describe('ideSettingsRpc non-ui broadcast', () => {
       makeProps({ action: 'set', settings: { agent: { referencesEditable: false }, language: 'en' } }),
     );
     expect(mockSettingsChanged).toHaveBeenCalledTimes(1);
-    expect(mockSettingsChanged).toHaveBeenCalledWith(['agent', 'language']);
+    expect(mockSettingsChanged).toHaveBeenCalledWith(
+      ['agent', 'language'],
+      expect.objectContaining({
+        scope: 'global',
+        patch: { agent: { referencesEditable: false }, language: 'en' },
+      }),
+    );
   });
 
   it('does not emit non-ui change for ui-only patches', async () => {

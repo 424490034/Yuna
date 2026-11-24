@@ -13,7 +13,11 @@
 
 import path from 'node:path';
 import { normRootKey } from '../../types/ide/workspaceFolders';
-import { readWorkspaceSnapshotV2, writeWorkspaceSnapshotV2 } from './workspaceSnapshot';
+import {
+  mergeRecentPaths,
+  readWorkspaceSnapshotV2,
+  writeWorkspaceSnapshotV2,
+} from './workspaceSnapshot';
 
 /** 窗口根注册表条目：root=null 表示已注册但无项目；configPath 为 .yuna-workspace 文件挂载来源 */
 export type WindowRootEntry = {
@@ -132,9 +136,9 @@ export function readInheritedWorkspaceSeed(
 /** 最近列表去重置顶（按归一键去重；仅动 recents，不影响 root/identity 等其他字段） */
 export function recordRecentPath(absPath: string): void {
   const resolved = path.resolve(absPath);
-  const key = normRootKey(resolved);
+  // info 窗口级合并：新项置顶 + 保留其他窗口已写入的最近项（不整表覆盖）
   const snapshot = readWorkspaceSnapshotV2();
-  snapshot.recents = [resolved, ...snapshot.recents.filter((p) => normRootKey(p) !== key)];
+  snapshot.recents = mergeRecentPaths(snapshot.recents, [resolved]);
   writeWorkspaceSnapshotV2(snapshot);
 }
 

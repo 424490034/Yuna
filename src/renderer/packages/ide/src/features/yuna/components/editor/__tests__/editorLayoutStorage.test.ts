@@ -2,6 +2,7 @@ import {
 	EDITOR_LAYOUT_KEY,
 	editorLayoutStorageKeyFor,
 	loadEditorLayout,
+	loadEditorLayoutIfNewer,
 	pruneSnapshotGhostTabs,
 	saveEditorLayout,
 	type SavedEditorLayout,
@@ -257,5 +258,55 @@ describe('editorLayoutStorageKeyFor', () => {
 	it('无工作区返回 null', () => {
 		expect(editorLayoutStorageKeyFor(null)).toBeNull();
 		expect(editorLayoutStorageKeyFor('   ')).toBeNull();
+	});
+});
+
+describe('editorLayoutStorage 窗口级合并', () => {
+	beforeEach(() => {
+		resetLocalStoreForTests();
+		jest.restoreAllMocks();
+	});
+
+	/** 构造单组布局（tab 引用用于区分窗口条目） */
+	const layoutWithTab = (tabId: string): SavedEditorLayoutV1 => ({
+		version: 1,
+		grid: {
+			orientation: 'horizontal',
+			root: { type: 'branch', orientation: 'horizontal', size: 1, children: [{ type: 'leaf', id: 'g1', size: 1 }] },
+		},
+		activeGroupId: 'g1',
+		groups: [v1Group('g1', [tabId])],
+	});
+
+	it('同根多窗分别保存，互不覆盖且各自读回自己的布局', () => {
+		const nowSpy = jest.spyOn(Date, 'now');
+		nowSpy.mockReturnValueOnce(1000).mockReturnValueOnce(2000);
+		saveEditorLayout(KEY, layoutWithTab('tab:w1'), 'w1');
+		saveEditorLayout(KEY, layoutWithTab('tab:w2'), 'w2');
+		expect(loadEditorLayout(KEY, 'w1')?.groups[0].tabIds).toEqual(['tab:w1']);
+		expect(loadEditorLayout(KEY, 'w2')?.groups[0].tabIds).toEqual(['tab:w2']);
+		// info 新窗口无自有条目时回落最近写入窗口
+		expect(loadEditorLayout(KEY, 'w3')?.groups[0].tabIds).toEqual(['tab:w2']);
+	});
+
+	it('旧版平铺布局可读，首次窗口写入后升级为窗口级信封', () => {
+		const legacy = layoutWithTab('tab:legacy');
+		writeLocal(KEY, JSON.stringify(legacy));
+		expect(loadEditorLayout(KEY, 'w1')?.groups[0].tabIds).toEqual(['tab:legacy']);
+		saveEditorLayout(KEY, layoutWithTab('tab:w1'), 'w1');
+		expect(loadEditorLayout(KEY, 'w1')?.groups[0].tabIds).toEqual(['tab:w1']);
+		expect(loadEditorLayout(KEY, 'w2')?.groups[0].tabIds).toEqual(['tab:w1']);
+	});
+
+	it('聚焦对账仅在 mtime 增量时返回布局', () => {
+		const nowSpy = jest.spyOn(Date, 'now');
+		nowSpy.mockReturnValueOnce(1000).mockReturnValueOnce(2000);
+		saveEditorLayout(KEY, layoutWithTab('tab:first'), 'w1');
+		expect(loadEditorLayoutIfNewer({ storageKey: KEY, lastMtime: 0, windowId: 'w1' })?.mtime).toBe(1000);
+		expect(loadEditorLayoutIfNewer({ storageKey: KEY, lastMtime: 1000, windowId: 'w1' })).toBeNull();
+		saveEditorLayout(KEY, layoutWithTab('tab:second'), 'w1');
+		const delta = loadEditorLayoutIfNewer({ storageKey: KEY, lastMtime: 1000, windowId: 'w1' });
+		expect(delta?.mtime).toBe(2000);
+		expect(delta?.layout.groups[0].tabIds).toEqual(['tab:second']);
 	});
 });

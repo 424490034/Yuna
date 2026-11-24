@@ -4,6 +4,13 @@
  */
 
 import { readLocal, writeLocal } from '../../utils/localStore';
+import {
+	parseWindowScopedEnvelope,
+	readLatestWindowScopedEntry,
+	readWindowScopedEntry,
+	readWindowStorageId,
+	writeWindowScopedEntry,
+} from '../../utils/windowScopedStorage';
 import { deserializeGrid, type ISerializedGrid } from './grid/gridSerialization';
 import type {
 	SavedEditorGroup,
@@ -173,10 +180,26 @@ export function editorLayoutStorageKeyFor(workspaceRoot: string | null | undefin
 	return key ? `${EDITOR_LAYOUT_KEY}:${key}` : null;
 }
 
-/** 保存布局（覆盖写）：v1/v2 均可入盘（迁移发生在恢复侧，盘上数据形态与写入时一致） */
-export function saveEditorLayout(storageKey: string, state: SavedEditorLayout | SavedEditorLayoutV1): void {
+/**
+ * 保存布局：按窗口 id 分桶合并写入（保留其他窗口条目），避免同根多窗互相覆盖。
+ * v1/v2 均可入盘（迁移发生在恢复侧，盘上数据形态与写入时一致）。
+ * @param windowId 可选的窗口 id（缺省读取 URL query yunaWinId）
+ */
+export function saveEditorLayout(
+	storageKey: string,
+	state: SavedEditorLayout | SavedEditorLayoutV1,
+	windowId: string = readWindowStorageId(),
+): void {
 	try {
-		writeLocal(storageKey, JSON.stringify(state));
+		const raw = readLocal(storageKey);
+		writeLocal(
+			storageKey,
+			writeWindowScopedEntry({
+				raw: typeof raw === 'string' ? raw : undefined,
+				winId: windowId,
+				value: state,
+			}),
+		);
 	} catch {
 		/* 序列化失败静默忽略（布局持久化为尽力而为） */
 	}
@@ -200,34 +223,68 @@ export function sanitizeSavedLayoutV2<T extends { id: string; tabIds: string[] }
 	};
 }
 
-/** 读取布局；无数据/结构非法/解析失败返回 null；v1 数据迁移到 v2 后返回 */
-export function loadEditorLayout(storageKey: string): SavedEditorLayout | null {
+/** 校验/迁移/净化布局载荷；无数据或结构非法返回 null */
+function sanitizeLayoutPayload(parsed: unknown): SavedEditorLayout | null {
+	// info 版本迁移先于结构校验：v1 快照补扩展字段后与 v2 同链路校验
+	const migrated = migrateLayoutV1ToV2(parsed as SavedEditorLayoutV1 | SavedEditorLayout | null);
+	if (!migrated) return null;
+	if (typeof migrated.activeGroupId !== 'string' || migrated.activeGroupId.length === 0) return null;
+	if (!Array.isArray(migrated.groups)) return null;
+	const grid = deserializeGrid(migrated.grid);
+	if (!grid) return null;
+	const groups = migrated.groups.filter(
+		(g): g is SavedEditorGroup =>
+			typeof g?.id === 'string' &&
+			Array.isArray(g?.tabIds) &&
+			g.tabIds.every((t) => typeof t === 'string')
+	);
+	// 净化历史脏数据（叶 id 重复/孤儿叶/悬空引用）：不可恢复时返回 null 回落单组
+	const sanitized = sanitizeSavedLayoutV2(migrated.grid as ISerializedGrid, groups, migrated.activeGroupId);
+	if (!sanitized) return null;
+	return {
+		version: 2,
+		grid: sanitized.grid,
+		groups: sanitized.groups,
+		activeGroupId: sanitized.activeGroupId,
+	};
+}
+
+/** 从原始存储串解析窗口布局：窗口级信封优先，旧版平铺载荷回退 */
+function readLayoutPayload(
+	raw: string | null | undefined,
+	windowId: string,
+): { payload: unknown; mtime: number } | null {
+	if (typeof raw !== 'string' || raw.trim() === '') {
+		return null;
+	}
+	const envelope = parseWindowScopedEnvelope<SavedEditorLayoutV1 | SavedEditorLayout>(raw);
+	if (envelope) {
+		const own = readWindowScopedEntry(envelope, windowId);
+		if (own) {
+			return { payload: own.value, mtime: own.mtime };
+		}
+		const latest = readLatestWindowScopedEntry(envelope);
+		if (latest) {
+			return { payload: latest.value, mtime: latest.mtime };
+		}
+		return null;
+	}
+	// info 旧版平铺布局：保留兼容读取（后续写入自动升级为窗口级信封）
+	return { payload: JSON.parse(raw) as unknown, mtime: 0 };
+}
+
+/**
+ * 读取布局（当前窗口条目优先，无条目回落最近写入窗口；旧版平铺载荷兼容）。
+ * 无数据/结构非法/解析失败返回 null；v1 数据迁移到 v2 后返回。
+ */
+export function loadEditorLayout(
+	storageKey: string,
+	windowId: string = readWindowStorageId(),
+): SavedEditorLayout | null {
 	try {
-		const raw = readLocal(storageKey);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw) as Partial<SavedEditorLayout> | null;
-		// info 版本迁移先于结构校验：v1 快照补扩展字段后与 v2 同链路校验
-		const migrated = migrateLayoutV1ToV2(parsed as SavedEditorLayoutV1 | SavedEditorLayout | null);
-		if (!migrated) return null;
-		if (typeof migrated.activeGroupId !== 'string' || migrated.activeGroupId.length === 0) return null;
-		if (!Array.isArray(migrated.groups)) return null;
-		const grid = deserializeGrid(migrated.grid);
-		if (!grid) return null;
-		const groups = migrated.groups.filter(
-			(g): g is SavedEditorGroup =>
-				typeof g?.id === 'string' &&
-				Array.isArray(g?.tabIds) &&
-				g.tabIds.every((t) => typeof t === 'string')
-		);
-		// 净化历史脏数据（叶 id 重复/孤儿叶/悬空引用）：不可恢复时返回 null 回落单组
-		const sanitized = sanitizeSavedLayoutV2(migrated.grid as ISerializedGrid, groups, migrated.activeGroupId);
-		if (!sanitized) return null;
-		return {
-			version: 2,
-			grid: sanitized.grid,
-			groups: sanitized.groups,
-			activeGroupId: sanitized.activeGroupId,
-		};
+		const selected = readLayoutPayload(readLocal(storageKey), windowId);
+		if (!selected) return null;
+		return sanitizeLayoutPayload(selected.payload);
 	} catch {
 		// 损坏数据：清空并回落单组
 		try {
@@ -235,6 +292,34 @@ export function loadEditorLayout(storageKey: string): SavedEditorLayout | null {
 		} catch {
 			/* ignore */
 		}
+		return null;
+	}
+}
+
+/**
+ * 聚焦对账增量读取：仅当窗口条目 mtime 大于上次读取值才返回布局。
+ * 旧版平铺载荷无 mtime，返回 null（调用方按全量恢复处理）。
+ */
+export function loadEditorLayoutIfNewer(args: {
+	storageKey: string;
+	lastMtime: number;
+	windowId?: string;
+}): { layout: SavedEditorLayout; mtime: number } | null {
+	try {
+		const envelope = parseWindowScopedEnvelope<SavedEditorLayoutV1 | SavedEditorLayout>(
+			readLocal(args.storageKey),
+		);
+		if (!envelope) {
+			return null;
+		}
+		const windowId = args.windowId ?? readWindowStorageId();
+		const entry = readWindowScopedEntry(envelope, windowId) ?? readLatestWindowScopedEntry(envelope);
+		if (!entry || entry.mtime <= args.lastMtime) {
+			return null;
+		}
+		const layout = sanitizeLayoutPayload(entry.value);
+		return layout ? { layout, mtime: entry.mtime } : null;
+	} catch {
 		return null;
 	}
 }
