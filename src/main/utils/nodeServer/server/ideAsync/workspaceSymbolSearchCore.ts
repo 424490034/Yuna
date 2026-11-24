@@ -1,81 +1,123 @@
+/**
+ * 工作区符号搜索：持久增量索引 + 有界查询缓存 + fs IO 装配。
+ * 索引按 mtime/size/内容指纹增量维护，查询结果与索引变更同步失效。
+ */
+
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { collectFiles } from './workspaceFileListCore';
 import {
+  MAX_SYMBOL_FILES,
+  MAX_SYMBOL_HITS,
+  SYMBOL_FILE_EXTENSIONS,
+  collectSymbolsFromIndex,
   createSymbolIndexStore,
-  extractSymbolsFromContent,
   matchSymbolHits,
   type SymbolEntry,
+  type SymbolFileStat,
+  type SymbolIndexStore,
 } from '../../../aiRuntime/ide/chat/symbolIndexCore';
+import { syncSymbolIndex } from '../../../aiRuntime/ide/chat/symbolIndexIncrementalCore';
+import {
+  createSymbolQueryCache,
+  type SymbolQueryCache,
+} from '../../../aiRuntime/ide/chat/symbolQueryCacheCore';
 
-/** 符号扫描参与的语言扩展（源码文本文件） */
-const SYMBOL_FILE_EXTENSIONS = new Set([
-  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs',
-  '.java', '.kt', '.swift', '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.rb',
-]);
-/** 符号扫描文件数上限 */
-const MAX_SYMBOL_FILES = 400;
-/** 符号命中上限（渲染端 quickOpen 展示条数） */
-export const MAX_SYMBOL_HITS = 60;
+export { MAX_SYMBOL_HITS };
+
+/** 符号搜索运行时依赖（默认走工作区文件索引 + fs，测试可注入内存实现） */
+export type SymbolSearchRuntimeDeps = {
+  /** 列取工作区文件相对路径 */
+  listFiles(root: string): Promise<string[]>;
+  /** 读取文件 stat 指纹 */
+  stat(absPath: string): Promise<SymbolFileStat>;
+  /** 读取文件文本内容 */
+  readFile(absPath: string): Promise<string>;
+  /** 相对路径拼绝对路径 */
+  join(root: string, rel: string): string;
+  /** 覆盖索引存储（默认新建） */
+  store?: SymbolIndexStore;
+  /** 覆盖查询缓存（默认新建） */
+  queryCache?: SymbolQueryCache;
+};
+
+/** 符号搜索运行时句柄 */
+export type SymbolSearchRuntime = {
+  /** 搜索符号（空 query 直接空命中） */
+  search(root: string, query: string, limit: number): Promise<SymbolEntry[]>;
+  /** 清空全部索引与查询缓存（IDE 数据目录重置用） */
+  clear(): void;
+};
+
+/** 过滤符号扫描目标（仅源码扩展名，按路径顺序截断上限） */
+function collectSymbolTargets(all: readonly string[]): string[] {
+  return all
+    .filter((p) => !p.endsWith('/') && SYMBOL_FILE_EXTENSIONS.has(path.extname(p).toLowerCase()))
+    .slice(0, MAX_SYMBOL_FILES);
+}
+
+/** 创建符号搜索运行时（索引/缓存单例由调用方持有） */
+export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): SymbolSearchRuntime {
+  const store = deps.store ?? createSymbolIndexStore();
+  const queryCache = deps.queryCache ?? createSymbolQueryCache();
+  return {
+    search: async (root, query, limit) => {
+      const keyword = query.trim();
+      if (!keyword) {
+        return [];
+      }
+      const files = collectSymbolTargets(await deps.listFiles(root));
+      const result = await syncSymbolIndex({
+        store,
+        root,
+        files,
+        io: { stat: deps.stat, readFile: deps.readFile, join: deps.join },
+      });
+      // info 索引有任何写入变更即失效该根查询缓存，保证查询与索引一致
+      if (result.changed) {
+        queryCache.invalidateRoot(root);
+      }
+      const cached = queryCache.get(root, keyword, limit);
+      if (cached) {
+        return cached;
+      }
+      const hits = matchSymbolHits(collectSymbolsFromIndex(store.get(root), files), keyword, limit);
+      queryCache.set(root, keyword, limit, hits);
+      return hits;
+    },
+    clear: () => {
+      store.clearAll();
+      queryCache.invalidateAll();
+    },
+  };
+}
+
+/** 默认运行时（工作区文件索引 + fs） */
+const defaultRuntime = createSymbolSearchRuntime({
+  listFiles: (root) => collectFiles(root),
+  stat: async (absPath) => {
+    const stat = await fs.stat(absPath);
+    return { mtimeMs: stat.mtimeMs, size: stat.size };
+  },
+  readFile: (absPath) => fs.readFile(absPath, 'utf-8'),
+  join: (root, rel) => path.join(root, rel),
+});
 
 /**
- * 轻量文本符号搜索：持久索引 + mtime 失效增量重扫（无 LSP 依赖）。
- * 文件 mtime 未变的直接复用缓存符号；变化或缺失的文件才读盘重提。
- * 返回按「名称前缀命中优先 + 文件路径」排序的 top-K 命中。
+ * 搜索工作区符号（轻量文本扫描，无 LSP 依赖）。
+ * @param root 工作区根绝对路径
+ * @param query 搜索关键词
+ * @param limit 返回条数上限
  */
-const symbolIndexStore = createSymbolIndexStore();
-export async function searchSymbolsInWorkspace(
+export function searchSymbolsInWorkspace(
   root: string,
   query: string,
   limit: number,
-): Promise<Array<{ name: string; path: string; line: number; kind: string }>> {
-  const all = await collectFiles(root);
-  const files = all
-    .filter((p) => {
-      if (p.endsWith('/')) return false;
-      const ext = path.extname(p).toLowerCase();
-      return SYMBOL_FILE_EXTENSIONS.has(ext);
-    })
-    .slice(0, MAX_SYMBOL_FILES);
-  // info 切根时清空旧索引，防跨工作区符号串扰
-  const cached = symbolIndexStore.get(root);
-  if (!cached) {
-    symbolIndexStore.clear(root);
-  }
-  for (const rel of files) {
-    const cachedEntry = cached?.get(rel);
-    let absPath: string;
-    try {
-      absPath = path.join(root, rel);
-      const stat = await fs.stat(absPath);
-      // info mtime 未变则命中缓存，跳过读盘
-      if (cachedEntry && cachedEntry.mtimeMs === stat.mtimeMs) {
-        continue;
-      }
-      const content = await fs.readFile(absPath, 'utf-8');
-      symbolIndexStore.set(root, rel, {
-        mtimeMs: stat.mtimeMs,
-        symbols: extractSymbolsFromContent(rel, content),
-      });
-    } catch {
-      continue;
-    }
-  }
-  // info 汇总索引内全部符号做内存匹配（文件被删除的条目自然不参与）
-  const allSymbols: SymbolEntry[] = [];
-  const fileMap = symbolIndexStore.get(root);
-  if (fileMap) {
-    const validFiles = new Set(files);
-    for (const [rel, entry] of fileMap) {
-      if (validFiles.has(rel)) {
-        allSymbols.push(...entry.symbols);
-      }
-    }
-  }
-  return matchSymbolHits(allSymbols, query, limit);
+): Promise<SymbolEntry[]> {
+  return defaultRuntime.search(root, query, limit);
 }
 
 /** 清空符号索引缓存（重置 IDE 数据目录用） */
 export function clearSymbolIndexStore(): void {
-  symbolIndexStore.clearAll();
+  defaultRuntime.clear();
 }

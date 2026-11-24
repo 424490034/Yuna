@@ -1,0 +1,245 @@
+/**
+ * 符号索引增量测试：单文件增量、删除/重命名清理、指纹失效、失败回退、
+ * 索引有界、查询缓存失效与真实查询路径接入。
+ */
+
+import {
+  collectSymbolsFromIndex,
+  createSymbolIndexStore,
+  type SymbolFileEntry,
+  type SymbolFileStat,
+} from '../chat/symbolIndexCore';
+import {
+  buildSymbolFileEntry,
+  canReuseSymbolEntry,
+  computeSymbolContentFingerprint,
+  syncSymbolIndex,
+} from '../chat/symbolIndexIncrementalCore';
+import { createSymbolSearchRuntime } from '../../../nodeServer/server/ideAsync/workspaceSymbolSearchCore';
+
+/** 测试工作区根 */
+const ROOT = 'C:/fake-root';
+
+/** 假文件记录 */
+type FakeFile = { content: string; mtimeMs: number };
+
+/** 内存工作区（IO 注入，无真实文件系统） */
+function createFakeWorkspace() {
+  const files = new Map<string, FakeFile>();
+  /** 按根剥离绝对路径为相对路径 */
+  const toRel = (absPath: string): string => absPath.slice(ROOT.length + 1);
+  /** 读取记录或抛错模拟 ENOENT */
+  const requireFile = (absPath: string): FakeFile => {
+    const file = files.get(toRel(absPath));
+    if (!file) {
+      throw new Error(`ENOENT:${absPath}`);
+    }
+    return file;
+  };
+  return {
+    files,
+    /** 写入/覆盖文件（内容 + mtime） */
+    write(rel: string, content: string, mtimeMs: number): void {
+      files.set(rel, { content, mtimeMs });
+    },
+    /** 删除文件 */
+    remove(rel: string): void {
+      files.delete(rel);
+    },
+    /** 当前文件相对路径（路径序） */
+    list(): string[] {
+      return [...files.keys()].sort();
+    },
+    deps: {
+      /** 列文件 */
+      listFiles: async (): Promise<string[]> => [...files.keys()].sort(),
+      /** 读 stat 指纹 */
+      stat: async (absPath: string): Promise<SymbolFileStat> => {
+        const file = requireFile(absPath);
+        return { mtimeMs: file.mtimeMs, size: Buffer.byteLength(file.content) };
+      },
+      /** 读文本内容 */
+      readFile: async (absPath: string): Promise<string> => requireFile(absPath).content,
+      /** 拼绝对路径 */
+      join: (root: string, rel: string): string => `${root}/${rel}`,
+    },
+  };
+}
+
+/** 工作区 IO 适配为符号索引 IO */
+function toSymbolIo(ws: ReturnType<typeof createFakeWorkspace>) {
+  return { stat: ws.deps.stat, readFile: ws.deps.readFile, join: ws.deps.join };
+}
+
+describe('symbolIndexCore 指纹与条目构建', () => {
+  it('内容指纹稳定且可区分不同内容', () => {
+    const a = 'export function alpha() {}';
+    expect(computeSymbolContentFingerprint(a)).toBe(computeSymbolContentFingerprint(a));
+    expect(computeSymbolContentFingerprint(a)).not.toBe(computeSymbolContentFingerprint(`${a} `));
+  });
+
+  it('mtime+size 未变且带指纹才可复用', () => {
+    const stat: SymbolFileStat = { mtimeMs: 10, size: 5 };
+    const entry: SymbolFileEntry = { mtimeMs: 10, size: 5, fingerprint: 'x', symbols: [] };
+    expect(canReuseSymbolEntry(entry, stat)).toBe(true);
+    expect(canReuseSymbolEntry({ ...entry, mtimeMs: 11 }, stat)).toBe(false);
+    expect(canReuseSymbolEntry({ mtimeMs: 10, symbols: [] }, stat)).toBe(false);
+  });
+
+  it('内容指纹一致时复用旧符号，仅刷新 mtime/size', () => {
+    const content = 'export function alpha() {}';
+    const previous: SymbolFileEntry = {
+      mtimeMs: 1,
+      size: 1,
+      fingerprint: computeSymbolContentFingerprint(content),
+      symbols: [{ name: 'alpha', path: 'a.ts', line: 1, kind: 'function' }],
+    };
+    const built = buildSymbolFileEntry({
+      relPath: 'a.ts',
+      content,
+      stat: { mtimeMs: 99, size: 12 },
+      previous,
+    });
+    expect(built.recomputed).toBe(false);
+    expect(built.entry.mtimeMs).toBe(99);
+    expect(built.entry.symbols).toBe(previous.symbols);
+  });
+});
+
+describe('syncSymbolIndex 增量维护', () => {
+  it('单文件变化只重算该文件，未变文件直接复用', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    ws.write('b.ts', 'export function beta() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    const first = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, concurrency: 2 });
+    expect(first.reindexed).toBe(2);
+    expect(first.reused).toBe(0);
+    const second = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, concurrency: 2 });
+    expect(second.reindexed).toBe(0);
+    expect(second.reused).toBe(2);
+    expect(second.changed).toBe(false);
+    ws.write('a.ts', 'export function gamma() {}', 2000);
+    const third = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, concurrency: 2 });
+    expect(third.reindexed).toBe(1);
+    expect(third.reused).toBe(1);
+    expect(third.changed).toBe(true);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toContain('gamma');
+    expect(names).not.toContain('alpha');
+  });
+
+  it('删除与重命名清理旧符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    ws.write('b.ts', 'export function beta() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    ws.remove('a.ts');
+    const afterDelete = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(afterDelete.removed).toBe(1);
+    expect(store.get(ROOT)?.has('a.ts')).toBe(false);
+    // info 重命名：旧名删除 + 新名重算
+    ws.write('c.ts', 'export function gamma() {}', 1500);
+    const afterRename = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(afterRename.removed).toBe(0);
+    expect(afterRename.reindexed).toBe(1);
+    expect(store.get(ROOT)?.has('c.ts')).toBe(true);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toEqual(['beta', 'gamma']);
+  });
+
+  it('mtime 抖动但内容一致时仅刷新条目不重算符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    const before = store.get(ROOT)?.get('a.ts');
+    ws.write('a.ts', 'export function alpha() {}', 2000);
+    const result = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(result.reindexed).toBe(0);
+    expect(result.refreshed).toBe(1);
+    expect(result.changed).toBe(true);
+    const after = store.get(ROOT)?.get('a.ts');
+    expect(after?.mtimeMs).toBe(2000);
+    expect(after?.symbols).toBe(before?.symbols);
+  });
+
+  it('损坏索引回退全量重建', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    ws.write('b.ts', 'export function beta() {}', 1000);
+    const store = createSymbolIndexStore();
+    const corrupt = { mtimeMs: 1, symbols: null } as unknown as SymbolFileEntry;
+    store.set(ROOT, 'a.ts', corrupt);
+    const result = await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io: toSymbolIo(ws) });
+    expect(result.rebuilt).toBe(true);
+    expect(result.reindexed).toBe(2);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toEqual(['alpha', 'beta']);
+  });
+
+  it('单文件读取失败丢弃旧条目，不返回过期符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    const store = createSymbolIndexStore();
+    const io = toSymbolIo(ws);
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io });
+    expect(store.get(ROOT)?.has('a.ts')).toBe(true);
+    const failingIo = {
+      ...io,
+      readFile: async (): Promise<string> => {
+        throw new Error('EACCES');
+      },
+    };
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io: { ...failingIo, stat: async () => ({ mtimeMs: 9999, size: 1 }) },
+    });
+    expect(result.removed).toBe(1);
+    expect(store.get(ROOT)?.has('a.ts')).toBeFalsy();
+    expect(collectSymbolsFromIndex(store.get(ROOT), ws.list())).toEqual([]);
+  });
+});
+
+describe('createSymbolSearchRuntime 真实查询路径', () => {
+  it('命中排序语义不变（前缀优先，其次名称字典序）', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function loadData() {}', 1);
+    ws.write('b.ts', 'export class DataLoader {}', 1);
+    ws.write('c.ts', 'export function dataFetch() {}', 1);
+    const runtime = createSymbolSearchRuntime(ws.deps);
+    const hits = await runtime.search(ROOT, 'data', 2);
+    expect(hits.map((h) => h.name)).toEqual(['dataFetch', 'DataLoader']);
+  });
+
+  it('索引变更后查询缓存失效并返回最新符号', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    ws.write('b.ts', 'export function beta() {}', 1000);
+    const runtime = createSymbolSearchRuntime(ws.deps);
+    expect((await runtime.search(ROOT, 'alpha', 10)).map((h) => h.name)).toEqual(['alpha']);
+    // info 重复查询命中缓存但结果一致
+    expect((await runtime.search(ROOT, 'alpha', 10)).map((h) => h.name)).toEqual(['alpha']);
+    ws.write('a.ts', 'export function omega() {}', 2000);
+    expect(await runtime.search(ROOT, 'alpha', 10)).toEqual([]);
+    expect((await runtime.search(ROOT, 'omega', 10)).map((h) => h.name)).toEqual(['omega']);
+    ws.remove('b.ts');
+    expect(await runtime.search(ROOT, 'beta', 10)).toEqual([]);
+  });
+
+  it('空查询与清空能力', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1);
+    const runtime = createSymbolSearchRuntime(ws.deps);
+    expect(await runtime.search(ROOT, '  ', 10)).toEqual([]);
+    await runtime.search(ROOT, 'alpha', 10);
+    runtime.clear();
+    expect((await runtime.search(ROOT, 'alpha', 10)).map((h) => h.name)).toEqual(['alpha']);
+  });
+});

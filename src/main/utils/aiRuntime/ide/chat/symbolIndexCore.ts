@@ -17,10 +17,22 @@ export type SymbolEntry = {
   kind: string;
 };
 
-/** 单文件索引条目（mtime 用于失效判定） */
+/** 文件 stat 指纹（mtime + size，增量复用的第一道判定） */
+export type SymbolFileStat = {
+  /** 文件 mtime（毫秒） */
+  mtimeMs: number;
+  /** 文件字节大小 */
+  size: number;
+};
+
+/** 单文件索引条目（mtime + size + 内容指纹用于失效判定） */
 export type SymbolFileEntry = {
   /** 文件 mtime（毫秒） */
   mtimeMs: number;
+  /** 文件字节大小（旧条目缺省时视为需重读） */
+  size?: number;
+  /** 内容指纹（FNV-1a 十六进制，用于 mtime 抖动但内容未变时复用符号） */
+  fingerprint?: string;
   /** 文件内提取出的符号列表 */
   symbols: SymbolEntry[];
 };
@@ -80,8 +92,14 @@ export function extractSymbolsFromContent(relPath: string, content: string): Sym
 export type SymbolIndexStore = {
   /** 读取某工作区根的索引（无则返回 undefined） */
   get(root: string): Map<string, SymbolFileEntry> | undefined;
-  /** 写入某文件的索引条目（索引不存在时惰性建根） */
+  /** 写入某文件的索引条目（索引不存在时惰性建根；超上限按最早条目淘汰） */
   set(root: string, relPath: string, entry: SymbolFileEntry): void;
+  /** 删除单文件索引条目（文件删除/读取失败自愈用），返回是否实际删除 */
+  delete(root: string, relPath: string): boolean;
+  /** 清理不在有效文件集合内的旧条目（删除/重命名清理），返回清理数 */
+  prune(root: string, validFiles: ReadonlySet<string>): number;
+  /** 某工作区根当前条目数 */
+  size(root: string): number;
   /** 清空某工作区根的索引（切根/容量淘汰用） */
   clear(root: string): void;
   /** 清空全部工作区索引（IDE 数据目录重置用） */
@@ -99,8 +117,45 @@ export function createSymbolIndexStore(): SymbolIndexStore {
         fileMap = new Map();
         byRoot.set(root, fileMap);
       }
+      // info 已有条目先删除再写入：Map 迭代顺序即最近更新顺序，便于容量淘汰
+      if (fileMap.has(relPath)) {
+        fileMap.delete(relPath);
+      } else if (fileMap.size >= MAX_SYMBOL_FILES) {
+        const oldest = fileMap.keys().next();
+        if (!oldest.done) {
+          fileMap.delete(oldest.value);
+        }
+      }
       fileMap.set(relPath, entry);
     },
+    delete: (root, relPath) => {
+      const fileMap = byRoot.get(root);
+      if (!fileMap || !fileMap.delete(relPath)) {
+        return false;
+      }
+      if (fileMap.size === 0) {
+        byRoot.delete(root);
+      }
+      return true;
+    },
+    prune: (root, validFiles) => {
+      const fileMap = byRoot.get(root);
+      if (!fileMap) {
+        return 0;
+      }
+      let removed = 0;
+      for (const rel of [...fileMap.keys()]) {
+        if (!validFiles.has(rel)) {
+          fileMap.delete(rel);
+          removed += 1;
+        }
+      }
+      if (fileMap.size === 0) {
+        byRoot.delete(root);
+      }
+      return removed;
+    },
+    size: (root) => byRoot.get(root)?.size ?? 0,
     clear: (root) => {
       byRoot.delete(root);
     },
@@ -108,6 +163,28 @@ export function createSymbolIndexStore(): SymbolIndexStore {
       byRoot.clear();
     },
   };
+}
+
+/**
+ * 汇总有效文件的符号池（按文件清单顺序，保持既有匹配排序输入稳定）。
+ * @param fileMap 根索引
+ * @param files 本次有效文件相对路径（已按路径排序并截断上限）
+ */
+export function collectSymbolsFromIndex(
+  fileMap: Map<string, SymbolFileEntry> | undefined,
+  files: readonly string[],
+): SymbolEntry[] {
+  const out: SymbolEntry[] = [];
+  if (!fileMap) {
+    return out;
+  }
+  for (const rel of files) {
+    const entry = fileMap.get(rel);
+    if (entry) {
+      out.push(...entry.symbols);
+    }
+  }
+  return out;
 }
 
 /**
