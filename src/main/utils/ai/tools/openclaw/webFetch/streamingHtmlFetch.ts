@@ -33,6 +33,8 @@ export interface StreamingHtmlReadParams {
   contentType: string | null;
   /** 覆盖默认上限 */
   limits?: Partial<StreamingHtmlReadLimits>;
+  /** 原始字节达到保留上限后立即停止读取（默认 false 保持整页提取语义） */
+  stopWhenRawFull?: boolean;
   /** 测试依赖 */
   deps?: StreamingHtmlReadDeps;
 }
@@ -110,6 +112,11 @@ export async function readHtmlStreaming(
   try {
     for (;;) {
       if (extractor.stopped) {
+        break;
+      }
+      // 有界读取：原始字节已满即停止拉流并取消连接
+      if (params.stopWhenRawFull && rawBytes >= limits.maxBytes) {
+        rawTruncated = true;
         break;
       }
       // 下一块读取结果
@@ -197,6 +204,7 @@ export async function readHtmlStreaming(
     title: result.title,
     rawHtml,
     truncated: result.truncated || rawTruncated,
+    rawTruncated,
     timedOut: timedOut || result.timedOut,
     reason: usable ? undefined : (readError ?? result.reason ?? 'empty'),
     bytesRead,

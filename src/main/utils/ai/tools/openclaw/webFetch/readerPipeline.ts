@@ -95,6 +95,56 @@ function createFirecrawlExtractor(firecrawl: FirecrawlReader): ReaderExtractor {
   };
 }
 
+// 本地 reader 管线入参（无远端提取器）
+export interface LocalReaderPipelineParams {
+  url: string;
+  html: string;
+  extractMode: ExtractMode;
+  readabilityEnabled: boolean;
+  siteReadersEnabled: boolean;
+  // 流式提取已得到的正文，作为基础清洗级复用，避免整页重复解析
+  streamText?: string;
+  // 流式提取标题
+  streamTitle?: string;
+}
+
+// 用流式正文代替整页清洗提取器
+function createStreamBackedBasicExtractor(
+  streamText: string,
+  streamTitle: string | undefined,
+): ReaderExtractor {
+  return async (): Promise<ReaderCandidate> => ({
+    method: 'basic',
+    text: streamText,
+    ...(streamTitle ? { title: streamTitle } : {}),
+  });
+}
+
+// 执行纯本地 reader 管线（站点规则 → Readability → 基础清洗 → 纯文本）
+export async function extractWithLocalReaderChain(
+  params: LocalReaderPipelineParams,
+): Promise<ReaderChainResult> {
+  const streamText = params.streamText?.trim();
+  return runReaderChain(
+    {
+      url: params.url,
+      html: params.html,
+      extractMode: params.extractMode,
+      siteReadersEnabled: params.siteReadersEnabled,
+      readabilityEnabled: params.readabilityEnabled,
+      firecrawlEnabled: false,
+    },
+    {
+      site: createSiteExtractor(),
+      readability: createReadabilityExtractor(),
+      basic: streamText
+        ? createStreamBackedBasicExtractor(streamText, params.streamTitle)
+        : createBasicExtractor(),
+      plain: createPlainExtractor(),
+    },
+  );
+}
+
 // 执行完整 reader 管线
 export async function extractWithReaderChain(
   params: ReaderPipelineParams,
