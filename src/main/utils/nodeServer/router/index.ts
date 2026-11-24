@@ -9,6 +9,8 @@ import {
 import MessageFunc from '../server/message';
 
 import { DefaultEventsMap, Socket } from 'socket.io';
+import { createLazyStrategyPattern } from './lazyStrategy';
+import { lazyRouterGroups } from './lazyGroups';
 
 // info 系统工具模块
 import FileToolsRouter from './fileTool';
@@ -31,17 +33,6 @@ import PowershellBasicsRouter from './powershell/basics';
 
 // info 系统乐享壁纸模块 - 子路由
 import DesktopBasicsRouter from './desktop/basics';
-
-// info 视频转码模块 - 子路由
-import VideoFormatRouter from './videoFormat/basics';
-
-// info wallpaper子路由
-import WallpaperVideoRouter from './wallpaper/video';
-import WallpaperMacOSSettingsRouter from './wallpaper/macosSettings';
-import WallpaperRecordingRouter from './wallpaper/recording';
-
-// info 视频剪辑子路由
-import VideoClipRouter from './videoClip/basics';
 
 // info AI模块子路由
 import AIBasicsRouter from './ai/basics';
@@ -68,25 +59,13 @@ import { dlnaRouter } from './dlna';
 import { wlanRouter } from './wlan';
 import { remoteTerminalRouter } from './remoteTerminal';
 import { remoteTerminalAccessRouter } from './remoteTerminalAccess';
-import VideoCollectionRouter from './videoCollection/basics';
-import VideoComposeRouter from './videoCompose/basics';
 import { taskbarRouter } from './taskbar';
 import { performanceRouter } from './performance';
 import { clipboardRouter } from './clipboard';
-import EdgeBookmarksRouter from './edge/bookmarks';
-import EdgeHistoryRouter from './edge/history';
-import EdgeSettingsRouter from './edge/settings';
-import EdgeFaviconCacheRouter from './edge/faviconCache';
-import EdgeAIRouter from './edge/ai';
-import WallpaperAIRouter from './wallpaper/ai';
 import DesktopAIRouter from './desktop/ai';
 import TerminalAISessionsRouter from './terminal/sessions';
 // info 终端会话管理 REST 路由（外部 API 调用测试）
 import TerminalSessionManageRouter from './terminal/sessionManage';
-// info Yuna 独立窗口 - 子路由
-import { asyncWindowRouter } from './asyncWindow';
-// info Yuna 独立浏览器会话/清理/抓包 - 子路由
-import { asyncBrowserRouter } from './asyncBrowser';
 // info IDE 终端/浏览器后端 RPC - 子路由
 import { ideAsyncRouter } from './ideAsync';
 import AppAIRouter from './app/ai';
@@ -112,33 +91,6 @@ import SchedulerRouter from './ai/scheduler';
 
 // info API 网关管理 - 子路由
 import GatewayRouter from './ai/gateway';
-
-// info OpenClaw 模块子路由
-import OpenClawRouter from './openclaw/basics';
-// info 群聊房间管理 - 子路由
-import { groupChatRoomRoutes } from './openclaw/groupChat/room';
-// info 群聊成员管理 - 子路由
-import { groupChatMemberRoutes } from './openclaw/groupChat/member';
-// info 群聊角色管理 - 子路由
-import { groupChatRoleRoutes } from './openclaw/groupChat/role';
-// info 群聊Agent绑定 - 子路由
-import { groupChatAgentBindingRoutes } from './openclaw/groupChat/agentBinding';
-// info 群聊消息 - 子路由
-import { groupChatMessageRoutes } from './openclaw/groupChat/message';
-// info 群聊公司 - 子路由
-import { groupChatCompanyRoutes } from './openclaw/groupChat/company';
-// info 群聊任务 - 子路由
-import { groupChatTaskRoutes } from './openclaw/groupChat/task';
-// info 群聊提及 - 子路由
-import { groupChatMentionRoutes } from './openclaw/groupChat/mention';
-// info 群聊编排 - 子路由
-import { groupChatOrchestrationRoutes } from './openclaw/groupChat/orchestration';
-// info 群聊汇总 - 子路由
-import { groupChatSummaryRoutes } from './openclaw/groupChat/summary';
-// info 群聊策略 - 子路由
-import { groupChatStrategyRoutes } from './openclaw/groupChat/strategy';
-// info 群聊仓库扫描 - 子路由
-import { groupChatRepoRoutes } from './openclaw/groupChat/repo';
 
 // info Notepad 编辑器 - 子路由
 import NotepadRouter from './notepad/basics';
@@ -518,20 +470,15 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 
-// info 逻辑层处理函数 注册时会作为注册函数进行注册
-export const LogicStrategyPattern: Record<string, unknown> = {
+// info 启动期轻量处理函数，重路由组移入懒加载
+const eagerLogicStrategy: Record<string, unknown> = {
   ...SystemBasicsRouter,
-  ...VideoFormatRouter,
   ...ProjectManageRouter,
   ...ContextMenuRouter,
   ...PowershellBasicsRouter,
   ...DesktopBasicsRouter,
-  ...WallpaperVideoRouter,
-  ...WallpaperMacOSSettingsRouter,
-  ...WallpaperRecordingRouter,
   ...FileToolsRouter,
   ...FileRouter,
-  ...VideoClipRouter,
   ...AIBasicsRouter,
   ...SystemGlobal,
   ...ShareFolderRouter,
@@ -550,26 +497,14 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...dlnaRouter,
   ...remoteTerminalRouter,
   ...remoteTerminalAccessRouter,
-  ...VideoCollectionRouter,
-  ...VideoComposeRouter,
   ...taskbarRouter,
   ...performanceRouter,
   ...clipboardRouter,
-  ...EdgeBookmarksRouter,
-  ...EdgeHistoryRouter,
-  ...EdgeSettingsRouter,
-  ...EdgeFaviconCacheRouter,
-  ...EdgeAIRouter,
-  ...WallpaperAIRouter,
   ...DesktopAIRouter,
   ...AppAIRouter,
   ...TerminalAISessionsRouter,
   // info 终端会话管理 REST 路由（外部 API 调用测试）
   ...TerminalSessionManageRouter,
-  // info Yuna 独立窗口 - 子路由
-  ...asyncWindowRouter,
-  // info Yuna 独立浏览器会话/清理/抓包 - 子路由
-  ...asyncBrowserRouter,
   // info IDE 终端/浏览器后端 RPC - 子路由
   ...ideAsyncRouter,
   ...ComposerRouter,
@@ -584,31 +519,6 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...ChannelsRouter,
   ...SchedulerRouter,
   ...GatewayRouter,
-  ...OpenClawRouter,
-  // info 群聊房间管理 - 子路由
-  ...groupChatRoomRoutes,
-  // info 群聊成员管理 - 子路由
-  ...groupChatMemberRoutes,
-  // info 群聊角色管理 - 子路由
-  ...groupChatRoleRoutes,
-  // info 群聊Agent绑定 - 子路由
-  ...groupChatAgentBindingRoutes,
-  // info 群聊消息 - 子路由
-  ...groupChatMessageRoutes,
-  // info 群聊公司 - 子路由
-  ...groupChatCompanyRoutes,
-  // info 群聊任务 - 子路由
-  ...groupChatTaskRoutes,
-  // info 群聊提及 - 子路由
-  ...groupChatMentionRoutes,
-  // info 群聊编排 - 子路由
-  ...groupChatOrchestrationRoutes,
-  // info 群聊汇总 - 子路由
-  ...groupChatSummaryRoutes,
-  // info 群聊策略 - 子路由
-  ...groupChatStrategyRoutes,
-  // info 群聊仓库扫描 - 子路由
-  ...groupChatRepoRoutes,
   // info Notepad 编辑器 - 子路由
   ...NotepadRouter,
   // info 翻译历史记录 - 子路由
@@ -617,6 +527,14 @@ export const LogicStrategyPattern: Record<string, unknown> = {
   ...totpRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
+
+// info 逻辑层处理函数 注册时会作为注册函数进行注册
+export const LogicStrategyPattern: Record<string, unknown> =
+  createLazyStrategyPattern({
+    eager: eagerLogicStrategy,
+    groups: lazyRouterGroups,
+    urlEntries: Object.entries(NodeIPCServerUrl),
+  });
 
 // info 动态注册不适用于electron
 // export async function registerPattern(): Promise<
