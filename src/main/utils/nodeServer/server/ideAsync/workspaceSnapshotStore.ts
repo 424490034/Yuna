@@ -35,10 +35,30 @@ export const IDENTITY_FOLDER = 'folder:';
 export const IDENTITY_UNTITLED = 'untitled:';
 export const IDENTITY_FILE = 'file:';
 
+/** 工作区 store 的 globalThis 挂载键（跨 chunk 共享同一内存缓存） */
+const WORKSPACE_STORE_GLOBAL_KEY = '__yuna_ide_workspace_store__';
+
+/** globalThis 容器形状（避免宽松索引访问） */
+interface WorkspaceStoreGlobalContainer {
+  [WORKSPACE_STORE_GLOBAL_KEY]?: Store<Record<string, unknown>>;
+}
+
+/**
+ * 获取工作区状态 electron-store 进程级单例。
+ * 主进程产物按 chunk 切分时避免多份实例各自缓存导致写入方与读取方互不可见。
+ */
+function getWorkspaceStore(): Store<Record<string, unknown>> {
+  const container = globalThis as unknown as WorkspaceStoreGlobalContainer;
+  if (!container[WORKSPACE_STORE_GLOBAL_KEY]) {
+    container[WORKSPACE_STORE_GLOBAL_KEY] = new Store<Record<string, unknown>>({
+      name: 'ide-yuna-workspace',
+    });
+  }
+  return container[WORKSPACE_STORE_GLOBAL_KEY];
+}
+
 /** 工作区状态 electron-store（独立窗口共享；jest 环境由 .erb mock 提供内存实现） */
-export const workspaceStore = new Store<Record<string, unknown>>({
-  name: 'ide-yuna-workspace',
-});
+export const workspaceStore = getWorkspaceStore();
 
 /** 将未知值过滤为字符串数组（丢弃非字符串与空串项） */
 function toStringArray(value: unknown): string[] {
@@ -114,6 +134,38 @@ export function writeWorkspaceSnapshotV2(snapshot: IdeWorkspaceSnapshotV2): void
       : null,
   };
   workspaceStore.set(StoreStorageKey.IdeYunaWorkspaceStore, canonical);
+}
+
+/**
+ * MRU 窗口级合并：把新近路径并入既有最近列表（大小写归一后去重，新项在前）。
+ * 多个窗口各自记录最近打开时保留彼此写入，避免整表覆盖丢项。
+ * @param existing 既有最近列表
+ * @param incoming 本次新增/置顶路径
+ * @param limit 列表上限
+ * @returns 合并后的最近列表
+ */
+export function mergeRecentPaths(
+  existing: readonly string[],
+  incoming: readonly string[],
+  limit = 500,
+): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const item of [...incoming, ...existing]) {
+    if (typeof item !== 'string' || item.trim() === '') {
+      continue;
+    }
+    const key = normRootKey(item);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(item);
+    if (merged.length >= limit) {
+      break;
+    }
+  }
+  return merged;
 }
 
 /** 清空工作区快照存储（重置 IDE 数据目录用） */

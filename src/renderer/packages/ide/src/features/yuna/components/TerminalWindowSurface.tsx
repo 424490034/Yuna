@@ -1,5 +1,9 @@
 import { readLocal, writeLocal, removeLocal } from '../utils/localStore';
 import { subscribeColorSchemeChange } from '../utils/themeChangeBus';
+import {
+  loadTerminalTabsSnapshot,
+  serializeTerminalTabsSnapshot,
+} from './terminalWindow/terminalTabsWindowStorage';
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import type * as React from 'react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -3087,56 +3091,11 @@ function TerminalSessionToolbar({
 }
 
 function loadTerminalTabSnapshot(): RestorableTerminalSnapshot {
-  const empty: RestorableTerminalSnapshot = { tabs: [] };
   if (typeof window === 'undefined') {
-    return empty;
+    return { tabs: [] };
   }
-  try {
-    const raw = readLocal(TERMINAL_TAB_SNAPSHOT_KEY);
-    if (!raw) {
-      return empty;
-    }
-    const parsed = JSON.parse(raw);
-    const rawTabs = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed?.tabs)
-        ? parsed.tabs
-        : [];
-    const tabs = rawTabs.filter(
-      (item: unknown): item is RestorableTerminalTab =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as RestorableTerminalTab).profileId === 'string',
-    );
-    const activeIndex =
-      typeof parsed?.activeIndex === 'number' &&
-      parsed.activeIndex >= 0 &&
-      parsed.activeIndex < tabs.length
-        ? Math.floor(parsed.activeIndex)
-        : undefined;
-    const rawSplit = parsed?.split;
-    const split =
-      rawSplit &&
-      rawSplit.enabled === true &&
-      (rawSplit.orientation === 'horizontal' ||
-        rawSplit.orientation === 'vertical') &&
-      typeof rawSplit.secondaryIndex === 'number' &&
-      rawSplit.secondaryIndex >= 0 &&
-      rawSplit.secondaryIndex < tabs.length
-        ? {
-            enabled: true,
-            orientation: rawSplit.orientation as TerminalSplitOrientation,
-            secondaryIndex: Math.floor(rawSplit.secondaryIndex),
-            ratio:
-              typeof rawSplit.ratio === 'number'
-                ? Math.max(0.2, Math.min(0.8, rawSplit.ratio))
-                : 0.5,
-          }
-        : undefined;
-    return { tabs, activeIndex, split };
-  } catch {
-    return empty;
-  }
+  // info 窗口级读取：当前终端窗口自己的标签桶优先，旧版平铺快照兼容
+  return loadTerminalTabsSnapshot(readLocal(TERMINAL_TAB_SNAPSHOT_KEY));
 }
 
 function saveTerminalTabSnapshot(snapshot: RestorableTerminalSnapshot): void {
@@ -3144,11 +3103,16 @@ function saveTerminalTabSnapshot(snapshot: RestorableTerminalSnapshot): void {
     return;
   }
   try {
-    if (snapshot.tabs.length === 0) {
+    // info 只更新当前窗口桶；空快照写入本窗口空标记，不影响其他终端窗口
+    const next = serializeTerminalTabsSnapshot({
+      raw: readLocal(TERMINAL_TAB_SNAPSHOT_KEY),
+      snapshot,
+    });
+    if (next === null) {
       removeLocal(TERMINAL_TAB_SNAPSHOT_KEY);
       return;
     }
-    writeLocal(TERMINAL_TAB_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    writeLocal(TERMINAL_TAB_SNAPSHOT_KEY, next);
   } catch {
     /* ignore */
   }

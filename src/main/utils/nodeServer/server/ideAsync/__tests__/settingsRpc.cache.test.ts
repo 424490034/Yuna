@@ -103,7 +103,14 @@ describe('settings:set 单广播与域版本', () => {
       }),
     );
     expect(broadcastMock).toHaveBeenCalledTimes(1);
-    expect(broadcastMock).toHaveBeenCalledWith(['agent', 'language']);
+    expect(broadcastMock).toHaveBeenCalledWith(
+      ['agent', 'language'],
+      expect.objectContaining({
+        version: 1,
+        scope: 'global',
+        patch: { agent: { referencesEditable: false }, language: 'en' },
+      }),
+    );
   });
 
   it('get 返回按域版本快照与全量版本号', async () => {

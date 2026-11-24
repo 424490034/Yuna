@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import type * as React from 'react';
 import type { AutoUpdateStatus } from './ipcTypes';
+import type { SettingsChangePayload } from '../hooks/settingsChangePatch';
 
 /** yunaShell 独立窗口 webview 元素扩展 */
 export interface YunaShellWebviewElement extends HTMLElement {
@@ -60,8 +61,8 @@ export interface YunaShellAPI {
   /** 布局窗口尺寸 / 折叠状态变更通知（fixed 元素场景） */
   subscribeLayout?(callback: () => void): () => void;
   subscribeThemeMode?(callback: (payload: unknown) => void): () => void;
-  /** 主进程设置变更广播（cfg:// 写后设置面板重取回显） */
-  subscribeSettingsChanged?(callback: (payload: { path?: string }) => void): () => void;
+  /** 主进程设置变更广播（携带域集合/版本/补丁，接收端本地合并回显） */
+  subscribeSettingsChanged?(callback: (payload: SettingsChangePayload) => void): () => void;
   /** IDE 窗口打开参数推送（Dock 拖放项目路径，单例复用窗口时联动切换工作区） */
   subscribeIdeOpenParams?(
     callback: (payload: { projectPath?: string; filePath?: string }) => void,

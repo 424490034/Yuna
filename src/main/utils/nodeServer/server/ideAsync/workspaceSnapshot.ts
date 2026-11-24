@@ -11,6 +11,7 @@ export {
   clearWorkspaceSnapshotStore,
   folderIdentityOf,
   isUntitledConfigPath,
+  mergeRecentPaths,
   readIdeWorkspaceRoot,
   readWorkspaceSnapshotV2,
   resolveStartupConfigPath,
