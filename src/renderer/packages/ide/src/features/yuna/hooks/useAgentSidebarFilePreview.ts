@@ -27,6 +27,13 @@ type SafeTextPreviewReadResult =
 			content: string;
 			fileSize?: number;
 			previewKind?: AgentFilePreviewKind;
+			/** 首个预览窗口是否被截断 */
+			truncated?: boolean;
+			/** 首个预览窗口的结束字节偏移（续读游标） */
+			bytesRead?: number;
+			/** 文件总字节数 */
+			totalBytes?: number;
+			encoding?: string;
 	  }
 	| {
 			ok: true;
@@ -36,6 +43,8 @@ type SafeTextPreviewReadResult =
 			previewKind?: AgentFilePreviewKind;
 			unsupportedReason?: AgentFilePreviewUnsupportedReason;
 			imageUrl?: string;
+			/** 文件总字节数（二进制预览同样返回） */
+			totalBytes?: number;
 	  }
 	| {
 			ok?: false;
@@ -171,6 +180,10 @@ export function useAgentSidebarFilePreview(
 			let fileSize: number | undefined;
 			let unsupportedReason: AgentFilePreviewUnsupportedReason | null = null;
 			let imageUrl: string | undefined;
+			// info 大文本续读元数据：首窗口截断时记录续读游标与总字节数
+			let truncated = false;
+			let nextOffset: number | undefined;
+			let totalBytes: number | undefined;
 			try {
 				// info 归属根透传：参考项目/工作区外文件的预览必须按 rootKey 读取，
 				// info 缺省主项目语义不变（与编辑器 tab 读取链路同源）
@@ -180,9 +193,15 @@ export function useAgentSidebarFilePreview(
 				})) as SafeTextPreviewReadResult;
 				if (fileResult.ok) {
 					fileSize = fileResult.fileSize;
+					totalBytes =
+						typeof fileResult.totalBytes === 'number' ? fileResult.totalBytes : fileResult.fileSize;
 					previewKind = fileResult.previewKind ?? previewKind;
 					if (fileResult.canReadText) {
 						content = fileResult.content;
+						// info 仅文本预览窗口被截断时才允许按字节区间续读
+						truncated = fileResult.truncated === true;
+						nextOffset =
+							typeof fileResult.bytesRead === 'number' ? fileResult.bytesRead : undefined;
 					} else {
 						unsupportedReason = fileResult.unsupportedReason ?? 'unsupported-type';
 						imageUrl = typeof fileResult.imageUrl === 'string' ? fileResult.imageUrl : undefined;
@@ -411,6 +430,11 @@ export function useAgentSidebarFilePreview(
 				additions,
 				deletions,
 				reviewMode,
+				truncated,
+				nextOffset,
+				totalBytes,
+				rootKey: options?.rootKey,
+				previewToken: requestId,
 			});
 		},
 		[

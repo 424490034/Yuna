@@ -16153,6 +16153,25 @@ body.is-resizing-browser-capture-dock {
   min-height: 100%;
 }
 
+.ref-agent-file-preview-range-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid
+    color-mix(in srgb, var(--void-border-soft) 70%, transparent);
+  background: color-mix(in srgb, var(--void-bg-1) 82%, transparent);
+}
+
+.ref-agent-file-preview-range-status {
+  min-width: 0;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
 .ref-agent-file-preview-unsupported {
   min-height: 100%;
   display: flex;

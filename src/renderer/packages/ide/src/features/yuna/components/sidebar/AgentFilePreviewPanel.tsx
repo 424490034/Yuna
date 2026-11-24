@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTypeIcon } from '../common/fileTypeIcons';
+import { AgentFilePreviewRangeFooter } from './AgentFilePreviewRangeFooter';
+import { isNearScrollBottom } from '../../utils/filePreviewRangeScroll';
 import {
 	buildAgentFilePreviewHunks,
 	buildAgentFilePreviewRows,
@@ -40,6 +42,18 @@ type Props = {
 	onAcceptHunk?: (patch: string) => void;
 	onRevertHunk?: (patch: string) => void;
 	busyHunkPatch?: string | null;
+	/** 是否还有更多内容可续读（大文本分块） */
+	rangeHasMore?: boolean;
+	/** 续读请求进行中 */
+	rangeLoading?: boolean;
+	/** 续读失败信息 */
+	rangeError?: string | null;
+	/** 续读命中二进制 */
+	rangeBinaryDetected?: boolean;
+	/** 触发续读 */
+	onLoadMore?: () => void;
+	/** 预览会话序号（每次重新打开递增，用于避免续读时重置滚动位置） */
+	previewToken?: number;
 };
 
 function basename(path: string): string {
@@ -186,10 +200,18 @@ export function AgentFilePreviewPanel({
 	onAcceptHunk,
 	onRevertHunk,
 	busyHunkPatch = null,
+	rangeHasMore = false,
+	rangeLoading = false,
+	rangeError = null,
+	rangeBinaryDetected = false,
+	onLoadMore,
+	previewToken,
 }: Props) {
 	const { t } = useI18n();
 	const colorScheme = useDomColorScheme();
 	const scrollRef = useRef<HTMLDivElement>(null);
+	// info 已执行过滚动定位的预览会话序号：续读追加内容时避免重复重置滚动位置
+	const revealedTokenRef = useRef<number | null>(null);
 	const [rows, setRows] = useState<AgentFilePreviewRow[]>(() =>
 		isBinary || String(diff ?? '').trim() ? [] : buildPlainAgentFilePreviewRows(content)
 	);
@@ -264,6 +286,12 @@ export function AgentFilePreviewPanel({
 	const showUnsupported = !loading && !readError && (isBinary || unsupportedReason != null);
 	const showImagePreview = showUnsupported && previewKind === 'image' && typeof imageUrl === 'string' && imageUrl.length > 0;
 	const canOpenInEditor = !showUnsupported && onOpenInEditor;
+	// info 仅在可阅读文本且存在续读状态时渲染状态条，避免影响普通预览布局
+	const showRangeFooter =
+		!loading &&
+		!readError &&
+		!showUnsupported &&
+		(rangeHasMore || rangeLoading || rangeError != null || rangeBinaryDetected);
 
 	useEffect(() => {
 		if (loading) {
@@ -287,6 +315,10 @@ export function AgentFilePreviewPanel({
 
 	useEffect(() => {
 		if (loading) {
+			return;
+		}
+		// info 同一预览会话已完成定位：续读追加内容时保留用户滚动位置
+		if (previewToken != null && revealedTokenRef.current === previewToken) {
 			return;
 		}
 		const root = scrollRef.current;
@@ -320,7 +352,25 @@ export function AgentFilePreviewPanel({
 			return;
 		}
 		root.scrollTop = 0;
-	}, [filePath, loading, rows, revealLine, revealEndLine]);
+		// info 有实际内容才标记已定位，异步构建行完成前不吞掉定位机会
+		if (rows.length > 0) {
+			revealedTokenRef.current = previewToken ?? null;
+		}
+	}, [filePath, loading, rows, revealLine, revealEndLine, previewToken]);
+
+	// info 滚动接近底部时按需续读下一段字节区间（按钮入口由状态条提供）
+	const handleScroll = useCallback(() => {
+		if (!onLoadMore || !rangeHasMore || rangeLoading) {
+			return;
+		}
+		const root = scrollRef.current;
+		if (!root) {
+			return;
+		}
+		if (isNearScrollBottom(root)) {
+			onLoadMore();
+		}
+	}, [onLoadMore, rangeHasMore, rangeLoading]);
 
 	const renderRow = (row: AgentFilePreviewRow, index: number, inHunkBlock: boolean) => {
 		const focusLine = row.newLineNo ?? row.oldLineNo;
@@ -405,7 +455,7 @@ export function AgentFilePreviewPanel({
 				) : null}
 			</div>
 
-			<div ref={scrollRef} className="ref-agent-file-preview-scroll">
+			<div ref={scrollRef} className="ref-agent-file-preview-scroll" onScroll={handleScroll}>
 				{loading ? (
 					<div className="ref-agent-file-preview-state">{t('common.loading')}</div>
 				) : null}
@@ -527,6 +577,15 @@ export function AgentFilePreviewPanel({
 							);
 						})}
 					</div>
+				) : null}
+				{showRangeFooter ? (
+					<AgentFilePreviewRangeFooter
+						hasMore={rangeHasMore}
+						loading={rangeLoading}
+						error={rangeError}
+						binaryDetected={rangeBinaryDetected}
+						onLoadMore={() => onLoadMore?.()}
+					/>
 				) : null}
 			</div>
 		</div>

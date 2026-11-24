@@ -433,6 +433,7 @@ const IDE_WORKSPACE_RPC_CHANNELS = new Set<string>([
   'fs:listDir',
   'fs:readFile',
   'fs:readTextPreview',
+  'fs:readFileRange',
   'fs:writeFile',
   'fs:renameEntry',
   'fs:removeEntry',
@@ -1955,6 +1956,71 @@ const invokeHandler = async (
         canReadText: true,
         content: fileStore.get(path) ?? '',
         previewKind: 'text',
+      };
+    }
+    case channel === 'fs:readFileRange': {
+      const path = String(args[0] ?? '');
+      const opts = (args[1] ?? {}) as {
+        offset?: number;
+        length?: number;
+        maxBytes?: number;
+        mode?: string;
+      };
+      const bytes = new TextEncoder().encode(fileStore.get(path) ?? '');
+      const total = bytes.byteLength;
+      const offset = Math.max(0, Math.min(total, Math.floor(opts.offset ?? 0)));
+      const requested = Math.max(0, Math.floor(opts.length ?? opts.maxBytes ?? 256 * 1024));
+      const mode = opts.mode === 'base64' ? 'base64' : 'text';
+      /** 文本模式回退到完整 UTF-8 字符边界（避免解码出替换字符） */
+      const alignUtf8End = (start: number, endExclusive: number): number => {
+        let cursor = endExclusive;
+        let back = 0;
+        while (cursor > start && back < 4 && ((bytes[cursor - 1] ?? 0) & 0xc0) === 0x80) {
+          cursor -= 1;
+          back += 1;
+        }
+        if (cursor > start) {
+          const lead = bytes[cursor - 1] ?? 0;
+          const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+          if (cursor - 1 + need > endExclusive) {
+            return cursor - 1;
+          }
+        }
+        return endExclusive;
+      };
+      const endExclusive =
+        mode === 'base64' ? Math.min(total, offset + requested) : alignUtf8End(offset, Math.min(total, offset + requested));
+      const binary = bytes.subarray(offset, endExclusive).includes(0);
+      const meta = {
+        ok: true,
+        mode,
+        offset,
+        bytesRead: endExclusive - offset,
+        totalBytes: total,
+        size: total,
+        mtimeMs: 0,
+        truncated: endExclusive < total,
+        capped: false,
+        binary,
+        canReadText: !binary,
+      };
+      if (mode === 'base64') {
+        let binaryText = '';
+        const slice = bytes.subarray(offset, endExclusive);
+        for (let i = 0; i < slice.length; i += 1) {
+          binaryText += String.fromCharCode(slice[i] ?? 0);
+        }
+        return { ...meta, content: btoa(binaryText), encoding: 'base64', nextOffset: endExclusive };
+      }
+      if (binary) {
+        return { ...meta, content: '', encoding: 'binary', nextOffset: offset };
+      }
+      return {
+        ...meta,
+        content: new TextDecoder().decode(bytes.subarray(offset, endExclusive)),
+        encoding: 'utf8',
+        nextOffset: endExclusive,
+        truncated: endExclusive < total,
       };
     }
     case channel === 'fs:writeFile': {

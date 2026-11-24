@@ -17,6 +17,16 @@ export type AgentFilePreviewState = {
 	additions: number;
 	deletions: number;
 	reviewMode: 'snapshot' | 'readonly';
+	/** 预览窗口是否被截断（大文本可继续按字节区间续读） */
+	truncated?: boolean;
+	/** 首个预览窗口之后的起始字节偏移（续读游标） */
+	nextOffset?: number;
+	/** 文件总字节数（卷动续读的终止边界） */
+	totalBytes?: number;
+	/** 读取该预览所用的归属根键（参考项目/工作区外文件续读必须透传） */
+	rootKey?: string;
+	/** 预览会话序号（每次重新打开递增，用于重置分块与滚动位置） */
+	previewToken?: number;
 };
 
 export type AgentFilePreviewKind =
