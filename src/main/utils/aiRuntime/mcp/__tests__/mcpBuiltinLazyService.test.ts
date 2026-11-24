@@ -4,6 +4,8 @@
 // info server 配置读取替身
 const mockGetById = jest.fn();
 const mockGetAll = jest.fn();
+// info 持久工具缓存读取替身
+const mockGetToolsCacheRaw = jest.fn();
 // info 运行时替身
 const mockConnectBuiltin = jest.fn();
 const mockDisconnect = jest.fn();
@@ -24,6 +26,7 @@ jest.mock('../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: {
     getById: (...args: unknown[]) => mockGetById(...args),
     getAll: (...args: unknown[]) => mockGetAll(...args),
+    getToolsCacheRaw: (...args: unknown[]) => mockGetToolsCacheRaw(...args),
   },
 }));
 
@@ -98,6 +101,7 @@ describe('mcpBuiltinLazyService', () => {
     jest.clearAllMocks();
     mockGetById.mockResolvedValue(BUILTIN_A);
     mockGetAll.mockResolvedValue([BUILTIN_A, BUILTIN_B, USER_SERVER]);
+    mockGetToolsCacheRaw.mockResolvedValue(null);
     mockGetOrCreate.mockResolvedValue({ connect: jest.fn() });
     mockHas.mockReturnValue(false);
     mockConnectBuiltin.mockResolvedValue({ serverId: 'builtin.a', status: 'connected' });
@@ -301,6 +305,89 @@ describe('mcpBuiltinLazyService', () => {
 
     deferred.resolve?.({ serverId: 'builtin.c', status: 'connected' });
     await Promise.resolve();
+  });
+
+  it('首轮列表派发与显式调用并发单飞，只连接一次', async () => {
+    const deferred: { resolve?: (value: { serverId: string; status: string }) => void } = {};
+    mockConnectBuiltin.mockReturnValue(
+      new Promise<{ serverId: string; status: string }>((resolve) => {
+        deferred.resolve = resolve;
+      }),
+    );
+    const { ensureEnabledBuiltinServers, ensureBuiltinServerReadyWithin } = await import(
+      '../mcpBuiltinLazyService'
+    );
+
+    const listTask = ensureEnabledBuiltinServers({ wait: false });
+    const callTask = ensureBuiltinServerReadyWithin('builtin.a', 1_000);
+    const summary = await listTask;
+
+    expect(summary.timedOut).toEqual(['builtin.a']);
+    deferred.resolve?.({ serverId: 'builtin.a', status: 'connected' });
+    const callResult = await callTask;
+
+    expect(callResult.state).toBe('ready');
+    expect(mockConnectBuiltin).toHaveBeenCalledTimes(1);
+    expect(mockRegisterMcpTools).toHaveBeenCalledTimes(1);
+  });
+
+  it('连接失败后失效已知工具快照，不再从持久缓存回填', async () => {
+    const { ensureBuiltinServerReady, retryBuiltinServerReady } = await import(
+      '../mcpBuiltinLazyService'
+    );
+    const { resolveBuiltinToolSnapshot } = await import(
+      '../mcpBuiltinToolCatalogService'
+    );
+
+    await ensureBuiltinServerReady('builtin.a');
+    expect(await resolveBuiltinToolSnapshot('builtin.a')).toHaveLength(1);
+
+    mockConnectBuiltin.mockResolvedValue({
+      serverId: 'builtin.a',
+      status: 'error',
+      error: '连接失败',
+    });
+    mockGetRuntimeInfo.mockReturnValue({ serverId: 'builtin.a', status: 'connected' });
+    mockHas.mockReturnValue(true);
+    const retried = await retryBuiltinServerReady('builtin.a');
+
+    expect(retried.state).toBe('failed');
+    expect(await resolveBuiltinToolSnapshot('builtin.a')).toEqual([]);
+    expect(mockGetToolsCacheRaw).not.toHaveBeenCalled();
+  });
+
+  it('配置移除后收敛已知工具快照', async () => {
+    const { ensureBuiltinServerReady, ensureEnabledBuiltinServers } = await import(
+      '../mcpBuiltinLazyService'
+    );
+    const { getCachedBuiltinToolSnapshot } = await import(
+      '../mcpBuiltinToolCatalogService'
+    );
+
+    await ensureBuiltinServerReady('builtin.a');
+    expect(getCachedBuiltinToolSnapshot('builtin.a')).toHaveLength(1);
+
+    mockGetAll.mockResolvedValue([]);
+    await ensureEnabledBuiltinServers({ wait: false });
+
+    expect(getCachedBuiltinToolSnapshot('builtin.a')).toEqual([]);
+  });
+
+  it('关闭时取消空闲预热定时器', async () => {
+    jest.useFakeTimers();
+    try {
+      const { scheduleBuiltinPrewarm, shutdownBuiltinLazyService } = await import(
+        '../mcpBuiltinLazyService'
+      );
+
+      scheduleBuiltinPrewarm(1_000);
+      await shutdownBuiltinLazyService();
+      await jest.advanceTimersByTimeAsync(2_000);
+
+      expect(mockConnectBuiltin).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

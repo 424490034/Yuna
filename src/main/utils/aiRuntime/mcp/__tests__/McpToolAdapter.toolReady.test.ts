@@ -3,6 +3,10 @@
 
 import type { McpServerConfig, McpTool } from '../types';
 import type { ToolEntry } from '../../core/tools/types';
+import {
+  clearBuiltinToolCatalog,
+  recordBuiltinToolSnapshot,
+} from '../mcpBuiltinToolCatalogService';
 
 // info 运行时依赖 mock
 const mockGetTools = jest.fn();
@@ -41,6 +45,7 @@ jest.mock('../../../nodeServer/store/ai/mcp', () => ({
   McpServerStore: {
     getById: (...args: unknown[]) => mockGetById(...args),
     getAll: (...args: unknown[]) => mockGetAll(...args),
+    getToolsCacheRaw: jest.fn(async () => null),
   },
 }));
 
@@ -130,6 +135,7 @@ describe('McpToolAdapter 内置工具就绪', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    clearBuiltinToolCatalog();
     registry = createRegistry();
     mockGetToolRegistry.mockReturnValue(registry);
     mockGetTools.mockReturnValue([buildTool()]);
@@ -168,8 +174,42 @@ describe('McpToolAdapter 内置工具就绪', () => {
     const result = await syncMcpToolsToRegistry();
 
     expect(mockEnsureEnabled).toHaveBeenCalledTimes(1);
+    expect(mockEnsureEnabled).toHaveBeenCalledWith({ wait: false });
     expect(result.builtin?.timedOut).toEqual(['builtin.a']);
     expect(registry.entries).toHaveLength(1);
+  });
+
+  it('内置 server 未连接时用已知快照立即注册工具，不等待连接', async () => {
+    mockEnsureEnabled.mockResolvedValue({
+      total: 1,
+      ready: [],
+      failed: [],
+      timedOut: ['builtin.a'],
+    });
+    mockGetRuntimeInfo.mockReturnValue({ serverId: 'builtin.a', status: 'disconnected' });
+    recordBuiltinToolSnapshot('builtin.a', [buildTool()]);
+    const { syncMcpToolsToRegistry } = await import('../McpToolAdapter');
+
+    await syncMcpToolsToRegistry();
+
+    expect(registry.entries).toHaveLength(1);
+    expect(mockEnsureWithin).not.toHaveBeenCalled();
+  });
+
+  it('内置 server 未连接且无已知快照时不注册占位工具', async () => {
+    mockEnsureEnabled.mockResolvedValue({
+      total: 1,
+      ready: [],
+      failed: [],
+      timedOut: ['builtin.a'],
+    });
+    mockGetRuntimeInfo.mockReturnValue({ serverId: 'builtin.a', status: 'disconnected' });
+    const { syncMcpToolsToRegistry } = await import('../McpToolAdapter');
+
+    await syncMcpToolsToRegistry();
+
+    expect(registry.entries).toHaveLength(0);
+    expect(mockEnsureWithin).not.toHaveBeenCalled();
   });
 
   it('内置工具调用先等待按需就绪再执行', async () => {

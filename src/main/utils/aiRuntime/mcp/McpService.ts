@@ -27,6 +27,7 @@ import { aiLogger } from '../../logger';
 import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
 import {
+  cancelBuiltinPrewarm,
   ensureEnabledBuiltinServers,
   getBuiltinLazyStates,
   initMcpBuiltinLazyService,
@@ -34,8 +35,10 @@ import {
   markBuiltinServerReady,
   resetBuiltinLazyState,
   retryBuiltinServerReady,
+  scheduleBuiltinPrewarm,
   shutdownBuiltinLazyService,
 } from './mcpBuiltinLazyService';
+import { invalidateBuiltinToolCatalog } from './mcpBuiltinToolCatalogService';
 
 // info 获取所有 server（配置 + 运行时状态）
 // info 单向可见:过滤 IDE 专属临时 server(ide. 前缀),平台管理页零感知
@@ -202,6 +205,9 @@ export async function setBuiltinServerEnabled(
     throw new Error('仅内置 server 支持按需启停');
   }
   setOnDemandBuiltinEnabled(config.builtinId, enabled);
+  // info 配置变更：取消旧预热并失效该 server 的已知工具快照
+  cancelBuiltinPrewarm();
+  invalidateBuiltinToolCatalog(serverId);
 
   if (!enabled) {
     await unregisterMcpTools(serverId);
@@ -481,6 +487,9 @@ export async function initMcpService(): Promise<void> {
 
   // info 有界预热:不阻塞启动,超时的 server 在会话启动后异步刷新
   void prewarmActiveServerTools();
+
+  // info 配置与运行时就绪后安排空闲预热内置 server（单飞、可取消、不阻塞启动）
+  scheduleBuiltinPrewarm();
 
   // info 启动动态重连定时器（每 10s 检查，退避间隔控制实际尝试频率）
   if (reconnectTimer) {
