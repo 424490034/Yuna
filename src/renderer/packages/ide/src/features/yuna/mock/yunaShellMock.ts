@@ -1948,14 +1948,39 @@ const invokeHandler = async (
       const path = String(args[0] ?? '');
       return fileStore.get(path) ?? '';
     }
+    case channel === 'fs:stat': {
+      const path = String(args[0] ?? '');
+      // info 无真实文件系统：仅对已登记文件返回元信息，缺省视为不存在交由调用方兜底
+      if (!fileStore.has(path)) {
+        return { ok: false, error: 'not-found' };
+      }
+      const bytes = new TextEncoder().encode(fileStore.get(path) ?? '');
+      return { ok: true, isFile: true, size: bytes.byteLength, mtimeMs: 0 };
+    }
     case channel === 'fs:readTextPreview': {
       const path = String(args[0] ?? '');
+      const opts = (args[1] ?? {}) as { maxBytes?: number };
+      const bytes = new TextEncoder().encode(fileStore.get(path) ?? '');
+      const total = bytes.byteLength;
+      const requested = Number(opts.maxBytes);
+      const maxBytes = requested > 0 ? Math.min(Math.floor(requested), 1_500_000) : 1_500_000;
+      const truncated = total > maxBytes;
+      let endExclusive = Math.min(total, maxBytes);
+      // info 按 UTF-8 字符边界回退，避免截断出半个多字节字符
+      while (endExclusive > 0 && endExclusive < total && ((bytes[endExclusive] ?? 0) & 0xc0) === 0x80) {
+        endExclusive -= 1;
+      }
       // info 符合渲染端 SafeTextPreviewReadResult 契约（mock 数据恒为文本）
       return {
         ok: true,
         canReadText: true,
-        content: fileStore.get(path) ?? '',
-        previewKind: 'text',
+        content: new TextDecoder().decode(bytes.subarray(0, endExclusive)),
+        fileSize: total,
+        previewKind: truncated ? 'large' : 'text',
+        encoding: 'utf8',
+        truncated,
+        totalBytes: total,
+        bytesRead: endExclusive,
       };
     }
     case channel === 'fs:readFileRange': {

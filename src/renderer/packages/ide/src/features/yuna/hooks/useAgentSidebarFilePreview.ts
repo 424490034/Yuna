@@ -4,6 +4,7 @@ import { countDiffAddDel } from '../utils/agentChatSegments';
 import { normalizeWorkspaceRelPath, workspaceRelPathsEqual } from '../utils/agentFileChangesFromGit';
 import { voidShellDebugLog } from '../utils/tabCloseDebug';
 import { debugDiffHead } from '../utils/appDiffUtils';
+import { readAgentFilePreviewWindow } from './agentFilePreviewWindow';
 import type { ShellLayoutMode } from '../components/shell/shellLayoutStorage';
 import type { AgentConversationFileOpenOptions } from '../hooks/useFileOperations';
 import type {
@@ -19,39 +20,6 @@ type DiffPreview = {
 	additions: number;
 	deletions: number;
 };
-
-type SafeTextPreviewReadResult =
-	| {
-			ok: true;
-			canReadText: true;
-			content: string;
-			fileSize?: number;
-			previewKind?: AgentFilePreviewKind;
-			/** 首个预览窗口是否被截断 */
-			truncated?: boolean;
-			/** 首个预览窗口的结束字节偏移（续读游标） */
-			bytesRead?: number;
-			/** 文件总字节数 */
-			totalBytes?: number;
-			encoding?: string;
-	  }
-	| {
-			ok: true;
-			canReadText: false;
-			content?: string;
-			fileSize?: number;
-			previewKind?: AgentFilePreviewKind;
-			unsupportedReason?: AgentFilePreviewUnsupportedReason;
-			imageUrl?: string;
-			/** 文件总字节数（二进制预览同样返回） */
-			totalBytes?: number;
-	  }
-	| {
-			ok?: false;
-			error?: string;
-	  };
-
-const AGENT_FILE_PREVIEW_MAX_TEXT_BYTES = 1_500_000;
 
 export type AgentGitPack = {
 	gitStatusOk: boolean;
@@ -174,44 +142,25 @@ export function useAgentSidebarFilePreview(
 			}));
 
 			const requestId = ++agentFilePreviewRequestRef.current;
-			let content = '';
-			let readError: string | null = null;
-			let previewKind: AgentFilePreviewKind = 'text';
-			let fileSize: number | undefined;
-			let unsupportedReason: AgentFilePreviewUnsupportedReason | null = null;
-			let imageUrl: string | undefined;
+			// info 首窗口读取：大文件走有界字节区间，小文件/失败回退旧文本预览接口；
+			// info 审阅 diff/快照需要完整文本，跳过区间首窗口避免截断影响差异比对
+			const windowResult = await readAgentFilePreviewWindow({
+				shell,
+				relPath: normalizedRel,
+				rootKey: options?.rootKey,
+				preferFullText: sourceAllowsReviewActions,
+			});
+			const content = windowResult.content;
+			let readError: string | null = windowResult.readError;
+			const previewKind: AgentFilePreviewKind = windowResult.previewKind;
+			const fileSize = windowResult.fileSize;
+			const unsupportedReason: AgentFilePreviewUnsupportedReason | null =
+				windowResult.unsupportedReason;
+			const imageUrl = windowResult.imageUrl;
 			// info 大文本续读元数据：首窗口截断时记录续读游标与总字节数
-			let truncated = false;
-			let nextOffset: number | undefined;
-			let totalBytes: number | undefined;
-			try {
-				// info 归属根透传：参考项目/工作区外文件的预览必须按 rootKey 读取，
-				// info 缺省主项目语义不变（与编辑器 tab 读取链路同源）
-				const fileResult = (await shell.invoke('fs:readTextPreview', normalizedRel, {
-					maxBytes: AGENT_FILE_PREVIEW_MAX_TEXT_BYTES,
-					...(options?.rootKey ? { rootKey: options.rootKey } : {}),
-				})) as SafeTextPreviewReadResult;
-				if (fileResult.ok) {
-					fileSize = fileResult.fileSize;
-					totalBytes =
-						typeof fileResult.totalBytes === 'number' ? fileResult.totalBytes : fileResult.fileSize;
-					previewKind = fileResult.previewKind ?? previewKind;
-					if (fileResult.canReadText) {
-						content = fileResult.content;
-						// info 仅文本预览窗口被截断时才允许按字节区间续读
-						truncated = fileResult.truncated === true;
-						nextOffset =
-							typeof fileResult.bytesRead === 'number' ? fileResult.bytesRead : undefined;
-					} else {
-						unsupportedReason = fileResult.unsupportedReason ?? 'unsupported-type';
-						imageUrl = typeof fileResult.imageUrl === 'string' ? fileResult.imageUrl : undefined;
-					}
-				} else {
-					readError = fileResult.error ?? 'Unable to read file preview.';
-				}
-			} catch (err) {
-				readError = err instanceof Error ? err.message : String(err);
-			}
+			const truncated = windowResult.truncated;
+			const nextOffset = windowResult.nextOffset;
+			const totalBytes = windowResult.totalBytes;
 
 			let previewDiff = sourceAllowsReviewActions || useSourceReadonlyFallback ? sourceDiff : '';
 			let isBinary = unsupportedReason !== null;
