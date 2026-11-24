@@ -82,6 +82,10 @@ export type SymbolSearchRuntimeDeps = {
   sampleHeadBytes?: number;
   /** 采样尾部字节数（默认核心默认值） */
   sampleTailBytes?: number;
+  /** 启用采样的最小工作区候选文件数（默认核心默认值） */
+  sampleMinWorkspaceFiles?: number;
+  /** 启用采样的单文件最小字节数（默认核心默认值） */
+  sampleMinFileBytes?: number;
 };
 
 /** 符号搜索运行时句柄 */
@@ -142,6 +146,8 @@ export function createSymbolSearchRuntime(deps: SymbolSearchRuntimeDeps): Symbol
         fingerprintMode: deps.fingerprintMode,
         sampleHeadBytes: deps.sampleHeadBytes,
         sampleTailBytes: deps.sampleTailBytes,
+        sampleMinWorkspaceFiles: deps.sampleMinWorkspaceFiles,
+        sampleMinFileBytes: deps.sampleMinFileBytes,
         io: {
           stat: deps.stat,
           readFile: deps.readFile,
