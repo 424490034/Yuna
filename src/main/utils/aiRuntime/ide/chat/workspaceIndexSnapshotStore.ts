@@ -20,6 +20,7 @@ import {
   evaluateSnapshotForWarm,
   parseWorkspaceIndexSnapshot,
   serializeWorkspaceIndexSnapshot,
+  type SnapshotDirMtime,
   type SnapshotWalkOptionsLike,
   type WorkspaceIndexSnapshot,
 } from './workspaceIndexSnapshotCore';
@@ -86,6 +87,8 @@ export interface SnapshotLoadExpectation {
   options: SnapshotWalkOptionsLike;
   /** 当前根目录 mtime（毫秒） */
   rootMtimeMs: number;
+  /** 读取深层目录 mtime（相对路径；返回 null 表示目录缺失/不可读） */
+  dirStat?: (rel: string) => Promise<number | null>;
   /** 当前时间（测试可注入） */
   now?: number;
 }
@@ -228,11 +231,32 @@ export function createWorkspaceIndexSnapshotStore(options: {
         await safeRemove(file);
         return { status: 'corrupt' };
       }
+      // info 深层目录 mtime 由调用方按需采集；任一目录缺失/不可读视为结构变化
+      let currentDirMtimes: SnapshotDirMtime[] | undefined;
+      if (snapshot.dirMtimes.length > 0 && expectation.dirStat) {
+        const statDir = expectation.dirStat;
+        const results = await Promise.all(
+          snapshot.dirMtimes.map(async (dir) => {
+            try {
+              const mtimeMs = await statDir(dir.rel);
+              return mtimeMs === null ? null : { rel: dir.rel, mtimeMs };
+            } catch {
+              return null;
+            }
+          }),
+        );
+        if (results.some((item) => item === null)) {
+          await safeRemove(file);
+          return { status: 'mismatch' };
+        }
+        currentDirMtimes = results.filter((item): item is SnapshotDirMtime => item !== null);
+      }
       const verdict = evaluateSnapshotForWarm({
         snapshot,
         rootHash,
         optionsHash,
         rootMtimeMs: expectation.rootMtimeMs,
+        currentDirMtimes,
         now: expectation.now ?? now(),
         maxAgeMs: options.maxWarmAgeMs,
       });

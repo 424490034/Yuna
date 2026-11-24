@@ -2,12 +2,14 @@
  * workspaceFileIndexService — 工作区文件索引服务（主进程）。
  *
  * 组合遍历缓存与遍历核心，作为工作区文件清单的单一来源：
+ * - 多根工作区共用同一实例与查询缓存，按规范化根键隔离；根增删/子树失效只影响对应根；
  * - `list` 命中缓存直接返回，未命中异步遍历并回填（非阻塞）；同键并发共享一次遍历（在途单飞）；
  * - 写/删/重命名后按变更路径做「子树增量刷新」：只重走变更目录并原位替换该子树条目，
  *   查询前等待刷新落盘，避免读到半更新快照；同 tick 多路径合并，队列有界，超界回退整根重建；
  * - 快照携带截断标记与指纹（根/规模/mtime/size/gitignore），截断快照不做子树增量；
  * - 挂载持久化存储时，完整遍历与子树增量刷新后落盘快照；查询未命中内存缓存时先加载
- *   warm 快照（根/选项/根 mtime/年龄校验，损坏或不匹配由存储层清理后安全重建）；
+ *   warm 快照（根/选项/根 mtime/深层目录 mtime 链/年龄校验，损坏或不匹配由存储层清理后安全重建）；
+ * - 深层目录链不可用（旧快照/读取失败）时按更短 TTL 上限判定，收敛应用关闭期间的陈旧窗口；
  * - 失效无法增量时立即清理对应落盘快照，整根/整库失效清理相关快照，避免下次启动加载陈旧数据；
  * - `status` 暴露就绪/构建中状态。
  * 默认 IO 基于 fs.promises；测试可注入内存 IO 与内存快照存储。
@@ -18,7 +20,7 @@ import path from 'node:path';
 
 import { WorkspaceWalkCache, computeWalkCacheKey, type WalkOptions } from './workspaceWalkCacheCore';
 import { projectFileEntriesWithMtime, projectFilePaths } from './workspaceIndexQueryCore';
-import { buildWorkspaceIndexSnapshot } from './workspaceIndexSnapshotCore';
+import { MAX_SNAPSHOT_DIR_MTIMES, buildWorkspaceIndexSnapshot, type SnapshotDirMtime } from './workspaceIndexSnapshotCore';
 import type { SnapshotLoadResult, WorkspaceIndexSnapshotStore } from './workspaceIndexSnapshotStore';
 import { walkWorkspace, type CollectedEntry, type WalkIo, type WalkRunOptions } from './workspaceWalkCore';
 
@@ -73,9 +75,66 @@ const MAX_PREWARM_ROOTS = 8;
 /** 每根预热的遍历组合上限（LRU） */
 const MAX_PREWARM_COMBOS = 3;
 
-/** 规范化根键（正斜杠 + 去尾斜杠） */
+/** 规范化根键（正斜杠 + 折叠重复分隔符 + 去尾斜杠；多根隔离键） */
 function normalizeRootKey(root: string): string {
-  return root.replace(/\\/g, '/').replace(/\/+$/, '');
+  let key = root.replace(/\\/g, '/');
+  // info 保留 UNC 前缀双斜杠，不参与重复分隔符折叠
+  const isUnc = key.startsWith('//');
+  key = key.replace(/\/{2,}/g, '/');
+  if (isUnc) {
+    key = `/${key}`;
+  }
+  // info 盘符根（c:/ 或 c:）保留可寻址形态，其余去掉尾部分隔符
+  const isDriveRoot = /^[A-Za-z]:\/?$/.test(key);
+  if (!isDriveRoot) {
+    key = key.replace(/\/+$/, '');
+  }
+  if (key === '') {
+    key = '/';
+  }
+  if (/^[A-Za-z]:$/.test(key)) {
+    key = `${key}/`;
+  }
+  return key;
+}
+
+/** 路径段数（深层目录采样优先级） */
+function pathDepth(rel: string): number {
+  return rel.split('/').length;
+}
+
+/** 枚举路径自身及其各级祖先目录（未注册根写事件时按子树清理快照） */
+function ancestorRootKeys(prefix: string): string[] {
+  const key = normalizeRootKey(prefix);
+  const out: string[] = [];
+  if (/^[A-Za-z]:\//.test(key)) {
+    const drive = key.slice(0, 2);
+    out.push(drive);
+    let acc = `${drive}/`;
+    for (const segment of key.slice(3).split('/').filter(Boolean)) {
+      acc = acc.endsWith('/') ? `${acc}${segment}` : `${acc}/${segment}`;
+      out.push(acc);
+    }
+    return out;
+  }
+  if (key.startsWith('//')) {
+    let acc = '//';
+    for (const segment of key.slice(2).split('/').filter(Boolean)) {
+      acc = acc === '//' ? `//${segment}` : `${acc}/${segment}`;
+      out.push(acc);
+    }
+    return out;
+  }
+  let acc = '';
+  for (const segment of key.split('/').filter(Boolean)) {
+    if (acc === '') {
+      acc = key.startsWith('/') ? `/${segment}` : segment;
+    } else {
+      acc = `${acc}/${segment}`;
+    }
+    out.push(acc);
+  }
+  return out;
 }
 
 /** 条目负载字节估算（缓存容量控制用） */
@@ -194,6 +253,44 @@ export function createWorkspaceFileIndexService(deps?: {
     }
   };
 
+  /**
+   * 采样深层目录 mtime：目录由条目相对路径派生，深层优先并截断到上限；
+   * 单个目录读取失败视为本次不可采样（跳过），整体为空时由 TTL 上限兜底。
+   */
+  const collectDirMtimes = async (root: string, entries: readonly CollectedEntry[]): Promise<SnapshotDirMtime[]> => {
+    const dirs = new Set<string>();
+    for (const entry of entries) {
+      const segments = entry.rel.split('/').filter(Boolean);
+      const limit = entry.type === 'dir' ? segments.length : segments.length - 1;
+      let acc = '';
+      for (let index = 0; index < limit; index += 1) {
+        const segment = segments[index]!;
+        acc = acc === '' ? segment : `${acc}/${segment}`;
+        dirs.add(acc);
+      }
+    }
+    if (dirs.size === 0) {
+      return [];
+    }
+    // info 深层目录优先采样：根 mtime 覆盖顶层变化，深层链专门弥补关闭期间的子树增删
+    const sampled = [...dirs]
+      .sort((left, right) => pathDepth(right) - pathDepth(left) || left.localeCompare(right))
+      .slice(0, MAX_SNAPSHOT_DIR_MTIMES);
+    const out: SnapshotDirMtime[] = [];
+    for (const rel of sampled) {
+      try {
+        const stat = await io.stat(io.join(root, rel));
+        if (Number.isFinite(stat.mtimeMs)) {
+          out.push({ rel, mtimeMs: stat.mtimeMs });
+        }
+      } catch {
+        // info 目录已消失：本次不记录，结构变化由重建/下次采样覆盖
+      }
+    }
+    out.sort((left, right) => left.rel.localeCompare(right.rel));
+    return out;
+  };
+
   /** 立即持久化快照（统计根 mtime；无存储或失败时静默跳过） */
   const persistSnapshotNow = async (
     root: string,
@@ -208,7 +305,8 @@ export function createWorkspaceFileIndexService(deps?: {
     if (rootMtimeMs === null) {
       return;
     }
-    const snapshot = buildWorkspaceIndexSnapshot({ root, options, entries, rootMtimeMs, truncated });
+    const dirMtimes = await collectDirMtimes(root, entries);
+    const snapshot = buildWorkspaceIndexSnapshot({ root, options, entries, rootMtimeMs, dirMtimes, truncated });
     try {
       await snapshotStore.save(snapshot);
     } catch {
@@ -278,6 +376,34 @@ export function createWorkspaceFileIndexService(deps?: {
   };
 
   /**
+   * 排队按路径祖先目录清理持久化快照：未注册任何根时只影响该子树，
+   * 不再整库清空，避免多根工作区互相误删；同批路径的祖先去重后一次落链。
+   */
+  const enqueueRemovePersistedAncestors = (prefixes: readonly string[]): void => {
+    if (!snapshotStore || prefixes.length === 0) {
+      return;
+    }
+    const roots = new Set<string>();
+    for (const prefix of prefixes) {
+      for (const root of ancestorRootKeys(prefix)) {
+        roots.add(root);
+      }
+    }
+    if (roots.size === 0) {
+      return;
+    }
+    void enqueueSnapshotTask(async () => {
+      for (const root of roots) {
+        try {
+          await snapshotStore.removeRoot(root);
+        } catch {
+          // info 删除失败静默：下次加载按校验结果重建
+        }
+      }
+    });
+  };
+
+  /**
    * 尝试加载持久化热快照。
    * 校验根/选项/根 mtime/年龄；加载期间发生失效则丢弃，回退完整遍历。
    */
@@ -295,7 +421,20 @@ export function createWorkspaceFileIndexService(deps?: {
     }
     let result: SnapshotLoadResult;
     try {
-      result = await snapshotStore.load({ root, options, rootMtimeMs });
+      result = await snapshotStore.load({
+        root,
+        options,
+        rootMtimeMs,
+        // info 深层目录 mtime 逐项读取；目录缺失/不可读返回 null，交由存储层判为不匹配
+        dirStat: async (rel) => {
+          try {
+            const stat = await io.stat(io.join(root, rel));
+            return stat.mtimeMs;
+          } catch {
+            return null;
+          }
+        },
+      });
     } catch {
       return null;
     }
@@ -590,9 +729,9 @@ export function createWorkspaceFileIndexService(deps?: {
       targets.push(...resolveRefreshTargets(prefix));
     }
     if (targets.length === 0) {
-      // info 本次进程尚未注册任何根：无法定位快照，保守清空持久化，避免写后仍加载陈旧快照
+      // info 本次进程尚未注册任何根：按路径祖先清理对应子树快照，避免多根误删其他根
       if (combosByRoot.size === 0) {
-        enqueueClearPersistedSnapshots();
+        enqueueRemovePersistedAncestors(prefixes);
       }
       return;
     }
@@ -605,10 +744,10 @@ export function createWorkspaceFileIndexService(deps?: {
 
   return {
     async list(root, options) {
-      return projectFilePaths(await collect(root, options));
+      return projectFilePaths(await collect(normalizeRootKey(root), options));
     },
     async listWithMtime(root, options) {
-      return projectFileEntriesWithMtime(await collect(root, options));
+      return projectFileEntriesWithMtime(await collect(normalizeRootKey(root), options));
     },
     status(root) {
       // info 键为「根 + \u0001 + 选项」：以分隔符边界匹配，避免 /ws 误配 /ws-other
@@ -623,15 +762,17 @@ export function createWorkspaceFileIndexService(deps?: {
         enqueueClearPersistedSnapshots();
         return;
       }
-      invalidateManyPaths([prefix]);
+      invalidateManyPaths([normalizeRootKey(prefix)]);
     },
     rebaseRoot(recordedRoot, currentRoot) {
-      const result = cache.rebaseRoot(recordedRoot, currentRoot);
+      const from = normalizeRootKey(recordedRoot);
+      const to = normalizeRootKey(currentRoot);
+      const result = cache.rebaseRoot(from, to);
       if (!result.rebuilt) {
         return false;
       }
       // info 旧根的预热登记与定时器作废：目录已迁移，重走旧根没有意义
-      const previousKey = normalizeRootKey(recordedRoot);
+      const previousKey = normalizeRootKey(from);
       combosByRoot.delete(previousKey);
       const pendingTimer = prewarmTimers.get(previousKey);
       if (pendingTimer) {
@@ -639,13 +780,13 @@ export function createWorkspaceFileIndexService(deps?: {
         prewarmTimers.delete(previousKey);
       }
       // info 旧根快照作废：目录已迁移，旧根文件清单不可复用
-      enqueueRemovePersistedRoot(recordedRoot);
+      enqueueRemovePersistedRoot(from);
       // info 新根按既有遍历组合后台预热（未消费过则等首次查询自然遍历）
-      schedulePrewarm(currentRoot);
+      schedulePrewarm(to);
       return true;
     },
     invalidateMany(prefixes) {
-      invalidateManyPaths(prefixes);
+      invalidateManyPaths(prefixes.map((prefix) => normalizeRootKey(prefix)));
     },
     flush() {
       return persistChain;

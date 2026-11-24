@@ -1,7 +1,7 @@
 /**
  * workspaceIndexSnapshotCore — 工作区文件索引快照序列化与校验纯核心（无 IO）。
  *
- * 快照只记录工作区相对路径、类型与 mtime/size：不落绝对路径；
+ * 快照只记录工作区相对路径、类型与 mtime/size，以及深层目录 mtime 采样：不落绝对路径；
  * 根路径与遍历选项以哈希形式参与命名和校验，避免敏感绝对路径进入可持久化数据。
  * 解析失败、版本不符、指纹不符一律返回 null，由调用方按损坏做安全重建。
  */
@@ -15,6 +15,12 @@ export const SNAPSHOT_SCHEMA_VERSION = 1;
 
 /** 快照可用于 warm 加载的最大年龄（毫秒；超龄视为陈旧，安全重建） */
 export const DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/** 深层目录校验不可用时的 warm 年龄上限（毫秒；缩短陈旧窗口） */
+export const DEFAULT_SNAPSHOT_DEEP_UNAVAILABLE_MAX_AGE_MS = 30 * 60 * 1000;
+
+/** 快照记录的深层目录 mtime 采样上限（防大仓把落盘与热加载放大） */
+export const MAX_SNAPSHOT_DIR_MTIMES = 128;
 
 /** 快照条目上限（防超大仓库把索引文件写成无界数据） */
 export const MAX_SNAPSHOT_ENTRIES = 80_000;
@@ -35,6 +41,14 @@ export interface SnapshotEntry {
   mtimeMs?: number;
   /** 文件字节大小（仅文件且 detail=full 时有值） */
   size?: number;
+}
+
+/** 深层目录 mtime 采样（相对根目录的目录路径 + 保存时 mtime） */
+export interface SnapshotDirMtime {
+  /** 目录相对路径（正斜杠分隔） */
+  rel: string;
+  /** 目录 mtime（毫秒；用于校验应用关闭期间的深层结构变化） */
+  mtimeMs: number;
 }
 
 /** 快照参与哈希的遍历选项子集（剔除回调等不可序列化字段） */
@@ -87,10 +101,12 @@ export interface WorkspaceIndexSnapshot {
   savedAt: number;
   /** 是否因文件上限被截断 */
   truncated: boolean;
-  /** 内容指纹（根/选项/逐条 rel+type+mtime+size 派生） */
+  /** 内容指纹（根/选项/逐条 rel+type+mtime+size+深层目录 mtime 派生） */
   fingerprint: string;
   /** 条目列表（仅相对路径） */
   entries: SnapshotEntry[];
+  /** 深层目录 mtime 采样（旧快照无此字段；缺失时按 TTL 上限校验） */
+  dirMtimes: SnapshotDirMtime[];
 }
 
 /** warm 校验结论 */
@@ -108,6 +124,8 @@ export interface BuildSnapshotInput {
   rootMtimeMs: number;
   /** 是否因文件上限截断 */
   truncated: boolean;
+  /** 深层目录 mtime 采样（可选；缺省表示本次无法采集） */
+  dirMtimes?: readonly SnapshotDirMtime[];
   /** 当前时间（测试可注入） */
   now?: number;
 }
@@ -122,6 +140,8 @@ export interface EvaluateWarmInput {
   optionsHash: string;
   /** 当前根目录 mtime（毫秒） */
   rootMtimeMs: number;
+  /** 当前深层目录 mtime（缺省表示校验不可用，按 TTL 上限判定） */
+  currentDirMtimes?: readonly SnapshotDirMtime[];
   /** 当前时间（毫秒） */
   now: number;
   /** 最大可接受年龄（毫秒；缺省用默认值） */
@@ -174,7 +194,7 @@ export function computeSnapshotOptionsHash(signature: SnapshotOptionsSignature):
   );
 }
 
-/** 计算内容指纹（逐条覆盖 rel/type/mtime/size，防手工篡改与写坏） */
+/** 计算内容指纹（逐条覆盖 rel/type/mtime/size 与深层目录 mtime，防手工篡改与写坏） */
 export function computeSnapshotFingerprint(input: {
   /** 根哈希 */
   rootHash: string;
@@ -182,6 +202,8 @@ export function computeSnapshotFingerprint(input: {
   optionsHash: string;
   /** 条目列表 */
   entries: readonly SnapshotEntry[];
+  /** 深层目录 mtime 采样（可选） */
+  dirMtimes?: readonly SnapshotDirMtime[];
 }): string {
   const hash = createHash('sha256');
   hash.update(input.rootHash);
@@ -196,6 +218,12 @@ export function computeSnapshotFingerprint(input: {
     hash.update(String(entry.mtimeMs ?? 0));
     hash.update('\u0002');
     hash.update(String(entry.size ?? 0));
+  }
+  for (const dir of input.dirMtimes ?? []) {
+    hash.update('\u0004');
+    hash.update(dir.rel);
+    hash.update('\u0002');
+    hash.update(String(dir.mtimeMs));
   }
   return hash.digest('hex');
 }
@@ -214,11 +242,30 @@ function toSnapshotEntry(entry: CollectedEntry): SnapshotEntry {
   return record;
 }
 
+/** 归一深层目录采样：仅保留安全相对路径，按路径排序并截断到上限 */
+function normalizeDirMtimes(dirMtimes: readonly SnapshotDirMtime[] | undefined): SnapshotDirMtime[] {
+  if (!dirMtimes || dirMtimes.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: SnapshotDirMtime[] = [];
+  for (const dir of dirMtimes) {
+    if (!isSafeRelativePath(dir.rel) || !Number.isFinite(dir.mtimeMs) || dir.mtimeMs < 0 || seen.has(dir.rel)) {
+      continue;
+    }
+    seen.add(dir.rel);
+    out.push({ rel: dir.rel, mtimeMs: dir.mtimeMs });
+  }
+  out.sort((left, right) => left.rel.localeCompare(right.rel));
+  return out.slice(0, MAX_SNAPSHOT_DIR_MTIMES);
+}
+
 /** 构建快照（条目超上限时截断并标记 truncated） */
 export function buildWorkspaceIndexSnapshot(input: BuildSnapshotInput): WorkspaceIndexSnapshot {
   const limited =
     input.entries.length > MAX_SNAPSHOT_ENTRIES ? input.entries.slice(0, MAX_SNAPSHOT_ENTRIES) : input.entries;
   const entries = limited.map(toSnapshotEntry);
+  const dirMtimes = normalizeDirMtimes(input.dirMtimes);
   const rootHash = computeSnapshotRootHash(input.root);
   const optionsHash = computeSnapshotOptionsHash(buildSnapshotOptionsSignature(input.options));
   return {
@@ -228,8 +275,9 @@ export function buildWorkspaceIndexSnapshot(input: BuildSnapshotInput): Workspac
     rootMtimeMs: input.rootMtimeMs,
     savedAt: input.now ?? Date.now(),
     truncated: input.truncated || limited.length !== input.entries.length,
-    fingerprint: computeSnapshotFingerprint({ rootHash, optionsHash, entries }),
+    fingerprint: computeSnapshotFingerprint({ rootHash, optionsHash, entries, dirMtimes }),
     entries,
+    dirMtimes,
   };
 }
 
@@ -249,6 +297,7 @@ export function serializeWorkspaceIndexSnapshot(snapshot: WorkspaceIndexSnapshot
       entry.mtimeMs ?? 0,
       entry.size ?? 0,
     ]),
+    dm: snapshot.dirMtimes.map((dir) => [dir.rel, dir.mtimeMs]),
   });
 }
 
@@ -318,6 +367,31 @@ function parseSnapshotEntry(raw: unknown): SnapshotEntry | null {
   return entry;
 }
 
+/** 解析深层目录 mtime 采样（缺省为空；任何非法项返回 null） */
+function parseSnapshotDirMtimes(raw: unknown): SnapshotDirMtime[] | null {
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw) || raw.length > MAX_SNAPSHOT_DIR_MTIMES) {
+    return null;
+  }
+  const out: SnapshotDirMtime[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 2) {
+      return null;
+    }
+    const rel = item[0];
+    const mtimeMs = asNonNegativeNumber(item[1]);
+    if (typeof rel !== 'string' || !isSafeRelativePath(rel) || mtimeMs === null || seen.has(rel)) {
+      return null;
+    }
+    seen.add(rel);
+    out.push({ rel, mtimeMs });
+  }
+  return out;
+}
+
 /** 解析持久化快照（损坏/版本不符/指纹不符返回 null） */
 export function parseWorkspaceIndexSnapshot(raw: string): WorkspaceIndexSnapshot | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_SNAPSHOT_BYTES) {
@@ -355,7 +429,11 @@ export function parseWorkspaceIndexSnapshot(raw: string): WorkspaceIndexSnapshot
     seen.add(entry.rel);
     entries.push(entry);
   }
-  const computed = computeSnapshotFingerprint({ rootHash, optionsHash, entries });
+  const dirMtimes = parseSnapshotDirMtimes(record.dm);
+  if (!dirMtimes) {
+    return null;
+  }
+  const computed = computeSnapshotFingerprint({ rootHash, optionsHash, entries, dirMtimes });
   if (computed !== fingerprint) {
     return null;
   }
@@ -368,7 +446,29 @@ export function parseWorkspaceIndexSnapshot(raw: string): WorkspaceIndexSnapshot
     truncated: record.tr,
     fingerprint,
     entries,
+    dirMtimes,
   };
+}
+
+/** 判断深层目录 mtime 是否与快照一致（目录缺失或时间不符视为结构变化） */
+function matchesDeepDirMtimes(
+  recorded: readonly SnapshotDirMtime[],
+  current: readonly SnapshotDirMtime[] | undefined,
+): boolean | null {
+  if (recorded.length === 0 || !current) {
+    return null;
+  }
+  if (current.length !== recorded.length) {
+    return false;
+  }
+  const byRel = new Map(current.map((dir) => [dir.rel, dir.mtimeMs]));
+  for (const dir of recorded) {
+    const mtime = byRel.get(dir.rel);
+    if (mtime === undefined || Math.round(mtime) !== Math.round(dir.mtimeMs)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** 判断快照能否 warm 加载（不匹配/超龄分别返回原因，调用方清理后重建） */
@@ -385,7 +485,15 @@ export function evaluateSnapshotForWarm(input: EvaluateWarmInput): SnapshotWarmV
   if (input.snapshot.savedAt - input.now > FUTURE_TOLERANCE_MS) {
     return 'mismatch';
   }
-  const maxAgeMs = input.maxAgeMs ?? DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS;
+  const deepVerdict = matchesDeepDirMtimes(input.snapshot.dirMtimes, input.currentDirMtimes);
+  if (deepVerdict === false) {
+    return 'mismatch';
+  }
+  // info 深层目录校验可用时沿用默认年龄；不可用（旧快照/未提供当前值）时收紧到 TTL 上限
+  const deepAvailable = deepVerdict === true;
+  const maxAgeMs =
+    input.maxAgeMs ??
+    (deepAvailable ? DEFAULT_SNAPSHOT_WARM_MAX_AGE_MS : DEFAULT_SNAPSHOT_DEEP_UNAVAILABLE_MAX_AGE_MS);
   if (input.now - input.snapshot.savedAt > maxAgeMs) {
     return 'stale';
   }
