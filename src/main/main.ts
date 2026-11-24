@@ -458,6 +458,19 @@ let mainWindow: BrowserWindow | null = null;
 // info 渲染进程通过 invoke 查询此状态，规避 backend:ready 推送早于渲染进程注册监听而丢失的竞态
 let isBackendReady = false;
 
+/**
+ * 向所有已创建窗口广播后端就绪信号
+ * 壁纸/桌宠等辅助窗口可能早于后端就绪创建，只推主窗口会使其渲染层一直等超时
+ */
+const broadcastBackendReady = (): void => {
+  isBackendReady = true;
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IpcMainKey.BackendReady);
+    }
+  });
+};
+
 // info 下载中心系统入口队列：second-instance / open-url / open-file / argv 统一入队
 const downloadIngressQueue = new ProtocolIngressQueue();
 
@@ -881,9 +894,8 @@ const createWindow = async () => {
     );
   }
 
-  // info 标记后端已就绪，并通知渲染进程（渲染进程收到后关闭开机动画，显示真实界面）
-  isBackendReady = true;
-  mainWindow.webContents.send(IpcMainKey.BackendReady);
+  // info 标记后端已就绪，并向全部窗口广播（含壁纸/桌宠等辅助窗口，避免其请求空等超时）
+  broadcastBackendReady();
 
   // info 进行注册快捷键
   mainGlobalShortcut(mainWindow);
@@ -1031,11 +1043,8 @@ const createIdeDebugSession = async () => {
   // 启动 Gateway（IDE 专属会话保留 AI 能力）
   await deploySkillsAndStartGateway(null);
 
-  // 标记后端就绪并通知 IDE 窗口（IDE 渲染层未监听该事件时无副作用）
-  isBackendReady = true;
-  if (!ideWin.isDestroyed()) {
-    ideWin.webContents.send(IpcMainKey.BackendReady);
-  }
+  // 标记后端就绪并向全部窗口广播（IDE 渲染层未监听该事件时无副作用）
+  broadcastBackendReady();
 
   // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
   try {
