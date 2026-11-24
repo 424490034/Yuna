@@ -372,6 +372,13 @@ import {
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
 import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
+import {
+  decodeSessionMessageCursor,
+  encodeSessionMessageCursor,
+  loadSessionMessagesPage,
+  SessionMessageCursorError,
+} from '../../../aiRuntime/ide/session/sessionLoaderCore';
 // info 分支树等价层（#33）：切分支收集 + LLM 摘要生成（注入回调走 aux 通道）
 import {
   collectEntriesForBranchSummary,
@@ -2737,6 +2744,106 @@ async function loadThreadTranscriptMessages(
     }
   }
   return excludePendingDiscardedMessages(threadId, fallback);
+}
+
+// info 分页缺省条数（调用方只给游标或未给 limit 时的首页大小）
+const DEFAULT_SESSION_MESSAGE_PAGE_LIMIT = 50;
+
+// info 快照分页上限（与文件分页口径一致，防异常大 limit 撑爆单页）
+const MAX_SNAPSHOT_MESSAGE_PAGE = 500;
+
+// info 线程消息分页入参（threads:messages 的第二个参数）
+interface ThreadMessagePageRequest {
+  // info 上一页返回的游标（缺省从最早一条开始）
+  cursor?: string;
+  // info 本页最大条数
+  limit?: number;
+}
+
+/**
+ * 解析分页入参：非对象或无有效字段时返回 null（保持旧全量返回）。
+ * @param value threads:messages 第二个参数
+ * @returns 分页入参或 null
+ */
+function parseThreadMessagePageRequest(value: unknown): ThreadMessagePageRequest | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const candidate = value as { cursor?: unknown; limit?: unknown };
+  const hasCursor = typeof candidate.cursor === 'string' && candidate.cursor.length > 0;
+  const hasLimit = typeof candidate.limit === 'number' && Number.isFinite(candidate.limit);
+  if (!hasCursor && !hasLimit) {
+    return null;
+  }
+  return {
+    ...(hasCursor ? { cursor: candidate.cursor as string } : {}),
+    ...(hasLimit ? { limit: candidate.limit as number } : {}),
+  };
+}
+
+/**
+ * 快照消息切片分页（无会话文件时的降级路径；游标 id 优先、下标兜底）。
+ * @param messages 快照消息序列
+ * @param limit 本页条数
+ * @param cursor 上一页游标
+ * @returns 本页消息与下一页游标
+ */
+function paginateSnapshotMessages<T extends { id: string }>(
+  messages: readonly T[],
+  limit: number,
+  cursor: string | undefined,
+): { messages: T[]; nextCursor: string | null; hasMore: boolean } {
+  const size = Math.min(
+    MAX_SNAPSHOT_MESSAGE_PAGE,
+    Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 1)),
+  );
+  let start = 0;
+  if (cursor) {
+    const decoded = decodeSessionMessageCursor(cursor);
+    const matched = messages.findIndex((message) => message.id === decoded.id);
+    start = matched >= 0 ? matched + 1 : Math.min(decoded.index, messages.length);
+  }
+  const page = messages.slice(start, start + size);
+  const nextIndex = start + page.length;
+  const hasMore = nextIndex < messages.length;
+  const last = page[page.length - 1];
+  const nextCursor = hasMore && last ? encodeSessionMessageCursor({ id: last.id, index: nextIndex }) : null;
+  return { messages: page, nextCursor, hasMore };
+}
+
+/**
+ * 分页读取线程消息：有会话文件走流式分页，文件缺失降级为快照切片。
+ * @param threadId 线程 id
+ * @param fallback 快照消息（降级数据源）
+ * @param request 分页入参
+ * @returns 本页消息与下一页游标
+ */
+async function loadThreadMessagePage(
+  threadId: string,
+  fallback: readonly IdeChatMessage[],
+  request: ThreadMessagePageRequest,
+): Promise<{ messages: readonly IdeChatMessage[]; nextCursor: string | null; hasMore: boolean }> {
+  // info 读前冲刷该线程挂起的 JSONL 写队列，避免命中写入前的旧文件
+  await jsonlWriteChains.get(threadId);
+  const limit = request.limit ?? DEFAULT_SESSION_MESSAGE_PAGE_LIMIT;
+  const ctx = sessionStoreContext(threadId);
+  if (ctx) {
+    const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+    if (existsSync(file)) {
+      const page = await loadSessionMessagesPage(file, {
+        limit,
+        ...(request.cursor ? { cursor: request.cursor } : {}),
+      });
+      return {
+        messages: excludePendingDiscardedMessages(threadId, page.messages) as unknown as IdeChatMessage[],
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+      };
+    }
+  }
+  // info 文件缺失/无存储上下文：快照切片降级，保证兜底线程仍可分页读取
+  const source = excludePendingDiscardedMessages(threadId, fallback);
+  return paginateSnapshotMessages(source, limit, request.cursor);
 }
 
 // info history:// 数据源接线（惰性：模块加载期零副作用，防干扰测试 mock 与循环依赖）
@@ -9956,6 +10063,8 @@ async function dispatchChatRpcAction(
     // info 读取线程消息
     case 'threads:messages': {
       const threadId = asString(argAt(args, 0));
+      // info 可选分页入参：第二参数给出 cursor/limit 时走分页，缺省保持旧全量返回
+      const pageRequest = parseThreadMessagePageRequest(argAt(args, 1));
       const snapshot = readSnapshot();
       // info 拉取时对账：崩溃遗留的 running/waiting_input 孤儿条目收敛为 failed（防幽灵进行中）
       if (snapshot.agentSessions[threadId]) {
@@ -9979,22 +10088,52 @@ async function dispatchChatRpcAction(
       // info 该线程全部团队轮次快照（历史时间线混排数据源）
       const teamTurns = threadId ? getIdeTeamTurnSnapshots(threadId) : [];
       // info 入站凭据还原只作用于模型自产内容（assistant 正文与模型摘要），快照原值保持不变
+      const secretRestorer = await createRuntimeSecretRestorer().catch(() => null);
+      // info 统一消息出口：凭据还原 + 推理完整性剥离（全量与分页共用）
+      const finalizeMessages = (messages: readonly IdeChatMessage[]): IdeChatMessage[] => {
+        const restored = secretRestorer ? restoreInboundMessages(messages, secretRestorer) : messages;
+        return restored.map((message) =>
+          typeof message.content === 'string'
+            ? { ...message, content: stripReasoningIntegrityFromPayloadJson(message.content) }
+            : message,
+        ) as IdeChatMessage[];
+      };
+      // info 分页请求：只返回本页消息与下一页游标（新增字段可选，旧字段形状不变）
+      if (pageRequest && threadId) {
+        try {
+          const page = await loadThreadMessagePage(
+            threadId,
+            snapshot.messages[threadId] ?? [],
+            pageRequest,
+          );
+          return {
+            ok: true,
+            messages: finalizeMessages(page.messages),
+            nextCursor: page.nextCursor,
+            hasMore: page.hasMore,
+            agentSession: sessionEntry
+              ? attachSubAgentLiveOutput(buildAgentSessionSnapshot(threadId, sessionEntry))
+              : null,
+            codeCliAcpBinding,
+            ...(teamSession ? { teamSession } : {}),
+            ...(teamTurns.length > 0 ? { teamTurns } : {}),
+          };
+        } catch (error) {
+          // info 非法游标显式报错，避免调用方静默错页
+          if (error instanceof SessionMessageCursorError) {
+            return { ok: false, error: 'invalid-cursor' };
+          }
+          throw error;
+        }
+      }
       const transcriptMessages = await loadThreadTranscriptMessages(
         threadId,
         snapshot.messages[threadId] ?? [],
       );
-      const secretRestorer = await createRuntimeSecretRestorer().catch(() => null);
-      const displayMessages = secretRestorer
-        ? restoreInboundMessages(transcriptMessages, secretRestorer)
-        : transcriptMessages;
       return {
         ok: true,
         // info UI 恒用全量视图：压缩区间原文内联可见（模型上下文仍走 snapshot 折叠投影）
-        messages: displayMessages.map((message) =>
-          typeof message.content === 'string'
-            ? { ...message, content: stripReasoningIntegrityFromPayloadJson(message.content) }
-            : message,
-        ) as IdeChatMessage[],
+        messages: finalizeMessages(transcriptMessages),
         agentSession: sessionEntry
           ? attachSubAgentLiveOutput(
               buildAgentSessionSnapshot(threadId, sessionEntry),
