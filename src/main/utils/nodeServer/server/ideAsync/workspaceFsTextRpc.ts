@@ -13,12 +13,16 @@ import {
   isLikelyBinaryBuffer,
 } from './workspaceGuardCore';
 import { decodeTextBuffer, detectLineEndings } from '../../../aiRuntime/core/textEncoding';
+import { BYTE_RANGE_MAX_LENGTH, alignUtf8Prefix } from './workspaceByteReadCore';
+import { fsRangeHandlers, readFileWindow } from './workspaceFsRangeRpc';
 
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
 
-/** 文本读取与预览动作 */
+/** 文本读取与预览动作（合并字节区间读取动作） */
 export const fsTextHandlers: WorkspaceHandlerMap = {
+  ...fsRangeHandlers,
+
   // info 读取文本文件（编辑器主路径，越界拒绝；可选 rootKey 指向参考项目）
   'fs:readFile': async ({ folders, root, args }) => {
     const rel = asString(argAt(args, 0));
@@ -77,10 +81,12 @@ export const fsTextHandlers: WorkspaceHandlerMap = {
   'fs:readTextPreview': async ({ folders, root, args }) => {
     const rel = asString(argAt(args, 0));
     const options = asRecord(argAt(args, 1));
-    const maxBytes =
+    const requestedBytes =
       typeof options.maxBytes === 'number' && options.maxBytes > 0
         ? options.maxBytes
         : MAX_PREVIEW_BYTES;
+    // info 预览窗口受单次读取硬上限约束，避免消费端传入超大值拖垮主进程
+    const maxBytes = Math.min(requestedBytes, BYTE_RANGE_MAX_LENGTH);
     if (!root) {
       return { ok: false, error: 'no-workspace' };
     }
@@ -89,19 +95,54 @@ export const fsTextHandlers: WorkspaceHandlerMap = {
       return { ok: false, error: 'path-outside-workspace' };
     }
     try {
-      const buf = await fs.readFile(target.abs);
-      const fileSize = buf.byteLength;
+      const stat = await fs.stat(target.abs);
+      if (!stat.isFile()) {
+        return { ok: false, error: 'not-a-file' };
+      }
+      const fileSize = stat.size;
+      if (fileSize === 0) {
+        return {
+          ok: true,
+          canReadText: true,
+          content: '',
+          fileSize,
+          previewKind: 'text',
+          encoding: 'utf8',
+          truncated: false,
+          totalBytes: 0,
+          bytesRead: 0,
+        };
+      }
+      // info 仅读取预览窗口（少量越界字节用于补全末尾多字节字符），不整文件读入内存
+      const windowBytes = Math.min(fileSize, maxBytes + 4);
+      const head = await readFileWindow(target.abs, 0, windowBytes);
       // info 二进制粗检：头部 8KB 含 NUL 字节判定为不可预览文本（复用公共检测函数）
-      if (isLikelyBinaryBuffer(buf)) {
-        return { ok: true, canReadText: false, fileSize, previewKind: 'binary' };
+      if (isLikelyBinaryBuffer(head)) {
+        return {
+          ok: true,
+          canReadText: false,
+          fileSize,
+          previewKind: 'binary',
+          encoding: 'binary',
+          truncated: false,
+          totalBytes: fileSize,
+          bytesRead: 0,
+        };
       }
       const truncated = fileSize > maxBytes;
+      // info 按 UTF-8 字符边界截断，避免预览末尾出现半个多字节字符
+      const aligned = alignUtf8Prefix(head, truncated ? maxBytes : head.byteLength);
+      const decoded = decodeTextBuffer(head.subarray(0, aligned.end));
       return {
         ok: true,
         canReadText: true,
-        content: (truncated ? buf.subarray(0, maxBytes) : buf).toString('utf-8'),
+        content: decoded.text,
         fileSize,
         previewKind: truncated ? 'large' : 'text',
+        encoding: decoded.encoding,
+        truncated,
+        totalBytes: fileSize,
+        bytesRead: aligned.end,
       };
     } catch (err) {
       return {
