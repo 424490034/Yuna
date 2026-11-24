@@ -10,13 +10,16 @@ import {
   type SymbolFileStat,
 } from '../chat/symbolIndexCore';
 import {
+  canSampleReuseSymbolEntry,
   buildSymbolFileEntry,
   canReuseSymbolEntry,
   computeSymbolContentFingerprint,
   computeSymbolSampleFingerprint,
   resolveSymbolFingerprintMode,
+  resolveSymbolSamplingPolicy,
   syncSymbolIndex,
   type SymbolSampleContent,
+  type SymbolSamplingPolicy,
 } from '../chat/symbolIndexIncrementalCore';
 import { createSymbolSearchRuntime } from '../../../nodeServer/server/ideAsync/workspaceSymbolSearchCore';
 
@@ -418,6 +421,8 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
       files: ws.list(),
       io,
       fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 1,
+      sampleMinFileBytes: 1,
     });
     expect(first.fingerprint.mode).toBe('sample');
     expect(first.fingerprint.full).toBe(1);
@@ -431,6 +436,8 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
       files: ws.list(),
       io,
       fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 1,
+      sampleMinFileBytes: 1,
     });
     expect(reads.full).toBe(1);
     expect(reads.sample).toBe(1);
@@ -447,7 +454,7 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
     ws.write('a.ts', 'export function alpha() {}', 1000);
     const store = createSymbolIndexStore();
     const { reads, io } = createCountingIo(ws);
-    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample' });
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample', sampleMinWorkspaceFiles: 1, sampleMinFileBytes: 1 });
     // info 同长度替换且 mtime 不变：采样冲突，必须回退全量重算
     ws.write('a.ts', 'export function omega() {}', 1000);
     const result = await syncSymbolIndex({
@@ -456,6 +463,8 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
       files: ws.list(),
       io,
       fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 1,
+      sampleMinFileBytes: 1,
     });
     expect(result.fingerprint.sampled).toBe(1);
     expect(result.fingerprint.sampleHit).toBe(0);
@@ -481,6 +490,8 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
       files: ws.list(),
       io,
       fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 1,
+      sampleMinFileBytes: 1,
     });
     expect(result.fingerprint.sampled).toBe(0);
     expect(result.fingerprint.sampleHit).toBe(0);
@@ -495,7 +506,7 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
     ws.write('a.ts', 'export function alpha() {}', 1000);
     const store = createSymbolIndexStore();
     const { io } = createCountingIo(ws);
-    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample' });
+    await syncSymbolIndex({ store, root: ROOT, files: ws.list(), io, fingerprintMode: 'sample', sampleMinWorkspaceFiles: 1, sampleMinFileBytes: 1 });
     const failingSampleIo = {
       ...io,
       /** 模拟短读失败：应回退全量而不是删除条目 */
@@ -509,11 +520,218 @@ describe('symbolIndexIncrementalCore 短读采样指纹', () => {
       files: ws.list(),
       io: failingSampleIo,
       fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 1,
+      sampleMinFileBytes: 1,
     });
     expect(result.fingerprint.sampled).toBe(0);
     expect(result.fingerprint.full).toBe(1);
     expect(result.removed).toBe(0);
     expect(store.get(ROOT)?.has('a.ts')).toBe(true);
     expect(result.reused).toBe(1);
+  });
+});
+
+describe('symbolIndexIncrementalCore 采样策略门控', () => {
+  /** 构造大工作区（文件数与字节数均达到测试阈值） */
+  function seedLargeWorkspace(): ReturnType<typeof createFakeWorkspace> {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() { return 1; }', 1000);
+    ws.write('b.ts', 'export class Beta { value = 1; }', 1000);
+    ws.write('c.ts', 'export interface Gamma { x: number; }', 1000);
+    return ws;
+  }
+
+  it('resolveSymbolSamplingPolicy 按模式与工作区规模确定性判定', () => {
+    expect(
+      resolveSymbolSamplingPolicy({
+        fingerprintMode: 'full',
+        workspaceFiles: 9999,
+        readSampleAvailable: true,
+        minWorkspaceFiles: 10,
+      }).reason,
+    ).toBe('mode-full');
+    expect(
+      resolveSymbolSamplingPolicy({
+        fingerprintMode: 'sample',
+        workspaceFiles: 3,
+        readSampleAvailable: true,
+        minWorkspaceFiles: 10,
+      }).reason,
+    ).toBe('small-workspace');
+    expect(
+      resolveSymbolSamplingPolicy({
+        fingerprintMode: 'sample',
+        workspaceFiles: 3,
+        readSampleAvailable: false,
+        minWorkspaceFiles: 10,
+      }).reason,
+    ).toBe('read-sample-unavailable');
+    const enabled = resolveSymbolSamplingPolicy({
+      fingerprintMode: 'sample',
+      workspaceFiles: 10,
+      readSampleAvailable: true,
+      minWorkspaceFiles: 10,
+      minFileBytes: 100,
+    });
+    expect(enabled.enabled).toBe(true);
+    expect(enabled.reason).toBe('enabled');
+    expect(enabled.minFileBytes).toBe(100);
+  });
+
+  it('canSampleReuseSymbolEntry 拒绝已变更、低于阈值或缺指纹的文件', () => {
+    const policy: SymbolSamplingPolicy = {
+      enabled: true,
+      reason: 'enabled',
+      minWorkspaceFiles: 1,
+      minFileBytes: 10,
+    };
+    const entry: SymbolFileEntry = {
+      mtimeMs: 1,
+      size: 20,
+      fingerprint: 'f',
+      sampleFingerprint: 's',
+      symbols: [],
+    };
+    expect(canSampleReuseSymbolEntry({ policy, entry, stat: { mtimeMs: 1, size: 20 } })).toBe(true);
+    // info stat 任一变化即视为已变更，禁止采样复用
+    expect(canSampleReuseSymbolEntry({ policy, entry, stat: { mtimeMs: 2, size: 20 } })).toBe(false);
+    expect(canSampleReuseSymbolEntry({ policy, entry, stat: { mtimeMs: 1, size: 21 } })).toBe(false);
+    expect(
+      canSampleReuseSymbolEntry({ policy, entry, stat: { mtimeMs: 1, size: 20 }, forceRefresh: true }),
+    ).toBe(false);
+    // info 低于单文件阈值、缺少旧条目或缺少采样指纹均回退全量
+    expect(canSampleReuseSymbolEntry({ policy, entry, stat: { mtimeMs: 1, size: 5 } })).toBe(false);
+    expect(canSampleReuseSymbolEntry({ policy, entry: undefined, stat: { mtimeMs: 1, size: 20 } })).toBe(false);
+    expect(
+      canSampleReuseSymbolEntry({
+        policy,
+        entry: { ...entry, sampleFingerprint: undefined },
+        stat: { mtimeMs: 1, size: 20 },
+      }),
+    ).toBe(false);
+  });
+
+  it('小工作区在默认阈值下保持全量（即使启用 sample 模式）', async () => {
+    const ws = createFakeWorkspace();
+    ws.write('a.ts', 'export function alpha() {}', 1000);
+    ws.write('b.ts', 'export function beta() {}', 1000);
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    const first = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(first.fingerprint.sampling).toBe(false);
+    expect(first.fingerprint.reason).toBe('small-workspace');
+    expect(first.fingerprint.sampleEligible).toBe(0);
+    const second = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io,
+      fingerprintMode: 'sample',
+    });
+    expect(second.fingerprint.sampled).toBe(0);
+    expect(second.fingerprint.sampleHit).toBe(0);
+    expect(reads.sample).toBe(0);
+    expect(reads.full).toBe(4);
+    expect(store.get(ROOT)?.get('a.ts')?.sampleFingerprint).toBeUndefined();
+  });
+
+  it('大工作区达到阈值后启用采样并复用符号', async () => {
+    const ws = seedLargeWorkspace();
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    const base = {
+      store,
+      root: ROOT,
+      io,
+      fingerprintMode: 'sample' as const,
+      sampleMinWorkspaceFiles: 2,
+      sampleMinFileBytes: 1,
+    };
+    const first = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(first.fingerprint.sampling).toBe(true);
+    expect(first.fingerprint.reason).toBe('enabled');
+    expect(first.fingerprint.sampleEligible).toBe(3);
+    expect(first.fingerprint.recomputed).toBe(3);
+    const second = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(second.fingerprint.sampled).toBe(3);
+    expect(second.fingerprint.sampleHit).toBe(3);
+    expect(second.fingerprint.full).toBe(0);
+    expect(reads.sample).toBe(3);
+  });
+
+  it('已采样文件变更后全量重解析（文件中段同长度修改也被捕获）', async () => {
+    const ws = seedLargeWorkspace();
+    const head = 'export function headSymbol() {}\n';
+    const tail = 'export function tailSymbol() {}';
+    // info 首尾一致、中段同名等长替换：仅 mtime 变化，采样窗口无法区分
+    ws.write('a.ts', `${head}export function middleAlpha() {}\n${tail}`, 1000);
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    const base = {
+      store,
+      root: ROOT,
+      io,
+      fingerprintMode: 'sample' as const,
+      sampleMinWorkspaceFiles: 2,
+      sampleMinFileBytes: 1,
+    };
+    await syncSymbolIndex({ ...base, files: ws.list() });
+    const hit = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(hit.fingerprint.sampleHit).toBe(3);
+    // info 仅替换文件中段符号并更新 mtime，stat 发生变化
+    ws.write('a.ts', `${head}export function middleBravo() {}\n${tail}`, 2000);
+    const changed = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(changed.fingerprint.recomputed).toBe(1);
+    expect(changed.fingerprint.sampleHit).toBe(2);
+    // info 变更文件不再采样：仅另两个未变文件走短读
+    expect(reads.sample).toBe(5);
+    const names = collectSymbolsFromIndex(store.get(ROOT), ws.list()).map((s) => s.name);
+    expect(names).toContain('middleBravo');
+    expect(names).not.toContain('middleAlpha');
+  });
+
+  it('显式 full 模式在大工作区也强制全量', async () => {
+    const ws = seedLargeWorkspace();
+    const store = createSymbolIndexStore();
+    const { reads, io } = createCountingIo(ws);
+    const base = {
+      store,
+      root: ROOT,
+      io,
+      fingerprintMode: 'full' as const,
+      sampleMinWorkspaceFiles: 2,
+      sampleMinFileBytes: 1,
+    };
+    const first = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(first.fingerprint.sampling).toBe(false);
+    expect(first.fingerprint.reason).toBe('mode-full');
+    const second = await syncSymbolIndex({ ...base, files: ws.list() });
+    expect(second.fingerprint.sampled).toBe(0);
+    expect(second.fingerprint.sampleHit).toBe(0);
+    expect(second.reused).toBe(3);
+    expect(reads.sample).toBe(0);
+  });
+
+  it('缺少短读实现时回退全量并说明原因', async () => {
+    const ws = seedLargeWorkspace();
+    const store = createSymbolIndexStore();
+    const result = await syncSymbolIndex({
+      store,
+      root: ROOT,
+      files: ws.list(),
+      io: toSymbolIo(ws),
+      fingerprintMode: 'sample',
+      sampleMinWorkspaceFiles: 2,
+      sampleMinFileBytes: 1,
+    });
+    expect(result.fingerprint.sampling).toBe(false);
+    expect(result.fingerprint.reason).toBe('read-sample-unavailable');
+    expect(result.fingerprint.sampleEligible).toBe(0);
   });
 });

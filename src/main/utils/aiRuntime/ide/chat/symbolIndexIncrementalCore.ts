@@ -42,6 +42,12 @@ export const DEFAULT_SYMBOL_SAMPLE_HEAD_BYTES = 2048;
 /** 默认采样尾部字节数 */
 export const DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES = 2048;
 
+/** 默认启用采样的最小工作区候选文件数（更小的工作区始终全量读盘） */
+export const DEFAULT_SYMBOL_SAMPLE_MIN_WORKSPACE_FILES = 200;
+
+/** 默认启用采样的单文件最小字节数（更小的文件始终全量读盘） */
+export const DEFAULT_SYMBOL_SAMPLE_MIN_FILE_BYTES = 32 * 1024;
+
 /** 归一化指纹模式：仅显式 sample 才启用短读，其余回退保守 full */
 export function resolveSymbolFingerprintMode(value?: string): SymbolFingerprintMode {
   return value === 'sample' ? 'sample' : DEFAULT_SYMBOL_FINGERPRINT_MODE;
@@ -72,6 +78,92 @@ export function resolveSymbolSampleWindow(input?: {
     headBytes: resolveSampleBytes(input?.headBytes, DEFAULT_SYMBOL_SAMPLE_HEAD_BYTES),
     tailBytes: resolveSampleBytes(input?.tailBytes, DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES),
   };
+}
+
+/** 采样策略判定原因（用于诊断本次为何启用/未启用采样） */
+export type SymbolSamplingReason =
+  | 'mode-full'
+  | 'read-sample-unavailable'
+  | 'small-workspace'
+  | 'enabled';
+
+/** 采样策略判定结果（确定性：仅依赖模式、工作区规模与阈值） */
+export type SymbolSamplingPolicy = {
+  /** 是否允许对本批文件启用采样快路径 */
+  enabled: boolean;
+  /** 判定原因 */
+  reason: SymbolSamplingReason;
+  /** 工作区采样阈值（候选文件数） */
+  minWorkspaceFiles: number;
+  /** 单文件采样阈值（字节数） */
+  minFileBytes: number;
+};
+
+/**
+ * 判定采样策略：缺省/full 模式、缺少短读实现、或工作区过小均保持全量。
+ * @param input 指纹模式、工作区候选文件数、短读能力与阈值覆盖
+ */
+export function resolveSymbolSamplingPolicy(input: {
+  /** 指纹模式（缺省 full） */
+  fingerprintMode?: SymbolFingerprintMode;
+  /** 工作区候选文件总数（截断前） */
+  workspaceFiles: number;
+  /** 是否提供短读采样实现 */
+  readSampleAvailable: boolean;
+  /** 覆盖工作区采样阈值 */
+  minWorkspaceFiles?: number;
+  /** 覆盖单文件采样阈值 */
+  minFileBytes?: number;
+}): SymbolSamplingPolicy {
+  const minWorkspaceFiles = resolveSampleBytes(
+    input.minWorkspaceFiles,
+    DEFAULT_SYMBOL_SAMPLE_MIN_WORKSPACE_FILES,
+  );
+  const minFileBytes = resolveSampleBytes(input.minFileBytes, DEFAULT_SYMBOL_SAMPLE_MIN_FILE_BYTES);
+  if (resolveSymbolFingerprintMode(input.fingerprintMode) !== 'sample') {
+    return { enabled: false, reason: 'mode-full', minWorkspaceFiles, minFileBytes };
+  }
+  if (!input.readSampleAvailable) {
+    return { enabled: false, reason: 'read-sample-unavailable', minWorkspaceFiles, minFileBytes };
+  }
+  if (input.workspaceFiles < minWorkspaceFiles) {
+    return { enabled: false, reason: 'small-workspace', minWorkspaceFiles, minFileBytes };
+  }
+  return { enabled: true, reason: 'enabled', minWorkspaceFiles, minFileBytes };
+}
+
+/** 判定单文件是否达到采样阈值（低于阈值的文件始终全量读盘） */
+export function isSymbolSampleEligible(policy: SymbolSamplingPolicy, size: number): boolean {
+  return policy.enabled && size >= policy.minFileBytes;
+}
+
+/**
+ * 判定能否走采样快路径复用符号：要求 stat 未变，确保已变更文件必定全量重解析。
+ * @param input 采样策略、旧条目、当前 stat 与强制刷新标记
+ */
+export function canSampleReuseSymbolEntry(input: {
+  /** 采样策略 */
+  policy: SymbolSamplingPolicy;
+  /** 旧索引条目 */
+  entry: SymbolFileEntry | undefined;
+  /** 当前文件 stat */
+  stat: SymbolFileStat;
+  /** 强制刷新时禁用所有快路径 */
+  forceRefresh?: boolean;
+}): boolean {
+  const { policy, entry, stat, forceRefresh } = input;
+  if (!policy.enabled || forceRefresh || !entry || !isValidSymbolFileEntry(entry)) {
+    return false;
+  }
+  if (stat.size < policy.minFileBytes) {
+    return false;
+  }
+  return (
+    typeof entry.fingerprint === 'string' &&
+    typeof entry.sampleFingerprint === 'string' &&
+    entry.mtimeMs === stat.mtimeMs &&
+    entry.size === stat.size
+  );
 }
 
 /** 从完整内容按字节切片出采样文本（与真实短读采样口径一致） */
@@ -207,12 +299,22 @@ export type SyncSymbolIndexOptions = {
   sampleHeadBytes?: number;
   /** 采样尾部字节数（默认 DEFAULT_SYMBOL_SAMPLE_TAIL_BYTES） */
   sampleTailBytes?: number;
+  /** 启用采样的最小工作区候选文件数（默认 DEFAULT_SYMBOL_SAMPLE_MIN_WORKSPACE_FILES） */
+  sampleMinWorkspaceFiles?: number;
+  /** 启用采样的单文件最小字节数（默认 DEFAULT_SYMBOL_SAMPLE_MIN_FILE_BYTES） */
+  sampleMinFileBytes?: number;
 };
 
 /** 指纹指标（采样/全量/命中/重算，便于观测读盘成本） */
 export type SymbolFingerprintMetrics = {
   /** 实际生效的指纹模式 */
   mode: SymbolFingerprintMode;
+  /** 采样策略是否生效（false = 本批全部全量） */
+  sampling: boolean;
+  /** 采样策略判定原因 */
+  reason: SymbolSamplingReason;
+  /** 达到单文件采样阈值的文件数（有界，<= 扫描文件数） */
+  sampleEligible: number;
   /** 短读采样次数（含命中与冲突） */
   sampled: number;
   /** 全量内容读取次数 */
@@ -253,6 +355,8 @@ type FileSyncOutcome = {
   kind: 'reused' | 'refreshed' | 'reindexed' | 'failed';
   /** 新条目（reused/failed 时缺省） */
   entry?: SymbolFileEntry;
+  /** 是否达到单文件采样阈值 */
+  sampleEligible: boolean;
   /** 是否走了短读采样 */
   sampled: boolean;
   /** 是否读取了全量内容 */
@@ -313,7 +417,14 @@ async function syncOnce(
     headBytes: options.sampleHeadBytes,
     tailBytes: options.sampleTailBytes,
   });
-  const canSample = fingerprintMode === 'sample' && typeof options.io.readSample === 'function';
+  // info 采样策略确定性判定：仅大工作区、有短读能力且显式 sample 时启用
+  const samplingPolicy = resolveSymbolSamplingPolicy({
+    fingerprintMode,
+    workspaceFiles: totalFiles,
+    readSampleAvailable: typeof options.io.readSample === 'function',
+    minWorkspaceFiles: options.sampleMinWorkspaceFiles,
+    minFileBytes: options.sampleMinFileBytes,
+  });
   // info 全量读取并构建条目：采样缺失/冲突/不确定时的统一回退路径
   const readFullOutcome = async (
     rel: string,
@@ -321,6 +432,7 @@ async function syncOnce(
     stat: SymbolFileStat,
     previous: SymbolFileEntry | undefined,
     sampled: boolean,
+    sampleEligible: boolean,
   ): Promise<FileSyncOutcome> => {
     const content = await options.io.readFile(absPath);
     const built = buildSymbolFileEntry({
@@ -329,10 +441,18 @@ async function syncOnce(
       stat,
       // info 强制刷新时丢弃旧条目，直接重算符号
       previous: options.forceRefresh ? undefined : previous,
-      sample: fingerprintMode === 'sample' ? sampleWindow : undefined,
+      // info 仅达标文件维护采样指纹，未达阈值文件保持全量条目形状
+      sample: sampleEligible ? sampleWindow : undefined,
     });
     if (built.recomputed) {
-      return { kind: 'reindexed', entry: built.entry, sampled, fullRead: true, sampleHit: false };
+      return {
+        kind: 'reindexed',
+        entry: built.entry,
+        sampleEligible,
+        sampled,
+        fullRead: true,
+        sampleHit: false,
+      };
     }
     // info 指纹一致：stat 未变记为复用，stat 变化记为仅刷新
     if (previous && canReuseSymbolEntry(previous, stat)) {
@@ -341,28 +461,35 @@ async function syncOnce(
       return {
         kind: 'reused',
         ...(needsBackfill ? { entry: built.entry } : {}),
+        sampleEligible,
         sampled,
         fullRead: true,
         sampleHit: false,
       };
     }
-    return { kind: 'refreshed', entry: built.entry, sampled, fullRead: true, sampleHit: false };
+    return {
+      kind: 'refreshed',
+      entry: built.entry,
+      sampleEligible,
+      sampled,
+      fullRead: true,
+      sampleHit: false,
+    };
   };
   const outcomes = await mapWithConcurrency(files, concurrency, async (rel) => {
     const absPath = options.io.join(options.root, rel);
     try {
       const stat = await options.io.stat(absPath);
       const previous = previousMap?.get(rel);
-      // info stat 完全一致且旧条目带采样指纹时才尝试短读，其余场景直接回退全量
-      const sampleReusable =
-        canSample &&
-        !options.forceRefresh &&
-        previous !== undefined &&
-        isValidSymbolFileEntry(previous) &&
-        typeof previous.fingerprint === 'string' &&
-        typeof previous.sampleFingerprint === 'string' &&
-        previous.mtimeMs === stat.mtimeMs &&
-        previous.size === stat.size;
+      // info 是否达到单文件采样阈值（低于阈值的文件始终全量）
+      const sampleEligible = isSymbolSampleEligible(samplingPolicy, stat.size);
+      // info 仅 stat 未变的达标文件可采样复用；已变更文件必定全量重解析
+      const sampleReusable = canSampleReuseSymbolEntry({
+        policy: samplingPolicy,
+        entry: previous,
+        stat,
+        forceRefresh: options.forceRefresh,
+      });
       let sampled = false;
       if (sampleReusable) {
         try {
@@ -373,6 +500,7 @@ async function syncOnce(
             // info 采样命中：无需全量读取内容，直接复用旧条目
             return {
               kind: 'reused',
+              sampleEligible,
               sampled: true,
               fullRead: false,
               sampleHit: true,
@@ -385,10 +513,16 @@ async function syncOnce(
           sampled = false;
         }
       }
-      return await readFullOutcome(rel, absPath, stat, previous, sampled);
+      return await readFullOutcome(rel, absPath, stat, previous, sampled, sampleEligible);
     } catch {
       // info 单文件读取/stat 失败：丢弃旧条目，绝不让过期符号继续参与查询
-      return { kind: 'failed', sampled: false, fullRead: false, sampleHit: false } as FileSyncOutcome;
+      return {
+        kind: 'failed',
+        sampleEligible: false,
+        sampled: false,
+        fullRead: false,
+        sampleHit: false,
+      } as FileSyncOutcome;
     }
   });
   let reindexed = 0;
@@ -397,8 +531,12 @@ async function syncOnce(
   let sampledCount = 0;
   let fullReadCount = 0;
   let sampleHitCount = 0;
+  let sampleEligibleCount = 0;
   for (let i = 0; i < files.length; i += 1) {
     const outcome = outcomes[i];
+    if (outcome.sampleEligible) {
+      sampleEligibleCount += 1;
+    }
     if (outcome.sampled) {
       sampledCount += 1;
     }
@@ -439,6 +577,9 @@ async function syncOnce(
     truncated,
     fingerprint: {
       mode: fingerprintMode,
+      sampling: samplingPolicy.enabled,
+      reason: samplingPolicy.reason,
+      sampleEligible: sampleEligibleCount,
       sampled: sampledCount,
       full: fullReadCount,
       sampleHit: sampleHitCount,

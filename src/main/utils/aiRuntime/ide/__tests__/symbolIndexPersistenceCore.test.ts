@@ -363,6 +363,25 @@ describe('symbolIndexPersistenceCore 路径脱敏与回退', () => {
     expect(computeSymbolRootKey('/tmp/project')).toBe(computeSymbolRootKey('/tmp/project/'));
   });
 
+  it('持久化保留采样指纹，重启 warm 后仍带采样复用信息', async () => {
+    const mem = createMemoryIo();
+    const content = 'export function alpha() {}';
+    const entry: SymbolFileEntry = {
+      ...entryOf('alpha', content, 1000),
+      sampleFingerprint: 'sample1234',
+    };
+    const writer = createPersistentSymbolIndexStore({ baseDir: BASE_DIR, io: mem.io });
+    await writer.warm(ROOT);
+    writer.set(ROOT, 'a.ts', entry);
+    await writer.flush();
+
+    const reader = createPersistentSymbolIndexStore({ baseDir: BASE_DIR, io: mem.io });
+    const warm = await reader.warm(ROOT);
+    expect(warm.status).toBe('loaded');
+    expect(reader.get(ROOT)?.get('a.ts')?.sampleFingerprint).toBe('sample1234');
+    expect(reader.get(ROOT)?.get('a.ts')?.symbols.map((s) => s.name)).toEqual(['alpha']);
+  });
+
   it('持久化写入失败时回退内存索引且不抛错', async () => {
     const mem = createMemoryIo();
     const failingIo: SymbolIndexPersistenceIo = {
