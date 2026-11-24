@@ -1,6 +1,7 @@
 /** ide 独立页面 — 主题上下文 Provider */
 import React, { useContext, useState, useEffect, ReactNode, useCallback } from 'react';
 import { Theme, ThemeClassNameHandout } from '../consts/theme';
+import { subscribeColorSchemeChange } from '../features/yuna/utils/themeChangeBus';
 
 /** Provider 属性 */
 type UserThemeProviderProps = {
@@ -31,18 +32,13 @@ const UserThemeConfigContext = React.createContext(InitialUserThemeConfig);
 export const UserThemeProvider = ({ children }: UserThemeProviderProps) => {
   const [theme, setTheme] = useState<Theme>(readDomScheme);
 
-  // 外壳配色变化时同步内层主题类（外壳统一经 data-color-scheme 属性切换深浅）
+  // 外壳配色变化时同步内层主题类（共享主题观察器，避免每个 Provider 各建 MutationObserver）
   useEffect(() => {
-    const observer = new MutationObserver(() => {
+    const sync = () => {
       setTheme(readDomScheme());
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-color-scheme'],
-    });
-    return () => {
-      observer.disconnect();
     };
+    sync();
+    return subscribeColorSchemeChange(sync);
   }, []);
 
   const updateTheme = useCallback(() => {

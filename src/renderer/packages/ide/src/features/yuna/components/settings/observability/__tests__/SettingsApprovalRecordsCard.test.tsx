@@ -170,10 +170,10 @@ describe('SettingsApprovalRecordsCard', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 
-  it('英文语言下渲染英文标题与加载按钮', () => {
+  it('英文语言下渲染英文标题与加载按钮', async () => {
     renderCard(createState(), 't1', true);
 
-    expect(screen.getByText('Approval replay')).toBeInTheDocument();
+    expect(await screen.findByText('Approval replay')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load approval records' })).toBeInTheDocument();
   });
 });

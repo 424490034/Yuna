@@ -14,6 +14,7 @@ import {
 	type WidgetReplayMessage,
 	type WidgetThemeMessage,
 } from './widgetBlockUtils';
+import { subscribeThemeSurfaceChange } from '../../utils/themeChangeBus';
 
 interface WidgetBlockProps {
 	/** dynamic-ui 围栏内容（完整 widget HTML） */
@@ -167,18 +168,13 @@ export const WidgetBlock = memo(function WidgetBlock({ content, onSendPrompt }: 
 		return () => window.removeEventListener('message', onMessage);
 	}, [nonce, onSendPrompt]);
 
-	// info 宿主主题跟随：data-color-scheme / style / class 变化时更新状态并同步 iframe（style/class 覆盖主题预设切换与 accent 内联覆盖；同明暗下的外观变化也重发色板）
+	// info 宿主主题跟随：data-color-scheme / style / class 变化时更新状态并同步 iframe（共享主题观察器）
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
+		return subscribeThemeSurfaceChange(() => {
 			const next = readHostTheme();
 			setTheme(next);
 			postTheme(next);
 		});
-		observer.observe(document.documentElement, {
-			attributes: true,
-			attributeFilter: ['data-color-scheme', 'style', 'class'],
-		});
-		return () => observer.disconnect();
 	}, [postTheme]);
 
 	// info 主题变化时若 iframe 已重载（内容更新重建），补发当前主题
