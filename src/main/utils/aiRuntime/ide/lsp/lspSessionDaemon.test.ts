@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 // info 复用、隔离、TTL 与崩溃重建均在进程级守护器内完成，不依赖真实子进程
+import { RequestType as RpcRequestType } from 'vscode-jsonrpc/node';
 import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { LspSessionDaemon } from './lspSessionDaemon';
@@ -300,12 +301,61 @@ describe('LspSessionDaemon 空闲心跳', () => {
 		expect(session.keepAlives).toBe(frozen);
 	});
 
-	it('仍有引用时不做空闲心跳（由协议活动驱动）', async () => {
-		const { daemon, factory } = setup(1000, { keepAlive: true, keepAliveIntervalMs: 20 });
+	it('活跃会话超过心跳间隔无协议活动时补发心跳保活', async () => {
+		const { daemon, factory, advance } = setup(60_000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		const handle = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		// info 获取会话本身不视为协议活动，未越过心跳间隔前不应补心跳
+		expect(session.keepAlives).toBe(0);
+		advance(20);
+		await waitFor(() => session.keepAlives >= 2);
+		expect(handle!.isRunning()).toBe(true);
+		await daemon.disposeAll();
+	});
+
+	it('协议活动刷新后暂停补心跳，活动再次过期后恢复', async () => {
+		const { daemon, factory, advance } = setup(60_000, { keepAlive: true, keepAliveIntervalMs: 20 });
+		const config = mkConfig();
+		const handle = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		advance(20);
+		// info 活跃期发起请求会刷新最近协议活动时间，定时器随即跳过补心跳
+		await handle!.request(new RpcRequestType<null, null, void>('test/refresh'), null);
+		const baseline = session.keepAlives;
+		await sleep(50);
+		expect(session.keepAlives).toBe(baseline);
+		advance(20);
+		await waitFor(() => session.keepAlives > baseline);
+		await daemon.disposeAll();
+	});
+
+	it('disposeAll 停止活跃会话心跳并释放', async () => {
+		const { daemon, factory, advance } = setup(60_000, { keepAlive: true, keepAliveIntervalMs: 20 });
 		const config = mkConfig();
 		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
-		await sleep(80);
-		expect(factory.created[0]!.keepAlives).toBe(0);
+		const session = factory.created[0]!;
+		advance(20);
+		await waitFor(() => session.keepAlives >= 2);
+		await daemon.disposeAll();
+		expect(session.isRunning()).toBe(false);
+		const frozen = session.keepAlives;
+		await sleep(60);
+		expect(session.keepAlives).toBe(frozen);
+	});
+
+	it('无心跳能力的活跃会话不补心跳，崩溃后按需重建', async () => {
+		const { daemon, factory } = setup(60_000);
+		const config = mkConfig();
+		await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		expect(session.keepAlive).toBeUndefined();
+		await sleep(60);
+		expect(session.isRunning()).toBe(true);
+		session.running = false;
+		const rebuilt = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		expect(factory.calls).toHaveLength(2);
+		expect(rebuilt?.isRunning()).toBe(true);
 		await daemon.disposeAll();
 	});
 
