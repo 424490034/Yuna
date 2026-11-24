@@ -1796,16 +1796,21 @@ const invokeHandler = async (
       const payload = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
       const query = String(payload.query ?? '').toLowerCase();
       const limit = typeof payload.limit === 'number' ? payload.limit : 60;
-      return mockWorkspace.files
-        .filter((f: string) => String(f).toLowerCase().includes(query))
-        .slice(0, limit)
-        .map((p: string) => ({
-          path: p,
-          label: p.split('/').pop() ?? p,
-          description: p,
-          recent: false,
-          gitChanged: false,
-        }));
+      // info 与主进程 workspace:searchFiles 响应同形：条目不外露近似标记时按精确处理
+      return {
+        ok: true,
+        approximate: false,
+        items: mockWorkspace.files
+          .filter((f: string) => String(f).toLowerCase().includes(query))
+          .slice(0, limit)
+          .map((p: string) => ({
+            path: p,
+            label: p.split('/').pop() ?? p,
+            description: p,
+            recent: false,
+            gitChanged: false,
+          })),
+      };
     }
     case channel === 'workspace:pickFolder':
       return mockWorkspace.currentRoot;

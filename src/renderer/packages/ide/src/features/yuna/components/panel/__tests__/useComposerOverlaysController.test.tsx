@@ -162,7 +162,7 @@ beforeEach(() => {
 	} as unknown as ReturnType<typeof useAppShellSettings>);
 	mockedUseWorkspace.mockReturnValue({
 		workspace: null,
-		searchFiles: async () => [],
+		searchFiles: async () => ({ items: [] }),
 	} as unknown as ReturnType<typeof useAppShellWorkspace>);
 });
 

@@ -185,6 +185,7 @@ export const messagesZhCN: Record<string, string> = {
   'quickOpen.hint.lineNumberExpected': '请在 : 后输入行号，例如 :42',
   'quickOpen.hint.textMode': '全文搜索：输入关键词后按 Enter 打开侧栏「搜索」视图，或点击下方操作。',
   'quickOpen.hint.symbolMode': '输入符号名，按工作区导出符号（函数/类/类型等）筛选；下方列表可跳转至定义行。',
+  'quickOpen.hint.approximate': '近似匹配结果：部分候选未精确评分，可能遗漏个别文件。',
   'quickOpen.searchDraftLabel': '搜索关键词（侧栏）',
   'app.newAgent': '新建对话',
   'app.universalTerminal': '全能终端',

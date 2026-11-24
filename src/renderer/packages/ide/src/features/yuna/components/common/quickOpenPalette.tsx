@@ -179,7 +179,7 @@ export type QuickOpenPaletteProps = {
 	/** `@` 符号模式：按名称搜索工作区导出符号（主进程索引） */
 	searchWorkspaceSymbols?: (query: string) => Promise<{ name: string; path: string; line: number; kind: string; highlights?: HighlightRange[] }[]>;
 	/** 文件搜索：主进程评分 top-K；缺省时回落本地全量模糊评分 */
-	searchFiles?: (query: string, gitChangedPaths: string[], limit: number, recentPaths: string[]) => Promise<FileSearchResultItem[]>;
+	searchFiles?: (query: string, gitChangedPaths: string[], limit: number, recentPaths: string[]) => Promise<FileSearchResult>;
 	/** 主进程侧透传的 git 变更相对路径（提权用） */
 	gitChangedPaths?: string[];
 	/** 参考项目名映射（rootKey → 展示名）：参考条目 description 显示项目名前缀 */
@@ -200,6 +200,12 @@ export type FileSearchResultItem = {
 	gitChanged?: boolean;
 	labelHighlights?: HighlightRange[];
 	descriptionHighlights?: HighlightRange[];
+};
+
+/** 文件搜索结果（与 useWorkspaceManager.WorkspaceFileSearchResult 同形；approximate 缺省视为精确） */
+export type FileSearchResult = {
+	items: FileSearchResultItem[];
+	approximate?: boolean;
 };
 
 export function QuickOpenPalette({
@@ -231,6 +237,8 @@ export function QuickOpenPalette({
 	const [extensionCommands, setExtensionCommands] = useState<QuickOpenExtensionCommand[]>([]);
 	const [symbolHits, setSymbolHits] = useState<{ name: string; path: string; line: number; kind: string; highlights?: HighlightRange[] }[]>([]);
 	const [remoteFileHits, setRemoteFileHits] = useState<FileSearchResultItem[]>([]);
+	// 最近一次远端文件搜索是否为近似结果（主/参考项目多组已聚合为单一标记）
+	const [remoteFileApproximate, setRemoteFileApproximate] = useState(false);
 	const [fileSearchLoading, setFileSearchLoading] = useState(false);
 	const fileSearchSeqRef = useRef(0);
 	// 文件搜索取消控制器（单飞：新查询/关闭时 abort，旧请求结果不得回填）
@@ -387,6 +395,20 @@ export function QuickOpenPalette({
 		}
 		return null;
 	}, [parsed, t, activeFilePath]);
+
+	/**
+	 * 近似结果提示：仅在文件模式、查询非空、搜索已完成且主进程标记近似时展示。
+	 * 精确结果（含无命中的精确搜索）不提示；主/参考项目多组结果已聚合，界面只出现一条。
+	 */
+	const approximateHint = useMemo((): string | null => {
+		if (parsed.mode !== 'files' || !workspaceOpen || fileSearchLoading) {
+			return null;
+		}
+		if (!parsed.filter.trim() || !remoteFileApproximate) {
+			return null;
+		}
+		return t('quickOpen.hint.approximate');
+	}, [parsed.mode, parsed.filter, workspaceOpen, fileSearchLoading, remoteFileApproximate, t]);
 
 	/** 命令清单小写索引：过滤词只转一次小写，避免每次按键对全量命令重复 toLowerCase */
 	const commandIndex = useMemo(
@@ -597,25 +619,31 @@ export function QuickOpenPalette({
 		const seq = ++fileSearchSeqRef.current;
 		if (!open || parsed.mode !== 'files' || !workspaceOpen || !searchFiles) {
 			setRemoteFileHits([]);
+			setRemoteFileApproximate(false);
 			setFileSearchLoading(false);
 			return;
 		}
 		const q = parsed.filter;
 		if (!q.trim()) {
 			setRemoteFileHits([]);
+			setRemoteFileApproximate(false);
 			setFileSearchLoading(false);
 			return;
 		}
 		const controller = new AbortController();
 		fileSearchAbortRef.current = controller;
+		// 新查询发起时先清空上一次的近似标记，避免旧提示与新结果错配
+		setRemoteFileApproximate(false);
 		setFileSearchLoading(true);
 		const tid = window.setTimeout(() => {
 			void searchFiles(q, gitChangedPathsRef.current, MAX_FILES, recentFilePathsRef.current)
-				.then((items) => {
+				.then((result) => {
 					if (controller.signal.aborted || seq !== fileSearchSeqRef.current) {
 						return;
 					}
-					setRemoteFileHits(items);
+					setRemoteFileHits(result.items);
+					// 字段缺省的旧响应按精确处理（向后兼容）
+					setRemoteFileApproximate(result.approximate === true);
 					setFileSearchLoading(false);
 				})
 				.catch(() => {
@@ -623,6 +651,7 @@ export function QuickOpenPalette({
 						return;
 					}
 					setRemoteFileHits([]);
+					setRemoteFileApproximate(false);
 					setFileSearchLoading(false);
 				});
 		}, 120);
@@ -816,6 +845,11 @@ export function QuickOpenPalette({
 					/>
 				</div>
 				{topHint ? <div className="ref-quick-open-hint ref-quick-open-hint--top">{topHint}</div> : null}
+				{approximateHint ? (
+					<div className="ref-quick-open-hint" role="status" aria-live="polite">
+						{approximateHint}
+					</div>
+				) : null}
 				<div className="ref-quick-open-list-wrap">
 					{fileSearchLoading ? (
 						// info 文件搜索进行中：结果区居中展示加载卡片（与设置页获取参数时的 loading 同款）

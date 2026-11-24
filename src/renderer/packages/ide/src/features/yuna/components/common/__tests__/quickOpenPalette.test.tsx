@@ -3,7 +3,7 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { TFunction } from '../../../i18n';
-import { MAX_COMMAND_ROWS, QuickOpenPalette, type FileSearchResultItem } from '../quickOpenPalette';
+import { MAX_COMMAND_ROWS, QuickOpenPalette, type FileSearchResult } from '../quickOpenPalette';
 
 // info 图标模块经 react-dom/server 渲染，jsdom 下会留下 MessagePort 句柄：测试内替换为轻量占位
 jest.mock('../fileTypeIcons', () => ({
@@ -182,10 +182,10 @@ describe('QuickOpenPalette 组合输入与有界渲染', () => {
 	});
 
 	it('文件搜索单飞：旧请求迟到结果不回填', async () => {
-		const pending: { query: string; resolve: (hits: FileSearchResultItem[]) => void }[] = [];
+		const pending: { query: string; resolve: (result: FileSearchResult) => void }[] = [];
 		const searchFiles = jest.fn(
 			(query: string) =>
-				new Promise<FileSearchResultItem[]>((resolve) => {
+				new Promise<FileSearchResult>((resolve) => {
 					pending.push({ query, resolve });
 				}),
 		);
@@ -207,19 +207,84 @@ describe('QuickOpenPalette 组合输入与有界渲染', () => {
 
 		// info 旧查询结果迟到：不得回填
 		await act(async () => {
-			pending[0]?.resolve([
-				{ path: 'stale.ts', label: 'stale.ts', description: 'stale' },
-			]);
+			pending[0]?.resolve({
+				items: [{ path: 'stale.ts', label: 'stale.ts', description: 'stale' }],
+			});
 			await Promise.resolve();
 		});
 		expect(screen.queryByText('stale.ts')).toBeNull();
 
 		await act(async () => {
-			pending[1]?.resolve([
-				{ path: 'fresh.ts', label: 'fresh.ts', description: 'fresh' },
-			]);
+			pending[1]?.resolve({
+				items: [{ path: 'fresh.ts', label: 'fresh.ts', description: 'fresh' }],
+			});
 			await Promise.resolve();
 		});
 		expect(screen.getByText('fresh.ts')).toBeTruthy();
+	});
+
+	/** 推进防抖并等待搜索结果回填 */
+	async function resolveSearch(ms = 130): Promise<void> {
+		await act(async () => {
+			jest.advanceTimersByTime(ms);
+			await Promise.resolve();
+		});
+	}
+
+	it('近似结果展示单条提示，主/参考项目多组结果不重复渲染', async () => {
+		const searchFiles = jest.fn(
+			async (): Promise<FileSearchResult> => ({
+				approximate: true,
+				items: [
+					{ path: 'src/main.ts', label: 'main.ts', description: 'src' },
+					{ path: 'ref::src/ref.ts', label: 'ref.ts', description: 'ref • src' },
+				],
+			}),
+		);
+		renderPalette({ searchFiles, referenceNames: { ref: 'ref' } });
+		fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ma' } });
+		await resolveSearch();
+
+		expect(screen.getAllByText('quickOpen.hint.approximate')).toHaveLength(1);
+		expect(screen.getByText('main.ts')).toBeTruthy();
+		expect(screen.getByText('ref.ts')).toBeTruthy();
+	});
+
+	it('精确结果或缺失近似字段时不展示提示（向后兼容）', async () => {
+		const searchFiles = jest.fn(
+			async (): Promise<FileSearchResult> => ({
+				items: [{ path: 'src/main.ts', label: 'main.ts', description: 'src' }],
+			}),
+		);
+		renderPalette({ searchFiles });
+		fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ma' } });
+		await resolveSearch();
+
+		expect(screen.queryByText('quickOpen.hint.approximate')).toBeNull();
+		expect(screen.getByText('main.ts')).toBeTruthy();
+	});
+
+	it('精确空搜索不展示近似提示', async () => {
+		const searchFiles = jest.fn(
+			async (): Promise<FileSearchResult> => ({ items: [], approximate: false }),
+		);
+		renderPalette({ searchFiles });
+		fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zzz' } });
+		await resolveSearch();
+
+		expect(screen.queryByText('quickOpen.hint.approximate')).toBeNull();
+		expect(screen.getByText('quickOpen.emptyNoMatch')).toBeTruthy();
+	});
+
+	it('近似空搜索仍展示提示，避免把可能漏掉的命中误报为无结果', async () => {
+		const searchFiles = jest.fn(
+			async (): Promise<FileSearchResult> => ({ items: [], approximate: true }),
+		);
+		renderPalette({ searchFiles });
+		fireEvent.change(screen.getByRole('textbox'), { target: { value: 'zzz' } });
+		await resolveSearch();
+
+		expect(screen.getAllByText('quickOpen.hint.approximate')).toHaveLength(1);
+		expect(screen.getByText('quickOpen.emptyNoMatch')).toBeTruthy();
 	});
 });

@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { I18nProvider, useI18n } from '../../i18n/I18nContext';
 import { useComposerAtMention, type AtComposerSlot } from '../useComposerAtMention';
-import type { WorkspaceFileSearchItem } from '../useWorkspaceManager';
+import type { WorkspaceFileSearchResult } from '../useWorkspaceManager';
 
 /** mock 知识库 API（hook 内 useRequest，测试不真发请求） */
 jest.mock('../../apis/knowledgeBase', () => ({
@@ -81,7 +81,7 @@ function renderAtMention(wrapper?: (props: { children: ReactNode }) => ReactNode
 		gitChangedPaths: [] as string[],
 		currentThreadTitle: '',
 		workspaceOpen: true,
-		searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchItem[]> => []),
+		searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchResult> => ({ items: [] })),
 		onFileChipPreview: jest.fn(),
 	};
 	const setSegments = jest.fn();
@@ -233,7 +233,7 @@ describe('useComposerAtMention 模型子视图', () => {
 			gitChangedPaths: [] as string[],
 			currentThreadTitle: '',
 			workspaceOpen: true,
-			searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchItem[]> => []),
+			searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchResult> => ({ items: [] })),
 			onFileChipPreview: jest.fn(),
 			modelMenuSource: {
 				models: [{ id: 'gpt-4o', displayName: 'GPT-4o' }],
