@@ -8,7 +8,9 @@ import {
 	Suspense,
 	useCallback,
 	useContext,
+	useEffect,
 	useMemo,
+	useRef,
 	useState,
 	type ComponentProps,
 	type KeyboardEvent,
@@ -62,6 +64,8 @@ import { liveBlocksToAssistantSegments, type LiveAgentBlocksState } from '../../
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
 import { splitCodeTextByUrlParts } from '../../utils/codeBlockLinks';
+import { useDomColorScheme } from '../../utils/useDomColorScheme';
+import { highlightCodeInWorker } from '../../utils/agentRenderWorkerClient';
 
 type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
@@ -144,6 +148,81 @@ function flattenCodeText(children: ReactNode): string {
 	return '';
 }
 
+/** 大代码块触发 Shiki 高亮的字符阈值：仅大段代码下沉 worker，小片段保持现有纯文本渲染 */
+const MARKDOWN_SHIKI_MIN_CHARS = 2000;
+
+/** 高亮防抖时长：流式输出内容持续变化，稳定后才发起 worker 请求，避免请求风暴 */
+const MARKDOWN_SHIKI_DEBOUNCE_MS = 220;
+
+/**
+ * 从围栏代码块 className（language-xxx）提取语言名。
+ * @param className code 元素 className
+ * @returns 语言名，未命中返回空串
+ */
+function extractFenceLanguage(className?: string): string {
+	if (!className) return '';
+	const match = /(?:^|\s)language-([\w+#.-]+)/.exec(className);
+	return match?.[1] ?? '';
+}
+
+type ShikiCodeFenceProps = {
+	/** 围栏代码块纯文本 */
+	code: string;
+	/** 围栏语言名 */
+	lang: string;
+	/** 外层 pre 属性（保留原有 className 等） */
+	preProps: Omit<ComponentProps<'pre'>, 'children'>;
+	/** 内层 code className */
+	codeClassName?: string;
+};
+
+/**
+ * 大代码块 Shiki 高亮：高亮在大代码块稳定后经 worker 计算，
+ * 计算期间与失败降级时都保持现有纯文本渲染，避免空白或闪烁。
+ */
+function ShikiCodeFence({ code, lang, preProps, codeClassName }: ShikiCodeFenceProps) {
+	const colorScheme = useDomColorScheme();
+	const [html, setHtml] = useState<string | null>(null);
+	const timerRef = useRef<number | null>(null);
+
+	useEffect(() => {
+		setHtml(null);
+		if (!lang || code.length < MARKDOWN_SHIKI_MIN_CHARS) {
+			return;
+		}
+		let cancelled = false;
+		timerRef.current = window.setTimeout(() => {
+			void highlightCodeInWorker({ text: code, lang, colorScheme }).then(
+				(result) => {
+					if (!cancelled && !result.degraded && result.html) {
+						setHtml(result.html);
+					}
+				},
+				() => {
+					/* info 高亮失败保持纯文本，不打断渲染 */
+				}
+			);
+		}, MARKDOWN_SHIKI_DEBOUNCE_MS);
+		return () => {
+			cancelled = true;
+			if (timerRef.current !== null) {
+				window.clearTimeout(timerRef.current);
+				timerRef.current = null;
+			}
+		};
+	}, [code, lang, colorScheme]);
+
+	return (
+		<pre {...preProps}>
+			{html ? (
+				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: html }} />
+			) : (
+				<code className={codeClassName}>{code}</code>
+			)}
+		</pre>
+	);
+}
+
 const markdownComponents: MarkdownComponents = {
 	ul: ({ children, ...props }) => {
 		const items = visibleMarkdownChildren(children);
@@ -177,6 +256,19 @@ const markdownComponents: MarkdownComponents = {
 		// 各视觉片段同属一个锚点（配合 .ref-md-root pre code a 的 anywhere 断行）
 		const parts = text.includes('://') ? splitCodeTextByUrlParts(text) : null;
 		if (!codeEl || !parts) {
+			// info 大代码块 Shiki 高亮下沉 worker：仅带语言标识且超过阈值时接管，
+			// info 其余围栏（小片段 / 含 URL 互链）保持原有纯文本渲染路径不变
+			const fenceLang = codeEl ? extractFenceLanguage(codeEl.props.className) : '';
+			if (codeEl && fenceLang && text.length >= MARKDOWN_SHIKI_MIN_CHARS) {
+				return (
+					<ShikiCodeFence
+						code={text}
+						lang={fenceLang}
+						preProps={props}
+						codeClassName={codeEl.props.className}
+					/>
+				);
+			}
 			return <pre {...props}>{children}</pre>;
 		}
 		return (

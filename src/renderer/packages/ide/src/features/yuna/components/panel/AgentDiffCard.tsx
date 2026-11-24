@@ -1,13 +1,16 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-	countDiffAddDel,
 	diffPathToWorkspaceRel,
 	extractDiffDisplayPath,
 	firstHunkNewStartLine,
 } from '../../utils/agentChatSegments';
 import { classifyUnifiedDiffLines, type UnifiedDiffLineKind } from '../../utils/unifiedDiffLines';
+import { parseUnifiedDiffInWorker, type ParsedUnifiedDiff } from '../../utils/agentRenderWorkerClient';
 import { FileTypeIcon } from '../common/fileTypeIcons';
 import { countAgentDiffLinesForPreviewPx } from '../../utils/pretextLayout';
+
+/** 超过该字符数的 diff 下沉 worker 解析，避免主线程同步拆分/分类超大 diff */
+const DIFF_WORKER_MIN_CHARS = 96 * 1024;
 
 function IconChevronDiff({ expanded, className }: { expanded: boolean; className?: string }) {
 	return (
@@ -41,6 +44,12 @@ const DIFF_LINE_CLASS_BY_KIND: Record<UnifiedDiffLineKind, string> = {
 /** 折叠预览区大致像素上限（长行折行后由 Pretext 按真实排版高度截断，替代固定行数） */
 const DIFF_PREVIEW_MAX_BODY_PX = 240;
 
+/** 解析未就绪时的稳定空数组，避免 useMemo 依赖每次渲染变化 */
+const EMPTY_LINES: string[] = [];
+
+/** 解析未就绪时的稳定空分类数组 */
+const EMPTY_LINE_KINDS: UnifiedDiffLineKind[] = [];
+
 type Props = {
 	diff: string;
 	/** 当前工作区根路径，用于把 diff 里的绝对路径转成相对路径 */
@@ -54,15 +63,64 @@ type Props = {
 	) => void;
 };
 
+/** 小 diff 同步解析，大 diff 由 worker 异步解析；未就绪时返回 null */
+function useParsedDiff(diff: string): ParsedUnifiedDiff | null {
+	const useWorker = diff.length >= DIFF_WORKER_MIN_CHARS;
+	// 小 diff：同步解析，保证首帧即完整展示，不引入闪烁
+	const syncParsed = useMemo<ParsedUnifiedDiff | null>(() => {
+		if (useWorker) return null;
+		const lines = diff.split('\n');
+		return { lines, kinds: classifyUnifiedDiffLines(lines), truncated: false };
+	}, [diff, useWorker]);
+	// 大 diff：worker 解析结果；worker 失败时客户端已回退主线程解析
+	const [asyncParsed, setAsyncParsed] = useState<ParsedUnifiedDiff | null>(null);
+
+	useEffect(() => {
+		if (!useWorker) {
+			setAsyncParsed(null);
+			return;
+		}
+		let cancelled = false;
+		setAsyncParsed(null);
+		void parseUnifiedDiffInWorker(diff).then(
+			(parsed) => {
+				if (!cancelled) setAsyncParsed(parsed);
+			},
+			() => {
+				if (!cancelled) setAsyncParsed(null);
+			}
+		);
+		return () => {
+			cancelled = true;
+		};
+	}, [diff, useWorker]);
+
+	return useWorker ? asyncParsed : syncParsed;
+}
+
+/** 从行分类统计增删数量，避免对 diff 再做一次全量分类 */
+function countDiffStatsFromKinds(kinds: readonly UnifiedDiffLineKind[]): {
+	additions: number;
+	deletions: number;
+} {
+	let additions = 0;
+	let deletions = 0;
+	for (const kind of kinds) {
+		if (kind === 'add') additions += 1;
+		else if (kind === 'del') deletions += 1;
+	}
+	return { additions, deletions };
+}
+
 export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, onOpenFile }: Props) {
 	const rawPath = extractDiffDisplayPath(diff);
 	const rel = diffPathToWorkspaceRel(rawPath, workspaceRoot);
 	const openTarget = (rel || rawPath.replace(/\\/g, '/')).trim();
 	const base = openTarget.split('/').pop() || rawPath.replace(/\\/g, '/').split('/').pop() || rawPath;
-	const { additions, deletions } = countDiffAddDel(diff);
-	const lines = useMemo(() => diff.split('\n'), [diff]);
-	// 行分类与 lines 按位置一一对应：hunk 内 ---/+++ 内容行按增删着色而非元信息
-	const lineKinds = useMemo(() => classifyUnifiedDiffLines(lines), [lines]);
+	const parsed = useParsedDiff(diff);
+	const lines = parsed?.lines ?? EMPTY_LINES;
+	const lineKinds = parsed?.kinds ?? EMPTY_LINE_KINDS;
+	const stats = useMemo(() => countDiffStatsFromKinds(lineKinds), [lineKinds]);
 	const [expanded, setExpanded] = useState(false);
 	const revealLine = firstHunkNewStartLine(diff);
 	const linesMeasureRef = useRef<HTMLDivElement>(null);
@@ -88,13 +146,16 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 	}, []);
 
 	const previewLineCount = useMemo(() => {
+		if (!parsed) {
+			return 0;
+		}
 		if (expanded) {
 			return lines.length;
 		}
 		return countAgentDiffLinesForPreviewPx(lines, linesInnerWidth, DIFF_PREVIEW_MAX_BODY_PX);
-	}, [lines, linesInnerWidth, expanded]);
+	}, [parsed, lines, linesInnerWidth, expanded]);
 
-	const needsCollapse = previewLineCount < lines.length;
+	const needsCollapse = parsed != null && previewLineCount < lines.length;
 	const visibleLines = expanded ? lines : lines.slice(0, previewLineCount);
 	const hiddenCount = needsCollapse ? lines.length - previewLineCount : 0;
 
@@ -115,11 +176,16 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 			<span className="ref-agent-diff-card-name" title={rawPath}>
 				{base}
 			</span>
-			<span className="ref-agent-diff-card-stats">
-				{additions > 0 ? <span className="ref-agent-diff-stat-add">+{additions}</span> : null}
-				{deletions > 0 ? <span className="ref-agent-diff-stat-del">−{deletions}</span> : null}
-				{additions === 0 && deletions === 0 ? <span className="ref-agent-diff-stat-neutral">0</span> : null}
-			</span>
+			{/* 大 diff 解析完成前不展示统计，避免以 0 误导用户 */}
+			{parsed ? (
+				<span className="ref-agent-diff-card-stats">
+					{stats.additions > 0 ? <span className="ref-agent-diff-stat-add">+{stats.additions}</span> : null}
+					{stats.deletions > 0 ? <span className="ref-agent-diff-stat-del">−{stats.deletions}</span> : null}
+					{stats.additions === 0 && stats.deletions === 0 ? (
+						<span className="ref-agent-diff-stat-neutral">0</span>
+					) : null}
+				</span>
+			) : null}
 		</>
 	);
 
@@ -152,11 +218,16 @@ export const AgentDiffCard = memo(function AgentDiffCard({ diff, workspaceRoot, 
 				].join(' ')}
 			>
 				<div ref={linesMeasureRef} className="ref-agent-diff-lines" role="region" aria-label="Unified diff">
-					{visibleLines.map((line, i) => (
-						<div key={i} className={DIFF_LINE_CLASS_BY_KIND[lineKinds[i] ?? 'context']}>
-							{line || '\u00a0'}
-						</div>
-					))}
+					{parsed ? (
+						visibleLines.map((line, i) => (
+							<div key={i} className={DIFF_LINE_CLASS_BY_KIND[lineKinds[i] ?? 'context']}>
+								{line || '\u00a0'}
+							</div>
+						))
+					) : (
+						// 大 diff 解析中的轻量占位：保持卡片结构稳定，避免主线程同步解析卡顿
+						<div className="ref-agent-diff-line is-meta">正在解析 diff…</div>
+					)}
 				</div>
 				{needsCollapse ? (
 					<div className={['ref-agent-diff-preview-chrome', expanded ? 'is-expanded' : ''].filter(Boolean).join(' ')}>
