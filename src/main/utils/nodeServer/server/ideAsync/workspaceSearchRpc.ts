@@ -16,12 +16,14 @@ import {
 import {
   getWorkspaceIndexStatus,
   listWorkspaceIndexFiles,
+  narrowWorkspaceFileSearchCandidates,
   toWorkspaceRelativeKey,
   workspaceIndexFileKey,
 } from './workspaceIndexAdapter';
 import {
   searchScoredFiles,
   highlightSubstringMatches,
+  prepareQuery,
   type HighlightRange,
   type ScoredFileItem,
 } from './fuzzyFileSearchCore';
@@ -74,7 +76,10 @@ export const searchHandlers: WorkspaceHandlerMap = {
       }
       return nodeFsExistsSync(path.join(absRoot, normalized));
     };
-    const scored = searchScoredFiles(files, query, {
+    // info 倒排候选收窄：先按字符位图缩小候选，再走精确评分；不可收窄时回退全量清单
+    const candidatePaths = narrowWorkspaceFileSearchCandidates(absRoot, files, prepareQuery(query));
+    const searchPool = candidatePaths ?? files;
+    const scored = searchScoredFiles(searchPool, query, {
       limit,
       recentPaths,
       gitChangedPaths,
