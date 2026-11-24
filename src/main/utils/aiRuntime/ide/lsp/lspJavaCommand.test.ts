@@ -93,4 +93,32 @@ describe('findLauncherJar', () => {
 	it('目录缺失或无匹配时返回 null', async () => {
 		await expect(findLauncherJar(workDir, 'plugins/org.eclipse.equinox.launcher_*.jar')).resolves.toBeNull();
 	});
+
+	it('重复定位命中指纹缓存，不重复扫描目录', async () => {
+		const plugins = path.join(workDir, 'plugins');
+		await fsp.mkdir(plugins, { recursive: true });
+		await fsp.writeFile(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar'), '', 'utf-8');
+		const spy = jest.spyOn(fsp, 'readdir');
+		try {
+			const first = await findLauncherJar(workDir, 'plugins/org.eclipse.equinox.launcher_*.jar');
+			const second = await findLauncherJar(workDir, 'plugins/org.eclipse.equinox.launcher_*.jar');
+			expect(first).toBe(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar'));
+			expect(second).toBe(first);
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('目录内容变化后缓存失效并重新定位', async () => {
+		const plugins = path.join(workDir, 'plugins');
+		await fsp.mkdir(plugins, { recursive: true });
+		await fsp.writeFile(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar'), '', 'utf-8');
+		const glob = 'plugins/org.eclipse.equinox.launcher_*.jar';
+		await expect(findLauncherJar(workDir, glob)).resolves.toBe(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.700.jar'));
+		// info 等待目录 mtime 变化后再写入新版本，模拟升级安装
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await fsp.writeFile(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.900.jar'), '', 'utf-8');
+		await expect(findLauncherJar(workDir, glob)).resolves.toBe(path.join(plugins, 'org.eclipse.equinox.launcher_1.6.900.jar'));
+	});
 });

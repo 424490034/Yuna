@@ -20,6 +20,8 @@ export interface LspServerInstallState {
 	enabled: boolean;
 	/** 安装完成时间戳（ms） */
 	installedAt?: number;
+	/** 安装目录指纹（mtime:size），用于判断重复安装能否跳过下载 */
+	installStamp?: string;
 	/** 最近一次失败原因 */
 	error?: string;
 }

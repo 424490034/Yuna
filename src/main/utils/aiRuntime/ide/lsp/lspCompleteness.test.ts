@@ -103,6 +103,40 @@ describe('missingOccurrencesNote', () => {
 		});
 		expect(note).toBeUndefined();
 	});
+
+	it('重复检查同一文件命中行缓存，不重复全文读取', async () => {
+		const root = await makeWorkspace({ 'a.ts': 'const target = 1;\ntarget();\n' });
+		const spy = jest.spyOn(fs, 'readFile');
+		try {
+			const input = {
+				name: 'target',
+				root,
+				filePath: path.join(root, 'a.ts'),
+				locations: [location(path.join(root, 'a.ts'), 0)],
+				cwd: root,
+			};
+			await missingOccurrencesNote(input);
+			const readsAfterFirst = spy.mock.calls.length;
+			await missingOccurrencesNote(input);
+			expect(spy.mock.calls.length).toBe(readsAfterFirst);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('文件内容变化后行缓存失效并重新读取', async () => {
+		const root = await makeWorkspace({ 'a.ts': 'target();\n' });
+		const input = {
+			name: 'target',
+			root,
+			filePath: path.join(root, 'a.ts'),
+			locations: [],
+			cwd: root,
+		};
+		expect(await missingOccurrencesNote(input)).toContain('a.ts:1');
+		await fs.writeFile(path.join(root, 'a.ts'), 'other();\n', 'utf8');
+		expect(await missingOccurrencesNote(input)).toBeUndefined();
+	});
 });
 
 describe('locationsNotMentioning', () => {

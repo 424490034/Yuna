@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { LspStampCache, readFileStamp, stampKeyOf } from './lspStampCache';
 
 /** JDT LS 启动规格 */
 export interface JdtLaunchSpec {
@@ -65,6 +66,9 @@ function fileNamePatternToRegExp(pattern: string): RegExp {
 	return new RegExp('^' + escaped + '$');
 }
 
+/** launcher jar 定位结果缓存（按目录 mtime+size 与命中文件指纹失效） */
+const launcherCache = new LspStampCache<{ jarPath: string | null; jarStampKey: string }>(64);
+
 /**
  * 由 glob（如 plugins/org.eclipse.equinox.launcher_*.jar）在安装目录中定位 launcher jar。
  *
@@ -76,13 +80,35 @@ export async function findLauncherJar(installDir: string, globPattern: string): 
 	const dirPart = sepIndex >= 0 ? globPattern.slice(0, sepIndex) : '';
 	const filePattern = sepIndex >= 0 ? globPattern.slice(sepIndex + 1) : globPattern;
 	const dir = path.join(installDir, dirPart);
+	const cacheKey = `${path.resolve(dir)}\0${filePattern}`;
+	const dirStamp = await readFileStamp(dir);
+	const cached = launcherCache.get(cacheKey, stampKeyOf(dirStamp));
+	if (cached) {
+		if (cached.jarPath === null) {
+			return null;
+		}
+		// info 命中缓存后再核对命中文件自身指纹，文件被替换时重新扫描
+		const jarStamp = await readFileStamp(cached.jarPath);
+		if (jarStamp && stampKeyOf(jarStamp) === cached.jarStampKey) {
+			return cached.jarPath;
+		}
+		launcherCache.delete(cacheKey);
+	}
+	if (!dirStamp) {
+		// info 目录不可读时不写缓存，目录出现或权限恢复后仍可重试
+		return null;
+	}
 	try {
 		const entries = await fs.readdir(dir);
 		const matcher = fileNamePatternToRegExp(filePattern);
 		const matched = entries.filter((name) => matcher.test(name)).sort();
 		// info 存在多版本 launcher 时取字典序最后一个（版本号最大的近似取法）；由实跑校验包内唯一性
-		return matched.length > 0 ? path.join(dir, matched[matched.length - 1]!) : null;
+		const jarPath = matched.length > 0 ? path.join(dir, matched[matched.length - 1]!) : null;
+		const jarStampKey = jarPath ? stampKeyOf(await readFileStamp(jarPath)) : '';
+		launcherCache.set(cacheKey, stampKeyOf(dirStamp), { jarPath, jarStampKey });
+		return jarPath;
 	} catch {
+		launcherCache.delete(cacheKey);
 		return null;
 	}
 }
