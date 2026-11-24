@@ -3,6 +3,11 @@
  */
 
 import { createWorkspaceFileIndexService } from '../workspaceFileIndexService';
+import {
+  createWorkspaceIndexSnapshotStore,
+  type SnapshotDirEntry,
+  type SnapshotIo,
+} from '../workspaceIndexSnapshotStore';
 import type { WalkDirEntry, WalkIo, WalkRunOptions, WalkStatInfo } from '../workspaceWalkCore';
 
 function dir(name: string): WalkDirEntry {
@@ -205,6 +210,67 @@ describe('createWorkspaceFileIndexService', () => {
   });
 });
 
+/** 内存快照文件系统（持久化测试用） */
+interface MemorySnapshotFs {
+  /** 注入 IO */
+  io: SnapshotIo;
+  /** 文件表 */
+  files: Map<string, string>;
+  /** 覆盖写入 */
+  put(target: string, data: string): void;
+}
+
+/** 快照路径归一 */
+function snapshotNorm(target: string): string {
+  return target.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
+}
+
+/** 创建内存快照文件系统 */
+function makeSnapshotFs(): MemorySnapshotFs {
+  const files = new Map<string, string>();
+  const io: SnapshotIo = {
+    readFile: async (target) => {
+      const data = files.get(snapshotNorm(target));
+      if (data === undefined) {
+        throw new Error('ENOENT');
+      }
+      return data;
+    },
+    writeFile: async (target, data) => {
+      files.set(snapshotNorm(target), data);
+    },
+    rename: async (from, to) => {
+      const data = files.get(snapshotNorm(from));
+      if (data === undefined) {
+        throw new Error('ENOENT');
+      }
+      files.set(snapshotNorm(to), data);
+      files.delete(snapshotNorm(from));
+    },
+    removeFile: async (target) => {
+      files.delete(snapshotNorm(target));
+    },
+    mkdir: async () => {},
+    readdir: async (dir) => {
+      const prefix = `${snapshotNorm(dir)}/`;
+      const out: SnapshotDirEntry[] = [];
+      for (const [target, data] of files) {
+        if (!target.startsWith(prefix)) {
+          continue;
+        }
+        const rest = target.slice(prefix.length);
+        if (rest.includes('/')) {
+          continue;
+        }
+        out.push({ name: rest, isFile: true, mtimeMs: 0, size: data.length });
+      }
+      return out;
+    },
+    join: (...parts) => snapshotNorm(parts.join('/')),
+  };
+  return { io, files, put: (target, data) => files.set(snapshotNorm(target), data) };
+}
+
 /** 带人为延迟的内存 io（制造查询重叠窗口） */
 function makeDelayedIo(
   tree: Record<string, WalkDirEntry[]>,
@@ -305,5 +371,144 @@ describe('createWorkspaceFileIndexService 写后后台预热', () => {
     await jest.advanceTimersByTimeAsync(250);
     const again = await service.list('/ws', opts());
     expect(again).toEqual(['a.ts', 'sub/c.ts']);
+  });
+});
+
+describe('createWorkspaceFileIndexService 快照持久化', () => {
+  it('首次遍历落盘，重启后 warm 加载不再 readdir', async () => {
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io, calls } = makeIo(TREE);
+
+    const first = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    const out1 = await first.list('/ws', opts());
+    await first.flush();
+    expect(mem.files.size).toBe(1);
+
+    const afterFirst = calls();
+    const second = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    const out2 = await second.list('/ws', opts());
+    expect(out2).toEqual(out1);
+    // info warm 命中不触发 readdir，只做一次根 stat
+    expect(calls()).toBe(afterFirst);
+  });
+
+  it('子树增量刷新后快照同步更新，重启 warm 命中新文件', async () => {
+    const tree: Record<string, WalkDirEntry[]> = {
+      '/ws': [file('a.ts'), dir('sub')],
+      '/ws/sub': [file('c.ts')],
+    };
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io, calls } = makeIo(tree);
+
+    const service = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    await service.list('/ws', opts());
+    await service.flush();
+
+    tree['/ws/sub'] = [file('c.ts'), file('d.ts')];
+    service.invalidate('/ws/sub/d.ts');
+    const updated = await service.list('/ws', opts());
+    expect(updated).toContain('sub/d.ts');
+    await service.flush();
+
+    const afterUpdate = calls();
+    const restarted = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    const warm = await restarted.list('/ws', opts());
+    expect(warm).toEqual(updated);
+    expect(calls()).toBe(afterUpdate);
+  });
+
+  it('持久化快照损坏时安全重建并重写', async () => {
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io, calls } = makeIo(TREE);
+
+    const first = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    await first.list('/ws', opts());
+    await first.flush();
+    const [file] = [...mem.files.keys()];
+    mem.put(file!, '{corrupt');
+
+    const afterCorrupt = calls();
+    const restarted = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    const rebuilt = await restarted.list('/ws', opts());
+    expect(rebuilt).toEqual(['a.ts', 'sub/c.ts']);
+    expect(calls()).toBeGreaterThan(afterCorrupt);
+
+    await restarted.flush();
+    const result = await store.load({ root: '/ws', options: opts(), rootMtimeMs: 0 });
+    expect(result.status).toBe('warm');
+  });
+
+  it('根 mtime 变化时快照判为不匹配并重建', async () => {
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const stats: Record<string, WalkStatInfo> = { '/ws': { mtimeMs: 5, size: 0, isFile: false } };
+    const { io, calls } = makeIo(TREE, stats);
+
+    const first = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    await first.list('/ws', opts());
+    await first.flush();
+
+    stats['/ws'] = { mtimeMs: 6, size: 0, isFile: false };
+    const afterChange = calls();
+    const restarted = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    const rebuilt = await restarted.list('/ws', opts());
+    expect(rebuilt).toEqual(['a.ts', 'sub/c.ts']);
+    expect(calls()).toBeGreaterThan(afterChange);
+  });
+
+  it('尚未消费任何根时收到写失效，保守清空上轮快照', async () => {
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io } = makeIo(TREE);
+
+    const first = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    await first.list('/ws', opts());
+    await first.flush();
+    expect(mem.files.size).toBe(1);
+
+    // info 模拟重启后先收到写事件、尚未来得及查询索引
+    const restarted = createWorkspaceFileIndexService({ io, snapshotStore: store });
+    restarted.invalidate('/ws/sub/new.ts');
+    await restarted.flush();
+    expect(mem.files.size).toBe(0);
+  });
+
+  it('整根失效清理持久化快照，避免下次启动加载陈旧数据', async () => {
+    jest.useFakeTimers();
+    try {
+      const mem = makeSnapshotFs();
+      const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+      const { io } = makeIo(TREE);
+      const service = createWorkspaceFileIndexService({ io, snapshotStore: store });
+
+      await service.list('/ws', opts());
+      await service.flush();
+      service.invalidate('/ws');
+      await service.flush();
+
+      const result = await store.load({ root: '/ws', options: opts(), rootMtimeMs: 0 });
+      expect(result.status).toBe('missing');
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
+
+  it('整库清空同时清理全部持久化快照', async () => {
+    const mem = makeSnapshotFs();
+    const store = createWorkspaceIndexSnapshotStore({ dir: '/snap', io: mem.io });
+    const { io } = makeIo(TREE);
+    const service = createWorkspaceFileIndexService({ io, snapshotStore: store });
+
+    await service.list('/ws', opts());
+    await service.flush();
+    expect(mem.files.size).toBe(1);
+
+    service.invalidate();
+    await service.flush();
+    expect(mem.files.size).toBe(0);
   });
 });

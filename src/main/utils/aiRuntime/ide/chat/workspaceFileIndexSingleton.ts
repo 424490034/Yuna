@@ -6,14 +6,21 @@
  */
 
 import { createWorkspaceFileIndexService, type WorkspaceFileIndexService } from './workspaceFileIndexService';
+import { createDefaultWorkspaceIndexSnapshotStore } from './workspaceIndexSnapshotStore';
 
-/** 进程级单例（惰性创建，默认 fs.promises IO 与默认缓存策略） */
+/** 进程级单例（惰性创建，默认 fs.promises IO、默认缓存策略与快照持久化） */
 let shared: WorkspaceFileIndexService | undefined;
 
 /** 取工作区文件索引单例 */
 export function getWorkspaceFileIndex(): WorkspaceFileIndexService {
   if (!shared) {
-    shared = createWorkspaceFileIndexService();
+    // info 启动即挂载落盘快照：进程重启后首次查询可命中 warm 快照，避免全树重扫
+    const snapshotStore = createDefaultWorkspaceIndexSnapshotStore();
+    shared = snapshotStore
+      ? createWorkspaceFileIndexService({ snapshotStore })
+      : createWorkspaceFileIndexService();
+    // info 后台清理过期/超量快照，防长期累积占用磁盘
+    void snapshotStore?.prune().catch(() => {});
   }
   return shared;
 }

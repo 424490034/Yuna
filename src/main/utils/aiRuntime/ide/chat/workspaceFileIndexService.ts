@@ -6,8 +6,11 @@
  * - 写/删/重命名后按变更路径做「子树增量刷新」：只重走变更目录并原位替换该子树条目，
  *   查询前等待刷新落盘，避免读到半更新快照；同 tick 多路径合并，队列有界，超界回退整根重建；
  * - 快照携带截断标记与指纹（根/规模/mtime/size/gitignore），截断快照不做子树增量；
+ * - 挂载持久化存储时，完整遍历与子树增量刷新后落盘快照；查询未命中内存缓存时先加载
+ *   warm 快照（根/选项/根 mtime/年龄校验，损坏或不匹配由存储层清理后安全重建）；
+ * - 失效无法增量时立即清理对应落盘快照，整根/整库失效清理相关快照，避免下次启动加载陈旧数据；
  * - `status` 暴露就绪/构建中状态。
- * 默认 IO 基于 fs.promises；测试可注入内存 IO。
+ * 默认 IO 基于 fs.promises；测试可注入内存 IO 与内存快照存储。
  */
 
 import fs from 'node:fs';
@@ -15,6 +18,8 @@ import path from 'node:path';
 
 import { WorkspaceWalkCache, computeWalkCacheKey, type WalkOptions } from './workspaceWalkCacheCore';
 import { projectFileEntriesWithMtime, projectFilePaths } from './workspaceIndexQueryCore';
+import { buildWorkspaceIndexSnapshot } from './workspaceIndexSnapshotCore';
+import type { SnapshotLoadResult, WorkspaceIndexSnapshotStore } from './workspaceIndexSnapshotStore';
 import { walkWorkspace, type CollectedEntry, type WalkIo, type WalkRunOptions } from './workspaceWalkCore';
 
 /** 单根待刷新子树队列上限（超界回退整树重建，防事件风暴下无界增长） */
@@ -52,6 +57,8 @@ export interface WorkspaceFileIndexService {
   rebaseRoot(recordedRoot: string, currentRoot: string): boolean;
   /** 批量失效：一次匹配多个路径，同根多路径合并为一次子树刷新 */
   invalidateMany(prefixes: readonly string[]): void;
+  /** 等待后台快照落盘/清理完成（测试与退出前使用） */
+  flush(): Promise<void>;
 }
 
 /** 空结果再校验的最小缓存年龄（毫秒）：覆盖「首次扫描时目录尚空、随后文件出现」 */
@@ -124,6 +131,14 @@ interface RefreshTarget {
   absDir: string | null;
 }
 
+/** 热快照加载结果（条目 + 截断标记） */
+interface WarmSnapshotPayload {
+  /** 快照条目 */
+  entries: CollectedEntry[];
+  /** 快照是否因文件上限截断 */
+  truncated: boolean;
+}
+
 /** 待处理子树刷新状态（按缓存键聚合，同 tick 多次失效合并） */
 interface PendingRefresh {
   /** 遍历根 */
@@ -145,9 +160,11 @@ interface PendingRefresh {
 export function createWorkspaceFileIndexService(deps?: {
   io?: WalkIo;
   cache?: WorkspaceWalkCache<CollectedEntry[]>;
+  snapshotStore?: WorkspaceIndexSnapshotStore;
 }): WorkspaceFileIndexService {
   const io = deps?.io ?? defaultWalkIo;
   const cache = deps?.cache ?? new WorkspaceWalkCache<CollectedEntry[]>();
+  const snapshotStore = deps?.snapshotStore;
   const building = new Set<string>();
   /** 在途遍历（同键并发共享一次 walk；消费者与预热共用）；携带起始代际以拒绝跨失效复用 */
   const inFlight = new Map<string, { generation: number; promise: Promise<CollectedEntry[]> }>();
@@ -157,6 +174,142 @@ export function createWorkspaceFileIndexService(deps?: {
   const prewarmTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 进行中的子树增量刷新（按缓存键聚合；查询前等待，避免读到半更新快照） */
   const pendingRefresh = new Map<string, PendingRefresh>();
+  /** 后台落盘/清理任务串行链（避免同一快照并发写） */
+  let persistChain: Promise<void> = Promise.resolve();
+
+  /** 追加后台持久化任务（失败静默，链上不抛断） */
+  const enqueueSnapshotTask = (task: () => Promise<void>): Promise<void> => {
+    const next = persistChain.then(task).catch(() => {});
+    persistChain = next;
+    return next;
+  };
+
+  /** 读取根目录 mtime（失败返回 null，表示无法校验/落盘） */
+  const readRootMtime = async (root: string): Promise<number | null> => {
+    try {
+      const stat = await io.stat(root);
+      return stat.mtimeMs;
+    } catch {
+      return null;
+    }
+  };
+
+  /** 立即持久化快照（统计根 mtime；无存储或失败时静默跳过） */
+  const persistSnapshotNow = async (
+    root: string,
+    options: WalkRunOptions,
+    entries: readonly CollectedEntry[],
+    truncated: boolean,
+  ): Promise<void> => {
+    if (!snapshotStore) {
+      return;
+    }
+    const rootMtimeMs = await readRootMtime(root);
+    if (rootMtimeMs === null) {
+      return;
+    }
+    const snapshot = buildWorkspaceIndexSnapshot({ root, options, entries, rootMtimeMs, truncated });
+    try {
+      await snapshotStore.save(snapshot);
+    } catch {
+      // info 落盘失败静默：下次重走自然重写
+    }
+  };
+
+  /** 排队持久化快照（不阻塞查询返回） */
+  const enqueuePersistSnapshot = (
+    root: string,
+    options: WalkRunOptions,
+    entries: readonly CollectedEntry[],
+    truncated: boolean,
+  ): void => {
+    if (!snapshotStore) {
+      return;
+    }
+    void enqueueSnapshotTask(() => persistSnapshotNow(root, options, entries, truncated));
+  };
+
+  /** 立即删除某根/选项的持久化快照（增量不可用时防下次启动加载陈旧快照） */
+  const removePersistedSnapshotNow = async (root: string, options: WalkRunOptions): Promise<void> => {
+    if (!snapshotStore) {
+      return;
+    }
+    try {
+      await snapshotStore.remove(root, options);
+    } catch {
+      // info 删除失败静默：下次加载会按校验结果重建
+    }
+  };
+
+  /** 排队删除某根/选项的持久化快照 */
+  const enqueueRemovePersistedSnapshot = (root: string, options: WalkRunOptions): void => {
+    if (!snapshotStore) {
+      return;
+    }
+    void enqueueSnapshotTask(() => removePersistedSnapshotNow(root, options));
+  };
+
+  /** 排队删除某根下全部选项的持久化快照（根迁移/整库清空用） */
+  const enqueueRemovePersistedRoot = (root: string): void => {
+    if (!snapshotStore) {
+      return;
+    }
+    void enqueueSnapshotTask(async () => {
+      try {
+        await snapshotStore.removeRoot(root);
+      } catch {
+        // info 删除失败静默
+      }
+    });
+  };
+
+  /** 排队清空全部持久化快照 */
+  const enqueueClearPersistedSnapshots = (): void => {
+    if (!snapshotStore) {
+      return;
+    }
+    void enqueueSnapshotTask(async () => {
+      try {
+        await snapshotStore.clear();
+      } catch {
+        // info 清空失败静默
+      }
+    });
+  };
+
+  /**
+   * 尝试加载持久化热快照。
+   * 校验根/选项/根 mtime/年龄；加载期间发生失效则丢弃，回退完整遍历。
+   */
+  const loadWarmSnapshot = async (
+    root: string,
+    options: WalkRunOptions,
+    startGeneration: number,
+  ): Promise<WarmSnapshotPayload | null> => {
+    if (!snapshotStore) {
+      return null;
+    }
+    const rootMtimeMs = await readRootMtime(root);
+    if (rootMtimeMs === null) {
+      return null;
+    }
+    let result: SnapshotLoadResult;
+    try {
+      result = await snapshotStore.load({ root, options, rootMtimeMs });
+    } catch {
+      return null;
+    }
+    if (result.status !== 'warm' || !result.snapshot) {
+      return null;
+    }
+    if (cache.generation !== startGeneration) {
+      return null;
+    }
+    return {
+      entries: result.snapshot.entries.map((entry) => ({ ...entry })),
+      truncated: result.snapshot.truncated,
+    };
+  };
 
   /**
    * 解析失效目标：找出所有「根覆盖该路径」的已注册遍历组合；根内路径折算为待重走子树。
@@ -196,17 +349,21 @@ export function createWorkspaceFileIndexService(deps?: {
   const refreshSubtree = async (root: string, options: WalkRunOptions, absDir: string): Promise<void> => {
     const before = cache.lookup(root, options as WalkOptions);
     if (!before.hit || !before.value) {
+      // info 无内存快照可做增量：同步清理持久化快照，防下次启动加载陈旧数据
+      await removePersistedSnapshotNow(root, options);
       return;
     }
     if (before.truncated || options.gitignore) {
       cache.deleteEntry(root, options as WalkOptions);
       schedulePrewarm(root);
+      await removePersistedSnapshotNow(root, options);
       return;
     }
     const parentRel = relFromRoot(root, absDir);
     if (!parentRel) {
       cache.deleteEntry(root, options as WalkOptions);
       schedulePrewarm(root);
+      await removePersistedSnapshotNow(root, options);
       return;
     }
     // info 先固定基线值：await 期间快照可能被替换，合并只基于本次观测
@@ -219,6 +376,7 @@ export function createWorkspaceFileIndexService(deps?: {
     } catch {
       cache.deleteEntry(root, options as WalkOptions);
       schedulePrewarm(root);
+      await removePersistedSnapshotNow(root, options);
       return;
     }
     const after = cache.lookup(root, options as WalkOptions);
@@ -230,10 +388,14 @@ export function createWorkspaceFileIndexService(deps?: {
     const kept = baseEntries.filter((entry) => entry.rel !== parentRel && !entry.rel.startsWith(prefix));
     const prefixed = fresh.map((entry) => ({ ...entry, rel: `${parentRel}/${entry.rel}` }));
     const merged = kept.concat(prefixed);
-    cache.replaceValue(root, options as WalkOptions, merged, estimateBytes(merged), {
+    const replaced = cache.replaceValue(root, options as WalkOptions, merged, estimateBytes(merged), {
       truncated: false,
       fingerprint: computeFingerprint(root, options, merged),
     });
+    // info 增量结果同步落盘：查询等待刷新结束时持久化也已更新，索引与磁盘一致
+    if (replaced) {
+      await persistSnapshotNow(root, options, merged, false);
+    }
   };
 
   /** 启动（或续跑）某缓存键的刷新队列：循环取用待重走子树，期间新增目标自动并入 */
@@ -245,6 +407,7 @@ export function createWorkspaceFileIndexService(deps?: {
         if (state.full) {
           cache.deleteEntry(state.root, state.options as WalkOptions);
           schedulePrewarm(state.root);
+          await removePersistedSnapshotNow(state.root, state.options);
           return;
         }
         const next = state.dirs.values().next();
@@ -265,6 +428,7 @@ export function createWorkspaceFileIndexService(deps?: {
     if (!target.absDir || target.options.gitignore) {
       cache.deleteEntry(target.root, target.options as WalkOptions);
       schedulePrewarm(target.root);
+      enqueueRemovePersistedSnapshot(target.root, target.options);
       return;
     }
     let state = pendingRefresh.get(target.cacheKey);
@@ -348,11 +512,20 @@ export function createWorkspaceFileIndexService(deps?: {
     if (existing && existing.generation === cache.generation) {
       return existing.promise;
     }
-    const walk = (async (): Promise<CollectedEntry[]> => {
+    // info 记录起始代际：热加载/遍历期间若发生 invalidate，则丢弃回填（防陈旧快照）
+    const startGeneration = cache.generation;
+    const task = (async (): Promise<CollectedEntry[]> => {
       building.add(cacheKey);
-      // info 记录起始代际：遍历期间若发生 invalidate，则丢弃回填（防陈旧快照）
-      const startGeneration = cache.generation;
       try {
+        // info 未挂载持久化时保持同步起步（与原遍历时序一致）；挂载后先尝试热快照
+        const warm = snapshotStore ? await loadWarmSnapshot(root, options, startGeneration) : null;
+        if (warm) {
+          cache.store(root, options as WalkOptions, warm.entries, estimateBytes(warm.entries), startGeneration, {
+            truncated: warm.truncated,
+            fingerprint: computeFingerprint(root, options, warm.entries),
+          });
+          return warm.entries;
+        }
         const entries = await walkWorkspace(root, options, io);
         // info 达到文件上限视为截断快照：内容可能不完整，不可做子树增量
         const truncated = options.maxFiles !== Number.POSITIVE_INFINITY && entries.length >= options.maxFiles;
@@ -360,6 +533,10 @@ export function createWorkspaceFileIndexService(deps?: {
           truncated,
           fingerprint: computeFingerprint(root, options, entries),
         });
+        // info 仅在代际未变时落盘，避免把失效前启动的陈旧结果写回磁盘
+        if (cache.generation === startGeneration) {
+          enqueuePersistSnapshot(root, options, entries, truncated);
+        }
         return entries;
       } finally {
         // info 归属守卫：同代际同键不会并行两条遍历，代际一致即代表条目仍属于本次遍历
@@ -370,8 +547,8 @@ export function createWorkspaceFileIndexService(deps?: {
         }
       }
     })();
-    inFlight.set(cacheKey, { generation: cache.generation, promise: walk });
-    return walk;
+    inFlight.set(cacheKey, { generation: startGeneration, promise: task });
+    return task;
   };
 
   /**
@@ -413,6 +590,10 @@ export function createWorkspaceFileIndexService(deps?: {
       targets.push(...resolveRefreshTargets(prefix));
     }
     if (targets.length === 0) {
+      // info 本次进程尚未注册任何根：无法定位快照，保守清空持久化，避免写后仍加载陈旧快照
+      if (combosByRoot.size === 0) {
+        enqueueClearPersistedSnapshots();
+      }
       return;
     }
     // info 递增代际：作废失效前启动的在途整树遍历，防其回填陈旧快照
@@ -439,6 +620,7 @@ export function createWorkspaceFileIndexService(deps?: {
         // info 无目标清空全部，并调度全部已注册组合的整树预热
         cache.invalidate();
         schedulePrewarm();
+        enqueueClearPersistedSnapshots();
         return;
       }
       invalidateManyPaths([prefix]);
@@ -456,12 +638,17 @@ export function createWorkspaceFileIndexService(deps?: {
         clearTimeout(pendingTimer);
         prewarmTimers.delete(previousKey);
       }
+      // info 旧根快照作废：目录已迁移，旧根文件清单不可复用
+      enqueueRemovePersistedRoot(recordedRoot);
       // info 新根按既有遍历组合后台预热（未消费过则等首次查询自然遍历）
       schedulePrewarm(currentRoot);
       return true;
     },
     invalidateMany(prefixes) {
       invalidateManyPaths(prefixes);
+    },
+    flush() {
+      return persistChain;
     },
   };
 }
