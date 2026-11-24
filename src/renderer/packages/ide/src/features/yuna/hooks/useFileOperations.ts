@@ -9,6 +9,15 @@ import {
 	getEditorDiskBaseline,
 	setEditorDiskBaseline,
 } from '../utils/editorDiskBaseline';
+import {
+	clearEditorDiskMeta,
+	editorDiskMetaKey,
+	getEditorDiskMeta,
+	isDiskUnchangedSince,
+	setEditorDiskMeta,
+	type EditorDiskMeta,
+	type EditorLineEnding,
+} from '../utils/editorDiskMeta';
 import { getYunaRootPopupContainer } from '../utils/yunaPopupContainer';
 import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import {
@@ -37,6 +46,37 @@ import { isMediaPreviewActive, isMediaPreviewPath } from '../utils/mediaPreview'
 import { saveFileCore } from '../explorer/utils/saveFileCore';
 // info 扩展宿主文档保存桥：写盘前触发 onWillSave 参与链、写盘成功后广播官方 didSave（扩展事件数据源）
 import { notifyIdeDocumentSaved, runIdeWillSaveParticipants } from '../extensions/extDocumentSaveBridge';
+
+/** 读盘响应（fs:readFile）中与对账/写回相关的字段 */
+type ReadFileDiskFields = {
+	ok: boolean;
+	content?: string;
+	error?: string;
+	encoding?: string;
+	lineEndings?: string;
+	size?: number;
+	mtimeMs?: number;
+};
+
+/** 写盘响应（fs:writeFile）中与对账相关的字段 */
+type WriteFileResponse = {
+	ok?: boolean;
+	error?: string;
+	encoding?: string;
+	lineEndings?: string;
+	size?: number;
+	mtimeMs?: number;
+};
+
+/** 由读盘响应构造磁盘元信息（缺省字段回落保守值，避免误判磁盘未变） */
+function diskMetaFromRead(read: ReadFileDiskFields): EditorDiskMeta {
+	return {
+		encoding: read.encoding ?? 'utf8',
+		lineEndings: (read.lineEndings ?? 'none') as EditorLineEnding,
+		size: typeof read.size === 'number' ? read.size : 0,
+		mtimeMs: typeof read.mtimeMs === 'number' ? read.mtimeMs : 0,
+	};
+}
 
 export type AgentConversationFileOpenOptions = {
 	diff?: string | null;
@@ -363,11 +403,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			// info 提交历史 diff 旁路：打开前已注入 hash^ ↔ hash 双版本 diff，加载流程不覆盖（保留提交对比视图）
 			const preserveInlineDiff = options?.preserveInlineDiff === true;
 			try {
-				const r = (await shell.invoke('fs:readFile', normalizedRel, { rootKey })) as {
-					ok: boolean;
-					content?: string;
-					error?: string;
-				};
+				const r = (await shell.invoke('fs:readFile', normalizedRel, { rootKey })) as ReadFileDiskFields;
 				if (requestId !== editorLoadRequestRef.current) {
 					return;
 				}
@@ -387,13 +423,11 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					setEditorValue(r.content);
 					// info 外部内容同步进共享模型：分组布局模型即缓冲，刷新/打开链路需写回（脏缓冲受保护不覆盖）
 					writeGroupModel?.(normalizedRel, rootKey, r.content);
-					// info 登记磁盘基线：保存时据此识别磁盘是否在本次加载后被外部改写
-					setEditorDiskBaseline(
-						rootKey === EXTERNAL_ROOT_KEY
-							? externalFileIdFor(normalizedRel)
-							: fileIdFor(rootKey ?? MAIN_ROOT_KEY, normalizedRel),
-						r.content
-					);
+					// info 登记磁盘基线与元信息：保存时据此识别磁盘是否被外部改写，并按 mtime+size 短路整读
+					/** 读盘元信息键（外部文件按绝对路径，其余按根 + 相对路径） */
+					const diskKey = editorDiskMetaKey(normalizedRel, rootKey);
+					setEditorDiskBaseline(diskKey, r.content);
+					setEditorDiskMeta(diskKey, diskMetaFromRead(r));
 					const inlineDiff =
 						rootKey === MAIN_ROOT_KEY
 							? await resolveEditorInlineDiff(normalizedRel, r.content, revealLine, revealEndLine, options)
@@ -457,23 +491,17 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					? externalFileIdFor(filePath.trim())
 					: fileIdFor(rootKey, filePath.trim());
 		try {
-			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey })) as {
-				ok: boolean;
-				content?: string;
-				error?: string;
-			};
+			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey })) as ReadFileDiskFields;
 			if (r.ok && r.content !== undefined) {
 				// info 加载成功清除失败标记，恢复保存链路
 				editorLoadErrorRef.current = false;
 				markTabLoadError(filePath.trim(), false, rootKey);
 				setEditorValue(r.content);
-				// info 重载后刷新磁盘基线，避免下一次保存误判为外部变更
-				setEditorDiskBaseline(
-					rootKey === EXTERNAL_ROOT_KEY
-						? externalFileIdFor(filePath.trim())
-						: fileIdFor(rootKey, filePath.trim()),
-					r.content
-				);
+				// info 重载后刷新磁盘基线与元信息，避免下一次保存误判为外部变更并按 mtime+size 短路
+				/** 读盘元信息键（与首次打开同源） */
+				const diskKey = editorDiskMetaKey(filePath.trim(), rootKey);
+				setEditorDiskBaseline(diskKey, r.content);
+				setEditorDiskMeta(diskKey, diskMetaFromRead(r));
 				const inlineDiff =
 					rootKey === MAIN_ROOT_KEY ? await resolveEditorInlineDiff(filePath.trim(), r.content) : null;
 				setEditorInlineDiffState(diffKey, inlineDiff);
@@ -559,23 +587,42 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? editorValue;
 			// info 保存前对账磁盘：磁盘内容偏离基线说明被外部/模型改写，需用户确认强制覆盖
 			const baseline = activeTabId ? getEditorDiskBaseline(activeTabId) : undefined;
+			/** 该 tab 打开/上次保存登记的磁盘元信息（mtime+size 对账基线） */
+			const diskMeta = activeTabId ? getEditorDiskMeta(activeTabId) : undefined;
 			/** 磁盘当前内容（读取失败/二进制时保持 undefined） */
 			let diskContent: string | undefined;
 			/** 磁盘文件是否已被删除 */
 			let diskMissing = false;
-			try {
-				const disk = (await shell.invoke('fs:readFile', filePath.trim(), {
-					rootKey: activeRootKey,
-				})) as { ok?: boolean; content?: string; error?: string };
-				if (disk?.ok && typeof disk.content === 'string') {
-					diskContent = disk.content;
-				} else if (disk?.ok === false && disk.error === 'not-found') {
-					diskMissing = true;
+			/** 是否需要整读磁盘：mtime+size 与基线一致即短路，省去一次整读 */
+			let needDiskRead = true;
+			if (diskMeta) {
+				try {
+					const stat = (await shell.invoke('fs:stat', filePath.trim(), {
+						rootKey: activeRootKey,
+					})) as { ok?: boolean; size?: number; mtimeMs?: number };
+					if (stat?.ok === true && isDiskUnchangedSince(diskMeta, stat)) {
+						needDiskRead = false;
+					}
+				} catch {
+					// info 元信息读取失败：退回整读对账（宁多读一次，不误判未变）
 				}
-			} catch {
-				// info 磁盘读取失败不阻断保存，写入结果仍由 fs:writeFile 返回兜底
+			}
+			if (needDiskRead) {
+				try {
+					const disk = (await shell.invoke('fs:readFile', filePath.trim(), {
+						rootKey: activeRootKey,
+					})) as { ok?: boolean; content?: string; error?: string };
+					if (disk?.ok && typeof disk.content === 'string') {
+						diskContent = disk.content;
+					} else if (disk?.ok === false && disk.error === 'not-found') {
+						diskMissing = true;
+					}
+				} catch {
+					// info 磁盘读取失败不阻断保存，写入结果仍由 fs:writeFile 返回兜底
+				}
 			}
 			const staleOnDisk =
+				needDiskRead &&
 				baseline !== undefined &&
 				((diskContent !== undefined && diskContent !== baseline) || diskMissing);
 			if (staleOnDisk && diskContent !== contentToWrite) {
@@ -755,6 +802,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					// info 被替换干净预览终关：出池 + 释放共享模型与缓存 + 清 inline diff 状态
 					// info 池残留会阻挡空态引导判定并令组内 mru 回退命中悬空 id（幽灵编辑器根因）
 					onTabClosed?.(replacedPreviewId);
+					clearEditorDiskMeta(replacedPreviewId);
 					setOpenTabs((prev) => prev.filter((t2) => t2.id !== replacedPreviewId));
 					setEditorInlineDiffState(replacedPreviewId.replace(/^tab:/, ''), null);
 				}
@@ -927,6 +975,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 					if (holderGroups.length === 1) {
 						// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 						onTabClosed?.(tabId);
+						clearEditorDiskMeta(tabId);
 						// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
 						setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 						setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
@@ -941,6 +990,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 				if (holderGroups.length === 1) {
 					// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 					onTabClosed?.(tabId);
+					clearEditorDiskMeta(tabId);
 					// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
 					setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 					setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
@@ -977,6 +1027,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			const nextTabs = openTabs.filter((t2) => t2.id !== tabId);
 			// info 池移除即终关：释放该 tab 的共享模型与缓存（延迟等编辑器卸载）
 			onTabClosed?.(tabId);
+			clearEditorDiskMeta(tabId);
 			// info 函数式更新：批量关闭同批多次触发时旧快照会互相覆盖（残留幽灵 tab 挡住空态引导）
 			setOpenTabs((prev) => prev.filter((t2) => t2.id !== tabId));
 			setEditorInlineDiffState(tabId.replace(/^tab:/, ''), null);
@@ -1386,8 +1437,22 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			return;
 		}
 		const savedRel = r.relPath;
-		await shell.invoke('fs:writeFile', savedRel, editorValue);
+		// info 另存为继承源缓冲的编码/行尾：避免非 UTF-8 文本被重编码、CRLF 文件被改成 LF
+		/** 源 tab 登记的磁盘元信息（无登记时交由主进程嗅探编码、不改写行尾） */
+		const sourceMeta = activeTabId ? getEditorDiskMeta(activeTabId) : undefined;
+		const saveAsOptions = sourceMeta ? { lineEndings: sourceMeta.lineEndings } : {};
+		const writeResp = (await shell.invoke('fs:writeFile', savedRel, editorValue, sourceMeta?.encoding ?? '', saveAsOptions)) as WriteFileResponse;
 		const newTid = tabIdFromPath(savedRel);
+		if (writeResp?.ok !== false) {
+			// info 另存为成功后登记新 tab 的基线与元信息，后续保存/对账按同一口径
+			setEditorDiskBaseline(newTid, editorValue);
+			setEditorDiskMeta(newTid, {
+				encoding: writeResp?.encoding ?? sourceMeta?.encoding ?? 'utf8',
+				lineEndings: (writeResp?.lineEndings ?? sourceMeta?.lineEndings ?? 'none') as EditorLineEnding,
+				size: typeof writeResp?.size === 'number' ? writeResp.size : 0,
+				mtimeMs: typeof writeResp?.mtimeMs === 'number' ? writeResp.mtimeMs : 0,
+			});
+		}
 		const mdViewSaveAs = initialMarkdownViewForTab(savedRel);
 		setOpenTabs((prev) => {
 			const idx = activeTabId
@@ -1452,12 +1517,14 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		}
 		try {
 			// info 还原按活动 tab 的归属根读盘（参考项目/外部文件走各自通道，缺省即主项目）
-			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey: activeRootKey })) as {
-				ok?: boolean;
-				content?: string;
-			};
+			const r = (await shell.invoke('fs:readFile', filePath.trim(), { rootKey: activeRootKey })) as ReadFileDiskFields;
 			if (r?.ok && r.content !== undefined) {
 				setEditorValue(r.content);
+				// info 还原后刷新磁盘基线与元信息（下次保存/对账按最新磁盘状态短路）
+				/** 还原元信息键（与打开链路同源） */
+				const diskKey = editorDiskMetaKey(filePath.trim(), activeRootKey);
+				setEditorDiskBaseline(diskKey, r.content);
+				setEditorDiskMeta(diskKey, diskMetaFromRead(r));
 				// info 还原落模型：分组布局共享模型强制同步为磁盘内容（丢弃未保存修改）
 				writeGroupModel?.(filePath.trim(), activeRootKey, r.content, { force: true });
 				const p = filePath.trim();

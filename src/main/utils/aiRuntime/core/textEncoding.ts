@@ -11,6 +11,7 @@ import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import { TextDecoder } from 'node:util';
 import iconv from 'iconv-lite';
+import { replacePathAtomically } from './atomicFile';
 
 /** 文本编码类型（含 BOM 变体；其余为 iconv 支持的编码名） */
 export type TextEncoding =
@@ -288,6 +289,22 @@ export function detectLineEndings(text: string): LineEndingType {
 }
 
 /**
+ * 按目标行尾类型归一化文本：仅 CRLF / LF 生效，mixed / none / 未知原样返回。
+ * @param text 待归一化文本（编辑器缓冲通常为 LF）
+ * @param lineEndings 目标行尾类型
+ */
+export function normalizeLineEndings(text: string, lineEndings?: string | null): string {
+  if (lineEndings === 'CRLF') {
+    // info 已全为 CRLF 时直接返回，避免大文本无谓的两轮替换
+    return /(?<!\r)\n/.test(text) ? text.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n') : text;
+  }
+  if (lineEndings === 'LF') {
+    return text.includes('\r\n') ? text.replace(/\r\n/g, '\n') : text;
+  }
+  return text;
+}
+
+/**
  * 二进制概率判定：空文件/BOM/UTF-16 嗅探命中按文本处理；
  * 采样区含 NUL 字节直接判二进制；控制字符（除 \t\n\r\f）占比 ≥5% 判二进制
  */
@@ -379,4 +396,84 @@ export function writeTextFileAtomicSync(filePath: string, content: string, encod
     }
     throw error;
   }
+}
+
+/** 原子写结果（磁盘真实字节数与修改时间，供调用方登记对账基线） */
+export type TextFileWriteResult = { size: number; mtimeMs: number };
+
+/**
+ * 异步原子写文本文件：同目录临时文件（先 fsync）→ rename 发布，失败清理临时文件。
+ * 保留指定编码与 BOM；符号链接解析到真实目标；写入后回传磁盘 size/mtime。
+ * @param filePath 目标路径
+ * @param content 文本内容
+ * @param encoding 目标编码（默认 utf8）
+ */
+export async function writeTextFileAtomic(
+  filePath: string,
+  content: string,
+  encoding: TextEncoding = 'utf8',
+): Promise<TextFileWriteResult> {
+  await nodeFs.promises.mkdir(nodePath.dirname(filePath), { recursive: true });
+
+  // info 符号链接写入解析到链接目标（保持链接语义），缺失或非链接直接写目标路径
+  let targetPath = filePath;
+  try {
+    const linkStat = await nodeFs.promises.lstat(filePath);
+    if (linkStat.isSymbolicLink()) {
+      const linkTarget = await nodeFs.promises.readlink(filePath);
+      targetPath = nodePath.isAbsolute(linkTarget)
+        ? linkTarget
+        : nodePath.resolve(nodePath.dirname(filePath), linkTarget);
+    }
+  } catch {
+    // info 缺失文件与非符号链接场景按原路径写入
+  }
+
+  const bytes = encodeTextBuffer(content, encoding);
+  const tempPath = nodePath.join(
+    nodePath.dirname(targetPath),
+    `.${nodePath.basename(targetPath)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  let mode: number | undefined;
+  try {
+    mode = (await nodeFs.promises.stat(targetPath)).mode;
+  } catch {
+    mode = undefined;
+  }
+
+  let handle: Awaited<ReturnType<typeof nodeFs.promises.open>> | null = null;
+  try {
+    handle = await nodeFs.promises.open(tempPath, 'w', mode);
+    await handle.writeFile(bytes);
+    try {
+      // info 尽力 fsync：确保 rename 前数据已落盘；部分文件系统不支持时忽略
+      await handle.sync();
+    } catch {
+      // info 不支持 fsync 的平台不阻断原子替换
+    }
+    await handle.close();
+    handle = null;
+    if (mode !== undefined) {
+      await nodeFs.promises.chmod(tempPath, mode).catch(() => undefined);
+    }
+    // info 复用统一原子替换：Windows 占用退避与备份回滚
+    await replacePathAtomically(tempPath, targetPath);
+  } catch (error) {
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        // info 关闭失败不覆盖原始写入错误
+      }
+    }
+    try {
+      await nodeFs.promises.rm(tempPath, { force: true });
+    } catch {
+      // info 临时文件清理失败不影响原始错误上报
+    }
+    throw error;
+  }
+
+  const written = await nodeFs.promises.stat(targetPath);
+  return { size: written.size, mtimeMs: written.mtimeMs };
 }

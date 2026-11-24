@@ -12,7 +12,7 @@ import {
   EDITOR_READ_MAX_BYTES,
   isLikelyBinaryBuffer,
 } from './workspaceGuardCore';
-import { decodeTextBuffer } from '../../../aiRuntime/core/textEncoding';
+import { decodeTextBuffer, detectLineEndings } from '../../../aiRuntime/core/textEncoding';
 
 /** 文本预览默认字节上限（消费端可通过 args.maxBytes 覆盖） */
 const MAX_PREVIEW_BYTES = 1_500_000;
@@ -55,7 +55,16 @@ export const fsTextHandlers: WorkspaceHandlerMap = {
       // info 编码嗅探（readTextFileSyncWithMetadata）：非 UTF-8 文件返回实际编码，
       // 渲染层写回时透传 encoding 即可按原编码落盘，避免 GBK/UTF-16 编辑重编码乱码
       const decoded = decodeTextBuffer(buf);
-      return { ok: true, content: decoded.text, encoding: decoded.encoding };
+      // info 首开单读：size/mtimeMs 复用读取前的 stat（不额外读盘），行尾按已解码文本判定；
+      // 渲染层登记为对账基线，后续按 mtime+size 短路，写盘时透传编码与行尾
+      return {
+        ok: true,
+        content: decoded.text,
+        encoding: decoded.encoding,
+        lineEndings: detectLineEndings(decoded.text),
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+      };
     } catch (err) {
       return {
         ok: false,

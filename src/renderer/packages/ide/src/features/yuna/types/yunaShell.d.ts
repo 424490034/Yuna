@@ -68,9 +68,9 @@ export interface YunaShellAPI {
   ): () => void;
   /** 工作区文件索引就绪通知（带规范化 workspace root） */
   subscribeWorkspaceFileIndexReady?(callback: (workspaceRootNorm: string) => void): () => void;
-  /** 工作区文件系统变更推送（rootKey 标识变更根；资源管理器自动刷新用） */
+  /** 工作区文件系统变更推送（rootKey 标识变更根，paths 为相对变更路径；资源管理器自动刷新与打开 tab 精确对账用） */
   subscribeWorkspaceFsChanged?(
-    callback: (payload: { rootKey?: string }) => void,
+    callback: (payload: { rootKey?: string; paths?: string[] }) => void,
   ): () => void;
   /** 工作区参考项目增删推送（跨窗口同步根清单；资源管理器自动刷新用） */
   subscribeWorkspaceRefsChanged?(callback: () => void): () => void;
