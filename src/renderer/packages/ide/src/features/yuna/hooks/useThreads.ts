@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, startTransition } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, startTransition } from 'react';
 import {
 	type ChatMessage,
 	type ThreadInfo,
@@ -15,6 +15,7 @@ import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { debugLog } from '../utils/debugLog';
 import { isDevEnv } from '../components/panel/devEnv';
 import { resolveEffectiveCurrentId } from '../utils/threadFocusOwnership';
+import { scheduleThreadOrderCommit, sortThreadRows } from '../utils/threadListOrder';
 
 type Shell = NonNullable<Window['yunaShell']>;
 
@@ -211,6 +212,35 @@ export function useThreads(
 	const skipThreadNavigationRecordRef = useRef(false);
 	const workspaceSnapshotsRef = useRef<Map<string, ThreadStateSnapshot>>(new Map());
 	const threadListFetchGenRef = useRef(0);
+	/** 待执行的空闲排序任务取消函数 */
+	const threadOrderCancelRef = useRef<(() => void) | null>(null);
+
+	/** 取消待执行的空闲排序（重置/恢复工作区前调用，避免旧列表被延迟覆盖） */
+	const cancelPendingThreadOrder = useCallback(() => {
+		threadOrderCancelRef.current?.();
+		threadOrderCancelRef.current = null;
+	}, []);
+
+	/**
+	 * 空闲期提交稳定排序：交互期间不抢占主线程，刷新风暴只提交最后一次；
+	 * 顺序未变化时复用原数组引用，避免无意义重渲染。
+	 */
+	const scheduleStableThreadOrder = useCallback(() => {
+		cancelPendingThreadOrder();
+		threadOrderCancelRef.current = scheduleThreadOrderCommit(() => {
+			threadOrderCancelRef.current = null;
+			startTransition(() => {
+				setThreads((prev) => sortThreadRows(prev));
+			});
+		});
+	}, [cancelPendingThreadOrder]);
+
+	// 卸载时取消未执行的排序任务（ref 读取，避免 effect 依赖 useCallback 反复重跑）
+	const cancelThreadOrderRef = useRef(cancelPendingThreadOrder);
+	cancelThreadOrderRef.current = cancelPendingThreadOrder;
+	useEffect(() => {
+		return () => cancelThreadOrderRef.current();
+	}, []);
 
 	// currentId 变化时更新导航历史
 	// 用 useLayoutEffect 而非 useEffect：commit 后立即同步执行，setState 触发的重渲在同一帧内
@@ -275,6 +305,8 @@ export function useThreads(
 		startTransition(() =>
 			setThreads((prev) => applyThreadRowsPreservingDetails(prev, lightRows))
 		);
+		// info 稳定排序延迟到空闲期提交：刷新风暴中列表不反复重排
+		scheduleStableThreadOrder();
 		if (t0 && typeof performance !== 'undefined') {
 			debugLog(`[perf] refreshThreads: light ${(performance.now() - t0).toFixed(1)}ms`);
 		}
@@ -299,6 +331,8 @@ export function useThreads(
 				startTransition(() =>
 					setThreads((prev) => mergeThreadDetailRows(prev, detailRows))
 				);
+				// info 详情回填后再次在空闲期校正顺序（顺序未变时复用原引用）
+				scheduleStableThreadOrder();
 				if (tDetails && typeof performance !== 'undefined') {
 					debugLog(
 						`[perf] refreshThreads: details ${(performance.now() - tDetails).toFixed(1)}ms rows=${detailRows.length}`
@@ -309,7 +343,7 @@ export function useThreads(
 			}
 		})();
 		return effectiveId;
-	}, [scopeRoot, scoped, shell]);
+	}, [scopeRoot, scoped, shell, scheduleStableThreadOrder]);
 
 	const refreshAgentSidebarThreads = useCallback(
 		async (paths: string[]) => {
@@ -339,7 +373,8 @@ export function useThreads(
 				if (!keySource) {
 					continue;
 				}
-				next[normWorkspaceRootKey(keySource)] = (w.threads ?? []).map(normalizeThreadRow);
+				// info 每个工作区的侧栏行按稳定全序排好：后端/并发刷新给出的顺序不影响展示
+				next[normWorkspaceRootKey(keySource)] = sortThreadRows((w.threads ?? []).map(normalizeThreadRow));
 			}
 			// sidebar 线程列表是非紧急更新；内容未变时保留 state 引用，避免左侧栏 + agentChatPanelProps 链式失效
 			startTransition(() =>
@@ -501,6 +536,8 @@ export function useThreads(
 			return false;
 		}
 		threadListFetchGenRef.current++;
+		// info 取消旧列表的空闲排序，防止延迟任务覆盖恢复出的快照顺序
+		cancelPendingThreadOrder();
 		currentIdRef.current = snapshot.currentId;
 		setThreads(snapshot.threads);
 		setCurrentId(snapshot.currentId);
@@ -517,7 +554,7 @@ export function useThreads(
 		setThreadNavigation(snapshot.threadNavigation);
 		loadMessagesInflightByIdRef.current.clear();
 		return true;
-	}, []);
+	}, [cancelPendingThreadOrder]);
 
 	const getCachedThreadsForWorkspace = useCallback((workspaceRoot: string | null | undefined): ThreadInfo[] | null => {
 		const key = workspaceSnapshotKey(workspaceRoot);
@@ -528,6 +565,8 @@ export function useThreads(
 	/** 切换/关闭工作区时重置线程域的所有状态 */
 	const resetThreadState = useCallback((options?: { keepSidebarThreads?: boolean }) => {
 		threadListFetchGenRef.current++;
+		// info 取消旧列表的空闲排序，避免切换工作区后迟到任务把列表改回旧内容
+		cancelPendingThreadOrder();
 		currentIdRef.current = null;
 		setThreads([]);
 		setCurrentId(null);
@@ -544,7 +583,7 @@ export function useThreads(
 			setSidebarThreadsByPathKey({});
 		}
 		loadMessagesInflightByIdRef.current.clear();
-	}, []);
+	}, [cancelPendingThreadOrder]);
 
 	return {
 		threads,

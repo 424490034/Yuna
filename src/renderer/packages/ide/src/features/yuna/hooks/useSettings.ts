@@ -82,6 +82,10 @@ import {
 	writeStartupWindowPreference,
 	type StartupWindowPreference,
 } from '../utils/preferencesSettings';
+import {
+	createSettingsDomainPersistScheduler,
+	type SettingsDomainPersistScheduler,
+} from '../utils/settingsDomainPersist';
 
 /* ── Project agent slice ── */
 
@@ -425,10 +429,26 @@ export function useSettings(
 	}, [agentCustomization, projectAgentSlice, workspaceDiskSkills, pluginRuntimeState, globalSkills, diskCommands]);
 
 	// ── 设置域即时持久化基础设施 ──
-	// info 各设置域即时持久化的 debounce 计时器表（按域 key 分桶，合并高频变更避免请求风暴）
-	const domainPersistTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-	// info 各设置域 debounce 期间待写入的最新 payload（后续变更覆盖旧值）
-	const domainPersistPendingRef = useRef(new Map<string, Record<string, unknown>>());
+	// info 写出函数经 ref 读取最新 shell，避免调度器因 shell 引用变化而重建
+	const settingsWriteRef = useRef<((payload: Record<string, unknown>) => void) | null>(null);
+	settingsWriteRef.current = (payload) => {
+		if (!shell) {
+			return;
+		}
+		try {
+			void shell.invoke('settings:set', payload).catch(() => undefined);
+		} catch {
+			/* ignore */
+		}
+	};
+	// info 各设置域延迟落盘调度器：按域分桶合并高频变更，避免请求风暴
+	const domainPersistSchedulerRef = useRef<SettingsDomainPersistScheduler | null>(null);
+	if (!domainPersistSchedulerRef.current) {
+		domainPersistSchedulerRef.current = createSettingsDomainPersistScheduler({
+			write: (payload) => settingsWriteRef.current?.(payload),
+			delayMs: 500,
+		});
+	}
 
 	// info 设置域延迟批量落盘：静止 500ms 后把该域最新 payload 写入 settings:set，
 	// 让各设置域变更不再依赖"关闭设置页"时机（沿用外观域的即时持久化模式）
@@ -437,47 +457,27 @@ export function useSettings(
 			if (!shell) {
 				return;
 			}
-			domainPersistPendingRef.current.set(domain, payload);
-			const prevTimer = domainPersistTimersRef.current.get(domain);
-			if (prevTimer) {
-				clearTimeout(prevTimer);
-			}
-			const timer = setTimeout(() => {
-				domainPersistTimersRef.current.delete(domain);
-				const pending = domainPersistPendingRef.current.get(domain);
-				domainPersistPendingRef.current.delete(domain);
-				if (!pending) {
-					return;
-				}
-				void shell.invoke('settings:set', pending);
-			}, 500);
-			domainPersistTimersRef.current.set(domain, timer);
+			domainPersistSchedulerRef.current?.schedule(domain, payload);
 		},
 		[shell]
 	);
 
-	// info 卸载时 flush 未落盘的 debounce payload（页面卸载后 timer 不再执行，直接补写防丢）：
-	// info 语义：页面卸载时同步补写，修复偏好域 500ms 窗口内关窗丢失
+	// info 卸载时 flush 未落盘的 debounce payload（页面卸载后 timer 不再执行，直接补写防丢）
 	useEffect(() => {
-		const timers = domainPersistTimersRef.current;
-		const pending = domainPersistPendingRef.current;
-		const shellRef = shell;
 		return () => {
-			for (const timer of timers.values()) {
-				clearTimeout(timer);
-			}
-			timers.clear();
-			// info 立即补写剩余 payload（fire-and-forget；shell 已不可用或调用失败则静默放弃）
-			for (const payload of pending.values()) {
-				try {
-					void shellRef?.invoke('settings:set', payload).catch(() => undefined);
-				} catch {
-					/* ignore */
-				}
-			}
-			pending.clear();
+			domainPersistSchedulerRef.current?.dispose();
 		};
-	}, [shell]);
+	}, []);
+
+	// info 关闭设置页即 flush 剩余域写入（不等 500ms 合并窗口，避免立刻关窗丢最后一次编辑）
+	const prevSettingsPageOpenRef = useRef(settingsPageOpen);
+	useEffect(() => {
+		const wasOpen = prevSettingsPageOpenRef.current;
+		prevSettingsPageOpenRef.current = settingsPageOpen;
+		if (wasOpen && !settingsPageOpen) {
+			domainPersistSchedulerRef.current?.flush();
+		}
+	}, [settingsPageOpen]);
 
 	const onChangeMergedAgentCustomization = useCallback(
 		(next: AgentCustomization) => {
