@@ -11,6 +11,13 @@ import {
 	threadListVersions,
 } from '../types/threadTypes';
 import { incomingMissesUnsentFailedRound } from './threadProjectionGuards';
+import {
+	mergeThreadListIncremental,
+	mergeThreadVersions,
+	planThreadDetailHints,
+	replaceThreadVersions,
+	type ThreadVersionHint,
+} from './threadListVersionState';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { debugLog } from '../utils/debugLog';
 import { isDevEnv } from '../components/panel/devEnv';
@@ -21,6 +28,17 @@ type Shell = NonNullable<Window['yunaShell']>;
 
 type RefreshThreadsOptions = {
 	shouldApply?: () => boolean;
+};
+
+/** 线程列表 RPC 响应（版本字段为增量协议扩展，旧服务端缺省时走全量语义） */
+type ThreadListRpcResult = {
+	threads?: ThreadInfo[];
+	currentId?: string | null;
+	listVersion?: string;
+	versions?: Record<string, string>;
+	incremental?: boolean;
+	order?: string[];
+	removedIds?: string[];
 };
 
 type ThreadStateSnapshot = {
@@ -193,6 +211,8 @@ export function useThreads(
 
 	/** Agent 侧栏：按工作区根路径归一化键索引的线程摘要（非当前工作区不经过 threads:list） */
 	const [sidebarThreadsByPathKey, setSidebarThreadsByPathKey] = useState<Record<string, ThreadInfo[]>>({});
+	const sidebarThreadsByPathKeyRef = useRef<Record<string, ThreadInfo[]>>({});
+	sidebarThreadsByPathKeyRef.current = sidebarThreadsByPathKey;
 	const sidebarFetchGenRef = useRef(0);
 
 	const [resendFromUserIndex, setResendFromUserIndex] = useState<number | null>(null);
@@ -212,6 +232,18 @@ export function useThreads(
 	const skipThreadNavigationRecordRef = useRef(false);
 	const workspaceSnapshotsRef = useRef<Map<string, ThreadStateSnapshot>>(new Map());
 	const threadListFetchGenRef = useRef(0);
+	/** 已应用的线程行版本（id → 稳定版本；同版本不发详情、不重建行） */
+	const threadRowVersionsRef = useRef<Record<string, string>>({});
+	/** 已回填详情的行版本（与行版本一致时详情可跳过） */
+	const threadDetailVersionsRef = useRef<Record<string, string>>({});
+	/** 最近一次完整应用的列表版本（相同则整表跳过重建） */
+	const appliedListVersionRef = useRef<string | null>(null);
+	/** 下次刷新是否强制全量校准（首屏/切工作区/重连失败后置真） */
+	const needsFullCalibrationRef = useRef(true);
+	/** 上次拉取的作用域根（变化视为切窗口/切工作区） */
+	const lastScopeRootRef = useRef<string | null>(null);
+	/** agent 侧栏各工作区最近快照版本（相同则跳过重建） */
+	const sidebarListVersionsRef = useRef<Record<string, string>>({});
 	/** 待执行的空闲排序任务取消函数 */
 	const threadOrderCancelRef = useRef<(() => void) | null>(null);
 
@@ -219,6 +251,15 @@ export function useThreads(
 	const cancelPendingThreadOrder = useCallback(() => {
 		threadOrderCancelRef.current?.();
 		threadOrderCancelRef.current = null;
+	}, []);
+
+	/** 清空线程列表版本状态：下次刷新走全量校准（切工作区/恢复快照/传输失败） */
+	const resetThreadListVersions = useCallback(() => {
+		threadRowVersionsRef.current = {};
+		threadDetailVersionsRef.current = {};
+		appliedListVersionRef.current = null;
+		needsFullCalibrationRef.current = true;
+		sidebarListVersionsRef.current = {};
 	}, []);
 
 	/**
@@ -265,15 +306,39 @@ export function useThreads(
 		if (!shell) return null;
 		// info 抽屉作用域尚未解析（首帧从 URL/RPC 取工作区）时不拉全局列表，避免短暂串区
 		if (scoped && !scopeRoot) return null;
+		// info 切窗口/切工作区视为新快照：清空版本状态，本次拉取走全量校准
+		if (lastScopeRootRef.current !== scopeRoot) {
+			lastScopeRootRef.current = scopeRoot;
+			resetThreadListVersions();
+		}
 		const gen = ++threadListFetchGenRef.current;
 		const shouldApply = () => gen === threadListFetchGenRef.current && (!options?.shouldApply || options.shouldApply());
 		const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-		const r = (scopeRoot
-			? await shell.invoke('threads:listLightScoped', scopeRoot)
-			: await shell.invoke('threads:listLight')) as {
-			threads: ThreadInfo[];
-			currentId?: string | null;
-		};
+		const fullCalibration = needsFullCalibrationRef.current;
+		// info 全量校准不带已知版本；增量只回传已应用版本供服务端比对
+		const knownHints: ThreadVersionHint[] | null = fullCalibration
+			? null
+			: Object.entries(threadRowVersionsRef.current)
+					.filter(([, version]) => !!version)
+					.map(([id, version]) => ({ id, version }));
+		const listArgs: unknown[] = [];
+		if (scopeRoot) {
+			listArgs.push(scopeRoot);
+		}
+		if (knownHints && knownHints.length > 0) {
+			listArgs.push(knownHints);
+		}
+		let r: ThreadListRpcResult;
+		try {
+			r = (await shell.invoke(
+				scopeRoot ? 'threads:listLightScoped' : 'threads:listLight',
+				...listArgs,
+			)) as ThreadListRpcResult;
+		} catch (err) {
+			// info 传输失败（重连窗口期）：丢弃版本，下一次刷新强制全量校准
+			resetThreadListVersions();
+			throw err;
+		}
 		if (!shouldApply()) {
 			if (t0 && typeof performance !== 'undefined') {
 				debugLog(`[perf] refreshThreads: stale skipped after ${(performance.now() - t0).toFixed(1)}ms`);
@@ -281,17 +346,68 @@ export function useThreads(
 			return currentIdRef.current;
 		}
 		const lightRows = r.threads ?? [];
+		const incremental = r.incremental === true && Array.isArray(r.order);
+		const sameListVersion =
+			typeof r.listVersion === 'string' &&
+			appliedListVersionRef.current === r.listVersion &&
+			!fullCalibration;
+		if (!sameListVersion) {
+			if (incremental) {
+				const order = r.order ?? [];
+				const removedIds = r.removedIds ?? [];
+				startTransition(() =>
+					setThreads((prev) => mergeThreadListIncremental(prev, lightRows, order, removedIds))
+				);
+				threadRowVersionsRef.current = mergeThreadVersions(
+					threadRowVersionsRef.current,
+					r.versions ?? {},
+					removedIds,
+				);
+				threadDetailVersionsRef.current = mergeThreadVersions(
+					threadDetailVersionsRef.current,
+					{},
+					removedIds,
+				);
+			} else {
+				// info 全量快照：整表校准，详情版本按存活线程裁剪
+				startTransition(() =>
+					setThreads((prev) => applyThreadRowsPreservingDetails(prev, lightRows))
+				);
+				threadRowVersionsRef.current = r.versions
+					? replaceThreadVersions(r.versions)
+					: {};
+				const liveIds = new Set(lightRows.map((row) => row.id));
+				const staleDetailIds = Object.keys(threadDetailVersionsRef.current).filter(
+					(id) => !liveIds.has(id),
+				);
+				if (staleDetailIds.length > 0) {
+					threadDetailVersionsRef.current = mergeThreadVersions(
+						threadDetailVersionsRef.current,
+						{},
+						staleDetailIds,
+					);
+				}
+			}
+			appliedListVersionRef.current = typeof r.listVersion === 'string' ? r.listVersion : null;
+		}
+		needsFullCalibrationRef.current = false;
 		// info 焦点归属裁决：本地已有有效焦点时不被服务端回退值夺权（多窗口串台防线）；
 		// info 显式作用域不读取服务端窗口焦点（四入口共享同一窗口，焦点各自本地维护）
+		const focusRows: ReadonlyArray<{ id: string }> =
+			incremental && r.order
+				? r.order.map((id) => ({ id }))
+				: sameListVersion
+					? threadsRef.current
+					: lightRows;
 		let effectiveId = resolveEffectiveCurrentId(
 			currentIdRef.current,
 			scopeRoot ? null : (r.currentId ?? null),
-			lightRows
+			focusRows
 		);
 		// info 本窗口尚无有效焦点（首次打开 / 切走工作区）时取列表首个会话：
 		// info 临时窗口把归属写进服务端；显式作用域仅落在本地，避免污染窗口焦点
-		if (!effectiveId && lightRows.length > 0) {
-			effectiveId = lightRows[0].id;
+		if (!effectiveId && focusRows.length > 0) {
+			effectiveId = focusRows[0]!.id;
 			if (!scopeRoot) {
 				void Promise.resolve(shell.invoke('threads:select', effectiveId)).catch((err) => {
 					console.warn('[perf] refreshThreads: initial focus select failed', err);
@@ -302,48 +418,64 @@ export function useThreads(
 		// setThreads 是侧栏列表，非紧急，用 transition 避免阻塞消息加载路径。
 		currentIdRef.current = effectiveId;
 		setCurrentId(effectiveId);
-		startTransition(() =>
-			setThreads((prev) => applyThreadRowsPreservingDetails(prev, lightRows))
-		);
 		// info 稳定排序延迟到空闲期提交：刷新风暴中列表不反复重排
 		scheduleStableThreadOrder();
 		if (t0 && typeof performance !== 'undefined') {
 			debugLog(`[perf] refreshThreads: light ${(performance.now() - t0).toFixed(1)}ms`);
 		}
-		void (async () => {
-			const tDetails = typeof performance !== 'undefined' ? performance.now() : 0;
-			try {
-				const detailResult = (await (scopeRoot
-					? shell.invoke('threads:listDetailsScoped', scopeRoot, threadListVersions(lightRows))
-					: shell.invoke('threads:listDetails', threadListVersions(lightRows)))) as {
-					threads?: ThreadInfo[];
-					currentId?: string | null;
-				};
-				if (!shouldApply()) {
-					if (tDetails && typeof performance !== 'undefined') {
-						debugLog(
-							`[perf] refreshThreads: detail stale skipped after ${(performance.now() - tDetails).toFixed(1)}ms`
+		const detailIds = Array.isArray(r.order)
+			? r.order
+			: sameListVersion
+				? threadsRef.current.map((row) => row.id)
+				: lightRows.map((row) => row.id);
+		const detailPlan = planThreadDetailHints(
+			detailIds,
+			threadRowVersionsRef.current,
+			threadDetailVersionsRef.current,
+		);
+		if (detailPlan.needsFetch) {
+			// info 旧服务端无版本时按 updatedAt 兼容；新服务端按版本只回变化行
+			const detailHints = detailPlan.versionsKnown
+				? detailPlan.hints
+				: threadListVersions(lightRows);
+			void (async () => {
+				const tDetails = typeof performance !== 'undefined' ? performance.now() : 0;
+				try {
+					const detailResult = (await (scopeRoot
+						? shell.invoke('threads:listDetailsScoped', scopeRoot, detailHints)
+						: shell.invoke('threads:listDetails', detailHints))) as ThreadListRpcResult;
+					if (!shouldApply()) {
+						if (tDetails && typeof performance !== 'undefined') {
+							debugLog(
+								`[perf] refreshThreads: detail stale skipped after ${(performance.now() - tDetails).toFixed(1)}ms`
+							);
+						}
+						return;
+					}
+					const detailRows = detailResult.threads ?? [];
+					startTransition(() =>
+						setThreads((prev) => mergeThreadDetailRows(prev, detailRows))
+					);
+					if (detailResult.versions) {
+						threadDetailVersionsRef.current = mergeThreadVersions(
+							threadDetailVersionsRef.current,
+							detailResult.versions,
 						);
 					}
-					return;
+					// info 详情回填后再次在空闲期校正顺序（顺序未变时复用原引用）
+					scheduleStableThreadOrder();
+					if (tDetails && typeof performance !== 'undefined') {
+						debugLog(
+							`[perf] refreshThreads: details ${(performance.now() - tDetails).toFixed(1)}ms rows=${detailRows.length}`
+						);
+					}
+				} catch (err) {
+					console.warn('[perf] refreshThreads: details failed', err);
 				}
-				const detailRows = detailResult.threads ?? [];
-				startTransition(() =>
-					setThreads((prev) => mergeThreadDetailRows(prev, detailRows))
-				);
-				// info 详情回填后再次在空闲期校正顺序（顺序未变时复用原引用）
-				scheduleStableThreadOrder();
-				if (tDetails && typeof performance !== 'undefined') {
-					debugLog(
-						`[perf] refreshThreads: details ${(performance.now() - tDetails).toFixed(1)}ms rows=${detailRows.length}`
-					);
-				}
-			} catch (err) {
-				console.warn('[perf] refreshThreads: details failed', err);
-			}
-		})();
+			})();
+		}
 		return effectiveId;
-	}, [scopeRoot, scoped, shell, scheduleStableThreadOrder]);
+	}, [scopeRoot, scoped, shell, scheduleStableThreadOrder, resetThreadListVersions]);
 
 	const refreshAgentSidebarThreads = useCallback(
 		async (paths: string[]) => {
@@ -352,6 +484,7 @@ export function useThreads(
 			}
 			const gen = ++sidebarFetchGenRef.current;
 			if (paths.length === 0) {
+				sidebarListVersionsRef.current = {};
 				startTransition(() =>
 					setSidebarThreadsByPathKey((prev) => (Object.keys(prev).length === 0 ? prev : {}))
 				);
@@ -359,7 +492,12 @@ export function useThreads(
 			}
 			const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
 			const r = (await shell.invoke('threads:listAgentSidebar', paths)) as {
-				workspaces?: Array<{ requestedPath: string; resolvedPath: string | null; threads: ThreadInfo[] }>;
+				workspaces?: Array<{
+					requestedPath: string;
+					resolvedPath: string | null;
+					threads: ThreadInfo[];
+					listVersion?: string;
+				}>;
 			};
 			if (t0 && typeof performance !== 'undefined') {
 				debugLog(`[perf] refreshAgentSidebarThreads: ${(performance.now() - t0).toFixed(1)}ms`);
@@ -367,15 +505,41 @@ export function useThreads(
 			if (gen !== sidebarFetchGenRef.current) {
 				return;
 			}
+			const prevByKey = sidebarThreadsByPathKeyRef.current;
+			const prevVersions = sidebarListVersionsRef.current;
 			const next: Record<string, ThreadInfo[]> = {};
+			const nextVersions: Record<string, string> = {};
+			let rebuilt = false;
 			for (const w of r.workspaces ?? []) {
 				const keySource = w.resolvedPath ?? w.requestedPath;
 				if (!keySource) {
 					continue;
 				}
-				// info 每个工作区的侧栏行按稳定全序排好：后端/并发刷新给出的顺序不影响展示
-				next[normWorkspaceRootKey(keySource)] = sortThreadRows((w.threads ?? []).map(normalizeThreadRow));
+				const key = normWorkspaceRootKey(keySource);
+				const listVersion = typeof w.listVersion === 'string' ? w.listVersion : '';
+				const prevRows = prevByKey[key];
+				// info 同工作区快照版本未变：直接复用旧行数组，跳过归一化与排序
+				if (listVersion && prevRows && prevVersions[key] === listVersion) {
+					next[key] = prevRows;
+				} else {
+					// info 每个工作区的侧栏行按稳定全序排好：后端/并发刷新给出的顺序不影响展示
+					next[key] = sortThreadRows((w.threads ?? []).map(normalizeThreadRow));
+					rebuilt = true;
+				}
+				if (listVersion) {
+					nextVersions[key] = listVersion;
+				}
 			}
+			const prevKeys = Object.keys(prevByKey);
+			const nextKeys = Object.keys(next);
+			if (prevKeys.length !== nextKeys.length) {
+				rebuilt = true;
+			}
+			sidebarListVersionsRef.current = nextVersions;
+			if (!rebuilt) {
+				return;
+			}
+			sidebarThreadsByPathKeyRef.current = next;
 			// sidebar 线程列表是非紧急更新；内容未变时保留 state 引用，避免左侧栏 + agentChatPanelProps 链式失效
 			startTransition(() =>
 				setSidebarThreadsByPathKey((prev) => (sameSidebarThreadsByPath(prev, next) ? prev : next))
@@ -538,6 +702,8 @@ export function useThreads(
 		threadListFetchGenRef.current++;
 		// info 取消旧列表的空闲排序，防止延迟任务覆盖恢复出的快照顺序
 		cancelPendingThreadOrder();
+		// info 恢复的是本地缓存快照：版本状态清空，下一次刷新全量校准
+		resetThreadListVersions();
 		currentIdRef.current = snapshot.currentId;
 		setThreads(snapshot.threads);
 		setCurrentId(snapshot.currentId);
@@ -554,7 +720,7 @@ export function useThreads(
 		setThreadNavigation(snapshot.threadNavigation);
 		loadMessagesInflightByIdRef.current.clear();
 		return true;
-	}, [cancelPendingThreadOrder]);
+	}, [cancelPendingThreadOrder, resetThreadListVersions]);
 
 	const getCachedThreadsForWorkspace = useCallback((workspaceRoot: string | null | undefined): ThreadInfo[] | null => {
 		const key = workspaceSnapshotKey(workspaceRoot);
@@ -567,6 +733,8 @@ export function useThreads(
 		threadListFetchGenRef.current++;
 		// info 取消旧列表的空闲排序，避免切换工作区后迟到任务把列表改回旧内容
 		cancelPendingThreadOrder();
+		// info 切换/关闭工作区：版本状态清空，重新进入时全量校准
+		resetThreadListVersions();
 		currentIdRef.current = null;
 		setThreads([]);
 		setCurrentId(null);
@@ -580,10 +748,11 @@ export function useThreads(
 		setThreadNavigation({ history: [], index: -1 });
 		if (!options?.keepSidebarThreads) {
 			sidebarFetchGenRef.current++;
+			sidebarThreadsByPathKeyRef.current = {};
 			setSidebarThreadsByPathKey({});
 		}
 		loadMessagesInflightByIdRef.current.clear();
-	}, [cancelPendingThreadOrder]);
+	}, [cancelPendingThreadOrder, resetThreadListVersions]);
 
 	return {
 		threads,
