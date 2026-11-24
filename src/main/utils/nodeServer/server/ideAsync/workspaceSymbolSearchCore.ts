@@ -211,18 +211,6 @@ async function readFileSample(absPath: string, window: SymbolSampleWindow): Prom
   }
 }
 
-/** 默认运行时（工作区文件索引 + fs） */
-const defaultRuntime = createSymbolSearchRuntime({
-  listFiles: (root) => collectFiles(root),
-  stat: async (absPath) => {
-    const stat = await fs.stat(absPath);
-    return { mtimeMs: stat.mtimeMs, size: stat.size };
-  },
-  readFile: (absPath) => fs.readFile(absPath, 'utf-8'),
-  readSample: (absPath, window) => readFileSample(absPath, window),
-  join: (root, rel) => path.join(root, rel),
-  warn: (message) => console.warn(message),
-});
 /** 解析默认持久化装配（userData 下 symbol-index；不可用返回 undefined 回退内存） */
 function resolveDefaultPersistence(): SymbolIndexPersistenceConfig | undefined {
   try {
@@ -249,6 +237,7 @@ function getDefaultRuntime(): SymbolSearchRuntime {
         return { mtimeMs: info.mtimeMs, size: info.size };
       },
       readFile: (absPath) => fs.readFile(absPath, 'utf-8'),
+      readSample: (absPath, window) => readFileSample(absPath, window),
       join: (root, rel) => path.join(root, rel),
       warn: (message) => console.warn(message),
       persistence: resolveDefaultPersistence(),
