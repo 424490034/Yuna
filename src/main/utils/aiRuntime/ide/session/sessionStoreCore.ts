@@ -78,7 +78,7 @@ export interface StoredMessageEntry extends MessageEntry {
   meta?: unknown;
   // info 轮次用量锚
   usage?: unknown;
-  // info 完整消息原文（无损落盘：读取时优先还原，避免附加字段丢失）
+  // info 旧会话完整消息原文（仅历史数据携带；新写入不再双写）
   raw?: unknown;
 }
 
@@ -167,8 +167,6 @@ export function storedEntryFromMessage(input: {
     ...(blocks ? { blocks } : {}),
     ...(message.meta !== undefined ? { meta: message.meta } : {}),
     ...(message.usage !== undefined ? { usage: message.usage } : {}),
-    // info 完整消息原文（无损还原用）
-    raw: message,
   };
 }
 

@@ -13,7 +13,7 @@ import { wordQuery, type SessionWordQuery } from './sessionSearchQueryCore';
 import {
   defaultTranscriptIndexDbPath,
   inspectTranscriptIndex,
-  listIndexedSessions,
+  listIndexedSessionsScoped,
   queryTranscriptMessages,
   queryTranscriptSessionIds,
   syncTranscriptIndex,
@@ -186,13 +186,13 @@ export async function searchArchiveSessions(input: ArchiveSearchInput): Promise<
   const sync = await syncTranscriptIndex({ sessionsRoot: input.sessionsRoot, dbPath });
   const caughtUp = sync.outcome === 'synced';
   const degraded = inspectTranscriptIndex(dbPath).mode !== 'fts';
-  const scopedFiles = listIndexedSessions(dbPath).filter(
-    (file) => input.workspaceKey === undefined || file.workspaceKey === input.workspaceKey,
-  );
+  // info 作用域查询走 files 工作区索引，避免先全表列取再在内存过滤
+  const scopedFiles = listIndexedSessionsScoped(dbPath, {
+    ...(input.workspaceKey !== undefined ? { workspaceKey: input.workspaceKey } : {}),
+  });
   const transcriptIds = new Set(queryTranscriptSessionIds(words.match, dbPath, input.workspaceKey));
   const candidates = scopedFiles
     .filter((file) => words.test(file.title) || transcriptIds.has(file.threadId))
-    .sort((left, right) => right.updatedAt - left.updatedAt)
     .slice(0, limit);
   const hits = queryTranscriptMessages({
     match: words.match,

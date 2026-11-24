@@ -6,6 +6,15 @@
 
 import type { Fts5Probe } from './sessionTranscriptIndexFts';
 
+/** 归档检索复合索引名（(threadId, at) 查询路径） */
+export const TRANSCRIPT_ARCHIVE_INDEX_NAME = 'idx_messages_thread_at';
+
+/** 归档索引 schema 版本键（迁移/回滚共用） */
+export const TRANSCRIPT_ARCHIVE_INDEX_META_KEY = 'archive_index_v';
+
+/** 归档索引 schema 版本 */
+export const TRANSCRIPT_ARCHIVE_INDEX_VERSION = 1;
+
 /** 索引收录的消息角色 */
 export type TranscriptRole = 'user' | 'assistant';
 

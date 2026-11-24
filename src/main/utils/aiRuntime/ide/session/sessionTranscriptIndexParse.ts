@@ -192,10 +192,14 @@ export async function indexSessionFile(
   const header = parsedHeader && !parsedHeader.damaged ? parsedHeader : undefined;
   const fallbackId = path.basename(input.file, '.jsonl');
   const fallbackWorkspace = path.basename(path.dirname(input.file));
+  const threadId = header?.threadId || existing?.threadId || fallbackId;
   // 同尺寸但修改时间变化说明内容被整体重写（追加会改变尺寸），需重建
   const rewrittenSameSize =
     existing !== undefined && input.sizeBytes === existing.indexed && existing.updatedAt !== input.updatedAt;
-  let reset = existing === undefined || input.sizeBytes < existing.indexed || rewrittenSameSize;
+  // info 线程 id 变化说明 header 被整体改写：归档索引按 (threadId, at) 归属，必须全量重建
+  const threadChanged = existing !== undefined && existing.threadId !== threadId;
+  let reset =
+    existing === undefined || input.sizeBytes < existing.indexed || rewrittenSameSize || threadChanged;
   // 旧偏移前一字节非换行说明文件被整体重写，放弃增量改为重建
   if (!reset && existing) {
     const valid = await isIndexOffsetValid({
@@ -210,7 +214,7 @@ export async function indexSessionFile(
   let totalMessages = reset || existing === undefined ? 0 : existing.messages;
   const fileId = handle.upsertFile({
     path: input.file,
-    threadId: header?.threadId || existing?.threadId || fallbackId,
+    threadId,
     workspaceKey: header?.workspaceKey || existing?.workspaceKey || fallbackWorkspace,
     title,
     createdAt: header?.createdAt ?? existing?.createdAt ?? 0,
@@ -240,7 +244,7 @@ export async function indexSessionFile(
     const chunk = parseChunk(bytes.subarray(0, lastNewline + 1), loadEntry, offset === 0);
     const next = offset + lastNewline + 1;
     handle.transaction(() => {
-      handle.insertMessages(fileId, chunk.rows);
+      handle.insertMessages(fileId, threadId, chunk.rows);
       handle.advanceFile(fileId, next, chunk.records);
     });
     added += chunk.rows.length;

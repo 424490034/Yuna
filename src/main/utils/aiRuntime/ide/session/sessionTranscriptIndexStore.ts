@@ -21,6 +21,10 @@ import {
   type TranscriptSearchMode,
 } from './sessionTranscriptIndexFts';
 import type { IndexedTranscriptFile, TranscriptMessageHit, TranscriptRole } from './sessionTranscriptIndexTypes';
+import {
+  TRANSCRIPT_ARCHIVE_INDEX_META_KEY,
+  TRANSCRIPT_ARCHIVE_INDEX_NAME,
+} from './sessionTranscriptIndexTypes';
 
 /** 待写入的一条消息 */
 export interface TranscriptMessageRow {
@@ -77,6 +81,9 @@ export class TranscriptIndexHandle {
   /** 查询全部会话行 */
   readonly #listFiles: StatementSync;
 
+  /** 查询作用域内会话行（工作区过滤 + 最近活动倒序） */
+  readonly #listFilesScoped: StatementSync;
+
   /** 写入/更新会话行并返回主键 */
   readonly #upsertFile: StatementSync;
 
@@ -129,6 +136,14 @@ export class TranscriptIndexHandle {
               created_at AS createdAt, updated_at AS updatedAt, indexed, messages,
               header_version AS headerVersion FROM files ORDER BY path`,
     );
+    this.#listFilesScoped = db.prepare(
+      `SELECT id, path, thread_id AS threadId, workspace_key AS workspaceKey, title,
+              created_at AS createdAt, updated_at AS updatedAt, indexed, messages,
+              header_version AS headerVersion FROM files
+       WHERE (?1 IS NULL OR workspace_key = ?1)
+       ORDER BY updated_at DESC, path ASC
+       LIMIT ?2`,
+    );
     this.#upsertFile = db.prepare(`
 INSERT INTO files (path, thread_id, workspace_key, title, created_at, updated_at, indexed, messages, header_version)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -144,7 +159,7 @@ ON CONFLICT(path) DO UPDATE SET
 RETURNING id`);
     this.#clearMessages = db.prepare('DELETE FROM messages WHERE file = ?');
     this.#insertMessage = db.prepare(
-      'INSERT INTO messages (file, role, at, text, search_text) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO messages (file, thread_id, role, at, text, search_text) VALUES (?, ?, ?, ?, ?, ?)',
     );
     this.#advanceFile = db.prepare('UPDATE files SET indexed = ?, messages = messages + ? WHERE id = ?');
     this.#updateTitle = db.prepare('UPDATE files SET title = ?, updated_at = ? WHERE id = ?');
@@ -183,6 +198,16 @@ RETURNING id`);
     return this.#listFiles.all() as unknown as IndexedTranscriptFile[];
   }
 
+  /**
+   * 列出作用域内会话行（工作区索引 + 最近活动倒序）。
+   * @param options 工作区过滤与条数上限（缺省全部）
+   * @returns 会话行
+   */
+  listFilesScoped(options: { workspaceKey?: string; limit?: number } = {}): IndexedTranscriptFile[] {
+    const limit = typeof options.limit === 'number' && options.limit >= 0 ? Math.floor(options.limit) : -1;
+    return this.#listFilesScoped.all(options.workspaceKey ?? null, limit) as unknown as IndexedTranscriptFile[];
+  }
+
   /** 写入或更新会话行，返回主键 */
   upsertFile(input: UpsertTranscriptFileInput): number {
     const row = this.#upsertFile.get(
@@ -208,9 +233,9 @@ RETURNING id`);
   }
 
   /** 批量插入消息（FTS5 可用时由触发器同步） */
-  insertMessages(fileId: number, rows: readonly TranscriptMessageRow[]): void {
+  insertMessages(fileId: number, threadId: string, rows: readonly TranscriptMessageRow[]): void {
     for (const row of rows) {
-      this.#insertMessage.run(fileId, row.role, row.at, row.text, row.searchText);
+      this.#insertMessage.run(fileId, threadId, row.role, row.at, row.text, row.searchText);
     }
   }
 
@@ -352,6 +377,15 @@ RETURNING id`);
     this.#db.exec('VACUUM');
   }
 
+  /**
+   * 回滚归档检索索引：删除复合索引并复位 schema 版本。
+   * 列数据保留（重建索引时幂等补齐），下次打开自动重建。
+   */
+  rollbackArchiveIndex(): void {
+    this.#db.exec(`DROP INDEX IF EXISTS ${TRANSCRIPT_ARCHIVE_INDEX_NAME}`);
+    this.#setMeta.run(TRANSCRIPT_ARCHIVE_INDEX_META_KEY, 0);
+  }
+
   /** 在事务中执行；异常回滚 */
   transaction<T>(task: () => T): T {
     this.#db.exec('BEGIN');
@@ -440,11 +474,10 @@ WHERE ${clause} AND (?${workspaceIndex} IS NULL OR f.workspace_key = ?${workspac
     const ids = this.#db
       .prepare(`
 SELECT id FROM (
-  SELECT m.id, row_number() OVER (PARTITION BY f.thread_id ORDER BY m.at DESC, m.id DESC) AS rank
+  SELECT m.id, row_number() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC, m.id DESC) AS rank
   FROM messages_fts
   JOIN messages m ON m.id = messages_fts.rowid
-  JOIN files f ON f.id = m.file
-  WHERE messages_fts MATCH ?1 AND f.thread_id IN (SELECT value FROM json_each(?2))
+  WHERE messages_fts MATCH ?1 AND m.thread_id IN (SELECT value FROM json_each(?2))
 ) WHERE rank <= ?3`)
       .all(match, JSON.stringify([...sessionIds]), perSession) as unknown as { id: number }[];
     return this.#messagesByIds(ids);
@@ -467,9 +500,9 @@ SELECT id FROM (
     const ids = this.#db
       .prepare(`
 SELECT id FROM (
-  SELECT m.id, row_number() OVER (PARTITION BY f.thread_id ORDER BY m.at DESC, m.id DESC) AS rank
-  FROM messages m JOIN files f ON f.id = m.file
-  WHERE ${clause} AND f.thread_id IN (SELECT value FROM json_each(?${sessionsIndex}))
+  SELECT m.id, row_number() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC, m.id DESC) AS rank
+  FROM messages m
+  WHERE ${clause} AND m.thread_id IN (SELECT value FROM json_each(?${sessionsIndex}))
 ) WHERE rank <= ?${perSessionIndex}`)
       .all(...patterns, JSON.stringify([...sessionIds]), perSession) as unknown as { id: number }[];
     return this.#messagesByIds(ids);
@@ -482,8 +515,8 @@ SELECT id FROM (
     }
     return this.#db
       .prepare(`
-SELECT f.thread_id AS sessionId, m.role, m.at, m.text
-FROM messages m JOIN files f ON f.id = m.file
+SELECT m.thread_id AS sessionId, m.role, m.at, m.text
+FROM messages m
 WHERE m.id IN (SELECT value FROM json_each(?1))
 ORDER BY m.at DESC, m.id DESC`)
       .all(JSON.stringify(ids.map((row) => row.id))) as unknown as TranscriptMessageHit[];
