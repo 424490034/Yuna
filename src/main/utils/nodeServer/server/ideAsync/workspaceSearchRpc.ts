@@ -21,12 +21,23 @@ import {
   workspaceIndexFileKey,
 } from './workspaceIndexAdapter';
 import {
-  searchScoredFiles,
+  searchScoredFilesReport,
   highlightSubstringMatches,
   prepareQuery,
   type HighlightRange,
   type ScoredFileItem,
+  type SearchAdaptiveOptions,
 } from './fuzzyFileSearchCore';
+
+/** 读取可选布尔入参（非布尔返回 undefined，交由核心缺省） */
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/** 读取可选非负数值入参（非法返回 undefined，交由核心缺省） */
+function optionalNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
 
 /** 文件列表/模糊搜索/符号搜索动作 */
 export const searchHandlers: WorkspaceHandlerMap = {
@@ -79,9 +90,17 @@ export const searchHandlers: WorkspaceHandlerMap = {
     // info 倒排候选收窄：先按字符位图缩小候选，再走精确评分；不可收窄时回退全量清单
     const narrowing = narrowWorkspaceFileSearchCandidates(absRoot, files, prepareQuery(query));
     const searchPool = narrowing.candidates ?? files;
-    // info 高频字符/候选过大时启用前缀/后缀/长度/采样有界评分，避免全量 O(n) 评分
-    const adaptive = narrowing.oversized ? { totalCount: narrowing.totalCount } : undefined;
-    const scored = searchScoredFiles(searchPool, query, {
+    // info 高频字符/候选过大时启用前缀/后缀/长度/采样有界评分，避免全量 O(n) 评分；
+    // info 回退策略可由调用方透传配置，缺省预算内精确补扫、超预算标记近似
+    const adaptive: SearchAdaptiveOptions | undefined = narrowing.oversized
+      ? {
+          totalCount: narrowing.totalCount,
+          refillBudget: optionalNonNegativeNumber(payload.refillBudget),
+          allowApproximate: optionalBoolean(payload.allowApproximate),
+          forceExact: optionalBoolean(payload.forceExact),
+        }
+      : undefined;
+    const report = searchScoredFilesReport(searchPool, query, {
       limit,
       recentPaths,
       gitChangedPaths,
@@ -89,7 +108,7 @@ export const searchHandlers: WorkspaceHandlerMap = {
       adaptive,
     });
     // info 参考项目结果经渲染层前缀化；此处仅标注 isReference（rootKey 由渲染层拼）
-    const items = scored.map((it: ScoredFileItem) => ({
+    const items = report.items.map((it: ScoredFileItem) => ({
       path: it.path,
       label: it.label,
       description: it.description,
@@ -98,7 +117,17 @@ export const searchHandlers: WorkspaceHandlerMap = {
       labelHighlights: it.labelHighlights,
       descriptionHighlights: it.descriptionHighlights,
     }));
-    return { ok: true, items };
+    // info 完整性元信息：approximate=采样可能漏命中，供调用方提示；truncated=命中数超过 limit
+    return {
+      ok: true,
+      items,
+      approximate: report.completeness === 'approximate',
+      truncated: report.truncated,
+      reason: report.reason,
+      candidateCount: report.candidateCount,
+      scoredCount: report.scoredCount,
+      unscoredCount: report.unscoredCount,
+    };
   },
 
   // info 文件索引状态：经适配层读取索引单例（ready=已挂载且非构建中）
