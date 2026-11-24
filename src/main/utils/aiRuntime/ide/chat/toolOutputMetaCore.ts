@@ -45,6 +45,8 @@ export function buildTruncateMeta(args: {
   original: string;
   kept: string;
   direction: ToolOutputTruncateDirection;
+  /** 调用方已单遍统计的原文行数（缺省时才扫描原文） */
+  originalLines?: number;
 }): ToolOutputTruncateMeta {
   const { original, kept, direction } = args;
   return {
@@ -52,7 +54,7 @@ export function buildTruncateMeta(args: {
     keptChars: kept.length,
     originalChars: original.length,
     omittedChars: Math.max(0, original.length - kept.length),
-    originalLines: countLines(original),
+    originalLines: args.originalLines ?? countLines(original),
     keptLines: countLines(kept),
   };
 }
@@ -66,6 +68,8 @@ export function buildMiddleTruncateMeta(args: {
   original: string;
   head: string;
   tail: string;
+  /** 调用方已单遍统计的原文行数（缺省时才扫描原文） */
+  originalLines?: number;
 }): ToolOutputTruncateMeta {
   const { original, head, tail } = args;
   const keptChars = head.length + tail.length;
@@ -74,7 +78,7 @@ export function buildMiddleTruncateMeta(args: {
     keptChars,
     originalChars: original.length,
     omittedChars: Math.max(0, original.length - keptChars),
-    originalLines: countLines(original),
+    originalLines: args.originalLines ?? countLines(original),
     keptLines: countLines(head) + countLines(tail),
     headChars: head.length,
     headLines: countLines(head),

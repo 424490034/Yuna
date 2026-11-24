@@ -3,6 +3,9 @@
 // info 命中后同会话内同类调用免审批；会话结束记忆失效（纯内存，进程重启天然失效）
 // info 记忆键对 URL 类参数做内部路由归一（skill:/x 与 skill://x 同键）、
 // info 对搜索类工具提取搜索根键（递归搜索报表键，目录授权不误放行递归搜索）
+// info 常驻内存仅保存定长摘要，并按会话/键数上限淘汰最久未用项（有界）
+
+import { createHash } from 'node:crypto';
 
 import { normalizeApprovalTargetUrl } from './approvalTargets';
 import {
@@ -16,8 +19,50 @@ const PATTERN_VALUE_LIMIT = 120;
 // info 参数对数量上限（超出后截断，防多参工具记忆键无限增长）
 const PATTERN_PAIR_LIMIT = 8;
 
-// info 会话记忆表：conversationId → 记忆键集合（键 = toolName::参数模式）
+// info 单会话最多保留的记忆键摘要数（超出按最久未用淘汰，防长会话无限增长）
+export const MAX_SESSION_APPROVAL_KEYS = 256;
+
+// info 最多保留的会话数（超出按最早访问淘汰，防多会话内存泄漏）
+export const MAX_SESSION_APPROVAL_SESSIONS = 128;
+
+// info 会话记忆表：conversationId → 记忆键摘要集合（摘要 = sha256(toolName::参数模式)）
 const sessionApprovals = new Map<string, Set<string>>();
+
+// info 记忆键摘要长度（128 位十六进制前缀，稳定定长且碰撞概率可忽略）
+const APPROVAL_DIGEST_LENGTH = 32;
+
+/**
+ * 计算会话记忆键摘要：同工具同参数得到同一摘要，避免把完整参数模式常驻内存。
+ * @param memoryKey 原始记忆键（toolName::参数模式）
+ * @returns 定长摘要串
+ */
+export function digestApprovalMemoryKey(memoryKey: string): string {
+  return createHash('sha256').update(memoryKey).digest('hex').slice(0, APPROVAL_DIGEST_LENGTH);
+}
+
+/**
+ * 取会话记忆集合并刷新会话访问序（超出会话上限时淘汰最早访问会话）。
+ * @param conversationId 会话 id
+ * @returns 该会话的记忆键摘要集合
+ */
+function touchSession(conversationId: string): Set<string> {
+  const existing = sessionApprovals.get(conversationId);
+  if (existing) {
+    // info 命中已存在会话：先删后插，Map 插入序即 LRU 访问序
+    sessionApprovals.delete(conversationId);
+    sessionApprovals.set(conversationId, existing);
+    return existing;
+  }
+  if (sessionApprovals.size >= MAX_SESSION_APPROVAL_SESSIONS) {
+    const oldestSession = sessionApprovals.keys().next().value;
+    if (oldestSession !== undefined) {
+      sessionApprovals.delete(oldestSession);
+    }
+  }
+  const created = new Set<string>();
+  sessionApprovals.set(conversationId, created);
+  return created;
+}
 
 // info 需 URL 归一的路径类参数字段（与规则引擎/受限目录的路径字段名单同构）
 const URL_NORMALIZE_ARG_KEYS: ReadonlySet<string> = new Set([
@@ -165,12 +210,18 @@ export function markApprovalKeyForSession(conversationId: string, memoryKey: str
   if (!id || !memoryKey) {
     return;
   }
-  let keys = sessionApprovals.get(id);
-  if (!keys) {
-    keys = new Set<string>();
-    sessionApprovals.set(id, keys);
+  // info 仅存摘要，原始参数模式不常驻；单会话键数超限时淘汰最早写入键
+  const digest = digestApprovalMemoryKey(memoryKey);
+  const keys = touchSession(id);
+  if (keys.has(digest)) {
+    keys.delete(digest);
+  } else if (keys.size >= MAX_SESSION_APPROVAL_KEYS) {
+    const oldestKey = keys.keys().next().value;
+    if (oldestKey !== undefined) {
+      keys.delete(oldestKey);
+    }
   }
-  keys.add(memoryKey);
+  keys.add(digest);
 }
 
 // info 记录会话范围审批（工具名 + 入参便捷形态）
@@ -184,7 +235,23 @@ export function markApprovalForSession(
 
 // info 查询会话记忆键是否命中（命中后调用方免审批）
 export function hasSessionApprovalKey(conversationId: string, memoryKey: string): boolean {
-  return sessionApprovals.get(conversationId)?.has(memoryKey) ?? false;
+  const id = conversationId?.trim() ?? '';
+  if (!id || !memoryKey) {
+    return false;
+  }
+  const keys = sessionApprovals.get(id);
+  if (!keys) {
+    return false;
+  }
+  const digest = digestApprovalMemoryKey(memoryKey);
+  if (!keys.has(digest)) {
+    return false;
+  }
+  // info 命中即刷新会话与键的访问序，淘汰时优先清理最久未用项
+  touchSession(id);
+  keys.delete(digest);
+  keys.add(digest);
+  return true;
 }
 
 // info 查询会话范围审批是否命中（工具名 + 入参便捷形态）

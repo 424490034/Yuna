@@ -4,9 +4,10 @@
  * 结构化形态的正文由 toolResultRetentionCore 单独生成，本模块只负责文本预览口径。
  */
 
-import { buildMiddleTruncateMeta, countLines, formatTruncateNotice } from './toolOutputMetaCore';
+import { buildMiddleTruncateMeta, formatTruncateNotice } from './toolOutputMetaCore';
 import { formatLocalRefNotice } from './localScratchCore';
 import type { ToolResultShapeKind } from './toolResultShapeCore';
+import { sliceMiddlePreviewSinglePass } from './toolResultTruncationCore';
 
 /** 落盘预览头段字符预算 */
 export const PERSIST_HEAD_CHARS = 20_000;
@@ -64,16 +65,32 @@ export function buildMiddlePreview(content: string): { preview: string; notice: 
     // info 预算内也收口超长单行：避免一行独占输出（完整原文由落盘路径保留）
     return { preview: capLongLines(content), notice: '' };
   }
-  const totalLines = countLines(content);
-  const head = takeHeadPreview(content);
-  const tail = takeTailPreview(content, totalLines);
+  // info 单遍核心：一次扫描原文得到头尾片段与总行数，避免对同一原文重复扫描
+  const parts = sliceMiddlePreviewSinglePass({
+    text: content,
+    headChars: PERSIST_HEAD_CHARS,
+    tailChars: PERSIST_TAIL_CHARS,
+  });
+  if (!parts) {
+    return { preview: capLongLines(content), notice: '' };
+  }
+  const totalLines = parts.meta.originalLines;
+  const head = takeHeadPreview(parts.head);
+  const tail = takeTailPreview(parts.tail, totalLines);
   if (head.length + tail.length >= content.length) {
     return { preview: content, notice: '' };
   }
   const omittedChars = Math.max(0, content.length - head.length - tail.length);
-  const omittedLines = Math.max(0, totalLines - countLines(head) - countLines(tail));
+  // info 元数据复用单遍行数，省略行数取元数据口径（头尾仅在有界片段内统计）
+  const meta = buildMiddleTruncateMeta({
+    original: content,
+    head,
+    tail,
+    originalLines: totalLines,
+  });
+  const omittedLines = Math.max(0, totalLines - meta.keptLines);
   const marker = `\n\n[... ${omittedLines} lines (${omittedChars} chars) omitted ...]\n\n`;
-  const notice = formatTruncateNotice(buildMiddleTruncateMeta({ original: content, head, tail }));
+  const notice = formatTruncateNotice(meta);
   return { preview: `${head}${marker}${tail}\n${notice}`, notice };
 }
 

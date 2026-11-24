@@ -6,6 +6,7 @@ import type { AiRuntimeProviderCompatContext } from '../compat/providerCompatTyp
 import type { ToolPolicySnapshot } from './tools/ToolPolicySnapshot';
 import { hasSessionApproval } from './tools/approvalSessionMemory';
 import { getRequestContext } from './requestContext';
+import { raceToolExecuteWithTimeout } from './toolExecuteTimeoutCore';
 
 // info 工具注册表，存储已注册的 AnyAgentTool 实例
 const toolRegistry = new Map<string, AnyAgentTool>();
@@ -28,9 +29,6 @@ export function getGlobalPolicySnapshot(): ToolPolicySnapshot | null {
 // info 防止审批后恢复的下一轮模型重新调用同工具时再次卡审批
 // info forceApproval 工具（如 askUserQuestion）不走此缓存，每次都询问
 const approvedToolsByConversation = new Map<string, Set<string>>();
-
-// info 工具执行超时（60 秒），防止工具无限挂起
-const TOOL_EXECUTION_TIMEOUT_MS = 60_000;
 
 // info 标记工具在指定会话内已获审批 — IPC 审批响应路径调用
 // info 标记后，同会话内的非 forceApproval 工具后续 needsApproval 直接返回 false（自动执行）
@@ -274,59 +272,36 @@ function convertToAiTool(
       const requestContext = getRequestContext();
       const sdkToolCallId = sdkOptions?.toolCallId ?? '';
       const sdkAbortSignal = sdkOptions?.abortSignal;
-      // info 构造执行 Promise（优先 executeWithContext，回退 execute）
-      const executePromise = toolDef.executeWithContext
-        ? toolDef.executeWithContext(input, {
-            toolCallId: sdkToolCallId,
-            signal: sdkAbortSignal,
-            runId: '',
-            sessionKey: '',
-            timestamp: Date.now(),
-            metadata: requestContext ? { requestContext } : undefined,
-          })
-        : toolDef.execute(input);
-
-      // info 工具执行超时保护：默认 60s，防止工具无限挂起
-      // info B-P2-5: 将 timer 句柄移出 Promise 构造，race 结束后显式 clearTimeout，
-      // info 避免高频工具调用累积大量到期后才触发的残留定时器
-      const timeoutMs = TOOL_EXECUTION_TIMEOUT_MS;
-      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutTimer = setTimeout(() => {
-          reject(
-            new Error(`工具 "${toolDef.name}" 执行超时 (${timeoutMs / 1000}s)`),
-          );
-        }, timeoutMs);
-        // info N10: unref 防止定时器阻止进程退出
-        (timeoutTimer as { unref?: () => void }).unref?.();
+      // info 统一超时竞速：工具自定义 timeout 优先，其次环境变量/默认 60s；
+      // info 超时与外部取消都经内部信号下发 abort，并在结算后清理定时器与监听
+      const outcome = await raceToolExecuteWithTimeout({
+        // info 工具显式 timeout 视为可配覆盖值（未设置时走统一配置）
+        ...(typeof toolDef.timeout === 'number' ? { timeoutMs: toolDef.timeout } : {}),
+        ...(sdkAbortSignal ? { signal: sdkAbortSignal } : {}),
+        execute: (signal) =>
+          toolDef.executeWithContext
+            ? toolDef.executeWithContext(input, {
+                toolCallId: sdkToolCallId,
+                signal,
+                runId: '',
+                sessionKey: '',
+                timestamp: Date.now(),
+                metadata: requestContext ? { requestContext } : undefined,
+              })
+            : toolDef.execute(input),
       });
-
-      // info 若 SDK 提供了 abortSignal，将其作为第三个 racer — 用户取消时立即中断工具
-      const racers: Promise<unknown>[] = [executePromise, timeoutPromise];
-      if (sdkAbortSignal) {
-        racers.push(
-          new Promise<never>((_, reject) => {
-            if (sdkAbortSignal.aborted) {
-              reject(new Error(`工具 "${toolDef.name}" 被用户取消`));
-              return;
-            }
-            sdkAbortSignal.addEventListener(
-              'abort',
-              () => reject(new Error(`工具 "${toolDef.name}" 被用户取消`)),
-              { once: true },
-            );
-          }),
+      if (outcome.kind === 'completed') {
+        return outcome.value;
+      }
+      if (outcome.kind === 'timeout') {
+        throw new Error(
+          `工具 "${toolDef.name}" 执行超时 (${outcome.timeoutMs / 1000}s)`,
         );
       }
-
-      try {
-        return (await Promise.race(racers)) as unknown;
-      } finally {
-        // info B-P2-5: 无论谁胜出都清理超时定时器（超时胜出时清空已触发的 timer 为 no-op）
-        if (timeoutTimer) {
-          clearTimeout(timeoutTimer);
-        }
+      if (outcome.kind === 'cancelled') {
+        throw new Error(`工具 "${toolDef.name}" 被用户取消`);
       }
+      throw outcome.error;
     },
   });
 }
