@@ -7,6 +7,8 @@
 
 import { getWorkspaceFileIndex } from '../../../aiRuntime/ide/chat/workspaceFileIndexSingleton';
 import { IGNORED_DIR_NAMES } from './workspaceGuardCore';
+import type { PreparedQuery } from './fuzzyFileSearchCore';
+import { createWorkspaceSearchIndex, type WorkspaceSearchIndex } from './workspaceSearchIndexCore';
 
 /** 快速打开文件清单拉取上限（宽松上限：内存评分 5 万条路径可在数十 ms 内完成） */
 export const WORKSPACE_SEARCH_MAX_FILES = 50000;
@@ -61,4 +63,64 @@ export function listWorkspaceIndexFiles(rootAbs: string): Promise<string[]> {
 /** 工作区索引状态（ready=已构建完成；building=构建中） */
 export function getWorkspaceIndexStatus(rootAbs: string): 'ready' | 'building' {
 	return getWorkspaceFileIndex().status(rootAbs);
+}
+
+/** 倒排候选索引每根缓存上限（LRU 淘汰，约束多根场景内存） */
+const MAX_CACHED_SEARCH_INDEX_ROOTS = 8;
+
+/** 根键 → 倒排候选索引（按最近使用排序，越靠后越新） */
+const searchIndexCache = new Map<string, WorkspaceSearchIndex>();
+
+/** 取根对应的倒排索引并刷新 LRU 位置 */
+function acquireSearchIndex(rootAbs: string): WorkspaceSearchIndex {
+	const key = normalizeWorkspaceRootKey(rootAbs);
+	const existing = searchIndexCache.get(key);
+	if (existing) {
+		searchIndexCache.delete(key);
+		searchIndexCache.set(key, existing);
+		return existing;
+	}
+	const created = createWorkspaceSearchIndex();
+	searchIndexCache.set(key, created);
+	while (searchIndexCache.size > MAX_CACHED_SEARCH_INDEX_ROOTS) {
+		const oldest = searchIndexCache.keys().next().value;
+		if (oldest === undefined) {
+			break;
+		}
+		searchIndexCache.delete(oldest);
+	}
+	return created;
+}
+
+/**
+ * 文件名/路径搜索候选收窄：与最新索引清单增量同步后返回候选路径（保持清单原顺序）。
+ * 返回 null 表示索引不可用/查询无法收窄，调用方回退全量扫描。
+ */
+export function narrowWorkspaceFileSearchCandidates(
+	rootAbs: string,
+	files: readonly string[],
+	query: PreparedQuery,
+): string[] | null {
+	try {
+		const index = acquireSearchIndex(rootAbs);
+		index.sync(files);
+		const candidates = index.narrow(query);
+		if (candidates === null) {
+			return null;
+		}
+		// 以集合回填清单顺序，保证候选集相对顺序与全量扫描一致（排序/截断语义不变）
+		const candidateSet = new Set(candidates);
+		return files.filter((file) => candidateSet.has(file));
+	} catch {
+		return null;
+	}
+}
+
+/** 失效倒排候选索引（删除单根或清空全部；写/删文件后可选调用，搜索时亦会自行差量同步） */
+export function invalidateWorkspaceFileSearchIndex(rootAbs?: string): void {
+	if (rootAbs === undefined) {
+		searchIndexCache.clear();
+		return;
+	}
+	searchIndexCache.delete(normalizeWorkspaceRootKey(rootAbs));
 }
