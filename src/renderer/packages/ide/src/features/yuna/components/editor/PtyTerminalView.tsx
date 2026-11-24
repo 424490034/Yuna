@@ -8,6 +8,7 @@ import { usePtyTerminalEnvironment } from './hooks/usePtyTerminalEnvironment';
 import { usePtyTerminalPasteConfirm } from './hooks/usePtyTerminalPasteConfirm';
 import { usePtyTerminalContextMenu } from './hooks/usePtyTerminalContextMenu';
 import { usePtyTerminalEngine } from './hooks/usePtyTerminalEngine';
+import { usePtyTerminalImageAddon } from './hooks/usePtyTerminalImageAddon';
 import { usePtyTerminalSearch } from './hooks/usePtyTerminalSearch';
 
 export type PtyTerminalViewProps = {
@@ -67,6 +68,8 @@ export function PtyTerminalView({ sessionId, active, compactChrome, onSessionExi
 		// 订阅/回放失败：错误落 UI（历史为静默黑屏，生产不可诊断）
 		onSubscribeError: setSessionError,
 	});
+	// 图片附件 addon：带存储上限，随终端实例销毁释放
+	usePtyTerminalImageAddon({ termRef, sessionId });
 	// 搜索：搜索栏状态 / 焦点 / 上下匹配
 	const { searchUi, setSearchUi, findInputRef, closeFind, onFindNext, onFindPrevious } = usePtyTerminalSearch({
 		termRef,
