@@ -5,22 +5,29 @@
 
 import type { CollectedEntry } from './workspaceWalkCore';
 import { samplePerfSync } from '../../perf/perfSampling';
+import { buildIndexPerfDimensions } from '../../perf/perfDimensions';
 
 /**
  * 投影为文件相对路径列表（仅文件、保序遍历顺序）。
  * @param entries 遍历条目
  */
 export function projectFilePaths(entries: readonly CollectedEntry[]): string[] {
+  // info 按条目数量分桶根规模，索引样本同时落总览与维度窗口
+  const dimensions = buildIndexPerfDimensions(entries.length);
   // info 索引查询结果投影计时写入 index 指标，供看门狗 P95 阈值匹配
-  return samplePerfSync('index', () => {
-    const out: string[] = [];
-    for (const entry of entries) {
-      if (entry.type === 'file') {
-        out.push(entry.rel);
+  return samplePerfSync(
+    'index',
+    () => {
+      const out: string[] = [];
+      for (const entry of entries) {
+        if (entry.type === 'file') {
+          out.push(entry.rel);
+        }
       }
-    }
-    return out;
-  });
+      return out;
+    },
+    dimensions,
+  );
 }
 
 /**
@@ -30,14 +37,20 @@ export function projectFilePaths(entries: readonly CollectedEntry[]): string[] {
 export function projectFileEntriesWithMtime(
   entries: readonly CollectedEntry[],
 ): Array<{ rel: string; mtimeMs: number }> {
+  // info 按条目数量分桶根规模，索引样本同时落总览与维度窗口
+  const dimensions = buildIndexPerfDimensions(entries.length);
   // info 索引查询结果投影计时写入 index 指标，供看门狗 P95 阈值匹配
-  return samplePerfSync('index', () => {
-    const out: Array<{ rel: string; mtimeMs: number }> = [];
-    for (const entry of entries) {
-      if (entry.type === 'file') {
-        out.push({ rel: entry.rel, mtimeMs: entry.mtimeMs ?? 0 });
+  return samplePerfSync(
+    'index',
+    () => {
+      const out: Array<{ rel: string; mtimeMs: number }> = [];
+      for (const entry of entries) {
+        if (entry.type === 'file') {
+          out.push({ rel: entry.rel, mtimeMs: entry.mtimeMs ?? 0 });
+        }
       }
-    }
-    return out;
-  });
+      return out;
+    },
+    dimensions,
+  );
 }

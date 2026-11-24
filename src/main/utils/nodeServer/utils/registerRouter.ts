@@ -22,6 +22,7 @@ import {
 } from '../../ai/errors';
 import { errorLogger } from '../../logger';
 import { samplePerfAsync } from '../../aiRuntime/perf/perfSampling';
+import { buildRpcPerfDimensions } from '../../aiRuntime/perf/perfDimensions';
 import { StoreApi } from 'src/main/preload';
 
 type ErrorResponseBody = {
@@ -194,6 +195,8 @@ const registerFunc = async (
   const { router } = datas;
 
   const requestType = type.toLowerCase();
+  // info 路由注册期即固定有界维度，避免逐请求重复归一化
+  const perfDimensions = buildRpcPerfDimensions(NodeIPCServerUrl[key]);
 
   router?.[requestType as 'post' | 'get']?.(
     NodeIPCServerUrl[key],
@@ -212,15 +215,18 @@ const registerFunc = async (
       try {
         const logic = LogicStrategyPattern[NodeIPCServerUrl[key]];
         // info 统一分发点按请求计时写入 rpc 指标；处理失败不写样本，避免污染 P95
-        const data = await samplePerfAsync('rpc', async () =>
-          typeof logic === 'function'
-            ? logic({
-                ...datas,
-                source: SourceEnum.Request,
-                requestBody: req,
-                responseBody: res,
-              })
-            : undefined,
+        const data = await samplePerfAsync(
+          'rpc',
+          async () =>
+            typeof logic === 'function'
+              ? logic({
+                  ...datas,
+                  source: SourceEnum.Request,
+                  requestBody: req,
+                  responseBody: res,
+                })
+              : undefined,
+          perfDimensions,
         );
 
         if (!res.headersSent) {

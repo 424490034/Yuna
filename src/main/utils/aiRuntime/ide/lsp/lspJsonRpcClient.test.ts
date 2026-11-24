@@ -198,6 +198,9 @@ describe('LspJsonRpcClient 性能采样', () => {
 			const before = getPerfWatchdog().getSampleCount('lsp');
 			await client.request(HoverRequest.type, POSITION_PARAMS);
 			expect(getPerfWatchdog().getSampleCount('lsp')).toBe(before + 1);
+			expect(
+				getPerfWatchdog().getDimensionSampleCount('lsp|server=other|operation=hover|rootScale=small')
+			).toBe(1);
 		} finally {
 			await client.stop();
 		}

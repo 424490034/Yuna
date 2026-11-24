@@ -8,7 +8,12 @@ import { LogicStrategyPattern } from '../router';
 import { getPerfWatchdog, resetPerfWatchdog } from '../../aiRuntime/perf/perfWatchdogRuntime';
 
 jest.mock('../consts/router', () => ({
-  NodeIPCServerUrl: { PerfProbe: '/__perf_probe' },
+  NodeIPCServerUrl: {
+    PerfProbe: '/__perf_probe',
+    PerfDownload: '/common/files/download',
+    PerfGit: '/ide/git/rpc',
+    PerfStream: '/ai/discussion/events',
+  },
   RequestRequestEnum: { Get: 'get', Post: 'post' },
   SourceEnum: { Request: 'request' },
 }));
@@ -84,15 +89,20 @@ function createResponse(): FakeResponse {
   return res;
 }
 
-/** 注册并取出探针处理函数 */
-function registerProbe(): RouteHandler {
+/** 注册并取出指定路径处理函数 */
+function registerRoute(path: string): RouteHandler {
   const { router, handlers } = createRouterCapture();
   registerRouter(router);
-  const handler = handlers.get('/__perf_probe');
+  const handler = handlers.get(path);
   if (!handler) {
-    throw new Error('探针路由未注册');
+    throw new Error(`探针路由未注册：${path}`);
   }
   return handler;
+}
+
+/** 注册并取出默认探针处理函数 */
+function registerProbe(): RouteHandler {
+  return registerRoute('/__perf_probe');
 }
 
 describe('registerRouter RPC 性能采样', () => {
@@ -133,5 +143,45 @@ describe('registerRouter RPC 性能采样', () => {
     } finally {
       consoleSpy.mockRestore();
     }
+  });
+
+  it('下载路由只写下载维度，不拉高 rpc 总览', async () => {
+    LogicStrategyPattern['/common/files/download'] = jest.fn(async () => ({ ok: true }));
+    const handler = registerRoute('/common/files/download');
+    const res = createResponse();
+
+    await handler({ header: () => undefined }, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(getPerfWatchdog().getSampleCount('rpc')).toBe(0);
+    expect(
+      getPerfWatchdog().getDimensionSampleCount('rpc|routeGroup=common|ioClass=download|stream=0'),
+    ).toBe(1);
+  });
+
+  it('批量 Git 路由只写 Git 维度，不拉高 rpc 总览', async () => {
+    LogicStrategyPattern['/ide/git/rpc'] = jest.fn(async () => ({ ok: true }));
+    const handler = registerRoute('/ide/git/rpc');
+    const res = createResponse();
+
+    await handler({ header: () => undefined }, res);
+
+    expect(getPerfWatchdog().getSampleCount('rpc')).toBe(0);
+    expect(getPerfWatchdog().getDimensionSampleCount('rpc|routeGroup=ide|ioClass=git|stream=0')).toBe(
+      1,
+    );
+  });
+
+  it('流式路由计入总览并标记流式维度', async () => {
+    LogicStrategyPattern['/ai/discussion/events'] = jest.fn(async () => ({ ok: true }));
+    const handler = registerRoute('/ai/discussion/events');
+    const res = createResponse();
+
+    await handler({ header: () => undefined }, res);
+
+    expect(getPerfWatchdog().getSampleCount('rpc')).toBe(1);
+    expect(
+      getPerfWatchdog().getDimensionSampleCount('rpc|routeGroup=ai|ioClass=normal|stream=1'),
+    ).toBe(1);
   });
 });

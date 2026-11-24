@@ -8,6 +8,7 @@
  */
 
 import { aiLogger } from '../../logger';
+import type { PerfSampleDimensions } from './perfDimensions';
 import {
   PerfWatchdog,
   type PerfAlert,
@@ -55,12 +56,13 @@ export function resetPerfWatchdog(): void {
   startupRecorded = false;
 }
 
-/** 记录一条指标样本 */
+/** 记录一条指标样本（可选维度） */
 export function recordPerfSample(
   metric: PerfMetricName,
   value: number,
+  dimensions?: PerfSampleDimensions,
 ): PerfThresholdEvaluation {
-  return getPerfWatchdog().record(metric, value);
+  return getPerfWatchdog().record(metric, value, dimensions);
 }
 
 /** 记录启动耗时（进程内只记录首次） */

@@ -9,6 +9,11 @@
  */
 
 import { PerfPercentileWindow, type PerfPercentileSnapshot } from './perfPercentileWindow';
+import {
+  formatDimensionKey,
+  isOverviewExcluded,
+  type PerfSampleDimensions,
+} from './perfDimensions';
 
 /** 指标清单 */
 export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles'] as const;
@@ -51,6 +56,24 @@ export const DEFAULT_PERF_COOLDOWN_MS = 5 * 60 * 1000;
 /** 默认运行时采样间隔（30 秒） */
 export const DEFAULT_PERF_SAMPLE_INTERVAL_MS = 30 * 1000;
 
+/** 默认维度窗口上限（维度标签已归一化，仍设上限兜底防高基数） */
+export const DEFAULT_MAX_PERF_DIMENSION_WINDOWS = 256;
+
+/** 下载维度默认预算放大上限（毫秒） */
+export const DEFAULT_DOWNLOAD_DIMENSION_LIMIT_MS = 60 * 1000;
+
+/** 批量 Git 维度默认预算放大上限（毫秒） */
+export const DEFAULT_GIT_DIMENSION_LIMIT_MS = 10 * 1000;
+
+/** 重操作 LSP 维度默认预算（毫秒） */
+export const DEFAULT_HEAVY_LSP_DIMENSION_LIMIT_MS = 3 * 1000;
+
+/** 大根索引维度默认预算（毫秒） */
+export const DEFAULT_LARGE_INDEX_DIMENSION_LIMIT_MS = 6 * 1000;
+
+/** 中根索引维度默认预算（毫秒） */
+export const DEFAULT_MEDIUM_INDEX_DIMENSION_LIMIT_MS = 3 * 1000;
+
 /** 默认阈值表 */
 export const DEFAULT_PERF_THRESHOLDS: PerfThresholdTable = {
   startup: { limit: 2_500, mode: 'p95', severity: 'warn', unit: 'ms', minSamples: 1 },
@@ -65,6 +88,8 @@ export const DEFAULT_PERF_THRESHOLDS: PerfThresholdTable = {
 export interface PerfThresholdEvaluation {
   /** 指标名 */
   metric: PerfMetricName;
+  /** 维度键（总览判定为空） */
+  dimension?: string;
   /** 判定方式 */
   mode: PerfThresholdMode;
   /** 分位快照 */
@@ -91,6 +116,8 @@ export interface PerfThresholdEvaluation {
 export interface PerfAlert {
   /** 指标名 */
   metric: PerfMetricName;
+  /** 维度键（总览告警为空） */
+  dimension?: string;
   /** 判定方式 */
   mode: PerfThresholdMode;
   /** 告警级别 */
@@ -131,14 +158,24 @@ export interface PerfMetricSnapshot extends PerfPercentileSnapshot {
   minSamples: number;
 }
 
+/** 单维度快照 */
+export interface PerfDimensionSnapshot extends PerfMetricSnapshot {
+  /** 维度键 */
+  dimension: string;
+  /** 维度标签 */
+  labels: PerfSampleDimensions;
+}
+
 /** 看门狗快照 */
 export interface PerfWatchdogSnapshot {
   /** 采样时间戳 */
   capturedAt: number;
   /** 告警冷却时长 */
   cooldownMs: number;
-  /** 各指标快照 */
+  /** 各指标总览快照 */
   metrics: Record<PerfMetricName, PerfMetricSnapshot>;
+  /** 各维度快照（键为有界维度键） */
+  dimensions: Record<string, PerfDimensionSnapshot>;
 }
 
 /** 运行时资源采样结果 */
@@ -173,6 +210,10 @@ export interface PerfAlertLogger {
 export interface PerfWatchdogOptions {
   /** 阈值覆盖 */
   thresholds?: PerfThresholdOverrides;
+  /** 维度阈值覆盖（键为有界维度键） */
+  dimensionThresholds?: Record<string, Partial<PerfMetricThreshold>>;
+  /** 维度窗口上限（默认 128） */
+  maxDimensionWindows?: number;
   /** 分位窗口容量 */
   windowCapacity?: number;
   /** 告警冷却时长 */
@@ -189,6 +230,54 @@ export interface PerfWatchdogOptions {
   onAlert?: (alert: PerfAlert) => void;
   /** 告警日志 */
   logger?: PerfAlertLogger;
+}
+
+/** 维度窗口条目 */
+interface PerfDimensionWindowEntry {
+  /** 维度键 */
+  key: string;
+  /** 指标名 */
+  metric: PerfMetricName;
+  /** 维度标签 */
+  labels: PerfSampleDimensions;
+  /** 有界分位窗口 */
+  window: PerfPercentileWindow;
+}
+
+/** LSP 重操作集合（默认放宽阈值，避免长尾误报） */
+const HEAVY_LSP_OPERATIONS = new Set(['references', 'workspace-symbol', 'code-action', 'rename']);
+
+/**
+ * 按维度对基础阈值做默认放大，仅抬升噪声维度上限，不改变总览阈值。
+ * @param base 基础阈值
+ * @param metric 指标名
+ * @param labels 维度标签
+ */
+function tuneDimensionThreshold(
+  base: PerfMetricThreshold,
+  metric: PerfMetricName,
+  labels: PerfSampleDimensions,
+): PerfMetricThreshold {
+  if (metric === 'rpc' && labels.ioClass === 'download') {
+    return { ...base, limit: Math.max(base.limit, DEFAULT_DOWNLOAD_DIMENSION_LIMIT_MS) };
+  }
+  if (metric === 'rpc' && labels.ioClass === 'git') {
+    return { ...base, limit: Math.max(base.limit, DEFAULT_GIT_DIMENSION_LIMIT_MS) };
+  }
+  if (
+    metric === 'lsp' &&
+    labels.operation !== undefined &&
+    HEAVY_LSP_OPERATIONS.has(labels.operation)
+  ) {
+    return { ...base, limit: Math.max(base.limit, DEFAULT_HEAVY_LSP_DIMENSION_LIMIT_MS) };
+  }
+  if (metric === 'index' && labels.rootScale === 'large') {
+    return { ...base, limit: Math.max(base.limit, DEFAULT_LARGE_INDEX_DIMENSION_LIMIT_MS) };
+  }
+  if (metric === 'index' && labels.rootScale === 'medium') {
+    return { ...base, limit: Math.max(base.limit, DEFAULT_MEDIUM_INDEX_DIMENSION_LIMIT_MS) };
+  }
+  return base;
 }
 
 /** 合并阈值表 */
@@ -227,8 +316,16 @@ function formatValue(value: number): string {
 export class PerfWatchdog {
   /** 各指标有界窗口 */
   private readonly windows = new Map<PerfMetricName, PerfPercentileWindow>();
+  /** 各维度有界窗口（键为归一化维度键） */
+  private readonly dimensionWindows = new Map<string, PerfDimensionWindowEntry>();
   /** 阈值表 */
   private readonly thresholds: PerfThresholdTable;
+  /** 维度阈值覆盖 */
+  private readonly dimensionThresholds: Record<string, Partial<PerfMetricThreshold>>;
+  /** 维度窗口上限 */
+  private readonly maxDimensionWindows: number;
+  /** 维度窗口容量 */
+  private readonly windowCapacity?: number;
   /** 告警冷却时长 */
   private readonly cooldownMs: number;
   /** 运行时采样间隔 */
@@ -252,15 +349,20 @@ export class PerfWatchdog {
 
   constructor(options: PerfWatchdogOptions = {}) {
     this.thresholds = mergeThresholds(options.thresholds);
+    this.dimensionThresholds = options.dimensionThresholds ?? {};
+    this.maxDimensionWindows = Math.max(
+      0,
+      Math.floor(options.maxDimensionWindows ?? DEFAULT_MAX_PERF_DIMENSION_WINDOWS),
+    );
+    this.windowCapacity = options.windowCapacity ?? undefined;
     this.cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_PERF_COOLDOWN_MS);
     this.sampleIntervalMs = Math.max(1, options.sampleIntervalMs ?? DEFAULT_PERF_SAMPLE_INTERVAL_MS);
     this.now = options.now ?? Date.now;
     this.timers = options.timers ?? DEFAULT_TIMER_HOST;
     this.runtimeSampler = options.sampleRuntime ?? readProcessRuntimeSample;
     this.logger = options.logger;
-    const capacity = options.windowCapacity ?? undefined;
     for (const metric of PERF_METRIC_NAMES) {
-      this.windows.set(metric, new PerfPercentileWindow(capacity));
+      this.windows.set(metric, new PerfPercentileWindow(this.windowCapacity));
     }
     if (options.onAlert) {
       this.listeners.add(options.onAlert);
@@ -269,19 +371,38 @@ export class PerfWatchdog {
 
   /**
    * 记录一条指标样本；非有限值或负值被忽略。
+   * 传入维度时同时写入有界维度窗口；下载与批量 Git 只落维度窗口，保留普通交互总览。
    * @param metric 指标名
    * @param value 样本值
+   * @param dimensions 维度标签（可选，内部归一化）
    */
-  record(metric: PerfMetricName, value: number): PerfThresholdEvaluation {
+  record(
+    metric: PerfMetricName,
+    value: number,
+    dimensions?: PerfSampleDimensions,
+  ): PerfThresholdEvaluation {
+    const dimensionKey = dimensions ? formatDimensionKey(metric, dimensions) : null;
+    const skipOverview = dimensions !== undefined && isOverviewExcluded(metric, dimensions);
     const window = this.windows.get(metric);
-    if (window?.record(value)) {
-      const evaluation = this.evaluate(metric);
-      if (evaluation.exceeded) {
-        this.emitAlert(evaluation);
+    let overall: PerfThresholdEvaluation;
+    if (!skipOverview && window?.record(value)) {
+      overall = this.evaluate(metric);
+      if (overall.exceeded) {
+        this.emitAlert(overall);
       }
-      return evaluation;
+    } else {
+      overall = this.evaluate(metric);
     }
-    return this.evaluate(metric);
+    if (dimensionKey && dimensions) {
+      const entry = this.ensureDimensionWindow(metric, dimensionKey, dimensions);
+      if (entry?.window.record(value)) {
+        const evaluation = this.evaluateDimensionEntry(entry);
+        if (evaluation.exceeded) {
+          this.emitAlert(evaluation);
+        }
+      }
+    }
+    return overall;
   }
 
   /**
@@ -289,30 +410,39 @@ export class PerfWatchdog {
    * @param metric 指标名
    */
   evaluate(metric: PerfMetricName): PerfThresholdEvaluation {
-    const window = this.windows.get(metric);
-    const threshold = this.thresholds[metric];
-    const snapshot = window?.snapshot() ?? { count: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 };
-    const latest = window?.latest() ?? 0;
-    const observed = threshold.mode === 'p95' ? snapshot.p95 : latest;
-    const minSamples = Math.max(1, threshold.minSamples ?? 1);
-    return {
+    return this.buildEvaluation(
       metric,
-      mode: threshold.mode,
-      window: snapshot,
-      latest,
-      observed,
-      p95: snapshot.p95,
-      limit: threshold.limit,
-      unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
-      severity: threshold.severity ?? 'warn',
-      sampleCount: snapshot.count,
-      exceeded: snapshot.count >= minSamples && observed > threshold.limit,
-    };
+      this.windows.get(metric),
+      this.thresholds[metric],
+      undefined,
+    );
+  }
+
+  /**
+   * 判定指定维度当前是否超阈值。
+   * @param dimensionKey 有界维度键
+   */
+  evaluateDimension(dimensionKey: string): PerfThresholdEvaluation | null {
+    const entry = this.dimensionWindows.get(dimensionKey);
+    if (!entry) {
+      return null;
+    }
+    return this.evaluateDimensionEntry(entry);
   }
 
   /** 读取指标当前样本数 */
   getSampleCount(metric: PerfMetricName): number {
     return this.windows.get(metric)?.size ?? 0;
+  }
+
+  /** 读取维度当前样本数 */
+  getDimensionSampleCount(dimensionKey: string): number {
+    return this.dimensionWindows.get(dimensionKey)?.window.size ?? 0;
+  }
+
+  /** 读取维度窗口数（用于校验有界性） */
+  getDimensionWindowCount(): number {
+    return this.dimensionWindows.size;
   }
 
   /** 读取指标最新样本值 */
@@ -380,10 +510,27 @@ export class PerfWatchdog {
         minSamples: Math.max(1, threshold.minSamples ?? 1),
       };
     }
+    const dimensions: Record<string, PerfDimensionSnapshot> = {};
+    for (const entry of this.dimensionWindows.values()) {
+      const snapshot = entry.window.snapshot();
+      const threshold = this.resolveDimensionThreshold(entry);
+      dimensions[entry.key] = {
+        ...snapshot,
+        dimension: entry.key,
+        labels: { ...entry.labels },
+        metric: entry.metric,
+        latest: entry.window.latest(),
+        mode: threshold.mode,
+        limit: threshold.limit,
+        unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
+        minSamples: Math.max(1, threshold.minSamples ?? 1),
+      };
+    }
     return {
       capturedAt: this.now(),
       cooldownMs: this.cooldownMs,
       metrics: metrics as Record<PerfMetricName, PerfMetricSnapshot>,
+      dimensions,
     };
   }
 
@@ -392,8 +539,76 @@ export class PerfWatchdog {
     for (const window of this.windows.values()) {
       window.clear();
     }
+    this.dimensionWindows.clear();
     this.lastAlertAt.clear();
     this.suppressedCounts.clear();
+  }
+
+  /** 构造阈值判定结果 */
+  private buildEvaluation(
+    metric: PerfMetricName,
+    window: PerfPercentileWindow | undefined,
+    threshold: PerfMetricThreshold,
+    dimensionKey: string | undefined,
+  ): PerfThresholdEvaluation {
+    const snapshot = window?.snapshot() ?? { count: 0, min: 0, max: 0, p50: 0, p95: 0, p99: 0 };
+    const latest = window?.latest() ?? 0;
+    const observed = threshold.mode === 'p95' ? snapshot.p95 : latest;
+    const minSamples = Math.max(1, threshold.minSamples ?? 1);
+    return {
+      metric,
+      ...(dimensionKey ? { dimension: dimensionKey } : {}),
+      mode: threshold.mode,
+      window: snapshot,
+      latest,
+      observed,
+      p95: snapshot.p95,
+      limit: threshold.limit,
+      unit: threshold.unit ?? (threshold.mode === 'p95' ? 'ms' : 'count'),
+      severity: threshold.severity ?? 'warn',
+      sampleCount: snapshot.count,
+      exceeded: snapshot.count >= minSamples && observed > threshold.limit,
+    };
+  }
+
+  /** 判定维度窗口条目是否超阈值 */
+  private evaluateDimensionEntry(entry: PerfDimensionWindowEntry): PerfThresholdEvaluation {
+    return this.buildEvaluation(
+      entry.metric,
+      entry.window,
+      this.resolveDimensionThreshold(entry),
+      entry.key,
+    );
+  }
+
+  /** 解析维度阈值：基础阈值 → 默认维度调优 → 显式维度覆盖 */
+  private resolveDimensionThreshold(entry: PerfDimensionWindowEntry): PerfMetricThreshold {
+    const tuned = tuneDimensionThreshold(this.thresholds[entry.metric], entry.metric, entry.labels);
+    const override = this.dimensionThresholds[entry.key];
+    return override ? { ...tuned, ...override } : tuned;
+  }
+
+  /** 获取或创建维度窗口；超过上限时只保留总览，避免高基数 */
+  private ensureDimensionWindow(
+    metric: PerfMetricName,
+    key: string,
+    labels: PerfSampleDimensions,
+  ): PerfDimensionWindowEntry | null {
+    const existing = this.dimensionWindows.get(key);
+    if (existing) {
+      return existing;
+    }
+    if (this.dimensionWindows.size >= this.maxDimensionWindows) {
+      return null;
+    }
+    const entry: PerfDimensionWindowEntry = {
+      key,
+      metric,
+      labels: { ...labels },
+      window: new PerfPercentileWindow(this.windowCapacity),
+    };
+    this.dimensionWindows.set(key, entry);
+    return entry;
   }
 
   /** 采样失败时不打断主线程 */
@@ -407,7 +622,7 @@ export class PerfWatchdog {
 
   /** 按冷却策略发出结构化告警 */
   private emitAlert(evaluation: PerfThresholdEvaluation): void {
-    const key = `${evaluation.metric}:${evaluation.mode}`;
+    const key = `${evaluation.dimension ?? evaluation.metric}:${evaluation.mode}`;
     const now = this.now();
     const lastAt = this.lastAlertAt.get(key);
     if (lastAt !== undefined && now - lastAt < this.cooldownMs) {
@@ -419,8 +634,10 @@ export class PerfWatchdog {
     this.lastAlertAt.set(key, now);
     const modeLabel = evaluation.mode === 'p95' ? 'P95' : '当前值';
     const suppressedLabel = suppressed > 0 ? `（冷却期内已抑制 ${suppressed} 次）` : '';
+    const dimensionLabel = evaluation.dimension ? ` ${evaluation.dimension}` : '';
     const alert: PerfAlert = {
       metric: evaluation.metric,
+      ...(evaluation.dimension ? { dimension: evaluation.dimension } : {}),
       mode: evaluation.mode,
       severity: evaluation.severity,
       value: evaluation.observed,
@@ -431,7 +648,7 @@ export class PerfWatchdog {
       sampleCount: evaluation.sampleCount,
       at: now,
       suppressed,
-      message: `[perf-watchdog] ${evaluation.metric} ${modeLabel}=${formatValue(
+      message: `[perf-watchdog] ${evaluation.metric}${dimensionLabel} ${modeLabel}=${formatValue(
         evaluation.observed,
       )}${evaluation.unit === 'ms' ? 'ms' : ''} 超阈值 ${formatValue(evaluation.limit)}${
         evaluation.unit === 'ms' ? 'ms' : ''
