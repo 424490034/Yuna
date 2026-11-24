@@ -38,6 +38,16 @@ export interface BuiltinLazyEnsureResult extends McpBuiltinLazyStateInfo {
   state: McpBuiltinLazyState;
 }
 
+// info 有界等待结果（不抛错，超时显式返回，调用方据 state 决策）
+export interface BuiltinLazyWaitResult {
+  // info 等待结果：ready 已就绪；failed 连接失败；timeout 窗口内未就绪
+  state: 'ready' | 'failed' | 'timeout';
+  // info 失败原因（failed 时有效）
+  error?: string;
+  // info 工具数量（ready 时有效）
+  toolCount?: number;
+}
+
 // info ensure 可选参数
 export interface BuiltinLazyEnsureOptions {
   // info 跳过失败冷却，强制重新连接
@@ -60,6 +70,12 @@ export interface BuiltinLazyCoordinator {
     key: string,
     options?: BuiltinLazyEnsureOptions,
   ) => Promise<BuiltinLazyEnsureResult>;
+  // info 在超时窗口内等待就绪（超时显式返回，底层连接继续供后续调用复用）
+  ensureWithin: (
+    key: string,
+    timeoutMs: number,
+    options?: BuiltinLazyEnsureOptions,
+  ) => Promise<BuiltinLazyWaitResult>;
   // info 读取单个 key 的状态
   getState: (key: string) => BuiltinLazyEnsureResult;
   // info 读取全部状态
@@ -131,33 +147,78 @@ export function createBuiltinLazyCoordinator(
     }
   };
 
-  return {
-    ensure: async (key, options = {}) => {
-      const current = readEntry(key);
-      if (current.state === 'ready') {
-        return toResult(current);
-      }
-      const pending = inflight.get(key);
-      if (pending) {
-        return pending;
-      }
-      // info 冷却期内跳过自动重试；force 允许人工/显式重试
-      if (
-        !options.force &&
-        current.state === 'failed' &&
-        typeof current.retryAt === 'number' &&
-        now() < current.retryAt
-      ) {
-        return toResult(current);
-      }
-      // info 先登记状态与在途 Promise，保证并发首用只发起一次连接
-      writeEntry(key, { state: 'connecting' });
-      const promise = run(key, { retry: current.state === 'failed' }).finally(() => {
-        inflight.delete(key);
+  // info 确保就绪（并发首用单飞、失败冷却、force 强制重试）
+  const ensure = async (
+    key: string,
+    options: BuiltinLazyEnsureOptions = {},
+  ): Promise<BuiltinLazyEnsureResult> => {
+    const current = readEntry(key);
+    if (current.state === 'ready') {
+      return toResult(current);
+    }
+    const pending = inflight.get(key);
+    if (pending) {
+      return pending;
+    }
+    // info 冷却期内跳过自动重试；force 允许人工/显式重试
+    if (
+      !options.force &&
+      current.state === 'failed' &&
+      typeof current.retryAt === 'number' &&
+      now() < current.retryAt
+    ) {
+      return toResult(current);
+    }
+    // info 先登记状态与在途 Promise，保证并发首用只发起一次连接
+    writeEntry(key, { state: 'connecting' });
+    const promise = run(key, { retry: current.state === 'failed' }).finally(() => {
+      inflight.delete(key);
+    });
+    inflight.set(key, promise);
+    return promise;
+  };
+
+  // info 把 ensure 结果转换为有界等待结果
+  const toWaitResult = (result: BuiltinLazyEnsureResult): BuiltinLazyWaitResult => {
+    if (result.state === 'ready') {
+      return {
+        state: 'ready',
+        ...(typeof result.toolCount === 'number' ? { toolCount: result.toolCount } : {}),
+      };
+    }
+    return { state: 'failed', error: result.error ?? '内置 server 未就绪' };
+  };
+
+  // info 在超时窗口内等待就绪：超时不取消底层连接，单飞保留给后续调用
+  const ensureWithin = async (
+    key: string,
+    timeoutMs: number,
+    options: BuiltinLazyEnsureOptions = {},
+  ): Promise<BuiltinLazyWaitResult> => {
+    const awaiting = ensure(key, options);
+    // info 非法或非正超时按 0 处理（已就绪立即返回，否则立即超时）
+    const boundedMs = Number.isFinite(timeoutMs) ? Math.max(0, Math.floor(timeoutMs)) : 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), boundedMs);
+        timer.unref?.();
       });
-      inflight.set(key, promise);
-      return promise;
-    },
+      const settled = await Promise.race([awaiting, timeout]);
+      if (settled !== null) {
+        return toWaitResult(settled);
+      }
+      // info 超时仅结束本次等待，底层连接继续（单飞），后续调用可复用
+      void awaiting.catch(() => undefined);
+      return { state: 'timeout' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  return {
+    ensure,
+    ensureWithin,
     getState: (key) => toResult(readEntry(key)),
     getAllStates: () => {
       const result: Record<string, BuiltinLazyEnsureResult> = {};

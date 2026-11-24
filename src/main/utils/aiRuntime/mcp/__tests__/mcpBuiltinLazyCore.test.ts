@@ -103,4 +103,53 @@ describe('BuiltinLazyCoordinator', () => {
     expect(coordinator.getState('builtin.a').state).toBe('idle');
     expect(coordinator.getState('builtin.a').error).toBeUndefined();
   });
+
+  it('有界等待在连接就绪时返回 ready', async () => {
+    const connect = jest.fn<Promise<BuiltinLazyConnectOutcome>, [string]>(
+      () => Promise.resolve(outcome(true)),
+    );
+    const coordinator = createBuiltinLazyCoordinator({ connect });
+
+    const result = await coordinator.ensureWithin('builtin.a', 1_000);
+    expect(result.state).toBe('ready');
+    expect(result.toolCount).toBe(2);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('有界等待超时显式返回 timeout 且底层单飞连接继续', async () => {
+    const deferred: { resolve?: (value: BuiltinLazyConnectOutcome) => void } = {};
+    const connect = jest.fn<Promise<BuiltinLazyConnectOutcome>, [string]>(
+      () =>
+        new Promise<BuiltinLazyConnectOutcome>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    const coordinator = createBuiltinLazyCoordinator({ connect });
+
+    const timedOut = await coordinator.ensureWithin('builtin.a', 10);
+    expect(timedOut.state).toBe('timeout');
+    expect(coordinator.getState('builtin.a').state).toBe('connecting');
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    // info 超时后并发等待复用同一在途连接
+    const first = coordinator.ensureWithin('builtin.a', 1_000);
+    const second = coordinator.ensureWithin('builtin.a', 1_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    deferred.resolve?.(outcome(true));
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    expect(firstResult.state).toBe('ready');
+    expect(secondResult.state).toBe('ready');
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('有界等待连接失败时返回 failed 与原因', async () => {
+    const connect = jest.fn<Promise<BuiltinLazyConnectOutcome>, [string]>(
+      () => Promise.resolve(outcome(false, '工厂不可用')),
+    );
+    const coordinator = createBuiltinLazyCoordinator({ connect });
+
+    const result = await coordinator.ensureWithin('builtin.a', 1_000);
+    expect(result.state).toBe('failed');
+    expect(result.error).toBe('工厂不可用');
+  });
 });

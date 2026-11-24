@@ -39,7 +39,11 @@ import type {
   McpImportConfig,
 } from '../../../aiRuntime/mcp/types';
 import { aiLogger } from '../../../../utils/logger';
-import { ensureEnabledBuiltinServers } from '../../../aiRuntime/mcp/mcpBuiltinLazyService';
+import {
+  ensureBuiltinServerToolsReady,
+  ensureEnabledBuiltinServers,
+  MCP_BUILTIN_DISCOVERY_TIMEOUT_MS,
+} from '../../../aiRuntime/mcp/mcpBuiltinLazyService';
 
 // info 内置 server 名称集合(用于导入时拒绝同名,避免工具命名空间碰撞)
 const BUILTIN_SERVER_NAMES = new Set(BUILTIN_SEED.map((seed) => seed.name));
@@ -158,14 +162,19 @@ export async function mcpDisconnectHandler({
   return { data: { ok: true } };
 }
 
-// info 列出 MCP 工具(从运行时缓存读)
+// info 列出 MCP 工具(内置 server 先按需等待就绪,超时显式回传 readiness)
 export async function mcpListToolsHandler({
   requestBody,
 }: {
   requestBody: { body: { serverId: string } };
 }): Promise<{ data: unknown }> {
-  const tools = await listMcpTools(requestBody.body.serverId);
-  return { data: { tools } };
+  const { serverId } = requestBody.body;
+  const readiness = await ensureBuiltinServerToolsReady(
+    serverId,
+    MCP_BUILTIN_DISCOVERY_TIMEOUT_MS,
+  );
+  const tools = await listMcpTools(serverId);
+  return { data: { tools, readiness } };
 }
 
 // info 列出 MCP 资源
