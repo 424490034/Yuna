@@ -43,8 +43,19 @@ export const SYMBOL_FILE_EXTENSIONS = new Set([
   '.java', '.kt', '.swift', '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.rb',
 ]);
 
-/** 符号扫描文件数上限 */
-export const MAX_SYMBOL_FILES = 400;
+/** 符号扫描文件数默认上限（有界可配置，超出按降级处理） */
+export const DEFAULT_MAX_SYMBOL_FILES = 400;
+
+/** 旧默认上限别名（保留既有引用兼容） */
+export const MAX_SYMBOL_FILES = DEFAULT_MAX_SYMBOL_FILES;
+
+/** 归一化符号文件上限：非正整数回退默认值，避免无界扫描 */
+export function resolveSymbolFileLimit(value?: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.floor(value);
+  }
+  return DEFAULT_MAX_SYMBOL_FILES;
+}
 
 /** 符号命中上限（渲染端 quickOpen 展示条数） */
 export const MAX_SYMBOL_HITS = 60;
@@ -88,8 +99,16 @@ export function extractSymbolsFromContent(relPath: string, content: string): Sym
   return symbols;
 }
 
+/** 符号索引存储配置 */
+export type SymbolIndexStoreOptions = {
+  /** 单根索引条目上限（默认 DEFAULT_MAX_SYMBOL_FILES） */
+  maxFiles?: number;
+};
+
 /** 符号索引存储形状（root → relPath → 条目） */
 export type SymbolIndexStore = {
+  /** 当前生效的单根条目上限（可观测，调用方据此判断截断） */
+  readonly maxFiles: number;
   /** 读取某工作区根的索引（无则返回 undefined） */
   get(root: string): Map<string, SymbolFileEntry> | undefined;
   /** 写入某文件的索引条目（索引不存在时惰性建根；超上限按最早条目淘汰） */
@@ -107,9 +126,11 @@ export type SymbolIndexStore = {
 };
 
 /** 创建符号索引存储（模块级单例由 Rpc 层持有） */
-export function createSymbolIndexStore(): SymbolIndexStore {
+export function createSymbolIndexStore(options: SymbolIndexStoreOptions = {}): SymbolIndexStore {
+  const maxFiles = resolveSymbolFileLimit(options.maxFiles);
   const byRoot = new Map<string, Map<string, SymbolFileEntry>>();
   return {
+    maxFiles,
     get: (root) => byRoot.get(root),
     set: (root, relPath, entry) => {
       let fileMap = byRoot.get(root);
@@ -120,7 +141,7 @@ export function createSymbolIndexStore(): SymbolIndexStore {
       // info 已有条目先删除再写入：Map 迭代顺序即最近更新顺序，便于容量淘汰
       if (fileMap.has(relPath)) {
         fileMap.delete(relPath);
-      } else if (fileMap.size >= MAX_SYMBOL_FILES) {
+      } else if (fileMap.size >= maxFiles) {
         const oldest = fileMap.keys().next();
         if (!oldest.done) {
           fileMap.delete(oldest.value);
