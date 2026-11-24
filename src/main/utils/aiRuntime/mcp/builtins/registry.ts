@@ -181,10 +181,8 @@ class BuiltinMcpRegistryClass {
         await this.getOrCreate(builtinId);
         return;
       }
-      // info 重建不存在的 server(如 createAll 时失败的)转向 createAll 兜底
-      if (!this.initialized) {
-        await this.createAll();
-      }
+      // info 启动期不再全量预创建：无可用工厂时仅留痕，避免重建触发 eager createAll
+      aiLogger.warn(`[BuiltinMcpRegistry] ${builtinId} 未创建且无可按需创建定义，跳过重建`);
       return;
     }
 
@@ -231,7 +229,7 @@ class BuiltinMcpRegistryClass {
 // info 全局单例
 export const BuiltinMcpRegistry = new BuiltinMcpRegistryClass();
 
-// info 初始化入口(应用启动时调用,必须早于 initMcpService)
+// info 显式全量创建入口(启动流程已改为按需连接,默认不再调用)
 export async function initBuiltinMcpServers(): Promise<void> {
   await BuiltinMcpRegistry.createAll();
 }

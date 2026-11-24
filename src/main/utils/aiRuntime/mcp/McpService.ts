@@ -5,10 +5,7 @@ import { McpServerStore } from '../../nodeServer/store/ai/mcp';
 import { McpClientRuntime, type McpGetPromptInput } from './McpClientRuntime';
 import { refreshShellEnv } from './transport/index';
 import { BuiltinMcpRegistry } from './builtins/registry';
-import {
-  isOnDemandBuiltinEnabled,
-  setOnDemandBuiltinEnabled,
-} from './builtins/builtinSettings';
+import { setOnDemandBuiltinEnabled } from './builtins/builtinSettings';
 import {
   registerMcpTools,
   unregisterMcpTools,
@@ -29,6 +26,16 @@ import {
 import { aiLogger } from '../../logger';
 import { resolveMcpStartupTimeoutMs, runMcpStartupWindow } from './mcpStartupCore';
 import { readMcpStartupTimeoutMsSetting } from './mcpStartupSettings';
+import {
+  ensureEnabledBuiltinServers,
+  getBuiltinLazyStates,
+  initMcpBuiltinLazyService,
+  markBuiltinServerFailed,
+  markBuiltinServerReady,
+  resetBuiltinLazyState,
+  retryBuiltinServerReady,
+  shutdownBuiltinLazyService,
+} from './mcpBuiltinLazyService';
 
 // info 获取所有 server（配置 + 运行时状态）
 // info 单向可见:过滤 IDE 专属临时 server(ide. 前缀),平台管理页零感知
@@ -39,7 +46,14 @@ export async function getMcpList(): Promise<McpListResponse> {
   for (const [serverId, info] of Object.entries(runtimes)) {
     if (!serverId.startsWith('ide.')) visibleRuntimes[serverId] = info;
   }
-  return { servers, runtimes: visibleRuntimes };
+  // info 内置 server 按需连接状态：未出现的补 idle，管理页可区分未连接与连接中/失败
+  const builtinConnections = getBuiltinLazyStates();
+  for (const server of servers) {
+    if (server.isBuiltin && !builtinConnections[server.id]) {
+      builtinConnections[server.id] = { state: 'idle' };
+    }
+  }
+  return { servers, runtimes: visibleRuntimes, builtinConnections };
 }
 
 // info 添加 server
@@ -128,60 +142,10 @@ export async function connectMcpServer(
   return result;
 }
 
-// info 启动期专用:连接所有内置 server
-// info 内置 server 的 inMemory transport 一次性消费,需在 createAll 后用 connectBuiltin 消费并注册工具
+// info 首次使用/显式刷新入口:确保所有已启用的内置 server 就绪
+// info 启动期不再调用；工具发现与设置打开时按需触发，窗口外继续后台就绪
 export async function connectBuiltinServers(): Promise<void> {
-  // info 工具列表变更回调注册一次即可(避免每次连接重复覆盖)
-  // info 采用 pull-based reconcile 替代原 unregister+register 单 server 模式
-  // info reconcile 覆盖 tools/list_changed、transient 失败保护、server uninstall 全场景
-  McpClientRuntime.setOnToolListChanged(async () => {
-    try {
-      await syncMcpToolsToRegistry();
-    } catch {
-      // info 静默处理，等下一轮 reconcile
-    }
-  });
-
-  const servers = await McpServerStore.getAll();
-  const builtinServers = servers.filter((s) => s.isBuiltin);
-  for (const server of builtinServers) {
-    // info 按需内置 server：未显式启用时跳过；显式启用时走 getOrCreate 现场创建
-    const onDemandEnabled = isOnDemandBuiltinEnabled(server.builtinId);
-    if (!server.autoStart && !onDemandEnabled) {
-      aiLogger.info(`[McpService] 跳过内置 server 连接(autoStart=false 且未启用): ${server.name}`);
-      continue;
-    }
-    // info 内置 server 未在 registry 中创建：仅按需启用的 server 允许现场创建
-    if (!BuiltinMcpRegistry.has(server.builtinId!)) {
-      if (!onDemandEnabled) {
-        aiLogger.info(`[McpService] 跳过内置 server 连接(未创建): ${server.name}`);
-        continue;
-      }
-      try {
-        const created = await BuiltinMcpRegistry.getOrCreate(server.builtinId!);
-        if (!created) {
-          aiLogger.warn(`[McpService] 内置 server 无可用工厂: ${server.name}`);
-          continue;
-        }
-      } catch (err) {
-        aiLogger.error(`[McpService] 按需创建内置 server 失败 ${server.name}: ${String(err)}`);
-        continue;
-      }
-    }
-    try {
-      const result = await McpClientRuntime.connectBuiltin(server.id);
-      if (result.status === 'connected') {
-        await registerMcpTools(server.id);
-        aiLogger.info(
-          `[McpService] 内置 server ${server.name} 已连接,注册 ${McpClientRuntime.getTools(server.id).length} 个工具`,
-        );
-      } else {
-        aiLogger.error(`[McpService] 内置 server ${server.name} 连接失败: ${result.error || '未知错误'}`);
-      }
-    } catch (err) {
-      aiLogger.error(`[McpService] 内置 server ${server.name} 连接异常: ${String(err)}`);
-    }
-  }
+  await ensureEnabledBuiltinServers();
 }
 
 // info 断开 server
@@ -243,19 +207,25 @@ export async function setBuiltinServerEnabled(
     await unregisterMcpTools(serverId);
     await McpClientRuntime.disconnect(serverId);
     await BuiltinMcpRegistry.remove(config.builtinId);
+    resetBuiltinLazyState(serverId);
     return McpClientRuntime.getRuntimeInfo(serverId);
   }
 
   const server = await BuiltinMcpRegistry.getOrCreate(config.builtinId);
   if (!server) {
-    throw new Error('内置 server 未提供可用的创建工厂');
+    const message = '内置 server 未提供可用的创建工厂';
+    markBuiltinServerFailed(serverId, message, config.builtinId);
+    throw new Error(message);
   }
   const result = await McpClientRuntime.connectBuiltin(serverId);
   if (result.status !== 'connected') {
-    throw new Error(result.error || '内置 server 连接失败');
+    const message = result.error || '内置 server 连接失败';
+    markBuiltinServerFailed(serverId, message, config.builtinId);
+    throw new Error(message);
   }
   await registerMcpTools(serverId);
   result.toolCount = McpClientRuntime.getTools(serverId).length;
+  markBuiltinServerReady(serverId, result.toolCount, config.builtinId);
   return result;
 }
 
@@ -266,27 +236,13 @@ export async function retryMcpServer(serverId: string): Promise<McpServerRuntime
   if (!config) return { serverId, status: 'error', error: '配置不存在' };
 
   if (config.isBuiltin) {
-    // info 内置 server:重建 inMemory transport + 重新连接 + 注册工具
-    const { BuiltinMcpRegistry } = await import('./builtins/registry');
-    await unregisterMcpTools(serverId);
-    if (McpClientRuntime.getRuntimeInfo(serverId).status === 'connected') {
-      await McpClientRuntime.disconnect(serverId);
+    // info 内置 server:按需服务重建 inMemory transport + 重新连接 + 注册工具
+    const state = await retryBuiltinServerReady(serverId);
+    if (state.state !== 'ready') {
+      return { serverId, status: 'error', error: state.error || '内置 server 重连失败' };
     }
-    // info 未创建过的按需 builtin 先走 getOrCreate，再重建为新的 transport 对
-    if (!BuiltinMcpRegistry.has(config.builtinId!)) {
-      await BuiltinMcpRegistry.getOrCreate(config.builtinId!);
-    }
-    await BuiltinMcpRegistry.recreate(config.builtinId!);
-    const result = await McpClientRuntime.connectBuiltin(serverId);
-    if (result.status === 'connected') {
-      try {
-        await registerMcpTools(serverId);
-        result.toolCount = McpClientRuntime.getTools(serverId).length;
-      } catch (err) {
-        aiLogger.error(`[McpService] 内置 server 重连后注册工具失败: ${String(err)}`);
-      }
-    }
-    return result;
+    const info = McpClientRuntime.getRuntimeInfo(serverId);
+    return { ...info, toolCount: state.toolCount ?? info.toolCount };
   }
 
   // info 用户 server:断开后重连
@@ -439,7 +395,8 @@ let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 async function connectAllAutoStart(): Promise<void> {
   const servers = await McpServerStore.getAll();
   const targets = servers.filter((server) => {
-    if (!server.autoStart) {
+    // info 内置 server 走按需懒连接，不参与启动期 autoStart 批量连接
+    if (server.isBuiltin || !server.autoStart) {
       return false;
     }
     const info = McpClientRuntime.getRuntimeInfo(server.id);
@@ -499,6 +456,8 @@ export async function shutdownMcpService(): Promise<void> {
     clearInterval(reconnectTimer);
     reconnectTimer = null;
   }
+  // info 先清理按需内置实例（断开 + 释放注册表条目 + 状态归零），再关闭运行时
+  await shutdownBuiltinLazyService();
   await McpClientRuntime.shutdown();
 }
 
@@ -514,6 +473,9 @@ const RECONNECT_BASE_INTERVAL_MS = 10_000;
 const RECONNECT_MAX_INTERVAL_MS = 300_000;
 
 export async function initMcpService(): Promise<void> {
+  // info 内置 server 保持按需连接：只安装监听，不在启动期批量建连
+  initMcpBuiltinLazyService();
+
   // info 首次连接
   await connectAllAutoStart();
 

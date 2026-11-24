@@ -242,6 +242,14 @@ export interface SyncMcpToolsToRegistryOptions {
 export async function syncMcpToolsToRegistry(
   opts: SyncMcpToolsToRegistryOptions = {},
 ): Promise<void> {
+  // info 工具发现即“需要工具”信号：确保已启用的内置 server 按需连接（失败不阻塞 reconcile）
+  try {
+    const { ensureEnabledBuiltinServers } = await import('./mcpBuiltinLazyService');
+    await ensureEnabledBuiltinServers();
+  } catch (error) {
+    aiLogger.warn(`[McpToolAdapter] 内置 server 按需连接失败: ${String(error)}`);
+  }
+
   const { getToolRegistry } = await import('../core/tools');
   const registry = getToolRegistry();
 

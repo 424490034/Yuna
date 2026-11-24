@@ -39,6 +39,7 @@ import type {
   McpImportConfig,
 } from '../../../aiRuntime/mcp/types';
 import { aiLogger } from '../../../../utils/logger';
+import { ensureEnabledBuiltinServers } from '../../../aiRuntime/mcp/mcpBuiltinLazyService';
 
 // info 内置 server 名称集合(用于导入时拒绝同名,避免工具命名空间碰撞)
 const BUILTIN_SERVER_NAMES = new Set(BUILTIN_SEED.map((seed) => seed.name));
@@ -47,6 +48,10 @@ const BUILTIN_SERVER_NAMES = new Set(BUILTIN_SEED.map((seed) => seed.name));
 export async function mcpListServersHandler(): Promise<{ data: unknown }> {
   // info 列表拉取顺带发现工作区配置（节流；导入失败不影响列表返回）
   await syncWorkspaceDiscoveredMcpServers(readIdeWorkspaceRoot());
+  // info 打开设置即“需要工具”信号：后台按需连接已启用内置 server，状态随响应/SSE 可观测
+  void ensureEnabledBuiltinServers().catch((error: unknown) => {
+    aiLogger.warn(`[McpHandler] 内置 server 按需连接失败: ${String(error)}`);
+  });
   const result = await getMcpList();
   return { data: result };
 }

@@ -312,17 +312,13 @@ export async function openServe(mainWindow: BrowserWindow) {
     console.log('express error >>>>>>>>>>>>>', e);
   }
 
-  // info MCP 初始化：先预创建内置 server 并连接,再连接所有 autoStart=true 的用户 server
+  // info MCP 初始化：内置 server 改为按需连接（首次使用/打开设置/工具发现时），启动期不预连接
   try {
-    const { initBuiltinMcpServers } =
-      await import('../aiRuntime/mcp/builtins/registry');
-    await initBuiltinMcpServers();
-    // info 内置 server 创建后立即用一次性 Client 连接,注册工具到 ToolRegistry
-    const { connectBuiltinServers } =
-      await import('../aiRuntime/mcp/McpService');
-    await connectBuiltinServers();
+    const { initMcpBuiltinLazyService } =
+      await import('../aiRuntime/mcp/mcpBuiltinLazyService');
+    initMcpBuiltinLazyService();
   } catch (e) {
-    console.error('[McpInit] 内置 server 初始化失败:', (e as Error).message);
+    console.error('[McpInit] 内置 server 按需连接初始化失败:', (e as Error).message);
   }
 
   // info 后台并行初始化：MCP 用户服务、OpenClaw 同步、Skills 同步、渠道、网关

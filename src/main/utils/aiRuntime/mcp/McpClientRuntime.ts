@@ -18,6 +18,7 @@ import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/cl
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { Progress } from '@modelcontextprotocol/sdk/types.js';
 import { buildSseTransport, buildStreamableHttpTransport, createTransport, getTransportCandidates, isTransportFallbackError, runTransportFallback } from './transport/index';
+import { BuiltinMcpRegistry } from './builtins/registry';
 import {
   createReconnectStormState,
   recordCrashAndCheck,
@@ -443,6 +444,22 @@ class McpClientRuntimeClass {
     return promise;
   }
 
+  // info 预热建连：内置 server 需先按需创建 inMemory 实例，再走一次性 transport 建连
+  private async connectForWarmup(serverId: string): Promise<McpServerRuntimeInfo> {
+    const config =
+      this.ephemeralConfigs.get(serverId) ?? (await McpServerStore.getById(serverId));
+    if (config?.isBuiltin && config.builtinId) {
+      if (!BuiltinMcpRegistry.has(config.builtinId)) {
+        const created = await BuiltinMcpRegistry.getOrCreate(config.builtinId);
+        if (!created) {
+          throw new Error(`内置 server 无可用创建工厂: ${config.name}`);
+        }
+      }
+      return this.connectBuiltin(serverId);
+    }
+    return this.connect(serverId);
+  }
+
   // info 预热实现:带超时的连接 + 工具发现
   // info 超时后连接仍在途时，迟到连接落定后立即关闭，避免窗口外遗留连接/子进程
   private async doWarmToolsCache(serverId: string, timeoutMs: number): Promise<void> {
@@ -455,7 +472,7 @@ class McpClientRuntimeClass {
       }, timeoutMs);
       timerHandle.unref?.();
     });
-    const connectPromise = this.connect(serverId);
+    const connectPromise = this.connectForWarmup(serverId);
     try {
       await Promise.race([connectPromise, timer]);
     } catch {
