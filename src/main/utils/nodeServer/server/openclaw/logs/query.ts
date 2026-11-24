@@ -1,7 +1,8 @@
-import { readFileSync, existsSync } from 'fs';
+import { existsSync } from 'fs';
 import { join } from 'path';
 import { app } from 'electron';
 import type { LogicFuncProps } from '../../../router';
+import { readTailText } from './tailCore';
 
 export default async function ({ requestBody }: LogicFuncProps<Record<string, unknown>, unknown>) {
   const tailLines = Number(requestBody.query?.tailLines || 100);
@@ -16,12 +17,8 @@ export default async function ({ requestBody }: LogicFuncProps<Record<string, un
       return { content: '(日志文件不存在)' };
     }
 
-    // info 读取日志文件
-    const content = readFileSync(logFile, 'utf-8');
-    const lines = content.split('\n');
-
-    // info 返回最后 N 行
-    const tailContent = lines.slice(-tailLines).join('\n');
+    // info 按尾部窗口回读，避免整文件读取与全量切分
+    const tailContent = await readTailText(logFile, tailLines);
 
     return { content: tailContent || '(暂无日志)' };
   } catch (error) {

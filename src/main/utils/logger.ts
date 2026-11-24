@@ -1,45 +1,28 @@
 // logger.ts
 import log from 'electron-log';
-import is from 'electron-is';
 import path from 'node:path';
 import { LOG_PATH } from '../config/folderAssets';
-import { guardOutbound } from './aiRuntime/core/outboundGuardCore';
 import { getElectronRuntime } from './electronRuntime';
+import {
+  activeFileLevel,
+  isLogLevelEnabled,
+  sanitizeLogValue,
+  stringifyLogValue,
+} from './loggerSanitize';
 
-/** 日志出口统一过外发闸（命中凭据即脱敏，避免日志落盘泄露） */
-function guardLogText(text: string): string {
-  return guardOutbound({
-    text,
-    channel: 'log',
-    policy: { defaultAction: 'redact' },
-  }).text;
-}
+export {
+  LOG_ARRAY_MAX_ITEMS,
+  LOG_OBJECT_MAX_KEYS,
+  LOG_VALUE_MAX_CHARS,
+  isDebugLogEnabled,
+  sanitizeLogValue,
+} from './loggerSanitize';
 
-/** 递归清洗日志参数中的凭据（字符串/数组/对象/错误） */
-export function sanitizeLogValue(value: unknown, depth = 0): unknown {
-  if (depth > 4) {
-    return '[depth-limit]';
-  }
-  if (typeof value === 'string') {
-    return guardLogText(value);
-  }
-  if (value instanceof Error) {
-    const cleaned = new Error(guardLogText(value.message));
-    cleaned.name = value.name;
-    cleaned.stack = value.stack ? guardLogText(value.stack) : undefined;
-    return cleaned;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeLogValue(item, depth + 1));
-  }
-  if (value && typeof value === 'object') {
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      result[key] = sanitizeLogValue(item, depth + 1);
-    }
-    return result;
-  }
-  return value;
+/** 为 logger 应用统一文件级别 */
+function applyFileLevel(target: {
+  transports: { file: { level: unknown } };
+}): void {
+  target.transports.file.level = activeFileLevel;
 }
 
 /** 为 logger 挂载凭据清洗钩子 */
@@ -58,20 +41,16 @@ import {
   formatErrorForLog,
   formatErrorForJson,
   isAuthError,
-  isToolError,
   isAppError,
   extractErrorCode,
   type AppError,
 } from './ai/errors';
 
-const level = is.production() ? 'info' : 'silly';
-
-log.transports.file.level = level;
+// info debug 默认关闭：仅 YUNA_LOG_DEBUG=1 时打开 debug 级别，避免热路径产生格式化成本
+log.transports.file.level = activeFileLevel;
 
 // 关闭控制台打印
 log.transports.console.level = false;
-
-log.transports.file.level = 'debug';
 
 log.transports.file.maxSize = 10024300; // 文件最大不超过 10M
 
@@ -92,24 +71,28 @@ log.info('[Yuna-basics] Logger init');
 
 // info 调试用日志文件
 const debugLogger = log.create({ logId: 'debugLogger' });
+applyFileLevel(debugLogger);
 debugLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, `debug_${dateStr}.log`);
 debugLogger.info('[Yuna-debug] debugLogger init');
 
 // info 其他错误的日志文件
 const errorLogger = log.create({ logId: 'errorLogger' });
+applyFileLevel(errorLogger);
 errorLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'error.log');
 errorLogger.info('[Yuna-error] errorLogger init');
 
 // info ffmpeg的日志文件
 const ffmpegLogger = log.create({ logId: 'ffmpegLogger' });
+applyFileLevel(ffmpegLogger);
 ffmpegLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'ffmpeg.log');
 ffmpegLogger.info('[Yuna-ffmpeg] ffmpegLogger init');
 
 // info aria2的日志文件
 const aria2Logger = log.create({ logId: 'aria2' });
+applyFileLevel(aria2Logger);
 // 关闭控制台打印
 // aria2Logger.transports.console.level = false;
 aria2Logger.transports.file.resolvePathFn = () =>
@@ -118,11 +101,13 @@ aria2Logger.info('[Yuna-Aria2] aria2Logger init');
 
 // info ai的日志文件
 const aiLogger = log.create({ logId: 'ai' });
+applyFileLevel(aiLogger);
 aiLogger.transports.file.resolvePathFn = () => path.join(logFolder, 'ai.log');
 aiLogger.info('[Yuna-ai] aiLogger init');
 
 // info ai工具的日志文件
 const aiToolsLogger = log.create({ logId: 'aiTools' });
+applyFileLevel(aiToolsLogger);
 aiToolsLogger.transports.console.level = false;
 aiToolsLogger.transports.file.resolvePathFn = () =>
   path.join(logFolder, 'aiTools.log');
@@ -177,6 +162,7 @@ export const dynamicLogCreate = (name: string) => {
 
   // info aria2的日志文件
   const dynamicLogger = log.create({ logId: name });
+  applyFileLevel(dynamicLogger);
   attachCredentialRedaction(dynamicLogger);
 
   const dynamicFolder = path.join(logFolder, 'dynamic');
@@ -219,20 +205,20 @@ export const processErrorListen = () => {
   // 渲染进程结束
   app.on('render-process-gone', async (event, webContents, details) => {
     log.error(
-      `APP-ERROR:render-process-gone; event: ${JSON.stringify(
+      `APP-ERROR:render-process-gone; event: ${stringifyLogValue(
         event,
-      )}; webContents:${JSON.stringify(webContents)}; details:${JSON.stringify(
-        details,
-      )}`,
+      )}; webContents:${stringifyLogValue(
+        webContents,
+      )}; details:${stringifyLogValue(details)}`,
     );
   });
 
   // 子进程结束
   app.on('child-process-gone', async (event, details) => {
     log.error(
-      `APP-ERROR:child-process-gone; event: ${JSON.stringify(
+      `APP-ERROR:child-process-gone; event: ${stringifyLogValue(
         event,
-      )}; details:${JSON.stringify(details)}`,
+      )}; details:${stringifyLogValue(details)}`,
     );
   });
 };
@@ -243,6 +229,9 @@ export const processErrorListen = () => {
  * @param context 上下文信息
  */
 export const logError = (error: unknown, context?: string): void => {
+  if (!isLogLevelEnabled('error')) {
+    return;
+  }
   const formattedError = formatErrorForLog(error);
   const contextPrefix = context ? `[${context}] ` : '';
   errorLogger.error(`${contextPrefix}${formattedError}`);
@@ -254,6 +243,9 @@ export const logError = (error: unknown, context?: string): void => {
  * @param context 上下文信息
  */
 export const logWarning = (error: unknown, context?: string): void => {
+  if (!isLogLevelEnabled('warn')) {
+    return;
+  }
   const formattedError = formatErrorForLog(error);
   const contextPrefix = context ? `[${context}] ` : '';
   errorLogger.warn(`${contextPrefix}${formattedError}`);
@@ -265,6 +257,9 @@ export const logWarning = (error: unknown, context?: string): void => {
  * @param context 上下文信息
  */
 export const logAuthError = (error: unknown, context?: string): void => {
+  if (!isLogLevelEnabled('error')) {
+    return;
+  }
   if (isAuthError(error)) {
     const formattedError = formatErrorForLog(error);
     const contextPrefix = context ? `[${context}] ` : '';
@@ -280,15 +275,13 @@ export const logAuthError = (error: unknown, context?: string): void => {
  * @param toolName 工具名称
  */
 export const logToolError = (error: unknown, toolName?: string): void => {
-  if (isToolError(error)) {
-    const formattedError = formatErrorForLog(error);
-    const toolPrefix = toolName ? `[Tool:${toolName}] ` : '[Tool] ';
-    aiToolsLogger.error(`${toolPrefix}${formattedError}`);
-  } else {
-    const formattedError = formatErrorForLog(error);
-    const toolPrefix = toolName ? `[Tool:${toolName}] ` : '[Tool] ';
-    aiToolsLogger.error(`${toolPrefix}${formattedError}`);
+  if (!isLogLevelEnabled('error')) {
+    return;
   }
+  // info 工具错误与非工具错误同样落到工具日志，前缀标记来源
+  const formattedError = formatErrorForLog(error);
+  const toolPrefix = toolName ? `[Tool:${toolName}] ` : '[Tool] ';
+  aiToolsLogger.error(`${toolPrefix}${formattedError}`);
 };
 
 /**
@@ -306,11 +299,15 @@ export const logToolCall = (
   result?: unknown,
   duration?: number,
 ): void => {
+  // info 序列化前先判断级别，关闭时不为参数/结果付出格式化成本
+  if (!isLogLevelEnabled(status === 'success' ? 'info' : 'error')) {
+    return;
+  }
   const timestamp = new Date().toISOString();
   const durationStr = duration !== undefined ? ` duration=${duration}ms` : '';
-  const paramsStr = params ? ` params=${JSON.stringify(params)}` : '';
+  const paramsStr = params ? ` params=${stringifyLogValue(params)}` : '';
   const resultStr =
-    result !== undefined ? ` result=${JSON.stringify(result)}` : '';
+    result !== undefined ? ` result=${stringifyLogValue(result)}` : '';
 
   if (status === 'success') {
     aiToolsLogger.info(
@@ -338,11 +335,15 @@ export const logSkillCall = (
   result?: unknown,
   duration?: number,
 ): void => {
+  // info 序列化前先判断级别，关闭时不为参数/结果付出格式化成本
+  if (!isLogLevelEnabled(status === 'success' ? 'info' : 'error')) {
+    return;
+  }
   const timestamp = new Date().toISOString();
   const durationStr = duration !== undefined ? ` duration=${duration}ms` : '';
-  const paramsStr = params ? ` params=${JSON.stringify(params)}` : '';
+  const paramsStr = params ? ` params=${stringifyLogValue(params)}` : '';
   const resultStr =
-    result !== undefined ? ` result=${JSON.stringify(result)}` : '';
+    result !== undefined ? ` result=${stringifyLogValue(result)}` : '';
 
   if (status === 'success') {
     aiToolsLogger.info(

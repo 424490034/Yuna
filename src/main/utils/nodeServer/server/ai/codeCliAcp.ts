@@ -43,8 +43,14 @@ interface AcpProcessRegistryLike {
   register: (entry: { pid: number; threadId: string; cliId: CodeCli; registeredAt: number }) => void;
   // info 注销子进程
   unregister: (pid: number) => void;
+  // info 应用退出时刷新未落盘的进程登记
+  flush?: () => Promise<void>;
+  // info 进程退出兜底同步刷新
+  flushSync?: () => void;
 }
 let processRegistry: AcpProcessRegistryLike | null = null;
+// info 进程退出兜底只注册一次
+let exitFlushRegistered = false;
 
 // info 事件广播回调（由主进程启动接线注入；缺省丢弃）
 let eventPublisher: ((payload: AcpEventPayload) => void) = () => undefined;
@@ -101,6 +107,11 @@ export async function initCodeCliAcp(): Promise<void> {
     const registry = createProcessRegistry(join(app.getPath('userData'), 'codecli-acp', 'registry.json'));
     // info 保存注册表实例：新建连接 spawn 后登记 pid，进程退出后注销（真正启用孤儿收割）
     processRegistry = registry;
+    // info 进程异常退出时同步刷新登记缓存，避免未落盘条目丢失
+    if (!exitFlushRegistered) {
+      exitFlushRegistered = true;
+      process.once('exit', () => processRegistry?.flushSync?.());
+    }
     const presets = CODE_CLI_TOOL_PRESET_MAP;
     await registry.reapOrphansOnBoot(async (entry) => {
       // info 校验：进程存活且命令行含对应 CLI/adapter 可执行名才判定孤儿
@@ -1224,6 +1235,14 @@ export async function acpDisposeHandler(): Promise<{ ok: true }> {
   if (serviceInstance) {
     await serviceInstance.dispose();
     serviceInstance = null;
+  }
+  // info 应用退出前刷新进程登记缓存（子进程注销后的最终状态落盘）
+  if (processRegistry?.flush) {
+    try {
+      await processRegistry.flush();
+    } catch {
+      // info 刷盘失败不阻塞退出
+    }
   }
   return { ok: true };
 }
