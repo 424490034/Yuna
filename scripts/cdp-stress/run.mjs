@@ -82,6 +82,7 @@ const NIGHTLY_CASE_IDS = new Set([
 
 /** 机械型用例：硬断言已覆盖验收标准，跳过 LLM 评审 */
 const MECHANICAL_CASE_IDS = new Set([
+  'W01-C15',
   'W13-C02',
   'W13-C03',
   'W13-C06',

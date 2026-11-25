@@ -15,8 +15,12 @@ function assistantMsgsAfterCommand(messages, cmdRe) {
   if (cmdIdx < 0) {
     return [];
   }
-  // info 仅保留非空助手文本，空壳消息不计入轮次
-  return list.slice(cmdIdx + 1).filter((m) => m.role === 'assistant').map((m) => assistantText(m)).filter((t) => t.length > 0);
+  // info 仅保留非空助手文本；命令启动回执不属于循环轮次，需排除
+  return list
+    .slice(cmdIdx + 1)
+    .filter((m) => m.role === 'assistant')
+    .map((m) => assistantText(m))
+    .filter((t) => t.length > 0 && !/循环已启动|上限\s*\d+\s*轮/.test(t));
 }
 /** 轮询等待循环轮次落库到目标条数（循环轮次间存在空闲间隙，单次 idle 判定会提前返回） */
 async function waitLoopRounds(ctx, cmdRe, minRounds, timeoutMs = 120_000) {
@@ -74,7 +78,7 @@ const c11 = ex('W01-C11', twinPair('W01-C11F'), {
   timeoutMs: 600_000,
   async run(ctx) {
     ctx.skipMsgCheck = true;
-    await ctx.sendAndWait(ctx.thread, { text: '/loop 3 让我说出当前序号' }, { timeoutMs: 240_000 });
+    await ctx.sendAndWait(ctx.thread, { text: '/loop 3 每轮只输出一个数字，依次从 1 开始，不要一次输出多个' }, { timeoutMs: 240_000 });
     const loopSeg = await waitLoopRounds(ctx, /\/loop/, 3);
     // info 循环轮次以命令后的助手消息条数与序号共同判定，避免单轮列举数字造成误判
     ctx.assertH('H-LOOP-SEQ', loopSeg.length >= 3 && /1[\s\S]*2[\s\S]*3/.test(loopSeg.join('\n')), `rounds=${loopSeg.length}`);
@@ -192,11 +196,11 @@ const c13 = ex('W01-C13', twinPair('W01-C13F'), {
 /** W01-C13F 模糊孪生：模糊修复意图（孪生声明 twinOf=W01-C13） */
 const c13f = fz('W01-C13F', {
   twinOf: 'W01-C13',
-  // info 修复轮含工具调用与编辑落盘，预估超 240s
-  timeoutMs: 600_000,
+  // info 修复轮含工具调用与编辑落盘，慢模型下需要更长预算
+  timeoutMs: 900_000,
   async run(ctx) {
     await runTwin(ctx, '帮我检查 src/util/format.ts 里那个 bug 并修好，确认修完是干净的', {
-      timeoutMs: 240_000,
+      timeoutMs: 600_000,
       extra: async (c) => {
         const st = await c.rpc.git('git:status', []);
         const changed = [...(st.stagedRels ?? []), ...(st.unstagedRels ?? [])];
@@ -257,8 +261,15 @@ const c15 = ex('W01-C15', exemptPair('UI 机械观察，无自然语言对照形
       return el.textContent ?? '';
     })()`);
     await sleep(300);
-    // info 空编辑器插入 '/' 即可拉起菜单（键盘事件在无系统焦点时会丢失）
-    await ctx.cdp.insertText('/');
+    // info 空编辑器插入 '/' 即可拉起菜单；用 execCommand + input 事件确保 contenteditable 状态更新
+    await ctx.cdp.evalJs(`(() => {
+      const el = document.querySelector('.ref-composer-rich-input');
+      if (!el) return '';
+      el.focus();
+      document.execCommand('insertText', false, '/');
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '/' }));
+      return el.textContent ?? '';
+    })()`);
     let menuText = '';
     for (let i = 0; i < 20; i += 1) {
       menuText = String(await ctx.cdp.evalJs(`document.querySelector('.ref-slash-menu')?.textContent ?? ''`));

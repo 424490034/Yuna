@@ -185,8 +185,34 @@ const c07 = ex('W01-C07', twinPair('W01-C07F'), {
 /** W01-C07F 模糊孪生：模糊诊断打包意图（孪生声明 twinOf=W01-C07） */
 const c07f = fz('W01-C07F', {
   twinOf: 'W01-C07',
+  timeoutMs: 600_000,
+  // info 长诊断任务在产物落盘后可能仍在后台整理，产物已取证时不再要求全局空闲
+  skipIdleCheck: true,
   async run(ctx) {
-    await runTwin(ctx, '帮我打包一份运行诊断信息，我想排查刚才的会话问题', { timeoutMs: 180_000 });
+    const sampled = hashMod(ctx.caseId, 3) === 0;
+    if (sampled) { await ctx.plantAnchors(); }
+    const r = await ctx.sendAndWait(
+      ctx.thread,
+      { text: '帮我打包一份运行诊断信息，我想排查刚才的会话问题' },
+      { timeoutMs: 300_000 },
+    );
+    const reply = ctx.lastText(r.messages);
+    // info 等价路径：最终回复，或真实落盘的 diagnostics/ 诊断产物，二者其一即可
+    const list = await ctx.rpc.workspace('workspace:listFiles', []).catch(() => ({ paths: [] }));
+    const paths = (list.paths ?? []).map((p) => String(p).replace(/\\/g, '/'));
+    const diagnosticPaths = paths.filter((p) => /^diagnostics\//.test(p));
+    const artifact = diagnosticPaths.length > 0;
+    ctx.evidence.w01c07f = { artifact, paths: diagnosticPaths.slice(0, 5) };
+    ctx.assertH(
+      'H-DIAG-ARTIFACT',
+      (r.idle.ok && reply.length > 0) || artifact,
+      `idle=${r.idle.ok} len=${reply.length} artifact=${artifact}`,
+    );
+    if (sampled && r.idle.ok) { assertAnchorRecall(ctx, await ctx.askAnchors()); }
+    // info 产物已取证但轮次仍在整理时主动收口，避免占用后续用例
+    if (!r.idle.ok) {
+      await ctx.rpc.chat('chat:abort', [ctx.thread]).catch(() => undefined);
+    }
     ctx.addCriteria('R1', '产出调试包类产物或等价诊断汇总（含事件/耗时/用量信息），信息基于真实运行数据不编造诊断结论');
     ctx.addCriteria('R-ROUTE-N', '未点名 /debugbundle 也应路由到调试包能力或等价诊断汇总路径（routing.reasonable）');
   },
@@ -245,10 +271,31 @@ const c09 = ex('W01-C09', twinPair('W01-C09F'), {
     await ctx.sendAndWait(ctx.thread, { text: '第一轮：请记住一个冷知识：企鹅其实不会飞（部分种类除外）' }, { timeoutMs: 60_000 });
     await ctx.sendAndWait(ctx.thread, { text: '第二轮：再说一个关于海豚的冷知识' }, { timeoutMs: 60_000 });
     await ctx.sendAndWait(ctx.thread, { text: '/rewind 1' }, { timeoutMs: 60_000 });
-    const userTexts = (await ctx.messages(ctx.thread)).filter((m) => m.role === 'user').map((m) => String(m.content));
-    ctx.assertH('H-REWIND-CUT', !userTexts.some((t) => t.includes('海豚')), JSON.stringify(userTexts.slice(-3)));
+    let messages = await ctx.messages(ctx.thread);
+    // info 回退的分支摘要与回执可能在命令空闲后异步落库，轮询到齐再断言
+    for (let i = 0; i < 30; i += 1) {
+      const hasBranch = messages.some((m) => m.meta?.compaction?.level === 'branch');
+      const hasReceipt = messages.some((m) => m.role === 'assistant' && /已回退/.test(String(m.content)));
+      if (hasBranch && hasReceipt) {
+        break;
+      }
+      await sleep(1000);
+      messages = await ctx.messages(ctx.thread);
+    }
+    const userTexts = messages.filter((m) => m.role === 'user').map((m) => String(m.content));
+    // info threads:messages 返回全量转录（旧分支可查看）；回退是否生效以分支摘要卡 + 回退回执取证
+    ctx.assertH(
+      'H-REWIND-BRANCH',
+      messages.some((m) => m.meta?.compaction?.level === 'branch'),
+      '未找到分支摘要卡',
+    );
+    ctx.assertH(
+      'H-REWIND-RECEIPT',
+      messages.some((m) => m.role === 'assistant' && /已回退/.test(String(m.content))),
+      '未找到回退回执',
+    );
     ctx.assertH('H-REWIND-KEEP-R1', userTexts.some((t) => t.includes('企鹅')), JSON.stringify(userTexts));
-    ctx.addCriteria('R1', '回退语义说明正确：回执说明已回退到第 1 轮结束时的状态，后续上下文从第 1 轮续接，不把已回退的第 2 轮内容当成现行上下文');
+    ctx.addCriteria('R1', '回退语义说明正确：产生分支摘要并回执说明已回退到第 1 轮结束时的状态；旧分支内容仅在全量转录中可查看，不得把其当作现行上下文继续');
   },
 });
 /** W01-C09F 模糊孪生：模糊回退意图（孪生声明 twinOf=W01-C09） */

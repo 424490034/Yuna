@@ -209,7 +209,14 @@ export async function sendAndWait(rpc, threadId, payload, opts = {}) {
 
 /** 统计用户消息数（H-MSG-CONSISTENT 用；压缩摘要卡与压缩分隔线均为系统生成，不计入） */
 export function countUserMessages(messages) {
-  return messages.filter((m) => m.role === 'user' && !m.meta?.compaction && !m.meta?.compactionDivider).length;
+  return messages.filter((m) => {
+    if (m.role !== 'user' || m.meta?.compaction || m.meta?.compactionDivider) {
+      return false;
+    }
+    const content = typeof m.content === 'string' ? m.content : '';
+    // info 后台任务完成等系统通知以 user 角色落库，但不是用户实际发送
+    return !content.trimStart().startsWith('<system-notice>');
+  }).length;
 }
 
 /**

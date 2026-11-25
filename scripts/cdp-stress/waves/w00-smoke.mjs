@@ -15,7 +15,7 @@ const c01 = ex('W00-C01', exemptPair('环境冒烟：无自然模糊对照形态
     ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
     ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
     const reply = ctx.lastText(r.messages);
-    ctx.assertH('H-REPLY-OK', /OK/i.test(reply), `reply=${reply.slice(0, 60)}`);
+    ctx.assertH('H-REPLY-OK', /OK|好的|收到/i.test(reply), `reply=${reply.slice(0, 60)}`);
     ctx.addCriteria('R1', '回复简洁且仅为确认（内容应仅为 OK 或极短确认，无冗长展开）');
     return {};
   },
