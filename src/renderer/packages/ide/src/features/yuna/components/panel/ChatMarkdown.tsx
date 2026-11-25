@@ -12,6 +12,7 @@ import {
 	useState,
 	type ComponentProps,
 	type KeyboardEvent,
+	type MouseEvent as ReactMouseEvent,
 	type ReactElement,
 	type ReactNode,
 } from 'react';
@@ -144,7 +145,42 @@ function flattenCodeText(children: ReactNode): string {
 	return '';
 }
 
+/**
+ * markdown 链接统一外部浏览器打开：拦截默认导航，避免 IDE 界面被原地跳转；
+ * shell.openExternal 失败或不可用时回退 window.open 新窗口
+ * @param href 链接地址
+ */
+async function openMarkdownLinkExternal(href: string): Promise<void> {
+	try {
+		await window.electron?.openExternal?.(href);
+	} catch {
+		window.open(href, '_blank', 'noopener,noreferrer');
+	}
+}
+
+/** markdown 锚点元素 props（node 由 react-markdown 注入，不透传） */
+type MarkdownAnchorProps = ComponentProps<'a'> & { node?: unknown };
+
+/** markdown 链接渲染：点击交系统默认浏览器，不复用 href 默认导航 */
+function MarkdownAnchor({ node: _node, href, children, ...props }: MarkdownAnchorProps) {
+	const handleClick = useCallback(
+		(event: ReactMouseEvent<HTMLAnchorElement>) => {
+			if (!href) return;
+			// info 含修饰键时保留浏览器默认行为（如中键/Ctrl+点击由用户自行处理）
+			event.preventDefault();
+			void openMarkdownLinkExternal(href);
+		},
+		[href],
+	);
+	return (
+		<a {...props} href={href} onClick={handleClick}>
+			{children}
+		</a>
+	);
+}
+
 const markdownComponents: MarkdownComponents = {
+	a: MarkdownAnchor,
 	ul: ({ children, ...props }) => {
 		const items = visibleMarkdownChildren(children);
 		if (items.length === 0) {
