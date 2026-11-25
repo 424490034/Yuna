@@ -487,7 +487,6 @@ export enum NodeIPCServerUrl {
   Aria2MediaDownloadClear = '/aria2/media/clear',
   Aria2MediaMergeSegments = '/aria2/media/merge/segments',
   Aria2MediaMerge = '/aria2/media/merge',
-  Aria2MediaToolsInstall = '/aria2/media/tools/install',
   Aria2GetGlobalStats = '/aria2/stats/global',
   Aria2ForceShutdownEngine = '/aria2/engine/shutdown/force',
   Aria2GetVersion = '/aria2/version',

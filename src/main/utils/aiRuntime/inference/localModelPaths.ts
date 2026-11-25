@@ -78,3 +78,6 @@ export const STT_MODELS_DIR = path.join(LOCAL_MODELS_DIR, 'stt')
 
 // 语音合成模型目录
 export const TTS_MODELS_DIR = path.join(LOCAL_MODELS_DIR, 'tts')
+
+// FFmpeg 运行时目录（按固定版本分目录存放，供语音合成与文件转换共用）
+export const FFMPEG_RUNTIME_DIR = path.join(LOCAL_MODELS_DIR, 'ffmpeg')

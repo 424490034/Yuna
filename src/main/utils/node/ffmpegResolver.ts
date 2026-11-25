@@ -12,6 +12,7 @@ import { MERGE_CONFIG_TOOL_PATH, MERGE_CONFIG_TOOL_FFPROBE_PATH } from '../../co
 /** 二进制来源 */
 export type FfmpegBinarySource =
   | 'env'
+  | 'local-model'
   | 'filee-engine'
   | 'bundled-asset'
   | 'system-path'
@@ -113,6 +114,25 @@ function resolveFileeEngineBinary(names: readonly string[]): string | null {
   return findBinaryUnder(engineRoot, names);
 }
 
+/** 本地模型 FFmpeg 根目录（由主进程登记；worker/fork 未登记时为 null） */
+let localModelFfmpegRoot: string | null = null;
+
+/**
+ * 登记本地模型 FFmpeg 根目录（主进程启动时调用）
+ * @param root 根目录；null 表示未启用
+ */
+export function setLocalModelFfmpegRoot(root: string | null): void {
+  localModelFfmpegRoot = root;
+}
+
+/** 本地模型下载的 FFmpeg 二进制（未安装返回 null） */
+function resolveLocalModelBinary(names: readonly string[]): string | null {
+  if (!localModelFfmpegRoot) {
+    return null;
+  }
+  return findBinaryUnder(localModelFfmpegRoot, names);
+}
+
 /** 系统 PATH 中查找二进制 */
 function resolveFromSystemPath(names: readonly string[]): string | null {
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
@@ -162,6 +182,10 @@ function resolveFfmpeg(): { path: string | null; source: FfmpegBinarySource } {
   if (fromEnv) {
     return { path: fromEnv, source: 'env' };
   }
+  const fromLocalModel = resolveLocalModelBinary(FFMPEG_NAMES);
+  if (fromLocalModel) {
+    return { path: fromLocalModel, source: 'local-model' };
+  }
   const fromFilee = resolveFileeEngineBinary(FFMPEG_NAMES);
   if (fromFilee) {
     return { path: fromFilee, source: 'filee-engine' };
@@ -181,6 +205,10 @@ function resolveFfprobe(): { path: string | null; source: FfmpegBinarySource } {
   const fromEnv = readEnvBinary(['YUNA_FFPROBE_PATH', 'FFPROBE_PATH']);
   if (fromEnv) {
     return { path: fromEnv, source: 'env' };
+  }
+  const fromLocalModel = resolveLocalModelBinary(FFPROBE_NAMES);
+  if (fromLocalModel) {
+    return { path: fromLocalModel, source: 'local-model' };
   }
   const fromFilee = resolveFileeEngineBinary(FFPROBE_NAMES);
   if (fromFilee) {

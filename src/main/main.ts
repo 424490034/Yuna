@@ -126,6 +126,8 @@ import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
 import { ncmDecode } from './utils/ncmDecode';
 import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
 import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
+import { setLocalModelFfmpegRoot } from './utils/node/ffmpegResolver';
+import { FFMPEG_RUNTIME_DIR } from './utils/aiRuntime/inference/localModelPaths';
 import { processErrorListen } from './utils/logger';
 import { createShutdownGate } from './utils/shutdownGateWiring';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
@@ -248,7 +250,8 @@ app.on(
   },
 );
 
-// info 应用启动时的 FFmpeg 运行时路径；引擎后续安装完成时由 EngineManager 再次刷新
+// info 应用启动时的 FFmpeg 运行时路径；本地模型目录优先，下载/移除后由下载服务再次刷新
+setLocalModelFfmpegRoot(FFMPEG_RUNTIME_DIR);
 applyFfmpegRuntimePaths();
 
 // info preload文件路径

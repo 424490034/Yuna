@@ -1,7 +1,6 @@
 // info 视频转码 FFmpeg 运行时状态查询
 // info 供光影工坊在开始转码前检测；同时返回摘要/签名与 macOS 信任状态
 
-import { getFfmpegInstallError } from '../../../../filee/ffmpegInstallError';
 import { resolveFfmpegRuntime } from '../../../../node/ffmpegResolver';
 import {
   verifyFfmpegBinaries,
@@ -20,8 +19,6 @@ export type VideoFfmpegStatusResp = {
   ffprobePath: string | null;
   /** 安装前后校验结果（不可用时为 null） */
   verification: FfmpegBinariesVerification | null;
-  /** 最近一次安装/校验错误 */
-  installError: string | null;
 };
 
 /** 查询当前 FFmpeg 运行时状态 */
@@ -36,6 +33,5 @@ export default async function (): Promise<VideoFfmpegStatusResp> {
     ffmpegPath: runtime.ffmpegPath,
     ffprobePath: runtime.ffprobePath,
     verification,
-    installError: getFfmpegInstallError(),
   };
 }

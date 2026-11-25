@@ -156,15 +156,41 @@ describe('getFileeEnginesSnapshot', () => {
     await expect(getFileeEnginesSnapshot()).rejects.toThrow('未安装')
   })
 
-  it('返回引擎清单', async () => {
+  it('返回引擎清单并隐藏未安装的 ffmpeg（已迁至本地模型）', async () => {
     mockedResolveCli.mockReturnValue('/fake/cli')
     mockedRunCli.mockResolvedValue(
-      cliResult(JSON.stringify({ platform: 'win-x64', engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+      cliResult(
+        JSON.stringify({
+          platform: 'win-x64',
+          engines: [
+            { id: 'pandoc', status: 'notinstalled' },
+            { id: 'ffmpeg', status: 'notinstalled' },
+          ],
+        }),
+      ),
     )
     const snapshot = await getFileeEnginesSnapshot()
     expect(snapshot.platform).toBe('win-x64')
     expect(snapshot.engines).toHaveLength(1)
+    expect(snapshot.engines[0]?.id).toBe('pandoc')
     expect(snapshot.installing).toBeNull()
+  })
+
+  it('ffmpeg 由外部提供（owncopy）时保留展示', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    mockedRunCli.mockResolvedValue(
+      cliResult(
+        JSON.stringify({
+          platform: 'win-x64',
+          engines: [
+            { id: 'pandoc', status: 'notinstalled' },
+            { id: 'ffmpeg', status: 'owncopy', fromSystem: true },
+          ],
+        }),
+      ),
+    )
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.engines.map((engine) => engine.id)).toEqual(['pandoc', 'ffmpeg'])
   })
 
   it('解析失败时抛错', async () => {
@@ -178,6 +204,11 @@ describe('startFileeEngineInstall / cancel', () => {
   it('CLI 未就绪时拒绝安装', () => {
     mockedResolveCli.mockReturnValue(null)
     expect(() => startFileeEngineInstall('pandoc')).toThrow('未安装')
+  })
+
+  it('ffmpeg 安装请求被拒绝（已迁至本地模型）', () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    expect(() => startFileeEngineInstall('ffmpeg')).toThrow('本地模型')
   })
 
   it('安装中进度写入快照，完成后清空', async () => {
@@ -211,7 +242,7 @@ describe('startFileeEngineInstall / cancel', () => {
     const fake = createFakeChild()
     mockedSpawn.mockReturnValue(fake.child)
     startFileeEngineInstall('pandoc')
-    expect(() => startFileeEngineInstall('ffmpeg')).toThrow('已有引擎正在安装')
+    expect(() => startFileeEngineInstall('tesseract')).toThrow('已有引擎正在安装')
   })
 
   it('取消安装返回 true 并杀进程', () => {

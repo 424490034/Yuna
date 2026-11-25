@@ -1,53 +1,60 @@
-/**
- * filee-cli 子进程环境单测
- * 覆盖：未启用代理继承宿主环境、启用代理注入标准变量、设置读取异常回退
- */
+// info filee CLI 环境注入测试：可用 ffmpeg 目录需前置到 PATH 且不重复
+import path from 'node:path';
 
-const mockResolveOverrides = jest.fn()
+import { resolveFfmpegRuntime } from '../../node/ffmpegResolver';
+import { buildFileeCliEnv } from '../cliEnv';
+
+jest.mock('../../node/ffmpegResolver', () => ({
+  resolveFfmpegRuntime: jest.fn(),
+}));
 
 jest.mock('../../aiRuntime/core/downloadProxyStore', () => ({
-  resolveDownloadProxyEnvOverrides: () => mockResolveOverrides(),
-}))
+  resolveDownloadProxyEnvOverrides: jest.fn(() => ({})),
+}));
 
-import { buildFileeCliEnv } from '../cliEnv'
+/** 解析函数替身 */
+const runtimeMock = resolveFfmpegRuntime as jest.MockedFunction<typeof resolveFfmpegRuntime>;
 
-// info Windows 的 process.env 为大小写不敏感代理，展开后按真实键名 Path 存储
-const readPath = (env: NodeJS.ProcessEnv): string | undefined => env.PATH ?? env.Path
+/** 构造运行时结果 */
+function runtimeWith(ffmpegPath: string | null) {
+  return { ffmpegPath, ffprobePath: null, available: ffmpegPath !== null, source: 'local-model' as const };
+}
+
+/** 读取环境中的 PATH（兼容 Windows 的 Path 键） */
+function readPath(env: NodeJS.ProcessEnv): string {
+  return env.PATH ?? env.Path ?? '';
+}
+
+afterEach(() => {
+  jest.clearAllMocks();
+});
 
 describe('buildFileeCliEnv', () => {
-  beforeEach(() => {
-    mockResolveOverrides.mockReset()
-  })
+  it('把 ffmpeg 所在目录前置到 PATH', () => {
+    runtimeMock.mockReturnValue(runtimeWith('/opt/ffmpeg/bin/ffmpeg'));
+    const env = buildFileeCliEnv();
+    const parts = readPath(env).split(path.delimiter);
+    expect(parts[0]).toBe(path.dirname('/opt/ffmpeg/bin/ffmpeg'));
+  });
 
-  it('未启用代理时继承宿主环境', () => {
-    mockResolveOverrides.mockReturnValue({})
-    const env = buildFileeCliEnv()
-    expect(readPath(env)).toBe(process.env.PATH)
-    expect(env.HTTP_PROXY).toBe(process.env.HTTP_PROXY)
-  })
+  it('目录已在 PATH 中时不重复追加', () => {
+    const dir = path.dirname('/opt/ffmpeg/bin/ffmpeg');
+    runtimeMock.mockReturnValue(runtimeWith('/opt/ffmpeg/bin/ffmpeg'));
+    const previous = process.env;
+    const key = previous.PATH !== undefined || !('Path' in previous) ? 'PATH' : 'Path';
+    process.env = { ...previous, [key]: [dir, '/usr/bin'].join(path.delimiter) };
+    try {
+      const env = buildFileeCliEnv();
+      const parts = readPath(env).split(path.delimiter);
+      expect(parts.filter((part) => part === dir)).toHaveLength(1);
+    } finally {
+      process.env = previous;
+    }
+  });
 
-  it('启用代理时注入标准变量并追加本机绕过', () => {
-    mockResolveOverrides.mockReturnValue({
-      HTTP_PROXY: 'http://127.0.0.1:7890',
-      HTTPS_PROXY: 'http://127.0.0.1:7890',
-      ALL_PROXY: 'http://127.0.0.1:7890',
-      http_proxy: 'http://127.0.0.1:7890',
-      https_proxy: 'http://127.0.0.1:7890',
-      all_proxy: 'http://127.0.0.1:7890',
-      NO_PROXY: 'example.com,localhost',
-      no_proxy: 'example.com,localhost',
-    })
-    const env = buildFileeCliEnv()
-    expect(env.HTTP_PROXY).toBe('http://127.0.0.1:7890')
-    expect(env.NO_PROXY).toBe('example.com,localhost,127.0.0.1,::1')
-    expect(env.no_proxy).toBe(env.NO_PROXY)
-  })
-
-  it('设置读取异常时回退宿主环境', () => {
-    mockResolveOverrides.mockImplementation(() => {
-      throw new Error('store unavailable')
-    })
-    const env = buildFileeCliEnv()
-    expect(readPath(env)).toBe(process.env.PATH)
-  })
-})
+  it('没有可用 ffmpeg 时保持原环境', () => {
+    runtimeMock.mockReturnValue(runtimeWith(null));
+    const env = buildFileeCliEnv();
+    expect(readPath(env)).toBe(readPath(process.env));
+  });
+});

@@ -1299,6 +1299,7 @@ export const messagesZhCN: Record<string, string> = {
   "FFmpeg and FFprobe status for HLS/DASH merging":
     "HLS/DASH 音视频合并所需的 FFmpeg/FFprobe 状态",
   "Environment variable": "环境变量",
+  "Local models": "本地模型",
   "Filee engine": "Filee 引擎",
   "Bundled asset": "内置资源",
   "System PATH": "系统 PATH",
@@ -1311,17 +1312,10 @@ export const messagesZhCN: Record<string, string> = {
   "FFprobe available": "FFprobe 可用",
   "FFprobe unavailable": "FFprobe 不可用",
   "Binary source": "二进制来源",
-  "HLS/DASH media downloads require FFmpeg to merge audio and video. If it is missing, install FFmpeg or set YUNA_FFMPEG_PATH.":
-    "HLS/DASH 媒体下载需要 FFmpeg 合并音视频。若未安装，请安装 FFmpeg 或设置 YUNA_FFMPEG_PATH。",
+  "HLS/DASH media downloads require FFmpeg to merge audio and video. Download it in Settings > Local Models, or set YUNA_FFMPEG_PATH.":
+    "HLS/DASH 媒体下载需要 FFmpeg 合并音视频。可在「设置 > 本地模型」下载，或设置 YUNA_FFMPEG_PATH。",
   "Copy path": "复制路径",
   "Reveal in folder": "在文件夹中显示",
-  "Install FFmpeg": "安装 FFmpeg",
-  "FFmpeg is already available": "FFmpeg 已可用，无需安装",
-  "FFmpeg installation started": "已开始安装 FFmpeg",
-  "FFmpeg installed successfully": "FFmpeg 安装成功",
-  "FFmpeg installation is still running. Refresh later.":
-    "FFmpeg 仍在安装中，请稍后刷新",
-  "Failed to install FFmpeg": "安装 FFmpeg 失败",
   "Unsupported link": "不支持的链接",
   "PCP is available when explicitly selected; diagnostics still verify UPnP/NAT-PMP reachability.": "显式选择 PCP 时可用；诊断仍会校验 UPnP/NAT-PMP 可达性。",
   "Remote plugin marketplace": "远程插件市场",

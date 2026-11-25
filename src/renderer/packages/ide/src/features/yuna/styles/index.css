@@ -36162,6 +36162,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-status-error);
 }
 
+.ref-local-model-source {
+	margin: 6px 0 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
 .ref-local-model-online {
 	display: flex;
 	align-items: center;

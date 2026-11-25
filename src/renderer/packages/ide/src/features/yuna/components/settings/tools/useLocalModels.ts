@@ -46,6 +46,7 @@ export function useLocalModels(
     ocr: false,
     stt: false,
     tts: false,
+    ffmpeg: false,
   });
   const [sttTier, setSttTier] = useState<LocalSttTier>(DEFAULT_LOCAL_STT_TIER);
   const [ttsModel, setTtsModel] = useState<TtsModelChoice>(DEFAULT_LOCAL_TTS_MODEL);
@@ -130,7 +131,9 @@ export function useLocalModels(
       { kind: 'embedding' },
       { kind: 'ocr' },
       { kind: 'stt', tier: DEFAULT_LOCAL_STT_TIER },
-      // info 有 shell 时 TTS 状态由语音引擎选择 effect 查询，避免默认模型覆盖 Edge 在线态
+      // info ffmpeg 运行时与语音链路无关，独立查询安装与来源状态
+      { kind: 'ffmpeg' },
+      // info 无 shell 时 TTS 状态由下方选择 effect 查询，这里跳过默认模型覆盖 Edge 在线态
       ...(shell ? [] : [{ kind: 'tts' as const, modelId: DEFAULT_LOCAL_TTS_MODEL }]),
     ];
     const loadAll = async (): Promise<void> => {

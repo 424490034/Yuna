@@ -16,11 +16,7 @@ interface MockStatus {
   verification?: {
     status: 'verified' | 'unverified' | 'failed';
     message: string;
-    ffmpeg: {
-      status: 'verified' | 'unverified' | 'failed';
-      message: string;
-      trust: { requiresUserAction: boolean; message: string | null };
-    } | null;
+    ffmpeg: { status: 'verified' | 'unverified' | 'failed'; message: string } | null;
     ffprobe: null;
   } | null;
 }
@@ -34,11 +30,7 @@ let mockStatus: MockStatus = {
   verification: {
     status: 'verified',
     message: 'FFmpeg 校验通过（SHA-256）',
-    ffmpeg: {
-      status: 'verified',
-      message: 'FFmpeg 校验通过（SHA-256）',
-      trust: { requiresUserAction: false, message: null },
-    },
+    ffmpeg: { status: 'verified', message: 'FFmpeg 校验通过（SHA-256）' },
     ffprobe: null,
   },
 };
@@ -46,27 +38,8 @@ let mockStatus: MockStatus = {
 /** 刷新回调 */
 const mockRefetch = jest.fn().mockResolvedValue({ data: mockStatus });
 
-/** 安装回调 */
-const mockInstall = jest.fn().mockResolvedValue({
-  data: {
-    available: true,
-    started: false,
-    source: 'system-path',
-    ffmpegPath: 'C:/tools/ffmpeg.exe',
-    ffprobePath: 'C:/tools/ffprobe.exe',
-    message: '',
-  },
-});
-
 jest.mock('../../../../../apis/aria2/media', () => ({
-  useGetMediaToolsStatus: () => [
-    {
-      loading: false,
-      data: mockStatus,
-    },
-    mockRefetch,
-  ],
-  useInstallMediaFfmpeg: () => [{ loading: false }, mockInstall],
+  useGetMediaToolsStatus: () => [{ loading: false, data: mockStatus }, mockRefetch],
 }));
 
 jest.mock('../../../../../apis/basicsOrder', () => ({
@@ -74,11 +47,7 @@ jest.mock('../../../../../apis/basicsOrder', () => ({
 }));
 
 jest.mock('../../../../../hooks/useMessage', () => ({
-  useMessage: () => ({
-    success: jest.fn(),
-    error: jest.fn(),
-    info: jest.fn(),
-  }),
+  useMessage: () => ({ success: jest.fn(), error: jest.fn(), info: jest.fn() }),
 }));
 
 jest.mock('../../../../../utils/copy', () => ({
@@ -95,11 +64,7 @@ beforeEach(() => {
     verification: {
       status: 'verified',
       message: 'FFmpeg 校验通过（SHA-256）',
-      ffmpeg: {
-        status: 'verified',
-        message: 'FFmpeg 校验通过（SHA-256）',
-        trust: { requiresUserAction: false, message: null },
-      },
+      ffmpeg: { status: 'verified', message: 'FFmpeg 校验通过（SHA-256）' },
       ffprobe: null,
     },
   };
@@ -115,7 +80,13 @@ describe('MediaToolsPanel', () => {
     expect(screen.getByText('C:/tools/ffmpeg.exe')).toBeInTheDocument();
   });
 
-  it('缺失 FFmpeg 时可触发安装并刷新状态', async () => {
+  it('来源为本地模型时展示对应来源名', () => {
+    mockStatus = { ...mockStatus, source: 'local-model' };
+    render(<MediaToolsPanel />);
+    expect(screen.getByText('本地模型')).toBeInTheDocument();
+  });
+
+  it('缺失 FFmpeg 时不再提供安装按钮，只保留刷新', async () => {
     mockStatus = {
       available: false,
       source: 'none',
@@ -125,13 +96,11 @@ describe('MediaToolsPanel', () => {
     mockRefetch.mockResolvedValue({ data: mockStatus });
 
     render(<MediaToolsPanel />);
-    fireEvent.click(screen.getByText('安装 FFmpeg'));
+    expect(screen.queryByText('安装 FFmpeg')).toBeNull();
+    fireEvent.click(screen.getByText('刷新'));
 
     await waitFor(() => {
-      expect(mockInstall).toHaveBeenCalledTimes(1);
-    });
-    await waitFor(() => {
-      expect(mockRefetch).toHaveBeenCalled();
+      expect(mockRefetch).toHaveBeenCalledTimes(1);
     });
   });
 });

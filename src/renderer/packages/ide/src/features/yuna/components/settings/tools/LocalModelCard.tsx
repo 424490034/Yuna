@@ -99,6 +99,8 @@ interface LocalModelCardProps {
   externalImportable?: boolean;
   /** 内嵌选择控件 */
   extra?: ReactNode;
+  /** 就绪后的来源提示（如 FFmpeg 来自环境变量/本地模型/系统 PATH） */
+  sourceHint?: ReactNode;
   /** 打开官方下载页 */
   onOpenDownload: () => void;
   /** 选择外部目录 */
@@ -133,6 +135,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
     externalActive = false,
     externalImportable = true,
     extra,
+    sourceHint,
     t,
     onOpenDownload,
     onImportExternal,
@@ -201,6 +204,8 @@ export function LocalModelCard(props: LocalModelCardProps) {
           <span>{t('settings.localModels.onlineNotice')}</span>
         </div>
       ) : null}
+
+      {sourceHint ? <p className="ref-local-model-source">{sourceHint}</p> : null}
 
       <div className="ref-local-model-actions">
         {!online && status === 'not_downloaded' && !isUnsupported ? (

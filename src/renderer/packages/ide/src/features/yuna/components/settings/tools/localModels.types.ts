@@ -7,7 +7,7 @@ import type {
 import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 
 /** 本地模型种类 */
-export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts';
+export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts' | 'ffmpeg';
 
 /** 本地模型状态标识（online=Edge 在线模型，无需下载） */
 export type LocalModelStatus =
@@ -49,6 +49,8 @@ export interface LocalModelStatusPayload {
   attempt?: number;
   /** 是否登记了外部目录 */
   external?: boolean;
+  /** 真实来源（仅 ffmpeg 运行时返回） */
+  source?: string;
   /** 最近一次下载失败原因 */
   error?: string;
 }

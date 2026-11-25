@@ -13,20 +13,22 @@ import {
 import {
   isLocalModelKind,
   type LocalModelDownloadService,
-  type LocalModelDownloadProgress,
   type LocalModelKind,
-  type LocalModelStatus as LocalModelState,
 } from '../../../aiRuntime/inference/LocalModelDownloadService'
 import { onnxRuntimeBinaryService } from '../../../aiRuntime/inference/OnnxRuntimeBinaryService'
+import { localFfmpegDownloadService } from '../../../aiRuntime/inference/localFfmpegDownloadService'
+import { resolveFfmpegRuntime } from '../../../node/ffmpegResolver'
 import { gptSovitsService, isGptSovitsTtsReady } from '../../../aiRuntime/inference/gptsovits/gptsovitsService'
 import { aiLogger } from '../../../logger'
 import {
   clearExternalModelByInput,
-  hasExternalModel,
   importExternalModel,
-  resolveExternalModelKey,
   type ExternalModelImportResult,
 } from '../../../aiRuntime/inference/localModelExternalImport'
+import {
+  buildLocalModelSnapshot,
+  type LocalModelSnapshot,
+} from './localModelSnapshot'
 
 // info 请求体
 interface LocalModelBody {
@@ -45,20 +47,21 @@ interface LocalModelSettingsRequest {
   requestBody: { body: { hfMirror?: unknown } }
 }
 
-// info 状态响应（含最近一次进度详情）
-interface LocalModelSnapshot {
-  status: LocalModelState | 'needs_config'
-  progress: number
-  loaded?: number
-  total?: number
-  bytesPerSecond?: number
-  etaSeconds?: number
-  mirror?: string
-  attempt?: number
-  /** 是否登记了外部目录 */
-  external?: boolean
-  /** 最近一次下载失败原因 */
-  error?: string
+// info 请求体
+interface LocalModelBody {
+  kind: string
+  tier?: unknown
+  modelId?: unknown
+}
+
+// info 端点请求结构
+interface LocalModelRequest {
+  requestBody: { body: LocalModelBody }
+}
+
+// info 设置保存请求结构
+interface LocalModelSettingsRequest {
+  requestBody: { body: { hfMirror?: unknown } }
 }
 
 // info 校验并解析 kind，未知 kind 依旧拒绝
@@ -75,7 +78,7 @@ export async function queryLocalModelReady(body: LocalModelBody): Promise<boolea
     return isGptSovitsTtsReady()
   }
   const service = resolveService(body)
-  const snap = snapshot(service)
+  const snap = buildLocalModelSnapshot(service)
   return snap.status === 'ready'
 }
 
@@ -90,31 +93,12 @@ function resolveService(body: LocalModelBody): LocalModelDownloadService {
       if (body.tier !== undefined) localSttDownloadService.selectTier(body.tier)
       return localSttDownloadService
     case 'tts':
-      // info GPT-SoVITS 走独立引擎服务
+      // info GPT-SoVITS 走独立服务
       if (body.modelId === 'gptsovits') return gptSovitsService
       if (body.modelId !== undefined) localTtsDownloadService.selectModel(body.modelId)
       return localTtsDownloadService
-  }
-}
-
-// info 生成当前服务快照（进度详情取最近一次负载）
-function snapshot(service: LocalModelDownloadService, body?: LocalModelBody): LocalModelSnapshot {
-  const info: LocalModelDownloadProgress | null = service.getProgressInfo()
-  const kind = body && isLocalModelKind(body.kind) ? body.kind : null
-  const modelKey = kind
-    ? resolveExternalModelKey({ kind, tier: body?.tier, modelId: body?.modelId, dir: '' })
-    : null
-  return {
-    status: service.getStatus(),
-    progress: service.getProgress(),
-    loaded: info?.loaded,
-    total: info?.total,
-    bytesPerSecond: info?.bytesPerSecond,
-    etaSeconds: info?.etaSeconds,
-    mirror: info?.mirror,
-    attempt: info?.attempt,
-    error: service.getLastError() ?? undefined,
-    ...(kind && modelKey ? { external: hasExternalModel(kind, modelKey) } : {}),
+    case 'ffmpeg':
+      return localFfmpegDownloadService
   }
 }
 
@@ -150,6 +134,10 @@ function startBackgroundDownload(service: LocalModelDownloadService, kind: Local
 export async function importModel(requestData: LocalModelRequest): Promise<ExternalModelImportResult> {
   const body = requestData.requestBody.body
   const kind = parseKind(body.kind)
+  // info ffmpeg 运行时由固定版本下载管理，不接受外部目录登记
+  if (kind === 'ffmpeg') {
+    return { ok: false, missing: [], error: 'ffmpeg-runtime-external-unsupported' }
+  }
   const rawDir = (body as unknown as Record<string, unknown>).dir
   const dir = typeof rawDir === 'string' ? rawDir : ''
   return importExternalModel({ kind, tier: body.tier, modelId: body.modelId, dir })
@@ -161,6 +149,10 @@ export async function clearExternalModelStatus(
 ): Promise<{ ok: boolean; removed: boolean }> {
   const body = requestData.requestBody.body
   const kind = parseKind(body.kind)
+  // info ffmpeg 运行时没有外部目录登记，清理直接返回未处理
+  if (kind === 'ffmpeg') {
+    return { ok: false, removed: false }
+  }
   const removed = await clearExternalModelByInput({
     kind,
     tier: body.tier,
@@ -179,7 +171,14 @@ export async function status(requestData: LocalModelRequest): Promise<LocalModel
   if (service.getStatus() === 'not_downloaded' && service.hasWeights() && !service.runtimeReady()) {
     startBackgroundDownload(service, kind)
   }
-  const snap = snapshot(service, body)
+  const snap = buildLocalModelSnapshot(service, body)
+  // info ffmpeg 已由其它来源（环境变量/转换内核/系统 PATH）提供时按已安装展示，不再提示下载
+  if (kind === 'ffmpeg' && snap.status !== 'downloading' && snap.status !== 'ready') {
+    const runtime = resolveFfmpegRuntime()
+    if (runtime.available) {
+      return { ...snap, status: 'ready', progress: 100, source: runtime.source }
+    }
+  }
   // info GPT-SoVITS 引擎就绪但缺少可用音色时提示待配置
   if (body.kind === 'tts' && body.modelId === 'gptsovits' && snap.status === 'ready') {
     const ready = await isGptSovitsTtsReady()
@@ -194,7 +193,7 @@ export async function download(requestData: LocalModelRequest): Promise<LocalMod
   const kind = parseKind(body.kind)
   const service = resolveService(body)
   startBackgroundDownload(service, kind)
-  return snapshot(service, body)
+  return buildLocalModelSnapshot(service, body)
 }
 
 // info 取消下载
@@ -204,7 +203,7 @@ export async function cancel(requestData: LocalModelRequest): Promise<LocalModel
   const service = resolveService(body)
   service.cancel()
   await cleanupOnnxRuntime(kind)
-  return snapshot(service)
+  return buildLocalModelSnapshot(service)
 }
 
 // info 删除本地模型
@@ -224,7 +223,7 @@ export async function reset(requestData: LocalModelRequest): Promise<LocalModelS
   const service = resolveService(body)
   await service.reset()
   await cleanupOnnxRuntime(kind)
-  return snapshot(service, body)
+  return buildLocalModelSnapshot(service, body)
 }
 
 // info 读取本地模型设置

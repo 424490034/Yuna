@@ -70,6 +70,17 @@ function seedFileeEngines(baseDir: string): { ffmpeg: string; ffprobe: string } 
   return { ffmpeg, ffprobe };
 }
 
+/** 在本地模型目录放置 ffmpeg/ffprobe 假二进制 */
+function seedLocalModelFfmpeg(rootDir: string): { ffmpeg: string; ffprobe: string } {
+  const binDir = path.join(rootDir, 'N-test', 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const ffmpeg = path.join(binDir, binaryName('ffmpeg'));
+  const ffprobe = path.join(binDir, binaryName('ffprobe'));
+  fs.writeFileSync(ffmpeg, '');
+  fs.writeFileSync(ffprobe, '');
+  return { ffmpeg, ffprobe };
+}
+
 /** 清空二进制相关环境变量 */
 function clearBinaryEnv(): void {
   for (const key of ['YUNA_FFMPEG_PATH', 'FFMPEG_PATH', 'YUNA_FFPROBE_PATH', 'FFPROBE_PATH'] as const) {
@@ -134,5 +145,37 @@ describe('resolveFfmpegRuntime', () => {
     expect(runtime.ffmpegPath).toBe(seeded.ffmpeg);
     expect(runtime.ffprobePath).toBe(seeded.ffprobe);
     expect(runtime.available).toBe(true);
+  });
+
+  it('本地模型目录优先于 Filee 引擎目录', async () => {
+    const fileeBase = makeTempDir();
+    seedFileeEngines(fileeBase);
+    redirectFileeEngineDir(fileeBase);
+    const localRoot = makeTempDir();
+    const seeded = seedLocalModelFfmpeg(localRoot);
+
+    jest.resetModules();
+    const resolver = (await import('../ffmpegResolver')) as typeof import('../ffmpegResolver');
+    resolver.setLocalModelFfmpegRoot(localRoot);
+    const runtime = resolver.resolveFfmpegRuntime();
+    expect(runtime.source).toBe('local-model');
+    expect(runtime.ffmpegPath).toBe(seeded.ffmpeg);
+    expect(runtime.ffprobePath).toBe(seeded.ffprobe);
+  });
+
+  it('环境变量仍优先于本地模型目录', async () => {
+    const localRoot = makeTempDir();
+    seedLocalModelFfmpeg(localRoot);
+    const overrideDir = makeTempDir();
+    const overrideFfmpeg = path.join(overrideDir, binaryName('ffmpeg'));
+    fs.writeFileSync(overrideFfmpeg, '');
+    process.env.YUNA_FFMPEG_PATH = overrideFfmpeg;
+
+    jest.resetModules();
+    const resolver = (await import('../ffmpegResolver')) as typeof import('../ffmpegResolver');
+    resolver.setLocalModelFfmpegRoot(localRoot);
+    const runtime = resolver.resolveFfmpegRuntime();
+    expect(runtime.source).toBe('env');
+    expect(runtime.ffmpegPath).toBe(overrideFfmpeg);
   });
 });

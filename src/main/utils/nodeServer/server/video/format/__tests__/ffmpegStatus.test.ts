@@ -45,7 +45,6 @@ describe('FFmpeg 状态查询', () => {
         ffmpeg: null,
         ffprobe: null,
       },
-      installError: null,
     });
   });
 
@@ -62,7 +61,6 @@ describe('FFmpeg 状态查询', () => {
       ffmpegPath: null,
       ffprobePath: null,
       verification: null,
-      installError: null,
     });
     expect(mockedVerify).not.toHaveBeenCalled();
   });

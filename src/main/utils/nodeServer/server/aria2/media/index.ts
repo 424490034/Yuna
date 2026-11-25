@@ -4,10 +4,6 @@ import {
   getSharedMediaDownloader,
   type MediaDownloadTask,
 } from '../../../../downloadBridge/mediaDownload';
-import {
-  installMediaFfmpeg,
-  type MediaFfmpegInstallResult,
-} from '../../../../downloadBridge/mediaFfmpegInstall';
 import { createMediaDownload } from './create';
 import {
   listMediaMergeSegments,
@@ -167,13 +163,6 @@ export const clearMediaDownloads =
     return { cleared, tasks: downloader.list() };
   };
 
-/**
- * 检测并按需安装 FFmpeg
- * @returns 安装结果
- */
-export const installMediaTools = async (): Promise<MediaFfmpegInstallResult> =>
-  installMediaFfmpeg();
-
 /** 媒体下载路由 */
 export const mediaDownloadRouter = {
   [NodeIPCServerUrl.Aria2MediaDownloads]: listMediaDownloads,
@@ -185,5 +174,4 @@ export const mediaDownloadRouter = {
   [NodeIPCServerUrl.Aria2MediaDownloadClear]: clearMediaDownloads,
   [NodeIPCServerUrl.Aria2MediaMergeSegments]: listMediaMergeSegments,
   [NodeIPCServerUrl.Aria2MediaMerge]: mergeMediaSegments,
-  [NodeIPCServerUrl.Aria2MediaToolsInstall]: installMediaTools,
 };
