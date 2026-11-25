@@ -2,6 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { useYunaComposerProps } from '../useYunaComposerProps';
 import type { UseYunaComposerPropsParams } from '../useYunaComposerProps';
+import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/utils/composerStore';
 
 // info panelEntry 闭包依赖 import.meta.env，测试以真实附件 hook 与纯函数替代
 jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
@@ -13,9 +14,14 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const attachments = jest.requireActual<
     typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
   >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
+  // info 输入片段 store（真实实现）
+  const composerStore = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
+  >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
   return {
     segmentsToWireText: composerSegments.segmentsToWireText,
     useComposerAttachments: attachments.useComposerAttachments,
+    composerSegmentsStore: composerStore.composerSegmentsStore,
   };
 });
 
@@ -101,7 +107,7 @@ describe('useYunaComposerProps 附件能力', () => {
       'workspace:saveAttachment',
       expect.objectContaining({ fileName: 'shot.png' }),
     );
-    const fileSegment = result.current.composerSegments.find((segment) => segment.kind === 'file');
+    const fileSegment = composerSegmentsStore.forScope(result.current.composerScope).getMain().find((segment) => segment.kind === 'file');
     expect(fileSegment).toMatchObject({
       kind: 'file',
       path: '.yuna/ide-attachments/1-abc-shot.png',
@@ -141,7 +147,7 @@ describe('useYunaComposerProps 附件能力', () => {
 
     expect(attached).toEqual([]);
     expect(flash).toHaveBeenCalledWith('composer.attach.tooLarge');
-    expect(result.current.composerSegments).toEqual([]);
+    expect(composerSegmentsStore.forScope(result.current.composerScope).getMain()).toEqual([]);
   });
 
   it('图片选择按钮进入真实 loading 并防重复点击', async () => {
@@ -178,7 +184,7 @@ describe('useYunaComposerProps 附件能力', () => {
     });
 
     expect(result.current.sharedComposerProps.pickingImages).toBe(false);
-    const fileSegment = result.current.composerSegments.find((segment) => segment.kind === 'file');
+    const fileSegment = composerSegmentsStore.forScope(result.current.composerScope).getMain().find((segment) => segment.kind === 'file');
     expect(fileSegment).toMatchObject({ kind: 'file', path: '.yuna/ide-attachments/2-img.png' });
   });
 
@@ -219,6 +225,6 @@ describe('useYunaComposerProps 附件能力', () => {
     });
 
     expect(attached).toEqual([]);
-    expect(result.current.composerSegments).toEqual([]);
+    expect(composerSegmentsStore.forScope(result.current.composerScope).getMain()).toEqual([]);
   });
 });

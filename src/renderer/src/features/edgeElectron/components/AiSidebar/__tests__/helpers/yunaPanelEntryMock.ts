@@ -11,6 +11,11 @@ const messagePartsUtils = jest.requireActual<{
   partsToSegments: (parts: ReadonlyArray<{ kind: string }>) => Array<{ id: string; kind: string }>;
 }>('../../../../../../../packages/ide/src/features/yuna/utils/messageParts');
 
+// info 真实输入片段 store（嵌入面板根组件改由外部 store 持有片段）
+const composerStore = jest.requireActual<
+  typeof import('../../../../../../../packages/ide/src/features/yuna/utils/composerStore')
+>('../../../../../../../packages/ide/src/features/yuna/utils/composerStore');
+
 // info 生成 panelEntry 模块桩
 export function createYunaPanelEntryMock(
   ReactActual: typeof import('react'),
@@ -147,6 +152,8 @@ export function createYunaPanelEntryMock(
       return value;
     },
     AgentChatPanel: MockAgentChatPanel,
+    composerSegmentsActions: composerStore.composerSegmentsActions,
+    composerSegmentsStore: composerStore.composerSegmentsStore,
     EditorChatRail: MockEditorChatRail,
     AgentSidebarThreadItem: MockAgentSidebarThreadItem,
     AppShellProviders: ({ children }: { children?: ReactNode }) => children,

@@ -111,6 +111,11 @@ import {
 	useAppShellSettings,
 } from '../shell/appShellContexts';
 import { userMessageToSegments, type ComposerLineRange, type ComposerSegment } from '../../utils/composerSegments';
+import {
+	composerSegmentsStore,
+	DEFAULT_COMPOSER_SCOPE,
+	type ComposerScope,
+} from '../../utils/composerStore';
 import { partsToSegments, type UserMessagePart } from '../../utils/messageParts';
 import type { WizardPending } from '../../hooks/useWizardPending';
 import { useBottomQueuePanel } from '../../hooks/useBottomQueuePanel';
@@ -206,12 +211,10 @@ export type AgentChatPanelProps = {
 	revertedFiles: ReadonlySet<string>;
 	revertedChangeKeys: ReadonlySet<string>;
 	resendFromUserIndex: number | null;
-	inlineResendSegments: ComposerSegment[];
-	setInlineResendSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
-	composerSegments: ComposerSegment[];
-	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
-	canSendComposer: boolean;
-	canSendInlineResend: boolean;
+	/** 是否已选模型（发送键门控；片段非空由输入区按订阅片段自行判定） */
+	composerSendReady: boolean;
+	/** 片段 store 作用域：IDE 缺省 'ide'，嵌入宿主传各自独立作用域避免串草稿 */
+	composerScope?: ComposerScope;
 	/** 面板内 Composer 浮层能力；不传时沿用 IDE 既有全局浮层（AppShellOverlays） */
 	composerOverlays?: ComposerOverlaysCapability;
 	sharedComposerProps: SharedComposerProps;
@@ -453,12 +456,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	revertedFiles,
 	revertedChangeKeys,
 	resendFromUserIndex,
-	inlineResendSegments,
-	setInlineResendSegments,
-	composerSegments,
-	setComposerSegments,
-	canSendComposer,
-	canSendInlineResend,
+	composerSendReady,
+	composerScope = DEFAULT_COMPOSER_SCOPE,
 	composerOverlays,
 	sharedComposerProps,
 	onStartInlineResend,
@@ -891,6 +890,11 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	if (isDevEnv) {
 		debugLog(`[perf] AgentChatPanel render: thread=${messagesThreadId}, messages=${displayMessages.length}, hasConv=${hasConversation}`);
 	}
+	/** 当前宿主作用域的稳定片段动作集（IDE 缺省 'ide'） */
+	const scopedComposer = useMemo(
+		() => composerSegmentsStore.forScope(composerScope),
+		[composerScope]
+	);
 	const { shell: appShell } = useAppShellChromeCore();
 	// info 轮次右键菜单当前打开的消息下标；null 表示关闭
 	const [turnActionsMenuIndex, setTurnActionsMenuIndex] = useState<number | null>(null);
@@ -901,15 +905,16 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	/** 恢复回退前草稿（文本 + 附件 chip） */
 	const restoreComposerDraft = useCallback(
 		(segments: ComposerSegment[]) => {
-			setComposerSegments(segments);
+			scopedComposer.setMain(segments);
 		},
-		[setComposerSegments]
+		[scopedComposer]
 	);
 	// info 回退编排：复用主进程 checkpoint/branch 回退通道与撤销 leaf 恢复
 	const rewindSession = useRewindSession({
 		threadId: messagesThreadId ?? currentId,
 		messages: displayMessages,
-		draftSegments: composerSegments,
+		// info 回退草稿按需读取外部 store：面板不因打字重渲染
+		getDraftSegments: () => scopedComposer.getMain(),
 		restoreDraft: restoreComposerDraft,
 		onReloadMessages: onReloadThreadMessages,
 		onOpenThread,
@@ -1190,14 +1195,24 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	 * 底部待发送队列面板：合并队列数据（usePendingQueue）与折叠/展开/退场状态机。
 	 * 与 TODO 面板共享贴底 ref，切换会话时按 conversationRenderKey 复位展开态。
 	 */
+	/** 主输入框片段实时读取 ref（队列合并/回填按需取值，不随打字重渲染） */
+	const composerSegmentsRefLive = useMemo<RefObject<ComposerSegment[]>>(
+		() => ({
+			get current() {
+				return scopedComposer.getMain();
+			},
+		}),
+		[scopedComposer]
+	);
 	const bottomQueuePanel = useBottomQueuePanel({
 		shell: appShell,
 		threadId: currentId,
 		atBottomRef: bottomTodoAtBottomRef,
 		scrollMessagesToBottom,
 		conversationRenderKey,
-		composerSegments,
-		setComposerSegments,
+		// info 片段经 store 按需读取：面板不因打字重渲染
+		composerSegmentsRef: composerSegmentsRefLive,
+		setComposerSegments: scopedComposer.setMain,
 		// info 队列操作失败反馈：失败不再静默（用户点「终止并发送」无反应时会看到原因）
 		onFeedback: onQueueActionFeedback,
 	});
@@ -2096,10 +2111,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							{...sharedComposerProps}
 							{...composerOverlaysComposerProps}
 							{...modelPickerComposerProps}
+							composerScope={composerScope}
 							slot="inline"
-							segments={inlineResendSegments}
-							setSegments={setInlineResendSegments}
-							canSend={canSendInlineResend}
+							canSendReady={composerSendReady}
 							extraClass="ref-capsule--inline-edit"
 							showGitBranchRow={false}
 							onOpenVoiceDiscussion={openVoiceDiscussion}
@@ -3213,11 +3227,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{...sharedComposerProps}
 				{...composerOverlaysComposerProps}
 				{...modelPickerComposerProps}
+				composerScope={composerScope}
 				slot="hero"
 				variant="editor-hero"
-				segments={composerSegments}
-				setSegments={setComposerSegments}
-				canSend={canSendComposer}
+				canSendReady={composerSendReady}
 				showGitBranchRow
 				senderPrefix={senderPrefix}
 				footer={footer}
@@ -3265,8 +3278,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					knowledgeBases={composerOverlays?.knowledgeBases}
 					webSearch={composerOverlays?.webSearch}
 					onToggleWebSearch={composerOverlays?.onToggleWebSearch}
-					setComposerSegments={setComposerSegments}
-					setInlineResendSegments={setInlineResendSegments}
+					setComposerSegments={scopedComposer.setMain}
+					setInlineResendSegments={scopedComposer.setInline}
 					composerRichHeroRef={sharedComposerProps.composerRichHeroRef}
 					composerRichBottomRef={sharedComposerProps.composerRichBottomRef}
 					composerRichInlineRef={sharedComposerProps.composerRichInlineRef}
@@ -3488,10 +3501,9 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					{...sharedComposerProps}
 					{...composerOverlaysComposerProps}
 					{...modelPickerComposerProps}
+					composerScope={composerScope}
 					slot="bottom"
-					segments={composerSegments}
-					setSegments={setComposerSegments}
-					canSend={canSendComposer}
+					canSendReady={composerSendReady}
 					showGitBranchRow
 					senderPrefix={senderPrefix}
 					footer={footer}

@@ -1,7 +1,11 @@
 // info Edge 面板主体：与 IDE 编辑器右抽屉同一套 DOM（对话 Tab 栏 + editor-rail 面板）
 // info 线程切换/重命名/删除/检索由 useEmbeddedChatRail 装配，消息/审批/模型来自嵌入会话
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppShellProviders, useI18n } from '../../../../../../packages/ide/src/features/yuna/panelEntry';
+import {
+  AppShellProviders,
+  composerSegmentsStore,
+  useI18n,
+} from '../../../../../../packages/ide/src/features/yuna/panelEntry';
 import { useEmbeddedChatRail } from '../../../../ai/yunaPanel/useEmbeddedChatRail';
 import { EmbeddedChatDock } from '../../../../ai/yunaPanel/EmbeddedChatDock';
 import { useYunaPanelProps } from '../../../../ai/yunaPanel/useYunaPanelProps';
@@ -119,14 +123,14 @@ export const EdgePanelView: React.FC<EdgePanelViewProps> = ({
     }
     const text = buildElementContextText(capturedElement);
     if (text) {
-      panelProps.setComposerSegments((prev) => [
+      composerSegmentsStore.forScope(panelProps.composerScope).setMain((prev) => [
         ...prev,
         { id: createSegmentId(), kind: 'text', text },
       ]);
     }
     setElementSelecting(false);
     onElementConsumed?.();
-  }, [capturedElement, onElementConsumed, panelProps]);
+  }, [capturedElement, onElementConsumed, panelProps.composerScope]);
 
   // info 切换元素选择（不支持时不渲染入口）
   const toggleElementSelection = () => {

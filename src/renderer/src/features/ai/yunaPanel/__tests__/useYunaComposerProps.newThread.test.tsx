@@ -13,9 +13,14 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   const attachments = jest.requireActual<
     typeof import('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments')
   >('../../../../../packages/ide/src/features/yuna/hooks/useComposerAttachments');
+  // info 输入片段 store（真实实现）
+  const composerStore = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
+  >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
   return {
     segmentsToWireText: composerSegments.segmentsToWireText,
     useComposerAttachments: attachments.useComposerAttachments,
+    composerSegmentsStore: composerStore.composerSegmentsStore,
   };
 });
 

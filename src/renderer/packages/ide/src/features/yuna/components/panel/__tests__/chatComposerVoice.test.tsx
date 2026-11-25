@@ -17,6 +17,7 @@ import {
   type VoiceConversationController,
 } from '../../../hooks/useVoiceConversation';
 import { ChatComposer } from '../ChatComposer';
+import { composerSegmentsActions } from '../../../utils/composerStore';
 
 /** 切断重编译链与 ACP 订阅（与本测试无关） */
 jest.mock('../ComposerRichInput', () => ({
@@ -68,9 +69,7 @@ function buildProps(
 ): Parameters<typeof ChatComposer>[0] {
   return {
     slot: 'bottom' as const,
-    segments: [],
-    setSegments: jest.fn(),
-    canSend: true,
+    canSendReady: true,
     showGitBranchRow: false,
     composerRichBottomRef: { current: null },
     composerRichHeroRef: { current: null },
@@ -121,6 +120,8 @@ function renderComposer(element: ReactElement) {
 
 describe('ChatComposer 语音输入', () => {
   beforeEach(() => {
+    // info 片段 store 为模块级单例：每个用例前清空，避免跨用例串文本
+    composerSegmentsActions.resetAll();
     resetVoiceTurnSignalForTests();
     lastVoiceParams = null;
     mockedSttSettings.mockReturnValue({ enabled: false, language: 'auto', submitTrigger: 'release' });
@@ -188,13 +189,14 @@ describe('ChatComposer 语音输入', () => {
 
   it('转写命中填入策略时写入草稿且不标记语音轮次', () => {
     const onSendText = jest.fn();
-    const setSegments = jest.fn();
     mockedSttSettings.mockReturnValue({
       enabled: true,
       language: 'auto',
       submitTrigger: 'never',
     });
-    renderComposer(<ChatComposer {...buildProps({ onSendText, setSegments })} />);
+    // info 预置已有文本：验证语音插入与已有行内文本衔接时补空格
+    composerSegmentsActions.setMain([{ id: 'seg-1', kind: 'text', text: '你好' }]);
+    renderComposer(<ChatComposer {...buildProps({ onSendText })} />);
 
     expect(lastVoiceParams?.submitTrigger).toBe('never');
     act(() => {
@@ -202,15 +204,10 @@ describe('ChatComposer 语音输入', () => {
     });
 
     expect(onSendText).not.toHaveBeenCalled();
-    expect(setSegments).toHaveBeenCalledTimes(1);
-    expect(isVoiceTurnPending()).toBe(false);
-    /** 与已有文本衔接时补空格，避免中英文粘连 */
-    const updater = setSegments.mock.calls[0]?.[0] as (
-      prev: Array<{ id: string; kind: 'text'; text: string }>,
-    ) => Array<{ id: string; kind: 'text'; text: string }>;
-    expect(updater([{ id: 'seg-1', kind: 'text', text: '你好' }])).toEqual([
+    expect(composerSegmentsActions.getMain()).toEqual([
       { id: 'seg-1', kind: 'text', text: '你好 继续' },
     ]);
+    expect(isVoiceTurnPending()).toBe(false);
   });
 
   it('录音期间展示本地预览文本', () => {

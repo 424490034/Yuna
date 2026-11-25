@@ -57,6 +57,7 @@ import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
+import { stripPlanFrontmatterForPreview } from '../utils/editorMarkdownView';
 import { clearTabPendingReveal } from '../utils/pendingReveal';
 import {
   AppShellProviders,
@@ -152,6 +153,7 @@ import {
   userMessageToSegments,
   type ComposerSegment,
 } from '../utils/composerSegments';
+import { composerSegmentsActions } from '../utils/composerStore';
 import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import {
   computeComposerContextUsedEstimate,
@@ -159,7 +161,7 @@ import {
   resolveContextWindowForMeter,
 } from '../utils/contextMeterFormat';
 import { getAtMentionRange } from '../utils/composerAtMention';
-import { textBeforeCaretForAt } from '../utils/composerRichDom';
+import { domPlainPrefixForAt, textBeforeCaretForAt } from '../utils/composerRichDom';
 import { insertComposerFileReference } from '../utils/composerInsertion';
 import {
   buildTerminalSnapshotContent,
@@ -1306,9 +1308,9 @@ function AppMainWorkspaceInner() {
     });
   }, [shell]);
   const {
-    composerSegments,
+    getComposerSegments,
     setComposerSegments,
-    inlineResendSegments,
+    getInlineResendSegments,
     setInlineResendSegments,
     composerMode,
     setComposerMode,
@@ -1814,7 +1816,7 @@ function AppMainWorkspaceInner() {
     setOpenTabs,
     filePath,
     setFilePath,
-    editorValue,
+    getEditorValue,
     setEditorValue,
     editorInlineDiffByPath,
     setEditorInlineDiffByPath,
@@ -2598,16 +2600,7 @@ function AppMainWorkspaceInner() {
     activeTabId,
     folders,
   });
-  /** 主输入框可发送（已选模型且内容非空） */
-  const canSendComposer = useMemo(
-    () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
-    [hasSelectedModel, composerSegments],
-  );
-  /** 内联重发可发送 */
-  const canSendInlineResend = useMemo(
-    () => hasSelectedModel && !segmentsTrimmedEmpty(inlineResendSegments),
-    [hasSelectedModel, inlineResendSegments],
-  );
+  // info 发送键可用态改由 ChatComposer 内部按订阅片段计算（根组件不再读取片段）
 
   /** 订阅外部追加草稿请求（托盘/快捷入口注入文本到输入框） */
   useEffect(() => {
@@ -2854,37 +2847,58 @@ function AppMainWorkspaceInner() {
   // info 底部/hero 槽输入内容键（wire 文本）；渲染期比对探测编辑，兼作捕获分发的草稿快照源
   const composerContentKeyRef = useRef('');
   const composerHistoryHadContentRef = useRef(false);
-  // info 底部/hero 槽输入结构化镜像（捕获分发 rememberDraft 用，保留 chip 结构）
-  const composerSegmentsMirrorRef = useRef<ComposerSegment[]>(composerSegments);
-  composerSegmentsMirrorRef.current = composerSegments;
+  // info 底部/hero 槽输入结构化镜像（捕获分发 rememberDraft 用，保留 chip 结构；由 store 订阅同步）
+  const composerSegmentsMirrorRef = useRef<ComposerSegment[]>(composerSegmentsActions.getMain());
   // info 内联重发槽内容键镜像（检测器用）
   const composerHistoryInlineKeyRef = useRef('');
   const composerHistoryInlineHadRef = useRef(false);
-  // info 内联重发槽结构化镜像（捕获分发 rememberDraft 用）
-  const inlineResendSegmentsMirrorRef = useRef<ComposerSegment[]>(inlineResendSegments);
-  inlineResendSegmentsMirrorRef.current = inlineResendSegments;
-  const composerContentKey = segmentsToWireText(composerSegments);
-  if (composerContentKeyRef.current !== composerContentKey) {
-    composerContentKeyRef.current = composerContentKey;
-    // info 跳过首帧与空态重写（''→'' 不触发）；''→内容 / 内容→'' 均为真实编辑
-    if (composerContentKey !== '' || composerHistoryHadContentRef.current) {
-      composerHistoryHadContentRef.current = composerContentKey !== '';
-      composerHistoryNotifyRef.current(composerContentKey);
-    }
-  } else {
-    composerHistoryHadContentRef.current = composerContentKey !== '';
-  }
-  // info 内联重发槽输入内容键（与底部槽共用浏览态：同一输入域语义，编辑即全局退出浏览态）
-  const inlineResendContentKey = segmentsToWireText(inlineResendSegments);
-  if (composerHistoryInlineKeyRef.current !== inlineResendContentKey) {
-    composerHistoryInlineKeyRef.current = inlineResendContentKey;
-    if (inlineResendContentKey !== '' || composerHistoryInlineHadRef.current) {
-      composerHistoryInlineHadRef.current = inlineResendContentKey !== '';
-      composerHistoryNotifyRef.current(inlineResendContentKey);
-    }
-  } else {
-    composerHistoryInlineHadRef.current = inlineResendContentKey !== '';
-  }
+  // info 内联重发槽结构化镜像（捕获分发 rememberDraft 用；由 store 订阅同步）
+  const inlineResendSegmentsMirrorRef = useRef<ComposerSegment[]>(composerSegmentsActions.getInline());
+  /**
+   * 输入内容变更探测：订阅外部片段 store（不参与渲染）。
+   * 浏览历史期间用户编辑（打字/粘贴/chip 增删）即退出浏览态；与最近浏览写回键相同视为浏览替换自身。
+   */
+  useEffect(() => {
+    /** 主输入框片段变化处理 */
+    const handleMain = (segments: ComposerSegment[]) => {
+      composerSegmentsMirrorRef.current = segments;
+      const key = segmentsToWireText(segments);
+      if (composerContentKeyRef.current === key) {
+        composerHistoryHadContentRef.current = key !== '';
+        return;
+      }
+      composerContentKeyRef.current = key;
+      // info 跳过首帧与空态重写（''→'' 不触发）；''→内容 / 内容→'' 均为真实编辑
+      if (key !== '' || composerHistoryHadContentRef.current) {
+        composerHistoryHadContentRef.current = key !== '';
+        composerHistoryNotifyRef.current(key);
+      }
+    };
+    /** 内联重发片段变化处理（与底部槽共用浏览态：同一输入域语义） */
+    const handleInline = (segments: ComposerSegment[]) => {
+      inlineResendSegmentsMirrorRef.current = segments;
+      const key = segmentsToWireText(segments);
+      if (composerHistoryInlineKeyRef.current === key) {
+        composerHistoryInlineHadRef.current = key !== '';
+        return;
+      }
+      composerHistoryInlineKeyRef.current = key;
+      if (key !== '' || composerHistoryInlineHadRef.current) {
+        composerHistoryInlineHadRef.current = key !== '';
+        composerHistoryNotifyRef.current(key);
+      }
+    };
+    handleMain(composerSegmentsActions.getMain());
+    handleInline(composerSegmentsActions.getInline());
+    const unsubMain = composerSegmentsActions.subscribeMain(() => handleMain(composerSegmentsActions.getMain()));
+    const unsubInline = composerSegmentsActions.subscribeInline(() =>
+      handleInline(composerSegmentsActions.getInline())
+    );
+    return () => {
+      unsubMain();
+      unsubInline();
+    };
+  }, []);
 
   /** 图片上传可用性：生效模型（线程覆盖优先，回落全局默认）启用多模态（视觉）时可用 */
   const imageUploadSupported = isModelVisionEnabled(
@@ -4210,7 +4224,7 @@ function AppMainWorkspaceInner() {
   onSendRef.current = async (textOverride?: string, opts?: OnSendOptions) => {
     const resendIdx = resendFromUserIndex;
     let segments =
-      resendIdx !== null ? inlineResendSegments : composerSegments;
+      resendIdx !== null ? getInlineResendSegments() : getComposerSegments();
     // info 发送兜底（前置于 wire text 生成）：非多模态模型剥离图片 segment 并提示
     // info（防静默丢图无感知；content 与 parts 双侧一致剥离，防 @relPath 残留误导模型）
     // info 解析链用 ||：currentThreadModelId 恒为字符串，?? 会让空串阻断全局默认回落
@@ -4267,10 +4281,10 @@ function AppMainWorkspaceInner() {
     const wizardSlug =
       resendIdx === null &&
       (typeof textOverride !== 'string' || textOverride.trim().length === 0)
-        ? getLeadingWizardCommand(composerSegments)
+        ? getLeadingWizardCommand(getComposerSegments())
         : null;
     if (wizardSlug) {
-      if (segmentsTrimmedEmpty(composerSegments)) {
+      if (segmentsTrimmedEmpty(getComposerSegments())) {
         return;
       }
       const ensuredThreadId = await ensureThreadId();
@@ -4285,7 +4299,7 @@ function AppMainWorkspaceInner() {
       setWizardPending({
         kind: wizardSlug,
         targetThreadId: ensuredThreadId,
-        tailSegments: composerSegments.slice(1),
+        tailSegments: getComposerSegments().slice(1),
       });
       return;
     }
@@ -4559,7 +4573,7 @@ function AppMainWorkspaceInner() {
     setEditorPlanReviewDismissed,
     getLatestAgentPlan,
     filePath,
-    editorValue,
+    getEditorValue,
     getTeamSession,
     clearTeamPendingQuestion,
     clearTeamPendingUserInput,
@@ -4605,6 +4619,8 @@ function AppMainWorkspaceInner() {
 
   /** 各 tab 最近保存/加载的缓冲版本号：脏标记基线（撤销回存点 alternativeVersionId 回落自动清脏） */
   const tabSavedVersionRef = useRef<Map<string, number>>(new Map());
+  /** 各 tab 最近一次广播给扩展宿主的脏态（仅在变化时发事件，避免每次按键都通知扩展） */
+  const tabDirtyNotifiedRef = useRef<Map<string, boolean>>(new Map());
   /** 主项目根绝对路径：文件挂载多根工作区时 workspace 是 .yuna-workspace 路径，主根须取 folders 主条目 */
   const mainRootAbs = useCallback(
     (): string | null => folders.find((f) => f.rootKey === MAIN_ROOT_KEY && f.absPath)?.absPath ?? workspace,
@@ -4798,7 +4814,7 @@ function AppMainWorkspaceInner() {
     setActiveTabId,
     filePath,
     setFilePath,
-    editorValue,
+    getEditorValue,
     setEditorValue,
     setEditorInlineDiffByPath,
     setSaveToastKey,
@@ -4827,7 +4843,7 @@ function AppMainWorkspaceInner() {
   const { saveAllInProgress, onSaveAllOpenEditors } = useOpenEditorsSaveWiring({
     shell,
     resolveGroupModel,
-    editorValue,
+    getEditorValue,
     markTabSavedVersion,
     refreshGit,
     setOpenTabs,
@@ -5488,7 +5504,6 @@ function AppMainWorkspaceInner() {
     activeEditorInlineDiff,
     markdownPaneMode,
     setMarkdownPaneMode,
-    markdownPreviewContent,
     monacoOriginalDocumentPath,
     editorPlanFileIsBuilt,
     showPlanFileEditorChrome,
@@ -5502,7 +5517,6 @@ function AppMainWorkspaceInner() {
     openTabs,
     setOpenTabs,
     editorInlineDiffByPath,
-    editorValue,
     executedPlanKeys,
     hasConversation,
     currentId,
@@ -6122,7 +6136,7 @@ function AppMainWorkspaceInner() {
   } = useExplorerSearchWiring({
     openTabs,
     activeTabId,
-    editorValue,
+    getEditorValue,
     setEditorValue,
     setOpenTabs,
     resolveGroupModel,
@@ -6709,8 +6723,19 @@ function AppMainWorkspaceInner() {
     (root: HTMLElement, slot: AtComposerSlot) => {
       const slice = textBeforeCaretForAt(root);
       const caret = slice.length;
+      const ctrls = composerOverlayCtrlsRef.current;
+      // info 快速路径：无 @ / URL / 斜杠候选且三个菜单都关闭时不进入控制器，
+      // info 避免每键用新空数组写回菜单状态而触发根组件重渲染。
+      const hasUrlCandidate = Boolean(extractInternalUrlContext(slice, urlSchemesRef.current));
+      const hasAtCandidate = Boolean(getAtMentionRange(slice, caret));
+      const maybeSlash = /[/／]/.test(domPlainPrefixForAt(root));
+      const anyMenuOpen =
+        ctrls.atMention.atMenuOpen || ctrls.slashCommand.slashMenuOpen || ctrls.urlCompletion.urlMenuOpen;
+      if (!hasUrlCandidate && !hasAtCandidate && !maybeSlash && !anyMenuOpen) {
+        return;
+      }
       // info internal-URL 令牌优先：命中则只开 URL 菜单
-      if (extractInternalUrlContext(slice, urlSchemesRef.current)) {
+      if (hasUrlCandidate) {
         composerOverlayCtrlsRef.current.slashCommand.closeSlashMenu();
         composerOverlayCtrlsRef.current.atMention.closeAtMenu();
         composerOverlayCtrlsRef.current.urlCompletion.syncUrlFromRich(root, slot);
@@ -6886,8 +6911,11 @@ function AppMainWorkspaceInner() {
     awaitingReply,
   });
 
-  /** 底部/内联输入框自适应高度（rAF 合帧测量） */
-  useEffect(() => {
+  /**
+   * 底部/内联输入框自适应高度（rAF 合帧测量）。
+   * 由输入区自身事件/片段变更驱动，根组件不再因打字重渲染后再测量。
+   */
+  const syncComposerInputHeights = useCallback(() => {
     if (composerRichAutoHeightRafRef.current !== null) {
       cancelAnimationFrame(composerRichAutoHeightRafRef.current);
       composerRichAutoHeightRafRef.current = null;
@@ -6920,18 +6948,18 @@ function AppMainWorkspaceInner() {
       applyInlineEditHeight(composerRichInlineRef.current);
     };
     composerRichAutoHeightRafRef.current = requestAnimationFrame(run);
+  }, [hasConversation]);
+
+  /** 会话/内联编辑切换时重新测量一次（打字期间由输入区事件触发） */
+  useEffect(() => {
+    syncComposerInputHeights();
     return () => {
       if (composerRichAutoHeightRafRef.current !== null) {
         cancelAnimationFrame(composerRichAutoHeightRafRef.current);
         composerRichAutoHeightRafRef.current = null;
       }
     };
-  }, [
-    hasConversation,
-    composerSegments,
-    inlineResendSegments,
-    resendFromUserIndex,
-  ]);
+  }, [syncComposerInputHeights, resendFromUserIndex]);
 
   /** 内联重发激活时聚焦内联输入框 */
   useEffect(() => {
@@ -7164,56 +7192,58 @@ function AppMainWorkspaceInner() {
    * 2) 阈值复用主进程 computeCompactTokenLimit：已用到达上限 = 主进程即将触发压缩
    * 3) 已用优先取主进程下发的权威值（usage 锚定估算），未下发时才回退本地字符级估算
    */
-  const composerContextMeter = useMemo(() => {
-    const effectiveModelId = currentThreadModelId || defaultModel;
-    const resolved = resolveContextWindowForMeter({
-      modelId: effectiveModelId,
-      entries: modelEntries,
-      maxContextEnabled: maxContextByModelId[effectiveModelId] === true,
-    });
-    // info 会话生效模型优先：会话已选模型时不因全局默认为空而隐藏计量条
-    if (!resolved) {
-      return null;
-    }
-    const localEstimate = computeComposerContextUsedEstimate({
+  const computeComposerContextMeter = useCallback(
+    (segments: ComposerSegment[]) => {
+      const effectiveModelId = currentThreadModelId || defaultModel;
+      const resolved = resolveContextWindowForMeter({
+        modelId: effectiveModelId,
+        entries: modelEntries,
+        maxContextEnabled: maxContextByModelId[effectiveModelId] === true,
+      });
+      // info 会话生效模型优先：会话已选模型时不因全局默认为空而隐藏计量条
+      if (!resolved) {
+        return null;
+      }
+      const localEstimate = computeComposerContextUsedEstimate({
+        messages,
+        composerSegments: segments,
+      });
+      // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
+      const draftTokens = computeComposerDraftEstimate(segments).tokens;
+      const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
+      // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
+      const usableAuthoritative =
+        authoritative && authoritative.modelId === effectiveModelId ? authoritative : undefined;
+      const usedTokens = usableAuthoritative
+        ? Math.max(0, usableAuthoritative.usedTokens + draftTokens)
+        : localEstimate.tokens;
+      return {
+        maxTokens: usableAuthoritative?.thresholdTokens ?? resolved.thresholdTokens,
+        windowTokens: usableAuthoritative?.windowTokens ?? resolved.windowTokens,
+        usedEstimate: {
+          tokens: usedTokens,
+          // info 主进程权威值来自 usage 锚定估算，精度高于本地字符级估算
+          confidence: usableAuthoritative ? ('high' as const) : localEstimate.confidence,
+        },
+        isDefaultMax: resolved.isDefaultMax,
+        isMaxContext: resolved.isMaxContext,
+        // info 本轮是否发生压缩（tooltip 标注压缩释放量，避免「已用回落」无解释）
+        compactedThisTurn: usableAuthoritative
+          ? usableAuthoritative.level !== 'none' && usableAuthoritative.preCompactTokens > usableAuthoritative.usedTokens
+          : false,
+        preCompactTokens: usableAuthoritative?.preCompactTokens ?? null,
+      };
+    },
+    [
+      currentId,
+      currentThreadModelId,
+      defaultModel,
+      modelEntries,
+      maxContextByModelId,
+      contextUsageByThread,
       messages,
-      composerSegments,
-    });
-    // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
-    const draftTokens = computeComposerDraftEstimate(composerSegments).tokens;
-    const authoritative = currentId ? contextUsageByThread[currentId] : undefined;
-    // info 权威值必须与当前会话模型一致才可采信：会话内切换模型后旧阈值作废，回退本地解析
-    const usableAuthoritative =
-      authoritative && authoritative.modelId === effectiveModelId ? authoritative : undefined;
-    const usedTokens = usableAuthoritative
-      ? Math.max(0, usableAuthoritative.usedTokens + draftTokens)
-      : localEstimate.tokens;
-    return {
-      maxTokens: usableAuthoritative?.thresholdTokens ?? resolved.thresholdTokens,
-      windowTokens: usableAuthoritative?.windowTokens ?? resolved.windowTokens,
-      usedEstimate: {
-        tokens: usedTokens,
-        // info 主进程权威值来自 usage 锚定估算，精度高于本地字符级估算
-        confidence: usableAuthoritative ? ('high' as const) : localEstimate.confidence,
-      },
-      isDefaultMax: resolved.isDefaultMax,
-      isMaxContext: resolved.isMaxContext,
-      // info 本轮是否发生压缩（tooltip 标注压缩释放量，避免「已用回落」无解释）
-      compactedThisTurn: usableAuthoritative
-        ? usableAuthoritative.level !== 'none' && usableAuthoritative.preCompactTokens > usableAuthoritative.usedTokens
-        : false,
-      preCompactTokens: usableAuthoritative?.preCompactTokens ?? null,
-    };
-  }, [
-    currentId,
-    currentThreadModelId,
-    defaultModel,
-    modelEntries,
-    maxContextByModelId,
-    contextUsageByThread,
-    messages,
-    composerSegments,
-  ]);
+    ],
+  );
 
   // info 桌宠费用 pill（threadCost 轮询当前会话累计；统计关闭时为 null 自动隐藏）
   const composerCost = useThreadCost(currentId ?? '');
@@ -7287,8 +7317,12 @@ function AppMainWorkspaceInner() {
       resendFromUserIndex,
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
-      composerContextMeter,
+      computeContextMeter: computeComposerContextMeter,
       composerCost,
+      // info 输入框自适应高度由输入区事件驱动（根组件不随打字重渲染）
+      onInputHeight: syncComposerInputHeights,
+      // info 发送键可用态由输入区按订阅片段计算
+      canSendReady: hasSelectedModel,
       setPlusMenuAnchorSlot,
       setModelPickerOpen,
       setPlusMenuOpen,
@@ -7335,8 +7369,10 @@ function AppMainWorkspaceInner() {
       resendFromUserIndex,
       composerGitBranchAnchorRef,
       onBeforeToggleGitBranchPicker,
-      composerContextMeter,
+      computeComposerContextMeter,
       composerCost,
+      syncComposerInputHeights,
+      hasSelectedModel,
       setPlusMenuAnchorSlot,
       setModelPickerOpen,
       setPlusMenuOpen,
@@ -7741,12 +7777,8 @@ function AppMainWorkspaceInner() {
     revertedFiles,
     revertedChangeKeys,
     resendFromUserIndex,
-    inlineResendSegments,
-    setInlineResendSegments,
-    composerSegments,
-    setComposerSegments,
-    canSendComposer,
-    canSendInlineResend,
+    // info 输入片段改由 store 订阅：面板只接收「已选模型」门控，不再随打字重渲染
+    composerSendReady: hasSelectedModel,
     sharedComposerProps,
     onChatPanelDropFiles,
     onStartInlineResend,
@@ -8550,26 +8582,35 @@ function AppMainWorkspaceInner() {
       const saved = tabSavedVersionRef.current.get(tabId);
       if (model && saved != null) {
         const isDirty = model.getAlternativeVersionId() !== saved;
-        // info 广播官方 dirty 事件（扩展 onDidChangeTextDocument 脏标记数据源，按模型 uri 同源）
-        void notifyIdeDocumentDirtyChanged(model.uri.toString(), isDirty);
-        setOpenTabs((prev) =>
-          prev.map((t) => {
+        // info 仅脏态变化时广播扩展事件：每次按键转发会让扩展宿主空转
+        if (tabDirtyNotifiedRef.current.get(tabId) !== isDirty) {
+          tabDirtyNotifiedRef.current.set(tabId, isDirty);
+          // info 广播官方 dirty 事件（扩展 onDidChangeTextDocument 脏标记数据源，按模型 uri 同源）
+          void notifyIdeDocumentDirtyChanged(model.uri.toString(), isDirty);
+        }
+        setOpenTabs((prev) => {
+          let changed = false;
+          const next = prev.map((t) => {
             if (t.id !== tabId) {
               return t;
             }
             if (t.dirty === isDirty && t.draft === undefined) {
               return t;
             }
+            changed = true;
             // info 模型本体即未保存缓冲，不写草稿副本；dirty 仅由版本比较驱动
             return { ...t, dirty: isDirty, draft: undefined };
-          }),
-        );
+          });
+          // info 无实际变化时返回原引用，避免每次按键触发根组件重渲染
+          return changed ? next : prev;
+        });
       }
-      if (isFocused && value !== editorValue) {
+      // info 写入外部缓冲 store：保存/计划执行读取最新值，但不触发根组件重渲染
+      if (isFocused) {
         setEditorValue(value);
       }
     },
-    [setOpenTabs, setEditorValue, editorValue],
+    [setOpenTabs, setEditorValue],
   );
 
   /** 各组面板 Monaco 挂载：登记组实例；焦点组走通用初始化并接管全局编辑器引用 */
@@ -9476,7 +9517,12 @@ function AppMainWorkspaceInner() {
               showPlanFileEditorChrome={isFocused ? showPlanFileEditorChrome : false}
               editorPlanFileIsBuilt={isFocused ? editorPlanFileIsBuilt : false}
               onExecutePlanFromEditor={onExecutePlanFromEditor}
-              markdownPreviewContent={isFocused ? markdownPreviewContent : ''}
+              // info 预览正文只在预览态成形时从模型读取一次（预览态不接收打字），避免打字触发根组件重渲染
+              markdownPreviewContent={
+                isFocused && markdownPaneMode === 'preview'
+                  ? stripPlanFrontmatterForPreview(fp, resolveGroupModel(tabId)?.getValue() ?? getEditorValue())
+                  : ''
+              }
               activeEditorInlineDiff={isFocused ? activeEditorInlineDiff : null}
               monacoChromeTheme={monacoChromeTheme}
               monacoOriginalDocumentPath={isFocused ? monacoOriginalDocumentPath : ''}
@@ -9602,11 +9648,14 @@ function AppMainWorkspaceInner() {
       openTabs,
       markdownPaneMode,
       setMarkdownPaneMode,
+      // info 预览正文/文件插入按需读取模型与缓冲：加入依赖避免命中过期快照
+      resolveGroupModel,
+      getEditorValue,
+      setComposerSegments,
       onLoadFile,
       showPlanFileEditorChrome,
       editorPlanFileIsBuilt,
       onExecutePlanFromEditor,
-      markdownPreviewContent,
       activeEditorInlineDiff,
       monacoChromeTheme,
       monacoOriginalDocumentPath,

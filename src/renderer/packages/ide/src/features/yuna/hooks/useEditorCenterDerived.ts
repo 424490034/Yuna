@@ -1,9 +1,5 @@
 import { useCallback, useMemo, type Dispatch, type SetStateAction } from 'react';
-import {
-	isMarkdownEditorPath,
-	markdownViewForTab,
-	stripPlanFrontmatterForPreview,
-} from '../utils/editorMarkdownView';
+import { isMarkdownEditorPath, markdownViewForTab } from '../utils/editorMarkdownView';
 import { isPlanMdPath, planExecutedKey } from '../utils/planExecutedKey';
 import { workspaceRelativeFileUrl } from '../utils/workspaceUri';
 import { normalizeWorkspaceRelPath } from '../utils/agentFileChangesFromGit';
@@ -20,7 +16,6 @@ export type UseEditorCenterDerivedParams = {
 	openTabs: EditorTab[];
 	setOpenTabs: Dispatch<SetStateAction<EditorTab[]>>;
 	editorInlineDiffByPath: Record<string, EditorInlineDiffState>;
-	editorValue: string;
 	executedPlanKeys: string[];
 	hasConversation: boolean;
 	currentId: string | null;
@@ -45,7 +40,6 @@ export type UseEditorCenterDerivedResult = {
 	activeEditorInlineDiff: EditorInlineDiffState | null;
 	markdownPaneMode: MarkdownTabView | null;
 	setMarkdownPaneMode: (mode: MarkdownTabView) => void;
-	markdownPreviewContent: string;
 	monacoOriginalDocumentPath: string;
 	editorActivePlanPathKey: string;
 	editorPlanFileIsBuilt: boolean;
@@ -76,7 +70,6 @@ export function useEditorCenterDerived(
 		openTabs,
 		setOpenTabs,
 		editorInlineDiffByPath,
-		editorValue,
 		executedPlanKeys,
 		hasConversation,
 		currentId,
@@ -130,14 +123,6 @@ export function useEditorCenterDerived(
 		},
 		[filePath, setOpenTabs]
 	);
-
-	const markdownPreviewContent = useMemo(() => {
-		const fp = filePath.trim();
-		if (!fp) {
-			return editorValue;
-		}
-		return stripPlanFrontmatterForPreview(fp, editorValue);
-	}, [filePath, editorValue]);
 
 	const monacoOriginalDocumentPath = useMemo(() => {
 		const fp = filePath.trim();
@@ -197,7 +182,6 @@ export function useEditorCenterDerived(
 		activeEditorInlineDiff,
 		markdownPaneMode,
 		setMarkdownPaneMode,
-		markdownPreviewContent,
 		monacoOriginalDocumentPath,
 		editorActivePlanPathKey,
 		editorPlanFileIsBuilt,

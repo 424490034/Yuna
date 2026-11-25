@@ -50,7 +50,7 @@ function makeParams(invoke: jest.Mock, over: Partial<UseFileOperationsParams> = 
 		setActiveTabId: noop,
 		filePath: 'a.ts',
 		setFilePath: noop,
-		editorValue: 'next',
+		getEditorValue: () => 'next',
 		setEditorValue: noop,
 		setEditorInlineDiffByPath: noop,
 		setSaveToastKey: noop,
@@ -95,7 +95,9 @@ describe('useFileOperations 保存链只读 glob 门禁', () => {
 		/** 未保存标签（保存并关闭链路入口） */
 		const tab: EditorTab = { id: 'tab:a.ts', filePath: 'a.ts', dirty: true, draft: 'next' };
 		const { result } = renderHook(() =>
-			useFileOperations(makeParams(invoke, { openTabs: [tab], filePath: 'a.ts', editorValue: 'next' })),
+			useFileOperations(
+				makeParams(invoke, { openTabs: [tab], filePath: 'a.ts', getEditorValue: () => 'next' })
+			),
 		);
 		// 触发关闭确认（dirty 标签进入待确认态）后再执行保存并关闭
 		act(() => {

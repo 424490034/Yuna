@@ -2,6 +2,7 @@ import { readLocal } from '../utils/localStore';
 import { useCallback, useRef, useState } from 'react';
 import type { editor as MonacoEditorNS } from 'monaco-editor';
 import { type EditorTab } from '../components/editor/EditorTabBar';
+import { editorValueStore } from '../utils/editorValueStore';
 
 export type EditorPtySession = { id: string; title: string };
 
@@ -52,7 +53,10 @@ export function useEditorTabs(opts?: { isolatedEditorSurface?: boolean }) {
 	const [openTabs, setOpenTabs] = useState<EditorTab[]>([]);
 	const [activeTabId, setActiveTabId] = useState<string | null>(null);
 	const [filePath, setFilePath] = useState('');
-	const [editorValue, setEditorValue] = useState('');
+	/** 缓冲文本读取（外部 store：打字只通知局部订阅者，不触发根组件重渲染） */
+	const getEditorValue = useCallback(() => editorValueStore.get(), []);
+	/** 缓冲文本写入（引用稳定） */
+	const setEditorValue = editorValueStore.set;
 	const [editorInlineDiffByPath, setEditorInlineDiffByPath] = useState<
 		Record<string, EditorInlineDiffState>
 	>({});
@@ -87,7 +91,7 @@ export function useEditorTabs(opts?: { isolatedEditorSurface?: boolean }) {
 		setActiveTabId,
 		filePath,
 		setFilePath,
-		editorValue,
+		getEditorValue,
 		setEditorValue,
 		editorInlineDiffByPath,
 		setEditorInlineDiffByPath,

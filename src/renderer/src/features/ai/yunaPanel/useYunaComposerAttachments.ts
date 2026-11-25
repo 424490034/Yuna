@@ -1,8 +1,9 @@
 // info 嵌入面板附件适配：复用 yuna 附件落盘/拖拽/图片选择，补齐宿主提示、loading 与无工作区场景
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { message } from 'antd';
 import { useComposerAttachments } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { YunaPanelProps } from './types';
 
 // info 附件 hook 入参类型（从真实契约反推，避免深链 yuna 内部模块）
@@ -22,8 +23,8 @@ export interface UseYunaComposerAttachmentsParams {
   t: YunaPanelProps['t'];
   // info 当前工作区（壁纸等入口可为空）
   workspacePath?: string;
-  // info 输入片段写回器
-  setComposerSegments: YunaPanelProps['setComposerSegments'];
+  // info 输入片段写回器（共享 store 动作，引用稳定）
+  setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
   // info 输入区 DOM 引用（落盘后聚焦）
   composerRichHeroRef: RefObject<HTMLDivElement | null>;
   // info 输入区 DOM 引用（落盘后聚焦）

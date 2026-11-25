@@ -1,14 +1,17 @@
 // info useYunaComposerProps — 组装 AgentChatPanel 输入区（sharedComposerProps）与草稿状态
 // info 发送/中止/新建会话与附件均回落宿主真实能力，缺省时安全降级
-import { useCallback, useMemo, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
-import { segmentsToWireText } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import {
+  composerSegmentsStore,
+  segmentsToWireText,
+} from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import { buildYunaSendRequest, dispatchYunaSend } from './yunaSendAdapter';
 import { useYunaComposerAttachments } from './useYunaComposerAttachments';
 import type { YunaPanelProps } from './types';
-// info 组件片段类型（与 AgentChatPanelProps 契约同源）
-export type YunaComposerSegment = YunaPanelProps['composerSegments'][number];
+// info 组件片段类型（与 yuna ComposerSegment 同一契约）
+export type YunaComposerSegment = ComposerSegment;
 // info 空实现：宿主未承载的输入区交互
 const NOOP = (): void => undefined;
 // info useYunaComposerProps 输入参数
@@ -50,18 +53,12 @@ export interface UseYunaComposerPropsParams {
 }
 // info 输入区状态与 sharedComposerProps 的组装结果
 export interface YunaComposerResult {
-  // info 输入片段
-  composerSegments: YunaComposerSegment[];
-  // info 更新输入片段
-  setComposerSegments: Dispatch<SetStateAction<YunaComposerSegment[]>>;
-  // info 内联重发片段
-  inlineResendSegments: YunaComposerSegment[];
-  // info 更新内联重发片段
-  setInlineResendSegments: Dispatch<SetStateAction<YunaComposerSegment[]>>;
+  // info 片段 store 作用域（每个嵌入宿主独立）
+  composerScope: string;
+  // info 发送门控（片段非空由输入区按订阅片段判断）
+  composerSendReady: boolean;
   // info 当前重发锚点
   resendFromUserIndex: number | null;
-  // info 当前输入是否可发送
-  canSendComposer: boolean;
   // info 输入区共享属性
   sharedComposerProps: YunaPanelProps['sharedComposerProps'];
   // info 面板级拖拽落盘入口（AgentChatPanel 拖拽区域）
@@ -128,9 +125,16 @@ export function useYunaComposerProps(
   const modelPillInlineRef = useRef<HTMLDivElement | null>(null);
   const composerGitBranchAnchorRef = useRef<HTMLButtonElement | null>(null);
 
-  // info 草稿与临时 UI 状态
-  const [composerSegments, setComposerSegments] = useState<YunaComposerSegment[]>([]);
-  const [inlineResendSegments, setInlineResendSegments] = useState<YunaComposerSegment[]>([]);
+  // info 草稿片段迁到外部 store（按嵌入宿主隔离作用域）：根组件不再因打字重渲染
+  const composerScope = useRef(`embedded:${Math.random().toString(36).slice(2)}`).current;
+  const scopedComposer = useMemo(
+    () => composerSegmentsStore.forScope(composerScope),
+    [composerScope],
+  );
+  const setComposerSegments = scopedComposer.setMain;
+  const setInlineResendSegments = scopedComposer.setInline;
+  // info 宿主卸载时清空本作用域片段，避免残留数据累积
+  useEffect(() => () => scopedComposer.resetAll(), [scopedComposer]);
   const [resendFromUserIndex, setResendFromUserIndex] = useState<number | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -141,11 +145,8 @@ export function useYunaComposerProps(
   // info 中止生成同步门闩：覆盖同一事件循环内的连续点击
   const stoppingRef = useRef(false);
 
-  // info 当前输入是否可发送：只校验文本，无模型时允许由旧内核取默认账户；锁定态禁止发送
-  const canSendComposer = useMemo(
-    () => !composerLocked && segmentsToWireText(composerSegments).trim().length > 0,
-    [composerLocked, composerSegments],
-  );
+  // info 发送门控：无模型时允许由旧内核取默认账户；锁定态禁止发送（片段非空由输入区判断）
+  const composerSendReady = !composerLocked;
 
   // info 附件落盘/拖拽/图片选择：真实通道，壁纸入口无 workspace 也可用
   const attachments = useYunaComposerAttachments({
@@ -163,16 +164,14 @@ export function useYunaComposerProps(
     if (lockedRef.current) {
       return;
     }
-    const request = buildYunaSendRequest(
-      segmentsToWireText(composerSegments),
-      composerSegments,
-    );
+    const segments = scopedComposer.getMain();
+    const request = buildYunaSendRequest(segmentsToWireText(segments), segments);
     if (!request) {
       return;
     }
     setComposerSegments([]);
     dispatchYunaSend(sendRef.current, request);
-  }, [composerSegments]);
+  }, [scopedComposer, setComposerSegments]);
 
   // info 纯文本直发（语音转写等入口）：锁定期间忽略，空文本不发送
   const handleSendText = useCallback((text: string) => {
@@ -255,6 +254,8 @@ export function useYunaComposerProps(
     composerMode,
     // info 嵌入面板开启面板内 +/@/斜杠/URL 浮层（IDE 由 AppShellOverlays 承载，不传该标记）
     composerOverlaysEnabled: true,
+    // info 发送门控随锁定态变化（片段非空由输入区订阅判断）
+    canSendReady: composerSendReady,
     hasConversation,
     composerPlaceholder: hasUsableModel
       ? t('composer.placeholder.agent')
@@ -297,6 +298,7 @@ export function useYunaComposerProps(
     attachments.persistComposerAttachments,
     attachments.pickingImages,
     composerMode,
+    composerSendReady,
     handleAbort,
     handleNewThread,
     handleOpenFile,
@@ -314,17 +316,15 @@ export function useYunaComposerProps(
     newThreadPending,
     plusMenuOpen,
     resendFromUserIndex,
+    setInlineResendSegments,
     stopping,
     t,
   ]);
 
   return {
-    composerSegments,
-    setComposerSegments,
-    inlineResendSegments,
-    setInlineResendSegments,
+    composerScope,
+    composerSendReady,
     resendFromUserIndex,
-    canSendComposer,
     sharedComposerProps,
     onChatPanelDropFiles: attachments.onChatPanelDropFiles,
   };

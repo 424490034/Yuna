@@ -15,7 +15,14 @@ import { ComposerGitBranchRow, type ComposerContextMeterState } from './Composer
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { ComposerModeIcon, composerModeLabel, type ComposerMode } from '../menus/ComposerPlusMenu';
 import { ComposerRichInput } from './ComposerRichInput';
-import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, newSegmentId, segmentsToWireText } from '../../utils/composerSegments';
+import { type ComposerLineRange, type ComposerSegment, type PersistedComposerAttachment, newSegmentId, segmentsToWireText, segmentsTrimmedEmpty } from '../../utils/composerSegments';
+import {
+	composerSegmentsStore,
+	DEFAULT_COMPOSER_SCOPE,
+	useComposerSegments,
+	type ComposerScope,
+	type ComposerSlot,
+} from '../../utils/composerStore';
 import { partsToSegments } from '../../utils/messageParts';
 import { isCaretAtFirstLineOf, isCaretAtLastLineOf, type ComposerHistoryHit } from '../../hooks/useComposerInputHistory';
 import { placeCaretAtEndOfRichRoot, placeCaretAtStartOfRichRoot, readSegmentsFromRoot, writeSegmentsToRoot } from '../../utils/composerRichDom';
@@ -44,16 +51,19 @@ type ComposerRef = RefObject<HTMLDivElement | null>;
 
 interface ChatComposerProps {
 	slot: ComposerAnchorSlot;
+	/** 片段 store 作用域：IDE 用默认 'ide'，嵌入宿主传各自独立作用域 */
+	composerScope?: ComposerScope;
 	variant?: 'stacked' | 'editor-hero';
 	/** composer 上方附加条（循环状态行等；仅 bottom/hero 主槽位渲染，inline 编辑态不渲染） */
 	topSlot?: ReactNode;
-	segments: ComposerSegment[];
-	setSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
-	canSend: boolean;
+	/** 已选模型门控：内容非空由输入区按订阅片段计算 */
+	canSendReady: boolean;
 	extraClass?: string;
 	showGitBranchRow?: boolean;
-	/** 当前模型在设置中配置了上下文窗口时显示 Git 行左侧圆环 */
-	composerContextMeter?: ComposerContextMeterState | null;
+	/** 按当前片段计算上下文计量条数据（父级传入稳定回调，避免根组件随打字重渲染） */
+	computeContextMeter?: (segments: ComposerSegment[]) => ComposerContextMeterState | null;
+	/** 输入内容高度同步（父级传入稳定回调，替代根组件的渲染期测量） */
+	onInputHeight?: () => void;
 	/** 桌宠费用 pill 数据（会话累计 + 本轮 + 四桶；null=统计关闭自动隐藏） */
 	composerCost?: ComposerCostData | null;
 	composerRichHeroRef: ComposerRef;
@@ -123,14 +133,14 @@ interface ChatComposerProps {
 
 export function ChatComposer({
 	slot,
+	composerScope = DEFAULT_COMPOSER_SCOPE,
 	variant = 'stacked',
 	topSlot,
-	segments,
-	setSegments,
-	canSend,
+	canSendReady,
 	extraClass,
 	showGitBranchRow = true,
-	composerContextMeter = null,
+	computeContextMeter,
+	onInputHeight,
 	composerCost = null,
 	composerRichHeroRef,
 	composerRichBottomRef,
@@ -181,6 +191,28 @@ export function ChatComposer({
 	footer,
 }: ChatComposerProps) {
 	const { t } = useI18n();
+	/** 输入片段槽位：内联编辑使用独立槽，其余共用主槽 */
+	const segmentSlot: ComposerSlot = slot === 'inline' ? 'inline' : 'main';
+	/** 当前宿主作用域的稳定动作集 */
+	const scopedSegments = useMemo(
+		() => composerSegmentsStore.forScope(composerScope),
+		[composerScope]
+	);
+	/** 订阅当前槽片段：只有输入区子树随打字重渲染，根组件不参与 */
+	const segments = useComposerSegments(segmentSlot, composerScope);
+	/** 当前槽写入器（引用稳定，可直接作为 setState 使用） */
+	const setSegments = segmentSlot === 'inline' ? scopedSegments.setInline : scopedSegments.setMain;
+	/** 发送可用：已选模型且内容非空（chip 占位不计入有效文本） */
+	const canSend = canSendReady && !segmentsTrimmedEmpty(segments);
+	/** 上下文计量条：按当前片段在输入区内计算 */
+	const composerContextMeter = useMemo(
+		() => (computeContextMeter ? computeContextMeter(segments) : null),
+		[computeContextMeter, segments]
+	);
+	/** 片段变化后同步输入框高度（程序化清空/回填同样生效） */
+	useEffect(() => {
+		onInputHeight?.();
+	}, [segments, onInputHeight]);
 	const injected = useContext(ComposerActionsContext);
 	const onSendFn = injected?.onSend ?? onSend;
 	const onAbortFn = injected?.onAbort ?? onAbort;
@@ -426,6 +458,7 @@ export function ChatComposer({
 					onComposerAttachFiles={persistComposerAttachments}
 					onRichInput={(root) => syncComposerOverlays(root, slot)}
 					onRichSelect={(root) => syncComposerOverlays(root, slot)}
+					onInputHeight={() => onInputHeight?.()}
 					onKeyDown={onComposerKeyDown}
 				/>
 			</div>

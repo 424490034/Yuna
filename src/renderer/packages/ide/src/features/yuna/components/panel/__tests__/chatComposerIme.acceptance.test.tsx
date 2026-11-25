@@ -7,7 +7,7 @@ import '@testing-library/jest-dom';
 
 import { I18nProvider } from '../../../i18n';
 import { ChatComposer } from '../ChatComposer';
-import type { ComposerSegment } from '../../../utils/composerSegments';
+import { composerSegmentsActions } from '../../../utils/composerStore';
 
 // info 文件图标与设置卡片无关，替换为空实现避免服务端渲染依赖
 jest.mock('../../common/fileTypeIcons', () => ({
@@ -50,9 +50,7 @@ function buildProps(onSend: jest.Mock): Parameters<typeof ChatComposer>[0] {
   const divRef = () => createRef<HTMLDivElement>();
   return {
     slot: 'bottom' as const,
-    segments: [] as ComposerSegment[],
-    setSegments: jest.fn(),
-    canSend: true,
+    canSendReady: true,
     showGitBranchRow: false,
     composerRichBottomRef: divRef(),
     composerRichHeroRef: divRef(),
@@ -94,6 +92,11 @@ function buildProps(onSend: jest.Mock): Parameters<typeof ChatComposer>[0] {
     urlCompletionKeyDown: jest.fn(() => false),
   };
 }
+
+// info 片段 store 为模块级单例：每个用例前清空，避免跨用例串文本
+beforeEach(() => {
+  composerSegmentsActions.resetAll();
+});
 
 describe('P10 真实 ChatComposer 中文输入法', () => {
   it('组合中的 Enter 不提交，组合结束后的 Enter 正常提交', () => {

@@ -3,7 +3,12 @@ import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider } from '../../../i18n';
 import { ChatComposer } from '../ChatComposer';
-import type { ComposerSegment } from '../../../utils/composerSegments';
+import { composerSegmentsActions } from '../../../utils/composerStore';
+
+// info 片段 store 为模块级单例：每个用例前清空，避免跨用例串文本
+beforeEach(() => {
+  composerSegmentsActions.resetAll();
+});
 
 // info 文件图标模块依赖 react-dom/server，与新建会话契约无关，替换为占位
 jest.mock('../../common/fileTypeIcons', () => ({
@@ -29,9 +34,7 @@ function buildProps(newThreadPending: boolean, onNewThread: () => void) {
   const divRef = () => createRef<HTMLDivElement>();
   return {
     slot: 'hero' as const,
-    segments: [] as ComposerSegment[],
-    setSegments: jest.fn(),
-    canSend: false,
+    canSendReady: false,
     composerRichHeroRef: divRef(),
     composerRichBottomRef: divRef(),
     composerRichInlineRef: divRef(),

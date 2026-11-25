@@ -83,7 +83,8 @@ export type UseFileOperationsParams = {
 	setActiveTabId: (id: string | null) => void;
 	filePath: string;
 	setFilePath: (path: string) => void;
-	editorValue: string;
+	/** 读取当前缓冲文本（外部 store，根组件不再因打字重渲染） */
+	getEditorValue: () => string;
 	setEditorValue: Dispatch<SetStateAction<string>>;
 	setEditorInlineDiffByPath: Dispatch<SetStateAction<Record<string, EditorInlineDiffState>>>;
 	setSaveToastKey: Dispatch<SetStateAction<number>>;
@@ -150,7 +151,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		setActiveTabId,
 		filePath,
 		setFilePath,
-		editorValue,
+		getEditorValue,
 		setEditorValue,
 		setEditorInlineDiffByPath,
 		setSaveToastKey,
@@ -556,7 +557,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			}
 			// info 内容真相源：分组布局直接读 tab 共享模型缓冲（vscode textFileEditorModel 语义），
 			// info 单值缓冲仅作无组布局回退；二者不一致时以模型为准（参与链改写后读最新缓冲）
-			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? editorValue;
+			const contentToWrite = resolveGroupModel?.(activeTabId ?? '')?.getValue() ?? getEditorValue();
 			// info 保存前对账磁盘：磁盘内容偏离基线说明被外部/模型改写，需用户确认强制覆盖
 			const baseline = activeTabId ? getEditorDiskBaseline(activeTabId) : undefined;
 			/** 磁盘当前内容（读取失败/二进制时保持 undefined） */
@@ -636,7 +637,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 	}, [
 		shell,
 		filePath,
-		editorValue,
+		getEditorValue,
 		activeTabId,
 		activeRootKey,
 		activeTabReadonly,
@@ -1386,7 +1387,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 			return;
 		}
 		const savedRel = r.relPath;
-		await shell.invoke('fs:writeFile', savedRel, editorValue);
+		await shell.invoke('fs:writeFile', savedRel, getEditorValue());
 		const newTid = tabIdFromPath(savedRel);
 		const mdViewSaveAs = initialMarkdownViewForTab(savedRel);
 		setOpenTabs((prev) => {
@@ -1425,7 +1426,7 @@ export function useFileOperations(p: UseFileOperationsParams) {
 		shell,
 		workspace,
 		filePath,
-		editorValue,
+		getEditorValue,
 		activeTabId,
 		activeTabReadonly,
 		activeTabMediaPreview,

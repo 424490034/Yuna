@@ -2,6 +2,7 @@
 import type { ComponentProps } from 'react';
 import type { AgentChatPanel } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { AgentChatPanelProps } from '../../../../packages/ide/src/features/yuna/panelEntry';
+import type { ComposerSegment } from '../../../../packages/ide/src/features/yuna/panelEntry';
 import type { YuanMessagePart } from '../../../components/ai/base/types/parts';
 import type { FileUIPart } from '../../../components/ai/base/types/file';
 import type { Theme } from '../../../consts/theme';
@@ -191,7 +192,7 @@ export type YunaPanelProps = Omit<
 };
 
 // info 单个发送片段（与 yuna ComposerSegment 契约同源）
-export type YunaPanelSendSegment = YunaPanelProps['composerSegments'][number];
+export type YunaPanelSendSegment = ComposerSegment;
 
 // info 发送片段列表
 export type YunaPanelSendSegments = YunaPanelSendSegment[];

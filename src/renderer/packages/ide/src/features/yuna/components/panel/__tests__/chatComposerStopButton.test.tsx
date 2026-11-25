@@ -12,6 +12,15 @@ import { fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { ChatComposer } from '../ChatComposer';
+import { composerSegmentsActions } from '../../../utils/composerStore';
+
+// info 片段 store 为模块级单例：每个用例注入非空文本保证「可发送」，结束后清空
+beforeEach(() => {
+	composerSegmentsActions.setMain([{ id: 'seg-test', kind: 'text', text: '你好' }]);
+});
+afterEach(() => {
+	composerSegmentsActions.resetAll();
+});
 
 /** 切断重编译链与订阅链（仅本测试文件生效） */
 jest.mock('../ComposerRichInput', () => ({
@@ -31,9 +40,7 @@ jest.mock('../../../utils/composerRichDom', () => ({
 function makeProps(overrides: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
 	return {
 		slot: 'bottom' as const,
-		segments: [],
-		setSegments: jest.fn(),
-		canSend: true,
+		canSendReady: true,
 		showGitBranchRow: false,
 		composerRichBottomRef: { current: null },
 		composerRichHeroRef: { current: null },
