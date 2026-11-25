@@ -1,6 +1,7 @@
 // info FFmpeg 校验结果类型
 
 import type { FfmpegRuntime } from './ffmpegResolver';
+import type { FfmpegFunctionalProbe } from './ffmpegFunctionalProbe';
 import type { FfmpegBinaryName } from './ffmpegVerificationConfig';
 
 /** 校验结论 */
@@ -48,6 +49,8 @@ export interface FfmpegVerificationResult {
   digestConfigured: boolean;
   /** 是否执行并验证了签名 */
   signatureChecked: boolean;
+  /** 功能探测是否已执行并通过 */
+  functionalProbeChecked: boolean;
   /** 是否通过可执行文件类型校验 */
   executable: boolean;
   /** 校验问题列表 */
@@ -80,6 +83,8 @@ export interface VerifyFfmpegBinaryParams {
   platform?: NodeJS.Platform;
   /** 环境变量 */
   env?: NodeJS.ProcessEnv;
+  /** 功能探测：true 使用默认探测，函数用于测试注入；缺省不执行 */
+  functionalProbe?: boolean | FfmpegFunctionalProbe;
 }
 
 /** 多二进制校验参数 */
@@ -90,4 +95,6 @@ export interface VerifyFfmpegBinariesParams {
   platform?: NodeJS.Platform;
   /** 环境变量 */
   env?: NodeJS.ProcessEnv;
+  /** 功能探测：true 使用默认探测，函数用于测试注入；缺省不执行 */
+  functionalProbe?: boolean | FfmpegFunctionalProbe;
 }

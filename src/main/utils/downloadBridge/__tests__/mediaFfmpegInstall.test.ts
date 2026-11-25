@@ -73,6 +73,27 @@ describe('FFmpeg 安装', () => {
     expect(startEngineInstall).not.toHaveBeenCalled();
   });
 
+  it('已安装时校验启用功能探测', async () => {
+    const verifyRuntime = jest.fn(async () => createVerification('unverified'));
+    await installMediaFfmpeg({
+      resolveRuntime: () =>
+        createRuntime({
+          available: true,
+          source: 'system-path',
+          ffmpegPath: '/usr/bin/ffmpeg',
+          ffprobePath: '/usr/bin/ffprobe',
+        }),
+      startEngineInstall: jest.fn(),
+      verifyRuntime,
+      platform: 'linux',
+      arch: 'x64',
+    });
+
+    expect(verifyRuntime).toHaveBeenCalledWith(
+      expect.objectContaining({ functionalProbe: true }),
+    );
+  });
+
   it('已安装且校验通过时明确返回', async () => {
     const result = await installMediaFfmpeg({
       resolveRuntime: () =>

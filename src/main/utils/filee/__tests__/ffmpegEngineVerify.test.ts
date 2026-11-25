@@ -33,6 +33,24 @@ describe('FFmpeg 引擎安装后校验', () => {
     expect(removeEngine).not.toHaveBeenCalled();
   });
 
+  it('安装校验启用功能探测', async () => {
+    const verify = jest.fn(async () => createVerification('unverified'));
+    await verifyFfmpegEngineInstall({
+      removeEngine: jest.fn(async () => undefined),
+      resolveRuntime: () => ({
+        ffmpegPath: '/data/ffmpeg',
+        ffprobePath: '/data/ffprobe',
+        available: true,
+        source: 'filee-engine',
+      }),
+      verify,
+    });
+
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({ functionalProbe: true }),
+    );
+  });
+
   it('校验失败时移除安装产物', async () => {
     const removeEngine = jest.fn(async () => undefined);
     const outcome = await verifyFfmpegEngineInstall({

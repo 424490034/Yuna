@@ -17,6 +17,9 @@ jest.mock('../CliManager', () => ({
 jest.mock('../cliProcess', () => ({
   runCliProcess: jest.fn(),
 }))
+jest.mock('../cliEnv', () => ({
+  buildFileeCliEnv: jest.fn(() => ({ HTTP_PROXY: 'http://test-proxy:8080' })),
+}))
 jest.mock('node:child_process', () => ({
   spawn: jest.fn(),
 }))
@@ -132,6 +135,19 @@ describe('parseEngineStreamLine', () => {
     expect(parseEngineStreamLine('Downloading...')).toBeNull()
     expect(parseEngineStreamLine('')).toBeNull()
   })
+
+  it('解析失败与取消终态', () => {
+    expect(
+      parseEngineStreamLine(
+        '{"id":"pandoc","state":"failed","error":"checksum mismatch"}',
+      ),
+    ).toEqual({ type: 'failed', message: 'checksum mismatch' })
+    expect(
+      parseEngineStreamLine(
+        '{"id":"pandoc","state":"cancelled","reason":"用户取消"}',
+      ),
+    ).toEqual({ type: 'cancelled', message: '用户取消' })
+  })
 })
 
 describe('getFileeEnginesSnapshot', () => {
@@ -173,6 +189,11 @@ describe('startFileeEngineInstall / cancel', () => {
     )
 
     startFileeEngineInstall('pandoc')
+    expect(mockedSpawn).toHaveBeenCalledWith(
+      '/fake/cli',
+      ['engines', 'install', 'pandoc', '--json'],
+      expect.objectContaining({ env: { HTTP_PROXY: 'http://test-proxy:8080' } }),
+    )
     fake.emitStderr('{"id":"pandoc","stage":"downloading","fraction":0.25,"bytesDone":1,"bytesTotal":4}\n')
 
     const during = await getFileeEnginesSnapshot()
@@ -214,6 +235,36 @@ describe('startFileeEngineInstall / cancel', () => {
     fake.child.emit('close', 1)
     const snapshot = await getFileeEnginesSnapshot()
     expect(snapshot.error).toContain('退出码 1')
+  })
+
+  it('失败终态保留真实原因，不被退出码覆盖', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    const fake = createFakeChild()
+    mockedSpawn.mockReturnValue(fake.child)
+    mockedRunCli.mockResolvedValue(
+      cliResult(JSON.stringify({ engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+    )
+    startFileeEngineInstall('pandoc')
+    fake.emitStdout('{"id":"pandoc","state":"failed","error":"checksum mismatch"}\n')
+    fake.child.emit('close', 1)
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.error).toBe('checksum mismatch')
+  })
+
+  it('取消终态不记为失败', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    const fake = createFakeChild()
+    mockedSpawn.mockReturnValue(fake.child)
+    mockedRunCli.mockResolvedValue(
+      cliResult(JSON.stringify({ engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+    )
+    startFileeEngineInstall('pandoc')
+    fake.emitStdout(
+      '{"id":"pandoc","state":"cancelled","reason":"用户取消"}\n',
+    )
+    fake.child.emit('close', 1)
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.error).toBeUndefined()
   })
 })
 

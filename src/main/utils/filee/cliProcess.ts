@@ -3,6 +3,8 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 
+import { buildFileeCliEnv } from './cliEnv';
+
 // info 运行选项
 export interface RunCliOptions {
   /** 兜底超时毫秒（超时杀进程并拒绝） */
@@ -26,7 +28,12 @@ export interface RunCliResult {
 // info 运行 CLI 子进程并收集输出
 export function runCliProcess(cliPath: string, args: string[], options: RunCliOptions): Promise<RunCliResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cliPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // info 注入 IDE 内部下载代理，保证 CLI 内网络请求与设置页一致
+    const child = spawn(cliPath, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: buildFileeCliEnv(),
+    });
     let stdout = '';
     let stderr = '';
     let settled = false;

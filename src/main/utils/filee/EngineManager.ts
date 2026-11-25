@@ -8,6 +8,7 @@ import { aiLogger } from '../logger'
 import { applyFfmpegRuntimePaths } from '../node/ffmpegRuntimeApply'
 import { resolveFileeCliPath } from './CliManager'
 import { buildEngineInstallArgs, buildEngineRemoveArgs, buildEnginesArgs } from './cliArgs'
+import { buildFileeCliEnv } from './cliEnv'
 import { runCliProcess } from './cliProcess'
 import { parseEngineListJson, parseEngineStreamLine } from './engineParse'
 import { runFfmpegInstallVerification } from './ffmpegEngineVerify'
@@ -81,6 +82,7 @@ export function startFileeEngineInstall(engineId: string): void {
   const child = spawn(cliPath, buildEngineInstallArgs(engineId), {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: buildFileeCliEnv(),
   })
   installProcesses.set(engineId, child)
   consumeEngineStream(child, engineId)
@@ -94,8 +96,11 @@ export function startFileeEngineInstall(engineId: string): void {
     installProcesses.delete(engineId)
     installProgress.delete(engineId)
     if (code !== 0 && !cancelledEngines.has(engineId)) {
-      installErrors.set(engineId, `引擎安装失败（退出码 ${code ?? -1}）`)
-    } else if (engineId === 'ffmpeg' && code === 0) {
+      // info 已解析到 CLI 失败终态时保留真实原因，避免被退出码覆盖
+      if (!installErrors.has(engineId)) {
+        installErrors.set(engineId, `引擎安装失败（退出码 ${code ?? -1}）`)
+      }
+    } else if (engineId === 'ffmpeg' && code === 0 && !installErrors.has(engineId)) {
       clearFfmpegInstallError()
       void runFfmpegInstallVerification({
         removeEngine: removeFileeEngine,
@@ -197,6 +202,17 @@ function handleEngineLine(line: string, engineId: string, isStderr: boolean): vo
     if (isStderr && line.trim()) {
       aiLogger.info(`[filee][engine:${engineId}] ${line.trim().slice(0, 300)}`)
     }
+    return
+  }
+  if (event.type === 'failed') {
+    installProgress.delete(engineId)
+    installErrors.set(engineId, event.message ?? '引擎安装失败')
+    return
+  }
+  if (event.type === 'cancelled') {
+    installProgress.delete(engineId)
+    // info CLI 自身取消也视为主动终止，避免退出码被误记为失败
+    cancelledEngines.add(engineId)
     return
   }
   if (event.type === 'progress') {

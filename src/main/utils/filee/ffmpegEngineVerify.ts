@@ -60,7 +60,11 @@ export const verifyFfmpegEngineInstall = async (
 ): Promise<FfmpegEngineVerifyOutcome> => {
   const resolveRuntime = deps.resolveRuntime ?? resolveFfmpegRuntime;
   const verify = deps.verify ?? verifyFfmpegBinaries;
-  const verification = await verify({ runtime: resolveRuntime() });
+  // info 安装后执行功能探测，确认共享构建的二进制与动态库可实际运行
+  const verification = await verify({
+    runtime: resolveRuntime(),
+    functionalProbe: true,
+  });
   if (verification.status !== 'failed') {
     return { verification, rolledBack: false };
   }

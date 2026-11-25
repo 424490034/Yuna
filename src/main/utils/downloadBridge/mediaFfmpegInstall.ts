@@ -123,7 +123,13 @@ const describeVerification = (
   if (verification.status === 'verified') {
     return `${prefix}，校验通过`;
   }
-  return `${prefix}，但未提供摘要或签名，未校验`;
+  // info 功能探测通过时明确告知，避免与完全未校验混淆
+  const probed = [verification.ffmpeg, verification.ffprobe].some(
+    (item) => item?.functionalProbeChecked === true,
+  );
+  return probed
+    ? `${prefix}，功能探测通过，但未提供摘要或签名，未执行完整性校验`
+    : `${prefix}，但未提供摘要或签名，未校验`;
 };
 
 /**
@@ -151,6 +157,7 @@ export const installMediaFfmpeg = async (
       runtime,
       platform: deps.platform,
       env: deps.env,
+      functionalProbe: true,
     });
     if (verification.status === 'failed') {
       throw buildVerificationError(verification);
@@ -190,6 +197,7 @@ export const installMediaFfmpeg = async (
     runtime: next,
     platform: deps.platform,
     env: deps.env,
+    functionalProbe: true,
   });
   if (verification.status === 'failed') {
     let rolledBack = false;

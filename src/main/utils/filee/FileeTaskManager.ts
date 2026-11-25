@@ -10,6 +10,7 @@ import PQueue from 'p-queue'
 import { aiLogger } from '../logger'
 import { resolveFileeCliPath } from './CliManager'
 import { buildConvertArgs } from './cliArgs'
+import { buildFileeCliEnv } from './cliEnv'
 import { runCliProcess } from './cliProcess'
 import { resolveFormatCleanStage } from './formatCleanCore'
 import {
@@ -396,7 +397,12 @@ export function submitFileeWatch(input: { folder: string; target: string; output
     watch: true,
   })
   try {
-    const child = spawn(cliPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    // info 注入 IDE 内部下载代理，保证监听任务内的网络请求与设置页一致
+    const child = spawn(cliPath, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: buildFileeCliEnv(),
+    })
     watchProcesses.set(task.taskId, child)
     // info 持续消费输出防 pipe 缓冲阻塞（watch 长驻进程输出可能累积）
     child.stdout?.on('data', (chunk: Buffer) => {

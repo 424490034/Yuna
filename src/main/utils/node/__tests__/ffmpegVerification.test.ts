@@ -44,6 +44,19 @@ const peBuffer = (size = 2048): Buffer => {
 const sha256 = (content: Buffer): string =>
   createHash('sha256').update(content).digest('hex');
 
+/** 写入共享构建二进制（同目录附带运行时动态库） */
+const writeSharedBinary = (
+  name: string,
+  size: number,
+  libraries: string[] = ['avcodec-61.dll', 'avformat-61.dll'],
+): string => {
+  const binaryPath = writeBinary(name, peBuffer(size));
+  for (const library of libraries) {
+    fs.writeFileSync(path.join(tempDir, library), Buffer.from('lib'));
+  }
+  return binaryPath;
+};
+
 describe('FFmpeg 二进制校验', () => {
   it('摘要匹配时通过校验', async () => {
     const content = peBuffer();
@@ -229,5 +242,110 @@ describe('FFmpeg 二进制校验', () => {
 
     expect(result.status).toBe('verified');
     expect(result.digestConfigured).toBe(true);
+  });
+
+  it('共享构建小体积二进制不再因默认体积判定失败', async () => {
+    const binaryPath = writeSharedBinary('ffmpeg.exe', 633344);
+    const result = await verifyFfmpegBinary({
+      name: 'ffmpeg',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+    });
+
+    expect(result.status).toBe('unverified');
+    expect(result.issues.some((issue) => issue.code === 'size-mismatch')).toBe(
+      false,
+    );
+  });
+
+  it('识别 Linux 共享运行时库', async () => {
+    const binaryPath = writeSharedBinary('ffmpeg.exe', 225792, [
+      'libavcodec.so.61',
+      'libavformat.so.61',
+    ]);
+    const result = await verifyFfmpegBinary({
+      name: 'ffmpeg',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+    });
+
+    expect(result.status).toBe('unverified');
+    expect(result.issues.some((issue) => issue.code === 'size-mismatch')).toBe(
+      false,
+    );
+  });
+
+  it('识别 macOS 共享运行时库', async () => {
+    const binaryPath = writeSharedBinary('ffmpeg.exe', 225792, [
+      'libavcodec.61.dylib',
+      'libavformat.61.dylib',
+    ]);
+    const result = await verifyFfmpegBinary({
+      name: 'ffmpeg',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+    });
+
+    expect(result.status).toBe('unverified');
+    expect(result.issues.some((issue) => issue.code === 'size-mismatch')).toBe(
+      false,
+    );
+  });
+
+  it('非共享的小体积文件默认仅提示不失败', async () => {
+    const binaryPath = writeBinary('ffmpeg.exe', peBuffer(100 * 1024));
+    const result = await verifyFfmpegBinary({
+      name: 'ffmpeg',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+    });
+
+    expect(result.status).toBe('unverified');
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'size-mismatch', fatal: false }),
+      ]),
+    );
+  });
+
+  it('功能探测通过时共享构建不失败', async () => {
+    const binaryPath = writeSharedBinary('ffprobe.exe', 225792);
+    const result = await verifyFfmpegBinary({
+      name: 'ffprobe',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+      functionalProbe: async () => ({ ok: true, output: 'ffprobe version 9.0.2' }),
+    });
+
+    expect(result.status).toBe('unverified');
+    expect(result.functionalProbeChecked).toBe(true);
+    expect(result.message).toContain('功能探测通过');
+    expect(result.issues.some((issue) => issue.code === 'functional-probe-failed')).toBe(
+      false,
+    );
+  });
+
+  it('功能探测失败时判定校验失败', async () => {
+    const binaryPath = writeSharedBinary('ffmpeg.exe', 633344);
+    const result = await verifyFfmpegBinary({
+      name: 'ffmpeg',
+      path: binaryPath,
+      platform: 'win32',
+      env: {},
+      functionalProbe: async () => ({ ok: false, error: '版本命令退出码 1' }),
+    });
+
+    expect(result.status).toBe('failed');
+    expect(result.functionalProbeChecked).toBe(false);
+    expect(result.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'functional-probe-failed', fatal: true }),
+      ]),
+    );
   });
 });
