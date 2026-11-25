@@ -5,7 +5,7 @@ import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
 import { message } from 'antd';
 import { STRUCTURED_SEND_SEGMENTS } from './helpers/sendSegmentsFixture';
-import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/utils/composerStore';
+import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 
 // info 轻量 antd 桩：只验证失败提示，不渲染真实 message 容器
 jest.mock('antd', () => ({ message: { error: jest.fn() } }));

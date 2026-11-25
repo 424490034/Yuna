@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { useYunaComposerProps } from '../useYunaComposerProps';
 import type { UseYunaComposerPropsParams } from '../useYunaComposerProps';
-import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/utils/composerStore';
+import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 
 // info panelEntry 闭包依赖 import.meta.env，测试以真实附件 hook 与纯函数替代
 jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
