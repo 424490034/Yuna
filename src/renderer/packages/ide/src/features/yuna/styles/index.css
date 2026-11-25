@@ -10634,6 +10634,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   scroll-margin-block: 6px;
 }
 
+.ref-at-menu-row.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ref-at-menu-row.is-disabled:hover {
+  background: transparent;
+}
+
 .ref-at-menu-row:hover,
 .ref-at-menu-row.is-active {
   background: var(--void-bg-3);

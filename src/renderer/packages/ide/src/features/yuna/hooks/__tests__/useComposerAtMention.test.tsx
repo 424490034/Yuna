@@ -18,6 +18,7 @@ jest.mock('../../apis/knowledgeBase', () => ({
 /** 切断重编译链（react-dom/server 在 ts-jest 下不可达）；文本探针返回含 @ 片段模拟输入框 */
 jest.mock('../../utils/composerRichDom', () => ({
 	applyFileChipFromAtMention: jest.fn(),
+	applyFolderChipFromAtMention: jest.fn(),
 	applyKnowledgeBaseChipFromAtMention: jest.fn(),
 	applyKnowledgeItemChipFromAtMention: jest.fn(),
 	insertKnowledgeBaseChipAtEnd: jest.fn(),
@@ -29,6 +30,13 @@ jest.mock('../../utils/composerRichDom', () => ({
 }));
 
 import { useKnowledgeBaseList, useKnowledgeItemSearch } from '../../apis/knowledgeBase';
+import {
+	applyFileChipFromAtMention,
+	applyFolderChipFromAtMention,
+	textBeforeCaretForAt,
+} from '../../utils/composerRichDom';
+import type { AtMenuItem } from '../../utils/composerAtMention';
+import type { YunaFolder } from '../../utils/workspaceFolders';
 
 /** 注入的知识库数据源（一个库 + 一条文档，覆盖 bases/items 两视图拉取） */
 const fetchKbBases = jest.fn(async () => ({
@@ -69,20 +77,27 @@ function LocaleWrapper({ children }: { children: ReactNode }) {
 	);
 }
 
+/** 被测 hook 的 opts 类型（从 hook 签名取，避免手写漂移） */
+type AtMentionOpts = Parameters<typeof useComposerAtMention>[2];
+
 /** 渲染被测 hook（最小 opts；bottom 富文本根挂真实节点供 getRich 取用） */
-function renderAtMention(wrapper?: (props: { children: ReactNode }) => ReactNode) {
+function renderAtMention(
+	wrapper?: (props: { children: ReactNode }) => ReactNode,
+	overrides: Partial<AtMentionOpts> = {}
+) {
 	const richRoot = document.createElement('div');
 	const richRefs = {
 		hero: { current: null },
 		bottom: { current: richRoot },
 		inline: { current: null },
 	};
-	const opts = {
+	const opts: AtMentionOpts = {
 		gitChangedPaths: [] as string[],
 		currentThreadTitle: '',
 		workspaceOpen: true,
 		searchFiles: jest.fn(async (): Promise<WorkspaceFileSearchItem[]> => []),
 		onFileChipPreview: jest.fn(),
+		...overrides,
 	};
 	const setSegments = jest.fn();
 	const getSegmentsSetter = jest.fn((_slot: AtComposerSlot) => setSegments);
@@ -256,5 +271,194 @@ describe('useComposerAtMention 模型子视图', () => {
 		expect(subIds).toContain('model-back');
 		expect(subIds).toContain('model:gpt-4o');
 		expect(subIds).toContain('role:judge');
+	});
+});
+
+describe('useComposerAtMention 文件树', () => {
+	const folders: YunaFolder[] = [
+		{ rootKey: 'main', absPath: '/main', name: '主项目', kind: 'main' },
+		{ rootKey: 'ref', absPath: '/ref', name: '参考项目', kind: 'reference' },
+	];
+	const rootEntries = {
+		entries: [
+			{ name: 'src', isDirectory: true, rel: 'src' },
+			{ name: 'README.md', isDirectory: false, rel: 'README.md' },
+		],
+		truncated: false,
+		total: 2,
+	};
+	const srcEntries = {
+		entries: [{ name: 'a.ts', isDirectory: false, rel: 'src/a.ts' }],
+		truncated: false,
+		total: 1,
+	};
+	const filesItem: AtMenuItem = {
+		id: 'files',
+		label: 'Files & Folders',
+		insertText: '@Files',
+		icon: 'folder',
+		submenu: true,
+	};
+
+	beforeEach(() => {
+		jest.clearAllMocks();
+		(textBeforeCaretForAt as jest.Mock).mockReturnValue('hello @');
+	});
+
+	it('单项目 Files 回车直接进入根目录并加载条目', async () => {
+		const listDir = jest.fn(async () => rootEntries);
+		const { result } = renderAtMention(undefined, {
+			folders: [folders[0]],
+			listDir,
+		});
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目');
+		expect(listDir).toHaveBeenCalledWith('main', '');
+		expect(result.current.atMenuItems.map((it) => it.id)).toEqual(
+			expect.arrayContaining(['wsdirref', 'wsdir:main:src', 'wsfile:main:README.md'])
+		);
+	});
+
+	it('多项目 Files 回车先进入项目列表，根右键进入根目录', async () => {
+		const listDir = jest.fn(async () => rootEntries);
+		const { result } = renderAtMention(undefined, { folders, listDir });
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('选择项目文件夹');
+		expect(result.current.atMenuItems.map((it) => it.id)).toEqual([
+			'wsroot:main',
+			'wsroot:ref',
+		]);
+		const rootItem = result.current.atMenuItems.find((it) => it.id === 'wsroot:main')!;
+		await act(async () => {
+			result.current.openAtSubmenu(rootItem);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目');
+		expect(listDir).toHaveBeenCalledWith('main', '');
+	});
+
+	it('目录右键进入子目录，左键返回父级', async () => {
+		const listDir = jest.fn(async (_rootKey: string, rel: string) =>
+			rel === 'src' ? srcEntries : rootEntries
+		);
+		const { result, richRoot } = renderAtMention(undefined, {
+			folders: [folders[0]],
+			listDir,
+		});
+		await act(async () => {
+			result.current.syncAtFromRich(richRoot, 'bottom');
+		});
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		const srcItem = result.current.atMenuItems.find((it) => it.id === 'wsdir:main:src')!;
+		await act(async () => {
+			result.current.openAtSubmenu(srcItem);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目 / src');
+		await act(async () => {
+			result.current.handleAtKeyDown({
+				key: 'ArrowLeft',
+				preventDefault: jest.fn(),
+				stopPropagation: jest.fn(),
+				shiftKey: false,
+			} as unknown as React.KeyboardEvent);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目');
+	});
+
+	it('文件夹回车插入目录 chip，文件回车插入文件 chip', async () => {
+		const listDir = jest.fn(async () => rootEntries);
+		const { result } = renderAtMention(undefined, {
+			folders: [folders[0]],
+			listDir,
+		});
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		const srcItem = result.current.atMenuItems.find((it) => it.id === 'wsdir:main:src')!;
+		await act(async () => {
+			result.current.applyAtSelection(srcItem);
+		});
+		expect(applyFolderChipFromAtMention).toHaveBeenCalledWith(
+			expect.anything(),
+			'src',
+			expect.any(String),
+			expect.anything(),
+			undefined,
+			'src'
+		);
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		const fileItem = result.current.atMenuItems.find(
+			(it) => it.id === 'wsfile:main:README.md'
+		)!;
+		await act(async () => {
+			result.current.applyAtSelection(fileItem);
+		});
+		expect(applyFileChipFromAtMention).toHaveBeenCalledWith(
+			expect.anything(),
+			'README.md',
+			expect.any(String),
+			expect.anything(),
+			undefined,
+			undefined
+		);
+	});
+
+	it('关闭菜单重置文件树状态', async () => {
+		const listDir = jest.fn(async () => rootEntries);
+		const { result } = renderAtMention(undefined, {
+			folders: [folders[0]],
+			listDir,
+		});
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目');
+		await act(async () => {
+			result.current.closeAtMenu();
+		});
+		expect(result.current.atMenuBreadcrumb).toBeNull();
+	});
+
+	it('目录内输入查询词时显示全局搜索行并可在当前项目内搜索', async () => {
+		(textBeforeCaretForAt as jest.Mock).mockReturnValue('hello @src');
+		const listDir = jest.fn(async () => rootEntries);
+		const searchFilesInRoot = jest.fn(async () => [
+			{ path: 'src/a.ts', label: 'a.ts', description: 'src/a.ts' },
+		]);
+		const { result, richRoot } = renderAtMention(undefined, {
+			folders: [folders[0]],
+			listDir,
+			searchFilesInRoot,
+		});
+		await act(async () => {
+			result.current.syncAtFromRich(richRoot, 'bottom');
+		});
+		await act(async () => {
+			result.current.applyAtSelection(filesItem);
+		});
+		const more = result.current.atMenuItems.find((it) => it.id === 'wssearch-more');
+		expect(more?.label).toContain('在整个项目中搜索「src」');
+		await act(async () => {
+			result.current.applyAtSelection(more!);
+		});
+		// info 等待搜索防抖与异步结果
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 80));
+		});
+		expect(searchFilesInRoot).toHaveBeenCalledWith('src', 'main', 30);
+		expect(result.current.atMenuBreadcrumb).toBe('搜索结果 · 主项目');
+		expect(result.current.atMenuItems.map((it) => it.id)).toContain('ws:src/a.ts');
+		const back = result.current.atMenuItems.find((it) => it.id === 'wssearch-back')!;
+		await act(async () => {
+			result.current.applyAtSelection(back);
+		});
+		expect(result.current.atMenuBreadcrumb).toBe('主项目');
 	});
 });

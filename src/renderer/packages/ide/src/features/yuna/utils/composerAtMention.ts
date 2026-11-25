@@ -1,3 +1,6 @@
+import type { DirEntry } from '../explorer/types';
+import type { YunaFolder } from './workspaceFolders';
+
 export type AtMenuIcon =
 	| 'branch'
 	| 'browser'
@@ -7,6 +10,20 @@ export type AtMenuIcon =
 	| 'book'
 	| 'computer'
 	| 'model';
+
+/** 文件树行元数据（根 / 目录 / 文件；与扁平搜索 ws: 结果区分） */
+export type AtFileNode = {
+	/** 行类型 */
+	kind: 'root' | 'dir' | 'file';
+	/** 归属根键（主项目 main / 参考项目） */
+	rootKey: string;
+	/** 相对路径；根目录为空字符串 */
+	rel: string;
+	/** chip 展示名（根/文件夹用） */
+	label?: string;
+	/** 项目展示名（文件树面包屑/父级返回用） */
+	rootName?: string;
+};
 
 export type AtMenuItem = {
 	id: string;
@@ -18,6 +35,10 @@ export type AtMenuItem = {
 	submenu?: boolean;
 	/** 分类徽标（模型与角色分类行尾标注；缺省无） */
 	category?: 'model' | 'role';
+	/** 文件树行元数据（根/目录/文件；缺省为普通项） */
+	fileNode?: AtFileNode;
+	/** 行是否禁用（目录不可达等） */
+	disabled?: boolean;
 };
 
 /** 静态提及定义（视觉 tag 与 wire token 的唯一来源：Branch/Browser/Files/电脑操作） */
@@ -46,17 +67,34 @@ function norm(s: string): string {
 	return s.toLowerCase().trim();
 }
 
-/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 */
-export type AtMenuViewLevel = 'static' | 'bases' | 'items' | 'models';
+/** @ 菜单所处层级：static=顶层静态列表 / bases=知识库列表 / items=某库文档列表 / models=模型子视图 / file-* 文件树 */
+export type AtMenuViewLevel =
+	| 'static'
+	| 'bases'
+	| 'items'
+	| 'models'
+	| 'file-roots'
+	| 'file-dir'
+	| 'file-search';
 
 /** @ 菜单左右方向键导航决策 */
 export type AtMenuArrowNav =
+	/** 右键：Files & Folders → 进入文件树（多项目先项目列表，单项目直接根目录） */
+	| { kind: 'enter-files' }
 	/** 右键：知识库根项 → 进入知识库列表 */
 	| { kind: 'enter-knowledge' }
 	/** 右键：模型根项 → 进入模型子视图 */
 	| { kind: 'enter-models' }
 	/** 右键：知识库行 → 进入该库文档列表 */
 	| { kind: 'enter-submenu'; item: AtMenuItem }
+	/** 右键：项目根行 → 进入该项目根目录 */
+	| { kind: 'enter-file-root'; item: AtMenuItem }
+	/** 右键：目录行 → 进入子目录 */
+	| { kind: 'enter-file-dir'; item: AtMenuItem }
+	/** 左键：文件树返回上一级（目录父级 / 根回项目列表 / 项目列表回顶层 / 搜索回目录） */
+	| { kind: 'file-back' }
+	/** 左键：项目列表 → 顶层 */
+	| { kind: 'exit-files' }
 	/** 左键：返回上一级（items → bases / bases → static / models → static） */
 	| { kind: 'back'; to: 'bases' | 'static' }
 	/** 无层级可动：不吞键（放行给输入框光标移动） */
@@ -73,6 +111,9 @@ export function resolveAtMenuArrowNav(opts: {
 	item?: AtMenuItem;
 }): AtMenuArrowNav {
 	if (opts.key === 'ArrowRight') {
+		if (opts.view === 'static' && opts.item?.id === 'files') {
+			return { kind: 'enter-files' };
+		}
 		if (opts.view === 'static' && opts.item?.id === 'knowledge') {
 			return { kind: 'enter-knowledge' };
 		}
@@ -82,9 +123,31 @@ export function resolveAtMenuArrowNav(opts: {
 		if (opts.view === 'bases' && opts.item?.id.startsWith('kb:')) {
 			return { kind: 'enter-submenu', item: opts.item };
 		}
+		if (
+			opts.view === 'file-roots' &&
+			opts.item?.fileNode?.kind === 'root' &&
+			opts.item.submenu &&
+			!opts.item.disabled
+		) {
+			return { kind: 'enter-file-root', item: opts.item };
+		}
+		if (
+			opts.view === 'file-dir' &&
+			opts.item?.fileNode?.kind === 'dir' &&
+			opts.item.submenu &&
+			!opts.item.disabled
+		) {
+			return { kind: 'enter-file-dir', item: opts.item };
+		}
 		return { kind: 'none' };
 	}
 	if (opts.key === 'ArrowLeft') {
+		if (opts.view === 'file-dir' || opts.view === 'file-search') {
+			return { kind: 'file-back' };
+		}
+		if (opts.view === 'file-roots') {
+			return { kind: 'exit-files' };
+		}
 		if (opts.view === 'items') {
 			return { kind: 'back', to: 'bases' };
 		}
@@ -142,6 +205,7 @@ export function buildStaticAtMenuItems(opts: {
 			subtitle: opts.workspaceOpen ? '引用工作区路径' : '请先打开工作区',
 			insertText: STATIC_MENTION_DEFS.files.token,
 			icon: 'folder',
+			submenu: opts.workspaceOpen,
 		},
 		{
 			id: 'knowledge',
@@ -194,6 +258,117 @@ export function buildStaticAtMenuItems(opts: {
 		});
 	}
 
+	return items;
+}
+
+/** 计算父级相对路径（根返回空串） */
+export function parentDirRel(rel: string): string {
+	const parts = rel.split('/').filter(Boolean);
+	parts.pop();
+	return parts.join('/');
+}
+
+/** 文件树项目根行（主项目优先，参考项目随后；不可达根置灰） */
+export function buildFileRootMenuItems(folders: readonly YunaFolder[]): AtMenuItem[] {
+	return folders.map((folder) => {
+		const reachable = folder.exists !== false;
+		return {
+			id: `wsroot:${folder.rootKey}`,
+			label: folder.name,
+			subtitle: reachable
+				? `${folder.kind === 'main' ? '主项目' : '参考项目'} · ${folder.absPath}`
+				: '目录不可达',
+			insertText: `@${folder.name}`,
+			icon: 'folder',
+			submenu: reachable,
+			disabled: !reachable,
+			fileNode: {
+				kind: 'root',
+				rootKey: folder.rootKey,
+				rel: '',
+				label: folder.name,
+				rootName: folder.name,
+			},
+		};
+	});
+}
+
+/** 文件树目录行（当前文件夹引用 + 上级 + 目录/文件 + 截断提示） */
+export function buildFileDirMenuItems(input: {
+	/** 归属根键 */
+	rootKey: string;
+	/** 项目展示名 */
+	rootName: string;
+	/** 当前相对路径（根为空串） */
+	rel: string;
+	/** 当前目录条目（主进程已按目录优先排序） */
+	entries: readonly DirEntry[];
+	/** 是否被截断 */
+	truncated?: boolean;
+	/** 截断前总数 */
+	total?: number;
+}): AtMenuItem[] {
+	const { rootKey, rootName, rel, entries } = input;
+	const currentName = rel ? rel.split('/').pop() ?? rootName : rootName;
+	const items: AtMenuItem[] = [
+		{
+			id: 'wsdirref',
+			label: '引用当前文件夹',
+			subtitle: rel || rootName,
+			insertText: `@${currentName}`,
+			icon: 'folder',
+			fileNode: { kind: 'dir', rootKey, rel, label: currentName, rootName },
+		},
+	];
+	if (rel) {
+		const parentRel = parentDirRel(rel);
+		items.push({
+			id: 'wsdirup',
+			label: '..',
+			subtitle: '上级目录',
+			insertText: '@..',
+			icon: 'folder',
+			fileNode: {
+				kind: 'dir',
+				rootKey,
+				rel: parentRel,
+				label: parentRel ? parentRel.split('/').pop() ?? rootName : rootName,
+				rootName,
+			},
+		});
+	}
+	for (const entry of entries) {
+		if (entry.isDirectory) {
+			items.push({
+				id: `wsdir:${rootKey}:${entry.rel}`,
+				label: entry.name,
+				subtitle: entry.rel,
+				insertText: `@${entry.rel}`,
+				icon: 'folder',
+				submenu: true,
+				fileNode: { kind: 'dir', rootKey, rel: entry.rel, label: entry.name, rootName },
+			});
+		} else {
+			items.push({
+				id: `wsfile:${rootKey}:${entry.rel}`,
+				label: entry.name,
+				subtitle: entry.rel,
+				insertText: `@${entry.rel}`,
+				icon: 'file',
+				fileNode: { kind: 'file', rootKey, rel: entry.rel, rootName },
+			});
+		}
+	}
+	if (input.truncated) {
+		items.push({
+			id: 'wsdir-truncated',
+			label: `仅显示前 ${entries.length} 项（共 ${input.total ?? entries.length} 项）`,
+			subtitle: '请输入关键词筛选',
+			insertText: '@',
+			icon: 'file',
+			disabled: true,
+		});
+	}
 	return items;
 }
 

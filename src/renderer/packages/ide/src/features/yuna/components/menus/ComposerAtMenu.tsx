@@ -207,12 +207,25 @@ export function ComposerAtMenu({
 						data-at-menu-idx={chunk.index}
 						role="option"
 						aria-selected={chunk.index === highlightIndex}
-						className={`ref-at-menu-row ${chunk.index === safeHi ? 'is-active' : ''}`}
-						onMouseEnter={() => onHighlight(chunk.index)}
-						onClick={() => onSelect(chunk.item)}
+						aria-disabled={chunk.item.disabled || undefined}
+						className={`ref-at-menu-row ${chunk.index === safeHi ? 'is-active' : ''} ${chunk.item.disabled ? 'is-disabled' : ''}`}
+						onMouseEnter={() => {
+							if (!chunk.item.disabled) {
+								onHighlight(chunk.index);
+							}
+						}}
+						onClick={() => {
+							if (!chunk.item.disabled) {
+								onSelect(chunk.item);
+							}
+						}}
 					>
 						<span className="ref-at-menu-row-ico" aria-hidden>
-							{chunk.item.id.startsWith('ws:') ? (
+							{chunk.item.fileNode?.kind === 'dir' ||
+							chunk.item.fileNode?.kind === 'root' ||
+							chunk.item.icon === 'folder' ? (
+								<AtIcon kind="folder" />
+							) : chunk.item.id.startsWith('ws:') || chunk.item.id.startsWith('wsfile:') ? (
 								<FileTypeIcon fileName={chunk.item.label} isDirectory={false} className="ref-at-menu-ico" />
 							) : (
 								<AtIcon kind={chunk.item.icon} />
@@ -224,7 +237,7 @@ export function ComposerAtMenu({
 							</span>
 							{chunk.item.subtitle ? <span className="ref-at-menu-row-sub">{chunk.item.subtitle}</span> : null}
 						</span>
-						{chunk.item.submenu ? (
+						{chunk.item.submenu && !chunk.item.disabled ? (
 							<span
 								className="ref-at-menu-chev"
 								role="button"

@@ -3,8 +3,11 @@ import { defaultT, useI18nOptional } from '../i18n';
 import {
 	buildStaticAtMenuItems,
 	buildModelAtMenuItems,
+	buildFileRootMenuItems,
+	buildFileDirMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
+	parentDirRel,
 	resolveAtMenuArrowNav,
 	type AtMenuViewLevel,
 	type AtMenuItem,
@@ -12,6 +15,8 @@ import {
 	knowledgeBasesToMenuItems,
 	knowledgeItemsToMenuItems,
 } from '../utils/composerAtMention';
+import type { DirEntry } from '../explorer/types';
+import { MAIN_ROOT_KEY, type YunaFolder } from '../utils/workspaceFolders';
 import {
 	useKnowledgeBaseList,
 	useKnowledgeItemSearch,
@@ -21,6 +26,7 @@ import { newSegmentId, type ComposerSegment } from '../utils/composerSegments';
 import { snapshotDomRect, type CaretRectSnapshot } from '../utils/caretRectSnapshot';
 import {
 	applyFileChipFromAtMention,
+	applyFolderChipFromAtMention,
 	applyKnowledgeBaseChipFromAtMention,
 	applyKnowledgeItemChipFromAtMention,
 	applyModelMentionChipFromAtMention,
@@ -42,6 +48,15 @@ const AT_MENU_SEARCH_DEBOUNCE_MS = 50;
 
 /** 知识库子视图状态：bases=库列表 / items=某库文档列表 */
 type AtKnowledgeView = { kind: 'bases' } | { kind: 'items'; baseId: number; baseName: string };
+
+/** 文件树视图状态：roots=项目列表 / dir=目录 / search=项目内搜索结果 */
+type AtFileView =
+	| { kind: 'roots' }
+	| { kind: 'dir'; rootKey: string; rootName: string; rel: string }
+	| { kind: 'search'; rootKey: string; rootName: string; rel: string };
+
+/** 目录条目缓存（含截断信息） */
+type AtFileDirData = { entries: DirEntry[]; truncated: boolean; total: number };
 
 type RichRefs = {
 	hero: React.RefObject<HTMLDivElement | null>;
@@ -86,6 +101,14 @@ export function useComposerAtMention(
 		browserExternal?: boolean;
 		/** 模型与角色补全数据源（AH4；模型条目 + 辅助角色分配，缺省不提供模型分类） */
 		modelMenuSource?: ModelAtMenuSource;
+		/** 工作区根列表（主项目 + 参考项目；文件树入口使用） */
+		folders?: readonly YunaFolder[];
+		/** 根列表版本号（变化时校验当前文件树根是否仍存在） */
+		foldersVersion?: number;
+		/** 按根读取目录条目（文件树逐级浏览） */
+		listDir?: (rootKey: string, rel: string) => Promise<AtFileDirData | null>;
+		/** 在当前项目内做文件名搜索（文件树「在整个项目中搜索」行） */
+		searchFilesInRoot?: (query: string, rootKey: string, limit?: number) => Promise<WorkspaceFileSearchItem[]>;
 	}
 ) {
 	const atSlotRef = useRef<AtComposerSlot>('bottom');
@@ -105,6 +128,32 @@ export function useComposerAtMention(
 	const [kbLoading, setKbLoading] = useState(false);
 	// ── 模型子视图（入口行下钻 → 模型/角色列表）──────────────
 	const [atModelView, setAtModelView] = useState(false);
+	// ── 文件树视图（Files & Folders → 项目根 → 目录逐级）──────────────
+	const [atFileView, setAtFileView] = useState<AtFileView | null>(null);
+	const [fileEntries, setFileEntries] = useState<DirEntry[]>([]);
+	const [fileLoading, setFileLoading] = useState(false);
+	const [fileError, setFileError] = useState<string | null>(null);
+	const [fileTruncated, setFileTruncated] = useState(false);
+	const [fileTotal, setFileTotal] = useState(0);
+	const [fileSearchItems, setFileSearchItems] = useState<AtMenuItem[]>([]);
+	const [fileSearchLoading, setFileSearchLoading] = useState(false);
+	/** 目录缓存：key=rootKey\0rel（关闭菜单即清空） */
+	const fileCacheRef = useRef<Map<string, AtFileDirData>>(new Map());
+	/** 目录请求序号：防止快速切换时旧结果覆盖新目录 */
+	const fileFetchSeqRef = useRef(0);
+	/** 搜索请求序号：防止快速输入时旧结果覆盖新结果 */
+	const fileSearchSeqRef = useRef(0);
+	/** 工作区根列表旁路：避免 opts.folders 新引用导致所有回调重建 */
+	const foldersRef = useRef<readonly YunaFolder[]>(opts.folders ?? []);
+	foldersRef.current = opts.folders ?? [];
+	/** 目录读取回调旁路（引用不稳定） */
+	const listDirRef = useRef(opts.listDir);
+	listDirRef.current = opts.listDir;
+	/** 项目内搜索回调旁路（引用不稳定） */
+	const searchFilesInRootRef = useRef(opts.searchFilesInRoot);
+	searchFilesInRootRef.current = opts.searchFilesInRoot;
+	/** 根列表版本号（opts 缺省归一化为 0） */
+	const foldersVersion = opts.foldersVersion ?? 0;
 	const [, fetchKbBases] = useKnowledgeBaseList();
 	const [, fetchKbSearch] = useKnowledgeItemSearch();
 	/** 拉取函数经 ref 旁路：useRequest 返回的 fetch 引用不稳定，直接入依赖会重复请求 */
@@ -290,7 +339,61 @@ export function useComposerAtMention(
 	);
 
 	/** 文件命中优先，静态项殿后；空 query 时按布局将置顶文件提前，且最多展示 3 个文件 */
-	const filtered = useMemo(() => {
+	const filtered = useMemo<AtMenuItem[]>(() => {
+		// info 文件树：项目列表 / 当前目录 / 项目内搜索结果
+		if (atFileView?.kind === 'roots') {
+			return filterAtMenuItems(buildFileRootMenuItems(opts.folders ?? []), atQuery);
+		}
+		if (atFileView?.kind === 'dir') {
+			const items = buildFileDirMenuItems({
+				rootKey: atFileView.rootKey,
+				rootName: atFileView.rootName,
+				rel: atFileView.rel,
+				entries: fileEntries,
+				truncated: fileTruncated,
+				total: fileTotal,
+			});
+			const filteredItems: AtMenuItem[] = filterAtMenuItems(items, atQuery);
+			if (fileError) {
+				filteredItems.push({
+					id: 'wsdir-error',
+					label: fileError,
+					insertText: '@',
+					icon: 'file',
+					disabled: true,
+				});
+			} else if (!fileLoading && fileEntries.length === 0) {
+				filteredItems.push({
+					id: 'wsdir-empty',
+					label: '空目录',
+					insertText: '@',
+					icon: 'file',
+					disabled: true,
+				});
+			}
+			if (atQuery.trim()) {
+				filteredItems.push({
+					id: 'wssearch-more',
+					label: `在整个项目中搜索「${atQuery.trim()}」`,
+					subtitle: atFileView.rootName,
+					insertText: '@',
+					icon: 'file',
+				});
+			}
+			return filteredItems;
+		}
+		if (atFileView?.kind === 'search') {
+			return [
+				{
+					id: 'wssearch-back',
+					label: '← 返回目录',
+					subtitle: `${atFileView.rootName}${atFileView.rel ? ` / ${atFileView.rel}` : ''}`,
+					insertText: '@',
+					icon: 'folder',
+				},
+				...fileSearchItems,
+			];
+		}
 		// info 知识库子视图：库列表走前端过滤，文档列表由后端按关键词过滤
 		if (atKnowledgeView?.kind === 'bases') {
 			return filterAtMenuItems(kbItems, atQuery);
@@ -331,7 +434,27 @@ export function useComposerAtMention(
 			return [...files, ...filteredStatic];
 		}
 		return [...fileItems, ...filteredStatic];
-	}, [atKnowledgeView, atModelView, kbItems, atQuery, fileItems, filteredStatic, filteredModel, opts.layoutMode, opts.editorPreviewFile, opts.gitChangedPaths, t]);
+	}, [
+		atFileView,
+		atKnowledgeView,
+		atModelView,
+		kbItems,
+		atQuery,
+		fileItems,
+		fileEntries,
+		fileTruncated,
+		fileTotal,
+		fileError,
+		fileLoading,
+		fileSearchItems,
+		opts.folders,
+		filteredStatic,
+		filteredModel,
+		opts.layoutMode,
+		opts.editorPreviewFile,
+		opts.gitChangedPaths,
+		t,
+	]);
 
 	const filteredRef = useRef(filtered);
 	const highlightRef = useRef(atHighlight);
@@ -340,8 +463,33 @@ export function useComposerAtMention(
 	useEffect(() => {
 		filteredRef.current = filtered;
 		highlightRef.current = atHighlight;
-		knowledgeViewRef.current = atModelView ? 'models' : atKnowledgeView ? atKnowledgeView.kind : 'static';
-	}, [filtered, atHighlight, atKnowledgeView, atModelView]);
+		knowledgeViewRef.current = atModelView
+			? 'models'
+			: atKnowledgeView
+				? atKnowledgeView.kind
+				: atFileView
+					? atFileView.kind === 'roots'
+						? 'file-roots'
+						: atFileView.kind === 'dir'
+							? 'file-dir'
+							: 'file-search'
+					: 'static';
+	}, [filtered, atHighlight, atKnowledgeView, atModelView, atFileView]);
+
+	/** 重置文件树视图状态与缓存（关闭菜单 / 退出文件树） */
+	const resetFileView = useCallback(() => {
+		fileFetchSeqRef.current += 1;
+		fileSearchSeqRef.current += 1;
+		setAtFileView(null);
+		setFileEntries([]);
+		setFileLoading(false);
+		setFileError(null);
+		setFileTruncated(false);
+		setFileTotal(0);
+		setFileSearchItems([]);
+		setFileSearchLoading(false);
+		fileCacheRef.current.clear();
+	}, []);
 
 	const closeAtMenu = useCallback(() => {
 		lastSyncedAtQueryRef.current = null;
@@ -350,7 +498,110 @@ export function useComposerAtMention(
 		setAtKnowledgeView(null);
 		setKbItems([]);
 		setAtModelView(false);
+		resetFileView();
+	}, [resetFileView]);
+
+	/** 进入指定项目根下的目录视图（rel 为空串表示项目根） */
+	const enterFileDir = useCallback((rootKey: string, rel: string, rootName: string) => {
+		setAtKnowledgeView(null);
+		setAtModelView(false);
+		setAtFileView({ kind: 'dir', rootKey, rootName, rel });
+		setAtHighlight(0);
+		setFileEntries([]);
+		setFileError(null);
+		setFileLoading(true);
+		setFileSearchItems([]);
+		setFileSearchLoading(false);
 	}, []);
+
+	/** 进入文件树入口：多项目先项目列表，单项目直接根目录 */
+	const enterFiles = useCallback(() => {
+		const folders = foldersRef.current;
+		if (folders.length === 0) {
+			return;
+		}
+		if (folders.length === 1) {
+			const folder = folders[0];
+			if (folder.exists === false) {
+				setAtFileView({ kind: 'roots' });
+				setAtHighlight(0);
+				return;
+			}
+			enterFileDir(folder.rootKey, '', folder.name);
+			return;
+		}
+		setAtKnowledgeView(null);
+		setAtModelView(false);
+		setAtFileView({ kind: 'roots' });
+		setAtHighlight(0);
+		setFileEntries([]);
+		setFileError(null);
+		setFileLoading(false);
+		setFileSearchItems([]);
+		setFileSearchLoading(false);
+	}, [enterFileDir]);
+
+	/** 进入项目根目录（右键项目根行） */
+	const enterFileRoot = useCallback(
+		(item: AtMenuItem) => {
+			const node = item.fileNode;
+			if (!node || node.kind !== 'root' || item.disabled) {
+				return;
+			}
+			enterFileDir(node.rootKey, '', node.rootName ?? node.label ?? item.label);
+		},
+		[enterFileDir]
+	);
+
+	/** 退出文件树回到静态顶层 */
+	const exitFiles = useCallback(() => {
+		resetFileView();
+		setAtHighlight(0);
+	}, [resetFileView]);
+
+	/** 文件树左键返回：目录 → 父级；根 → 项目列表/顶层；项目列表 → 顶层；搜索 → 目录 */
+	const fileBack = useCallback(() => {
+		if (!atFileView) {
+			return;
+		}
+		if (atFileView.kind === 'roots') {
+			exitFiles();
+			return;
+		}
+		if (atFileView.kind === 'search') {
+			enterFileDir(atFileView.rootKey, atFileView.rel, atFileView.rootName);
+			return;
+		}
+		if (atFileView.rel === '') {
+			if (foldersRef.current.length > 1) {
+				setAtFileView({ kind: 'roots' });
+				setAtHighlight(0);
+				setFileEntries([]);
+				setFileError(null);
+				setFileLoading(false);
+			} else {
+				exitFiles();
+			}
+			return;
+		}
+		enterFileDir(atFileView.rootKey, parentDirRel(atFileView.rel), atFileView.rootName);
+	}, [atFileView, enterFileDir, exitFiles]);
+
+	/** 进入当前项目的文件名搜索结果视图 */
+	const enterFileSearch = useCallback(() => {
+		if (atFileView?.kind !== 'dir') {
+			return;
+		}
+		setAtFileView({
+			kind: 'search',
+			rootKey: atFileView.rootKey,
+			rootName: atFileView.rootName,
+			rel: atFileView.rel,
+		});
+		setAtHighlight(0);
+		setFileSearchItems([]);
+		setFileSearchLoading(true);
+	}, [atFileView]);
 
 	const getRich = useCallback(() => {
 		switch (atSlotRef.current) {
@@ -406,6 +657,133 @@ export function useComposerAtMention(
 		},
 		[closeAtMenu]
 	);
+
+	/** 文件树目录加载：缓存优先，请求序号防旧结果覆盖 */
+	useEffect(() => {
+		if (atFileView?.kind !== 'dir') {
+			return;
+		}
+		const { rootKey, rel } = atFileView;
+		const key = `${rootKey}\u0000${rel}`;
+		const cached = fileCacheRef.current.get(key);
+		if (cached) {
+			setFileEntries(cached.entries);
+			setFileTruncated(cached.truncated);
+			setFileTotal(cached.total);
+			setFileError(null);
+			setFileLoading(false);
+			return;
+		}
+		const listDir = listDirRef.current;
+		if (!listDir) {
+			setFileEntries([]);
+			setFileError('当前环境不支持目录浏览');
+			setFileLoading(false);
+			return;
+		}
+		const seq = ++fileFetchSeqRef.current;
+		setFileLoading(true);
+		setFileError(null);
+		void listDir(rootKey, rel)
+			.then((data) => {
+				if (seq !== fileFetchSeqRef.current) {
+					return;
+				}
+				if (!data) {
+					setFileEntries([]);
+					setFileError('无法读取目录');
+					return;
+				}
+				fileCacheRef.current.set(key, data);
+				setFileEntries(data.entries);
+				setFileTruncated(data.truncated);
+				setFileTotal(data.total);
+			})
+			.catch(() => {
+				if (seq === fileFetchSeqRef.current) {
+					setFileEntries([]);
+					setFileError('无法读取目录');
+				}
+			})
+			.finally(() => {
+				if (seq === fileFetchSeqRef.current) {
+					setFileLoading(false);
+				}
+			});
+	}, [atFileView]);
+
+	/** 文件树项目内搜索：查询词变化防抖重跑，序号防旧结果覆盖 */
+	useEffect(() => {
+		if (atFileView?.kind !== 'search') {
+			return;
+		}
+		const query = atQuery.trim();
+		if (!query) {
+			setFileSearchItems([]);
+			setFileSearchLoading(false);
+			return;
+		}
+		const search = searchFilesInRootRef.current;
+		if (!search) {
+			setFileSearchItems([]);
+			setFileSearchLoading(false);
+			return;
+		}
+		const seq = ++fileSearchSeqRef.current;
+		setFileSearchItems([]);
+		setFileSearchLoading(true);
+		const timer = window.setTimeout(() => {
+			void (async () => {
+				try {
+					const items = await search(query, atFileView.rootKey, 30);
+					if (seq !== fileSearchSeqRef.current) {
+						return;
+					}
+					setFileSearchItems(
+						items.map((it) => ({
+							id: `ws:${atFileView.rootKey === MAIN_ROOT_KEY ? it.path : `${atFileView.rootKey}::${it.path}`}`,
+							label: it.label,
+							subtitle: it.description || it.path,
+							insertText: `@${it.path}`,
+							icon: 'file' as const,
+							fileNode: { kind: 'file' as const, rootKey: atFileView.rootKey, rel: it.path },
+						}))
+					);
+				} catch {
+					if (seq === fileSearchSeqRef.current) {
+						setFileSearchItems([]);
+					}
+				} finally {
+					if (seq === fileSearchSeqRef.current) {
+						setFileSearchLoading(false);
+					}
+				}
+			})();
+		}, AT_MENU_SEARCH_DEBOUNCE_MS);
+		return () => {
+			window.clearTimeout(timer);
+		};
+	}, [atFileView, atQuery]);
+
+	/** 根列表变化：当前文件树根被移除/失联时回退 */
+	useEffect(() => {
+		if (!atFileView || atFileView.kind === 'roots') {
+			return;
+		}
+		const folder = foldersRef.current.find((item) => item.rootKey === atFileView.rootKey);
+		if (folder && folder.exists !== false) {
+			return;
+		}
+		if (foldersRef.current.length > 1) {
+			setAtFileView({ kind: 'roots' });
+			setFileEntries([]);
+			setFileError(null);
+			setFileLoading(false);
+		} else {
+			resetFileView();
+		}
+		setAtHighlight(0);
+	}, [foldersVersion, atFileView, resetFileView]);
 
 	/** 窗口缩放、侧栏拖拽、滚动后 @ 菜单位置依赖的光标矩形会过期，需重新测量 */
 	useEffect(() => {
@@ -494,6 +872,49 @@ export function useComposerAtMention(
 				return;
 			}
 			const h = makeDomHandlers(root);
+			if (item.disabled) {
+				return;
+			}
+			// info 文件树入口：进入项目列表或单项目根目录
+			if (item.id === 'files') {
+				enterFiles();
+				return;
+			}
+			if (item.id === 'wssearch-more') {
+				enterFileSearch();
+				return;
+			}
+			if (item.id === 'wssearch-back' || item.id === 'wsdirup') {
+				fileBack();
+				return;
+			}
+			// info 引用当前文件夹（根目录用 '.' 表示整个项目）
+			if (item.id === 'wsdirref' && atFileView?.kind === 'dir') {
+				const rootKey = atFileView.rootKey === MAIN_ROOT_KEY ? undefined : atFileView.rootKey;
+				const rel = atFileView.rel === '' ? '.' : atFileView.rel;
+				const label = atFileView.rel
+					? atFileView.rel.split('/').pop() ?? atFileView.rootName
+					: atFileView.rootName;
+				applyFolderChipFromAtMention(root, rel, newSegmentId(), h, rootKey, label);
+				closeAtMenu();
+				return;
+			}
+			// info 文件树行：文件/文件夹直接引用
+			if (item.fileNode) {
+				const node = item.fileNode;
+				const rootKey = node.rootKey === MAIN_ROOT_KEY ? undefined : node.rootKey;
+				if (node.kind === 'file') {
+					applyFileChipFromAtMention(root, node.rel, newSegmentId(), h, undefined, rootKey);
+				} else {
+					const rel = node.kind === 'root' ? '.' : node.rel;
+					const label =
+						node.label ??
+						(node.rel ? node.rel.split('/').pop() ?? node.rel : item.label);
+					applyFolderChipFromAtMention(root, rel, newSegmentId(), h, rootKey, label);
+				}
+				closeAtMenu();
+				return;
+			}
 			// info 知识库子视图导航与引用
 			if (item.id === 'knowledge') {
 				setAtKnowledgeView({ kind: 'bases' });
@@ -552,7 +973,7 @@ export function useComposerAtMention(
 				return;
 			}
 			// info 静态提及视觉 tag（Branch/Files/电脑操作）：展示 tag 化，wire 仍为原文本 token
-			if (item.id === 'branch' || item.id === 'files' || item.id === 'computer') {
+			if (item.id === 'branch' || item.id === 'computer') {
 				applyStaticTagInsert(root, item.label, item.insertText, h);
 				closeAtMenu();
 				return;
@@ -618,7 +1039,18 @@ export function useComposerAtMention(
 			applyStaticMentionInsert(root, insert, h);
 			closeAtMenu();
 		},
-		[closeAtMenu, getRich, makeDomHandlers, atKnowledgeView, onKnowledgeBaseChipAdd, browserExternal]
+		[
+			closeAtMenu,
+			getRich,
+			makeDomHandlers,
+			atKnowledgeView,
+			atFileView,
+			enterFiles,
+			enterFileSearch,
+			fileBack,
+			onKnowledgeBaseChipAdd,
+			browserExternal,
+		]
 	);
 
 	/** 避免 applyAtSelection 随 onFileChipPreview 等抖动 → handleAtKeyDown 重建 → sharedComposerProps 连带失效 */
@@ -626,20 +1058,42 @@ export function useComposerAtMention(
 	applyAtSelectionRef.current = applyAtSelection;
 
 	/** 展开子视图（行尾箭头点击 / 右方向键）：知识库库行 → 文档列表；模型入口行 → 模型列表 */
-	const openAtSubmenu = useCallback((item: AtMenuItem) => {
-		if (item.id === 'models') {
-			setAtModelView(true);
-			setAtHighlight(0);
-			return;
-		}
-		if (item.id.startsWith('kb:')) {
-			const baseId = Number(item.id.slice(3));
-			if (Number.isInteger(baseId)) {
-				setAtKnowledgeView({ kind: 'items', baseId, baseName: item.label });
-				setAtHighlight(0);
+	const openAtSubmenu = useCallback(
+		(item: AtMenuItem) => {
+			if (item.disabled) {
+				return;
 			}
-		}
-	}, []);
+			if (item.id === 'files') {
+				enterFiles();
+				return;
+			}
+			if (item.fileNode?.kind === 'root') {
+				enterFileRoot(item);
+				return;
+			}
+			if (item.fileNode?.kind === 'dir' && item.submenu) {
+				enterFileDir(
+					item.fileNode.rootKey,
+					item.fileNode.rel,
+					item.fileNode.rootName ?? item.label
+				);
+				return;
+			}
+			if (item.id === 'models') {
+				setAtModelView(true);
+				setAtHighlight(0);
+				return;
+			}
+			if (item.id.startsWith('kb:')) {
+				const baseId = Number(item.id.slice(3));
+				if (Number.isInteger(baseId)) {
+					setAtKnowledgeView({ kind: 'items', baseId, baseName: item.label });
+					setAtHighlight(0);
+				}
+			}
+		},
+		[enterFileDir, enterFileRoot, enterFiles]
+	);
 
 	/** + 菜单切换库选中时同步内联 chip（选中=末尾插入，取消=移除） */
 	const syncKnowledgeBaseChip = useCallback(
@@ -674,7 +1128,20 @@ export function useComposerAtMention(
 				});
 				if (nav.kind !== 'none') {
 					e.preventDefault();
-					if (nav.kind === 'enter-knowledge') {
+					if (nav.kind === 'enter-files') {
+						enterFiles();
+					} else if (nav.kind === 'enter-file-root') {
+						enterFileRoot(nav.item);
+					} else if (nav.kind === 'enter-file-dir') {
+						const node = nav.item.fileNode;
+						if (node) {
+							enterFileDir(node.rootKey, node.rel, node.rootName ?? nav.item.label);
+						}
+					} else if (nav.kind === 'file-back') {
+						fileBack();
+					} else if (nav.kind === 'exit-files') {
+						exitFiles();
+					} else if (nav.kind === 'enter-knowledge') {
 						setAtKnowledgeView({ kind: 'bases' });
 						setAtHighlight(0);
 					} else if (nav.kind === 'enter-models') {
@@ -682,7 +1149,7 @@ export function useComposerAtMention(
 						setAtHighlight(0);
 					} else if (nav.kind === 'enter-submenu') {
 						openAtSubmenu(nav.item);
-					} else {
+					} else if (nav.kind === 'back') {
 						setAtKnowledgeView(nav.to === 'bases' ? { kind: 'bases' } : null);
 						setAtModelView(false);
 						setAtHighlight(0);
@@ -718,7 +1185,7 @@ export function useComposerAtMention(
 				const list = filteredRef.current;
 				const hi = highlightRef.current;
 				const it = list[Math.min(hi, list.length - 1)];
-				if (it) {
+				if (it && !it.disabled) {
 					applyAtSelectionRef.current(it);
 				}
 				return true;
@@ -731,21 +1198,39 @@ export function useComposerAtMention(
 			}
 			return false;
 		},
-		[atOpen, closeAtMenu, openAtSubmenu]
+		[
+			atOpen,
+			closeAtMenu,
+			openAtSubmenu,
+			enterFiles,
+			enterFileRoot,
+			enterFileDir,
+			fileBack,
+			exitFiles,
+		]
 	);
 
 	return {
 		atMenuOpen: atOpen,
 		atMenuItems: filtered,
 		atMenuHighlight: atHighlight,
-		atMenuFileSearchLoading: atFileSearchLoading || kbLoading,
+		atMenuFileSearchLoading:
+			atFileSearchLoading || kbLoading || fileLoading || fileSearchLoading,
 		atMenuBreadcrumb: atModelView
 			? t('composer.atMenu.modelTitle')
 			: atKnowledgeView
 				? atKnowledgeView.kind === 'bases'
 					? t('composer.atMenu.knowledgeBaseTitle')
 					: t('composer.atMenu.knowledgeBaseDoc', { name: atKnowledgeView.baseName })
-				: null,
+				: atFileView
+					? atFileView.kind === 'roots'
+						? '选择项目文件夹'
+						: atFileView.kind === 'search'
+							? `搜索结果 · ${atFileView.rootName}`
+							: atFileView.rel
+								? `${atFileView.rootName} / ${atFileView.rel}`
+								: atFileView.rootName
+					: null,
 		atCaretRect,
 		syncAtFromRich,
 		setAtMenuHighlight: setAtHighlight,

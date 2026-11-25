@@ -5,12 +5,16 @@
  */
 import {
 	buildStaticAtMenuItems,
+	buildFileRootMenuItems,
+	buildFileDirMenuItems,
 	filterAtMenuItems,
 	getAtMentionRange,
+	parentDirRel,
 	resolveAtMenuArrowNav,
 	type AtMenuItem,
 	type ModelAtMenuSource,
 } from '../composerAtMention';
+import type { YunaFolder } from '../workspaceFolders';
 
 /** 知识库库行夹具（id 前缀 kb:，带下钻箭头） */
 const kbRow: AtMenuItem = {
@@ -238,5 +242,111 @@ describe('resolveAtMenuArrowNav', () => {
 		expect(resolveAtMenuArrowNav({ key: 'Enter', view: 'items', item: kbRow })).toEqual({
 			kind: 'none',
 		});
+	});
+});
+
+describe('文件树菜单构建与导航', () => {
+	const folders: YunaFolder[] = [
+		{ rootKey: 'main', absPath: 'D:/code/main', name: '主项目', kind: 'main' },
+		{ rootKey: 'D:/code/ref', absPath: 'D:/code/ref', name: '参考项目', kind: 'reference' },
+		{
+			rootKey: 'D:/code/missing',
+			absPath: 'D:/code/missing',
+			name: '失联项目',
+			kind: 'reference',
+			exists: false,
+		},
+	];
+
+	it('项目根行主项目优先且失联根置灰', () => {
+		const items = buildFileRootMenuItems(folders);
+		expect(items.map((item) => item.fileNode?.rootKey)).toEqual([
+			'main',
+			'D:/code/ref',
+			'D:/code/missing',
+		]);
+		expect(items[0]?.submenu).toBe(true);
+		expect(items[2]?.disabled).toBe(true);
+		expect(items[2]?.submenu).toBe(false);
+	});
+
+	it('目录行包含当前文件夹引用、上级与文件/目录', () => {
+		const items = buildFileDirMenuItems({
+			rootKey: 'main',
+			rootName: '主项目',
+			rel: 'src',
+			entries: [
+				{ name: 'components', isDirectory: true, rel: 'src/components' },
+				{ name: 'index.ts', isDirectory: false, rel: 'src/index.ts' },
+			],
+		});
+		expect(items.map((item) => item.id)).toEqual([
+			'wsdirref',
+			'wsdirup',
+			'wsdir:main:src/components',
+			'wsfile:main:src/index.ts',
+		]);
+		expect(items[2]?.submenu).toBe(true);
+		expect(items[2]?.fileNode).toMatchObject({
+			kind: 'dir',
+			rootKey: 'main',
+			rel: 'src/components',
+		});
+	});
+
+	it('父级路径计算', () => {
+		expect(parentDirRel('src/components/a')).toBe('src/components');
+		expect(parentDirRel('src')).toBe('');
+		expect(parentDirRel('')).toBe('');
+	});
+
+	it('Files 右键进入文件树，根/目录右键下钻，左键回退', () => {
+		const filesItem: AtMenuItem = {
+			id: 'files',
+			label: 'Files',
+			insertText: '@Files',
+			icon: 'folder',
+		};
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'static', item: filesItem })
+		).toEqual({ kind: 'enter-files' });
+		const rootItem = buildFileRootMenuItems(folders)[0]!;
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'file-roots', item: rootItem })
+		).toEqual({ kind: 'enter-file-root', item: rootItem });
+		const dirItem = buildFileDirMenuItems({
+			rootKey: 'main',
+			rootName: '主项目',
+			rel: '',
+			entries: [{ name: 'src', isDirectory: true, rel: 'src' }],
+		}).find((item) => item.id === 'wsdir:main:src')!;
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'file-dir', item: dirItem })
+		).toEqual({ kind: 'enter-file-dir', item: dirItem });
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowLeft', view: 'file-dir', item: dirItem })
+		).toEqual({ kind: 'file-back' });
+		expect(resolveAtMenuArrowNav({ key: 'ArrowLeft', view: 'file-roots' })).toEqual({
+			kind: 'exit-files',
+		});
+		expect(resolveAtMenuArrowNav({ key: 'ArrowLeft', view: 'file-search' })).toEqual({
+			kind: 'file-back',
+		});
+	});
+
+	it('失联根与不可下钻行右键不吞键', () => {
+		const missingRoot = buildFileRootMenuItems(folders)[2]!;
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'file-roots', item: missingRoot })
+		).toEqual({ kind: 'none' });
+		const refItem = buildFileDirMenuItems({
+			rootKey: 'main',
+			rootName: '主项目',
+			rel: '',
+			entries: [],
+		})[0]!;
+		expect(
+			resolveAtMenuArrowNav({ key: 'ArrowRight', view: 'file-dir', item: refItem })
+		).toEqual({ kind: 'none' });
 	});
 });

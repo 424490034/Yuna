@@ -303,7 +303,7 @@ import { useEditorDragOutWindow } from '../hooks/useEditorDragOutWindow';
 // info 辅助侧栏宿主与内置容器 props 注入（编辑器布局右缘）
 import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
-import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
+import { useWorkspaceManager, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
@@ -6576,6 +6576,47 @@ function AppMainWorkspaceInner() {
       currentThreadTitle,
       workspaceOpen: !!workspace,
       searchFiles,
+      // info 文件树数据源：根列表 + 按根读目录 + 项目内搜索
+      folders,
+      foldersVersion,
+      listDir: async (rootKey, rel) => {
+        if (!shell) {
+          return null;
+        }
+        const response = (await shell.invoke('fs:listDir', rel, {
+          rootKey,
+          metadata: false,
+          // info 用户选择「显示全部」：不隐藏 gitignore 项，也不套用 files.exclude
+          ignored: false,
+          excludePatterns: [],
+        })) as
+          | {
+              ok?: boolean;
+              entries?: Array<{ name: string; isDirectory: boolean; rel: string }>;
+              truncated?: boolean;
+              total?: number;
+            }
+          | undefined;
+        if (!response || response.ok === false || !Array.isArray(response.entries)) {
+          return null;
+        }
+        return {
+          entries: response.entries,
+          truncated: response.truncated === true,
+          total: response.total ?? response.entries.length,
+        };
+      },
+      searchFilesInRoot: async (query, rootKey, limit = 30) => {
+        if (!shell) {
+          return [];
+        }
+        const response = (await shell.invoke('workspace:searchFiles', {
+          query,
+          rootKey,
+          limit,
+        })) as { ok?: boolean; items?: WorkspaceFileSearchItem[] } | undefined;
+        return response?.ok && Array.isArray(response.items) ? response.items : [];
+      },
       onFileChipPreview: onAtMentionFileChipPreview,
       onKnowledgeChipRemove: (kind, id) => {
         if (kind === 'base') {
