@@ -18,7 +18,6 @@ import {
   buildSkillPromptMessage,
   parseSkillInvocation,
   renderSkillPromptMessage,
-  renderSkillsContractIndex,
 } from '../skillRender';
 import { compareSkillOrder, scanSkillsFromDir } from '../skillScan';
 import type { Skill } from '../skillTypes';
@@ -366,22 +365,6 @@ describe('renderSkillPromptMessage / buildSkillPromptMessage 模板渲染', () =
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
-  });
-});
-
-describe('renderSkillsContractIndex 技能契约索引', () => {
-  it('空集返回 null（不注入）', () => {
-    expect(renderSkillsContractIndex([])).toBeNull();
-  });
-
-  it('索引一行一条并携带 MUST read 指令', () => {
-    const block = renderSkillsContractIndex([
-      { name: 'alpha', description: 'A 描述' },
-      { name: 'beta', description: '' },
-    ]);
-    expect(block).toBe(
-      ['Matching skill → MUST read skill://<name> first.', '<skills>', '- alpha: A 描述', '- beta: ', '</skills>'].join('\n'),
-    );
   });
 });
 

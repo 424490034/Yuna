@@ -230,18 +230,3 @@ export async function buildSkillPromptMessage(
   const loaded = await loadSkillPrompt(skill);
   return renderSkillPromptMessage(loaded.skill, input, loaded.body, invocation);
 }
-
-/**
- * 渲染技能契约索引（系统提示词技能段同款形态）：
- * 空集返回 null 不注入；非空渲染 MUST read 指令 + <skills> 一行一条。
- * @param skills 技能清单（读 name/description）
- */
-export function renderSkillsContractIndex(
-  skills: ReadonlyArray<{ name: string; description: string }>,
-): string | null {
-  if (skills.length === 0) {
-    return null;
-  }
-  const lines = skills.map((skill) => `- ${skill.name}: ${skill.description}`);
-  return ['Matching skill → MUST read skill://<name> first.', '<skills>', ...lines, '</skills>'].join('\n');
-}

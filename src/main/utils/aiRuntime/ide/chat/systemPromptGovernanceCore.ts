@@ -7,22 +7,13 @@
 import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 import { truncateSkillDescription } from './skillDescriptionCore';
+import { SKILL_INDEX_POLICY, SkillsIndexOptions } from './skillIndexPolicy';
 
-/** 技能索引字节预算（索引块目录级护栏，防超长 description 列表撑爆前缀） */
-export const SKILLS_INDEX_BUDGET_BYTES = 4 * 1024;
-
-/** 技能索引条目上限（技能目录数量不受控的目录级护栏） */
-export const SKILLS_INDEX_MAX_ITEMS = 100;
-
-/** 技能索引渲染选项（缺省保持既有预算与完整描述） */
-export interface SkillsIndexOptions {
-  /** 单条描述字符上限（缺省不截断） */
-  descriptionCap?: number;
-  /** 索引字节预算（缺省 4KB） */
-  budgetBytes?: number;
-  /** 条目上限（缺省 100） */
-  maxItems?: number;
-}
+// info 预算/条目上限自 skillIndexPolicy（口径唯一真源）re-export，
+// 保留原导出名以免破坏既有引用
+export const SKILLS_INDEX_BUDGET_BYTES = SKILL_INDEX_POLICY.budgetBytes;
+export const SKILLS_INDEX_MAX_ITEMS = SKILL_INDEX_POLICY.maxItems;
+export type { SkillsIndexOptions };
 
 /**
  * 技能索引块渲染：slug + description 逐条索引，头行指令模型按需读取全文。
@@ -30,7 +21,7 @@ export interface SkillsIndexOptions {
  * hide 条目不进索引（仍可经 skill:// 寻址）。超条目上限或字节预算时截断并附省略提示；
  * 空列表返回 null 不注入。
  * @param skills 技能清单（磁盘/插件/设置域合并结果）
- * @param options 索引预算/条数/描述上限（缺省保持既有行为）
+ * @param options 索引预算/条数/描述上限（缺省走 SKILL_INDEX_POLICY 策略默认）
  * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
  */
 export function renderSkillsIndexBlock(
@@ -43,9 +34,10 @@ export function renderSkillsIndexBlock(
   if (visible.length === 0) {
     return null;
   }
-  const maxItems = options.maxItems ?? SKILLS_INDEX_MAX_ITEMS;
-  const budgetBytes = options.budgetBytes ?? SKILLS_INDEX_BUDGET_BYTES;
-  const descriptionCap = options.descriptionCap;
+  const maxItems = options.maxItems ?? SKILL_INDEX_POLICY.maxItems;
+  const budgetBytes = options.budgetBytes ?? SKILL_INDEX_POLICY.budgetBytes;
+  // info 描述上限缺省走策略默认（原调用点字面量 80 已收敛进 SKILL_INDEX_POLICY）
+  const descriptionCap = options.descriptionCap ?? SKILL_INDEX_POLICY.descriptionCap;
   const lines: string[] = [];
   let used = 0;
   let omitted = 0;
