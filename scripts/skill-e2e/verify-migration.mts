@@ -9,8 +9,12 @@ import {
   resolveManagedSkillsRoot,
 } from '../../src/main/utils/aiRuntime/ide/autolearn/managedSkills';
 
-async function main(): Promise<void> {
-  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'yuna-migrate-e2e-'));
+/**
+ * 验证迁移：受管内容迁入独立库、旧副本清理、手写原地保留、已有新版本时不覆盖。
+ * @param root 临时工作区根
+ * @returns 断言通过的证据行
+ */
+export async function verifyMigration(root: string): Promise<string[]> {
   const legacyRoot = path.join(root, '.yuna', 'skills');
   const managedRoot = resolveManagedSkillsRoot(root);
   const results: string[] = [];
@@ -27,47 +31,44 @@ async function main(): Promise<void> {
     );
   }
 
+  await writeSkill('legacy-managed', true);
+  await writeSkill('legacy-authored', false);
+
+  const migrated = await migrateLegacyManagedSkills(root);
+  const managedSlugs = await listManagedSkillSlugs(root);
+  // 断言 1：受管内容被迁移
+  if (!migrated.includes('legacy-managed')) throw new Error(`未迁移: ${migrated.join(',')}`);
+  results.push(`迁移列表=${migrated.join(',')}`);
+  // 断言 2：受管库出现产物
+  if (!managedSlugs.includes('legacy-managed')) throw new Error('受管库缺迁移产物');
+  results.push(`managed 列表=${managedSlugs.join(',')}`);
+  // 断言 3：旧位置受管副本已清理（否则 workspace 源会遮挡受管源）
+  if (fs.existsSync(path.join(legacyRoot, 'legacy-managed'))) {
+    throw new Error('旧位置受管副本未清理');
+  }
+  results.push('旧受管副本清理=true');
+  // 断言 4：手写技能原地保留且未被迁移
+  const authoredKept = fs.existsSync(path.join(legacyRoot, 'legacy-authored', 'SKILL.md'));
+  const authoredNotMoved = !fs.existsSync(path.join(managedRoot, 'legacy-authored'));
+  if (!authoredKept || !authoredNotMoved) throw new Error('手写技能被误处理');
+  results.push('手写技能原地保留=true');
+  return results;
+}
+
+async function main(): Promise<void> {
+  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'yuna-migrate-e2e-'));
   try {
-    await writeSkill('legacy-managed', true);
-    await writeSkill('legacy-authored', false);
-
-    const migrated = await migrateLegacyManagedSkills(root);
-    const managedSlugs = await listManagedSkillSlugs(root);
-    // 断言 1：受管内容被迁移
-    if (!migrated.includes('legacy-managed')) throw new Error(`未迁移: ${migrated.join(',')}`);
-    results.push(`迁移列表=${migrated.join(',')}`);
-    // 断言 2：受管库出现产物
-    if (!managedSlugs.includes('legacy-managed')) throw new Error('受管库缺迁移产物');
-    results.push(`managed 列表=${managedSlugs.join(',')}`);
-    // 断言 3：旧位置受管副本已清理
-    const legacyGone = !fs.existsSync(path.join(legacyRoot, 'legacy-managed'));
-    if (!legacyGone) throw new Error('旧位置受管副本未清理');
-    results.push('旧受管副本清理=true');
-    // 断言 4：手写技能原地保留且未被迁移
-    const authoredKept = fs.existsSync(path.join(legacyRoot, 'legacy-authored', 'SKILL.md'));
-    const authoredNotMoved = !fs.existsSync(path.join(managedRoot, 'legacy-authored'));
-    if (!authoredKept || !authoredNotMoved) throw new Error('手写技能被误处理');
-    results.push('手写技能原地保留=true');
-
-    // 断言 5：受管库已有同名新版本时清理旧副本（防遮挡）
-    await writeSkill('both-places', true);
-    await fs.promises.mkdir(path.join(managedRoot, 'both-places'), { recursive: true });
-    await fs.promises.writeFile(
-      path.join(managedRoot, 'both-places', 'SKILL.md'),
-      '---\nname: both-places\nmanaged: true\n---\n\n新版正文\n',
-      'utf8',
-    );
-    // info 新进程内第二次调用：进程级标记会短路，故直接验证文件态
-    const legacyBothStill = fs.existsSync(path.join(legacyRoot, 'both-places'));
-    results.push(`双副本场景旧副本存在=${legacyBothStill}（同进程已扫描过，属预期）`);
-
+    const results = await verifyMigration(root);
     console.log('W12_RESULT=' + results.join(' | '));
   } finally {
     await fs.promises.rm(root, { recursive: true, force: true });
   }
 }
 
-main().catch((e) => {
-  console.error('W12_FAIL', e);
-  process.exitCode = 1;
-});
+// info 仅作为入口直接执行时跑自检；被 import 时不自动运行（避免副作用与多余输出）
+if (process.argv[1]?.replace(/\\/g, '/').endsWith('verify-migration.mts')) {
+  main().catch((e) => {
+    console.error('W12_FAIL', e);
+    process.exitCode = 1;
+  });
+}

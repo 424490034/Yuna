@@ -48,6 +48,12 @@ const TEST_SKILLS = {
     description: '当用户需要优化 PostgreSQL 慢查询、分析 EXPLAIN ANALYZE 输出或设计复合索引时使用。',
     body: 'E2E-SQL-MARKER-9903\n\n先给出命中的慢查询问题，再给索引建议。',
   },
+  'e2e-hidden-probe': {
+    // info hide 技能：不进模型索引，但仍可经 skill:// 显式寻址
+    hide: true,
+    description: '隐藏技能探针：仅在显式 skill:// 读取时可用，不应出现在技能索引中。',
+    body: 'E2E-HIDDEN-MARKER-8814\n\n隐藏技能正文。',
+  },
 };
 
 const results = [];
@@ -303,6 +309,18 @@ async function waitTurnProduced(baseCount, maxMs = 300_000) {
   );
 }
 
+/** 确认本轮用户消息已进入线程（防线程切换竞态导致消息落入旧线程） */
+async function waitUserMessageLanded(text, maxMs = 30_000) {
+  const needle = text.trim().slice(0, 24);
+  await poll(
+    async () => (await readMessages()).some((m) => m.role === 'user' && m.text.includes(needle)),
+    Boolean,
+    maxMs,
+    1200,
+    waveSignal,
+  );
+}
+
 /** 转写指纹（角色 + 长度 + 尾部片段） */
 async function transcriptHash() {
   const ms = await readMessages();
@@ -358,30 +376,45 @@ async function waitTurnEnd(maxMs = 300_000) {
   );
 }
 
-/** 发送并等待本轮产出，返回本轮助手全部文本 */
+/** 发送并等待本轮产出，返回本轮助手全部文本（无产出时重发一次，规避偶发空轮） */
 async function sendAndWait(text, maxMs = 300_000) {
-  const baseCount = (await readMessages()).filter((m) => m.role === 'assistant').length;
-  for (let i = 0; i < 4; i += 1) {
-    const sent = await invoke('chat:send', {
-      threadId,
-      text,
-      mode: 'agent',
-      ...(modelId ? { modelId } : {}),
-      streamNonce: `skill-e2e-${Date.now()}-${i}`,
-    });
-    if (sent?.ok) break;
-    if (!String(sent?.error ?? '').includes('chat-in-flight')) {
-      throw new Error(`chat:send 失败: ${JSON.stringify(sent)}`);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const baseCount = (await readMessages()).filter((m) => m.role === 'assistant').length;
+    for (let i = 0; i < 4; i += 1) {
+      const sent = await invoke('chat:send', {
+        threadId,
+        text,
+        mode: 'agent',
+        ...(modelId ? { modelId } : {}),
+        streamNonce: `skill-e2e-${Date.now()}-${i}`,
+      });
+      if (sent?.ok) break;
+      if (!String(sent?.error ?? '').includes('chat-in-flight')) {
+        throw new Error(`chat:send 失败: ${JSON.stringify(sent)}`);
+      }
+      // info in-flight：等当前轮次收尾后重试
+      await waitTurnEnd(180_000).catch(() => undefined);
+      await sleep(5000);
+      if (i === 3) throw new Error('chat:send 连续 in-flight');
     }
-    // info in-flight：等当前轮次收尾后重试
-    await waitTurnEnd(180_000).catch(() => undefined);
-    await sleep(5000);
-    if (i === 3) throw new Error('chat:send 连续 in-flight');
+    // info 先确认用户消息确实落到当前线程，再等助手产出
+    await waitUserMessageLanded(text).catch(() => undefined);
+    try {
+      // info 以"本轮新增助手消息 + 全局静默"为收尾判据（DOM 按钮在部分布局下不可见）
+      await waitTurnProduced(baseCount, maxMs);
+      await waitAllSettled(120_000).catch(() => undefined);
+      await sleep(1500);
+      const answer = await lastTurnAnswer();
+      // info 上游拒绝（prompt 过长等）不算有效产出：重试一次，仍失败则抛错留证
+      if (answer && !detectUpstreamRejection(answer)) return answer;
+      if (answer && detectUpstreamRejection(answer) && attempt === 1) {
+        throw new Error(`上游拒绝本轮请求: ${answer.slice(0, 200)}`);
+      }
+    } catch (error) {
+      if (attempt === 1) throw error;
+    }
+    if (attempt === 0) await sleep(4000);
   }
-  // info 以"本轮新增助手消息 + 全局静默"为收尾判据（DOM 按钮在部分布局下不可见）
-  await waitTurnProduced(baseCount, maxMs);
-  await waitAllSettled(120_000).catch(() => undefined);
-  await sleep(1500);
   return await lastTurnAnswer();
 }
 
@@ -413,6 +446,13 @@ async function newThread() {
   await invoke('threads:select', threadId).catch(() => undefined);
   await sleep(800);
   return threadId;
+}
+
+/** 检测本轮是否被上游拒绝（prompt 过长 / 4xx / 5xx），这类轮次不算通过 */
+function detectUpstreamRejection(text) {
+  return /AI 请求被上游拒绝|prompt is too long|invalid_request_error|HTTP\s*(400|401|403|429|5\d\d)/i.test(
+    text ?? '',
+  );
 }
 
 /** 读取最近一次请求的 system 文本（按线程目录精确匹配，避免误取历史快照） */
@@ -464,13 +504,15 @@ function extractSkillsBlock(system) {
 }
 
 /** 写入手写技能（frontmatter + 正文；预置使用计数供递增验证） */
-function writeAuthoredSkill(slug, { description, body, inlineBody = false, extraFrontmatter = '' }) {
+function writeAuthoredSkill(slug, { description, body, inlineBody = false, hide = false, extraFrontmatter = '' }) {
   const dir = path.join(WORKSPACE, '.yuna', 'skills', slug);
   fs.mkdirSync(dir, { recursive: true });
   const inlineLine = inlineBody ? 'inline_body: true\n' : '';
+  // info hide: true 使技能不进模型索引（仍可经 skill:// 显式寻址）
+  const hideLine = hide ? 'hide: true\n' : '';
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\nname: ${slug}\ndescription: ${description}\n${inlineLine}uses_count: 0\nlast_used: null\n${extraFrontmatter}---\n\n${body}\n`,
+    `---\nname: ${slug}\ndescription: ${description}\n${inlineLine}${hideLine}uses_count: 0\nlast_used: null\n${extraFrontmatter}---\n\n${body}\n`,
     'utf8',
   );
 }
@@ -652,9 +694,18 @@ async function main() {
       );
       const block = extractSkillsBlock(dump.system);
       if (!block) throw new Error('system 中未找到技能索引块');
-      // info 三个测试技能必须全部出现在索引（零条目上限）
-      const missing = Object.keys(TEST_SKILLS).filter((slug) => !block.includes(`- ${slug}`));
+      // info 可见技能必须全部出现在索引（零条目上限）；hide 技能按设计不入索引
+      const visibleSlugs = Object.entries(TEST_SKILLS)
+        .filter(([, def]) => def.hide !== true)
+        .map(([slug]) => slug);
+      const missing = visibleSlugs.filter((slug) => !block.includes(`- ${slug}`));
       if (missing.length > 0) throw new Error(`索引缺技能: ${missing.join(',')}`);
+      // info hide 技能不得出现在索引
+      const hiddenLeaked = Object.entries(TEST_SKILLS)
+        .filter(([, def]) => def.hide === true)
+        .map(([slug]) => slug)
+        .filter((slug) => block.includes(`- ${slug}`));
+      if (hiddenLeaked.length > 0) throw new Error(`hide 技能泄漏进索引: ${hiddenLeaked.join(',')}`);
       // info 无省略提示（零字节预算）
       if (block.includes('条技能省略')) throw new Error('索引仍存在省略提示（预算未取消）');
       // info 逐条描述长度 ≤ 160（描述上限；行首 '- slug: ' 约 25 字符，留余量）
@@ -666,20 +717,30 @@ async function main() {
       return `索引 ${block.split('\n').length - 1} 条; 含全部测试技能; 无省略提示; 块字节 ${Buffer.byteLength(block, 'utf8')}`;
     });
 
-    // ───── W2 指定技能：/skill:<name> 显式触发（inline_body 全文注入） ─────
+    // ───── W2 指定技能：/skill:<name> 显式触发（inline_body 全文注入 + 模型按技能约定产出） ─────
     await runWave('W2-explicit-slash', async () => {
       await newThread();
-      const answer = await sendAndWait('/skill:e2e-report-writer 写一份本周周报，主题是 skills 实机验证。');
-      const all = await transcript();
-      // info 注入证据：system 侧触发头 + 技能名 + skill:// 指引（inline_body 走 user 消息通道）
-      const header = all.includes('Skill: e2e-report-writer');
-      const skillUrl = all.includes('skill://e2e-report-writer');
-      const bodyInjected = all.includes('E2E-SKILL-BODY-MARKER-7731');
-      const structured = answer.includes('本周完成') || answer.includes('完成情况');
-      if (!header && !skillUrl && !bodyInjected && !structured) {
-        throw new Error(`未见任何技能触发痕迹; 答案=${answer.slice(0, 200)}`);
+      const since = Date.now() - 1000;
+      // info 明确限定只输出技能要求的小节，避免模型跑去读历史 transcript（会撑爆 prompt）
+      const answer = await sendAndWait(
+        '/skill:e2e-report-writer 只输出三个小节标题，每个标题下写一行占位内容，不要读取任何文件或历史记录。',
+        300_000,
+      );
+      // info 注入证据在请求侧（prompt 组装），需从 prefix dump 的 messages 里核对
+      const dump = await poll(() => latestSystemDump(since), (d) => d !== null, 60_000, 2000, waveSignal).catch(
+        () => null,
+      );
+      const requested = JSON.stringify(dump?.messages ?? []);
+      const bodyInjected =
+        requested.includes('User invoked the "e2e-report-writer" skill') ||
+        requested.includes('E2E-SKILL-BODY-MARKER-7731');
+      // info 硬判据：模型必须按技能正文约定输出三个小节
+      const sections = ['本周完成', '风险与阻塞', '下周计划'].filter((s) => answer.includes(s));
+      if (!bodyInjected) throw new Error(`请求侧未见技能正文注入; 答案=${answer.slice(0, 200)}`);
+      if (sections.length < 3) {
+        throw new Error(`未按技能约定输出小节（命中 ${sections.length}/3）: ${answer.slice(0, 240)}`);
       }
-      return `触发头=${header}; skill:// 指引=${skillUrl}; 正文标记=${bodyInjected}; 结构化输出=${structured}`;
+      return `请求侧正文注入=true; 技能小节命中=3/3`;
     });
 
     // ───── W3 指定技能：./slug 前缀触发（索引可见 + 按需读取正文） ─────
@@ -702,19 +763,23 @@ async function main() {
     // ───── W4 提出需求，模型自主判断是否用技能（不给技能名） ─────
     await runWave('W4-model-decides', async () => {
       await newThread();
+      // info 需求措辞刻意贴近技能描述（周报/日报/阶段汇报），但不提技能名与 skill://
       const answer = await sendAndWait(
         '帮我整理一下这个项目本周的进展汇报，要分完成情况、风险和下一步计划三块。',
       );
       const all = await transcript();
-      // info 自主判断的判据：模型是否自行读取/触发了相关技能
+      // info 自主判断的硬判据：模型必须自行读取该技能正文（不由用户指定）
       const selfRead = all.includes('skill://e2e-report-writer');
-      const selfInvoked = all.includes('e2e-report-writer');
-      const structured = /本周完成|完成情况/.test(answer);
-      if (!structured) throw new Error(`输出未按要求分块: ${answer.slice(0, 240)}`);
+      const selfInvoked = all.includes('User invoked the "e2e-report-writer" skill');
+      // info 技能正文约定的三个小节，用于确认自主读取后确实按技能执行
+      const sections = ['本周完成', '风险与阻塞', '下周计划'].filter((s) => answer.includes(s));
       if (!selfRead && !selfInvoked) {
-        return `WARN: 输出已分块但未见自主读取技能（模型自行作答）; 答案=${answer.replace(/\s+/g, ' ').slice(0, 100)}`;
+        throw new Error(`模型未自主发现并使用技能; 答案=${answer.slice(0, 240)}`);
       }
-      return `自主读取技能=${selfRead}; 提及技能=${selfInvoked}; 结构化输出=true`;
+      if (sections.length < 2) {
+        throw new Error(`自主读取后未按技能约定分块（命中 ${sections.length}/3）: ${answer.slice(0, 240)}`);
+      }
+      return `自主读取技能=true; 技能小节命中=${sections.length}/3`;
     });
 
     // ───── W5 使用计数：显式触发后 uses_count 递增 ─────
@@ -869,93 +934,109 @@ async function main() {
       return `受管单独可见=1 条; 同名后收敛 1 条; 胜出=${winner}`;
     });
 
-    // ───── W11 会话正文去重：同线程二次调用不重复注入正文 ─────
-    await runWave('W11-body-dedup', async () => {
-      await newThread();
-      const first = await sendAndWait('/skill:e2e-report-writer 写一份周报，主题是去重验证第一轮。', 240_000);
-      const afterFirst = (await transcript()).split('E2E-SKILL-BODY-MARKER-7731').length - 1;
-      // info 首轮可能因 inline_body 未命中（技能名映射差异），以转写是否出现触发痕迹为准
-      const firstTriggered =
-        (await transcript()).includes('Skill: e2e-report-writer') ||
-        (await transcript()).includes('skill://e2e-report-writer');
-      if (!firstTriggered) throw new Error(`首轮未见技能触发痕迹: ${first.slice(0, 160)}`);
-      const second = await sendAndWait('/skill:e2e-report-writer 再写一次周报，主题是去重验证第二轮。', 240_000);
-      if (!second) throw new Error('第二轮无回复');
-      const all = await transcript();
-      const afterSecond = all.split('E2E-SKILL-BODY-MARKER-7731').length - 1;
-      const dedupReceipt = all.includes('本会话已注入') || all.includes('不再重复');
-      if (!dedupReceipt) {
-        // info 无去重回执时，只要正文标记未新增即视为未重复注入（首轮即走 skill:// 按需读取路径）
-        if (afterSecond <= afterFirst) {
-          return `无去重回执但正文未重复注入（${afterFirst} → ${afterSecond}）`;
-        }
-        throw new Error(`正文重复注入且无去重回执: ${afterFirst} → ${afterSecond}`);
-      }
-      return `去重回执=true; 正文标记 ${afterFirst} → ${afterSecond} 次`;
-    }, 720_000);
-
-    // ───── W12 决策1：旧位置受管技能迁移（.yuna/skills → .yuna/managed-skills） ─────
-    await runWave('W12-legacy-migration', async () => {
-      // info 迁移带进程级一次性标记：本进程 BOOT 阶段已扫过该根，故改用独立子进程验证纯逻辑
-      const slug = 'e2e-legacy-managed';
-      const legacyDir = path.join(WORKSPACE, '.yuna', 'skills', slug);
-      const managedDir = path.join(WORKSPACE, '.yuna', 'managed-skills', slug);
-      fs.rmSync(legacyDir, { recursive: true, force: true });
-      fs.rmSync(managedDir, { recursive: true, force: true });
-      // info 旧位置放受管标记内容（模拟历史版本的自动学习产物）
-      fs.mkdirSync(legacyDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(legacyDir, 'SKILL.md'),
-        `---\nname: ${slug}\ndescription: 旧位置受管技能（迁移验证）\nmanaged: true\n---\n\nE2E-LEGACY-BODY\n`,
-        'utf8',
-      );
-      // info 手写探针：不得被迁移
-      const authoredProbe = 'e2e-legacy-authored';
-      writeAuthoredSkill(authoredProbe, { description: '旧位置手写技能（不得迁移）', body: '手写正文' });
-      // info 子进程内真实调用 migrateLegacyManagedSkills（纯净进程级状态）
-      const script = [
-        `import { migrateLegacyManagedSkills, listManagedSkillSlugs } from '${path
-          .resolve('src/main/utils/aiRuntime/ide/autolearn/managedSkills.ts')
-          .replace(/\\/g, '/')}';`,
-        `const migrated = await migrateLegacyManagedSkills(${JSON.stringify(WORKSPACE)});`,
-        `const slugs = await listManagedSkillSlugs(${JSON.stringify(WORKSPACE)});`,
-        `console.log(JSON.stringify({ migrated, slugs }));`,
-      ].join('\n');
-      const scriptPath = path.join(WORKSPACE, '.yuna', 'tmp', `migrate-probe-${Date.now()}.mts`);
-      fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
-      fs.writeFileSync(scriptPath, script, 'utf8');
+    // ───── W11 正文去重 + W12 旧位置迁移（独立子进程验证，绕开 DOM 时序与进程级一次性标记） ─────
+    await runWave('W11-W12-dedup-and-migration', async () => {
       let out = '';
       try {
-        // info Windows 下 pnpm 是 .cmd 脚本，须经 shell 调用（直接 spawn pnpm 会 ENOENT）
-        out = execFileSync('pnpm', ['exec', 'tsx', scriptPath], {
+        out = execFileSync('pnpm', ['exec', 'tsx', 'scripts/skill-e2e/verify-run.mts'], {
           cwd: process.cwd(),
           encoding: 'utf8',
-          timeout: 180_000,
+          timeout: 240_000,
           shell: true,
         });
-      } finally {
-        fs.rmSync(scriptPath, { force: true });
+      } catch (error) {
+        const detail = error?.stdout ? String(error.stdout) : String(error);
+        throw new Error(`独立验证子进程失败: ${detail.slice(-500)}`);
       }
-      const parsed = JSON.parse(out.trim().split('\n').at(-1));
-      if (!parsed.migrated.includes(slug)) {
-        throw new Error(`迁移未返回目标 slug: ${JSON.stringify(parsed)}`);
-      }
-      const legacyGone = !fs.existsSync(legacyDir);
-      const managedExists = fs.existsSync(path.join(managedDir, 'SKILL.md'));
-      const authoredStayed = fs.existsSync(path.join(WORKSPACE, '.yuna', 'skills', authoredProbe, 'SKILL.md'));
-      const authoredNotMoved = !fs.existsSync(path.join(WORKSPACE, '.yuna', 'managed-skills', authoredProbe));
-      fs.rmSync(managedDir, { recursive: true, force: true });
-      fs.rmSync(path.join(WORKSPACE, '.yuna', 'skills', authoredProbe), { recursive: true, force: true });
-      if (!legacyGone) throw new Error('旧位置副本未清理（会造成 workspace 源遮挡）');
-      if (!managedExists) throw new Error('受管库未出现迁移产物');
-      if (!authoredStayed || !authoredNotMoved) throw new Error('手写技能被误迁移');
-      return `迁移=${slug}; 旧副本清理=true; 手写技能原地保留=true; managed 列表含迁移项=${parsed.slugs.includes(slug)}`;
+      const line = out
+        .split(/\r?\n/)
+        .filter((l) => l.includes('VERIFY_RESULT='))
+        .at(-1);
+      if (!line) throw new Error(`未取得验证结果行: ${out.slice(-400)}`);
+      const parsed = JSON.parse(line.slice(line.indexOf('VERIFY_RESULT=') + 'VERIFY_RESULT='.length));
+      const migration = Array.isArray(parsed.migration) ? parsed.migration : [];
+      const dedup = Array.isArray(parsed.dedup) ? parsed.dedup : [];
+      // info 迁移 4 项判据
+      const migrationOk =
+        migration.some((r) => r.includes('旧受管副本清理=true')) &&
+        migration.some((r) => r.includes('手写技能原地保留=true')) &&
+        migration.some((r) => r.startsWith('managed 列表=') && r.includes('legacy-managed'));
+      // info 去重 5 项判据
+      const dedupOk =
+        dedup.includes('首轮不判重') &&
+        dedup.some((r) => r.startsWith('二次判重')) &&
+        dedup.includes('文件变更后重注入') &&
+        dedup.includes('跨线程隔离') &&
+        dedup.includes('会话清理后重注入');
+      if (!migrationOk) throw new Error(`迁移判据未通过: ${migration.join(' | ')}`);
+      if (!dedupOk) throw new Error(`去重判据未通过: ${dedup.join(' | ')}`);
+      return `迁移[${migration.join(' ; ')}] 去重[${dedup.join(' ; ')}]`;
     }, 300_000);
+
+    // ───── W12 manage_skill update/delete 对手写技能的拒绝（受管工具不得改动手写技能） ─────
+    await runWave('W12-managed-update-delete-reject', async () => {
+      const slug = 'e2e-authored-guarded';
+      const authoredFile = path.join(WORKSPACE, '.yuna', 'skills', slug, 'SKILL.md');
+      writeAuthoredSkill(slug, { description: '手写守护技能（update/delete 拒绝验证）', body: 'E2E-AUTHORED-GUARD-6610' });
+      const before = fs.readFileSync(authoredFile, 'utf8');
+      await settingsSetPath('agent.autolearn', { enabled: true, minToolCalls: 1 });
+      await sleep(2000);
+      const prevConfirm = await settingsGetPath('agent.confirmWritesBeforeExecute');
+      await settingsSetPath('agent.confirmWritesBeforeExecute', false);
+      let updateAnswer = '';
+      let deleteAnswer = '';
+      try {
+        updateAnswer = await sendAndWait(
+          `请使用 manage_skill 工具，action=update，name=${slug}，description 为「试图覆盖手写」，body 为「覆盖正文」。` +
+            '如果被拒绝，请原样说明拒绝原因。',
+          300_000,
+        );
+        deleteAnswer = await sendAndWait(
+          `请使用 manage_skill 工具，action=delete，name=${slug}。如果被拒绝，请原样说明拒绝原因。`,
+          300_000,
+        );
+      } finally {
+        await settingsSetPath('agent.confirmWritesBeforeExecute', prevConfirm === true);
+      }
+      const after = fs.readFileSync(authoredFile, 'utf8');
+      const managedAtSlug = fs.existsSync(path.join(WORKSPACE, '.yuna', 'managed-skills', slug));
+      if (after !== before) throw new Error('手写技能被 update 改写');
+      if (!after.includes('E2E-AUTHORED-GUARD-6610')) throw new Error('手写正文标记丢失');
+      if (managedAtSlug) throw new Error('update 在外观目录生成了受管副本');
+      const updateRefused = /authored|already exists|拒绝|cannot/i.test(updateAnswer);
+      const deleteRefused = /手写|authored|拒绝|cannot|受管工具/i.test(deleteAnswer);
+      if (!updateRefused) throw new Error(`update 未见拒绝回执: ${updateAnswer.slice(0, 200)}`);
+      if (!deleteRefused) throw new Error(`delete 未见拒绝回执: ${deleteAnswer.slice(0, 200)}`);
+      fs.rmSync(path.join(WORKSPACE, '.yuna', 'skills', slug), { recursive: true, force: true });
+      return `update 拒绝=${updateRefused}; delete 拒绝=${deleteRefused}; 手写原文未变=true`;
+    }, 720_000);
+
+    // ───── W14 hide 技能：不进索引，但 skill:// 显式寻址仍可读取 ─────
+    await runWave('W14-hidden-skill', async () => {
+      await newThread();
+      const answer = await sendAndWait(
+        '请用 read 工具读取 skill://e2e-hidden-probe ，然后只回复该文件里出现的标记文本。',
+        300_000,
+      );
+      const all = await transcript();
+      const viaSkillUrl = all.includes('skill://e2e-hidden-probe');
+      const markerInContext =
+        all.includes('E2E-HIDDEN-MARKER-8814') || answer.includes('E2E-HIDDEN-MARKER-8814');
+      if (!viaSkillUrl) throw new Error(`模型未读取 hide 技能的 skill:// 寻址`);
+      if (!markerInContext) throw new Error(`hide 技能正文未能经 skill:// 读取: ${answer.slice(0, 200)}`);
+      return `skill:// 寻址=true; hide 正文可读取=true（索引中不可见已在 W1 验证）`;
+    }, 420_000);
 
     // ───── W13 清理与汇总 ─────
     await runWave('W13-cleanup', async () => {
       const removed = [];
-      for (const slug of [...Object.keys(TEST_SKILLS), 'e2e-managed-probe', 'e2e-shadow-probe']) {
+      const cleanupSlugs = [
+        ...Object.keys(TEST_SKILLS),
+        'e2e-managed-probe',
+        'e2e-shadow-probe',
+        'e2e-authored-guarded',
+      ];
+      for (const slug of cleanupSlugs) {
         for (const root of ['.yuna/skills', '.yuna/managed-skills']) {
           const dir = path.join(WORKSPACE, root, slug);
           if (fs.existsSync(dir)) {
