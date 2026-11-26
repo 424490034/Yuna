@@ -16,35 +16,41 @@ export const SKILLS_INDEX_BUDGET_BYTES = SKILL_INDEX_POLICY.budgetBytes;
 export const SKILLS_INDEX_MAX_ITEMS = SKILL_INDEX_POLICY.maxItems;
 export type { SkillsIndexOptions };
 
+/** 索引渲染明细：主索引块文本 + 被截断的尾部技能清单（W3 溢出补发数据源） */
+export interface SkillsIndexRenderResult {
+  /** 索引块文本；无技能或全部条目被护栏截除时为 null */
+  block: string | null;
+  /** 超条目上限/字节预算被截断的可见技能（按原顺序；主索引隐藏条目不列入） */
+  omittedSkills: AgentPrepSkill[];
+}
+
 /**
- * 技能索引块渲染：slug + description 逐条索引，头行指令模型按需读取全文。
- * 读取入口统一为 read skill://<name>（与显式触发轮指引一致，单一读取通道）；
- * hide 条目不进索引（仍可经 skill:// 寻址）。超条目上限或字节预算时截断并附省略提示；
- * 空列表返回 null 不注入。
+ * 技能索引块明细渲染：与 renderSkillsIndexBlock 同逻辑，额外回传被截断的尾部技能清单。
+ * 省略计数 = omittedSkills.length（逐字节等价），供溢出补发免二次渲染直取。
  * @param skills 技能清单（磁盘/插件/设置域合并结果）
  * @param options 索引预算/条数/描述上限（缺省走 SKILL_INDEX_POLICY 策略默认）
- * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
+ * @returns 索引块文本与被截断的尾部可见技能清单
  */
-export function renderSkillsIndexBlock(
+export function renderSkillsIndexBlockDetailed(
   skills: AgentPrepSkill[],
   options: SkillsIndexOptions = {},
-): string | null {
+): SkillsIndexRenderResult {
   // info hide 技能不进模型清单：清单是模型可自主调用的技能面；
   // 隐藏技能经显式调用仍可 skill:// 寻址，由 handler 侧清单保留
   const visible = skills.filter((skill) => skill.hide !== true);
   if (visible.length === 0) {
-    return null;
+    return { block: null, omittedSkills: [] };
   }
   const maxItems = options.maxItems ?? SKILL_INDEX_POLICY.maxItems;
   const budgetBytes = options.budgetBytes ?? SKILL_INDEX_POLICY.budgetBytes;
   // info 描述上限缺省走策略默认（原调用点字面量 80 已收敛进 SKILL_INDEX_POLICY）
   const descriptionCap = options.descriptionCap ?? SKILL_INDEX_POLICY.descriptionCap;
   const lines: string[] = [];
+  const omittedSkills: AgentPrepSkill[] = [];
   let used = 0;
-  let omitted = 0;
   for (const skill of visible) {
     if (lines.length >= maxItems) {
-      omitted += 1;
+      omittedSkills.push(skill);
       continue;
     }
     // info description 折叠为单行（frontmatter 值可能含换行/制表符）；
@@ -63,19 +69,37 @@ export function renderSkillsIndexBlock(
     const line = `- ${skill.slug}${cappedDesc ? `: ${cappedDesc}` : ''}`;
     const cost = Buffer.byteLength(line, 'utf8') + 1;
     if (used + cost > budgetBytes) {
-      omitted += 1;
+      omittedSkills.push(skill);
       continue;
     }
     lines.push(line);
     used += cost;
   }
   if (lines.length === 0) {
-    return null;
+    return { block: null, omittedSkills };
   }
   // info S8 契约句与蓝本逐字等价：Matching skill → MUST read `skill://<name>` first.
   const head = 'Matching skill → MUST read `skill://<name>` first.【可用技能】';
-  const tail = omitted > 0 ? `\n…（其余 ${omitted} 条技能省略，可用 read skill://<slug> 按名读取）` : '';
-  return `${[head, ...lines].join('\n')}${tail}`;
+  // info 省略提示条数与截断清单严格一致（omittedSkills.length 即省略计数）
+  const tail =
+    omittedSkills.length > 0
+      ? `\n…（其余 ${omittedSkills.length} 条技能省略，可用 read skill://<slug> 按名读取）`
+      : '';
+  return { block: `${[head, ...lines].join('\n')}${tail}`, omittedSkills };
+}
+
+/**
+ * 技能索引块渲染（兼容包装）：等价于 renderSkillsIndexBlockDetailed().block，
+ * 对外返回值逐字节不变；需要被截断清单的调用方（W3 溢出补发）改用明细版。
+ * @param skills 技能清单（磁盘/插件/设置域合并结果）
+ * @param options 索引预算/条数/描述上限（缺省走 SKILL_INDEX_POLICY 策略默认）
+ * @returns 索引块文本；无技能或全部条目被护栏截除时为 null
+ */
+export function renderSkillsIndexBlock(
+  skills: AgentPrepSkill[],
+  options: SkillsIndexOptions = {},
+): string | null {
+  return renderSkillsIndexBlockDetailed(skills, options).block;
 }
 
 /** 围栏标记行检测（``` 或 ~~~ 开头切换围栏状态） */

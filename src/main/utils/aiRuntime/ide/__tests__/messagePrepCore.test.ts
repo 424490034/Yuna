@@ -936,3 +936,63 @@ describe('renderMagicKeywordNotice 提示渲染', () => {
     expect(renderMagicKeywordNotice([])).toBeNull();
   });
 });
+
+describe('技能索引溢出补发（W3 overflowSkills）', () => {
+  it('主索引截断且启用 overflowSkills 时渲染补发块（尾部条目按相关性排序）', () => {
+    const manySkills = Array.from({ length: 103 }, (_, i) => ({
+      slug: `s${String(i).padStart(3, '0')}`,
+      content: 'x',
+      description: `第 ${i} 个技能`,
+    }));
+    const prep = prepareAgentUserTurn({
+      userText: '请帮我处理 s102 相关任务',
+      commands: [],
+      skills: manySkills,
+      rules: [],
+      overflowSkills: { userText: '请帮我处理 s102 相关任务' },
+    });
+    // info 主索引截断附省略提示
+    expect(prep.skillsIndexBlock).toContain('条技能省略');
+    // info 补发块包含全部被截断条目；相关性命中的 s102 排在首位
+    expect(prep.skillsOverflowBlock).toContain('其余可用技能');
+    expect(prep.skillsOverflowBlock).toContain('- s102: 第 102 个技能');
+    const entryIndex = (prep.skillsOverflowBlock ?? '').indexOf('- s102');
+    expect(entryIndex).toBeGreaterThan(-1);
+    expect((prep.skillsOverflowBlock ?? '').indexOf('- s101')).toBeGreaterThan(entryIndex);
+    expect((prep.skillsOverflowBlock ?? '').indexOf('read skill://<slug>')).toBeGreaterThan(0);
+  });
+
+  it('调用方提供覆盖清单时优先使用（skills 非空）', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [{ slug: 'a', content: 'x' }],
+      rules: [],
+      overflowSkills: { skills: [{ slug: 'x1', content: 'x' }, { slug: 'x2', content: 'x' }] },
+    });
+    expect(prep.skillsOverflowBlock).toContain('- x1');
+    expect(prep.skillsOverflowBlock).toContain('- x2');
+    expect(prep.skillsOverflowBlock).toContain('共 2 条');
+  });
+
+  it('未启用 overflowSkills 时补发块恒为 null（输出零变化）', () => {
+    const manySkills = Array.from({ length: 103 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+    }));
+    const prep = prepareAgentUserTurn({ userText: '普通消息', commands: [], skills: manySkills, rules: [] });
+    expect(prep.skillsIndexBlock).toContain('条技能省略');
+    expect(prep.skillsOverflowBlock).toBeNull();
+  });
+
+  it('补发清单内隐藏技能被过滤（与主索引 hide 口径一致）', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [{ slug: 'a', content: 'x' }],
+      rules: [],
+      overflowSkills: { skills: [{ slug: 'hidden', content: 'x', hide: true }] },
+    });
+    expect(prep.skillsOverflowBlock).toBeNull();
+  });
+});

@@ -5,6 +5,7 @@
 
 import {
   renderSkillsIndexBlock,
+  renderSkillsIndexBlockDetailed,
   SKILLS_INDEX_BUDGET_BYTES,
   SKILLS_INDEX_MAX_ITEMS,
   splitComparablePromptBlocks,
@@ -74,6 +75,53 @@ describe('renderSkillsIndexBlock', () => {
     const block = renderSkillsIndexBlock(skills) as string;
     expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(SKILLS_INDEX_BUDGET_BYTES + 200);
     expect(block).toContain('条技能省略');
+  });
+});
+
+describe('renderSkillsIndexBlockDetailed（W3 溢出补发明细）', () => {
+  it('无溢出时 omittedSkills 为空且 block 与兼容版逐字节一致', () => {
+    const skills = Array.from({ length: 20 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+      description: `技能 ${i}`,
+    }));
+    const detailed = renderSkillsIndexBlockDetailed(skills);
+    expect(detailed.omittedSkills).toHaveLength(0);
+    expect(detailed.block).toBe(renderSkillsIndexBlock(skills));
+    expect(detailed.block).not.toContain('条技能省略');
+  });
+
+  it('条目数超上限时 omittedSkills 精确等于被截断尾部（保序）且省略计数一致', () => {
+    const skills = Array.from({ length: SKILLS_INDEX_MAX_ITEMS + 5 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+    }));
+    const detailed = renderSkillsIndexBlockDetailed(skills);
+    expect(detailed.omittedSkills.map((s) => s.slug)).toEqual(['s100', 's101', 's102', 's103', 's104']);
+    expect(detailed.block).toContain(`其余 ${detailed.omittedSkills.length} 条技能省略`);
+  });
+
+  it('字节预算截断时省略计数与 omittedSkills 长度严格一致', () => {
+    const skills = Array.from({ length: 100 }, () => ({
+      slug: 'x'.repeat(60),
+      content: 'x',
+    }));
+    const detailed = renderSkillsIndexBlockDetailed(skills);
+    expect(detailed.omittedSkills.length).toBeGreaterThan(0);
+    expect(detailed.block).toContain(`其余 ${detailed.omittedSkills.length} 条技能省略`);
+  });
+
+  it('hide 条目既不进索引也不进 omittedSkills；空清单返回 null 与空清单', () => {
+    const detailed = renderSkillsIndexBlockDetailed([
+      { slug: 'a', content: 'x' },
+      { slug: 'hidden', content: 'x', hide: true },
+    ]);
+    expect(detailed.omittedSkills.map((s) => s.slug)).toEqual([]);
+    expect(detailed.block).toContain('- a');
+    expect(detailed.block).not.toContain('- hidden');
+    const empty = renderSkillsIndexBlockDetailed([{ slug: 'h', content: 'x', hide: true }]);
+    expect(empty.block).toBeNull();
+    expect(empty.omittedSkills).toEqual([]);
   });
 });
 

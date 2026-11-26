@@ -1374,6 +1374,8 @@ import {
 // info 技能路由提示（RoutingHint）：缓存开关 + 后台压缩调度
 import { buildHintRequestsFromSkills, collectCachedHints } from './skillHintCompressor';
 import { isRoutingHintsEnabled } from './skillHintStore';
+// info 技能相关性稳定排序（W3 溢出补发：截断尾部按用户文本相关性优先补发）
+import { sortSkillsByRelevance } from './skillRelevanceCore';
 import { assembleSystemPromptBlocks } from '../../prompt/systemPromptAssembly';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
@@ -6421,10 +6423,13 @@ async function buildTurnSystemAppend(
     const relevantBlock = await recallBlockPromise;
     prepMark('recall-await');
     const memoryInjectionLimits = resolveMemoryInjectionLimits(readIdeSettingsRootSnapshot());
+    // info 技能相关性稳定排序（W3）：得分降序、同分保持原序（缓存头零漂移）；返回新数组不改原清单，
+    // info 仅影响主索引条目顺序与溢出补发排序；使用统计加分本期未接（stats 为 W8 扩展位，传 undefined）
+    const skillsForTurn = sortSkillsByRelevance(skills, userText);
     const prep = prepareAgentUserTurn({
       userText,
       commands,
-      skills,
+      skills: skillsForTurn,
       rules,
       configuredRules,
       workspaceFiles: files,
@@ -6450,6 +6455,9 @@ async function buildTurnSystemAppend(
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
       // info 技能路由提示（缓存命中 Map；未开启/未命中时不传，渲染输出字节不变）
       ...(skillHints ? { skillHints } : {}),
+      // info 技能索引溢出补发（W3）：主索引截断尾部经相关性排序后以 user 侧轮次块一次性补发；
+      // info 溢出清单取 prep 内部明细渲染的省略尾部（与主索引同一次渲染产出，无二次渲染开销）
+      overflowSkills: { userText },
     });
     // info 规则预算降级文案观测：降级条目已索引化注入（rulesIndexBlock），此处汇总留痕
     if (prep.ruleBudgetDegradations.length > 0) {
@@ -6566,6 +6574,11 @@ async function buildTurnSystemAppend(
         skillPromptMessage: prep.skillPromptMessage,
         // info 技能会话公告：新增/描述更新/移除进入轮次易变尾，system 前缀保持会话起始快照
         skillNotice: skillPresentation.notice,
+        // info 技能索引溢出补发块（W3）：主索引被截断的尾部条目一次性补发进轮次易变尾；
+        // info 每轮重算不做会话去重——技能集静态时溢出清单恒定（近似一次性），技能集变化会随轮重发可接受；
+        // info 受限模式与主索引同门禁（索引被剥离时不单独补发技能清单）
+        skillOverflowNotice:
+          isRestrictedModeForSkillsIndex(mode) ? null : prep.skillsOverflowBlock,
         // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
         gitBlock,
         // info 魔法关键词隐藏提示（仅当轮生效）

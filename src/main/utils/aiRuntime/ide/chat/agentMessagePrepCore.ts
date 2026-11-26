@@ -27,8 +27,9 @@ import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
-  renderSkillsIndexBlock,
+  renderSkillsIndexBlockDetailed,
 } from './systemPromptGovernanceCore';
+import { renderSkillsOverflowBlock, sortSkillsByRelevance } from './skillRelevanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
 import {
@@ -397,6 +398,8 @@ export type AgentMessagePrepResult = {
   diskGlobRuleBlocks: string[];
   /** 技能索引块（未显式 ./slug 触发且存在技能时渲染） */
   skillsIndexBlock: string | null;
+  /** 技能索引溢出补发块（user 侧轮次块；调用方启用 overflowSkills 且存在截断尾部时渲染，其余为 null） */
+  skillsOverflowBlock: string | null;
   /** 技能索引轮收集的全部技能目录（供工具层按需读取技能全文的白名单根） */
   skillIndexRoots: string[];
   /** 规则可见性清单块（manual/glob 未命中/磁盘按需规则；无内容时为 null） */
@@ -886,6 +889,13 @@ export function prepareAgentUserTurn(args: {
   };
   /** 技能路由提示（key → 压缩 hint；透传索引渲染，缺省全部用原描述零变化） */
   skillHints?: ReadonlyMap<string, string>;
+  /** 技能索引溢出补发启用与覆盖清单（W3；缺省不渲染补发块，输出零变化） */
+  overflowSkills?: {
+    /** 调用方判定的溢出清单（非空时优先于内部主索引渲染得到的省略尾部） */
+    skills?: AgentPrepSkill[];
+    /** 溢出清单相关性排序用用户文本（缺省用本轮最终 userText） */
+    userText?: string;
+  };
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
   // info 0.-1 记忆 developer 块渲染（摘要+教训共享预算；未提供输入时保持 null，输出零变化）
@@ -1100,6 +1110,25 @@ export function prepareAgentUserTurn(args: {
   // info 可读资源根规范化（resolve + 正斜杠 + 大小写不敏感去重）
   const readableRoots = collectPrepReadableRoots(readableRootDirs);
 
+  // info 技能索引明细渲染：块文本与被截断尾部一次产出（W3，避免二次渲染取省略清单）；
+  // info 路由提示可选透传（无 hints 时渲染输出字节不变）
+  const skillsIndexRender = renderSkillsIndexBlockDetailed(
+    skills,
+    args.skillHints ? { hints: args.skillHints } : {},
+  );
+  // info 溢出补发（W3）：调用方启用且存在截断尾部时，补发清单按相关性稳定排序后渲染为
+  // user 侧轮次块（一次性补充、本轮之后不重复）；排序仅影响补发条目顺序，主索引字节不受影响
+  let skillsOverflowBlock: string | null = null;
+  if (args.overflowSkills) {
+    const omittedSkills =
+      args.overflowSkills.skills && args.overflowSkills.skills.length > 0
+        ? args.overflowSkills.skills
+        : skillsIndexRender.omittedSkills;
+    skillsOverflowBlock = renderSkillsOverflowBlock(
+      sortSkillsByRelevance(omittedSkills, args.overflowSkills.userText ?? userText),
+    );
+  }
+
   return {
     skillSystemBlock,
     skillPromptMessage,
@@ -1107,12 +1136,11 @@ export function prepareAgentUserTurn(args: {
     // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
     // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化；
     // info 路由提示可选透传（无 hints 时渲染输出字节不变）
-    skillsIndexBlock: renderSkillsIndexBlock(
-      skills,
-      args.skillHints ? { hints: args.skillHints } : {},
-    ),
+    skillsIndexBlock: skillsIndexRender.block,
     // info 技能索引根：始终收集全部技能目录（供模型按需读取 SKILL.md 全文）
     skillIndexRoots: collectPrepReadableRoots(skills.map((s) => s.skillDir)),
+    // info 技能索引溢出补发块（W3；未启用 overflowSkills 时恒为 null，输出零变化）
+    skillsOverflowBlock,
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,
