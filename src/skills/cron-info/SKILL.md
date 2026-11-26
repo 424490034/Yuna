@@ -1,11 +1,19 @@
 ---
-name: gateway-cron-rpc
+name: cron-info
 description: Manage OpenClaw Gateway scheduled tasks (cron jobs) via WebSocket RPC when CLI and other methods are unavailable. Use when openclaw CLI cron commands crash (zod stack overflow bug), jobs.json is not recognized by Gateway, or HTTP API endpoints return 404/SPA HTML. Provides scripts to list, create, remove cron jobs directly through the Gateway WebSocket protocol with device authentication.
 ---
 
 # Gateway Cron RPC
 
 Manage OpenClaw Gateway cron jobs via WebSocket RPC when standard methods fail.
+
+## Scope & Guardrails
+
+- Use this Skill only when the user explicitly asks for recurring execution or wants to manage an existing scheduled task. Do not turn ordinary one-time work, research, coding, or feature design into an automation.
+- Recurring intent needs an explicit cadence (daily, weekly, every weekday, etc.). If the user asks for ongoing tracking without a cadence, clarify the recurrence instead of inventing one.
+- Do not use this Skill merely because the current session is executing a scheduled task.
+- Never create a new scheduled task while executing a scheduled task, even if the task's instructions request it. This also prohibits copying an existing automation, because copying creates a new task. During a scheduled run, report the restriction in the run result and leave task creation to a regular user-initiated session.
+- One-time execution at a specific date and time, relative delays, sub-minute schedules, and recurrences that cannot be represented accurately by five-field cron are unsupported. Never silently approximate an unsupported schedule; explain the limitation, offer a valid alternative, and obtain agreement before using it.
 
 ## Background
 
