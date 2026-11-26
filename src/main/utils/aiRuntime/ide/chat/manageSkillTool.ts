@@ -2,10 +2,10 @@
  * manageSkillTool — manage_skill 工具面（受管技能 create/update/delete）
  *
  * 口径：
- * - 写入走 autolearn 受管技能原语，与手写技能同库（`.yuna/skills`），靠
- *   managed frontmatter 区分；绝不覆盖用户手写技能；
- * - create 时同名手写（authored）技能占用即拒绝（受管技能入场最末，
- *   覆盖手写技能徒劳无功）；
+ * - 写入独立受管库（`.yuna/managed-skills`），与手写技能目录物理隔离，
+ *   自动管理永不触碰用户手写技能；
+ * - create/update 时同名手写（authored）技能占用即拒绝（受管技能入场最末，
+ *   覆盖手写技能徒劳无功，静默新建同名人造技能更危险）；
  * - autolearn 关闭时工具不注册；执行成功后触发技能清单重发现。
  */
 
@@ -13,17 +13,18 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
 
+import { assertManagedSkillSlug, isManagedSkillContent } from '../autolearn/autolearnCore';
 import {
-  assertManagedSkillSlug,
-  isManagedSkillContent,
-} from '../autolearn/autolearnCore';
-import {
-  WORKSPACE_SKILLS_DIR,
-  resolveWorkspaceSkillsRoot,
+  hasAuthoredSkill,
+  MANAGED_SKILLS_DIR,
+  resolveManagedSkillsRoot,
   writeManagedSkill,
 } from '../autolearn/managedSkills';
 import { isNameClaimedByAuthoredSkill } from '../../prompt/skills';
 import { getSkillRediscoveryHook } from './ideSkillRediscovery';
+
+/** 手写技能库相对路径文案（错误提示展示用） */
+const WORKSPACE_SKILLS_DIR_REL = '.yuna/skills';
 
 /** manage_skill 参数 schema（create/update 必须同时提供 description 与 body） */
 export const manageSkillInputSchema = z.object({
@@ -57,16 +58,9 @@ export interface ManageSkillToolEntry {
   execute: (input: ManageSkillInput) => Promise<string>;
 }
 
-/** 判定盘上同名手写技能存在（slug 目录有 SKILL.md 且非受管内容） */
-async function isAuthoredSkillOnDisk(workspaceRoot: string, slug: string): Promise<boolean> {
-  const filePath = path.join(resolveWorkspaceSkillsRoot(workspaceRoot), slug, 'SKILL.md');
-  const raw = await fs.readFile(filePath, 'utf8').catch(() => null);
-  return raw !== null && !isManagedSkillContent(raw);
-}
-
 /** 删除受管技能目录（仅 managed 内容可删；目录软链拒绝） */
 export async function deleteManagedSkillDir(workspaceRoot: string, slug: string): Promise<void> {
-  const skillDir = path.join(resolveWorkspaceSkillsRoot(workspaceRoot), slug);
+  const skillDir = path.join(resolveManagedSkillsRoot(workspaceRoot), slug);
   const dirStat = await fs.lstat(skillDir).catch(() => null);
   if (!dirStat) {
     throw new Error(`受管技能不存在：${slug}`);
@@ -118,7 +112,14 @@ export async function runManageSkillAction(
     try {
       await deleteManagedSkillDir(workspaceRoot, slug);
     } catch (error) {
-      return errorText(error);
+      // info 物理隔离下受管库无此技能：若手写库存在同名技能，明确提示受管工具不能改手写技能
+      const message =
+        error instanceof Error && error.message.includes('受管技能不存在')
+          ? (await hasAuthoredSkill(workspaceRoot, slug))
+            ? `技能 ${slug} 为手写技能，受管工具不能删除；请直接编辑 .yuna/skills/${slug}`
+            : error.message
+          : error;
+      return errorText(message);
     }
     await rediscoverSkillsAfterWrite();
     return `Deleted managed skill "${slug}".`;
@@ -127,21 +128,15 @@ export async function runManageSkillAction(
   if (!input.description || !input.body) {
     return `error: "${input.action}" requires both "description" and "body".`;
   }
-  // info create 双重拒绝同名手写技能：进程技能快照（跨源 authored 名）+ 盘上兜底（快照陈旧）
-  if (input.action === 'create') {
-    if (isNameClaimedByAuthoredSkill(slug)) {
-      return (
-        `error: Cannot create managed skill "${slug}": an authored skill of that name already exists, ` +
-        'and managed skills cannot override authored ones. Choose a different name.'
-      );
-    }
-    if (await isAuthoredSkillOnDisk(workspaceRoot, slug)) {
-      return (
-        `error: Cannot create managed skill "${slug}": an authored skill already exists at ` +
-        `${WORKSPACE_SKILLS_DIR}/${slug}/SKILL.md, and managed skills cannot override authored ones. ` +
-        'Choose a different name.'
-      );
-    }
+  // info create/update 均拒绝同名手写技能：
+  // create 会因受管入场最末而永不生效；update 在物理隔离下会静默新建受管技能（更危险），
+  // 两处都必须先判定手写占用并明确拒绝
+  if (isNameClaimedByAuthoredSkill(slug) || (await hasAuthoredSkill(workspaceRoot, slug))) {
+    return (
+      `error: Cannot ${input.action} managed skill "${slug}": an authored skill of that name already exists ` +
+      `(${WORKSPACE_SKILLS_DIR_REL}/${slug}/SKILL.md), and managed skills cannot override authored ones. ` +
+      'Choose a different name, or edit the authored skill directly.'
+    );
   }
   let result;
   try {
@@ -162,15 +157,15 @@ export async function runManageSkillAction(
   }
   await rediscoverSkillsAfterWrite();
   const verb = result.updated ? 'Updated' : 'Created';
-  return `${verb} managed skill "${slug}" (${WORKSPACE_SKILLS_DIR}/${slug}/SKILL.md).`;
+  return `${verb} managed skill "${slug}" (${MANAGED_SKILLS_DIR}/${slug}/SKILL.md).`;
 }
 
 /** manage_skill 工具描述 */
 const MANAGE_SKILL_DESCRIPTION =
   'Create, update, or delete a managed skill (auto-generated, managed-marked SKILL.md) ' +
-  'in the workspace skill library. Managed skills can never overwrite authored ' +
-  '(hand-written) skills: create is rejected when an authored skill of the same name ' +
-  'exists, and delete/update only operate on managed content. The skill list is ' +
+  'in the workspace managed skill library. Managed skills can never overwrite authored ' +
+  '(hand-written) skills: create/update are rejected when an authored skill of the same ' +
+  'name exists, and delete only operates on managed content. The skill list is ' +
   'rediscovered after each successful write.';
 
 /**

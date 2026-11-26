@@ -93,7 +93,7 @@ describe('runAutolearnAfterStop', () => {
     const managed = await listManagedSkillSlugs(root);
     expect(managed).toContain(result.skillSlug);
     const raw = await fs.readFile(
-      path.join(root, '.yuna', 'skills', result.skillSlug ?? '', 'SKILL.md'),
+      path.join(root, '.yuna', 'managed-skills', result.skillSlug ?? '', 'SKILL.md'),
       'utf8',
     );
     expect(isManagedSkillContent(raw)).toBe(true);

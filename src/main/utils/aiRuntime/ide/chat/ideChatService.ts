@@ -1286,6 +1286,10 @@ import {
 } from './extractSkillsCore';
 import { resolveAutolearnSettings } from '../autolearn/autolearnCore';
 import { runAutolearnAfterStop } from '../autolearn/autolearnService';
+import {
+  MANAGED_SKILLS_DIR,
+  migrateLegacyManagedSkills,
+} from '../autolearn/managedSkills';
 import { createManageSkillToolEntry } from './manageSkillTool';
 import {
   buildRuleCreatorPrompt,
@@ -5182,13 +5186,19 @@ async function loadWorkspaceDiskSkills(
 ): Promise<AgentPrepSkill[]> {
   const projectSkillsRoot = path.join(root, '.yuna', 'skills');
   const userSkillsRoot = path.join(os.homedir(), USER_SKILLS_DIR);
+  // info 受管技能独立库（与手写技能目录物理隔离）
+  const managedSkillsRoot = path.join(root, MANAGED_SKILLS_DIR);
   // info 旧版 .yuna/skills/auto/<slug> 存量惰性迁移到单层（幂等，失败静默）
   await migrateLegacyAutoSkillDirs(projectSkillsRoot);
   await migrateLegacyAutoSkillDirs(userSkillsRoot);
+  // info 旧位置（.yuna/skills）受管技能迁到独立库（幂等；手写技能不动）
+  await migrateLegacyManagedSkills(root);
   const home = os.homedir();
   // info 来源表（顺序即入场序；openclaw 用户目录先于内置目录入场，同名恒胜）
   const sources: SkillSourceDir[] = [
     { dir: projectSkillsRoot, provider: 'workspace', level: 'project' },
+    // info 受管技能独立库（自动生成产物，与手写技能物理隔离；最低优先级入场）
+    { dir: managedSkillsRoot, provider: 'managed', level: 'project' },
     { dir: userSkillsRoot, provider: 'user', level: 'user' },
     { dir: path.join(root, '.claude', 'skills'), provider: 'claude', level: 'project' },
     { dir: path.join(home, '.claude', 'skills'), provider: 'claude', level: 'user' },

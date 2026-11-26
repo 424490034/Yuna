@@ -6,8 +6,6 @@
 import {
   renderSkillsIndexBlock,
   renderSkillsIndexBlockDetailed,
-  SKILLS_INDEX_BUDGET_BYTES,
-  SKILLS_INDEX_MAX_ITEMS,
   splitComparablePromptBlocks,
   promptBlocksContain,
   dedupeAlwaysApplyRulesWithSources,
@@ -58,23 +56,34 @@ describe('renderSkillsIndexBlock', () => {
     expect(renderSkillsIndexBlock([{ slug: 'only-hidden', content: 'x', hide: true }])).toBeNull();
   });
 
-  it('条目数超上限截断并附省略提示', () => {
-    const skills = Array.from({ length: SKILLS_INDEX_MAX_ITEMS + 5 }, (_, i) => ({
+  it('缺省不限制条目：超过 100 条全量渲染且无省略提示', () => {
+    const skills = Array.from({ length: 150 }, (_, i) => ({
       slug: `s${i}`,
       content: 'x',
     }));
     const block = renderSkillsIndexBlock(skills) as string;
+    // info 缺省不限制条目：技能清单全量进入索引，尾部技能不得被静默丢弃
+    expect(block).toContain('- s149');
+    expect(block).not.toContain('条技能省略');
+  });
+
+  it('显式传 maxItems 时按护栏截断并附省略提示', () => {
+    const skills = Array.from({ length: 25 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+    }));
+    const block = renderSkillsIndexBlock(skills, { maxItems: 20 }) as string;
     expect(block).toContain('其余 5 条技能省略');
   });
 
-  it('索引字节超预算截断并附省略提示', () => {
+  it('显式传 budgetBytes 时按字节护栏截断并附省略提示', () => {
     const skills = Array.from({ length: 100 }, () => ({
       slug: 'x'.repeat(60),
       content: 'x',
     }));
-    const block = renderSkillsIndexBlock(skills) as string;
-    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(SKILLS_INDEX_BUDGET_BYTES + 200);
+    const block = renderSkillsIndexBlock(skills, { budgetBytes: 1024 }) as string;
     expect(block).toContain('条技能省略');
+    expect(Buffer.byteLength(block, 'utf8')).toBeLessThan(1024 + 200);
   });
 });
 
@@ -91,22 +100,39 @@ describe('renderSkillsIndexBlockDetailed（W3 溢出补发明细）', () => {
     expect(detailed.block).not.toContain('条技能省略');
   });
 
-  it('条目数超上限时 omittedSkills 精确等于被截断尾部（保序）且省略计数一致', () => {
-    const skills = Array.from({ length: SKILLS_INDEX_MAX_ITEMS + 5 }, (_, i) => ({
+  it('缺省不限制：150 条全量渲染且 omittedSkills 为空', () => {
+    const skills = Array.from({ length: 150 }, (_, i) => ({
       slug: `s${i}`,
       content: 'x',
     }));
     const detailed = renderSkillsIndexBlockDetailed(skills);
-    expect(detailed.omittedSkills.map((s) => s.slug)).toEqual(['s100', 's101', 's102', 's103', 's104']);
+    expect(detailed.omittedSkills).toHaveLength(0);
+    expect(detailed.block).toContain('- s149');
+    expect(detailed.block).not.toContain('条技能省略');
+  });
+
+  it('显式 maxItems 时 omittedSkills 精确等于被截断尾部（保序）且省略计数一致', () => {
+    const skills = Array.from({ length: 25 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+    }));
+    const detailed = renderSkillsIndexBlockDetailed(skills, { maxItems: 20 });
+    expect(detailed.omittedSkills.map((s) => s.slug)).toEqual([
+      's20',
+      's21',
+      's22',
+      's23',
+      's24',
+    ]);
     expect(detailed.block).toContain(`其余 ${detailed.omittedSkills.length} 条技能省略`);
   });
 
-  it('字节预算截断时省略计数与 omittedSkills 长度严格一致', () => {
+  it('显式 budgetBytes 时省略计数与 omittedSkills 长度严格一致', () => {
     const skills = Array.from({ length: 100 }, () => ({
       slug: 'x'.repeat(60),
       content: 'x',
     }));
-    const detailed = renderSkillsIndexBlockDetailed(skills);
+    const detailed = renderSkillsIndexBlockDetailed(skills, { budgetBytes: 1024 });
     expect(detailed.omittedSkills.length).toBeGreaterThan(0);
     expect(detailed.block).toContain(`其余 ${detailed.omittedSkills.length} 条技能省略`);
   });

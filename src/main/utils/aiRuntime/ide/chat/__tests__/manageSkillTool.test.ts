@@ -1,4 +1,4 @@
-/**
+﻿/**
  * manageSkillTool 测试：
  * 1) 核心动作层（runManageSkillAction）：create 同名手写拒绝 / 正常创建 /
  *    update 手写拒绝、managed 通过 / delete managed 通过 / autolearn 原语边界；
@@ -122,7 +122,7 @@ describe('runManageSkillAction 核心动作', () => {
     const output = await runManageSkillAction(makeCreate(), root);
     expect(output).toContain('Created');
     expect(output).toContain('demo-skill');
-    const raw = readFileSync(path.join(root, '.yuna', 'skills', 'demo-skill', 'SKILL.md'), 'utf8');
+    const raw = readFileSync(path.join(root, '.yuna', 'managed-skills', 'demo-skill', 'SKILL.md'), 'utf8');
     expect(isManagedSkillContent(raw)).toBe(true);
     expect(raw).toContain('## 步骤');
     expect(rediscoverCalls).toBe(1);
@@ -157,7 +157,7 @@ describe('runManageSkillAction 核心动作', () => {
     const output = await runManageSkillAction(makeCreate({ name: 'snapshot-skill' }), root);
     expect(output).toContain('error:');
     expect(output).toContain('snapshot-skill');
-    expect(existsSync(path.join(root, '.yuna', 'skills', 'snapshot-skill'))).toBe(false);
+    expect(existsSync(path.join(root, '.yuna', 'managed-skills', 'snapshot-skill'))).toBe(false);
   });
 
   it('create/update 缺 description 或 body 时拒绝', async () => {
@@ -172,7 +172,7 @@ describe('runManageSkillAction 核心动作', () => {
       root,
     );
     expect(missingDesc).toContain('error:');
-    expect(existsSync(path.join(root, '.yuna', 'skills', 'demo-skill'))).toBe(false);
+    expect(existsSync(path.join(root, '.yuna', 'managed-skills', 'demo-skill'))).toBe(false);
   });
 
   it('update 手写技能拒绝，原内容未变', async () => {
@@ -183,7 +183,7 @@ describe('runManageSkillAction 核心动作', () => {
     );
     const output = await runManageSkillAction(makeCreate({ action: 'update' }), root);
     expect(output).toContain('error:');
-    expect(output).toContain('拒绝覆盖');
+    expect(output).toContain('authored');
     expect(readFileSync(path.join(root, '.yuna', 'skills', 'demo-skill', 'SKILL.md'), 'utf8')).toBe(
       before,
     );
@@ -196,7 +196,7 @@ describe('runManageSkillAction 核心动作', () => {
       root,
     );
     expect(output).toContain('Updated');
-    const raw = readFileSync(path.join(root, '.yuna', 'skills', 'demo-skill', 'SKILL.md'), 'utf8');
+    const raw = readFileSync(path.join(root, '.yuna', 'managed-skills', 'demo-skill', 'SKILL.md'), 'utf8');
     expect(raw).toContain('新正文');
     expect(rediscoverCalls).toBe(2);
   });
@@ -208,12 +208,13 @@ describe('runManageSkillAction 核心动作', () => {
       root,
     );
     expect(deleted).toContain('Deleted');
-    expect(existsSync(path.join(root, '.yuna', 'skills', 'demo-skill'))).toBe(false);
+    expect(existsSync(path.join(root, '.yuna', 'managed-skills', 'demo-skill'))).toBe(false);
     expect(rediscoverCalls).toBe(2);
     writeAuthoredSkill(root, 'demo-skill');
     const refused = await runManageSkillAction({ action: 'delete', name: 'demo-skill' }, root);
     expect(refused).toContain('error:');
-    expect(refused).toContain('拒绝删除');
+    expect(refused).toContain('手写技能');
+    // info 手写技能不受受管删除影响，原文件仍在手写目录
     expect(existsSync(path.join(root, '.yuna', 'skills', 'demo-skill', 'SKILL.md'))).toBe(true);
   });
 
@@ -251,7 +252,7 @@ describe('createManageSkillToolEntry 注册门控', () => {
       expect(entry?.name).toBe('manage_skill');
       const output = await entry?.execute(makeCreate());
       expect(output).toContain('Created');
-      expect(existsSync(path.join(root, '.yuna', 'skills', 'demo-skill', 'SKILL.md'))).toBe(true);
+      expect(existsSync(path.join(root, '.yuna', 'managed-skills', 'demo-skill', 'SKILL.md'))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

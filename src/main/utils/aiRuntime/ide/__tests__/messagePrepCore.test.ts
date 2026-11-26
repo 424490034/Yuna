@@ -1040,7 +1040,7 @@ describe('renderMagicKeywordNotice 提示渲染', () => {
 });
 
 describe('技能索引溢出补发（W3 overflowSkills）', () => {
-  it('主索引截断且启用 overflowSkills 时渲染补发块（尾部条目按相关性排序）', () => {
+  it('缺省不限制条目：103 条技能全量进索引，无省略且不产生补发块', () => {
     const manySkills = Array.from({ length: 103 }, (_, i) => ({
       slug: `s${String(i).padStart(3, '0')}`,
       content: 'x',
@@ -1053,15 +1053,10 @@ describe('技能索引溢出补发（W3 overflowSkills）', () => {
       rules: [],
       overflowSkills: { userText: '请帮我处理 s102 相关任务' },
     });
-    // info 主索引截断附省略提示
-    expect(prep.skillsIndexBlock).toContain('条技能省略');
-    // info 补发块包含全部被截断条目；相关性命中的 s102 排在首位
-    expect(prep.skillsOverflowBlock).toContain('其余可用技能');
-    expect(prep.skillsOverflowBlock).toContain('- s102: 第 102 个技能');
-    const entryIndex = (prep.skillsOverflowBlock ?? '').indexOf('- s102');
-    expect(entryIndex).toBeGreaterThan(-1);
-    expect((prep.skillsOverflowBlock ?? '').indexOf('- s101')).toBeGreaterThan(entryIndex);
-    expect((prep.skillsOverflowBlock ?? '').indexOf('read skill://<slug>')).toBeGreaterThan(0);
+    // info 缺省不限制条目：技能全量进索引，尾部不被丢弃，故无补发块
+    expect(prep.skillsIndexBlock).toContain('- s102');
+    expect(prep.skillsIndexBlock).not.toContain('条技能省略');
+    expect(prep.skillsOverflowBlock).toBeNull();
   });
 
   it('调用方提供覆盖清单时优先使用（skills 非空）', () => {
@@ -1083,7 +1078,7 @@ describe('技能索引溢出补发（W3 overflowSkills）', () => {
       content: 'x',
     }));
     const prep = prepareAgentUserTurn({ userText: '普通消息', commands: [], skills: manySkills, rules: [] });
-    expect(prep.skillsIndexBlock).toContain('条技能省略');
+    expect(prep.skillsIndexBlock).not.toContain('条技能省略');
     expect(prep.skillsOverflowBlock).toBeNull();
   });
 

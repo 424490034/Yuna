@@ -109,18 +109,25 @@ export function getSkillHintStore(workspaceRoot: string): SkillHintStore {
   return store;
 }
 
-/** 读路由提示开关（agent.skills.routingHints.enabled；缺省关闭零行为变化） */
+/**
+ * 读路由提示开关（agent.skills.routingHints.enabled）。
+ * 缺省开启：描述压缩是索引预算的主要节流手段（长描述压成 12 词路由提示），
+ * 关闭后长描述只能按字符硬截断、丢触发词；仅显式 false 时关闭。
+ * @param snapshot agent 域设置快照
+ * @returns 是否启用路由提示压缩
+ */
 export function isRoutingHintsEnabled(snapshot: unknown): boolean {
   if (!snapshot || typeof snapshot !== 'object') {
-    return false;
+    return true;
   }
   const skills = (snapshot as Record<string, unknown>).skills;
   if (!skills || typeof skills !== 'object') {
-    return false;
+    return true;
   }
   const routingHints = (skills as Record<string, unknown>).routingHints;
   if (!routingHints || typeof routingHints !== 'object') {
-    return false;
+    return true;
   }
-  return (routingHints as Record<string, unknown>).enabled === true;
+  // info 仅显式 false 关闭（未配置/非法值均视为启用）
+  return (routingHints as Record<string, unknown>).enabled !== false;
 }

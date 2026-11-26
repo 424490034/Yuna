@@ -10,10 +10,8 @@ import { truncateSkillDescription } from './skillDescriptionCore';
 import { buildHintKey } from './skillRoutingHintCore';
 import { SKILL_INDEX_POLICY, SkillsIndexOptions } from './skillIndexPolicy';
 
-// info 预算/条目上限自 skillIndexPolicy（口径唯一真源）re-export，
-// 保留原导出名以免破坏既有引用
-export const SKILLS_INDEX_BUDGET_BYTES = SKILL_INDEX_POLICY.budgetBytes;
-export const SKILLS_INDEX_MAX_ITEMS = SKILL_INDEX_POLICY.maxItems;
+// info 条目/字节上限缺省不限制（SKILL_INDEX_POLICY 的 Infinity 哨兵），
+// 仅在调用方显式传 maxItems/budgetBytes 时启用护栏；不再对外导出固定阈值常量
 export type { SkillsIndexOptions };
 
 /** 索引渲染明细：主索引块文本 + 被截断的尾部技能清单（W3 溢出补发数据源） */
@@ -27,8 +25,9 @@ export interface SkillsIndexRenderResult {
 /**
  * 技能索引块明细渲染：与 renderSkillsIndexBlock 同逻辑，额外回传被截断的尾部技能清单。
  * 省略计数 = omittedSkills.length（逐字节等价），供溢出补发免二次渲染直取。
+ * 缺省不限制条目与字节（技能清单是模型路由依据），仅显式传 maxItems/budgetBytes 时截断。
  * @param skills 技能清单（磁盘/插件/设置域合并结果）
- * @param options 索引预算/条数/描述上限（缺省走 SKILL_INDEX_POLICY 策略默认）
+ * @param options 索引条目/字节/描述上限（缺省走 SKILL_INDEX_POLICY 策略默认，即不限制）
  * @returns 索引块文本与被截断的尾部可见技能清单
  */
 export function renderSkillsIndexBlockDetailed(

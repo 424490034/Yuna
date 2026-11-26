@@ -7,29 +7,34 @@
  * 避免历史上「模块默认 4KB/100」与「调用点 3KB/80」双口径不一致导致过紧截断。
  * 测试可显式传参以验证覆盖行为，属合法用法。
  *
- * budgetBytes 取历史两口径（4KB 与 3KB）中较大者 4KB，消除 3KB 过紧截断。
+ * 预算口径：默认不限制——技能清单是模型路由依据，
+ * 按条数/字节截断会让尾部技能对模型不可见，正是历史「发现不到技能」的根因。
+ * 显式传 budgetBytes/maxItems 时仍按传值护栏（测试与极端场景可用）。
  */
+
+/** 不限制的哨兵值（字节预算与条目上限缺省值；比较时恒不触发截断） */
+export const SKILL_INDEX_UNLIMITED = Number.POSITIVE_INFINITY;
 
 /**
  * 技能索引策略对象：索引渲染与相关性排序的口径唯一真源。
  * 渲染消费 descriptionCap/budgetBytes/maxItems；
- * hintMaxWords/hintMaxChars 供 W2 描述压缩消费；
+ * hintMaxWords/hintMaxChars 供描述压缩消费；
  */
 export const SKILL_INDEX_POLICY = {
-  /** 单条描述字符上限 */
-  descriptionCap: 80,
-  /** 索引字节预算（取两口径中较大者，消除 3KB 过紧截断） */
-  budgetBytes: 4 * 1024,
-  /** 索引条目上限 */
-  maxItems: 100,
-  /** 长描述压缩词数上限（W2 消费） */
+  /** 单条描述字符上限（短描述原样保留，压缩结果同此上限） */
+  descriptionCap: 160,
+  /** 索引字节预算（缺省不限制；技能清单是路由依据，不得按字节静默丢弃尾部） */
+  budgetBytes: SKILL_INDEX_UNLIMITED,
+  /** 索引条目上限（缺省不限制；同上） */
+  maxItems: SKILL_INDEX_UNLIMITED,
+  /** 长描述压缩词数上限 */
   hintMaxWords: 12,
-  /** 长描述压缩字符上限（W2 消费） */
+  /** 长描述压缩字符上限 */
   hintMaxChars: 160,
 } as const;
 
 /**
- * 相关性打分权重对象（W3 溢出补发排序消费，本波次仅导出定义）。
+ * 相关性打分权重对象（溢出补发排序消费；默认不截断时仅在显式启用预算的场景生效）。
  * 得分 = 命中维度权重求和，分高者优先保留/补发。
  */
 export const RELEVANCE_WEIGHTS = {
@@ -46,15 +51,15 @@ export const RELEVANCE_WEIGHTS = {
 } as const;
 
 /**
- * 技能索引渲染选项（缺省走 SKILL_INDEX_POLICY 策略默认）；
+ * 技能索引渲染选项（缺省走 SKILL_INDEX_POLICY 策略默认，即不限制）；
  * 测试可显式传参验证覆盖行为。
  */
 export interface SkillsIndexOptions {
   /** 单条描述字符上限（缺省走策略默认） */
   descriptionCap?: number;
-  /** 索引字节预算（缺省走策略默认） */
+  /** 索引字节预算（缺省不限制；显式传值启用护栏） */
   budgetBytes?: number;
-  /** 条目上限（缺省走策略默认） */
+  /** 条目上限（缺省不限制；显式传值启用护栏） */
   maxItems?: number;
   /** 路由提示（key → 压缩 hint；命中条目以 hint 替代原描述，缺省全部用原描述零变化） */
   hints?: ReadonlyMap<string, string>;

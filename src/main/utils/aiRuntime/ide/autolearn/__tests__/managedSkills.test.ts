@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { listManagedSkillSlugs, resolveWorkspaceSkillsRoot, writeManagedSkill } from '../managedSkills';
+import { listManagedSkillSlugs, resolveManagedSkillsRoot, writeManagedSkill } from '../managedSkills';
 
 /** 构造受管技能草稿 */
 function makeDraft(slug: string) {
@@ -64,7 +64,7 @@ describe('受管技能写入符号链接边界', () => {
 
   beforeEach(async () => {
     workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-managed-'));
-    skillsRoot = resolveWorkspaceSkillsRoot(workspaceRoot);
+    skillsRoot = resolveManagedSkillsRoot(workspaceRoot);
     await fs.mkdir(path.dirname(skillsRoot), { recursive: true });
   });
 
