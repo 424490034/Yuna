@@ -66,6 +66,84 @@
       "targets": ["openclaw", "yuna"]
     },
     {
+      "slug": "docx",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "pdf",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "pptx",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "xlsx",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "yuna-code-mode-orchestrator",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "gp-agent-handoff",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "prd-authoring",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "research-guide",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "skill-creator",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "yuna-code-review",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "yuna-security-review",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "html-report",
+      "local": true,
+      "autoEnable": false,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "html-deck",
+      "local": true,
+      "autoEnable": false,
+      "targets": ["openclaw", "yuna"]
+    },
+    {
       "slug": "dynamic-ui",
       "local": true,
       "autoEnable": true,
