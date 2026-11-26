@@ -56,4 +56,6 @@ export interface SkillsIndexOptions {
   budgetBytes?: number;
   /** 条目上限（缺省走策略默认） */
   maxItems?: number;
+  /** 路由提示（key → 压缩 hint；命中条目以 hint 替代原描述，缺省全部用原描述零变化） */
+  hints?: ReadonlyMap<string, string>;
 }

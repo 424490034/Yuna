@@ -1365,6 +1365,9 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+// info 技能路由提示（RoutingHint）：缓存开关 + 后台压缩调度
+import { buildHintRequestsFromSkills, collectCachedHints } from './skillHintCompressor';
+import { isRoutingHintsEnabled } from './skillHintStore';
 import { assembleSystemPromptBlocks } from '../../prompt/systemPromptAssembly';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
@@ -6371,6 +6374,15 @@ async function buildTurnSystemAppend(
     // info 来源粒度启停与同名冲突：停用 provider 不占键，启用项按优先级首胜
     skills = assembleAgentSkills(skills, capabilityOverrides);
     prepMark('plugin-merge');
+    // info 技能路由提示：开关开启时批量查缓存（命中 Map 同步传入索引渲染），
+    // info 未命中条目后台 fire-and-forget 压缩（不 await、失败静默，渲染同步路径零模型等待）
+    let skillHints: ReadonlyMap<string, string> | undefined;
+    if (isRoutingHintsEnabled(readAgentSettingsSnapshot())) {
+      const hints = collectCachedHints(workspaceRoot, buildHintRequestsFromSkills(skills));
+      if (hints.size > 0) {
+        skillHints = hints;
+      }
+    }
     commands = filterByCapabilitySource(commands, capabilityOverrides);
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）；并行层已取回，此处仅做映射过滤
     const configuredRules = filterByCapabilitySource(
@@ -6414,6 +6426,8 @@ async function buildTurnSystemAppend(
       },
       // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
+      // info 技能路由提示（缓存命中 Map；未开启/未命中时不传，渲染输出字节不变）
+      ...(skillHints ? { skillHints } : {}),
     });
     // info 规则预算降级文案观测：降级条目已索引化注入（rulesIndexBlock），此处汇总留痕
     if (prep.ruleBudgetDegradations.length > 0) {

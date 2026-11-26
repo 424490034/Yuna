@@ -884,6 +884,8 @@ export function prepareAgentUserTurn(args: {
     /** 已占用伪名（继承记录等；缺省视为无） */
     takenAgents?: readonly string[];
   };
+  /** 技能路由提示（key → 压缩 hint；透传索引渲染，缺省全部用原描述零变化） */
+  skillHints?: ReadonlyMap<string, string>;
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
   // info 0.-1 记忆 developer 块渲染（摘要+教训共享预算；未提供输入时保持 null，输出零变化）
@@ -1103,8 +1105,12 @@ export function prepareAgentUserTurn(args: {
     skillPromptMessage,
     slashSystemBlock,
     // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
-    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化
-    skillsIndexBlock: renderSkillsIndexBlock(skills),
+    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化；
+    // info 路由提示可选透传（无 hints 时渲染输出字节不变）
+    skillsIndexBlock: renderSkillsIndexBlock(
+      skills,
+      args.skillHints ? { hints: args.skillHints } : {},
+    ),
     // info 技能索引根：始终收集全部技能目录（供模型按需读取 SKILL.md 全文）
     skillIndexRoots: collectPrepReadableRoots(skills.map((s) => s.skillDir)),
     rulesSystemBlock,

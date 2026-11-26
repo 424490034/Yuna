@@ -7,6 +7,7 @@
 import type { AgentPrepRule, AgentPrepSkill } from './agentMessagePrepCore';
 import { computeCompactTokenLimit } from '../../../../../shared/ai/ideContextWindow';
 import { truncateSkillDescription } from './skillDescriptionCore';
+import { buildHintKey } from './skillRoutingHintCore';
 import { SKILL_INDEX_POLICY, SkillsIndexOptions } from './skillIndexPolicy';
 
 // info 预算/条目上限自 skillIndexPolicy（口径唯一真源）re-export，
@@ -46,12 +47,17 @@ export function renderSkillsIndexBlock(
       omitted += 1;
       continue;
     }
-    // info description 折叠为单行（frontmatter 值可能含换行/制表符）
-    const desc = (skill.description ?? '').replace(/\s+/g, ' ').trim();
+    // info description 折叠为单行（frontmatter 值可能含换行/制表符）；
+    // 路由提示命中时以 hint 替代原描述（压缩结果已单行，仍走同一截断护栏兜底）；
+    // hint 键与缓存一致：buildHintKey(展示名, 原描述)，无 hints 时不计算键零开销
+    const hint = options.hints?.get(
+      buildHintKey(skill.name || skill.slug, skill.description ?? ''),
+    );
+    const rawDesc = (hint ?? skill.description ?? '').replace(/\s+/g, ' ').trim();
     const cappedDesc =
-      descriptionCap !== undefined && desc.length > descriptionCap
-        ? truncateSkillDescription(desc, descriptionCap)
-        : desc;
+      descriptionCap !== undefined && rawDesc.length > descriptionCap
+        ? truncateSkillDescription(rawDesc, descriptionCap)
+        : rawDesc;
     // info 读取入口统一 skill://（插件/工作区外技能模型无法 glob 定位，
     // skill:// 由协议 handler 按装配清单寻址，覆盖全部来源）
     const line = `- ${skill.slug}${cappedDesc ? `: ${cappedDesc}` : ''}`;
