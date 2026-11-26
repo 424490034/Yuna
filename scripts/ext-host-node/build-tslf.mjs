@@ -210,7 +210,9 @@ async function buildExtension() {
 	const srcDir = path.join(TSLF_SRC_DIR, 'src');
 	log(`转译 ${path.relative(ROOT, srcDir)}（多文件，依赖保留为 require）`);
 	const result = await esbuild.build({
-		entryPoints: [path.join(srcDir, '**/*.ts')],
+		// info 以扩展源码目录为工作目录，避免 node_modules 缓存经 junction 指向其他工作区时
+		// info 绝对入口相对工作目录落在根外，导致 outbase 失效并把产物写进 _.._ 深层目录
+		entryPoints: ['src/**/*.ts'],
 		bundle: false,
 		platform: 'node',
 		format: 'cjs',
@@ -222,9 +224,9 @@ async function buildExtension() {
 		// info Node 的 CommonJS 解析规则自动补扩展名
 		supported: { 'dynamic-import': false },
 		// info 官方清单 `main: "./out/extension"`，产物必须落在扩展目录的 out/ 下
-		outbase: srcDir,
+		outbase: 'src',
 		outdir: path.join(EXT_OUT_DIR, 'out'),
-		absWorkingDir: ROOT,
+		absWorkingDir: TSLF_SRC_DIR,
 		logLevel: 'warning',
 		metafile: true,
 	});
