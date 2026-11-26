@@ -49,7 +49,7 @@ const RECONNECT_MAX_MS = 15_000;
 
 /** SSE 端点绝对地址 */
 function buildEventsUrl(): string {
-	return `http://localhost:${getServePort()}/api/ide/collab/events`;
+	return `http://127.0.0.1:${getServePort()}/api/ide/collab/events`;
 }
 
 /** 解析 SSE 事件块 */

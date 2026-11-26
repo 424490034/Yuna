@@ -77,6 +77,19 @@ export interface YunaShellAPI {
   subscribeWorkspaceRefsChanged?(callback: () => void): () => void;
   /** 用量统计版本变更推送（用量数据写入后版本递增；用量面板据此重取） */
   subscribeUsageStatsChanged?(callback: (payload: { version?: number }) => void): () => void;
+  /** 会话变更推送（删除/新建/重命名/置顶/模型覆盖写后广播；侧栏分组与其它窗口据此刷新列表） */
+  subscribeThreadsChanged?(
+    callback: (payload: {
+      /** 变更原因 */
+      reason?: 'created' | 'renamed' | 'deleted' | 'pinned' | 'model';
+      /** 受影响线程 id */
+      threadId?: string;
+      /** 归属工作区身份键（缺省表示不限定） */
+      workspaceRoot?: string | null;
+      /** 发起窗口 id（同源广播可忽略，发起窗口已有本地刷新链） */
+      sourceWinId?: string;
+    }) => void,
+  ): () => void;
   /** 工作区大文件导入进度推送（分片复制/校验阶段） */
   subscribeWorkspaceTransferProgress?(
     callback: (payload: {

@@ -36,7 +36,7 @@ function errorTextOf(error: unknown): string {
 /** 构造扩展内文件的 HTTP 地址（logo 等静态资源直接经按需读取端点取字节） */
 function extensionAssetUrl(extensionId: string, relative: string): string {
 	const params = new URLSearchParams({ id: extensionId, path: relative });
-	return `http://localhost:${getServePort()}/api/ide/extensions/file?${params.toString()}`;
+	return `http://127.0.0.1:${getServePort()}/api/ide/extensions/file?${params.toString()}`;
 }
 
 /** 单条配置项的当前值（已保存值优先，其次声明默认值，最后按控件种类给空值） */

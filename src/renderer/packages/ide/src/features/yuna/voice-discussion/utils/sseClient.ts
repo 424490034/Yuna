@@ -26,7 +26,7 @@ const RETRY_CAP_MS = 15000;
 
 /** SSE 事件流地址（页面由 vite dev / file:// 加载，需绝对路径；带 sessionId 时首帧回真实快照） */
 function buildEventsUrl(sessionId: string): string {
-  const base = `http://localhost:${getServePort()}/api${NodeIPCServerUrl.AiDiscussionEvents}`;
+  const base = `http://127.0.0.1:${getServePort()}/api${NodeIPCServerUrl.AiDiscussionEvents}`;
   return sessionId ? `${base}?sessionId=${encodeURIComponent(sessionId)}` : base;
 }
 

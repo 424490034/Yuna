@@ -81,7 +81,7 @@ async function callWorkspaceRpc<T extends Record<string, unknown>>(body: Record<
 /** 构造工作区文件的 nodeServer 端点地址（GET；mode=read 回字节，mode=stat 回元信息） */
 export function buildWorkspaceFileUrl(absPath: string, mode: 'read' | 'stat' = 'read'): string {
 	const params = new URLSearchParams({ path: absPath, yunaWinId: readYunaWinId(), mode });
-	return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeWorkspaceFile}?${params.toString()}`;
+	return `http://127.0.0.1:${getServePort()}/api${NodeIPCServerUrl.IdeWorkspaceFile}?${params.toString()}`;
 }
 
 /** 读取工作区文件元信息（越界/不存在返回 exists:false，由 provider 原样上抛） */
@@ -129,7 +129,7 @@ async function readFileContent(
  */
 export function buildExtensionFileUrl(id: string, relative: string): string {
 	const params = new URLSearchParams({ id, path: relative });
-	return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeExtensionFile}?${params.toString()}`;
+	return `http://127.0.0.1:${getServePort()}/api${NodeIPCServerUrl.IdeExtensionFile}?${params.toString()}`;
 }
 
 /** 构造生产依赖实现 */

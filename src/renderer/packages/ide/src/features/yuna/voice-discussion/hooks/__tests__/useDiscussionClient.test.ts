@@ -209,7 +209,7 @@ describe('useDiscussionClient', () => {
     const { result } = renderHook(() => useDiscussionClient());
     await startSession(result);
     expect(FakeEventSource.instances[0].url).toBe(
-      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-1',
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-1',
     );
   });
 
@@ -220,7 +220,7 @@ describe('useDiscussionClient', () => {
       expect(resumed).toBe(true);
     });
     expect(FakeEventSource.instances[0].url).toBe(
-      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-1',
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-1',
     );
   });
 
@@ -235,7 +235,7 @@ describe('useDiscussionClient', () => {
     });
     expect(sessionFetch).toHaveBeenCalledWith({ data: { action: 'resume', sessionId: 'sess-9', yunaWinId: '' } });
     expect(FakeEventSource.instances[0].url).toBe(
-      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-9',
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-9',
     );
   });
 

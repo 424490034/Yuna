@@ -73,7 +73,7 @@ export class WebSocketIo {
   p2p?: (data: unknown) => void;
 
   constructor({
-    src = `http://localhost:${host}`,
+    src = `http://127.0.0.1:${host}`,
     options = {},
     onError,
     onSuccess,

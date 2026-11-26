@@ -91,7 +91,7 @@ describe('createDiscussionSseClient', () => {
     client.connect();
     const es = FakeEventSource.instances[0];
     expect(es).toBeDefined();
-    expect(es.url).toBe('http://localhost:14520/api/ai/discussion/events');
+    expect(es.url).toBe('http://127.0.0.1:14520/api/ai/discussion/events');
     es.open();
     expect(onStatus).toHaveBeenCalledWith(true);
     expect(client.isConnected()).toBe(true);
@@ -116,7 +116,7 @@ describe('createDiscussionSseClient', () => {
     const { client } = makeClient();
     client.connect('sess-9');
     expect(FakeEventSource.instances[0].url).toBe(
-      'http://localhost:14520/api/ai/discussion/events?sessionId=sess-9',
+      'http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-9',
     );
   });
 
@@ -127,7 +127,7 @@ describe('createDiscussionSseClient', () => {
     es.open();
     es.error();
     const next = reconnectAfterError(es, 1000, 1000);
-    expect(next.url).toBe('http://localhost:14520/api/ai/discussion/events?sessionId=sess-7');
+    expect(next.url).toBe('http://127.0.0.1:14520/api/ai/discussion/events?sessionId=sess-7');
   });
 
   it('onerror → 关闭当前连接并 1s 后重建', () => {

@@ -42,7 +42,7 @@ describe('usePcmVoiceStream', () => {
   it('订阅本地 PCM 流并转发帧，卸载时关闭连接', () => {
     const { unmount } = renderHook(() => usePcmVoiceStream());
     expect(FakeEventSource.instances).toHaveLength(1);
-    expect(FakeEventSource.instances[0].url).toBe('http://localhost:1234/api/ide/voice/pcm-stream');
+    expect(FakeEventSource.instances[0].url).toBe('http://127.0.0.1:1234/api/ide/voice/pcm-stream');
 
     FakeEventSource.instances[0].onmessage?.({ data: JSON.stringify({ type: 'stop' }) });
     expect(player.handle).toHaveBeenCalledWith({ type: 'stop' });

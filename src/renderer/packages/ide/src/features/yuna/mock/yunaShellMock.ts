@@ -3039,6 +3039,25 @@ export const createYunaShellMock = () => ({
     subscribePlatformChannel('yuna-shell:usageStatsChanged', (payload) =>
       callback((payload ?? {}) as { version?: number }),
     ),
+  // info 主进程会话变更广播（删除/新建/重命名/置顶写后通知；侧栏分组与其它窗口据此刷新）
+  subscribeThreadsChanged: (
+    callback: (payload: {
+      reason?: 'created' | 'renamed' | 'deleted' | 'pinned' | 'model';
+      threadId?: string;
+      workspaceRoot?: string | null;
+      sourceWinId?: string;
+    }) => void,
+  ) =>
+    subscribePlatformChannel('yuna-shell:threadsChanged', (payload) =>
+      callback(
+        (payload ?? {}) as {
+          reason?: 'created' | 'renamed' | 'deleted' | 'pinned' | 'model';
+          threadId?: string;
+          workspaceRoot?: string | null;
+          sourceWinId?: string;
+        },
+      ),
+    ),
   // info 主进程 LSP 诊断推送（语言服务器 publishDiagnostics 实时落 markers 消费方）
   subscribeLspDiagnostics: (
     callback: (payload: {
