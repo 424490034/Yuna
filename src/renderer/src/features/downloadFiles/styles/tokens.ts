@@ -243,14 +243,6 @@ export const DownloaderGlobalStyle = createGlobalStyle`
     font-family: inherit;
   }
 
-  .download-center-root .dl-drag-region {
-    -webkit-app-region: drag;
-  }
-
-  .download-center-root .dl-no-drag {
-    -webkit-app-region: no-drag;
-  }
-
   .dl-dropdown .ant-dropdown-menu {
     padding: 4px;
     border-radius: 8px;
