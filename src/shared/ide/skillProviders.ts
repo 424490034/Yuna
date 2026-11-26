@@ -20,6 +20,7 @@ export const SKILL_PROVIDER_IDS = [
 	'cursor',
 	'opencode',
 	'plugin',
+	'openclaw',
 	'builtin',
 ] as const;
 
@@ -36,6 +37,7 @@ export const SKILL_PROVIDER_CAPABILITY_SOURCE: Readonly<
 	cursor: 'legacy',
 	opencode: 'legacy',
 	plugin: 'plugin',
+	openclaw: 'plugin',
 	builtin: 'legacy',
 });
 
@@ -48,6 +50,7 @@ export const SKILL_PROVIDER_PRIORITY: Readonly<Record<SkillProviderId, number>> 
 		cursor: 30,
 		opencode: 40,
 		plugin: 50,
+		openclaw: 55,
 		builtin: 60,
 	});
 

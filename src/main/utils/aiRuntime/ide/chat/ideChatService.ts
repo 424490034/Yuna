@@ -281,7 +281,13 @@ import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig, McpTool } from '../../mcp/types';
 import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 // info 项目已安装技能装载器（~/.openclaw/skills + 内置；skill:// 数据源补位）
-import { loadEnabledInstalledSkills } from '../../prompt/installedSkills';
+import {
+  loadEnabledInstalledSkills,
+  loadInstalledSkills,
+} from '../../prompt/installedSkills';
+import { loadSkills, type SkillSourceDir } from '../../prompt/skills';
+import type { Skill } from '../../prompt/skillTypes';
+import { getOpenClawResolvedDir } from '../../../openclaw/utils/paths';
 import type { OpenClawSkill } from '../../core/types';
 import {
   MAX_MCP_RESULT_SUMMARY_LENGTH,
@@ -853,7 +859,7 @@ import type { AskSubmission } from '../../../../../shared/ide/askForm/types';
 import { resolveAskFormMedia } from './askFormMedia';
 import { readAskSettings } from './askSettings';
 import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
-import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
+import { isSkillProviderId, type SkillProviderId } from '../../../../../shared/ide/skillProviders';
 import {
   readCapabilitySourceOverridesFromSettings,
   readSkillProviderOverridesFromSettings,
@@ -1352,7 +1358,6 @@ import {
   matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   normalizeUserSkillsRaw,
-  parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
   collectDirContextEntries,
@@ -1411,12 +1416,10 @@ import {
   recordSkillUsage,
   recordSkillSuccessRate,
 } from './skillSelfImproveCore';
-import { listAllDiskSkillsCompat } from './diskSkillsCompatCore';
 import {
   assembleSkillsByProvider,
   summarizeSkillProviderAssembly,
 } from './skillProviderAssemblyCore';
-import { listContainedSkillDirs, resolveContainedSkillFile } from './skillDirScanCore';
 import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
@@ -5118,55 +5121,54 @@ const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 /** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
 const USER_SKILLS_DIR = '.yuna/skills';
 
-/** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败/文件逃逸根外均跳过） */
-async function scanSkillsFromRoot(
-  skillsRoot: string,
-  provider: SkillProviderId,
-): Promise<AgentPrepSkill[]> {
-  const out: AgentPrepSkill[] = [];
-  const dirs = await listContainedSkillDirs(skillsRoot);
-  for (const { name: slug, dir: skillDir } of dirs) {
-    const resolved = await resolveContainedSkillFile(skillsRoot, skillDir);
-    if (!resolved.filePath) {
-      continue;
-    }
-    try {
-      const content = await fs.readFile(resolved.filePath, 'utf-8');
-      const meta = parseFrontmatterMeta(content);
-      out.push({
-        slug,
-        content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
-        // info 目录与 frontmatter 元数据（renderSkillContent 头部与宏替换数据源）
-        skillDir,
-        provider,
-        ...(meta.name ? { name: meta.name } : {}),
-        ...(meta.description ? { description: meta.description } : {}),
-        // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
-        ...(meta.hide === true ? { hide: true } : {}),
-        // info frontmatter inline_body：触发时全文注入正文（质量契约型技能）
-        ...(meta.inlineBody === true ? { inlineBody: true } : {}),
-      });
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
+/** provider → agent 能力源归一表（.yuna 双级独立整源；生态目录归 legacy；openclaw/plugin 归 plugin） */
+const AGENT_SKILL_SOURCE_BY_PROVIDER: Record<SkillProviderId, AgentPrepSkill['source']> = {
+  workspace: 'workspace',
+  user: 'user',
+  claude: 'legacy',
+  cursor: 'legacy',
+  opencode: 'legacy',
+  plugin: 'plugin',
+  openclaw: 'plugin',
+  builtin: 'legacy',
+};
 
-/** 兼容生态目录名 → 技能 provider（未登记目录按 claude 兜底） */
-function resolveCompatSkillProvider(sourceDir: string): SkillProviderId {
-  if (sourceDir === '.cursor') {
-    return 'cursor';
+/**
+ * Skill 规范形状 → agent 轮次技能条目（loadSkills 不携带正文，正文按 filePath 回读截断；
+ * provider 未登记按 claude 兜底；文件读取失败跳过该条目）。
+ */
+async function toAgentPrepSkill(
+  skill: Skill,
+): Promise<AgentPrepSkill | undefined> {
+  const rawProvider = skill._source?.provider;
+  const provider: SkillProviderId = isSkillProviderId(rawProvider) ? rawProvider : 'claude';
+  let content: string;
+  try {
+    content = stripFrontmatter(await fs.readFile(skill.filePath, 'utf-8')).slice(
+      0,
+      SKILL_BODY_MAX_CHARS,
+    );
+  } catch {
+    return undefined;
   }
-  if (sourceDir === '.opencode') {
-    return 'opencode';
-  }
-  return 'claude';
+  return {
+    slug: path.basename(skill.baseDir),
+    content,
+    // info 展示名/描述/可见性标记透传发现层结果（name 为碰撞命名空间化后的最终名）
+    ...(skill.name ? { name: skill.name } : {}),
+    ...(skill.description ? { description: skill.description } : {}),
+    skillDir: skill.baseDir,
+    ...(skill.hide ? { hide: true } : {}),
+    ...(skill.inlineBody ? { inlineBody: true } : {}),
+    source: AGENT_SKILL_SOURCE_BY_PROVIDER[provider],
+    provider,
+  };
 }
 
 /**
- * 扫描工作区 + 用户级磁盘技能候选（不做跨 provider 去重）。
- * 同名冲突与来源启停统一交给 provider 装配层裁决，停用来源不得提前占键。
+ * 扫描工作区 + 用户级磁盘技能候选（统一走 loadSkills 发现层）：
+ * 多源发现 → 入场碰撞（identical 合并 / 命名空间化）→ provider 装配层二道门。
+ * openclaw 启停收口到 installed 偏好链；auto-learn 托管产物降级为兜底 provider。
  */
 async function loadWorkspaceDiskSkills(
   root: string,
@@ -5176,34 +5178,53 @@ async function loadWorkspaceDiskSkills(
   // info 旧版 .yuna/skills/auto/<slug> 存量惰性迁移到单层（幂等，失败静默）
   await migrateLegacyAutoSkillDirs(projectSkillsRoot);
   await migrateLegacyAutoSkillDirs(userSkillsRoot);
-  const [projectSkills, userSkills] = await Promise.all([
-    scanSkillsFromRoot(projectSkillsRoot, 'workspace'),
-    scanSkillsFromRoot(userSkillsRoot, 'user'),
-  ]);
-  // info 项目级 / 用户级候选全量保留，同名由装配层按 provider 优先级裁决
-  const merged: AgentPrepSkill[] = [
-    ...projectSkills.map((skill) => ({ ...skill, source: 'workspace' as const })),
-    ...userSkills.map((skill) => ({ ...skill, source: 'user' as const })),
+  const home = os.homedir();
+  // info 来源表（顺序即入场序；openclaw 用户目录先于内置目录入场，同名恒胜）
+  const sources: SkillSourceDir[] = [
+    { dir: projectSkillsRoot, provider: 'workspace', level: 'project' },
+    { dir: userSkillsRoot, provider: 'user', level: 'user' },
+    { dir: path.join(root, '.claude', 'skills'), provider: 'claude', level: 'project' },
+    { dir: path.join(home, '.claude', 'skills'), provider: 'claude', level: 'user' },
+    { dir: path.join(root, '.cursor', 'skills'), provider: 'cursor', level: 'project' },
+    { dir: path.join(home, '.cursor', 'skills'), provider: 'cursor', level: 'user' },
+    { dir: path.join(root, '.opencode', 'skill'), provider: 'opencode', level: 'project' },
+    { dir: path.join(root, '.opencode', 'skills'), provider: 'opencode', level: 'project' },
+    { dir: path.join(home, '.opencode', 'skill'), provider: 'opencode', level: 'user' },
+    { dir: path.join(home, '.opencode', 'skills'), provider: 'opencode', level: 'user' },
+    { dir: path.join(home, '.openclaw', 'skills'), provider: 'openclaw', level: 'user' },
+    { dir: path.join(getOpenClawResolvedDir(), 'skills'), provider: 'openclaw', level: 'project' },
   ];
-  // info .claude/.cursor/.opencode 生态技能只读兼容注入（跨来源同名由装配层裁决）
+  const loaded = await loadSkills({
+    sources,
+    // info 发现层沿用现网兼容生态默认装载面，启停统一交 provider 装配二道门
+    enableClaudeUser: true,
+    userSourceOptIns: { user: true, cursor: true, opencode: true },
+  });
+  const prepSkills = (
+    await Promise.all(loaded.skills.map((skill) => toAgentPrepSkill(skill)))
+  ).filter((skill): skill is AgentPrepSkill => skill !== undefined);
+  // info openclaw 启停收口：installed 偏好链 disabled 的 slug 一律过滤（含继承关闭的内置技能；装载失败降级不过滤）
+  let blockedSlugs: Set<string> | undefined;
   try {
-    const [projectCompat, userCompat] = await Promise.all([
-      listAllDiskSkillsCompat(root, 'project'),
-      listAllDiskSkillsCompat(os.homedir(), 'user'),
-    ]);
-    for (const compat of [...projectCompat, ...userCompat]) {
-      merged.push({
-        slug: compat.slug,
-        content: stripFrontmatter(compat.content).slice(
-          0,
-          SKILL_BODY_MAX_CHARS,
-        ),
-        source: 'legacy',
-        provider: resolveCompatSkillProvider(compat.sourceDir),
-      });
-    }
+    const installed = await loadInstalledSkills();
+    blockedSlugs = new Set(
+      installed.filter((skill) => !skill.enabled).map((skill) => skill.slug.toLowerCase()),
+    );
   } catch {
-    /* 兼容扫描失败静默，不影响 .yuna 技能注入 */
+    blockedSlugs = undefined;
+  }
+  const merged = prepSkills.filter(
+    (skill) =>
+      skill.provider !== 'openclaw' ||
+      blockedSlugs === undefined ||
+      !blockedSlugs.has(skill.slug.toLowerCase()),
+  );
+  // info auto-learn 托管产物不登记 provider：装配层按兜底优先级入场，同名手写 workspace 技能恒胜
+  for (const skill of merged) {
+    if (skill.provider === 'workspace' && skill.slug.startsWith('auto-learn-')) {
+      skill.provider = undefined;
+      skill.source = 'legacy';
+    }
   }
   return merged;
 }
