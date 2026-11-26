@@ -504,7 +504,7 @@ import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import { setProcessSkills, syncProcessSkills as syncProcessSkillsBase, syncProcessRules } from './ideXdevRuntimeCore';
 // info rule:// 进程级注册读写（完整元数据补写：description 参与补全候选）+ 技能进程级数据源读取
 import { getProcessRules } from './ideRuleUrlCore';
-import { getProcessSkills } from './ideSkillUrlCore';
+import { getProcessSkills, setSkillReadUsageHook } from './ideSkillUrlCore';
 // info type-only 引用（编译期擦除）：rule:// 元数据 + history:// 快照访问器
 import type { UrlRuleMeta, UrlToolTier } from './ideUrlRouterTypes';
 import { scopeHistoryProviderToThread } from './ideHistoryUrlCore';
@@ -1356,7 +1356,6 @@ import {
 import { recordTitleUsageOnce } from './titleUsageCore';
 import {
   detectMagicKeywords,
-  matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   normalizeUserSkillsRaw,
   parseRuleFrontmatter,
@@ -1371,6 +1370,11 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+// info 会话内技能正文注入去重（W4：同版本全文只注入一次，其余轮回执）
+import {
+  checkSkillBodyInjection,
+  forgetThreadSkillBodyInjections,
+} from './skillDedupCore';
 // info 技能路由提示（RoutingHint）：缓存开关 + 后台压缩调度
 import { buildHintRequestsFromSkills, collectCachedHints } from './skillHintCompressor';
 import { isRoutingHintsEnabled } from './skillHintStore';
@@ -6469,19 +6473,55 @@ async function buildTurnSystemAppend(
         `rulesIndex=${prep.rulesIndexBlock?.length ?? 0}`,
     );
     prepMark('prepare-core');
+    // info 受限模式同步（W4）：plan 等索引门禁模式剥离读类工具，技能触发指引
+    // info （read skill://）会误导模型调用不存在的工具——prep 层无 mode 感知，
+    // info 此处丢弃本轮技能触发注入（skillSystemBlock/skillPromptMessage），
+    // info 索引快照与 ./slug 判定保持原样（置空 skills 会污染索引冻结快照，不采用）
+    if (isRestrictedModeForSkillsIndex(mode)) {
+      prep.skillSystemBlock = null;
+      prep.skillPromptMessage = null;
+    }
     // info 技能会话公告与索引前缀冻结：描述变化只发增量公告，不重写 system 技能索引
     const skillPresentation = stabilizeThreadSkillPresentation({
       ...(threadId ? { threadId } : {}),
       skills,
       skillsIndexBlock: prep.skillsIndexBlock,
     });
-    // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
-    const skillHitForStats = matchSkillPrefix(userText, skills);
-    if (skillHitForStats) {
+    // info 显式技能触发使用统计（W4：/skill: 与 ./slug 两类来源统一，prep 解析唯一事实源）：
+    // info fire-and-forget 更新 uses_count/last_used（失败静默；仅 workspace 根技能落盘，
+    // info user 级/兼容源技能 slug 在 .yuna/skills 下无对应文件，recordSkillUsage 静默跳过）
+    if (prep.skillHitInfo) {
       void recordSkillUsage(
         path.join(workspaceRoot, '.yuna', 'skills'),
-        skillHitForStats.skill.slug,
+        prep.skillHitInfo.slug,
       );
+    }
+    // info 会话正文去重（W4）：inline_body 全文注入路径，同线程同版本（filePath+mtimeMs+size）
+    // info 已注入过时本轮 skillSystemBlock/skillPromptMessage 替换为短回执，
+    // info 防长正文随轮重复计费；stat 失败/无线程归属不判重原样注入
+    if (prep.skillPromptMessage && threadId && prep.skillHitInfo?.filePath) {
+      try {
+        // info 注入轮序：以会话分支条目数为单调基准（+1 为本轮），仅作回执展示语义
+        const turnOrdinal = (getCachedSessionEntries(threadId)?.length ?? 0) + 1;
+        const stat = await fs.stat(prep.skillHitInfo.filePath);
+        const dedup = checkSkillBodyInjection(
+          threadId,
+          prep.skillHitInfo.filePath,
+          { mtimeMs: stat.mtimeMs, size: stat.size },
+          turnOrdinal,
+        );
+        if (dedup.duplicate) {
+          // info 短回执：保留技能名/目录与 skill:// 资源指引语，正文不再重复
+          prep.skillSystemBlock = [
+            `#### Skill: ${prep.skillHitInfo.name}`,
+            `技能正文本会话已注入（第 ${dedup.injectedTurn} 轮），不再重复；技能目录内资源经 skill://<name>/<path> 读取。`,
+            `技能目录：${prep.skillHitInfo.baseDir ?? '（未知）'}`,
+          ].join('\n\n');
+          prep.skillPromptMessage = `技能 ${prep.skillHitInfo.name} 正文本会话已注入（第 ${dedup.injectedTurn} 轮），不再重复。技能目录：${prep.skillHitInfo.baseDir ?? '（未知）'}`;
+        }
+      } catch {
+        // info SKILL.md stat 失败（文件缺失等）：不判重，正文原样注入
+      }
     }
     // info skill:// 与 rule:// 数据源同步：装配清单并入项目已安装技能补位后编译为 URL 元数据
     // （read skill://<name> / read rule://<name> 的上下文缺省兜底源）
@@ -6489,6 +6529,15 @@ async function buildTurnSystemAppend(
     prepMark('sync-skills');
     // info 技能重发现缝：skill:// 读取发现清单漂移时重跑收集 + 刷新进程快照并返回新鲜清单
     setSkillRediscoveryHook(async () => syncProcessSkills(await recollectAssemblySkills(workspaceRoot)));
+    // info skill:// 正文读取使用统计（W4/A10）：自主读取 SKILL.md 成功时记一次使用（fire-and-forget）。
+    // info slug 按技能目录基名取（workspace 技能目录 = .yuna/skills/<slug>）；user 级/插件源技能
+    // info 在 workspace 根下无对应文件，recordSkillUsage 静默跳过——统计仅覆盖 workspace 技能，本期可接受
+    setSkillReadUsageHook((skill) => {
+      void recordSkillUsage(
+        path.join(workspaceRoot, '.yuna', 'skills'),
+        path.basename(path.dirname(skill.filePath)),
+      );
+    });
     // info 技能重发现能力注入：重指清单回写装配（回写后仍带命名空间名）、
     // info 重发现前清理插件运行时与继承技能缓存（陈旧目录不得被缓存顶回）、全量发现兜底
     setSkillRediscoveryCapabilities({
@@ -6610,10 +6659,8 @@ async function buildTurnSystemAppend(
       rulesSystemBlock: prep.rulesSystemBlock,
       configuredRuleBlocks: prep.configuredRuleBlocks,
       skillsIndexBlock: skillPresentation.skillsIndexBlock,
-      // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
-      ...(skillHitForStats
-        ? { usedSkillSlug: skillHitForStats.skill.slug }
-        : {}),
+      // info 显式技能触发（/skill: 与 ./slug）的技能 slug（轮次完成回写成功率数据源）
+      ...(prep.skillHitInfo ? { usedSkillSlug: prep.skillHitInfo.slug } : {}),
       // info 本轮可读资源根（skill/command 目录 + 技能索引轮全部技能目录；工具层只读白名单数据源）
       readableRoots: [...prep.readableRoots, ...prep.skillIndexRoots],
       // info 本轮新增模型授权（调用方落 model_mention 会话条目数据源）
@@ -19959,6 +20006,8 @@ export function onIdeThreadEnded(threadId: string): void {
   WorkPoolRegistry.global().releaseOwner(threadId);
   setOutReplyInjector(threadId, undefined);
   sessionTopToolNames.delete(threadId);
+  // info 会话内技能正文注入去重状态随线程删除回收（W4；防进程级注册表累积）
+  forgetThreadSkillBodyInjections(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
   forgetThreadCompactionProgress(threadId);
   // info 回收无工作区会话的内存产物（编号与条目一并失效）
