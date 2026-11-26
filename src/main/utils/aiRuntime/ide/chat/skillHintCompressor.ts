@@ -23,6 +23,12 @@ const HINT_COMPRESS_CONCURRENCY = 4;
 /** 单次压缩超时（后台任务不阻塞主流程，超时即放弃） */
 const HINT_COMPRESS_TIMEOUT_MS = 30_000;
 
+/**
+ * 单次压缩输出预算：推理型模型会先产出思考内容再给正文，
+ * 预算过小（如 256）会被思考吃满导致正文为空、压缩整体失效，故放宽到 1024。
+ */
+const HINT_COMPRESS_MAX_OUTPUT_TOKENS = 1024;
+
 /** 压缩模型配置（含命中条目 id 作失败记忆的 model 标识） */
 export interface HintModelSelection {
   /** 模型条目 id（失败答案按此维度记忆） */
@@ -115,7 +121,7 @@ async function compressOne(
       const res = await generateText({
         model: createLanguageModel(model.config),
         prompt: buildCompressPrompt(request.name, request.description),
-        maxOutputTokens: 256,
+        maxOutputTokens: HINT_COMPRESS_MAX_OUTPUT_TOKENS,
         temperature: 0,
         abortSignal: AbortSignal.timeout(HINT_COMPRESS_TIMEOUT_MS),
       });
