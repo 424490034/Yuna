@@ -7,6 +7,7 @@ import { fireEvent, render } from '@testing-library/react';
 import type { KeyboardEvent } from 'react';
 import { I18nProvider } from '../../../i18n/I18nContext';
 import { ChatComposer } from '../ChatComposer';
+import { composerSegmentsActions } from '../../../utils/composerStore';
 import type { ComposerSegment } from '../../../utils/composerSegments';
 
 /** 采纳后应回读到宿主的主输入命令片段 */
@@ -32,9 +33,7 @@ jest.mock('../../../utils/composerRichDom', () => ({
 function makeProps(overrides: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
 	return {
 		slot: 'bottom' as const,
-		segments: [] as ComposerSegment[],
-		setSegments: jest.fn(),
-		canSend: true,
+		canSendReady: true,
 		showGitBranchRow: false,
 		composerRichBottomRef: { current: document.createElement('div') },
 		composerRichHeroRef: { current: null },
@@ -89,16 +88,17 @@ describe('ChatComposer slash 采纳', () => {
 		// 采纳键（Enter）触发 slash 菜单消费
 		fireEvent.keyDown(container.querySelector('[data-role="rich-input-stub"]')!, { key: 'Enter' });
 		// 宿主收到的是命令片段而非旧查询文本
-		expect(props.setSegments).toHaveBeenLastCalledWith(
+		expect(composerSegmentsActions.getMain()).toEqual(
 			expect.arrayContaining([expect.objectContaining({ kind: 'command', command: 'compact' })]),
 		);
 		// 采纳不应直接发送
 		expect(props.onSend).not.toHaveBeenCalled();
 
 		// 宿主同步片段后发送键可用并能发送
+		composerSegmentsActions.setMain(adoptedSegments);
 		rerender(
 			<I18nProvider>
-				<ChatComposer {...props} segments={adoptedSegments} />
+				<ChatComposer {...props} />
 			</I18nProvider>,
 		);
 		const sendBtn = container.querySelector<HTMLButtonElement>('[data-role="composer-send-btn"]');

@@ -17,6 +17,9 @@ jest.mock('../CliManager', () => ({
 jest.mock('../cliProcess', () => ({
   runCliProcess: jest.fn(),
 }))
+jest.mock('../cliEnv', () => ({
+  buildFileeCliEnv: jest.fn(() => ({ HTTP_PROXY: 'http://test-proxy:8080' })),
+}))
 jest.mock('node:child_process', () => ({
   spawn: jest.fn(),
 }))
@@ -132,6 +135,19 @@ describe('parseEngineStreamLine', () => {
     expect(parseEngineStreamLine('Downloading...')).toBeNull()
     expect(parseEngineStreamLine('')).toBeNull()
   })
+
+  it('解析失败与取消终态', () => {
+    expect(
+      parseEngineStreamLine(
+        '{"id":"pandoc","state":"failed","error":"checksum mismatch"}',
+      ),
+    ).toEqual({ type: 'failed', message: 'checksum mismatch' })
+    expect(
+      parseEngineStreamLine(
+        '{"id":"pandoc","state":"cancelled","reason":"用户取消"}',
+      ),
+    ).toEqual({ type: 'cancelled', message: '用户取消' })
+  })
 })
 
 describe('getFileeEnginesSnapshot', () => {
@@ -140,15 +156,41 @@ describe('getFileeEnginesSnapshot', () => {
     await expect(getFileeEnginesSnapshot()).rejects.toThrow('未安装')
   })
 
-  it('返回引擎清单', async () => {
+  it('返回引擎清单并隐藏未安装的 ffmpeg（已迁至本地模型）', async () => {
     mockedResolveCli.mockReturnValue('/fake/cli')
     mockedRunCli.mockResolvedValue(
-      cliResult(JSON.stringify({ platform: 'win-x64', engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+      cliResult(
+        JSON.stringify({
+          platform: 'win-x64',
+          engines: [
+            { id: 'pandoc', status: 'notinstalled' },
+            { id: 'ffmpeg', status: 'notinstalled' },
+          ],
+        }),
+      ),
     )
     const snapshot = await getFileeEnginesSnapshot()
     expect(snapshot.platform).toBe('win-x64')
     expect(snapshot.engines).toHaveLength(1)
+    expect(snapshot.engines[0]?.id).toBe('pandoc')
     expect(snapshot.installing).toBeNull()
+  })
+
+  it('ffmpeg 由外部提供（owncopy）时保留展示', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    mockedRunCli.mockResolvedValue(
+      cliResult(
+        JSON.stringify({
+          platform: 'win-x64',
+          engines: [
+            { id: 'pandoc', status: 'notinstalled' },
+            { id: 'ffmpeg', status: 'owncopy', fromSystem: true },
+          ],
+        }),
+      ),
+    )
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.engines.map((engine) => engine.id)).toEqual(['pandoc', 'ffmpeg'])
   })
 
   it('解析失败时抛错', async () => {
@@ -164,6 +206,11 @@ describe('startFileeEngineInstall / cancel', () => {
     expect(() => startFileeEngineInstall('pandoc')).toThrow('未安装')
   })
 
+  it('ffmpeg 安装请求被拒绝（已迁至本地模型）', () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    expect(() => startFileeEngineInstall('ffmpeg')).toThrow('本地模型')
+  })
+
   it('安装中进度写入快照，完成后清空', async () => {
     mockedResolveCli.mockReturnValue('/fake/cli')
     const fake = createFakeChild()
@@ -173,6 +220,11 @@ describe('startFileeEngineInstall / cancel', () => {
     )
 
     startFileeEngineInstall('pandoc')
+    expect(mockedSpawn).toHaveBeenCalledWith(
+      '/fake/cli',
+      ['engines', 'install', 'pandoc', '--json'],
+      expect.objectContaining({ env: { HTTP_PROXY: 'http://test-proxy:8080' } }),
+    )
     fake.emitStderr('{"id":"pandoc","stage":"downloading","fraction":0.25,"bytesDone":1,"bytesTotal":4}\n')
 
     const during = await getFileeEnginesSnapshot()
@@ -190,7 +242,7 @@ describe('startFileeEngineInstall / cancel', () => {
     const fake = createFakeChild()
     mockedSpawn.mockReturnValue(fake.child)
     startFileeEngineInstall('pandoc')
-    expect(() => startFileeEngineInstall('ffmpeg')).toThrow('已有引擎正在安装')
+    expect(() => startFileeEngineInstall('tesseract')).toThrow('已有引擎正在安装')
   })
 
   it('取消安装返回 true 并杀进程', () => {
@@ -214,6 +266,36 @@ describe('startFileeEngineInstall / cancel', () => {
     fake.child.emit('close', 1)
     const snapshot = await getFileeEnginesSnapshot()
     expect(snapshot.error).toContain('退出码 1')
+  })
+
+  it('失败终态保留真实原因，不被退出码覆盖', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    const fake = createFakeChild()
+    mockedSpawn.mockReturnValue(fake.child)
+    mockedRunCli.mockResolvedValue(
+      cliResult(JSON.stringify({ engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+    )
+    startFileeEngineInstall('pandoc')
+    fake.emitStdout('{"id":"pandoc","state":"failed","error":"checksum mismatch"}\n')
+    fake.child.emit('close', 1)
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.error).toBe('checksum mismatch')
+  })
+
+  it('取消终态不记为失败', async () => {
+    mockedResolveCli.mockReturnValue('/fake/cli')
+    const fake = createFakeChild()
+    mockedSpawn.mockReturnValue(fake.child)
+    mockedRunCli.mockResolvedValue(
+      cliResult(JSON.stringify({ engines: [{ id: 'pandoc', status: 'notinstalled' }] })),
+    )
+    startFileeEngineInstall('pandoc')
+    fake.emitStdout(
+      '{"id":"pandoc","state":"cancelled","reason":"用户取消"}\n',
+    )
+    fake.child.emit('close', 1)
+    const snapshot = await getFileeEnginesSnapshot()
+    expect(snapshot.error).toBeUndefined()
   })
 })
 

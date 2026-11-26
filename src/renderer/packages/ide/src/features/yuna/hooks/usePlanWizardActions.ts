@@ -55,7 +55,8 @@ export type UsePlanWizardActionsParams = {
 
 	// editor center plan
 	filePath: string;
-	editorValue: string;
+	/** 读取当前编辑器缓冲（外部 store，避免根组件随打字重渲染） */
+	getEditorValue: () => string;
 
 	// team interactions
 	getTeamSession: (threadId: string | null) => TeamSessionState | null;
@@ -147,7 +148,7 @@ export function usePlanWizardActions(
 		setEditorPlanReviewDismissed,
 		getLatestAgentPlan,
 		filePath,
-		editorValue,
+		getEditorValue,
 		getTeamSession,
 		clearTeamPendingQuestion,
 		clearTeamPendingUserInput,
@@ -428,7 +429,7 @@ export function usePlanWizardActions(
 			if (pbKey && executedPlanKeys.includes(pbKey)) {
 				return;
 			}
-			const body = stripLeadingYamlFrontmatter(editorValue);
+			const body = stripLeadingYamlFrontmatter(getEditorValue());
 			const parsed = parsePlanDocument(body);
 			const baseName = fp.split('/').pop() ?? 'plan.plan.md';
 			const planTitle = parsed?.name ?? baseName.replace(/\.plan\.md$/i, '');
@@ -444,7 +445,7 @@ export function usePlanWizardActions(
 			const planExecute: ChatPlanExecutePayload = {
 				// info 编辑器内计划文件即工作区真实文件（fromAbsPath 供服务端读盘取最新内容）
 				fromAbsPath: approvedPath,
-				inlineMarkdown: parsed ? toPlanMd(parsed) : editorValue,
+				inlineMarkdown: parsed ? toPlanMd(parsed) : getEditorValue(),
 				planTitle,
 			};
 			setComposerModePersist('agent');
@@ -461,7 +462,7 @@ export function usePlanWizardActions(
 			awaitingReply,
 			hasConversation,
 			filePath,
-			editorValue,
+			getEditorValue,
 			workspace,
 			executedPlanKeys,
 			setComposerModePersist,

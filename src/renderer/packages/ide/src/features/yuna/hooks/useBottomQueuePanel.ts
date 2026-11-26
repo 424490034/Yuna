@@ -38,8 +38,8 @@ type UseBottomQueuePanelParams = {
 	scrollMessagesToBottom: ScrollMessagesToBottom;
 	/** 会话渲染 key：切换会话时重置展开态与布局模式 */
 	conversationRenderKey: string;
-	/** 当前底部草稿片段（回填合并时作为「草稿追加最后」部分） */
-	composerSegments: ComposerSegment[];
+	/** 当前底部草稿片段读取器（回填合并时作为「草稿追加最后」部分；按需读取避免面板随打字重渲染） */
+	composerSegmentsRef: RefObject<ComposerSegment[]>;
 	/** 底部草稿 setter（编辑回填/flush 合并写入入口） */
 	setComposerSegments: Dispatch<SetStateAction<ComposerSegment[]>>;
 	/** 队列操作失败反馈（可见提示）：失败不再静默，避免「点了没反应」 */
@@ -59,15 +59,13 @@ export function useBottomQueuePanel({
 	atBottomRef,
 	scrollMessagesToBottom,
 	conversationRenderKey,
-	composerSegments,
+	composerSegmentsRef,
 	setComposerSegments,
 	onFeedback,
 }: UseBottomQueuePanelParams) {
-	// 当前线程与草稿经 ref 读取最新值，避免异步回调闭包过期
+	// 当前线程经 ref 读取最新值，避免异步回调闭包过期；草稿由外部 getter ref 实时读取
 	const threadIdRef = useRef<string | null>(threadId);
 	threadIdRef.current = threadId;
-	const composerSegmentsRef = useRef(composerSegments);
-	composerSegmentsRef.current = composerSegments;
 
 	// flush 回填：队列条目（FIFO）在前、当前草稿追加最后；离屏会话先暂存，切回该会话时再回填
 	const handleFlush = useCallback(
@@ -81,7 +79,7 @@ export function useBottomQueuePanel({
 			}
 			setComposerSegments(mergeQueueItemsWithDraft(flushed, composerSegmentsRef.current));
 		},
-		[setComposerSegments],
+		[setComposerSegments, composerSegmentsRef],
 	);
 
 	// 单条派发失败：离屏会话先暂存，当前会话直接回填草稿（防静默丢内容）
@@ -95,7 +93,7 @@ export function useBottomQueuePanel({
 				mergeQueuedPartsWithDraft([queueItemToParts(item)], composerSegmentsRef.current),
 			);
 		},
-		[setComposerSegments],
+		[setComposerSegments, composerSegmentsRef],
 	);
 
 	const { items, paused, take, remove, reorder, pause, resume, terminateAndSendHead } =
@@ -125,7 +123,7 @@ export function useBottomQueuePanel({
 			return;
 		}
 		setComposerSegments(mergeQueueItemsWithDraft(pending, composerSegmentsRef.current));
-	}, [threadId, setComposerSegments]);
+	}, [threadId, setComposerSegments, composerSegmentsRef]);
 
 	const [collapsed, setCollapsed] = useState(true);
 	const collapsedRef = useRef(true);

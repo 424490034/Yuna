@@ -93,14 +93,15 @@ describe('useLocalModels 状态查询串行化', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByText('已就绪')).toHaveLength(4);
+      expect(screen.getAllByText('已就绪')).toHaveLength(5);
     });
     expect(cancelled).toBe(0);
-    expect(mockStatus).toHaveBeenCalledTimes(4);
+    expect(mockStatus).toHaveBeenCalledTimes(5);
     // info 当前模型类别契约为 embedding/ocr/stt/tts 四类，Kokoro 归属 tts 的模型标识
     expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'embedding' } });
     expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'ocr' } });
     expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'stt', tier: 'base' } });
     expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'tts', modelId: 'mms-en' } });
+    expect(mockStatus).toHaveBeenCalledWith({ data: { kind: 'ffmpeg' } });
   });
 });

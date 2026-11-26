@@ -1,9 +1,3 @@
-import {
-  ADD_TASK_WINDOW_ACTION,
-  ADD_TASK_WINDOW_DIM,
-  ADD_TASK_WINDOW_ICON,
-} from '../features/downloadFiles/addTaskWindowModel';
-
 export const gene_name = () =>
   Math.random().toString(36).substring(2, 10).toUpperCase();
 
@@ -94,13 +88,6 @@ const apps = [
       top: 'max(48px, calc((100vh - min(672px, calc(100vh - 120px))) / 2))',
       left: 'max(16px, calc((100vw - min(914px, calc(100vw - 32px))) / 2))',
     },
-  },
-  {
-    name: '新建下载任务',
-    icon: ADD_TASK_WINDOW_ICON,
-    type: 'app',
-    action: ADD_TASK_WINDOW_ACTION,
-    dim: ADD_TASK_WINDOW_DIM,
   },
   {
     name: '乐享投屏',

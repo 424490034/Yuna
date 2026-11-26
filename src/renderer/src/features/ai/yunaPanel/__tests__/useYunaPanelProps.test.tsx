@@ -5,6 +5,7 @@ import type { YunaPanelChatSource, YunaPanelNativeRuntime } from '../types';
 import { useYunaPanelProps } from '../useYunaPanelProps';
 import { message } from 'antd';
 import { STRUCTURED_SEND_SEGMENTS } from './helpers/sendSegmentsFixture';
+import { composerSegmentsStore } from '../../../../../packages/ide/src/features/yuna/panelEntry';
 
 // info 轻量 antd 桩：只验证失败提示，不渲染真实 message 容器
 jest.mock('antd', () => ({ message: { error: jest.fn() } }));
@@ -67,7 +68,12 @@ jest.mock('../../../../../packages/ide/src/features/yuna/panelEntry', () => {
   >('../../../../../packages/ide/src/features/yuna/utils/messageParts');
   // info I18n 上下文桩
   const I18nContext = jest.requireActual<typeof import('react')>('react').createContext(null);
+  // info 输入片段 store（真实实现）
+  const composerStore = jest.requireActual<
+    typeof import('../../../../../packages/ide/src/features/yuna/utils/composerStore')
+  >('../../../../../packages/ide/src/features/yuna/utils/composerStore');
   return {
+    composerSegmentsStore: composerStore.composerSegmentsStore,
     useI18n: () => ({
       t: (key: string) => key,
       locale: 'zh-CN',
@@ -315,8 +321,8 @@ describe('useYunaPanelProps', () => {
     expect(result.current.defaultModel).toBe('model-1');
     expect(result.current.modelPickerItems).toHaveLength(1);
 
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
-    expect(result.current.canSendComposer).toBe(true);
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
+    expect(result.current.composerSendReady).toBe(true);
     expect(result.current.sharedComposerProps.onSend).toBeDefined();
     act(() => result.current.sharedComposerProps.onSend?.());
 
@@ -329,7 +335,7 @@ describe('useYunaPanelProps', () => {
     const chat = createSource({ sendMessage });
 
     const { result } = renderHook(() => useYunaPanelProps({ chat }));
-    act(() => result.current.setComposerSegments(STRUCTURED_SEND_SEGMENTS));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain(STRUCTURED_SEND_SEGMENTS));
     act(() => result.current.sharedComposerProps.onSend?.());
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -355,12 +361,12 @@ describe('useYunaPanelProps', () => {
     const { result } = renderHook(() => useYunaPanelProps({ chat, native }));
 
     // info 有当前线程与原生消息时开启能力
-    expect(result.current.canSendInlineResend).toBe(true);
+    expect(result.current.composerSendReady).toBe(true);
 
     // info 锚点与内容进入现有内联编辑器状态（不另造状态）
     act(() => result.current.onStartInlineResend(0, '旧问题'));
     expect(result.current.resendFromUserIndex).toBe(0);
-    expect(result.current.inlineResendSegments).toEqual([
+    expect(composerSegmentsStore.forScope(result.current.composerScope).getInline()).toEqual([
       expect.objectContaining({ kind: 'text', text: '旧问题' }),
     ]);
 
@@ -385,7 +391,7 @@ describe('useYunaPanelProps', () => {
     act(() => result.current.onStartInlineResend(0, '看下', parts));
 
     // info 文件片段进入编辑器并保留 chip 元数据
-    expect(result.current.inlineResendSegments).toEqual(
+    expect(composerSegmentsStore.forScope(result.current.composerScope).getInline()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'text', text: '看下' }),
         expect.objectContaining({ kind: 'file', path: 'docs/spec.md' }),
@@ -434,14 +440,14 @@ describe('useYunaPanelProps', () => {
     // info 面板显示线程模型而非全局默认
     expect(result.current.defaultModel).toBe('thread-model-a');
 
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).toHaveBeenCalledWith('你好', 'thread-model-a');
 
     // info 切换线程后发送改用新线程模型
     rerender({ threadModelId: 'thread-model-b' });
     expect(result.current.defaultModel).toBe('thread-model-b');
-    act(() => result.current.setComposerSegments([{ id: 's2', kind: 'text', text: '切换' }]));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's2', kind: 'text', text: '切换' }]));
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).toHaveBeenLastCalledWith('切换', 'thread-model-b');
   });
@@ -548,7 +554,7 @@ describe('useYunaPanelProps', () => {
     );
 
     expect(result.current.defaultModel).toBe('model-1');
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
   });
@@ -569,9 +575,9 @@ describe('useYunaPanelProps', () => {
     const chat = createSource({ sendMessage });
 
     const { result } = renderHook(() => useYunaPanelProps({ chat }));
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
 
-    expect(result.current.canSendComposer).toBe(true);
+    expect(result.current.composerSendReady).toBe(true);
     expect(result.current.sharedComposerProps.composerPlaceholder).toContain('modelPicker.emptyHint');
 
     act(() => result.current.sharedComposerProps.onSend?.());
@@ -591,7 +597,7 @@ describe('useYunaPanelProps', () => {
     const { result } = renderHook(() => useYunaPanelProps({ chat }));
     expect(result.current.sharedComposerProps.composerPlaceholder).toContain('settings-down');
 
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).toHaveBeenCalledWith('你好');
   });
@@ -651,13 +657,13 @@ describe('useYunaPanelProps', () => {
       { initialProps: { locked: true } },
     );
 
-    act(() => result.current.setComposerSegments([{ id: 's1', kind: 'text', text: '你好' }]));
-    expect(result.current.canSendComposer).toBe(false);
+    act(() => composerSegmentsStore.forScope(result.current.composerScope).setMain([{ id: 's1', kind: 'text', text: '你好' }]));
+    expect(result.current.composerSendReady).toBe(false);
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).not.toHaveBeenCalled();
 
     rerender({ locked: false });
-    expect(result.current.canSendComposer).toBe(true);
+    expect(result.current.composerSendReady).toBe(true);
     act(() => result.current.sharedComposerProps.onSend?.());
     expect(sendMessage).toHaveBeenCalledWith('你好', 'model-1');
   });
@@ -754,7 +760,7 @@ describe('useYunaPanelProps', () => {
       'workspace:saveAttachment',
       expect.objectContaining({ fileName: 'drop.md' }),
     );
-    expect(result.current.composerSegments).toEqual(
+    expect(composerSegmentsStore.forScope(result.current.composerScope).getMain()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'file', path: '.yuna/ide-attachments/9-drop.md' }),
       ]),

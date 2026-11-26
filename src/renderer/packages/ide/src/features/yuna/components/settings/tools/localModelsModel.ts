@@ -20,6 +20,7 @@ export const INITIAL_STATUSES: Record<LocalModelKind, LocalModelStatus> = {
   ocr: 'not_downloaded',
   stt: 'not_downloaded',
   tts: 'not_downloaded',
+  ffmpeg: 'not_downloaded',
 };
 
 /** 初始进度集合 */
@@ -28,6 +29,7 @@ export const INITIAL_PROGRESS: Record<LocalModelKind, number> = {
   ocr: 0,
   stt: 0,
   tts: 0,
+  ffmpeg: 0,
 };
 
 /** 初始进度详情集合 */
@@ -36,6 +38,7 @@ export const INITIAL_PROGRESS_INFO: Record<LocalModelKind, LocalModelStatusPaylo
   ocr: null,
   stt: null,
   tts: null,
+  ffmpeg: null,
 };
 
 /** 构造状态查询参数 */

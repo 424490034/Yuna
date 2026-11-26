@@ -85,9 +85,9 @@ function buildPanelProps(): AgentChatPanelProps {
 		thoughtSecondsByThread: {}, lastTurnUsage: null,
 		composerMode: 'ask', workspace: null, workspaceBasename: '', knownSlashCommands: [],
 		revertedFiles: new Set<string>(), revertedChangeKeys: new Set<string>(),
-		resendFromUserIndex: null, inlineResendSegments: [], setInlineResendSegments: noop,
-		composerSegments: [], setComposerSegments: noop, canSendComposer: false, canSendInlineResend: false,
+		resendFromUserIndex: null, composerSendReady: false,
 		sharedComposerProps: {
+			canSendReady: false,
 			composerRichHeroRef: divRef(), composerRichBottomRef: divRef(), composerRichInlineRef: divRef(),
 			plusAnchorHeroRef: divRef(), plusAnchorBottomRef: divRef(), plusAnchorInlineRef: divRef(),
 			modelPillHeroRef: divRef(), modelPillBottomRef: divRef(), modelPillInlineRef: divRef(),

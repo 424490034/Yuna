@@ -12,8 +12,8 @@ export type UseExplorerSearchWiringParams = {
 	openTabs: EditorTab[];
 	/** 活动标签 id */
 	activeTabId: string | null;
-	/** 单值编辑器缓冲 */
-	editorValue: string;
+	/** 读取单值编辑器缓冲（外部 store，避免根组件随打字重渲染） */
+	getEditorValue: () => string;
 	/** 写入单值编辑器缓冲 */
 	setEditorValue: Dispatch<SetStateAction<string>>;
 	/** 写入标签池 */
@@ -61,7 +61,7 @@ export type ExplorerSearchWiringResult = {
 export function useExplorerSearchWiring({
 	openTabs,
 	activeTabId,
-	editorValue,
+	getEditorValue,
 	setEditorValue,
 	setOpenTabs,
 	resolveGroupModel,
@@ -87,7 +87,7 @@ export function useExplorerSearchWiring({
 			if (tabRel !== rel.trim().replace(/\\/g, '/') || tabRoot !== rootKey) {
 				return { handled: false, count: 0 };
 			}
-			const sourceBuffer = resolveGroupModel(activeTab.id)?.getValue() ?? editorValue;
+			const sourceBuffer = resolveGroupModel(activeTab.id)?.getValue() ?? getEditorValue();
 			const applied = fn(sourceBuffer);
 			if (applied.count === 0) {
 				return { handled: true, count: 0 };
@@ -109,7 +109,7 @@ export function useExplorerSearchWiring({
 			);
 			return { handled: true, count: applied.count };
 		},
-		[openTabs, activeTabId, editorValue, setEditorValue, setOpenTabs, resolveGroupModel],
+		[openTabs, activeTabId, getEditorValue, setEditorValue, setOpenTabs, resolveGroupModel],
 	);
 
 	/** 搜索结果行打开（主项目直开，参考项目携带 rootKey） */

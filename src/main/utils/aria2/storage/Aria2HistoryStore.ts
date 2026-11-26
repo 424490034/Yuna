@@ -6,6 +6,7 @@ import { aria2Logger } from '../../logger';
 import { getUserDataPath } from '../utils/index';
 import { TASK_SAMPLE_RETENTION_LIMIT } from '../utils/taskSamples';
 import { buildNotificationHiddenFilter } from '../notice/aria2NotificationPolicy';
+import { containsDownloadUri } from '../task/uriDuplicate';
 import {
   ACTIVITY_RETENTION_DAYS,
   buildActivityDayBoundaries,
@@ -310,6 +311,16 @@ export default class Aria2HistoryStore {
         uris TEXT NOT NULL,
         updatedAt INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS aria2_submit_receipt (
+        clientId TEXT NOT NULL,
+        submitId TEXT NOT NULL,
+        taskId TEXT NOT NULL,
+        createdAt INTEGER NOT NULL,
+        PRIMARY KEY (clientId, submitId)
+      );
+      CREATE INDEX IF NOT EXISTS idx_submit_receipt_created
+        ON aria2_submit_receipt (createdAt);
 
       CREATE TABLE IF NOT EXISTS aria2_transfer_daily (
         dateKey TEXT PRIMARY KEY,
@@ -900,6 +911,131 @@ export default class Aria2HistoryStore {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * 读取提交幂等回执
+   * 同一客户端同一提交标识只应产生一个任务，重启后依然生效
+   * @param clientId 客户端标识
+   * @param submitId 提交标识
+   * @returns 命中的任务标识；未命中返回 null
+   */
+  getSubmitReceipt(clientId: string, submitId: string): string | null {
+    if (!this.db || !clientId || !submitId) {
+      return null;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT taskId FROM aria2_submit_receipt
+         WHERE clientId = ? AND submitId = ?`,
+      )
+      .get(clientId, submitId) as { taskId: string } | undefined;
+    return row ? row.taskId : null;
+  }
+
+  /**
+   * 判断回执指向的任务是否仍然有效
+   * 任务被用户移除后回执失效，允许重新下载
+   * @param taskId 任务标识
+   * @returns 是否仍有效
+   */
+  isSubmitReceiptActive(taskId: string): boolean {
+    if (!this.db || !taskId) {
+      return false;
+    }
+    const uri = this.db
+      .prepare('SELECT gid FROM aria2_task_uri WHERE gid = ?')
+      .get(taskId) as { gid: string } | undefined;
+    if (!uri) {
+      return false;
+    }
+    const state = this.db
+      .prepare('SELECT status FROM aria2_task_state WHERE gid = ?')
+      .get(taskId) as { status: string } | undefined;
+    return !state || state.status !== 'removed';
+  }
+
+  /**
+   * 写入提交幂等回执
+   * @param input 回执内容
+   */
+  upsertSubmitReceipt(input: {
+    clientId: string;
+    submitId: string;
+    taskId: string;
+    createdAt?: number;
+  }) {
+    if (!this.db || !input.clientId || !input.submitId || !input.taskId) {
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO aria2_submit_receipt
+           (clientId, submitId, taskId, createdAt)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(clientId, submitId) DO UPDATE SET
+           taskId = excluded.taskId,
+           createdAt = excluded.createdAt`,
+      )
+      .run(
+        input.clientId,
+        input.submitId,
+        input.taskId,
+        input.createdAt ?? Date.now(),
+      );
+  }
+
+  /**
+   * 按下载地址查找已记录的任务标识
+   * @param uri 目标下载地址
+   * @returns 命中的任务标识列表
+   */
+  findTaskGidsByUri(uri: string): string[] {
+    const target = typeof uri === 'string' ? uri.trim() : '';
+    if (!this.db || !target) {
+      return [];
+    }
+    const escaped = target.replace(/[\\%_]/g, (char) => `\\${char}`);
+    let rows: Array<{ gid: string; uris: string; status: string | null }>;
+    try {
+      rows = this.db
+        .prepare(
+          `SELECT u.gid AS gid, u.uris AS uris, s.status AS status
+           FROM aria2_task_uri u
+           LEFT JOIN aria2_task_state s ON s.gid = u.gid
+           WHERE u.uris LIKE ? ESCAPE '\\'`,
+        )
+        .all(`%${escaped}%`) as Array<{
+        gid: string;
+        uris: string;
+        status: string | null;
+      }>;
+    } catch {
+      return [];
+    }
+    const matched: string[] = [];
+    for (const row of rows) {
+      // 已移除的任务不再参与查重，允许用户重新下载
+      if (row.status === 'removed') {
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(row.uris);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parsed)) {
+        continue;
+      }
+      const uris = parsed.filter(
+        (item): item is string => typeof item === 'string',
+      );
+      if (containsDownloadUri(uris, target)) {
+        matched.push(row.gid);
+      }
+    }
+    return matched;
   }
 
   /**
@@ -1869,6 +2005,10 @@ export default class Aria2HistoryStore {
         'DELETE FROM aria2_task_uri WHERE updatedAt < ?',
       )
       .run(now - 365 * 24 * 60 * 60 * 1000);
+    // 幂等回执保留 30 天，与浏览器台账有效期同量级
+    this.db
+      .prepare('DELETE FROM aria2_submit_receipt WHERE createdAt < ?')
+      .run(now - 30 * 24 * 60 * 60 * 1000);
     this.db
       .prepare(
         `DELETE FROM aria2_task_occurrence

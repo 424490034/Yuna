@@ -44,8 +44,8 @@ export interface UseRewindSessionParams {
   threadId: string | null;
   /** 当前展示消息 */
   messages: readonly ChatMessage[];
-  /** 回退前草稿片段（文本与附件 chip） */
-  draftSegments: readonly ComposerSegment[];
+  /** 回退前草稿片段按需读取（文本与附件 chip；避免根组件随打字重渲染） */
+  getDraftSegments: () => readonly ComposerSegment[];
   /** 恢复草稿片段 */
   restoreDraft: (segments: ComposerSegment[]) => void;
   /** 回退或撤销后刷新消息 */
@@ -78,7 +78,7 @@ export interface UseRewindSessionResult {
 export function useRewindSession({
   threadId,
   messages,
-  draftSegments,
+  getDraftSegments,
   restoreDraft,
   onReloadMessages,
   onOpenThread,
@@ -153,7 +153,7 @@ export function useRewindSession({
       }
       setBusy(true);
       try {
-        const draft = cloneComposerSegments(draftSegments);
+        const draft = cloneComposerSegments(getDraftSegments());
         const turns = countTurnsAfter(messages, targetIndex);
         const result = (await shell.invoke('thread:rewind', {
           threadId,
@@ -183,7 +183,7 @@ export function useRewindSession({
         setBusy(false);
       }
     },
-    [draftSegments, messages, onReloadMessages, shell, t, threadId, undo]
+    [getDraftSegments, messages, onReloadMessages, shell, t, threadId, undo]
   );
 
   /** 从指定消息分叉为新会话并切换过去 */

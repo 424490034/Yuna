@@ -74,20 +74,6 @@ export interface PendingTorrentPrefill extends TorrentPrefillPayload {
   id: string;
 }
 
-/** 新建任务独立窗口参数 */
-export interface AddTaskWindowParams {
-  /** 打开请求序号，用于重复打开时重新初始化 */
-  requestId: number;
-  /** 默认标签页 */
-  tab?: 'links' | 'torrent';
-  /** 重试预填数据 */
-  prefill?: TaskPrefillInput | null;
-  /** 外部协议带入的链接 */
-  pendingUrl?: string | null;
-  /** 系统入口带入的种子预填 */
-  pendingTorrents?: PendingTorrentPrefill[];
-}
-
 /** 种子条目 */
 export interface TorrentEntry {
   /** 唯一标识 */

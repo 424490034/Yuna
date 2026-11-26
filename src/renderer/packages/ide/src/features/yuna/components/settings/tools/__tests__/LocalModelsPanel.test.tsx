@@ -127,7 +127,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
 
   it('渲染通用模型、转换内核与 GPT-SoVITS 三个 tab', async () => {
     renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
 
     expect(screen.getByRole('tab', { name: '通用模型' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: '转换内核' })).toBeInTheDocument();
@@ -137,36 +137,38 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
   it('GPT-SoVITS 未安装时 TTS 选项禁用', async () => {
     mockGptSovitsInstalled = false;
     renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
     const option = await screen.findByTitle(/GPT-SoVITS/);
     expect(option).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('渲染四张模型卡并映射状态徽标', async () => {
+  it('渲染五张模型卡并映射状态徽标', async () => {
     useStatusTable({
       embedding: { status: 'ready', progress: 100 },
       ocr: { status: 'not_downloaded', progress: 0 },
       stt: { status: 'error', progress: 0 },
       tts: { status: 'unsupported', progress: 0 },
+      ffmpeg: { status: 'not_downloaded', progress: 0 },
     });
     renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
 
     expect(screen.getByText('本地 Embedding 模型')).toBeInTheDocument();
     expect(screen.getByText('本地 OCR 模型')).toBeInTheDocument();
     expect(screen.getByText('语音识别（本地 Whisper）')).toBeInTheDocument();
     expect(screen.getByText('语音合成（本地模型）')).toBeInTheDocument();
+    expect(screen.getByText('FFmpeg 运行时')).toBeInTheDocument();
     expect(screen.getByText('已就绪')).toBeInTheDocument();
-    expect(screen.getByText('未下载')).toBeInTheDocument();
+    expect(screen.getAllByText('未下载').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('下载失败')).toBeInTheDocument();
     expect(screen.getByText('不支持')).toBeInTheDocument();
   });
 
   it('切换 STT 档位后以新参数查询状态', async () => {
     renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
     mockStatus.mockClear();
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[0]);
@@ -179,7 +181,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
 
   it('切换 TTS 模型后以新参数查询状态', async () => {
     renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
     mockStatus.mockClear();
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
@@ -203,7 +205,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
       return { destroy: jest.fn(), update: jest.fn() } as never;
     });
     const view = renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
 
     const ocrDownload = within(cardFor('本地 OCR 模型')).getByText('下载').closest('button');
     if (!ocrDownload) throw new Error('未找到下载按钮');
@@ -241,7 +243,7 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
       return { destroy: jest.fn(), update: jest.fn() } as never;
     });
     const view = renderPanel();
-    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(mockStatus).toHaveBeenCalledTimes(5));
 
     fireEvent.click(within(cardFor('本地 Embedding 模型')).getByRole('button', { name: /重置/ }));
     await waitFor(() => expect(mockReset).toHaveBeenCalledWith({ data: { kind: 'embedding' } }));

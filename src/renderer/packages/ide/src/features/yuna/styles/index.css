@@ -10640,6 +10640,15 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   scroll-margin-block: 6px;
 }
 
+.ref-at-menu-row.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ref-at-menu-row.is-disabled:hover {
+  background: transparent;
+}
+
 .ref-at-menu-row:hover,
 .ref-at-menu-row.is-active {
   background: var(--void-bg-3);
@@ -36168,6 +36177,12 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	white-space: nowrap;
 	font-size: 11px;
 	color: var(--void-status-error);
+}
+
+.ref-local-model-source {
+	margin: 6px 0 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
 }
 
 .ref-local-model-online {

@@ -5,13 +5,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 
 import { aiLogger } from '../logger'
-import { applyFfmpegRuntimePaths } from '../node/ffmpegRuntimeApply'
 import { resolveFileeCliPath } from './CliManager'
 import { buildEngineInstallArgs, buildEngineRemoveArgs, buildEnginesArgs } from './cliArgs'
+import { buildFileeCliEnv } from './cliEnv'
 import { runCliProcess } from './cliProcess'
 import { parseEngineListJson, parseEngineStreamLine } from './engineParse'
-import { runFfmpegInstallVerification } from './ffmpegEngineVerify'
-import { clearFfmpegInstallError } from './ffmpegInstallError'
 import type {
   FileeEngineInstallProgress,
   FileeEnginesSnapshot,
@@ -51,7 +49,8 @@ export async function getFileeEnginesSnapshot(): Promise<FileeEnginesSnapshot> {
   }
   return {
     platform: parsed.platform,
-    engines: parsed.engines,
+    // info ffmpeg 的下载入口已迁到本地模型：未安装时隐藏，已由外部提供时保留 installed/owncopy 展示
+    engines: parsed.engines.filter((engine) => engine.id !== 'ffmpeg' || engine.status !== 'notinstalled'),
     installing: pickInstalling(),
     error: pickError(),
   }
@@ -59,6 +58,10 @@ export async function getFileeEnginesSnapshot(): Promise<FileeEnginesSnapshot> {
 
 // info 启动引擎后台安装（同一时刻仅允许一个引擎安装）
 export function startFileeEngineInstall(engineId: string): void {
+  // info ffmpeg 已迁到本地模型统一下载，转换内核不再接受其安装请求
+  if (engineId === 'ffmpeg') {
+    throw new Error('FFmpeg 已由本地模型管理，请在「设置 → 本地模型」下载')
+  }
   if (installProcesses.size > 0) {
     throw new Error('已有引擎正在安装，请等待完成')
   }
@@ -68,9 +71,6 @@ export function startFileeEngineInstall(engineId: string): void {
   }
   installErrors.delete(engineId)
   cancelledEngines.delete(engineId)
-  if (engineId === 'ffmpeg') {
-    clearFfmpegInstallError()
-  }
   installProgress.set(engineId, {
     engineId,
     stage: 'downloading',
@@ -81,6 +81,7 @@ export function startFileeEngineInstall(engineId: string): void {
   const child = spawn(cliPath, buildEngineInstallArgs(engineId), {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: buildFileeCliEnv(),
   })
   installProcesses.set(engineId, child)
   consumeEngineStream(child, engineId)
@@ -94,19 +95,10 @@ export function startFileeEngineInstall(engineId: string): void {
     installProcesses.delete(engineId)
     installProgress.delete(engineId)
     if (code !== 0 && !cancelledEngines.has(engineId)) {
-      installErrors.set(engineId, `引擎安装失败（退出码 ${code ?? -1}）`)
-    } else if (engineId === 'ffmpeg' && code === 0) {
-      clearFfmpegInstallError()
-      void runFfmpegInstallVerification({
-        removeEngine: removeFileeEngine,
-        hooks: {
-          setProgress: (progress) => installProgress.set(engineId, progress),
-          clearProgress: () => installProgress.delete(engineId),
-          setError: (message) => installErrors.set(engineId, message),
-          logInfo: (message) => aiLogger.info(message),
-          logWarn: (message) => aiLogger.warn(message),
-        },
-      })
+      // info 已解析到 CLI 失败终态时保留真实原因，避免被退出码覆盖
+      if (!installErrors.has(engineId)) {
+        installErrors.set(engineId, `引擎安装失败（退出码 ${code ?? -1}）`)
+      }
     }
     cancelledEngines.delete(engineId)
   })
@@ -143,10 +135,6 @@ export async function removeFileeEngine(engineId: string): Promise<void> {
     throw new Error(`引擎移除失败（退出码 ${result.code}）：${result.stderr.slice(-300)}`)
   }
   installErrors.delete(engineId)
-  // info ffmpeg 引擎移除后刷新全局路径（回落到系统 ffmpeg 或裸命令名）
-  if (engineId === 'ffmpeg') {
-    applyFfmpegRuntimePaths()
-  }
 }
 
 // info 应用退出前收割全部引擎安装子进程
@@ -199,6 +187,17 @@ function handleEngineLine(line: string, engineId: string, isStderr: boolean): vo
     }
     return
   }
+  if (event.type === 'failed') {
+    installProgress.delete(engineId)
+    installErrors.set(engineId, event.message ?? '引擎安装失败')
+    return
+  }
+  if (event.type === 'cancelled') {
+    installProgress.delete(engineId)
+    // info CLI 自身取消也视为主动终止，避免退出码被误记为失败
+    cancelledEngines.add(engineId)
+    return
+  }
   if (event.type === 'progress') {
     installProgress.set(event.progress.engineId || engineId, event.progress)
     return
@@ -206,11 +205,6 @@ function handleEngineLine(line: string, engineId: string, isStderr: boolean): vo
   if (event.type === 'installed') {
     installProgress.delete(engineId)
     installErrors.delete(engineId)
-    // info ffmpeg 引擎安装完成：立即刷新 fluent-ffmpeg 全局路径，避免仍用启动时的兜底命令名
-    if (engineId === 'ffmpeg') {
-      const applied = applyFfmpegRuntimePaths()
-      aiLogger.info(`[filee] ffmpeg runtime refreshed: ${applied.ffmpegPath}`)
-    }
     aiLogger.info(`[filee] engine ${engineId} installed${event.version ? ` v${event.version}` : ''}`)
   }
 }

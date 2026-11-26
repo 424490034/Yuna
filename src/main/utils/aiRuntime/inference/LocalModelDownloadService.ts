@@ -41,10 +41,10 @@ export interface LocalModelDownloadIpcPayload {
 export type LocalModelStatus = 'not_downloaded' | 'downloading' | 'ready' | 'error' | 'unsupported'
 
 // 本地模型种类
-export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts'
+export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts' | 'ffmpeg'
 
 // 全部本地模型种类，用于运行时校验
-export const LOCAL_MODEL_KINDS: readonly LocalModelKind[] = ['embedding', 'ocr', 'stt', 'tts']
+export const LOCAL_MODEL_KINDS: readonly LocalModelKind[] = ['embedding', 'ocr', 'stt', 'tts', 'ffmpeg']
 
 // 判断字符串是否为合法模型种类
 export function isLocalModelKind(value: unknown): value is LocalModelKind {
@@ -84,6 +84,11 @@ export abstract class LocalModelDownloadService {
   // 从磁盘删除模型
   abstract remove(): Promise<{ removed: boolean }>
 
+  // 平台是否支持该模型（默认排除 Intel Mac 的 onnxruntime 依赖模型）
+  protected isPlatformSupported(): boolean {
+    return !(process.platform === 'darwin' && process.arch === 'x64')
+  }
+
   // 下载失败后的尽力清理（如删除部分文件）
   protected cleanupAfterError(): Promise<void> {
     return Promise.resolve()
@@ -104,8 +109,8 @@ export abstract class LocalModelDownloadService {
   }
 
   getStatus(): LocalModelStatus {
-    // Intel Mac 不支持 onnxruntime-node
-    if (process.platform === 'darwin' && process.arch === 'x64') return 'unsupported'
+    // 平台不支持时直接给出 unsupported，避免前端展示可下载状态
+    if (!this.isPlatformSupported()) return 'unsupported'
     if (this.downloading) return 'downloading'
     const ready = this.isReady()
     // 诊断日志：每次状态查询
@@ -144,8 +149,8 @@ export abstract class LocalModelDownloadService {
   }
 
   async download(): Promise<void> {
-    if (process.platform === 'darwin' && process.arch === 'x64') {
-      throw new Error(`Local ${this.kind} model download is not supported on Intel Mac (darwin x64).`)
+    if (!this.isPlatformSupported()) {
+      throw new Error(`Local ${this.kind} model download is not supported on ${process.platform} ${process.arch}.`)
     }
     // 合并并发调用者
     if (this.inFlight) return this.inFlight

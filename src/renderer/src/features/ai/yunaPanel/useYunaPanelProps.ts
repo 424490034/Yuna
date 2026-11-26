@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import {
+  composerSegmentsStore,
   partsToSegments,
   segmentsToWireText,
   useI18n,
@@ -138,12 +139,9 @@ export function useYunaPanelProps(
 
   // info 输入区状态与共享属性（发送/中止/新建会话均接真实回调）
   const {
-    composerSegments,
-    setComposerSegments,
-    inlineResendSegments,
-    setInlineResendSegments,
+    composerScope,
+    composerSendReady,
     resendFromUserIndex,
-    canSendComposer,
     sharedComposerProps,
     onChatPanelDropFiles,
   } = useYunaComposerProps({
@@ -165,27 +163,24 @@ export function useYunaPanelProps(
     imageUploadSupported,
   });
 
-  // info 内联编辑重发能力：存在当前线程与原生用户消息时开启
-  const canSendInlineResend = useMemo(
-    () =>
-      !composerLocked &&
-      Boolean(currentId) &&
-      persistedMessages.some((message) => message.role === 'user'),
-    [composerLocked, currentId, persistedMessages],
+  /** 当前嵌入面板作用域的片段动作集（与输入区共用同一份数据） */
+  const scopedComposer = useMemo(
+    () => composerSegmentsStore.forScope(composerScope),
+    [composerScope],
   );
 
-  // info 进入内联编辑：锚点与内容写入现有 Composer 状态，不另造编辑态
+  // info 进入内联编辑：锚点与内容写入共享片段 store，不另造编辑态
   const onStartInlineResend = useCallback<YunaPanelProps['onStartInlineResend']>(
     (userMessageIndex, content, parts) => {
       sharedComposerProps.setResendFromUserIndex(userMessageIndex);
       // info v2 消息优先还原 parts（保留文件/知识库/图片 chip），旧消息回退文本解析
-      setInlineResendSegments(
+      scopedComposer.setInline(
         parts && parts.length > 0
           ? partsToSegments(parts)
           : userMessageToSegments(content, undefined, []),
       );
     },
-    [setInlineResendSegments, sharedComposerProps],
+    [scopedComposer, sharedComposerProps],
   );
 
   // info 内联发送：编辑态改走 chat:editResend，普通态保持原发送路径
@@ -197,16 +192,14 @@ export function useYunaPanelProps(
     if (composerLocked) {
       return;
     }
-    const request = buildYunaSendRequest(
-      segmentsToWireText(inlineResendSegments),
-      inlineResendSegments,
-    );
+    const inlineSegments = scopedComposer.getInline();
+    const request = buildYunaSendRequest(segmentsToWireText(inlineSegments), inlineSegments);
     if (!request) {
       return;
     }
     // info 提交后立即收起编辑器，防重复提交；失败提示由会话层负责
     sharedComposerProps.setResendFromUserIndex(null);
-    setInlineResendSegments([]);
+    scopedComposer.setInline([]);
     const editResend = bridgedChat.editResend;
     if (!editResend) {
       // info 宿主未提供编辑重发时用同一份内容普通发送，避免编辑内容丢失
@@ -217,9 +210,8 @@ export function useYunaPanelProps(
   }, [
     bridgedChat,
     composerLocked,
-    inlineResendSegments,
     resendFromUserIndex,
-    setInlineResendSegments,
+    scopedComposer,
     sharedComposerProps,
   ]);
 
@@ -262,12 +254,8 @@ export function useYunaPanelProps(
     revertedFiles: EMPTY_STRING_SET,
     revertedChangeKeys: EMPTY_STRING_SET,
     resendFromUserIndex,
-    inlineResendSegments,
-    setInlineResendSegments,
-    composerSegments,
-    setComposerSegments,
-    canSendComposer,
-    canSendInlineResend,
+    composerScope,
+    composerSendReady,
     sharedComposerProps: panelSharedComposerProps,
     onStartInlineResend,
     onRetryFailedAssistant,
@@ -335,10 +323,9 @@ export function useYunaPanelProps(
     onChatPanelDropFiles,
   }), [
     awaitingReply,
-    canSendComposer,
-    canSendInlineResend,
+    composerScope,
+    composerSendReady,
     composerMode,
-    composerSegments,
     currentId,
     defaultModel,
     native?.cfgApprovalRequest,
@@ -354,7 +341,6 @@ export function useYunaPanelProps(
     handleOpenFile,
     hasConversation,
     handleModelChange,
-    inlineResendSegments,
     lastTurnUsage,
     messagesThreadId,
     messagesViewportRef,
@@ -375,8 +361,6 @@ export function useYunaPanelProps(
     scheduleMessagesScrollToBottom,
     scrollMessagesToBottom,
     setComposerMode,
-    setComposerSegments,
-    setInlineResendSegments,
     showScrollToBottomButton,
     streamStartedAtRef,
     t,

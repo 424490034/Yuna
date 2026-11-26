@@ -2,7 +2,7 @@
  * ComposerAtMenu.test — @ 菜单分类分组渲染测试（H1）。
  * 覆盖：模型/角色分类分组标题渲染 / 角色行 i18n 显示名 / 行下标与键盘导航按下标定位 / 无分类项不分组。
  */
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import type { AtMenuItem } from '../../../utils/composerAtMention';
@@ -185,5 +185,38 @@ describe('ComposerAtMenu（分类分组渲染 H1）', () => {
 		const { baseElement } = renderMenu(items);
 		const chevs = baseElement.querySelectorAll('.ref-at-menu-chev');
 		expect(chevs).toHaveLength(1);
+	});
+
+	it('文件树禁用根行置灰且点击不触发选择', () => {
+		const onSelect = jest.fn();
+		const items: AtMenuItem[] = [
+			{
+				id: 'wsroot:D:/missing',
+				label: '失联项目',
+				subtitle: '目录不可达',
+				insertText: '@失联项目',
+				icon: 'folder',
+				disabled: true,
+				fileNode: { kind: 'root', rootKey: 'D:/missing', rel: '' },
+			},
+		];
+		const { baseElement } = render(
+			<I18nProvider>
+				<ComposerAtMenu
+					open
+					items={items}
+					highlightIndex={0}
+					caretRect={CARET}
+					onHighlight={() => {}}
+					onSelect={onSelect}
+					onClose={() => {}}
+				/>
+			</I18nProvider>
+		);
+		const row = baseElement.querySelector<HTMLButtonElement>('[data-at-menu-idx="0"]')!;
+		expect(row.classList.contains('is-disabled')).toBe(true);
+		fireEvent.click(row);
+		expect(onSelect).not.toHaveBeenCalled();
+		expect(baseElement.querySelector('.ref-at-menu-chev')).toBeNull();
 	});
 });

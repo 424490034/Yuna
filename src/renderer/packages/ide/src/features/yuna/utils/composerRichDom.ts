@@ -865,6 +865,34 @@ export function applyFileChipFromAtMention(root: HTMLElement, relPath: string, s
 	h.onStructureChange();
 }
 
+/** @ 选中文件夹后插入内联 chip（目录样式；根目录 rel 为 '.'） */
+export function applyFolderChipFromAtMention(
+	root: HTMLElement,
+	relPath: string,
+	segId: string,
+	h: FileChipDomHandlers,
+	rootKey?: string,
+	label?: string
+): void {
+	const r = findAtMentionDomRange(root);
+	if (!r) {
+		return;
+	}
+	r.deleteContents();
+	const chip = createFileChipElement(relPath, segId, h, undefined, true, rootKey, undefined, label);
+	r.insertNode(chip);
+	/* 与文件 chip 一致：选完 @ 文件夹后插入尾随空格，正文与引用天然分隔 */
+	const pad = document.createTextNode(' ');
+	chip.after(pad);
+	const sel = window.getSelection();
+	const nr = document.createRange();
+	nr.setStartAfter(pad);
+	nr.collapse(true);
+	sel?.removeAllRanges();
+	sel?.addRange(nr);
+	h.onStructureChange();
+}
+
 /** 在光标处插入文件 chip（拖放/粘贴附件），行为与 @ 选文件后的 chip 一致 */
 export function insertFileChipAtCaret(root: HTMLElement, relPath: string, segId: string, h: FileChipDomHandlers, imageMeta?: ComposerImageMeta, lineRange?: ComposerLineRange): void {
 	const sel = window.getSelection();

@@ -69,15 +69,18 @@ export const useUrlPreflight = ({
   const [actions, setActions] = useState<
     Record<string, LocalConflictChoice>
   >({});
-  const [, runPreflight] = usePreflightUrlTask({ url: '' });
+  const [, runPreflight, cancelPreflight] = usePreflightUrlTask({ url: '' });
   const requestRef = useRef(runPreflight);
   requestRef.current = runPreflight;
+  const cancelRef = useRef(cancelPreflight);
+  cancelRef.current = cancelPreflight;
   const cacheRef = useRef(new Map<string, PreflightState>());
   const seqRef = useRef(0);
 
-  // 关闭对话框时清理缓存，避免下次打开显示旧结果
+  // 关闭对话框时中止在途预检并清理缓存，避免关闭后仍有请求与旧结果
   useEffect(() => {
     if (!open) {
+      cancelRef.current();
       setStates({});
       setFilenames({});
       setActions({});
@@ -165,6 +168,8 @@ export const useUrlPreflight = ({
       clearTimeout(timer);
       if (seqRef.current === seq) {
         seqRef.current += 1;
+        // 地址或目录变化、对话框关闭时中止在途预检请求
+        cancelRef.current();
       }
     };
   }, [dir, filenames, open, targets]);

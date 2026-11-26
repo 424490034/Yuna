@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { type ComposerMode } from '../components/menus/ComposerPlusMenu';
 import { segmentsContentKey, type ComposerSegment } from '../utils/composerSegments';
 import { streamingStore } from '../utils/streamingStore';
+import { composerSegmentsActions } from '../utils/composerStore';
 
 const COMPOSER_MODE_KEY_PREFIX = 'yuna:composer-mode-v1:';
 
@@ -52,17 +53,19 @@ export function hasStoredComposerMode(threadId: string | null): boolean {
  * 传入 threadId 时额外按会话归档输入草稿：切换会话保留内容，切回时回显。
  */
 export function useComposer(threadId: string | null = null) {
-	const [composerSegments, setComposerSegments] = useState<ComposerSegment[]>([]);
-	/** 内联编辑已发送消息时专用，与底部输入框互不共享 */
-	const [inlineResendSegments, setInlineResendSegments] = useState<ComposerSegment[]>([]);
+	/**
+	 * 输入片段迁到模块级外部 store：根组件不再因打字重渲染，
+	 * 只有输入区与派生展示（发送键/计量环）通过订阅跟随。
+	 */
+	const getComposerSegments = composerSegmentsActions.getMain;
+	const setComposerSegments = composerSegmentsActions.setMain;
+	const getInlineResendSegments = composerSegmentsActions.getInline;
+	const setInlineResendSegments = composerSegmentsActions.setInline;
 
 	/** 按会话归档的输入草稿（仅内存；键为会话 id，空态用 NO_THREAD_DRAFT_KEY） */
 	const composerDraftsRef = useRef<Map<string, ComposerSegment[]>>(new Map());
 	/** 当前草稿槽对应的键（undefined 表示尚未登记，用于跳过首次挂载） */
 	const composerDraftSlotRef = useRef<string | undefined>(undefined);
-	/** 输入片段的渲染期镜像：切换会话时读取「离开会话」的草稿，避免同批次重置丢内容 */
-	const composerSegmentsRef = useRef<ComposerSegment[]>(composerSegments);
-	composerSegmentsRef.current = composerSegments;
 
 	/** 会话级 Composer 模式（T43：按线程归档/回显；无值回落 agent） */
 	const [composerMode, setComposerMode] = useState<ComposerMode>(() =>
@@ -91,7 +94,7 @@ export function useComposer(threadId: string | null = null) {
 			return;
 		}
 		if (prevSlot !== undefined) {
-			composerDraftsRef.current.set(prevSlot, composerSegmentsRef.current);
+			composerDraftsRef.current.set(prevSlot, composerSegmentsActions.getMain());
 			// info 离开会话：模式归档到旧槽
 			writeComposerModeBySlot(prevSlot, composerModeRef.current);
 		}
@@ -102,7 +105,7 @@ export function useComposer(threadId: string | null = null) {
 			setComposerMode(nextMode);
 		}
 		const draft = composerDraftsRef.current.get(nextSlot) ?? [];
-		if (segmentsContentKey(draft) !== segmentsContentKey(composerSegmentsRef.current)) {
+		if (segmentsContentKey(draft) !== segmentsContentKey(composerSegmentsActions.getMain())) {
 			// info 焦点仍在输入框时，ComposerRichInput 的聚焦白名单会拦截这次“外部替换”写回，
 			// info 导致 DOM 停留旧会话文本；会话切换先移出焦点，保证目标草稿可靠回显。
 			const active =
@@ -112,7 +115,7 @@ export function useComposer(threadId: string | null = null) {
 			}
 			setComposerSegments(draft);
 		}
-	}, [threadId]);
+	}, [threadId, setComposerSegments]);
 
 	const [composerAttachErr, setComposerAttachErr] = useState<string | null>(null);
 	const composerAttachErrTimerRef = useRef<number | null>(null);
@@ -199,12 +202,11 @@ export function useComposer(threadId: string | null = null) {
 	const resetComposerState = useCallback(() => {
 		const slot = composerDraftSlotRef.current;
 		if (slot !== undefined) {
-			composerDraftsRef.current.set(slot, composerSegmentsRef.current);
+			composerDraftsRef.current.set(slot, composerSegmentsActions.getMain());
 		}
 		// info 工作区切换必然把当前会话重置为空态，草稿槽同步切到空态槽，避免被后续切换 effect 覆盖
 		composerDraftSlotRef.current = NO_THREAD_DRAFT_KEY;
-		setComposerSegments([]);
-		setInlineResendSegments([]);
+		composerSegmentsActions.resetAll();
 		streamingStore.setStreamingThinking('');
 		clearStreamingToolPreviewNow();
 		resetLiveAgentBlocks();
@@ -215,9 +217,11 @@ export function useComposer(threadId: string | null = null) {
 	}, [clearStreamingToolPreviewNow, resetLiveAgentBlocks]);
 
 	return {
-		composerSegments,
+		/** 读取主输入框片段（事件回调用，不参与根组件渲染） */
+		getComposerSegments,
 		setComposerSegments,
-		inlineResendSegments,
+		/** 读取内联重发片段 */
+		getInlineResendSegments,
 		setInlineResendSegments,
 		composerMode,
 		setComposerMode: setComposerModePersist,

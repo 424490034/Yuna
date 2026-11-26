@@ -14,8 +14,8 @@ export type UseOpenEditorsSaveWiringParams = {
 	shell: Shell | undefined;
 	/** 按标签解析共享模型 */
 	resolveGroupModel: (tabId: string) => MonacoEditorNS.ITextModel | null;
-	/** 单值编辑器缓冲 */
-	editorValue: string;
+	/** 读取单值编辑器缓冲（外部 store，避免根组件随打字重渲染） */
+	getEditorValue: () => string;
 	/** 保存成功后登记保存版本 */
 	markTabSavedVersion: (tabId: string) => void;
 	/** 刷新 Git 状态 */
@@ -40,7 +40,7 @@ export type OpenEditorsSaveWiringResult = {
 export function useOpenEditorsSaveWiring({
 	shell,
 	resolveGroupModel,
-	editorValue,
+	getEditorValue,
 	markTabSavedVersion,
 	refreshGit,
 	setOpenTabs,
@@ -64,7 +64,7 @@ export function useOpenEditorsSaveWiring({
 				await saveTabs(
 					shell,
 					tabs,
-					(tab) => resolveGroupModel(tab.id)?.getValue() ?? tab.draft ?? editorValue,
+					(tab) => resolveGroupModel(tab.id)?.getValue() ?? tab.draft ?? getEditorValue(),
 					{ onTabSaved: markTabSavedVersion, refreshGit: refreshGit },
 				);
 				setOpenTabs((prev) =>
@@ -80,7 +80,7 @@ export function useOpenEditorsSaveWiring({
 				setSaveAllInProgress(false);
 			}
 		},
-		[shell, resolveGroupModel, editorValue, markTabSavedVersion, refreshGit, setOpenTabs, setSaveToastKey, setSaveToastVisible],
+		[shell, resolveGroupModel, getEditorValue, markTabSavedVersion, refreshGit, setOpenTabs, setSaveToastKey, setSaveToastVisible],
 	);
 
 	return { saveAllInProgress, onSaveAllOpenEditors };

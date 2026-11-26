@@ -28,7 +28,10 @@ interface FileeEngineListProps {
 // info 转换引擎列表
 export function FileeEngineList(props: FileeEngineListProps) {
   const { snapshot, loading, pendingEngineId, t } = props
-  const engines = snapshot?.engines ?? []
+  // info ffmpeg 下载入口已迁到本地模型：未安装时不展示，已由外部提供（owncopy/installed）时仅作展示
+  const engines = (snapshot?.engines ?? []).filter(
+    (engine) => engine.id !== 'ffmpeg' || engine.status !== 'notinstalled',
+  )
   const installing = snapshot?.installing ?? null
 
   return (
@@ -40,6 +43,7 @@ export function FileeEngineList(props: FileeEngineListProps) {
         </div>
       </div>
       <p className="ref-filee-card-desc">{t('settings.filee.engines.desc')}</p>
+      <p className="ref-filee-hint">{t('settings.filee.engines.ffmpegMovedHint')}</p>
       <p className="ref-filee-hint">{t('settings.filee.engines.diskHint')}</p>
 
       {snapshot?.error ? <p className="ref-filee-error">{snapshot.error}</p> : null}

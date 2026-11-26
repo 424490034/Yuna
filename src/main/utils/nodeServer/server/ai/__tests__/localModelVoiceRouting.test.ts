@@ -14,6 +14,9 @@ jest.mock('@huggingface/transformers', () => ({
 }));
 
 import * as localModel from '../localModel';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 // info 构造端点请求
 function request(body: { kind: string; tier?: string; modelId?: string }) {
@@ -65,5 +68,25 @@ describe('localModel 端点 kind 分发', () => {
       expect.objectContaining({ status: 'not_downloaded' }),
     );
     await expect(localModel.reset(request({ kind: 'llm' }))).rejects.toThrow('Unknown model kind: llm');
+  });
+
+  it('ffmpeg 已由其它来源提供时按已安装展示来源', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-ffmpeg-status-'));
+    const binary = path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+    fs.writeFileSync(binary, '');
+    const previous = process.env.YUNA_FFMPEG_PATH;
+    process.env.YUNA_FFMPEG_PATH = binary;
+    try {
+      const snap = await localModel.status(request({ kind: 'ffmpeg' }));
+      expect(snap.status).toBe('ready');
+      expect(snap.source).toBe('env');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.YUNA_FFMPEG_PATH;
+      } else {
+        process.env.YUNA_FFMPEG_PATH = previous;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

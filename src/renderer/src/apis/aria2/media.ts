@@ -14,7 +14,6 @@ import type {
   MergeMediaSegmentsResponse,
   RetryMediaDownloadResponse,
 } from '../../../../main/utils/nodeServer/server/aria2/media';
-import type { MediaFfmpegInstallResult } from '../../../../main/utils/downloadBridge/mediaFfmpegInstall';
 import type { VideoFfmpegStatusResp } from '../../../../main/utils/nodeServer/server/video/format/ffmpegStatus';
 
 export type { MediaDownloadTask } from '../../../../main/utils/downloadBridge/mediaDownload';
@@ -131,15 +130,4 @@ export const useGetMediaToolsStatus = (manual = false) =>
       method: 'post',
     },
     { manual },
-  );
-
-/** 检测并按需安装 FFmpeg */
-export const useInstallMediaFfmpeg = () =>
-  useRequest<MediaFfmpegInstallResult, null>(
-    {
-      url: NodeIPCServerUrl.Aria2MediaToolsInstall,
-      method: 'post',
-      data: null,
-    },
-    { manual: true },
   );

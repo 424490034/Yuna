@@ -959,14 +959,35 @@ export default defineConfig({
               // info bail/ccount/unified/hast 需路径边界限定：纯词会误伤项目源码
               // info （ccount 命中 account、unified 命中 unifiedStreamSender 等 IDE 模块，
               // info 这些模块引 monaco/设置链，会把重包边带回 markdown 组）
-              test: /(react-markdown|remark-|rehype-|micromark|mdast-|[/.]hast[/.@-]|hastscript|unist|vfile|[/.]unified[/.@]|decode\.entities|[/.]entities[/.@]|numeric-character-reference|character-entitie|character-reference|parse-entities|is-decimal|is-hexadecimal|is-alphabetical|is-alphanumerical|parse5|katex|get-east-asian-width|web-namespaces|property-information|space-separated-tokens|comma-separated-tokens|style-to-js|style-to-object|inline-style-parser|html-url-attributes|zwitch|trim-lines|[/.]bail[/.@]|[/.]ccount[/.@]|devlop|is-plain-obj|remend|longest-streak|trough|escape-string-regexp|markdown-table|estree-|decamelize|react-dom[/-]server|pretext|structured-clone|@ungap|deepmerge|[/.]extend[/.@])/,
+              // info stringify-entities 前缀是连字符（[/.]entities 边界不命中）、
+              // info html-void-elements 无既有模式：两者漏网会落入杂组 esm chunk，
+              // info 与 mdast-util-from-markdown 形成 markdown↔esm 循环 chunk 对
+              test: /(react-markdown|remark-|rehype-|micromark|mdast-|[/.]hast[/.@-]|hastscript|unist|vfile|[/.]unified[/.@]|decode\.entities|[/.]entities[/.@]|numeric-character-reference|character-entitie|character-reference|parse-entities|is-decimal|is-hexadecimal|is-alphabetical|is-alphanumerical|parse5|katex|get-east-asian-width|web-namespaces|property-information|space-separated-tokens|comma-separated-tokens|style-to-js|style-to-object|inline-style-parser|html-url-attributes|html-void-elements|stringify-entities|zwitch|trim-lines|[/.]bail[/.@]|[/.]ccount[/.@]|devlop|is-plain-obj|remend|longest-streak|trough|escape-string-regexp|markdown-table|estree-|decamelize|react-dom[/-]server|pretext|structured-clone|@ungap|deepmerge|[/.]extend[/.@])/,
               priority: 10,
             },
             // 图表依赖（recharts 及其 d3 底层）
+            // info 组内正则必须覆盖 recharts 的全部直接依赖（react-smooth/internmap/
+            // info eventemitter3/tiny-invariant）：漏网依赖会落进业务 chunk（如费用面板），
+            // info 形成 charts↔业务 chunk 循环 chunk 对，生产态懒初始化 TDZ
+            // info（报错形态：TypeError: o is not a function，模型计价页崩溃）
             {
               name: 'charts',
-              test: /(recharts|victory-vendor|d3-)/,
+              test: /(recharts|victory-vendor|d3-|react-smooth|internmap|eventemitter3|tiny-invariant)/,
               priority: 10,
+            },
+            // info decimal.js-light 独立成组：recharts（数值刻度）与业务（antd InputNumber
+            // info 计价输入）共用；留在业务 chunk 会形成 charts↔业务 chunk 互引环
+            {
+              name: 'decimal',
+              test: /decimal\.js-light/,
+              priority: 9,
+            },
+            // info lodash 独立成组：recharts/app 共用，若留在业务 chunk 会与 charts 组
+            // info 互引成环；独立组内只含 lodash 自身（无出边），app 与 charts 均单向导入
+            {
+              name: 'lodash',
+              test: /lodash/,
+              priority: 9,
             },
           ],
         },

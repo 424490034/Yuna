@@ -8,6 +8,7 @@ import {
   CloudDownloadOutlined,
   InboxOutlined,
   SoundOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
 import { LOCAL_MODEL_DOWNLOAD_URLS, huggingFaceRepoUrl } from './localModelsDownloadUrls';
 import { useI18n } from '../../../i18n';
@@ -121,11 +122,29 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
         icon: <SoundOutlined />,
         downloadUrl: ttsDownloadUrl,
       },
+      {
+        kind: 'ffmpeg',
+        title: t('settings.localModels.ffmpeg.name'),
+        description: t('settings.localModels.ffmpeg.desc'),
+        size: t('settings.localModels.ffmpeg.size'),
+        icon: <ToolOutlined />,
+        downloadUrl: 'https://ffmpeg.org/download.html',
+      },
     ],
     [sttDownloadUrl, sttSize, t, ttsDownloadUrl, ttsSize],
   );
 
-  /** 使用系统浏览器打开官方下载页 */
+  /** ffmpeg 来源 i18n 键映射 */
+const FFMPEG_SOURCE_KEYS: Record<string, string> = {
+  env: 'settings.localModels.ffmpeg.sourceEnv',
+  'local-model': 'settings.localModels.ffmpeg.sourceLocalModel',
+  'filee-engine': 'settings.localModels.ffmpeg.sourceFilee',
+  'bundled-asset': 'settings.localModels.ffmpeg.sourceBundled',
+  'system-path': 'settings.localModels.ffmpeg.sourceSystem',
+  none: 'settings.localModels.ffmpeg.sourceNone',
+};
+
+/** 使用系统浏览器打开官方下载页 */
   const openExternal = useCallback((url: string) => {
     if (!url) return;
     void window.yunaShell?.invoke('shell:openExternalUrl', url).catch(() => undefined);
@@ -178,6 +197,14 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
         {cards.map((card) => {
           const status = controller.statuses[card.kind];
           const downloading = controller.downloadingKinds.has(card.kind);
+          /** ffmpeg 就绪后展示真实来源（环境变量/本地模型/转换内核/系统 PATH） */
+          const ffmpegSource = controller.progressInfo.ffmpeg?.source;
+          const sourceHint =
+            card.kind === 'ffmpeg' && status === 'ready' && ffmpegSource
+              ? t('settings.localModels.ffmpeg.source', {
+                  source: t(FFMPEG_SOURCE_KEYS[ffmpegSource] ?? 'settings.localModels.ffmpeg.sourceNone'),
+                })
+              : undefined;
           const extra =
             card.kind === 'stt' ? (
               <LocalModelSttSelector
@@ -211,12 +238,14 @@ export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
               online={card.kind === 'tts' && controller.ttsModel === 'edge'}
               externalActive={controller.externalKinds[card.kind]}
               externalImportable={
+                card.kind !== 'ffmpeg' &&
                 !(
                   card.kind === 'tts' &&
                   (controller.ttsModel === 'gptsovits' || controller.ttsModel === 'piper-zh')
                 )
               }
               extra={extra}
+              sourceHint={sourceHint}
               t={t}
               onOpenDownload={() => openExternal(card.downloadUrl)}
               onImportExternal={() => void controller.importExternal(card.kind)}

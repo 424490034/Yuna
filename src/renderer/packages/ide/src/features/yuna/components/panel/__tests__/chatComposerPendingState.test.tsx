@@ -3,7 +3,15 @@ import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { I18nProvider, createTranslate } from '../../../i18n';
 import { ChatComposer } from '../ChatComposer';
-import type { ComposerSegment } from '../../../utils/composerSegments';
+import { composerSegmentsActions } from '../../../utils/composerStore';
+
+// info 片段 store 为模块级单例：每个用例注入非空文本保证「可发送」
+beforeEach(() => {
+  composerSegmentsActions.setMain([{ id: 'seg-test', kind: 'text', text: '你好' }]);
+});
+afterEach(() => {
+  composerSegmentsActions.resetAll();
+});
 
 // info 文件图标依赖 react-dom/server，与本测试无关，替换为占位
 jest.mock('../../common/fileTypeIcons', () => ({
@@ -31,9 +39,7 @@ function buildProps(
   const divRef = () => createRef<HTMLDivElement>();
   return {
     slot: 'hero' as const,
-    segments: [] as ComposerSegment[],
-    setSegments: jest.fn(),
-    canSend: true,
+    canSendReady: true,
     composerRichHeroRef: divRef(),
     composerRichBottomRef: divRef(),
     composerRichInlineRef: divRef(),

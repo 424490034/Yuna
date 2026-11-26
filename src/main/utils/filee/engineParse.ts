@@ -11,6 +11,8 @@ export type FileeEngineStreamEvent =
   | { type: 'progress'; progress: FileeEngineInstallProgress }
   | { type: 'installed'; version?: string }
   | { type: 'removed' }
+  | { type: 'failed'; message?: string }
+  | { type: 'cancelled'; message?: string }
 
 // info 解析引擎清单 JSON
 export function parseEngineListJson(
@@ -50,6 +52,23 @@ export function parseEngineStreamLine(line: string): FileeEngineStreamEvent | nu
   }
   if (record.state === 'removed') {
     return { type: 'removed' }
+  }
+  if (
+    record.state === 'failed' ||
+    record.state === 'cancelled' ||
+    record.state === 'canceled'
+  ) {
+    // info CLI 终态错误写在 error 字段，部分场景使用 reason
+    const message =
+      typeof record.error === 'string'
+        ? record.error
+        : typeof record.reason === 'string'
+          ? record.reason
+          : undefined
+    return {
+      type: record.state === 'failed' ? 'failed' : 'cancelled',
+      ...(message ? { message } : {}),
+    }
   }
   if (record.stage === 'downloading' || record.stage === 'unpacking') {
     const engineId = typeof record.id === 'string' ? record.id : String(record.component ?? '')

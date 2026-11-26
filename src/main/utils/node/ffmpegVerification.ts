@@ -3,7 +3,9 @@
 // info 未提供摘要或签名时结论为 unverified，绝不声称已校验
 
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { isExecutableMagic, readFfmpegMagic } from './ffmpegExecutable';
+import { probeFfmpegBinary } from './ffmpegFunctionalProbe';
 import {
   hashFfmpegFile,
   verifyFfmpegFileSignature,
@@ -33,16 +35,44 @@ export type {
 } from './ffmpegVerificationTypes';
 export { buildFfmpegSignaturePayload } from './ffmpegSignature';
 
-/** 未配置任何摘要时允许的最小文件体积（1 MiB） */
+/** 未识别为共享构建时的默认健全性阈值（1 MiB） */
 const DEFAULT_MIN_BYTES = 1024 * 1024;
 
+/** 共享构建加载器可执行文件的默认阈值（64 KiB） */
+const SHARED_MIN_BYTES = 64 * 1024;
+
+/** 共享构建运行时动态库命名（Windows DLL / Linux lib*.so / macOS lib*.dylib） */
+const SHARED_RUNTIME_PATTERN =
+  /^(?:lib)?(?:avcodec|avformat|avutil|avfilter|swscale|swresample|postproc)[^/\\]*\.(?:dll|so(?:\.\d+)*|dylib)$/i;
+
+/** 判断同目录是否存在共享运行时动态库 */
+const hasSharedFfmpegRuntime = async (binaryPath: string): Promise<boolean> => {
+  try {
+    const entries = await fs.readdir(path.dirname(binaryPath));
+    return entries.some((name) => SHARED_RUNTIME_PATTERN.test(name));
+  } catch {
+    return false;
+  }
+};
+
+/** 汇总用户提示参数 */
+interface BuildMessageParams {
+  /** 逻辑名 */
+  name: FfmpegBinaryName;
+  /** 校验结论 */
+  status: FfmpegVerificationStatus;
+  /** 校验问题列表 */
+  issues: FfmpegVerificationIssue[];
+  /** 是否执行并验证了签名 */
+  signatureChecked: boolean;
+  /** 功能探测是否已执行并通过 */
+  functionalProbeChecked: boolean;
+}
+
 /** 汇总用户提示 */
-const buildMessage = (
-  name: FfmpegBinaryName,
-  status: FfmpegVerificationStatus,
-  issues: FfmpegVerificationIssue[],
-  signatureChecked: boolean,
-): string => {
+const buildMessage = (params: BuildMessageParams): string => {
+  const { name, status, issues, signatureChecked, functionalProbeChecked } =
+    params;
   const label = name === 'ffmpeg' ? 'FFmpeg' : 'FFprobe';
   if (status === 'failed') {
     const reasons = issues
@@ -54,7 +84,9 @@ const buildMessage = (
   if (status === 'verified') {
     return `${label} 校验通过（SHA-256${signatureChecked ? ' 与签名' : ''}）`;
   }
-  return `${label} 未提供发布摘要或签名，未执行完整性校验`;
+  return functionalProbeChecked
+    ? `${label} 功能探测通过，但未提供发布摘要或签名，未执行完整性校验`
+    : `${label} 未提供发布摘要或签名，未执行完整性校验`;
 };
 
 /**
@@ -74,6 +106,7 @@ export const verifyFfmpegBinary = async (
   let executable = false;
   let digestConfigured = false;
   let signatureChecked = false;
+  let functionalProbeChecked = false;
   try {
     const stat = await fs.stat(params.path);
     if (!stat.isFile()) {
@@ -103,7 +136,14 @@ export const verifyFfmpegBinary = async (
       env,
     });
     digestConfigured = Boolean(expectation.sha256);
-    const minBytes = expectation.minBytes ?? DEFAULT_MIN_BYTES;
+    // info 共享构建的可执行文件只是加载器，体积天然较小；按同目录动态库识别布局
+    const sharedRuntime = await hasSharedFfmpegRuntime(params.path);
+    // info 共享布局使用较低阈值，避免把合法加载器误判为损坏
+    const defaultMinBytes = sharedRuntime ? SHARED_MIN_BYTES : DEFAULT_MIN_BYTES;
+    // info 显式阈值优先于默认阈值
+    const minBytes = expectation.minBytes ?? defaultMinBytes;
+    // info 仅显式阈值保持致命，默认阈值只作提示
+    const minBytesExplicit = expectation.minBytes !== undefined;
     if (expectation.sizeBytes !== undefined) {
       if (stat.size !== expectation.sizeBytes) {
         issues.push({
@@ -113,10 +153,11 @@ export const verifyFfmpegBinary = async (
         });
       }
     } else if (stat.size < minBytes) {
+      // info 默认阈值仅作健全性提示；显式阈值仍保持致命
       issues.push({
         code: 'size-mismatch',
         message: `文件大小 ${stat.size} 小于最小要求 ${minBytes}`,
-        fatal: true,
+        fatal: minBytesExplicit,
       });
     }
     if (
@@ -178,6 +219,37 @@ export const verifyFfmpegBinary = async (
       fatal: true,
     });
   }
+  // info 功能探测作为决定性命中：可执行且无硬性失败时执行版本命令
+  const probeOption = params.functionalProbe;
+  if (
+    probeOption &&
+    executable &&
+    !issues.some((issue) => issue.fatal) &&
+    !(platform === 'darwin' && trust.requiresUserAction)
+  ) {
+    try {
+      // info true 使用默认探测，函数用于测试注入
+      const probe = probeOption === true ? probeFfmpegBinary : probeOption;
+      // info 执行 -version 并校验版本 banner
+      const probeResult = await probe(params.path, params.name);
+      if (probeResult.ok) {
+        functionalProbeChecked = true;
+      } else {
+        issues.push({
+          code: 'functional-probe-failed',
+          message: `功能探测失败：${probeResult.error ?? '版本命令未通过'}`,
+          fatal: true,
+        });
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      issues.push({
+        code: 'functional-probe-failed',
+        message: `功能探测失败：${detail}`,
+        fatal: true,
+      });
+    }
+  }
   const failed = issues.some((issue) => issue.fatal);
   const integrityVerified = !failed && (digestConfigured || signatureChecked);
   const status: FfmpegVerificationStatus = failed
@@ -193,10 +265,17 @@ export const verifyFfmpegBinary = async (
     sha256,
     digestConfigured,
     signatureChecked,
+    functionalProbeChecked,
     executable,
     issues,
     trust,
-    message: buildMessage(params.name, status, issues, signatureChecked),
+    message: buildMessage({
+      name: params.name,
+      status,
+      issues,
+      signatureChecked,
+      functionalProbeChecked,
+    }),
   };
 };
 
@@ -216,6 +295,7 @@ export const verifyFfmpegBinaries = async (
         path: params.runtime.ffmpegPath,
         platform,
         env,
+        functionalProbe: params.functionalProbe,
       })
     : null;
   const ffprobe = params.runtime.ffprobePath
@@ -224,6 +304,7 @@ export const verifyFfmpegBinaries = async (
         path: params.runtime.ffprobePath,
         platform,
         env,
+        functionalProbe: params.functionalProbe,
       })
     : null;
   const results = [ffmpeg, ffprobe].filter(

@@ -43,7 +43,7 @@ describe('useRewindSession', () => {
       useRewindSession({
         threadId: 't1',
         messages,
-        draftSegments: [{ id: 's1', kind: 'text', text: 'draft' }] as ComposerSegment[],
+        getDraftSegments: () => [{ id: 's1', kind: 'text', text: 'draft' }] as ComposerSegment[],
         restoreDraft,
         onReloadMessages,
         t: (key, params) => `${key}:${params?.count ?? ''}`,
@@ -82,7 +82,7 @@ describe('useRewindSession', () => {
       useRewindSession({
         threadId: 't1',
         messages,
-        draftSegments: draft,
+        getDraftSegments: () => draft,
         restoreDraft,
         t: (key) => key,
         shell: buildShell(invoke),
@@ -126,7 +126,7 @@ describe('useRewindSession', () => {
       useRewindSession({
         threadId: 't1',
         messages,
-        draftSegments: [],
+        getDraftSegments: () => [],
         restoreDraft: jest.fn(),
         t: (key) => key,
         shell: buildShell(invoke),

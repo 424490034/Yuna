@@ -72,24 +72,18 @@ export function useAgentChatPanelProps({
 		rest.scrollMessagesToBottom, rest.scheduleMessagesScrollToBottom,
 	]);
 
-	// Group 2: Composer state (changes on user input)
+	// Group 2: Composer state (输入片段已迁至外部 store，本组仅在模式/重发态变化时刷新)
 	const composerGroup = useMemo(() => ({
 		composerMode: rest.composerMode,
-		composerSegments: rest.composerSegments,
-		setComposerSegments: rest.setComposerSegments,
-		canSendComposer: rest.canSendComposer,
-		canSendInlineResend: rest.canSendInlineResend,
+		composerSendReady: rest.composerSendReady,
 		sharedComposerProps: rest.sharedComposerProps,
 		resendFromUserIndex: rest.resendFromUserIndex,
-		inlineResendSegments: rest.inlineResendSegments,
-		setInlineResendSegments: rest.setInlineResendSegments,
 		onStartInlineResend: rest.onStartInlineResend,
 		inlineResendRootRef: rest.inlineResendRootRef,
 		onChatPanelDropFiles: rest.onChatPanelDropFiles,
 	}), [
-		rest.composerMode, rest.composerSegments, rest.setComposerSegments,
-		rest.canSendComposer, rest.canSendInlineResend, rest.sharedComposerProps,
-		rest.resendFromUserIndex, rest.inlineResendSegments, rest.setInlineResendSegments,
+		rest.composerMode, rest.composerSendReady, rest.sharedComposerProps,
+		rest.resendFromUserIndex,
 		rest.onStartInlineResend, rest.inlineResendRootRef, rest.onChatPanelDropFiles,
 	]);
 

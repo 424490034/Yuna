@@ -27,8 +27,8 @@
 - 本地文档: `src/main/utils/ltc/readme.md`（原项目 README 副本）
 
 ### ffmpeg / ffprobe
-- 来源: 不再随本应用分发；运行时复用用户在 IDE 设置「工具 → 转换内核」安装的 Filee FFmpeg 引擎，或系统已安装的 ffmpeg/ffprobe
-- 用途: 音视频转码/探针（视频转码、壁纸截图、语音处理、内置「视频理解」MCP server 等）
+- 来源: 应用内「设置 → 本地模型」按固定版本下载（Windows/Linux 为 BtbN 快照构建，macOS 为 Martin Riedl 构建）；也可用环境变量 `YUNA_FFMPEG_PATH`/`FFMPEG_PATH` 指定自备二进制，或复用系统 PATH 中已安装的 ffmpeg/ffprobe
+- 用途: 音视频转码/探针（视频转码、壁纸截图、语音处理、媒体下载合并、内置「视频理解」MCP server 等）
 - 协议: GPL（ffmpeg 本体）——以独立进程调用，不经本应用分发其代码
 
 ---

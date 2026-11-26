@@ -76,6 +76,15 @@ export type {
   AgentUserInputSubmission,
 } from './types/agentSessionTypes';
 export { segmentsToWireText, userMessageToSegments } from './utils/composerSegments';
+export type { ComposerSegment } from './utils/composerSegments';
+// 输入片段外部 store：IDE 与嵌入宿主共用实现、按作用域隔离数据，打字不再触发根组件重渲染
+export {
+  composerSegmentsActions,
+  composerSegmentsStore,
+  DEFAULT_COMPOSER_SCOPE,
+  useComposerSegments,
+} from './utils/composerStore';
+export type { ComposerScope, ComposerSlot } from './utils/composerStore';
 // info 消息 parts 还原为 Composer 片段（内联编辑重发入口复用）
 export { partsToSegments } from './utils/messageParts';
 export { defaultAppearanceSettingsForScheme } from './utils/appearanceSettings';

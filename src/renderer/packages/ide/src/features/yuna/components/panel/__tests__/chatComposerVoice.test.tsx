@@ -17,6 +17,7 @@ import {
   type VoiceConversationController,
 } from '../../../hooks/useVoiceConversation';
 import { ChatComposer } from '../ChatComposer';
+import { composerSegmentsActions } from '../../../utils/composerStore';
 
 /** 切断重编译链与 ACP 订阅（与本测试无关） */
 jest.mock('../ComposerRichInput', () => ({
@@ -68,9 +69,7 @@ function buildProps(
 ): Parameters<typeof ChatComposer>[0] {
   return {
     slot: 'bottom' as const,
-    segments: [],
-    setSegments: jest.fn(),
-    canSend: true,
+    canSendReady: true,
     showGitBranchRow: false,
     composerRichBottomRef: { current: null },
     composerRichHeroRef: { current: null },
@@ -121,6 +120,8 @@ function renderComposer(element: ReactElement) {
 
 describe('ChatComposer 语音输入', () => {
   beforeEach(() => {
+    // info 片段 store 为模块级单例：每个用例前清空，避免跨用例串文本
+    composerSegmentsActions.resetAll();
     resetVoiceTurnSignalForTests();
     lastVoiceParams = null;
     mockedSttSettings.mockReturnValue({ enabled: false, language: 'auto', submitTrigger: 'release' });
@@ -186,46 +187,34 @@ describe('ChatComposer 语音输入', () => {
     expect(isVoiceTurnPending()).toBe(false);
   });
 
-  it('转写命中填入策略时写入草稿并防抖回流，不标记语音轮次', () => {
-    jest.useFakeTimers();
-    try {
-      const onSendText = jest.fn();
-      const setSegments = jest.fn();
-      mockedSttSettings.mockReturnValue({
-        enabled: true,
-        language: 'auto',
-        submitTrigger: 'never',
-      });
-      renderComposer(
-        <ChatComposer
-          {...buildProps({
-            onSendText,
-            setSegments,
-            segments: [{ id: 'seg-1', kind: 'text', text: '你好' }],
-          })}
-        />,
-      );
+
+  it('转写命中填入策略时写入草稿且不标记语音轮次', async () => {
+    const onSendText = jest.fn();
+    mockedSttSettings.mockReturnValue({
+      enabled: true,
+      language: 'auto',
+      submitTrigger: 'never',
+    });
+    // info 预置已有文本：验证语音插入与已有行内文本衔接时补空格
+    composerSegmentsActions.setMain([{ id: 'seg-1', kind: 'text', text: '你好' }]);
+    renderComposer(<ChatComposer {...buildProps({ onSendText })} />);
+
 
       expect(lastVoiceParams?.submitTrigger).toBe('never');
       act(() => {
         lastVoiceParams?.onInsert(' 继续 ');
       });
-
-      expect(onSendText).not.toHaveBeenCalled();
-      expect(isVoiceTurnPending()).toBe(false);
-      // info 草稿下沉：回流窗口内宿主状态尚未更新
-      expect(setSegments).not.toHaveBeenCalled();
-      act(() => {
-        jest.advanceTimersByTime(120);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
       });
-      // info 与已有文本衔接时补空格，避免中英文粘连
-      expect(setSegments).toHaveBeenCalledTimes(1);
-      expect(setSegments.mock.calls[0]?.[0]).toEqual([
-        { id: 'seg-1', kind: 'text', text: '你好 继续' },
-      ]);
-    } finally {
-      jest.useRealTimers();
-    }
+
+
+    expect(onSendText).not.toHaveBeenCalled();
+    expect(composerSegmentsActions.getMain()).toEqual([
+      { id: 'seg-1', kind: 'text', text: '你好 继续' },
+    ]);
+    expect(isVoiceTurnPending()).toBe(false);
+
   });
 
   it('录音期间展示本地预览文本', () => {
