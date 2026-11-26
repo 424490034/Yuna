@@ -2,7 +2,8 @@
  * managedSkills — 受管技能文件写入
  *
  * 口径：
- * - 受管技能与用户技能同库（`.yuna/skills/<slug>/SKILL.md`），技能列表可直接识别；
+ * - 受管技能写入独立库（`.yuna/managed-skills/<slug>/SKILL.md`），与手写技能目录
+ *   物理隔离，自动管理永不触碰用户手写技能；
  * - 仅允许创建新文件或覆盖既有受管文件，绝不改写用户手写技能；
  * - 原子写入（临时文件 + rename），失败抛出由调用方降级告警；
  * - 符号链接边界：根可指向现存目录；断链/非目录与技能目录/SKILL.md 链接一律拒绝。
@@ -201,13 +202,21 @@ export async function listManagedSkillSlugs(workspaceRoot: string): Promise<stri
   return slugs.sort();
 }
 
+/** 已完成旧位置迁移的工作区根（进程级一次性标记，避免每轮 prep 全量扫盘） */
+const migratedRoots = new Set<string>();
+
 /**
  * 迁移旧位置（.yuna/skills）中的受管技能到独立受管库（幂等）：
- * 仅移动 frontmatter 标记为受管的目录，手写技能原样保留；目标已存在则跳过（不覆盖）。
+ * 仅移动 frontmatter 标记为受管的目录，手写技能原样保留；
+ * 受管库已有同名新版本时清理旧位置副本（避免 workspace 源遮挡受管源）。
+ * 每个工作区根只完整扫描一次，后续调用直接返回空列表。
  * @param workspaceRoot 工作区根
- * @returns 实际迁移的 slug 列表
+ * @returns 本次实际迁移的 slug 列表
  */
 export async function migrateLegacyManagedSkills(workspaceRoot: string): Promise<string[]> {
+  if (migratedRoots.has(workspaceRoot)) {
+    return [];
+  }
   const legacyRoot = resolveWorkspaceSkillsRoot(workspaceRoot);
   const managedRoot = resolveManagedSkillsRoot(workspaceRoot);
   let entries: string[] = [];
@@ -216,10 +225,12 @@ export async function migrateLegacyManagedSkills(workspaceRoot: string): Promise
       .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
       .map((entry) => entry.name);
   } catch {
-    // info 旧目录不存在（全新工作区）：无需迁移
+    // info 旧目录不存在（全新工作区）：无需迁移，标记完成避免重复探测
+    migratedRoots.add(workspaceRoot);
     return [];
   }
   const migrated: string[] = [];
+  let failed = false;
   for (const slug of entries) {
     const legacyFile = path.join(legacyRoot, slug, 'SKILL.md');
     const raw = await fs.readFile(legacyFile, 'utf8').catch(() => null);
@@ -229,12 +240,18 @@ export async function migrateLegacyManagedSkills(workspaceRoot: string): Promise
     }
     const targetDir = path.join(managedRoot, slug);
     const targetFile = path.join(targetDir, 'SKILL.md');
-    // info 目标已存在则跳过，避免覆盖更新版本的受管技能
+    // info 目标已存在：新版本已在受管库，清理旧位置副本避免 workspace 源遮挡受管源
     if (await fs.access(targetFile).then(() => true).catch(() => false)) {
+      // info 仅清理受管内容的旧副本（手写内容已在上面 continue 跳过），失败留待下轮
+      await fs.rm(path.join(legacyRoot, slug), { recursive: true, force: true }).catch(() => {
+        failed = true;
+      });
       continue;
     }
     try {
       await fs.mkdir(managedRoot, { recursive: true });
+      // info 受管库根若为符号链接，只允许解析到现存目录（与写入同一边界）
+      await assertSkillsRootSafe(managedRoot);
       await fs.rename(path.join(legacyRoot, slug), targetDir);
       migrated.push(slug);
     } catch {
@@ -244,9 +261,13 @@ export async function migrateLegacyManagedSkills(workspaceRoot: string): Promise
         await fs.rm(path.join(legacyRoot, slug), { recursive: true, force: true });
         migrated.push(slug);
       } catch {
-        // info 迁移失败静默：旧位置仍可被发现层扫描到，不影响可用性
+        // info 迁移失败：旧位置仍可被发现层扫描到，不影响可用性；下轮重试
+        failed = true;
       }
     }
+  }
+  if (!failed) {
+    migratedRoots.add(workspaceRoot);
   }
   return migrated;
 }

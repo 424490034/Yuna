@@ -15,6 +15,7 @@ import {
 /** 技能 provider 标识（比能力源更细的来源粒度） */
 export const SKILL_PROVIDER_IDS = [
 	'workspace',
+	'managed',
 	'user',
 	'claude',
 	'cursor',
@@ -32,6 +33,7 @@ export const SKILL_PROVIDER_CAPABILITY_SOURCE: Readonly<
 	Record<SkillProviderId, CapabilitySourceId>
 > = Object.freeze({
 	workspace: 'workspace',
+	managed: 'workspace',
 	user: 'user',
 	claude: 'legacy',
 	cursor: 'legacy',
@@ -52,6 +54,8 @@ export const SKILL_PROVIDER_PRIORITY: Readonly<Record<SkillProviderId, number>> 
 		plugin: 50,
 		openclaw: 55,
 		builtin: 60,
+		// info 受管技能为自动生成产物，入场最末：同名手写/内置技能恒胜
+		managed: 70,
 	});
 
 /** 未登记 provider 的优先级（低于全部已知来源，且不禁用） */

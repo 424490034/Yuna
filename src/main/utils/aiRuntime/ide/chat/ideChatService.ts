@@ -285,7 +285,7 @@ import {
   loadEnabledInstalledSkills,
   loadInstalledSkills,
 } from '../../prompt/installedSkills';
-import { loadSkills, type SkillSourceDir } from '../../prompt/skills';
+import { loadSkills, setActiveSkills, type SkillSourceDir } from '../../prompt/skills';
 import type { Skill } from '../../prompt/skillTypes';
 import { getOpenClawResolvedDir } from '../../../openclaw/utils/paths';
 import type { OpenClawSkill } from '../../core/types';
@@ -5135,6 +5135,7 @@ const USER_SKILLS_DIR = '.yuna/skills';
 /** provider → agent 能力源归一表（.yuna 双级独立整源；生态目录归 legacy；openclaw/plugin 归 plugin） */
 const AGENT_SKILL_SOURCE_BY_PROVIDER: Record<SkillProviderId, AgentPrepSkill['source']> = {
   workspace: 'workspace',
+  managed: 'workspace',
   user: 'user',
   claude: 'legacy',
   cursor: 'legacy',
@@ -5217,6 +5218,9 @@ async function loadWorkspaceDiskSkills(
     enableClaudeUser: true,
     userSourceOptIns: { user: true, cursor: true, opencode: true },
   });
+  // info 进程级技能快照回填：manage_skill 的手写占名判定（isNameClaimedByAuthoredSkill）
+  // info 依赖此快照，否则跨源同名检查在生产环境永远为空检
+  setActiveSkills(loaded.skills);
   const prepSkills = (
     await Promise.all(loaded.skills.map((skill) => toAgentPrepSkill(skill)))
   ).filter((skill): skill is AgentPrepSkill => skill !== undefined);

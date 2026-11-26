@@ -3,7 +3,13 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { listManagedSkillSlugs, resolveManagedSkillsRoot, writeManagedSkill } from '../managedSkills';
+import {
+  hasAuthoredSkill,
+  listManagedSkillSlugs,
+  migrateLegacyManagedSkills,
+  resolveManagedSkillsRoot,
+  writeManagedSkill,
+} from '../managedSkills';
 
 /** 构造受管技能草稿 */
 function makeDraft(slug: string) {
@@ -172,5 +178,82 @@ describe('受管技能写入符号链接边界', () => {
     } finally {
       await fs.rm(outside, { recursive: true, force: true });
     }
+  });
+});
+
+describe('手写占名拦截与旧位置迁移', () => {
+  let workspaceRoot: string;
+
+  beforeEach(async () => {
+    workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-managed-migrate-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(workspaceRoot, { recursive: true, force: true });
+  });
+
+  /** 在手写技能库写入一个技能（managed 标记可选） */
+  async function writeSkillAt(slug: string, managed: boolean): Promise<void> {
+    const dir = path.join(workspaceRoot, '.yuna', 'skills', slug);
+    await fs.mkdir(dir, { recursive: true });
+    const frontmatter = managed ? 'managed: true\n' : '';
+    await fs.writeFile(
+      path.join(dir, 'SKILL.md'),
+      `---\nname: ${slug}\n${frontmatter}---\n\n正文\n`,
+      'utf8',
+    );
+  }
+
+  it('hasAuthoredSkill 只认手写内容，受管内容与缺失目录均为 false', async () => {
+    await writeSkillAt('handwritten', false);
+    await writeSkillAt('managed-one', true);
+    expect(await hasAuthoredSkill(workspaceRoot, 'handwritten')).toBe(true);
+    expect(await hasAuthoredSkill(workspaceRoot, 'managed-one')).toBe(false);
+    expect(await hasAuthoredSkill(workspaceRoot, 'missing')).toBe(false);
+  });
+
+  it('同名手写技能占用时受管写入被拒绝', async () => {
+    await writeSkillAt('occupied', false);
+    await expect(
+      writeManagedSkill({ workspaceRoot, draft: makeDraft('occupied') }),
+    ).rejects.toThrow(/手写版本/);
+    // info 手写文件原样保留，受管库无产物
+    expect(
+      (await fs.readFile(path.join(workspaceRoot, '.yuna', 'skills', 'occupied', 'SKILL.md'), 'utf8')),
+    ).toContain('正文');
+    expect(await listManagedSkillSlugs(workspaceRoot)).toEqual([]);
+  });
+
+  it('旧位置受管技能迁移到独立库，手写技能留在原地', async () => {
+    await writeSkillAt('legacy-managed', true);
+    await writeSkillAt('legacy-authored', false);
+    const migrated = await migrateLegacyManagedSkills(workspaceRoot);
+    expect(migrated).toEqual(['legacy-managed']);
+    expect(await listManagedSkillSlugs(workspaceRoot)).toEqual(['legacy-managed']);
+    expect(
+      await fs.access(path.join(workspaceRoot, '.yuna', 'skills', 'legacy-managed')).then(() => true).catch(() => false),
+    ).toBe(false);
+    expect(
+      await fs.access(path.join(workspaceRoot, '.yuna', 'skills', 'legacy-authored', 'SKILL.md')).then(() => true).catch(() => false),
+    ).toBe(true);
+  });
+
+  it('受管库已有同名新版本时清理旧位置副本（避免 workspace 源遮挡）', async () => {
+    await writeSkillAt('both-places', true);
+    await writeManagedSkill({ workspaceRoot, draft: makeDraft('both-places') });
+    await migrateLegacyManagedSkills(workspaceRoot);
+    expect(
+      await fs.access(path.join(workspaceRoot, '.yuna', 'skills', 'both-places')).then(() => true).catch(() => false),
+    ).toBe(false);
+    expect(await listManagedSkillSlugs(workspaceRoot)).toEqual(['both-places']);
+  });
+
+  it('同一工作区重复调用只完整扫描一次', async () => {
+    await writeSkillAt('once', true);
+    expect(await migrateLegacyManagedSkills(workspaceRoot)).toEqual(['once']);
+    // info 第二次调用直接短路，即使旧位置又出现内容也不再扫描
+    await writeSkillAt('second', true);
+    expect(await migrateLegacyManagedSkills(workspaceRoot)).toEqual([]);
+    expect(await listManagedSkillSlugs(workspaceRoot)).toEqual(['once']);
   });
 });
