@@ -1376,7 +1376,7 @@ import {
   forgetThreadSkillBodyInjections,
 } from './skillDedupCore';
 // info 技能路由提示（RoutingHint）：缓存开关 + 后台压缩调度
-import { buildHintRequestsFromSkills, collectCachedHints } from './skillHintCompressor';
+import { buildHintRequestsFromSkills, collectCachedHints, setHintModelResolver } from './skillHintCompressor';
 import { isRoutingHintsEnabled } from './skillHintStore';
 // info 技能相关性稳定排序（W3 溢出补发：截断尾部按用户文本相关性优先补发）
 import { sortSkillsByRelevance } from './skillRelevanceCore';
@@ -6150,6 +6150,8 @@ function toInstalledSkillLike(skill: OpenClawSkill): { slug: string; name?: stri
 /**
  * 装配清单并入项目已安装技能（prompt/installedSkills 装载，enabled 过滤）：
  * 装配清单（磁盘/设置域/插件/继承）同名优先，installed 仅补位寻址键；
+ * openclaw 来源已进 loadSkills 的 sources 表参与裁决，此处对 openclaw 目录命中项
+ * 不再补位（避免同一技能在 skill:// 注册表出现重复条目）；
  * 装载失败静默降级为原清单（skill:// 数据源不因可选源中断）。
  * @param skills 装配侧技能清单
  * @returns 合并后的 skill:// 注册输入清单
@@ -6165,11 +6167,22 @@ async function mergeInstalledSkillLikes(
     const keys = new Set(
       skills.map((skill) => (skill.name || skill.slug || '').toLowerCase()),
     );
+    // info 装配清单已覆盖的技能目录（openclaw 源经 loadSkills 入场）：同目录不重复补位
+    const coveredDirs = new Set(
+      skills
+        .map((skill) => (skill as { skillDir?: string }).skillDir)
+        .filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
+        .map((dir) => dir.replace(/\\/g, '/').toLowerCase()),
+    );
     const supplements = installed
-      .filter(
-        (skill) =>
-          !keys.has(skill.slug.toLowerCase()) && !keys.has((skill.name || skill.slug).toLowerCase()),
-      )
+      .filter((skill) => {
+        if (keys.has(skill.slug.toLowerCase()) || keys.has((skill.name || skill.slug).toLowerCase())) {
+          return false;
+        }
+        // info 同目录已被装配清单覆盖：技能已存在于注册表，不再补位
+        const dir = skill.skillDir?.replace(/\\/g, '/').toLowerCase();
+        return !(dir !== undefined && coveredDirs.has(dir));
+      })
       .map(toInstalledSkillLike);
     return supplements.length > 0 ? [...skills, ...supplements] : skills;
   } catch {
@@ -6529,6 +6542,14 @@ async function buildTurnSystemAppend(
     prepMark('sync-skills');
     // info 技能重发现缝：skill:// 读取发现清单漂移时重跑收集 + 刷新进程快照并返回新鲜清单
     setSkillRediscoveryHook(async () => syncProcessSkills(await recollectAssemblySkills(workspaceRoot)));
+    // info 技能路由提示压缩模型解析注入（W2）：smol 辅助角色解析在本模块持有，
+    // info 经注入位交给 skillHintCompressor，避免其反向 import 本模块造成双向依赖
+    setHintModelResolver({
+      resolveModel() {
+        const selection = resolveIdeAuxiliaryModelSelection('smol');
+        return selection ? { entryId: selection.entryId, config: selection.config } : undefined;
+      },
+    });
     // info skill:// 正文读取使用统计（W4/A10）：自主读取 SKILL.md 成功时记一次使用（fire-and-forget）。
     // info slug 按技能目录基名取（workspace 技能目录 = .yuna/skills/<slug>）；user 级/插件源技能
     // info 在 workspace 根下无对应文件，recordSkillUsage 静默跳过——统计仅覆盖 workspace 技能，本期可接受

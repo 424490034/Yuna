@@ -341,9 +341,17 @@ export async function findSkillsByTag(tag: string): Promise<SystemSkillEntry[]> 
 }
 
 // info 获取系统预设技能列表（不扫描文件系统）
+/**
+ * 取系统预设技能列表（不扫描文件系统）：
+ * 仅返回磁盘目录真实存在的预设（目录缺失的占位条目一律不产出，避免生态面板展示不可用技能）。
+ * @returns 实际可用的预设技能条目
+ */
 export function getSystemPresetSkills(): SystemSkillEntry[] {
   const bundledDir = getBundledSkillsDir();
-  return SYSTEM_PRESET_SKILLS.map((preset) => ({
+  return SYSTEM_PRESET_SKILLS.filter((preset) => {
+    // info 目录不存在的预设不产出（占位技能无 SKILL.md，模型无法读取）
+    return fs.existsSync(path.join(bundledDir, preset.slug, 'SKILL.md'));
+  }).map((preset) => ({
     ...preset,
     directory: path.join(bundledDir, preset.slug),
     sourceType: 'preset' as SystemSkillSourceType,

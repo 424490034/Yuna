@@ -9,7 +9,6 @@ import { generateText } from 'ai';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import { waitBeforeModelCall } from '../../core/pause/pauseBoundary';
-import { resolveIdeAuxiliaryModelSelection } from './ideChatService';
 import { getSkillHintStore, type SkillHintStore } from './skillHintStore';
 import {
   buildCompressPrompt,
@@ -39,18 +38,26 @@ export interface HintModelResolver {
 }
 
 /**
- * 缺省解析器：smol 角色（快速轻量辅助角色，resolveIdeAuxiliaryModelSelection，
- * 未显式配置时回退默认模型解析链，与辅助角色既有语义一致）；
- * 辅助策略关闭 / 无凭据 / 解析失败返回 null → 本层归一为 undefined 降级。
- * info 本仓辅助角色域无 tiny 档（仅有 slow/smol），压缩统一走 smol。
+ * 模型解析注入位：装配侧（ideChatService）启动时经 setHintModelResolver 注入 smol 辅助角色解析，
+ * 避免本模块反向 import 巨型服务模块造成双向依赖。未注入时降级不压缩。
+ */
+let injectedResolver: HintModelResolver | undefined;
+
+/**
+ * 注入压缩模型解析器（装配侧调用一次；传 undefined 关闭注入）。
+ * @param resolver 模型解析实现
+ */
+export function setHintModelResolver(resolver: HintModelResolver | undefined): void {
+  injectedResolver = resolver;
+}
+
+/**
+ * 缺省解析器兜底：未注入时返回 undefined（降级不压缩，渲染层用 preview 占位）。
+ * info 本仓辅助角色域无 tiny 档（仅 slow/smol），压缩统一走 smol。
  */
 const defaultModelResolver: HintModelResolver = {
   resolveModel(): HintModelSelection | undefined {
-    const selection = resolveIdeAuxiliaryModelSelection('smol');
-    if (selection) {
-      return { entryId: selection.entryId, config: selection.config };
-    }
-    return undefined;
+    return injectedResolver?.resolveModel();
   },
 };
 
