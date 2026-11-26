@@ -15,6 +15,30 @@ export const MESSAGES_SCROLL_TO_BOTTOM_BUTTON_DISTANCE_PX = 180;
 const MESSAGES_THREAD_OPEN_SETTLE_DELAY_MS = 420;
 const MESSAGES_THREAD_OPEN_SETTLE_MID_DELAY_MS = 180;
 
+/** 平滑贴底收敛的最大帧数（约 1.5s，兜底裁剪/惰性布局持续增长） */
+export const MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES = 90;
+
+/** 平滑贴底收敛判定参数 */
+export type ProgrammaticBottomConvergence = {
+	/** 已运行帧数 */
+	frames: number;
+	/** 距目标连续稳定的帧数 */
+	stableFrames: number;
+	/** 当前距目标像素差 */
+	distanceToTarget: number;
+};
+
+/**
+ * 平滑贴底是否收敛：距离目标足够近且连续稳定三帧，或达到最大帧数兜底。
+ * 裁剪/内容惰性布局下 scrollHeight 会继续增长，需在滚动帧重算目标而不是一次定位。
+ */
+export function shouldSettleProgrammaticBottomScroll(params: ProgrammaticBottomConvergence): boolean {
+	if (params.frames >= MESSAGES_SMOOTH_CONVERGE_MAX_FRAMES) {
+		return true;
+	}
+	return Math.abs(params.distanceToTarget) <= 2 && params.stableFrames >= 3;
+}
+
 export type MessagesScrollSnapshot = {
 	scrollTop: number;
 	distanceFromBottom: number;
@@ -275,6 +299,8 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 	const suppressScrollToBottomButtonRef = useRef(false);
 	const suppressScrollToBottomButtonTimerRef = useRef<number | null>(null);
 	const messagesScrollToBottomRafRef = useRef<number | null>(null);
+	/** 平滑贴底收敛动画帧（内容增量布局时逐帧校正目标） */
+	const smoothBottomConvergeRafRef = useRef<number | null>(null);
 	const programmaticBottomScrollRef = useRef(false);
 	const programmaticBottomScrollTimerRef = useRef<number | null>(null);
 	const messagesTrackScrollHeightRef = useRef(0);
@@ -302,6 +328,11 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		if (programmaticBottomScrollTimerRef.current !== null) {
 			window.clearTimeout(programmaticBottomScrollTimerRef.current);
 			programmaticBottomScrollTimerRef.current = null;
+		}
+		// info 用户滚动/切线程时同时取消平滑收敛循环
+		if (smoothBottomConvergeRafRef.current !== null) {
+			cancelAnimationFrame(smoothBottomConvergeRafRef.current);
+			smoothBottomConvergeRafRef.current = null;
 		}
 	}, []);
 
@@ -433,6 +464,60 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		[getContentBottomGeometry, syncMessagesScrollState]
 	);
 
+	/**
+	 * 启动平滑贴底收敛：初始目标交给平滑滚动，随后逐帧重算内容底；
+	 * 惰性布局导致 scrollHeight 增长时直接补到新目标，避免滚动停在半途。
+	 */
+	const startSmoothBottomConvergence = useCallback(
+		(options: ScrollMessagesToBottomOptions, initialTarget: number) => {
+			// 取消上一轮收敛
+			if (smoothBottomConvergeRafRef.current !== null) {
+				cancelAnimationFrame(smoothBottomConvergeRafRef.current);
+				smoothBottomConvergeRafRef.current = null;
+			}
+			// 已运行帧数
+			let frames = 0;
+			// 连续稳定帧数
+			let stableFrames = 0;
+			// 最近一次采用的目标
+			let lastTarget = initialTarget;
+			/** 单帧收敛步进 */
+			const step = () => {
+				// 当前滚动容器
+				const el = messagesViewportRef.current;
+				if (!el) {
+					smoothBottomConvergeRafRef.current = null;
+					return;
+				}
+				// 本帧重算的内容底目标
+				const target = resolveContentBottomFromGeometry(
+					el,
+					getContentBottomGeometry(el, messagesTrackRef.current),
+					{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
+				);
+				// info 内容底增长：直接补到新目标（平滑滚动无法感知新增长，会停在旧目标）
+				if (target > lastTarget + 1) {
+					lastTarget = target;
+					stableFrames = 0;
+					el.scrollTop = target;
+				} else {
+					stableFrames += 1;
+				}
+				frames += 1;
+				// 当前距目标差值
+				const distanceToTarget = target - el.scrollTop;
+				if (shouldSettleProgrammaticBottomScroll({ frames, stableFrames, distanceToTarget })) {
+					smoothBottomConvergeRafRef.current = null;
+					syncMessagesScrollState('programmatic');
+					return;
+				}
+				smoothBottomConvergeRafRef.current = requestAnimationFrame(step);
+			};
+			smoothBottomConvergeRafRef.current = requestAnimationFrame(step);
+		},
+		[awaitingReplyRef, getContentBottomGeometry, messagesTrackRef, syncMessagesScrollState]
+	);
+
 	const onMessagesScroll = useCallback(() => {
 		syncMessagesScrollState('user');
 	}, [syncMessagesScrollState]);
@@ -461,13 +546,28 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				clearScrollToBottomButtonSuppression();
 			}
 			setShowScrollToBottomButton(false);
-			applyResolvedBottomScroll(behavior, options);
+			// 平滑滚动后启动收敛循环：窗口裁剪/内容惰性布局会让 scrollHeight 继续增长
+			const converged = behavior === 'smooth' && applyResolvedBottomScroll(behavior, options);
+			if (behavior === 'smooth' && converged) {
+				// 初始内容底目标（平滑滚动起点）
+				const initialTarget = resolveContentBottomFromGeometry(
+					el,
+					getContentBottomGeometry(el, messagesTrackRef.current),
+					{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
+				);
+				startSmoothBottomConvergence(options, initialTarget);
+			} else if (behavior !== 'smooth') {
+				applyResolvedBottomScroll(behavior, options);
+			}
 		},
 		[
 			applyResolvedBottomScroll,
 			clearScrollToBottomButtonSuppression,
 			startProgrammaticBottomScrollGuard,
+			startSmoothBottomConvergence,
 			syncMessagesScrollState,
+			getContentBottomGeometry,
+			awaitingReplyRef,
 		]
 	);
 
@@ -500,6 +600,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 		if (messagesScrollToBottomRafRef.current !== null) {
 			cancelAnimationFrame(messagesScrollToBottomRafRef.current);
 			messagesScrollToBottomRafRef.current = null;
+		}
+		if (smoothBottomConvergeRafRef.current !== null) {
+			cancelAnimationFrame(smoothBottomConvergeRafRef.current);
+			smoothBottomConvergeRafRef.current = null;
 		}
 	}, [currentId, clearScrollToBottomButtonSuppression, clearProgrammaticBottomScrollGuard]);
 
@@ -674,6 +778,10 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 			if (messagesScrollToBottomRafRef.current !== null) {
 				cancelAnimationFrame(messagesScrollToBottomRafRef.current);
 				messagesScrollToBottomRafRef.current = null;
+			}
+			if (smoothBottomConvergeRafRef.current !== null) {
+				cancelAnimationFrame(smoothBottomConvergeRafRef.current);
+				smoothBottomConvergeRafRef.current = null;
 			}
 			clearScrollToBottomButtonSuppression();
 			clearProgrammaticBottomScrollGuard();

@@ -21,15 +21,31 @@ export type ExplorerQuickCommand = {
 /** 当前命令清单（空数组表示无工作区/未注册） */
 let state: readonly ExplorerQuickCommand[] = [];
 
-/** 订阅者集合 */
+/** 当前命令清单语义签名（id/label/enabled；run 闭包变化不触发订阅重渲染） */
+let stateSignature = '';
+
+/** 订阅监听器集合 */
 const listeners = new Set<() => void>();
 
+/** 计算命令清单语义签名：只比较影响 UI 的字段，避免函数闭包每次新建导致无限通知 */
+function buildCommandSignature(commands: readonly ExplorerQuickCommand[]): string {
+	return commands
+		.map((item) => `${item.id}\u0000${item.label}\u0000${item.enabled ? '1' : '0'}`)
+		.join('\u0001');
+}
+
 /**
- * 写入资源管理器命令清单（引用替换触发订阅者重渲）。
- * @param commands 最新命令清单
+ * 写入资源管理器快捷命令清单（整体替换，幂等覆盖）
+ * @param commands 命令清单
  */
 export function setExplorerQuickCommands(commands: readonly ExplorerQuickCommand[]): void {
+	const nextSignature = buildCommandSignature(commands);
+	// info 始终更新最新闭包；仅语义变化才通知，防止 effect 每轮重建命令导致 setState 循环
 	state = commands;
+	if (nextSignature === stateSignature) {
+		return;
+	}
+	stateSignature = nextSignature;
 	for (const listener of listeners) {
 		listener();
 	}

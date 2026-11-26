@@ -4,6 +4,9 @@
  * 覆盖：ANSI 控制序列剥离、纯文本原样保留、超长输出裁剪并给出提示。
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { sanitizeTerminalOutputForModel } from '../terminalOutputSanitizeCore';
 
 describe('sanitizeTerminalOutputForModel', () => {
@@ -58,5 +61,33 @@ describe('sanitizeTerminalOutputForModel', () => {
 		expect(out.text.length).toBeLessThan(200_000);
 		expect(out.text).toContain('BEGIN');
 		expect(out.text).toContain('END-MARKER');
+	});
+
+	it('超限输出落盘到会话 local:// 根并提示回读地址', async () => {
+		const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yuna-terminal-spill-'));
+		const first = 'HEAD-MARKER\n';
+		const last = '\nTAIL-MARKER-6000';
+		const out = sanitizeTerminalOutputForModel({
+			command: 'node -e print',
+			output: first + 'x'.repeat(300_000) + last,
+			exitCode: 0,
+			spill: { sessionId: 'thread-spill', artifactsDir },
+		});
+		expect(out.artifactPath).toMatch(/^local:\/\/\d+\.log$/);
+		// info 截断提示只标注「已落盘」，回读地址由附加 notice 提供（调用方拼接 text+notice）
+		expect(out.text).toContain('full output saved');
+		expect(out.notice).toContain(out.artifactPath);
+		const spillFile = path.join(artifactsDir, 'local', out.artifactPath.replace('local://', ''));
+		const deadline = Date.now() + 3_000;
+		let content = '';
+		while (Date.now() < deadline) {
+			content = fs.existsSync(spillFile) ? fs.readFileSync(spillFile, 'utf8') : '';
+			if (content.includes('HEAD-MARKER') && content.includes('TAIL-MARKER-6000')) {
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		expect(content).toContain('HEAD-MARKER');
+		expect(content).toContain('TAIL-MARKER-6000');
 	});
 });

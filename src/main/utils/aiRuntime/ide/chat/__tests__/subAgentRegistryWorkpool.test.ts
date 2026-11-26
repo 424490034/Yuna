@@ -63,4 +63,23 @@ describe('SubAgentRegistry workpool keep-alive', () => {
     registry.stopThread('t1', 'stopped');
     await expect(pending).resolves.toEqual([]);
   });
+
+  it('isParkedWorker 仅在 keepAlive 驻留等待输入时成立', async () => {
+    const registry = createSubAgentRegistry();
+    const task = registry.create('t1', 'do work');
+    // info 普通任务与未进入等待的 keepAlive 都不算驻留
+    expect(registry.isParkedWorker(task.id)).toBe(false);
+    registry.setKeepAlive(task.id, true);
+    expect(registry.isParkedWorker(task.id)).toBe(false);
+    const controller = new AbortController();
+    const pending = registry.waitForInput(task.id, controller.signal);
+    expect(registry.isParkedWorker(task.id)).toBe(true);
+    // info 在等新一轮结果时不算驻留（承载在跑批次）
+    const round = registry.nextRoundResult(task.id, controller.signal);
+    expect(registry.isParkedWorker(task.id)).toBe(false);
+    registry.pushRoundResult(task.id, { text: 'round1' });
+    await expect(round).resolves.toEqual({ text: 'round1' });
+    registry.finish(task.id, 'stopped', 'closed');
+    await expect(pending).resolves.toEqual([]);
+  });
 });

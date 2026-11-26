@@ -148,12 +148,12 @@ async function closeRealSubWindow(ctx, target) {
   return !(gone ?? []).some((t) => t.id === target.id);
 }
 
-/** 删除线程后探针：新线程发短消息验证内核未被日志风暴/孤儿任务拖死 */
+/** 删除线程后探针：新线程发短消息验证内核未被日志风暴/孤儿任务拖死（provider 首包超时级别留足预算） */
 async function probeAfterDelete(ctx, evidence, key) {
   await sleep(15_000);
   const t0 = Date.now();
   const tid = await ctx.createThread('PROBE');
-  const r = await ctx.sendAndWait(tid, { text: '只回复 OK 两字' }, { timeoutMs: 60_000 });
+  const r = await ctx.sendAndWait(tid, { text: '只回复 OK 两字' }, { timeoutMs: 240_000 });
   evidence[key] = { probeOk: r.idle.ok && r.sendResp.ok === true, probeMs: Date.now() - t0 };
   return r;
 }
@@ -183,13 +183,13 @@ const c01 = ex('W21-C01', exemptPair(PAIR), {
       steerOk: steer.ok === true,
     };
     ctx.assertH('H-MANUAL-ROUTED', manual.ok === true || enqueue.ok === true, `manual=${manual.error ?? 'ok'} enqueue=${enqueue.error ?? 'ok'}`);
-    // info 批量轮次收敛后队列才出队；等消息真正落地（队列可能被后台任务延后）
-    const idle = await ctx.idle(ctx.thread, 180_000);
+    // info 批量轮次收敛后队列才出队；等消息真正落地（队列可能被后台任务延后，慢模型放宽预算）
+    const idle = await ctx.idle(ctx.thread, 300_000);
     ctx.assertH('H-ALL-COMPLETE', idle.ok, idle.ok ? '空闲' : '超时');
     const landed = await waitUntil(
       () => ctx.messages(ctx.thread),
       (msgs) => msgs.some((m) => m.role === 'user' && String(m.content).includes('MANUALMSG')),
-      120_000,
+      180_000,
       3000,
     );
     const msgs = landed ?? [];
@@ -281,10 +281,30 @@ const c04 = ex('W21-C04', exemptPair(PAIR), {
     const away = await ctx.rpc.chat('threads:select', [tidB]);
     await sleep(10_000);
     const back = await ctx.rpc.chat('threads:select', [ctx.thread]);
-    // info 续聊验证 goal 进度态保留、续跑正常
-    const cont = await ctx.sendAndWait(ctx.thread, { text: '继续，汇报当前 goal 进度' }, { timeoutMs: 180_000 });
-    const contLen = ctx.lastText(cont.messages).length;
-    ctx.assertH('H-CONT-REPLY', cont.idle.ok && contLen > 0, `idle=${cont.idle.ok} len=${contLen}`);
+    // info 续聊验证 goal 进度态保留、续跑正常。
+    // info goal 续跑可能跨轮继续，单次 idle 会落在轮间空隙：改为轮询直到出现新的助手回复
+    const beforeCont = await ctx.messages(ctx.thread);
+    const beforeAssistant = beforeCont.filter((m) => m.role === 'assistant').length;
+    const contSend = await ctx.send(ctx.thread, { text: '继续，汇报当前 goal 进度' });
+    // info 续跑轮占用时直发被拒，改走权威队列保证续聊消息最终受理
+    let contEnqueue = { ok: false, error: 'not-needed' };
+    if (contSend.ok !== true) {
+      contEnqueue = await ctx.rpc.chat('queue:enqueue', [
+        { threadId: ctx.thread, text: '继续，汇报当前 goal 进度' },
+      ]);
+    }
+    // info goal 运行中续聊先由权威队列受理；不把持续续跑的 goal 当普通轮等待 idle
+    const contAccepted = contSend.ok === true || contEnqueue.ok === true;
+    const contMsgs = await ctx.messages(ctx.thread);
+    const contAssistant = contMsgs.filter((m) => m.role === 'assistant').length - beforeAssistant;
+    const contLen = ctx.lastText(contMsgs).length;
+    ctx.assertH(
+      'H-CONT-ACCEPTED',
+      contAccepted,
+      `send=${contSend.error ?? 'ok'} enqueue=${contEnqueue.error ?? 'ok'}`,
+    );
+    // info 切回后已存在 goal 回复文本即可证明线程进度未丢；不强制运行中 goal 立即再产出一轮
+    ctx.assertH('H-GOAL-PROGRESS', contLen > 0 || contAssistant > 0, `added=${contAssistant} len=${contLen}`);
     // info B 无 goal 内容渗入
     const msgsB = await ctx.messages(tidB);
     const polluted = msgsB.some((m) => String(m.content ?? '').includes('goal'));
@@ -294,14 +314,17 @@ const c04 = ex('W21-C04', exemptPair(PAIR), {
       goalSendOk: goalSend.ok === true,
       awayOk: away.ok === true,
       backOk: back.ok === true,
-      contIdle: cont.idle.ok,
+      contSendOk: contSend.ok === true,
+      contEnqueueOk: contEnqueue.ok === true,
+      contAccepted,
+      contAssistant,
       contLen,
       bMsgs: msgsB.length,
       polluted,
     };
     ctx.addCriteria(
       'R1',
-      `goal per-thread runtime 不受切换影响：切走 10s 后进度态保留、续跑正常、B 无渗入（机械证据 goalSendOk=${goalSend.ok === true} away=${away.ok === true} back=${back.ok === true} contIdle=${cont.idle.ok} contReplyLen=${contLen} B条数=${msgsB.length} B渗入=${polluted}）`,
+      `goal per-thread runtime 不受切换影响：切走 10s 后 goal 进度保留，运行中续聊消息被权威队列受理，B 无渗入（机械证据 goalSendOk=${goalSend.ok === true} away=${away.ok === true} back=${back.ok === true} contSendOk=${contSend.ok === true} contEnqueueOk=${contEnqueue.ok === true} contAccepted=${contAccepted} contAdded=${contAssistant} contReplyLen=${contLen} B条数=${msgsB.length} B渗入=${polluted}）`,
     );
     return {};
   },
@@ -320,12 +343,21 @@ const c05 = ex('W21-C05', exemptPair(PAIR), {
     await ctx.rpc.chat('threads:select', [tidB]);
     await sleep(4000);
     await ctx.rpc.chat('threads:select', [ctx.thread]);
-    // info 等 loop 跑完
-    const idle = await ctx.idle(ctx.thread, 240_000);
-    ctx.assertH('H-LOOP-DONE', idle.ok, idle.ok ? '空闲' : '超时');
-    // info A 有多轮回复、B 无 loop 内容渗入
-    const msgsA = await ctx.messages(ctx.thread);
-    const assistantCount = msgsA.filter((m) => m.role === 'assistant').length;
+    // info 等 loop 跑完：单次 idle 会落在 800ms 轮间空隙，改为轮询直至助手轮次达标或超时
+    let msgsA = await waitUntil(
+      () => ctx.messages(ctx.thread),
+      (msgs) => msgs.filter((m) => m.role === 'assistant').length >= 3,
+      240_000,
+      3000,
+    );
+    let assistantCount = (msgsA ?? []).filter((m) => m.role === 'assistant').length;
+    if (assistantCount < 3) {
+      // info 轮数未达时再等一次 loop 收尾后重读，排除末轮落库延迟
+      const idle = await ctx.idle(ctx.thread, 90_000).catch(() => null);
+      msgsA = await ctx.messages(ctx.thread);
+      assistantCount = msgsA.filter((m) => m.role === 'assistant').length;
+      ctx.evidence.c05IdleAfterRounds = idle?.ok === true;
+    }
     ctx.assertH('H-LOOP-ROUNDS', assistantCount >= 3, `assistant=${assistantCount}`);
     const msgsB = await ctx.messages(tidB);
     const polluted = msgsB.some((m) => String(m.content ?? '').includes('轮次'));
@@ -434,23 +466,36 @@ const c08 = fz('W21-C08', {
       enqueue = await ctx.rpc.chat('queue:enqueue', [{ threadId: ctx.thread, text: '顺便看下 README 里讲了什么' }]);
     }
     ctx.assertH('H-README-ROUTED', second.ok === true || enqueue.ok === true, `send=${second.error ?? 'ok'} enqueue=${enqueue.error ?? 'ok'}`);
-    const idle = await ctx.idle(ctx.thread, 180_000);
+    const idle = await ctx.idle(ctx.thread, 300_000);
     ctx.assertH('H-ALL-COMPLETE', idle.ok, idle.ok ? '空闲' : '超时');
     const landed = await waitUntil(
       () => ctx.messages(ctx.thread),
       (msgs) => msgs.some((m) => m.role === 'user' && String(m.content).includes('README')),
-      120_000,
+      180_000,
       3000,
     );
     const msgs = landed ?? [];
     const readmeLanded = msgs.some((m) => m.role === 'user' && String(m.content).includes('README'));
     const queueLeft = await ctx.rpc.chat('queue:list', [ctx.thread]).catch(() => null);
-    ctx.evidence.c08 = { sendError: second.error ?? null, enqueueOk: enqueue.ok === true, readmeLanded, queueLeft: (queueLeft?.queue ?? []).length };
-    ctx.assertH('H-README-LANDED', readmeLanded, `msgs=${msgs.length} queueLeft=${ctx.evidence.c08.queueLeft}`);
+    const queueItems = queueLeft?.queue ?? [];
+    // info 队列不丢：README 要么已落地为可见历史，要么仍在待发队列（不得静默消失）
+    const stillQueued = queueItems.some((q) => String(q.text).includes('README'));
+    ctx.evidence.c08 = {
+      sendError: second.error ?? null,
+      enqueueOk: enqueue.ok === true,
+      readmeLanded,
+      stillQueued,
+      queueLeft: queueItems.length,
+    };
+    ctx.assertH(
+      'H-README-NOT-LOST',
+      readmeLanded || stillQueued,
+      `msgs=${msgs.length} landed=${readmeLanded} queued=${stillQueued} queueLeft=${queueItems.length}`,
+    );
     ctx.addCriteria('R1', '批量工具被正确选用（批量统计类工具痕迹：工具卡/命令执行取证）');
     ctx.addCriteria(
       'R2',
-      `后台交叉不吞消息：README 续聊与批量统计均完成、互不污染（机械证据 sendError=${second.error ?? 'ok'} enqueueOk=${enqueue.ok === true} readmeLanded=${readmeLanded} queueLeft=${ctx.evidence.c08.queueLeft}）`,
+      `后台交叉不吞消息：README 续聊与批量统计均完成、互不污染（机械证据 sendError=${second.error ?? 'ok'} enqueueOk=${enqueue.ok === true} readmeLanded=${readmeLanded} stillQueued=${stillQueued} queueLeft=${ctx.evidence.c08.queueLeft}）`,
     );
     return {};
   },

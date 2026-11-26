@@ -346,7 +346,15 @@ export function ChatComposer({
 	const onComposerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
 		// info 输入法组合期间 Enter/方向键属于候选词操作，不交给菜单与发送逻辑
 		if (shouldIgnoreComposerKeyForIme(e)) return;
-		if (slashCommandKeyDown(e)) return;
+		if (slashCommandKeyDown(e)) {
+			// info 菜单采纳（Enter/Tab）后先从 DOM 回读最新片段再同步回流宿主，
+			// info 否则本地草稿仍是旧查询文本，flush 会把已采纳的命令 chip 覆盖回去
+			if ((e.key === 'Enter' || e.key === 'Tab') && richRef.current) {
+				setDraftSegments(readSegmentsFromRoot(richRef.current));
+				flushDraftSegments(true);
+			}
+			return;
+		}
 		if (atMentionKeyDown(e)) return;
 		if (urlCompletionKeyDown(e)) return;
 		if (e.key === 'Escape' && resendFromUserIndex !== null && slot === 'inline') {

@@ -51,11 +51,11 @@ describe('planIdeCompactionMethods', () => {
 });
 
 describe('isManualIdeCompactionMethod', () => {
-  it('仅 remote / snapcompact / soft 可在手动 /compact 中执行', () => {
+  it('仅 remote / handoff / soft 可在手动 /compact 中执行', () => {
     expect(isManualIdeCompactionMethod('remote')).toBe(true);
-    expect(isManualIdeCompactionMethod('snapcompact')).toBe(true);
+    expect(isManualIdeCompactionMethod('handoff')).toBe(true);
     expect(isManualIdeCompactionMethod('soft')).toBe(true);
-    expect(isManualIdeCompactionMethod('handoff')).toBe(false);
+    expect(isManualIdeCompactionMethod('snapcompact')).toBe(false);
     expect(isManualIdeCompactionMethod('shake')).toBe(false);
   });
 });

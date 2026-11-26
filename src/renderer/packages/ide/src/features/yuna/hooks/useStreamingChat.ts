@@ -18,6 +18,7 @@ import type { TeamSettings } from '../types/agentSettingsTypes';
 import { userMessageToSegments, type ComposerSegment } from '../utils/composerSegments';
 import { collectKnowledgeBaseIds, collectKnowledgeItemIds, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
 import { enqueueChatQueueItem } from '../utils/queueIpc';
+import { clampResendIndex } from '../utils/retryResend';
 import {
 	applyLiveAgentChatPayload,
 	createEmptyLiveAgentBlocks,
@@ -786,7 +787,14 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 		if (rt.resendFromUserIndex !== null) {
 			const resendIdx = rt.resendFromUserIndex;
 			rt.setInlineResendSegments([]);
-			rt.setMessages((messages) => [...messages.slice(0, resendIdx), optimisticUserMessage]);
+			// info 防御：展示列表与宿主列表下标可能错位，夹取后避免负 slice 把历史清空
+			rt.setMessages((messages) => {
+				// 当前宿主持有消息列表
+				const list = Array.isArray(messages) ? messages : [];
+				// 安全起点（0..list.length）
+				const start = clampResendIndex(resendIdx, list.length);
+				return [...list.slice(0, start), optimisticUserMessage];
+			});
 		} else {
 			rt.setComposerSegments([]);
 			rt.setMessages((messages) => [...messages, optimisticUserMessage]);
@@ -838,7 +846,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 					if (result?.error !== 'aborted') {
 						rt.flashComposerAttachErr(chatSendErrorMessage(result, rt.t));
 					}
-					void rt.loadMessages(editThreadId);
+					void rt.loadMessages(editThreadId).catch(() => undefined);
 				} else {
 					void rt.refreshThreads();
 				}
@@ -853,7 +861,7 @@ export function useStreamingChatControls(runtime: StreamingSendRuntime) {
 				if (!/abort/i.test(msg)) {
 					rt.flashComposerAttachErr(msg);
 				}
-				void rt.loadMessages(editThreadId);
+				void rt.loadMessages(editThreadId).catch(() => undefined);
 			}
 			return;
 		}
@@ -1197,6 +1205,7 @@ export function useStreamingChatSubscription(runtime: StreamingSubscriptionRunti
 						thresholdTokens: payload.thresholdTokens,
 						windowTokens: payload.windowTokens,
 						level: payload.level,
+						nonMessagePrefixTokens: payload.nonMessagePrefixTokens ?? 0,
 					},
 				}));
 				return;

@@ -200,36 +200,40 @@ const c07 = fz('W10-C07', {
   async run(ctx) {
     // info 用户补充信息交互是否被触发
     let inputSeen = false;
-    // info SCRIPT 应答器：user_input 交互按问题 id 回填预设答案
+    // info ask 表单是否含 name=note 的文本字段
+    let noteFieldSeen = false;
+    // info 表单提交回执是否成功
+    let respondOk = false;
+    // info SCRIPT 应答器：从 ask 表单字段取名，回填 note 值
     c07Slot.bind(async (item) => {
       if (item.kind === 'user_input') {
         inputSeen = true;
-        const answers = {};
-        for (const question of item.request?.questions ?? []) {
-          answers[question.id] = 'W10-NOTE-7749';
-        }
-        if (Object.keys(answers).length === 0) {
-          answers.note = 'W10-NOTE-7749';
-        }
-        await ctx.rpc.chat('agent:userInputRespond', [
-          { requestId: item.request?.requestId ?? item.id, answers },
+        // info 产品契约：ask 表单字段在 request.form.fields（name 为提交键）
+        const fields = item.request?.form?.fields ?? [];
+        noteFieldSeen = fields.some((field) => field?.name === 'note');
+        const res = await ctx.rpc.chat('agent:userInputRespond', [
+          { requestId: item.request?.requestId ?? item.id, data: { note: 'W10-NOTE-7749' } },
         ]);
+        respondOk = res?.ok === true;
       }
     });
-    // info 明确要求使用 request_user_input 工具，确保真实进入补充信息门
-    const prompt = '帮我记一条备注再继续：请先调用 request_user_input 工具问我"想记录什么备注内容"（至少给出两个选项），拿到答案后把备注内容复述给我';
+    // info 明确要求 ask 工具创建 name=note 的文本字段，确保真实进入补充信息门
+    const prompt =
+      '帮我记一条备注再继续：请先调用 ask 工具创建一个 HTML 表单，表单里必须包含 <input type="text" name="note">，用它问我"想记录什么备注内容"；拿到提交后的 note 值后把备注内容复述给我';
     let r = await ctx.sendAndWait(ctx.thread, { text: prompt }, { timeoutMs: 180_000 });
     ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
     // info 首轮模型若改用普通文本提问，再明确要求一次工具通道
     if (!inputSeen) {
       r = await ctx.sendAndWait(
         ctx.thread,
-        { text: '请改用 request_user_input 工具重新提问：想记录什么备注内容？至少给出两个选项。' },
+        { text: '请改用 ask 工具重新提问：创建一个 HTML 表单，包含 <input type="text" name="note">，询问想记录什么备注内容。' },
         { timeoutMs: 180_000 },
       );
       ctx.assertH('H-SEND-OK-2', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
     }
     ctx.assertH('H-USER-INPUT-SEEN', inputSeen, inputSeen ? '补充信息交互出现并已作答' : '窗口内未出现 user_input 交互');
+    ctx.assertH('H-NOTE-FIELD', noteFieldSeen, noteFieldSeen ? '表单含 name=note 字段' : '表单未出现 name=note 字段');
+    ctx.assertH('H-RESPOND-OK', respondOk, respondOk ? '表单提交成功' : '表单提交被拒绝或未命中等待器');
     ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
     // info 作答后的最终回复应体现预设答案
     const reply = ctx.lastText(r.messages);

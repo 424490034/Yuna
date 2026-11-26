@@ -219,7 +219,7 @@ export type AgentChatPanelProps = {
 	sharedComposerProps: SharedComposerProps;
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
-	onRetryFailedAssistant?: (assistantMessageIndex: number) => void;
+	onRetryFailedAssistant?: (assistantMessageIndex: number, assistantMessageId?: string) => void;
 	/** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用） */
 	onRetryTurn?: (
 		userMessageIndex: number,
@@ -2406,7 +2406,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 									// info 失败轮重试入口不随窗口等待态禁用：点击后由重试守卫按线程裁决，
 									// info 否则其他线程的残留等待态会让本线程失败轮永远无法重试
 									disabled={false}
-									onClick={() => onRetryFailedAssistant(i)}
+									onClick={() => onRetryFailedAssistant(i, m.id)}
 								>
 									<IconRefresh />
 								</button>

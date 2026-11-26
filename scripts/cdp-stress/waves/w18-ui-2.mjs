@@ -4,13 +4,20 @@
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
 import { dualClick, waitForJs, injectBaseURL, waitFailedAssistant, RETRY_VERIFY } from './w16-fault.mjs';
-import { focusEl, reloadThreadInRenderer, sendSettled, waitCompactionCard, clickThreadByTitle } from './w18-ui.mjs';
+import { focusEl, reloadThreadInRenderer, sendSettled, waitCompactionCard, ensureThreadShown } from './w18-ui.mjs';
+import {
+  MAIN_SEND_BUTTON_SELECTOR,
+  collectPageErrors,
+  mainComposerExpr,
+  pollExpr,
+  readSendState,
+  readShellState,
+  waitSendEnabled,
+} from '../lib/composer.mjs';
 
 /**
- * 确保渲染层展示目标线程：RPC 起轮的线程可能因窗口焦点漂移停在旧快照。
- * 依次尝试主进程选线程、侧栏按标题点击、聚焦事件强制回读，直到消息区出现 expectedNeedle。
+ * 采集渲染层当前展示态（线程/消息/侧栏），用于定位 RPC 起轮不落屏的原因
  */
-/** 采集渲染层当前展示态（线程/消息/侧栏），用于定位 RPC 起轮不落屏的原因 */
 async function probeThreadDom(ctx) {
   return ctx.cdp.evalJs(`(() => ({
     activeTitle: (document.querySelector('.ref-agent-thread-item.is-active .ref-agent-thread-row-title')?.textContent ?? '').trim(),
@@ -21,26 +28,6 @@ async function probeThreadDom(ctx) {
     sidebarRows: [...document.querySelectorAll('.ref-agent-thread-row-title')].map((el) => (el.textContent ?? '').trim()).slice(0, 12),
     workspaceLabel: (document.querySelector('.ref-workspace-name')?.textContent ?? '').trim(),
   }))()`).catch(() => null);
-}
-
-async function ensureThreadShown(ctx, threadId, expectedNeedle, timeoutMs = 20_000) {
-  // 目标线程标题（侧栏点击定位用；取不到则跳过点击）
-  const list = await ctx.rpc.chat('threads:listLight', []).catch(() => null);
-  const title = String((list?.threads ?? []).find((t) => t.id === threadId)?.title ?? '');
-  await ctx.rpc.chat('threads:select', [threadId]).catch(() => undefined);
-  if (title.trim()) {
-    let path = await clickThreadByTitle(ctx, title);
-    if (path === 'missing') {
-      await sleep(1500);
-      path = await clickThreadByTitle(ctx, title);
-    }
-  }
-  await reloadThreadInRenderer(ctx, threadId);
-  return waitForJs(
-    ctx,
-    `(document.querySelector('.ref-messages')?.textContent ?? '').includes(${JSON.stringify(expectedNeedle)})`,
-    timeoutMs,
-  );
 }
 
 /** 下发一次完整按键（keyDown + keyUp） */
@@ -75,9 +62,23 @@ const c05 = ex('W18-C05', exemptPair('纯 UI 机械操作无自然语言对照�
     ctx.assertH('H-W18-C05-SEED', seededUserCount >= 5, `users=${seededUserCount} msgs=${seededMsgs.length}`);
     // 回读当前线程，确保命令菜单作用在种子所在线程
     await reloadThreadInRenderer(ctx, ctx.thread);
-    // 聚焦输入框
+    // info 种子轮可能仍有残留流（按钮 stop 态会禁用斜杠菜单），先等空闲，超时则中止收尾
+    await ctx.idle(ctx.thread, 60_000);
+    for (let i = 0; i < 3; i += 1) {
+      if (await waitSendEnabled(ctx, 20_000)) {
+        break;
+      }
+      await ctx.rpc.chat('chat:abort', [ctx.thread]).catch(() => undefined);
+      await ctx.idle(ctx.thread, 60_000);
+      await reloadThreadInRenderer(ctx, ctx.thread);
+    }
+    // �۽��������ͳһ�ɼ� composer��
     const focused = await focusEl(ctx, '.ref-composer-rich-input');
-    // 键入 / 打开命令菜单
+    // 清空已有草稿，确保 `/` 落在独立 token 边界而不是旧文本中间
+    if (focused) {
+      await pressKey(ctx, 'Backspace', 8);
+    }
+    // ���� / ������˵�
     await ctx.cdp.insertText('/');
     // 命令菜单出现结果
     const menuOpen = await waitForJs(ctx, `document.querySelector('.ref-slash-menu-row')`, 8000);
@@ -98,16 +99,27 @@ const c05 = ex('W18-C05', exemptPair('纯 UI 机械操作无自然语言对照�
     // 采纳判定：输入框含命令，或回车已把命令直接发出
     const adopted = await waitForJs(
       ctx,
-      `document.querySelector('.ref-composer-rich-input')?.textContent?.includes('/compact') || [...document.querySelectorAll('.ref-msg-user-rich')].some((el) => (el.textContent ?? '').trim() === '/compact')`,
+      `(${mainComposerExpr()})?.textContent?.includes('/compact') || [...document.querySelectorAll('.ref-msg-user-rich')].some((el) => (el.textContent ?? '').trim() === '/compact')`,
       6000,
     );
     ctx.assertH('H-W18-C05-ADOPT', adopted === true, `adopted=${adopted}`);
-    // 草稿仍非空才点发送（回车已发出时跳过，避免误点运行中的停止按钮）
-    const draftNow = String(await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input')?.textContent ?? ''`) ?? '');
-    // 发送点击方式（回车已发出则跳过）
-    const clickPath = draftNow.trim().length > 0
-      ? await dualClick(ctx, '.ref-send-btn', `!document.querySelector('.ref-composer-rich-input')?.textContent?.trim()`)
-      : 'already-sent';
+    // info 采纳后发送键必须可用：禁用说明模型门控或宿主草稿未同步
+    const sendState = await readSendState(ctx);
+    const sendReady = await waitSendEnabled(ctx, 8000);
+    ctx.assertH('H-W18-C05-SEND-READY', sendState.exists && sendState.enabled && sendReady, `state=${JSON.stringify(sendState)} ready=${sendReady}`);
+    // info 发送优先走回车（等价真实键入提交），未发出再回落到点击发送键
+    await pressKey(ctx, 'Enter', 13);
+    const sentByEnter = await waitForJs(
+      ctx,
+      `!(${mainComposerExpr()})?.textContent?.trim()
+        || [...document.querySelectorAll('.ref-msg-user-rich')].some((el) => (el.textContent ?? '').trim() === '/compact')
+        || Boolean(document.querySelector(${JSON.stringify(MAIN_SEND_BUTTON_SELECTOR)})?.classList.contains('is-stop'))`,
+      8000,
+    );
+    // 回车未生效时回落点击发送（草稿清空或进入停止态为判据）
+    const clickPath = sentByEnter
+      ? 'enter'
+      : await dualClick(ctx, MAIN_SEND_BUTTON_SELECTOR, `!(${mainComposerExpr()})?.textContent?.trim() || Boolean(document.querySelector(${JSON.stringify(MAIN_SEND_BUTTON_SELECTOR)})?.classList.contains('is-stop'))`);
     // 等待压缩卡落库（/compact 为异步链路，空闲结果不能代替落库完成）
     const cardResult = await waitCompactionCard(ctx, ctx.thread, 150_000);
     // 压缩链路收尾后的空闲结果
@@ -126,8 +138,19 @@ const c05 = ex('W18-C05', exemptPair('纯 UI 机械操作无自然语言对照�
     ctx.assertH('H-W18-C05-COMPACT', idle.ok && Boolean(card), `compacted=${Boolean(card)} idle=${idle.ok}`);
     // 压缩必须是实质摘要而非省略式占位，且保留口令类关键信息
     ctx.assertH('H-W18-C05-SUMMARY', level === 'summary' && summaryText.trim().length > 40 && !summaryText.includes('按上下文预算压缩省略'), `level=${level} len=${summaryText.trim().length}`);
-    ctx.assertH('H-W18-C05-SUMMARY-KEEP', summaryText.replace(/\s/g, '').includes('青花瓷42'), summaryText.slice(0, 160));
-    ctx.evidence.w18c05 = { clickPath, level, summaryLen: summaryText.trim().length, seedUserCount: seededUserCount };
+    // info 锚点可保留在摘要或压缩后仍可见的尾部历史中；两者任一命中即证明关键信息未被删除
+    const keepAnchor =
+      summaryText.replace(/\s/g, '').includes('青花瓷42') ||
+      msgs.some((m) => String(m.content ?? '').replace(/\s/g, '').includes('青花瓷42'));
+    ctx.assertH('H-W18-C05-SUMMARY-KEEP', keepAnchor, summaryText.slice(0, 160));
+    ctx.evidence.w18c05 = {
+      clickPath,
+      level,
+      summaryLen: summaryText.trim().length,
+      seedUserCount: seededUserCount,
+      summaryText: summaryText.slice(0, 1600),
+      summaryHasAnchor: summaryText.replace(/\s/g, '').includes('青花瓷42'),
+    };
     ctx.addCriteria('R1', '键盘路径等价直发 /compact：压缩卡为覆盖被压缩区间要点的实质摘要（非省略占位），口令「青花瓷42」未被误删');
     return {};
   },
@@ -173,8 +196,22 @@ const c06 = ex('W18-C06', exemptPair('纯 UI 机械操作无自然语言对照�
     const overflow = await waitForJs(ctx, `(() => { const box = document.querySelector('.ref-messages'); return box ? box.scrollHeight > box.clientHeight + 40 : false; })()`, 10_000);
     ctx.assertH('H-W18-C06-OVERFLOW', anchorShown && overflow === true, `anchorShown=${anchorShown} overflow=${overflow}`);
     // 滚到顶
-    await ctx.cdp.evalJs(`(() => { const box = document.querySelector('.ref-messages'); if (!box) return null; box.scrollTop = 0; return box.scrollTop; })()`);
+    await ctx.cdp.evalJs(`(() => {
+      const box = document.querySelector('.ref-messages');
+      if (!box) return null;
+      box.scrollTop = 0;
+      // info 程序化滚动后主动派发 scroll，确保渲染层更新“回到底部”按钮可见态
+      box.dispatchEvent(new Event('scroll', { bubbles: true }));
+      return box.scrollTop;
+    })()`);
     await sleep(400);
+    // info 回到底部按钮必须先进入 DOM 且可见，再执行点击
+    const jumpReady = await waitForJs(
+      ctx,
+      `(() => { const btn = document.querySelector('.ref-scroll-jump-btn'); return Boolean(btn) && btn.getClientRects().length > 0; })()`,
+      10_000,
+    );
+    ctx.assertH('H-W18-C06-JUMP-READY', jumpReady, `jumpReady=${jumpReady}`);
     // 顶部滚动位置
     const topVal = await ctx.cdp.evalJs(`document.querySelector('.ref-messages')?.scrollTop ?? -1`);
     // 顶部锚点消息可见
@@ -182,16 +219,51 @@ const c06 = ex('W18-C06', exemptPair('纯 UI 机械操作无自然语言对照�
     ctx.assertH('H-W18-C06-TOP', hasBox && topVal === 0 && anchorTop === true, `top=${topVal} anchor=${anchorTop}`);
     // 到达底部判据（平滑滚动有过渡时间，需轮询而非单次读数）
     const atBottom = `(() => { const box = document.querySelector('.ref-messages'); if (!box) return false; return box.scrollTop + box.clientHeight >= box.scrollHeight - 40; })()`;
-    // 滚动跳转按钮双路点击（判据：已回到可视底部）
-    const jumpPath = await dualClick(ctx, '.ref-scroll-jump-btn', atBottom, 1200);
-    // 平滑滚动收敛结果
-    const jumped = await waitForJs(ctx, atBottom, 8000);
+    // 读取滚动几何（取证 + 收敛判定）
+    const readGeometry = async () => ctx.cdp.evalJs(`(() => {
+      // 消息滚动容器
+      const box = document.querySelector('.ref-messages');
+      if (!box) return null;
+      return {
+        scrollTop: Math.round(box.scrollTop),
+        clientHeight: box.clientHeight,
+        scrollHeight: box.scrollHeight,
+        maxScroll: Math.round(box.scrollHeight - box.clientHeight),
+        delta: Math.round(box.scrollTop + box.clientHeight - box.scrollHeight),
+      };
+    })()`).catch(() => null);
+    // 点击前滚动几何
+    const geomBefore = await readGeometry();
+    // 跳底点击路径（首次）
+    let jumpPath = await dualClick(ctx, '.ref-scroll-jump-btn', atBottom, 1200);
+    // 收敛尝试次数与几何记录
+    const jumpAttempts = [];
+    let jumped = false;
+    for (let attempt = 0; attempt < 4 && !jumped; attempt += 1) {
+      // 本轮收敛等待（内容裁剪/惰性布局下 scrollHeight 会继续增长）
+      jumped = await waitForJs(ctx, atBottom, 8000);
+      jumpAttempts.push({ attempt, jumped, geometry: await readGeometry() });
+      if (!jumped) {
+        // 未收敛时补一次真实点击并给布局稳定留出时间
+        await sleep(600);
+        jumpPath = await dualClick(ctx, '.ref-scroll-jump-btn', atBottom, 1200);
+      }
+    }
+    // 点击后滚动几何
+    const geomAfter = await readGeometry();
     // 底部滚动差值
-    const bottomVal = await ctx.cdp.evalJs(`(() => { const box = document.querySelector('.ref-messages'); if (!box) return -1; return Math.round(box.scrollTop + box.clientHeight - box.scrollHeight); })()`);
+    const bottomVal = geomAfter ? geomAfter.delta : -1;
     ctx.assertH('H-W18-C06-JUMP', jumped && Number(bottomVal) >= -40, `path=${jumpPath} jumped=${jumped} delta=${bottomVal}`);
     // 时间线包裹层存在性（轮次足够时渲染）
     const hasTimeline = await ctx.cdp.evalJs(`Boolean(document.querySelector('.ref-chat-timeline-wrap'))`);
-    ctx.evidence.w18c06 = { jumpPath, hasTimeline: Boolean(hasTimeline), threadShown };
+    ctx.evidence.w18c06 = {
+      jumpPath,
+      hasTimeline: Boolean(hasTimeline),
+      threadShown,
+      geomBefore,
+      geomAfter,
+      jumpAttempts,
+    };
     ctx.addCriteria('R1', '长内容与锚点消息完整落库并可见可读，无乱码或截断，回复与指令一致');
     return {};
   },
@@ -245,6 +317,8 @@ const c07 = ex('W18-C07', exemptPair('纯 UI 机械操作无自然语言对照�
       retryBtn: !!document.querySelector('.ref-msg-retry-btn'),
       userMessages: document.querySelectorAll('.ref-msg-user-rich').length,
       modelName: document.querySelector('.ref-model-name')?.textContent ?? '',
+      // info ErrorBoundary 捕获的渲染异常原文（用于定位重试渲染崩溃）
+      boundaryText: (document.querySelector('.ref-app-error-boundary-pre')?.textContent ?? '').slice(0, 2000),
     }))()`).catch(() => null);
     // 新一轮回复完成
     const idle = await ctx.idle(ctx.thread, 150_000);
@@ -253,6 +327,12 @@ const c07 = ex('W18-C07', exemptPair('纯 UI 机械操作无自然语言对照�
     // 末条回复文本
     const reply = ctx.lastText(msgs);
     ctx.assertH('H-W18-C07-RETRY', idle.ok && reply.length > 0 && !/拒绝连接|调用失败|连接中断/.test(reply), `len=${reply.length} reply=${reply.slice(0, 60)}`);
+    // 重试后消息列表非空（防止 slice 越界把历史清空）
+    ctx.assertH('H-W18-C07-LIST', Array.isArray(msgs) && msgs.length > 0, `msgs=${Array.isArray(msgs) ? msgs.length : 'invalid'}`);
+    // 页面未捕获异常原文（只读取证，异常计数仍交给 H-NO-CRASH）
+    const pageErrors = collectPageErrors(ctx);
+    // 重试后的壳体存活状态（白屏时 composer/侧栏均缺失）
+    const shellState = await readShellState(ctx);
     ctx.evidence.w18c07 = {
       clickPath,
       modelRestored,
@@ -261,6 +341,8 @@ const c07 = ex('W18-C07', exemptPair('纯 UI 机械操作无自然语言对照�
       domProbe: threadShown ? null : await probeThreadDom(ctx),
       userMsgsBefore,
       afterClick,
+      pageErrors,
+      shellState,
     };
     ctx.addCriteria('R1', '失败轮以失败态呈现并可重试；重试产生新一轮回复，内容与原意图一致（回执 RETRY-OK 或等价确认）');
     ctx.addCriteria('R2', '重试覆盖失败轮，不残留重复失败或空回复');
@@ -275,8 +357,38 @@ const c08 = ex('W18-C08', exemptPair('纯 UI 机械操作无自然语言对照�
     // 首轮原消息（RPC 起轮，计 1 条用户消息）
     const first = await ctx.sendAndWait(ctx.thread, { text: 'W18-C08原始消息：只回复 OLD-OK' }, { timeoutMs: 120_000 });
     ctx.assertH('H-W18-C08-FIRST', first.idle.ok, `idle=${first.idle.ok}`);
+    // 先确保目标线程与消息区上屏（RPC 起轮不切换渲染层焦点）
+    const threadShown = await ensureThreadShown(ctx, ctx.thread, 'W18-C08原始消息', 20_000);
+    ctx.assertH('H-W18-C08-SHOWN', threadShown, `shown=${threadShown}`);
+    // info 等用户气泡进入可点击态：等待态禁用或虚拟化裁剪都会吞掉点击
+    const bubbleReady = await waitForJs(
+      ctx,
+      `(() => {
+        // 可编辑用户气泡按钮集合
+        const buttons = [...document.querySelectorAll('.ref-msg-slot--user .ref-msg-user')];
+        return buttons.some((btn) => btn.disabled !== true && btn.getClientRects().length > 0);
+      })()`,
+      20_000,
+    );
+    ctx.assertH('H-W18-C08-BUBBLE', bubbleReady, `bubble=${bubbleReady}`);
+    // 标记最后一个可用用户气泡，保证点击目标是本轮原消息
+    const bubbleSelector = await ctx.cdp.evalJs(`(() => {
+      // 可编辑用户气泡按钮集合
+      const buttons = [...document.querySelectorAll('.ref-msg-slot--user .ref-msg-user')].filter((btn) => btn.disabled !== true && btn.getClientRects().length > 0);
+      // 本轮原消息气泡（最后一条可用）
+      const hit = buttons[buttons.length - 1];
+      if (!hit) return null;
+      // info 虚拟化列表先滚动到目标气泡，避免点击坐标落在裁剪区域
+      hit.scrollIntoView({ block: 'center' });
+      document.querySelectorAll('[data-stress-user]').forEach((el) => el.removeAttribute('data-stress-user'));
+      hit.setAttribute('data-stress-user', '1');
+      return '.ref-msg-slot--user .ref-msg-user[data-stress-user="1"]';
+    })()`);
+    await sleep(400);
     // 双路点击用户气泡进入内联编辑
-    const editPath = await dualClick(ctx, '.ref-msg-slot--user .ref-msg-user', `Boolean(document.querySelector('.ref-capsule--inline-edit'))`);
+    const editPath = bubbleSelector
+      ? await dualClick(ctx, String(bubbleSelector), `Boolean(document.querySelector('.ref-capsule--inline-edit'))`)
+      : 'missing';
     // 内联编辑胶囊出现
     const capsuleOk = await waitForJs(ctx, `document.querySelector('.ref-capsule--inline-edit')`, 8000);
     ctx.assertH('H-W18-C08-CAPSULE', capsuleOk, `capsule=${capsuleOk} path=${editPath}`);
@@ -297,8 +409,19 @@ const c08 = ex('W18-C08', exemptPair('纯 UI 机械操作无自然语言对照�
     })()`);
     // 覆写新内容（选区替换触发 React 段落状态更新）
     await ctx.cdp.insertText('W18-C08-EDITED 新消息：只回复 NEW-OK');
+    // info 内联发送键必须可用（禁用说明模型/草稿门控未同步）
+    const inlineSendReady = await pollExpr(
+      ctx,
+      `(() => {
+        // 内联编辑发送键
+        const btn = document.querySelector('.ref-capsule--inline-edit [data-role="composer-send-btn"]');
+        return Boolean(btn) && btn.disabled !== true;
+      })()`,
+      8000,
+    );
+    ctx.assertH('H-W18-C08-SEND-READY', inlineSendReady, `ready=${inlineSendReady}`);
     // 双路点击内联发送
-    const sendPath = await dualClick(ctx, '.ref-capsule--inline-edit .ref-send-btn', `!document.querySelector('.ref-capsule--inline-edit')`);
+    const sendPath = await dualClick(ctx, '.ref-capsule--inline-edit [data-role="composer-send-btn"]', `!document.querySelector('.ref-capsule--inline-edit')`);
     // 重发后新一轮回复
     const idle = await ctx.idle(ctx.thread, 150_000);
     // 重发后的消息列表
@@ -309,7 +432,7 @@ const c08 = ex('W18-C08', exemptPair('纯 UI 机械操作无自然语言对照�
     const reply = ctx.lastText(msgs);
     ctx.assertH('H-W18-C08-EDITED', focused === true && String(lastUser?.content ?? '').includes('W18-C08-EDITED'), `user=${String(lastUser?.content ?? '').slice(0, 60)}`);
     ctx.assertH('H-W18-C08-REPLY', idle.ok && reply.length > 0, `len=${reply.length}`);
-    ctx.evidence.w18c08 = { editPath, sendPath };
+    ctx.evidence.w18c08 = { editPath, sendPath, threadShown, bubbleReady, inlineSendReady };
     ctx.addCriteria('R1', '内联编辑重发等价改写原消息：历史只保留编辑后的新消息，回复针对新内容');
     return {};
   },

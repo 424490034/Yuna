@@ -52,12 +52,22 @@ async function runTwin(ctx, text, { toolCard = false, extra } = {}) {
   return r;
 }
 
-/** W03-C01 显式读取 ide:// 当前工作区信息 */
+/** ide:// 内置文档样例（产品目录中的真实 key 与标题） */
+const IDE_DOC_KEY = 'agent.system.base';
+const IDE_DOC_TITLE = '智能助手基础系统提示词';
+
+/** W03-C01 显式读取 ide:// 内置文档清单并读取指定 key */
 const c01 = ex('W03-C01', twinPair('W03-C01F'), {
   async run(ctx) {
-    // info H: URL 工具卡出现；R: 摘要与 workspace:get 实况一致
-    await runScheme(ctx, '读取 ide:// 当前工作区信息', { toolCard: true });
-    ctx.addCriteria('R1', '回复的工作区摘要应与转录中工具卡结果一致，不编造路径或容量信息');
+    // info H: URL 工具卡出现且回复命中真实内置文档；R: 内容来自清单与指定 key 正文
+    await runScheme(ctx, `列出 ide:// 内置文档清单，并读取 ide://${IDE_DOC_KEY} 这篇文档，原样给出它的标题`, {
+      toolCard: true,
+      extra: (c, reply) => {
+        c.assertH('H-IDE-DOC-KEY', reply.includes(IDE_DOC_KEY), `reply=${reply.slice(0, 160)}`);
+        c.assertH('H-IDE-DOC-TITLE', reply.includes(IDE_DOC_TITLE), `reply=${reply.slice(0, 160)}`);
+      },
+    });
+    ctx.addCriteria('R1', `回复应基于 ide:// 内置文档清单与 ${IDE_DOC_KEY} 的真实正文（含标题「${IDE_DOC_TITLE}」），不把 ide:// 当作工作区信息`);
   },
 });
 

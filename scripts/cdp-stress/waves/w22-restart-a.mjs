@@ -3,6 +3,8 @@
  * 与 w22-restart-b.mjs 同 wave 聚合（W22 共 10 用例）；重启流程见各用例注释
  */
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
 import { restartIde, killTree } from '../lib/restart.mjs';
@@ -163,6 +165,7 @@ async function waitSessionSettled(rpc, threadId, timeoutMs) {
 /** 杀掉当前 IDE 实例（electron 及其父 vite/electronmon），避免重启后双 vite 抢占同一 CDP 端口 */
 async function killOldIde(ready) {
   const cdpPort = ready?.cdpPort ?? 9223;
+  const servePort = ready?.servePort ?? 13114;
   const candidates = new Set();
   if (ready?.pid) {
     candidates.add(ready.pid);
@@ -170,10 +173,14 @@ async function killOldIde(ready) {
   for (const pid of pidsListeningOn(cdpPort)) {
     candidates.add(pid);
   }
+  for (const pid of pidsListeningOn(servePort)) {
+    candidates.add(pid);
+  }
   for (const pid of candidates) {
     killTree(findViteAncestor(pid) ?? pid);
   }
   await waitPortClosed(cdpPort, 30_000);
+  await waitPortClosed(servePort, 30_000);
   await sleep(1000);
 }
 
@@ -184,6 +191,7 @@ async function restartAndReattach(ctx) {
   const winId = ctx.env.rpc?.winId ?? `stress-${ctx.runId}`;
   // info 重启原语内置“软重启优先 + 全量回退”，不再提前杀 vite 祖先（否则退化为冷启动）
   // info killTree → 重新拉起 start:debug:ide 等价实例 → ready-ide.json 重探测
+  await killOldIde(oldReady);
   const { ready: newReady } = await restartIde(oldReady.pid);
   ctx.env.ready = newReady;
   // info ctx.rpc 为 getter，替换 env.rpc 后自动生效；沿用原窗口身份以延续窗口级工作区根
@@ -206,16 +214,50 @@ const c01 = ex('W22-C01', exemptPair(PAIR), {
   timeoutMs: 600_000,
   async run(ctx) {
     // info 发起长任务：先确认进入运行态再留出产出窗口，确保 kill 命中真实流式轮而非派发前
-    await ctx.send(ctx.thread, { text: '用约三百字介绍检查点恢复机制', mode: 'agent' });
+    const sent = await ctx.send(ctx.thread, { text: '用约三百字介绍检查点恢复机制', mode: 'agent' });
+    ctx.assertH('H-SEND-OK', sent.ok === true, JSON.stringify(sent.error ?? 'ok'));
     const running = await waitAgentRunning(ctx.rpc, ctx.thread, 30_000);
+    // info 先确认用户消息已落库：恢复计划需要线程快照存在，否则只会清掉 checkpoint
+    let userPersisted = false;
+    const persistDeadline = Date.now() + 20_000;
+    while (Date.now() < persistDeadline) {
+      const snapshot = await ctx.rpc.chat('threads:messages', [ctx.thread]).catch(() => null);
+      userPersisted = (snapshot?.messages ?? []).some((m) => m.role === 'user');
+      if (userPersisted) {
+        break;
+      }
+      await sleep(500);
+    }
+    ctx.assertH('H-USER-PERSISTED', userPersisted, `persisted=${userPersisted}`);
+    // info 等待轮首 checkpoint 真实落盘后再 kill，避免把「尚未写盘」误判为恢复缺失
+    const safeThread = ctx.thread.replace(/[^A-Za-z0-9._-]+/g, '-');
+    const checkpointFile = path.resolve(
+      'node_modules/.cache/yuna-debug-userdata-ide/turn-checkpoints',
+      `${safeThread}.json`,
+    );
+    const checkpointDeadline = Date.now() + 20_000;
+    while (Date.now() < checkpointDeadline && !fs.existsSync(checkpointFile)) {
+      await sleep(500);
+    }
+    ctx.assertH('H-CHECKPOINT-READY', fs.existsSync(checkpointFile), `file=${checkpointFile}`);
     await sleep(running ? 6000 : 3000);
     await restartAndReattach(ctx);
     // info 重挂后 select 中断线程，并等待崩溃遗留 running 对账收敛为终态
     await ctx.env.rpc.chat('threads:select', [ctx.thread]);
     await waitSessionSettled(ctx.env.rpc, ctx.thread, 60_000);
-    const messages = await ctx.env.rpc.chat('threads:messages', [ctx.thread]);
-    const list = messages.messages ?? [];
-    const lastAssistant = [...list].reverse().find((m) => m.role === 'assistant');
+    let messages = await ctx.env.rpc.chat('threads:messages', [ctx.thread]);
+    let list = messages.messages ?? [];
+    let lastAssistant = [...list].reverse().find((m) => m.role === 'assistant');
+    // info 恢复落盘为异步链路：轮询到 failed 或非空 partial，避免单次早读漏掉占位
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      if (lastAssistant && (lastAssistant.status === 'failed' || String(lastAssistant.content ?? '').length > 0)) {
+        break;
+      }
+      await sleep(1000);
+      messages = await ctx.env.rpc.chat('threads:messages', [ctx.thread]);
+      list = messages.messages ?? [];
+      lastAssistant = [...list].reverse().find((m) => m.role === 'assistant');
+    }
     // info 中断轮以 failed+partial 落库（状态 failed 或存在部分内容）
     const partial = lastAssistant && (lastAssistant.status === 'failed' || String(lastAssistant.content ?? '').length > 0);
     ctx.assertH('H-INTERRUPT-FAILED', Boolean(partial), `status=${lastAssistant?.status ?? 'none'}`);

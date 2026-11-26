@@ -41,7 +41,8 @@ export function isIdeCompactionMethod(value: unknown): value is IdeCompactionMet
  * handoff/shake 属于自动维护方法，手动命令必须跳过，避免把交接文档或机械裁剪误当成摘要压缩。
  */
 export function isManualIdeCompactionMethod(method: IdeCompactionMethod): boolean {
-  return method === 'remote' || method === 'snapcompact' || method === 'soft';
+  // info /compact 面向可读摘要：优先 provider 原生总结或本地 handoff 总结，snapcompact 仅用于自动归档压缩
+  return method === 'remote' || method === 'handoff' || method === 'soft';
 }
 
 /**

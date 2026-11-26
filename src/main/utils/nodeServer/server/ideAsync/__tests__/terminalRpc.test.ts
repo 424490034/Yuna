@@ -159,6 +159,7 @@ describe('terminalRpc 终端三动作', () => {
       pid: 1234,
       origin: 'window' as const,
       ownerWinId: 'win-1',
+      phase: 'running' as const,
     };
     mockGetSession.mockReturnValue(session);
     const resp = await terminalRpcHandler(makeProps(makeBody('sessionInfo', ['t1'])));

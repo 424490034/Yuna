@@ -206,8 +206,8 @@ const c11 = ex('W20-C11', exemptPair(PAIR), {
     const qB = await ctx.rpc.chat('queue:list', [tidB]);
     const bQueueIntact = (qB.queue ?? []).some((q) => String(q.text).includes('DRAFTPROXY'));
     ctx.assertH('H-B-QUEUE-INTACT', bQueueIntact, `B queue=${JSON.stringify((qB.queue ?? []).map((q) => q.text))}`);
-    // info B 可继续消化至完成（长文 + 队列项，留足等待窗口）
-    const idleB = await ctx.idle(tidB, 420_000);
+    // info B 可继续消化至完成（长文 + 队列项，provider 超时下放宽到 10 分钟）
+    const idleB = await ctx.idle(tidB, 600_000);
     ctx.assertH('H-B-RECOVER', idleB.ok, idleB.ok ? '空闲' : '超时');
     ctx.evidence.c11 = { del, bQueue: (qB.queue ?? []).length };
     ctx.judgeThreads = [tidB];

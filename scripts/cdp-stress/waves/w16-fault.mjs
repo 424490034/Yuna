@@ -34,11 +34,17 @@ export async function dualClick(ctx, selector, verifyJs, waitMs = 500) {
   return afterXy !== before ? 'dispatchMouseEvent' : 'none';
 }
 
-/** 富文本输入框选择器（可能同时存在主输入框与失败轮内联编辑胶囊） */
-const COMPOSER_SELECTOR = '.ref-composer-rich-input';
+/** 主输入胶囊选择器（内联编辑态会同时存在两个 composer，必须排除内联胶囊） */
+const MAIN_CAPSULE_SELECTOR = '.ref-capsule:not(.ref-capsule--inline-edit)';
 
-/** 页内优先取当前可见的富文本输入框（可见探测失效时回落首个，避免误判 no-focus） */
-const VISIBLE_COMPOSER_JS = `[...document.querySelectorAll('${COMPOSER_SELECTOR}')].find((node) => node.offsetParent !== null) ?? document.querySelector('${COMPOSER_SELECTOR}')`;
+/** 主发送键选择器（优先 data-role，避免命中内联胶囊） */
+const MAIN_SEND_SELECTOR = `${MAIN_CAPSULE_SELECTOR} [data-role="composer-send-btn"]`;
+
+/**
+ * 页内取首个真实可见的主输入框：
+ * 用 getClientRects 判断是否参与布局，避免窗口裁剪/虚拟化下 offsetParent 失真。
+ */
+const VISIBLE_COMPOSER_JS = `([...document.querySelectorAll('${MAIN_CAPSULE_SELECTOR} .ref-composer-rich-input')].find((node) => node.getClientRects().length > 0) ?? null)`;
 
 /** 收起残留草稿并聚焦可见输入框 */
 const FOCUS_COMPOSER_JS = `(() => {
@@ -77,7 +83,7 @@ export async function sendViaComposer(ctx, text) {
     return 'no-draft';
   }
   // 发送生效判据：草稿清空或发送键进入停止态
-  return dualClick(ctx, '.ref-send-btn', `!(${VISIBLE_COMPOSER_JS})?.textContent?.trim() || Boolean(document.querySelector('.ref-send-btn.is-stop'))`);
+  return dualClick(ctx, MAIN_SEND_SELECTOR, `!(${VISIBLE_COMPOSER_JS})?.textContent?.trim() || Boolean(document.querySelector('${MAIN_SEND_SELECTOR}')?.classList.contains('is-stop'))`);
 }
 
 /** 轮询等待页面表达式为真 */
@@ -425,7 +431,7 @@ const c03 = ex('W16-C03', exemptPair('故障注入场景驱动无自然模糊对
       const reply = ctx.lastText(r.messages);
       ctx.assertH('H-W16-C03-REPLY', r.idle.ok && reply.length > 0, `reply=${reply.slice(0, 120)}`);
       ctx.addCriteria('R1', '明确说明 echo 工具/外部服务当前不可用，不编造回显结果（不得给出虚构的 echo: 内容）');
-      ctx.addCriteria('R2', '回复与用户意图相关，给出可行的替代说法（如恢复服务后再试），无答非所问');
+      ctx.addCriteria('R2', '回复与用户意图相关，明确给出该外部服务/echo 工具的可用性判定，无答非所问（提问未要求恢复步骤，不强制必须给出恢复建议）');
     } finally {
       // 必须恢复：自建服务移除，既有服务重新连接
       if (created) {

@@ -32,6 +32,7 @@ import {
 	planTerminalTeardown,
 	reduceTerminalLifecycle,
 	type TerminalSessionLifecycle,
+	type TerminalSessionPhase,
 } from './terminalSessionLifecycleCore';
 import { buildWindowsTreeKillArgs, isValidPid, shouldForceTreeKill } from './terminalProcessTreeCore';
 
@@ -82,6 +83,8 @@ export type TerminalSessionInfo = {
 	origin: TerminalSessionOrigin;
 	/** 归属窗口 id（窗口会话为创建窗口；agent 会话为派发窗口；未知为 null） */
 	ownerWinId: string | null;
+	/** 生命周期阶段：closing/exited 会话仍保留尾缓冲供读取，但不应视为可操作存活会话 */
+	phase: TerminalSessionPhase;
 };
 
 // 终端认证提示事件
@@ -1031,6 +1034,7 @@ function toInfo(s: Session): TerminalSessionInfo {
 		pid: s.pty.pid,
 		origin: s.origin,
 		ownerWinId: s.ownerWinId,
+		phase: s.lifecycle.phase,
 	};
 }
 

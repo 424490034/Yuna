@@ -5,6 +5,7 @@
 import {
   shouldScheduleContinuation,
   consumeSuppressNext,
+  createContinuationScheduler,
 } from '../goalContinuation';
 import { GoalModeState } from '../goalModeCore';
 
@@ -79,5 +80,51 @@ describe('consumeSuppressNext', () => {
     let flag = false;
     expect(consumeSuppressNext(() => flag, () => { flag = true; })).toBe(false);
     expect(flag).toBe(false);
+  });
+});
+
+describe('createContinuationScheduler 单次派发', () => {
+  it('守卫通过时定时到期只派发一次', () => {
+    const timers: Array<() => void> = [];
+    const dispatched: string[] = [];
+    const scheduler = createContinuationScheduler({
+      evaluate: () => true,
+      dispatch: (threadId) => dispatched.push(threadId),
+      setTimeoutImpl: (fn) => {
+        timers.push(fn);
+        return timers.length;
+      },
+      delayMs: 1,
+    });
+    scheduler.schedule('t1');
+    expect(timers.length).toBe(1);
+    timers[0]();
+    expect(dispatched).toEqual(['t1']);
+    // info 定时触发后不重复派发
+    scheduler.schedule('t2');
+    scheduler.cancel('t2');
+    expect(dispatched).toEqual(['t1']);
+  });
+
+  it('派发前复核失败时不派发', () => {
+    const timers: Array<() => void> = [];
+    const dispatched: string[] = [];
+    let allowed = false;
+    const scheduler = createContinuationScheduler({
+      evaluate: () => allowed,
+      dispatch: (threadId) => dispatched.push(threadId),
+      setTimeoutImpl: (fn) => {
+        timers.push(fn);
+        return timers.length;
+      },
+      delayMs: 1,
+    });
+    scheduler.schedule('t1');
+    timers[0]();
+    expect(dispatched).toEqual([]);
+    allowed = true;
+    scheduler.schedule('t1');
+    timers[1]();
+    expect(dispatched).toEqual(['t1']);
   });
 });

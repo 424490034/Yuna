@@ -188,6 +188,8 @@ type ChatStreamPayloadCore =
 			windowTokens: number;
 			/** 本轮压缩级别（none=未触发压缩） */
 			level: 'none' | 'budget' | 'summary' | 'fallback';
+			/** 非消息前缀（system prompt + 工具定义）token 估算（无权威值时渲染层回退补齐） */
+			nonMessagePrefixTokens?: number;
 	  }
 	| ({ threadId: string; type: 'tool_call'; name: string; args: string; toolCallId: string; teamRoleScope?: TeamRoleScope } & ChatStreamNest)
 	| ({
@@ -644,6 +646,8 @@ export type ThreadContextUsage = {
 	thresholdTokens: number;
 	windowTokens: number;
 	level: 'none' | 'budget' | 'summary' | 'fallback';
+	/** 非消息前缀（system prompt + 工具定义）token 估算 */
+	nonMessagePrefixTokens: number;
 };
 
 /** Skill 创建向导：用户输入在 `userNote`；主进程注入内置系统提示并写入简短可见气泡 */

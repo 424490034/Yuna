@@ -60,8 +60,12 @@ describe('killTerminalSession 收尾', () => {
 		expect(killTerminalSession(session.id)).toBe(true);
 		// info kill 仅进入 closing：会话表项仍在，供退出前的残留输出写入
 		expect(getTerminalSession(session.id)).not.toBeNull();
+		expect(getTerminalSession(session.id)?.phase).toBe('closing');
 		fake.emitData('late output\n');
 		fake.emitExit(0);
+		// info 退出后进入 exited：尾缓冲仍可读，UI 据此区分「已请求关闭」与「仍可操作」
+		expect(getTerminalSession(session.id)?.phase).toBe('exited');
+		expect(getTerminalBuffer(session.id)?.content).toContain('late output');
 		// info 退出后先冲刷待广播输出，再按收尾计划延迟释放
 		const plan = planTerminalTeardown('win32');
 		jest.advanceTimersByTime(plan.outputDrainMs + 50);

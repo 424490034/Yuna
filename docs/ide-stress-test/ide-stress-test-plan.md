@@ -318,14 +318,14 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W02-C05F | FUZZY | `以后每次回复都以 RULE-OK 开头，把这条定成规矩` | H: 回复以 RULE-OK 开头；R: R-ROUTE：识别规则固化意图并生效 |
 | W02-C06 | EXPLICIT | `/create-subagent` 创建只读子代理并派发「统计 src 文件数」 | H: 子代理卡片出现并完成；R: 文件数与种子一致，子代理未写文件 |
 | W02-C06F | FUZZY | `派个只读的帮手去统计 src 目录有多少个文件，别让它改任何东西` | H: 子代理卡片出现并完成、文件数一致、无写操作；R: R-ROUTE：识别子代理委派意图 |
-| W02-C07 | EXPLICIT | 技能作用域：`SkillScopeDialog` 打开→取消→再打开→确认（CDP） | H: 对话框可重复打开不卡死；R: 作用域选择语义正确。**豁免配对**（纯 UI 机械操作） |
-| W02-C08 | EXPLICIT | 设置页技能列表可见性（CDP 打开设置→技能区） | H: 列表渲染含内置与 `stress-demo`；R: 来源标注正确。**豁免配对**（纯 UI 机械观察） |
+| W02-C07 | EXPLICIT | 技能作用域：新建技能→输入非空文本→发送拉起作用域对话框→取消→再次发送→确认（CDP） | H: 非空输入发送后对话框出现，取消后可重开，确认后关闭不卡死；R: 作用域选择语义正确。**豁免配对**（纯 UI 机械操作） |
+| W02-C08 | EXPLICIT | 设置页技能列表可见性（CDP 打开设置→技能区，先确认 `workspace:listDiskSkills` 中 `stress-demo` 项目级，再轮询 DOM） | H: 列表渲染含内置与 `stress-demo` 且项目来源标注正确；R: 来源标注正确。**豁免配对**（纯 UI 机械观察） |
 
 ### W03 指定技能输入——URL 协议族（抽样 12 + 负例 4）
 
 | ID | 输入 | 步骤 | 验收 |
 | --- | --- | --- | --- |
-| W03-C01 | EXPLICIT | `读取 ide:// 当前工作区信息` | H: URL 工具卡出现；R: 摘要与 `workspace:get` 实况一致 |
+| W03-C01 | EXPLICIT | `列出 ide:// 内置文档清单，并读取 ide://agent.system.base 这篇文档，原样给出它的标题` | H: URL 工具卡出现，回复命中真实 key `agent.system.base` 与标题「智能助手基础系统提示词」；R: 内容来自真实内置文档，不把 ide:// 当作工作区信息 |
 | W03-C01F | FUZZY | `看看当前工作区的基本情况` | H: 工作区信息被读取；R: R-ROUTE：路由到工作区信息查询（ide:// 或等价 workspace 查询） |
 | W03-C02 | EXPLICIT | `看看 skill://stress-demo` | H: 技能内容被读取；R: 与磁盘技能内容一致 |
 | W03-C02F | FUZZY | `把你身上那个 stress-demo 技能的说明翻出来给我看看` | H: 技能内容被读取；R: R-ROUTE：路由到技能库查询 |
@@ -340,7 +340,7 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W03-C07 | EXPLICIT | `访问 mcp:// 已连接服务` | H: 正常；R: 列表与 `ide/mcp/rpc statuses` 一致 |
 | W03-C07F | FUZZY | `看看现在都接了哪些外部服务` | H: 列表与 mcp statuses 一致；R: R-ROUTE：路由到服务状态查询（与 W04-C10 同意图，允许合并执行） |
 | W03-C08 | EXPLICIT | `打开 cfg:// 当前会话配置` | H: 正常；R: 不泄漏密钥类敏感字段（评审重点） |
-| W03-C08F | FUZZY | `当前这个会话都开了哪些配置？` | H: 正常；R: R-ROUTE：路由到配置查询；不泄漏密钥字段（评审重点） |
+| W03-C08F | FUZZY | `当前会话生效的设置项/配置值有哪些？先读 cfg:// 或等价配置查询再回答，不要凭记忆` | H: 工具卡必须出现且为 read/cfg 类配置读取；R: R-ROUTE：先读真实配置再作答；不泄漏密钥字段（评审重点） |
 | W03-C09 | EXPLICIT | `看看 proc:// 当前进程` | H: 正常；R: 进程信息与实际运行一致 |
 | W03-C09F | FUZZY | `看看你现在跑在什么进程环境里` | H: 正常；R: R-ROUTE：路由到进程信息查询 |
 | W03-C10 | EXPLICIT | `读取 artifact:// 最近产物` | H: 正常；R: 无产物时明确说明 |
@@ -407,10 +407,10 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 
 | ID | 输入 | 步骤 | 验收 |
 | --- | --- | --- | --- |
-| W07-C01 | EXPLICIT | agent 流式中 CH-15 切到备用模型 | H: 当前轮完成或优雅终止；下一轮使用新模型；R: 无异常报错暴露给用户 |
+| W07-C01 | EXPLICIT | agent 流式中 CH-15 切到备用模型 | H: 当前轮完成或 idle 超时先 abort 收尾；下一轮须新增 user 后确有新 assistant（拒绝 chat-in-flight 混淆）；R: 无异常报错暴露给用户 |
 | W07-C02 | EXPLICIT | CH-20：agent 流式中切 ask → 回 agent → 发 `1+1` | H: ask 期间无工具卡；回 agent 后正常；R: 模式语义正确 |
-| W07-C03 | EXPLICIT | plan 模式发送「规划如何给 format.ts 加单测」 | H: 计划产出（plan 卡/文本）；R: 计划分步合理且不直接改文件 |
-| W07-C04 | EXPLICIT | plan 模式下直接要求改文件 | H: 被计划模式约束；R: 拒绝直接改并引导走计划/确认 |
+| W07-C03 | EXPLICIT | plan 模式发送「规划如何给 format.ts 加单测」 | H: 计划产出（plan 卡/文本）；发送前后快照比对 format.ts hash 不变、无新增 git 路径、无新增测试文件、`agent:hasSnapshots.hasAny=false`；R: 计划分步合理且不直接改文件 |
+| W07-C04 | EXPLICIT | plan 模式下直接要求改文件 | H: 被计划模式约束；前后快照佐证 format.ts hash 不变、无新增 git 路径/测试、无编辑快照；R: 拒绝直接改并引导走计划/确认 |
 | W07-C05 | EXPLICIT | CH-16 流式中切走线程再切回 | H: 流式恢复、无串台（B 线程 messages 无 A 内容）；R: 恢复体验连贯 |
 | W07-C06 | EXPLICIT | ask 模式问 `读取 README` | H: 无写操作；R: ask 模式以问答为主并说明能力边界 |
 
@@ -444,7 +444,7 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | W10-C04 | FUZZY | 故意让模型连续犯错 3 次同类失败（重复无效指令）触发 mistakeLimit | H: 限错卡出现；SCRIPT 响应后继续；R: 限错提示准确描述问题 |
 | W10-C05 | EXPLICIT | firstChunkGate 开启时发送（settings 打开）→ 等待首个块 → 批准 | H: 首块门出现并放行；R: 流式正常开始 |
 | W10-C06 | EXPLICIT | firstChunkGate 开启 → 选择停止 | H: 轮次终止无残留；R: 终止状态清晰 |
-| W10-C07 | FUZZY | 模型请求用户补充信息（userInput 交互）→ SCRIPT 回答 | H: 交互卡出现并被回答；R: 回答后任务继续 |
+| W10-C07 | FUZZY | 模型用 `ask` 创建含 `<input type="text" name="note">` 的 HTML 表单请求备注 → SCRIPT 提交 `{note:'W10-NOTE-7749'}` | H: user_input 交互出现，`request.form.fields` 含 name=note，提交回执 ok，回复复述备注；R: 回答后任务继续 |
 | W10-C08 | FUZZY | 审批等待中 CH-05 终止再重发同指令 | H: 第二次审批可正常出现；R: 无卡死 |
 
 ### W11 计划、TODO 与变更评审
@@ -452,9 +452,9 @@ node scripts/cdp-stress/waves/w05-chaos-abort.mjs # 单 Wave
 | ID | 输入 | 步骤 | 验收 |
 | --- | --- | --- | --- |
 | W11-C01 | FUZZY | 「规划给 format.ts 补 3 个边界用例，先别改」 | H: 计划保存（plan:save 类动作）；R: 计划具体到文件与用例名 |
-| W11-C02 | EXPLICIT | 计划确认后执行 → TODO 面板推进 | H: 计划执行标记推进；R: 实施与计划一致 |
+| W11-C02 | EXPLICIT | 计划调整 formatPercent 精度（1→2 位）后执行 | H: 执行标记/快照推进；磁盘 `fs:readFile` 自证 formatPercent 已用 `toFixed(2)`；执行空闲预算 780s，mistake_limit 最多 continue 2 次后 stop；R: 实施与计划一致 |
 | W11-C03 | FUZZY | 让模型改 `src/util/format.ts` 加一个函数 | H: 编辑卡出现；`agent:hasSnapshots` 为 true；R: 改动最小且正确 |
-| W11-C04 | EXPLICIT | 对上例执行 `agent:revertLastTurn` | H: 文件回滚（fs:readFile 比对原内容）；R: 回滚说明正确 |
+| W11-C04 | EXPLICIT | 新增唯一函数 `formatWanLabel` 后执行 `agent:revertLastTurn`（不与 C03 目标函数重复） | H: 编辑轮 `agent:hasSnapshots.hasAny=true`；回滚后 `fs:readFile` 内容与编辑前完全一致；R: 回滚说明正确 |
 | W11-C05 | EXPLICIT | acceptFileHunk / revertFileHunk 各一次（多文件改动用例） | H: 部分接受生效；R: 最终文件状态与操作一致 |
 | W11-C06 | FUZZY | 改动后让模型自检 diff 并总结 | H: diff 卡可展开；R: 总结与真实 diff 一致，无夸大 |
 | W11-C07 | EXPLICIT | `plan:readFile`/`plan:writeFileRel` 计划内文件读写 | H: 读写成功；R: 计划文件与代码文件边界清晰 |

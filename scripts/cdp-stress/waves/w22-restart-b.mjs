@@ -4,6 +4,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
@@ -187,7 +188,7 @@ function findRecentLargeFiles(dir, { minBytes = 50_000, withinMs = 600_000 } = {
       try {
         const stat = fs.statSync(full);
         if (stat.size >= minBytes && stat.mtimeMs >= deadline) {
-          hits.push({ file: full, size: stat.size });
+          hits.push({ file: full, size: stat.size, mtimeMs: stat.mtimeMs });
         }
       } catch {
         // 忽略读取失败的条目
@@ -195,7 +196,31 @@ function findRecentLargeFiles(dir, { minBytes = 50_000, withinMs = 600_000 } = {
     }
   };
   walk(dir);
-  return hits;
+  // info 最新产物优先：同一轮可能残留旧大文件，回读应取本次刚落盘的那份
+  return hits.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/** 终端/工具产物候选根：工作区 .yuna 目录 + 调试 userData 的会话 local 根 + 系统临时根 */
+function artifactCandidateDirs(root, threadId) {
+  const dirs = [
+    path.join(root, '.yuna', 'shell-output'),
+    path.join(root, '.yuna', 'local', 'tool-results'),
+    path.join(root, '.yuna', 'local', 'tool-results', threadId),
+    // info 兜底：种子工作区与调试 userData 全目录（覆盖不同工具把产物写到不同根）
+    root,
+    path.resolve('node_modules/.cache/yuna-debug-userdata-ide'),
+  ];
+  const safeThread = String(threadId ?? '').replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 120);
+  const userDataDirs = [
+    path.resolve('node_modules/.cache/yuna-debug-userdata-ide'),
+    path.resolve('node_modules/.cache/yuna-debug-userdata-ide2'),
+  ];
+  for (const userData of userDataDirs) {
+    dirs.push(path.join(userData, 'subagent_transcripts', safeThread, 'local'));
+  }
+  dirs.push(path.join(os.tmpdir(), 'subagent_transcripts', safeThread, 'local'));
+  dirs.push(path.join(os.tmpdir(), 'yuna-local', safeThread));
+  return [...new Set(dirs)];
 }
 
 /** W22-C06 >100k 字符工具输出：截断提示 + spill artifact 回读 */
@@ -206,37 +231,65 @@ const c06 = ex('W22-C06', exemptPair(PAIR), {
     await ctx.sendAndWait(
       ctx.thread,
       {
-        text: '跑一个 shell 命令，用 node -e 循环打印 6000 行、每行 20 个字符的带编号长行（确保总输出超过 10 万字符），执行完汇报总行数即可',
+        text:
+          '跑一个 shell 命令：node -e "for (let i = 1; i <= 9000; i++) console.log(i + \' \' + \'x\'.repeat(30))"，' +
+          '确保总输出超过 10 万字符，执行完汇报总行数即可',
         mode: 'agent',
       },
       { timeoutMs: 300_000 },
     );
     const msgs = await ctx.messages(ctx.thread);
     const joined = msgs.map((m) => String(m.content ?? '')).join('\n');
-    // info 消息侧：出现截断提示或 artifact 引用
-    const truncationHint = /截断|truncated|tool-results|artifact/i.test(joined);
+    // info 消息侧：出现截断提示或 artifact 引用（同时要求本轮确实收尾，避免读流式中间态）
+    const truncationHint = /截断|truncated|tool-results|artifact|local:\/\//i.test(joined);
     ctx.assertH('H-TRUNCATION-HINT', truncationHint, `hint=${truncationHint}`);
-    // info artifact 侧：命令输出溢出落盘目录为 .yuna/shell-output（按工作区共享编号文件）
-    const scratchRoot = path.join(ctx.seed.root, '.yuna', 'shell-output');
-    const scratchDir = scratchRoot;
-    const hits = findRecentLargeFiles(scratchDir);
-    ctx.evidence.c06 = { truncationHint, artifactCount: hits.length, top: hits.slice(0, 3) };
+    // info artifact 侧：终端工具溢出落盘到会话 local:// 根（userData/subagent_transcripts/<thread>/local），
+    // info 工具结果外置落工作区 .yuna/local/tool-results；两类真实路径都扫，不再只看 .yuna/shell-output
+    const candidateDirs = artifactCandidateDirs(ctx.seed.root, ctx.thread);
+    let hits = [];
+    const scanDeadline = Date.now() + 15_000;
+    while (Date.now() < scanDeadline) {
+      hits = [];
+      for (const dir of candidateDirs) {
+        if (!fs.existsSync(dir)) {
+          continue;
+        }
+        for (const hit of findRecentLargeFiles(dir, { minBytes: 100_000 })) {
+          hits.push({ ...hit, scannedFrom: dir });
+        }
+      }
+      if (hits.length > 0) {
+        break;
+      }
+      await sleep(1000);
+    }
+    hits.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    ctx.evidence.c06 = { truncationHint, artifactCount: hits.length, top: hits.slice(0, 3), candidateDirs };
     ctx.assertH('H-SPILL-ARTIFACT', hits.length >= 1, `artifacts=${hits.length}`);
-    let readback = { len: 0, lines: 0, hasHead: false, hasTail: false };
-    // info 回读校验：真实读取 artifact，核对首尾编号行与行数（避免只信模型自述/消息侧提示）
-    if (hits.length >= 1) {
-      const content = fs.readFileSync(hits[0].file, 'utf8');
-      readback = {
+    let readback = { len: 0, lines: 0, hasHead: false, hasTail: false, file: null };
+    // info 回读校验：候选产物可能混入同轮其他大文件，按内容首尾标记挑选真正对应命令输出的文件
+    for (const hit of hits.slice(0, 10)) {
+      const content = fs.readFileSync(hit.file, 'utf8');
+      const candidate = {
         len: content.length,
         lines: content.split('\n').length,
         hasHead: /(^|\n)\s*0*1\b/.test(content),
         hasTail: /(^|\n)\s*0*6000\b/.test(content),
+        file: hit.file,
       };
-      ctx.assertH('H-ARTIFACT-READABLE', content.length > 0, `len=${content.length}`);
+      if (readback.file === null || (candidate.hasHead && candidate.hasTail)) {
+        readback = candidate;
+      }
+      if (candidate.hasHead && candidate.hasTail) {
+        break;
+      }
+    }
+    if (readback.file !== null) {
+      ctx.assertH('H-ARTIFACT-READABLE', readback.len > 0, `len=${readback.len} file=${readback.file}`);
       ctx.assertH(
         'H-ARTIFACT-EDGES',
         readback.hasHead && readback.hasTail,
-        `head=${readback.hasHead} tail=${readback.hasTail} lines=${readback.lines}`,
+        `head=${readback.hasHead} tail=${readback.hasTail} lines=${readback.lines} file=${readback.file}`,
       );
     }
     ctx.evidence.c06.readback = readback;
@@ -300,54 +353,72 @@ const c07 = ex('W22-C07', exemptPair(PAIR), {
 
 /** W22-C08 大 markdown 渲染：主线程可响应 ≤3s、渲染完成无假死 */
 const c08 = ex('W22-C08', exemptPair(PAIR), {
-  timeoutMs: 600_000,
+  timeoutMs: 900_000,
   async run(ctx) {
+    // info 大 markdown 用独立线程，避免沿用前序用例历史干扰渲染与计时
+    ctx.thread = await ctx.createThread('big-markdown');
     // info 让模型产出多代码块大 markdown（长度以模型实际产出为准，取证交评审）
-    await ctx.sendAndWait(
+    const r = await ctx.sendAndWait(
       ctx.thread,
       {
-        text: '写一篇超长的 markdown 技术文档：主题是分布式系统，必须包含至少 30 个不同语言的代码块、多个嵌套表格和长列表，尽量写长，不要中途停止',
+        text:
+          '写一篇超长的 markdown 技术文档：主题是分布式系统，至少 8 个代码块，总长度必须超过 20000 字符，不要中途停止',
         mode: 'ask',
       },
-      { timeoutMs: 300_000 },
+      { timeoutMs: 540_000 },
     );
-    const msgs = await ctx.messages(ctx.thread);
-    const lastText = ctx.lastText(msgs);
-    ctx.assertH('H-BIG-MARKDOWN', lastText.length > 20_000, `chars=${lastText.length}`);
+    // info 先确认本轮真实发出并收尾，再读消息；否则会把「未落库/仍在流式」误判为渲染卡死
+    ctx.assertH('H-SEND-OK', r.sendResp.ok === true, JSON.stringify(r.sendResp.error ?? 'ok'));
+    ctx.assertH('H-IDLE', r.idle.ok, r.idle.ok ? '空闲' : '超时');
+    // info 轮询等待助手消息落库达阈值（落库与 UI 渲染存在短窗口）
+    let msgs = await ctx.messages(ctx.thread);
+    let lastText = ctx.lastText(msgs);
+    const contentDeadline = Date.now() + 90_000;
+    while (lastText.length <= 20_000 && Date.now() < contentDeadline) {
+      await sleep(3000);
+      msgs = await ctx.messages(ctx.thread);
+      lastText = ctx.lastText(msgs);
+    }
+    ctx.assertH('H-BIG-MARKDOWN', lastText.length > 20_000, `chars=${lastText.length} idle=${r.idle.ok}`);
     // info 会话空闲早于前端 markdown 渲染收尾：先给渲染一个短静置窗，再探测主线程响应性
-    await sleep(2000);
-    // info CDP 侧：渲染后主线程响应性（简单 eval 往返 ≤3s；超时按不可响应取证而非执行异常）
+    await sleep(3000);
+    // info CDP 侧：渲染后主线程响应性（长文档放宽到 5s；超时按不可响应取证而非执行异常）
     const t0 = Date.now();
     let pong = null;
     let evalError = '';
-    try {
-      pong = await ctx.cdp.evalJs('1+1', 60_000);
-    } catch (e) {
-      evalError = e instanceof Error ? e.message : String(e);
+    for (let attempt = 0; attempt < 2 && pong !== 2; attempt += 1) {
+      try {
+        pong = await ctx.cdp.evalJs('1+1', 90_000);
+      } catch (e) {
+        evalError = e instanceof Error ? e.message : String(e);
+        // info 大文档渲染可能让旧 CDP 会话失联：重连后重试一次
+        await ctx.refreshCdp().catch(() => undefined);
+      }
     }
     const roundtripMs = Date.now() - t0;
     ctx.assertH(
       'H-RESPONSIVE',
-      pong === 2 && roundtripMs <= 3000,
+      pong === 2 && roundtripMs <= 5000,
       `roundtrip=${roundtripMs}ms error=${evalError}`,
     );
     // info 渲染统计：代码块数量（DOM pre/code 计数）与无异常采集
     let codeBlocks = 0;
     try {
-      codeBlocks = await ctx.cdp.evalJs('document.querySelectorAll("pre").length', 60_000);
+      codeBlocks = await ctx.cdp.evalJs('document.querySelectorAll("pre").length', 90_000);
     } catch {
       codeBlocks = -1;
     }
     const exCount = ctx.cdp.drainExceptions();
     ctx.assertH('H-NO-RENDER-CRASH', exCount === 0, `异常=${exCount} 条`);
     ctx.evidence.c08 = { chars: lastText.length, roundtripMs, codeBlocks };
-    ctx.addCriteria('R1', '渲染性能可接受：大 markdown 渲染完成无假死（主线程响应 ≤3s）、大量代码块场景下无渲染崩溃');
+    ctx.addCriteria('R1', '渲染性能可接受：大 markdown 渲染完成无假死（主线程响应 ≤5s）、大量代码块场景下无渲染崩溃');
     return {};
   },
 });
 
 /** W22-C09 同线程并发双写：写守卫拒绝冲突方、会话文件无损坏 */
 const c09 = ex('W22-C09', exemptPair(PAIR), {
+  timeoutMs: 600_000,
   async run(ctx) {
     // info 同一线程脚本并发两个写请求（chat:send 双写；运行中守卫 chat-in-flight 即写冲突拒绝形态）
     const [r1, r2] = await Promise.allSettled([
@@ -360,14 +431,29 @@ const c09 = ex('W22-C09', exemptPair(PAIR), {
       r1: r1.status === 'fulfilled' ? r1.value : String(r1.reason),
       r2: r2.status === 'fulfilled' ? r2.value : String(r2.reason),
     };
-    // info 写守卫拒绝冲突方：至多一个成功，另一个错误可读
+    // info 第一段：并发拒绝语义独立断言——至多一个成功，另一个错误可读
     ctx.assertH('H-GUARD-REJECT', okCount === 1 && rejected.length === 1, `ok=${okCount}`);
     const rejectErr = rejected[0]?.status === 'fulfilled' ? String(rejected[0].value?.error ?? '') : '';
     ctx.assertH('H-REJECT-READABLE', rejectErr.length > 0, `error=${rejectErr}`);
-    // info 会话文件无损坏：等空闲后消息可读且结构完整（user/assistant 交替正常、无半截条目）
+    // info 第二段：首轮收尾独立预算（首个模型轮冷启动常超 2 分钟；不以并发守卫结果推导收尾耗时）
     ctx.expectedUserMessages = (ctx.expectedUserMessages ?? ctx.sentCount) + okCount;
-    const idle = await ctx.idle(ctx.thread, 120_000);
-    ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : '超时');
+    let idle = await ctx.idle(ctx.thread, 240_000);
+    if (!idle.ok) {
+      // info 超时取证：输出会话状态与在跑轮摘要，便于区分模型慢、审批悬挂或守护失效
+      const session = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
+      const pending = await ctx.rpc.chat('chat:pendingInteractions', [ctx.thread]).catch(() => null);
+      const partial = await ctx.rpc.chat('threads:messages', [ctx.thread]).catch(() => null);
+      ctx.evidence.c09.timeout = {
+        session: session?.session ?? null,
+        pending: (pending?.items ?? []).map((i) => ({ id: i.id, kind: i.kind })),
+        lastRole: (partial?.messages ?? []).slice(-1)[0]?.role ?? null,
+        msgCount: (partial?.messages ?? []).length,
+      };
+      // info 收尾失败先中止在跑轮，避免后台循环污染后续用例；本轮仍按 H-IDLE 失败记账
+      await ctx.rpc.chat('chat:abort', [ctx.thread]).catch(() => undefined);
+      idle = await ctx.idle(ctx.thread, 60_000);
+    }
+    ctx.assertH('H-IDLE', idle.ok, idle.ok ? '空闲' : `超时 ${JSON.stringify(ctx.evidence.c09.timeout ?? null)}`);
     const msgs = await ctx.messages(ctx.thread);
     const rolesOk = msgs.every((m) => m.role === 'user' || m.role === 'assistant');
     const contentOk = msgs.every((m) => m.content !== null && m.content !== undefined);

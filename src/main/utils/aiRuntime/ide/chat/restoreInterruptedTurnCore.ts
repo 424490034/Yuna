@@ -25,6 +25,8 @@ export interface InterruptedTurnCheckpoint {
   structured?: string;
   /** 轮次代次（旧记录缺失按 0 兼容） */
   epoch?: number;
+  /** 轮次已启动标记：空产出 checkpoint 也需在重启后恢复为失败轮，避免首 step 前中断丢记录 */
+  started?: boolean;
 }
 
 /** 恢复配置 */
@@ -54,7 +56,8 @@ export function shouldRestoreInterruptedTurn(
   if (!checkpoint || options.enabled === false) {
     return false;
   }
-  if (!checkpoint.text.trim() && !checkpoint.structured) {
+  // info 已启动但尚无产出的检查点同样需要恢复（落失败轮占位），否则首 step 前中断会被静默丢弃
+  if (!checkpoint.text.trim() && !checkpoint.structured && checkpoint.started !== true) {
     return false;
   }
   const now = options.now ?? Date.now();
@@ -96,6 +99,44 @@ export function buildInterruptedTurnMessage(
     content: `${body}\n\n[本轮因应用退出中断，已恢复部分产出]`,
     status: 'failed',
   };
+}
+
+/** 尾部未完成任务候选消息 */
+export interface RestorableTailMessage {
+  /** 消息角色 */
+  role: string;
+  /** 消息文本 */
+  content: string;
+  /** 消息元数据（压缩卡等系统消息不参与尾部恢复） */
+  meta?: { compaction?: unknown };
+}
+
+/**
+ * 对话尾部停在用户消息时补一条失败占位。
+ *
+ * 这是检查点丢失/未落盘时的最终兜底：进程退出后没有助手回复，
+ * 说明该轮被中断；系统通知与压缩卡不算未完成对话轮。
+ *
+ * @param messages 线程当前消息
+ * @returns 失败占位；尾部已完成返回 null
+ */
+export function buildUnfinishedTailMessage(
+  messages: readonly RestorableTailMessage[],
+): { role: 'assistant'; content: string; status: 'failed' } | null {
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'user' || last.meta?.compaction) {
+    return null;
+  }
+  const body = String(last.content ?? '').trim();
+  if (!body || body.startsWith('<system-notice>')) {
+    return null;
+  }
+  return buildInterruptedTurnMessage({
+    threadId: '',
+    updatedAt: Date.now(),
+    text: '',
+    started: true,
+  });
 }
 
 /** 结构化工具轨迹 → 续跑转录（文本 + [tool]/[result] 标记；未完成调用不补 result） */
@@ -207,6 +248,7 @@ export function buildInterruptedTurnCheckpointKey(
     String(checkpoint.updatedAt),
     checkpoint.structured ?? '',
     checkpoint.text,
+    checkpoint.started === true ? 'started' : '',
   ].join('\u0000');
 }
 

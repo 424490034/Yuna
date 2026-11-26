@@ -26,6 +26,7 @@ import {
 import { hydrateLocalStore } from './src/features/yuna/utils/localStore';
 import { startExtHostBootstrap } from './src/features/yuna/extensions/extHostBoot';
 import { hideBootSplash } from './src/features/yuna/utils/bootSplash';
+import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
 
 /**
  * 判定本窗口是否需要在入口引导扩展宿主（只有编辑器窗口需要扩展）。
@@ -192,7 +193,12 @@ void (async () => {
     throw new Error('App 模块加载超时：动态 import 未在引导预算内完成');
   }
   const { default: IdeApp } = appChunk;
-  root.render(<IdeApp />);
+  // info 根级错误兜底：任何子树渲染异常都显示可诊断错误页，而不是整窗白屏
+  root.render(
+    <AppErrorBoundary>
+      <IdeApp />
+    </AppErrorBoundary>,
+  );
   // info 壳体已挂载：两帧后淡出静态启动画面（编辑器区仍可由自身占位继续加载）
   requestAnimationFrame(() => requestAnimationFrame(hideBootSplash));
   bootSettled = true;

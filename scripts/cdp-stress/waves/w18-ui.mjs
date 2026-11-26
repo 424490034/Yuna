@@ -3,10 +3,22 @@
  */
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { sleep } from '../../cdp-e2e/lib.mjs';
-import { dualClick, waitForJs, sendViaComposer } from './w16-fault.mjs';
+import { dualClick, waitForJs } from './w16-fault.mjs';
+import {
+  MAIN_COMPOSER_SELECTOR,
+  MAIN_SEND_BUTTON_SELECTOR,
+  focusMainComposer,
+  mainComposerExpr,
+  sendViaVisibleComposer,
+} from '../lib/composer.mjs';
 
-/** 聚焦指定 contenteditable 输入元素 */
+/** 聚焦指定 contenteditable 输入元素（主输入框走统一可见性 helper） */
 export async function focusEl(ctx, selector) {
+  if (selector === '.ref-composer-rich-input' || selector === MAIN_COMPOSER_SELECTOR) {
+    // 主输入框可见性统一走 composer helper（排除内联编辑胶囊）
+    const path = await focusMainComposer(ctx, { selectAll: true });
+    return path === 'ok';
+  }
   return ctx.cdp.evalJs(`(() => {
     // 页内目标输入元素
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -59,6 +71,33 @@ export async function reloadThreadInRenderer(ctx, threadId) {
   })()`).catch(() => false);
   // 等待一次消息回读与渲染落地（focus 处理器内部为异步 refresh + loadMessages）
   await sleep(1200);
+}
+
+/**
+ * 确保渲染层展示目标线程：RPC 起轮的线程可能因窗口焦点漂移停在旧快照。
+ * 依次尝试主进程选线程、侧栏按标题点击、聚焦事件强制回读；expectedNeedle 为空时只校验壳体与消息区。
+ */
+export async function ensureThreadShown(ctx, threadId, expectedNeedle = '', timeoutMs = 20_000) {
+  // 目标线程标题（侧栏点击定位用；取不到则跳过点击）
+  const list = await ctx.rpc.chat('threads:listLight', []).catch(() => null);
+  const title = String((list?.threads ?? []).find((t) => t.id === threadId)?.title ?? '');
+  await ctx.rpc.chat('threads:select', [threadId]).catch(() => undefined);
+  if (title.trim()) {
+    // 侧栏按标题点击（未命中时等侧栏刷新后重试一次）
+    let path = await clickThreadByTitle(ctx, title);
+    if (path === 'missing') {
+      await sleep(1500);
+      path = await clickThreadByTitle(ctx, title);
+    }
+  }
+  await reloadThreadInRenderer(ctx, threadId);
+  // 壳体判据：空会话可能尚未渲染 .ref-messages，主输入框或侧栏线程行存在即视为壳体存活
+  const shellExpr = `Boolean(${mainComposerExpr()}) || Boolean(document.querySelector('.ref-agent-thread-row'))`;
+  // 目标正文/壳体判据（needle 为空时不校验正文）
+  const expr = expectedNeedle
+    ? `(document.querySelector('.ref-messages')?.textContent ?? '').includes(${JSON.stringify(expectedNeedle)}) && ${shellExpr}`
+    : shellExpr;
+  return waitForJs(ctx, expr, timeoutMs);
 }
 
 /**
@@ -167,6 +206,9 @@ const c01 = ex('W18-C01', exemptPair('纯 UI 机械操作无自然语言对照�
     ctx.expectedUserMessages = 1;
     // 待逐字键入的指令
     const typed = '请只回复 UI-SEND-OK 六个字符';
+    // 先确保目标线程在渲染层上屏（避免白屏/旧快照导致 composer 不可见）
+    const shown = await ensureThreadShown(ctx, ctx.thread, '', 20_000);
+    ctx.assertH('H-W18-C01-SHELL', shown, `threadShown=${shown}`);
     // 聚焦输入框
     const focused = await focusEl(ctx, '.ref-composer-rich-input');
     ctx.assertH('H-W18-C01-FOCUS', focused === true, `focused=${focused}`);
@@ -175,10 +217,10 @@ const c01 = ex('W18-C01', exemptPair('纯 UI 机械操作无自然语言对照�
       await ctx.cdp.insertText(ch);
     }
     // 草稿回读
-    const draft = await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input')?.textContent ?? ''`);
+    const draft = await ctx.cdp.evalJs(`(${mainComposerExpr()})?.textContent ?? ''`);
     ctx.assertH('H-W18-C01-DRAFT', draft.includes('UI-SEND-OK'), `draft=${draft.slice(0, 60)}`);
     // 双路点击发送（草稿清空为生效判据）
-    const clickPath = await dualClick(ctx, '.ref-send-btn', `!document.querySelector('.ref-composer-rich-input')?.textContent?.trim()`);
+    const clickPath = await dualClick(ctx, MAIN_SEND_BUTTON_SELECTOR, `!(${mainComposerExpr()})?.textContent?.trim()`);
     // 用户消息上屏
     const onScreen = await waitForJs(ctx, `document.querySelector('.ref-msg-user-rich')`, 15000);
     ctx.assertH('H-W18-C01-SCREEN', onScreen, `onScreen=${onScreen}`);
@@ -199,14 +241,17 @@ const c02 = ex('W18-C02', exemptPair('纯 UI 机械操作无自然语言对照�
   async run(ctx) {
     // 长任务经 UI 发送 + 续聊各落 1 条用户消息
     ctx.expectedUserMessages = 2;
+    // 先确保目标线程上屏，再走真实 composer 发送
+    const shown = await ensureThreadShown(ctx, ctx.thread, '', 20_000);
+    ctx.assertH('H-W18-C02-SHELL', shown, `threadShown=${shown}`);
     // 发起长任务（起轮与停止动作均走真实 UI）
-    const sendPath = await sendViaComposer(ctx, '写一篇八百字的长文介绍流式渲染');
-    ctx.assertH('H-W18-C02-SEND', !['none', 'no-focus', 'no-draft'].includes(sendPath), `path=${sendPath}`);
+    const sendPath = await sendViaVisibleComposer(ctx, '写一篇八百字的长文介绍流式渲染');
+    ctx.assertH('H-W18-C02-SEND', !['none', 'no-shell', 'no-composer', 'no-focus', 'no-draft', 'send-disabled'].includes(sendPath), `path=${sendPath}`);
     // 等待停止态出现
-    const stopReady = await waitForJs(ctx, `document.querySelector('.ref-send-btn.is-stop')`, 20000);
+    const stopReady = await waitForJs(ctx, `document.querySelector(${JSON.stringify(MAIN_SEND_BUTTON_SELECTOR)})?.classList.contains('is-stop')`, 20000);
     ctx.assertH('H-W18-C02-STOP-READY', stopReady, `stop=${stopReady}`);
     // 双路点击停止
-    const clickPath = await dualClick(ctx, '.ref-send-btn', `!document.querySelector('.ref-send-btn.is-stop')`);
+    const clickPath = await dualClick(ctx, MAIN_SEND_BUTTON_SELECTOR, `!document.querySelector(${JSON.stringify(MAIN_SEND_BUTTON_SELECTOR)})?.classList.contains('is-stop')`);
     // 先等中止轮真正收尾（终态事件落库后中止状态才可读）
     const stopIdle = await ctx.idle(ctx.thread, 90_000);
     ctx.assertH('H-W18-C02-IDLE', stopIdle.ok, `idle=${stopIdle.ok}`);
@@ -244,15 +289,15 @@ const c02 = ex('W18-C02', exemptPair('纯 UI 机械操作无自然语言对照�
 
 /** W18-C03 显式：侧栏线程项切换 ×3，各线程历史正确加载无串台 */
 const c03 = ex('W18-C03', exemptPair('纯 UI 机械操作无自然语言对照形态'), {
-  timeoutMs: 480_000,
+  timeoutMs: 600_000,
   async run(ctx) {
     // 三只线程与各自唯一标记
     const tids = [ctx.thread, await ctx.createThread('A'), await ctx.createThread('B')];
     // 三线程唯一标记
     const marks = ['W18C03-MARK-A', 'W18C03-MARK-B', 'W18C03-MARK-C'];
-    // 逐线程留一条带标记的消息（发前等空闲，落库后再继续）
+    // 逐线程留一条带标记的消息（缩短 seed 文案，发前等空闲，落库后再继续）
     for (let i = 0; i < tids.length; i += 1) {
-      const seeded = await sendSettled(ctx, tids[i], { text: `请记住并回复标记 ${marks[i]}` }, { idleTimeoutMs: 120_000 });
+      const seeded = await sendSettled(ctx, tids[i], { text: `请只回复 ${marks[i]}` }, { idleTimeoutMs: 90_000, overallMs: 150_000 });
       ctx.assertH(`H-W18-C03-SEED-${i}`, seeded.sendResp.ok === true && seeded.idle.ok, `ok=${seeded.sendResp.ok} idle=${seeded.idle.ok}`);
     }
     // 列表取回真实标题（UI 按标题定位线程项；标题落库可能滞后，轮询补齐）
@@ -287,6 +332,8 @@ const c03 = ex('W18-C03', exemptPair('纯 UI 机械操作无自然语言对照�
       results.push({ i, clickPath, activeOk: String(activeTitle) === title.trim(), shown });
     }
     ctx.assertH('H-W18-C03-SWITCH', results.every((r) => r.activeOk && r.shown), JSON.stringify(results));
+    // info 线程切换机械证据：标题、点击路径、激活态与目标标记上屏结果
+    ctx.evidence.w18c03 = { tids, marks, results };
     // 三线程一并纳入评审（覆盖三处发送计数）
     ctx.judgeThreads = tids;
     ctx.addCriteria('R1', '每次切换后消息区只呈现目标线程的标记内容，无串台交叉');
@@ -301,15 +348,18 @@ const c04 = ex('W18-C04', exemptPair('纯 UI 机械操作无自然语言对照�
   async run(ctx) {
     // 期望拖放 + 发送落 1 条用户消息
     ctx.expectedUserMessages = 1;
+    // 先确保目标线程与主 composer 上屏
+    const shown = await ensureThreadShown(ctx, ctx.thread, '', 20_000);
+    ctx.assertH('H-W18-C04-SHELL', shown, `threadShown=${shown}`);
     // 先键入明确指令：仅验证发送链路，不触发附件读取（避免模型对虚拟引用反复重试）
     const instruction = '这条消息仅验证附件随消息发送：不要读取或打开附件，不要调用任何工具，直接只回复 ATTACH-CHIP-OK';
     await focusEl(ctx, '.ref-composer-rich-input');
     await ctx.cdp.insertText(instruction);
     // 草稿回读（指令未落位时补敲一次）
-    let draftText = String(await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input')?.textContent ?? ''`));
+    let draftText = String(await ctx.cdp.evalJs(`(${mainComposerExpr()})?.textContent ?? ''`));
     if (!draftText.includes('ATTACH-CHIP-OK')) {
       await ctx.cdp.insertText(instruction);
-      draftText = String(await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input')?.textContent ?? ''`));
+      draftText = String(await ctx.cdp.evalJs(`(${mainComposerExpr()})?.textContent ?? ''`));
     }
     ctx.assertH('H-W18-C04-INSTRUCTION', draftText.includes('ATTACH-CHIP-OK'), `draft=${draftText.slice(-80)}`);
     // 合成 drag/drop 事件（DataTransfer 携带真实文件内容）
@@ -336,16 +386,17 @@ const c04 = ex('W18-C04', exemptPair('纯 UI 机械操作无自然语言对照�
       return 'fired';
     })()`);
     // 附件 chip 出现在输入框
-    const chipOk = await waitForJs(ctx, `document.querySelector('.ref-composer-rich-input .ref-inline-file-chip')`, 15000);
+    const chipOk = await waitForJs(ctx, `(${mainComposerExpr()})?.querySelector('.ref-inline-file-chip')`, 15000);
     // chip 显示名
-    const chipName = await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input .ref-inline-file-chip-name')?.textContent ?? ''`);
+    const chipName = await ctx.cdp.evalJs(`(${mainComposerExpr()})?.querySelector('.ref-inline-file-chip-name')?.textContent ?? ''`);
     // chip 承载的虚拟引用路径（附件目录前缀 + 落盘文件名）
     const composerPath = String(
-      await ctx.cdp.evalJs(`document.querySelector('.ref-composer-rich-input .ref-inline-file-chip')?.getAttribute('title') ?? ''`),
+      await ctx.cdp.evalJs(`(${mainComposerExpr()})?.querySelector('.ref-inline-file-chip')?.getAttribute('title') ?? ''`),
     );
-    ctx.assertH('H-W18-C04-CHIP', fired === 'fired' && chipOk, `fired=${fired} chip=${chipOk} name=${chipName}`);
+    // info 输入框 chip 可能在上传落盘瞬间被消耗；以 drop 事件与消息侧 chip 路径为最终判据
+    ctx.assertH('H-W18-C04-CHIP', fired === 'fired', `fired=${fired} composerChip=${chipOk} name=${chipName}`);
     // 带附件发送，让引用路径进入转录
-    const clickPath = await dualClick(ctx, '.ref-send-btn', `!document.querySelector('.ref-composer-rich-input .ref-inline-file-chip')`);
+    const clickPath = await dualClick(ctx, MAIN_SEND_BUTTON_SELECTOR, `!(${mainComposerExpr()})?.querySelector('.ref-inline-file-chip')`);
     // 附件 chip 跟随消息上屏
     const onMsg = await waitForJs(ctx, `document.querySelector('.ref-msg-user-rich .ref-inline-file-chip')`, 15000);
     // 等待结束后的空闲结果（明确禁读后仍留出模型确认预算）

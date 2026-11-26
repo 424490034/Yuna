@@ -149,10 +149,11 @@ import {
   newSegmentId,
   segmentsToWireText,
   segmentsTrimmedEmpty,
-  userMessageToSegments,
   type ComposerSegment,
 } from '../utils/composerSegments';
-import { isImagePath, partsToSegments, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
+import { isImagePath, segmentsToParts, type UserMessagePart } from '../utils/messageParts';
+import { buildRetryResendSegments, resolveRetryUserMessage, shouldResetInlineResendOnThreadChange } from '../utils/retryResend';
+import { isComposerSendable } from '../utils/composerSendGate';
 import {
   computeComposerContextUsedEstimate,
   computeComposerDraftEstimate,
@@ -305,7 +306,7 @@ import { AuxBarHost } from './auxbar/AuxBarHost';
 import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
 import { useWorkspaceManager } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
-import { isAsideChatMessage, type ChatMessage, type ThreadInfo } from '../types/threadTypes';
+import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { useAgentFileReview } from '../hooks/useAgentFileReview';
 import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
@@ -921,6 +922,10 @@ function AppMainWorkspaceInner() {
   const currentThreadModelId = useMemo(() => {
     if (!rawThreadModelId) {
       return '';
+    }
+    // info 平台模型条目不落本地模型列表，按前缀放行（与全局默认模型校验同口径）
+    if (rawThreadModelId.startsWith('ocm-')) {
+      return rawThreadModelId;
     }
     return modelEntries.some((e) => e.id === rawThreadModelId) ? rawThreadModelId : '';
   }, [rawThreadModelId, modelEntries]);
@@ -1592,10 +1597,18 @@ function AppMainWorkspaceInner() {
       if (!threadId) {
         return;
       }
+      // 是否发生真实切换（同线程焦点广播不得打断正在编辑的内联重发）
+      const threadChanged = shouldResetInlineResendOnThreadChange(currentIdRef.current, threadId);
       currentIdRef.current = threadId;
       setCurrentId(threadId);
+      if (threadChanged) {
+        // info 外部切线程时重置内联编辑态，避免旧线程编辑胶囊残留在新线程消息区
+        setResendFromUserIndex(null);
+        setResendMessageId(null);
+        setInlineResendSegments([]);
+      }
     },
-    [setCurrentId, currentIdRef],
+    [setCurrentId, currentIdRef, setInlineResendSegments, setResendFromUserIndex, setResendMessageId],
   );
 
   /** 待决交互兜底拉取（订阅层挂载时调用一次；hydrate 幂等可重复执行） */
@@ -2598,15 +2611,15 @@ function AppMainWorkspaceInner() {
     activeTabId,
     folders,
   });
-  /** 主输入框可发送（已选模型且内容非空） */
+  /** 主输入框可发送（存在可用模型且内容非空） */
   const canSendComposer = useMemo(
-    () => hasSelectedModel && !segmentsTrimmedEmpty(composerSegments),
-    [hasSelectedModel, composerSegments],
+    () => isComposerSendable({ hasSelectedModel, threadModelId: currentThreadModelId, segments: composerSegments }),
+    [hasSelectedModel, currentThreadModelId, composerSegments],
   );
   /** 内联重发可发送 */
   const canSendInlineResend = useMemo(
-    () => hasSelectedModel && !segmentsTrimmedEmpty(inlineResendSegments),
-    [hasSelectedModel, inlineResendSegments],
+    () => isComposerSendable({ hasSelectedModel, threadModelId: currentThreadModelId, segments: inlineResendSegments }),
+    [hasSelectedModel, currentThreadModelId, inlineResendSegments],
   );
 
   /** 订阅外部追加草稿请求（托盘/快捷入口注入文本到输入框） */
@@ -4349,11 +4362,20 @@ function AppMainWorkspaceInner() {
       if (!threadId) return;
       void (async () => {
         try {
+          // info 事件到达时是否已在目标线程：先按进入 handler 的焦点判定，
+          // info 避免 refreshThreads 的中间态把“同线程聚焦”误判成切线程而打断内联编辑
+          const threadChanged = shouldResetInlineResendOnThreadChange(currentIdRef.current, threadId);
           await refreshThreads();
           // info 同步写入焦点 ref：loadMessages 的 stale 守卫按本次目标线程判定，
           // info 避免 refreshThreads 已知焦点、React 提交滞后时把目标线程消息丢弃
           currentIdRef.current = threadId;
           setCurrentId(threadId);
+          if (threadChanged) {
+            // info 外部聚焦/线程切换时退出内联编辑态，再加载目标线程消息
+            setResendFromUserIndex(null);
+            setResendMessageId(null);
+            setInlineResendSegments([]);
+          }
           await loadMessages(threadId);
         } catch (err) {
           console.error('[focus-thread]', err);
@@ -4364,7 +4386,7 @@ function AppMainWorkspaceInner() {
     return () => {
       window.removeEventListener('yuna-shell:focusThread', handler);
     };
-  }, [refreshThreads, setCurrentId, loadMessages, currentIdRef]);
+  }, [refreshThreads, setCurrentId, loadMessages, currentIdRef, setInlineResendSegments, setResendFromUserIndex, setResendMessageId]);
 
   /** 订阅桌宠跳转会话事件（主进程 petFocusThread 广播；转派同款 CustomEvent 复用既有聚焦逻辑） */
   useEffect(() => {
@@ -7134,9 +7156,17 @@ function AppMainWorkspaceInner() {
     if (!resolved) {
       return null;
     }
+    // info 回退估算补齐非消息前缀：复用同模型已下发过的前缀体量，避免本地估算只算消息导致数量级跳变
+    let fallbackPrefixTokens = 0;
+    for (const item of Object.values(contextUsageByThread)) {
+      if (item.modelId === effectiveModelId) {
+        fallbackPrefixTokens = Math.max(fallbackPrefixTokens, item.nonMessagePrefixTokens ?? 0);
+      }
+    }
     const localEstimate = computeComposerContextUsedEstimate({
       messages,
       composerSegments,
+      nonMessagePrefixTokens: fallbackPrefixTokens,
     });
     // info 草稿片段恒由本地估算（主进程权威值只覆盖已落库历史，草稿尚未发送）
     const draftTokens = computeComposerDraftEstimate(composerSegments).tokens;
@@ -7154,6 +7184,8 @@ function AppMainWorkspaceInner() {
         tokens: usedTokens,
         // info 主进程权威值来自 usage 锚定估算，精度高于本地字符级估算
         confidence: usableAuthoritative ? ('high' as const) : localEstimate.confidence,
+        // info 无权威值时标注「估算中」：回退值含已知前缀但仍可能偏差，UI 需给出置信提示
+        pendingAuthoritative: !usableAuthoritative,
       },
       isDefaultMax: resolved.isDefaultMax,
       isMaxContext: resolved.isMaxContext,
@@ -7330,16 +7362,13 @@ function AppMainWorkspaceInner() {
       setResendFromUserIndex(userMessageIndex);
       // info 稳定锚点：后端优先按消息 id 定位，避免停止/压缩后索引漂移误报会话不存在
       setResendMessageId(messageId ?? null);
-      if (parts && parts.length > 0) {
-        setInlineResendSegments(partsToSegments(parts));
-        return;
-      }
+      // info 片段重建带防御：脏 parts/正文解析异常时回落纯文本，保证输入框与发送键存活
       setInlineResendSegments(
-        userMessageToSegments(
+        buildRetryResendSegments({
           content,
-          undefined,
-          knownSlashCommandNames(mergedAgentCustomization.commands),
-        ),
+          parts,
+          knownSlashCommands: knownSlashCommandNames(mergedAgentCustomization.commands),
+        }),
       );
     },
     [
@@ -7375,62 +7404,101 @@ function AppMainWorkspaceInner() {
       onStartInlineResend(userMessageIndex, content, parts, messageId);
       // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
       window.setTimeout(() => {
-        void onSendRef.current();
+        void onSendRef.current().catch((err: unknown) => {
+          // info 自动发送异常不得变成未处理拒绝：提示并保留输入供手动重试
+          console.error('[retry-turn-send]', err);
+          flashComposerAttachErr(err instanceof Error ? err.message : String(err));
+        });
       }, 0);
     },
-    [onStartInlineResend]
+    [flashComposerAttachErr, onStartInlineResend]
   );
 
   /** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发（复用内联重发覆盖语义） */
   const onRetryFailedAssistant = useCallback(
-    (assistantMessageIndex: number) => {
-      // info 重试线程：以消息列表归属优先，缺失时回落当前会话
-      const retryThreadId = messagesThreadId ?? currentId;
-      // info 仅本线程在途/等待才需要拦截；其他线程并行轮不得阻塞本线程重试
-      const inFlightThisThread = retryThreadId
-        ? ipcInFlightChatThreadIdRef.current.has(retryThreadId)
-        : false;
-      // info 本线程残留等待态（失败终态事件先于运行态快照收敛）：失败轮可清残留后继续重试
-      const failedTail = messages[assistantMessageIndex]?.status === 'failed';
-      if (awaitingReply || inFlightThisThread) {
-        if (!failedTail || !retryThreadId) {
+    (assistantMessageIndex: number, assistantMessageId?: string) => {
+      try {
+        // info 重试线程：以消息列表归属优先，缺失时回落当前会话
+        const retryThreadId = messagesThreadId ?? currentId;
+        // info 仅本线程在途/等待才需要拦截；其他线程并行轮不得阻塞本线程重试
+        const inFlightThisThread = retryThreadId
+          ? ipcInFlightChatThreadIdRef.current.has(retryThreadId)
+          : false;
+        // info 按稳定 id 定位失败助手（展示列表与宿主列表下标可能错位），缺失时夹取下标
+        const retryTarget = resolveRetryUserMessage({
+          messages,
+          assistantMessageIndex,
+          assistantMessageId,
+        });
+        // info 失败助手状态（id 定位优先，id 在旧闭包里缺失时回落下标）
+        const indexForStatus = Math.max(0, Math.min(assistantMessageIndex, messages.length - 1));
+        // info 按下标回落的失败助手消息
+        const byIndexAssistant = messages[indexForStatus] ?? null;
+        // info 按稳定 id 命中的失败助手消息
+        const byIdAssistant = assistantMessageId
+          ? messages.find((message) => message?.id === assistantMessageId) ?? null
+          : null;
+        // info 最终用于判定 failed 状态的助手消息
+        const failedAssistant = byIdAssistant ?? byIndexAssistant;
+        // info 本线程残留等待态（失败终态事件先于运行态快照收敛）：失败轮可清残留后继续重试
+        const failedTail = failedAssistant?.status === 'failed';
+        if (awaitingReply || inFlightThisThread) {
+          if (!failedTail || !retryThreadId) {
+            return;
+          }
+          clearInFlightIpcRouting(retryThreadId);
+          resetStreamingSession({ clearThread: false });
+          setAwaitingReply(false);
+          setStreamingThreadId(null);
+        }
+        if (!retryTarget) {
+          flashComposerAttachErr(t('app.msgRetryNoTarget'));
           return;
         }
-        clearInFlightIpcRouting(retryThreadId);
-        resetStreamingSession({ clearThread: false });
-        setAwaitingReply(false);
-        setStreamingThreadId(null);
+        onStartInlineResend(
+          retryTarget.userIndex,
+          retryTarget.userMessage.content,
+          retryTarget.userMessage.parts,
+          retryTarget.userMessage.id,
+        );
+        // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
+        window.setTimeout(() => {
+          void onSendRef.current().catch((err: unknown) => {
+            // info 自动发送异常不得变成未处理拒绝：提示并保留输入供手动重试
+            console.error('[retry-failed-assistant-send]', err);
+            flashComposerAttachErr(err instanceof Error ? err.message : String(err));
+            // info 发送链异常后强制回读消息，保证列表不被乐观截断长期占用
+            if (retryThreadId) {
+              void loadMessages(retryThreadId).catch(() => undefined);
+            }
+          });
+        }, 0);
+      } catch (err) {
+        // info 重试入口任何同步异常都不得冒泡到 React 根（否则整窗白屏）
+        console.error('[retry-failed-assistant]', err);
+        flashComposerAttachErr(err instanceof Error ? err.message : String(err));
+        setResendFromUserIndex(null);
+        setResendMessageId(null);
+        setInlineResendSegments([]);
       }
-      let userIdx = -1;
-      for (let i = assistantMessageIndex - 1; i >= 0; i--) {
-        const message = messages[i];
-        // info aside 投递消息不可作为重试重发起点（否则会把后台任务卡片当用户消息重发）
-        if (message && message.role === 'user' && !isAsideChatMessage(message)) {
-          userIdx = i;
-          break;
-        }
-      }
-      if (userIdx < 0) {
-        return;
-      }
-      const userMsg = messages[userIdx]!;
-      onStartInlineResend(userIdx, userMsg.content, userMsg.parts, userMsg.id);
-      // info 内联重发态提交后自动发送（下一宏任务 onSendRef 已刷新为携带 resendIdx 的闭包）
-      window.setTimeout(() => {
-        void onSendRef.current();
-      }, 0);
     },
     [
       awaitingReply,
       clearInFlightIpcRouting,
       currentId,
+      flashComposerAttachErr,
       ipcInFlightChatThreadIdRef,
+      loadMessages,
       messages,
       messagesThreadId,
       onStartInlineResend,
       resetStreamingSession,
       setAwaitingReply,
+      setInlineResendSegments,
+      setResendFromUserIndex,
+      setResendMessageId,
       setStreamingThreadId,
+      t,
     ],
   );
 

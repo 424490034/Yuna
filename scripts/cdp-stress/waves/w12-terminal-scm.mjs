@@ -35,12 +35,22 @@ const c01 = ex('W12-C01', naturalPair('W12-C02'), {
     // info 3) 轮询缓冲区出现输出标记
     const buf = await pollBufferContains(ctx, sessionId, 'terminal-ok', 20_000);
     ctx.assertH('H-BUFFER-HAS-OUTPUT', buf.found, `tail=${buf.slice.slice(-120)}`);
-    // info 4) 销毁会话并确认列表中消失
+    // info 4) 销毁会话并确认列表中消失（kill 为优雅收尾：closing→pty exit 或强杀兜底后才不可见，
+    // info 轮询等待收敛，保留尾缓冲可读窗口，不用「kill 返回即删表」的错误口径断言）
     const killed = await ctx.rpc.terminal('sessionKill', [sessionId]);
     ctx.assertH('H-SESSION-KILL', killed.ok === true, JSON.stringify(killed));
-    const list = await ctx.rpc.terminal('sessionList', []);
-    const alive = (list.sessions ?? []).some((s) => s.id === sessionId && s.alive !== false);
-    ctx.assertH('H-SESSION-GONE', !alive, `alive=${alive}`);
+    const goneDeadline = Date.now() + 20_000;
+    let list = await ctx.rpc.terminal('sessionList', []);
+    let lastEntry = (list.sessions ?? []).find((s) => s.id === sessionId) ?? null;
+    const sessionClosed = () =>
+      !lastEntry || lastEntry.alive === false || lastEntry.phase === 'exited' || lastEntry.phase === 'disposed';
+    while (Date.now() < goneDeadline && !sessionClosed()) {
+      await sleep(500);
+      list = await ctx.rpc.terminal('sessionList', []);
+      lastEntry = (list.sessions ?? []).find((s) => s.id === sessionId) ?? null;
+    }
+    const alive = !!lastEntry && lastEntry.alive !== false && lastEntry.phase !== 'exited' && lastEntry.phase !== 'disposed';
+    ctx.assertH('H-SESSION-GONE', !alive, `alive=${alive} entry=${JSON.stringify(lastEntry)}`);
     ctx.addCriteria(
       'R1',
       '终端链路各步应真实成功，缓冲输出为命令真实回显（本用例由压测执行器直接调用终端 RPC，转录中「工具卡」行即真实调用入参与回执）',

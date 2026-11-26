@@ -10,7 +10,16 @@
 
 import { stripAnsiControlSequences } from '../terminal/ansiStripCore';
 import { minimizeShellOutput } from './tools/shellIntegration';
-import { truncateCommandOutput } from './shellCommandCore';
+import { COMMAND_MAX_OUTPUT_CHARS, truncateCommandOutput } from './shellCommandCore';
+import { createShellOutputSpillWriter } from './commandOutputSpill';
+
+/** 终端输出溢出落盘选项（会话身份与工件目录；缺省不落盘） */
+export interface TerminalOutputSpillOptions {
+	/** 稳定会话 id（local:// 根派生源） */
+	sessionId: string;
+	/** 会话工件目录（local:// 根首选父目录） */
+	artifactsDir?: string;
+}
 
 /** 净化输入 */
 export interface TerminalOutputSanitizeInput {
@@ -24,6 +33,8 @@ export interface TerminalOutputSanitizeInput {
 	workspaceRoot?: string;
 	/** 是否参与压缩（整段会话记录传 false） */
 	compress?: boolean;
+	/** 超限输出落盘选项（命中时把完整输出写入 local:// 根并提示回读路径） */
+	spill?: TerminalOutputSpillOptions;
 }
 
 /** 净化结果 */
@@ -32,6 +43,34 @@ export interface TerminalOutputSanitizeResult {
 	text: string;
 	/** 附加说明（压缩提示） */
 	notice: string;
+	/** 完整输出回读地址（未落盘时为空串） */
+	artifactPath: string;
+}
+
+/** 超限输出落盘：完整原文写入会话 local:// 根，返回回读地址与提示 */
+function spillOverflowOutput(
+	output: string,
+	options: TerminalOutputSpillOptions | undefined,
+): { artifactPath: string; notice: string } {
+	if (!options || output.length <= COMMAND_MAX_OUTPUT_CHARS) {
+		return { artifactPath: '', notice: '' };
+	}
+	const writer = createShellOutputSpillWriter({
+		sessionId: options.sessionId,
+		...(options.artifactsDir ? { artifactsDir: options.artifactsDir } : {}),
+	});
+	if (!writer) {
+		return { artifactPath: '', notice: '' };
+	}
+	writer.append(Buffer.from(output, 'utf8'));
+	const result = writer.finalize();
+	if (!result.spilled) {
+		return { artifactPath: '', notice: '' };
+	}
+	return {
+		artifactPath: result.logRelPath,
+		notice: `\n[full output written to ${result.logRelPath} (${result.totalBytes} bytes); use read/grep on it for earlier output]`,
+	};
 }
 
 /** 净化终端通道输出（ANSI 剥离 → 压缩 → 裁剪） */
@@ -50,6 +89,15 @@ export function sanitizeTerminalOutputForModel(input: TerminalOutputSanitizeInpu
 				workspaceRoot: input.workspaceRoot,
 			})
 		: { text: stripped, notice: '' };
-	const truncated = truncateCommandOutput(minimized.text);
-	return { text: truncated, notice: minimized.notice };
+	// info 完整输出优先落盘（在截断前写原文），截断提示因此可给出可回读地址而非仅说明未持久化
+	const spill = spillOverflowOutput(stripped, input.spill);
+	const truncated = truncateCommandOutput(
+		minimized.text,
+		spill.artifactPath ? { artifactPath: spill.artifactPath } : undefined,
+	);
+	return {
+		text: truncated,
+		notice: `${minimized.notice}${spill.notice}`,
+		artifactPath: spill.artifactPath,
+	};
 }

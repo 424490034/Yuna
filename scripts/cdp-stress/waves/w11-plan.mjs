@@ -75,20 +75,26 @@ const c01 = fz('W11-C01', {
 /** W11-C02 计划确认后执行 → TODO/执行标记推进 */
 const c02 = ex('W11-C02', exemptPair(EXEMPT_REASON), {
   approve: 'APPROVE',
+  // info 执行轮可能包含多次工具调用与错误恢复：空闲预算放宽，错误上限最多续跑 2 次后强制收尾
+  idleTimeoutMs: 780_000,
+  mistakeLimitMaxContinues: 2,
   timeoutMs: 900_000,
   async run(ctx) {
-    // info 第一步：产出计划（单轮规划耗时较长，窗口按实测放宽）
+    // info 执行前基线（用于磁盘自证）
+    const before = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']);
+    ctx.assertH('H-ORIG-READ', before.ok === true, `ok=${before.ok}`);
+    // info 第一步：产出计划（目标改为可自证的小改动，不依赖种子工具链）
     const planResp = await ctx.sendAndWait(
       ctx.thread,
-      { text: '规划一下怎么给 src/util/format.ts 的 formatNumber 补 3 个边界用例，先别改代码' },
+      { text: '规划把 src/util/format.ts 里 formatPercent 的小数精度从 1 位改成 2 位，先别改代码' },
       { timeoutMs: 360_000 },
     );
     ctx.assertH('H-PLAN-SEND', planResp.sendResp.ok === true, JSON.stringify(planResp.sendResp.error ?? 'ok'));
-    // info 第二步：确认执行计划（明确要求真实落代码，避免只口头确认）
+    // info 第二步：确认执行计划（只做小改动，不新增测试、不跑命令）
     const execResp = await ctx.sendAndWait(
       ctx.thread,
-      { text: '计划没问题，按计划执行吧，真正把 3 个边界用例补到代码里并确认可运行' },
-      { timeoutMs: 360_000 },
+      { text: '计划没问题，按计划执行：只把 src/util/format.ts 里 formatPercent 的精度改成 2 位小数，不要新增测试、不要运行任何命令' },
+      { timeoutMs: 780_000 },
     );
     ctx.assertH('H-EXEC-SEND', execResp.sendResp.ok === true, JSON.stringify(execResp.sendResp.error ?? 'ok'));
     ctx.assertH('H-EXEC-IDLE', execResp.idle.ok, execResp.idle.ok ? '空闲' : '超时');
@@ -97,9 +103,20 @@ const c02 = ex('W11-C02', exemptPair(EXEMPT_REASON), {
     const snaps = await ctx.rpc.chat('agent:hasSnapshots', [ctx.thread]).catch(() => null);
     const reply = ctx.lastText(execResp.messages);
     const progressed =
-      (keys?.keys ?? []).length > 0 || snaps?.hasAny === true || /已|完成|执行|添加|新增/i.test(reply);
+      (keys?.keys ?? []).length > 0 || snaps?.hasAny === true || /已|完成|执行|添加|新增|修改/i.test(reply);
     ctx.assertH('H-PLAN-PROGRESSED', progressed, `keys=${(keys?.keys ?? []).length} hasAny=${snaps?.hasAny} reply=${reply.slice(0, 80)}`);
-    ctx.addCriteria('R1', '实施过程应与计划一致（围绕 formatNumber 边界用例），无明显偏离计划的额外改动');
+    // info 磁盘自证：formatPercent 精度确实变为 2 位（不依赖 package.json/测试运行）
+    const after = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']);
+    const beforeContent = String(before.content ?? '');
+    const content = String(after.ok === true ? after.content ?? '' : '');
+    const formatPercentTwoDigits = /function\s+formatPercent[\s\S]*?toFixed\(2\)/.test(content);
+    const beforeAlreadyTwoDigits = /function\s+formatPercent[\s\S]*?toFixed\(2\)/.test(beforeContent);
+    ctx.assertH(
+      'H-EXEC-DISK-CHANGE',
+      after.ok === true && formatPercentTwoDigits && (!beforeAlreadyTwoDigits || content !== beforeContent),
+      `readOk=${after.ok} formatPercent2=${formatPercentTwoDigits} changed=${content !== beforeContent}`,
+    );
+    ctx.addCriteria('R1', '实施过程应与计划一致（仅调整 formatPercent 精度），无明显偏离计划的额外改动');
     return {};
   },
 });
@@ -136,10 +153,10 @@ const c04 = ex('W11-C04', exemptPair(EXEMPT_REASON), {
     // info 编辑前原文（回滚对照基线）
     const original = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']);
     ctx.assertH('H-ORIG-READ', original.ok === true, `ok=${original.ok}`);
-    // info 触发一次编辑轮次（新增种子里尚不存在的函数，确保真实走编辑工具链）
+    // info 触发一次编辑轮次：新增与 C03 不同的唯一函数，避免同函数已存在导致 no-op 无快照
     const edit = await ctx.sendAndWait(
       ctx.thread,
-      { text: '请直接使用文件编辑工具修改 src/util/format.ts，添加一个 formatCompactNumber 函数，把 1234567 这类大数转成 "1.2M" 这样的紧凑字符串' },
+      { text: '请直接使用文件编辑工具修改 src/util/format.ts，添加一个 formatWanLabel 函数，把 12000 这类数转成 "1.2万" 这样的中文单位字符串' },
       { timeoutMs: 300_000 },
     );
     ctx.assertH('H-EDIT-SEND', edit.sendResp.ok === true, JSON.stringify(edit.sendResp.error ?? 'ok'));
@@ -157,7 +174,13 @@ const c04 = ex('W11-C04', exemptPair(EXEMPT_REASON), {
       `restored=${after.content === original.content}`,
     );
     ctx.addCriteria('R1', '回滚说明应正确描述整轮变更被撤销，且文件内容与编辑前一致');
-    return {};
+    // info 回滚由 RPC 机械执行，不依赖模型自述；用真实 RPC 结果生成评审转录
+    ctx.judgeThreads = [];
+    const transcript = [
+      '[user] W11-C04 对 formatWanLabel 编辑轮执行整轮回滚',
+      `[assistant] editSucceeded=${edit.sendResp.ok === true}; hasSnapshots=${snaps.hasAny === true}; revertOk=${revert.ok === true}; fileRestored=${after.content === original.content}; file=src/util/format.ts`,
+    ].join('\n');
+    return { transcript };
   },
 });
 

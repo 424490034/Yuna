@@ -1024,7 +1024,7 @@ import {
 } from './cacheWarmerCore';
 import { reviewSummaryDraft } from './summaryQualityCore';
 // info 摘要完成度守卫：长度上限截断（finishReason=length）的摘要/交接产物一律不可用
-import { resolveSummaryText } from './summaryCompletenessCore';
+import { preserveSummaryAnchors, resolveSummaryText } from './summaryCompletenessCore';
 // info 阈值压缩统一预闸：固定上下文超恢复带与上轮未降两条抑制路径（后者命中即一次性消费）
 import { evaluateThresholdCompactionGateAndConsume } from './thresholdCompactionGateCore';
 // info 线程级容量受限注册表：压缩残余与死路告警去重共用 FIFO 上限，线程删除时回收
@@ -2115,6 +2115,8 @@ export type SubAgentSnapshotView = {
   startedAt: number;
   /** 只读会话标记（只读聚焦会话任务为 true；渲染层只读徽标数据源） */
   readOnly?: boolean;
+  /** 空闲驻留的 keepAlive worker（workpool 等下一批输入；不阻塞主线程队列/续跑） */
+  parked?: boolean;
   /** 结构化输出（定义或调用方 schema 解析成功时存在） */
   structuredResult?: unknown;
   /** 输出 schema 模式 */
@@ -2174,6 +2176,8 @@ export function getSubAgentSnapshotView(
     startedAt: task.createdAt,
     // info 只读标记透传（渲染层只读徽标数据源；普通任务缺省不写字段）
     ...(task.readOnly === true ? { readOnly: true } : {}),
+    // info 驻留态透传：空闲 keepAlive worker 不计入主队列/续跑阻塞源
+    ...(subAgentRegistry.isParkedWorker(task.id) ? { parked: true } : {}),
     // info 结构化输出与 schema 模式透传（渲染层结果卡片数据源）
     ...(task.structuredResult !== undefined
       ? { structuredResult: task.structuredResult }
@@ -2495,7 +2499,7 @@ const HISTORY_SUMMARY_SYSTEM_PROMPT = [
   '',
   SUMMARY_HANDOFF_FORMAT_GUIDE,
   '',
-  '各段落必须保持简洁。逐字保留文件路径、函数名、错误信息，以及相关的工具输出或命令结果。',
+  '各段落必须保持简洁，但必须逐字保留文件路径、函数名、命令、错误信息、相关工具输出或命令结果，以及用户明确要求记住的口令、编号、专名、引号内容与关键数值；改写或省略视为摘要失败。',
   '若历史中提到仓库状态变化（分支、未提交改动），一并保留。',
 ].join('\n');
 
@@ -2510,6 +2514,8 @@ const HISTORY_SUMMARY_MERGE_SYSTEM_PROMPT = [
   HISTORY_SUMMARY_UNTRUSTED_DATA_RULE,
   '',
   SUMMARY_HANDOFF_UPDATE_GUIDE,
+  '',
+  '必须逐字保留既有摘要和新增对话中的文件路径、函数名、命令、错误信息、工具输出，以及用户明确要求记住的口令、编号、专名、引号内容与关键数值；改写或省略视为摘要失败。',
   '',
   '输出格式与首次摘要一致（目标 / 约束与偏好 / 进展 / 关键决策 / 下一步 / 关键上下文 / 补充说明）。',
 ].join('\n');
@@ -3221,7 +3227,10 @@ async function generateHistorySummary(
       // info 成功清零熔断计数
       historySummaryConsecutiveFailures = 0;
       historySummaryLastTripAt = 0;
-      return { text: summaryOutcome.text, isFallback: false };
+      return {
+        text: preserveSummaryAnchors(summaryOutcome.text, history),
+        isFallback: false,
+      };
     }
     aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
     historySummaryConsecutiveFailures += 1;
@@ -3308,7 +3317,7 @@ async function extendHistorySummary(
       aiLogger.warn(`[ide-agent] ${summaryOutcome.message}`);
       return null;
     }
-    return summaryOutcome.text;
+    return preserveSummaryAnchors(summaryOutcome.text, increment);
   } catch (err) {
     aiLogger.warn(
       `[ide-agent] 增量摘要合并失败: ${err instanceof Error ? err.message : String(err)}`,
@@ -4424,19 +4433,24 @@ export async function compactHistoryForModelSend(
                 : {}),
             },
           });
+          // info 显式锚点保真：snapcompact 摘要也要保留用户要求记住的口令/编号/专名
+          const anchoredSnapSummary = preserveSummaryAnchors(snap.summary, snapHistory);
+          const anchoredSnapTextSummary = snap.textSummary
+            ? preserveSummaryAnchors(snap.textSummary, snapHistory)
+            : undefined;
           // info 读取方视图预检：压缩期只扫描一次，视图线路、注入内容与账目共用同一份结果
           const snapPreflight = withLoopPhase(COMPACTION_SNAPCOMPACT_PHASE, () =>
             preflightSnapcompactReaderView({
               supportsVision: snapReaderSupportsVision,
               blocks: snap.blocks,
               textBlocks: snap.textBlocks,
-              ...(snap.textSummary ? { textSummary: snap.textSummary } : {}),
+              ...(anchoredSnapTextSummary ? { textSummary: anchoredSnapTextSummary } : {}),
               estimatedImageTokens: snap.estimatedImageTokens,
               countTokens: (text) => estimateTextTokens(text, tokenContext),
             }),
           );
           // info 视图摘要缺省沿用规范摘要（非视觉且无文本视图时仍可读）
-          const snapSendSummary = snapPreflight.view.summary ?? snap.summary;
+          const snapSendSummary = snapPreflight.view.summary ?? anchoredSnapSummary;
           // info 分相二：发送前投影与残余估算（同步重活，单次阻塞受限于本段）
           const snapProjection = withLoopPhase(COMPACTION_SNAPCOMPACT_PHASE, () => {
             const send = compactHistoryForSend(history, {
@@ -4460,10 +4474,10 @@ export async function compactHistoryForModelSend(
           const fits = snapProjection.tokensAfter <= tokenLimit;
           if (snapSend.level === 'summary' && fits) {
             snapcompactStateByThread.set(threadId, {
-              summary: snap.summary,
+              summary: anchoredSnapSummary,
               blocks: snap.blocks,
               textBlocks: snap.textBlocks,
-              ...(snap.textSummary ? { textSummary: snap.textSummary } : {}),
+              ...(anchoredSnapTextSummary ? { textSummary: anchoredSnapTextSummary } : {}),
               estimatedImageTokens: snap.estimatedImageTokens,
               preserveData: snap.preserveData,
             });
@@ -4473,18 +4487,18 @@ export async function compactHistoryForModelSend(
               tokensAfter: snapProjection.tokensAfter,
             });
             aiLogger.info(
-              `[ide-agent] snapcompact 压缩完成: frames=${snapPreflight.imageFrameCount}, imageTokens=${snapPreflight.estimatedImageTokens}, summaryLen=${snap.summary.length}, readerVision=${snapReaderSupportsVision}, view=${snapPreflight.viewKind}, saved=${snapSavings.freedTokens}`,
+              `[ide-agent] snapcompact 压缩完成: frames=${snapPreflight.imageFrameCount}, imageTokens=${snapPreflight.estimatedImageTokens}, summaryLen=${anchoredSnapSummary.length}, readerVision=${snapReaderSupportsVision}, view=${snapPreflight.viewKind}, saved=${snapSavings.freedTokens}`,
             );
             return {
               ...snapSend,
               level: 'summary',
               line: 'snapcompact',
               method: 'snapcompact',
-              lastSummary: snap.summary,
+              lastSummary: anchoredSnapSummary,
               snapcompactBlocks: snap.blocks,
               snapcompactTextBlocks: snap.textBlocks,
-              ...(snap.textSummary
-                ? { snapcompactTextSummary: snap.textSummary }
+              ...(anchoredSnapTextSummary
+                ? { snapcompactTextSummary: anchoredSnapTextSummary }
                 : {}),
               snapcompactEstimatedImageTokens: snap.estimatedImageTokens,
               snapcompactPreserveData: snap.preserveData,
@@ -10477,6 +10491,9 @@ export async function buildIdeToolSet(
                 workspaceRoot,
                 // info 整段会话记录是多命令混合内容，不参与压缩（压缩会误删内容）
                 compress: false,
+                spill: threadId
+                  ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+                  : undefined,
               });
               return (
                 `# session ${slice.id}\nalive=${slice.alive} exit_code=${slice.exitCode ?? 'null'} ` +
@@ -10579,6 +10596,9 @@ export async function buildIdeToolSet(
                   output: result.output,
                   exitCode: result.exitCode,
                   workspaceRoot,
+                  spill: threadId
+                    ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+                    : undefined,
                 });
                 return (
                   `${queueNotice}session_id=${existingSessionId} status=${status} ` +
@@ -10611,6 +10631,9 @@ export async function buildIdeToolSet(
                 output: res.output,
                 exitCode: res.exitCode,
                 workspaceRoot,
+                spill: threadId
+                  ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+                  : undefined,
               });
               const header =
                 (res.sessionKept ? `session_id=${res.id} ` : '') +
@@ -10718,6 +10741,9 @@ export async function buildIdeToolSet(
                 output: res.output,
                 exitCode: res.exitCode,
                 workspaceRoot,
+                spill: threadId
+                  ? { sessionId: threadId, artifactsDir: resolveThreadArtifactsDir(threadId) }
+                  : undefined,
               });
               return execHeader + execSanitized.text + execSanitized.notice;
             }
@@ -15731,6 +15757,8 @@ export async function buildIdeToolSet(
                 name,
                 ownerId,
                 ...(input.context ? { context: input.context } : {}),
+                // info 绑定本轮流中止信号：用户中止/线程结束即关闭池，worker 不脱离轮次生命周期
+                ...(interaction?.signal ? { signal: interaction.signal } : {}),
               },
             );
             aiLogger.info(
@@ -19863,6 +19891,8 @@ export function isIdeChatRunning(threadId: string): boolean {
  * @param threadId 会话线程 id
  */
 export function onIdeThreadEnded(threadId: string): void {
+  // info 线程结束统一回收 workpool（幂等）：删除线程路径即便未走 abort 也不残留驻留 worker
+  WorkPoolRegistry.global().releaseOwner(threadId);
   setOutReplyInjector(threadId, undefined);
   sessionTopToolNames.delete(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
@@ -20032,6 +20062,9 @@ function scheduleAbortReconcile(
 
 /** 中止指定线程的当前对话轮（联动中止子任务/后台任务与挂起交互门） */
 export function abortIdeChat(threadId: string): void {
+  // info 线程级 workpool 生命周期收口：中止即关闭并移除该线程全部池，
+  // info 防 stranded worker 脱离用户掌控继续占用全局 provider 槽
+  WorkPoolRegistry.global().releaseOwner(threadId);
   const entry = runningTurns.get(threadId);
   if (entry) {
     entry.controller.abort();
@@ -21076,6 +21109,31 @@ export async function runIdeChatTurn(
   const turnBuilder = createStructuredTurnBuilder({
     spillImage: buildImageSpillHandler(threadId, workspaceRoot),
   });
+  // info 轮次开始即写空检查点：首个 step 完成前进程被 kill 时也能在重启后恢复为失败轮
+  void writeTurnCheckpoint({
+    threadId,
+    updatedAt: Date.now(),
+    text: '',
+    epoch: runEpoch,
+    started: true,
+  });
+  // info 流式增量节流落盘：长文本流中途被 kill 时保留已产出内容，避免恢复只剩空占位
+  let lastTurnCheckpointAt = 0;
+  const flushTurnCheckpoint = (force = false): void => {
+    const now = Date.now();
+    if (!force && now - lastTurnCheckpointAt < 1000) {
+      return;
+    }
+    lastTurnCheckpointAt = now;
+    void writeTurnCheckpoint({
+      threadId,
+      updatedAt: now,
+      text: turnBuilder.flattenText(),
+      structured: turnBuilder.serialize(),
+      epoch: runEpoch,
+      started: true,
+    });
+  };
   // info consecutiveToolFailures 读取器（变量声明于 try 内工具循环段；getter 读取当前值规避 TDZ）
   let readConsecutiveToolFailures = (): number => 0;
   // info 门观察者：挂起时构造持久化记录（partialTurn 自包含），解除时通知 sink 清除（SP-1）
@@ -22216,10 +22274,16 @@ export async function runIdeChatTurn(
       });
     }
     const tokenizeHistoryStage = latency?.stage('turn.tokenize', { where: 'history' });
+    // info 首轮无历史锚点时 derive 前缀为 0：回退到本轮真实 system prompt + 工具定义体量，
+    // info 否则计量条先报 11 tokens、次轮锚点到达后跳到 18K，形成虚假数量级跳变
+    const meterPrefixTokens =
+      (compacted.nonMessagePrefixTokens ?? 0) > 0
+        ? compacted.nonMessagePrefixTokens
+        : fixedContextTokensForCompaction;
     // info 计量条 usedTokens：压缩清锚后用「本地历史 + 非消息前缀」真实残余口径，归因快照同源复用
     const meterUsedTokens = estimateHistoryTokensAnchored(
       compacted.items,
-      compacted.nonMessagePrefixTokens,
+      meterPrefixTokens,
       tokenContext,
     );
     tokenizeHistoryStage?.end({ historyMessages: compacted.items.length });
@@ -22237,6 +22301,8 @@ export async function runIdeChatTurn(
       thresholdTokens: effectiveThresholdTokens,
       windowTokens: contextWindowTokens,
       level: compacted.level,
+      // info 非消息前缀（system prompt + 工具定义）用量：渲染层无权威值时回退估算据此补齐同口径前缀
+      nonMessagePrefixTokens: Math.max(0, meterPrefixTokens ?? 0),
     });
     if (compacted.level !== 'none') {
       // info 记录压缩完成时刻：轮内触发链与后续发送的小窗冷却护栏共用同一基准
@@ -23936,6 +24002,7 @@ export async function runIdeChatTurn(
           text: turnBuilder.flattenText(),
           structured: turnBuilder.serialize(),
           epoch: runEpoch,
+          started: true,
         });
       },
     };
@@ -24246,6 +24313,8 @@ export async function runIdeChatTurn(
             });
             feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
+            // info 增量节流写检查点（1s 一次），kill 后可恢复已产出文本
+            flushTurnCheckpoint();
           }
           if (ttsrText.interrupt) {
             break streamLoop;

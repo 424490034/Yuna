@@ -95,17 +95,20 @@ function createCtx(deps) {
       }
       return resp;
     },
-    /** 发送并等待空闲 */
+    /** 发送并等待空闲（sendRejected 明确标记本轮未发出） */
     async sendAndWait(threadId, payload, opts = {}) {
       const sendResp = await ctx.send(threadId, payload);
+      const sendRejected = sendResp.ok !== true;
       const idle = await waitForIdle(ctx.rpc, threadId, {
         timeoutMs: opts.timeoutMs ?? ctx.idleTimeoutMs,
         policy: caseDef.approve,
         scriptHandler: caseDef.scriptHandler,
+        // info 用例级 mistake_limit 续跑上限（未声明时由 chat.mjs 使用安全缺省）
+        mistakeLimitMaxContinues: caseDef.mistakeLimitMaxContinues,
       });
       const messages = await readMessages(ctx.rpc, threadId).catch(() => []);
       const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant') ?? null;
-      return { sendResp, idle, messages, lastAssistant };
+      return { sendResp, sendRejected, idle, messages, lastAssistant };
     },
     /** 等空闲（带用例审批策略） */
     idle(threadId, timeoutMs) {
@@ -113,6 +116,7 @@ function createCtx(deps) {
         timeoutMs: timeoutMs ?? ctx.idleTimeoutMs,
         policy: caseDef.approve,
         scriptHandler: caseDef.scriptHandler,
+        mistakeLimitMaxContinues: caseDef.mistakeLimitMaxContinues,
       });
     },
     /** 读消息 */

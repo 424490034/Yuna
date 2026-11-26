@@ -38,4 +38,20 @@ describe('explorerQuickCommands（命令注册表）', () => {
 		expect(result.current).toHaveLength(1);
 		expect(result.current[0]?.enabled).toBe(false);
 	});
+
+	it('仅闭包变化但语义相同不触发订阅重渲染', () => {
+		// info 渲染次数计数
+		let renders = 0;
+		const { result } = renderHook(() => {
+			renders += 1;
+			return useExplorerQuickCommands();
+		});
+		act(() => setExplorerQuickCommands([command('explorer.newFile')]));
+		// info 基线渲染次数
+		const before = renders;
+		// info 同 id/label/enabled，但 run 闭包新建
+		act(() => setExplorerQuickCommands([{ ...command('explorer.newFile'), run: () => undefined }]));
+		expect(renders).toBe(before);
+		expect(result.current[0]?.id).toBe('explorer.newFile');
+	});
 });

@@ -15,6 +15,9 @@ const TURN_SETTLE_MS = 2000;
 /** 会话终态集合（出现即视为本轮已结束） */
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'aborted', 'cancelled', 'closed', 'idle']);
 
+/** APPROVE 策略下 mistake_limit 的默认最大 continue 次数（达到上限后转 stop，防止无限续跑） */
+export const DEFAULT_MISTAKE_LIMIT_MAX_CONTINUES = 2;
+
 /**
  * 新建线程并重命名为压测标准名
  * @param {object} rpc createRpc 客户端
@@ -75,20 +78,13 @@ export async function isRunning(rpc, threadId) {
 }
 
 /**
- * pending 交互巡检应答（allow-safe 默认策略）
- * @param {object} rpc 客户端
- * @param {string} threadId 线程
- * @param {'APPROVE'|'DENY'|'SCRIPT'|undefined} policy 用例声明的策略
- * @param {object|undefined} scriptHandler SCRIPT 策略自定义处理函数 ctx 形态
- * @returns 本次处理的交互条数
- */
-/**
  * 非审批类交互门的安全回执（提问/计划提问/错误上限/首包预警/cfg 写审批）
  * @param {object} rpc 客户端
  * @param {object} item 挂起交互
  * @param {'APPROVE'|'DENY'|undefined} policy 用例策略（缺省按 allow-safe 应答）
+ * @param {object|undefined} gateState 跨轮巡检状态（mistake_limit 续跑计数）
  */
-async function respondOtherInteraction(rpc, item, policy) {
+async function respondOtherInteraction(rpc, item, policy, gateState) {
   const deny = policy === 'DENY';
   try {
     if (item.kind === 'user_input') {
@@ -98,8 +94,15 @@ async function respondOtherInteraction(rpc, item, policy) {
         { requestId: item.request?.requestId ?? item.id, answerText: '', skipped: true },
       ]);
     } else if (item.kind === 'mistake_limit') {
+      // info 达到配置上限后强制 stop：避免 APPROVE 对同一失败门无限 continue 导致轮次永不收尾
+      const cap = gateState?.mistakeLimitMaxContinues ?? DEFAULT_MISTAKE_LIMIT_MAX_CONTINUES;
+      const used = gateState?.mistakeContinues ?? 0;
+      const action = deny || used >= cap ? 'stop' : 'continue';
+      if (action === 'continue' && gateState) {
+        gateState.mistakeContinues = used + 1;
+      }
       await rpc.chat('agent:mistakeLimitRespond', [
-        { recoveryId: item.request?.recoveryId ?? item.id, action: deny ? 'stop' : 'continue' },
+        { recoveryId: item.request?.recoveryId ?? item.id, action },
       ]);
     } else if (item.kind === 'first_chunk_gate') {
       await rpc.chat('agent:firstChunkGateRespond', [
@@ -121,9 +124,10 @@ async function respondOtherInteraction(rpc, item, policy) {
  * @param {string} threadId 线程
  * @param {'APPROVE'|'DENY'|'SCRIPT'|undefined} policy 用例声明的策略
  * @param {object|undefined} scriptHandler SCRIPT 策略自定义处理函数 ctx 形态
+ * @param {object|undefined} gateState 跨轮巡检状态（mistake_limit 续跑计数）
  * @returns 本次处理的交互条数
  */
-export async function respondPending(rpc, threadId, policy, scriptHandler) {
+export async function respondPending(rpc, threadId, policy, scriptHandler, gateState) {
   const resp = await rpc.chat('chat:pendingInteractions', [threadId]).catch(() => null);
   const items = resp?.items ?? [];
   let handled = 0;
@@ -148,7 +152,7 @@ export async function respondPending(rpc, threadId, policy, scriptHandler) {
     if (policy === 'DENY' || policy === 'APPROVE' || policy === undefined) {
       // info 非审批类交互门（计划提问/错误上限/首包预警/用户输入）同样会挂住轮次：
       // info 未声明策略时按 allow-safe 默认应答（与 tool_approval 的默认放行同口径）
-      await respondOtherInteraction(rpc, item, policy);
+      await respondOtherInteraction(rpc, item, policy, gateState);
       handled += 1;
     }
   }
@@ -159,11 +163,20 @@ export async function respondPending(rpc, threadId, policy, scriptHandler) {
  * 等待线程空闲：running=false 且 pending 清空，30s 内完成
  * @returns { ok: boolean, timedOut: boolean, pendingUnhandled: number }
  */
-export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, scriptHandler, settleMs } = {}) {
+export async function waitForIdle(
+  rpc,
+  threadId,
+  { timeoutMs = 30_000, policy, scriptHandler, settleMs, mistakeLimitMaxContinues } = {},
+) {
   // info 快速模式（STRESS_FAST=1）：缩短 settle 与轮询，仅用于内核回归提速
   const fast = process.env.STRESS_FAST === '1';
   const effectiveSettle = settleMs ?? (fast ? 500 : TURN_SETTLE_MS);
   const pollMs = fast ? 500 : IDLE_POLL_MS;
+  // info mistake_limit 上限：用例可声明，缺省为通用安全值（达到后 stop，防 APPROVE 无限续跑）
+  const mistakeCap = Number.isFinite(mistakeLimitMaxContinues)
+    ? Math.max(0, mistakeLimitMaxContinues)
+    : DEFAULT_MISTAKE_LIMIT_MAX_CONTINUES;
+  const gateState = { mistakeLimitMaxContinues: mistakeCap, mistakeContinues: 0 };
   // info 先等运行态登记落地，避免发送后首轮巡检抢跑判定空闲
   if (effectiveSettle > 0) {
     await sleep(effectiveSettle);
@@ -176,7 +189,7 @@ export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, s
     const items = resp?.items ?? [];
     if (items.length > 0) {
       // info 仅在有策略或脚本处理器时自动应答；否则交由调用方（如审批门用例）自行驱动
-      const handled = await respondPending(rpc, threadId, policy, scriptHandler);
+      const handled = await respondPending(rpc, threadId, policy, scriptHandler, gateState);
       pendingUnhandled = handled > 0 ? items.length - handled : items.length;
       await sleep(pollMs);
       continue;
@@ -192,19 +205,40 @@ export async function waitForIdle(rpc, threadId, { timeoutMs = 30_000, policy, s
 }
 
 /**
+ * 终止当前轮并等待空闲（idle 超时后先 abort 再收尾，避免下一轮命中 chat-in-flight）
+ * @returns waitForIdle 结果
+ */
+export async function abortAndWaitIdle(rpc, threadId, opts = {}) {
+  await rpc.chat('chat:abort', [threadId]).catch(() => undefined);
+  return waitForIdle(rpc, threadId, opts);
+}
+
+/**
  * 发送并等待空闲（核心驱动）
- * @returns { sendResp, idle, messages, lastAssistant }
+ * @returns { sendResp, sendRejected, idle, messages, lastAssistant }
+ *   sendRejected=true 表示本次消息未被接受（如 chat-in-flight），调用方不得把旧轮助手消息当本轮结果
  */
 export async function sendAndWait(rpc, threadId, payload, opts = {}) {
   const sendResp = await rpc.chat('chat:send', [{ threadId, ...payload }]);
-  if (!sendResp.ok && sendResp.error !== 'chat-in-flight') {
-    return { sendResp, idle: { ok: false, timedOut: false, pendingUnhandled: 0 }, messages: [], lastAssistant: null };
+  const sendRejected = sendResp.ok !== true;
+  // info 非占线类拒绝直接返回：不上屏、不等待，明确标记本轮未发出
+  if (sendRejected && sendResp.error !== 'chat-in-flight') {
+    const messages = await readMessages(rpc, threadId).catch(() => []);
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant') ?? null;
+    return {
+      sendResp,
+      sendRejected: true,
+      idle: { ok: false, timedOut: false, pendingUnhandled: 0, rejected: true },
+      messages,
+      lastAssistant,
+    };
   }
   // info 模型回复常超过 30s：统一放宽默认空闲等待，用例可显式覆盖
   const idle = await waitForIdle(rpc, threadId, { timeoutMs: 240_000, ...opts });
+  // info 必须在空闲后再读消息，避免把流式中间态或上一轮结果当成本轮终态
   const messages = await readMessages(rpc, threadId).catch(() => []);
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant') ?? null;
-  return { sendResp, idle, messages, lastAssistant };
+  return { sendResp, sendRejected, idle, messages, lastAssistant };
 }
 
 /** 统计用户消息数（H-MSG-CONSISTENT 用；压缩摘要卡与压缩分隔线均为系统生成，不计入） */
@@ -274,5 +308,11 @@ export function flattenTranscript(messages, { maxChars = 60_000 } = {}) {
     }
   }
   const text = lines.join('\n');
-  return text.length > maxChars ? `${text.slice(0, maxChars)}\n...(转录截断)` : text;
+  if (text.length <= maxChars) {
+    return text;
+  }
+  // info 超长转录保留头部输入与尾部最新回复，避免评审因截断看不到被测答案
+  const tailChars = Math.min(24_000, Math.floor(maxChars * 0.4));
+  const headChars = Math.max(0, maxChars - tailChars);
+  return `${text.slice(0, headChars)}\n...(转录中段截断，保留尾部最新回复)...\n${text.slice(-tailChars)}`;
 }

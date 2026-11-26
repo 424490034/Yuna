@@ -166,6 +166,70 @@ describe('WorkPool 派发', () => {
     expect(pool.status().items.completed).toBe(2);
   });
 
+  it('close 后失败批次不再重新入队 stranded 项', async () => {
+    const { host, pending } = makeHost(1);
+    const pool = new WorkPool(host, { name: 'p', ownerId: 't1' });
+    pool.push(['a', 'b']);
+    await flush();
+    // info close 取消未派发项并终止运行中 worker
+    pool.close();
+    pending[0].resolve({ ok: false, output: '', results: {}, aborted: true });
+    await flush();
+    await pool.waitForDrain();
+    expect(pool.status().items.cancelled).toBeGreaterThanOrEqual(2);
+    expect(pool.peek().pending).toBe(0);
+    // info stranded 项不得产生新的派发
+    expect(pending.length).toBe(1);
+  });
+
+  it('属主中止信号自动关闭池并取消运行中 worker', async () => {
+    const controller = new AbortController();
+    const { host, pending, cancelled } = makeHost(1);
+    const pool = new WorkPool(host, {
+      name: 'p',
+      ownerId: 't1',
+      signal: controller.signal,
+    });
+    pool.push(['a', 'b']);
+    await flush();
+    controller.abort();
+    expect(pool.status().closed).toBe(true);
+    expect(cancelled).toContain('w1');
+    // info 中止后批次结算 aborted：stranded 项不重新派发
+    pending[0].resolve({ ok: false, output: '', results: {}, aborted: true });
+    await flush();
+    await pool.waitForDrain();
+    expect(pool.peek().pending).toBe(0);
+    expect(pending.length).toBe(1);
+  });
+
+  it('worker 创建期间关闭：running 项收敛为 cancelled，waitForDrain 不挂起', async () => {
+    let resolveWorker: (id: string) => void = () => undefined;
+    const cancelled: string[] = [];
+    const host: WorkPoolHost = {
+      limit: () => 1,
+      createWorker: () =>
+        new Promise<string>((resolve) => {
+          resolveWorker = resolve;
+        }),
+      dispatchBatch: async () => ({ ok: true, output: '', results: {} }),
+      cancelWorker: (id) => {
+        cancelled.push(id);
+      },
+    };
+    const pool = new WorkPool(host, { name: 'p', ownerId: 't1' });
+    pool.push(['a']);
+    await flush();
+    // info 项已置 running、worker 尚未创建完成时关闭池
+    expect(pool.status().items.running).toBe(1);
+    pool.close();
+    resolveWorker('w1');
+    await flush();
+    await pool.waitForDrain();
+    expect(pool.status().items.cancelled).toBe(1);
+    expect(cancelled).toContain('w1');
+  });
+
   it('worker 创建失败时 running 项落 failed，waitForDrain 不挂起', async () => {
     let workerSeq = 0;
     const host: WorkPoolHost = {
@@ -207,5 +271,24 @@ describe('WorkPoolRegistry', () => {
     expect(registry.get('t2', 'p')).toBe(other);
     registry.releaseAll();
     expect(registry.get('t2', 'p')).toBeUndefined();
+  });
+
+  it('releaseOwner 关闭属主全部池并解除中止信号绑定', () => {
+    WorkPoolRegistry.resetForTests();
+    const registry = WorkPoolRegistry.global();
+    const controller = new AbortController();
+    const { host } = makeHost(2);
+    const pool = registry.create(host, {
+      name: 'p',
+      ownerId: 't1',
+      signal: controller.signal,
+    });
+    expect(pool.ownerId).toBe('t1');
+    registry.releaseOwner('t1');
+    expect(pool.status().closed).toBe(true);
+    expect(registry.get('t1', 'p')).toBeUndefined();
+    // info 关闭后信号再触发不得报错/复活池
+    expect(() => controller.abort()).not.toThrow();
+    expect(registry.get('t1', 'p')).toBeUndefined();
   });
 });

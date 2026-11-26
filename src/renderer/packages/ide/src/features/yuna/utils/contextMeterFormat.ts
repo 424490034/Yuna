@@ -92,6 +92,8 @@ export type EstimateConfidence = 'high' | 'medium' | 'low';
 export type ContextEstimate = {
 	tokens: number;
 	confidence: EstimateConfidence;
+	/** 是否为等待主进程权威用量期间的回退估算（UI 展示「估算中」，避免误读为精确值） */
+	pendingAuthoritative?: boolean;
 };
 
 /** 将 token 数格式化为 K / M 展示（用于上下文环与 tooltip） */
@@ -389,14 +391,22 @@ export function computeComposerDraftEstimate(
 export function computeComposerContextUsedEstimate(args: {
 	messages: ReadonlyArray<{ role?: 'user' | 'assistant'; content: string; parts?: UserMessagePart[] }>;
 	composerSegments: ReadonlyArray<ComposerSegment>;
+	/** 已知非消息前缀（system prompt + 工具定义）估算：回退时补齐，避免与主进程权威口径数量级跳变 */
+	nonMessagePrefixTokens?: number;
 }): ContextEstimate {
 	const messageTextTokens = textTokensFromStats(estimateMessagesTextStats(args.messages));
 	const messageImageEst = estimateMessageImageTokens(args.messages);
 	const composerTextTokens = textTokensFromStats(estimateComposerSegmentsTextStats(args.composerSegments));
 	const composerImageEst = estimateComposerSegmentsImageTokens(args.composerSegments);
 	const hasImages = messageImageEst.tokens > 0 || composerImageEst.tokens > 0;
+	const prefixTokens = Math.max(0, args.nonMessagePrefixTokens ?? 0);
 	return {
-		tokens: messageTextTokens + messageImageEst.tokens + composerTextTokens + composerImageEst.tokens,
+		tokens:
+			messageTextTokens +
+			messageImageEst.tokens +
+			composerTextTokens +
+			composerImageEst.tokens +
+			prefixTokens,
 		confidence: hasImages
 			? downgradeConfidence(messageImageEst.confidence, composerImageEst.confidence)
 			: 'high',

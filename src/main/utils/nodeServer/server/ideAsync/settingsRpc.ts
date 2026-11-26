@@ -58,6 +58,8 @@ export type IdeSettingsRpcResp = {
   versions?: Record<string, number>;
   /** get 动作返回全量写入版本号（任意域变更即递增） */
   version?: number;
+  /** set 动作返回本次写入后规范化生效的默认模型（空串表示无可用默认模型，避免调用方误判） */
+  defaultModel?: string;
   error?: string;
 };
 
@@ -756,11 +758,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       // info 布局按窗口 id 落覆盖层，避免同根多窗互相覆盖（ui 域同样走窗口级合并）
-      const persistedGlobalUi = (
-        settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
-          | Record<string, unknown>
-          | undefined
-      )?.ui;
+      const persistedGlobal = settingsStore.get(StoreStorageKey.IdeYunaSettingsStore) as
+        | Record<string, unknown>
+        | undefined;
+      const persistedGlobalUi = persistedGlobal?.ui;
       const workspaceSettingsPatch = withWindowScopedUiPatch(
         settingsPatch,
         asWinId(body.yunaWinId),
@@ -774,9 +775,10 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
         layer[identity] && typeof layer[identity] === 'object' && !Array.isArray(layer[identity])
           ? (layer[identity] as Record<string, unknown>)
           : {};
+      const workspaceEffectiveSettings = mergeSettings(current, workspaceSettingsPatch);
       writeWorkspaceOverridesSnapshot({
         ...layer,
-        [identity]: mergeSettings(current, workspaceSettingsPatch),
+        [identity]: workspaceEffectiveSettings,
       });
       triggerWorkspaceMcpDiscovery(asWinId(body.yunaWinId));
       // info 每模型提示配置写入后失效提示缓存，确保下一轮生效
@@ -797,7 +799,14 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
           identity,
         });
       }
-      return { ok: true };
+      // info 返回规范化后的有效默认模型：工作区覆盖层优先，未覆盖时回落到全局值
+      const workspaceEffectiveModel =
+        typeof workspaceEffectiveSettings.defaultModel === 'string'
+          ? workspaceEffectiveSettings.defaultModel
+          : typeof persistedGlobal?.defaultModel === 'string'
+            ? persistedGlobal.defaultModel
+            : '';
+      return { ok: true, defaultModel: workspaceEffectiveModel };
     }
     // info MCP 启动窗口写入前归一（非法值移除，保证 MCP manager 与 ACP 读到同一份合法值）
     normalizeMcpStartupTimeoutSettings(settingsPatch);
@@ -864,7 +873,13 @@ export default async function (props: Props): Promise<IdeSettingsRpcResp> {
       broadcastYunaUiSettings(ui as Record<string, unknown>);
     }
     triggerWorkspaceMcpDiscovery(globalWinId);
-    return { ok: true };
+    // info 返回写入后规范化生效的默认模型：泄漏剥离等写入期回退对调用方可见，避免静默回退
+    const writtenSettings = next ?? merged;
+    return {
+      ok: true,
+      defaultModel:
+        typeof writtenSettings.defaultModel === 'string' ? writtenSettings.defaultModel : '',
+    };
   }
   return { ok: false, error: 'invalid-action' };
 }

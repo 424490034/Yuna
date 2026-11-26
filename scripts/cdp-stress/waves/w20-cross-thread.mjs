@@ -39,8 +39,8 @@ async function restoreAgentSettings(ctx, prev, defaults, keys) {
   await patchAgentSettings(ctx, patch).catch(() => false);
 }
 
-/** 轮询直至出现 pending 交互或超时 */
-async function waitPending(rpc, tid, timeoutMs = 40_000) {
+/** 轮询直至出现 pending 交互或超时（慢模型首包 45s 级别，预留更宽预算） */
+async function waitPending(rpc, tid, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   let items = [];
   while (Date.now() < deadline) {
@@ -50,6 +50,21 @@ async function waitPending(rpc, tid, timeoutMs = 40_000) {
       return items;
     }
     await sleep(1000);
+  }
+  return items;
+}
+
+/** 轮询直至 pending 交互清空（应答后取机械证据） */
+async function waitPendingCleared(rpc, tid, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  let items = [];
+  while (Date.now() < deadline) {
+    const resp = await rpc.chat('chat:pendingInteractions', [tid]).catch(() => null);
+    items = resp?.items ?? [];
+    if (items.length === 0) {
+      return items;
+    }
+    await sleep(500);
   }
   return items;
 }
@@ -105,10 +120,14 @@ const c01 = ex('W20-C01', exemptPair(PAIR), {
           await ctx.rpc.chat('agent:toolApprovalRespond', [{ approvalId: item.id, approved: true }]);
         }
       }
-      const idle = await ctx.idle(ctx.thread, 120_000);
+      // info 应答后 pending 证据：门应清空（慢模型下给足收敛预算）
+      const pendingAfter = await waitPendingCleared(ctx.rpc, ctx.thread);
+      ctx.assertH('H-GATE-CLEARED', pendingAfter.length === 0, `pendingAfter=${pendingAfter.length}`);
+      const idle = await ctx.idle(ctx.thread, 300_000);
       ctx.assertH('H-RESUME-DONE', idle.ok, idle.ok ? '空闲' : '超时');
       ctx.evidence.c01 = {
         pendACount: (pendA.items ?? []).length,
+        pendingAfterRespond: pendingAfter.length,
         bMessages: msgsB.length,
         idleOk: idle.ok,
       };
@@ -138,8 +157,8 @@ const c02 = ex('W20-C02', exemptPair(PAIR), {
       await ctx.rpc.chat('threads:select', [tidB]);
       const respond = await ctx.rpc.chat('agent:toolApprovalRespond', [{ approvalId, approved: true }]);
       ctx.evidence.c02 = { approvalId, respond };
-      // info 放行后 A 应恢复执行至完成
-      const idle = await ctx.idle(ctx.thread, 120_000);
+      // info 放行后 A 应恢复执行至完成（慢模型放宽预算）
+      const idle = await ctx.idle(ctx.thread, 300_000);
       ctx.evidence.c02.aResumed = idle.ok;
       // info B 时间线无污染
       const msgsB = await ctx.messages(tidB);
@@ -167,7 +186,7 @@ const c03 = ex('W20-C03', exemptPair(PAIR), {
       const pendA = await triggerApproval(ctx, ctx.thread, 'notes/w20-c03-a.txt');
       let itemsB = await triggerApproval(ctx, tidB, 'notes/w20-c03-b.txt');
       if (itemsB.length === 0) {
-        itemsB = await waitPending(ctx.rpc, tidB, 90_000);
+        itemsB = await waitPending(ctx.rpc, tidB, 180_000);
       }
       ctx.assertH('H-TWO-GATES', pendA.length > 0 && itemsB.length > 0, `A=${pendA.length} B=${itemsB.length}`);
       // info 乱序：先应答 B 再应答 A
@@ -182,7 +201,7 @@ const c03 = ex('W20-C03', exemptPair(PAIR), {
         }
       }
       // info 两线程各自恢复执行、各自完成
-      const [idleA, idleB] = await Promise.all([ctx.idle(ctx.thread, 120_000), ctx.idle(tidB, 120_000)]);
+      const [idleA, idleB] = await Promise.all([ctx.idle(ctx.thread, 300_000), ctx.idle(tidB, 300_000)]);
       ctx.assertH('H-BOTH-RESUME', idleA.ok && idleB.ok, `A=${idleA.ok} B=${idleB.ok}`);
       ctx.evidence.c03 = {
         pendACount: pendA.length,
@@ -247,7 +266,7 @@ const c05 = ex('W20-C05', exemptPair(PAIR), {
     await waitRunning(ctx, ctx.thread, 60_000);
     const abort = await ctx.rpc.chat('chat:abort', [ctx.thread]);
     ctx.assertH('H-ABORT-OK', abort.ok === true, JSON.stringify(abort.error ?? 'ok'));
-    const idle = await ctx.idle(ctx.thread, 120_000);
+    const idle = await ctx.idle(ctx.thread, 240_000);
     // info A 的终止态：会话快照 stopped 或部分落盘消息标记 aborted/failed，二者其一即真实中止
     const sessionA = await ctx.rpc.chat('agent:getSession', [ctx.thread]).catch(() => null);
     const statusA = sessionStatus(sessionA);
@@ -257,7 +276,7 @@ const c05 = ex('W20-C05', exemptPair(PAIR), {
     ctx.evidence.c05 = { statusA, idle: idle.ok, messageAborted, aborted };
     ctx.assertH('H-ABORTED-MARK', aborted, `status=${statusA ?? 'null'} idle=${idle.ok} messageAborted=${messageAborted}`);
     // info B 的会话与队列不受影响：B 仍可正常收发
-    const bOk = await ctx.sendAndWait(tidB, { text: '只回复 YES 两字' }, { timeoutMs: 120_000 });
+    const bOk = await ctx.sendAndWait(tidB, { text: '只回复 YES 两字' }, { timeoutMs: 240_000 });
     ctx.assertH('H-B-UNAFFECTED', bOk.idle.ok && ctx.lastText(bOk.messages).length > 0, `idle=${bOk.idle.ok}`);
     ctx.judgeThreads = [ctx.thread, tidB];
     ctx.addCriteria(
@@ -300,8 +319,8 @@ const c06 = ex('W20-C06', exemptPair(PAIR), {
     const qAAfter = await ctx.rpc.chat('queue:list', [ctx.thread]);
     ctx.evidence.c06 = { aLeft: (qAAfter.queue ?? []).length };
     // info B 队列完好并可继续消化
-    // info B 占线长任务 + 2 条队列项串行消化，慢模型下放宽到 6 分钟
-    const idleB = await ctx.idle(tidB, 360_000);
+    // info B 占线长任务 + 2 条队列项串行消化，慢模型/provider 超时下放宽到 10 分钟
+    const idleB = await ctx.idle(tidB, 600_000);
     const qBDone = await ctx.rpc.chat('queue:list', [tidB]);
     ctx.assertH('H-B-DRAINED', idleB.ok && (qBDone.queue ?? []).length === 0, `B left=${(qBDone.queue ?? []).length}`);
     // info 队列隔离的机械证据：A 剩余数量、B 剩余数量与 B 空闲结论一并交评审

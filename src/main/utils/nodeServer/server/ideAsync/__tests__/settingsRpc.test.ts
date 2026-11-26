@@ -613,6 +613,32 @@ describe('ideSettingsRpc leaked mock models cleanup', () => {
     expect(stored.defaultModel).toBe('entry-real-1');
   });
 
+  it('set returns the normalized effective defaultModel', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, {
+      language: 'zh-CN',
+      defaultModel: 'entry-real-1',
+      models: {
+        providers: [{ id: 'custom-abc' }],
+        entries: [{ id: 'entry-real-1' }, { id: 'entry-real-2' }],
+        enabledIds: ['entry-real-1', 'entry-real-2'],
+      },
+    });
+    const r = await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { defaultModel: 'entry-real-2' } }),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.defaultModel).toBe('entry-real-2');
+  });
+
+  it('set returns normalized fallback defaultModel when submitted value is stripped', async () => {
+    settingsStore.set(StoreStorageKey.IdeYunaSettingsStore, buildPollutedSnapshot());
+    const r = await ideSettingsRpc(
+      makeProps({ action: 'set', settings: { defaultModel: 'model-poe-llama' } }),
+    );
+    expect(r.ok).toBe(true);
+    expect(r.defaultModel).toBe('entry-real-1');
+  });
+
   it('stripLeakedMockModels resets defaultModel to empty when no kept entry remains', () => {
     const snapshot = {
       defaultModel: 'model-poe-llama',

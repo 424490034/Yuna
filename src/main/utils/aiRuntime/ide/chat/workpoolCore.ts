@@ -156,6 +156,8 @@ export interface WorkPoolCreateOptions {
   ownerId: string;
   /** 共享上下文（拼入每批消息头部，可选） */
   context?: string;
+  /** 属主中止信号（线程轮中止/结束即关闭池；缺省不绑定） */
+  signal?: AbortSignal;
 }
 
 /** 构建某批的工作项消息（替代 typed yield 的结果块契约） */
@@ -222,6 +224,7 @@ export function parseWorkPoolBatchResults(
 /** 工作池 */
 export class WorkPool {
   readonly name: string;
+  readonly ownerId: string;
   readonly context?: string;
   readonly items: WorkPoolItem[] = [];
   readonly agents: WorkPoolAgent[] = [];
@@ -238,11 +241,29 @@ export class WorkPool {
   readonly #drainWaiters: Array<() => void> = [];
   readonly #freshQueue: WorkPoolItem[] = [];
   #started = false;
+  /** 属主中止信号与监听句柄（close 时解绑，防残留回调） */
+  #ownerSignal?: AbortSignal;
+  #ownerSignalListener?: () => void;
 
   constructor(host: WorkPoolHost, options: WorkPoolCreateOptions) {
     this.#host = host;
     this.name = options.name;
+    this.ownerId = options.ownerId;
     this.context = options.context;
+    // info 属主中止信号绑定：线程轮中止/结束即关闭池，避免 stranded worker 占据全局 provider 槽
+    const signal = options.signal;
+    if (signal) {
+      this.#ownerSignal = signal;
+      const onAbort = (): void => {
+        this.close();
+      };
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+        this.#ownerSignalListener = onAbort;
+      }
+    }
   }
 
   /** 并发上限（实时读取宿主设置） */
@@ -326,7 +347,16 @@ export class WorkPool {
 
   /** 停止接受新工作、取消未派发项、终止运行中 worker；返回被取消项 id */
   close(): { dropped: string[] } {
+    // info 幂等关闭：属主信号与显式关闭可能重复触发，二次调用零副作用
+    if (this.closed) {
+      return { dropped: [] };
+    }
     this.closed = true;
+    // info 解绑属主中止监听（池已关闭，防监听累积）
+    if (this.#ownerSignal && this.#ownerSignalListener) {
+      this.#ownerSignal.removeEventListener('abort', this.#ownerSignalListener);
+      this.#ownerSignalListener = undefined;
+    }
     const dropped: string[] = [];
     for (const item of this.items) {
       if (item.status !== 'queued') {
@@ -335,10 +365,15 @@ export class WorkPool {
       item.status = 'cancelled';
       dropped.push(item.id);
     }
-    // info 终止运行中 worker（abort 当前轮）：其 dispatchBatch 结算为 aborted，项随之 cancelled
+    // info 终止运行中 worker（abort 当前轮）：其 dispatchBatch 结算为 aborted，项随之 cancelled；
+    // info 取消失败不得中断线程中止/删除清理链
     for (const agent of [...this.agents]) {
       if (agent.state === 'running') {
-        this.#host.cancelWorker(agent.id, 'pool closed');
+        try {
+          this.#host.cancelWorker(agent.id, 'pool closed');
+        } catch {
+          // info worker 已释放时静默
+        }
       }
       agent.state = 'dead';
     }
@@ -393,7 +428,7 @@ export class WorkPool {
         // info 派发失败时，queued 与已置 running 的项都要落 failed；
         // info 否则 running 项会永久占用配额，导致 waitForDrain 永不返回
         if (item.status === 'queued' || item.status === 'running') {
-          item.status = 'failed';
+          item.status = this.closed ? 'cancelled' : 'failed';
         }
         this.#host.onEvent?.({
           type: 'batch',
@@ -479,7 +514,12 @@ export class WorkPool {
     item.batchId = batchId;
     const id = await this.#host.createWorker(index, message);
     if (this.closed) {
+      // info worker 创建期间池已关闭：项不得停留在 running（否则 waitForDrain 永不收敛）
+      if (item.status === 'running' || item.status === 'queued') {
+        item.status = 'cancelled';
+      }
       this.#host.cancelWorker(id, 'pool closed');
+      this.#notifyDrained();
       return;
     }
     const agent: WorkPoolAgent = {
@@ -625,6 +665,13 @@ export class WorkPool {
       for (const item of stranded) {
         item.agentId = undefined;
         item.batchId = undefined;
+        // info 池已关闭/属主中止：stranded 项直接收敛为 cancelled，不得重新入队
+        if (this.closed) {
+          if (item.status === 'queued' || item.status === 'running') {
+            item.status = 'cancelled';
+          }
+          continue;
+        }
         if (item.status === 'queued') {
           this.#queueDispatch(item);
         }

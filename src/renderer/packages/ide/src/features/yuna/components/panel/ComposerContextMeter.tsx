@@ -65,7 +65,13 @@ export function ComposerContextMeter({
 			detailLines.push(compactNote);
 		}
 	}
-	if (usedEstimate.confidence !== 'high') {
+	if (usedEstimate.pendingAuthoritative) {
+		// info 尚无主进程权威用量：明确标注为估算中，避免回退值与权威值切换时被误读为异常增长
+		const pendingNote = t('app.contextMeter.confidencePending');
+		if (pendingNote) {
+			detailLines.push(pendingNote);
+		}
+	} else if (usedEstimate.confidence !== 'high') {
 		const confKey =
 			usedEstimate.confidence === 'low'
 				? 'app.contextMeter.confidenceLow'
@@ -92,6 +98,8 @@ export function ComposerContextMeter({
 			tabIndex={0}
 			role="group"
 			aria-label={ariaSummary}
+			data-context-confidence={usedEstimate.confidence}
+			data-context-pending={usedEstimate.pendingAuthoritative ? 'true' : 'false'}
 		>
 			<div className="ref-composer-context-meter" aria-hidden>
 				<svg width="22" height="22" viewBox="0 0 22 22">

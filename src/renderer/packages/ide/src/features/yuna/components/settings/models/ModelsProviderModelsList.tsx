@@ -125,7 +125,11 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 					// info 平台（openclaw）模型条目：只读展示，仅允许"设为默认"
 					const isPlatformModel = isPlatformManaged;
 					return (
-						<li key={m.id} className="ref-settings-user-model-card ref-settings-user-model-card--v2 ref-settings-user-model-card--nested">
+						<li
+							key={m.id}
+							data-model-id={m.id}
+							className="ref-settings-user-model-card ref-settings-user-model-card--v2 ref-settings-user-model-card--nested"
+						>
 							<div className="ref-settings-model-v2-head">
 								<label className="ref-settings-field ref-settings-field--compact ref-settings-model-v2-name">
 									<span>{t('settings.displayName')}</span>

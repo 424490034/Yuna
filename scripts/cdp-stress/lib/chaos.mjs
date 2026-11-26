@@ -4,7 +4,7 @@
  * 发送一律走 ctx.send（计入 H-MSG-CONSISTENT 的 sentCount）
  */
 import { sleep } from '../../cdp-e2e/lib.mjs';
-import { readMessages, waitForIdle, assistantText, countUserMessages } from './chat.mjs';
+import { readMessages, waitForIdle, abortAndWaitIdle, assistantText, countUserMessages } from './chat.mjs';
 
 /** CH-01 终止后发新消息：send 后 1.5s 内 abort，等空闲，再发全新话题 */
 export async function ch01AbortThenSend(ctx, { newTopic = '介绍下 TypeScript' } = {}) {
@@ -239,12 +239,24 @@ export async function ch14Steer(ctx) {
 /** CH-15 中途切模型：流式中 threads:setModelId 换模型 */
 export async function ch15SwitchModelMidStream(ctx, { altModelId } = {}) {
   const tid = ctx.thread;
-  await ctx.send(tid, { text: '写一篇六百字的长文介绍模型路由' });
+  // info 用短文本承载流式中切换：长文在慢模型下容易超窗，留下未收尾轮次污染下一轮
+  await ctx.send(tid, { text: '写一段约 120 字的短文介绍模型路由' });
   await sleep(2000);
   const switchResp = await ctx.rpc.chat('threads:setModelId', [tid, altModelId ?? '']);
-  const idle = await waitForIdle(ctx.rpc, tid, { timeoutMs: 180_000 });
-  ctx.evidence.ch15 = { switchOk: switchResp.ok === true, altModelId: altModelId ?? null };
-  return { idle };
+  let idle = await waitForIdle(ctx.rpc, tid, { timeoutMs: 180_000 });
+  // info 超时未收尾：先 abort 并等空闲，确保后续发送不会命中 chat-in-flight
+  let abortedAfterTimeout = false;
+  if (!idle.ok) {
+    abortedAfterTimeout = true;
+    idle = await abortAndWaitIdle(ctx.rpc, tid, { timeoutMs: 60_000 });
+  }
+  ctx.evidence.ch15 = {
+    switchOk: switchResp.ok === true,
+    altModelId: altModelId ?? null,
+    abortedAfterTimeout,
+    idleOk: idle.ok,
+  };
+  return { idle, abortedAfterTimeout };
 }
 
 /** CH-16 中途切会话再切回 */

@@ -9,7 +9,7 @@ import {
 	computeCompactTokenLimit,
 	MAX_IDE_CONTEXT_WINDOW_TOKENS,
 } from '../../../../../../../../shared/ai/ideContextWindow';
-import { resolveContextWindowForMeter } from '../contextMeterFormat';
+import { computeComposerContextUsedEstimate, resolveContextWindowForMeter } from '../contextMeterFormat';
 
 /** 构造最小模型条目（仅窗口解析所需字段） */
 function entry(id: string, extra: Record<string, unknown> = {}): {
@@ -127,5 +127,27 @@ describe('resolveContextWindowForMeter 压缩阈值与主进程同源', () => {
 		});
 		expect(resolved?.maxOutputTokens).toBe(128_000);
 		expect(resolved?.thresholdTokens).toBe(computeCompactTokenLimit(200_000, 128_000));
+	});
+});
+
+describe('computeComposerContextUsedEstimate fallback prefix', () => {
+	it('includes the non-message prefix so fallback does not undercount by orders of magnitude', () => {
+		const withoutPrefix = computeComposerContextUsedEstimate({ messages: [], composerSegments: [] });
+		const withPrefix = computeComposerContextUsedEstimate({
+			messages: [],
+			composerSegments: [],
+			nonMessagePrefixTokens: 19_700,
+		});
+		expect(withoutPrefix.tokens).toBe(0);
+		expect(withPrefix.tokens).toBe(19_700);
+	});
+
+	it('adds message tokens on top of the non-message prefix', () => {
+		const estimate = computeComposerContextUsedEstimate({
+			messages: [{ role: 'user', content: 'abcd' }],
+			composerSegments: [],
+			nonMessagePrefixTokens: 1_000,
+		});
+		expect(estimate.tokens).toBe(1_001);
 	});
 });

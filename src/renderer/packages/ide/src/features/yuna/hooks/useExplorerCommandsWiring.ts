@@ -234,10 +234,9 @@ export function useExplorerCommandsWiring({
 		setExplorerRevealRequest,
 	]);
 
-	/** 命令清单写入外部 store（命令面板订阅；卸载时清空） */
+	/** 命令清单写入外部 store；语义未变时由 store 内部抑制通知，避免渲染期 setState 循环 */
 	useEffect(() => {
 		setExplorerQuickCommands(explorerQuickCommands);
-		return () => setExplorerQuickCommands([]);
 	}, [explorerQuickCommands]);
 
 	return useMemo(

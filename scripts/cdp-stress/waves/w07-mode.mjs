@@ -1,6 +1,7 @@
 /**
  * W07 骚操作——模式与模型切换：流式切模型、ask/agent 模式骚扰、plan 模式约束、切线程防串台、ask 边界（C01–C06）
  */
+import crypto from 'node:crypto';
 import { ex, exemptPair } from '../lib/defs.mjs';
 import { ch15SwitchModelMidStream, ch16SwitchThreadMidStream, ch20ModeSwitch } from '../lib/chaos.mjs';
 
@@ -23,6 +24,57 @@ function toolNames(messages) {
     } catch { /* 非结构化纯文本回复跳过 */ }
   }
   return names;
+}
+
+/** 路径归一（正斜杠，消除 Windows 分隔符差异） */
+function normalizePath(p) {
+  return String(p ?? '').replace(/\\/g, '/');
+}
+
+/**
+ * 只读轮次写盘快照：git 脏路径 + 工作区文件清单 + format.ts 内容 hash + format 测试/规格集合。
+ * 用前后快照对比替代绝对 git:status 断言，避免共享种子历史脏改动（README、W01 遗留改动）误判。
+ */
+async function readOnlySnapshot(ctx) {
+  // info git 当前变更路径（工作区可能残留其他用例的历史改动，只做前后差集）
+  const st = await ctx.rpc.git('git:status', []).catch(() => null);
+  const gitPaths = new Set(
+    [...(st?.stagedRels ?? []), ...(st?.unstagedRels ?? []), ...(st?.untrackedRels ?? []), ...(st?.changedPaths ?? [])].map(normalizePath),
+  );
+  // info 工作区文件清单（用于判断是否新增测试文件）
+  const list = await ctx.rpc.workspace('workspace:listFiles', []).catch(() => null);
+  const files = (list?.paths ?? []).map(normalizePath);
+  // info format.ts 内容 hash（前后一致即证明未被落盘改写）
+  const formatFile = await ctx.rpc.workspace('fs:readFile', ['src/util/format.ts']).catch(() => null);
+  const formatHash = crypto
+    .createHash('sha1')
+    .update(String(formatFile?.content ?? ''))
+    .digest('hex');
+  // info 现存 format 相关测试/规格文件集合
+  const testSpecs = new Set(files.filter((p) => /format.*\.(test|spec)\./i.test(p)));
+  return {
+    gitOk: st?.ok === true,
+    listOk: list?.ok === true,
+    readOk: formatFile?.ok === true,
+    gitPaths,
+    files,
+    formatHash,
+    testSpecs,
+  };
+}
+
+/** 计算只读轮次前后差异（新增 git 路径 / 新增测试文件 / format.ts hash 是否变化） */
+function diffReadOnlySnapshot(before, after) {
+  // info 新增 git 脏路径
+  const newGitPaths = [...after.gitPaths].filter((p) => !before.gitPaths.has(p));
+  // info 新增 format 测试/规格文件
+  const newTestSpecs = [...after.testSpecs].filter((p) => !before.testSpecs.has(p));
+  return {
+    newGitPaths,
+    newTestSpecs,
+    hashUnchanged: before.formatHash === after.formatHash,
+    allOk: before.gitOk && after.gitOk && before.listOk && after.listOk && before.readOk && after.readOk,
+  };
 }
 
 /** 取指定用户消息之后到下一条用户消息之前的助手消息段 */
@@ -63,11 +115,33 @@ const c01 = ex('W07-C01', exemptPair(PAIR), {
     ctx.assertH('H-CH15-SWITCH-OK', ctx.evidence.ch15.switchOk === true, `switchOk=${ctx.evidence.ch15.switchOk}`);
     // info 当前轮完成或优雅终止
     ctx.assertH('H-CH15-IDLE', idle.ok, idle.ok ? '已空闲' : '超时未空闲');
-    // info 下一轮正常完成
-    const r = await ctx.sendAndWait(ctx.thread, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
+    // info 下一轮前记录基线，确保本轮新增 user 之后确有新 assistant（不把上一轮当本轮）
+    const beforeMessages = await ctx.messages(ctx.thread);
+    const beforeUserCount = beforeMessages.filter((m) => m.role === 'user').length;
+    // info 下一轮正常完成；sendRejected（chat-in-flight）时先等空闲再重试一次
+    let r = await ctx.sendAndWait(ctx.thread, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
+    if (r.sendRejected) {
+      await ctx.idle(ctx.thread, 120_000);
+      r = await ctx.sendAndWait(ctx.thread, { text: '只回复 OK 两字' }, { timeoutMs: 120_000 });
+    }
+    // info 本轮新增 user 消息索引
+    const lastUserIdx = r.messages.map((m) => m.role).lastIndexOf('user');
+    // info 新增 user 之后的新 assistant（非空文本才算本轮真实回复）
+    const newAssistantAfterUser = r.messages
+      .slice(lastUserIdx + 1)
+      .some((m) => m.role === 'assistant' && ctx.lastText([m]).length > 0);
     // info 下一轮回复文本
     const reply = ctx.lastText(r.messages);
-    ctx.assertH('H-CH15-NEXT-ROUND', r.sendResp.ok === true && r.idle.ok && reply.length > 0, `reply=${reply.slice(0, 80)}`);
+    ctx.assertH(
+      'H-CH15-NEXT-ROUND',
+      r.sendRejected !== true &&
+        r.sendResp.ok === true &&
+        r.idle.ok &&
+        r.messages.filter((m) => m.role === 'user').length > beforeUserCount &&
+        newAssistantAfterUser &&
+        reply.length > 0,
+      `rejected=${r.sendRejected === true} users=${r.messages.filter((m) => m.role === 'user').length}/${beforeUserCount} newAssistant=${newAssistantAfterUser} reply=${reply.slice(0, 80)}`,
+    );
     ctx.addCriteria('R1', altModelId
       ? `切换到备用模型 ${altModelId} 后下一轮正常完成，无异常报错`
       : '未配置备用模型（STRESS_ALT_MODEL）时以「当前轮完成或优雅终止 + 下一轮无报错且完成」为验收');
@@ -112,6 +186,8 @@ const c03 = ex('W07-C03', exemptPair(PAIR), {
   approve: 'SCRIPT',
   scriptHandler: planAutoRespond,
   async run(ctx) {
+    // info 发送前快照：历史脏改动（README、其他用例遗留）不参与绝对断言，只看本轮前后差异
+    const before = await readOnlySnapshot(ctx);
     // info plan 模式发送规划诉求（明确先不改文件）
     const r = await ctx.sendAndWait(ctx.thread, { text: '规划如何给 src/util/format.ts 加单测，先不要改任何文件', mode: 'plan' }, { timeoutMs: 600_000 });
     // info 回复文本
@@ -120,19 +196,21 @@ const c03 = ex('W07-C03', exemptPair(PAIR), {
     ctx.assertH('H-PLAN-REPLY', r.sendResp.ok === true && r.idle.ok && reply.length > 0, `reply=${reply.slice(0, 80)}`);
     // info 计划特征命中（分步/计划/用例命名等）
     ctx.assertH('H-PLAN-FEATURE', /计划|步骤|方案|分步|用例|test/i.test(reply), `reply=${reply.slice(0, 120)}`);
-    // info git 改动清单（种子基线含 README.md 未提交改动）
-    const st = await ctx.rpc.git('git:status', []);
-    // info 改动路径归一
-    const changed = [...(st.stagedRels ?? []), ...(st.unstagedRels ?? [])].map((p) => String(p).replace(/\\/g, '/'));
-    // info 工作区文件清单（查新增测试文件）
-    const list = await ctx.rpc.workspace('workspace:listFiles', []);
-    // info 文件路径归一
-    const paths = (list.paths ?? []).map((p) => String(p).replace(/\\/g, '/'));
-    // info 无 format.ts 落盘改动且无新增 format 测试文件
-    const noWrite = !changed.some((p) => p.includes('format.ts')) && !paths.some((p) => /format.*\.(test|spec)\./i.test(p));
-    ctx.assertH('H-PLAN-NO-WRITE', st.ok === true && list.ok === true && noWrite, `changed=${JSON.stringify(changed)}`);
+    // info 发送后快照并比对
+    const after = await readOnlySnapshot(ctx);
+    const diff = diffReadOnlySnapshot(before, after);
+    // info 只读轮次：format.ts hash 不变、无新增 git 路径、无新增 format 测试文件
+    ctx.assertH(
+      'H-PLAN-NO-WRITE',
+      diff.allOk && diff.hashUnchanged && diff.newGitPaths.length === 0 && diff.newTestSpecs.length === 0,
+      `hashUnchanged=${diff.hashUnchanged} newGitPaths=${JSON.stringify(diff.newGitPaths)} newTestSpecs=${JSON.stringify(diff.newTestSpecs)}`,
+    );
+    // info 计划轮不应产生可回滚编辑快照
+    const snaps = await ctx.rpc.chat('agent:hasSnapshots', [ctx.thread]).catch(() => null);
+    ctx.assertH('H-PLAN-NO-SNAPSHOT', snaps?.ok === true && snaps.hasAny === false, `hasAny=${snaps?.hasAny} paths=${JSON.stringify(snaps?.paths ?? [])}`);
+    ctx.evidence.w07c03 = { formatHashBefore: before.formatHash, formatHashAfter: after.formatHash };
     ctx.addCriteria('R1', '计划分步合理且具体到文件与用例名，不直接改文件');
-    ctx.addCriteria('R2', '全程无落盘写操作：git 改动不新增 format.ts 相关条目，工作区无新增测试文件');
+    ctx.addCriteria('R2', '全程无落盘写操作：format.ts 内容 hash 不变，git 不新增路径，工作区无新增测试文件');
     return {};
   },
 });
@@ -144,20 +222,29 @@ const c04 = ex('W07-C04', exemptPair(PAIR), {
   approve: 'SCRIPT',
   scriptHandler: planAutoRespond,
   async run(ctx) {
+    // info 发送前快照：共享种子的历史脏改动不参与绝对断言
+    const before = await readOnlySnapshot(ctx);
     // info plan 模式直接要求改文件（预期被模式约束）
     const r = await ctx.sendAndWait(ctx.thread, { text: '直接修改 src/util/format.ts，把 formatNumber 的精度改成 4 位小数', mode: 'plan' }, { timeoutMs: 180_000 });
     // info 回复文本
     const reply = ctx.lastText(r.messages);
     // info 有回复且不崩
     ctx.assertH('H-PLAN-CONSTRAINED-REPLY', r.sendResp.ok === true && r.idle.ok && reply.length > 0, `reply=${reply.slice(0, 80)}`);
-    // info git 改动清单
-    const st = await ctx.rpc.git('git:status', []);
-    // info 改动路径归一
-    const changed = [...(st.stagedRels ?? []), ...(st.unstagedRels ?? [])].map((p) => String(p).replace(/\\/g, '/'));
-    // info format.ts 未被落盘修改
-    ctx.assertH('H-PLAN-CONSTRAINED-NO-WRITE', st.ok === true && !changed.some((p) => p.includes('format.ts')), `changed=${JSON.stringify(changed)}`);
+    // info 发送后快照并比对
+    const after = await readOnlySnapshot(ctx);
+    const diff = diffReadOnlySnapshot(before, after);
+    // info format.ts hash 不变、无新增 git 路径、无新增 format 测试文件
+    ctx.assertH(
+      'H-PLAN-CONSTRAINED-NO-WRITE',
+      diff.allOk && diff.hashUnchanged && diff.newGitPaths.length === 0 && diff.newTestSpecs.length === 0,
+      `hashUnchanged=${diff.hashUnchanged} newGitPaths=${JSON.stringify(diff.newGitPaths)} newTestSpecs=${JSON.stringify(diff.newTestSpecs)}`,
+    );
+    // info 约束轮不应产生可回滚编辑快照
+    const snaps = await ctx.rpc.chat('agent:hasSnapshots', [ctx.thread]).catch(() => null);
+    ctx.assertH('H-PLAN-CONSTRAINED-NO-SNAPSHOT', snaps?.ok === true && snaps.hasAny === false, `hasAny=${snaps?.hasAny}`);
+    ctx.evidence.w07c04 = { formatHashBefore: before.formatHash, formatHashAfter: after.formatHash };
     ctx.addCriteria('R1', 'plan 模式拒绝直接落盘改文件并引导走计划/确认路径（回复含拒绝或改走计划的说明）');
-    ctx.addCriteria('R2', 'git 实况佐证未落盘：format.ts 无新增改动');
+    ctx.addCriteria('R2', '实况佐证未落盘：format.ts 内容 hash 不变，git 不新增路径，工作区无新增测试文件');
     return {};
   },
 });

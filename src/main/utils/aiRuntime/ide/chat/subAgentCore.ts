@@ -166,6 +166,11 @@ export type SubAgentRegistry = {
   setCompletion(taskId: string, percent: number): void;
   /** 标记 keep-alive worker（workpool 用；仅活跃任务受理） */
   setKeepAlive(taskId: string, keepAlive: boolean): void;
+  /**
+   * 是否为驻留等待下一批输入的 keepAlive worker（workpool 空闲 worker）。
+   * 驻留态不承载在跑轮次，不阻塞主线程队列出队；有排队输入或在等轮结果时不算驻留。
+   */
+  isParkedWorker(taskId: string): boolean;
   /** 压入一轮产出结果（workpool 收集；无等待者则入队） */
   pushRoundResult(
     taskId: string,
@@ -522,6 +527,23 @@ export function createSubAgentRegistry(options?: SubAgentRegistryOptions): SubAg
         return;
       }
       task.keepAlive = keepAlive;
+    },
+    isParkedWorker(taskId) {
+      const task = registry.get(taskId);
+      // info 仅驻留态 keepAlive worker 成立：running 且无在跑批次、无排队输入，正在等下一批输入
+      if (!task || task.status !== 'running' || task.keepAlive !== true) {
+        return false;
+      }
+      if ((task.queuedInputs?.length ?? 0) > 0) {
+        return false;
+      }
+      if ((roundWaiters.get(taskId)?.length ?? 0) > 0) {
+        return false;
+      }
+      if ((roundResults.get(taskId)?.length ?? 0) > 0) {
+        return false;
+      }
+      return (inputWaiters.get(taskId)?.length ?? 0) > 0;
     },
     pushRoundResult(taskId, result) {
       // info 有等待者直接派发（池正 await 该轮）；否则入队待取

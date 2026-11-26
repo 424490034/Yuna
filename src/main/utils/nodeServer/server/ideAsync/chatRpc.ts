@@ -206,6 +206,7 @@ import {
 // info 中断轮恢复：启动时读取轮检查点并补写 failed 消息
 import {
   buildInterruptedTurnRestorePlan,
+  buildUnfinishedTailMessage,
 } from '../../../aiRuntime/ide/chat/restoreInterruptedTurnCore';
 import {
   clearTurnCheckpoint,
@@ -2145,12 +2146,20 @@ export function readSnapshot(): IdeChatSnapshot {
   if (!snapshotCache) {
     snapshotCache = loadSnapshotFromStore();
     // info 首载后异步 JSONL 权威读取（保守超集覆盖；不阻塞同步读）
-    if (!sessionHydrated) {
-      sessionHydrated = true;
-      void hydrateSnapshotFromJsonl();
-    }
+    void startSessionHydration();
   }
   return snapshotCache;
+}
+
+/**
+ * 等待会话首次装载与中断轮恢复完成。
+ *
+ * 历史读取入口必须先等待，否则重启后可能先返回仅含用户消息的快照，
+ * 让已恢复的 failed/partial 记录在 UI 与 RPC 中暂时消失。
+ */
+export async function ensureSessionHydrated(): Promise<void> {
+  readSnapshot();
+  await startSessionHydration();
 }
 
 /** 写入快照（更新内存权威 + 防抖异步落盘镜像） */
@@ -2251,14 +2260,83 @@ function mirrorChangedThreadsToJsonl(snapshot: IdeChatSnapshot): boolean {
 /** JSONL 读取权威标记（首载后异步触发一次） */
 let sessionHydrated = false;
 
+/** 本次进程的首次会话装载任务（并发读取复用同一 Promise） */
+let sessionHydrationPromise: Promise<void> | null = null;
+
+/**
+ * 启动一次会话装载；已启动时返回同一任务，完成后保持已完成状态。
+ *
+ * @returns 可等待的装载任务
+ */
+function startSessionHydration(): Promise<void> {
+  if (sessionHydrated) {
+    return sessionHydrationPromise ?? Promise.resolve();
+  }
+  sessionHydrated = true;
+  sessionHydrationPromise = hydrateSnapshotFromJsonl()
+    .catch((err) => {
+      aiLogger.warn(
+        `[ide-chat] JSONL 会话装载失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    })
+    .finally(() => {
+      sessionHydrationPromise = null;
+    });
+  return sessionHydrationPromise;
+}
+
 /** 已恢复检查点幂等键（并发/二次恢复不重复插入记录） */
 const restoredInterruptedTurnKeys = new Set<string>();
+
+/** 启动期已恢复中断轮的线程：禁止启动队列排空把同一轮重跑 */
+const interruptedBootThreads = new Set<string>();
 
 /**
  * JSONL 读取权威：首载后异步用磁盘 JSONL 的**当前视图**与快照消息合并。
  * 视图全量采纳；快照独有消息按归档判据分流（已折叠归档的不复活、JSONL 滞后的追加），
  * 空视图保留快照——结构性分歧覆盖 + 绝不丢消息。
  */
+/**
+ * 给尾部停在用户消息的线程补中断失败占位（幂等）。
+ *
+ * @param snapshot 当前快照
+ * @param threadId 线程 id
+ * @returns 是否新增了占位
+ */
+function appendUnfinishedTailToThread(
+  snapshot: IdeChatSnapshot,
+  threadId: string,
+): boolean {
+  const messages = snapshot.messages[threadId];
+  if (!threadId || !messages || isIdeChatRunning(threadId)) {
+    return false;
+  }
+  const last = messages[messages.length - 1];
+  // info 旧进程在退出前落了一条空助手占位：没有可读输出即视为中断失败轮
+  if (
+    last?.role === 'assistant' &&
+    !last.status &&
+    (last.content == null || String(last.content).trim().length === 0)
+  ) {
+    last.status = 'failed';
+    last.content = '（中断轮未产出可读文本）\n\n[本轮因应用退出中断，已恢复部分产出]';
+    return true;
+  }
+  const tail = buildUnfinishedTailMessage(messages);
+  if (!tail) {
+    return false;
+  }
+  messages.push({
+    id: createIdeChatMessageId('assistant'),
+    ...tail,
+  } as IdeChatMessage);
+  // info 中断轮已由失败占位收尾，清掉旧队列，禁止启动排空把同一轮再跑一次
+  interruptedBootThreads.add(threadId);
+  delete snapshot.pendingQueues[threadId];
+  delete snapshot.pausedQueueThreads?.[threadId];
+  return true;
+}
+
 async function hydrateSnapshotFromJsonl(): Promise<void> {
   const snapshot = snapshotCache;
   if (!snapshot) return;
@@ -2307,19 +2385,20 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
       // info 单线程 JSONL 读取失败不影响其余
     }
   }
-  // info 中断轮恢复：把未完成轮的 partial 追加为 failed 消息（不丢已产出内容），
-  // info 并在窗口可用时按转录续跑未完成轮次（复用冷恢复转录注入，不重复已完成步骤）
-  const pendingResumes: Array<{ threadId: string; transcript: string }> = [];
+  // info 中断轮恢复：把未完成轮的 partial 追加为 failed 消息（不丢已产出内容）
   try {
     const checkpoints = await readTurnCheckpoints();
     for (const checkpoint of checkpoints) {
+      interruptedBootThreads.add(checkpoint.threadId);
       if (isIdeChatRunning(checkpoint.threadId)) {
         continue;
       }
-      const messages = snapshot.messages[checkpoint.threadId];
+      let messages = snapshot.messages[checkpoint.threadId];
       if (!messages) {
-        await clearTurnCheckpoint(checkpoint.threadId);
-        continue;
+        // info 启动恢复早于 JSONL/线程元数据装载时，快照消息可能尚未存在；
+        // info 先建空列表落 failed 占位，后续 hydrate 再合并用户消息，避免首 step 前中断恢复记录丢失
+        messages = [];
+        snapshot.messages[checkpoint.threadId] = messages;
       }
       // info 恢复计划：动作固定先恢复记录、再 salvage 续跑；重复检查点不重复插入
       const plan = buildInterruptedTurnRestorePlan({
@@ -2341,38 +2420,28 @@ async function hydrateSnapshotFromJsonl(): Promise<void> {
           changed = true;
           continue;
         }
-        // info 续跑转录：结构化工具轨迹优先，旧记录降级纯文本；缺失则不自动续跑
-        if (plan.transcript) {
-          pendingResumes.push({ threadId: checkpoint.threadId, transcript: plan.transcript });
-        }
       }
       if (plan.record) {
         restoredInterruptedTurnKeys.add(plan.key);
+      }
+      if (plan.record || plan.duplicate) {
+        // info 中断轮已有失败落点，清掉旧队列，禁止启动排空重复执行
+        delete snapshot.pendingQueues[checkpoint.threadId];
+        delete snapshot.pausedQueueThreads?.[checkpoint.threadId];
       }
       await clearTurnCheckpoint(checkpoint.threadId);
     }
   } catch {
     // info 检查点恢复失败不阻断启动
   }
+  // info 最终兜底：检查点缺失时，尾部停在用户消息同样视为中断轮，补失败占位
+  for (const threadId of Object.keys(snapshot.messages)) {
+    if (appendUnfinishedTailToThread(snapshot, threadId)) {
+      changed = true;
+    }
+  }
   if (changed) {
     chatSnapshotPersist.push(snapshot);
-  }
-  // info 续跑派发：仅窗口仍可见时自动开轮（无窗口降级为仅落库失败消息，避免不可见空跑）
-  for (const item of pendingResumes) {
-    const winId = readThreadWin(item.threadId);
-    if (!winId || isIdeChatRunning(item.threadId)) {
-      aiLogger.info(
-        `[ide-chat] 中断轮续跑跳过（无可用窗口）: threadId=${item.threadId}`,
-      );
-      continue;
-    }
-    const threadModelId = snapshot.threads.find((thread) => thread.id === item.threadId)?.modelId;
-    dispatchTurn(winId, item.threadId, '', {
-      continuation: true,
-      continuationReason: 'unexpected-stop',
-      resumeTranscript: item.transcript,
-      ...(threadModelId ? { modelId: threadModelId } : {}),
-    });
   }
 }
 
@@ -5478,10 +5547,16 @@ const queueAbortPolicyByThread = new Map<string, QueueAbortPolicy>();
 /** 正在执行压缩的线程集合（压缩期间暂停队列出队，防与历史改写交错） */
 const compactionInProgressByThread = new Set<string>();
 
-/** 判定线程是否有活跃子 Agent 任务（running/waiting_input；与 agent:wait 同口径） */
+/**
+ * 判定线程是否有会阻塞主队列/续跑的活跃子 Agent 任务。
+ * 驻留等待下一批输入的 keepAlive worker（workpool 空闲 worker）不计入，
+ * 否则批量任务结束后主线程队列会永久等待子代理排空，manual/steer 消息被饿死。
+ */
 function hasActiveSubAgentTaskForThread(threadId: string): boolean {
   return listSubAgentSnapshotViews(threadId).some(
-    (view) => view.status === 'running' || view.status === 'waiting_input',
+    (view) =>
+      (view.status === 'running' || view.status === 'waiting_input') &&
+      view.parked !== true,
   );
 }
 
@@ -5609,11 +5684,14 @@ function scheduleQueueDrain(threadId: string, attempt = 0): void {
 /** 启动自动排空：快照就绪后对每个有待发队列的线程尝试一次出队 */
 function scheduleBootQueueDrain(): void {
   setImmediate(() => {
-    for (const threadId of Object.keys(readSnapshot().pendingQueues)) {
-      attemptDrain(threadId);
-    }
-    // info 启动即存在待发队列时拉起兜底看门狗（覆盖重启后阻塞源收敛缺失）
-    ensureQueueDrainWatchdog();
+    // info 先等中断轮恢复/尾部占位完成，避免旧队列抢在恢复前把同一轮重跑
+    void ensureSessionHydrated().then(() => {
+      for (const threadId of Object.keys(readSnapshot().pendingQueues)) {
+        attemptDrain(threadId);
+      }
+      // info 启动即存在待发队列时拉起兜底看门狗（覆盖重启后阻塞源收敛缺失）
+      ensureQueueDrainWatchdog();
+    });
   });
 }
 
@@ -5654,16 +5732,42 @@ function ensureQueueDrainWatchdog(): void {
   queueDrainWatchdogTimer.unref?.();
 }
 
+/** 队首派发遭遇 chat-in-flight 的线程级重试计数 */
+const queueInflightRetriesByThread = new Map<string, number>();
+/** chat-in-flight 延迟重试上限与间隔（有限次后交兜底看门狗继续） */
+const QUEUE_INFLIGHT_RETRY_MAX = 40;
+const QUEUE_INFLIGHT_RETRY_MS = 250;
+
+/** 安排一次 chat-in-flight 后的延迟重试：队首保持 queued，不丢项 */
+function scheduleQueueDrainAfterInflight(threadId: string): void {
+  const attempt = (queueInflightRetriesByThread.get(threadId) ?? 0) + 1;
+  if (attempt > QUEUE_INFLIGHT_RETRY_MAX) {
+    queueInflightRetriesByThread.delete(threadId);
+    ensureQueueDrainWatchdog();
+    return;
+  }
+  queueInflightRetriesByThread.set(threadId, attempt);
+  const timer = setTimeout(() => {
+    attemptDrain(threadId);
+  }, QUEUE_INFLIGHT_RETRY_MS);
+  timer.unref?.();
+}
+
 /**
  * 尝试派发队首队列项（单一幂等入口）：
  * 空 / 暂停 / 队首 dispatching / 非齐活即早退；同步置盾 → startChatSend；
- * 成功移除队首并推 queue_update，失败移除并推 queue_item_failed。
+ * 成功移除队首并推 queue_update；chat-in-flight 保留队首重试；其余失败移除并推 queue_item_failed。
  */
 function attemptDrain(threadId: string): void {
   if (!threadId) {
     return;
   }
   const snapshot = readSnapshot();
+  if (interruptedBootThreads.has(threadId)) {
+    // info 已恢复为中断失败轮，禁止再自动排空旧队列
+    delete snapshot.pendingQueues[threadId];
+    return;
+  }
   if (snapshot.pausedQueueThreads?.[threadId] === true) {
     return;
   }
@@ -5710,6 +5814,8 @@ function attemptDrain(threadId: string): void {
   const list = next.pendingQueues[threadId] ?? [];
   const remaining = list.filter((entry) => entry.id !== head.id);
   if (result.ok) {
+    // info 派发成功：重置 chat-in-flight 重试计数
+    queueInflightRetriesByThread.delete(threadId);
     if (remaining.length > 0) {
       next.pendingQueues[threadId] = remaining;
     } else {
@@ -5717,6 +5823,22 @@ function attemptDrain(threadId: string): void {
     }
     writeSnapshot(next);
     pushQueueUpdate(winId, threadId);
+    return;
+  }
+  // info 派发遭遇 chat-in-flight（判定与派发之间线程被占用）：队首恢复 queued 并保留原位，
+  // info 延迟重试；不得移出队列或推 queue_item_failed，否则用户消息直接消失
+  if (result.error === 'chat-in-flight') {
+    const current = list.find((entry) => entry.id === head.id);
+    if (current) {
+      current.status = 'queued';
+    } else {
+      head.status = 'queued';
+      list.unshift(head);
+    }
+    next.pendingQueues[threadId] = list;
+    writeSnapshot(next);
+    pushQueueUpdate(winId, threadId);
+    scheduleQueueDrainAfterInflight(threadId);
     return;
   }
   // info 派发失败：移出队首并推失败事件（渲染层回填 + toast，防丢内容）
@@ -5761,24 +5883,48 @@ function flushQueueToComposer(threadId: string): void {
   });
 }
 
+/** goal 续跑派发重试上限与间隔（轮末 finally 摘除 runningTurns 前 isRunning 仍为真） */
+const GOAL_CONTINUATION_RETRY_MAX = 20;
+const GOAL_CONTINUATION_RETRY_MS = 50;
+
+/** 线程级 goal 续跑待派发重试定时器（中止/新消息时清除） */
+const goalContinuationRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 读取 goal 续跑守卫上下文（goal 态 + 运行态 + pending 用户输入/队列） */
+function readGoalContinuationContext(threadId: string): {
+  state: ReturnType<typeof peekGoalModeStateForThread>;
+  isRunning: boolean;
+  hasPendingUserInput: boolean;
+  suppressNext: boolean;
+} {
+  const snap = readSnapshot();
+  const msgs = snap.messages[threadId] ?? [];
+  const last = msgs.at(-1);
+  // info pending 判定：快照末条为 user 消息，或用户队列尚有未派发条目
+  const hasQueuedUserInput = (snap.pendingQueues[threadId]?.length ?? 0) > 0;
+  return {
+    state: peekGoalModeStateForThread(threadId),
+    isRunning: isIdeChatRunning(threadId),
+    hasPendingUserInput: hasQueuedUserInput || (!!last && last.role === 'user'),
+    suppressNext: false,
+  };
+}
+
 /**
  * goal 续跑守卫判定（PAR-53 守卫链）：线程挂 enabled active goal + 非 busy + 无 pending 用户输入
  * @param threadId 线程 id
  */
 function evaluateGoalContinuation(threadId: string): boolean {
-  const state = peekGoalModeStateForThread(threadId);
-  return shouldScheduleContinuation({
-    state,
-    isRunning: isIdeChatRunning(threadId),
-    // info pending 判定：快照末条为 user 消息（用户消息优先让位，IDE #pendingSubmittedInput 等价）
-    hasPendingUserInput: (() => {
-      const snap = readSnapshot();
-      const msgs = snap.messages[threadId] ?? [];
-      const last = msgs.at(-1);
-      return !!last && last.role === 'user';
-    })(),
-    suppressNext: false,
-  });
+  return shouldScheduleContinuation(readGoalContinuationContext(threadId));
+}
+
+/** 清除线程 goal 续跑重试定时（中止/新用户消息/删除时调用） */
+function clearGoalContinuationRetry(threadId: string): void {
+  const timer = goalContinuationRetryTimers.get(threadId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    goalContinuationRetryTimers.delete(threadId);
+  }
 }
 
 /** goal 续跑调度器单例（800ms 定时 + 派发前复核；IDE #scheduleGoalContinuation 等价） */
@@ -5792,7 +5938,9 @@ const goalContinuationScheduler = createContinuationScheduler({
 });
 
 /**
- * 请求一次 goal 续跑调度（onSettled completed 后调用；守卫不过内部早退）
+ * 请求一次 goal 续跑调度（onSettled completed 后调用）：
+ * 本回调在轮末 finally 摘除 runningTurns 之前执行，此刻 isRunning 仍为真；
+ * 先短重试等运行态摘除后再交调度器（800ms 二次复核），有 pending 用户输入则放弃。
  * @param _yunaWinId 窗口 id（派发时按线程反查）
  * @param threadId 线程 id
  */
@@ -5800,10 +5948,34 @@ function scheduleGoalContinuationTurn(
   _yunaWinId: string,
   threadId: string,
 ): void {
-  if (!evaluateGoalContinuation(threadId)) {
+  scheduleGoalContinuationDispatch(threadId, 0);
+}
+
+/** goal 续跑派发前复核 + 运行态短重试（其余阻塞源一律放弃） */
+function scheduleGoalContinuationDispatch(
+  threadId: string,
+  attempt: number,
+): void {
+  const ctx = readGoalContinuationContext(threadId);
+  if (shouldScheduleContinuation(ctx)) {
+    clearGoalContinuationRetry(threadId);
+    goalContinuationScheduler.schedule(threadId);
     return;
   }
-  goalContinuationScheduler.schedule(threadId);
+  // info 仅「本轮运行中标志尚未摘除」是轮末瞬态阻塞：短重试；
+  // info pending 用户输入 / goal 非 active / 抑制标志一律放弃（不抢用户输入）
+  const onlyRunningBlocked =
+    ctx.isRunning &&
+    !ctx.hasPendingUserInput &&
+    !ctx.suppressNext &&
+    shouldScheduleContinuation({ ...ctx, isRunning: false });
+  if (onlyRunningBlocked && attempt < GOAL_CONTINUATION_RETRY_MAX) {
+    const timer = setTimeout(() => {
+      goalContinuationRetryTimers.delete(threadId);
+      scheduleGoalContinuationDispatch(threadId, attempt + 1);
+    }, GOAL_CONTINUATION_RETRY_MS);
+    goalContinuationRetryTimers.set(threadId, timer);
+  }
 }
 
 /** 导出面：goalBoot 装配命令通道 onGoalStarted 首轮派发（/goal start 立即续跑语义） */
@@ -6354,6 +6526,8 @@ async function scheduleGenericContinuationTurn(
 function resetGenericContinuation(threadId: string): void {
   resetContinuationSagaState(threadId);
   pendingContinuationByThread.delete(threadId);
+  // info 同步取消 goal 续跑待派发重试（用户新消息/中止优先于自动续跑）
+  clearGoalContinuationRetry(threadId);
   const timer = continuationRetryTimers.get(threadId);
   if (timer !== undefined) {
     clearTimeout(timer);
@@ -6987,8 +7161,9 @@ function dispatchTurn(
         lastUserText: text,
         lastAssistantText: flattenedText,
       });
-      // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合
-      const abortPolicy = queueAbortPolicyByThread.get(threadId) ?? 'flush';
+      // info 无论终态先取出并清除本线程中止策略，避免残留策略影响后续回合；
+      // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
+      const abortPolicy = queueAbortPolicyByThread.get(threadId);
       queueAbortPolicyByThread.delete(threadId);
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
@@ -7014,7 +7189,7 @@ function dispatchTurn(
         settleLoopTurnBridge(yunaWinId, threadId, 'completed');
         return;
       }
-      // info 中止/失败：flush=全量回填输入框，keep-head=保留队列续发队首
+      // info 中止/失败：keep-head=保留队列续发队首
       if (abortPolicy === 'keep-head') {
         // info 终止并发送队首：保留队列，回合结算后续排（队首仍在原位）
         scheduleQueueDrain(threadId);
@@ -7022,6 +7197,14 @@ function dispatchTurn(
         settleLoopTurnBridge(yunaWinId, threadId, outcome);
         return;
       }
+      // info 非用户主动中止的失败：保留队列，待本轮 runningTurns 摘除、线程齐活后重试出队，
+      // info 不把用户已入队消息清出队列（否则无渲染层时消息直接消失）
+      if (outcome === 'failed' && abortPolicy !== 'flush') {
+        scheduleQueueDrain(threadId);
+        settleLoopTurnBridge(yunaWinId, threadId, outcome);
+        return;
+      }
+      // info 用户显式中止：全量回填输入框
       flushQueueToComposer(threadId);
       // info /loop 轮末驱动：flush 路径同样推进停轮（循环失败/中止即断）
       settleLoopTurnBridge(yunaWinId, threadId, outcome);
@@ -10178,6 +10361,9 @@ async function dispatchChatRpcAction(
         }
       }
       queueAbortPolicyByThread.delete(threadId);
+      // info 线程删除联动：取消 goal 续跑待派发重试与队列 chat-in-flight 重试计数
+      clearGoalContinuationRetry(threadId);
+      queueInflightRetriesByThread.delete(threadId);
       clearSubAgentLiveTexts(threadId);
       // info 联动移除子代理任务注册表条目：残留任务会被 persistSubAgentTasks 重新写回快照，
       // 重启后被 restoreSubAgentRegistry 复活（僵尸任务）
@@ -10203,7 +10389,13 @@ async function dispatchChatRpcAction(
       const threadId = asString(argAt(args, 0));
       // info 可选分页入参：第二参数给出 cursor/limit 时走分页，缺省保持旧全量返回
       const pageRequest = parseThreadMessagePageRequest(argAt(args, 1));
+      // info 重启后的历史读取必须等待中断轮恢复落盘，避免返回缺少 failed 占位的瞬时快照
+      await ensureSessionHydrated();
       const snapshot = readSnapshot();
+      // info 读取兜底：会话装载未补到尾部占位时，在返回前补一次，避免重启瞬间漏掉 failed 记录
+      if (threadId && appendUnfinishedTailToThread(snapshot, threadId)) {
+        chatSnapshotPersist.push(snapshot);
+      }
       // info 拉取时对账：崩溃遗留的 running/waiting_input 孤儿条目收敛为 failed（防幽灵进行中）
       if (snapshot.agentSessions[threadId]) {
         reconcileStaleAgentSession(snapshot, yunaWinId, [threadId]);
@@ -10546,6 +10738,11 @@ async function dispatchChatRpcAction(
     // info 发送消息（异步流式，事件经 ide-chat:event 推送）
     case 'chat:send': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      // info 用户显式发送新消息后解除启动期中断保护，允许后续正常续跑
+      const sendThreadId = asString(payload.threadId);
+      if (sendThreadId) {
+        interruptedBootThreads.delete(sendThreadId);
+      }
       // info /review 在各模式下统一走主进程审查（含 team 模式），不进入团队编排
       const builtinCommand = resolveBuiltinSlashCommand(asString(payload.text));
       if (builtinCommand?.name === 'review') {
@@ -10885,6 +11082,10 @@ async function dispatchChatRpcAction(
       const threadId = asString(payload.threadId);
       if (!threadId) {
         return { ok: false, error: 'invalid-continue-payload' };
+      }
+      // info 启动期已恢复为中断失败轮的线程不再自动续跑，等待用户显式发送新消息
+      if (interruptedBootThreads.has(threadId)) {
+        return { ok: true, resumed: false, reason: 'interrupted-restored' };
       }
       // info 特性信封与发送同口径：非法信封直接拒绝，合法信封随续跑轮透传
       const featureEnvelope = extractFeatureTurnInput(payload);

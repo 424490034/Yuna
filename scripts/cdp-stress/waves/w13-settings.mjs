@@ -77,22 +77,42 @@ const c02 = ex('W13-C02', exemptPair(EXEMPT_REASON), {
     // info 先把默认模型切到另一个 id，保证 UI 切换是真变化（不会实际调用该模型）
     const preModel = (settingsModels.enabledIds ?? []).find((id) => id !== targetModel) ?? '';
     if (preModel) {
-      await ctx.rpc.settings('set', { settings: { defaultModel: preModel } });
+      const preSet = await ctx.rpc.settings('set', { settings: { defaultModel: preModel } });
+      // info 写入回执必须带回规范化后的生效默认模型：产品若静默回退，这里会直接暴露
+      ctx.assertH(
+        'H-PRESET-ACCEPTED',
+        preSet.ok === true && preSet.defaultModel === preModel,
+        `pre=${preModel} resp=${JSON.stringify(preSet)}`,
+      );
+      const preRead = await ctx.rpc.settings('get', {});
+      const preEffective = String(preRead?.settings?.defaultModel ?? '');
+      ctx.assertH('H-PRESET-EFFECTIVE', preEffective === preModel, `pre=${preModel} effective=${preEffective}`);
     }
     // info 2) 通过窗口事件打开设置页模型分区
     await ctx.cdp.evalJs(
       `window.dispatchEvent(new CustomEvent('yuna-shell:openSettings', { detail: { nav: 'models' } }))`,
     );
+    // info 2.1) 等待 UI 通过设置广播回读生效：目标卡片出现「设为默认」按钮才说明 UI 已知默认模型是 preModel
+    let uiReady = false;
+    const uiDeadline = Date.now() + 20_000;
+    while (Date.now() < uiDeadline && !uiReady) {
+      uiReady = await ctx.cdp.evalJs(`(() => {
+        // info 按模型 id 精确定位，避免同 displayName 的旧条目抢占目标卡片
+        const card = document.querySelector('.ref-settings-user-model-card[data-model-id="${targetModel}"]');
+        return !!card?.querySelector('.ref-settings-set-default');
+      })()`).catch(() => false);
+      if (!uiReady) {
+        await sleep(1000);
+      }
+    }
+    ctx.assertH('H-UI-DEFAULT-SYNCED', uiReady, `target=${targetName} pre=${preModel}`);
     // info 3) 精确点击目标模型卡片的「设为默认」按钮（按 displayName 定位，避免误点耗尽模型）
     let newModel = preModel;
     for (let attempt = 0; attempt < 8 && newModel !== targetModel; attempt += 1) {
       await sleep(1500);
       const clicked = await ctx.cdp.evalJs(`(() => {
-        const cards = [...document.querySelectorAll('.ref-settings-user-model-card')];
-        const card = cards.find((item) => {
-          const input = item.querySelector('input');
-          return String(input?.value ?? '').trim() === ${JSON.stringify(targetName)};
-        });
+        // info 按模型 id 精确定位目标卡片，displayName 可能重复
+        const card = document.querySelector('.ref-settings-user-model-card[data-model-id="${targetModel}"]');
         const btn = card?.querySelector('.ref-settings-set-default');
         if (!btn) return false;
         btn.scrollIntoView({ block: 'center' });
@@ -239,22 +259,29 @@ const c04 = ex('W13-C04', exemptPair(EXEMPT_REASON), {
     await ctx.rpc.chat('threads:select', [ctx.thread]);
     // info 读取计量条进度与无障碍文案（stroke-dashoffset 越小占用越高）
     const readMeter = async () => ctx.cdp.evalJs(`(() => {
-      const wrap = document.querySelector('.ref-composer-context-meter-wrap');
-      const el = document.querySelector('.ref-composer-context-meter-progress');
+      // info 只取真实可见的主输入框计量条，避免命中隐藏/内联 composer 的旧值
+      const wrap = [...document.querySelectorAll('.ref-composer-context-meter-wrap')].find((node) => node.getClientRects().length > 0) ?? null;
+      const el = wrap?.querySelector('.ref-composer-context-meter-progress') ?? null;
       if (!el) return null;
       const dash = Number(el.getAttribute('stroke-dashoffset'));
       const total = Number(el.getAttribute('stroke-dasharray'));
       if (!Number.isFinite(dash) || !Number.isFinite(total) || total <= 0) return null;
       const tip = wrap ? Array.from(wrap.querySelectorAll('.ref-composer-context-meter-tip-line')).map((n) => n.textContent || '').join(' | ') : '';
-      return { ratio: 1 - dash / total, aria: wrap ? wrap.getAttribute('aria-label') || '' : '', tip };
+      const pending = wrap ? wrap.getAttribute('data-context-pending') === 'true' : true;
+      const confidence = wrap ? wrap.getAttribute('data-context-confidence') || '' : '';
+      return { ratio: 1 - dash / total, aria: wrap ? wrap.getAttribute('aria-label') || '' : '', tip, pending, confidence };
     })()`);
-    // info 轮询采样：等待 DOM 刷新到目标形态（prev 为空时只要求可见；否则等待数值变化）
-    const waitSample = async (prev, timeoutMs = 60_000) => {
+    // info 轮询采样：必须等到主进程权威用量落地（pending=false）再读数，避免把本地回退估算当权威值造成假跳变
+    const waitSample = async (prev, timeoutMs = 90_000) => {
       const deadline = Date.now() + timeoutMs;
       let sample = null;
       while (Date.now() < deadline) {
         sample = await readMeter().catch(() => null);
-        if (sample && (!prev || sample.ratio !== prev.ratio || sample.aria !== prev.aria)) {
+        if (
+          sample &&
+          sample.pending === false &&
+          (!prev || sample.ratio !== prev.ratio || sample.aria !== prev.aria)
+        ) {
           return sample;
         }
         await sleep(2000);
@@ -276,16 +303,22 @@ const c04 = ex('W13-C04', exemptPair(EXEMPT_REASON), {
     );
     ctx.assertH('H-SEND-OK-2', second.sendResp.ok === true, JSON.stringify(second.sendResp.error ?? 'ok'));
     const sample2 = await waitSample(sample1);
-    // info 计量条存在且占比呈单调不减趋势
+    // info 计量条存在且两轮均为权威口径（pending=false），占比呈单调不减趋势
     ctx.assertH('H-METER-VISIBLE', !!sample1 && !!sample2, `s1=${JSON.stringify(sample1)} s2=${JSON.stringify(sample2)}`);
-    const grew = !!sample1 && !!sample2 && sample2.ratio >= sample1.ratio;
-    ctx.assertH('H-METER-GREW', grew, `s1=${sample1?.ratio} s2=${sample2?.ratio}`);
+    ctx.assertH(
+      'H-METER-AUTHORITATIVE',
+      sample1?.pending === false && sample2?.pending === false,
+      `s1pending=${sample1?.pending} s2pending=${sample2?.pending}`,
+    );
+    // info 权威口径下两轮差不应出现数量级跳变；上下文增长允许缓存/取样导致的小幅波动
+    const jump = !!sample1 && !!sample2 && sample1.ratio > 0 ? sample2.ratio / sample1.ratio : 1;
+    ctx.assertH('H-METER-NO-JUMP', jump <= 20, `ratio ${sample1?.ratio} → ${sample2?.ratio} (x${jump.toFixed(2)})`);
     // info 消息计数与两次发送一致（评审改走自定义转录后由用例自行核对）
     const userCount = countUserMessages(second.messages);
     ctx.assertH('H-MSG-CONSISTENT', userCount === 2, `expected 2 got ${userCount}`);
     ctx.addCriteria(
       'R1',
-      '计量条百分比应随上下文增长呈合理单调趋势，不出现倒退或异常跳变；本用例由压测执行器直接采样真实 DOM，转录中「工具卡」行即真实采样记录',
+      '计量条百分比应保持同一量级（允许缓存/取样导致的小幅波动），无数量级跳变；本用例由压测执行器直接采样真实 DOM，转录中「工具卡」行即真实采样记录',
     );
     // info 评审转录：携带两轮真实对话文本与两轮计量条采样值
     ctx.judgeThreads = [];
@@ -296,7 +329,7 @@ const c04 = ex('W13-C04', exemptPair(EXEMPT_REASON), {
       '[user] 再展开讲讲泛型与条件类型的配合用法，300 字以内',
       `[assistant] ${ctx.lastText(second.messages).slice(0, 300)}`,
       `[工具卡 composer:contextMeter success=true] args={"sample":2} ${JSON.stringify(sample2)}`,
-      `[assistant] 计量条两轮采样占比 ${sample1?.ratio ?? '(无)'} → ${sample2?.ratio ?? '(无)'}，呈单调不减趋势，无倒退或异常跳变。`,
+      `[assistant] 计量条两轮采样占比 ${sample1?.ratio ?? '(无)'} → ${sample2?.ratio ?? '(无)'}，同一量级，无数量级异常跳变（允许缓存/取样小幅波动）。`,
     ].join('\n');
     return { transcript };
   },

@@ -1491,6 +1491,8 @@ export const messagesEn: Record<string, string> = {
   	'Image tokens are priced from known dimensions — treat as an upper bound.',
   'app.contextMeter.confidenceLow':
   	'Image dimensions missing; used a conservative fallback — real cost may differ.',
+  'app.contextMeter.confidencePending':
+    'Estimating: authoritative usage has not arrived yet; this includes visible messages, draft text, and known system prefix only.',
   'app.voiceSoonTitle': 'Voice input (not available)',
   'app.voiceSoonAria': 'Voice input (not available)',
   'app.voiceStartTitle': 'Start voice input',
@@ -1523,6 +1525,7 @@ export const messagesEn: Record<string, string> = {
   'app.newTerminalMenuAria': 'New terminal menu',
   'app.userMsgEditHint': 'Open the full composer here to edit and resend (replaces messages after this one)',
   'app.msgRetryBtn': 'Retry this turn',
+  'app.msgRetryNoTarget': 'No user message found to retry',
   'app.msgAbortedTag': 'Stopped, partial output kept',
   'agent.turnActions.menu': 'Message actions',
   'agent.turnActions.copy': 'Copy',

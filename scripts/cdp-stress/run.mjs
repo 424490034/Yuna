@@ -24,6 +24,7 @@ import { seedWorkspace, cleanupSeed } from './lib/seed.mjs';
 import { createJudge } from './lib/judge.mjs';
 import { runCase } from './lib/harness.mjs';
 import { assertCoverage } from './lib/defs.mjs';
+import { checkWaveToolReferences } from './lib/toolContract.mjs';
 import { writeReport, registerBug, summarize } from './lib/report.mjs';
 import { readReady, launchIdeInstanceAutoPort } from './lib/restart.mjs';
 
@@ -87,6 +88,7 @@ const MECHANICAL_CASE_IDS = new Set([
   'W13-C03',
   'W13-C06',
   'W14-C03',
+  'W15-C03',
   'W19-C01',
   'W19-C02',
   'W19-C04',
@@ -180,18 +182,50 @@ function caseDefHash(caseDef) {
   return crypto.createHash('sha1').update(raw).digest('hex');
 }
 
+/** 用例 id 排序键（按 Wave + 用例号 + 孪生后缀稳定排序，避免文件拆分顺序改变执行顺序） */
+function compareCaseId(a, b) {
+  // 标准 id：W01-C05 / W01-C05F
+  const matchA = /^([A-Z]+)(\d+)-C(\d+)([A-Z]*)$/.exec(String(a ?? ''));
+  const matchB = /^([A-Z]+)(\d+)-C(\d+)([A-Z]*)$/.exec(String(b ?? ''));
+  if (!matchA || !matchB) {
+    return String(a ?? '').localeCompare(String(b ?? ''));
+  }
+  if (matchA[1] !== matchB[1]) {
+    return matchA[1].localeCompare(matchB[1]);
+  }
+  if (Number(matchA[2]) !== Number(matchB[2])) {
+    return Number(matchA[2]) - Number(matchB[2]);
+  }
+  if (Number(matchA[3]) !== Number(matchB[3])) {
+    return Number(matchA[3]) - Number(matchB[3]);
+  }
+  return matchA[4].localeCompare(matchB[4]);
+}
+
 /** 加载 waves 目录下全部 wave 模块 */
 async function loadWaves() {
   const dir = path.join(__dirname, 'waves');
   const files = fs.readdirSync(dir).filter((f) => /^w\d{2}-.*\.mjs$/.test(f)).sort();
-  const waves = [];
+  /** 按 Wave id 聚合：同一 Wave 拆多个文件时合并后再统一按用例号排序 */
+  const wavesById = new Map();
   for (const f of files) {
     const mod = await import(pathToFileURL(path.join(dir, f)).href);
     const wave = mod.default;
     if (!wave || !wave.wave || !Array.isArray(wave.cases)) {
       throw new Error(`wave 模块格式非法: ${f}（需 default { wave, cases }）`);
     }
-    waves.push(wave);
+    // info 同一 Wave 的多个模块合并到同一波次，避免 C05-C08 抢在 C01-C04 前执行污染现场
+    const existing = wavesById.get(wave.wave);
+    if (existing) {
+      existing.cases.push(...wave.cases);
+    } else {
+      wavesById.set(wave.wave, { ...wave, cases: [...wave.cases] });
+    }
+  }
+  // info 合并后统一按用例号排序，保证跨模块也按 C01…C08 执行
+  const waves = [...wavesById.values()];
+  for (const wave of waves) {
+    wave.cases.sort((a, b) => compareCaseId(a.id, b.id));
   }
   return waves;
 }
@@ -278,6 +312,18 @@ async function main() {
     process.exit(1);
   }
   console.log(`[stress] 静态校验通过：${allWaves.length} 个 Wave，H-PAIR-COVERAGE OK`);
+  // info 工具契约校验：wave prompt 显式引用的工具名必须存在于产品工具表（拦截 request_user_input 等旧名）
+  const toolCheck = checkWaveToolReferences();
+  if (!toolCheck.ok) {
+    console.error('[stress] 工具契约校验失败：');
+    for (const e of toolCheck.errors) {
+      console.error(`  - ${e}`);
+    }
+    process.exit(1);
+  }
+  console.log(
+    `[stress] 工具契约校验通过：${toolCheck.toolCount} 个产品工具名，扫描 ${toolCheck.scanned} 个 wave`,
+  );
   if (checkOnly) {
     return;
   }

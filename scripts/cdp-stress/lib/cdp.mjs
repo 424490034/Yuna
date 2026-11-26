@@ -42,7 +42,20 @@ export async function connectCdp(port) {
     const msg = JSON.parse(String(event.data));
     // info 异步事件（无 id）：异常与 console error 采集
     if (!msg.id && msg.method === 'Runtime.exceptionThrown') {
-      exceptions.push({ at: Date.now(), text: JSON.stringify(msg.params?.exceptionDetails?.text ?? '') });
+      // 异常详情对象（原始 text/description/stack 一并保留，取证需要原文）
+      const details = msg.params?.exceptionDetails ?? null;
+      // 页面异常原始描述（浏览器给出的人类可读文本）
+      const rawText = String(details?.text ?? '');
+      // 异常对象描述（含错误消息与调用栈）
+      const description = String(details?.exception?.description ?? '');
+      // 异常调用栈（优先结构化 stack，缺省回落到 description）
+      const stack = String(details?.stackTrace?.callFrames?.map?.((frame) => `${frame.functionName || '(anonymous)'}@${frame.url}:${frame.lineNumber}:${frame.columnNumber}`).join('\n') ?? '');
+      exceptions.push({
+        at: Date.now(),
+        text: rawText || description,
+        description,
+        stack,
+      });
       return;
     }
     const waiter = pending.get(msg.id);
@@ -138,6 +151,16 @@ export async function connectCdp(port) {
     return n;
   };
 
+  /** 查看当前窗口内异常详情（只读快照，不清零，供取证写入报告） */
+  const peekExceptions = () => exceptions.map((item) => ({ ...item }));
+
+  /** 取用例窗口内的异常详情（取后清零） */
+  const drainExceptionDetails = () => {
+    const list = exceptions.map((item) => ({ ...item }));
+    exceptions.length = 0;
+    return list;
+  };
+
   /** 页面截图（REVIEW 证据附件用），返回 base64 字节 */
   const screenshot = async () => {
     const r = await call('Page.captureScreenshot', { format: 'png' });
@@ -153,5 +176,5 @@ export async function connectCdp(port) {
     }
   };
 
-  return { evalJs, click, clickAt: clickXY, insertText, key, listTargets, createTarget, closeTarget, reload, screenshot, drainExceptions, close, pageId: page.id, pageUrl: page.url };
+  return { evalJs, click, clickAt: clickXY, insertText, key, listTargets, createTarget, closeTarget, reload, screenshot, drainExceptions, drainExceptionDetails, peekExceptions, close, pageId: page.id, pageUrl: page.url };
 }

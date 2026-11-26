@@ -6,6 +6,7 @@ import {
   buildInterruptedTurnMessage,
   buildInterruptedTurnRestorePlan,
   buildInterruptedTurnTranscript,
+  buildUnfinishedTailMessage,
   shouldRestoreInterruptedTurn,
   INTERRUPTED_TURN_RESTORE_WINDOW_MS,
 } from '../restoreInterruptedTurnCore';
@@ -169,6 +170,15 @@ describe('buildInterruptedTurnRestorePlan · 顺序与幂等', () => {
     expect(second.duplicate).toBe(true);
   });
 
+  it('已启动的空检查点恢复为失败占位（首 step 前中断不丢轮）', () => {
+    const started = { threadId: 't-started', updatedAt: 1, text: '', started: true };
+    expect(shouldRestoreInterruptedTurn(started, { now: 2 })).toBe(true);
+    const plan = buildInterruptedTurnRestorePlan({ checkpoint: started, messages: [], now: 2 });
+    expect(plan.actions).toEqual(['restore-record']);
+    expect(plan.record?.status).toBe('failed');
+    expect(plan.record?.content).toContain('中断轮未产出可读文本');
+  });
+
   it('线程已有同内容记录时不再重复插入', () => {
     const restored = buildInterruptedTurnMessage(checkpoint);
     const plan = buildInterruptedTurnRestorePlan({
@@ -195,5 +205,36 @@ describe('buildInterruptedTurnRestorePlan · 顺序与幂等', () => {
     });
     expect(plan.actions).toEqual([]);
     expect(plan.clear).toBe(true);
+  });
+});
+
+describe('buildUnfinishedTailMessage', () => {
+  it('尾部停在用户消息时补失败占位', () => {
+    const record = buildUnfinishedTailMessage([
+      { role: 'assistant', content: '上一轮回复' },
+      { role: 'user', content: '新问题' },
+    ]);
+    expect(record?.status).toBe('failed');
+    expect(record?.content).toContain('中断');
+  });
+
+  it('尾部已有助手回复时不补占位', () => {
+    expect(
+      buildUnfinishedTailMessage([
+        { role: 'user', content: '问题' },
+        { role: 'assistant', content: '回复' },
+      ]),
+    ).toBeNull();
+  });
+
+  it('系统通知与压缩卡不算未完成轮', () => {
+    expect(
+      buildUnfinishedTailMessage([{ role: 'user', content: '<system-notice>队列提示' }]),
+    ).toBeNull();
+    expect(
+      buildUnfinishedTailMessage([
+        { role: 'user', content: '压缩摘要', meta: { compaction: { level: 'summary' } } },
+      ]),
+    ).toBeNull();
   });
 });

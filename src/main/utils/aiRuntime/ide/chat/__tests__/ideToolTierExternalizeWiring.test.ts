@@ -117,6 +117,9 @@ describe('B：debug 参数化设备档位接线', () => {
 	});
 
 	it('find 注册为 essential 顶层检索工具（不进设备面）', () => {
+		// info 注册门：显式 on 必注册（readFindSettings 归一化后交给 shouldEnableFindTool 判定）
+		expect(chatServiceSource).toContain('const findSettings = readFindSettings();');
+		expect(chatServiceSource).toContain('if (shouldEnableFindTool(findSettings, false)) {');
 		const findIdx = indexOfOrThrow(chatServiceSource, "set['find'] = declareToolTiers(aiTool({");
 		const findBlock = chatServiceSource.slice(findIdx, findIdx + 5000);
 		expect(findBlock).toContain("loadMode: 'essential'");

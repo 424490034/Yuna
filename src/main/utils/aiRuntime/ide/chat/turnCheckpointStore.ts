@@ -27,25 +27,46 @@ function checkpointFile(dir: string, threadId: string): string {
   return path.join(dir, `${safe}.json`);
 }
 
+/** 每线程落盘串行链：轮首空检查点、流式节流写与 step 写不得并发覆盖同一文件 */
+const checkpointWriteChains = new Map<string, Promise<void>>();
+
+/** 在指定线程的串行链上排队执行落盘任务 */
+function enqueueCheckpointTask(threadId: string, task: () => Promise<void>): Promise<void> {
+  const prev = checkpointWriteChains.get(threadId) ?? Promise.resolve();
+  const next = prev
+    .catch(() => undefined)
+    .then(task);
+  checkpointWriteChains.set(threadId, next);
+  void next.finally(() => {
+    if (checkpointWriteChains.get(threadId) === next) {
+      checkpointWriteChains.delete(threadId);
+    }
+  });
+  return next;
+}
+
 /**
- * 写入轮检查点（覆盖）
+ * 写入轮检查点（覆盖，串行 + 临时文件原子改名）
  *
  * @param checkpoint 检查点
  */
-export async function writeTurnCheckpoint(checkpoint: InterruptedTurnCheckpoint): Promise<void> {
-  const dir = resolveTurnCheckpointDir();
-  await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(
-    checkpointFile(dir, checkpoint.threadId),
-    JSON.stringify(checkpoint),
-    'utf8',
-  );
+export function writeTurnCheckpoint(checkpoint: InterruptedTurnCheckpoint): Promise<void> {
+  return enqueueCheckpointTask(checkpoint.threadId, async () => {
+    const dir = resolveTurnCheckpointDir();
+    await fs.mkdir(dir, { recursive: true });
+    const target = checkpointFile(dir, checkpoint.threadId);
+    const temp = `${target}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(checkpoint), 'utf8');
+    await fs.rename(temp, target);
+  });
 }
 
-/** 清理轮检查点 */
-export async function clearTurnCheckpoint(threadId: string): Promise<void> {
-  const dir = resolveTurnCheckpointDir();
-  await fs.rm(checkpointFile(dir, threadId), { force: true }).catch(() => undefined);
+/** 清理轮检查点（排在本线程既有写任务之后，防迟到写入复活已清理检查点） */
+export function clearTurnCheckpoint(threadId: string): Promise<void> {
+  return enqueueCheckpointTask(threadId, async () => {
+    const dir = resolveTurnCheckpointDir();
+    await fs.rm(checkpointFile(dir, threadId), { force: true }).catch(() => undefined);
+  });
 }
 
 /**
