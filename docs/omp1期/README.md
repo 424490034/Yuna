@@ -356,3 +356,22 @@
 
 > 第九期从 6f3c 源码基线开始，但生产 worker 仍固定 18.20.2；npm `19.1.0`（tag `c61a4881a5`）既有 `native-host-manifest` 路径缺陷，也不包含 6f3c 的浏览器/电脑修复，未完成重发或源码构建前不升级。当前状态为探索与登记，不表示已实现。
 
+## 11. 第十期（OMP `0ba99d7b35` 同步）
+
+| 文档 | 说明 |
+|---|---|
+| [60-第十期OMP同步清单](./60-第十期OMP同步清单.md) | 以上游 `6f3c2844b5` → `0ba99d7b35`（19.1.0 → 19.2.1，828 提交）为基线，登记 worker 升级路径 A 复评（npm 19.2.1 已发布）、OAuth refresh/step-up 回灌、RPC 协议增量（detachTools/queue_update/movedCwd）、P9-13 基线更新（commitReconciled 原生化）、P9-11/P9-12 上游现成实现回灌、28 个 perf 提交高价值模式回灌；并含 §3.1 第十一轮十八路一致性核查新增 P0/P1 项（P10-17~27）与 §3.2 P2 登记 |
+| [omp-phase10-ten-track-exploration.md](./evidence/omp-phase10-ten-track-exploration.md) | 第十期十路并行探索证据：TUI 重建与 UI 架构、工具面与执行引擎、AI/Provider/Auth、会话与 Agent 运行时、性能专项、安全与凭据、MCP 与扩展生态、Web reader/电脑控制/voice、VCS/OVNFS/archive、新子系统盘点与升级路径 |
+| [omp-phase10-second-ten-track-deep-dive.md](./evidence/omp-phase10-second-ten-track-deep-dive.md) | 第二轮十路深挖（执行级细化）：RPC wire 全量比对、LSP/daemon 逐项回归、OAuth 实现级规格、性能落点定位、P9-13 实操分级、MCP 四组补丁落点、breaking 导出迁移扫描、reader/fetch 与新 provider 接入面 |
+| [omp-phase10-third-ten-track-subsystems.md](./evidence/omp-phase10-third-ten-track-subsystems.md) | 第三轮：上游剩余功能子系统盘点（eval/task、命令交互、archive/导出、记忆目标、自动化、二进制分析、流与压缩、远程协作、配置提示、工具渲染细节） |
+| [omp-phase10-fourth-ten-track-upgrade-readiness.md](./evidence/omp-phase10-fourth-ten-track-upgrade-readiness.md) | 第四轮：升级执行准备（staging 手册、npm 包实测、RPC 握手、回滚灰度、消费 API 矩阵、relay 迁移、Bun 版本链、jest 回归、版本上报、CHANGELOG 盲区） |
+| [omp-phase10-fifth-ten-track-test-references.md](./evidence/omp-phase10-fifth-ten-track-test-references.md) | 第五轮：上游测试与夹具参照（MCP host、RPC/session、tools、auth/catalog、agent 循环、session/vcs、LSP/daemon、web/browser/computer） |
+| [omp-phase10-sixth-ten-track-alignment.md](./evidence/omp-phase10-sixth-ten-track-alignment.md) | 第六轮：provider/catalog 全量、错误分类对照、行为风险清单、snapcompact 核查、设置面、thinking/路由、xd:// 适配设计、relay E2E、LSP 设置核对、性能基线方案 |
+| [omp-phase10-seventh-ten-track-tool-kernels.md](./evidence/omp-phase10-seventh-ten-track-tool-kernels.md) | 第七轮：工具内核深挖（bash、edit、read/grep/glob、图像媒体、压缩链、wait/async、审批权限、提示词体系、skills 增补） |
+| [omp-phase10-eighth-ten-track-upgrade-acceptance.md](./evidence/omp-phase10-eighth-ten-track-upgrade-acceptance.md) | 第八轮：升级验收与发布体系（冒烟 13 步、e2e 盘点、回滚演练、灰度策略、试前清单、回归总清单 6 层、应急预案、P0 依赖修正 W1→W2→W3、版本面同步、PR 拆分 5 个） |
+| [omp-phase10-ninth-ten-track-implementation-designs.md](./evidence/omp-phase10-ninth-ten-track-implementation-designs.md) | 第九轮：本仓落点实施设计（details 透传、job 事件推送、ChatMarkdown 块缓存、wait 互斥、压缩兜底、P9-04/05/01/13 四大 P0 实施、OAuth 两 PR 组织） |
+| [omp-phase10-tenth-ten-track-delivery.md](./evidence/omp-phase10-tenth-ten-track-delivery.md) | 第十轮：交付组织定稿（联合任务分解总表 W0-W3、61 号骨架、决策收敛 10 项、风险登记簿 15 条、技术债 17 条） |
+| [omp-phase10-eleventh-eighteen-track-consistency-audit.md](./evidence/omp-phase10-eleventh-eighteen-track-consistency-audit.md) | 第十一轮十八路：上下文裁剪与材料注入逻辑一致性核查（T1-T10 裁剪维度：压缩链/工具截断/系统提示/子代理预算/tokenizer/落盘/渲染/错误诊断/eval任务/网关请求；M1-M8 材料维度：工具注册/技能/MCP/规则/图像/子代理命令/记忆goals/安全脱敏） |
+
+> 第十期结论（十轮共 100 路只读调研收口）：npm `19.2.1` 已发布，worker 升级路径 A（npm 直装）恢复且成为首选，升级必改仅 3 处 + bun 1.4.5 一处环境阻断；第九期 P0 五项全部完成实施设计并修正波次（W1 升级先行→W2 并行四路→W3 根修）；性能回灌三大项全部有落点+设计+基线方案；交付体系（任务分解/验收 6 层/回滚/风险 15 条/债务 17 条）齐备。当前状态为探索与登记，不表示已实现。
+
