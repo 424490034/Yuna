@@ -1286,6 +1286,7 @@ import {
 } from './extractSkillsCore';
 import { resolveAutolearnSettings } from '../autolearn/autolearnCore';
 import { runAutolearnAfterStop } from '../autolearn/autolearnService';
+import { createManageSkillToolEntry } from './manageSkillTool';
 import {
   buildRuleCreatorPrompt,
   buildSkillCreatorPrompt,
@@ -8036,6 +8037,21 @@ export async function buildIdeToolSet(
         })),
         execute: async (input) => goalEntry.execute(input),
       });
+    }
+    // info manage_skill 受管技能管理工具（create/update/delete）：
+    // info autolearn 关闭不注册；写入走受管原语，成功后触发技能清单重发现
+    const manageSkillEntry = createManageSkillToolEntry({
+      workspaceRoot,
+      autolearnEnabled: resolveAutolearnSettings(readAgentSettingsSnapshot().autolearn).enabled,
+    });
+    if (manageSkillEntry) {
+      set[manageSkillEntry.name] = declareToolTiers(aiTool({
+        ...toolDefs.get(manageSkillEntry.name, () => ({
+          description: manageSkillEntry.description,
+          inputSchema: manageSkillEntry.inputSchema,
+        })),
+        execute: async (input) => manageSkillEntry.execute(input),
+      }), { loadMode: 'essential', approvalTier: () => 'write' });
     }
     // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
