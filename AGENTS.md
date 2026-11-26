@@ -136,6 +136,7 @@ src/
 - Never 在列表渲染中省略 key
 - Never 硬编码敏感信息
 - Never 在 renderer 源码或用户界面中出现 OMP / Oh My Pi 等内部引擎标识；统一使用业务名称，由 `pnpm run rules:check` 强制拦截
+- Never 使用 `localhost` 域名访问本机服务：一律写 `127.0.0.1`（含 axios 基址、socket.io、SSE、媒体/文件 URL）。部分环境（DoH + IPv6 优先解析）下 `localhost` 主机名解析会挂起，导致全部 HTTP RPC 空等超时；由 `pnpm run rules:check`（`scripts/check-localhost-banned.mjs`）强制拦截，第三方约定地址须在脚本豁免名单登记理由
 - Never 修改 lock 文件
 - Never force-push（严禁 `--force` / `-f` / `--force-with-lease`；远端历史只进不改，落后时 fetch + merge 后重推）
 
