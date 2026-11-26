@@ -328,10 +328,15 @@ function probeBashExecutable(bashPath: string): boolean {
 
 /** 未缓存探测实现 */
 function detectWindowsPosixShellUncached(): string | null {
+  // info 动态探测：注册表 InstallPath（HKLM 64/32 位 + HKCU）与 where git 反推根目录，
+  // info 覆盖任意盘符安装（如 D:\git\Git），与终端 Profile 探测保持同一设计
+  const gitRoots = listGitInstallRootsFromWindows();
   // info Git for Windows 常见安装路径（bin/bash.exe 可直接 spawn）
   // info System32 下的 bash.exe 是 WSL launcher（进入 Linux 子系统执行，环境静默错位），显式剔除
   const candidates = [
     process.env.YUNA_BASH_PATH,
+    ...gitRoots.map((root) => nodePath.join(root, 'bin', 'bash.exe')),
+    ...gitRoots.map((root) => nodePath.join(root, 'usr', 'bin', 'bash.exe')),
     'C:\\Program Files\\Git\\bin\\bash.exe',
     'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
     'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
@@ -368,4 +373,122 @@ function detectWindowsPosixShellUncached(): string | null {
     }
   }
   return null;
+}
+
+/** 注册表 InstallPath 查询结果行（REG_SZ 等）解析 */
+const REG_VALUE_LINE_PATTERN = /^(.*?)\s+REG_\w+\s+(.*)$/;
+
+/**
+ * 通过 reg.exe 查询注册表值
+ * @param hive 注册表蜂巢（HKLM/HKCU）
+ * @param subKey 子键路径
+ * @param valueName 值名
+ * @returns 值内容；查询失败返回 null
+ */
+function readWindowsRegistryValue(hive: 'HKLM' | 'HKCU', subKey: string, valueName: string): string | null {
+  try {
+    const result = spawnSync('reg.exe', ['query', `${hive}\\${subKey}`, '/v', valueName], {
+      windowsHide: true,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (result.status !== 0 || typeof result.stdout !== 'string') {
+      return null;
+    }
+    for (const line of result.stdout.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.includes('REG_')) {
+        continue;
+      }
+      const match = trimmed.match(REG_VALUE_LINE_PATTERN);
+      if (match?.[2]) {
+        return match[2].trim() || null;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 通过 where.exe 定位 git.exe，反推 Git 安装根目录
+ * @returns git.exe 绝对路径；未找到返回 null
+ */
+function findGitExeOnPath(): string | null {
+  try {
+    const result = spawnSync('where.exe', ['git.exe'], {
+      windowsHide: true,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (result.status !== 0 || typeof result.stdout !== 'string') {
+      return null;
+    }
+    const first = result.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    return first || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 从 git.exe 绝对路径反推 Git 安装根目录：
+ * `<root>\cmd\git.exe` → root；`<root>\bin\git.exe` → root；
+ * `<root>\usr\bin\git.exe` / `<root>\mingw64\bin\git.exe` → root；
+ * 其他形态回退父目录的父目录
+ */
+export function gitInstallRootFromExePath(gitExePath: string): string {
+  const parent = nodePath.dirname(nodePath.resolve(gitExePath));
+  const parentName = nodePath.basename(parent).toLowerCase();
+  if (parentName === 'cmd') {
+    return nodePath.dirname(parent);
+  }
+  if (parentName === 'bin') {
+    const grandparent = nodePath.dirname(parent);
+    const grandparentName = nodePath.basename(grandparent).toLowerCase();
+    if (grandparentName === 'usr' || grandparentName === 'mingw64' || grandparentName === 'mingw32') {
+      return nodePath.dirname(grandparent);
+    }
+    return grandparent;
+  }
+  return nodePath.dirname(parent);
+}
+
+/**
+ * 汇总 Git for Windows 候选安装根目录（去重）：
+ * 注册表 InstallPath（HKLM 原生 + WOW6432Node 32 位镜像 + HKCU）优先，
+ * where git 反推根目录次之——不依赖 PATH 中的 bash.exe、不写死盘符
+ * @returns 根目录绝对路径列表；探测失败返回空数组
+ */
+export function listGitInstallRootsFromWindows(): string[] {
+  if (process.platform !== 'win32') {
+    return [];
+  }
+  const roots: string[] = [];
+  const seen = new Set<string>();
+  const push = (root: string | null): void => {
+    if (!root) {
+      return;
+    }
+    const resolved = nodePath.resolve(root);
+    if (seen.has(resolved.toLowerCase())) {
+      return;
+    }
+    seen.add(resolved.toLowerCase());
+    roots.push(resolved);
+  };
+  // info 注册表：HKLM 原生视图 + WOW6432Node（32 位安装落在镜像键）+ HKCU（per-user 安装）
+  push(readWindowsRegistryValue('HKLM', 'SOFTWARE\\GitForWindows', 'InstallPath'));
+  push(readWindowsRegistryValue('HKLM', 'SOFTWARE\\WOW6432Node\\GitForWindows', 'InstallPath'));
+  push(readWindowsRegistryValue('HKCU', 'Software\\GitForWindows', 'InstallPath'));
+  // info where git 反推：覆盖便携版/未写注册表的安装
+  const gitExe = findGitExeOnPath();
+  if (gitExe) {
+    push(gitInstallRootFromExePath(gitExe));
+  }
+  return roots;
 }
