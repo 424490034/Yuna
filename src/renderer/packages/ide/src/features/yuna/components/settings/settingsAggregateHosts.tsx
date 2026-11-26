@@ -140,6 +140,8 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 				onRefreshInheritedStatuses={mcp.onRefreshInheritedMcpStatuses}
 				onRefreshInheritedServers={mcp.onRefreshInheritedMcpServers}
 				shell={mcp.shell}
+				mcpStartupTimeoutMs={mcp.mcpStartupTimeoutMs}
+				onChangeMcpStartupTimeoutMs={mcp.onChangeMcpStartupTimeoutMs}
 			/>
 		),
 		[
@@ -157,6 +159,8 @@ export const EcosystemPanelHost = memo(function EcosystemPanelHost(props: Ecosys
 			mcp.onRefreshInheritedMcpStatuses,
 			mcp.onRefreshInheritedMcpServers,
 			mcp.shell,
+			mcp.mcpStartupTimeoutMs,
+			mcp.onChangeMcpStartupTimeoutMs,
 		],
 	);
 

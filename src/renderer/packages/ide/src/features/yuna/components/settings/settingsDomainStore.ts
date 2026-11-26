@@ -304,6 +304,8 @@ export function createSettingsDomainStore(initial: P): SettingsDomainStore {
 				onToggleInheritedMcpServer: p.onToggleInheritedMcpServer,
 				onRefreshInheritedMcpStatuses: p.onRefreshInheritedMcpStatuses,
 				onRefreshInheritedMcpServers,
+				mcpStartupTimeoutMs: p.mcpStartupTimeoutMs,
+				onChangeMcpStartupTimeoutMs: p.onChangeMcpStartupTimeoutMs,
 			}),
 			[
 				p.shell,
@@ -320,6 +322,8 @@ export function createSettingsDomainStore(initial: P): SettingsDomainStore {
 				p.onToggleInheritedMcpServer,
 				p.onRefreshInheritedMcpStatuses,
 				onRefreshInheritedMcpServers,
+				p.mcpStartupTimeoutMs,
+				p.onChangeMcpStartupTimeoutMs,
 			],
 		);
 		// 工具域：编码 CLI / 语言服务器 / 调试适配器

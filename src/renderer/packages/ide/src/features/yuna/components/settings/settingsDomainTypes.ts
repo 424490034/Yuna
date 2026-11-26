@@ -102,6 +102,10 @@ export interface McpSettingsDomain {
 	onToggleInheritedMcpServer: P['onToggleInheritedMcpServer'];
 	onRefreshInheritedMcpStatuses: P['onRefreshInheritedMcpStatuses'];
 	onRefreshInheritedMcpServers: P['onRefreshInheritedMcpServers'];
+	/** MCP 启动窗口毫秒数（undefined = 未配置走后端默认） */
+	mcpStartupTimeoutMs: P['mcpStartupTimeoutMs'];
+	/** MCP 启动窗口变更 */
+	onChangeMcpStartupTimeoutMs: P['onChangeMcpStartupTimeoutMs'];
 }
 
 /** 工具域（编码 CLI/语言服务器/调试适配器） */

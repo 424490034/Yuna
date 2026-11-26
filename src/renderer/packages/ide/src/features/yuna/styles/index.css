@@ -30331,6 +30331,12 @@ select.ref-settings-native-select:focus {
   color: var(--void-fg-2);
 }
 
+/* MCP 启动窗口设置卡：下拉行缩进与卡片内边距协调 */
+.ref-settings-mcp-startup-card .ref-settings-mcp-startup-row {
+  margin-top: 12px;
+  max-width: 260px;
+}
+
 .ref-settings-mcp-toolbar {
   display: flex;
   align-items: center;

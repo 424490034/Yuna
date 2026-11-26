@@ -286,10 +286,11 @@ export type LoadedSettingsSnapshot = {
 	team?: TeamSettings;
 	/** 辅助角色模型（标题/记忆/摘要；空 = 继承会话模型） */
 	roleModels?: RoleModelSettings;
-	/** IDE 专属 MCP（洋葱圈外圈）：ideServers 仅存 IDE 专属项；overrides 为继承 server 的 IDE 级启停覆盖 */
+	/** IDE 专属 MCP（洋葱圈外圈）：ideServers 仅存 IDE 专属项；overrides 为继承 server 的 IDE 级启停覆盖；startupTimeoutMs 为启动窗口毫秒数 */
 	mcp?: {
 		ideServers?: McpServerConfig[];
 		overrides?: Record<string, boolean>;
+		startupTimeoutMs?: unknown;
 	};
 	bots?: {
 		integrations?: BotIntegrationConfig[];
@@ -356,6 +357,8 @@ export function useSettings(
 	const [ideMcpStatuses, setIdeMcpStatuses] = useState<McpServerStatus[]>([]);
 	// info 继承 server 的 IDE 级启停覆盖（洋葱圈覆盖层，key 为 server id）
 	const [mcpOverrides, setMcpOverrides] = useState<Record<string, boolean>>({});
+	// info MCP 启动窗口毫秒数（undefined = 未配置，后端走默认 250ms；0 = 等待全部连接落定）
+	const [mcpStartupTimeoutMs, setMcpStartupTimeoutMs] = useState<number | undefined>(undefined);
 	// info 继承自宿主平台的 Skills（洋葱圈内圈只读引用）
 	const [globalSkills, setGlobalSkills] = useState<AgentSkill[]>([]);
 	const [globalSkillsRefreshTicker, setGlobalSkillsRefreshTicker] = useState(0);
@@ -889,6 +892,21 @@ export function useSettings(
 		});
 	}, [persistDomainDebounced, mcpOverrides, ideMcpServers]);
 
+	// info MCP 启动窗口变更：mcp 域即时落盘；恢复默认传 -1（宿主归一化时删除该键，undefined 会在 IPC 序列化中被丢弃导致旧值残留）
+	const onChangeMcpStartupTimeoutMs = useCallback(
+		(value: number | undefined) => {
+			setMcpStartupTimeoutMs(value);
+			persistDomainDebounced('mcp', {
+				mcp: {
+					ideServers: ideMcpServers,
+					overrides: mcpOverrides,
+					startupTimeoutMs: value === undefined ? -1 : value,
+				},
+			});
+		},
+		[persistDomainDebounced, ideMcpServers, mcpOverrides],
+	);
+
 	const refreshWorkspaceDiskSkills = useCallback(() => {
 		setDiskSkillsRefreshTicker((ticker) => ticker + 1);
 	}, []);
@@ -1027,6 +1045,13 @@ export function useSettings(
 		// info 洋葱圈：读取 IDE 专属 MCP 域（ideServers + overrides；旧版 mcp.servers 数据不读取，避免误读为 IDE 专属）
 		setIdeMcpServers(Array.isArray(st?.mcp?.ideServers) ? st.mcp.ideServers : []);
 		setMcpOverrides(st?.mcp?.overrides && typeof st.mcp.overrides === 'object' ? st.mcp.overrides : {});
+		// info MCP 启动窗口回填（非法/缺失回落 undefined=后端默认 250ms）
+		const rawStartupTimeout = (st?.mcp as Record<string, unknown> | undefined)?.startupTimeoutMs;
+		setMcpStartupTimeoutMs(
+			typeof rawStartupTimeout === 'number' && Number.isFinite(rawStartupTimeout) && rawStartupTimeout >= 0
+				? rawStartupTimeout
+				: undefined,
+		);
 	}, []);
 
 	useEffect(() => {
@@ -1260,6 +1285,7 @@ export function useSettings(
 		ideMcpServers, setIdeMcpServers,
 		ideMcpStatuses, setIdeMcpStatuses,
 		mcpOverrides, setMcpOverrides,
+		mcpStartupTimeoutMs, onChangeMcpStartupTimeoutMs,
 		globalSkills, setGlobalSkills,
 		refreshGlobalSkills,
 		teamSettings, setTeamSettings,

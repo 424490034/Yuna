@@ -209,6 +209,10 @@ export type SettingsPageProps = {
   onStartMcpServer: (id: string) => void;
   onStopMcpServer: (id: string) => void;
   onRestartMcpServer: (id: string) => void;
+  /** MCP 启动窗口毫秒数（undefined = 未配置，走后端默认 250ms） */
+  mcpStartupTimeoutMs?: number;
+  /** MCP 启动窗口变更（undefined 入参表示恢复默认） */
+  onChangeMcpStartupTimeoutMs?: (value: number | undefined) => void;
   /** 继承自宿主平台的 server（洋葱圈内圈只读引用 + IDE 级启停） */
   inheritedMcpServers: McpServerConfig[];
   inheritedMcpStatuses: McpServerStatus[];

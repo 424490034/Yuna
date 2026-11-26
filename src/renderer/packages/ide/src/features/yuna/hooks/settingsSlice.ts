@@ -63,6 +63,8 @@ export function buildSettingsSlice(source: SettingsSliceSource): AppShellSetting
 		setIdeMcpStatuses: source.setIdeMcpStatuses,
 		mcpOverrides: source.mcpOverrides,
 		setMcpOverrides: source.setMcpOverrides,
+		mcpStartupTimeoutMs: source.mcpStartupTimeoutMs,
+		onChangeMcpStartupTimeoutMs: source.onChangeMcpStartupTimeoutMs,
 		globalSkills: source.globalSkills,
 		refreshGlobalSkills: source.refreshGlobalSkills,
 		settingsPageOpen: source.settingsPageOpen,

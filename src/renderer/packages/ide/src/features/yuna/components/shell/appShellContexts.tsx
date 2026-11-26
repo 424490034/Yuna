@@ -144,6 +144,8 @@ export type AppShellSettingsValue = Pick<
 	| 'setIdeMcpStatuses'
 	| 'mcpOverrides'
 	| 'setMcpOverrides'
+	| 'mcpStartupTimeoutMs'
+	| 'onChangeMcpStartupTimeoutMs'
 	| 'globalSkills'
 	| 'refreshGlobalSkills'
 	| 'settingsPageOpen'

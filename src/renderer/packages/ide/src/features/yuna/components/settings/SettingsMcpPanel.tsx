@@ -791,6 +791,10 @@ export type SettingsMcpPanelProps = {
 	onRefreshInheritedStatuses: () => void;
 	/** MCP 市场安装完成后刷新继承 server 列表（重拉宿主 mcp:getServers 镜像） */
 	onRefreshInheritedServers?: () => void | Promise<void>;
+	/** MCP 启动窗口毫秒数（undefined = 未配置，走后端默认 250ms） */
+	mcpStartupTimeoutMs?: number;
+	/** MCP 启动窗口变更（undefined 入参表示恢复默认） */
+	onChangeMcpStartupTimeoutMs?: (value: number | undefined) => void;
 };
 
 export function SettingsMcpPanel({
@@ -808,6 +812,8 @@ export function SettingsMcpPanel({
 	onToggleInheritedServer,
 	onRefreshInheritedStatuses,
 	onRefreshInheritedServers,
+	mcpStartupTimeoutMs,
+	onChangeMcpStartupTimeoutMs,
 }: SettingsMcpPanelProps) {
 	const { t } = useI18n();
 	
@@ -1103,7 +1109,31 @@ export function SettingsMcpPanel({
 	return (
 		<div className="ref-settings-panel ref-settings-panel--mcp">
 			<p className="ref-settings-mcp-lead">{t('mcp.lead')}</p>
-			
+
+			{/* MCP 启动窗口设置卡：首轮工具发现的等待窗口；慢 server 调大后可在同轮可用 */}
+			<div className="ref-settings-agent-card ref-settings-mcp-startup-card">
+				<div className="ref-settings-agent-card-head">
+					<h3 className="ref-settings-agent-card-title">{t('mcp.startupTimeout.title')}</h3>
+				</div>
+				<p className="ref-settings-agent-card-desc">{t('mcp.startupTimeout.desc')}</p>
+				<div className="ref-settings-mcp-startup-row">
+					<VoidSelect
+						value={mcpStartupTimeoutMs === undefined ? 'default' : String(mcpStartupTimeoutMs)}
+						onChange={(next) => onChangeMcpStartupTimeoutMs?.(next === 'default' ? undefined : Number(next))}
+						options={[
+							{ value: 'default', label: t('mcp.startupTimeout.optionDefault') },
+							{ value: '250', label: t('mcp.startupTimeout.option250') },
+							{ value: '1000', label: t('mcp.startupTimeout.option1000') },
+							{ value: '2000', label: t('mcp.startupTimeout.option2000') },
+							{ value: '5000', label: t('mcp.startupTimeout.option5000') },
+							{ value: '10000', label: t('mcp.startupTimeout.option10000') },
+							{ value: '0', label: t('mcp.startupTimeout.optionWaitAll') },
+						]}
+						ariaLabel={t('mcp.startupTimeout.title')}
+					/>
+				</div>
+			</div>
+
 			<div className="ref-settings-mcp-toolbar">
 				<button type="button" className="ref-settings-mcp-add" onClick={startNew}>
 					<IconPlus />
@@ -1302,3 +1332,5 @@ export function SettingsMcpPanel({
 		</div>
 	);
 }
+
+// watch trigger probe
