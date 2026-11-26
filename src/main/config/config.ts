@@ -10,8 +10,16 @@ export const appPath =
     ? electronApp.getAppPath()
     : (process as unknown as NodeJS.Process).cwd?.() || process.cwd();
 
-export const isDevelopment =
-  electronApp && typeof electronApp.isPackaged === 'boolean'
+// info 调试会话强制开发判定（YUNA_DEBUG_FORCE_DEV=1，由 start:debug* 脚本注入）：
+// info Electron 42 在本机 pnpm 布局下 dev 运行时 app.isPackaged 误报 true
+// info （纯净最小 app 可复现，defaultApp=true 与 isPackaged=true 并存的上游回归），
+// info 致使调试会话走生产分支加载构建产物、源码改动不生效；显式环境变量优先矫正
+const isDebugForceDev =
+  (process as unknown as NodeJS.Process).env.YUNA_DEBUG_FORCE_DEV === '1';
+
+export const isDevelopment = isDebugForceDev
+  ? true
+  : electronApp && typeof electronApp.isPackaged === 'boolean'
     ? !electronApp.isPackaged
     : (process as unknown as NodeJS.Process).env.NODE_ENV !== 'production';
 
