@@ -20006,8 +20006,6 @@ export function onIdeThreadEnded(threadId: string): void {
   WorkPoolRegistry.global().releaseOwner(threadId);
   setOutReplyInjector(threadId, undefined);
   sessionTopToolNames.delete(threadId);
-  // info 会话内技能正文注入去重状态随线程删除回收（W4；防进程级注册表累积）
-  forgetThreadSkillBodyInjections(threadId);
   // info 压缩残余记录与死路告警去重随线程删除回收（防进程级注册表累积）
   forgetThreadCompactionProgress(threadId);
   // info 回收无工作区会话的内存产物（编号与条目一并失效）
@@ -20015,6 +20013,8 @@ export function onIdeThreadEnded(threadId: string): void {
   onThreadEnded(threadId);
   // info 主轮/子代理/advisor 全部作用域：读计数、已读登记、读缓存、快照、冲突登记
   disposeToolConversationThread(threadId);
+  // info 会话内技能正文注入去重状态随线程删除回收（W4；防进程级注册表累积）
+  forgetThreadSkillBodyInjections(threadId);
 }
 
 // info 只读工具集合：跳过参数增量发射（采用节流策略，防 IPC 风暴；与团队专家只读子集一致）
