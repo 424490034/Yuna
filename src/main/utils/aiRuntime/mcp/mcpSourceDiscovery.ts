@@ -28,14 +28,18 @@ import {
 import {
   parseWorkspaceMcpConfig,
   normalizeMcpServerName,
+  USER_MCP_CONFIG_PATHS,
   WORKSPACE_MCP_CONFIG_PATHS,
 } from './workspaceDiscoveryCore';
 import type { DiscoveredMcpServer } from './workspaceDiscoveryCore';
 
+/** 发现来源级别：工作区（项目）或用户级 */
+export type McpSourceScope = 'workspace' | 'user';
+
 /** 发现制来源条目（发现条目 + 信任状态 + 源启用声明） */
 export type DiscoveredSourceServer = DiscoveredMcpServer & {
-  /** 发现来源标记（发现制条目恒为 workspace 形态源） */
-  source: 'workspace';
+  /** 发现来源级别 */
+  source: McpSourceScope;
   /** 源配置声明的启用态（undefined = 未声明视为启用；false 且不在 forcedEnabled 即抑制） */
   enabled?: boolean;
 };
@@ -179,12 +183,53 @@ export async function scanWorkspaceSourceEntries(root: string): Promise<Discover
   return out;
 }
 
+/**
+ * 扫描用户级 MCP 配置（Claude .claude.json / OpenCode opencode.json[c] / Codex config.toml）。
+ * @param homeDir 用户主目录
+ * @returns 用户级发现条目
+ */
+export async function scanUserSourceEntries(homeDir: string): Promise<DiscoveredSourceServer[]> {
+  const out: DiscoveredSourceServer[] = [];
+  for (const relPath of USER_MCP_CONFIG_PATHS) {
+    const raw = await readConfigFile(homeDir, relPath);
+    if (raw === null) {
+      continue;
+    }
+    for (const entry of parseWorkspaceMcpConfig({ raw, configPath: relPath })) {
+      out.push({ ...entry, source: 'user' });
+    }
+  }
+  return out;
+}
+
 /** 非数组名单降级空集 */
 function toStringList(value: unknown): readonly string[] {
   if (!Array.isArray(value)) {
     return [];
   }
   return value.filter((item): item is string => typeof item === 'string');
+}
+
+/**
+ * 共享启用判定：disabledServers 最高；enabled:false 除非在 forcedEnabled 中；
+ * 其余视为启用。禁用压过启用。
+ * @param entry 发现条目（名称 + 源声明启用态）
+ * @param lists 用户级名单
+ */
+export function isMcpServerEnabled(
+  entry: Pick<DiscoveredSourceServer, 'name' | 'enabled'>,
+  lists: SourceNameLists,
+): boolean {
+  const disabled = new Set(
+    toStringList(lists.disabledServers).map((name) => normalizeMcpServerName(name.trim())),
+  );
+  const forced = new Set(
+    toStringList(lists.forcedEnabled).map((name) => normalizeMcpServerName(name.trim())),
+  );
+  const key = normalizeMcpServerName(entry.name);
+  if (disabled.has(key)) return false;
+  if (entry.enabled === false && !forced.has(key)) return false;
+  return true;
 }
 
 /**
@@ -199,33 +244,14 @@ export function resolveSourceNameLists(
   entries: readonly DiscoveredSourceServer[],
   lists: SourceNameLists,
 ): SourceNameListResult {
-  // info 名单裁剪空白；形态损坏（非数组）经入参面降级空数组
-  const disabled = new Set(
-    toStringList(lists.disabledServers)
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0)
-      .map(normalizeMcpServerName),
-  );
-  const forced = new Set(
-    toStringList(lists.forcedEnabled)
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0)
-      .map(normalizeMcpServerName),
-  );
   const suppressed = new Set<string>();
   const eligible: DiscoveredSourceServer[] = [];
   for (const entry of entries) {
-    const key = normalizeMcpServerName(entry.name);
-    if (disabled.has(key)) {
-      suppressed.add(key);
-      continue;
+    if (isMcpServerEnabled(entry, lists)) {
+      eligible.push(entry);
+    } else {
+      suppressed.add(normalizeMcpServerName(entry.name));
     }
-    // info 源声明禁用 + 不在 allowlist → 抑制（allowlist 覆盖非可写源配置的 enabled:false）
-    if (entry.enabled === false && !forced.has(key)) {
-      suppressed.add(key);
-      continue;
-    }
-    eligible.push(entry);
   }
   return { suppressed, eligible };
 }
@@ -307,22 +333,34 @@ export async function aggregateDiscoveredSources(
   const includeProjectConfig = params.includeProjectConfig !== false;
   const scopedEligible = includeProjectConfig ? eligible : [];
 
-  // info capability 三态聚合：已保存配置 provider 最高优先级 + 工作区来源按文件优先级插序
-  const byConfigPath = new Map<string, DiscoveredSourceServer[]>();
+  // info capability 三态聚合：已保存配置 provider 最高优先级 + 工作区/用户级来源按优先级插序
+  const byProvider = new Map<string, DiscoveredSourceServer[]>();
   for (const entry of scopedEligible) {
-    const list = byConfigPath.get(entry.configPath) ?? [];
+    const id = `${entry.source}:${entry.configPath}`;
+    const list = byProvider.get(id) ?? [];
     list.push(entry);
-    byConfigPath.set(entry.configPath, list);
+    byProvider.set(id, list);
   }
   const workspaceProviders: Array<CapabilityProviderInput<DiscoveredSourceServer>> = [
     ...WORKSPACE_MCP_CONFIG_PATHS,
   ]
-    .filter((relPath) => byConfigPath.has(relPath))
-    .map((relPath, index) => ({
-      id: relPath,
+    .map((relPath, index) => ({ relPath, index, id: `workspace:${relPath}` }))
+    .filter(({ id }) => byProvider.has(id))
+    .map(({ relPath, index, id }) => ({
+      id,
       displayName: relPath,
       priority: 90 - index,
-      items: byConfigPath.get(relPath) ?? [],
+      items: byProvider.get(id) ?? [],
+    }));
+  // info 用户级来源优先级低于项目源但高于内置兜底
+  const userProviders: Array<CapabilityProviderInput<DiscoveredSourceServer>> = [...USER_MCP_CONFIG_PATHS]
+    .map((relPath, index) => ({ relPath, index, id: `user:${relPath}` }))
+    .filter(({ id }) => byProvider.has(id))
+    .map(({ relPath, index, id }) => ({
+      id,
+      displayName: `~/${relPath}`,
+      priority: 60 - index,
+      items: byProvider.get(id) ?? [],
     }));
   const storedItems = (params.storedServers ?? []).map(
     (server): DiscoveredSourceServer => ({
@@ -345,7 +383,7 @@ export async function aggregateDiscoveredSources(
     priority: 100,
     items: storedItems,
   };
-  const providers = insertProviderByPriority(workspaceProviders, storedProvider);
+  const providers = insertProviderByPriority([...workspaceProviders, ...userProviders], storedProvider);
   const aggregation = aggregateCapabilityItems<DiscoveredSourceServer>({
     providers,
     keyOf: (item) => normalizeMcpServerName(item.name) || undefined,
