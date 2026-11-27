@@ -7,8 +7,10 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { errorMessage } from '../errorMessageCore';
 import {
 	addLease as addLeaseCore,
+	dropConnectionLeases as dropConnectionLeasesCore,
 	dropLease as dropLeaseCore,
 	dropLeasesOf as dropLeasesOfCore,
 	enforceCap as enforceCapCore,
@@ -31,6 +33,7 @@ import type {
 } from './protocol';
 import {
 	copyUnitSnapshot,
+	DAEMON_RESUME_LEASE_GRACE_MS,
 	identityKey,
 	isSettledState,
 	isTerminalState,
@@ -127,8 +130,8 @@ export class UnitTable implements LifecycleHost {
 			}
 		}
 		if (this.#resumed) {
-			this.#holdIdleUntil = Date.now() + 15_000;
-			const timer = setTimeout(() => this.#onLivenessChange(), 15_050);
+			this.#holdIdleUntil = Date.now() + DAEMON_RESUME_LEASE_GRACE_MS;
+			const timer = setTimeout(() => this.#onLivenessChange(), DAEMON_RESUME_LEASE_GRACE_MS + 50);
 			timer.unref?.();
 		}
 		await restoreUnits(this, this.#resumed);
@@ -201,6 +204,11 @@ export class UnitTable implements LifecycleHost {
 		entry.lastUsed = Date.now();
 		let lease: string | undefined;
 		if (request.lease !== false) lease = this.addLease(entry, connection);
+		// 连接在等待创建期间已断开：disconnected 早于本租约执行，按断连回收，避免单位被永久占用。
+		if (lease !== undefined && connection.closed) {
+			this.#dropConnectionLeases(connection.client.connectionId);
+			lease = undefined;
+		}
 		if (request.awaitReady !== false) {
 			// 进程未声明就绪条件时，拉起即完成；模块则以 ready 承诺为准。
 			const waitForReady = request.proc ? request.proc.ready !== undefined : true;
@@ -483,10 +491,7 @@ export class UnitTable implements LifecycleHost {
 			if (record.connection === connection) this.subscriptions.delete(owner);
 		}
 		const connectionId = connection.client.connectionId;
-		const leases = this.connectionLeases.get(connectionId);
-		if (leases) {
-			for (const leaseId of [...leases]) this.dropLease(leaseId);
-		}
+		this.#dropConnectionLeases(connectionId);
 		for (const module of this.modules.values()) {
 			try {
 				module.disconnected?.(connection.client);
@@ -568,6 +573,11 @@ export class UnitTable implements LifecycleHost {
 	/** 丢弃单位全部租约 */
 	dropLeasesOf(entry: UnitEntry): void {
 		dropLeasesOfCore(this, entry);
+	}
+
+	/** 回收断连客户端的租约（带重连宽限） */
+	#dropConnectionLeases(connectionId: string): void {
+		dropConnectionLeasesCore(this, connectionId);
 	}
 
 	/** 成员查找（模块上下文使用） */
@@ -775,9 +785,4 @@ function grepText(text: string, keyword: string): string {
 		.split('\n')
 		.filter((line) => line.includes(keyword))
 		.join('\n');
-}
-
-/** 提取错误消息 */
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
