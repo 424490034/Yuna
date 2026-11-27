@@ -83,7 +83,7 @@ export const OrbPet: React.FC<OrbPetProps> = ({
 
   /** 可交互矩形上报（穿透守卫数据源） */
   usePetHitArea({
-    petRect: { x: layout.x, y: layout.y, size: ORB_SIZE },
+    getPetRect: useCallback(() => ({ x: layout.x, y: layout.y, size: ORB_SIZE }), [layout]),
     peekSide: null,
     boardOpen,
     tasksOpen,

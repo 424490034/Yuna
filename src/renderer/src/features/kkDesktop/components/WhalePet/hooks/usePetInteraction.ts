@@ -14,8 +14,8 @@ export type PetInteractionCallbacks = {
   onDoubleClick: () => void;
   /** 拖动开始 */
   onDragStart: () => void;
-  /** 拖动位移（rAF 内触发） */
-  onDragMove: (delta: { x: number; y: number }) => void;
+  /** 拖动位移（rAF 内触发，携带窗口内指针坐标） */
+  onDragMove: (point: { x: number; y: number }) => void;
   /** 拖动结束 */
   onDragEnd: () => void;
 };
@@ -37,6 +37,8 @@ type DragSession = {
   moved: boolean;
   frameId: number | null;
   delta: { x: number; y: number };
+  /** 最近指针窗口内坐标（视口坐标） */
+  point: { x: number; y: number };
 };
 
 /** 桌宠指针交互（单击/双击/拖动判定） */
@@ -59,6 +61,7 @@ export const usePetInteraction = (
         moved: false,
         frameId: null,
         delta: { x: 0, y: 0 },
+        point: { x: event.clientX, y: event.clientY },
       };
       // info 捕获指针：快速拖出舞台区域时不丢 move/up 事件（防拖拽会话悬挂）
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -86,6 +89,8 @@ export const usePetInteraction = (
         callbacksRef.current.onDragStart();
       }
       session.delta = { x: deltaX, y: deltaY };
+      // 记录最近指针窗口内坐标（rAF 回调喂弹簧目标与轨迹采样）
+      session.point = { x: event.clientX, y: event.clientY };
       if (session.frameId !== null) {
         return;
       }
@@ -95,7 +100,7 @@ export const usePetInteraction = (
           return;
         }
         current.frameId = null;
-        callbacksRef.current.onDragMove(current.delta);
+        callbacksRef.current.onDragMove(current.point);
       });
     },
     [],

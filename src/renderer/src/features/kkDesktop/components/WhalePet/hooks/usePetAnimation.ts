@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
 import { BUILTIN_PACKS, mergeAnimations, type PetAnimations } from '../consts/animationConfig';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
+import { usePetLocomotion } from './usePetLocomotion';
 
 /** 桌宠阶段 */
 export type PetPhase =
@@ -50,6 +51,10 @@ export type PetAnimationController = {
   stopWorkLoop: () => void;
   /** 工作中插播一段单次动画 */
   playWorkSpecial: (name: string) => void;
+  /** 喂入水平移动速度（>阈值进 moves 池播放移动动画，回落回待机） */
+  setLocomotionSpeed: (speed: number) => void;
+  /** 是否朝右（物理 vx 显著右移时镜像清单动画水平翻转） */
+  facingRight: boolean;
 };
 
 /** 按分类 key 从动画清单取语义池（无该分类时给空数组） */
@@ -77,6 +82,8 @@ export const usePetAnimation = (): PetAnimationController => {
   const [bubbleMessage, setBubbleMessage] = useState('');
   /** 气泡点击动作引用（当前气泡关联的跳转线程 id；空串不可点） */
   const bubbleActionRef = useRef('');
+  /** 是否朝右（镜像清单动画水平翻转） */
+  const [facingRight, setFacingRightState] = useState(false);
 
   /** 当前生效动画清单（用户覆盖整段合并后产物；本期无用户覆盖时即默认清单） */
   const animations = useMemo<PetAnimations>(() => mergeAnimations(BUILTIN_PACKS.main), []);
@@ -89,6 +96,11 @@ export const usePetAnimation = (): PetAnimationController => {
 
   /** 工作插播池（生活化动画） */
   const workBreakPool = useMemo(() => pickCategoryItems(animations, 'work-break'), [animations]);
+
+  /** 朝向写入（物理 vx 显著方向；镜像清单动画按值翻转） */
+  const setFacingRight = useCallback((right: boolean) => {
+    setFacingRightState(right);
+  }, []);
 
   /** 清除待机轮换定时器 */
   const clearIdleTimer = useCallback(() => {
@@ -185,13 +197,23 @@ export const usePetAnimation = (): PetAnimationController => {
     [playIdleCycle, startWorkLoop, stopWorkLoop],
   );
 
+  /** 漫游移动池调度（moves 池播放/静止回待机；从本 hook 拆分） */
+  const locomotion = usePetLocomotion(animations, {
+    stageRef,
+    phaseRef,
+    isWorkingRef,
+    clearIdleTimer,
+    playIdleCycle,
+  });
+
   /** 卸载清理全部定时器 */
   useEffect(() => {
     return () => {
       clearIdleTimer();
       stopWorkLoop();
+      locomotion.cleanup();
     };
-  }, [clearIdleTimer, stopWorkLoop]);
+  }, [clearIdleTimer, stopWorkLoop, locomotion]);
 
   return {
     stageRef,
@@ -206,5 +228,8 @@ export const usePetAnimation = (): PetAnimationController => {
     startWorkLoop,
     stopWorkLoop,
     playWorkSpecial,
+    setLocomotionSpeed: locomotion.setLocomotionSpeed,
+    setFacingRight,
+    facingRight,
   };
 };

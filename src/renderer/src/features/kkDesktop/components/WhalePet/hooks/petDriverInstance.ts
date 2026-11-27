@@ -1,0 +1,105 @@
+/**
+ * petDriverInstance — 物理驱动器实例内部状态与贴边/唤回纯操作。
+ *
+ * 实例状态由驱动器 rAF 直写；本模块提供创建、贴边收起（冻结于边缘
+ * 可见条位置）与唤回（回到边缘内侧）的位置结算，均不依赖 React。
+ */
+import type { PetBody } from '../physics/constants';
+import type { PeekSide } from './usePetWindow';
+
+/** 贴边收起后保留的可见条宽（px，与 PeekEdge/PeekHit 同宽） */
+export const PEEK_VISIBLE_PX = 40;
+
+/** 驱动器实例内部状态（rAF 直写） */
+export interface DriverInstance {
+  /** 实例唯一 id */
+  id: string;
+  /** 刚体状态（x/y 为窗口内中心坐标） */
+  body: PetBody;
+  /** 朝向（显著 vx 驱动翻转） */
+  facing: 'left' | 'right';
+  /** 拖拽中 */
+  dragging: boolean;
+  /** 拖拽弹簧目标（窗口内中心坐标） */
+  dragTarget: { x: number; y: number } | null;
+  /** 拖拽轨迹采样（200ms 窗口甩拽数据源，按时间升序） */
+  track: { x: number; y: number; t: number }[];
+  /** 落地挤压状态（null=无） */
+  squash: { landSpeed: number; startAt: number } | null;
+  /** 贴边收起方向（非 null 时实例冻结于贴边位置） */
+  peekSide: PeekSide | null;
+}
+
+/** 创建驱动器实例（初始中心为窗口内坐标） */
+export const createDriverInstance = (
+  id: string,
+  size: number,
+  center: { x: number; y: number },
+): DriverInstance => ({
+  id,
+  body: {
+    x: center.x,
+    y: center.y,
+    vx: 0,
+    vy: 0,
+    size,
+    resting: false,
+  },
+  facing: 'left',
+  dragging: false,
+  dragTarget: null,
+  track: [],
+  squash: null,
+  peekSide: null,
+});
+
+/** 进入贴边收起：实例冻结于边缘可见条位置（本体大部移出窗口缘被裁切，露条即热区） */
+export const enterPeekOnInstance = (
+  inst: DriverInstance,
+  side: PeekSide,
+  windowWidth: number,
+  windowHeight: number,
+): void => {
+  inst.peekSide = side;
+  inst.dragging = false;
+  inst.body.vx = 0;
+  inst.body.vy = 0;
+  inst.body.resting = true;
+  // 刚体半边长
+  const half = inst.body.size / 2;
+  // 左贴边：本体大部移出窗口左缘（PetRoot overflow hidden 裁切，右条可见）
+  inst.body.x = side === 'left' ? PEEK_VISIBLE_PX - half : windowWidth - PEEK_VISIBLE_PX + half;
+  inst.body.y = Math.min(Math.max(inst.body.y, half), windowHeight - half);
+};
+
+/** 贴边唤回：实例回到窗口边缘内侧位置并恢复物理运动 */
+export const wakeInstance = (inst: DriverInstance, windowWidth: number): void => {
+  // 唤回前贴边方向
+  const side = inst.peekSide;
+  inst.peekSide = null;
+  inst.body.resting = false;
+  inst.body.vx = 0;
+  inst.body.vy = 0;
+  const half = inst.body.size / 2;
+  inst.body.x = side === 'left' ? PEEK_VISIBLE_PX + half : windowWidth - PEEK_VISIBLE_PX - half;
+};
+
+/** 同步实例注册表：id 变化重建（回初始位置）、size 变化仅更新边长；null 全部注销 */
+export const syncInstancesTo = (
+  list: DriverInstance[],
+  wanted: { id: string; size: number } | null,
+  initialCenter: { x: number; y: number },
+): DriverInstance[] => {
+  if (!wanted) {
+    list.length = 0;
+    return list;
+  }
+  const existing = list.find((inst) => inst.id === wanted.id);
+  if (existing) {
+    existing.body.size = wanted.size;
+    return list;
+  }
+  list.length = 0;
+  list.push(createDriverInstance(wanted.id, wanted.size, initialCenter));
+  return list;
+};
