@@ -103,3 +103,40 @@ export const syncInstancesTo = (
   list.push(createDriverInstance(wanted.id, wanted.size, initialCenter));
   return list;
 };
+
+/**
+ * 多实例注册表同步：wanted 数组逐只对齐。
+ * 新增实例以初始中心创建追加；既有实例保留现场仅更新 size；消失实例注销；
+ * 顺序按 wanted 重排（渲染与互撞次序稳定）。wanted null 清空全部。
+ */
+export const syncInstancesToMulti = (
+  list: DriverInstance[],
+  wanted: readonly { id: string; size: number }[] | null,
+  initialCenter: { x: number; y: number },
+): DriverInstance[] => {
+  if (!wanted || wanted.length === 0) {
+    list.length = 0;
+    return list;
+  }
+  /** 消失实例 id 集（注销） */
+  const wantedIds = new Set(wanted.map((item) => item.id));
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (!wantedIds.has(list[i].id)) {
+      list.splice(i, 1);
+    }
+  }
+  /** 按 wanted 顺序重排并补建缺失实例 */
+  const rebuilt: DriverInstance[] = [];
+  for (const item of wanted) {
+    const existing = list.find((inst) => inst.id === item.id);
+    if (existing) {
+      existing.body.size = item.size;
+      rebuilt.push(existing);
+    } else {
+      rebuilt.push(createDriverInstance(item.id, item.size, initialCenter));
+    }
+  }
+  list.length = 0;
+  list.push(...rebuilt);
+  return list;
+};

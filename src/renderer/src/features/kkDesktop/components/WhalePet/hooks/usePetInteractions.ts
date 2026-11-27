@@ -2,9 +2,17 @@ import { useCallback, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
 import { useSleepSystem } from './useSleepSystem';
+import {
+  nextAngryWakeLine,
+  nextDisturbedLine,
+  nextSleepTalkLine,
+  pickSleepSet,
+} from './useSleepEnhance';
 import { usePetInteraction } from './usePetInteraction';
 import type { PetDriverInteractionSlice } from './usePetPhysicsDriver';
 import { ANIMATION_GROUPS } from '../consts/animations';
+import { BUILTIN_PACKS } from '../consts/animationConfig';
+import type { SleepAnimationSet } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { createThrottledCallback } from '../utils/throttle';
@@ -17,6 +25,9 @@ const INTERACTION_SPEECH_INTERVAL_MS = 1500;
 
 /** 工作中被打扰的回应文案 */
 const WORK_DISTURBED_TEXT = '哎呀，别打扰我干活啦…';
+
+/** 被扰反抗层阈值（本睡眠段第 N 次打扰起播反抗层并愤怒唤醒） */
+const ANGRY_DISTURB_COUNT = 3;
 
 /** 交互依赖的动画能力切片 */
 type AnimationSlice = {
@@ -52,6 +63,8 @@ export type PetInteractionBinder = {
   feed: (options?: { force?: boolean }) => void;
   /** 睡觉切换（快捷键 S：睡中唤醒，醒着入睡） */
   toggleSleep: () => void;
+  /** 记录激活交互实例（多实例拖拽/弹弓路由依据） */
+  setActivePet: (petId: string | null) => void;
 };
 
 /** usePetInteractions 入参 */
@@ -62,6 +75,12 @@ export type PetInteractionsOptions = {
   driver: PetDriverInteractionSlice;
   /** 交互语音播报（气泡原文；播报门禁由上层统一处理） */
   speakInteraction?: (text: string) => void;
+  /** 睡姿套数组（多套随机挑整套；缺省用内置 main 包清单） */
+  sleepSets?: readonly SleepAnimationSet[];
+  /** 梦话回调（睡中周期冒泡；上层接气泡/语音） */
+  onSleepTalk?: (text: string) => void;
+  /** 梦话周期毫秒（settings.eventsRefreshSec.sleepTalk × 1000；缺省 60s） */
+  sleepTalkMs?: number;
 };
 
 /** 桌宠指针/睡眠交互（单击、双击喂食+弹弓、拖拽物理弹簧跟手、睡眠唤醒） */
@@ -69,11 +88,23 @@ export const usePetInteractions = ({
   animation,
   driver,
   speakInteraction,
+  sleepSets,
+  onSleepTalk,
+  sleepTalkMs,
 }: PetInteractionsOptions): PetInteractionBinder => {
   /** 上一次喂食时间 */
   const lastFeedRef = useRef(0);
   /** 睡眠交互标记引用（onSleep 闭包内调用，避免 hook 依赖抖动） */
   const markInteractionRef = useRef<() => void>(() => undefined);
+  /** 睡眠进入/唤醒标记引用（入睡/醒来切换梦话周期） */
+  const sleepMarkRef = useRef<{ asleep: () => void; awake: () => void }>({
+    asleep: () => undefined,
+    awake: () => undefined,
+  });
+  /** 本睡眠段被打扰次数（三层拒绝台词递进依据） */
+  const disturbCountRef = useRef(0);
+  /** 当前交互实例 id 引用（多实例拖拽/弹弓路由；pointerDown 时由接线层写入） */
+  const activePetRef = useRef<string | null>(null);
   /** 交互语音回调引用（避免节流函数重建） */
   const speakInteractionRef = useRef(speakInteraction);
   speakInteractionRef.current = speakInteraction;
@@ -96,18 +127,31 @@ export const usePetInteractions = ({
     }
     animation.phaseRef.current = 'sleep-enter';
     animation.clearIdleTimer();
+    disturbCountRef.current = 0;
     animation.showMessage(pickPhrase(PET_PHRASES.sleep));
-    animation.stageRef.current?.play(ANIMATION_GROUPS.sleepEnter, {
+    // info 多套睡姿随机挑整套（start/loop/end 同套；未注入时用内置 main 包清单）
+    const picked = pickSleepSet(sleepSets ?? BUILTIN_PACKS.main.sleep ?? []);
+    if (!picked) {
+      animation.playIdleCycle();
+      return;
+    }
+    animation.stageRef.current?.play(picked.start, {
       onEnded: () => {
         animation.phaseRef.current = 'sleep-loop';
-        animation.stageRef.current?.play(ANIMATION_GROUPS.sleepLoop, { loop: true });
+        animation.stageRef.current?.play(picked.loop, { loop: true });
+        sleepMarkRef.current.asleep();
       },
     });
-  }, [animation]);
+  }, [animation, sleepSets]);
 
-  /** 睡眠系统（onSleep 闭包经引用调用） */
-  const { markInteraction } = useSleepSystem({ onSleep: enterSleep });
+  /** 睡眠系统（onSleep 闭包经引用调用；梦话周期睡中启动、醒来停止） */
+  const { markInteraction, markAsleep, markAwake } = useSleepSystem({
+    onSleep: enterSleep,
+    onSleepTalk: onSleepTalk ? () => onSleepTalk(nextSleepTalkLine()) : undefined,
+    sleepTalkMs,
+  });
   markInteractionRef.current = markInteraction;
+  sleepMarkRef.current = { asleep: markAsleep, awake: markAwake };
 
   /** 任意交互入口：处理睡眠唤醒并重置空闲计时 */
   const handleInteraction = useCallback(() => {
@@ -116,6 +160,8 @@ export const usePetInteractions = ({
       animation.phaseRef.current === 'sleep-loop' ||
       animation.phaseRef.current === 'sleep-enter'
     ) {
+      disturbCountRef.current = 0;
+      sleepMarkRef.current.awake();
       animation.phaseRef.current = 'wake';
       animation.clearIdleTimer();
       /** 唤醒回应文案（气泡与语音同源） */
@@ -130,7 +176,7 @@ export const usePetInteractions = ({
     return false;
   }, [animation, speakThrottled]);
 
-  /** 单击回应（工作中转为"被打扰"） */
+  /** 单击回应（工作中转为"被打扰"；睡中被扰走三层拒绝递进） */
   const handleSingleClick = useCallback(() => {
     if (handleInteraction()) {
       return;
@@ -185,19 +231,58 @@ export const usePetInteractions = ({
     }
   }, [handleInteraction, enterSleep]);
 
-  /** 双击：喂食回应 + 弹弓向上初速（物理演出与动画回应并行） */
+  /**
+   * 睡中被扰拒绝（睡觉阶段单击回调由接线层直接调用）：
+   * 不唤醒，按累计打扰次数三层递进台词；第 3 次反抗层后愤怒唤醒。
+   */
+  const disturbInSleep = useCallback(() => {
+    if (
+      animation.phaseRef.current !== 'sleep-loop' &&
+      animation.phaseRef.current !== 'sleep-enter'
+    ) {
+      return false;
+    }
+    disturbCountRef.current += 1;
+    /** 本次打扰应答台词（三层递进） */
+    const line = nextDisturbedLine(disturbCountRef.current);
+    animation.showMessage(line);
+    speakThrottled(line);
+    // 反抗层达到阈值：愤怒唤醒回待机（仍视为一次交互完成唤醒）
+    if (disturbCountRef.current >= ANGRY_DISTURB_COUNT) {
+      disturbCountRef.current = 0;
+      sleepMarkRef.current.awake();
+      animation.phaseRef.current = 'wake';
+      animation.clearIdleTimer();
+      /** 愤怒唤醒台词 */
+      const angry = nextAngryWakeLine();
+      animation.showMessage(angry);
+      speakThrottled(angry);
+      animation.stageRef.current?.play(ANIMATION_GROUPS.sleepWake, {
+        onEnded: () => animation.playIdleCycle(),
+      });
+      return true;
+    }
+    return true;
+  }, [animation, speakThrottled]);
+
+  /** 双击：喂食回应 + 弹弓向上初速（物理演出与动画回应并行；弹弓按激活实例路由） */
   const handleDoubleClick = useCallback(() => {
     feed();
-    driver.slingshot();
+    driver.slingshot(activePetRef.current ?? undefined);
   }, [feed, driver]);
 
-  /** 拖动开始（选中实例进入拖拽态 + 悬空动画） */
+  /** 记录激活交互实例（pointerDown 路由入口；多实例拖拽/弹弓选中依据） */
+  const setActivePet = useCallback((petId: string | null) => {
+    activePetRef.current = petId;
+  }, []);
+
+  /** 拖动开始（选中实例进入拖拽态 + 悬空动画；按激活实例路由驱动器） */
   const handleDragStart = useCallback(() => {
     handleInteraction();
     animation.phaseRef.current = 'drag';
     animation.clearIdleTimer();
     animation.stageRef.current?.play(ANIMATION_GROUPS.drag, { loop: true });
-    driver.beginDrag();
+    driver.beginDrag(activePetRef.current ?? undefined);
   }, [animation, handleInteraction, driver]);
 
   /** 拖动位移（窗口内指针坐标喂驱动器弹簧目标与甩抛轨迹） */
@@ -229,5 +314,7 @@ export const usePetInteractions = ({
     }),
     feed,
     toggleSleep,
+    disturbInSleep,
+    setActivePet,
   };
 };
