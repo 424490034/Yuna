@@ -464,28 +464,6 @@ export const WhalePet: React.FC = () => {
     return merged;
   }, [bubbleRouter.messages, workOutput.displayText, bubbleMessage, primaryPetId]);
 
-  /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；全部实例共用同一组回调） */
-  const stageBinders = useMemo(
-    () => ({
-      onPointerDown: interaction.onPointerDown,
-      onPointerMove: interaction.onPointerMove,
-      onPointerUp: interaction.onPointerUp,
-      onPointerCancel: interaction.onPointerCancel,
-      onClick: interaction.onClick,
-      onDoubleClick: interaction.onDoubleClick,
-      onContextMenu: handleStageContextMenu,
-    }),
-    [
-      interaction.onPointerDown,
-      interaction.onPointerMove,
-      interaction.onPointerUp,
-      interaction.onPointerCancel,
-      interaction.onClick,
-      interaction.onDoubleClick,
-      handleStageContextMenu,
-    ],
-  );
-
   /** 打字机覆盖路由（非空时主实例显示 override，其余实例保持各自队列文案） */
   const overridePetId = workOutput.displayText ? primaryPetId : '';
   /** 打字机覆盖内容 */
@@ -582,6 +560,34 @@ export const WhalePet: React.FC = () => {
     }, [interaction]),
   });
 
+  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
+  const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setContextMenu({ x: event.clientX, y: event.clientY });
+  }, []);
+
+  /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；全部实例共用同一组回调） */
+  const stageBinders = useMemo(
+    () => ({
+      onPointerDown: interaction.onPointerDown,
+      onPointerMove: interaction.onPointerMove,
+      onPointerUp: interaction.onPointerUp,
+      onPointerCancel: interaction.onPointerCancel,
+      onClick: interaction.onClick,
+      onDoubleClick: interaction.onDoubleClick,
+      onContextMenu: handleStageContextMenu,
+    }),
+    [
+      interaction.onPointerDown,
+      interaction.onPointerMove,
+      interaction.onPointerUp,
+      interaction.onPointerCancel,
+      interaction.onClick,
+      interaction.onDoubleClick,
+      handleStageContextMenu,
+    ],
+  );
+
   /** 悬停进入实例（更新快捷键路由目标并开启门禁） */
   const handlePointerEnterAt = useCallback(
     (id: string) => {
@@ -616,12 +622,6 @@ export const WhalePet: React.FC = () => {
     },
     [animation],
   );
-
-  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
-  const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setContextMenu({ x: event.clientX, y: event.clientY });
-  }, []);
 
   /** 贴边偷看唤醒（驱动器贴边实例回窗口内侧并恢复物理） */
   const handlePeekWake = useCallback(() => {
