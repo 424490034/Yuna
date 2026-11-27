@@ -1,15 +1,13 @@
 /**
- * CM4 文件名保真测试：Unicode 文件名在 diff/patch 往返中不丢，
- * native 失败可回退、冲突可见。
+ * CM4 文件名保真测试：Unicode 文件名在冻结整体文件提交中不丢，
+ * 文本冲突可见。
  */
 
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { renderChangePatch } from '../selectiveCommitPatchCore';
 import { commitSelection } from '../selectiveCommitCore';
 import { createDraft } from '../selectiveDraftCore';
-import type { SelectedChange } from '../selectiveDraft';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -60,7 +58,7 @@ describe('CM4 Unicode 文件名保真', () => {
 		}
 	});
 
-	it('Unicode 二进制文件名经 native diff/patch 往返后文件名与字节一致', async () => {
+	it('Unicode 二进制文件名在冻结整体文件提交后文件名与字节一致', async () => {
 		const original = Buffer.from([0, 1, 2, 0, 255]);
 		const names = ['图片😀.png', 'assets/数据😀.bin', 'has space.bin'];
 		for (const name of names) {
@@ -86,49 +84,6 @@ describe('CM4 Unicode 文件名保真', () => {
 			expect(listed).toContain(name);
 			expect(headBytes(repo, name).equals(next)).toBe(true);
 		}
-	});
-
-	it('native diff 失败时对带文本快照的整体改动回退逐字补丁', async () => {
-		const change: SelectedChange = {
-			kind: 'whole',
-			path: 'tool.sh',
-			added: false,
-			before: { text: 'echo hi\n', mode: '100644' },
-			after: { text: 'echo hi\n', mode: '100755' },
-		};
-		const patch = await renderChangePatch({
-			root: repo.dir,
-			head: 'HEAD',
-			change,
-			diffRunner: async () => ({ ok: false, stdout: '', stderr: 'simulated native failure', exitCode: 128 }),
-		});
-		expect(patch).toContain('old mode 100644');
-		expect(patch).toContain('new mode 100755');
-	});
-
-	it('native diff 失败且无文本快照时明确报错，不静默丢改动', async () => {
-		repo.write('raw.bin', Buffer.from([0, 1, 2]));
-		repo.git(['add', '-A']);
-		repo.git(['commit', '-m', 'base']);
-		repo.write('raw.bin', Buffer.from([0, 9, 2]));
-		const journal = createFixtureJournal(journalDir);
-		const start = Date.now();
-		await recordCallWindow(journal, { agent: 'main', start: start - 1000, end: Date.now() + 1000 });
-		const draft = await createDraft({ cwd: repo.dir, journal, caller: 'main', agents: 'self' });
-		draft.take({ path: 'raw.bin' });
-		const before = repo.git(['rev-parse', 'HEAD']).trim();
-		await expect(
-			commitSelection(
-				draft,
-				{ subject: 'feat: binary failure' },
-				{
-					journal,
-					agent: { agent: 'main' },
-					diffRunner: async () => ({ ok: false, stdout: '', stderr: 'simulated native failure', exitCode: 128 }),
-				},
-			),
-		).rejects.toThrow(/simulated native failure/);
-		expect(repo.git(['rev-parse', 'HEAD']).trim()).toBe(before);
 	});
 
 	it('HEAD 前移且选中改动冲突时拒绝提交并指名冲突路径', async () => {

@@ -10,6 +10,7 @@ import { classify, type Classification } from './selectiveAttributionCore';
 import type { CallRecord, ChangeJournal, ChangeRecord, JournalRecord } from './changeJournalCore';
 import { Draft, type FileChange } from './selectiveDraft';
 import { loadDraftFile } from './selectiveDraftFileCore';
+import { BlobFreezeBudget } from './selectiveBlobCore';
 import { resolveScope, type ScopeSpec } from './selectiveDraftScopeCore';
 import { listDirtyPaths, readHeadModes, readRepoIdentity } from './selectiveRepoCore';
 
@@ -79,14 +80,16 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 	const tracked = dirtyPaths.filter((rel) => !skipped.includes(rel));
 	const headModes = repo.head ? await readHeadModes(repo.topLevel, repo.head, tracked) : new Map<string, string>();
 	const files: FileChange[] = [];
+	const freeze = new BlobFreezeBudget();
 	for (const rel of tracked) {
 		const file = await loadDraftFile({
-			repo: { topLevel: repo.topLevel, head: repo.head },
+			repo: { topLevel: repo.topLevel, gitDir: repo.gitDir, head: repo.head },
 			rel,
 			headMode: headModes.get(rel) ?? null,
 			records: byPath.get(rel) ?? [],
 			journal: source.journal,
 			windowCall,
+			freeze,
 		});
 		if (file) {
 			files.push(file);
