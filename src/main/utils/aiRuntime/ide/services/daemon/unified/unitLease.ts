@@ -7,8 +7,9 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { errorMessage } from '../errorMessageCore';
 import type { UnitScope } from './protocol';
-import { scopeKey } from './protocol';
+import { DAEMON_RESUME_LEASE_GRACE_MS, scopeKey } from './protocol';
 import type { UnitConnection, UnitEntry } from './unitEntry';
 
 /** 忙碌复查间隔（毫秒） */
@@ -72,6 +73,24 @@ export function dropLeasesOf(host: LeaseHost, entry: UnitEntry): void {
 	for (const leaseId of [...entry.leases]) dropLease(host, leaseId);
 }
 
+/**
+ * 丢弃断连客户端的全部租约。
+ * 断连不是主动释放：受影响单位先登记重连宽限，宽限结束前不进入空闲停止。
+ * @param host 表能力
+ * @param connectionId 断连客户端标识
+ */
+export function dropConnectionLeases(host: LeaseHost, connectionId: string): void {
+	// 重连宽限截止时刻
+	const graceUntil = Date.now() + DAEMON_RESUME_LEASE_GRACE_MS;
+	for (const leaseId of [...(host.connectionLeases.get(connectionId) ?? [])]) {
+		// 该租约对应的单位（可能已被并发移除）
+		const entry = host.leases.get(leaseId)?.entry;
+		if (entry) entry.idleNotBefore = Math.max(entry.idleNotBefore ?? 0, graceUntil);
+		dropLease(host, leaseId);
+	}
+	host.connectionLeases.delete(connectionId);
+}
+
 /** 是否忙碌 */
 export function isBusy(entry: UnitEntry): boolean {
 	const runtime = entry.moduleRuntime;
@@ -112,7 +131,12 @@ export function evaluateIdle(host: LeaseHost, entry: UnitEntry): void {
 		return;
 	}
 	if (entry.idleTimer) return;
-	const at = Math.max(Date.now() + Math.max(0, policy.idleMs), host.holdIdleUntil());
+	const at = Math.max(
+		Date.now() + Math.max(0, policy.idleMs),
+		host.holdIdleUntil(),
+		entry.idleNotBefore ?? 0,
+	);
+	entry.idleNotBefore = undefined;
 	entry.snapshot.idleAt = at;
 	entry.idleTimer = setTimeout(() => {
 		entry.idleTimer = undefined;
@@ -158,9 +182,4 @@ function isSettled(entry: UnitEntry): boolean {
 		entry.snapshot.state === 'failed' ||
 		entry.snapshot.state === 'restarting'
 	);
-}
-
-/** 提取错误消息 */
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

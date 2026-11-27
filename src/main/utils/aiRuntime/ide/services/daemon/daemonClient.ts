@@ -20,6 +20,7 @@ import {
 } from './daemonCacheCore';
 import { readOrCreateCredential } from './credentialCore';
 import { readEndpointPort, resolveDaemonEndpoint, type DaemonEndpoint } from './endpointCore';
+import { errorMessage } from './errorMessageCore';
 import { DaemonRequestRegistry, connectDaemonSocket, type DaemonSocket } from './protocolClient';
 import { parseDaemonWireRequest } from './protocolCore';
 import type { DaemonOperation, DaemonWireRequest } from './protocolTypes';
@@ -112,6 +113,8 @@ function spawnBroker(options: DaemonClientOptions, runtimeDir: string): void {
 		child = spawn(process.execPath, [options.brokerScriptPath], {
 			detached: true,
 			windowsHide: true,
+			// info 常驻进程脱离调用方 cwd：Windows 上运行中的进程会占死其项目目录
+			cwd: runtimeDir,
 			stdio: ['ignore', 'ignore', logFd],
 			env: {
 				...process.env,
@@ -223,9 +226,7 @@ export async function createDaemonClient(options: DaemonClientOptions): Promise<
 			await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_MS));
 		}
 		throw new Error(
-			`failed to reach the daemon broker in ${runtimeDir} after ${timeoutMs}ms: ${
-				lastError instanceof Error ? lastError.message : String(lastError)
-			}`,
+			`failed to reach the daemon broker in ${runtimeDir} after ${timeoutMs}ms: ${errorMessage(lastError)}`,
 		);
 	};
 
