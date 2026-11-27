@@ -1027,6 +1027,56 @@ async function main() {
       return `skill:// 寻址=true; hide 正文可读取=true（索引中不可见已在 W1 验证）`;
     }, 420_000);
 
+    // ───── W15 随包搬运技能：索引可见 + 显式寻址 + 需求驱动自主调用 ─────
+    await runWave('W15-shipped-skills', async () => {
+      // info 随包技能来自预装部署（~/.yuna/skills）；hide 技能按设计不进索引
+      const VISIBLE_SHIPPED = [
+        'yuna-code-review',
+        'yuna-security-review',
+        'yuna-code-mode-orchestrator',
+        'gp-agent-handoff',
+        'prd-authoring',
+        'research-guide',
+        'skill-creator',
+      ];
+      const HIDDEN_SHIPPED = ['html-report', 'html-deck'];
+      await newThread();
+      const since = Date.now() - 1000;
+      await sendAndWait('只回复：收到。不要调用任何工具。', 180_000);
+      const dump = await poll(() => latestSystemDump(since), (d) => d !== null, 90_000, 2000, waveSignal);
+      const block = extractSkillsBlock(dump.system) ?? '';
+      const missing = VISIBLE_SHIPPED.filter((slug) => !block.includes(`- ${slug}:`));
+      if (missing.length > 0) {
+        throw new Error(
+          `随包技能未进索引: ${missing.join(',')}（先执行 pnpm run bundle:preinstalled-skills 并重启）`,
+        );
+      }
+      const leaked = HIDDEN_SHIPPED.filter((slug) => block.includes(`- ${slug}:`));
+      if (leaked.length > 0) throw new Error(`hide 随包技能泄漏进索引: ${leaked.join(',')}`);
+      // info 显式通道：真实读取一个随包技能正文
+      await newThread();
+      await sendAndWait(
+        '请用 read 工具读取 skill://yuna-code-review ，然后只用一句话说明它的第一条 Basic Rules。不要读取其他文件。',
+        300_000,
+      );
+      const explicitTx = await transcript();
+      if (!explicitTx.includes('skill://yuna-code-review')) {
+        throw new Error('随包技能 skill:// 显式寻址失败');
+      }
+      // info 需求驱动：不提技能名，看模型是否自行读取安全审查技能
+      await newThread();
+      await sendAndWait(
+        '请对 src/main/utils/aiRuntime/ide/chat/skillIndexPolicy.ts 做一次安全审查，只报告能被利用且由该文件引入的风险，不要修改代码。',
+        420_000,
+      );
+      const autoTx = await transcript();
+      const autoRead = autoTx.includes('skill://yuna-security-review');
+      if (!autoRead) {
+        throw new Error('模型未自主调用随包安全审查技能');
+      }
+      return `索引可见=${VISIBLE_SHIPPED.length} 条; hide 未泄漏=${HIDDEN_SHIPPED.length} 条; 显式寻址=true; 自主调用=true`;
+    }, 900_000);
+
     // ───── W13 清理与汇总 ─────
     await runWave('W13-cleanup', async () => {
       const removed = [];
