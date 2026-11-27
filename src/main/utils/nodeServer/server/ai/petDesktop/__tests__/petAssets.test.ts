@@ -2,6 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Request, Response } from 'express';
+import type { LogicFuncProps } from '../../../../router';
+import { SourceEnum } from '../../../../consts/router';
 
 /** electron mock 共享夹具状态（jest.mock 工厂引用 mock 前缀变量） */
 const mockFixtureState = { userDataBase: '', appBase: '' };
@@ -40,12 +43,6 @@ interface TestResponse {
   json: jest.Mock;
 }
 
-/** handler 请求 props 形状（测试专用强类型） */
-interface TestProps {
-  requestBody: { params: { root: string; file: string } };
-  responseBody: TestResponse;
-}
-
 /** 响应桩（记录 status/send/json 调用） */
 function buildRes(): TestResponse {
   return {
@@ -56,11 +53,24 @@ function buildRes(): TestResponse {
   };
 }
 
-/** 构造 handler 请求 props（GET 静态路由走 express params） */
-function buildProps(root: string, file: string): TestProps {
+/** 构造 handler 完整 props（补齐 LogicFuncProps 必需字段，GET 静态路由走 express params） */
+function buildProps(root: string, file: string): LogicFuncProps<unknown, unknown> {
+  /** 响应桩 */
+  const res = buildRes();
+  /** 请求桩（params 供 handler 取 :root/:file，其余字段按 express Request 形状补齐） */
+  const req = {
+    params: { root, file },
+    headers: {},
+    query: {},
+    body: {},
+  } as unknown as Request;
   return {
-    requestBody: { params: { root, file } },
-    responseBody: buildRes(),
+    source: SourceEnum.Request,
+    store: { set: () => {}, get: () => undefined, delete: () => {}, has: () => false },
+    socket: { on: () => {}, emit: () => {} } as unknown as LogicFuncProps<unknown, unknown>['socket'],
+    mainWindow: null as unknown as LogicFuncProps<unknown, unknown>['mainWindow'],
+    requestBody: req,
+    responseBody: res as unknown as { body: unknown } & Response,
   };
 }
 
@@ -85,7 +95,7 @@ afterAll(() => {
 describe('petAssetFile 静态素材路由', () => {
   it('合法 root + 文件返回 200 并发送文件字节', async () => {
     const props = buildProps('pig', 'idle.webm');
-    await petAssetFile(props as never);
+    await petAssetFile(props);
     const res = props.responseBody;
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith(expect.anything());
@@ -93,7 +103,7 @@ describe('petAssetFile 静态素材路由', () => {
 
   it('未注册 root（含 main 前端 glob 包）返回 404', async () => {
     const props = buildProps('main', 'idle.webm');
-    await petAssetFile(props as never);
+    await petAssetFile(props);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
     expect(props.responseBody.json).toHaveBeenCalledWith(
       expect.objectContaining({ ok: false }),
@@ -102,13 +112,13 @@ describe('petAssetFile 静态素材路由', () => {
 
   it('文件不存在返回 404', async () => {
     const props = buildProps('pig', 'missing.webm');
-    await petAssetFile(props as never);
+    await petAssetFile(props);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
   });
 
   it('目录穿越参数拒绝并返回 404', async () => {
     const props = buildProps('pig', '../pet/pig-config.json');
-    await petAssetFile(props as never);
+    await petAssetFile(props);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
   });
 });
