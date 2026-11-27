@@ -18,11 +18,13 @@ import {
   INITIAL_PROGRESS,
   INITIAL_PROGRESS_INFO,
   INITIAL_STATUSES,
-  STATUS_POLL_INTERVAL,
-  buildQuery,
 } from './localModelsModel';
 import { useLocalModelActions } from './useLocalModelActions';
 import { useLocalModelExternal } from './useLocalModelExternal';
+import {
+  useLocalModelDownloadFallback,
+  useLocalModelProgressEvents,
+} from './useLocalModelProgressEvents';
 import type {
   LocalModelKind,
   LocalModelsController,
@@ -81,6 +83,9 @@ export function useLocalModels(
     [],
   );
 
+  /** 主进程下载进度事件订阅（500ms 合帧落地，替代 800ms 高频轮询） */
+  useLocalModelProgressEvents(applySnapshot);
+
   /** 状态查询串行队列：共享 useRequest 实例并发会互相取消，必须排队执行 */
   const statusQueueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -120,10 +125,6 @@ export function useLocalModels(
   /** 最新设置读取函数引用，供挂载 effect 持有 */
   const settingsGetRef = useRef(settingsGet);
   settingsGetRef.current = settingsGet;
-
-  /** 最新语音参数引用，供轮询读取 */
-  const voiceRef = useRef({ sttTier, ttsModel });
-  voiceRef.current = { sttTier, ttsModel };
 
   /** 挂载时串行查询四个模型状态 */
   useEffect(() => {
@@ -187,35 +188,13 @@ export function useLocalModels(
     void load();
   }, []);
 
-  /** 下载中按固定间隔轮询状态，全部结束后自动停止 */
-  useEffect(() => {
-    if (downloadingKinds.size === 0) return;
-    // info 串行轮询：共享 useRequest 实例并发请求会互相取消，导致进度/状态错乱
-    let polling = false;
-    const tick = async (): Promise<void> => {
-      if (polling) return;
-      polling = true;
-      try {
-        const { sttTier: tier, ttsModel: model } = voiceRef.current;
-        /** Edge 在线模型不参与本地状态查询 */
-        const localModel = model === 'edge' ? DEFAULT_LOCAL_TTS_MODEL : model;
-        for (const kind of downloadingKinds) {
-          try {
-            // eslint-disable-next-line no-await-in-loop
-            await refreshRef.current(buildQuery(kind, tier, localModel));
-          } catch {
-            // info 单个模型轮询失败不影响其余模型
-          }
-        }
-      } finally {
-        polling = false;
-      }
-    };
-    const timer = window.setInterval(() => {
-      void tick();
-    }, STATUS_POLL_INTERVAL);
-    return () => window.clearInterval(timer);
-  }, [downloadingKinds, ttsModel, sttTier]);
+  /** 下载中保留低频兜底轮询（进度事件到达即时刷新），全部结束后自动停止 */
+  useLocalModelDownloadFallback({
+    downloadingKinds,
+    sttTier,
+    ttsModel,
+    refresh: refreshStatus,
+  });
 
   /** 操作集合（保存、切换、下载、取消、删除） */
   const actions = useLocalModelActions({
