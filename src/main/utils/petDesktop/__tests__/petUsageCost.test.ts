@@ -12,53 +12,22 @@ import {
   type DayBucket,
 } from '../petUsageCost';
 import type { IdeUsageEvent } from '../../aiRuntime/ide/chat/usageStatsService';
+import { makeTestPetSettings } from '../petSettings';
 import type { PetModelPrice, PetSettings } from '../petSettings';
 
 /** 峰谷测试设置工厂（仅节假日/补班日日历仍在用；全局峰谷字段保留但不再参与计价） */
-const peakSettings = (overrides?: Partial<PetSettings>): PetSettings => ({
-  skin: 'whale',
-  enabled: true,
-  soundEnabled: true,
-  soundVolume: 60,
-  soundDataUrl: '',
-  voiceAnnounceEnabled: false,
-  voiceAnnounceSourcePriority: 'cue',
-  voiceAnnounceApproval: true,
-  voiceAnnounceWorkStart: true,
-  voiceAnnounceWorkEnd: true,
-  voiceAnnounceSubtask: true,
-  voiceAnnounceLongWork: true,
-  voiceAnnounceMilestone: true,
-  voiceAnnounceInteraction: true,
-  workOutputBubble: true,
-  subagentBubble: true,
-  bubbleNotice: true,
-  downloadNotice: false,
-  pomodoroEnabled: true,
-  pomodoroMinutes: 25,
-  nightCareEnabled: true,
-  nightCareMinutes: 20,
-  theaterEnabled: true,
-  size: 260,
-  posX: null,
-  posY: null,
-  clickToIde: true,
-  /** 联动启动（默认关闭） */
-  launchWithIde: false,
-  costEnabled: true,
-  pricing: [],
-  pricingCurrency: 'USD',
-  usdToCny: 6.6693,
-  peakMode: 'multiplier',
-  peakMultiplier: 2,
-  peakHours: [
-    { start: 9, end: 12 },
-    { start: 14, end: 18 },
-  ],
-  holidays: [],
-  workdays: [],
-  ...overrides,
-});
+const peakSettings = (overrides?: Partial<PetSettings>): PetSettings =>
+  makeTestPetSettings({
+    voiceAnnounceEnabled: false,
+    voiceAnnounceSourcePriority: 'cue',
+    peakMode: 'multiplier',
+    peakMultiplier: 2,
+    peakHours: [
+      { start: 9, end: 12 },
+      { start: 14, end: 18 },
+    ],
+    ...overrides,
+  });
 
 /** 固定北京时间事件时刻构造器（北京 hour → 对应 UTC 时间戳；day=2026-01） */
 const bj = (day: number, hour: number): number => Date.UTC(2026, 0, day, hour - 8, 0, 0);
