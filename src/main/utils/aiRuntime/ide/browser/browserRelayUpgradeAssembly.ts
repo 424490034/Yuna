@@ -31,6 +31,8 @@ export interface BrowserRelayExtensionUpgradeResult {
   wrote: boolean;
   /** 安装目录中的版本 */
   installedVersion?: string;
+  /** 安装目录中的构建标识 */
+  installedBuild?: string;
   /** relay 上报的运行版本 */
   runningVersion?: string;
 }
@@ -41,6 +43,8 @@ interface UpgradeDecision {
   plan: RelayExtensionUpgradePlan;
   /** 安装版本 */
   installedVersion?: string;
+  /** 安装构建 */
+  installedBuild?: string;
   /** 运行版本 */
   runningVersion?: string;
   /** 扩展当前是否连接（连接时写盘后请求重载） */
@@ -52,13 +56,18 @@ interface UpgradeDecision {
 }
 
 /** 计算升级判定的共享步骤 */
-async function decideUpgrade(engineVersion: string): Promise<UpgradeDecision> {
+async function decideUpgrade(
+  engineVersion: string,
+  engineBuild?: string,
+): Promise<UpgradeDecision> {
   const extensionDir = resolveBrowserRelayExtensionDir();
   const installed = await readInstalledRelayExtensionInfo(extensionDir);
   const probe = await probeRelayService();
   const plan = planRelayExtensionUpgrade({
     engineVersion,
+    ...(engineBuild ? { engineBuild } : {}),
     ...(installed.version ? { installedVersion: installed.version } : {}),
+    ...(installed.build ? { installedBuild: installed.build } : {}),
     ...(probe.extensionVersion ? { runningVersion: probe.extensionVersion } : {}),
     connected: probe.connected,
     ...(probe.relayProtocol === undefined ? {} : { relayProtocol: probe.relayProtocol }),
@@ -78,6 +87,7 @@ async function decideUpgrade(engineVersion: string): Promise<UpgradeDecision> {
   return {
     plan,
     ...(installed.version ? { installedVersion: installed.version } : {}),
+    ...(installed.build ? { installedBuild: installed.build } : {}),
     ...(probe.extensionVersion ? { runningVersion: probe.extensionVersion } : {}),
     connected: probe.connected,
     idle,
@@ -93,14 +103,17 @@ function toResult(
     reason?: string;
     wrote: boolean;
     installedVersion?: string;
+    installedBuild?: string;
   },
 ): BrowserRelayExtensionUpgradeResult {
   const installedVersion = override?.installedVersion ?? decision.installedVersion;
+  const installedBuild = override?.installedBuild ?? decision.installedBuild;
   return {
     action: override?.action ?? decision.plan.action,
     reason: override?.reason ?? decision.plan.reason,
     wrote: override?.wrote ?? false,
     ...(installedVersion ? { installedVersion } : {}),
+    ...(installedBuild ? { installedBuild } : {}),
     ...(decision.runningVersion ? { runningVersion: decision.runningVersion } : {}),
   };
 }
@@ -126,13 +139,18 @@ function reloadWhenIdle(decision: UpgradeDecision): boolean {
  */
 export async function ensureBrowserRelayExtensionUpgrade(
   engineVersion: string,
+  engineBuild?: string,
 ): Promise<BrowserRelayExtensionUpgradeResult> {
   if (!engineVersion) {
     return { action: 'none', reason: 'engine-version-unknown', wrote: false };
   }
 
-  const decision = await decideUpgrade(engineVersion);
+  const decision = await decideUpgrade(engineVersion, engineBuild);
   const { plan } = decision;
+  const install = (): Promise<string> =>
+    engineBuild
+      ? installBrowserRelayExtension(engineVersion, engineBuild)
+      : installBrowserRelayExtension(engineVersion);
 
   // info 需要重载的场景：写盘升级/重装，或文件已一致但运行中的扩展仍旧版
   const needsReload =
@@ -149,7 +167,7 @@ export async function ensureBrowserRelayExtensionUpgrade(
     return toResult(decision, { wrote: false });
   }
 
-  await installBrowserRelayExtension(engineVersion);
+  await install();
   if (needsReload) {
     reloadWhenIdle(decision);
   } else {
@@ -158,7 +176,11 @@ export async function ensureBrowserRelayExtensionUpgrade(
   if (decision.needsRebrand && plan.action === 'none') {
     return toResult(decision, { reason: 'branding-restored', wrote: true });
   }
-  return toResult(decision, { wrote: true, installedVersion: engineVersion });
+  return toResult(decision, {
+    wrote: true,
+    installedVersion: engineVersion,
+    ...(engineBuild ? { installedBuild: engineBuild } : {}),
+  });
 }
 
 

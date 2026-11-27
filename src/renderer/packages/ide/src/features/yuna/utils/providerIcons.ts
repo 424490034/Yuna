@@ -39,6 +39,8 @@ const PROVIDER_ICON_FILE: Record<string, string> = {
 	openrouter: 'openrouter.svg',
 	'qwen-portal': 'qwen.svg',
 	ollama: 'ollama.svg',
+	refuseless: 'custom.svg',
+	arkanecloud: 'custom.svg',
 };
 
 /** 兜底图标文件名 */
