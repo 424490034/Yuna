@@ -9,6 +9,8 @@
  * 显式传入的 env 始终优先于默认值；Windows 键名按大小写不敏感合并。
  */
 
+import { BASH_SESSION_KEY, applyEngineProcessEnv } from '../../securityCore/processEnvContract';
+
 /** 全平台非交互默认值（分页器、编辑器、凭据提示、包管理器） */
 export const NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = {
 	// 分页器统一落到 cat，避免 less/more 等待按键
@@ -106,6 +108,10 @@ export interface NonInteractiveEnvOptions {
 	platform?: NodeJS.Platform;
 	/** 保留继承的区域设置（用户手输命令场景） */
 	inheritLocale?: boolean;
+	/** 写入引擎进程标记（智能体命令为 true，用户终端命令为 false） */
+	engineMarker?: boolean;
+	/** bash 会话标识（写入后由会话内全部子进程继承） */
+	sessionId?: string;
 }
 
 /** 复制环境并丢弃未定义值 */
@@ -236,5 +242,8 @@ export function buildNonInteractiveEnv(options: NonInteractiveEnvOptions = {}): 
 	for (const [key, value] of Object.entries(overrides)) {
 		setEnvValue(env, key, value, platform);
 	}
+	// info 智能体命令写入引擎进程标记与会话标识，供子进程识别与后台收割
+	if (options.engineMarker) applyEngineProcessEnv(env);
+	if (options.sessionId) env[BASH_SESSION_KEY] = options.sessionId;
 	return env;
 }
