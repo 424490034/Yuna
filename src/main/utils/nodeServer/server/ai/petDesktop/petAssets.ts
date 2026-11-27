@@ -1,5 +1,5 @@
 /**
- * petAssets — 桌宠皮肤素材静态路由（GET /pet/asset/:root/:file）
+ * petAssets — 桌宠皮肤素材静态路由（GET /pet-asset/:root/:file）
  *
  * 仅放行经 petPackScanner 扫描登记的 root（userData/pet + 内置 assets/pet 双轨），
  * 严格按 root 目录查文件：查不到 / 目录穿越 / 未登记 root 一律 404，绝不回落其他 root。
@@ -45,7 +45,7 @@ function contentTypeOf(file: string): string {
   return 'application/octet-stream';
 }
 
-/** GET /pet/asset/:root/:file — 校验登记与存在性后回 200 文件字节，否则 404 */
+/** GET /pet-asset/:root/:file — 校验登记与存在性后回 200 文件字节，否则 404 */
 export default async function petAssetFile(props: Props): Promise<void> {
   const req = props.requestBody;
   const res = props.responseBody;
