@@ -207,7 +207,7 @@ function capOversizedMessages(
 const TRIM_PLACEHOLDER_USER = '(请继续)';
 
 /**
- * 对齐裁剪起点到合法 user 边界：跳过保留区最前的 assistant/tool 消息，
+ * 调整裁剪起点到合法 user 边界：跳过保留区最前的 assistant/tool 消息，
  * 直到第一条 user（system 前缀保留）；找不到 user 边界时插入占位 user，
  * 保证 provider 绝不收到 assistant/tool 首条。
  */
@@ -296,7 +296,7 @@ export function trimMessagesByTokens(
     kept.push(source[source.length - 1]);
   }
 
-  // info 对齐 user 边界；保留区不足 minKeep 时也接受（超窗优先）
+  // info 收敛到 user 边界；保留区不足 minKeep 时也接受（超窗优先）
   if (kept.length < minKeepMessages) {
     aiLogger.info(
       `[ContextCompressor] 超窗裁剪低于期望保留数: ${kept.length} < ${minKeepMessages}`,

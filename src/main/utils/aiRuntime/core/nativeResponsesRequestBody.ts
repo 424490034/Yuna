@@ -315,6 +315,13 @@ export function toResponsesTools(
   }
 
   const openAiTools = toOpenAiTools(tools).filter((tool) => tool.type === 'function');
+  // info 保留原始 inputSchema：清理层会去掉 patternProperties 等键，strict 判定需看原始语义
+  const originalSchemas = new Map<string, unknown>();
+  for (const tool of tools) {
+    if (tool.type === 'function') {
+      originalSchemas.set(tool.name, tool.inputSchema);
+    }
+  }
   // info strict 预检隔离：坏 schema 工具（enum/const 与 type 矛盾）单工具剔除，
   // info 防一个工具 400 掉整轮对话（隔离名单仅日志提示，不带工具继续请求）
   const { tools: validatedTools, quarantined } = quarantineInvalidTools(openAiTools);
@@ -332,7 +339,8 @@ export function toResponsesTools(
     // info strict 只能表达闭合对象：自由对象/布尔子 schema 等不可表达节点整工具回退非 strict，
     // info 避免把开放对象静默闭成空对象导致模型参数被丢弃
     const strictEligible =
-      isRecordValue(fn.parameters) && !hasUnrepresentableStrictNode(fn.parameters);
+      isRecordValue(fn.parameters) &&
+      !hasUnrepresentableStrictNode(originalSchemas.get(fn.name ?? '') ?? fn.parameters);
 
     return {
       type: 'function',

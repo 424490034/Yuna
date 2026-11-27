@@ -215,7 +215,10 @@ export class McpStore {
       return this.#data;
     }
     const { data, migrated } = this.#readFromDisk();
-    this.#pruneResults(data);
+    // info 迁移当次不按使用时间清理，保证旧版本缓存完整迁移后再参与后续淘汰
+    if (!migrated) {
+      this.#pruneResults(data);
+    }
     this.#data = data;
     if (migrated) this.#persistMigrated(data);
     return this.#data;

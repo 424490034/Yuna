@@ -61,13 +61,13 @@ describe('buildSkillsIndexFragment 技能索引桥接', () => {
 
 describe('buildSkillsIndexFragment 路由提示收敛', () => {
   it('长描述按 preview 预算截断（不再按 200 字符硬截）', () => {
-    const longDesc = 'word '.repeat(80);
+    const longDesc = Array.from({ length: 80 }, (_, index) => `w${index} `).join('');
     const out = buildSkillsIndexFragment([
       makeSkill({ slug: 'long', name: 'long', description: longDesc }),
     ]);
     const line = out.split('\n').find((item) => item.startsWith('- long:')) ?? '';
     expect(line.length).toBeLessThanOrEqual(110);
-    expect(line).not.toContain(longDesc.slice(190, 200));
+    expect(line).not.toContain('w75 ');
   });
 
   it('传入路由提示缓存时使用压缩结果（≤160）', () => {

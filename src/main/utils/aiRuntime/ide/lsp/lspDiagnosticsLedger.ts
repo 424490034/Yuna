@@ -25,7 +25,7 @@ export function diagnosticMessageText(message: Diagnostic['message']): string {
  * @returns 去重身份
  */
 export function diagnosticIdentity(diagnostic: Diagnostic): string {
-	return diagnosticMessageText(diagnostic).replace(LOCATION_PREFIX_RE, '');
+	return diagnosticMessageText(diagnostic.message).replace(LOCATION_PREFIX_RE, '');
 }
 
 /** 规范化文件缓存键（绝对路径、正斜杠、小写） */

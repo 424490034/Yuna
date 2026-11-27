@@ -157,8 +157,8 @@ function mapContent(value: unknown): McpContentPart[] {
       parts.push({ type: 'image', data: item.data, mimeType: item.mimeType });
       continue;
     }
-    if (item.type === 'resource' && isRecord(item.resource) && typeof item.resource.uri === 'string') {
-      const resource = item.resource;
+    const resource = item.resource;
+    if (item.type === 'resource' && isRecord(resource) && typeof resource.uri === 'string') {
       parts.push({
         type: 'resource',
         resource: {

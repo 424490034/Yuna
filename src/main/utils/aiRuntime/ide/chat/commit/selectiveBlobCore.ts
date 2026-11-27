@@ -17,6 +17,14 @@ export const MAX_DRAFT_FREEZE_BYTES = 8 * 1024 * 1024;
 /** 二进制嗅探字节数 */
 const BINARY_SNIFF_BYTES = 8000;
 
+/** 整体文件在草稿期冻结的 blob 状态 */
+export interface WholeFileState {
+	/** 冻结后的 blob 对象 id */
+	id: string;
+	/** 文件模式（如 100644 / 120000） */
+	mode: string;
+}
+
 /** git 命令结果 */
 export interface GitResult {
 	ok: boolean;

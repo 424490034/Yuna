@@ -24,4 +24,3 @@ describe('resolveEngineRelayRegistryFile', () => {
     expect(registry).toBe(path.join(userData, 'browser-relay', 'engine-staging', 'installs.json'));
   });
 });
-});

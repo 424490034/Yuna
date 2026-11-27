@@ -39,10 +39,10 @@ describe('magicDraftCore', () => {
 
 	it('read 返回编号行，search 返回字面命中', () => {
 		const read = readMagicDraftLines('one\ntwo\nthree', { start_line: 2, end_line: 3 });
-		expect(read.text).toContain('2│two');
-		expect(read.text).toContain('3│three');
+		expect('text' in read && read.text).toContain('2│two');
+		expect('text' in read && read.text).toContain('3│three');
 		const search = searchMagicDraft('one\ntwo\nthree', { query: 'tw' });
-		expect(search.text).toContain('2│two');
+		expect('text' in search && search.text).toContain('2│two');
 	});
 });
 

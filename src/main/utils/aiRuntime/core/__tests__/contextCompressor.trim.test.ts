@@ -11,7 +11,7 @@ import {
 } from '../contextCompressor';
 
 /** 构造文本消息 */
-function msg(role: 'user' | 'assistant' | 'tool', content: string): ModelMessage {
+function msg(role: 'system' | 'user' | 'assistant' | 'tool', content: string): ModelMessage {
   return { role, content } as ModelMessage;
 }
 

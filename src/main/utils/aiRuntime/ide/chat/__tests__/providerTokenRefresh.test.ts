@@ -27,7 +27,7 @@ import {
   refreshClaudeToken,
   refreshCodexToken,
 } from '../providerTokenRefreshCore';
-import { ensureFreshIdeProviderToken } from '../providerTokenRefreshService';
+import { ensureFreshIdeProviderToken, resetProviderTokenRefreshStateForTests } from '../providerTokenRefreshService';
 
 const SETTINGS_KEY = 'IDE_YUNA_SETTINGS_STORE';
 
@@ -43,6 +43,7 @@ function mockFetchResponse(payload: Record<string, unknown>, ok = true, status =
 
 beforeEach(() => {
   mockStoreData.clear();
+  resetProviderTokenRefreshStateForTests();
   (global as { fetch?: unknown }).fetch = undefined;
 });
 

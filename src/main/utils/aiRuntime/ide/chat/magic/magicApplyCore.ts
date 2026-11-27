@@ -25,8 +25,6 @@ export const MAGIC_MAX_TURNS = 12;
 export const MAGIC_COMPLETION_MAX_TOKENS = 16_384;
 /** 单文件跨全部轮次的总预算 */
 export const MAGIC_APPLY_TIMEOUT_MS = 120_000;
-/** 源码字符到 token 的保守估计 */
-const CHARS_PER_TOKEN = 3;
 /** 输出 token 相对字符数的估计 */
 const OUTPUT_TOKENS_PER_CHAR = 0.5;
 /** 输出估计的固定余量 */

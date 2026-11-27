@@ -298,7 +298,7 @@ describe('IdeAsyncJobManagerCore', () => {
       label: 'long',
       run: () => delay(200).then(() => 'x'),
     });
-    void mgr.dispose();
+    await mgr.dispose();
     expect(mgr.register({ threadId: 't1', label: 'n', run: async () => 'n' })).toBeNull();
     expect(mgr.get(job!.id)).toBeUndefined();
   });

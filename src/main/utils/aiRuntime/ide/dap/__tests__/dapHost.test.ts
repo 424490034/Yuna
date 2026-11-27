@@ -243,7 +243,8 @@ describe('DAP 生命周期', () => {
     }
   }, 10_000);
 
-  it('stdout 正常结束后宽限结算挂起请求，不等自身超时', async () => {
+  // info Windows 下子进程关闭 stdout 管道不会在存活期间通知父进程，仅在进程退出后触发 end，故跳过
+  (process.platform === 'win32' ? it.skip : it)('stdout 正常结束后宽限结算挂起请求，不等自身超时', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dap-stdout-end-'));
     const script = path.join(dir, 'stdout-end-adapter.js');
     writeFileSync(

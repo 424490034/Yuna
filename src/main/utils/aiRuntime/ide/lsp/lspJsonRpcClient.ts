@@ -5,17 +5,21 @@
  * 请求与通知收发、服务器反向请求应答、进程异常退出时的挂起请求清理与优雅关闭。
  * 进程生命周期委托给 LspServerProcess，本模块不直接操作 child_process。
  */
-import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
+import {
+	createMessageConnection,
+	NotificationType,
+	StreamMessageReader,
+	StreamMessageWriter,
+} from 'vscode-jsonrpc/node';
 import type {
 	Disposable,
 	MessageConnection,
-	NotificationType,
 	RequestParam,
 	RequestType,
 } from 'vscode-jsonrpc/node';
 import {
 	DidChangeWatchedFilesNotification, DidOpenTextDocumentNotification, ExitNotification, InitializeRequest,
-	InitializedNotification, ProgressNotification, PublishDiagnosticsNotification, ShutdownRequest,
+	InitializedNotification, PublishDiagnosticsNotification, ShutdownRequest,
 } from 'vscode-languageserver-protocol';
 import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
@@ -60,6 +64,9 @@ interface LspProgressParams {
 	/** 进度值 */
 	value?: { kind?: string };
 }
+
+/** 进度通知类型（$/progress） */
+const LspProgressNotification = new NotificationType<LspProgressParams>('$/progress');
 
 /** 语言服务器 JSON-RPC 客户端（一次性会话：start → 收发 → stop） */
 export class LspJsonRpcClient {
@@ -351,7 +358,7 @@ export class LspJsonRpcClient {
 				this.process.touch();
 				this.handlers.onDiagnostics?.(params);
 			}),
-			connection.onNotification(ProgressNotification.type, (params) => {
+			connection.onNotification(LspProgressNotification, (params) => {
 				this.handleProgress(params);
 			})
 		);

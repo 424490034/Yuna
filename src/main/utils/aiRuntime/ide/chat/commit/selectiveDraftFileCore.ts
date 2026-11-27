@@ -163,6 +163,11 @@ export async function loadDraftFile(input: LoadDraftFileInput): Promise<FileChan
 		const after = await freezeAfterState({ input, mode: work.mode, bytes: work.bytes, applyFilters: true, sizeReserved });
 		return whole('mode', after);
 	}
+	// info 超过文本上限的整体文件按 whole 冻结，避免提交期重新读取未审阅内容
+	if (sizeReserved) {
+		const after = await freezeAfterState({ input, mode: work.mode, bytes: work.bytes, applyFilters: true, sizeReserved });
+		return whole('content', after);
+	}
 	const headLines = toLines(headText);
 	const workLines = toLines(workText);
 	const windowAgent = (ms: number | undefined) => input.windowCall(ms)?.agent;

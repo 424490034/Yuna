@@ -1644,7 +1644,7 @@ export async function buildIdeNativeToolEntries(
   // info 结果按模型键缓存（同模型跨轮直用免 IPC）；fail-open：worker 未就绪/超时时保留 catalog 静态值
   await refreshIdeToolProxyDescriptionsCached(proxies, { model: options.model, client: options.client });
   // info 工具清单与 find 可见性在会话首轮冻结，后续轮次沿用同一前缀
-  const scopeKey = `${options.workspaceRoot}\u0000${options.threadId ?? ''}`;
+  const scopeKey = `${options.workspaceRoot}\u0000${options.threadId ?? ''}\u0000${options.model ?? ''}`;
   const toolNames = proxies.map((proxyTool) => proxyTool.name);
   const findVisible = findHintVisible(scopeKey, toolNames);
   const entries: Record<string, IdeNativeToolEntry> = {};

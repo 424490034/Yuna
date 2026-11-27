@@ -166,6 +166,12 @@ const inflight = new Map<string, Promise<void>>();
 /** 瞬时失败退避内存态（providerId → 可再次刷新的时间；持久态同步写回设置） */
 const transientBackoff = new Map<string, number>();
 
+/** 清空进程内瞬时退避与在飞去重状态，供用例隔离模块级可变状态 */
+export function resetProviderTokenRefreshStateForTests(): void {
+  transientBackoff.clear();
+  inflight.clear();
+}
+
 /** 读取设置快照 */
 function readSnapshot(): SettingsSnapshot {
   return (store.get(StoreStorageKey.IdeYunaSettingsStore) as SettingsSnapshot | undefined) ?? {};

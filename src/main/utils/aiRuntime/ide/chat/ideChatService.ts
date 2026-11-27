@@ -5352,7 +5352,7 @@ interface SkillCapabilitySnapshot {
   /** 本轮模型可见技能（已完成 manual-only 与 provider 装配） */
   skills: AgentPrepSkill[];
   /** skill:// 注册清单（装配结果 + 已安装技能补位） */
-  registrySkills: AgentPrepSkill[];
+  registrySkills: Parameters<typeof syncProcessSkillsBase>[0];
   /** 磁盘发现警告 */
   warnings: SkillWarning[];
   /** 扫描时间 */

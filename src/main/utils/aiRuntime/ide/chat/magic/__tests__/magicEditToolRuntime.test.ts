@@ -299,7 +299,7 @@ describe('runMagicEditPayload 边界', () => {
 		const file = path.join(workspace, 'sample.js');
 		await fsp.writeFile(file, SOURCE, 'utf8');
 		const { complete, requests } = sequenceCompleter([
-			replaceReply('\tfor (const item of items) {\n\t\tsum += item;\n\t}\n', ''),
+			replaceReply('\treturn sum;\n}', '\treturn sum;'),
 			'DONE',
 		]);
 
