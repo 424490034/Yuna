@@ -1449,6 +1449,8 @@ export enum NodeIPCServerUrl {
   IdeEcosystemRpc = '/ide/ecosystem/rpc',
   // info IDE 桌宠设置 RPC（读取/更新桌宠设置快照，更新后推送桌宠窗口）
   IdePetSettingsRpc = '/ide/pet-settings/rpc',
+  // info 桌宠皮肤素材静态路由（GET /pet/asset/:root/:file，仅放行扫描登记的 root）
+  PetAssetFile = '/pet/asset/:root/:file',
   // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
   IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）
