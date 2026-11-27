@@ -26,6 +26,8 @@ import {
   type PanelSpec,
 } from './panel-checks';
 import { ensureSmokeFixtures } from './fixtures';
+import { EXTENDED_PANEL_SPECS } from './extended-panels';
+import { collectPanelExtras, type PanelExtrasResult } from './panel-extras';
 import {
   CACHE_DIR,
   READY_FILE,
@@ -76,6 +78,18 @@ interface CaptureRecord {
   snapshot: PanelSnapshot;
   // 截图路径
   screenshot: string | null;
+  // 扩展面附加校验结果
+  extras?: PanelExtrasResult;
+}
+
+// 可选面跳过记录（不参与整体状态判定）
+interface SkippedPanel {
+  // 面板标识
+  id: string;
+  // 主题
+  theme: PanelSnapshot['theme'];
+  // 跳过原因
+  reason: string;
 }
 
 // 冒烟报告
@@ -92,6 +106,10 @@ interface SmokeReport {
   verdicts: PanelVerdict[];
   // 快照记录
   captures: CaptureRecord[];
+  // 可选面跳过记录（需实机触发的面）
+  skipped: SkippedPanel[];
+  // 本次覆盖的扩展面标签
+  coveredChecks: string[];
   // 跳过原因
   skipReasons: string[];
   // 可执行步骤
@@ -233,6 +251,12 @@ async function main(): Promise<void> {
   const verdicts: PanelVerdict[] = [];
   // 快照记录
   const captures: CaptureRecord[] = [];
+  // 可选面跳过记录
+  const skipped: SkippedPanel[] = [];
+  // 已覆盖的扩展面标签
+  const coveredChecks = new Set<string>();
+  // 基础与扩展面板合并执行
+  const allSpecs: readonly PanelSpec[] = [...PANEL_SPECS, ...EXTENDED_PANEL_SPECS];
   // 跳过原因
   const skipReasons: string[] = [];
   // 子进程
@@ -294,22 +318,57 @@ async function main(): Promise<void> {
             skipReasons.push(`主题 ${theme} 跳过：${switched.reason ?? '未知原因'}`);
             continue;
           }
-          for (const spec of PANEL_SPECS) {
+          for (const spec of allSpecs) {
             try {
               await preparePanel(cdp, spec, prepareContext ?? undefined);
               // 面板快照
               const snapshot = await capturePanel(cdp, spec, theme);
-              verdicts.push(evaluatePanelSnapshot(snapshot));
+              // 扩展面附加校验
+              const extras = await collectPanelExtras(cdp, spec, theme);
+              if (extras.skipReason) {
+                // 可选面在默认启动态不可用：记 skipped，不计入整体状态
+                skipped.push({ id: spec.id, theme, reason: extras.skipReason });
+                await cleanupPanel(cdp, spec).catch(() => undefined);
+                continue;
+              }
+              // 面板判定
+              const verdict = evaluatePanelSnapshot(snapshot);
+              if (extras.reasons.length > 0) {
+                verdict.reasons.push(...extras.reasons);
+                verdict.status = 'fail';
+              }
+              verdicts.push(verdict);
+              if (extras.refreshSkipReason) {
+                // 设置事件子项不可用单独记 skipped，面板本身仍计入覆盖
+                skipped.push({
+                  id: `${spec.id}:settingsEvent`,
+                  theme,
+                  reason: extras.refreshSkipReason,
+                });
+              }
+              for (const check of spec.checks ?? []) {
+                if (check === 'settingsEventRefresh' && extras.refreshSkipReason) {
+                  continue;
+                }
+                coveredChecks.add(check);
+              }
               captures.push({
                 id: spec.id,
                 theme,
                 snapshot,
                 screenshot: await saveScreenshot(cdp, spec, theme),
+                extras,
               });
               await cleanupPanel(cdp, spec).catch(() => undefined);
             } catch (error) {
               if (isTransportError(error)) {
                 throw error;
+              }
+              if (spec.optional) {
+                // 可选面未出现（需实机触发）：记 skipped，不阻塞整体判定
+                skipped.push({ id: spec.id, theme, reason: toMessage(error) });
+                await cleanupPanel(cdp, spec).catch(() => undefined);
+                continue;
               }
               verdicts.push({
                 id: spec.id,
@@ -352,12 +411,20 @@ async function main(): Promise<void> {
     summary,
     verdicts,
     captures,
+    skipped,
+    coveredChecks: [...coveredChecks],
     skipReasons,
     executableSteps: EXECUTABLE_STEPS,
   };
   // 报告路径
   const reportPath = writeReport(report);
-  console.log(JSON.stringify({ status: summary.status, summary, reportPath }, null, 2));
+  console.log(JSON.stringify({
+    status: summary.status,
+    summary,
+    skipped,
+    coveredChecks: [...coveredChecks],
+    reportPath,
+  }, null, 2));
   process.exitCode = summary.status === 'fail' ? 1 : 0;
 }
 
