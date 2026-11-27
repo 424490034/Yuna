@@ -107,6 +107,8 @@ describe('prepareAgentUserTurn 规则 @ 引用内联展开', () => {
       rules,
       workspaceRoot: 'D:/w',
       ruleImportReader: mapReader({}),
+      // info 关闭祖先上下文收集：本用例只验证「无 @ 引用时提供 workspaceRoot 不改变输出字节」
+      ancestorContext: { enabled: false },
     });
     const withoutRoot = prepareAgentUserTurn({
       userText: '普通消息',
