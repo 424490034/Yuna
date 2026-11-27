@@ -11,6 +11,8 @@ import {
   MAX_IDE_CONTEXT_WINDOW_TOKENS,
   heuristicContextWindowTokens,
 } from '../../../../../../../shared/ai/ideContextWindow';
+// info token 折算统一走共享 token 核心，避免渲染层与主进程 CJK 口径分叉
+import { estimateTokensFromCjkStats } from '../../../../../../../shared/ai/tokenCore';
 
 /** 模型家族上下文窗口启发式（透传共享模块；主进程压缩侧同源） */
 export { heuristicContextWindowTokens };
@@ -301,9 +303,9 @@ function estimateMessagesTextStats(
 	return { chars, cjk };
 }
 
-/** 文本 token 估算（CJK 表意字符 1 token/字，其余 chars/4；与主进程压缩估算同口径） */
+/** 文本 token 估算（CJK 1 token/字，其余 chars/4；委托共享 token 核心，与主进程同口径） */
 function textTokensFromStats(stats: { chars: number; cjk: number }): number {
-	return stats.cjk + Math.ceil(Math.max(0, stats.chars - stats.cjk) / 4);
+	return estimateTokensFromCjkStats({ chars: stats.chars, cjk: stats.cjk });
 }
 
 /** 组合器片段的文本 token 估算（含 CJK 加权；图片走独立估算） */

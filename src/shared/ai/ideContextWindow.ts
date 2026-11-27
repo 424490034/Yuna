@@ -115,18 +115,13 @@ export function computeCompactTokenLimit(
   );
 }
 
-/** CJK 表意字符（中日韩/扩展A/兼容表意/假名/谚文）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
-const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
+// info CJK 判定与折算统一收敛到共享 token 核心，主进程压缩侧与渲染层计量条同源
+export { countCjkChars, estimateTextTokens } from './tokenCore';
+import { estimateTextTokens as estimateSharedTextTokens } from './tokenCore';
 
-/** 统计文本中 CJK 表意字符数（与主进程压缩估算同口径） */
-export function countCjkChars(text: string): number {
-  return text.match(CJK_CHAR_PATTERN)?.length ?? 0;
-}
-
-/** 文本 token 估算（CJK 表意字符 1 token/字，其余 chars/4；主进程压缩侧同口径，供渲染层计量条共用） */
+/** 文本 token 估算（CJK 1 token/字，其余 chars/4；委托共享 token 核心） */
 export function estimateIdeaTextTokens(text: string): number {
-  const cjkCount = countCjkChars(text);
-  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
+  return estimateSharedTextTokens(text);
 }
 
 /** 窗口规则条目（模式 → 窗口 token；按声明顺序优先匹配） */

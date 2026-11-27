@@ -14,6 +14,8 @@ import {
   budgetToolResults,
   stringifyAgentAssistantPayload,
 } from './structuredAssistantCore';
+// info token 估算委托共享核心，主进程与渲染层统一 CJK 口径
+import { estimateTextTokens as estimateSharedTextTokens } from '../../../../../shared/ai/tokenCore';
 // info 手动压缩无操作原因（供 /compact 精确回显，不再把任何 no-op 归因为阈值）
 import type { CompactionNoOpReason } from './compactCommandCore';
 // info 预算裁剪工具保护（内部引用读取 / 不可重现结果不裁剪；匹配器为整工具名或谓词两种形态）
@@ -1087,14 +1089,11 @@ export function buildSummaryContextMessage(summary: string): string {
 /** 多模态图片 low-detail 下限档 token（渲染层 tile 公式最小档 85+170×1=255 的保守取整） */
 const IMAGE_LOW_DETAIL_TOKENS = 256;
 
-/** CJK 表意字符（中日韩文本/扩展A/兼容表意）：约 1 字符 ≈ 1 token，chars/4 低估约 4 倍 */
-const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
-
 /**
  * 计量上下文（模型与厂商）
  *
  * 提供时走统一计量门面（按编码族路由到精确/近似/校准层）；
- * 缺省时回退本仓字符级启发式（冷启动口径，不高估）。
+ * 缺省时回退共享 token 核心 CJK 加权字符级启发式（冷启动口径，不高估）。
  */
 export interface TokenEstimateContext {
   /** 目标模型 id */
@@ -1103,13 +1102,12 @@ export interface TokenEstimateContext {
   vendorId?: string;
 }
 
-/** 文本 token 估算（提供计量上下文时走统一计量门面，否则用字符级启发式） */
+/** 文本 token 估算（提供计量上下文时走统一计量门面，否则用共享 CJK 加权启发式） */
 export function estimateTextTokens(text: string, context?: TokenEstimateContext): number {
   if (context?.modelId) {
     return countTextTokens(text, { modelId: context.modelId, vendorId: context.vendorId });
   }
-  const cjkCount = text.match(CJK_CHAR_PATTERN)?.length ?? 0;
-  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
+  return estimateSharedTextTokens(text);
 }
 
 /**

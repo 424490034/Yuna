@@ -9,15 +9,14 @@ import {
   type BudgetTrimContextEntry,
   type ContextEntry,
 } from './types';
+// info 默认 token 估算委托共享核心：CJK 按 1 token/字，避免纯 chars/4 低估 4 倍
+import { estimateTextTokens } from '../../../../../../shared/ai/tokenCore';
 
 /** 预算裁剪默认占位文案 */
 export const BUDGET_TRIM_PLACEHOLDER = '[工具结果已裁剪]';
 
 /** 默认最小释放量（释放不足该值不裁剪） */
 const DEFAULT_MIN_FREED_TOKENS = 1;
-
-/** 正文字符数与 token 的折算基数（4 字符 ≈ 1 token） */
-const CHARS_PER_TOKEN = 4;
 
 /** 预算裁剪写入入参 */
 export interface ApplyBudgetTrimInput {
@@ -77,7 +76,7 @@ function createLocalEntryId(timestamp: number): string {
  */
 function defaultEstimateTokens(entry: ContextEntry): number {
   if (entry.kind === 'message' || entry.kind === 'custom_message') {
-    return Math.ceil(entry.content.length / CHARS_PER_TOKEN);
+    return estimateTextTokens(entry.content);
   }
   return 0;
 }
