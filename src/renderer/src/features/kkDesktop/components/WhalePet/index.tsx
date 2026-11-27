@@ -464,6 +464,28 @@ export const WhalePet: React.FC = () => {
     return merged;
   }, [bubbleRouter.messages, workOutput.displayText, bubbleMessage, primaryPetId]);
 
+  /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；全部实例共用同一组回调） */
+  const stageBinders = useMemo(
+    () => ({
+      onPointerDown: interaction.onPointerDown,
+      onPointerMove: interaction.onPointerMove,
+      onPointerUp: interaction.onPointerUp,
+      onPointerCancel: interaction.onPointerCancel,
+      onClick: interaction.onClick,
+      onDoubleClick: interaction.onDoubleClick,
+      onContextMenu: handleStageContextMenu,
+    }),
+    [
+      interaction.onPointerDown,
+      interaction.onPointerMove,
+      interaction.onPointerUp,
+      interaction.onPointerCancel,
+      interaction.onClick,
+      interaction.onDoubleClick,
+      handleStageContextMenu,
+    ],
+  );
+
   /** 打字机覆盖路由（非空时主实例显示 override，其余实例保持各自队列文案） */
   const overridePetId = workOutput.displayText ? primaryPetId : '';
   /** 打字机覆盖内容 */
@@ -850,16 +872,10 @@ export const WhalePet: React.FC = () => {
             font={settings?.font ?? 13}
             onBubbleClick={handleBubbleClick}
             onStageReady={handleAllStages}
-            onPointerDown={interaction.onPointerDown}
             onPointerDownAt={interaction.setActivePet}
-            onPointerMove={interaction.onPointerMove}
-            onPointerUp={interaction.onPointerUp}
-            onPointerCancel={interaction.onPointerCancel}
-            onClick={interaction.onClick}
-            onDoubleClick={interaction.onDoubleClick}
-            onContextMenu={handleStageContextMenu}
-            onPointerEnter={handlePointerEnterAt}
+            onPointerEnterAt={handlePointerEnterAt}
             onPointerLeave={hotkeys.onPointerLeave}
+            stageBinders={stageBinders}
           />
           {/* 次实例自主循环挂载（每只一个 binder；渲染 null 不产出 DOM） */}
           {petInstances.filter((pet) => pet.id !== primaryPetId).map((pet) => (
