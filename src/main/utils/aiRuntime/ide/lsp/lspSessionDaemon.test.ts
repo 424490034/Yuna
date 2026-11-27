@@ -4,6 +4,7 @@
 // info 复用、隔离、TTL 与崩溃重建均在进程级守护器内完成，不依赖真实子进程
 import { RequestType as RpcRequestType } from 'vscode-jsonrpc/node';
 import type { NotificationType, RequestParam, RequestType } from 'vscode-jsonrpc/node';
+import type { FileEvent } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { LspSessionDaemon } from './lspSessionDaemon';
 import type { LspSessionContext, LspSessionHandle } from './lspSessionTypes';
@@ -37,6 +38,8 @@ class FakeSession implements LspSessionHandle {
 	syncDisposes = 0;
 	/** 心跳次数 */
 	keepAlives = 0;
+	/** 收到的转发文件变更 */
+	watchedChanges: FileEvent[] = [];
 	/** 心跳能力（不具备时模拟无法控制的外部 server） */
 	keepAlive?: () => void;
 
@@ -62,6 +65,11 @@ class FakeSession implements LspSessionHandle {
 	/** 忽略通知 */
 	async notify<P>(_type: NotificationType<P>, _params: RequestParam<P>): Promise<void> {
 		// 无需记录
+	}
+
+	/** 记录转发的文件变更（不参与协议活动判定） */
+	async notifyWatchedFiles(changes: FileEvent[]): Promise<void> {
+		this.watchedChanges.push(...changes);
 	}
 
 	/** 关闭会话 */
@@ -327,6 +335,22 @@ describe('LspSessionDaemon 空闲心跳', () => {
 		expect(session.keepAlives).toBe(baseline);
 		advance(20);
 		await waitFor(() => session.keepAlives > baseline);
+		await daemon.disposeAll();
+	});
+
+	it('转发的 watched-file 变更不计入协议活动', async () => {
+		const { daemon, factory, advance } = setup(60_000, { keepAlive: true, keepAliveIntervalMs: 50 });
+		const config = mkConfig();
+		const handle = await daemon.acquire({ workspaceRoot: '/ws', serverId: 'py', config });
+		const session = factory.created[0]!;
+		advance(40);
+		await handle!.notifyWatchedFiles?.([
+			{ uri: 'file:///ws/a.ts', type: 2 },
+		]);
+		expect(session.watchedChanges).toHaveLength(1);
+		advance(20);
+		await waitFor(() => session.keepAlives >= 1);
+		expect(handle!.isRunning()).toBe(true);
 		await daemon.disposeAll();
 	});
 

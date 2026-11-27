@@ -52,6 +52,8 @@ export interface LspSessionHandle {
 	onUnregistration?: (listener: LspRegistrationListener) => () => void;
 	/** 向服务器投递外部文件变更（workspace/didChangeWatchedFiles） */
 	notifyWatchedFiles?: (changes: FileEvent[]) => Promise<void>;
+	/** 等待首个 didOpen 触发的项目加载完成（静默/进度窗口兜底） */
+	waitForProjectLoaded?: () => Promise<void>;
 }
 
 /** 会话构造器：由调用方桥接真实客户端与握手参数 */

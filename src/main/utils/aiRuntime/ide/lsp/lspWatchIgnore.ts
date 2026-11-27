@@ -10,9 +10,30 @@
 /** 内建忽略目录（不区分大小写） */
 export const DEFAULT_WATCH_IGNORED_DIRS: readonly string[] = ['node_modules', '.git', '.yuna', 'dist'];
 
+/** 任何配置下都不监听的目录名（依赖目录与版本库元数据） */
+const NEVER_WATCHED_DIR_NAMES: ReadonlySet<string> = new Set(['node_modules', '.git']);
+
 /** 规范化忽略名称集合 */
 function ignoredNameSet(ignored: readonly string[]): Set<string> {
 	return new Set(ignored.map((name) => name.toLowerCase()));
+}
+
+/** 判断相对路径是否落在永不监听的目录段（依赖目录、VCS 对象库） */
+function isNeverWatchedRelative(segments: readonly string[]): boolean {
+	for (let index = 0; index < segments.length; index += 1) {
+		const segment = segments[index];
+		if (segment === 'node_modules') {
+			return true;
+		}
+		const next = segments[index + 1];
+		if (segment === '.git' && (next === 'objects' || next === 'subtree-cache')) {
+			return true;
+		}
+		if (segment === '.hg' && next === 'store') {
+			return true;
+		}
+	}
+	return false;
 }
 
 /** 判断相对基准目录的路径是否落在忽略目录内 */
@@ -22,7 +43,7 @@ export function isIgnoredWatchRelativePath(
 ): boolean {
 	const names = ignoredNameSet(ignored);
 	const segments = relativePath.replace(/\\/g, '/').toLowerCase().split('/');
-	return segments.some((segment) => names.has(segment));
+	return isNeverWatchedRelative(segments) || segments.some((segment) => names.has(segment));
 }
 
 /** 判断路径是否落在忽略目录内 */
@@ -38,5 +59,6 @@ export function isIgnoredWatchDirName(
 	name: string,
 	ignored: readonly string[] = DEFAULT_WATCH_IGNORED_DIRS
 ): boolean {
-	return ignoredNameSet(ignored).has(name.toLowerCase());
+	const normalized = name.toLowerCase();
+	return NEVER_WATCHED_DIR_NAMES.has(normalized) || ignoredNameSet(ignored).has(normalized);
 }

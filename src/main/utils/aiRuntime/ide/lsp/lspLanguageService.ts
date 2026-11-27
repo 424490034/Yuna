@@ -8,10 +8,12 @@
 import { fileURLToPath } from 'node:url';
 import type { Diagnostic, PublishDiagnosticsParams } from 'vscode-languageserver-protocol';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
+import { LspDiagnosticsLedger } from './lspDiagnosticsLedger';
 import { LspDiagnosticsStore } from './lspDiagnosticsStore';
 import type { LspLanguageServiceOptions, LspReloadOptions } from './lspLanguageServiceOptions';
 import { fileUriOf } from './lspPathUtils';
 import { LspPullCoordinator } from './lspPullCoordinator';
+import { limitDiagnosticMessages } from './lspPullDiagnostics';
 import { executeLspCommand, executeLspQuery } from './lspQueryExecutor';
 import type { LspQueryInput } from './lspQueryTypes';
 import type { LspServerReloadOutcome } from './lspServerReload';
@@ -54,6 +56,8 @@ export class LspLanguageService {
 	private readonly sessionDaemon: LspSessionDaemon;
 	/** 诊断缓存（推送与拉取分源合并） */
 	private readonly diagnostics = new LspDiagnosticsStore();
+	/** 跨轮诊断增量账本（只返回新增消息） */
+	private readonly diagnosticsLedger = new LspDiagnosticsLedger();
 	/** 诊断转发回调 */
 	private readonly diagnosticsListeners = new Set<(serverId: string, params: PublishDiagnosticsParams) => void>();
 	/** 拉取诊断协调器 */
@@ -127,6 +131,8 @@ export class LspLanguageService {
 		if ([...this.entries.values()].every((entry) => Object.keys(entry.servers).length === 0)) {
 			this.diagnostics.clear();
 		}
+		// info 配置变更后诊断来源可能整体变化，重置增量账本以重新报告当前问题
+		this.diagnosticsLedger.clear();
 	}
 
 	/** 停止全部会话（应用退出 / 关闭总开关时调用） */
@@ -135,6 +141,7 @@ export class LspLanguageService {
 		const entries = [...this.entries.values()];
 		this.entries.clear();
 		this.diagnostics.clear();
+		this.diagnosticsLedger.clear();
 		for (const entry of entries) {
 			this.unbindEntry(entry);
 		}
@@ -171,10 +178,14 @@ export class LspLanguageService {
 		return manager.changeDocument(fileUriOf(filePath), text);
 	}
 
-	/** 关闭文档；无归属返回 false */
+	/** 关闭文档；无归属返回 false。关闭后清除该文件的增量账本，重开时可重新报告 */
 	async closeDocument(workspaceRoot: string, filePath: string): Promise<boolean> {
 		const manager = await this.managerFor(workspaceRoot);
-		return manager.closeDocument(fileUriOf(filePath));
+		const handled = await manager.closeDocument(fileUriOf(filePath));
+		if (handled) {
+			this.diagnosticsLedger.clear(filePath);
+		}
+		return handled;
 	}
 
 	/** 执行语义查询；查询前先把已打开文档与磁盘对账，避免基于陈旧副本计算位置 */
@@ -215,7 +226,14 @@ export class LspLanguageService {
 			}
 		}
 		const { unreported, unchanged, failed } = collection;
-		return { diagnostics: this.diagnostics.get(filePath), unreported, unchanged, failed };
+		// info 只把本轮新增诊断交给调用方：无变化不重复推送，同时受 50 条硬上限约束
+		const fresh = this.diagnosticsLedger.reduce(filePath, this.diagnostics.get(filePath));
+		return {
+			diagnostics: limitDiagnosticMessages(fresh),
+			unreported,
+			unchanged,
+			failed,
+		};
 	}
 
 	/** 取某文件最近的合并诊断（无缓存返回空数组） */

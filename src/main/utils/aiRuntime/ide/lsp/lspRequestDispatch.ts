@@ -54,7 +54,12 @@ export async function requestPrimaryForDocument<P, R, E>(input: {
 		return null;
 	}
 	const session = await pool.ensureSession(route.serverId, route.config);
-	return session ? session.request(type, params, timeoutMs) : null;
+	if (!session) {
+		return null;
+	}
+	// info 语义查询等首个 didOpen 后的项目加载窗口，避免冷启动索引未就绪时返回空结果
+	await session.waitForProjectLoaded?.();
+	return session.request(type, params, timeoutMs);
 }
 
 /** 向全部归属会话分发请求（失败隔离；可选会话过滤） */

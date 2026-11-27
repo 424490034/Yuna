@@ -243,6 +243,62 @@ describe('DAP 生命周期', () => {
     }
   }, 10_000);
 
+  it('stdout 正常结束后宽限结算挂起请求，不等自身超时', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dap-stdout-end-'));
+    const script = path.join(dir, 'stdout-end-adapter.js');
+    writeFileSync(
+      script,
+      String.raw`
+let buffer = Buffer.alloc(0);
+const send = (payload) => {
+  const json = JSON.stringify(payload);
+  process.stdout.write('Content-Length: ' + Buffer.byteLength(json, 'utf8') + '\r\n\r\n' + json);
+};
+const handle = (message) => {
+  if (message.type !== 'request') return;
+  if (message.command === 'hang') return;
+  send({ seq: 1, type: 'response', request_seq: message.seq, success: true, command: message.command, body: {} });
+  if (message.command === 'closeStdout') setImmediate(() => process.stdout.end());
+};
+process.stdin.on('data', (chunk) => {
+  buffer = Buffer.concat([buffer, chunk]);
+  for (;;) {
+    const sep = buffer.indexOf('\r\n\r\n');
+    if (sep < 0) break;
+    const match = /Content-Length:\s*(\d+)/i.exec(buffer.subarray(0, sep).toString('ascii'));
+    if (!match) break;
+    const length = Number(match[1]);
+    const start = sep + 4;
+    if (buffer.length < start + length) break;
+    const body = buffer.subarray(start, start + length).toString('utf8');
+    buffer = buffer.subarray(start + length);
+    handle(JSON.parse(body));
+  }
+});
+setInterval(() => {}, 1000);
+`,
+      'utf8',
+    );
+    const session = await startDapSession({
+      command: process.execPath,
+      args: [script],
+      program: 'main.js',
+      cwd: dir,
+      autoHandshake: false,
+      timeoutMs: 5000,
+    });
+    try {
+      const pending = session.request('hang', undefined, { timeoutMs: 10_000 });
+      await session.request('closeStdout');
+      const started = Date.now();
+      await expect(pending).rejects.toThrow(/输出流|连接已关闭/);
+      expect(Date.now() - started).toBeLessThan(1500);
+    } finally {
+      session.dispose();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    }
+  }, 10_000);
+
   it('socket 启动失败快速拒绝', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'dap-socket-fail-'));
     try {
