@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import styled from 'styled-components';
 import {
   groupThirdMenuItems,
+  isPetMenuActionId,
   mergePetMenuItems,
   PET_MENU_ACTION_EVENT,
-  PET_MENU_ACTION_IDS,
   PET_MENU_CLICK_CHANNEL,
   type PetMenuActionDetail,
   type PetMenuClickPayload,
@@ -164,7 +164,7 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     (event: React.MouseEvent<HTMLButtonElement>, id: PetMenuItemId) => {
       event.preventDefault();
       event.stopPropagation();
-      if (PET_MENU_ACTION_IDS.has(id)) {
+      if (isPetMenuActionId(id)) {
         /** 动作事件负载 */
         const detail: PetMenuActionDetail = { action: id, petId };
         window.dispatchEvent(new CustomEvent<PetMenuActionDetail>(PET_MENU_ACTION_EVENT, { detail }));

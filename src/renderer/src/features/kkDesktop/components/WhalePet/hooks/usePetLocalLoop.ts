@@ -118,7 +118,7 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
         sleepMarkRef.current.asleep();
       },
     });
-  }, [playIdle, sleepSets]);
+  }, [clearIdleTimer, playIdle, sleepSets]);
 
   /** 睡眠系统（空闲入睡定时 + 梦话周期） */
   const { markInteraction, markAsleep, markAwake } = useSleepSystem({

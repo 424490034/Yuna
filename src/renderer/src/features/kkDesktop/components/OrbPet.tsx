@@ -3,6 +3,7 @@ import styled from 'styled-components';
 import { KKOrb } from '../../wallpaper/components/kk/components/KKOrb';
 import { usePetHitArea, type PetInstanceState } from './WhalePet/hooks/usePetHitArea';
 import { PetContextMenu, type PetMenuItem, type PetMenuItemId } from './WhalePet/PetContextMenu';
+import type { PetThirdMenuItem } from './WhalePet/petMenuModel';
 import { IconSize } from '../../wallpaper/themes/macos/consts/dock';
 import type { PetWindowController } from './WhalePet/hooks/usePetWindow';
 
@@ -47,6 +48,12 @@ export type OrbPetProps = {
   menuItems: PetMenuItem[];
   /** 右键菜单选择回调（动作统一由父级分发） */
   onMenuSelect: (id: PetMenuItemId) => void;
+  /** 第三方菜单项列表（T8 契约；父级订阅推送传入） */
+  thirdPartyItems?: PetThirdMenuItem[];
+  /** 触发实例 id（第三方点击上报与动作事件负载携带） */
+  petId?: string;
+  /** 宿主是否睡觉中（「睡觉/起来」文案切换；orb 无睡觉态恒 false） */
+  sleeping?: boolean;
 };
 
 /** 精灵球形态桌宠（本地交互 + 窗口拖动 + 右键菜单 + 穿透上报） */
@@ -58,6 +65,9 @@ export const OrbPet: React.FC<OrbPetProps> = ({
   onBoardClose,
   menuItems,
   onMenuSelect,
+  thirdPartyItems = [],
+  petId = 'main',
+  sleeping = false,
 }) => {
   /** 右键菜单状态 */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -152,6 +162,9 @@ export const OrbPet: React.FC<OrbPetProps> = ({
           items={menuItems}
           onSelect={onMenuSelect}
           onClose={handleMenuClose}
+          thirdPartyItems={thirdPartyItems}
+          petId={petId}
+          sleeping={sleeping}
         />
       )}
     </>
