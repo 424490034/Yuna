@@ -21,6 +21,8 @@ jest.mock('../../../../logger', () => ({
 
 import {
   isTokenExpiring,
+  mergeRefreshExpiresAt,
+  ProviderTokenRefreshError,
   refreshAntigravityToken,
   refreshClaudeToken,
   refreshCodexToken,
@@ -203,7 +205,7 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
               provider: 'claude',
               accessToken: 'fresh',
               refreshToken: 'rt1',
-              // info claude lead 为 4 小时，用 24h 后过期验证「新鲜」
+              // info claude 续期窗口为 5 分钟，用 24h 后过期验证「新鲜」
               expiresAt: Date.now() + 24 * 3_600_000,
             },
           },
@@ -219,8 +221,8 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('临期窗口按通道分级（claude 4h lead 内触发，antigravity 5min 外不触发）', async () => {
-    // info claude：2 小时后过期 → 4h lead 内应刷新
+  it('临期窗口按通道分级（claude 5min 内触发，antigravity 5min 外不触发）', async () => {
+    // info claude：2 分钟后过期 → 5min 续期窗口内应刷新
     mockStoreData.set(SETTINGS_KEY, {
       defaultModel: 'm1',
       models: {
@@ -232,7 +234,7 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
               provider: 'claude',
               accessToken: 'old',
               refreshToken: 'rt1',
-              expiresAt: Date.now() + 2 * 3_600_000,
+              expiresAt: Date.now() + 2 * 60_000,
             },
           },
         ],
@@ -355,5 +357,228 @@ describe('ensureFreshIdeProviderToken（协调器）', () => {
       models: { providers: Array<{ apiKey: string }> };
     };
     expect(snapshot.models.providers[0].apiKey).toBe('old');
+  });
+});
+
+// info 构造非 2xx 响应（携带 RFC 6749 错误体）
+function mockFetchError(payload: Record<string, unknown>, status: number): jest.Mock {
+  return jest.fn().mockResolvedValue({
+    ok: false,
+    status,
+    text: async () => JSON.stringify(payload),
+    json: async () => payload,
+  }) as unknown as jest.Mock;
+}
+
+// info 注入单个 claude oauth provider 到设置存储
+function seedClaudeProvider(oauthAuth: Record<string, unknown>): void {
+  mockStoreData.set(SETTINGS_KEY, {
+    defaultModel: 'm1',
+    models: {
+      providers: [{ id: 'p1', apiKey: 'old', oauthAuth: { provider: 'claude', ...oauthAuth } }],
+      entries: [{ id: 'm1', providerId: 'p1' }],
+    },
+  });
+}
+
+// info 读取写回后的 provider oauthAuth
+function readOauthAuth(): Record<string, unknown> {
+  const snapshot = mockStoreData.get(SETTINGS_KEY) as {
+    models: { providers: Array<{ apiKey: string; oauthAuth: Record<string, unknown> }> };
+  };
+  return snapshot.models.providers[0].oauthAuth;
+}
+
+// info 读取写回后的 provider apiKey
+function readApiKey(): string {
+  const snapshot = mockStoreData.get(SETTINGS_KEY) as {
+    models: { providers: Array<{ apiKey: string }> };
+  };
+  return snapshot.models.providers[0].apiKey;
+}
+
+describe('Claude refresh 新协议', () => {
+  it('发送 Accept/axios UA 头、六项 scope 与 organization_id', async () => {
+    const fetchMock = mockFetchResponse({ access_token: 'a', expires_in: 3600 });
+    await refreshClaudeToken('rt1', fetchMock as unknown as typeof fetch, {
+      organizationId: 'org-1',
+    });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Accept).toBe('application/json, text/plain, */*');
+    expect(headers['User-Agent']).toMatch(/^axios\//);
+    expect(headers['Content-Type']).toBe('application/json');
+    const body = JSON.parse(String(init.body)) as Record<string, string>;
+    expect(body.scope).toBe(
+      'user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins',
+    );
+    expect(body.organization_id).toBe('org-1');
+  });
+
+  it('400 invalid_scope 去 scope 重试一次（第二笔无 scope 字段）', async () => {
+    const bodies: Array<Record<string, string>> = [];
+    const fetchMock = jest.fn().mockImplementation(async (_input: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, string>);
+      if (bodies.length === 1) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: 'invalid_scope' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'a2', expires_in: 3600 }),
+      };
+    });
+    const result = await refreshClaudeToken('rt1', fetchMock as unknown as typeof fetch);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toHaveProperty('scope');
+    expect(bodies[1]).not.toHaveProperty('scope');
+    expect(result.accessToken).toBe('a2');
+  });
+
+  it('refresh_token_expires_in 映射为 refreshExpiresAtMs', async () => {
+    const fetchMock = mockFetchResponse({
+      access_token: 'a',
+      expires_in: 3600,
+      refresh_token_expires_in: 86400,
+    });
+    const before = Date.now();
+    const result = await refreshClaudeToken('rt1', fetchMock as unknown as typeof fetch);
+    expect(result.refreshExpiresAtMs).toBeGreaterThanOrEqual(before + 86_400_000);
+  });
+
+  it('invalid_grant 判死，account_on_hold 不判死，401 invalid_client 不判死', async () => {
+    const cases = [
+      { status: 400, body: { error: 'invalid_grant', error_description: 'expired' }, dead: true },
+      { status: 400, body: { error: 'invalid_grant', error_description: 'account_on_hold' }, dead: false },
+      { status: 401, body: { error: 'invalid_client' }, dead: false },
+    ];
+    for (const item of cases) {
+      const fetchMock = mockFetchError(item.body, item.status);
+      const error = await refreshClaudeToken('rt1', fetchMock as unknown as typeof fetch).catch(
+        (err: unknown) => err,
+      );
+      expect(error).toBeInstanceOf(ProviderTokenRefreshError);
+      expect((error as ProviderTokenRefreshError).definitive).toBe(item.dead);
+    }
+  });
+
+  it('403 revoked 与 org 拒绝互相区分', async () => {
+    const revoked = await refreshClaudeToken(
+      'rt1',
+      mockFetchError({ error: 'invalid_token', error_description: 'OAuth token has been revoked' }, 403) as unknown as typeof fetch,
+    ).catch((err: unknown) => err);
+    expect((revoked as ProviderTokenRefreshError).revoked).toBe(true);
+    expect((revoked as ProviderTokenRefreshError).orgPolicyBlocked).toBe(false);
+
+    const org = await refreshClaudeToken(
+      'rt1',
+      mockFetchError({ error: 'access_denied', error_description: 'oauth_not_allowed_for_organization' }, 403) as unknown as typeof fetch,
+    ).catch((err: unknown) => err);
+    expect((org as ProviderTokenRefreshError).orgPolicyBlocked).toBe(true);
+    expect((org as ProviderTokenRefreshError).revoked).toBe(false);
+  });
+});
+
+describe('mergeRefreshExpiresAt', () => {
+  it('登录未声明到期时刷新不新造', () => {
+    expect(mergeRefreshExpiresAt(undefined, 500)).toBeUndefined();
+  });
+
+  it('仅允许缩短', () => {
+    expect(mergeRefreshExpiresAt(1000, 2000)).toBe(1000);
+    expect(mergeRefreshExpiresAt(1000, 500)).toBe(500);
+    expect(mergeRefreshExpiresAt(1000, undefined)).toBe(1000);
+  });
+});
+
+describe('刷新失败 block 生命周期', () => {
+  it('dead-grant 软禁用凭据并清空 apiKey', async () => {
+    seedClaudeProvider({
+      accessToken: 'old',
+      refreshToken: 'rt1',
+      expiresAt: Date.now() + 60_000,
+    });
+    (global as { fetch?: unknown }).fetch = mockFetchError(
+      { error: 'invalid_grant', error_description: 'expired' },
+      400,
+    );
+    await ensureFreshIdeProviderToken('m1');
+    expect(readApiKey()).toBe('');
+    expect(readOauthAuth().disabled).toBe(true);
+    expect(readOauthAuth().refreshToken).toBe('');
+  });
+
+  it('瞬时失败 5 分钟退避，退避期内不再请求且保留旧凭据', async () => {
+    seedClaudeProvider({
+      accessToken: 'old',
+      refreshToken: 'rt1',
+      expiresAt: Date.now() + 60_000,
+    });
+    const fetchMock = jest.fn().mockRejectedValue(new Error('fetch failed'));
+    (global as { fetch?: unknown }).fetch = fetchMock;
+    await ensureFreshIdeProviderToken('m1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(readApiKey()).toBe('old');
+    expect(typeof readOauthAuth().refreshBackoffUntil).toBe('number');
+    expect(Number(readOauthAuth().refreshBackoffUntil)).toBeGreaterThan(Date.now());
+
+    await ensureFreshIdeProviderToken('m1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('org 拒绝 7 天隔离且保留凭据', async () => {
+    seedClaudeProvider({
+      accessToken: 'old',
+      refreshToken: 'rt1',
+      expiresAt: Date.now() + 60_000,
+    });
+    (global as { fetch?: unknown }).fetch = mockFetchError(
+      { error: 'access_denied', error_description: 'oauth_not_allowed_for_organization' },
+      403,
+    );
+    const before = Date.now();
+    await ensureFreshIdeProviderToken('m1');
+    const until = Number(readOauthAuth().orgPolicyBlockUntil);
+    expect(until).toBeGreaterThanOrEqual(before + 7 * 24 * 60 * 60 * 1000 - 1000);
+    expect(readOauthAuth().refreshToken).toBe('rt1');
+  });
+
+  it('403 revoked 清除被拒 access 并保留 refresh（auth-recovery）', async () => {
+    seedClaudeProvider({
+      accessToken: 'old',
+      refreshToken: 'rt1',
+      expiresAt: Date.now() + 60_000,
+    });
+    (global as { fetch?: unknown }).fetch = mockFetchError(
+      { error: 'invalid_token', error_description: 'OAuth token has been revoked' },
+      403,
+    );
+    await ensureFreshIdeProviderToken('m1');
+    expect(readApiKey()).toBe('');
+    expect(readOauthAuth().refreshToken).toBe('rt1');
+    expect(Number(readOauthAuth().expiresAt)).toBeLessThan(Date.now());
+  });
+
+  it('刷新成功写回 refreshExpires 仅缩短', async () => {
+    const storedExpiry = Date.now() + 100 * 24 * 60 * 60 * 1000;
+    seedClaudeProvider({
+      accessToken: 'old',
+      refreshToken: 'rt1',
+      expiresAt: Date.now() + 60_000,
+      refreshExpiresAtMs: storedExpiry,
+    });
+    (global as { fetch?: unknown }).fetch = mockFetchResponse({
+      access_token: 'new',
+      expires_in: 3600,
+      refresh_token_expires_in: 30 * 24 * 60 * 60,
+    });
+    await ensureFreshIdeProviderToken('m1');
+    expect(readOauthAuth().accessToken).toBe('new');
+    const written = Number(readOauthAuth().refreshExpiresAtMs);
+    expect(written).toBeLessThan(storedExpiry);
   });
 });

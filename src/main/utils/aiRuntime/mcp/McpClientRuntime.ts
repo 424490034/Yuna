@@ -32,6 +32,14 @@ import {
   resolveMcpToolCallRetry,
 } from './mcpToolBridgeCore';
 import { getMcpAuthChallenge } from './mcpAuthRetryCore';
+import {
+  extractStepUpChallengeFromError,
+  extractStepUpChallengeFromResult,
+  fetchAdvertisedScopes,
+  mergeStepUpScopes,
+  type McpStepUpChallenge,
+} from './oauth/stepUpChallengeCore';
+import { StepUpSingleFlight } from './oauth/stepUpSingleFlightCore';
 import { McpOAuthRefreshCoordinator } from './mcpOAuthRefreshCoordinatorCore';
 import {
   extractMcpAuthStatus,
@@ -166,6 +174,9 @@ export interface McpGetPromptInput {
   // info 用户键入的位置/具名 token（按模板声明顺序映射）
   tokens?: readonly string[];
 }
+
+// info 403 insufficient_scope 重授权单飞（同一 server 并发只触发一次浏览器授权）
+const mcpStepUpSingleFlight = new StepUpSingleFlight();
 
 class McpClientRuntimeClass {
   private servers = new Map<string, ManagedServer>();
@@ -905,6 +916,132 @@ class McpClientRuntimeClass {
     }
   }
 
+  // info 403 insufficient_scope step-up：并集 scope 后单飞走交互授权，成功以新身份重连。
+  // info 失败/取消返回 false，由调用方原样透传 403，不 fail-open 也不循环。
+  private async stepUpReauthorize(
+    serverId: string,
+    challenge: McpStepUpChallenge,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const managed = this.servers.get(serverId);
+    const config = managed?.config;
+    const baseUrl = config?.baseUrl;
+    if (!managed || !config || !baseUrl) return false;
+    if (config.transport !== 'sse' && config.transport !== 'streamableHttp') return false;
+    if (signal?.aborted) return false;
+    return mcpStepUpSingleFlight
+      .run(serverId, async () => {
+        if (signal?.aborted) return false;
+        const hash = crypto.createHash('md5').update(baseUrl).digest('hex');
+        const { ElectronOAuthStorage } = await import('./oauth/storage');
+        const storage = new ElectronOAuthStorage(hash);
+        const tokens = await storage.getTokens();
+        const hint = await storage.getAuthResourceHint();
+        const advertised = await fetchAdvertisedScopes({
+          serverUrl: baseUrl,
+          ...(challenge.resourceMetadataUrl
+            ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
+            : {}),
+        });
+        const scope = mergeStepUpScopes({
+          granted: typeof tokens?.scope === 'string' ? tokens.scope : '',
+          advertised,
+          challenged: challenge.scope ?? '',
+        });
+        const resourceMetadataUrl = resolveProtectedResourceMetadataUrl({
+          serverUrl: baseUrl,
+          ...(challenge.resourceMetadataUrl
+            ? { challengeUrl: challenge.resourceMetadataUrl }
+            : hint?.resourceMetadataUrl
+              ? { challengeUrl: hint.resourceMetadataUrl }
+              : {}),
+        });
+        // info 授权线索只含地址与 scope，不含任何凭据原文
+        await storage.saveAuthResourceHint({
+          ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+          ...(scope ? { scope } : {}),
+        });
+        const events = new EventEmitter();
+        const { OAuthCallbackServer } = await import('./oauth/callback');
+        const callbackServer = new OAuthCallbackServer({
+          port: 0,
+          path: '/oauth/callback',
+          events,
+        });
+        await callbackServer.start();
+        try {
+          const { McpOAuthClientProvider } = await import('./oauth/provider');
+          const provider = new McpOAuthClientProvider({
+            serverUrlHash: hash,
+            callbackUrl: callbackServer.getCallbackUrl(),
+            ...(scope ? { scopes: scope } : {}),
+          });
+          callbackServer.setExpectedStateProvider(() => provider.getAuthorizationState());
+          // info 先备份旧 token：用户取消/授权失败时恢复，避免 step-up 反向丢凭据
+          const previousTokens = await provider.tokens();
+          await provider.invalidateCredentials?.('tokens');
+          try {
+            const { auth } = await import('@modelcontextprotocol/sdk/client/auth');
+            let interactive = true;
+            try {
+              const outcome = await auth(provider, {
+                serverUrl: new URL(baseUrl),
+                ...(resourceMetadataUrl
+                  ? { resourceMetadataUrl: new URL(resourceMetadataUrl) }
+                  : {}),
+                ...(scope ? { scope } : {}),
+                fetchFn: (input, init) =>
+                  fetch(input, { ...init, ...(signal ? { signal } : {}) }),
+              });
+              interactive = outcome !== 'AUTHORIZED';
+            } catch (authError) {
+              const name = authError instanceof Error ? authError.name : '';
+              const message =
+                authError instanceof Error ? authError.message : String(authError);
+              if (name !== 'UnauthorizedError' && !message.includes('Unauthorized')) {
+                throw authError;
+              }
+            }
+            if (interactive) {
+              const code = await callbackServer.waitForAuthCode(300_000);
+              const finishTransport =
+                config.transport === 'sse'
+                  ? await buildSseTransport(config as unknown as McpServerConfig, provider)
+                  : await buildStreamableHttpTransport(
+                      config as unknown as McpServerConfig,
+                      provider,
+                    );
+              await (
+                finishTransport as SSEClientTransport | StreamableHTTPClientTransport
+              ).finishAuth(code);
+            }
+            await this.disconnect(serverId);
+            const info = await this.connect(serverId);
+            return info.status === 'connected';
+          } catch (error) {
+            if (previousTokens) {
+              try {
+                await provider.saveTokens(previousTokens);
+              } catch {
+                // info 恢复失败只影响下次授权，不覆盖原始失败
+              }
+            }
+            throw error;
+          }
+        } finally {
+          await callbackServer.close();
+        }
+      })
+      .catch((error: unknown) => {
+        aiLogger.warn(
+          `[McpRuntime] step-up 重授权失败: ${sanitizeMcpOAuthDiagnostic(
+            error instanceof Error ? error.message : String(error),
+          )}`,
+        );
+        return false;
+      });
+  }
+
   // info 工具调用级重连（无鉴权刷新）：断开旧连接后重建，成功返回 true。
   // info 仅服务「连接对象已陈旧」场景（对端重启/网络瞬断），重试恰一次由调用方判定把守
   private async reconnectForToolRetry(serverId: string): Promise<boolean> {
@@ -1352,9 +1489,43 @@ class McpClientRuntimeClass {
           requestOptions,
         );
       } catch (callErr) {
-        // info 会话中鉴权失败（401/403）：刷新凭据并以新身份重新附加，只重试一次
+        // info 会话中鉴权失败（401/403）：403 insufficient_scope 走 step-up，其余走链路刷新
         const authStatus = extractMcpAuthStatus(callErr);
+        const stepUpChallenge =
+          authStatus === 403 ? extractStepUpChallengeFromError(callErr) : undefined;
         if (
+          stepUpChallenge &&
+          !ctrl.signal.aborted &&
+          (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')
+        ) {
+          aiLogger.warn(
+            `[McpRuntime] ${managed.config.name} 工具调用缺 scope，走 step-up 重授权后重试一次: ${toolName}`,
+          );
+          mcpServerLogBuffer.append(serverId, {
+            timestamp: Date.now(), level: 'warn',
+            message: `工具调用缺 scope，尝试 step-up 重授权后重试: ${toolName}`,
+          });
+          const reauthorized = await this.stepUpReauthorize(
+            serverId,
+            stepUpChallenge,
+            ctrl.signal,
+          );
+          const retryManaged = this.servers.get(serverId);
+          if (!reauthorized || !retryManaged?.client || retryManaged.status !== 'connected') {
+            // info 授权取消/失败原样透传 403，不吞错
+            throw callErr;
+          }
+          try {
+            result = await retryManaged.client.callTool(
+              { name: toolName, arguments: outboundArgs },
+              undefined,
+              requestOptions,
+            );
+          } catch {
+            // info 重试一次仍失败：透传原始 403
+            throw callErr;
+          }
+        } else if (
           isMcpAuthFailureStatus(authStatus) &&
           !ctrl.signal.aborted &&
           (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')
@@ -1412,20 +1583,49 @@ class McpClientRuntimeClass {
         }
       }
 
-      // info WWW-Authenticate challenge（isError 结果 _meta）：一次重试（同 401 语义）
-      const challenge = getMcpAuthChallenge(result);
-      if (challenge && (managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp')) {
-        aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
-        // info 先固化 challenge 声明的资源元数据地址与 scope，供刷新路径按 RFC 9728 复现
-        await this.persistAuthChallengeHint(managed.config, challenge.wwwAuthenticate);
-        const reconnected = await this.reconnectForAuthRefresh(serverId, 401, ctrl.signal);
+      // info 工具结果携带 WWW-Authenticate（isError + _meta）：insufficient_scope 走 step-up，
+      // info 其余 challenge 沿用 401 刷新语义；两条路径都只重试一次
+      const isRemoteTransport =
+        managed.config.transport === 'sse' || managed.config.transport === 'streamableHttp';
+      const stepUpChallenge = isRemoteTransport
+        ? extractStepUpChallengeFromResult(result)
+        : undefined;
+      if (stepUpChallenge) {
+        aiLogger.warn(
+          `[McpRuntime] ${managed.config.name} 工具结果缺 scope，走 step-up 重授权后重试一次: ${toolName}`,
+        );
+        const reauthorized = await this.stepUpReauthorize(
+          serverId,
+          stepUpChallenge,
+          ctrl.signal,
+        );
         const retryManaged = this.servers.get(serverId);
-        if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
-          result = await retryManaged.client.callTool(
-            { name: toolName, arguments: args as Record<string, unknown> },
-            undefined,
-            requestOptions,
-          );
+        if (reauthorized && retryManaged?.client && retryManaged.status === 'connected') {
+          try {
+            result = await retryManaged.client.callTool(
+              { name: toolName, arguments: outboundArgs },
+              undefined,
+              requestOptions,
+            );
+          } catch {
+            // info 重试仍失败：保留原始 403 结果透传
+          }
+        }
+      } else {
+        const challenge = getMcpAuthChallenge(result);
+        if (challenge && isRemoteTransport) {
+          aiLogger.warn(`[McpRuntime] ${managed.config.name} 工具结果携带 WWW-Authenticate，刷新凭据后重试: ${toolName}`);
+          // info 先固化 challenge 声明的资源元数据地址与 scope，供刷新路径按 RFC 9728 复现
+          await this.persistAuthChallengeHint(managed.config, challenge.wwwAuthenticate);
+          const reconnected = await this.reconnectForAuthRefresh(serverId, 401, ctrl.signal);
+          const retryManaged = this.servers.get(serverId);
+          if (reconnected && retryManaged?.client && retryManaged.status === 'connected') {
+            result = await retryManaged.client.callTool(
+              { name: toolName, arguments: outboundArgs },
+              undefined,
+              requestOptions,
+            );
+          }
         }
       }
 

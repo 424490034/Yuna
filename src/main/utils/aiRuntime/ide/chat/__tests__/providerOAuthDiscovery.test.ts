@@ -8,6 +8,7 @@ import {
   discoverModelsForOAuthKind,
   fetchAntigravityUsageSummary,
   fetchUsageSummaryForOAuthKind,
+  resolveFastTierEligibility,
 } from '../providerOAuthDiscovery';
 
 /** fetch 响应形状（text/json 双通道） */
@@ -320,5 +321,47 @@ describe('统一入口分发', () => {
   it('非 antigravity 的 usage 查询返回 undefined', async () => {
     await expect(fetchUsageSummaryForOAuthKind('codex', 'x', neverFetch)).resolves.toBeUndefined();
     await expect(fetchUsageSummaryForOAuthKind('claude', 'x', neverFetch)).resolves.toBeUndefined();
+  });
+});
+
+// info fast tier 选择算法
+describe('resolveFastTierEligibility', () => {
+  it('实时拒绝一票否决', () => {
+    expect(
+      resolveFastTierEligibility({ liveRefusal: true, advertisedTiers: ['priority'] }),
+    ).toEqual({ eligible: false, reason: 'live-refusal' });
+  });
+
+  it('账号档位优先于用量门', () => {
+    expect(resolveFastTierEligibility({ advertisedTiers: ['priority'] })).toEqual({
+      eligible: true,
+      reason: 'account-tier',
+    });
+    expect(resolveFastTierEligibility({ advertisedTiers: ['standard'] })).toEqual({
+      eligible: false,
+      reason: 'account-tier',
+    });
+  });
+
+  it('无账号档位时回退 fast-mode 用量门：extra usage 未耗尽才可用', () => {
+    expect(resolveFastTierEligibility({ fastMode: true })).toEqual({
+      eligible: true,
+      reason: 'usage-gate',
+    });
+    expect(resolveFastTierEligibility({ fastMode: true, extraUsageExhausted: true })).toEqual({
+      eligible: false,
+      reason: 'usage-gate',
+    });
+    expect(resolveFastTierEligibility({ fastMode: false })).toEqual({
+      eligible: false,
+      reason: 'usage-gate',
+    });
+  });
+
+  it('无任何 gate/账号信息时不做区分', () => {
+    expect(resolveFastTierEligibility(undefined)).toEqual({
+      eligible: false,
+      reason: 'no-gate',
+    });
   });
 });
