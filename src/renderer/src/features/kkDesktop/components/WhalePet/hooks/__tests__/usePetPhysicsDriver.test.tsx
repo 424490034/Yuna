@@ -106,7 +106,7 @@ describe('usePetPhysicsDriver 驱动器', () => {
     expect(result.current.getSnapshot()?.peeked).toBe(false);
   });
 
-  it('right 向贴边：本体左缘对齐容器左缘（相对容器坐标 0，左条露出在容器 [0,40)）', () => {
+  it('right 向贴边：本体左缘贴住容器左缘（相对容器坐标 0，左条露出在容器 [0,40)）', () => {
     const { result } = renderHook(() => usePetPhysicsDriver(makeOptions(() => undefined)));
 
     act(() => {
@@ -133,7 +133,7 @@ describe('usePetPhysicsDriver 驱动器', () => {
     expect(relX).toBeLessThan(40);
   });
 
-  it('left 向贴边：本体右缘对齐容器右缘（露出条为本体右 40px，落在容器 [0,40)）', () => {
+  it('left 向贴边：本体右缘贴住容器右缘（露出条为本体右 40px，落在容器 [0,40)）', () => {
     const { result } = renderHook(() => usePetPhysicsDriver(makeOptions(() => undefined)));
 
     act(() => {

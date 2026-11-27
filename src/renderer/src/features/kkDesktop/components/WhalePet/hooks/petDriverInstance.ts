@@ -105,7 +105,7 @@ export const syncInstancesTo = (
 };
 
 /**
- * 多实例注册表同步：wanted 数组逐只对齐。
+ * 多实例注册表同步：wanted 数组逐只同步。
  * 新增实例以初始中心创建追加；既有实例保留现场仅更新 size；消失实例注销；
  * 顺序按 wanted 重排（渲染与互撞次序稳定）。wanted null 清空全部。
  */

@@ -36,6 +36,18 @@ export interface PetInstanceConfig {
   position: { corner: PetDisplayCorner; marginX: number; marginY: number };
   /** 轻语自定义提示词（可选；空=用默认提示词） */
   whisperPrompt?: string;
+  /** 睡觉台词覆盖池（三层文案的实例级来源，优先级最高；缺省回落 pack 层/默认层） */
+  sleepPhrases?: PetInstanceSleepPhrases;
+}
+
+/** 单实例睡觉台词覆盖池（梦话/被扰拒绝/愤怒唤醒；空数组视同未覆盖） */
+export interface PetInstanceSleepPhrases {
+  /** 梦话台词池覆盖 */
+  sleepTalk?: string[];
+  /** 被扰拒绝台词池覆盖（按打扰次数三层递进切片消费） */
+  disturbed?: string[];
+  /** 愤怒唤醒台词池覆盖 */
+  angryWake?: string[];
 }
 
 /** 模型引用（provider 运行时 key + 模型 id） */

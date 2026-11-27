@@ -110,6 +110,33 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
     expect(store.getSettings().pets[0].id).toBe('b');
   });
 
+  test('实例 sleepPhrases 归一化：合法词条保留、非法条目剔除、空池整体剔除', async () => {
+    const store = await loadPetsStore();
+    const updated = store.updateSettings({
+      pets: [
+        {
+          ...DEFAULT_PET_INSTANCE,
+          id: 'c',
+          sleepPhrases: {
+            sleepTalk: ['包内梦话', 123 as unknown as string, '  '],
+            disturbed: ['包内拒绝'],
+            angryWake: [],
+          },
+        },
+      ],
+    });
+    // info 合法词条保留，非字符串/空白词条剔除，空池剔除字段
+    expect(updated.pets[0].sleepPhrases).toEqual({
+      sleepTalk: ['包内梦话'],
+      disturbed: ['包内拒绝'],
+    });
+    // info 三池均无效时整体剔除字段
+    const cleaned = store.updateSettings({
+      pets: [{ ...DEFAULT_PET_INSTANCE, id: 'd', sleepPhrases: { sleepTalk: [] } }],
+    });
+    expect(cleaned.pets[0].sleepPhrases).toBeUndefined();
+  });
+
   test('font/通知/城市默认值与夹取', async () => {
     const store = await loadPetsStore();
     const settings = store.getSettings();

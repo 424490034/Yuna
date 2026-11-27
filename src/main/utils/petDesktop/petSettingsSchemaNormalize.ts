@@ -10,6 +10,7 @@ import type {
   PetDisplayMode,
   PetEventsRefreshConfig,
   PetInstanceConfig,
+  PetInstanceSleepPhrases,
   PetModelRef,
   PetPhysicsConfig,
 } from './petSettingsSchema';
@@ -80,7 +81,44 @@ export const normalizePetInstance = (raw: unknown): PetInstanceConfig => {
   if (typeof rec.whisperPrompt === 'string' && rec.whisperPrompt.trim()) {
     instance.whisperPrompt = rec.whisperPrompt;
   }
+  // info 睡觉台词覆盖池（实例级三层文案来源；非法条目剔除，空池视同未覆盖）
+  const phrases = normalizeSleepPhrases(rec.sleepPhrases);
+  if (phrases) {
+    instance.sleepPhrases = phrases;
+  }
   return instance;
+};
+
+/** 归一化台词池条目（非字符串条目剔除；产出非空数组或 undefined） */
+const normalizePhrasePool = (raw: unknown): string[] | undefined => {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  /** 有效词条（仅保留非空字符串） */
+  const pool = raw.filter(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
+  return pool.length > 0 ? pool : undefined;
+};
+
+/** 归一化实例睡觉台词覆盖池（三池均无效时整体剔除字段） */
+const normalizeSleepPhrases = (raw: unknown): PetInstanceSleepPhrases | undefined => {
+  if (typeof raw !== 'object' || raw === null) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  /** 各池归一化结果 */
+  const sleepTalk = normalizePhrasePool(rec.sleepTalk);
+  const disturbed = normalizePhrasePool(rec.disturbed);
+  const angryWake = normalizePhrasePool(rec.angryWake);
+  if (!sleepTalk && !disturbed && !angryWake) {
+    return undefined;
+  }
+  return {
+    ...(sleepTalk ? { sleepTalk } : {}),
+    ...(disturbed ? { disturbed } : {}),
+    ...(angryWake ? { angryWake } : {}),
+  };
 };
 
 /** 归一化宠物实例列表（非数组回退默认单实例） */

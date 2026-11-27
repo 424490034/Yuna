@@ -66,6 +66,18 @@ describe('mergeAnimations 顶层字段整段替换语义', () => {
     });
     expect(merged.categories).toEqual([{ key: 'feed', items: ['f1'] }]);
   });
+
+  it('sleepPhrases 顶层字段整段替换（pack 条目级台词池覆盖来源）', () => {
+    /** 用户覆盖池 */
+    const phrases = { sleepTalk: ['包梦话'], disturbed: ['包拒绝'], angryWake: ['包愤怒'] };
+    const merged = mergeAnimations(makeDefaults(), { sleepPhrases: phrases });
+    expect(merged.sleepPhrases).toEqual(phrases);
+  });
+
+  it('用户未提供 sleepPhrases 时回落默认（默认清单缺省即 undefined）', () => {
+    const merged = mergeAnimations(makeDefaults(), { idle: ['x'] });
+    expect(merged.sleepPhrases).toBeUndefined();
+  });
 });
 
 describe('balanceTierIndex 分档公式', () => {

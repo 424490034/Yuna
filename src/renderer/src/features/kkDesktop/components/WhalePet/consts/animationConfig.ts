@@ -32,6 +32,16 @@ export interface SleepAnimationSet {
   end: string[];
 }
 
+/** 睡觉台词覆盖池（pack 条目级与实例级共用同构；空/缺省字段回落默认层） */
+export interface SleepPhrasePools {
+  /** 梦话台词池 */
+  sleepTalk?: string[];
+  /** 被扰拒绝台词池（按打扰次数三层递进切片消费） */
+  disturbed?: string[];
+  /** 愤怒唤醒台词池 */
+  angryWake?: string[];
+}
+
 /** 桌宠动画清单结构（默认池与用户覆盖池同构） */
 export interface PetAnimations {
   /** 待机轮换池 */
@@ -50,6 +60,8 @@ export interface PetAnimations {
   events: { balance: string[]; whisper: string[]; workStatus: string[][] };
   /** 睡觉动画套数组（可多套睡姿，缺省表示不支持睡觉） */
   sleep?: SleepAnimationSet[];
+  /** 睡觉台词覆盖池（三层文案的 pack 条目级来源；缺省回落默认层台词） */
+  sleepPhrases?: SleepPhrasePools;
 }
 
 /** 单只桌宠实例的动画包（与 PetAnimations 同构，供第三方 pack 配置复用） */
@@ -157,6 +169,7 @@ const EMPTY_PACK_ANIMATIONS: PetAnimations = {
   categories: [],
   events: { balance: [], whisper: [], workStatus: [] },
   sleep: undefined,
+  sleepPhrases: undefined,
 };
 
 /** 内置桌宠种类动画包（whale/orb 本期无独立素材，空缺池给空数组） */
@@ -179,6 +192,7 @@ export const mergeAnimations = (
   categories: user?.categories ?? defaults.categories,
   events: user?.events ?? defaults.events,
   sleep: user?.sleep ?? defaults.sleep,
+  sleepPhrases: user?.sleepPhrases ?? defaults.sleepPhrases,
 });
 
 /** 余额分档下标：p 夹取 0-100 后按 20% 分段，满值归第 5 档（第 6 档） */

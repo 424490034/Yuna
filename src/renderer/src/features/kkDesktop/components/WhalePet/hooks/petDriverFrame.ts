@@ -30,7 +30,7 @@ export type FrameWritebackInput = {
   instances: DriverInstance[];
   /** tick 前刚体快照（落地检测对照） */
   before: PetBody[];
-  /** tick 后刚体快照（与 instances 顺序对齐） */
+  /** tick 后刚体快照（顺序与 instances 一致） */
   after: PetBody[];
   /** 当前帧时间戳（performance.now） */
   now: number;
