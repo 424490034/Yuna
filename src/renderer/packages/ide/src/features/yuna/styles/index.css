@@ -5788,6 +5788,32 @@ html[data-theme-switching='true'] .ref-editor-welcome-panel {
   color: inherit;
 }
 
+/* 错误气泡正文：保留原始换行，折叠时只截断行数 */
+.ref-error-body {
+  white-space: pre-wrap;
+}
+
+/* 错误折叠提示：低对比小字，点击展开全部行 */
+.ref-error-more {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--void-fg-3);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-error-more:hover,
+.ref-error-more:focus-visible {
+  color: var(--void-fg-1);
+  text-decoration: underline;
+}
+
 .ref-md-root :first-child {
   margin-top: 0;
 }

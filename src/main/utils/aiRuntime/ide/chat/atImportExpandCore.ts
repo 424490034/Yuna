@@ -6,11 +6,20 @@
  * 语法解析（引用 token 识别/fence 分段）见 atImportCore。
  */
 
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { collectLineRefs, splitFenceSegments } from './atImportCore';
+import { defaultAtImportReader } from './atImportStringBlockReader';
+
+// info 字符串块加载器与缓存能力对外透出（既有调用方仍从本模块导入）
+export {
+  AT_IMPORT_READER_CACHE_MAX,
+  clearAtImportReaderCache,
+  createStringBlockReader,
+  type StringBlockReader,
+} from './atImportStringBlockReader';
+export { defaultAtImportReader };
 
 /** 递归展开深度上限（超出后引用保留原 token 不再内联） */
 export const AT_IMPORT_MAX_DEPTH = 5;
@@ -29,17 +38,18 @@ export interface ExpandAtImportsOptions {
   maxFileChars?: number;
   /** 主目录（缺省 os.homedir()） */
   home?: string;
-  /** 导入源文件自身路径（注册进 visited 防自引用） */
+  /** 导入源文件自身路径（入链防自引用） */
   sourcePath?: string;
 }
 
-/** 展开上下文（reader + 上限 + 共享 visited 环路防护集 + 展开预算 + 告警收集） */
+/** 展开上下文（reader + 上限 + 当前导入链 + 展开预算 + 告警收集） */
 interface ExpandCtx {
   reader: (absPath: string) => string | null;
   maxDepth: number;
   maxFileChars: number;
   home: string;
-  visited: Set<string>;
+  /** 当前导入祖先链（仅链上文件算环；兄弟分支重复引用可再次展开） */
+  chain: string[];
   /** 剩余展开预算（每成功展开一个引用递减；耗尽后引用保留原 token） */
   expansionBudget: { remaining: number };
   warnings: string[];
@@ -65,6 +75,11 @@ function visitedKey(absPath: string): string {
   return process.platform === 'win32' ? norm.toLowerCase() : norm;
 }
 
+/** 环路链路展示：仅保留导入链文件名，便于快速定位 */
+function describeCycleChain(chain: readonly string[], target: string): string {
+  return [...chain, target].map((item) => path.basename(item)).join(' -> ');
+}
+
 /** 展开单条引用：读取 → 超限截断 → 递归展开；返回 null 时保留原 token */
 function resolveAndExpandRef(
   refPath: string,
@@ -74,9 +89,9 @@ function resolveAndExpandRef(
 ): string | null {
   const abs = resolveImportPath(refPath, baseDir, ctx.home);
   const key = visitedKey(abs);
-  // info 环路截断：整棵展开树共享 visited，命中保留原 token 并告警
-  if (ctx.visited.has(key)) {
-    ctx.warnings.push(`@import 环路截断: ${refPath}`);
+  // info 环路快速失败：仅当前祖先链命中算环，直接保留原 token 并给出完整链路
+  if (ctx.chain.includes(key)) {
+    ctx.warnings.push(`@import 环路: ${describeCycleChain(ctx.chain, key)}`);
     return null;
   }
   // info 深度截断：超出上限保留原 token 并告警
@@ -94,14 +109,19 @@ function resolveAndExpandRef(
     // info 缺失/不可读：返回 null 由调用方保留原 @path token（不产生占位文案进提示词）
     return null;
   }
-  ctx.visited.add(key);
   ctx.expansionBudget.remaining -= 1;
   let content = raw;
   if (content.length > ctx.maxFileChars) {
     ctx.warnings.push(`@import 单文件超限截断: ${refPath}`);
     content = `${content.slice(0, ctx.maxFileChars)}\n... (truncated, total ${raw.length} chars)`;
   }
-  return expandContent(content, path.dirname(abs), depth + 1, ctx);
+  // info 入链后递归，返回时退链，保证兄弟分支可重复引用同一文件
+  ctx.chain.push(key);
+  try {
+    return expandContent(content, path.dirname(abs), depth + 1, ctx);
+  } finally {
+    ctx.chain.pop();
+  }
 }
 
 /** 按行展开文本段引用（无命中行原样返回） */
@@ -156,27 +176,18 @@ export function expandAtImports(
     maxDepth: options.maxDepth ?? AT_IMPORT_MAX_DEPTH,
     maxFileChars: options.maxFileChars ?? AT_IMPORT_FILE_MAX_CHARS,
     home: options.home ?? os.homedir(),
-    visited: new Set(),
+    chain: [],
     expansionBudget: { remaining: AT_IMPORT_MAX_EXPANSIONS },
     warnings: [],
   };
-  // info 源文件注册进 visited（防自引用：导入链回到源文件时保留原 token）
+  // info 源文件入链（防自引用：导入链回到源文件时按环路快速失败）
   if (options.sourcePath) {
-    ctx.visited.add(visitedKey(options.sourcePath));
+    ctx.chain.push(visitedKey(options.sourcePath));
   }
   if (!content.includes('@')) {
     return { content, warnings: [] };
   }
   return { content: expandContent(content, baseDir, 0, ctx), warnings: ctx.warnings };
-}
-
-/** 内置缺省读取器（同步读取；缺失/不可读返回 null） */
-export function defaultAtImportReader(absPath: string): string | null {
-  try {
-    return fs.readFileSync(absPath, 'utf-8');
-  } catch {
-    return null;
-  }
 }
 
 /** 规则条目宽松形状（结构化最小契约，避免与 prep 模块类型互相依赖） */
