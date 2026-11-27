@@ -333,6 +333,32 @@ W5 与 W1-W4 无代码耦合，可并行；W7 中 `html-report` / `html-deck`（
 
 验证脚本：`scripts/skill-e2e/run.mjs`（实机主流程）、`verify-run.mts`（迁移与去重独立进程）、`audit-thread.cjs`（轮次全文审计）。
 
+### 11.5 搬运技能的真实调用验证（2026-11-27 补充）
+
+W1–W14 用的是临时写入的 `e2e-*` 探针技能，**没有覆盖本次搬运进 `src/skills/` 的 9 个技能**。补测前先发现一个部署缺陷：
+
+| 缺陷 | 现象 | 修复 |
+| --- | --- | --- |
+| 开发态预装产物陈旧 | `build/preinstalled-skills` 停留 11-20 的旧快照，不含任何本次新增技能 → 部署到 `~/.yuna/skills` 的只有 18 条，模型索引里根本没有这些技能 | 重新执行 `pnpm run bundle:preinstalled-skills`（27 条），重启后部署至 27 条 |
+
+> 打包链路已包含该步骤（`scripts/package-timer.mjs` 的「打包预装技能」），但 `build/` 未入库，开发态 `pnpm start` 不会自动重建；新搬运技能后需手动执行一次，否则本机调试看到的仍是旧清单。
+
+补测取真实模型 `glm-5.3-flash`，结果：
+
+| 用例 | 方式 | 结果 |
+| --- | --- | --- |
+| 索引可见性 | 新线程取 system 快照 | `yuna-code-review`/`yuna-security-review`/`yuna-code-mode-orchestrator`/`gp-agent-handoff`/`prd-authoring`/`research-guide`/`skill-creator` 共 7 个可见；`html-report`/`html-deck` 按 `hide: true` 不出现 |
+| 显式寻址 | `read skill://yuna-code-review` | 通过，模型读到正文并复述首条 Basic Rules |
+| 自主判断 · 代码审查 | 「对该文件做代码审查」 | 通过，模型自行 `read skill://yuna-code-review` |
+| 自主判断 · 安全审查 | 「对该文件做安全审查」 | 通过，模型自行 `read skill://yuna-security-review` |
+| 自主判断 · PRD | 「把想法整理成可评审 PRD 结构」 | 通过，自行读取 `prd-authoring` |
+| 自主判断 · 技能创建 | 「按什么规则创建这个技能」 | 通过，自行读取 `skill-creator` |
+| 自主判断 · 调研 | 「调研向量数据库选型现状」 | 未读取 `research-guide`（WARN）：模型走了 `xd://web__search` 的联网核查路径 |
+| hide 技能 | `read skill://html-report` | 通过，索引不可见但可显式寻址 |
+| 索引描述长度 | 首位 34 条逐行量 | 超 160 的 0 条 |
+
+调研用例属模型偏好差异而非通道缺陷：`research-guide` 在索引内可见、`skill://` 可读，模型选择了等价的自有搜索通道。其余 8 项全部为真实技能调用，构成搬运技能的正向证据。
+
 ## 十二、附录：取数命令
 
 ```powershell
