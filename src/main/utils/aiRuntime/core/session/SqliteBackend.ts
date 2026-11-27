@@ -3,6 +3,12 @@ import { BasicsModel } from '../../../nodeServer/store/basicsModel';
 import type { PersistenceBackend } from './PersistenceBackend';
 import type { Topic, TopicStatus, PersistentMessage, PersistentMessagePart } from './types';
 import { aiLogger } from '../../../logger';
+// info 落盘裁剪默认开启：超长字符串叶子裁剪、签名块原子保全
+import {
+  prepareContentForPersistence,
+  prepareForPersistence,
+  prepareMessageForPersistence,
+} from '../persistTruncationCore';
 
 // info Topic 表行结构（permissions 序列化为 JSON 文本）
 interface TopicRow {
@@ -364,6 +370,8 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       }
     }
     const now = msg.createdAt ?? Date.now();
+    // info 落盘前裁剪正文与 parts：超长字符串截断，签名/图片块原子保全
+    const prepared = prepareMessageForPersistence({ content: msg.content, parts: msg.parts });
     const row: MessageRow = {
       id,
       topicId: msg.topicId,
@@ -371,8 +379,8 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       siblingsGroupId: msg.siblingsGroupId ?? null,
       isActiveBranch: msg.isActiveBranch ?? 1,
       role: msg.role,
-      content: msg.content,
-      parts: msg.parts ? JSON.stringify(msg.parts) : null,
+      content: prepared.content,
+      parts: prepared.parts ? JSON.stringify(prepared.parts) : null,
       status: msg.status,
       modelId: msg.modelId ?? null,
       createdAt: now,
@@ -398,10 +406,10 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
   ): Promise<void> {
     await this.ensureTables();
     const data: Partial<MessageRow> = {};
-    if (patch.content !== undefined) data.content = patch.content;
+    if (patch.content !== undefined) data.content = prepareContentForPersistence(patch.content);
     if (patch.status !== undefined) data.status = patch.status;
     if (patch.modelId !== undefined) data.modelId = patch.modelId;
-    if (patch.parts !== undefined) data.parts = JSON.stringify(patch.parts);
+    if (patch.parts !== undefined) data.parts = JSON.stringify(prepareForPersistence(patch.parts));
     if (patch.tokenUsage !== undefined) data.tokenUsage = JSON.stringify(patch.tokenUsage);
     if (patch.firstTokenAt !== undefined) data.firstTokenAt = patch.firstTokenAt;
     if (patch.completedAt !== undefined) data.completedAt = patch.completedAt;
@@ -540,6 +548,11 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
     // info 创建新消息（继承源消息的 role、topicId、parentId）
     const id = this.generateId();
     const now = Date.now();
+    // info 落盘前裁剪正文与 parts，与 createMessage 同口径
+    const prepared = prepareMessageForPersistence({
+      content: options?.content ?? source.content,
+      parts: options?.parts ?? source.parts,
+    });
     const row: MessageRow = {
       id,
       topicId: source.topicId,
@@ -547,8 +560,8 @@ export class SqliteBackend extends BasicsModel implements PersistenceBackend {
       siblingsGroupId,
       isActiveBranch: 1,
       role: source.role,
-      content: options?.content ?? source.content,
-      parts: options?.parts ? JSON.stringify(options.parts) : source.parts ? JSON.stringify(source.parts) : null,
+      content: prepared.content,
+      parts: prepared.parts ? JSON.stringify(prepared.parts) : null,
       status: 'pending',
       modelId: source.modelId ?? null,
       createdAt: now,

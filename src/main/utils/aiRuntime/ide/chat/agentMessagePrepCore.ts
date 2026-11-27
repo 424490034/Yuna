@@ -12,6 +12,8 @@ import { makeRe as minimatchMakeRe } from 'minimatch';
 import os from 'node:os';
 import path from 'path';
 import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
+// info token 级整词截断与共享估算，替换规则材料的纯字符折算
+import { estimateTextTokens, truncateToTokens } from '../../../../../shared/ai/tokenCore';
 import { dedupeAlwaysApplyRules } from '../../prompt/contextFiles';
 import {
   expandModelMentions,
@@ -1432,15 +1434,19 @@ function ruleNameWithOrigin(name: string, origin: AgentConfiguredRule['origin'])
 /** 单条设置域规则正文字符上限（设置存储内容不受控，粘贴超长规则同样撑爆前缀） */
 export const CONFIGURED_RULE_CONTENT_MAX_CHARS = 20_000;
 
+/** 单条设置域规则正文 token 上限（token 级截断，CJK 与英文同为整词保真） */
+export const CONFIGURED_RULE_CONTENT_MAX_TOKENS = 5_000;
+
 /** 配置规则块聚合总预算（字节；always/glob/manual 块合成后的目录级护栏） */
 export const CONFIGURED_RULE_BLOCKS_BUDGET_BYTES = 48 * 1024;
 
-/** 截断单条规则正文并附按需提示（内容来自设置存储，超限附截断标记） */
+/** 截断单条规则正文并附按需提示（内容来自设置存储，超限按 token 级整词截断） */
 function truncateConfiguredRuleContent(content: string): string {
-  if (content.length <= CONFIGURED_RULE_CONTENT_MAX_CHARS) {
+  if (estimateTextTokens(content) <= CONFIGURED_RULE_CONTENT_MAX_TOKENS) {
     return content;
   }
-  return `${content.slice(0, CONFIGURED_RULE_CONTENT_MAX_CHARS)}\n…（规则正文截断；可在设置中精简本条规则，或改用 read_file 读取外部文件全文）`;
+  const truncatedBody = truncateToTokens(content, CONFIGURED_RULE_CONTENT_MAX_TOKENS);
+  return `${truncatedBody}\n…（规则正文截断；可在设置中精简本条规则，或改用 read_file 读取外部文件全文）`;
 }
 
 /**
