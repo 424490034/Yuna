@@ -106,6 +106,56 @@ describe('usePetPhysicsDriver 驱动器', () => {
     expect(result.current.getSnapshot()?.peeked).toBe(false);
   });
 
+  it('right 向贴边：本体左缘对齐容器左缘（相对容器坐标 0，左条露出在容器 [0,40)）', () => {
+    const { result } = renderHook(() => usePetPhysicsDriver(makeOptions(() => undefined)));
+
+    act(() => {
+      jest.advanceTimersByTime(50);
+      result.current.beginDrag();
+      // jsdom 窗口宽 1024，松手指针贴近右缘
+      result.current.moveDrag({ x: 1014, y: 300 });
+      result.current.endDrag();
+      jest.advanceTimersByTime(50);
+    });
+
+    /** 冻结快照（中心坐标） */
+    const snap = result.current.getSnapshot();
+    expect(snap?.peeked).toBe(true);
+    expect(snap).not.toBeNull();
+    /** 本体左上角窗口 x（driver 冻结：W - 40 + half - half = W - 40） */
+    const bodyLeft = snap!.x - 50;
+    expect(bodyLeft).toBe(window.innerWidth - 40);
+    /** 本体相对露出条容器（左缘 W-40）的坐标 */
+    const relX = bodyLeft - (window.innerWidth - 40);
+    // 相对容器 x 恰为 0：本体左缘=容器左缘，本体左条 40px 落在容器 [0,40) 可见
+    expect(relX).toBe(0);
+    expect(relX).toBeGreaterThanOrEqual(0);
+    expect(relX).toBeLessThan(40);
+  });
+
+  it('left 向贴边：本体右缘对齐容器右缘（露出条为本体右 40px，落在容器 [0,40)）', () => {
+    const { result } = renderHook(() => usePetPhysicsDriver(makeOptions(() => undefined)));
+
+    act(() => {
+      jest.advanceTimersByTime(50);
+      result.current.beginDrag();
+      result.current.moveDrag({ x: 10, y: 300 });
+      result.current.endDrag();
+      jest.advanceTimersByTime(50);
+    });
+
+    const snap = result.current.getSnapshot();
+    expect(snap?.peeked).toBe(true);
+    /** 本体左上角窗口 x（driver 冻结：40 - half - half = 40 - petEdge） */
+    const bodyLeft = snap!.x - 50;
+    expect(bodyLeft).toBe(40 - 100);
+    /** 本体右缘相对容器（left 容器左缘=窗口 0）的坐标 = 40，恰为容器右缘 */
+    const bodyRightRel = bodyLeft + 100;
+    expect(bodyRightRel).toBe(40);
+    // 可见交集 [max(0, bodyLeft), 40) 宽 40px：本体右条完整露出
+    expect(Math.max(0, bodyLeft)).toBe(0);
+  });
+
   it('双击弹弓：静止实例获得向上初速（后续帧 y 上升）', () => {
     const { result } = renderHook(() => usePetPhysicsDriver(makeOptions(() => undefined)));
 
