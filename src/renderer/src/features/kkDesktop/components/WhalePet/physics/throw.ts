@@ -3,7 +3,11 @@
  *
  * 取最近 TRACK_MS 窗口轨迹：端点均速（TRACK_AVG_MS）×0.5 + 分段峰值×0.5，
  * 叠加末段加速增益（≤TRACK_GAIN_MAX），方向取末段位移方向，
- * 受 THROW_CAP 软上限约束；低于 THROW_MIN 判温柔放下。
+ * 受 THROW_CAP 软上限约束；低于 THROW_MIN 或均速段零位移（往返轨迹）
+ * 判温柔放下。
+ *
+ * 前置条件：track 按时间戳升序追加（调用方按采样顺序 append）；
+ * 乱序输入不会崩溃，但结果退化（last 非最新点、窗口选择失准）。
  */
 import {
   THROW_CAP,
@@ -76,10 +80,14 @@ export function computeThrowVelocity(track: TrackPoint[], throwPower: number): T
   // 合成速度：端点均速与峰值各占一半，叠增加速增益与配置倍率，软上限截断
   const speed = Math.min((avg * 0.5 + peak * 0.5) * (1 + gain) * throwPower, THROW_CAP);
 
-  // 方向取端点均速段位移方向
+  // 方向取端点均速段位移方向；零位移（往返轨迹）时无有效方向，
+  // 统一按温柔放下处理（避免「判为甩抛 + 零初速」矛盾输出）
   const dirDist = avgDist;
-  const dirX = dirDist > 0 ? (end.x - avgStart.x) / dirDist : 0;
-  const dirY = dirDist > 0 ? (end.y - avgStart.y) / dirDist : 0;
+  if (dirDist <= 0) {
+    return gentleDrop;
+  }
+  const dirX = (end.x - avgStart.x) / dirDist;
+  const dirY = (end.y - avgStart.y) / dirDist;
 
   return {
     vx: dirX * speed,

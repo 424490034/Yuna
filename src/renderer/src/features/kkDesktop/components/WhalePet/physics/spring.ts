@@ -3,6 +3,9 @@
  *
  * 公式：v + ((target-x)*K - v*C)*power*dt，K/C 为弹簧刚度与阻尼，
  * power 为配置倍率（拖拽弹簧关闭时传 0 即速度不变）。
+ *
+ * 注意：显式欧拉未夹取 dt——调用方须保证 dt ≤ DT_MAX（或自行子步），
+ * 过大 dt 会使 K 项发散。
  */
 import { DRAG_SPRING_C, DRAG_SPRING_K } from './constants';
 

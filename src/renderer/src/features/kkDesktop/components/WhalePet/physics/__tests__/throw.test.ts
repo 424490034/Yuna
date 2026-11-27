@@ -65,4 +65,27 @@ describe('physics/throw', () => {
     expect(out.gentle).toBe(true);
     expect(out.vx).toBeCloseTo(0, 6);
   });
+
+  it('往返轨迹（前进后退同幅度）→ gentle=true 且速度零', () => {
+    // 窗口末端前 150ms 段为「出去又回来」：150ms 端点位移为 0、峰值速度高
+    // 采样覆盖 0~250ms（真实指针采样持续到松手前最后一帧）
+    const track: TrackPoint[] = [
+      { x: 0, y: 0, t: 0 },
+      { x: 50, y: 0, t: 50 },
+      { x: 100, y: 0, t: 100 },
+      { x: 150, y: 0, t: 150 },
+      { x: 50, y: 0, t: 200 },
+      { x: 100, y: 0, t: 250 },
+    ];
+    const out = computeThrowVelocity(track, 1);
+    expect(out.gentle).toBe(true);
+    expect(out.vx).toBeCloseTo(0, 6);
+    expect(out.vy).toBeCloseTo(0, 6);
+  });
+
+  it('速度恰 = THROW_MIN=500 → 非 gentle（< 语义锁定）', () => {
+    const out = computeThrowVelocity(uniformTrack(500), 1);
+    expect(out.vx).toBeCloseTo(500, 6);
+    expect(out.gentle).toBe(false);
+  });
 });
