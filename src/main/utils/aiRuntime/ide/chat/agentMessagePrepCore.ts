@@ -9,8 +9,10 @@
  */
 
 import { makeRe as minimatchMakeRe } from 'minimatch';
+import os from 'node:os';
 import path from 'path';
 import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
+import { dedupeAlwaysApplyRules } from '../../prompt/contextFiles';
 import {
   expandModelMentions,
   renderModelMentionNotice,
@@ -24,6 +26,17 @@ import { expandRuleImportsForRules } from './atImportExpandCore';
 import { closeUnclosedCodeFence } from './codeFenceCore';
 import { parseMarkdownFrontmatter } from './markdownFrontmatterCore';
 import { collectAtWorkspacePathsInText } from './workspaceContextCore';
+import {
+  collectAncestorContext,
+  createFsAncestorReader,
+  type AncestorContextResult,
+  type AncestorPathOps,
+} from './workspaceAncestorContextCore';
+import {
+  computeWorkspaceFilesSignature,
+  createSignatureSnapshotCache,
+  deriveNestedContextCandidates,
+} from './workspaceContextBundleCore';
 import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
@@ -92,42 +105,20 @@ export const RULES_TOTAL_BUDGET_BYTES = 64_000;
 /** 目录规则指针清单上限（IDE AGENTS_MD_LIMIT 同值） */
 export const DIR_CONTEXT_LIMIT = 200;
 
-/** 指针收集的规则文件名集合 */
-const DIR_CONTEXT_BASENAMES = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md']);
-
-/** 指针收集忽略的目录段（依赖/产物/版本控制等，指针清单防噪音） */
-const DIR_CONTEXT_IGNORED_SEGMENTS = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  'out',
-  '.git',
-  '.yuna',
-  'coverage',
-]);
+/** 嵌套上下文候选签名快照（同一清单跨回合复用派生结果，清单签名变化即失效） */
+const dirContextSnapshot = createSignatureSnapshotCache<string[]>(8);
 
 /**
  * 从工作区文件清单筛选深层目录规则文件（纯函数）：
- * 深度 ≥2 且文件名为 AGENTS.md/CLAUDE.md/GEMINI.md；忽略目录段整条剔除；
- * 去重排序后截断至上限；根级文件不列入（已由 loadWorkspaceRules 全文加载）
+ * 深度 ≥1 且文件名为 AGENTS.md/CLAUDE.md/GEMINI.md/RULES.md；忽略目录段整条剔除；
+ * 去重排序后截断至上限；根级文件不列入（已由 loadWorkspaceRules 全文加载）。
+ * 派生结果按清单签名缓存，消除同一清单每回合重复派生。
  */
 export function collectDirContextEntries(workspaceFiles: string[]): string[] {
-  const hits = new Set<string>();
-  for (const raw of workspaceFiles) {
-    const normalized = raw.replace(/\\/g, '/');
-    const segs = normalized.split('/');
-    if (segs.length < 2) {
-      continue;
-    }
-    if (segs.some((s) => DIR_CONTEXT_IGNORED_SEGMENTS.has(s))) {
-      continue;
-    }
-    if (!DIR_CONTEXT_BASENAMES.has(segs[segs.length - 1])) {
-      continue;
-    }
-    hits.add(normalized);
-  }
-  return [...hits].sort().slice(0, DIR_CONTEXT_LIMIT);
+  const signature = computeWorkspaceFilesSignature(workspaceFiles);
+  return dirContextSnapshot.resolve(signature, () =>
+    deriveNestedContextCandidates(workspaceFiles, DIR_CONTEXT_LIMIT),
+  );
 }
 
 /**
@@ -862,6 +853,78 @@ export function renderRulesIndexBlock(args: {
   return `【可用规则索引】（未恒注入的规则；涉及相关内容时可提示用户启用或按需读取）\n${sections.join('\n')}`;
 }
 
+/** 祖先/用户级上下文收集选项（缺省在提供 workspaceRoot 时启用；enabled:false 回退旧路径） */
+export interface AgentAncestorContextInput {
+  /** 是否启用祖先/用户级上下文收集（缺省启用） */
+  enabled?: boolean;
+  /** 用户主目录（缺省 os.homedir()） */
+  home?: string;
+  /** 仓库根锚点（缺省取 workspaceRoot） */
+  repoRoot?: string;
+  /** 用户级上下文目录（缺省 ~/.yuna） */
+  userDirs?: readonly string[];
+  /** contextFiles.extra 额外文件名（additive） */
+  extraNames?: readonly string[];
+  /** 禁用来源 provider 列表 */
+  disabledProviders?: readonly string[];
+  /** 禁用文件 basename 列表 */
+  disabledNames?: readonly string[];
+  /** 文件读取覆盖（缺省 fs 读取 + mtime/size 签名缓存） */
+  readFile?: (absPath: string) => string | null;
+  /** 路径运算覆盖（单测注入 posix 语义） */
+  pathOps?: Partial<AncestorPathOps>;
+}
+
+/** 祖先上下文默认读取器（mtime/size 签名失效，写后重读） */
+const defaultAncestorReader = createFsAncestorReader();
+
+/** 默认用户级上下文目录（~/.yuna） */
+function defaultUserContextDirs(): string[] {
+  return [path.join(os.homedir(), '.yuna')];
+}
+
+/**
+ * 把收集到的祖先/用户级上下文转为恒注入规则：
+ * 根级 AGENTS.md 等项目条目已由既有规则加载器全文加载，此处仅保留祖先、用户级与根级 additive；
+ * 被既有规则正文包含的条目按段落包含去重剔除（近 cwd 更权威）。
+ * @returns 恒注入规则与读取告警
+ */
+function buildAncestorContextRules(args: {
+  workspaceRoot: string;
+  options: AgentAncestorContextInput;
+  existingRules: readonly AgentPrepRule[];
+}): { rules: AgentPrepRule[]; warnings: string[] } {
+  const { workspaceRoot, options, existingRules } = args;
+  const collected: AncestorContextResult = collectAncestorContext({
+    cwd: workspaceRoot,
+    repoRoot: options.repoRoot ?? workspaceRoot,
+    home: options.home ?? os.homedir(),
+    userDirs: options.userDirs ?? defaultUserContextDirs(),
+    extraNames: options.extraNames,
+    disabledProviders: options.disabledProviders,
+    disabledNames: options.disabledNames,
+    readFile: options.readFile ?? defaultAncestorReader,
+    pathOps: options.pathOps,
+  });
+  // info 根级 AGENTS.md 等已由既有规则加载器全文加载，此处只保留祖先、用户级与根级 additive（RULES.md/extra）
+  const usable = collected.files.filter(
+    (file) => file.level === 'user' || file.additive === true || (file.depth ?? 0) > 0,
+  );
+  const rules: AgentPrepRule[] = usable.map((file) => ({
+    relPath: file.path.replace(/\\/g, '/'),
+    name: path.basename(file.path),
+    content: file.content,
+    alwaysApply: true,
+    source: file.level === 'user' ? 'user' : 'workspace',
+  }));
+  const kept = dedupeAlwaysApplyRules(
+    rules.map((rule) => ({ name: rule.relPath, content: rule.content, path: rule.relPath })),
+    existingRules.map((rule) => rule.content),
+  );
+  const keptPaths = new Set(kept.map((rule) => rule.name));
+  return { rules: rules.filter((rule) => keptPaths.has(rule.relPath)), warnings: collected.warnings };
+}
+
 /**
  * 消息预处理主入口
  * 优先级：/skill:<name> > 技能 ./slug > 斜杠命令 /slash > 无触发（按需规则全文恒注入）
@@ -881,6 +944,8 @@ export function prepareAgentUserTurn(args: {
   workspaceRoot?: string;
   /** 规则 @ 引用文件读取注入（缺省用 atImportCore 内置同步读取） */
   ruleImportReader?: (absPath: string) => string | null;
+  /** 祖先/用户级上下文收集（提供 workspaceRoot 时生效；enabled:false 回退旧路径） */
+  ancestorContext?: AgentAncestorContextInput;
   /** 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空，全部条目索引化） */
   degradeRulesToIndex?: boolean;
   /** 记忆 developer 块输入（摘要+教训；缺省不渲染记忆块，输出零变化） */
@@ -923,7 +988,18 @@ export function prepareAgentUserTurn(args: {
         reader: args.ruleImportReader,
       })
     : { rules: args.rules, warnings: [] as string[] };
-  const rules = ruleImportPass.rules;
+  // info 0.2 祖先与用户级上下文收集（提供 workspaceRoot 时启用；enabled:false 回退旧路径）：
+  // info 恒注入规则并入规则清单头部（用户级在前、祖先远→近），根级条目由既有加载器负责不重复
+  const ancestorPass =
+    args.workspaceRoot && args.ancestorContext?.enabled !== false
+      ? buildAncestorContextRules({
+          workspaceRoot: args.workspaceRoot,
+          options: args.ancestorContext ?? {},
+          existingRules: args.rules,
+        })
+      : { rules: [] as AgentPrepRule[], warnings: [] as string[] };
+  const rules =
+    ancestorPass.rules.length > 0 ? [...ancestorPass.rules, ...ruleImportPass.rules] : ruleImportPass.rules;
   let userText = args.userText;
   // info 0.5 模型提及归一化：@model: 标记 → 授权标签（未启用或无标记时原文本透传，输出字节不变）
   const mentionPass = args.modelMentions
@@ -1146,6 +1222,7 @@ export function prepareAgentUserTurn(args: {
   // info 规则预算降级文案汇总（@ 引用展开截断 + 磁盘恒注入 + 设置域块 + 磁盘 glob 块），供服务层观测
   const ruleBudgetDegradations = [
     ...ruleImportPass.warnings,
+    ...ancestorPass.warnings,
     ...rulesRender.degradations,
     ...configuredRuleBudget.degradations,
     ...diskGlobBudget.degradations,
