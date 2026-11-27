@@ -56,21 +56,24 @@ function buildContext(options) {
   return ctx;
 }
 
-/** 启动准备，返回运行态与上下文 */
-async function prepareRuntime(fixture, mock) {
+/** 启动准备，成功后将运行态写入 state */
+async function prepareRuntime(state, fixture, mock) {
   // 调试实例
   const launcher = await launchIde({ outDir: OUT_DIR, ports: PORTS });
+  state.launcher = launcher;
   // 就绪信息
   const ready = await waitReady(launcher);
   // CDP 会话
   const cdp = await connectIde(ready.cdpPort);
+  state.cdp = cdp;
   // RPC 客户端
   const rpc = createRpc({ servePort: ready.servePort });
   // 上下文
   const ctx = buildContext({ cdp, launcher, ready, fixture, rpc });
+  state.runtime = ctx.runtime;
+  state.ctx = ctx;
   await configureMockModel(ready.servePort, mock.baseUrl);
   await waitForApp(cdp, 60_000);
-  return { runtime: ctx.runtime, ctx };
 }
 
 /** 主流程 */
@@ -94,6 +97,8 @@ async function main() {
   let runtime = null;
   // 上下文
   let ctx = null;
+  // 部分启动状态（用于中途失败时清理）
+  const state = { launcher: null, cdp: null, runtime: null, ctx: null };
   // 夹具
   let fixture = null;
   // Mock 服务
@@ -110,9 +115,9 @@ async function main() {
       logFile: path.join(OUT_DIR, 'mock-requests.log'),
     });
     // 启动结果
-    const prepared = await prepareRuntime(fixture, mock);
-    runtime = prepared.runtime;
-    ctx = prepared.ctx;
+    await prepareRuntime(state, fixture, mock);
+    runtime = state.runtime;
+    ctx = state.ctx;
   } catch (error) {
     prepareError = error;
   }
@@ -146,8 +151,8 @@ async function main() {
 
   // 清理结果
   const cleanup = await stopRuntime({
-    cdp: runtime?.cdp,
-    launcher: runtime?.launcher,
+    cdp: runtime?.cdp ?? state.cdp ?? undefined,
+    launcher: runtime?.launcher ?? state.launcher ?? undefined,
     ports: PORTS,
   });
   if (mock) {
