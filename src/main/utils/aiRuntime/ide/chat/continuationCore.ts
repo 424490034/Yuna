@@ -48,6 +48,14 @@ export interface TurnCompletionSignal {
   transportTruncated?: boolean;
   /** provider 原始 finish reason（如 pause_turn：非终止停止，需续跑接续） */
   rawFinishReason?: string;
+  /** 本轮请求标识（失败轮与空停定位） */
+  requestId?: string;
+  /** 实际服务模型 id */
+  modelId?: string;
+  /** 实际服务 provider */
+  provider?: string;
+  /** 最近一次模型请求的分段耗时（毫秒） */
+  laps?: Record<string, number>;
   /** 轮末续跑意图外发（轮末 hook 消费方可感知的 willContinue：存在续跑意图且未超 deadline 时为 true） */
   willContinue?: boolean;
 }

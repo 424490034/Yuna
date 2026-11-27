@@ -138,8 +138,17 @@ import {
 } from './compactTriggerCore';
 // info 按模型窗口档位解析压缩触发阈值（短窗档更早压缩）
 import { resolveModelCompactionThreshold } from './modelCompactionThresholdCore';
-// info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）
+// info 投机压缩预生成起点 lead 派生（阈值 − lead，替代固定比例起点）与超窗预判
 import { shouldArmSpeculation } from './speculationLeadCore';
+// info 请求阶段耗时记录（空停与失败轮结构化日志）
+import { Laps } from './lapsCore';
+// info 失败轮定位：errorId / requestId / fallback 原因
+import {
+  buildModelFallbackCause,
+  createRuntimeErrorId,
+  createRuntimeRequestId,
+  deriveModelFallbackTrigger,
+} from './runtimeFailureCore';
 // info 轮内压缩分档与选段（摘要档触发真压缩：最旧纯文本段摘要成一条消息）
 import { resolveCompactBand } from './contextBandCore';
 // info 精确用量锚定计量与越界观测（轮末收口接线，最近 usage 回执为锚）
@@ -10030,6 +10039,11 @@ export async function buildIdeToolSet(
         const ladderRung = resolveWaitRung(priorStreak, callStartedAt);
         // info 配置窗口每次等待实时读取：设置保存后下一轮等待即生效
         const configuredWindowMs = readWaitWindowMs();
+        // info 顶层等待不超过提示缓存寿命减 60s：返回后仍能命中热缓存
+        const waitCacheTtlMs =
+          readAgentSettingsSnapshot().promptCacheTtl === 'long'
+            ? 60 * 60_000
+            : ANTHROPIC_PROMPT_CACHE_TTL_MS;
         if (serviceName) {
           const registry = await getIdeServiceRegistry(workspaceRoot);
           if (!registry) {
@@ -10041,6 +10055,7 @@ export async function buildIdeToolSet(
             rung: ladderRung,
             targetCount: 1,
             configuredMs: configuredWindowMs,
+            cacheTtlMs: waitCacheTtlMs,
           });
           try {
             const serviceStartedAt = Date.now();
@@ -10108,6 +10123,7 @@ export async function buildIdeToolSet(
           rung: ladderRung,
           targetCount: targets.length,
           configuredMs: configuredWindowMs,
+          cacheTtlMs: waitCacheTtlMs,
         });
         // info 入口事实在消费前固定：区分本次送达 / 快照接管 / 迟交付 / 已消费
         const entryFacts = new Map<string, WaitDeliveryFacts>();
@@ -19498,6 +19514,16 @@ export interface IdeChatTurnOptions {
   fallbackTriedModelIds?: string[];
   /** 同模型自动重试计数（内部递归透传；重放安全门预算 IDE_TURN_AUTO_RETRY_MAX） */
   autoRetryAttempt?: number;
+  /** 本轮请求标识（内部递归透传；缺省按线程与流批次生成） */
+  requestId?: string;
+  /** 模型回退通知（宿主落盘 model_change 条目；内部递归透传） */
+  onModelFallback?: (info: {
+    from: string;
+    to: string;
+    trigger: string;
+    reason?: string;
+    requestId?: string;
+  }) => void;
   /**
    * 同轮 system 前缀锚点（自动重试/回退重入透传）：
    * 首次尝试冻结，重入轮不重写静态前缀，护提供方前缀缓存。
@@ -20883,6 +20909,11 @@ export async function runIdeChatTurn(
     onPersistPartial,
     onSettled: rawOnSettled,
   } = options;
+  // info 本轮请求标识：失败轮、空停与 fallback 共用，便于日志/事件关联同一请求
+  const turnRequestId =
+    options.requestId ?? createRuntimeRequestId(threadId, streamNonce);
+  // info 最近一次模型请求的阶段耗时快照（prepareStep 写入，轮末信号透出）
+  let lastRequestLaps: Record<string, number> | undefined;
   // info 本轮代次引用（登记运行轮时赋值；登记前失败路径无代次约束）
   const activeRunEpochRef: { value: number | undefined } = { value: undefined };
   // info 代次受控终态回调：更新轮次已启动时，旧代次迟到结算一律丢弃
@@ -23142,6 +23173,8 @@ export async function runIdeChatTurn(
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
       threadId,
       modelId: resolution.config.modelId,
+      // info 实际服务模型落 span：失败轮与空停定位可直接读
+      'gen_ai.response.model': resolution.config.modelId,
     });
     // info 思考回放护栏轮首快照：轮尾按增量打点，护栏预剥/自恢复不再静默
     const replayStatsAtTurnStart = getThinkingReplayGuardStats();
@@ -23434,9 +23467,17 @@ export async function runIdeChatTurn(
         // info profiler 子阶段：记录本步发起（上一步未闭合时先行闭合，防泄漏）
         stepSpanState.end?.({ outcome: 'unclosed' });
         stepIndex += 1;
-        stepSpanState.end = beginRuntimeSpan('chat.step', { step: stepIndex });
+        stepSpanState.end = beginRuntimeSpan('chat.step', {
+          step: stepIndex,
+          // info 每步 span 记录实际服务模型，供 span 面板核对
+          'gen_ai.response.model': resolution.config.modelId,
+        });
+        // info 请求分段计时：暂停驻留 → steer/结果折入 → 上下文发送准备 → 模型调用
+        const requestLaps = new Laps();
+        requestLaps.lap('resumedToolsMs');
         // info 进程级暂停门驻留：模型调用前冻结（必须在 steer 出队之前，否则暂停期 steer 会被取走而不注入）
         await waitBeforeModelCall({ threadId, signal: controller.signal });
+        requestLaps.lap('pausedMs');
         // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
         const budgetNotice = buildMainTurnBudgetNotice(
           Array.isArray(stepList) ? stepList.length : 0,
@@ -23488,6 +23529,14 @@ export async function runIdeChatTurn(
             finalizeStepMessages(legacyMessages),
           );
           lastStepRequestMessages = decorated;
+          // info 发送准备与模型调用前检查分段收口：快照供轮末空停/失败日志读取
+          requestLaps.lap('syncContextMs');
+          requestLaps.lap('beforeModelCallMs');
+          requestLaps.lap('prepareProviderMs');
+          lastRequestLaps = requestLaps.record();
+          aiLogger.debug(
+            `[ide-agent] 模型请求准备阶段耗时: threadId=${threadId}, step=${stepIndex}, requestId=${turnRequestId}, laps=${JSON.stringify(lastRequestLaps)}`,
+          );
           return decorated;
         };
         // info 死路停驻后不再发送：未裁剪视图必然超窗，继续请求只会反复 400 并浪费 token
@@ -23675,6 +23724,8 @@ export async function runIdeChatTurn(
                 ),
               ]
             : stepMessages;
+        // info steer/后台结果/旁注折入完成：记录注入阶段耗时（无注入时为 0）
+        requestLaps.lap('steeringMs');
         // info legacy 尾部同步入账：withSteer 含合并进来的历史消息时，未入账会让后续
         // info 压缩/裁剪的条目定位整体错位（压缩锚点落在账本之外，裁剪无处落账 → 每步重复裁）
         contextEntries = syncLegacyTailIntoLedger(contextEntries, withSteer);
@@ -26755,6 +26806,11 @@ export async function runIdeChatTurn(
         hasMoreToolCalls: summary.finishReason === 'tool-calls',
         deadlineExceeded: false,
       }),
+      // info 失败轮/空停定位：请求标识、实际服务模型/provider、最近请求分段耗时
+      requestId: turnRequestId,
+      modelId: resolution.config.modelId,
+      provider: resolution.config.providerKey,
+      ...(lastRequestLaps ? { laps: lastRequestLaps } : {}),
     };
     onSettled?.('completed', turnBuilder.flattenText(), completionSignal);
 
@@ -26787,6 +26843,9 @@ export async function runIdeChatTurn(
           thresholdTokens: speculativeTokenLimit,
           methods: speculativeMethods,
           remoteAvailable: speculativeRemoteAvailable,
+          // info 前置超窗预判：已超窗时放弃投机，避免额外摘要请求加重超限
+          contextWindowTokens,
+          ...(typeof maxOutputTokens === 'number' ? { outputTokens: maxOutputTokens } : {}),
         }) &&
         options.onCompactState
       ) {
@@ -27141,6 +27200,7 @@ export async function runIdeChatTurn(
         return runIdeChatTurn({
           ...options,
           autoRetryAttempt: autoRetryAttempt + 1,
+          requestId: turnRequestId,
           systemPrefixAnchor,
         });
       }
@@ -27214,6 +27274,10 @@ export async function runIdeChatTurn(
           hadToolCalls: false,
           assistantText: healedText,
           transportTruncated: true,
+          requestId: turnRequestId,
+          modelId: resolution.config.modelId,
+          provider: resolution.config.providerKey,
+          ...(lastRequestLaps ? { laps: lastRequestLaps } : {}),
         });
         return;
       }
@@ -27272,6 +27336,7 @@ export async function runIdeChatTurn(
             overflowPlan: plan,
             overflowAttempts: attempts,
             overflowTriedModelIds: triedModelIds,
+            requestId: turnRequestId,
             systemPrefixAnchor,
           });
         }
@@ -27286,13 +27351,30 @@ export async function runIdeChatTurn(
           `[ide-agent] 上下文溢出降级: thread=${threadId} from=${currentModelId} to=${nextModelId} attempt=${triedModelIds.length}/${plan.length}`,
         );
         const nextTried = [...triedModelIds, nextModelId];
+        const overflowCause = buildModelFallbackCause({
+          from: currentModelId || '<default>',
+          trigger: 'request-error',
+          reason: describeStreamError(err).message,
+        });
         pushIdeChatEvent(yunaWinId, {
           type: 'model_fallback',
           threadId,
           ...(currentModelId ? { fromModelId: currentModelId } : {}),
           toModelId: nextModelId,
           attempt: triedModelIds.length,
+          requestId: turnRequestId,
+          fallback: overflowCause,
           ...(hasNonce ? { streamNonce } : {}),
+        });
+        aiLogger.warn(
+          `[ide-agent] model_change 上下文溢出降级: ${JSON.stringify(overflowCause)} to=${nextModelId} requestId=${turnRequestId}`,
+        );
+        options.onModelFallback?.({
+          from: overflowCause.from,
+          to: nextModelId,
+          trigger: overflowCause.trigger,
+          ...(overflowCause.reason ? { reason: overflowCause.reason } : {}),
+          requestId: turnRequestId,
         });
         return runIdeChatTurn({
           ...options,
@@ -27306,6 +27388,7 @@ export async function runIdeChatTurn(
             ...(options.fallbackTriedModelIds ?? (options.modelId ? [options.modelId] : [])),
             nextModelId,
           ],
+          requestId: turnRequestId,
           systemPrefixAnchor,
         });
       }
@@ -27348,13 +27431,33 @@ export async function runIdeChatTurn(
         aiLogger.warn(
           `[ide-agent] 模型回退链: thread=${threadId} from=${options.modelId ?? '<default>'} to=${nextModelId} attempt=${fallbackAttempt + 1}/${RETRY_FALLBACK_MAX_ATTEMPTS}`,
         );
+        const fallbackCause = buildModelFallbackCause({
+          from: options.modelId || '<default>',
+          trigger: deriveModelFallbackTrigger({
+            ...(fallbackUsageLimit ? { usagePreflight: true } : {}),
+            ...(fallbackErrorDesc.flags ? { flags: fallbackErrorDesc.flags } : {}),
+          }),
+          reason: fallbackErrorDesc.message,
+        });
         pushIdeChatEvent(yunaWinId, {
           type: 'model_fallback',
           threadId,
           ...(options.modelId ? { fromModelId: options.modelId } : {}),
           toModelId: nextModelId,
           attempt: fallbackAttempt + 1,
+          requestId: turnRequestId,
+          fallback: fallbackCause,
           ...(hasNonce ? { streamNonce } : {}),
+        });
+        aiLogger.warn(
+          `[ide-agent] model_change 回退: ${JSON.stringify(fallbackCause)} to=${nextModelId} requestId=${turnRequestId}`,
+        );
+        options.onModelFallback?.({
+          from: fallbackCause.from,
+          to: nextModelId,
+          trigger: fallbackCause.trigger,
+          ...(fallbackCause.reason ? { reason: fallbackCause.reason } : {}),
+          requestId: turnRequestId,
         });
         // info 失败 attempt 已消耗 token 照常入账（purpose=turn-error），回退轮独立记账不双计
         recordTurnErrorUsage();
@@ -27363,6 +27466,7 @@ export async function runIdeChatTurn(
           modelId: nextModelId,
           fallbackAttempt: fallbackAttempt + 1,
           fallbackTriedModelIds: [...fallbackTriedModelIds, nextModelId],
+          requestId: turnRequestId,
           systemPrefixAnchor,
         });
       }
@@ -27374,7 +27478,7 @@ export async function runIdeChatTurn(
       ? `${errorDesc.message}\n\n${overflowExhaustedWarning}`
       : errorDesc.message;
     aiLogger.error(
-      `[ide-agent] 对话轮失败: threadId=${threadId}, error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack?.replace(/\s+/g, ' | ') : ''}`,
+      `[ide-agent] 对话轮失败: threadId=${threadId}, requestId=${turnRequestId}, error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack?.replace(/\s+/g, ' | ') : ''}`,
     );
     // info 先落库（partial + 错误原因行）再推 error：渲染层收到 error 后会立即回读线程消息
     // info 恢复已流出 partial，顺序倒挂会让回读命中落库前的旧转录，内容只能切出切回才恢复
@@ -27388,6 +27492,15 @@ export async function runIdeChatTurn(
       ...(errorDesc.code ? { errorCode: errorDesc.code } : {}),
       ...(errorDesc.retryable !== undefined ? { retryable: errorDesc.retryable } : {}),
       ...(errorDesc.detail ? { detail: errorDesc.detail } : {}),
+      // info 失败轮定位：稳定 errorId 与 requestId 供日志/事件关联
+      errorId: createRuntimeErrorId({
+        ...(errorDesc.flags?.usageLimit ? { usageLimit: true } : {}),
+        ...(errorDesc.flags?.authError ? { authError: true } : {}),
+        ...(errorDesc.flags?.rateLimited ? { rateLimited: true } : {}),
+        ...(errorDesc.flags?.validation ? { validation: true } : {}),
+        ...(overflowExhaustedWarning ? { contextOverflow: true } : {}),
+      }),
+      requestId: turnRequestId,
       ...(hasNonce ? { streamNonce } : {}),
     });
     // info 失败轮已消耗 token 照常入账（purpose=turn-error，防静默丢账）

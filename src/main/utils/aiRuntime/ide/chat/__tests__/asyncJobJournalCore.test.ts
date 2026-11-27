@@ -153,7 +153,7 @@ describe('管理器与日志联动', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(deliveries).toContain('进程退出中断');
-    manager.dispose();
+    void manager.dispose();
   });
 });
 

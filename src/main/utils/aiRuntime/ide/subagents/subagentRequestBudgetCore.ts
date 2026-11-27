@@ -11,6 +11,7 @@
  */
 
 import type { ModelMessage } from 'ai';
+import { compressSubagentMidTurnMessages } from './subagentMidTurnCompactCore';
 
 /** 普通子代理软请求预算（每个任务累计的模型请求数） */
 export const SUBAGENT_REQUEST_BUDGET_DEFAULT = 60;
@@ -229,11 +230,15 @@ export function buildSubagentRequestBudgetPrepareStep(options: {
       // info 强制收尾指令只注入一次；后续 step 仅保持工具禁用，避免重复堆叠消息
       const firstWrapUp = !state.wrapUpSent;
       state.wrapUpSent = true;
+      // info 首次强制收尾前做轮内压缩：截断较早大段正文/工具结果，为最终报告腾出窗口
+      const compacted = firstWrapUp
+        ? compressSubagentMidTurnMessages(messages)
+        : { messages };
       return {
         ...(firstWrapUp
           ? {
               messages: [
-                ...messages,
+                ...compacted.messages,
                 {
                   role: 'user' as const,
                   content: buildSubagentRequestWrapUpInstruction(requests, budget),

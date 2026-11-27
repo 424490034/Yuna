@@ -5,8 +5,8 @@ import { useAsyncJobSnapshot, useCancelAsyncJob } from '../apis/asyncJobs';
 import { useI18n } from '../i18n';
 import type { AsyncJobSnapshot } from '../types/asyncJobTypes';
 
-/** 快照轮询间隔（毫秒） */
-const REFRESH_INTERVAL_MS = 2500;
+/** 兜底轮询间隔（毫秒）：状态迁移走事件即时刷新，轮询仅兜底丢帧/无事件通道 */
+const REFRESH_INTERVAL_MS = 30_000;
 
 /** 后台任务快照 hook（active=false 时不轮询） */
 export function useAsyncJobs(active: boolean) {
