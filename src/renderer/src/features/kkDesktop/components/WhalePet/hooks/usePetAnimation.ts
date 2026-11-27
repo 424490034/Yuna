@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
-import { ANIMATION_GROUPS } from '../consts/animations';
+import { BUILTIN_PACKS, mergeAnimations, type PetAnimations } from '../consts/animationConfig';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 
 /** 桌宠阶段 */
@@ -52,14 +52,9 @@ export type PetAnimationController = {
   playWorkSpecial: (name: string) => void;
 };
 
-/** 喂食动画池权重池：基础待机占比更高 */
-const buildIdleWeightedPool = (): string[] => {
-  return [
-    ...ANIMATION_GROUPS.idlePool,
-    ANIMATION_GROUPS.idleBase,
-    ANIMATION_GROUPS.idleBase,
-    ANIMATION_GROUPS.idleBase,
-  ];
+/** 按分类 key 从动画清单取语义池（无该分类时给空数组） */
+const pickCategoryItems = (animations: PetAnimations, key: string): string[] => {
+  return animations.categories.find((category) => category.key === key)?.items ?? [];
 };
 
 /** 桌宠动画编排（待机轮播/单次插播/工作轮播） */
@@ -83,8 +78,17 @@ export const usePetAnimation = (): PetAnimationController => {
   /** 气泡点击动作引用（当前气泡关联的跳转线程 id；空串不可点） */
   const bubbleActionRef = useRef('');
 
-  /** 加权待机池 */
-  const idleWeightedPool = useMemo(() => buildIdleWeightedPool(), []);
+  /** 当前生效动画清单（用户覆盖整段合并后产物；本期无用户覆盖时即默认清单） */
+  const animations = useMemo<PetAnimations>(() => mergeAnimations(BUILTIN_PACKS.main), []);
+
+  /** 加权待机池（清单 idle 已含基底 ×3，保持原有权重构成） */
+  const idleWeightedPool = useMemo(() => animations.idle, [animations]);
+
+  /** 工作轮播池 */
+  const workPool = useMemo(() => pickCategoryItems(animations, 'work'), [animations]);
+
+  /** 工作插播池（生活化动画） */
+  const workBreakPool = useMemo(() => pickCategoryItems(animations, 'work-break'), [animations]);
 
   /** 清除待机轮换定时器 */
   const clearIdleTimer = useCallback(() => {
@@ -155,14 +159,14 @@ export const usePetAnimation = (): PetAnimationController => {
     const playNext = () => {
       const breakRoll = Math.random() < WORK_BREAK_CHANCE;
       const next = breakRoll
-        ? pickRandomAvoidRepeat(ANIMATION_GROUPS.workBreakPool, lastWorkRef.current)
-        : pickRandomAvoidRepeat(ANIMATION_GROUPS.workPool, lastWorkRef.current);
+        ? pickRandomAvoidRepeat(workBreakPool, lastWorkRef.current)
+        : pickRandomAvoidRepeat(workPool, lastWorkRef.current);
       lastWorkRef.current = next;
       stageRef.current?.play(next);
     };
     playNext();
     workTimerRef.current = setInterval(playNext, WORK_LOOP_INTERVAL_MS);
-  }, [clearIdleTimer, stopWorkLoop]);
+  }, [clearIdleTimer, stopWorkLoop, workPool, workBreakPool]);
 
   /** 工作中插播一段单次动画后回到轮播 */
   const playWorkSpecial = useCallback(
