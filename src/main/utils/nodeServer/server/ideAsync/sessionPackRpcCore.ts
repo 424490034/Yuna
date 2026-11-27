@@ -20,6 +20,7 @@ import {
   handleArchiveExport,
   handleArchiveImport,
   handleArchiveSearch,
+  handleArchiveTranscript,
   handleSubSessionTranscripts,
 } from './sessionPackRpcArchiveHandlers';
 import {
@@ -185,6 +186,9 @@ export async function handleSessionPackRpc(
     }
     if (action === 'archive-search') {
       return await handleArchiveSearch(body, deps);
+    }
+    if (action === 'archive-transcript') {
+      return await handleArchiveTranscript(body, deps);
     }
     if (action === 'export') {
       return isArchiveRequest(body)

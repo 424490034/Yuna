@@ -9,6 +9,13 @@
 
 import { sanitizeTranscriptFilePart } from '../../../aiRuntime/ide/chat/subAgentTranscriptCore';
 import { searchArchiveSessions } from '../../../aiRuntime/ide/session/sessionArchiveSearchCore';
+import { readArchiveTranscript } from '../../../aiRuntime/ide/session/sessionArchiveTranscriptCore';
+import type {
+  TranscriptDetail,
+  TranscriptDetailRequest,
+  TranscriptKind,
+  TranscriptTurns,
+} from '../../../aiRuntime/ide/session/sessionArchiveTranscriptTypes';
 import {
   packSessionArchiveFile,
   unpackSessionArchiveFile,
@@ -106,6 +113,82 @@ export async function handleArchiveImport(
     dedupedBlobs: result.dedupedBlobs,
     unpackMode: result.mode,
   };
+}
+
+/** 转录级别集合 */
+const TRANSCRIPT_LEVEL_SET: ReadonlySet<string> = new Set([
+  'auto',
+  'omit',
+  'brief',
+  'normal',
+  'full',
+]);
+
+/** 转录种类集合 */
+const TRANSCRIPT_KIND_LIST: readonly TranscriptKind[] = [
+  'user',
+  'assistant',
+  'thinking',
+  'call',
+  'result',
+];
+
+/** 解析转录展示级别（非法值回落缺省 auto） */
+function parseTranscriptDetail(value: unknown): TranscriptDetailRequest | undefined {
+  if (typeof value === 'string') {
+    return TRANSCRIPT_LEVEL_SET.has(value) ? (value as TranscriptDetailRequest) : undefined;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const detail: Partial<Record<TranscriptKind, TranscriptDetail | 'auto'>> = {};
+  for (const kind of TRANSCRIPT_KIND_LIST) {
+    const level = record[kind];
+    if (typeof level === 'string' && TRANSCRIPT_LEVEL_SET.has(level)) {
+      detail[kind] = level as TranscriptDetail | 'auto';
+    }
+  }
+  return Object.keys(detail).length > 0 ? detail : undefined;
+}
+
+/** 解析转录轮次选择（单轮或二元闭区间） */
+function parseTranscriptTurns(value: unknown): TranscriptTurns | undefined {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return value;
+  }
+  if (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every((item) => typeof item === 'number' && Number.isInteger(item))
+  ) {
+    return [value[0] as number, value[1] as number] as const;
+  }
+  return undefined;
+}
+
+/** 处理预算化转录查看 */
+export async function handleArchiveTranscript(
+  body: SessionPackRpcReq,
+  deps: SessionPackRpcDeps,
+): Promise<SessionPackRpcResp> {
+  const id = asString(body.threadId) || asString(body.id);
+  if (!id) {
+    return { ok: false, error: '转录查看缺少 threadId' };
+  }
+  const workspaceKey = asString(body.workspaceKey);
+  const detail = parseTranscriptDetail(body.detail);
+  const turns = parseTranscriptTurns(body.turns);
+  const budget = asFiniteNumber(body.budget);
+  const transcript = await readArchiveTranscript({
+    id,
+    sessionsRoot: deps.sessionRoot,
+    ...(workspaceKey ? { workspaceKey } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(turns !== undefined ? { turns } : {}),
+    ...(budget !== undefined ? { budget } : {}),
+  });
+  return { ok: true, text: transcript.text, transcript };
 }
 
 /** 处理归档会话检索（标题 + 转录，索引先增量追平磁盘） */
