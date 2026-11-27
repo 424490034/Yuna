@@ -70,4 +70,11 @@ describe('守护进程启动目录', () => {
 			}
 		}
 	});
+
+	it.skip('真实 Windows 常驻进程不占用项目目录（需实机验收）', () => {
+		// 该场景依赖真实 Electron 进程在 Windows 上的目录句柄占用，自动化环境无法稳定复现。
+		// 实机验收方法：启动应用拉起守护进程 → 确认守护进程 cwd 位于 <userData>/run/daemons/<scopeKey> →
+		// 在项目目录执行重命名或删除：成功即通过，失败说明仍有常驻进程占用项目目录。
+		expect(process.platform).toBeDefined();
+	});
 });
