@@ -83,6 +83,16 @@ describe('assembleSkillsByProvider', () => {
     expect(result.disabled).toEqual([]);
   });
 
+  it('受管技能 provider 已登记且入场优先级低于内置来源', () => {
+    const result = assembleSkillsByProvider({
+      skills: [skill('shared', 'managed'), skill('shared', 'builtin'), skill('only-managed', 'managed')],
+    });
+    // info 受管技能同名恒让位于内置来源，且不再被记为未知来源
+    expect(result.skills.find((item) => item.slug === 'shared')?.provider).toBe('builtin');
+    expect(result.skills.some((item) => item.slug === 'only-managed')).toBe(true);
+    expect(result.unknownProviders).toEqual([]);
+  });
+
   it('同 provider 同 slug 保持输入顺序首胜', () => {
     const result = assembleSkillsByProvider({
       skills: [skill('dup', 'user', 'first'), skill('dup', 'user', 'second')],

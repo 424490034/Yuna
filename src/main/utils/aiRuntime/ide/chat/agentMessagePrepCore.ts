@@ -17,7 +17,7 @@ import {
   type ModelMention,
   type ModelMentionCandidate,
 } from '../../core/modelMentionCore';
-import { renderSkillPromptMessage } from '../../prompt/skillRender';
+import { parseSkillInvocation, renderSkillPromptMessage } from '../../prompt/skillRender';
 import { resolveSkillVisibilityFlags } from '../../prompt/skills';
 import { renderMemoryDeveloperBlock } from '../../memory/memoryDeveloperInjectCore';
 import { expandRuleImportsForRules } from './atImportExpandCore';
@@ -27,8 +27,9 @@ import { collectAtWorkspacePathsInText } from './workspaceContextCore';
 import { CHILLAX_MAGIC_KEYWORD } from './magicKeywordThinkingCore';
 import {
   dedupeAlwaysApplyRulesWithSources,
-  renderSkillsIndexBlock,
+  renderSkillsIndexBlockDetailed,
 } from './systemPromptGovernanceCore';
+import { renderSkillsOverflowBlock, sortSkillsByRelevance } from './skillRelevanceCore';
 
 /** 磁盘技能条目（扫描结果宽松形状） */
 import {
@@ -379,12 +380,26 @@ export type AgentConfiguredRule = {
   origin?: 'user' | 'project';
 };
 
+/** 技能命中寻址信息（使用统计与会话正文去重的数据源；无命中 null） */
+export interface AgentPrepSkillHit {
+  /** 技能展示名（name 缺省 slug；与触发指引头一致） */
+  name: string;
+  /** 技能 slug（目录名；使用统计键） */
+  slug: string;
+  /** SKILL.md 绝对路径（skillDir 已知时提供；正文去重指纹 stat 源） */
+  filePath?: string;
+  /** 技能基目录 */
+  baseDir?: string;
+}
+
 /** 消息预处理结果（system 追加块集合） */
 export type AgentMessagePrepResult = {
-  /** 触发的技能正文块（./slug 命中时；inline_body 技能仅含指引，全文走 skillPromptMessage） */
+  /** 触发的技能正文块（./slug 或 /skill: 命中时；inline_body 技能仅含指引，全文走 skillPromptMessage） */
   skillSystemBlock: string | null;
-  /** inline_body 技能全文（./slug 命中时；注入本轮 user 消息而非 system，正文随对话历史裁剪） */
+  /** inline_body 技能全文（./slug 或 /skill: 命中时；注入本轮 user 消息而非 system，正文随对话历史裁剪） */
   skillPromptMessage: string | null;
+  /** 技能命中寻址信息（使用统计 / usedSkillSlug / 会话正文去重数据源；无命中 null） */
+  skillHitInfo: AgentPrepSkillHit | null;
   /** 触发的命令块（/slash 命中时；template 展开或 prompt 说明） */
   slashSystemBlock: string | null;
   /** 规则全文块（存在规则时） */
@@ -397,6 +412,8 @@ export type AgentMessagePrepResult = {
   diskGlobRuleBlocks: string[];
   /** 技能索引块（未显式 ./slug 触发且存在技能时渲染） */
   skillsIndexBlock: string | null;
+  /** 技能索引溢出补发块（user 侧轮次块；调用方启用 overflowSkills 且存在截断尾部时渲染，其余为 null） */
+  skillsOverflowBlock: string | null;
   /** 技能索引轮收集的全部技能目录（供工具层按需读取技能全文的白名单根） */
   skillIndexRoots: string[];
   /** 规则可见性清单块（manual/glob 未命中/磁盘按需规则；无内容时为 null） */
@@ -847,7 +864,7 @@ export function renderRulesIndexBlock(args: {
 
 /**
  * 消息预处理主入口
- * 优先级：技能 ./slug > 斜杠命令 /slash > 无触发（按需规则全文恒注入）
+ * 优先级：/skill:<name> > 技能 ./slug > 斜杠命令 /slash > 无触发（按需规则全文恒注入）
  * 设置域规则三 scope：manual @rule 标记剥离 → @ 路径收集 → always/glob/manual 块合成；
  * 可读资源根：skill/command 命中目录收集（供工具层只读白名单）。
  */
@@ -884,6 +901,15 @@ export function prepareAgentUserTurn(args: {
     /** 已占用伪名（继承记录等；缺省视为无） */
     takenAgents?: readonly string[];
   };
+  /** 技能路由提示（key → 压缩 hint；透传索引渲染，缺省全部用原描述零变化） */
+  skillHints?: ReadonlyMap<string, string>;
+  /** 技能索引溢出补发启用与覆盖清单（W3；缺省不渲染补发块，输出零变化） */
+  overflowSkills?: {
+    /** 调用方判定的溢出清单（非空时优先于内部主索引渲染得到的省略尾部） */
+    skills?: AgentPrepSkill[];
+    /** 溢出清单相关性排序用用户文本（缺省用本轮最终 userText） */
+    userText?: string;
+  };
 }): AgentMessagePrepResult {
   const { commands, skills } = args;
   // info 0.-1 记忆 developer 块渲染（摘要+教训共享预算；未提供输入时保持 null，输出零变化）
@@ -917,9 +943,39 @@ export function prepareAgentUserTurn(args: {
   let slashSystemBlock: string | null = null;
   const readableRootDirs: Array<string | undefined> = [];
 
-  // info 1. 技能 ./slug 前缀触发（命中则剥前缀；正文经 read skill://<name> 按需读取——
-  // info 正文不再全文进 system，改为触发指引 + 描述以节省 system 预算，并经内部 URL 传输层按需读取）
-  const skillHit = matchSkillPrefix(userText, skills);
+  // info 1. 技能触发判定，优先级 /skill:<name> > ./slug > /slash：
+  // info /skill: 先经 parseSkillInvocation 解析（开头式/嵌式），命中清单技能
+  // info （name 精确整名比对含命名空间，再按 slug）走与 ./slug 同一条注入分支；
+  // info token 已被解析（rest=args），正文剥 token 后替换 userText
+  const skillInvocation = parseSkillInvocation(userText);
+  let skillHit: { skill: AgentPrepSkill; rest: string } | null = null;
+  if (skillInvocation) {
+    const matched =
+      skills.find((s) => (s.name ?? s.slug) === skillInvocation.name) ??
+      skills.find((s) => s.slug === skillInvocation.name);
+    if (matched) {
+      skillHit = { skill: matched, rest: skillInvocation.args };
+    }
+    // info /skill: 未命中清单技能时不短路（正文原样保留，不阻断后续 ./slug 与 slash 命令判定）
+  }
+  if (!skillHit) {
+    // info 技能 ./slug 前缀触发（命中则剥前缀；正文经 read skill://<name> 按需读取——
+    // info 正文不再全文进 system，改为触发指引 + 描述以节省 system 预算，并经内部 URL 传输层按需读取）
+    skillHit = matchSkillPrefix(userText, skills);
+  }
+  // info 命中技能寻址信息（服务层使用统计 / usedSkillSlug / 会话正文去重的统一数据源）
+  const skillHitInfo: AgentPrepSkillHit | null = skillHit
+    ? {
+        name: skillHit.skill.name || skillHit.skill.slug,
+        slug: skillHit.skill.slug,
+        ...(skillHit.skill.skillDir
+          ? {
+              filePath: `${skillHit.skill.skillDir.replace(/[\\/]+$/, '')}/SKILL.md`,
+              baseDir: skillHit.skill.skillDir,
+            }
+          : {}),
+      }
+    : null;
   if (skillHit) {
     // info 空参占位：仅 ./slug 无正文时 userText 不能为空串（部分 provider 拒收空消息）
     userText =
@@ -1098,19 +1154,38 @@ export function prepareAgentUserTurn(args: {
   // info 可读资源根规范化（resolve + 正斜杠 + 大小写不敏感去重）
   const readableRoots = collectPrepReadableRoots(readableRootDirs);
 
+  // info 技能索引明细渲染：块文本与被截断尾部一次产出（W3，避免二次渲染取省略清单）；
+  // info 路由提示可选透传（无 hints 时渲染输出字节不变）
+  const skillsIndexRender = renderSkillsIndexBlockDetailed(
+    skills,
+    args.skillHints ? { hints: args.skillHints } : {},
+  );
+  // info 溢出补发（W3）：调用方启用且存在截断尾部时，补发清单按相关性稳定排序后渲染为
+  // user 侧轮次块（一次性补充、本轮之后不重复）；排序仅影响补发条目顺序，主索引字节不受影响
+  let skillsOverflowBlock: string | null = null;
+  if (args.overflowSkills) {
+    const omittedSkills =
+      args.overflowSkills.skills && args.overflowSkills.skills.length > 0
+        ? args.overflowSkills.skills
+        : skillsIndexRender.omittedSkills;
+    skillsOverflowBlock = renderSkillsOverflowBlock(
+      sortSkillsByRelevance(omittedSkills, args.overflowSkills.userText ?? userText),
+    );
+  }
+
   return {
     skillSystemBlock,
     skillPromptMessage,
+    skillHitInfo,
     slashSystemBlock,
     // info 技能索引常驻：显式触发轮也保留索引（正文走易变尾），
-    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化
-    skillsIndexBlock: renderSkillsIndexBlock(skills, {
-      descriptionCap: 80,
-      budgetBytes: 3 * 1024,
-      maxItems: 80,
-    }),
+    // info 避免触发轮索引从缓存头消失导致连续两轮 system 前缀都变化；
+    // info 路由提示可选透传（无 hints 时渲染输出字节不变）
+    skillsIndexBlock: skillsIndexRender.block,
     // info 技能索引根：始终收集全部技能目录（供模型按需读取 SKILL.md 全文）
     skillIndexRoots: collectPrepReadableRoots(skills.map((s) => s.skillDir)),
+    // info 技能索引溢出补发块（W3；未启用 overflowSkills 时恒为 null，输出零变化）
+    skillsOverflowBlock,
     rulesSystemBlock,
     userText,
     configuredRuleBlocks,

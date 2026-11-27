@@ -28,7 +28,6 @@ export const BrandRow = styled.div<{ $collapsed: boolean }>`
   height: 44px;
   padding: ${(props) => (props.$collapsed ? '0' : '0 4px')};
   flex-shrink: 0;
-  -webkit-app-region: drag;
 `;
 
 /** 品牌图标按钮（折叠态点击展开） */
@@ -45,7 +44,6 @@ export const LogoButton = styled.button`
   background: transparent;
   cursor: pointer;
   outline: none;
-  -webkit-app-region: no-drag;
 
   &:focus-visible {
     box-shadow: 0 0 0 2px var(--dl-focus-ring);
@@ -86,7 +84,6 @@ export const CollapseButton = styled.button`
   color: var(--dl-muted-foreground);
   cursor: pointer;
   outline: none;
-  -webkit-app-region: no-drag;
 
   &:hover {
     background: var(--dl-sidebar-accent);

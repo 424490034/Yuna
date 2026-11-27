@@ -749,6 +749,8 @@ import {
   pruneSummaryCache,
   summarizeThreadForSidebarWithMeta,
 } from './threadListSummary';
+// info 会话变更跨窗口广播（删除/重命名/置顶等写入口统一通知，侧栏分组与其它窗口据此刷新）
+import { broadcastThreadsChanged } from './threadChangeBroadcast';
 // info 线程列表稳定版本（id/updatedAt/消息摘要有界聚合；增量与全量校准共用）
 import {
   computeThreadListVersion,
@@ -10182,6 +10184,13 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       // info 切换焦点串行生效：作废切出线程维护，并清掉新 id 可能复用的旧调度器
       void applySessionIdleFocusChange(previousThreadId, thread.id);
+      // info 新建后广播：其它窗口的侧栏分组据此补入新行
+      broadcastThreadsChanged({
+        reason: 'created',
+        threadId: thread.id,
+        workspaceRoot: thread.workspaceRoot ?? null,
+        sourceWinId: yunaWinId,
+      });
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 嵌入抽屉新建线程（显式作用域根；不登记窗口根、不写窗口焦点，四入口互不干扰）
@@ -10209,6 +10218,13 @@ async function dispatchChatRpcAction(
       writeSnapshot(snapshot);
       // info 运行时同步登记（同一进程内后续轮次直接可用；持久化字段供重启后回填）
       setThreadSurfaceOrigin(thread.id, originKind ?? null);
+      // info 新建后广播：其它窗口的侧栏分组据此补入新行
+      broadcastThreadsChanged({
+        reason: 'created',
+        threadId: thread.id,
+        workspaceRoot: thread.workspaceRoot ?? null,
+        sourceWinId: yunaWinId,
+      });
       return { ok: true, id: thread.id, title: thread.title };
     }
     // info 重命名线程（手动命名锁定自动命名）
@@ -10229,6 +10245,13 @@ async function dispatchChatRpcAction(
       thread.titleSource = 'manual';
       thread.updatedAt = Date.now();
       writeSnapshot(snapshot);
+      // info 重命名后广播：其它窗口与侧栏分组中的标题同步刷新
+      broadcastThreadsChanged({
+        reason: 'renamed',
+        threadId,
+        workspaceRoot: thread.workspaceRoot ?? null,
+        sourceWinId: yunaWinId,
+      });
       return { ok: true };
     }
     // info 设置/取消会话置顶：置顶记录独立持久化，不改线程更新时间与列表排序依据
@@ -10239,10 +10262,18 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-pin-payload' };
       }
       const snapshot = readSnapshot();
-      if (!snapshot.threads.some((t) => t.id === threadId)) {
+      const pinnedThread = snapshot.threads.find((t) => t.id === threadId);
+      if (!pinnedThread) {
         return { ok: false, error: 'thread-not-found' };
       }
       const pinned = setSessionPinned(threadId, pinnedArg);
+      // info 置顶变更后广播：侧栏置顶分组与其它窗口列表同步重排
+      broadcastThreadsChanged({
+        reason: 'pinned',
+        threadId,
+        workspaceRoot: pinnedThread.workspaceRoot ?? null,
+        sourceWinId: yunaWinId,
+      });
       return { ok: true, pinned };
     }
     // info 设置线程级模型覆盖（会话各自记忆模型；空值清除覆盖回落全局默认）
@@ -10265,6 +10296,13 @@ async function dispatchChatRpcAction(
         delete thread.modelId;
       }
       writeSnapshot(snapshot);
+      // info 模型覆盖变更后广播：其它窗口的会话行模型标签同步刷新
+      broadcastThreadsChanged({
+        reason: 'model',
+        threadId,
+        workspaceRoot: thread.workspaceRoot ?? null,
+        sourceWinId: yunaWinId,
+      });
       return { ok: true };
     }
     // info 批量清除指向失效模型的会话覆盖（模型被删/被禁用后：UI 回落全局默认 + 数据侧同步清理）
@@ -10374,6 +10412,13 @@ async function dispatchChatRpcAction(
       dropFollowUpsForThread(threadId);
       // info 其余清理结果二次落盘（线程条目与消息等联动数据移除）
       writeSnapshot(snapshot);
+      // info 删除后广播：所有窗口与侧栏分组据此移除该行（此前仅发起窗口本地刷新，其余视图停留旧行）
+      broadcastThreadsChanged({
+        reason: 'deleted',
+        threadId,
+        workspaceRoot: deletedRoot,
+        sourceWinId: yunaWinId,
+      });
       // info 历史删除成功后清统计（history → stats → rollup）；失败保留原统计
       void sessionRemoval
         .then((removed) => {

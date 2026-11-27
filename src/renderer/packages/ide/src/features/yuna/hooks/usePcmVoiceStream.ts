@@ -20,7 +20,7 @@ export function usePcmVoiceStream(): void {
       return undefined;
     }
     const player = createPcmStreamPlayer();
-    const url = `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeVoicePcmStream}`;
+    const url = `http://127.0.0.1:${getServePort()}/api${NodeIPCServerUrl.IdeVoicePcmStream}`;
     const source = new EventSource(url);
     source.onmessage = (event: MessageEvent<string>) => {
       try {

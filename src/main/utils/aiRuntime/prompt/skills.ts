@@ -207,6 +207,11 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
     if (provider === 'native' && level === 'project') return enablePiProject;
     if (provider === 'agents' && level === 'user') return enableAgentsUser;
     if (provider === 'agents' && level === 'project') return enableAgentsProject;
+    // info openclaw 来源缺省启用（预装技能语义与默认装载一致；显式 false 关闭）
+    if (provider === 'openclaw') {
+      if (level === 'user') return userSourceOptIns[provider] !== false;
+      return true;
+    }
     // info 非 claude 来源的外来插件根不适用 claude opt-in 门控
     if (provider === 'claude-plugins' && source.origin !== undefined && source.origin !== 'claude') return true;
     if (level === 'user') return isUserSourceEnabled(provider);

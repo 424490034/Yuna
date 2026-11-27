@@ -24,5 +24,5 @@ export function buildMediaPreviewUrl(token: string, version?: number): string {
   if (version != null) {
     params.set('v', String(version));
   }
-  return `http://localhost:${getServePort()}/api${NodeIPCServerUrl.IdeMediaFile}?${params.toString()}`;
+  return `http://127.0.0.1:${getServePort()}/api${NodeIPCServerUrl.IdeMediaFile}?${params.toString()}`;
 }

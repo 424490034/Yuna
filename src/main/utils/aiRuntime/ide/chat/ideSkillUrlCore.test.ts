@@ -6,6 +6,7 @@ import {
 	IdeSkillUrlHandler,
 	setProcessSkills,
 	setSkillMcpReader,
+	setSkillReadUsageHook,
 } from './ideSkillUrlCore';
 import { setSkillRediscoveryHook } from './ideSkillRediscovery';
 import { McpResourceNotFoundError } from './ideMcpUrlCore';
@@ -53,6 +54,30 @@ describe('skill:// handler', () => {
 			expect(beta.content).toContain('beta 技能正文');
 			void root;
 		} finally {
+			setProcessSkills([]);
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it('SKILL.md 读取打点：read 成功回调使用钩子；资源/未命中不打点', async () => {
+		const { root, skills } = await makeSkillRoot();
+		const hits: string[] = [];
+		try {
+			setProcessSkills(skills);
+			setSkillReadUsageHook((skill) => {
+				hits.push(skill.name);
+			});
+			// info 正文读取打点（locate+read 全通）
+			await handler.resolve(parseInternalUrl('skill://alpha'));
+			expect(hits).toEqual(['alpha']);
+			// info 带路径资源不计数（正文使用统计口径）
+			await handler.resolve(parseInternalUrl('skill://alpha/ref.md'));
+			expect(hits).toEqual(['alpha']);
+			// info 读取失败（未知名）不打点
+			await expect(handler.resolve(parseInternalUrl('skill://nope'))).rejects.toThrow();
+			expect(hits).toEqual(['alpha']);
+		} finally {
+			setSkillReadUsageHook(undefined);
 			setProcessSkills([]);
 			await fs.rm(root, { recursive: true, force: true });
 		}

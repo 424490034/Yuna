@@ -45,7 +45,7 @@ export const getPublicApiBaseURL = (): string => {
     return window.location.origin;
   }
 
-  return `http://localhost:${getServePort()}`;
+  return `http://127.0.0.1:${getServePort()}`;
 };
 
 const getBaseURL = (): string => `${getPublicApiBaseURL()}/api`;

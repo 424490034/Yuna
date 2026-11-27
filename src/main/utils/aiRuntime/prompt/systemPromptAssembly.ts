@@ -38,6 +38,8 @@ export interface TurnContextInput {
   skillPromptMessage?: string | null;
   /** 技能会话公告（新增/描述更新/移除） */
   skillNotice?: string | null;
+  /** 技能索引溢出补发块（主索引截断尾部的一次性补充清单；插在技能公告之后） */
+  skillOverflowNotice?: string | null;
   /** git 快照块（分支/未提交改动/最近提交） */
   gitBlock?: string | null;
   /** 魔法关键词隐藏提示 */
@@ -169,6 +171,7 @@ export function assembleSystemPromptBlocks(input: SystemPromptAssemblyInput): Sy
   const turnContextBlocks = [
     turn.skillPromptMessage,
     turn.skillNotice,
+    turn.skillOverflowNotice,
     turn.gitBlock,
     dirBlock,
     turn.magicNotice,

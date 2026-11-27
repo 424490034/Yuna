@@ -147,7 +147,8 @@ describe('C4 + F：会话结束清理（chatRpc threads:delete）', () => {
 
 	it('onIdeThreadEnded 一并回收 xdev 线程状态与 conflict 历史分桶', () => {
 		const idx = indexOfOrThrow(chatServiceSource, 'export function onIdeThreadEnded(threadId: string): void {');
-		const block = chatServiceSource.slice(idx, idx + 520);
+		// info 窗口覆盖函数体全长（上游加入 workpool 回收后函数变长，固定窗口会漏掉尾部清理调用）
+		const block = chatServiceSource.slice(idx, idx + 760);
 		expect(block).toContain('setOutReplyInjector(threadId, undefined)');
 		expect(block).toContain('sessionTopToolNames.delete(threadId)');
 		expect(block).toContain('forgetThreadCompactionProgress(threadId)');

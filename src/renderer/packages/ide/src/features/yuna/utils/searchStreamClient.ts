@@ -217,7 +217,7 @@ export async function runSearchStream(
 		return;
 	}
 	// info 绝对地址：页面由 vite dev server / file:// 加载，相对路径 fetch 到不了 nodeServer
-	const resp = await fetch(`http://localhost:${getServePort()}/api/ide/content-search/rpc`, {
+	const resp = await fetch(`http://127.0.0.1:${getServePort()}/api/ide/content-search/rpc`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(buildStreamBody(options)),

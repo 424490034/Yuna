@@ -421,6 +421,7 @@ import {
 import { useI18n } from '../i18n';
 import { hideBootSplash } from '../utils/bootSplash';
 import { readYunaQueryFlag, readYunaQueryText } from '../utils/yunaQueryParams';
+import { readWindowStorageId } from '../utils/windowScopedStorage';
 import { diffCreatesNewFile, sameStringArray } from '../utils/appDiffUtils';
 import { usePlatformModelSync } from '../hooks/usePlatformModelSync';
 import '../styles/editor-layout.css';
@@ -3041,6 +3042,25 @@ function AppMainWorkspaceInner() {
       })();
     });
   }, [shell, applyLoadedSettings]);
+
+  /**
+   * 会话变更跨窗口广播订阅：删除/新建/重命名/置顶/模型覆盖写后由主进程广播，
+   * 侧栏分组（sidebarThreadsByPathKey）与主列表过去只由发起窗口本地刷新，
+   * 其它视图会停留旧行（表现为「点了没反应，重开窗口才生效」）；此处统一补齐。
+   */
+  useEffect(() => {
+    if (!shell?.subscribeThreadsChanged) {
+      return;
+    }
+    return shell.subscribeThreadsChanged((payload) => {
+      // info 发起窗口自身已有 performThreadDelete/refreshThreads 等既有刷新链，同源广播忽略
+      if (payload?.sourceWinId && payload.sourceWinId === readWindowStorageId()) {
+        return;
+      }
+      void refreshThreads();
+      void refreshAgentSidebarThreads(agentSidebarThreadFetchPaths);
+    });
+  }, [shell, refreshThreads, refreshAgentSidebarThreads, agentSidebarThreadFetchPaths]);
 
   /** 订阅主进程主题/外观变更通知（多窗口跟随；载荷含完整 ui 外观域） */
   useEffect(() => {

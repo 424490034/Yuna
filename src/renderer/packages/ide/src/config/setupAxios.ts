@@ -70,7 +70,7 @@ export const pickServerErrorMessage = (error: unknown): string => {
 };
 
 /** 获取 API 基地址（nodeServer /api 路由） */
-const getBaseURL = (): string => `http://localhost:${getServePort()}/api`;
+const getBaseURL = (): string => `http://127.0.0.1:${getServePort()}/api`;
 
 /** 单例 axios 实例（首次 ensureAxios 时创建） */
 let axiosSingleton: AxiosInstance | null = null;

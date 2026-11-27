@@ -62,7 +62,7 @@ function toLiveStatus(item: { state: string; toolCount?: number; error?: string 
 
 /** SSE 端点绝对地址（页面由 vite dev / file:// 加载，需绝对路径） */
 function buildStatusEventsUrl(): string {
-  return `http://localhost:${getServePort()}/api/mcp/status/events`;
+  return `http://127.0.0.1:${getServePort()}/api/mcp/status/events`;
 }
 
 /** 解析单个 SSE data 块（非法 JSON 返回 null） */

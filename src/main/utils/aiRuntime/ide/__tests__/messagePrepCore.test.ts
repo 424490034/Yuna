@@ -238,6 +238,108 @@ describe('agentMessagePrepCore 轮次消息预处理', () => {
     expect(prep.skillSystemBlock).toContain('read skill://code-review');
   });
 
+  describe('/skill: 显式调用（W4）', () => {
+    const namedSkills = [
+      { slug: 'code-review', content: '审查步骤正文' },
+      {
+        slug: 'dynamic-ui',
+        content: '可视化契约正文',
+        name: 'dynamic-ui',
+        inlineBody: true,
+        skillDir: 'D:/ws/.yuna/skills/dynamic-ui',
+      },
+      {
+        slug: 'beta',
+        content: '命名空间正文',
+        name: 'yuna/beta',
+      },
+    ];
+
+    it('/skill: 开头式命中并剥 token（args 作为正文）', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '/skill:code-review 重点看登录',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(prep.userText).toBe('重点看登录');
+      expect(prep.skillSystemBlock).toContain('#### Skill: code-review');
+      expect(prep.skillSystemBlock).toContain('read skill://code-review');
+      expect(prep.skillHitInfo?.slug).toBe('code-review');
+      expect(prep.skillHitInfo?.name).toBe('code-review');
+    });
+
+    it('/skill: 嵌式命中（前后文合并为 args）', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '请 /skill:code-review 重点看登录',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(prep.userText).toBe('请 重点看登录');
+      expect(prep.skillSystemBlock).toContain('read skill://code-review');
+    });
+
+    it('/skill: 命名空间整名匹配', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '/skill:yuna/beta 执行',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(prep.userText).toBe('执行');
+      expect(prep.skillSystemBlock).toContain('#### Skill: yuna/beta');
+      expect(prep.skillHitInfo?.slug).toBe('beta');
+    });
+
+    it('/skill: 命中 inline_body 技能走 user 消息全文注入', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '/skill:dynamic-ui 画一个对比图',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(prep.userText).toBe('画一个对比图');
+      expect(prep.skillPromptMessage).toContain('可视化契约正文');
+      expect(prep.skillPromptMessage).toContain('User: 画一个对比图');
+      expect(prep.skillHitInfo?.filePath).toBe('D:/ws/.yuna/skills/dynamic-ui/SKILL.md');
+    });
+
+    it('/skill: 未命中清单技能不触发且正文原样保留（不阻断 slash 命令判定）', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '/skill:missing-skill 做事',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(prep.userText).toBe('/skill:missing-skill 做事');
+      expect(prep.skillSystemBlock).toBeNull();
+      expect(prep.skillPromptMessage).toBeNull();
+      expect(prep.skillHitInfo).toBeNull();
+      // info 未知 /skill: 不吞掉同轮 slash 命令（prompt 模式说明块照常注入）
+      const withSlash = prepareAgentUserTurn({
+        userText: '/skill:missing-skill 之后 /plan 做登录',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      expect(withSlash.slashSystemBlock).toContain('/plan');
+      expect(withSlash.skillHitInfo).toBeNull();
+    });
+
+    it('/skill: 优先于 ./slug（同轮双 token 时 /skill: 胜出）', () => {
+      const prep = prepareAgentUserTurn({
+        userText: '开始 /skill:code-review 然后 ./code-review',
+        commands,
+        skills: namedSkills,
+        rules: [],
+      });
+      // info /skill: 先解析命中：args=开始 然后 ./code-review（./slug token 保留为正文）
+      expect(prep.userText).toBe('开始 然后 ./code-review');
+      expect(prep.skillHitInfo?.slug).toBe('code-review');
+    });
+  });
+
   it('normalizeUserSkillsRaw 宽松归一设置域 skills（slug 剥 ./ 前缀 + content frontmatter 剥离）', () => {
     const normalized = normalizeUserSkillsRaw([
       {
@@ -934,5 +1036,60 @@ describe('renderMagicKeywordNotice 提示渲染', () => {
 
   it('空命中返回 null（不注入）', () => {
     expect(renderMagicKeywordNotice([])).toBeNull();
+  });
+});
+
+describe('技能索引溢出补发（W3 overflowSkills）', () => {
+  it('缺省不限制条目：103 条技能全量进索引，无省略且不产生补发块', () => {
+    const manySkills = Array.from({ length: 103 }, (_, i) => ({
+      slug: `s${String(i).padStart(3, '0')}`,
+      content: 'x',
+      description: `第 ${i} 个技能`,
+    }));
+    const prep = prepareAgentUserTurn({
+      userText: '请帮我处理 s102 相关任务',
+      commands: [],
+      skills: manySkills,
+      rules: [],
+      overflowSkills: { userText: '请帮我处理 s102 相关任务' },
+    });
+    // info 缺省不限制条目：技能全量进索引，尾部不被丢弃，故无补发块
+    expect(prep.skillsIndexBlock).toContain('- s102');
+    expect(prep.skillsIndexBlock).not.toContain('条技能省略');
+    expect(prep.skillsOverflowBlock).toBeNull();
+  });
+
+  it('调用方提供覆盖清单时优先使用（skills 非空）', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [{ slug: 'a', content: 'x' }],
+      rules: [],
+      overflowSkills: { skills: [{ slug: 'x1', content: 'x' }, { slug: 'x2', content: 'x' }] },
+    });
+    expect(prep.skillsOverflowBlock).toContain('- x1');
+    expect(prep.skillsOverflowBlock).toContain('- x2');
+    expect(prep.skillsOverflowBlock).toContain('共 2 条');
+  });
+
+  it('未启用 overflowSkills 时补发块恒为 null（输出零变化）', () => {
+    const manySkills = Array.from({ length: 103 }, (_, i) => ({
+      slug: `s${i}`,
+      content: 'x',
+    }));
+    const prep = prepareAgentUserTurn({ userText: '普通消息', commands: [], skills: manySkills, rules: [] });
+    expect(prep.skillsIndexBlock).not.toContain('条技能省略');
+    expect(prep.skillsOverflowBlock).toBeNull();
+  });
+
+  it('补发清单内隐藏技能被过滤（与主索引 hide 口径一致）', () => {
+    const prep = prepareAgentUserTurn({
+      userText: '普通消息',
+      commands: [],
+      skills: [{ slug: 'a', content: 'x' }],
+      rules: [],
+      overflowSkills: { skills: [{ slug: 'hidden', content: 'x', hide: true }] },
+    });
+    expect(prep.skillsOverflowBlock).toBeNull();
   });
 });

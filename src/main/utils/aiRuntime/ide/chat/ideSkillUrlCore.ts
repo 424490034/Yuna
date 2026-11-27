@@ -79,6 +79,32 @@ export function getProcessSkills(): readonly UrlSkillMeta[] {
 let mcpReader: McpResourceReader | undefined;
 
 /**
+ * skill:// SKILL.md 读取使用统计钩子（装配侧注入；fire-and-forget）。
+ * 命中技能自主读取正文（read skill://<name>）时回调，写入 uses_count 统计。
+ */
+let skillReadUsageHook: ((skill: UrlSkillMeta) => void) | undefined;
+
+/**
+ * 注入 SKILL.md 读取使用统计钩子。
+ * @param hook 回调实现（缺省 undefined 关闭打点）
+ */
+export function setSkillReadUsageHook(hook: ((skill: UrlSkillMeta) => void) | undefined): void {
+	skillReadUsageHook = hook;
+}
+
+/**
+ * 触发 SKILL.md 读取使用统计（钩子缺失或回调异常静默，统计不阻塞读取主流程）。
+ * @param skill 命中的技能元数据
+ */
+function notifySkillReadUsage(skill: UrlSkillMeta): void {
+	try {
+		skillReadUsageHook?.(skill);
+	} catch {
+		/* 统计失败静默（不阻塞读取） */
+	}
+}
+
+/**
  * 设置 MCP 资源读取器。
  * @param reader 读取器实现
  */
@@ -266,6 +292,8 @@ function contextRediscoveryHost(skills: readonly UrlSkillMeta[]): SkillRediscove
 interface LocatedSkillTarget {
 	path: string;
 	stats: Awaited<ReturnType<typeof fs.stat>> | null;
+	/** 持有目标的技能元数据（SKILL.md 读取打点依据） */
+	skill: UrlSkillMeta;
 }
 
 /**
@@ -316,14 +344,15 @@ async function locateSkillTarget(
 		if (held) {
 			const heldTarget = await skillTargetPath(url, { skill: held, urlPath: named.urlPath }, directory, create, contain);
 			const heldStats = await statIfExists(heldTarget.path);
-			if (!(await isStaleTarget(heldTarget, heldStats, host))) return { path: heldTarget.path, stats: heldStats };
+			if (!(await isStaleTarget(heldTarget, heldStats, host)))
+				return { path: heldTarget.path, stats: heldStats, skill: held };
 		}
 		const rediscovered = findStaleSkillStandIn(named.skill, await rediscoverSkills(host));
 		if (!rediscovered) throw new Error(`Unknown skill: ${named.skill.name}`);
 		target = await skillTargetPath(url, { skill: rediscovered, urlPath: named.urlPath }, directory, create, contain);
 		stats = await statIfExists(target.path);
 	}
-	return { path: target.path, stats };
+	return { path: target.path, stats, skill: target.skill };
 }
 
 /**
@@ -344,6 +373,11 @@ async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Pr
 	}
 
 	const content = await fs.readFile(targetPath, 'utf8');
+	// info 自主读取正文打点：成功返回 SKILL.md 内容（locate+read 全通）时记一次使用；
+	// info 带路径资源（ref.md 等）不计数（正文使用统计口径）
+	if (path.resolve(targetPath) === path.resolve(target.skill.filePath)) {
+		notifySkillReadUsage(target.skill);
+	}
 	return {
 		url: url.href,
 		content,

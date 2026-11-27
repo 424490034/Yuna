@@ -281,7 +281,13 @@ import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig, McpTool } from '../../mcp/types';
 import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 // info 项目已安装技能装载器（~/.openclaw/skills + 内置；skill:// 数据源补位）
-import { loadEnabledInstalledSkills } from '../../prompt/installedSkills';
+import {
+  loadEnabledInstalledSkills,
+  loadInstalledSkills,
+} from '../../prompt/installedSkills';
+import { loadSkills, setActiveSkills, type SkillSourceDir } from '../../prompt/skills';
+import type { Skill } from '../../prompt/skillTypes';
+import { getOpenClawResolvedDir } from '../../../openclaw/utils/paths';
 import type { OpenClawSkill } from '../../core/types';
 import {
   MAX_MCP_RESULT_SUMMARY_LENGTH,
@@ -498,7 +504,7 @@ import { readIdeXdevSettings } from './ideXdevSettingsCore';
 import { setProcessSkills, syncProcessSkills as syncProcessSkillsBase, syncProcessRules } from './ideXdevRuntimeCore';
 // info rule:// 进程级注册读写（完整元数据补写：description 参与补全候选）+ 技能进程级数据源读取
 import { getProcessRules } from './ideRuleUrlCore';
-import { getProcessSkills } from './ideSkillUrlCore';
+import { getProcessSkills, setSkillReadUsageHook } from './ideSkillUrlCore';
 // info type-only 引用（编译期擦除）：rule:// 元数据 + history:// 快照访问器
 import type { UrlRuleMeta, UrlToolTier } from './ideUrlRouterTypes';
 import { scopeHistoryProviderToThread } from './ideHistoryUrlCore';
@@ -853,7 +859,7 @@ import type { AskSubmission } from '../../../../../shared/ide/askForm/types';
 import { resolveAskFormMedia } from './askFormMedia';
 import { readAskSettings } from './askSettings';
 import type { CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
-import type { SkillProviderId } from '../../../../../shared/ide/skillProviders';
+import { isSkillProviderId, type SkillProviderId } from '../../../../../shared/ide/skillProviders';
 import {
   readCapabilitySourceOverridesFromSettings,
   readSkillProviderOverridesFromSettings,
@@ -1281,6 +1287,11 @@ import {
 import { resolveAutolearnSettings } from '../autolearn/autolearnCore';
 import { runAutolearnAfterStop } from '../autolearn/autolearnService';
 import {
+  MANAGED_SKILLS_DIR,
+  migrateLegacyManagedSkills,
+} from '../autolearn/managedSkills';
+import { createManageSkillToolEntry } from './manageSkillTool';
+import {
   buildRuleCreatorPrompt,
   buildSkillCreatorPrompt,
 } from './creatorPrompts';
@@ -1349,10 +1360,8 @@ import {
 import { recordTitleUsageOnce } from './titleUsageCore';
 import {
   detectMagicKeywords,
-  matchSkillPrefix,
   normalizeConfiguredRulesFromOrigin,
   normalizeUserSkillsRaw,
-  parseFrontmatterMeta,
   parseRuleFrontmatter,
   prepareAgentUserTurn,
   collectDirContextEntries,
@@ -1365,6 +1374,16 @@ import {
   type AgentPrepRule,
   type AgentPrepSkill,
 } from './agentMessagePrepCore';
+// info 会话内技能正文注入去重（W4：同版本全文只注入一次，其余轮回执）
+import {
+  checkSkillBodyInjection,
+  forgetThreadSkillBodyInjections,
+} from './skillDedupCore';
+// info 技能路由提示（RoutingHint）：缓存开关 + 后台压缩调度
+import { buildHintRequestsFromSkills, collectCachedHints, setHintModelResolver } from './skillHintCompressor';
+import { isRoutingHintsEnabled } from './skillHintStore';
+// info 技能相关性稳定排序（W3 溢出补发：截断尾部按用户文本相关性优先补发）
+import { sortSkillsByRelevance } from './skillRelevanceCore';
 import { assembleSystemPromptBlocks } from '../../prompt/systemPromptAssembly';
 import { parseWorkspaceAgentJson } from './workspaceAgentJsonCore';
 import {
@@ -1408,12 +1427,10 @@ import {
   recordSkillUsage,
   recordSkillSuccessRate,
 } from './skillSelfImproveCore';
-import { listAllDiskSkillsCompat } from './diskSkillsCompatCore';
 import {
   assembleSkillsByProvider,
   summarizeSkillProviderAssembly,
 } from './skillProviderAssemblyCore';
-import { listContainedSkillDirs, resolveContainedSkillFile } from './skillDirScanCore';
 import {
   applyManualSkillPatterns,
   normalizeManualSkillPatterns,
@@ -5115,92 +5132,120 @@ const SKILL_EXTRACTION_SOURCE_MESSAGES = 12;
 /** 用户级技能根目录（相对用户主目录；与 creator 提示词的 user 级落盘引导一致） */
 const USER_SKILLS_DIR = '.yuna/skills';
 
-/** 扫描单个技能根的 SKILL.md 内容（目录缺失/读失败/文件逃逸根外均跳过） */
-async function scanSkillsFromRoot(
-  skillsRoot: string,
-  provider: SkillProviderId,
-): Promise<AgentPrepSkill[]> {
-  const out: AgentPrepSkill[] = [];
-  const dirs = await listContainedSkillDirs(skillsRoot);
-  for (const { name: slug, dir: skillDir } of dirs) {
-    const resolved = await resolveContainedSkillFile(skillsRoot, skillDir);
-    if (!resolved.filePath) {
-      continue;
-    }
-    try {
-      const content = await fs.readFile(resolved.filePath, 'utf-8');
-      const meta = parseFrontmatterMeta(content);
-      out.push({
-        slug,
-        content: stripFrontmatter(content).slice(0, SKILL_BODY_MAX_CHARS),
-        // info 目录与 frontmatter 元数据（renderSkillContent 头部与宏替换数据源）
-        skillDir,
-        provider,
-        ...(meta.name ? { name: meta.name } : {}),
-        ...(meta.description ? { description: meta.description } : {}),
-        // info frontmatter hide：隐藏技能不进模型索引（skill:// 仍可寻址）
-        ...(meta.hide === true ? { hide: true } : {}),
-        // info frontmatter inline_body：触发时全文注入正文（质量契约型技能）
-        ...(meta.inlineBody === true ? { inlineBody: true } : {}),
-      });
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
+/** provider → agent 能力源归一表（.yuna 双级独立整源；生态目录归 legacy；openclaw/plugin 归 plugin） */
+const AGENT_SKILL_SOURCE_BY_PROVIDER: Record<SkillProviderId, AgentPrepSkill['source']> = {
+  workspace: 'workspace',
+  managed: 'workspace',
+  user: 'user',
+  claude: 'legacy',
+  cursor: 'legacy',
+  opencode: 'legacy',
+  plugin: 'plugin',
+  openclaw: 'plugin',
+  builtin: 'legacy',
+};
 
-/** 兼容生态目录名 → 技能 provider（未登记目录按 claude 兜底） */
-function resolveCompatSkillProvider(sourceDir: string): SkillProviderId {
-  if (sourceDir === '.cursor') {
-    return 'cursor';
+/**
+ * Skill 规范形状 → agent 轮次技能条目（loadSkills 不携带正文，正文按 filePath 回读截断；
+ * provider 未登记按 claude 兜底；文件读取失败跳过该条目）。
+ */
+async function toAgentPrepSkill(
+  skill: Skill,
+): Promise<AgentPrepSkill | undefined> {
+  const rawProvider = skill._source?.provider;
+  const provider: SkillProviderId = isSkillProviderId(rawProvider) ? rawProvider : 'claude';
+  let content: string;
+  try {
+    content = stripFrontmatter(await fs.readFile(skill.filePath, 'utf-8')).slice(
+      0,
+      SKILL_BODY_MAX_CHARS,
+    );
+  } catch {
+    return undefined;
   }
-  if (sourceDir === '.opencode') {
-    return 'opencode';
-  }
-  return 'claude';
+  return {
+    slug: path.basename(skill.baseDir),
+    content,
+    // info 展示名/描述/可见性标记透传发现层结果（name 为碰撞命名空间化后的最终名）
+    ...(skill.name ? { name: skill.name } : {}),
+    ...(skill.description ? { description: skill.description } : {}),
+    skillDir: skill.baseDir,
+    ...(skill.hide ? { hide: true } : {}),
+    ...(skill.inlineBody ? { inlineBody: true } : {}),
+    source: AGENT_SKILL_SOURCE_BY_PROVIDER[provider],
+    provider,
+  };
 }
 
 /**
- * 扫描工作区 + 用户级磁盘技能候选（不做跨 provider 去重）。
- * 同名冲突与来源启停统一交给 provider 装配层裁决，停用来源不得提前占键。
+ * 扫描工作区 + 用户级磁盘技能候选（统一走 loadSkills 发现层）：
+ * 多源发现 → 入场碰撞（identical 合并 / 命名空间化）→ provider 装配层二道门。
+ * openclaw 启停收口到 installed 偏好链；auto-learn 托管产物降级为兜底 provider。
  */
 async function loadWorkspaceDiskSkills(
   root: string,
 ): Promise<AgentPrepSkill[]> {
   const projectSkillsRoot = path.join(root, '.yuna', 'skills');
   const userSkillsRoot = path.join(os.homedir(), USER_SKILLS_DIR);
+  // info 受管技能独立库（与手写技能目录物理隔离）
+  const managedSkillsRoot = path.join(root, MANAGED_SKILLS_DIR);
   // info 旧版 .yuna/skills/auto/<slug> 存量惰性迁移到单层（幂等，失败静默）
   await migrateLegacyAutoSkillDirs(projectSkillsRoot);
   await migrateLegacyAutoSkillDirs(userSkillsRoot);
-  const [projectSkills, userSkills] = await Promise.all([
-    scanSkillsFromRoot(projectSkillsRoot, 'workspace'),
-    scanSkillsFromRoot(userSkillsRoot, 'user'),
-  ]);
-  // info 项目级 / 用户级候选全量保留，同名由装配层按 provider 优先级裁决
-  const merged: AgentPrepSkill[] = [
-    ...projectSkills.map((skill) => ({ ...skill, source: 'workspace' as const })),
-    ...userSkills.map((skill) => ({ ...skill, source: 'user' as const })),
+  // info 旧位置（.yuna/skills）受管技能迁到独立库（幂等；手写技能不动）
+  await migrateLegacyManagedSkills(root);
+  const home = os.homedir();
+  // info 来源表（顺序即入场序；openclaw 用户目录先于内置目录入场，同名恒胜）
+  const sources: SkillSourceDir[] = [
+    { dir: projectSkillsRoot, provider: 'workspace', level: 'project' },
+    // info 受管技能独立库（自动生成产物，与手写技能物理隔离；最低优先级入场）
+    { dir: managedSkillsRoot, provider: 'managed', level: 'project' },
+    { dir: userSkillsRoot, provider: 'user', level: 'user' },
+    { dir: path.join(root, '.claude', 'skills'), provider: 'claude', level: 'project' },
+    { dir: path.join(home, '.claude', 'skills'), provider: 'claude', level: 'user' },
+    { dir: path.join(root, '.cursor', 'skills'), provider: 'cursor', level: 'project' },
+    { dir: path.join(home, '.cursor', 'skills'), provider: 'cursor', level: 'user' },
+    { dir: path.join(root, '.opencode', 'skill'), provider: 'opencode', level: 'project' },
+    { dir: path.join(root, '.opencode', 'skills'), provider: 'opencode', level: 'project' },
+    { dir: path.join(home, '.opencode', 'skill'), provider: 'opencode', level: 'user' },
+    { dir: path.join(home, '.opencode', 'skills'), provider: 'opencode', level: 'user' },
+    { dir: path.join(home, '.openclaw', 'skills'), provider: 'openclaw', level: 'user' },
+    { dir: path.join(getOpenClawResolvedDir(), 'skills'), provider: 'openclaw', level: 'project' },
   ];
-  // info .claude/.cursor/.opencode 生态技能只读兼容注入（跨来源同名由装配层裁决）
+  const loaded = await loadSkills({
+    sources,
+    // info 发现层沿用现网兼容生态默认装载面，启停统一交 provider 装配二道门
+    enableClaudeUser: true,
+    userSourceOptIns: { user: true, cursor: true, opencode: true },
+  });
+  // info 进程级技能快照回填：manage_skill 的手写占名判定（isNameClaimedByAuthoredSkill）
+  // info 依赖此快照，否则跨源同名检查在生产环境永远为空检
+  setActiveSkills(loaded.skills);
+  const prepSkills = (
+    await Promise.all(loaded.skills.map((skill) => toAgentPrepSkill(skill)))
+  ).filter((skill): skill is AgentPrepSkill => skill !== undefined);
+  // info openclaw 启停收口：installed 偏好链 disabled 的 slug 一律过滤（含继承关闭的内置技能；装载失败降级不过滤）
+  let blockedSlugs: Set<string> | undefined;
   try {
-    const [projectCompat, userCompat] = await Promise.all([
-      listAllDiskSkillsCompat(root, 'project'),
-      listAllDiskSkillsCompat(os.homedir(), 'user'),
-    ]);
-    for (const compat of [...projectCompat, ...userCompat]) {
-      merged.push({
-        slug: compat.slug,
-        content: stripFrontmatter(compat.content).slice(
-          0,
-          SKILL_BODY_MAX_CHARS,
-        ),
-        source: 'legacy',
-        provider: resolveCompatSkillProvider(compat.sourceDir),
-      });
-    }
+    const installed = await loadInstalledSkills();
+    blockedSlugs = new Set(
+      installed.filter((skill) => !skill.enabled).map((skill) => skill.slug.toLowerCase()),
+    );
   } catch {
-    /* 兼容扫描失败静默，不影响 .yuna 技能注入 */
+    blockedSlugs = undefined;
+  }
+  const merged = prepSkills.filter(
+    (skill) =>
+      skill.provider !== 'openclaw' ||
+      blockedSlugs === undefined ||
+      !blockedSlugs.has(skill.slug.toLowerCase()),
+  );
+  // info auto-learn 托管产物不登记 provider：装配层按兜底优先级入场，同名手写 workspace 技能恒胜
+  for (const skill of merged) {
+    if (skill.provider === 'workspace' && skill.slug.startsWith('auto-learn-')) {
+      skill.provider = undefined;
+      skill.source = 'legacy';
+    }
   }
   return merged;
 }
@@ -6119,6 +6164,8 @@ function toInstalledSkillLike(skill: OpenClawSkill): { slug: string; name?: stri
 /**
  * 装配清单并入项目已安装技能（prompt/installedSkills 装载，enabled 过滤）：
  * 装配清单（磁盘/设置域/插件/继承）同名优先，installed 仅补位寻址键；
+ * openclaw 来源已进 loadSkills 的 sources 表参与裁决，此处对 openclaw 目录命中项
+ * 不再补位（避免同一技能在 skill:// 注册表出现重复条目）；
  * 装载失败静默降级为原清单（skill:// 数据源不因可选源中断）。
  * @param skills 装配侧技能清单
  * @returns 合并后的 skill:// 注册输入清单
@@ -6134,11 +6181,22 @@ async function mergeInstalledSkillLikes(
     const keys = new Set(
       skills.map((skill) => (skill.name || skill.slug || '').toLowerCase()),
     );
+    // info 装配清单已覆盖的技能目录（openclaw 源经 loadSkills 入场）：同目录不重复补位
+    const coveredDirs = new Set(
+      skills
+        .map((skill) => (skill as { skillDir?: string }).skillDir)
+        .filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
+        .map((dir) => dir.replace(/\\/g, '/').toLowerCase()),
+    );
     const supplements = installed
-      .filter(
-        (skill) =>
-          !keys.has(skill.slug.toLowerCase()) && !keys.has((skill.name || skill.slug).toLowerCase()),
-      )
+      .filter((skill) => {
+        if (keys.has(skill.slug.toLowerCase()) || keys.has((skill.name || skill.slug).toLowerCase())) {
+          return false;
+        }
+        // info 同目录已被装配清单覆盖：技能已存在于注册表，不再补位
+        const dir = skill.skillDir?.replace(/\\/g, '/').toLowerCase();
+        return !(dir !== undefined && coveredDirs.has(dir));
+      })
       .map(toInstalledSkillLike);
     return supplements.length > 0 ? [...skills, ...supplements] : skills;
   } catch {
@@ -6371,6 +6429,15 @@ async function buildTurnSystemAppend(
     // info 来源粒度启停与同名冲突：停用 provider 不占键，启用项按优先级首胜
     skills = assembleAgentSkills(skills, capabilityOverrides);
     prepMark('plugin-merge');
+    // info 技能路由提示：开关开启时批量查缓存（命中 Map 同步传入索引渲染），
+    // info 未命中条目后台 fire-and-forget 压缩（不 await、失败静默，渲染同步路径零模型等待）
+    let skillHints: ReadonlyMap<string, string> | undefined;
+    if (isRoutingHintsEnabled(readAgentSettingsSnapshot())) {
+      const hints = collectCachedHints(workspaceRoot, buildHintRequestsFromSkills(skills));
+      if (hints.size > 0) {
+        skillHints = hints;
+      }
+    }
     commands = filterByCapabilitySource(commands, capabilityOverrides);
     // info 设置域规则三 scope（user+project 双轨合并；宽松校验后喂入核心）；并行层已取回，此处仅做映射过滤
     const configuredRules = filterByCapabilitySource(
@@ -6387,10 +6454,13 @@ async function buildTurnSystemAppend(
     const relevantBlock = await recallBlockPromise;
     prepMark('recall-await');
     const memoryInjectionLimits = resolveMemoryInjectionLimits(readIdeSettingsRootSnapshot());
+    // info 技能相关性稳定排序（W3）：得分降序、同分保持原序（缓存头零漂移）；返回新数组不改原清单，
+    // info 仅影响主索引条目顺序与溢出补发排序；使用统计加分本期未接（stats 为 W8 扩展位，传 undefined）
+    const skillsForTurn = sortSkillsByRelevance(skills, userText);
     const prep = prepareAgentUserTurn({
       userText,
       commands,
-      skills,
+      skills: skillsForTurn,
       rules,
       configuredRules,
       workspaceFiles: files,
@@ -6414,6 +6484,11 @@ async function buildTurnSystemAppend(
       },
       // info 溢出保底阶梯：恒注入规则强制降级为索引（规则全文块置空）
       degradeRulesToIndex: opts?.degradeRulesToIndex === true,
+      // info 技能路由提示（缓存命中 Map；未开启/未命中时不传，渲染输出字节不变）
+      ...(skillHints ? { skillHints } : {}),
+      // info 技能索引溢出补发（W3）：主索引截断尾部经相关性排序后以 user 侧轮次块一次性补发；
+      // info 溢出清单取 prep 内部明细渲染的省略尾部（与主索引同一次渲染产出，无二次渲染开销）
+      overflowSkills: { userText },
     });
     // info 规则预算降级文案观测：降级条目已索引化注入（rulesIndexBlock），此处汇总留痕
     if (prep.ruleBudgetDegradations.length > 0) {
@@ -6425,19 +6500,55 @@ async function buildTurnSystemAppend(
         `rulesIndex=${prep.rulesIndexBlock?.length ?? 0}`,
     );
     prepMark('prepare-core');
+    // info 受限模式同步（W4）：plan 等索引门禁模式剥离读类工具，技能触发指引
+    // info （read skill://）会误导模型调用不存在的工具——prep 层无 mode 感知，
+    // info 此处丢弃本轮技能触发注入（skillSystemBlock/skillPromptMessage），
+    // info 索引快照与 ./slug 判定保持原样（置空 skills 会污染索引冻结快照，不采用）
+    if (isRestrictedModeForSkillsIndex(mode)) {
+      prep.skillSystemBlock = null;
+      prep.skillPromptMessage = null;
+    }
     // info 技能会话公告与索引前缀冻结：描述变化只发增量公告，不重写 system 技能索引
     const skillPresentation = stabilizeThreadSkillPresentation({
       ...(threadId ? { threadId } : {}),
       skills,
       skillsIndexBlock: prep.skillsIndexBlock,
     });
-    // info 显式 ./slug 技能触发：fire-and-forget 更新使用统计（uses_count/last_used，失败静默）
-    const skillHitForStats = matchSkillPrefix(userText, skills);
-    if (skillHitForStats) {
+    // info 显式技能触发使用统计（W4：/skill: 与 ./slug 两类来源统一，prep 解析唯一事实源）：
+    // info fire-and-forget 更新 uses_count/last_used（失败静默；仅 workspace 根技能落盘，
+    // info user 级/兼容源技能 slug 在 .yuna/skills 下无对应文件，recordSkillUsage 静默跳过）
+    if (prep.skillHitInfo) {
       void recordSkillUsage(
         path.join(workspaceRoot, '.yuna', 'skills'),
-        skillHitForStats.skill.slug,
+        prep.skillHitInfo.slug,
       );
+    }
+    // info 会话正文去重（W4）：inline_body 全文注入路径，同线程同版本（filePath+mtimeMs+size）
+    // info 已注入过时本轮 skillSystemBlock/skillPromptMessage 替换为短回执，
+    // info 防长正文随轮重复计费；stat 失败/无线程归属不判重原样注入
+    if (prep.skillPromptMessage && threadId && prep.skillHitInfo?.filePath) {
+      try {
+        // info 注入轮序：以会话分支条目数为单调基准（+1 为本轮），仅作回执展示语义
+        const turnOrdinal = (getCachedSessionEntries(threadId)?.length ?? 0) + 1;
+        const stat = await fs.stat(prep.skillHitInfo.filePath);
+        const dedup = checkSkillBodyInjection(
+          threadId,
+          prep.skillHitInfo.filePath,
+          { mtimeMs: stat.mtimeMs, size: stat.size },
+          turnOrdinal,
+        );
+        if (dedup.duplicate) {
+          // info 短回执：保留技能名/目录与 skill:// 资源指引语，正文不再重复
+          prep.skillSystemBlock = [
+            `#### Skill: ${prep.skillHitInfo.name}`,
+            `技能正文本会话已注入（第 ${dedup.injectedTurn} 轮），不再重复；技能目录内资源经 skill://<name>/<path> 读取。`,
+            `技能目录：${prep.skillHitInfo.baseDir ?? '（未知）'}`,
+          ].join('\n\n');
+          prep.skillPromptMessage = `技能 ${prep.skillHitInfo.name} 正文本会话已注入（第 ${dedup.injectedTurn} 轮），不再重复。技能目录：${prep.skillHitInfo.baseDir ?? '（未知）'}`;
+        }
+      } catch {
+        // info SKILL.md stat 失败（文件缺失等）：不判重，正文原样注入
+      }
     }
     // info skill:// 与 rule:// 数据源同步：装配清单并入项目已安装技能补位后编译为 URL 元数据
     // （read skill://<name> / read rule://<name> 的上下文缺省兜底源）
@@ -6445,6 +6556,23 @@ async function buildTurnSystemAppend(
     prepMark('sync-skills');
     // info 技能重发现缝：skill:// 读取发现清单漂移时重跑收集 + 刷新进程快照并返回新鲜清单
     setSkillRediscoveryHook(async () => syncProcessSkills(await recollectAssemblySkills(workspaceRoot)));
+    // info 技能路由提示压缩模型解析注入（W2）：smol 辅助角色解析在本模块持有，
+    // info 经注入位交给 skillHintCompressor，避免其反向 import 本模块造成双向依赖
+    setHintModelResolver({
+      resolveModel() {
+        const selection = resolveIdeAuxiliaryModelSelection('smol');
+        return selection ? { entryId: selection.entryId, config: selection.config } : undefined;
+      },
+    });
+    // info skill:// 正文读取使用统计（W4/A10）：自主读取 SKILL.md 成功时记一次使用（fire-and-forget）。
+    // info slug 按技能目录基名取（workspace 技能目录 = .yuna/skills/<slug>）；user 级/插件源技能
+    // info 在 workspace 根下无对应文件，recordSkillUsage 静默跳过——统计仅覆盖 workspace 技能，本期可接受
+    setSkillReadUsageHook((skill) => {
+      void recordSkillUsage(
+        path.join(workspaceRoot, '.yuna', 'skills'),
+        path.basename(path.dirname(skill.filePath)),
+      );
+    });
     // info 技能重发现能力注入：重指清单回写装配（回写后仍带命名空间名）、
     // info 重发现前清理插件运行时与继承技能缓存（陈旧目录不得被缓存顶回）、全量发现兜底
     setSkillRediscoveryCapabilities({
@@ -6530,6 +6658,11 @@ async function buildTurnSystemAppend(
         skillPromptMessage: prep.skillPromptMessage,
         // info 技能会话公告：新增/描述更新/移除进入轮次易变尾，system 前缀保持会话起始快照
         skillNotice: skillPresentation.notice,
+        // info 技能索引溢出补发块（W3）：主索引被截断的尾部条目一次性补发进轮次易变尾；
+        // info 每轮重算不做会话去重——技能集静态时溢出清单恒定（近似一次性），技能集变化会随轮重发可接受；
+        // info 受限模式与主索引同门禁（索引被剥离时不单独补发技能清单）
+        skillOverflowNotice:
+          isRestrictedModeForSkillsIndex(mode) ? null : prep.skillsOverflowBlock,
         // info git 快照块（分支/未提交改动/最近提交）每轮随文件操作变化 → 归入轮次易变块
         gitBlock,
         // info 魔法关键词隐藏提示（仅当轮生效）
@@ -6561,10 +6694,8 @@ async function buildTurnSystemAppend(
       rulesSystemBlock: prep.rulesSystemBlock,
       configuredRuleBlocks: prep.configuredRuleBlocks,
       skillsIndexBlock: skillPresentation.skillsIndexBlock,
-      // info 显式 ./slug 触发的技能 slug（轮次完成回写成功率数据源）
-      ...(skillHitForStats
-        ? { usedSkillSlug: skillHitForStats.skill.slug }
-        : {}),
+      // info 显式技能触发（/skill: 与 ./slug）的技能 slug（轮次完成回写成功率数据源）
+      ...(prep.skillHitInfo ? { usedSkillSlug: prep.skillHitInfo.slug } : {}),
       // info 本轮可读资源根（skill/command 目录 + 技能索引轮全部技能目录；工具层只读白名单数据源）
       readableRoots: [...prep.readableRoots, ...prep.skillIndexRoots],
       // info 本轮新增模型授权（调用方落 model_mention 会话条目数据源）
@@ -8001,6 +8132,21 @@ export async function buildIdeToolSet(
         })),
         execute: async (input) => goalEntry.execute(input),
       });
+    }
+    // info manage_skill 受管技能管理工具（create/update/delete）：
+    // info autolearn 关闭不注册；写入走受管原语，成功后触发技能清单重发现
+    const manageSkillEntry = createManageSkillToolEntry({
+      workspaceRoot,
+      autolearnEnabled: resolveAutolearnSettings(readAgentSettingsSnapshot().autolearn).enabled,
+    });
+    if (manageSkillEntry) {
+      set[manageSkillEntry.name] = declareToolTiers(aiTool({
+        ...toolDefs.get(manageSkillEntry.name, () => ({
+          description: manageSkillEntry.description,
+          inputSchema: manageSkillEntry.inputSchema,
+        })),
+        execute: async (input) => manageSkillEntry.execute(input),
+      }), { loadMode: 'essential', approvalTier: () => 'write' });
     }
     // info 工作区目录列举工具（单层目录条目，目录优先排序，无上限）
     set['list_dir'] = aiTool({
@@ -19902,6 +20048,8 @@ export function onIdeThreadEnded(threadId: string): void {
   onThreadEnded(threadId);
   // info 主轮/子代理/advisor 全部作用域：读计数、已读登记、读缓存、快照、冲突登记
   disposeToolConversationThread(threadId);
+  // info 会话内技能正文注入去重状态随线程删除回收（W4；防进程级注册表累积）
+  forgetThreadSkillBodyInjections(threadId);
 }
 
 // info 只读工具集合：跳过参数增量发射（采用节流策略，防 IPC 风暴；与团队专家只读子集一致）

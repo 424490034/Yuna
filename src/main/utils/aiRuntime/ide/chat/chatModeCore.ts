@@ -53,6 +53,8 @@ export const IDE_READONLY_MODE_STRIP_TOOLS = [
   'browserCapture',
   // info 电脑操作会作用于真实桌面：只读模式（plan/ask/debug）同样剥离
   'computer',
+  // info 受管技能管理工具（创建/更新/删除技能文件）：只读模式一并剥离
+  'manage_skill',
   'begin_outcome',
 ] as const;
 
