@@ -241,8 +241,6 @@ import {
   takeKernelDeferredDiagnostics,
 } from './kernelDeferredDiagnostics';
 import { resolveYunaLspSettings } from '../settings/lspSettings';
-import { doctorService } from '../../../diagnostics/doctor/service';
-import { runDoctorTool } from './doctorToolCore';
 import {
   clampEditResultText,
   guardReadSelectorWrite,
@@ -288,7 +286,6 @@ import {
 } from '../../mcp/mcpSessionToolViewTypes';
 import { McpServerStore } from '../../../nodeServer/store/ai/mcp';
 import type { McpServerConfig, McpTool } from '../../mcp/types';
-import { getInheritedSkillsForConsumer } from '../../skills/SkillManagerService';
 // info 项目已安装技能装载器（~/.openclaw/skills + 内置；skill:// 数据源补位）
 import {
   loadEnabledInstalledSkills,
@@ -370,7 +367,6 @@ import {
   takeAdvisorNotes,
 } from './advisorNotes';
 import { resetAdvisorDelta } from './advisorDeltaSplitCore';
-import { runAdvisorReview } from './advisorRunner';
 // info advisor 工具执行作用域：名册工具名收敛 + 独立中止信号 + 批次上下文
 import {
   pickAdvisorTools,
@@ -392,10 +388,8 @@ import {
   type ReviewState,
 } from './reviewPolicyCore';
 import { buildAdvisorProjectContextBlock, composeAdvisorSystemPrompt } from '../advisors/advisorContextCore';
-import { loadAdvisorContextFiles } from '../advisors/advisorContextLoader';
 import { matchAdvisorRosterEntry, resolveRosterAdvisorEntries } from '../advisors/advisorRosterCore';
 import { buildAdvisorScopeKey, type AdvisorSessionKind } from '../advisors/advisorScopeCore';
-import { loadAdvisorRoster } from '../advisors/advisorRosterLoader';
 import type {
   AIAssistantRuntimeConfig,
   HeadlessToolGate,
@@ -421,12 +415,9 @@ import {
 import { parseMemoryType } from '../memory/memoryTypesCore';
 // info 抽取结果巩固：相似条目归并、按配额裁剪并保留写盘字段
 import { consolidateExtractedNotes } from '../memory/memoryConsolidationAdapter';
-// info 记忆目录 LLM 重写：相近主题合并、冲突裁决、超限淘汰（失败降级规则合并）
-import { consolidateMemoryDirectory } from '../memory/memoryRewriteService';
 import { enqueueDecisionDeltasFromNotes } from '../memory/decisionDeltaService';
 import { drainDecisionQueue } from '../memory/decisionDeltaQueue';
 import { truncateMemoryBody } from '../memory/relevantMemoryCore';
-import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
 import {
@@ -5000,7 +4991,9 @@ async function getInheritedSkillsCached(): Promise<AgentPrepSkill[]> {
       skillDir?: string;
     }> = [];
     try {
-      const enabled = await getInheritedSkillsForConsumer();
+      const enabled = await (
+        await import('../../skills/SkillManagerService')
+      ).getInheritedSkillsForConsumer();
       fetched = enabled
         .filter((s) => s.systemPromptFragment.length > 0)
         .map((s) => ({
@@ -5771,6 +5764,32 @@ export function warmupIdeChatTokenizer(): void {
   }, 4_000);
   // info 预热定时器不阻止进程退出
   timer.unref?.();
+  // info 分词预热之后再延迟调度三处重初始化的分片预热（幂等，失败静默）
+  scheduleChatStartupPreheatDeferred();
+}
+
+/** 启动分片预热是否已调度（避免重复挂定时器） */
+let chatStartupPreheatDeferred = false;
+
+/**
+ * 延迟调度启动分片预热：动态加载接线模块，失败静默不阻塞聊天主流程
+ *
+ * 重复调用幂等：已调度则直接返回，接线模块内部再做一次单飞保护。
+ */
+function scheduleChatStartupPreheatDeferred(): void {
+  if (chatStartupPreheatDeferred) {
+    return;
+  }
+  chatStartupPreheatDeferred = true;
+  const timer = setTimeout(() => {
+    void import('./chatStartupPreheatWiring')
+      .then((mod) => mod.scheduleChatStartupPreheat())
+      .catch((error) => {
+        aiLogger.warn(`[ide-chat] 启动分片预热调度失败: ${String(error)}`);
+      });
+  }, 6_000);
+  // info 预热定时器不阻止进程退出
+  timer.unref?.();
 }
 
 /**
@@ -6348,7 +6367,9 @@ async function computeTurnRecallBlock(
   // info 配置解析失败走启发式（不再零召回）
   const config =
     auxConfig ?? (resolution.ok && 'config' in resolution ? resolution.config : undefined);
-  return await buildRelevantMemoryContext({
+  return await (
+    await import('../memory/findRelevantMemories')
+  ).buildRelevantMemoryContext({
     workspaceRoot,
     query: queryText,
     config,
@@ -8205,8 +8226,14 @@ export async function buildIdeToolSet(
         .optional()
         .describe('Diagnostic depth. Defaults to quick.'),
     }),
-    execute: async (input: { tier?: 'quick' | 'live' }) =>
-      runDoctorTool(input, { run: (tier) => doctorService.run(tier) }),
+    execute: async (input: { tier?: 'quick' | 'live' }) => {
+      // info Doctor 子系统按需加载：仅首次执行自检时才拉入检查项与服务
+      const [{ runDoctorTool }, { doctorService }] = await Promise.all([
+        import('./doctorToolCore'),
+        import('../../../diagnostics/doctor/service'),
+      ]);
+      return runDoctorTool(input, { run: (tier) => doctorService.run(tier) });
+    },
   }), { loadMode: 'discoverable' });
   // info 工作区记忆读取工具：模型按索引文件名读取记忆正文（无工作区时不注册）
   if (workspaceRoot) {
@@ -14219,7 +14246,9 @@ export async function buildIdeToolSet(
                   });
                   if (agentDir) {
                     // info 子代理记忆相关性同样走记忆角色模型（未配置回退主对话模型）
-                    relevantAgentMemories = await buildRelevantMemoryContext({
+                    relevantAgentMemories = await (
+                      await import('../memory/findRelevantMemories')
+                    ).buildRelevantMemoryContext({
                       workspaceRoot,
                       query: task.prompt.slice(0, 2000),
                       config:
@@ -19994,7 +20023,9 @@ async function extractMemoriesAfterTurn(params: {
       // info 记忆目录巩固重写：仅在存在相近主题或超长文件时调用模型；失败自动降级规则合并；
       // info 重写走有界重试（预算跨组固定总额，不因换组重置），耗尽后由服务直达确定性降级
       try {
-        const consolidation = await consolidateMemoryDirectory({
+        const consolidation = await (
+          await import('../memory/memoryRewriteService')
+        ).consolidateMemoryDirectory({
           root: params.root,
           retry: { budget: createMemoryRetryBudget(), signal: extractionSignal },
           generate: async (input) => {
@@ -26750,7 +26781,9 @@ export async function runIdeChatTurn(
     // info 轮次结束停滞守卫：仍有等待者时投递一次性提醒（下一轮继续，不改变本轮终态语义）
     runStalledWaiterGuard(threadId);
     // info 审查策略与轮次调度（写入门控 + 节奏 + 名册覆盖）
-    const reviewRoster = workspaceRoot ? await loadAdvisorRoster(workspaceRoot) : null;
+    const reviewRoster = workspaceRoot
+      ? await (await import('../advisors/advisorRosterLoader')).loadAdvisorRoster(workspaceRoot)
+      : null;
     // info 会话类型：显式声明优先，缺省按任务 id 判定子代理场景
     const advisorSessionKind: AdvisorSessionKind =
       options.sessionKind ?? (options.taskId ? 'subagent' : 'main');
@@ -26796,7 +26829,11 @@ export async function runIdeChatTurn(
         if (!advisorConfig || !basePrompt) {
           return;
         }
-        const contextBlock = buildAdvisorProjectContextBlock(await loadAdvisorContextFiles(workspaceRoot));
+        const contextBlock = buildAdvisorProjectContextBlock(
+          await (
+            await import('../advisors/advisorContextLoader')
+          ).loadAdvisorContextFiles(workspaceRoot),
+        );
         const systemPrompt = composeAdvisorSystemPrompt({
           base: basePrompt,
           globalInstructions: reviewRoster?.instructions ?? '',
@@ -26863,7 +26900,7 @@ export async function runIdeChatTurn(
           );
         }
         try {
-          const notes = await runAdvisorReview({
+          const notes = await (await import('./advisorRunner')).runAdvisorReview({
             modelConfig: advisorConfig,
             systemPrompt,
             transcript: buildAdvisorTranscript(turnMessages, turnBuilder.flattenText(), {
