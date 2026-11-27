@@ -16,8 +16,10 @@ import type {
   PetSettings,
   PetSettingsSnapshot,
 } from '../../../petDesktop/petSettings';
+import type { PetPackEntry } from '../../../petDesktop/petPackScanner';
 import { getPetSettingsStore } from '../../../petDesktop/petSettingsStore';
 import { pushPetSettingsSnapshot } from '../../../petDesktop/petIdeEventBridge';
+import { collectPetPacks } from '../ai/petDesktop/petAssets';
 import {
   isPriceCurrency,
   isPriceMarkupMode,
@@ -75,10 +77,11 @@ export type IdePetSettingsRpcReq =
   | { action?: 'get' }
   | { action?: 'update'; patch?: Partial<PetSettings> };
 
-/** 桌宠设置 RPC 响应（ok + 最新快照；失败附 error） */
+/** 桌宠设置 RPC 响应（ok + 最新快照 + 皮肤包列表；失败附 error） */
 export interface IdePetSettingsRpcResp {
   ok: boolean;
   settings?: PetSettingsSnapshot;
+  packs?: PetPackEntry[];
   error?: string;
 }
 
@@ -336,7 +339,8 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
   const action = typeof body.action === 'string' ? body.action : 'get';
 
   if (action === 'get') {
-    return { ok: true, settings: getPetSettingsStore().buildSnapshot() };
+    // info 快照同时携带扫描出的皮肤包列表（内置 + userData 双轨，供设置页选择皮肤）
+    return { ok: true, settings: getPetSettingsStore().buildSnapshot(), packs: collectPetPacks() };
   }
 
   if (action === 'update') {

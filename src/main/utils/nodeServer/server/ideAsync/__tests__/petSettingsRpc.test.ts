@@ -18,6 +18,12 @@ jest.mock('../../../../petDesktop/petIdeEventBridge', () => ({
   pushPetSettingsSnapshot: mockPushSnapshot,
 }));
 
+const mockCollectPetPacks = jest.fn(() => []);
+
+jest.mock('../../ai/petDesktop/petAssets', () => ({
+  collectPetPacks: () => mockCollectPetPacks(),
+}));
+
 import idePetSettingsRpc from '../petSettingsRpc';
 
 // info 辅助函数：构造请求
@@ -60,12 +66,26 @@ describe('petSettingsRpc', () => {
   });
 
   // info get：返回快照
-  it('get 动作返回当前设置快照', async () => {
+  it('get 动作返回当前设置快照与皮肤包列表', async () => {
+    mockCollectPetPacks.mockReturnValue([
+      { root: 'pig', config: { pets: ['pig'] }, animUrlBase: '/pet-asset/pig' },
+    ]);
     const result = await idePetSettingsRpc(buildRequest({ action: 'get' }));
     expect(result.ok).toBe(true);
     expect(result.settings).toEqual(baseSnapshot);
+    expect(result.packs).toEqual([
+      { root: 'pig', config: { pets: ['pig'] }, animUrlBase: '/pet-asset/pig' },
+    ]);
     expect(mockBuildSnapshot).toHaveBeenCalledTimes(1);
     expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  // info get：无扫描结果时 packs 为空列表
+  it('get 动作在无皮肤包时返回空 packs', async () => {
+    mockCollectPetPacks.mockReturnValue([]);
+    const result = await idePetSettingsRpc(buildRequest({ action: 'get' }));
+    expect(result.ok).toBe(true);
+    expect(result.packs).toEqual([]);
   });
 
   // info 缺省 action 等同 get
