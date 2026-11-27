@@ -21,6 +21,7 @@ import {
   trashFile,
 } from './utils/windowOrder';
 import { VideoGetInitCoverInWorkerProps } from './utils/node/workers/screenshot_worker';
+import type { PetInstanceSnapshot } from './utils/petDesktop/petDesktopStateCache';
 
 export type Channels = IpcMainKey | string;
 
@@ -362,6 +363,10 @@ contextBridge.exposeInMainWorld('electron', {
       return () => {
         ipcRenderer.removeListener(IpcMainKey.PetBoardLayout, subscription);
       };
+    },
+    // info 状态快照上报：500ms 周期推送实例状态（位置/朝向/动画/睡觉/气泡）到主进程缓存
+    reportState: (payload: { instances: PetInstanceSnapshot[] }) => {
+      ipcRenderer.send(IpcMainKey.PetStateReport, payload);
     },
   },
   // remote,

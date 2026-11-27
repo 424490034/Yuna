@@ -13,6 +13,7 @@ import type {
   IdeWindowApi,
   IdeWindowBounds,
   IdeOpenWindowParams,
+  PetInstanceStateSnapshot,
   TerminalIntegrationWindowApi,
   ElectronStore,
 } from './preload';
@@ -217,6 +218,9 @@ export function injectBrowserMock(): void {
       onBoardLayout: (_func: (payload: { board: { x: number; y: number } | null; pet: { x: number; y: number } }) => void) => {
         warn('pet.onBoardLayout');
         return () => {};
+      },
+      reportState: (_payload: { instances: PetInstanceStateSnapshot[] }) => {
+        warn('pet.reportState');
       },
     },
     edge: mockEdge,
