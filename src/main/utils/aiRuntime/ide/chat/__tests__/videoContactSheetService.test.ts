@@ -106,7 +106,7 @@ function makeDeps(options: MakeDepsOptions = {}) {
 }
 
 /** 取出抽帧命令（排除探测与拼接） */
-function extractCalls(runCommand: jest.Mock): string[][] {
+function extractCalls(runCommand: { mock: { calls: unknown[][] } }): string[][] {
   return runCommand.mock.calls
     .map((call) => call[1] as string[])
     .filter((args) => !args.includes('-show_entries') && !args.includes('-filter_complex'));

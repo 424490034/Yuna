@@ -77,10 +77,8 @@ async function buildReadTool(
 
 /** 最小 1x1 PNG 字节（真实图片头尾结构，供内联断言） */
 const MIN_PNG = Buffer.from(
-	'89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
-		'0000000a49444154789c6360000000060005' +
-		'427f0d0a2db40000000049454e44ae426082',
-	'hex',
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+	'base64',
 );
 
 /** 最小 1x1 透明 GIF（与 PNG 夹具区分内容哈希，供纯文本描述用例使用） */

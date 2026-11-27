@@ -353,11 +353,11 @@ if (!gotTheLock) {
     // info 启动性能看门狗：立即采样 heap/handles，之后低频 unref 定时器持续采样
     const [
       observability,
-      { registerDownloadCliIntegrationIpc },
-      { registerExtHostNodeIpc },
-      { attachLspDiagnosticsPush },
-      { getEdgeIpcBridge },
-      { getEdgeViewRegistry },
+      downloadCli,
+      extHost,
+      lspPush,
+      edgeBridge,
+      edgeViews,
     ] = await readyStageLazyModulesPromise;
     observability?.startPerfWatchdog();
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
@@ -365,17 +365,17 @@ if (!gotTheLock) {
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
     installGoogleLoginWebviewPolicy();
     // info 注册下载中心 CLI 集成 IPC（CLI 状态、系统协议、扩展目录）
-    registerDownloadCliIntegrationIpc?.();
+    downloadCli?.registerDownloadCliIntegrationIpc();
     // info 注册扩展宿主子进程通道 IPC，确保渲染层加载后 invoke 可命中
-    registerExtHostNodeIpc?.();
+    extHost?.registerExtHostNodeIpc();
     // info LSP 诊断推送：语言服务器 publishDiagnostics 实时广播到全部窗口（渲染层落 markers）
-    attachLspDiagnosticsPush?.();
+    lspPush?.attachLspDiagnosticsPush();
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
-    getEdgeIpcBridge?.();
+    edgeBridge?.getEdgeIpcBridge();
     // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
-    getEdgeViewRegistry?.()?.initialize();
+    edgeViews?.getEdgeViewRegistry()?.initialize();
     if (isIdeOnlyDebugMode()) {
       // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
       // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）

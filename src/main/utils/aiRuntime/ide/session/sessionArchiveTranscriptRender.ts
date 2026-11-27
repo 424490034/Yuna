@@ -140,12 +140,25 @@ export function renderArchiveTranscript(input: RenderArchiveTranscriptInput): Re
     if (index < ladder.length - 1 && size > room) {
       continue;
     }
-    const { lines, omitted } = dropToFit(blocks, room, 48);
-    const text = clampToBudget(
-      [heading, captionOf(detail, omitted, input.budget), ...lines].join('\n'),
-      input.budget,
-    );
-    return { text, detail, omitted, records, turns: input.turns.length };
+    let roomForBlocks = room;
+    let dropped = dropToFit(blocks, roomForBlocks, 48);
+    let text = [heading, captionOf(detail, dropped.omitted, input.budget), ...dropped.lines].join('\n');
+    // info 若有界裁剪后仍超预算，继续收缩块空间再丢中段，避免直接切尾丢失最近回复
+    for (let guard = 0; text.length > input.budget && guard < 8; guard += 1) {
+      roomForBlocks -= text.length - input.budget + 16;
+      if (roomForBlocks < 32) {
+        break;
+      }
+      dropped = dropToFit(blocks, roomForBlocks, 48);
+      text = [heading, captionOf(detail, dropped.omitted, input.budget), ...dropped.lines].join('\n');
+    }
+    return {
+      text: clampToBudget(text, input.budget),
+      detail,
+      omitted: dropped.omitted,
+      records,
+      turns: input.turns.length,
+    };
   }
   const detail = ladder[ladder.length - 1];
   return {

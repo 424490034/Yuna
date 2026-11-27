@@ -8486,7 +8486,6 @@ export async function buildIdeToolSet(
             }
             const heifProbe = await probeImageDecode({
               bytes: decoded.jpeg,
-              declaredMimeType: 'image/jpeg',
             });
             if (!heifProbe.ok) {
               return `error: 图片解码失败（${heifProbe.kind}: ${heifProbe.reason}）；文件可能损坏或截断，请重新导出后重试`;

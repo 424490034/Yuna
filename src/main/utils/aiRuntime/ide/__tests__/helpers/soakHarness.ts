@@ -127,7 +127,7 @@ export interface HeapTrendSampler {
 
 /** 创建堆趋势采样器 */
 export function createHeapTrendSampler(): HeapTrendSampler {
-  let baseline = getHeapStatistics().used_heap_size;
+  const baseline = getHeapStatistics().used_heap_size;
   let current = baseline;
   return {
     sample: () => {

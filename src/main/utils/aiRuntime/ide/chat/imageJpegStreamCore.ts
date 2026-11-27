@@ -59,7 +59,7 @@ export function isJpegStreamComplete(bytes: Uint8Array): boolean {
       continue;
     }
     // info 熵编码段：FF00 为字节填充，RSTn 为独立标记，其余 FFxx 开启下一段
-    while (true) {
+    for (;;) {
       const next = bytes.indexOf(0xff, offset);
       if (next < 0) {
         return false;

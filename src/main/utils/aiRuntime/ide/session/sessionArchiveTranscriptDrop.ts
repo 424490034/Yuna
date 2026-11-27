@@ -51,7 +51,17 @@ export function dropToFit(
     const middle = (count - 1) / 2;
     const distance = (index: number): number =>
       Math.abs(index - middle) / Math.max(1, count) + (blocks[index].prompt === undefined ? 0 : PROMPT_KEEP_BIAS);
-    const order = Array.from(blocks.keys()).sort((left, right) => distance(left) - distance(right));
+    // info 固定保留首 2 与末 4 块，确保最近回复不被中段裁剪误删
+    const pinned = new Set<number>();
+    for (let index = 0; index < Math.min(2, count); index += 1) {
+      pinned.add(index);
+    }
+    for (let index = Math.max(0, count - 4); index < count; index += 1) {
+      pinned.add(index);
+    }
+    const order = Array.from(blocks.keys())
+      .filter((index) => !pinned.has(index))
+      .sort((left, right) => distance(left) - distance(right));
     let gaps = 0;
     for (const index of order) {
       if (size + gaps * markerChars <= room) break;

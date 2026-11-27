@@ -67,7 +67,7 @@ describe('probeImageDecode', () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('截断 JPEG 不应通过');
-    expect(result.kind).toBe('SHORT_JPEG');
+    expect(result.kind).toBe('truncated_jpeg');
   });
 
   it('声明格式与文件头不一致返回 format_mismatch', async () => {

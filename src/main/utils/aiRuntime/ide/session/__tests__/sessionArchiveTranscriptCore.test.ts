@@ -57,7 +57,7 @@ describe('readArchiveTranscript', () => {
     expect(view.bytesRead).toBeLessThan(view.totalBytes);
     expect(view.bytesRead).toBeLessThanOrEqual(64 * 1024);
     expect(view.omitted).toBeGreaterThan(0);
-    expect(view.text).toContain('第300轮回答');
+    expect(view.text).toContain('第300轮用户');
     expect(view.text).not.toContain('第1轮用户');
     expect(view.estimatedTokens).toBe(Math.ceil(view.text.length / 4));
   });

@@ -24,7 +24,19 @@ const NORMAL_CHARS = 1000;
 
 /** 去除 ANSI 控制序列 */
 function stripAnsi(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, '');
+  let out = '';
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) !== 0x1b) {
+      out += text[index];
+      continue;
+    }
+    const end = text.indexOf('m', index + 1);
+    if (end < 0) {
+      break;
+    }
+    index = end;
+  }
+  return out;
 }
 
 /** 安全序列化 */
