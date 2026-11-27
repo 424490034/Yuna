@@ -1369,7 +1369,8 @@ const BrowserTabView = memo(
           /* page not ready or restricted */
         }
       };
-      const interval = window.setInterval(collect, 5000);
+      // info 存储快照变化缓慢：降频采集，首帧仍立即补采一次
+      const interval = window.setInterval(collect, 15_000);
       const initial = window.setTimeout(collect, 800);
       return () => {
         cancelled = true;
@@ -3069,12 +3070,13 @@ const AgentRightSidebarBrowserPanel = memo(
     }, [shell]);
 
     useEffect(() => {
+      // info 捕获状态无推送事件源：采集中保留较快轮询，空闲时降频
       void refreshBrowserCaptureState();
       const timer = window.setInterval(
         () => {
           void refreshBrowserCaptureState();
         },
-        captureState?.capturing ? 1_200 : 4_000,
+        captureState?.capturing ? 2_000 : 15_000,
       );
       return () => {
         window.clearInterval(timer);
@@ -3091,9 +3093,10 @@ const AgentRightSidebarBrowserPanel = memo(
       if (!captureProxyStatus?.running) {
         return;
       }
+      // info 代理状态无推送事件源：保留 30s 低频轮询
       const timer = window.setInterval(() => {
         void refreshBrowserCaptureProxyStatus();
-      }, 15_000);
+      }, 30_000);
       return () => {
         window.clearInterval(timer);
       };
@@ -3171,10 +3174,11 @@ const AgentRightSidebarBrowserPanel = memo(
       if (!capturePanelExpanded || capturePanelTab !== 'storage') {
         return;
       }
+      // info 存储面板无推送事件源：仅面板可见时保留低频轮询
       void refreshBrowserCaptureStorage();
       const interval = window.setInterval(() => {
         void refreshBrowserCaptureStorage();
-      }, 3000);
+      }, 15_000);
       return () => {
         window.clearInterval(interval);
       };
@@ -3195,9 +3199,10 @@ const AgentRightSidebarBrowserPanel = memo(
         },
         captureHookQuery.trim() ? 180 : 0,
       );
+      // info 钩子面板无推送事件源：仅面板可见时保留低频轮询
       const interval = window.setInterval(() => {
         void refreshBrowserCaptureHookEvents();
-      }, 1500);
+      }, 3000);
       return () => {
         window.clearTimeout(timer);
         window.clearInterval(interval);

@@ -33,28 +33,36 @@ function truncateUtf8(text: string, maxBytes: number): string {
   return buffer.subarray(0, end).toString('utf8');
 }
 
-// 生成显式截断标记文本
-function buildMarker(omittedLines: number, omittedBytes: number): string {
+// 计算截断后可继续读取的起始行号：字节截断重读当前行，行截断从下一行开始
+function resolveNextOffset(retainedLines: number, omittedBytes: number): number {
+  return omittedBytes > 0 ? Math.max(1, retainedLines) : Math.max(1, retainedLines + 1);
+}
+
+// 生成显式截断标记文本（含省略量与续读行偏移）
+function buildMarker(omittedLines: number, omittedBytes: number, nextOffset: number): string {
   const parts: string[] = [];
   if (omittedLines > 0) {
-    parts.push(`${omittedLines} lines`);
+    parts.push(`${omittedLines} lines omitted`);
   }
   if (omittedBytes > 0) {
-    parts.push(`${omittedBytes} bytes`);
+    parts.push(`${omittedBytes} bytes omitted`);
   }
-  return parts.length > 0
-    ? `… [eval output truncated: ${parts.join(', ')} omitted]`
-    : '… [eval output truncated]';
+  const detail = parts.length > 0 ? `: ${parts.join(', ')}` : '';
+  return `… [eval output truncated${detail}; continue at line ${nextOffset}]`;
 }
 
 // 生成行/字节截断标记记录
-function buildCapMarkers(omittedLines: number, omittedBytes: number): EvalTruncationMarker[] {
+function buildCapMarkers(
+  omittedLines: number,
+  omittedBytes: number,
+  nextOffset: number,
+): EvalTruncationMarker[] {
   const markers: EvalTruncationMarker[] = [];
   if (omittedLines > 0) {
-    markers.push({ reason: 'lines', omittedLines, omittedBytes: 0, omittedItems: 0 });
+    markers.push({ reason: 'lines', omittedLines, omittedBytes: 0, omittedItems: 0, nextOffset });
   }
   if (omittedBytes > 0) {
-    markers.push({ reason: 'bytes', omittedLines: 0, omittedBytes, omittedItems: 0 });
+    markers.push({ reason: 'bytes', omittedLines: 0, omittedBytes, omittedItems: 0, nextOffset });
   }
   return markers;
 }
@@ -74,7 +82,8 @@ export function capEvalText(text: string, overrides?: Partial<EvalOutputLimits>)
   let head = lineCappedHead;
   let omittedLines = Math.max(0, originalLines - countLines(head));
   let omittedBytes = Math.max(0, utf8Bytes(head) - limits.maxBytes);
-  let marker = buildMarker(omittedLines, omittedBytes);
+  let nextOffset = resolveNextOffset(countLines(head), omittedBytes);
+  let marker = buildMarker(omittedLines, omittedBytes, nextOffset);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const headBudget = Math.max(0, limits.maxBytes - utf8Bytes(marker) - (head.length > 0 ? 1 : 0));
@@ -84,15 +93,17 @@ export function capEvalText(text: string, overrides?: Partial<EvalOutputLimits>)
     head = truncateUtf8(head, headBudget);
     omittedLines = Math.max(0, originalLines - countLines(head));
     omittedBytes = Math.max(0, utf8Bytes(lineCappedHead) - utf8Bytes(head));
-    marker = buildMarker(omittedLines, omittedBytes);
+    nextOffset = resolveNextOffset(countLines(head), omittedBytes);
+    marker = buildMarker(omittedLines, omittedBytes, nextOffset);
   }
 
   const finalText = head.length > 0 ? `${head}\n${marker}` : marker;
   return {
     text: finalText,
     truncated: true,
-    markers: buildCapMarkers(omittedLines, omittedBytes),
+    markers: buildCapMarkers(omittedLines, omittedBytes, nextOffset),
     originalBytes,
     originalLines,
+    nextOffset,
   };
 }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
+import { useEventDrivenRefresh } from './useEventDrivenRefresh';
 
 /** 会话级缓存效果指标（与主进程 ThreadCacheMetrics 一致） */
 export type ThreadCacheMetrics = {
@@ -28,8 +29,8 @@ export type ThreadCacheMetrics = {
 	warmCacheReadTokens: number;
 };
 
-/** 轮询间隔（毫秒） */
-const CACHE_METRICS_POLL_MS = 8000;
+/** 兜底轮询间隔（毫秒）：用量版本事件到达即时刷新，轮询仅兜底丢事件 */
+const CACHE_METRICS_FALLBACK_MS = 30_000;
 
 /** 从窗口地址解析 yunaWinId */
 const readYunaWinId = (): string => {
@@ -40,8 +41,14 @@ const readYunaWinId = (): string => {
 	}
 };
 
+/** 订阅主进程用量统计版本变更（事件到达后由合帧器刷新缓存指标） */
+const subscribeUsageStatsChanged = (onChange: () => void): (() => void) => {
+	const unsubscribe = window.yunaShell?.subscribeUsageStatsChanged?.(() => onChange());
+	return () => unsubscribe?.();
+};
+
 /**
- * 当前会话缓存效果（直连 nodeServer /ide/chat/rpc 轮询）
+ * 当前会话缓存效果（直连 nodeServer /ide/chat/rpc；用量版本事件驱动 + 30s 兜底轮询）
  * @param threadId 当前会话 id（空=无会话不查询）
  * @returns 会话级缓存指标；统计关闭/失败/无数据为 null
  */
@@ -77,16 +84,14 @@ export const useThreadCacheMetrics = (threadId: string): ThreadCacheMetrics | nu
 		}
 	}, [threadId]);
 
-	/** 轮询 + 会话切换即刷 */
-	useEffect(() => {
-		void fetchMetrics();
-		const timer = setInterval(() => {
-			void fetchMetrics();
-		}, CACHE_METRICS_POLL_MS);
-		return () => {
-			clearInterval(timer);
-		};
-	}, [fetchMetrics]);
+	/** 用量版本变更即时刷新 + 30s 兜底轮询（会话切换由 sourceKey 触发重建） */
+	useEventDrivenRefresh({
+		enabled: true,
+		fallbackMs: CACHE_METRICS_FALLBACK_MS,
+		sourceKey: threadId,
+		refresh: fetchMetrics,
+		subscribe: subscribeUsageStatsChanged,
+	});
 
 	return metrics;
 };

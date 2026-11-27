@@ -1,4 +1,6 @@
-import { isAbsolute, relative, resolve } from 'node:path';
+import { resolve } from 'node:path';
+
+import { isPathWithinRoot } from '../../securityCore/pathContainmentCore';
 
 // Eval 工具操作类别
 export type EvalToolOperation = 'read' | 'write' | 'execute' | 'network';
@@ -90,10 +92,9 @@ function resolvePolicyOptions(options: EvalToolPolicyOptions): ResolvedPolicyOpt
   };
 }
 
-// 判断目标路径是否位于作用域内
+// 判断目标路径是否位于作用域内（解析符号链接，拒绝越界与链接逃逸）
 function isWithinScope(scope: string, target: string): boolean {
-  const relativePath = relative(scope, target);
-  return relativePath === '' || (!relativePath.startsWith('..') && !isAbsolute(relativePath));
+  return isPathWithinRoot(scope, target);
 }
 
 // 构造判定结果

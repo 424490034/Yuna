@@ -1095,6 +1095,8 @@ function buildIdeNativeTool(
                 // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
                 return buildImageToolResultContent(displayPath, buf.toString('base64'), {
                   sourceMediaType: sniffed.mimeType,
+                  mediaPath: imageAbs,
+                  displayTargets: [displayPath],
                 });
               }
               if (sniffed?.kind === 'heif') {
@@ -1117,6 +1119,8 @@ function buildIdeNativeTool(
                 return buildImageToolResultContent(displayPath, pre.buffer.toString('base64'), {
                   sourceMediaType: sniffed.mimeType,
                   displayMediaType: pre.mimeType,
+                  mediaPath: imageAbs,
+                  displayTargets: [displayPath],
                 });
               }
               if (sniffed?.kind === 'pdf' && !imageTarget.toLowerCase().endsWith('.pdf')) {

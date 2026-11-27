@@ -8,6 +8,11 @@
  */
 import { createHmac } from 'node:crypto';
 import { redactCredentialPrefixes } from '../credentialPrefixCore';
+import {
+  compileSecretRegex,
+  secretRegexReplacement,
+  type SecretRegexSpec,
+} from './secretRegexCore';
 
 /** 半截凭证前缀的不可逆占位（不进入还原表） */
 export const CREDENTIAL_PREFIX_PLACEHOLDER = '<secret:credential-prefix>';
@@ -48,6 +53,8 @@ export interface SecretObfuscatorSecret {
   name: string;
   /** 明文值 */
   value: string;
+  /** 正则规则（存在时按规则脱敏，value 仅作去重签名） */
+  regex?: SecretRegexSpec;
 }
 
 /** 构造选项 */
@@ -102,9 +109,25 @@ export function createSecretObfuscator(options: SecretObfuscatorOptions): Secret
   const restoreMap = new Map<string, string>();
   /** 脱敏条目（按值长度降序，避免短值先替换长值） */
   const mappings: Array<{ value: string; replacement: string }> = [];
+  /** 正则规则（命中文本不可还原，只做脱敏） */
+  const regexMappings: Array<{ regex: RegExp; replacement: string }> = [];
   const placeholders: string[] = [];
 
   for (const secret of options.secrets) {
+    // info 正则规则：按规则命中替换，不进入可逆还原表
+    if (secret.regex) {
+      const compiled = compileSecretRegex(secret.regex);
+      if (compiled) {
+        const replacement =
+          typeof secret.regex.replacement === 'string'
+            ? secret.regex.replacement
+            : options.mode === 'replace'
+              ? secretRegexReplacement({ ...secret.regex, mode: 'replace' }, secret.name)
+              : secretRegexReplacement({ ...secret.regex, mode: 'obfuscate' }, secret.name);
+        regexMappings.push({ regex: compiled.regex, replacement });
+      }
+      continue;
+    }
     const value = secret.value.trim();
     if (value.length < minLength) {
       continue;
@@ -133,6 +156,10 @@ export function createSecretObfuscator(options: SecretObfuscatorOptions): Secret
         if (output.includes(mapping.value)) {
           output = output.split(mapping.value).join(mapping.replacement);
         }
+      }
+      // info 已知值替换后按正则规则命中脱敏（与静态脱敏同口径）
+      for (const mapping of regexMappings) {
+        output = output.replace(mapping.regex, () => mapping.replacement);
       }
       // info 完整值替换后再扫半截前缀：不完整凭据无已知明文，只做不可逆脱敏
       if (options.redactPrefixes === true) {

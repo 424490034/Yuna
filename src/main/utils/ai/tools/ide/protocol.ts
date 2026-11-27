@@ -134,7 +134,12 @@ export type IdeToolDisposeFrame = { op: 'dispose'; id: number; sessionKey: strin
 export type IdeToolFreezeFrame = { op: 'freeze'; id: number; sessionKey: string };
 
 // info 主进程 → worker：中止进行中的调用（无应答帧，尽力而为）
-export type IdeToolCancelFrame = { op: 'cancel'; targetId: number };
+export type IdeToolCancelFrame = {
+  op: 'cancel';
+  targetId: number;
+  /** 中断后台化：true 时运行中工具转后台继续，不按取消终止 */
+  detachTools?: boolean;
+};
 
 // info 主进程 → worker：存活探测
 export type IdeToolPingFrame = { op: 'ping'; id: number };
@@ -294,6 +299,32 @@ export type IdeToolWorkerToMainFrame =
   | IdeLspEventFrame
   | IdeLspManageResultFrame
   | IdeAsyncResultFrame;
+
+/** worker → 主进程合法帧类型白名单（未知类型仅观测忽略，不崩溃） */
+const WORKER_TO_MAIN_FRAME_TYPES: readonly string[] = [
+  'ready',
+  'ok',
+  'update',
+  'error',
+  'log',
+  'lsp-event',
+  'lsp-manage-result',
+  'async-result',
+];
+
+/** 安全读取帧 type（非对象/缺 type/非字符串返回 null，永不抛错） */
+export function readFrameType(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const type = (value as Record<string, unknown>).type;
+  return typeof type === 'string' ? type : null;
+}
+
+/** 判定帧 type 是否属于已定义白名单（用于区分未知类型与畸形已知类型） */
+export function isKnownWorkerToMainFrameType(value: unknown): boolean {
+  return typeof value === 'string' && WORKER_TO_MAIN_FRAME_TYPES.includes(value);
+}
 
 /** LSP 管理操作白名单 */
 const LSP_MANAGE_OPS: readonly string[] = ['warmup', 'status', 'reload', 'shutdown'];

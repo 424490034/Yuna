@@ -20,8 +20,10 @@ import {
 } from './clientTypes';
 import {
   encodeOmpFrame,
+  isKnownWorkerToMainFrameType,
   isWorkerToMainFrame,
   IdeToolJsonlParser,
+  readFrameType,
   type IdeAsyncResultFrame,
   type IdeLspEventFrame,
   type IdeLspManageOp,
@@ -335,7 +337,13 @@ export class IdeToolWorkerClient {
   /** 下行帧分发：握手/应答/增量/日志 */
   private handleFrame(frame: IdeToolWorkerToMainFrame): void {
     if (!isWorkerToMainFrame(frame)) {
-      this.log('warn', 'IDE worker 下行帧不合法');
+      const frameType = readFrameType(frame);
+      if (frameType && !isKnownWorkerToMainFrameType(frameType)) {
+        // info 未知事件类型：忽略且仅留 debug 观测，不中断 RPC 循环
+        this.log('debug', `忽略未知 IDE worker 帧类型: ${frameType}`);
+      } else {
+        this.log('warn', `IDE worker 下行帧不合法 (type=${frameType ?? 'unknown'})`);
+      }
       return;
     }
     switch (frame.type) {
@@ -388,6 +396,8 @@ export class IdeToolWorkerClient {
         }
         break;
       default:
+        // info 未来帧类型防御：忽略并留 debug 观测，不让分发循环崩溃
+        this.log('debug', `忽略未处理 IDE worker 帧: ${readFrameType(frame) ?? 'unknown'}`);
         break;
     }
   }

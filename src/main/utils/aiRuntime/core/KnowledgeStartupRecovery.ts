@@ -5,6 +5,7 @@ import { AIKnowledgeStore } from '../../nodeServer/store/ai/knowledge';
 import { StoreStorageKey } from '../../../consts';
 import { aiLogger } from '../../logger';
 import type { AIKnowledgeItem } from '../../nodeServer/types/ai/knowledgeType';
+import type { KnowledgeIndexHealth } from '../../ai/tools/repository/KnowledgeIndexReconcileService';
 
 // info 启动恢复结果
 export interface RecoveryResult {
@@ -26,6 +27,12 @@ interface InterruptedMarkResult {
 export interface RecoveryRunOptions {
   deferIndexHeal?: boolean;
   schedule?: (task: () => void) => void;
+}
+
+// info 预热让出控制器（最小结构，避免与预热协调器形成类型依赖）
+export interface RecoveryPrewarmSlicer {
+  // info 分片到期或预算耗尽时让出；预算耗尽返回 false 应停止
+  yieldIfDue: () => Promise<boolean>;
 }
 
 // info 默认延后调度：下一个宏任务执行，确保本次恢复先返回
@@ -52,6 +59,18 @@ export class KnowledgeStartupRecovery {
       `[KnowledgeStartupRecovery] 中断项恢复完成: ${markResult.recovered}/${markResult.total} 项已恢复，索引对账已延后`,
     );
     return { ...markResult, inconsistentItems: 0, indexHealScheduled: true };
+  }
+
+  // info 启动预热：只读巡检索引一致性，按分片让出主线程（不触发修复，不改业务状态）
+  static async prewarmIndexConsistency(slicer?: RecoveryPrewarmSlicer): Promise<number> {
+    const unhealthy = await KnowledgeStartupRecovery.inspectReconcileHealth();
+    // info 巡检结果逐库处理，分片间让出主线程
+    for (let index = 0; index < unhealthy.length; index += 1) {
+      if (slicer && !(await slicer.yieldIfDue())) {
+        break;
+      }
+    }
+    return unhealthy.length;
   }
 
   // info 等待延后的索引对账完成；未调度时返回 null
@@ -124,6 +143,14 @@ export class KnowledgeStartupRecovery {
           .catch(() => resolve(0));
       });
     });
+  }
+
+  // info 只读巡检索引一致性（动态导入避免模块级循环依赖）
+  private static async inspectReconcileHealth(): Promise<KnowledgeIndexHealth[]> {
+    const { knowledgeIndexReconcileService } = await import(
+      '../../ai/tools/repository/KnowledgeIndexReconcileService'
+    );
+    return knowledgeIndexReconcileService.inspectAllUnhealthy();
   }
 
   // info 索引对账自愈：巡检各知识库的索引一致性，对问题知识项入队重索引

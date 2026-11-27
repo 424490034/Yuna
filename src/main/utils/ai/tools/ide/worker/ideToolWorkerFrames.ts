@@ -30,6 +30,15 @@ import { ensureYunaBrowserRelay } from './browserRelayHost';
 import type { LspCapability } from './lspCapability';
 import type { DescribeBucket, WorkerSession } from './ideToolWorkerSession';
 
+/** 安全读取主进程帧 op（未知形状返回 unknown，仅用于诊断输出） */
+function readFrameOp(frame: unknown): string {
+  if (typeof frame !== 'object' || frame === null) {
+    return 'unknown';
+  }
+  const op = (frame as Record<string, unknown>).op;
+  return typeof op === 'string' ? op : 'unknown';
+}
+
 /** 能力工具静态契约（描述 + 参数 schema） */
 interface CapabilityToolContract {
   /** 工具描述（模型可见） */
@@ -347,6 +356,13 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         });
         break;
       case 'cancel':
+        // info 中断后台化：detachTools=true 时保留执行（结果照常回帧），不按取消终止
+        if (frame.detachTools === true) {
+          process.stderr.write(
+            `[ide-tool-worker][detach] 工具转后台继续执行: id=${frame.targetId}\n`,
+          );
+          break;
+        }
         pending.get(frame.targetId)?.abort();
         break;
       case 'ping':
@@ -367,6 +383,10 @@ export function createFrameHandlers(context: WorkerFrameContext): {
         });
         break;
       default:
+        // info 未知帧 op 防御：忽略并留诊断输出，不让分发循环崩溃
+        process.stderr.write(
+          `[ide-tool-worker][ignore-unknown-op] ${readFrameOp(frame)}\n`,
+        );
         break;
     }
   };

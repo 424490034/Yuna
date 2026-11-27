@@ -20,6 +20,7 @@ import { app } from 'electron';
 
 import { mergeBinaryExecutionEnv } from '../../../binary/binaryEnv';
 import { aiLogger } from '../../../logger';
+import { applyEngineProcessEnv } from '../../securityCore/processEnvContract';
 import { ensureAgentDataDirectory, getAgentsDataRoot } from '../../agents/agentDataDirectory';
 import { buildAgentMcpServers } from '../agentMcpServers';
 import type { McpServerConfig } from '../../mcp/types';
@@ -371,6 +372,8 @@ export class DshRuntimeConnection {
           };
           // info 家目录透传（macOS/Linux 必需；Windows 下通常无 HOME，bun/dsh 走 USERPROFILE）
           if (process.env.HOME !== undefined) childEnv.HOME = process.env.HOME;
+          // info 写入引擎进程标记与会话标识，使引擎内 bash 子进程共享同一会话键
+          applyEngineProcessEnv(childEnv, { sessionId: this.input.sessionId });
           return childEnv;
         })(),
       });
