@@ -23,6 +23,7 @@ import {
   type McpUpstreamStatus,
   type McpHostErrorData,
   mcpIdentity,
+  mcpPublicIdentity,
 } from './contract';
 import { MCPTransportError, normalizeMCPTransportError } from './errors';
 import type { McpPeer, McpPeerDeps, McpPeerSubscription, McpRoot, McpUpstreams } from './peer';
@@ -36,6 +37,7 @@ import {
   isCacheableMethod,
   LIST_CHANGES,
   MCP_NOTIFICATION,
+  MCPErrorCode,
   requestMeta,
 } from './protocol';
 
@@ -122,6 +124,8 @@ class Link {
 export class McpEndpoint {
   readonly #options: McpEndpointOptions;
   readonly #identity: string;
+  // info 不含凭据身份：era 记录与失效使用
+  readonly #publicIdentity: string;
   readonly #links = new Set<Link>();
   readonly #flights = new Map<string, Flight>();
   readonly #crashStamps: number[] = [];
@@ -139,6 +143,7 @@ export class McpEndpoint {
   constructor(options: McpEndpointOptions) {
     this.#options = options;
     this.#identity = mcpIdentity(options.spec);
+    this.#publicIdentity = mcpPublicIdentity(options.spec);
   }
 
   // info 当前状态
@@ -369,10 +374,29 @@ export class McpEndpoint {
     this.#inFlight++;
     try {
       const peer = await this.#ensurePeer(signal);
-      return await peer.request(method, params, { signal, onProgress });
+      try {
+        return await peer.request(method, params, { signal, onProgress });
+      } catch (error) {
+        this.#recoverEra(error);
+        throw error;
+      }
     } finally {
       this.#inFlight--;
       this.#scheduleIdle();
+    }
+  }
+
+  // info modern server 拒绝本协议版本（-32022）时清除 era 记录，
+  // info 让下一次 resolve 重新探测，可回退到握手时代链路
+  #recoverEra(error: unknown): void {
+    if (this.#options.era !== 'modern') return;
+    if (!(error instanceof MCPTransportError) || error.rpc?.code !== MCPErrorCode.UnsupportedProtocolVersion) {
+      return;
+    }
+    try {
+      this.#options.store.clearEra(this.#publicIdentity, 'modern');
+    } catch {
+      // info era 清理失败不影响本次错误透传
     }
   }
 

@@ -18,6 +18,7 @@ import {
   MCP_MODULE_VERSION,
   MCP_RESOLVE_METHOD,
   mcpIdentity,
+  mcpPublicIdentity,
   type McpResolveReply,
   type McpResolveResult,
   type McpServerSpec,
@@ -30,7 +31,7 @@ import { normalizeMCPTransportError } from './errors';
 import type { McpPeerDeps } from './peer';
 import { mcpUpstreams } from './peers';
 import { spawnNodeChild } from './stdio';
-import { McpStore } from './store';
+import { MCP_ERA_RECHECK_MS, McpStore } from './store';
 
 // info 模块级共享 store：era 记录与缓存跨 unit 共享
 let store: McpStore | undefined;
@@ -46,16 +47,19 @@ function ttlOf(discover: Record<string, unknown>): number {
   return typeof ttl === 'number' && Number.isFinite(ttl) ? ttl : 0;
 }
 
-// info 解析 server era，命中 store 时直接返回
+// info 解析 server era，命中 store 时直接返回；era 键使用 public identity
 async function resolveEra(spec: McpServerSpec): Promise<McpResolveResult> {
   if (!store) throw new Error('mcp module is not initialized');
-  const identity = mcpIdentity(spec);
-  const cached = store.era(identity);
-  if (cached) return { era: cached.era };
+  const publicIdentity = mcpPublicIdentity(spec);
+  const cached = store.era(publicIdentity);
+  if (cached && (cached.era === 'modern' || Date.now() - cached.probedAt < MCP_ERA_RECHECK_MS)) {
+    return { era: cached.era };
+  }
   const result = await mcpUpstreams.probe(spec, peerDeps());
-  store.setEra(identity, result.era);
+  store.setEra(publicIdentity, result.era);
   if (result.discover) {
-    store.put(identity, 'server/discover', '{}', result.discover, ttlOf(result.discover));
+    const cacheKey = result.discover.cacheScope === 'public' ? publicIdentity : mcpIdentity(spec);
+    store.put(cacheKey, 'server/discover', '{}', result.discover, ttlOf(result.discover));
   }
   return { era: result.era };
 }
