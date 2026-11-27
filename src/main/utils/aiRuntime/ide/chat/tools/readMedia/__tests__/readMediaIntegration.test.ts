@@ -109,6 +109,8 @@ describe('readMediaTarget', () => {
     expect((fileData?.data ?? '').length).toBeGreaterThan(100);
     const textBlock = output.value.find((block) => block.type === 'text');
     expect(textBlock?.text ?? '').toContain('sample.pdf:page-1');
+    expect(output.mediaPath).toBe(resolve(workspaceRoot, 'sample.pdf'));
+    expect(output.displayTargets).toEqual(['sample.pdf:page-1']);
   });
 
   it('PDF 缺失时返回明确错误', async () => {

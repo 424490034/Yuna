@@ -48,6 +48,10 @@ export interface ImageToolResultContent {
     | { type: 'text'; text: string }
     | { type: 'file-data'; data: string; mediaType: string }
   >;
+  /** 图片实际来源文件的绝对路径（仅透传，不参与渲染） */
+  mediaPath?: string;
+  /** 结果对应的展示目标列表（仅透传，不参与渲染） */
+  displayTargets?: string[];
 }
 
 export function buildImageToolResultContent(
@@ -58,6 +62,10 @@ export function buildImageToolResultContent(
     displayMediaType?: string;
     /** 源文件 MIME（文件头识别或文档类型；缺省按扩展名） */
     sourceMediaType?: string;
+    /** 图片实际来源文件的绝对路径（原样透传） */
+    mediaPath?: string;
+    /** 结果对应的展示目标列表（原样透传） */
+    displayTargets?: string[];
   },
 ): ImageToolResultContent {
   const ext = imageExtensionOf(relPath);
@@ -76,6 +84,10 @@ export function buildImageToolResultContent(
       { type: 'text', text },
       { type: 'file-data', data: base64, mediaType: displayMediaType },
     ],
+    ...(overrides?.mediaPath !== undefined ? { mediaPath: overrides.mediaPath } : {}),
+    ...(overrides?.displayTargets !== undefined
+      ? { displayTargets: overrides.displayTargets }
+      : {}),
   };
 }
 

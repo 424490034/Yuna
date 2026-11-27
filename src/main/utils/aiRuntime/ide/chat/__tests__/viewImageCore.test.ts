@@ -55,4 +55,22 @@ describe('buildImageToolResultContent 格式标签', () => {
     }
     expect(text.text).not.toContain('displayed as');
   });
+
+  it('mediaPath 与 displayTargets 原样透传并保留类型', () => {
+    const displayTargets = ['shots/cover.png'];
+    const out = buildImageToolResultContent('shots/cover.png', 'aGk=', {
+      mediaPath: '/workspace/shots/cover.png',
+      displayTargets,
+    });
+
+    expect(out.mediaPath).toBe('/workspace/shots/cover.png');
+    expect(out.displayTargets).toBe(displayTargets);
+  });
+
+  it('未提供媒体字段时不添加额外键', () => {
+    const out = buildImageToolResultContent('shots/cover.png', 'aGk=');
+
+    expect(out.mediaPath).toBeUndefined();
+    expect(out.displayTargets).toBeUndefined();
+  });
 });
