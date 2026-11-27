@@ -144,7 +144,8 @@ export const WhalePet: React.FC = () => {
   } = animation;
 
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
-  const { settings, settingsRef, petsRef } = usePetSettings();
+  const petSettingsState = usePetSettings();
+  const { settings, settingsRef, petsRef } = petSettingsState;
 
   /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
   const voiceInput = usePetVoiceInput();
@@ -212,7 +213,8 @@ export const WhalePet: React.FC = () => {
     handlePetInteractSpeech,
   } = usePetEventHandlers({
     animation,
-    settings: { settings, settingsRef },
+    // info 实例列表订阅为状态上报专用，事件处理器仅消费设置切片
+    settings: petSettingsState,
     reminderSettingsRef,
     workOutput,
     // info 自检未完成时静音，避免按默认 100 误播；拿到状态后再恢复解析音量
