@@ -100,6 +100,10 @@ import {
 import { sniffImageHeader } from './imageFormatCore';
 import { decodeHeifStillToJpeg } from './heifDecodeService';
 import { preprocessImageForSend } from './imagePreprocessCore';
+// info 图片读取的完整性探针与纯文本模型描述 sidecar
+import { probeImageDecode } from './imageDecodeProbeService';
+import { renderTextOnlyImageRead } from './imageDescriptionSidecarRuntime';
+import type { ImageDescribeFn } from './imageDescriptionSidecarTypes';
 // info bash 写操作 forge 缓存失效（gh 写命令执行前 + git push 执行后按 argv 精确解析）
 import {
 	invalidateForgeCacheForBashCommand,
@@ -256,6 +260,10 @@ export interface IdeNativeToolOptions {
   urlReadonlyMode?: boolean;
   /** URL 写审批回调（注入 ideChatService 审批卡链；缺省时 write/exec 档拒绝） */
   requestUrlApproval?: IdeUrlWriteDispatchOptions['requestApproval'];
+  /** 目标模型不支持图片输入：图片读取改为内容寻址描述（不内联原图） */
+  imageTextOnly?: boolean;
+  /** 图片描述生成器（纯文本模型读图用；缺省走本机图片转文字） */
+  describeImage?: ImageDescribeFn;
 }
 
 /** 判定路径值是否为非本地路径（内部 URI/URL 放行白名单，本地路径才校验） */
@@ -1092,6 +1100,30 @@ function buildIdeNativeTool(
                   );
                 }
                 const buf = await fs.readFile(imageAbs);
+                // info 解码探针：损坏/截断图片明确报错，不静默当成功
+                const probe = await probeImageDecode({
+                  bytes: buf,
+                  declaredMimeType: sniffed.mimeType,
+                });
+                if (!probe.ok) {
+                  return withConflictPrefixNote(
+                    `error: 图片解码失败（${probe.kind}: ${probe.reason}）；文件可能损坏或截断，请重新导出后重试`,
+                  );
+                }
+                // info 纯文本模型：改为内容寻址描述，未命中/失败时降级为指引文本
+                if (options.imageTextOnly === true) {
+                  return withConflictPrefixNote(
+                    await renderTextOnlyImageRead({
+                      filePath: imageAbs,
+                      bytes: buf,
+                      mimeType: probe.mimeType,
+                      width: probe.width,
+                      height: probe.height,
+                      displayPath,
+                      ...(options.describeImage ? { describe: options.describeImage } : {}),
+                    }),
+                  );
+                }
                 // info 结构化图片结果原样返回（文本前缀管道仅收 string，不适用于多模态 content）
                 return buildImageToolResultContent(displayPath, buf.toString('base64'), {
                   sourceMediaType: sniffed.mimeType,
@@ -1111,6 +1143,28 @@ function buildIdeNativeTool(
                 });
                 if (!decoded.ok) {
                   return `error: ${decoded.message}`;
+                }
+                // info 解码结果同样走完整性探针（尺寸供内容寻址键与描述使用）
+                const heifProbe = await probeImageDecode({
+                  bytes: decoded.jpeg,
+                  declaredMimeType: 'image/jpeg',
+                });
+                if (!heifProbe.ok) {
+                  return `error: 图片解码失败（${heifProbe.kind}: ${heifProbe.reason}）；文件可能损坏或截断，请重新导出后重试`;
+                }
+                if (options.imageTextOnly === true) {
+                  const heifBytes = await fs.readFile(imageAbs);
+                  return withConflictPrefixNote(
+                    await renderTextOnlyImageRead({
+                      filePath: imageAbs,
+                      bytes: heifBytes,
+                      mimeType: sniffed.mimeType,
+                      width: heifProbe.width,
+                      height: heifProbe.height,
+                      displayPath,
+                      ...(options.describeImage ? { describe: options.describeImage } : {}),
+                    }),
+                  );
                 }
                 const pre = await preprocessImageForSend(decoded.jpeg);
                 if (!pre.ok) {
