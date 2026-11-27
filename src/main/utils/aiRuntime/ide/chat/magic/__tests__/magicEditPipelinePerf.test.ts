@@ -1,21 +1,23 @@
-// info magic 编辑管线：1k/10k 行逐行操作编译、区间 diff 与语法守卫串通回归
+/**
+ * magic 草稿循环在 1k/10k 行文件上的定位与 diff 展示回归。
+ */
 import { applyUnifiedDiff, buildRangeUnifiedDiff } from '../../agentSnapshotCore';
 import { applyDescribedChange } from '../magicApplyCore';
-import { compileLineEdits } from '../magicLinesCore';
+import { applyMagicReplace } from '../magicDraftCore';
 import type { MagicApplyOutcome, MagicReplaceEdit } from '../magicTypes';
 
-/** 生成指定行数文本（每行独立 token，便于精确 sub 定位） */
+/** 生成指定行数的编号文本 */
 function buildContent(lines: number): string {
   return Array.from({ length: lines }, (_, index) => `line-${index}`).join('\n');
 }
 
-/** 在 LF 文本上按唯一 old_string 应用替换 */
+/** 按 LF 文本上的唯一 old_string 应用替换 */
 function splice(content: string, edit: MagicReplaceEdit): string {
   const at = content.indexOf(edit.old_string);
   return content.slice(0, at) + edit.new_string + content.slice(at + edit.old_string.length);
 }
 
-/** 替换文本按行切分（末尾换行是分隔符，不额外产生空行） */
+/** 替换文本按行拆分 */
 function splitEditLines(text: string): string[] {
   if (text === '') {
     return [];
@@ -27,7 +29,7 @@ function splitEditLines(text: string): string[] {
   return lines;
 }
 
-/** 由精确替换生成区间 diff（与运行期同口径的展示差异） */
+/** 由精确替换生成局部 diff */
 function editDiff(content: string, edit: MagicReplaceEdit): string {
   const at = content.indexOf(edit.old_string);
   const startLine = content.slice(0, at).split('\n').length;
@@ -40,53 +42,32 @@ function editDiff(content: string, edit: MagicReplaceEdit): string {
   ]);
 }
 
-describe('magic 逐行操作在大文件上的定位与 diff', () => {
-  it('1k/10k 行 sub 操作只产生局部精确替换与邻域 diff', () => {
+describe('magic 草稿替换在大文件上的定位与 diff', () => {
+  it('1k/10k 行只产生局部 diff', () => {
     for (const lines of [1_000, 10_000]) {
       const content = buildContent(lines);
       const target = lines - 100;
       const targetText = `line-${target - 1}`;
-      const compiled = compileLineEdits(
-        `["sub",${target},"${targetText}","${targetText}-updated"]`,
-        content,
-        { text: content, partial: false },
-      );
-      expect('edit' in compiled).toBe(true);
-      if (!('edit' in compiled)) return;
-      const next = splice(content, compiled.edit);
-      expect(next).toContain(`${targetText}-updated`);
-      const diff = editDiff(content, compiled.edit);
+      const result = applyMagicReplace(content, {
+        old_string: targetText,
+        new_string: `${targetText}-updated`,
+      });
+      expect('content' in result).toBe(true);
+      if (!('content' in result)) return;
+      const edit = { old_string: targetText, new_string: `${targetText}-updated` };
+      const diff = editDiff(content, edit);
       expect(diff).toContain(`-${targetText}`);
       expect(diff).toContain(`+${targetText}-updated`);
       expect(diff).not.toContain('line-0');
       const applied = applyUnifiedDiff(content, diff);
       expect(applied.ok).toBe(true);
-      expect(applied.content).toBe(next);
+      expect(applied.content).toBe(result.content);
     }
-  });
-
-  it('10k 行文件删除区间只生成局部纯删除 hunk', () => {
-    const content = buildContent(10_000);
-    const compiled = compileLineEdits(
-      '["delete",5000,5001]',
-      content,
-      { text: content, partial: false },
-    );
-    expect('edit' in compiled).toBe(true);
-    if (!('edit' in compiled)) return;
-    const next = splice(content, compiled.edit);
-    const diff = editDiff(content, compiled.edit);
-    expect(diff).toContain('-line-4999');
-    expect(diff).toContain('-line-5000');
-    expect(diff.length).toBeLessThan(2_000);
-    const applied = applyUnifiedDiff(content, diff);
-    expect(applied.ok).toBe(true);
-    expect(applied.content).toBe(next);
   });
 });
 
-describe('applyDescribedChange 守卫与落盘串通', () => {
-  it('1k 行文件精确改动经区间语法守卫后应用成功', async () => {
+describe('applyDescribedChange 补全链路', () => {
+  it('1k 文件精确改动经语法校验后应用成功', async () => {
     const content = buildContent(1_000);
     let appliedEdit: MagicReplaceEdit | undefined;
     const outcome: MagicApplyOutcome = await applyDescribedChange({
@@ -95,7 +76,11 @@ describe('applyDescribedChange 守卫与落盘串通', () => {
       content,
       views: [{ text: content, partial: false }],
       deps: {
-        complete: async () => ({ text: '["sub",1000,"line-999","line-999-updated"]', truncated: false }),
+        complete: async (request) =>
+          request.includes('<tool_results>')
+            ? { text: 'DONE', truncated: false }
+            : { text: JSON.stringify({ name: 'replace', arguments: { old_string: 'line-999', new_string: 'line-999-updated' } }), truncated: false },
+        parses: async () => true,
         apply: async (edit) => {
           appliedEdit = edit;
           splice(content, edit);

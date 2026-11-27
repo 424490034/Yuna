@@ -8,10 +8,11 @@ import { makeRe as minimatchMakeRe } from 'minimatch';
 import path from 'path';
 
 import { isWithinWorkspaceRootLexical } from '../../../nodeServer/server/ideAsync/workspacePathCanonical';
+import { truncateLineBytes, truncateMiddle } from '../../core/toolOutputTruncateCore';
 import { normalizeMsysDrivePath } from './msysPathCore';
 
 /** 读取分页默认/上限（行） */
-export const READ_DEFAULT_LIMIT = 2000;
+export const READ_DEFAULT_LIMIT = 3000;
 
 /**
  * read_file 输出字符硬上限（50KB，全工具统一输出口径）：
@@ -20,8 +21,14 @@ export const READ_DEFAULT_LIMIT = 2000;
  */
 export const READ_OUTPUT_MAX_CHARS = 50_000;
 
+/** read 输出 UTF-8 字节预算（50KB，与裁剪核心一致） */
+export const READ_OUTPUT_MAX_BYTES = 50 * 1024;
+
+/** read 单行 UTF-8 字节列上限 */
+export const READ_MAX_COLUMN_BYTES = 512;
+
 /** glob 匹配返回上限 */
-export const GLOB_MAX_RESULTS = 100;
+export const GLOB_MAX_RESULTS = 200;
 
 /** glob 每根 stat 窗口（截断先行：仅窗口内做 mtime 排序，stat 数不随全量命中增长） */
 export const GLOB_STAT_WINDOW = GLOB_MAX_RESULTS * 4;
@@ -32,11 +39,17 @@ export const GREP_MAX_HITS = 200;
 /** grep 扫描硬护栏（head_limit=0 不限量时的防御性上限；全量收集语义的可控版） */
 export const GREP_SCAN_HARD_GUARD = 5000;
 
-/** grep 结果输出预算（字符；超限截断附明示） */
-export const GREP_OUTPUT_MAX_CHARS = 20_000;
+/** grep 结果输出预算（字节；超限截断附明示） */
+export const GREP_OUTPUT_MAX_CHARS = 50 * 1024;
+
+/** grep 输出 UTF-8 字节预算（50KB，保留整行优先） */
+export const GREP_OUTPUT_MAX_BYTES = 50 * 1024;
+
+/** grep 单行 UTF-8 字节列上限（等价 --max-columns 512） */
+export const GREP_MAX_COLUMN_BYTES = 512;
 
 /** grep 单行截断阈值 */
-export const GREP_MAX_LINE_CHARS = 500;
+export const GREP_MAX_LINE_CHARS = GREP_MAX_COLUMN_BYTES;
 
 /**
  * 判定绝对路径是否位于根目录内部（含等于根目录；）
@@ -109,35 +122,30 @@ export function renderReadFileWithLineNumbers(
   const lines = content.split(/\r?\n/);
   const start = Math.max(0, Math.floor(offset) - 1);
   const safeLimit = Math.min(Math.max(1, Math.floor(limit) || READ_DEFAULT_LIMIT), READ_DEFAULT_LIMIT);
-  const slice = lines.slice(start, start + safeLimit);
-  let text = slice.map((line, i) => `${String(start + i + 1).padStart(6, ' ')}|${line}`).join('\n');
-  // info 字符硬上限：超长单行内容按字符截断（行数截断标记之外独立标记）
+  const rows: string[] = [];
+  let usedBytes = 0;
+  let lastCompleteLine = start;
   let charsTruncated = false;
-  if (text.length > READ_OUTPUT_MAX_CHARS) {
-    text = text.slice(0, READ_OUTPUT_MAX_CHARS);
-    charsTruncated = true;
-  }
-  // info 字符闸截断发生在某行中间时该行不完整：定位截断点前最后一个完整的行前缀。
-  // info 该行不可登记为「模型已见」（seen-lines 溯源据此拒绝以半截行内容锚定的编辑）。
-  let lastCompleteLine = start + slice.length;
-  if (charsTruncated) {
-    const cutText = text.slice(0, READ_OUTPUT_MAX_CHARS);
-    lastCompleteLine = start;
-    let cursor = 0;
-    for (let i = 0; i < slice.length; i += 1) {
-      const rendered = `${String(start + i + 1).padStart(6, ' ')}|${slice[i]}`;
-      if (cursor + rendered.length > cutText.length) {
-        break;
-      }
-      cursor += rendered.length + 1;
-      lastCompleteLine = start + i + 1;
+  for (let index = start; index < start + safeLimit && index < lines.length; index += 1) {
+    const clipped = truncateLineBytes(lines[index], READ_MAX_COLUMN_BYTES);
+    const rendered = `${String(index + 1).padStart(6, ' ')}|${clipped.text}`;
+    const bytes = Buffer.byteLength(rendered, 'utf8');
+    if (rows.length > 0 && usedBytes + bytes + 1 > READ_OUTPUT_MAX_BYTES) {
+      charsTruncated = true;
+      break;
+    }
+    rows.push(rendered);
+    usedBytes += bytes + (rows.length > 1 ? 1 : 0);
+    lastCompleteLine = index + 1;
+    if (clipped.wasTruncated) {
+      charsTruncated = true;
     }
   }
   return {
-    text,
-    truncated: start + slice.length < lines.length,
+    text: rows.join('\n'),
+    truncated: start + safeLimit < lines.length || lastCompleteLine < Math.min(start + safeLimit, lines.length),
     totalLines: lines.length,
-    // info 起始行超过文件总行数（非空文件）视为越界
+    // info 起始行超过文件长度，模型可识别为越界
     pastEnd: lines.length > 0 && start >= lines.length,
     charsTruncated,
     lastCompleteLine,
@@ -440,11 +448,7 @@ export function grepFileContent(
       hits.push({
         path: relPath,
         line: startLine,
-        text:
-          (m[0].length > GREP_MAX_LINE_CHARS
-            ? `${m[0].slice(0, GREP_MAX_LINE_CHARS)}…`
-            : m[0]
-          ).replace(/\r?\n/g, '\\n'),
+        text: truncateLineBytes(m[0], GREP_MAX_LINE_CHARS).text.replace(/\r?\n/g, '\\n'),
         isMatch: true,
       });
       if (m[0].length === 0) {
@@ -479,10 +483,7 @@ export function grepFileContent(
   return sortedRows.map(([idx, row]) => ({
     path: relPath,
     line: showLineNumbers ? idx + 1 : 0,
-    text:
-      row.line.length > GREP_MAX_LINE_CHARS
-        ? `${row.line.slice(0, GREP_MAX_LINE_CHARS)}…`
-        : row.line,
+    text: truncateLineBytes(row.line, GREP_MAX_LINE_CHARS).text,
     isMatch: row.isMatch,
   }));
 }
@@ -515,7 +516,10 @@ export function formatGrepHits(hits: GrepHit[]): string {
     prevPath = h.path;
     prevLine = h.line;
   }
-  return lines.join('\n');
+  return truncateMiddle(lines.join('\n'), {
+    maxBytes: GREP_OUTPUT_MAX_BYTES,
+    maxLines: READ_DEFAULT_LIMIT,
+  }).content;
 }
 
 /** 精确编辑匹配命中策略 */

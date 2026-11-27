@@ -1,84 +1,78 @@
 /**
  * magicPromptCore — magic 编辑的辅助模型提示词。
  *
- * 系统提示约束模型只输出逐行 JSON 操作；请求提示给出带行号文件视图、
- * 自然语言改动，以及上一轮被拒绝的回复与原因，供模型自我修正。
+ * 系统提示约定模型只能通过 replace/read/search 工具修改内存草稿，
+ * 完成后回复 DONE；无法完成时回复 CANNOT。与真实文件无关，最终提交由上层完成。
  */
 
-/** 辅助模型系统提示：只产出逐行 JSON 操作 */
-export const MAGIC_APPLY_SYSTEM_PROMPT = `You turn a described change into line operations on a numbered file. Reply with JSON arrays only, one operation per line, nothing else.
+/** 辅助模型系统提示：只允许草稿工具调用 */
+export const MAGIC_APPLY_SYSTEM_PROMPT = `Apply every requested change to the in-memory draft of one file. Reply exactly \`DONE\` when all changes are applied.
 
-Operations; numbers are the line numbers shown in the file:
+Tools (emit one JSON object per call, or a JSON array of them; a fenced block is fine):
 
-\`\`\`text
-["delete", first, last]                  delete lines first..last
-["replace", first, last, "text"]         replace lines first..last with whole new lines, indentation included
-["sub", line, "old", "new"]              in that one line, replace every "old" with "new"
-["sub", "all", "old", "new"]             in the whole file, replace every "old" with "new"
-["insert", "before", line, "text"]       add new lines before a line ("after" adds them after it)
-["move", first, last, "before", line]    move lines first..last to just before a line ("after": just after it)
-["swap", first, last, first2, last2]     exchange two ranges; blank lines at their edges stay in place
-["indent", first, last, 2]               add 2 spaces (or "tab") to lines first..last
-["dedent", first, last, 2]               remove 2 spaces (or "tab") from lines first..last
+\`\`\`json
+{"name":"replace","arguments":{"old_string":"exact draft text","new_string":"replacement"}}
+{"name":"read","arguments":{"start_line":1,"end_line":20}}
+{"name":"search","arguments":{"query":"literal fragment"}}
 \`\`\`
 
-- For one line, first and last are the same number.
-- In text, \`\\n\` separates lines; \`""\` is one blank line.
-- Never retype a line you can keep: use \`sub\` to change part of a line, and \`move\`, \`swap\`, \`indent\`, \`dedent\` for lines that keep their text.
-- A block's first line shows its span, like \`12-20\`: delete, move or swap the block with those two numbers. Blank lines between blocks are kept as separators; leave them out of ranges.
-- Number every operation against the original file; no two operations touch the same line.
-- Change nothing that was not asked.
+- \`replace\`: copy a unique \`old_string\` from the current draft, including its whitespace but not the \`N│\` prefix. Set \`new_string\` to the replacement, or \`""\` to delete. Calls run in order.
+- \`read\`: get numbered lines from the current draft. \`search\`: find a literal fragment.
+- When a replacement fails, inspect the draft and correct it. Earlier successful replacements are still in the draft.
+- Write requested new code and leave unrelated code alone.
+- If you cannot complete the change, reply \`CANNOT: <reason>\` to discard the draft.`;
 
-Example, for "rename every \`cnt\` to \`count\`, change \`limit = 5\` to \`limit = 10\` on line 7, and put the \`reset()\` function before \`run()\`", where \`reset()\` shows \`12-20\` and \`run()\` starts on line 3:
-
-\`\`\`text
-["sub", "all", "cnt", "count"]
-["sub", 7, "5", "10"]
-["move", 12, 20, "before", 3]
-\`\`\`
-
-Cannot find what the change names? Reply \`CANNOT: <reason>\`.`;
-
-/** 构建一次请求的选项 */
+/** 单次请求选项 */
 export interface MagicApplyRequestOptions {
-  /** 目标文件路径（用于提示展示） */
+  /** 目标文件路径，仅用于展示 */
   path: string;
   /** 带行号的文件视图文本 */
   file: string;
-  /** 视图是否为省略后的摘要 */
+  /** 视图是否为省略摘要 */
   partial: boolean;
   /** 自然语言改动 */
   change: string;
-  /** 上一轮被拒绝的回复（首轮缺省） */
-  previous?: string;
-  /** 上一轮拒绝原因（首轮缺省） */
-  rejection?: string;
+  /** 文件总行数（可选） */
+  totalLines?: number;
 }
 
-/** 构建辅助模型请求正文（含上一轮拒绝反馈） */
+/** 构造辅助模型首轮请求 */
 export function buildMagicApplyRequest(options: MagicApplyRequestOptions): string {
-  const head = `File \`${options.path}\`. Each line is shown as its number, a tab, then its text; the number and the tab are not part of the file. A line that opens a block shows the block's first and last line instead of its number: \`20-49\` opens a block that ends on line 49.`;
+  const total = options.totalLines !== undefined ? ` (${options.totalLines} lines)` : '';
+  const head = `File \`${options.path}\`${total}. In \`N│text\`, only the text after \`│\` is part of the file.`;
   const partial = options.partial
-    ? '`⋮` marks omitted lines. If the change needs omitted lines, reply `CANNOT: <what is missing>`.'
+    ? '`⋮` marks omitted lines. Use `read` or `search` if you need to inspect an omitted part of the file.'
     : '';
   const parts = [head];
   if (partial) {
     parts.push(partial);
   }
   parts.push(`<file>\n${options.file}\n</file>`, `Change to make:\n\n${options.change}`);
-  if (options.previous !== undefined) {
-    const rejection = options.rejection ?? '';
-    parts.push(
-      [
-        'Your previous reply was rejected and nothing was applied.',
-        '',
-        `<reply>\n${options.previous}\n</reply>`,
-        '',
-        `<rejection>\n${rejection}\n</rejection>`,
-        '',
-        'Reply again with all the corrected operations.',
-      ].join('\n'),
-    );
-  }
   return parts.join('\n\n');
+}
+
+/** 构造一轮反馈（追加在对话记录之后） */
+export function buildMagicFeedback(input: {
+  /** 回复被输出长度截断 */
+  truncated?: boolean;
+  /** 语法诊断文本 */
+  syntax?: string;
+  /** 至少一次 replace 失败 */
+  failed?: boolean;
+  /** 回复看起来像调用但无法解析 */
+  callFormat?: boolean;
+}): string {
+  if (input.truncated) {
+    return 'The last response hit the output limit. Use smaller `replace` calls, one section at a time.';
+  }
+  if (input.syntax) {
+    return `The draft no longer parses. ${input.syntax}\nUse \`read\` and \`replace\` to repair the draft; successful edits are still in it.`;
+  }
+  if (input.callFormat) {
+    return 'Use one JSON object per tool call, for example {"name":"read","arguments":{"start_line":1,"end_line":5}}.';
+  }
+  if (input.failed) {
+    return 'At least one replacement failed. Correct the failed change in the draft before replying `DONE`.';
+  }
+  return 'Apply the requested changes with `replace` before replying `DONE`. Use `read` or `search` if needed.';
 }

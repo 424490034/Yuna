@@ -185,3 +185,36 @@ describe('renderGrepSelection', () => {
     expect(text).toBe(GREP_RG_NO_MATCHES);
   });
 });
+
+describe('renderGrepSelection pagination offset', () => {
+  it('skip>0 uses the real first/last file numbers', () => {
+    const files = Array.from({ length: 5 }, (_, i) => ({
+      path: `f${i}.ts`,
+      count: 1,
+      matches: [{ filePath: `f${i}.ts`, line: 1, endLine: 1, preview: 'x', ranges: [] }],
+    }));
+    const text = renderGrepSelection(
+      sel({ files, totalFiles: 40, truncated: true, nextSkip: 25 }),
+      { isMultiScope: true },
+    );
+    expect(text).toContain('Showing files 21-25 of 40');
+    expect(text).not.toContain('Showing files 1-5');
+  });
+
+  it('每行按 512 列裁剪，输出总字节不超过 50KB', () => {
+    const text = renderGrepSelection(
+      sel({
+        files: [{
+          path: 'a.ts',
+          count: 1,
+          matches: [{ filePath: 'a.ts', line: 1, endLine: 1, preview: 'x'.repeat(1200), ranges: [] }],
+        }],
+        totalFiles: 1,
+      }),
+      { isMultiScope: true },
+    );
+    const hit = text.split('\n').find((line) => line.startsWith('*1|')) ?? '';
+    expect(Buffer.byteLength(hit, 'utf8')).toBeLessThanOrEqual(512 + 10);
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(50 * 1024 + 500);
+  });
+});
