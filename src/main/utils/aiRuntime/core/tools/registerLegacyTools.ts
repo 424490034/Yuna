@@ -90,6 +90,7 @@ import { searchKnowledge } from '../../../ai/tools/repository/searchKnowledge';
 import { listKnowledgeItems } from '../../../ai/tools/repository/listKnowledgeItems';
 import { readKnowledgeItem } from '../../../ai/tools/repository/readKnowledgeItem';
 import { updateKnowledgeFile } from '../../../ai/tools/repository/updateKnowledgeFile';
+import { searchPlugins } from '../../../ai/tools/repository/searchPlugins';
 
 // info browserAutomation - 浏览器自动化工具
 import { browserOpen } from '../../../ai/tools/basics/browserAutomation/browserOpen';
@@ -268,6 +269,7 @@ export function registerLegacyTools(registry: ToolRegistry): void {
     legacyToEntry(listKnowledgeItems, 'legacy.repository'),
     legacyToEntry(readKnowledgeItem, 'legacy.repository'),
     legacyToEntry(updateKnowledgeFile, 'legacy.repository'),
+    legacyToEntry(searchPlugins, 'legacy.repository'),
 
     // info browserAutomation 分组
     legacyToEntry(browserOpen, 'legacy.browser'),

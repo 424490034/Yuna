@@ -359,6 +359,21 @@ W1–W14 用的是临时写入的 `e2e-*` 探针技能，**没有覆盖本次搬
 
 调研用例属模型偏好差异而非通道缺陷：`research-guide` 在索引内可见、`skill://` 可读，模型选择了等价的自有搜索通道。其余 8 项全部为真实技能调用，构成搬运技能的正向证据。
 
+### 11.6 重新评估后补搬：plugin-discovery（2026-11-27 第二批）
+
+§4.3 原判「依赖本仓不存在的插件注册表」经复核**不再成立**：本仓已有完整插件生态（`PluginManagerService` 的市场视图/安装记录扫描、`pluginRegistry`、nodeServer `/ide/plugin/rpc` 通道），缺的只是模型工具面。本次补齐：
+
+| 项 | 内容 |
+| --- | --- |
+| 模型工具 | `searchPlugins`（`src/main/utils/ai/tools/repository/searchPlugins.ts`）：关键词检索市场清单 + 已装插件，合并去重（安装事实覆盖同名市场条目），返回 `installed`/`enabled`/`marketplace` 标注；只读（`readOnly: true`），不含任何安装/启停动作 |
+| 注册 | `registerLegacyTools.ts` → `legacy.repository` 命名空间，经 `tool_search` 按需发现 |
+| 技能 | `src/skills/plugin-discovery/SKILL.md`：改造为 `searchPlugins` 口径，删除原 `x-trae-main-agent-only` 标记与 `suggest_plugins` 卡片通道（本仓推荐=文本回复插件名+市场名），检索建议/两轮上限/任务契合判定等核心方法论保留 |
+| 预装 | manifest 登记 `local: true, autoEnable: true` |
+
+同批将 `TRAE-computer-use-ptc` 的「UI 操作分级确认策略」（四层分级 + 指令信任 + 确认卫生）并入 `resources/builtin-prompts/tool/computer.md`（v1→v2）——本仓已有 computer 工具全量签名但缺这套分级确认规则。
+
+skill-strategy 台账最终态：56 技能中已吸收 16 个（新增 plugin-discovery），其余 40 个维持不搬结论（lark-* 28 个依赖 Trae 插件目录下的 `lark-cli` 二进制，yuna 运行时无此依赖，搬入即孤儿技能）。
+
 ## 十二、附录：取数命令
 
 ```powershell

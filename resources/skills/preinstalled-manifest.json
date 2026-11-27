@@ -178,6 +178,12 @@
       "local": true,
       "autoEnable": true,
       "targets": ["openclaw", "yuna"]
+    },
+    {
+      "slug": "plugin-discovery",
+      "local": true,
+      "autoEnable": true,
+      "targets": ["openclaw", "yuna"]
     }
   ]
 }
