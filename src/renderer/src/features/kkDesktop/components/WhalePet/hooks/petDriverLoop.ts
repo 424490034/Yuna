@@ -10,7 +10,7 @@ import {
   type PetDriverTickOptions,
   tickPetDriverInstances,
 } from './petDriverTick';
-import { syncInstancesTo, type DriverInstance } from './petDriverInstance';
+import { syncInstancesToMulti, type DriverInstance } from './petDriverInstance';
 import { writebackAndSnapshot, type PetDriverSnapshot } from './petDriverFrame';
 import type { MutableRefObject } from 'react';
 import type { PetPhase } from './usePetAnimation';
@@ -34,9 +34,11 @@ export type DriverLoopRefs = {
 
 /** 循环依赖配置 */
 export type DriverLoopOptions = {
-  /** 注册实例（null=禁用驱动器） */
-  instance: { id: string; size: number } | null;
-  /** 初始中心坐标（窗口内） */
+  /** 注册实例列表（多实例；null=禁用驱动器；兼容旧单实例字段 instance） */
+  instances?: readonly { id: string; size: number }[] | null;
+  /** 注册实例（单实例兼容入口；instances 未给时生效） */
+  instance?: { id: string; size: number } | null;
+  /** 初始中心坐标（窗口内；多实例铺开基点） */
   initialCenter: { x: number; y: number };
   /** 铺放推送是否已就绪 */
   ready: boolean;
@@ -53,6 +55,16 @@ export type DriverLoopOptions = {
 /** 快照发布器类型（hook 内 setSnapshots + refs 写入） */
 export type SnapshotPublisher = (snapshots: PetDriverSnapshot[]) => void;
 
+/** 解析注册实例列表（instances 优先，兼容旧单实例字段 instance 包装为单元素数组） */
+const resolveWantedInstances = (
+  opt: DriverLoopOptions,
+): readonly { id: string; size: number }[] | null => {
+  if (opt.instances !== undefined) {
+    return opt.instances;
+  }
+  return opt.instance ? [opt.instance] : null;
+};
+
 /** 创建驱动器单帧推进闭包 */
 export function createDriverTickFrame(
   refs: DriverLoopRefs,
@@ -67,8 +79,8 @@ export function createDriverTickFrame(
     const dt = Math.min(Math.max((now - refs.lastFrameRef.current) / 1000, 0), DT_MAX);
     refs.lastFrameRef.current = now;
 
-    // 同步实例注册（id/size 变化）与窗口尺寸
-    syncInstancesTo(refs.instancesRef.current, opt.instance, opt.initialCenter);
+    // 同步实例注册（多实例 id/size 变化）与窗口尺寸
+    syncInstancesToMulti(refs.instancesRef.current, resolveWantedInstances(opt), opt.initialCenter);
     const instances = refs.instancesRef.current;
     if (instances.length === 0) {
       return;

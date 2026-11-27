@@ -11,7 +11,7 @@ import { computeThrowVelocity } from '../physics/throw';
 import {
   type DriverInstance,
   enterPeekOnInstance,
-  syncInstancesTo,
+  syncInstancesToMulti,
   wakeInstance,
 } from './petDriverInstance';
 import {
@@ -29,6 +29,16 @@ const PEEK_TRIGGER_PX = 32;
 /** 双击弹弓向上初速（px/s，约弹起 290px 后落回） */
 const SLINGSHOT_SPEED = 900;
 
+/** 解析注册实例列表（instances 优先，兼容旧单实例字段 instance 包装为单元素数组） */
+const resolveWanted = (
+  opt: PetPhysicsDriverOptions,
+): readonly { id: string; size: number }[] | null => {
+  if (opt.instances !== undefined) {
+    return opt.instances;
+  }
+  return opt.instance ? [opt.instance] : null;
+};
+
 /** 驱动器入参（循环选项 + 贴边回调） */
 export type PetPhysicsDriverOptions = DriverLoopOptions & {
   /** 贴边状态回调（驱动器贴边/唤回时通知） */
@@ -37,14 +47,14 @@ export type PetPhysicsDriverOptions = DriverLoopOptions & {
 
 /** 交互层消费的驱动器切片 */
 export type PetDriverInteractionSlice = {
-  /** 拖拽开始（选中实例进入拖拽态） */
-  beginDrag: () => void;
+  /** 拖拽开始（选中实例进入拖拽态；petId 缺省取首个） */
+  beginDrag: (petId?: string) => void;
   /** 拖拽移动（喂弹簧目标并采样轨迹） */
   moveDrag: (point: { x: number; y: number }) => void;
   /** 拖拽结束（甩抛结算 + 贴边判定） */
   endDrag: () => void;
-  /** 双击弹弓（向上初速） */
-  slingshot: () => void;
+  /** 双击弹弓（向上初速；petId 缺省取首个） */
+  slingshot: (petId?: string) => void;
 };
 
 /** 桌宠物理驱动器（实例注册槽位 + rAF 循环 + 拖拽/弹弓/贴边控制） */
@@ -72,13 +82,30 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
 
   /** 取当前实例（注册槽位首个；拖拽/弹弓/贴边控制入口） */
   const primaryInstance = useCallback((): DriverInstance | null => {
-    syncInstancesTo(instancesRef.current, optionsRef.current.instance, optionsRef.current.initialCenter);
+    syncInstancesToMulti(
+      instancesRef.current,
+      resolveWanted(optionsRef.current),
+      optionsRef.current.initialCenter,
+    );
     return instancesRef.current[0] ?? null;
   }, []);
 
-  /** 拖拽开始：选中实例进入拖拽态（不受重力，等首个 move 喂目标） */
-  const beginDrag = useCallback((): void => {
-    const inst = primaryInstance();
+  /** 按 id 取目标实例（未找到回退首个；多实例交互路由入口） */
+  const instanceById = useCallback(
+    (id: string): DriverInstance | null => {
+      syncInstancesToMulti(
+        instancesRef.current,
+        resolveWanted(optionsRef.current),
+        optionsRef.current.initialCenter,
+      );
+      return instancesRef.current.find((inst) => inst.id === id) ?? instancesRef.current[0] ?? null;
+    },
+    [],
+  );
+
+  /** 拖拽开始：选中实例进入拖拽态（不受重力，等首个 move 喂目标；petId 缺省取首个） */
+  const beginDrag = useCallback((petId?: string): void => {
+    const inst = petId ? instanceById(petId) : primaryInstance();
     if (!inst || inst.peekSide) {
       return;
     }
@@ -87,24 +114,24 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     inst.track = [];
     inst.squash = null;
     inst.body.resting = false;
-  }, [primaryInstance]);
+  }, [instanceById, primaryInstance]);
 
   /** 拖拽移动：喂弹簧目标并采样轨迹（computeThrowVelocity 数据源） */
   const moveDrag = useCallback(
     (point: { x: number; y: number }): void => {
-      const inst = primaryInstance();
+      const inst = instancesRef.current.find((item) => item.dragging) ?? null;
       if (!inst || !inst.dragging) {
         return;
       }
       inst.dragTarget = point;
       inst.track.push({ x: point.x, y: point.y, t: performance.now() });
     },
-    [primaryInstance],
+    [],
   );
 
   /** 拖拽结束：按轨迹窗口算甩抛初速（温柔放下归零），贴近屏幕边缘则贴边收起 */
   const endDrag = useCallback((): void => {
-    const inst = primaryInstance();
+    const inst = instancesRef.current.find((item) => item.dragging) ?? null;
     if (!inst || !inst.dragging) {
       return;
     }
@@ -133,9 +160,9 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     }
   }, [primaryInstance]);
 
-  /** 双击弹弓：向上初速弹起并落回（睡觉/贴边/拖拽中忽略） */
-  const slingshot = useCallback((): void => {
-    const inst = primaryInstance();
+  /** 双击弹弓：向上初速弹起并落回（睡觉/贴边/拖拽中忽略；petId 缺省取首个） */
+  const slingshot = useCallback((petId?: string): void => {
+    const inst = petId ? instanceById(petId) : primaryInstance();
     if (!inst || inst.dragging || inst.peekSide) {
       return;
     }
@@ -147,17 +174,17 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     inst.squash = null;
     inst.body.resting = false;
     inst.body.vy = -SLINGSHOT_SPEED;
-  }, [primaryInstance]);
+  }, [instanceById, primaryInstance]);
 
-  /** 贴边唤回：实例回到边缘内侧位置并恢复物理 */
-  const wake = useCallback((): void => {
-    const inst = primaryInstance();
+  /** 贴边唤回：实例回到边缘内侧位置并恢复物理（petId 缺省取首个贴边实例） */
+  const wake = useCallback((petId?: string): void => {
+    const inst = petId ? instanceById(petId) : primaryInstance();
     if (!inst || !inst.peekSide) {
       return;
     }
     wakeInstance(inst, window.innerWidth);
     optionsRef.current.onPeek(null);
-  }, [primaryInstance]);
+  }, [instanceById, primaryInstance]);
 
   /** 读取实例渲染快照（id 缺省取首个；state-report 与命中矩形数据源） */
   const getSnapshot = useCallback((id?: string): PetDriverSnapshot | null => {
@@ -168,8 +195,8 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     return list.find((snap) => snap.id === id) ?? list[0];
   }, []);
 
-  /** 驱动器启用态（实例非空才跑 rAF 循环） */
-  const driverEnabled = options.instance !== null;
+  /** 驱动器启用态（注册列表非空才跑 rAF 循环） */
+  const driverEnabled = resolveWanted(options) !== null;
   useEffect(() => {
     if (!driverEnabled) {
       return;
@@ -209,7 +236,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     };
   }, [driverEnabled]);
 
-  /** 控制器（方法引用稳定，snapshots 每帧更新） */
+  /** 控制器（方法引用稳定，snapshots 每帧更新；beginDrag/slingshot/wake 可带 petId 路由） */
   return useMemo(
     () => ({ snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake }),
     [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake],

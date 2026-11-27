@@ -6,6 +6,11 @@ import React, {
 } from 'react';
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
+import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
+
+/** N 实例编排再导出（PetStageGroup 实现拆分至 components/ 保持单文件 ≤250 行） */
+export { PetStageGroup };
+export type { PetStageGroupHandle, PetStageGroupProps };
 
 /** 播放选项 */
 export type PetPlayOptions = {
