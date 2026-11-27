@@ -345,16 +345,18 @@ export const WhalePet: React.FC = () => {
   /** 驱动器渲染快照（含贴边冻结几何——peek 渲染须与冻结位置一致防唤回跳变） */
   const driverSnapshot = !isOrb ? driver.getSnapshot() : null;
 
-  /** 贴边冻结左上角坐标（快照缺失时兜底与 driver 冻结几何同式，防端别/高度错位） */
+  /** 贴边冻结坐标（快照为窗口绝对坐标，换算为露出条容器内相对坐标——容器宽 40 锚定屏幕缘） */
   const peekLayout = useMemo<{ x: number; y: number }>(() => {
+    // 容器左缘的窗口 x（right 贴边容器锚定窗口右缘，left 锚定 0）
+    const originX = peekSide === 'right' ? window.innerWidth - PEEK_VISIBLE_PX : 0;
     if (driverSnapshot) {
       return {
-        x: Math.round(driverSnapshot.x - petEdge / 2),
+        x: Math.round(driverSnapshot.x - petEdge / 2) - originX,
         y: Math.round(driverSnapshot.y - petEdge / 2),
       };
     }
     return {
-      x: peekSide === 'left' ? PEEK_VISIBLE_PX - petEdge : window.innerWidth - PEEK_VISIBLE_PX,
+      x: peekSide === 'left' ? PEEK_VISIBLE_PX - petEdge : 0,
       y: 0,
     };
   }, [driverSnapshot, peekSide, petEdge]);
