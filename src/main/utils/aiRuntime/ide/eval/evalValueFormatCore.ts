@@ -1,5 +1,6 @@
 import { capEvalText } from './evalOutputCapCore';
 import { resolveEvalLimits } from './evalLimitsCore';
+import { buildEvalJsonView, capEvalViews } from './evalViewCore';
 import type {
   EvalCellOutput,
   EvalOutputLimits,
@@ -155,12 +156,18 @@ export function formatEvalValue(
 
   const rawText = typeof value === 'string' ? value : serializeValue(value, state, 0);
   const capped = capEvalText(rawText, limits);
+  const view = capped.truncated
+    ? undefined
+    : buildEvalJsonView({ kind, text: capped.text, maxViewBytes: limits.maxViewBytes });
+  const viewResult = capEvalViews(view ? [view] : [], limits);
   return {
     kind,
     text: capped.text,
-    truncated: capped.truncated || state.truncated,
-    markers: [...state.markers, ...capped.markers],
+    truncated: capped.truncated || state.truncated || viewResult.truncated,
+    markers: [...state.markers, ...capped.markers, ...viewResult.markers],
     originalBytes: capped.originalBytes,
     originalLines: capped.originalLines,
+    nextOffset: capped.nextOffset,
+    ...(viewResult.views.length > 0 ? { views: viewResult.views } : {}),
   };
 }

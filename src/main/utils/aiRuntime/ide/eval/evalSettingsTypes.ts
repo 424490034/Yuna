@@ -47,6 +47,8 @@ export const EVAL_OUTPUT_LIMIT_BOUNDS: Record<EvalOutputLimitKey, EvalSettingBou
   maxDepth: { min: 1, max: 20 },
   maxArrayItems: { min: 1, max: 10_000 },
   maxObjectKeys: { min: 1, max: 10_000 },
+  maxViews: { min: 0, max: 16 },
+  maxViewBytes: { min: 64, max: 32 * 1024 },
 };
 
 // Eval 工具策略设置
