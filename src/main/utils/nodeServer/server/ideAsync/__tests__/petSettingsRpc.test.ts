@@ -18,13 +18,36 @@ jest.mock('../../../../petDesktop/petIdeEventBridge', () => ({
   pushPetSettingsSnapshot: mockPushSnapshot,
 }));
 
-const mockCollectPetPacks = jest.fn(() => []);
+import idePetSettingsRpc from '../petSettingsRpc';
+import type { PetPackEntry } from '../../../../petDesktop/petPackScanner';
+
+// info 皮肤包扫描 mock（显式标注返回类型，避免空数组推断为 never[]）
+const mockCollectPetPacks = jest.fn<PetPackEntry[], []>(() => []);
 
 jest.mock('../../ai/petDesktop/petAssets', () => ({
   collectPetPacks: () => mockCollectPetPacks(),
 }));
 
-import idePetSettingsRpc from '../petSettingsRpc';
+/** 构造一份合法的皮肤包条目夹具（config 满足 PackConfig 结构） */
+function buildPackEntry(root: string, pets: string[]): PetPackEntry {
+  return {
+    root,
+    animUrlBase: `/pet-asset/${root}`,
+    config: {
+      idle: ['idle-a'],
+      turn: [],
+      drag: [],
+      clicks: [],
+      moves: {
+        default: { minDist: 60, maxDist: 240, margin: 20, leadSec: 2, tailSec: 2 },
+        actions: [],
+      },
+      categories: [],
+      events: { balance: [], whisper: [], workStatus: [] },
+      pets,
+    },
+  };
+}
 
 // info 辅助函数：构造请求
 function buildRequest<T>(body: T) {
@@ -67,15 +90,12 @@ describe('petSettingsRpc', () => {
 
   // info get：返回快照
   it('get 动作返回当前设置快照与皮肤包列表', async () => {
-    mockCollectPetPacks.mockReturnValue([
-      { root: 'pig', config: { pets: ['pig'] }, animUrlBase: '/pet-asset/pig' },
-    ]);
+    const packEntry = buildPackEntry('pig', ['pig']);
+    mockCollectPetPacks.mockReturnValue([packEntry]);
     const result = await idePetSettingsRpc(buildRequest({ action: 'get' }));
     expect(result.ok).toBe(true);
     expect(result.settings).toEqual(baseSnapshot);
-    expect(result.packs).toEqual([
-      { root: 'pig', config: { pets: ['pig'] }, animUrlBase: '/pet-asset/pig' },
-    ]);
+    expect(result.packs).toEqual([packEntry]);
     expect(mockBuildSnapshot).toHaveBeenCalledTimes(1);
     expect(mockUpdateSettings).not.toHaveBeenCalled();
   });
