@@ -60,6 +60,9 @@ type PetStageProps = {
   onPointerLeave?: () => void;
 };
 
+// info 舞台入参类型导出（PetInstance binder 精确构造消费，避免宽 Record 断言链）
+export type { PetStageProps };
+
 /** 播放停滞判定阈值（ms） */
 const STALL_TIMEOUT_MS = 3000;
 /** canplay 就绪兜底阈值（ms） */

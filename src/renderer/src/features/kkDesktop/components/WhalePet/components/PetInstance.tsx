@@ -7,7 +7,7 @@
 import React, { forwardRef, memo } from 'react';
 import styled from 'styled-components';
 import { PetBubble, type PetBubbleItem } from '../PetBubble';
-import { PetStage, type PetStageController } from '../PetStage';
+import { PetStage, type PetStageController, type PetStageProps } from '../PetStage';
 
 /** 实例视图数据（driver 快照与实例设置的并集切片；编排层组装） */
 export interface PetInstanceSnapshotView {
@@ -82,8 +82,8 @@ export const PetInstance = memo(
       onPointerDownAt,
       ...stageProps
     } = props;
-    /** 指针/交互事件绑定（编排层注入，透传给 PetStage） */
-    const binders = stageProps as unknown as Record<string, unknown>;
+    /** 指针/交互事件绑定（编排层注入，透传给 PetStage；剩余 props 与舞台入参同构，size 由实例快照锁定） */
+    const binders = stageProps as Partial<Omit<PetStageProps, 'size'>>;
 
     /** 舞台控制器挂载（编排层注册路由表） */
     const handleStageRef = (controller: PetStageController | null): void => {
@@ -93,9 +93,7 @@ export const PetInstance = memo(
     /** 指针按下（先路由实例 id 再透传原始事件） */
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
       onPointerDownAt?.(instance.id);
-      (
-        binders.onPointerDown as ((e: React.PointerEvent<HTMLDivElement>) => void) | undefined
-      )?.(event);
+      binders.onPointerDown?.(event);
     };
 
     return (
@@ -122,7 +120,7 @@ export const PetInstance = memo(
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}
             onPointerDown={handlePointerDown}
-            {...(binders as React.ComponentProps<typeof PetStage>)}
+            {...binders}
             // info 实例快照尺寸为唯一事实源，置于展开之后确保 binder 载荷不覆盖
             size={instance.size}
           />
