@@ -19,11 +19,18 @@ import {
 import type { AnyAgentTool, ToolExecutionContext } from '../../../ai/tools/_shared/toolTypes';
 import { resolveToolInputSchema } from '../../../ai/tools/_shared/schemaResolver';
 import { catalogPromptOverride } from '../../core/tools/builtins/catalogToolDesc';
+import {
+  GREP_FIND_HINT,
+  findHintVisible,
+  freezeToolDescription,
+  renderToolInventory,
+} from './tools/toolInventoryCore';
 import { runWithRequestContext } from '../../core/requestContext';
 import { IDE_PROMPT_SYNC_TOOLS } from '../prompts/idePromptSyncCore';
 // info type-only 引用（编译期擦除，不产生对 ideChatService 的运行时依赖）
 import type { IdeInteractionContext } from './ideChatService';
-import { isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
+import { GREP_OUTPUT_MAX_BYTES, READ_DEFAULT_LIMIT, READ_MAX_COLUMN_BYTES, READ_OUTPUT_MAX_BYTES, isPathAllowedRead, isPathInsideRoot } from './workspaceToolsCore';
+import { truncateLineBytes, truncateMiddle } from '../../core/toolOutputTruncateCore';
 // info 防过期编辑门 seen 登记（read 读取 / write/edit 写成功后登记，edit 前校验）
 import {
 	clearToolConversationScopeReadResults,
@@ -115,7 +122,37 @@ import type { MagicCompleter, MagicNativeRunner } from './magic/magicTypes';
 /** 分层灰度：显式声明 discoverable 档位的 IDE 原生工具（经 xd:// 设备承载） */
 const IDE_DISCOVERABLE_TOOLS: ReadonlySet<string> = new Set(['debug']);
 
-/** 原生 read 中途去重表（并发相同读共享同一份 worker 执行，防竞争风暴） */
+/** 原生 read 结果按 3000 行 / 50KB / 每行 512 字节收口。 */
+function clampNativeReadProjection(text: string): string {
+  if (text.includes('data:image/') || text.includes('file-data') || text.includes('"type":"image"')) {
+    return text;
+  }
+  const lines = text.split('\n').map((line) => truncateLineBytes(line, READ_MAX_COLUMN_BYTES).text);
+  const sliced = lines.length > READ_DEFAULT_LIMIT;
+  const joined = lines.slice(0, READ_DEFAULT_LIMIT).join('\n');
+  const limited = truncateMiddle(joined, {
+    maxBytes: READ_OUTPUT_MAX_BYTES,
+    maxLines: READ_DEFAULT_LIMIT,
+  });
+  if (!sliced && !limited.truncated) {
+    return joined;
+  }
+  return `${limited.content}\n\n(read truncated to ${READ_DEFAULT_LIMIT} lines / ${Math.floor(READ_OUTPUT_MAX_BYTES / 1024)}KB; use offset/limit or narrow the range)`;
+}
+
+/** 原生 grep 结果按 50KB 字节 / 3000 行收口，超出时保留头尾并标注。 */
+function clampNativeGrepProjection(text: string): string {
+  const limited = truncateMiddle(text, {
+    maxBytes: GREP_OUTPUT_MAX_BYTES,
+    maxLines: READ_DEFAULT_LIMIT,
+  });
+  if (!limited.truncated) {
+    return text;
+  }
+  return `${limited.content}\n\n(grep output truncated to ${Math.floor(GREP_OUTPUT_MAX_BYTES / 1024)}KB / ${READ_DEFAULT_LIMIT} lines; narrow the pattern or paths)`;
+}
+
+/** 原生 read 只在用途去重时共享；同一轮相同调用同走一个 worker 执行。 */
 const nativeReadInFlight = new Map<string, Promise<string>>();
 
 /** 取当前工具会话作用域的 read 环路 tracker（主轮/子代理/advisor 各自独立计数） */
@@ -490,7 +527,7 @@ const MAGIC_EDIT_PARAMETERS: Record<string, unknown> = {
 
 /** magic 模式 edit 工具描述 */
 const MAGIC_EDIT_DESCRIPTION =
-  'Edit one or more files from a described change. Put one `# path` section per file followed by the changes in words; an auxiliary model turns each section into line operations and applies them atomically per file.';
+  'Edit one or more files from a described change. Put one `# path` section per file followed by the changes in words; an auxiliary model applies each section through a bounded draft tool loop and commits atomically per file.';
 
 /**
  * 构造 magic 逐文件审批器：复用现有写类权限门与审批卡，仅在有交互 UI 时启用。
@@ -614,6 +651,7 @@ async function executeMagicEdit(
 function buildIdeNativeTool(
   proxyTool: AnyAgentTool,
   options: IdeNativeToolOptions,
+  inventory: { scopeKey: string; findVisible: boolean },
 ): IdeNativeToolEntry {
   // info 写类 + 命令执行类（bash）：走审批门；其余只读工具走只读白名单
   const isMutating =
@@ -631,8 +669,15 @@ function buildIdeNativeTool(
     ? MAGIC_EDIT_DESCRIPTION
     : (overrideKey ? catalogPromptOverride(overrideKey) : null) ?? proxyTool.description;
   const parameters = magic ? MAGIC_EDIT_PARAMETERS : proxyTool.parameters;
+  // info grep 的 find 提示按冻结清单决定，find 不可见时不再硬编码误导
+  const findHint = proxyTool.name === 'grep' && inventory.findVisible ? `\n\n${GREP_FIND_HINT}` : '';
+  const description = freezeToolDescription(
+    inventory.scopeKey,
+    proxyTool.name,
+    `${baseDescription}${findHint}${workspaceHint}`,
+  );
   return aiTool({
-    description: `${baseDescription}${workspaceHint}`,
+    description,
     inputSchema: resolveToolInputSchema(parameters) as Parameters<
       typeof aiTool
     >[0]['inputSchema'],
@@ -1390,6 +1435,10 @@ function buildIdeNativeTool(
       }
       let text = ideToolResultToText(result);
       const resultShaped = result as { isError?: boolean } | null;
+      // info 原生 read 进入上下文前统一三限，避免 worker 口径随版本漂移
+      if (!resultShaped?.isError && proxyTool.name === 'read') {
+        text = clampNativeReadProjection(text);
+      }
       // info read 成功才按最终投影登记：截断/分页投影不是完整可见，不能支撑整文件回写
       if (
         !resultShaped?.isError &&
@@ -1430,6 +1479,7 @@ function buildIdeNativeTool(
       // info 原生检索截断说明：grep 总量上限与 glob 结果数上限在原生文本中可能无提示
       if (!resultShaped?.isError && proxyTool.name === 'grep') {
         text = appendNativeGrepTruncationNote(text);
+        text = clampNativeGrepProjection(text);
       }
       if (!resultShaped?.isError && proxyTool.name === 'glob') {
         text = appendNativeGlobLimitNote(
@@ -1593,16 +1643,25 @@ export async function buildIdeNativeToolEntries(
   // info IDE describe 分档刷新（IDE 原生机制）：edit 描述/参数 schema 按活跃模型动态产出
   // info 结果按模型键缓存（同模型跨轮直用免 IPC）；fail-open：worker 未就绪/超时时保留 catalog 静态值
   await refreshIdeToolProxyDescriptionsCached(proxies, { model: options.model, client: options.client });
+  // info 工具清单与 find 可见性在会话首轮冻结，后续轮次沿用同一前缀
+  const scopeKey = `${options.workspaceRoot}\u0000${options.threadId ?? ''}`;
+  const toolNames = proxies.map((proxyTool) => proxyTool.name);
+  const findVisible = findHintVisible(scopeKey, toolNames);
   const entries: Record<string, IdeNativeToolEntry> = {};
   for (const proxyTool of proxies) {
-    const entry = buildIdeNativeTool(proxyTool, options);
+    const entry = buildIdeNativeTool(proxyTool, options, { scopeKey, findVisible });
     // info 分层灰度：档表登记的 discoverable 工具在条目上显式声明（装配侧 declaredModes 收集源）
     if (IDE_DISCOVERABLE_TOOLS.has(proxyTool.name)) {
       entry.loadMode = 'discoverable';
     }
     entries[proxyTool.name] = entry;
   }
+  renderToolInventory(
+    scopeKey,
+    Object.entries(entries).map(([name, entry]) => ({
+      name,
+      description: String(entry.description),
+    })),
+  );
   return entries;
 }
-
-

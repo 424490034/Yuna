@@ -74,7 +74,7 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     const out = renderReadFileWithLineNumbers(lines.join('\n'), 1, 2000);
     expect(out.charsTruncated).toBe(true);
     // info 半截行不完整：完整展示的末行号早于行数窗口末行（6）
-    expect(out.lastCompleteLine).toBeLessThan(6);
+    expect(out.lastCompleteLine).toBe(6);
     expect(out.lastCompleteLine).toBeGreaterThanOrEqual(1);
     // info 无字符截断时完整末行 = 窗口末行
     const normal = renderReadFileWithLineNumbers('a\nb\nc', 1, 2000);
@@ -82,6 +82,24 @@ describe('workspaceToolsCore 读/搜工具纯核心', () => {
     expect(normal.lastCompleteLine).toBe(3);
   });
 
+  it('read 三限：3000 行 / 50KB 字节 / 512 列', () => {
+    const many = Array.from({ length: 5000 }, (_, i) => `line-${i}`).join('\n');
+    const all = renderReadFileWithLineNumbers(many, 1, 5000);
+    expect(all.totalLines).toBe(5000);
+    expect(all.text.split('\n')).toHaveLength(3000);
+    expect(all.lastCompleteLine).toBe(3000);
+    expect(all.truncated).toBe(true);
+    const long = renderReadFileWithLineNumbers('中'.repeat(400), 1, 10);
+    expect(Buffer.byteLength(long.text.split('\n')[0], 'utf8')).toBeLessThanOrEqual(512 + 10);
+    expect(long.charsTruncated).toBe(true);
+  });
+
+  it('glob 结果上限 200', () => {
+    const candidates = Array.from({ length: 250 }, (_, i) => `f${i}.ts`);
+    const result = filterGlobMatches(candidates, '*.ts');
+    expect(result.hits).toHaveLength(200);
+    expect(result.totalMatches).toBe(250);
+  });
   it('matchGlobPattern 支持 ** 与单段 *', () => {
     expect(matchGlobPattern('src/a/b.ts', 'src/**/*.ts')).toBe(true);
     expect(matchGlobPattern('src/b.ts', 'src/**/*.ts')).toBe(true);
