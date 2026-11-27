@@ -27,6 +27,7 @@ const makeProps = (overrides?: {
   items?: PetMenuItem[];
   thirdPartyItems?: PetThirdMenuItem[];
   onSelect?: (id: string) => void;
+  onClose?: () => void;
   sleeping?: boolean;
 }) => ({
   x: 10,

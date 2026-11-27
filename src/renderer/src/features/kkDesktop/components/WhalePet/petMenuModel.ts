@@ -94,8 +94,14 @@ export type PetMenuActionDetail = {
   petId: string;
 };
 
-/** 菜单动作事件 id 集合（点击时附带 pet-menu:action 事件的扩展动作） */
-export const PET_MENU_ACTION_IDS: ReadonlySet<string> = new Set([
+/** 菜单动作 id 联合（扩展动作子集，供类型窄化） */
+export type PetMenuActionId = Extract<
+  PetMenuItemId,
+  'weather' | 'balance' | 'todos' | 'sleep' | 'home' | 'manage'
+>;
+
+/** 菜单动作 id 集合（点击时附带 pet-menu:action 事件的扩展动作） */
+const PET_MENU_ACTION_ID_SET: ReadonlySet<string> = new Set([
   'weather',
   'balance',
   'todos',
@@ -103,6 +109,10 @@ export const PET_MENU_ACTION_IDS: ReadonlySet<string> = new Set([
   'home',
   'manage',
 ]);
+
+/** 菜单项 id 是否为扩展动作（类型守卫；命中时窄化为 PetMenuActionId） */
+export const isPetMenuActionId = (id: PetMenuItemId): id is PetMenuActionId =>
+  PET_MENU_ACTION_ID_SET.has(id);
 
 /** 「更多」收纳视图（唯一 label 平铺 / 重名按 owner 分组） */
 export type PetThirdMenuView =

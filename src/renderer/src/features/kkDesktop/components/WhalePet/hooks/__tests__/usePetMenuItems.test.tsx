@@ -8,7 +8,7 @@ jest.mock('../../consts/animations', () => ({
 
 import { act, renderHook } from '@testing-library/react';
 import { usePetMenuItems } from '../usePetMenuItems';
-import { PET_MENU_ITEMS_EVENT, type PetThirdMenuItem } from '../../petMenuModel';
+import type { PetThirdMenuItem } from '../../petMenuModel';
 
 /** ipcRenderer.on 监听器桩（记录回调供手动派发） */
 let onHandler: ((...args: PetThirdMenuItem[][]) => void) | null = null;

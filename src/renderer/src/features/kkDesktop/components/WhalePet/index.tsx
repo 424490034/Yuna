@@ -25,12 +25,14 @@ const TaskPanel = lazy(() =>
   import('./TaskPanel').then((mod) => ({ default: mod.TaskPanel })),
 );
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
+import { usePetMenuItems } from './hooks/usePetMenuItems';
+import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
-import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
+import type { PetInstanceState } from './hooks/usePetHitArea';
 import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
 import { usePetLocalLoop } from './hooks/usePetLocalLoop';
@@ -225,6 +227,12 @@ export const WhalePet: React.FC = () => {
   /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
+  /** 菜单/快捷键动作桥引用（字段在 interaction/driver 声明后写入；hook 内 ref 转发读取） */
+  const menuActionHooksBridgeRef = useRef<PetMenuActionHooks>({});
+
+  /** 第三方菜单项（pet:menu-items 推送订阅；主进程通道未就绪时空数组不渲染「更多」） */
+  const thirdPartyMenuItems = usePetMenuItems();
+
   /** 工作输出打字机气泡（单实例：handlers 喂入，渲染层消费同一实例） */
   const workOutput = useWorkOutputBubble({
     enabled: settings?.workOutputBubble ?? true,
@@ -256,6 +264,8 @@ export const WhalePet: React.FC = () => {
     workOutput,
     // info 自检未完成时静音，避免按默认 100 误播；拿到状态后再恢复解析音量
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
+    // info 菜单/快捷键动作桥：字段在 interaction/driver 声明后写入（回调延迟执行无 TDZ）
+    menuActionHooks: menuActionHooksBridgeRef.current,
   });
 
   /** 位置记忆写入（形态/开关等设置写入，fire-and-forget） */
@@ -559,6 +569,32 @@ export const WhalePet: React.FC = () => {
     [hotkeys],
   );
 
+  // info 菜单/快捷键动作桥字段写入（回调延迟执行；睡觉按悬停实例路由与快捷键 S 同链路）
+  menuActionHooksBridgeRef.current.onSleepToggle = useCallback(() => {
+    /** 悬停实例睡觉切换（次实例查注册表，主实例走编排 toggleSleep） */
+    const localToggle = localSleepToggles.get(hotkeyHoverId);
+    if (localToggle) {
+      localToggle();
+      return;
+    }
+    interaction.toggleSleep();
+  }, [interaction]);
+  // info 回到原位：全部实例重置回 initialCenter（解 resting 置初速，铺放坐标语义）
+  menuActionHooksBridgeRef.current.onResetPosition = useCallback(() => {
+    driver.resetToInitial();
+  }, [driver]);
+  // info 宠物管理：复用既有设置跳转链路（聚焦 ide 并广播 openSettingsNav）
+  menuActionHooksBridgeRef.current.onOpenSettings = useCallback(() => {
+    void fetchOpenSettings().catch(() => undefined);
+  }, [fetchOpenSettings]);
+  // info 快捷键 T 开聊：完整对话窗 Task 11 接线，当前气泡提示占位
+  menuActionHooksBridgeRef.current.onHotkeyChat = useCallback(
+    (_detail: { petId: string }) => {
+      animation.showMessage('聊聊吧～对话功能马上就来');
+    },
+    [animation],
+  );
+
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
   const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -743,19 +779,6 @@ export const WhalePet: React.FC = () => {
     [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
   );
 
-  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
-  if (isOrb && peekSide) {
-    return (
-      <PetRoot>
-        <PeekEdge
-          side={peekSide}
-          size={petEdge}
-          onWake={handlePeekWake}
-        />
-      </PetRoot>
-    );
-  }
-
   /**
    * 气泡自动选位：头顶空间够（≥ 90px 气泡高估值）→ top；
    * 否则左右选空间更大一侧（≥ 160px）；兜底 bottom。
@@ -775,6 +798,19 @@ export const WhalePet: React.FC = () => {
     }
     return 'bottom';
   }, [petLayout, petEdge]);
+
+  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
+  if (isOrb && peekSide) {
+    return (
+      <PetRoot>
+        <PeekEdge
+          side={peekSide}
+          size={petEdge}
+          onWake={handlePeekWake}
+        />
+      </PetRoot>
+    );
+  }
 
   return (
     <PetRoot>
@@ -856,6 +892,9 @@ export const WhalePet: React.FC = () => {
           onBoardClose={handleBoardClose}
           menuItems={menuItems}
           onMenuSelect={handleMenuSelect}
+          thirdPartyItems={thirdPartyMenuItems}
+          petId={primaryPetId}
+          sleeping={phaseRef.current === 'sleep-enter' || phaseRef.current === 'sleep-loop'}
         />
       )}
       {!peekSide && contextMenu && (
@@ -865,6 +904,9 @@ export const WhalePet: React.FC = () => {
           items={menuItems}
           onSelect={handleMenuSelect}
           onClose={handleMenuClose}
+          thirdPartyItems={thirdPartyMenuItems}
+          petId={primaryPetId}
+          sleeping={phaseRef.current === 'sleep-enter' || phaseRef.current === 'sleep-loop'}
         />
       )}
     </PetRoot>

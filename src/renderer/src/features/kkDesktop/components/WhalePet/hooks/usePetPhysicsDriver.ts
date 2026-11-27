@@ -158,7 +158,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       enterPeekOnInstance(inst, 'right', width, window.innerHeight);
       optionsRef.current.onPeek('right');
     }
-  }, [primaryInstance]);
+  }, []);
 
   /** 双击弹弓：向上初速弹起并落回（睡觉/贴边/拖拽中忽略；petId 缺省取首个） */
   const slingshot = useCallback((petId?: string): void => {
@@ -185,6 +185,31 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     wakeInstance(inst, window.innerWidth);
     optionsRef.current.onPeek(null);
   }, [instanceById, primaryInstance]);
+
+  /** 回到原位：全部实例重置回 initialCenter（解 resting 置零初速并退出拖拽/贴边） */
+  const resetToInitial = useCallback((): void => {
+    syncInstancesToMulti(
+      instancesRef.current,
+      resolveWanted(optionsRef.current),
+      optionsRef.current.initialCenter,
+    );
+    /** 初始中心（铺放推送坐标） */
+    const center = optionsRef.current.initialCenter;
+    for (const inst of instancesRef.current) {
+      if (inst.peekSide) {
+        optionsRef.current.onPeek(null);
+      }
+      inst.peekSide = null;
+      inst.dragging = false;
+      inst.dragTarget = null;
+      inst.track = [];
+      inst.body.vx = 0;
+      inst.body.vy = 0;
+      inst.body.resting = false;
+      inst.body.x = center.x;
+      inst.body.y = center.y;
+    }
+  }, []);
 
   /** 读取实例渲染快照（id 缺省取首个；state-report 与命中矩形数据源） */
   const getSnapshot = useCallback((id?: string): PetDriverSnapshot | null => {
@@ -238,7 +263,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
 
   /** 控制器（方法引用稳定，snapshots 每帧更新；beginDrag/slingshot/wake 可带 petId 路由） */
   return useMemo(
-    () => ({ snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake }),
-    [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake],
+    () => ({ snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial }),
+    [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial],
   );
 };
