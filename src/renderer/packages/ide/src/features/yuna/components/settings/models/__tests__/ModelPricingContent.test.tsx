@@ -3,39 +3,14 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../../i18n';
 import type { PetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
+import { makeTestPetSettings } from '../../../../../../../../../../main/utils/petDesktop/petSettings';
 import { ModelPricingContent } from '../ModelPricingContent';
 
-/** 设置快照 */
-const mockSettings: PetSettings = {
-	skin: 'whale',
-	enabled: true,
-	soundEnabled: true,
-	soundVolume: 60,
-	soundDataUrl: '',
+/** 设置快照（保留原 mock 差异字段：播报关/音源 cue/无高峰时段/示例价目） */
+const mockSettings: PetSettings = makeTestPetSettings({
 	voiceAnnounceEnabled: false,
 	voiceAnnounceSourcePriority: 'cue',
-	voiceAnnounceApproval: true,
-	voiceAnnounceWorkStart: true,
-	voiceAnnounceWorkEnd: true,
-	voiceAnnounceSubtask: true,
-	voiceAnnounceLongWork: true,
-	voiceAnnounceMilestone: true,
-	voiceAnnounceInteraction: true,
-	workOutputBubble: true,
-	subagentBubble: true,
-	bubbleNotice: true,
-	downloadNotice: false,
-	pomodoroEnabled: true,
-	pomodoroMinutes: 25,
-	nightCareEnabled: true,
-	nightCareMinutes: 20,
-	theaterEnabled: true,
-	size: 260,
-	posX: null,
-	posY: null,
-	clickToIde: true,
-	launchWithIde: false,
-	costEnabled: true,
+	peakHours: [],
 	pricing: [
 		{
 			currency: 'USD',
@@ -51,14 +26,7 @@ const mockSettings: PetSettings = {
 			cacheWrite: 0,
 		},
 	],
-	pricingCurrency: 'USD',
-	usdToCny: 6.6693,
-	peakMode: 'multiplier',
-	peakMultiplier: 2,
-	peakHours: [],
-	holidays: [],
-	workdays: [],
-};
+});
 
 const mockGetSettings = jest.fn();
 

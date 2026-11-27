@@ -4,6 +4,12 @@
  * @jest-environment node
  */
 
+import {
+  DEFAULT_PET_AI,
+  DEFAULT_PET_INSTANCE,
+  DEFAULT_PET_PHYSICS,
+} from '../petSettingsSchema';
+
 // info 可控预置数据（模拟存量旧版本持久化内容，仅本文件 jest.mock 工厂读取）
 const mockPreSeed: { value?: Record<string, unknown> } = {};
 
@@ -24,8 +30,8 @@ jest.mock('electron-store', () =>
   }),
 );
 
-/** 每用例重新加载模块，获得全新单例与内存存储 */
-const loadStore = async () => {
+/** 每用例重新加载模块，获得全新单例与内存存储（命名区别于同目录其他测试的 loadStore） */
+const loadPetsStore = async () => {
   let mod = {} as typeof import('../petSettingsStore');
   await jest.isolateModulesAsync(async () => {
     mod = (await import('../petSettingsStore')) as typeof import('../petSettingsStore');
@@ -42,7 +48,7 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
   test('无 pets[] 时注入首只默认实例并打迁移标记', async () => {
     // info 预置旧版本存量设置（仅 size:300，无 pets 字段）
     mockPreSeed.value = { settings: { size: 300 } };
-    const snap = (await loadStore()).buildSnapshot();
+    const snap = (await loadPetsStore()).buildSnapshot();
     expect(snap.pets).toHaveLength(1);
     expect(snap.pets[0]).toMatchObject({
       id: 'main',
@@ -55,16 +61,16 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
   });
 
   test('全新存储默认即含首只默认实例', async () => {
-    const snap = (await loadStore()).buildSnapshot();
+    const snap = (await loadPetsStore()).buildSnapshot();
     expect(snap.pets).toHaveLength(1);
     expect(snap.pets[0].display).toBe('both');
     expect(snap.pets[0].position).toMatchObject({ corner: 'top-right', marginX: 24, marginY: 100 });
   });
 
   test('physics 字段夹取：restitution 限 0-1、gravity 限 0-5000', async () => {
-    const store = await loadStore();
+    const store = await loadPetsStore();
     const updated = store.updateSettings({
-      physics: { restitution: 5, gravity: -10 },
+      physics: { ...DEFAULT_PET_PHYSICS, restitution: 5, gravity: -10 },
     });
     expect(updated.physics.restitution).toBe(1);
     expect(updated.physics.gravity).toBe(0);
@@ -74,8 +80,10 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
   });
 
   test('chatMemoryRounds 夹取 0-200；eventsRefreshSec.whisper 默认 300', async () => {
-    const store = await loadStore();
-    const updated = store.updateSettings({ ai: { chatMemoryRounds: 500 } });
+    const store = await loadPetsStore();
+    const updated = store.updateSettings({
+      ai: { ...DEFAULT_PET_AI, chatMemoryRounds: 500 },
+    });
     expect(updated.ai.chatMemoryRounds).toBe(200);
     // info 其余 AI 字段保持当前值
     expect(updated.ai.chatAnimationEnabled).toBe(true);
@@ -86,9 +94,11 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
   });
 
   test('pets 数组整体更新并持久化（逐实例归一）', async () => {
-    const store = await loadStore();
+    const store = await loadPetsStore();
     const updated = store.updateSettings({
-      pets: [{ id: 'b', name: '二号', packRoot: 'b', size: 999, display: 'desktop' }],
+      pets: [
+        { ...DEFAULT_PET_INSTANCE, id: 'b', name: '二号', packRoot: 'b', size: 999, display: 'desktop' },
+      ],
     });
     expect(updated.pets).toHaveLength(1);
     expect(updated.pets[0]).toMatchObject({
@@ -101,7 +111,7 @@ describe('petSettingsStore 多实例与物理/AI 配置', () => {
   });
 
   test('font/通知/城市默认值与夹取', async () => {
-    const store = await loadStore();
+    const store = await loadPetsStore();
     const settings = store.getSettings();
     expect(settings.font).toBe(13);
     expect(settings.notificationsEnabled).toBe(true);
