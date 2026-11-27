@@ -7,6 +7,29 @@ import fs from 'fs';
 import net from 'net';
 import electronmon from 'electronmon';
 import { yunaScopePlugin } from './scripts/yuna-scope/plugin';
+import {
+  resolvePreinstalledSkillsLayout,
+  syncPreinstalledSkillsIfStale,
+} from './src/main/utils/openclaw/utils/preinstalledSkillsFreshness';
+
+// info 开发启动前同步预装技能产物（纯 Node 环境执行，不涉及 Electron 的 isPackaged 判定）：
+// info 预装技能部署源是 build/preinstalled-skills（打包产物，不入库），不会随 src/skills
+// info 变更自动刷新，新增技能因此进不了部署目录、模型索引里也就看不到。
+// info 此处仅在源码检出目录、产物陈旧时重建一次；打包产物不含本地技能源，天然跳过。
+// info 同步失败不阻断开发启动：部署流程仍会按现有产物尽力部署。
+try {
+  const skillsLayout = resolvePreinstalledSkillsLayout(__dirname);
+  if (fs.existsSync(skillsLayout.srcSkillsRoot)) {
+    const syncResult = syncPreinstalledSkillsIfStale(skillsLayout);
+    if (syncResult.rebuilt) {
+      console.log(`[preinstalled-skills] ${syncResult.detail}`);
+    } else if (!syncResult.detail.startsWith('产物已是最新')) {
+      console.warn(`[preinstalled-skills] ${syncResult.detail}`);
+    }
+  }
+} catch (error) {
+  console.warn('[preinstalled-skills] 开发态产物同步失败:', error);
+}
 
 // info 开发链路 socket 错误兜底：
 // info electronmon 的 restart() 在 Windows 上以硬终止方式结束 Electron 进程，

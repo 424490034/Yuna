@@ -420,12 +420,18 @@ async function readPreinstalledManifest(): Promise<PreinstalledSkillSpec[]> {
   return readPreinstalledManifestFrom(manifestPath);
 }
 
+/**
+ * 解析预装技能部署源（唯一口径：打包产物目录）。
+ *
+ * 不再把 src/skills 作为兜底候选：该目录是构建输入（由打包脚本复制进产物），
+ * 混入运行时解析会产生两条真相路径——产物一旦陈旧，兜底分支既不会命中、也无法
+ * 暴露问题。开发态产物同步由 vite 启动钩子负责（见 vite.config.ts）。
+ */
 function resolvePreinstalledSkillsSourceRoot(): string | null {
   const candidates = [
     join(getResourcesDir(), 'preinstalled-skills'),
     join(app.getAppPath(), 'build', 'preinstalled-skills'),
     join(__dirname, '../../build/preinstalled-skills'),
-    join(app.getAppPath(), 'src', 'skills'),
   ];
 
   const root = candidates.find((dir) => existsSync(dir));
