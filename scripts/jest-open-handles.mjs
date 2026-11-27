@@ -54,6 +54,18 @@ const GROUPS = [
     jestArgs: ['--config', 'jest.perf.config.cjs'],
   },
   {
+    name: 'soak',
+    targets: [
+      'src/main/utils/aiRuntime/ide/lsp/lspSessionDaemon.soak.test.ts',
+      'src/main/utils/aiRuntime/ide/lsp/__tests__/lspSessionReuse.soak.test.ts',
+      'src/main/utils/aiRuntime/ide/dap/__tests__/dapSessionManager.soak.test.ts',
+      'src/main/utils/aiRuntime/ide/chat/__tests__/asyncJobManagerCore.soak.test.ts',
+      'src/renderer/packages/ide/src/features/yuna/utils/__tests__/markdownBlockCache.soak.test.ts',
+      'src/renderer/packages/ide/src/features/yuna/utils/__tests__/themeChangeBus.soak.test.ts',
+    ],
+    jestArgs: [],
+  },
+  {
     name: 'lsp-dap',
     targets: [
       'src/main/utils/aiRuntime/ide/lsp',

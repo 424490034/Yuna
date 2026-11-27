@@ -56,6 +56,48 @@ export interface SessionPackForeignSession {
   firstMessage?: string;
 }
 
+/** 转录记录种类 */
+export type ArchiveTranscriptKind = 'user' | 'assistant' | 'thinking' | 'call' | 'result';
+
+/** 转录单类展示级别 */
+export type ArchiveTranscriptDetail = 'omit' | 'brief' | 'normal' | 'full';
+
+/** 转录展示级别请求 */
+export type ArchiveTranscriptDetailRequest =
+  | ArchiveTranscriptDetail
+  | 'auto'
+  | Partial<Record<ArchiveTranscriptKind, ArchiveTranscriptDetail | 'auto'>>;
+
+/** 预算化转录视图 */
+export interface ArchiveTranscriptView {
+  /** 会话线程 id */
+  threadId: string;
+  /** 会话文件路径 */
+  file: string;
+  /** 会话标题 */
+  title: string;
+  /** 视图轮次数 */
+  turns: number;
+  /** 渲染记录数 */
+  records: number;
+  /** 中段省略记录数 */
+  omitted: number;
+  /** 实际展示级别 */
+  detail: Record<ArchiveTranscriptKind, ArchiveTranscriptDetail>;
+  /** 渲染文本 */
+  text: string;
+  /** 是否未覆盖整个文件 */
+  truncated: boolean;
+  /** 实际读取字节数 */
+  bytesRead: number;
+  /** 文件总字节数 */
+  totalBytes: number;
+  /** 估算 token 数 */
+  estimatedTokens: number;
+  /** 损坏行数 */
+  corruptLines: number;
+}
+
 /** 会话包 RPC 请求体 */
 export interface SessionPackRpcBody {
   /** 动作 */
@@ -64,7 +106,10 @@ export interface SessionPackRpcBody {
     | 'import'
     | 'foreign-list'
     | 'foreign-import'
-    | 'archive-search';
+    | 'archive-search'
+    | 'archive-transcript';
+  /** 会话 id（转录查看；缺省取 threadId） */
+  id?: string;
   /** 线程 id */
   threadId?: string;
   /** 工作区键 */
@@ -91,6 +136,12 @@ export interface SessionPackRpcBody {
   limit?: number;
   /** 归档检索每会话消息命中数上限 */
   perSessionMessages?: number;
+  /** 转录展示级别 */
+  detail?: ArchiveTranscriptDetailRequest;
+  /** 转录字符预算 */
+  budget?: number;
+  /** 转录轮次选择 */
+  turns?: number | readonly [number, number];
 }
 
 /** 会话包 RPC 响应体 */
@@ -131,4 +182,6 @@ export interface SessionPackRpcResult {
   text?: string;
   /** 归档索引是否已追平磁盘 */
   caughtUp?: boolean;
+  /** 预算化转录视图 */
+  transcript?: ArchiveTranscriptView;
 }

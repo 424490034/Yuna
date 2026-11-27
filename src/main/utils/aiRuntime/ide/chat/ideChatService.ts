@@ -1349,6 +1349,8 @@ import {
 } from './viewImageCore';
 import { sniffImageHeader } from './imageFormatCore';
 import { decodeHeifStillToJpeg } from './heifDecodeService';
+import { probeImageDecode } from './imageDecodeProbeService';
+import { renderTextOnlyImageRead } from './imageDescriptionSidecarRuntime';
 import {
   THREAD_TITLE_SYSTEM_PROMPT,
   THREAD_TITLE_MAX_CHARS,
@@ -8145,7 +8147,11 @@ export async function buildIdeToolSet(
   subagentsCatalog?: string,
   /** 上游 provider 钉住记录（TaskCreate 派发时继承；缺省不钉住） */
   parentProviderPin?: SubagentProviderPin,
+  /** 图片读取桥接选项（目标模型无视觉时改走内容寻址描述） */
+  imageBridgeOptions?: { imageTextOnly?: boolean },
 ): Promise<ToolSet> {
+  // info 目标模型是否无图片输入能力：决定图片读取内联还是描述降级
+  const imageTextOnly = imageBridgeOptions?.imageTextOnly === true;
   // info 工具会话状态基作用域：主轮=线程；子代理=线程+代理 id（advisor 执行期外层作用域覆盖）
   const toolScopeBaseKey = resolveToolConversationScopeKey({
     threadId,
@@ -8478,6 +8484,22 @@ export async function buildIdeToolSet(
             if (!decoded.ok) {
               return `error: ${decoded.message}`;
             }
+            const heifProbe = await probeImageDecode({
+              bytes: decoded.jpeg,
+            });
+            if (!heifProbe.ok) {
+              return `error: 图片解码失败（${heifProbe.kind}: ${heifProbe.reason}）；文件可能损坏或截断，请重新导出后重试`;
+            }
+            if (imageTextOnly) {
+              return renderTextOnlyImageRead({
+                filePath: abs,
+                bytes: buf,
+                mimeType: sniffed.mimeType,
+                width: heifProbe.width,
+                height: heifProbe.height,
+                displayPath: normalized,
+              });
+            }
             const pre = await preprocessImageForSend(decoded.jpeg);
             if (!pre.ok) {
               return `error: 图片解码后整形失败（${pre.kind}: ${pre.detail}），请转换为 PNG/JPEG 后重试`;
@@ -8485,6 +8507,24 @@ export async function buildIdeToolSet(
             return buildImageToolResultContent(normalized, pre.buffer.toString('base64'), {
               sourceMediaType: sniffed.mimeType,
               displayMediaType: pre.mimeType,
+            });
+          }
+          // info 纯文本模型：先探针识别损坏/截断，再走内容寻址描述；描述失败降级不抛错
+          if (imageTextOnly) {
+            const probe = await probeImageDecode({
+              bytes: buf,
+              declaredMimeType: sniffed.mimeType,
+            });
+            if (!probe.ok) {
+              return `error: 图片解码失败（${probe.kind}: ${probe.reason}）；文件可能损坏或截断，请重新导出后重试`;
+            }
+            return renderTextOnlyImageRead({
+              filePath: abs,
+              bytes: buf,
+              mimeType: probe.mimeType,
+              width: probe.width,
+              height: probe.height,
+              displayPath: normalized,
             });
           }
           // info 超限大图降级压缩（压缩后总能拿到视觉信息）：5MB 上限内直读；
@@ -8499,6 +8539,14 @@ export async function buildIdeToolSet(
               sourceMediaType: sniffed.mimeType,
               displayMediaType: pre.mimeType,
             });
+          }
+          // info 解码探针：损坏/截断图片明确报错，不静默当成功
+          const probe = await probeImageDecode({
+            bytes: buf,
+            declaredMimeType: sniffed.mimeType,
+          });
+          if (!probe.ok) {
+            return `error: 图片解码失败（${probe.kind}: ${probe.reason}）；文件可能损坏或截断，请重新导出后重试`;
           }
           return buildImageToolResultContent(normalized, buf.toString('base64'), {
             sourceMediaType: sniffed.mimeType,
@@ -16899,6 +16947,8 @@ export async function buildIdeToolSet(
       // info URL 写审批回调：设备写门按 policyKey（xd://<device>）走既有审批卡链
       // info （与 run_command 命令通道 URL 文件系统共用同一 fail-closed 工厂）
       requestUrlApproval: createUrlWriteApprovalFn(interaction),
+      // info 目标模型无视觉：read 与 view_image 的图片改走内容寻址描述
+      imageTextOnly,
     };
     // info magic 编辑模式：显式开启且解析到辅助模型时把 edit 工具切换为逐文件段落输入
     const editSettings = readAgentSettingsSnapshot();
@@ -21934,6 +21984,8 @@ export async function runIdeChatTurn(
       options.channelTools,
       prep.subagentsCatalog,
       parentProviderPin,
+      // info 目标模型无图片输入能力时，图片读取降级为内容寻址描述
+      { imageTextOnly: resolution.config.capabilities?.supportsVision !== true },
     );
     toolSetStage?.end({ tools: Object.keys(tools as Record<string, unknown>).length });
     // info 终端域工具注册：门控与终端提示词同源（只读模式已在决策层排除）
