@@ -69,7 +69,7 @@ function buildProps(root: string, file: string): LogicFuncProps<unknown, unknown
     source: SourceEnum.Request,
     store: {
       set: () => {},
-      get: <T>(key: string) => undefined as T,
+      get: <T>(_key: string) => undefined as T,
       delete: () => {},
       has: () => false,
     } as unknown as StoreApi,
