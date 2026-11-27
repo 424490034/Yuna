@@ -12,6 +12,9 @@ import {
   resetActiveSkillsForTests,
   setActiveSkills,
   getActiveSkills,
+  buildSkillSourceTable,
+  collectSkillAncestorRoots,
+  readClaudeMarketplaceSkillSources,
   type SkillSourceDir,
 } from '../skills';
 import {
@@ -378,5 +381,119 @@ describe('进程级技能快照', () => {
     expect(getActiveSkills()).toBe(skills);
     resetActiveSkillsForTests();
     expect(getActiveSkills()).toEqual([]);
+  });
+});
+
+describe('技能来源表（祖先 walk-up / 多生态 / marketplace）', () => {
+  let repoRoot: string;
+  let workspace: string;
+  let home: string;
+
+  beforeEach(async () => {
+    repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'prompt-source-repo-'));
+    workspace = path.join(repoRoot, 'packages', 'app');
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'prompt-source-home-'));
+    await fs.mkdir(workspace, { recursive: true });
+    // info git 根作为祖先上溯止点
+    await fs.mkdir(path.join(repoRoot, '.git'), { recursive: true });
+  });
+
+  afterEach(async () => {
+    await fs.rm(repoRoot, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it('祖先目录由近及远并在 git 根停止', async () => {
+    const roots = await collectSkillAncestorRoots(workspace, home);
+    expect(roots[0]).toBe(path.resolve(workspace));
+    expect(roots).toContain(path.resolve(repoRoot));
+    expect(roots[roots.length - 1]).toBe(path.resolve(repoRoot));
+  });
+
+  it('来源表覆盖 .agents/.codex/.github 与自定义目录', async () => {
+    const custom = path.join(home, 'custom-skills');
+    const table = await buildSkillSourceTable({
+      root: workspace,
+      home,
+      customDirectories: [custom],
+      managedSkillsDir: path.join(workspace, '.yuna', 'managed-skills'),
+    });
+    const providers = new Set(table.sources.map((source) => source.provider));
+    expect(providers.has('workspace')).toBe(true);
+    expect(providers.has('claude')).toBe(true);
+    expect(providers.has('agents')).toBe(true);
+    expect(providers.has('codex')).toBe(true);
+    expect(providers.has('github')).toBe(true);
+    expect(table.customDirectories).toEqual([custom]);
+  });
+
+  it('祖先 .yuna 技能与当前级技能同时发现', async () => {
+    await writeSkill(path.join(repoRoot, '.yuna', 'skills'), ['ancestor'], { name: 'ancestor', description: '祖先技能' }, '祖先正文');
+    await writeSkill(path.join(workspace, '.yuna', 'skills'), ['local'], { name: 'local', description: '本级技能' }, '本级正文');
+    const table = await buildSkillSourceTable({ root: workspace, home });
+    const out = await loadSkills({ sources: table.sources, customDirectories: table.customDirectories });
+    expect(out.skills.map((skill) => skill.name).sort()).toEqual(['ancestor', 'local']);
+  });
+
+  it('Claude marketplace 注册表展开插件技能目录并保留包裹根', async () => {
+    const pluginRoot = path.join(home, 'plugins', 'demo');
+    await writeSkill(path.join(pluginRoot, 'skills'), ['alpha'], { name: 'alpha', description: '插件技能' }, '插件正文');
+    await fs.mkdir(path.join(pluginRoot, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(
+      path.join(pluginRoot, '.claude-plugin', 'plugin.json'),
+      JSON.stringify({ skills: ['extra'] }),
+      'utf8',
+    );
+    await writeSkill(pluginRoot, ['extra'], { name: 'extra', description: '额外技能' }, '额外正文');
+    await fs.mkdir(path.join(home, '.claude', 'plugins'), { recursive: true });
+    await fs.writeFile(
+      path.join(home, '.claude', 'plugins', 'installed_plugins.json'),
+      JSON.stringify({
+        plugins: { 'demo@market': [{ installPath: pluginRoot, scope: 'user' }] },
+      }),
+      'utf8',
+    );
+    const sources = await readClaudeMarketplaceSkillSources(workspace, home);
+    const dirs = sources.map((source) => path.basename(source.dir));
+    expect(dirs).toEqual(expect.arrayContaining(['skills', 'extra']));
+    expect(sources.every((source) => source.provider === 'claude-plugins')).toBe(true);
+    expect(sources.every((source) => source.containRoot?.toLowerCase() === pluginRoot.toLowerCase())).toBe(true);
+    const out = await loadSkills({ sources, userSourceOptIns: { claude: true } });
+    expect(out.skills.map((skill) => skill.name).sort()).toEqual(['alpha', 'extra']);
+  });
+});
+
+
+describe('skillshare 锁文件来源', () => {
+  let root: string;
+  let home: string;
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'prompt-skillshare-root-'));
+    home = await fs.mkdtemp(path.join(os.tmpdir(), 'prompt-skillshare-home-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it('锁定包从存储根展开为技能来源并可由 loadSkills 发现', async () => {
+    const storeDir = path.join(home, '.yuna', 'skillshare', '@acme', 'demo', '1.2.3');
+    await writeSkill(storeDir, [], { name: 'locked', description: '锁定技能' }, '锁定正文');
+    await fs.mkdir(path.join(home, '.yuna'), { recursive: true });
+    await fs.writeFile(
+      path.join(home, '.yuna', 'skills.lock.json'),
+      JSON.stringify({
+        version: 1,
+        skills: { '@acme/demo': { version: '1.2.3', integrity: 'sha512-x', resolved: '/demo' } },
+      }),
+      'utf8',
+    );
+    const table = await buildSkillSourceTable({ root, home });
+    const skillshareSource = table.sources.find((source) => source.provider === 'skillshare');
+    expect(skillshareSource?.dir).toBe(await fs.realpath(storeDir));
+    const out = await loadSkills({ sources: table.sources, customDirectories: table.customDirectories });
+    expect(out.skills.find((skill) => skill.name === 'locked')?.source).toBe('skillshare:user');
   });
 });

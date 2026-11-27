@@ -8,6 +8,12 @@
  * 消费方：promptAssembler / prepareRuntime / AiRuntimeCore / subagentTurnSetup。
  */
 import type { OpenClawSkill } from '../core/types';
+import {
+  buildHintKey,
+  isValidHint,
+  normalizeHintDescription,
+  previewSkillHint,
+} from '../ide/chat/skillRoutingHintCore';
 
 /** 桥接层技能输入形状（OpenClawSkill 的宽化别名，便于测试构造） */
 export type BridgeSkill = Pick<OpenClawSkill, 'slug' | 'name' | 'description' | 'systemPromptFragment' | 'enabled' | 'source' | 'checksum'> & {
@@ -15,27 +21,49 @@ export type BridgeSkill = Pick<OpenClawSkill, 'slug' | 'name' | 'description' | 
   inlineBody?: boolean;
 };
 
-/** 索引行描述截断上限（防超长描述撑爆索引段） */
-const INDEX_DESCRIPTION_MAX_CHARS = 200;
-
 /** inline_body 技能正文注入上限（与 ide 装配层单技能上限同量级） */
 const INLINE_BODY_MAX_CHARS = 80_000;
 
 /**
- * 渲染技能索引行（一行一条：名称 + 截断描述）。
+ * 解析索引行描述：命中路由提示用压缩结果（≤160），未命中用确定性 preview（≤100）；
+ * 已不再按 200 字符硬截断。
  * @param skill 技能条目
+ * @param hints 路由提示缓存（key 由 buildHintKey 生成）
  */
-function renderIndexLine(skill: BridgeSkill): string {
-  return `- ${skill.name}: ${skill.description.slice(0, INDEX_DESCRIPTION_MAX_CHARS)}`;
+function resolveIndexDescription(
+  skill: BridgeSkill,
+  hints?: ReadonlyMap<string, string>,
+): string {
+  const hint = hints?.get(buildHintKey(skill.name || skill.slug, skill.description ?? ''));
+  if (hint !== undefined) {
+    const normalized = normalizeHintDescription(hint);
+    if (isValidHint(normalized)) {
+      return normalized;
+    }
+  }
+  return previewSkillHint(skill.description ?? '');
+}
+
+/**
+ * 渲染技能索引行（一行一条：名称 + 路由提示描述）。
+ * @param skill 技能条目
+ * @param hints 路由提示缓存（可选）
+ */
+function renderIndexLine(skill: BridgeSkill, hints?: ReadonlyMap<string, string>): string {
+  return `- ${skill.name}: ${resolveIndexDescription(skill, hints)}`;
 }
 
 /**
  * 将已启用技能渲染为系统提示词片段。
  * 空集 / 全部禁用 / 全部无正文时返回空串（零注入）。
  * @param skills 技能全量（内嵌 enabled 判定）
+ * @param hints 路由提示缓存（key → 压缩结果；缺省全部走 preview）
  * @returns 片段文本；空串表示无可注入技能
  */
-export function buildSkillsIndexFragment(skills: readonly BridgeSkill[]): string {
+export function buildSkillsIndexFragment(
+  skills: readonly BridgeSkill[],
+  hints?: ReadonlyMap<string, string>,
+): string {
   const enabled = skills.filter((s) => s.enabled);
   if (enabled.length === 0) {
     return '';
@@ -49,7 +77,7 @@ export function buildSkillsIndexFragment(skills: readonly BridgeSkill[]): string
   // info 其余技能索引化：一行一条，正文经 skill:// 按需读取
   const indexLines = enabled
     .filter((s) => s.inlineBody !== true && s.systemPromptFragment.length > 0)
-    .map(renderIndexLine);
+    .map((s) => renderIndexLine(s, hints));
   const sections: string[] = [];
   if (indexLines.length > 0) {
     sections.push(
