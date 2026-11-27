@@ -13,7 +13,7 @@
 
 - [x] T4 窗口策略改造：win.ts 覆盖工作区 + 多实例命中矩形并集穿透（petMouseGuard 扩展+节流）；新增 pet:state-report 500ms 状态快照上报通道（主进程+渲染层）
 - [x] T5 物理引擎（对齐参考七模块）：physics/{constants,throw,release,spring,squash,collide,contact} 纯函数 + 每实例 rAF 驱动器——半隐式欧拉 dt≤0.05s、AABB 边界 resolveContact（墙地共用 restitution/ceilingBounce/groundFriction）、过阻尼弹簧跟手（K=200/C=30，dragSpring 可切刚性）、甩抛公式（200ms 轨迹/150ms 端点均速×0.5+峰值×0.5+末段增益≤60%/软上限 3600×throwPower/<500px/s 温柔放下）、挤压（落地速度 300-1500 映射深度/220ms 曲线/easeOutBack 过冲 1.12/prefers-reduced-motion）、AABB 互撞动量守恒 e=0.995 质量∝size²、子步防穿透（8px/64）；jest 数值单测（渲染层 TDD）
-- [ ] T6 交互接线：拖拽选中实例→弹簧跟手→松开甩抛；双击弹弓；触屏 pointer 同链路；vx 朝向翻转；多实例互撞注册槽位；悬停快捷键 T/D/S
+- [x] T6 交互接线：拖拽选中实例→弹簧跟手→松开甩抛；双击弹弓；触屏 pointer 同链路；vx 朝向翻转；多实例互撞注册槽位；悬停快捷键 T/D/S
 
 ## Wave 3 · 多开渲染（依赖 T2/T4/T5）
 
