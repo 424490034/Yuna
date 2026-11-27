@@ -1,4 +1,20 @@
 import type { PriceCurrency, PriceMarkupMode } from '../../../shared/ide/petPricing';
+import type {
+  PetAiConfig,
+  PetEventsRefreshConfig,
+  PetInstanceConfig,
+  PetPhysicsConfig,
+} from './petSettingsSchema';
+
+export type {
+  PetAiConfig,
+  PetDisplayCorner,
+  PetDisplayMode,
+  PetEventsRefreshConfig,
+  PetInstanceConfig,
+  PetModelRef,
+  PetPhysicsConfig,
+} from './petSettingsSchema';
 
 export type { PriceCurrency };
 
@@ -186,7 +202,30 @@ export interface PetSettings {
   holidays: string[];
   /** 调休补班日表（北京日期；周末补班日按工作日计峰谷；合并内置表） */
   workdays: string[];
+  /** 宠物实例配置列表（多实例；存量单实例数据迁移时注入首只默认实例） */
+  pets: PetInstanceConfig[];
+  /** 物理引擎参数 */
+  physics: PetPhysicsConfig;
+  /** AI 双模型与对话配置 */
+  ai: PetAiConfig;
+  /** 事件刷新间隔（秒） */
+  eventsRefreshSec: PetEventsRefreshConfig;
+  /** 环境城市（天气/环境播报；空=自动定位） */
+  environmentCity: string;
+  /** 界面字体大小（px） */
+  font: number;
+  /** 系统通知开关 */
+  notificationsEnabled: boolean;
+  /** 窗口聚焦时仍发系统通知 */
+  notifyWhenFocused: boolean;
 }
 
 /** 桌宠设置快照负载（设置变更经 pet-desktop:event 频道推送） */
-export type PetSettingsSnapshot = { settings: PetSettings };
+export type PetSettingsSnapshot = {
+  /** 全量设置（含多实例与物理/AI 配置） */
+  settings: PetSettings;
+  /** 宠物实例配置列表（注入默认实例后回传） */
+  pets: PetInstanceConfig[];
+  /** 已执行的一次性迁移标记 */
+  migrations: Record<string, boolean>;
+};
