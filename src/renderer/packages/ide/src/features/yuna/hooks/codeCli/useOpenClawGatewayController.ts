@@ -11,8 +11,8 @@ import type { GatewayStatus } from '../../apis/gateway';
 import { useI18n } from '../../i18n';
 import { useAntdStatic } from '../../components/settings/codeCli/useAntdStatic';
 
-// info 状态轮询间隔（5s）
-const STATUS_POLL_MS = 5000;
+// info 状态轮询间隔（无状态推送事件源，保留降频轮询；启停动作仍会立即刷新）
+const STATUS_POLL_MS = 15000;
 
 /** OpenClaw gateway 控制器（必须在 AntdApp 包裹内使用） */
 export function useOpenClawGatewayController() {

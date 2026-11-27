@@ -58,3 +58,41 @@ describe('useThreadCacheMetrics', () => {
 		await waitFor(() => expect(result.current).toBeNull());
 	});
 });
+
+describe('useThreadCacheMetrics 事件驱动刷新', () => {
+  /** 捕获的用量版本变更回调 */
+  let trigger: (() => void) | undefined;
+  /** 取消订阅桩 */
+  const unsubscribe = jest.fn();
+
+  beforeEach(() => {
+    postMock.mockReset();
+    trigger = undefined;
+    unsubscribe.mockReset();
+    window.yunaShell = {
+      subscribeUsageStatsChanged: jest.fn((callback: () => void) => {
+        trigger = callback;
+        return unsubscribe;
+      }),
+    } as unknown as typeof window.yunaShell;
+  });
+
+  afterEach(() => {
+    window.yunaShell = undefined;
+  });
+
+  it('用量版本事件到达后合帧刷新指标，卸载取消订阅', async () => {
+    postMock.mockResolvedValue({
+      data: { ok: true, metrics: { turns: 1 } },
+    } as never);
+
+    const { unmount } = renderHook(() => useThreadCacheMetrics('thread-1'));
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+
+    trigger?.();
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2), { timeout: 2000 });
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

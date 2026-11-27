@@ -24,6 +24,7 @@ import {
 	wsRelToRepoRel,
 } from './gitCore';
 import { runGit, readableError, abortGitRun, type GitRunResult } from './gitRunCore';
+import { readGitProbeCache, writeGitProbeCache } from './gitProbeCache';
 import { handleExtendedGitAction, isExtendedGitAction } from './gitOpsRegistry';
 import { detectOperationState } from './gitOpsState';
 import { tailGitLog, clearGitLog } from './gitLogBuffer';
@@ -140,8 +141,6 @@ async function retryGitWrite(
 
 /** 单文件 diff 文本上限（超出截断） */
 const MAX_DIFF_CHARS = 200_000;
-/** 仓库探测缓存 TTL（ms）：避免每次面板刷新都起 rev-parse 子进程 */
-const PROBE_CACHE_TTL_MS = 5000;
 
 /** 单文件 diff 预览（与渲染端 DiffPreview 契约一致） */
 interface GitDiffPreview {
@@ -156,22 +155,15 @@ type GitProbeResult =
   | { ok: true; topLevel: string; gitDir: string }
   | { ok: false; message: string; detail?: string };
 
-/** 仓库探测缓存（含失败结果，避免 git 未安装时每次面板刷新都重试 spawn） */
-const gitProbeCache = new Map<
-  string,
-  { expiresAt: number; result: GitProbeResult }
->();
-
 /**
  * 探测仓库根（非 git 仓库/未安装 git 返回失败与归类文案）
  * 失败时区分 missing/not_repo/unknown，供渲染层展示「未安装 Git」等专属引导
  */
 async function probeGitContext(root: string): Promise<GitProbeResult> {
-  const key = path.resolve(root).toLowerCase();
   const now = Date.now();
-  const cached = gitProbeCache.get(key);
-  if (cached && cached.expiresAt > now) {
-    return cached.result;
+  const cached = readGitProbeCache<GitProbeResult>(root, now);
+  if (cached) {
+    return cached;
   }
   // info 一次 rev-parse 同时取仓库顶层与 git 目录：后者用于零 spawn 探测进行中操作状态
   const probe = await runGit(root, ['rev-parse', '--show-toplevel', '--absolute-git-dir']);
@@ -196,7 +188,7 @@ async function probeGitContext(root: string): Promise<GitProbeResult> {
       detail: errorText.message.slice(0, 300),
     };
   }
-  gitProbeCache.set(key, { expiresAt: now + PROBE_CACHE_TTL_MS, result });
+  writeGitProbeCache(root, result, now);
   return result;
 }
 

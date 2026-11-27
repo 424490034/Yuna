@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { axiosInstance } from '../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../consts/request';
 import {
 	normalizePriceCurrency,
 	type PriceCurrency,
 } from '../../../../../../../shared/ide/petPricing';
+import { useEventDrivenRefresh } from './useEventDrivenRefresh';
 
 /** 会话费用聚合 summary（与主进程 ThreadUsageSummary 一致） */
 export type ThreadCostSummary = {
@@ -34,8 +35,8 @@ export type ThreadCostResp = {
 	error?: string;
 };
 
-/** 轮询间隔（毫秒） */
-const COST_POLL_MS = 8000;
+/** 兜底轮询间隔（毫秒）：用量版本事件到达即时刷新，轮询仅兜底丢事件 */
+const COST_FALLBACK_MS = 30_000;
 
 /** 会话费用四桶金额（全局币种） */
 export type ThreadCostBuckets = {
@@ -78,8 +79,14 @@ const readYunaWinId = (): string => {
 	}
 };
 
+/** 订阅主进程用量统计版本变更（事件到达后由合帧器刷新费用） */
+const subscribeUsageStatsChanged = (onChange: () => void): (() => void) => {
+	const unsubscribe = window.yunaShell?.subscribeUsageStatsChanged?.(() => onChange());
+	return () => unsubscribe?.();
+};
+
 /**
- * 当前会话费用（直连 nodeServer /ide/chat/rpc 轮询；不经 shell 委托链）
+ * 当前会话费用（直连 nodeServer /ide/chat/rpc；用量版本事件驱动 + 30s 兜底轮询）
  * @param threadId 当前会话 id（空=无会话不查询）
  */
 export const useThreadCost = (threadId: string): ThreadCostState => {
@@ -95,8 +102,6 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 	const [tokens, setTokens] = useState<ThreadCostState['tokens']>(null);
 	/** 缓存节省 */
 	const [saved, setSaved] = useState<number | null>(null);
-	/** 会话切换标记（切换即立即刷新） */
-	const lastThreadRef = useRef('');
 
 	/** 拉取一次费用 */
 	const fetchCost = useCallback(async () => {
@@ -150,24 +155,14 @@ export const useThreadCost = (threadId: string): ThreadCostState => {
 		}
 	}, [threadId]);
 
-	/** 轮询 + 会话切换即刷 + 用量版本变更即刷 */
-	useEffect(() => {
-		if (lastThreadRef.current !== threadId) {
-			lastThreadRef.current = threadId;
-		}
-		void fetchCost();
-		const timer = setInterval(() => {
-			void fetchCost();
-		}, COST_POLL_MS);
-		// info 轮次写入后主进程递增用量版本：立即刷新，避免「本轮」最长等 8s
-		const unsubscribe = window.yunaShell?.subscribeUsageStatsChanged?.(() => {
-			void fetchCost();
-		});
-		return () => {
-			clearInterval(timer);
-			unsubscribe?.();
-		};
-	}, [fetchCost, threadId]);
+	/** 用量版本变更即时刷新 + 30s 兜底轮询 */
+	useEventDrivenRefresh({
+		enabled: true,
+		fallbackMs: COST_FALLBACK_MS,
+		sourceKey: threadId,
+		refresh: fetchCost,
+		subscribe: subscribeUsageStatsChanged,
+	});
 
 	return { sessionCost, turnCost, currency, buckets, tokens, saved };
 };
