@@ -136,12 +136,6 @@ export const RESTING_VX = 20;
 /** 判静止垂直速度阈值（px/s） */
 export const RESTING_VY = 30;
 
-/** easeOutBack 过冲系数（由 SQUASH_OVERSHOOT=1.12 反解） */
-export const SQUASH_BACK_C1 = 1.895;
-
-/** easeOutBack 曲线峰值（供过冲归一化使用） */
-export const SQUASH_EASE_MAX = 1 + (4 * SQUASH_BACK_C1 ** 3) / (27 * (SQUASH_BACK_C1 + 1) ** 2);
-
 /** 默认物理引擎参数（与主进程 PetPhysicsConfig 默认值一致） */
 export const DEFAULT_PET_PHYSICS: PetPhysicsConfigInput = {
   gravity: GRAVITY,
