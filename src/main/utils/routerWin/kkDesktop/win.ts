@@ -78,24 +78,39 @@ type PetInitialLayout = {
   pet: { x: number; y: number };
 };
 
-/** 计算初始布局：窗口覆盖宠物所在显示器工作区，宠物按设置位置换算窗口内坐标 */
+/** 计算初始布局：窗口覆盖宠物所在显示器工作区，宠物按首只实例贴角配置换算窗口内坐标 */
 function buildInitialLayout(petEdge: number): PetInitialLayout {
-  const { size, posX, posY } = getPetSettingsStore().getSettings();
-  /** 宠物屏幕坐标 */
-  let petX: number;
-  let petY: number;
-  /** 宠物所在显示器工作区 */
-  let workArea: WorkAreaRect;
-  if (posX !== null && posY !== null) {
-    // info 记忆位置可能位于副屏；按该点所在显示器工作区夹取，显示器缺失时由最近显示器兜底
-    workArea = workAreaForPoint({ x: posX, y: posY });
-    petX = Math.min(Math.max(posX, workArea.x), workArea.x + workArea.width - petEdge);
-    petY = Math.min(Math.max(posY, workArea.y), workArea.y + workArea.height - petEdge);
-  } else {
-    workArea = screen.getPrimaryDisplay().workArea;
-    petX = workArea.x + workArea.width - size - 24;
-    petY = workArea.y + workArea.height - size - 8;
-  }
+  // info posX/posY 为遗留字段（T1 契约保留不读取），初始位置以 pets[0] 贴角配置为准
+  const { pets, size } = getPetSettingsStore().getSettings();
+  /** 首只实例配置（多实例渲染归后续任务，此处仅消费第一只的贴角位置与尺寸） */
+  const pet = pets[0];
+  /** 宠物展示尺寸（实例未配置时回全局 size，二者归一化后均有效） */
+  const petSize = pet ? pet.size : size;
+  /** 贴角与边距（实例缺失或字段非法时回默认 top-right/24/100） */
+  const corner = pet?.position.corner ?? 'top-right';
+  const marginX = Number.isFinite(pet?.position.marginX) ? pet.position.marginX : 24;
+  const marginY = Number.isFinite(pet?.position.marginY) ? pet.position.marginY : 100;
+  // info 桌面窗仅主屏形态（多显示器归属归后续任务），工作区取主屏
+  const workArea = screen.getPrimaryDisplay().workArea;
+  /** 贴角换算宠物左上角屏幕坐标（右/下贴角反向扣除宠物尺寸与边距，并夹取工作区内） */
+  const petX = Math.min(
+    Math.max(
+      corner === 'top-left' || corner === 'bottom-left'
+        ? workArea.x + marginX
+        : workArea.x + workArea.width - petSize - marginX,
+      workArea.x,
+    ),
+    workArea.x + workArea.width - petSize,
+  );
+  const petY = Math.min(
+    Math.max(
+      corner === 'top-left' || corner === 'top-right'
+        ? workArea.y + marginY
+        : workArea.y + workArea.height - petSize - marginY,
+      workArea.y,
+    ),
+    workArea.y + workArea.height - petSize,
+  );
   return {
     window: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
     pet: { x: petX - workArea.x, y: petY - workArea.y },
