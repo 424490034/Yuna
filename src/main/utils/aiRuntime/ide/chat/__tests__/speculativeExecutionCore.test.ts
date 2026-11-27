@@ -421,3 +421,60 @@ describe('speculativeExecutionCore', () => {
     });
   });
 });
+
+describe('claimed / aborted 守卫', () => {
+  it('同一候选并发认领只允许一个提交', async () => {
+    const { policy } = createCountingPolicy('cached');
+    const coordinator = new SpeculativeOperationCoordinator({
+      host: createPassthroughHost(),
+    });
+    await coordinator.admit({
+      candidateId: 'c1',
+      toolName: 't',
+      args: {},
+      assessment: { eligible: true, effect: { kind: 'pure' } },
+      policy,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [first, second] = await Promise.all([
+      coordinator.claim('c1', 't', {}),
+      coordinator.claim('c1', 't', {}),
+    ]);
+    expect([first?.result, second?.result].filter((item) => item !== undefined)).toEqual([
+      'cached',
+    ]);
+  });
+
+  it('等待结算期间被中止的候选不再提交', async () => {
+    const gate = createDeferred();
+    const policy: SpeculativeToolPolicy = {
+      assess: () => ({ eligible: true, effect: { kind: 'pure' } }),
+      execute: async () => {
+        await gate.promise;
+        return { result: 'late' };
+      },
+    };
+    const commits: string[] = [];
+    const coordinator = new SpeculativeOperationCoordinator({
+      host: createPassthroughHost({
+        commit: () => {
+          commits.push('committed');
+          return true;
+        },
+      }),
+    });
+    await coordinator.admit({
+      candidateId: 'c1',
+      toolName: 't',
+      args: {},
+      assessment: { eligible: true, effect: { kind: 'pure' } },
+      policy,
+    });
+    await Promise.resolve();
+    const claim = coordinator.claim('c1', 't', {});
+    coordinator.discard('c1', 'aborted');
+    gate.resolve();
+    expect(await claim).toBeUndefined();
+    expect(commits).toEqual([]);
+  });
+});

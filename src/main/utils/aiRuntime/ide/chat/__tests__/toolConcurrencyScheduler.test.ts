@@ -27,7 +27,7 @@ describe('classifyIdeToolConcurrency', () => {
     expect(classifyIdeToolConcurrency('grep')).toBe('shared');
     expect(classifyIdeToolConcurrency('web__search')).toBe('shared');
     expect(classifyIdeToolConcurrency('job_status')).toBe('shared');
-    expect(classifyIdeToolConcurrency('wait')).toBe('shared');
+    expect(classifyIdeToolConcurrency('TaskCreate')).toBe('shared');
     expect(classifyIdeToolConcurrency('begin_outcome')).toBe('shared');
   });
 
@@ -282,5 +282,142 @@ describe('createIdeConcurrencyScheduler tool_search 动态回填支撑', () => {
     const { wrapTool } = createIdeConcurrencyScheduler();
     const passthrough = { description: 'bare' };
     expect(wrapTool('meta', passthrough)).toBe(passthrough);
+  });
+});
+
+describe('wait / wait_agent 互斥（同批只允许一个等待者）', () => {
+  /** 取包装后工具执行器 */
+  const executorOf = (
+    wrapped: Record<string, unknown>,
+    name: string,
+  ): ((input: unknown, options: unknown) => Promise<unknown>) => {
+    const entry = wrapped[name] as { execute: (i: unknown, o: unknown) => Promise<unknown> };
+    return entry.execute;
+  };
+
+  it('wait 与 wait_agent 均判定为 exclusive', () => {
+    expect(classifyIdeToolConcurrency('wait')).toBe('exclusive');
+    expect(classifyIdeToolConcurrency('wait_agent')).toBe('exclusive');
+  });
+
+  it('同批 [TaskCreate, wait] 时 wait 等到 TaskCreate 结算后才启动', async () => {
+    const events: string[] = [];
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      TaskCreate: makeTool(async () => {
+        events.push('create-start');
+        await flushMicrotasks();
+        events.push('create-done');
+        return 'task-1';
+      }),
+      wait: makeTool(async () => {
+        events.push('wait-start');
+        return 'waited';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    await Promise.all([
+      executorOf(wrapped, 'TaskCreate')({}, {}),
+      executorOf(wrapped, 'wait')({}, {}),
+    ]);
+    expect(events).toEqual(['create-start', 'create-done', 'wait-start']);
+  });
+
+  it('同批 [wait, TaskCreate] 时后续 TaskCreate 被等待屏障阻塞', async () => {
+    const events: string[] = [];
+    let releaseWait: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      wait: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('wait-start');
+            releaseWait = () => resolve('waited');
+          }),
+      ),
+      TaskCreate: makeTool(async () => {
+        events.push('create-start');
+        return 'task-1';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const waitPromise = executorOf(wrapped, 'wait')({}, {});
+    const createPromise = executorOf(wrapped, 'TaskCreate')({}, {});
+    await flushMicrotasks();
+    expect(events).toEqual(['wait-start']);
+    releaseWait();
+    await Promise.all([waitPromise, createPromise]);
+    expect(events).toEqual(['wait-start', 'create-start']);
+  });
+
+  it('双 wait 同批串行执行', async () => {
+    const events: string[] = [];
+    let releaseFirst: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      wait: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('wait-1-start');
+            releaseFirst = () => resolve('w1');
+          }),
+      ),
+      wait_agent: makeTool(async () => {
+        events.push('wait-2-start');
+        return 'w2';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const first = executorOf(wrapped, 'wait')({}, {});
+    const second = executorOf(wrapped, 'wait_agent')({}, {});
+    await flushMicrotasks();
+    expect(events).toEqual(['wait-1-start']);
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(events).toEqual(['wait-1-start', 'wait-2-start']);
+  });
+
+  it('wait 独占期间 shared 读工具不启动', async () => {
+    const events: string[] = [];
+    let releaseWait: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      wait: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('wait-start');
+            releaseWait = () => resolve('waited');
+          }),
+      ),
+      read_file: makeTool(async () => {
+        events.push('read-start');
+        return 'read-ok';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const waitPromise = executorOf(wrapped, 'wait')({}, {});
+    const readPromise = executorOf(wrapped, 'read_file')({}, {});
+    await flushMicrotasks();
+    expect(events).toEqual(['wait-start']);
+    releaseWait();
+    await Promise.all([waitPromise, readPromise]);
+    expect(events).toEqual(['wait-start', 'read-start']);
+  });
+
+  it('wait_agent 独占期间后续写工具同样排队', async () => {
+    const events: string[] = [];
+    let releaseAgentWait: () => void = () => {};
+    const wrapped = wrapToolsWithConcurrencySchedule({
+      wait_agent: makeTool(
+        () =>
+          new Promise((resolve) => {
+            events.push('agent-wait-start');
+            releaseAgentWait = () => resolve('agent-waited');
+          }),
+      ),
+      edit_file: makeTool(async () => {
+        events.push('edit-start');
+        return 'edit-ok';
+      }),
+    } as never) as unknown as Record<string, unknown>;
+    const agentWait = executorOf(wrapped, 'wait_agent')({}, {});
+    const edit = executorOf(wrapped, 'edit_file')({}, {});
+    await flushMicrotasks();
+    expect(events).toEqual(['agent-wait-start']);
+    releaseAgentWait();
+    await Promise.all([agentWait, edit]);
+    expect(events).toEqual(['agent-wait-start', 'edit-start']);
   });
 });

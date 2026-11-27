@@ -153,8 +153,10 @@ interface SpeculativeCandidate {
   policy: SpeculativeToolPolicy;
   controller: AbortController;
   state: 'queued' | 'running' | 'completed' | 'failed';
+  // info 认领守卫：同一候选只允许一次认领提交，重复认领直接放弃
+  claimed: boolean;
   outcome?: SpeculativePhysicalOutcome;
-  // info 失败原因（认领回退时透出遥测）
+  // info 失败原因（执行失败时透传遥测）
   failureReason?: string;
   settled: Promise<void>;
   resolveSettled: () => void;
@@ -247,6 +249,7 @@ export class SpeculativeOperationCoordinator {
       policy: input.policy,
       controller: new AbortController(),
       state: 'queued',
+      claimed: false,
       settled,
       resolveSettled,
     };
@@ -270,9 +273,11 @@ export class SpeculativeOperationCoordinator {
     args: Record<string, unknown>,
   ): Promise<SpeculativePhysicalOutcome | undefined> {
     const candidate = this.candidates.get(candidateId);
-    if (!candidate) {
+    if (!candidate || candidate.claimed) {
       return undefined;
     }
+    // info 先占位认领：并发认领同一候选时只有首个能继续等待与提交
+    candidate.claimed = true;
     const expectedFingerprint = createExecutionFingerprint(
       toolName,
       args,
@@ -288,6 +293,13 @@ export class SpeculativeOperationCoordinator {
       return undefined;
     }
     await candidate.settled;
+    // info 等待期间候选可能被会话关闭/中止回收：已摘除或信号中止时不得再提交结果
+    if (
+      candidate.controller.signal.aborted ||
+      this.candidates.get(candidateId) !== candidate
+    ) {
+      return undefined;
+    }
     if (candidate.state !== 'completed' || !candidate.outcome) {
       this.discard(candidateId, candidate.failureReason ?? 'execution_failed');
       return undefined;
@@ -297,12 +309,26 @@ export class SpeculativeOperationCoordinator {
       this.discard(candidateId, 'validation_failed');
       return undefined;
     }
+    // info 校验阶段可能被中止：校验后再次确认候选仍有效
+    if (
+      candidate.controller.signal.aborted ||
+      this.candidates.get(candidateId) !== candidate
+    ) {
+      return undefined;
+    }
     let committed = candidate.outcome;
     if (candidate.policy.commit) {
       const replaced = await candidate.policy.commit(candidate.context, candidate.outcome);
       if (replaced) {
         committed = replaced;
       }
+    }
+    // info 提交回调前再确认：避免已中止的候选仍写入宿主状态
+    if (
+      candidate.controller.signal.aborted ||
+      this.candidates.get(candidateId) !== candidate
+    ) {
+      return undefined;
     }
     if (this.host.commit && !(await this.host.commit(candidate.context, evidence))) {
       this.discard(candidateId, 'commit_rejected');

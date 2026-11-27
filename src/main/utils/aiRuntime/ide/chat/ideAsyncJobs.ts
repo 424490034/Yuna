@@ -8,6 +8,7 @@ import {
   type IdeAsyncJob,
   type IdeAsyncJobDeliveryInfo,
   type IdeAsyncJobJournalHooks,
+  type IdeJobStatusChange,
 } from './asyncJobManagerCore';
 import { DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS } from './asyncAutoBackground';
 // info 暂停门与排队语义：暂停期 steer 保持排队，恢复后按入队序号 FIFO 投递
@@ -99,6 +100,8 @@ export interface IdeAsyncJobsWiring {
   ) => void;
   /** 任务结算通知（渲染层 live 状态刷新事件；可选） */
   onJobSettled?: (info: IdeAsyncJobDeliveryInfo) => void;
+  /** 状态迁移通知（仅状态跨越触发；宿主负责按窗口合帧推送；可选） */
+  onJobsChanged?: (changes: readonly IdeJobStatusChange[]) => void;
   /** 外部宿主线程判定（ACP/渠道等无客户端 prompt 时不得自动开轮；可选） */
   shouldDeferAutonomousTurn?: (threadId: string) => boolean;
   /** 线程是否有在途客户端 prompt（宿主注入；缺省视为无） */
@@ -244,7 +247,7 @@ export function flushDeferredAsyncResultsToQueue(threadId: string): number {
 
 /** 测试重置：清空装配、管理器、队列与暂存状态 */
 export function resetIdeAsyncJobsForTest(): void {
-  manager?.dispose();
+  void manager?.dispose();
   manager = null;
   wiring = null;
   followUpQueue.clear();
@@ -336,6 +339,9 @@ export function getIdeAsyncJobManager(): IdeAsyncJobManagerCore | null {
       ...(wiring.journalHeartbeatMs ? { heartbeatMs: wiring.journalHeartbeatMs } : {}),
       onSettle: (info) => {
         wiring?.onJobSettled?.(info);
+      },
+      onJobsChanged: (changes) => {
+        wiring?.onJobsChanged?.(changes);
       },
       onDeliver: async (info, text) => {
         // info 结果入轮内产出队列（带回执）：流式进行中折入当前轮、空闲时兜底唤起后续轮；
@@ -946,6 +952,8 @@ export function resetAsyncDeliveryForThread(threadId: string, reason: string): n
   }
   // info 取消运行中任务（重写即作废旧对话的工作）+ 丢弃管理器待投递并永久抑制后续投递
   const cancelled = manager?.cancelAllForThread(threadId, reason) ?? 0;
+  // info owner 级 settle 屏障：不阻塞同步重置；3 秒未结算则由 completion 继续等待真实收尾
+  void manager?.cancelAndReapOwnerJobs(threadId, Date.now() + 3_000).catch(() => undefined);
   manager?.dropDeliveriesForThread(threadId);
   return cancelled;
 }

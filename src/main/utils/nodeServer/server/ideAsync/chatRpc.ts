@@ -435,6 +435,16 @@ import {
   deriveTranscriptView,
   mergeHydratedThreadMessages,
 } from '../../../aiRuntime/ide/session/sessionContextCore';
+// info provider 内容拒绝落盘：真实拒绝写会话 custom 条目，普通失败不写
+import { appendProviderRefusalMark } from '../../../aiRuntime/ide/session/providerRefusalHost';
+// info 拒绝分类：成功流中以 stopType/stopReason 判定真实内容拒绝
+import { classifyProviderFailure } from '../../../aiRuntime/ide/session/providerRefusalCore';
+// info 任务状态迁移合帧：500ms 窗口内同窗口只推一次 jobs_changed
+import { JobChangeCoalescer } from '../../../aiRuntime/ide/chat/jobChangeCoalescerCore';
+// info 空停结构化日志：携带线程/请求/模型/阶段耗时
+import { formatEmptyStopLog } from '../../../aiRuntime/ide/chat/lapsCore';
+// info 长任务回退原因：agent-loop 触发，统一 model_change fallback 字段
+import { buildModelFallbackCause } from '../../../aiRuntime/ide/chat/runtimeFailureCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
 import {
   persistCompactionEntryCore,
@@ -5335,6 +5345,94 @@ function persistAsyncNotifyConsumedMessage(
   });
 }
 
+/**
+ * provider 内容拒绝落盘：仅在分类为真实拒绝时写会话 custom 条目。
+ * @param input 线程、模型身份与停止/错误上下文
+ */
+function persistProviderRefusalIfNeeded(input: {
+  threadId: string;
+  message?: string;
+  provider?: string;
+  model?: string;
+  stopType?: string;
+  stopReason?: string;
+}): void {
+  const refusal = classifyProviderFailure({
+    ...(input.message ? { message: input.message } : {}),
+    ...(input.stopType ? { stopType: input.stopType } : {}),
+    ...(input.stopReason ? { stopReason: input.stopReason } : {}),
+  });
+  if (!refusal.isRefusal) {
+    return;
+  }
+  const ctx = sessionStoreContext(input.threadId);
+  if (!ctx) {
+    return;
+  }
+  void appendProviderRefusalMark({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId: input.threadId,
+    provider: input.provider ?? '',
+    model: input.model ?? '',
+    ...(input.stopType ? { stopType: input.stopType } : {}),
+    ...(input.stopReason ? { stopReason: input.stopReason } : {}),
+    ...(input.message ? { message: input.message } : {}),
+  }).catch((err: unknown) => {
+    aiLogger.warn(
+      `[ide-chat] provider 拒绝落盘失败: thread=${input.threadId} err=${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+}
+
+/** 模型回退落盘输入 */
+interface ModelFallbackLogInput {
+  /** 离开的模型 */
+  from: string;
+  /** 切换到的模型 */
+  to: string;
+  /** 触发原因 */
+  trigger: string;
+  /** 失败原因 */
+  reason?: string;
+  /** 请求标识 */
+  requestId?: string;
+}
+
+/**
+ * 模型回退写会话 custom 条目：重启后仍可读出 from/trigger/reason。
+ * @param threadId 线程 id
+ * @param input 回退上下文
+ */
+function persistModelFallbackEntry(
+  threadId: string,
+  input: ModelFallbackLogInput,
+): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, () =>
+    appendCustomEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      data: {
+        type: 'model_change',
+        version: 1,
+        from: input.from,
+        to: input.to,
+        fallback: {
+          from: input.from,
+          trigger: input.trigger,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+      },
+    }),
+  );
+}
+
 /** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
 export function persistDeferredAsyncResultAside(
   threadId: string,
@@ -5431,6 +5529,24 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
   }
 }
 
+/** 后台任务状态迁移合帧器（按窗口 500ms 合并，落帧推 jobs_changed） */
+const asyncJobsChangeCoalescer = new JobChangeCoalescer({
+  schedule: (run, delayMs) => {
+    const timer = setTimeout(run, delayMs);
+    (timer as { unref?: () => void }).unref?.();
+    return { clear: () => clearTimeout(timer) };
+  },
+  flush: (winId, threadId) => {
+    pushIdeChatEvent(winId, {
+      type: 'async_job_update',
+      threadId,
+      kind: 'jobs_changed',
+    });
+  },
+});
+// info 进程退出前清理未落帧定时器，避免残留窗口句柄
+app.once('before-quit', () => asyncJobsChangeCoalescer.dispose());
+
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
@@ -5465,6 +5581,15 @@ initIdeAsyncJobs({
     });
     // info 任务结算后尝试出队：延迟一拍让结果投递先进后续轮队列（后续轮须先于用户队列派发）
     scheduleQueueDrain(info.threadId);
+  },
+  onJobsChanged: (changes) => {
+    // info 仅状态迁移触发；同一窗口内多次迁移由合帧器合并为一次 jobs_changed
+    for (const change of changes) {
+      const winId = readThreadWin(change.threadId);
+      if (winId) {
+        asyncJobsChangeCoalescer.push(winId, change.threadId);
+      }
+    }
   },
 });
 // info 启动恢复：中断回执走同一投递通道（线程存在时最终以系统事件消息送达）
@@ -6501,6 +6626,18 @@ async function scheduleGenericContinuationTurn(
       toModelId: longTaskDecision.modelId,
       attempt: progressState.attemptedModelIds.length,
       reason: longTaskDecision.reason,
+      // info 长任务切换属于 agent 循环主动停轮，不是请求失败
+      fallback: buildModelFallbackCause({
+        from: currentModelId || '<default>',
+        trigger: 'agent-loop',
+        reason: longTaskDecision.reason,
+      }),
+    });
+    persistModelFallbackEntry(threadId, {
+      from: currentModelId || '<default>',
+      to: longTaskDecision.modelId,
+      trigger: 'agent-loop',
+      reason: longTaskDecision.reason,
     });
     pendingContinuationByThread.set(threadId, {
       reason,
@@ -6920,6 +7057,8 @@ function dispatchTurn(
     ...(threadRecord?.planPreviousModelId
       ? { planPreviousModelId: threadRecord.planPreviousModelId }
       : {}),
+    // info 模型回退落盘：写入会话 custom 条目，重启后仍可读出 trigger/reason
+    onModelFallback: (info) => persistModelFallbackEntry(threadId, info),
     // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）
     onPlanModelChange: (info) => {
       const snapshotForModel = readSnapshot();
@@ -7167,11 +7306,45 @@ function dispatchTurn(
       // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
       const abortPolicy = queueAbortPolicyByThread.get(threadId);
       queueAbortPolicyByThread.delete(threadId);
+      // info 失败轮内容拒绝同样落盘：避免只有成功流才留下拒绝标记
+      if (outcome === 'failed') {
+        const failedModelId =
+          signal?.modelId ??
+          readSnapshot().threads.find((t) => t.id === threadId)?.modelId;
+        persistProviderRefusalIfNeeded({
+          threadId,
+          ...(flattenedText ? { message: flattenedText } : {}),
+          ...(signal?.provider ? { provider: signal.provider } : {}),
+          ...(failedModelId ? { model: failedModelId } : {}),
+        });
+      }
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
         // info 空停轮不落库：末尾空 assistant 轮（无工具且无正文）先丢弃，避免污染历史与计量
         if (signal && isEmptyStopTurn(signal)) {
+          aiLogger.info(
+            formatEmptyStopLog({
+              threadId,
+              requestId: signal.requestId ?? threadId,
+              ...(signal.modelId ? { modelId: signal.modelId } : {}),
+              ...(signal.provider ? { provider: signal.provider } : {}),
+              ...(signal.finishReason ? { stopReason: signal.finishReason } : {}),
+              ...(signal.rawFinishReason ? { stopType: signal.rawFinishReason } : {}),
+              ...(signal.laps ? { deliveryLaps: signal.laps } : {}),
+            }),
+          );
           dropTrailingEmptyAssistantTurn(threadId);
+        }
+        // info provider 内容拒绝落盘：仅真实拒绝写 custom 条目，限流/鉴权/余额/未知不写
+        if (signal) {
+          persistProviderRefusalIfNeeded({
+            threadId,
+            // info 成功流按显式 stop 类型判定，不扫描正文，避免正常内容被误标拒绝
+            ...(signal.provider ? { provider: signal.provider } : {}),
+            ...(signal.modelId ? { model: signal.modelId } : {}),
+            ...(signal.rawFinishReason ? { stopType: signal.rawFinishReason } : {}),
+            ...(signal.finishReason ? { stopReason: signal.finishReason } : {}),
+          });
         }
         // info 无头轮次显式抑制 goal / 通用自动续跑（渠道轮次由调用方自行推进）
         if (headlessPolicy?.suppressAutoContinuation !== true) {
