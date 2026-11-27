@@ -249,12 +249,19 @@ function resolveConfigThreshold(
       ? computeCompactTokenLimit(contextWindowTokens, maxOutputTokens)
       : Number.POSITIVE_INFINITY;
   if (entry.fixedTokens !== undefined) {
+    const fixedTokens = Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(entry.fixedTokens));
+    // info 固定阈值不低于上下文窗口时压缩永不触发：回退统一公式（promptBudget 口径）并标记 fallback
+    if (contextWindowTokens > 0 && fixedTokens >= contextWindowTokens) {
+      return {
+        ...base,
+        source: 'fallback',
+        thresholdTokens: computeCompactTokenLimit(contextWindowTokens, maxOutputTokens),
+      };
+    }
+    // info 低于窗口时保持精确配置值（仅钳最小下限），不做模型安全上限的无条件压缩
     return {
       ...base,
-      thresholdTokens: Math.min(
-        Math.max(MIN_MODEL_COMPACT_THRESHOLD_TOKENS, Math.floor(entry.fixedTokens)),
-        safeLimit,
-      ),
+      thresholdTokens: fixedTokens,
     };
   }
   // info threshold 为基础窗口语义：同窗口档位表口径折算（短窗档低比例随之生效）；

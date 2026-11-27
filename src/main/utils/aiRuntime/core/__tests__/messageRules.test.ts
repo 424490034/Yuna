@@ -338,11 +338,21 @@ describe('messageRules - fixMessages', () => {
 });
 
 describe('messageRules - DEFAULT_MESSAGE_RULES', () => {
-  // info 默认规则集包含 noConsecutiveSameRole 和 lastMessageMustBeUser
-  it('should contain noConsecutiveSameRole and lastMessageMustBeUser', () => {
+  // info 默认规则集包含同角色合并、首条 user、末条 user 三条最低要求
+  it('should contain firstMessageMustBeUser and lastMessageMustBeUser', () => {
     const names = DEFAULT_MESSAGE_RULES.map((r) => r.name);
     expect(names).toContain('noConsecutiveSameRole');
+    expect(names).toContain('firstMessageMustBeUser');
     expect(names).toContain('lastMessageMustBeUser');
-    expect(DEFAULT_MESSAGE_RULES).toHaveLength(2);
+    expect(DEFAULT_MESSAGE_RULES).toHaveLength(3);
+  });
+
+  // info 默认规则必须修掉 assistant 首条（裁剪/压缩后常见），避免 provider 400
+  it('默认规则修复 assistant 首条为 user 边界', () => {
+    const fixed = fixMessages([
+      { role: 'assistant', content: 'a1' } as ModelMessage,
+      { role: 'user', content: 'u1' } as ModelMessage,
+    ]);
+    expect(fixed.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   });
 });

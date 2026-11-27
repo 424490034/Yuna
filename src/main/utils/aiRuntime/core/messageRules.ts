@@ -197,10 +197,11 @@ export const lastMessageMustBeUser: MessageRule = {
   },
 };
 
-// info 默认规则集：合并连续同角色 + 确保最后是 user
-// info 这两条是 provider 交互的最低要求，安全且无副作用
+// info 默认规则集：合并连续同角色 + 确保首条非 system 为 user + 确保最后是 user
+// info provider 对首条消息角色有硬要求（assistant/tool 首条会 400），三条均为最低要求
 export const DEFAULT_MESSAGE_RULES: MessageRule[] = [
   noConsecutiveSameRole,
+  firstMessageMustBeUser,
   lastMessageMustBeUser,
 ];
 

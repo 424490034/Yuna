@@ -32,6 +32,8 @@ export interface GoalModeRuntimeLike {
   createGoal(input: { objective: string; tokenBudget?: number }): Promise<GoalModeState>;
   resumeGoal(): Promise<GoalModeState>;
   pauseGoal(): Promise<GoalModeState | undefined>;
+  /** 调整 token 预算（undefined = 取消预算） */
+  onBudgetMutated(newBudget: number | undefined): Promise<GoalModeState | undefined>;
   peekState(): GoalModeState | undefined;
 }
 
@@ -51,7 +53,7 @@ export function setGoalCommandDeps(deps: GoalCommandDeps): void {
  * @param text 用户消息原文
  */
 export function parseGoalCommand(text: string):
-  | { sub: 'start' | 'list' | 'show' | 'resume' | 'stop' | 'usage'; arg: string }
+  | { sub: 'start' | 'list' | 'show' | 'resume' | 'stop' | 'budget' | 'usage'; arg: string }
   | null {
   const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) {
@@ -65,7 +67,14 @@ export function parseGoalCommand(text: string):
   const spaceIndex = rest.indexOf(' ');
   const sub = spaceIndex < 0 ? rest : rest.slice(0, spaceIndex);
   const arg = spaceIndex < 0 ? '' : rest.slice(spaceIndex + 1).trim();
-  if (sub === 'start' || sub === 'list' || sub === 'show' || sub === 'resume' || sub === 'stop') {
+  if (
+    sub === 'start' ||
+    sub === 'list' ||
+    sub === 'show' ||
+    sub === 'resume' ||
+    sub === 'stop' ||
+    sub === 'budget'
+  ) {
     return { sub, arg };
   }
   return { sub: 'usage', arg: rest };
@@ -82,6 +91,7 @@ function usageText(): GoalCommandResult {
       '- `/goal show <goalId>` 查看目标详情',
       '- `/goal resume <goalId>` 恢复暂停的目标',
       '- `/goal stop <goalId>` 暂停当前目标',
+      '- `/goal budget <token|off>` 调整或取消当前目标预算',
     ].join('\n'),
   };
 }
@@ -114,6 +124,8 @@ export async function execGoalCommand(
       return resumeCommand(threadId, arg);
     case 'stop':
       return stopCommand(threadId);
+    case 'budget':
+      return budgetCommand(threadId, arg);
     default:
       return usageText();
   }
@@ -258,4 +270,42 @@ async function stopCommand(threadId: string): Promise<GoalCommandResult> {
     return { ok: true, text: '当前会话无进行中的目标' };
   }
   return { ok: true, text: `目标已暂停：${paused.goal.id}（/goal resume 恢复）` };
+}
+
+/**
+ * budget：调整当前 goal 的 token 预算（off 取消预算）
+ * @param threadId 发布线程
+ * @param arg 预算值或 off
+ */
+async function budgetCommand(threadId: string, arg: string): Promise<GoalCommandResult> {
+  const runtime = commandDeps?.runtimeFor(threadId);
+  if (!runtime) {
+    return { ok: false, text: '目标运行时未就绪' };
+  }
+  const text = arg.trim().toLowerCase();
+  if (!text) {
+    return { ok: false, text: '请提供预算：/goal budget <token|off>' };
+  }
+  let budget: number | undefined;
+  if (text !== 'off') {
+    const parsed = Number(text);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return { ok: false, text: '预算必须是正整数或 off' };
+    }
+    budget = parsed;
+  }
+  try {
+    const state = await runtime.onBudgetMutated(budget);
+    if (!state?.goal) {
+      return { ok: false, text: '当前会话没有目标' };
+    }
+    const budgetText =
+      state.goal.tokenBudget === undefined ? '已取消预算' : `预算：${state.goal.tokenBudget} tokens`;
+    return {
+      ok: true,
+      text: `目标预算已更新：${state.goal.id}\n${budgetText}\n状态：${state.goal.status}`,
+    };
+  } catch (err) {
+    return { ok: false, text: `预算更新失败：${err instanceof Error ? err.message : String(err)}` };
+  }
 }

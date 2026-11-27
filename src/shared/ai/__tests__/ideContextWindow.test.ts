@@ -1,9 +1,12 @@
 import {
   countCjkChars,
+  computeReserveTokens,
   DEFAULT_IDE_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_RESERVE_TOKENS,
   estimateIdeaTextTokens,
   MAX_IDE_CONTEXT_WINDOW_TOKENS,
   heuristicContextWindowTokens,
+  resolveBudgetReserve,
 } from '../ideContextWindow';
 
 describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', () => {
@@ -101,5 +104,30 @@ describe('heuristicContextWindowTokens 模型家族上下文窗口启发式', ()
     // 混合：CJK 计 1/字，其余 chars/4
     expect(estimateIdeaTextTokens('你好ab')).toBe(2 + 1);
     expect(estimateIdeaTextTokens('')).toBe(0);
+  });
+});
+
+describe('resolveBudgetReserve 预留 provenance', () => {
+  it('比例胜出时 source=ratio', () => {
+    const result = resolveBudgetReserve(200_000);
+    expect(result.reserveTokens).toBe(30_000);
+    expect(result.source).toBe('ratio');
+  });
+
+  it('配置值胜出时 source=configured', () => {
+    const result = resolveBudgetReserve(200_000, 40_000);
+    expect(result.reserveTokens).toBe(40_000);
+    expect(result.source).toBe('configured');
+  });
+
+  it('小窗口回退比例预留并标记 ratio', () => {
+    const result = resolveBudgetReserve(4_000);
+    expect(result.source).toBe('ratio');
+    expect(result.reserveTokens).toBeLessThanOrEqual(4_000);
+  });
+
+  it('computeReserveTokens 与 provenance 数值一致', () => {
+    expect(computeReserveTokens(60_000)).toBe(DEFAULT_RESERVE_TOKENS);
+    expect(computeReserveTokens(60_000)).toBe(resolveBudgetReserve(60_000).reserveTokens);
   });
 });

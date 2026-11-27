@@ -4137,11 +4137,15 @@ export async function compactHistoryForModelSend(
   /** 手动压缩无操作原因（/compact 精确回显） */
   skipReason?: CompactionNoOpReason;
 }> {
-  // info token 上限 = 设置域命中覆盖值；缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
-  const tokenLimit =
-    typeof thresholdTokensOverride === 'number' && thresholdTokensOverride > 0
-      ? Math.floor(thresholdTokensOverride)
-      : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
+  // info token 上限 = 设置域命中覆盖值；覆盖值不低于上下文窗口时视为无效（压缩永不触发），回落窗口公式；
+  // info 缺省沿用有效上下文窗口公式（窗口 − 摘要输出预留 − 预留 buffer；约 85% 窗口触发）
+  const overrideValid =
+    typeof thresholdTokensOverride === 'number' &&
+    thresholdTokensOverride > 0 &&
+    !(contextWindowTokens > 0 && thresholdTokensOverride >= contextWindowTokens);
+  const tokenLimit = overrideValid
+    ? Math.floor(thresholdTokensOverride)
+    : computeCompactTokenLimit(contextWindowTokens, maxOutputTokens);
   // info 空历史直接回传无操作原因（手动命令据此回显，不空跑摘要模型）
   if (history.length === 0) {
     return { items: history, level: 'none', skipReason: 'no-messages' };
@@ -4189,10 +4193,19 @@ export async function compactHistoryForModelSend(
       : resolveIdeCompactionMethodOrder(
           readAgentSettingsSnapshot().compactionMethodOrder,
         );
-  // info 手动 /compact 跳过 handoff/shake：二者不是手动摘要方法，不能把交接文档或机械裁剪当成压缩
+  // info 手动 /compact 跳过 handoff/shake：二者不是手动摘要方法，不能把交接文档或机械裁剪当成压缩；
+  // info 手动链末尾隐式补 soft 兜底（配置序无手动方法时仍可执行本地摘要）
   const manualMethodOrder = manualCommand
-    ? methodOrder.filter(isManualIdeCompactionMethod)
+    ? [...new Set([...methodOrder.filter(isManualIdeCompactionMethod), 'soft' as const])]
     : methodOrder;
+  // info 配置显式空序（禁用压缩）：自动路径直接跳过，不空跑摘要模型
+  if (!manualCommand && methodOrder.length === 0) {
+    return {
+      items: history,
+      level: 'none',
+      skipReason: 'method-order-disabled',
+    };
+  }
   if (manualCommand && manualMethodOrder.length === 0) {
     return {
       items: history,
@@ -13992,9 +14005,10 @@ export async function buildIdeToolSet(
                 // （设备派发 + local:// scratch）；本地文件写全拒并引导
                 ensureDeviceOnlyWriteTransport(subToolSet, { workspaceRoot, threadId });
               }
-              // info 定义 tools 白名单（非空时）：与现有工具面取交集（白名单只能收窄不能放大；
-              // info 未知名静默忽略）。explore profile 先收敛再交集，只读约束不被白名单绕过。
-              if (matchedDef && matchedDef.tools.length > 0) {
+              // info 定义 tools 允许清单（已声明即生效，含显式空数组=无工具）：与现有工具面取交集
+              // info （白名单只能收窄不能放大；未知名静默忽略）。explore profile 先收敛再交集，
+              // info 只读约束不被白名单绕过。缺省（undefined）= 继承默认工具面。
+              if (matchedDef && matchedDef.tools !== undefined) {
                 const whitelist = new Set(matchedDef.tools);
                 for (const key of Object.keys(subToolSet)) {
                   // info 派生任务族由 spawns 独立控制，不受 tools 白名单收窄

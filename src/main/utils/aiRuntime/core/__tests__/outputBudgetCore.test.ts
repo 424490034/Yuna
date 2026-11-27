@@ -5,6 +5,7 @@
 import {
   MIN_FITTED_OUTPUT_TOKENS,
   OUTPUT_FIT_HEADWAY_TOKENS,
+  countContextOverrun,
   countPromptTokens,
   fitOutputTokensToContextWindow,
   type OutputBudgetModel,
@@ -108,5 +109,25 @@ describe('fitOutputTokensToContextWindow', () => {
     expect(
       fitOutputTokensToContextWindow({ maxTokens: 1000, contextWindow: 0 }, { messages: [] }, 1000, counter),
     ).toBe(1000);
+  });
+});
+
+describe('countContextOverrun', () => {
+  it('明确超窗时返回计数（窗口 − 头寸 − 最小输出为预算）', () => {
+    const counter = makeCounter();
+    const prompt: OutputBudgetPrompt = { messages: new Array(892).fill(0) };
+    expect(countContextOverrun(10_000, prompt, counter)).toBe(8_920);
+  });
+
+  it('未超窗或窗口未知返回 undefined', () => {
+    const counter = makeCounter();
+    expect(countContextOverrun(10_000, { messages: new Array(100).fill(0) }, counter)).toBeUndefined();
+    expect(countContextOverrun(0, { messages: new Array(100).fill(0) }, counter)).toBeUndefined();
+  });
+
+  it('计数在越过预算处停止（不遍历剩余消息）', () => {
+    const counter = makeCounter();
+    const prompt: OutputBudgetPrompt = { messages: new Array(10_000).fill(0) };
+    expect(countContextOverrun(10_000, prompt, counter)).toBe(8_920);
   });
 });

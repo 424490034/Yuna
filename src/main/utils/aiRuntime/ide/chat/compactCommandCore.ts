@@ -19,6 +19,7 @@ export type CompactionNoOpReason =
   | 'rewrite-failed'
   | 'mode-unavailable'
   | 'no-manual-method'
+  | 'method-order-disabled'
   | 'method-failed'
   | 'compaction-in-progress'
   | 'running';
@@ -345,6 +346,8 @@ export function resolveCompactionNoOpMessage(reason: CompactionNoOpReason): stri
       return '当前模型不支持所选压缩模式';
     case 'no-manual-method':
       return '当前配置没有可手动执行的压缩方法';
+    case 'method-order-disabled':
+      return '压缩方法顺序为空，已禁用自动压缩';
     case 'method-failed':
       return '所选压缩模式执行失败，未改写历史';
     case 'compaction-in-progress':

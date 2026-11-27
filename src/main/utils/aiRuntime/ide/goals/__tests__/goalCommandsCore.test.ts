@@ -54,6 +54,13 @@ function makeRuntimeMock(opts?: {
         state = undefined;
         return prev ?? makeState('goal-paused', 'paused');
       },
+      onBudgetMutated: async (newBudget: number | undefined) => {
+        calls.push(`budget:${newBudget ?? 'off'}`);
+        if (state) {
+          state.goal.tokenBudget = newBudget;
+        }
+        return state;
+      },
       peekState: () => state,
     },
   };
@@ -94,6 +101,7 @@ describe('parseGoalCommand', () => {
       arg: '读文件并报告',
     });
     expect(parseGoalCommand('/goal show goal-1')).toEqual({ sub: 'show', arg: 'goal-1' });
+    expect(parseGoalCommand('/goal budget 5000')).toEqual({ sub: 'budget', arg: '5000' });
   });
 });
 
@@ -125,6 +133,19 @@ describe('execGoalCommand', () => {
     const result = await execGoalCommand('t1', 'start', 'x');
     expect(result.ok).toBe(false);
     expect(result.text).toContain('已有目标');
+  });
+
+  it('budget：调整预算走 onBudgetMutated，off 取消预算', async () => {
+    const { runtime, calls } = makeRuntimeMock();
+    const { deps } = makeDeps(runtime);
+    setGoalCommandDeps(deps);
+    await execGoalCommand('t1', 'start', 'x');
+    const raised = await execGoalCommand('t1', 'budget', '5000');
+    expect(raised.ok).toBe(true);
+    expect(calls).toContain('budget:5000');
+    const cleared = await execGoalCommand('t1', 'budget', 'off');
+    expect(cleared.ok).toBe(true);
+    expect(calls).toContain('budget:off');
   });
 
   it('stop：pauseGoal 调用 + 回复', async () => {
