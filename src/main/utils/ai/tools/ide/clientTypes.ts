@@ -2,6 +2,11 @@
 
 import type { SpawnOptions } from 'node:child_process';
 
+import {
+  ENGINE_PROCESS_MARKER_KEY,
+  ENGINE_RUNTIME_KEY,
+  applyEngineProcessEnv,
+} from '../../../aiRuntime/securityCore/processEnvContract';
 import type { IdeToolRpcErrorCode, IdeToolName } from './protocol';
 
 /** IDE worker 子进程最小行为面（便于 jest 注入 mock，屏蔽 ChildProcess 完整类型） */
@@ -97,6 +102,10 @@ export const IDE_TOOL_WORKER_ENV_KEYS = [
   'YUNA_LSP_OVERRIDES',
   /** 用户数据目录（relay 扩展自更新等持久化路径） */
   'YUNA_USER_DATA_DIR',
+  /** 引擎进程身份标记（显式写入，用于子进程识别） */
+  ENGINE_PROCESS_MARKER_KEY,
+  /** 引擎运行时选择（显式写入，用于 bun shim 读取） */
+  ENGINE_RUNTIME_KEY,
 ] as const;
 
 /** 构造 worker 子进程最小 env（仅 OS 基础变量 + 内核 LSP overrides，存在才透传） */
@@ -116,5 +125,7 @@ export function buildWorkerEnv(
   if (userDataDir) {
     env.YUNA_USER_DATA_DIR = userDataDir;
   }
+  // info 写入业务中立的引擎进程标记，worker 与后续子进程可据此识别同族
+  applyEngineProcessEnv(env);
   return env;
 }

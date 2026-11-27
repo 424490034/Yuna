@@ -105,4 +105,13 @@ describe('evalSettingsResolveCore', () => {
 
     expect(settings.allowedRoots).toEqual([resolvePath(baseDir, 'src')]);
   });
+
+  it('以两点开头的子目录名不视为越界', () => {
+    // 当前工作目录
+    const baseDir = process.cwd();
+    // 解析后的允许根目录（..hidden 是基准目录的子项）
+    const settings = resolveEvalSettings({ baseDir, overrides: { allowedRoots: ['..hidden'] } });
+
+    expect(settings.allowedRoots).toEqual([resolvePath(baseDir, '..hidden')]);
+  });
 });

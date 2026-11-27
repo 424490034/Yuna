@@ -9576,6 +9576,8 @@ export async function buildIdeToolSet(
           baseEnv: process.env,
           overrides: agentEnv,
           platform: process.platform,
+          engineMarker: true,
+          ...(threadId ? { sessionId: threadId } : {}),
         });
         // info 命令进程执行体工厂（前台等待与后台任务共用一条执行路径）：
         // info abortSignal 挂 kill 监听（用户中止→杀进程树）；deadlineMs 为 null 时不装计时器
