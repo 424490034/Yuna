@@ -34,8 +34,6 @@ export type LocomotionDeps = {
 export type LocomotionController = {
   /** 喂入水平移动速度（>阈值进 moves 池，静止回待机） */
   setLocomotionSpeed: (speed: number) => void;
-  /** 卸载清理定时器 */
-  cleanup: () => void;
 };
 
 /** 漫游移动池调度（moves 池循环播放与静止回落） */
@@ -79,6 +77,11 @@ export const usePetLocomotion = (
         clearLocomotionTimer();
         locomotionTimerRef.current = setTimeout(() => {
           locomotionTimerRef.current = null;
+          // info 回落前校验仍处空闲阶段：special/drag 插播期间不截断当前动画
+          if (current.phaseRef.current !== 'idle') {
+            locomotionRef.current = false;
+            return;
+          }
           // 静止保持超时回待机（速度仍超阈值时由下一帧再次进入移动池）
           locomotionRef.current = false;
           current.playIdleCycle();
@@ -95,16 +98,15 @@ export const usePetLocomotion = (
     [clearLocomotionTimer, movePool],
   );
 
-  /** 卸载清理定时器 */
-  const cleanup = useCallback(() => {
-    clearLocomotionTimer();
-  }, [clearLocomotionTimer]);
-
   useEffect(() => {
     return () => {
       clearLocomotionTimer();
     };
   }, [clearLocomotionTimer]);
 
-  return { setLocomotionSpeed, cleanup };
+  /** 控制器引用稳定（memo 防 caller effect 因新引用逐帧重跑） */
+  return useMemo(
+    () => ({ setLocomotionSpeed }),
+    [setLocomotionSpeed],
+  );
 };

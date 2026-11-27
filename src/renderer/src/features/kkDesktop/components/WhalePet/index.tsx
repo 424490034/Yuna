@@ -33,6 +33,7 @@ import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
 import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
+import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -48,32 +49,25 @@ const PetRoot = styled.div`
   -webkit-app-region: no-drag;
 `;
 
-/** 贴边偷看露出宽度（px） */
-const PEEK_VISIBLE_PX = 40;
-
-/** 宠物区（物理驱动实例坐标窗口内 absolute 定位；贴边时裁切为屏幕外缘 40px 动画窗口） */
+/** 宠物区（物理驱动实例坐标窗口内 absolute 定位；贴边时纵向铺满、横向裁切为边缘 40px 条） */
 const PetLayer = styled.div<{
-  $y: number;
-  $size: number;
   $peekSide: PeekSide | null;
 }>`
   position: absolute;
-  top: ${({ $y }) => $y}px;
-  height: ${({ $size }) => $size}px;
+  top: 0;
+  height: 100%;
   -webkit-app-region: no-drag;
   z-index: 10;
-  ${({ $peekSide, $size }) =>
+  ${({ $peekSide }) =>
     $peekSide
       ? `
         ${$peekSide === 'left' ? 'left: 0;' : 'right: 0;'}
         width: ${PEEK_VISIBLE_PX}px;
-        height: ${$size}px;
         overflow: hidden;
       `
       : `
         left: 0;
         width: 100%;
-        height: 100%;
         overflow: visible;
       `}
 `;
@@ -348,8 +342,22 @@ export const WhalePet: React.FC = () => {
     onPeek: setPeekSide,
   });
 
-  /** 驱动器渲染快照（非贴边时有效；拖拽/物理实况位置） */
-  const driverSnapshot = !isOrb && !peekSide ? driver.getSnapshot() : null;
+  /** 驱动器渲染快照（含贴边冻结几何——peek 渲染须与冻结位置一致防唤回跳变） */
+  const driverSnapshot = !isOrb ? driver.getSnapshot() : null;
+
+  /** 贴边冻结左上角坐标（快照缺失时兜底与 driver 冻结几何同式，防端别/高度错位） */
+  const peekLayout = useMemo<{ x: number; y: number }>(() => {
+    if (driverSnapshot) {
+      return {
+        x: Math.round(driverSnapshot.x - petEdge / 2),
+        y: Math.round(driverSnapshot.y - petEdge / 2),
+      };
+    }
+    return {
+      x: peekSide === 'left' ? PEEK_VISIBLE_PX - petEdge : window.innerWidth - PEEK_VISIBLE_PX,
+      y: 0,
+    };
+  }, [driverSnapshot, peekSide, petEdge]);
 
   /** 宠物左上角窗口内坐标（物理实况优先，未就绪时兜底铺放推送） */
   const petLayout = useMemo<{ x: number; y: number }>(() => {
@@ -662,12 +670,12 @@ export const WhalePet: React.FC = () => {
           <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
         </Suspense>
       )}
-      {/* 🐳 鲸鱼娘本体（orb 形态不渲染；StagePosition 承载物理实例坐标） */}
+      {/* 🐳 鲸鱼娘本体（orb 形态不渲染；StagePosition 承载物理实例坐标，贴边用冻结几何） */}
       {!isOrb && (
-        <PetLayer $y={0} $size={petEdge} $peekSide={peekSide}>
+        <PetLayer $peekSide={peekSide}>
           <StagePosition
-            $x={peekSide ? (peekSide === 'left' ? 0 : PEEK_VISIBLE_PX - petEdge) : petLayout.x}
-            $y={peekSide ? 0 : petLayout.y}
+            $x={peekSide ? peekLayout.x : petLayout.x}
+            $y={peekSide ? peekLayout.y : petLayout.y}
             $size={petEdge}
           >
             <StageBox>
@@ -716,7 +724,7 @@ export const WhalePet: React.FC = () => {
       {!isOrb && peekSide && (
         <PeekHit
           $side={peekSide}
-          $y={0}
+          $y={peekLayout.y}
           $size={petEdge}
           title="唤出桌宠"
           data-pet-hit

@@ -91,4 +91,35 @@ describe('usePetAnimation 工作模式', () => {
     expect(play).not.toHaveBeenCalled();
     expect(result.current.bubbleMessage).toBe('');
   });
+
+  it('多帧重渲后待机定时器仍存活（物理驱动逐帧重渲不清轮播定时器）', () => {
+    const { result, rerender } = renderHook(() => usePetAnimation());
+    const play = jest.fn();
+    result.current.stageRef.current = {
+      play,
+      stop: jest.fn(),
+      getAnim: jest.fn(() => ''),
+      getFacing: jest.fn(() => 'right'),
+    };
+
+    // 播放首个待机动画并手动结束（触发 600-2400ms 轮播定时器）
+    act(() => {
+      result.current.playIdleCycle();
+    });
+    act(() => {
+      play.mock.calls[0][1].onEnded();
+    });
+    expect(play).toHaveBeenCalledTimes(1);
+
+    // info 模拟物理驱动器逐帧 setState 引发的连续重渲（旧缺陷下每帧重跑卸载 effect 清掉轮播定时器）
+    rerender();
+    rerender();
+    rerender();
+
+    // 待机间隔上限 2.4s；若定时器被重渲清除则不会续播第二段
+    act(() => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(play).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 /** 拖动判定阈值（像素） */
 const DRAG_THRESHOLD_PX = 5;
@@ -129,6 +129,13 @@ export const usePetInteraction = (
   /** 指针取消 */
   const onPointerCancel = useCallback(() => {
     finishSession();
+  }, [finishSession]);
+
+  /** 卸载结算：拖拽中卸载也触发 dragEnd（StrictMode 重挂载防 dragging 残留冻结实例） */
+  useEffect(() => {
+    return () => {
+      finishSession();
+    };
   }, [finishSession]);
 
   /** 上次单击时间戳（双击判定） */

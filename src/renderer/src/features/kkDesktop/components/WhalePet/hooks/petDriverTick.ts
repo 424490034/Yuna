@@ -130,7 +130,7 @@ const resolvePairCollisions = (
       }
       // 速度按一维动量公式交换（e=0.995，质量∝size²）
       const [na, nb] = resolveCollision(a.body, b.body);
-      // 位置分离：把 x 向重叠量对半推开（dx=0 时 a 向左 b 向右）
+      // 位置分离：把 x 向重叠量对半推开（dx=0 时 a 向右 b 向左）
       const halfSum = (a.body.size + b.body.size) / 2;
       const dx = b.body.x - a.body.x;
       const overlapX = halfSum - Math.abs(dx);
