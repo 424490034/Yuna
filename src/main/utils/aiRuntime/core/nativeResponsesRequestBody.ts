@@ -329,23 +329,30 @@ export function toResponsesTools(
       description?: string;
       parameters?: unknown;
     };
+    // info strict 只能表达闭合对象：自由对象/布尔子 schema 等不可表达节点整工具回退非 strict，
+    // info 避免把开放对象静默闭成空对象导致模型参数被丢弃
+    const strictEligible =
+      isRecordValue(fn.parameters) && !hasUnrepresentableStrictNode(fn.parameters);
 
     return {
       type: 'function',
       name: fn.name ?? '',
       description: fn.description ?? '',
-      // info strict 模式 schema 加固（上游严格校验逐层要求 additionalProperties:false + required 全键）
-      parameters: hardenSchemaForStrictMode(fn.parameters),
-      strict: true,
+      // info strict 模式 schema 加固（上游严格校验逐层要求 additionalProperties:false + required 全键）；
+      // info 不可表达时保留开放语义并显式声明 strict:false
+      parameters: strictEligible
+        ? hardenSchemaForStrictMode(fn.parameters)
+        : sanitizeSchemaForNonStrictResponses(fn.parameters),
+      strict: strictEligible,
     };
   });
 }
 
 /**
  * strict 模式 JSON Schema 加固（OpenAI Responses strict:true 硬性要求）：
- * - 剥离 strict 不支持的关键字（propertyNames/patternProperties/unevaluatedProperties 等）；
- * - 每个 object 节点强制 additionalProperties: false（strict 不允许开放对象）；
- * - 每个 object 节点 required 补全为全部属性键（strict 模式不允许可选属性）；
+ * - 先探测 strict 无法表达的节点（自由对象/布尔子 schema 等），命中则整工具回退 strict:false；
+ * - strict 路径：剥离不支持关键字，每个 object 节点强制 additionalProperties:false + required 全键；
+ * - 非 strict 路径：保留开放对象语义，仅补齐 object 的 properties 防止 Responses 拒绝；
  * - 递归遍历 properties / items / anyOf / oneOf / allOf / $defs 分支；
  * - 非对象输入原样返回（容错）。
  */
@@ -403,13 +410,117 @@ function normalizeSchemaType(type: unknown): unknown {
 	return 'string';
 }
 
+/** 判定值是否为普通对象（排除数组与 null） */
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** strict 组合关键字 */
+const STRICT_COMBINATOR_KEYS = ['anyOf', 'oneOf', 'allOf'] as const;
+
+/** 判定对象节点是否为无约束开放对象（strict 无法表达，闭合后会丢失自由字段） */
+function isBareOpenObject(node: Record<string, unknown>): boolean {
+	return (
+		node.type === 'object' &&
+		!isRecordValue(node.properties) &&
+		!Object.prototype.hasOwnProperty.call(node, 'additionalProperties') &&
+		!Object.prototype.hasOwnProperty.call(node, '$ref') &&
+		!STRICT_COMBINATOR_KEYS.some((key) => Array.isArray(node[key]))
+	);
+}
+
+/**
+ * 探测 strict 无法表达的 schema 节点（任一节点命中即整工具回退非 strict）：
+ * - 布尔子 schema / 空 schema；
+ * - patternProperties 或开放 additionalProperties（true / schema）；
+ * - 无 properties 的裸对象；无 type/组合/$ref/not 的无约束节点；
+ * - properties / items / prefixItems / 组合分支 / $defs 内的同类节点。
+ */
+export function hasUnrepresentableStrictNode(value: unknown): boolean {
+	if (typeof value === 'boolean') {
+		return true;
+	}
+	if (Array.isArray(value)) {
+		return value.some((entry) => hasUnrepresentableStrictNode(entry));
+	}
+	if (!isRecordValue(value)) {
+		return false;
+	}
+	const node = value;
+	if (Object.keys(node).length === 0) {
+		return true;
+	}
+	if (isRecordValue(node.patternProperties) && Object.keys(node.patternProperties).length > 0) {
+		return true;
+	}
+	if (node.additionalProperties === true || isRecordValue(node.additionalProperties)) {
+		return true;
+	}
+	if (isBareOpenObject(node)) {
+		return true;
+	}
+	const hasCombinator = STRICT_COMBINATOR_KEYS.some((key) => Array.isArray(node[key]));
+	const hasConcreteShape =
+		node.type !== undefined ||
+		isRecordValue(node.properties) ||
+		hasCombinator ||
+		typeof node.$ref === 'string' ||
+		isRecordValue(node.not) ||
+		node.items !== undefined;
+	if (!hasConcreteShape) {
+		return true;
+	}
+	if (isRecordValue(node.properties)) {
+		for (const child of Object.values(node.properties)) {
+			if (hasUnrepresentableStrictNode(child)) {
+				return true;
+			}
+		}
+	}
+	if (node.items !== undefined) {
+		if (hasUnrepresentableStrictNode(node.items)) {
+			return true;
+		}
+	}
+	if (Array.isArray(node.prefixItems)) {
+		if (node.prefixItems.some((entry) => hasUnrepresentableStrictNode(entry))) {
+			return true;
+		}
+	}
+	for (const key of STRICT_COMBINATOR_KEYS) {
+		const branches = node[key];
+		if (Array.isArray(branches) && branches.some((entry) => hasUnrepresentableStrictNode(entry))) {
+			return true;
+		}
+	}
+	if (isRecordValue(node.$defs)) {
+		for (const child of Object.values(node.$defs)) {
+			if (hasUnrepresentableStrictNode(child)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 function hardenSchemaForStrictMode(schema: unknown): unknown {
+	return sanitizeResponsesSchemaNode(schema, true);
+}
+
+/** 非 strict 路径：剥离不支持关键字并补齐 Responses 必需结构，但不闭合开放对象 */
+function sanitizeSchemaForNonStrictResponses(schema: unknown): unknown {
+	return sanitizeResponsesSchemaNode(schema, false);
+}
+
+/** 递归清洗 Responses 工具 schema；closeObjects 决定是否按 strict 规则闭合对象 */
+function sanitizeResponsesSchemaNode(schema: unknown, closeObjects: boolean): unknown {
 	if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
 		return schema;
 	}
+	const source = schema as Record<string, unknown>;
 	const node: Record<string, unknown> = {};
 	// info 先剥 strict 不支持的关键字，再拷贝剩余字段
-	for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+	for (const [key, value] of Object.entries(source)) {
 		if ((STRICT_UNSUPPORTED_KEYWORDS as readonly string[]).includes(key)) {
 			continue;
 		}
@@ -419,43 +530,56 @@ function hardenSchemaForStrictMode(schema: unknown): unknown {
 		node.type = normalizeSchemaType(node.type);
 	}
 	if (node.type === 'object') {
-		// info strict 模式禁止开放对象：无论用户是否声明统一强制 false
-		node.additionalProperties = false;
-		const properties =
-			node.properties && typeof node.properties === 'object' && !Array.isArray(node.properties)
-				? (node.properties as Record<string, unknown>)
-				: undefined;
+		const properties = isRecordValue(node.properties) ? node.properties : undefined;
 		if (properties) {
 			// 递归加固每个属性子 schema
 			node.properties = Object.fromEntries(
-				Object.entries(properties).map(([key, value]) => [key, hardenSchemaForStrictMode(value)])
+				Object.entries(properties).map(([key, value]) => [
+					key,
+					sanitizeResponsesSchemaNode(value, closeObjects),
+				])
 			);
 		} else {
-			// info 无属性节点补空 properties（上游 strict 校验要求字段齐全）
+			// info 无属性节点补空 properties（上游 Responses 要求 object 节点字段齐全）
 			node.properties = {};
 		}
-		// info required 恒生成（含空数组）：上游 strict 要求所有 object 节点显式携带 required
-		node.required = Object.keys(node.properties as Record<string, unknown>);
+		if (closeObjects) {
+			// info strict 模式禁止开放对象：无论用户是否声明统一强制 false
+			node.additionalProperties = false;
+			// info required 恒生成（含空数组）：上游 strict 要求所有 object 节点显式携带 required
+			node.required = Object.keys(node.properties as Record<string, unknown>);
+		} else if (
+			// info 非 strict：仅完全裸对象显式开放，避免缺省 properties 被读成闭合空对象
+			source.additionalProperties === undefined &&
+			!isRecordValue(source.properties) &&
+			!Object.prototype.hasOwnProperty.call(source, '$ref') &&
+			!STRICT_COMBINATOR_KEYS.some((key) => Array.isArray(source[key]))
+		) {
+			node.additionalProperties = true;
+		}
 	}
-  // info 分支/元素子 schema 递归（items 单 schema 或元组数组两种形态）
-  if (node.items !== undefined) {
-    node.items = Array.isArray(node.items)
-      ? node.items.map((item) => hardenSchemaForStrictMode(item))
-      : hardenSchemaForStrictMode(node.items);
-  }
-  for (const keyword of ['anyOf', 'oneOf', 'allOf'] as const) {
-    const branches = node[keyword];
-    if (Array.isArray(branches)) {
-      node[keyword] = branches.map((branch) => hardenSchemaForStrictMode(branch));
-    }
-  }
-  if (node.$defs && typeof node.$defs === 'object' && !Array.isArray(node.$defs)) {
-    const defs = node.$defs as Record<string, unknown>;
-    node.$defs = Object.fromEntries(
-      Object.entries(defs).map(([key, value]) => [key, hardenSchemaForStrictMode(value)])
-    );
-  }
-  return node;
+	// info 分支/元素子 schema 递归（items 单 schema 或元组数组两种形态）
+	if (node.items !== undefined) {
+		node.items = Array.isArray(node.items)
+			? node.items.map((item) => sanitizeResponsesSchemaNode(item, closeObjects))
+			: sanitizeResponsesSchemaNode(node.items, closeObjects);
+	}
+	for (const keyword of STRICT_COMBINATOR_KEYS) {
+		const branches = node[keyword];
+		if (Array.isArray(branches)) {
+			node[keyword] = branches.map((branch) => sanitizeResponsesSchemaNode(branch, closeObjects));
+		}
+	}
+	if (isRecordValue(node.$defs)) {
+		const defs = node.$defs;
+		node.$defs = Object.fromEntries(
+			Object.entries(defs).map(([key, value]) => [
+				key,
+				sanitizeResponsesSchemaNode(value, closeObjects),
+			])
+		);
+	}
+	return node;
 }
 
 // info 将 V3 tool choice 转为 Responses tool_choice

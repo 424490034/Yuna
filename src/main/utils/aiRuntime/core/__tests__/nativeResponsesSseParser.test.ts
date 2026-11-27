@@ -2,7 +2,11 @@
  * Responses SSE 解析器思考密文捕获测试 — 思考项完成时整项 JSON 入签名槽下发
  */
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
-import { handleResponsesEvent, createStreamState } from '../nativeResponsesSseParser';
+import {
+  handleResponsesEvent,
+  createStreamState,
+  finalizeResponsesStream,
+} from '../nativeResponsesSseParser';
 
 /** 执行事件并收集产出分片 */
 const drain = (
@@ -67,5 +71,42 @@ describe('handleResponsesEvent（思考项密文捕获）', () => {
     });
     const types = parts.map((part) => part.type);
     expect(types).toContain('tool-call');
+  });
+
+  it('工具调用参数新字段（computer.takeover）原样透传', () => {
+    const parts = drain({
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        id: 'fc_takeover',
+        call_id: 'call_takeover',
+        name: 'computer',
+        arguments: '{"action":"click","takeover":true}',
+      },
+    });
+    const toolCall = parts.find((part) => part.type === 'tool-call') as
+      | { input?: string }
+      | undefined;
+    expect(toolCall?.input).toContain('"takeover":true');
+  });
+
+  it('usage 顶层 seconds（语音计费）随 usage.raw 透传', () => {
+    const state = createStreamState();
+    drain(
+      {
+        type: 'response.completed',
+        response: {
+          status: 'completed',
+          usage: { output_tokens: 1, seconds: 12.5 },
+        },
+      },
+      state,
+    );
+    const finish = [...finalizeResponsesStream(state)].find(
+      (part) => part.type === 'finish',
+    );
+    expect(
+      (finish as { usage?: { raw?: Record<string, unknown> } }).usage?.raw,
+    ).toMatchObject({ seconds: 12.5 });
   });
 });

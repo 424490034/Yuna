@@ -345,6 +345,8 @@ function buildUsage(data: Record<string, unknown>): LanguageModelV3Usage {
     prompt_tokens_details?: { cached_tokens?: number };
     completion_tokens_details?: { reasoning_tokens?: number };
     prompt_cache_hit_tokens?: number;
+    // info xAI 语音（stt/tts）按音频时长计费：顶层 seconds 原样保留在 usage.raw
+    seconds?: number;
   };
 
   const cacheRead =

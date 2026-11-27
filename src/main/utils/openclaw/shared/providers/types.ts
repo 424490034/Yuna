@@ -15,6 +15,8 @@ const _PROVIDER_TYPES = [
   'minimax-portal',
   'qwen-portal',
   'ollama',
+  'refuseless',
+  'arkanecloud',
   'custom',
 ] as const;
 
@@ -35,6 +37,8 @@ export const BUILTIN_PROVIDER_TYPES = [
   'minimax-portal',
   'qwen-portal',
   'ollama',
+  'refuseless',
+  'arkanecloud',
 ] as const;
 
 export type ProviderType = (typeof _PROVIDER_TYPES)[number];

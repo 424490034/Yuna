@@ -197,6 +197,40 @@ describe('ensureBrowserRelayExtensionUpgrade', () => {
     expect(isBrowserRelayReloadPending()).toBe(true);
   });
 
+  it('版本一致但构建变化时重写扩展（不只比版本号）', async () => {
+    mockProbe.mockResolvedValue(unreachableProbe());
+    mockReadInstalled.mockResolvedValue({
+      installed: true,
+      version: '18.18.9',
+      build: 'old-build',
+      name: 'yuna浏览器控件',
+    });
+
+    const result = await ensureBrowserRelayExtensionUpgrade('18.18.9', 'new-build');
+
+    expect(result).toMatchObject({
+      action: 'upgrade',
+      reason: 'installed-build-changed',
+      wrote: true,
+      installedBuild: 'new-build',
+    });
+    expect(mockInstall).toHaveBeenCalledWith('18.18.9', 'new-build');
+  });
+
+  it('旧脚本缺少构建戳时重写一次以补齐', async () => {
+    mockProbe.mockResolvedValue(unreachableProbe());
+    mockReadInstalled.mockResolvedValue({ installed: true, version: '18.18.9', name: 'yuna浏览器控件' });
+
+    const result = await ensureBrowserRelayExtensionUpgrade('18.18.9', 'new-build');
+
+    expect(result).toMatchObject({
+      action: 'upgrade',
+      reason: 'installed-build-missing',
+      wrote: true,
+    });
+    expect(mockInstall).toHaveBeenCalledWith('18.18.9', 'new-build');
+  });
+
   it('重载请求未送达（下载桥未连接）时置待生效标记', async () => {
     mockProbe.mockResolvedValue(connectedProbe('18.18.8'));
     mockReadInstalled.mockResolvedValue({ installed: true, version: '18.18.8', name: 'yuna浏览器控件' });
