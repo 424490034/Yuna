@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 /** 可交互矩形（窗口内 CSS 像素） */
 export type PetHitRect = { x: number; y: number; width: number; height: number };
@@ -23,8 +23,8 @@ export type PetInstanceState = {
 
 /** 上报入参 */
 export type PetHitAreaOptions = {
-  /** 宠物本体矩形（窗口内左上角 + 边长；null=形态未挂载/贴边） */
-  petRect: { x: number; y: number; size: number } | null;
+  /** 宠物本体矩形求值（窗口内左上角 + 边长；null=形态未挂载/贴边；物理驱动时每周期实时读取） */
+  getPetRect: () => { x: number; y: number; size: number } | null;
   /** 贴边热区方向（贴边时宠物本体隐藏） */
   peekSide: 'left' | 'right' | null;
   /** 看板打开态（打开时看板矩形自动纳入） */
@@ -40,7 +40,7 @@ export type PetHitAreaOptions = {
 };
 
 /** 命中区采集：扫描窗口内带 data-pet-hit 标记的元素 + 宠物本体 */
-const collectHitRects = (petRect: PetHitAreaOptions['petRect']): PetHitRect[] => {
+const collectHitRects = (petRect: { x: number; y: number; size: number } | null): PetHitRect[] => {
   /** 矩形集 */
   const rects: PetHitRect[] = [];
   if (petRect) {
@@ -64,19 +64,21 @@ const collectHitRects = (petRect: PetHitAreaOptions['petRect']): PetHitRect[] =>
 /** 可交互矩形与实例状态上报（500ms 周期 + 关键状态变化即推送；穿透守卫与主进程状态缓存数据源） */
 export const usePetHitArea = (options: PetHitAreaOptions): void => {
   const {
-    petRect,
     peekSide,
     boardOpen,
     tasksOpen,
     contextMenuOpen,
     bubbleVisible,
-    getPetState,
   } = options;
+  /** 入参引用（周期回调实时读取，避免每帧 effect 重挂） */
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   useEffect(() => {
     /** 序列化上报（引用变化不触发） */
     const report = (): void => {
-      const rects = collectHitRects(peekSide ? null : petRect);
+      const current = optionsRef.current;
+      const rects = collectHitRects(current.peekSide ? null : current.getPetRect());
       window.electron?.ipcRenderer.sendMessage(IpcMainKeyChannel, [
         {
           rects,
@@ -85,16 +87,16 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
         },
       ]);
       // info 实例状态快照随同一周期上报（主进程缓存供对外 state 长轮询消费）
-      const state = getPetState();
+      const state = current.getPetState();
       window.electron?.pet?.reportState?.({ instances: state ? [state] : [] });
     };
     report();
-    // info 布局动态变化（气泡弹出/动画位移）期间持续同步，停止后仍保留末次上报
+    // info 布局动态变化（气泡弹出/物理位移）期间持续同步，停止后仍保留末次上报
     const timer = window.setInterval(report, 500);
     return () => {
       window.clearInterval(timer);
     };
-  }, [petRect, peekSide, boardOpen, tasksOpen, contextMenuOpen, bubbleVisible, getPetState]);
+  }, [peekSide, boardOpen, tasksOpen, contextMenuOpen, bubbleVisible]);
 };
 
 /** IPC 频道（与 main/consts IpcMainKey.PetHitArea 一致） */

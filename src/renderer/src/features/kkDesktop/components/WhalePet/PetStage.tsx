@@ -33,6 +33,8 @@ type PetStageProps = {
   size: number;
   /** 是否朝右（配合走路动画镜像） */
   facingRight?: boolean;
+  /** 挤压 scaleY（落地挤压演出；1=无挤压） */
+  squashScaleY?: number;
   /** 指针按下 */
   onPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
   /** 指针移动 */
@@ -47,6 +49,10 @@ type PetStageProps = {
   onDoubleClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
   /** 右键菜单 */
   onContextMenu?: (event: React.MouseEvent<HTMLDivElement>) => void;
+  /** 指针进入（悬停快捷键门禁开启） */
+  onPointerEnter?: () => void;
+  /** 指针离开（悬停快捷键门禁关闭） */
+  onPointerLeave?: () => void;
 };
 
 /** 播放停滞判定阈值（ms） */
@@ -89,6 +95,7 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
     const {
       size,
       facingRight = false,
+      squashScaleY = 1,
       onPointerDown,
       onPointerMove,
       onPointerUp,
@@ -96,12 +103,37 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
       onClick,
       onDoubleClick,
       onContextMenu,
+      onPointerEnter,
+      onPointerLeave,
     } = props;
     /** 宿主元素引用 */
     const hostRef = useRef<HTMLDivElement>(null);
     /** 当前朝向引用（播放时读取） */
     const facingRightRef = useRef(facingRight);
     facingRightRef.current = facingRight;
+    /** 挤压 scaleY 引用（切换播放时叠加写入） */
+    const squashRef = useRef(squashScaleY);
+    squashRef.current = squashScaleY;
+
+    /** 当前在播元素同步挤压变形（落地挤压 scaleY 叠加朝向 scaleX，不破坏镜像） */
+    useEffect(() => {
+      const host = hostRef.current;
+      const state = host ? bufferMap.get(host) : undefined;
+      if (!state) {
+        return;
+      }
+      const video = state.videos[state.active];
+      // 无缩放时清空 transform，保留镜像语义由 dataset 驱动重写
+      if (squashScaleY === 1) {
+        video.style.transform = shouldMirror(video.dataset.anim ?? '', facingRightRef.current)
+          ? 'scaleX(-1)'
+          : '';
+        return;
+      }
+      video.style.transform = `scaleY(${squashScaleY}) ${
+        shouldMirror(video.dataset.anim ?? '', facingRightRef.current) ? 'scaleX(-1)' : ''
+      }`.trim();
+    }, [squashScaleY]);
 
     /** 建立closed shadow与双video缓冲 */
     useEffect(() => {
@@ -179,9 +211,10 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         // info 切换播放前先清旧看门狗，避免旧动画的停滞误判新动画
         clearBufferWatchdogs(state);
         incoming.dataset.anim = name;
-        incoming.style.transform = shouldMirror(name, facingRightRef.current)
-          ? 'scaleX(-1)'
-          : '';
+        // 朝向镜像 + 挤压 scaleY 叠加（落地挤压进行中切换动画不丢形变）
+        incoming.style.transform = `${squashRef.current !== 1 ? `scaleY(${squashRef.current}) ` : ''}${
+          shouldMirror(name, facingRightRef.current) ? 'scaleX(-1)' : ''
+        }`.trim();
         incoming.loop = loop;
         incoming.onended = () => {
           options?.onEnded?.();
@@ -308,6 +341,8 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
       />
     );
   },

@@ -3,6 +3,7 @@ import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
 import { useSleepSystem } from './useSleepSystem';
 import { usePetInteraction } from './usePetInteraction';
+import type { PetDriverInteractionSlice } from './usePetPhysicsDriver';
 import { ANIMATION_GROUPS } from '../consts/animations';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
@@ -49,28 +50,24 @@ export type PetInteractionBinder = {
   onDoubleClick: (event: React.MouseEvent<HTMLDivElement>) => void;
   /** 主动喂食（右键菜单触发；force 跳过冷却） */
   feed: (options?: { force?: boolean }) => void;
+  /** 睡觉切换（快捷键 S：睡中唤醒，醒着入睡） */
+  toggleSleep: () => void;
 };
 
 /** usePetInteractions 入参 */
 export type PetInteractionsOptions = {
   /** 动画能力切片 */
   animation: AnimationSlice;
-  /** 拖动窗口开始（页面负责窗口边界同步） */
-  onWindowDragStart?: () => void;
-  /** 拖动窗口位移 */
-  onWindowDragMove?: (delta: { x: number; y: number }) => void;
-  /** 拖动窗口结束 */
-  onWindowDragEnd?: () => void;
+  /** 物理驱动器切片（拖拽喂目标/轨迹，松手甩抛；双击弹弓） */
+  driver: PetDriverInteractionSlice;
   /** 交互语音播报（气泡原文；播报门禁由上层统一处理） */
   speakInteraction?: (text: string) => void;
 };
 
-/** 桌宠指针/睡眠交互（单击、双击喂食、拖动、睡眠唤醒） */
+/** 桌宠指针/睡眠交互（单击、双击喂食+弹弓、拖拽物理弹簧跟手、睡眠唤醒） */
 export const usePetInteractions = ({
   animation,
-  onWindowDragStart,
-  onWindowDragMove,
-  onWindowDragEnd,
+  driver,
   speakInteraction,
 }: PetInteractionsOptions): PetInteractionBinder => {
   /** 上一次喂食时间 */
@@ -90,25 +87,26 @@ export const usePetInteractions = ({
     [],
   );
 
+  /** 立即入睡（空闲定时与快捷键 S 共用；工作中顺延下一次入睡检查） */
+  const enterSleep = useCallback(() => {
+    // info ide 工作中不入睡，顺延下一次入睡检查
+    if (animation.isWorkingRef.current) {
+      markInteractionRef.current();
+      return;
+    }
+    animation.phaseRef.current = 'sleep-enter';
+    animation.clearIdleTimer();
+    animation.showMessage(pickPhrase(PET_PHRASES.sleep));
+    animation.stageRef.current?.play(ANIMATION_GROUPS.sleepEnter, {
+      onEnded: () => {
+        animation.phaseRef.current = 'sleep-loop';
+        animation.stageRef.current?.play(ANIMATION_GROUPS.sleepLoop, { loop: true });
+      },
+    });
+  }, [animation]);
+
   /** 睡眠系统（onSleep 闭包经引用调用） */
-  const { markInteraction } = useSleepSystem({
-    onSleep: useCallback(() => {
-      // info ide 工作中不入睡，顺延下一次入睡检查
-      if (animation.isWorkingRef.current) {
-        markInteractionRef.current();
-        return;
-      }
-      animation.phaseRef.current = 'sleep-enter';
-      animation.clearIdleTimer();
-      animation.showMessage(pickPhrase(PET_PHRASES.sleep));
-      animation.stageRef.current?.play(ANIMATION_GROUPS.sleepEnter, {
-        onEnded: () => {
-          animation.phaseRef.current = 'sleep-loop';
-          animation.stageRef.current?.play(ANIMATION_GROUPS.sleepLoop, { loop: true });
-        },
-      });
-    }, [animation]),
-  });
+  const { markInteraction } = useSleepSystem({ onSleep: enterSleep });
   markInteractionRef.current = markInteraction;
 
   /** 任意交互入口：处理睡眠唤醒并重置空闲计时 */
@@ -180,44 +178,56 @@ export const usePetInteractions = ({
     [animation, handleInteraction, handleSingleClick, speakThrottled],
   );
 
-  /** 双击喂食（冷却期内退化为单击回应） */
+  /** 睡觉切换（快捷键 S：睡中唤醒，醒着立即入睡） */
+  const toggleSleep = useCallback(() => {
+    if (!handleInteraction()) {
+      enterSleep();
+    }
+  }, [handleInteraction, enterSleep]);
+
+  /** 双击：喂食回应 + 弹弓向上初速（物理演出与动画回应并行） */
   const handleDoubleClick = useCallback(() => {
     feed();
-  }, [feed]);
+    driver.slingshot();
+  }, [feed, driver]);
 
-  /** 拖动开始 */
+  /** 拖动开始（选中实例进入拖拽态 + 悬空动画） */
   const handleDragStart = useCallback(() => {
     handleInteraction();
     animation.phaseRef.current = 'drag';
     animation.clearIdleTimer();
     animation.stageRef.current?.play(ANIMATION_GROUPS.drag, { loop: true });
-    onWindowDragStart?.();
-  }, [animation, handleInteraction, onWindowDragStart]);
+    driver.beginDrag();
+  }, [animation, handleInteraction, driver]);
 
-  /** 拖动位移 */
+  /** 拖动位移（窗口内指针坐标喂驱动器弹簧目标与甩抛轨迹） */
   const handleDragMove = useCallback(
-    (delta: { x: number; y: number }) => {
-      onWindowDragMove?.(delta);
+    (point: { x: number; y: number }) => {
+      driver.moveDrag(point);
     },
-    [onWindowDragMove],
+    [driver],
   );
 
-  /** 拖动结束（工作中回到工作轮播） */
+  /** 拖动结束（甩抛结算 + 贴边判定；工作中回到工作轮播） */
   const handleDragEnd = useCallback(() => {
-    onWindowDragEnd?.();
+    driver.endDrag();
     if (animation.isWorkingRef.current) {
       animation.startWorkLoop();
     } else {
       animation.playIdleCycle();
     }
-  }, [animation, onWindowDragEnd]);
+  }, [animation, driver]);
 
-  /** 指针交互处理器集合（feed 显式暴露供右键菜单复用双击喂食路径） */
-  return { ...usePetInteraction({
-    onSingleClick: handleSingleClick,
-    onDoubleClick: handleDoubleClick,
-    onDragStart: handleDragStart,
-    onDragMove: handleDragMove,
-    onDragEnd: handleDragEnd,
-  }), feed };
+  /** 指针交互处理器集合（feed 显式暴露供右键菜单复用双击喂食路径；toggleSleep 供快捷键 S） */
+  return {
+    ...usePetInteraction({
+      onSingleClick: handleSingleClick,
+      onDoubleClick: handleDoubleClick,
+      onDragStart: handleDragStart,
+      onDragMove: handleDragMove,
+      onDragEnd: handleDragEnd,
+    }),
+    feed,
+    toggleSleep,
+  };
 };
