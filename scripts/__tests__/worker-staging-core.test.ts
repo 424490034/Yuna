@@ -13,17 +13,17 @@ describe('worker-staging-core', () => {
   describe('parseVerifyArgs', () => {
     it('使用默认版本矩阵', () => {
       const options = parseVerifyArgs([]);
-      expect(options.targetVersion).toBe('19.0.1');
-      expect(options.probeVersion).toBe('19.1.0');
+      expect(options.targetVersion).toBe('19.2.1');
+      expect(options.probeVersion).toBeNull();
       expect(options.fallbackVersion).toBe('18.20.2');
     });
 
     it('支持覆盖版本与路径类参数', () => {
       const options = parseVerifyArgs([
         '--version',
-        '19.0.1',
+        '19.2.1',
         '--probe',
-        '19.1.0',
+        '19.2.0',
         '--fallback',
         '18.20.2',
         '--staging',
@@ -58,14 +58,14 @@ describe('worker-staging-core', () => {
       const frames = parseWorkerFrames(
         [
           'noise',
-          '{"type":"ready","ideToolVersion":"19.0.1","tools":["read","edit"]}',
+          '{"type":"ready","ideToolVersion":"19.2.1","tools":["read","edit"]}',
           '{"type":"ok","id":1,"result":{"pong":true}}',
         ].join('\n'),
       );
       expect(frames).toHaveLength(2);
       const handshake = collectHandshake(frames);
       expect(handshake).toEqual({
-        version: '19.0.1',
+        version: '19.2.1',
         tools: ['read', 'edit'],
         pingOk: true,
       });
@@ -74,7 +74,7 @@ describe('worker-staging-core', () => {
     it('ready 缺失或 ping 未返回时给出明确状态', () => {
       expect(collectHandshake(parseWorkerFrames('{"type":"ok","id":1}'))).toBeNull();
       const handshake = collectHandshake(
-        parseWorkerFrames('{"type":"ready","ideToolVersion":"19.0.1","tools":[]}'),
+        parseWorkerFrames('{"type":"ready","ideToolVersion":"19.2.1","tools":[]}'),
       );
       expect(handshake?.pingOk).toBe(false);
     });
@@ -107,9 +107,9 @@ describe('worker-staging-core', () => {
         generatedAt: '2026-11-22T00:00:00.000Z',
         platform: 'win32-x64',
         bunVersion: '1.4.5',
-        targetVersion: '19.0.1',
+        targetVersion: '19.2.1',
         stages: [{ name: 'build', status: 'pass', detail: 'ide-tool-worker.js' }],
-        handshake: { version: '19.0.1', tools: ['read'], pingOk: true },
+        handshake: { version: '19.2.1', tools: ['read'], pingOk: true },
         native: { packages: ['pi-natives', 'pi-natives-win32-x64'], hash: 'ABCD', diffCount: 1 },
         fallback: { version: '18.20.2', handshakeVersion: '18.20.2', pingOk: true },
         probe: {

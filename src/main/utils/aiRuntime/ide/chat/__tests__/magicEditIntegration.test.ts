@@ -26,7 +26,7 @@ const SOURCE = [
 function createMockClient(): IdeToolWorkerClient {
   return {
     call: jest.fn(async (_input: IdeToolCallInput) => ({ content: [] })),
-    getEngineVersion: jest.fn(async () => '18.20.2'),
+    getEngineVersion: jest.fn(async () => '19.2.1'),
   } as unknown as IdeToolWorkerClient;
 }
 
