@@ -116,7 +116,6 @@ export const PetInstance = memo(
             onClick={onBubbleClick}
           />
           <PetStage
-            size={instance.size}
             facingRight={instance.facing === 'right'}
             squashScaleY={instance.scaleY}
             ref={handleStageRef}
@@ -124,6 +123,8 @@ export const PetInstance = memo(
             onPointerLeave={onPointerLeave}
             onPointerDown={handlePointerDown}
             {...(binders as React.ComponentProps<typeof PetStage>)}
+            // info 实例快照尺寸为唯一事实源，置于展开之后确保 binder 载荷不覆盖
+            size={instance.size}
           />
         </InstanceBox>
       </InstancePosition>
