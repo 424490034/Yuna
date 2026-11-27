@@ -8,11 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 
-import { buildIdeNativeToolEntries } from './ideNativeTools';
+import { buildIdeNativeToolEntries, type IdeNativeToolOptions } from './ideNativeTools';
 import {
 	IMAGE_OVERSIZE_TEXT_MARKER,
 	VIEW_IMAGE_MAX_BYTES,
 } from './viewImageCore';
+import { IMAGE_DESCRIPTION_UNAVAILABLE_MARKER } from './imageDescriptionTextCore';
 import { IdeToolWorkerClient } from '../../../ai/tools/ide/IdeToolWorkerClient';
 
 /** content 结果形状（断言辅助用的最小结构） */
@@ -62,6 +63,7 @@ function isContentResult(result: unknown): result is ContentShape {
 async function buildReadTool(
 	root: string,
 	workerResult: unknown,
+	extraOptions?: Partial<IdeNativeToolOptions>,
 ): Promise<Record<string, Awaited<ReturnType<typeof buildIdeNativeToolEntries>>[string]>> {
 	return buildIdeNativeToolEntries({
 		workspaceRoot: root,
@@ -69,6 +71,7 @@ async function buildReadTool(
 		client: new StubNativeWorkerClient(workerResult),
 		waitApproval: async () => true,
 		emitApproval: () => undefined,
+		...extraOptions,
 	});
 }
 
@@ -79,6 +82,15 @@ const MIN_PNG = Buffer.from(
 		'427f0d0a2db40000000049454e44ae426082',
 	'hex',
 );
+
+/** 最小 1x1 透明 GIF（与 PNG 夹具区分内容哈希，供纯文本描述用例使用） */
+const MIN_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+
+/** 截断 JPEG：有 SOI/APP0 段但缺少 EOI 结束标记 */
+const TRUNCATED_JPEG = Buffer.concat([
+	Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+	Buffer.from([0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
+]);
 
 describe('native read 图片内联', () => {
 	it('本地图片产出 file-data 内容块（不再仅文本指引）', async () => {
@@ -168,6 +180,40 @@ describe('native read 图片内联', () => {
 		const result = await readTool.execute({ path: 'notes.txt' });
 		expect(typeof result).toBe('string');
 		expect(String(result)).toContain('plain-text');
+		await fs.rm(root, { recursive: true, force: true });
+	});
+
+	it('纯文本模型读图返回内容寻址描述而非内联图片', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'shot.gif'), MIN_GIF);
+		const entries = await buildReadTool(
+			root,
+			{ content: [{ type: 'text', text: 'plain-text' }] },
+			{ imageTextOnly: true, describeImage: async () => '一张截图描述' },
+		);
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'shot.gif' });
+		expect(isContentResult(result)).toBe(false);
+		const text = String(result);
+		expect(text).toContain('一张截图描述');
+		expect(text).not.toContain(IMAGE_DESCRIPTION_UNAVAILABLE_MARKER);
+		await fs.rm(root, { recursive: true, force: true });
+	});
+
+	it('截断 JPEG 明确拒绝而不内联', async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-read-img-'));
+		await fs.writeFile(path.join(root, 'broken.jpg'), TRUNCATED_JPEG);
+		const entries = await buildReadTool(root, {
+			content: [{ type: 'text', text: 'plain-text' }],
+		});
+		const readTool = entries['read'];
+		expect(readTool).toBeDefined();
+		const result = await readTool.execute({ path: 'broken.jpg' });
+		expect(isContentResult(result)).toBe(false);
+		const text = String(result);
+		expect(text).toContain('error');
+		expect(text).toContain('truncated_jpeg');
 		await fs.rm(root, { recursive: true, force: true });
 	});
 });
