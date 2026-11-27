@@ -8,6 +8,17 @@ import type {
 } from './petSettings';
 import { DEFAULT_PEAK_HOURS } from './petSettings';
 import {
+  DEFAULT_EVENTS_REFRESH,
+  DEFAULT_PET_AI,
+  DEFAULT_PET_INSTANCE,
+  DEFAULT_PET_PHYSICS,
+  normalizeAi,
+  normalizeEnvironmentCity,
+  normalizeEventsRefreshSec,
+  normalizePets,
+  normalizePhysics,
+} from './petSettingsSchema';
+import {
   isPriceMarkupMode,
   normalizeModelKey,
   normalizePriceCurrency,
@@ -24,6 +35,9 @@ interface PetSettingsStoreSchema {
 
 /** 存量播报音源优先级迁移标记 key（cue → tts 一次性同步） */
 const MIGRATION_VOICE_PRIORITY_TTS = 'voiceAnnounceSourcePriorityTts';
+
+/** 存量单实例配置迁移标记 key（无 pets[] 时一次性注入首只默认实例） */
+const MIGRATION_PETS_ARRAY_V1 = 'petsArrayV1';
 
 /** 默认设置 */
 const DEFAULT_SETTINGS: PetSettings = {
@@ -64,6 +78,14 @@ const DEFAULT_SETTINGS: PetSettings = {
   peakHours: DEFAULT_PEAK_HOURS,
   holidays: [],
   workdays: [],
+  pets: [DEFAULT_PET_INSTANCE],
+  physics: DEFAULT_PET_PHYSICS,
+  ai: DEFAULT_PET_AI,
+  eventsRefreshSec: DEFAULT_EVENTS_REFRESH,
+  environmentCity: '',
+  font: 13,
+  notificationsEnabled: true,
+  notifyWhenFocused: false,
 };
 
 /** 夹取整数到区间 */
@@ -216,22 +238,41 @@ class PetSettingsStore {
     this.runMigrations();
   }
 
-  /** 一次性迁移：存量预录优先设置同步为 TTS 优先（用户升级前显式选择过 tts 则跳过） */
+  /** 一次性迁移：语音音源同步与存量单实例 pets 注入（各迁移独立判定，均只执行一次） */
   private runMigrations(): void {
-    const migrations = this.store.get('migrations');
-    if (migrations?.[MIGRATION_VOICE_PRIORITY_TTS]) {
-      return;
+    /** 已执行迁移标记集 */
+    const migrations = this.store.get('migrations') ?? {};
+    // info 语音迁移：存量 cue 优先设置同步为 TTS 优先（用户显式选过 tts 则跳过）
+    if (!migrations[MIGRATION_VOICE_PRIORITY_TTS]) {
+      const raw = this.store.get('settings') as PetSettings | undefined;
+      if (raw?.voiceAnnounceSourcePriority !== 'tts') {
+        const merged = this.getSettings();
+        merged.voiceAnnounceSourcePriority = 'tts';
+        this.store.set('settings', merged);
+      }
+      this.store.set('migrations', {
+        ...(migrations ?? {}),
+        [MIGRATION_VOICE_PRIORITY_TTS]: true,
+      });
     }
-    const raw = this.store.get('settings') as PetSettings | undefined;
-    if (raw?.voiceAnnounceSourcePriority !== 'tts') {
-      const merged = this.getSettings();
-      merged.voiceAnnounceSourcePriority = 'tts';
-      this.store.set('settings', merged);
+    // info pets 数组迁移：存量数据无 pets[] 时注入首只默认实例
+    if (!migrations[MIGRATION_PETS_ARRAY_V1]) {
+      const raw = this.store.get('settings') as PetSettings | undefined;
+      if (!Array.isArray(raw?.pets)) {
+        const merged = this.getSettings();
+        merged.pets = [DEFAULT_PET_INSTANCE];
+        this.store.set('settings', merged);
+      }
+      this.store.set('migrations', {
+        ...(this.store.get('migrations') ?? {}),
+        [MIGRATION_PETS_ARRAY_V1]: true,
+      });
     }
-    this.store.set('migrations', {
-      ...(migrations ?? {}),
-      [MIGRATION_VOICE_PRIORITY_TTS]: true,
-    });
+  }
+
+  /** 读取已执行的一次性迁移标记集 */
+  private getMigrations(): Record<string, boolean> {
+    return this.store.get('migrations') ?? {};
   }
 
   /** 获取单例 */
@@ -291,6 +332,14 @@ class PetSettingsStore {
       peakHours: normalizePeakHours(raw?.peakHours) ?? d.peakHours,
       holidays: normalizeDateList(raw?.holidays),
       workdays: normalizeDateList(raw?.workdays),
+      pets: normalizePets(raw?.pets),
+      physics: normalizePhysics(raw?.physics),
+      ai: normalizeAi(raw?.ai),
+      eventsRefreshSec: normalizeEventsRefreshSec(raw?.eventsRefreshSec),
+      environmentCity: normalizeEnvironmentCity(raw?.environmentCity),
+      font: clampInt(raw?.font, 8, 64, d.font),
+      notificationsEnabled: raw?.notificationsEnabled !== false,
+      notifyWhenFocused: raw?.notifyWhenFocused === true,
     };
   }
 
@@ -357,14 +406,30 @@ class PetSettingsStore {
           : current.peakHours,
       holidays: patch.holidays !== undefined ? normalizeDateList(patch.holidays) : current.holidays,
       workdays: patch.workdays !== undefined ? normalizeDateList(patch.workdays) : current.workdays,
+      pets: Array.isArray(patch.pets) ? normalizePets(patch.pets) : current.pets,
+      physics: patch.physics !== undefined ? normalizePhysics(patch.physics, current.physics) : current.physics,
+      ai: patch.ai !== undefined ? normalizeAi(patch.ai, current.ai) : current.ai,
+      eventsRefreshSec:
+        patch.eventsRefreshSec !== undefined
+          ? normalizeEventsRefreshSec(patch.eventsRefreshSec, current.eventsRefreshSec)
+          : current.eventsRefreshSec,
+      environmentCity:
+        patch.environmentCity !== undefined
+          ? normalizeEnvironmentCity(patch.environmentCity, current.environmentCity)
+          : current.environmentCity,
+      font: clampInt(patch.font ?? current.font, 8, 64, current.font),
+      notificationsEnabled: patch.notificationsEnabled ?? current.notificationsEnabled,
+      notifyWhenFocused: patch.notifyWhenFocused ?? current.notifyWhenFocused,
     };
     this.store.set('settings', merged);
     return merged;
   }
 
-  /** 构建推送快照负载 */
+  /** 构建推送快照负载（附宠物实例列表与已执行迁移标记） */
   buildSnapshot(): PetSettingsSnapshot {
-    return { settings: this.getSettings() };
+    /** 最新设置 */
+    const settings = this.getSettings();
+    return { settings, pets: settings.pets, migrations: this.getMigrations() };
   }
 }
 

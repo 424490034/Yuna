@@ -7,6 +7,10 @@
  */
 import type { LogicFuncProps } from '../../router';
 import type {
+  PetAiConfig,
+  PetEventsRefreshConfig,
+  PetInstanceConfig,
+  PetPhysicsConfig,
   PeakHoursSpec,
   PetModelPrice,
   PetSettings,
@@ -21,14 +25,6 @@ import {
   normalizePriceCurrency,
   normalizeProviderKey,
 } from '../../../../../shared/ide/petPricing';
-
-/** 桌宠设置数值字段边界（与 petSettingsStore clamp 边界一致） */
-const PET_SETTING_NUMBER_BOUNDS = {
-  soundVolume: { min: 0, max: 100 },
-  pomodoroMinutes: { min: 1, max: 120 },
-  nightCareMinutes: { min: 5, max: 60 },
-  size: { min: 40, max: 400 },
-} as const;
 
 /** 桌宠设置布尔字段名集合（update 补丁白名单） */
 const PET_SETTING_BOOL_KEYS = [
@@ -52,6 +48,8 @@ const PET_SETTING_BOOL_KEYS = [
   'clickToIde',
   'launchWithIde',
   'costEnabled',
+  'notificationsEnabled',
+  'notifyWhenFocused',
 ] as const;
 
 /** 桌宠设置数值字段名集合（update 补丁白名单） */
@@ -60,7 +58,17 @@ const PET_SETTING_NUMBER_KEYS = [
   'pomodoroMinutes',
   'nightCareMinutes',
   'size',
+  'font',
 ] as const;
+
+/** 桌宠设置数值字段边界（与 petSettingsStore clamp 边界一致） */
+const PET_SETTING_NUMBER_BOUNDS = {
+  soundVolume: { min: 0, max: 100 },
+  pomodoroMinutes: { min: 1, max: 120 },
+  nightCareMinutes: { min: 5, max: 60 },
+  size: { min: 40, max: 400 },
+  font: { min: 8, max: 64 },
+} as const;
 
 /** update 请求体形状（get / update 双 action） */
 export type IdePetSettingsRpcReq =
@@ -97,6 +105,31 @@ function pickNumbers(patch: Record<string, unknown>): Partial<PetSettings> {
     if (typeof value === 'number' && Number.isFinite(value) && value >= bounds.min && value <= bounds.max) {
       out[key] = Math.round(value);
     }
+  }
+  return out;
+}
+
+/** 对象形态判定（结构化字段透传前置校验） */
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** 从补丁中提取结构化配置字段（physics/ai/eventsRefreshSec/pets/environmentCity；对象整体透传，逐字段归一交由存储层兜底） */
+function pickStructuredFields(patch: Record<string, unknown>): Partial<PetSettings> {
+  const out: Partial<PetSettings> = {};
+  if (isPlainObject(patch.physics)) {
+    out.physics = patch.physics as unknown as PetPhysicsConfig;
+  }
+  if (isPlainObject(patch.ai)) {
+    out.ai = patch.ai as unknown as PetAiConfig;
+  }
+  if (isPlainObject(patch.eventsRefreshSec)) {
+    out.eventsRefreshSec = patch.eventsRefreshSec as unknown as PetEventsRefreshConfig;
+  }
+  if (Array.isArray(patch.pets)) {
+    out.pets = patch.pets as unknown as PetInstanceConfig[];
+  }
+  if (typeof patch.environmentCity === 'string') {
+    out.environmentCity = patch.environmentCity;
   }
   return out;
 }
@@ -311,7 +344,7 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
     if (!patchRaw || typeof patchRaw !== 'object' || Array.isArray(patchRaw)) {
       return { ok: false, error: 'invalid-patch' };
     }
-    // info 白名单收窄补丁：形态/布尔/数值/音频/价目/峰谷六组各取合法字段，未知字段静默丢弃
+    // info 白名单收窄补丁：形态/布尔/数值/音频/价目/峰谷/结构化配置各组各取合法字段，未知字段静默丢弃
     const patch: Partial<PetSettings> = {
       ...pickSkin(patchRaw as Record<string, unknown>),
       ...pickVoiceAnnounceSourcePriority(patchRaw as Record<string, unknown>),
@@ -321,6 +354,7 @@ export default async function idePetSettingsRpc(props: Props): Promise<IdePetSet
       ...pickPricing(patchRaw as Record<string, unknown>),
       ...pickPricingCurrency(patchRaw as Record<string, unknown>),
       ...pickPeakConfig(patchRaw as Record<string, unknown>),
+      ...pickStructuredFields(patchRaw as Record<string, unknown>),
     };
     if (Object.keys(patch).length === 0) {
       return { ok: false, error: 'no-valid-fields' };

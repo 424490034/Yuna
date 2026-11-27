@@ -268,6 +268,41 @@ describe('petSettingsRpc', () => {
     expect(mockUpdateSettings).not.toHaveBeenCalled();
   });
 
+  // info update：结构化配置字段（physics/ai/pets 等）在白名单内并透传存储层
+  it('update 动作接受结构化配置字段', async () => {
+    const physics = { restitution: 5, gravity: -10 };
+    const ai = { chatMemoryRounds: 500 };
+    const pets = [{ id: 'b', size: 999 }];
+    await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { physics, ai, pets, environmentCity: '北京' } }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      physics,
+      ai,
+      pets,
+      environmentCity: '北京',
+    });
+    expect(mockPushSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  // info update：字体与通知开关在白名单内
+  it('update 动作接受字体与通知开关', async () => {
+    await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { font: 14, notificationsEnabled: false } }),
+    );
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ font: 14, notificationsEnabled: false });
+  });
+
+  // info update：结构字段类型非法时剔除（全部字段被剔除则拒绝写入）
+  it('update 动作剔除非法结构字段', async () => {
+    const result = await idePetSettingsRpc(
+      buildRequest({ action: 'update', patch: { physics: 'nope', pets: 'nope' } }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('no-valid-fields');
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
   // info 未知 action 拒绝
   it('未知 action 返回 invalid-action', async () => {
     const result = await idePetSettingsRpc(
