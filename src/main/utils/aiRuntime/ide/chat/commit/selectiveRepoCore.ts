@@ -4,26 +4,13 @@
  * 所有命令以数组参数执行，不经过 shell；调用方可注入 GIT_INDEX_FILE 等环境变量。
  */
 
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { buildGitEnv } from '../../../../nodeServer/server/ideAsync/gitRunCore';
+import { readHeadBlob, runGitText } from './selectiveBlobCore';
 
-/** git 命令结果 */
-export interface GitResult {
-	ok: boolean;
-	stdout: string;
-	stderr: string;
-	exitCode: number | null;
-}
-
-/** git 原始字节结果 */
-export interface GitBufferResult {
-	ok: boolean;
-	stdout: Buffer;
-	stderr: string;
-	exitCode: number | null;
-}
+export { runGitText };
+export { runGitBuffer } from './selectiveBlobCore';
+export type { GitBufferResult, GitResult } from './selectiveBlobCore';
 
 /** 仓库身份 */
 export interface RepoIdentity {
@@ -49,72 +36,6 @@ export interface DirtyPath {
 	untracked: boolean;
 	/** 嵌套仓库/子模块 */
 	submodule: boolean;
-}
-
-/** 执行 git 文本命令 */
-export function runGitText(cwd: string, args: readonly string[], extraEnv?: NodeJS.ProcessEnv): Promise<GitResult> {
-	return new Promise((resolve) => {
-		execFile(
-			'git',
-			[...args],
-			{
-				cwd,
-				env: { ...buildGitEnv(), ...extraEnv },
-				encoding: 'utf8',
-				maxBuffer: 32 * 1024 * 1024,
-				windowsHide: true,
-			},
-			(error, stdout, stderr) => {
-				const code =
-					error && typeof (error as { code?: unknown }).code === 'number'
-						? ((error as { code?: number }).code ?? null)
-						: error
-							? null
-							: 0;
-				resolve({
-					ok: !error,
-					stdout: String(stdout ?? ''),
-					stderr: String(stderr ?? ''),
-					exitCode: code,
-				});
-			},
-		);
-	});
-}
-
-/** 执行 git 命令并返回原始字节（用于二进制 blob） */
-export function runGitBuffer(
-	cwd: string,
-	args: readonly string[],
-	extraEnv?: NodeJS.ProcessEnv,
-): Promise<GitBufferResult> {
-	return new Promise((resolve) => {
-		execFile(
-			'git',
-			[...args],
-			{
-				cwd,
-				env: { ...buildGitEnv(), ...extraEnv },
-				encoding: 'buffer',
-				maxBuffer: 64 * 1024 * 1024,
-				windowsHide: true,
-			},
-			(error, stdout, stderr) => {
-				const code =
-					error && typeof (error as { code?: unknown }).code === 'number'
-						? ((error as { code?: number }).code ?? null)
-						: error
-							? null
-							: 0;
-				resolve({
-					ok: !error,
-					stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ''),
-					stderr: String(stderr ?? ''),
-					exitCode: code,
-				});
-			},
-		);
-	});
 }
 
 /** 探测仓库身份；非仓库返回 null */
@@ -200,10 +121,10 @@ export async function readHeadModes(
 	return modes;
 }
 
-/** 读取 HEAD 中某路径的原始内容；不存在返回 null */
+/** 读取 HEAD 中某路径的原始内容；不存在或超过文本上限返回 null */
 export async function readHeadBytes(topLevel: string, head: string, rel: string): Promise<Buffer | null> {
-	const result = await runGitBuffer(topLevel, ['cat-file', 'blob', `${head}:${rel}`]);
-	return result.ok ? result.stdout : null;
+	const blob = await readHeadBlob(topLevel, head, rel);
+	return blob.oversized ? null : blob.bytes;
 }
 
 /** 工作区文件状态：内容字节、git mode、是否符号链接 */

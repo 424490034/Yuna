@@ -11,7 +11,10 @@ import {
 } from './selectiveAttributionCore';
 import { renderDraftShow, renderDraftSummary } from './selectiveDraftReportCore';
 import { matchFiles, onlyInFiles, selectInFiles } from './selectiveDraftSelectionCore';
+import type { WholeFileState } from './selectiveBlobCore';
 import type { FileState } from './selectivePatchCore';
+
+export type { WholeFileState } from './selectiveBlobCore';
 
 /** 文件无行归属、需整体提交的原因 */
 export type WholeReason = 'content' | 'symlink' | 'mode';
@@ -23,7 +26,10 @@ export interface FileChange {
 	work: string | null;
 	headMode: string | null;
 	mode: string | null;
+	/** 整体提交原因 */
 	whole?: WholeReason;
+	/** 草稿创建时冻结的整体文件 before/after blob */
+	wholeState?: { before: WholeFileState | null; after: WholeFileState | null };
 	attribution?: Attribution;
 	classification?: Classification;
 	selected: Set<number>;
@@ -32,16 +38,14 @@ export interface FileChange {
 	hint?: CallRecord;
 }
 
-/** 提交内容：文本状态或工作区整体 */
+/** 提交内容：文本状态或草稿期冻结的整体文件 blob */
 export type SelectedChange =
 	| { kind: 'text'; path: string; before: FileState | null; after: FileState | null }
 	| {
 			kind: 'whole';
 			path: string;
-			added: boolean;
-			/** 符号链接等已知内容的整体提交；缺省按工作区 diff 取整体补丁 */
-			before?: FileState | null;
-			after?: FileState | null;
+			before: WholeFileState | null;
+			after: WholeFileState | null;
 	  };
 
 /** 选择目标：路径（精确/通配/唯一后缀）与可选 grep */
@@ -97,34 +101,15 @@ export class Draft {
 		const changes: SelectedChange[] = [];
 		for (const file of this.files) {
 			if (!file.attribution) {
-				if (!file.wholeSelected) {
+				if (!file.wholeSelected || !file.wholeState) {
 					continue;
 				}
-				// info 符号链接以目标文本整体提交，避免 diff --no-index 跟随链接丢失 120000 模式
-				if (file.whole === 'symlink') {
-					changes.push({
-						kind: 'whole',
-						path: file.path,
-						added: file.headMode === null,
-						before:
-							file.headMode === '120000' && file.head !== null
-								? { text: file.head, mode: '120000' }
-								: null,
-						after: file.mode === '120000' && file.work !== null ? { text: file.work, mode: '120000' } : null,
-					});
-					continue;
-				}
+				// info 整体文件只提交草稿期冻结的 blob，草稿审阅后的文件改动不会混入
 				changes.push({
 					kind: 'whole',
 					path: file.path,
-					added: file.headMode === null,
-					// info 模式变更等文本整体改动保留两侧快照，原生 diff 失败时可回退逐字补丁
-					...(file.head !== null && file.work !== null && file.headMode !== null && file.mode !== null
-						? {
-								before: { text: file.head, mode: file.headMode },
-								after: { text: file.work, mode: file.mode },
-							}
-						: {}),
+					before: file.wholeState.before,
+					after: file.wholeState.after,
 				});
 				continue;
 			}
