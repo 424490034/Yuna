@@ -1,9 +1,5 @@
-/**
- * live assistant 尾部行：独立订阅 streamingStore，按 delta 只重渲染自身，
- * 历史消息行不因流式 chunk 重建。preflight/assistant 两种变体复用既有消息 DOM。
- */
-
-import { memo, type RefObject } from 'react';
+/** live assistant 尾部行：独立订阅 streamingStore，按 delta 只重渲染自身。 */
+import { memo, useRef, type ReactNode, type RefObject } from 'react';
 import { ChatMarkdown } from './ChatMarkdown';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import type { TFunction } from '../../i18n';
@@ -15,6 +11,11 @@ import {
 	useThinkingTick,
 } from '../../utils/streamingStore';
 import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
+import {
+	isSameLiveTailFrame,
+	quantizeThoughtElapsed,
+	type LiveTailFrameData,
+} from '../../utils/liveTailFrameGate';
 
 /** live 行动作区与过程区两种渲染变体 */
 export type LiveAssistantTailVariant = 'preflight' | 'assistant';
@@ -45,10 +46,7 @@ export type LiveAssistantTailProps = {
 	shouldInstantTogglePreflight: () => boolean;
 };
 
-/**
- * live 助手尾部：内部订阅正文/思考/工具预览/块，父级只在「是否有 live」翻转时重渲染。
- * memo 保证父级因滚动/测量等无关状态重渲染时，无内容变化则整体跳过。
- */
+/** live 助手尾部：内部订阅正文/思考/工具预览/块，父级无关重渲染由 memo 跳过。 */
 export const LiveAssistantTail = memo(function LiveAssistantTail({
 	variant,
 	t,
@@ -80,9 +78,7 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 	// info 本回合已结束、只剩后台任务：不再按「正在生成」渲染
 	const awaitingAsyncWorkHere =
 		awaitingReply && awaitingAsyncWork && composerMode !== 'team';
-	const agentOrPlanStreaming =
-		isAgentLayout && awaitingReply && !awaitingAsyncWorkHere;
-
+	const agentOrPlanStreaming = isAgentLayout && awaitingReply && !awaitingAsyncWorkHere;
 	// info live 思考耗时：思考阶段按秒跳动，流式阶段取首 token 耗时
 	let liveThoughtMeta: {
 		phase: 'thinking' | 'streaming';
@@ -105,110 +101,150 @@ export const LiveAssistantTail = memo(function LiveAssistantTail({
 					: Math.max(0, (Date.now() - startedAt) / 1000);
 		liveThoughtMeta = {
 			phase,
-			elapsedSeconds: elapsed,
+			// info 量化到可见精度：秒数未变时指纹不变，跳过尾部重建
+			elapsedSeconds: quantizeThoughtElapsed(elapsed),
 			streamingThinking,
 		};
 	}
+	// info 尾部渲染指纹：覆盖影响输出的全部数据，指纹等价时直接复用上次节点
+	const frame: LiveTailFrameData = {
+		variant,
+		composerMode,
+		awaitingReply,
+		awaitingAsyncWork: awaitingAsyncWorkHere,
+		agentStreaming: agentOrPlanStreaming,
+		hasActiveSubAgent,
+		workspace,
+		focusFillPx: activeTurnFocusFillPx,
+		thoughtPhase: liveThoughtMeta?.phase ?? 'none',
+		thoughtElapsed: liveThoughtMeta?.elapsedSeconds ?? 0,
+		thoughtStreamingThinking: liveThoughtMeta?.streamingThinking ?? '',
+		streaming,
+		streamingThinking,
+		toolPreview: streamingToolPreview,
+		liveBlocks: liveAssistantBlocks,
+		revertedFiles,
+		revertedChangeKeys,
+		callbacks: [
+			t,
+			onOpenAgentConversationFile,
+			onRunCommand,
+			onStopAwaitingAsyncWork,
+			onPreflightLayoutChange,
+			shouldInstantTogglePreflight,
+		],
+	};
+	const frameRef = useRef<{ frame: LiveTailFrameData; node: ReactNode } | null>(null);
+	const sameFrame = frameRef.current != null && isSameLiveTailFrame(frameRef.current.frame, frame);
 
 	// info 过程区变体：仅 agent/plan 拆分布局下渲染
-	if (variant === 'preflight') {
-		if (!isAgentLayout) {
-			return null;
+	const buildTailNode = (): ReactNode => {
+		if (variant === 'preflight') {
+			if (!isAgentLayout) {
+				return null;
+			}
+			return (
+				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
+					<div className="ref-msg-assistant-body">
+						<ChatMarkdown
+							content={streaming}
+							agentUi
+							planUi={composerMode === 'plan'}
+							workspaceRoot={workspace}
+							onOpenAgentFile={onOpenAgentConversationFile}
+							onRunCommand={onRunCommand}
+							streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
+							showAgentWorking={agentOrPlanStreaming}
+							hidePendingActivityTextCluster
+							liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
+							liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
+							revertedPaths={revertedFiles}
+							revertedChangeKeys={revertedChangeKeys}
+							skipPlanTodo
+							awaitingAsyncWork={awaitingAsyncWorkHere}
+							onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
+							renderMode="preflight"
+							preserveLivePreflight={agentOrPlanStreaming}
+							typewriter={agentOrPlanStreaming && awaitingReply}
+							shouldInstantTogglePreflight={shouldInstantTogglePreflight}
+							onPreflightLayoutChange={onPreflightLayoutChange}
+						/>
+					</div>
+				</div>
+			);
 		}
+
+		// info 空正文等待态：尚未产出任何内容时展示 pending/执行中指示
+		const pendingEmptyAssistant =
+			streaming.trim() === '' && awaitingReply && streamingToolPreview == null;
+		const agentWorkingEmptyAssistant =
+			pendingEmptyAssistant &&
+			agentOrPlanStreaming &&
+			(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
+		const assistantTurnFocusFillPx = awaitingReply ? activeTurnFocusFillPx : 0;
+		const useAgentSplit =
+			isAgentLayout || assistantMessageUsesAgentToolProtocol(streaming);
+
 		return (
-			<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
+			<div className="ref-msg-slot ref-msg-slot--assistant">
 				<div className="ref-msg-assistant-body">
-					<ChatMarkdown
-						content={streaming}
-						agentUi
-						planUi={composerMode === 'plan'}
-						workspaceRoot={workspace}
-						onOpenAgentFile={onOpenAgentConversationFile}
-						onRunCommand={onRunCommand}
-						streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
-						showAgentWorking={agentOrPlanStreaming}
-						hidePendingActivityTextCluster
-						liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
-						liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
-						revertedPaths={revertedFiles}
-						revertedChangeKeys={revertedChangeKeys}
-						skipPlanTodo
-						awaitingAsyncWork={awaitingAsyncWorkHere}
-						onStopAwaitingAsyncWork={onStopAwaitingAsyncWork}
-						renderMode="preflight"
-						preserveLivePreflight={agentOrPlanStreaming}
-						typewriter={agentOrPlanStreaming && awaitingReply}
-						shouldInstantTogglePreflight={shouldInstantTogglePreflight}
-						onPreflightLayoutChange={onPreflightLayoutChange}
-					/>
+					{agentWorkingEmptyAssistant ? (
+						// info 工具执行期等待指示：避免 outcome 气泡空白
+						<span className="ref-bubble-working" aria-live="polite">
+							<span className="ref-bubble-pending-dot" />
+							<span className="ref-bubble-pending-dot" />
+							<span className="ref-bubble-pending-dot" />
+							<span className="ref-bubble-working-text">
+								{hasActiveSubAgent ? t('app.assistantWorking') : t('app.assistantWorkingTools')}
+							</span>
+						</span>
+					) : pendingEmptyAssistant ? (
+						<>
+							<span className="ref-bubble-pending" aria-hidden>
+								<span className="ref-bubble-pending-dot" />
+								<span className="ref-bubble-pending-dot" />
+								<span className="ref-bubble-pending-dot" />
+							</span>
+							{assistantTurnFocusFillPx > 0 ? (
+								<div
+									className="ref-md-root ref-md-root--agent-chat"
+									data-turn-focus-fill-px={String(assistantTurnFocusFillPx)}
+									style={{ paddingBottom: `${assistantTurnFocusFillPx}px` }}
+									aria-hidden
+								/>
+							) : null}
+						</>
+					) : (
+						<ChatMarkdown
+							content={streaming}
+							agentUi={useAgentSplit}
+							assistantBubbleVariant="default"
+							planUi={composerMode === 'plan'}
+							workspaceRoot={workspace}
+							onOpenAgentFile={onOpenAgentConversationFile}
+							onRunCommand={onRunCommand}
+							streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
+							showAgentWorking={agentOrPlanStreaming}
+							hidePendingActivityTextCluster
+							liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
+							liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
+							revertedPaths={revertedFiles}
+							revertedChangeKeys={revertedChangeKeys}
+							skipPlanTodo
+							renderMode={useAgentSplit ? 'outcome' : 'all'}
+							typewriter={awaitingReply}
+							turnFocusFillPx={assistantTurnFocusFillPx}
+						/>
+					)}
 				</div>
 			</div>
 		);
+	};
+
+	if (sameFrame && frameRef.current) {
+		return frameRef.current.node;
 	}
-
-	// info 空正文等待态：尚未产出任何内容时展示 pending/执行中指示
-	const pendingEmptyAssistant =
-		streaming.trim() === '' && awaitingReply && streamingToolPreview == null;
-	const agentWorkingEmptyAssistant =
-		pendingEmptyAssistant &&
-		agentOrPlanStreaming &&
-		(liveAssistantBlocks.blocks.length > 0 || liveThoughtMeta != null);
-	const assistantTurnFocusFillPx = awaitingReply ? activeTurnFocusFillPx : 0;
-	const useAgentSplit =
-		isAgentLayout || assistantMessageUsesAgentToolProtocol(streaming);
-
-	return (
-		<div className="ref-msg-slot ref-msg-slot--assistant">
-			<div className="ref-msg-assistant-body">
-				{agentWorkingEmptyAssistant ? (
-					// info 工具执行期等待指示：避免 outcome 气泡空白
-					<span className="ref-bubble-working" aria-live="polite">
-						<span className="ref-bubble-pending-dot" />
-						<span className="ref-bubble-pending-dot" />
-						<span className="ref-bubble-pending-dot" />
-						<span className="ref-bubble-working-text">
-							{hasActiveSubAgent ? t('app.assistantWorking') : t('app.assistantWorkingTools')}
-						</span>
-					</span>
-				) : pendingEmptyAssistant ? (
-					<>
-						<span className="ref-bubble-pending" aria-hidden>
-							<span className="ref-bubble-pending-dot" />
-							<span className="ref-bubble-pending-dot" />
-							<span className="ref-bubble-pending-dot" />
-						</span>
-						{assistantTurnFocusFillPx > 0 ? (
-							<div
-								className="ref-md-root ref-md-root--agent-chat"
-								data-turn-focus-fill-px={String(assistantTurnFocusFillPx)}
-								style={{ paddingBottom: `${assistantTurnFocusFillPx}px` }}
-								aria-hidden
-							/>
-						) : null}
-					</>
-				) : (
-					<ChatMarkdown
-						content={streaming}
-						agentUi={useAgentSplit}
-						assistantBubbleVariant="default"
-						planUi={composerMode === 'plan'}
-						workspaceRoot={workspace}
-						onOpenAgentFile={onOpenAgentConversationFile}
-						onRunCommand={onRunCommand}
-						streamingToolPreview={agentOrPlanStreaming ? streamingToolPreview : null}
-						showAgentWorking={agentOrPlanStreaming}
-						hidePendingActivityTextCluster
-						liveAgentBlocksState={agentOrPlanStreaming ? liveAssistantBlocks : null}
-						liveThoughtMeta={agentOrPlanStreaming ? liveThoughtMeta : null}
-						revertedPaths={revertedFiles}
-						revertedChangeKeys={revertedChangeKeys}
-						skipPlanTodo
-						renderMode={useAgentSplit ? 'outcome' : 'all'}
-						typewriter={awaitingReply}
-						turnFocusFillPx={assistantTurnFocusFillPx}
-					/>
-				)}
-			</div>
-		</div>
-	);
+	const node = buildTailNode();
+	frameRef.current = { frame, node };
+	return node;
 });
