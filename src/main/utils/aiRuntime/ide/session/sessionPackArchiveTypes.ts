@@ -61,6 +61,8 @@ export interface PackSessionArchiveInput {
   compress?: boolean;
   /** 压缩是否启用 worker 线程（缺省启用，失败回退流式） */
   useWorkerCompression?: boolean;
+  /** 归档租约目录覆盖（缺省落在会话存储根 .session-claims） */
+  leaseDir?: string;
 }
 
 /** 打包结论 */

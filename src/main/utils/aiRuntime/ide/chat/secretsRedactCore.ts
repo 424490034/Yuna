@@ -1,10 +1,20 @@
 /** secretsRedactCore — 运行期 secrets 占位脱敏纯核心（发送前防线） */
+import {
+  compileSecretRegex,
+  secretRegexReplacement,
+  secretRegexSignature,
+  type CompiledSecretRegex,
+  type SecretRegexSpec,
+} from '../../core/secrets/secretRegexCore';
 import { transformToolResultOutput } from './secretsToolOutputCore';
+import { loadProjectSecrets } from './projectSecretsCore';
 
 /** 脱敏条目（name 为稳定占位命名，value 为待替换密钥值） */
 export interface SecretEntry {
   name: string;
   value: string;
+  /** 正则规则（存在时按规则脱敏，value 仅作去重签名） */
+  regex?: SecretRegexSpec;
 }
 
 /** 脱敏替换结果 */
@@ -73,9 +83,36 @@ function tryPercentDecode(value: string): string | null {
   }
 }
 
+/** 环境变量 + 项目密钥收集选项 */
+export interface CollectEnvironmentSecretsOptions {
+  /** 项目根目录（显式 null 表示禁用项目密钥加载） */
+  projectDir?: string | null;
+}
+
+/** 项目密钥目录环境变量（缺省回退当前工作目录） */
+export const PROJECT_SECRETS_DIR_ENV = 'YUNA_PROJECT_DIR';
+
+/**
+ * 解析项目密钥根目录。
+ * @param options 收集选项
+ * @returns 目录；跳过时为 null
+ */
+function resolveProjectSecretsDir(
+  options: CollectEnvironmentSecretsOptions | undefined,
+): string | null {
+  if (options?.projectDir === null) {
+    return null;
+  }
+  if (typeof options?.projectDir === 'string' && options.projectDir.trim().length > 0) {
+    return options.projectDir;
+  }
+  return process.env[PROJECT_SECRETS_DIR_ENV]?.trim() || process.cwd();
+}
+
 /** 收集环境变量凭据：按变量名扫描，并提取连接串内嵌密码（原始与解码双份） */
 export function collectEnvironmentSecretEntries(
   env: NodeJS.ProcessEnv = process.env,
+  options?: CollectEnvironmentSecretsOptions,
 ): SecretEntry[] {
   const values: string[] = [];
   for (const [key, value] of Object.entries(env)) {
@@ -98,7 +135,47 @@ export function collectEnvironmentSecretEntries(
       values.push(decoded);
     }
   }
-  return collectSecretEntries(values, 'env-secret');
+  const envEntries = collectSecretEntries(values, 'env-secret');
+  // info 生产环境默认并入项目 .yuna/secrets.yml；注入 env 的单测默认不触盘
+  const shouldLoadProject = options !== undefined || env === process.env;
+  if (!shouldLoadProject) {
+    return envEntries;
+  }
+  const projectDir = resolveProjectSecretsDir(options);
+  if (projectDir === null) {
+    return envEntries;
+  }
+  const project = loadProjectSecrets(projectDir);
+  return project.entries.length === 0
+    ? envEntries
+    : mergeSecretEntries(envEntries, project.entries);
+}
+
+/** 正则规则编译缓存（键 = 规则签名，容量有界） */
+const regexCompileCache = new Map<string, CompiledSecretRegex | null>();
+
+/** 正则规则编译缓存最大条目数 */
+const REGEX_COMPILE_CACHE_MAX = 256;
+
+/**
+ * 取编译后的正则规则（带进程内缓存）。
+ * @param spec 正则规则
+ * @returns 编译结果
+ */
+function getCompiledSecretRegex(spec: SecretRegexSpec): CompiledSecretRegex | null {
+  const key = secretRegexSignature(spec);
+  if (regexCompileCache.has(key)) {
+    return regexCompileCache.get(key) ?? null;
+  }
+  const compiled = compileSecretRegex(spec);
+  if (regexCompileCache.size >= REGEX_COMPILE_CACHE_MAX) {
+    const oldest = regexCompileCache.keys().next().value;
+    if (oldest !== undefined) {
+      regexCompileCache.delete(oldest);
+    }
+  }
+  regexCompileCache.set(key, compiled);
+  return compiled;
 }
 
 /** 脱敏记忆化条目数上限 */
@@ -128,9 +205,14 @@ export function secretsRedactMemoStats(): { entries: number; chars: number } {
   return { entries: redactMemo.size, chars: redactMemoChars };
 }
 
-/** 密钥集签名（同值同名的不同数组可复用结果） */
+/** 密钥集签名（同值同名的不同数组可复用结果；含正则规则签名防误复用） */
 function secretsSignature(secrets: readonly SecretEntry[]): string {
-  return secrets.map((entry) => `${entry.name}\u0001${entry.value}`).join('\u0000');
+  return secrets
+    .map(
+      (entry) =>
+        `${entry.name}\u0001${entry.value}\u0001${entry.regex ? secretRegexSignature(entry.regex) : ''}`,
+    )
+    .join('\u0000');
 }
 
 /**
@@ -157,7 +239,21 @@ export function redactSecrets(text: string, secrets: SecretEntry[]): RedactResul
   }
   let out = text;
   let count = 0;
-  for (const { name, value } of secrets) {
+  for (const entry of secrets) {
+    // info 正则规则：按 pattern 命中替换（命中文本不可还原，只做脱敏）
+    if (entry.regex) {
+      const compiled = getCompiledSecretRegex(entry.regex);
+      if (!compiled) {
+        continue;
+      }
+      const replacement = secretRegexReplacement(entry.regex, entry.name);
+      out = out.replace(compiled.regex, () => {
+        count += 1;
+        return replacement;
+      });
+      continue;
+    }
+    const { name, value } = entry;
     if (!out.includes(value)) {
       continue;
     }
