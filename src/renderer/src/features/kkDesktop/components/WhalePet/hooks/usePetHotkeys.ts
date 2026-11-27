@@ -61,8 +61,8 @@ export const usePetHotkeys = (options: PetHotkeysOptions): PetHotkeysController 
   useEffect(() => {
     /** 键盘按下分发 */
     const onKeyDown = (event: KeyboardEvent): void => {
-      // 非悬停或长按重复不响应
-      if (!hoveredRef.current || event.repeat) {
+      // 非悬停、长按重复或修饰键组合（Ctrl/Alt/Meta 系统快捷键冲突）不响应
+      if (!hoveredRef.current || event.repeat || event.ctrlKey || event.altKey || event.metaKey) {
         return;
       }
       /** 按键小写归一 */

@@ -199,7 +199,7 @@ export const usePetAnimation = (): PetAnimationController => {
     [playIdleCycle, startWorkLoop, stopWorkLoop],
   );
 
-  /** 漫游移动池调度（moves 池播放/静止回待机；从本 hook 拆分） */
+  /** 漫游移动池调度（moves 池播放/静止回待机；自带卸载清理，控制器引用 memo 稳定） */
   const locomotion = usePetLocomotion(animations, {
     stageRef,
     phaseRef,
@@ -208,14 +208,13 @@ export const usePetAnimation = (): PetAnimationController => {
     playIdleCycle,
   });
 
-  /** 卸载清理全部定时器 */
+  /** 卸载清理全部定时器（locomotion 定时器由其内部 effect 自清理，不在此重复） */
   useEffect(() => {
     return () => {
       clearIdleTimer();
       stopWorkLoop();
-      locomotion.cleanup();
     };
-  }, [clearIdleTimer, stopWorkLoop, locomotion]);
+  }, [clearIdleTimer, stopWorkLoop]);
 
   return {
     stageRef,
