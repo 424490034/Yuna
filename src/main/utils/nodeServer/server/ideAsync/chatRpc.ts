@@ -810,6 +810,13 @@ import {
   type IdeChatQueueItem,
 } from '../../../aiRuntime/ide/chat/ideChatQueue';
 
+// info 队列排空看门狗与在飞重试状态：提前声明，避免启动调度在声明前触发导致 TDZ
+const QUEUE_DRAIN_WATCHDOG_MS = 2000;
+let queueDrainWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+const queueInflightRetriesByThread = new Map<string, number>();
+const QUEUE_INFLIGHT_RETRY_MAX = 40;
+const QUEUE_INFLIGHT_RETRY_MS = 250;
+
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
   for (const line of chunk.split('\n')) {
@@ -5823,10 +5830,8 @@ function scheduleBootQueueDrain(): void {
 }
 
 /** 出队兜底看门狗周期（毫秒） */
-const QUEUE_DRAIN_WATCHDOG_MS = 2000;
 
 /** 出队兜底看门狗定时器（仅在存在待发队列时运行，队列清空即停表） */
-let queueDrainWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 
 /** 停止出队兜底看门狗（无待发队列时调用，避免长期空转） */
 function stopQueueDrainWatchdog(): void {
@@ -5860,10 +5865,7 @@ function ensureQueueDrainWatchdog(): void {
 }
 
 /** 队首派发遭遇 chat-in-flight 的线程级重试计数 */
-const queueInflightRetriesByThread = new Map<string, number>();
 /** chat-in-flight 延迟重试上限与间隔（有限次后交兜底看门狗继续） */
-const QUEUE_INFLIGHT_RETRY_MAX = 40;
-const QUEUE_INFLIGHT_RETRY_MS = 250;
 
 /** 安排一次 chat-in-flight 后的延迟重试：队首保持 queued，不丢项 */
 function scheduleQueueDrainAfterInflight(threadId: string): void {

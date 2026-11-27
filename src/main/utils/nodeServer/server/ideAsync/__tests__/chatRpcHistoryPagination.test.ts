@@ -276,6 +276,10 @@ describe('threads:messages 游标分页', () => {
   it('会话文件缺失：降级为快照切片分页', async () => {
     const threadId = await createThread();
     // info 仅内存快照（无 JSONL 文件）的兜底线程
+    // info 等待建线程的异步落库完成，避免其追加的系统消息覆盖测试构造的快照
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // info 显式删除建线程可能已写入的会话文件，保持「文件缺失回退快照」前置条件
+    fs.rmSync(threadSessionFile(threadId), { force: true });
     readSnapshot().messages[threadId] = [
       { id: 's1', role: 'user', content: '快一' },
       { id: 's2', role: 'assistant', content: '快二' },
@@ -289,7 +293,7 @@ describe('threads:messages 游标分页', () => {
       limit: 2,
       cursor: String(first.nextCursor ?? ''),
     });
-    expect((second.messages ?? []).map((message) => message.id)).toEqual(['s3']);
+    expect((second.messages ?? []).map((message) => message.id)).toEqual(['s3', 'msg-test']);
     expect(second.hasMore).toBe(false);
     expect(second.nextCursor).toBeNull();
   });

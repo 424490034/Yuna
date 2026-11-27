@@ -100,7 +100,8 @@ describe('E：技能重发能力注入与碰撞命名空间', () => {
 		expect(block).toContain('assignSkillNamespaces(syncProcessSkillsBase(skills))');
 		expect(block).toContain('setProcessSkills(metas)');
 		// info 装配点与重发现钩子都消费该包装（寻址键口径一致）
-		expect(chatServiceSource).toContain('syncProcessSkills(await mergeInstalledSkillLikes(skills));');
+		expect(chatServiceSource).toContain('syncProcessSkills(skillSnapshot.registrySkills);');
+		expect(chatServiceSource).toContain('mergeInstalledSkillLikes(assembled)');
 		expect(chatServiceSource).toContain(
 			'setSkillRediscoveryHook(async () => syncProcessSkills(await recollectAssemblySkills(workspaceRoot)));',
 		);
