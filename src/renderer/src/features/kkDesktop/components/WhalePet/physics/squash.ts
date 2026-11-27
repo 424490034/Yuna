@@ -36,7 +36,6 @@ function solveBackC1(targetPeak: number): number {
   for (let i = 0; i < 64; i++) {
     // 当前中点的曲线峰值
     const mid = (lo + hi) / 2;
-    const u = -mid / (3 * (mid + 1));
     const peak = 1 + (4 * mid ** 3) / (27 * (mid + 1) ** 2);
     if (peak < targetPeak) {
       lo = mid;
