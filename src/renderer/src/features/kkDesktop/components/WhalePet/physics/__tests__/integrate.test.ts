@@ -113,4 +113,42 @@ describe('physics/integrate', () => {
     stepBody(body, OPEN_BOUNDS, physics, 0.016);
     expect(body).toEqual(snapshot);
   });
+
+  it('resting 临界：恰 RESTING_VX=20 / RESTING_VY=30 判静止（<= 语义）', () => {
+    const physics: PetPhysicsConfigInput = { ...DEFAULT_PET_PHYSICS };
+    const bounds: Bounds = { minX: 0, minY: 0, maxX: 2000, maxY: 1000 };
+    // 贴地 (y+half=maxY) 且 vx=20/vy=30 恰达阈值 → resting
+    const body = makeBody({ x: 500, y: 950, vx: 20, vy: 30 });
+    const next = stepBody(body, bounds, physics, 0.0001);
+    expect(next.resting).toBe(true);
+    expect(next.vx).toBe(0);
+    expect(next.vy).toBe(0);
+  });
+
+  it('resting 临界：超过阈值不判静止', () => {
+    const physics: PetPhysicsConfigInput = { ...DEFAULT_PET_PHYSICS };
+    const bounds: Bounds = { minX: 0, minY: 0, maxX: 2000, maxY: 1000 };
+    const body = makeBody({ x: 500, y: 950, vx: 20.1, vy: 30.1 });
+    const next = stepBody(body, bounds, physics, 0.0001);
+    expect(next.resting).toBe(false);
+  });
+
+  it('dt=0 时不推进不崩溃', () => {
+    const physics: PetPhysicsConfigInput = { ...DEFAULT_PET_PHYSICS };
+    const body = makeBody({ x: 500, y: 5000, vx: 100, vy: 100 });
+    const next = stepBody(body, OPEN_BOUNDS, physics, 0);
+    expect(next.x).toBe(500);
+    expect(next.y).toBe(5000);
+  });
+
+  it('dt 负值夹取为 0（不推进不崩溃）', () => {
+    const physics: PetPhysicsConfigInput = { ...DEFAULT_PET_PHYSICS };
+    const body = makeBody({ x: 500, y: 5000, vx: 100, vy: 100 });
+    const next = stepBody(body, OPEN_BOUNDS, physics, -0.05);
+    expect(next.x).toBe(500);
+    expect(next.y).toBe(5000);
+    // 重力按 0 时长累加，速度不变
+    expect(next.vx).toBe(100);
+    expect(next.vy).toBe(100);
+  });
 });

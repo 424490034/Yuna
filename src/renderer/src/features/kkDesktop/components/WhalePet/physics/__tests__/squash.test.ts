@@ -65,4 +65,11 @@ describe('physics/squash', () => {
     // 中间速度按线性插值
     expect(squashScale(1200, 99, false)).toBeCloseTo(0.6, 6);
   });
+
+  it('落地速度边界值：恰 = 300 / 1500 为映射端点', () => {
+    // 恰 = SQUASH_SPEED_MIN=300 → 深度 0.75（speedRatio=0）
+    expect(squashScale(300, 99, false)).toBeCloseTo(SQUASH_DEPTH_MAX, 6);
+    // 恰 = SQUASH_SPEED_MAX=1500 → 深度 0.55（speedRatio=1）
+    expect(squashScale(1500, 99, false)).toBeCloseTo(SQUASH_DEPTH_MIN, 6);
+  });
 });

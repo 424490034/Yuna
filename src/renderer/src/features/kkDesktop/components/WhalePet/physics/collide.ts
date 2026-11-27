@@ -3,6 +3,9 @@
  *
  * 法向（x 轴）按一维动量公式交换：v1n' = ((m1-e*m2)*v1n+(1+e)*m2*v2n)/(m1+m2)，
  * e = COLLISION_E，质量∝size²；切向分量保留；无重叠时不触发。
+ *
+ * 注意：仅做速度交换，不做位置分离——持续重叠场景的防粘连
+ * （连续帧重复触发互撞且 e≈1 能量几乎不衰减）由调用方（Task 6 接线）处理。
  */
 import { COLLISION_E, PetBody } from './constants';
 
