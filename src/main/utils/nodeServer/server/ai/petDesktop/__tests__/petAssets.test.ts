@@ -32,8 +32,22 @@ function buildConfig(pets: string[]): string {
   });
 }
 
+/** 响应桩接口（断言用） */
+interface TestResponse {
+  status: jest.Mock;
+  setHeader: jest.Mock;
+  send: jest.Mock;
+  json: jest.Mock;
+}
+
+/** handler 请求 props 形状（测试专用强类型） */
+interface TestProps {
+  requestBody: { params: { root: string; file: string } };
+  responseBody: TestResponse;
+}
+
 /** 响应桩（记录 status/send/json 调用） */
-function buildRes() {
+function buildRes(): TestResponse {
   return {
     status: jest.fn().mockReturnThis(),
     setHeader: jest.fn(),
@@ -43,11 +57,11 @@ function buildRes() {
 }
 
 /** 构造 handler 请求 props（GET 静态路由走 express params） */
-function buildProps(root: string, file: string) {
+function buildProps(root: string, file: string): TestProps {
   return {
     requestBody: { params: { root, file } },
     responseBody: buildRes(),
-  } as never;
+  };
 }
 
 /** 临时夹具目录 */
@@ -71,7 +85,7 @@ afterAll(() => {
 describe('petAssetFile 静态素材路由', () => {
   it('合法 root + 文件返回 200 并发送文件字节', async () => {
     const props = buildProps('pig', 'idle.webm');
-    await petAssetFile(props);
+    await petAssetFile(props as never);
     const res = props.responseBody;
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith(expect.anything());
@@ -79,7 +93,7 @@ describe('petAssetFile 静态素材路由', () => {
 
   it('未注册 root（含 main 前端 glob 包）返回 404', async () => {
     const props = buildProps('main', 'idle.webm');
-    await petAssetFile(props);
+    await petAssetFile(props as never);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
     expect(props.responseBody.json).toHaveBeenCalledWith(
       expect.objectContaining({ ok: false }),
@@ -88,13 +102,13 @@ describe('petAssetFile 静态素材路由', () => {
 
   it('文件不存在返回 404', async () => {
     const props = buildProps('pig', 'missing.webm');
-    await petAssetFile(props);
+    await petAssetFile(props as never);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
   });
 
   it('目录穿越参数拒绝并返回 404', async () => {
     const props = buildProps('pig', '../pet/pig-config.json');
-    await petAssetFile(props);
+    await petAssetFile(props as never);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
   });
 });
