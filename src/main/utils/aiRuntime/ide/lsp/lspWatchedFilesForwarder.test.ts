@@ -273,6 +273,46 @@ describe('LspWatchedFilesForwarder', () => {
 		]);
 	});
 
+	it('Linux 主动逐目录监听：树根保留，依赖/版本库目录跳过', async () => {
+		const readdir = async (dir: string): Promise<LspDirectoryEntry[]> => {
+			if (path.normalize(dir) !== path.normalize(ROOT)) {
+				return [];
+			}
+			return [
+				{ name: 'src', isDirectory: true },
+				{ name: 'node_modules', isDirectory: true },
+				{ name: '.git', isDirectory: true },
+			];
+		};
+		const { forwarder, watchers } = setup(() => true, {
+			readdir,
+			platform: 'linux',
+			inotifyLimit: 8,
+		});
+		forwarder.register({ serverId: 'ts', registrationId: 'r1', options: { watchers: [{ globPattern: '**/*.ts' }] } });
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		const src = path.join(ROOT, 'src');
+		expect(watchers.recursiveFlags.get(ROOT)).toBe(false);
+		expect(watchers.listeners.has(src)).toBe(true);
+		expect(watchers.recursiveFlags.get(src)).toBe(false);
+		expect(watchers.listeners.has(path.join(ROOT, 'node_modules'))).toBe(false);
+		expect(watchers.listeners.has(path.join(ROOT, '.git'))).toBe(false);
+	});
+
+	it('预算仅剩树根时子目录不监听', async () => {
+		const readdir = async (dir: string): Promise<LspDirectoryEntry[]> =>
+			path.normalize(dir) === path.normalize(ROOT) ? [{ name: 'src', isDirectory: true }] : [];
+		const { forwarder, watchers } = setup(() => true, {
+			readdir,
+			platform: 'linux',
+			inotifyLimit: 1,
+		});
+		forwarder.register({ serverId: 'ts', registrationId: 'r1', options: { watchers: [{ globPattern: '**/*.ts' }] } });
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(watchers.listeners.has(ROOT)).toBe(true);
+		expect(watchers.listeners.has(path.join(ROOT, 'src'))).toBe(false);
+	});
+
 	it('聚合后把受影响的文件路径交给缓存失效回调', () => {
 		const { forwarder, watchers, changes } = setup();
 		forwarder.register({ serverId: 'ts', registrationId: 'r1', options: { watchers: [{ globPattern: '**/*.ts' }] } });

@@ -54,6 +54,14 @@ export interface LspServerSpec {
 	requestTimeoutMs?: number;
 	/** 空闲回收阈值覆盖（毫秒；缺省用 LSP_IDLE_TIMEOUT_MS，测试可调小） */
 	idleTimeoutMs?: number;
+	/** initialize 握手硬 deadline 覆盖（毫秒；缺省用 LSP_STARTUP_MAX_MS，测试可调小） */
+	startupTimeoutMs?: number;
+	/** 项目加载静默窗口覆盖（毫秒；测试可调小） */
+	projectLoadSilentMs?: number;
+	/** 项目加载无进度静默窗口覆盖（毫秒；测试可调小） */
+	projectLoadQuietMs?: number;
+	/** 项目加载等待上限覆盖（毫秒；测试可调小） */
+	projectLoadTimeoutMs?: number;
 }
 
 /** 进程退出信息 */

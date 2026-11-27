@@ -77,14 +77,20 @@ describe('内建忽略目录', () => {
 		expect(matchesWatchPattern(patterns[0]!, underWs('src/a.ts'))).toBe(true);
 	});
 
-	it('忽略目录可配置扩展，事件构建同样过滤', () => {
-		const patterns = compileWatchPatterns({ watchers: [{ globPattern: '**/*.ts' }] }, [ROOT], ['generated']);
-		const events = buildWatchedFileEvents(patterns, [
-			{ filePath: underWs('generated/a.ts'), type: 2 },
-			{ filePath: underWs('src/a.ts'), type: 2 },
-		]);
-		expect(events.map((event) => event.uri)).toEqual([pathToFileURL(underWs('src/a.ts')).toString()]);
-	});
+  it('忽略目录可配置扩展，事件构建同样过滤', () => {
+    const patterns = compileWatchPatterns({ watchers: [{ globPattern: '**/*.ts' }] }, [ROOT], ['generated']);
+    const events = buildWatchedFileEvents(patterns, [
+      { filePath: underWs('generated/a.ts'), type: 2 },
+      { filePath: underWs('src/a.ts'), type: 2 },
+    ]);
+    expect(events.map((event) => event.uri)).toEqual([pathToFileURL(underWs('src/a.ts')).toString()]);
+  });
+
+  it('自定义忽略清单不能放开依赖目录与 VCS 对象库', () => {
+    const patterns = compileWatchPatterns({ watchers: [{ globPattern: '**/*' }] }, [ROOT], ['generated']);
+    expect(matchesWatchPattern(patterns[0]!, underWs('node_modules/pkg/a.ts'))).toBe(false);
+    expect(matchesWatchPattern(patterns[0]!, underWs('.git/objects/pack/a.idx'))).toBe(false);
+  });
 });
 
 describe('监听深度与基准目录', () => {

@@ -102,6 +102,8 @@ export interface LspInitializeOptions {
 	workspaceRoot: string;
 	/** 客户端进程 id（缺省取当前主进程 pid；服务器据此在客户端退出后自行退出） */
 	processId?: number;
+	/** 服务器专用初始化选项（如 TypeScript 的 tsserver fallbackPath） */
+	initializationOptions?: unknown;
 }
 
 /** 构造 initialize 请求参数（纯函数，便于单测） */
@@ -113,5 +115,8 @@ export function buildInitializeParams(options: LspInitializeOptions): Initialize
 		rootPath: root || null,
 		rootUri: root ? pathToFileURL(root).toString() : null,
 		capabilities: LSP_CLIENT_CAPABILITIES,
+		...(options.initializationOptions !== undefined
+			? { initializationOptions: options.initializationOptions }
+			: {}),
 	};
 }

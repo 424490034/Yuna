@@ -97,7 +97,7 @@ describe('dapConfigCore', () => {
     expect(selection.kind).toBe('unavailable');
   });
 
-  it('按附加端口选择适配器', () => {
+  it('按附加端口选择适配器', async () => {
     const configs = loadDapAdapterConfigs(dir);
     configs.set('remote', {
       id: 'remote',
@@ -107,7 +107,12 @@ describe('dapConfigCore', () => {
       rootMarkers: [],
       attachDefaults: { request: 'attach', port: 9229 },
     });
-    const selection = selectAttachAdapter({ cwd: dir, port: 9229, configs });
+    const selection = await selectAttachAdapter({
+      cwd: dir,
+      port: 9229,
+      configs,
+      probeV8Inspector: async () => false,
+    });
     expect(selection.kind).toBe('adapter');
     if (selection.kind === 'adapter') {
       expect(selection.adapter.id).toBe('remote');

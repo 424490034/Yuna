@@ -14,8 +14,8 @@ import type {
 	RequestType,
 } from 'vscode-jsonrpc/node';
 import {
-	DidChangeWatchedFilesNotification, ExitNotification, InitializeRequest, InitializedNotification,
-	PublishDiagnosticsNotification, ShutdownRequest,
+	DidChangeWatchedFilesNotification, DidOpenTextDocumentNotification, ExitNotification, InitializeRequest,
+	InitializedNotification, ProgressNotification, PublishDiagnosticsNotification, ShutdownRequest,
 } from 'vscode-languageserver-protocol';
 import type { FileEvent, InitializeParams, ServerCapabilities } from 'vscode-languageserver-protocol';
 import { aiLogger } from '../../../logger';
@@ -27,7 +27,14 @@ import {
 } from '../../perf/perfDimensions';
 import { LspRegistrationBus } from './lspRegistrationBus';
 import { registerLspReverseHandlers } from './lspReverseRequestHandlers';
-import { createProtocolLogger, disposeAll, LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS, withTimeout } from './lspRpcSupport';
+import {
+	createProtocolLogger,
+	disposeAll,
+	LSP_REQUEST_TIMEOUT_MS,
+	LSP_SHUTDOWN_TIMEOUT_MS,
+	LSP_STARTUP_MAX_MS,
+	withTimeout,
+} from './lspRpcSupport';
 import type { LspClientHandlers } from './lspRpcSupport';
 import type { LspRegistrationListener } from './lspSessionTypes';
 import { LspServerProcess } from './lspServerProcess';
@@ -36,6 +43,23 @@ import type { LspServerSpec } from './lspServerProcess';
 // info 超时常量与回调契约由连接支持层维护，此处再导出保持既有引用路径稳定
 export { LSP_REQUEST_TIMEOUT_MS, LSP_SHUTDOWN_TIMEOUT_MS } from './lspRpcSupport';
 export type { LspClientHandlers } from './lspRpcSupport';
+
+/** 首个 didOpen 后无进度时，项目加载静默窗口的默认时长（毫秒） */
+const PROJECT_LOAD_SILENT_MS = 2_000;
+
+/** 进度结束后确认项目加载完成的安静窗口（毫秒） */
+const PROJECT_LOAD_QUIET_MS = 500;
+
+/** 项目加载等待上限（毫秒） */
+const PROJECT_LOAD_TIMEOUT_MS = 15_000;
+
+/** 进度通知的最小形状 */
+interface LspProgressParams {
+	/** 进度 token */
+	token?: string | number;
+	/** 进度值 */
+	value?: { kind?: string };
+}
 
 /** 语言服务器 JSON-RPC 客户端（一次性会话：start → 收发 → stop） */
 export class LspJsonRpcClient {
@@ -61,11 +85,34 @@ export class LspJsonRpcClient {
 	private readonly registrationBus = new LspRegistrationBus();
 	/** 日志器 */
 	private readonly logger = aiLogger;
+	/** 项目加载完成信号（首个 didOpen 后开始计时） */
+	private readonly projectLoaded: Promise<void>;
+	/** 项目加载完成回调 */
+	private readonly resolveProjectLoaded: () => void;
+	/** 项目加载是否已结算 */
+	private projectLoadSettled = false;
+	/** 是否已收到首个 didOpen */
+	private firstDidOpenSeen = false;
+	/** 服务器是否已上报过进度 */
+	private progressSeen = false;
+	/** 仍在进行的进度 token */
+	private readonly progressTokens = new Set<string>();
+	/** 首个 didOpen 静默窗口定时器 */
+	private silentTimer: NodeJS.Timeout | null = null;
+	/** 进度结束后的安静窗口定时器 */
+	private quietTimer: NodeJS.Timeout | null = null;
+	/** 项目加载等待上限定时器 */
+	private loadDeadlineTimer: NodeJS.Timeout | null = null;
 
 	/** 启动进程并挂接退出与 stderr 回调（此时尚未建立协议连接） */
 	constructor(spec: LspServerSpec, handlers: LspClientHandlers = {}) {
 		this.spec = spec;
 		this.handlers = handlers;
+		let resolveProjectLoaded = (): void => undefined;
+		this.projectLoaded = new Promise<void>((resolve) => {
+			resolveProjectLoaded = resolve;
+		});
+		this.resolveProjectLoaded = resolveProjectLoaded;
 		this.process = new LspServerProcess(spec, {
 			onStderr: (text) => this.logger.info(`[ide-lsp] ${spec.serverId} stderr: ${text.trimEnd()}`),
 			onExit: (info) => this.handleProcessExit(info.expected, info.code),
@@ -137,22 +184,37 @@ export class LspJsonRpcClient {
 			method: InitializeRequest.method,
 			rootScale: this.rootScale,
 		});
-		// info 握手请求按 LSP JSON-RPC 往返计时写入 lsp 指标（含 server/操作/根规模维度）
-		const result = await samplePerfAsync(
-			'lsp',
-			() =>
-				withTimeout(
-					connection.sendRequest(InitializeRequest.type, initParams),
-					this.requestTimeoutMs(),
-					InitializeRequest.method
-				),
-			dimensions
-		);
-		this.capabilities = result.capabilities ?? {};
-		this.process.touch();
-		await connection.sendNotification(InitializedNotification.type, {});
-		this.logger.info(`[ide-lsp] ${this.spec.serverId} 握手完成`);
-		return this.capabilities;
+		// info 握手使用独立硬 deadline，避免未响应的服务器把会话启动无限拖住
+		const startupMs = Math.min(this.spec.startupTimeoutMs ?? LSP_STARTUP_MAX_MS, LSP_STARTUP_MAX_MS);
+		try {
+			// info 握手请求按 LSP JSON-RPC 往返计时写入 lsp 指标（含 server/操作/根规模维度）
+			const result = await samplePerfAsync(
+				'lsp',
+				() =>
+					withTimeout(
+						connection.sendRequest(InitializeRequest.type, initParams),
+						startupMs,
+						InitializeRequest.method
+					),
+				dimensions
+			);
+			this.capabilities = result.capabilities ?? {};
+			this.process.touch();
+			await connection.sendNotification(InitializedNotification.type, {});
+			this.logger.info(`[ide-lsp] ${this.spec.serverId} 握手完成`);
+			return this.capabilities;
+		} catch (error: unknown) {
+			// info 未完成 initialize 的会话没有正常 shutdown 握手：立即整杀进程树，避免孤儿进程
+			this.closed = true;
+			this.settleProjectLoad();
+			disposeAll(this.subscriptions);
+			if (this.connection) {
+				this.connection.dispose();
+				this.connection = null;
+			}
+			this.process.killNow();
+			throw error;
+		}
 	}
 
 	/** 发送请求并等待响应（带超时，失败时拒绝） */
@@ -182,12 +244,23 @@ export class LspJsonRpcClient {
 		const connection = this.requireConnection(type.method);
 		this.process.touch();
 		await connection.sendNotification(type, params);
+		// info 项目加载窗口以首个 didOpen 为锚点：服务器通常在首个文档打开后才开始索引
+		if (type.method === DidOpenTextDocumentNotification.method) {
+			this.noteDidOpen();
+		}
 	}
 
-	/** 向服务器投递外部文件变更（客户端代管 watcher 时使用） */
+	/** 等待项目加载完成；首个 didOpen 之前立即返回，避免无文档查询被拖住 */
+	waitForProjectLoaded(): Promise<void> {
+		return this.firstDidOpenSeen ? this.projectLoaded : Promise.resolve();
+	}
+
+	/**
+	 * 向服务器投递外部文件变更（客户端代管 watcher 时使用）。
+	 * 外部改文件不代表使用方仍在工作，因此不刷新子进程空闲计时。
+	 */
 	async notifyWatchedFiles(changes: FileEvent[]): Promise<void> {
 		const connection = this.requireConnection(DidChangeWatchedFilesNotification.method);
-		this.process.touch();
 		await connection.sendNotification(DidChangeWatchedFilesNotification.type, { changes });
 	}
 
@@ -203,6 +276,7 @@ export class LspJsonRpcClient {
 			return;
 		}
 		this.closed = true;
+		this.settleProjectLoad();
 		const connection = this.connection;
 		if (connection) {
 			await this.sendShutdown(connection);
@@ -217,6 +291,7 @@ export class LspJsonRpcClient {
 	/** 进程退出时的同步关闭：丢弃连接与订阅并终止子进程（不能等待异步收尾） */
 	disposeSync(): void {
 		this.closed = true;
+		this.settleProjectLoad();
 		disposeAll(this.subscriptions);
 		if (this.connection) {
 			this.connection.dispose();
@@ -240,6 +315,7 @@ export class LspJsonRpcClient {
 
 	/** 进程退出处理：清理连接与订阅，异常退出时上报（主动关闭不报错） */
 	private handleProcessExit(expected: boolean, code: number | null): void {
+		this.settleProjectLoad();
 		disposeAll(this.subscriptions);
 		// info 连接销毁会一次性拒绝所有挂起请求，避免调用方永久等待
 		if (this.connection) {
@@ -268,14 +344,130 @@ export class LspJsonRpcClient {
 		}
 	}
 
-	/** 订阅诊断推送 */
+	/** 订阅诊断推送与项目加载进度 */
 	private subscribeDiagnostics(connection: MessageConnection): void {
 		this.subscriptions.push(
 			connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
 				this.process.touch();
 				this.handlers.onDiagnostics?.(params);
+			}),
+			connection.onNotification(ProgressNotification.type, (params) => {
+				this.handleProgress(params);
 			})
 		);
+	}
+
+	/** 首个 didOpen：进度服务器等待其进度结束，静默服务器按固定窗口兜底 */
+	private noteDidOpen(): void {
+		if (this.firstDidOpenSeen || this.closed) {
+			return;
+		}
+		this.firstDidOpenSeen = true;
+		this.armLoadDeadline();
+		if (this.progressSeen) {
+			this.scheduleQuietSettle();
+			return;
+		}
+		this.armSilentWindow();
+	}
+
+	/** 处理 $/progress：开始/报告时抑制静默窗口，结束且无剩余任务后进入安静窗口 */
+	private handleProgress(raw: unknown): void {
+		if (this.closed || !raw || typeof raw !== 'object') {
+			return;
+		}
+		const params = raw as LspProgressParams;
+		const kind = params.value?.kind;
+		if (kind === 'begin' || kind === 'report') {
+			this.progressSeen = true;
+			this.clearSilentWindow();
+			this.clearQuietWindow();
+			if (kind === 'begin' && params.token !== undefined) {
+				this.progressTokens.add(String(params.token));
+			}
+			return;
+		}
+		if (kind === 'end') {
+			if (params.token !== undefined) {
+				this.progressTokens.delete(String(params.token));
+			}
+			if (this.progressTokens.size === 0) {
+				this.scheduleQuietSettle();
+			}
+		}
+	}
+
+	/** 启动首个 didOpen 的静默窗口 */
+	private armSilentWindow(): void {
+		this.clearSilentWindow();
+		const timer = setTimeout(() => {
+			this.silentTimer = null;
+			if (!this.progressSeen) {
+				this.settleProjectLoad();
+			}
+		}, this.spec.projectLoadSilentMs ?? PROJECT_LOAD_SILENT_MS);
+		timer.unref?.();
+		this.silentTimer = timer;
+	}
+
+	/** 进度结束后等待安静窗口再结算 */
+	private scheduleQuietSettle(): void {
+		this.clearQuietWindow();
+		const timer = setTimeout(() => {
+			this.quietTimer = null;
+			if (this.progressTokens.size === 0) {
+				this.settleProjectLoad();
+			}
+		}, this.spec.projectLoadQuietMs ?? PROJECT_LOAD_QUIET_MS);
+		timer.unref?.();
+		this.quietTimer = timer;
+	}
+
+	/** 启动项目加载等待上限 */
+	private armLoadDeadline(): void {
+		this.clearLoadDeadline();
+		const timer = setTimeout(() => {
+			this.loadDeadlineTimer = null;
+			this.settleProjectLoad();
+		}, this.spec.projectLoadTimeoutMs ?? PROJECT_LOAD_TIMEOUT_MS);
+		timer.unref?.();
+		this.loadDeadlineTimer = timer;
+	}
+
+	/** 结算项目加载并清理全部窗口定时器（幂等） */
+	private settleProjectLoad(): void {
+		this.clearSilentWindow();
+		this.clearQuietWindow();
+		this.clearLoadDeadline();
+		if (this.projectLoadSettled) {
+			return;
+		}
+		this.projectLoadSettled = true;
+		this.resolveProjectLoaded();
+	}
+
+	/** 清理静默窗口 */
+	private clearSilentWindow(): void {
+		if (this.silentTimer) {
+			clearTimeout(this.silentTimer);
+			this.silentTimer = null;
+		}
+	}
+
+	/** 清理安静窗口 */
+	private clearQuietWindow(): void {
+		if (this.quietTimer) {
+			clearTimeout(this.quietTimer);
+			this.quietTimer = null;
+		}
+	}
+
+	/** 清理等待上限 */
+	private clearLoadDeadline(): void {
+		if (this.loadDeadlineTimer) {
+			clearTimeout(this.loadDeadlineTimer);
+			this.loadDeadlineTimer = null;
+		}
 	}
 
 	/** 注册服务器反向请求应答（未应答会导致服务端等待至超时） */
