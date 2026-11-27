@@ -17,6 +17,7 @@ import {
   remainingTokens,
   completionBudgetReport,
   validateTokenBudget,
+  isBudgetExhausted,
 } from './goalModeCore';
 import { renderGoalPrompt } from './goalPrompts';
 import { assertGoalTransition } from './goalTransitions';
@@ -336,7 +337,7 @@ export class GoalModeRuntime {
     return cloneState(state);
   }
 
-  /** 恢复 paused goal（IDE resumeGoal 1:1） */
+  /** 恢复 paused goal（IDE resumeGoal 1:1；已耗尽预算保持 budget-limited，待改预算后复活） */
   async resumeGoal(): Promise<GoalModeState> {
     const state = this.#getStateClone();
     if (!state?.goal) {
@@ -349,11 +350,46 @@ export class GoalModeRuntime {
     state.enabled = true;
     state.mode = 'active';
     state.reason = undefined;
-    state.goal.status = 'active';
+    // info 已耗尽预算跨暂停/恢复保持耗尽：只有提高预算（onBudgetMutated）才重新激活
+    state.goal.status = isBudgetExhausted(state.goal) ? 'budget-limited' : 'active';
     state.goal.updatedAt = this.#now();
     this.#budgetReportedFor = undefined;
     this.#markActiveAccounting(state.goal);
     await this.#commitState(state, { persist: 'goal' });
+    return cloneState(state);
+  }
+
+  /**
+   * 预算变更（用户/命令通道调整 token 预算）：
+   * 收账 → 写新预算 → 耗尽则落 budget-limited 并 steer，提高预算则复活为 active。
+   * @param newBudget 新预算（undefined = 取消预算）
+   * @returns 变更后的状态；无 goal 返回 undefined
+   */
+  async onBudgetMutated(newBudget: number | undefined): Promise<GoalModeState | undefined> {
+    validateTokenBudget(newBudget);
+    this.#budgetReportedFor = undefined;
+    await this.flushUsage('suppressed');
+    const state = this.#getStateClone();
+    if (!state?.goal) {
+      return undefined;
+    }
+    state.goal.tokenBudget = newBudget;
+    state.goal.updatedAt = this.#now();
+    let shouldSteer = false;
+    if (newBudget !== undefined && isBudgetExhausted(state.goal)) {
+      if (state.goal.status === 'active') {
+        state.goal.status = 'budget-limited';
+        shouldSteer = true;
+      }
+    } else if (state.goal.status === 'budget-limited') {
+      state.goal.status = 'active';
+      state.enabled = true;
+      this.#markActiveAccounting(state.goal);
+    }
+    await this.#commitState(state, { persist: state.enabled ? 'goal' : 'goal_paused' });
+    if (shouldSteer) {
+      await this.#sendBudgetLimitSteer(state.goal);
+    }
     return cloneState(state);
   }
 

@@ -118,3 +118,26 @@ describe('buildAsyncResultBatchMessage 投递身份（系统事件而非用户�
     expect(built.text).toContain('B-OUT');
   });
 });
+
+describe('后台结果正文裁剪（超 12k 内联上限）', () => {
+  it('超长结果保留头部/尾部预览并附 artifact 指针', () => {
+    const longResult = `${'H'.repeat(12_500)}TAIL-MARK local://42.log`;
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_big', result: longResult }),
+    ])!;
+    expect(built.text).toContain('[输出已截断');
+    expect(built.text).toContain('Full output: local://42.log');
+    expect(built.text).toContain('TAIL-MARK');
+    // info 投递正文有界：信封 + 4k 头 + 1k 尾 + 指针
+    expect(built.text.length).toBeLessThan(6_500);
+  });
+
+  it('未超上限的结果原样投递', () => {
+    const result = 'X'.repeat(12_000);
+    const built = buildAsyncResultBatchMessage([
+      makeEntry({ jobId: 'job_fit', result }),
+    ])!;
+    expect(built.text).toContain(result);
+    expect(built.text).not.toContain('[输出已截断');
+  });
+});

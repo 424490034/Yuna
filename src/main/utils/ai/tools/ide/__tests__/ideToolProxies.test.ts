@@ -168,6 +168,50 @@ describe('IDE 代理工具', () => {
     });
     expect(output).toEqual({ type: 'text', value: 'a.ts\nb.ts\n[glob: 2 files, truncated]' });
   });
+
+  it('read details 截断与 nextOffset 透传到模型可见尾注', async () => {
+    const { client } = makeMockClient();
+    const readTool = createIdeToolProxies({ client }).find((tool) => tool.name === 'read');
+    const output = await readTool?.toModelOutput?.({
+      toolCallId: 'tc-read',
+      input: {},
+      output: {
+        content: [{ type: 'text', text: 'line body' }],
+        details: {
+          truncation: { truncated: true, truncatedBy: 'lines', totalLines: 500, outputLines: 100 },
+          meta: { truncation: { nextOffset: 101 } },
+        },
+      },
+    });
+    expect(output).toEqual({
+      type: 'text',
+      value:
+        'line body\n[read truncated; by lines; 500 lines total; continue with :101-]',
+    });
+  });
+
+  it('grep details 触顶/翻页/二进制命中不丢失', async () => {
+    const { client } = makeMockClient();
+    const grepTool = createIdeToolProxies({ client }).find((tool) => tool.name === 'grep');
+    const output = await grepTool?.toModelOutput?.({
+      toolCallId: 'tc-grep',
+      input: {},
+      output: {
+        content: [{ type: 'text', text: 'hit' }],
+        details: {
+          fileLimitReached: true,
+          nextSkip: 200,
+          binaryMatches: ['bin/a.bin'],
+          missingPaths: ['missing/dir'],
+        },
+      },
+    });
+    expect(output).toEqual({
+      type: 'text',
+      value:
+        'hit\n[grep truncated; narrow the scope or page further; continue with skip=200; binary matches: bin/a.bin; missing paths: missing/dir]',
+    });
+  });
 });
 
 describe('debug（DAP）action 分级审批', () => {
