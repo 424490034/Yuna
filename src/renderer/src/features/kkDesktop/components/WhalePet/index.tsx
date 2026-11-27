@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { PetStage } from './PetStage';
-import { PetBubble } from './PetBubble';
+import { PetStageGroup } from './PetStage';
+import type { PetStageController } from './PetStage';
 import { PeekEdge } from './PeekEdge';
 import { usePetWindow, type PeekSide } from './hooks/usePetWindow';
 import { usePetSettings } from './hooks/usePetSettings';
@@ -33,6 +33,8 @@ import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
 import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
+import { usePetLocalLoop } from './hooks/usePetLocalLoop';
+import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
@@ -40,6 +42,25 @@ const PET_SIZE_MIN = 40;
 const PET_SIZE_MAX = 400;
 /** 设置缺失时的兜底尺寸（px） */
 const PET_SIZE_FALLBACK = 260;
+
+/** 实例配置最小切片（渲染侧多实例遍历消费；完整类型见 petSettingsSchema） */
+type PetInstanceConfigLike = {
+  /** 实例唯一 id */
+  id: string;
+  /** 实例尺寸（px；缺省回退全局 size） */
+  size?: number;
+  /** 展示面（desktop/both 渲染） */
+  display?: 'web' | 'desktop' | 'both' | 'none';
+};
+
+/** 次实例舞台控制器注册表（petId → 控制器；模块级供 LocalLoopBinder 与快照上报消费） */
+const localStageRegistry = new Map<string, PetStageController>();
+/** 次实例本地阶段注册表（petId → 阶段；state-report sleeping 判定） */
+const localPhaseRegistry = new Map<string, 'idle' | 'sleep-enter' | 'sleep-loop'>();
+/** 次实例睡觉切换注册表（petId → toggle；悬停快捷键 S 路由） */
+const localSleepToggles = new Map<string, () => void>();
+/** 最近悬停实例 id（快捷键路由依据；pointerEnter 更新） */
+let hotkeyHoverId = '';
 
 /** 根容器（实体窗口内铺满；透明区不响应交互，窗口拖动仅经宠物本体） */
 const PetRoot = styled.div`
@@ -92,41 +113,39 @@ const PeekHit = styled.div<{ $side: PeekSide; $y: number; $size: number }>`
   -webkit-app-region: no-drag;
 `;
 
-/** 舞台定位层（物理驱动实例中心坐标换算左上角绝对定位） */
-const StagePosition = styled.div<{ $x: number; $y: number; $size: number }>`
-  position: absolute;
-  left: ${({ $x }) => $x}px;
-  top: ${({ $y }) => $y}px;
-  width: ${({ $size }) => $size}px;
-  height: ${({ $size }) => $size}px;
-`;
+/** 次实例本地循环绑定入参（模块级组件防父级重渲重挂） */
+type LocalLoopBinderProps = {
+  /** 实例 id */
+  petId: string;
+  /** 说话路由（梦话/入睡文案入实例气泡队列） */
+  onSay: (petId: string, text: string) => void;
+  /** 梦话周期毫秒 */
+  sleepTalkMs: number;
+};
 
-/** 🎤 语音输入按钮（宠物左上角小徽标；STT 不可用或空闲时隐藏） */
-const MicToggle = styled.button`
-  position: absolute;
-  top: -6px;
-  left: -6px;
-  border: none;
-  border-radius: 999px;
-  width: 26px;
-  height: 26px;
-  font-size: 13px;
-  cursor: pointer;
-  background: rgba(20, 22, 28, 0.85);
-  z-index: 15;
-
-  &:hover {
-    background: rgba(40, 44, 54, 0.95);
-  }
-`;
-
-/** 舞台包装（气泡锚点；绝对定位由 StagePosition 承担，此处仅相对定位气泡） */
-const StageBox = styled.div`
-  -webkit-app-region: no-drag;
-  position: relative;
-  width: 100%;
-  height: 100%;
-`;
+/** 次实例本地循环绑定组件（渲染 null 不产出 DOM；睡觉切换/阶段写入模块级注册表） */
+const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({ petId, onSay, sleepTalkMs }) => {
+  /** 说话路由引用（闭包读取最新值防依赖抖动） */
+  const onSayRef = useRef(onSay);
+  onSayRef.current = onSay;
+  /** 本地循环（待机+睡觉+梦话） */
+  const loop = usePetLocalLoop({
+    enabled: true,
+    getStage: useCallback(() => localStageRegistry.get(petId) ?? null, [petId]),
+    onSay: useCallback((text: string) => onSayRef.current(petId, text), [petId]),
+    sleepTalkMs,
+  });
+  /** 睡觉切换注册（挂载写入、卸载注销） */
+  useEffect(() => {
+    localSleepToggles.set(petId, loop.toggleSleep);
+    return () => {
+      localSleepToggles.delete(petId);
+    };
+  }, [petId, loop]);
+  /** 阶段引用实时同步（state-report 读最新值） */
+  localPhaseRegistry.set(petId, loop.phaseRef.current);
+  return null;
+};
 
 /** DeepSeek 娘桌宠（全屏点击穿透 + 视口漫游 + 贴边偷看） */
 export const WhalePet: React.FC = () => {
@@ -145,6 +164,9 @@ export const WhalePet: React.FC = () => {
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const petSettingsState = usePetSettings();
   const { settings, settingsRef, petsRef } = petSettingsState;
+
+  /** 每实例气泡路由（次实例/梦话文案 map；主实例走编排 bubbleMessage） */
+  const bubbleRouter = usePetBubbleRouter();
 
   /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
   const voiceInput = usePetVoiceInput();
@@ -170,6 +192,22 @@ export const WhalePet: React.FC = () => {
     () => clamp(settings?.size ?? PET_SIZE_FALLBACK, PET_SIZE_MIN, PET_SIZE_MAX),
     [settings],
   );
+
+  /** 桌宠可见实例列表（display 含 desktop 渲染；首只为编排主实例，余为自主次实例） */
+  const petInstances = useMemo<PetInstanceConfigLike[]>(() => {
+    /** 设置侧实例列表 */
+    const list = petsRef.current;
+    /** 隐藏实例过滤（display none/web 不渲染） */
+    const visible = list.filter((pet) => pet.display !== 'none' && pet.display !== 'web');
+    if (visible.length > 0) {
+      return visible;
+    }
+    // info 兜底：列表空或全隐藏时回退全局 size 单实例（单实例行为零回退）
+    return [{ id: 'main', size: petSize }];
+  }, [petsRef, petSize]);
+
+  /** 主实例 id（编排实例 = 可见列表首只） */
+  const primaryPetId = petInstances[0]?.id ?? 'main';
 
   /** 贴边偷看状态（本体隐藏、动画暂停；与拖动互斥） */
   const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
@@ -259,9 +297,7 @@ export const WhalePet: React.FC = () => {
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
 
-
-
-  /** 气泡点击（无跳转目标时复制最近转写文本到剪贴板） */
+  /** 气泡点击转发到既有复制/跳转链路（原 handleBubbleCopy 逻辑） */
   const handleBubbleCopy = useCallback(() => {
     const threadId = animation.bubbleActionRef.current;
     if (threadId) {
@@ -274,6 +310,14 @@ export const WhalePet: React.FC = () => {
       void navigator.clipboard?.writeText(text).catch(() => undefined);
     }
   }, [animation, focusThread]);
+
+  /** 气泡点击（无跳转目标时复制最近转写文本到剪贴板；多实例路由签名适配） */
+  const handleBubbleClick = useCallback(
+    (_petId: string) => {
+      handleBubbleCopy();
+    },
+    [handleBubbleCopy],
+  );
 
   /** 转写文本变化 → 气泡展示（可复制，8s 自动消退） */
   useEffect(() => {
@@ -318,21 +362,23 @@ export const WhalePet: React.FC = () => {
     setTasksOpen(false);
   }, []);
 
-  /** 形态宠物边长（精灵球固定 112，鲸鱼娘取设置尺寸；铺放兜底与穿透上报共用） */
+  /** 形态宠物边长（精灵球固定 112（与主进程 ORB_PET_SIZE 一致），鲸鱼娘取设置尺寸） */
   const petEdge = isOrb ? 112 : petSize;
 
-  /** 兜底初始中心（窗口内；主进程铺放推送优先，推送前不启动物理） */
+  /** 兜底初始中心（窗口内；主进程铺放推送优先——(0,0) 为合法贴角铺放非未推送） */
   const initialCenter = useMemo(() => {
     const pushed = petWindow.layout?.pet;
-    if (pushed && (pushed.x > 0 || pushed.y > 0)) {
+    if (pushed) {
       return { x: pushed.x + petEdge / 2, y: pushed.y + petEdge / 2 };
     }
     return { x: window.innerWidth / 2, y: window.innerHeight - petEdge / 2 };
   }, [petWindow.layout, petEdge]);
 
-  /** 物理驱动器（rAF 循环 + 拖拽弹簧/甩抛/弹弓/贴边收起；orb 形态禁用） */
+  /** 物理驱动器（rAF 循环 + 拖拽弹簧/甩抛/弹弓/贴边收起；orb 形态禁用；多实例注册） */
   const driver = usePetPhysicsDriver({
-    instance: isOrb ? null : { id: petsRef.current[0]?.id ?? 'main', size: petEdge },
+    instances: isOrb
+      ? null
+      : petInstances.map((pet) => ({ id: pet.id, size: pet.size ?? petEdge })),
     initialCenter,
     ready: petWindow.layout !== null,
     suspend: boardOpen || tasksOpen,
@@ -342,7 +388,7 @@ export const WhalePet: React.FC = () => {
     onPeek: setPeekSide,
   });
 
-  /** 驱动器渲染快照（含贴边冻结几何——peek 渲染须与冻结位置一致防唤回跳变） */
+  /** 驱动器首实例渲染快照（贴边冻结几何与主实例坐标事实源） */
   const driverSnapshot = !isOrb ? driver.getSnapshot() : null;
 
   /** 贴边冻结坐标（快照为窗口绝对坐标，换算为露出条容器内相对坐标——容器宽 40 锚定屏幕缘） */
@@ -361,7 +407,7 @@ export const WhalePet: React.FC = () => {
     };
   }, [driverSnapshot, peekSide, petEdge]);
 
-  /** 宠物左上角窗口内坐标（物理实况优先，未就绪时兜底铺放推送） */
+  /** 宠物左上角窗口内坐标（物理实况优先，未就绪时兜底铺放推送；(0,0) 贴角为合法坐标） */
   const petLayout = useMemo<{ x: number; y: number }>(() => {
     if (driverSnapshot) {
       return {
@@ -370,51 +416,119 @@ export const WhalePet: React.FC = () => {
       };
     }
     const pushed = petWindow.layout?.pet;
-    if (pushed && (pushed.x > 0 || pushed.y > 0)) {
+    if (pushed) {
       return { x: pushed.x, y: pushed.y };
     }
     return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
   }, [driverSnapshot, petWindow.layout, petEdge]);
+
   /** 面板铺放坐标（看板与任务列表互斥，共用主进程推送槽） */
   const panelLayout = boardOpen || tasksOpen ? petWindow.layout?.board ?? null : null;
 
-  /** 组装实例状态快照（上报时求值，实时读取驱动器实况/动画/睡觉引用态与气泡状态） */
-  const getPetState = useCallback((): PetInstanceState | null => {
-    // info 贴边时宠物本体隐藏，不上报实例快照
-    if (peekSide) {
-      return null;
-    }
-    /** 当前动画阶段（睡觉链路阶段视为睡觉中） */
+  /** 多实例视图数据（driver 快照换算左上角 + 实例边长；未就绪回退主实例 petLayout） */
+  const instanceViews = useMemo(
+    () =>
+      petInstances.map((pet) => {
+        /** 该实例边长 */
+        const edge = pet.size ?? petEdge;
+        /** 该实例驱动器快照 */
+        const snap = driver.getSnapshot(pet.id);
+        return {
+          id: pet.id,
+          x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
+          y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
+          size: edge,
+          facing: (snap?.facing ?? 'left') as 'left' | 'right',
+          scaleY: snap?.scaleY ?? 1,
+        };
+      }),
+    [petInstances, driver, petLayout, petEdge],
+  );
+
+  /** 多实例气泡文案 map（主实例合成编排/打字机文本，次实例读路由 map） */
+  const bubbleMessagesRender = useMemo<Record<string, string>>(() => {
+    /** 输出 map（主实例文本覆盖写入） */
+    const merged: Record<string, string> = { ...bubbleRouter.messages };
+    /** 打字机文本非空时替换常规气泡（保留后写覆盖语义） */
+    merged[primaryPetId] = workOutput.displayText || bubbleMessage;
+    return merged;
+  }, [bubbleRouter.messages, workOutput.displayText, bubbleMessage, primaryPetId]);
+
+  /** 打字机覆盖路由（非空时主实例显示 override，其余实例保持各自队列文案） */
+  const overridePetId = workOutput.displayText ? primaryPetId : '';
+  /** 打字机覆盖内容 */
+  const overrideText = workOutput.displayText;
+
+  /** 组装全部实例状态快照（500ms 上报负载 instances[]；贴边实例跳过） */
+  const getPetStates = useCallback((): PetInstanceState[] => {
+    /** 输出数组 */
+    const out: PetInstanceState[] = [];
+    /** 编排阶段（睡觉链路阶段视为睡觉中） */
     const phase = animation.phaseRef.current;
-    /** 驱动器实况快照（位置/朝向事实源） */
-    const snap = driver.getSnapshot();
-    return {
-      id: petsRef.current[0]?.id ?? 'main',
-      x: snap ? Math.round(snap.x - petEdge / 2) : petLayout.x,
-      y: snap ? Math.round(snap.y - petEdge / 2) : petLayout.y,
-      facing: snap?.facing ?? animation.stageRef.current?.getFacing() ?? 'left',
-      anim: animation.stageRef.current?.getAnim() ?? '',
-      sleeping: phase === 'sleep-enter' || phase === 'sleep-loop',
-      bubble: workOutput.displayText || bubbleMessage || null,
+    for (const pet of petInstances) {
+      /** 该实例驱动器快照 */
+      const snap = driver.getSnapshot(pet.id);
+      // info 实例贴边冻结（peeked）时跳过上报（本体不可见）
+      if (snap?.peeked) {
+        continue;
+      }
+      /** 该实例边长 */
+      const edge = pet.size ?? petEdge;
+      /** 是否编排主实例 */
+      const isPrimary = pet.id === primaryPetId;
+      /** 是否睡中（主实例读编排阶段，次实例读本地阶段表） */
+      const sleeping = isPrimary
+        ? phase === 'sleep-enter' || phase === 'sleep-loop'
+        : localPhaseRegistry.get(pet.id) === 'sleep-enter' ||
+          localPhaseRegistry.get(pet.id) === 'sleep-loop';
+      out.push({
+        id: pet.id,
+        x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
+        y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
+        facing: snap?.facing ?? 'left',
+        anim: isPrimary
+          ? animation.stageRef.current?.getAnim() ?? ''
+          : localStageRegistry.get(pet.id)?.getAnim() ?? '',
+        sleeping,
+        bubble: isPrimary
+          ? workOutput.displayText || bubbleMessage || null
+          : bubbleRouter.messages[pet.id] ?? null,
+      });
+    }
+    return out;
+  }, [animation, petInstances, primaryPetId, driver, petEdge, petLayout, workOutput, bubbleMessage, bubbleRouter.messages]);
+
+  /** 多实例快照上报（500ms 周期推送 instances[]；与穿透守卫上报同节奏） */
+  useEffect(() => {
+    /** 周期上报闭包 */
+    const report = (): void => {
+      window.electron?.pet?.reportState?.({ instances: getPetStates() });
     };
-  }, [peekSide, animation, petsRef, driver, petEdge, petLayout, workOutput, bubbleMessage]);
+    report();
+    /** 定时器句柄 */
+    const timer = setInterval(report, 500);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [getPetStates]);
 
-  /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/任务面板/菜单/气泡变化即刷新） */
-  usePetHitArea({
-    getPetRect: useCallback(
-      () => (peekSide || isOrb ? null : { x: petLayout.x, y: petLayout.y, size: petEdge }),
-      [peekSide, isOrb, petLayout, petEdge],
-    ),
-    peekSide,
-    boardOpen,
-    tasksOpen,
-    contextMenuOpen: contextMenu !== null,
-    // info 气泡文案非空即视为可见（bubbleText 在渲染尾部合成，此处用同源状态判断）
-    bubbleVisible: bubbleMessage.length > 0 || workOutput.displayText.length > 0,
-    getPetState,
-  });
+  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */
+  const handleAllStages = useCallback(
+    (id: string, controller: PetStageController | null) => {
+      if (id === primaryPetId) {
+        stageRef.current = controller;
+        return;
+      }
+      if (controller) {
+        localStageRegistry.set(id, controller);
+      } else {
+        localStageRegistry.delete(id);
+      }
+    },
+    [primaryPetId, stageRef],
+  );
 
-  /** 指针/睡眠/拖动交互（拖拽改实例坐标：物理弹簧跟手，松手甩抛/贴边） */
+  /** 指针/睡眠/拖动交互（拖拽改实例坐标：物理弹簧跟手，松手甩抛/贴边；睡中点击走三层拒绝） */
   const interaction = usePetInteractions({
     animation,
     driver,
@@ -422,11 +536,28 @@ export const WhalePet: React.FC = () => {
     speakInteraction: handlePetInteractSpeech,
   });
 
-  /** 悬停快捷键（T 开聊/D 待办事件分发；S 调既有睡觉切换；消费方 Task 8/9/14 接线） */
+  /** 悬停快捷键（T 开聊/D 待办事件分发；S 调睡觉切换并按悬停实例路由；消费方 Task 8/9/14 接线） */
   const hotkeys = usePetHotkeys({
-    petId: petsRef.current[0]?.id ?? 'main',
-    onSleepToggle: interaction.toggleSleep,
+    petId: primaryPetId,
+    onSleepToggle: useCallback(() => {
+      /** 悬停实例睡觉切换（次实例查注册表，主实例走编排 toggleSleep） */
+      const localToggle = localSleepToggles.get(hotkeyHoverId);
+      if (localToggle) {
+        localToggle();
+        return;
+      }
+      interaction.toggleSleep();
+    }, [interaction]),
   });
+
+  /** 悬停进入实例（更新快捷键路由目标并开启门禁） */
+  const handlePointerEnterAt = useCallback(
+    (id: string) => {
+      hotkeyHoverId = id;
+      hotkeys.onPointerEnter();
+    },
+    [hotkeys],
+  );
 
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
   const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -434,7 +565,7 @@ export const WhalePet: React.FC = () => {
     setContextMenu({ x: event.clientX, y: event.clientY });
   }, []);
 
-  /** 贴边偷看唤醒（驱动器实例回窗口内侧并恢复物理） */
+  /** 贴边偷看唤醒（驱动器贴边实例回窗口内侧并恢复物理） */
   const handlePeekWake = useCallback(() => {
     setPeekSide(null);
     driver.wake();
@@ -612,8 +743,18 @@ export const WhalePet: React.FC = () => {
     [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
   );
 
-  /** 打字机文本非空时替换常规气泡 */
-  const bubbleText = workOutput.displayText || bubbleMessage;
+  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
+  if (isOrb && peekSide) {
+    return (
+      <PetRoot>
+        <PeekEdge
+          side={peekSide}
+          size={petEdge}
+          onWake={handlePeekWake}
+        />
+      </PetRoot>
+    );
+  }
 
   /**
    * 气泡自动选位：头顶空间够（≥ 90px 气泡高估值）→ top；
@@ -634,19 +775,6 @@ export const WhalePet: React.FC = () => {
     }
     return 'bottom';
   }, [petLayout, petEdge]);
-
-  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
-  if (isOrb && peekSide) {
-    return (
-      <PetRoot>
-        <PeekEdge
-          side={peekSide}
-          size={petEdge}
-          onWake={handlePeekWake}
-        />
-      </PetRoot>
-    );
-  }
 
   return (
     <PetRoot>
@@ -672,55 +800,40 @@ export const WhalePet: React.FC = () => {
           <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
         </Suspense>
       )}
-      {/* 🐳 鲸鱼娘本体（orb 形态不渲染；StagePosition 承载物理实例坐标，贴边用冻结几何） */}
+      {/* 🐳 鲸鱼娘本体（orb 形态不渲染；PetStageGroup 遍历实例视图，物理快照定位，贴边用冻结几何） */}
       {!isOrb && (
         <PetLayer $peekSide={peekSide}>
-          <StagePosition
-            $x={peekSide ? peekLayout.x : petLayout.x}
-            $y={peekSide ? peekLayout.y : petLayout.y}
-            $size={petEdge}
-          >
-            <StageBox>
-              {!peekSide && (
-                <PetBubble
-                  key="pet-bubble"
-                  message={bubbleText}
-                  placement={bubblePlacement}
-                  petSize={petEdge}
-                  onClick={handleBubbleCopy}
-                />
-              )}
-              {!peekSide && voiceInput.sttAvailable && voiceInput.micVisible && (
-                <MicToggle
-                  key="pet-mic"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    voiceInput.toggleRecording();
-                  }}
-                  title={voiceInput.recording ? '停止并识别' : '语音输入'}
-                  data-pet-hit
-                >
-                  {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
-                </MicToggle>
-              )}
-              <PetStage
-                key="pet-stage"
-                ref={stageRef}
-                size={petSize}
-                facingRight={animation.facingRight}
-                squashScaleY={driverSnapshot?.scaleY ?? 1}
-                onPointerDown={interaction.onPointerDown}
-                onPointerMove={interaction.onPointerMove}
-                onPointerUp={interaction.onPointerUp}
-                onPointerCancel={interaction.onPointerCancel}
-                onClick={interaction.onClick}
-                onDoubleClick={interaction.onDoubleClick}
-                onContextMenu={handleStageContextMenu}
-                onPointerEnter={hotkeys.onPointerEnter}
-                onPointerLeave={hotkeys.onPointerLeave}
-              />
-            </StageBox>
-          </StagePosition>
+          <PetStageGroup
+            instances={instanceViews}
+            bubbleMessages={bubbleMessagesRender}
+            bubbleOverridePetId={overridePetId}
+            bubbleOverrideText={overrideText}
+            bubblePlacements={
+              peekSide ? undefined : { [primaryPetId]: bubblePlacement }
+            }
+            font={settings?.font ?? 13}
+            onBubbleClick={handleBubbleClick}
+            onStageReady={handleAllStages}
+            onPointerDown={interaction.onPointerDown}
+            onPointerDownAt={interaction.setActivePet}
+            onPointerMove={interaction.onPointerMove}
+            onPointerUp={interaction.onPointerUp}
+            onPointerCancel={interaction.onPointerCancel}
+            onClick={interaction.onClick}
+            onDoubleClick={interaction.onDoubleClick}
+            onContextMenu={handleStageContextMenu}
+            onPointerEnter={handlePointerEnterAt}
+            onPointerLeave={hotkeys.onPointerLeave}
+          />
+          {/* 次实例自主循环挂载（每只一个 binder；渲染 null 不产出 DOM） */}
+          {petInstances.filter((pet) => pet.id !== primaryPetId).map((pet) => (
+            <LocalLoopBinder
+              key={`loop-${pet.id}`}
+              petId={pet.id}
+              onSay={bubbleRouter.say}
+              sleepTalkMs={(settings?.eventsRefreshSec.sleepTalk ?? 60) * 1000}
+            />
+          ))}
         </PetLayer>
       )}
       {!isOrb && peekSide && (
