@@ -25,6 +25,8 @@ import { AgentPreflightShell } from './AgentPreflightShell';
 import { PreflightThinkingItem } from './PreflightThinkingItem';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentCommandCard } from './AgentCommandCard';
+// info 错误气泡正文：超过 8 行折叠并支持展开
+import { AgentErrorBubble } from './AgentErrorBubble';
 // info 设备调用投影卡（details.xdev 存在或参数投影命中时接管通用工具卡渲染）
 import { XdevToolCallCard } from './XdevToolCallCard';
 import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
@@ -867,10 +869,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					style={rootTurnFocusFillStyle}
 				>
 					{historyThoughtNode}
-					<TypewriterMd
-						text={envelopeText || t('agent.emptyStructuredReply')}
-						enabled={false}
-					/>
+					{assistantBubbleVariant === 'error' ? (
+						<AgentErrorBubble content={envelopeText || t('agent.emptyStructuredReply')} />
+					) : (
+						<TypewriterMd
+							text={envelopeText || t('agent.emptyStructuredReply')}
+							enabled={false}
+						/>
+					)}
 				</div>
 			);
 		}
@@ -886,7 +892,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					style={rootTurnFocusFillStyle}
 				>
 					{historyThoughtNode}
-					<TypewriterMd text={content} enabled={typewriter} />
+					{assistantBubbleVariant === 'error' ? (
+						<AgentErrorBubble content={content} />
+					) : (
+						<TypewriterMd text={content} enabled={typewriter} />
+					)}
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);

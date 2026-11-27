@@ -2,6 +2,9 @@
 // info 替代原始 JSON dump：审批卡展示「提供商/工具名 + 参数摘要」与「设备名 + 写入目标」
 // info 无 IO、无事件，供 ideChatService 审批门与单测共用
 
+import * as os from 'node:os';
+
+import { redactCredentials } from '../../core/credentialPatternsCore';
 import { truncateSummaryText } from './capabilityActionLabels';
 // info 审批目标键派生：文件/目录分流判定与目录一层清单（目录授权将放行什么）
 import {
@@ -20,6 +23,62 @@ const SUMMARY_VALUE_LIMIT = 60;
 // info 摘要目标地址截断上限
 const SUMMARY_URL_LIMIT = 160;
 
+// info 敏感参数键（命中即隐藏取值，避免密钥/令牌进入审批卡）
+const SENSITIVE_ARG_KEY =
+  /(?:authorization|bearer|cookie|secret|passw(?:or)?d|pwd|token|credential|api[-_]?key|private[-_]?key|access[-_]?key|signature)/i;
+
+// info ANSI 转义序列（颜色/光标控制等）
+const ANSI_ESCAPE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+// info 控制字符（保留换行，审批摘要会压成单行）
+const CONTROL_CHARS = /[\x00-\x08\x0B-\x1F\x7F-\x9F]/g;
+
+// info Bearer/Basic 凭据
+const BEARER_SECRET = /\b(Bearer|Basic)\s+(?![\w.~+/-]+\s*=\s*")[^\s,;]+/gi;
+
+// info 查询串凭据
+const QUERY_SECRET =
+  /([?&](?:access[-_]?token|refresh[-_]?token|id[-_]?token|token|api[-_]?key|key|secret|client[-_]?secret|password|code|code[-_]?verifier|state)=)[^&#\s]+/gi;
+
+// info 键值凭据
+const KEY_VALUE_SECRET =
+  /((?:authorization|access[-_]?token|refresh[-_]?token|id[-_]?token|token|api[-_]?key|private[-_]?key|access[-_]?key|client[-_]?secret|secret|passw(?:or)?d|pwd|credential|authorization[-_]?code|code[-_]?verifier)\s*[:=]\s*)[^\s,;}]+/gi;
+
+// info JSON 引号键凭据（嵌套对象序列化后的形态）
+const JSON_QUOTED_SECRET =
+  /("(?:authorization|access[-_]?token|refresh[-_]?token|id[-_]?token|token|api[-_]?key|private[-_]?key|access[-_]?key|client[-_]?secret|secret|passw(?:or)?d|pwd|credential|authorization[-_]?code|code[-_]?verifier)"\s*:\s*")[^"]*(")/gi;
+
+// info 主目录原文（展示时折叠为 ~，避免暴露本机路径前缀）
+const HOME_DIR = os.homedir();
+
+/** 兼容低 lib 环境的 toWellFormed：存在则修复孤立代理项 */
+function toWellFormedSafe(text: string): string {
+  const candidate = text as string & { toWellFormed?: () => string };
+  const repair = candidate.toWellFormed;
+  return typeof repair === 'function' ? repair.call(text) : text;
+}
+
+/**
+ * 审批文本清洗：去 ANSI/控制字符、清理孤立代理项、折叠主目录、脱敏凭据。
+ * @param text 原始展示文本
+ */
+export function sanitizeApprovalText(text: string): string {
+  let clean = text.replace(ANSI_ESCAPE, '').replace(/\r\n?/g, '\n');
+  clean = toWellFormedSafe(clean).replace(/\uFFFD/g, '');
+  clean = clean.replace(CONTROL_CHARS, '');
+  clean = clean
+    .replace(JSON_QUOTED_SECRET, '$1[redacted]$2')
+    .replace(BEARER_SECRET, '$1 [redacted]')
+    .replace(QUERY_SECRET, '$1[redacted]')
+    .replace(KEY_VALUE_SECRET, '$1[redacted]');
+  clean = redactCredentials(clean, '[redacted]').text;
+  if (HOME_DIR && HOME_DIR !== '/' && HOME_DIR !== '\\') {
+    const homePosix = HOME_DIR.replace(/\\/g, '/');
+    clean = clean.split(HOME_DIR).join('~').split(homePosix).join('~');
+  }
+  return clean;
+}
+
 // info MCP 工具可读化摘要入参
 export interface McpApprovalSummaryInput {
   /** 提供商名（server.name） */
@@ -30,29 +89,33 @@ export interface McpApprovalSummaryInput {
   args: unknown;
 }
 
-// info 生成单值摘要（字符串直取，其余稳定序列化；非法值回退占位）
+// info 生成单值摘要（字符串清洗后截断，其余稳定序列化；非法值回退占位）
 function summarizeArgValue(value: unknown): string {
   if (typeof value === 'string') {
-    return truncateSummaryText(value, SUMMARY_VALUE_LIMIT);
+    return truncateSummaryText(sanitizeApprovalText(value), SUMMARY_VALUE_LIMIT);
   }
   if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
     return String(value);
   }
   try {
-    return truncateSummaryText(JSON.stringify(value) ?? '', SUMMARY_VALUE_LIMIT);
+    return truncateSummaryText(sanitizeApprovalText(JSON.stringify(value) ?? ''), SUMMARY_VALUE_LIMIT);
   } catch {
     return '(不可序列化)';
   }
 }
 
-// info 生成参数对摘要（k=v 逗号连接；空对象回退「无参数」）
+// info 生成参数对摘要（k=v 逗号连接；敏感键隐藏取值；空对象回退「无参数」）
 function summarizeArgPairs(args: unknown): string {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     return '无参数';
   }
   const pairs = Object.entries(args as Record<string, unknown>)
     .slice(0, SUMMARY_PAIR_LIMIT)
-    .map(([key, value]) => `${key}=${summarizeArgValue(value)}`);
+    .map(([key, value]) => {
+      const safeKey = sanitizeApprovalText(key);
+      // info 敏感键（token/key/secret/password 等）只展示键名，不展示取值
+      return `${safeKey}=${SENSITIVE_ARG_KEY.test(key) ? '[redacted]' : summarizeArgValue(value)}`;
+    });
   return pairs.length > 0 ? pairs.join(', ') : '无参数';
 }
 
@@ -60,8 +123,8 @@ function summarizeArgPairs(args: unknown): string {
  * 生成 MCP 工具审批的可读摘要（提供商/工具名 + 参数摘要，替代原始 JSON dump）。
  */
 export function describeMcpApprovalDetail(input: McpApprovalSummaryInput): string {
-  const server = (input.serverName ?? '').trim() || '未知提供商';
-  const tool = (input.toolName ?? '').trim() || '未知工具';
+  const server = sanitizeApprovalText((input.serverName ?? '').trim()) || '未知提供商';
+  const tool = sanitizeApprovalText((input.toolName ?? '').trim()) || '未知工具';
   return `调用 MCP 工具 ${server}/${tool}（参数：${summarizeArgPairs(input.args)}）`;
 }
 
@@ -70,8 +133,8 @@ export function describeMcpApprovalDetail(input: McpApprovalSummaryInput): strin
  * 设备键（xd://<device>）提取设备名；通用设备键与未知 scheme 按原样展示。
  */
 export function describeUrlApprovalDetail(policyKey: string, url: string): string {
-  const key = (policyKey ?? '').trim();
-  const target = truncateSummaryText((url ?? '').trim() || key, SUMMARY_URL_LIMIT);
+  const key = sanitizeApprovalText((policyKey ?? '').trim());
+  const target = truncateSummaryText(sanitizeApprovalText((url ?? '').trim()) || key, SUMMARY_URL_LIMIT);
   if (key.startsWith('xd://')) {
     const device = key.slice('xd://'.length).trim();
     if (!device || device === '<device>') {
@@ -101,10 +164,14 @@ export async function describeApprovalFolderTargetDetail(target: string): Promis
     return undefined;
   }
   const listing = await approvalFolderListing(target, FOLDER_DETAIL_ENTRY_LIMIT);
+  const safeTarget = sanitizeApprovalText(target);
   if (listing === undefined) {
-    return `目录目标（内容不可列举）：${target}`;
+    return `目录目标（内容不可列举）：${safeTarget}`;
   }
-  const entries = listing.entries.length > 0 ? listing.entries.join(', ') : '(空目录)';
+  const entries =
+    listing.entries.length > 0
+      ? listing.entries.map((entry) => sanitizeApprovalText(entry)).join(', ')
+      : '(空目录)';
   const rest = listing.rest > 0 ? `（另有 ${listing.rest} 项未列出）` : '';
   return `目录目标（一层授权，共 ${listing.total} 项：${listing.folders} 个子目录、${listing.files} 个文件）：${entries}${rest}`;
 }

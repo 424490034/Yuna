@@ -3,6 +3,7 @@
 
 import { isRecord, type JsonRpcError, type McpHostErrorLike } from './contract';
 import { classifyMcpTransportFailure, type McpTransportFailureKind } from '../mcpTransportFailureCore';
+import { serializeMcpErrorData } from '../mcpErrorDataSanitizeCore';
 
 // info 传输类型
 export type MCPTransportKind = 'http' | 'stdio' | 'unknown';
@@ -38,6 +39,8 @@ export interface MCPTransportErrorOptions {
 
 // info 消息最大长度
 const MAX_MESSAGE_CHARS = 1000;
+// info 错误 data 单个字符串值最大长度
+const MAX_DATA_STRING_CHARS = 256;
 // info 脱敏模式：Bearer/Basic 凭据、JSON 凭据、查询串凭据、键值凭据
 const BEARER = /\b(Bearer|Basic)\s+(?![\w.~+/-]+\s*=\s*")[^\s,;]+/gi;
 const JSON_SECRET =
@@ -101,15 +104,11 @@ export function createMCPJsonRpcError(transport: MCPTransportKind, error: JsonRp
   });
 }
 
-// info JSON-RPC data 脱敏序列化
+// info JSON-RPC data 按键名递归脱敏后序列化（保留结构）
 function serializeData(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  try {
-    const text = JSON.stringify(value);
-    return text.length <= 2000 ? text : `${text.slice(0, 1936)}...`;
-  } catch {
-    return undefined;
-  }
+  return serializeMcpErrorData(value, {
+    sanitizeText: (text) => sanitizeDiagnosticText(text, MAX_DATA_STRING_CHARS),
+  });
 }
 
 // info 任意异常归一化为 MCPTransportError

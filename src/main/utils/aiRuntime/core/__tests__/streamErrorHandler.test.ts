@@ -4,7 +4,11 @@
 // info streamErrorHandler 单元测试
 // info 覆盖：上游原始错误详情（detail）与状态码透出，供错误事件与界面和日志同源展示
 
-import { classifyStreamError, describeStreamError } from '../streamErrorHandler';
+import {
+  classifyStreamError,
+  describeStreamError,
+  ERROR_FALLBACK_REASON_MAX_CHARS,
+} from '../streamErrorHandler';
 import { isChromiumTransientNetError } from '../networkErrorCopy';
 import { AiRuntimeError } from '../types';
 
@@ -456,5 +460,18 @@ describe('describeStreamError 结构化维度扩展（对齐 omp flags 设计）
     );
     expect(desc.retryable).toBe(true);
     expect(desc.flags?.emptyResponse).toBe(true);
+  });
+});
+
+describe('兜底错误消息长度上限', () => {
+  it('原始原因上限为 1000 字符（不再截到 200）', () => {
+    expect(ERROR_FALLBACK_REASON_MAX_CHARS).toBe(1000);
+  });
+
+  it('兜底文案保留 200 字符以上的原始原因', () => {
+    const detail = 'x'.repeat(600);
+    const desc = describeStreamError(new Error(`net::ERR_ABORTED ${detail}`));
+    expect(desc.message).toContain(detail);
+    expect(desc.message.length).toBeGreaterThan(300);
   });
 });
