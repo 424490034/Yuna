@@ -36,10 +36,10 @@ describe('slicedWork', () => {
 
   // info 首片即完成时返回 undefined，不额外消耗事件循环轮次
   it('首片即完成时返回 undefined', () => {
-    function* work(): Generator<void | typeof END_SLICE, void> {
-      return;
-    }
-    expect(runSlicedWork(work())).toBeUndefined();
+    const work: Iterator<void | typeof END_SLICE> = {
+      next: () => ({ done: true, value: undefined }),
+    };
+    expect(runSlicedWork(work)).toBeUndefined();
   });
 
   // info drainWork 一次性跑完并返回工作体结果

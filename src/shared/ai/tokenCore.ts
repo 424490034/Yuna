@@ -19,7 +19,15 @@ const CJK_CODE_POINT_RANGES: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /** 纯 ASCII 文本快速判定（无需组合标记/NFC 保护） */
-const ASCII_ONLY_PATTERN = /^[\x00-\x7f]*$/;
+/** ASCII 快路径判定：全部码点不超过 0x7f 时无需组合标记保护 */
+function isAsciiOnly(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) > 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** Unicode 组合标记（M 类）：截断时不得留下孤立基字 */
 const COMBINING_MARK_PATTERN = /^\p{M}$/u;
@@ -172,7 +180,7 @@ export function truncateToTokens(text: string, maxTokens: number): string {
     return '';
   }
   // info NFC 快路径：纯 ASCII 无组合标记，跳过回退保护
-  if (!ASCII_ONLY_PATTERN.test(text)) {
+  if (!isAsciiOnly(text)) {
     cut = backOffCombiningMark(text, cut);
   }
   cut = backOffWordBoundary(text, cut);

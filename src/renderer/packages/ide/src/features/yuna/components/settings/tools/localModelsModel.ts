@@ -12,7 +12,7 @@ import type {
 } from './localModels.types';
 
 /** 下载中兜底查询间隔（毫秒）：主进程进度事件到达即时刷新，轮询仅兜底丢事件 */
-export const DOWNLOAD_FALLBACK_MS = 30_000;
+export const DOWNLOAD_FALLBACK_MS = 800;
 
 /** 初始状态集合 */
 export const INITIAL_STATUSES: Record<LocalModelKind, LocalModelStatus> = {

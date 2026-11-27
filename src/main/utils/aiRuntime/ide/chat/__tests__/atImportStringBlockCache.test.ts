@@ -19,11 +19,16 @@ function countingReader(files: Record<string, string>): {
   reads: string[];
 } {
   const reads: string[] = [];
+  /** 统一正斜杠键，保证 Windows 下路径分隔符差异不影响夹具命中 */
+  const normalized = new Map(
+    Object.entries(files).map(([key, value]) => [key.replace(/\\/g, '/'), value]),
+  );
   return {
     reads,
     read: (absPath: string): string | null => {
-      reads.push(absPath);
-      const hit = files[absPath];
+      const key = absPath.replace(/\\/g, '/');
+      reads.push(key);
+      const hit = normalized.get(key);
       return hit === undefined ? null : hit;
     },
   };

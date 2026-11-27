@@ -80,7 +80,7 @@ export function readSessionHeaderId(file: string): string | undefined {
     const fd = fs.openSync(file, 'r');
     try {
       const buffer = Buffer.alloc(8192);
-      const { bytesRead } = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
       const line = buffer.subarray(0, bytesRead).toString('utf8').split('\n')[0] ?? '';
       return parseThreadId(line);
     } finally {

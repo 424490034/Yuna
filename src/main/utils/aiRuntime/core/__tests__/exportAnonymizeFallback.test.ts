@@ -32,7 +32,7 @@ describe('anonymizeFallbackCause', () => {
     });
     expect(result.cause.from).toBe(FALLBACK_UNKNOWN_SOURCE);
     expect(result.cause.trigger).toBe('unknown');
-    expect(result.cause.extra).toEqual({ note: '[REDACTED_EMAIL]' });
+    expect(result.cause.extra).toEqual({ note: 'contact [REDACTED_EMAIL]' });
     expect(result.redacted).toBe(true);
   });
 
