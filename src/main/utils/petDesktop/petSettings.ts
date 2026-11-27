@@ -1,16 +1,13 @@
 import type { PriceCurrency, PriceMarkupMode } from '../../../shared/ide/petPricing';
-import {
-  DEFAULT_EVENTS_REFRESH,
-  DEFAULT_PET_AI,
-  DEFAULT_PET_INSTANCE,
-  DEFAULT_PET_PHYSICS,
-} from './petSettingsSchema';
 import type {
   PetAiConfig,
   PetEventsRefreshConfig,
   PetInstanceConfig,
   PetPhysicsConfig,
 } from './petSettingsSchema';
+
+// info 完整默认值与测试工厂收敛至 petSettingsDefaults 单一来源；re-export 保持既有导入路径
+export { DEFAULT_PEAK_HOURS, makeTestPetSettings } from './petSettingsDefaults';
 
 export type {
   PetAiConfig,
@@ -71,12 +68,6 @@ export interface PetModelPrice {
   /** 该模型独立高峰时段（缺省用全局时段） */
   peakHours?: PeakHoursSpec;
 }
-
-/** 全局默认高峰时段（9-12 / 14-18，与既有口径一致） */
-export const DEFAULT_PEAK_HOURS: PeakHoursSpec = [
-  { start: 9, end: 12 },
-  { start: 14, end: 18 },
-];
 
 /** 内置中国法定节假日表（北京日期；2025-2027，依据国务院办公厅通知；逐年扩表） */
 export const CN_STATUTORY_HOLIDAYS: string[] = [
@@ -235,57 +226,3 @@ export type PetSettingsSnapshot = {
   /** 已执行的一次性迁移标记 */
   migrations: Record<string, boolean>;
 };
-
-/**
- * 完整桌宠设置工厂（测试与渲染侧兜底复用）。
- *
- * 以主进程权威默认值为基准构造完整 PetSettings；overrides 覆盖任意字段。
- */
-export const makeTestPetSettings = (overrides: Partial<PetSettings> = {}): PetSettings => ({
-  skin: 'whale',
-  enabled: true,
-  soundEnabled: true,
-  soundVolume: 60,
-  soundDataUrl: '',
-  voiceAnnounceEnabled: true,
-  voiceAnnounceSourcePriority: 'tts',
-  voiceAnnounceApproval: true,
-  voiceAnnounceWorkStart: true,
-  voiceAnnounceWorkEnd: true,
-  voiceAnnounceSubtask: true,
-  voiceAnnounceLongWork: true,
-  voiceAnnounceMilestone: true,
-  voiceAnnounceInteraction: true,
-  workOutputBubble: true,
-  subagentBubble: true,
-  bubbleNotice: true,
-  downloadNotice: false,
-  pomodoroEnabled: true,
-  pomodoroMinutes: 25,
-  nightCareEnabled: true,
-  nightCareMinutes: 20,
-  theaterEnabled: true,
-  size: 260,
-  posX: null,
-  posY: null,
-  clickToIde: true,
-  launchWithIde: false,
-  costEnabled: true,
-  pricing: [],
-  pricingCurrency: 'USD',
-  usdToCny: 6.6693,
-  peakMode: 'multiplier',
-  peakMultiplier: 2,
-  peakHours: DEFAULT_PEAK_HOURS,
-  holidays: [],
-  workdays: [],
-  pets: [DEFAULT_PET_INSTANCE],
-  physics: DEFAULT_PET_PHYSICS,
-  ai: DEFAULT_PET_AI,
-  eventsRefreshSec: DEFAULT_EVENTS_REFRESH,
-  environmentCity: '',
-  font: 13,
-  notificationsEnabled: true,
-  notifyWhenFocused: false,
-  ...overrides,
-});

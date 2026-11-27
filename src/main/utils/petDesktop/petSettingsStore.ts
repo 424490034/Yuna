@@ -6,12 +6,9 @@ import type {
   PetSettings,
   PetSettingsSnapshot,
 } from './petSettings';
-import { DEFAULT_PEAK_HOURS } from './petSettings';
+import { DEFAULT_PET_SETTINGS } from './petSettingsDefaults';
+import { DEFAULT_PET_INSTANCE } from './petSettingsSchema';
 import {
-  DEFAULT_EVENTS_REFRESH,
-  DEFAULT_PET_AI,
-  DEFAULT_PET_INSTANCE,
-  DEFAULT_PET_PHYSICS,
   normalizeAi,
   normalizeEnvironmentCity,
   normalizeEventsRefreshSec,
@@ -38,55 +35,6 @@ const MIGRATION_VOICE_PRIORITY_TTS = 'voiceAnnounceSourcePriorityTts';
 
 /** 存量单实例配置迁移标记 key（无 pets[] 时一次性注入首只默认实例） */
 const MIGRATION_PETS_ARRAY_V1 = 'petsArrayV1';
-
-/** 默认设置 */
-const DEFAULT_SETTINGS: PetSettings = {
-  skin: 'whale',
-  enabled: true,
-  soundEnabled: true,
-  soundVolume: 60,
-  soundDataUrl: '',
-  voiceAnnounceEnabled: true,
-  voiceAnnounceSourcePriority: 'tts',
-  voiceAnnounceApproval: true,
-  voiceAnnounceWorkStart: true,
-  voiceAnnounceWorkEnd: true,
-  voiceAnnounceSubtask: true,
-  voiceAnnounceLongWork: true,
-  voiceAnnounceMilestone: true,
-  voiceAnnounceInteraction: true,
-  workOutputBubble: true,
-  subagentBubble: true,
-  bubbleNotice: true,
-  downloadNotice: false,
-  pomodoroEnabled: true,
-  pomodoroMinutes: 25,
-  nightCareEnabled: true,
-  nightCareMinutes: 20,
-  theaterEnabled: true,
-  size: 260,
-  posX: null,
-  posY: null,
-  clickToIde: true,
-  launchWithIde: false,
-  costEnabled: true,
-  pricing: [],
-  pricingCurrency: 'USD',
-  usdToCny: 6.6693,
-  peakMode: 'multiplier',
-  peakMultiplier: 2,
-  peakHours: DEFAULT_PEAK_HOURS,
-  holidays: [],
-  workdays: [],
-  pets: [DEFAULT_PET_INSTANCE],
-  physics: DEFAULT_PET_PHYSICS,
-  ai: DEFAULT_PET_AI,
-  eventsRefreshSec: DEFAULT_EVENTS_REFRESH,
-  environmentCity: '',
-  font: 13,
-  notificationsEnabled: true,
-  notifyWhenFocused: false,
-};
 
 /** 夹取整数到区间 */
 const clampInt = (value: unknown, min: number, max: number, fallback: number): number => {
@@ -233,7 +181,8 @@ class PetSettingsStore {
   private constructor() {
     this.store = new Store<PetSettingsStoreSchema>({
       name: 'pet-settings',
-      defaults: { settings: DEFAULT_SETTINGS },
+      // info 默认值取 petSettingsDefaults 单一来源，与测试工厂/渲染侧兜底同源
+      defaults: { settings: DEFAULT_PET_SETTINGS },
     });
     this.runMigrations();
   }
@@ -286,7 +235,7 @@ class PetSettingsStore {
   /** 读取设置（逐字段夹取防脏数据） */
   getSettings(): PetSettings {
     const raw = this.store.get('settings');
-    const d = DEFAULT_SETTINGS;
+    const d = DEFAULT_PET_SETTINGS;
     return {
       skin: normalizeSkin(raw?.skin),
       enabled: raw?.enabled !== false,
