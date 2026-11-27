@@ -82,25 +82,30 @@
 
 ---
 
-## 4. 可延后（P2）
+## 4. 原列可延后项（决策已定：按上游搬运，全部纳入）
 
-- 无 token 级截断（按 chars/4）→ 补 truncateToTokens 等价
-- 渲染层 chars/4 vs 主进程 CJK 加权分叉
-- 打包 claimSession 租约、落盘裁剪门控默认开
+> Sir 决策：一切按 OMP 上游设计搬运。以下项不再延后，全部按上游实现对齐。
+
+- 无 token 级截断（按 chars/4）→ 引入上游 `truncateToTokens`（保整词/NFC 快路径）
+- 渲染层 chars/4 vs 主进程 CJK 加权分叉 → 统一口径
+- 打包 claimSession 租约、落盘裁剪门控默认开 → 按上游开启
 - 错误气泡 8 行折叠、错误兜底 200→1000 字符
-- secrets.yml 自定义条目体系、导出匿名器 fallback cause
-- 归档 transcript turn 粒度 budget 视图（上游独有语义）
-- 字符串块 LRU 缓存上限、@import 环链语义
+- secrets.yml 自定义条目体系（`v` flag/unicodeSets）、导出匿名器 fallback cause
+- 归档 transcript turn 粒度 budget 视图（上游独有语义）→ 按上游接入
+- 字符串块 LRU(256)、@import 链式判环
+- eval 窗口 50KiB/3000 行/16 views；图像七项；审批与 MCP 脱敏
 
 ---
 
-## 5. 建议修复优先级（Top5）
+## 5. 建议修复优先级（Top5，按上游实现对齐）
 
-1. **P1 `tools: []` 语义相反**（安全/权限，一行级改动 + 单测）
-2. **P2/P3 gateway trim 结构破坏与超窗**（生产 400 来源）
-3. **P4 后台投递正文未裁剪**（上下文爆炸第一大风险）
+> 决策已定（一律按上游搬运），以下为执行顺序建议，不是取舍建议。
+
+1. **P1 `tools: []` 语义相反**（改为上游"空允许清单"，一行级改动 + 单测）
+2. **P2/P3 gateway trim**（改为上游合法切点 + `countContextOverrun` + `fitOutputTokensToContextWindow` 兜底）
+3. **P4 后台投递正文裁剪**（移植上游 12k/4k/1k + artifact 指针）
 4. **P5 details 透传**（第七轮已设计，改动小收益直接）
-5. **P6 goals 预算洗白**（用户可感知死循环）
+5. **P6 goals 预算洗白**（按上游 `isBudgetExhausted` 修复）
 
 ---
 

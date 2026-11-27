@@ -3,6 +3,7 @@
 > 前置：[56-第九期OMP同步清单](./56-第九期OMP同步清单.md) ~ [59-第九期并行开发工作区准备](./59-第九期并行开发工作区准备.md)。
 > 上游源码：`D:\code\oh-my-pi`，本次由 `6f3c2844b5` 快进到 `0ba99d7b35`。
 > 生产 worker：`@oh-my-pi/pi-coding-agent` 18.20.2（`build/ide/package.json`、`build/ide-tool-poc/package.json`）。
+> 决策状态：**已定——所有待决策项一律按 OMP 上游设计搬运**（见 §5）。与上游语义不一致处以上游为准改造。
 > 状态：**第十期探索与登记中；本文件只记录缺口、顺序与验收口径，不表示已实现**。
 
 ---
@@ -119,45 +120,54 @@
 | **P10-26** | **MCP era key 与协议面**（P0，并入 P9-01） | `mcp/host/local.ts:142-155` era 键含凭据；host 未接线致 2026-07-28 `_meta`/MRTR 全缺；工具命名规约不同 | `endpoint.ts:349/398` mcpPublicIdentity + MCP_ERA_RECHECK_MS；`protocol.ts:72-82` MRTR 循环 | 切 public identity + 补复探测；命名规约双向兼容映射 |
 | **P10-27** | **技能 hint 冻结与材料残留**（P1） | `skillHintCompressor.ts:148-169` 每轮重查导致跨轮漂移；`installedSkillsBridge.ts:19,29` 仍 200 字符硬截断 | RoutingHintCatalog 首渲染冻结快照；descriptionCap 160 | 引入冻结快照；bridge 路径收敛到 160/RoutingHint |
 
-### 3.2 第十一轮 P2 登记（可延后）
+### 3.2 第十一轮其余项（决策已定：按上游搬运，全部纳入）
 
-- 无 token 级截断（本仓按 chars/4，上游 truncateToTokens 保整词）
-- 渲染层 chars/4 与主进程 CJK 加权口径分叉（中文会话可达 4 倍）
-- 归档打包缺 claimSession 租约；落盘裁剪门控缺省关闭（上游默认开）
-- 错误气泡无 8 行折叠；错误兜底 200 字符（上游 1000）
-- secrets.yml 自定义条目体系缺失（含 `v` flag/unicodeSets）；导出匿名器缺 fallback cause
-- eval 窗口 32KiB/200 行、无 16 views（上游 50KiB/3000 行/16 views）
-- 图像 7 项建议全未落地（sidecar 描述/内容寻址/decode 探针/JPEG EOI/压缩保持/WebP 转码/video contact-sheet）
-- 审批卡参数未过 sanitize；MCP 错误 data 无结构化递归脱敏
+> 依 §5 决策原则，原"可延后 P2"全部改为按上游设计搬运，不再降级。
+
+- **token 级截断**：引入上游 `truncateToTokens`（保整词/NFC 快路径）替换 chars/4 折算；顺带统一渲染层与主进程 CJK 口径（现两端口径分叉可达 4 倍）
+- **归档打包租约**：补 `claimSession`（session-transfer.ts:284）防并发撕裂
+- **落盘裁剪默认开**：`MAX_PERSIST_CHARS=500k` + 签名块原子保全，门控默认生效（上游默认）
+- **错误折叠与兜底**：错误气泡 8 行折叠 + `… +N more lines`；兜底错误消息放宽到 1000 字符
+- **secrets.yml 体系**：`.omp/secrets.yml` + plain/regex + `v` flag/unicodeSets；导出匿名器补 fallback `{from,trigger,reason}`
+- **eval 窗口**：50KiB / 3000 行 / 16 views / 32KiB
+- **图像七项**：sidecar 描述、内容寻址、decode 探针+JPEG EOI、压缩保持、WebP 转码、video contact-sheet
+- **审批与 MCP 脱敏**：审批卡过 `sanitizeText`；MCP 错误 data 按键名递归脱敏
+- **字符串块 LRU(256) 与 @import 链式判环**
 
 ---
 
 ## 4. P2 续探项
 
-- **natives/builtins 清单更新**：进程内 Perl 5 解释器（966d4c360a，约 3 万行）、`time` 资源工具、BSD tail/stat、`column` builtin、fd --exec、进程组 kill（be79a60d74）——仅更新能力清单，随 npm 升级自动获得。
-- **cache/catalog 持久化**：6e93a67974 静态 catalog 持久化 models.db 按多级身份键失效——等 56 号同步清单统一升级时评估。
-- **watchdog/埋点**：2da54359b9 采样降频+discard 模式，本仓埋点建设时参考。
-- **xdev/tool commands（de21c0ac45）与 pi-tui 重建（7784896434）**：均大 breaking 且与本仓 Electron 渲染层无关，不纳入移植。
-- **voice/xai**：xai-stt runner 与 tts speed/pcm 为可选增量，按语音转文本需求评估接入。
-- **archive/transcripts**：native transcript 扫描（e4fe878297）与 budgeted transcript（e9af982f6a）为 OMP CLI 生态功能，本仓 archive 已有自有实现，仅登记。
-- **跨实例 messaging/ovnfs session 归属/fork Tern tab**：范围外或低优先，视 daemon 使用情况评估。
+> 注：§5 决策为"一律按上游搬运"，故以下仅保留**上游确无对应物或需实机后才能定**的项；与上游有明确设计的已提级至 §3/§3.1/§3.2。
+
+- **natives/builtins 清单更新**：进程内 Perl 5 解释器（966d4c360a，约 3 万行）、`time` 资源工具、BSD tail/stat、`column` builtin、fd --exec、进程组 kill（be79a60d74）——随 npm 升级自动获得。
+- **cache/catalog 持久化**：6e93a67974 静态 catalog 持久化 models.db 按多级身份键失效——随升级获得，落地后实测确认。
+- **watchdog/埋点**：2da54359b9 采样降频+discard 模式，本仓埋点建设时对齐。
+- **pi-tui 重建（7784896434）**：上游为终端渲染层重写，本仓 Electron 自绘不消费，仅登记。
+- **voice/xai**：xai-stt runner 与 tts speed/pcm——按上游实现接入（isTranscriptionApi 门控）+ `seconds` usage 字段。
+- **archive/transcripts**：native transcript 扫描（e4fe878297）与 budgeted transcript（e9af982f6a）——按上游接入 `archive.transcript(id,{detail,budget,turns})` 语义；本仓 archive 自有实现保留底层，视图层对齐。
+- **跨实例 messaging/ovnfs session 归属/fork Tern tab**：按上游语义接入（`task.crossInstance` 默认 true、ovnfs `new.session` 特性协商、fork 开新 session）。
 
 ---
 
-## 5. 需要 Sir 确认的决策（第三至十轮后收敛，默认建议见证据 tenth §3）
+## 5. 决策已定（Sir 指令：一律按 OMP 上游设计搬运）
 
-| 决策 | 默认建议 | 依据 |
+> **决策原则**：所有待决策项不再逐项确认，**一律按 OMP 上游设计搬运**。凡本仓与上游语义不一致处，以 OMP 为准改造（含 `tools:[]` 语义、压缩链回退、trim 结构、诊断上限、命名规约等）。仅"上游不存在的本仓增强"（如 MCP 碰撞检测、tokenizer 五级门面、perf 预算体系）保留，不反向削平。
+
+| 决策 | 结论（按上游） | 落地位置 |
 |---|---|---|
-| 1. worker 升级路径 | **切路径 A（npm 19.2.1 直装）且升级先行作 P0 首项**；W1 五 PR 串行（P1 bun+版本源→P2 代码必改→P4 relay→P3 测试→P5 文档） | 第四/八轮：升级无阻断（src/ 零内部包 import、包根导出仍在、manifest 本体已修）；唯一环境阻断=bun 1.4.2→1.4.5 |
-| 2. P9-13 基线 | **采纳 64df5e86f34+27572fe3d9e 并拆两级**：L1 冻结+封顶+加固独立先做（W2）；L2 commitReconciled 根修随升级（W3），整体删 TS 对账禁双轨 | 第二/九轮：冻结未实现仍是计划；hash-object 冻结设计已出 |
-| 3. MCP 补丁方式 | **cherry-pick 四组并入 P9-01~03，时序 B→A→接线→C→D**；D 组=P10-03 同一改动只做一次 | 第二/九轮落点全映射；R8-8 确认与版本无关可并行 |
-| 4. 性能回灌排期 | **部分入十期**：帧缓存+指纹短路、Job 事件推送（纠偏：数据源 IdeAsyncJobManagerCore，复用 async_job_update IPC）、chat service 延迟 import；main.ts 导入图单独一期；P9-19 四件（wait exclusive/阶梯 [5s,240s]/有界 reap/事件驱动）上游现成实现随 W2 | 第二/七/九轮 |
-| 5. OAuth 回灌排期 | **随升级同批（W2 两 PR 并行）**：P10-02（refresh 协议+分类）先落，P10-03（step-up 状态机）随后；实机验证放 staging 窗口 | 第四轮实现级规格就绪+第五轮十例验收表 |
-| 6. LSP 跟进 | **升级后对齐**；MAX_TREE_DIRS（P9-10）废弃，改上游 inotify 自适应四件套；本轮确认本仓 LSP 8 键与 19.2.1 零缺口 | 第六轮路 9 |
-| 7.（新）bun 1.4.5 窗口 | 随 W1 同批（download-binaries.js:23 一处常量+六平台 sha256） | 第四轮 |
-| 8.（新）win32-arm64 natives 缺版 | 暂用 19.2.0，上游补发后切（本机 win-x64 不受影响） | 第四/八轮 |
-| 9.（新）升级先行 vs P0 并行 | 确认升级先行（W1）；P9-01/04/05 与版本无关并行 W2；P9-13③ 唯一硬依赖 W1 | 第八轮 R8-8 |
-| 10.（新）xd:// 处置深度 | **仅必改+清理**（拦截改 resolve/reject、卡片兼容、C 类 6 文件改名）；自有协议栈保留，完整重写 tool commands 列后续可选 | 第六轮路 7（本仓 xd:// 是自有实现非上游依赖） |
+| 1. worker 升级路径 | 走路径 A（npm 19.2.1 直装），升级先行 W1；上游 19.2.1 为唯一目标基线 | P10-01、W1 五 PR |
+| 2. P9-13 基线 | 采纳 `64df5e86f34`+`27572fe3d9e`，按上游拆两级：L1 冻结+封顶（W2）、L2 `commitReconciled` 根修（W3，删 TS 对账禁双轨） | P10-05 |
+| 3. MCP 补丁 | cherry-pick 四组并入 P9-01~03，上游时序 **B→A→接线→C→D**；D 组 = P10-03 只做一次 | P10-09 |
+| 4. 性能回灌 | 按上游模式全量搬运：渲染三件套（[kCompleted] 帧缓存 + stable 行 + sameBlock）、Job 事件驱动、sliced-work 分片预热、延迟 import；**main.ts 导入图不再"另立一期"，按上游延迟加载模式一并做** | P10-08/11/12 |
+| 5. OAuth | 随升级同批（W2），完全按上游实现：Claude refresh 新协议 + tier 感知凭据 + `model_change.fallback` + MCP step-up 状态机 | P10-02、P10-03 |
+| 6. LSP | 按上游 inotify 自适应四件套（预算/claim/ENOSPC 减半回收/排除域）+ 转发不计活动 + 启动失败隔离 + didOpen 锚定窗口 + tsserver fallbackPath；P9-10 原 `MAX_TREE_DIRS` 方案作废 | P10-07、P9-10 |
+| 7. bun | 升到上游 CI 实际版本 **1.4.5**（floor 1.4.4），随 W1 同批 | P10-01 |
+| 8. win32-arm64 natives | 按上游可用版本：有 19.2.1 用 19.2.1，缺失暂用 19.2.0 并在打包脚本标注 | P10-01 |
+| 9. 波次 | 升级先行 W1；P9-01/04/05 与版本无关并行 W2；P9-13③ 硬依赖 W1 排 W3 | 第八轮 R8-8 |
+| 10. xd:// | **按上游搬运 `tool commands` 形态**（`<tool> --help`/`<tool> args`/`help://`/`resolve|reject|propose|report_issue`）。本仓自有 xd 协议栈降级为内部路由层，不再作为模型可见面 | P10-13、§3.1 |
+
+> 由此提级（原列 P2/可延后，现按上游搬运）：`tools: []` 语义 = 空允许清单；`read` 3000行/50KB/512列；`glob` 200；`eval` 50KiB/3000行/16 views；`bash` 50KB + movedCwd/errexit；错误折叠 8 行；LSP 诊断 50 条 + ledger；gateway 无 trim 兜底（改为上游 compaction 合法切点 + `countContextOverrun` + `fitOutputTokensToContextWindow`）；图像 text-only 描述 sidecar + 内容寻址；`secrets.yml` 自定义条目；归档 claimSession 租约；落盘裁剪默认开启；每消息 framing 16 token；子代理 soft request budget；技能 hint 首渲染冻结 + `${CLAUDE_PLUGIN_ROOT}` 替换；`renderToolInventory` + `findHintVisible` 冻结；祖先 AGENTS.md walk-up + 用户级上下文 + worktree extra。
 
 ---
 
