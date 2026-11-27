@@ -31,6 +31,16 @@ function makeAnimation(): PetInteractionsOptions['animation'] {
   };
 }
 
+/** 构造物理驱动器切片替身（本测试只覆盖语音链路，四个方法空实现） */
+function makeDriver(): PetInteractionsOptions['driver'] {
+  return {
+    beginDrag: jest.fn(),
+    moveDrag: jest.fn(),
+    endDrag: jest.fn(),
+    slingshot: jest.fn(),
+  };
+}
+
 /** 构造点击事件（仅需 preventDefault） */
 const clickEvent = { preventDefault: jest.fn() } as never;
 
@@ -47,7 +57,7 @@ describe('usePetInteractions 交互语音', () => {
     const animation = makeAnimation();
     const speak = jest.fn();
     const { result } = renderHook(() =>
-      usePetInteractions({ animation, speakInteraction: speak }),
+      usePetInteractions({ animation, driver: makeDriver(), speakInteraction: speak }),
     );
 
     act(() => result.current.onClick(clickEvent));
@@ -77,7 +87,7 @@ describe('usePetInteractions 交互语音', () => {
     animation.isWorkingRef.current = true;
     const speak = jest.fn();
     const { result } = renderHook(() =>
-      usePetInteractions({ animation, speakInteraction: speak }),
+      usePetInteractions({ animation, driver: makeDriver(), speakInteraction: speak }),
     );
 
     act(() => result.current.onClick(clickEvent));
@@ -91,7 +101,7 @@ describe('usePetInteractions 交互语音', () => {
     animation.phaseRef.current = 'sleep-loop';
     const speak = jest.fn();
     const { result } = renderHook(() =>
-      usePetInteractions({ animation, speakInteraction: speak }),
+      usePetInteractions({ animation, driver: makeDriver(), speakInteraction: speak }),
     );
 
     act(() => result.current.onClick(clickEvent));
@@ -105,7 +115,7 @@ describe('usePetInteractions 交互语音', () => {
     const animation = makeAnimation();
     const speak = jest.fn();
     const { result } = renderHook(() =>
-      usePetInteractions({ animation, speakInteraction: speak }),
+      usePetInteractions({ animation, driver: makeDriver(), speakInteraction: speak }),
     );
 
     // info 菜单强制喂食跳过冷却；播报与气泡同源
