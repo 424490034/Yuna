@@ -7,7 +7,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { PetPhysicsConfigInput } from '../physics/constants';
 import { computeThrowVelocity } from '../physics/throw';
 import {
   type DriverInstance,
@@ -21,7 +20,6 @@ import {
   type DriverLoopRefs,
 } from './petDriverLoop';
 import { type PetDriverSnapshot } from './petDriverFrame';
-import type { PetPhase } from './usePetAnimation';
 import type { PeekSide } from './usePetWindow';
 
 export type { PetDriverSnapshot };

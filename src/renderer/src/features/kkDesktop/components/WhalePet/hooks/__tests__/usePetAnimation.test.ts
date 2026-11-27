@@ -25,7 +25,12 @@ describe('usePetAnimation 工作模式', () => {
   it('工作开始后待机定时器不再覆盖工作动画', () => {
     const { result } = renderHook(() => usePetAnimation());
     const play = jest.fn();
-    result.current.stageRef.current = { play, stop: jest.fn() };
+    result.current.stageRef.current = {
+      play,
+      stop: jest.fn(),
+      getAnim: jest.fn(() => ''),
+      getFacing: jest.fn(() => 'right'),
+    };
 
     act(() => {
       result.current.playIdleCycle();
@@ -53,7 +58,12 @@ describe('usePetAnimation 工作模式', () => {
   it('工作中直接请求待机不会播放待机动画', () => {
     const { result } = renderHook(() => usePetAnimation());
     const play = jest.fn();
-    result.current.stageRef.current = { play, stop: jest.fn() };
+    result.current.stageRef.current = {
+      play,
+      stop: jest.fn(),
+      getAnim: jest.fn(() => ''),
+      getFacing: jest.fn(() => 'right'),
+    };
 
     act(() => {
       result.current.isWorkingRef.current = true;
@@ -66,7 +76,12 @@ describe('usePetAnimation 工作模式', () => {
   it('工作中普通插播动画被忽略', () => {
     const { result } = renderHook(() => usePetAnimation());
     const play = jest.fn();
-    result.current.stageRef.current = { play, stop: jest.fn() };
+    result.current.stageRef.current = {
+      play,
+      stop: jest.fn(),
+      getAnim: jest.fn(() => ''),
+      getFacing: jest.fn(() => 'right'),
+    };
 
     act(() => {
       result.current.isWorkingRef.current = true;
