@@ -63,6 +63,8 @@ export type PetInteractionBinder = {
   feed: (options?: { force?: boolean }) => void;
   /** 睡觉切换（快捷键 S：睡中唤醒，醒着入睡） */
   toggleSleep: () => void;
+  /** 睡中被扰拒绝（睡中扰动回应：三层拒绝台词递进，第 3 次愤怒唤醒；非睡眠态返回 false） */
+  disturbInSleep: () => boolean;
   /** 记录激活交互实例（多实例拖拽/弹弓路由依据） */
   setActivePet: (petId: string | null) => void;
 };

@@ -12,7 +12,7 @@ import React, {
   useRef,
 } from 'react';
 import type { PetBubbleItem } from '../PetBubble';
-import type { PetPlayOptions, PetStageController } from '../PetStage';
+import type { PetPlayOptions, PetStageController, PetStageProps } from '../PetStage';
 import { PetInstance, type PetInstanceSnapshotView } from './PetInstance';
 
 /** 编排句柄（上层调用入口：按 petId 播放动画） */
@@ -47,6 +47,8 @@ export type PetStageGroupProps = {
   onPointerLeave?: () => void;
   /** 指针按下实例（带 petId 路由；拖拽选中实例依据） */
   onPointerDownAt?: (petId: string) => void;
+  /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；与 PetStage Props 同构，size 由实例快照锁定） */
+  stageBinders?: Partial<Omit<PetStageProps, 'size'>>;
 };
 
 /** N 实例编排（play 路由表 + PetInstance 遍历） */
@@ -64,10 +66,10 @@ export const PetStageGroup = forwardRef<PetStageGroupHandle, PetStageGroupProps>
       onPointerEnterAt,
       onPointerLeave,
       onPointerDownAt,
-      ...restProps
+      stageBinders,
     } = props;
     /** 指针/交互事件绑定（逐实例透传，全部实例共用同一组回调） */
-    const binderProps = restProps as Record<string, unknown>;
+    const binderProps = (stageBinders ?? {}) as Record<string, unknown>;
 
     /** 舞台控制器注册表（petId → 控制器） */
     const stageMapRef = useRef(new Map<string, PetStageController>());
