@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Request, Response } from 'express';
 import type { LogicFuncProps } from '../../../../router';
 import { SourceEnum } from '../../../../consts/router';
+import type { StoreApi } from 'src/main/preload';
 
 /** electron mock 共享夹具状态（jest.mock 工厂引用 mock 前缀变量） */
 const mockFixtureState = { userDataBase: '', appBase: '' };
@@ -66,7 +67,12 @@ function buildProps(root: string, file: string): LogicFuncProps<unknown, unknown
   } as unknown as Request;
   return {
     source: SourceEnum.Request,
-    store: { set: () => {}, get: () => undefined, delete: () => {}, has: () => false },
+    store: {
+      set: () => {},
+      get: <T>(key: string) => undefined as T,
+      delete: () => {},
+      has: () => false,
+    } as unknown as StoreApi,
     socket: { on: () => {}, emit: () => {} } as unknown as LogicFuncProps<unknown, unknown>['socket'],
     mainWindow: null as unknown as LogicFuncProps<unknown, unknown>['mainWindow'],
     requestBody: req,
