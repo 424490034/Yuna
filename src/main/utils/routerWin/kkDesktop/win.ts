@@ -79,7 +79,7 @@ type PetInitialLayout = {
 };
 
 /** 计算初始布局：窗口覆盖宠物所在显示器工作区，宠物按首只实例贴角配置换算窗口内坐标 */
-function buildInitialLayout(petEdge: number): PetInitialLayout {
+function buildInitialLayout(): PetInitialLayout {
   // info posX/posY 为遗留字段（T1 契约保留不读取），初始位置以 pets[0] 贴角配置为准
   const { pets, size } = getPetSettingsStore().getSettings();
   /** 首只实例配置（多实例渲染归后续任务，此处仅消费第一只的贴角位置与尺寸） */
@@ -311,12 +311,8 @@ function pushBoardLayout(board: { x: number; y: number } | null): void {
 
 /** 创建桌宠窗口（覆盖工作区透明大窗：宠物在窗口内自由活动，空白区点击落到桌面） */
 function createKKDesktopWin(): BrowserWindow {
-  // info 按形态边长构建初始布局：窗口覆盖宠物所在显示器工作区，宠物按设置位置换算窗口内坐标
-  const initPetEdge =
-    getPetSettingsStore().getSettings().skin === 'orb'
-      ? ORB_PET_SIZE
-      : getPetSettingsStore().getSettings().size;
-  const initial = buildInitialLayout(initPetEdge);
+  // info 窗口覆盖宠物所在显示器工作区，宠物按首只实例贴角配置换算窗口内坐标
+  const initial = buildInitialLayout();
   prePeekBounds = null;
   dragBaseBounds = null;
   currentPetInWindow = initial.pet;
