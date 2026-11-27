@@ -19,6 +19,7 @@ import { create as createTar } from 'tar';
 
 import { BlobRegistry, blobStoreDirForSessionsRoot } from '../chat/blobRegistryCore';
 import { compressArchive, type ArchiveCompressionResult } from './sessionArchiveCompressCore';
+import { readSessionHeaderId, tryClaimSession } from './sessionClaimCore';
 import { parseHeaderLineSafe } from './sessionJsonlCore';
 import {
   SESSION_ARCHIVE_ARTIFACTS_PREFIX,
@@ -278,40 +279,60 @@ export async function packSessionArchive(
     : sessionFile.slice(0, -'.jsonl'.length);
   const storeDir =
     input.blobStoreDir ?? blobStoreDirForSessionsRoot(path.dirname(path.dirname(sessionFile)));
-  const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-session-pack-'));
-  try {
-    // info 会话文件先以流式复制落暂存，避免整块读入内存
-    const stagedSession = path.join(stagingDir, SESSION_ARCHIVE_SESSION_MEMBER);
-    try {
-      await fs.copyFile(sessionFile, stagedSession);
-    } catch {
-      throw new SessionPackError('SESSION_FILE_MISSING', `会话文件不存在：${sessionFile}`);
-    }
-    // info 从暂存副本逐行扫描头部与 blob 引用，保证清单/摘要与归档字节一致
-    const { header, hashes } = await scanArchiveSessionFile(stagedSession);
-    const manifest = buildManifest(input, header);
-    await fs.writeFile(
-      path.join(stagingDir, SESSION_ARCHIVE_MANIFEST_MEMBER),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-      'utf8',
+  // info 先取会话租约：并发归档同一会话只允许一方成功，失败方快速返回
+  const sessionId = readSessionHeaderId(sessionFile);
+  const claim =
+    sessionId !== undefined
+      ? tryClaimSession({
+          sessionId,
+          sessionPath: sessionFile,
+          ...(input.leaseDir ? { lockDir: input.leaseDir } : {}),
+        })
+      : null;
+  if (sessionId !== undefined && claim === null) {
+    throw new SessionPackError(
+      'SESSION_CLAIMED',
+      `会话 ${sessionId} 正在被其他归档占用，已跳过`,
     );
-    const artifactCount = await stageArtifacts(artifactsDir, stagingDir, hashes);
-    const blobs = await stageBlobs([...hashes], storeDir, stagingDir);
-    const archive = await writeArchive(stagingDir, archiveFile, {
-      compress: input.compress === true,
-      useWorkerCompression: input.useWorkerCompression,
-    });
-    return {
-      archivePath: archiveFile,
-      id: manifest.id,
-      artifactCount,
-      blobCount: blobs.blobCount,
-      missingBlobs: blobs.missingBlobs,
-      compressed: archive.compressed,
-      ...(archive.sha256 !== undefined ? { archiveSha256: archive.sha256 } : {}),
-      ...(archive.bytes !== undefined ? { archiveBytes: archive.bytes } : {}),
-    };
+  }
+  try {
+    const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yuna-session-pack-'));
+    try {
+      // info 会话文件先以流式复制落暂存，避免整块读入内存
+      const stagedSession = path.join(stagingDir, SESSION_ARCHIVE_SESSION_MEMBER);
+      try {
+        await fs.copyFile(sessionFile, stagedSession);
+      } catch {
+        throw new SessionPackError('SESSION_FILE_MISSING', `会话文件不存在：${sessionFile}`);
+      }
+      // info 从暂存副本逐行扫描头部与 blob 引用，保证清单/摘要与归档字节一致
+      const { header, hashes } = await scanArchiveSessionFile(stagedSession);
+      const manifest = buildManifest(input, header);
+      await fs.writeFile(
+        path.join(stagingDir, SESSION_ARCHIVE_MANIFEST_MEMBER),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+        'utf8',
+      );
+      const artifactCount = await stageArtifacts(artifactsDir, stagingDir, hashes);
+      const blobs = await stageBlobs([...hashes], storeDir, stagingDir);
+      const archive = await writeArchive(stagingDir, archiveFile, {
+        compress: input.compress === true,
+        useWorkerCompression: input.useWorkerCompression,
+      });
+      return {
+        archivePath: archiveFile,
+        id: manifest.id,
+        artifactCount,
+        blobCount: blobs.blobCount,
+        missingBlobs: blobs.missingBlobs,
+        compressed: archive.compressed,
+        ...(archive.sha256 !== undefined ? { archiveSha256: archive.sha256 } : {}),
+        ...(archive.bytes !== undefined ? { archiveBytes: archive.bytes } : {}),
+      };
+    } finally {
+      await fs.rm(stagingDir, { recursive: true, force: true });
+    }
   } finally {
-    await fs.rm(stagingDir, { recursive: true, force: true });
+    claim?.release();
   }
 }

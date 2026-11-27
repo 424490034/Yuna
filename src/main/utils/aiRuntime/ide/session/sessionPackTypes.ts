@@ -156,7 +156,8 @@ export type SessionPackErrorCode =
   | 'ARCHIVE_SESSION_INVALID'
   | 'ARCHIVE_ID_MISMATCH'
   | 'ARCHIVE_BLOB_CHECKSUM_MISMATCH'
-  | 'SESSION_FILE_MISSING';
+  | 'SESSION_FILE_MISSING'
+  | 'SESSION_CLAIMED';
 
 /** 会话包错误 */
 export class SessionPackError extends Error {
