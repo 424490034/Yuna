@@ -20,7 +20,7 @@ const renderGroup = (
   instances: PetInstanceSnapshotView[],
 ): { container: HTMLElement; handle: React.RefObject<PetStageGroupHandle | null> } => {
   const handle = createRef<PetStageGroupHandle>();
-  const view = render(<PetStageGroup ref={handle} instances={instances} />);
+  const view = render(<PetStageGroup ref={handle} instances={instances} font={13} />);
   return { container: view.container, handle };
 };
 
