@@ -3,16 +3,18 @@ import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
 import { useSleepSystem } from './useSleepSystem';
 import {
+  mergeSleepPhraseOverrides,
   nextAngryWakeLine,
   nextDisturbedLine,
   nextSleepTalkLine,
   pickSleepSet,
+  type SleepPhraseOverrides,
 } from './useSleepEnhance';
 import { usePetInteraction } from './usePetInteraction';
 import type { PetDriverInteractionSlice } from './usePetPhysicsDriver';
 import { ANIMATION_GROUPS } from '../consts/animations';
 import { BUILTIN_PACKS } from '../consts/animationConfig';
-import type { SleepAnimationSet } from '../consts/animationConfig';
+import type { SleepAnimationSet, SleepPhrasePools } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { createThrottledCallback } from '../utils/throttle';
@@ -77,6 +79,10 @@ export type PetInteractionsOptions = {
   speakInteraction?: (text: string) => void;
   /** 睡姿套数组（多套随机挑整套；缺省用内置 main 包清单） */
   sleepSets?: readonly SleepAnimationSet[];
+  /** 睡觉台词覆盖池（三层文案的 pack 层来源；缺省读内置 main 包同名条目） */
+  packSleepPhrases?: SleepPhrasePools | null;
+  /** 睡觉台词覆盖池（三层文案的实例层来源；缺省字段回落 pack 层） */
+  instanceSleepPhrases?: SleepPhraseOverrides | null;
   /** 梦话回调（睡中周期冒泡；上层接气泡/语音） */
   onSleepTalk?: (text: string) => void;
   /** 梦话周期毫秒（settings.eventsRefreshSec.sleepTalk × 1000；缺省 60s） */
@@ -89,6 +95,8 @@ export const usePetInteractions = ({
   driver,
   speakInteraction,
   sleepSets,
+  packSleepPhrases,
+  instanceSleepPhrases,
   onSleepTalk,
   sleepTalkMs,
 }: PetInteractionsOptions): PetInteractionBinder => {
@@ -118,6 +126,16 @@ export const usePetInteractions = ({
     [],
   );
 
+  /** 合并三层睡觉台词（默认层 → pack 条目级 → 实例级；未注入 pack 时读内置 main 包同名条目） */
+  const sleepPhrasePools = useMemo(
+    () =>
+      mergeSleepPhraseOverrides(
+        packSleepPhrases !== undefined ? packSleepPhrases : BUILTIN_PACKS.main.sleepPhrases ?? null,
+        instanceSleepPhrases,
+      ),
+    [packSleepPhrases, instanceSleepPhrases],
+  );
+
   /** 立即入睡（空闲定时与快捷键 S 共用；工作中顺延下一次入睡检查） */
   const enterSleep = useCallback(() => {
     // info ide 工作中不入睡，顺延下一次入睡检查
@@ -144,10 +162,10 @@ export const usePetInteractions = ({
     });
   }, [animation, sleepSets]);
 
-  /** 睡眠系统（onSleep 闭包经引用调用；梦话周期睡中启动、醒来停止） */
+  /** 睡眠系统（onSleep 闭包经引用调用；梦话周期睡中启动、醒来停止；台词取合并层） */
   const { markInteraction, markAsleep, markAwake } = useSleepSystem({
     onSleep: enterSleep,
-    onSleepTalk: onSleepTalk ? () => onSleepTalk(nextSleepTalkLine()) : undefined,
+    onSleepTalk: onSleepTalk ? () => onSleepTalk(nextSleepTalkLine(sleepPhrasePools.sleepTalk)) : undefined,
     sleepTalkMs,
   });
   markInteractionRef.current = markInteraction;
@@ -176,8 +194,51 @@ export const usePetInteractions = ({
     return false;
   }, [animation, speakThrottled]);
 
-  /** 单击回应（工作中转为"被打扰"；睡中被扰走三层拒绝递进） */
+  /**
+   * 睡中被扰拒绝（睡觉阶段单击直接消化）：
+   * 不唤醒，按累计打扰次数三层递进台词；第 3 次反抗层后愤怒唤醒。
+   */
+  const disturbInSleep = useCallback(() => {
+    if (
+      animation.phaseRef.current !== 'sleep-loop' &&
+      animation.phaseRef.current !== 'sleep-enter'
+    ) {
+      return false;
+    }
+    disturbCountRef.current += 1;
+    /** 本次打扰应答台词（选句源=三层合并层；按打扰次数递进选层） */
+    const line = nextDisturbedLine(disturbCountRef.current, sleepPhrasePools.disturbed);
+    animation.showMessage(line);
+    speakThrottled(line);
+    // 反抗层达到阈值：愤怒唤醒回待机（仍视为一次交互完成唤醒）
+    if (disturbCountRef.current >= ANGRY_DISTURB_COUNT) {
+      disturbCountRef.current = 0;
+      sleepMarkRef.current.awake();
+      animation.phaseRef.current = 'wake';
+      animation.clearIdleTimer();
+      /** 愤怒唤醒台词（选句源=三层合并层） */
+      const angry = nextAngryWakeLine(sleepPhrasePools.angryWake);
+      animation.showMessage(angry);
+      speakThrottled(angry);
+      animation.stageRef.current?.play(ANIMATION_GROUPS.sleepWake, {
+        onEnded: () => animation.playIdleCycle(),
+      });
+      return true;
+    }
+    return true;
+  }, [animation, speakThrottled, sleepPhrasePools]);
+
+  /** 单击回应（睡中被扰走三层拒绝递进（第 3 次反抗唤醒）；工作中转为"被打扰"） */
   const handleSingleClick = useCallback(() => {
+    // info 睡中被扰：三层拒绝消化该次点击（不唤醒）；反抗层唤醒时 disturbInSleep 返回 true 后走收尾
+    if (
+      animation.phaseRef.current === 'sleep-loop' ||
+      animation.phaseRef.current === 'sleep-enter'
+    ) {
+      markInteractionRef.current();
+      disturbInSleep();
+      return;
+    }
     if (handleInteraction()) {
       return;
     }
@@ -194,7 +255,7 @@ export const usePetInteractions = ({
       pickRandomAvoidRepeat(ANIMATION_GROUPS.clickPool, null),
       clickText,
     );
-  }, [animation, handleInteraction, speakThrottled]);
+  }, [animation, handleInteraction, disturbInSleep, speakThrottled]);
 
   /** 喂食（双击与菜单共用；菜单显式喂食跳过冷却，双击保留 30s 冷却防连点） */
   const feed = useCallback(
@@ -230,40 +291,6 @@ export const usePetInteractions = ({
       enterSleep();
     }
   }, [handleInteraction, enterSleep]);
-
-  /**
-   * 睡中被扰拒绝（睡觉阶段单击回调由接线层直接调用）：
-   * 不唤醒，按累计打扰次数三层递进台词；第 3 次反抗层后愤怒唤醒。
-   */
-  const disturbInSleep = useCallback(() => {
-    if (
-      animation.phaseRef.current !== 'sleep-loop' &&
-      animation.phaseRef.current !== 'sleep-enter'
-    ) {
-      return false;
-    }
-    disturbCountRef.current += 1;
-    /** 本次打扰应答台词（三层递进） */
-    const line = nextDisturbedLine(disturbCountRef.current);
-    animation.showMessage(line);
-    speakThrottled(line);
-    // 反抗层达到阈值：愤怒唤醒回待机（仍视为一次交互完成唤醒）
-    if (disturbCountRef.current >= ANGRY_DISTURB_COUNT) {
-      disturbCountRef.current = 0;
-      sleepMarkRef.current.awake();
-      animation.phaseRef.current = 'wake';
-      animation.clearIdleTimer();
-      /** 愤怒唤醒台词 */
-      const angry = nextAngryWakeLine();
-      animation.showMessage(angry);
-      speakThrottled(angry);
-      animation.stageRef.current?.play(ANIMATION_GROUPS.sleepWake, {
-        onEnded: () => animation.playIdleCycle(),
-      });
-      return true;
-    }
-    return true;
-  }, [animation, speakThrottled]);
 
   /** 双击：喂食回应 + 弹弓向上初速（物理演出与动画回应并行；弹弓按激活实例路由） */
   const handleDoubleClick = useCallback(() => {

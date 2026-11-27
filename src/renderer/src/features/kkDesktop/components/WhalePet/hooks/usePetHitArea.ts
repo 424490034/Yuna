@@ -24,26 +24,32 @@ export type PetInstanceState = {
 /** 上报入参 */
 export type PetHitAreaOptions = {
   /** 宠物本体矩形求值（窗口内左上角 + 边长；null=形态未挂载/贴边；物理驱动时每周期实时读取） */
-  getPetRect: () => { x: number; y: number; size: number } | null;
+  getPetRect?: () => { x: number; y: number; size: number } | null;
+  /** 多实例本体矩形求值（每实例窗口内左上角 + 边长；与 getPetRect 二选一，提供时优先消费） */
+  getPetRects?: () => { x: number; y: number; size: number }[];
   /** 贴边热区方向（贴边时宠物本体隐藏） */
-  peekSide: 'left' | 'right' | null;
+  peekSide?: 'left' | 'right' | null;
   /** 看板打开态（打开时看板矩形自动纳入） */
-  boardOpen: boolean;
+  boardOpen?: boolean;
   /** 任务面板打开态（打开时面板矩形自动纳入） */
-  tasksOpen: boolean;
+  tasksOpen?: boolean;
   /** 右键菜单打开态（打开时菜单矩形自动纳入） */
-  contextMenuOpen: boolean;
+  contextMenuOpen?: boolean;
   /** 气泡可见态（有文案时气泡矩形纳入） */
-  bubbleVisible: boolean;
+  bubbleVisible?: boolean;
   /** 实例状态快照求值函数（每次上报时调用以捕获引用态；null=无可上报实例） */
-  getPetState: () => PetInstanceState | null;
+  getPetState?: () => PetInstanceState | null;
+  /** 实例状态上报关闭标记（多实例宿主自行周期上报时置 true，防止双通道重复推送） */
+  skipStateReport?: boolean;
 };
 
-/** 命中区采集：扫描窗口内带 data-pet-hit 标记的元素 + 宠物本体 */
-const collectHitRects = (petRect: { x: number; y: number; size: number } | null): PetHitRect[] => {
+/** 命中区采集：宠物本体矩形（单实例或多实例集合）+ 扫描窗口内带 data-pet-hit 标记的元素 */
+const collectHitRects = (
+  petRects: { x: number; y: number; size: number }[],
+): PetHitRect[] => {
   /** 矩形集 */
   const rects: PetHitRect[] = [];
-  if (petRect) {
+  for (const petRect of petRects) {
     rects.push({ x: petRect.x, y: petRect.y, width: petRect.size, height: petRect.size });
   }
   // info 弹层元素带 data-pet-hit 标记（看板/菜单/气泡/角标按钮），动态扫描覆盖
@@ -78,7 +84,15 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
     /** 序列化上报（引用变化不触发） */
     const report = (): void => {
       const current = optionsRef.current;
-      const rects = collectHitRects(current.peekSide ? null : current.getPetRect());
+      // info 本体矩形来源：多实例集合优先，回退单实例求值（贴边时本体隐藏上报空）
+      const bodyRects = current.getPetRects
+        ? current.peekSide
+          ? []
+          : current.getPetRects()
+        : current.peekSide || !current.getPetRect
+          ? []
+          : [current.getPetRect()].filter((r): r is { x: number; y: number; size: number } => r !== null);
+      const rects = collectHitRects(bodyRects);
       window.electron?.ipcRenderer.sendMessage(IpcMainKeyChannel, [
         {
           rects,
@@ -86,9 +100,11 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
           windowHeight: window.innerHeight,
         },
       ]);
-      // info 实例状态快照随同一周期上报（主进程缓存供对外 state 长轮询消费）
-      const state = current.getPetState();
-      window.electron?.pet?.reportState?.({ instances: state ? [state] : [] });
+      // info 实例状态快照随同一周期上报（skipStateReport 置位时由宿主自管周期，防双通道重复）
+      if (!current.skipStateReport) {
+        const state = current.getPetState?.();
+        window.electron?.pet?.reportState?.({ instances: state ? [state] : [] });
+      }
     };
     report();
     // info 布局动态变化（气泡弹出/物理位移）期间持续同步，停止后仍保留末次上报

@@ -51,6 +51,15 @@ type PetInstanceConfigLike = {
   size?: number;
   /** 展示面（desktop/both 渲染） */
   display?: 'web' | 'desktop' | 'both' | 'none';
+  /** 睡觉台词覆盖池（实例级三层文案来源；缺省回落 pack 层/默认层） */
+  sleepPhrases?: {
+    /** 梦话台词池覆盖 */
+    sleepTalk?: string[];
+    /** 被扰拒绝台词池覆盖 */
+    disturbed?: string[];
+    /** 愤怒唤醒台词池覆盖 */
+    angryWake?: string[];
+  };
 };
 
 /** 次实例舞台控制器注册表（petId → 控制器；模块级供 LocalLoopBinder 与快照上报消费） */
@@ -111,6 +120,25 @@ const PeekHit = styled.div<{ $side: PeekSide; $y: number; $size: number }>`
   cursor: pointer;
   z-index: 30;
   -webkit-app-region: no-drag;
+`;
+
+/** 🎤 语音输入按钮（主实例本体左上角小徽标；STT 不可用或空闲时隐藏） */
+const MicToggle = styled.button`
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  border: none;
+  border-radius: 999px;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  cursor: pointer;
+  background: rgba(20, 22, 28, 0.85);
+  z-index: 15;
+
+  &:hover {
+    background: rgba(40, 44, 54, 0.95);
+  }
 `;
 
 /** 次实例本地循环绑定入参（模块级组件防父级重渲重挂） */
@@ -512,6 +540,39 @@ export const WhalePet: React.FC = () => {
     };
   }, [getPetStates]);
 
+  /**
+   * 穿透守卫命中区上报（pet:hit-area 数据源恢复）：
+   * 本体矩形按多实例形态逐实例收集（driver 快照换算左上角 + 各自边长），
+   * 气泡/看板/菜单/角标等 data-pet-hit 元素由 hook 动态扫描纳入；
+   * skipStateReport 置位防与上方 instances[] 周期上报双通道重复。
+   */
+  usePetHitArea({
+    // info 贴边时本体隐藏（peekSide 置位），矩形仅保留 data-pet-hit 热区与弹层
+    getPetRects: useCallback(
+      () =>
+        petInstances.map((pet) => {
+          /** 该实例边长 */
+          const edge = pet.size ?? petEdge;
+          /** 该实例驱动器快照（未就绪回退主实例铺放坐标） */
+          const snap = driver.getSnapshot(pet.id);
+          return {
+            x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
+            y: snap ? Math.round(snap.y - edge / 2) : petLayout.y,
+            size: edge,
+          };
+        }),
+      [petInstances, driver, petEdge, petLayout],
+    ),
+    peekSide,
+    boardOpen,
+    tasksOpen,
+    contextMenuOpen: contextMenu !== null,
+    // info 气泡可点击语义保留：主实例编排文案或打字机非空、次实例路由 map 有文案均视为可见
+    bubbleVisible: Object.keys(bubbleMessagesRender).some((key) => bubbleMessagesRender[key]),
+    // info instances[] 上报由上方独立周期承担，此处只上报命中矩形
+    skipStateReport: true,
+  });
+
   /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */
   const handleAllStages = useCallback(
     (id: string, controller: PetStageController | null) => {
@@ -528,12 +589,25 @@ export const WhalePet: React.FC = () => {
     [primaryPetId, stageRef],
   );
 
+  /** 主实例梦话出口（与次实例 LocalLoopBinder 同语义：睡中冒泡进编排气泡） */
+  const handlePrimarySleepTalk = useCallback(
+    (text: string) => {
+      animation.showMessage(text);
+    },
+    [animation],
+  );
+
   /** 指针/睡眠/拖动交互（拖拽改实例坐标：物理弹簧跟手，松手甩抛/贴边；睡中点击走三层拒绝） */
   const interaction = usePetInteractions({
     animation,
     driver,
     // info 点击交互语音：播报开关 + 交互分类 + pet 音量门禁统一在 announce 内
     speakInteraction: handlePetInteractSpeech,
+    // info 三层台词覆盖：pack 层缺省时 hook 内读内置 main 包同名条目；实例层取主实例配置
+    instanceSleepPhrases: petInstances.find((pet) => pet.id === primaryPetId)?.sleepPhrases ?? null,
+    // info 主实例梦话接线：睡中按 settings.eventsRefreshSec.sleepTalk 周期冒泡（缺省 60s）
+    onSleepTalk: handlePrimarySleepTalk,
+    sleepTalkMs: (settings?.eventsRefreshSec.sleepTalk ?? 60) * 1000,
   });
 
   /** 悬停快捷键（T 开聊/D 待办事件分发；S 调睡觉切换并按悬停实例路由；消费方 Task 8/9/14 接线） */
@@ -825,6 +899,20 @@ export const WhalePet: React.FC = () => {
             onPointerEnter={handlePointerEnterAt}
             onPointerLeave={hotkeys.onPointerLeave}
           />
+          {/* 🎤 麦克风角标（恢复被静默删除的快捷录音入口；挂主实例本体左上角，STT 可用且可见时渲染） */}
+          {!peekSide && voiceInput.sttAvailable && voiceInput.micVisible && (
+            <MicToggle
+              key="pet-mic"
+              onClick={(e) => {
+                e.stopPropagation();
+                voiceInput.toggleRecording();
+              }}
+              title={voiceInput.recording ? '停止并识别' : '语音输入'}
+              data-pet-hit
+            >
+              {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
+            </MicToggle>
+          )}
           {/* 次实例自主循环挂载（每只一个 binder；渲染 null 不产出 DOM） */}
           {petInstances.filter((pet) => pet.id !== primaryPetId).map((pet) => (
             <LocalLoopBinder

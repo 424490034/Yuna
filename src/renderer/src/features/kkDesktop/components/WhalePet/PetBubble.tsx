@@ -118,7 +118,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
     }
     lastEnqueuedRef.current = message;
     setQueue((prev) => [...prev, { message, threadId: '' }]);
-    // info queue 长度仅作去重参照，message 变化才是入队信号
+    // info queue 长度仅作去重比对，message 变化才是入队信号
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [message]);
 
