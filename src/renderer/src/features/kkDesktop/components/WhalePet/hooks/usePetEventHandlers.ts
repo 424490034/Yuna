@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo, useRef } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
 import type { PetSettingsState } from './usePetSettings';
@@ -24,6 +24,31 @@ import {
 	type PetVoiceSpeakOptions,
 } from '../utils/voiceAnnounce';
 import { formatTokens, formatCost } from '../utils/usageFormat';
+import {
+  PET_BALANCE_REFRESH_EVENT,
+  PET_MENU_ACTION_EVENT,
+  PET_TODOS_OPEN_EVENT,
+  PET_WEATHER_REFRESH_EVENT,
+  type PetMenuActionDetail,
+  type PetRefreshDetail,
+  type PetTodosOpenDetail,
+} from '../petMenuModel';
+import { PET_HOTKEY_CHAT_EVENT, PET_HOTKEY_TODOS_EVENT, type PetHotkeyDetail } from './usePetHotkeys';
+
+/** 菜单动作分发注入回调（宿主已有动作入口复用；缺省静默） */
+export type PetMenuActionHooks = {
+  /** 睡觉切换（复用 interaction.toggleSleep） */
+  onSleepToggle?: () => void;
+  /** 回原位（实例位置重置 corner+margin 初始位置） */
+  onResetPosition?: () => void;
+  /** 宠物管理（复用既有 settings 跳转） */
+  onOpenSettings?: () => void;
+  /** 快捷键开聊消费路由（完整对话窗 Task 11 接线，本任务仅回调占位） */
+  onHotkeyChat?: (detail: PetHotkeyDetail) => void;
+};
+
+/** 菜单动作 id 子集（本任务分发范围） */
+export type PetMenuActionId = 'weather' | 'balance' | 'todos' | 'sleep' | 'home' | 'manage';
 
 /** ide 事件与本地提醒回调集合（依赖动画控制器与设置） */
 export type PetEventHandlersOptions = {
@@ -47,6 +72,8 @@ export type PetEventHandlersOptions = {
   workOutput: WorkOutputBubbleState;
   /** 解析后的 TTS 音量（pet 入口 profile，0-100；cue 与 TTS 共用） */
   voiceVolume: number;
+  /** 菜单动作分发注入回调（缺省静默） */
+  menuActionHooks?: PetMenuActionHooks;
 };
 
 /** ide 事件与本地提醒处理器集合 */
@@ -89,6 +116,8 @@ export type PetEventHandlers = {
   handleTurnFailed: (payload: { threadId: string; title: string; error: string }) => void;
   /** 桌宠点击交互语音（播报气泡原文；门禁与节流由调用方处理） */
   handlePetInteractSpeech: (text: string) => void;
+  /** 右键菜单动作分发（weather/balance/todos 派发类型化事件；sleep/home/manage 调注入回调） */
+  handleMenuAction: (action: string, petId: string) => void;
 };
 
 /** 提示音设置切片形状 */
@@ -118,6 +147,7 @@ export const usePetEventHandlers = ({
   reminderSettingsRef,
   workOutput,
   voiceVolume,
+  menuActionHooks,
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
   const [, ideVoiceSpeak] = useIdeVoiceSpeak();
@@ -164,6 +194,69 @@ export const usePetEventHandlers = ({
     },
     [announce],
   );
+
+  /** 菜单动作注入回调引用（宿主回调闭包读取免依赖抖动） */
+  const menuHooksRef = useRef(menuActionHooks);
+  menuHooksRef.current = menuActionHooks;
+
+  /** 天气/余额/待办事件负载构建（统一携带触发实例 id） */
+  const dispatchPetEvent = useCallback((name: string, detail: PetRefreshDetail | PetTodosOpenDetail) => {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  }, []);
+
+  /** 右键菜单动作分发（weather/balance/todos 派发类型化事件，消费方 Task 12/13/14） */
+  const handleMenuAction = useCallback(
+    (action: string, petId: string) => {
+      if (action === 'weather') {
+        dispatchPetEvent(PET_WEATHER_REFRESH_EVENT, { petId });
+        return;
+      }
+      if (action === 'balance') {
+        dispatchPetEvent(PET_BALANCE_REFRESH_EVENT, { petId });
+        return;
+      }
+      if (action === 'todos') {
+        dispatchPetEvent(PET_TODOS_OPEN_EVENT, { petId });
+        return;
+      }
+      if (action === 'sleep') {
+        menuHooksRef.current?.onSleepToggle?.();
+        return;
+      }
+      if (action === 'home') {
+        menuHooksRef.current?.onResetPosition?.();
+        return;
+      }
+      if (action === 'manage') {
+        menuHooksRef.current?.onOpenSettings?.();
+      }
+    },
+    [dispatchPetEvent],
+  );
+
+  /** 悬停快捷键消费路由（T6 发出 → 本任务消费；chat 完整对话窗 Task 11，todos 开待办面板 Task 14） */
+  useEffect(() => {
+    const handleHotkeyChat = (event: Event): void => {
+      menuHooksRef.current?.onHotkeyChat?.((event as CustomEvent<PetHotkeyDetail>).detail);
+    };
+    const handleHotkeyTodos = (event: Event): void => {
+      const detail = (event as CustomEvent<PetHotkeyDetail>).detail;
+      dispatchPetEvent(PET_TODOS_OPEN_EVENT, { petId: detail.petId });
+    };
+    const handleMenuActionEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<PetMenuActionDetail>).detail;
+      handleMenuAction(detail.action, detail.petId);
+    };
+    window.addEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
+    window.addEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
+    window.addEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
+    return () => {
+      window.removeEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
+      window.removeEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
+      window.removeEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
+    };
+  }, [handleMenuAction, dispatchPetEvent]);
+
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
   const workOutputActive = workOutput.displayText.length > 0;
@@ -520,5 +613,6 @@ export const usePetEventHandlers = ({
     handleInteraction,
     handleTurnFailed,
     handlePetInteractSpeech,
+    handleMenuAction,
   };
 };

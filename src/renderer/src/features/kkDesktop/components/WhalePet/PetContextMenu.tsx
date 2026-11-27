@@ -1,31 +1,20 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
+import {
+  groupThirdMenuItems,
+  mergePetMenuItems,
+  PET_MENU_ACTION_EVENT,
+  PET_MENU_ACTION_IDS,
+  PET_MENU_CLICK_CHANNEL,
+  type PetMenuActionDetail,
+  type PetMenuClickPayload,
+  type PetMenuItemId,
+  type PetMenuItem,
+  type PetThirdMenuItem,
+} from './petMenuModel';
 
-/** 菜单项动作 id */
-export type PetMenuItemId =
-  | 'board'
-  | 'tasks'
-  | 'voice'
-  | 'voiceAnnounce'
-  | 'feed'
-  | 'settings'
-  | 'skin'
-  | 'hide'
-  | 'quit'
-  | 'weather'
-  | 'balance';
-
-/** 菜单项定义 */
-export type PetMenuItem = {
-  /** 动作 id */
-  id: PetMenuItemId;
-  /** 展示文案 */
-  label: string;
-  /** 置灰（不可点） */
-  disabled?: boolean;
-  /** 分组分隔线（该项之前插入） */
-  separatedBefore?: boolean;
-};
+// info 菜单项类型自契约模型再导出（既有消费方从本文件导入不受影响）
+export type { PetMenuItem, PetMenuItemId };
 
 /** 组件入参 */
 export type PetContextMenuProps = {
@@ -38,6 +27,12 @@ export type PetContextMenuProps = {
   onSelect: (id: PetMenuItemId) => void;
   /** 关闭请求回调（点击外部/Escape/项选中） */
   onClose: () => void;
+  /** 第三方菜单项列表（pet:menu-items 推送负载；空则不渲染「更多」） */
+  thirdPartyItems?: PetThirdMenuItem[];
+  /** 触发实例 id（第三方点击上报与动作事件负载携带） */
+  petId?: string;
+  /** 宿主是否睡觉中（「睡觉/起来」文案切换；缺省醒着） */
+  sleeping?: boolean;
 };
 
 /** 菜单浮层（覆盖窗口接收外部点击关闭；no-drag 覆盖根容器 drag 继承） */
@@ -93,18 +88,40 @@ const MenuDivider = styled.div`
   background: rgba(255, 255, 255, 0.1);
 `;
 
-/** 桌宠右键菜单（固定定位浮层；外部点击/Escape 关闭） */
+/** 分组标题行（「更多」内 owner 分组标题，非交互标签） */
+const MenuGroupLabel = styled.div`
+  padding: 7px 10px 3px;
+  color: #9aa0ad;
+  font-size: 12px;
+  cursor: default;
+`;
+
+/** 桌宠右键菜单（固定定位浮层；外部点击/Escape 关闭；第三方项收「更多」子菜单） */
 export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   x,
   y,
   items,
   onSelect,
   onClose,
+  thirdPartyItems = [],
+  petId = 'main',
+  sleeping = false,
 }) => {
   /** 面板引用（视口越界翻转） */
   const panelRef = useRef<HTMLDivElement>(null);
+  /** 「更多」子菜单展开态（菜单关闭由父级卸载复位） */
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  /** 外部点击关闭 */
+  /** 菜单合并视图（占位天气/余额解除置灰 + 扩展区块注入 + 更多占位，纯函数输出） */
+  const mergedItems = useMemo(
+    () => mergePetMenuItems(items, sleeping, thirdPartyItems.length > 0),
+    [items, sleeping, thirdPartyItems],
+  );
+
+  /** 第三方「更多」收纳视图（唯一 label 平铺/重名 owner 分组，纯函数输出） */
+  const thirdView = useMemo(() => groupThirdMenuItems(thirdPartyItems), [thirdPartyItems]);
+
+  /** 外部点击/Escape 关闭 */
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent): void => {
       if (panelRef.current?.contains(event.target as Node)) {
@@ -142,16 +159,70 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     }
   }, [x, y]);
 
-  /** 菜单项点击（冒泡自 overlay，无需 stopPropagation） */
+  /** 菜单项点击（冒泡自 overlay；扩展动作附带 pet-menu:action 事件供消费路由分发） */
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, id: PetMenuItemId) => {
       event.preventDefault();
       event.stopPropagation();
+      if (PET_MENU_ACTION_IDS.has(id)) {
+        /** 动作事件负载 */
+        const detail: PetMenuActionDetail = { action: id, petId };
+        window.dispatchEvent(new CustomEvent<PetMenuActionDetail>(PET_MENU_ACTION_EVENT, { detail }));
+      }
       onSelect(id);
       onClose();
     },
-    [onSelect, onClose],
+    [onSelect, onClose, petId],
   );
+
+  /** 第三方项点击上报（pet:menu-click 负载 owner/label/petId；主进程 Task 17 消费） */
+  const handleThirdClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>, item: PetThirdMenuItem) => {
+      event.preventDefault();
+      event.stopPropagation();
+      /** 上报负载 */
+      const payload: PetMenuClickPayload = { owner: item.owner, label: item.label, petId };
+      window.electron?.ipcRenderer.sendMessage(PET_MENU_CLICK_CHANNEL, [payload]);
+      onClose();
+    },
+    [onClose, petId],
+  );
+
+  /** 「更多」入口点击（展开子菜单；stopPropagation 防触发外部点击关闭） */
+  const handleMoreClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMoreOpen(true);
+  }, []);
+
+  /** 「更多」展开后的第三方子菜单节点（平铺或 owner 分组；点击均上报） */
+  const thirdContent = useMemo(() => {
+    if (thirdView.mode === 'flat') {
+      return thirdView.entries.map((entry) => (
+        <MenuItemRow
+          key={`${entry.owner}:${entry.label}`}
+          type="button"
+          onClick={(e) => handleThirdClick(e, entry)}
+        >
+          {entry.label}
+        </MenuItemRow>
+      ));
+    }
+    return thirdView.groups.map((group) => (
+      <React.Fragment key={group.owner}>
+        <MenuGroupLabel>{group.owner}</MenuGroupLabel>
+        {group.items.map((entry) => (
+          <MenuItemRow
+            key={`${entry.owner}:${entry.label}`}
+            type="button"
+            onClick={(e) => handleThirdClick(e, entry)}
+          >
+            {entry.label}
+          </MenuItemRow>
+        ))}
+      </React.Fragment>
+    ));
+  }, [thirdView, handleThirdClick]);
 
   return (
     <MenuOverlay onPointerDown={onClose}>
@@ -162,17 +233,26 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
         data-pet-hit
       >
-        {items.map((item) => (
+        {mergedItems.map((item) => (
           <React.Fragment key={item.id}>
             {item.separatedBefore && <MenuDivider />}
-            <MenuItemRow
-              type="button"
-              disabled={item.disabled}
-              $danger={item.id === 'quit'}
-              onClick={(e) => handleClick(e, item.id)}
-            >
-              {item.label}
-            </MenuItemRow>
+            {item.id === 'more' ? (
+              // 「更多」入口：默认收起，展开后原位渲染第三方子菜单
+              moreOpen ? thirdContent : (
+                <MenuItemRow type="button" onClick={handleMoreClick}>
+                  更多
+                </MenuItemRow>
+              )
+            ) : (
+              <MenuItemRow
+                type="button"
+                disabled={item.disabled}
+                $danger={item.id === 'quit'}
+                onClick={(e) => handleClick(e, item.id)}
+              >
+                {item.label}
+              </MenuItemRow>
+            )}
           </React.Fragment>
         ))}
       </MenuPanel>
