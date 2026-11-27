@@ -21,8 +21,11 @@ const SETS = [
 describe('睡觉多套挑整套', () => {
   it('随机命中某套后三段均来自同一套', () => {
     for (let i = 0; i < 20; i++) {
-      /** 随机挑选结果 */
+      /** 随机挑选结果（夹具非空必有值；null 即守卫失败） */
       const picked = pickSleepSet(SETS);
+      if (!picked) {
+        throw new Error('夹具非空时 pickSleepSet 不应返回 null');
+      }
       /** 同套匹配（start/loop/end 前缀一致） */
       const sameSet = SETS.find(
         (s) => s.start[0] === picked.start && s.loop[0] === picked.loop && s.end[0] === picked.end,
