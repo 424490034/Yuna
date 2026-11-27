@@ -53,6 +53,8 @@ export type PetAnimationController = {
   playWorkSpecial: (name: string) => void;
   /** 喂入水平移动速度（>阈值进 moves 池播放移动动画，回落回待机） */
   setLocomotionSpeed: (speed: number) => void;
+  /** 朝向写入（物理 vx 显著方向驱动镜像清单动画水平翻转） */
+  setFacingRight: (right: boolean) => void;
   /** 是否朝右（物理 vx 显著右移时镜像清单动画水平翻转） */
   facingRight: boolean;
 };

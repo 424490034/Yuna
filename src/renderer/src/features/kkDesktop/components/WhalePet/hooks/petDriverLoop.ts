@@ -4,7 +4,7 @@
  * 从 usePetPhysicsDriver 拆分：createDriverTickFrame 返回闭包 tickFrame，
  * 由 hook 的 rAF 循环每帧调用；实例状态经 refs 由 hook 持有。
  */
-import { DT_MAX, type PetPhysicsConfigInput } from '../physics/constants';
+import { DEFAULT_PET_PHYSICS, DT_MAX, type PetPhysicsConfigInput } from '../physics/constants';
 import {
   type PetDriverTickInstance,
   type PetDriverTickOptions,
