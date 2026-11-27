@@ -185,6 +185,24 @@ export type PetBoardLayoutPayload = {
   pet: { x: number; y: number };
 };
 
+/** 单实例状态快照（窗口内坐标；与主进程 petDesktopStateCache 缓存结构一致） */
+export type PetInstanceStateSnapshot = {
+  /** 实例唯一 id */
+  id: string;
+  /** 宠物左上角窗口内 x（px） */
+  x: number;
+  /** 宠物左上角窗口内 y（px） */
+  y: number;
+  /** 朝向（left=默认，right=镜像） */
+  facing: 'left' | 'right';
+  /** 当前播放动画名（空串=未知/未播放） */
+  anim: string;
+  /** 是否睡觉中 */
+  sleeping: boolean;
+  /** 当前气泡文案（null=无气泡） */
+  bubble: string | null;
+};
+
 /** 桌宠事件与窗口控制 API（主进程 petIdeEventBridge 推送 + 窗口控制 IPC） */
 export type PetSafeEventApi = {
   onEvent: (func: (payload: unknown) => void) => () => void;
@@ -200,6 +218,8 @@ export type PetSafeEventApi = {
   setWindowSize: (payload: { size?: number; board?: boolean; tasks?: boolean }) => Promise<boolean>;
   /** 订阅铺放布局推送（宠物/看板窗口内坐标） */
   onBoardLayout: (func: (payload: PetBoardLayoutPayload) => void) => () => void;
+  /** 状态快照上报：500ms 周期推送实例状态到主进程缓存 */
+  reportState: (payload: { instances: PetInstanceStateSnapshot[] }) => void;
 };
 
 declare global {

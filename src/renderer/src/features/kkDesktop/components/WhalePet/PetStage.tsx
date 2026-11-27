@@ -21,6 +21,10 @@ export type PetStageController = {
   play: (name: AnimationName, options?: PetPlayOptions) => void;
   /** 停止播放并清空画面 */
   stop: () => void;
+  /** 当前播放动画名（未播放/无缓冲返回空串） */
+  getAnim: () => string;
+  /** 当前朝向（left=默认画面，right=镜像） */
+  getFacing: () => 'left' | 'right';
 };
 
 /** 舞台组件入参 */
@@ -278,6 +282,17 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
           video.load();
         }
       },
+      // info 当前播放动画名（状态快照上报用；读在播元素的动画标记）
+      getAnim: () => {
+        const host = hostRef.current;
+        const state = host ? bufferMap.get(host) : undefined;
+        if (!state) {
+          return '';
+        }
+        return state.videos[state.active].dataset.anim ?? '';
+      },
+      // info 当前朝向（状态快照上报用；镜像播放即为朝右）
+      getFacing: () => (facingRightRef.current ? 'right' : 'left'),
     }),
     [],
   );

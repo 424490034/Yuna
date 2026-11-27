@@ -1,7 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { KKOrb } from '../../wallpaper/components/kk/components/KKOrb';
-import { usePetHitArea } from './WhalePet/hooks/usePetHitArea';
+import { usePetHitArea, type PetInstanceState } from './WhalePet/hooks/usePetHitArea';
 import { PetContextMenu, type PetMenuItem, type PetMenuItemId } from './WhalePet/PetContextMenu';
 import { IconSize } from '../../wallpaper/themes/macos/consts/dock';
 import type { PetWindowController } from './WhalePet/hooks/usePetWindow';
@@ -67,6 +67,20 @@ export const OrbPet: React.FC<OrbPetProps> = ({
   /** 拖动会话位移（落定防误触单击） */
   const dragMovedRef = useRef(false);
 
+  /** 组装精灵球实例状态快照（静态画面无动画与气泡，动画名留空） */
+  const getPetState = useCallback(
+    (): PetInstanceState | null => ({
+      id: 'main',
+      x: layout.x,
+      y: layout.y,
+      facing: 'left',
+      anim: '',
+      sleeping: false,
+      bubble: null,
+    }),
+    [layout],
+  );
+
   /** 可交互矩形上报（穿透守卫数据源） */
   usePetHitArea({
     petRect: { x: layout.x, y: layout.y, size: ORB_SIZE },
@@ -75,6 +89,7 @@ export const OrbPet: React.FC<OrbPetProps> = ({
     tasksOpen,
     contextMenuOpen: contextMenu !== null,
     bubbleVisible: false,
+    getPetState,
   });
 
   /** 指针按下（记录会话起点） */

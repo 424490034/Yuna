@@ -3,6 +3,24 @@ import { useEffect } from 'react';
 /** 可交互矩形（窗口内 CSS 像素） */
 export type PetHitRect = { x: number; y: number; width: number; height: number };
 
+/** 实例状态快照（state-report 负载元素；窗口内坐标） */
+export type PetInstanceState = {
+  /** 实例唯一 id */
+  id: string;
+  /** 宠物左上角窗口内 x（px） */
+  x: number;
+  /** 宠物左上角窗口内 y（px） */
+  y: number;
+  /** 朝向（left=默认画面，right=镜像） */
+  facing: 'left' | 'right';
+  /** 当前播放动画名（空串=未知/未播放） */
+  anim: string;
+  /** 是否睡觉中 */
+  sleeping: boolean;
+  /** 当前气泡文案（null=无气泡） */
+  bubble: string | null;
+};
+
 /** 上报入参 */
 export type PetHitAreaOptions = {
   /** 宠物本体矩形（窗口内左上角 + 边长；null=形态未挂载/贴边） */
@@ -17,6 +35,8 @@ export type PetHitAreaOptions = {
   contextMenuOpen: boolean;
   /** 气泡可见态（有文案时气泡矩形纳入） */
   bubbleVisible: boolean;
+  /** 实例状态快照求值函数（每次上报时调用以捕获引用态；null=无可上报实例） */
+  getPetState: () => PetInstanceState | null;
 };
 
 /** 命中区采集：扫描窗口内带 data-pet-hit 标记的元素 + 宠物本体 */
@@ -41,7 +61,7 @@ const collectHitRects = (petRect: PetHitAreaOptions['petRect']): PetHitRect[] =>
   return rects;
 };
 
-/** 可交互矩形上报（窗口尺寸/矩形集变化即推送；穿透守卫数据源） */
+/** 可交互矩形与实例状态上报（500ms 周期 + 关键状态变化即推送；穿透守卫与主进程状态缓存数据源） */
 export const usePetHitArea = (options: PetHitAreaOptions): void => {
   const {
     petRect,
@@ -50,6 +70,7 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
     tasksOpen,
     contextMenuOpen,
     bubbleVisible,
+    getPetState,
   } = options;
 
   useEffect(() => {
@@ -63,6 +84,9 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
           windowHeight: window.innerHeight,
         },
       ]);
+      // info 实例状态快照随同一周期上报（主进程缓存供对外 state 长轮询消费）
+      const state = getPetState();
+      window.electron?.pet?.reportState?.({ instances: state ? [state] : [] });
     };
     report();
     // info 布局动态变化（气泡弹出/动画位移）期间持续同步，停止后仍保留末次上报
@@ -70,7 +94,7 @@ export const usePetHitArea = (options: PetHitAreaOptions): void => {
     return () => {
       window.clearInterval(timer);
     };
-  }, [petRect, peekSide, boardOpen, tasksOpen, contextMenuOpen, bubbleVisible]);
+  }, [petRect, peekSide, boardOpen, tasksOpen, contextMenuOpen, bubbleVisible, getPetState]);
 };
 
 /** IPC 频道（与 main/consts IpcMainKey.PetHitArea 一致） */

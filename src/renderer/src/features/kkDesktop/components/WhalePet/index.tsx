@@ -30,7 +30,7 @@ import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
-import { usePetHitArea } from './hooks/usePetHitArea';
+import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
 const PET_SIZE_MIN = 40;
@@ -144,7 +144,7 @@ export const WhalePet: React.FC = () => {
   } = animation;
 
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
-  const { settings, settingsRef } = usePetSettings();
+  const { settings, settingsRef, petsRef } = usePetSettings();
 
   /** 语音输入（挂载自检 TTS/STT；麦克风录音 → ide 转写） */
   const voiceInput = usePetVoiceInput();
@@ -349,6 +349,25 @@ export const WhalePet: React.FC = () => {
   /** 面板铺放坐标（看板与任务列表互斥，共用主进程推送槽） */
   const panelLayout = boardOpen || tasksOpen ? petWindow.layout?.board ?? null : null;
 
+  /** 组装实例状态快照（上报时求值，实时读取动画/睡觉引用态与气泡/铺放状态） */
+  const getPetState = useCallback((): PetInstanceState | null => {
+    // info 贴边时宠物本体隐藏，不上报实例快照
+    if (peekSide) {
+      return null;
+    }
+    /** 当前动画阶段（睡觉链路阶段视为睡觉中） */
+    const phase = animation.phaseRef.current;
+    return {
+      id: petsRef.current[0]?.id ?? 'main',
+      x: petLayout.x,
+      y: petLayout.y,
+      facing: animation.stageRef.current?.getFacing() ?? 'left',
+      anim: animation.stageRef.current?.getAnim() ?? '',
+      sleeping: phase === 'sleep-enter' || phase === 'sleep-loop',
+      bubble: workOutput.displayText || bubbleMessage || null,
+    };
+  }, [peekSide, animation, petsRef, petLayout, workOutput, bubbleMessage]);
+
   /** 可交互矩形上报（主进程光标守卫数据源；宠物/贴边/看板/任务面板/菜单/气泡变化即刷新） */
   usePetHitArea({
     petRect: { x: petLayout.x, y: petLayout.y, size: petEdge },
@@ -358,6 +377,7 @@ export const WhalePet: React.FC = () => {
     contextMenuOpen: contextMenu !== null,
     // info 气泡文案非空即视为可见（bubbleText 在渲染尾部合成，此处用同源状态判断）
     bubbleVisible: bubbleMessage.length > 0 || workOutput.displayText.length > 0,
+    getPetState,
   });
 
   /** 指针/睡眠/拖动交互（拖动经窗口代理转发主进程移动窗口） */
