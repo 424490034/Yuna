@@ -199,6 +199,10 @@ type ChatStreamPayloadCore =
 			result: string;
 			success: boolean;
 			toolCallId: string;
+			/** bash 命令结束目录与起始目录不同（下一条命令仍从自身 cwd 开始） */
+			movedCwd?: boolean;
+			/** bash 命令结束时处于 set -e 状态（下一条命令默认关闭） */
+			errexit?: boolean;
 			teamRoleScope?: TeamRoleScope;
 	  } & ChatStreamNest)
 	| ({
@@ -557,6 +561,8 @@ type ChatStreamPayloadCore =
 			queue: IdeChatQueueItem[];
 			/** 会话级暂停标记 */
 			paused: boolean;
+			/** 队首已被 agent 消费（流式引导/下一请求引导）的条数，不可撤回 */
+			liveSteered?: number;
 	  }
 	| {
 			threadId: string;

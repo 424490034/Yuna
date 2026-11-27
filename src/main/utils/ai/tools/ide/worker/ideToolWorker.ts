@@ -124,6 +124,17 @@ function send(frame: IdeToolWorkerToMainFrame): void {
   process.stdout.write(encodeOmpFrame(frame));
 }
 
+/** 描述被拒绝的入站帧（未知 op/type 仅留诊断，不打印完整正文） */
+function describeRejectedFrame(frame: unknown): string {
+  if (typeof frame !== 'object' || frame === null) {
+    return `shape=${typeof frame}`;
+  }
+  const record = frame as Record<string, unknown>;
+  const op = typeof record.op === 'string' ? record.op : 'unknown';
+  const type = typeof record.type === 'string' ? record.type : 'unknown';
+  return `op=${op} type=${type}`;
+}
+
 /** yuna lsp overrides 环境变量键（主进程 spawn 时注入，JSON 扁平形状） */
 const LSP_OVERRIDES_ENV_KEY = 'YUNA_LSP_OVERRIDES';
 
@@ -149,7 +160,12 @@ async function main(): Promise<void> {
     const text = decoder.decode(chunk, { stream: true });
     for (const frame of parser.push(text)) {
       if (isMainToWorkerFrame(frame)) runtime.dispatch(frame);
-      else process.stderr.write(`[ide-tool-worker][bad-frame] ${JSON.stringify(frame).slice(0, 200)}\n`);
+      else {
+        // info 未知/畸形帧忽略且可观测：只记录字段标识，不打印帧正文
+        process.stderr.write(
+          `[ide-tool-worker][ignore-unknown-frame] ${describeRejectedFrame(frame)}\n`,
+        );
+      }
     }
   }
 }

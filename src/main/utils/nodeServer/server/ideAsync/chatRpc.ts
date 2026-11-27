@@ -348,6 +348,12 @@ import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistry
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 进程级暂停门动作（pause / resume / pauseStatus；独立模块承载，避免膨胀本文件）
 import { handlePauseRpcAction } from './chatPauseRpc';
+import {
+  countLiveSteered,
+  readRpcAsyncSettlement,
+  resolveAbortToolDisposition,
+  resolveRewindMode,
+} from './rpcProtocolCompatCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 会话 JSONL 存储迁移（首次启动把既有快照消息线性补链回填为磁盘 JSONL）
@@ -5578,12 +5584,14 @@ initIdeAsyncJobs({
     deliver: (id, now) => asyncJobJournal.markDelivered(id, now),
   },
   onJobSettled: (info) => {
+    // info 结算状态宽容归一：未知状态按失败处理，cancelled 保持独立（非错误取消）
+    const status = readRpcAsyncSettlement(info) ?? 'failed';
     pushIdeChatEvent(readThreadWin(info.threadId), {
       type: 'async_job_update',
       threadId: info.threadId,
       kind: 'job_settled',
       jobId: info.jobId,
-      status: info.status,
+      status,
       label: info.label,
     });
     // info 任务结算后尝试出队：延迟一拍让结果投递先进后续轮队列（后续轮须先于用户队列派发）
@@ -5783,11 +5791,14 @@ function describePersistentDrainBlocker(threadId: string): string | null {
 /** 推送线程队列全量快照事件（入队 / 出队 / 失败变更后） */
 function pushQueueUpdate(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
+  const queue = snapshot.pendingQueues[threadId] ?? [];
   pushIdeChatEvent(yunaWinId, {
     type: 'queue_update',
     threadId,
-    queue: snapshot.pendingQueues[threadId] ?? [],
+    queue,
     paused: snapshot.pausedQueueThreads?.[threadId] === true,
+    // info 窄化写入：队首已被 agent 消费的条数（渲染层据此禁用撤回）
+    liveSteered: countLiveSteered(queue),
   });
 }
 
@@ -11062,10 +11073,12 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-thread-id' };
       }
       const snapshot = readSnapshot();
+      const queue = snapshot.pendingQueues[threadId] ?? [];
       return {
         ok: true,
-        queue: snapshot.pendingQueues[threadId] ?? [],
+        queue,
         paused: snapshot.pausedQueueThreads?.[threadId] === true,
+        liveSteered: countLiveSteered(queue),
       };
     }
     // info 队列拖拽重排：同集合校验 + dispatching 在场整体拒绝（防移动在飞队首）
@@ -11376,12 +11389,22 @@ async function dispatchChatRpcAction(
       );
       return { ok: true, resumed: false };
     }
-    // info 中止当前对话轮
+    // info 中止当前对话轮（入参可带 {threadId, detachTools?}）
     case 'chat:abort': {
-      const threadId = asString(argAt(args, 0));
+      const abortRequest = argAt(args, 0);
+      const abortRecord =
+        typeof abortRequest === 'object' && abortRequest !== null
+          ? (abortRequest as Record<string, unknown>)
+          : null;
+      const threadId = asString(abortRequest) || asString(abortRecord?.threadId);
+      // info 中断后台化语义：detachTools=true 时运行中 bash/eval 转后台，不按错误取消
+      const disposition = resolveAbortToolDisposition(abortRequest);
       if (threadId) {
         // info 显式默认：手动中止 → 全量回填队列（须在 abort 触发 onSettled 前置位）
         queueAbortPolicyByThread.set(threadId, 'flush');
+      }
+      if (disposition.detachTools) {
+        aiLogger.debug(`[ideChat] 中止请求转后台工具: thread=${threadId || 'unknown'}`);
       }
       abortIdeChat(threadId);
       // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
@@ -12306,13 +12329,24 @@ async function dispatchChatRpcAction(
         recent: readRecentTurnLatency(threadId, limit),
       };
     }
-    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId}）
+    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId, newSession?}）
     case 'thread:rewind': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       const targetMessageId = asString(payload.targetMessageId);
       if (!threadId || !targetMessageId) {
         return { ok: false, error: 'invalid-rewind-payload' };
+      }
+      // info 新会话语义：复制回退点（含）之前消息到新会话，源会话保持不变
+      if (resolveRewindMode(payload) === 'new-session') {
+        const forked = await forkThreadFromMessage(threadId, targetMessageId);
+        return {
+          ok: forked.ok,
+          ...(forked.error ? { error: forked.error } : {}),
+          ...(forked.id ? { newSessionId: forked.id } : {}),
+          ...(forked.title ? { title: forked.title } : {}),
+          newSession: true,
+        };
       }
       const result = await rewindThreadToMessage(threadId, targetMessageId);
       return {
@@ -12369,6 +12403,8 @@ async function dispatchChatRpcAction(
       };
     }
     default:
+      // info 未知 action 不崩溃：忽略并保留可观测日志，返回可区分错误
+      aiLogger.debug(`[ideChat] 忽略未知 RPC action: ${action}`);
       return { ok: false, error: `unknown-ide-chat-action: ${action}` };
   }
 }

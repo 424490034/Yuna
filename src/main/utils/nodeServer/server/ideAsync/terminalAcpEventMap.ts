@@ -6,6 +6,8 @@ import type {
   AcpToolCallContent,
 } from '../../../../../shared/types/codeCliAcp';
 
+import { readBashResultFieldsFromEvent } from './rpcProtocolCompatCore';
+
 /** 映射所需回合状态（事件桥状态结构兼容本接口） */
 export interface TerminalAcpEventMapState {
   // info 会话线程 id
@@ -58,6 +60,8 @@ export function mapTerminalAcpEvent(
           return [];
         }
         state.settledTools.add(update.toolCallId);
+        // info bash 增量字段透传：工具集返回 movedCwd/errexit 时随结果下发（旧来源缺省不写）
+        const bashFields = readBashResultFieldsFromEvent(update.rawOutput);
         return [
           {
             type: 'tool_result',
@@ -66,6 +70,7 @@ export function mapTerminalAcpEvent(
             name: state.toolNames.get(update.toolCallId) ?? 'terminal-acp-tool',
             result: summarizeToolContent(update.content, update.rawOutput),
             success: status === 'completed',
+            ...bashFields,
           },
         ];
       }
