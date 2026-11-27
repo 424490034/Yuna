@@ -88,7 +88,8 @@ async function scanAgentDir(
             memoryScope: frontmatter.memoryScope,
             enabled: frontmatter.enabled !== 'false',
             model: frontmatter.model ?? '',
-            tools: frontmatter.tools ?? [],
+            // info tools 缺省保持 undefined（继承默认），显式空串按空允许清单告警
+            tools: frontmatter.tools,
             thinkingLevel: frontmatter.thinkingLevel ?? '',
             spawns: frontmatter.spawns,
             output: frontmatter.output,

@@ -129,6 +129,11 @@ export function isAccountingStatus(goal: Goal): boolean {
   return goal.status === 'active' || goal.status === 'budget-limited';
 }
 
+/** 预算是否已耗尽（有预算且已用量达到/超过预算） */
+export function isBudgetExhausted(goal: Goal): boolean {
+  return goal.tokenBudget !== undefined && goal.tokensUsed >= goal.tokenBudget;
+}
+
 /** 预算报告文本（complete 时回传模型的收口报告） */
 export function completionBudgetReport(goal: Goal): string | null {
   const parts: string[] = [];

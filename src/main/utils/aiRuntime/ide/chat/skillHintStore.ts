@@ -131,3 +131,51 @@ export function isRoutingHintsEnabled(snapshot: unknown): boolean {
   // info 仅显式 false 关闭（未配置/非法值均视为启用）
   return (routingHints as Record<string, unknown>).enabled !== false;
 }
+
+/** 会话级首渲染冻结快照（scope → key → 首渲染提示文本） */
+const frozenHintsByScope = new Map<string, Map<string, string>>();
+
+/**
+ * 读取会话首渲染冻结快照（缺失返回 undefined）。
+ * @param scopeKey 会话作用域键（工作区 + 线程）
+ */
+export function getFrozenSkillHints(scopeKey: string): ReadonlyMap<string, string> | undefined {
+  return frozenHintsByScope.get(scopeKey);
+}
+
+/**
+ * 冻结/增量扩展会话首渲染快照：已存在的 key 不覆盖，新 key 只追加。
+ * @param scopeKey 会话作用域键
+ * @param entries 本轮解析出的 key → 提示文本
+ * @returns 冻结后的完整快照
+ */
+export function freezeSkillHints(
+  scopeKey: string,
+  entries: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  let frozen = frozenHintsByScope.get(scopeKey);
+  if (!frozen) {
+    frozen = new Map(entries);
+    frozenHintsByScope.set(scopeKey, frozen);
+    return frozen;
+  }
+  for (const [key, value] of entries) {
+    if (!frozen.has(key)) {
+      frozen.set(key, value);
+    }
+  }
+  return frozen;
+}
+
+/**
+ * 回收会话首渲染冻结快照（线程删除清理点调用；未知会话幂等）。
+ * @param scopeKey 会话作用域键
+ */
+export function forgetFrozenSkillHints(scopeKey: string): void {
+  frozenHintsByScope.delete(scopeKey);
+}
+
+/** 清空全部冻结快照（仅测试使用） */
+export function clearFrozenSkillHintsForTests(): void {
+  frozenHintsByScope.clear();
+}

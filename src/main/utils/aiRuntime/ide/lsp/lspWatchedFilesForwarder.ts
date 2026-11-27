@@ -3,9 +3,10 @@
  *
  * 每个监听基准目录只打开一个 watcher：深 glob 递归监听，浅 glob 只监听当前层；
  * 缺失基准目录等待其最近已存在祖先，目录出现后自动重建；基准目录互有覆盖时
- * 只保留最短的递归监听。watcher 句柄超限（inotify/描述符上限）时降级为逐目录
- * 监听并跳过依赖/版本库目录，避免整棵树失去监听。文件事件按窗口聚合去重，
- * 再按注册的 glob 与 WatchKind 分发到对应服务器。
+ * 只保留最短的递归监听。Linux 下逐目录监听并使用进程级 inotify 预算，树根
+ * 强制保留，内核报 ENOSPC 时减半回收最深的目录，依赖/版本库目录永不监听；
+ * 其他平台在句柄超限时降级到同一逐目录路径。文件事件按窗口聚合去重，再按
+ * 注册的 glob 与 WatchKind 分发到对应服务器。
  *
  * watcher 与 stat 均可注入，便于在不触达真实文件系统时验证映射语义。
  */
@@ -24,29 +25,20 @@ import {
 	isIgnoredWatchDirName,
 	isIgnoredWatchPath,
 } from './lspWatchIgnore';
+import {
+	getSharedLspInotifyBudget,
+	type LspInotifyBudget,
+} from './lspInotifyBudget';
 import { LspWatchRetry } from './lspWatchRetry';
+import {
+	openLspWatchTree,
+	type LspDirectoryEntry,
+	type LspWatchFactory,
+	type LspWatchHandle,
+} from './lspWatchTree';
 
-/** watcher 句柄 */
-export interface LspWatchHandle {
-	/** 关闭监听 */
-	close(): void;
-}
-
-/** watcher 工厂（默认实现使用 fs.watch 递归） */
-export type LspWatchFactory = (
-	dir: string,
-	listener: (eventType: string, filename: string | null) => void,
-	onError?: (error: unknown) => void,
-	options?: { recursive: boolean },
-) => LspWatchHandle;
-
-/** 目录项（逐目录降级监听与测试注入用） */
-export interface LspDirectoryEntry {
-	/** 名称 */
-	name: string;
-	/** 是否目录 */
-	isDirectory: boolean;
-}
+// info 监听树类型由独立模块维护，此处再导出保持既有引用路径稳定
+export type { LspDirectoryEntry, LspWatchFactory, LspWatchHandle } from './lspWatchTree';
 
 /** 转发器选项 */
 export interface LspWatchedFilesForwarderOptions {
@@ -72,6 +64,16 @@ export interface LspWatchedFilesForwarderOptions {
 	retryMs?: number;
 	/** 已过滤的变更通知（供文件索引等缓存失效） */
 	onChanges?: (changes: readonly LspFileChangeInput[]) => void;
+	/** inotify 预算（缺省取进程共享预算；测试可注入独立实例） */
+	inotifyBudget?: LspInotifyBudget;
+	/** 预算直接上限（缺省按份额换算） */
+	inotifyLimit?: number;
+	/** 用户 watch 上限（缺省读取 procfs） */
+	inotifyMaxWatches?: number;
+	/** 预算使用份额（缺省四分之一） */
+	inotifyShare?: number;
+	/** 运行平台（缺省取当前平台；Linux 走逐目录监听） */
+	platform?: NodeJS.Platform;
 }
 
 /** 注册输入 */
@@ -108,9 +110,6 @@ const DEFAULT_FLUSH_MAX_MS = 250;
 
 /** 目录出现/消失后重建监听的延迟（毫秒） */
 const DEFAULT_RESYNC_MS = 100;
-
-/** 逐目录降级监听的最大目录数（防止超大目录树拖垮主进程） */
-const MAX_TREE_DIRS = 4096;
 
 /** 默认 watcher：fs.watch，异常交给重试管线 */
 function defaultWatch(
@@ -175,6 +174,10 @@ export class LspWatchedFilesForwarder {
 	private readonly ignored: readonly string[];
 	/** 失败重建器 */
 	private readonly retry: LspWatchRetry;
+	/** 进程级 inotify 预算 */
+	private readonly budget: LspInotifyBudget;
+	/** 运行平台 */
+	private readonly platform: NodeJS.Platform;
 	/** 缺失基准目录 → 当前监听的祖先目录 */
 	private missing = new Map<string, string>();
 	/** 可改变监听布局的路径（基准目录及其祖先，大小写折叠） */
@@ -185,6 +188,14 @@ export class LspWatchedFilesForwarder {
 	constructor(options: LspWatchedFilesForwarderOptions) {
 		this.options = options;
 		this.ignored = options.ignore ?? DEFAULT_WATCH_IGNORED_DIRS;
+		this.platform = options.platform ?? process.platform;
+		this.budget =
+			options.inotifyBudget ??
+			getSharedLspInotifyBudget({
+				...(options.inotifyLimit !== undefined ? { limit: options.inotifyLimit } : {}),
+				...(options.inotifyMaxWatches !== undefined ? { maxUserWatches: options.inotifyMaxWatches } : {}),
+				...(options.inotifyShare !== undefined ? { share: options.inotifyShare } : {}),
+			});
 		this.retry = new LspWatchRetry({
 			delayMs: options.retryMs,
 			retry: () => this.ensureWatchers(),
@@ -352,8 +363,12 @@ export class LspWatchedFilesForwarder {
 		}
 	}
 
-	/** 打开一个 watcher；失败时按句柄超限或重建分流 */
+	/** 打开一个 watcher；Linux 递归监听走逐目录预算，失败时按句柄超限或重建分流 */
 	private openWatcher(key: string, dir: string, recursive: boolean): void {
+		if (recursive && this.platform === 'linux') {
+			this.openDirectoryTree(key, dir);
+			return;
+		}
 		const watch = this.options.watch ?? defaultWatch;
 		try {
 			const handle = watch(
@@ -381,101 +396,41 @@ export class LspWatchedFilesForwarder {
 		}
 		if (recursive && isWatchLimitError(error)) {
 			this.options.log?.(`[lsp-watched-files] ${dir} 监听句柄超限，降级为逐目录监听`, error);
-			void this.openDirectoryTree(key, dir);
+			this.openDirectoryTree(key, dir);
 			return;
 		}
 		this.options.log?.(`[lsp-watched-files] ${dir} 文件监听异常，稍后重建`, error);
 		this.retry.schedule(key);
 	}
 
-	/** 逐目录降级：跳过依赖/版本库目录，单个子目录失败不影响其余监听 */
-	private async openDirectoryTree(key: string, root: string): Promise<void> {
-		const watch = this.options.watch ?? defaultWatch;
-		const handles = new Map<string, LspWatchHandle>();
-		let closed = false;
-		const handle: LspWatchHandle = {
-			close: () => {
-				closed = true;
-				for (const item of handles.values()) {
-					item.close();
-				}
-				handles.clear();
-			},
-		};
-		const watchDir = (dir: string): void => {
-			if (closed) {
-				return;
-			}
-			const folderKey = foldPath(dir);
-			if (handles.has(folderKey)) {
-				return;
-			}
-			try {
-				const item = watch(
-					dir,
-					(eventType, filename) => this.handleEvent(dir, eventType, filename),
-					(error) => {
-						item.close();
-						handles.delete(folderKey);
-						this.options.log?.(`[lsp-watched-files] ${dir} 降级监听异常，跳过该目录`, error);
-					},
-					{ recursive: false },
-				);
-				handles.set(folderKey, item);
-			} catch (error: unknown) {
-				if (dir === root) {
-					throw error;
-				}
-				this.options.log?.(`[lsp-watched-files] ${dir} 降级监听失败，跳过该目录`, error);
-			}
-		};
+	/** 逐目录监听：跳过依赖/版本库目录，树根强制保留，ENOSPC 时回收最深最新目录 */
+	private openDirectoryTree(key: string, root: string): void {
+		let tree: ReturnType<typeof openLspWatchTree>;
 		try {
-			watchDir(root);
+			tree = openLspWatchTree({
+				root,
+				watch: this.options.watch ?? defaultWatch,
+				readdir: this.options.readdir ?? defaultReaddir,
+				isIgnoredDirectory: (name) => isIgnoredWatchDirName(name, this.ignored),
+				budget: this.budget,
+				log: (message, error) => this.options.log?.(message, error),
+				onEvent: (dir, eventType, filename) => this.handleEvent(dir, eventType, filename),
+				onRootFailure: (error) => {
+					if (this.closed) {
+						return;
+					}
+					this.options.log?.(`[lsp-watched-files] ${root} 目录监听失败，稍后重建`, error);
+					this.watchers.delete(key);
+					this.retry.schedule(key);
+				},
+				onSettled: () => this.retry.reset(key),
+			});
 		} catch (error: unknown) {
-			this.options.log?.(`[lsp-watched-files] ${root} 降级监听失败，稍后重建`, error);
+			this.options.log?.(`[lsp-watched-files] ${root} 目录监听启动失败，稍后重建`, error);
 			this.retry.schedule(key);
 			return;
 		}
-		this.watchers.set(key, handle);
-		const dirs = await this.readDirectories(root);
-		if (closed || this.closed) {
-			handle.close();
-			return;
-		}
-		for (const dir of dirs) {
-			watchDir(dir);
-		}
-		this.retry.reset(key);
-	}
-
-	/** 列出根目录下的全部子目录（跳过忽略目录，限制总量） */
-	private async readDirectories(root: string): Promise<string[]> {
-		const readdir = this.options.readdir ?? defaultReaddir;
-		const dirs: string[] = [];
-		let level = [root];
-		for (;;) {
-			if (level.length === 0 || dirs.length >= MAX_TREE_DIRS) {
-				return dirs;
-			}
-			const next: string[] = [];
-			const results = await Promise.all(
-				level.map((dir) => readdir(dir).catch((): LspDirectoryEntry[] => [])),
-			);
-			for (let index = 0; index < level.length; index += 1) {
-				for (const entry of results[index] ?? []) {
-					if (!entry.isDirectory || isIgnoredWatchDirName(entry.name, this.ignored)) {
-						continue;
-					}
-					const target = path.join(level[index]!, entry.name);
-					dirs.push(target);
-					next.push(target);
-					if (dirs.length >= MAX_TREE_DIRS) {
-						return dirs;
-					}
-				}
-			}
-			level = next;
-		}
+		this.watchers.set(key, { close: () => tree.close() });
 	}
 
 	/** 处理一次文件系统事件 */

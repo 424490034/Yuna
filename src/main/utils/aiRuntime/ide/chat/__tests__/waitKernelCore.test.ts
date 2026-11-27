@@ -47,10 +47,10 @@ describe('空闲等待阶梯', () => {
 			expected: 0,
 		},
 		{
-			name: '到达顶层后保持顶层',
-			streak: { rung: 4, endedAt: 9_000, waitedMs: WAIT_LADDER_MS[4] },
+			name: '达到顶层后保持顶层',
+			streak: { rung: 1, endedAt: 9_000, waitedMs: 999_000 },
 			now: 10_000,
-			expected: 4,
+			expected: 1,
 		},
 	];
 
@@ -60,11 +60,11 @@ describe('空闲等待阶梯', () => {
 
 	it('窗口逐级放宽并封顶', () => {
 		expect(waitLadderWindowMs(0)).toBe(5_000);
-		expect(waitLadderNextWindowMs(0)).toBe(10_000);
-		expect(waitLadderWindowMs(1)).toBe(10_000);
-		expect(waitLadderNextWindowMs(1)).toBe(30_000);
-		expect(waitLadderWindowMs(4)).toBe(300_000);
-		expect(waitLadderNextWindowMs(4)).toBe(300_000);
+		expect(waitLadderNextWindowMs(0)).toBe(240_000);
+		expect(waitLadderWindowMs(1)).toBe(240_000);
+		expect(waitLadderNextWindowMs(1)).toBe(240_000);
+		expect(waitLadderWindowMs(4)).toBe(240_000);
+		expect(waitLadderNextWindowMs(4)).toBe(240_000);
 	});
 
 	it('越界级别收敛到合法范围', () => {
@@ -78,13 +78,13 @@ describe('formatWaitElapsedReport', () => {
 		const text = formatWaitElapsedReport({ subject: 'the build command', waitedMs: 5_000, rung: 0 });
 		expect(text).toContain('Wait limit reached for the build command after 5.0s');
 		expect(text).toContain('(rung 0)');
-		expect(text).toContain('call wait again right away to block up to 10.0s');
+		expect(text).toContain('call wait again right away to block up to 4m');
 	});
 
 	it('顶层额度保持顶层', () => {
-		const text = formatWaitElapsedReport({ subject: 'the service', waitedMs: 300_000, rung: 4 });
-		expect(text).toContain('after 5m');
-		expect(text).toContain('up to 5m');
+		const text = formatWaitElapsedReport({ subject: 'the service', waitedMs: 240_000, rung: 4 });
+		expect(text).toContain('after 4m');
+		expect(text).toContain('up to 4m');
 	});
 
 	it('中文文案包含等待对象、已等待时长、档位与建议', () => {
@@ -162,7 +162,7 @@ describe('runWaitKernel', () => {
 		});
 		expect(result.outcome).toBe('timeout');
 		expect(result.text).toContain('after');
-		expect(result.text).toContain('call wait again right away to block up to 10.0s');
+		expect(result.text).toContain('call wait again right away to block up to 4m');
 	});
 
 	it('中止信号触发时按中止结束', async () => {
@@ -317,7 +317,7 @@ describe('formatWaitOutcome', () => {
 		expect(text).toContain('the build command');
 		expect(text).toContain('after 5.0s');
 		expect(text).toContain('(rung 2)');
-		expect(text).toContain('up to 1m');
+		expect(text).toContain('up to 4m');
 	});
 
 	it('超时文案不泄露内部任务 id', () => {

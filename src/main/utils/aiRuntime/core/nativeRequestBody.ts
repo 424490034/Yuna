@@ -506,7 +506,6 @@ function sanitizeJsonSchema(
 
     if (
       key === '$schema' ||
-      key === 'additionalProperties' ||
       key === 'patternProperties' ||
       key === 'strict'
     ) {

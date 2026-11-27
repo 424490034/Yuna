@@ -153,13 +153,13 @@ describe('可配覆盖接入（resolveModelCompactionThreshold 第三参）', ()
     expect(result.thresholdTokens).toBe(expected.thresholdTokens);
   });
 
-  it('fixedTokens 超过模型窗口时钳制到模型安全上限（防止永不压缩）', () => {
+  it('fixedTokens 超过模型窗口时回退统一公式并标记 fallback', () => {
     const result = resolveModelCompactionThreshold(200_000, 16_384, {
       config: config([{ match: '*', fixedTokens: 1_000_000 }]),
       model: { id: 'deepseek-v4.1-flash' },
     });
     const safeLimit = computeCompactTokenLimit(200_000, 16_384);
-    expect(result.source).toBe('config');
+    expect(result.source).toBe('fallback');
     expect(result.thresholdTokens).toBe(safeLimit);
     expect(result.thresholdTokens).toBeLessThan(1_000_000);
   });

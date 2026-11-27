@@ -37,16 +37,30 @@ export const DEFAULT_RESERVE_TOKENS = 16_384;
 /** 预留占有效窗口的比例下限：小窗口按比例预留而非固定值 */
 export const RESERVE_WINDOW_RATIO = 0.15;
 
+/** 预留来源：ratio=按有效窗口比例；configured=配置值或缺省固定值 */
+export type ReserveTokenSource = 'ratio' | 'configured';
+
+/** 预留解析结论（数值 + 来源） */
+export interface ReserveTokenBudget {
+  /** 预留 token */
+  reserveTokens: number;
+  /** 命中来源 */
+  source: ReserveTokenSource;
+}
+
 /**
- * 计算压缩预留 token：
+ * 解析压缩预留 token 与来源：
  * 预留 = max(有效窗口 * 15%, 配置值或缺省 16384)；
  * 当该预留使「窗口 - 预留」不足最小压缩预算（小窗口下预留不可能成立）时，
- * 回退到纯比例预留，避免预留吞掉整个窗口导致压缩阈值塌到下限。
+ * 回退到纯比例预留（source=ratio），避免预留吞掉整个窗口导致压缩阈值塌到下限。
+ * @param effectiveWindowTokens 有效窗口
+ * @param configuredReserveTokens 配置预留值（可空）
+ * @returns 预留数值与其来源
  */
-export function computeReserveTokens(
+export function resolveBudgetReserve(
   effectiveWindowTokens: number,
   configuredReserveTokens?: number,
-): number {
+): ReserveTokenBudget {
   const ratioReserve = Math.floor(Math.max(0, effectiveWindowTokens) * RESERVE_WINDOW_RATIO);
   const configured =
     typeof configuredReserveTokens === 'number' &&
@@ -57,9 +71,20 @@ export function computeReserveTokens(
   const reserve = Math.max(ratioReserve, configured);
   // info 小窗口回退：预留后剩余不足最小压缩预算时，预留按比例取
   if (effectiveWindowTokens - reserve <= MIN_COMPACT_TOKEN_LIMIT) {
-    return Math.max(1, ratioReserve);
+    return { reserveTokens: Math.max(1, ratioReserve), source: 'ratio' };
   }
-  return reserve;
+  return { reserveTokens: reserve, source: configured >= ratioReserve ? 'configured' : 'ratio' };
+}
+
+/**
+ * 计算压缩预留 token：
+ * 口径见 {@link resolveBudgetReserve}；保留数值返回以兼容既有调用方。
+ */
+export function computeReserveTokens(
+  effectiveWindowTokens: number,
+  configuredReserveTokens?: number,
+): number {
+  return resolveBudgetReserve(effectiveWindowTokens, configuredReserveTokens).reserveTokens;
 }
 
 /** 有效窗口（token）：上下文窗口扣除摘要输出预留（输出上限封顶 20k），压缩与预算共用同一口径 */

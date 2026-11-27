@@ -15,7 +15,7 @@ describe('McpStore', () => {
     expect(store.era('k')).toBeUndefined();
     store.setEra('k', 'modern');
     expect(store.era('k')?.era).toBe('modern');
-    store.clearEra('k');
+    store.clearEra('k', 'modern');
     expect(store.era('k')).toBeUndefined();
     store.close();
   });

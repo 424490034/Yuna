@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import {
-  parseRelayExtensionScriptVersion,
+  parseRelayExtensionScriptStamp,
   stampRelayExtensionScript,
 } from '../../../ai/tools/ide/worker/browserRelayUpgrade';
 
@@ -26,6 +26,8 @@ export interface InstalledRelayExtensionInfo {
   scriptVersion?: string;
   /** 清单 version_name */
   manifestVersion?: string;
+  /** 脚本内构建标识（旧脚本缺失） */
+  build?: string;
   /** 清单展示名 */
   name?: string;
 }
@@ -38,6 +40,8 @@ export interface RelayExtensionWriteInput {
   targetDir: string;
   /** 引擎版本 */
   engineVersion: string;
+  /** 应用构建标识（与版本共同驱动重写） */
+  engineBuild?: string;
 }
 
 /** 判断路径是否存在 */
@@ -105,12 +109,15 @@ export async function readInstalledRelayExtensionInfo(
   }
 
   let scriptVersion: string | undefined;
+  let scriptBuild: string | undefined;
   const backgroundRelative = await pickExistingRelative(dir, SOURCE_BACKGROUND_CANDIDATES);
   if (backgroundRelative) {
     try {
-      scriptVersion = parseRelayExtensionScriptVersion(
+      const stamp = parseRelayExtensionScriptStamp(
         await readFile(path.join(dir, backgroundRelative), 'utf8'),
       );
+      scriptVersion = stamp?.version;
+      scriptBuild = stamp?.build;
     } catch {
       // 脚本缺失时仅保留清单版本
     }
@@ -124,6 +131,7 @@ export async function readInstalledRelayExtensionInfo(
     ...(version ? { version } : {}),
     ...(scriptVersion ? { scriptVersion } : {}),
     ...(manifestVersion ? { manifestVersion } : {}),
+    ...(scriptBuild ? { build: scriptBuild } : {}),
     ...(name ? { name } : {}),
   };
 }
@@ -171,7 +179,7 @@ export async function readSourceRelayExtensionName(
 export async function writeRelayExtensionFiles(
   input: RelayExtensionWriteInput,
 ): Promise<void> {
-  const { sourceDir, targetDir, engineVersion } = input;
+  const { sourceDir, targetDir, engineVersion, engineBuild } = input;
   const manifestRelative = await pickExistingRelative(sourceDir, SOURCE_MANIFEST_CANDIDATES);
   if (!manifestRelative) {
     throw new Error(`扩展资源缺失清单: ${sourceDir}`);
@@ -205,7 +213,7 @@ export async function writeRelayExtensionFiles(
     );
     await writeFileIfChanged(
       path.join(targetDir, backgroundRelative),
-      stampRelayExtensionScript(backgroundRaw, engineVersion),
+      stampRelayExtensionScript(backgroundRaw, engineVersion, engineBuild),
     );
   }
 }

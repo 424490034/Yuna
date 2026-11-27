@@ -149,6 +149,33 @@ describe('GoalModeRuntime 迁移矩阵', () => {
     expect(h.persisted.at(-1)?.mode).toBe('goal');
   });
 
+  it('resumeGoal：预算已耗尽保持 budget-limited，提高预算后复活 active', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 100 });
+    rt.onTurnStart('turn-1', { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    h.setUsage({ input: 100, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await rt.flushUsage('suppressed');
+    await rt.pauseGoal();
+    const resumed = await rt.resumeGoal();
+    expect(resumed.goal.status).toBe('budget-limited');
+    const raised = await rt.onBudgetMutated(1_000);
+    expect(raised?.goal.status).toBe('active');
+    expect(raised?.enabled).toBe(true);
+  });
+
+  it('onBudgetMutated：预算压到已用量以下落 budget-limited 并 steer 一次', async () => {
+    const h = makeHost();
+    const rt = new GoalModeRuntime(h.host);
+    await rt.createGoal({ objective: 'x', tokenBudget: 1_000 });
+    rt.onTurnStart('turn-1', { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    h.setUsage({ input: 200, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await rt.flushUsage('suppressed');
+    const limited = await rt.onBudgetMutated(100);
+    expect(limited?.goal.status).toBe('budget-limited');
+    expect(h.hidden.filter((m) => m.customType === 'goal-budget-limit')).toHaveLength(1);
+  });
+
   it('pauseGoal：active → paused + persist(goal_paused)', async () => {
     const h = makeHost();
     const rt = new GoalModeRuntime(h.host);

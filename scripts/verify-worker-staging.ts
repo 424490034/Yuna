@@ -86,8 +86,8 @@ function printHelp(): void {
     [
       '用法: pnpm verify:worker-staging -- [选项]',
       '',
-      '  --version <x.y.z>   主验证版本（默认 19.0.1）',
-      '  --probe <x.y.z>     阻断探测版本（默认 19.1.0，--no-probe 关闭）',
+      '  --version <x.y.z>   主验证版本（默认 19.2.1）',
+      '  --probe <x.y.z>     阻断探测版本（默认关闭，--probe 指定启用）',
       '  --fallback <x.y.z>  回退验证版本（默认 18.20.2，--no-fallback 关闭）',
       '  --staging <dir>     staging 根目录（默认系统临时目录）',
       '  --bun <path>        Bun 可执行文件（默认自动探测）',

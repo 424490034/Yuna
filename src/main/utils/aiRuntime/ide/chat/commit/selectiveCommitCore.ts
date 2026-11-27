@@ -1,8 +1,8 @@
 /**
  * 选择性提交执行：在共享工作区中只提交草稿选中的内容。
  *
- * 提交在私有索引中构建（HEAD 树 + 每条选中内容的补丁），再以期望 HEAD 的 CAS 更新引用，
- * 因此并发提交不会被覆盖；提交后把同一补丁应用到共享索引，其余索引项与工作区保持不变。
+ * 提交在私有索引中构建（HEAD 树 + 文本补丁 + 冻结整体文件 blob），再以期望 HEAD 的 CAS 更新引用；
+ * 提交后共享索引按提交 delta 同步，其余索引项与工作区保持不变。
  */
 
 import fs from 'node:fs/promises';
@@ -10,9 +10,15 @@ import path from 'node:path';
 import type { ChangeJournal, JournalAgent } from './changeJournalCore';
 import { createDraft } from './selectiveDraftCore';
 import type { Draft, SelectedChange } from './selectiveDraft';
-import { findConflictPaths, renderChangePatch, type DiffRunner } from './selectiveCommitPatchCore';
+import {
+	findConflictPaths,
+	matchesFrozenEntry,
+	renderChangePatch,
+	stageWholeChanges,
+	syncSharedIndex,
+} from './selectiveCommitPatchCore';
+import { readTreeEntry } from './selectiveBlobCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
-import { applyToSharedIndex } from './selectiveSharedIndexCore';
 
 /** 构建私有索引到提交之间 HEAD 移动时的重试次数 */
 const HEAD_RACE_ATTEMPTS = 3;
@@ -22,17 +28,12 @@ export interface CommitContext {
 	journal: ChangeJournal | null;
 	agent: JournalAgent;
 	signal?: AbortSignal;
-	/** 可选差异执行器；缺省使用原生 git，测试可注入失败以验证回退 */
-	diffRunner?: DiffRunner;
 }
 
 /** 提交请求 */
 export interface CommitRequest {
-	/** 单行提交主题 */
 	subject: string;
-	/** 正文段落或行 */
 	body?: string | readonly string[];
-	/** 追加的 issue 引用 */
 	fixes?: number | string | ReadonlyArray<number | string>;
 	/** 替换 HEAD；仅允许本会话选择性提交产生的 HEAD */
 	amend?: boolean;
@@ -44,15 +45,14 @@ export interface CommitRequest {
 export interface CommitOutcome {
 	sha: string;
 	subject: string;
-	/** 本次提交的仓库相对路径 */
 	paths: string[];
-	/** 提交落在的父提交；首次提交为 null */
 	parent: string | null;
-	/** 共享索引保留了他人暂存内容的路径说明 */
 	indexNotes: string[];
-	/** 提交后基于新 HEAD 重建的草稿（保留未提交改动并重新预选） */
 	remainingDraft: Draft;
 }
+
+/** 冻结整体文件 */
+type WholeChange = Extract<SelectedChange, { kind: 'whole' }>;
 
 /** 组装提交信息：单行主题 + 空行 + 正文 + Fixes 尾注 */
 export function composeMessage(request: CommitRequest): string {
@@ -72,28 +72,13 @@ export function composeMessage(request: CommitRequest): string {
 	return `${[subject, body, fixes.join('\n')].filter(Boolean).join('\n\n')}\n`;
 }
 
-/** 生成单条选中内容的补丁 */
-async function patchFor(
-	root: string,
-	head: string | null,
-	change: SelectedChange,
-	diffRunner?: DiffRunner,
-): Promise<string> {
-	return renderChangePatch({ root, head, change, ...(diffRunner ? { diffRunner } : {}) });
-}
-
 /** 提交短 id 展示 */
 function shortSha(sha: string | null): string {
 	return sha?.slice(0, 10) ?? '(no commits yet)';
 }
 
 /** 运行 git 钩子；未配置时视为通过 */
-async function runHook(
-	root: string,
-	hook: 'pre-commit' | 'commit-msg',
-	env: NodeJS.ProcessEnv,
-	extraArgs: string[] = [],
-): Promise<void> {
+async function runHook(root: string, hook: 'pre-commit' | 'commit-msg', env: NodeJS.ProcessEnv, extraArgs: string[] = []): Promise<void> {
 	const result = await runGitText(root, ['hook', 'run', hook, ...extraArgs], env);
 	if (!result.ok) {
 		// info 仓库未配置该钩子时 git 返回 1，属正常态
@@ -120,14 +105,16 @@ export async function commitSelection(
 		throw new Error(`Not inside a git repository: ${draft.root}`);
 	}
 	const patches: Array<{ path: string; patch: string }> = [];
+	const wholeChanges: WholeChange[] = [];
 	for (const change of changes) {
-		const patch = await patchFor(repo.topLevel, draft.head, change, context.diffRunner);
-		if (patch) {
-			patches.push({ path: change.path, patch });
+		if (change.kind === 'text') {
+			const patch = await renderChangePatch({ root: repo.topLevel, head: draft.head, change });
+			if (patch) {
+				patches.push({ path: change.path, patch });
+			}
+		} else {
+			wholeChanges.push(change);
 		}
-	}
-	if (patches.length === 0) {
-		throw new Error('The selection matches HEAD; nothing to commit.');
 	}
 	const ownCommits = request.amend
 		? new Set(
@@ -137,13 +124,16 @@ export async function commitSelection(
 			)
 		: undefined;
 	const joined = patches.map((entry) => entry.patch).join('');
-	const indexPath = path.join(repo.gitDir, `selective-commit-${Date.now().toString(36)}.index`);
-	const patchFile = path.join(repo.gitDir, `selective-commit-${Date.now().toString(36)}.patch`);
-	const messageFile = path.join(repo.gitDir, `selective-commit-${Date.now().toString(36)}.msg`);
+	const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+	const indexPath = path.join(repo.gitDir, `selective-commit-${stamp}.index`);
+	const patchFile = path.join(repo.gitDir, `selective-commit-${stamp}.patch`);
+	const messageFile = path.join(repo.gitDir, `selective-commit-${stamp}.msg`);
 	let sha: string | undefined;
 	let parent = draft.head;
 	try {
-		await fs.writeFile(patchFile, joined, 'utf8');
+		if (joined) {
+			await fs.writeFile(patchFile, joined, 'utf8');
+		}
 		await fs.writeFile(messageFile, message, 'utf8');
 		for (let attempt = 1; sha === undefined; attempt++) {
 			context.signal?.throwIfAborted();
@@ -151,6 +141,22 @@ export async function commitSelection(
 			const head = headResult.ok ? headResult.stdout.trim() : null;
 			if (ownCommits && (head === null || !ownCommits.has(head))) {
 				throw new Error('HEAD was not made by this session’s selective commit flow; refusing to amend it.');
+			}
+			if (head !== draft.head) {
+				const blocked: string[] = [];
+				for (const change of wholeChanges) {
+					const entry = head === null ? null : await readTreeEntry(repo.topLevel, head, change.path);
+					if (!matchesFrozenEntry(entry, change.before)) {
+						blocked.push(change.path);
+					}
+				}
+				if (blocked.length > 0) {
+					throw new Error(
+						`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which changed ${blocked.join(
+							', ',
+						)}; build a new draft.`,
+					);
+				}
 			}
 			await fs.rm(indexPath, { force: true });
 			const indexEnv = { GIT_INDEX_FILE: indexPath };
@@ -160,30 +166,28 @@ export async function commitSelection(
 					throw new Error(readTree.stderr || 'git read-tree failed');
 				}
 			}
-			const applied = await runGitText(
-				repo.topLevel,
-				['apply', '--cached', '--whitespace=nowarn', '--binary', patchFile],
-				indexEnv,
-			);
-			if (!applied.ok) {
-				if (head === draft.head) {
-					throw new Error(`Selected changes no longer apply: ${applied.stderr.trim()}`);
-				}
-				const blocked =
-					head === null
-						? []
-						: await findConflictPaths({
-								root: repo.topLevel,
-								gitDir: repo.gitDir,
-								head,
-								patches,
-							});
-				throw new Error(
-					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which conflicts with ${
-						blocked.join(', ') || 'the selected changes'
-					}; build a new draft.`,
+			if (joined) {
+				const applied = await runGitText(
+					repo.topLevel,
+					['apply', '--cached', '--whitespace=nowarn', '--binary', patchFile],
+					indexEnv,
 				);
+				if (!applied.ok) {
+					if (head === draft.head) {
+						throw new Error(`Selected changes no longer apply: ${applied.stderr.trim()}`);
+					}
+					const blocked =
+						head === null
+							? []
+							: await findConflictPaths({ root: repo.topLevel, gitDir: repo.gitDir, head, patches });
+					throw new Error(
+						`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which conflicts with ${
+							blocked.join(', ') || 'the selected changes'
+						}; build a new draft.`,
+					);
+				}
 			}
+			await stageWholeChanges(repo.topLevel, indexEnv, wholeChanges);
 			if (request.noVerify !== true) {
 				await runHook(repo.topLevel, 'pre-commit', indexEnv);
 				await runHook(repo.topLevel, 'commit-msg', {}, ['--', messageFile]);
@@ -227,13 +231,13 @@ export async function commitSelection(
 		await fs.rm(patchFile, { force: true });
 		await fs.rm(messageFile, { force: true });
 	}
-
-	const indexNotes = await applyToSharedIndex(repo.topLevel, repo.gitDir, sha, parent, patches);
+	const indexNotes = await syncSharedIndex({ root: repo.topLevel, gitDir: repo.gitDir, sha, parent });
+	const selectedPaths = changes.map((change) => change.path);
 	await context.journal?.recordCommit({
 		agent: context.agent.agent,
 		...(context.agent.parent !== undefined ? { parent: context.agent.parent } : {}),
 		sha,
-		paths: patches.map((entry) => entry.path),
+		paths: selectedPaths,
 	});
 	const remainingDraft = await createDraft({
 		cwd: repo.topLevel,
@@ -241,13 +245,5 @@ export async function commitSelection(
 		caller: context.agent.agent,
 		agents: [...draft.scope],
 	});
-	return {
-		sha,
-		subject: message.split('\n', 1)[0],
-		paths: patches.map((entry) => entry.path),
-		parent,
-		indexNotes,
-		remainingDraft,
-	};
+	return { sha, subject: message.split('\n', 1)[0], paths: selectedPaths, parent, indexNotes, remainingDraft };
 }
-

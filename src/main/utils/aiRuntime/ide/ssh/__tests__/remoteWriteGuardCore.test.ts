@@ -73,8 +73,16 @@ describe('远端写入预检', () => {
     if (!result.ok) expect(result.reason).toBe('replaced');
   });
 
-  it('目录/符号链接/特殊文件拒绝直写', () => {
-    for (const type of ['d', 'l', 'p', 's', 'c', 'b']) {
+  it('目录/符号链接/FIFO/设备拒绝直写并给出类型标签', () => {
+    const labels: Record<string, string> = {
+      d: '目录',
+      l: '符号链接',
+      p: 'FIFO',
+      s: '套接字',
+      c: '字符设备',
+      b: '块设备',
+    };
+    for (const [type, label] of Object.entries(labels)) {
       const result = evaluateRemoteWritePrecheck({
         targetPath: '/a',
         exists: true,
@@ -82,7 +90,23 @@ describe('远端写入预检', () => {
         currentType: type,
       });
       expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.reason).toBe('unsupported-type');
+      if (!result.ok) {
+        expect(result.reason).toBe('unsupported-type');
+        expect(result.message).toContain(label);
+      }
+    }
+  });
+
+  it('普通文件与未知类型字符按普通文件放行', () => {
+    for (const type of ['-', '']) {
+      expect(
+        evaluateRemoteWritePrecheck({
+          targetPath: '/a',
+          exists: true,
+          current: { ...BASE },
+          currentType: type,
+        }),
+      ).toEqual({ ok: true });
     }
   });
 

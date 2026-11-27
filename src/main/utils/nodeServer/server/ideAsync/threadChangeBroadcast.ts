@@ -40,5 +40,9 @@ export type ThreadsChangedPayload = {
  * @param payload 变更原因、线程 id、归属工作区与发起窗口 id
  */
 export function broadcastThreadsChanged(payload: ThreadsChangedPayload): void {
+  // info 广播是尽力而为：无窗口宿主或测试替身缺少广播能力时不阻断会话流程
+  if (typeof broadcastToYunaWindows !== 'function') {
+    return;
+  }
   broadcastToYunaWindows(THREADS_CHANGED_CHANNEL, payload);
 }

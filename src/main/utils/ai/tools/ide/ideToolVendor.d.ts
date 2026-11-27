@@ -58,8 +58,8 @@ declare module '@oh-my-pi/pi-coding-agent' {
   /** IDE Settings；isolated() 返回与宿主配置隔离的设置实例（overrides 以点分键覆盖，如 'lsp.enabled'） */
   export const Settings: { isolated(overrides?: Readonly<Record<string, unknown>>): unknown };
 
-  /** 同步确保 omp theme 全局就绪（LspTool 等工具渲染面依赖；无头宿主须显式调用） */
-  export function ensureThemeSync(): void;
+  /** 确保 omp theme 全局就绪（未初始化时同步初始化；LspTool 等工具渲染面依赖，无头宿主须显式调用） */
+  export function ensureTheme(): void;
 
   /** IDE 版本号（pi-utils re-export） */
   export const VERSION: string;
@@ -477,38 +477,34 @@ declare module '@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor' {
   ): Promise<number>;
 }
 
-// info 上游统一 daemon 入口声明（新版本守护进程；旧版本无此子路径）
+// info 上游统一 daemon 入口声明（唯一守护进程入口）
 declare module '@oh-my-pi/pi-coding-agent/daemon/server' {
   /** 按 CLI worker 宿主注入的环境启动每用户守护进程 */
   export function startDaemonFromEnvironment(): Promise<void>;
 }
 
-// info 上游 daemon broker 入口声明（旧版本入口；浏览器共享 profile / 跨进程存活依赖）
-declare module '@oh-my-pi/pi-coding-agent/launch/broker' {
-  /** 按 CLI worker 宿主注入的环境启动 detached broker */
-  export function startDaemonBrokerFromEnvironment(options?: {
-    onListening?: () => void;
-  }): Promise<void>;
-}
-
 // info 上游 Browser Relay 服务声明（Yuna 品牌 relay 在 IDE worker 内启动）
 declare module '@oh-my-pi/pi-coding-agent/tools/browser/relay/server' {
-  /** Relay 服务选项 */
+  /** Relay 服务选项（与引擎版本一致） */
   export interface RelayServerOptions {
     /** 监听端口 */
     port: number;
-    /** 共享密钥 */
-    token?: string;
+    /** 仅接受原生消息通道的聊天 relay；主 relay 必须不传，否则 /ext 路由不开放 */
+    chatOnly?: boolean;
+    /** 引擎自更新请求重启回调；返回是否允许重启 */
+    onRestart?(request: { version: string; idleOnly: boolean }): boolean;
     /** 标签分组外观 */
     group?: boolean | { title: string; color: string };
-    /** 扩展自更新目录 */
-    extensionDir?: string;
+    /** 隔离的扩展安装注册表文件路径 */
+    installRegistryFile?: string;
     /** 日志回调 */
     log?: (message: string, data?: Record<string, unknown>) => void;
   }
 
   /** 运行中的 relay 服务 */
   export interface RelayServer {
+    /** 连接桥（CDP 与扩展链路） */
+    bridge: unknown;
     /** 监听端口 */
     port: number;
     /** 停止服务 */

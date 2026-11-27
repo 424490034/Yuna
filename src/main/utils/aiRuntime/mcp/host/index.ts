@@ -60,10 +60,21 @@ export { readSseEvents, type SseEvent } from './sseParser';
 export {
   MCP_PROTOCOL_VERSION,
   MCP_SUBSCRIPTION_ACKNOWLEDGED,
+  MCPErrorCode,
   isCacheableMethod,
+  isInputRequiredResult,
+  isModernErrorCode,
   requestMeta,
+  requestStateOf,
+  supportedVersionsOf,
   type McpSubscriptionFilter,
 } from './protocol';
+export {
+  isModelToolNameForServer,
+  legacyModelToolName,
+  toModelToolName,
+  toRawToolName,
+} from './toolNaming';
 export {
   MCP_ERA_RECHECK_MS,
   MCP_LEGACY_TTL_MS,

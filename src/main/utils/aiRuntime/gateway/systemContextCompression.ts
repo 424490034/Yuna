@@ -6,11 +6,14 @@ import type { ModelMessage } from 'ai';
 import type { AiRuntimeCore } from '../core/AiRuntimeCore';
 import type { AIAssistantRuntimeConfig } from '../core/types';
 import {
+  alignTrimStartToUserBoundary,
   applyCompaction,
   compactMessages,
   decideCompression,
+  estimateTokenCounter,
   trimMessagesByTokens,
 } from '../core/contextCompressor';
+import { countContextOverrun, MIN_FITTED_OUTPUT_TOKENS, OUTPUT_FIT_HEADWAY_TOKENS } from '../core/outputBudgetCore';
 import { createLanguageModel } from '../core/modelFactory';
 import { aiLogger } from '../../logger';
 
@@ -104,13 +107,35 @@ export async function compressSystemContext(
   );
 
   if (!decision.shouldTrim) {
-    return workingMessages;
+    return alignTrimStartToUserBoundary(workingMessages);
   }
 
-  // info token 级裁剪：保留最近消息
+  // info 超窗预判：prompt 已越过「窗口 − 头寸 − 最小输出」时，裁剪目标不得高于该硬上限，
+  // info 保证 trim 后 prompt + 最小输出仍能落回窗口（输出预算拟合在运行时核心另有兜底）
+  const overrunTokens = countContextOverrun(
+    contextWindow,
+    { systemPrompt: [params.systemPrompt], messages: workingMessages },
+    estimateTokenCounter,
+  );
+  const hardTrimTarget = Math.max(
+    1,
+    contextWindow - OUTPUT_FIT_HEADWAY_TOKENS - MIN_FITTED_OUTPUT_TOKENS,
+  );
+  const trimTargetTokens =
+    overrunTokens !== undefined
+      ? Math.min(decision.trimTargetTokens, hardTrimTarget)
+      : decision.trimTargetTokens;
+  if (overrunTokens !== undefined) {
+    aiLogger.warn(
+      `[GatewaySystemTurn] 上下文已超窗预判: tokens=${overrunTokens}, ` +
+        `window=${contextWindow}, trimTarget=${trimTargetTokens}`,
+    );
+  }
+
+  // info token 级裁剪：保留最近消息（超窗时允许低于期望保留轮次）
   const trimResult = trimMessagesByTokens(
     workingMessages,
-    decision.trimTargetTokens,
+    trimTargetTokens,
     3,
   );
   if (trimResult.trimmedCount > 0) {
@@ -118,10 +143,10 @@ export async function compressSystemContext(
       `[GatewaySystemTurn] 上下文已裁剪: ` +
         `${workingMessages.length} → ${trimResult.messages.length} 条, ` +
         `trimmed=${trimResult.trimmedCount}, ` +
-        `tokens=${trimResult.estimatedTokens}/${decision.trimTargetTokens}`,
+        `tokens=${trimResult.estimatedTokens}/${trimTargetTokens}`,
     );
     return trimResult.messages;
   }
 
-  return workingMessages;
+  return alignTrimStartToUserBoundary(trimResult.messages);
 }

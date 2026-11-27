@@ -114,3 +114,34 @@ describe('assembleSkillsByProvider', () => {
     });
   });
 });
+
+describe('assembleSkillsByProvider 扩展来源', () => {
+  it('codex/agents/github/claude-plugins 视为已登记来源且按扩展优先级排序', () => {
+    const result = assembleSkillsByProvider({
+      skills: [
+        skill('shared', 'github'),
+        skill('shared', 'codex'),
+        skill('shared', 'claude-plugins'),
+        skill('shared', 'agents'),
+      ],
+    });
+    expect(result.skills.find((item) => item.slug === 'shared')?.provider).toBe('codex');
+    expect(result.unknownProviders).toEqual([]);
+  });
+
+  it('扩展来源停用后不占用同名键', () => {
+    const result = assembleSkillsByProvider({
+      skills: [skill('shared', 'codex'), skill('shared', 'workspace')],
+      providerOverrides: { codex: false },
+    });
+    expect(result.skills.find((item) => item.slug === 'shared')?.provider).toBe('workspace');
+    expect(result.disabled.map((item) => item.provider)).toEqual(['codex']);
+  });
+
+  it('自定义目录来源恒胜 provider 来源', () => {
+    const result = assembleSkillsByProvider({
+      skills: [skill('shared', 'workspace'), skill('shared', 'custom')],
+    });
+    expect(result.skills.find((item) => item.slug === 'shared')?.provider).toBe('custom');
+  });
+});

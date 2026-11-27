@@ -7,6 +7,7 @@ import { readCapabilitySettings } from '../settings/capabilitySettingsCore';
 import {
   isBrowserRelayExtensionInstalled,
   readBrowserRelayStatus,
+  resolveBrowserRelayEngineBuild,
 } from './browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from './browserRelayUpgradeAssembly';
 
@@ -98,7 +99,10 @@ async function ensureConnectionOnce(): Promise<boolean> {
   try {
     const engineVersion = await getIdeToolWorkerClient().getEngineVersion();
     if (engineVersion) {
-      await ensureBrowserRelayExtensionUpgrade(engineVersion);
+      await ensureBrowserRelayExtensionUpgrade(
+        engineVersion,
+        resolveBrowserRelayEngineBuild(),
+      );
     }
   } catch {
     // info 引擎未就绪或升级装配失败：继续原有连接流程，不阻断启动

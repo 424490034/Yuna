@@ -390,8 +390,8 @@ type ChatStreamPayloadCore =
 	| {
 			threadId: string;
 			type: 'async_job_update';
-			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 */
-			kind: 'async_result' | 'steer' | 'job_settled';
+			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 / jobs_changed=状态迁移合帧 */
+			kind: 'async_result' | 'steer' | 'job_settled' | 'jobs_changed';
 			/** job_settled 附带的任务标识 */
 			jobId?: string;
 			/** job_settled 附带的结算状态（cancelled=被中止或对话重写作废，非失败） */

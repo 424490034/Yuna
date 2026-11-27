@@ -47,7 +47,7 @@ export function isManualIdeCompactionMethod(method: IdeCompactionMethod): boolea
 
 /**
  * 解析压缩方法顺序：过滤非法项、去重、保持首次出现顺序。
- * 缺失或为空时回退默认顺序，避免关闭压缩能力。
+ * 未配置（非数组）回退默认顺序；显式空数组表示禁用压缩，不再回退默认序。
  */
 export function resolveIdeCompactionMethodOrder(value: unknown): IdeCompactionMethod[] {
   if (!Array.isArray(value)) {
@@ -59,7 +59,8 @@ export function resolveIdeCompactionMethodOrder(value: unknown): IdeCompactionMe
       resolved.push(item);
     }
   }
-  return resolved.length > 0 ? resolved : [...DEFAULT_IDE_COMPACTION_METHOD_ORDER];
+  // info 显式空/全非法 → 空序（禁用压缩），由调用方按 skipReason 处理
+  return resolved;
 }
 
 /** 压缩方法可用性 */

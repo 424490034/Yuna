@@ -11,6 +11,7 @@ import {
   openBrowserExtensionsPage,
   openBrowserRelayExtensionFolder,
   readBrowserRelayStatus,
+  resolveBrowserRelayEngineBuild,
 } from '../../../aiRuntime/ide/browser/browserRelayCore';
 import { ensureBrowserRelayExtensionUpgrade } from '../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly';
 import {
@@ -68,17 +69,19 @@ export default async function browserRelayRpc(
     const needsEngineVersion =
       action === 'ensure' || action === 'install' || action === 'installV2';
     const engineVersion = needsEngineVersion ? await readEngineVersion() : '';
+    // info 版本 + 构建双驱动：应用升级但引擎版本不变时也要重写/重载扩展
+    const engineBuild = resolveBrowserRelayEngineBuild();
     if (action === 'ensure') {
-      await ensureBrowserRelayExtensionUpgrade(engineVersion);
+      await ensureBrowserRelayExtensionUpgrade(engineVersion, engineBuild);
       await getIdeToolWorkerClient().ensureBrowserRelay();
-      await ensureBrowserRelayExtensionUpgrade(engineVersion);
+      await ensureBrowserRelayExtensionUpgrade(engineVersion, engineBuild);
     }
     if (action === 'install') {
-      await installBrowserRelayExtension(engineVersion);
+      await installBrowserRelayExtension(engineVersion, engineBuild);
       requestDownloadExtensionReload();
     }
     if (action === 'installV2') {
-      const result = await installV2BrowserRelayExtension(engineVersion);
+      const result = await installV2BrowserRelayExtension(engineVersion, engineBuild);
       if (!result.ok) {
         const status = await readBrowserRelayStatus(engineVersion || undefined);
         return { ok: false, status, error: result.error ?? 'install-v2-failed' };

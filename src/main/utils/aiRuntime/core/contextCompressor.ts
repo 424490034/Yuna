@@ -127,10 +127,114 @@ export function estimateRequestTokens(
 
 // ─── 消息裁剪（Token 级别） ───
 
+// info 本地估算计数器（供超窗预判与输出预算拟合共享）
+export const estimateTokenCounter = {
+  // info 计数若干文本片段
+  countTokens: (fragments: readonly string[]): number => {
+    let total = 0;
+    for (const fragment of fragments) {
+      total += estimateTokens(fragment);
+    }
+    return total;
+  },
+  // info 计数消息序列
+  countMessages: (messages: readonly unknown[]): number =>
+    estimateMessagesTokens(messages as ModelMessage[]),
+  // info 计数单条消息
+  countMessage: (message: unknown): number =>
+    estimateMessagesTokens([message as ModelMessage]),
+};
+
+// info 单条消息硬顶缩放系数：按最坏 CJK 口径（≈1.5 token/字）反推字符上限，保证截断后不再超窗
+const SINGLE_MESSAGE_CHAR_FACTOR = 0.6;
+
+// info 单条文本截断标记
+const SINGLE_MESSAGE_TRUNCATED_MARKER = '\n…(truncated to fit context window)';
+
+// info 截断文本到字符上限（超限追加标记）
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, maxChars))}${SINGLE_MESSAGE_TRUNCATED_MARKER}`;
+}
+
+// info 单条消息硬顶：超过 token 预算的消息截断文本内容（数组 content 仅截断文本 part）
+function capOversizedMessage(message: ModelMessage, maxTokens: number): ModelMessage {
+  if (estimateMessageTokens(message) <= maxTokens) {
+    return message;
+  }
+  const maxChars = Math.max(1, Math.floor(maxTokens * SINGLE_MESSAGE_CHAR_FACTOR));
+  if (typeof message.content === 'string') {
+    return { ...message, content: truncateText(message.content, maxChars) } as ModelMessage;
+  }
+  if (Array.isArray(message.content)) {
+    const content = message.content.map((part) => {
+      if (part && typeof part === 'object' && 'type' in part) {
+        const textPart = part as { type: string; text?: string; result?: unknown };
+        if (textPart.type === 'text' && typeof textPart.text === 'string') {
+          return { ...textPart, text: truncateText(textPart.text, maxChars) };
+        }
+        // info tool-result 正文为字符串时同样硬顶，防止单条工具结果独占窗口
+        if (textPart.type === 'tool-result' && typeof textPart.result === 'string') {
+          return { ...textPart, result: truncateText(textPart.result, maxChars) };
+        }
+      }
+      return part;
+    });
+    return { ...message, content } as ModelMessage;
+  }
+  return message;
+}
+
+// info 裁剪前单条硬顶（返回可能已截断的消息列表与是否发生变化）
+function capOversizedMessages(
+  messages: ModelMessage[],
+  maxTokens: number,
+): { messages: ModelMessage[]; changed: boolean } {
+  let changed = false;
+  const capped = messages.map((message) => {
+    const next = capOversizedMessage(message, maxTokens);
+    if (next !== message) {
+      changed = true;
+    }
+    return next;
+  });
+  return { messages: capped, changed };
+}
+
+// info 裁剪占位 user 文案（无 user 边界时兜底，与 messageRules 同文案）
+const TRIM_PLACEHOLDER_USER = '(请继续)';
+
+/**
+ * 调整裁剪起点到合法 user 边界：跳过保留区最前的 assistant/tool 消息，
+ * 直到第一条 user（system 前缀保留）；找不到 user 边界时插入占位 user，
+ * 保证 provider 绝不收到 assistant/tool 首条。
+ */
+export function alignTrimStartToUserBoundary(messages: ModelMessage[]): ModelMessage[] {
+  const firstNonSystem = messages.findIndex((message) => message.role !== 'system');
+  if (firstNonSystem === -1 || messages[firstNonSystem].role === 'user') {
+    return messages;
+  }
+  const userIndex = messages.findIndex(
+    (message, index) => index > firstNonSystem && message.role === 'user',
+  );
+  if (userIndex === -1) {
+    // info 无 user 边界：插入占位 user 兜底（绝不产出 assistant/tool 首条）
+    const placeholder = { role: 'user', content: TRIM_PLACEHOLDER_USER } as ModelMessage;
+    return [
+      ...messages.slice(0, firstNonSystem),
+      placeholder,
+      ...messages.slice(firstNonSystem),
+    ];
+  }
+  return [...messages.slice(0, firstNonSystem), ...messages.slice(userIndex)];
+}
+
 // info 裁剪上下文消息到指定 token 上限
 // info 策略：保留最近的消息（按轮次），丢弃最旧的消息
 // info 保证 tool-call/tool-result 配对完整（不拆散配对）
-// info minKeepPairs: 最少保留的轮次数（每轮 = user + assistant 或 assistant + tool）
+// info minKeepPairs: 期望保留的轮次数（超窗时不再强制保留，以窗口为硬上限）
 // info 返回裁剪后的消息列表和裁剪统计
 export function trimMessagesByTokens(
   messages: ModelMessage[],
@@ -141,53 +245,43 @@ export function trimMessagesByTokens(
     return { messages: [], trimmedCount: 0, estimatedTokens: 0 };
   }
 
-  const totalTokens = estimateMessagesTokens(messages);
+  // info 单条硬顶：单条超大消息先截断，避免一条结果独占整个窗口
+  const capped = capOversizedMessages(messages, Math.max(1, maxTokens));
+  const source = capped.messages;
+  const totalTokens = estimateMessagesTokens(source);
 
-  // info 未超出限制，无需裁剪
+  // info 未超出限制，无需裁剪（单条硬顶仍可能已缩小内容）
   if (totalTokens <= maxTokens) {
-    return { messages, trimmedCount: 0, estimatedTokens: totalTokens };
+    const aligned = alignTrimStartToUserBoundary(source);
+    return {
+      messages: aligned,
+      trimmedCount: 0,
+      estimatedTokens: estimateMessagesTokens(aligned),
+    };
   }
 
   const minKeepMessages = minKeepPairs * 2;
-  // info 如果消息数已经很少，裁剪没有意义
-  if (messages.length <= minKeepMessages) {
-    aiLogger.info(
-      `[ContextCompressor] 消息数过少 (${messages.length} <= ${minKeepMessages})，跳过裁剪`,
-    );
-    return { messages, trimmedCount: 0, estimatedTokens: totalTokens };
-  }
 
   // info 从后往前保留消息，直到超出 token 限制
   const kept: ModelMessage[] = [];
   let currentTokens = 0;
-  let trimmedCount = 0;
 
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
+  for (let i = source.length - 1; i >= 0; i--) {
+    const msg = source[i];
     const msgTokens = estimateMessageTokens(msg);
 
     // info 取出 tool-call/tool-result 配对关系
-    const pairInfo = detectToolPairs(messages, i);
+    const pairInfo = detectToolPairs(source, i);
     const pairTokens = pairInfo ? pairInfo.totalTokens : msgTokens;
 
     if (currentTokens + pairTokens > maxTokens) {
-      // info 如果已经保留足够的最小消息数，则停止
-      if (kept.length >= minKeepMessages) {
-        trimmedCount = i + 1;
-        break;
-      }
-      // info 不够最小消息数时，强制保留（即使超出 token 限制）
-      // info 从当前位置往前逐个保留到 minKeepMessages
-      aiLogger.info(
-        `[ContextCompressor] 超出 token 限制但消息数不足最小保留数，强制保留`,
-      );
-      trimmedCount = Math.max(0, messages.length - minKeepMessages);
+      // info 已保留至少一条即停止；超窗场景不再强制保留 minKeepMessages（以窗口为硬上限）
       break;
     }
 
     if (pairInfo) {
       // info 保留整个配对（tool-call 消息 + tool-result 消息）
-      const pairMessages = messages.slice(pairInfo.startIndex, i + 1);
+      const pairMessages = source.slice(pairInfo.startIndex, i + 1);
       kept.unshift(...pairMessages);
       currentTokens += pairTokens;
       i = pairInfo.startIndex; // info 跳过配对中的消息
@@ -197,30 +291,28 @@ export function trimMessagesByTokens(
     }
   }
 
-  // info 确保至少保留 minKeepMessages 条
-  if (kept.length < minKeepMessages && messages.length > minKeepMessages) {
-    const startIndex = Math.max(0, messages.length - minKeepMessages);
-    const fallback = messages.slice(startIndex);
-    const fallbackTokens = estimateMessagesTokens(fallback);
-    aiLogger.info(
-      `[ContextCompressor] 裁剪后不足最小保留数，使用 fallback: ${fallback.length} 条`,
-    );
-    return {
-      messages: fallback,
-      trimmedCount: messages.length - fallback.length,
-      estimatedTokens: fallbackTokens,
-    };
+  // info 未保留任何消息时保底最近一条（单条硬顶后必然可容纳）
+  if (kept.length === 0) {
+    kept.push(source[source.length - 1]);
   }
 
-  const keptTokens = estimateMessagesTokens(kept);
+  // info 收敛到 user 边界；保留区不足 minKeep 时也接受（超窗优先）
+  if (kept.length < minKeepMessages) {
+    aiLogger.info(
+      `[ContextCompressor] 超窗裁剪低于期望保留数: ${kept.length} < ${minKeepMessages}`,
+    );
+  }
+  const aligned = alignTrimStartToUserBoundary(kept);
+  const keptTokens = estimateMessagesTokens(aligned);
+  const alignedTrimmedCount = messages.length - aligned.length;
   aiLogger.info(
-    `[ContextCompressor] 消息裁剪完成: ${messages.length} → ${kept.length} 条, ` +
-      `${totalTokens} → ${keptTokens} tokens (trimmed=${trimmedCount})`,
+    `[ContextCompressor] 消息裁剪完成: ${messages.length} → ${aligned.length} 条, ` +
+      `${totalTokens} → ${keptTokens} tokens (trimmed=${alignedTrimmedCount})`,
   );
 
   return {
-    messages: kept,
-    trimmedCount,
+    messages: aligned,
+    trimmedCount: alignedTrimmedCount,
     estimatedTokens: keptTokens,
   };
 }
@@ -388,17 +480,17 @@ export function decideCompression(
     const keepRecentCount = Math.max(4, Math.ceil(messages.length * 0.4));
     let compactEndIndex = messages.length - keepRecentCount - 1;
     if (compactEndIndex >= 1) {
-      // info B-P1-3: 向后扩展 compactEndIndex，避免拆散 tool-call/tool-result 配对
-      // info 若 compactEndIndex 后一条是 tool-result（role='tool'），说明 compactEndIndex
-      // info 处是含未闭合 tool-call 的 assistant 消息，把后续 tool 消息一并纳入压缩范围，
-      // info 否则被压缩的 tool-call 在保留区找不到对应结果，模型看到悬空工具调用
-      while (
-        compactEndIndex + 1 < messages.length &&
-        messages[compactEndIndex + 1].role === 'tool'
-      ) {
-        compactEndIndex += 1;
+      // info 合法切点：保留区必须从 user 边界开始，绝不产出 assistant/tool 首条。
+      // info 向后推进切点到下一个 user（期间 tool-result 随所属配对一起纳入压缩范围），
+      // info 找不到 user 边界时放弃本次摘要压缩（交由裁剪兜底）而非破坏消息结构。
+      let boundary = compactEndIndex + 1;
+      while (boundary < messages.length && messages[boundary].role !== 'user') {
+        boundary += 1;
       }
-      compactRange = { startIndex: 0, endIndex: compactEndIndex };
+      if (boundary < messages.length) {
+        compactEndIndex = boundary - 1;
+        compactRange = { startIndex: 0, endIndex: compactEndIndex };
+      }
     }
   }
 

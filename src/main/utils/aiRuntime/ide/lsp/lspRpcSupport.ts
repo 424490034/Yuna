@@ -24,6 +24,9 @@ export const LSP_REQUEST_TIMEOUT_MS = 30_000;
 /** 关闭握手超时（毫秒；server 无响应时不阻塞退出流程） */
 export const LSP_SHUTDOWN_TIMEOUT_MS = 3_000;
 
+/** initialize 握手硬 deadline（毫秒；未回复即视为启动失败并终止进程树） */
+export const LSP_STARTUP_MAX_MS = 15_000;
+
 /** 构造转发到主进程日志器的协议日志器 */
 export function createProtocolLogger(label: string): Logger {
 	const info = (message: string): void => aiLogger.info(`[ide-lsp] ${label} ${message}`);

@@ -1,5 +1,6 @@
 // info MCP OAuth Token 持久化
-// info 使用 electron-store 按 serverUrlHash 存储,token 经 safeStorage 加密
+// info 使用 electron-store 按 serverUrlHash 存储，token/clientInfo 经 safeStorage 加密
+// info 加密不可用时只保留进程内存，绝不回退明文落盘
 
 import { safeStorage } from 'electron';
 import { store } from '../../../nodeServer/store/basicsModel';
@@ -12,6 +13,17 @@ import type { IOAuthStorage, OAuthAuthResourceHint, OAuthStorageData } from './t
 
 // info OAuth 存储前缀
 const OAUTH_STORAGE_PREFIX = 'mcp_oauth_';
+
+// info 加密不可用时的进程内存态（仅本进程可见，不落盘）
+const memoryStores = new Map<string, OAuthStorageData>();
+
+// info 加密不可用错误（供上层决定拒绝持久化）
+export class OAuthStorageUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OAuthStorageUnavailableError';
+  }
+}
 
 // info 完整存储 key
 function storageKey(serverUrlHash: string): string {
@@ -27,36 +39,58 @@ function isSafeStorageAvailable(): boolean {
   }
 }
 
-// info 加密字符串(返回 base64),不可用则返回明文
+// info 加密字符串(返回 base64)，不可用/失败直接抛错，禁止明文回退
 function encryptString(plain: string): string {
   if (!plain) return '';
-  if (!isSafeStorageAvailable()) return plain;
+  if (!isSafeStorageAvailable()) {
+    throw new OAuthStorageUnavailableError('safeStorage 不可用，拒绝持久化 OAuth 明文');
+  }
   try {
     return safeStorage.encryptString(plain).toString('base64');
-  } catch {
-    return plain;
+  } catch (error) {
+    throw new OAuthStorageUnavailableError(
+      `safeStorage 加密失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 
-// info 解密字符串(返回明文),不可用或非加密格式则原样返回
+// info 解密字符串(返回明文)；不可用时仅接受历史明文 JSON，不返回密文乱码
 function decryptString(cipher: string): string {
   if (!cipher) return '';
-  if (!isSafeStorageAvailable()) return cipher;
+  if (!isSafeStorageAvailable()) {
+    throw new OAuthStorageUnavailableError('safeStorage 不可用，无法解密已持久化 OAuth 凭据');
+  }
   try {
     return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
   } catch {
-    // info 解密失败可能是明文旧数据,原样返回
+    // info 解密失败可能是历史明文旧数据，原样返回供上层解析
     return cipher;
   }
 }
 
-// info 序列化存储数据(token 加密)
+// info 序列化存储数据(token/clientInfo/codeVerifier 全部加密)
 function serializeData(data: OAuthStorageData): Record<string, unknown> {
   return {
-    ...data,
+    lastUpdated: data.lastUpdated,
     tokens: data.tokens ? encryptString(JSON.stringify(data.tokens)) : undefined,
     codeVerifier: data.codeVerifier ? encryptString(data.codeVerifier) : undefined,
-  } as Record<string, unknown>;
+    clientInfo: data.clientInfo ? encryptString(JSON.stringify(data.clientInfo)) : undefined,
+    authResourceHint: data.authResourceHint,
+  };
+}
+
+// info 解析 clientInfo（密文解密或历史明文对象）
+function deserializeClientInfo(saved: unknown): OAuthClientInformation | undefined {
+  if (!saved) return undefined;
+  if (typeof saved === 'object') {
+    return saved as OAuthClientInformation;
+  }
+  if (typeof saved !== 'string') return undefined;
+  try {
+    return JSON.parse(decryptString(saved)) as OAuthClientInformation;
+  } catch {
+    return undefined;
+  }
 }
 
 // info 反序列化存储数据(token 解密)
@@ -64,18 +98,23 @@ function deserializeData(saved: Record<string, unknown>): OAuthStorageData {
   const result: OAuthStorageData = {
     lastUpdated: typeof saved.lastUpdated === 'number' ? saved.lastUpdated : 0,
   };
-  if (saved.clientInfo) {
-    result.clientInfo = saved.clientInfo as OAuthClientInformation;
+  const clientInfo = deserializeClientInfo(saved.clientInfo);
+  if (clientInfo) {
+    result.clientInfo = clientInfo;
   }
   if (saved.tokens && typeof saved.tokens === 'string') {
     try {
       result.tokens = JSON.parse(decryptString(saved.tokens)) as OAuthTokens;
     } catch {
-      // info 解析失败忽略
+      // info 解析/解密失败忽略
     }
   }
   if (saved.codeVerifier && typeof saved.codeVerifier === 'string') {
-    result.codeVerifier = decryptString(saved.codeVerifier);
+    try {
+      result.codeVerifier = decryptString(saved.codeVerifier);
+    } catch {
+      // info 无法解密时保持缺失
+    }
   }
   if (saved.authResourceHint && typeof saved.authResourceHint === 'object') {
     const hint = saved.authResourceHint as Record<string, unknown>;
@@ -93,7 +132,7 @@ function deserializeData(saved: Record<string, unknown>): OAuthStorageData {
   return result;
 }
 
-// info electron-store 实现的 OAuth 存储(token safeStorage 加密)
+// info electron-store 实现的 OAuth 存储(token safeStorage 加密，失败关闭)
 export class ElectronOAuthStorage implements IOAuthStorage {
   private serverUrlHash: string;
 
@@ -103,6 +142,14 @@ export class ElectronOAuthStorage implements IOAuthStorage {
 
   private getData(): OAuthStorageData {
     const key = storageKey(this.serverUrlHash);
+    const inMemory = memoryStores.get(key);
+    if (inMemory) {
+      return inMemory;
+    }
+    // info 加密不可用时拒绝读取持久化数据（避免误用无法校验的凭据）
+    if (!isSafeStorageAvailable()) {
+      return { lastUpdated: 0 };
+    }
     const saved = store.get<Record<string, unknown>>(key as StoreStorageKey) as Record<string, unknown> | undefined;
     if (saved && typeof saved === 'object' && typeof saved.lastUpdated === 'number') {
       return deserializeData(saved);
@@ -112,7 +159,20 @@ export class ElectronOAuthStorage implements IOAuthStorage {
 
   private saveData(data: OAuthStorageData): void {
     const key = storageKey(this.serverUrlHash);
-    store.set(key as StoreStorageKey, serializeData(data));
+    // info 加密不可用时只写内存，禁止明文落盘
+    if (!isSafeStorageAvailable()) {
+      memoryStores.set(key, data);
+      return;
+    }
+    let serialized: Record<string, unknown>;
+    try {
+      serialized = serializeData(data);
+    } catch {
+      memoryStores.set(key, data);
+      return;
+    }
+    store.set(key as StoreStorageKey, serialized);
+    memoryStores.delete(key);
   }
 
   async getClientInformation(): Promise<OAuthClientInformation | undefined> {
@@ -166,6 +226,7 @@ export class ElectronOAuthStorage implements IOAuthStorage {
 
   async clear(): Promise<void> {
     const key = storageKey(this.serverUrlHash);
+    memoryStores.delete(key);
     store.delete(key as StoreStorageKey);
   }
 }

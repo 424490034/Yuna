@@ -1,9 +1,9 @@
 // info Browser Relay RPC 测试：扩展安装/升级使用随包引擎版本，不依赖 worker 启动
 
 /** 随包引擎版本读取替身 */
-const mockReadBundledEngineVersion = jest.fn(async () => '18.20.2');
+const mockReadBundledEngineVersion = jest.fn(async () => '19.2.1');
 /** worker 引擎版本读取替身 */
-const mockGetEngineVersion = jest.fn(async () => '18.20.2');
+const mockGetEngineVersion = jest.fn(async () => '19.2.1');
 /** Relay 启动替身 */
 const mockEnsureBrowserRelay = jest.fn(async () => ({ running: true, connected: false }));
 /** 旧扩展安装替身 */
@@ -40,6 +40,7 @@ jest.mock('../../../../aiRuntime/ide/browser/browserRelayCore', () => ({
   openBrowserExtensionsPage: jest.fn(async () => true),
   openBrowserRelayExtensionFolder: jest.fn(async () => true),
   readBrowserRelayStatus: mockReadBrowserRelayStatus,
+  resolveBrowserRelayEngineBuild: jest.fn(() => '2.4.0+test'),
 }));
 
 jest.mock('../../../../aiRuntime/ide/browser/browserRelayUpgradeAssembly', () => ({
@@ -83,7 +84,7 @@ describe('browserRelayRpc 扩展安装', () => {
   it('install 使用随包引擎版本且不启动 worker', async () => {
     const result = await handle(makeProps({ action: 'install' }));
 
-    expect(mockInstallBrowserRelayExtension).toHaveBeenCalledWith('18.20.2');
+    expect(mockInstallBrowserRelayExtension).toHaveBeenCalledWith('19.2.1', '2.4.0+test');
     expect(mockGetEngineVersion).not.toHaveBeenCalled();
     expect(mockRequestDownloadExtensionReload).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
@@ -92,7 +93,7 @@ describe('browserRelayRpc 扩展安装', () => {
   it('installV2 使用随包引擎版本且不启动 worker', async () => {
     const result = await handle(makeProps({ action: 'installV2' }));
 
-    expect(mockInstallV2BrowserRelayExtension).toHaveBeenCalledWith('18.20.2');
+    expect(mockInstallV2BrowserRelayExtension).toHaveBeenCalledWith('19.2.1', '2.4.0+test');
     expect(mockGetEngineVersion).not.toHaveBeenCalled();
     expect(result.ok).toBe(true);
   });
@@ -104,6 +105,6 @@ describe('browserRelayRpc 扩展安装', () => {
     await handle(makeProps({ action: 'install' }));
 
     expect(mockGetEngineVersion).toHaveBeenCalledTimes(1);
-    expect(mockInstallBrowserRelayExtension).toHaveBeenCalledWith('18.18.9');
+    expect(mockInstallBrowserRelayExtension).toHaveBeenCalledWith('18.18.9', '2.4.0+test');
   });
 });
