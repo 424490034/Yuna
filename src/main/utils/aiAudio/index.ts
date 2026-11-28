@@ -6,6 +6,8 @@ import { AIControlModel } from '../nodeServer/store/ai/control';
 import { randomUUID } from 'crypto';
 import { GPTAudioAgent } from './gptAudio';
 import { createError } from '../ai/errors/errors';
+import { synthesizeXaiCloudSpeech } from '../aiRuntime/ide/voice/voiceCloudSpeech';
+import { VoiceCapabilityError } from '../aiRuntime/ide/voice/xaiVoiceConfig';
 
 export interface TTSOptions {
   model?: string; // tts-1 or tts-1-hd
@@ -20,6 +22,11 @@ export interface TTSOptions {
    */
   voice?: 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer';
   speed?: number; // 0.25 to 4.0
+  voiceId?: string; // xAI 音色 ID
+  responseFormat?: 'mp3' | 'wav' | 'pcm'; // 输出格式
+  language?: string; // xAI 合成语言
+  sampleRate?: number; // xAI 采样率
+  bitRate?: number; // xAI 码率
 }
 
 export interface STTOptions {
@@ -52,9 +59,23 @@ export class AIAudioAgent {
     }
 
     return {
+      provider: String(config.piProvider || config.modelProvider || ''),
       baseUrl,
       apiKey: config.apiKey,
     };
+  }
+
+  /**
+   * 读取云端语音配置（提供方/地址/凭据）
+   * @returns 云端语音配置
+   */
+  public getVoiceCloudConfig(): {
+    provider: string;
+    baseUrl: string;
+    apiKey: string;
+  } {
+    const { provider, baseUrl, apiKey } = this.getConfig();
+    return { provider, baseUrl, apiKey };
   }
 
   /**
@@ -84,6 +105,12 @@ export class AIAudioAgent {
       );
     }
 
+    // info xAI 提供方走专用 /tts runner（透传 speed 与 pcm 格式），其余保持 OpenAI 兼容
+    const xaiFilePath = await this.trySynthesizeXai(text, options);
+    if (xaiFilePath) {
+      return xaiFilePath;
+    }
+
     const url = `${baseUrl}/audio/speech`;
 
     const body = {
@@ -91,7 +118,7 @@ export class AIAudioAgent {
       input: text,
       voice: options.voice || 'shimmer',
       speed: options.speed || 1.0,
-      response_format: 'mp3',
+      response_format: options.responseFormat ?? 'mp3',
     };
 
     try {
@@ -141,26 +168,69 @@ export class AIAudioAgent {
         }
       }
 
-      // 保存到用户下载文件夹
-      // 优先使用 app.getPath('downloads')，如果失败（如非Electron环境）则回退到 os.tmpdir()
-      let saveDir: string;
-      try {
-        saveDir = app.getPath('downloads');
-      } catch (_e) {
-        saveDir = os.tmpdir();
-      }
-
-      const fileName = `tts-${randomUUID()}.mp3`;
-      const filePath = path.join(saveDir, fileName);
-
-      await fs.promises.writeFile(filePath, buffer);
-      console.log(`[AIAudioAgent] TTS Saved to: ${filePath}`);
-
-      return filePath;
+      return await this.writeAudioFile(
+        buffer,
+        options.responseFormat ?? 'mp3',
+      );
     } catch (error) {
       console.error('[AIAudioAgent] TextToSpeech Error:', error);
       throw error;
     }
+  }
+
+  /**
+   * xAI 提供方合成：非 xAI 返回 null 交给既有链路
+   * @param text 待合成文本
+   * @param options 合成选项
+   * @returns 音频文件路径或 null
+   */
+  private async trySynthesizeXai(
+    text: string,
+    options: TTSOptions,
+  ): Promise<string | null> {
+    const result = await synthesizeXaiCloudSpeech({
+      config: this.getConfig(),
+      text,
+      ...(options.voiceId !== undefined ? { voiceId: options.voiceId } : {}),
+      ...(options.speed !== undefined ? { speed: options.speed } : {}),
+      ...(options.responseFormat ? { format: options.responseFormat } : {}),
+      ...(options.language ? { language: options.language } : {}),
+      ...(options.sampleRate !== undefined
+        ? { sampleRate: options.sampleRate }
+        : {}),
+      ...(options.bitRate !== undefined ? { bitRate: options.bitRate } : {}),
+    }).catch((error: unknown) => {
+      if (error instanceof VoiceCapabilityError) {
+        throw createError('AUTH_ERROR', error.message, { statusCode: 401 });
+      }
+      throw error;
+    });
+    if (!result) {
+      return null;
+    }
+    return this.writeAudioFile(Buffer.from(result.audio), result.format);
+  }
+
+  /**
+   * 保存合成音频到下载目录
+   * @param buffer 音频字节
+   * @param extension 文件扩展名
+   * @returns 文件路径
+   */
+  private async writeAudioFile(
+    buffer: Buffer,
+    extension: string,
+  ): Promise<string> {
+    let saveDir: string;
+    try {
+      saveDir = app.getPath('downloads');
+    } catch (_e) {
+      saveDir = os.tmpdir();
+    }
+    const filePath = path.join(saveDir, `tts-${randomUUID()}.${extension}`);
+    await fs.promises.writeFile(filePath, buffer);
+    console.log(`[AIAudioAgent] TTS Saved to: ${filePath}`);
+    return filePath;
   }
 
   /**
