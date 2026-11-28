@@ -3,17 +3,24 @@
  *
  * 与 React 解耦：入参为 RPC 调用器，便于单测与 hook 复用；hook 只持有状态与编排顺序。
  */
+import type { AxiosRequestConfig } from 'axios';
+import type {
+  IdeChatRpcBody,
+  PetChatMemoryBody,
+  PetChatMemoryResponse,
+  PetChatRpcResponse,
+} from '../../../../../apis/ai/petDesktop';
 import { buildSystemPrompt } from './petChatModel';
 
-/** 记忆 RPC 调用器（useRequest 的 fetch 形状，仅取 data 字段） */
-export type PetChatMemoryFetcher = (config: {
-  data: Record<string, unknown>;
-}) => Promise<{ data?: { ok?: boolean; threadId?: string; error?: string } } | undefined>;
+/** 记忆 RPC 调用器（与 useRequest 返回的 fetcher 同签名，仅消费 data） */
+export type PetChatMemoryFetcher = (
+  config?: AxiosRequestConfig<PetChatMemoryBody>,
+) => Promise<{ data?: PetChatMemoryResponse } | undefined>;
 
-/** 对话 RPC 调用器（同上） */
-export type PetChatFetcher = (config: {
-  data: Record<string, unknown>;
-}) => Promise<{ data?: Record<string, unknown> } | undefined>;
+/** 对话 RPC 调用器（与 useRequest 返回的 fetcher 同签名） */
+export type PetChatFetcher = (
+  config?: AxiosRequestConfig<IdeChatRpcBody>,
+) => Promise<{ data?: PetChatRpcResponse } | undefined>;
 
 /** 轮询会话历史的间隔与上限（等待流式轮次落库） */
 export const PET_CHAT_POLL_MS = 400;
@@ -34,7 +41,7 @@ export const readAssistantCount = async (
     data: { action: 'threads:messages', args: [threadId], yunaWinId: '' },
   });
   /** 历史消息 */
-  const messages = (response?.data?.messages ?? []) as Array<{ role: string }>;
+  const messages = response?.data?.messages ?? [];
   return messages.filter((item) => item.role === 'assistant').length;
 };
 
@@ -52,10 +59,7 @@ export const waitAssistantReply = async (
       data: { action: 'threads:messages', args: [threadId], yunaWinId: '' },
     });
     /** 历史消息 */
-    const messages = (response?.data?.messages ?? []) as Array<{
-      role: string;
-      content?: string;
-    }>;
+    const messages = response?.data?.messages ?? [];
     /** 助手消息列表 */
     const assistants = messages.filter((item) => item.role === 'assistant');
     if (assistants.length > baseline) {

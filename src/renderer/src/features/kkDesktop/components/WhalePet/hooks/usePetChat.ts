@@ -27,6 +27,7 @@ import {
 export {
   buildSystemPrompt,
   parseActionTag,
+  parseMemeManifest,
   pickMeme,
   resolvePetPersona,
   trimMemoryRounds,

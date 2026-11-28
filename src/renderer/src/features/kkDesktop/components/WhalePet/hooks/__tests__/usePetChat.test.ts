@@ -18,6 +18,7 @@ import {
   type PetChatMessage,
   type PetChatReply,
 } from '../usePetChat';
+import { parseMemeManifest } from '../petChatModel';
 
 /** 构造消息 */
 const message = (ts: number, role: 'user' | 'assistant', text: string): PetChatMessage => ({
@@ -120,6 +121,25 @@ describe('pickMeme', () => {
 
   it('上限收缩可选集合（命中项在窗口外则回落窗口首图）', () => {
     expect(pickMeme(memDir, '疑惑', 1)).toBe('开心');
+  });
+});
+
+describe('parseMemeManifest', () => {
+  it('映射形态解析名称→描述，说明键与空名剔除', () => {
+    expect(parseMemeManifest({ _说明: '目录说明', 开心: '开心 大笑', '  ': '空名' })).toEqual({
+      entries: [{ name: '开心', description: '开心 大笑' }],
+    });
+  });
+
+  it('数组形态解析 name/description，缺名条目剔除', () => {
+    expect(
+      parseMemeManifest([{ name: '疑惑', description: '问号' }, { description: '无名' }, null]),
+    ).toEqual({ entries: [{ name: '疑惑', description: '问号' }] });
+  });
+
+  it('非对象回落空清单（目录为空即无图）', () => {
+    expect(parseMemeManifest(undefined)).toEqual({ entries: [] });
+    expect(parseMemeManifest('bad')).toEqual({ entries: [] });
   });
 });
 
