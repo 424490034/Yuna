@@ -2,9 +2,12 @@
 import * as path from 'node:path';
 
 import { AgentRegistryCore } from '../registry/agentRegistryCore';
+import { isTaskCrossInstanceEnabled } from './crossInstanceCore';
 import { IrcBus } from './ircBusCore';
 import { bindAgentMesh, type AgentMeshBinding } from './meshBindCore';
+import type { MeshPeer } from './meshProtocolCore';
 import { buildMeshState, resolveMeshMainAgentId } from './meshStateCore';
+import type { SidecarSnapshot } from './sidecarCore';
 
 // info 当前装配结果
 let binding: AgentMeshBinding | undefined;
@@ -12,22 +15,32 @@ let binding: AgentMeshBinding | undefined;
 // info 已装配的项目目录（避免重复接入同一 room）
 let activeProject: string | undefined;
 
-// info 是否启用跨实例 mesh（需 IRC 开启且显式开启 irc.mesh；缺省关闭）
+// info 是否启用跨实例 mesh（task.crossInstance 缺省开启；IRC 总线关闭或显式关闭时退出）
 export function isAgentMeshEnabled(settings: Record<string, unknown> | undefined): boolean {
-  if (settings?.['irc.enabled'] === false) {
-    return false;
-  }
-  const raw = settings?.irc;
-  if (raw === false) {
-    return false;
-  }
-  if (raw !== null && typeof raw === 'object' && (raw as { enabled?: unknown }).enabled === false) {
-    return false;
-  }
-  if (settings?.['irc.mesh'] === true) {
-    return true;
-  }
-  return raw !== null && typeof raw === 'object' && (raw as { mesh?: unknown }).mesh === true;
+  return isTaskCrossInstanceEnabled(settings);
+}
+
+// info 本实例 pid（跨实例归属标注；与进程一致）
+export function getAgentMeshPid(): number {
+  return process.pid;
+}
+
+// info 当前项目内的其他实例（未接入时为空）
+export function listAgentMeshPeers(): MeshPeer[] {
+  return binding?.mesh.peers() ?? [];
+}
+
+// info 按 pid 取其他实例（未接入/自身/未知返回 undefined）
+export function getAgentMeshPeer(pid: number): MeshPeer | undefined {
+  return binding?.mesh.peer(pid);
+}
+
+// info 读取远端实例已发布子代理产物（未接入或缺失返回 undefined）
+export function readAgentMeshPeerOutput(
+  pid: number,
+  agentId: string,
+): Promise<SidecarSnapshot | undefined> {
+  return binding?.mesh.readPeerOutput(pid, agentId) ?? Promise.resolve(undefined);
 }
 
 // info 宿主接入参数

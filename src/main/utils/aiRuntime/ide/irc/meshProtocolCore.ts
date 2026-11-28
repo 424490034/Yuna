@@ -15,6 +15,10 @@ export const AGENT_MESH_ROOM_KEY = 'room';
 // info room 单位展示标签
 export const AGENT_MESH_LABEL = 'agent mesh';
 
+// info 主代理线协议哨兵值：实例主代理 id 因线程而异，跨实例投递与来源统一用该值，
+// info 由收件实例替换/还原为自身主代理 id，归属仍以 pid 为准
+export const AGENT_MESH_MAIN_TARGET = 'main';
+
 // info 子代理在当前实例发布的状态与转录位置
 export interface MeshSubagent {
   // info 子代理 id

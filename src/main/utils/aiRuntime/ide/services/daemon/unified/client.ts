@@ -681,9 +681,19 @@ class UnifiedDaemonClient implements DaemonClient {
 	#spawnDaemon(): void {
 		const exe = this.#options.exe;
 		if (!exe || exe.length === 0) return;
-		ensureDaemonDir(this.#options.dir);
+		try {
+			ensureDaemonDir(this.#options.dir);
+		} catch (error) {
+			// 运行时目录不可用时只记录诊断，连接循环仍按预算重试，不阻断宿主启动。
+			this.#options.log?.(
+				`daemon runtime dir is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return;
+		}
 		const [command, ...rest] = exe;
 		const child = spawn(command, [...rest, DAEMON_WORKER_ARG], {
+			// 常驻进程以运行时目录为工作目录，避免在 Windows 上占用项目目录。
+			cwd: this.#options.dir,
 			detached: true,
 			windowsHide: true,
 			stdio: 'ignore',
@@ -694,6 +704,10 @@ class UnifiedDaemonClient implements DaemonClient {
 				YUNA_DAEMON_DIR: this.#options.dir,
 				YUNA_DAEMON_BUILD: this.#options.build,
 			},
+		});
+		// 拉起失败只记录诊断，连接循环继续重试，最终由调用方得到统一错误。
+		child.once('error', (error) => {
+			this.#options.log?.(`failed to spawn daemon: ${error.message}`);
 		});
 		child.unref();
 	}

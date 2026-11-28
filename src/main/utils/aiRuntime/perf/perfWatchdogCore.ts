@@ -14,6 +14,8 @@ import {
   isOverviewExcluded,
   type PerfSampleDimensions,
 } from './perfDimensions';
+import { PerfSamplingGovernor } from './perfSamplingGovernor';
+import type { PerfSamplingConfig, PerfSamplingStats } from './perfSamplingGovernorTypes';
 
 /** 指标清单 */
 export const PERF_METRIC_NAMES = ['startup', 'rpc', 'index', 'lsp', 'heap', 'handles'] as const;
@@ -187,6 +189,8 @@ export interface PerfWatchdogSnapshot {
   dimensions: Record<string, PerfDimensionSnapshot>;
   /** 最近告警（有界，按时间先后） */
   recentAlerts: PerfAlert[];
+  /** 运行时采样节流与丢弃统计 */
+  sampling: PerfSamplingStats;
 }
 
 /** 运行时资源采样结果 */
@@ -233,6 +237,8 @@ export interface PerfWatchdogOptions {
   cooldownMs?: number;
   /** 运行时采样间隔 */
   sampleIntervalMs?: number;
+  /** 采样降频、过期丢弃与失败阈值配置 */
+  sampling?: PerfSamplingConfig;
   /** 时间源注入 */
   now?: () => number;
   /** 定时器注入 */
@@ -350,6 +356,8 @@ export class PerfWatchdog {
   private readonly cooldownMs: number;
   /** 运行时采样间隔 */
   private readonly sampleIntervalMs: number;
+  /** 运行时采样节流器 */
+  private readonly samplingGovernor: PerfSamplingGovernor;
   /** 时间源 */
   private readonly now: () => number;
   /** 定时器宿主 */
@@ -383,6 +391,10 @@ export class PerfWatchdog {
     this.windowCapacity = options.windowCapacity ?? undefined;
     this.cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_PERF_COOLDOWN_MS);
     this.sampleIntervalMs = Math.max(1, options.sampleIntervalMs ?? DEFAULT_PERF_SAMPLE_INTERVAL_MS);
+    this.samplingGovernor = new PerfSamplingGovernor({
+      sampleIntervalMs: this.sampleIntervalMs,
+      ...options.sampling,
+    });
     this.now = options.now ?? Date.now;
     this.timers = options.timers ?? DEFAULT_TIMER_HOST;
     this.runtimeSampler = options.sampleRuntime ?? readProcessRuntimeSample;
@@ -479,9 +491,13 @@ export class PerfWatchdog {
   /** 记录一次运行时资源采样（heap + handles） */
   sampleRuntimeStats(): PerfRuntimeSample {
     const sample = this.runtimeSampler();
-    this.record('heap', sample.heapUsedBytes);
-    this.record('handles', sample.handleCount);
+    this.recordRuntimeSample(sample);
     return sample;
+  }
+
+  /** 读取运行时采样节流统计（降频/丢弃/失败可观测） */
+  getSamplingStats(): PerfSamplingStats {
+    return this.samplingGovernor.snapshot();
   }
 
   /** 启动看门狗：立即采样一次并安装 unref 周期定时器 */
@@ -489,8 +505,8 @@ export class PerfWatchdog {
     if (this.timerHandle) {
       return false;
     }
-    this.safeSampleRuntime();
-    const handle = this.timers.setInterval(() => this.safeSampleRuntime(), this.sampleIntervalMs);
+    this.runSamplingTick();
+    const handle = this.timers.setInterval(() => this.runSamplingTick(), this.sampleIntervalMs);
     handle.unref?.();
     this.timerHandle = handle;
     return true;
@@ -568,6 +584,7 @@ export class PerfWatchdog {
       metrics: metrics as Record<PerfMetricName, PerfMetricSnapshot>,
       dimensions,
       recentAlerts: this.recentAlerts.map((alert) => ({ ...alert })),
+      sampling: this.samplingGovernor.snapshot(),
     };
   }
 
@@ -580,6 +597,7 @@ export class PerfWatchdog {
     this.lastAlertAt.clear();
     this.suppressedCounts.clear();
     this.recentAlerts.length = 0;
+    this.samplingGovernor.reset();
   }
 
   /** 依据快照与阈值计算当前是否超限 */
@@ -671,12 +689,25 @@ export class PerfWatchdog {
     return entry;
   }
 
-  /** 采样失败时不打断主线程 */
-  private safeSampleRuntime(): void {
+  /** 写入运行时资源样本（heap + handles） */
+  private recordRuntimeSample(sample: PerfRuntimeSample): void {
+    this.record('heap', sample.heapUsedBytes);
+    this.record('handles', sample.handleCount);
+  }
+
+  /** 执行一次受节流的采样 tick：跳过/丢弃不写窗口，异常只计数不上抛 */
+  private runSamplingTick(): void {
+    const now = this.now();
+    const decision = this.samplingGovernor.beginTick(now);
+    if (decision.kind !== 'sample') {
+      return;
+    }
     try {
-      this.sampleRuntimeStats();
-    } catch {
-      /* 采样异常不影响看门狗与主流程 */
+      this.recordRuntimeSample(this.runtimeSampler());
+      this.samplingGovernor.recordSuccess(now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.samplingGovernor.recordFailure(now, message);
     }
   }
 

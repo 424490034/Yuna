@@ -73,4 +73,19 @@ describe('新 provider 接入面', () => {
       });
     }
   });
+
+  it('静态目录不依赖凭据：未配置环境变量时新 provider 仍返回模型清单', () => {
+    const previousRefuseless = process.env.REFUSELESS_API_KEY;
+    const previousArkane = process.env.ARKANECLOUD_API_KEY;
+    delete process.env.REFUSELESS_API_KEY;
+    delete process.env.ARKANECLOUD_API_KEY;
+    try {
+      expect(getProviderBackendConfig('refuseless')?.models?.length).toBeGreaterThan(0);
+      expect(getProviderDefaultModel('arkanecloud')).toBe('deepseek-ai/DeepSeek-V4-Flash');
+      expect(getProviderBackendConfig('arkanecloud')).toBeDefined();
+    } finally {
+      if (previousRefuseless !== undefined) process.env.REFUSELESS_API_KEY = previousRefuseless;
+      if (previousArkane !== undefined) process.env.ARKANECLOUD_API_KEY = previousArkane;
+    }
+  });
 });

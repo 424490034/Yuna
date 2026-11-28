@@ -327,8 +327,8 @@ import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistory
 import { stripReasoningIntegrityFromPayloadJson } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 轮次思考落库提取：从结构化载荷 reasoning 还原本轮思考纯文本
 import { extractTurnThinking } from '../../../aiRuntime/ide/chat/thinkingPersistCore';
-// info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
-import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
+// info agent:// 写投递信号seam（IRC 总线 + 发送提供方 + 跨实例提供方）。
+import { setCrossInstanceProvider, setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
 // info memory:// 多后端寻址装配。
 import { setMemoryUrlProvider, setMemorySessionRegistry } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
 import { setSchemeHostMemoryBackendReader } from '../../../aiRuntime/ide/chat/ideUrlPromptDocs';
@@ -342,7 +342,18 @@ import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaiters
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
 // info 跨实例 mesh 宿主（按设置与项目目录接入；失败保持单实例总线）
-import { ensureAgentMeshWired } from '../../../aiRuntime/ide/irc/meshHost';
+import {
+  ensureAgentMeshWired,
+  getAgentMeshPeer,
+  getAgentMeshPid,
+  listAgentMeshPeers,
+  readAgentMeshPeerOutput,
+} from '../../../aiRuntime/ide/irc/meshHost';
+// info 跨实例任务消息开关与实例视图
+import {
+  isTaskCrossInstanceEnabled,
+  toCrossInstancePeerView,
+} from '../../../aiRuntime/ide/irc/crossInstanceCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
@@ -379,6 +390,8 @@ import {
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
 import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
+import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
 import {
   decodeSessionMessageCursor,
@@ -924,6 +937,12 @@ interface IdeChatThread {
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
   originKind?: 'edgeBrowser';
+  /** fork 来源会话 id（父指针；普通会话缺省） */
+  parentSessionId?: string;
+  /** fork 分支锚点 entry id（来源会话中保留的最后一条 entry） */
+  forkedFromEntryId?: string;
+  /** fork 时间（毫秒；普通会话缺省） */
+  forkedAt?: number;
 }
 
 /** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
@@ -2606,7 +2625,8 @@ async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise
 }
 
 /**
- * 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用同一会话存储格式。
+ * 从指定消息分叉为新会话：新会话 id 不复用来源会话，保留 root → 锚点 entry 链
+ * （父指针与锚点原样保留），并在 header/线程记录来源元数据；写失败回退且不破坏来源会话。
  *
  * @param threadId 源线程 id
  * @param targetMessageId 分叉点消息 entry id
@@ -2633,30 +2653,61 @@ async function forkThreadFromMessage(
     workspaceKey: ctx.meta.workspaceKey,
     threadId,
   });
-  const entries = await readSessionEntries(file);
-  const view = deriveCurrentView(entries);
-  const index = view.messages.findIndex((message) => message.id === targetMessageId);
-  if (index < 0) {
-    return { ok: false, error: 'message-not-found' };
+  // info 先把快照中尚未落盘的消息补齐到来源会话（只追加不截断），保证锚点可在 entry 链中定位
+  try {
+    await syncSnapshotToJsonl({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      messages: (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[],
+    });
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-chat] fork 前来源会话同步失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  const copied = view.messages.slice(0, index + 1) as unknown as IdeChatMessage[];
-  const now = Date.now();
-  const newId = `thread-${now}-${randomUUID().slice(0, 6)}`;
+  const entries = await readSessionEntries(file);
+  const planResult = planForkSession({
+    source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
+    entries,
+    targetEntryId: targetMessageId,
+    mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
+    now: () => Date.now(),
+  });
+  if (!planResult.ok) {
+    return { ok: false, error: planResult.error };
+  }
+  const plan = planResult.plan;
+  const newFile = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId: plan.sessionId,
+  });
+  // info 写失败由核心清理半成品并返回明确错误；此处尚未改动快照，来源会话保持不变
+  const written = await createForkSession({ filePath: newFile, plan });
+  if (!written.ok) {
+    return { ok: false, error: written.error };
+  }
+  const view = deriveCurrentView(plan.entries);
+  const copied = view.messages as unknown as IdeChatMessage[];
   const newThread: IdeChatThread = {
-    id: newId,
-    title: source.title,
-    createdAt: now,
-    updatedAt: now,
+    id: plan.sessionId,
+    title: plan.title,
+    createdAt: plan.createdAt,
+    updatedAt: plan.createdAt,
     previewCount: copied.length,
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
     ...(source.originKind ? { originKind: source.originKind } : {}),
+    parentSessionId: threadId,
+    forkedFromEntryId: plan.anchorEntryId,
+    forkedAt: plan.origin.forkedAt,
   };
   snapshot.threads.unshift(newThread);
-  snapshot.messages[newId] = copied;
-  // info 写入快照即触发统一 JSONL 镜像（沿用既有会话存储格式，幂等追加）
+  snapshot.messages[plan.sessionId] = copied;
+  // info 登记快照即触发统一 JSONL 镜像；新会话 entry 已落盘，镜像按 id 去重为幂等空操作
   writeSnapshot(snapshot);
-  return { ok: true, id: newId, title: newThread.title };
+  return { ok: true, id: plan.sessionId, title: newThread.title };
 }
 
 /**
@@ -3187,7 +3238,18 @@ function ensureIrcWired(): void {
       resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
   });
-  // info 跨实例 mesh：显式开启 irc.mesh 时接入统一守护进程 room（缺省不改变单实例行为）
+  // info 跨实例任务消息：accessor 读实时 mesh 名单；关闭时 handler 回退本实例解析
+  setCrossInstanceProvider({
+    isEnabled: () => isTaskCrossInstanceEnabled(readIdeSettingsRootSnapshot()),
+    localPid: () => getAgentMeshPid(),
+    listPeers: () => listAgentMeshPeers().map((peer) => toCrossInstancePeerView(peer)),
+    getPeer: (pid) => {
+      const peer = getAgentMeshPeer(pid);
+      return peer ? toCrossInstancePeerView(peer) : undefined;
+    },
+    readPeerOutput: (pid, agentId) => readAgentMeshPeerOutput(pid, agentId),
+  });
+  // info 跨实例 mesh：task.crossInstance 缺省开启时接入统一守护进程 room（失败回退单实例总线）
   ensureAgentMeshWired({
     projectDir: readIdeWorkspaceRoot(),
     settings: readIdeSettingsRootSnapshot(),

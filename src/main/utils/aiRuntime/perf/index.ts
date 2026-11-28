@@ -8,3 +8,5 @@ export * from './perfPercentileWindow';
 export * from './perfWatchdogCore';
 export * from './perfWatchdogRuntime';
 export * from './perfSampling';
+export * from './perfSamplingGovernor';
+export * from './perfSamplingGovernorTypes';

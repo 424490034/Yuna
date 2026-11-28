@@ -1711,6 +1711,7 @@ import {
   flattenStructuredAssistantText,
   parseAgentAssistantPayload,
   type AgentToolResultContent,
+  type AgentToolMediaRef,
   type AgentToolResultContentBlock,
 } from './structuredAssistantCore';
 import {
@@ -20336,6 +20337,7 @@ setReadOnlyHintResolver((toolName) => (READ_ONLY_IDE_TOOLS.has(toolName) ? true 
 function extractToolResultPayload(raw: unknown): {
   resultText: string;
   resultStructured?: AgentToolResultContent;
+  media?: AgentToolMediaRef;
 } {
   if (typeof raw === 'string') {
     return { resultText: raw };
@@ -20343,6 +20345,17 @@ function extractToolResultPayload(raw: unknown): {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const rec = raw as Record<string, unknown>;
     // info AI SDK content 形状：{type:'content', value:[{type:'text',text}|{type:'media',mediaType,data}|{type:'file-data',mediaType,data}]}
+    const mediaPath = typeof rec.mediaPath === 'string' && rec.mediaPath.trim() ? rec.mediaPath : undefined;
+    const displayTargets = Array.isArray(rec.displayTargets)
+      ? rec.displayTargets.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : undefined;
+    const media: AgentToolMediaRef | undefined =
+      mediaPath !== undefined || (displayTargets !== undefined && displayTargets.length > 0)
+        ? {
+            ...(mediaPath !== undefined ? { mediaPath } : {}),
+            ...(displayTargets !== undefined && displayTargets.length > 0 ? { displayTargets } : {}),
+          }
+        : undefined;
     if (rec.type === 'content' && Array.isArray(rec.value)) {
       const blocks: AgentToolResultContentBlock[] = rec.value.map((item) => {
         const b = (item ?? {}) as Record<string, unknown>;
@@ -20365,11 +20378,11 @@ function extractToolResultPayload(raw: unknown): {
       const flatText = blocks
         .map((b) => (b.type === 'text' ? b.text : '[图片]'))
         .join('\n');
-      return { resultText: flatText, resultStructured: blocks };
+      return { resultText: flatText, resultStructured: blocks, ...(media ? { media } : {}) };
     }
     // info AI SDK text 形状：{type:'text', value:string}
     if (rec.type === 'text' && typeof rec.value === 'string') {
-      return { resultText: rec.value };
+      return { resultText: rec.value, ...(media ? { media } : {}) };
     }
   }
   return { resultText: JSON.stringify(raw) ?? '' };
@@ -24917,6 +24930,7 @@ export async function runIdeChatTurn(
             true,
             // info 持久化发生时清空结构化结果（structuredContent 清空，防预算旁路）
             persisted.persisted ? undefined : extracted.resultStructured,
+            extracted.media,
           );
           if (evt.toolCallId) {
             latencyToolStages.get(evt.toolCallId)?.end({
@@ -24942,6 +24956,8 @@ export async function runIdeChatTurn(
             result: persisted.resultText + hintText,
             success: true,
             ...(evt.toolCallId ? { toolCallId: evt.toolCallId } : {}),
+            ...(extracted.media?.mediaPath ? { mediaPath: extracted.media.mediaPath } : {}),
+            ...(extracted.media?.displayTargets ? { displayTargets: extracted.media.displayTargets } : {}),
             ...(mainToolCommandDispatches.length > 0 ? { toolCommands: mainToolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
@@ -25249,6 +25265,7 @@ export async function runIdeChatTurn(
             persisted.resultText,
             true,
             persisted.persisted ? undefined : extracted.resultStructured,
+            extracted.media,
           );
           // info 工具命令执行记录（按 toolCallId 暂存，随结果事件一并下发）
           const toolCommandDispatches = takeToolCommandDispatches(tc.toolCallId);
@@ -25259,6 +25276,8 @@ export async function runIdeChatTurn(
             result: persisted.resultText,
             success: true,
             toolCallId: tc.toolCallId,
+            ...(extracted.media?.mediaPath ? { mediaPath: extracted.media.mediaPath } : {}),
+            ...(extracted.media?.displayTargets ? { displayTargets: extracted.media.displayTargets } : {}),
             ...(toolCommandDispatches.length > 0 ? { toolCommands: toolCommandDispatches } : {}),
             ...(hasNonce ? { streamNonce } : {}),
           });
@@ -25407,6 +25426,7 @@ export async function runIdeChatTurn(
             persisted.resultText + hintText,
             true,
             persisted.persisted ? undefined : extracted.resultStructured,
+            extracted.media,
           );
           if (extracted.resultText.startsWith('error:') || hintText) {
             consecutiveToolFailures += 1;
@@ -25992,6 +26012,7 @@ export async function runIdeChatTurn(
               extracted.resultText,
               true,
               extracted.resultStructured,
+              extracted.media,
             );
           } else {
             turnBuilder.fillResult(
@@ -26211,6 +26232,7 @@ export async function runIdeChatTurn(
               extracted.resultText,
               true,
               extracted.resultStructured,
+              extracted.media,
             );
           } else {
             turnBuilder.fillResult(evt.toolCallId ?? '', String(evt.error), false);

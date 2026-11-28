@@ -203,6 +203,10 @@ type ChatStreamPayloadCore =
 			movedCwd?: boolean;
 			/** bash 命令结束时处于 set -e 状态（下一条命令默认关闭） */
 			errexit?: boolean;
+			/** 媒体源文件绝对路径（工具结果显式提供时透传展示） */
+			mediaPath?: string;
+			/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
+			displayTargets?: string[];
 			teamRoleScope?: TeamRoleScope;
 	  } & ChatStreamNest)
 	| ({
