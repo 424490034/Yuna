@@ -11,11 +11,14 @@ import {
   type OvnfsCheckoutInfo,
   type OvnfsClient,
 } from './checkouts';
+import { negotiateNewCheckoutSession } from './ovnfsSessionOwnership';
 
 /** daemon 传输契约，对应统一 daemon 的 socket 调用 */
 export interface OvnfsDaemonTransport {
   /** 调用一个操作 */
   call<T>(op: string, args: Record<string, unknown>): Promise<T>;
+  /** 读取对端可选特性；缺省视为不支持会话归属 */
+  features?(): Promise<ReadonlySet<string>>;
 }
 
 /**
@@ -26,12 +29,21 @@ export interface OvnfsDaemonTransport {
  */
 export function createDaemonOvnfsClient(transport: OvnfsDaemonTransport): OvnfsClient {
   return {
-    newCheckout: (input) =>
-      transport.call<NewReply>('new', {
-        dir: input.dir,
-        name: input.name,
-        ...(input.rev === undefined ? {} : { rev: input.rev }),
-      }),
+    async newCheckout(input) {
+      // 对端声明的可选特性；未提供时按不支持处理
+      const features = transport.features ? await transport.features() : undefined;
+      // 协商后的新建参数
+      const negotiated = negotiateNewCheckoutSession({
+        args: {
+          dir: input.dir,
+          name: input.name,
+          ...(input.rev === undefined ? {} : { rev: input.rev }),
+        },
+        ...(input.session === undefined ? {} : { session: input.session }),
+        ...(features === undefined ? {} : { features }),
+      });
+      return transport.call<NewReply>('new', negotiated.args);
+    },
     async removeCheckout(input) {
       await transport.call<unknown>('rm', {
         checkout: input.checkout,
