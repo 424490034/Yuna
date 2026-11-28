@@ -45,6 +45,9 @@ import { AgentChatUsageBar } from './AgentChatUsageBar';
 // info 编码 CLI ACP 会话徽标（T23：五态 + dormant 唤醒 + 模型/模式选择器）
 import { AgentChatAcpBadge } from './AgentChatAcpBadge';
 import { ChatComposer, type ComposerAnchorSlot } from './ChatComposer';
+// info 侧边对话入口：正文选区浮层与消息工具栏按钮（宿主未注入回调时不启用）
+import { SideMessageSelectionPopover } from '../side-conversation/SideMessageSelectionPopover';
+import { useSideSelectionPopover } from '../side-conversation/useSideSelectionPopover';
 // info 语音讨论模态与 Brief 卡（ChatComposer 波形入口 + 消息流尾部 Brief 注入闭环）
 import { VoiceDiscussionModal } from '../../voice-discussion/components/VoiceDiscussionModal';
 import { BriefCard } from '../../voice-discussion/components/BriefCard';
@@ -128,7 +131,7 @@ import { type AgentPendingPatch, type TurnTokenUsage } from '../../types/ipcType
 import { shouldShowBottomTodoPanel } from '../../utils/bottomTodoVisibility';
 import { debugLog } from '../../utils/debugLog';
 import { isDevEnv } from './devEnv';
-import { IconArrowDown, IconChevron, IconDoc, IconRefresh } from '../common/icons';
+import { IconArrowDown, IconChevron, IconDoc, IconRefresh, IconSplitHorizontal } from '../common/icons';
 import { AssistantSpeakButton } from './AssistantSpeakButton';
 import { ReviewChangesButton } from './ReviewChangesButton';
 import { useSpeechPlayback } from '../../hooks/useSpeechPlayback';
@@ -223,6 +226,10 @@ export type AgentChatPanelProps = {
 	onStartInlineResend: (userMessageIndex: number, content: string, parts?: UserMessagePart[], messageId?: string) => void;
 	/** 重试失败轮：定位失败 assistant 消息前最近的用户消息并原样重发 */
 	onRetryFailedAssistant?: (assistantMessageIndex: number, assistantMessageId?: string) => void;
+	/** 侧边对话入口：消息工具栏按钮 + 正文选区浮层「在侧边对话中提问」（未注入时不启用侧边入口） */
+	onAskInSideConversation?: (message: ChatMessage, messageId: string | null) => void;
+	/** 侧边对话入口：正文选区浮层「发送到主对话」把选中文本作为引用块填入主输入框（未注入时浮层不挂载） */
+	onAddSelectionToComposer?: (selectedText: string, messageId: string | null) => void;
 	/** 重试本轮：以用户消息为起点原样重发（轮次动作菜单复用） */
 	onRetryTurn?: (
 		userMessageIndex: number,
@@ -471,6 +478,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	sharedComposerProps,
 	onStartInlineResend,
 	onRetryFailedAssistant,
+	onAskInSideConversation,
+	onAddSelectionToComposer,
 	onRetryTurn,
 	onContinueTurn,
 	onReloadThreadMessages,
@@ -2284,6 +2293,13 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				!foldedSubAgentMessage &&
 				!isChatAssistantErrorLine(m.content, t) &&
 				!(isLast && awaitingReply);
+			// info 侧边对话工具栏入口：宿主注入回调且有正文的助手消息展示（朗读按钮左侧）
+			const sideAskAvailable =
+				onAskInSideConversation != null &&
+				m.role === 'assistant' &&
+				Boolean(m.content.trim()) &&
+				!isFailedPartial &&
+				!foldedSubAgentMessage;
 
 			return (
 				<div
@@ -2375,8 +2391,19 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 										speechPlayback.stateFor(speakKey) === 'pending'
 									}
 									extraActions={
-										canSpeak || i === reviewBarAnchorIndex ? (
+										canSpeak || i === reviewBarAnchorIndex || sideAskAvailable ? (
 											<>
+												{sideAskAvailable ? (
+													<button
+														type="button"
+														className="ref-turn-actions__btn"
+														title={t('sideConversation.askInSide')}
+														aria-label={t('sideConversation.askInSide')}
+														onClick={() => onAskInSideConversation?.(m, m.id ?? null)}
+													>
+														<IconSplitHorizontal />
+													</button>
+												) : null}
 												{canSpeak ? (
 													<AssistantSpeakButton
 														inline
@@ -3219,6 +3246,56 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		setChatPanelFileDragOver(false);
 	};
 
+	// info 侧边对话选区浮层：宿主注入任一回调才启用；浮层经 portal 挂当前窗口根容器
+	const sideSelectionEnabled = onAskInSideConversation != null || onAddSelectionToComposer != null;
+	const sideSelection = useSideSelectionPopover(messagesViewportRef);
+	/** 浮层两项文案（i18n 由宿主 t 注入） */
+	const sideSelectionLabels = useMemo(
+		() => ({
+			sendToMain: t('sideConversation.sendToMain'),
+			askInSide: t('sideConversation.askInSide'),
+		}),
+		[t]
+	);
+	/** 浮层「发送到主对话」：收敛浮层后把选中文本交给宿主填入主输入框 */
+	const handleSelectionAddToComposer = useCallback(
+		(selectedText: string, messageId: string | null): void => {
+			sideSelection.close();
+			onAddSelectionToComposer?.(selectedText, messageId);
+		},
+		[sideSelection, onAddSelectionToComposer]
+	);
+	/** 浮层「在侧边对话中提问」：按消息 id 定位落库消息交给宿主，缺失时退化为纯文本快照 */
+	const handleSelectionAskInSide = useCallback(
+		(selectedText: string, messageId: string | null): void => {
+			sideSelection.close();
+			if (!onAskInSideConversation) {
+				return;
+			}
+			const anchored = messageId
+				? persistedMessages.find((m) => m.id === messageId)
+				: undefined;
+			onAskInSideConversation(
+				anchored ?? { role: 'assistant', content: selectedText },
+				messageId
+			);
+		},
+		[sideSelection, persistedMessages, onAskInSideConversation]
+	);
+	/** 选区浮层节点（fixed 定位 portal，无选区/未启用时不渲染） */
+	const sideSelectionPopoverEl =
+		sideSelectionEnabled && sideSelection.popover ? (
+			<SideMessageSelectionPopover
+				anchorRect={sideSelection.popover.anchorRect}
+				selectedText={sideSelection.popover.selectedText}
+				anchorMessageId={sideSelection.popover.anchorMessageId}
+				labels={sideSelectionLabels}
+				onAddToComposer={handleSelectionAddToComposer}
+				onAskInSide={handleSelectionAskInSide}
+				onClose={sideSelection.close}
+			/>
+		) : null;
+
 	const messagesEl = hasConversation ? (
 		<div className="ref-messages" ref={messagesViewportRef} onScroll={onMessagesScroll}>
 			<div
@@ -3635,6 +3712,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 					{sharedOverlays}
 					{commandStack}
 				</div>
+				{sideSelectionPopoverEl}
 				{voiceDiscussionElement}
 			</>
 		);
@@ -3657,6 +3735,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{sharedOverlays}
 				{commandStack}
 			</div>
+			{sideSelectionPopoverEl}
 			{voiceDiscussionElement}
 		</>
 	);

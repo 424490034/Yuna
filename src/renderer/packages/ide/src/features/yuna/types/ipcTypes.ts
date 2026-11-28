@@ -818,3 +818,30 @@ export type AutoUpdateStatus =
 	| { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
 	| { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
 	| { state: 'error'; message: string };
+
+/** 侧边对话创建请求（threads:createSide） */
+export type SideConversationCreateRequest = {
+	/** 主会话线程 id（父线程） */
+	parentThreadId: string;
+	/** 可选 Tab 标题 */
+	title?: string;
+	/** 可选起始上下文（来自主对话选区/锚点） */
+	initialContext?: {
+		/** 主对话选中的文本片段 */
+		selectedText?: string;
+		/** 发起入口所在的主对话消息 id */
+		anchorMessageId?: string;
+	};
+};
+
+/** 侧边对话列表请求（threads:listSide，按父线程查询，冷恢复用） */
+export type SideConversationListRequest = {
+	/** 主会话线程 id（父线程） */
+	parentThreadId: string;
+};
+
+/** 摘要回传请求（chat:sideSummary，用户手动触发） */
+export type SideSummaryRequest = {
+	/** 侧边对话线程 id */
+	threadId: string;
+};

@@ -308,6 +308,12 @@ import { installProblemsAuxPropsProvider } from './auxbar/auxBuiltinContainers';
 import { useWorkspaceManager, type WorkspaceFileSearchItem } from '../hooks/useWorkspaceManager';
 import { useThreads } from '../hooks/useThreads';
 import { type ChatMessage, type ThreadInfo } from '../types/threadTypes';
+// info 侧边对话组合容器与命令式句柄（agent 三栏 / editor 覆盖层共用）
+import {
+  SideConversationArea,
+  type SideConversationAreaHandle,
+} from './side-conversation/SideConversationArea';
+import type { SideConversationChatDeps } from '../hooks/sideConversationChat/useSideConversationChat';
 import { normWorkspaceRootKey } from '../utils/workspaceRootKey';
 import { useAgentFileReview } from '../hooks/useAgentFileReview';
 import { useComposer, hasStoredComposerMode } from '../hooks/useComposer';
@@ -7829,6 +7835,90 @@ function AppMainWorkspaceInner() {
     dismissedFiles,
   }).turns;
 
+  // ── 侧边对话接线（agent 三栏 / editor 覆盖层共用同一容器） ────────────────
+
+  /** 侧边对话会话依赖（i18n / 默认模型 / 模型目录 / 当前线程模型覆盖） */
+  const sideConversationDeps = useMemo<SideConversationChatDeps>(
+    () => ({ t, defaultModel, modelEntries, currentThreadModelId }),
+    [t, defaultModel, modelEntries, currentThreadModelId],
+  );
+
+  /** 侧边对话容器命令式句柄（外部入口回调经 ref 驱动） */
+  const sideAreaRef = useRef<SideConversationAreaHandle>(null);
+
+  /** 向主对话输入框追加一段文本（复用托盘注入范式：空行分隔 + 聚焦 composer） */
+  const appendMainComposerText = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return;
+      }
+      setComposerSegments((prev) => {
+        const needsSeparator = segmentsToWireText(prev).trim().length > 0;
+        return [
+          ...prev,
+          {
+            id: newSegmentId(),
+            kind: 'text',
+            text: `${needsSeparator ? '\n\n' : ''}${trimmed}`,
+          },
+        ];
+      });
+      window.requestAnimationFrame(() => {
+        (hasConversation ? composerRichBottomRef.current : composerRichHeroRef.current)?.focus();
+      });
+    },
+    [hasConversation, setComposerSegments],
+  );
+
+  /** 摘要回传：纯文本填入主对话输入框并提示 */
+  const handleSideSummaryInsert = useCallback(
+    (summary: string) => {
+      appendMainComposerText(summary);
+      showTransientToast(true, t('sideConversation.summaryInserted'));
+    },
+    [appendMainComposerText, showTransientToast, t],
+  );
+
+  /** 选区回传：markdown 引用块逐行前缀填入主对话输入框 */
+  const handleSideAddSelectionToComposer = useCallback(
+    (selectedText: string) => {
+      const quoted = selectedText
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n');
+      appendMainComposerText(quoted);
+    },
+    [appendMainComposerText],
+  );
+
+  /** 消息工具栏入口：以该消息为锚点创建侧边对话并继承最近上下文 */
+  const handleAskInSideConversation = useCallback(
+    (message: ChatMessage, messageId: string | null) => {
+      void sideAreaRef.current?.openSide({
+        ...(messageId ? { anchorMessageId: messageId } : {}),
+        initialContext: { selectedText: message.content.trim().slice(0, 600) },
+      });
+    },
+    [],
+  );
+
+  /** 侧边对话容器元素（memo 保证网格 props 引用稳定） */
+  const sideAreaElement = useMemo(
+    () => (
+      <SideConversationArea
+        ref={sideAreaRef}
+        shell={shell}
+        currentThreadId={currentId ?? ''}
+        variant={layoutMode === 'editor' ? 'editor' : 'agent'}
+        deps={sideConversationDeps}
+        onSummaryInsert={handleSideSummaryInsert}
+      />
+    ),
+    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert],
+  );
+
   const agentChatPanelProps = useAgentChatPanelProps({
     t,
     hasConversation,
@@ -7929,6 +8019,9 @@ function AppMainWorkspaceInner() {
     onSelectTeamExpert: onSelectTeamTask,
     onTeamPlanApprove,
     onTeamPlanReject,
+    // info 侧边对话双入口：消息工具栏「在侧边对话中提问」+ 正文选区浮层「发送到主对话」
+    onAskInSideConversation: handleAskInSideConversation,
+    onAddSelectionToComposer: handleSideAddSelectionToComposer,
   });
   /** 打开 Git 日志面板（错误提示动作）：切到 Git 视图并展开日志 dock */
   const openScmGitLog = useCallback(() => {
@@ -10573,7 +10666,9 @@ function AppMainWorkspaceInner() {
               railWidths={railWidths}
               leftRail={shellLeftRailGroupProps}
               centerRight={shellCenterRightGroupProps}
-              auxBar={auxBarElement ?? undefined}
+              // info agent 三栏：侧边对话占用网格末列 auto；editor：作为覆盖层停靠
+              auxBar={layoutMode === 'agent' ? sideAreaElement : (auxBarElement ?? undefined)}
+              sideOverlay={layoutMode === 'editor' ? sideAreaElement : undefined}
             />
           )}
 

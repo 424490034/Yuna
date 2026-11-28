@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import {
 	parsePlanDocument,
 	planBodyWithTodos,
@@ -22,9 +22,39 @@ import { hashAgentAssistantContent } from '../utils/agentFileChangesPersist';
 import { planExecutedKey } from '../utils/planExecutedKey';
 import { extractLastTodosFromContent } from '../utils/agentChatSegments';
 import { overlayPlanTodoStatuses, type ExecutionTodoItem } from '../utils/planTodoOverlay';
-import { useStreaming } from '../utils/streamingStore';
+import { useLiveAssistantTodos, subscribeStreaming } from '../utils/streamingStore';
+import * as streamingStoreModule from '../utils/streamingStore';
 
 type Message = { role: string; content: string };
+
+/**
+ * 计划/Todo 相关性探测：仅当流式正文携带 plan_submit_draft、TodoWrite 或 '# Plan:' 标题时返回原文，
+ * 否则返回恒定 ''，让依赖方在无关流式 token 期间保持稳定引用、不触发重渲染。
+ */
+export function planRelevantStreamGate(raw: string): string {
+	if (!raw) {
+		return '';
+	}
+	if (raw.includes('plan_submit_draft') || raw.includes('TodoWrite') || /^#\s+plan\s*:/im.test(raw)) {
+		return raw;
+	}
+	return '';
+}
+
+/** 门控快照 getter：从已发布快照现算，无关帧恒返回 ''（React 按 Object.is bail out） */
+function getPlanGatedStream(): string {
+	return planRelevantStreamGate(streamingStoreModule.streamingStore.getStreaming());
+}
+
+/** 门控订阅：每次流式 flush 重新探测比对 */
+function subscribePlanStream(listener: () => void): () => void {
+	return subscribeStreaming(listener);
+}
+
+/** 门控流式 hook：App 级只感知计划/Todo 相关帧，无关 token 不再抬升整个工作区重渲染 */
+export function usePlanStreaming(): string {
+	return useSyncExternalStore(subscribePlanStream, getPlanGatedStream, getPlanGatedStream);
+}
 
 function extractPlanTitle(markdown: string): string | null {
 	const match = markdown.match(/^#\s+Plan:\s*(.+)$/m);
@@ -72,8 +102,10 @@ export function usePlanSystem(
 	workspace: string | null,
 	defaultModel: string,
 ) {
-	// streaming 从外部 store 订阅，避免 App 顶层需要把 streaming 作为参数传入
-	const streaming = useStreaming();
+	// 流式正文经计划/Todo 相关性门控订阅：无关 token 期间引用恒定，App 级不随每帧重渲染
+	const streaming = usePlanStreaming();
+	// 实时块派生的 Todo：签名缓存、仅 Todo 内容变化时更新引用，替代每帧解析流式正文
+	const liveTodos = useLiveAssistantTodos();
 	const [parsedPlan, setParsedPlan] = useState<ParsedPlan | null>(null);
 	const [planFilePath, setPlanFilePath] = useState<string | null>(null);
 	const [planFileRelPath, setPlanFileRelPath] = useState<string | null>(null);
@@ -171,10 +203,14 @@ export function usePlanSystem(
 
 	const agentPlanTodosBase = useMemo(() => agentPlanEffectivePlan?.todos ?? [], [agentPlanEffectivePlan]);
 	/**
-	 * 最近一次执行态 TODO（TodoWrite）：流式正文优先（含 tool_call 标记），
+	 * 最近一次执行态 TODO（TodoWrite）：实时块派生优先，其次门控后的流式正文（含 tool_call 标记），
 	 * 回退到当前线程最后一条 assistant 消息；按 messagesThreadId 校验防串线程。
 	 */
 	const latestExecutionTodos = useMemo(() => {
+		// 优先实时块派生 Todo：TodoWrite 完整 args 落盘即捕获，且仅内容变化才更新引用
+		if (liveTodos.length > 0) {
+			return liveTodos;
+		}
 		const fromStream = extractLastTodosFromContent(streaming);
 		if (fromStream && fromStream.length > 0) {
 			return fromStream;
@@ -193,7 +229,7 @@ export function usePlanSystem(
 			}
 		}
 		return null;
-	}, [streaming, currentId, messagesThreadId, messages]);
+	}, [liveTodos, streaming, currentId, messagesThreadId, messages]);
 	/** 计划态 todos 叠加执行态状态：计划文档仍是成员与顺序真相源，叠加只改状态 */
 	const agentPlanTodos = useMemo(
 		() => overlayPlanTodoStatuses(agentPlanTodosBase, latestExecutionTodos),

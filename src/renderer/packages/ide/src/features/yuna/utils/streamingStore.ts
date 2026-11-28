@@ -50,6 +50,14 @@ function subscribe(listener: () => void): () => void {
 	};
 }
 
+/**
+ * 公开订阅：每次 committed 快照发布（rAF flush）时收到回调。
+ * 供门控型派生订阅使用：回调内自取快照比对，未命中时靠 Object.is 让 React bail out。
+ */
+export function subscribeStreaming(listener: () => void): () => void {
+	return subscribe(listener);
+}
+
 function flush() {
 	emitRafId = null;
 	if (Object.is(committed, pending)) {

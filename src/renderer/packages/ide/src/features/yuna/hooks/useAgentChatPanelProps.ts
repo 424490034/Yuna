@@ -227,6 +227,8 @@ export function useAgentChatPanelProps({
 				onOpenWorkspaceFile,
 				onOpenAgentConversationFile: stableOnOpenAgentConversationFile,
 				onRunCommand,
+				onAskInSideConversation: rest.onAskInSideConversation,
+				onAddSelectionToComposer: rest.onAddSelectionToComposer,
 			};
 		},
 		[
@@ -247,6 +249,8 @@ export function useAgentChatPanelProps({
 			onOpenWorkspaceFile,
 			stableOnOpenAgentConversationFile,
 			onRunCommand,
+			rest.onAskInSideConversation,
+			rest.onAddSelectionToComposer,
 		]
 	);
 
