@@ -114,6 +114,9 @@ const PET_MENU_ACTION_ID_SET: ReadonlySet<string> = new Set([
 export const isPetMenuActionId = (id: PetMenuItemId): id is PetMenuActionId =>
   PET_MENU_ACTION_ID_SET.has(id);
 
+/** 扩展区块动作 id 集合（幂等插入判定；weather/balance 走占位替换不参与） */
+const PET_MENU_EXTENDED_ID_SET: ReadonlySet<string> = new Set(['todos', 'sleep', 'home', 'manage']);
+
 /** 「更多」收纳视图（唯一 label 平铺 / 重名按 owner 分组） */
 export type PetThirdMenuView =
   | { mode: 'flat'; entries: PetThirdMenuItem[] }
@@ -171,7 +174,8 @@ const buildBalanceItem = (): PetMenuItem => ({ id: 'balance', label: '查看余�
  *
  * 占位判定：id 命中 weather/balance 且 disabled=true（既有基线的占位形态），
  * 启用态项（Task 12/13 已接管）不覆盖；列表缺天气/余额时补插启用态标准项；
- * 扩展项已存在时跳过（幂等）。
+ * 扩展区块幂等：已存在 todos/sleep/home/manage 任一项时跳过插入（同 id 替换原位语义），
+ * 更多入口按 id 幂等（已存在则不重复插入）。
  */
 export const mergePetMenuItems = (
   items: PetMenuItem[],
@@ -186,6 +190,12 @@ export const mergePetMenuItems = (
   let weatherSeen = false;
   /** 余额项是否已存在 */
   let balanceSeen = false;
+  /** 入参已存在的扩展区块 id 集合（todos/sleep/home/manage 幂等判定） */
+  const existingExtended = new Set(
+    items
+      .map((item) => item.id)
+      .filter((id): id is PetMenuActionId => PET_MENU_EXTENDED_ID_SET.has(id)),
+  );
   for (const item of items) {
     // 占位天气/余额替换为启用态标准项（标签同步更新）
     if (item.disabled && (item.id === 'weather' || item.id === 'balance')) {
@@ -203,7 +213,7 @@ export const mergePetMenuItems = (
     if (item.id === 'balance') {
       balanceSeen = true;
     }
-    // 扩展区块首个插入点：settings 之前（缺天气/余额时一并补插）
+    // 扩展区块首个插入点：settings 之前（缺天气/余额时一并补插；已存在扩展项时整块跳过）
     if (!inserted && item.id === 'settings') {
       if (!weatherSeen) {
         merged.push(buildWeatherItem());
@@ -213,12 +223,14 @@ export const mergePetMenuItems = (
         merged.push(buildBalanceItem());
         balanceSeen = true;
       }
-      merged.push(...buildExtendedBlock(sleeping));
-      inserted = true;
+      if (existingExtended.size === 0) {
+        merged.push(...buildExtendedBlock(sleeping));
+        inserted = true;
+      }
     }
     merged.push(item);
   }
-  // 无 settings 项的列表：补插缺失项并追加扩展区块至尾部
+  // 无 settings 项的列表：补插缺失项并按幂等规则追加扩展区块至尾部
   if (!inserted) {
     if (!weatherSeen) {
       merged.push(buildWeatherItem());
@@ -226,14 +238,18 @@ export const mergePetMenuItems = (
     if (!balanceSeen) {
       merged.push(buildBalanceItem());
     }
-    merged.push(...buildExtendedBlock(sleeping));
+    if (existingExtended.size === 0) {
+      merged.push(...buildExtendedBlock(sleeping));
+    }
   }
-  // 「更多」入口（有第三方项时插在 manage 之后 settings 之前）
+  // 「更多」入口（有第三方项时插在 manage 之后 settings 之前；按 id 幂等不重复插入）
   if (hasThirdParty) {
     /** manage 下标（无 manage 时兜底追加尾部） */
     const anchor = merged.findIndex((item) => item.id === 'manage');
     const insertAt = anchor >= 0 ? anchor + 1 : merged.length;
-    merged.splice(insertAt, 0, { id: 'more', label: '更多', separatedBefore: true });
+    if (!merged.some((item) => item.id === 'more')) {
+      merged.splice(insertAt, 0, { id: 'more', label: '更多', separatedBefore: true });
+    }
   }
   return merged;
 };

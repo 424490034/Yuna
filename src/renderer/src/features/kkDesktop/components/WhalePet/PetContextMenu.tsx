@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import {
-  groupThirdMenuItems,
   isPetMenuActionId,
   mergePetMenuItems,
   PET_MENU_ACTION_EVENT,
@@ -12,6 +11,7 @@ import {
   type PetMenuItem,
   type PetThirdMenuItem,
 } from './petMenuModel';
+import { PetThirdMenuGroup } from './components/PetThirdMenuGroup';
 
 // info 菜单项类型自契约模型再导出（既有消费方从本文件导入不受影响）
 export type { PetMenuItem, PetMenuItemId };
@@ -88,14 +88,6 @@ const MenuDivider = styled.div`
   background: rgba(255, 255, 255, 0.1);
 `;
 
-/** 分组标题行（「更多」内 owner 分组标题，非交互标签） */
-const MenuGroupLabel = styled.div`
-  padding: 7px 10px 3px;
-  color: #9aa0ad;
-  font-size: 12px;
-  cursor: default;
-`;
-
 /** 桌宠右键菜单（固定定位浮层；外部点击/Escape 关闭；第三方项收「更多」子菜单） */
 export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   x,
@@ -117,9 +109,6 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     () => mergePetMenuItems(items, sleeping, thirdPartyItems.length > 0),
     [items, sleeping, thirdPartyItems],
   );
-
-  /** 第三方「更多」收纳视图（唯一 label 平铺/重名 owner 分组，纯函数输出） */
-  const thirdView = useMemo(() => groupThirdMenuItems(thirdPartyItems), [thirdPartyItems]);
 
   /** 外部点击/Escape 关闭 */
   useEffect(() => {
@@ -195,35 +184,6 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     setMoreOpen(true);
   }, []);
 
-  /** 「更多」展开后的第三方子菜单节点（平铺或 owner 分组；点击均上报） */
-  const thirdContent = useMemo(() => {
-    if (thirdView.mode === 'flat') {
-      return thirdView.entries.map((entry) => (
-        <MenuItemRow
-          key={`${entry.owner}:${entry.label}`}
-          type="button"
-          onClick={(e) => handleThirdClick(e, entry)}
-        >
-          {entry.label}
-        </MenuItemRow>
-      ));
-    }
-    return thirdView.groups.map((group) => (
-      <React.Fragment key={group.owner}>
-        <MenuGroupLabel>{group.owner}</MenuGroupLabel>
-        {group.items.map((entry) => (
-          <MenuItemRow
-            key={`${entry.owner}:${entry.label}`}
-            type="button"
-            onClick={(e) => handleThirdClick(e, entry)}
-          >
-            {entry.label}
-          </MenuItemRow>
-        ))}
-      </React.Fragment>
-    ));
-  }, [thirdView, handleThirdClick]);
-
   return (
     <MenuOverlay onPointerDown={onClose}>
       <MenuPanel
@@ -238,7 +198,9 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
             {item.separatedBefore && <MenuDivider />}
             {item.id === 'more' ? (
               // 「更多」入口：默认收起，展开后原位渲染第三方子菜单
-              moreOpen ? thirdContent : (
+              moreOpen ? (
+                <PetThirdMenuGroup items={thirdPartyItems} onItemSelect={handleThirdClick} />
+              ) : (
                 <MenuItemRow type="button" onClick={handleMoreClick}>
                   更多
                 </MenuItemRow>

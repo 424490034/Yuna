@@ -47,9 +47,6 @@ export type PetMenuActionHooks = {
   onHotkeyChat?: (detail: PetHotkeyDetail) => void;
 };
 
-/** 菜单动作 id 子集（本任务分发范围） */
-export type PetMenuActionId = 'weather' | 'balance' | 'todos' | 'sleep' | 'home' | 'manage';
-
 /** ide 事件与本地提醒回调集合（依赖动画控制器与设置） */
 export type PetEventHandlersOptions = {
   /** 动画控制器 */
