@@ -103,7 +103,7 @@ export const terminalStep = {
   name: '终端',
   async run(ctx) {
     // 创建终端会话
-    const created = await ctx.rpc.terminal('sessionCreate', [{ cwd: ctx.fixture.root }]);
+    const created = await ctx.rpc.terminal('sessionCreate', [{}]);
     // 会话 id
     const sessionId = typeof created?.session?.id === 'string' ? created.session.id : '';
     if (created?.ok !== true || !sessionId) {

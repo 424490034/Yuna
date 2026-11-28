@@ -67,10 +67,19 @@ export function startSmokeMockServer(options) {
 
     if (isApproval) {
       // 写文件工具调用（IDE 原生工具名与工作区相对路径）
+      const toolNames = (body.tools ?? []).map((tool) => tool?.function?.name).filter((name) => typeof name === 'string');
+      const writeToolName =
+        ['write_file', 'write', 'Write', 'file_write'].find((candidate) => toolNames.includes(candidate)) ??
+        toolNames.find((name) => /^write_/i.test(name)) ??
+        'write';
+      const writeTool = (body.tools ?? []).find((tool) => tool?.function?.name === writeToolName);
+      const schemaProps = writeTool?.function?.parameters?.properties ?? {};
+      const pathKey = ['path', 'file_path', 'relPath'].find((key) => key in schemaProps) ?? 'path';
+      const contentKey = ['content', 'text', 'file_text'].find((key) => key in schemaProps) ?? 'content';
       const calls = [
         {
-          name: 'write_file',
-          args: { relPath: 'approval-ok.txt', content: 'SMOKE13-APPROVAL-OK\n' },
+          name: writeToolName,
+          args: { [pathKey]: 'approval-ok.txt', [contentKey]: 'SMOKE13-APPROVAL-OK\n' },
         },
       ];
       if (wantsStream) {

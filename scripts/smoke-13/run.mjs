@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS } from './steps/index.mjs';
 import { sendAndWait } from './lib/chat.mjs';
-import { closeCdp, waitForApp } from './lib/cdp.mjs';
+import { closeCdp, evaluate, waitForApp } from './lib/cdp.mjs';
 import { createFixtureWorkspace, removeFixtureWorkspace } from './lib/fixtures.mjs';
 import { startSmokeMockServer } from './lib/mock-server.mjs';
 import { configureMockModel, createRpc } from './lib/rpc.mjs';
@@ -67,7 +67,11 @@ async function prepareRuntime(state, fixture, mock) {
   const cdp = await connectIde(ready.cdpPort);
   state.cdp = cdp;
   // RPC 客户端
-  const rpc = createRpc({ servePort: ready.servePort });
+  // info 读取窗口身份，终端/审批等 RPC 需要
+  const winIdValue = await evaluate(cdp, `new URLSearchParams(location.search).get('yunaWinId') ?? ''`).catch(() => '');
+  const winId = typeof winIdValue === 'string' ? winIdValue : '';
+  // RPC 客户端
+  const rpc = createRpc({ servePort: ready.servePort, winId });
   // 上下文
   const ctx = buildContext({ cdp, launcher, ready, fixture, rpc });
   state.runtime = ctx.runtime;

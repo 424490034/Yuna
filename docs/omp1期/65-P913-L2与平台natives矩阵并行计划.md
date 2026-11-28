@@ -99,3 +99,14 @@
   - D4 整体文件补丁依赖 native `diffBlobs`；旧 worker（<19.2.1）能力缺失会硬失败（符合 D3）。
   - 矩阵脚本只校验存在性/版本，不校验 ABI/哈希/签名。
 
+### 6.1 实机验证（2026-11-28）
+
+- 本地环境：Bun 1.4.5、un install 与 undle-ide-tool 成功生成 19.2.1 uild/ide/dist + vendor，握手自检与矩阵校验通过；.bun-version 同步 1.4.5。
+- 真实 L2：commitSelection 在临时仓库通过真实原生后端提交成功（sha 5187cbc923、内容正确、indexNotes=0）。
+- 13 步冒烟：
+ode scripts/smoke-13/run.mjs 结果 pass=10 / fail=0 / skip=3（LSP 未安装、relay 扩展未安装、写工具被自动放行无审批卡），退出清理正常。
+- 回滚演练：
+ode scripts/rollback-drill.mjs dry-run 6 步计划输出正常（未落盘）。
+- 冒烟脚本修复：窗口 yunaWinId 注入、终端 sessionCreate 走窗口默认 cwd、写工具按实际工具名/参数选择、流式观察阈值适配无持久化增量场景。
+- 仍 skipped：Windows arm64 natives、macOS 签名/公证、CI 六平台、真实 relay 扩展与 LSP 安装态。
+

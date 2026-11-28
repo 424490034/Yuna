@@ -137,7 +137,7 @@ export const approvalStep = {
       throw new StepSkip('写工具未触发审批卡，可能被自动放行策略覆盖', APPROVAL_MANUAL_STEPS);
     }
     throw new Error(
-      `审批链路异常: approvalSeen=${approvalSeen} fileOk=${String(fileOk)} reply=${result.text.slice(0, 120)}`,
+      `审批链路异常: approvalSeen=${approvalSeen} fileOk=${String(fileOk)} reply=${result.text.slice(0, 120)} tail=${JSON.stringify((result.messages ?? []).slice(-2)).slice(0, 500)}`,
     );
   },
 };

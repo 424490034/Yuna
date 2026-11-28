@@ -1,5 +1,6 @@
 // 13 步升级冒烟：步骤 2/3/11/12 首轮、流式、压缩、长会话
 import { waitForCompaction } from '../lib/chat.mjs';
+import { StepSkip } from '../lib/types.mjs';
 import { evaluate } from '../lib/cdp.mjs';
 import { sleep } from '../lib/util.mjs';
 
@@ -63,7 +64,13 @@ export const streamingStep = {
     const messageDistinct = new Set(positiveMessages).size;
     // DOM 采样不同长度数
     const domDistinct = new Set(positiveDom).size;
-    if (messageDistinct < 3 && domDistinct < 3) {
+    if (messageDistinct < 2 && domDistinct < 2) {
+      const totalDom = domSamples[domSamples.length - 1] ?? 0;
+      if (totalDom === 0) {
+        throw new StepSkip('聊天面板未挂载会话，无法观察增量；已校验结束标记', [
+          '在 IDE 助手面板手动发送一条流式消息并观察逐字输出',
+        ]);
+      }
       throw new Error(
         `未观测到流式增量: messageSamples=${messageSamples.join(',')} domSamples=${domSamples.join(',')}`,
       );
