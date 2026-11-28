@@ -10,7 +10,11 @@ import type {
   PetChatMemoryResponse,
   PetChatRpcResponse,
 } from '../../../../../apis/ai/petDesktop';
-import { extractAssistantTextForDisplay } from '../../../../../../packages/ide/src/features/yuna/utils/agentStructuredMessage';
+import {
+  isStructuredAssistantMessage,
+  parseAgentAssistantPayload,
+  parseAgentAssistantPayloadRepaired,
+} from '../../../../../../packages/ide/src/features/yuna/utils/agentStructuredMessage';
 import { buildSystemPrompt } from './petChatModel';
 
 /** 记忆 RPC 调用器（与 useRequest 返回的 fetcher 同签名，仅消费 data） */
@@ -32,6 +36,52 @@ const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+
+/** 折叠多余空行（段内换行保留，首尾空白裁掉） */
+const normalizeFlattenedText = (text: string): string => text.replace(/\n[ \t]+\n/g, '\n\n').trim();
+
+/** 递归展平任意内容节点（string / 文本块 / content 包裹 / 数组 / 结构化包络） */
+const flattenContentNode = (value: unknown, depth: number): string => {
+  if (depth > 8 || value === null || value === undefined) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    /** 文本原文 */
+    const content = value.trim();
+    if (!content) {
+      return '';
+    }
+    // info 结构化包络（_asyncAssistant）逐块展平，工具块不产出正文
+    if (isStructuredAssistantMessage(content)) {
+      const payload =
+        parseAgentAssistantPayload(content) ?? parseAgentAssistantPayloadRepaired(content);
+      return payload ? flattenContentNode(payload.parts, depth + 1) : '';
+    }
+    return content;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => flattenContentNode(item, depth + 1)).join('');
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    // info 文本块 {type:'text', text}
+    if (typeof record.text === 'string') {
+      return record.text;
+    }
+    // info 结构化包络或 {content} 包裹形态
+    if (record.parts !== undefined) {
+      return flattenContentNode(record.parts, depth + 1);
+    }
+    if (record.content !== undefined) {
+      return flattenContentNode(record.content, depth + 1);
+    }
+  }
+  return '';
+};
+
+/** 助手内容扁平化为可读纯文本（结构化 JSON 包络不外泄，纯文本原样返回） */
+export const flattenAssistantContent = (raw: unknown): string =>
+  normalizeFlattenedText(flattenContentNode(raw, 0));
 
 /** 读取会话助手消息数（回复落库判定基线） */
 export const readAssistantCount = async (
@@ -85,7 +135,7 @@ export const waitAssistantReply = async (
       /** 落库原文（结构化 JSON 包络或纯文本） */
       const raw = assistants[assistants.length - 1]?.content ?? '';
       // info 结构化载荷扁平化为可读正文（工具轨迹不进气泡），纯文本原样返回
-      return extractAssistantTextForDisplay(raw, '');
+      return flattenAssistantContent(raw);
     }
     /** 终态失败原因（失败/中止轮不会产出助手消息，立即上报不空等） */
     const failure = readSessionFailure(response);
