@@ -8,6 +8,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { copyTreeWithReflink } from '../worktree/cloneBackend';
 import { runGit } from '../worktree/worktreeGit';
+import {
+  CHECKOUT_META_FILE,
+  releaseCheckoutTarget,
+  reserveCheckoutTarget,
+} from './ovnfsSessionOwnership';
 
 /** 检出信息 */
 export interface OvnfsCheckoutInfo {
@@ -21,6 +26,8 @@ export interface OvnfsCheckoutInfo {
   created: string;
   /** 派生来源 */
   source?: string;
+  /** 打开检出的会话标识；对端未协商时缺省 */
+  session?: string;
 }
 
 /** 新建检出返回 */
@@ -34,7 +41,13 @@ export interface NewReply {
 /** 检出客户端契约 */
 export interface OvnfsClient {
   /** 新建检出 */
-  newCheckout(input: { dir: string; name: string; rev?: string }): Promise<NewReply>;
+  newCheckout(input: {
+    dir: string;
+    name: string;
+    rev?: string;
+    /** 打开检出的会话标识，用于写入归属 */
+    session?: string;
+  }): Promise<NewReply>;
   /** 移除检出 */
   removeCheckout(input: { checkout: string; keepCommits?: boolean }): Promise<void>;
   /** 列出检出；daemon 不可用时返回 null */
@@ -55,9 +68,6 @@ export class OvnfsError extends Error {
 
 /** 检出名合法模式 */
 const CHECKOUT_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
-/** 检出元数据文件名 */
-const CHECKOUT_META_FILE = '.yuna-checkout.json';
 
 /**
  * 将文本转为合法检出名片段
@@ -117,11 +127,14 @@ export function createInProcessOvnfsClient(options: InProcessOvnfsOptions): Ovnf
         throw new OvnfsError('invalid', `检出名非法：${name}`);
       }
       const target = path.join(baseDir, name);
-      const exists = await fs
-        .access(target)
-        .then(() => true)
-        .catch(() => false);
-      if (exists) throw new OvnfsError('exists', `检出已存在：${name}`);
+      const session = input.session?.trim() || undefined;
+      await fs.mkdir(baseDir, { recursive: true });
+      const reserved = await reserveCheckoutTarget({
+        target,
+        name,
+        ...(session === undefined ? {} : { session }),
+      });
+      if (!reserved.ok) throw new OvnfsError(reserved.code, reserved.message);
       const source = path.resolve(input.dir);
       const copied = await copyTreeWithReflink({ sourceRoot: source, destRoot: target });
       if (!copied.ok) {
@@ -142,8 +155,15 @@ export function createInProcessOvnfsClient(options: InProcessOvnfsOptions): Ovnf
         base: input.rev ?? '',
         created: new Date().toISOString(),
         source,
+        ...(session === undefined ? {} : { session }),
       };
-      await fs.writeFile(path.join(target, CHECKOUT_META_FILE), JSON.stringify(info), 'utf8');
+      try {
+        await fs.writeFile(path.join(target, CHECKOUT_META_FILE), JSON.stringify(info), 'utf8');
+        await releaseCheckoutTarget(target);
+      } catch (error) {
+        await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
       return { checkout: info, capture: { root: source, repos: null } };
     },
 
@@ -183,7 +203,9 @@ async function readCheckoutMeta(checkoutDir: string): Promise<OvnfsCheckoutInfo 
       value === null ||
       typeof (value as OvnfsCheckoutInfo).name !== 'string' ||
       typeof (value as OvnfsCheckoutInfo).path !== 'string' ||
-      typeof (value as OvnfsCheckoutInfo).created !== 'string'
+      typeof (value as OvnfsCheckoutInfo).created !== 'string' ||
+      ((value as OvnfsCheckoutInfo).session !== undefined &&
+        typeof (value as OvnfsCheckoutInfo).session !== 'string')
     ) {
       return undefined;
     }
