@@ -327,8 +327,8 @@ import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistory
 import { stripReasoningIntegrityFromPayloadJson } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 轮次思考落库提取：从结构化载荷 reasoning 还原本轮思考纯文本
 import { extractTurnThinking } from '../../../aiRuntime/ide/chat/thinkingPersistCore';
-// info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
-import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
+// info agent:// 写投递信号seam（IRC 总线 + 发送提供方 + 跨实例提供方）。
+import { setCrossInstanceProvider, setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
 // info memory:// 多后端寻址装配。
 import { setMemoryUrlProvider, setMemorySessionRegistry } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
 import { setSchemeHostMemoryBackendReader } from '../../../aiRuntime/ide/chat/ideUrlPromptDocs';
@@ -342,7 +342,18 @@ import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaiters
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
 // info 跨实例 mesh 宿主（按设置与项目目录接入；失败保持单实例总线）
-import { ensureAgentMeshWired } from '../../../aiRuntime/ide/irc/meshHost';
+import {
+  ensureAgentMeshWired,
+  getAgentMeshPeer,
+  getAgentMeshPid,
+  listAgentMeshPeers,
+  readAgentMeshPeerOutput,
+} from '../../../aiRuntime/ide/irc/meshHost';
+// info 跨实例任务消息开关与实例视图
+import {
+  isTaskCrossInstanceEnabled,
+  toCrossInstancePeerView,
+} from '../../../aiRuntime/ide/irc/crossInstanceCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
@@ -3227,7 +3238,18 @@ function ensureIrcWired(): void {
       resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
   });
-  // info 跨实例 mesh：显式开启 irc.mesh 时接入统一守护进程 room（缺省不改变单实例行为）
+  // info 跨实例任务消息：accessor 读实时 mesh 名单；关闭时 handler 回退本实例解析
+  setCrossInstanceProvider({
+    isEnabled: () => isTaskCrossInstanceEnabled(readIdeSettingsRootSnapshot()),
+    localPid: () => getAgentMeshPid(),
+    listPeers: () => listAgentMeshPeers().map((peer) => toCrossInstancePeerView(peer)),
+    getPeer: (pid) => {
+      const peer = getAgentMeshPeer(pid);
+      return peer ? toCrossInstancePeerView(peer) : undefined;
+    },
+    readPeerOutput: (pid, agentId) => readAgentMeshPeerOutput(pid, agentId),
+  });
+  // info 跨实例 mesh：task.crossInstance 缺省开启时接入统一守护进程 room（失败回退单实例总线）
   ensureAgentMeshWired({
     projectDir: readIdeWorkspaceRoot(),
     settings: readIdeSettingsRootSnapshot(),

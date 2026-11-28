@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { IrcDeliveryReceipt } from './ircBusCore';
 import { MeshLink } from './meshLinkCore';
 import {
+  AGENT_MESH_MAIN_TARGET,
   formatPeerAddress,
   parsePeerAddress,
   type MeshDown,
@@ -115,18 +116,18 @@ export class AgentMesh {
     if (!this.peerMap.has(to.pid)) {
       return { to: address, outcome: 'failed', error: `项目内不存在 pid ${to.pid} 的实例。` };
     }
-    const target = to.id ?? this.source.mainAgentId();
-    if (!target) {
-      return { to: address, outcome: 'failed', error: '本实例缺少主代理，无法使用 <pid> 简写。' };
-    }
+    const target = to.id ?? AGENT_MESH_MAIN_TARGET;
     const id = randomUUID();
     const promise = this.receipts.track(id, address);
+    // info 发送方为自身主代理时用哨兵值，收件实例据此还原为自身主代理 id
+    const main = this.source.mainAgentId();
+    const wireFrom = main !== undefined && from === main ? AGENT_MESH_MAIN_TARGET : from;
     this.emit({
       t: 'send',
       id,
       toPid: to.pid,
       to: target,
-      from,
+      from: wireFrom,
       body,
       ...(progress ? { progress: true } : {}),
     });
@@ -192,29 +193,31 @@ export class AgentMesh {
 
   // info 把远端来件交给本地 IRC 总线并回报回执
   private async deliver(message: Extract<MeshDown, { t: 'deliver' }>): Promise<void> {
+    // info 主代理哨兵值还原为本实例主代理 id；来源哨兵剥离 id 只留 pid 归属
+    const main = this.source.mainAgentId();
+    const localTo = message.to === AGENT_MESH_MAIN_TARGET ? (main ?? message.to) : message.to;
     let receipt: IrcDeliveryReceipt;
     if (!message.progress && !this.receipts.spendWake(message.fromPid)) {
       receipt = {
-        to: message.to,
+        to: localTo,
         outcome: 'failed',
         error: `已拒绝：实例 ${this.pid} 每 ${this.receipts.wakeWindowMs / 60_000} 分钟最多接受同一来源 ${this.receipts.wakeBudget} 条消息。`,
       };
     } else {
-      const main = this.source.mainAgentId();
       const from = formatPeerAddress({
         pid: message.fromPid,
-        ...(main && message.from === main ? {} : { id: message.from }),
+        ...(message.from === AGENT_MESH_MAIN_TARGET ? {} : { id: message.from }),
       });
       try {
         receipt = await this.deliverLocal({
           from,
-          to: message.to,
+          to: localTo,
           body: message.body,
           ...(message.progress ? { progress: true } : {}),
         });
       } catch (error) {
         receipt = {
-          to: message.to,
+          to: localTo,
           outcome: 'failed',
           error: error instanceof Error ? error.message : String(error),
         };

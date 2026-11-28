@@ -17,6 +17,9 @@ describe('defaultSettingsCatalogCore', () => {
     expect(lookupSetting('agent.workpoolMaxConcurrency')?.default).toBe(4);
     expect(lookupSetting('agent.backgroundForkAgent')?.default).toBe(false);
     expect(lookupSetting('agent.subagentPerCallModel')?.default).toBe(false);
+    // info 跨实例任务消息缺省开启
+    expect(lookupSetting('task.crossInstance')?.type).toBe('boolean');
+    expect(lookupSetting('task.crossInstance')?.default).toBe(true);
   });
 
   it('重复注册幂等（不抛错）', () => {
