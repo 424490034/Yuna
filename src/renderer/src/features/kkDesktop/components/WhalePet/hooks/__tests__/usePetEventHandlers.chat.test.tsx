@@ -79,7 +79,7 @@ const makeOptions = (
           ai: { chatMemoryRounds: 10, chatImageEnabled: false, chatImageLimit: 20 },
         },
       },
-    } as PetEventHandlersOptions['settings'],
+    } as unknown as PetEventHandlersOptions['settings'],
     reminderSettingsRef: { current: null },
     workOutput: {
       displayText: '',
