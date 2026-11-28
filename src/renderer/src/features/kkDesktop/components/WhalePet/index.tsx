@@ -903,19 +903,6 @@ export const WhalePet: React.FC = () => {
       </MicToggle>
     ) : null;
 
-  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
-  if (isOrb && peekSide) {
-    return (
-      <PetRoot>
-        <PeekEdge
-          side={peekSide}
-          size={petEdge}
-          onWake={handlePeekWake}
-        />
-      </PetRoot>
-    );
-  }
-
   /**
    * 气泡自动选位：头顶空间够（≥ 90px 气泡高估值）→ top；
    * 否则左右选空间更大一侧（≥ 160px）；兜底 bottom。
