@@ -218,9 +218,19 @@ export const usePetChatMemoryRpc = () =>
     { manual: true },
   );
 
+/** 桌宠对话 RPC 响应体（线程历史读取所需字段） */
+export interface PetChatRpcResponse {
+  /** 是否成功 */
+  ok?: boolean;
+  /** 失败原因 */
+  error?: string;
+  /** 会话历史消息（threads:messages） */
+  messages?: Array<{ role: string; content?: string }>;
+}
+
 /** 桌宠对话派发（复用 ide 对话 RPC；body 扩展 thread 策略字段由 hook 组装） */
 export const usePetChatRpc = () =>
-  useRequest<{ ok?: boolean; error?: string }, IdeChatRpcBody>(
+  useRequest<PetChatRpcResponse, IdeChatRpcBody>(
     { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
     { manual: true },
   );

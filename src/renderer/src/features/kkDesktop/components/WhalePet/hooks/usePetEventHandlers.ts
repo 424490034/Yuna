@@ -34,12 +34,7 @@ import {
   type PetTodosOpenDetail,
 } from '../petMenuModel';
 import { PET_HOTKEY_CHAT_EVENT, PET_HOTKEY_TODOS_EVENT, type PetHotkeyDetail } from './usePetHotkeys';
-import {
-  parseMemeManifest,
-  usePetChat,
-  type PetMemeManifest,
-} from './usePetChat';
-import memeManifestRaw from '../../../assets/memes/memes.json';
+import { usePetChatEntry, type PetChatEngine } from './usePetChatEntry';
 
 /** 菜单动作分发注入回调（宿主已有动作入口复用；缺省静默） */
 export type PetMenuActionHooks = {
@@ -77,13 +72,14 @@ export type PetEventHandlersOptions = {
   voiceVolume: number;
   /** 菜单动作分发注入回调（缺省静默） */
   menuActionHooks?: PetMenuActionHooks;
-  /** 对话内核（宿主注入 usePetChat().send；T 键/对话总线经此入口发送） */
-  chat?: {
-    /** 发送一条消息（回复由本 hook 统一送气泡/点播动作） */
-    send: (
-      text: string,
-    ) => Promise<{ ok: boolean; text: string; action?: string; image?: string; error?: string }>;
-  };
+  /** 对话内核（宿主注入 usePetChat().send；缺省由对话入口内部创建实例级内核） */
+  chat?: PetChatEngine;
+  /** 对话归属实例 id（记忆与专属线程；缺省 main） */
+  chatPetId?: string;
+  /** 对话人设（三层合并结果；空=内置默认） */
+  chatPersona?: string;
+  /** 对话当下环境行（城市/天气；可空） */
+  chatEnvLine?: string;
 };
 
 /** ide 事件与本地提醒处理器集合 */
@@ -170,6 +166,9 @@ export const usePetEventHandlers = ({
   voiceVolume,
   menuActionHooks,
   chat,
+  chatPetId = 'main',
+  chatPersona = '',
+  chatEnvLine = '',
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
   const [, ideVoiceSpeak] = useIdeVoiceSpeak();
@@ -220,9 +219,16 @@ export const usePetEventHandlers = ({
   /** 菜单动作注入回调引用（宿主回调闭包读取免依赖抖动） */
   const menuHooksRef = useRef(menuActionHooks);
   menuHooksRef.current = menuActionHooks;
-  /** 对话内核引用（宿主注入；回调内读最新值免依赖抖动） */
-  const chatRef = useRef(chat);
-  chatRef.current = chat;
+
+  /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播） */
+  const { handleChatTurn } = usePetChatEntry({
+    animation,
+    settingsRef: settings.settingsRef,
+    chat,
+    petId: chatPetId,
+    persona: chatPersona,
+    envLine: chatEnvLine,
+  });
 
   /** 天气/余额/待办事件负载构建（统一携带触发实例 id） */
   const dispatchPetEvent = useCallback((name: string, detail: PetRefreshDetail | PetTodosOpenDetail) => {
@@ -257,39 +263,6 @@ export const usePetEventHandlers = ({
       }
     },
     [dispatchPetEvent],
-  );
-
-  /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（失败给错误气泡，不静默） */
-  const handleChatTurn = useCallback(
-    async (text: string): Promise<void> => {
-      /** 归一化正文 */
-      const content = text.trim();
-      if (!content) {
-        return;
-      }
-      /** 对话内核（宿主未接线时提示） */
-      const engine = chatRef.current;
-      if (!engine) {
-        animation.showMessage('对话功能还没准备好呢…');
-        return;
-      }
-      /** 本轮回复 */
-      const reply = await engine.send(content);
-      if (!reply.ok) {
-        animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
-        return;
-      }
-      /** 气泡文案（配表情包时带图名） */
-      const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
-      if (bubbleText.trim()) {
-        animation.showMessage(bubbleText);
-      }
-      // info 动作联动：回复解析出的动作与 anim 同链路当场表演
-      if (reply.action) {
-        animation.playSpecial(reply.action);
-      }
-    },
-    [animation],
   );
 
   /** 悬停快捷键消费路由（T6 发出 → 本任务消费；chat 完整对话窗 Task 11，todos 开待办面板 Task 14） */

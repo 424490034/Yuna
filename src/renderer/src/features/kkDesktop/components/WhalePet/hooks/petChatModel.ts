@@ -186,8 +186,9 @@ export const parseMemeManifest = (raw: unknown): PetMemeManifest => {
     return { entries };
   }
   if (raw && typeof raw === 'object') {
-    /** 映射形态条目（名称→描述） */
+    /** 映射形态条目（名称→描述；下划线前缀为说明键，不参与筛选） */
     const entries = Object.entries(raw as Record<string, unknown>)
+      .filter(([name]) => !name.trim().startsWith('_'))
       .map(([name, description]) => ({
         name: name.trim(),
         description: typeof description === 'string' ? description : '',
