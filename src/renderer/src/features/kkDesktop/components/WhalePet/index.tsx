@@ -845,7 +845,7 @@ export const WhalePet: React.FC = () => {
         void fetchPetClose().catch(() => undefined);
         return;
       }
-      // info weather/balance 二期接入（依赖宿主 API），置灰不响应
+      // info weather/balance/todos/sleep/home/manage 动作经 pet-menu:action 总线分发（usePetEventHandlers 路由），此处无需分支
     },
     [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings],
   );

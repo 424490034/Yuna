@@ -145,6 +145,48 @@ describe('mergePetMenuItems 菜单合并', () => {
     expect(merged.find((item) => item.id === 'weather')?.label).toBe('查询天气');
   });
 
+  it('扩展区块幂等：入参已含扩展项 id 时不再插入扩展区块（重复项只出现一次）', () => {
+    const merged = mergePetMenuItems(
+      [
+        { id: 'board', label: '用量看板' },
+        { id: 'todos', label: '待办事项', separatedBefore: true },
+        { id: 'sleep', label: '睡觉' },
+        { id: 'home', label: '回到原位' },
+        { id: 'manage', label: '宠物管理' },
+        { id: 'settings', label: '桌宠设置' },
+      ],
+      false,
+      false,
+    );
+    /** 每个扩展动作 id 全列表仅出现一次 */
+    for (const id of ['todos', 'sleep', 'home', 'manage'] as const) {
+      expect(merged.filter((item) => item.id === id)).toHaveLength(1);
+    }
+    /** 已有扩展项原位保留（插入点不再追加第二个扩展区块；缺天气/余额仍补插） */
+    expect(merged.map((item) => item.id)).toEqual([
+      'board',
+      'todos',
+      'sleep',
+      'home',
+      'manage',
+      'weather',
+      'balance',
+      'settings',
+    ]);
+  });
+
+  it('更多入口幂等：入参已含 more 项时不重复插入', () => {
+    const merged = mergePetMenuItems(
+      [{ id: 'board', label: '用量看板' }],
+      false,
+      true,
+    );
+    /** 手工合并一次模拟调用方已含 more 的列表，再次合并不重复 */
+    const withMore = [...merged];
+    const again = mergePetMenuItems(withMore, false, true);
+    expect(again.filter((item) => item.id === 'more')).toHaveLength(1);
+  });
+
   it('既有非占位项保持原样（零回退）', () => {
     const merged = mergePetMenuItems(baseItems, false, false);
     expect(merged.find((item) => item.id === 'voice')).toEqual({
