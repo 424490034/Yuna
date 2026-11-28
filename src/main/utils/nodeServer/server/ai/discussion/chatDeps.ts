@@ -9,6 +9,7 @@ import type { AnyAgentTool } from '../../../../ai/tools/_shared/toolTypes';
 import { webSearchTool } from '../../../../ai/tools/openclaw/web/webSearchTool';
 import { webFetchTool } from '../../../../ai/tools/openclaw/webFetch/tool';
 import type { DiscussionTurnDeps } from './chat';
+import { mapTurnStream } from './turnStream';
 
 /** 单轮内最大工具步数（搜索+抓取一般 2~3 步，留余量防跑飞） */
 const DISCUSSION_MAX_TOOL_STEPS = 4;
@@ -37,6 +38,9 @@ function resolveModelConfig() {
   return resolution.config;
 }
 
+/** 单次生成默认输出 token 预算（思考模型思考 token 计入输出预算，512 会把正文挤空） */
+const GENERATE_ONCE_MAX_TOKENS = 2048;
+
 /** 默认依赖：aiRuntime 默认模型解析 + ai 包流式/单次生成（getter 惰性求值，随模型切换刷新） */
 export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
   streamText: (params) => {
@@ -64,7 +68,7 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
       ...(params.messages && params.messages.length > 0
         ? { messages: [...params.messages, { role: 'user' as const, content: params.prompt }] }
         : { prompt: params.prompt }),
-      maxOutputTokens: 512,
+      maxOutputTokens: params.maxOutputTokens ?? GENERATE_ONCE_MAX_TOKENS,
       abortSignal: params.abortSignal,
     });
     return res.text;
@@ -73,24 +77,6 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
   getModelLabel: () => resolveModelConfig().modelId,
 };
 
-/** 回合流块（讨论回合统一形状：文本增量 + 工具调用步） */
-type TurnStreamChunk = { type: 'text-delta'; textDelta: string } | { type: 'tool-call'; toolName: string };
+/** 回合流块（讨论回合统一形状：文本增量 + 工具调用步）；映射实现见 turnStream.ts */
+export type TurnStreamChunk = { type: 'text-delta'; textDelta: string } | { type: 'tool-call'; toolName: string };
 
-/** 将 ai 包 fullStream 转为回合事件流（text-delta 与 tool-call，其余块丢弃） */
-async function* mapTurnStream(fullStream: AsyncIterable<unknown>): AsyncIterable<TurnStreamChunk> {
-  for await (const part of fullStream) {
-    // info 文本增量块：正文流（字幕/TTS 源）
-    if ((part as { type?: string }).type === 'text-delta') {
-      const textDelta = (part as { textDelta?: unknown }).textDelta;
-      if (typeof textDelta === 'string') {
-        yield { type: 'text-delta', textDelta };
-      }
-    } else if ((part as { type?: string }).type === 'tool-call') {
-      // info 工具调用块：仅取工具名做状态广播
-      const toolName = (part as { toolName?: unknown }).toolName;
-      if (typeof toolName === 'string') {
-        yield { type: 'tool-call', toolName };
-      }
-    }
-  }
-}

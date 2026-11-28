@@ -22,7 +22,7 @@ export interface ModeratedTurnDeps {
   /** 发言回合（Task 2.4） */
   runSpeechTurn: typeof runModeratorSpeechTurn;
   /** 单次文本生成（主持人分析与 Rail 提取共用；与 DiscussionTurnDeps.generateOnce 同形） */
-  generateOnce: (opts: { system: string; prompt: string; messages?: { role: 'user' | 'assistant'; content: string }[]; abortSignal?: AbortSignal }) => Promise<string>;
+  generateOnce: (opts: { system: string; prompt: string; messages?: { role: 'user' | 'assistant'; content: string }[]; maxOutputTokens?: number; abortSignal?: AbortSignal }) => Promise<string>;
   /** 结束收敛（幂等在动作层） */
   endSession: (ctx: SessionActionContext, sessionId: string) => Promise<DesignBrief>;
 }
@@ -58,10 +58,18 @@ export async function runModeratedTurn(
 ): Promise<boolean> {
   const d = deps ?? (await defaultDeps());
   const abortSignal = opts.abortSignal;
-  // info 组装 LLM 历史（字幕流镜像仅文本消息；附件轮文本已内联入历史）
+  // info 组装 LLM 历史：text 消息 + file 消息镜像为 user text（附件内容内联，与线程桥语义一致；否则专家回合 messages 为空抛 InvalidPromptError 且专家看不到需求）
   const llmMessages = state.messages
-    .filter((m): m is DiscussionMessage & { kind: 'text' } => m.kind === 'text')
-    .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.text }));
+    .map((m): { role: 'user' | 'assistant'; content: string } | null => {
+      if (m.kind === 'text') {
+        return { role: m.role as 'user' | 'assistant', content: m.text };
+      }
+      if (m.kind === 'file' && m.attachment) {
+        return { role: 'user', content: `[附件] ${m.attachment.name}\n${m.attachment.content}` };
+      }
+      return null;
+    })
+    .filter((m): m is { role: 'user' | 'assistant'; content: string } => m !== null);
   // info 编排历史（主持人分析输入）：去掉刚入历史的最新用户消息（question 单独传）
   const history = llmMessages.slice(0, -1).map((m) => ({ role: m.role, text: m.content }));
 
@@ -80,6 +88,7 @@ export async function runModeratedTurn(
       // info 分析输入为单条 user 消息：content 映射为 prompt，messages 置空走 prompt 通道
       prompt: o.messages[o.messages.length - 1]?.content ?? '',
       messages: o.messages.slice(0, -1),
+      maxOutputTokens: o.maxOutputTokens,
       abortSignal: o.abortSignal,
     }) },
   );
@@ -93,7 +102,6 @@ export async function runModeratedTurn(
   if (abortSignal?.aborted) {
     return true;
   }
-
   // info converge：广播主持人收敛宣告后幂等收敛（endSession 重复调用复用首次收敛）
   if (decision.converge) {
     publishModeratorText(ctx, state, '各位的讨论已经足够充分，我来汇总本轮结论并生成设计简报。', abortSignal);

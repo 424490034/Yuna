@@ -93,6 +93,46 @@ function extractJson(raw: string): unknown {
   return null;
 }
 
+/** 归一化专家 id（小写并去除 -/_ 分隔符差异） */
+function normalizeExpertId(id: string): string {
+  return id.toLowerCase().replace(/[-_]/g, '');
+}
+
+/**
+ * 将模型输出的专家 id 解析到合法名录 id（导出供编排层复用）
+ * 匹配顺序：全等 → 归一化全等（-/_ 变体）→ 归一化前缀（模型常输出短 id，如 backend → backend-expert）；未命中丢弃，最多 limit 个且去重
+ */
+export function resolveSpeakers(rawIds: unknown, validIds: string[], limit = 2): string[] {
+  if (!Array.isArray(rawIds)) {
+    return [];
+  }
+  const exactSet = new Set(validIds);
+  const normMap = new Map<string, string>();
+  for (const valid of validIds) {
+    const norm = normalizeExpertId(valid);
+    if (!normMap.has(norm)) {
+      normMap.set(norm, valid);
+    }
+  }
+  const out: string[] = [];
+  for (const raw of rawIds) {
+    if (out.length >= limit) {
+      break;
+    }
+    if (typeof raw !== 'string' || raw.length === 0) {
+      continue;
+    }
+    const norm = normalizeExpertId(raw);
+    const normHit = normMap.get(norm);
+    const prefixHit = validIds.find((v) => !out.includes(v) && normalizeExpertId(v).startsWith(norm));
+    const hit = exactSet.has(raw) && !out.includes(raw) ? raw : normHit && !out.includes(normHit) ? normHit : prefixHit;
+    if (hit) {
+      out.push(hit);
+    }
+  }
+  return out;
+}
+
 /**
  * 主持人分析：返回决策；任何失败（解析失败/异常/超时）返回 null
  * 调用方以 null 触发单助手直答降级，讨论不中断
@@ -119,7 +159,8 @@ export async function analyzeModerator(
           content: `近期讨论：\n${historyText || '（无）'}\n\n用户最新输入：\n${input.question}`,
         },
       ],
-      maxOutputTokens: 512,
+      // info 思考模型思考 token 计入输出预算：512 会被挤空导致正文为空，给足余量
+      maxOutputTokens: 2048,
       abortSignal: controller.signal,
     });
 
@@ -133,11 +174,8 @@ export async function analyzeModerator(
       return null;
     }
 
-    // 合法 id 过滤 + ≤2 截断
-    const valid = new Set(input.validIds);
-    const speakers = Array.isArray(parsed.nextSpeakers)
-      ? parsed.nextSpeakers.filter((id): id is string => typeof id === 'string' && valid.has(id)).slice(0, 2)
-      : [];
+    // 专家 id 归一化解析（-/_ 变体与短 id 前缀映射到合法名录 id）+ ≤2 截断 + 去重
+    const speakers = resolveSpeakers(parsed.nextSpeakers, input.validIds);
     const converge = parsed.converge === true;
 
     // 收敛优先：忽略 nextSpeakers 与插话

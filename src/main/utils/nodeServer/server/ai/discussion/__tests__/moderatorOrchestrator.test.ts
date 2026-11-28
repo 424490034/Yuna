@@ -17,6 +17,7 @@ import type { SessionActionContext } from '../discussionSessionActions';
 import type { ModeratorDecision } from '../discussionModerator';
 import type { ModeratedTurnDeps } from '../moderatorOrchestrator';
 import { runModeratedTurn } from '../moderatorOrchestrator';
+import { analyzeModerator } from '../discussionModerator';
 
 /** 构造内置专家条目 */
 function makeExpert(assignmentKey: string, name: string, roleType: BuiltinTeamExpertSummary['roleType']): BuiltinTeamExpertSummary {
@@ -111,6 +112,25 @@ function makeOrchDeps(
 }
 
 describe('runModeratedTurn', () => {
+  it('分析调用透传 maxOutputTokens：真实 analyzeModerator 链路收到 2048（思考模型思考 token 计入输出预算）', async () => {
+    const { state } = makeState();
+    const { ctx } = makeCtx(state);
+    // info 真实 analyzeModerator + mock generateOnce 返回合法决策 JSON，锁定链路透传
+    const generateOnce = jest.fn<
+      Promise<string>,
+      [Parameters<ModeratedTurnDeps['generateOnce']>[0]]
+    >(async () => '{"nextSpeakers":["builtin-fe-lead"],"moderatorSpeaks":false,"converge":false}');
+    const deps = makeOrchDeps();
+    deps.analyze = analyzeModerator;
+    deps.generateOnce = generateOnce;
+
+    await runModeratedTurn(ctx, state, { text: '如何优化渲染性能？' }, deps);
+
+    expect(generateOnce).toHaveBeenCalled();
+    const analyzeCall = generateOnce.mock.calls[0]?.[0];
+    expect(analyzeCall.maxOutputTokens).toBe(2048);
+  });
+
   it('正常编排：专家发言带 speaker/systemPrompt/history，Rail 更新并广播', async () => {
     const { state } = makeState();
     const { ctx, published } = makeCtx(state);
@@ -219,6 +239,36 @@ describe('runModeratedTurn', () => {
     const speech = deps.runSpeechTurn as jest.Mock;
     expect(speech).toHaveBeenCalledTimes(1);
     expect(speech.mock.calls[0]?.[2].speaker.name).toBe('后端专家');
+  });
+
+  it('附件回合：file 消息镜像为 user text 消息入 llmMessages（专家可见附件内容）', async () => {
+    const { state } = makeState({
+      messages: [
+        {
+          id: 'attach-1',
+          role: 'user',
+          kind: 'file',
+          text: '需求.md',
+          attachment: { name: '需求.md', content: '缓存模块设计要求：TTL+LRU' },
+          createdAt: Date.now(),
+        },
+      ],
+    });
+    const { ctx } = makeCtx(state);
+    const deps = makeOrchDeps();
+
+    await runModeratedTurn(ctx, state, { text: '[附件] 需求.md\n缓存模块设计要求：TTL+LRU' }, deps);
+
+    const speech = deps.runSpeechTurn as jest.Mock;
+    expect(speech).toHaveBeenCalledTimes(1);
+    const messages = speech.mock.calls[0]?.[2].messages;
+    // info 专家发言历史非空且含镜像附件内容（修复 AI_InvalidPromptError: messages must not be empty）
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.some((m: { role: string; content: string }) => m.role === 'user' && m.content.includes('[附件] 需求.md'))).toBe(true);
+    expect(messages.some((m: { content: string }) => m.content.includes('TTL+LRU'))).toBe(true);
+    // info 分析输入历史剔除最新镜像消息（question 单独传，与语音路径同语义）
+    const analyzeCall = (deps.analyze as jest.Mock).mock.calls[0]?.[0];
+    expect(analyzeCall.history.every((h: { text: string }) => !h.text.includes('TTL+LRU'))).toBe(true);
   });
 
   it('流前已 abort：分析后直接返回不再产出', async () => {

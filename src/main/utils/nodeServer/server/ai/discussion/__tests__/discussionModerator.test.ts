@@ -3,7 +3,28 @@
  *
  * @jest-environment node
  */
-import { analyzeModerator, type ModeratorAnalyzeFn } from '../discussionModerator';
+import { analyzeModerator, resolveSpeakers, type ModeratorAnalyzeFn } from '../discussionModerator';
+
+/** 全量内置名录 id（与实机 scanBuiltinTeamCatalogSync 一致） */
+const ALL_IDS = ['team-lead', 'backend-expert', 'frontend-expert', 'qa-expert', 'reviewer-expert'];
+
+describe('resolveSpeakers（专家 id 归一化解析）', () => {
+  it('模型输出连字符变体（team_lead）映射到合法 id（team-lead）', () => {
+    expect(resolveSpeakers(['team_lead', 'backend'], ALL_IDS)).toEqual(['team-lead', 'backend-expert']);
+  });
+
+  it('合法 id 保持原样且去重', () => {
+    expect(resolveSpeakers(['team-lead', 'team-lead', 'qa-expert'], ALL_IDS)).toEqual(['team-lead', 'qa-expert']);
+  });
+
+  it('未识别 id 丢弃；超出 2 名截断', () => {
+    expect(resolveSpeakers(['unknown-agent', 'team-lead', 'qa-expert', 'backend-expert'], ALL_IDS)).toEqual(['team-lead', 'qa-expert']);
+  });
+
+  it('非字符串元素安全丢弃', () => {
+    expect(resolveSpeakers([null, 42, 'frontend-expert'], ALL_IDS)).toEqual(['frontend-expert']);
+  });
+});
 
 /** 构造一次性的 analyzeOnce mock（捕获系统提示词） */
 function makeDeps(reply: string | Promise<string> | Error): { deps: { analyzeOnce: ModeratorAnalyzeFn }; lastSystem: () => string } {

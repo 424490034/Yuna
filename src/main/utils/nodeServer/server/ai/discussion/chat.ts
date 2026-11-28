@@ -104,6 +104,8 @@ export interface DiscussionTurnDeps {
     system: string;
     prompt: string;
     messages?: { role: 'user' | 'assistant'; content: string }[];
+    /** 最大输出 token（可选；思考模型思考 token 计入输出预算，默认给足余量） */
+    maxOutputTokens?: number;
     abortSignal?: AbortSignal;
   }) => Promise<string>;
   /** 模型标签（Rail 芯片展示；getter 惰性求值，调用时才解析当前模型） */
