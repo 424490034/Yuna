@@ -91,6 +91,8 @@ export enum NodeIPCServerUrl {
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
   // info 桌宠对话记忆读写删（轮次成对删除/残留清理/专属线程映射）
   PetChatMemory = '/ai/petDesktop/chat-memory',
+  // info 桌宠环境天气（IP 定位 + Open-Meteo 实况，30 分钟缓存）
+  PetApiEnvironment = '/ai/petDesktop/environment',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
