@@ -38,6 +38,7 @@ import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlo
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
+import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
@@ -626,6 +627,12 @@ function ActivityLine({
 					</>
 				)}
 			</div>
+			{/* info 媒体产物（图片读取等）：字段存在时展示，缺失时不渲染 */}
+			<AgentMediaAttachments
+				mediaPath={seg.mediaPath}
+				displayTargets={seg.displayTargets}
+				onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+			/>
 			{hasExpandableBody ? (
 				<AnimatedHeightReveal open={expandedBody}>
 					{seg.detail ? (
@@ -1121,7 +1128,13 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					}
 				}
 				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情
-				return <AgentToolCard key={`u-${i}`} segment={seg} />;
+				return (
+					<AgentToolCard
+						key={`u-${i}`}
+						segment={seg}
+						onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+					/>
+				);
 			case 'plan_todo':
 				if (skipPlanTodo) return null;
 				return (

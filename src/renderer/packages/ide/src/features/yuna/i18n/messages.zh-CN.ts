@@ -4429,6 +4429,7 @@ export const messagesZhCN: Record<string, string> = {
   'agent.toolCard.resultExpandAll': '展开全部',
   'agent.toolCard.resultCollapse': '收起',
   'agent.toolCard.errorPreview': '错误预览',
+  'agent.media.unreadable': '媒体不可读：{{name}}',
   'agent.debug.title': '调试',
   'agent.debug.session': '会话',
   'agent.debug.flow': '执行流',
