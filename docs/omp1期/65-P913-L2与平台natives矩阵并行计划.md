@@ -72,3 +72,30 @@
 | macOS 签名/公证实机（D7） | 需 macOS 环境 |
 | CI 多平台矩阵实际运行（D8） | 需 CI 环境；本轮只落脚本与配置建议 |
 | win32-arm64 19.2.1 原生包 | 上游缺版，按回退告警 |
+
+---
+
+## 6. 执行记录（2026-11-27）
+
+- 基线：`a1b2867cb9000c14f21063010b6798c9ac1431d2`；计划提交 `d618835f8`；集成分支 `dev/p13-gap`。
+- 合并：`01-p913-l2` → `b8c602dd4`；`02-natives-matrix` → `4295c12ea`（均无冲突）。
+- L2 实现：
+  - 新增 `piNativesVcs.ts`：根解析四段、能力探测、`vcsJoinPatches`、错误映射；**改为运行时副本加载**——复制 `@oh-my-pi/pi-natives` JS 到 userData（`YUNA_PI_NATIVES_RUNTIME` 可覆盖），把 `import.meta.dir` 改写为 `import.meta.dirname`，平台 leaf 用目录联接复用；不再依赖 `module.registerHooks`（Node 24 下 ESM 异步钩子不可靠，且 Node 无 `import.meta.dir`）。
+  - `selectiveCommitCore`：`operationKind` 守卫、`readTreeKeepingSparse`、原生 `applyPatch` + `commitReconciled`、`vcsJoinPatches` 拼包（二进制边界）、`index.lock` 硬失败；L2-full 整体文件/二进制走 `diffBlobs(..., true)`；删除 TS 对账与 `selectiveSharedIndexCore`。
+- 矩阵脚本：`scripts/natives-matrix.mjs` + bundle 接入 + `package.json` script；对 19.2.1 poc 与 18.20.2 vendor 实跑均通过（`--json` 退出码 0）。
+- 主控修复的阻塞项：
+  - 原生包加载：registerHooks 在 Jest/Node 下无法可靠改写 `import.meta.dir`，改为运行时副本；测试替身 `diffBlobs` 通过 `core.attributesFile=* binary` 强制二进制补丁。
+  - `piNativesVcs` 测试类型/未用符号清理；真实原生套件默认 `skip`（`YUNA_PI_NATIVES_E2E=1` 才启用，Jest ESM VM 无法加载原生插件）。
+  - `gitOpsSelective*` 测试注入原生替身，避免本地无 `build/ide` 产物时误失败。
+- 门禁结果：全量 `typecheck`、`lint`（0 error / 14 既有 hooks 警告）、`rules:check`、`docs:lint`、`check:wiring`、`build` 全部通过。
+- Jest：本轮改动 9 套件 / 44 用例通过（5 skip）；受影响目录 194 套件 / 1859 用例通过，仅 `feishuRpc`（基线已知）与 `yunaImageAttachmentCache`（单跑通过）失败。
+- 真实原生验证：
+  - 运行时副本探针在纯 Node 下成功加载 19.2.1：`vcsGitDiscover`、`commitReconciled`、`diffBlobs`、`operationKind` 均为函数；
+  - Jest ESM VM 无法加载原生 `.node`，`selectiveCommitNative` 默认 skip；建议在 Electron 开发态执行：`YUNA_PI_NATIVES_E2E=1` + 有效 vendor/poc 根。
+- 未验证（skipped）：Windows arm64 19.2.1（上游缺 leaf，19.2.0 会被版本戳拒绝）、macOS hardened runtime 签名/公证（D7）、CI 六平台实跑（D8）、真实 Electron 下 L2 提交端到端。
+- 残余风险：
+  - 运行时副本每次进程首载会复制 JS 包并重建目录联接；产物缺失时报错并提示 bundle。
+  - 平台 leaf 联接依赖 Windows junction 权限；失败时硬失败并提示。
+  - D4 整体文件补丁依赖 native `diffBlobs`；旧 worker（<19.2.1）能力缺失会硬失败（符合 D3）。
+  - 矩阵脚本只校验存在性/版本，不校验 ABI/哈希/签名。
+
