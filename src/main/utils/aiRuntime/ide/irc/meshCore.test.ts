@@ -208,6 +208,26 @@ describe('AgentMesh', () => {
     b.stop();
   });
 
+  it('路由：主代理 id 因实例而异时仍送达并以 pid 归属', async () => {
+    const daemon = createDaemon();
+    const received = recordingDeliver();
+    const a = makeMesh(1001, daemon.clientFor(1001), recordingDeliver().deliver, {
+      source: { mainAgentId: () => 'thread-a', state: emptyState },
+    });
+    const b = makeMesh(1002, daemon.clientFor(1002), received.deliver, {
+      source: { mainAgentId: () => 'thread-b', state: emptyState },
+    });
+    await a.start();
+    await b.start();
+    await waitFor(() => a.peers().length === 1);
+
+    const receipt = await a.send({ pid: 1002 }, 'thread-a', 'hello');
+    expect(receipt).toEqual({ to: '1002', outcome: 'injected' });
+    expect(received.calls).toEqual([{ from: '1001', to: 'thread-b', body: 'hello' }]);
+    a.stop();
+    b.stop();
+  });
+
   it('路由：<pid>/<id> 直达子代理，非主代理发送方带 pid/id 前缀', async () => {
     const daemon = createDaemon();
     const received = recordingDeliver();
