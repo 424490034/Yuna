@@ -30,10 +30,10 @@
       "kind": "zip"
     },
     "libreoffice": {
-      "version": "26.2.6",
-      "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.6/win/x86_64/LibreOffice_26.2.6_Win_x86-64.msi",
-      "sha256": "F9877032FD908BEB9C0DDF06DF4AF5C2E85F419C42E14876C4CCE5AAE5FB2660",
-      "size": 373252096,
+      "version": "26.2.7",
+      "url": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/win/x86_64/LibreOffice_26.2.7_Win_x86-64.msi",
+      "sha256": "480FECF759FC6393BD614FBF43753EB95A8198FC1A065D41B727E3B664CD1E59",
+      "size": 373121024,
       "kind": "msi"
     },
     "h2orestart": {

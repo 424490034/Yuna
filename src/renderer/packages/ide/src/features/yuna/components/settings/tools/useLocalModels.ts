@@ -102,6 +102,25 @@ export function useLocalModels(
     [applySnapshot, queryStatus],
   );
 
+  /** 重新查询全部模型状态（整合包导入/清除后刷新） */
+  const refreshAll = useCallback(async (): Promise<void> => {
+    const queries: LocalModelQuery[] = [
+      { kind: 'embedding' },
+      { kind: 'ocr' },
+      { kind: 'stt', tier: sttTier },
+      { kind: 'ffmpeg' },
+      ...(ttsModel === 'edge' ? [] : [{ kind: 'tts' as const, modelId: ttsModel }]),
+    ];
+    for (const query of queries) {
+      try {
+        // info 串行刷新，避免共享请求实例并发互取消
+        await refreshStatus(query);
+      } catch {
+        // info 单项失败不阻塞其余模型
+      }
+    }
+  }, [refreshStatus, sttTier, ttsModel]);
+
   /** 持久化 TTS 引擎选择（Edge/本地模型切换） */
   const persistTtsChoice = useCallback(
     async (choice: TtsModelChoice): Promise<void> => {
@@ -232,6 +251,7 @@ export function useLocalModels(
     mirrorSaving,
     ttsEngineSaving,
     setMirrorInput,
+    refreshAll,
     ...actions,
     ...externalActions,
   };

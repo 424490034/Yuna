@@ -81,3 +81,9 @@ export const TTS_MODELS_DIR = path.join(LOCAL_MODELS_DIR, 'tts')
 
 // FFmpeg 运行时目录（按固定版本分目录存放，供语音合成与文件转换共用）
 export const FFMPEG_RUNTIME_DIR = path.join(LOCAL_MODELS_DIR, 'ffmpeg')
+
+// 整合包用户数据根目录（不随整合包替换而删除）
+export const LOCAL_MODEL_PACK_DATA_DIR = path.join(app.getPath('userData'), 'local-model-pack-data')
+
+// GPT-SoVITS 整合包专属数据目录（音色、参考音频、训练产物）
+export const LOCAL_MODEL_PACK_GPTSOVITS_DATA_DIR = path.join(LOCAL_MODEL_PACK_DATA_DIR, 'gptsovits')

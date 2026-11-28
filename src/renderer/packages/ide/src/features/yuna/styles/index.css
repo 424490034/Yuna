@@ -36122,6 +36122,115 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-3);
 }
 
+.ref-local-model-pack-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-bottom: 16px;
+}
+
+.ref-local-model-pack-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ref-local-model-pack-title {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	min-width: 0;
+}
+
+.ref-local-model-pack-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: var(--void-radius-md);
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+	font-size: 15px;
+	flex-shrink: 0;
+}
+
+.ref-local-model-pack-title-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.ref-local-model-pack-version {
+	padding: 2px 6px;
+	border-radius: 5px;
+	background: var(--void-accent-soft);
+	color: var(--void-accent);
+	font-size: 10px;
+	font-weight: 600;
+}
+
+.ref-local-model-pack-update {
+	font-size: 11px;
+	color: var(--void-status-warning);
+}
+
+.ref-local-model-pack-title .ref-settings-agent-card-desc {
+	margin-top: 4px;
+}
+
+.ref-local-model-pack-path {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	font-size: 12px;
+	color: var(--void-fg-3);
+}
+
+.ref-local-model-pack-path .ant-typography {
+	min-width: 0;
+	color: var(--void-fg-2);
+}
+
+.ref-local-model-pack-error {
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-status-error);
+}
+
+.ref-local-model-pack-warnings {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	border-radius: var(--void-radius-md);
+	background: var(--void-status-warning-soft);
+	color: var(--void-status-warning);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.ref-local-model-pack-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ref-local-model-pack-clear p {
+	margin: 0 0 8px;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--void-fg-2);
+}
+
+.ref-local-model-card--pack {
+	border-color: color-mix(in srgb, var(--void-accent) 28%, var(--void-border-soft));
+}
+
 .ref-local-model-list {
 	display: flex;
 	flex-direction: column;

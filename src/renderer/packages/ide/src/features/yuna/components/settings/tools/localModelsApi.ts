@@ -4,6 +4,11 @@
 import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import type {
+  LocalModelPackClearResult,
+  LocalModelPackImportResult,
+  LocalModelPackStatus,
+} from '../../../../../../../../../shared/ide/localModelPack';
+import type {
   LocalModelClearExternalPayload,
   LocalModelExternalImportResult,
   LocalModelImportPayload,
@@ -73,5 +78,26 @@ export const useLocalModelSettingsGet = () =>
 export const useLocalModelSettingsSave = () =>
   useRequest<LocalModelSettingsPayload, Partial<LocalModelSettingsPayload>>(
     { url: NodeIPCServerUrl.LocalModelSettingsSave, method: 'post' },
+    { manual: true },
+  );
+
+/** 查询整合包状态（手动触发） */
+export const useLocalModelPackStatus = () =>
+  useRequest<LocalModelPackStatus, Record<string, never>>(
+    { url: NodeIPCServerUrl.LocalModelPackStatus, method: 'post' },
+    { manual: true },
+  );
+
+/** 导入整合包（手动触发） */
+export const useLocalModelPackImport = () =>
+  useRequest<LocalModelPackImportResult, { dir: string }>(
+    { url: NodeIPCServerUrl.LocalModelPackImport, method: 'post' },
+    { manual: true },
+  );
+
+/** 清除整合包（手动触发） */
+export const useLocalModelPackClear = () =>
+  useRequest<LocalModelPackClearResult, Record<string, never>>(
+    { url: NodeIPCServerUrl.LocalModelPackClear, method: 'post' },
     { manual: true },
   );

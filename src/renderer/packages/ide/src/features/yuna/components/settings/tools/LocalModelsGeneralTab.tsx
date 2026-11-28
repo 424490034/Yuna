@@ -16,6 +16,10 @@ import {
   LOCAL_STT_MODELS,
   LOCAL_TTS_MODELS,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
+import type {
+  LocalModelPackResourceKey,
+  LocalModelPackStatus,
+} from '../../../../../../../../../shared/ide/localModelPack';
 import { LocalModelCard } from './LocalModelCard';
 import { LocalModelMirrorSource } from './LocalModelMirrorSource';
 import {
@@ -49,14 +53,21 @@ function resolveModalContainer(containerEl: HTMLElement | null): HTMLElement | f
 export interface LocalModelsGeneralTabProps {
   /** 本地模型控制器 */
   controller: LocalModelsController;
+  /** 整合包状态 */
+  packStatus: LocalModelPackStatus | null;
   /** GPT-SoVITS 引擎是否已安装 */
   gptSovitsInstalled: boolean;
 }
 
 /** 通用模型 tab */
 export function LocalModelsGeneralTab(props: LocalModelsGeneralTabProps) {
-  const { controller, gptSovitsInstalled } = props;
+  const { controller, packStatus, gptSovitsInstalled } = props;
   const { t } = useI18n();
+  /** 整合包已接管资源集合 */
+  const packCovered = useMemo<ReadonlySet<LocalModelPackResourceKey>>(
+    () => new Set(packStatus?.valid ? packStatus.covered : []),
+    [packStatus],
+  );
   const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
 
   /** 根容器回调：定位设置浮层根作为弹窗挂载点 */
@@ -141,6 +152,7 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
   'filee-engine': 'settings.localModels.ffmpeg.sourceFilee',
   'bundled-asset': 'settings.localModels.ffmpeg.sourceBundled',
   'system-path': 'settings.localModels.ffmpeg.sourceSystem',
+  pack: 'settings.localModels.pack.source',
   none: 'settings.localModels.ffmpeg.sourceNone',
 };
 
@@ -181,6 +193,27 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
     [containerEl, controller, t],
   );
 
+  /** 解析卡片对应的整合包资源键 */
+  const resolvePackKey = useCallback(
+    (kind: LocalModelKind): LocalModelPackResourceKey | null => {
+      if (kind === 'stt') return `stt:${controller.sttTier}`;
+      if (kind === 'tts') {
+        return controller.ttsModel === 'edge' ? null : `tts:${controller.ttsModel}`;
+      }
+      return kind;
+    },
+    [controller.sttTier, controller.ttsModel],
+  );
+
+  /** 判断卡片是否已被整合包接管 */
+  const isPackActive = useCallback(
+    (kind: LocalModelKind): boolean => {
+      const key = resolvePackKey(kind);
+      return key ? packCovered.has(key) : false;
+    },
+    [packCovered, resolvePackKey],
+  );
+
   return (
     <div className="ref-settings-panel ref-local-model-panel" ref={attachRoot}>
       <p className="ref-settings-lead">{t('settings.localModels.lead')}</p>
@@ -197,10 +230,12 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
         {cards.map((card) => {
           const status = controller.statuses[card.kind];
           const downloading = controller.downloadingKinds.has(card.kind);
+          const packActive = isPackActive(card.kind);
           /** ffmpeg 就绪后展示真实来源（环境变量/本地模型/转换内核/系统 PATH） */
           const ffmpegSource = controller.progressInfo.ffmpeg?.source;
-          const sourceHint =
-            card.kind === 'ffmpeg' && status === 'ready' && ffmpegSource
+          const sourceHint = packActive
+            ? t('settings.localModels.pack.source')
+            : card.kind === 'ffmpeg' && status === 'ready' && ffmpegSource
               ? t('settings.localModels.ffmpeg.source', {
                   source: t(FFMPEG_SOURCE_KEYS[ffmpegSource] ?? 'settings.localModels.ffmpeg.sourceNone'),
                 })
@@ -236,8 +271,10 @@ const FFMPEG_SOURCE_KEYS: Record<string, string> = {
               progressInfo={controller.progressInfo[card.kind]}
               downloading={downloading}
               online={card.kind === 'tts' && controller.ttsModel === 'edge'}
+              packActive={packActive}
               externalActive={controller.externalKinds[card.kind]}
               externalImportable={
+                !packActive &&
                 card.kind !== 'ffmpeg' &&
                 !(
                   card.kind === 'tts' &&

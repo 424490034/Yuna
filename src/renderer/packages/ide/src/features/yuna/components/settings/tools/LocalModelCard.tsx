@@ -93,6 +93,8 @@ interface LocalModelCardProps {
   downloading: boolean;
   /** 是否在线模型（Edge，无需下载/删除） */
   online?: boolean;
+  /** 是否由整合包接管（隐藏下载/导入/删除动作） */
+  packActive?: boolean;
   /** 是否登记了外部目录 */
   externalActive?: boolean;
   /** 是否允许文件夹登记 */
@@ -132,6 +134,7 @@ export function LocalModelCard(props: LocalModelCardProps) {
     progressInfo,
     downloading,
     online = false,
+    packActive = false,
     externalActive = false,
     externalImportable = true,
     extra,
@@ -156,7 +159,10 @@ export function LocalModelCard(props: LocalModelCardProps) {
   ) : null;
 
   return (
-    <div className="ref-local-model-card" data-model-kind={kind}>
+    <div
+      className={`ref-local-model-card${packActive ? ' ref-local-model-card--pack' : ''}`}
+      data-model-kind={kind}
+    >
       <div className="ref-local-model-card-head">
         <div className="ref-local-model-card-title">
           <span className="ref-local-model-card-icon">{icon}</span>
@@ -208,42 +214,42 @@ export function LocalModelCard(props: LocalModelCardProps) {
       {sourceHint ? <p className="ref-local-model-source">{sourceHint}</p> : null}
 
       <div className="ref-local-model-actions">
-        {!online && status === 'not_downloaded' && !isUnsupported ? (
+        {!online && !packActive && status === 'not_downloaded' && !isUnsupported ? (
           <Button type="primary" size="small" icon={<DownloadOutlined />} onClick={onDownload}>
             {t('settings.localModels.action.download')}
           </Button>
         ) : null}
-        {!online && isDownloading ? (
+        {!online && !packActive && isDownloading ? (
           <Button danger size="small" icon={<CloseCircleOutlined />} onClick={onCancel}>
             {t('settings.localModels.action.cancel')}
           </Button>
         ) : null}
-        {!online && status === 'ready' ? (
+        {!online && !packActive && status === 'ready' ? (
           <Button danger size="small" icon={<DeleteOutlined />} onClick={onRemove}>
             {t('settings.localModels.action.remove')}
           </Button>
         ) : null}
-        {!online && status === 'error' ? (
+        {!online && !packActive && status === 'error' ? (
           <Button size="small" icon={<DownloadOutlined />} onClick={onDownload}>
             {t('settings.localModels.action.retry')}
           </Button>
         ) : null}
-        {!online && !isUnsupported ? (
+        {!online && !packActive && !isUnsupported ? (
           <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
             {t('settings.localModels.action.reset')}
           </Button>
         ) : null}
-        {!online && !isUnsupported ? (
+        {!online && !packActive && !isUnsupported ? (
           <Button size="small" icon={<CloudDownloadOutlined />} onClick={onOpenDownload}>
             {t('settings.localModels.action.manualDownload')}
           </Button>
         ) : null}
-        {!online && !isUnsupported && externalImportable ? (
+        {!online && !packActive && !isUnsupported && externalImportable ? (
           <Button size="small" icon={<FolderOpenOutlined />} onClick={onImportExternal}>
             {t('settings.localModels.action.pickFolder')}
           </Button>
         ) : null}
-        {!online && !isUnsupported && externalActive ? (
+        {!online && !packActive && !isUnsupported && externalActive ? (
           <Button size="small" icon={<DisconnectOutlined />} onClick={onClearExternal}>
             {t('settings.localModels.action.clearExternal')}
           </Button>
