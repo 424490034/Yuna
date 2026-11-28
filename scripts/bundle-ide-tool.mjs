@@ -155,7 +155,15 @@ cpSync(sourceAiDir, stagingAiDir, {
   recursive: true,
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
-cpSync(sourceRelayV2Dir, stagingRelayV2Dir, {
+// info worker 共享安全契约位于 aiRuntime/securityCore，仅含纯环境/路径工具，需要一并镜像
+cpSync(
+  path.join(appRoot, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+  path.join(staging, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+  {
+    recursive: true,
+    filter: (source) => !source.includes(`${path.sep}__tests__`),
+  },
+);cpSync(sourceRelayV2Dir, stagingRelayV2Dir, {
   recursive: true,
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
