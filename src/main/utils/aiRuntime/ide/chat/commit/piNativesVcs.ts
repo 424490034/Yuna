@@ -7,6 +7,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app } from 'electron';
@@ -29,15 +30,15 @@ export interface PiVcsRepo {
 	applyPatch(patch: string, options: PiApplyOptions, signal?: AbortSignal): Promise<void>;
 }
 /** 原生模块最小能力面 */
-export interface PiNativesModule { vcsGitDiscover(dir: string): PiVcsRepo | null; }
+export interface PiNativesModule {
+	vcsGitDiscover(dir: string): PiVcsRepo | null;
+	vcsJoinPatches?: (parts: string[]) => string;
+}
 /** 根目录解析入参 */
 export interface PiNativesRootInput { cwd?: string; envRoot?: string; resourcesPath?: string; }
 /** 已解析的原生入口 */
 export interface PiNativesEntry { root: string; entry: string; }
 interface NativeVcsErrorShape { name?: unknown; code?: unknown; message?: unknown; stdout?: unknown; stderr?: unknown; }
-interface ModuleLoadResult { format?: string; source?: string | ArrayBuffer | ArrayBufferView; shortCircuit?: boolean; }
-type ModuleLoadHook = (url: string, context: unknown, nextLoad: (url: string, context: unknown) => ModuleLoadResult) => ModuleLoadResult;
-interface NodeModuleWithHooks { registerHooks?: (hooks: { load?: ModuleLoadHook }) => void; }
 type DynamicImporter = (specifier: string) => Promise<unknown>;
 const ENTRY_SUFFIX = path.join('@oh-my-pi', 'pi-natives', 'native', 'index.js');
 /** 原生引擎能力缺失时统一给出的修复提示 */
@@ -46,7 +47,6 @@ const REPAIR_HINT = '请运行 node scripts/bundle-ide-tool.mjs，并检查 work
 const dynamicImport = new Function('specifier', 'return import(specifier)') as DynamicImporter;
 let cachedModule: Promise<PiNativesModule> | null = null;
 let injectedModule: PiNativesModule | null | undefined;
-let compatInstalled = false;
 
 /** 原生引擎错误：保留 code/stdout/stderr，供上层按 code 分流 */
 export class PiNativesError extends Error {
@@ -142,46 +142,80 @@ export function preparePiNativesDir(userDataDir?: string): string {
 	return dir;
 }
 
-/** 读取加载钩子的源码文本 */
-function readSourceText(source: ModuleLoadResult['source']): string | null {
-	if (typeof source === 'string') return source;
-	if (source instanceof ArrayBuffer) return Buffer.from(source).toString('utf8');
-	if (ArrayBuffer.isView(source)) return Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString('utf8');
-	return null;
+/** 递归复制原生 JS 包（跳过二进制插件，插件由平台 leaf 提供） */
+function copyNativePackage(sourceDir: string, targetDir: string): void {
+	fs.mkdirSync(targetDir, { recursive: true });
+	for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+		const from = path.join(sourceDir, entry.name);
+		const to = path.join(targetDir, entry.name);
+		if (entry.isDirectory()) {
+			copyNativePackage(from, to);
+			continue;
+		}
+		if (!entry.isFile()) continue;
+		fs.copyFileSync(from, to);
+	}
 }
 
-/** 安装 import.meta.dir 兼容钩子：原生包在部分 Node 运行时缺少该属性 */
-async function installCompatHook(): Promise<void> {
-	if (compatInstalled) return;
-	compatInstalled = true;
-	const nodeModule = (await import('node:module')) as unknown as NodeModuleWithHooks;
-	if (typeof nodeModule.registerHooks !== 'function') return;
-	try {
-		nodeModule.registerHooks({
-			load(url, context, nextLoad) {
-				const result = nextLoad(url, context);
-				const normalized = url.replace(/\\/g, '/');
-				if (!/\/@oh-my-pi\/pi-natives\/native\/[^/]+\.js$/.test(normalized)) return result;
-				const text = readSourceText(result.source);
-				if (text === null || !text.includes('import.meta.dir')) return result;
-				return { ...result, source: text.replace(/\bimport\.meta\.dir\b/g, 'import.meta.dirname') };
-			},
-		});
-	} catch {
-		// info 运行时已注册或不支持同步钩子时保持原样
+/** 将复制的原生 JS 中的 import.meta.dir 改写为 Node 支持的 dirname */
+function patchNativeJs(dir: string): void {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const target = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			patchNativeJs(target);
+			continue;
+		}
+		if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+		const text = fs.readFileSync(target, 'utf8');
+		if (!text.includes('import.meta.dir')) continue;
+		fs.writeFileSync(target, text.replace(/\bimport\.meta\.dir\b/g, 'import.meta.dirname'), 'utf8');
 	}
+}
+
+/** 计算运行时副本根目录（不污染用户项目与安装目录） */
+function resolveRuntimeNativeBase(): string {
+	const override = process.env.YUNA_PI_NATIVES_RUNTIME;
+	if (override && override.trim()) return override;
+	try {
+		return path.join(app.getPath('userData'), 'native-runtime', 'pi-natives-module');
+	} catch {
+		return path.join(os.tmpdir(), 'yuna-pi-natives-runtime');
+	}
+}
+
+/** 复制并改写原生包，返回可被 Node 加载的入口；平台 leaf 以目录联接复用 */
+function prepareRuntimeEntry(sourceEntry: string): string {
+	const sourcePackageDir = path.dirname(path.dirname(sourceEntry));
+	const sourceScopeDir = path.dirname(sourcePackageDir);
+	const runtimeScopeDir = path.join(resolveRuntimeNativeBase(), '@oh-my-pi');
+	fs.rmSync(runtimeScopeDir, { recursive: true, force: true });
+	fs.mkdirSync(runtimeScopeDir, { recursive: true });
+	const targetPackageDir = path.join(runtimeScopeDir, path.basename(sourcePackageDir));
+	copyNativePackage(sourcePackageDir, targetPackageDir);
+	patchNativeJs(targetPackageDir);
+	for (const entry of fs.readdirSync(sourceScopeDir, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !entry.name.startsWith('pi-natives-')) continue;
+		const sourceLeaf = path.join(sourceScopeDir, entry.name);
+		const targetLeaf = path.join(runtimeScopeDir, entry.name);
+		try {
+			fs.symlinkSync(sourceLeaf, targetLeaf, 'junction');
+		} catch (error) {
+			throw unavailable(`无法建立平台原生包目录联接：${entry.name}（${error instanceof Error ? error.message : String(error)}）`);
+		}
+	}
+	return path.join(targetPackageDir, 'native', 'index.js');
 }
 
 /** 校验模块导出 */
 function assertModule(value: unknown): PiNativesModule {
-	if (typeof value !== 'object' || value === null) throw unavailable('原生入口未导出模块对象');
+	if (typeof value !== 'object' || value === null) throw unavailable('原生模块未返回模块对象');
 	if (typeof (value as { vcsGitDiscover?: unknown }).vcsGitDiscover !== 'function') {
-		throw unavailable('原生入口缺少 vcsGitDiscover');
+		throw unavailable('原生模块缺少 vcsGitDiscover');
 	}
 	return value as PiNativesModule;
 }
 
-/** 校验仓库能力；版本过低或缺能力时硬失败 */
+/** 校验仓库能力与版本缺口，缺失时硬失败 */
 export function assertRepoCapabilities(repo: PiVcsRepo): void {
 	const candidate = repo as unknown as Record<string, unknown>;
 	for (const name of ['commitReconciled', 'diffBlobs', 'operationKind', 'readTreeKeepingSparse', 'applyPatch']) {
@@ -189,7 +223,7 @@ export function assertRepoCapabilities(repo: PiVcsRepo): void {
 	}
 }
 
-/** 包装仓库方法，统一映射原生错误 */
+/** 包装仓库方法并统一映射原生错误 */
 function wrapRepo(repo: PiVcsRepo): PiVcsRepo {
 	const wrap = <T>(run: () => Promise<T>): Promise<T> => run().catch((error: unknown) => { throw mapNativeError(error); });
 	return {
@@ -202,17 +236,14 @@ function wrapRepo(repo: PiVcsRepo): PiVcsRepo {
 		applyPatch: (patch, options, signal) => wrap(() => repo.applyPatch(patch, options, signal)),
 	};
 }
-
-/** 导入原生模块 */
+/** 加载原生模块 */
 async function importPiNatives(): Promise<PiNativesModule> {
 	const resolved = resolvePiNativesEntry();
-	if (!resolved) throw unavailable('未找到 @oh-my-pi/pi-natives 原生入口');
+	if (!resolved) throw unavailable('未找到 @oh-my-pi/pi-natives 原生包');
 	preparePiNativesDir();
-	await installCompatHook();
-	return assertModule(await dynamicImport(pathToFileURL(resolved.entry).href));
+	const runtimeEntry = prepareRuntimeEntry(resolved.entry);
+	return assertModule(await dynamicImport(pathToFileURL(runtimeEntry).href));
 }
-
-/** 加载原生模块；首次成功后缓存，失败不缓存 */
 export function loadPiNatives(): Promise<PiNativesModule> {
 	if (injectedModule !== undefined) {
 		return injectedModule === null

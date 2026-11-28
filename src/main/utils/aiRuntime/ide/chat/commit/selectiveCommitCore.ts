@@ -13,7 +13,7 @@ import type { Draft, SelectedChange } from './selectiveDraft';
 import { findConflictPaths, matchesFrozenEntry, renderChangePatch } from './selectiveCommitPatchCore';
 import { readTreeEntry } from './selectiveBlobCore';
 import { readRepoIdentity, runGitText } from './selectiveRepoCore';
-import { isPiNativesError, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './piNativesVcs';
+import { isPiNativesError, loadPiNatives, openPiVcsRepo, type PiVcsOperation, type PiVcsRepo } from './piNativesVcs';
 
 /** 构建私有索引到提交之间 HEAD 移动时的重试次数 */
 const HEAD_RACE_ATTEMPTS = 3;
@@ -148,7 +148,11 @@ export async function commitSelection(
 	if (patches.length === 0) {
 		throw new Error('The selection matches HEAD; nothing to commit.');
 	}
-	const joined = patches.map((entry) => entry.patch).join('');
+	const natives = await loadPiNatives();
+	// info 使用原生拼包保证二进制/文件头边界正确，缺失时按换行边界回退
+	const joined = natives.vcsJoinPatches
+		? natives.vcsJoinPatches(patches.map((entry) => entry.patch))
+		: patches.map((entry) => (entry.patch.endsWith('\n') ? entry.patch : `${entry.patch}\n`)).join('');
 	const ownCommits = request.amend
 		? new Set(
 				(context.journal ? await context.journal.read() : []).flatMap((record) =>

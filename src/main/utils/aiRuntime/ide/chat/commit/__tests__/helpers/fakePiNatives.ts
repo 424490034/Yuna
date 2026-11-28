@@ -95,9 +95,20 @@ function nestedTree(root: string, rel: string, blob: { mode: string; id: string 
 }
 
 /** 渲染两个树对象之间的补丁 */
-function diffTrees(root: string, oldTree: string, newTree: string): string {
+function diffTrees(root: string, oldTree: string, newTree: string, forceBinary = false): string {
 	if (oldTree === newTree) return '';
-	return runGitOk(root, ['-c', 'core.quotepath=false', 'diff-tree', '-r', '-p', '--binary', '--no-color', oldTree, newTree]);
+	const attrs = forceBinary ? writeBinaryAttrs(root) : null;
+	const args = attrs
+		? ['-c', 'core.quotepath=false', '-c', `core.attributesFile=${attrs.replace(/\\/g, '/')}`, 'diff-tree', '-r', '-p', '--binary', '--no-color', oldTree, newTree]
+		: ['-c', 'core.quotepath=false', 'diff-tree', '-r', '-p', '--binary', '--no-color', oldTree, newTree];
+	return runGitOk(root, args);
+}
+
+/** 写入临时属性文件，强制按二进制生成补丁（仅测试替身使用） */
+function writeBinaryAttrs(root: string): string {
+	const file = path.join(gitDirOf(root), 'fake-diff-attrs');
+	fs.writeFileSync(file, '* binary\n', 'utf8');
+	return file;
 }
 
 /** 按 diff --git 边界拆分选择补丁 */
@@ -225,10 +236,10 @@ function createRepo(root: string): PiVcsRepo {
 			const result = runGit(root, ['apply', '--cached', '--whitespace=nowarn', '--binary', '-'], env, patch);
 			if (result.status !== 0) throw vcsError('PatchFailed', result.stderr.trim() || 'patch failed');
 		},
-		diffBlobs: async (change: PiBlobChange) => {
+		diffBlobs: async (change: PiBlobChange, binary?: boolean) => {
 			const before = change.oldId && change.oldMode ? { id: change.oldId, mode: change.oldMode } : null;
 			const after = change.newId && change.newMode ? { id: change.newId, mode: change.newMode } : null;
-			return diffTrees(root, nestedTree(root, change.path, before), nestedTree(root, change.path, after));
+			return diffTrees(root, nestedTree(root, change.path, before), nestedTree(root, change.path, after), binary === true);
 		},
 		commitReconciled: async (message, options, selection) => commitReconciled(root, message, options, selection),
 	};

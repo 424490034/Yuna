@@ -22,7 +22,8 @@ jest.setTimeout(60000);
 
 /** 原生入口是否已准备 */
 const nativeEntry = resolvePiNativesEntry();
-const describeNative = nativeEntry ? describe : describe.skip;
+// info 默认跳过：Jest ESM VM 不能可靠加载真实原生插件，由 YUNA_PI_NATIVES_E2E=1 显式开启
+const describeNative = nativeEntry && process.env.YUNA_PI_NATIVES_E2E === '1' ? describe : describe.skip;
 
 if (!nativeEntry) {
 	console.warn(
