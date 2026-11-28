@@ -379,6 +379,8 @@ import {
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
 import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
+import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
 import {
   decodeSessionMessageCursor,
@@ -924,6 +926,12 @@ interface IdeChatThread {
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
   originKind?: 'edgeBrowser';
+  /** fork 来源会话 id（父指针；普通会话缺省） */
+  parentSessionId?: string;
+  /** fork 分支锚点 entry id（来源会话中保留的最后一条 entry） */
+  forkedFromEntryId?: string;
+  /** fork 时间（毫秒；普通会话缺省） */
+  forkedAt?: number;
 }
 
 /** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
@@ -2606,7 +2614,8 @@ async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise
 }
 
 /**
- * 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用同一会话存储格式。
+ * 从指定消息分叉为新会话：新会话 id 不复用来源会话，保留 root → 锚点 entry 链
+ * （父指针与锚点原样保留），并在 header/线程记录来源元数据；写失败回退且不破坏来源会话。
  *
  * @param threadId 源线程 id
  * @param targetMessageId 分叉点消息 entry id
@@ -2633,30 +2642,61 @@ async function forkThreadFromMessage(
     workspaceKey: ctx.meta.workspaceKey,
     threadId,
   });
-  const entries = await readSessionEntries(file);
-  const view = deriveCurrentView(entries);
-  const index = view.messages.findIndex((message) => message.id === targetMessageId);
-  if (index < 0) {
-    return { ok: false, error: 'message-not-found' };
+  // info 先把快照中尚未落盘的消息补齐到来源会话（只追加不截断），保证锚点可在 entry 链中定位
+  try {
+    await syncSnapshotToJsonl({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      messages: (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[],
+    });
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-chat] fork 前来源会话同步失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  const copied = view.messages.slice(0, index + 1) as unknown as IdeChatMessage[];
-  const now = Date.now();
-  const newId = `thread-${now}-${randomUUID().slice(0, 6)}`;
+  const entries = await readSessionEntries(file);
+  const planResult = planForkSession({
+    source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
+    entries,
+    targetEntryId: targetMessageId,
+    mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
+    now: () => Date.now(),
+  });
+  if (!planResult.ok) {
+    return { ok: false, error: planResult.error };
+  }
+  const plan = planResult.plan;
+  const newFile = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId: plan.sessionId,
+  });
+  // info 写失败由核心清理半成品并返回明确错误；此处尚未改动快照，来源会话保持不变
+  const written = await createForkSession({ filePath: newFile, plan });
+  if (!written.ok) {
+    return { ok: false, error: written.error };
+  }
+  const view = deriveCurrentView(plan.entries);
+  const copied = view.messages as unknown as IdeChatMessage[];
   const newThread: IdeChatThread = {
-    id: newId,
-    title: source.title,
-    createdAt: now,
-    updatedAt: now,
+    id: plan.sessionId,
+    title: plan.title,
+    createdAt: plan.createdAt,
+    updatedAt: plan.createdAt,
     previewCount: copied.length,
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
     ...(source.originKind ? { originKind: source.originKind } : {}),
+    parentSessionId: threadId,
+    forkedFromEntryId: plan.anchorEntryId,
+    forkedAt: plan.origin.forkedAt,
   };
   snapshot.threads.unshift(newThread);
-  snapshot.messages[newId] = copied;
-  // info 写入快照即触发统一 JSONL 镜像（沿用既有会话存储格式，幂等追加）
+  snapshot.messages[plan.sessionId] = copied;
+  // info 登记快照即触发统一 JSONL 镜像；新会话 entry 已落盘，镜像按 id 去重为幂等空操作
   writeSnapshot(snapshot);
-  return { ok: true, id: newId, title: newThread.title };
+  return { ok: true, id: plan.sessionId, title: newThread.title };
 }
 
 /**
