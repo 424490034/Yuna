@@ -25,6 +25,7 @@ const TaskPanel = lazy(() =>
   import('./TaskPanel').then((mod) => ({ default: mod.TaskPanel })),
 );
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
+import { PET_CHAT_OPEN_EVENT, type PetChatOpenDetail } from './petMenuModel';
 import { usePetMenuItems } from './hooks/usePetMenuItems';
 import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
@@ -701,12 +702,16 @@ export const WhalePet: React.FC = () => {
   menuActionHooksBridgeRef.current.onOpenSettings = useCallback(() => {
     void fetchOpenSettings().catch(() => undefined);
   }, [fetchOpenSettings]);
-  // info 快捷键 T 开聊：完整对话窗 Task 11 接线，当前气泡提示占位
+  // info 快捷键 T 开聊：派发对话窗打开事件（对话窗消费；pet-chat:send 通道保留给文本发送）
   menuActionHooksBridgeRef.current.onHotkeyChat = useCallback(
-    (_detail: { petId: string }) => {
-      animation.showMessage('聊聊吧～对话功能马上就来');
+    (detail: { petId: string }) => {
+      /** 对话窗打开负载 */
+      const payload: PetChatOpenDetail = { petId: detail.petId };
+      window.dispatchEvent(
+        new CustomEvent<PetChatOpenDetail>(PET_CHAT_OPEN_EVENT, { detail: payload }),
+      );
     },
-    [animation],
+    [],
   );
 
   /** 贴边偷看唤醒（驱动器贴边实例回窗口内侧并恢复物理） */

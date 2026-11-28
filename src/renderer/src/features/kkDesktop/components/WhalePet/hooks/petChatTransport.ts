@@ -10,6 +10,7 @@ import type {
   PetChatMemoryResponse,
   PetChatRpcResponse,
 } from '../../../../../apis/ai/petDesktop';
+import { extractAssistantTextForDisplay } from '../../../../../../packages/ide/src/features/yuna/utils/agentStructuredMessage';
 import { buildSystemPrompt } from './petChatModel';
 
 /** 记忆 RPC 调用器（与 useRequest 返回的 fetcher 同签名，仅消费 data） */
@@ -22,9 +23,9 @@ export type PetChatFetcher = (
   config?: AxiosRequestConfig<IdeChatRpcBody>,
 ) => Promise<{ data?: PetChatRpcResponse } | undefined>;
 
-/** 轮询会话历史的间隔与上限（等待流式轮次落库） */
+/** 轮询会话历史的间隔与上限（等待流式轮次落库；上限≈16s，失败轮由会话终态提前收口） */
 export const PET_CHAT_POLL_MS = 400;
-export const PET_CHAT_POLL_ATTEMPTS = 150;
+export const PET_CHAT_POLL_ATTEMPTS = 40;
 
 /** 延时工具 */
 const sleep = (ms: number): Promise<void> =>
@@ -45,7 +46,25 @@ export const readAssistantCount = async (
   return messages.filter((item) => item.role === 'assistant').length;
 };
 
-/** 等待助手回复落库（轮询会话历史直至新增助手消息） */
+/** 读取本轮会话失败原因（running/waiting_input 返回 null；终态失败返回错误文案） */
+const readSessionFailure = (response: { data?: PetChatRpcResponse } | undefined): string | null => {
+  /** 会话快照代理表 */
+  const agents = response?.data?.agentSession?.agents;
+  if (!agents || typeof agents !== 'object') {
+    return null;
+  }
+  for (const entry of Object.values(agents)) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    if (entry.status === 'failed' || entry.status === 'stopped') {
+      return entry.lastError?.trim() || (entry.status === 'failed' ? '对话失败' : '对话已中止');
+    }
+  }
+  return null;
+};
+
+/** 等待助手回复落库（轮询会话历史直至新增助手消息；失败终态立即返回真实原因） */
 export const waitAssistantReply = async (
   chatFetch: PetChatFetcher,
   threadId: string,
@@ -63,13 +82,21 @@ export const waitAssistantReply = async (
     /** 助手消息列表 */
     const assistants = messages.filter((item) => item.role === 'assistant');
     if (assistants.length > baseline) {
-      return assistants[assistants.length - 1]?.content ?? '';
+      /** 落库原文（结构化 JSON 包络或纯文本） */
+      const raw = assistants[assistants.length - 1]?.content ?? '';
+      // info 结构化载荷扁平化为可读正文（工具轨迹不进气泡），纯文本原样返回
+      return extractAssistantTextForDisplay(raw, '');
+    }
+    /** 终态失败原因（失败/中止轮不会产出助手消息，立即上报不空等） */
+    const failure = readSessionFailure(response);
+    if (failure) {
+      throw new Error(failure);
     }
   }
   throw new Error('回复超时');
 };
 
-/** 注册人设策略（每次发送前刷新，环境行/记忆轮数变更即时生效） */
+/** 注册人设策略（每次发送前刷新，环境行/记忆轮数/历史摘要变更即时生效） */
 export const applyChatPolicy = async (
   memoryFetch: PetChatMemoryFetcher,
   params: {
@@ -78,6 +105,8 @@ export const applyChatPolicy = async (
     persona: string;
     memoryRounds: number;
     envLine: string;
+    /** 裁剪后的历史摘要（按 chatMemoryRounds 截断；空=不带历史） */
+    historyDigest?: string;
     actions?: readonly string[];
     animationEnabled: boolean;
   },
@@ -87,13 +116,20 @@ export const applyChatPolicy = async (
     params.animationEnabled && params.actions && params.actions.length > 0
       ? `\n\n需要表演动作时，在回复末尾追加 [动作:名称]，可用名称：${params.actions.join('、')}。`
       : '';
-  const systemPrompt = `${buildSystemPrompt(params.persona, params.memoryRounds, params.envLine)}${actionLine}`;
+  const systemPrompt = `${buildSystemPrompt(
+    params.persona,
+    params.memoryRounds,
+    params.envLine,
+    params.historyDigest ?? '',
+  )}${actionLine}`;
   await memoryFetch({
     data: {
       action: 'policy:set',
       petId: params.petId,
       threadId: params.threadId,
       systemPrompt,
+      // info 无头渠道历史窗口：主进程按最近 N 轮裁剪真正送入模型的历史（0=只带本轮）
+      historyRounds: Math.max(0, Math.trunc(params.memoryRounds)),
     },
   });
 };
