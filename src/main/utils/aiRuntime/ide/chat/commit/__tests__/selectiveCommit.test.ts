@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDraft } from '../selectiveDraftCore';
 import { commitSelection } from '../selectiveCommitCore';
+import { resetPiNativesForTests, setPiNativesModuleForTests } from '../piNativesVcs';
+import { createFakePiNativesModule } from './helpers/fakePiNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -22,6 +24,7 @@ describe('CM1 选择性提交', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
+		setPiNativesModuleForTests(createFakePiNativesModule());
 		repo = createSelectiveRepo();
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-journal-'));
 		repo.write('a.txt', 'one\ntwo\nthree\nfour\n');
@@ -30,6 +33,7 @@ describe('CM1 选择性提交', () => {
 	});
 
 	afterEach(async () => {
+		resetPiNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});

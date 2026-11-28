@@ -50,6 +50,7 @@
     "gen:ext-engine": "node scripts/gen-ext-engine-version.mjs",
     "gen:browser-relay": "node scripts/generate-browser-relay-extension.mjs",
     "build:extension-secure": "node scripts/build-download-extension-secure.mjs",
+    "natives:matrix": "node scripts/natives-matrix.mjs",
     "package:extension": "node scripts/package-download-extension.mjs",
     "verify:extension": "node scripts/verify-download-extension.mjs",
     "gen:pet-voice": "node scripts/gen-pet-voice-cues.mjs",
