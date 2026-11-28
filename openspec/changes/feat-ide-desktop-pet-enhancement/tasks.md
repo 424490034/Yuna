@@ -17,8 +17,8 @@
 
 ## Wave 3 · 多开渲染（依赖 T2/T4/T5）
 
-- [ ] T7 多实例渲染：PetInstance（动画双缓冲/朝向 scaleX/挤压 scaleY 叠加/FIFO 气泡队列/睡觉多套睡姿随机+梦话 sleepTalk:60s+被打扰拒绝台词三层文案）+ PetStage 编排 + 各实例独立 size/position/display/开关
-- [ ] T8 右键菜单扩展：天气/余额/待办/睡觉多套/宠物管理/回到原位 + 第三方菜单项「更多」收纳（owner 覆盖/重名子菜单）+ 点击音效 loading 规范
+- [x] T7 多实例渲染：PetInstance（动画双缓冲/朝向 scaleX/挤压 scaleY 叠加/FIFO 气泡队列/睡觉多套睡姿随机+梦话 sleepTalk:60s+被打扰拒绝台词三层文案）+ PetStage 编排 + 各实例独立 size/position/display/开关
+- [x] T8 右键菜单扩展：天气/余额/待办/睡觉多套/宠物管理/回到原位 + 第三方菜单项「更多」收纳（owner 覆盖/重名子菜单）+ 点击音效 loading 规范
 
 ## Wave 4 · 灵魂（依赖 T1/T7）
 
