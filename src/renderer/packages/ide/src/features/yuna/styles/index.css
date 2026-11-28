@@ -44705,3 +44705,114 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+/* ===== 消息媒体附件（mediaPath/displayTargets 展示） ===== */
+.ref-msg-media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ref-msg-media-thumb {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-msg-media-thumb:disabled {
+  cursor: default;
+}
+
+.ref-msg-media-thumb:not(:disabled):hover {
+  background: var(--void-bg-2);
+  border-color: var(--void-border);
+}
+
+.ref-msg-media-thumb-img {
+  display: block;
+  max-width: 208px;
+  max-height: 140px;
+  border-radius: var(--void-radius-sm);
+  object-fit: contain;
+  background: var(--void-bg-0);
+}
+
+.ref-msg-media-thumb-label {
+  max-width: 208px;
+  overflow: hidden;
+  color: var(--void-fg-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-msg-media-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 4px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-1);
+  color: var(--void-fg-2);
+  font-size: 12px;
+}
+
+.ref-msg-media-chip--button {
+  cursor: pointer;
+}
+
+.ref-msg-media-chip--button:hover {
+  background: var(--void-bg-2);
+  border-color: var(--void-border);
+  color: var(--void-fg-1);
+}
+
+.ref-msg-media-chip.is-loading {
+  color: var(--void-fg-3);
+}
+
+.ref-msg-media-chip.is-error {
+  color: var(--void-status-danger);
+  border-color: color-mix(in srgb, var(--void-status-danger) 35%, var(--void-border-soft));
+}
+
+.ref-msg-media-chip-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.ref-msg-media-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-msg-media-spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--void-border-soft);
+  border-top-color: var(--void-accent);
+  border-radius: 50%;
+  animation: ref-msg-media-spin 0.8s linear infinite;
+}
+
+@keyframes ref-msg-media-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -4510,6 +4510,7 @@ export const messagesEn: Record<string, string> = {
   'agent.toolCard.resultExpandAll': 'Show all',
   'agent.toolCard.resultCollapse': 'Collapse',
   'agent.toolCard.errorPreview': 'Error preview',
+  'agent.media.unreadable': 'Media not readable: {{name}}',
   'agent.debug.title': 'Debug',
   'agent.debug.session': 'Session',
   'agent.debug.flow': 'Flow',
