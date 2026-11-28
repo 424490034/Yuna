@@ -138,4 +138,61 @@ describe('主持人编排事件（Task 3.2）', () => {
     expect(next.messages).toHaveLength(0);
     expect(next).toStrictEqual(modState()); // 核心 reducer 不改状态（default 放行），旁路在通道 hook
   });
+
+  it('moderator-roster 写入本轮角色状态', () => {
+    const next = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [
+        { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'analyzing' },
+        { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+      ],
+    });
+    expect(next.moderatorRoster).toHaveLength(2);
+    expect(next.moderatorRoster?.[0].status).toBe('analyzing');
+    expect(next.moderatorRoster?.[1].speaker.name).toBe('前端专家');
+  });
+
+  it('moderator-roster 空列表隐藏状态条', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' }],
+    });
+    const next = reduceDiscussionEvent(active, { type: 'moderator-roster', participants: [] });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('用户新语音段落到达时清空上一轮角色状态', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' }],
+    });
+    const next = reduceDiscussionEvent(active, {
+      type: 'asr-final',
+      segmentId: 'seg-2',
+      text: '继续讨论',
+      sessionId: 'disc-a',
+    });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('打断事件清空角色状态', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'speaking' }],
+    });
+    const next = reduceDiscussionEvent(active, { type: 'interrupted', epoch: 2 });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('快照恢复时带回本轮角色状态', () => {
+    const snapshot = makeSnapshot('disc-a');
+    const next = buildCoreFromSnapshot({
+      ...snapshot,
+      moderatorRoster: [
+        { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' },
+        { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+      ],
+    });
+    expect(next.moderatorRoster).toHaveLength(2);
+  });
 });

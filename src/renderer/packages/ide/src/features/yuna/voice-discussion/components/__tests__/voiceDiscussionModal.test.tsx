@@ -75,6 +75,7 @@ function makeClient(overrides: Partial<DiscussionClientApi> = {}): DiscussionCli
     streamingText: '',
     agentWorking: false,
     agentWorkingSpeaker: null,
+    moderatorRoster: null,
     moderatorOn: false,
     rail: { focus: '', rootQuestion: '未锁定', you: '', understanding: '', advice: '', persisted: false },
     pending: null,
@@ -404,6 +405,29 @@ describe('VoiceDiscussionModal', () => {
     fireEvent.click(screen.getByTitle('主持人模式（点击开启）'));
     expect(client2.setModerator).toHaveBeenCalledWith(true);
     second.unmount();
+  });
+
+  it('主持人模式渲染本轮角色状态条', async () => {
+    shellInvoke.mockResolvedValue({ discussionVoice: { guideSeen: true } });
+    useDiscussionClientMock.mockReturnValue(
+      makeClient({
+        moderatorOn: true,
+        moderatorRoster: [
+          { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'analyzing' },
+          { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+        ],
+      }),
+    );
+    render(
+      <I18nProvider>
+        <VoiceDiscussionModal open onClose={jest.fn()} />
+      </I18nProvider>,
+    );
+    await screen.findByText('结束');
+    expect(screen.getByText('主持人')).toBeInTheDocument();
+    expect(screen.getByText('前端专家')).toBeInTheDocument();
+    expect(screen.getByText('分析中')).toBeInTheDocument();
+    expect(screen.getByText('思考中')).toBeInTheDocument();
   });
 
   it('结束按钮发起的 brief-ready → onBriefReady 回调被调 + 模态关闭（end 流程标记）', async () => {

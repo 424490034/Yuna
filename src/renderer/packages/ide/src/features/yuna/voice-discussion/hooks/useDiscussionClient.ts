@@ -203,6 +203,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     streamingText: core.streamingText,
     agentWorking: core.agentWorking,
     agentWorkingSpeaker: core.agentWorkingSpeaker,
+    moderatorRoster: core.moderatorRoster,
     moderatorOn: core.snapshot?.moderatorOn ?? false,
     rail: core.rail,
     pending: core.pending,

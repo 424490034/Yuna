@@ -1,6 +1,11 @@
 // info 主持人模式轮次编排：分析（主持人小模型）→ 主持人插话 → 专家顺序发言 → Rail 提取（每轮一次）
 // info 分析失败返回 false 由调用方降级单助手直答；converge 幂等收敛；打断后下一段语音重新由主持人调度
-import type { DesignBrief, DiscussionMessage, DiscussionSpeaker } from '../../../../../../shared/ide/discussionSettings';
+import type {
+  DesignBrief,
+  DiscussionMessage,
+  DiscussionSpeaker,
+  ModeratorParticipant,
+} from '../../../../../../shared/ide/discussionSettings';
 import type { BuiltinTeamExpertSummary } from '../../../../aiRuntime/ide/team/builtinTeamCatalog';
 import type { DiscussionSessionState } from './discussionSessionHost';
 import type { SessionActionContext } from './discussionSessionActions';
@@ -8,6 +13,7 @@ import { analyzeModerator } from './discussionModerator';
 import { buildModeratorRosterText } from './moderatorRoster';
 import { SentenceSegmenter } from './sentenceSplitter';
 import { buildExpertSpeechPrompt, buildRailExtractPrompt, parseRailExtraction } from './moderatorPrompts';
+import { publishRoster, updateRosterStatus } from './moderatorRosterState';
 import { runModeratorSpeechTurn } from './moderatorTurn';
 
 /** 主持人发言角色（字幕 chip 与音色映射共用） */
@@ -58,6 +64,11 @@ export async function runModeratedTurn(
 ): Promise<boolean> {
   const d = deps ?? (await defaultDeps());
   const abortSignal = opts.abortSignal;
+  if (abortSignal?.aborted) {
+    return true;
+  }
+  // info 分析阶段先点亮主持人，避免用户面对空台干等
+  publishRoster(ctx, state, [{ speaker: MODERATOR_SPEAKER, status: 'analyzing' }]);
   // info 组装 LLM 历史（字幕流镜像仅文本消息；附件轮文本已内联入历史）
   const llmMessages = state.messages
     .filter((m): m is DiscussionMessage & { kind: 'text' } => m.kind === 'text')
@@ -84,6 +95,7 @@ export async function runModeratedTurn(
     }) },
   );
   if (!decision) {
+    updateRosterStatus(ctx, state, MODERATOR_SPEAKER.id, 'failed');
     ctx.publish(
       { type: 'moderator-fallback', message: '主持人调度暂不可用，本轮由助手直接回答' },
       state.sessionId,
@@ -96,31 +108,56 @@ export async function runModeratedTurn(
 
   // info converge：广播主持人收敛宣告后幂等收敛（endSession 重复调用复用首次收敛）
   if (decision.converge) {
+    updateRosterStatus(ctx, state, MODERATOR_SPEAKER.id, 'speaking');
     publishModeratorText(ctx, state, '各位的讨论已经足够充分，我来汇总本轮结论并生成设计简报。', abortSignal);
     await d.endSession(ctx, state.sessionId);
+    updateRosterStatus(ctx, state, MODERATOR_SPEAKER.id, 'done');
     return true;
   }
+
+  // info 点名后本轮专家同时进入思考态，后续逐个切发言中/已完成
+  const selected = decision.nextSpeakers
+    .map((speakerId) => experts.find((e) => e.assignmentKey === speakerId))
+    .filter((expert): expert is BuiltinTeamExpertSummary => Boolean(expert))
+    .map<ModeratorParticipant>((expert) => ({
+      speaker: { id: expert.assignmentKey, name: expert.name, roleType: expert.roleType },
+      status: 'thinking',
+    }));
+  publishRoster(ctx, state, [
+    { speaker: MODERATOR_SPEAKER, status: decision.moderatorSpeaks ? 'speaking' : 'done' },
+    ...selected,
+  ]);
 
   // info ②主持人插话（先于专家发言；split 成句入 TTS 带主持人音色）
   if (decision.moderatorSpeaks && decision.moderatorText) {
     publishModeratorText(ctx, state, decision.moderatorText, abortSignal);
   }
+  if (decision.moderatorSpeaks) {
+    updateRosterStatus(ctx, state, MODERATOR_SPEAKER.id, 'done');
+  }
 
   // info ③专家顺序发言：名录解析（未命中跳过）+ 打断即止（后续专家不再调度）
-  for (const speakerId of decision.nextSpeakers) {
+  for (const participant of selected) {
     if (abortSignal?.aborted) {
       break;
     }
-    const expert = experts.find((e) => e.assignmentKey === speakerId);
+    const expert = experts.find((e) => e.assignmentKey === participant.speaker.id);
     if (!expert) {
       continue;
     }
-    await d.runSpeechTurn(ctx, state, {
-      speaker: { id: expert.assignmentKey, name: expert.name, roleType: expert.roleType },
-      systemPrompt: buildExpertSpeechPrompt(expert, state.depth),
-      messages: llmMessages,
-      abortSignal,
-    });
+    updateRosterStatus(ctx, state, participant.speaker.id, 'speaking');
+    try {
+      await d.runSpeechTurn(ctx, state, {
+        speaker: { id: expert.assignmentKey, name: expert.name, roleType: expert.roleType },
+        systemPrompt: buildExpertSpeechPrompt(expert, state.depth),
+        messages: llmMessages,
+        abortSignal,
+      });
+    } catch (error) {
+      updateRosterStatus(ctx, state, participant.speaker.id, 'failed');
+      throw error;
+    }
+    updateRosterStatus(ctx, state, participant.speaker.id, abortSignal?.aborted ? 'skipped' : 'done');
   }
 
   // info ④Rail 提取（每轮一次，轮次末；打断后跳过）：失败保持原 rail 静默

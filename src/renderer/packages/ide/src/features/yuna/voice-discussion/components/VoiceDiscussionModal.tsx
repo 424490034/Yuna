@@ -13,6 +13,7 @@ import { BriefCard } from './BriefCard';
 import { DepthMenu } from './DepthMenu';
 import { GuideScreen } from './GuideScreen';
 import { MiniPill } from './MiniPill';
+import { ModeratorRosterBar } from './ModeratorRosterBar';
 import { RailBar } from './RailBar';
 import { SubtitleFlow } from './SubtitleFlow';
 import { VoiceControls } from './VoiceControls';
@@ -331,6 +332,9 @@ export function VoiceDiscussionModal({
             pending={client.pending}
             onConfirmPending={client.confirmPending}
           />
+          {client.moderatorOn && client.moderatorRoster ? (
+            <ModeratorRosterBar participants={client.moderatorRoster} />
+          ) : null}
           {subtitleOn ? (
             <SubtitleFlow
               messages={client.messages}

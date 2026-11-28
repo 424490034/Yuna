@@ -12,6 +12,7 @@ import type {
   DiscussionPhase,
   DiscussionRail,
   DiscussionSnapshot,
+  ModeratorParticipant,
   PendingFrameChange,
 } from '../../../../../../../../shared/ide/discussionSettings';
 import { createDiscussionSseClient } from '../utils/sseClient';
@@ -40,6 +41,8 @@ export interface DiscussionCoreState {
   agentWorking: boolean;
   /** 进行中工具调用的角色（主持人编排路径携带；单助手路径为 null） */
   agentWorkingSpeaker: DiscussionMessage['speaker'] | null;
+  /** 本轮主持人与专家状态（主持人模式；空表示隐藏状态条） */
+  moderatorRoster: ModeratorParticipant[] | null;
 }
 
 /** 核心聚合状态初始值（idle / 全空） */
@@ -55,6 +58,7 @@ export const INITIAL_CORE_STATE: DiscussionCoreState = {
   brief: null,
   agentWorking: false,
   agentWorkingSpeaker: null,
+  moderatorRoster: null,
 };
 
 /** 由服务端快照构建核心状态（全量替换基准） */
@@ -71,6 +75,7 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
     brief: snapshot.brief,
     agentWorking: false,
     agentWorkingSpeaker: null,
+    moderatorRoster: snapshot.moderatorRoster ?? null,
   };
 }
 
@@ -97,6 +102,10 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
     case 'agent-working':
       return { ...state, agentWorking: true, agentWorkingSpeaker: evt.speaker ?? null };
 
+    // info 主持人本轮角色状态（空列表表示隐藏状态条）
+    case 'moderator-roster':
+      return { ...state, moderatorRoster: evt.participants.length > 0 ? evt.participants : null };
+
     // info 用户语音段落历史：同 segmentId 去重（重传/重复事件只保留一条）
     case 'asr-final': {
       if (state.messages.some((item) => item.id === evt.segmentId)) {
@@ -105,6 +114,7 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return {
         ...state,
         messages: [...state.messages, { id: evt.segmentId, role: 'user', kind: 'text', text: evt.text, createdAt: Date.now() }],
+        moderatorRoster: null,
       };
     }
 
@@ -144,9 +154,9 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return { ...state, messages };
     }
 
-    // info 打断：流式文本作废（播放器 stopAll/setEpoch 副作用在 hook 层）
+    // info 打断：流式文本作废并清空本轮角色状态条（播放器 stopAll/setEpoch 副作用在 hook 层）
     case 'interrupted':
-      return { ...state, streamingText: '', streamTurnId: null };
+      return { ...state, streamingText: '', streamTurnId: null, moderatorRoster: null };
 
     case 'rail':
       return { ...state, rail: evt.rail };
@@ -155,7 +165,7 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return { ...state, pending: evt.change };
 
     case 'brief-ready':
-      return { ...state, brief: evt.brief };
+      return { ...state, brief: evt.brief, moderatorRoster: null };
 
     // info tts-frame / tts-skip / error 不改核心状态（副作用在通道 hook）
     default:

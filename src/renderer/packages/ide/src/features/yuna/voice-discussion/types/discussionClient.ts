@@ -8,6 +8,7 @@ import type {
   DiscussionPhase,
   DiscussionRail,
   DiscussionSnapshot,
+  ModeratorParticipant,
   PendingFrameChange,
 } from '../../../../../../../../shared/ide/discussionSettings';
 
@@ -27,6 +28,8 @@ export interface DiscussionClientState {
   agentWorking: boolean;
   /** 进行中工具调用的角色（主持人编排路径 agent-working 事件携带；null 表示单助手路径） */
   agentWorkingSpeaker: DiscussionMessage['speaker'] | null;
+  /** 本轮主持人与专家状态（主持人模式；null 表示隐藏状态条） */
+  moderatorRoster: ModeratorParticipant[] | null;
   /** 主持人模式开关（快照 moderatorOn；驱动顶栏按钮态） */
   moderatorOn: boolean;
   /** Rail 状态 */

@@ -5,6 +5,7 @@ import type {
   DiscussionMessage,
   DiscussionPhase,
   DiscussionRail,
+  ModeratorParticipant,
   PendingFrameChange,
   DesignBrief,
 } from '../../../../../../shared/ide/discussionSettings';
@@ -23,6 +24,8 @@ export interface DiscussionSessionState {
   muted: boolean;
   /** 主持人模式开关（默认 false；下一轮起生效，不影响当前在途回合） */
   moderatorOn: boolean;
+  /** 本轮主持人/专家状态（主持人固定第一项，空数组表示未开始） */
+  moderatorRoster: ModeratorParticipant[];
   /** 创建墙钟（毫秒） */
   startedAt: number;
   /** 主对话线程桥（消息历史与工具执行真相源） */
