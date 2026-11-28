@@ -37,6 +37,14 @@ export type AgentToolResultContentBlock =
 /** 结构化工具结果内容（纯文本或块数组） */
 export type AgentToolResultContent = string | AgentToolResultContentBlock[];
 
+/** 工具结果附带的媒体展示元数据（可选） */
+export type AgentToolMediaRef = {
+  /** 媒体源文件绝对路径 */
+  mediaPath?: string;
+  /** 应展示的目标列表 */
+  displayTargets?: string[];
+};
+
 /** 文本块 */
 export type AgentAssistantTextPart = { type: 'text'; text: string; step?: number };
 
@@ -47,8 +55,12 @@ export type AgentAssistantToolPart = {
   name: string;
   args: Record<string, unknown>;
   result: string;
-  /** 多模态结构化结果（与文本 result 并存；Anthropic structuredContent / AI SDK content 输出的持久化形态） */
+  /** 多模态结构化结果，与文本 result 并存 */
   resultStructured?: AgentToolResultContent;
+  /** 媒体源文件绝对路径（工具结果显式提供时透传展示） */
+  mediaPath?: string;
+  /** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
+  displayTargets?: string[];
   success: boolean;
   /** 嵌套子 agent 工具轨迹标记：所属主工具调用 id */
   subParent?: string;
@@ -446,6 +458,7 @@ export interface StructuredTurnBuilder {
     result: string,
     success: boolean,
     resultStructured?: AgentToolResultContent,
+    media?: AgentToolMediaRef,
   ): void;
   /** 是否无任何内容 */
   isEmpty(): boolean;
@@ -590,6 +603,7 @@ export function createStructuredTurnBuilder(options?: {
       result: string,
       success: boolean,
       resultStructured?: AgentToolResultContent,
+      media?: AgentToolMediaRef,
     ): void {
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
@@ -598,6 +612,12 @@ export function createStructuredTurnBuilder(options?: {
           p.success = success;
           if (resultStructured !== undefined) {
             p.resultStructured = resultStructured;
+          }
+          if (media?.mediaPath) {
+            p.mediaPath = media.mediaPath;
+          }
+          if (media?.displayTargets && media.displayTargets.length > 0) {
+            p.displayTargets = [...media.displayTargets];
           }
           return;
         }

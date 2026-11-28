@@ -32,6 +32,10 @@ export type LiveToolBlock = {
 	phase: LiveToolPhase;
 	success?: boolean;
 	resultText?: string;
+	/** 媒体源文件绝对路径（工具结果显式提供时透传展示） */
+	mediaPath?: string;
+	/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
+	displayTargets?: string[];
 };
 
 export type LiveAgentBlock =
@@ -260,7 +264,8 @@ function applyToolResultRoot(
 	toolUseId: string,
 	name: string,
 	result: string,
-	success: boolean
+	success: boolean,
+	media?: { mediaPath?: string; displayTargets?: string[] }
 ): LiveAgentBlock[] {
 	const copy = blocks.slice();
 	let j = findToolBlockIndexByUseId(copy, toolUseId);
@@ -281,6 +286,8 @@ function applyToolResultRoot(
 			success,
 			resultText: result,
 			toolUseId: toolUseId || cur.toolUseId,
+			...(media?.mediaPath ? { mediaPath: media.mediaPath } : {}),
+			...(media?.displayTargets ? { displayTargets: media.displayTargets } : {}),
 		};
 		return copy;
 	}
@@ -297,6 +304,8 @@ function applyToolResultRoot(
 			phase: 'done',
 			success,
 			resultText: result,
+			...(media?.mediaPath ? { mediaPath: media.mediaPath } : {}),
+			...(media?.displayTargets ? { displayTargets: media.displayTargets } : {}),
 		},
 	];
 }
@@ -313,6 +322,8 @@ export type LiveAgentChatPayload =
 			success: boolean;
 			toolCallId: string;
 			parentToolCallId?: string;
+			mediaPath?: string;
+			displayTargets?: string[];
 	  }
 	| { type: 'tool_progress'; name: string; phase: string; detail?: string; parentToolCallId?: string };
 
@@ -356,7 +367,7 @@ export function applyLiveAgentChatPayload(
 
 	if (payload.type === 'tool_result') {
 		if (payload.parentToolCallId) return state;
-		blocks = applyToolResultRoot(blocks, payload.toolCallId, payload.name, payload.result, payload.success);
+		blocks = applyToolResultRoot(blocks, payload.toolCallId, payload.name, payload.result, payload.success, { ...(payload.mediaPath ? { mediaPath: payload.mediaPath } : {}), ...(payload.displayTargets ? { displayTargets: payload.displayTargets } : {}) });
 		return { blocks };
 	}
 
@@ -516,6 +527,8 @@ export function liveBlocksToAssistantSegments(blocks: LiveAgentBlock[], t: TFunc
 					args: parsedArgs,
 					result: b.phase === 'done' ? b.resultText : undefined,
 					success: b.phase === 'done' ? b.success !== false : undefined,
+					...(b.mediaPath ? { mediaPath: b.mediaPath } : {}),
+					...(b.displayTargets ? { displayTargets: b.displayTargets } : {}),
 				});
 				continue;
 			}

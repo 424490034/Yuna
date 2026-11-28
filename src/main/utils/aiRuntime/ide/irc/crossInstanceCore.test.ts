@@ -7,7 +7,7 @@ import {
   resolveCrossInstanceUrl,
   toCrossInstancePeerView,
 } from './crossInstanceCore';
-import type { MeshPeer } from './meshProtocolCore';
+import type { MeshPeer, MeshSubagent } from './meshProtocolCore';
 
 // info 构造 mesh 名单条目
 function makePeer(pid: number, agents: Array<{ id: string; status: string }> = []): MeshPeer {
@@ -17,7 +17,7 @@ function makePeer(pid: number, agents: Array<{ id: string; status: string }> = [
     status: 'running',
     agents: agents.map((agent) => ({
       id: agent.id,
-      status: agent.status as MeshPeer['status'],
+      status: agent.status as MeshSubagent['status'],
       sessionFile: `/s/${agent.id}.jsonl`,
       artifactsDir: `/s/${agent.id}`,
     })),
