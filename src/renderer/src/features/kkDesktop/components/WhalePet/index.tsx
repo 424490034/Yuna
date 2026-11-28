@@ -32,7 +32,7 @@ import { PET_PHRASES, pickPhrase } from './consts/phrases';
 import { clamp } from './utils/schedule';
 import { usePetSettingsUpdate, usePetDesktopHide, usePetDesktopClose, usePetDesktopOpenSettings, usePetDesktopUsageReport } from '../../../../apis/ai/petDesktop';
 import { usePetVoiceInput } from './hooks/usePetVoiceInput';
-import type { PetInstanceState } from './hooks/usePetHitArea';
+import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
 import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
 import { usePetLocalLoop } from './hooks/usePetLocalLoop';
