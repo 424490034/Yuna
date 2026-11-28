@@ -87,7 +87,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
 }) => {
   /** FIFO 队列（head 为当前展示项；写侧后写追加不覆盖） */
   const [queue, setQueue] = useState<PetBubbleItem[]>([]);
-  /** 队列写入去重引用（同文案且上一条未消费时不再追加） */
+  /** 最近一条入队文案引用（连写去重；文案清空时重置，放行同文案再次入队） */
   const lastEnqueuedRef = useRef('');
   /** 当前展示项（队首消费中） */
   const head = queue[0] ?? null;
@@ -108,18 +108,18 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
   /** 展示文案内容 */
   const displayMessage = displayItem?.message ?? '';
 
-  /** 新文案入队（同文案去重；override 展示期间照常排队） */
+  /** 新文案入队（连写去重按最近入队文案判定；message 变化才是入队信号，依赖完整无需关闭校验） */
   useEffect(() => {
     if (!message) {
+      // info 文案清空即重置去重引用：同一文案再次写入（经空串过渡）可重新入队
+      lastEnqueuedRef.current = '';
       return;
     }
-    if (message === lastEnqueuedRef.current && queue.length > 0) {
+    if (message === lastEnqueuedRef.current) {
       return;
     }
     lastEnqueuedRef.current = message;
     setQueue((prev) => [...prev, { message, threadId: '' }]);
-    // info queue 长度仅作去重比对，message 变化才是入队信号
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [message]);
 
   /** 展示项变化驱动可见态 */

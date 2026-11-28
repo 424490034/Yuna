@@ -63,6 +63,35 @@ describe('PetBubble FIFO 队列', () => {
     expect(view.queryByText('重复')).toBeNull();
   });
 
+  it('队列清空后同文案经空串过渡再次写入可重新入队（去重引用重置）', () => {
+    const view = render(<PetBubble message="老文案" {...baseProps} />);
+    act(() => {
+      jest.advanceTimersByTime(3200);
+    });
+    expect(view.queryByText('老文案')).toBeNull();
+    // 上游队列过渡：文案清空（去重引用重置）→ 同文案再次写入应放行重新展示
+    act(() => {
+      view.rerender(<PetBubble message="" {...baseProps} />);
+    });
+    act(() => {
+      view.rerender(<PetBubble message="老文案" {...baseProps} />);
+    });
+    expect(view.getByText('老文案')).toBeTruthy();
+  });
+
+  it('出队后 props 仍停留旧文案不会自动重入队', () => {
+    const view = render(<PetBubble message="停留" {...baseProps} />);
+    act(() => {
+      jest.advanceTimersByTime(3200);
+    });
+    expect(view.queryByText('停留')).toBeNull();
+    // 不触发 rerender（message prop 未变化），推进任意时间仍不重新显示
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(view.queryByText('停留')).toBeNull();
+  });
+
   it('override 打字机优先显示、不入队，清空后回到队首', () => {
     const view = render(<PetBubble message="排队话" override="" {...baseProps} />);
     expect(view.getByText('排队话')).toBeTruthy();

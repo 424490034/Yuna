@@ -35,7 +35,7 @@ import { usePetVoiceInput } from './hooks/usePetVoiceInput';
 import { usePetHitArea, type PetInstanceState } from './hooks/usePetHitArea';
 import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
-import { usePetLocalLoop } from './hooks/usePetLocalLoop';
+import { usePetLocalLoop, type PetLocalPhase } from './hooks/usePetLocalLoop';
 import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
@@ -66,8 +66,8 @@ type PetInstanceConfigLike = {
 
 /** 次实例舞台控制器注册表（petId → 控制器；模块级供 LocalLoopBinder 与快照上报消费） */
 const localStageRegistry = new Map<string, PetStageController>();
-/** 次实例本地阶段注册表（petId → 阶段；state-report sleeping 判定） */
-const localPhaseRegistry = new Map<string, 'idle' | 'sleep-enter' | 'sleep-loop'>();
+/** 次实例本地阶段引用注册表（petId → 阶段引用；state-report sleeping 判定读实时值） */
+const localPhaseRegistry = new Map<string, React.MutableRefObject<PetLocalPhase>>();
 /** 次实例睡觉切换注册表（petId → toggle；悬停快捷键 S 路由） */
 const localSleepToggles = new Map<string, () => void>();
 /** 最近悬停实例 id（快捷键路由依据；pointerEnter 更新） */
@@ -165,15 +165,15 @@ const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({ petId, onSay, sleepTa
     onSay: useCallback((text: string) => onSayRef.current(petId, text), [petId]),
     sleepTalkMs,
   });
-  /** 睡觉切换注册（挂载写入、卸载注销） */
+  /** 注册表登记（挂载写入、卸载注销：睡觉切换 + 阶段引用实时值） */
   useEffect(() => {
     localSleepToggles.set(petId, loop.toggleSleep);
+    localPhaseRegistry.set(petId, loop.phaseRef);
     return () => {
       localSleepToggles.delete(petId);
+      localPhaseRegistry.delete(petId);
     };
   }, [petId, loop]);
-  /** 阶段引用实时同步（state-report 读最新值） */
-  localPhaseRegistry.set(petId, loop.phaseRef.current);
   return null;
 };
 
@@ -193,7 +193,7 @@ export const WhalePet: React.FC = () => {
 
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const petSettingsState = usePetSettings();
-  const { settings, settingsRef, petsRef } = petSettingsState;
+  const { settings, settingsRef, pets } = petSettingsState;
 
   /** 每实例气泡路由（次实例/梦话文案 map；主实例走编排 bubbleMessage） */
   const bubbleRouter = usePetBubbleRouter();
@@ -225,8 +225,8 @@ export const WhalePet: React.FC = () => {
 
   /** 桌宠可见实例列表（display 含 desktop 渲染；首只为编排主实例，余为自主次实例） */
   const petInstances = useMemo<PetInstanceConfigLike[]>(() => {
-    /** 设置侧实例列表 */
-    const list = petsRef.current;
+    /** 设置侧实例列表（响应式快照，主进程推送增删即重算） */
+    const list = pets;
     /** 隐藏实例过滤（display none/web 不渲染） */
     const visible = list.filter((pet) => pet.display !== 'none' && pet.display !== 'web');
     if (visible.length > 0) {
@@ -234,7 +234,18 @@ export const WhalePet: React.FC = () => {
     }
     // info 兜底：列表空或全隐藏时回退全局 size 单实例（单实例行为零回退）
     return [{ id: 'main', size: petSize }];
-  }, [petsRef, petSize]);
+  }, [pets, petSize]);
+
+  /** 移除实例气泡清理（实例删除后清空路由队列残留，防上报与渲染残留过期文案） */
+  useEffect(() => {
+    /** 存活实例 id 集合 */
+    const aliveIds = new Set(petInstances.map((pet) => pet.id));
+    for (const petId of Object.keys(bubbleRouter.messages)) {
+      if (!aliveIds.has(petId)) {
+        bubbleRouter.clear(petId);
+      }
+    }
+  }, [petInstances, bubbleRouter]);
 
   /** 主实例 id（编排实例 = 可见列表首只） */
   const primaryPetId = petInstances[0]?.id ?? 'main';
@@ -514,11 +525,12 @@ export const WhalePet: React.FC = () => {
       const edge = pet.size ?? petEdge;
       /** 是否编排主实例 */
       const isPrimary = pet.id === primaryPetId;
-      /** 是否睡中（主实例读编排阶段，次实例读本地阶段表） */
+      /** 次实例本地阶段（注册表存引用，读 .current 实时值） */
+      const localPhase = localPhaseRegistry.get(pet.id)?.current ?? 'idle';
+      /** 是否睡中（主实例读编排阶段，次实例读本地阶段实时值） */
       const sleeping = isPrimary
         ? phase === 'sleep-enter' || phase === 'sleep-loop'
-        : localPhaseRegistry.get(pet.id) === 'sleep-enter' ||
-          localPhaseRegistry.get(pet.id) === 'sleep-loop';
+        : localPhase === 'sleep-enter' || localPhase === 'sleep-loop';
       out.push({
         id: pet.id,
         x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
@@ -875,6 +887,35 @@ export const WhalePet: React.FC = () => {
     [boardOpen, tasksOpen, voiceInput.sttAvailable, isOrb, settings],
   );
 
+  /** 🎤 麦克风角标插槽内容（挂主实例本体盒内左上角随实例移动；贴边/STT 不可用/空闲隐藏时不挂载） */
+  const micCorner =
+    !peekSide && voiceInput.sttAvailable && voiceInput.micVisible ? (
+      <MicToggle
+        key="pet-mic"
+        onClick={(e) => {
+          e.stopPropagation();
+          voiceInput.toggleRecording();
+        }}
+        title={voiceInput.recording ? '停止并识别' : '语音输入'}
+        data-pet-hit
+      >
+        {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
+      </MicToggle>
+    ) : null;
+
+  /** 精灵球贴边态：保持现有静态偷看图（鲸鱼娘走下方动画裁切） */
+  if (isOrb && peekSide) {
+    return (
+      <PetRoot>
+        <PeekEdge
+          side={peekSide}
+          size={petEdge}
+          onWake={handlePeekWake}
+        />
+      </PetRoot>
+    );
+  }
+
   /**
    * 气泡自动选位：头顶空间够（≥ 90px 气泡高估值）→ top；
    * 否则左右选空间更大一侧（≥ 160px）；兜底 bottom。
@@ -950,21 +991,9 @@ export const WhalePet: React.FC = () => {
             onPointerEnterAt={handlePointerEnterAt}
             onPointerLeave={hotkeys.onPointerLeave}
             stageBinders={stageBinders}
+            cornerSlot={micCorner}
+            cornerSlotPetId={primaryPetId}
           />
-          {/* 🎤 麦克风角标（恢复被静默删除的快捷录音入口；挂主实例本体左上角，STT 可用且可见时渲染） */}
-          {!peekSide && voiceInput.sttAvailable && voiceInput.micVisible && (
-            <MicToggle
-              key="pet-mic"
-              onClick={(e) => {
-                e.stopPropagation();
-                voiceInput.toggleRecording();
-              }}
-              title={voiceInput.recording ? '停止并识别' : '语音输入'}
-              data-pet-hit
-            >
-              {voiceInput.recording ? '⏹' : voiceInput.transcribing ? '…' : '🎤'}
-            </MicToggle>
-          )}
           {/* 次实例自主循环挂载（每只一个 binder；渲染 null 不产出 DOM） */}
           {petInstances.filter((pet) => pet.id !== primaryPetId).map((pet) => (
             <LocalLoopBinder

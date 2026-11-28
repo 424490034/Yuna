@@ -39,6 +39,8 @@ export type PetInstanceProps = {
   bubblePlacement: 'top' | 'bottom' | 'left' | 'right';
   /** 全局界面字号（气泡字号缩放因子） */
   font: number;
+  /** 角标插槽（渲染进本体盒内左上角随实例移动；编排层仅传给主实例） */
+  cornerSlot?: React.ReactNode;
   /** 气泡点击回调（携带队列项） */
   onBubbleClick?: (item: PetBubbleItem) => void;
   /** 悬停进入（编排层按实例路由） */
@@ -76,6 +78,7 @@ export const PetInstance = memo(
       bubbleOverride,
       bubblePlacement,
       font,
+      cornerSlot,
       onBubbleClick,
       onPointerEnter,
       onPointerLeave,
@@ -105,6 +108,8 @@ export const PetInstance = memo(
         data-pet-instance={instance.id}
       >
         <InstanceBox>
+          {/* 角标插槽（麦克风等；absolute 相对本体盒左上角定位，负偏移由父层 overflow visible 放行） */}
+          {cornerSlot}
           <PetBubble
             message={bubbleMessage}
             override={bubbleOverride}
