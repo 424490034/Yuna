@@ -123,6 +123,19 @@ describe('物化策略键', () => {
       buildVersion: '1.0.0',
     });
     expect(first).not.toBe(second);
+    // info 端点与构建版本同样参与身份键，任一维度变化都切换到独立缓存行
+    const otherBaseUrl = resolveModelMaterializationPolicy({
+      apiProtocol: 'openai-completions',
+      baseUrl: 'https://api.example.com/v2/',
+      buildVersion: '1.0.0',
+    });
+    const otherVersion = resolveModelMaterializationPolicy({
+      apiProtocol: 'openai-completions',
+      baseUrl: 'https://api.example.com/v1/',
+      buildVersion: '1.1.0',
+    });
+    expect(otherBaseUrl).not.toBe(first);
+    expect(otherVersion).not.toBe(first);
     process.env[MODEL_MATERIALIZATION_POLICY_ENV] = 'forced-policy';
     expect(
       resolveModelMaterializationPolicy({ apiProtocol: 'openai-completions' }),
