@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { commitSelection } from '../selectiveCommitCore';
 import { createDraft } from '../selectiveDraftCore';
+import { resetPiNativesForTests, setPiNativesModuleForTests } from '../piNativesVcs';
+import { createFakePiNativesModule } from './helpers/fakePiNatives';
 import {
 	createFixtureJournal,
 	createSelectiveRepo,
@@ -24,11 +26,13 @@ describe('CM4 Unicode 文件名保真', () => {
 	let journalDir = '';
 
 	beforeEach(async () => {
+		setPiNativesModuleForTests(createFakePiNativesModule());
 		repo = createSelectiveRepo('selective-unicode-');
 		journalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'selective-unicode-journal-'));
 	});
 
 	afterEach(async () => {
+		resetPiNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDir, { recursive: true, force: true });
 	});
