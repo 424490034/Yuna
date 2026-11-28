@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NATIVE_PLATFORMS, formatMatrixReport, validateNativesMatrix } from './natives-matrix.mjs';
 
 // info 仓库根目录（脚本位于 scripts/ 下）
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -280,6 +281,23 @@ console.log('[bundle-ide-tool] natives 已拷贝到 staging/vendor');
 const distNodeModules = path.join(distDir, 'node_modules');
 rmSync(distNodeModules, { recursive: true, force: true });
 cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
+
+// info 5.2 平台原生包矩阵校验：校验主包/平台 leaf 版本一致（arm64 缺失目标版本时允许显式回退并告警）
+const matrixPlatform = `${process.platform}-${process.arch}`;
+if (NATIVE_PLATFORMS.includes(matrixPlatform)) {
+  const matrixReport = validateNativesMatrix({ root: distNodeModules, platforms: [matrixPlatform] });
+  if (!matrixReport.ok) {
+    console.error('[bundle-ide-tool] 平台原生包矩阵校验失败');
+    console.error(formatMatrixReport(matrixReport));
+    process.exit(1);
+  }
+  for (const warning of matrixReport.warnings) {
+    console.warn(`[bundle-ide-tool] 原生包矩阵告警: ${warning}`);
+  }
+  console.log(`[bundle-ide-tool] 原生包矩阵校验通过 (${matrixPlatform})`);
+} else {
+  console.warn(`[bundle-ide-tool] 当前平台 ${matrixPlatform} 不在原生包矩阵内，跳过矩阵校验`);
+}
 
 // info 6. 握手自检：spawn dist 产物，等 ready 帧后 ping，收 ok 即通过
 /** 握手自检：以 dist 为 cwd 启动产物并完成 ready+ping 往返 */
