@@ -49,6 +49,8 @@ export interface LocalModelStatusPayload {
   attempt?: number;
   /** 是否登记了外部目录 */
   external?: boolean;
+  /** 是否由整合包接管 */
+  pack?: boolean;
   /** 真实来源（仅 ffmpeg 运行时返回） */
   source?: string;
   /** 最近一次下载失败原因 */
@@ -125,6 +127,8 @@ export interface LocalModelsController {
   ttsEngineSaving: boolean;
   /** 更新下载源输入 */
   setMirrorInput: (value: string) => void;
+  /** 重新查询全部模型状态 */
+  refreshAll: () => Promise<void>;
   /** 保存下载源 */
   saveMirror: () => Promise<void>;
   /** 切换 STT 档位 */

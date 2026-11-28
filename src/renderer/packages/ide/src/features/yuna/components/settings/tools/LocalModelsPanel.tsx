@@ -7,8 +7,10 @@ import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '.
 import { SettingsTabPanel } from '../settingsTabBar.styles';
 import { SettingsPanelSkeleton } from '../SettingsPanelSkeleton';
 import { LocalModelsGeneralTab } from './LocalModelsGeneralTab';
+import { LocalModelPackCard } from './LocalModelPackCard';
 import { useGptSovitsInstalled } from './gptsovits/useGptSovitsInstalled';
 import { useLocalModels } from './useLocalModels';
+import { useLocalModelPack } from './useLocalModelPack';
 
 const FileeSettingsPanel = lazy(() =>
   import('./filee/FileeSettingsPanel').then((m) => ({ default: m.FileeSettingsPanel })),
@@ -32,6 +34,13 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
   const controller = useLocalModels(t, shell);
   const { installed: gptSovitsInstalled, refresh: refreshGptSovitsInstalled } =
     useGptSovitsInstalled();
+  /** 整合包变化后刷新模型与 GPT-SoVITS 状态 */
+  const refreshAll = controller.refreshAll;
+  const handlePackChanged = useCallback(async (): Promise<void> => {
+    await refreshAll().catch(() => undefined);
+    await refreshGptSovitsInstalled().catch(() => undefined);
+  }, [refreshAll, refreshGptSovitsInstalled]);
+  const pack = useLocalModelPack({ t, onChanged: handlePackChanged });
   const [tab, setTab] = useState<LocalModelsTabId>('general');
   // info 已访问过的 tab：首次访问才挂载，之后保持挂载以保留面板状态
   const [visited, setVisited] = useState<ReadonlySet<LocalModelsTabId>>(
@@ -70,10 +79,12 @@ export function LocalModelsPanel({ shell = null }: LocalModelsPanelProps) {
 
   return (
     <SettingsTabPanel>
+      <LocalModelPackCard controller={pack} t={t} />
       <SettingsTabGroup tabs={tabs} active={tab} onChange={handleTabChange} ariaLabel={t('settings.tabsAria')} />
       <SettingsTabBody hidden={tab !== 'general'}>
         <LocalModelsGeneralTab
           controller={controller}
+          packStatus={pack.status}
           gptSovitsInstalled={gptSovitsInstalled === true}
         />
       </SettingsTabBody>

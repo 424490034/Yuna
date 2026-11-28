@@ -12,6 +12,7 @@ import {
   resolveExternalModelKey,
 } from '../../../aiRuntime/inference/localModelExternalImport'
 import { resolveFfmpegRuntime } from '../../../node/ffmpegResolver'
+import { isLocalModelPackManaged } from '../../../aiRuntime/inference/localModelPack'
 
 /** 快照请求体（只取定位模型所需的字段） */
 export interface LocalModelSnapshotBody {
@@ -43,6 +44,8 @@ export interface LocalModelSnapshot {
   attempt?: number
   /** 是否登记了外部目录 */
   external?: boolean
+  /** 是否由整合包接管 */
+  pack?: boolean
   /** 真实来源（仅 ffmpeg 运行时返回） */
   source?: string
   /** 最后一次下载失败原因 */
@@ -79,5 +82,13 @@ export function buildLocalModelSnapshot(
     // info ffmpeg 透出真实来源，面板据此展示"已安装（来源）"
     ...(kind === 'ffmpeg' ? { source: resolveFfmpegRuntime().source } : {}),
     ...(kind && modelKey ? { external: hasExternalModel(kind, modelKey) } : {}),
+    ...(kind
+      ? {
+          pack: isLocalModelPackManaged(kind, {
+            tier: body?.tier,
+            modelId: body?.modelId,
+          }),
+        }
+      : {}),
   }
 }
