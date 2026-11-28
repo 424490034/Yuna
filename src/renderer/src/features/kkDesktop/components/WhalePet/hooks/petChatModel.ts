@@ -73,11 +73,18 @@ export const resolvePetPersona = (layers: PetPersonaLayers): string => {
   return layers.default?.trim() || PET_DEFAULT_PERSONA;
 };
 
-/** 组装 systemPromptOverride（人设 + 记忆轮说明 + 当下环境行） */
+/** 组装历史摘要（按追加顺序逐条「角色：正文」；空历史返回空串） */
+export const buildHistoryDigest = (messages: readonly PetChatMessage[]): string =>
+  messages
+    .map((item) => `${item.role === 'user' ? '用户' : '桌宠'}：${item.text}`)
+    .join('\n');
+
+/** 组装 systemPromptOverride（人设 + 记忆轮说明 + 历史摘要 + 当下环境行） */
 export const buildSystemPrompt = (
   persona: string,
   memoryRounds: number,
   envLine: string,
+  historyDigest = '',
 ): string => {
   /** 生效人设 */
   const effectivePersona = persona.trim() || PET_DEFAULT_PERSONA;
@@ -86,9 +93,16 @@ export const buildSystemPrompt = (
     memoryRounds > 0
       ? `对话时请衔接最近 ${memoryRounds} 轮历史，保持人称与事实一致。`
       : '本轮不携带历史对话，按全新话题回应。';
+  /** 历史摘要（裁剪后；空值省略） */
+  const digest = historyDigest.trim();
   /** 环境行（空值省略） */
   const env = envLine.trim();
-  return [effectivePersona, memoryLine, env ? `当下：${env}` : '']
+  return [
+    effectivePersona,
+    memoryLine,
+    digest ? `最近对话：\n${digest}` : '',
+    env ? `当下：${env}` : '',
+  ]
     .filter((line) => line.length > 0)
     .join('\n\n');
 };

@@ -9,6 +9,7 @@ jest.mock('../../../../../../apis/ai/petDesktop', () => ({
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
+  buildHistoryDigest,
   buildSystemPrompt,
   parseActionTag,
   pickMeme,
@@ -41,12 +42,30 @@ describe('resolvePetPersona', () => {
   });
 });
 
+describe('buildHistoryDigest', () => {
+  it('逐条拼装角色与正文（空历史为空串）', () => {
+    expect(buildHistoryDigest([])).toBe('');
+    expect(
+      buildHistoryDigest([
+        { ts: 1, role: 'user', text: '在吗' },
+        { ts: 1, role: 'assistant', text: '在的' },
+      ]),
+    ).toBe('用户：在吗\n桌宠：在的');
+  });
+});
+
 describe('buildSystemPrompt', () => {
   it('包含人设、记忆轮说明与当下环境行', () => {
     const prompt = buildSystemPrompt('你是小鲸鱼', 10, '上海 晴 22 度');
     expect(prompt).toContain('你是小鲸鱼');
     expect(prompt).toContain('最近 10 轮');
     expect(prompt).toContain('当下：上海 晴 22 度');
+  });
+
+  it('历史摘要进入提示词（空摘要省略该段）', () => {
+    const withDigest = buildSystemPrompt('你是小鲸鱼', 2, '', '用户：在吗\n桌宠：在的');
+    expect(withDigest).toContain('最近对话：\n用户：在吗\n桌宠：在的');
+    expect(buildSystemPrompt('你是小鲸鱼', 2, '', '')).not.toContain('最近对话：');
   });
 
   it('0 轮时明确不携带历史', () => {
@@ -291,5 +310,92 @@ describe('usePetChat 发送链路', () => {
     });
     expect(errors).toEqual(['boom']);
     expect(result.current.error).toBe('boom');
+  });
+
+  it('memoryRounds=1 时只把最近 1 轮送进提示词与历史窗口', async () => {
+    installStubs();
+    /** 主进程已存 3 轮记忆（user+assistant 成对） */
+    memoryRpc = jest.fn(async ({ data }: { data: { action: string } }) => {
+      if (data.action === 'thread:ensure') {
+        return { data: { ok: true, threadId: 'thread-pet-main' } };
+      }
+      if (data.action === 'memory:list') {
+        return {
+          data: {
+            ok: true,
+            messages: [
+              { ts: 1, role: 'user', text: '第一轮问' },
+              { ts: 1, role: 'assistant', text: '第一轮答' },
+              { ts: 2, role: 'user', text: '第二轮问' },
+              { ts: 2, role: 'assistant', text: '第二轮答' },
+              { ts: 3, role: 'user', text: '第三轮问' },
+              { ts: 3, role: 'assistant', text: '第三轮答' },
+            ],
+          },
+        };
+      }
+      return { data: { ok: true } };
+    });
+    const apis = jest.requireMock('../../../../../../apis/ai/petDesktop') as {
+      usePetChatMemoryRpc: jest.Mock;
+    };
+    apis.usePetChatMemoryRpc.mockReturnValue([{}, memoryRpc]);
+    const { result } = renderHook(() =>
+      usePetChat({ petId: 'main', persona: '你是小鲸鱼', envLine: '', memoryRounds: 1 }),
+    );
+    await act(async () => {
+      await result.current.send('第四轮问');
+    });
+    /** 人设策略载荷 */
+    const policyCall = memoryRpc.mock.calls.find(
+      ([arg]) => arg?.data?.action === 'policy:set',
+    );
+    /** 送入模型的系统提示 */
+    const systemPrompt = policyCall?.[0].data.systemPrompt as string;
+    // info 只保留最近 1 轮（第三轮），前两轮不进入历史摘要
+    expect(systemPrompt).toContain('用户：第三轮问');
+    expect(systemPrompt).toContain('桌宠：第三轮答');
+    expect(systemPrompt).not.toContain('第一轮问');
+    expect(systemPrompt).not.toContain('第二轮问');
+    // info 主进程历史窗口同步为 1 轮
+    expect(policyCall?.[0].data.historyRounds).toBe(1);
+  });
+
+  it('memoryRounds=0 时不携带任何历史摘要', async () => {
+    installStubs();
+    memoryRpc = jest.fn(async ({ data }: { data: { action: string } }) => {
+      if (data.action === 'thread:ensure') {
+        return { data: { ok: true, threadId: 'thread-pet-main' } };
+      }
+      if (data.action === 'memory:list') {
+        return {
+          data: {
+            ok: true,
+            messages: [
+              { ts: 1, role: 'user', text: '旧问题' },
+              { ts: 1, role: 'assistant', text: '旧回答' },
+            ],
+          },
+        };
+      }
+      return { data: { ok: true } };
+    });
+    const apis = jest.requireMock('../../../../../../apis/ai/petDesktop') as {
+      usePetChatMemoryRpc: jest.Mock;
+    };
+    apis.usePetChatMemoryRpc.mockReturnValue([{}, memoryRpc]);
+    const { result } = renderHook(() =>
+      usePetChat({ petId: 'main', persona: '你是小鲸鱼', envLine: '', memoryRounds: 0 }),
+    );
+    await act(async () => {
+      await result.current.send('新问题');
+    });
+    const policyCall = memoryRpc.mock.calls.find(
+      ([arg]) => arg?.data?.action === 'policy:set',
+    );
+    const systemPrompt = policyCall?.[0].data.systemPrompt as string;
+    expect(systemPrompt).toContain('不携带历史对话');
+    expect(systemPrompt).not.toContain('旧问题');
+    expect(policyCall?.[0].data.historyRounds).toBe(0);
   });
 });

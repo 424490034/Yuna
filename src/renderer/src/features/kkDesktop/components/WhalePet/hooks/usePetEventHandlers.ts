@@ -26,9 +26,11 @@ import {
 import { formatTokens, formatCost } from '../utils/usageFormat';
 import {
   PET_BALANCE_REFRESH_EVENT,
+  PET_CHAT_OPEN_EVENT,
   PET_MENU_ACTION_EVENT,
   PET_TODOS_OPEN_EVENT,
   PET_WEATHER_REFRESH_EVENT,
+  type PetChatOpenDetail,
   type PetMenuActionDetail,
   type PetRefreshDetail,
   type PetTodosOpenDetail,
@@ -235,7 +237,7 @@ export const usePetEventHandlers = ({
     window.dispatchEvent(new CustomEvent(name, { detail }));
   }, []);
 
-  /** 菜单动作分发（weather/balance/todos 派发类型化事件，消费方 Task 12/13/14） */
+  /** 菜单动作分发（weather/balance/chat/todos 派发类型化事件，消费方 Task 11/12/13/14） */
   const handleMenuAction = useCallback(
     (action: string, petId: string) => {
       if (action === 'weather') {
@@ -244,6 +246,12 @@ export const usePetEventHandlers = ({
       }
       if (action === 'balance') {
         dispatchPetEvent(PET_BALANCE_REFRESH_EVENT, { petId });
+        return;
+      }
+      if (action === 'chat') {
+        /** 对话窗打开负载 */
+        const detail: PetChatOpenDetail = { petId };
+        window.dispatchEvent(new CustomEvent<PetChatOpenDetail>(PET_CHAT_OPEN_EVENT, { detail }));
         return;
       }
       if (action === 'todos') {

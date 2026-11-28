@@ -19,7 +19,9 @@ import {
   type PetMenuActionHooks,
 } from '../usePetEventHandlers';
 import {
+  isPetMenuActionId,
   PET_BALANCE_REFRESH_EVENT,
+  PET_CHAT_OPEN_EVENT,
   PET_MENU_ACTION_EVENT,
   PET_TODOS_OPEN_EVENT,
   PET_WEATHER_REFRESH_EVENT,
@@ -201,6 +203,25 @@ describe('pet-menu:action 集成链路', () => {
     });
     expect(events).toHaveLength(1);
     expect(events[0].detail).toEqual({ petId: 'main' });
+  });
+
+  it('window 派发 pet-menu:action chat 动作打开对话窗事件', () => {
+    /** 对话窗事件收集器 */
+    const events = makeCollector(PET_CHAT_OPEN_EVENT);
+    renderHook(() => usePetEventHandlers(makeOptions()));
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent<PetMenuActionDetail>(PET_MENU_ACTION_EVENT, {
+          detail: { action: 'chat', petId: 'main' },
+        }),
+      );
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].detail).toEqual({ petId: 'main' });
+  });
+
+  it('右键「对话」菜单项为扩展动作（点击会派发 pet-menu:action）', () => {
+    expect(isPetMenuActionId('chat')).toBe(true);
   });
 
   it('window 派发 pet-menu:action sleep 动作触发注入回调', () => {

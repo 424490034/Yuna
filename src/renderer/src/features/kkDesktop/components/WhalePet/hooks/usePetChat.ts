@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePetChatMemoryRpc, usePetChatRpc } from '../../../../../apis/ai/petDesktop';
 import { usePetSettings } from './usePetSettings';
 import {
+  buildHistoryDigest,
+  trimMemoryRounds,
   parseActionTag,
   pickMeme,
   type PetChatAttachment,
@@ -25,6 +27,7 @@ import {
 } from './petChatTransport';
 
 export {
+  buildHistoryDigest,
   buildSystemPrompt,
   parseActionTag,
   parseMemeManifest,
@@ -88,6 +91,9 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
   const [, chatFetch] = usePetChatRpc();
   /** 记忆快照 */
   const [history, setHistory] = useState<PetChatMessage[]>([]);
+  /** 记忆引用（发送时按最新快照裁剪，避免闭包过期） */
+  const historyRef = useRef<PetChatMessage[]>([]);
+  historyRef.current = history;
   /** 发送中标记 */
   const [loading, setLoading] = useState(false);
   /** 最近错误 */
@@ -138,13 +144,21 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
           threadIdRef.current = await ensureChatThread(memoryFetch, petId);
         }
         const threadId = threadIdRef.current;
-        // info 发送前注册人设策略（进程内注册表须主进程写）
+        /** 发送前记忆快照（取主进程最新，避免本地状态滞后） */
+        const memoryResponse = await memoryFetch({ data: { action: 'memory:list', petId } });
+        const storedHistory = memoryResponse?.data?.ok
+          ? (memoryResponse.data.messages ?? [])
+          : historyRef.current;
+        /** 按 chatMemoryRounds 裁剪后的历史（0=不带历史） */
+        const trimmedHistory = trimMemoryRounds(storedHistory, memoryRounds);
+        // info 裁剪结果进入 systemPrompt 历史摘要，模型实际只看到 N 轮上下文
         await applyChatPolicy(memoryFetch, {
           petId,
           threadId,
           persona,
           memoryRounds,
           envLine,
+          historyDigest: buildHistoryDigest(trimmedHistory),
           actions,
           animationEnabled: settingsRef.current?.ai?.chatAnimationEnabled !== false,
         });
