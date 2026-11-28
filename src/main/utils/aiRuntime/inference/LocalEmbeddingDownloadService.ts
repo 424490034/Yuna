@@ -8,6 +8,7 @@ import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 import { aiLogger } from '../../logger'
 import { clearResumeParts } from './resilientDownload'
 import { modelSourceCandidates } from './modelSource'
+import { prefetchEmbeddingModel } from './embeddingModelPrefetch'
 import { clearExternalModel } from './localModelExternalImport'
 
 // 日志上下文
@@ -128,6 +129,10 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     let lastError: unknown
     for (const source of candidates) {
       try {
+        // eslint-disable-next-line no-await-in-loop
+        await prefetchEmbeddingModel(source, signal, (percent) => {
+          this.onProgress({ status: 'downloading', percent: Math.round(ONNXRUNTIME_PERCENT + ((100 - ONNXRUNTIME_PERCENT) * percent) / 100) })
+        })
         // eslint-disable-next-line no-await-in-loop
         await embeddingInferenceService.loadEmbedding(
           source,

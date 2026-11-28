@@ -1,6 +1,7 @@
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
+import { getTaskSourceRegistry } from '../../../../aria2/taskSourceRegistry';
 
 /**
  * 移除任务结果请求参数
@@ -29,6 +30,7 @@ export default async function removeTaskResult({
   
   // 移除任务结果
   const result = await Aria2Application.engineClient.removeTaskResult(gid);
+  getTaskSourceRegistry().forget(gid);
   
   aria2Logger.info('[Aria2-Server] 移除任务结果成功');
   

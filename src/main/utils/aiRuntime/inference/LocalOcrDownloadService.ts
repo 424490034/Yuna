@@ -126,6 +126,8 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
       dest,
       signal,
       minBytes: file.minBytes,
+      source: 'ide.local-model.ocr',
+      requireDownloadCenter: true,
       onProgress: (progress) => onProgress(progress.total ? progress.loaded / progress.total : 0),
       onAttempt: ({ url, attempt, error }) => {
         if (error) {
@@ -146,6 +148,8 @@ class LocalOcrDownloadService extends LocalModelDownloadService {
         dest: tmp,
         signal,
         minBytes,
+        source: 'ide.local-model.ocr',
+        requireDownloadCenter: true,
         onAttempt: ({ url, attempt, error }) => {
           if (error) {
             aiLogger.warn('ocr dictionary attempt failed, retrying', { url, attempt, error: String(error) })

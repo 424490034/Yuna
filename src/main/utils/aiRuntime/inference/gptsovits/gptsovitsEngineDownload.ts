@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 import type { GptSovitsDownloadState } from '../../../../../shared/ide/gptsovits'
+import { downloadJsonViaCenter } from '../downloadCenterJson'
 import { downloadToFile } from '../resilientDownload'
 
 /** 安装清单文件名 */
@@ -52,12 +53,11 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 读取 JSON 清单 */
 async function fetchJson(url: string, signal?: AbortSignal): Promise<EngineManifest> {
-  const res = await fetch(url, {
-    headers: { 'cache-control': 'no-cache' },
+  return downloadJsonViaCenter<EngineManifest>({
+    urls: [url],
+    source: 'ide.gptsovits.metadata',
     ...(signal ? { signal } : {}),
   })
-  if (!res.ok) throw new Error(`manifest ${res.status}`)
-  return (await res.json()) as EngineManifest
 }
 
 /** 获取第一个可用清单 */
@@ -131,6 +131,8 @@ async function downloadPart(
     urls: [url],
     dest: file,
     minBytes: part.bytes,
+    source: 'ide.gptsovits.engine',
+    requireDownloadCenter: true,
     ...(signal ? { signal } : {}),
     onProgress: ({ loaded, bytesPerSecond, etaSeconds }) => {
       state.bytesDone = baseOffset + loaded

@@ -12,8 +12,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
 import {
 	DownloadCenterAbortedError,
+	DownloadCenterUnavailableError,
+	ensureDownloadCenterReady,
 	POLL_INTERVAL_MS,
 	cancelTask,
 	delay,
@@ -64,14 +67,23 @@ async function removeTempDir(dir: string): Promise<void> {
  * - 有 Range 时等待任务完成后返回对应切片，兼容续传；
  * - 下载中心不可用时回退到直连 fetch。
  */
-export function createAria2Fetch(fallback: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) {
+export function createAria2Fetch(
+	fallback: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+	options: { source?: DownloadTaskSourceId; requireDownloadCenter?: boolean } = {},
+) {
 	return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 		const method = (init?.method ?? 'GET').toUpperCase()
 		if (method !== 'GET' || !/^https?:/i.test(url)) {
 			return fallback(input, init)
 		}
-		const engine = await resolveEngine()
+		const engine = options.requireDownloadCenter
+			? await ensureDownloadCenterReady().catch((error: unknown) => {
+					throw error instanceof DownloadCenterUnavailableError
+						? error
+						: new DownloadCenterUnavailableError('下载中心未就绪', { cause: error })
+				})
+			: await resolveEngine()
 		if (!engine) {
 			return fallback(input, init)
 		}
@@ -91,7 +103,13 @@ export function createAria2Fetch(fallback: (input: RequestInfo | URL, init?: Req
 					}) as Response
 				}
 			}
-			const { gid } = await startAria2Task({ url, dir: tempDir, out, headers: init?.headers })
+			const { gid } = await startAria2Task({
+				url,
+				dir: tempDir,
+				out,
+				headers: init?.headers,
+				...(options.source ? { source: options.source } : {}),
+			})
 			if (range) {
 				await waitForTask({ engine, gid, signal: init?.signal ?? undefined })
 				const stat = await fs.promises.stat(dest)
@@ -192,7 +210,7 @@ export function createAria2Fetch(fallback: (input: RequestInfo | URL, init?: Req
 			}) as Response
 		} catch (error) {
 			cleanupTempDir(tempDir)
-			if (init?.signal?.aborted) {
+			if (init?.signal?.aborted || options.requireDownloadCenter) {
 				throw error
 			}
 			// info 引擎不可用/镜像失败/任务失败时回退直连下载

@@ -136,6 +136,8 @@ class OnnxRuntimeBinaryService {
       urls,
       dest,
       signal,
+      source: 'ide.local-model.runtime',
+      requireDownloadCenter: true,
       onProgress: (progress) => onProgress?.(progress.total ? progress.loaded / progress.total : 0),
       onAttempt: ({ url, attempt, error }) => {
         if (error) {

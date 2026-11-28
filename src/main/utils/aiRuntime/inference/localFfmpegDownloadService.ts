@@ -56,6 +56,10 @@ export type LocalFfmpegDownloadFn = (options: {
   minBytes?: number
   /** 进度回调 */
   onProgress?: (progress: DownloadProgressInfo) => void
+  /** 下载来源 */
+  source?: 'ide.local-model.ffmpeg'
+  /** 必须经下载中心 */
+  requireDownloadCenter?: boolean
 }) => Promise<unknown>
 
 /** 可注入依赖（测试覆盖下载/校验/解压/校验器） */
@@ -166,6 +170,8 @@ export class LocalFfmpegDownloadService extends LocalModelDownloadService {
         dest,
         signal,
         minBytes: archive.minBytes,
+        source: 'ide.local-model.ffmpeg',
+        requireDownloadCenter: true,
         onProgress: (progress) => {
           this.onProgress({
             status: 'downloading',
