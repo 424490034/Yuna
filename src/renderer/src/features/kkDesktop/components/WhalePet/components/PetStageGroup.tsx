@@ -11,6 +11,7 @@ import React, {
   useImperativeHandle,
   useRef,
 } from 'react';
+import type { AnimationName } from '../consts/animations';
 import type { PetBubbleItem } from '../PetBubble';
 import type { PetPlayOptions, PetStageController, PetStageProps } from '../PetStage';
 import { PetInstance, type PetInstanceSnapshotView } from './PetInstance';
@@ -18,7 +19,7 @@ import { PetInstance, type PetInstanceSnapshotView } from './PetInstance';
 /** 编排句柄（上层调用入口：按 petId 播放动画） */
 export type PetStageGroupHandle = {
   /** 按 petId 路由播放（未知 id 静默忽略） */
-  play: (petId: string, name: string, options?: PetPlayOptions) => void;
+  play: (petId: string, name: AnimationName, options?: PetPlayOptions) => void;
   /** 注册实例 play 工厂（测试注入替身；返回 null 表示该实例暂不可播） */
   setPlayerFactory: (factory: (petId: string) => ((name: string, options?: PetPlayOptions) => void) | null) => void;
 };
@@ -49,6 +50,10 @@ export type PetStageGroupProps = {
   onPointerDownAt?: (petId: string) => void;
   /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；与 PetStage Props 同构，size 由实例快照锁定） */
   stageBinders?: Partial<Omit<PetStageProps, 'size'>>;
+  /** 角标插槽内容（如麦克风角标；渲染进指定实例本体盒内，随实例移动） */
+  cornerSlot?: React.ReactNode;
+  /** 角标插槽挂载实例 id（编排层传主实例 id；其余实例不渲染） */
+  cornerSlotPetId?: string;
 };
 
 /** N 实例编排（play 路由表 + PetInstance 遍历） */
@@ -67,6 +72,8 @@ export const PetStageGroup = forwardRef<PetStageGroupHandle, PetStageGroupProps>
       onPointerLeave,
       onPointerDownAt,
       stageBinders,
+      cornerSlot,
+      cornerSlotPetId,
     } = props;
     /** 指针/交互事件绑定（逐实例透传，全部实例共用同一组回调） */
     const binderProps = (stageBinders ?? {}) as Record<string, unknown>;
@@ -108,7 +115,7 @@ export const PetStageGroup = forwardRef<PetStageGroupHandle, PetStageGroupProps>
     }, []);
 
     /** 按 petId 路由播放（未注册实例静默忽略；优先工厂替身，回退注册表真实控制器） */
-    const play = useCallback((petId: string, name: string, options?: PetPlayOptions): void => {
+    const play = useCallback((petId: string, name: AnimationName, options?: PetPlayOptions): void => {
       if (!stageMapRef.current.has(petId)) {
         return;
       }
@@ -118,7 +125,7 @@ export const PetStageGroup = forwardRef<PetStageGroupHandle, PetStageGroupProps>
         injected(name, options);
         return;
       }
-      stageMapRef.current.get(petId)?.play(name as never, options);
+      stageMapRef.current.get(petId)?.play(name, options);
     }, []);
 
     /** 注册 play 工厂（测试注入入口） */
@@ -147,6 +154,7 @@ export const PetStageGroup = forwardRef<PetStageGroupHandle, PetStageGroupProps>
             }
             bubblePlacement={bubblePlacements?.[instance.id] ?? 'top'}
             font={font}
+            cornerSlot={cornerSlotPetId === instance.id ? cornerSlot : undefined}
             onBubbleClick={
               onBubbleClick
                 ? (item: PetBubbleItem) => onBubbleClick(instance.id, item)

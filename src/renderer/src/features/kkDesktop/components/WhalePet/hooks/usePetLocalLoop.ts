@@ -11,7 +11,7 @@ import type { SleepAnimationSet } from '../consts/animationConfig';
 import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
-import { nextSleepTalkLine, pickSleepSet } from './useSleepEnhance';
+import { nextSleepTalkLine, pickSleepSet, type PickedSleepSet } from './useSleepEnhance';
 import { useSleepSystem } from './useSleepSystem';
 
 /** 待机轮换间隔（毫秒；与全局编排口径一致） */
@@ -50,6 +50,8 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
   optionsRef.current = options;
   /** 当前阶段引用 */
   const phaseRef = useRef<PetLocalPhase>('idle');
+  /** 当前选中的睡姿套（入睡时写入；唤醒动画取该套 end 段保持入睡/唤醒同源） */
+  const pickedSetRef = useRef<PickedSleepSet | null>(null);
   /** 上一条待机动画（避重复） */
   const lastIdleRef = useRef<string | null>(null);
   /** 待机轮换定时器 */
@@ -105,8 +107,9 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     phaseRef.current = 'sleep-enter';
     clearIdleTimer();
     optionsRef.current.onSay(pickPhrase(PET_PHRASES.sleep));
-    /** 挑中的一整套睡姿 */
+    /** 挑中的一整套睡姿（记录供唤醒段取 end） */
     const picked = pickSleepSet(sleepSets);
+    pickedSetRef.current = picked;
     if (!picked) {
       playIdle();
       return;
@@ -136,9 +139,16 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
       sleepMarkRef.current.awake();
       phaseRef.current = 'idle';
       clearIdleTimer();
-      optionsRef.current.getStage()?.play(pickPhrase(['睡觉第三段']), {
-        onEnded: () => playIdle(),
-      });
+      /** 唤醒段（与入睡同套的 end 段；未挑中睡姿套时直接回待机） */
+      const end = pickedSetRef.current?.end;
+      pickedSetRef.current = null;
+      if (end) {
+        optionsRef.current.getStage()?.play(end, {
+          onEnded: () => playIdle(),
+        });
+      } else {
+        playIdle();
+      }
       return;
     }
     enterSleep();
