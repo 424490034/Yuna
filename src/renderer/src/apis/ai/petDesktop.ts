@@ -11,6 +11,9 @@ import type {
   PetTaskWorkspaceGroup,
 } from '../../../../main/utils/petDesktop/petTaskGroups';
 import type { ChatMessage } from '../../../packages/ide/src/features/yuna/panelEntry';
+import type {
+  PetChatMemoryMessage,
+} from '../../../../main/utils/petDesktop/petChatMemory';
 
 /** 桌宠窗口状态查询 */
 export const usePetDesktopStatus = (manual = true) =>
@@ -172,6 +175,52 @@ export const usePetTaskMessages = () =>
 /** 终止会话（复用 ide 对话中止语义：abort + 队列/续跑/团队/ACP 清理） */
 export const usePetTaskAbort = () =>
   useRequest<{ ok: boolean; error?: string }, IdeChatRpcBody>(
+    { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
+    { manual: true },
+  );
+
+/** 桌宠对话记忆请求体 */
+export interface PetChatMemoryBody {
+  /** 动作名（memory:list/append/deletePairs/clear/residual/clearResidual/thread:get/thread:ensure/thread:set/policy:set/policy:clear） */
+  action: string;
+  /** 实例 id */
+  petId?: string;
+  /** 单条消息（append） */
+  message?: PetChatMemoryMessage;
+  /** 待删轮次 ts（deletePairs；user+assistant 共享 ts 成对删） */
+  tsList?: number[];
+  /** 存活实例清单（residual/clearResidual） */
+  alivePetIds?: string[];
+  /** 专属线程 id（thread:set） */
+  threadId?: string;
+  /** 人设系统提示覆盖（policy:set） */
+  systemPrompt?: string;
+}
+
+/** 桌宠对话记忆响应体 */
+export interface PetChatMemoryResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 记忆消息（memory:list） */
+  messages?: PetChatMemoryMessage[];
+  /** 已删宠物残留实例 id（memory:residual） */
+  petIds?: string[];
+  /** 专属线程 id（thread:get） */
+  threadId?: string;
+  /** 失败原因 */
+  error?: string;
+}
+
+/** 桌宠对话记忆读写删（主进程 electron-store 持久化；轮次成对删/残留清理/专属线程映射） */
+export const usePetChatMemoryRpc = () =>
+  useRequest<PetChatMemoryResponse, PetChatMemoryBody>(
+    { url: NodeIPCServerUrl.PetChatMemory, method: 'post' },
+    { manual: true },
+  );
+
+/** 桌宠对话派发（复用 ide 对话 RPC；body 扩展 thread 策略字段由 hook 组装） */
+export const usePetChatRpc = () =>
+  useRequest<{ ok?: boolean; error?: string }, IdeChatRpcBody>(
     { url: NodeIPCServerUrl.IdeChatRpc, method: 'post' },
     { manual: true },
   );

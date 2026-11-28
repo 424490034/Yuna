@@ -60,6 +60,7 @@ import PetDesktopBoundsSetFunc from '../../server/ai/petDesktop/boundsSet';
 import PetDesktopFocusThreadFunc from '../../server/ai/petDesktop/focusThread';
 import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
+import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
@@ -138,6 +139,8 @@ export default {
   [NodeIPCServerUrl.PetDesktopVoiceStatus]: PetDesktopVoiceStatusFunc,
   [NodeIPCServerUrl.PetDesktopUsageReport]: PetDesktopUsageReportFunc,
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
+  // info 桌宠对话记忆读写删（POST；轮次成对删除/残留清理/专属线程映射）
+  [NodeIPCServerUrl.PetChatMemory]: PetChatMemoryRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

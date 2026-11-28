@@ -89,6 +89,8 @@ export enum NodeIPCServerUrl {
   // info 桌宠用量报表即时构建（看板打开时刷新）
   PetDesktopUsageReport = '/ai/petDesktop/usage-report',
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
+  // info 桌宠对话记忆读写删（轮次成对删除/残留清理/专属线程映射）
+  PetChatMemory = '/ai/petDesktop/chat-memory',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

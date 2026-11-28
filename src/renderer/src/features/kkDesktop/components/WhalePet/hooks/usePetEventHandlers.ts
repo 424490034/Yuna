@@ -34,6 +34,12 @@ import {
   type PetTodosOpenDetail,
 } from '../petMenuModel';
 import { PET_HOTKEY_CHAT_EVENT, PET_HOTKEY_TODOS_EVENT, type PetHotkeyDetail } from './usePetHotkeys';
+import {
+  parseMemeManifest,
+  usePetChat,
+  type PetMemeManifest,
+} from './usePetChat';
+import memeManifestRaw from '../../../assets/memes/memes.json';
 
 /** 菜单动作分发注入回调（宿主已有动作入口复用；缺省静默） */
 export type PetMenuActionHooks = {
@@ -71,6 +77,13 @@ export type PetEventHandlersOptions = {
   voiceVolume: number;
   /** 菜单动作分发注入回调（缺省静默） */
   menuActionHooks?: PetMenuActionHooks;
+  /** 对话内核（宿主注入 usePetChat().send；T 键/对话总线经此入口发送） */
+  chat?: {
+    /** 发送一条消息（回复由本 hook 统一送气泡/点播动作） */
+    send: (
+      text: string,
+    ) => Promise<{ ok: boolean; text: string; action?: string; image?: string; error?: string }>;
+  };
 };
 
 /** ide 事件与本地提醒处理器集合 */
@@ -117,6 +130,17 @@ export type PetEventHandlers = {
   handleMenuAction: (action: string, petId: string) => void;
 };
 
+/** 对话发送事件名（对话窗/第三方入口 → 宠物对话内核；负载携带实例 id 与文本） */
+export const PET_CHAT_SEND_EVENT = 'pet-chat:send';
+
+/** 对话发送事件负载 */
+export type PetChatSendDetail = {
+  /** 触发实例 id */
+  petId: string;
+  /** 发送文本 */
+  text: string;
+};
+
 /** 提示音设置切片形状 */
 type SoundOptions = { soundEnabled: boolean; soundVolume: number; soundDataUrl: string };
 
@@ -145,6 +169,7 @@ export const usePetEventHandlers = ({
   workOutput,
   voiceVolume,
   menuActionHooks,
+  chat,
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
   const [, ideVoiceSpeak] = useIdeVoiceSpeak();
@@ -195,13 +220,16 @@ export const usePetEventHandlers = ({
   /** 菜单动作注入回调引用（宿主回调闭包读取免依赖抖动） */
   const menuHooksRef = useRef(menuActionHooks);
   menuHooksRef.current = menuActionHooks;
+  /** 对话内核引用（宿主注入；回调内读最新值免依赖抖动） */
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
 
   /** 天气/余额/待办事件负载构建（统一携带触发实例 id） */
   const dispatchPetEvent = useCallback((name: string, detail: PetRefreshDetail | PetTodosOpenDetail) => {
     window.dispatchEvent(new CustomEvent(name, { detail }));
   }, []);
 
-  /** 右键菜单动作分发（weather/balance/todos 派发类型化事件，消费方 Task 12/13/14） */
+  /** 菜单动作分发（weather/balance/todos 派发类型化事件，消费方 Task 12/13/14） */
   const handleMenuAction = useCallback(
     (action: string, petId: string) => {
       if (action === 'weather') {
@@ -231,6 +259,39 @@ export const usePetEventHandlers = ({
     [dispatchPetEvent],
   );
 
+  /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（失败给错误气泡，不静默） */
+  const handleChatTurn = useCallback(
+    async (text: string): Promise<void> => {
+      /** 归一化正文 */
+      const content = text.trim();
+      if (!content) {
+        return;
+      }
+      /** 对话内核（宿主未接线时提示） */
+      const engine = chatRef.current;
+      if (!engine) {
+        animation.showMessage('对话功能还没准备好呢…');
+        return;
+      }
+      /** 本轮回复 */
+      const reply = await engine.send(content);
+      if (!reply.ok) {
+        animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
+        return;
+      }
+      /** 气泡文案（配表情包时带图名） */
+      const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
+      if (bubbleText.trim()) {
+        animation.showMessage(bubbleText);
+      }
+      // info 动作联动：回复解析出的动作与 anim 同链路当场表演
+      if (reply.action) {
+        animation.playSpecial(reply.action);
+      }
+    },
+    [animation],
+  );
+
   /** 悬停快捷键消费路由（T6 发出 → 本任务消费；chat 完整对话窗 Task 11，todos 开待办面板 Task 14） */
   useEffect(() => {
     const handleHotkeyChat = (event: Event): void => {
@@ -244,16 +305,22 @@ export const usePetEventHandlers = ({
       const detail = (event as CustomEvent<PetMenuActionDetail>).detail;
       handleMenuAction(detail.action, detail.petId);
     };
+    // info 对话入口（对话窗/第三方驱动）：统一走 usePetChat.send，回复进 FIFO 气泡 + 动作点播
+    const handleChatSend = (event: Event): void => {
+      const detail = (event as CustomEvent<PetChatSendDetail>).detail;
+      void handleChatTurn(detail?.text ?? '');
+    };
     window.addEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
     window.addEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
     window.addEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
+    window.addEventListener(PET_CHAT_SEND_EVENT, handleChatSend);
     return () => {
       window.removeEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
       window.removeEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
       window.removeEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
+      window.removeEventListener(PET_CHAT_SEND_EVENT, handleChatSend);
     };
-  }, [handleMenuAction, dispatchPetEvent]);
-
+  }, [handleMenuAction, dispatchPetEvent, handleChatTurn]);
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
   const workOutputActive = workOutput.displayText.length > 0;
