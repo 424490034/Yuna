@@ -62,6 +62,7 @@ import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
+import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
@@ -141,6 +142,8 @@ export default {
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
   // info 桌宠对话记忆读写删（POST；轮次成对删除/残留清理/专属线程映射）
   [NodeIPCServerUrl.PetChatMemory]: PetChatMemoryRpcFunc,
+  // info 桌宠环境天气（城市 + 实况，30 分钟缓存，fresh 强刷）
+  [NodeIPCServerUrl.PetApiEnvironment]: PetEnvironmentFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 
