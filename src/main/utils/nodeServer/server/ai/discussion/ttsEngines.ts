@@ -4,8 +4,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import type { DiscussionSpeaker } from '../../../../../../shared/ide/discussionSettings';
 import type { DiscussionTtsSettings } from '../../../../../../shared/ide/discussionVoiceSettings';
 import type { TtsVoiceParams } from '../../../../../../shared/ide/voiceTtsSettings';
+import { resolveSpeakerVoice } from './moderatorVoices';
 import { synthesizeLocalWavFile, synthesizeSystemWavFile } from '../../../../aiRuntime/ide/voice/ttsFileWriters';
 import { resolveTtsProfileForEntry } from '../../../../aiRuntime/ide/voice/voiceSettingsCore';
 
@@ -37,11 +39,15 @@ async function synthesizeViaWavFile(
   }
 }
 
-/** 合成单句音频（按生效配置路由引擎） */
-export async function synthesizeSentence(text: string, tts: DiscussionTtsSettings): Promise<TtsSynthesisResult> {
+/** 合成单句音频（按生效配置路由引擎；speaker 提供时按角色解析音色） */
+export async function synthesizeSentence(
+  text: string,
+  tts: DiscussionTtsSettings,
+  speaker?: DiscussionSpeaker,
+): Promise<TtsSynthesisResult> {
   // info 在线模式：POST OpenAI 兼容 /audio/speech 端点
   if (tts.mode === 'online') {
-    return synthesizeOnline(text, tts);
+    return synthesizeOnline(text, tts, speaker);
   }
   // info system 模式：系统语音落 wav（沿用「语音合成」页系统音色/语速/音量）
   if (tts.mode === 'system') {
@@ -52,17 +58,23 @@ export async function synthesizeSentence(text: string, tts: DiscussionTtsSetting
 }
 
 /** 在线模式合成：请求形态与错误语义按 OpenAI 兼容约定 */
-async function synthesizeOnline(text: string, tts: DiscussionTtsSettings): Promise<TtsSynthesisResult> {
+async function synthesizeOnline(
+  text: string,
+  tts: DiscussionTtsSettings,
+  speaker?: DiscussionSpeaker,
+): Promise<TtsSynthesisResult> {
   // info baseUrl 必填：空串直接抛错（配置未填在线服务地址）
   if (!tts.baseUrl) {
     throw new Error('tts-base-url-missing');
   }
+  // info 角色音色解析：speaker 缺省或映射缺失时回退用户默认音色
+  const voice = resolveSpeakerVoice(speaker, tts) || tts.voice;
   const res = await fetch(`${tts.baseUrl}/audio/speech`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${tts.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: tts.model,
-      voice: tts.voice,
+      voice,
       speed: tts.speed,
       input: text,
       response_format: 'mp3',

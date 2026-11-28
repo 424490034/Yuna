@@ -38,6 +38,8 @@ export interface DiscussionCoreState {
   brief: DesignBrief | null;
   /** 主对话 agent 工具调用中（agent-working 事件置位，done/新阶段回落） */
   agentWorking: boolean;
+  /** 进行中工具调用的角色（主持人编排路径携带；单助手路径为 null） */
+  agentWorkingSpeaker: DiscussionMessage['speaker'] | null;
 }
 
 /** 核心聚合状态初始值（idle / 全空） */
@@ -52,6 +54,7 @@ export const INITIAL_CORE_STATE: DiscussionCoreState = {
   pending: null,
   brief: null,
   agentWorking: false,
+  agentWorkingSpeaker: null,
 };
 
 /** 由服务端快照构建核心状态（全量替换基准） */
@@ -67,6 +70,7 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
     pending: snapshot.pending,
     brief: snapshot.brief,
     agentWorking: false,
+    agentWorkingSpeaker: null,
   };
 }
 
@@ -87,11 +91,11 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return evt.state ? buildCoreFromSnapshot(evt.state) : state;
 
     case 'state':
-      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec, agentWorking: false };
+      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec, agentWorking: false, agentWorkingSpeaker: null };
 
-    // info 主对话 agent 工具调用中（toolBeep 等价物）：置 working 态（state/message/llm-delta 事件回落）
+    // info 主对话 agent 工具调用中（toolBeep 等价物）：置 working 态并记录角色（state/message/llm-delta 事件回落）
     case 'agent-working':
-      return { ...state, agentWorking: true };
+      return { ...state, agentWorking: true, agentWorkingSpeaker: evt.speaker ?? null };
 
     // info 用户语音段落历史：同 segmentId 去重（重传/重复事件只保留一条）
     case 'asr-final': {
@@ -124,9 +128,9 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
     // info 流式增量：同 turnId 追加，换代直接重起（正文到达即回落 working 态）
     case 'llm-delta':
       if (state.streamTurnId === evt.turnId) {
-        return { ...state, streamingText: state.streamingText + evt.delta, agentWorking: false };
+        return { ...state, streamingText: state.streamingText + evt.delta, agentWorking: false, agentWorkingSpeaker: null };
       }
-      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId, agentWorking: false };
+      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId, agentWorking: false, agentWorkingSpeaker: null };
 
     // info 最终消息：同 id 替换、否则追加；assistant 消息入历史即清流式文本
     case 'message': {
@@ -229,6 +233,9 @@ export function useDiscussionChannel({
         setEpoch(evt.epoch);
         stopAll();
       } else if (evt.type === 'error') {
+        showError(evt.message);
+      } else if (evt.type === 'moderator-fallback') {
+        // info 主持人编排降级提示：走错误提示旁路（核心状态不改，本轮回退线程桥直答）
         showError(evt.message);
       } else if (evt.type === 'asr-final') {
         onAsrFinal?.(evt);

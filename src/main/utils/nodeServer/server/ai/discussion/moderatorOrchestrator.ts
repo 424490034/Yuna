@@ -1,0 +1,188 @@
+// info 主持人模式轮次编排：分析（主持人小模型）→ 主持人插话 → 专家顺序发言 → Rail 提取（每轮一次）
+// info 分析失败返回 false 由调用方降级单助手直答；converge 幂等收敛；打断后下一段语音重新由主持人调度
+import type { DesignBrief, DiscussionMessage, DiscussionSpeaker } from '../../../../../../shared/ide/discussionSettings';
+import type { BuiltinTeamExpertSummary } from '../../../../aiRuntime/ide/team/builtinTeamCatalog';
+import type { DiscussionSessionState } from './discussionSessionHost';
+import type { SessionActionContext } from './discussionSessionActions';
+import { analyzeModerator } from './discussionModerator';
+import { buildModeratorRosterText } from './moderatorRoster';
+import { SentenceSegmenter } from './sentenceSplitter';
+import { buildExpertSpeechPrompt, buildRailExtractPrompt, parseRailExtraction } from './moderatorPrompts';
+import { runModeratorSpeechTurn } from './moderatorTurn';
+
+/** 主持人发言角色（字幕 chip 与音色映射共用） */
+export const MODERATOR_SPEAKER: DiscussionSpeaker = { id: 'moderator', name: '主持人', roleType: 'moderator' };
+
+/** 编排依赖（默认真实现；测试注入 mock） */
+export interface ModeratedTurnDeps {
+  /** 内置专家目录（角色解析与名录构建） */
+  loadCatalog: () => { experts: BuiltinTeamExpertSummary[] };
+  /** 主持人分析（Task 2.2） */
+  analyze: typeof analyzeModerator;
+  /** 发言回合（Task 2.4） */
+  runSpeechTurn: typeof runModeratorSpeechTurn;
+  /** 单次文本生成（主持人分析与 Rail 提取共用；与 DiscussionTurnDeps.generateOnce 同形） */
+  generateOnce: (opts: { system: string; prompt: string; messages?: { role: 'user' | 'assistant'; content: string }[]; abortSignal?: AbortSignal }) => Promise<string>;
+  /** 结束收敛（幂等在动作层） */
+  endSession: (ctx: SessionActionContext, sessionId: string) => Promise<DesignBrief>;
+}
+
+/** 构建默认编排依赖（惰性动态加载 chatDeps，避免测试拖入依赖链） */
+async function defaultDeps(): Promise<ModeratedTurnDeps> {
+  const { scanBuiltinTeamCatalogSync } = await import('../../../../aiRuntime/ide/team/builtinTeamCatalog');
+  const chatDeps = await import('./chatDeps');
+  return {
+    loadCatalog: () => {
+      const catalog = scanBuiltinTeamCatalogSync();
+      return { experts: catalog.experts };
+    },
+    analyze: analyzeModerator,
+    runSpeechTurn: (ctx, state, opts) => runModeratorSpeechTurn(ctx, state, opts),
+    generateOnce: (opts) => chatDeps.defaultDiscussionTurnDeps.generateOnce(opts),
+    endSession: (ctx, sessionId) => import('./discussionSessionActions').then((m) => m.endSession(ctx, sessionId)),
+  };
+}
+
+/** 字典序消息 id 序号（msg-moderator-<n>，进程内单调） */
+let moderatorMsgSeq = 0;
+
+/**
+ * 运行一轮主持人编排
+ * @returns true=编排已接管本回合；false=分析失败降级，调用方走单助手直答
+ */
+export async function runModeratedTurn(
+  ctx: SessionActionContext,
+  state: DiscussionSessionState,
+  opts: { text: string; abortSignal?: AbortSignal },
+  deps?: ModeratedTurnDeps,
+): Promise<boolean> {
+  const d = deps ?? (await defaultDeps());
+  const abortSignal = opts.abortSignal;
+  // info 组装 LLM 历史（字幕流镜像仅文本消息；附件轮文本已内联入历史）
+  const llmMessages = state.messages
+    .filter((m): m is DiscussionMessage & { kind: 'text' } => m.kind === 'text')
+    .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.text }));
+  // info 编排历史（主持人分析输入）：去掉刚入历史的最新用户消息（question 单独传）
+  const history = llmMessages.slice(0, -1).map((m) => ({ role: m.role, text: m.content }));
+
+  // info ①主持人分析：20s 超时 + 失败 null（调用方降级）
+  const experts = d.loadCatalog().experts;
+  const decision = await d.analyze(
+    {
+      question: opts.text,
+      history,
+      roster: buildModeratorRosterText({ experts }),
+      validIds: experts.map((e) => e.assignmentKey),
+      depth: state.depth,
+    },
+    { analyzeOnce: (o) => d.generateOnce({
+      system: o.system,
+      // info 分析输入为单条 user 消息：content 映射为 prompt，messages 置空走 prompt 通道
+      prompt: o.messages[o.messages.length - 1]?.content ?? '',
+      messages: o.messages.slice(0, -1),
+      abortSignal: o.abortSignal,
+    }) },
+  );
+  if (!decision) {
+    ctx.publish(
+      { type: 'moderator-fallback', message: '主持人调度暂不可用，本轮由助手直接回答' },
+      state.sessionId,
+    );
+    return false;
+  }
+  if (abortSignal?.aborted) {
+    return true;
+  }
+
+  // info converge：广播主持人收敛宣告后幂等收敛（endSession 重复调用复用首次收敛）
+  if (decision.converge) {
+    publishModeratorText(ctx, state, '各位的讨论已经足够充分，我来汇总本轮结论并生成设计简报。', abortSignal);
+    await d.endSession(ctx, state.sessionId);
+    return true;
+  }
+
+  // info ②主持人插话（先于专家发言；split 成句入 TTS 带主持人音色）
+  if (decision.moderatorSpeaks && decision.moderatorText) {
+    publishModeratorText(ctx, state, decision.moderatorText, abortSignal);
+  }
+
+  // info ③专家顺序发言：名录解析（未命中跳过）+ 打断即止（后续专家不再调度）
+  for (const speakerId of decision.nextSpeakers) {
+    if (abortSignal?.aborted) {
+      break;
+    }
+    const expert = experts.find((e) => e.assignmentKey === speakerId);
+    if (!expert) {
+      continue;
+    }
+    await d.runSpeechTurn(ctx, state, {
+      speaker: { id: expert.assignmentKey, name: expert.name, roleType: expert.roleType },
+      systemPrompt: buildExpertSpeechPrompt(expert, state.depth),
+      messages: llmMessages,
+      abortSignal,
+    });
+  }
+
+  // info ④Rail 提取（每轮一次，轮次末；打断后跳过）：失败保持原 rail 静默
+  if (!abortSignal?.aborted) {
+    try {
+      const raw = await d.generateOnce({ system: buildRailExtractPrompt(), prompt: '', messages: llmMessages, abortSignal });
+      const parsed = parseRailExtraction(raw);
+      if (parsed) {
+        if (parsed.focus !== undefined) {
+          state.rail.focus = parsed.focus;
+        }
+        if (parsed.rootQuestion !== undefined && parsed.rootQuestion.length > 0) {
+          state.rail.rootQuestion = parsed.rootQuestion;
+        }
+        if (parsed.you !== undefined) {
+          state.rail.you = parsed.you;
+        }
+        if (parsed.understanding !== undefined) {
+          state.rail.understanding = parsed.understanding;
+        }
+        if (parsed.advice !== undefined) {
+          state.rail.advice = parsed.advice;
+        }
+        ctx.publish({ type: 'rail', rail: state.rail }, state.sessionId);
+      }
+    } catch {
+      // info Rail 提取失败保持原值（不广播不阻塞）
+    }
+  }
+  return true;
+}
+
+/** 发布一条主持人消息：切句入 TTS（主持人音色）+ 字幕消息入历史并广播 */
+function publishModeratorText(
+  ctx: SessionActionContext,
+  state: DiscussionSessionState,
+  text: string,
+  abortSignal?: AbortSignal,
+): void {
+  // info 世代快照：入队句在打断（bumpEpoch）后由队列侧清队
+  const ttsEpoch = state.ttsEpoch;
+  const segmenter = new SentenceSegmenter();
+  for (const sentence of segmenter.push(text)) {
+    if (abortSignal?.aborted) {
+      break;
+    }
+    state.ttsQueue.enqueue(sentence, ttsEpoch, MODERATOR_SPEAKER);
+  }
+  for (const sentence of segmenter.flush()) {
+    if (!abortSignal?.aborted) {
+      state.ttsQueue.enqueue(sentence, ttsEpoch, MODERATOR_SPEAKER);
+    }
+  }
+  moderatorMsgSeq += 1;
+  const message: DiscussionMessage = {
+    id: `msg-moderator-${Date.now()}-${moderatorMsgSeq}`,
+    role: 'assistant',
+    kind: 'text',
+    text,
+    speaker: MODERATOR_SPEAKER,
+    createdAt: Date.now(),
+  };
+  state.messages.push(message);
+  ctx.publish({ type: 'message', message }, state.sessionId);
+}

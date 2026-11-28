@@ -202,6 +202,8 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     messages: core.messages,
     streamingText: core.streamingText,
     agentWorking: core.agentWorking,
+    agentWorkingSpeaker: core.agentWorkingSpeaker,
+    moderatorOn: core.snapshot?.moderatorOn ?? false,
     rail: core.rail,
     pending: core.pending,
     brief: core.brief,

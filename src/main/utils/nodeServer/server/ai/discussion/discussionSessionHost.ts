@@ -21,6 +21,8 @@ export interface DiscussionSessionState {
   depth: 1 | 2 | 3;
   /** 麦克风静音 */
   muted: boolean;
+  /** 主持人模式开关（默认 false；下一轮起生效，不影响当前在途回合） */
+  moderatorOn: boolean;
   /** 创建墙钟（毫秒） */
   startedAt: number;
   /** 主对话线程桥（消息历史与工具执行真相源） */

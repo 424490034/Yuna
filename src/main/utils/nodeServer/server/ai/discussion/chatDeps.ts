@@ -52,8 +52,8 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
       // info 重试由传输层兜底，关闭 SDK 层重试防叠加（与 ideChatService 同口径）
       maxRetries: 0,
     });
-    // info textStream 异步迭代转 text-delta 事件流（讨论回合统一形状）
-    return mapTextStream(result.textStream);
+    // info fullStream 异步迭代转回合事件流（text-delta 正文 + tool-call 状态步）
+    return mapTurnStream(result.fullStream);
   },
   generateOnce: async (params) => {
     const config = resolveModelConfig();
@@ -73,11 +73,24 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
   getModelLabel: () => resolveModelConfig().modelId,
 };
 
-/** 将 ai 包 textStream 转为讨论回合的 text-delta 异步迭代 */
-async function* mapTextStream(
-  textStream: AsyncIterable<string>,
-): AsyncIterable<{ type: 'text-delta'; textDelta: string }> {
-  for await (const delta of textStream) {
-    yield { type: 'text-delta', textDelta: delta };
+/** 回合流块（讨论回合统一形状：文本增量 + 工具调用步） */
+type TurnStreamChunk = { type: 'text-delta'; textDelta: string } | { type: 'tool-call'; toolName: string };
+
+/** 将 ai 包 fullStream 转为回合事件流（text-delta 与 tool-call，其余块丢弃） */
+async function* mapTurnStream(fullStream: AsyncIterable<unknown>): AsyncIterable<TurnStreamChunk> {
+  for await (const part of fullStream) {
+    // info 文本增量块：正文流（字幕/TTS 源）
+    if ((part as { type?: string }).type === 'text-delta') {
+      const textDelta = (part as { textDelta?: unknown }).textDelta;
+      if (typeof textDelta === 'string') {
+        yield { type: 'text-delta', textDelta };
+      }
+    } else if ((part as { type?: string }).type === 'tool-call') {
+      // info 工具调用块：仅取工具名做状态广播
+      const toolName = (part as { toolName?: unknown }).toolName;
+      if (typeof toolName === 'string') {
+        yield { type: 'tool-call', toolName };
+      }
+    }
   }
 }

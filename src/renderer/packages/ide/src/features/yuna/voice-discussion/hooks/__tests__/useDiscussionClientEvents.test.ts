@@ -24,6 +24,7 @@ function makeSnapshot(sessionId: string): DiscussionSnapshot {
     epoch: 0,
     brief: null,
     muted: false,
+    moderatorOn: false,
     modelLabel: 'test-model',
   };
 }
@@ -81,5 +82,60 @@ describe('reduceDiscussionEvent 归属过滤（I2 多窗口）', () => {
     const own = reduceDiscussionEvent(state, { type: 'asr-final', segmentId: 'seg-1', text: '本会话字幕', sessionId: 'disc-a' });
     expect(own.messages).toHaveLength(1);
     expect(own.messages[0]).toMatchObject({ id: 'seg-1', text: '本会话字幕' });
+  });
+});
+
+describe('主持人编排事件（Task 3.2）', () => {
+  /** 主持人编排事件归属的基准会话状态 */
+  function modState(): ReturnType<typeof buildCoreFromSnapshot> {
+    return buildCoreFromSnapshot(makeSnapshot('disc-a'));
+  }
+
+  it('agent-working 事件记录 speaker', () => {
+    const next = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    expect(next.agentWorking).toBe(true);
+    expect(next.agentWorkingSpeaker?.name).toBe('前端专家');
+  });
+
+  it('agent-working 无 speaker 时清空上次 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, { type: 'agent-working', toolName: 'readFile' });
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('state 事件回落时一并清空 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, makeStateEvent('disc-a'));
+    expect(next.agentWorking).toBe(false);
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('llm-delta 正文到达回落 working 并清空 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, { type: 'llm-delta', turnId: 't1', delta: '方案如下' });
+    expect(next.agentWorking).toBe(false);
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('moderator-fallback 不入消息流（提示走通道旁路）', () => {
+    const next = reduceDiscussionEvent(modState(), { type: 'moderator-fallback', message: '主持人分析失败，本轮回退直答' });
+    expect(next.messages).toHaveLength(0);
+    expect(next).toStrictEqual(modState()); // 核心 reducer 不改状态（default 放行），旁路在通道 hook
   });
 });

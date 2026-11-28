@@ -1049,4 +1049,37 @@ describe('DiscussionSessionCore', () => {
     c.resolve();
     await c.pending;
   });
+
+  it('主持人模式：新建会话 moderatorOn 默认 false（快照携带）', () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    expect(core.getSnapshot(sessionId).moderatorOn).toBe(false);
+  });
+
+  it('主持人模式：内部状态含 moderatorOn 字段（默认 false，白盒校验）', () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    const internals = core as unknown as { sessions: Map<string, DiscussionSessionState> };
+    expect(internals.sessions.get(sessionId)?.moderatorOn).toBe(false);
+  });
+
+  it('主持人模式：setModerator(true) 打开开关且阶段不变', () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId, phase } = core.start();
+    core.setModerator(sessionId, true);
+    expect(core.getSnapshot(sessionId).moderatorOn).toBe(true);
+    expect(core.getSnapshot(sessionId).phase).toBe(phase);
+  });
+
+  it('主持人模式：setModerator(false) 关闭开关（来回复切换）', () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    core.setModerator(sessionId, true);
+    core.setModerator(sessionId, false);
+    expect(core.getSnapshot(sessionId).moderatorOn).toBe(false);
+  });
 });

@@ -93,12 +93,12 @@ export interface DiscussionTurnHost {
 
 /** 依赖注入（默认真实现；测试注入 mock） */
 export interface DiscussionTurnDeps {
-  /** 流式文本生成（默认包装 aiRuntime streamText） */
+  /** 流式文本生成（默认包装 aiRuntime streamText）；tool-call 块用于广播 agent-working 状态 */
   streamText: (params: {
     system: string;
     messages: { role: 'user' | 'assistant'; content: string }[];
     abortSignal?: AbortSignal;
-  }) => AsyncIterable<{ type: 'text-delta'; textDelta: string }>;
+  }) => AsyncIterable<{ type: 'text-delta'; textDelta: string } | { type: 'tool-call'; toolName: string }>;
   /** 辅助单次生成（Rail 提取/变更检测；默认 generateText 包装，messages 为对话历史） */
   generateOnce: (params: {
     system: string;
@@ -196,6 +196,11 @@ export async function runDiscussionTurn(
   let fullReply = '';
   try {
     for await (const chunk of deps.streamText({ system, messages: llmMessages, abortSignal })) {
+      // info 工具调用步：广播 agent-working 状态事件后继续（不产出文本）
+      if (chunk.type === 'tool-call') {
+        host.broadcast({ type: 'agent-working', toolName: chunk.toolName });
+        continue;
+      }
       // info 每个增量：广播 llm-delta + 喂切句器，成句即入 TTS 队列
       fullReply += chunk.textDelta;
       host.broadcast({ type: 'llm-delta', turnId, delta: chunk.textDelta });

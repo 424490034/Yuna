@@ -79,6 +79,7 @@ export class DiscussionSessionCore {
       phase: 'listening',
       depth: 2,
       muted: false,
+      moderatorOn: false,
       startedAt: this.deps.now(),
       bridge: null,
       messages: [],
@@ -115,12 +116,16 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     return { sessionId, phase: state.phase };
   }
-  /** 按会话操作（end/depth/setMuted 指令分派，逻辑在动作层） */
+  /** 按会话操作（end/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
   handleAction(
-    action: 'end' | 'depth' | 'setMuted',
-    payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean },
+    action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+    payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
   ): SessionActionResult {
     return handleSessionAction(this.actionCtx, action, payload);
+  }
+  /** 主持人模式开关（语义糖：透传 handleAction('setModerator')） */
+  setModerator(sessionId: string, moderatorOn: boolean): SessionActionResult {
+    return this.handleAction('setModerator', { sessionId, moderatorOn });
   }
   /** 上行一段音频：转写 → 入历史 → 跑 LLM 回合（非 listening/静音时忽略） */
   async handleSegment(sessionId: string, segmentId: string, audioBase64: string): Promise<void> {
@@ -228,6 +233,7 @@ export class DiscussionSessionCore {
       epoch: state.ttsEpoch,
       brief: state.brief,
       muted: state.muted,
+      moderatorOn: state.moderatorOn,
       modelLabel,
     };
   }

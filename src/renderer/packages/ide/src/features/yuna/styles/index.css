@@ -42873,6 +42873,28 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   border-style: dashed;
 }
 
+/* 发言角色 chip：主持人编排路径 AI 气泡内的行内角色标签 */
+.ref-vc-chip {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-3);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  line-height: 20px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* 主持人 chip：强调色突出 */
+.ref-vc-chip--moderator {
+  border-color: var(--void-accent-soft);
+  background: var(--void-accent-soft);
+  color: var(--void-accent);
+}
+
 /* AI 气泡播放进度高亮 */
 .ref-vc-bub.is-speaking {
   border-color: var(--void-accent);

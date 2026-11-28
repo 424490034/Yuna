@@ -12,6 +12,7 @@ import { isBackchannel } from '../../../../../../shared/ide/discussionBackchanne
 import type { DiscussionSessionState } from './discussionSessionHost';
 import { buildDiscussionContextPrefix } from './discussionThreadBridge';
 import { SentenceSegmenter } from './sentenceSplitter';
+import { runModeratedTurn } from './moderatorOrchestrator';
 import { generateBrief } from './brief';
 import { writeCheckpoint } from './checkpoint';
 import { YIELD_MS } from './discussionSessionVad';
@@ -42,11 +43,11 @@ export interface SessionActionContext {
 /** 在途收敛表（state → 收敛 promise）：converging 中重复 end 复用首次收敛（M2 幂等） */
 const convergingInflight = new WeakMap<DiscussionSessionState, Promise<DesignBrief>>();
 
-/** 按会话操作（end/depth/setMuted 指令分派；未知会话抛错） */
+/** 按会话操作（end/depth/setMuted/setModerator 指令分派；未知会话抛错） */
 export function handleSessionAction(
   ctx: SessionActionContext,
-  action: 'end' | 'depth' | 'setMuted',
-  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean },
+  action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
 ): SessionActionResult {
   const sessionId = payload.sessionId;
   if (!sessionId) {
@@ -65,6 +66,14 @@ export function handleSessionAction(
       throw new Error('depth 指令缺少 depth 参数');
     }
     state.depth = payload.depth;
+    return { sessionId, phase: state.phase };
+  }
+  if (action === 'setModerator') {
+    // info 主持人模式开关：只改状态不广播 message 事件；快照轮询/下一次广播自然携带（下一轮起生效，不影响在途回合）
+    if (typeof payload.moderatorOn !== 'boolean') {
+      throw new Error('setModerator 指令缺少 moderatorOn 参数');
+    }
+    state.moderatorOn = payload.moderatorOn;
     return { sessionId, phase: state.phase };
   }
   if (typeof payload.muted !== 'boolean') {
@@ -280,6 +289,20 @@ export async function runSegmentTurn(
     'attachment' in input
       ? `[附件] ${input.attachment.name}\n${input.attachment.content}`
       : input.text;
+  // info 主持人模式路由：编排接管回合（①分析→②主持人插话→③专家顺序发言→④Rail）；分析失败降级走下方线程桥直答
+  if (state.moderatorOn) {
+    const handled = await runModeratedTurn(ctx, state, { text: turnText, abortSignal: state.abortController?.signal });
+    if (handled) {
+      // info 编排收尾：打断/收敛/结束不覆盖新阶段（与线程桥路径 finally 同语义）
+      if (state.phase === 'agent-speaking') {
+        state.phase = 'listening';
+        state.abortController = null;
+        ctx.broadcastState(state);
+      }
+      return;
+    }
+    // info 降级：主持人分析失败 → 单助手直答（下方线程桥路径）
+  }
   // info 首轮注入口语化语境前缀（随线程历史进入模型上下文，不污染全局设置）
   const isFirstTurn = !state.messages.some((m) => m.role === 'assistant');
   const text = isFirstTurn ? `${buildDiscussionContextPrefix(state.depth)}\n\n${turnText}` : turnText;
