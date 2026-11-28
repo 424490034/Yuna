@@ -218,6 +218,20 @@ export const usePetChatMemoryRpc = () =>
     { manual: true },
   );
 
+/** 会话快照代理条目（threads:messages 附带；仅保留失败态识别所需字段） */
+export interface PetChatAgentSessionEntry {
+  /** 运行状态（failed/stopped 为终态失败） */
+  status?: string;
+  /** 最近错误 */
+  lastError?: string | null;
+}
+
+/** 会话快照（threads:messages 附带；无会话条目时为 null） */
+export interface PetChatAgentSession {
+  /** 代理条目表（agentId → 条目） */
+  agents?: Record<string, PetChatAgentSessionEntry>;
+}
+
 /** 桌宠对话 RPC 响应体（线程历史读取所需字段） */
 export interface PetChatRpcResponse {
   /** 是否成功 */
@@ -226,6 +240,8 @@ export interface PetChatRpcResponse {
   error?: string;
   /** 会话历史消息（threads:messages） */
   messages?: Array<{ role: string; content?: string }>;
+  /** 会话快照（threads:messages 附带；chat:send 不含） */
+  agentSession?: PetChatAgentSession | null;
 }
 
 /** 桌宠对话派发（复用 ide 对话 RPC；body 扩展 thread 策略字段由 hook 组装） */
