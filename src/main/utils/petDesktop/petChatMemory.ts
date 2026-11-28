@@ -1,0 +1,206 @@
+/**
+ * petChatMemory — 桌宠对话记忆持久化（electron-store `pet-chat-memory`）。
+ *
+ * 记忆结构：`{ memories: { petId: [{ ts, role, text, attachmentId? }] }, threads: { petId: threadId } }`。
+ * 轮次以 ts 成对（user + assistant 共享同一 ts），删除轮次即按 ts 成对删除；
+ * 已删除宠物的残留记忆可按存活实例清单列出并一键清理。
+ */
+import Store from 'electron-store';
+
+/** 单条记忆消息 */
+export interface PetChatMemoryMessage {
+  /** 轮次时间戳（同轮 user+assistant 共享，成对删除依据） */
+  ts: number;
+  /** 角色 */
+  role: 'user' | 'assistant';
+  /** 正文 */
+  text: string;
+  /** 附件引用（sha256 / 虚拟 relPath；记忆只存 id 不存本体） */
+  attachmentId?: string;
+}
+
+/** 单只宠物记忆条目 */
+export interface PetChatMemoryEntry {
+  /** 实例 id */
+  petId: string;
+  /** 消息列表（按时间追加） */
+  messages: PetChatMemoryMessage[];
+}
+
+/** 单只宠物消息上限（防无限增长；超出丢弃最旧） */
+const MAX_MESSAGES_PER_PET = 400;
+
+/** 存储 schema */
+interface PetChatMemorySchema {
+  /** 实例 id → 消息列表 */
+  memories: Record<string, PetChatMemoryMessage[]>;
+  /** 实例 id → 专属对话线程 id（重启后复用同一线程） */
+  threads: Record<string, string>;
+}
+
+/** 存储默认值 */
+const EMPTY_SCHEMA: PetChatMemorySchema = { memories: {}, threads: {} };
+
+/** 内存存储单例 */
+let store: Store<PetChatMemorySchema> | null = null;
+
+/** 获取存储（惰性构造；name 固定 pet-chat-memory） */
+const getStore = (): Store<PetChatMemorySchema> => {
+  if (!store) {
+    store = new Store<PetChatMemorySchema>({ name: 'pet-chat-memory', defaults: EMPTY_SCHEMA });
+  }
+  return store;
+};
+
+/** 读取全部记忆表（脏数据归一为对象） */
+const readMemories = (): Record<string, PetChatMemoryMessage[]> => {
+  const raw = getStore().get('memories');
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw
+    : {};
+};
+
+/** 归一化单条消息（非法条目返回 null） */
+const normalizeMessage = (raw: unknown): PetChatMemoryMessage | null => {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const ts = typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : 0;
+  const role = rec.role === 'assistant' ? 'assistant' : rec.role === 'user' ? 'user' : null;
+  const text = typeof rec.text === 'string' ? rec.text : '';
+  if (!role || ts <= 0) {
+    return null;
+  }
+  /** 单条消息（附件引用可选） */
+  const message: PetChatMemoryMessage = { ts, role, text };
+  if (typeof rec.attachmentId === 'string' && rec.attachmentId.trim()) {
+    message.attachmentId = rec.attachmentId;
+  }
+  return message;
+};
+
+/** 追加一条记忆消息（同 petId 顺序追加；超上限丢弃最旧） */
+export function appendPetMemory(petId: string, message: PetChatMemoryMessage): void {
+  const key = petId.trim();
+  if (!key) {
+    return;
+  }
+  /** 归一化后的消息（非法直接丢弃） */
+  const normalized = normalizeMessage(message);
+  if (!normalized) {
+    return;
+  }
+  /** 最新记忆表 */
+  const memories = readMemories();
+  /** 该实例消息列表 */
+  const list = (memories[key] ?? []).slice();
+  list.push(normalized);
+  memories[key] = list.length > MAX_MESSAGES_PER_PET ? list.slice(-MAX_MESSAGES_PER_PET) : list;
+  getStore().set('memories', memories);
+}
+
+/** 读取指定实例记忆（按追加顺序；无记忆返回空数组） */
+export function listPetMemory(petId: string): PetChatMemoryMessage[] {
+  const key = petId.trim();
+  if (!key) {
+    return [];
+  }
+  const raw = (readMemories()[key] ?? []) as unknown[];
+  return raw.map(normalizeMessage).filter((item): item is PetChatMemoryMessage => item !== null);
+}
+
+/** 轮次成对删除（指定 ts 的 user 与 assistant 一并移除） */
+export function deletePetMemoryPairs(petId: string, tsList: number[]): void {
+  const key = petId.trim();
+  /** 待删 ts 集合 */
+  const targets = new Set(tsList.filter((ts) => Number.isFinite(ts)));
+  if (!key || targets.size === 0) {
+    return;
+  }
+  /** 最新记忆表 */
+  const memories = readMemories();
+  const list = memories[key];
+  if (!list) {
+    return;
+  }
+  memories[key] = list.filter((item) => !targets.has(item.ts));
+  if (memories[key].length === 0) {
+    delete memories[key];
+  }
+  getStore().set('memories', memories);
+}
+
+/** 清空指定实例记忆 */
+export function clearPetMemory(petId: string): void {
+  const key = petId.trim();
+  if (!key) {
+    return;
+  }
+  /** 最新记忆表 */
+  const memories = readMemories();
+  if (!(key in memories)) {
+    return;
+  }
+  delete memories[key];
+  getStore().set('memories', memories);
+}
+
+/** 列出已删除宠物的残留记忆实例 id（存活清单之外的 petId） */
+export function listResidualMemory(alivePetIds: string[]): string[] {
+  /** 存活实例集合 */
+  const alive = new Set(alivePetIds.map((id) => id.trim()).filter(Boolean));
+  return Object.keys(readMemories()).filter(
+    (petId) => !alive.has(petId) && (readMemories()[petId] ?? []).length > 0,
+  );
+}
+
+/** 清理已删除宠物的残留记忆（保留存活实例） */
+export function clearResidualMemory(alivePetIds: string[]): void {
+  /** 存活实例集合 */
+  const alive = new Set(alivePetIds.map((id) => id.trim()).filter(Boolean));
+  /** 最新记忆表 */
+  const memories = readMemories();
+  /** 是否发生删除 */
+  let changed = false;
+  for (const petId of Object.keys(memories)) {
+    if (!alive.has(petId)) {
+      delete memories[petId];
+      changed = true;
+    }
+  }
+  if (changed) {
+    getStore().set('memories', memories);
+  }
+}
+
+/** 读取实例专属对话线程 id（未登记返回空串） */
+export function getPetThreadId(petId: string): string {
+  const key = petId.trim();
+  if (!key) {
+    return '';
+  }
+  const threads = getStore().get('threads');
+  if (!threads || typeof threads !== 'object') {
+    return '';
+  }
+  const value = threads[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/** 写入实例专属对话线程 id（空值清除） */
+export function setPetThreadId(petId: string, threadId: string): void {
+  const key = petId.trim();
+  if (!key) {
+    return;
+  }
+  /** 最新线程映射 */
+  const threads = { ...(getStore().get('threads') ?? {}) };
+  const value = threadId.trim();
+  if (value) {
+    threads[key] = value;
+  } else {
+    delete threads[key];
+  }
+  getStore().set('threads', threads);
+}
