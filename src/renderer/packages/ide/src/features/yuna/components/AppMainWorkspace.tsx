@@ -53,6 +53,7 @@ import {
   type ShellLayoutMode,
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
+import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
@@ -7898,7 +7899,10 @@ function AppMainWorkspaceInner() {
     (message: ChatMessage, messageId: string | null) => {
       void sideAreaRef.current?.openSide({
         ...(messageId ? { anchorMessageId: messageId } : {}),
-        initialContext: { selectedText: message.content.trim().slice(0, 600) },
+        // info 引用块用展示用纯文本：assistant 结构化 payload 需先拍平，避免原始 JSON 泄漏进侧边对话
+        initialContext: {
+          selectedText: extractAssistantTextForDisplay(message.content).trim().slice(0, 600),
+        },
       });
     },
     [],
