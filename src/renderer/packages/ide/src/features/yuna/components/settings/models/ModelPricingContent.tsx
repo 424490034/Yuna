@@ -16,6 +16,7 @@ import { ModelPricingCurrencyBar } from './ModelPricingCurrencyBar';
 import { CostDashboardPanel } from '../cost/CostDashboardPanel';
 import type { UsagePeriod } from '../../../../../../../../../shared/ide/usagePeriod';
 import { ModelPricingDrawer } from './ModelPricingDrawer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 
 type Props = {
 	/** 提供商目录（抽屉选择数据源） */
@@ -153,13 +154,23 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 		[pricing, editingIndex, savePricing]
 	);
 
-	/** 删除当前编辑项 */
+	/** 删除当前编辑项（二次确认后提交） */
 	const handleDelete = useCallback(() => {
 		if (editingIndex == null) {
 			return;
 		}
-		void savePricing(pricing.filter((_, index) => index !== editingIndex));
-	}, [editingIndex, pricing, savePricing]);
+		const target = pricing[editingIndex];
+		settingsOverlayConfirm({
+			title: t('settings.models.pricing.delete'),
+			content: target ? `${target.providerId} / ${target.modelId}` : undefined,
+			danger: true,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			onOk: () => {
+				void savePricing(pricing.filter((_, index) => index !== editingIndex));
+			},
+		});
+	}, [editingIndex, pricing, savePricing, t]);
 
 	// info 设置未加载完成前仅渲染骨架区块，避免空值抖动
 	if (!settings) {

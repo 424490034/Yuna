@@ -17,7 +17,6 @@ import { ModelsProviderEditDrawer } from './ModelsProviderEditDrawer';
 import { ModelsProviderManageActions } from './ModelsProviderManageActions';
 import { ModelsProviderSummary } from './ModelsProviderSummary';
 import type { ProviderDiscoverState } from './useProviderDiscover';
-import { ModelsProviderConfigFields } from './ModelsProviderConfigFields';
 import { ModelsProviderModelsList } from './ModelsProviderModelsList';
 
 /** 单个提供商卡片入参（编辑动作自 useProviderEditActions 透传） */
@@ -171,33 +170,17 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 									onEdit={props.onEditPlatformProvider}
 									onDelete={confirmDeletePlatformProvider}
 								/>
-							) : (
-								<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
-									<button
-										type="button"
-										className="ref-settings-add-model ref-settings-add-model--small"
-										onClick={() => setProviderEditOpen(true)}
-									>
-										{t('settings.openclawEditBtn')}
-									</button>
-								</div>
-							)}
-							{isPlatformManaged ? (
-								<ModelsProviderConfigFields
-									provider={provider}
-									isPlatformManaged={isPlatformManaged}
-									identityPreset={identityPreset}
-									globalProviderIdentity={globalProviderIdentity}
-									identityOverrideSource={identityOverrideSource}
-									policy={providerPolicy}
-									proxyMode={proxyMode}
-									providerProxyOverrideUrl={props.providerProxyOverrideUrl}
-									onPatchProvider={props.onPatchProvider}
-									onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
-									onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
-									onPolicyChange={handlePolicyChange}
-								/>
 							) : null}
+							{/* info 身份/代理/策略编辑统一收敛到抽屉，页面不再内联铺开可编辑字段 */}
+							<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
+								<button
+									type="button"
+									className="ref-settings-add-model ref-settings-add-model--small"
+									onClick={() => setProviderEditOpen(true)}
+								>
+									{t('settings.openclawEditBtn')}
+								</button>
+							</div>
 						</div>
 						{oauthUsage ? (
 							<div className={`ref-settings-oauth-usage ref-settings-oauth-usage--${oauthUsage.tone}`}>
@@ -227,24 +210,23 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 					</div>
 				</div>
 			</div>
-			{!isPlatformManaged ? (
-				<ModelsProviderEditDrawer
-					open={providerEditOpen}
-					provider={provider}
-					isPlatformManaged={isPlatformManaged}
-					identityPreset={identityPreset}
-					globalProviderIdentity={globalProviderIdentity}
-					identityOverrideSource={identityOverrideSource}
-					policy={providerPolicy}
-					proxyMode={proxyMode}
-					providerProxyOverrideUrl={props.providerProxyOverrideUrl}
-					onPatchProvider={props.onPatchProvider}
-					onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
-					onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
-					onPolicyChange={handlePolicyChange}
-					onClose={() => setProviderEditOpen(false)}
-				/>
-			) : null}
+			{/* info 提供商身份/代理/策略编辑抽屉（本地与平台共用；平台凭证只读） */}
+			<ModelsProviderEditDrawer
+				open={providerEditOpen}
+				provider={provider}
+				isPlatformManaged={isPlatformManaged}
+				identityPreset={identityPreset}
+				globalProviderIdentity={globalProviderIdentity}
+				identityOverrideSource={identityOverrideSource}
+				policy={providerPolicy}
+				proxyMode={proxyMode}
+				providerProxyOverrideUrl={props.providerProxyOverrideUrl}
+				onPatchProvider={props.onPatchProvider}
+				onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
+				onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
+				onPolicyChange={handlePolicyChange}
+				onClose={() => setProviderEditOpen(false)}
+			/>
 		</li>
 	);
 }
