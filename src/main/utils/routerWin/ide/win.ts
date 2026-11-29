@@ -141,6 +141,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       contextIsolation: true,
       sandbox: false,
       webviewTag: true,
+      // info ide 布局窗口常驻后台被遮挡时仍需保持 RPC/轮询实时性，禁用后台节流
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });

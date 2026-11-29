@@ -90,6 +90,8 @@ export function createEditorWindow(params: EditorWindowCreateParams): number {
       contextIsolation: true,
       sandbox: false,
       webviewTag: true,
+      // info 拖出编辑器窗口后台遮挡时保持 RPC 实时性，与 IDE 主窗同款禁用节流
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });
