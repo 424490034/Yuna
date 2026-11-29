@@ -31,6 +31,8 @@ import {
   configureCordisSessionDirectoryResolver,
   resetCordisSessionDirectoryResolver,
 } from './cordisWorkingDirectoryService';
+import { configureDshAgentMessageDeliverer } from './dshSessionCompat';
+import { deliverCordisAgentMessage } from '../cordisAgentMessaging';
 
 /** 交互门来源（轮次身份与事件推送） */
 export interface CordisInteractionSource {
@@ -213,11 +215,21 @@ export async function runWithCordisInteraction<T>(
   configureCordisUserQuestionAnswerer(createCordisUserQuestionAnswerer(source));
   // info 会话目录来源：插件 ctx.workingDirectory 读到当前会话工作区根
   configureCordisSessionDirectoryResolver(() => source.workspaceRoot ?? null);
+  // info 编程发消息：插件 Agent.followup|steer|inject 落到本会话队列
+  configureDshAgentMessageDeliverer((mode, text) =>
+    deliverCordisAgentMessage({
+      threadId: source.threadId,
+      mode,
+      text,
+      source: source.agentId ?? 'plugin',
+    }).delivered,
+  );
   try {
     return await task();
   } finally {
     configureCordisApprovalResolver(null);
     configureCordisUserQuestionAnswerer(null);
     resetCordisSessionDirectoryResolver();
+    configureDshAgentMessageDeliverer(null);
   }
 }

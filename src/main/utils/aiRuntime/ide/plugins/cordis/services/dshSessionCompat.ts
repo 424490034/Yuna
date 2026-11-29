@@ -38,11 +38,20 @@ export type DshSessionScopeResolver = () => string | null;
 /** 会话工作目录解析器（返回当前会话工作区绝对路径；无工作区时返回 null） */
 export type DshSessionCwdResolver = () => string | null;
 
+/** 会话消息投递器（返回是否成功入队） */
+export type DshAgentMessageDeliverer = (
+  mode: 'followup' | 'steer' | 'inject',
+  text: string,
+) => boolean;
+
 /** 模块级作用域解析器 */
 let scopeResolver: DshSessionScopeResolver = () => null;
 
 /** 模块级工作目录解析器 */
 let cwdResolver: DshSessionCwdResolver = () => null;
+
+/** 模块级消息投递器（宿主轮次执行期注入） */
+let deliverer: DshAgentMessageDeliverer = () => false;
 
 /**
  * 注册会话作用域解析器（宿主初始化时注入）
@@ -60,6 +69,17 @@ export function configureDshSessionScopeResolver(resolver: DshSessionScopeResolv
  */
 export function configureDshSessionCwdResolver(resolver: DshSessionCwdResolver): void {
   cwdResolver = resolver;
+}
+
+/**
+ * 注册消息投递器（宿主轮次执行期注入；插件 Agent.followup|steer|inject 走此通道）
+ *
+ * @param next 投递器；null 表示卸下
+ */
+export function configureDshAgentMessageDeliverer(
+  next: DshAgentMessageDeliverer | null,
+): void {
+  deliverer = next ?? (() => false);
 }
 
 /**
@@ -157,6 +177,29 @@ export function createDshToolRunContext(base: {
           ...(cwd ? { cwd } : {}),
         },
       },
+      // info 编程发消息：followup（下一轮）/ steer（下一步并唤醒）/ inject（仅上下文）
+      followup: (message: { text?: unknown } | string): void => {
+        deliverer('followup', readMessageText(message));
+      },
+      steer: (message: { text?: unknown } | string): void => {
+        deliverer('steer', readMessageText(message));
+      },
+      inject: (message: { text?: unknown } | string): void => {
+        deliverer('inject', readMessageText(message));
+      },
     },
   };
+}
+
+/**
+ * 从插件消息对象中取正文（兼容字符串与 {text} 两种形状）
+ *
+ * @param message 插件传入的消息
+ * @returns 正文字符串；无法提取时为空串
+ */
+function readMessageText(message: { text?: unknown } | string): string {
+  if (typeof message === 'string') {
+    return message;
+  }
+  return typeof message?.text === 'string' ? message.text : '';
 }
