@@ -13,6 +13,7 @@ import type { Context } from '@deepseek-ai/cordis';
 
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
+import { asServiceConstructor } from '../cordisRuntime.types';
 import { createCordisJobsRegistry } from './cordisJobsService';
 import {
   createCordisApprovalService,
@@ -78,6 +79,19 @@ const defaultImporter: DshHostServiceImporter = async () => {
     goals,
     sessions,
     llm,
+    subagents,
+    attachmentLocal,
+    credentials,
+    settings,
+    sessionPersistence,
+    sessionQuery,
+    tokenMeter,
+    compaction,
+    toolResultPruner,
+    sandbox,
+    authorization,
+    codeRuntime,
+    deepseekLlmApiExtensions,
   ] = await Promise.all([
     import('@deepseek-ai/dsh-invariants'),
     import('@deepseek-ai/dsh-session-projection'),
@@ -91,6 +105,19 @@ const defaultImporter: DshHostServiceImporter = async () => {
     import('@deepseek-ai/dsh-goal'),
     import('@deepseek-ai/dsh-session'),
     import('@deepseek-ai/dsh-llm'),
+    import('@deepseek-ai/dsh-subagent'),
+    import('@deepseek-ai/dsh-attachment-local'),
+    import('@deepseek-ai/dsh-credentials'),
+    import('@deepseek-ai/dsh-settings'),
+    import('@deepseek-ai/dsh-session-persistence'),
+    import('@deepseek-ai/dsh-session-query'),
+    import('@deepseek-ai/dsh-token-meter'),
+    import('@deepseek-ai/dsh-compaction'),
+    import('@deepseek-ai/dsh-compaction-tool-result-pruner'),
+    import('@deepseek-ai/dsh-sandbox'),
+    import('@deepseek-ai/dsh-authorization'),
+    import('@deepseek-ai/dsh-code-runtime'),
+    import('@deepseek-ai/dsh-deepseek-llm-api-extensions'),
   ]);
   return {
     invariants,
@@ -105,6 +132,19 @@ const defaultImporter: DshHostServiceImporter = async () => {
     goals,
     sessions,
     llm,
+    subagents,
+    attachmentLocal,
+    credentials,
+    settings,
+    sessionPersistence,
+    sessionQuery,
+    tokenMeter,
+    compaction,
+    toolResultPruner,
+    sandbox,
+    authorization,
+    codeRuntime,
+    deepseekLlmApiExtensions,
   };
 };
 
@@ -205,6 +245,41 @@ export async function mountDshHostServices(
   if (modules.llm) {
     new modules.llm.default(ctx, undefined as never);
   }
+  // info 以下按实测依赖顺序挂载（探测结论见 scripts/cordis-mount-probe.ts）：
+  // info 附件后端 → 凭据 → 设置 → 会话持久化 → 会话查询 → 用量计量
+  // info → 压缩 → 结果裁剪 → 沙箱 → 授权 → 代码运行时 → LLM API 扩展 → 子代理
+  // info 本地附件后端继承官方 AttachmentStore 并复用同名服务键（抽象基类不可直接构造）；
+  // info 其配置必须给出数据根目录
+  if (modules.attachmentLocal) {
+    new modules.attachmentLocal.default(
+      ctx,
+      resolveServiceConfig(modules.attachmentLocal.default, {
+        dshHome: process.cwd(),
+      }) as never,
+    );
+  }
+  // info 官方能力服务统一挂载：抽象接缝在类型层不可 `new`，运行时构造函数会注册服务键，
+  // info 故统一走 asServiceConstructor 断言（各包实测可挂结论见 scripts/cordis-mount-probe.ts）
+  const optionalMounts = [
+    modules.credentials,
+    modules.settings,
+    modules.sessionPersistence,
+    modules.sessionQuery,
+    modules.tokenMeter,
+    modules.compaction,
+    modules.toolResultPruner,
+    modules.sandbox,
+    modules.authorization,
+    modules.codeRuntime,
+    modules.deepseekLlmApiExtensions,
+    modules.subagents,
+  ];
+  for (const module of optionalMounts) {
+    if (!module) {
+      continue;
+    }
+    new (asServiceConstructor(module.default))(ctx, undefined as never);
+  }
   // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
   if (modules.agents) {
     new modules.agents.default(ctx, undefined as never);
@@ -261,6 +336,27 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.llm) {
     keys.push('llm');
+  }
+  // info 以下键按实测可挂载结果登记（探测脚本 scripts/cordis-mount-probe.ts）
+  const optionalKeys: Array<[keyof DshHostServiceModules, string]> = [
+    ['subagents', 'subagents'],
+    ['attachmentLocal', 'attachments'],
+    ['credentials', 'credentials'],
+    ['settings', 'settings'],
+    ['sessionPersistence', 'sessionPersistence'],
+    ['sessionQuery', 'sessionQuery'],
+    ['tokenMeter', 'tokenMeter'],
+    ['compaction', 'compaction'],
+    ['toolResultPruner', 'toolResultPruner'],
+    ['sandbox', 'sandbox'],
+    ['authorization', 'authorization'],
+    ['codeRuntime', 'codeRuntime'],
+    ['deepseekLlmApiExtensions', 'deepseekLlmApiExtensions'],
+  ];
+  for (const [moduleKey, serviceKey] of optionalKeys) {
+    if (modules[moduleKey]) {
+      keys.push(serviceKey);
+    }
   }
   if (modules.goals) {
     keys.push('goals');

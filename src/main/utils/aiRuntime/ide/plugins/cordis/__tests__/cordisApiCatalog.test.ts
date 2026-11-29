@@ -83,13 +83,13 @@ describe('summarizeApiCoverage', () => {
 describe('listExplicitlyMissingServices', () => {
   it('返回分级 L3 且未提供的服务键', () => {
     const missing = listExplicitlyMissingServices(DSH_SERVICE_KEYS);
-    expect(missing).toEqual(expect.arrayContaining(['subagents', 'compaction', 'credentials']));
+    expect(missing).toEqual(expect.arrayContaining(['terminals', 'sandboxPolicy']));
   });
 
   it('服务已提供时不再列入缺失', () => {
-    setProvidedServiceKeys(['subagents']);
+    setProvidedServiceKeys(['sandboxPolicy']);
     const missing = listExplicitlyMissingServices(DSH_SERVICE_KEYS);
-    expect(missing).not.toContain('subagents');
-    expect(missing).toContain('compaction');
+    expect(missing).not.toContain('sandboxPolicy');
+    expect(missing).toContain('terminals');
   });
 });

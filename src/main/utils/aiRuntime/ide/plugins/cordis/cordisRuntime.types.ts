@@ -61,6 +61,27 @@ export interface DshHostServiceModules {
   sessions?: { default: DshServiceConstructor };
   /** 模型适配器注册表（提供 ctx.llm；官方实现可直接实例化） */
   llm?: { default: DshServiceConstructor };
+  /** 子代理注册表（提供 ctx.subagents；官方实现可直接实例化） */
+  subagents?: { default: DshServiceConstructor };
+  /** 附件本地后端（提供 ctx.attachments；官方 AttachmentStore 为抽象类不可直接构造） */
+  attachmentLocal?: { default: DshServiceConstructor };
+  /**
+   * 其余官方能力服务（凭据/设置/持久化/查询/计量/压缩/裁剪/沙箱/授权/代码运行时/LLM 扩展）。
+   *
+   * 官方多数为抽象接缝：TypeScript 类型上不可 `new`，但运行时构造函数会注册服务键。
+   * 故统一按 `unknown` 接收，挂载处用 `asServiceConstructor` 断言（见探测脚本结论）。
+   */
+  credentials?: { default: unknown };
+  settings?: { default: unknown };
+  sessionPersistence?: { default: unknown };
+  sessionQuery?: { default: unknown };
+  tokenMeter?: { default: unknown };
+  compaction?: { default: unknown };
+  toolResultPruner?: { default: unknown };
+  sandbox?: { default: unknown };
+  authorization?: { default: unknown };
+  codeRuntime?: { default: unknown };
+  deepseekLlmApiExtensions?: { default: unknown };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */
@@ -74,6 +95,34 @@ export interface DshServiceConstructor {
   new (ctx: Context, config: never): unknown;
   /** Schemastery 配置 schema（可调用即解析默认值） */
   Config?: DshConfigSchema;
+}
+
+/**
+ * 抽象服务接缝的构造函数面。
+ *
+ * 官方部分包（如 credentials）把服务声明为抽象类：TypeScript 类型上不可 `new`，
+ * 但运行时构造函数本身可用且会 `ctx.provide` 注册服务键，插件依赖可满足。
+ */
+export interface DshAbstractServiceConstructor {
+  /**
+   * 构造服务实例（运行时可用；类型层不保证有实现方法）
+   *
+   * @param ctx cordis Context
+   * @param config 已补齐默认值的配置
+   */
+  new (ctx: Context, config: never): unknown;
+  /** Schemastery 配置 schema（可调用即解析默认值） */
+  Config?: DshConfigSchema;
+}
+
+/**
+ * 把任意构造函数按运行时可构造处理（用于官方抽象接缝）
+ *
+ * @param value 模块默认导出
+ * @returns 可构造的服务构造器
+ */
+export function asServiceConstructor(value: unknown): DshServiceConstructor {
+  return value as DshServiceConstructor;
 }
 
 /** Schemastery 配置 schema（可调用并按默认值解析配置） */
