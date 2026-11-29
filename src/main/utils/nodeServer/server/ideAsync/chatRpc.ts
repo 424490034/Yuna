@@ -435,6 +435,7 @@ import {
   readTaskStepProgress,
   TASK_STEPS_PROGRESS_TYPE,
   TASK_STEPS_PROGRESS_VERSION,
+  type MessageEntry,
   type ModelMentionEntry,
   type SessionEntry,
 } from '../../../aiRuntime/ide/session/sessionEntriesCore';
@@ -735,6 +736,7 @@ import {
 import {
   closeSubAgentTask,
   generateBranchSummaryText,
+  generateIdeSideSummaryText,
   generateIdeThreadTitle,
   getSubAgentTaskStatus,
   hasRunningIdeTurn,
@@ -939,6 +941,8 @@ interface IdeChatThread {
   originKind?: 'edgeBrowser';
   /** fork 来源会话 id（父指针；普通会话缺省） */
   parentSessionId?: string;
+  /** 侧边对话父主会话线程 id（侧边对话线程专用；普通会话缺省，且带此字段的线程不进入主会话列表） */
+  parentThreadId?: string;
   /** fork 分支锚点 entry id（来源会话中保留的最后一条 entry） */
   forkedFromEntryId?: string;
   /** fork 时间（毫秒；普通会话缺省） */
@@ -9870,9 +9874,58 @@ function threadsForWorkspaceRoot(
   root: string | null
 ): IdeChatThread[] {
   if (!root) {
-    return snapshot.threads.filter((t) => !t.workspaceRoot);
+    // info 侧边对话线程带 parentThreadId，不属于任何主会话列表归属
+    return snapshot.threads.filter((t) => !t.workspaceRoot && !t.parentThreadId);
   }
-  return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root));
+  return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
+}
+
+/** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
+async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
+  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return '';
+  }
+  const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+  const snapshot = readSnapshot();
+  try {
+    await syncSnapshotToJsonl({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      messages: (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[],
+    });
+  } catch (error) {
+    aiLogger.warn(`[ide-chat] 侧边对话创建前父线程同步失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const entries = await readSessionEntries(file);
+  // info 取最近 2*maxTurns 条 user/assistant 文本（其余事件类型忽略；窄化到 MessageEntry 再取角色与正文）
+  const dialog = entries.filter(
+    (e): e is MessageEntry =>
+      e.kind === 'message' &&
+      (e.role === 'user' || e.role === 'assistant') &&
+      typeof e.content === 'string' &&
+      e.content.trim() !== '',
+  );
+  const recent = dialog.slice(-maxTurns * 2);
+  if (!recent.length) {
+    return '';
+  }
+  // info 摘要截断到 8k 字符量级，超长丢弃更早轮次
+  const MAX_CHARS = 8000;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const entry = recent[i];
+    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entry.content}`;
+    if (used + line.length > MAX_CHARS) {
+      break;
+    }
+    lines.unshift(line);
+    used += line.length;
+  }
+  return lines.join('\n');
 }
 
 /** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
@@ -10474,6 +10527,108 @@ async function dispatchChatRpcAction(
         sourceWinId: yunaWinId,
       });
       return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 新建侧边对话线程（强绑定主会话：parentThreadId + 创建时快照继承父线程最近 6 轮；不写窗口焦点、不广播侧栏）
+    case 'threads:createSide': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const parentThreadId = asString(payload.parentThreadId);
+      const title = asString(payload.title).trim();
+      const initialContext = payload.initialContext as
+        | { selectedText?: unknown; anchorMessageId?: unknown }
+        | undefined;
+      if (!parentThreadId) {
+        return { ok: false, error: 'invalid-side-payload' };
+      }
+      const snapshot = readSnapshot();
+      const parent = snapshot.threads.find((t) => t.id === parentThreadId);
+      if (!parent) {
+        return { ok: false, error: 'parent-thread-not-found' };
+      }
+      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
+      const digest = await collectRecentTurnsDigest(parentThreadId);
+      const now = Date.now();
+      const thread: IdeChatThread = {
+        id: `thread-${now}-${randomUUID().slice(0, 6)}`,
+        title: title.slice(0, 200) || DEFAULT_THREAD_TITLE,
+        createdAt: now,
+        updatedAt: now,
+        previewCount: 0,
+        hasUserMessages: false,
+        // info 侧边对话归属父线程工作区，列表出口统一按 parentThreadId 过滤
+        workspaceRoot: parent.workspaceRoot,
+        parentThreadId,
+      };
+      snapshot.threads.unshift(thread);
+      writeSnapshot(snapshot);
+      // info 起始上下文注入：最近进展摘要 + 选区引用块，作为子线程首条 user 消息（内存 + 会话文件）
+      const sections: string[] = [];
+      if (digest) {
+        sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
+      }
+      if (typeof initialContext?.selectedText === 'string' && initialContext.selectedText.trim()) {
+        sections.push(`主对话选中内容：\n${initialContext.selectedText}`);
+      }
+      if (sections.length) {
+        const contextMessage: IdeChatMessage = {
+          id: createIdeChatMessageId('user'),
+          role: 'user',
+          content: sections.join('\n\n'),
+        };
+        const snapshotAfter = readSnapshot();
+        snapshotAfter.messages[thread.id] = [contextMessage];
+        writeSnapshot(snapshotAfter);
+        const ctx = sessionStoreContext(thread.id);
+        if (ctx) {
+          const contextMessages = snapshotAfter.messages[thread.id] ?? [];
+          // info 串行落库：创建方拿到返回前保证上下文已写入会话文件（冷恢复可读）
+          await enqueueJsonlWrite(thread.id, async () => {
+            await syncSnapshotToJsonl({
+              root: ctx.root,
+              meta: ctx.meta,
+              threadId: thread.id,
+              messages: contextMessages as readonly SessionStoreMessage[],
+            });
+          });
+        }
+      }
+      return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 按 parentThreadId 查询侧边对话线程（冷恢复用；updatedAt 降序）
+    case 'threads:listSide': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const parentThreadId = asString(payload.parentThreadId);
+      if (!parentThreadId) {
+        return { ok: false, error: 'invalid-side-payload' };
+      }
+      const snapshot = readSnapshot();
+      const threads = snapshot.threads
+        .filter((t) => t.parentThreadId === parentThreadId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((t) => ({ ...t }));
+      return { ok: true, threads };
+    }
+    // info 侧边对话摘要回传（用户手动触发；单次 aux 模型请求，摘要 ≤500 字）
+    case 'chat:sideSummary': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const snapshot = readSnapshot();
+      if (!threadId || !snapshot.threads.some((t) => t.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      // info 转录取自子线程自身会话内容（复用最近轮次采集：最近 40 轮、8k 字符内）
+      const transcript = await collectRecentTurnsDigest(threadId, 40);
+      if (!transcript.trim()) {
+        return { ok: false, error: 'no-content' };
+      }
+      try {
+        const summary = await generateIdeSideSummaryText({ transcriptText: transcript, threadId });
+        return { ok: true, summary: summary.slice(0, 500) };
+      } catch (error) {
+        aiLogger.warn(
+          `[ide-chat] 侧边对话摘要生成失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return { ok: false, error: 'side-summary-failed' };
+      }
     }
     // info 重命名线程（手动命名锁定自动命名）
     case 'threads:rename': {

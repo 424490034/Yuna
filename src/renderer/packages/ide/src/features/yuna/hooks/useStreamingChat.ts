@@ -108,7 +108,7 @@ export type StreamingSendOptions = {
 	skipModelCheck?: boolean;
 };
 
-type StreamingSendRuntime = {
+export type StreamingSendRuntime = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	currentId: string | null;
 	setCurrentId: (id: string) => void;
@@ -178,7 +178,7 @@ type StreamingSendRuntime = {
 	codeCliAcpBindingsRef?: MutableRefObject<Record<string, CodeCliAcpBinding>>;
 };
 
-type StreamingSubscriptionRuntime = {
+export type StreamingSubscriptionRuntime = {
 	shell: NonNullable<Window['yunaShell']> | undefined;
 	composerMode: ComposerMode;
 	streamThreadRef: MutableRefObject<string | null>;

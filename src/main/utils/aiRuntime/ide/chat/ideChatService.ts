@@ -5139,6 +5139,49 @@ export async function generateBranchSummaryText(promptText: string): Promise<str
   return res.text;
 }
 
+/** 侧边对话摘要输出预算（aux 小请求；摘要 ≤500 字，预算略放宽） */
+const SIDE_SUMMARY_MAX_OUTPUT_TOKENS = 512;
+
+/** 侧边对话摘要超时（非关键路径 60s 自动放弃，失败返回明确错误码） */
+const SIDE_SUMMARY_TIMEOUT_MS = 60_000;
+
+/** 侧边对话摘要入参 */
+export interface IdeSideSummaryInput {
+  /** 会话序列化文本（用户/助手交替行） */
+  transcriptText: string;
+  /** 子线程 id（用量归因用） */
+  threadId?: string;
+}
+
+/**
+ * 生成侧边对话摘要（用户手动触发回传主对话；失败抛错由调用方返回错误码）
+ * @param input 摘要生成入参
+ * @returns 摘要正文（≤500 字）
+ */
+export async function generateIdeSideSummaryText(input: IdeSideSummaryInput): Promise<string> {
+  // info 暂停期间不发起摘要调用
+  await waitBeforeModelCall({});
+  // info 辅助角色模型优先（设置页 roleModels），未配置回退全局默认解析链
+  const resolution = resolveIdeModelRuntimeConfig(resolveIdeAuxiliaryModelId('title'));
+  if (!resolution.ok) {
+    throw new Error('aux-model-unavailable');
+  }
+  const res = await generateText({
+    model: createLanguageModel(resolution.config),
+    prompt: [
+      '请把下面的对话进展总结成不超过 500 字的要点，供带回主对话参考。',
+      '只输出摘要正文，不要额外说明。',
+      '',
+      input.transcriptText,
+    ].join('\n'),
+    maxOutputTokens: SIDE_SUMMARY_MAX_OUTPUT_TOKENS,
+    // info 摘要确定性输出（与分支摘要同口径 temp 0）
+    temperature: 0,
+    abortSignal: AbortSignal.timeout(SIDE_SUMMARY_TIMEOUT_MS),
+  });
+  return res.text.trim().slice(0, 500);
+}
+
 /** 轮次上下文块总大小上限（技能正文 80k；单条规则文件 120k） */
 const SKILL_BODY_MAX_CHARS = 80_000;
 const RULE_FILE_MAX_CHARS = 120_000;
