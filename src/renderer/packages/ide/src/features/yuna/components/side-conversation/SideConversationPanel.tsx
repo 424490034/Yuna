@@ -230,7 +230,7 @@ export function SideConversationPanel({
 						composerMode="agent"
 						hasConversation={chat.messages.length > 0}
 						composerPlaceholder={t('composer.placeholder.agent')}
-						followUpComposerPlaceholder={t('composer.followup.agent')}
+						followUpComposerPlaceholder={t('composer.followup.default')}
 						plusMenuOpen={plusMenuOpen}
 						modelPickerOpen={modelPickerOpen}
 						modelPillLabel={modelPillLabel}

@@ -9880,6 +9880,11 @@ function threadsForWorkspaceRoot(
   return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
 }
 
+/** assistant 结构化 payload 拍平为展示文本（非结构化内容原样返回） */
+function flattenAssistantEntryText(raw: string): string {
+  return flattenStructuredAssistantText(raw) || raw;
+}
+
 /** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
 async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
   // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
@@ -9918,7 +9923,9 @@ async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise
   let used = 0;
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     const entry = recent[i];
-    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entry.content}`;
+    // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
+    const entryText = entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content;
+    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entryText}`;
     if (used + line.length > MAX_CHARS) {
       break;
     }
