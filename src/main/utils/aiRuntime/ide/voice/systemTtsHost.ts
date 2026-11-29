@@ -16,7 +16,17 @@ import {
   type SpeechSegment,
   type TtsPlaybackQueue,
 } from './ttsPlaybackCore';
-import { resolveTtsProfileForEntry } from './voiceSettingsCore';
+import { resolveTtsProfileForEntry, resolveVoiceProfileForEntry, mergeVoiceProfile } from './voiceSettingsCore';
+
+/**
+ * 解析入口最终播放参数：既有 overrides 链（可 mock）结果为 base，再叠加音色档案合并（档案 > overrides）。
+ * 显式档案 id 缺省走入口绑定；无档案/悬空档案时与 base 一致（零破坏）。
+ */
+function resolveTtsProfileWithVoiceProfileFor(entry?: Parameters<typeof resolveTtsProfileForEntry>[0]) {
+  const base = resolveTtsProfileForEntry(entry);
+  const profile = resolveVoiceProfileForEntry(entry);
+  return profile ? mergeVoiceProfile(base, profile) : base;
+}
 import { createTtsDispatcher, type RemoteTtsEngineId, type TtsFallbackEvent } from './ttsEngines/engineDispatch';
 import { createSystemTtsEngine, type SystemSpeakParams } from './ttsEngines/systemTtsEngine';
 import { getActiveWavPlaybackPid } from './ttsEngines/playAudio';
@@ -232,10 +242,10 @@ async function loadRemoteTtsEngine(engine: RemoteTtsEngineId): Promise<TtsEngine
   return module.localTtsEngine;
 }
 
-/** 进程级调度器：每段按入口 profile 选引擎，失败回退系统语音 */
+/** 进程级调度器：每段按入口 profile 选引擎（含音色档案合并），失败回退系统语音 */
 const fallbackListeners = new Set<(event: TtsFallbackEvent) => void>();
 const ttsDispatcher = createTtsDispatcher({
-  resolveProfile: (entry) => resolveTtsProfileForEntry(entry),
+  resolveProfile: (entry) => resolveTtsProfileWithVoiceProfileFor(entry),
   system: createSystemTtsEngine(systemTtsSegmentRunner),
   loadEngine: loadRemoteTtsEngine,
   warn: (message, error) => {

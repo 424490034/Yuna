@@ -64,6 +64,201 @@ export function isTtsEntryId(raw: unknown): raw is TtsEntryId {
   return raw === 'readAloud' || raw === 'pet' || raw === 'onebot';
 }
 
+/** 音色档案引擎：edge=Edge 在线音色，gptsovits=GPT-SoVITS 注册音色 */
+export type VoiceProfileEngine = 'edge' | 'gptsovits';
+
+/** 音色档案：一个可复用的声音人设（供入口绑定，绑定后完全按档案发声） */
+export interface VoiceProfile {
+  /** 档案 id（vp- 前缀随机串，创建时生成） */
+  id: string;
+  /** 展示名 */
+  label: string;
+  /** 档案引擎 */
+  engine: VoiceProfileEngine;
+  /** Edge 音色（engine=edge 必填） */
+  edgeVoice?: string;
+  /** GPT-SoVITS 音色 id（engine=gptsovits 必填） */
+  gptsovitsVoiceId?: string;
+  /** 语速（undefined 跟随调用入口；null 显式重置引擎默认） */
+  rate?: number | null;
+  /** 音量 0-100（undefined 跟随调用入口） */
+  volume?: number;
+}
+
+/** Edge 自定义音色名合法格式（xx-XX-XxxNeural） */
+const EDGE_VOICE_PATTERN = /^[a-z]{2}-[A-Z]{2}-\w+Neural$/;
+
+/** 判断未知值是否为普通对象 */
+function isPlainObjectRecord(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw);
+}
+
+/** 归一化档案展示名：非空白字符串才保留 */
+function normalizeVoiceProfileLabel(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/** 归一化档案引擎：仅接受 edge / gptsovits */
+function normalizeVoiceProfileEngine(raw: unknown): VoiceProfileEngine | null {
+  return raw === 'edge' || raw === 'gptsovits' ? raw : null;
+}
+
+/** 归一化档案 Edge 音色：空白或格式非法回空串 */
+function normalizeVoiceProfileEdgeVoice(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return value && EDGE_VOICE_PATTERN.test(value) ? value : '';
+}
+
+/** 归一化档案 GPT-SoVITS 音色 id：非空白回空串 */
+function normalizeVoiceProfileSovitsVoiceId(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/** 归一化档案语速：undefined 保持跟随（返回 undefined）；null 保留显式重置；数字走既有语速归一化 */
+function normalizeVoiceProfileRate(raw: unknown): number | null | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (raw === null) {
+    return null;
+  }
+  return typeof raw === 'number' && Number.isFinite(raw) ? normalizeTtsRate(raw) : null;
+}
+
+/** 归一化档案音量：undefined 保持跟随；数字夹取 0-100 */
+function normalizeVoiceProfileVolume(raw: unknown): number | undefined {
+  return typeof raw === 'number' && Number.isFinite(raw) ? normalizeTtsVolume(raw) : undefined;
+}
+
+/** 归一化单条音色档案：任一必填字段非法即剔除（返回 null） */
+function normalizeVoiceProfile(raw: unknown): VoiceProfile | null {
+  if (!isPlainObjectRecord(raw)) {
+    return null;
+  }
+  const id = normalizeVoiceProfileLabel(raw.id);
+  const label = normalizeVoiceProfileLabel(raw.label);
+  const engine = normalizeVoiceProfileEngine(raw.engine);
+  if (!id || !label || !engine) {
+    return null;
+  }
+  if (engine === 'edge') {
+    const edgeVoice = normalizeVoiceProfileEdgeVoice(raw.edgeVoice);
+    if (!edgeVoice) {
+      return null;
+    }
+    return {
+      id,
+      label,
+      engine,
+      edgeVoice,
+      rate: normalizeVoiceProfileRate(raw.rate),
+      volume: normalizeVoiceProfileVolume(raw.volume),
+    };
+  }
+  const gptsovitsVoiceId = normalizeVoiceProfileSovitsVoiceId(raw.gptsovitsVoiceId);
+  if (!gptsovitsVoiceId) {
+    return null;
+  }
+  return {
+    id,
+    label,
+    engine,
+    gptsovitsVoiceId,
+    rate: normalizeVoiceProfileRate(raw.rate),
+    volume: normalizeVoiceProfileVolume(raw.volume),
+  };
+}
+
+/** 归一化音色档案列表：逐条校验，非法档案剔除 */
+export function normalizeVoiceProfiles(raw: unknown): VoiceProfile[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const profiles: VoiceProfile[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const profile = normalizeVoiceProfile(item);
+    // info 同 id 重复档案只保留首条（后到剔除，避免绑定解析歧义）
+    if (profile && !seen.has(profile.id)) {
+      seen.add(profile.id);
+      profiles.push(profile);
+    }
+  }
+  return profiles;
+}
+
+/** 归一化入口绑定表：剔除非法入口键与指向不存在档案的悬空绑定 */
+export function normalizeVoiceBindings(
+  raw: unknown,
+  profiles: VoiceProfile[],
+): Partial<Record<TtsEntryId, string>> {
+  if (!isPlainObjectRecord(raw)) {
+    return {};
+  }
+  const validIds = new Set(profiles.map((profile) => profile.id));
+  const bindings: Partial<Record<TtsEntryId, string>> = {};
+  for (const entry of TTS_ENTRY_IDS) {
+    const value = raw[entry];
+    if (typeof value === 'string' && value && validIds.has(value)) {
+      bindings[entry] = value;
+    }
+  }
+  return bindings;
+}
+
+/**
+ * 把音色档案合并进 TTS 播放参数（档案 > overrides）：引擎与音色字段全量按档案覆盖；
+ * 语速/音量仅档案显式提供时覆盖（undefined 跟随 base）；gptsovits 档案写入 gptsovitsVoiceId
+ *
+ * @param base 入口 overrides 合并后的基础参数
+ * @param profile 音色档案
+ * @returns 合并后的播放参数
+ */
+export function mergeVoiceProfile(base: TtsVoiceParams, profile: VoiceProfile): TtsVoiceParams {
+  const next: TtsVoiceParams = {
+    ...base,
+    engine: profile.engine === 'edge' ? 'edge' : base.engine === 'local' ? 'local' : 'local',
+    gptsovitsVoiceId: undefined,
+  };
+  if (profile.engine === 'edge') {
+    // info 归一化保证 edge 档案必有 edgeVoice（剔除缺音色字段的档案），此处收窄 undefined
+    next.edgeVoice = profile.edgeVoice ?? base.edgeVoice;
+  } else {
+    next.localTtsModel = 'gptsovits';
+    next.gptsovitsVoiceId = profile.gptsovitsVoiceId;
+  }
+  if (profile.rate !== undefined) {
+    next.rate = profile.rate;
+  }
+  if (profile.volume !== undefined) {
+    next.volume = profile.volume;
+  }
+  return next;
+}
+
+/**
+ * 解析入口最终 TTS 参数并叠加音色档案：explicitProfileId 优先于入口绑定；
+ * 档案缺失或悬空时静默回落既有 profile（行为与未引入档案一致）
+ *
+ * @param settings 语音合成设置
+ * @param entry 调用入口
+ * @param explicitProfileId 显式指定的档案 id（上游按需透传）
+ * @returns 合并后的播放参数
+ */
+export function resolveTtsProfileWithVoiceProfile(
+  settings: VoiceTtsSettings,
+  entry?: TtsEntryId,
+  explicitProfileId?: string,
+): TtsVoiceParams {
+  const base = resolveTtsProfile(settings, entry);
+  const profileId = explicitProfileId || (entry ? settings.voiceBindings[entry] : undefined);
+  if (!profileId) {
+    return base;
+  }
+  const profile = settings.voiceProfiles.find((item) => item.id === profileId);
+  return profile ? mergeVoiceProfile(base, profile) : base;
+}
+
 /** TTS 播放参数（全局与入口覆盖共用形状） */
 export interface TtsVoiceParams {
   /** 合成引擎 */
@@ -80,6 +275,8 @@ export interface TtsVoiceParams {
   rate: number | null;
   /** 播放音量（0-100） */
   volume: number;
+  /** GPT-SoVITS 音色 id（音色档案解析层写入；undefined 未使用档案） */
+  gptsovitsVoiceId?: string;
 }
 
 /** 单个入口的定制化配置（缺省字段跟随全局） */
@@ -110,6 +307,10 @@ export interface VoiceTtsSettings
   ttsCacheEnabled: boolean;
   /** 合成缓存容量上限（MB） */
   ttsCacheLimitMb: number;
+  /** 音色档案列表（多音色人设，供入口绑定） */
+  voiceProfiles: VoiceProfile[];
+  /** 入口 → 音色档案 id 绑定（缺省/空串=跟随全局默认） */
+  voiceBindings: Partial<Record<TtsEntryId, string>>;
 }
 
 /** 语音合成设置默认值 */
@@ -126,6 +327,8 @@ export const DEFAULT_VOICE_TTS_SETTINGS: VoiceTtsSettings = {
   overrides: {},
   ttsCacheEnabled: DEFAULT_TTS_CACHE_ENABLED,
   ttsCacheLimitMb: DEFAULT_TTS_CACHE_LIMIT_MB,
+  voiceProfiles: [],
+  voiceBindings: {},
 };
 
 /** 归一化合成引擎：非法值回落系统语音 */
@@ -264,6 +467,7 @@ export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): V
     };
   }
   const obj = raw as Record<string, unknown>;
+  const voiceProfiles = normalizeVoiceProfiles(obj.voiceProfiles);
   return {
     ttsEngine: normalizeVoiceTtsEngine(obj.ttsEngine),
     edgeVoice: normalizeEdgeVoice(obj.edgeVoice),
@@ -281,6 +485,8 @@ export function normalizeVoiceTtsSettings(raw?: unknown, legacyTts?: unknown): V
     overrides: normalizeTtsOverrides(obj.ttsOverrides),
     ttsCacheEnabled: normalizeTtsCacheEnabled(obj.ttsCacheEnabled),
     ttsCacheLimitMb: normalizeTtsCacheLimitMb(obj.ttsCacheLimitMb),
+    voiceProfiles,
+    voiceBindings: normalizeVoiceBindings(obj.voiceBindings, voiceProfiles),
   };
 }
 

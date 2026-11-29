@@ -241,3 +241,78 @@ export const CacheUsageText = styled.span`
 	line-height: 1.5;
 	font-variant-numeric: tabular-nums;
 `;
+
+/** 音色档案行（名称 + 引擎胶囊 + 音色标识 + 操作列；hover 轻微提亮） */
+export const ProfileRow = styled.div`
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-1);
+	transition: background 120ms ease;
+
+	&:hover {
+		background: var(--void-bg-2);
+	}
+`;
+
+/** 档案行文案列 */
+export const ProfileRowText = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+`;
+
+/** 档案行标题行（名称 + 引擎胶囊） */
+export const ProfileRowTitle = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--void-fg-0);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.45;
+`;
+
+/** 引擎胶囊（edge / gptsovits 行内标签） */
+export const EngineBadge = styled.span`
+	padding: 1px 8px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: 999px;
+	color: var(--void-fg-2);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 1.5;
+	white-space: nowrap;
+`;
+
+/** 档案音色标识 */
+export const ProfileVoiceLabel = styled.div`
+	color: var(--void-fg-2);
+	font-size: 12px;
+	line-height: 1.45;
+	word-break: break-word;
+`;
+
+/** 档案操作列 */
+export const ProfileRowActions = styled.div`
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+`;
+
+/** 档案行内编辑表单容器 */
+export const ProfileFormBox = styled.div`
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 12px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-md, 10px);
+	background: var(--void-bg-2);
+`;

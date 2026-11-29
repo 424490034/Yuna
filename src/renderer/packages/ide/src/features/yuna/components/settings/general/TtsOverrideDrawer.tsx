@@ -6,6 +6,7 @@ import {
 	hasTtsOverride,
 	resolveTtsProfile,
 	type TtsOverride,
+	type VoiceProfile,
 	type VoiceTtsSettings,
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { normalizeTtsRate } from '../../../../../../../../../shared/ide/ttsSettings';
@@ -13,11 +14,13 @@ import { useI18n } from '../../../i18n';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import {
 	FieldHint,
+	FieldLabel,
 	FieldRow,
 	SegmentButton,
 	SegmentRow,
 } from './generalVoiceSection.styles';
 import { TtsOverrideFields } from './TtsOverrideFields';
+import { VoidSelect } from '../../common/VoidSelect';
 import type { TtsOverrideMeta } from './ttsOverrideMeta';
 
 /** 抽屉入参 */
@@ -32,6 +35,8 @@ export interface TtsOverrideDrawerProps {
 	onClose: () => void;
 	/** 提交覆盖配置（undefined=跟随全局） */
 	onChange: (override: TtsOverride | undefined) => void;
+	/** 提交入口音色档案绑定（空串=跟随全局） */
+	onBindingChange: (entry: TtsOverrideMeta['id'], profileId: string) => void;
 }
 
 /**
@@ -43,6 +48,7 @@ export function TtsOverrideDrawer({
 	settings,
 	onClose,
 	onChange,
+	onBindingChange,
 }: TtsOverrideDrawerProps) {
 	const { t } = useI18n();
 	/** 是否自定义（false=跟随全局） */
@@ -128,6 +134,26 @@ export function TtsOverrideDrawer({
 			rootClassName="ref-builtin-drawer ref-tts-override-drawer"
 			getContainer={getYunaRootPopupContainer}
 		>
+			<FieldRow>
+				<FieldLabel htmlFor={`ref-tts-binding-${meta.id}`}>
+					{t('settings.general.voiceProfileBind')}
+				</FieldLabel>
+				<VoidSelect
+					id={`ref-tts-binding-${meta.id}`}
+					ariaLabel={t('settings.general.voiceProfileBind')}
+					value={settings.voiceBindings[meta.id] ?? ''}
+					options={[
+						{ value: '', label: t('settings.general.voiceProfileBindFollowGlobal') },
+						...settings.voiceProfiles.map((profile: VoiceProfile) => ({
+							value: profile.id,
+							label: `${profile.label}（${profile.engine === 'edge' ? 'Edge' : 'GPT-SoVITS'}）`,
+						})),
+					]}
+					onChange={(value) => onBindingChange(meta.id, value)}
+				/>
+				<FieldHint>{t('settings.general.voiceProfileBindHint')}</FieldHint>
+			</FieldRow>
+
 			<FieldRow>
 				<SegmentRow role="group" aria-label={t('settings.general.ttsOverrideMode')}>
 					<SegmentButton

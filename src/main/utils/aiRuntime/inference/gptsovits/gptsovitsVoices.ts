@@ -65,6 +65,16 @@ export async function getDefaultGptSovitsVoice(): Promise<GptSovitsVoice | null>
   return isVoiceUsable(voice) ? voice : null
 }
 
+/** 按 id 读取已注册音色（不存在或不可用返回 null，供音色档案解析） */
+export async function getGptSovitsVoiceById(id: string): Promise<GptSovitsVoice | null> {
+  if (!id) return null
+  const file = await readVoicesFile()
+  const raw = file.voices[id]
+  if (!raw) return null
+  const voice = toVoice(id, raw)
+  return isVoiceUsable(voice) ? voice : null
+}
+
 /** 新增音色（复制参考音频到数据目录，默认设为当前音色） */
 export async function addGptSovitsVoice(input: {
   label: string
