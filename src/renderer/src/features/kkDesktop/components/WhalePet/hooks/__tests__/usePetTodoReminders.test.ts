@@ -26,8 +26,8 @@ jest.mock('../../../../../../apis/ai/petDesktop', () => ({
 }));
 
 import { act, renderHook } from '@testing-library/react';
-import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
-import type { PetTodo } from '../../../../../../../main/utils/petDesktop/petTodosModel';
+import type { PetSettings } from '../../../../../../../../main/utils/petDesktop/petSettings';
+import type { PetTodo } from '../../../../../../../../main/utils/petDesktop/petTodosModel';
 import { usePetTodoReminders } from '../usePetTodoReminders';
 
 /** 基准当前时刻 */

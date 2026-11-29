@@ -21,8 +21,7 @@ const FUTURE_TIERS: { tier: PetTodoTier; withinMs: number }[] = [
 /** 逾期静默窗口（刚过期不追着提醒） */
 const OVERDUE_GRACE_MS = 30 * 60 * 1000;
 
-/** 逾期 30 分钟档与 6 小时档分界 */
-const OVERDUE_SHORT_MS = 30 * 60 * 1000;
+/** 逾期 6 小时档分界（30 分钟静默期结束后至该点记 overdue-30m） */
 const OVERDUE_LONG_MS = 6 * 60 * 60 * 1000;
 
 /** 逾期提醒上限（超过 7 天不再提醒，避免陈年待办反复打扰） */
