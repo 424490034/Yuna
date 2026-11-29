@@ -95,6 +95,8 @@ export enum NodeIPCServerUrl {
   PetApiEnvironment = '/ai/petDesktop/environment',
   // info 桌宠图片附件保存/删除/解析（sha256 命名的本机落盘引用）
   PetAttachment = '/ai/petDesktop/attachment',
+  // info 桌宠待办 CRUD（userData/pet-todos 落盘；排序/提醒档位由渲染层轮询消费）
+  PetTodos = '/ai/petDesktop/todos',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

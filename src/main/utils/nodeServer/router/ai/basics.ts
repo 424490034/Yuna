@@ -64,6 +64,7 @@ import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
 import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
+import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
@@ -147,6 +148,8 @@ export default {
   [NodeIPCServerUrl.PetApiEnvironment]: PetEnvironmentFunc,
   // info 桌宠图片附件保存/删除/解析（sha256 命名的本机落盘引用）
   [NodeIPCServerUrl.PetAttachment]: PetAttachmentRpcFunc,
+  // info 桌宠待办 CRUD（POST；落盘 userData/pet-todos，渲染层轮询提醒）
+  [NodeIPCServerUrl.PetTodos]: PetTodosRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

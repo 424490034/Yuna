@@ -14,6 +14,7 @@ import type { ChatMessage } from '../../../packages/ide/src/features/yuna/panelE
 import type {
   PetChatMemoryMessage,
 } from '../../../../main/utils/petDesktop/petChatMemory';
+import type { PetTodo } from '../../../../main/utils/petDesktop/petTodosModel';
 
 /** 桌宠窗口状态查询 */
 export const usePetDesktopStatus = (manual = true) =>
@@ -123,7 +124,7 @@ export const usePetSttTranscribe = () =>
     { manual: true },
   );
 
-export type { PetDesktopBounds, PetDesktopStatus, PetSettings, PetVoiceStatus };
+export type { PetDesktopBounds, PetDesktopStatus, PetSettings, PetVoiceStatus, PetTodo };
 export type { PetTaskThreadRow, PetTaskWorkspaceGroup };
 
 /** ide 对话 RPC 请求体（任务面板复用同一 nodeServer 路由；桌宠窗口无窗口身份，yunaWinId 传空） */
@@ -260,6 +261,43 @@ export interface PetAttachmentResponse {
 export const usePetAttachmentRpc = () =>
   useRequest<PetAttachmentResponse, PetAttachmentBody>(
     { url: NodeIPCServerUrl.PetAttachment, method: 'post' },
+    { manual: true },
+  );
+
+/** 桌宠待办请求体 */
+export interface PetTodosBody {
+  /** 动作名（todos:list / todos:create / todos:update / todos:delete / todos:toggle） */
+  action: string;
+  /** 实例 id */
+  petId: string;
+  /** 待办 id（update/delete/toggle） */
+  id?: string;
+  /** 标题（create/update） */
+  title?: string;
+  /** 到期时间戳（create/update；null 清除期限） */
+  dueAt?: number | null;
+  /** 完成态（update） */
+  done?: boolean;
+  /** 已触发提醒档位（update；提醒去重记录） */
+  markFiredTier?: string;
+}
+
+/** 桌宠待办响应体 */
+export interface PetTodosResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 待办列表（todos:list） */
+  todos?: PetTodo[];
+  /** 单条待办（create/update/toggle） */
+  todo?: PetTodo;
+  /** 失败原因（invalid-title/invalid-due/invalid-id/not-found 等） */
+  error?: string;
+}
+
+/** 桌宠待办 CRUD（主进程 userData/pet-todos 落盘；排序与提醒档位在渲染层消费） */
+export const usePetTodosRpc = () =>
+  useRequest<PetTodosResponse, PetTodosBody>(
+    { url: NodeIPCServerUrl.PetTodos, method: 'post' },
     { manual: true },
   );
 

@@ -25,8 +25,14 @@ const TaskPanel = lazy(() =>
   import('./TaskPanel').then((mod) => ({ default: mod.TaskPanel })),
 );
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
-import { PET_CHAT_OPEN_EVENT, type PetChatOpenDetail } from './petMenuModel';
+import {
+  PET_CHAT_OPEN_EVENT,
+  PET_TODOS_OPEN_EVENT,
+  type PetChatOpenDetail,
+} from './petMenuModel';
 import { ChatWindow } from '../ChatWindow';
+import { TodoPanel } from './TodoPanel';
+import { usePetTodoReminders } from './hooks/usePetTodoReminders';
 import { usePetMenuItems } from './hooks/usePetMenuItems';
 import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
@@ -270,6 +276,8 @@ export const WhalePet: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(false);
   /** 💬 对话归属实例 id（打开事件负载决定） */
   const [chatPetId, setChatPetId] = useState('main');
+  /** ✅ 待办面板开关（与看板/任务列表互斥） */
+  const [todosOpen, setTodosOpen] = useState(false);
 
   /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -338,18 +346,19 @@ export const WhalePet: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [petSize, skin]);
 
-  /** 面板开关（看板/任务列表/对话窗三选一）→ 同步窗口边界（仅开关值触发） */
+  /** 面板开关（看板/任务列表/待办/对话窗互斥）→ 同步窗口边界（仅开关值触发） */
   useEffect(() => {
     if (tasksOpen) {
       petWindow.syncTasks(true);
-    } else if (boardOpen) {
+    } else if (boardOpen || todosOpen) {
+      // info 待办面板尺寸接近看板，复用看板窗口规格（任务面板窗口过大）
       petWindow.syncBoard(true);
     } else {
       petWindow.syncBoard(false);
     }
     // info syncBoard/syncTasks 引用稳定，仅按开关值触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardOpen, tasksOpen]);
+  }, [boardOpen, tasksOpen, todosOpen]);
 
   /** 对话窗打开事件消费（T 键与右键「对话」统一派发，此处落地开关与归属实例） */
   useEffect(() => {
@@ -424,10 +433,11 @@ export const WhalePet: React.FC = () => {
     setContextMenu(null);
   }, []);
 
-  /** 看板/任务面板外部点击关闭 */
+  /** 看板/任务面板/待办面板外部点击关闭 */
   const handleBoardClose = useCallback(() => {
     setBoardOpen(false);
     setTasksOpen(false);
+    setTodosOpen(false);
   }, []);
 
   /** 任务面板关闭 */
@@ -438,6 +448,11 @@ export const WhalePet: React.FC = () => {
   /** 对话窗关闭 */
   const handleChatClose = useCallback(() => {
     setChatOpen(false);
+  }, []);
+
+  /** 待办面板关闭 */
+  const handleTodosClose = useCallback(() => {
+    setTodosOpen(false);
   }, []);
 
   /** 形态宠物边长（精灵球固定 112（与主进程 ORB_PET_SIZE 一致），鲸鱼娘取设置尺寸） */
@@ -462,6 +477,7 @@ export const WhalePet: React.FC = () => {
       : petInstances.map((pet) => ({ id: pet.id, size: pet.size ?? petEdge })),
     initialCenter,
     ready: petWindow.layout !== null,
+    // info 待办面板不冻结物理：面板独立于拖拽，拖宠物时面板保持打开
     suspend: driverSuspend,
     getPhysics: useCallback(() => settingsRef.current?.physics, [settingsRef]),
     phaseRef,
@@ -503,8 +519,9 @@ export const WhalePet: React.FC = () => {
     return { x: Math.round((window.innerWidth - petEdge) / 2), y: window.innerHeight - petEdge };
   }, [driverSnapshot, petWindow.layout, petEdge]);
 
-  /** 面板铺放坐标（看板与任务列表互斥，共用主进程推送槽） */
-  const panelLayout = boardOpen || tasksOpen ? petWindow.layout?.board ?? null : null;
+  /** 面板铺放坐标（看板/任务列表/待办互斥，共用主进程推送槽） */
+  const panelLayout =
+    boardOpen || tasksOpen || todosOpen ? petWindow.layout?.board ?? null : null;
 
   /** 对话窗铺放坐标（桌宠窗覆盖工作区，宠物模式下直接按兜底左上角留白） */
   const chatLayout = petWindow.layout?.board ?? { x: 40, y: 48 };
@@ -633,8 +650,34 @@ export const WhalePet: React.FC = () => {
     skipStateReport: true,
   });
 
-  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */
-  const handleAllStages = useCallback(
+  /** 待办面板打开事件（右键「待办事项」与悬停快捷键 D 共用；同开关态互斥看板/任务列表） */
+  useEffect(() => {
+    /** 打开待办面板（关闭其他面板，避免窗口模式冲突） */
+    const handleTodosOpen = (): void => {
+      setBoardOpen(false);
+      setTasksOpen(false);
+      setTodosOpen(true);
+    };
+    window.addEventListener(PET_TODOS_OPEN_EVENT, handleTodosOpen);
+    return () => {
+      window.removeEventListener(PET_TODOS_OPEN_EVENT, handleTodosOpen);
+    };
+  }, []);
+
+  /** 待办梯度提醒（轮询到档位 → 气泡 + 念出 + 标记已触发；睡中/面板打开时静默念出） */
+  usePetTodoReminders({
+    petId: primaryPetId,
+    settingsRef,
+    say: bubbleRouter.say,
+    announce: handlePetInteractSpeech,
+    paused: useCallback(() => todosOpen, [todosOpen]),
+    sleeping: useCallback(
+      () => phaseRef.current === 'sleep-enter' || phaseRef.current === 'sleep-loop',
+      [phaseRef],
+    ),
+  });
+
+  /** 全实例舞台挂载（主实例桥接编排 stageRef，次实例进注册表） */  const handleAllStages = useCallback(
     (id: string, controller: PetStageController | null) => {
       if (id === primaryPetId) {
         stageRef.current = controller;
@@ -871,6 +914,7 @@ export const WhalePet: React.FC = () => {
       if (id === 'board') {
         setTasksOpen(false);
         setChatOpen(false);
+        setTodosOpen(false);
         setBoardOpen((prev) => {
           if (!prev) {
             void fetchUsageReport().catch(() => undefined);
@@ -882,6 +926,7 @@ export const WhalePet: React.FC = () => {
       if (id === 'tasks') {
         setBoardOpen(false);
         setChatOpen(false);
+        setTodosOpen(false);
         setTasksOpen((prev) => !prev);
         return;
       }
@@ -1009,8 +1054,10 @@ export const WhalePet: React.FC = () => {
 
   return (
     <PetRoot>
-      {/* 📊 看板/任务面板打开时的外部点击遮罩（data-pet-hit：模态化并集窗口，点击面板与宠物以外区域即关闭） */}
-      {(boardOpen || tasksOpen) && <BoardBackdrop onClick={handleBoardClose} data-pet-hit />}
+      {/* 📊 看板/任务面板/待办面板打开时的外部点击遮罩（data-pet-hit：模态化并集窗口，点击面板与宠物以外区域即关闭） */}
+      {(boardOpen || tasksOpen || todosOpen) && (
+        <BoardBackdrop onClick={handleBoardClose} data-pet-hit />
+      )}
       {/* 📊 用量看板弹层（主进程规划铺放坐标：头顶→左右→脚下） */}
       {boardOpen && usageReport && panelLayout && (
         <UsageBoard
@@ -1040,6 +1087,15 @@ export const WhalePet: React.FC = () => {
         memoryRounds={settings?.ai?.chatMemoryRounds ?? 10}
         alivePetIds={petAliveIds}
       />
+      {/* ✅ 待办面板弹层（新增 + 两行滚动列表 + 勾选 + 两次确认删除） */}
+      {todosOpen && panelLayout && (
+        <TodoPanel
+          x={panelLayout.x}
+          y={panelLayout.y}
+          petId={primaryPetId}
+          onClose={handleTodosClose}
+        />
+      )}
       {/* 🐳 鲸鱼娘本体（orb 形态不渲染；PetStageGroup 遍历实例视图，物理快照定位，贴边用冻结几何） */}
       {!isOrb && (
         <PetLayer $peekSide={peekSide}>
