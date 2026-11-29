@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../../../i18n';
 import type { AgentCustomization } from '../../../types/agentSettingsTypes';
 import { useEcosystemRpc } from '../../../apis/ecosystem';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { SettingsCapabilitySourcesPanel } from '../SettingsCapabilitySourcesPanel';
 import { EcosystemDiscoveryTab } from './EcosystemDiscoveryTab';
 import { EcosystemHooksTab } from './EcosystemHooksTab';
@@ -80,9 +81,16 @@ export function EcosystemPanel(props: EcosystemPanelProps) {
 		void runAction('refresh');
 	}, [runAction]);
 
+	/** 清除工作区钩子授权：破坏性操作，先统一确认（挂窗口根）再执行 */
 	const clearApproval = useCallback(() => {
-		void runAction('clearHooksApproval');
-	}, [runAction]);
+		settingsOverlayConfirm({
+			title: t('ecosystem.hooks.clearApproval'),
+			okText: t('common.confirm'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => runAction('clearHooksApproval'),
+		});
+	}, [runAction, t]);
 
 	const hooksEnabled = value.hooksEnabled === true;
 

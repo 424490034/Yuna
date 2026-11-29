@@ -6,6 +6,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
+import styled from 'styled-components';
 import type { McpServerConfig } from '../../../types/mcpTypes';
 import type { AgentCommand, AgentRule } from '../../../types/agentSettingsTypes';
 import { useI18n } from '../../../i18n';
@@ -68,6 +69,11 @@ const DRAG_LEAVE_RESET_MS = 80;
 
 /** 类型不符提示自动消失延迟 */
 const DROP_HINT_MS = 2600;
+
+/** 市场页根容器：作为投放遮罩的定位上下文（替代内联 position 样式） */
+const MarketPanelRoot = styled.div`
+	position: relative;
+`;
 
 /** 市场页壳组件 */
 export function MarketPanel(props: MarketPanelProps) {
@@ -272,9 +278,8 @@ export function MarketPanel(props: MarketPanelProps) {
 	const clearPluginDrop = useCallback(() => setPluginDropDir(null), []);
 
 	return (
-		<div
+		<MarketPanelRoot
 			className="ref-settings-panel ref-settings-panel--market"
-			style={{ position: 'relative' }}
 			onDragEnter={handleDragEnter}
 			onDragOver={(e) => e.preventDefault()}
 			onDragLeave={handleDragLeave}
@@ -400,6 +405,6 @@ export function MarketPanel(props: MarketPanelProps) {
 					</div>
 				</div>
 			) : null}
-		</div>
+		</MarketPanelRoot>
 	);
 }
