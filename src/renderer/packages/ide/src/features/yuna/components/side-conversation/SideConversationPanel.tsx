@@ -171,11 +171,7 @@ export function SideConversationPanel({
 					</svg>
 				</button>
 			</header>
-			{tab.initialContext?.selectedText ? (
-				<blockquote className="ref-side-conversation-context">
-					{tab.initialContext.selectedText.slice(0, 200)}
-				</blockquote>
-			) : null}
+			{/* info 带入的上下文只注入首条 user 消息供模型参考，不再默认展示 */}
 			<SideConversationMessages
 				messages={chat.messages}
 				liveStream={chat.liveStream}
