@@ -171,7 +171,8 @@
     "setup:unalias": "node scripts/install-git-alias.mjs --uninstall",
     "prepare": "husky",
     "check:gates": "node scripts/check-gates.mjs",
-    "check:gates:phase6": "node scripts/check-gates.mjs --jest src/main/utils/aiRuntime,scripts/omp-baseline"
+    "check:gates:phase6": "node scripts/check-gates.mjs --jest src/main/utils/aiRuntime,scripts/omp-baseline",
+    "verify:cordis-real-plugin": "electron scripts/cordis-real-plugin-runner.cjs"
   },
   "lint-staged": {
     "*": "pnpm run rules:check",
@@ -244,7 +245,7 @@
       "url": "http://localhost/"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(?:\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes|@scure\\+base|@otplib\\+plugin-base32-scure|otplib|@codingame\\+monaco-vscode-api)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes|@scure/base|@otplib/plugin-base32-scure|otplib|@codingame/monaco-vscode-api)/))"
+      "node_modules/(?!(?:\\.pnpm/@deepseek-ai\\+(?:cordis|schemastery|cosmokit)[^/]*/|\\.pnpm/(?:@ant-design\\+icons|@ant-design\\+icons-svg|refractor|@yuan-platform\\+dsh-bridge|yaml|p-queue|p-timeout|@agentclientprotocol\\+sdk|@noble\\+curves|@noble\\+hashes|@scure\\+base|@otplib\\+plugin-base32-scure|otplib|@codingame\\+monaco-vscode-api)@|(?:@ant-design/icons|@ant-design/icons-svg|refractor|@yuan-platform/dsh-bridge|@deepseek-ai/cordis|@deepseek-ai/cordis-plugin-loader|@deepseek-ai/cordis-plugin-include|@deepseek-ai/schemastery|@deepseek-ai/cosmokit|yaml|p-queue|p-timeout|@agentclientprotocol/sdk|@noble/curves|@noble/hashes|@scure/base|@otplib/plugin-base32-scure|otplib|@codingame/monaco-vscode-api)/))"
     ],
     "testPathIgnorePatterns": [
       "dist",
@@ -259,6 +260,7 @@
       "aiRuntime[\\\\/]perf[\\\\/]__tests__"
     ],
     "transform": {
+      "node_modules[\\\\/]\\.pnpm[\\\\/]@deepseek-ai\\+(?:cordis|cordis-plugin-[^@\\\\/]*|schemastery|cosmokit)[^\\\\/]*[\\\\/].*\\.[cm]?js$": "<rootDir>/scripts/jest/cordisEsmTransformer.cjs",
       "\\.(ts|tsx|js|jsx)$": [
         "ts-jest",
         {
@@ -337,14 +339,26 @@
     "@ai-sdk/togetherai": "^2.0.53",
     "@ai-sdk/xai": "^3.0.93",
     "@aiany/sqlite-vec": "0.1.10-alpha.4.aiany.2",
+    "@deepseek-ai/cordis": "4.0.2",
+    "@deepseek-ai/cordis-plugin-include": "1.0.7",
+    "@deepseek-ai/cordis-plugin-loader": "1.0.3",
     "@deepseek-ai/dsh-compaction-basic": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-bash-local": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-fs-local": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-invariants": "0.1.2-rc.1",
     "@deepseek-ai/dsh-llm": "0.1.2-rc.1",
     "@deepseek-ai/dsh-llm-retry": "0.1.2-rc.1",
     "@deepseek-ai/dsh-plan-mode": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-pwsh-local": "0.1.2-rc.1",
     "@deepseek-ai/dsh-sdk-client": "0.1.2-rc.1",
     "@deepseek-ai/dsh-sdk-protocol": "0.1.2-rc.1",
     "@deepseek-ai/dsh-session": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-session-projection": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-shell-env": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-subprocess-local": "0.1.2-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.1.2-rc.1",
     "@deepseek-ai/dsh-user-approval": "0.1.2-rc.1",
+    "@deepseek-ai/schemastery": "3.18.2",
     "@elysia/bearer": "^1.4.4",
     "@elysia/cors": "^1.4.2",
     "@elysia/node": "^1.4.6",

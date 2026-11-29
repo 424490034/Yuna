@@ -32,8 +32,19 @@ export interface PluginToolMcpExecution {
   tool: string;
 }
 
+/** 工具 cordis 运行入口（插件在主进程内注册的同名工具） */
+export interface PluginToolCordisExecution {
+  /** 执行类型 */
+  kind: 'cordis';
+  /** 提供工具的插件 id */
+  pluginId: string;
+}
+
 /** 工具执行入口 */
-export type PluginToolExecution = PluginToolScriptExecution | PluginToolMcpExecution;
+export type PluginToolExecution =
+  | PluginToolScriptExecution
+  | PluginToolMcpExecution
+  | PluginToolCordisExecution;
 
 /** 插件工具贡献 */
 export interface PluginToolItem {

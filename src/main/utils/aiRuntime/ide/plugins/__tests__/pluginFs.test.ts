@@ -14,6 +14,7 @@ import {
   resolveMarketplaceManifestPathSync,
   resolvePluginLspConfigPathSync,
   resolvePluginManifestPathSync,
+  resolveCordisPackageEntrySync,
   writeJsonAtomic,
   YUNA_PLUGIN_META_FILE,
 } from '../pluginFs';
@@ -82,6 +83,27 @@ describe('清单多形态识别（三位置双生态 + 自有格式兼容）', (
     const dir = path.join(tmpRoot, 'empty');
     fs.mkdirSync(dir, { recursive: true });
     expect(isRecognizedPluginDirectorySync(dir)).toBe(false);
+  });
+
+  test('cordis 插件包（声明 cordis 对等依赖 + main）算可识别目录', () => {
+    const dir = path.join(tmpRoot, 'p-cordis');
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonAtomic(path.join(dir, 'package.json'), {
+      name: '@vendor/dsh-tool-demo',
+      version: '0.1.0',
+      main: 'lib/index.js',
+      peerDependencies: { '@deepseek-ai/cordis': '^4.0.2' },
+    });
+    expect(isRecognizedPluginDirectorySync(dir)).toBe(true);
+    expect(resolveCordisPackageEntrySync(dir)).toBe('lib/index.js');
+  });
+
+  test('无 cordis 对等依赖的普通包不算插件目录', () => {
+    const dir = path.join(tmpRoot, 'p-plain-npm');
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonAtomic(path.join(dir, 'package.json'), { name: 'plain', main: 'index.js' });
+    expect(isRecognizedPluginDirectorySync(dir)).toBe(false);
+    expect(resolveCordisPackageEntrySync(dir)).toBeNull();
   });
 
   test('内容根推导：约定目录内清单取父目录', () => {

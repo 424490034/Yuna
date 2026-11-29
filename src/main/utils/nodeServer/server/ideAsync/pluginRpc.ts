@@ -44,6 +44,7 @@ import {
 import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketplaceStore';
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
+import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
@@ -419,6 +420,37 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true };
+    }
+
+    // info 读取插件配置面板数据（字段元数据 + 已保存值 + 默认值合并结果）
+    case 'plugins:getConfig': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      return { ok: true, ...getPluginConfigPanel(resolved.dir) };
+    }
+
+    // info 保存插件配置（校验通过才落盘与热更）
+    case 'plugins:saveConfig': {
+      const installDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!installDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolved = await resolveUninstallDir(installDir, yunaWinId);
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      const saved = await savePluginConfig(resolved.dir, payloadField(payload, 'config'));
+      if (!saved.ok) {
+        return { ok: false, error: saved.errors.join('；'), errors: saved.errors };
+      }
+      broadcastPluginsChanged();
+      return { ok: true, values: saved.config };
     }
 
     // info 卸载插件（删目录 + 清记录）；dryRun 只校验并返回预览结果

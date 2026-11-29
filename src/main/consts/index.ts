@@ -338,6 +338,8 @@ export enum StoreStorageKey {
   IdeYunaMarketplaceStore = 'IDE_YUNA_MARKETPLACE_STORE',
   // info IDE Yuna 插件 MCP overrides（server id → 启停/自启覆盖）
   IdeYunaPluginMcpOverrides = 'IDE_YUNA_PLUGIN_MCP_OVERRIDES',
+  // info IDE Yuna 插件配置（规范化安装目录 → 插件配置对象）
+  IdeYunaPluginConfig = 'IDE_YUNA_PLUGIN_CONFIG',
   // info IDE Yuna 插件市场自动更新模式（off/notify/auto）
   IdeYunaPluginAutoUpdate = 'IDE_YUNA_PLUGIN_AUTO_UPDATE',
   // info IDE Yuna 工作区级设置覆盖层（按工作区身份键覆盖全局设置）

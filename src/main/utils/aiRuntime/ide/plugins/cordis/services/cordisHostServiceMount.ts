@@ -1,0 +1,187 @@
+/**
+ * cordisHostServiceMount — 把官方能力服务挂到 cordis 根 Context。
+ *
+ * 背景：DSH 生态插件的 `inject` 高频依赖 invariants / sessionProjections / systemPrompt
+ * 三个能力服务（实测统计分别 397 / 35 / 33 次），缺少任一都只会让插件 fiber 停在非激活态。
+ * 本模块直接实例化官方服务实现，使插件无需改写即可在 IDE 内激活。
+ *
+ * 约束：
+ *   - 服务实现来自官方公开包，本仓不复制其内部逻辑
+ *   - 官方包为纯 ESM，缺省用动态 import 加载；jest 沙箱由调用方注入导入器
+ */
+import type { Context } from '@deepseek-ai/cordis';
+
+import { aiLogger } from '../../../../../logger';
+import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
+
+/** 官方服务包名（挂载结果按此记录，便于诊断） */
+const HOST_SERVICE_PACKAGES = [
+  '@deepseek-ai/dsh-invariants',
+  '@deepseek-ai/dsh-session-projection',
+  '@deepseek-ai/dsh-system-prompt',
+  '@deepseek-ai/dsh-fs-local',
+  '@deepseek-ai/dsh-subprocess-local',
+  '@deepseek-ai/dsh-bash-local',
+  '@deepseek-ai/dsh-shell-env',
+] as const;
+
+/** 已挂载的投影注册表实例（诊断读取投影键用） */
+let mountedProjectionRegistry: { registrations?: Map<string, unknown> } | undefined;
+
+/** 已挂载的系统提示词服务实例（插件段读取用） */
+let mountedSystemPrompt: { assemble?: (context?: unknown) => Promise<unknown> } | undefined;
+
+/** 服务构造配置：不注入内建身份段与运行时快照段（IDE 自有身份与上下文体系） */
+const SYSTEM_PROMPT_CONFIG = {
+  includeHarnessIdentity: false,
+  includeRuntimeContext: false,
+} as const;
+
+/** 缺省导入器：原生动态 import（纯 ESM 官方包） */
+const defaultImporter: DshHostServiceImporter = async () => {
+  const [invariants, sessionProjection, systemPrompt, fsLocal, subprocessLocal, bashLocal, pwshLocal, shellEnv] =
+    await Promise.all([
+      import('@deepseek-ai/dsh-invariants'),
+      import('@deepseek-ai/dsh-session-projection'),
+      import('@deepseek-ai/dsh-system-prompt'),
+      import('@deepseek-ai/dsh-fs-local'),
+      import('@deepseek-ai/dsh-subprocess-local'),
+      import('@deepseek-ai/dsh-bash-local'),
+      import('@deepseek-ai/dsh-pwsh-local'),
+      import('@deepseek-ai/dsh-shell-env'),
+    ]);
+  return {
+    invariants,
+    sessionProjection,
+    systemPrompt,
+    fsLocal,
+    subprocessLocal,
+    bashLocal,
+    pwshLocal,
+    shellEnv,
+  };
+};
+
+/**
+ * 用服务自带的 Schemastery schema 补齐配置默认值
+ *
+ * @param ctor 服务构造函数
+ * @param input 原始配置
+ * @returns 补齐默认值后的配置
+ */
+function resolveServiceConfig(
+  ctor: { Config?: (input: Record<string, unknown>) => object },
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  if (typeof ctor.Config !== 'function') {
+    return input;
+  }
+  try {
+    return ctor.Config(input) as Record<string, unknown>;
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] resolve service config failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return input;
+  }
+}
+
+/**
+ * 挂载官方能力服务（invariants / sessionProjections / systemPrompt）
+ *
+ * @param ctx cordis 根 Context
+ * @param importer 服务导入器（缺省原生动态 import）
+ */
+export async function mountDshHostServices(
+  ctx: Context,
+  importer: DshHostServiceImporter = defaultImporter,
+): Promise<void> {
+  const modules: DshHostServiceModules = await importer();
+  // info Service 子类在构造时自行 ctx.provide，无需额外交付注册
+  new modules.invariants.default(ctx);
+  mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
+    registrations?: Map<string, unknown>;
+  };
+  mountedSystemPrompt = new modules.systemPrompt.default(
+    ctx,
+    { ...SYSTEM_PROMPT_CONFIG },
+  ) as unknown as { assemble?: (context?: unknown) => Promise<unknown> };
+  // info 文件系统与进程能力：官方本地后端，服务构造需要先按 schema 补齐默认配置
+  if (modules.fsLocal) {
+    new modules.fsLocal.default(ctx, resolveServiceConfig(modules.fsLocal.default, {}) as never);
+  }
+  if (modules.subprocessLocal) {
+    new modules.subprocessLocal.default(ctx, undefined as never);
+  }
+  // info shell 执行后端按平台选型：Windows 用 pwsh（系统无 bash），其他平台用 bash
+  const isWindows = process.platform === 'win32';
+  if (isWindows && modules.pwshLocal) {
+    new modules.pwshLocal.default(
+      ctx,
+      resolveServiceConfig(modules.pwshLocal.default, {
+        // info 必填项：工作目录取进程当前目录，PowerShell 可执行由系统 PATH 解析
+        cwd: process.cwd(),
+        pwshPath: 'powershell.exe',
+      }) as never,
+    );
+  } else if (modules.bashLocal) {
+    new modules.bashLocal.default(ctx, resolveServiceConfig(modules.bashLocal.default, {}) as never);
+  }
+  // info shell 环境变量注册表是插件形态（export apply），经 Loader 挂载以取得 fiber 归属
+  if (modules.shellEnv?.apply) {
+    await (ctx.loader as unknown as { create: (entry: unknown) => Promise<unknown> }).create({
+      name: '@deepseek-ai/dsh-shell-env',
+      config: resolveServiceConfig(modules.shellEnv, { dshHome: process.cwd() }),
+    });
+  }
+  aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/**
+ * 读取当前插件已注册的投影键（诊断与验收用）
+ *
+ * @returns 投影键列表；服务未挂载时为空
+ */
+export function listSessionProjectionKeys(): string[] {
+  const registrations = mountedProjectionRegistry?.registrations;
+  return registrations ? [...registrations.keys()] : [];
+}
+
+/**
+ * 读取插件注册的系统提示词段文本（供宿主提示词装配并入）
+ *
+ * 只取插件贡献的段落：宿主的身份、人格与运行时上下文由 IDE 自有体系提供，
+ * 因此服务以「不注入内建身份段」配置构造，装配结果里只有插件注册的段落。
+ *
+ * @returns 段落文本数组（按 order 升序）；服务未挂载或装配失败时为空
+ */
+export async function readPluginPromptSections(): Promise<string[]> {
+  const service = mountedSystemPrompt;
+  if (!service?.assemble) {
+    return [];
+  }
+  try {
+    const assembly = (await service.assemble()) as {
+      sections?: Array<{ name?: string; text?: string }>;
+    };
+    const sections = Array.isArray(assembly.sections) ? assembly.sections : [];
+    return sections
+      .map((section) => (typeof section.text === 'string' ? section.text.trim() : ''))
+      .filter((text) => text.length > 0);
+  } catch (error) {
+    aiLogger.warn(
+      `[cordis] assemble plugin prompt sections failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return [];
+  }
+}
+
+/**
+ * 清空已挂载服务引用（运行时关闭时调用）
+ */
+export function resetDshHostServices(): void {
+  mountedProjectionRegistry = undefined;
+  mountedSystemPrompt = undefined;
+}

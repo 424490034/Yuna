@@ -7,6 +7,7 @@ import { EditorThemeModal } from '../common/editorThemeModal.styles';
 import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
+import { PluginConfigModal } from './plugins/PluginConfigModal';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -65,6 +66,15 @@ function IconPlug({ className }: { className?: string }) {
 	);
 }
 
+function IconSettings({ className }: { className?: string }) {
+	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<circle cx="12" cy="12" r="3" />
+			<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" strokeLinecap="round" strokeLinejoin="round" />
+		</svg>
+	);
+}
+
 function IconChevron({ open, className }: { open: boolean; className?: string }) {
 	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -104,6 +114,8 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		rows: PluginUpgradePreviewRow[];
 	} | null>(null);
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
+	// info 插件配置弹窗目标（null 表示关闭）
+	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -975,6 +987,15 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 									>
 										<span>{plugin.enabled ? t('settings.plugins.disable') : t('settings.plugins.enable')}</span>
 									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => setConfigTarget({ installDir: plugin.installDir, pluginName: plugin.displayName })}
+										title={t('settings.plugins.config.open')}
+									>
+										<IconSettings />
+										<span>{t('settings.plugins.config.open')}</span>
+									</button>
 									{plugin.marketplaceName ? (
 										<button
 											type="button"
@@ -1038,6 +1059,15 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 						setUpgradePreview(null);
 					}
 				}}
+			/>
+
+			{/* 插件配置弹窗：字段由插件 Config schema 投影，保存后热更 */}
+			<PluginConfigModal
+				shell={shell}
+				installDir={configTarget?.installDir ?? null}
+				pluginName={configTarget?.pluginName ?? ''}
+				onSaved={() => void loadState()}
+				onClose={() => setConfigTarget(null)}
 			/>
 
 			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}

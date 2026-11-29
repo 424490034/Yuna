@@ -33,6 +33,7 @@ import {
   reloadPlugin,
   syncPluginActivations,
 } from './pluginRuntimeController';
+import { clearPluginConfig } from './cordis/pluginConfigStore';
 import {
   configurePluginInstallProviders,
   installMarketplacePlugin,
@@ -421,7 +422,21 @@ interface PluginDirSummary {
 
 /** 由目录快照构建插件摘要（多形态清单；不可识别返回 null） */
 function summaryFromSnapshot(snapshot: PluginDirSnapshot): PluginDirSummary | null {
-  if (!snapshot.manifestPath || !snapshot.rawManifest) {
+  // info cordis 插件包（无清单文件）：以 package.json 为声明源
+  if (!snapshot.manifestPath) {
+    const cordis = snapshot.cordisPackage;
+    if (!cordis) {
+      return null;
+    }
+    return {
+      pluginId: cordis.name,
+      name: cordis.name,
+      version: cordis.version,
+      description: cordis.description,
+      manifestPath: path.join(snapshot.dir, 'package.json'),
+    };
+  }
+  if (!snapshot.rawManifest) {
     return null;
   }
   // info 自有格式走 pluginCore 严格解析（贡献字段语义不同）；双生态走宽松摘要
@@ -1035,6 +1050,8 @@ export async function uninstallPlugin(
   writeSnapshot(snapshot);
   // info 删除前先注销运行时贡献，避免残留设置/命令指向已删除目录
   deactivatePlugin(resolved);
+  // info 真正卸载时清理该插件持久化配置与 schema 登记（停用/启用不影响配置）
+  clearPluginConfig(resolved);
   try {
     await fs.rm(resolved, { recursive: true, force: true });
   } catch (err) {

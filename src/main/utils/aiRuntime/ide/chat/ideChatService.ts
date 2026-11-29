@@ -420,6 +420,9 @@ import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
+import { configureDshSessionScopeResolver, configureDshSessionCwdResolver } from '../plugins/cordis/services/dshSessionCompat';
+// info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
+import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -8017,14 +8020,23 @@ export async function buildIdeToolSet(
           pluginTool.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
         ),
         execute: async (args: unknown) => {
-          const outcome = await executePluginTool({
-            tool: pluginTool,
-            args: (args ?? {}) as Record<string, unknown>,
-          });
-          if (!outcome.ok) {
-            throw new Error(outcome.error ?? '插件工具执行失败');
+          // info cordis 插件工具的 agent.session 事件需落到当前会话的附加上下文队列；
+          // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）
+          configureDshSessionScopeResolver(() => threadId ?? null);
+          configureDshSessionCwdResolver(() => workspaceRoot ?? null);
+          try {
+            const outcome = await executePluginTool({
+              tool: pluginTool,
+              args: (args ?? {}) as Record<string, unknown>,
+            });
+            if (!outcome.ok) {
+              throw new Error(outcome.error ?? '插件工具执行失败');
+            }
+            return outcome.output;
+          } finally {
+            configureDshSessionScopeResolver(() => null);
+            configureDshSessionCwdResolver(() => null);
           }
-          return outcome.output;
         },
       });
     }
@@ -18076,6 +18088,16 @@ async function buildIdeSystemPrompt(
   );
   if (behaviorSection) {
     pushStatic('behavior', behaviorSection);
+  }
+  // info 插件贡献的系统提示词段：插件经 ctx.systemPrompt.section 注册的段落并入静态段，
+  // info 插件未注册时为空格零注入（不改变既有提示词字节）
+  try {
+    const pluginPromptSections = await readPluginPromptSections();
+    if (pluginPromptSections.length > 0) {
+      pushStatic('pluginPrompt', pluginPromptSections.join('\n\n'));
+    }
+  } catch {
+    // info 插件段装配失败静默：不阻断系统提示构建
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）

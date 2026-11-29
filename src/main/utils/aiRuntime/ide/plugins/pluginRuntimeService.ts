@@ -48,6 +48,15 @@ import { getPluginDiscoveryVersion } from './pluginDiscoveryVersion';
 import { buildPluginRuntimeCacheKey } from './pluginProjectScopeCore';
 import { pluginContentRootFromManifestPath } from './pluginFs';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
+import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
+import { cordisPluginIdFor } from './cordis/cordisPluginId';
+import {
+  getActiveWorkflowGate,
+  projectCordisContributions,
+  toPluginCommandItems,
+  toPluginSkillItems,
+  toPluginToolItems,
+} from './cordis/aggregateBridge';
 import type { McpServerConfig } from '../../mcp/types';
 import { aiLogger } from '../../../logger';
 
@@ -182,11 +191,8 @@ function commandItemsFromLegacyManifest(params: {
 export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 'project'): PluginContributionView | null {
   // info 清单/元数据/完整性结论来自共享目录快照：列表扫描与运行态扫描不再重复读取解析
   const snapshot = readPluginDirSnapshotSync(pluginDir);
-  const manifestPath = snapshot.manifestPath;
-  if (!manifestPath) {
-    return null;
-  }
   const installMeta = snapshot.installMeta;
+  // info 停用与完整性锁定先于格式分支判定（cordis 包同样受这两条约束）
   if (installMeta?.disabled === true) {
     return null;
   }
@@ -195,6 +201,27 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
     return null;
   }
   const contributionKey = buildContributionKey(scope, pluginDir);
+  // info cordis 插件包（无清单文件）：贡献由运行时注册后经聚合桥补齐，此处只产出基础视图
+  if (!snapshot.manifestPath) {
+    if (!snapshot.cordisPackage) {
+      return null;
+    }
+    return {
+      pluginId: contributionKey,
+      pluginName: installMeta?.pluginName?.trim() || snapshot.cordisPackage.name,
+      installDir: pluginDir,
+      scope,
+      skills: [],
+      commands: [],
+      mcpServers: [],
+      lspServers: [],
+      tools: [],
+      hooks: [],
+      settings: [],
+      contributionErrors: [],
+    };
+  }
+  const manifestPath = snapshot.manifestPath;
   const pluginRoot = pluginContentRootFromManifestPath(manifestPath);
 
   // info 自有 async.plugin.json 格式：skillsDir + 内联命令 + commands 目录约定
@@ -454,6 +481,135 @@ function aggregatePluginState(plugins: PluginContributionView[]): PluginRuntimeS
   };
 }
 
+/**
+ * 收集 cordis 运行时贡献（gated 投影后的三类条目，转宿主聚合口形状）
+ *
+ * @returns 工具/命令/技能三类宿主条目
+ */
+function collectCordisRuntimeContributions(): {
+  tools: PluginToolItem[];
+  commands: PluginCommandItem[];
+  skills: PluginSkillItem[];
+} {
+  const snapshot = projectCordisContributions();
+  return {
+    tools: toPluginToolItems(snapshot),
+    commands: toPluginCommandItems(snapshot),
+    skills: toPluginSkillItems(snapshot),
+  };
+}
+
+/**
+ * 合并 cordis 贡献进磁盘扫描结果（同名以磁盘插件优先，cordis 条目去重后追加）
+ *
+ * @param base 磁盘扫描聚合结果
+ * @returns 合并后的运行态
+ */
+function mergeCordisContributions(base: PluginRuntimeState): PluginRuntimeState {
+  const cordis = collectCordisRuntimeContributions();
+  if (cordis.tools.length === 0 && cordis.commands.length === 0 && cordis.skills.length === 0) {
+    return base;
+  }
+  const takenSkillSlugs = new Set(base.skills.map((skill) => skill.slug));
+  const takenCommandSlashes = new Set(base.commands.map((command) => command.slash));
+  const takenToolNames = new Set(base.tools.map((tool) => tool.name));
+  const skills = [...base.skills, ...cordis.skills.filter((skill) => !takenSkillSlugs.has(skill.slug))];
+  const commands = [...base.commands, ...cordis.commands.filter((command) => !takenCommandSlashes.has(command.slash))];
+  const tools = [...base.tools, ...cordis.tools.filter((tool) => !takenToolNames.has(tool.name))];
+  // info 面板按 plugins[] 展示各插件贡献数：cordis 来源需以插件粒度补齐视图
+  const plugins = mergeCordisPluginViews(base.plugins, commands, skills, tools);
+  return { ...base, plugins, tools, commands, skills };
+}
+
+/**
+ * 为 cordis 来源构造插件视图条目（按 pluginId 分组贡献）
+ *
+ * @param basePlugins 磁盘扫描插件视图
+ * @param commands 合并后的命令
+ * @param skills 合并后的技能
+ * @param tools 合并后的工具
+ * @returns 合并后的插件视图
+ */
+function mergeCordisPluginViews(
+  basePlugins: PluginContributionView[],
+  commands: PluginCommandItem[],
+  skills: PluginSkillItem[],
+  tools: PluginToolItem[],
+): PluginContributionView[] {
+  /** cordis 插件 id → 视图（按贡献条目 id 前缀反查来源） */
+  const byPluginId = new Map<string, PluginContributionView>();
+  const ensureView = (pluginId: string): PluginContributionView => {
+    let view = byPluginId.get(pluginId);
+    if (!view) {
+      view = {
+        pluginId: `cordis:${pluginId}`,
+        pluginName: pluginId,
+        installDir: '',
+        scope: 'user',
+        skills: [],
+        commands: [],
+        mcpServers: [],
+        lspServers: [],
+        tools: [],
+        hooks: [],
+        settings: [],
+        contributionErrors: [],
+      };
+      byPluginId.set(pluginId, view);
+    }
+    return view;
+  };
+  for (const skill of skills) {
+    const pluginId = parseCordisOwner(skill.id, 'cordis-skill');
+    if (pluginId) ensureView(pluginId).skills.push(skill);
+  }
+  for (const command of commands) {
+    const pluginId = parseCordisOwner(command.id, 'cordis-command');
+    if (pluginId) ensureView(pluginId).commands.push(command);
+  }
+  for (const tool of tools) {
+    const pluginId = parseCordisOwner(tool.id, 'cordis-tool');
+    if (pluginId) ensureView(pluginId).tools?.push(tool);
+  }
+  // info 运行时插件 id 由安装目录派生：命中已扫描插件时把贡献并入该插件视图，
+  // info 避免同一插件在面板出现「磁盘卡片 + cordis 卡片」两份
+  const viewByInstallDirPluginId = new Map<string, PluginContributionView>();
+  for (const plugin of basePlugins) {
+    if (plugin.installDir) {
+      viewByInstallDirPluginId.set(cordisPluginIdFor(plugin.installDir), plugin);
+    }
+  }
+  const cordisViews: PluginContributionView[] = [];
+  for (const [pluginId, view] of byPluginId) {
+    const merged = viewByInstallDirPluginId.get(pluginId);
+    if (!merged) {
+      cordisViews.push(view);
+      continue;
+    }
+    merged.skills.push(...view.skills);
+    merged.commands.push(...view.commands);
+    merged.tools = [...(merged.tools ?? []), ...(view.tools ?? [])];
+  }
+  return [...basePlugins, ...cordisViews];
+}
+
+/**
+ * 从贡献条目 id 解析 cordis 归属插件 id（形如 `cordis-tool:<pluginId>:<name>`）
+ *
+ * @param id 贡献条目 id
+ * @param prefix 类型前缀
+ * @returns 插件 id；非 cordis 条目返回 null
+ */
+function parseCordisOwner(id: string, prefix: string): string | null {
+  const marker = `${prefix}:`;
+  if (!id.startsWith(marker)) {
+    return null;
+  }
+  const rest = id.slice(marker.length);
+  const lastColon = rest.lastIndexOf(':');
+  return lastColon > 0 ? rest.slice(0, lastColon) : null;
+}
+
 /** 项目插件根解析（工作区 .yuna/plugins；动态 import 规避循环依赖） */
 async function resolveProjectPluginsRoot(workspaceRoot: string | null): Promise<string | null> {
   if (workspaceRoot && workspaceRoot.trim()) {
@@ -487,11 +643,13 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   const projectRoot = await resolveProjectPluginsRoot(workspaceRoot);
   const userRoot = options?.userPluginsRoot ?? runtimeProviders.getUserRoot();
   const overrides = options?.overrides ?? runtimeProviders.getOverrides();
+  // info cordis 贡献版本参与缓存键：插件启停/注册变化时自动重算
+  const cordisVersion = getCordisContributionVersion();
   const cacheKey = buildPluginRuntimeCacheKey({
     discoveryVersion: getPluginDiscoveryVersion(),
     workspaceRoot,
     userPluginsRoot: userRoot,
-    overridesKey: pluginMcpOverridesCacheKey(overrides),
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#w${getActiveWorkflowGate() ?? ''}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
@@ -500,10 +658,10 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
   // info LSP 贡献与生效链路共用加载器，确保运行态可见五类贡献
   await attachLspContributions(plugins);
   const baseState = aggregatePluginState(plugins);
-  const state: PluginRuntimeState = {
+  const state: PluginRuntimeState = mergeCordisContributions({
     ...baseState,
     mcpServers: applyPluginMcpOverrides(baseState.mcpServers, overrides),
-  };
+  });
   // info 插件设置声明注册（幂等；失败只记录不影响运行态聚合）
   try {
     const registration = registerPluginSettingDefinitions(state.settings);

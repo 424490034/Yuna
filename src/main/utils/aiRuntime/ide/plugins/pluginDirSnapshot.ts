@@ -19,10 +19,12 @@ import {
   pluginManifestCandidatePaths,
   readJsonFile,
   readYunaPluginInstallMetaSync,
+  readCordisPackageMetaSync,
   resolveClaudePluginManifestPathSync,
   resolveCodexPluginManifestPathSync,
   resolvePluginManifestPathSync,
   YUNA_PLUGIN_META_FILE,
+  type CordisPackageMeta,
   type YunaPluginInstallMeta,
 } from './pluginFs';
 import { computePluginFingerprintSync, verifyInstalledPluginIntegrity } from './pluginIntegrityCore';
@@ -49,6 +51,8 @@ export interface PluginDirSnapshot {
   claudeManifest: Record<string, unknown> | null;
   /** codex 生态清单原文（读不到为 null） */
   codexManifest: Record<string, unknown> | null;
+  /** cordis 插件包元数据（无清单文件的能力插件形态；非该形态为 null） */
+  cordisPackage: CordisPackageMeta | null;
 }
 
 /** 快照缓存条目 */
@@ -125,6 +129,8 @@ function buildFingerprint(dir: string): string {
     ...claudePluginManifestCandidatePaths(dir),
     ...codexPluginManifestCandidatePaths(dir),
     path.join(dir, YUNA_PLUGIN_META_FILE),
+    // info cordis 插件包以 package.json 为声明源，纳入指纹避免入口变化后复用旧快照
+    path.join(dir, 'package.json'),
   ];
   let contentStamp = 'missing';
   try {
@@ -180,6 +186,8 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
   // info 与主清单同一文件时复用原文，避免同目录清单被重复读取
   const claudeManifest = claudePath === manifestPath ? rawManifest : readManifestRaw(claudePath);
   const codexManifest = codexPath === manifestPath ? rawManifest : readManifestRaw(codexPath);
+  // info 无任何清单文件时探测 cordis 插件包形态（能力插件标准发布形态）
+  const cordisPackage = manifestPath ? null : readCordisPackageMetaSync(dir);
   const snapshot: PluginDirSnapshot = {
     dir,
     fingerprint,
@@ -191,6 +199,7 @@ export function readPluginDirSnapshotSync(pluginDir: string): PluginDirSnapshot 
     integrityOk,
     claudeManifest,
     codexManifest,
+    cordisPackage,
   };
   accessCounter += 1;
   snapshotCache.set(key, { snapshot, lastAccess: accessCounter });
