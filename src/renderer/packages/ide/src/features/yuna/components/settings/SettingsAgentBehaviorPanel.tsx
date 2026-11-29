@@ -4,7 +4,7 @@ import type { AgentCustomization, AgentToolPermissionRule, RetryFallbackOn, Shel
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
 import { AccountChip, AccountPicker } from './SettingsAgentRuntimeCards.styles';
-import { SettingsOverlayDrawer, SettingsOverlayModal } from './SettingsOverlayShells';
+import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import type { UserModelEntry, UserLlmProvider } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
@@ -142,6 +142,18 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 			patch({ toolPermissionRules: [...(v.toolPermissionRules ?? []), toolRuleEditor.draft] });
 		}
 		setToolRuleEditor(null);
+	};
+
+	/** 删除工具权限规则前二次确认（避免误删规则） */
+	const requestRemoveToolRule = (rule: AgentToolPermissionRule, index: number) => {
+		settingsOverlayConfirm({
+			title: t('common.confirmDelete'),
+			content: rule.toolName,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => patch({ toolPermissionRules: removeToolPermissionRuleAt(v.toolPermissionRules ?? [], index) }),
+		});
 	};
 
 	/** 新增 xdev 设备（支持逗号/换行批量录入并去重） */
@@ -865,11 +877,7 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 										type="button"
 										className="ref-settings-tool-perm-rule-delete"
 										aria-label={t('agentBehavior.toolRuleRemove')}
-										onClick={() => {
-											patch({
-												toolPermissionRules: removeToolPermissionRuleAt(v.toolPermissionRules ?? [], idx),
-											});
-										}}
+										onClick={() => requestRemoveToolRule(rule, idx)}
 									>
 										<IconTrash className="ref-settings-tool-perm-rule-delete-ico" />
 									</button>

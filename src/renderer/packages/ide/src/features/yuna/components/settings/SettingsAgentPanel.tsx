@@ -28,6 +28,7 @@ import {
 	type AgentLibraryFilter,
 } from './agentSettingsShared';
 import { SettingsAgentItemDrawer, type AgentItemEditorState } from './SettingsAgentItemDrawer';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type Props = {
 	value: AgentCustomization;
@@ -172,6 +173,39 @@ export function SettingsAgentPanel({
 	const removeCmd = (id: string) => {
 		patch({ commands: [...editableCommands.filter((x) => x.id !== id), ...pluginCommands] });
 	};
+	/** 删除规则前二次确认（避免误删用户配置） */
+	const requestRemoveRule = (rule: AgentRule) => {
+		settingsOverlayConfirm({
+			title: t('common.confirmDelete'),
+			content: rule.name,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => removeRule(rule.id),
+		});
+	};
+	/** 删除子代理前二次确认 */
+	const requestRemoveSub = (subagent: AgentSubagent) => {
+		settingsOverlayConfirm({
+			title: t('common.confirmDelete'),
+			content: subagent.name,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => removeSub(subagent.id),
+		});
+	};
+	/** 删除命令前二次确认 */
+	const requestRemoveCmd = (command: AgentCommand) => {
+		settingsOverlayConfirm({
+			title: t('common.confirmDelete'),
+			content: command.name,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => removeCmd(command.id),
+		});
+	};
 	const cmdsDrag = useDragReorder(editableCommands, (next) => patch({ commands: [...next, ...pluginCommands] }));
 
 	/** 抽屉草稿变更：编辑既有条目时即时落盘，新增仅更新草稿 */
@@ -209,6 +243,22 @@ export function SettingsAgentPanel({
 	/** 关闭抽屉（新增草稿直接丢弃） */
 	const handleEditorClose = () => {
 		setEditor(null);
+	};
+
+	/** 清空输入历史前二次确认（清空后给出短反馈） */
+	const requestClearInputHistory = () => {
+		settingsOverlayConfirm({
+			title: t('agentSettings.clearInputHistory'),
+			content: t('agentSettings.clearInputHistoryHint'),
+			okText: t('common.confirm'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => {
+				clearComposerInputHistoryStore();
+				setHistoryCleared(true);
+				window.setTimeout(() => setHistoryCleared(false), 2500);
+			},
+		});
 	};
 
 	const slashCmdHelpRows = useMemo(() => buildSlashCommandListRows(commands, t), [commands, t]);
@@ -407,7 +457,7 @@ export function SettingsAgentPanel({
 									>
 										{t('common.edit')}
 									</button>
-									<button type="button" className="ref-settings-agent-remove" onClick={() => removeRule(r.id)}>
+									<button type="button" className="ref-settings-agent-remove" onClick={() => requestRemoveRule(r)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
@@ -495,7 +545,7 @@ export function SettingsAgentPanel({
 									>
 										{t('common.edit')}
 									</button>
-									<button type="button" className="ref-settings-agent-remove" onClick={() => removeSub(s.id)}>
+									<button type="button" className="ref-settings-agent-remove" onClick={() => requestRemoveSub(s)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
@@ -644,7 +694,7 @@ export function SettingsAgentPanel({
 									>
 										{t('common.edit')}
 									</button>
-									<button type="button" className="ref-settings-agent-remove" onClick={() => removeCmd(c.id)}>
+									<button type="button" className="ref-settings-agent-remove" onClick={() => requestRemoveCmd(c)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
@@ -680,11 +730,7 @@ export function SettingsAgentPanel({
 							<button
 								type="button"
 								className="ref-settings-agent-new-btn"
-								onClick={() => {
-									clearComposerInputHistoryStore();
-									setHistoryCleared(true);
-									window.setTimeout(() => setHistoryCleared(false), 2500);
-								}}
+								onClick={requestClearInputHistory}
 							>
 								{historyCleared ? t('agentSettings.historyCleared') : t('agentSettings.clearInputHistory')}
 							</button>
