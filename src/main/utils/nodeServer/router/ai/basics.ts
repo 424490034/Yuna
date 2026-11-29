@@ -65,6 +65,7 @@ import petAssetFile from '../../server/ai/petDesktop/petAssets';
 import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
 import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
+import PetApiStateRpcFunc from '../../server/ai/petDesktop/petApiStateRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
@@ -150,6 +151,8 @@ export default {
   [NodeIPCServerUrl.PetAttachment]: PetAttachmentRpcFunc,
   // info 桌宠待办 CRUD（POST；落盘 userData/pet-todos，渲染层轮询提醒）
   [NodeIPCServerUrl.PetTodos]: PetTodosRpcFunc,
+  // info 桌宠对外 API 状态长轮询（POST；叶子化状态 + since 计数器）
+  [NodeIPCServerUrl.PetApiState]: PetApiStateRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

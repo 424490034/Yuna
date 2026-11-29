@@ -97,6 +97,8 @@ export enum NodeIPCServerUrl {
   PetAttachment = '/ai/petDesktop/attachment',
   // info 桌宠待办 CRUD（userData/pet-todos 落盘；排序/提醒档位由渲染层轮询消费）
   PetTodos = '/ai/petDesktop/todos',
+  // info 桌宠对外 API 状态长轮询（叶子化 sections/pets + since 计数器）
+  PetApiState = '/ai/petApi/state',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
