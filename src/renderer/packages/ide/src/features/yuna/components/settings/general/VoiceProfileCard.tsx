@@ -8,7 +8,7 @@ import {
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { useGptSovitsAction } from '../../../apis/gptsovits';
 import { useI18n } from '../../../i18n';
-import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
+import { settingsOverlayConfirm, SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
 	CardDesc,
 	EngineBadge,
@@ -147,6 +147,19 @@ export function VoiceProfileCard({ profiles, bindings, onProfilesChange, onBindi
 		[bindings, editingId, entryIds, onBindingChange, onProfilesChange, profiles],
 	);
 
+	/** 删除前二次确认（删除会联动剔除该档案的入口绑定） */
+	const handleRemoveRequest = useCallback(
+		(profile: VoiceProfile) => {
+			settingsOverlayConfirm({
+				title: t('settings.general.voiceProfileRemove'),
+				content: profile.label,
+				danger: true,
+				onOk: () => handleRemove(profile.id),
+			});
+		},
+		[handleRemove, t],
+	);
+
 	/** 试听（请求期锁定全部试听按钮，防并发播放） */
 	const handlePreview = useCallback(
 		(profile: VoiceProfile) => {
@@ -223,7 +236,7 @@ export function VoiceProfileCard({ profiles, bindings, onProfilesChange, onBindi
 							<ResetButton type="button" onClick={() => setEditingId(editingId === profile.id ? null : profile.id)}>
 								{t('settings.general.voiceProfileEdit')}
 							</ResetButton>
-							<ResetButton type="button" onClick={() => handleRemove(profile.id)}>
+							<ResetButton type="button" onClick={() => handleRemoveRequest(profile)}>
 								{t('settings.general.voiceProfileRemove')}
 							</ResetButton>
 						</ProfileRowActions>
