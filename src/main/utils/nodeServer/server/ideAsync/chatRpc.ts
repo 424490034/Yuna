@@ -34,6 +34,8 @@ import {
   type FeatureTurnInput,
 } from './featureRouting';
 import { getHeadlessTurnPolicy } from './headlessTurnPolicy';
+// info 无头渠道历史窗口裁剪（纯函数，仅影响本轮送入模型的历史轮次）
+import { trimHistoryByRounds } from './headlessHistoryWindow';
 // info 首条消息落库即播种会话标题（纯判定逻辑，便于单测）
 import { seedThreadTitle } from './threadTitleSeed';
 // info 标题漂移判官：间隔到达后先判标题是否仍贴合最近对话，仅在漂移时重生成
@@ -6835,9 +6837,14 @@ function dispatchTurn(
   // info 本轮模型专用文本（可选）：可见文本仍落库，仅替换末条 user 的模型输入
   const modelText = asString(payload.modelText).trim();
   // info /compact 命令原文只用于展示，不进入模型上下文
-  const modelHistory = reexpandedHistory.filter(
+  const modelHistoryFull = reexpandedHistory.filter(
     (m) => !m.meta?.compactCommand && !isCompactCommandMessage(m),
   );
+  // info 无头渠道历史窗口：仅裁剪本轮送入模型的历史轮次，线程快照落库不变
+  const modelHistory =
+    headlessPolicy?.historyRounds === undefined
+      ? modelHistoryFull
+      : trimHistoryByRounds(modelHistoryFull, headlessPolicy.historyRounds);
   // info 末条 user 消息下标（modelText 只作用于本轮发起消息）
   let lastUserHistoryIndex = -1;
   for (let i = modelHistory.length - 1; i >= 0; i -= 1) {

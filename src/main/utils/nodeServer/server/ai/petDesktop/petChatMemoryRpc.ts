@@ -67,6 +67,8 @@ interface PetChatMemoryBody {
   threadId?: string;
   /** 系统提示词覆盖（policy:set） */
   systemPrompt?: string;
+  /** 历史窗口轮数（policy:set；0=不带历史轮，缺省不限） */
+  historyRounds?: number;
 }
 
 type PetChatMemoryRpcProps = LogicFuncProps<unknown, PetChatMemoryBody>;
@@ -131,7 +133,15 @@ export default async (requestData: PetChatMemoryRpcProps) => {
       if (!threadId || !systemPrompt.trim()) {
         return { ok: false, error: 'invalid-policy' };
       }
-      setHeadlessTurnPolicy(threadId, { systemPromptOverride: systemPrompt });
+      // info 历史窗口随策略下发：主进程按最近 N 轮裁剪本轮送入模型的历史
+      const historyRounds =
+        typeof body.historyRounds === 'number' && Number.isFinite(body.historyRounds)
+          ? Math.max(0, Math.trunc(body.historyRounds))
+          : undefined;
+      setHeadlessTurnPolicy(threadId, {
+        systemPromptOverride: systemPrompt,
+        ...(historyRounds !== undefined ? { historyRounds } : {}),
+      });
       return { ok: true };
     }
     case 'policy:clear':

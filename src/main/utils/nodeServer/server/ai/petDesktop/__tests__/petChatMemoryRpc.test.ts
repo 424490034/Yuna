@@ -127,6 +127,24 @@ describe('petChatMemoryRpc 动作分发', () => {
     expect(policy.clearHeadlessTurnPolicy).toHaveBeenCalledWith('thread-1');
   });
 
+  test('policy:set 携带历史窗口轮数（0 也下发）', async () => {
+    await call({
+      action: 'policy:set',
+      threadId: 'thread-1',
+      systemPrompt: '你是小鲸鱼',
+      historyRounds: 0,
+    });
+    expect(policy.setHeadlessTurnPolicy).toHaveBeenCalledWith('thread-1', {
+      systemPromptOverride: '你是小鲸鱼',
+      historyRounds: 0,
+    });
+    // info 未传轮数时不带该字段（保持不限历史）
+    await call({ action: 'policy:set', threadId: 'thread-1', systemPrompt: '你是小鲸鱼' });
+    expect(policy.setHeadlessTurnPolicy).toHaveBeenLastCalledWith('thread-1', {
+      systemPromptOverride: '你是小鲸鱼',
+    });
+  });
+
   test('未知动作显式报错', async () => {
     expect(await call({ action: 'nope' })).toEqual({ ok: false, error: 'invalid-action' });
   });

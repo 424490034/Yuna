@@ -195,6 +195,8 @@ export interface PetChatMemoryBody {
   threadId?: string;
   /** 人设系统提示覆盖（policy:set） */
   systemPrompt?: string;
+  /** 历史窗口轮数（policy:set；0=不带历史轮，缺省不限） */
+  historyRounds?: number;
 }
 
 /** 桌宠对话记忆响应体 */
