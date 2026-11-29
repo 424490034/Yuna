@@ -122,17 +122,3 @@ export interface IdeCordisJobRegistry {
    */
   attachController(name: string): () => void;
 }
-
-/** 内部任务记录 */
-interface JobRecord {
-  /** 快照基础字段 */
-  snapshot: IdeCordisJobSnapshot;
-  /** 生产方句柄 */
-  hooks: IdeCordisJobHooks;
-  /** 结算 Promise（等待者共享） */
-  settled: Promise<IdeCordisJobSnapshot>;
-  /** 结算 resolve */
-  resolveSettled: (snapshot: IdeCordisJobSnapshot) => void;
-  /** 最终输出（终态且生产方未提供流式读取时使用） */
-  finalOutput?: string;
-}

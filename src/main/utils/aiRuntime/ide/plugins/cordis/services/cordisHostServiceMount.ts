@@ -24,7 +24,10 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-fs-local',
   '@deepseek-ai/dsh-subprocess-local',
   '@deepseek-ai/dsh-bash-local',
+  '@deepseek-ai/dsh-pwsh-local',
   '@deepseek-ai/dsh-shell-env',
+  '@deepseek-ai/dsh-agent',
+  '@deepseek-ai/dsh-goal',
 ] as const;
 
 /** 已挂载的投影注册表实例（诊断读取投影键用） */
@@ -41,17 +44,29 @@ const SYSTEM_PROMPT_CONFIG = {
 
 /** 缺省导入器：原生动态 import（纯 ESM 官方包） */
 const defaultImporter: DshHostServiceImporter = async () => {
-  const [invariants, sessionProjection, systemPrompt, fsLocal, subprocessLocal, bashLocal, pwshLocal, shellEnv] =
-    await Promise.all([
-      import('@deepseek-ai/dsh-invariants'),
-      import('@deepseek-ai/dsh-session-projection'),
-      import('@deepseek-ai/dsh-system-prompt'),
-      import('@deepseek-ai/dsh-fs-local'),
-      import('@deepseek-ai/dsh-subprocess-local'),
-      import('@deepseek-ai/dsh-bash-local'),
-      import('@deepseek-ai/dsh-pwsh-local'),
-      import('@deepseek-ai/dsh-shell-env'),
-    ]);
+  const [
+    invariants,
+    sessionProjection,
+    systemPrompt,
+    fsLocal,
+    subprocessLocal,
+    bashLocal,
+    pwshLocal,
+    shellEnv,
+    agents,
+    goals,
+  ] = await Promise.all([
+    import('@deepseek-ai/dsh-invariants'),
+    import('@deepseek-ai/dsh-session-projection'),
+    import('@deepseek-ai/dsh-system-prompt'),
+    import('@deepseek-ai/dsh-fs-local'),
+    import('@deepseek-ai/dsh-subprocess-local'),
+    import('@deepseek-ai/dsh-bash-local'),
+    import('@deepseek-ai/dsh-pwsh-local'),
+    import('@deepseek-ai/dsh-shell-env'),
+    import('@deepseek-ai/dsh-agent'),
+    import('@deepseek-ai/dsh-goal'),
+  ]);
   return {
     invariants,
     sessionProjection,
@@ -61,6 +76,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     bashLocal,
     pwshLocal,
     shellEnv,
+    agents,
+    goals,
   };
 };
 
@@ -138,6 +155,13 @@ export async function mountDshHostServices(
   }
   // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
+  if (modules.agents) {
+    new modules.agents.default(ctx, undefined as never);
+  }
+  if (modules.goals) {
+    new modules.goals.default(ctx, resolveServiceConfig(modules.goals.default, {}) as never);
+  }
   // info 登记实际提供的服务键：插件面板与诊断据此判断「缺哪个服务」
   setProvidedServiceKeys(collectProvidedServiceKeys(modules, isWindows));
   aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
@@ -174,6 +198,12 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.shellEnv) {
     keys.push('shellEnv');
+  }
+  if (modules.agents) {
+    keys.push('agents');
+  }
+  if (modules.goals) {
+    keys.push('goals');
   }
   return keys;
 }

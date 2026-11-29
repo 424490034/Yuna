@@ -171,6 +171,47 @@ describe('官方能力服务挂载', () => {
     expect(created.map((entry) => entry.name)).toEqual(['@deepseek-ai/dsh-shell-env']);
   });
 
+  it('agents 与 goals 服务挂载到根 Context', async () => {
+    const { ctx, provided } = makeContextStub();
+    await mountDshHostServices(ctx, async () => ({
+      ...(await importer()),
+      agents: {
+        default: class {
+          /**
+           * 构造即注册
+           *
+           * @param inner 宿主 Context
+           */
+          constructor(inner: Context) {
+            (inner as unknown as { provide: (n: string, v: unknown) => void }).provide('agents', this);
+          }
+        },
+      },
+      goals: {
+        default: class {
+          /** Schemastery schema（补默认值） */
+          static Config = (input: Record<string, unknown>) => ({ ...input, defaultMaxGoalRounds: 256 });
+
+          /**
+           * 构造即注册
+           *
+           * @param inner 宿主 Context
+           */
+          constructor(inner: Context, config?: Record<string, unknown>) {
+            (inner as unknown as { provide: (n: string, v: unknown) => void }).provide('goals', {
+              self: this,
+              config,
+            });
+          }
+        },
+      },
+    }));
+    expect(provided.has('agents')).toBe(true);
+    // info goals 构造时按 schema 补齐默认轮次上限
+    const goals = provided.get('goals') as { config?: Record<string, unknown> };
+    expect(goals.config?.defaultMaxGoalRounds).toBe(256);
+  });
+
   it('插件注册的提示词段可被宿主读取（空白段被过滤）', async () => {
     const { ctx, provided } = makeContextStub();
     await mountDshHostServices(ctx, importer);

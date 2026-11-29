@@ -53,6 +53,10 @@ export interface DshHostServiceModules {
     /** Schemastery schema */
     Config?: DshConfigSchema;
   };
+  /** agent 注册表（提供 ctx.agents；官方实现类可直接实例化） */
+  agents?: { default: DshServiceConstructor };
+  /** 目标服务（提供 ctx.goals；构造需 agents + sessionProjections 就绪） */
+  goals?: { default: DshServiceConstructor };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */
