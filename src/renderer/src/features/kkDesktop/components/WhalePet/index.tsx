@@ -51,6 +51,7 @@ import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
 import { usePetWhisper } from './hooks/usePetWhisper';
 import { usePetApiEventBridge } from './hooks/usePetApiEventBridge';
 import { usePetApiActionBridge } from './hooks/usePetApiActionBridge';
+import { publishPetApiFacade } from './hooks/usePetApi';
 import { usePetBalance } from './hooks/usePetBalance';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
@@ -893,6 +894,120 @@ export const WhalePet: React.FC = () => {
     ),
   });
 
+  /** 进程内能力登记（其他 feature 经 usePetApi 零网络驱动；卸载注销） */
+  useEffect(() => {
+    publishPetApiFacade({
+      say: (options) => {
+        /** 配图名追加到气泡尾部标示 */
+        const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
+        animation.showMessage(text);
+        if (options.anim) {
+          animation.playSpecial(options.anim);
+        }
+        if (options.speak) {
+          handlePetInteractSpeech(options.text);
+        }
+        if (typeof options.durationMs === 'number' && options.durationMs > 0) {
+          setTimeout(() => animation.showMessage(''), options.durationMs);
+        }
+      },
+      sayAt: (petId, options) => {
+        if (petId === primaryPetId) {
+          const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
+          animation.showMessage(text);
+          return;
+        }
+        bubbleRouter.say(petId, options.image ? `${options.text}\n（配图：${options.image}）` : options.text);
+      },
+      clearBubble: (petId) => {
+        if (petId === primaryPetId) {
+          workOutput.stop();
+          animation.showMessage('');
+          return;
+        }
+        bubbleRouter.clear(petId);
+      },
+      anim: (petId, name, url) => {
+        /** 目标舞台控制器（主实例编排 / 次实例注册表） */
+        const stage = petId === primaryPetId ? stageRef.current : localStageRegistry.get(petId);
+        if (!stage) {
+          return false;
+        }
+        if (petId === primaryPetId && !url) {
+          animation.playSpecial(name);
+          return true;
+        }
+        stage.play(name, url ? { url } : undefined);
+        return true;
+      },
+      playback: (petId) => {
+        const stage = petId === primaryPetId ? stageRef.current : localStageRegistry.get(petId);
+        return stage?.getPlayback() ?? null;
+      },
+      position: (petId, x, y, mode) => {
+        /** 归一化坐标换算为窗口内像素 */
+        return driver.moveToApi({
+          petId,
+          x: Math.min(1, Math.max(0, x)) * window.innerWidth,
+          y: Math.min(1, Math.max(0, y)) * window.innerHeight,
+          mode,
+        });
+      },
+      throw: (petId, angle, power) => driver.throwApi({ petId, angle, power }),
+      sleep: (petId) => {
+        if (petId !== primaryPetId) {
+          /** 次实例本地阶段与切换入口 */
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          const localToggle = localSleepToggles.get(petId);
+          if (localPhase !== 'idle') {
+            return true;
+          }
+          localToggle?.();
+          return Boolean(localToggle);
+        }
+        const phase = phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          return true;
+        }
+        interaction.toggleSleep();
+        return true;
+      },
+      wake: (petId) => {
+        if (petId !== primaryPetId) {
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          if (localPhase !== 'idle') {
+            localSleepToggles.get(petId)?.();
+          }
+          return;
+        }
+        const phase = phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          interaction.toggleSleep();
+        }
+      },
+      readState: () => getPetStates(),
+      refreshBalance: (petId) => {
+        window.dispatchEvent(
+          new CustomEvent<PetRefreshDetail>(PET_BALANCE_REFRESH_EVENT, { detail: { petId } }),
+        );
+      },
+    });
+    return () => {
+      publishPetApiFacade(null);
+    };
+  }, [
+    primaryPetId,
+    animation,
+    stageRef,
+    phaseRef,
+    driver,
+    interaction,
+    bubbleRouter,
+    workOutput,
+    handlePetInteractSpeech,
+    getPetStates,
+  ]);
+
   /** 右键「查看余额」六档播报（本地用量优先 + 外部服务商额度可选；睡觉/锁占用跳过） */
   usePetBalance({
     petId: primaryPetId,
@@ -1129,7 +1244,7 @@ export const WhalePet: React.FC = () => {
       }
       // info weather/balance/todos/sleep/home/manage 动作经 pet-menu:action 总线分发（usePetEventHandlers 路由），此处无需分支
     },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings, primaryPetId],
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings],
   );
 
   /** 右键菜单项列表（切换项按当前形态显示目标名） */
