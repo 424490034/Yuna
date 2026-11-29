@@ -22,6 +22,8 @@ import {
 import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
+import { runPluginPreflightForManifest } from './pluginPreflightRuntime';
+import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { isPathInsidePluginRoot } from './pluginProjectScopeCore';
 import { aiLogger } from '../../../logger';
 /** 插件安装域 */
@@ -185,6 +187,41 @@ function deactivateCordisIfActive(installDir: string): Promise<void> {
 }
 
 /**
+ * 校验插件前置检查是否放行
+ *
+ * @param installDir 安装目录
+ * @returns 阻断时的失败原因；通过时 null
+ */
+function assertPreflightPassed(installDir: string): string | null {
+  let manifestPath = path.join(installDir, 'async.plugin.json');
+  try {
+    const snapshot = readPluginDirSnapshotSync(installDir);
+    if (snapshot.manifestPath) {
+      manifestPath = snapshot.manifestPath;
+    }
+  } catch {
+    // info 快照不可读时按约定清单路径回落
+  }
+  let report;
+  try {
+    report = runPluginPreflightForManifest(manifestPath);
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-plugin] 前置检查执行失败 ${installDir}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return null;
+  }
+  if (!report.blocked) {
+    return null;
+  }
+  const reason = `preflight-blocked: ${report.blockingReasons.join('；')}`;
+  aiLogger.warn(`[ide-plugin] 插件前置检查未通过 ${installDir}: ${reason}`);
+  return reason;
+}
+
+/**
  * 激活单个插件（幂等）。
  * @param target 安装目录与域
  * @returns 激活结果
@@ -200,6 +237,12 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
   }
   try {
     assertPluginManifestValid(key);
+    // info 前置检查：插件声明了环境依赖时，阻断级失败直接拒绝启用并给出可读原因
+    const preflightBlocked = assertPreflightPassed(key);
+    if (preflightBlocked) {
+      failures.set(key, preflightBlocked);
+      return { ok: false, error: preflightBlocked };
+    }
     const contribution = readContributionForPluginDir(key, target.scope);
     if (!contribution) {
       const error = 'plugin-manifest-not-found-or-disabled';

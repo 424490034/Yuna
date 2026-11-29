@@ -46,6 +46,8 @@ import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliM
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
 import { listServiceCatalog } from '../../../aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
+import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
+import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
@@ -578,6 +580,24 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     // info 插件服务面目录与缺口诊断（说明插件为何未激活）
     case 'plugins:getServiceCatalog': {
       return { ok: true, entries: listServiceCatalog() };
+    }
+
+    // info 插件前置检查（命令/可执行/服务三类环境依赖）
+    case 'plugins:preflight': {
+      const rawDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!rawDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolvedDir = await resolveUninstallDir(
+        rawDir,
+        typeof body.yunaWinId === 'string' ? body.yunaWinId : '',
+      );
+      if (!resolvedDir.ok) {
+        return { ok: false, error: resolvedDir.error };
+      }
+      const manifestPath =
+        resolvePluginManifestPathSync(resolvedDir.dir) ?? path.join(resolvedDir.dir, 'async.plugin.json');
+      return { ok: true, report: runPluginPreflightForManifest(manifestPath) };
     }
 
     default:
