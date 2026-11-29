@@ -199,11 +199,14 @@ function mountAreaWithRef() {
 	return render(<Harness />);
 }
 
-it('空态渲染标题/提示/新建按钮，点击新建调用 openSide 并展开', () => {
+it('空态渲染引导卡（标题/说明/CTA/提示行），点击新建调用 openSide 并展开', () => {
 	const view = mountArea();
 	expect(screen.getByTestId('side-host')).toHaveAttribute('data-open', 'false');
-	expect(screen.getByText('sideConversation.empty')).toBeInTheDocument();
-	expect(screen.getByText('sideConversation.emptyHint')).toBeInTheDocument();
+	// info 空态引导卡文案键：guideTitle/guideDesc/guideCta/guideHint（DESIGN.md 空态节）
+	expect(screen.getByText('sideConversation.guideTitle')).toBeInTheDocument();
+	expect(screen.getByText('sideConversation.guideDesc')).toBeInTheDocument();
+	expect(screen.getByText('sideConversation.guideCta')).toBeInTheDocument();
+	expect(screen.getByText('sideConversation.guideHint')).toBeInTheDocument();
 	fireEvent.click(screen.getByTestId('side-empty-create'));
 	expect(sideState.openSide).toHaveBeenCalledWith({});
 	expect(view.getByTestId('side-host')).toHaveAttribute('data-open', 'true');

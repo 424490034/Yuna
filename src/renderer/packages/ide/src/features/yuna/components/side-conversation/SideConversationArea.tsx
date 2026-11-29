@@ -12,6 +12,7 @@ import { deleteSideConversation } from '../../apis/sideConversationApi';
 import { shouldSkipDeleteConfirm } from '../../utils/sideConversationStorage';
 import { useSideConversations } from '../../hooks/useSideConversations';
 import type { SideConversationChatDeps } from '../../hooks/sideConversationChat/useSideConversationChat';
+import type { ComposerLineRange } from '../../utils/composerSegments';
 import type { SideConversationTab } from '../../types/threadTypes';
 import { SideConversationCloseConfirm } from './SideConversationCloseConfirm';
 import {
@@ -38,6 +39,8 @@ export interface SideConversationAreaProps {
 	deps: SideConversationChatDeps;
 	/** 摘要回传：填入主对话输入框 */
 	onSummaryInsert: (summary: string) => void;
+	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
+	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
 }
 
 /** 宿主对 Area 的命令式控制（外部入口回调经 ref 调用） */
@@ -55,7 +58,7 @@ export interface SideConversationAreaHandle {
  */
 export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideConversationAreaProps>(
 	function SideConversationArea(props, ref) {
-		const { shell, currentThreadId, variant, deps, onSummaryInsert } = props;
+		const { shell, currentThreadId, variant, deps, onSummaryInsert, onFileClick } = props;
 		const { t } = useI18n();
 
 		/** 面板展开态（与 tab 数量解耦：无 tab 时展示空态） */
@@ -170,11 +173,30 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 					/>
 					{tabs.length === 0 ? (
 						<div className="ref-side-conversation-empty">
+							{/* 引导卡图标槽：与 yuna 空态图标同源的支线标识 */}
+							<div className="ref-side-conversation-empty-icon" aria-hidden>
+								<svg viewBox="0 0 24 24" width="28" height="28">
+									<path
+										d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.6 3.6A.8.8 0 0 1 6.2 20v-3H6.5A2.5 2.5 0 0 1 4 14.5v-8Z"
+										fill="none"
+										stroke="currentColor"
+										strokeWidth="1.4"
+										strokeLinejoin="round"
+									/>
+									<path
+										d="M9.5 9h5M9.5 12h3"
+										fill="none"
+										stroke="currentColor"
+										strokeWidth="1.3"
+										strokeLinecap="round"
+									/>
+								</svg>
+							</div>
 							<div className="ref-side-conversation-empty-title">
-								{t('sideConversation.empty')}
+								{t('sideConversation.guideTitle')}
 							</div>
 							<div className="ref-side-conversation-empty-hint">
-								{t('sideConversation.emptyHint')}
+								{t('sideConversation.guideDesc')}
 							</div>
 							<button
 								type="button"
@@ -182,8 +204,11 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 								data-testid="side-empty-create"
 								onClick={handleCreate}
 							>
-								{t('sideConversation.newTab')}
+								{t('sideConversation.guideCta')}
 							</button>
+							<div className="ref-side-conversation-empty-tip">
+								{t('sideConversation.guideHint')}
+							</div>
 						</div>
 					) : (
 						tabs.map((tab) => (
@@ -197,6 +222,7 @@ export const SideConversationArea = forwardRef<SideConversationAreaHandle, SideC
 								onSummaryInsert={onSummaryInsert}
 								onCloseRequest={() => handleTabCloseRequest(tab.threadId)}
 								onCreateSide={handleCreate}
+								onFileClick={onFileClick}
 							/>
 						))
 					)}

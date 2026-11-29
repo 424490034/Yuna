@@ -39408,11 +39408,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	color: var(--void-fg-0);
 }
 
-/* 主会话引文块：首条消息前展示继承的选区/进展上下文 */
+/* 主会话引文块（来源锚点卡）：首条消息前展示继承的选区/进展上下文，左竖线 + 纯文本规格 */
 .ref-side-conversation-context {
 	margin: 8px 12px 0;
 	padding: 6px 10px;
-	border-left: 2px solid var(--void-accent-soft);
+	border-left: 2px solid var(--void-fg-3);
 	border-radius: var(--void-radius-sm);
 	background: var(--void-bg-2);
 	font-size: 12px;
@@ -39434,7 +39434,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	padding: 12px;
 }
 
-/* 空态：引导语垂直居中 */
+/* 空态引导卡：居中卡片（同源 ref-settings-agent-card 规格：1px border-soft + bg-1） */
 .ref-side-conversation-empty {
 	margin: auto;
 	display: flex;
@@ -39442,7 +39442,24 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 	align-items: center;
 	gap: 6px;
 	text-align: center;
-	padding: 24px;
+	max-width: 300px;
+	padding: 20px 24px 24px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-radius-lg);
+	background: var(--void-bg-1);
+}
+
+/* 引导卡图标槽：支线对话标识，弱化前景色 */
+.ref-side-conversation-empty-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	margin-bottom: 6px;
+	border-radius: var(--void-radius-md);
+	background: var(--void-bg-3);
+	color: var(--void-fg-2);
 }
 
 .ref-side-conversation-empty-title {
@@ -39454,22 +39471,37 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-side-conversation-empty-hint {
 	font-size: 12px;
 	color: var(--void-fg-3);
+	line-height: 1.55;
 }
 
-/* 空态新建按钮：沿用既有卡片按钮规格 */
+/* 引导卡主 CTA：实心主按钮（--void-fg-0 底反色，主会话主按钮同规格） */
 .ref-side-conversation-empty-btn {
-	padding: 5px 12px;
-	border: 1px solid var(--void-border-soft);
+	margin-top: 10px;
+	padding: 6px 16px;
+	border: 1px solid transparent;
 	border-radius: var(--void-radius-sm);
-	background: var(--void-bg-2);
-	color: var(--void-fg-1);
+	background: var(--void-fg-0);
+	color: var(--void-bg-1);
 	font-size: 12px;
+	font-weight: 600;
 	cursor: pointer;
 }
 
 .ref-side-conversation-empty-btn:hover {
-	background: var(--void-accent-soft);
-	color: var(--void-fg-0);
+	background: var(--void-fg-1);
+}
+
+.ref-side-conversation-empty-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+/* 引导卡次级提示行：快捷键与入口说明（纯文本，弱化色） */
+.ref-side-conversation-empty-tip {
+	margin-top: 10px;
+	font-size: 12px;
+	color: var(--void-fg-3);
+	line-height: 1.5;
 }
 
 /* Tab 常驻槽位：flex 填满列剩余高度，非激活槽位整块隐藏保活 */
@@ -39497,25 +39529,20 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 /* 用户气泡：靠右的浅底圆角块 */
-.ref-side-conversation-user-bubble {
-	align-self: flex-end;
-	max-width: 85%;
-	margin: 0;
-	padding: 6px 10px;
-	border-radius: var(--void-radius-md);
-	background: var(--void-accent-soft);
-	color: var(--void-fg-0);
-	font-size: 13px;
-	line-height: 1.5;
-	white-space: pre-wrap;
-	word-break: break-word;
-}
+/* info 侧边 user 气泡与 assistant 正文外壳已切换 conversation-shared 同源组件（ref-msg-user / ref-msg-assistant-body），自造类退役 */
 
-/* 助手消息体：贴左侧，内部排版由 ChatMarkdown 处理 */
-.ref-side-conversation-assistant-body {
-	align-self: flex-start;
+/* 消息行容器：user 行靠右、assistant 行贴左（行级布局） */
+.ref-side-conversation-msg {
 	max-width: 100%;
 	min-width: 0;
+}
+
+.ref-side-conversation-msg--user {
+	align-self: flex-end;
+}
+
+.ref-side-conversation-msg--assistant {
+	align-self: flex-start;
 }
 
 .ref-side-conversation-panel-composer {

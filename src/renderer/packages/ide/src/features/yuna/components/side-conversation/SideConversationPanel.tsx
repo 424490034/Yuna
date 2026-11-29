@@ -5,7 +5,11 @@ import { ComposerOverlaysMount, type ComposerOverlaysApi } from '../panel/Compos
 import { ModelPickerPopover } from '../panel/ModelPickerPopover';
 import { ComposerActionsProvider, type ComposerActionsValue } from '../shell/ComposerActionsContext';
 import { composerSegmentsStore, type ComposerScope } from '../../utils/composerStore';
-import { segmentsToWireText, segmentsTrimmedEmpty } from '../../utils/composerSegments';
+import {
+	segmentsToWireText,
+	segmentsTrimmedEmpty,
+	type ComposerLineRange,
+} from '../../utils/composerSegments';
 import { generateSideSummary } from '../../apis/sideConversationApi';
 import type { UserModelEntry } from '../../utils/modelCatalog';
 import type { SideConversationTab } from '../../types/threadTypes';
@@ -33,6 +37,8 @@ export interface SideConversationPanelProps {
 	onSummaryInsert: (summary: string) => void;
 	/** 输入区「新建会话」：新建一条侧边对话 */
 	onNewThread: () => void;
+	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
+	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
 }
 
 /** 摘要状态机：idle → loading → done / failed / empty */
@@ -49,6 +55,7 @@ export function SideConversationPanel({
 	onClose,
 	onSummaryInsert,
 	onNewThread,
+	onFileClick,
 }: SideConversationPanelProps) {
 	const { t } = useI18n();
 	/** 本面板输入区 9 个锚点引用（ChatComposer 必需） */
@@ -174,6 +181,7 @@ export function SideConversationPanel({
 				liveStream={chat.liveStream}
 				isStreaming={chat.isStreaming}
 				t={t}
+				onFileClick={onFileClick}
 			/>
 			<ComposerActionsProvider value={composerActions}>
 				<div className="ref-side-conversation-panel-composer">

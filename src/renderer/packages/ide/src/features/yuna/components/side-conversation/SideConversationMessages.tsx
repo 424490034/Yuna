@@ -1,9 +1,15 @@
-// 侧边对话消息列表：历史消息（用户气泡 / 助手 ChatMarkdown）+ 流式尾部块，复用主面板气泡与工具卡样式
+// 侧边对话消息列表：历史消息 + 流式尾部块；user 气泡与 assistant 正文外壳复用 conversation-shared 同源组件
 import { memo, useEffect, useRef } from 'react';
 import { ChatMarkdown } from '../panel/ChatMarkdown';
+import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
+import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
+import type { ComposerLineRange } from '../../utils/composerSegments';
 import type { ChatMessage } from '../../types/threadTypes';
 import type { SideLiveState } from '../../hooks/sideConversationChat/sideLiveStreamStore';
 import type { TFunction } from '../../i18n';
+
+/** onFileClick 未注入时的占位回调（保持 UserMessageBubble 契约必填） */
+const noopFileClick = () => undefined;
 
 export interface SideConversationMessagesProps {
 	/** 本线程历史消息 */
@@ -14,6 +20,8 @@ export interface SideConversationMessagesProps {
 	isStreaming: boolean;
 	/** 翻译函数 */
 	t: TFunction;
+	/** 点击文件 chip 打开工作区文件（宿主穿透，选填） */
+	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
 }
 
 /** 空态 / 历史消息 / 流式尾块统一渲染；正文更新时滚动到底部 */
@@ -22,6 +30,7 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 	liveStream,
 	isStreaming,
 	t,
+	onFileClick,
 }: SideConversationMessagesProps) {
 	/** 滚动容器引用（正文更新后滚到底部） */
 	const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -58,17 +67,17 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 					className={`ref-side-conversation-msg ref-side-conversation-msg--${message.role}`}
 				>
 					{message.role === 'user' ? (
-						<div className="ref-side-conversation-user-bubble">{message.content}</div>
+						<UserMessageBubble content={message.content} onFileClick={onFileClick ?? noopFileClick} />
 					) : (
-						<div className="ref-side-conversation-assistant-body">
+						<AssistantMessageBody>
 							<ChatMarkdown content={message.content} thinking={message.thinking} agentUi />
-						</div>
+						</AssistantMessageBody>
 					)}
 				</div>
 			))}
 			{isStreaming ? (
 				<div className="ref-side-conversation-msg ref-side-conversation-msg--assistant">
-					<div className="ref-side-conversation-assistant-body">
+					<AssistantMessageBody>
 						{pendingEmpty ? (
 							<span className="ref-bubble-pending" aria-hidden>
 								<span className="ref-bubble-pending-dot" />
@@ -88,7 +97,7 @@ export const SideConversationMessages = memo(function SideConversationMessages({
 								typewriter
 							/>
 						)}
-					</div>
+					</AssistantMessageBody>
 				</div>
 			) : null}
 		</div>

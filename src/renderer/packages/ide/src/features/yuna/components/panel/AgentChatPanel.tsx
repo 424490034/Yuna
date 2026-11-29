@@ -75,7 +75,8 @@ import { PlanReviewPanel } from './PlanReviewPanel';
 import { TeamPlanReviewPanel } from './TeamPlanReviewPanel';
 import { TeamPlanRevisionCard } from './TeamPlanRevisionCard';
 import { TeamRoleAvatar } from '../common/TeamRoleAvatar';
-import { UserMessageRich } from './UserMessageRich';
+import { AssistantMessageBody } from '../conversation-shared/AssistantMessageBody';
+import { UserMessageBubble } from '../conversation-shared/UserMessageBubble';
 import { TurnTimeline, TURN_TIMELINE_MIN_TURNS, type TurnTimelineTurn } from './TurnTimeline';
 import {
 	assistantMessageUsesAgentToolProtocol,
@@ -2225,14 +2226,10 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							setTurnActionsMenuIndex(i);
 						}}
 					>
-						<button
-							type="button"
-							className={
-								// info 吸顶用户行保持真实绘制，其余历史气泡启用惰性布局
-								shouldUseLazyRowVisibility({ isStickyRow: stickyUserIndex === i })
-									? 'ref-msg-user ref-msg-user--lazy'
-									: 'ref-msg-user'
-							}
+						<UserMessageBubble
+							segments={userSegs}
+							// info 吸顶用户行保持真实绘制，其余历史气泡启用惰性布局
+							lazy={shouldUseLazyRowVisibility({ isStickyRow: stickyUserIndex === i })}
 							disabled={awaitingReply}
 							title={awaitingReply ? t('app.userMsgGenerating') : t('app.userMsgEditHint')}
 							onClick={() => {
@@ -2241,9 +2238,8 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								}
 								onStartInlineResend(userMessageIndex, m.content, m.parts, m.id);
 							}}
-						>
-							<UserMessageRich segments={userSegs} onFileClick={onOpenWorkspaceFile} />
-						</button>
+							onFileClick={onOpenWorkspaceFile}
+						/>
 						{m.id ? (
 							<TurnActionsBar
 								items={turnActions.actionsFor(i)}
@@ -2313,7 +2309,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 						setTurnActionsMenuIndex(i);
 					}}
 				>
-					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
+					<AssistantMessageBody lazy>
 						{agentWorkingEmptyAssistant ? (
 							// agent/plan 工具执行期间的等待指示：脉冲点 + 执行中文案（避免工具链运行时 outcome 气泡空白）
 							// info 文案按活动来源区分：有子 Agent 会话在跑才提示「子任务」，否则为主循环工具执行，避免误导用户去侧栏找子 Agent
@@ -2480,7 +2476,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 								onApplyOne={onApplyAgentPatchOne}
 							/>
 						) : null}
-					</div>
+					</AssistantMessageBody>
 					{turnActionsMenuIndex === i ? (
 						<TurnActionsContextMenu
 							items={turnActions.actionsFor(i)}
@@ -2530,7 +2526,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataPreflightFor: assistantIdx,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--preflight">
-					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
+					<AssistantMessageBody lazy>
 						<ChatMarkdown
 							content={m.content}
 							thinking={m.thinking}
@@ -2555,7 +2551,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							shouldInstantTogglePreflight={shouldInstantTogglePreflight}
 							onPreflightLayoutChange={notifyPreflightLayoutChange}
 						/>
-					</div>
+					</AssistantMessageBody>
 				</div>
 			),
 		};
@@ -2597,7 +2593,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 		className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 		content: (
 			<div className="ref-msg-slot ref-msg-slot--assistant ref-msg-slot--sub-agents">
-				<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">{grid}</div>
+				<AssistantMessageBody lazy>{grid}</AssistantMessageBody>
 			</div>
 		),
 	});
@@ -2618,7 +2614,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			className: 'ref-msg-row-measure ref-msg-row-measure--assistant',
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--tcb">
-					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
+					<AssistantMessageBody lazy>
 						<ChangeSummaryBar
 							turn={turn}
 							expanded={expandedTurnIds.has(turn.turnId)}
@@ -2635,7 +2631,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							onKeepFile={(rel) => void onKeepFileEdit(rel)}
 							onRevertFile={(rel) => void onRevertFileEdit(rel)}
 						/>
-					</div>
+					</AssistantMessageBody>
 				</div>
 			),
 		};
@@ -2812,7 +2808,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataContentBottom: true,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant">
-					<div className="ref-msg-assistant-body">
+					<AssistantMessageBody>
 						<ChatMarkdown
 							content={content}
 							agentUi
@@ -2828,7 +2824,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							skipPlanTodo
 							typewriter={isWorking}
 						/>
-					</div>
+					</AssistantMessageBody>
 				</div>
 			),
 		};
@@ -2851,7 +2847,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 			dataContentBottom: true,
 			content: (
 				<div className="ref-msg-slot ref-msg-slot--assistant">
-					<div className="ref-msg-assistant-body ref-msg-assistant-body--lazy">
+					<AssistantMessageBody lazy>
 						<ChatMarkdown
 							content={content}
 							agentUi
@@ -2863,7 +2859,7 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 							revertedChangeKeys={revertedChangeKeys}
 							skipPlanTodo
 						/>
-					</div>
+					</AssistantMessageBody>
 				</div>
 			),
 		};

@@ -6525,6 +6525,11 @@ export const messagesEn: Record<string, string> = {
   'sideConversation.empty': 'Side conversation',
   'sideConversation.emptyHint':
     'Start a side thread around the main conversation — the main context stays untouched; conclusions can be brought back when done.',
+  'sideConversation.guideTitle': 'Start a side conversation',
+  'sideConversation.guideDesc':
+    'Discuss around the main conversation without touching its context; bring conclusions back to the main composer in one click.',
+  'sideConversation.guideCta': 'New side conversation',
+  'sideConversation.guideHint': 'Shortcut Ctrl/Cmd+Shift+Alt+S · or pick “Ask in side conversation” from the message toolbar',
   'sideConversation.contextLabel': 'From main conversation',
   'sideConversation.askInSide': 'Ask in side conversation',
   'sideConversation.askInSideBusy': 'Side conversation is replying, try again later',

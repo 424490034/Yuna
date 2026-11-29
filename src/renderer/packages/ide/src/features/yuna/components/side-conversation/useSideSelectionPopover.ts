@@ -33,6 +33,8 @@ export function useSideSelectionPopover(
 	const [popover, setPopover] = useState<SideSelectionPopoverState | null>(null);
 	/** 防抖收敛标记（滚动/选中变化时不清刚设置的浮层） */
 	const suppressUntilRef = useRef(0);
+	/** 选区收敛定时器句柄（卸载/重触发时清理，避免卸载后 setState） */
+	const settleTimerRef = useRef<number | null>(null);
 
 	/**
 	 * 关闭浮层并清掉真实 DOM 选区（避免残留高亮与旧态复现）
@@ -56,8 +58,11 @@ export function useSideSelectionPopover(
 			if (!viewport) {
 				return;
 			}
-			// info 收敛延迟到下一帧，保证双击/拖拽选区的最终状态稳定
-			window.setTimeout(() => {
+			// info 收敛延迟到下一帧，保证双击/拖拽选区的最终状态稳定；重复 mouseup 先清旧定时器
+			if (settleTimerRef.current != null) {
+				window.clearTimeout(settleTimerRef.current);
+			}
+			settleTimerRef.current = window.setTimeout(() => {
 				if (Date.now() < suppressUntilRef.current) {
 					return;
 				}
@@ -101,6 +106,11 @@ export function useSideSelectionPopover(
 		window.addEventListener('mouseup', handleMouseUp);
 		return () => {
 			window.removeEventListener('mouseup', handleMouseUp);
+			// info 卸载时清理未触发的收敛定时器，避免卸载后 setState
+			if (settleTimerRef.current != null) {
+				window.clearTimeout(settleTimerRef.current);
+				settleTimerRef.current = null;
+			}
 		};
 	}, [viewportRef]);
 

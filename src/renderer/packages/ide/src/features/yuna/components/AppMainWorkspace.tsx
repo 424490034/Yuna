@@ -54,6 +54,7 @@ import {
 } from './shell/shellLayoutStorage';
 import { readStartupWindowPreference } from '../utils/preferencesSettings';
 import { dedupeToolPermissionRules } from '../utils/toolPermissionRules';
+import { extractAssistantTextForDisplay } from '../utils/agentStructuredMessage';
 import { readLocal, writeLocal } from '../utils/localStore';
 import { isEditorOpenEntryLayout } from '../utils/openEntryRouting';
 import { revealWithTimeout } from '../utils/revealWithTimeout';
@@ -7896,9 +7897,13 @@ function AppMainWorkspaceInner() {
   /** 消息工具栏入口：以该消息为锚点创建侧边对话并继承最近上下文 */
   const handleAskInSideConversation = useCallback(
     (message: ChatMessage, messageId: string | null) => {
+      // info 引用文本提取：结构化 wire JSON 用现成工具还原纯文本；tool-only 无正文时为空串（杜绝 JSON 文本墙）
+      const quoted = extractAssistantTextForDisplay(message.content)
+        .trim()
+        .slice(0, 600);
       void sideAreaRef.current?.openSide({
         ...(messageId ? { anchorMessageId: messageId } : {}),
-        initialContext: { selectedText: message.content.trim().slice(0, 600) },
+        ...(quoted ? { initialContext: { selectedText: quoted } } : {}),
       });
     },
     [],
@@ -7914,9 +7919,11 @@ function AppMainWorkspaceInner() {
         variant={layoutMode === 'editor' ? 'editor' : 'agent'}
         deps={sideConversationDeps}
         onSummaryInsert={handleSideSummaryInsert}
+        // info 侧边对话消息内文件 chip 点击打开工作区文件（与主对话同一宿主回调）
+        onFileClick={composerExplorerOpenRel}
       />
     ),
-    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert],
+    [shell, currentId, layoutMode, sideConversationDeps, handleSideSummaryInsert, composerExplorerOpenRel],
   );
 
   const agentChatPanelProps = useAgentChatPanelProps({

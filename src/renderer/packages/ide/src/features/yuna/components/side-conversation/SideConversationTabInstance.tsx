@@ -6,6 +6,7 @@ import {
 } from '../../hooks/sideConversationChat/useSideConversationChat';
 import type { SideConversationTab } from '../../types/threadTypes';
 import type { ComposerScope } from '../../utils/composerStore';
+import type { ComposerLineRange } from '../../utils/composerSegments';
 import type { SideConversationVariant } from './SideConversationHost';
 import { SideConversationPanel } from './SideConversationPanel';
 
@@ -26,6 +27,8 @@ export interface SideConversationTabInstanceProps {
 	onCloseRequest: () => void;
 	/** 输入区「新建会话」：新建一条侧边对话 */
 	onCreateSide: () => void;
+	/** 点击消息内文件 chip 打开工作区文件（宿主穿透，选填） */
+	onFileClick?: (relPath: string, lineRange?: ComposerLineRange) => void;
 }
 
 /** 单个侧边 Tab 的常驻会话实例 */
@@ -38,6 +41,7 @@ export function SideConversationTabInstance({
 	onSummaryInsert,
 	onCloseRequest,
 	onCreateSide,
+	onFileClick,
 }: SideConversationTabInstanceProps) {
 	/** 本 Tab 模型覆盖态（内存级，Tab 关闭即失效） */
 	const [modelOverride, setModelOverride] = useState<string | undefined>(undefined);
@@ -80,6 +84,7 @@ export function SideConversationTabInstance({
 				onClose={onCloseRequest}
 				onSummaryInsert={handleSummaryInsert}
 				onNewThread={onCreateSide}
+				onFileClick={onFileClick}
 			/>
 		</div>
 	);
