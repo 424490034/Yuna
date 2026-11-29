@@ -414,9 +414,13 @@ describe('DiscussionSessionCore', () => {
     // info 单帧 hot 不触发
     expect(hot(core, sessionId, 0)).toBe(false);
     expect(cold(core, sessionId, 50)).toBe(false);
-    // info 连续 3 帧（0/100/260）跨 260ms ≥ 250ms 且无 >180ms 冷隙 → 触发
+    // info 两段式：0/100/260 滑窗预判达标 → arm；确认门累计 400ms（360~660 帧距 100ms）→ 660 帧放行触发
     hot(core, sessionId, 100);
-    const fired = hot(core, sessionId, 260);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    const fired = hot(core, sessionId, 660);
     expect(fired).toBe(true);
 
     // info 打断后果：epoch+1、主线程 chat:abort 被派发、interrupted 广播、回 listening
@@ -441,11 +445,15 @@ describe('DiscussionSessionCore', () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
 
-    // info 第一回合触发打断（yieldUntil = 260 + 1500 = 1760）
+    // info 第一回合触发打断（两段式 0/100/260 预判 + 360~660 确认；yieldUntil = 660 + 1500 = 2160）
     const first = await enterAgentSpeaking(core, sessionId);
     hot(core, sessionId, 0);
     hot(core, sessionId, 100);
-    expect(hot(core, sessionId, 260)).toBe(true);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    expect(hot(core, sessionId, 660)).toBe(true);
     first.resolve();
     await first.pending;
 
@@ -453,10 +461,14 @@ describe('DiscussionSessionCore', () => {
     const second = await enterAgentSpeaking(core, sessionId);
     expect(hot(core, sessionId, 400)).toBe(false);
     expect(hot(core, sessionId, 1600)).toBe(false);
-    // info 冷却期后：2200/2380/2560 三帧跨 360ms → 再次触发
+    // info 冷却期后：两段式再次完整走预判（2200/2380/2560）+ 确认（2660~2960）→ 2960 帧触发
     hot(core, sessionId, 2200);
     hot(core, sessionId, 2380);
-    expect(hot(core, sessionId, 2560)).toBe(true);
+    hot(core, sessionId, 2560);
+    hot(core, sessionId, 2660);
+    hot(core, sessionId, 2760);
+    hot(core, sessionId, 2860);
+    expect(hot(core, sessionId, 2960)).toBe(true);
 
     second.resolve();
     await second.pending;
@@ -471,10 +483,14 @@ describe('DiscussionSessionCore', () => {
     const old = await enterAgentSpeaking(core, sessionId);
     const epochBefore = core.getSnapshot(sessionId).epoch;
 
-    // info VAD 打断（三帧触发）：回 listening，旧回合仍挂起
+    // info VAD 打断（两段式预判+确认）：回 listening，旧回合仍挂起
     hot(core, sessionId, 0);
     hot(core, sessionId, 100);
-    expect(hot(core, sessionId, 260)).toBe(true);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    expect(hot(core, sessionId, 660)).toBe(true);
     expect(core.getSnapshot(sessionId).phase).toBe('listening');
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
 
@@ -497,10 +513,14 @@ describe('DiscussionSessionCore', () => {
     const lastStateEvt = [...events].reverse().find((e): e is Extract<DiscussionEvent, { type: 'state' }> => e.type === 'state');
     expect(lastStateEvt?.phase).toBe('agent-speaking');
 
-    // info 新回合仍可被 VAD 打断（abortController 句柄存活）
+    // info 新回合仍可被 VAD 打断（abortController 句柄存活）：两段式预判（5000/5100/5260）+ 确认（5360~5660）
     hot(core, sessionId, 5000);
     hot(core, sessionId, 5100);
-    expect(hot(core, sessionId, 5260)).toBe(true);
+    hot(core, sessionId, 5260);
+    hot(core, sessionId, 5360);
+    hot(core, sessionId, 5460);
+    hot(core, sessionId, 5560);
+    expect(hot(core, sessionId, 5660)).toBe(true);
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 2);
     expect(core.getSnapshot(sessionId).phase).toBe('listening');
 
@@ -522,10 +542,14 @@ describe('DiscussionSessionCore', () => {
     expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
 
     core.setMuted(sessionId, false);
-    // info 解除静音后：300/400/560 三帧跨 260ms → 触发
+    // info 解除静音后：两段式预判（300/400/560）+ 确认（660~960）→ 960 帧触发
     hot(core, sessionId, 300);
     hot(core, sessionId, 400);
-    expect(hot(core, sessionId, 560)).toBe(true);
+    hot(core, sessionId, 560);
+    hot(core, sessionId, 660);
+    hot(core, sessionId, 760);
+    hot(core, sessionId, 860);
+    expect(hot(core, sessionId, 960)).toBe(true);
 
     resolve();
     await pending;
@@ -800,11 +824,15 @@ describe('DiscussionSessionCore', () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
 
-    // info 制造 VAD 滑窗与让位冷却表项
+    // info 制造 VAD 滑窗与让位冷却表项（两段式预判+确认）
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     hot(core, sessionId, 0);
     hot(core, sessionId, 100);
-    expect(hot(core, sessionId, 260)).toBe(true);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    expect(hot(core, sessionId, 660)).toBe(true);
     resolve();
     await pending;
 
@@ -813,12 +841,14 @@ describe('DiscussionSessionCore', () => {
     const brief = await core.endSession(sessionId);
     expect(brief.sessionId).toBe(sessionId);
 
-    // info M1：收敛后滑窗与冷却表项已清理
+    // info M1：收敛后滑窗、确认门与冷却表项已清理
     const internals = core as unknown as {
       vadWindows: Map<string, unknown>;
+      vadConfirmGates: Map<string, unknown>;
       yieldUntilMap: Map<string, unknown>;
     };
     expect(internals.vadWindows.has(sessionId)).toBe(false);
+    expect(internals.vadConfirmGates.has(sessionId)).toBe(false);
     expect(internals.yieldUntilMap.has(sessionId)).toBe(false);
 
     // info M4：快照的 rail/pending 为浅拷贝，改动不影响内部状态
@@ -956,10 +986,14 @@ describe('DiscussionSessionCore', () => {
     // info 前 2 句已合成播报，第 3 句仍在途
     expect(mockSynthesize).toHaveBeenCalledTimes(3);
 
-    // info VAD 触发打断（三帧 0/100/260 跨 260ms）
+    // info VAD 触发打断（两段式：预判 0/100/260 + 确认 360~660 → 660 帧放行）
     expect(core.handleVadFrame(sessionId, 0.2, 0)).toBe(false);
     core.handleVadFrame(sessionId, 0.2, 100);
-    expect(core.handleVadFrame(sessionId, 0.2, 260)).toBe(true);
+    core.handleVadFrame(sessionId, 0.2, 260);
+    core.handleVadFrame(sessionId, 0.2, 360);
+    core.handleVadFrame(sessionId, 0.2, 460);
+    core.handleVadFrame(sessionId, 0.2, 560);
+    expect(core.handleVadFrame(sessionId, 0.2, 660)).toBe(true);
 
     // info 打断残句入历史：assistant 消息 = 前 2 句拼接，spokenUntilSentence=2
     const history = core.getSnapshot(sessionId).messages;
@@ -991,10 +1025,14 @@ describe('DiscussionSessionCore', () => {
     emitThreadEvent({ type: 'delta', text: '第一句。' });
     await flushMicro(5);
 
-    // info 打断（三帧触发）
+    // info 打断（两段式：预判 0/100/260 + 确认 360~660 → 660 帧放行）
     core.handleVadFrame(sessionId, 0.2, 0);
     core.handleVadFrame(sessionId, 0.2, 100);
-    expect(core.handleVadFrame(sessionId, 0.2, 260)).toBe(true);
+    core.handleVadFrame(sessionId, 0.2, 260);
+    core.handleVadFrame(sessionId, 0.2, 360);
+    core.handleVadFrame(sessionId, 0.2, 460);
+    core.handleVadFrame(sessionId, 0.2, 560);
+    expect(core.handleVadFrame(sessionId, 0.2, 660)).toBe(true);
 
     // info 无 assistant 消息入历史（0 句播报维持现状）
     const history = core.getSnapshot(sessionId).messages;
@@ -1013,15 +1051,20 @@ describe('DiscussionSessionCore', () => {
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     const epochBefore = core.getSnapshot(sessionId).epoch;
 
-    // info 连续 hot 帧窗口达标（0/100/260），lastText=好的 产生于 0，触发帧 260 距其 260ms < 3s → 让位不打断
+    // info 两段式预判达标（0/100/260）后确认门累计 400ms → 660 帧进裁决
+    // info lastText=好的 产生于 0，裁决帧 660 距其 660ms < 3s → 让位不打断并进冷却
     hotB(core, sessionId, 0, '好的', 0);
     hotB(core, sessionId, 100, '好的', 0);
-    expect(hotB(core, sessionId, 260, '好的', 0)).toBe(false);
+    hotB(core, sessionId, 260, '好的', 0);
+    hotB(core, sessionId, 360, '好的', 0);
+    hotB(core, sessionId, 460, '好的', 0);
+    hotB(core, sessionId, 560, '好的', 0);
+    expect(hotB(core, sessionId, 660, '好的', 0)).toBe(false);
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore);
     expect(events.some((e) => e.type === 'interrupted')).toBe(false);
     expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
 
-    // info 让位后进入 1.5s 冷却（yieldUntil=1760）：冷却期内窗口达标也不打断
+    // info 让位后进入 1.5s 冷却（yieldUntil=2160）：冷却期内窗口达标也不打断
     // info lastText 产生于 -3000（超 3s 窗）排除 backchannel 干扰，纯验证冷却路径
     hotB(core, sessionId, 1200, '好的', -3000);
     hotB(core, sessionId, 1300, '好的', -3000);
@@ -1039,10 +1082,14 @@ describe('DiscussionSessionCore', () => {
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     const epochBefore = core.getSnapshot(sessionId).epoch;
 
-    // info lastText 产生于 -4000（距今 4260ms > 3s）→ 让位词失效，窗口达标正常打断
+    // info lastText 产生于 -4000（距今远超 3s）→ 让位词失效；两段式预判+确认后 660 帧正常打断
     hotB(core, sessionId, 0, '好的', -4000);
     hotB(core, sessionId, 100, '好的', -4000);
-    expect(hotB(core, sessionId, 260, '好的', -4000)).toBe(true);
+    hotB(core, sessionId, 260, '好的', -4000);
+    hotB(core, sessionId, 360, '好的', -4000);
+    hotB(core, sessionId, 460, '好的', -4000);
+    hotB(core, sessionId, 560, '好的', -4000);
+    expect(hotB(core, sessionId, 660, '好的', -4000)).toBe(true);
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
 
     resolve();
@@ -1056,10 +1103,14 @@ describe('DiscussionSessionCore', () => {
     const { resolve, pending } = await enterAgentSpeaking(core, sessionId);
     const epochBefore = core.getSnapshot(sessionId).epoch;
 
-    // info lastText 为完整语句（非让位词）且在 3s 窗口内 → 窗口达标正常打断
+    // info lastText 为完整语句（非让位词）且在 3s 窗口内 → 两段式后 660 帧裁决正常打断
     hotB(core, sessionId, 0, '我觉得这个方案需要再讨论一下', 0);
     hotB(core, sessionId, 100, '我觉得这个方案需要再讨论一下', 0);
-    expect(hotB(core, sessionId, 260, '我觉得这个方案需要再讨论一下', 0)).toBe(true);
+    hotB(core, sessionId, 260, '我觉得这个方案需要再讨论一下', 0);
+    hotB(core, sessionId, 360, '我觉得这个方案需要再讨论一下', 0);
+    hotB(core, sessionId, 460, '我觉得这个方案需要再讨论一下', 0);
+    hotB(core, sessionId, 560, '我觉得这个方案需要再讨论一下', 0);
+    expect(hotB(core, sessionId, 660, '我觉得这个方案需要再讨论一下', 0)).toBe(true);
     expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
 
     resolve();
@@ -1071,28 +1122,41 @@ describe('DiscussionSessionCore', () => {
     const { core } = makeCore();
     const { sessionId } = core.start();
 
-    // info 首回合正常打断进入冷却（yieldUntil=260+1500=1760）
+    // info 首回合正常打断进入冷却（两段式 0~660；yieldUntil=660+1500=2160）
     const a = await enterAgentSpeaking(core, sessionId);
     hot(core, sessionId, 0);
     hot(core, sessionId, 100);
-    expect(hot(core, sessionId, 260)).toBe(true);
+    hot(core, sessionId, 260);
+    hot(core, sessionId, 360);
+    hot(core, sessionId, 460);
+    hot(core, sessionId, 560);
+    expect(hot(core, sessionId, 660)).toBe(true);
     a.resolve();
     await a.pending;
 
-    // info 让位词差 10ms 满 3s（diff 2990 < 3000）→ 让位；帧间隔 100/160 均 ≤180 冷隙且跨度 260 ≥250 确认窗
-    // info 让位后进入冷却（yieldUntil=3220+1500=4720）
+    // info 让位词差 10ms 满 3s（diff 2990 < 3000）→ 让位；帧序列预判（2960/3060/3220）+ 确认（3320~3620）
+    // info 裁决帧 3620 距 lastTextTs 230 为 3390ms？否：lastText=嗯 产生于 230，diff=3620-230=3390 ≥3s 会打断！
+    // info 改用 lastTextTs=630（diff=3620-630=2990 < 3s）保证让位；让位后冷却（yieldUntil=3620+1500=5120）
     const b = await enterAgentSpeaking(core, sessionId);
-    hotB(core, sessionId, 2960, '嗯', 230);
-    hotB(core, sessionId, 3060, '嗯', 230);
-    expect(hotB(core, sessionId, 3220, '嗯', 230)).toBe(false);
+    hotB(core, sessionId, 2960, '嗯', 630);
+    hotB(core, sessionId, 3060, '嗯', 630);
+    hotB(core, sessionId, 3220, '嗯', 630);
+    hotB(core, sessionId, 3320, '嗯', 630);
+    hotB(core, sessionId, 3420, '嗯', 630);
+    hotB(core, sessionId, 3520, '嗯', 630);
+    expect(hotB(core, sessionId, 3620, '嗯', 630)).toBe(false);
     b.resolve();
     await b.pending;
 
-    // info 恰满 3s（diff 3020 不满足 <3s）→ 正常打断；lastTextTs 提前到 2100 保证 diff ≥3000
+    // info 恰满 3s（diff 3020 不满足 <3s）→ 正常打断；lastTextTs 提前到 620 保证 diff=5120-620=4500 ≥3000
     const c = await enterAgentSpeaking(core, sessionId);
-    hotB(core, sessionId, 4860, '嗯', 2100);
-    hotB(core, sessionId, 4960, '嗯', 2100);
-    expect(hotB(core, sessionId, 5120, '嗯', 2100)).toBe(true);
+    hotB(core, sessionId, 5320, '嗯', 620);
+    hotB(core, sessionId, 5420, '嗯', 620);
+    hotB(core, sessionId, 5580, '嗯', 620);
+    hotB(core, sessionId, 5680, '嗯', 620);
+    hotB(core, sessionId, 5780, '嗯', 620);
+    hotB(core, sessionId, 5880, '嗯', 620);
+    expect(hotB(core, sessionId, 5980, '嗯', 620)).toBe(true);
     c.resolve();
     await c.pending;
   });

@@ -11,7 +11,7 @@ import { loadDiscussionVoiceSettings } from './discussionVoiceLoader';
 import { defaultDiscussionTurnDeps } from './chatDeps';
 import { createThreadBridge, type DiscussionThreadBridgeDeps } from './discussionThreadBridge';
 import type { DiscussionSessionState } from './discussionSessionHost';
-import { VadSlideWindow } from './discussionSessionVad';
+import { VadSlideWindow, VadConfirmGate, VAD_OPEN_LEVEL } from './discussionSessionVad';
 import { judgeVadInterruption, confirmSessionPending, endSession, handleSessionAction, handleSessionAttachment, latestResumeTarget, pruneSessions, resumeSession, resumeTargetOf, runSegmentTurn, type SessionActionContext, type SessionActionResult } from './discussionSessionActions';
 
 /** 会话核心可注入依赖（全部可 mock；synthesize 默认按生效配置绑 synthesizeSentence） */
@@ -185,13 +185,18 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     await runSegmentTurn(this.actionCtx, state, { text });
   }
-  /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断（让位/打断裁决在动作层） */
+  /** 上行 VAD 能量帧（仅 agent-speaking 且未静音有效）；返回是否触发打断（两段式：滑窗预判 arm + 确认门放行后才裁决） */
   handleVadFrame(sessionId: string, level: number, ts: number, lastTextInfo?: VadLastTextInfo): boolean {
     const state = this.sessions.get(sessionId);
     if (!state || state.phase !== 'agent-speaking' || state.muted || ts < this.vadYieldUntil(sessionId)) {
       return false;
     }
-    if (!this.vadWindow(sessionId).feed(level, ts)) {
+    // info 第一段预判：滑窗达标只进入确认态（不直接打断，抗短促噪声）
+    if (this.vadWindow(sessionId).feed(level, ts)) {
+      this.confirmGate(sessionId).arm();
+    }
+    // info 第二段确认：确认态下逐帧喂门（冷帧也喂以维持冷隙判定），累计 hot 时长达标才进裁决
+    if (!this.confirmGate(sessionId).feed(level >= VAD_OPEN_LEVEL, ts)) {
       return false;
     }
     return judgeVadInterruption(this.actionCtx, state, sessionId, ts, lastTextInfo, {
@@ -255,10 +260,12 @@ export class DiscussionSessionCore {
   resumeSession(sessionId: string): SessionActionResult {
     return resumeSession(this.actionCtx, sessionId);
   }
-  /** 清理会话的 VAD 滑窗与让位冷却表项（收敛完成时调用，M1） */
+  /** 清理会话的 VAD 滑窗、确认门与让位冷却表项（收敛完成时调用，M1） */
   private clearVadEntries(sessionId: string): void {
     this.vadWindows.get(sessionId)?.reset();
     this.vadWindows.delete(sessionId);
+    this.vadConfirmGates.get(sessionId)?.reset();
+    this.vadConfirmGates.delete(sessionId);
     this.yieldUntilMap.delete(sessionId);
   }
   /** 读让位冷却截止时间（无记录为 0） */
@@ -271,8 +278,16 @@ export class DiscussionSessionCore {
     this.vadWindows.set(sessionId, win);
     return win;
   }
+  /** VAD 打断确认门（每会话一个，惰性创建） */
+  private confirmGate(sessionId: string): VadConfirmGate {
+    const gate = this.vadConfirmGates.get(sessionId) ?? new VadConfirmGate();
+    this.vadConfirmGates.set(sessionId, gate);
+    return gate;
+  }
   /** VAD 滑窗表（sessionId → 滑窗） */
   private readonly vadWindows = new Map<string, VadSlideWindow>();
+  /** VAD 打断确认门表（sessionId → 确认门） */
+  private readonly vadConfirmGates = new Map<string, VadConfirmGate>();
   /** 让位冷却截止表（sessionId → 截止时间戳） */
   private readonly yieldUntilMap = new Map<string, number>();
   /** 广播会话 state 事件（phase + elapsedSec；归属取 state.sessionId） */
