@@ -13,6 +13,7 @@ import type { Context } from '@deepseek-ai/cordis';
 
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
+import { createCordisJobsRegistry } from './cordisJobsService';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -134,7 +135,24 @@ export async function mountDshHostServices(
       config: resolveServiceConfig(modules.shellEnv, { dshHome: process.cwd() }),
     });
   }
+  // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
+  reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
   aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/**
+ * 在根 Context 上提供（或覆盖）一个服务
+ *
+ * @param ctx cordis 根 Context
+ * @param name 服务名
+ * @param value 服务实现
+ */
+function reflectProvide(ctx: Context, name: string, value: unknown): void {
+  const provide = (ctx as unknown as { provide?: (key: string, service: unknown) => unknown }).provide;
+  if (typeof provide !== 'function') {
+    throw new Error('cordis context does not expose provide()');
+  }
+  provide.call(ctx, name, value);
 }
 
 /**
