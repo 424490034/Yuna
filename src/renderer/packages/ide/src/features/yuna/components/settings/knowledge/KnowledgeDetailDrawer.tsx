@@ -1,6 +1,6 @@
 // info 知识库详情抽屉（基本信息 / 健康 / 统计 / 进度 / 知识项 / 召回测试）
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Button, Drawer, Progress, Space, Spin, Tag, Tooltip } from 'antd';
+import { Alert, Button, Progress, Space, Spin, Tag, Tooltip } from 'antd';
 import {
   CloseOutlined,
   FolderOpenOutlined,
@@ -8,8 +8,8 @@ import {
   ScanOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { useKnowledgeProgress } from '../../../apis/knowledgeProgress';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import type { KnowledgeItem } from '../../../apis/knowledgeTypes';
 import { KnowledgeItemList } from './KnowledgeItemList';
 import { KnowledgeRecallTest } from './KnowledgeRecallTest';
@@ -60,15 +60,13 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
   );
 
   return (
-    <Drawer
+    <SettingsOverlayDrawer
       title={`知识库详情：${detail?.name ?? ''}`}
       open={open}
       onClose={handleClose}
       size={720}
       closeIcon={<CloseOutlined />}
-      getContainer={getYunaRootPopupContainer}
-      destroyOnHidden
-      rootClassName="ref-builtin-drawer ref-kb-drawer"
+      rootClassName="ref-kb-drawer"
       extra={
         <Space size={4}>
           <Tooltip title="RAG 配置">
@@ -242,6 +240,6 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
           onClose={() => setPreviewItem(null)}
         />
       ) : null}
-    </Drawer>
+    </SettingsOverlayDrawer>
   );
 }
