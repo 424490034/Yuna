@@ -32,7 +32,11 @@ import {
   toggleMaximizeCurrentEdgeBrowserWin,
   type EdgeWindowBounds,
 } from '../utils/routerWin/edge/win';
-import { getYunaWindowIdByWebContentsId } from '../utils/routerWin/ide/yunaAppWindow';
+import {
+  getYunaHarnessWindowByWebContentsId,
+  getYunaWindowIdByWebContentsId,
+  openYunaHarnessWindow,
+} from '../utils/routerWin/ide/yunaAppWindow';
 import {
   closeCurrentTerminalIntegrationWin,
   getCurrentTerminalIntegrationWinBounds,
@@ -46,6 +50,7 @@ import {
 } from '../utils/routerWin/terminalIntegration/win';
 import {
   closeCurrentIdeWin,
+  buildInitialWindowThemeParam,
   getCurrentIdeWinBounds,
   isCurrentIdeWinMaximized,
   minimizeCurrentIdeWin,
@@ -429,6 +434,48 @@ export function registerIpcRendererEvent(mainWindow: BrowserWindow) {
   /** 打开新的 IDE 窗口 */
   ipcMainHandle(IpcMainKey.IdeWindowOpen, async (_, params?: IdeOpenWindowParams) => {
     openIdeWin(params);
+  });
+
+  /**
+   * 打开 Harness 工作台窗口（与 IDE 平级）
+   * 调用方窗口作为宿主归属，已开窗口时置前聚焦复用
+   */
+  ipcMainHandle(
+    IpcMainKey.HarnessWindowOpen,
+    async (event, params?: { jump?: { target: 'ide' | 'harness'; threadId?: string; taskId?: string } }) => {
+      const hostYunaWinId = getYunaWindowIdByWebContentsId(event.sender.id);
+      // info 注入首帧主题快照：Harness 与 IDE 共用户外观设置，避免冷启动先闪系统色
+      const extraParams = { initialWindowTheme: buildInitialWindowThemeParam() };
+      openYunaHarnessWindow({
+        hostYunaWinId: hostYunaWinId ?? undefined,
+        extraParams,
+        jump: params?.jump,
+      });
+    },
+  );
+
+  /** 最小化当前 Harness 窗口 */
+  ipcMainHandle(IpcMainKey.HarnessWindowMinimize, async (event) => {
+    getYunaHarnessWindowByWebContentsId(event.sender.id)?.minimize();
+  });
+
+  /** 切换当前 Harness 窗口最大化状态 */
+  ipcMainHandle(IpcMainKey.HarnessWindowToggleMaximize, async (event) => {
+    const win = getYunaHarnessWindowByWebContentsId(event.sender.id);
+    if (!win) {
+      return false;
+    }
+    if (win.isMaximized()) {
+      win.unmaximize();
+      return false;
+    }
+    win.maximize();
+    return true;
+  });
+
+  /** 关闭当前 Harness 窗口 */
+  ipcMainHandle(IpcMainKey.HarnessWindowClose, async (event) => {
+    getYunaHarnessWindowByWebContentsId(event.sender.id)?.close();
   });
 
   /** 最小化当前 IDE 窗口 */
