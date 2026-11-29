@@ -56,7 +56,7 @@ export function TtsOverrideCard({ meta, settings, onEdit, onReset }: TtsOverride
 			danger: true,
 			onOk: onReset,
 		});
-	}, [onReset, t]);
+	}, [onReset, t, meta.titleKey]);
 
 	return (
 		<OverrideCard>
