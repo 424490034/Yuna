@@ -117,6 +117,12 @@ export function SettingsExtensionConfigurationCard() {
 		setDraft({});
 	}, []);
 
+	/** 保存进行中屏蔽关闭（Esc / 遮罩 / 关闭按钮），避免提交中途被打断 */
+	const requestCloseEditor = useCallback(() => {
+		if (saving) return;
+		closeEditor();
+	}, [closeEditor, saving]);
+
 	/** 保存：逐键提交该扩展草稿 → 回读全量 → 投影到宿主用户配置 */
 	const saveDraft = useCallback(async () => {
 		const extensionId = openId;
@@ -253,14 +259,17 @@ export function SettingsExtensionConfigurationCard() {
 			<SettingsOverlayModal
 				open={openId !== null}
 				title={activeContribution ? (activeContribution.displayName ?? activeContribution.title) : null}
-				onClose={closeEditor}
+				onClose={requestCloseEditor}
 				width={720}
 				getContainer={containerEl ?? false}
+				closable={!saving}
+				maskClosable={!saving}
+				keyboard={!saving}
 				footer={
 					<S.ModalFooter>
 						<S.Muted>{activeContribution?.extensionId}</S.Muted>
 						<S.FooterActions>
-							<S.ActionButton onClick={closeEditor} disabled={saving}>
+							<S.ActionButton onClick={requestCloseEditor} disabled={saving}>
 								{t('extensions.cancel')}
 							</S.ActionButton>
 							<S.ActionButton $variant="primary" onClick={() => void saveDraft()} disabled={saving}>
