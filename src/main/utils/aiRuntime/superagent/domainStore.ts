@@ -94,6 +94,8 @@ export interface SuperAgentDomainStore {
   earlierWaiting(ticketId: string, conversation: string, seq: number): ReplyReceipt | undefined;
   /** 列出等待中的回执（按 seq 升序） */
   listWaitingReceipts(limit?: number): ReplyReceipt[];
+  /** 读当前最大队列序号（重启后据此续号，避免新旧回执序号冲突） */
+  maxReceiptSeq(): number;
   /** 列出连续失败的外发回执 */
   listFailingReceipts(limit?: number): ReplyReceipt[];
 
@@ -115,6 +117,7 @@ interface TicketRowShape {
   undelivered_json: string;
   delivery_json: string | null;
   attention_json: string | null;
+  follows_json: string | null;
   ended_json: string | null;
   created_at: string;
   updated_at: number;
@@ -187,6 +190,7 @@ function parseJson<T>(raw: string | null): T | undefined {
 function toTicket(row: TicketRowShape): Ticket {
   const delivery = parseJson<Ticket['delivery']>(row.delivery_json);
   const attention = parseJson<Ticket['attention']>(row.attention_json);
+  const follows = parseJson<Ticket['follows']>(row.follows_json);
   const ended = parseJson<Ticket['ended']>(row.ended_json);
   return {
     id: row.id,
@@ -201,6 +205,7 @@ function toTicket(row: TicketRowShape): Ticket {
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(delivery ? { delivery } : {}),
     ...(attention ? { attention } : {}),
+    ...(follows?.length ? { follows } : {}),
     ...(ended ? { ended } : {}),
   };
 }
@@ -281,8 +286,8 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     upsertTicket: db.prepare(
       `INSERT INTO ticket
        (id, title, decision_id, origin_json, mandate_json, execution_json, inputs_json, assignments_json,
-        undelivered_json, delivery_json, attention_json, ended_json, created_at, updated_at, node_id)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
+        undelivered_json, delivery_json, attention_json, follows_json, ended_json, created_at, updated_at, node_id)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          origin_json = excluded.origin_json,
@@ -292,6 +297,7 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
          undelivered_json = excluded.undelivered_json,
          delivery_json = excluded.delivery_json,
          attention_json = excluded.attention_json,
+         follows_json = excluded.follows_json,
          ended_json = excluded.ended_json,
          updated_at = excluded.updated_at`,
     ),
@@ -363,6 +369,7 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     waitingReceipts: db.prepare(
       "SELECT * FROM reply_receipt WHERE status = 'waiting' AND discarded IS NULL ORDER BY seq ASC LIMIT ?",
     ),
+    maxReceiptSeq: db.prepare('SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM reply_receipt'),
     failingReceipts: db.prepare(
       "SELECT * FROM reply_receipt WHERE status = 'failed' AND discarded IS NULL ORDER BY at DESC LIMIT ?",
     ),
@@ -386,6 +393,7 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
         JSON.stringify(ticket.undelivered),
         ticket.delivery ? JSON.stringify(ticket.delivery) : null,
         ticket.attention ? JSON.stringify(ticket.attention) : null,
+        ticket.follows?.length ? JSON.stringify(ticket.follows) : null,
         ticket.ended ? JSON.stringify(ticket.ended) : null,
         ticket.createdAt,
         Date.parse(ticket.updatedAt) || Date.now(),
@@ -550,6 +558,12 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     listWaitingReceipts(limit?: number): ReplyReceipt[] {
       const rows = stmts.waitingReceipts.all(limit ?? 50) as unknown as ReceiptRowShape[];
       return rows.map(toReceipt);
+    },
+
+    maxReceiptSeq(): number {
+      const row = stmts.maxReceiptSeq.get() as { maxSeq?: number } | undefined;
+      const value = Number(row?.maxSeq ?? 0);
+      return Number.isFinite(value) && value > 0 ? value : 0;
     },
 
     listFailingReceipts(limit?: number): ReplyReceipt[] {

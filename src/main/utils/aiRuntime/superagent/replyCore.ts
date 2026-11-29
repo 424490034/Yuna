@@ -73,8 +73,9 @@ function resultReady(ticket: Ticket): boolean {
  * @returns 回复端口
  */
 export function createReplyPort(store: SuperAgentDomainStore): ReplyPort {
-  /** 单调递增队列序号 */
-  let counter = 0;
+  // info 序号从库内最大值续起：进程重启后新回执不会与仍在等待的旧回执撞号，
+  // info 否则同工单同会话的「更早一条」判定会失效，导致后发的消息插队先发
+  let counter = store.maxReceiptSeq();
 
   /** 取下一个队列序号 */
   const nextSeq = (): number => {

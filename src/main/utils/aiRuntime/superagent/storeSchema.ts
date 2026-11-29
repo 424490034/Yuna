@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS ticket (
   undelivered_json TEXT NOT NULL,
   delivery_json TEXT,
   attention_json TEXT,
+  follows_json TEXT,
   ended_json TEXT,
   created_at TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -148,6 +149,7 @@ const COLUMN_ADDITIONS: ReadonlyArray<{ table: string; column: string; definitio
   { table: 'reply_receipt', column: 'text', definition: "TEXT NOT NULL DEFAULT ''" },
   { table: 'reply_receipt', column: 'seq', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'reply_receipt', column: 'discarded', definition: 'TEXT' },
+  { table: 'ticket', column: 'follows_json', definition: 'TEXT' },
 ];
 
 /**

@@ -82,6 +82,16 @@ export interface Attention {
   triggerId?: string;
 }
 
+/** 工单跟随的 Thread（自有 = 工单开出的 PR；非自有 = 上下文 Thread） */
+export interface Follow {
+  /** Thread 键 */
+  thread: string;
+  /** 是否工单自己开出 */
+  own: boolean;
+  /** 关闭记录（未关闭时无） */
+  closed?: { at: string; outcome: 'merged' | 'closed' };
+}
+
 /** 工单状态（业务态，与会话技术态并存） */
 export interface Ticket {
   /** 工单 id */
@@ -109,6 +119,8 @@ export interface Ticket {
   attention?: Attention;
   /** 派工历史（按时间升序） */
   assignments: Assignment[];
+  /** 跟随的 Thread（有值时 ready 不直接结束，等其全部关闭） */
+  follows?: Follow[];
   /** 输入 */
   inputs: TicketInput[];
   /** 未投递的输入 id */

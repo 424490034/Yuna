@@ -17,7 +17,7 @@ import {
 import { createEvaluation, queueForEval, recordDecision } from './evalEngine';
 import type { Decision, Evaluation } from './evalCore';
 import { canRetry, liveTicket, type Assignment, type Ticket } from './ticketCore';
-import { admissionOf, allowedSender, type GateBasis, type GateSettings } from './gateCore';
+import { type GateBasis, type GateSettings } from './gateCore';
 import { assessmentOutcome, type Assessment, type AssessmentSettings } from './assessmentCore';
 import { dropSubscriptions } from './subscriptionCore';
 import { keyOf } from './idsCore';
@@ -97,6 +97,8 @@ export interface SuperAgentEngine {
   requeue(triggerId: string): boolean;
   /** 解绑某 Thread 的全部订阅 */
   unsubscribe(threadKey: string): string[];
+  /** 忽略一条不可用判定 */
+  dismissDecision(decisionId: string): void;
   /** 发言 */
   reply(request: ReplyRequest): ReplyQueued;
   /** 记录 worker 报告 */
@@ -262,7 +264,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         title: input.title,
         scope: input.scope,
         ...(input.acknowledgement ? { acknowledgement: input.acknowledgement } : {}),
-        rules: rulesMatched(deps.settings(), store.getTrigger(input.triggerId)),
+        rules: rulesMatched(),
         threadKey: evaluation.threadKey,
         policyVersion: readPolicyVersionOf(domain),
         now: at,
@@ -368,6 +370,22 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
       return dropSubscriptions(registry, threadKey);
     },
 
+    dismissDecision(decisionId: string): void {
+      const decision = domain
+        .listDecisionsByKinds(['unavailable'], 500)
+        .find((item) => item.id === decisionId);
+      if (!decision) {
+        throw new EngineRefusal('unknownProblem');
+      }
+      // info 只有「没判成」的判定可被人忽略；正常结论不在问题清单里
+      if (decision.kind !== 'unavailable') {
+        throw new EngineRefusal('notAdmissible', 'Only unavailable decisions can be dismissed');
+      }
+      if (!domain.dismissDecision(decisionId)) {
+        throw new EngineRefusal('unknownProblem');
+      }
+    },
+
     reply(request: ReplyRequest): ReplyQueued {
       return replies.send(request);
     },
@@ -383,22 +401,14 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
 }
 
 /**
- * 计算某 Trigger 当前策略下命中的规则 id。
- * info 由准入表推导：显式寻址 → 取该单元格配置；其余沿用当前 Source 分片的规则键
- * @param settings 策略配置
- * @param trigger Trigger 记录
- * @returns 规则 id 列表
+ * 显式接单时命中的规则 id。
+ * info 确定性接单不经过模型逐规则判定，因此不存在「命中某些规则」这一事实；
+ * info 把 gate 依据写进 mandate.basis（via / cell）解释「为什么接了这单」，rules 留空。
+ * info 若在此伪造规则 id，后续按 id 反查规则必然落空，且 mandate.basis 落库后不可修正
+ * @returns 规则 id 列表（恒为空）
  */
-function rulesMatched(settings: GateSettings & AssessmentSettings, trigger: TriggerRecord | undefined): string[] {
-  if (!trigger) {
-    return [];
-  }
-  const actor = { source: trigger.source, id: trigger.actor };
-  if (allowedSender(settings, actor)) {
-    return ['allowed-sender'];
-  }
-  const cell = admissionOf(settings, trigger.source, undefined, 'unlistedAddressed');
-  return cell === 'ignore' ? [] : ['admission-cell'];
+function rulesMatched(): string[] {
+  return [];
 }
 
 /** 再导出：评估创建与排队（供 effect 层复用） */

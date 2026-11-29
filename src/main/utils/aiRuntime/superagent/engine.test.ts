@@ -294,6 +294,56 @@ describe('回复端口', () => {
   });
 });
 
+describe('回复序号跨重启续号', () => {
+  let stateDir: string;
+  let store: SuperAgentStore;
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(join(tmpdir(), 'sa-seq-'));
+    store = openSuperAgentStore(stateDir);
+  });
+
+  afterEach(() => {
+    store.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it('重启后新回执的序号接在旧回执之后，不会与等待中的旧回执撞号', () => {
+    const first = createEngine({
+      store,
+      domain: store.domain,
+      registry: openSubscriptionRegistry(store),
+      settings: settingsOf,
+      now: () => NOW,
+    });
+    const a1 = first.replies.send({
+      purpose: 'acknowledgement',
+      text: 'A1',
+      ticketId: 'T-1',
+      triggerId: 'trg-1',
+      conversation: 'chat-1',
+    });
+    // info 模拟进程重启：重新构造端口，内存计数归零
+    const second = createEngine({
+      store,
+      domain: store.domain,
+      registry: openSubscriptionRegistry(store),
+      settings: settingsOf,
+      now: () => NOW,
+    });
+    const a2 = second.replies.send({
+      purpose: 'answer',
+      text: 'A2',
+      ticketId: 'T-1',
+      triggerId: 'trg-2',
+      conversation: 'chat-1',
+    });
+    expect(a2.id).not.toBe(a1.id);
+    // info 重启后入队的第二条仍应排在前一条之后，被判为「有更早的等待项」
+    expect(blockedByEarlier(store.domain, store.domain.getReceipt(a2.id)!)).toBe(true);
+  });
+});
+
 describe('Eval 排队与评估态', () => {
   let stateDir: string;
   let store: SuperAgentStore;

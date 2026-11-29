@@ -65,6 +65,10 @@ export interface AssignmentsPart {
   deliveryFailed(ticketId: string, assignmentId: string, error: string): void;
   /** 记录 worker 报告 */
   report(ticketId: string, report: WorkerReport): Ticket;
+  /** 记录工单跟随的 Thread */
+  follow(ticketId: string, thread: string, own: boolean): void;
+  /** 记录 Thread 关闭并按需结束工单 */
+  threadClosed(thread: string, outcome: 'merged' | 'closed'): void;
 }
 
 /**
@@ -193,14 +197,91 @@ export function createAssignmentsPart(deps: AssignmentsDeps): AssignmentsPart {
       ticket.updatedAt = at;
       store.upsertTicket(ticket);
 
-      // info ready 且无跟随 Thread 时结束工单；dropped 直接结束
+      // info ready：无跟随 Thread 直接完成；有跟随 Thread 时保持开启，等它们全部关闭后由关闭事件定 merged/closed
+      // info dropped 在任何情形下都直接结束
       if (report.state === 'ready') {
-        endTicket(store, ticket, { by: 'executor', outcome: 'completed', now: at });
+        if (!ticket.follows?.length) {
+          endTicket(store, ticket, { by: 'executor', outcome: 'completed', now: at });
+        }
       } else if (report.state === 'dropped') {
         endTicket(store, ticket, { by: 'executor', outcome: 'dropped', now: at });
       }
       const latest = store.getTicket(ticketId) ?? ticket;
       return latest;
     },
+
+    /**
+     * 记录工单跟随的 Thread（幂等；own 一旦为真保持为真）。
+     * @param ticketId 工单 id
+     * @param thread 线程键
+     * @param own 是否工单自己开出
+     */
+    follow(ticketId: string, thread: string, own: boolean): void {
+      const ticket = store.getTicket(ticketId);
+      if (!ticket || !liveTicket(ticket)) {
+        return;
+      }
+      const follows = [...(ticket.follows ?? [])];
+      const index = follows.findIndex((item) => item.thread === thread);
+      if (index >= 0) {
+        const existing = follows[index];
+        // info 重新跟随会重新打开此前关闭的 Thread；own 一旦确立不再回退
+        follows[index] = { thread, own: existing.own || own };
+      } else {
+        follows.push({ thread, own });
+      }
+      store.upsertTicket({ ...ticket, follows, updatedAt: now() });
+    },
+
+    /**
+     * 记录某 Thread 已关闭，并在工单跟随的 Thread 全部关闭时结束工单。
+     * info 结局取最近一次关闭的去向：merged / closed
+     * @param thread 线程键
+     * @param outcome 关闭去向
+     */
+    threadClosed(thread: string, outcome: 'merged' | 'closed'): void {
+      const at = now();
+      for (const ticket of store.listOpenTickets()) {
+        const follows = ticket.follows ?? [];
+        const index = follows.findIndex((item) => item.thread === thread && !item.closed);
+        if (index < 0) {
+          continue;
+        }
+        const next = [...follows];
+        next[index] = { ...next[index], closed: { at, outcome } };
+        store.upsertTicket({ ...ticket, follows: next, updatedAt: at });
+        // info 自有 Thread 全部关闭即算完成；未开出任何自有 Thread 时要求全部跟随都关闭
+        const updated = store.getTicket(ticket.id);
+        if (!updated) {
+          continue;
+        }
+        const done = followsDone(updated);
+        if (done) {
+          endTicket(store, updated, { by: 'executor', outcome: done.outcome, now: done.at });
+        }
+      }
+    },
   };
+}
+
+/**
+ * 工单是否已与其跟随的 Thread 全部了结。
+ * info 有自有 Thread 时只看自有；一个都没开出时要求全部跟随都关闭
+ * @param ticket 工单
+ * @returns 最近一次关闭记录；未了结返回 undefined
+ */
+export function followsDone(ticket: Ticket): { at: string; outcome: 'merged' | 'closed' } | undefined {
+  const follows = ticket.follows ?? [];
+  if (!follows.length) {
+    return undefined;
+  }
+  const own = follows.filter((item) => item.own);
+  const counted = own.length ? own : follows;
+  if (counted.some((item) => !item.closed)) {
+    return undefined;
+  }
+  return counted
+    .map((item) => item.closed as { at: string; outcome: 'merged' | 'closed' })
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .at(-1);
 }

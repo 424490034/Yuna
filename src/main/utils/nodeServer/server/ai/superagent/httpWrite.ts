@@ -1,15 +1,13 @@
 // info Super-agent 管理面板写路由：工单动作 / Trigger 动作 / 设置保存 / 运维（11 条）
-// info 动作只改状态、不等异步（派发由后续阶段 effect 承接）
+// info 所有领域写入统一经 Engine，路由层只做参数解析与错误码翻译，不直接改状态
 
 import type { LogicFuncProps } from '../../../router';
 import { getSuperAgentRuntime } from '../../../../aiRuntime/superagent/runtime';
-import { retryTicket, stopTicket } from '../../../../aiRuntime/superagent/ticketEngine';
-import { dropSubscriptions } from '../../../../aiRuntime/superagent/subscriptionCore';
-import { queueForEval } from '../../../../aiRuntime/superagent/evalEngine';
+import { EngineRefusal } from '../../../../aiRuntime/superagent/engine';
 import { createNotFound, createSuperAgentError } from './httpErrors';
 import { readSettingsBlock } from './httpReadHelpers';
 import { savePromptsOf, saveSettingsBlockOf } from '../../../../aiRuntime/superagent/settingsStore';
-import type { SaUserErrorCode } from '../../../../../../shared/ide/superagent/codes';
+import { isSaUserErrorMissing, type SaUserErrorCode } from '../../../../../../shared/ide/superagent/codes';
 
 /** 取路径参数 */
 function param(props: LogicFuncProps<unknown, unknown>, name: string): string | undefined {
@@ -22,8 +20,18 @@ function body<T>(props: LogicFuncProps<unknown, unknown>): T | undefined {
   return (props.requestBody as { body?: T }).body;
 }
 
-/** 当前时刻 */
-const nowIso = (): string => new Date().toISOString();
+/**
+ * 把 Engine 拒绝翻译成契约错误码（missing 走 404，refused 走 400）。
+ * @param err 捕获的错误
+ * @returns 契约错误
+ */
+function translate(err: unknown): never {
+  if (err instanceof EngineRefusal) {
+    const code: SaUserErrorCode = err.code;
+    throw isSaUserErrorMissing(code) ? createNotFound(code) : createSuperAgentError(code, err.message);
+  }
+  throw err;
+}
 
 /**
  * POST /ai/superagent/tickets/:id/retry
@@ -35,13 +43,13 @@ export async function retryTicketAction(
 ): Promise<{ retried: true }> {
   const runtime = getSuperAgentRuntime();
   const id = param(props, 'id');
-  const ticket = id ? runtime.domain.getTicket(id) : undefined;
-  if (!id || !ticket) {
+  if (!id) {
     throw createNotFound('unknownTicket');
   }
-  const assignment = retryTicket(runtime.domain, ticket, nowIso());
-  if (!assignment) {
-    throw createSuperAgentError('notRetryable');
+  try {
+    runtime.engine.retry(id);
+  } catch (err) {
+    translate(err);
   }
   return { retried: true };
 }
@@ -56,15 +64,13 @@ export async function stopTicketAction(
 ): Promise<{ stopped: true }> {
   const runtime = getSuperAgentRuntime();
   const id = param(props, 'id');
-  const ticket = id ? runtime.domain.getTicket(id) : undefined;
-  if (!id || !ticket) {
+  if (!id) {
     throw createNotFound('unknownTicket');
   }
-  const result = stopTicket(runtime.domain, ticket, nowIso());
-  if (!result.stopped) {
-    const reason = result.reason?.code;
-    const code: SaUserErrorCode = reason === 'stopUnknown' ? 'ticketEnded' : 'ticketEnded';
-    throw createSuperAgentError(code);
+  try {
+    runtime.engine.stop(id);
+  } catch (err) {
+    translate(err);
   }
   return { stopped: true };
 }
@@ -96,12 +102,15 @@ export async function requeueTriggerAction(
 ): Promise<{ queued: boolean }> {
   const runtime = getSuperAgentRuntime();
   const id = param(props, 'id');
-  const trigger = id ? runtime.store.getTrigger(id) : undefined;
-  if (!id || !trigger) {
+  if (!id) {
     throw createNotFound('unknownTrigger');
   }
-  queueForEval(runtime.domain, trigger.threadKey, [trigger.id], nowIso());
-  return { queued: true };
+  // info 经 Engine 排队：已被工单拥有的跟进由 worker 决定归属，面板不能抢排队
+  try {
+    return { queued: runtime.engine.requeue(id) };
+  } catch (err) {
+    translate(err);
+  }
 }
 
 /**
@@ -117,7 +126,7 @@ export async function unsubscribeThreadAction(
   if (!key) {
     throw createNotFound('unknownTrigger', 'Thread key is required');
   }
-  const removed = dropSubscriptions(runtime.registry, key);
+  const removed = runtime.engine.unsubscribe(key);
   return { removed: removed.length > 0 };
 }
 
@@ -131,17 +140,13 @@ export async function dismissDecisionAction(
 ): Promise<{ dismissed: true }> {
   const runtime = getSuperAgentRuntime();
   const id = param(props, 'id');
-  const decision = id
-    ? runtime.domain.listDecisionsByKinds(['unavailable'], 500).find((item) => item.id === id)
-    : undefined;
-  if (!id || !decision) {
+  if (!id) {
     throw createNotFound('unknownProblem');
   }
-  if (decision.kind !== 'unavailable') {
-    throw createSuperAgentError('notAdmissible', 'Only unavailable decisions can be dismissed');
-  }
-  if (!runtime.domain.dismissDecision(id)) {
-    throw createNotFound('unknownProblem');
+  try {
+    runtime.engine.dismissDecision(id);
+  } catch (err) {
+    translate(err);
   }
   return { dismissed: true };
 }
