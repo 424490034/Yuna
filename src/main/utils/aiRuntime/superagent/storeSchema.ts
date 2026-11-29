@@ -128,9 +128,12 @@ CREATE TABLE IF NOT EXISTS reply_receipt (
   ticket_id TEXT,
   conversation TEXT NOT NULL,
   purpose TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  seq INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   error TEXT,
+  discarded TEXT,
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_receipt_waiting ON reply_receipt(status, at);
@@ -139,6 +142,30 @@ CREATE TABLE IF NOT EXISTS kv (
   value TEXT NOT NULL
 );
 `;
+
+/** 需要补列的旧表（列名 → 列定义），用于已存在的库向后兼容 */
+const COLUMN_ADDITIONS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
+  { table: 'reply_receipt', column: 'text', definition: "TEXT NOT NULL DEFAULT ''" },
+  { table: 'reply_receipt', column: 'seq', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'reply_receipt', column: 'discarded', definition: 'TEXT' },
+];
+
+/**
+ * 就地补列（已存在的库新增字段时使用）。
+ * @param db 已打开的数据库
+ */
+export function migrateColumns(db: {
+  prepare(sql: string): { all(): unknown[] };
+  exec(sql: string): void;
+}): void {
+  for (const item of COLUMN_ADDITIONS) {
+    const rows = db.prepare(`PRAGMA table_info(${item.table})`).all() as Array<{ name?: string }>;
+    if (rows.length === 0 || rows.some((row) => row.name === item.column)) {
+      continue;
+    }
+    db.exec(`ALTER TABLE ${item.table} ADD COLUMN ${item.column} ${item.definition}`);
+  }
+}
 
 /** 数据库行 → Trigger 记录 */
 export interface TriggerRowShape {

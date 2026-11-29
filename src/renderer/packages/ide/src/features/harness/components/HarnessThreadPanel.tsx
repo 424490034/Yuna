@@ -1,6 +1,6 @@
 ﻿/**
  * 首页对话区：Main Session 的对话流与输入区
- * 只渲染结构，输入暂不提交（阶段 3 接 Trigger 通道）
+ * 只渲染结构，输入暂不提交（对话通道接入后启用）
  */
 import React from 'react';
 
@@ -17,9 +17,9 @@ export const HarnessThreadPanel: React.FC = () => (
 		</div>
 		<div className="harness-thread-body">
 			<div className="harness-placeholder">
-				<span className="tag">阶段 1</span>
-				<span>对话流已就位，触发器与工单数据将在阶段 3 接入。</span>
-				<span>届时这里展示：质检结论、提问转发、注记投递三类消息。</span>
+				<span className="tag">对话流</span>
+				<span>工单、触发与评估数据已接入，可在概览与执行页查看实时状态。</span>
+				<span>对话流接入后这里展示：质检结论、提问转发、注记投递三类消息。</span>
 			</div>
 		</div>
 		<div className="harness-composer">

@@ -19,7 +19,7 @@ export interface HealthRecord {
 
 /** 回执记录（外发消息的投递状态） */
 export interface ReplyReceipt {
-  /** 回执 id */
+  /** 回执 id（幂等键） */
   id: string;
   /** 工单 id */
   ticketId?: string;
@@ -27,12 +27,18 @@ export interface ReplyReceipt {
   conversation: string;
   /** 用途 */
   purpose: string;
+  /** 消息正文 */
+  text: string;
+  /** 队列序号（同工单同会话按此严格有序） */
+  seq: number;
   /** 状态 */
   status: 'waiting' | 'sent' | 'failed';
   /** 尝试次数 */
   attempts: number;
   /** 最近错误 */
   error?: string;
+  /** 被丢弃的原因（channelGone / channelIgnored；有值即永不重排） */
+  discarded?: string;
   /** 时刻（毫秒） */
   at: number;
 }
@@ -82,6 +88,12 @@ export interface SuperAgentDomainStore {
 
   /** 写入回执 */
   upsertReceipt(receipt: ReplyReceipt): void;
+  /** 读取单条回执 */
+  getReceipt(id: string): ReplyReceipt | undefined;
+  /** 列出某工单某会话上更早的等待中回执（有序发送用） */
+  earlierWaiting(ticketId: string, conversation: string, seq: number): ReplyReceipt | undefined;
+  /** 列出等待中的回执（按 seq 升序） */
+  listWaitingReceipts(limit?: number): ReplyReceipt[];
   /** 列出连续失败的外发回执 */
   listFailingReceipts(limit?: number): ReplyReceipt[];
 
@@ -122,6 +134,21 @@ interface DecisionRowShape {
   audit_json: string | null;
   dismissed: number;
   at: string;
+}
+
+/** 回执行形状 */
+interface ReceiptRowShape {
+  id: string;
+  ticket_id: string | null;
+  conversation: string;
+  purpose: string;
+  text: string;
+  seq: number;
+  status: string;
+  attempts: number;
+  error: string | null;
+  discarded: string | null;
+  at: number;
 }
 
 /** 评估行形状 */
@@ -199,6 +226,27 @@ function toDecision(row: DecisionRowShape): Decision {
       ? { audit: parseJson<Record<string, unknown>>(row.audit_json) }
       : {}),
     ...(row.dismissed === 1 ? { dismissed: true as const } : {}),
+  };
+}
+
+/**
+ * 行 → 回执。
+ * @param row 行数据
+ * @returns 回执
+ */
+function toReceipt(row: ReceiptRowShape): ReplyReceipt {
+  return {
+    id: row.id,
+    ...(row.ticket_id ? { ticketId: row.ticket_id } : {}),
+    conversation: row.conversation,
+    purpose: row.purpose,
+    text: row.text,
+    seq: row.seq,
+    status: row.status as ReplyReceipt['status'],
+    attempts: row.attempts,
+    ...(row.error ? { error: row.error } : {}),
+    ...(row.discarded ? { discarded: row.discarded } : {}),
+    at: row.at,
   };
 }
 
@@ -301,13 +349,22 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     listHealth: db.prepare('SELECT * FROM service_health ORDER BY name ASC'),
 
     upsertReceipt: db.prepare(
-      `INSERT INTO reply_receipt (id, ticket_id, conversation, purpose, status, attempts, error, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO reply_receipt (id, ticket_id, conversation, purpose, text, seq, status, attempts, error, discarded, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET status = excluded.status, attempts = excluded.attempts,
-         error = excluded.error, at = excluded.at`,
+         error = excluded.error, discarded = excluded.discarded, at = excluded.at`,
+    ),
+    getReceipt: db.prepare('SELECT * FROM reply_receipt WHERE id = ?'),
+    earlierWaiting: db.prepare(
+      `SELECT * FROM reply_receipt
+       WHERE status = 'waiting' AND discarded IS NULL AND ticket_id = ? AND conversation = ? AND seq < ?
+       ORDER BY seq ASC LIMIT 1`,
+    ),
+    waitingReceipts: db.prepare(
+      "SELECT * FROM reply_receipt WHERE status = 'waiting' AND discarded IS NULL ORDER BY seq ASC LIMIT ?",
     ),
     failingReceipts: db.prepare(
-      "SELECT * FROM reply_receipt WHERE status = 'failed' ORDER BY at DESC LIMIT ?",
+      "SELECT * FROM reply_receipt WHERE status = 'failed' AND discarded IS NULL ORDER BY at DESC LIMIT ?",
     ),
 
     getValue: db.prepare('SELECT value FROM kv WHERE key = ?'),
@@ -470,34 +527,34 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
         receipt.ticketId ?? null,
         receipt.conversation,
         receipt.purpose,
+        receipt.text,
+        receipt.seq,
         receipt.status,
         receipt.attempts,
         receipt.error ?? null,
+        receipt.discarded ?? null,
         receipt.at,
       );
     },
 
+    getReceipt(id: string): ReplyReceipt | undefined {
+      const row = stmts.getReceipt.get(id) as ReceiptRowShape | undefined;
+      return row ? toReceipt(row) : undefined;
+    },
+
+    earlierWaiting(ticketId: string, conversation: string, seq: number): ReplyReceipt | undefined {
+      const row = stmts.earlierWaiting.get(ticketId, conversation, seq) as ReceiptRowShape | undefined;
+      return row ? toReceipt(row) : undefined;
+    },
+
+    listWaitingReceipts(limit?: number): ReplyReceipt[] {
+      const rows = stmts.waitingReceipts.all(limit ?? 50) as unknown as ReceiptRowShape[];
+      return rows.map(toReceipt);
+    },
+
     listFailingReceipts(limit?: number): ReplyReceipt[] {
-      const rows = stmts.failingReceipts.all(limit ?? 20) as unknown as Array<{
-        id: string;
-        ticket_id: string | null;
-        conversation: string;
-        purpose: string;
-        status: string;
-        attempts: number;
-        error: string | null;
-        at: number;
-      }>;
-      return rows.map((row) => ({
-        id: row.id,
-        ...(row.ticket_id ? { ticketId: row.ticket_id } : {}),
-        conversation: row.conversation,
-        purpose: row.purpose,
-        status: row.status as ReplyReceipt['status'],
-        attempts: row.attempts,
-        ...(row.error ? { error: row.error } : {}),
-        at: row.at,
-      }));
+      const rows = stmts.failingReceipts.all(limit ?? 20) as unknown as ReceiptRowShape[];
+      return rows.map(toReceipt);
     },
 
     getValue(key: string): string | undefined {

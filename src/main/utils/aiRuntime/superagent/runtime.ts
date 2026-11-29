@@ -6,6 +6,10 @@ import { openSubscriptionRegistry, type SubscriptionRegistry } from './subscript
 import { resolveSuperAgentStateDir } from './stateDir';
 import { ticketStage } from './ticketCore';
 import { createDomainStore } from './domainStore';
+import { createEngine, type SuperAgentEngine } from './engine';
+import { readSettingsBlockOf } from './settingsStore';
+import type { GateSettings } from './gateCore';
+import type { AssessmentSettings } from './assessmentCore';
 import type { ViewHost } from './views';
 import type { Ticket } from './ticketCore';
 
@@ -17,6 +21,8 @@ export interface SuperAgentRuntime {
   domain: SuperAgentStore['domain'];
   /** 订阅注册表 */
   registry: SubscriptionRegistry;
+  /** Engine 门面（领域状态唯一写入者） */
+  engine: SuperAgentEngine;
   /** 是否暂停（内存开关，落 KV） */
   isPaused(): boolean;
   /** 设置暂停状态 */
@@ -86,6 +92,30 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   const pendingOf = (threadKey: string): readonly string[] =>
     store.domain.getThreadEvalState(threadKey)?.pending ?? [];
 
+  /** 读策略配置（每轮重算，版本变化即时生效） */
+  const settingsOf = (): GateSettings & AssessmentSettings => {
+    const evalBlock = readSettingsBlockOf(store.domain, 'eval');
+    const acceptMode = evalBlock.acceptMode;
+    return {
+      acceptMode: acceptMode === 'off' || acceptMode === 'auto' ? acceptMode : 'observe',
+      enabledRules: Array.isArray(evalBlock.rules)
+        ? (evalBlock.rules as Array<{ id?: unknown }>).flatMap((rule) =>
+            typeof rule?.id === 'string' ? [{ id: rule.id }] : [],
+          )
+        : [],
+      sources: (readSettingsBlockOf(store.domain, 'source').policy ?? {}) as GateSettings['sources'],
+    };
+  };
+
+  /** Engine：领域状态唯一写入者 */
+  const engine = createEngine({
+    store,
+    domain: store.domain,
+    registry,
+    settings: settingsOf,
+    now: () => new Date().toISOString(),
+  });
+
   /** 构造视图输入 */
   const viewHost = (now = new Date()): ViewHost => {
     const nowIso = now.toISOString();
@@ -108,6 +138,7 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     store,
     domain: store.domain,
     registry,
+    engine,
     isPaused,
     setPaused,
     maxWorkers,

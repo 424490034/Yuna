@@ -35,6 +35,8 @@ export interface Assignment {
   report?: { state: ReportState; summary: string; at: string };
   /** 输入最近送达时刻（不早于报告时刻说明工单已被输入唤醒） */
   deliveredAt?: string;
+  /** 最近一次接收输入的派工 id（重试时据此把未被读走的输入放回队列） */
+  deliveredTo?: string;
   /** 一轮结束且无事可做的时刻 */
   idleAt?: string;
 }

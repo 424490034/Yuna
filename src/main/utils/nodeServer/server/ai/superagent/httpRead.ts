@@ -30,7 +30,7 @@ import type {
 } from '../../../../../../shared/ide/superagent/dto';
 import { TICKET_FILTERS, THREAD_FILTERS } from '../../../../../../shared/ide/superagent/constants';
 import { createNotFound } from './httpErrors';
-import { PROMPTS_CONFIG_KEY, PROMPTS_REVISION_KEY, readSettingsDto, readSourcesDto } from './httpReadHelpers';
+import { readPromptsDto, readSettingsDto, readSourcesDto } from './httpReadHelpers';
 
 /** 读取查询参数（字符串） */
 export function queryString(props: LogicFuncProps<unknown, unknown>, name: string): string | undefined {
@@ -264,24 +264,7 @@ export async function readModels(): Promise<ModelCatalogDto> {
  * @returns 提示词（修订号与配置体从同一组 KV 键读取，使乐观锁可正确校验）
  */
 export async function readPrompts(): Promise<PromptsDto> {
-  const runtime = getSuperAgentRuntime();
-  const raw = runtime.domain.getValue(PROMPTS_REVISION_KEY);
-  const revision = raw === undefined ? 0 : Number(raw);
-  const body = runtime.domain.getValue(PROMPTS_CONFIG_KEY);
-  let config: PromptsDto['config'] = { sections: {}, overrides: {}, skills: [] };
-  if (body) {
-    try {
-      const parsed = JSON.parse(body) as Partial<PromptsDto['config']>;
-      config = {
-        sections: parsed.sections ?? {},
-        overrides: parsed.overrides ?? {},
-        skills: parsed.skills ?? [],
-      };
-    } catch {
-      // info 配置损坏时回落空配置，不阻断读取
-    }
-  }
-  return { revision: Number.isFinite(revision) ? revision : 0, config, history: [] };
+	return readPromptsDto();
 }
 
 /**

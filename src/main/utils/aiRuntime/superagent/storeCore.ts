@@ -9,6 +9,7 @@ import { createStatements } from './storeStatements';
 import { createDomainStore, type SuperAgentDomainStore } from './domainStore';
 import {
   BASE_DDL,
+  migrateColumns,
   toHandback,
   toSubscription,
   toTrigger,
@@ -131,6 +132,8 @@ export function openSuperAgentStore(stateDir: string): SuperAgentStore {
   const db = new DatabaseSync(join(stateDir, DB_FILE));
   try {
     db.exec(BASE_DDL);
+    // info 旧库补列：新字段只在既有表上追加，不重建表
+    migrateColumns(db);
   } catch (err) {
     db.close();
     releaseLock();

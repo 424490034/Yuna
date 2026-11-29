@@ -8,14 +8,8 @@ import { dropSubscriptions } from '../../../../aiRuntime/superagent/subscription
 import { queueForEval } from '../../../../aiRuntime/superagent/evalEngine';
 import { createNotFound, createSuperAgentError } from './httpErrors';
 import { readSettingsBlock } from './httpReadHelpers';
-import { PROMPTS_CONFIG_KEY, PROMPTS_REVISION_KEY } from './httpReadHelpers';
+import { savePromptsOf, saveSettingsBlockOf } from '../../../../aiRuntime/superagent/settingsStore';
 import type { SaUserErrorCode } from '../../../../../../shared/ide/superagent/codes';
-
-/** 设置块 KV 前缀 */
-const SETTINGS_KEY_PREFIX = 'settings.';
-
-/** 设置修订号 KV 键（与 readSettingsRevision 同源） */
-const SETTINGS_REVISION_KEY = `${SETTINGS_KEY_PREFIX}revision`;
 
 /** 取路径参数 */
 function param(props: LogicFuncProps<unknown, unknown>, name: string): string | undefined {
@@ -169,20 +163,17 @@ export async function saveSettingsBlock(
   if (!payload || typeof payload.value !== 'object' || payload.value === null) {
     throw createSuperAgentError('notAdmissible', 'body.value must be an object');
   }
-  // info 乐观锁：base revision 必须与当前一致，否则拒绝且不丢草稿
-  const currentRaw = runtime.domain.getValue(SETTINGS_REVISION_KEY);
-  const current = currentRaw === undefined ? 0 : Number(currentRaw);
-  const base = typeof payload.revision === 'number' ? payload.revision : Number.NaN;
-  if (!Number.isFinite(base) || base !== current) {
-    throw createSuperAgentError(
-      'notAdmissible',
-      `Revision conflict: expected ${current}, received ${String(payload.revision)}`,
+  // info 乐观锁由 settingsStore 统一校验，与读取路由同源
+  try {
+    return saveSettingsBlockOf(
+      runtime.domain,
+      block,
+      payload.value,
+      typeof payload.revision === 'number' ? payload.revision : Number.NaN,
     );
+  } catch (err) {
+    throw createSuperAgentError('notAdmissible', err instanceof Error ? err.message : 'Revision conflict');
   }
-  const next = current + 1;
-  runtime.domain.setValue(`${SETTINGS_KEY_PREFIX}${block}`, JSON.stringify(payload.value));
-  runtime.domain.setValue(SETTINGS_REVISION_KEY, String(next));
-  return { revision: next };
 }
 
 /**
@@ -199,19 +190,15 @@ export async function savePrompts(
     throw createSuperAgentError('notAdmissible', 'body.config must be an object');
   }
   // info 修订号与配置体使用同一组 KV 键，与读取路由同源
-  const currentRaw = runtime.domain.getValue(PROMPTS_REVISION_KEY);
-  const current = currentRaw === undefined ? 0 : Number(currentRaw);
-  const base = typeof payload.baseRevision === 'number' ? payload.baseRevision : Number.NaN;
-  if (!Number.isFinite(base) || base !== current) {
-    throw createSuperAgentError(
-      'notAdmissible',
-      `Revision conflict: expected ${current}, received ${String(payload.baseRevision)}`,
+  try {
+    return savePromptsOf(
+      runtime.domain,
+      payload.config,
+      typeof payload.baseRevision === 'number' ? payload.baseRevision : Number.NaN,
     );
+  } catch (err) {
+    throw createSuperAgentError('notAdmissible', err instanceof Error ? err.message : 'Revision conflict');
   }
-  const next = current + 1;
-  runtime.domain.setValue(PROMPTS_REVISION_KEY, String(next));
-  runtime.domain.setValue(PROMPTS_CONFIG_KEY, JSON.stringify(payload.config));
-  return { revision: next };
 }
 
 /**
