@@ -179,3 +179,73 @@ describe('petDriverTick 单帧纯逻辑', () => {
     expect(result[1].body.resting).toBe(false);
   });
 });
+
+describe('对外 API 位置目标', () => {
+  it('spring 模式朝目标移动且不受重力（y 向目标靠近）', () => {
+    const inst = makeInstance({
+      id: 'api',
+      body: makeBody({ x: 100, y: 100 }),
+      apiTarget: { x: 100, y: 300, mode: 'spring' },
+    });
+
+    const result = tickPetDriverInstances([inst], DT, {
+      bounds: BOUNDS,
+      physics: PHYSICS,
+    });
+
+    // 弹簧朝下目标推进，且不被重力额外拉低（无重力项叠加）
+    expect(result[0].body.y).toBeGreaterThan(100);
+    expect(result[0].body.y).toBeLessThan(300);
+    expect(result[0].body.vy).toBeGreaterThan(0);
+  });
+
+  it('line 模式匀速直线逼近目标且单帧不越过', () => {
+    const inst = makeInstance({
+      id: 'api',
+      body: makeBody({ x: 100, y: 300 }),
+      apiTarget: { x: 105, y: 300, mode: 'line' },
+    });
+
+    const result = tickPetDriverInstances([inst], DT, {
+      bounds: BOUNDS,
+      physics: PHYSICS_NO_GRAVITY,
+    });
+
+    // 单帧步长很小（600px/s × 0.016s ≈ 9.6px），但距离仅 5px → 直接吸附到目标
+    expect(result[0].body.x).toBe(105);
+    expect(result[0].body.vx).toBe(0);
+  });
+
+  it('暂停实例即使有位置目标也完全冻结', () => {
+    const inst = makeInstance({
+      id: 'api',
+      body: makeBody({ x: 100, y: 100 }),
+      apiTarget: { x: 400, y: 400, mode: 'line' },
+      paused: true,
+    });
+
+    const result = tickPetDriverInstances([inst], DT, {
+      bounds: BOUNDS,
+      physics: PHYSICS,
+    });
+
+    expect(result[0].body.x).toBe(100);
+    expect(result[0].body.y).toBe(100);
+  });
+
+  it('位置目标被边界夹取（不越出窗口）', () => {
+    const inst = makeInstance({
+      id: 'api',
+      body: makeBody({ x: 100, y: 300 }),
+      apiTarget: { x: -500, y: 300, mode: 'line' },
+    });
+
+    const result = tickPetDriverInstances([inst], DT, {
+      bounds: BOUNDS,
+      physics: PHYSICS_NO_GRAVITY,
+    });
+
+    // 半边长 50 → 最小中心 x 为 50
+    expect(result[0].body.x).toBeGreaterThanOrEqual(50);
+  });
+});

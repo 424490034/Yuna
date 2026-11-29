@@ -70,6 +70,10 @@ import PetApiSayRpcFunc from '../../server/ai/petDesktop/petApiSayRpc';
 import PetApiChatRpcFunc, {
   handleChatMemory as PetApiChatMemoryFunc,
 } from '../../server/ai/petDesktop/petApiChatRpc';
+import PetApiMotionRpcFunc from '../../server/ai/petDesktop/petApiMotionRpc';
+import PetApiState2RpcFunc from '../../server/ai/petDesktop/petApiState2Rpc';
+import PetApiMenuRpcFunc from '../../server/ai/petDesktop/petApiMenuRpc';
+import PetApiLockRpcFunc from '../../server/ai/petDesktop/petApiLockRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
@@ -163,6 +167,14 @@ export default {
   [NodeIPCServerUrl.PetApiChat]: PetApiChatRpcFunc,
   // info 桌宠对外 API 记忆残留（residual / residual-clear）
   [NodeIPCServerUrl.PetApiChatMemory]: PetApiChatMemoryFunc,
+  // info 桌宠对外 API 动作与位置（anim / playback / position / throw）
+  [NodeIPCServerUrl.PetApiMotion]: PetApiMotionRpcFunc,
+  // info 桌宠对外 API 睡眠与外部数据（sleep/wake/work-status/balance/environment/focus-session/reload）
+  [NodeIPCServerUrl.PetApiState2]: PetApiState2RpcFunc,
+  // info 桌宠对外 API 第三方菜单（item 注册 / events 读取即消费）
+  [NodeIPCServerUrl.PetApiMenu]: PetApiMenuRpcFunc,
+  // info 桌宠对外 API 占用锁（acquire / release / status）
+  [NodeIPCServerUrl.PetApiLock]: PetApiLockRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

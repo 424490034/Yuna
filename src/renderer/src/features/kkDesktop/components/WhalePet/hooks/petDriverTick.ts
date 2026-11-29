@@ -27,6 +27,8 @@ export interface PetDriverTickInstance {
   dragging: boolean;
   /** 拖拽目标（窗口内中心坐标；null=尚未收到首个 move，保持不动） */
   dragTarget: { x: number; y: number } | null;
+  /** 对外 API 位置目标（非 null 时不受重力，朝目标移动） */
+  apiTarget?: { x: number; y: number; mode: 'spring' | 'line' } | null;
   /** 暂停（睡觉/贴边/面板模式；完全冻结） */
   paused: boolean;
 }
@@ -38,6 +40,9 @@ export interface PetDriverTickOptions {
   /** 物理配置（settings.physics） */
   physics: PetPhysicsConfigInput;
 }
+
+/** 对外 API 直线移动速度（px/s） */
+const LINE_SPEED_PX = 600;
 
 /** 把中心坐标夹取到边界内（半边长余量） */
 const clampCenter = (
@@ -60,7 +65,7 @@ const clampBody = (body: PetBody, bounds: Bounds): PetBody => {
   return { ...body, x: next.x, y: next.y };
 };
 
-/** 单实例推进：暂停冻结 / 拖拽跟手 / 自由重力积分 */
+/** 单实例推进：暂停冻结 / 拖拽跟手 / 对外位置移动 / 自由重力积分 */
 const tickSingle = (
   inst: PetDriverTickInstance,
   dt: number,
@@ -88,6 +93,36 @@ const tickSingle = (
       body.vy = dt > 0 ? (next.y - body.y) / dt : 0;
       body.x = next.x;
       body.y = next.y;
+    }
+    return { ...inst, body: clampBody(body, options.bounds) };
+  }
+
+  // 对外 API 位置分支：不受重力，spring 弹簧跟随 / line 匀速直线逼近
+  if (inst.apiTarget) {
+    const target = inst.apiTarget;
+    const body = { ...inst.body };
+    if (target.mode === 'spring') {
+      body.vx = springStep(body.vx, body.x, target.x, dt, 1);
+      body.vy = springStep(body.vy, body.y, target.y, dt, 1);
+      body.x += body.vx * dt;
+      body.y += body.vy * dt;
+    } else {
+      // 匀速直线：固定速度朝目标推进，单帧不越过目标
+      const dx = target.x - body.x;
+      const dy = target.y - body.y;
+      const dist = Math.hypot(dx, dy);
+      const step = LINE_SPEED_PX * dt;
+      if (dist <= step || dist === 0) {
+        body.x = target.x;
+        body.y = target.y;
+        body.vx = 0;
+        body.vy = 0;
+      } else {
+        body.vx = (dx / dist) * LINE_SPEED_PX;
+        body.vy = (dy / dist) * LINE_SPEED_PX;
+        body.x += body.vx * dt;
+        body.y += body.vy * dt;
+      }
     }
     return { ...inst, body: clampBody(body, options.bounds) };
   }

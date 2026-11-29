@@ -120,6 +120,7 @@ export function createDriverTickFrame(
       body: { ...inst.body },
       dragging: inst.dragging,
       dragTarget: inst.dragTarget,
+      apiTarget: inst.apiTarget,
       paused: asleep || inst.peekSide !== null || opt.suspend,
     }));
     const tickOptions: PetDriverTickOptions = {
@@ -127,6 +128,17 @@ export function createDriverTickFrame(
       physics: opt.getPhysics() ?? DEFAULT_PET_PHYSICS,
     };
     const stepped = tickPetDriverInstances(tickInput, dt, tickOptions);
+    // info 对外 API 位置到达即清除目标（避免持续吸附；容差 1px）
+    for (let i = 0; i < stepped.length; i++) {
+      const target = stepped[i].apiTarget;
+      if (!target) {
+        continue;
+      }
+      const body = stepped[i].body;
+      if (Math.hypot(target.x - body.x, target.y - body.y) <= 1) {
+        instances[i].apiTarget = null;
+      }
+    }
 
     // 写回 + 落地挤压 + 朝向 + 快照发布
     const nextSnapshots = writebackAndSnapshot({

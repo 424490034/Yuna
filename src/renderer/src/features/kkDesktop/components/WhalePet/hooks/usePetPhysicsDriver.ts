@@ -28,6 +28,10 @@ export type { PetDriverSnapshot };
 const PEEK_TRIGGER_PX = 32;
 /** 双击弹弓向上初速（px/s，约弹起 290px 后落回） */
 const SLINGSHOT_SPEED = 900;
+/** 对外 API 抛掷默认速度（px/s，力度 1 倍） */
+const DEFAULT_API_THROW_SPEED = 900;
+/** 对外 API 抛掷速度上限（px/s，与物理甩抛上限同量级） */
+const MAX_API_THROW_SPEED = 3600;
 
 /** 解析注册实例列表（instances 优先，兼容旧单实例字段 instance 包装为单元素数组） */
 const resolveWanted = (
@@ -55,6 +59,28 @@ export type PetDriverInteractionSlice = {
   endDrag: () => void;
   /** 双击弹弓（向上初速；petId 缺省取首个） */
   slingshot: (petId?: string) => void;
+};
+
+/** 对外 API 动作入参（按实例路由） */
+export type PetDriverApiMoveInput = {
+  /** 目标实例 id */
+  petId: string;
+  /** 目标中心 x（窗口内 px） */
+  x: number;
+  /** 目标中心 y（窗口内 px） */
+  y: number;
+  /** 移动模式（direct 直达 / spring 弹簧 / line 匀速直线） */
+  mode: 'direct' | 'spring' | 'line';
+};
+
+/** 对外 API 抛掷入参 */
+export type PetDriverApiThrowInput = {
+  /** 目标实例 id */
+  petId: string;
+  /** 角度（度，0=向右，90=向下） */
+  angle: number;
+  /** 力度倍率（已夹取） */
+  power: number;
 };
 
 /** 桌宠物理驱动器（实例注册槽位 + rAF 循环 + 拖拽/弹弓/贴边控制） */
@@ -111,6 +137,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     }
     inst.dragging = true;
     inst.dragTarget = null;
+    inst.apiTarget = null;
     inst.track = [];
     inst.squash = null;
     inst.body.resting = false;
@@ -139,6 +166,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     const last = inst.dragTarget;
     inst.dragging = false;
     inst.dragTarget = null;
+    inst.apiTarget = null;
     /** 甩抛初速（gentle=温柔放下原地落下） */
     const physics = optionsRef.current.getPhysics();
     const velocity = computeThrowVelocity(inst.track, physics?.throwPower ?? 1);
@@ -172,6 +200,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       return;
     }
     inst.squash = null;
+    inst.apiTarget = null;
     inst.body.resting = false;
     inst.body.vy = -SLINGSHOT_SPEED;
   }, [instanceById, primaryInstance]);
@@ -185,6 +214,63 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     wakeInstance(inst, window.innerWidth);
     optionsRef.current.onPeek(null);
   }, [instanceById, primaryInstance]);
+
+  /**
+   * 对外 API 位置移动（归一化坐标已由调用方换算为窗口内像素）
+   * @returns 夹取后的实际目标坐标（窗口内 px）
+   */
+  const moveToApi = useCallback(
+    (input: PetDriverApiMoveInput): { x: number; y: number } => {
+      const inst = instanceById(input.petId);
+      /** 目标中心（按刚体半边长夹取到窗口内） */
+      const half = inst ? inst.body.size / 2 : 0;
+      const x = Math.min(Math.max(input.x, half), Math.max(half, window.innerWidth - half));
+      const y = Math.min(Math.max(input.y, half), Math.max(half, window.innerHeight - half));
+      if (!inst) {
+        return { x, y };
+      }
+      // info 移动不打断动画：仅改物理目标；拖拽中/贴边中忽略
+      if (inst.dragging || inst.peekSide) {
+        return { x, y };
+      }
+      inst.body.resting = false;
+      if (input.mode === 'direct') {
+        inst.apiTarget = null;
+        inst.body.x = x;
+        inst.body.y = y;
+        inst.body.vx = 0;
+        inst.body.vy = 0;
+      } else {
+        inst.apiTarget = { x, y, mode: input.mode };
+      }
+      return { x, y };
+    },
+    [instanceById],
+  );
+
+  /** 对外 API 抛掷：按角度与力度给初速度（物理接管；拖拽/贴边中忽略） */
+  const throwApi = useCallback(
+    (input: PetDriverApiThrowInput): boolean => {
+      const inst = instanceById(input.petId);
+      if (!inst || inst.dragging || inst.peekSide) {
+        return false;
+      }
+      /** 弧度 */
+      const rad = (input.angle * Math.PI) / 180;
+      /** 初速（力度按默认抛掷上限映射） */
+      const speed = Math.min(
+        Math.max(input.power, 0) * DEFAULT_API_THROW_SPEED,
+        MAX_API_THROW_SPEED,
+      );
+      inst.apiTarget = null;
+      inst.squash = null;
+      inst.body.resting = false;
+      inst.body.vx = Math.cos(rad) * speed;
+      inst.body.vy = Math.sin(rad) * speed;
+      return true;
+    },
+    [instanceById],
+  );
 
   /** 回到原位：全部实例重置回 initialCenter（解 resting 置零初速并退出拖拽/贴边） */
   const resetToInitial = useCallback((): void => {
@@ -202,6 +288,7 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
       inst.peekSide = null;
       inst.dragging = false;
       inst.dragTarget = null;
+      inst.apiTarget = null;
       inst.track = [];
       inst.body.vx = 0;
       inst.body.vy = 0;
@@ -263,7 +350,18 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
 
   /** 控制器（方法引用稳定，snapshots 每帧更新；beginDrag/slingshot/wake 可带 petId 路由） */
   return useMemo(
-    () => ({ snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial }),
-    [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial],
+    () => ({
+      snapshots,
+      getSnapshot,
+      beginDrag,
+      moveDrag,
+      endDrag,
+      slingshot,
+      wake,
+      resetToInitial,
+      moveToApi,
+      throwApi,
+    }),
+    [snapshots, getSnapshot, beginDrag, moveDrag, endDrag, slingshot, wake, resetToInitial, moveToApi, throwApi],
   );
 };

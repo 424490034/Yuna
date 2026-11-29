@@ -26,9 +26,11 @@ const TaskPanel = lazy(() =>
 );
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import {
+  PET_BALANCE_REFRESH_EVENT,
   PET_CHAT_OPEN_EVENT,
   PET_TODOS_OPEN_EVENT,
   type PetChatOpenDetail,
+  type PetRefreshDetail,
 } from './petMenuModel';
 import { ChatWindow } from '../ChatWindow';
 import { TodoPanel } from './TodoPanel';
@@ -48,6 +50,7 @@ import { usePetLocalLoop, type PetLocalPhase } from './hooks/usePetLocalLoop';
 import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
 import { usePetWhisper } from './hooks/usePetWhisper';
 import { usePetApiEventBridge } from './hooks/usePetApiEventBridge';
+import { usePetApiActionBridge } from './hooks/usePetApiActionBridge';
 import { usePetBalance } from './hooks/usePetBalance';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
@@ -775,6 +778,119 @@ export const WhalePet: React.FC = () => {
     announce: handlePetInteractSpeech,
     generateWhisper: whisper.generateWhisperText,
     chatTurn: executeChatTurn,
+  });
+
+  /** 对外 API 动作消费（动画/播放查询/位置/抛掷/睡眠/余额 → 回执） */
+  usePetApiActionBridge({
+    primaryPetId,
+    // info 主实例走编排动画（含工作/待机链路门禁），次实例走各自舞台控制器
+    playAnimation: useCallback(
+      (petId: string, name: string, url?: string) => {
+        if (petId === primaryPetId) {
+          if (url) {
+            stageRef.current?.play(name, { url });
+            return Boolean(stageRef.current);
+          }
+          animation.playSpecial(name);
+          return true;
+        }
+        /** 次实例舞台控制器 */
+        const stage = localStageRegistry.get(petId);
+        if (!stage) {
+          return false;
+        }
+        stage.play(name, url ? { url } : undefined);
+        return true;
+      },
+      [primaryPetId, animation, stageRef],
+    ),
+    // info 播放状态读取：轮询在播元素媒体属性，wait 为真时挂起到播完或超时
+    readPlayback: useCallback(
+      async (petId: string, _playbackId: string, wait: boolean, timeoutMs: number) => {
+        /** 目标舞台控制器（主实例编排 / 次实例注册表） */
+        const stage = petId === primaryPetId ? stageRef.current : localStageRegistry.get(petId);
+        if (!stage) {
+          return undefined;
+        }
+        /** 读取一次当前状态 */
+        const read = () => stage.getPlayback();
+        /** 初始状态（未在播即返回） */
+        const first = read();
+        if (!wait || !first || first.done) {
+          return first ?? undefined;
+        }
+        /** 轮询截止时刻 */
+        const deadline = Date.now() + timeoutMs;
+        /** 最近一次可读状态（用于超时且无状态时兜底） */
+        let latest = first;
+        return new Promise<NonNullable<ReturnType<typeof read>>>((resolve) => {
+          /** 轮询定时器 */
+          const timer = setInterval(() => {
+            /** 最新状态 */
+            const state = read();
+            if (state) {
+              latest = state;
+            }
+            if (state?.done || Date.now() >= deadline) {
+              clearInterval(timer);
+              // info 兜底：末帧读不到时用最近一次状态收口，避免 Promise 悬挂
+              resolve(state ?? latest);
+            }
+          }, 100);
+        });
+      },
+      [primaryPetId, stageRef],
+    ),
+    moveTo: driver.moveToApi,
+    throwPet: driver.throwApi,
+    // info 睡下：已睡时视为成功（幂等），未睡走编排睡眠链路
+    sleep: useCallback(
+      (petId: string) => {
+        if (petId !== primaryPetId) {
+          /** 次实例睡觉切换 */
+          const localToggle = localSleepToggles.get(petId);
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          if (localPhase !== 'idle') {
+            return true;
+          }
+          localToggle?.();
+          return Boolean(localToggle);
+        }
+        /** 主实例阶段 */
+        const phase = phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          return true;
+        }
+        interaction.toggleSleep();
+        return true;
+      },
+      [primaryPetId, phaseRef, interaction],
+    ),
+    wake: useCallback(
+      (petId: string) => {
+        if (petId !== primaryPetId) {
+          const localToggle = localSleepToggles.get(petId);
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          if (localPhase !== 'idle') {
+            localToggle?.();
+          }
+          return;
+        }
+        const phase = phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          interaction.toggleSleep();
+        }
+      },
+      [primaryPetId, phaseRef, interaction],
+    ),
+    refreshBalance: useCallback(
+      (petId: string) => {
+        window.dispatchEvent(
+          new CustomEvent<PetRefreshDetail>(PET_BALANCE_REFRESH_EVENT, { detail: { petId } }),
+        );
+      },
+      [],
+    ),
   });
 
   /** 右键「查看余额」六档播报（本地用量优先 + 外部服务商额度可选；睡觉/锁占用跳过） */

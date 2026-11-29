@@ -32,10 +32,12 @@ import {
 } from '../../tray/petTray';
 import {
   handlePetApiReply,
-  PET_API_EVENT_CHANNEL,
   PET_API_REPLY_CHANNEL,
+  resolvePetApiChannel,
+  setPetApiChannelSender,
   setPetApiEventSender,
 } from '../../petDesktop/petApiEventBridge';
+import { pushPetApiMenuClick } from '../../petDesktop/petApiMenu';
 
 /** 桌宠窗口实例 */
 let kkDesktopWin: BrowserWindow | null = null;
@@ -267,7 +269,36 @@ function registerPetWindowIpc(): void {
     if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
       return;
     }
-    void kkDesktopWin.webContents.send(PET_API_EVENT_CHANNEL, payload);
+    // info 动作类事件走独立通道，渲染层按动作执行（动画/位置/抛掷/睡眠/余额）
+    void kkDesktopWin.webContents.send(resolvePetApiChannel(payload.type), payload);
+  });
+  // 任意通道单向推送（第三方菜单整表等）
+  setPetApiChannelSender((channel, payload) => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return false;
+    }
+    void kkDesktopWin.webContents.send(channel, payload);
+    return true;
+  });
+
+  // 第三方菜单项点击上报（渲染层 → 主进程入队，注册方长轮询消费）
+  ipcMain.removeAllListeners('pet:menu-click');
+  ipcMain.on('pet:menu-click', (_event, payloadArg: unknown) => {
+    /** 点击负载（preload 传数组，取首元素兜底） */
+    const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    /** 收窄后的点击事件 */
+    const click = payload as { owner?: unknown; label?: unknown; petId?: unknown };
+    if (typeof click.owner !== 'string' || typeof click.label !== 'string') {
+      return;
+    }
+    pushPetApiMenuClick({
+      owner: click.owner,
+      label: click.label,
+      petId: typeof click.petId === 'string' ? click.petId : 'main',
+    });
   });
 
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
@@ -477,6 +508,7 @@ function createKKDesktopWin(): BrowserWindow {
     registerPetWindow(null);
     // info 窗口销毁后事件桥不再有接收方，摘除发送器避免请求空等超时
     setPetApiEventSender(null);
+    setPetApiChannelSender(null);
     kkDesktopWin = null;
     prePeekBounds = null;
     dragBaseBounds = null;

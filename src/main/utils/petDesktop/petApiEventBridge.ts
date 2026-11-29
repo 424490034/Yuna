@@ -6,7 +6,17 @@
  */
 
 /** 事件类型（渲染层按此分派） */
-export type PetApiEventType = 'say' | 'whisper' | 'bubble-clear' | 'anim' | 'sleep' | 'wake';
+export type PetApiEventType =
+  | 'say'
+  | 'whisper'
+  | 'bubble-clear'
+  | 'anim'
+  | 'playback'
+  | 'position'
+  | 'throw'
+  | 'sleep'
+  | 'wake'
+  | 'balance';
 
 /** 推送负载 */
 export interface PetApiEventPayload {
@@ -35,8 +45,30 @@ export interface PetApiReplyPayload {
 /** 主进程 → 渲染层事件通道 */
 export const PET_API_EVENT_CHANNEL = 'pet-api:event';
 
+/** 主进程 → 渲染层动作通道（动画/位置/抛掷/睡眠/余额刷新） */
+export const PET_API_ACTION_CHANNEL = 'pet-api:action';
+
 /** 渲染层 → 主进程回执通道 */
 export const PET_API_REPLY_CHANNEL = 'pet-api:reply';
+
+/** 走动作通道的事件类型（其余走说话通道） */
+const ACTION_TYPES: ReadonlySet<string> = new Set([
+  'anim',
+  'playback',
+  'position',
+  'throw',
+  'sleep',
+  'wake',
+  'balance',
+]);
+
+/**
+ * 按事件类型选择下发通道
+ * @param type 事件类型
+ * @returns 动作事件返回动作通道，其余返回说话通道
+ */
+export const resolvePetApiChannel = (type: string): string =>
+  ACTION_TYPES.has(type) ? PET_API_ACTION_CHANNEL : PET_API_EVENT_CHANNEL;
 
 /** 回执等待项 */
 interface PendingReply {
@@ -75,6 +107,30 @@ export function emitPetApiEvent(payload: PetApiEventPayload): boolean {
   }
   sender(payload.petId, payload);
   return true;
+}
+
+/** 通道发送器（由桌宠窗口模块注入；用于菜单项等非回复型推送） */
+type PetApiChannelSender = (channel: string, payload: unknown) => boolean;
+
+/** 当前通道发送器（未注入时丢弃） */
+let channelSender: PetApiChannelSender | null = null;
+
+/** 注册通道发送器（与事件发送器生命周期一致） */
+export function setPetApiChannelSender(next: PetApiChannelSender | null): void {
+  channelSender = next;
+}
+
+/**
+ * 向桌宠窗推送任意通道负载（单向，不等回执）
+ * @param channel 通道名
+ * @param payload 负载
+ * @returns 是否成功交给渲染层
+ */
+export function sendPetApiChannel(channel: string, payload: unknown): boolean {
+  if (!channelSender) {
+    return false;
+  }
+  return channelSender(channel, payload);
 }
 
 /**
@@ -126,4 +182,5 @@ export function resetPetApiReplies(): void {
   }
   pendingReplies.clear();
   sender = null;
+  channelSender = null;
 }

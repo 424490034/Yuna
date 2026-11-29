@@ -30,6 +30,7 @@ describe('usePetAnimation 工作模式', () => {
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
       getFacing: jest.fn(() => 'right'),
+      getPlayback: jest.fn(() => null),
     };
 
     act(() => {
@@ -63,6 +64,7 @@ describe('usePetAnimation 工作模式', () => {
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
       getFacing: jest.fn(() => 'right'),
+      getPlayback: jest.fn(() => null),
     };
 
     act(() => {
@@ -81,6 +83,7 @@ describe('usePetAnimation 工作模式', () => {
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
       getFacing: jest.fn(() => 'right'),
+      getPlayback: jest.fn(() => null),
     };
 
     act(() => {
@@ -100,6 +103,7 @@ describe('usePetAnimation 工作模式', () => {
       stop: jest.fn(),
       getAnim: jest.fn(() => ''),
       getFacing: jest.fn(() => 'right'),
+      getPlayback: jest.fn(() => null),
     };
 
     // 播放首个待机动画并手动结束（触发 600-2400ms 轮播定时器）

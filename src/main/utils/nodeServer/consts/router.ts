@@ -105,6 +105,14 @@ export enum NodeIPCServerUrl {
   PetApiChat = '/ai/petApi/chat',
   // info 桌宠对外 API 记忆残留（residual / residual-clear）
   PetApiChatMemory = '/ai/petApi/chat/memory',
+  // info 桌宠对外 API 动作与位置（anim / playback / position / throw）
+  PetApiMotion = '/ai/petApi/motion',
+  // info 桌宠对外 API 睡眠与外部数据（sleep/wake/work-status/balance/environment/focus-session/reload）
+  PetApiState2 = '/ai/petApi/state2',
+  // info 桌宠对外 API 第三方菜单（item 注册 / events 读取即消费）
+  PetApiMenu = '/ai/petApi/menu',
+  // info 桌宠对外 API 占用锁（acquire / release / status）
+  PetApiLock = '/ai/petApi/lock',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

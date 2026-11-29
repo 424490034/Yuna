@@ -18,6 +18,22 @@ export type PetPlayOptions = {
   loop?: boolean;
   /** 播放结束回调（非循环时触发） */
   onEnded?: () => void;
+  /** 外部动画资源地址（给出时优先于名称查表） */
+  url?: string;
+};
+
+/** 播放状态（对外 API 读取真实播放进度） */
+export type PetPlaybackState = {
+  /** 当前时间（秒） */
+  currentTime: number;
+  /** 总时长（秒；0=未知） */
+  duration: number;
+  /** 是否暂停 */
+  paused: boolean;
+  /** 是否缓冲中 */
+  buffering: boolean;
+  /** 是否已播完 */
+  done: boolean;
 };
 
 /** 舞台控制器 */
@@ -30,6 +46,8 @@ export type PetStageController = {
   getAnim: () => string;
   /** 当前朝向（left=默认画面，right=镜像） */
   getFacing: () => 'left' | 'right';
+  /** 当前播放状态（无在播元素返回 null） */
+  getPlayback: () => PetPlaybackState | null;
 };
 
 /** 舞台组件入参 */
@@ -201,7 +219,8 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        const url = getAnimationUrl(name);
+        // info 外部资源地址优先（对外 API 可指定任意地址播放），无则按名称查表
+        const url = options?.url ?? getAnimationUrl(name);
         if (!url) {
           options?.onEnded?.();
           return;
@@ -334,6 +353,23 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
       },
       // info 当前朝向（状态快照上报用；镜像播放即为朝右）
       getFacing: () => (facingRightRef.current ? 'right' : 'left'),
+      // info 当前播放状态（对外 API 读取真实进度；读在播元素的媒体属性）
+      getPlayback: () => {
+        const host = hostRef.current;
+        const state = host ? bufferMap.get(host) : undefined;
+        if (!state) {
+          return null;
+        }
+        /** 在播元素 */
+        const video = state.videos[state.active];
+        return {
+          currentTime: video.currentTime,
+          duration: Number.isFinite(video.duration) ? video.duration : 0,
+          paused: video.paused,
+          buffering: video.readyState < 3,
+          done: video.ended,
+        };
+      },
     }),
     [],
   );
