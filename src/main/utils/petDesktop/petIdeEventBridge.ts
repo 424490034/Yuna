@@ -19,6 +19,7 @@ import {
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
 import { initPetDeepBridge } from './petDeepBridge';
+import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
@@ -515,14 +516,24 @@ const pollOnce = (): void => {
       const threadUsage = buildThreadUsage(lastThreadId, usageFromMs, now + 1);
       workStartAt = 0;
       longNotifiedThreads.clear();
+      /** 收工标题（系统通知与桌宠气泡共用） */
+      const workEndTitle = readThreadTitle(lastThreadId);
+      /** 收工结果摘要（系统通知与桌宠气泡共用） */
+      const workEndSummary = truncate(lastEntry?.lastResultSummary ?? '', 120);
       pushEvent({
         type: 'work-end',
         threadId: lastThreadId,
-        title: readThreadTitle(lastThreadId),
+        title: workEndTitle,
         durationMs,
         ok: lastEntry ? lastEntry.status === 'completed' : true,
-        resultSummary: truncate(lastEntry?.lastResultSummary ?? '', 120),
+        resultSummary: workEndSummary,
         usage: threadUsage,
+      });
+      // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
+      notifyPetWorkEnd({
+        title: workEndTitle,
+        body: workEndSummary,
+        threadId: lastThreadId,
       });
       // info 用量统计启用时随收工推送报表（看板数据源）
       if (readIdeUsageStatsSetting().enabled) {
@@ -556,11 +567,21 @@ const pollOnce = (): void => {
           continue;
         }
         waitingNotifiedThreads.add(threadId);
+        /** 等待输入标题（系统通知与桌宠气泡共用） */
+        const waitingTitle = readThreadTitle(threadId);
+        /** 等待输入摘要（系统通知与桌宠气泡共用） */
+        const waitingSummary = truncate(entry.lastInputSummary, 80);
         pushEvent({
           type: 'waiting-input',
           threadId,
-          title: readThreadTitle(threadId),
-          inputSummary: truncate(entry.lastInputSummary, 80),
+          title: waitingTitle,
+          inputSummary: waitingSummary,
+        });
+        // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
+        notifyPetWaitingInput({
+          title: waitingTitle,
+          body: waitingSummary,
+          threadId,
         });
       }
     }
