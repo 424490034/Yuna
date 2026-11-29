@@ -24,6 +24,12 @@ import {
   resetCordisUserQuestionAnswerer,
   type CordisQuestionsContext,
 } from './cordisUserQuestionService';
+import {
+  createCordisWorkingDirectoryService,
+  resetCordisSessionDirectoryResolver,
+  type CordisWorkingDirectoryContext,
+  type CordisWorkingDirectoryService,
+} from './cordisWorkingDirectoryService';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
@@ -46,6 +52,9 @@ let mountedProjectionRegistry: { registrations?: Map<string, unknown> } | undefi
 
 /** 已挂载的系统提示词服务实例（插件段读取用） */
 let mountedSystemPrompt: { assemble?: (context?: unknown) => Promise<unknown> } | undefined;
+
+/** 已挂载的会话目录服务实例（宿主工作区根接线用） */
+let mountedWorkingDirectory: CordisWorkingDirectoryService | undefined;
 
 /** 服务构造配置：不注入内建身份段与运行时快照段（IDE 自有身份与上下文体系） */
 const SYSTEM_PROMPT_CONFIG = {
@@ -177,6 +186,11 @@ export async function mountDshHostServices(
     'userQuestions',
     createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
   );
+  // info 会话目录面：按会话登记目录 + working-directory/access 瀑布
+  mountedWorkingDirectory = createCordisWorkingDirectoryService(
+    ctx as unknown as CordisWorkingDirectoryContext,
+  );
+  reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
   // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
   if (modules.sessions) {
     new modules.sessions.default(ctx, undefined as never);
@@ -211,6 +225,7 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     'jobs',
     'approval',
     'userQuestions',
+    'workingDirectory',
     'logger',
     'loader',
     'timer',
@@ -301,7 +316,9 @@ export async function readPluginPromptSections(): Promise<string[]> {
 export function resetDshHostServices(): void {
   mountedProjectionRegistry = undefined;
   mountedSystemPrompt = undefined;
+  mountedWorkingDirectory = undefined;
   resetCordisApprovalResolver();
   resetCordisUserQuestionAnswerer();
+  resetCordisSessionDirectoryResolver();
   resetServiceCatalog();
 }

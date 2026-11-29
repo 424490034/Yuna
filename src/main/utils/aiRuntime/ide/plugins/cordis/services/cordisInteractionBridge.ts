@@ -27,6 +27,10 @@ import {
   type CordisUserQuestionItem,
   type CordisUserQuestionRequest,
 } from './cordisUserQuestionService';
+import {
+  configureCordisSessionDirectoryResolver,
+  resetCordisSessionDirectoryResolver,
+} from './cordisWorkingDirectoryService';
 
 /** 交互门来源（轮次身份与事件推送） */
 export interface CordisInteractionSource {
@@ -34,6 +38,8 @@ export interface CordisInteractionSource {
   threadId: string;
   /** 轮次取消信号 */
   signal: AbortSignal;
+  /** 会话工作区根（插件 ctx.workingDirectory 数据源） */
+  workspaceRoot?: string | null;
   /** 子任务 id（审批卡/提问卡来源标注） */
   agentId?: string;
   /** 子任务标题 */
@@ -205,10 +211,13 @@ export async function runWithCordisInteraction<T>(
 ): Promise<T> {
   configureCordisApprovalResolver(createCordisApprovalResolver(source));
   configureCordisUserQuestionAnswerer(createCordisUserQuestionAnswerer(source));
+  // info 会话目录来源：插件 ctx.workingDirectory 读到当前会话工作区根
+  configureCordisSessionDirectoryResolver(() => source.workspaceRoot ?? null);
   try {
     return await task();
   } finally {
     configureCordisApprovalResolver(null);
     configureCordisUserQuestionAnswerer(null);
+    resetCordisSessionDirectoryResolver();
   }
 }

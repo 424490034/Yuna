@@ -8054,6 +8054,7 @@ export async function buildIdeToolSet(
                   {
                     threadId: interaction.threadId,
                     signal,
+                    workspaceRoot: workspaceRoot ?? null,
                     ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
                     ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
                     emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),

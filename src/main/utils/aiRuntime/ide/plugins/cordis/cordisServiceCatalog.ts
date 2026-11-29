@@ -59,6 +59,12 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
     providedBy: '本仓 cordisUserQuestionService + IDE ask 表单',
     summary: '向用户提问',
   },
+  {
+    key: 'workingDirectory',
+    level: 'L1',
+    providedBy: '本仓 cordisWorkingDirectoryService',
+    summary: '会话工作目录与访问瀑布',
+  },
   { key: 'agents', level: 'L1', providedBy: '@deepseek-ai/dsh-agent', summary: 'agent 注册表与发起者归属' },
   { key: 'sessions', level: 'L1', providedBy: '@deepseek-ai/dsh-session', summary: '事件溯源会话存储' },
   { key: 'goals', level: 'L1', providedBy: '@deepseek-ai/dsh-goal', summary: '目标创建与推进' },
