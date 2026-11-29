@@ -54,15 +54,24 @@ export function OneBotRiskGateModal({ open, t, onOk, onCancel }: OneBotRiskGateM
 		})();
 	}, [fetchAcknowledge, onOk]);
 
+	// info 确认写入进行中拦截关闭：Esc / 遮罩 / 取消均不生效，避免请求中途丢弃
+	const handleRequestClose = useCallback(() => {
+		if (loading) {
+			return;
+		}
+		onCancel();
+	}, [loading, onCancel]);
+
 	return (
 		<SettingsOverlayModal
 			open={open}
 			title={t('settings.bots.onebot.riskTitle')}
-			onClose={onCancel}
+			onClose={handleRequestClose}
 			onOk={handleOk}
 			okText={t('settings.bots.onebot.riskAccept')}
 			cancelText={t('common.cancel')}
 			confirmLoading={loading}
+			cancelButtonProps={{ disabled: loading }}
 			width={620}
 			zIndex={2500}
 		>
