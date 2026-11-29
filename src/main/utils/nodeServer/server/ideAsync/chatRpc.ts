@@ -736,6 +736,7 @@ import {
 import {
   closeSubAgentTask,
   generateBranchSummaryText,
+  generateIdeSideContextDigest,
   generateIdeSideSummaryText,
   generateIdeThreadTitle,
   getSubAgentTaskStatus,
@@ -10552,7 +10553,18 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'parent-thread-not-found' };
       }
       // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
-      const digest = await collectRecentTurnsDigest(parentThreadId);
+      const rawDigest = await collectRecentTurnsDigest(parentThreadId);
+      // info compact 压缩：最近进展先经 aux 模型压成精要（≤400 字）再带入，失败回退原文截断
+      let digest = rawDigest;
+      if (rawDigest.trim()) {
+        try {
+          digest = await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId });
+        } catch (error) {
+          aiLogger.warn(
+            `[ide-chat] 侧边对话上下文压缩失败（回退原文截断）: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
       const now = Date.now();
       const thread: IdeChatThread = {
         id: `thread-${now}-${randomUUID().slice(0, 6)}`,

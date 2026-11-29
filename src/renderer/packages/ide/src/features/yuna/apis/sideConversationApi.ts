@@ -24,10 +24,10 @@ type ChatRpcEnvelope = {
 	yunaWinId: string;
 };
 
-/** 通用 IdeChatRpc POST 调用 */
-async function invokeChatRpc<T>(action: string, args: unknown[]): Promise<T> {
+/** 通用 IdeChatRpc POST 调用（timeoutMs 可选覆盖实例默认超时） */
+async function invokeChatRpc<T>(action: string, args: unknown[], timeoutMs?: number): Promise<T> {
 	const envelope: ChatRpcEnvelope = { action, args, yunaWinId: readYunaWinId() };
-	const response = await axiosInstance.post(NodeIPCServerUrl.IdeChatRpc, envelope);
+	const response = await axiosInstance.post(NodeIPCServerUrl.IdeChatRpc, envelope, timeoutMs ? { timeout: timeoutMs } : undefined);
 	return (response.data ?? null) as T;
 }
 
@@ -69,9 +69,12 @@ export async function deleteSideConversation(
 
 /** 生成侧边对话摘要（chat:sideSummary，用户手动触发；摘要 ≤500 字） */
 export async function generateSideSummary(threadId: string): Promise<string> {
-	const result = await invokeChatRpc<{ ok: boolean; error?: string; summary?: string }>('chat:sideSummary', [
-		{ threadId },
-	]);
+	// info 摘要请求独立超时 20s（aux 模型常态 5-8s 返回；dev 网络异常时避免 30s 白等）
+	const result = await invokeChatRpc<{ ok: boolean; error?: string; summary?: string }>(
+		'chat:sideSummary',
+		[{ threadId }],
+		20_000,
+	);
 	if (!result.ok || typeof result.summary !== 'string') {
 		throw new Error(result.error ?? 'side-summary-failed');
 	}
