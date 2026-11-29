@@ -1,11 +1,14 @@
 /**
- * 提供商卡片模型列表：模型条目编辑 + 高级参数 + 操作按钮行。
+ * 提供商卡片模型列表：模型摘要行 + 编辑/删除操作 + 编辑抽屉。
  */
 
-import { DEFAULT_MODEL_MAX_OUTPUT_TOKENS, type UserLlmProvider, type UserModelEntry } from '../../../utils/modelCatalog';
+import { useCallback, useMemo, useState } from 'react';
+import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import { useI18n } from '../../../i18n';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import type { ProviderDiscoverState } from './useProviderDiscover';
-import { ModelsModelAdvancedFields } from './ModelsModelAdvancedFields';
+import { ModelsModelEditDrawer } from './ModelsModelEditDrawer';
+import { ModelsModelRow } from './ModelsModelRow';
 
 interface ModelsProviderModelsListProps {
 	/** 目标提供商 */
@@ -26,8 +29,8 @@ interface ModelsProviderModelsListProps {
 	onDiscover: (provider: UserLlmProvider) => void;
 	/** 打开平台表单（添加模型分流） */
 	onEditPlatformProvider: (accountKey: string) => void;
-	/** 追加空模型条目 */
-	onAddModelToProvider: (providerId: string) => void;
+	/** 追加模型条目（可携带新建抽屉已填字段） */
+	onAddModelToProvider: (providerId: string, initial?: Partial<UserModelEntry>) => void;
 	/** 删除提供商 */
 	onRemoveProvider: (pid: string) => void;
 	/** 补丁模型条目 */
@@ -59,6 +62,81 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 		onPickDefaultModel,
 	} = props;
 	const { t } = useI18n();
+	/** 编辑中的模型 id（null=未打开） */
+	const [editingModelId, setEditingModelId] = useState<string | null>(null);
+	/** 是否打开新建模型抽屉 */
+	const [createOpen, setCreateOpen] = useState(false);
+
+	/** 编辑目标模型（随列表过滤可能为空） */
+	const editingModel = useMemo(
+		() => (editingModelId ? subModels.find((model) => model.id === editingModelId) ?? null : null),
+		[editingModelId, subModels],
+	);
+
+	/** 提供商展示名 */
+	const providerName = useMemo(
+		() => (provider.displayName ?? '').trim() || t('settings.providerUntitled'),
+		[provider.displayName, t],
+	);
+
+	/** 抽屉是否打开 */
+	const drawerOpen = editingModel !== null || createOpen;
+
+	/** 关闭编辑抽屉并清空目标 */
+	const closeEditDrawer = useCallback(() => {
+		setEditingModelId(null);
+		setCreateOpen(false);
+	}, []);
+
+	/** 打开新建模型抽屉 */
+	const openCreateDrawer = useCallback(() => {
+		setEditingModelId(null);
+		setCreateOpen(true);
+	}, []);
+
+	/** 打开模型编辑抽屉 */
+	const openEditDrawer = useCallback((modelId: string) => {
+		setCreateOpen(false);
+		setEditingModelId(modelId);
+	}, []);
+
+	/** 添加模型：平台提供商走平台表单，本地提供商走新建抽屉 */
+	const handleAddModel = useCallback(() => {
+		if (platformAccountKey) {
+			onEditPlatformProvider(platformAccountKey);
+			return;
+		}
+		openCreateDrawer();
+	}, [onEditPlatformProvider, openCreateDrawer, platformAccountKey]);
+
+	/** 删除模型前确认 */
+	const confirmRemoveModel = useCallback(
+		(model: UserModelEntry) => {
+			/** 模型展示名（空值回退请求名） */
+			const modelName = (model.displayName ?? '').trim() || model.requestName.trim();
+			settingsOverlayConfirm({
+				title: t('settings.removeModel'),
+				content: modelName,
+				danger: true,
+				okText: t('common.delete'),
+				cancelText: t('common.cancel'),
+				onOk: () => onRemoveEntry(model.id),
+			});
+		},
+		[onRemoveEntry, t],
+	);
+
+	/** 删除提供商前确认（连带其下所有模型） */
+	const confirmRemoveProvider = useCallback(() => {
+		settingsOverlayConfirm({
+			title: t('settings.removeProvider'),
+			content: t('settings.modelsProviderLead'),
+			danger: true,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			onOk: () => onRemoveProvider(provider.id),
+		});
+	}, [onRemoveProvider, provider.id, t]);
 
 	return (
 		<>
@@ -79,28 +157,18 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 								: t('settings.searchProviderModels')}
 						</button>
 					) : null}
-					{platformAccountKey ? (
-						<button
-							type="button"
-							className="ref-settings-add-model ref-settings-add-model--small"
-							onClick={() => onEditPlatformProvider(platformAccountKey)}
-						>
-							{t('settings.addModelToProvider')}
-						</button>
-					) : (
-						<button
-							type="button"
-							className="ref-settings-add-model ref-settings-add-model--small"
-							onClick={() => onAddModelToProvider(provider.id)}
-						>
-							{t('settings.addModelToProvider')}
-						</button>
-					)}
+					<button
+						type="button"
+						className="ref-settings-add-model ref-settings-add-model--small"
+						onClick={handleAddModel}
+					>
+						{t('settings.addModelToProvider')}
+					</button>
 					{!isPlatformManaged ? (
 						<button
 							type="button"
 							className="ref-settings-remove-model"
-							onClick={() => onRemoveProvider(provider.id)}
+							onClick={confirmRemoveProvider}
 							title={t('settings.removeProvider')}
 						>
 							{t('settings.removeProvider')}
@@ -119,75 +187,28 @@ export function ModelsProviderModelsList(props: ModelsProviderModelsListProps) {
 			) : null}
 
 			<ul className="ref-settings-provider-model-list">
-				{subModels.map((m) => {
-					const maxOut = m.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS;
-					const temperatureMode = m.temperatureMode === 'custom' ? 'custom' : 'auto';
-					// info 平台（openclaw）模型条目：只读展示，仅允许"设为默认"
-					const isPlatformModel = isPlatformManaged;
-					return (
-						<li
-							key={m.id}
-							data-model-id={m.id}
-							className="ref-settings-user-model-card ref-settings-user-model-card--v2 ref-settings-user-model-card--nested"
-						>
-							<div className="ref-settings-model-v2-head">
-								<label className="ref-settings-field ref-settings-field--compact ref-settings-model-v2-name">
-									<span>{t('settings.displayName')}</span>
-									<input
-										value={m.displayName}
-										onChange={(e) => onPatchEntry(m.id, { displayName: e.target.value })}
-										placeholder={t('settings.displayNamePh')}
-										disabled={isPlatformModel}
-									/>
-								</label>
-								<div className="ref-settings-model-v2-actions">
-									{/* info 平台模型保留「平台」徽标，同时开放「设为默认」（IDE 全局默认模型可用平台模型） */}
-									{isPlatformModel ? (
-										<span className="ref-settings-default-pill">{t('settings.platformModelBadge')}</span>
-									) : null}
-									{defaultModel === m.id ? (
-										<span className="ref-settings-default-pill">{t('settings.defaultChat')}</span>
-									) : (
-										<button type="button" className="ref-settings-set-default" onClick={() => onPickDefaultModel(m.id)}>
-											{t('settings.setDefault')}
-										</button>
-									)}
-									{!isPlatformModel ? (
-										<button
-											type="button"
-											className="ref-settings-remove-model"
-											onClick={() => onRemoveEntry(m.id)}
-											title={t('settings.removeModel')}
-										>
-											{t('settings.removeModel')}
-										</button>
-									) : null}
-								</div>
-							</div>
-							<div className="ref-settings-model-v2-grid ref-settings-model-v2-grid--single">
-								<label className="ref-settings-field ref-settings-field--compact">
-									<span>{t('settings.requestName')}</span>
-									<input
-										value={m.requestName}
-										onChange={(e) => onPatchEntry(m.id, { requestName: e.target.value })}
-										placeholder={t('settings.requestNamePh')}
-										disabled={isPlatformModel}
-									/>
-								</label>
-							</div>
-							<details className="ref-settings-model-advanced">
-								<summary className="ref-settings-model-advanced-summary">{t('settings.modelAdvanced')}</summary>
-								<ModelsModelAdvancedFields
-									entry={m}
-									temperatureMode={temperatureMode}
-									maxOutputTokens={maxOut}
-									onPatchEntry={onPatchEntry}
-								/>
-							</details>
-						</li>
-					);
-				})}
+				{subModels.map((m) => (
+					<ModelsModelRow
+						key={m.id}
+						model={m}
+						isPlatformModel={isPlatformManaged}
+						isDefault={defaultModel === m.id}
+						onPickDefaultModel={onPickDefaultModel}
+						onEdit={openEditDrawer}
+						onRemove={confirmRemoveModel}
+					/>
+				))}
 			</ul>
+
+			<ModelsModelEditDrawer
+				open={drawerOpen}
+				providerId={provider.id}
+				providerName={providerName}
+				entry={editingModel}
+				onClose={closeEditDrawer}
+				onPatchEntry={onPatchEntry}
+				onAddModelToProvider={onAddModelToProvider}
+			/>
 		</>
 	);
 }

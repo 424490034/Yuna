@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, message } from 'antd';
 
 import { useI18n } from '../../../i18n';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { VoidSelect } from '../../common/VoidSelect';
 
 /** 模型条目最小形状 */
@@ -60,6 +61,8 @@ export function FindSettingsCard() {
 	const [hitThreshold, setHitThreshold] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
+	// info 编辑抽屉可见
+	const [editOpen, setEditOpen] = useState(false);
 
 	/** 读取设置并回填本卡状态 */
 	const reload = useCallback(async () => {
@@ -96,6 +99,19 @@ export function FindSettingsCard() {
 		}));
 	}, [root.models?.entries]);
 
+	/** 启用状态摘要文案 */
+	const enabledLabel = useMemo(() => {
+		if (enabled === 'on') return t('settings.builtinTools.findOn');
+		if (enabled === 'off') return t('settings.builtinTools.findOff');
+		return t('settings.builtinTools.findAuto');
+	}, [enabled, t]);
+
+	/** 判官模型摘要文案（空值展示继承提示） */
+	const judgeLabel = useMemo(() => {
+		if (!judgeModel.trim()) return t('settings.builtinTools.findJudgeInherit');
+		return modelOptions.find((option) => option.value === judgeModel)?.label ?? judgeModel;
+	}, [judgeModel, modelOptions, t]);
+
 	/** 保存 find 设置 */
 	const save = useCallback(async () => {
 		if (!shell) {
@@ -118,6 +134,7 @@ export function FindSettingsCard() {
 			});
 			message.success(t('settings.builtinTools.findSaved'));
 			await reload();
+			setEditOpen(false);
 		} catch {
 			message.error(t('settings.builtinTools.findSaveFailed'));
 		} finally {
@@ -134,6 +151,44 @@ export function FindSettingsCard() {
 				<p className="ref-settings-agent-card-desc ref-settings-a-desc-top">
 					{t('settings.builtinTools.findCardDesc')}
 				</p>
+				{/* info 摘要：启用状态 */}
+				<div className="ref-settings-field">
+					<span>{t('settings.builtinTools.findEnabled')}</span>
+					<span>{enabledLabel}</span>
+				</div>
+				{/* info 摘要：判官模型 */}
+				<div className="ref-settings-field">
+					<span>{t('settings.builtinTools.findJudgeModel')}</span>
+					<span>{judgeLabel}</span>
+				</div>
+				{/* info 编辑入口：打开配置抽屉 */}
+				<Button
+					size="small"
+					className="ref-settings-inline-btn"
+					aria-label={t('settings.builtinTools.edit')}
+					disabled={loading}
+					onClick={() => setEditOpen(true)}
+				>
+					{t('settings.builtinTools.edit')}
+				</Button>
+			</div>
+			{/* info find 配置编辑抽屉：字段与原页内表单一致 */}
+			<SettingsOverlayDrawer
+				open={editOpen}
+				title={t('settings.builtinTools.findCard')}
+				width={480}
+				onClose={() => setEditOpen(false)}
+				footer={
+					<div className="ref-builtin-tool-actions">
+						<Button onClick={() => setEditOpen(false)} disabled={saving}>
+							{t('common.cancel')}
+						</Button>
+						<Button type="primary" loading={saving} disabled={loading} onClick={save}>
+							{saving ? t('settings.builtinTools.saving') : t('settings.builtinTools.findSave')}
+						</Button>
+					</div>
+				}
+			>
 				<div className="ref-settings-field">
 					<span>{t('settings.builtinTools.findEnabled')}</span>
 					<VoidSelect
@@ -179,10 +234,7 @@ export function FindSettingsCard() {
 						{t('settings.builtinTools.findCardDesc')}
 					</p>
 				</div>
-				<Button loading={saving} disabled={loading} onClick={save}>
-					{t('settings.builtinTools.findSave')}
-				</Button>
-			</div>
+			</SettingsOverlayDrawer>
 		</section>
 	);
 }

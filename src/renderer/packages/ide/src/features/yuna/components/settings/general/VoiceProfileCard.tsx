@@ -1,4 +1,4 @@
-/** 音色档案管理卡（列表 + 新增/编辑/删除/试听；行内展开编辑表单） */
+/** 音色档案管理卡（列表 + 新增/编辑/删除/试听；编辑表单在独立抽屉中展开） */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
@@ -8,6 +8,7 @@ import {
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { useGptSovitsAction } from '../../../apis/gptsovits';
 import { useI18n } from '../../../i18n';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
 	CardDesc,
 	EngineBadge,
@@ -228,21 +229,28 @@ export function VoiceProfileCard({ profiles, bindings, onProfilesChange, onBindi
 						</ProfileRowActions>
 					</ProfileRow>
 				))}
-				{editingId !== null ? (
+				<div>
+					<ResetButton type="button" onClick={() => setEditingId('new')}>
+						{t('settings.general.voiceProfileAdd')}
+					</ResetButton>
+				</div>
+			</OverrideList>
+
+			{editingId !== null ? (
+				<SettingsOverlayDrawer
+					open
+					title={editingId === 'new' ? t('settings.general.voiceProfileAdd') : t('settings.general.voiceProfileEdit')}
+					width={480}
+					onClose={() => setEditingId(null)}
+				>
 					<VoiceProfileForm
 						profile={editingProfile}
 						sovitsOptions={sovitsOptions}
 						onSave={handleSave}
 						onCancel={() => setEditingId(null)}
 					/>
-				) : (
-					<div>
-						<ResetButton type="button" onClick={() => setEditingId('new')}>
-							{t('settings.general.voiceProfileAdd')}
-						</ResetButton>
-					</div>
-				)}
-			</OverrideList>
+				</SettingsOverlayDrawer>
+			) : null}
 		</Section>
 	);
 }

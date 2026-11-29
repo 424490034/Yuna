@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization, AgentToolPermissionRule, RetryFallbackOn, ShellPermissionMode, ToolPermissionBehavior } from '../../types/agentSettingsTypes';
 import { defaultAgentCustomization } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
+import { AccountChip, AccountPicker } from './SettingsAgentRuntimeCards.styles';
+import { SettingsOverlayDrawer, SettingsOverlayModal } from './SettingsOverlayShells';
 import type { UserModelEntry, UserLlmProvider } from '../../utils/modelCatalog';
 import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { getShellPermissionMode, shellPermissionModeToAgentPatch } from '../../types/shellPermissionMode';
@@ -83,6 +85,88 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 		],
 		[t]
 	);
+
+	/** 工具权限规则编辑态（index=-1 表示新增草稿） */
+	const [toolRuleEditor, setToolRuleEditor] = useState<{
+		mode: 'create' | 'edit';
+		index: number;
+		draft: AgentToolPermissionRule;
+	} | null>(null);
+	/** xdev 设备白名单抽屉开关 */
+	const [xdevOpen, setXdevOpen] = useState(false);
+	/** xdev 设备输入草稿 */
+	const [xdevDraft, setXdevDraft] = useState('');
+
+	/** 当前 xdev 设备列表 */
+	const xdevDevices = v.xdevInlineDevices ?? [];
+
+	/** 打开新增工具权限规则弹窗 */
+	const openToolRuleCreate = () => {
+		setToolRuleEditor({
+			mode: 'create',
+			index: -1,
+			draft: {
+				id: newToolPermRuleId(),
+				behavior: 'allow',
+				toolName: 'Bash',
+				ruleContent: '',
+			},
+		});
+	};
+
+	/** 打开编辑工具权限规则弹窗 */
+	const openToolRuleEdit = (rule: AgentToolPermissionRule, index: number) => {
+		setToolRuleEditor({ mode: 'edit', index, draft: { ...rule } });
+	};
+
+	/** 工具权限规则草稿变更：编辑既有规则时即时落盘，新增仅更新草稿 */
+	const handleToolRuleDraft = (partial: Partial<AgentToolPermissionRule>) => {
+		if (!toolRuleEditor) {
+			return;
+		}
+		const nextDraft = { ...toolRuleEditor.draft, ...partial };
+		setToolRuleEditor({ ...toolRuleEditor, draft: nextDraft });
+		if (toolRuleEditor.mode === 'edit') {
+			const list = [...(v.toolPermissionRules ?? [])];
+			list[toolRuleEditor.index] = nextDraft;
+			patch({ toolPermissionRules: list });
+		}
+	};
+
+	/** 工具权限规则弹窗确认：新增规则写入列表，编辑规则直接关闭 */
+	const handleToolRuleSubmit = () => {
+		if (!toolRuleEditor) {
+			return;
+		}
+		if (toolRuleEditor.mode === 'create') {
+			patch({ toolPermissionRules: [...(v.toolPermissionRules ?? []), toolRuleEditor.draft] });
+		}
+		setToolRuleEditor(null);
+	};
+
+	/** 新增 xdev 设备（支持逗号/换行批量录入并去重） */
+	const addXdevDevices = () => {
+		const parts = xdevDraft
+			.split(/[,\n]/)
+			.map((part) => part.trim())
+			.filter((part) => part !== '');
+		if (parts.length === 0) {
+			return;
+		}
+		const merged = [...xdevDevices];
+		for (const part of parts) {
+			if (!merged.includes(part)) {
+				merged.push(part);
+			}
+		}
+		patch({ xdevInlineDevices: merged });
+		setXdevDraft('');
+	};
+
+	/** 移除单个 xdev 设备 */
+	const removeXdevDevice = (device: string) => {
+		patch({ xdevInlineDevices: xdevDevices.filter((item) => item !== device) });
+	};
 
 	/** 单轮硬超时档位（0=不限制；缺省 1h 轮级墙钟末级兜底，超出即中止本轮） */
 	const roundHardTimeoutOptions = useMemo(() => {
@@ -353,26 +437,28 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 						]}
 					/>
 				</label>
-				<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
+				<div className="ref-settings-field ref-settings-field--compact ref-settings-a-field-tight">
 					<span>{t('agentSettings.xdevInlineLabel')}</span>
 					<p className="ref-settings-agent-card-desc ref-settings-a-desc-inline">
 						{t('agentSettings.xdevInlineDesc')}
 					</p>
-					<input
-						type="text"
-						className="ref-settings-agent-number ref-settings-a-input-full"
-						placeholder={t('agentSettings.xdevInlinePlaceholder')}
-						value={(v.xdevInlineDevices ?? []).join(', ')}
-						onChange={(e) =>
-							patch({
-								xdevInlineDevices: e.target.value
-									.split(',')
-									.map((part) => part.trim())
-									.filter((part) => part !== ''),
-							})
-						}
-					/>
-				</label>
+					<div className="ref-settings-agent-card-row">
+						<input
+							type="text"
+							className="ref-settings-agent-number ref-settings-a-input-full"
+							aria-label={t('agentSettings.xdevInlineLabel')}
+							value={xdevDevices.join(', ')}
+							readOnly
+						/>
+						<button
+							type="button"
+							className="ref-settings-agent-new-btn"
+							onClick={() => setXdevOpen(true)}
+						>
+							{t('common.edit')}
+						</button>
+					</div>
+				</div>
 				<div className="ref-settings-agent-card-row ref-settings-a-row-spaced">
 					<div>
 						<div className="ref-settings-agent-card-title">{t('agentSettings.mistakeLimitTitle')}</div>
@@ -752,81 +838,53 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 					</p>
 				) : null}
 				<ul className="ref-settings-agent-list ref-settings-tool-perm-rule-list ref-settings-a-list-top12">
-					{(v.toolPermissionRules ?? []).map((rule, idx) => (
-						<li key={rule.id ?? `tp-${idx}`} className="ref-settings-agent-item ref-settings-tool-perm-rule-item">
-							<div className="ref-settings-tool-perm-rule-fields">
-								<label className="ref-settings-field ref-settings-field--compact ref-settings-a-rule-field-narrow">
-									<span>{t('agentBehavior.toolRuleBehavior')}</span>
-									<VoidSelect
-										ariaLabel={t('agentBehavior.toolRuleBehavior')}
-										value={rule.behavior}
-										onChange={(next) => {
-											const list = [...(v.toolPermissionRules ?? [])];
-											list[idx] = {
-												...rule,
-												behavior: next as ToolPermissionBehavior,
-											};
-											patch({ toolPermissionRules: list });
-										}}
-										options={toolRuleBehaviorOptions}
-									/>
-								</label>
-								<label className="ref-settings-field ref-settings-field--compact ref-settings-a-rule-field-grow">
-									<span>{t('agentBehavior.toolRuleToolName')}</span>
+					{(v.toolPermissionRules ?? []).map((rule, idx) => {
+						const behaviorLabel =
+							toolRuleBehaviorOptions.find((option) => option.value === rule.behavior)?.label ??
+							rule.behavior;
+						return (
+							<li key={rule.id ?? `tp-${idx}`} className="ref-settings-agent-item ref-settings-tool-perm-rule-item">
+								<div className="ref-settings-agent-item-head">
+									<span className="ref-settings-agent-origin-badge ref-settings-agent-origin-badge--user">
+										{behaviorLabel}
+									</span>
 									<input
-										type="text"
+										className="ref-settings-agent-item-name"
 										value={rule.toolName}
-										placeholder="Bash"
-										onChange={(e) => {
-											const next = [...(v.toolPermissionRules ?? [])];
-											next[idx] = { ...rule, toolName: e.target.value };
-											patch({ toolPermissionRules: next });
-										}}
+										aria-label={t('agentBehavior.toolRuleToolName')}
+										readOnly
 									/>
-								</label>
-							</div>
-							<label className="ref-settings-field ref-settings-field--compact ref-settings-a-field-top8">
-								<span>{t('agentBehavior.toolRuleContent')}</span>
-								<input
-									type="text"
-									value={rule.ruleContent ?? ''}
-									placeholder={t('agentBehavior.toolRuleContentPh')}
-									onChange={(e) => {
-										const next = [...(v.toolPermissionRules ?? [])];
-										next[idx] = { ...rule, ruleContent: e.target.value || undefined };
-										patch({ toolPermissionRules: next });
-									}}
-								/>
-							</label>
-							<div className="ref-settings-tool-perm-rule-footer">
-								<button
-									type="button"
-									className="ref-settings-tool-perm-rule-delete"
-									onClick={() => {
-										patch({
-											toolPermissionRules: removeToolPermissionRuleAt(v.toolPermissionRules ?? [], idx),
-										});
-									}}
-								>
-									<IconTrash className="ref-settings-tool-perm-rule-delete-ico" />
-									<span>{t('agentBehavior.toolRuleRemove')}</span>
-								</button>
-							</div>
-						</li>
-					))}
+									<button
+										type="button"
+										className="ref-settings-agent-new-btn"
+										onClick={() => openToolRuleEdit(rule, idx)}
+									>
+										{t('common.edit')}
+									</button>
+									<button
+										type="button"
+										className="ref-settings-tool-perm-rule-delete"
+										aria-label={t('agentBehavior.toolRuleRemove')}
+										onClick={() => {
+											patch({
+												toolPermissionRules: removeToolPermissionRuleAt(v.toolPermissionRules ?? [], idx),
+											});
+										}}
+									>
+										<IconTrash className="ref-settings-tool-perm-rule-delete-ico" />
+									</button>
+								</div>
+								{rule.ruleContent?.trim() ? (
+									<p className="ref-settings-agent-card-desc">{rule.ruleContent}</p>
+								) : null}
+							</li>
+						);
+					})}
 				</ul>
 				<button
 					type="button"
 					className="ref-settings-agent-new-btn ref-settings-a-newbtn-top"
-					onClick={() => {
-						const row: AgentToolPermissionRule = {
-							id: newToolPermRuleId(),
-							behavior: 'allow',
-							toolName: 'Bash',
-							ruleContent: '',
-						};
-						patch({ toolPermissionRules: [...(v.toolPermissionRules ?? []), row] });
-					}}
+					onClick={openToolRuleCreate}
 				>
 					{t('agentBehavior.toolRuleAdd')}
 				</button>
@@ -873,6 +931,129 @@ export function SettingsAgentBehaviorPanel({ value, onChange, workspaceOpen, mod
 
 			{/* 源代码管理：视图、提交输入与提交行为偏好 */}
 			<ScmSettingsSection />
+
+			{/* 工具权限规则单条编辑弹窗（编辑即时落盘，新增草稿确认后写入） */}
+			<SettingsOverlayModal
+				open={toolRuleEditor !== null}
+				title={`${t('agentBehavior.toolRulesTitle')} · ${
+					toolRuleEditor?.mode === 'create' ? t('agentSettings.new') : t('common.edit')
+				}`}
+				width={520}
+				footer={null}
+				onClose={() => setToolRuleEditor(null)}
+			>
+				{toolRuleEditor ? (
+					<>
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span>{t('agentBehavior.toolRuleBehavior')}</span>
+							<VoidSelect
+								ariaLabel={t('agentBehavior.toolRuleBehavior')}
+								value={toolRuleEditor.draft.behavior}
+								onChange={(next) =>
+									handleToolRuleDraft({ behavior: next as ToolPermissionBehavior })
+								}
+								options={toolRuleBehaviorOptions}
+							/>
+						</label>
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span>{t('agentBehavior.toolRuleToolName')}</span>
+							<input
+								type="text"
+								value={toolRuleEditor.draft.toolName}
+								placeholder="Bash"
+								onChange={(event) => handleToolRuleDraft({ toolName: event.target.value })}
+							/>
+						</label>
+						<label className="ref-settings-field ref-settings-field--compact">
+							<span>{t('agentBehavior.toolRuleContent')}</span>
+							<input
+								type="text"
+								value={toolRuleEditor.draft.ruleContent ?? ''}
+								placeholder={t('agentBehavior.toolRuleContentPh')}
+								onChange={(event) =>
+									handleToolRuleDraft({ ruleContent: event.target.value || undefined })
+								}
+							/>
+						</label>
+						<div className="ref-settings-agent-head-actions">
+							{toolRuleEditor.mode === 'create' ? (
+								<button
+									type="button"
+									className="ref-settings-agent-new-btn"
+									onClick={() => setToolRuleEditor(null)}
+								>
+									{t('common.cancel')}
+								</button>
+							) : null}
+							<button
+								type="button"
+								className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+								onClick={
+									toolRuleEditor.mode === 'create'
+										? handleToolRuleSubmit
+										: () => setToolRuleEditor(null)
+								}
+							>
+								{toolRuleEditor.mode === 'create' ? t('common.save') : t('common.close')}
+							</button>
+						</div>
+					</>
+				) : null}
+			</SettingsOverlayModal>
+
+			{/* xdev 设备白名单抽屉（标签式增删，改动即时落盘） */}
+			<SettingsOverlayDrawer
+				open={xdevOpen}
+				title={`${t('agentSettings.xdevInlineLabel')} · ${t('common.edit')}`}
+				width={480}
+				onClose={() => setXdevOpen(false)}
+			>
+				<div className="ref-settings-field">
+					<span>{t('agentSettings.xdevInlineDesc')}</span>
+					<AccountPicker>
+						{xdevDevices.map((device) => (
+							<AccountChip
+								key={device}
+								type="button"
+								className="is-on"
+								aria-pressed
+								onClick={() => removeXdevDevice(device)}
+							>
+								{device} ×
+							</AccountChip>
+						))}
+					</AccountPicker>
+				</div>
+				<div className="ref-settings-field ref-settings-field--compact">
+					<span>{t('agentSettings.xdevInlineLabel')}</span>
+					<div className="ref-settings-tool-perm-rule-fields">
+						<input
+							type="text"
+							placeholder={t('agentSettings.xdevInlinePlaceholder')}
+							value={xdevDraft}
+							onChange={(event) => setXdevDraft(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === 'Enter') {
+									event.preventDefault();
+									addXdevDevices();
+								}
+							}}
+						/>
+						<button type="button" className="ref-settings-agent-new-btn" onClick={addXdevDevices}>
+							{t('common.add')}
+						</button>
+					</div>
+				</div>
+				<div className="ref-settings-agent-head-actions">
+					<button
+						type="button"
+						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+						onClick={() => setXdevOpen(false)}
+					>
+						{t('common.close')}
+					</button>
+				</div>
+			</SettingsOverlayDrawer>
 		</div>
 	);
 }

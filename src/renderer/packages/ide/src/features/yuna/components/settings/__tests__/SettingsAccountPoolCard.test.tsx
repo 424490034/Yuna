@@ -1,7 +1,7 @@
 /**
  * SettingsAccountPoolCard.test — 账户池默认渲染、保存参数、校验拒绝与统计展示。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import { defaultAgentCustomization, type AgentCustomization } from '../../../types/agentSettingsTypes';
@@ -92,15 +92,26 @@ describe('SettingsAccountPoolCard', () => {
 
 	it('保存时回传归一化账户池设置', async () => {
 		const { onChange } = renderCard(defaultAgentCustomization());
+		// info 新增账户池打开编辑抽屉，填写后在抽屉内保存草稿
 		fireEvent.click(screen.getByRole('button', { name: '新增账户池' }));
-		fireEvent.change(screen.getByLabelText('池 id'), { target: { value: 'team' } });
-		fireEvent.change(screen.getByLabelText('展示名'), { target: { value: '团队池' } });
-		const accountChip = screen.getByText('账户 A').closest('button');
+		const body = await waitFor(() => {
+			const el = document.querySelector('.ant-drawer-body');
+			if (!el) {
+				throw new Error('pool editor drawer not open');
+			}
+			return el as HTMLElement;
+		});
+		const drawer = within(body);
+		fireEvent.change(drawer.getByLabelText('池 id'), { target: { value: 'team' } });
+		fireEvent.change(drawer.getByLabelText('展示名'), { target: { value: '团队池' } });
+		const accountChip = drawer.getByText('账户 A').closest('button');
 		expect(accountChip).not.toBeNull();
 		if (accountChip) {
 			fireEvent.click(accountChip);
 		}
-		fireEvent.change(screen.getByLabelText('并发上限'), { target: { value: '2' } });
+		fireEvent.change(drawer.getByLabelText('并发上限'), { target: { value: '2' } });
+		fireEvent.click(drawer.getByRole('button', { name: '保存' }));
+		// info 抽屉保存后回到卡片，点击卡片整体保存触发 onChange
 		fireEvent.click(screen.getByRole('button', { name: '保存账户池' }));
 
 		expect(onChange).toHaveBeenCalledTimes(1);

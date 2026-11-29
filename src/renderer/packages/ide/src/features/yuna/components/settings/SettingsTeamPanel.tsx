@@ -6,7 +6,7 @@ import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useI18n } from '../../i18n';
 import { buildDefaultCustomTeamExperts, getTeamSourceDefaults, inferTeamSource } from '../../utils/teamPresetCatalog';
 import { VoidSelect } from '../common/VoidSelect';
-import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { SettingsOverlayDrawer } from './SettingsOverlayShells';
 
 type Props = {
 	value: TeamSettings;
@@ -14,6 +14,19 @@ type Props = {
 	modelEntries: UserModelEntry[];
 	modelProviders?: UserLlmProvider[];
 };
+
+/** 角色编辑目标：计划/交付审查员或自定义角色 */
+type RoleEditorTarget = 'planReviewer' | 'deliveryReviewer' | 'custom';
+
+/** 角色编辑抽屉状态 */
+interface RoleEditorState {
+	/** 编辑目标 */
+	target: RoleEditorTarget;
+	/** 草稿（未保存前不写回父级） */
+	draft: TeamExpertConfig;
+	/** 是否为新建角色 */
+	isNew: boolean;
+}
 
 const ROLE_IDS: TeamRoleType[] = ['team_lead', 'frontend', 'backend', 'qa', 'reviewer', 'custom'];
 // info 内置目录回退占位（仅展示用；真实路径由主进程 team:getBuiltinCatalog 返回，回退值不携带本机路径）
@@ -105,11 +118,9 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 	const teamSource = inferTeamSource(value);
 	const experts = Array.isArray(value.experts) ? value.experts : [];
 	const customRoleList = experts;
-	const [editingRole, setEditingRole] = useState<TeamExpertConfig | null>(null);
+	// info 角色编辑抽屉状态（统一承载审查员与自定义角色编辑）
+	const [roleEditor, setRoleEditor] = useState<RoleEditorState | null>(null);
 	const [builtinCatalog, setBuiltinCatalog] = useState<BuiltinTeamCatalogPayload | null>(null);
-
-	// info Esc 经设置页弹层栈统一关闭（只关最上层）
-	useSettingsOverlayEscape(editingRole !== null, () => setEditingRole(null));
 
 	useEffect(() => {
 		let cancelled = false;
@@ -221,19 +232,11 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 		[builtinExpertModelOverrides, builtinExperts]
 	);
 	const builtinInheritedCount = Math.max(0, builtinExperts.length - builtinOverrideCount);
-	const reviewerModelOptions = useMemo(
-		() =>
-			teamSource === 'builtin'
-				? builtinRoleModelOptions
-				: teamModelOptions,
-		[teamSource, builtinRoleModelOptions, teamModelOptions]
-	);
-
 	const switchTeamSource = (nextSource: TeamSource) => {
 		if (nextSource === teamSource) {
 			return;
 		}
-		setEditingRole(null);
+		setRoleEditor(null);
 		onChange({
 			...value,
 			source: nextSource,
@@ -275,38 +278,51 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 		});
 	};
 
-	const patchNamedReviewer = (
-		key: 'planReviewer' | 'deliveryReviewer',
-		kind: 'plan' | 'delivery',
-		patch: Partial<TeamExpertConfig>
-	) => {
-		const current = (key === 'planReviewer' ? value.planReviewer : value.deliveryReviewer) ?? newReviewer(kind);
-		setNamedReviewer(key, { ...current, ...patch });
+	// 打开自定义角色编辑抽屉（新建或编辑）
+	const openRoleEditor = (role: TeamExpertConfig, isNew: boolean) => {
+		setRoleEditor({ target: 'custom', draft: { ...role }, isNew });
 	};
 
-	const patchEditingRole = (patch: Partial<TeamExpertConfig>) => {
-		if (editingRole) {
-			setEditingRole({ ...editingRole, ...patch });
-		}
+	// 打开计划/交付审查员编辑抽屉
+	const openReviewerEditor = (key: 'planReviewer' | 'deliveryReviewer', kind: 'plan' | 'delivery') => {
+		const current = value[key] ?? newReviewer(kind);
+		setRoleEditor({ target: key, draft: { ...current }, isNew: !value[key] });
 	};
 
-	const saveEditingRole = () => {
-		if (!editingRole) {
+	// 更新抽屉内的角色草稿
+	const patchRoleDraft = (patch: Partial<TeamExpertConfig>) => {
+		setRoleEditor((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));
+	};
+
+	// 关闭角色编辑抽屉（丢弃草稿）
+	const closeRoleEditor = () => {
+		setRoleEditor(null);
+	};
+
+	// 保存角色编辑抽屉：审查员写回对应字段，自定义角色插入或更新专家列表
+	const saveRoleEditor = () => {
+		if (!roleEditor) {
 			return;
 		}
-		const isExisting = customRoleList.some((role) => role.id === editingRole.id);
-		const nextExperts = isExisting
-			? customRoleList.map((role) => (role.id === editingRole.id ? editingRole : role))
-			: [...customRoleList, editingRole];
-		onChange({
-			...value,
-			source: 'custom',
-			useDefaults: false,
-			experts: nextExperts,
-		});
-		setEditingRole(null);
+		const { target, draft } = roleEditor;
+		if (target === 'custom') {
+			const isExisting = customRoleList.some((role) => role.id === draft.id);
+			const nextExperts = isExisting
+				? customRoleList.map((role) => (role.id === draft.id ? draft : role))
+				: [...customRoleList, draft];
+			onChange({
+				...value,
+				source: 'custom',
+				useDefaults: false,
+				experts: nextExperts,
+			});
+		} else {
+			setNamedReviewer(target, draft);
+		}
+		setRoleEditor(null);
 	};
 
+	// 删除自定义角色
 	const removeRole = (id: string) => {
 		onChange({
 			...value,
@@ -314,9 +330,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 			useDefaults: false,
 			experts: customRoleList.filter((role) => role.id !== id),
 		});
-		if (editingRole?.id === id) {
-			setEditingRole(null);
-		}
+		setRoleEditor((prev) => (prev?.draft.id === id ? null : prev));
 	};
 
 	return (
@@ -494,7 +508,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 									key={role.id}
 									type="button"
 									className="ref-settings-team-badge"
-									onClick={() => setEditingRole(role)}
+									onClick={() => openRoleEditor(role, false)}
 								>
 									<div className="ref-settings-team-badge-header">
 										<h4 className="ref-settings-team-badge-name">{role.name || t('settings.team.untitledRole')}</h4>
@@ -530,7 +544,7 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 						<button
 							type="button"
 							className="ref-settings-team-badge is-add"
-							onClick={() => setEditingRole(newRole())}
+							onClick={() => openRoleEditor(newRole(), true)}
 						>
 							+ {t('settings.team.addRole')}
 						</button>
@@ -585,59 +599,40 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							</div>
 							{reviewerConfig.value ? (
 								<>
+									{/* info 审查员摘要：编辑入口统一打开角色编辑抽屉 */}
 									<div className="ref-settings-team-role-grid ref-settings-a-team-grid-gap">
-										<label className="ref-settings-field ref-settings-field--compact">
+										<div className="ref-settings-field ref-settings-field--compact">
 											<span>{t('settings.team.roleName')}</span>
-											<input
-												value={reviewerConfig.value.name}
-												onChange={(event) =>
-													patchNamedReviewer(reviewerConfig.key, reviewerConfig.kind, {
-														name: event.target.value,
-													})
-												}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
+											<strong className="ref-settings-a-model-ellipsis">
+												{reviewerConfig.value.name || t('settings.team.untitledRole')}
+											</strong>
+										</div>
+										<div className="ref-settings-field ref-settings-field--compact">
 											<span>{t('settings.team.model')}</span>
-											<VoidSelect
-												variant="compact"
-												ariaLabel={t('settings.team.model')}
-												value={reviewerConfig.value.preferredModelId ?? ''}
-												onChange={(selected) =>
-													patchNamedReviewer(reviewerConfig.key, reviewerConfig.kind, {
-														preferredModelId: selected || undefined,
-													})
-												}
-												options={reviewerModelOptions}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact ref-settings-a-span-all">
+											<strong className="ref-settings-a-model-ellipsis">
+												{modelDisplayText(
+													reviewerConfig.value.preferredModelId,
+													modelEntries,
+													modelProviders
+												) ?? '—'}
+											</strong>
+										</div>
+										<div className="ref-settings-field ref-settings-field--compact ref-settings-a-span-all">
 											<span>{t('settings.team.toolsCsv')}</span>
-											<input
-												value={(reviewerConfig.value.allowedTools ?? []).join(', ')}
-												onChange={(event) =>
-													patchNamedReviewer(reviewerConfig.key, reviewerConfig.kind, {
-														allowedTools: event.target.value
-															.split(',')
-															.map((item) => item.trim())
-															.filter(Boolean),
-													})
-												}
-											/>
-										</label>
+											<strong className="ref-settings-a-model-ellipsis">
+												{(reviewerConfig.value.allowedTools ?? []).join(', ') || '—'}
+											</strong>
+										</div>
 									</div>
-									<label className="ref-settings-field">
-										<span>{t('settings.team.prompt')}</span>
-										<textarea
-											className="ref-settings-models-search ref-settings-a-prompt-editor"
-											value={reviewerConfig.value.systemPrompt}
-											onChange={(event) =>
-												patchNamedReviewer(reviewerConfig.key, reviewerConfig.kind, {
-													systemPrompt: event.target.value,
-												})
-											}
-										/>
-									</label>
+									<div className="ref-settings-a-team-actions-right">
+										<button
+											type="button"
+											className="ref-settings-add-model"
+											onClick={() => openReviewerEditor(reviewerConfig.key, reviewerConfig.kind)}
+										>
+											{t('common.edit')}
+										</button>
+									</div>
 								</>
 							) : null}
 						</div>
@@ -645,67 +640,102 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 				</div>
 			</section>
 
-			{teamSource === 'custom' && editingRole ? (
-				<div className="modal-backdrop" onClick={() => setEditingRole(null)}>
-					<div className="modal ref-settings-a-team-modal" onClick={(event) => event.stopPropagation()}>
-						<h2 className="ref-settings-a-team-modal-title">{editingRole.name || t('settings.team.untitledRole')}</h2>
-
-						<div className="ref-settings-team-role-head ref-settings-a-team-role-block">
-							<div>
-								<p>{editingRole.assignmentKey || editingRole.roleType}</p>
+			{/* info 统一角色编辑抽屉：计划/交付审查员与自定义角色共用一套表单 */}
+			<SettingsOverlayDrawer
+				open={roleEditor !== null}
+				width={520}
+				title={roleEditor?.draft.name || t('settings.team.untitledRole')}
+				onClose={closeRoleEditor}
+				footer={
+					roleEditor ? (
+						<div className="ref-settings-a-team-actions">
+							{roleEditor.target === 'custom' && !roleEditor.isNew ? (
+								<button
+									type="button"
+									className="ref-settings-remove-model"
+									onClick={() => removeRole(roleEditor.draft.id)}
+								>
+									{t('settings.team.removeRole')}
+								</button>
+							) : (
+								<span />
+							)}
+							<div className="ref-settings-a-team-actions-right">
+								<button type="button" className="ref-settings-remove-model" onClick={closeRoleEditor}>
+									{t('common.cancel')}
+								</button>
+								<button type="button" className="ref-settings-add-model" onClick={saveRoleEditor}>
+									{t('common.save')}
+								</button>
 							</div>
-							<label className="ref-settings-team-inline-check">
-								<input
-									type="checkbox"
-									checked={editingRole.enabled !== false}
-									onChange={(event) => patchEditingRole({ enabled: event.target.checked })}
-								/>
-								<span>{t('settings.team.enabled')}</span>
-							</label>
 						</div>
+					) : null
+				}
+			>
+				{roleEditor ? (
+					<>
+						{roleEditor.target === 'custom' ? (
+							<div className="ref-settings-team-role-head ref-settings-a-team-role-block">
+								<div>
+									<p>{roleEditor.draft.assignmentKey || roleEditor.draft.roleType}</p>
+								</div>
+								<label className="ref-settings-team-inline-check">
+									<input
+										type="checkbox"
+										checked={roleEditor.draft.enabled !== false}
+										onChange={(event) => patchRoleDraft({ enabled: event.target.checked })}
+									/>
+									<span>{t('settings.team.enabled')}</span>
+								</label>
+							</div>
+						) : null}
 
 						<div className="ref-settings-team-role-grid ref-settings-a-team-grid-gap">
 							<label className="ref-settings-field ref-settings-field--compact">
 								<span>{t('settings.team.roleName')}</span>
 								<input
-									value={editingRole.name}
+									value={roleEditor.draft.name}
 									placeholder={t('settings.team.untitledRole')}
-									onChange={(event) => patchEditingRole({ name: event.target.value })}
+									onChange={(event) => patchRoleDraft({ name: event.target.value })}
 								/>
 							</label>
-							<label className="ref-settings-field ref-settings-field--compact">
-								<span>{t('settings.team.roleType')}</span>
-								<VoidSelect
-									variant="compact"
-									ariaLabel={t('settings.team.roleType')}
-									value={editingRole.roleType}
-									onChange={(nextValue) => patchEditingRole({ roleType: nextValue as TeamRoleType })}
-									options={roleOptions}
-								/>
-							</label>
-							<label className="ref-settings-field ref-settings-field--compact">
-								<span>{t('settings.team.assignmentKey')}</span>
-								<input
-									value={editingRole.assignmentKey ?? ''}
-									onChange={(event) => patchEditingRole({ assignmentKey: event.target.value })}
-								/>
-							</label>
+							{roleEditor.target === 'custom' ? (
+								<label className="ref-settings-field ref-settings-field--compact">
+									<span>{t('settings.team.roleType')}</span>
+									<VoidSelect
+										variant="compact"
+										ariaLabel={t('settings.team.roleType')}
+										value={roleEditor.draft.roleType}
+										onChange={(nextValue) => patchRoleDraft({ roleType: nextValue as TeamRoleType })}
+										options={roleOptions}
+									/>
+								</label>
+							) : null}
+							{roleEditor.target === 'custom' ? (
+								<label className="ref-settings-field ref-settings-field--compact">
+									<span>{t('settings.team.assignmentKey')}</span>
+									<input
+										value={roleEditor.draft.assignmentKey ?? ''}
+										onChange={(event) => patchRoleDraft({ assignmentKey: event.target.value })}
+									/>
+								</label>
+							) : null}
 							<label className="ref-settings-field ref-settings-field--compact">
 								<span>{t('settings.team.model')}</span>
 								<VoidSelect
 									variant="compact"
 									ariaLabel={t('settings.team.model')}
-									value={editingRole.preferredModelId ?? ''}
-									onChange={(nextValue) => patchEditingRole({ preferredModelId: nextValue || undefined })}
-									options={teamModelOptions}
+									value={roleEditor.draft.preferredModelId ?? ''}
+									onChange={(nextValue) => patchRoleDraft({ preferredModelId: nextValue || undefined })}
+									options={teamSource === 'builtin' ? builtinRoleModelOptions : teamModelOptions}
 								/>
 							</label>
 							<label className="ref-settings-field ref-settings-field--compact ref-settings-a-span-all">
 								<span>{t('settings.team.toolsCsv')}</span>
 								<input
-									value={(editingRole.allowedTools ?? []).join(', ')}
+									value={(roleEditor.draft.allowedTools ?? []).join(', ')}
 									onChange={(event) =>
-										patchEditingRole({
+										patchRoleDraft({
 											allowedTools: event.target.value
 												.split(',')
 												.map((item) => item.trim())
@@ -720,39 +750,13 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 							<span>{t('settings.team.prompt')}</span>
 							<textarea
 								className="ref-settings-models-search ref-settings-a-prompt-editor"
-								value={editingRole.systemPrompt}
-								onChange={(event) => patchEditingRole({ systemPrompt: event.target.value })}
+								value={roleEditor.draft.systemPrompt}
+								onChange={(event) => patchRoleDraft({ systemPrompt: event.target.value })}
 							/>
 						</label>
-
-						<div className="modal-actions ref-settings-a-team-actions">
-							<button
-								type="button"
-								className="ref-settings-remove-model"
-								onClick={() => removeRole(editingRole.id)}
-							>
-								{t('settings.team.removeRole')}
-							</button>
-							<div className="ref-settings-a-team-actions-right">
-								<button
-									type="button"
-									className="ref-settings-remove-model"
-									onClick={() => setEditingRole(null)}
-								>
-									取消
-								</button>
-								<button
-									type="button"
-									className="ref-settings-add-model"
-									onClick={saveEditingRole}
-								>
-									保存
-								</button>
-							</div>
-						</div>
-					</div>
-				</div>
-			) : null}
+					</>
+				) : null}
+			</SettingsOverlayDrawer>
 		</div>
 	);
 }

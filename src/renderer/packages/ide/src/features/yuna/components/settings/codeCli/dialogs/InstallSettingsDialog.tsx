@@ -14,7 +14,8 @@ import {
   isValidInstallUrl,
 } from '../binaryInstallPresets';
 import type { BinaryInstallPreset } from '../binaryInstallPresets';
-import { FieldLabel, FormSection, ThemeModal } from './configEdit.styles';
+import { SettingsOverlayDrawer } from '../../SettingsOverlayShells';
+import { FieldLabel, FormSection } from './configEdit.styles';
 import { getPopupContainerOfTrigger } from './configEdit.utils';
 import {
   FieldHint,
@@ -112,20 +113,21 @@ export function InstallSettingsDialog({ open, onClose, containerEl }: InstallSet
   };
 
   return (
-    <ThemeModal
+    <SettingsOverlayDrawer
       open={open}
-      onCancel={onClose}
+      onClose={onClose}
       title={t('settings.codeCli.dialog.installSettings.title')}
+      width={480}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="cancel" onClick={onClose}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button key="save" type="primary" onClick={handleSave}>
-          {t('settings.codeCli.dialog.save')}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button onClick={onClose}>{t('settings.codeCli.panel.cancelText')}</Button>
+          <Button type="primary" onClick={handleSave}>
+            {t('settings.codeCli.dialog.save')}
+          </Button>
+        </div>
+      }
     >
       <FormSection>
         <FieldLabel>{t('settings.codeCli.dialog.installSettings.githubMirrorLabel')}</FieldLabel>
@@ -218,6 +220,6 @@ export function InstallSettingsDialog({ open, onClose, containerEl }: InstallSet
       </FormSection>
 
       {urlError && <Alert type="error" showIcon message={urlError} />}
-    </ThemeModal>
+    </SettingsOverlayDrawer>
   );
 }

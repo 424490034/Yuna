@@ -121,6 +121,12 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 		setDrawerOpen(true);
 	}, []);
 
+	/** 关闭抽屉并清空编辑目标（避免下次新建误带上次编辑项） */
+	const handleCancel = useCallback(() => {
+		setDrawerOpen(false);
+		setEditingIndex(null);
+	}, []);
+
 	/** 提交抽屉：同 provider+模型已存在时覆盖，否则追加 */
 	const handleSubmit = useCallback(
 		(price: PetModelPrice) => {
@@ -190,7 +196,7 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 				entries={modelEntries}
 				saving={saving}
 				rateConfigured={settings.usdToCny > 0}
-				onCancel={() => setDrawerOpen(false)}
+				onCancel={handleCancel}
 				onSubmit={handleSubmit}
 				onDelete={editingIndex != null ? handleDelete : undefined}
 			/>

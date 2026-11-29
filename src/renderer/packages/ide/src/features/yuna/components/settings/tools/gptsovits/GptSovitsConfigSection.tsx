@@ -2,10 +2,12 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../../../i18n';
+import { settingsOverlayConfirm } from '../../SettingsOverlayShells';
 import { GptSovitsEngineCard } from './GptSovitsEngineCard';
 import { GptSovitsOptionalConfig } from './GptSovitsOptionalConfig';
 import { GptSovitsQuickCard } from './GptSovitsQuickCard';
 import { GptSovitsTrainCard } from './GptSovitsTrainCard';
+import { GptSovitsVoiceDrawer } from './GptSovitsVoiceDrawer';
 import { GptSovitsVoiceListCard } from './GptSovitsVoiceListCard';
 import { GptSovitsVoiceSetupCard } from './GptSovitsVoiceSetupCard';
 import { useGptSovits } from './useGptSovits';
@@ -17,11 +19,32 @@ export function GptSovitsConfigSection() {
   const { t } = useI18n();
   const controller = useGptSovits();
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
+  /** 当前音色列表 */
+  const voices = controller.status?.voices.voices;
   /** 正在编辑的音色 */
   const editing = useMemo(
-    () => controller.status?.voices.voices.find((voice) => voice.id === editingId) ?? null,
-    [controller.status?.voices.voices, editingId],
+    () => voices?.find((voice) => voice.id === editingId) ?? null,
+    [voices, editingId],
   );
+
+  /** 打开新增音色抽屉 */
+  const handleAdd = useCallback(() => {
+    setEditingId(null);
+    setVoiceDrawerOpen(true);
+  }, []);
+
+  /** 打开编辑音色抽屉 */
+  const handleEdit = useCallback((id: string) => {
+    setEditingId(id);
+    setVoiceDrawerOpen(true);
+  }, []);
+
+  /** 关闭音色抽屉并复位编辑态 */
+  const handleCloseDrawer = useCallback(() => {
+    setVoiceDrawerOpen(false);
+    setEditingId(null);
+  }, []);
 
   /** 保存音色后刷新状态 */
   const handleSaveVoice = useCallback(
@@ -31,7 +54,6 @@ export function GptSovitsConfigSection() {
       } else {
         await controller.addVoice(input);
       }
-      setEditingId(null);
       await controller.refresh();
     },
     [controller],
@@ -41,10 +63,30 @@ export function GptSovitsConfigSection() {
   const handleRemove = useCallback(
     async (id: string) => {
       await controller.removeVoice(id);
-      if (editingId === id) setEditingId(null);
       await controller.refresh();
+      if (editingId === id) {
+        setVoiceDrawerOpen(false);
+        setEditingId(null);
+      }
     },
     [controller, editingId],
+  );
+
+  /** 请求删除音色确认 */
+  const handleRequestRemove = useCallback(
+    (id: string) => {
+      const voice = voices?.find((item) => item.id === id);
+      if (!voice) return;
+      settingsOverlayConfirm({
+        title: t('common.confirmDelete'),
+        content: voice.label,
+        okText: t('common.delete'),
+        cancelText: t('common.cancel'),
+        danger: true,
+        onOk: () => handleRemove(id),
+      });
+    },
+    [voices, handleRemove, t],
   );
 
   /** 设为默认音色 */
@@ -75,22 +117,24 @@ export function GptSovitsConfigSection() {
         onRefresh={() => void controller.refresh()}
         onOpenLog={() => void controller.openServiceLog()}
       />
-      <GptSovitsVoiceSetupCard
+      <GptSovitsVoiceSetupCard status={controller.status} onAdd={handleAdd} />
+      <GptSovitsVoiceListCard
+        status={controller.status}
+        busy={controller.busy}
+        onPreview={(id) => void controller.previewVoice(id)}
+        onSetDefault={(id) => void handleSetDefault(id)}
+        onEdit={handleEdit}
+        onRemove={handleRequestRemove}
+      />
+      <GptSovitsVoiceDrawer
+        open={voiceDrawerOpen}
         status={controller.status}
         busy={controller.busy}
         editing={editing}
         onScan={controller.scanWeights}
         onSave={handleSaveVoice}
         onTranscribe={controller.transcribeRef}
-        onCancelEdit={() => setEditingId(null)}
-      />
-      <GptSovitsVoiceListCard
-        status={controller.status}
-        busy={controller.busy}
-        onPreview={(id) => void controller.previewVoice(id)}
-        onSetDefault={(id) => void handleSetDefault(id)}
-        onEdit={(id) => setEditingId(id)}
-        onRemove={(id) => void handleRemove(id)}
+        onClose={handleCloseDrawer}
       />
       <GptSovitsQuickCard
         status={controller.status}
@@ -113,8 +157,7 @@ export function GptSovitsConfigSection() {
       />
       <GptSovitsOptionalConfig
         status={controller.status}
-        busy={controller.busy}
-        onSave={(patch) => void controller.saveConfig(patch)}
+        onSave={controller.saveConfig}
       />
     </div>
   );

@@ -8,7 +8,6 @@ import {
 	useRef,
 	useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import {
 	createEmptyBotIntegration,
 	type BotIntegrationConfig,
@@ -20,12 +19,12 @@ import type { UserModelEntry } from '../../utils/modelCatalog';
 import { useI18n, type TFunction } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
 import { useBotChannelStatus, type BotChannelState } from '../../hooks/useBotChannelStatus';
-import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { BotChannelLogDialog } from './bots/BotChannelLogDialog';
 import { WechatScanModal } from './bots/WechatScanModal';
 import { OneBotConfigSection } from './bots/OneBotConfigSection';
 import { OneBotRiskGateModal } from './bots/OneBotRiskGateModal';
-import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { useAntdStatic } from './codeCli/useAntdStatic';
+import { SettingsOverlayDrawer, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { checkApprovalRelayRoles } from '../../../../../../../../shared/ide/onebotApprovalRoles';
 
 type Props = {
@@ -624,10 +623,15 @@ type BotEditorModalProps = {
 
 function BotEditorModal(props: BotEditorModalProps) {
 	const { t, mode, draft, modelEntries, agentOptions, shell, riskAcknowledged, onRequestRiskAck, onChangeDraft, onClose, onSave } = props;
+	const { message } = useAntdStatic();
 	const firstInputRef = useRef<HTMLInputElement | null>(null);
 	const [importingSkill, setImportingSkill] = useState(false);
 	// info 微信扫码弹窗开关
 	const [wechatScanOpen, setWechatScanOpen] = useState(false);
+	// info 技能子编辑抽屉（嵌套抽屉，保存后才写回草稿）
+	const [skillEditor, setSkillEditor] = useState<{ skill: AgentSkill; isNew: boolean } | null>(null);
+	// info OneBot 进阶配置嵌套抽屉开关
+	const [onebotOpen, setOnebotOpen] = useState(false);
 	// info 微信已登录判定（凭据存在即视为已登录）
 	const hasWechatToken = Boolean(draft.wechat?.botToken?.trim());
 	// info 断开登录回调（shell 在闭包内取用）
@@ -665,8 +669,6 @@ function BotEditorModal(props: BotEditorModalProps) {
 			),
 		[agentOptions, t]
 	);
-	const meta = PLATFORM_META[draft.platform];
-
 	useEffect(() => {
 		const timer = window.setTimeout(() => firstInputRef.current?.focus(), 40);
 		return () => {
@@ -674,19 +676,37 @@ function BotEditorModal(props: BotEditorModalProps) {
 		};
 	}, []);
 
-	// info Esc 经设置页弹层栈统一关闭（只关最上层）
-	useSettingsOverlayEscape(true, onClose);
-
 	const patchDraft = (patch: Partial<BotIntegrationConfig>) => onChangeDraft({ ...draft, ...patch });
-	const patchSkill = (id: string, patch: Partial<AgentSkill>) =>
-		patchDraft({
-			skills: (draft.skills ?? []).map((skill) => (skill.id === id ? { ...skill, ...patch } : skill)),
-		});
-	const addSkill = () => patchDraft({ skills: [...(draft.skills ?? []), newBotSkill()] });
-	const removeSkill = (id: string) =>
+
+	// 新增技能：打开空白技能编辑抽屉
+	const openNewSkillEditor = () => setSkillEditor({ skill: newBotSkill(), isNew: true });
+	// 编辑技能：打开技能编辑抽屉（浅拷贝避免直接改动草稿）
+	const openSkillEditor = (skill: AgentSkill) => setSkillEditor({ skill: { ...skill }, isNew: false });
+	// 更新技能草稿
+	const patchSkillDraft = (patch: Partial<AgentSkill>) => {
+		setSkillEditor((prev) => (prev ? { ...prev, skill: { ...prev.skill, ...patch } } : prev));
+	};
+	// 关闭技能编辑抽屉（丢弃草稿）
+	const closeSkillEditor = () => setSkillEditor(null);
+	// 保存技能编辑抽屉：新建追加，编辑替换
+	const saveSkillEditor = () => {
+		if (!skillEditor) {
+			return;
+		}
+		const nextSkill = skillEditor.skill;
+		const list = draft.skills ?? [];
+		const next = skillEditor.isNew
+			? [...list, nextSkill]
+			: list.map((skill) => (skill.id === nextSkill.id ? nextSkill : skill));
+		patchDraft({ skills: next });
+		setSkillEditor(null);
+	};
+	const removeSkill = (id: string) => {
 		patchDraft({
 			skills: (draft.skills ?? []).filter((skill) => skill.id !== id),
 		});
+		setSkillEditor((prev) => (prev?.skill.id === id ? null : prev));
+	};
 	const importSkillFolder = async () => {
 		if (!shell || importingSkill) {
 			return;
@@ -718,32 +738,27 @@ function BotEditorModal(props: BotEditorModalProps) {
 				return;
 			}
 			if (result?.error === 'missing-skill-md') {
-				window.alert(t('settings.bots.importSkill.missingSkillMd'));
+				message.error(t('settings.bots.importSkill.missingSkillMd'));
 				return;
 			}
 			if (result?.error === 'invalid-skill') {
-				window.alert(t('settings.bots.importSkill.invalidSkill'));
+				message.error(t('settings.bots.importSkill.invalidSkill'));
 				return;
 			}
-			window.alert(result?.error ? String(result.error) : t('settings.bots.importSkill.failed'));
+			message.error(result?.error ? String(result.error) : t('settings.bots.importSkill.failed'));
 		} catch (error) {
-			window.alert(error instanceof Error ? error.message : t('settings.bots.importSkill.failed'));
+			message.error(error instanceof Error ? error.message : t('settings.bots.importSkill.failed'));
 		} finally {
 			setImportingSkill(false);
 		}
 	};
 
-	const modal = (
-		<div className="ref-settings-bot-modal-backdrop" role="presentation" onClick={onClose}>
-			<div
-				className="ref-settings-bot-modal"
-				role="dialog"
-				aria-modal="true"
-				aria-label={mode === 'create' ? t('settings.bots.modal.create') : t('settings.bots.modal.edit')}
-				onClick={(event) => event.stopPropagation()}
-				style={{ '--bot-accent': meta.accent } as CSSProperties}
-			>
-				<div className="ref-settings-bot-modal-head">
+	return (
+		<>
+			<SettingsOverlayDrawer
+				open
+				width={720}
+				title={
 					<div className="ref-settings-bot-modal-head-main">
 						<div className="ref-settings-bot-modal-mark">{platformIcon(draft.platform)}</div>
 						<div>
@@ -756,11 +771,19 @@ function BotEditorModal(props: BotEditorModalProps) {
 							<p className="ref-settings-bot-modal-subtitle">{platformDescription(draft.platform, t)}</p>
 						</div>
 					</div>
-					<button type="button" className="ref-settings-bot-modal-close" onClick={onClose}>
-						{t('settings.bots.modal.close')}
-					</button>
-				</div>
-
+				}
+				onClose={onClose}
+				footer={
+					<div className="ref-settings-bot-modal-foot">
+						<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={onClose}>
+							{t('common.cancel')}
+						</button>
+						<button type="button" className="ref-settings-bot-modal-btn is-primary" onClick={onSave}>
+							{mode === 'create' ? t('settings.bots.modal.createCta') : t('settings.bots.modal.saveCta')}
+						</button>
+					</div>
+				}
+			>
 				<div className="ref-settings-bot-modal-body">
 					<section className="ref-settings-bot-section">
 						<div className="ref-settings-bots-section-head">
@@ -1139,14 +1162,21 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						) : null}
 
+						{/* info OneBot 进阶配置改为嵌套抽屉，主编辑器仅保留入口 */}
 						{draft.platform === 'qq' || draft.platform === 'onebot' ? (
-							<OneBotConfigSection
-								t={t}
-								draft={draft}
-								onChangeDraft={onChangeDraft}
-								riskAcknowledged={riskAcknowledged}
-								onRequestRiskAck={onRequestRiskAck}
-							/>
+							<div className="ref-settings-field">
+								<span>{t('settings.bots.onebot.configTitle')}</span>
+								<p className="ref-settings-field-hint">{t('settings.bots.onebot.configHint')}</p>
+								<div className="ref-settings-bot-login-row">
+									<button
+										type="button"
+										className="ref-settings-bot-modal-btn is-primary"
+										onClick={() => setOnebotOpen(true)}
+									>
+										{t('settings.bots.onebot.advancedEntry')}
+									</button>
+								</div>
+							</div>
 						) : null}
 
 						{draft.platform === 'wechat' ? (
@@ -1244,58 +1274,26 @@ function BotEditorModal(props: BotEditorModalProps) {
 							</div>
 						</div>
 						<div className="ref-settings-bot-platform-stack">
-							{(draft.skills ?? []).map((skill, index) => (
+							{(draft.skills ?? []).map((skill) => (
 								<div key={skill.id} className="ref-settings-bot-preference-card">
-									<div className="ref-settings-bot-grid ref-settings-bot-grid--runtime">
-										<label className="ref-settings-field">
-											<span>{t('settings.bots.field.skillName')}</span>
-											<input
-												type="text"
-												value={skill.name}
-												onChange={(event) => patchSkill(skill.id, { name: event.target.value })}
-												placeholder={t('settings.bots.placeholder.skillName', { index: index + 1 })}
-											/>
-										</label>
-										<label className="ref-settings-field">
-											<span>{t('settings.bots.field.skillSlug')}</span>
-											<input
-												type="text"
-												value={skill.slug}
-												onChange={(event) =>
-													patchSkill(skill.id, {
-														slug: event.target.value.replace(/^\.\//, '').trimStart(),
-													})
-												}
-												placeholder={t('settings.bots.placeholder.skillSlug')}
-											/>
-											<p className="ref-settings-field-hint">{t('settings.bots.hint.skillSlug')}</p>
-										</label>
+									<div className="ref-settings-bot-preference-copy">
+										<strong>{skill.name || t('settings.bots.empty.skills')}</strong>
+										<p>{skill.description || skill.slug || '—'}</p>
 									</div>
-									<label className="ref-settings-field">
-										<span>{t('settings.bots.field.skillDescription')}</span>
-										<input
-											type="text"
-											value={skill.description}
-											onChange={(event) => patchSkill(skill.id, { description: event.target.value })}
-											placeholder={t('settings.bots.placeholder.skillDescription')}
-										/>
-									</label>
-									<label className="ref-settings-field">
-										<span>{t('settings.bots.field.skillContent')}</span>
-										<textarea
-											value={skill.content}
-											onChange={(event) => patchSkill(skill.id, { content: event.target.value })}
-											placeholder={t('settings.bots.placeholder.skillContent')}
-											rows={6}
-										/>
-									</label>
 									<div className="ref-settings-bot-card-actions">
+										<span
+											className={`ref-settings-bot-chip-btn ${skill.enabled !== false ? 'is-active' : ''}`}
+										>
+											{skill.enabled !== false
+												? t('settings.bots.action.skillEnabled')
+												: t('settings.bots.action.skillDisabled')}
+										</span>
 										<button
 											type="button"
-											className={`ref-settings-bot-chip-btn ${skill.enabled !== false ? 'is-active' : ''}`}
-											onClick={() => patchSkill(skill.id, { enabled: skill.enabled === false })}
+											className="ref-settings-bot-chip-btn"
+											onClick={() => openSkillEditor(skill)}
 										>
-											{skill.enabled !== false ? t('settings.bots.action.skillEnabled') : t('settings.bots.action.skillDisabled')}
+											{t('common.edit')}
 										</button>
 										<button
 											type="button"
@@ -1307,7 +1305,7 @@ function BotEditorModal(props: BotEditorModalProps) {
 									</div>
 								</div>
 							))}
-							<button type="button" className="ref-settings-bot-chip-btn" onClick={addSkill}>
+							<button type="button" className="ref-settings-bot-chip-btn" onClick={openNewSkillEditor}>
 								{t('settings.bots.action.addSkill')}
 							</button>
 							{(draft.skills ?? []).length === 0 ? (
@@ -1316,26 +1314,127 @@ function BotEditorModal(props: BotEditorModalProps) {
 						</div>
 					</section>
 				</div>
+			</SettingsOverlayDrawer>
 
-				<div className="ref-settings-bot-modal-foot">
-					<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={onClose}>
-						{t('common.cancel')}
-					</button>
-					<button type="button" className="ref-settings-bot-modal-btn is-primary" onClick={onSave}>
-						{mode === 'create' ? t('settings.bots.modal.createCta') : t('settings.bots.modal.saveCta')}
-					</button>
-				</div>
-			</div>
-		</div>
-	);
+			{/* info 技能子编辑：嵌套抽屉，保存后才写回机器人草稿 */}
+			<SettingsOverlayDrawer
+				open={skillEditor !== null}
+				width={480}
+				title={skillEditor?.skill.name || t('settings.bots.action.addSkill')}
+				onClose={closeSkillEditor}
+				footer={
+					skillEditor ? (
+						<div className="ref-settings-bot-modal-foot">
+							{skillEditor.isNew ? (
+								<span />
+							) : (
+								<button
+									type="button"
+									className="ref-settings-bot-chip-btn is-danger"
+									onClick={() => removeSkill(skillEditor.skill.id)}
+								>
+									{t('settings.bots.action.removeSkill')}
+								</button>
+							)}
+							<div className="ref-settings-bot-card-actions">
+								<button
+									type="button"
+									className="ref-settings-bot-modal-btn is-ghost"
+									onClick={closeSkillEditor}
+								>
+									{t('common.cancel')}
+								</button>
+								<button
+									type="button"
+									className="ref-settings-bot-modal-btn is-primary"
+									onClick={saveSkillEditor}
+								>
+									{t('common.save')}
+								</button>
+							</div>
+						</div>
+					) : null
+				}
+			>
+				{skillEditor ? (
+					<div className="ref-settings-bot-platform-stack">
+						<label className="ref-settings-field">
+							<span>{t('settings.bots.field.skillName')}</span>
+							<input
+								type="text"
+								value={skillEditor.skill.name}
+								onChange={(event) => patchSkillDraft({ name: event.target.value })}
+								placeholder={t('settings.bots.placeholder.skillName', { index: 1 })}
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('settings.bots.field.skillSlug')}</span>
+							<input
+								type="text"
+								value={skillEditor.skill.slug}
+								onChange={(event) =>
+									patchSkillDraft({
+										slug: event.target.value.replace(/^\.\//, '').trimStart(),
+									})
+								}
+								placeholder={t('settings.bots.placeholder.skillSlug')}
+							/>
+							<p className="ref-settings-field-hint">{t('settings.bots.hint.skillSlug')}</p>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('settings.bots.field.skillDescription')}</span>
+							<input
+								type="text"
+								value={skillEditor.skill.description}
+								onChange={(event) => patchSkillDraft({ description: event.target.value })}
+								placeholder={t('settings.bots.placeholder.skillDescription')}
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('settings.bots.field.skillContent')}</span>
+							<textarea
+								value={skillEditor.skill.content}
+								onChange={(event) => patchSkillDraft({ content: event.target.value })}
+								placeholder={t('settings.bots.placeholder.skillContent')}
+								rows={6}
+							/>
+						</label>
+						<div className="ref-settings-bot-card-actions">
+							<button
+								type="button"
+								className={`ref-settings-bot-chip-btn ${
+									skillEditor.skill.enabled !== false ? 'is-active' : ''
+								}`}
+								onClick={() => patchSkillDraft({ enabled: skillEditor.skill.enabled === false })}
+							>
+								{skillEditor.skill.enabled !== false
+									? t('settings.bots.action.skillEnabled')
+									: t('settings.bots.action.skillDisabled')}
+							</button>
+						</div>
+					</div>
+				) : null}
+			</SettingsOverlayDrawer>
 
-	if (typeof document === 'undefined') {
-		return null;
-	}
-	// info 编辑弹窗与微信扫码弹窗同级挂载：编辑弹窗 portal 到窗口根容器，扫码弹窗内部自挂 #root
-	return (
-		<>
-			{createPortal(modal, getYunaRootPopupContainer())}
+			{/* info OneBot 进阶配置：嵌套抽屉承载分组长表单；forceRender 保持风险入口常驻 */}
+			{draft.platform === 'qq' || draft.platform === 'onebot' ? (
+				<SettingsOverlayDrawer
+					open={onebotOpen}
+					forceRender
+					width={560}
+					title={t('settings.bots.onebot.configTitle')}
+					onClose={() => setOnebotOpen(false)}
+				>
+					<OneBotConfigSection
+						t={t}
+						draft={draft}
+						onChangeDraft={onChangeDraft}
+						riskAcknowledged={riskAcknowledged}
+						onRequestRiskAck={onRequestRiskAck}
+					/>
+				</SettingsOverlayDrawer>
+			) : null}
+
 			{wechatScanOpen && shell ? (
 				<WechatScanModal
 					t={t}
@@ -1462,6 +1561,15 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 			return;
 		}
 		const next = cloneIntegration(draft);
+		// 提交草稿并关闭编辑器
+		const commit = () => {
+			if (editorMode === 'create') {
+				onChange([...value, next]);
+			} else {
+				onChange(value.map((item) => (item.id === next.id ? next : item)));
+			}
+			closeEditor();
+		};
 		// info 审批转发开启但无角色时保存前提示，避免转发后无人可处理
 		if (next.platform === 'onebot' && next.onebot?.approvalRelayEnabled === true) {
 			const roleCheck = checkApprovalRelayRoles({
@@ -1469,23 +1577,29 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 				ownerIds: next.onebot.ownerIds,
 				adminIds: next.onebot.adminIds,
 			});
-			if (!roleCheck.ok && !window.confirm(t('settings.bots.onebot.field.approvalRolesRequired'))) {
+			if (!roleCheck.ok) {
+				settingsOverlayConfirm({
+					title: t('settings.bots.onebot.group.approval'),
+					content: t('settings.bots.onebot.field.approvalRolesRequired'),
+					okText: t('common.save'),
+					cancelText: t('common.cancel'),
+					onOk: commit,
+				});
 				return;
 			}
 		}
 		// info 微信账号级互斥提示：同一微信号在两端同时登录会互相挤下线，保存前明确告知
 		if (next.platform === 'wechat' && next.enabled !== false && shell) {
-			const confirmed = window.confirm(t('settings.bots.wechat.mutexConfirm'));
-			if (!confirmed) {
-				return;
-			}
+			settingsOverlayConfirm({
+				title: t('settings.bots.field.wechatLogin'),
+				content: t('settings.bots.wechat.mutexConfirm'),
+				okText: t('common.save'),
+				cancelText: t('common.cancel'),
+				onOk: commit,
+			});
+			return;
 		}
-		if (editorMode === 'create') {
-			onChange([...value, next]);
-		} else {
-			onChange(value.map((item) => (item.id === next.id ? next : item)));
-		}
-		closeEditor();
+		commit();
 	};
 
 	const toggleEnabled = (id: string) => {

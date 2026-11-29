@@ -11,6 +11,17 @@ jest.mock('../../../hooks/useScmViewPrefs', () => ({
 	useScmViewPrefs: jest.fn(),
 }));
 
+// info 恢复默认走统一确认框：mock 为直接执行 onOk，保持原「点击即重置」断言
+jest.mock('../SettingsOverlayShells', () => {
+	const actual = jest.requireActual('../SettingsOverlayShells');
+	return {
+		...actual,
+		settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {
+			options.onOk?.();
+		}),
+	};
+});
+
 /** 偏好 hook mock */
 const useScmViewPrefsMock = useScmViewPrefs as jest.MockedFunction<typeof useScmViewPrefs>;
 

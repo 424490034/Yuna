@@ -7,7 +7,6 @@ import type {
 	AgentItemOrigin,
 	AgentMemoryScope,
 	AgentRule,
-	AgentRuleScope,
 	AgentSubagent,
 } from '../../types/agentSettingsTypes';
 import { createAutoReplyLanguageRule } from '../../utils/autoReplyLanguageRule';
@@ -15,7 +14,6 @@ import {
 	defaultAgentCustomization,
 	isPluginImportedCommand,
 } from '../../types/agentSettingsTypes';
-import { VoidSelect } from '../common/VoidSelect';
 import { buildSlashCommandListRows } from '../../utils/composerSlashCommands';
 import { clearComposerInputHistoryStore } from '../../hooks/useComposerInputHistory';
 import {
@@ -29,6 +27,7 @@ import {
 	useDragReorder,
 	type AgentLibraryFilter,
 } from './agentSettingsShared';
+import { SettingsAgentItemDrawer, type AgentItemEditorState } from './SettingsAgentItemDrawer';
 
 type Props = {
 	value: AgentCustomization;
@@ -64,22 +63,10 @@ export function SettingsAgentPanel({
 
 	const canAddProjectItem = libraryFilter !== 'project' || workspaceOpen;
 
-	/** 折叠状态 */
-	const [collapsedRules, setCollapsedRules] = useState<Set<string>>(new Set());
-	const [collapsedSubs, setCollapsedSubs] = useState<Set<string>>(new Set());
-	const [collapsedCmds, setCollapsedCmds] = useState<Set<string>>(new Set());
+	/** 条目编辑抽屉状态（null 表示关闭） */
+	const [editor, setEditor] = useState<AgentItemEditorState | null>(null);
 	/** 清除输入历史的按钮反馈（2.5s 复位） */
 	const [historyCleared, setHistoryCleared] = useState(false);
-
-	const toggleCollapse = (set: Set<string>, setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) => {
-		const next = new Set(set);
-		if (next.has(id)) {
-			next.delete(id);
-		} else {
-			next.add(id);
-		}
-		setter(next);
-	};
 
 	const patch = useCallback(
 		(p: Partial<AgentCustomization>) => {
@@ -89,17 +76,25 @@ export function SettingsAgentPanel({
 	);
 
 	// ─── Rules ────────────────────────────────────────────
-	const addRule = () => {
+	/** 打开新增规则抽屉（草稿先在抽屉内暂存，确认后才写入） */
+	const openCreateRule = () => {
 		if (!canAddProjectItem) return;
-		const r: AgentRule = {
-			id: newId(),
-			name: '新规则',
-			content: '',
-			scope: 'always',
-			enabled: true,
-			origin: originForNewItem(),
-		};
-		patch({ rules: [...rules, r] });
+		setEditor({
+			kind: 'rule',
+			mode: 'create',
+			draft: {
+				id: newId(),
+				name: '新规则',
+				content: '',
+				scope: 'always',
+				enabled: true,
+				origin: originForNewItem(),
+			},
+		});
+	};
+	/** 打开编辑规则抽屉 */
+	const openEditRule = (rule: AgentRule) => {
+		setEditor({ kind: 'rule', mode: 'edit', draft: { ...rule } });
 	};
 	const updateRule = (id: string, p: Partial<AgentRule>) => {
 		patch({ rules: rules.map((x) => (x.id === id ? { ...x, ...p } : x)) });
@@ -110,17 +105,25 @@ export function SettingsAgentPanel({
 	const rulesDrag = useDragReorder(rules, (next) => patch({ rules: next }));
 
 	// ─── Subagents ────────────────────────────────────────
-	const addSub = () => {
+	/** 打开新增子代理抽屉（草稿暂存，确认后写入） */
+	const openCreateSub = () => {
 		if (!canAddProjectItem) return;
-		const s: AgentSubagent = {
-			id: newId(),
-			name: '新 Subagent',
-			description: '',
-			instructions: '',
-			enabled: true,
-			origin: originForNewItem(),
-		};
-		patch({ subagents: [...subagents, s] });
+		setEditor({
+			kind: 'subagent',
+			mode: 'create',
+			draft: {
+				id: newId(),
+				name: '新 Subagent',
+				description: '',
+				instructions: '',
+				enabled: true,
+				origin: originForNewItem(),
+			},
+		});
+	};
+	/** 打开编辑子代理抽屉 */
+	const openEditSub = (subagent: AgentSubagent) => {
+		setEditor({ kind: 'subagent', mode: 'edit', draft: { ...subagent } });
 	};
 	const updateSub = (id: string, p: Partial<AgentSubagent>) => {
 		patch({ subagents: subagents.map((x) => (x.id === id ? { ...x, ...p } : x)) });
@@ -143,15 +146,23 @@ export function SettingsAgentPanel({
 	// ─── Commands ─────────────────────────────────────────
 	const pluginCommands = commands.filter((command) => isPluginImportedCommand(command));
 	const editableCommands = commands.filter((command) => !isPluginImportedCommand(command));
-	const addCmd = () => {
-		const c: AgentCommand = {
-			id: newId(),
-			name: '新命令',
-			slash: 'cmd',
-			body: '{{args}}',
-			description: '',
-		};
-		patch({ commands: [...editableCommands, c, ...pluginCommands] });
+	/** 打开新增命令抽屉（草稿暂存，确认后写入） */
+	const openCreateCmd = () => {
+		setEditor({
+			kind: 'command',
+			mode: 'create',
+			draft: {
+				id: newId(),
+				name: '新命令',
+				slash: 'cmd',
+				body: '{{args}}',
+				description: '',
+			},
+		});
+	};
+	/** 打开编辑命令抽屉 */
+	const openEditCmd = (command: AgentCommand) => {
+		setEditor({ kind: 'command', mode: 'edit', draft: { ...command } });
 	};
 	const updateCmd = (id: string, p: Partial<AgentCommand>) => {
 		patch({
@@ -162,6 +173,44 @@ export function SettingsAgentPanel({
 		patch({ commands: [...editableCommands.filter((x) => x.id !== id), ...pluginCommands] });
 	};
 	const cmdsDrag = useDragReorder(editableCommands, (next) => patch({ commands: [...next, ...pluginCommands] }));
+
+	/** 抽屉草稿变更：编辑既有条目时即时落盘，新增仅更新草稿 */
+	const handleEditorDraftChange = (next: AgentItemEditorState) => {
+		setEditor(next);
+		if (next.mode !== 'edit') {
+			return;
+		}
+		if (next.kind === 'rule') {
+			updateRule(next.draft.id, next.draft);
+		} else if (next.kind === 'subagent') {
+			updateSub(next.draft.id, next.draft);
+		} else {
+			updateCmd(next.draft.id, next.draft);
+		}
+	};
+
+	/** 抽屉确认：新增条目写入列表，编辑条目直接关闭 */
+	const handleEditorSubmit = () => {
+		if (!editor) {
+			return;
+		}
+		if (editor.mode === 'create') {
+			if (editor.kind === 'rule') {
+				patch({ rules: [...rules, editor.draft] });
+			} else if (editor.kind === 'subagent') {
+				patch({ subagents: [...subagents, editor.draft] });
+			} else {
+				patch({ commands: [...editableCommands, editor.draft, ...pluginCommands] });
+			}
+		}
+		setEditor(null);
+	};
+
+	/** 关闭抽屉（新增草稿直接丢弃） */
+	const handleEditorClose = () => {
+		setEditor(null);
+	};
+
 	const slashCmdHelpRows = useMemo(() => buildSlashCommandListRows(commands, t), [commands, t]);
 	const [slashHelpExpanded, setSlashHelpExpanded] = useState(false);
 	const slashHelpListRef = useRef<HTMLUListElement | null>(null);
@@ -265,7 +314,7 @@ export function SettingsAgentPanel({
 					<button
 						type="button"
 						className="ref-settings-agent-new-btn"
-						onClick={addRule}
+						onClick={openCreateRule}
 						disabled={!canAddProjectItem}
 						title={!canAddProjectItem ? t('agentSettings.needWorkspaceForProject') : undefined}
 					>
@@ -314,7 +363,12 @@ export function SettingsAgentPanel({
 				) : null}
 				<ul className="ref-settings-agent-list">
 					{rules.filter((r) => itemMatchesLibraryFilter(r, libraryFilter)).map((r) => {
-						const collapsed = collapsedRules.has(r.id);
+						const scopeLabel =
+							r.scope === 'always'
+								? t('agentSettings.scopeAlways')
+								: r.scope === 'glob'
+									? t('agentSettings.scopeGlob')
+									: t('agentSettings.scopeManual');
 						return (
 							<li
 								key={r.id}
@@ -343,67 +397,24 @@ export function SettingsAgentPanel({
 									<input
 										className="ref-settings-agent-item-name"
 										value={r.name}
-										onChange={(e) => updateRule(r.id, { name: e.target.value })}
+										readOnly
 										aria-label={t('agentSettings.ruleNameAria')}
 									/>
 									<button
 										type="button"
-										className={`ref-settings-agent-collapse ${collapsed ? 'is-collapsed' : ''}`}
-										onClick={() => toggleCollapse(collapsedRules, setCollapsedRules, r.id)}
-										aria-label={collapsed ? 'Expand' : 'Collapse'}
+										className="ref-settings-agent-new-btn"
+										onClick={() => openEditRule(r)}
 									>
-										<IconChevDown />
+										{t('common.edit')}
 									</button>
 									<button type="button" className="ref-settings-agent-remove" onClick={() => removeRule(r.id)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
-								{!collapsed && (
-									<>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.itemScopeStorage')}</span>
-											<VoidSelect
-												value={r.origin ?? 'user'}
-												onChange={(v) => updateRule(r.id, { origin: v as AgentItemOrigin })}
-												options={[
-													{ value: 'user', label: t('agentSettings.originUser') },
-													{ value: 'project', label: t('agentSettings.originProject'), disabled: !workspaceOpen },
-												]}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.scope')}</span>
-											<VoidSelect
-												value={r.scope}
-												onChange={(v) => updateRule(r.id, { scope: v as AgentRuleScope })}
-												options={[
-													{ value: 'always', label: t('agentSettings.scopeAlways') },
-													{ value: 'glob', label: t('agentSettings.scopeGlob') },
-													{ value: 'manual', label: t('agentSettings.scopeManual') },
-												]}
-											/>
-										</label>
-										{r.scope === 'glob' ? (
-											<label className="ref-settings-field ref-settings-field--compact">
-												<span>{t('agentSettings.globPattern')}</span>
-												<input
-													value={r.globPattern ?? ''}
-													onChange={(e) => updateRule(r.id, { globPattern: e.target.value })}
-													placeholder="**/*.tsx"
-												/>
-											</label>
-										) : null}
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.ruleBody')}</span>
-											<textarea
-												rows={4}
-												value={r.content}
-												onChange={(e) => updateRule(r.id, { content: e.target.value })}
-												placeholder={t('agentSettings.ruleBodyPh')}
-											/>
-										</label>
-									</>
-								)}
+								<p className="ref-settings-agent-card-desc">
+									{scopeLabel}
+									{r.scope === 'glob' && r.globPattern ? ` · ${r.globPattern}` : ''}
+								</p>
 							</li>
 						);
 					})}
@@ -427,7 +438,7 @@ export function SettingsAgentPanel({
 					<button
 						type="button"
 						className="ref-settings-agent-new-btn"
-						onClick={addSub}
+						onClick={openCreateSub}
 						disabled={!canAddProjectItem}
 						title={!canAddProjectItem ? t('agentSettings.needWorkspaceForProject') : undefined}
 					>
@@ -437,7 +448,6 @@ export function SettingsAgentPanel({
 				<p className="ref-settings-agent-section-desc">{t('agentSettings.subagentsDesc')}</p>
 				<ul className="ref-settings-agent-list">
 					{subagents.filter((s) => itemMatchesLibraryFilter(s, libraryFilter)).map((s) => {
-						const collapsed = collapsedSubs.has(s.id);
 						const memoryLabel = getSubagentMemoryLabel(s.memoryScope);
 						return (
 							<li
@@ -475,66 +485,23 @@ export function SettingsAgentPanel({
 									<input
 										className="ref-settings-agent-item-name"
 										value={s.name}
-										onChange={(e) => updateSub(s.id, { name: e.target.value })}
+										readOnly
 										aria-label={t('agentSettings.subNameAria')}
 									/>
 									<button
 										type="button"
-										className={`ref-settings-agent-collapse ${collapsed ? 'is-collapsed' : ''}`}
-										onClick={() => toggleCollapse(collapsedSubs, setCollapsedSubs, s.id)}
-										aria-label={collapsed ? 'Expand' : 'Collapse'}
+										className="ref-settings-agent-new-btn"
+										onClick={() => openEditSub(s)}
 									>
-										<IconChevDown />
+										{t('common.edit')}
 									</button>
 									<button type="button" className="ref-settings-agent-remove" onClick={() => removeSub(s.id)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
-								{!collapsed && (
-									<>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.itemScopeStorage')}</span>
-											<VoidSelect
-												value={s.origin ?? 'user'}
-												onChange={(v) => updateSub(s.id, { origin: v as AgentItemOrigin })}
-												options={[
-													{ value: 'user', label: t('agentSettings.originUser') },
-													{ value: 'project', label: t('agentSettings.originProject'), disabled: !workspaceOpen },
-												]}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.subDesc')}</span>
-											<input
-												value={s.description}
-												onChange={(e) => updateSub(s.id, { description: e.target.value })}
-												placeholder={t('agentSettings.subDescPh')}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.subMemoryScope')}</span>
-											<VoidSelect
-												value={s.memoryScope ?? 'none'}
-												onChange={(v) =>
-													updateSub(s.id, {
-														memoryScope: v === 'none' ? undefined : (v as AgentMemoryScope),
-													})
-												}
-												options={subagentMemoryOptions}
-											/>
-											<small className="ref-settings-field-hint">{t('agentSettings.subMemoryScopeHint')}</small>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.subInstr')}</span>
-											<textarea
-												rows={5}
-												value={s.instructions}
-												onChange={(e) => updateSub(s.id, { instructions: e.target.value })}
-												placeholder={t('agentSettings.subInstrPh')}
-											/>
-										</label>
-									</>
-								)}
+								{s.description.trim() ? (
+									<p className="ref-settings-agent-card-desc">{s.description}</p>
+								) : null}
 							</li>
 						);
 					})}
@@ -542,14 +509,14 @@ export function SettingsAgentPanel({
 				{subagents.length === 0 ? (
 					<div className="ref-settings-agent-empty-block">
 						<p>{t('agentSettings.subEmpty')}</p>
-						<button type="button" className="ref-settings-agent-empty-cta" onClick={addSub} disabled={!canAddProjectItem}>
+						<button type="button" className="ref-settings-agent-empty-cta" onClick={openCreateSub} disabled={!canAddProjectItem}>
 							{t('agentSettings.newSub')}
 						</button>
 					</div>
 				) : subagents.filter((s) => itemMatchesLibraryFilter(s, libraryFilter)).length === 0 ? (
 					<div className="ref-settings-agent-empty-block">
 						<p>{t('agentSettings.subEmptyFiltered')}</p>
-						<button type="button" className="ref-settings-agent-empty-cta" onClick={addSub} disabled={!canAddProjectItem}>
+						<button type="button" className="ref-settings-agent-empty-cta" onClick={openCreateSub} disabled={!canAddProjectItem}>
 							{t('agentSettings.newSub')}
 						</button>
 					</div>
@@ -565,7 +532,7 @@ export function SettingsAgentPanel({
 							<IconInfo />
 						</span>
 					</h2>
-					<button type="button" className="ref-settings-agent-new-btn" onClick={addCmd}>
+					<button type="button" className="ref-settings-agent-new-btn" onClick={openCreateCmd}>
 						+ {t('agentSettings.new')}
 					</button>
 				</div>
@@ -649,7 +616,6 @@ export function SettingsAgentPanel({
 				) : null}
 				<ul className="ref-settings-agent-list">
 					{editableCommands.map((c) => {
-						const collapsed = collapsedCmds.has(c.id);
 						return (
 							<li
 								key={c.id}
@@ -664,54 +630,27 @@ export function SettingsAgentPanel({
 									<span className="ref-settings-agent-drag-handle" aria-hidden>
 										<IconDrag />
 									</span>
+									<BadgeLike text={`/${c.slash}`} />
 									<input
 										className="ref-settings-agent-item-name"
 										value={c.name}
-										onChange={(e) => updateCmd(c.id, { name: e.target.value })}
+										readOnly
 										aria-label={t('agentSettings.cmdNameAria')}
 									/>
 									<button
 										type="button"
-										className={`ref-settings-agent-collapse ${collapsed ? 'is-collapsed' : ''}`}
-										onClick={() => toggleCollapse(collapsedCmds, setCollapsedCmds, c.id)}
-										aria-label={collapsed ? 'Expand' : 'Collapse'}
+										className="ref-settings-agent-new-btn"
+										onClick={() => openEditCmd(c)}
 									>
-										<IconChevDown />
+										{t('common.edit')}
 									</button>
 									<button type="button" className="ref-settings-agent-remove" onClick={() => removeCmd(c.id)}>
 										{t('settings.removeModel')}
 									</button>
 								</div>
-								{!collapsed && (
-									<>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.slashLabel')}</span>
-											<input
-												value={c.slash}
-												onChange={(e) => updateCmd(c.id, { slash: e.target.value.replace(/^\//, '') })}
-												placeholder="plan"
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.cmdDescField')}</span>
-											<input
-												value={c.description ?? ''}
-												onChange={(e) => updateCmd(c.id, { description: e.target.value })}
-												placeholder={t('agentSettings.cmdDescFieldPh')}
-												autoComplete="off"
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.cmdTemplate')}</span>
-											<textarea
-												rows={4}
-												value={c.body}
-												onChange={(e) => updateCmd(c.id, { body: e.target.value })}
-												placeholder={t('agentSettings.cmdTemplatePh')}
-											/>
-										</label>
-									</>
-								)}
+								{c.description?.trim() ? (
+									<p className="ref-settings-agent-card-desc">{c.description}</p>
+								) : null}
 							</li>
 						);
 					})}
@@ -719,7 +658,7 @@ export function SettingsAgentPanel({
 				{commands.length === 0 ? (
 					<div className="ref-settings-agent-empty-block">
 						<p>{t('agentSettings.cmdEmpty')}</p>
-						<button type="button" className="ref-settings-agent-empty-cta" onClick={addCmd}>
+						<button type="button" className="ref-settings-agent-empty-cta" onClick={openCreateCmd}>
 							{t('agentSettings.newCmd')}
 						</button>
 					</div>
@@ -753,6 +692,16 @@ export function SettingsAgentPanel({
 					</div>
 				</div>
 			</section>
+
+			{/* 条目编辑抽屉：规则 / 子代理 / 命令共用 */}
+			<SettingsAgentItemDrawer
+				state={editor}
+				workspaceOpen={workspaceOpen}
+				memoryOptions={subagentMemoryOptions}
+				onDraftChange={handleEditorDraftChange}
+				onSubmit={handleEditorSubmit}
+				onClose={handleEditorClose}
+			/>
 		</div>
 	);
 }

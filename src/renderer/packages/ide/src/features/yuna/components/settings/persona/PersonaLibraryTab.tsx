@@ -7,7 +7,7 @@ import type { PersonaLibraryId } from '../../../../../../../../../shared/ide/per
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
-import { PersonaLibraryEditor } from './PersonaLibraryEditor';
+import { PersonaLibraryEditorDrawer } from './PersonaLibraryEditorDrawer';
 import { PersonaTargetsCard } from './PersonaTargetsCard';
 import { PersonaThreadOverridePanel } from './PersonaThreadOverridePanel';
 
@@ -266,7 +266,7 @@ export function PersonaLibraryTab({
 										type="button"
 										className="ref-settings-agent-new-btn"
 										disabled={busy !== ''}
-										onClick={() => setEditing((value) => !value)}
+										onClick={() => setEditing(true)}
 									>
 										{t('persona.edit')}
 									</button>
@@ -282,15 +282,6 @@ export function PersonaLibraryTab({
 							)}
 						</div>
 					</div>
-					<PersonaLibraryEditor
-						shell={shell}
-						personaId={selected.id}
-						readOnly={selected.readOnly === true || !editing}
-						onSaved={() => void handleChanged()}
-					/>
-					{libraryId === 'agent-persona' && selected.readOnly !== true ? (
-						<PersonaTargetsCard shell={shell} personaId={selected.id} />
-					) : null}
 					{libraryId === 'persona-manager' ? (
 						<PersonaThreadOverridePanel
 							shell={shell}
@@ -301,6 +292,19 @@ export function PersonaLibraryTab({
 					) : null}
 				</div>
 			) : null}
+			<PersonaLibraryEditorDrawer
+				open={editing && selected !== null && selected.readOnly !== true}
+				onClose={() => setEditing(false)}
+				shell={shell}
+				personaId={selected?.id ?? ''}
+				readOnly={false}
+				onSaved={() => void handleChanged()}
+				extraContent={
+					libraryId === 'agent-persona' && selected && selected.readOnly !== true ? (
+						<PersonaTargetsCard shell={shell} personaId={selected.id} />
+					) : null
+				}
+			/>
 		</div>
 	);
 }

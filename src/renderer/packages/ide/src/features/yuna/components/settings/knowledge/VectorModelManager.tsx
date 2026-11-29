@@ -118,7 +118,7 @@ export function VectorModelManager(props: VectorModelManagerProps) {
         onClose={onClose}
         size={560}
         getContainer={getYunaRootPopupContainer}
-        rootClassName="ref-kb-drawer"
+        rootClassName="ref-builtin-drawer ref-kb-drawer"
         extra={
           <div className="ref-kb-drawer-actions">
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>

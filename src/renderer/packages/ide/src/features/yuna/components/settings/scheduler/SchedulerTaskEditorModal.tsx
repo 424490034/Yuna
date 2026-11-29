@@ -8,8 +8,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { Button, Form, Input, Select, TimePicker } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useI18n } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
-import { ThemeModal } from '../codeCli/dialogs/configEdit.styles';
+import { SettingsOverlayModal } from '../SettingsOverlayShells';
 import type {
   SchedulerPushTargetOption,
   SchedulerTaskSaveInput,
@@ -134,10 +133,10 @@ export function SchedulerTaskEditorModal({
   );
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
       title={task ? t('settings.scheduler.editTitle') : t('settings.scheduler.createTitle')}
-      onCancel={onCancel}
+      onClose={onCancel}
       onOk={() => form.submit()}
       okText={t('settings.scheduler.save')}
       cancelText={t('common.cancel')}
@@ -145,7 +144,6 @@ export function SchedulerTaskEditorModal({
       cancelButtonProps={{ autoInsertSpace: false }}
       confirmLoading={saving}
       width={640}
-      getContainer={getYunaRootPopupContainer}
     >
       <Form form={form} layout="vertical" onFinish={handleFinish} preserve={false}>
         <Form.Item
@@ -233,6 +231,6 @@ export function SchedulerTaskEditorModal({
         </Form.Item>
         <div className="ref-settings-field-hint">{t('settings.scheduler.pushHint')}</div>
       </Form>
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

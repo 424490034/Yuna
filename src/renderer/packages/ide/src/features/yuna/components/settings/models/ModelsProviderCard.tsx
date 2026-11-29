@@ -1,8 +1,8 @@
 /**
- * 提供商卡片：折叠头 + 凭证/身份字段 + 模型列表组合。
+ * 提供商卡片：折叠头 + 配置编辑入口 + 模型列表组合。
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import type { ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
@@ -11,12 +11,13 @@ import type {
 	ProviderPolicySetting,
 } from '../../../types/providerPolicyTypes';
 import { useI18n } from '../../../i18n';
-import { getProviderIconUrl } from '../../../utils/providerIcons';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { OPENCLAW_PROVIDER_ID_PREFIX, resolvePlatformAccountKey, providerOAuthUsageDisplay } from './modelsPanel.helpers';
+import { ModelsProviderEditDrawer } from './ModelsProviderEditDrawer';
+import { ModelsProviderManageActions } from './ModelsProviderManageActions';
+import { ModelsProviderSummary } from './ModelsProviderSummary';
 import type { ProviderDiscoverState } from './useProviderDiscover';
-import { ModelsProviderCredsFields } from './ModelsProviderCredsFields';
-import { ModelsProviderIdentityFields } from './ModelsProviderIdentityFields';
-import { ModelsProviderPolicyFields } from './ModelsProviderPolicyFields';
+import { ModelsProviderConfigFields } from './ModelsProviderConfigFields';
 import { ModelsProviderModelsList } from './ModelsProviderModelsList';
 
 /** 单个提供商卡片入参（编辑动作自 useProviderEditActions 透传） */
@@ -56,9 +57,9 @@ export interface ModelsProviderCardProps {
 	/** 设为平台默认账户 */
 	onSetPlatformDefault: (accountKey: string) => void;
 	/** 删除平台提供商 */
-	onDeletePlatformProvider: (accountKey: string) => void;
-	/** 追加空模型条目 */
-	onAddModelToProvider: (providerId: string) => void;
+	onDeletePlatformProvider: (accountKey: string) => Promise<void>;
+	/** 追加模型条目（可携带新建抽屉已填字段） */
+	onAddModelToProvider: (providerId: string, initial?: Partial<UserModelEntry>) => void;
 	/** 删除提供商 */
 	onRemoveProvider: (pid: string) => void;
 	/** 补丁提供商 */
@@ -99,9 +100,9 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		locale,
 		providerPolicies,
 		onChangeProviderPolicies,
+		onDeletePlatformProvider,
 	} = props;
 	const { t } = useI18n();
-
 	const isPlatformManaged = provider.id.startsWith(OPENCLAW_PROVIDER_ID_PREFIX);
 	const providerBodyId = `settings-provider-body-${provider.id.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 	const identityPreset = props.providerIdentityOverridePreset(provider);
@@ -115,7 +116,21 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 	// info 策略键：平台提供商按账户 id、本地提供商按 provider id（与主进程断言候选一致）
 	const policyKey = platformAccountKey ?? provider.id;
 	const providerPolicy = providerPolicies?.[policyKey];
-
+	/** 本地提供商配置抽屉是否打开 */
+	const [providerEditOpen, setProviderEditOpen] = useState(false);
+	/** 删除平台提供商前确认（原 window.confirm 迁移至统一确认框） */
+	const confirmDeletePlatformProvider = useCallback(() => {
+		/** 平台账户 key（ocp- 前缀之后为账户 id） */
+		const accountKey = provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length);
+		settingsOverlayConfirm({
+			title: t('settings.removeProvider'),
+			content: t('settings.openclawDeleteConfirm'),
+			danger: true,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			onOk: () => onDeletePlatformProvider(accountKey),
+		});
+	}, [provider.id, onDeletePlatformProvider, t]);
 	/** 策略变更：空字段条目整体删除，避免留下无效策略 */
 	const handlePolicyChange = useCallback(
 		(next: ProviderPolicySetting) => {
@@ -134,85 +149,55 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 		},
 		[policyKey, providerPolicies, onChangeProviderPolicies],
 	);
-
 	return (
 		<li className="ref-settings-provider-shell">
 			<div className={`ref-settings-provider-details ${expanded ? 'is-open' : ''}`}>
-				<button
-					type="button"
-					className="ref-settings-provider-summary"
-					aria-expanded={expanded}
-					aria-controls={providerBodyId}
-					onClick={() => onToggleExpanded(provider.id)}
-				>
-					<span className="ref-settings-provider-summary-chev" aria-hidden />
-					{isPlatformManaged ? (
-						<img
-							className="ref-settings-ocp-icon"
-							src={getProviderIconUrl(
-								openclawAccountTypes.get(provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length)) ??
-									provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length),
-							)}
-							alt=""
-						/>
-					) : null}
-					<span className="ref-settings-provider-summary-text">
-						{(provider.displayName ?? '').trim() || t('settings.providerUntitled')}
-					</span>
-					{provider.migratedToAccountId ? (
-						<span className="ref-settings-default-pill">{t('settings.migratedBadge')}</span>
-					) : null}
-					<span className="ref-settings-provider-summary-tag">{t(`settings.paradigm.${provider.paradigm}`)}</span>
-				</button>
-
+				<ModelsProviderSummary
+					provider={provider}
+					expanded={expanded}
+					bodyId={providerBodyId}
+					isPlatformManaged={isPlatformManaged}
+					openclawAccountTypes={openclawAccountTypes}
+					onToggleExpanded={onToggleExpanded}
+				/>
 				<div id={providerBodyId} className="ref-settings-provider-collapse" aria-hidden={!expanded}>
 					<div className="ref-settings-provider-collapse-inner">
 						<div className="ref-settings-provider-body">
 							{isPlatformManaged ? (
+								<ModelsProviderManageActions
+									accountKey={provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length)}
+									isDefault={openclawDefaultAccountId === provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length)}
+									onSetDefault={props.onSetPlatformDefault}
+									onEdit={props.onEditPlatformProvider}
+									onDelete={confirmDeletePlatformProvider}
+								/>
+							) : (
 								<div className="ref-settings-ocp-actions ref-settings-ocp-row-manage">
-									{openclawDefaultAccountId === provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length) ? (
-										<span className="ref-settings-default-pill">{t('settings.openclawDefaultBadge')}</span>
-									) : (
-										<button
-											type="button"
-											className="ref-settings-add-model ref-settings-add-model--small"
-											onClick={() => props.onSetPlatformDefault(provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
-										>
-											{t('settings.openclawDefaultBtn')}
-										</button>
-									)}
 									<button
 										type="button"
 										className="ref-settings-add-model ref-settings-add-model--small"
-										onClick={() => props.onEditPlatformProvider(provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
+										onClick={() => setProviderEditOpen(true)}
 									>
 										{t('settings.openclawEditBtn')}
 									</button>
-									<button
-										type="button"
-										className="ref-settings-remove-model"
-										onClick={() => props.onDeletePlatformProvider(provider.id.slice(OPENCLAW_PROVIDER_ID_PREFIX.length))}
-									>
-										{t('settings.removeProvider')}
-									</button>
 								</div>
+							)}
+							{isPlatformManaged ? (
+								<ModelsProviderConfigFields
+									provider={provider}
+									isPlatformManaged={isPlatformManaged}
+									identityPreset={identityPreset}
+									globalProviderIdentity={globalProviderIdentity}
+									identityOverrideSource={identityOverrideSource}
+									policy={providerPolicy}
+									proxyMode={proxyMode}
+									providerProxyOverrideUrl={props.providerProxyOverrideUrl}
+									onPatchProvider={props.onPatchProvider}
+									onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
+									onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
+									onPolicyChange={handlePolicyChange}
+								/>
 							) : null}
-							<ModelsProviderCredsFields
-								provider={provider}
-								isPlatformManaged={isPlatformManaged}
-								proxyMode={proxyMode}
-								providerProxyOverrideUrl={props.providerProxyOverrideUrl}
-								onPatchProvider={props.onPatchProvider}
-								onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
-							/>
-							<ModelsProviderIdentityFields
-								provider={provider}
-								identityPreset={identityPreset}
-								globalProviderIdentity={globalProviderIdentity}
-								identityOverrideSource={identityOverrideSource}
-								onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
-							/>
-							<ModelsProviderPolicyFields policy={providerPolicy} onChange={handlePolicyChange} />
 						</div>
 						{oauthUsage ? (
 							<div className={`ref-settings-oauth-usage ref-settings-oauth-usage--${oauthUsage.tone}`}>
@@ -223,7 +208,6 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 								) : null}
 							</div>
 						) : null}
-
 						<ModelsProviderModelsList
 							provider={provider}
 							subModels={subModels}
@@ -243,6 +227,24 @@ export function ModelsProviderCard(props: ModelsProviderCardProps) {
 					</div>
 				</div>
 			</div>
+			{!isPlatformManaged ? (
+				<ModelsProviderEditDrawer
+					open={providerEditOpen}
+					provider={provider}
+					isPlatformManaged={isPlatformManaged}
+					identityPreset={identityPreset}
+					globalProviderIdentity={globalProviderIdentity}
+					identityOverrideSource={identityOverrideSource}
+					policy={providerPolicy}
+					proxyMode={proxyMode}
+					providerProxyOverrideUrl={props.providerProxyOverrideUrl}
+					onPatchProvider={props.onPatchProvider}
+					onPatchProviderIdentityOverride={props.onPatchProviderIdentityOverride}
+					onPatchProviderProxyOverride={props.onPatchProviderProxyOverride}
+					onPolicyChange={handlePolicyChange}
+					onClose={() => setProviderEditOpen(false)}
+				/>
+			) : null}
 		</li>
 	);
 }

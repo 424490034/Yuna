@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { getServePort } from '../../../../config/setupAxios';
 import * as S from './SettingsExtensionConfigurationCard.styles';
-import { ThemeModal } from './codeCli/dialogs/configEdit.styles';
+import { SettingsOverlayModal } from './SettingsOverlayShells';
 import { ExtensionConfigObjectEditor } from './ExtensionConfigObjectEditor';
 import {
 	getExtensionConfiguration,
@@ -250,10 +250,11 @@ export function SettingsExtensionConfigurationCard() {
 				</S.ExtList>
 			)}
 			{/* info 扩展配置弹框：统一保存按钮；挂载到设置浮层根避免被裁剪 */}
-			<ThemeModal
+			<SettingsOverlayModal
 				open={openId !== null}
 				title={activeContribution ? (activeContribution.displayName ?? activeContribution.title) : null}
-				onCancel={closeEditor}
+				onClose={closeEditor}
+				width={720}
 				getContainer={containerEl ?? false}
 				footer={
 					<S.ModalFooter>
@@ -300,7 +301,7 @@ export function SettingsExtensionConfigurationCard() {
 							})
 						: null}
 				</S.ConfigList>
-			</ThemeModal>
+			</SettingsOverlayModal>
 		</S.Card>
 	);
 }

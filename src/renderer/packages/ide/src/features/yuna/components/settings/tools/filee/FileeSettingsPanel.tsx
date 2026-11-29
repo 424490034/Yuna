@@ -63,7 +63,7 @@ export function FileeSettingsPanel(props: FileeSettingsPanelProps) {
   )
 
   return (
-    <div className="ref-settings-panel ref-filee-panel" ref={actions.attachRoot}>
+    <div className="ref-settings-panel ref-filee-panel">
       <p className="ref-settings-lead">{t('settings.filee.lead')}</p>
 
       <FileeCliCard

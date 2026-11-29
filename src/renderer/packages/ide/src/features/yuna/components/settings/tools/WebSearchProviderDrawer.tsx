@@ -1,6 +1,7 @@
 // info 网页搜索源富配置抽屉（联网机制说明、默认源、分组源卡片、免费链与整份保存）
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { Button, Drawer, Form, InputNumber, Select } from 'antd';
+import { Button, Form, InputNumber, Select } from 'antd';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import type { FormInstance } from 'antd';
 import { useI18n } from '../../../i18n';
 import type {
@@ -146,14 +147,13 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
   }, []);
 
   return (
-    <Drawer
+    <SettingsOverlayDrawer
       open={open}
       title={title}
       width={560}
-      destroyOnHidden
       onClose={onClose}
       // info 复用内置抽屉主题类，仅以 --void-* 令牌着色
-      rootClassName="ref-builtin-drawer ref-ws-drawer"
+      rootClassName="ref-ws-drawer"
       // info 挂载当前窗口设置浮层根，避免祖先 transform 限制 fixed 层级
       getContainer={containerEl ?? false}
     >
@@ -214,6 +214,6 @@ export function WebSearchProviderDrawer(props: WebSearchProviderDrawerProps) {
           </Button>
         </div>
       </Form>
-    </Drawer>
+    </SettingsOverlayDrawer>
   );
 }

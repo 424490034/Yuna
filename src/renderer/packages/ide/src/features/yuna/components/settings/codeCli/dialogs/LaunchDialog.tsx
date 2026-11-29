@@ -5,7 +5,8 @@ import { FolderOpenOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { useI18n } from '../../../../i18n';
 import type { TerminalInfo } from '../../../../../../../../../../shared/types/codeCli';
-import { FieldLabel, FormSection, StyledSelect, ThemeModal } from './configEdit.styles';
+import { SettingsOverlayModal } from '../../SettingsOverlayShells';
+import { FieldLabel, FormSection, StyledSelect } from './configEdit.styles';
 import { getPopupContainerOfTrigger } from './configEdit.utils';
 
 // info 启动对话框接口
@@ -73,27 +74,29 @@ export function LaunchDialog({
   const canLaunch = !!directory && installed;
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
-      onCancel={onClose}
+      onClose={onClose}
       title={t('settings.codeCli.dialog.launch.title', { tool: toolName })}
+      width={520}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="cancel" onClick={onClose} disabled={launching}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button
-          key="launch"
-          type="primary"
-          onClick={onLaunch}
-          loading={launching}
-          disabled={!canLaunch}
-          title={!installed ? t('settings.codeCli.dialog.launch.notInstalledHint') : undefined}
-        >
-          {installed ? t('settings.codeCli.version.launch') : t('settings.codeCli.status.notInstalled')}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button onClick={onClose} disabled={launching}>
+            {t('settings.codeCli.panel.cancelText')}
+          </Button>
+          <Button
+            type="primary"
+            onClick={onLaunch}
+            loading={launching}
+            disabled={!canLaunch}
+            title={!installed ? t('settings.codeCli.dialog.launch.notInstalledHint') : undefined}
+          >
+            {installed ? t('settings.codeCli.version.launch') : t('settings.codeCli.status.notInstalled')}
+          </Button>
+        </div>
+      }
     >
       <FormSection>
         <FieldLabel>{t('settings.codeCli.dialog.launch.directoryLabel')}</FieldLabel>
@@ -134,6 +137,6 @@ export function LaunchDialog({
           />
         </FormSection>
       )}
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

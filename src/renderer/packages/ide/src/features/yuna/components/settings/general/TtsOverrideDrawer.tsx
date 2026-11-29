@@ -1,7 +1,6 @@
 /** TTS 入口定制化配置抽屉（跟随全局 / 自定义四项参数） */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Drawer } from 'antd';
 import {
 	hasTtsOverride,
 	resolveTtsProfile,
@@ -11,7 +10,7 @@ import {
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { normalizeTtsRate } from '../../../../../../../../../shared/ide/ttsSettings';
 import { useI18n } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
 	FieldHint,
 	FieldLabel,
@@ -125,14 +124,12 @@ export function TtsOverrideDrawer({
 	}, [applyDraft, draft, effective.rate, rateDraft]);
 
 	return (
-		<Drawer
+		<SettingsOverlayDrawer
 			open={open}
 			title={`${t(meta.titleKey)} · ${t('settings.general.ttsOverrideEdit')}`}
 			width={480}
-			destroyOnHidden
 			onClose={onClose}
-			rootClassName="ref-builtin-drawer ref-tts-override-drawer"
-			getContainer={getYunaRootPopupContainer}
+			rootClassName="ref-tts-override-drawer"
 		>
 			<FieldRow>
 				<FieldLabel htmlFor={`ref-tts-binding-${meta.id}`}>
@@ -186,6 +183,6 @@ export function TtsOverrideDrawer({
 				onRateDraftChange={setRateDraft}
 				onRateCommit={commitRate}
 			/>
-		</Drawer>
+		</SettingsOverlayDrawer>
 	);
 }

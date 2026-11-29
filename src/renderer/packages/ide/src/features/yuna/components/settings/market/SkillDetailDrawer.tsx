@@ -1,15 +1,15 @@
 /**
  * SkillDetailDrawer — 市场技能详情抽屉（基础字段 + README + 翻译 + 安装）。
- * 范式：ref-builtin-drawer + getYunaRootPopupContainer；内容样式走 --void-* 令牌。
+ * 范式：设置页统一抽屉壳（自动挂窗口根并接入 Esc 栈）；内容样式走 --void-* 令牌。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Drawer, Skeleton } from 'antd';
+import { Button, Skeleton } from 'antd';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useI18n } from '../../../i18n';
 import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { useMarketTranslate, type MarketTranslateLocale } from './marketTranslate';
 import type { MarketSkillItem } from '../SkillMarketView';
 
@@ -313,10 +313,19 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 			? t('market.detail.installing')
 			: t('market.detail.install');
 
+	/** 关闭抽屉：安装进行中禁止 Esc/遮罩中途关闭，避免安装结果无处回显 */
+	const handleClose = useCallback(() => {
+		if (!installing) {
+			onClose();
+		}
+	}, [installing, onClose]);
+
 	// info 抽屉底部操作：关闭 + 可选外链/安装
 	const footer = (
 		<div className="ref-market-detail-footer">
-			<Button onClick={onClose}>{t('market.detail.close')}</Button>
+			<Button onClick={handleClose} disabled={installing}>
+				{t('market.detail.close')}
+			</Button>
 			<div className="ref-market-detail-footer-actions">
 				{onOpenExternal ? (
 					<Button onClick={onOpenExternal}>{t('market.detail.openExternal')}</Button>
@@ -336,14 +345,15 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 	);
 
 	return (
-		<Drawer
+		<SettingsOverlayDrawer
 			open={open}
 			title={t('market.detail.title')}
 			size={640}
-			destroyOnHidden
-			onClose={onClose}
-			getContainer={getYunaRootPopupContainer}
-			rootClassName="ref-builtin-drawer ref-market-detail-drawer"
+			onClose={handleClose}
+			keyboard={!installing}
+			maskClosable={!installing}
+			closable={!installing}
+			rootClassName="ref-market-detail-drawer"
 			footer={footer}
 			extra={
 				<div className="ref-market-detail-lang" role="group" aria-label={t('market.translate.action')}>
@@ -415,6 +425,6 @@ export function SkillDetailDrawer(props: SkillDetailDrawerProps) {
 					)}
 				</div>
 			) : null}
-		</Drawer>
+		</SettingsOverlayDrawer>
 	);
 }

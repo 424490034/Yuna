@@ -1,7 +1,7 @@
 // info 编程 CLI 诊断对话框（诊断引擎驱动：运行进度 / 结论明细 / 一键修复）
 // info 结论分五档：pass / warn（可自助修复）/ fail / skip（前置阻塞或不适配）/ error
 
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Alert, Button, Space, Spin, Tag, Typography } from 'antd';
 
 import type {
@@ -13,7 +13,7 @@ import { useI18n } from '../../../i18n';
 import { useDiagnoseController } from '../../../hooks/codeCli/useDiagnoseController';
 import { DiagnoseReportActions } from './DiagnoseReportActions';
 import { CheckList, CheckMessage, EvidenceText, FixNoticeWrap } from './codeCliDiagnoseDialog.styles';
-import { ThemeModal } from './dialogs/configEdit.styles';
+import { SettingsOverlayModal } from '../SettingsOverlayShells';
 
 // info 对话框入参
 interface CodeCliDiagnoseDialogProps {
@@ -72,6 +72,12 @@ export function CodeCliDiagnoseDialog({ open, onClose, containerEl }: CodeCliDia
   // info 报告（completed 态才有）
   const report = state.status === 'completed' ? state.report : null;
 
+  // info 关闭对话框：服务端诊断仍在跑时先取消，再关闭，避免后台空转
+  const handleClose = useCallback(() => {
+    if (state.status === 'running') void cancel();
+    onClose();
+  }, [state.status, cancel, onClose]);
+
   // info 结论按状态排序：fail 优先，其次 warn，最后 pass/skip/error（问题优先呈现）
   const orderedChecks = useMemo(() => {
     const weight: Record<DoctorCheckResult['status'], number> = { fail: 0, warn: 1, error: 2, skip: 3, pass: 4 };
@@ -88,25 +94,28 @@ export function CodeCliDiagnoseDialog({ open, onClose, containerEl }: CodeCliDia
   }, [fixNotice, t]);
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
       title={t('settings.codeCli.diagnose.title')}
-      onCancel={onClose}
+      onClose={handleClose}
+      width={720}
       getContainer={containerEl ?? undefined}
-      footer={[
-        running ? (
-          <Button key="cancel" onClick={() => void cancel()}>
-            {t('settings.codeCli.diagnose.cancel')}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          {running ? (
+            <Button onClick={() => void cancel()}>
+              {t('settings.codeCli.diagnose.cancel')}
+            </Button>
+          ) : (
+            <Button onClick={() => void run()}>
+              {t('settings.codeCli.diagnose.rerun')}
+            </Button>
+          )}
+          <Button type="primary" onClick={handleClose}>
+            {t('settings.codeCli.diagnose.close')}
           </Button>
-        ) : (
-          <Button key="rerun" onClick={() => void run()}>
-            {t('settings.codeCli.diagnose.rerun')}
-          </Button>
-        ),
-        <Button key="close" type="primary" onClick={onClose}>
-          {t('settings.codeCli.diagnose.close')}
-        </Button>,
-      ]}
+        </div>
+      }
     >
       <Typography.Paragraph type="secondary">
         {t('settings.codeCli.diagnose.description')}
@@ -142,7 +151,7 @@ export function CodeCliDiagnoseDialog({ open, onClose, containerEl }: CodeCliDia
           ))}
         </CheckList>
       )}
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }
 
