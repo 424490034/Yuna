@@ -557,7 +557,7 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving} aria-busy={isSaving}>
 					{isSaving ? t('extensions.host.saving') : t('common.save')}
 				</button>
-				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving}>
+				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving || isDeleting}>
 					{t('common.cancel')}
 				</button>
 				{!isNew && onDelete ? (
@@ -891,6 +891,15 @@ export function SettingsMcpPanel({
 		setEditingId(null);
 		setEditingConfig(null);
 	}, []);
+
+	// info 编辑抽屉忙碌中（保存/删除进行时）：屏蔽关闭，避免请求中途被打断
+	const editBusy = isSaving || deletingId !== null;
+
+	/** 关闭编辑抽屉（忙碌时无视 Esc / 遮罩 / 关闭按钮） */
+	const requestCancelEdit = useCallback(() => {
+		if (editBusy) return;
+		cancelEdit();
+	}, [cancelEdit, editBusy]);
 	
 	const saveEdit = useCallback(async () => {
 		if (!editingConfig || isSaving) return;
@@ -1254,9 +1263,12 @@ export function SettingsMcpPanel({
 						: t('mcp.newServer')
 				}
 				width={600}
-				onClose={cancelEdit}
+				onClose={requestCancelEdit}
 				rootClassName="ref-settings-mcp-edit-drawer"
 				getContainer={containerEl ?? false}
+				closable={!editBusy}
+				maskClosable={!editBusy}
+				keyboard={!editBusy}
 			>
 				{editingConfig ? (
 					<>
@@ -1270,7 +1282,7 @@ export function SettingsMcpPanel({
 							config={editingConfig}
 							onChange={setEditingConfig}
 							onSave={saveEdit}
-							onCancel={cancelEdit}
+							onCancel={requestCancelEdit}
 							onDelete={() => requestDeleteServer(editingConfig.id)}
 							isNew={!servers.some((s) => s.id === editingConfig.id)}
 							isSaving={isSaving}
