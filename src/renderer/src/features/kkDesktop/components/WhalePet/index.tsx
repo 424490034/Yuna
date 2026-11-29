@@ -34,6 +34,7 @@ import { ChatWindow } from '../ChatWindow';
 import { TodoPanel } from './TodoPanel';
 import { usePetTodoReminders } from './hooks/usePetTodoReminders';
 import { usePetMenuItems } from './hooks/usePetMenuItems';
+import { usePetTrayAction } from './hooks/usePetTrayAction';
 import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
 import { PET_PHRASES, pickPhrase } from './consts/phrases';
@@ -287,6 +288,9 @@ export const WhalePet: React.FC = () => {
 
   /** 第三方菜单项（pet:menu-items 推送订阅；主进程通道未就绪时空数组不渲染「更多」） */
   const thirdPartyMenuItems = usePetMenuItems();
+
+  /** 托盘动作订阅（托盘「睡觉/起来」「回到原位」转 pet-menu:action 总线分发） */
+  usePetTrayAction();
 
   /** 工作输出打字机气泡（单实例：handlers 喂入，渲染层消费同一实例） */
   const workOutput = useWorkOutputBubble({
