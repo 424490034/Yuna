@@ -1,0 +1,189 @@
+/**
+ * petAttachments — 桌宠图片附件落盘库（userData/pet-attachments）。
+ *
+ * 记忆只保存 attachmentId 引用（sha256 前 16 位 + 归一化扩展名），本体落在本地目录；
+ * 同 sha256 复用既有文件（幂等），写入走临时文件 + rename 保证原子性。
+ */
+import { app } from 'electron';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+/** 附件目录名（userData 下） */
+const PET_ATTACHMENT_DIR_NAME = 'pet-attachments';
+
+/** 单文件体积上限（10MB） */
+export const PET_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+/** 允许的图片扩展名（归一化后，不含点） */
+const ALLOWED_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+
+/** 附件 id 形状（防目录穿越：仅 16 位小写十六进制 + 扩展名） */
+const ATTACHMENT_ID_PATTERN = /^[a-z0-9]{16}\.[a-z0-9]+$/;
+
+/** 保存成功结果 */
+export interface PetAttachmentSaved {
+  /** 是否成功 */
+  ok: true;
+  /** 附件 id（sha256 前 16 位 + 扩展名） */
+  attachmentId: string;
+  /** 虚拟相对路径（pet-attachments/<id>） */
+  relPath: string;
+  /** 字节数 */
+  size: number;
+  /** 完整 sha256 */
+  sha256: string;
+}
+
+/** 保存失败结果 */
+export interface PetAttachmentFailure {
+  /** 是否成功 */
+  ok: false;
+  /** 失败原因 */
+  error: 'invalid-extension' | 'too-large' | 'source-unavailable' | 'invalid-data' | 'write-failed';
+}
+
+/** 保存入参：源文件路径 或 内存数据 + 扩展名 */
+export type PetAttachmentSaveInput =
+  | { sourcePath: string }
+  | { data: Uint8Array; ext: string };
+
+/** 获取附件存储目录（userData/pet-attachments） */
+export const getPetAttachmentDir = (): string =>
+  path.join(app.getPath('userData'), PET_ATTACHMENT_DIR_NAME);
+
+/** 归一化扩展名（去点、小写；非法返回空串） */
+const normalizeExtension = (raw: string): string => {
+  const ext = raw.trim().replace(/^\.+/, '').toLowerCase();
+  return ALLOWED_EXTENSIONS.has(ext) ? ext : '';
+};
+
+/** 按源文件路径推断可用扩展名（白名单外返回空串） */
+const extensionFromPath = (sourcePath: string): string =>
+  normalizeExtension(path.extname(sourcePath));
+
+/** 读取源文件字节（失败或非普通文件返回 null） */
+const readSourceFile = async (sourcePath: string): Promise<Uint8Array | null> => {
+  try {
+    /** 源文件元信息 */
+    const stat = await fs.stat(sourcePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    return new Uint8Array(await fs.readFile(sourcePath));
+  } catch {
+    return null;
+  }
+};
+
+/** 临时文件名（同目录，保证 rename 不跨设备） */
+const buildTempName = (attachmentId: string): string =>
+  `.${attachmentId}.${randomUUID().slice(0, 8)}.tmp`;
+
+/** 原子写入：临时文件 + rename；目标已存在时丢弃临时文件（幂等复用） */
+const writeAtomically = async (dir: string, attachmentId: string, data: Uint8Array): Promise<boolean> => {
+  /** 目标绝对路径 */
+  const target = path.join(dir, attachmentId);
+  // info 同 sha256 已落盘则直接复用，不重复写
+  const existed = await fs
+    .stat(target)
+    .then((stat) => stat.isFile())
+    .catch(() => false);
+  if (existed) {
+    return true;
+  }
+  /** 临时文件路径 */
+  const temp = path.join(dir, buildTempName(attachmentId));
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(temp, data);
+    await fs.rename(temp, target);
+    return true;
+  } catch {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    return false;
+  }
+};
+
+/** 保存附件（sourcePath 或 data+ext；幂等复用同 sha256） */
+export const savePetAttachment = async (
+  input: PetAttachmentSaveInput,
+): Promise<PetAttachmentSaved | PetAttachmentFailure> => {
+  /** 待落盘字节 */
+  let data: Uint8Array;
+  /** 归一化扩展名 */
+  let ext: string;
+  if ('sourcePath' in input) {
+    const sourcePath = input.sourcePath.trim();
+    ext = sourcePath ? extensionFromPath(sourcePath) : '';
+    if (!ext) {
+      return { ok: false, error: 'invalid-extension' };
+    }
+    const read = sourcePath ? await readSourceFile(sourcePath) : null;
+    if (!read) {
+      return { ok: false, error: 'source-unavailable' };
+    }
+    data = read;
+  } else {
+    ext = normalizeExtension(input.ext);
+    if (!ext) {
+      return { ok: false, error: 'invalid-extension' };
+    }
+    data = input.data;
+  }
+  if (!(data instanceof Uint8Array) || data.byteLength === 0) {
+    return { ok: false, error: 'invalid-data' };
+  }
+  if (data.byteLength > PET_ATTACHMENT_MAX_BYTES) {
+    return { ok: false, error: 'too-large' };
+  }
+  /** 完整 sha256 与附件 id */
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  const attachmentId = `${sha256.slice(0, 16)}.${ext}`;
+  /** 目录与原子写入 */
+  const dir = getPetAttachmentDir();
+  const written = await writeAtomically(dir, attachmentId, data);
+  if (!written) {
+    return { ok: false, error: 'write-failed' };
+  }
+  return {
+    ok: true,
+    attachmentId,
+    relPath: `${PET_ATTACHMENT_DIR_NAME}/${attachmentId}`,
+    size: data.byteLength,
+    sha256,
+  };
+};
+
+/** 解析附件 id 为绝对路径（形状不符/文件不存在返回 null） */
+export const resolvePetAttachment = async (attachmentId: string): Promise<string | null> => {
+  if (typeof attachmentId !== 'string' || !ATTACHMENT_ID_PATTERN.test(attachmentId)) {
+    return null;
+  }
+  /** 存储目录内绝对路径 */
+  const dir = path.resolve(getPetAttachmentDir());
+  const absPath = path.join(dir, attachmentId);
+  // info 路径形状校验后再确认归属，双保险防穿越
+  if (path.dirname(absPath) !== dir) {
+    return null;
+  }
+  const exists = await fs
+    .stat(absPath)
+    .then((stat) => stat.isFile())
+    .catch(() => false);
+  return exists ? absPath : null;
+};
+
+/** 删除附件（不存在或 id 非法返回 false） */
+export const deletePetAttachment = async (attachmentId: string): Promise<boolean> => {
+  const absPath = await resolvePetAttachment(attachmentId);
+  if (!absPath) {
+    return false;
+  }
+  try {
+    await fs.rm(absPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+};

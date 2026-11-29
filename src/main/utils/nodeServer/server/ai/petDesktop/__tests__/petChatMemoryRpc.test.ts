@@ -17,6 +17,7 @@ jest.mock('../../../ideAsync/chatRpc', () => ({
 // info 记忆层以桩替代，断言 handler 的转发参数与响应形状
 jest.mock('../../../../../petDesktop/petChatMemory', () => ({
   appendPetMemory: jest.fn(),
+  appendPetMemoryTurn: jest.fn(),
   clearPetMemory: jest.fn(),
   clearResidualMemory: jest.fn(),
   deletePetMemoryPairs: jest.fn(),
@@ -67,6 +68,44 @@ describe('petChatMemoryRpc 动作分发', () => {
     });
     expect(resp).toEqual({ ok: true });
     expect(memory.appendPetMemory).toHaveBeenCalledWith('main', { ts: 1, role: 'user', text: 'hi' });
+  });
+
+  test('memory:appendTurn 成对一次写入，空列表拒绝', async () => {
+    expect(await call({ action: 'memory:appendTurn', petId: 'main' })).toEqual({
+      ok: false,
+      error: 'invalid-message',
+    });
+    /** 本轮成对消息 */
+    const messages = [
+      { ts: 1, role: 'user', text: 'hi' },
+      { ts: 1, role: 'assistant', text: 'hello' },
+    ];
+    expect(await call({ action: 'memory:appendTurn', petId: 'main', messages })).toEqual({
+      ok: true,
+    });
+    expect(memory.appendPetMemoryTurn).toHaveBeenCalledWith('main', messages);
+    // info 成对写入不退回两条独立 append
+    expect(memory.appendPetMemory).not.toHaveBeenCalled();
+  });
+
+  test('policy:set 透传续跑抑制', async () => {
+    await call({
+      action: 'policy:set',
+      threadId: 'thread-1',
+      systemPrompt: '你是小鲸鱼',
+      historyRounds: 2,
+      suppressAutoContinuation: true,
+    });
+    expect(policy.setHeadlessTurnPolicy).toHaveBeenCalledWith('thread-1', {
+      systemPromptOverride: '你是小鲸鱼',
+      historyRounds: 2,
+      suppressAutoContinuation: true,
+    });
+    // info 未显式要求时不带该字段（行为完全不变）
+    await call({ action: 'policy:set', threadId: 'thread-1', systemPrompt: '你是小鲸鱼' });
+    expect(policy.setHeadlessTurnPolicy).toHaveBeenLastCalledWith('thread-1', {
+      systemPromptOverride: '你是小鲸鱼',
+    });
   });
 
   test('memory:deletePairs 过滤非法 ts 后成对删除', async () => {

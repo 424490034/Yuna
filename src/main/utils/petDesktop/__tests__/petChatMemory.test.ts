@@ -51,6 +51,24 @@ describe('petChatMemory 记忆持久化', () => {
     expect(mem.listPetMemory('ghost')).toEqual([]);
   });
 
+  test('成对追加一轮记忆：一次写入 user+assistant（含非法条目剔除）', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemoryTurn('main', [
+      { ts: 10, role: 'user', text: '本轮问' },
+      { ts: 10, role: 'assistant', text: '本轮答' },
+    ]);
+    expect(mem.listPetMemory('main')).toEqual([
+      { ts: 10, role: 'user', text: '本轮问' },
+      { ts: 10, role: 'assistant', text: '本轮答' },
+    ]);
+    // info 非法条目（缺角色 / ts 非法）逐条丢弃，不污染本轮
+    mem.appendPetMemoryTurn('main', [
+      { ts: 20, role: 'user', text: '问' },
+      { ts: 0, role: 'assistant', text: '坏时间戳' },
+    ]);
+    expect(mem.listPetMemory('main').map((item) => item.ts)).toEqual([10, 10, 20]);
+  });
+
   test('轮次成对删除：user+assistant 共享 ts 一并删除', async () => {
     const mem = await loadMemory();
     mem.appendPetMemory('main', { ts: 10, role: 'user', text: '第一轮' });

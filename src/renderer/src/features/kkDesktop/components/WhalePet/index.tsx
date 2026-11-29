@@ -38,6 +38,7 @@ import { usePetPhysicsDriver } from './hooks/usePetPhysicsDriver';
 import { usePetHotkeys } from './hooks/usePetHotkeys';
 import { usePetLocalLoop, type PetLocalPhase } from './hooks/usePetLocalLoop';
 import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
+import { usePetWhisper } from './hooks/usePetWhisper';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
@@ -645,6 +646,18 @@ export const WhalePet: React.FC = () => {
       }
       interaction.toggleSleep();
     }, [interaction]),
+  });
+
+  /** 碎碎念（周期 LLM 优先 + 静态池兜底 + whisper 演出 + 手动念出；睡觉/锁占用/页面隐藏跳过） */
+  usePetWhisper({
+    petId: primaryPetId,
+    settings,
+    settingsRef,
+    // info 自检未完成时音量为 0（门禁内静默），拿到状态后恢复解析音量
+    voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
+    onSay: animation.showMessage,
+    playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
+    phaseRef,
   });
 
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */

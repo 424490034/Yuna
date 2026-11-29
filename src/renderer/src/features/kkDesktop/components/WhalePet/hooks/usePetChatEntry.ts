@@ -1,23 +1,42 @@
 /**
- * usePetChatEntry — 桌宠对话入口接线（内核实例 + 一轮对话处理）。
+ * usePetChatEntry — 桌宠对话入口接线（按实例分派的内核 + 一轮对话处理）。
  *
  * 从事件处理器中拆出以保持单文件职责单一：
- * 内核优先取宿主注入（`chat.send`），缺省用实例级 `usePetChat`；
+ * 宿主可注入 `chat.send`（单实例）或按实例分派的 `chat.sendTurn`，缺省用内部按 petId 惰性创建的执行链；
  * 动作清单取 categories 语义池，表情包清单取 memes.json（目录空则无图）。
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
+import { usePetChatMemoryRpc, usePetChatRpc } from '../../../../../apis/ai/petDesktop';
 import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
-import { parseMemeManifest, resolvePetPersona, usePetChat, type PetMemeManifest } from './usePetChat';
+import {
+  parseMemeManifest,
+  resolvePetPersona,
+  type PetChatReply,
+  type PetMemeManifest,
+} from './petChatModel';
+import { usePetChat } from './usePetChat';
+import { runPetChatTurn } from './petChatSession';
 import memeManifestRaw from '../../../assets/memes/memes.json';
 
-/** 对话内核最小契约（宿主注入或内部实例同形） */
+/** 忙态轻提示（上一句还没说完时再次触发，不渲染成错误气泡） */
+export const PET_CHAT_BUSY_HINT = '还在说上一句呢～';
+
+/** 对话内核最小契约（宿主注入或内部执行链同形） */
 export interface PetChatEngine {
-  /** 发送一条消息 */
-  send: (
-    text: string,
-  ) => Promise<{ ok: boolean; text: string; action?: string; image?: string; error?: string }>;
+  /** 发送一条消息（单实例） */
+  send: (text: string) => Promise<PetChatReply>;
+  /** 按实例分派发送（多实例注入优先消费） */
+  sendTurn?: (text: string, petId: string) => Promise<PetChatReply>;
+}
+
+/** 实例执行态（按 petId 惰性创建；互斥与专属线程缓存互不干扰） */
+interface PetChatRuntime {
+  /** 专属线程 id 缓存 */
+  threadIdRef: { current: string };
+  /** 发送互斥标记 */
+  sending: boolean;
 }
 
 /** 入口接线入参 */
@@ -31,23 +50,33 @@ export interface PetChatEntryOptions {
   };
   /** 设置引用（记忆轮数/配图开关兜底） */
   settingsRef: MutableRefObject<PetSettings>;
-  /** 宿主注入内核（缺省用内部实例级内核） */
+  /** 宿主注入内核（缺省用内部执行链） */
   chat?: PetChatEngine;
   /** 对话归属实例 id（缺省 main） */
   petId?: string;
-  /** 三层合并人设（空=内置默认） */
+  /** 显式传入的人设（pack 级来源由调用方提供时使用） */
   persona?: string;
+  /**
+   * pack 条目级人设（三层人设第二层）。
+   *
+   * 来源：调用方按 `settingsRef.current.pets[].packRoot` 读取 pack 配置中的条目级 `whisperPrompt` 后传入；
+   * 当前仓库尚无 pack 配置读入渲染层的通道，故此处只留可选入参，不伪造数据源。
+   */
+  packPersona?: string;
   /** 当下环境行（城市/天气；可空） */
   envLine?: string;
 }
 
 /** 对话入口接线（返回本轮处理入口） */
 export const usePetChatEntry = (options: PetChatEntryOptions) => {
-  const { animation, settingsRef, chat, petId = 'main', persona = '', envLine = '' } = options;
-
+  const { animation, settingsRef, chat, petId = 'main', persona = '', packPersona, envLine = '' } =
+    options;
+  /** 记忆 RPC（记忆读写 + 专属线程 + 人设策略同路由） */
+  const [, memoryFetch] = usePetChatMemoryRpc();
+  /** 对话 RPC（线程派发/历史读取复用 ide 对话路由） */
+  const [, chatFetch] = usePetChatRpc();
   /** 表情包清单（memes.json 名称→描述映射；目录空回落无图） */
   const memes = useMemo<PetMemeManifest>(() => parseMemeManifest(memeManifestRaw), []);
-
   /** 动作清单（categories 语义池去重；chatAnimationEnabled 时交给模型并解析回复标签） */
   const actions = useMemo<string[]>(() => {
     /** 动作名去重集合（保留声明顺序） */
@@ -59,21 +88,25 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
     }
     return [...merged];
   }, []);
+  /** 实例运行态映射（petId → 互斥标记与专属线程缓存） */
+  const runtimesRef = useRef<Map<string, PetChatRuntime>>(new Map());
 
-  /** 实例级人设（settings.pets[].whisperPrompt；缺省回落显式入参/内置默认） */
-  const instancePersona = useMemo<string>(() => {
+  /** 当前活动实例人设（实例级 whisperPrompt → pack 条目级 → 显式入参 → 内置默认） */
+  const activePersona = useMemo<string>(() => {
     /** 实例列表 */
     const pets = settingsRef.current?.pets ?? [];
     /** 目标实例配置 */
     const target = pets.find((item) => item.id === petId);
-    // info 三层人设：实例级 whisperPrompt → 显式入参（pack 级由设置页合并后传入）→ 内置默认
-    return resolvePetPersona({ instance: target?.whisperPrompt, pack: persona });
-  }, [settingsRef, petId, persona]);
+    return resolvePetPersona({
+      instance: target?.whisperPrompt,
+      pack: packPersona ?? persona,
+    });
+  }, [settingsRef, petId, packPersona, persona]);
 
-  /** 内置对话内核（宿主未注入时使用；回复/错误由本轮统一消费） */
-  const innerChat = usePetChat({
+  // info 受控实例：宿主未注入内核时，当前活动实例走顶层内核（其余实例由内部执行链按 petId 惰性创建）
+  const activeChat = usePetChat({
     petId,
-    persona: instancePersona,
+    persona: activePersona,
     envLine,
     memoryRounds: settingsRef.current?.ai?.chatMemoryRounds ?? 10,
     actions,
@@ -81,17 +114,112 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
     imageLimit: settingsRef.current?.ai?.chatImageLimit ?? 20,
     memes,
   });
-  /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（失败给错误气泡，不静默） */
+
+  /** 取实例运行态（不存在时惰性创建） */
+  const resolveRuntime = useCallback(
+    (targetPetId: string): PetChatRuntime => {
+      /** 已登记运行态 */
+      const existing = runtimesRef.current.get(targetPetId);
+      if (existing) {
+        return existing;
+      }
+      /** 新建运行态 */
+      const created: PetChatRuntime = { threadIdRef: { current: '' }, sending: false };
+      runtimesRef.current.set(targetPetId, created);
+      return created;
+    },
+    [],
+  );
+
+  /** 解析实例人设（实例级 whisperPrompt → pack 条目级 → 显式入参 → 内置默认） */
+  const resolveInstancePersona = useCallback(
+    (targetPetId: string): string => {
+      /** 实例列表 */
+      const pets = settingsRef.current?.pets ?? [];
+      /** 目标实例配置 */
+      const target = pets.find((item) => item.id === targetPetId);
+      return resolvePetPersona({
+        instance: target?.whisperPrompt,
+        pack: packPersona ?? persona,
+      });
+    },
+    [settingsRef, packPersona, persona],
+  );
+
+  /** 内部执行一轮（按 petId 使用各自实例/人设/专属线程） */
+  const runInnerTurn = useCallback(
+    async (content: string, targetPetId: string): Promise<PetChatReply> => {
+      /** 实例运行态 */
+      const runtime = resolveRuntime(targetPetId);
+      if (runtime.sending) {
+        return { ok: false, text: '', error: 'busy-or-empty' };
+      }
+      runtime.sending = true;
+      try {
+        /** 发送前记忆快照（取主进程最新） */
+        const memoryResponse = await memoryFetch({
+          data: { action: 'memory:list', petId: targetPetId },
+        });
+        const storedHistory = memoryResponse?.data?.ok
+          ? (memoryResponse.data.messages ?? [])
+          : [];
+        const { reply } = await runPetChatTurn({
+          petId: targetPetId,
+          text: content,
+          persona: resolveInstancePersona(targetPetId),
+          envLine,
+          memoryRounds: settingsRef.current?.ai?.chatMemoryRounds ?? 10,
+          actions,
+          animationEnabled: settingsRef.current?.ai?.chatAnimationEnabled !== false,
+          imageEnabled: settingsRef.current?.ai?.chatImageEnabled === true,
+          imageLimit: settingsRef.current?.ai?.chatImageLimit ?? 20,
+          memes,
+          storedHistory,
+          threadIdRef: runtime.threadIdRef,
+          memoryFetch,
+          chatFetch,
+        });
+        return reply;
+      } catch (err) {
+        return { ok: false, text: '', error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        runtime.sending = false;
+      }
+    },
+    [
+      resolveRuntime,
+      resolveInstancePersona,
+      memoryFetch,
+      chatFetch,
+      envLine,
+      actions,
+      memes,
+      settingsRef,
+    ],
+  );
+
+  /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（忙态轻提示，其余失败给错误气泡） */
   const handleChatTurn = useCallback(
-    async (text: string): Promise<void> => {
+    async (text: string, targetPetId: string = petId): Promise<void> => {
       /** 归一化正文 */
       const content = text.trim();
       if (!content) {
         return;
       }
-      /** 本轮回复（宿主注入优先） */
-      const reply = await (chat ?? innerChat).send(content);
+      /** 本轮回复（宿主按实例分派优先，其次单实例注入，最后当前实例顶层内核 / 其余实例执行链） */
+      const reply = chat?.sendTurn
+        ? await chat.sendTurn(content, targetPetId)
+        : chat
+          ? await chat.send(content)
+          : targetPetId === petId
+            ? await activeChat.send(content)
+            : await runInnerTurn(content, targetPetId);
       if (!reply.ok) {
+        // info 忙态不渲染成错误气泡：上一句仍在执行，轻微提示即可
+        if (reply.error === 'busy-or-empty') {
+          animation.showMessage(PET_CHAT_BUSY_HINT);
+          return;
+        }
         animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
         return;
       }
@@ -105,7 +233,7 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
         animation.playSpecial(reply.action);
       }
     },
-    [animation, chat, innerChat],
+    [animation, chat, petId, activeChat, runInnerTurn],
   );
 
   return { handleChatTurn };

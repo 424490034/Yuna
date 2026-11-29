@@ -93,6 +93,8 @@ export enum NodeIPCServerUrl {
   PetChatMemory = '/ai/petDesktop/chat-memory',
   // info 桌宠环境天气（IP 定位 + Open-Meteo 实况，30 分钟缓存）
   PetApiEnvironment = '/ai/petDesktop/environment',
+  // info 桌宠图片附件保存/删除/解析（sha256 命名的本机落盘引用）
+  PetAttachment = '/ai/petDesktop/attachment',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

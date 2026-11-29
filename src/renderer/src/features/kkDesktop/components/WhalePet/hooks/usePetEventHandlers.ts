@@ -80,6 +80,8 @@ export type PetEventHandlersOptions = {
   chatPetId?: string;
   /** 对话人设（三层合并结果；空=内置默认） */
   chatPersona?: string;
+  /** 对话 pack 条目级人设（三层第二层；来源见 usePetChatEntry 的 packPersona 说明） */
+  chatPackPersona?: string;
   /** 对话当下环境行（城市/天气；可空） */
   chatEnvLine?: string;
 };
@@ -170,6 +172,7 @@ export const usePetEventHandlers = ({
   chat,
   chatPetId = 'main',
   chatPersona = '',
+  chatPackPersona,
   chatEnvLine = '',
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
@@ -229,6 +232,7 @@ export const usePetEventHandlers = ({
     chat,
     petId: chatPetId,
     persona: chatPersona,
+    packPersona: chatPackPersona,
     envLine: chatEnvLine,
   });
 
@@ -286,10 +290,11 @@ export const usePetEventHandlers = ({
       const detail = (event as CustomEvent<PetMenuActionDetail>).detail;
       handleMenuAction(detail.action, detail.petId);
     };
-    // info 对话入口（对话窗/第三方驱动）：统一走 usePetChat.send，回复进 FIFO 气泡 + 动作点播
+    // info 对话入口（对话窗/第三方驱动）：按触发实例分派，回复进 FIFO 气泡 + 动作点播
     const handleChatSend = (event: Event): void => {
       const detail = (event as CustomEvent<PetChatSendDetail>).detail;
-      void handleChatTurn(detail?.text ?? '');
+      // info 多实例路由：detail.petId 缺失时回落默认归属实例
+      void handleChatTurn(detail?.text ?? '', detail?.petId || chatPetId);
     };
     window.addEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
     window.addEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
@@ -301,7 +306,7 @@ export const usePetEventHandlers = ({
       window.removeEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
       window.removeEventListener(PET_CHAT_SEND_EVENT, handleChatSend);
     };
-  }, [handleMenuAction, dispatchPetEvent, handleChatTurn]);
+  }, [handleMenuAction, dispatchPetEvent, handleChatTurn, chatPetId]);
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
   const workOutputActive = workOutput.displayText.length > 0;

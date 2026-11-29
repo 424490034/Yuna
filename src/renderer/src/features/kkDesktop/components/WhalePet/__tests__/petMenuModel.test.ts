@@ -92,6 +92,7 @@ describe('mergePetMenuItems 菜单合并', () => {
       'weather',
       'balance',
       'chat',
+      'whisper',
       'todos',
       'sleep',
       'home',
@@ -104,6 +105,28 @@ describe('mergePetMenuItems 菜单合并', () => {
     /** 待办为扩展区块首项，带分隔线 */
     expect(merged.find((item) => item.id === 'todos')?.separatedBefore).toBe(true);
     expect(merged.find((item) => item.id === 'more')).toBeUndefined();
+  });
+
+  it('碎碎念入口紧跟对话项之后且唯一（入口可达）', () => {
+    const merged = mergePetMenuItems(baseItems, false, false);
+    /** 碎碎念项下标 */
+    const whisperIndex = merged.findIndex((item) => item.id === 'whisper');
+    expect(merged[whisperIndex]).toEqual({ id: 'whisper', label: '碎碎念' });
+    expect(whisperIndex).toBe(merged.findIndex((item) => item.id === 'chat') + 1);
+    expect(merged.filter((item) => item.id === 'whisper')).toHaveLength(1);
+  });
+
+  it('入参已含碎碎念项时不重复插入', () => {
+    const merged = mergePetMenuItems(
+      [
+        { id: 'chat', label: '对话' },
+        { id: 'whisper', label: '碎碎念' },
+        { id: 'settings', label: '桌宠设置' },
+      ],
+      false,
+      false,
+    );
+    expect(merged.filter((item) => item.id === 'whisper')).toHaveLength(1);
   });
 
   it('对话菜单项紧跟余额之后且唯一（入口可达）', () => {
@@ -151,6 +174,7 @@ describe('mergePetMenuItems 菜单合并', () => {
       'weather',
       'balance',
       'chat',
+      'whisper',
       'todos',
       'sleep',
       'home',
@@ -198,6 +222,7 @@ describe('mergePetMenuItems 菜单合并', () => {
       'weather',
       'balance',
       'chat',
+      'whisper',
       'settings',
     ]);
   });

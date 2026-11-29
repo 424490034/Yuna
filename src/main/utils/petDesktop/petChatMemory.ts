@@ -82,20 +82,32 @@ const normalizeMessage = (raw: unknown): PetChatMemoryMessage | null => {
 
 /** 追加一条记忆消息（同 petId 顺序追加；超上限丢弃最旧） */
 export function appendPetMemory(petId: string, message: PetChatMemoryMessage): void {
+  appendPetMemoryTurn(petId, [message]);
+}
+
+/**
+ * 成对追加一轮记忆（user + assistant 一次落盘）。
+ *
+ * 两条消息共享同一 ts 且只做一次 electron-store 写入，避免两次独立写入间被中断
+ * 导致半轮记忆残留；非法条目逐条丢弃，上限裁剪与单条追加同口径。
+ */
+export function appendPetMemoryTurn(petId: string, messages: readonly PetChatMemoryMessage[]): void {
   const key = petId.trim();
-  if (!key) {
+  if (!key || messages.length === 0) {
     return;
   }
   /** 归一化后的消息（非法直接丢弃） */
-  const normalized = normalizeMessage(message);
-  if (!normalized) {
+  const normalized = messages
+    .map(normalizeMessage)
+    .filter((item): item is PetChatMemoryMessage => item !== null);
+  if (normalized.length === 0) {
     return;
   }
   /** 最新记忆表 */
   const memories = readMemories();
   /** 该实例消息列表 */
   const list = (memories[key] ?? []).slice();
-  list.push(normalized);
+  list.push(...normalized);
   memories[key] = list.length > MAX_MESSAGES_PER_PET ? list.slice(-MAX_MESSAGES_PER_PET) : list;
   getStore().set('memories', memories);
 }

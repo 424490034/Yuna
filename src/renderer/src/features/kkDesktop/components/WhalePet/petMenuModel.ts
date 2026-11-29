@@ -15,6 +15,7 @@ export type PetMenuItemId =
   | 'voiceAnnounce'
   | 'feed'
   | 'chat'
+  | 'whisper'
   | 'weather'
   | 'balance'
   | 'todos'
@@ -107,7 +108,7 @@ export type PetMenuActionDetail = {
 /** 菜单动作 id 联合（扩展动作子集，供类型窄化） */
 export type PetMenuActionId = Extract<
   PetMenuItemId,
-  'weather' | 'balance' | 'chat' | 'todos' | 'sleep' | 'home' | 'manage'
+  'weather' | 'balance' | 'chat' | 'whisper' | 'todos' | 'sleep' | 'home' | 'manage'
 >;
 
 /** 菜单动作 id 集合（点击时附带 pet-menu:action 事件的扩展动作） */
@@ -115,6 +116,7 @@ const PET_MENU_ACTION_ID_SET: ReadonlySet<string> = new Set([
   'weather',
   'balance',
   'chat',
+  'whisper',
   'todos',
   'sleep',
   'home',
@@ -286,6 +288,13 @@ export const mergePetMenuItems = (
     if (existingExtended.size === 0) {
       merged.push(...buildExtendedBlock(sleeping));
     }
+  }
+  // 「碎碎念」入口紧跟在对话项之后（幂等：已存在则原位保留，不重复插入）
+  if (!merged.some((item) => item.id === 'whisper')) {
+    /** 对话项下标（无对话项时追加尾部） */
+    const chatAt = merged.findIndex((item) => item.id === 'chat');
+    const insertWhisperAt = chatAt >= 0 ? chatAt + 1 : merged.length;
+    merged.splice(insertWhisperAt, 0, { id: 'whisper', label: '碎碎念' });
   }
   // 「更多」入口（有第三方项时插在 manage 之后 settings 之前；按 id 幂等不重复插入）
   if (hasThirdParty) {

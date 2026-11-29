@@ -181,12 +181,14 @@ export const usePetTaskAbort = () =>
 
 /** 桌宠对话记忆请求体 */
 export interface PetChatMemoryBody {
-  /** 动作名（memory:list/append/deletePairs/clear/residual/clearResidual/thread:get/thread:ensure/thread:set/policy:set/policy:clear） */
+  /** 动作名（memory:list/append/appendTurn/deletePairs/clear/residual/clearResidual/thread:get/thread:ensure/thread:set/policy:set/policy:clear） */
   action: string;
   /** 实例 id */
   petId?: string;
   /** 单条消息（append） */
   message?: PetChatMemoryMessage;
+  /** 成对消息（appendTurn；同一次原子写入 user+assistant） */
+  messages?: PetChatMemoryMessage[];
   /** 待删轮次 ts（deletePairs；user+assistant 共享 ts 成对删） */
   tsList?: number[];
   /** 存活实例清单（residual/clearResidual） */
@@ -197,6 +199,8 @@ export interface PetChatMemoryBody {
   systemPrompt?: string;
   /** 历史窗口轮数（policy:set；0=不带历史轮，缺省不限） */
   historyRounds?: number;
+  /** 跳过 goal / 通用自动续跑（policy:set；桌宠专属线程固定抑制） */
+  suppressAutoContinuation?: boolean;
 }
 
 /** 桌宠对话记忆响应体 */
@@ -220,6 +224,43 @@ export const usePetChatMemoryRpc = () =>
     { manual: true },
   );
 
+/** 桌宠图片附件请求体 */
+export interface PetAttachmentBody {
+  /** 动作名（attachment:save / attachment:delete / attachment:resolve） */
+  action: string;
+  /** 源文件绝对路径（save；与 dataBase64 二选一） */
+  sourcePath?: string;
+  /** base64 编码的文件内容（save；需同时给 ext） */
+  dataBase64?: string;
+  /** 文件扩展名（save；可带点） */
+  ext?: string;
+  /** 附件 id（delete/resolve） */
+  attachmentId?: string;
+}
+
+/** 桌宠图片附件响应体 */
+export interface PetAttachmentResponse {
+  /** 是否成功 */
+  ok: boolean;
+  /** 附件 id（save；sha256 前 16 位 + 扩展名） */
+  attachmentId?: string;
+  /** 虚拟相对路径（save；pet-attachments/<id>） */
+  relPath?: string;
+  /** 字节数（save） */
+  size?: number;
+  /** 附件绝对路径（resolve） */
+  path?: string;
+  /** 失败原因（invalid-extension/too-large/source-unavailable/invalid-request/not-found 等） */
+  error?: string;
+}
+
+/** 桌宠图片附件落盘（主进程 userData/pet-attachments；sha256 命名幂等复用） */
+export const usePetAttachmentRpc = () =>
+  useRequest<PetAttachmentResponse, PetAttachmentBody>(
+    { url: NodeIPCServerUrl.PetAttachment, method: 'post' },
+    { manual: true },
+  );
+
 /** 会话快照代理条目（threads:messages 附带；仅保留失败态识别所需字段） */
 export interface PetChatAgentSessionEntry {
   /** 运行状态（failed/stopped 为终态失败） */
@@ -240,8 +281,17 @@ export interface PetChatRpcResponse {
   ok?: boolean;
   /** 失败原因 */
   error?: string;
-  /** 会话历史消息（threads:messages） */
-  messages?: Array<{ role: string; content?: string }>;
+  /** 会话历史消息（threads:messages；续跑插入消息带标记，回复收敛时排除） */
+  messages?: Array<{
+    /** 角色 */
+    role: string;
+    /** 正文（结构化包络或纯文本） */
+    content?: string;
+    /** 无头续跑插入标记 */
+    continuation?: boolean;
+    /** 旁注续跑标记 */
+    meta?: { continuation?: boolean };
+  }>;
   /** 会话快照（threads:messages 附带；chat:send 不含） */
   agentSession?: PetChatAgentSession | null;
 }
