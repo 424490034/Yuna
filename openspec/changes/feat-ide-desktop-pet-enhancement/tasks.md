@@ -24,15 +24,15 @@
 
 - [ ] T9 宠物对话：usePetChat 复用 /ide/chat/rpc + setHeadlessTurnPolicy；双模型（whisperModel/chatModel 空跟随当前对话+失败回落重试）；三层人设；记忆 chatMemoryRounds 轮裁剪+轮次成对删除+残留清理+对话窗画线标记；发图 4 入口（选文件/截图/拖拽/Ctrl+V）存 attachment sha256 引用；回答配 memes 表情包（chatImageEnabled/chatImageLimit:20）；[动作:名称] 解析联动 anim 点播；LLM 失败回落静态池
 - [ ] T10 碎碎念升级：周期 whisper:300s（LLM 优先静态兜底）+ events.whisper 3 段演出动画；对话回复与手动碎碎念接 voiceAnnounce 念出（周期自动默认不念）
-- [ ] T11 对话窗 UI：历史消息/输入框/话筒（复用 ASR）/图片预览/删除轮次（画线标记）/清空（含已删宠物残留）
+- [x] T11 对话窗 UI：历史消息/输入框/话筒（复用 ASR）/图片预览/删除轮次（画线标记）/清空（含已删宠物残留）
 
 ## Wave 5 · 周边（依赖 T1，可并行）
 
 - [ ] T12 天气与位置：environmentCity 覆盖 + IP 粗定位 + Open-Meteo + 30 分钟缓存（?fresh=1 强刷）；右键查询气泡（气温/体感/湿度/风速/图标）；注入对话背景行（含「不一定准」「这次没查到」措辞）
-- [ ] T13 余额分档：本地用量（petUsageCost）+ 外部服务商登记拉取（未登记/失败弹说明气泡）；六档 index=p===100?5:floor(p/20) 映射 events.balance 动画+气泡
-- [ ] T14 待办事项：todos.json 落盘 + CRUD 接口（排序未完成在前/到期近靠前/无期限垫底）+ 头顶面板（两行滚动/删除两次确认/过期拦截/D 键/拖宠物不收起）+ 主进程梯度提醒（24h→12h→4h→1h→20m→5m/逾期 30min·6h/端离线等连上再补/宠物念出可关）
-- [ ] T15 系统通知：Electron Notification + 点击 focus-session 回会话；桥接 workEnd/waiting-input；notifyWhenFocused 前台免打扰
-- [ ] T16 桌宠托盘：复用 tray 基建（显示/隐藏/睡觉/回到原位/退出）
+- [x] T13 余额分档：本地用量（petUsageCost）+ 外部服务商登记拉取（未登记/失败弹说明气泡）；六档 index=p===100?5:floor(p/20) 映射 events.balance 动画+气泡
+- [x] T14 待办事项：todos.json 落盘 + CRUD 接口（排序未完成在前/到期近靠前/无期限垫底）+ 头顶面板（两行滚动/删除两次确认/过期拦截/D 键/拖宠物不收起）+ 主进程梯度提醒（24h→12h→4h→1h→20m→5m/逾期 30min·6h/端离线等连上再补/宠物念出可关）
+- [x] T15 系统通知：Electron Notification + 点击 focus-session 回会话；桥接 workEnd/waiting-input；notifyWhenFocused 前台免打扰
+- [x] T16 桌宠托盘：复用 tray 基建（显示/隐藏/睡觉/回到原位/退出）
 
 ## Wave 6 · 对外接口（依赖 T7/T9）
 
