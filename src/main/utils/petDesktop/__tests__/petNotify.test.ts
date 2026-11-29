@@ -133,7 +133,6 @@ describe('buildPetNotifyPayload 负载构造', () => {
     const content = buildPetNotifyPayload('work-end', {
       title: '  ',
       body: '',
-      threadId: 't1',
     });
     expect(content.title).toBe('任务完成');
     expect(content.body).toBe('已收工');
@@ -143,7 +142,6 @@ describe('buildPetNotifyPayload 负载构造', () => {
     const content = buildPetNotifyPayload('waiting-input', {
       title: '',
       body: '   ',
-      threadId: 't1',
     });
     expect(content.title).toBe('等待你的输入');
     expect(content.body).toBe('需要你输入或确认');
@@ -153,7 +151,6 @@ describe('buildPetNotifyPayload 负载构造', () => {
     const content = buildPetNotifyPayload('work-end', {
       title: `标题${'甲'.repeat(80)}`,
       body: `正文${'乙'.repeat(300)}`,
-      threadId: 't1',
     });
     expect(content.title.length).toBeLessThanOrEqual(61);
     expect(content.body.length).toBeLessThanOrEqual(161);
