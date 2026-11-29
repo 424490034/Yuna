@@ -76,6 +76,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     agents,
     goals,
     sessions,
+    llm,
   ] = await Promise.all([
     import('@deepseek-ai/dsh-invariants'),
     import('@deepseek-ai/dsh-session-projection'),
@@ -88,6 +89,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     import('@deepseek-ai/dsh-agent'),
     import('@deepseek-ai/dsh-goal'),
     import('@deepseek-ai/dsh-session'),
+    import('@deepseek-ai/dsh-llm'),
   ]);
   return {
     invariants,
@@ -101,6 +103,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     agents,
     goals,
     sessions,
+    llm,
   };
 };
 
@@ -195,6 +198,10 @@ export async function mountDshHostServices(
   if (modules.sessions) {
     new modules.sessions.default(ctx, undefined as never);
   }
+  // info 模型适配器注册表：插件可 registerAdapter 挂自定义 provider 路由
+  if (modules.llm) {
+    new modules.llm.default(ctx, undefined as never);
+  }
   // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
   if (modules.agents) {
     new modules.agents.default(ctx, undefined as never);
@@ -247,6 +254,9 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.sessions) {
     keys.push('sessions');
+  }
+  if (modules.llm) {
+    keys.push('llm');
   }
   if (modules.goals) {
     keys.push('goals');

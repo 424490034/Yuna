@@ -90,4 +90,5 @@ export const testHostServiceImporter: DshHostServiceImporter = async () => ({
   sessions: { default: makeServiceStub('sessions') },
   agents: { default: makeServiceStub('agents') },
   goals: { default: makeServiceStub('goals') },
+  llm: { default: makeServiceStub('llm') },
 });

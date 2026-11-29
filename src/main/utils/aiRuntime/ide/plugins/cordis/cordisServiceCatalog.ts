@@ -71,7 +71,7 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'logger', level: 'L1', providedBy: 'cordis 原生', summary: '日志派生' },
   { key: 'loader', level: 'L1', providedBy: 'cordis 原生', summary: '插件装载' },
   { key: 'timer', level: 'L1', providedBy: 'cordis 原生', summary: '定时器' },
-  { key: 'llm', level: 'L3', providedBy: '(未提供)', summary: '模型适配器注册面' },
+  { key: 'llm', level: 'L1', providedBy: '@deepseek-ai/dsh-llm', summary: '模型适配器注册与发现' },
   { key: 'subagents', level: 'L3', providedBy: '(未提供)', summary: '子代理' },
   { key: 'compaction', level: 'L3', providedBy: '(未提供)', summary: '上下文压缩面' },
   { key: 'credentials', level: 'L3', providedBy: '(未提供)', summary: '凭据读取' },
