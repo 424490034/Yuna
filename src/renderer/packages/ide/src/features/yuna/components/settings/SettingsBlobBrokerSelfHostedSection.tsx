@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentBlobBrokerSettings } from '../../types/agentSettingsTypes';
-import { SettingsOverlayDrawer } from './SettingsOverlayShells';
+import { SettingsOverlayDrawer, settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type Props = {
 	/** 当前外链设置 */
@@ -125,9 +125,18 @@ export function SettingsBlobBrokerSelfHostedSection({ broker, onChange }: Props)
 							type="button"
 							className="ref-settings-agent-new-btn"
 							onClick={() => {
-								savedTokenRef.current = '';
-								setTokenDraft('');
-								onChange({ selfHosted: { ...selfHosted, token: '' } });
+								// info 清除已保存凭据属破坏性操作，先二次确认
+								settingsOverlayConfirm({
+									title: t('agentSettings.blobBrokerSelfHostedTokenClear'),
+									danger: true,
+									okText: t('common.delete'),
+									cancelText: t('common.cancel'),
+									onOk: () => {
+										savedTokenRef.current = '';
+										setTokenDraft('');
+										onChange({ selfHosted: { ...selfHosted, token: '' } });
+									},
+								});
 							}}
 						>
 							{t('agentSettings.blobBrokerSelfHostedTokenClear')}

@@ -1628,6 +1628,18 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 		});
 	};
 
+	/** 删除渠道前二次确认，避免误删已保存的机器人配置 */
+	const requestRemoveOne = (item: BotIntegrationConfig) => {
+		settingsOverlayConfirm({
+			title: t('settings.bots.action.remove'),
+			content: item.name || item.id,
+			danger: true,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			onOk: () => removeOne(item.id),
+		});
+	};
+
 	const runConnectionTest = async (item: BotIntegrationConfig) => {
 		if (!shell) {
 			setConnectionStateById((prev) => ({
@@ -1810,7 +1822,7 @@ export function SettingsBotsPanel({ value, onChange, modelEntries, shell }: Prop
 											<button
 												type="button"
 												className="ref-settings-bot-chip-btn is-danger"
-												onClick={() => removeOne(current.id)}
+												onClick={() => requestRemoveOne(current)}
 											>
 												{t('settings.bots.action.remove')}
 											</button>
