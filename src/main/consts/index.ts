@@ -22,6 +22,8 @@ export enum IpcMainKey {
   PetWorkStateSync = 'pet:work-state-sync',
   // info 桌宠实例状态快照上报（渲染层 500ms 周期 -> 主进程缓存；对外 state 长轮询数据源）
   PetStateReport = 'pet:state-report',
+  // info 桌宠托盘动作下发（主进程 -> 渲染层；渲染层转 pet-menu:action 总线消费）
+  PetTrayAction = 'pet:tray-action',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）
