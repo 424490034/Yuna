@@ -45,6 +45,7 @@ import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketpl
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
+import { listServiceCatalog } from '../../../aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
 
@@ -572,6 +573,11 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       broadcastPluginsChanged();
       return { ok: true, overrides: readPluginMcpOverrides() };
+    }
+
+    // info 插件服务面目录与缺口诊断（说明插件为何未激活）
+    case 'plugins:getServiceCatalog': {
+      return { ok: true, entries: listServiceCatalog() };
     }
 
     default:

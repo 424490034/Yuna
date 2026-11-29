@@ -1,0 +1,138 @@
+/**
+ * cordisServiceCatalog — 服务面覆盖目录（诊断与插件面板用）。
+ *
+ * 作用：把「生态插件需要哪些服务」与「宿主已提供哪些服务」汇总成一张可查询的表，
+ * 让用户与诊断链路能直接看出某插件为什么没激活、缺哪个服务。
+ *
+ * 约束：
+ *   - 服务清单是静态事实表，不持运行时状态；已提供集合由运行时挂载方注入
+ *   - 分级口径与设计文档一致：L1 等价实现 / L2 只读桥接 / L3 显式缺失
+ */
+
+/** 服务覆盖级别 */
+export type CordisServiceLevel = 'L1' | 'L2' | 'L3';
+
+/** 单个服务键的覆盖描述 */
+export interface CordisServiceCatalogEntry {
+  /** 服务键（插件 inject 声明里使用的名字） */
+  key: string;
+  /** 覆盖级别 */
+  level: CordisServiceLevel;
+  /** 宿主实现来源（包名或本仓模块） */
+  providedBy: string;
+  /** 能力说明 */
+  summary: string;
+}
+
+/** 服务目录（宿主实现事实表） */
+const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
+  { key: 'tools', level: 'L1', providedBy: '本仓 cordisToolsAdapter', summary: '工具注册与执行' },
+  { key: 'commands', level: 'L1', providedBy: '本仓 cordisCommandsAdapter', summary: '斜杠命令注册与执行' },
+  { key: 'skills', level: 'L1', providedBy: '本仓 cordisSkillsAdapter', summary: '技能注册与检索' },
+  { key: 'invariants', level: 'L1', providedBy: '@deepseek-ai/dsh-invariants', summary: '包级运行时不变量' },
+  {
+    key: 'sessionProjections',
+    level: 'L1',
+    providedBy: '@deepseek-ai/dsh-session-projection',
+    summary: '会话投影注册与读取',
+  },
+  { key: 'systemPrompt', level: 'L1', providedBy: '@deepseek-ai/dsh-system-prompt', summary: '系统提示词分节' },
+  { key: 'fs', level: 'L1', providedBy: '@deepseek-ai/dsh-fs-local', summary: '本地文件系统' },
+  { key: 'subprocess', level: 'L1', providedBy: '@deepseek-ai/dsh-subprocess-local', summary: '本地子进程' },
+  {
+    key: 'shell',
+    level: 'L1',
+    providedBy: 'Windows: @deepseek-ai/dsh-pwsh-local / 其他: @deepseek-ai/dsh-bash-local',
+    summary: '命令执行后端',
+  },
+  { key: 'shellEnv', level: 'L1', providedBy: '@deepseek-ai/dsh-shell-env', summary: 'shell 受信环境变量' },
+  { key: 'jobs', level: 'L1', providedBy: '本仓 cordisJobsService', summary: '后台任务注册表' },
+  { key: 'logger', level: 'L1', providedBy: 'cordis 原生', summary: '日志派生' },
+  { key: 'loader', level: 'L1', providedBy: 'cordis 原生', summary: '插件装载' },
+  { key: 'timer', level: 'L1', providedBy: 'cordis 原生', summary: '定时器' },
+  { key: 'agents', level: 'L3', providedBy: '(未提供)', summary: 'agent 生命周期（与 IDE 会话模型差异大）' },
+  { key: 'sessions', level: 'L3', providedBy: '(未提供)', summary: '会话编程面' },
+  { key: 'goals', level: 'L3', providedBy: '(未提供)', summary: '目标管理' },
+  { key: 'approval', level: 'L3', providedBy: '(未提供)', summary: '工具审批策略面' },
+  { key: 'llm', level: 'L3', providedBy: '(未提供)', summary: '模型适配器注册面' },
+  { key: 'userQuestions', level: 'L3', providedBy: '(未提供)', summary: '向用户提问' },
+  { key: 'subagents', level: 'L3', providedBy: '(未提供)', summary: '子代理' },
+  { key: 'compaction', level: 'L3', providedBy: '(未提供)', summary: '上下文压缩面' },
+  { key: 'credentials', level: 'L3', providedBy: '(未提供)', summary: '凭据读取' },
+  { key: 'settings', level: 'L3', providedBy: '(未提供)', summary: '设置分区注册' },
+];
+
+/** 已由运行时实际提供的服务键（由挂载方写入） */
+let providedServiceKeys: ReadonlySet<string> = new Set();
+
+/**
+ * 登记运行时实际提供的服务键
+ *
+ * @param keys 服务键集合
+ */
+export function setProvidedServiceKeys(keys: Iterable<string>): void {
+  providedServiceKeys = new Set(keys);
+}
+
+/**
+ * 判断某服务当前是否由运行时提供
+ *
+ * @param key 服务键
+ * @returns 是否已提供
+ */
+export function isServiceProvided(key: string): boolean {
+  return providedServiceKeys.has(key);
+}
+
+/**
+ * 读取完整服务目录（附带当前是否已提供）
+ *
+ * @returns 目录条目数组
+ */
+export function listServiceCatalog(): Array<CordisServiceCatalogEntry & { provided: boolean }> {
+  return SERVICE_CATALOG.map((entry) => ({ ...entry, provided: isServiceProvided(entry.key) }));
+}
+
+/** 单个插件缺口的诊断结论 */
+export interface PluginServiceGap {
+  /** 插件名（缺省取 id） */
+  pluginId: string;
+  /** 插件声明依赖但宿主未提供的服务键 */
+  missingServices: string[];
+}
+
+/**
+ * 诊断一个插件的服务缺口
+ *
+ * @param pluginId 插件 id
+ * @param inject 插件声明的依赖服务键
+ * @returns 缺口结论
+ */
+export function diagnosePluginServices(
+  pluginId: string,
+  inject: readonly string[],
+): PluginServiceGap {
+  const missing = inject.filter((key) => !isServiceProvided(key));
+  return { pluginId, missingServices: missing };
+}
+
+/**
+ * 批量诊断插件服务缺口（仅返回有缺口的插件）
+ *
+ * @param plugins 插件 id 与依赖声明
+ * @returns 有缺口的结论数组
+ */
+export function diagnosePluginServiceGaps(
+  plugins: ReadonlyArray<{ pluginId: string; inject: readonly string[] }>,
+): PluginServiceGap[] {
+  return plugins
+    .map((plugin) => diagnosePluginServices(plugin.pluginId, plugin.inject))
+    .filter((gap) => gap.missingServices.length > 0);
+}
+
+/**
+ * 清空已提供服务登记（运行时关闭时调用）
+ */
+export function resetServiceCatalog(): void {
+  providedServiceKeys = new Set();
+}

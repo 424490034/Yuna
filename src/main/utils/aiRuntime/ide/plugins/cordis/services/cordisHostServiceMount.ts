@@ -14,6 +14,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
 import { createCordisJobsRegistry } from './cordisJobsService';
+import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
 const HOST_SERVICE_PACKAGES = [
@@ -137,7 +138,44 @@ export async function mountDshHostServices(
   }
   // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  // info 登记实际提供的服务键：插件面板与诊断据此判断「缺哪个服务」
+  setProvidedServiceKeys(collectProvidedServiceKeys(modules, isWindows));
   aiLogger.info(`[cordis] host services mounted (${HOST_SERVICE_PACKAGES.join(', ')})`);
+}
+
+/**
+ * 汇总本次实际提供的服务键
+ *
+ * @param modules 已导入的服务模块
+ * @param isWindows 是否 Windows 平台
+ * @returns 服务键集合
+ */
+function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: boolean): string[] {
+  const keys = [
+    'tools',
+    'commands',
+    'skills',
+    'invariants',
+    'sessionProjections',
+    'systemPrompt',
+    'jobs',
+    'logger',
+    'loader',
+    'timer',
+  ];
+  if (modules.fsLocal) {
+    keys.push('fs');
+  }
+  if (modules.subprocessLocal) {
+    keys.push('subprocess');
+  }
+  if (isWindows ? modules.pwshLocal : modules.bashLocal) {
+    keys.push('shell');
+  }
+  if (modules.shellEnv) {
+    keys.push('shellEnv');
+  }
+  return keys;
 }
 
 /**
@@ -202,4 +240,5 @@ export async function readPluginPromptSections(): Promise<string[]> {
 export function resetDshHostServices(): void {
   mountedProjectionRegistry = undefined;
   mountedSystemPrompt = undefined;
+  resetServiceCatalog();
 }
