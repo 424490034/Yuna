@@ -16,6 +16,15 @@ import {
 } from './petChatModel';
 import { runPetChatTurn } from './petChatSession';
 
+/** 本地记忆快照上限（与主进程单实例消息上限同值，防长期运行无界增长） */
+export const PET_CHAT_LOCAL_HISTORY_MAX = 400;
+
+/** 追加本轮消息并按上限裁剪（只保留最近 N 条） */
+export const trimLocalHistory = (messages: PetChatMessage[]): PetChatMessage[] =>
+  messages.length > PET_CHAT_LOCAL_HISTORY_MAX
+    ? messages.slice(-PET_CHAT_LOCAL_HISTORY_MAX)
+    : messages;
+
 export {
   buildHistoryDigest,
   buildSystemPrompt,
@@ -168,7 +177,7 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
         if (!mountedRef.current) {
           return reply;
         }
-        setHistory((prev) => [...prev, ...messages]);
+        setHistory((prev) => trimLocalHistory([...prev, ...messages]));
         onReply?.(reply);
         return reply;
       } catch (err) {

@@ -3,14 +3,21 @@
  *
  * 记忆只保存 attachmentId 引用（sha256 前 16 位 + 归一化扩展名），本体落在本地目录；
  * 同 sha256 复用既有文件（幂等），写入走临时文件 + rename 保证原子性。
+ * 本模块同时向图片附件契约注册读取适配器，供对话派发时把 pet 附件内联进模型请求。
  */
 import { app } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { registerImageAttachmentAdapter } from '../aiRuntime/core/imageAttachmentContract';
+import { preprocessImageForSend } from '../aiRuntime/ide/chat/imagePreprocessCore';
+import type { ImageAttachmentResolveOptions } from '../aiRuntime/core/imageAttachmentContract';
 
 /** 附件目录名（userData 下） */
 const PET_ATTACHMENT_DIR_NAME = 'pet-attachments';
+
+/** 附件虚拟路径前缀（与 relPath 约定一致；图片契约按此前缀路由） */
+export const PET_ATTACHMENT_RELPATH_PREFIX = 'pet-attachments/';
 
 /** 单文件体积上限（10MB） */
 export const PET_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -187,3 +194,62 @@ export const deletePetAttachment = async (attachmentId: string): Promise<boolean
     return false;
   }
 };
+
+/** 扩展名到 MIME（未知按二进制流） */
+const extensionToMime = (ext: string): string =>
+  ext === 'jpg'
+    ? 'image/jpeg'
+    : ['png', 'webp', 'gif'].includes(ext)
+      ? `image/${ext}`
+      : 'application/octet-stream';
+
+/**
+ * 读取桌宠附件为内联 dataURL（供图片契约路由）。
+ *
+ * 只接受本目录形状内的 attachmentId；发送前按 provider 预算压缩，
+ * 压缩失败回退原图尽力交付，读取失败返回 null 由调用方落占位文案。
+ */
+export const readPetAttachmentDataUrl = async (
+  relPath: string,
+  expectedSha256?: string,
+  options?: ImageAttachmentResolveOptions,
+): Promise<{ dataUrl: string | null; stale: boolean }> => {
+  if (!relPath.startsWith(PET_ATTACHMENT_RELPATH_PREFIX)) {
+    return { dataUrl: null, stale: false };
+  }
+  /** 相对路径内的附件 id */
+  const attachmentId = relPath.slice(PET_ATTACHMENT_RELPATH_PREFIX.length);
+  try {
+    /** 附件绝对路径（形状校验 + 存在性校验） */
+    const absPath = await resolvePetAttachment(attachmentId);
+    if (!absPath) {
+      return { dataUrl: null, stale: false };
+    }
+    /** 原始字节 */
+    const raw = await fs.readFile(absPath);
+    // info stale 判定：调用方缓存的 sha256 与磁盘当前内容不符时提示模型按当前版本理解
+    const diskSha256 = createHash('sha256').update(raw).digest('hex');
+    const stale = Boolean(expectedSha256) && expectedSha256 !== diskSha256;
+    /** 原图 MIME */
+    const mime = extensionToMime(path.extname(absPath).slice(1).toLowerCase());
+    // info 发送前压缩：超限大图不直发 base64；失败回退原图尽力交付
+    let outBuf: Buffer = raw;
+    let outMime = mime;
+    const pre = await preprocessImageForSend(raw, {
+      ...(options?.providerIdentity ? { providerIdentity: options.providerIdentity } : {}),
+    });
+    if (pre.ok) {
+      outBuf = pre.buffer;
+      outMime = pre.mimeType;
+    }
+    return { dataUrl: `data:${outMime};base64,${outBuf.toString('base64')}`, stale };
+  } catch {
+    return { dataUrl: null, stale: false };
+  }
+};
+
+// info 模块组装期自注册：桌宠附件前缀路由到本适配器（对话派发时内联进模型请求）
+registerImageAttachmentAdapter({
+  prefix: PET_ATTACHMENT_RELPATH_PREFIX,
+  resolveDataUrl: readPetAttachmentDataUrl,
+});

@@ -24,6 +24,8 @@ export interface PetChatAttachment {
   relPath: string;
   /** 附件种类 */
   kind: 'image_ref' | 'file_ref';
+  /** 完整 sha256（可选；主进程据此判定附件在附加后是否被改动） */
+  sha256?: string;
 }
 
 /** 单轮发送结果 */

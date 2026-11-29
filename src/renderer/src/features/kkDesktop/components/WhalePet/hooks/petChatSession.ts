@@ -9,7 +9,6 @@ import type { PetChatAttachment, PetMemeManifest } from './petChatModel';
 import type { PetChatFetcher, PetChatMemoryFetcher } from './petChatRpc';
 import {
   applyChatPolicy,
-  applyContinuationSuppression,
   buildChatSendPayload,
   dispatchChatTurn,
   ensureChatThread,
@@ -73,8 +72,9 @@ export const runPetChatTurn = async (
   const threadId = params.threadIdRef.current;
   /** 按 chatMemoryRounds 裁剪后的历史（0=不带历史） */
   const trimmedHistory = trimMemoryRounds(params.storedHistory, params.memoryRounds);
-  // info 裁剪结果进入 systemPrompt 历史摘要，模型实际只看到 N 轮上下文
-  const systemPrompt = await applyChatPolicy(memoryFetch, {
+  // info 裁剪结果进入 systemPrompt 历史摘要，模型实际只看到 N 轮上下文；
+  // info 同一策略动作一并下发历史窗口与续跑抑制（每轮仅一次策略写入）
+  await applyChatPolicy(memoryFetch, {
     petId,
     threadId,
     persona: params.persona,
@@ -84,22 +84,16 @@ export const runPetChatTurn = async (
     actions: params.actions,
     animationEnabled: params.animationEnabled,
   });
-  // info 续跑抑制独立下发：桌宠专属线程不接收 goal/通用续跑插入消息
-  await applyContinuationSuppression(memoryFetch, {
-    petId,
-    threadId,
-    systemPrompt,
-    historyRounds: params.memoryRounds,
-  });
   /** 派发前助手消息基线（续跑插入消息不计入） */
   const baseline = await readAssistantCount(chatFetch, threadId);
-  /** 附件引用 parts（随本轮派发） */
+  /** 附件引用 parts（随本轮派发；sha256 供主进程指纹校验） */
   const parts = params.attachment
     ? [
         {
           kind: params.attachment.kind,
           relPath: params.attachment.relPath,
           attachmentId: params.attachment.attachmentId,
+          ...(params.attachment.sha256 ? { sha256: params.attachment.sha256 } : {}),
         },
       ]
     : undefined;

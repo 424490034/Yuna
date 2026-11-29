@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveImageAttachmentDataUrl } from '../../aiRuntime/core/imageAttachmentContract';
 import {
   deletePetAttachment,
   getPetAttachmentDir,
@@ -139,5 +140,30 @@ describe('petAttachments 落盘库', () => {
     expect(await resolvePetAttachment(saved.attachmentId)).toBeNull();
     expect(await deletePetAttachment(saved.attachmentId)).toBe(false);
     expect(await deletePetAttachment('../evil.png')).toBe(false);
+  });
+
+  test('图片契约按 pet-attachments/ 前缀路由可读回 dataUrl', async () => {
+    const saved = await savePetAttachment({ data: pngBytes(), ext: 'png' });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) {
+      return;
+    }
+    /** 契约路由解析（注册在本模块组装期完成） */
+    const resolution = await resolveImageAttachmentDataUrl(saved.relPath, saved.sha256);
+    expect(resolution.dataUrl?.startsWith('data:image/')).toBe(true);
+    expect(resolution.stale).toBe(false);
+  });
+
+  test('指纹不符时标记 stale，未知前缀诚实返回空', async () => {
+    const saved = await savePetAttachment({ data: pngBytes(), ext: 'png' });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) {
+      return;
+    }
+    const mismatched = await resolveImageAttachmentDataUrl(saved.relPath, 'not-the-real-sha');
+    expect(mismatched.stale).toBe(true);
+    // info 非本前缀不承接（交由其他适配器或占用位兜底）
+    const foreign = await resolveImageAttachmentDataUrl('.yuna/attachments/x.png');
+    expect(foreign.dataUrl).toBeNull();
   });
 });

@@ -59,7 +59,22 @@ export const readAssistantCount = async (
   return readAssistantMessages(response).length;
 };
 
-/** 读取本轮会话失败原因（running/waiting_input 返回 null；终态失败返回错误文案） */
+/** 会话快照代理条目（仅保留失败态识别所需字段） */
+interface PetChatAgentEntry {
+  /** 运行状态（failed/stopped 为终态失败） */
+  status?: string;
+  /** 最近错误 */
+  lastError?: string | null;
+  /** 是否后台子任务条目（子 agent 不决定本轮对话成败） */
+  background?: boolean;
+}
+
+/**
+ * 读取本轮会话失败原因（running/waiting_input 返回 null；终态失败返回错误文案）。
+ *
+ * 会话快照的 agents 表同时容纳宿主条目与历史子 agent 条目，历史子任务失败不代表本轮失败，
+ * 因此只按宿主条目判定；宿主条目按 background 非 true 识别，缺失时退回首个条目。
+ */
 export const readSessionFailure = (
   response: { data?: PetChatRpcResponse } | undefined,
 ): string | null => {
@@ -68,13 +83,15 @@ export const readSessionFailure = (
   if (!agents || typeof agents !== 'object') {
     return null;
   }
-  for (const entry of Object.values(agents)) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-    if (entry.status === 'failed' || entry.status === 'stopped') {
-      return entry.lastError?.trim() || (entry.status === 'failed' ? '对话失败' : '对话已中止');
-    }
+  /** 全部条目 */
+  const entries = Object.values(agents) as PetChatAgentEntry[];
+  // info 宿主条目优先（后台子 agent 条目不得参与本轮失败判定）
+  const host = entries.find((entry) => entry && entry.background !== true) ?? entries[0];
+  if (!host || typeof host !== 'object') {
+    return null;
+  }
+  if (host.status === 'failed' || host.status === 'stopped') {
+    return host.lastError?.trim() || (host.status === 'failed' ? '对话失败' : '对话已中止');
   }
   return null;
 };

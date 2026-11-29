@@ -101,6 +101,23 @@ describe('petChatMemory 记忆持久化', () => {
     expect(mem.listPetMemory('alive')).toHaveLength(1);
   });
 
+  test('派生命名空间随宿主实例存活，不被残留清理误删', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemory('main', { ts: 1, role: 'user', text: '闲聊' });
+    mem.appendPetMemory('main#whisper', { ts: 2, role: 'user', text: '碎碎念' });
+    // info 宿主实例存活时，其派生记忆不属于残留
+    expect(mem.listResidualMemory(['main'])).toEqual([]);
+    mem.clearResidualMemory(['main']);
+    expect(mem.listPetMemory('main')).toHaveLength(1);
+    expect(mem.listPetMemory('main#whisper')).toHaveLength(1);
+    // info 宿主实例被删后，派生记忆一并视为残留并清理
+    expect(mem.listResidualMemory([])).toEqual(
+      expect.arrayContaining(['main', 'main#whisper']),
+    );
+    mem.clearResidualMemory([]);
+    expect(mem.listPetMemory('main#whisper')).toEqual([]);
+  });
+
   test('专属线程映射读写（重启后仍复用同一线程）', async () => {
     const mem = await loadMemory();
     expect(mem.getPetThreadId('main')).toBe('');

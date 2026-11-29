@@ -41,6 +41,7 @@ describe('petAttachmentRpc 动作分发', () => {
       attachmentId: 'a1b2c3d4e5f60718.png',
       relPath: 'pet-attachments/a1b2c3d4e5f60718.png',
       size: 12,
+      sha256: 'full-sha',
     });
   });
 

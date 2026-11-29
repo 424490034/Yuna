@@ -233,5 +233,26 @@ describe('usePetWhisper 触发链路', () => {
     });
     expect(onSay).toHaveBeenCalledWith('手动碎碎念');
     expect(announce).toHaveBeenCalledTimes(1);
+
+    // info 右键菜单「碎碎念」经 pet-menu:action 总线同样可手动触发
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('pet-menu:action', { detail: { action: 'whisper', petId: 'main' } }),
+      );
+    });
+    expect(onSay).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenCalledTimes(2);
+  });
+
+  it('菜单动作属于其他实例时忽略', async () => {
+    const onSay = jest.fn();
+    const options = makeOptions({ onSay, chat: makeEngine(true, '别的实例') });
+    renderHook(() => usePetWhisper(options));
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('pet-menu:action', { detail: { action: 'whisper', petId: 'other' } }),
+      );
+    });
+    expect(onSay).not.toHaveBeenCalled();
   });
 });

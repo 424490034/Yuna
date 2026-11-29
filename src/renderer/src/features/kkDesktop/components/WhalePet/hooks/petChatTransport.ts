@@ -7,7 +7,12 @@
 import type { PetChatMemoryFetcher, PetChatFetcher } from './petChatRpc';
 import { buildSystemPrompt } from './petChatModel';
 
-/** 注册人设策略（每次发送前刷新，环境行/记忆轮数/历史摘要变更即时生效；返回系统提示词本体） */
+/**
+ * 注册人设策略（每次发送前刷新，环境行/记忆轮数/历史摘要变更即时生效；返回系统提示词本体）。
+ *
+ * 同一动作同时承载历史窗口与续跑抑制，每轮只下发一次策略；
+ * 续跑抑制避免桌宠专属线程被 goal/通用自动续跑插入的消息误当作本轮回复。
+ */
 export const applyChatPolicy = async (
   memoryFetch: PetChatMemoryFetcher,
   params: {
@@ -41,42 +46,11 @@ export const applyChatPolicy = async (
       systemPrompt,
       // info 无头渠道历史窗口：主进程按最近 N 轮裁剪真正送入模型的历史（0=只带本轮）
       historyRounds: Math.max(0, Math.trunc(params.memoryRounds)),
-    },
-  });
-  return systemPrompt;
-};
-
-/**
- * 额外下发续跑抑制（独立策略动作）。
- *
- * 人设策略只承载提示词与历史窗口，续跑抑制单独走一次策略动作，
- * 避免桌宠专属线程被 goal/通用自动续跑插入的消息误当作本轮回复。
- */
-export const applyContinuationSuppression = async (
-  memoryFetch: PetChatMemoryFetcher,
-  params: {
-    petId: string;
-    threadId: string;
-    /** 与 applyChatPolicy 同源的系统提示词（策略动作要求非空提示词） */
-    systemPrompt: string;
-    /** 与 applyChatPolicy 同源的历史窗口轮数（策略整条覆盖，须一并下发） */
-    historyRounds: number;
-  },
-): Promise<void> => {
-  if (!params.systemPrompt.trim()) {
-    return;
-  }
-  await memoryFetch({
-    data: {
-      action: 'policy:set',
-      petId: params.petId,
-      threadId: params.threadId,
-      systemPrompt: params.systemPrompt,
-      historyRounds: Math.max(0, Math.trunc(params.historyRounds)),
-      // info 无头渠道显式跳过 goal / 通用自动续跑（主进程透传到轮次策略）
+      // info 桌宠专属线程显式跳过 goal / 通用自动续跑（主进程透传到轮次策略）
       suppressAutoContinuation: true,
     },
   });
+  return systemPrompt;
 };
 
 /** 构造一轮派发载荷（附件 parts 与模型可选） */

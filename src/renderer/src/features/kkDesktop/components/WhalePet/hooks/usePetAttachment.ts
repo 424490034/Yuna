@@ -13,12 +13,17 @@ import {
 /** 发图入口可用扩展名（与主进程白名单一致） */
 const ALLOWED_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 
+/** 单文件体积上限（与主进程一致，前置拦截避免大文件先吃满内存） */
+export const PET_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
 /** 落盘成功的附件引用 */
 export interface PetAttachmentRef {
   /** 附件 id（sha256 前 16 位 + 扩展名） */
   attachmentId: string;
   /** 虚拟相对路径（pet-attachments/<id>） */
   relPath: string;
+  /** 完整 sha256（派发时随 parts 传，供主进程指纹校验） */
+  sha256?: string;
 }
 
 /** hook 返回值 */
@@ -77,7 +82,11 @@ export const usePetAttachment = (): PetAttachmentController => {
           return null;
         }
         setError('');
-        return { attachmentId: payload.attachmentId, relPath: payload.relPath };
+        return {
+          attachmentId: payload.attachmentId,
+          relPath: payload.relPath,
+          ...(payload.sha256 ? { sha256: payload.sha256 } : {}),
+        };
       } catch (err) {
         setError(err instanceof Error ? err.message : '附件保存失败');
         return null;
@@ -96,6 +105,11 @@ export const usePetAttachment = (): PetAttachmentController => {
         return null;
       }
       try {
+        // info 前置体积预检：避免大文件先读满 ArrayBuffer + base64 字符串再被主进程拒绝
+        if (file.size > PET_ATTACHMENT_MAX_BYTES) {
+          setError('图片超过 10MB，换一张小一点的吧');
+          return null;
+        }
         /** 文件字节 */
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (bytes.byteLength === 0) {

@@ -248,6 +248,8 @@ export interface PetAttachmentResponse {
   relPath?: string;
   /** 字节数（save） */
   size?: number;
+  /** 完整 sha256（save；供派发时附件指纹校验） */
+  sha256?: string;
   /** 附件绝对路径（resolve） */
   path?: string;
   /** 失败原因（invalid-extension/too-large/source-unavailable/invalid-request/not-found 等） */
@@ -267,6 +269,8 @@ export interface PetChatAgentSessionEntry {
   status?: string;
   /** 最近错误 */
   lastError?: string | null;
+  /** 是否后台子任务条目（历史子 agent 不决定本轮对话成败） */
+  background?: boolean;
 }
 
 /** 会话快照（threads:messages 附带；无会话条目时为 null） */

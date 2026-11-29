@@ -30,6 +30,16 @@ export interface PetChatMemoryEntry {
 /** 单只宠物消息上限（防无限增长；超出丢弃最旧） */
 const MAX_MESSAGES_PER_PET = 400;
 
+/** 渠道记忆命名空间分隔符（如 `<petId>#whisper`；同一实例的派生记忆不参与残留判定） */
+const MEMORY_NAMESPACE_SEPARATOR = '#';
+
+/** 取记忆键的实例归属（去掉渠道后缀；无后缀返回原键） */
+const memoryOwnerOf = (key: string): string => {
+  /** 分隔符下标 */
+  const index = key.indexOf(MEMORY_NAMESPACE_SEPARATOR);
+  return index > 0 ? key.slice(0, index) : key;
+};
+
 /** 存储 schema */
 interface PetChatMemorySchema {
   /** 实例 id → 消息列表 */
@@ -158,16 +168,18 @@ export function clearPetMemory(petId: string): void {
   getStore().set('memories', memories);
 }
 
-/** 列出已删除宠物的残留记忆实例 id（存活清单之外的 petId） */
+/** 列出已删除宠物的残留记忆实例 id（存活清单之外的实例；派生命名空间随宿主实例存活） */
 export function listResidualMemory(alivePetIds: string[]): string[] {
   /** 存活实例集合 */
   const alive = new Set(alivePetIds.map((id) => id.trim()).filter(Boolean));
-  return Object.keys(readMemories()).filter(
-    (petId) => !alive.has(petId) && (readMemories()[petId] ?? []).length > 0,
+  /** 记忆表快照 */
+  const memories = readMemories();
+  return Object.keys(memories).filter(
+    (key) => !alive.has(memoryOwnerOf(key)) && (memories[key] ?? []).length > 0,
   );
 }
 
-/** 清理已删除宠物的残留记忆（保留存活实例） */
+/** 清理已删除宠物的残留记忆（保留存活实例及其派生命名空间） */
 export function clearResidualMemory(alivePetIds: string[]): void {
   /** 存活实例集合 */
   const alive = new Set(alivePetIds.map((id) => id.trim()).filter(Boolean));
@@ -175,9 +187,10 @@ export function clearResidualMemory(alivePetIds: string[]): void {
   const memories = readMemories();
   /** 是否发生删除 */
   let changed = false;
-  for (const petId of Object.keys(memories)) {
-    if (!alive.has(petId)) {
-      delete memories[petId];
+  for (const key of Object.keys(memories)) {
+    // info 派生命名空间（如 whisper）随宿主实例存活，不按独立实例清理
+    if (!alive.has(memoryOwnerOf(key))) {
+      delete memories[key];
       changed = true;
     }
   }

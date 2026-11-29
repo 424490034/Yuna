@@ -155,8 +155,18 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
   );
   /** 触发中标记（防周期与手动并发） */
   const busyRef = useRef(false);
+  /** 挂载标记（卸载后在途轮次结果直接丢弃，不再回调出口） */
+  const mountedRef = useRef(true);
   /** 上一次演出动画（避重复） */
   const lastAnimRef = useRef<string | null>(null);
+
+  /** 挂载态维护（卸载时置否，供在途轮次检查） */
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /** 触发一次碎碎念（manual=true 时念出；周期自动静默） */
   const triggerWhisper = useCallback(
@@ -184,6 +194,10 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
           .slice(0, WHISPER_MAX_CHARS)
           .trim();
         if (!content) {
+          return;
+        }
+        // info 卸载后不再触发出演/气泡/念出（在途轮次静默丢弃）
+        if (!mountedRef.current) {
           return;
         }
         /** 演出动画（events.whisper 池随机一段） */

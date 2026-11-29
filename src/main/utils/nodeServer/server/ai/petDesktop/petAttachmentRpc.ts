@@ -65,6 +65,7 @@ export default async (requestData: PetAttachmentRpcProps) => {
           attachmentId: saved.attachmentId,
           relPath: saved.relPath,
           size: saved.size,
+          sha256: saved.sha256,
         };
       }
       /** 由 base64 数据保存 */
@@ -84,6 +85,7 @@ export default async (requestData: PetAttachmentRpcProps) => {
         attachmentId: saved.attachmentId,
         relPath: saved.relPath,
         size: saved.size,
+        sha256: saved.sha256,
       };
     }
     case 'attachment:delete': {

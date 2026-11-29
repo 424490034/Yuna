@@ -269,13 +269,14 @@ describe('usePetChat 发送链路', () => {
     // info 回复为结构化包络，交付前必须扁平化为正文
     expect(replies[0]).toMatchObject({ ok: true, text: '你好呀' });
     expect(replies[0]?.text).not.toContain('_asyncAssistant');
-    /** 策略动作（人设策略 + 续跑抑制各一次） */
+    /** 策略动作（人设 + 历史窗口 + 续跑抑制合并为每轮一次写入） */
     const policyCalls = memoryRpc.mock.calls
       .map(([arg]) => arg?.data)
       .filter((data) => data?.action === 'policy:set');
-    expect(policyCalls).toHaveLength(2);
+    expect(policyCalls).toHaveLength(1);
     expect(policyCalls[0].systemPrompt).toContain('你是小鲸鱼');
-    expect(policyCalls[1].suppressAutoContinuation).toBe(true);
+    expect(policyCalls[0].suppressAutoContinuation).toBe(true);
+    expect(policyCalls[0].historyRounds).toBe(10);
     /** 发送载荷 */
     const sendCall = chatRpc.mock.calls.find(([arg]) => arg?.data?.action === 'chat:send');
     expect(sendCall?.[0].data.args[0]).toMatchObject({
