@@ -14,6 +14,7 @@
  */
 import { registerCordisTool } from '../cordisContributionRegistry';
 import { createDshToolRunContext } from './dshSessionCompat';
+import { emitCordisToolsChange } from '../cordisEventBus';
 
 /** 工具执行上下文（插件可见的最小面） */
 export interface CordisToolRunContext {
@@ -192,6 +193,8 @@ export function createCordisToolsService(pluginId: string): Record<string, unkno
     const names = toolNamesByPlugin.get(pluginId) ?? new Set<string>();
     names.add(name);
     toolNamesByPlugin.set(pluginId, names);
+    // info 工具集变化通知：插件/宿主可据 tools/change 刷新可见工具面板
+    emitCordisToolsChange();
 
     let disposed = false;
     return () => {
@@ -201,6 +204,7 @@ export function createCordisToolsService(pluginId: string): Record<string, unkno
       executableTools.delete(key);
       names.delete(name);
       offContribution();
+      emitCordisToolsChange();
     };
   };
 

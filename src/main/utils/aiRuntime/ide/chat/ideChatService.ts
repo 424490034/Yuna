@@ -434,6 +434,12 @@ import {
   emitFsObserved,
   verifyFsGuard,
 } from '../plugins/cordis/cordisFsIntentBridge';
+// info 插件事件总线（DSH 事件名派发；无监听零开销）
+import {
+  emitCordisAgentLifecycle,
+  emitCordisAssistantStream,
+  emitCordisToolResult,
+} from '../plugins/cordis/cordisEventBus';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -8087,8 +8093,23 @@ export async function buildIdeToolSet(
                   body: runBody,
                 });
             if (!dispatched.ok) {
+              // info 工具结果观测：失败也通知（插件可据此记录/告警）
+              emitCordisToolResult({
+                threadId: interaction?.threadId ?? threadId ?? '',
+                toolName: pluginTool.name,
+                callId,
+                isError: true,
+                summary: dispatched.error ?? '',
+              });
               throw new Error(dispatched.error ?? '插件工具执行失败');
             }
+            // info 工具结果观测：成功回放与真实执行一视同仁
+            emitCordisToolResult({
+              threadId: interaction?.threadId ?? threadId ?? '',
+              toolName: pluginTool.name,
+              callId,
+              isError: false,
+            });
             return dispatched.value;
           } finally {
             configureDshSessionScopeResolver(() => null);
@@ -23258,6 +23279,11 @@ export async function runIdeChatTurn(
       threadId,
       modelId: resolution.config.modelId,
     });
+    // info 插件事件：轮次开始即代理进入活动态（插件据此挂载会话级能力）
+    emitCordisAgentLifecycle('created', {
+      agentId: threadId,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+    });
     // info 电脑操作显示租约：本轮活动持有显示，轮末与对话框等待期间释放
     beginComputerDisplayTurn(threadId);
     const endTurnSpan = beginRuntimeSpan('chat.turn', {
@@ -23558,6 +23584,8 @@ export async function runIdeChatTurn(
         stepSpanState.end = beginRuntimeSpan('chat.step', { step: stepIndex });
         // info 进程级暂停门驻留：模型调用前冻结（必须在 steer 出队之前，否则暂停期 steer 会被取走而不注入）
         await waitBeforeModelCall({ threadId, signal: controller.signal });
+        // info 插件事件：每步开始（插件可在此注入上下文或阻断）
+        emitCordisAgentLifecycle('status', { agentId: threadId, status: 'pre-step' });
         // info 软预算收尾通知：完成步数达 80%/95% 时于请求尾部追加强制收尾引导
         const budgetNotice = buildMainTurnBudgetNotice(
           Array.isArray(stepList) ? stepList.length : 0,
@@ -24582,6 +24610,8 @@ export async function runIdeChatTurn(
             });
             feedStreamingReadAloud(threadId, ttsrText.text);
             turnBuilder.appendText(ttsrText.text);
+            // info 插件事件：助手流文本增量（end 帧另有语义，不是回合终点）
+            emitCordisAssistantStream({ threadId, kind: 'text-delta', text: ttsrText.text });
             // info 增量节流写检查点（1s 一次），kill 后可恢复已产出文本
             flushTurnCheckpoint();
           }
