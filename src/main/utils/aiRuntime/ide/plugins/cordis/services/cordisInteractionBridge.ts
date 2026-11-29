@@ -1,0 +1,214 @@
+/**
+ * cordisInteractionBridge — 把 IDE 交互门桥接为 cordis 服务应答器。
+ *
+ * 职责：
+ *   1. 审批：`ctx.approval` 的 ask 请求 → IDE 审批卡（等用户决策）
+ *   2. 提问：`ctx.userQuestions` 的 ask 请求 → IDE ask 表单卡（等用户提交）
+ *
+ * 约束：
+ *   - 事件推送函数由调用方注入，本模块不依赖聊天服务（避免循环引用）
+ *   - 决策取消、超时、拒绝一律映射为拒绝，绝不因异常放行
+ */
+import { waitToolApproval, waitUserInput } from '../../../chat/agentInteractionCore';
+import type {
+  InteractionApprovalRequest,
+  InteractionUserInputRequest,
+} from '../../../chat/agentInteractionCore';
+import { parseAskForm } from '../../../../../../../shared/ide/askForm/parse';
+import {
+  configureCordisApprovalResolver,
+  type CordisApprovalRequest,
+  type CordisApprovalResolver,
+} from './cordisApprovalService';
+import {
+  configureCordisUserQuestionAnswerer,
+  type CordisUserQuestionAnswer,
+  type CordisUserQuestionAnswerer,
+  type CordisUserQuestionItem,
+  type CordisUserQuestionRequest,
+} from './cordisUserQuestionService';
+
+/** 交互门来源（轮次身份与事件推送） */
+export interface CordisInteractionSource {
+  /** 线程 id */
+  threadId: string;
+  /** 轮次取消信号 */
+  signal: AbortSignal;
+  /** 子任务 id（审批卡/提问卡来源标注） */
+  agentId?: string;
+  /** 子任务标题 */
+  agentTitle?: string;
+  /** 事件推送到渲染层 */
+  emit: (payload: Record<string, unknown>) => void;
+}
+
+/**
+ * 转义 HTML 文本（问题/选项内容进入表单结构）
+ *
+ * @param text 原始文本
+ * @returns 转义后的文本
+ */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * 把单个提问渲染为表单区块
+ *
+ * @param question 提问条目
+ * @returns HTML 片段
+ */
+function renderQuestion(question: CordisUserQuestionItem): string {
+  const heading = escapeHtml(question.header || question.question);
+  const body = question.header ? `<p>${escapeHtml(question.question)}</p>` : '';
+  const detail = question.detail ? `<pre>${escapeHtml(question.detail)}</pre>` : '';
+  const options = question.options ?? [];
+  if (options.length === 0) {
+    // info 无选项时退化为自由文本输入
+    return [
+      '<fieldset>',
+      `<legend>${heading}</legend>`,
+      body,
+      detail,
+      `<textarea name="${escapeHtml(question.id)}" rows="3" required></textarea>`,
+      '</fieldset>',
+    ].join('');
+  }
+  const type = question.multiSelect ? 'checkbox' : 'radio';
+  const controls = options
+    .map((option) => {
+      const label = escapeHtml(option.label);
+      const description = option.description ? `<small>${escapeHtml(option.description)}</small>` : '';
+      return [
+        '<label>',
+        `<input type="${type}" name="${escapeHtml(question.id)}" value="${label}">`,
+        `<span>${label}</span>`,
+        description,
+        '</label>',
+      ].join('');
+    })
+    .join('');
+  return ['<fieldset>', `<legend>${heading}</legend>`, body, detail, controls, '</fieldset>'].join('');
+}
+
+/**
+ * 把提问列表渲染为 ask 表单 HTML
+ *
+ * @param questions 提问列表
+ * @returns 表单 HTML
+ */
+export function renderQuestionsForm(questions: readonly CordisUserQuestionItem[]): string {
+  return `<form>${questions.map(renderQuestion).join('')}</form>`;
+}
+
+/**
+ * 把表单提交值还原为单题答案
+ *
+ * @param question 提问条目
+ * @param raw 提交值
+ * @returns 单题答案
+ */
+function toAnswerItem(
+  question: CordisUserQuestionItem,
+  raw: unknown,
+): CordisUserQuestionAnswer['answers'][number] {
+  const labels = (question.options ?? []).map((option) => option.label);
+  const values = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string' && raw.trim() !== ''
+      ? [raw]
+      : [];
+  const selected = values.filter((value) => labels.includes(value));
+  const custom = values.filter((value) => !labels.includes(value)).join('\n');
+  return { id: question.id, selected, ...(custom ? { custom } : {}) };
+}
+
+/**
+ * 创建审批应答器（IDE 审批卡）
+ *
+ * @param source 交互门来源
+ * @returns 应答器
+ */
+export function createCordisApprovalResolver(
+  source: CordisInteractionSource,
+): CordisApprovalResolver {
+  return async (request: CordisApprovalRequest) => {
+    // info 复用既有审批门：会话记忆命中免弹卡、轮次取消自动拒绝、超时自动拒绝
+    const approved = await waitToolApproval({
+      threadId: source.threadId,
+      signal: request.signal ?? source.signal,
+      emit: (req: InteractionApprovalRequest) =>
+        source.emit({
+          type: 'tool_approval_request',
+          threadId: source.threadId,
+          ...(source.agentId ? { agentId: source.agentId } : {}),
+          ...(req as Record<string, unknown>),
+          toolName: request.toolName,
+        }),
+      toolName: request.toolName,
+      ...(request.reason ? { detail: request.reason } : {}),
+    });
+    return approved ? 'allowed-once' : 'rejected';
+  };
+}
+
+/**
+ * 创建提问应答器（IDE ask 表单卡）
+ *
+ * @param source 交互门来源
+ * @returns 应答器
+ */
+export function createCordisUserQuestionAnswerer(
+  source: CordisInteractionSource,
+): CordisUserQuestionAnswerer {
+  return async (request: CordisUserQuestionRequest): Promise<CordisUserQuestionAnswer> => {
+    const html = renderQuestionsForm(request.questions);
+    const submission = await waitUserInput({
+      threadId: source.threadId,
+      signal: request.signal ?? source.signal,
+      emit: (req: InteractionUserInputRequest) =>
+        source.emit({
+          type: 'user_input_request',
+          threadId: source.threadId,
+          request: req,
+        }),
+      html,
+      form: parseAskForm(html),
+      ...(source.agentId
+        ? { agentId: source.agentId, agentTitle: source.agentTitle ?? source.agentId }
+        : {}),
+    });
+    const answers = request.questions.map((question) =>
+      toAnswerItem(question, submission.data[question.id]),
+    );
+    return { answers };
+  };
+}
+
+/**
+ * 在交互门作用域内运行任务（安装应答器，退出即复位）。
+ *
+ * 插件工具执行期才安装应答器：审批/提问卡片必须绑定到当前轮次的线程与窗口，
+ * 统计其他时刻安装没有可用的交互上下文。
+ *
+ * @param source 交互门来源
+ * @param task 待执行任务
+ * @returns 任务结果
+ */
+export async function runWithCordisInteraction<T>(
+  source: CordisInteractionSource,
+  task: () => Promise<T>,
+): Promise<T> {
+  configureCordisApprovalResolver(createCordisApprovalResolver(source));
+  configureCordisUserQuestionAnswerer(createCordisUserQuestionAnswerer(source));
+  try {
+    return await task();
+  } finally {
+    configureCordisApprovalResolver(null);
+    configureCordisUserQuestionAnswerer(null);
+  }
+}

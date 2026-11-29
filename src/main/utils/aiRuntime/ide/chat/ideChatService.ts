@@ -423,6 +423,10 @@ import { executePluginTool } from '../plugins/pluginToolRuntime';
 import { configureDshSessionScopeResolver, configureDshSessionCwdResolver } from '../plugins/cordis/services/dshSessionCompat';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
+// info 插件工具执行 around 层（RD10：tools/execute 瀑布短路回放）
+import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
+// info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
+import { runWithCordisInteraction } from '../plugins/cordis/services/cordisInteractionBridge';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -8019,20 +8023,65 @@ export async function buildIdeToolSet(
         inputSchema: jsonSchema(
           pluginTool.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
         ),
-        execute: async (args: unknown) => {
+        execute: async (args: unknown, options?: unknown) => {
+          // info 执行身份：取消信号与调用 id 供插件 around 监听器判断回放安全
+          const executeOptions = (options ?? {}) as {
+            abortSignal?: AbortSignal;
+            toolCallId?: string;
+          };
+          const signal = executeOptions.abortSignal ?? new AbortController().signal;
+          const callId = executeOptions.toolCallId ?? `${pluginTool.name}:${Date.now()}`;
           // info cordis 插件工具的 agent.session 事件需落到当前会话的附加上下文队列；
           // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）
           configureDshSessionScopeResolver(() => threadId ?? null);
           configureDshSessionCwdResolver(() => workspaceRoot ?? null);
           try {
-            const outcome = await executePluginTool({
-              tool: pluginTool,
-              args: (args ?? {}) as Record<string, unknown>,
-            });
-            if (!outcome.ok) {
-              throw new Error(outcome.error ?? '插件工具执行失败');
+            // info 插件工具的审批/提问须绑定当前轮次：执行期安装交互应答器，退出即复位
+            const runBody = async (): Promise<unknown> => {
+              const outcome = await executePluginTool({
+                tool: pluginTool,
+                args: (args ?? {}) as Record<string, unknown>,
+                signal,
+              });
+              if (!outcome.ok) {
+                throw new Error(outcome.error ?? '插件工具执行失败');
+              }
+              return outcome.output;
+            };
+            // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
+            const dispatched = interaction
+              ? await runWithCordisInteraction(
+                  {
+                    threadId: interaction.threadId,
+                    signal,
+                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                    ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
+                    emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+                  },
+                  () =>
+                    runCordisToolExecuteAround({
+                      exec: {
+                        callId,
+                        name: pluginTool.name,
+                        arguments: (args ?? {}) as Record<string, unknown>,
+                        signal,
+                      },
+                      body: runBody,
+                    }),
+                )
+              : await runCordisToolExecuteAround({
+                  exec: {
+                    callId,
+                    name: pluginTool.name,
+                    arguments: (args ?? {}) as Record<string, unknown>,
+                    signal,
+                  },
+                  body: runBody,
+                });
+            if (!dispatched.ok) {
+              throw new Error(dispatched.error ?? '插件工具执行失败');
             }
-            return outcome.output;
+            return dispatched.value;
           } finally {
             configureDshSessionScopeResolver(() => null);
             configureDshSessionCwdResolver(() => null);

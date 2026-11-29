@@ -28,6 +28,7 @@ import {
   configureDshSessionScopeResolver,
 } from '../src/main/utils/aiRuntime/ide/plugins/cordis/services/dshSessionCompat';
 import { listSessionProjectionKeys } from '../src/main/utils/aiRuntime/ide/plugins/cordis/services/cordisHostServiceMount';
+import { listServiceCatalog } from '../src/main/utils/aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
 import { convertPluginManifest } from '../src/main/utils/aiRuntime/ide/plugins/cordis/pluginManifestConvert';
 import { isRecognizedPluginDirectorySync } from '../src/main/utils/aiRuntime/ide/plugins/pluginFs';
 
@@ -65,6 +66,10 @@ export interface RealPluginVerifyResult {
     entryModule: string | null;
     error?: string;
   };
+  /** 运行时实际提供的服务键（诊断服务面覆盖度） */
+  providedServices?: string[];
+  /** 插件 inject 中宿主未提供的服务（空数组表示依赖全部满足） */
+  missingServices?: string[];
 }
 /**
  * 按插件包名给出验收配置（各插件的 Config schema 必填项不同）
@@ -114,6 +119,13 @@ function resolveVerifyInvocation(
   }
   if (pkgName === '@deepseek-ai/dsh-tool-pwsh' && availableTools.includes('pwsh')) {
     return { name: 'pwsh', args: { command: 'Write-Output cordis-ok', description: '验证执行通道' } };
+  }
+  if (pkgName === '@deepseek-ai/dsh-tool-fs' && availableTools.includes('read')) {
+    // info 读自身 package.json：证明 fs 服务与工具执行链路真实可用
+    return { name: 'read', args: { file_path: 'package.json' } };
+  }
+  if (pkgName === '@deepseek-ai/dsh-tool-jobs' && availableTools.includes('job_list')) {
+    return { name: 'job_list', args: {} };
   }
   return null;
 }
@@ -186,6 +198,12 @@ export async function runRealPluginVerify(
   });
   // info 投影键取自运行时内官方服务（插件 apply 是否真的执行到注册）
   result.projections = listSessionProjectionKeys();
+  // info 服务面覆盖度：宿主实际提供的服务键 + 插件依赖缺口
+  const catalog = listServiceCatalog();
+  result.providedServices = catalog.filter((entry) => entry.provided).map((entry) => entry.key);
+  result.missingServices = (result.pluginInject ?? []).filter(
+    (key) => !result.providedServices?.includes(key),
+  );
 
   const snapshot = projectCordisContributions();
   result.rawTools = snapshot.tools.map((tool) => tool.name);

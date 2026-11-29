@@ -57,6 +57,8 @@ export interface DshHostServiceModules {
   agents?: { default: DshServiceConstructor };
   /** 目标服务（提供 ctx.goals；构造需 agents + sessionProjections 就绪） */
   goals?: { default: DshServiceConstructor };
+  /** 会话存储（提供 ctx.sessions；官方事件溯源实现可直接实例化） */
+  sessions?: { default: DshServiceConstructor };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */

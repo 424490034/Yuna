@@ -14,6 +14,16 @@ import type { Context } from '@deepseek-ai/cordis';
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
 import { createCordisJobsRegistry } from './cordisJobsService';
+import {
+  createCordisApprovalService,
+  resetCordisApprovalResolver,
+  type CordisEventsContext,
+} from './cordisApprovalService';
+import {
+  createCordisUserQuestionService,
+  resetCordisUserQuestionAnswerer,
+  type CordisQuestionsContext,
+} from './cordisUserQuestionService';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
@@ -28,6 +38,7 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-shell-env',
   '@deepseek-ai/dsh-agent',
   '@deepseek-ai/dsh-goal',
+  '@deepseek-ai/dsh-session',
 ] as const;
 
 /** 已挂载的投影注册表实例（诊断读取投影键用） */
@@ -55,6 +66,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     shellEnv,
     agents,
     goals,
+    sessions,
   ] = await Promise.all([
     import('@deepseek-ai/dsh-invariants'),
     import('@deepseek-ai/dsh-session-projection'),
@@ -66,6 +78,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     import('@deepseek-ai/dsh-shell-env'),
     import('@deepseek-ai/dsh-agent'),
     import('@deepseek-ai/dsh-goal'),
+    import('@deepseek-ai/dsh-session'),
   ]);
   return {
     invariants,
@@ -78,6 +91,7 @@ const defaultImporter: DshHostServiceImporter = async () => {
     shellEnv,
     agents,
     goals,
+    sessions,
   };
 };
 
@@ -155,6 +169,18 @@ export async function mountDshHostServices(
   }
   // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
+  // info 工具审批面：策略判定 + approval/request 瀑布 + 回落宿主审批卡
+  reflectProvide(ctx, 'approval', createCordisApprovalService(ctx as unknown as CordisEventsContext));
+  // info 用户提问面：入参校验 + user-questions/request 瀑布 + 回落宿主问答门
+  reflectProvide(
+    ctx,
+    'userQuestions',
+    createCordisUserQuestionService(ctx as unknown as CordisQuestionsContext),
+  );
+  // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
+  if (modules.sessions) {
+    new modules.sessions.default(ctx, undefined as never);
+  }
   // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
   if (modules.agents) {
     new modules.agents.default(ctx, undefined as never);
@@ -183,6 +209,8 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     'sessionProjections',
     'systemPrompt',
     'jobs',
+    'approval',
+    'userQuestions',
     'logger',
     'loader',
     'timer',
@@ -201,6 +229,9 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.agents) {
     keys.push('agents');
+  }
+  if (modules.sessions) {
+    keys.push('sessions');
   }
   if (modules.goals) {
     keys.push('goals');
@@ -270,5 +301,7 @@ export async function readPluginPromptSections(): Promise<string[]> {
 export function resetDshHostServices(): void {
   mountedProjectionRegistry = undefined;
   mountedSystemPrompt = undefined;
+  resetCordisApprovalResolver();
+  resetCordisUserQuestionAnswerer();
   resetServiceCatalog();
 }

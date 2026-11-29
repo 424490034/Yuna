@@ -87,4 +87,7 @@ export const testHostServiceImporter: DshHostServiceImporter = async () => ({
   invariants: { default: makeServiceStub('invariants') },
   sessionProjection: { default: makeServiceStub('sessionProjections') },
   systemPrompt: { default: SystemPromptStub },
+  sessions: { default: makeServiceStub('sessions') },
+  agents: { default: makeServiceStub('agents') },
+  goals: { default: makeServiceStub('goals') },
 });
