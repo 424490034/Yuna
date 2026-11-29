@@ -1,12 +1,11 @@
 /**
  * 开源库 Tab：库内人设卡片网格、库内操作与显式应用。
  */
-import { Modal } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PersonaLibraryId } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { PersonaLibraryEditorDrawer } from './PersonaLibraryEditorDrawer';
 import { PersonaTargetsCard } from './PersonaTargetsCard';
 import { PersonaThreadOverridePanel } from './PersonaThreadOverridePanel';
@@ -161,12 +160,11 @@ export function PersonaLibraryTab({
 			if (busy) {
 				return;
 			}
-			Modal.confirm({
+			settingsOverlayConfirm({
 				title: t('persona.deleteConfirm'),
 				okText: t('persona.delete'),
 				cancelText: t('common.cancel'),
-				okButtonProps: { danger: true },
-				getContainer: getYunaRootPopupContainer,
+				danger: true,
 				onOk: () => handleDelete(id),
 			});
 		},

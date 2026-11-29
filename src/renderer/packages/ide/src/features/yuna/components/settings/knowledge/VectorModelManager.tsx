@@ -1,6 +1,6 @@
 // info 在线向量模型管理抽屉（列表 / 新增 / 编辑 / 删除 / 连通性测试）
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Drawer, Empty, Popconfirm, Spin, Tag, message } from 'antd';
+import { Button, Empty, Popconfirm, Spin, Tag, message } from 'antd';
 import {
   ApiOutlined,
   DeleteOutlined,
@@ -9,6 +9,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
   useVectorModelDelete,
   useVectorModelList,
@@ -112,13 +113,12 @@ export function VectorModelManager(props: VectorModelManagerProps) {
 
   return (
     <>
-      <Drawer
+      <SettingsOverlayDrawer
         title="在线向量模型管理"
         open={open}
         onClose={onClose}
         size={560}
-        getContainer={getYunaRootPopupContainer}
-        rootClassName="ref-builtin-drawer ref-kb-drawer"
+        rootClassName="ref-kb-drawer"
         extra={
           <div className="ref-kb-drawer-actions">
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
@@ -188,7 +188,7 @@ export function VectorModelManager(props: VectorModelManagerProps) {
             </div>
           )}
         </Spin>
-      </Drawer>
+      </SettingsOverlayDrawer>
 
       <VectorModelFormDialog
         open={formOpen}

@@ -1,9 +1,9 @@
 // info 知识库分组导航（全部/分组切换 + 新建/重命名/删除）
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Dropdown, Input, Modal } from 'antd';
+import { Button, Dropdown, Input } from 'antd';
 import { EditOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { EditorThemeModal } from '../../../components/common/editorThemeModal.styles';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import type { KnowledgeGroup } from '../../../apis/knowledgeTypes';
 import type { KnowledgeGroupsController } from './useKnowledgeGroups';
 
@@ -73,13 +73,12 @@ export function KnowledgeGroupNav(props: KnowledgeGroupNavProps) {
   /** 删除分组（确认后执行） */
   const confirmRemove = useCallback(
     (group: KnowledgeGroup) => {
-      Modal.confirm({
+      settingsOverlayConfirm({
         title: '确认删除分组',
         content: '删除分组不会删除其中的知识库，仅解除分组关联。',
         okText: '确认删除',
         cancelText: '取消',
-        okButtonProps: { danger: true },
-        getContainer: getYunaRootPopupContainer,
+        danger: true,
         onOk: async () => {
           const ok = await controller.remove(group.id);
           if (ok && selectedGroupId === group.id) onSelectGroup(undefined);

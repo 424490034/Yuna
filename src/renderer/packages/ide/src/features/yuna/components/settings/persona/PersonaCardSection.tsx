@@ -1,11 +1,10 @@
 /**
  * 人设配置：角色卡预览、导出与转手动模式。
  */
-import { Modal } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { PersonaCardSummary } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 
 interface Props {
 	/** yunaShell */
@@ -93,11 +92,10 @@ export function PersonaCardSection({ shell, personaId, onChanged }: Props) {
 		if (!shell || busy) {
 			return;
 		}
-		Modal.confirm({
+		settingsOverlayConfirm({
 			title: t('persona.cardConvertConfirm'),
 			okText: t('persona.cardConvertManual'),
 			cancelText: t('common.cancel'),
-			getContainer: getYunaRootPopupContainer,
 			onOk: async () => {
 				setBusy('convert');
 				try {
