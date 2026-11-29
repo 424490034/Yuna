@@ -54,6 +54,90 @@ CREATE TABLE IF NOT EXISTS handback (
   PRIMARY KEY (ticket_id, trigger_id)
 );
 CREATE INDEX IF NOT EXISTS idx_handback_trigger ON handback(trigger_id);
+CREATE TABLE IF NOT EXISTS ticket (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  decision_id TEXT NOT NULL,
+  origin_json TEXT NOT NULL,
+  mandate_json TEXT NOT NULL,
+  execution_json TEXT,
+  inputs_json TEXT NOT NULL,
+  assignments_json TEXT NOT NULL,
+  undelivered_json TEXT NOT NULL,
+  delivery_json TEXT,
+  attention_json TEXT,
+  ended_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  node_id TEXT NOT NULL DEFAULT 'local'
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_open ON ticket(ended_json) WHERE ended_json IS NULL;
+CREATE INDEX IF NOT EXISTS idx_ticket_updated ON ticket(updated_at DESC);
+CREATE TABLE IF NOT EXISTS ticket_session (
+  ticket_id TEXT PRIMARY KEY,
+  worker_session_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decision (
+  id TEXT PRIMARY KEY,
+  thread_key TEXT NOT NULL,
+  eval_id TEXT NOT NULL,
+  trigger_ids_json TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  reason_json TEXT NOT NULL,
+  strength TEXT NOT NULL,
+  policy_version TEXT NOT NULL,
+  ticket_id TEXT,
+  mandate_json TEXT,
+  audit_json TEXT,
+  dismissed INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT 'local'
+);
+CREATE INDEX IF NOT EXISTS idx_decision_thread ON decision(thread_key, at DESC);
+CREATE INDEX IF NOT EXISTS idx_decision_kind ON decision(kind, at DESC);
+CREATE TABLE IF NOT EXISTS eval_row (
+  id TEXT PRIMARY KEY,
+  thread_key TEXT NOT NULL,
+  trigger_ids_json TEXT NOT NULL,
+  primary_trigger_id TEXT,
+  strength TEXT NOT NULL,
+  actor_json TEXT NOT NULL,
+  basis_json TEXT NOT NULL,
+  policy_version TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  deadline TEXT NOT NULL,
+  delivered_at TEXT,
+  expired_count INTEGER NOT NULL DEFAULT 0,
+  node_id TEXT NOT NULL DEFAULT 'local'
+);
+CREATE INDEX IF NOT EXISTS idx_eval_thread ON eval_row(thread_key);
+CREATE TABLE IF NOT EXISTS thread_eval_state (
+  thread_key TEXT PRIMARY KEY,
+  pending_json TEXT NOT NULL,
+  expired INTEGER NOT NULL DEFAULT 0,
+  last_at TEXT
+);
+CREATE TABLE IF NOT EXISTS service_health (
+  name TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  detail TEXT,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reply_receipt (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT,
+  conversation TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_receipt_waiting ON reply_receipt(status, at);
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
 
 /** 数据库行 → Trigger 记录 */

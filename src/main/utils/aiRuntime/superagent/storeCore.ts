@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireStateDirLock } from './storeLock';
 import { createStatements } from './storeStatements';
+import { createDomainStore, type SuperAgentDomainStore } from './domainStore';
 import {
   BASE_DDL,
   toHandback,
@@ -110,6 +111,8 @@ export interface SuperAgentStore {
   hasHandback(ticketId: string, triggerId: string): boolean;
   /** 列出某 Trigger 的全部交回记录 */
   listHandbacksByTrigger(triggerId: string): HandbackRow[];
+  /** 领域层读写（工单 / 决定 / 评估 / 健康 / 回执 / KV） */
+  readonly domain: SuperAgentDomainStore;
   /** 关闭数据库并释放目录锁 */
   close(): void;
 }
@@ -136,6 +139,8 @@ export function openSuperAgentStore(stateDir: string): SuperAgentStore {
 
   /** 预编译语句（打开时一次性创建，运行期复用） */
   const stmts = createStatements(db);
+  /** 领域层句柄（与基础表共用同一连接） */
+  const domain = createDomainStore(db);
 
   let closed = false;
 
@@ -231,6 +236,8 @@ export function openSuperAgentStore(stateDir: string): SuperAgentStore {
       const rows = stmts.handbacksByTrigger.all(triggerId) as unknown as HandbackRowShape[];
       return rows.map(toHandback);
     },
+
+    domain,
 
     close(): void {
       if (closed) {

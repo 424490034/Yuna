@@ -100,6 +100,8 @@ import TranslateHistoryRouter from './translate/history';
 
 // info TOTP 鉴权模块 - 子路由
 import { totpRouter } from './auth';
+// info Super-agent 管理面板 - 子路由
+import SuperAgentRouter from './ai/superagent';
 
 export type InfoResponse = {
   status?: string;
@@ -470,6 +472,55 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
   // info 本地 TTS 连续 PCM 流（渲染层 EventSource 订阅）
   [NodeIPCServerUrl.IdeVoicePcmStream]: RequestRequestEnum.Get,
 
+  // info Super-agent 管理面板读取类：契约声明为 GET，同时兼容 POST
+  [NodeIPCServerUrl.SuperAgentState]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentOverview]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentSources]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentThreads]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentThreadDetail]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentDecisions]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentTickets]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentTicketDetail]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentSettings]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentModels]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  [NodeIPCServerUrl.SuperAgentPrompts]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
+  // info Super-agent 设置写入：契约声明为 PUT
+  [NodeIPCServerUrl.SuperAgentSettingsBlock]: RequestRequestEnum.Put,
+  [NodeIPCServerUrl.SuperAgentPromptsSave]: RequestRequestEnum.Put,
+
   // [NodeIPCServerUrl.CpuInfo]: RequestRequestEnum.Get,
 };
 
@@ -528,6 +579,8 @@ const eagerLogicStrategy: Record<string, unknown> = {
   ...TranslateHistoryRouter,
   // info TOTP 鉴权模块 - 子路由
   ...totpRouter,
+  // info Super-agent 管理面板 - 子路由
+  ...SuperAgentRouter,
   [NodeIPCServerUrl.Message]: MessageFunc,
 };
 
