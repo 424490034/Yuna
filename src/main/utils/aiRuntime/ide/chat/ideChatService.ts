@@ -427,6 +427,13 @@ import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostS
 import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
 // info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
 import { runWithCordisInteraction } from '../plugins/cordis/services/cordisInteractionBridge';
+// info 插件 fs 意图瀑布（写/编辑/删除前护栏 + 写后观测）
+import {
+  deriveFsVersion,
+  dispatchFsIntent,
+  emitFsObserved,
+  verifyFsGuard,
+} from '../plugins/cordis/cordisFsIntentBridge';
 import {
   ensureHooksApproved,
   isWorkspaceHooksApproved,
@@ -12100,6 +12107,22 @@ export async function buildIdeToolSet(
           const writeConventionNote = previousMeta
             ? buildWriteConventionNote(writeConvention)
             : undefined;
+          // info 插件 fs 意图护栏（写前）：插件可要求「仅新建」或「版本未变才覆盖」
+          try {
+            const intent = await dispatchFsIntent({ event: 'fs/write-intent', absPath: abs });
+            if (intent.claimed && intent.guard) {
+              const violation = verifyFsGuard({
+                absPath: abs,
+                guard: intent.guard,
+                currentVersion: deriveFsVersion(abs),
+              });
+              if (violation) {
+                return `error: ${violation}`;
+              }
+            }
+          } catch (error) {
+            return `error: 插件拒绝本次写入：${error instanceof Error ? error.message : String(error)}`;
+          }
           try {
             await fs.mkdir(path.dirname(abs), { recursive: true });
             // info 原子写（临时文件 + rename，防半写损坏）
@@ -12109,6 +12132,11 @@ export async function buildIdeToolSet(
           }
           // info 写成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 插件 fs 观测（写后）：把新版本登记为权威观测，供后续护栏比对
+          emitFsObserved({
+            absPath: abs,
+            observation: { kind: 'present', version: deriveFsVersion(abs) ?? '' },
+          });
           // info 写成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：新建/覆盖文件即时对 @ 匹配/glob 可见
           invalidateWorkspaceScanCache(abs);
           invalidateTurnWorkspaceFileList(workspaceRoot);
@@ -12371,6 +12399,22 @@ export async function buildIdeToolSet(
               );
             }
           }
+          // info 插件 fs 意图护栏（编辑前）：插件可要求「版本未变才编辑」
+          try {
+            const intent = await dispatchFsIntent({ event: 'fs/edit-intent', absPath: abs });
+            if (intent.claimed && intent.guard) {
+              const violation = verifyFsGuard({
+                absPath: abs,
+                guard: intent.guard,
+                currentVersion: deriveFsVersion(abs),
+              });
+              if (violation) {
+                return `error: ${violation}`;
+              }
+            }
+          } catch (error) {
+            return `error: 插件拒绝本次编辑：${error instanceof Error ? error.message : String(error)}`;
+          }
           try {
             // info 原子写 + 编码保留（按读入时检测到的编码写回）
             writeTextFileAtomicSync(abs, nextContent, meta.encoding);
@@ -12379,6 +12423,11 @@ export async function buildIdeToolSet(
           }
           // info 编辑成功后主动失效 read_file 指纹缓存（双保险，指纹校验本会兜底）
           invalidateCachedFileText(abs);
+          // info 插件 fs 观测（编辑后）：登记新版本，供后续护栏比对
+          emitFsObserved({
+            absPath: abs,
+            observation: { kind: 'present', version: deriveFsVersion(abs) ?? '' },
+          });
           // info 编辑成功后失效工作区枚举缓存（30s 轮次缓存 + 1s 扫描缓存）：改动/删除文件即时对 @ 匹配/glob 可见
           invalidateWorkspaceScanCache(abs);
           invalidateTurnWorkspaceFileList(workspaceRoot);

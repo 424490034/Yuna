@@ -19,6 +19,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader';
 import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
+import { resetFsObservations } from './cordisFsIntentBridge';
 import type {
   CordisModuleLoader,
   CordisPluginEntry,
@@ -170,6 +171,7 @@ export async function disposeCordisRuntime(): Promise<void> {
     // info 无根 Context 也需清空过程态（启动失败/未启动时可能残留宿主服务）
     resetCordisServiceHost();
     resetDshHostServices();
+    resetFsObservations();
     return;
   }
   const ctx = rootCtx;
@@ -190,6 +192,7 @@ export async function disposeCordisRuntime(): Promise<void> {
   }
   resetCordisServiceHost();
   resetDshHostServices();
+  resetFsObservations();
 }
 
 /**

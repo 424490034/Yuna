@@ -18,6 +18,13 @@ import {
   type FileToolError,
   type PathGuardValue,
 } from './fileLifecycleCore';
+// info 插件 fs 意图瀑布（删除前护栏 + 删除后观测）
+import {
+  deriveFsVersion,
+  dispatchFsIntent,
+  emitFsObserved,
+  verifyFsGuard,
+} from '../plugins/cordis/cordisFsIntentBridge';
 
 /** 工具依赖：工作区根、守卫根与生命周期回调 */
 export interface FileLifecycleToolDeps {
@@ -238,12 +245,35 @@ export async function executeDeletePath(input: DeletePathInput, deps: FileLifecy
   }
   // 变更前快照（静默）
   await snapshotQuietly(deps.registerSnapshot, relativePath);
+  // 插件 fs 删除意图（删除前）：插件可要求「版本未变才删除」
+  try {
+    const intent = await dispatchFsIntent({ event: 'fs/delete-intent', absPath });
+    if (intent.claimed && intent.guard) {
+      const violation = verifyFsGuard({
+        absPath,
+        guard: intent.guard,
+        currentVersion: deriveFsVersion(absPath),
+      });
+      if (violation) {
+        return formatFileToolError(fileToolError('approval_denied', violation));
+      }
+    }
+  } catch (error) {
+    return formatFileToolError(
+      fileToolError(
+        'approval_denied',
+        `plugin rejected delete: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+  }
   // 执行删除
   try {
     await removeEntry(absPath, isDirectory, input.recursive === true);
   } catch (err) {
     return formatFileToolError(toFileToolError(err));
   }
+  // 插件 fs 观测（删除后）：目标不再存在
+  emitFsObserved({ absPath, observation: { kind: 'absent' } });
   // 触碰登记
   touchQuietly(deps.onFileTouch, relativePath);
   // 成功摘要
