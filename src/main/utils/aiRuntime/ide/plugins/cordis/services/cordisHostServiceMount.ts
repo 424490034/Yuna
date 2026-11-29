@@ -30,6 +30,7 @@ import {
   type CordisWorkingDirectoryContext,
   type CordisWorkingDirectoryService,
 } from './cordisWorkingDirectoryService';
+import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
@@ -194,6 +195,8 @@ export async function mountDshHostServices(
     ctx as unknown as CordisWorkingDirectoryContext,
   );
   reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  // info HTTP 扩展点：插件注册精确路由 + 请求鉴别器（宿主 Express 承载）
+  reflectProvide(ctx, 'connection', createCordisConnectionService());
   // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
   if (modules.sessions) {
     new modules.sessions.default(ctx, undefined as never);
@@ -233,6 +236,7 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     'approval',
     'userQuestions',
     'workingDirectory',
+    'connection',
     'logger',
     'loader',
     'timer',
@@ -330,5 +334,6 @@ export function resetDshHostServices(): void {
   resetCordisApprovalResolver();
   resetCordisUserQuestionAnswerer();
   resetCordisSessionDirectoryResolver();
+  resetCordisConnection();
   resetServiceCatalog();
 }

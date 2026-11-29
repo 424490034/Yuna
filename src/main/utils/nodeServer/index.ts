@@ -24,6 +24,8 @@ import { registerPublicRouter } from './utils/registerPublicRouter';
 import { registerPageRouter } from './utils/registerPageRouter';
 import { appPath, isDevelopment } from '../../config/config';
 import { registerManageRoutes } from './shareHtml';
+// info 插件扩展路由（cordis ctx.connection.fetch.register 的 Express 承载）
+import { installCordisConnectionRoutes } from './utils/cordisConnectionRoutes';
 import { isSharedFolderRoute } from './utils/staticResourceHost';
 import { writeDebugReadyFile } from '../debugReady';
 import ShareFolderStartAllTaskFunc from './server/shareFolder/taskList/startAllTask';
@@ -246,6 +248,9 @@ export async function openServe(mainWindow: BrowserWindow) {
   app.use('/manage', totpGateway);
   app.use('/manage-api', totpGateway);
   registerManageRoutes(app);
+
+  // info 插件扩展路由：cordis 插件经 ctx.connection.fetch.register 注册的精确路由
+  installCordisConnectionRoutes(app);
 
   const serverHttp = await createSocketIo(app, mainWindow);
 
