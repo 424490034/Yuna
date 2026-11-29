@@ -152,3 +152,58 @@ export function diagnosePluginServiceGaps(
 export function resetServiceCatalog(): void {
   providedServiceKeys = new Set();
 }
+
+/** api-catalog 覆盖度统计 */
+export interface CordisApiCoverageSummary {
+  /** 服务键总数（DSH 权威目录口径） */
+  serviceTotal: number;
+  /** 已由宿主提供的服务键数 */
+  serviceProvided: number;
+  /** 插件可用但登记为 L3 的服务键（登记缺失，实际是否提供以运行时为准） */
+  serviceUncatalogued: string[];
+  /** 宿主已提供但不在权威目录中的服务键（本仓扩展） */
+  serviceExtra: string[];
+  /** 事件键总数（DSH 权威目录口径） */
+  eventTotal: number;
+  /** 服务覆盖率（0~1） */
+  serviceCoverage: number;
+}
+
+/**
+ * 统计 API 目录覆盖度（`cordis_inspect` 等价查询面）
+ *
+ * @param dshServiceKeys DSH 服务键全集
+ * @param dshEventCount DSH 事件键总数
+ * @returns 覆盖度摘要
+ */
+export function summarizeApiCoverage(
+  dshServiceKeys: readonly string[],
+  dshEventCount: number,
+): CordisApiCoverageSummary {
+  const catalogKeys = new Set(SERVICE_CATALOG.map((entry) => entry.key));
+  const dshKeys = new Set(dshServiceKeys);
+  const provided = dshServiceKeys.filter((key) => isServiceProvided(key));
+  return {
+    serviceTotal: dshServiceKeys.length,
+    serviceProvided: provided.length,
+    // info 已提供但本仓目录未分级的键：说明目录滞后于挂载，需要补登记
+    serviceUncatalogued: provided.filter((key) => !catalogKeys.has(key)),
+    // info 本仓扩展键（不属于 DSH 权威目录的服务）
+    serviceExtra: [...catalogKeys].filter((key) => !dshKeys.has(key)),
+    eventTotal: dshEventCount,
+    serviceCoverage: dshServiceKeys.length === 0 ? 0 : provided.length / dshServiceKeys.length,
+  };
+}
+
+/**
+ * 列出 DSH 服务键中宿主未提供、且已明确分级为 L3 的键（显式缺失）
+ *
+ * @param dshServiceKeys DSH 服务键全集
+ * @returns 显式缺失的服务键
+ */
+export function listExplicitlyMissingServices(dshServiceKeys: readonly string[]): string[] {
+  const levelByKey = new Map(SERVICE_CATALOG.map((entry) => [entry.key, entry.level]));
+  return dshServiceKeys.filter(
+    (key) => levelByKey.get(key) === 'L3' && !isServiceProvided(key),
+  );
+}

@@ -45,7 +45,15 @@ import { addMarketplaceFromInput } from '../../../aiRuntime/ide/plugins/marketpl
 import { importCliMarketplaces } from '../../../aiRuntime/ide/plugins/importCliMarketplaces';
 import { getEffectiveLspServers } from '../../../aiRuntime/ide/plugins/getAllLspServers';
 import { getPluginConfigPanel, savePluginConfig } from '../../../aiRuntime/ide/plugins/cordis/pluginConfigStore';
-import { listServiceCatalog } from '../../../aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
+import {
+  listExplicitlyMissingServices,
+  listServiceCatalog,
+  summarizeApiCoverage,
+} from '../../../aiRuntime/ide/plugins/cordis/cordisServiceCatalog';
+import {
+  DSH_EVENTS,
+  DSH_SERVICE_KEYS,
+} from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
@@ -579,7 +587,14 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
 
     // info 插件服务面目录与缺口诊断（说明插件为何未激活）
     case 'plugins:getServiceCatalog': {
-      return { ok: true, entries: listServiceCatalog() };
+      return {
+        ok: true,
+        entries: listServiceCatalog(),
+        // info api-catalog 覆盖度（cordis_inspect 等价查询面）：全量口径与显式缺失
+        coverage: summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length),
+        events: DSH_EVENTS,
+        explicitlyMissing: listExplicitlyMissingServices(DSH_SERVICE_KEYS),
+      };
     }
 
     // info 插件前置检查（命令/可执行/服务三类环境依赖）
