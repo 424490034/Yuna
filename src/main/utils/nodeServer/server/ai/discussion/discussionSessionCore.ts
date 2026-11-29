@@ -88,6 +88,7 @@ export class DiscussionSessionCore {
       ttsEpoch: 0,
       ttsQueue: new DiscussionTtsQueue((evt) => discussionEventBus.publish({ ...evt, sessionId }), this.deps.synthesize),
       abortController: null,
+      turnSeq: 0,
       brief: null,
     };
     this.sessions.set(sessionId, state);
@@ -176,6 +177,10 @@ export class DiscussionSessionCore {
     }
     // info 置 agent-speaking（回合开始即播报态）并启动回合（回合运行与收尾在动作层）
     state.phase = 'agent-speaking';
+    // info 发言段边界：残句计数按本回合清零（打断截断归属不跨回合累计）
+    state.ttsQueue.beginSpeech();
+    // info 回合所有权递增：旧回合收尾凭序号比对弃权
+    state.turnSeq += 1;
     state.abortController = new AbortController();
     this.broadcastState(state);
     await runSegmentTurn(this.actionCtx, state, { text });

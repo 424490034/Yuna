@@ -136,14 +136,18 @@ export function resolveSpeakers(rawIds: unknown, validIds: string[], limit = 2):
 /**
  * 主持人分析：返回决策；任何失败（解析失败/异常/超时）返回 null
  * 调用方以 null 触发单助手直答降级，讨论不中断
+ * @param externalSignal 外部中止信号（VAD 打断/结束收敛；与超时任一触发即中止，中止的 null 由调用方按打断语义处理）
  */
 export async function analyzeModerator(
   input: ModeratorAnalysisInput,
   deps: { analyzeOnce: ModeratorAnalyzeFn },
+  externalSignal?: AbortSignal,
 ): Promise<ModeratorDecision | null> {
-  // 超时控制：20s 未返回即视为分析失败
+  // 超时控制：20s 未返回即视为分析失败；外部信号（打断/收敛）任一触发即中止
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ANALYZE_TIMEOUT_MS);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort);
   try {
     // 近期历史压成对话行（最新在后，主持人只需概览）
     const historyText = input.history
@@ -191,9 +195,10 @@ export async function analyzeModerator(
       converge: false,
     };
   } catch {
-    // 分析失败降级（含 abort 超时）
+    // 分析失败降级（含 abort 超时/外部打断）
     return null;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

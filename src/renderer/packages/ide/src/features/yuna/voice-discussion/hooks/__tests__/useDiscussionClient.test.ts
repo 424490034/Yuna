@@ -79,6 +79,7 @@ const recorderApi = {
   stop: jest.fn(),
   setMuted: jest.fn(),
   setInterruptMode: jest.fn(),
+  flushInterruptPending: jest.fn(),
 };
 
 /** 播放 hook 替身返回 */

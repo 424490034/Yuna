@@ -284,6 +284,8 @@ export async function runSegmentTurn(
   if (!bridge) {
     return;
   }
+  // info 回合所有权序号：本回合启动时快照，收尾仅当序号未变（无新回合接棒）才回写状态，防旧收尾覆盖新回合
+  const ownTurnSeq = state.turnSeq;
   // info 组装本轮文本：附件内容内联（主对话线程历史是纯文本消息流）
   const turnText =
     'attachment' in input
@@ -293,8 +295,8 @@ export async function runSegmentTurn(
   if (state.moderatorOn) {
     const handled = await runModeratedTurn(ctx, state, { text: turnText, abortSignal: state.abortController?.signal });
     if (handled) {
-      // info 编排收尾：打断/收敛/结束不覆盖新阶段（与线程桥路径 finally 同语义）
-      if (state.phase === 'agent-speaking') {
+      // info 编排收尾：打断/收敛/结束不覆盖新阶段；所有权守卫——期间已有新回合接棒（turnSeq 变）则本收尾弃权
+      if (state.phase === 'agent-speaking' && state.turnSeq === ownTurnSeq) {
         state.phase = 'listening';
         state.abortController = null;
         ctx.broadcastState(state);
@@ -356,8 +358,8 @@ export async function runSegmentTurn(
   } catch {
     // info sendTurn 异常（chat:send 派发失败）：错误已由 onError 广播，此处兜底不重复
   } finally {
-    // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
-    if (state.phase === 'agent-speaking') {
+    // info 打断/结束不覆盖新阶段；endSession 已接管则不回写；所有权守卫——期间已有新回合接棒则本收尾弃权
+    if (state.phase === 'agent-speaking' && state.turnSeq === ownTurnSeq) {
       state.phase = 'listening';
       state.abortController = null;
       ctx.broadcastState(state);
@@ -393,6 +395,10 @@ export async function handleSessionAttachment(
   ctx.publish({ type: 'message', message }, sessionId);
   // info 置 agent-speaking（回合开始即播报态）并启动回合（复用语音段同款回合运行路径）
   state.phase = 'agent-speaking';
+  // info 发言段边界：残句计数按本回合清零（打断截断归属不跨回合累计）
+  state.ttsQueue.beginSpeech();
+  // info 回合所有权递增：旧回合收尾凭序号比对弃权
+  state.turnSeq += 1;
   state.abortController = new AbortController();
   ctx.broadcastState(state);
   await runSegmentTurn(ctx, state, { attachment: { name, content } });

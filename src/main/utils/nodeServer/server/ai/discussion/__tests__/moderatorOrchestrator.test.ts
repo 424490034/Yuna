@@ -66,6 +66,7 @@ function makeState(opts: { moderatorOn?: boolean; messages?: DiscussionSessionSt
       dispose: () => undefined,
     } as unknown as DiscussionSessionState['ttsQueue'],
     abortController: new AbortController(),
+    turnSeq: 1,
     brief: null,
   };
   return { state };
@@ -287,5 +288,39 @@ describe('runModeratedTurn', () => {
     expect(handled).toBe(true);
     expect(deps.runSpeechTurn).not.toHaveBeenCalled();
     expect(published.some((e) => e.type === 'rail')).toBe(false);
+  });
+
+  it('分析期间打断：静默接管不广播 moderator-fallback（打断不是分析失败）', async () => {
+    const { state } = makeState();
+    const { ctx, published } = makeCtx(state);
+    const deps = makeOrchDeps({ analyzeResult: null });
+    // info 分析挂起期间模拟用户打断（外部 abort 信号触发）
+    (deps.analyze as jest.Mock).mockImplementationOnce(async () => {
+      state.abortController?.abort();
+      return null;
+    });
+
+    const handled = await runModeratedTurn(
+      ctx,
+      state,
+      { text: '如何优化渲染性能？', abortSignal: state.abortController?.signal },
+      deps,
+    );
+
+    // info 打断不降级：handled=true（回合被接管终止），不广播 moderator-fallback
+    expect(handled).toBe(true);
+    expect(published.some((e) => e.type === 'moderator-fallback')).toBe(false);
+    expect(deps.runSpeechTurn).not.toHaveBeenCalled();
+  });
+
+  it('外部 abort 信号透传到主持人分析（analyze 第三参收到 signal）', async () => {
+    const { state } = makeState();
+    const { ctx } = makeCtx(state);
+    const deps = makeOrchDeps({ analyzeResult: null });
+    await runModeratedTurn(ctx, state, { text: '如何优化渲染性能？', abortSignal: state.abortController?.signal }, deps);
+
+    // info 编排层把外部中止信号作为第三参传给 analyze（analyzeModerator 据此合并超时信号）
+    const analyzeCall = (deps.analyze as jest.Mock).mock.calls[0];
+    expect(analyzeCall?.[2]).toBe(state.abortController?.signal);
   });
 });

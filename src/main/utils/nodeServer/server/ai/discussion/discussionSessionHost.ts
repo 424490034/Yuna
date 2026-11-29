@@ -39,6 +39,8 @@ export interface DiscussionSessionState {
   ttsQueue: DiscussionTtsQueue;
   /** 回合中止控制器（回合开始时创建，打断/结束时 abort） */
   abortController: AbortController | null;
+  /** 回合所有权序号（每回合启动递增；收尾凭快照比对，防旧回合收尾覆盖新回合状态） */
+  turnSeq: number;
   /** 收敛产物 brief */
   brief: DesignBrief | null;
 }

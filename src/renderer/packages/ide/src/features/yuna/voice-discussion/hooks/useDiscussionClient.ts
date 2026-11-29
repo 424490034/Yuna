@@ -132,7 +132,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     setCore(INITIAL_CORE_STATE);
   }, []);
 
-  /** SSE 订阅通道（客户端实例 + 事件分发 + 快照应用；onAsrFinal 旁路记录最近用户转写） */
+  /** SSE 订阅通道（客户端实例 + 事件分发 + 快照应用；onAsrFinal 旁路记录最近用户转写，onInterrupted 冲出打断语挂起段） */
   const channel = useDiscussionChannel({
     setCore,
     sessionIdRef,
@@ -142,6 +142,7 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     stopAll,
     showError,
     onAsrFinal,
+    onInterrupted: () => recorderRef.current.flushInterruptPending(),
   });
 
   /** 指令 hook 上下文（状态与通道能力注入） */

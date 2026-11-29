@@ -106,3 +106,23 @@ test('系统提示词含名录', async () => {
   expect(lastSystem()).toContain('前端专家');
   expect(lastSystem()).toContain('converge');
 });
+
+/** 外部 abort 透传：传入 abortSignal 时 analyzeOnce 收到组合信号，外部中止立即失败返回 null */
+test('外部 abortSignal 透传给 analyzeOnce 且中止后返回 null', async () => {
+  const controller = new AbortController();
+  /** 记录 analyzeOnce 收到的信号 */
+  let receivedSignal: AbortSignal | undefined;
+  const analyzeOnce: ModeratorAnalyzeFn = async (opts) => {
+    receivedSignal = opts.abortSignal;
+    // info 模拟长分析：挂起直到信号中止
+    return new Promise<string>((_resolve, reject) => {
+      opts.abortSignal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  };
+  const running = analyzeModerator(baseInput(), { analyzeOnce }, controller.signal);
+  // info 等待 analyzeOnce 进入后外部中止
+  await Promise.resolve();
+  controller.abort();
+  expect(await running).toBeNull();
+  expect(receivedSignal?.aborted).toBe(true);
+});

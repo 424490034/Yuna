@@ -17,7 +17,7 @@ export const MODERATOR_SPEAKER: DiscussionSpeaker = { id: 'moderator', name: '�
 export interface ModeratedTurnDeps {
   /** 内置专家目录（角色解析与名录构建） */
   loadCatalog: () => { experts: BuiltinTeamExpertSummary[] };
-  /** 主持人分析（Task 2.2） */
+  /** 主持人分析（Task 2.2；外部中止信号经第三参透传） */
   analyze: typeof analyzeModerator;
   /** 发言回合（Task 2.4） */
   runSpeechTurn: typeof runModeratorSpeechTurn;
@@ -73,7 +73,7 @@ export async function runModeratedTurn(
   // info 编排历史（主持人分析输入）：去掉刚入历史的最新用户消息（question 单独传）
   const history = llmMessages.slice(0, -1).map((m) => ({ role: m.role, text: m.content }));
 
-  // info ①主持人分析：20s 超时 + 失败 null（调用方降级）
+  // info ①主持人分析：20s 超时 + 外部打断信号合并（打断即中止不再空跑）+ 失败 null（调用方降级）
   const experts = d.loadCatalog().experts;
   const decision = await d.analyze(
     {
@@ -91,8 +91,13 @@ export async function runModeratedTurn(
       maxOutputTokens: o.maxOutputTokens,
       abortSignal: o.abortSignal,
     }) },
+    abortSignal,
   );
+  // info 打断优先于降级：分析期间被打断视为回合终止（回主持人重新调度），不广播 fallback
   if (!decision) {
+    if (abortSignal?.aborted) {
+      return true;
+    }
     ctx.publish(
       { type: 'moderator-fallback', message: '主持人调度暂不可用，本轮由助手直接回答' },
       state.sessionId,

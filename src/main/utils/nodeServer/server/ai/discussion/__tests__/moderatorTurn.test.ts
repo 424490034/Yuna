@@ -41,6 +41,7 @@ function makeState(): { state: DiscussionSessionState; synth: jest.Mock; abort: 
     ttsEpoch: 0,
     ttsQueue: queue,
     abortController: abort,
+    turnSeq: 1,
     brief: null,
   };
   return { state, synth, abort };

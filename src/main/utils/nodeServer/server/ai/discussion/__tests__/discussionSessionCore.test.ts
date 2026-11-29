@@ -462,6 +462,53 @@ describe('DiscussionSessionCore', () => {
     await second.pending;
   });
 
+  it('打断后旧回合收尾不覆盖新回合：新回合 phase/abortController 保持（可再次 VAD 打断）', async () => {
+    stubBridgeDone();
+    const { core, events } = makeCore();
+    const { sessionId } = core.start();
+
+    // info 旧回合挂起（agent-speaking）
+    const old = await enterAgentSpeaking(core, sessionId);
+    const epochBefore = core.getSnapshot(sessionId).epoch;
+
+    // info VAD 打断（三帧触发）：回 listening，旧回合仍挂起
+    hot(core, sessionId, 0);
+    hot(core, sessionId, 100);
+    expect(hot(core, sessionId, 260)).toBe(true);
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 1);
+
+    // info 用户立即再说话：新回合启动（新 abortController + agent-speaking）
+    mockTranscribe.mockResolvedValue({ text: '新问题', engine: 'local' });
+    const newPending = makePendingTurn();
+    const newRunning = core.handleSegment(sessionId, 'seg-new', 'audio');
+    await flushMicro(10);
+    expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
+    const newAbort = getState(core, sessionId).abortController;
+    expect(newAbort).not.toBeNull();
+
+    // info 旧回合此刻才收尾：不得覆盖新回合的 phase/abortController（否则新回合无法再被打断）
+    old.resolve();
+    await old.pending;
+    await flushMicro(10);
+    expect(core.getSnapshot(sessionId).phase).toBe('agent-speaking');
+    expect(getState(core, sessionId).abortController).toBe(newAbort);
+    // info 无多余的 listening state 广播（旧收尾未触发状态回写）
+    const lastStateEvt = [...events].reverse().find((e): e is Extract<DiscussionEvent, { type: 'state' }> => e.type === 'state');
+    expect(lastStateEvt?.phase).toBe('agent-speaking');
+
+    // info 新回合仍可被 VAD 打断（abortController 句柄存活）
+    hot(core, sessionId, 5000);
+    hot(core, sessionId, 5100);
+    expect(hot(core, sessionId, 5260)).toBe(true);
+    expect(core.getSnapshot(sessionId).epoch).toBe(epochBefore + 2);
+    expect(core.getSnapshot(sessionId).phase).toBe('listening');
+
+    newPending.resolve();
+    await newRunning;
+    await newPending.pending;
+  });
+
   it('setMuted 后 VAD 无效，解除后可触发', async () => {
     stubBridgeDone();
     const { core } = makeCore();

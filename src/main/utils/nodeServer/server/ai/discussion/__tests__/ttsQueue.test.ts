@@ -252,6 +252,27 @@ describe('DiscussionTtsQueue', () => {
     expect(queue.getEnqueuedSentences()).toEqual([]);
   });
 
+  it('发言段边界：beginSpeech 清计数与入队记录，正常收尾不跨回合累计', async () => {
+    const { queue } = makeQueue(okSynth());
+
+    // info 回合 1：播 2 句
+    queue.enqueue('回合一句A。', 0);
+    queue.enqueue('回合一句B。', 0);
+    await jest.runAllTimersAsync();
+    expect(queue.getSpokenCount()).toBe(2);
+
+    // info 回合 2 开始（新用户段触发的回合起点）：计数清零，不打断也不需要 bumpEpoch
+    queue.beginSpeech();
+    expect(queue.getSpokenCount()).toBe(0);
+    expect(queue.getEnqueuedSentences()).toEqual([]);
+
+    // info 回合 2：播 1 句后被打断，截断边界只应含本回合句子
+    queue.enqueue('回合二句A。', 0);
+    await jest.runAllTimersAsync();
+    expect(queue.getSpokenCount()).toBe(1);
+    expect(queue.getEnqueuedSentences()).toEqual(['回合二句A。']);
+  });
+
   it('M3 重试耗尽句不计入播报计数（未播的残句不入截断边界）', async () => {
     const { queue } = makeQueue(async () => {
       throw new Error('合成失败');

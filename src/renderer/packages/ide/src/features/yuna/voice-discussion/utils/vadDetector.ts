@@ -31,6 +31,8 @@ export interface VadDetector {
   feed: (frame: Float32Array) => void;
   /** 打断模式切换：true=不产段只回调 onLevel（供打断裁决上行） */
   setInterruptMode: (on: boolean) => void;
+  /** 冲出打断模式期间挂起的完整段（收到 interrupted 事件时调用；普通离模丢弃） */
+  flushInterruptPending: () => void;
   /** 重置（丢弃缓冲与预置环） */
   reset: () => void;
   /** 冲出当前缓冲（强制断句，会话结束时用；不足 minSpeechMs 丢弃） */
@@ -82,6 +84,8 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
   let silenceMsAcc = 0;
   /** 打断模式标记 */
   let interruptMode = false;
+  /** 打断模式期间挂起的完整段（等打断裁决；interrupted → 冲出产段，普通离模 → 丢弃） */
+  let interruptPending: Float32Array[] = [];
 
   /** 计算时域帧能量（RMS，钳制到 0~1） */
   const computeRms = (frame: Float32Array): number => {
@@ -126,7 +130,7 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
     }
   };
 
-  /** 结束当前段：语音达标才回调整段 PCM（段首拼开段时预置环快照） */
+  /** 结束当前段：语音达标才回调产段（打断模式下挂起 pending，由 flushInterruptPending 或离模裁决） */
   const finalizeSegment = (): void => {
     if (!speaking) {
       return;
@@ -135,7 +139,12 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
       const merged = new Float32Array(preRollSnapshot.length + segment.length);
       merged.set(preRollSnapshot, 0);
       merged.set(segment, preRollSnapshot.length);
-      options.onSegment(merged);
+      // info 打断模式产段挂起：等打断裁决（interrupted → flushInterruptPending 产出；回合自然结束 → 离模丢弃）
+      if (interruptMode) {
+        interruptPending.push(merged);
+      } else {
+        options.onSegment(merged);
+      }
     }
     clearSegment();
   };
@@ -144,9 +153,7 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
   const feed = (frame: Float32Array): void => {
     const rms = computeRms(frame);
     options.onLevel?.(rms);
-    if (interruptMode) {
-      return;
-    }
+    // info 打断模式仍维持开段/断句状态机（为打断语续采缓冲），只是产段挂起 pending（等打断裁决统一冲出或丢弃）
     // info 预置环无论是否在段中持续滚动，覆盖最旧样本
     const frameMs = (frame.length * 1000) / options.sampleRate;
     if (rms >= openLevel) {
@@ -187,7 +194,7 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
     writePreRoll(frame);
   };
 
-  /** 打断模式切换：true=清当前段与预置环，后续只回调 onLevel 不产段 */
+  /** 打断模式切换：true=清当前段与预置环（旧回合残段不续采），此后产段挂起 pending；false=丢弃挂起段（回合自然结束防误触发） */
   const setInterruptMode = (on: boolean): void => {
     interruptMode = on;
     if (on) {
@@ -195,12 +202,28 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
       preRoll.fill(0);
       preRollPos = 0;
       preRollFull = false;
+      return;
+    }
+    // info 普通离模（回合自然完成，无打断）：挂起段丢弃；仍在段中的残段恢复正常产段语义
+    interruptPending = [];
+    finalizeSegment();
+  };
+
+  /** 冲出打断模式期间挂起段与在段残段（收到 interrupted 事件时调用；打断语立即转写进入主持人调度） */
+  const flushInterruptPending = (): void => {
+    // info 在段中：先把残段按断句收尾（达标句挂起 pending，不足丢弃），再统一冲出
+    finalizeSegment();
+    const pending = interruptPending;
+    interruptPending = [];
+    for (const pcm of pending) {
+      options.onSegment(pcm);
     }
   };
 
   /** 重置（丢弃缓冲与预置环） */
   const reset = (): void => {
     clearSegment();
+    interruptPending = [];
     preRoll.fill(0);
     preRollPos = 0;
     preRollFull = false;
@@ -214,7 +237,7 @@ export function createVadDetector(options: VadDetectorOptions): VadDetector {
   /** 是否在段中 */
   const isSpeaking = (): boolean => speaking;
 
-  return { feed, setInterruptMode, reset, flush, isSpeaking };
+  return { feed, setInterruptMode, flushInterruptPending, reset, flush, isSpeaking };
 }
 
 /** 段缓冲追加一帧（扩容拼接） */

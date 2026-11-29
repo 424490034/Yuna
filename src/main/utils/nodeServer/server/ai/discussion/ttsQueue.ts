@@ -127,6 +127,12 @@ export class DiscussionTtsQueue {
     this.pending = [];
   }
 
+  /** 发言段边界（新回合起点）：清本世代播报计数与入队记录，残句归属只按本回合截断（不递增世代不打断在途播报） */
+  beginSpeech(): void {
+    this.enqueuedSentences = [];
+    this.spokenCount = 0;
+  }
+
   /** 当前世代 */
   getEpoch(): number {
     return this.epoch;

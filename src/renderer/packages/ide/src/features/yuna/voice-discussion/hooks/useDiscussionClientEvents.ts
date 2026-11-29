@@ -184,6 +184,8 @@ export interface UseDiscussionChannelParams {
   showError: (message: string) => void;
   /** asr-final 旁路（记录最近用户转写文本，backchannel 让位上行用） */
   onAsrFinal?: (evt: DiscussionEvent) => void;
+  /** interrupted 旁路（打断裁决落地：冲出打断模式期间挂起的用户打断语段） */
+  onInterrupted?: () => void;
 }
 
 /** 订阅通道 hook 返回 */
@@ -206,6 +208,7 @@ export function useDiscussionChannel({
   stopAll,
   showError,
   onAsrFinal,
+  onInterrupted,
 }: UseDiscussionChannelParams): DiscussionChannelApi {
   /** SSE 客户端（生命周期内复用，connect 幂等） */
   const sseRef = useRef<ReturnType<typeof createDiscussionSseClient> | null>(null);
@@ -232,6 +235,8 @@ export function useDiscussionChannel({
       } else if (evt.type === 'interrupted') {
         setEpoch(evt.epoch);
         stopAll();
+        // info 打断语续采：打断裁决落地，冲出打断模式期间挂起的用户语音段（先于离模丢弃逻辑）
+        onInterrupted?.();
       } else if (evt.type === 'error') {
         showError(evt.message);
       } else if (evt.type === 'moderator-fallback') {
@@ -242,7 +247,7 @@ export function useDiscussionChannel({
       }
       setCore((prev) => reduceDiscussionEvent(prev, evt));
     },
-    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef, onAsrFinal],
+    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef, onAsrFinal, onInterrupted],
   );
 
   /** 首次渲染创建 SSE 客户端（事件回调捕获稳定引用） */
