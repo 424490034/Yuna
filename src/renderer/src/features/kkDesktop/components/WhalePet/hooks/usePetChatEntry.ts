@@ -65,12 +65,22 @@ export interface PetChatEntryOptions {
   packPersona?: string;
   /** 当下环境行（城市/天气；可空） */
   envLine?: string;
+  /** 回复念出（缺省不念；由宿主按语音门禁注入） */
+  onSpeak?: (text: string) => void;
 }
 
 /** 对话入口接线（返回本轮处理入口） */
 export const usePetChatEntry = (options: PetChatEntryOptions) => {
-  const { animation, settingsRef, chat, petId = 'main', persona = '', packPersona, envLine = '' } =
-    options;
+  const {
+    animation,
+    settingsRef,
+    chat,
+    petId = 'main',
+    persona = '',
+    packPersona,
+    envLine = '',
+    onSpeak,
+  } = options;
   /** 记忆 RPC（记忆读写 + 专属线程 + 人设策略同路由） */
   const [, memoryFetch] = usePetChatMemoryRpc();
   /** 对话 RPC（线程派发/历史读取复用 ide 对话路由） */
@@ -232,8 +242,12 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
       if (reply.action) {
         animation.playSpecial(reply.action);
       }
+      // info 对话回复念出（门禁与音量由宿主注入的 announce 判定）
+      if (reply.text.trim()) {
+        onSpeak?.(reply.text);
+      }
     },
-    [animation, chat, petId, activeChat, runInnerTurn],
+    [animation, chat, petId, activeChat, runInnerTurn, onSpeak],
   );
 
   return { handleChatTurn };

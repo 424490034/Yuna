@@ -225,7 +225,7 @@ export const usePetEventHandlers = ({
   const menuHooksRef = useRef(menuActionHooks);
   menuHooksRef.current = menuActionHooks;
 
-  /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播） */
+  /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播 + 念出） */
   const { handleChatTurn } = usePetChatEntry({
     animation,
     settingsRef: settings.settingsRef,
@@ -234,6 +234,13 @@ export const usePetEventHandlers = ({
     persona: chatPersona,
     packPersona: chatPackPersona,
     envLine: chatEnvLine,
+    // info 对话回复念出：沿用交互分类门禁与音源优先级，总开关关闭时静默
+    onSpeak: useCallback(
+      (text: string) => {
+        announce({ category: 'interaction', fallbackText: text });
+      },
+      [announce],
+    ),
   });
 
   /** 天气/余额/待办事件负载构建（统一携带触发实例 id） */
