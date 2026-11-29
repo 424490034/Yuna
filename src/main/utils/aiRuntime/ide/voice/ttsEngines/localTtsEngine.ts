@@ -22,7 +22,7 @@ import {
   stopGptSovitsPlayback,
   synthesizeGptSovitsWav,
 } from '../../../inference/gptsovits/gptsovitsServer';
-import { getDefaultGptSovitsVoice } from '../../../inference/gptsovits/gptsovitsVoices';
+import { getDefaultGptSovitsVoice, getGptSovitsVoiceById } from '../../../inference/gptsovits/gptsovitsVoices';
 import { getGptSovitsSettings } from '../../../inference/gptsovits/gptsovitsSettings';
 import { isLocalTtsModelReady } from '../localTtsReadiness';
 import { resolveTtsCachePolicy, type TtsCachePolicy } from '../ttsCachePolicy';
@@ -107,12 +107,24 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
 
   /**
    * 解析 GPT-SoVITS 会话参数（音色 + 生效语速 + 音频指纹）
+   * 音色档案语义：profile.gptsovitsVoiceId 命中注册音色即用；悬空静默回落默认音色并 warn
    * @returns 会话参数（音色不可用时抛 LOCAL_TTS_NOT_READY）
    */
   const resolveGptSovitsSession = async (
     context: TtsSpeakContext,
   ): Promise<{ voiceId: string; textLang: string; speed: number; key: string }> => {
-    const voice = await getDefaultGptSovitsVoice();
+    // info 档案音色优先：命中即用；未指定或悬空回落默认音色
+    let voice = context.profile.gptsovitsVoiceId
+      ? await getGptSovitsVoiceById(context.profile.gptsovitsVoiceId)
+      : null;
+    if (!voice) {
+      if (context.profile.gptsovitsVoiceId) {
+        console.warn(
+          `[tts] GPT-SoVITS 音色 ${context.profile.gptsovitsVoiceId} 不存在，回落默认音色`,
+        );
+      }
+      voice = await getDefaultGptSovitsVoice();
+    }
     if (!voice) {
       throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 尚未配置可用音色');
     }
@@ -144,7 +156,7 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
   ): Promise<{ path: string; key: string }> => {
     const { profile } = context;
     const text = context.text.trim();
-    const { textLang, speed, key } = await resolveGptSovitsSession(context);
+    const { voiceId, textLang, speed, key } = await resolveGptSovitsSession(context);
     if (!(await ensureGptSovitsServer())) {
       throw new TtsEngineError('LOCAL_TTS_NOT_READY', 'GPT-SoVITS 服务未就绪');
     }
@@ -156,7 +168,7 @@ export function createLocalTtsEngine(deps: LocalTtsEngineDeps = {}): TtsEngine {
       audio = await synthesizeGptSovitsWav(
         {
           text,
-          voice: '',
+          voice: voiceId,
           speed,
           text_lang: textLang,
         },

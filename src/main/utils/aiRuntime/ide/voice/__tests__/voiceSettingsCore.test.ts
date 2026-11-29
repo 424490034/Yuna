@@ -86,6 +86,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
       overrides: {},
       ttsCacheEnabled: false,
       ttsCacheLimitMb: 200,
+      voiceProfiles: [],
+      voiceBindings: {},
     });
   });
 
@@ -119,6 +121,8 @@ describe('voiceSettingsCore 语音合成设置', () => {
       overrides: {},
       ttsCacheEnabled: true,
       ttsCacheLimitMb: 512,
+      voiceProfiles: [],
+      voiceBindings: {},
     });
   });
 

@@ -41,11 +41,21 @@ export function TtsOverrideCard({ meta, settings, onEdit, onReset }: TtsOverride
 		() => describeTtsProfile(resolveTtsProfile(settings, meta.id), t),
 		[settings, meta.id, t],
 	);
+	/** 入口绑定的音色档案（悬空绑定不显示） */
+	const boundProfile = useMemo(
+		() => settings.voiceProfiles.find((profile) => profile.id === settings.voiceBindings[meta.id]),
+		[meta.id, settings.voiceBindings, settings.voiceProfiles],
+	);
 
 	return (
 		<OverrideCard>
 			<OverrideCardText>
 				<OverrideCardTitle>{t(meta.titleKey)}</OverrideCardTitle>
+				{boundProfile ? (
+					<OverrideCardDesc>
+						{`${t('settings.general.voiceProfileBoundSummary')} · ${boundProfile.label}（${boundProfile.engine === 'edge' ? 'Edge' : 'GPT-SoVITS'}）`}
+					</OverrideCardDesc>
+				) : null}
 				<OverrideCardDesc>
 					{customized ? `${t('settings.general.ttsOverrideCustom')} · ${summary}` : t('settings.general.ttsOverrideFollowGlobal')}
 				</OverrideCardDesc>
