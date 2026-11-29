@@ -26,6 +26,7 @@ const TaskPanel = lazy(() =>
 );
 import { PetContextMenu, type PetMenuItemId } from './PetContextMenu';
 import { PET_CHAT_OPEN_EVENT, type PetChatOpenDetail } from './petMenuModel';
+import { ChatWindow } from '../ChatWindow';
 import { usePetMenuItems } from './hooks/usePetMenuItems';
 import type { PetMenuActionHooks } from './hooks/usePetEventHandlers';
 import { ANIMATION_GROUPS } from './consts/animations';
@@ -264,6 +265,10 @@ export const WhalePet: React.FC = () => {
   const [boardOpen, setBoardOpen] = useState(false);
   /** 🗂 任务列表弹层开关（与看板互斥） */
   const [tasksOpen, setTasksOpen] = useState(false);
+  /** 💬 对话窗弹层开关（与看板/任务列表互斥） */
+  const [chatOpen, setChatOpen] = useState(false);
+  /** 💬 对话归属实例 id（打开事件负载决定） */
+  const [chatPetId, setChatPetId] = useState('main');
 
   /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -332,7 +337,7 @@ export const WhalePet: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [petSize, skin]);
 
-  /** 面板开关（看板/任务列表互斥）→ 同步窗口边界（仅开关值触发） */
+  /** 面板开关（看板/任务列表/对话窗三选一）→ 同步窗口边界（仅开关值触发） */
   useEffect(() => {
     if (tasksOpen) {
       petWindow.syncTasks(true);
@@ -344,6 +349,22 @@ export const WhalePet: React.FC = () => {
     // info syncBoard/syncTasks 引用稳定，仅按开关值触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardOpen, tasksOpen]);
+
+  /** 对话窗打开事件消费（T 键与右键「对话」统一派发，此处落地开关与归属实例） */
+  useEffect(() => {
+    const handleChatOpen = (event: Event): void => {
+      /** 打开负载（petId 缺失时回落主实例） */
+      const detail = (event as CustomEvent<PetChatOpenDetail>).detail;
+      setChatPetId(detail?.petId || primaryPetId);
+      setBoardOpen(false);
+      setTasksOpen(false);
+      setChatOpen(true);
+    };
+    window.addEventListener(PET_CHAT_OPEN_EVENT, handleChatOpen);
+    return () => {
+      window.removeEventListener(PET_CHAT_OPEN_EVENT, handleChatOpen);
+    };
+  }, [primaryPetId]);
 
   /** 智能跳转控制器（clickToIde 开关与防重复点击在控制器内判定） */
   const { focusThread } = useFocusThread({ settingsRef });
@@ -413,6 +434,11 @@ export const WhalePet: React.FC = () => {
     setTasksOpen(false);
   }, []);
 
+  /** 对话窗关闭 */
+  const handleChatClose = useCallback(() => {
+    setChatOpen(false);
+  }, []);
+
   /** 形态宠物边长（精灵球固定 112（与主进程 ORB_PET_SIZE 一致），鲸鱼娘取设置尺寸） */
   const petEdge = isOrb ? 112 : petSize;
 
@@ -425,6 +451,9 @@ export const WhalePet: React.FC = () => {
     return { x: window.innerWidth / 2, y: window.innerHeight - petEdge / 2 };
   }, [petWindow.layout, petEdge]);
 
+  /** 驱动器挂起条件（看板/任务列表/对话窗打开时暂停物理，避免宠物跑动遮挡浮层） */
+  const driverSuspend = boardOpen || tasksOpen || chatOpen;
+
   /** 物理驱动器（rAF 循环 + 拖拽弹簧/甩抛/弹弓/贴边收起；orb 形态禁用；多实例注册） */
   const driver = usePetPhysicsDriver({
     instances: isOrb
@@ -432,7 +461,7 @@ export const WhalePet: React.FC = () => {
       : petInstances.map((pet) => ({ id: pet.id, size: pet.size ?? petEdge })),
     initialCenter,
     ready: petWindow.layout !== null,
-    suspend: boardOpen || tasksOpen,
+    suspend: driverSuspend,
     getPhysics: useCallback(() => settingsRef.current?.physics, [settingsRef]),
     phaseRef,
     onLocomotion: animation.setLocomotionSpeed,
@@ -475,6 +504,12 @@ export const WhalePet: React.FC = () => {
 
   /** 面板铺放坐标（看板与任务列表互斥，共用主进程推送槽） */
   const panelLayout = boardOpen || tasksOpen ? petWindow.layout?.board ?? null : null;
+
+  /** 对话窗铺放坐标（桌宠窗覆盖工作区，宠物模式下直接按兜底左上角留白） */
+  const chatLayout = petWindow.layout?.board ?? { x: 40, y: 48 };
+
+  /** 存活实例 id 清单（残留记忆判定；随实例列表变化才重建，防下游反复拉取） */
+  const petAliveIds = useMemo(() => petInstances.map((pet) => pet.id), [petInstances]);
 
   /** 多实例视图数据（driver 快照换算左上角 + 实例边长；未就绪回退主实例 petLayout） */
   const instanceViews = useMemo(
@@ -824,6 +859,7 @@ export const WhalePet: React.FC = () => {
     (id: PetMenuItemId) => {
       if (id === 'board') {
         setTasksOpen(false);
+        setChatOpen(false);
         setBoardOpen((prev) => {
           if (!prev) {
             void fetchUsageReport().catch(() => undefined);
@@ -834,7 +870,13 @@ export const WhalePet: React.FC = () => {
       }
       if (id === 'tasks') {
         setBoardOpen(false);
+        setChatOpen(false);
         setTasksOpen((prev) => !prev);
+        return;
+      }
+      if (id === 'chat') {
+        // info 右键「对话」打开对话窗：动作经 pet-menu:action 总线由 usePetEventHandlers 派发打开事件，
+        // info 此处不再直改开关，避免同一次点击被事件与开关双写
         return;
       }
       if (id === 'voice') {
@@ -877,7 +919,7 @@ export const WhalePet: React.FC = () => {
       }
       // info weather/balance/todos/sleep/home/manage 动作经 pet-menu:action 总线分发（usePetEventHandlers 路由），此处无需分支
     },
-    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings],
+    [voiceInput, interaction, fetchOpenSettings, fetchPetHide, fetchPetClose, fetchUsageReport, handleSkinToggle, settings, updatePetSettings, primaryPetId],
   );
 
   /** 右键菜单项列表（切换项按当前形态显示目标名） */
@@ -978,6 +1020,15 @@ export const WhalePet: React.FC = () => {
           <TaskPanel x={panelLayout.x} y={panelLayout.y} onClose={handleTasksClose} />
         </Suspense>
       )}
+      {/* 💬 对话窗浮层（桌宠窗内挂载，禁止挂 body；坐标取主进程铺放槽并兜底） */}
+      <ChatWindow
+        petId={chatPetId}
+        open={chatOpen}
+        onClose={handleChatClose}
+        position={chatLayout}
+        memoryRounds={settings?.ai?.chatMemoryRounds ?? 10}
+        alivePetIds={petAliveIds}
+      />
       {/* 🐳 鲸鱼娘本体（orb 形态不渲染；PetStageGroup 遍历实例视图，物理快照定位，贴边用冻结几何） */}
       {!isOrb && (
         <PetLayer $peekSide={peekSide}>

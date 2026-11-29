@@ -1,11 +1,11 @@
 /**
- * petMenuModel — 桌宠菜单契约与纯逻辑（类型 + 常量 + 收纳/合并纯函数）。
+ * petMenuModel — 桌宠菜单与对话总线契约（类型 + 常量 + 收纳/合并纯函数）。
  *
- * 本任务（T8）只做渲染端契约先行：第三方菜单项经主进程 `pet:menu-items` 推送
- * （主进程注册端 Task 17 落地，未就绪时推送为空，「更多」区不渲染属预期，不 mock）；
- * 点击经 `pet:menu-click` 上报负载 `{ owner, label, petId }` 由主进程转 menu/events
- * 消费队列（Task 17 消费）。
+ * 第三方菜单项经主进程 `pet:menu-items` 推送（未就绪时推送为空，「更多」区不渲染属预期，不 mock）；
+ * 点击经 `pet:menu-click` 上报负载 `{ owner, label, petId }` 由主进程转 menu/events 消费队列。
+ * 对话打开/发送/回复三个事件名与负载类型集中在此，菜单与对话窗共用同一套契约。
  */
+import type { PetChatAttachment } from './hooks/petChatModel';
 
 /** 菜单项动作 id */
 export type PetMenuItemId =
@@ -80,6 +80,32 @@ export const PET_CHAT_OPEN_EVENT = 'pet-chat:open';
 export type PetChatOpenDetail = {
   /** 触发实例 id */
   petId: string;
+};
+
+/** 对话发送事件名（对话窗 → 宠物对话内核；负载携带实例 id、正文与可选附件） */
+export const PET_CHAT_SEND_EVENT = 'pet-chat:send';
+
+/** 对话发送事件负载 */
+export type PetChatSendDetail = {
+  /** 触发实例 id */
+  petId: string;
+  /** 发送文本 */
+  text: string;
+  /** 随本轮派发的图片附件（落盘后引用；仅影响本轮，不进记忆正文） */
+  attachment?: PetChatAttachment;
+};
+
+/** 对话轮次结束事件名（宠物对话内核 → 对话窗；一轮落盘后通知对话窗刷新列表与忙态） */
+export const PET_CHAT_REPLY_EVENT = 'pet-chat:reply';
+
+/** 对话轮次结束事件负载 */
+export type PetChatReplyDetail = {
+  /** 触发实例 id */
+  petId: string;
+  /** 本轮是否成功（忙态/失败时为 false） */
+  ok: boolean;
+  /** 失败原因（成功时缺省；对话窗 inline 提示） */
+  error?: string;
 };
 
 /** 菜单动作分发事件名（渲染层内部总线；usePetEventHandlers 消费路由） */

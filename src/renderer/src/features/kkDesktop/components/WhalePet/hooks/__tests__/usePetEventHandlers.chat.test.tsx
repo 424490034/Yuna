@@ -39,6 +39,7 @@ import {
   type PetEventHandlersOptions,
   type PetChatSendDetail,
 } from '../usePetEventHandlers';
+import { PET_CHAT_REPLY_EVENT, type PetChatReplyDetail } from '../../petMenuModel';
 import { PET_CHAT_BUSY_HINT } from '../usePetChatEntry';
 
 /** 构造最小入参（对话内核可注入） */
@@ -188,5 +189,45 @@ describe('usePetEventHandlers 对话入口接线', () => {
       await Promise.resolve();
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('附件随本轮派发给内核', async () => {
+    /** 注入内核 send */
+    const send = jest.fn().mockResolvedValue({ ok: true, text: '收到图了' });
+    renderHook(() => usePetEventHandlers(makeOptions({ send })));
+    /** 本轮附件 */
+    const attachment = {
+      attachmentId: 'abcd.png',
+      relPath: 'pet-attachments/abcd.png',
+      kind: 'image_ref' as const,
+      sha256: 'deadbeef',
+    };
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent<PetChatSendDetail>(PET_CHAT_SEND_EVENT, {
+          detail: { petId: 'main', text: '看这张', attachment },
+        }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(send).toHaveBeenCalledWith('看这张', attachment);
+  });
+
+  it('一轮收尾派发 PET_CHAT_REPLY_EVENT（携带成功标记）', async () => {
+    /** 收尾事件收集 */
+    const replies: PetChatReplyDetail[] = [];
+    window.addEventListener(PET_CHAT_REPLY_EVENT, (event) => {
+      replies.push((event as CustomEvent<PetChatReplyDetail>).detail);
+    });
+    /** 注入内核 send */
+    const send = jest.fn().mockResolvedValue({ ok: true, text: '好呀' });
+    renderHook(() => usePetEventHandlers(makeOptions({ send })));
+    fireChatSend('在吗');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(replies).toEqual([{ petId: 'main', ok: true }]);
   });
 });
