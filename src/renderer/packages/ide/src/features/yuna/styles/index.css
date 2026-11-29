@@ -43976,36 +43976,80 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   padding: 12px 0;
 }
 
-/* 卡片容器：主题表面 + 软描边 + 卡片投影 */
+/* 卡片容器：主题表面 + 软描边 + 卡片投影；入场 fade+rise 一次性动效 */
 .ref-vb-card {
+  position: relative;
   margin: 0 auto;
   max-width: 760px;
   border: 1px solid var(--void-border-soft);
   border-radius: var(--void-radius-lg);
   background: var(--void-bg-1);
-  box-shadow: var(--void-shadow-soft);
-  padding: 12px 14px;
+  box-shadow: var(--void-shadow-soft), var(--void-shadow-card);
+  padding: 14px 18px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow: hidden;
+  animation: ref-vb-in 0.32s var(--void-ease-out-expo) both;
 }
 
-/* 结束胶囊：卡片顶部时间胶囊（时长取元数据节） */
+/* 入场动效：透明上浮 8px → 实体归位（仅 transform/opacity，无布局抖动） */
+@keyframes ref-vb-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 用户偏好减弱动效：入场与过渡全部关停 */
+@media (prefers-reduced-motion: reduce) {
+  .ref-vb-card {
+    animation: none;
+  }
+
+  .ref-vb-copy-btn,
+  .ref-vb-action,
+  .ref-vb-link,
+  .ref-vb-section-head,
+  .ref-vb-section-body,
+  .ref-vb-section-chev {
+    transition: none;
+  }
+}
+
+/* 顶部品牌线：accent 渐变细线压卡片上缘（世界身份锚点） */
+.ref-vb-card-topline {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--void-accent) 0%, var(--void-accent-soft) 55%, transparent 100%);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* 结束胶囊：弱化为标题上方的轻量 meta 行（不再用 accent 底抢视觉） */
 .ref-vb-ended-pill {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 12px;
-  border-radius: var(--void-pill);
-  background: var(--void-accent-soft);
-  color: var(--void-fg-2);
-  font-size: var(--void-font-size-sm);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-xs);
+  letter-spacing: 0.02em;
 }
 
 .ref-vb-ended-text {
   font-weight: 600;
-  color: var(--void-fg-1);
+  color: var(--void-fg-2);
 }
 
 .ref-vb-ended-time {
@@ -44013,7 +44057,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
 }
 
-/* 卡头：标题 + 溯源徽标 + 复制按钮 */
+/* 卡头：标题行（标题 + 徽标 + 复制按钮） */
 .ref-vb-head {
   display: flex;
   align-items: center;
@@ -44023,6 +44067,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 .ref-vb-title {
   font-size: var(--void-font-size-lg);
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--void-fg-0);
 }
 
@@ -44055,7 +44100,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: var(--void-font-size-sm);
 }
 
-/* 复制按钮：行内 icon 按钮 */
+/* 复制按钮：行内 icon 按钮（hover 反馈 150ms 过渡） */
 .ref-vb-copy-btn {
   margin-left: auto;
   display: inline-flex;
@@ -44070,6 +44115,9 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
   cursor: pointer;
   font-size: var(--void-font-size-md);
+  transition:
+    background 0.15s var(--void-ease-out-expo),
+    color 0.15s var(--void-ease-out-expo);
 }
 
 .ref-vb-copy-btn:hover {
@@ -44077,20 +44125,25 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-0);
 }
 
-/* 分节列表 */
+/* 分节列表：去卡中卡（分隔线分组），分节间距呼吸感 2px */
 .ref-vb-sections {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .ref-vb-section {
-  border: 1px solid var(--void-border-soft);
-  border-radius: var(--void-radius-md);
-  background: var(--void-bg-2);
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 
-/* 节折叠头：标题 + 条目计数 + 箭头 */
+/* 相邻分节用发丝分隔线（轻于 border-soft 一档） */
+.ref-vb-section + .ref-vb-section {
+  border-top: 1px solid var(--void-border-soft);
+}
+
+/* 节折叠头：标题 + 条目计数 + 箭头；hover 以背景反馈（150ms） */
 .ref-vb-section-head {
   display: flex;
   align-items: center;
@@ -44098,16 +44151,21 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   width: 100%;
   padding: 8px 10px;
   border: none;
+  border-radius: var(--void-radius-sm);
   background: transparent;
   color: var(--void-fg-1);
   cursor: pointer;
   text-align: left;
   font-family: inherit;
   font-size: var(--void-font-size-md);
+  transition:
+    background 0.15s var(--void-ease-out-expo),
+    color 0.15s var(--void-ease-out-expo);
 }
 
 .ref-vb-section-head:hover {
   color: var(--void-fg-0);
+  background: var(--void-bg-2);
 }
 
 .ref-vb-section-title {
@@ -44128,7 +44186,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: var(--void-font-size-xs);
 }
 
-/* 展开/收起箭头（› 旋转 90° 表展开） */
+/* 展开/收起箭头（› 旋转 90° 表展开；150ms 过渡） */
 .ref-vb-section-chev {
   margin-left: auto;
   display: inline-flex;
@@ -44138,6 +44196,23 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-vb-section-chev.is-open {
   transform: rotate(90deg);
+}
+
+/* 节正文容器：grid-rows 0fr→1fr 展开过渡（250ms；无高度硬切） */
+.ref-vb-section-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s var(--void-ease-out-expo);
+}
+
+.ref-vb-section-body.is-open {
+  grid-template-rows: 1fr;
+}
+
+/* 正文内壳：min-height-0 配合 0fr 折叠；左右缩进与节头文案对位 */
+.ref-vb-section-body-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 节正文 */
@@ -44163,28 +44238,47 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-2);
 }
 
-/* 元数据区：小字灰色键值行 */
+/* 元数据区：键值 chip 化（键 fg-3 值 fg-2，点分隔呼吸感） */
 .ref-vb-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 0;
   padding-top: 2px;
 }
 
 .ref-vb-meta-row {
+  display: inline-flex;
+  align-items: center;
   font-size: var(--void-font-size-xs);
   color: var(--void-fg-3);
 }
 
-/* 底部动作区 */
+/* 元数据分隔点（组件渲染，行间距由点两侧 margin 提供） */
+.ref-vb-meta-dot {
+  margin: 0 8px;
+  color: var(--void-border);
+}
+
+.ref-vb-meta-key {
+  color: var(--void-fg-3);
+}
+
+.ref-vb-meta-value {
+  color: var(--void-fg-2);
+  margin-left: 4px;
+}
+
+/* 底部动作区：上缘发丝线分组 + 主按钮视觉锚点 */
 .ref-vb-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-top: 2px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--void-border-soft);
 }
 
-/* 动作按钮（ghost 壳） */
+/* 动作按钮（ghost 壳；hover 150ms 过渡） */
 .ref-vb-action {
   display: inline-flex;
   align-items: center;
@@ -44197,14 +44291,19 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   cursor: pointer;
   font-family: inherit;
   font-size: var(--void-font-size-sm);
+  transition:
+    border-color 0.15s var(--void-ease-out-expo),
+    color 0.15s var(--void-ease-out-expo),
+    background 0.15s var(--void-ease-out-expo);
 }
 
 .ref-vb-action:hover:not(:disabled) {
   border-color: var(--void-accent);
   color: var(--void-accent);
+  background: var(--void-accent-soft);
 }
 
-/* 确认注入主按钮：accent 填充 */
+/* 确认注入主按钮：accent 填充（hover 提亮背景层而非 filter，避免文字变色） */
 .ref-vb-action--primary {
   border-color: transparent;
   background: var(--void-accent);
@@ -44213,9 +44312,8 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-vb-action--primary:hover:not(:disabled) {
   border-color: transparent;
-  background: var(--void-accent);
   color: var(--void-accent-contrast);
-  filter: brightness(1.08);
+  background: color-mix(in srgb, var(--void-accent) 88%, var(--void-fg-0));
 }
 
 .ref-vb-action:disabled {
@@ -44223,7 +44321,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   opacity: 0.6;
 }
 
-/* 继续讨论文字链接 */
+/* 继续讨论文字链接（hover 150ms 过渡） */
 .ref-vb-link {
   margin-left: auto;
   padding: 5px 6px;
@@ -44235,6 +44333,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   font-size: var(--void-font-size-sm);
   text-decoration: underline;
   text-underline-offset: 3px;
+  transition: color 0.15s var(--void-ease-out-expo);
 }
 
 .ref-vb-link:hover {
