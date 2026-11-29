@@ -132,16 +132,24 @@ export function SchedulerTaskEditorModal({
     [onSubmit, task, targets],
   );
 
+  /** 保存中拦截关闭：Esc / 遮罩 / 取消均不生效，避免请求中途丢弃 */
+  const handleRequestClose = useCallback(() => {
+    if (saving) {
+      return;
+    }
+    onCancel();
+  }, [saving, onCancel]);
+
   return (
     <SettingsOverlayModal
       open={open}
       title={task ? t('settings.scheduler.editTitle') : t('settings.scheduler.createTitle')}
-      onClose={onCancel}
+      onClose={handleRequestClose}
       onOk={() => form.submit()}
       okText={t('settings.scheduler.save')}
       cancelText={t('common.cancel')}
       okButtonProps={{ autoInsertSpace: false }}
-      cancelButtonProps={{ autoInsertSpace: false }}
+      cancelButtonProps={{ autoInsertSpace: false, disabled: saving }}
       confirmLoading={saving}
       width={640}
     >

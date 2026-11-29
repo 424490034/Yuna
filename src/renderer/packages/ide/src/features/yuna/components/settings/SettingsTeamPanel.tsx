@@ -6,7 +6,7 @@ import { providerDisplayLabel } from '../../utils/modelCatalog';
 import { useI18n } from '../../i18n';
 import { buildDefaultCustomTeamExperts, getTeamSourceDefaults, inferTeamSource } from '../../utils/teamPresetCatalog';
 import { VoidSelect } from '../common/VoidSelect';
-import { SettingsOverlayDrawer } from './SettingsOverlayShells';
+import { SettingsOverlayDrawer, settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type Props = {
 	value: TeamSettings;
@@ -322,15 +322,24 @@ export function SettingsTeamPanel({ value, onChange, modelEntries, modelProvider
 		setRoleEditor(null);
 	};
 
-	// 删除自定义角色
+	// 删除自定义角色（二次确认，避免误删已持久化的角色配置）
 	const removeRole = (id: string) => {
-		onChange({
-			...value,
-			source: 'custom',
-			useDefaults: false,
-			experts: customRoleList.filter((role) => role.id !== id),
+		settingsOverlayConfirm({
+			title: t('settings.team.removeRole'),
+			content: t('common.confirmDelete'),
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => {
+				onChange({
+					...value,
+					source: 'custom',
+					useDefaults: false,
+					experts: customRoleList.filter((role) => role.id !== id),
+				});
+				setRoleEditor((prev) => (prev?.draft.id === id ? null : prev));
+			},
 		});
-		setRoleEditor((prev) => (prev?.draft.id === id ? null : prev));
 	};
 
 	return (

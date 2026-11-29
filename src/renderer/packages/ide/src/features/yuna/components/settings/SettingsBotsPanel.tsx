@@ -753,6 +753,14 @@ function BotEditorModal(props: BotEditorModalProps) {
 		}
 	};
 
+	// info 技能导入进行中拦截关闭：Esc / 取消均不生效，避免导入结果写回已关闭的编辑器
+	const handleRequestClose = useCallback(() => {
+		if (importingSkill) {
+			return;
+		}
+		onClose();
+	}, [importingSkill, onClose]);
+
 	return (
 		<>
 			<SettingsOverlayDrawer
@@ -772,10 +780,10 @@ function BotEditorModal(props: BotEditorModalProps) {
 						</div>
 					</div>
 				}
-				onClose={onClose}
+				onClose={handleRequestClose}
 				footer={
 					<div className="ref-settings-bot-modal-foot">
-						<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={onClose}>
+						<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={handleRequestClose} disabled={importingSkill}>
 							{t('common.cancel')}
 						</button>
 						<button type="button" className="ref-settings-bot-modal-btn is-primary" onClick={onSave}>
