@@ -27,10 +27,14 @@ import { formatTokens, formatCost } from '../utils/usageFormat';
 import {
   PET_BALANCE_REFRESH_EVENT,
   PET_CHAT_OPEN_EVENT,
+  PET_CHAT_REPLY_EVENT,
+  PET_CHAT_SEND_EVENT,
   PET_MENU_ACTION_EVENT,
   PET_TODOS_OPEN_EVENT,
   PET_WEATHER_REFRESH_EVENT,
   type PetChatOpenDetail,
+  type PetChatReplyDetail,
+  type PetChatSendDetail,
   type PetMenuActionDetail,
   type PetRefreshDetail,
   type PetTodosOpenDetail,
@@ -130,16 +134,8 @@ export type PetEventHandlers = {
   handleMenuAction: (action: string, petId: string) => void;
 };
 
-/** 对话发送事件名（对话窗/第三方入口 → 宠物对话内核；负载携带实例 id 与文本） */
-export const PET_CHAT_SEND_EVENT = 'pet-chat:send';
-
-/** 对话发送事件负载 */
-export type PetChatSendDetail = {
-  /** 触发实例 id */
-  petId: string;
-  /** 发送文本 */
-  text: string;
-};
+/** 对话发送事件契约（菜单模型集中定义，此处透传既有导入方） */
+export { PET_CHAT_SEND_EVENT, type PetChatSendDetail } from '../petMenuModel';
 
 /** 提示音设置切片形状 */
 type SoundOptions = { soundEnabled: boolean; soundVolume: number; soundDataUrl: string };
@@ -300,8 +296,8 @@ export const usePetEventHandlers = ({
     // info 对话入口（对话窗/第三方驱动）：按触发实例分派，回复进 FIFO 气泡 + 动作点播
     const handleChatSend = (event: Event): void => {
       const detail = (event as CustomEvent<PetChatSendDetail>).detail;
-      // info 多实例路由：detail.petId 缺失时回落默认归属实例
-      void handleChatTurn(detail?.text ?? '', detail?.petId || chatPetId);
+      // info 多实例路由：detail.petId 缺失时回落默认归属实例；附件随本轮派发
+      void handleChatTurn(detail?.text ?? '', detail?.petId || chatPetId, detail?.attachment);
     };
     window.addEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
     window.addEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);

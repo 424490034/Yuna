@@ -13,22 +13,28 @@ import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
 import {
   parseMemeManifest,
   resolvePetPersona,
+  type PetChatAttachment,
   type PetChatReply,
   type PetMemeManifest,
 } from './petChatModel';
 import { usePetChat } from './usePetChat';
 import { runPetChatTurn } from './petChatSession';
 import memeManifestRaw from '../../../assets/memes/memes.json';
+import { PET_CHAT_REPLY_EVENT, type PetChatReplyDetail } from '../petMenuModel';
 
 /** 忙态轻提示（上一句还没说完时再次触发，不渲染成错误气泡） */
 export const PET_CHAT_BUSY_HINT = '还在说上一句呢～';
 
 /** 对话内核最小契约（宿主注入或内部执行链同形） */
 export interface PetChatEngine {
-  /** 发送一条消息（单实例） */
-  send: (text: string) => Promise<PetChatReply>;
-  /** 按实例分派发送（多实例注入优先消费） */
-  sendTurn?: (text: string, petId: string) => Promise<PetChatReply>;
+  /** 发送一条消息（单实例；可带附件） */
+  send: (text: string, attachment?: PetChatAttachment) => Promise<PetChatReply>;
+  /** 按实例分派发送（多实例注入优先消费；可带附件） */
+  sendTurn?: (
+    text: string,
+    petId: string,
+    attachment?: PetChatAttachment,
+  ) => Promise<PetChatReply>;
 }
 
 /** 实例执行态（按 petId 惰性创建；互斥与专属线程缓存互不干扰） */
@@ -158,7 +164,11 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
 
   /** 内部执行一轮（按 petId 使用各自实例/人设/专属线程） */
   const runInnerTurn = useCallback(
-    async (content: string, targetPetId: string): Promise<PetChatReply> => {
+    async (
+      content: string,
+      targetPetId: string,
+      attachment?: PetChatAttachment,
+    ): Promise<PetChatReply> => {
       /** 实例运行态 */
       const runtime = resolveRuntime(targetPetId);
       if (runtime.sending) {
@@ -176,6 +186,7 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
         const { reply } = await runPetChatTurn({
           petId: targetPetId,
           text: content,
+          attachment,
           persona: resolveInstancePersona(targetPetId),
           envLine,
           memoryRounds: settingsRef.current?.ai?.chatMemoryRounds ?? 10,
@@ -210,41 +221,72 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
 
   /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（忙态轻提示，其余失败给错误气泡） */
   const handleChatTurn = useCallback(
-    async (text: string, targetPetId: string = petId): Promise<void> => {
+    async (
+      text: string,
+      targetPetId: string = petId,
+      attachment?: PetChatAttachment,
+    ): Promise<void> => {
       /** 归一化正文 */
       const content = text.trim();
       if (!content) {
         return;
       }
-      /** 本轮回复（宿主按实例分派优先，其次单实例注入，最后当前实例顶层内核 / 其余实例执行链） */
-      const reply = chat?.sendTurn
-        ? await chat.sendTurn(content, targetPetId)
-        : chat
-          ? await chat.send(content)
-          : targetPetId === petId
-            ? await activeChat.send(content)
-            : await runInnerTurn(content, targetPetId);
-      if (!reply.ok) {
-        // info 忙态不渲染成错误气泡：上一句仍在执行，轻微提示即可
-        if (reply.error === 'busy-or-empty') {
-          animation.showMessage(PET_CHAT_BUSY_HINT);
+      /** 本轮结果标记（收尾事件负载；未执行到派发时按失败） */
+      let ok = false;
+      let error: string | undefined;
+      try {
+        /** 本轮回复（宿主按实例分派优先，其次单实例注入，最后当前实例顶层内核 / 其余实例执行链） */
+        let reply: PetChatReply;
+        if (attachment) {
+          reply = chat?.sendTurn
+            ? await chat.sendTurn(content, targetPetId, attachment)
+            : chat
+              ? await chat.send(content, attachment)
+              : targetPetId === petId
+                ? await activeChat.send(content, attachment)
+                : await runInnerTurn(content, targetPetId, attachment);
+        } else {
+          reply = chat?.sendTurn
+            ? await chat.sendTurn(content, targetPetId)
+            : chat
+              ? await chat.send(content)
+              : targetPetId === petId
+                ? await activeChat.send(content)
+                : await runInnerTurn(content, targetPetId);
+        }
+        if (!reply.ok) {
+          error = reply.error;
+          // info 忙态不渲染成错误气泡：上一句仍在执行，轻微提示即可
+          if (reply.error === 'busy-or-empty') {
+            animation.showMessage(PET_CHAT_BUSY_HINT);
+            return;
+          }
+          animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
           return;
         }
-        animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
-        return;
-      }
-      /** 气泡文案（配表情包时带图名） */
-      const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
-      if (bubbleText.trim()) {
-        animation.showMessage(bubbleText);
-      }
-      // info 动作联动：回复解析出的动作与 anim 同链路当场表演
-      if (reply.action) {
-        animation.playSpecial(reply.action);
-      }
-      // info 对话回复念出（门禁与音量由宿主注入的 announce 判定）
-      if (reply.text.trim()) {
-        onSpeak?.(reply.text);
+        ok = true;
+        /** 气泡文案（配表情包时带图名） */
+        const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
+        if (bubbleText.trim()) {
+          animation.showMessage(bubbleText);
+        }
+        // info 动作联动：回复解析出的动作与 anim 同链路当场表演
+        if (reply.action) {
+          animation.playSpecial(reply.action);
+        }
+        // info 对话回复念出（门禁与音量由宿主注入的 announce 判定）
+        if (reply.text.trim()) {
+          onSpeak?.(reply.text);
+        }
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      } finally {
+        // info 一轮收尾（成功/失败/忙态）：通知对话窗刷新列表并解除发送中态
+        window.dispatchEvent(
+          new CustomEvent<PetChatReplyDetail>(PET_CHAT_REPLY_EVENT, {
+            detail: { petId: targetPetId, ok, ...(error ? { error } : {}) },
+          }),
+        );
       }
     },
     [animation, chat, petId, activeChat, runInnerTurn, onSpeak],
