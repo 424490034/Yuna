@@ -1193,4 +1193,22 @@ describe('DiscussionSessionCore', () => {
     core.setModerator(sessionId, false);
     expect(core.getSnapshot(sessionId).moderatorOn).toBe(false);
   });
+
+  it('主持人模式：快照携带本轮角色状态', () => {
+    stubBridgeDone();
+    const { core } = makeCore();
+    const { sessionId } = core.start();
+    const internals = core as unknown as { sessions: Map<string, DiscussionSessionState> };
+    const state = internals.sessions.get(sessionId);
+    if (!state) {
+      throw new Error('session missing');
+    }
+    state.moderatorRoster = [
+      { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'analyzing' },
+      { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+    ];
+    const snapshot = core.getSnapshot(sessionId);
+    expect(snapshot.moderatorRoster).toHaveLength(2);
+    expect(snapshot.moderatorRoster?.[1].speaker.name).toBe('前端专家');
+  });
 });

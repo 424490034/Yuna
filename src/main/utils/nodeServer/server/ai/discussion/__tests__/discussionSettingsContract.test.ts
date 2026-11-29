@@ -26,6 +26,19 @@ test('既有事件类型仍被放行', () => {
   expect(isDiscussionEvent({ type: 'message', message: { id: 'a', role: 'assistant', kind: 'text', text: 't' } })).toBe(true);
 });
 
+/** moderator-roster 状态事件被放行 */
+test('isDiscussionEvent 放行 moderator-roster', () => {
+  expect(
+    isDiscussionEvent({
+      type: 'moderator-roster',
+      participants: [
+        { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'analyzing' },
+        { speaker: { id: 'e1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+      ],
+    }),
+  ).toBe(true);
+});
+
 /** 非法 type 仍被拒绝 */
 test('非法 type 仍被拒绝', () => {
   expect(isDiscussionEvent({ type: 'unknown-type' })).toBe(false);

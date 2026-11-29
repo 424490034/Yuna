@@ -80,6 +80,7 @@ export class DiscussionSessionCore {
       depth: 2,
       muted: false,
       moderatorOn: false,
+      moderatorRoster: [],
       startedAt: this.deps.now(),
       bridge: null,
       messages: [],
@@ -244,6 +245,14 @@ export class DiscussionSessionCore {
       brief: state.brief,
       muted: state.muted,
       moderatorOn: state.moderatorOn,
+      ...(state.moderatorRoster.length > 0
+        ? {
+            moderatorRoster: state.moderatorRoster.map((item) => ({
+              speaker: { ...item.speaker },
+              status: item.status,
+            })),
+          }
+        : {}),
       modelLabel,
     };
   }

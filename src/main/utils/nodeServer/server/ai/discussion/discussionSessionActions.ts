@@ -134,7 +134,10 @@ async function runConverging(
   state: DiscussionSessionState,
 ): Promise<DesignBrief> {
   state.phase = 'converging';
-  // info abort 在途回合（主线程 chat:abort + TTS 清队；converging 不再接受 VAD/段）
+  // info 本轮结束清空角色状态条
+  state.moderatorRoster = [];
+  ctx.publish({ type: 'moderator-roster', participants: [] }, sessionId);
+  // info abort 在途回合（线程 chat:abort + TTS 清空；converging 不再接收 VAD/段）
   state.abortController?.abort();
   if (state.bridge) {
     await state.bridge.abort().catch(() => undefined);
@@ -213,7 +216,10 @@ export function judgeVadInterruption(
 
 /** 打断当前回合：世代递增 + abort + interrupted 广播 + 回 listening（M3：已播残句截断入历史） */
 export function interruptSession(ctx: SessionActionContext, state: DiscussionSessionState): void {
-  // info M3：bumpEpoch 前读已播边界与已播句子文本（bump 会清计数与记录）
+  // info 用户打断后清空本轮角色状态条
+  state.moderatorRoster = [];
+  ctx.publish({ type: 'moderator-roster', participants: [] }, state.sessionId);
+  // info M3：bumpEpoch 前先取已播边界已播句子文本（bump 后队列清空无法回查）
   const spokenCount = state.ttsQueue.getSpokenCount();
   const spokenSentences = state.ttsQueue.getEnqueuedSentences().slice(0, spokenCount);
   state.ttsEpoch = state.ttsQueue.bumpEpoch();

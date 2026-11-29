@@ -43071,6 +43071,114 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   color: var(--void-fg-3);
 }
 
+/* 主持人本轮角色状态条（舞台态与字幕态共用） */
+.ref-vc-moderator-roster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 0 18px 8px;
+}
+
+/* 单个角色状态 chip */
+.ref-vc-moderator-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-xl);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* 主持人使用主题强调色 */
+.ref-vc-moderator-person.is-host {
+  border-color: var(--void-accent-soft);
+  background: var(--void-accent-soft);
+  color: var(--void-fg-1);
+}
+
+/* 状态点 */
+.ref-vc-moderator-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--void-fg-3);
+}
+
+/* 分析中 / 思考中：脉冲提示 */
+.ref-vc-moderator-person--analyzing .ref-vc-moderator-dot,
+.ref-vc-moderator-person--thinking .ref-vc-moderator-dot {
+  background: var(--void-status-warning);
+  animation: ref-vc-pulse 1.2s ease-in-out infinite;
+}
+
+/* 发言中：强调描边与光晕 */
+.ref-vc-moderator-person--speaking {
+  border-color: var(--void-accent);
+  color: var(--void-fg-0);
+}
+
+.ref-vc-moderator-person--speaking .ref-vc-moderator-dot {
+  background: var(--void-accent);
+  box-shadow: 0 0 0 3px var(--void-accent-soft);
+  animation: ref-vc-pulse 1.2s ease-in-out infinite;
+}
+
+/* 已完成：保留但降低存在感 */
+.ref-vc-moderator-person--done {
+  opacity: 0.72;
+}
+
+.ref-vc-moderator-person--done .ref-vc-moderator-dot {
+  background: var(--void-status-success);
+}
+
+/* 失败 / 跳过 */
+.ref-vc-moderator-person--failed {
+  border-color: var(--void-status-danger);
+  color: var(--void-status-danger-text);
+}
+
+.ref-vc-moderator-person--failed .ref-vc-moderator-dot {
+  background: var(--void-status-danger);
+}
+
+.ref-vc-moderator-person--skipped {
+  opacity: 0.62;
+}
+
+/* 角色名与状态文字 */
+.ref-vc-moderator-name {
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-vc-moderator-state {
+  color: var(--void-fg-3);
+}
+
+.ref-vc-moderator-person--speaking .ref-vc-moderator-state {
+  color: var(--void-accent);
+}
+
+.ref-vc-moderator-person--failed .ref-vc-moderator-state {
+  color: var(--void-status-danger-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ref-vc-moderator-person--analyzing .ref-vc-moderator-dot,
+  .ref-vc-moderator-person--thinking .ref-vc-moderator-dot,
+  .ref-vc-moderator-person--speaking .ref-vc-moderator-dot {
+    animation: none;
+  }
+}
+
 /* ===== 空态舞台 ===== */
 
 /* 舞台容器（粒子球居中 + 状态文案） */

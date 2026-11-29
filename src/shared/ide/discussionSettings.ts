@@ -18,10 +18,27 @@ export type DiscussionPhase =
 export interface DiscussionSpeaker {
   /** 发言者 id（builtinTeamCatalog 角色 id，主持人为固定 moderator） */
   id: string;
-  /** 发言者显示名 */
+  /** 发言者展示名 */
   name: string;
   /** 发言者角色类型（专家角色 type 或 moderator） */
   roleType: string;
+}
+
+/** 主持人本轮角色状态（状态条逐个角色展示） */
+export type ModeratorParticipantStatus =
+  | 'analyzing'
+  | 'thinking'
+  | 'speaking'
+  | 'done'
+  | 'skipped'
+  | 'failed';
+
+/** 主持人本轮角色状态项（主持人固定第一项，后续为本轮点名专家） */
+export interface ModeratorParticipant {
+  /** 角色 */
+  speaker: DiscussionSpeaker;
+  /** 当前状态 */
+  status: ModeratorParticipantStatus;
 }
 
 /** 讨论会话消息 */
@@ -119,6 +136,8 @@ export interface DiscussionSnapshot {
   modelLabel: string;
   /** 主持人模式开关（主持人模式开启时为 true；旧快照缺省视为 false） */
   moderatorOn: boolean;
+  /** 本轮主持人/专家状态（旧快照缺省视为无） */
+  moderatorRoster?: ModeratorParticipant[];
 }
 
 /** SSE 单通道事件 union（每个变体交叉可选 sessionId 归属字段，多窗口按会话过滤用） */
@@ -136,6 +155,7 @@ export type DiscussionEvent = (
   | { type: 'message'; message: DiscussionMessage }
   | { type: 'brief-ready'; brief: DesignBrief }
   | { type: 'agent-working'; toolName: string; speaker?: DiscussionSpeaker }
+  | { type: 'moderator-roster'; participants: ModeratorParticipant[] }
   | { type: 'moderator-fallback'; message: string }
   | { type: 'error'; code: string; message: string }
 ) & {
@@ -158,6 +178,7 @@ const DISCUSSION_EVENT_TYPES: readonly string[] = [
   'message',
   'brief-ready',
   'agent-working',
+  'moderator-roster',
   'moderator-fallback',
   'error',
 ];

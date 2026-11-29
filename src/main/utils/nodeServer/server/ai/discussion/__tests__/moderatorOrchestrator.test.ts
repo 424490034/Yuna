@@ -50,6 +50,7 @@ function makeState(opts: { moderatorOn?: boolean; messages?: DiscussionSessionSt
     depth: 2,
     muted: false,
     moderatorOn: opts.moderatorOn ?? true,
+    moderatorRoster: [],
     startedAt: Date.now(),
     bridge: null,
     messages:
@@ -322,5 +323,61 @@ describe('runModeratedTurn', () => {
     // info 编排层把外部中止信号作为第三参传给 analyze（analyzeModerator 据此合并超时信号）
     const analyzeCall = (deps.analyze as jest.Mock).mock.calls[0];
     expect(analyzeCall?.[2]).toBe(state.abortController?.signal);
+  });
+
+  it('状态条：分析中 → 全员思考 → 逐个发言 → 完成保留', async () => {
+    const { state } = makeState();
+    const { ctx, published } = makeCtx(state);
+    const deps = makeOrchDeps({
+      analyzeResult: decision({ nextSpeakers: ['builtin-fe-lead', 'builtin-be-lead'] }),
+    });
+
+    await runModeratedTurn(ctx, state, { text: '如何优化渲染性能？' }, deps);
+
+    const snapshots = published
+      .filter((e): e is Extract<DiscussionEvent, { type: 'moderator-roster' }> => e.type === 'moderator-roster')
+      .map((e) => e.participants.map((p) => `${p.speaker.id}:${p.status}`).join(','));
+    expect(snapshots[0]).toBe('moderator:analyzing');
+    expect(snapshots).toContain('moderator:done,builtin-fe-lead:thinking,builtin-be-lead:thinking');
+    expect(snapshots).toContain('moderator:done,builtin-fe-lead:speaking,builtin-be-lead:thinking');
+    expect(snapshots).toContain('moderator:done,builtin-fe-lead:done,builtin-be-lead:speaking');
+    expect(snapshots[snapshots.length - 1]).toBe('moderator:done,builtin-fe-lead:done,builtin-be-lead:done');
+    expect(state.moderatorRoster.map((p) => p.status)).toEqual(['done', 'done', 'done']);
+  });
+
+  it('状态条：主持人插话时后续专家保持思考中', async () => {
+    const { state } = makeState();
+    const { ctx } = makeCtx(state);
+    const deps = makeOrchDeps({
+      analyzeResult: decision({
+        nextSpeakers: ['builtin-fe-lead', 'builtin-be-lead'],
+        moderatorSpeaks: true,
+        moderatorText: '先从前端切入。',
+      }),
+    });
+    (deps.runSpeechTurn as jest.Mock).mockImplementationOnce(async () => {
+      expect(state.moderatorRoster.map((p) => `${p.speaker.id}:${p.status}`)).toEqual([
+        'moderator:done',
+        'builtin-fe-lead:speaking',
+        'builtin-be-lead:thinking',
+      ]);
+    });
+
+    await runModeratedTurn(ctx, state, { text: '如何优化渲染性能？' }, deps);
+  });
+
+  it('状态条：分析失败时主持人标失败', async () => {
+    const { state } = makeState();
+    const { ctx, published } = makeCtx(state);
+    const deps = makeOrchDeps({ analyzeResult: null });
+
+    await runModeratedTurn(ctx, state, { text: '如何优化渲染性能？' }, deps);
+
+    const last = published
+      .filter((e): e is Extract<DiscussionEvent, { type: 'moderator-roster' }> => e.type === 'moderator-roster')
+      .at(-1);
+    expect(last?.participants).toEqual([
+      { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'failed' },
+    ]);
   });
 });
