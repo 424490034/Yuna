@@ -99,6 +99,12 @@ export enum NodeIPCServerUrl {
   PetTodos = '/ai/petDesktop/todos',
   // info 桌宠对外 API 状态长轮询（叶子化 sections/pets + since 计数器）
   PetApiState = '/ai/petApi/state',
+  // info 桌宠对外 API 说话通道（whisper / broadcast / bubble-clear）
+  PetApiSay = '/ai/petApi/say',
+  // info 桌宠对外 API 对话通道（send / read / delete / clear）
+  PetApiChat = '/ai/petApi/chat',
+  // info 桌宠对外 API 记忆残留（residual / residual-clear）
+  PetApiChatMemory = '/ai/petApi/chat/memory',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

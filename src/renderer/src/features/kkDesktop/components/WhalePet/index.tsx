@@ -47,6 +47,7 @@ import { usePetHotkeys } from './hooks/usePetHotkeys';
 import { usePetLocalLoop, type PetLocalPhase } from './hooks/usePetLocalLoop';
 import { usePetBubbleRouter } from './hooks/usePetBubbleRouter';
 import { usePetWhisper } from './hooks/usePetWhisper';
+import { usePetApiEventBridge } from './hooks/usePetApiEventBridge';
 import { usePetBalance } from './hooks/usePetBalance';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
@@ -315,6 +316,7 @@ export const WhalePet: React.FC = () => {
     handleInteraction,
     handleTurnFailed,
     handlePetInteractSpeech,
+    executeChatTurn,
   } = usePetEventHandlers({
     animation,
     // info 实例列表订阅为状态上报专用，事件处理器仅消费设置切片
@@ -732,7 +734,7 @@ export const WhalePet: React.FC = () => {
   });
 
   /** 碎碎念（周期 LLM 优先 + 静态池兜底 + whisper 演出 + 手动念出；睡觉/锁占用/页面隐藏跳过） */
-  usePetWhisper({
+  const whisper = usePetWhisper({
     petId: primaryPetId,
     settings,
     settingsRef,
@@ -741,6 +743,38 @@ export const WhalePet: React.FC = () => {
     onSay: animation.showMessage,
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
     phaseRef,
+  });
+
+  /** 对外 API 事件消费（主进程 pet-api:event → 气泡/动画/对话执行 → 回执） */
+  usePetApiEventBridge({
+    primaryPetId,
+    // info 主实例气泡由编排状态承载（路由 map 会被编排文本覆盖），次实例走路由队列
+    say: useCallback(
+      (petId: string, text: string) => {
+        if (petId === primaryPetId) {
+          animation.showMessage(text);
+          return;
+        }
+        bubbleRouter.say(petId, text);
+      },
+      [primaryPetId, animation, bubbleRouter],
+    ),
+    clear: useCallback(
+      (petId: string) => {
+        if (petId === primaryPetId) {
+          // info 主实例气泡可能来自打字机覆盖，需一并停止，否则清理后仍显示工作输出
+          workOutput.stop();
+          animation.showMessage('');
+          return;
+        }
+        bubbleRouter.clear(petId);
+      },
+      [primaryPetId, animation, bubbleRouter, workOutput],
+    ),
+    playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
+    announce: handlePetInteractSpeech,
+    generateWhisper: whisper.generateWhisperText,
+    chatTurn: executeChatTurn,
   });
 
   /** 右键「查看余额」六档播报（本地用量优先 + 外部服务商额度可选；睡觉/锁占用跳过） */

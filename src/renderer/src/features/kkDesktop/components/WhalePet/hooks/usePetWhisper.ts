@@ -81,7 +81,12 @@ export interface UsePetWhisperOptions {
 }
 
 /** hook 控制器 */
-export type PetWhisperController = { triggerWhisper: (manual?: boolean) => Promise<void> };
+export type PetWhisperController = {
+  /** 触发一次碎碎念（含演出与气泡；manual=true 时念出） */
+  triggerWhisper: (manual?: boolean) => Promise<void>;
+  /** 仅生成正文（LLM 优先、静态池兜底；供对外 API 取文本后自行呈现） */
+  generateWhisperText: () => Promise<string>;
+};
 
 /** 默认跳过判定（睡觉/锁占用/页面隐藏） */
 const resolveSkip = (options: UsePetWhisperOptions): boolean =>
@@ -168,6 +173,30 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
     };
   }, []);
 
+  /** 生成一句碎碎念正文（LLM 优先，失败回落静态池；单行 + 截断） */
+  const generateContent = useCallback(async (): Promise<string> => {
+    /** LLM 生成正文（失败不打扰，回落静态池） */
+    let generated = '';
+    try {
+      const reply = await engine.send(WHISPER_PROMPT_TEXT);
+      generated = reply.ok ? reply.text.trim() : '';
+    } catch {
+      generated = '';
+    }
+    return (generated || pickPhrase(PET_PHRASES.theater))
+      .replace(/\s+/g, ' ')
+      .slice(0, WHISPER_MAX_CHARS)
+      .trim();
+  }, [engine]);
+
+  /** 仅取正文（对外 API 用；睡觉/锁占用/页面隐藏时返回空串） */
+  const generateWhisperText = useCallback(async (): Promise<string> => {
+    if (resolveSkip(optionsRef.current)) {
+      return '';
+    }
+    return generateContent();
+  }, [generateContent]);
+
   /** 触发一次碎碎念（manual=true 时念出；周期自动静默） */
   const triggerWhisper = useCallback(
     async (manual = false): Promise<void> => {
@@ -180,19 +209,8 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
       }
       busyRef.current = true;
       try {
-        /** LLM 生成正文（失败不打扰，回落静态池） */
-        let generated = '';
-        try {
-          const reply = await engine.send(WHISPER_PROMPT_TEXT);
-          generated = reply.ok ? reply.text.trim() : '';
-        } catch {
-          generated = '';
-        }
-        /** 归一化正文（LLM 正文或静态池随机一条 + 单行 + 截断） */
-        const content = (generated || pickPhrase(PET_PHRASES.theater))
-          .replace(/\s+/g, ' ')
-          .slice(0, WHISPER_MAX_CHARS)
-          .trim();
+        /** 归一化正文 */
+        const content = await generateContent();
         if (!content) {
           return;
         }
@@ -216,7 +234,7 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
         busyRef.current = false;
       }
     },
-    [engine, announceVoice],
+    [generateContent, announceVoice],
   );
 
   /** 周期触发（enabled=false 不启动；周期变更重启；卸载清理） */
@@ -259,5 +277,8 @@ export const usePetWhisper = (options: UsePetWhisperOptions): PetWhisperControll
   }, [petId, triggerWhisper]);
 
   /** 控制器（引用稳定） */
-  return useMemo(() => ({ triggerWhisper }), [triggerWhisper]);
+  return useMemo(
+    () => ({ triggerWhisper, generateWhisperText }),
+    [triggerWhisper, generateWhisperText],
+  );
 };

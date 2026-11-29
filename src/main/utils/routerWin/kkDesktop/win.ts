@@ -30,6 +30,12 @@ import {
   destroyPetTray,
   refreshPetTrayMenu,
 } from '../../tray/petTray';
+import {
+  handlePetApiReply,
+  PET_API_EVENT_CHANNEL,
+  PET_API_REPLY_CHANNEL,
+  setPetApiEventSender,
+} from '../../petDesktop/petApiEventBridge';
 
 /** 桌宠窗口实例 */
 let kkDesktopWin: BrowserWindow | null = null;
@@ -242,6 +248,28 @@ function registerPetWindowIpc(): void {
     },
   );
 
+  // 对外 API 事件下发与回执：主进程说/对话/清理请求经事件桥推给渲染层执行
+  ipcMain.removeAllListeners(PET_API_REPLY_CHANNEL);
+  ipcMain.on(PET_API_REPLY_CHANNEL, (_event, payloadArg: unknown) => {
+    // info preload 传数组参数，取首元素兜底
+    const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    /** 回执负载（requestId 必填，缺失即丢弃） */
+    const reply = payload as { requestId?: unknown; ok?: unknown };
+    if (typeof reply.requestId !== 'string' || !reply.requestId) {
+      return;
+    }
+    handlePetApiReply(payload as { requestId: string; ok: boolean });
+  });
+  setPetApiEventSender((_petId, payload) => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return;
+    }
+    void kkDesktopWin.webContents.send(PET_API_EVENT_CHANNEL, payload);
+  });
+
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
     IpcMainKey.PetSetWindowSize,
@@ -447,6 +475,8 @@ function createKKDesktopWin(): BrowserWindow {
   });
   kkDesktopWin.on('closed', () => {
     registerPetWindow(null);
+    // info 窗口销毁后事件桥不再有接收方，摘除发送器避免请求空等超时
+    setPetApiEventSender(null);
     kkDesktopWin = null;
     prePeekBounds = null;
     dragBaseBounds = null;

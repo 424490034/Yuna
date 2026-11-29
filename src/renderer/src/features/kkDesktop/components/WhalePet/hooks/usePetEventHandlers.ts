@@ -27,19 +27,18 @@ import { formatTokens, formatCost } from '../utils/usageFormat';
 import {
   PET_BALANCE_REFRESH_EVENT,
   PET_CHAT_OPEN_EVENT,
-  PET_CHAT_REPLY_EVENT,
   PET_CHAT_SEND_EVENT,
   PET_MENU_ACTION_EVENT,
   PET_TODOS_OPEN_EVENT,
   PET_WEATHER_REFRESH_EVENT,
   type PetChatOpenDetail,
-  type PetChatReplyDetail,
   type PetChatSendDetail,
   type PetMenuActionDetail,
   type PetRefreshDetail,
   type PetTodosOpenDetail,
 } from '../petMenuModel';
 import { PET_HOTKEY_CHAT_EVENT, PET_HOTKEY_TODOS_EVENT, type PetHotkeyDetail } from './usePetHotkeys';
+import type { PetChatAttachment, PetChatReply } from './petChatModel';
 import { usePetChatEntry, type PetChatEngine } from './usePetChatEntry';
 
 /** 菜单动作分发注入回调（宿主已有动作入口复用；缺省静默） */
@@ -132,6 +131,12 @@ export type PetEventHandlers = {
   handlePetInteractSpeech: (text: string) => void;
   /** 右键菜单动作分发（weather/balance/todos 派发类型化事件；sleep/home/manage 调注入回调） */
   handleMenuAction: (action: string, petId: string) => void;
+  /** 执行一轮对话并返回本轮结果（对外 API 取回复正文；气泡/动作/念出与对话窗同链路） */
+  executeChatTurn: (
+    text: string,
+    petId: string,
+    attachment?: PetChatAttachment,
+  ) => Promise<PetChatReply>;
 };
 
 /** 对话发送事件契约（菜单模型集中定义，此处透传既有导入方） */
@@ -222,7 +227,7 @@ export const usePetEventHandlers = ({
   menuHooksRef.current = menuActionHooks;
 
   /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播 + 念出） */
-  const { handleChatTurn } = usePetChatEntry({
+  const { handleChatTurn, executeTurn } = usePetChatEntry({
     animation,
     settingsRef: settings.settingsRef,
     chat,
@@ -667,5 +672,6 @@ export const usePetEventHandlers = ({
     handleTurnFailed,
     handlePetInteractSpeech,
     handleMenuAction,
+    executeChatTurn: executeTurn,
   };
 };

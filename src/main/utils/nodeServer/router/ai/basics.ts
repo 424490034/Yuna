@@ -66,6 +66,10 @@ import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
 import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
 import PetApiStateRpcFunc from '../../server/ai/petDesktop/petApiStateRpc';
+import PetApiSayRpcFunc from '../../server/ai/petDesktop/petApiSayRpc';
+import PetApiChatRpcFunc, {
+  handleChatMemory as PetApiChatMemoryFunc,
+} from '../../server/ai/petDesktop/petApiChatRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
@@ -153,6 +157,12 @@ export default {
   [NodeIPCServerUrl.PetTodos]: PetTodosRpcFunc,
   // info 桌宠对外 API 状态长轮询（POST；叶子化状态 + since 计数器）
   [NodeIPCServerUrl.PetApiState]: PetApiStateRpcFunc,
+  // info 桌宠对外 API 说话通道（whisper / broadcast / bubble-clear）
+  [NodeIPCServerUrl.PetApiSay]: PetApiSayRpcFunc,
+  // info 桌宠对外 API 对话通道（send / read / delete / clear）
+  [NodeIPCServerUrl.PetApiChat]: PetApiChatRpcFunc,
+  // info 桌宠对外 API 记忆残留（residual / residual-clear）
+  [NodeIPCServerUrl.PetApiChatMemory]: PetApiChatMemoryFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

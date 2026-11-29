@@ -219,64 +219,79 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
     ],
   );
 
-  /** 一轮对话框次：发送 → 回复进气泡 → 动作点播（忙态轻提示，其余失败给错误气泡） */
+  /** 执行一轮：发送 → 回复进气泡 → 动作点播 → 念出（返回本轮结果，供调用方取正文） */
+  const executeTurn = useCallback(
+    async (
+      text: string,
+      targetPetId: string = petId,
+      attachment?: PetChatAttachment,
+    ): Promise<PetChatReply> => {
+      /** 归一化正文 */
+      const content = text.trim();
+      if (!content) {
+        return { ok: false, text: '', error: 'busy-or-empty' };
+      }
+      /** 本轮回复（宿主按实例分派优先，其次单实例注入，最后当前实例顶层内核 / 其余实例执行链） */
+      let reply: PetChatReply;
+      if (attachment) {
+        reply = chat?.sendTurn
+          ? await chat.sendTurn(content, targetPetId, attachment)
+          : chat
+            ? await chat.send(content, attachment)
+            : targetPetId === petId
+              ? await activeChat.send(content, attachment)
+              : await runInnerTurn(content, targetPetId, attachment);
+      } else {
+        reply = chat?.sendTurn
+          ? await chat.sendTurn(content, targetPetId)
+          : chat
+            ? await chat.send(content)
+            : targetPetId === petId
+              ? await activeChat.send(content)
+              : await runInnerTurn(content, targetPetId);
+      }
+      if (!reply.ok) {
+        // info 忙态不渲染成错误气泡：上一句仍在执行，轻微提示即可
+        if (reply.error === 'busy-or-empty') {
+          animation.showMessage(PET_CHAT_BUSY_HINT);
+          return reply;
+        }
+        animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
+        return reply;
+      }
+      /** 气泡文案（配表情包时带图名） */
+      const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
+      if (bubbleText.trim()) {
+        animation.showMessage(bubbleText);
+      }
+      // info 动作联动：回复解析出的动作与 anim 同链路当场表演
+      if (reply.action) {
+        animation.playSpecial(reply.action);
+      }
+      // info 对话回复念出（门禁与音量由宿主注入的 announce 判定）
+      if (reply.text.trim()) {
+        onSpeak?.(reply.text);
+      }
+      return reply;
+    },
+    [animation, chat, petId, activeChat, runInnerTurn, onSpeak],
+  );
+
+  /** 一轮对话框次：执行一轮并按成功/失败派发收尾事件（对话窗刷新列表与忙态） */
   const handleChatTurn = useCallback(
     async (
       text: string,
       targetPetId: string = petId,
       attachment?: PetChatAttachment,
     ): Promise<void> => {
-      /** 归一化正文 */
-      const content = text.trim();
-      if (!content) {
-        return;
-      }
       /** 本轮结果标记（收尾事件负载；未执行到派发时按失败） */
       let ok = false;
       let error: string | undefined;
       try {
-        /** 本轮回复（宿主按实例分派优先，其次单实例注入，最后当前实例顶层内核 / 其余实例执行链） */
-        let reply: PetChatReply;
-        if (attachment) {
-          reply = chat?.sendTurn
-            ? await chat.sendTurn(content, targetPetId, attachment)
-            : chat
-              ? await chat.send(content, attachment)
-              : targetPetId === petId
-                ? await activeChat.send(content, attachment)
-                : await runInnerTurn(content, targetPetId, attachment);
-        } else {
-          reply = chat?.sendTurn
-            ? await chat.sendTurn(content, targetPetId)
-            : chat
-              ? await chat.send(content)
-              : targetPetId === petId
-                ? await activeChat.send(content)
-                : await runInnerTurn(content, targetPetId);
-        }
-        if (!reply.ok) {
+        const reply = await executeTurn(text, targetPetId, attachment);
+        ok = reply.ok;
+        if (!reply.ok && reply.error !== 'busy-or-empty') {
           error = reply.error;
-          // info 忙态不渲染成错误气泡：上一句仍在执行，轻微提示即可
-          if (reply.error === 'busy-or-empty') {
-            animation.showMessage(PET_CHAT_BUSY_HINT);
-            return;
-          }
-          animation.showMessage(`对话出错了…${reply.error ? `\n${reply.error}` : ''}`);
-          return;
-        }
-        ok = true;
-        /** 气泡文案（配表情包时带图名） */
-        const bubbleText = reply.image ? `${reply.text}\n（配图：${reply.image}）` : reply.text;
-        if (bubbleText.trim()) {
-          animation.showMessage(bubbleText);
-        }
-        // info 动作联动：回复解析出的动作与 anim 同链路当场表演
-        if (reply.action) {
-          animation.playSpecial(reply.action);
-        }
-        // info 对话回复念出（门禁与音量由宿主注入的 announce 判定）
-        if (reply.text.trim()) {
-          onSpeak?.(reply.text);
         }
       } catch (err) {
         error = err instanceof Error ? err.message : String(err);
@@ -289,8 +304,8 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
         );
       }
     },
-    [animation, chat, petId, activeChat, runInnerTurn, onSpeak],
+    [executeTurn, petId],
   );
 
-  return { handleChatTurn };
+  return { handleChatTurn, executeTurn };
 };
