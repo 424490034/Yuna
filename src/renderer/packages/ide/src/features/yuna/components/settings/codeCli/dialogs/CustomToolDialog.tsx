@@ -4,7 +4,7 @@ import type { FormInstance } from 'antd';
 import { Button, Form, Input } from 'antd';
 import { useI18n } from '../../../../i18n';
 import type { CustomToolDefinition } from '../../../../../../../../../../shared/types/binary';
-import { ThemeModal } from './configEdit.styles';
+import { SettingsOverlayModal } from '../../SettingsOverlayShells';
 
 // info 自定义工具对话框 props
 interface CustomToolDialogProps {
@@ -41,25 +41,23 @@ export function CustomToolDialog({
   const { t } = useI18n();
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
       title={title}
-      onCancel={onCancel}
+      onClose={onCancel}
+      width={520}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="cancel" onClick={onCancel} disabled={busy}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button
-          key="submit"
-          type="primary"
-          loading={busy}
-          onClick={() => form.submit()}
-        >
-          {submitText}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button onClick={onCancel} disabled={busy}>
+            {t('settings.codeCli.panel.cancelText')}
+          </Button>
+          <Button type="primary" loading={busy} onClick={() => form.submit()}>
+            {submitText}
+          </Button>
+        </div>
+      }
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
@@ -87,6 +85,6 @@ export function CustomToolDialog({
           <Input placeholder={t('settings.codeCli.dialog.customTool.versionPlaceholder')} />
         </Form.Item>
       </Form>
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

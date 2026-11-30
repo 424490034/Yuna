@@ -10,6 +10,7 @@
 import { interpolatePromptVars, resolvePromptText } from '../prompts/builtinPromptCatalog';
 // info 任务类型透传（投递载荷与渲染卡片元数据共用同一枚举）
 import type { IdeAsyncJobType } from './asyncJobManagerCore';
+import { truncateAsyncResult } from './async-job-delivery';
 
 /** 后台任务结果投递消息的种类标识 */
 export const ASYNC_RESULT_KIND = 'async-result';
@@ -33,6 +34,8 @@ export interface AsyncResultEntry {
   startTime: number;
   /** 结果正文（完成=输出、失败=错误文本） */
   result: string;
+  /** 完整原文 artifact 指针（缺省时从正文中的 local:// 指针提取） */
+  artifactUrl?: string;
   /** 派发该任务的对话轮模型 id（投递轮透传，防回落默认模型） */
   modelId?: string;
   /**
@@ -155,7 +158,7 @@ export function buildAsyncResultBatchMessage(
     : formatSingleNotice(entries[0]);
   const result = multiple
     ? buildMultiSections(entries)
-    : entries[0].result;
+    : truncateAsyncResult(entries[0].result, entries[0].artifactUrl).text;
   const modelId = entries.find((entry) => entry.modelId)?.modelId;
   return {
     kind: ASYNC_RESULT_KIND,
@@ -172,11 +175,11 @@ export function buildAsyncResultBatchMessage(
   };
 }
 
-/** 多条批次正文拼装（任务分段 + 各自结果） */
+/** 多条批次正文拼装（任务分段 + 各自结果；逐条按内联上限裁剪） */
 function buildMultiSections(entries: AsyncResultEntry[]): string {
   const sections = entries.map((entry) => {
     const title = `── Job ${entry.jobId}${entry.label ? ` (${entry.label})` : ''} ──`;
-    return `${title}\n${entry.result}`;
+    return `${title}\n${truncateAsyncResult(entry.result, entry.artifactUrl).text}`;
   });
   return sections.join('\n\n');
 }

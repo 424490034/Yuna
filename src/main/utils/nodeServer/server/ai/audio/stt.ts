@@ -4,6 +4,7 @@ import {
   transcribeVoiceFile,
   type VoiceFileTranscriptionResult,
 } from '../../../../aiRuntime/ide/voice/voiceFileTranscription';
+import type { VoiceAudioUsage } from '../../../../aiRuntime/ide/voice/xaiVoiceUsage';
 
 /** 转写请求 */
 export type AIAudioSTTRequest = {
@@ -17,6 +18,8 @@ export type AIAudioSTTResponse = {
   text: string;
   /** 实际使用的识别引擎（前端可忽略） */
   engine?: 'local' | 'cloud';
+  /** 云端用量（xAI 返回计费秒数） */
+  usage?: VoiceAudioUsage;
 };
 
 type AIAudioSTTProps = LogicFuncProps<AIAudioSTTResponse, AIAudioSTTRequest>;
@@ -39,5 +42,6 @@ export default async function stt(
   return {
     text: result.text,
     engine: result.engine,
+    ...(result.usage ? { usage: result.usage } : {}),
   };
 }

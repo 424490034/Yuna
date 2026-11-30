@@ -85,6 +85,12 @@ function normalizeOutputLimits(value: unknown): EvalOutputLimits {
       defaults.maxObjectKeys,
       EVAL_OUTPUT_LIMIT_BOUNDS.maxObjectKeys,
     ),
+    maxViews: readClampedInt(source.maxViews, defaults.maxViews, EVAL_OUTPUT_LIMIT_BOUNDS.maxViews),
+    maxViewBytes: readClampedInt(
+      source.maxViewBytes,
+      defaults.maxViewBytes,
+      EVAL_OUTPUT_LIMIT_BOUNDS.maxViewBytes,
+    ),
   };
 }
 

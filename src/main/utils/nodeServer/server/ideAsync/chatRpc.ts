@@ -329,8 +329,8 @@ import { setHistoryRecordProvider } from '../../../aiRuntime/ide/chat/ideHistory
 import { stripReasoningIntegrityFromPayloadJson } from '../../../aiRuntime/ide/chat/structuredAssistantCore';
 // info 轮次思考落库提取：从结构化载荷 reasoning 还原本轮思考纯文本
 import { extractTurnThinking } from '../../../aiRuntime/ide/chat/thinkingPersistCore';
-// info agent:// 写投递信号seam（IRC 总线 + 发送提供方）。
-import { setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
+// info agent:// 写投递信号seam（IRC 总线 + 发送提供方 + 跨实例提供方）。
+import { setCrossInstanceProvider, setIrcSendProvider } from '../../../aiRuntime/ide/chat/ideAgentUrlCore';
 // info memory:// 多后端寻址装配。
 import { setMemoryUrlProvider, setMemorySessionRegistry } from '../../../aiRuntime/ide/chat/ideMemoryUrlCore';
 import { setSchemeHostMemoryBackendReader } from '../../../aiRuntime/ide/chat/ideUrlPromptDocs';
@@ -344,12 +344,29 @@ import { runStalledWaiterGuard } from '../../../aiRuntime/ide/irc/stalledWaiters
 import { IrcBridgeCore } from '../../../aiRuntime/ide/irc/ircBridgeCore';
 import { resolveIrcBroadcastGate } from '../../../aiRuntime/ide/irc/ircBroadcastGuardCore';
 // info 跨实例 mesh 宿主（按设置与项目目录接入；失败保持单实例总线）
-import { ensureAgentMeshWired } from '../../../aiRuntime/ide/irc/meshHost';
+import {
+  ensureAgentMeshWired,
+  getAgentMeshPeer,
+  getAgentMeshPid,
+  listAgentMeshPeers,
+  readAgentMeshPeerOutput,
+} from '../../../aiRuntime/ide/irc/meshHost';
+// info 跨实例任务消息开关与实例视图
+import {
+  isTaskCrossInstanceEnabled,
+  toCrossInstancePeerView,
+} from '../../../aiRuntime/ide/irc/crossInstanceCore';
 import { AgentRegistryCore } from '../../../aiRuntime/ide/registry/agentRegistryCore';
 // info 补丁应用结果的对话脚注策略（成功不写脚注，仅失败汇总）
 import { resolveApplyFootnotes } from './agentApplyFootnoteCore';
 // info 进程级暂停门动作（pause / resume / pauseStatus；独立模块承载，避免膨胀本文件）
 import { handlePauseRpcAction } from './chatPauseRpc';
+import {
+  countLiveSteered,
+  readRpcAsyncSettlement,
+  resolveAbortToolDisposition,
+  resolveRewindMode,
+} from './rpcProtocolCompatCore';
 // info 记忆抽取结算决策（failed 不推进基线，下轮重抽）
 import { shouldAdvanceMemoryExtractionBaseline } from '../../../aiRuntime/ide/chat/memoryExtractionCore';
 // info 会话 JSONL 存储迁移（首次启动把既有快照消息线性补链回填为磁盘 JSONL）
@@ -375,6 +392,8 @@ import {
 } from '../../../aiRuntime/ide/session/sessionStoreCore';
 // info 会话文件删除后失效 entries 缓存，防删除后旧条目复活
 import { invalidateSessionEntriesCache } from '../../../aiRuntime/ide/session/sessionJsonlCore';
+// info fork 新会话语义：按分支锚点复制为独立会话，写失败回退且不破坏来源会话
+import { createForkSession, planForkSession } from '../../../aiRuntime/ide/session/forkSessionCore';
 // info 历史消息游标分页（文件流式分页 + 非法游标显式报错）
 import {
   decodeSessionMessageCursor,
@@ -418,6 +437,7 @@ import {
   readTaskStepProgress,
   TASK_STEPS_PROGRESS_TYPE,
   TASK_STEPS_PROGRESS_VERSION,
+  type MessageEntry,
   type ModelMentionEntry,
   type SessionEntry,
 } from '../../../aiRuntime/ide/session/sessionEntriesCore';
@@ -437,6 +457,16 @@ import {
   deriveTranscriptView,
   mergeHydratedThreadMessages,
 } from '../../../aiRuntime/ide/session/sessionContextCore';
+// info provider 内容拒绝落盘：真实拒绝写会话 custom 条目，普通失败不写
+import { appendProviderRefusalMark } from '../../../aiRuntime/ide/session/providerRefusalHost';
+// info 拒绝分类：成功流中以 stopType/stopReason 判定真实内容拒绝
+import { classifyProviderFailure } from '../../../aiRuntime/ide/session/providerRefusalCore';
+// info 任务状态迁移合帧：500ms 窗口内同窗口只推一次 jobs_changed
+import { JobChangeCoalescer } from '../../../aiRuntime/ide/chat/jobChangeCoalescerCore';
+// info 空停结构化日志：携带线程/请求/模型/阶段耗时
+import { formatEmptyStopLog } from '../../../aiRuntime/ide/chat/lapsCore';
+// info 长任务回退原因：agent-loop 触发，统一 model_change fallback 字段
+import { buildModelFallbackCause } from '../../../aiRuntime/ide/chat/runtimeFailureCore';
 // info 压缩落盘核心（镜像原文 → 解析首个保留 entry → 追加压缩标记，两条压缩路径共用）
 import {
   persistCompactionEntryCore,
@@ -708,6 +738,8 @@ import {
 import {
   closeSubAgentTask,
   generateBranchSummaryText,
+  generateIdeSideContextDigest,
+  generateIdeSideSummaryText,
   generateIdeThreadTitle,
   getSubAgentTaskStatus,
   hasRunningIdeTurn,
@@ -801,6 +833,13 @@ import {
   takeQueued,
   type IdeChatQueueItem,
 } from '../../../aiRuntime/ide/chat/ideChatQueue';
+
+// info 队列排空看门狗与在飞重试状态：提前声明，避免启动调度在声明前触发导致 TDZ
+const QUEUE_DRAIN_WATCHDOG_MS = 2000;
+let queueDrainWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+const queueInflightRetriesByThread = new Map<string, number>();
+const QUEUE_INFLIGHT_RETRY_MAX = 40;
+const QUEUE_INFLIGHT_RETRY_MS = 250;
 
 /** 从 unified diff 文本解析目标相对路径（+++ b/<path> 行；/dev/null 返回 null） */
 function extractDiffRelPath(chunk: string): string | null {
@@ -903,6 +942,14 @@ interface IdeChatThread {
   workspaceRoot?: string | null;
   /** 线程来源表面（edgeBrowser=Edge 独立浏览器窗口会话；窗口关闭后仍按该来源分流动作） */
   originKind?: 'edgeBrowser';
+  /** fork 来源会话 id（父指针；普通会话缺省） */
+  parentSessionId?: string;
+  /** 侧边对话父主会话线程 id（侧边对话线程专用；普通会话缺省，且带此字段的线程不进入主会话列表） */
+  parentThreadId?: string;
+  /** fork 分支锚点 entry id（来源会话中保留的最后一条 entry） */
+  forkedFromEntryId?: string;
+  /** fork 时间（毫秒；普通会话缺省） */
+  forkedAt?: number;
 }
 
 /** 消息记录（形状与渲染层 ChatMessage 契约一致；parts 承载图片/文件引用元数据，blocks 承载落库引用块） */
@@ -2585,7 +2632,8 @@ async function restoreThreadLeaf(threadId: string, leafEntryId: string): Promise
 }
 
 /**
- * 从指定消息分叉为新会话：复制该消息（含）之前的可见消息，沿用同一会话存储格式。
+ * 从指定消息分叉为新会话：新会话 id 不复用来源会话，保留 root → 锚点 entry 链
+ * （父指针与锚点原样保留），并在 header/线程记录来源元数据；写失败回退且不破坏来源会话。
  *
  * @param threadId 源线程 id
  * @param targetMessageId 分叉点消息 entry id
@@ -2612,30 +2660,61 @@ async function forkThreadFromMessage(
     workspaceKey: ctx.meta.workspaceKey,
     threadId,
   });
-  const entries = await readSessionEntries(file);
-  const view = deriveCurrentView(entries);
-  const index = view.messages.findIndex((message) => message.id === targetMessageId);
-  if (index < 0) {
-    return { ok: false, error: 'message-not-found' };
+  // info 先把快照中尚未落盘的消息补齐到来源会话（只追加不截断），保证锚点可在 entry 链中定位
+  try {
+    await syncSnapshotToJsonl({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      messages: (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[],
+    });
+  } catch (error) {
+    aiLogger.warn(
+      `[ide-chat] fork 前来源会话同步失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
-  const copied = view.messages.slice(0, index + 1) as unknown as IdeChatMessage[];
-  const now = Date.now();
-  const newId = `thread-${now}-${randomUUID().slice(0, 6)}`;
+  const entries = await readSessionEntries(file);
+  const planResult = planForkSession({
+    source: { threadId, workspaceKey: ctx.meta.workspaceKey, title: source.title },
+    entries,
+    targetEntryId: targetMessageId,
+    mintSessionId: () => `thread-${Date.now()}-${randomUUID().slice(0, 6)}`,
+    now: () => Date.now(),
+  });
+  if (!planResult.ok) {
+    return { ok: false, error: planResult.error };
+  }
+  const plan = planResult.plan;
+  const newFile = sessionFilePath({
+    root: ctx.root,
+    workspaceKey: ctx.meta.workspaceKey,
+    threadId: plan.sessionId,
+  });
+  // info 写失败由核心清理半成品并返回明确错误；此处尚未改动快照，来源会话保持不变
+  const written = await createForkSession({ filePath: newFile, plan });
+  if (!written.ok) {
+    return { ok: false, error: written.error };
+  }
+  const view = deriveCurrentView(plan.entries);
+  const copied = view.messages as unknown as IdeChatMessage[];
   const newThread: IdeChatThread = {
-    id: newId,
-    title: source.title,
-    createdAt: now,
-    updatedAt: now,
+    id: plan.sessionId,
+    title: plan.title,
+    createdAt: plan.createdAt,
+    updatedAt: plan.createdAt,
     previewCount: copied.length,
     hasUserMessages: copied.some((message) => message.role === 'user'),
     workspaceRoot: source.workspaceRoot,
     ...(source.originKind ? { originKind: source.originKind } : {}),
+    parentSessionId: threadId,
+    forkedFromEntryId: plan.anchorEntryId,
+    forkedAt: plan.origin.forkedAt,
   };
   snapshot.threads.unshift(newThread);
-  snapshot.messages[newId] = copied;
-  // info 写入快照即触发统一 JSONL 镜像（沿用既有会话存储格式，幂等追加）
+  snapshot.messages[plan.sessionId] = copied;
+  // info 登记快照即触发统一 JSONL 镜像；新会话 entry 已落盘，镜像按 id 去重为幂等空操作
   writeSnapshot(snapshot);
-  return { ok: true, id: newId, title: newThread.title };
+  return { ok: true, id: plan.sessionId, title: newThread.title };
 }
 
 /**
@@ -3166,7 +3245,18 @@ function ensureIrcWired(): void {
       resolveIrcBroadcastGate(senderId, (agentId) => AgentRegistryCore.global().get(agentId)),
     broadcastTargets: (senderId) => AgentRegistryCore.global().listVisibleTo(senderId).map((ref) => ref.id),
   });
-  // info 跨实例 mesh：显式开启 irc.mesh 时接入统一守护进程 room（缺省不改变单实例行为）
+  // info 跨实例任务消息：accessor 读实时 mesh 名单；关闭时 handler 回退本实例解析
+  setCrossInstanceProvider({
+    isEnabled: () => isTaskCrossInstanceEnabled(readIdeSettingsRootSnapshot()),
+    localPid: () => getAgentMeshPid(),
+    listPeers: () => listAgentMeshPeers().map((peer) => toCrossInstancePeerView(peer)),
+    getPeer: (pid) => {
+      const peer = getAgentMeshPeer(pid);
+      return peer ? toCrossInstancePeerView(peer) : undefined;
+    },
+    readPeerOutput: (pid, agentId) => readAgentMeshPeerOutput(pid, agentId),
+  });
+  // info 跨实例 mesh：task.crossInstance 缺省开启时接入统一守护进程 room（失败回退单实例总线）
   ensureAgentMeshWired({
     projectDir: readIdeWorkspaceRoot(),
     settings: readIdeSettingsRootSnapshot(),
@@ -5337,6 +5427,94 @@ function persistAsyncNotifyConsumedMessage(
   });
 }
 
+/**
+ * provider 内容拒绝落盘：仅在分类为真实拒绝时写会话 custom 条目。
+ * @param input 线程、模型身份与停止/错误上下文
+ */
+function persistProviderRefusalIfNeeded(input: {
+  threadId: string;
+  message?: string;
+  provider?: string;
+  model?: string;
+  stopType?: string;
+  stopReason?: string;
+}): void {
+  const refusal = classifyProviderFailure({
+    ...(input.message ? { message: input.message } : {}),
+    ...(input.stopType ? { stopType: input.stopType } : {}),
+    ...(input.stopReason ? { stopReason: input.stopReason } : {}),
+  });
+  if (!refusal.isRefusal) {
+    return;
+  }
+  const ctx = sessionStoreContext(input.threadId);
+  if (!ctx) {
+    return;
+  }
+  void appendProviderRefusalMark({
+    root: ctx.root,
+    meta: ctx.meta,
+    threadId: input.threadId,
+    provider: input.provider ?? '',
+    model: input.model ?? '',
+    ...(input.stopType ? { stopType: input.stopType } : {}),
+    ...(input.stopReason ? { stopReason: input.stopReason } : {}),
+    ...(input.message ? { message: input.message } : {}),
+  }).catch((err: unknown) => {
+    aiLogger.warn(
+      `[ide-chat] provider 拒绝落盘失败: thread=${input.threadId} err=${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+}
+
+/** 模型回退落盘输入 */
+interface ModelFallbackLogInput {
+  /** 离开的模型 */
+  from: string;
+  /** 切换到的模型 */
+  to: string;
+  /** 触发原因 */
+  trigger: string;
+  /** 失败原因 */
+  reason?: string;
+  /** 请求标识 */
+  requestId?: string;
+}
+
+/**
+ * 模型回退写会话 custom 条目：重启后仍可读出 from/trigger/reason。
+ * @param threadId 线程 id
+ * @param input 回退上下文
+ */
+function persistModelFallbackEntry(
+  threadId: string,
+  input: ModelFallbackLogInput,
+): void {
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return;
+  }
+  void enqueueJsonlWrite(threadId, () =>
+    appendCustomEntry({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      data: {
+        type: 'model_change',
+        version: 1,
+        from: input.from,
+        to: input.to,
+        fallback: {
+          from: input.from,
+          trigger: input.trigger,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+      },
+    }),
+  );
+}
+
 /** 外部宿主合并后台结果时落库可见卡片（写历史 + 推事件，不开新轮） */
 export function persistDeferredAsyncResultAside(
   threadId: string,
@@ -5433,6 +5611,24 @@ async function recoverInterruptedAsyncJobs(): Promise<void> {
   }
 }
 
+/** 后台任务状态迁移合帧器（按窗口 500ms 合并，落帧推 jobs_changed） */
+const asyncJobsChangeCoalescer = new JobChangeCoalescer({
+  schedule: (run, delayMs) => {
+    const timer = setTimeout(run, delayMs);
+    (timer as { unref?: () => void }).unref?.();
+    return { clear: () => clearTimeout(timer) };
+  },
+  flush: (winId, threadId) => {
+    pushIdeChatEvent(winId, {
+      type: 'async_job_update',
+      threadId,
+      kind: 'jobs_changed',
+    });
+  },
+});
+// info 进程退出前清理未落帧定时器，避免残留窗口句柄
+app.once('before-quit', () => asyncJobsChangeCoalescer.dispose());
+
 // info 后台任务接线装配（模块加载即生效）：线程运行态查询 + 派发出口 + 结算事件
 initIdeAsyncJobs({
   isThreadRunning: (threadId) => isIdeChatRunning(threadId),
@@ -5457,16 +5653,27 @@ initIdeAsyncJobs({
     deliver: (id, now) => asyncJobJournal.markDelivered(id, now),
   },
   onJobSettled: (info) => {
+    // info 结算状态宽容归一：未知状态按失败处理，cancelled 保持独立（非错误取消）
+    const status = readRpcAsyncSettlement(info) ?? 'failed';
     pushIdeChatEvent(readThreadWin(info.threadId), {
       type: 'async_job_update',
       threadId: info.threadId,
       kind: 'job_settled',
       jobId: info.jobId,
-      status: info.status,
+      status,
       label: info.label,
     });
     // info 任务结算后尝试出队：延迟一拍让结果投递先进后续轮队列（后续轮须先于用户队列派发）
     scheduleQueueDrain(info.threadId);
+  },
+  onJobsChanged: (changes) => {
+    // info 仅状态迁移触发；同一窗口内多次迁移由合帧器合并为一次 jobs_changed
+    for (const change of changes) {
+      const winId = readThreadWin(change.threadId);
+      if (winId) {
+        asyncJobsChangeCoalescer.push(winId, change.threadId);
+      }
+    }
   },
 });
 // info 启动恢复：中断回执走同一投递通道（线程存在时最终以系统事件消息送达）
@@ -5653,11 +5860,14 @@ function describePersistentDrainBlocker(threadId: string): string | null {
 /** 推送线程队列全量快照事件（入队 / 出队 / 失败变更后） */
 function pushQueueUpdate(yunaWinId: string, threadId: string): void {
   const snapshot = readSnapshot();
+  const queue = snapshot.pendingQueues[threadId] ?? [];
   pushIdeChatEvent(yunaWinId, {
     type: 'queue_update',
     threadId,
-    queue: snapshot.pendingQueues[threadId] ?? [],
+    queue,
     paused: snapshot.pausedQueueThreads?.[threadId] === true,
+    // info 窄化写入：队首已被 agent 消费的条数（渲染层据此禁用撤回）
+    liveSteered: countLiveSteered(queue),
   });
 }
 
@@ -5700,10 +5910,8 @@ function scheduleBootQueueDrain(): void {
 }
 
 /** 出队兜底看门狗周期（毫秒） */
-const QUEUE_DRAIN_WATCHDOG_MS = 2000;
 
 /** 出队兜底看门狗定时器（仅在存在待发队列时运行，队列清空即停表） */
-let queueDrainWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 
 /** 停止出队兜底看门狗（无待发队列时调用，避免长期空转） */
 function stopQueueDrainWatchdog(): void {
@@ -5737,10 +5945,7 @@ function ensureQueueDrainWatchdog(): void {
 }
 
 /** 队首派发遭遇 chat-in-flight 的线程级重试计数 */
-const queueInflightRetriesByThread = new Map<string, number>();
 /** chat-in-flight 延迟重试上限与间隔（有限次后交兜底看门狗继续） */
-const QUEUE_INFLIGHT_RETRY_MAX = 40;
-const QUEUE_INFLIGHT_RETRY_MS = 250;
 
 /** 安排一次 chat-in-flight 后的延迟重试：队首保持 queued，不丢项 */
 function scheduleQueueDrainAfterInflight(threadId: string): void {
@@ -6503,6 +6708,18 @@ async function scheduleGenericContinuationTurn(
       toModelId: longTaskDecision.modelId,
       attempt: progressState.attemptedModelIds.length,
       reason: longTaskDecision.reason,
+      // info 长任务切换属于 agent 循环主动停轮，不是请求失败
+      fallback: buildModelFallbackCause({
+        from: currentModelId || '<default>',
+        trigger: 'agent-loop',
+        reason: longTaskDecision.reason,
+      }),
+    });
+    persistModelFallbackEntry(threadId, {
+      from: currentModelId || '<default>',
+      to: longTaskDecision.modelId,
+      trigger: 'agent-loop',
+      reason: longTaskDecision.reason,
     });
     pendingContinuationByThread.set(threadId, {
       reason,
@@ -6927,6 +7144,8 @@ function dispatchTurn(
     ...(threadRecord?.planPreviousModelId
       ? { planPreviousModelId: threadRecord.planPreviousModelId }
       : {}),
+    // info 模型回退落盘：写入会话 custom 条目，重启后仍可读出 trigger/reason
+    onModelFallback: (info) => persistModelFallbackEntry(threadId, info),
     // info 计划模型迁移结果回写线程模型状态（进入记录回退目标，退出恢复后清空）
     onPlanModelChange: (info) => {
       const snapshotForModel = readSnapshot();
@@ -7174,11 +7393,45 @@ function dispatchTurn(
       // info 缺省不预设 flush：仅用户显式中止才回填，普通失败保留队列
       const abortPolicy = queueAbortPolicyByThread.get(threadId);
       queueAbortPolicyByThread.delete(threadId);
+      // info 失败轮内容拒绝同样落盘：避免只有成功流才留下拒绝标记
+      if (outcome === 'failed') {
+        const failedModelId =
+          signal?.modelId ??
+          readSnapshot().threads.find((t) => t.id === threadId)?.modelId;
+        persistProviderRefusalIfNeeded({
+          threadId,
+          ...(flattenedText ? { message: flattenedText } : {}),
+          ...(signal?.provider ? { provider: signal.provider } : {}),
+          ...(failedModelId ? { model: failedModelId } : {}),
+        });
+      }
       // info goal 续跑调度（PAR-52）：completed 终态 + 守卫链通过 → 800ms 后派发 continuation 轮
       if (outcome === 'completed') {
         // info 空停轮不落库：末尾空 assistant 轮（无工具且无正文）先丢弃，避免污染历史与计量
         if (signal && isEmptyStopTurn(signal)) {
+          aiLogger.info(
+            formatEmptyStopLog({
+              threadId,
+              requestId: signal.requestId ?? threadId,
+              ...(signal.modelId ? { modelId: signal.modelId } : {}),
+              ...(signal.provider ? { provider: signal.provider } : {}),
+              ...(signal.finishReason ? { stopReason: signal.finishReason } : {}),
+              ...(signal.rawFinishReason ? { stopType: signal.rawFinishReason } : {}),
+              ...(signal.laps ? { deliveryLaps: signal.laps } : {}),
+            }),
+          );
           dropTrailingEmptyAssistantTurn(threadId);
+        }
+        // info provider 内容拒绝落盘：仅真实拒绝写 custom 条目，限流/鉴权/余额/未知不写
+        if (signal) {
+          persistProviderRefusalIfNeeded({
+            threadId,
+            // info 成功流按显式 stop 类型判定，不扫描正文，避免正常内容被误标拒绝
+            ...(signal.provider ? { provider: signal.provider } : {}),
+            ...(signal.modelId ? { model: signal.modelId } : {}),
+            ...(signal.rawFinishReason ? { stopType: signal.rawFinishReason } : {}),
+            ...(signal.finishReason ? { stopReason: signal.finishReason } : {}),
+          });
         }
         // info 无头轮次显式抑制 goal / 通用自动续跑（渠道轮次由调用方自行推进）
         if (headlessPolicy?.suppressAutoContinuation !== true) {
@@ -9629,9 +9882,65 @@ function threadsForWorkspaceRoot(
   root: string | null
 ): IdeChatThread[] {
   if (!root) {
-    return snapshot.threads.filter((t) => !t.workspaceRoot);
+    // info 侧边对话线程带 parentThreadId，不属于任何主会话列表归属
+    return snapshot.threads.filter((t) => !t.workspaceRoot && !t.parentThreadId);
   }
-  return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root));
+  return snapshot.threads.filter((t) => workspaceRootsEqual(t.workspaceRoot, root) && !t.parentThreadId);
+}
+
+/** assistant 结构化 payload 拍平为展示文本（非结构化内容原样返回） */
+function flattenAssistantEntryText(raw: string): string {
+  return flattenStructuredAssistantText(raw) || raw;
+}
+
+/** 采集父线程最近 N 轮（默认 6 轮）用户/助手消息文本，作为侧边对话起始上下文摘要 */
+async function collectRecentTurnsDigest(threadId: string, maxTurns = 6): Promise<string> {
+  // info 先同步快照中未落盘消息，再从会话文件读历史（与 fork 同款通路）
+  const ctx = sessionStoreContext(threadId);
+  if (!ctx) {
+    return '';
+  }
+  const file = sessionFilePath({ root: ctx.root, workspaceKey: ctx.meta.workspaceKey, threadId });
+  const snapshot = readSnapshot();
+  try {
+    await syncSnapshotToJsonl({
+      root: ctx.root,
+      meta: ctx.meta,
+      threadId,
+      messages: (snapshot.messages[threadId] ?? []) as readonly SessionStoreMessage[],
+    });
+  } catch (error) {
+    aiLogger.warn(`[ide-chat] 侧边对话创建前父线程同步失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const entries = await readSessionEntries(file);
+  // info 取最近 2*maxTurns 条 user/assistant 文本（其余事件类型忽略；窄化到 MessageEntry 再取角色与正文）
+  const dialog = entries.filter(
+    (e): e is MessageEntry =>
+      e.kind === 'message' &&
+      (e.role === 'user' || e.role === 'assistant') &&
+      typeof e.content === 'string' &&
+      e.content.trim() !== '',
+  );
+  const recent = dialog.slice(-maxTurns * 2);
+  if (!recent.length) {
+    return '';
+  }
+  // info 摘要截断到 8k 字符量级，超长丢弃更早轮次
+  const MAX_CHARS = 8000;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const entry = recent[i];
+    // info assistant 结构化 payload 拍平为纯文本，避免摘要泄漏传输层 JSON
+    const entryText = entry.role === 'assistant' ? flattenAssistantEntryText(entry.content) : entry.content;
+    const line = `${entry.role === 'user' ? '用户' : '助手'}：${entryText}`;
+    if (used + line.length > MAX_CHARS) {
+      break;
+    }
+    lines.unshift(line);
+    used += line.length;
+  }
+  return lines.join('\n');
 }
 
 /** 计算线程删除后的焦点回退目标（同归属工作区首个其它线程；无可回退线程时为 null） */
@@ -10233,6 +10542,119 @@ async function dispatchChatRpcAction(
         sourceWinId: yunaWinId,
       });
       return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 新建侧边对话线程（强绑定主会话：parentThreadId + 创建时快照继承父线程最近 6 轮；不写窗口焦点、不广播侧栏）
+    case 'threads:createSide': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const parentThreadId = asString(payload.parentThreadId);
+      const title = asString(payload.title).trim();
+      const initialContext = payload.initialContext as
+        | { selectedText?: unknown; anchorMessageId?: unknown }
+        | undefined;
+      if (!parentThreadId) {
+        return { ok: false, error: 'invalid-side-payload' };
+      }
+      const snapshot = readSnapshot();
+      const parent = snapshot.threads.find((t) => t.id === parentThreadId);
+      if (!parent) {
+        return { ok: false, error: 'parent-thread-not-found' };
+      }
+      // info 快照继承：读父线程会话文件最近 6 轮（含未落盘消息同步），截断 8k 字符
+      const rawDigest = await collectRecentTurnsDigest(parentThreadId);
+      // info compact 压缩：最近进展先经 aux 模型压成精要（≤400 字）再带入，失败回退原文截断
+      let digest = rawDigest;
+      if (rawDigest.trim()) {
+        try {
+          digest = await generateIdeSideContextDigest({ digestText: rawDigest, threadId: parentThreadId });
+        } catch (error) {
+          aiLogger.warn(
+            `[ide-chat] 侧边对话上下文压缩失败（回退原文截断）: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      const now = Date.now();
+      const thread: IdeChatThread = {
+        id: `thread-${now}-${randomUUID().slice(0, 6)}`,
+        title: title.slice(0, 200) || DEFAULT_THREAD_TITLE,
+        createdAt: now,
+        updatedAt: now,
+        previewCount: 0,
+        hasUserMessages: false,
+        // info 侧边对话归属父线程工作区，列表出口统一按 parentThreadId 过滤
+        workspaceRoot: parent.workspaceRoot,
+        parentThreadId,
+      };
+      snapshot.threads.unshift(thread);
+      writeSnapshot(snapshot);
+      // info 起始上下文注入：最近进展摘要 + 选区引用块，作为子线程首条 user 消息（内存 + 会话文件）
+      const sections: string[] = [];
+      if (digest) {
+        sections.push(`以下是主对话最近进展，供参考：\n${digest}`);
+      }
+      if (typeof initialContext?.selectedText === 'string' && initialContext.selectedText.trim()) {
+        sections.push(`主对话选中内容：\n${initialContext.selectedText}`);
+      }
+      if (sections.length) {
+        const contextMessage: IdeChatMessage = {
+          id: createIdeChatMessageId('user'),
+          role: 'user',
+          content: sections.join('\n\n'),
+        };
+        const snapshotAfter = readSnapshot();
+        snapshotAfter.messages[thread.id] = [contextMessage];
+        writeSnapshot(snapshotAfter);
+        const ctx = sessionStoreContext(thread.id);
+        if (ctx) {
+          const contextMessages = snapshotAfter.messages[thread.id] ?? [];
+          // info 串行落库：创建方拿到返回前保证上下文已写入会话文件（冷恢复可读）
+          await enqueueJsonlWrite(thread.id, async () => {
+            await syncSnapshotToJsonl({
+              root: ctx.root,
+              meta: ctx.meta,
+              threadId: thread.id,
+              messages: contextMessages as readonly SessionStoreMessage[],
+            });
+          });
+        }
+      }
+      return { ok: true, id: thread.id, title: thread.title };
+    }
+    // info 按 parentThreadId 查询侧边对话线程（冷恢复用；updatedAt 降序）
+    case 'threads:listSide': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const parentThreadId = asString(payload.parentThreadId);
+      if (!parentThreadId) {
+        return { ok: false, error: 'invalid-side-payload' };
+      }
+      const snapshot = readSnapshot();
+      const threads = snapshot.threads
+        .filter((t) => t.parentThreadId === parentThreadId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((t) => ({ ...t }));
+      return { ok: true, threads };
+    }
+    // info 侧边对话摘要回传（用户手动触发；单次 aux 模型请求，摘要 ≤500 字）
+    case 'chat:sideSummary': {
+      const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
+      const threadId = asString(payload.threadId);
+      const snapshot = readSnapshot();
+      if (!threadId || !snapshot.threads.some((t) => t.id === threadId)) {
+        return { ok: false, error: 'thread-not-found' };
+      }
+      // info 转录取自子线程自身会话内容（复用最近轮次采集：最近 40 轮、8k 字符内）
+      const transcript = await collectRecentTurnsDigest(threadId, 40);
+      if (!transcript.trim()) {
+        return { ok: false, error: 'no-content' };
+      }
+      try {
+        const summary = await generateIdeSideSummaryText({ transcriptText: transcript, threadId });
+        return { ok: true, summary: summary.slice(0, 500) };
+      } catch (error) {
+        aiLogger.warn(
+          `[ide-chat] 侧边对话摘要生成失败: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return { ok: false, error: 'side-summary-failed' };
+      }
     }
     // info 重命名线程（手动命名锁定自动命名）
     case 'threads:rename': {
@@ -10894,10 +11316,12 @@ async function dispatchChatRpcAction(
         return { ok: false, error: 'invalid-thread-id' };
       }
       const snapshot = readSnapshot();
+      const queue = snapshot.pendingQueues[threadId] ?? [];
       return {
         ok: true,
-        queue: snapshot.pendingQueues[threadId] ?? [],
+        queue,
         paused: snapshot.pausedQueueThreads?.[threadId] === true,
+        liveSteered: countLiveSteered(queue),
       };
     }
     // info 队列拖拽重排：同集合校验 + dispatching 在场整体拒绝（防移动在飞队首）
@@ -11208,12 +11632,22 @@ async function dispatchChatRpcAction(
       );
       return { ok: true, resumed: false };
     }
-    // info 中止当前对话轮
+    // info 中止当前对话轮（入参可带 {threadId, detachTools?}）
     case 'chat:abort': {
-      const threadId = asString(argAt(args, 0));
+      const abortRequest = argAt(args, 0);
+      const abortRecord =
+        typeof abortRequest === 'object' && abortRequest !== null
+          ? (abortRequest as Record<string, unknown>)
+          : null;
+      const threadId = asString(abortRequest) || asString(abortRecord?.threadId);
+      // info 中断后台化语义：detachTools=true 时运行中 bash/eval 转后台，不按错误取消
+      const disposition = resolveAbortToolDisposition(abortRequest);
       if (threadId) {
         // info 显式默认：手动中止 → 全量回填队列（须在 abort 触发 onSettled 前置位）
         queueAbortPolicyByThread.set(threadId, 'flush');
+      }
+      if (disposition.detachTools) {
+        aiLogger.debug(`[ideChat] 中止请求转后台工具: thread=${threadId || 'unknown'}`);
       }
       abortIdeChat(threadId);
       // info 侧路问答同线程联动取消（取消安全：中止生成且不写侧路历史）
@@ -12138,13 +12572,24 @@ async function dispatchChatRpcAction(
         recent: readRecentTurnLatency(threadId, limit),
       };
     }
-    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId}）
+    // info 回退到指定消息：截断该消息之后的轮次，返回原 leaf 供撤销（POST 入参 {threadId, targetMessageId, newSession?}）
     case 'thread:rewind': {
       const payload = (argAt(args, 0) ?? {}) as Record<string, unknown>;
       const threadId = asString(payload.threadId);
       const targetMessageId = asString(payload.targetMessageId);
       if (!threadId || !targetMessageId) {
         return { ok: false, error: 'invalid-rewind-payload' };
+      }
+      // info 新会话语义：复制回退点（含）之前消息到新会话，源会话保持不变
+      if (resolveRewindMode(payload) === 'new-session') {
+        const forked = await forkThreadFromMessage(threadId, targetMessageId);
+        return {
+          ok: forked.ok,
+          ...(forked.error ? { error: forked.error } : {}),
+          ...(forked.id ? { newSessionId: forked.id } : {}),
+          ...(forked.title ? { title: forked.title } : {}),
+          newSession: true,
+        };
       }
       const result = await rewindThreadToMessage(threadId, targetMessageId);
       return {
@@ -12201,6 +12646,8 @@ async function dispatchChatRpcAction(
       };
     }
     default:
+      // info 未知 action 不崩溃：忽略并保留可观测日志，返回可区分错误
+      aiLogger.debug(`[ideChat] 忽略未知 RPC action: ${action}`);
       return { ok: false, error: `unknown-ide-chat-action: ${action}` };
   }
 }

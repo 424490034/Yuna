@@ -3,6 +3,7 @@ import type { ToolCallSegment } from '../../utils/agentChatSegments';
 import { summarizeTerminalArgs } from '../../utils/terminalToolSummary';
 import { useI18n } from '../../i18n/I18nContext';
 import { AskToolResult } from './AskToolResult';
+import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 
 /** 工具名 → 展示图标映射（未命中回退通用扳手图标） */
 const TOOL_ICONS: Record<string, string> = {
@@ -123,10 +124,12 @@ function formatResult(result: string, expandedAll: boolean): string {
 
 type Props = {
 	segment: ToolCallSegment;
+	/** 点击媒体产物打开预览（缺省媒体芯片不可点） */
+	onOpenFile?: (path: string) => void;
 };
 
 /** 工具调用结果卡片：单行摘要 + 可展开参数/结果详情，含 pending/成功/失败三态 */
-export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
+export const AgentToolCard = memo(function AgentToolCard({ segment, onOpenFile }: Props) {
 	const { t } = useI18n();
 	/** 结果文本（非字符串结果不参与展示） */
 	const resultText = typeof segment.result === 'string' ? segment.result : '';
@@ -211,6 +214,12 @@ export const AgentToolCard = memo(function AgentToolCard({ segment }: Props) {
 					<path d="M6 9l6 6 6-6" />
 				</svg>
 			</button>
+			{/* info 媒体产物（图片/视频/文件）：字段存在时展示，缺失时不渲染 */}
+			<AgentMediaAttachments
+				mediaPath={segment.mediaPath}
+				displayTargets={segment.displayTargets}
+				onOpenFile={onOpenFile}
+			/>
 			{/* 失败错误预览：常驻标题行下方，折叠时也能看到错误开头 */}
 			{isFailure && errorPreview ? (
 				<div className="ref-tool-card-error-preview" title={errorPreview} aria-label={t('agent.toolCard.errorPreview')}>

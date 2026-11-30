@@ -73,6 +73,8 @@ export function headBytes(repo: SelectiveRepo, relativePath: string): Buffer {
 		return execFileSync('git', ['-C', repo.dir, 'cat-file', '-p', `HEAD:${relativePath}`], {
 			env: { ...process.env, ...FIXED_ENV },
 			stdio: ['ignore', 'pipe', 'pipe'],
+			// info 冻结夹具需读取超过 4MB 的整体文件，放宽子进程输出上限
+			maxBuffer: 16 * 1024 * 1024,
 			windowsHide: true,
 		});
 	} catch {

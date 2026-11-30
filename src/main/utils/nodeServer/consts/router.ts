@@ -1085,6 +1085,9 @@ export enum NodeIPCServerUrl {
   LocalModelReset = '/ai/local-model/reset',
   LocalModelImport = '/ai/local-model/import',
   LocalModelClearExternal = '/ai/local-model/clear-external',
+  LocalModelPackStatus = '/ai/local-model/pack/status',
+  LocalModelPackImport = '/ai/local-model/pack/import',
+  LocalModelPackClear = '/ai/local-model/pack/clear',
   GptSovitsAction = '/ai/gptsovits/action',
 
   // info Filee 文件转换管理

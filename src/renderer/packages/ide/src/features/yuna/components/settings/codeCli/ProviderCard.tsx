@@ -13,6 +13,7 @@ import { FontSize } from '../../../../../styles/FontSize';
 import { getProviderIconUrl } from '../../../utils/providerIcons';
 import type { ProviderAccount } from '../../../types/codeCli';
 import { useI18n } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { codeCliTheme } from './codeCliTheme';
 import type { DragHandleProps } from './ReorderableList';
 
@@ -204,13 +205,13 @@ export function ProviderCard({
       <Actions>
         {onMoveToTop && (
           // info 移到顶部按钮
-          <Tooltip title={t('settings.codeCli.provider.moveToTop')}>
+          <Tooltip title={t('settings.codeCli.provider.moveToTop')} getPopupContainer={getYunaRootPopupContainer}>
             <Button type="text" size="small" icon={<ArrowUpOutlined />} onClick={onMoveToTop} />
           </Tooltip>
         )}
         {/* info 配置按钮（own-login 无参数配置，不展示） */}
         {!ownLogin && onConfigure && (
-          <Tooltip title={t('settings.codeCli.provider.configure')}>
+          <Tooltip title={t('settings.codeCli.provider.configure')} getPopupContainer={getYunaRootPopupContainer}>
             <Button type="text" size="small" icon={<EditOutlined />} onClick={onConfigure} />
           </Tooltip>
         )}

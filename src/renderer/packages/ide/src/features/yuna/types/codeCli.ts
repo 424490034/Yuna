@@ -17,6 +17,8 @@ export const PROVIDER_TYPES = [
   'minimax-portal',
   'qwen-portal',
   'ollama',
+  'refuseless',
+  'arkanecloud',
   'custom',
 ] as const;
 

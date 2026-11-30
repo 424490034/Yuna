@@ -36,6 +36,13 @@ src/
 - pnpm run lint # ESLint 检查
 - pnpm run typecheck # TypeScript 类型检查
 
+### dev 调试实例 worktree 隔离（强制）
+
+- **背景**：dev 模式下应用生命周期由 vite 驱动，监视的是本仓库源码树——任何会话对 `src/main/**` / `src/main/preload.ts` 依赖图的改动（含 git checkout/merge/pull 等批量触碰文件的操作）都会触发 dev 实例主进程重建并重启整个应用（所有窗口、所有工作区），preload 变动则触发全部窗口 reload。其他并行任务/工作区窗口只是受害者，不是监视对象
+- **规则**：长时调试（实机测试、CDP 驱动测试、多窗口测试等需要实例持续存活的场景）必须在独立 git worktree 中启动 dev 实例，与本会话源码编辑物理隔离；仅在主仓库直接启动调试实例时，须确保调试期间无并行会话编辑本仓库
+- **操作**：`git worktree add <path> <branch>` → 在 worktree 内 `pnpm install`（或复用主仓 node_modules 时需确认无路径冲突）→ 在 worktree 目录内执行 `pnpm start:debug*` 系列脚本；调试结束及时 `git worktree remove` 清理
+- **注意**：worktree 内无 husky（提交用 `--no-verify`，pre-push 门禁全量把关等效）；worktree 路径不在 electronmon/vite 监视树内的只有独立路径实例，同一仓库主目录实例仍受本会话编辑影响
+
 ## Coding Style
 
 **TypeScript**

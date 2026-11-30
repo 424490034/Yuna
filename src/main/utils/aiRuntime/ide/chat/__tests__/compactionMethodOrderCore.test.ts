@@ -23,10 +23,8 @@ describe('resolveIdeCompactionMethodOrder', () => {
     ).toEqual(['shake', 'remote']);
   });
 
-  it('空数组回退默认顺序', () => {
-    expect(resolveIdeCompactionMethodOrder([])).toEqual([
-      ...DEFAULT_IDE_COMPACTION_METHOD_ORDER,
-    ]);
+  it('显式空数组表示禁用压缩（不回退默认顺序）', () => {
+    expect(resolveIdeCompactionMethodOrder([])).toEqual([]);
   });
 });
 

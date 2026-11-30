@@ -92,3 +92,11 @@ export async function runYunaProviderMigration(): Promise<void> {
   );
   await runYunaProviderMigrationOnce();
 }
+
+// info 知识库索引任务进度事件广播（渲染层事件驱动刷新，替代高频轮询）
+export async function initKnowledgeProgressBroadcast(): Promise<void> {
+  const { initKnowledgeProgressBroadcast: init } = await import(
+    '../../ai/tools/repository/knowledgeProgressBroadcast'
+  );
+  init();
+}

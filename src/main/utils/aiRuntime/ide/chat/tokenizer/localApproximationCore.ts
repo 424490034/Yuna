@@ -6,6 +6,8 @@
  */
 import { createRequire } from 'node:module';
 import { type TokenCounterBackend } from './tokenizerTypes';
+// info 字符级降级口径委托共享 token 核心，避免与本仓其他估算点分叉
+import { estimateTextTokens } from '../../../../../../shared/ai/tokenCore';
 
 /** 近似计数器最小接口（与离线词表库的计数能力一致） */
 export interface ApproximationTokenizer {
@@ -29,14 +31,6 @@ export interface ApproximationCountResult {
   degradeReason?: string;
 }
 
-/** CJK 表意文字码点区间 */
-const CJK_IDEOGRAPH_RANGES: readonly (readonly [number, number])[] = [
-  [0x3400, 0x4dbf],
-  [0x4e00, 0x9fff],
-  [0xf900, 0xfaff],
-  [0x20000, 0x2a6df],
-];
-
 /** 词表加载缓存（undefined 表示尚未加载，null 表示不可用） */
 let tokenizerCache: ApproximationTokenizer | null | undefined;
 
@@ -46,11 +40,6 @@ interface BpeLiteExport {
   countTokens?: (text: string, provider?: string) => number;
   /** 词表实例工厂 */
   anthropic?: () => ApproximationTokenizer;
-}
-
-/** 判定码点是否属于 CJK 表意文字 */
-function isCjkIdeograph(codePoint: number): boolean {
-  return CJK_IDEOGRAPH_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end);
 }
 
 /** 把未知值收敛为离线词表库导出形态 */
@@ -133,23 +122,10 @@ function loadApproximationTokenizer(): ApproximationTokenizer | null {
 /**
  * 字符级口径估算 token 数
  *
- * CJK 表意文字按 1 token/字，其余字符按 4 字符 1 token 折算并向上取整。
+ * 委托共享 token 核心：CJK 表意/假名/谚文按 1 token/字，其余字符按 4 字符 1 token 折算。
  */
 export function estimateApproxTokens(text: string): number {
-  if (!text) {
-    return 0;
-  }
-  let cjkCount = 0;
-  let otherCount = 0;
-  for (const char of text) {
-    const codePoint = char.codePointAt(0) ?? 0;
-    if (isCjkIdeograph(codePoint)) {
-      cjkCount += 1;
-    } else {
-      otherCount += 1;
-    }
-  }
-  return cjkCount + Math.ceil(otherCount / 4);
+  return estimateTextTokens(text);
 }
 
 /** 字符级口径汇总 */

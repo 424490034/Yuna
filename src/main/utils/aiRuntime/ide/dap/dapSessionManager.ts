@@ -1078,10 +1078,12 @@ export class DapSessionManager {
       this.ensureLaunchSlot();
     }
     const configs = loadDapAdapterConfigs(input.cwd);
-    const selection = selectAttachAdapter({
+    const selection = await selectAttachAdapter({
       cwd: input.cwd,
       ...(input.adapter ? { adapterId: input.adapter } : {}),
       ...(input.port !== undefined ? { port: input.port } : {}),
+      ...(input.host !== undefined ? { host: input.host } : {}),
+      ...(input.pid !== undefined ? { pid: input.pid } : {}),
       configs,
     });
     if (selection.kind === 'none') {

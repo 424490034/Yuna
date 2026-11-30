@@ -1,13 +1,13 @@
 // info 语音讨论会话指令端点（/ai/discussion/session，POST）：转发 discussionSessionCore 单例
-// info 七 action（start/end/depth/setMuted/confirmPending/resume/attach）；除 resume/attach 外统一回最新快照（渲染层一次拿到全量）
+// info 八 action（start/end/depth/setMuted/setModerator/confirmPending/resume/attach）；除 resume/attach 外统一回最新快照（渲染层一次拿到全量）
 import type { DiscussionDepth, DiscussionSnapshot } from '../../../../../../shared/ide/discussionSettings';
 import type { LogicFuncProps } from '../../../router';
 import { discussionSessionCore } from './discussionSessionCore';
 
 /** 会话指令请求 */
 export interface DiscussionSessionRequest {
-  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  /** 指令：start 开新会话 / end 结束并收敛 / depth 切深度 / setMuted 麦克风静音 / setModerator 主持人模式开关 / confirmPending 确认根问题变更 / resume 恢复活跃会话 / attach 上行文本附件 */
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
   /** 发起窗口 id（start 必填：主进程据此派发主对话线程 chat:send） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
@@ -16,6 +16,8 @@ export interface DiscussionSessionRequest {
   depth?: DiscussionDepth;
   /** 静音（setMuted 必填） */
   muted?: boolean;
+  /** 主持人模式开关（setModerator 必填；下一轮起生效，不影响在途回合） */
+  moderatorOn?: boolean;
   /** 变更 id（confirmPending 必填） */
   changeId?: string;
   /** 接受与否（confirmPending 必填） */
@@ -50,7 +52,7 @@ function requireParam(value: string | boolean | undefined, name: string): void {
 async function discussionSessionHandler(
   requestData: DiscussionSessionProps,
 ): Promise<DiscussionSessionResponse> {
-  const { action, sessionId, depth, muted, changeId, accept, name, content, yunaWinId } = requestData.requestBody.body;
+  const { action, sessionId, depth, muted, moderatorOn, changeId, accept, name, content, yunaWinId } = requestData.requestBody.body;
 
   // info resume：缺省为恢复查询（回最近可恢复会话快照，brief-ready 不变相）；带 sessionId 为继续讨论（I3：brief-ready 会话回 listening，历史与 brief 保留）
   if (action === 'resume') {
@@ -93,6 +95,16 @@ async function discussionSessionHandler(
         throw new Error('setMuted 指令缺少 muted 参数');
       }
       discussionSessionCore.handleAction('setMuted', { sessionId, muted });
+      return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
+    }
+
+    // info 主持人模式开关（下一轮起生效，不影响在途回合）
+    case 'setModerator': {
+      requireParam(sessionId, 'sessionId');
+      if (typeof moderatorOn !== 'boolean') {
+        throw new Error('setModerator 指令缺少 moderatorOn 参数');
+      }
+      discussionSessionCore.handleAction('setModerator', { sessionId, moderatorOn });
       return { ok: true, sessionId, snapshot: discussionSessionCore.getSnapshot(sessionId!) };
     }
 

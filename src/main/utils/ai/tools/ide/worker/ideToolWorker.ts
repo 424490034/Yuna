@@ -32,8 +32,8 @@ const TAB_WORKER_SELECTOR = '__omp_worker_tab';
 /** 上游电脑操作 worker 选择器（与上游 CLI 派发同构） */
 const COMPUTER_WORKER_SELECTOR = '__omp_worker_computer';
 
-/** 守护进程选择器（新旧版本入口名） */
-const DAEMON_SELECTORS = new Set(['__omp_worker_daemon', '__omp_worker_daemon_broker']);
+/** 守护进程选择器（唯一入口） */
+const DAEMON_SELECTORS = new Set(['__omp_worker_daemon']);
 
 /** 上游 browser-relay 子命令（broker 以非 worker 选择器形式拉起） */
 const BROWSER_RELAY_ARG = 'browser-relay';
@@ -95,54 +95,44 @@ async function dispatchWorkerSelector(): Promise<boolean> {
     return true;
   }
   if (selector !== undefined && DAEMON_SELECTORS.has(selector)) {
-    return startDaemonHost(selector === '__omp_worker_daemon');
+    return startDaemonHost();
   }
   return false;
 }
 
 /**
  * 启动上游守护进程宿主。
- * 依据选择器优先尝试对应入口，失败后回退另一入口；
- * 两个入口都不存在时明确报错，避免把守护进程误当主 worker 启动。
+ * 引擎仅保留单一 daemon 入口；入口不可用时明确报错，避免把守护进程误当主 worker 启动。
  */
-async function startDaemonHost(preferNew: boolean): Promise<boolean> {
-  let lastError: unknown;
-  const tryNew = async (): Promise<boolean> => {
-    try {
-      const { startDaemonFromEnvironment } = await import(
-        '@oh-my-pi/pi-coding-agent/daemon/server'
-      );
-      process.stderr.write('[ide-tool-worker][dispatch] daemon host 启动\n');
-      await startDaemonFromEnvironment();
-      return true;
-    } catch (error) {
-      lastError = error;
-      return false;
-    }
-  };
-  const tryOld = async (): Promise<boolean> => {
-    try {
-      const { startDaemonBrokerFromEnvironment } = await import(
-        '@oh-my-pi/pi-coding-agent/launch/broker'
-      );
-      process.stderr.write('[ide-tool-worker][dispatch] daemon broker 启动\n');
-      await startDaemonBrokerFromEnvironment();
-      return true;
-    } catch (error) {
-      lastError = error;
-      return false;
-    }
-  };
-  if (preferNew ? await tryNew() : await tryOld()) return true;
-  if (preferNew ? await tryOld() : await tryNew()) return true;
-  process.stderr.write(`[ide-tool-worker][dispatch] daemon 入口全部不可用: ${String(lastError)}\n`);
-  process.exitCode = 1;
-  return true;
+async function startDaemonHost(): Promise<boolean> {
+  try {
+    const { startDaemonFromEnvironment } = await import(
+      '@oh-my-pi/pi-coding-agent/daemon/server'
+    );
+    process.stderr.write('[ide-tool-worker][dispatch] daemon host 启动\n');
+    await startDaemonFromEnvironment();
+    return true;
+  } catch (error) {
+    process.stderr.write(`[ide-tool-worker][dispatch] daemon 入口不可用: ${String(error)}\n`);
+    process.exitCode = 1;
+    return true;
+  }
 }
 
 /** 向主进程写一帧（stdout 仅承载 JSONL，其余诊断一律走 stderr） */
 function send(frame: IdeToolWorkerToMainFrame): void {
   process.stdout.write(encodeOmpFrame(frame));
+}
+
+/** 描述被拒绝的入站帧（未知 op/type 仅留诊断，不打印完整正文） */
+function describeRejectedFrame(frame: unknown): string {
+  if (typeof frame !== 'object' || frame === null) {
+    return `shape=${typeof frame}`;
+  }
+  const record = frame as Record<string, unknown>;
+  const op = typeof record.op === 'string' ? record.op : 'unknown';
+  const type = typeof record.type === 'string' ? record.type : 'unknown';
+  return `op=${op} type=${type}`;
 }
 
 /** yuna lsp overrides 环境变量键（主进程 spawn 时注入，JSON 扁平形状） */
@@ -170,7 +160,12 @@ async function main(): Promise<void> {
     const text = decoder.decode(chunk, { stream: true });
     for (const frame of parser.push(text)) {
       if (isMainToWorkerFrame(frame)) runtime.dispatch(frame);
-      else process.stderr.write(`[ide-tool-worker][bad-frame] ${JSON.stringify(frame).slice(0, 200)}\n`);
+      else {
+        // info 未知/畸形帧忽略且可观测：只记录字段标识，不打印帧正文
+        process.stderr.write(
+          `[ide-tool-worker][ignore-unknown-frame] ${describeRejectedFrame(frame)}\n`,
+        );
+      }
     }
   }
 }

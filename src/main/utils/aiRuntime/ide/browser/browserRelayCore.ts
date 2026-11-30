@@ -65,6 +65,20 @@ export function resolveBrowserRelayExtensionSourceDir(): string {
   return path.join(process.cwd(), 'resources', 'download-extension');
 }
 
+/**
+ * 解析当前应用构建标识：宿主版本 + 可选提交号。
+ * 扩展安装戳写入该值，应用升级但引擎版本不变时仍可驱动重写/重载。
+ */
+export function resolveBrowserRelayEngineBuild(): string {
+  const version =
+    typeof app.getVersion === 'function' ? app.getVersion().trim() : '';
+  const commit = (process.env.YUNA_BUILD_COMMIT ?? '').trim();
+  if (version && commit) {
+    return `${version}+${commit}`;
+  }
+  return commit || version;
+}
+
 /** 探活 relay 服务与扩展连接状态 */
 export async function probeRelayService(
   relayUrl: string = DEFAULT_BROWSER_RELAY_URL,
@@ -131,7 +145,7 @@ export async function isBrowserRelayExtensionInstalled(): Promise<boolean> {
 /** 构建 relay 状态快照 */
 export async function readBrowserRelayStatus(
   engineVersion?: string,
-  options?: { relayUrl?: string },
+  options?: { relayUrl?: string; engineBuild?: string },
 ): Promise<BrowserRelayStatus> {
   const relayUrl = await resolveActiveRelayUrl(options?.relayUrl);
   const extensionDir = resolveBrowserRelayExtensionDir();
@@ -158,13 +172,16 @@ export async function readBrowserRelayStatus(
   }
   // info 调用方未提供引擎版本时用 relay 上报版本兜底，避免状态查询触发 worker 启动
   const effectiveEngineVersion = engineVersion || probe.relayVersion || '';
+  const effectiveEngineBuild = options?.engineBuild ?? resolveBrowserRelayEngineBuild();
   const versionMismatch = isRelayVersionMismatch(
     probe.relayVersion,
     probe.extensionVersion,
   );
   const plan = planRelayExtensionUpgrade({
     engineVersion: effectiveEngineVersion,
+    ...(effectiveEngineBuild ? { engineBuild: effectiveEngineBuild } : {}),
     ...(info.version ? { installedVersion: info.version } : {}),
+    ...(info.build ? { installedBuild: info.build } : {}),
     ...(probe.extensionVersion ? { runningVersion: probe.extensionVersion } : {}),
     connected: probe.connected,
     ...(probe.relayProtocol === undefined ? {} : { relayProtocol: probe.relayProtocol }),
@@ -175,10 +192,16 @@ export async function readBrowserRelayStatus(
   const installedOutdated =
     info.installed && isRelayExtensionVersionOlder(info.version, effectiveEngineVersion);
   const needsUpdate =
-    installedOutdated || versionMismatch || (info.installed && plan.action === 'reinstall');
+    installedOutdated ||
+    versionMismatch ||
+    plan.action === 'upgrade' ||
+    (info.installed && plan.action === 'reinstall');
   // info 包含“已写盘但重载未送达”的待生效标记，供界面提示重载/重启 Chrome
   const needsReload =
-    versionMismatch || plan.action === 'reload' || isBrowserRelayReloadPending();
+    versionMismatch ||
+    plan.action === 'reload' ||
+    plan.action === 'upgrade' ||
+    isBrowserRelayReloadPending();
   // info v2 状态与旧扩展状态并列返回，旧 popup 迁移提示由状态层统一给出
   const v2 = await readBrowserRelayV2Status({
     userDataDir: app.getPath('userData'),
@@ -211,6 +234,7 @@ export async function readBrowserRelayStatus(
       ...(info.version ? { version: info.version } : {}),
       ...(info.scriptVersion ? { scriptVersion: info.scriptVersion } : {}),
       ...(info.manifestVersion ? { manifestVersion: info.manifestVersion } : {}),
+      ...(info.build ? { build: info.build } : {}),
       dir: extensionDir,
       needsUpdate,
       needsReload,
@@ -231,7 +255,10 @@ export async function readBrowserRelayStatus(
  * 安装/更新 Yuna Browser Relay 扩展。
  * 扩展文件从随包 resources 读取，清单与脚本用引擎版本盖章，写入原子覆盖。
  */
-export async function installBrowserRelayExtension(engineVersion: string): Promise<string> {
+export async function installBrowserRelayExtension(
+  engineVersion: string,
+  engineBuild?: string,
+): Promise<string> {
   if (!engineVersion) {
     throw new Error('IDE worker 未就绪，无法获取引擎版本');
   }
@@ -240,7 +267,12 @@ export async function installBrowserRelayExtension(engineVersion: string): Promi
   if (!(await canReadSource(sourceDir))) {
     throw new Error(`扩展资源缺失: ${sourceDir}`);
   }
-  await writeRelayExtensionFiles({ sourceDir, targetDir, engineVersion });
+  await writeRelayExtensionFiles({
+    sourceDir,
+    targetDir,
+    engineVersion,
+    ...(engineBuild ? { engineBuild } : {}),
+  });
   return targetDir;
 }
 

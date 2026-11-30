@@ -41,7 +41,6 @@ describe('normalizeIdeAgentTurnProfile', () => {
       maxTurns: null,
       disabledTools: ['write'],
       mcps: ['git'],
-      tools: [],
     });
   });
 
@@ -85,7 +84,6 @@ describe('normalizeIdeAgentTurnProfile', () => {
       maxTurns: null,
       disabledTools: [],
       mcps: [],
-      tools: [],
     });
     expect(normalizeIdeAgentTurnProfile('x', null)).toBeNull();
     expect(normalizeIdeAgentTurnProfile('x', 'bad')).toBeNull();
@@ -225,7 +223,7 @@ describe('applyIdeAgentToolPolicy', () => {
     expect(tools).toEqual({ read: 1, grep: 3 });
   });
 
-  it('tools 白名单仅保留声明工具（含能力别名），空数组不限制', () => {
+  it('tools 允许清单仅保留声明工具（含能力别名），空数组=无工具、缺省=不限制', () => {
     const tools: Record<string, unknown> = { read: 1, write: 2, grep: 3, run_command: 4 };
     applyIdeAgentToolPolicy(tools, {
       tools: ['read', 'executeCommand'],
@@ -235,9 +233,17 @@ describe('applyIdeAgentToolPolicy', () => {
     });
     expect(tools).toEqual({ read: 1, run_command: 4 });
 
+    const noTools: Record<string, unknown> = { read: 1, write: 2 };
+    applyIdeAgentToolPolicy(noTools, {
+      tools: [],
+      disabledTools: [],
+      mcps: [],
+      permissionMode: 'default',
+    });
+    expect(noTools).toEqual({});
+
     const unrestricted: Record<string, unknown> = { read: 1, write: 2 };
     applyIdeAgentToolPolicy(unrestricted, {
-      tools: [],
       disabledTools: [],
       mcps: [],
       permissionMode: 'default',

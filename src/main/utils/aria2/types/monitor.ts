@@ -2,6 +2,8 @@
  * 下载任务状态枚举
  * 与 aria2 tellStatus 的状态值保持一致
  */
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
+
 export type Aria2TaskStatus =
   | 'active'
   | 'waiting'
@@ -17,6 +19,8 @@ export type Aria2TaskStatus =
 export interface Aria2MonitorTask {
   /** 任务唯一标识 */
   gid: string;
+  /** 下载来源（IDE 内部下载） */
+  source?: DownloadTaskSourceId;
   /** 任务名称 */
   name: string;
   /** 任务状态 */

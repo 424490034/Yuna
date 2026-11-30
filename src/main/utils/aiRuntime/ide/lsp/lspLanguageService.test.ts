@@ -364,6 +364,28 @@ describe('LspLanguageService 隔离与诊断', () => {
 		expect(result.diagnostics).toEqual([diagnostic]);
 	});
 
+	it('跨轮拉取只返回新增诊断且无变化不重复', async () => {
+		const factory = new SessionFactory();
+		const service = new LspLanguageService({
+			resolveServers: async () => ({ py: mkServer({ '.py': 'python' }) }),
+			createSession: factory.start,
+			pull: { timeoutMs: 100, retries: 0, delayMs: 0 },
+		});
+		await service.openDocument(ROOT, PY_FILE, 'a');
+		const session = factory.created[0]!;
+		const base = {
+			range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+		};
+		session.responseFactory = () => ({ kind: 'full', items: [{ ...base, message: 'a' }] });
+		expect((await service.pullDiagnostics(ROOT, PY_FILE)).diagnostics.map((d) => d.message)).toEqual(['a']);
+		expect((await service.pullDiagnostics(ROOT, PY_FILE)).diagnostics).toEqual([]);
+		session.responseFactory = () => ({
+			kind: 'full',
+			items: [{ ...base, message: 'a' }, { ...base, message: 'b' }],
+		});
+		expect((await service.pullDiagnostics(ROOT, PY_FILE)).diagnostics.map((d) => d.message)).toEqual(['b']);
+	});
+
 	it('拉取诊断超时计入失败且不重试', async () => {
 		const factory = new SessionFactory();
 		const service = new LspLanguageService({

@@ -8,11 +8,14 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web'
 
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
 import { downloadFetch } from './downloadFetch'
 import {
 	DownloadCenterAbortedError,
+	DownloadCenterUnavailableError,
 	aria2DownloadToFile,
 } from '../downloadCenter/aria2Download'
+import { ensureDownloadCenterReady } from '../downloadCenter/aria2Task'
 
 /** 下载进度 */
 export interface DownloadProgressInfo {
@@ -85,6 +88,10 @@ export interface DownloadToFileOptions {
   fetchImpl?: FetchLike
   /** 每次尝试回调，用于上报当前镜像与重试次数 */
   onAttempt?: (info: { url: string; attempt: number; error?: unknown }) => void
+  /** 下载来源标识（下载中心徽标） */
+  source?: DownloadTaskSourceId
+  /** 必须经下载中心；不可用时直接失败，不回退直连 */
+  requireDownloadCenter?: boolean
 }
 
 /** 下载到文件结果 */
@@ -393,12 +400,19 @@ export async function downloadToFile(options: DownloadToFileOptions): Promise<Do
   // info 调用方显式注入 fetch 时（如测试/自定义传输）尊重其链路，不抢占
   // info 仅 Electron 运行时走下载中心，测试/纯 Node 工具进程保持直连
   const inElectron = Boolean((process as unknown as { versions?: { electron?: string } }).versions?.electron)
+  if (options.requireDownloadCenter && !inElectron) {
+    throw new DownloadCenterUnavailableError('下载中心当前不可用')
+  }
   if (!options.fetchImpl && inElectron) try {
+    if (options.requireDownloadCenter) {
+      await ensureDownloadCenterReady()
+    }
     const result = await aria2DownloadToFile({
       urls: options.urls,
       dest: options.dest,
       signal: options.signal,
       minBytes: options.minBytes,
+      ...(options.source ? { source: options.source } : {}),
       onProgress: (progress) => {
         options.onProgress?.({
           loaded: progress.loaded,
@@ -418,6 +432,12 @@ export async function downloadToFile(options: DownloadToFileOptions): Promise<Do
   } catch (error) {
     if (options.signal?.aborted || error instanceof DownloadCenterAbortedError) {
       throw new DownloadAbortedError()
+    }
+    // info 必须经下载中心时不再回退直连
+    if (options.requireDownloadCenter) {
+      throw error instanceof DownloadCenterUnavailableError
+        ? error
+        : new DownloadCenterUnavailableError(error instanceof Error ? error.message : '下载中心下载失败', { cause: error })
     }
     // info 下载中心不可用或任务失败时继续走原有直连逻辑
   }

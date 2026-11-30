@@ -121,7 +121,7 @@ function loadKokoroModule(cacheDir: string): KokoroModule {
   transformers.env.allowLocalModels = false;
   transformers.env.remoteHost = currentModelSource().remoteHost;
   // info 下载走下载中心，进度与下载列表一致；不可用时回退直连
-  transformers.env.fetch = createAria2Fetch(downloadFetch);
+  transformers.env.fetch = createAria2Fetch(downloadFetch, { source: 'ide.local-model.tts', requireDownloadCenter: true });
   const loaded = fromKokoro(kokoroEntry) as unknown;
   if (!isKokoroModule(loaded)) {
     throw new TtsEngineError('LOCAL_TTS_FAILED', 'Kokoro 运行时不可用');

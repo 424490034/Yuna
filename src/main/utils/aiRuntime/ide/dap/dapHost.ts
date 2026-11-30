@@ -189,6 +189,9 @@ const OUTPUT_MAX_BYTES = 128 * 1024;
 /** 单帧写入超时（毫秒） */
 const WRITE_TIMEOUT_MS = 30_000;
 
+/** 传输正常结束后的退出宽限（毫秒）：等待适配器 exit 落地，带回退出码与 stderr */
+const READER_EXIT_GRACE_MS = 200;
+
 /** 需要保留一次以上等待的事件 */
 const BACKLOG_EVENTS = new Set(['stopped', 'initialized', 'terminated', 'exited']);
 
@@ -265,12 +268,18 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
   let socket: Socket | undefined;
   let alive = true;
   let lastExitCode: number | null = null;
+  // info 传输结束后的退出宽限定时器（等待 exit 事件带回退出码）
+  let exitGraceTimer: NodeJS.Timeout | undefined;
   // info 按命令记录历史耗时，供后续同类请求自适应放宽超时
   const timeoutStats = new Map<string, DapTimeoutHistory>();
 
   // info 统一失败结算：请求 reject、事件等待者 resolve(undefined)，避免适配器退出后悬挂
   const failAll = (reason: string): void => {
     alive = false;
+    if (exitGraceTimer) {
+      clearTimeout(exitGraceTimer);
+      exitGraceTimer = undefined;
+    }
     for (const [seq, record] of pending) {
       clearTimeout(record.timer);
       record.removeAbort();
@@ -292,6 +301,22 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
       socket = undefined;
     }
     client.dispose(reason);
+  };
+
+  /**
+   * 传输正常结束：先给适配器 exit 一个短宽限，让调用方拿到退出码与 stderr，
+   * 超过宽限仍未退出则按连接关闭结算，避免挂起请求等满自身超时。
+   */
+  const endTransport = (reason: string): void => {
+    if (!alive || exitGraceTimer) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      exitGraceTimer = undefined;
+      failAll(reason);
+    }, READER_EXIT_GRACE_MS);
+    timer.unref?.();
+    exitGraceTimer = timer;
   };
 
   const appendOutput = (chunk: string): void => {
@@ -458,6 +483,9 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     child.stdout.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
   } else {
     child.stdout.on('data', onData);
+    // info stdout 正常结束通常意味着适配器正在退出：宽限后仍未退出即按传输结束结算
+    child.stdout.once('end', () => endTransport('调试适配器输出流已结束'));
+    child.stdout.once('close', () => endTransport('调试适配器输出流已关闭'));
   }
   child.stderr.on('data', (chunk: Buffer) => appendOutput(chunk.toString('utf8')));
 
@@ -472,7 +500,7 @@ export async function startDapSession(input: DapStartInput): Promise<DapHostSess
     try {
       socket = await connectWithRetry(socketPort, input.socketTimeoutMs ?? 10_000);
       socket.on('data', onData);
-      socket.once('close', () => failAll('调试适配器连接已关闭'));
+      socket.once('close', () => endTransport('调试适配器连接已关闭'));
     } catch (error) {
       failAll(error instanceof Error ? error.message : String(error));
       socket?.destroy();

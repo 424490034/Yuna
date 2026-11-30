@@ -157,7 +157,7 @@ describe('runWaitKernel 事件唤醒', () => {
       expect(result.settledIds).toEqual([jobId]);
       expect(Date.now() - startedAt).toBeLessThan(300);
     } finally {
-      mgr.dispose();
+      void mgr.dispose();
     }
   });
 
@@ -178,7 +178,7 @@ describe('runWaitKernel 事件唤醒', () => {
     await delay(30);
     expect(woke).toBeGreaterThan(0);
     unsubscribe();
-    mgr.dispose();
+    void mgr.dispose();
   });
 });
 

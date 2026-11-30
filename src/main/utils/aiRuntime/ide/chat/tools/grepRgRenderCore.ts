@@ -9,6 +9,8 @@
  * - 截断附 `skip` 分页提示；无命中返回固定文案。
  */
 
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateLineBytes, truncateMiddle } from '../../../core/toolOutputTruncateCore';
+import { GREP_MAX_COLUMN_BYTES } from '../workspaceToolsCore';
 import type { GrepFileGroup, GrepSelection } from './grepRgSelectCore';
 
 /** 无命中固定文案 */
@@ -46,7 +48,8 @@ interface RenderNode {
 function formatMatchLine(line: number, text: string, isMatch: boolean, spanLines: number): string {
   const marker = isMatch ? '*' : ' ';
   const suffix = spanLines > 0 ? ` (+${spanLines})` : '';
-  return `${marker}${line}|${text}${suffix}`;
+  const clipped = truncateLineBytes(text, GREP_MAX_COLUMN_BYTES).text;
+  return `${marker}${line}|${clipped}${suffix}`;
 }
 
 /** 渲染单文件命中（含不连续行 `...` 分隔与跨行逐行编号） */
@@ -151,10 +154,13 @@ export function renderGrepSelection(selection: GrepSelection, opts: GrepRenderOp
     }
   }
   if (selection.nextSkip < selection.totalFiles && opts.omitPagination !== true) {
+    const first = selection.nextSkip - selection.files.length + 1;
     out.push(
       '',
-      `Showing files 1-${selection.files.length} of ${selection.totalFiles}. Use skip=${selection.nextSkip} for the next page, or narrow paths/pattern.`,
+      `Showing files ${first}-${selection.nextSkip} of ${selection.totalFiles}. Use skip=${selection.nextSkip} for the next page, or narrow paths/pattern.`,
     );
   }
-  return out.join('\n');
+  // info grep 输出 50KB 字节 / 3000 行封顶，超出时保留头尾并标注省略
+  const text = truncateMiddle(out.join('\n'), { maxBytes: DEFAULT_MAX_BYTES, maxLines: DEFAULT_MAX_LINES }).content;
+  return text;
 }

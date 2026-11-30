@@ -444,6 +444,7 @@ describe('resolveCompactionNoOpMessage 手动压缩无操作文案', () => {
     expect(resolveCompactionNoOpMessage('summary-unavailable')).toContain('摘要生成失败');
     expect(resolveCompactionNoOpMessage('method-failed')).toContain('执行失败');
     expect(resolveCompactionNoOpMessage('no-manual-method')).toContain('手动执行');
+    expect(resolveCompactionNoOpMessage('method-order-disabled')).toContain('禁用自动压缩');
   });
 
   it('不再把手动命令的无操作归因为阈值', () => {

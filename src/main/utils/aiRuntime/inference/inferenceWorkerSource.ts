@@ -60,7 +60,7 @@ function getPipeline(id, repo, dtype, source, withProgress) {
   if (!promise) {
     promise = (async () => {
       const { pipeline, env } = getTransformers()
-      env.allowRemoteModels = true
+      env.allowRemoteModels = false
       if (cacheDir) {
         env.cacheDir = cacheDir
         // info 可续传 fetch：自动重试 + Range 断点续传，边车存于缓存目录 .resume

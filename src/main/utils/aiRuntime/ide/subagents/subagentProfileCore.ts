@@ -9,6 +9,7 @@ import {
   normalizeSubagentRuntime,
   type RuntimeSubagentRuntimeConfig,
 } from './subagentRuntimeConfig';
+import { normalizeAgentToolsDeclaration } from './discovery/helpers';
 
 // info 对外暴露扩展配置类型（settings 消费方直接引用）
 export type {
@@ -34,8 +35,11 @@ export type RuntimeSubagentDefinition = {
   origin: 'user' | 'project' | 'disk' | 'builtin';
   /** 指定模型条目 id（空串 = 继承主对话模型；磁盘 frontmatter model / 设置域 model） */
   model: string;
-  /** 工具白名单（空数组 = 不限制，继承默认子代理工具面；磁盘 frontmatter 逗号串 / 设置域数组） */
-  tools: string[];
+  /**
+   * 工具允许清单（缺省/undefined = 继承默认子代理工具面；显式空数组 = 无工具）。
+   * 磁盘 frontmatter 逗号串 / 设置域数组。
+   */
+  tools?: string[];
   /** 思考档位（空串 = 继承主对话档位；合法值 off/low/medium/high/max） */
   thinkingLevel: string;
   /** 派生允许名单：false 禁止；true/缺省不限制；字符串为逗号分隔允许名单 */
@@ -110,7 +114,8 @@ function normalizeOutput(v: unknown): SubagentOutputSchema | null {
 /**
  * 子代理定义归一：name 必填；id 缺失时以 name 兜底（允许仅 name 命中）；
  * memoryScope 枚举校验回退 none；enabled 默认 true；
- * model/thinkingLevel 非法或非白名单回落空串（= 继承语义）；tools 逗号串或数组归一去空白去重
+ * model/thinkingLevel 非法或非白名单回落空串（= 继承语义）；tools 缺省不写入（继承默认），
+ * 显式空数组按空允许清单保留。
  * 非法输入（缺 name 或非对象）返回 null
  */
 export function normalizeSubagent(
@@ -129,23 +134,8 @@ export function normalizeSubagent(
   const id = readString(rec.id) || name;
   const scopeRaw = readString(rec.memoryScope) as AgentMemoryScope;
   const memoryScope: AgentMemoryScope = MEMORY_SCOPES.includes(scopeRaw) ? scopeRaw : 'none';
-  // info 工具白名单归一：字符串按逗号拆分，数组逐项收窄；去空白去重，非法整体回落空数组
-  const tools: string[] = (() => {
-    const rawList =
-      typeof rec.tools === 'string'
-        ? rec.tools.split(',')
-        : Array.isArray(rec.tools)
-          ? rec.tools
-          : [];
-    const seen = new Set<string>();
-    for (const item of rawList) {
-      const key = readString(item).toLowerCase();
-      if (key) {
-        seen.add(key);
-      }
-    }
-    return [...seen];
-  })();
+  // info 工具声明归一：缺省=继承默认；显式空数组=空允许清单；非法声明告警并收紧
+  const toolsResult = normalizeAgentToolsDeclaration(rec.tools, name);
   const thinkingRaw = readString(rec.thinkingLevel).toLowerCase();
   const spawns = normalizeSpawns(rec.spawns);
   const output = normalizeOutput(rec.output);
@@ -159,7 +149,7 @@ export function normalizeSubagent(
     origin,
     // info 空串 = 继承主对话模型/档位；thinkingLevel 仅白名单值放行
     model: typeof rec.model === 'string' ? rec.model.trim() : '',
-    tools,
+    ...(toolsResult.tools !== undefined ? { tools: toolsResult.tools } : {}),
     thinkingLevel: THINKING_LEVELS.includes(thinkingRaw) ? thinkingRaw : '',
     // info 仅声明时携带（旧定义保持原形状，向后兼容）
     ...(spawns !== undefined ? { spawns } : {}),

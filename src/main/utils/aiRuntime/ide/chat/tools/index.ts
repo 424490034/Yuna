@@ -18,3 +18,4 @@ export * from './astSummary';
 export * from './parseCache';
 export * from './boundedStream';
 export * from './fuzzyPath';
+export * from './toolInventoryCore';

@@ -95,6 +95,8 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 	const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// info 最新待推送内容（节流窗口内被覆盖）
 	const pendingContentRef = useRef<string | null>(null);
+	// info 上次实际下发内容：内容未变化时跳过 iframe 文档重建
+	const lastPostedRef = useRef<string | null>(null);
 
 	// info srcDoc 仅构建一次：内容经消息通道渐进推送，srcDoc 重建会导致 iframe 重载
 	const srcDoc = useMemo(
@@ -140,7 +142,18 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		[nonce]
 	);
 
-	// info content 变化 → 节流推送最新累计内容（流式未就绪时仅暂存，onLoad 后补推）
+	// info 合帧下发：取最新暂存内容，与上次下发一致时跳帧
+	const flushPending = useCallback(() => {
+		const html = pendingContentRef.current;
+		pendingContentRef.current = null;
+		if (html === null || html === lastPostedRef.current) {
+			return;
+		}
+		lastPostedRef.current = html;
+		postContent(html);
+	}, [postContent]);
+
+	// info content 变化 → 节流合帧推送最新累计内容（流式未就绪时仅暂存，onLoad 后补推）
 	useEffect(() => {
 		pendingContentRef.current = content;
 		if (!loaded) {
@@ -151,13 +164,9 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 		}
 		flushTimerRef.current = setTimeout(() => {
 			flushTimerRef.current = null;
-			const html = pendingContentRef.current;
-			pendingContentRef.current = null;
-			if (html !== null) {
-				postContent(html);
-			}
+			flushPending();
 		}, STREAM_FLUSH_INTERVAL_MS);
-	}, [content, loaded, postContent]);
+	}, [content, loaded, flushPending]);
 
 	// info 卸载时清理节流句柄
 	useEffect(
@@ -190,13 +199,9 @@ export const WidgetStreamingBlock = memo(function WidgetStreamingBlock({ content
 	// info iframe 加载完成：隐藏遮罩并补推当前累计内容与主题
 	const onFrameLoad = useCallback(() => {
 		setLoaded(true);
-		const html = pendingContentRef.current;
-		pendingContentRef.current = null;
-		if (html !== null) {
-			postContent(html);
-		}
+		flushPending();
 		postTheme(readHostTheme());
-	}, [postContent, postTheme]);
+	}, [flushPending, postTheme]);
 
 	return (
 		<Wrapper>

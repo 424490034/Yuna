@@ -20,8 +20,8 @@ import {
 } from '../../apis/service';
 import { ServiceListItemRow, type ServiceActionKind, type ServiceBusyMap } from './ServiceListItemRow';
 
-/** 列表刷新间隔（毫秒） */
-const REFRESH_INTERVAL_MS = 5000;
+/** 列表兜底刷新间隔（毫秒）：服务无状态推送事件源，保留降频轮询；动作后仍立即刷新 */
+const REFRESH_INTERVAL_MS = 30_000;
 
 /** 动作执行入参 */
 interface ActionInput {

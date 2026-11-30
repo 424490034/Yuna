@@ -303,6 +303,8 @@ export enum IpcMainKey {
   BinaryToolChanged = 'binary-tool-changed',
   /** 托管进程状态变更推送（DSH / Hermes Dashboard 运行态，替代渲染层轮询） */
   ManagedToolStatusChanged = 'managed-tool-status-changed',
+  /** 知识库索引任务进度推送（状态/进度变化时推送，渲染层合帧刷新，替代 1.5s/2s 轮询） */
+  KnowledgeProgressChanged = 'yuna-shell:knowledgeProgress',
 
   /** 下载引擎监控事件推送（任务/速度/引擎/通知/Tracker/NAT） */
   Aria2MonitorEvent = 'aria2-monitor-event',
@@ -393,6 +395,8 @@ export enum StoreStorageKey {
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
   // info 本地模型设置（下载源等）
   LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
+  // info 本地模型整合包配置（根目录、挂载记录与接管资源）
+  LocalModelPackSettingsStore = 'LOCAL_MODEL_PACK_SETTINGS_STORE',
   // info Filee 文件转换设置（运行时安装目录等）
   FileeSettingsStore = 'FILEE_SETTINGS_STORE',
   // info GPT-SoVITS 本地语音合成设置（引擎目录/数据目录/语速等）

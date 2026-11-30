@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>侧边对话原型 - agent 页 / editor 页</title>
+<style>
+/* ===== 主题令牌：对应 features/yuna/styles/index.css 的 --void-* ===== */
+:root {
+  color-scheme: dark;
+  --void-bg-0: #111111;
+  --void-bg-1: #161616;
+  --void-bg-2: #1c1c1c;
+  --void-bg-3: #242424;
+  --void-fg-0: #f4f4f5;
+  --void-fg-1: #d6d6dc;
+  --void-fg-2: #a1a1aa;
+  --void-fg-3: #71717a;
+  --void-accent: #8b93ff;
+  --void-border: #2a2a2a;
+  --void-border-soft: rgba(255, 255, 255, 0.06);
+  --void-status-danger: #f87171;
+  --void-status-success: #4ade80;
+  --void-radius-sm: 6px;
+  --void-radius-md: 10px;
+  --void-radius-lg: 12px;
+  --void-font-size-xs: 11px;
+  --void-font-size-sm: 12px;
+  --void-font-size-md: 13px;
+  --void-font-size-lg: 14px;
+  --void-ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --void-ui-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --void-code-font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-color-scheme="light"] {
+  color-scheme: light;
+  --void-bg-0: #f5f5f7;
+  --void-bg-1: #ffffff;
+  --void-bg-2: #ffffff;
+  --void-bg-3: #e8e8ed;
+  --void-fg-0: #1d1d1f;
+  --void-fg-1: #3a3a3c;
+  --void-fg-2: #636366;
+  --void-fg-3: #8e8e93;
+  --void-accent: #0a84ff;
+  --void-border: #d2d2d7;
+  --void-border-soft: rgba(0, 0, 0, 0.06);
+  --void-status-danger: #dc2626;
+  --void-status-success: #16a34a;
+}
+
+/* ===== 原型外层控制条 ===== */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--void-bg-0);
+  color: var(--void-fg-0);
+  font-family: var(--void-ui-font-family);
+  font-size: var(--void-font-size-md);
+  transition: background-color 240ms var(--void-ease-out-expo), color 240ms var(--void-ease-out-expo);
+}
+.proto-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--void-border-soft);
+  position: sticky;
+  top: 0;
+  background: var(--void-bg-0);
+  z-index: 10;
+}
+.proto-toolbar .proto-title { font-size: var(--void-font-size-lg); font-weight: 600; }
+.proto-seg {
+  display: inline-flex;
+  padding: 4px;
+  gap: 4px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-md);
+}
+.proto-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--void-fg-2);
+  font: 500 12px var(--void-ui-font-family);
+  padding: 4px 12px;
+  border-radius: var(--void-radius-sm);
+  cursor: pointer;
+}
+.proto-seg button[aria-pressed="true"] { background: var(--void-bg-3); color: var(--void-fg-0); }
+.proto-seg button:focus-visible { outline: 2px solid var(--void-accent); outline-offset: 1px; }
+.proto-note { margin-left: auto; color: var(--void-fg-3); font-size: var(--void-font-size-sm); }
+
+/* ===== 共用：模拟 IDE 窗口 ===== */
+.stage { padding: 16px; }
+.window {
+  background: var(--void-bg-0);
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-lg);
+  overflow: hidden;
+  height: 640px;
+  display: flex;
+  flex-direction: column;
+}
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--void-bg-1);
+  border-bottom: 1px solid var(--void-border-soft);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+}
+.titlebar .win { margin-left: auto; display: inline-flex; gap: 8px; color: var(--void-fg-3); }
+.menubar {
+  display: flex;
+  gap: 12px;
+  padding: 4px 12px;
+  background: var(--void-bg-1);
+  border-bottom: 1px solid var(--void-border-soft);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+}
+
+/* ===== agent 页布局：左导航 | 主会话 | 侧边对话（设计稿分栏） ===== */
+.agent-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr);
+}
+.nav {
+  border-right: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+.nav-item {
+  font-size: var(--void-font-size-md);
+  color: var(--void-fg-1);
+  padding: 5px 8px;
+  border-radius: var(--void-radius-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-item.active { background: var(--void-bg-3); color: var(--void-fg-0); font-weight: 500; }
+.nav-group { font-size: var(--void-font-size-sm); color: var(--void-fg-3); padding: 10px 8px 4px; }
+
+.pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--void-border-soft);
+}
+.pane:last-child { border-right: 0; }
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: var(--void-font-size-sm);
+  font-weight: 500;
+  color: var(--void-fg-1);
+}
+.pane-head .dots { margin-left: auto; color: var(--void-fg-3); }
+
+/* 侧边对话 Tab 条 */
+.side-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+.side-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.side-tab[aria-selected="true"] { background: var(--void-bg-3); color: var(--void-fg-0); }
+.side-tab .x { color: var(--void-fg-3); }
+.icon-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--void-radius-sm);
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+.icon-btn:hover, .side-tab:hover { background: var(--void-bg-2); }
+.icon-btn:focus-visible, .side-tab:focus-visible { outline: 2px solid var(--void-accent); outline-offset: 1px; }
+.side-expand { margin-left: auto; }
+
+/* 消息区 */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+  padding: 8px 12px;
+  border-radius: var(--void-radius-lg);
+}
+.msg-ai { align-self: flex-start; max-width: 96%; display: flex; flex-direction: column; gap: 8px; color: var(--void-fg-0); }
+.ai-label { font-size: var(--void-font-size-sm); font-weight: 500; color: var(--void-fg-2); }
+.msg-ai ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.msg-ai code, .code-block {
+  font-family: var(--void-code-font-family);
+  font-size: 12px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border-soft);
+  border-radius: var(--void-radius-sm);
+}
+.msg-ai code { padding: 0 4px; }
+.code-block { padding: 8px 12px; color: var(--void-fg-1); white-space: pre-wrap; }
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--void-fg-3);
+  font-size: var(--void-font-size-sm);
+  flex-wrap: wrap;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  color: var(--void-fg-2);
+}
+.pill.side { border-color: var(--void-accent); color: var(--void-accent); background: color-mix(in srgb, var(--void-accent) 12%, transparent); }
+
+/* 正文选区高亮 + 选区浮层 */
+.sel-text {
+  background: color-mix(in srgb, var(--void-accent) 22%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--void-accent) 35%, transparent);
+}
+.sel-pop {
+  position: absolute;
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: var(--void-font-size-sm);
+  z-index: 4;
+  animation: selPopIn 140ms var(--void-ease-out-expo) both;
+}
+@keyframes selPopIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.sel-pop .act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--void-radius-sm);
+  color: var(--void-fg-1);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease;
+}
+.sel-pop .act:hover { background: var(--void-bg-3); }
+.sel-pop .act.side { color: var(--void-accent); }
+@media (prefers-reduced-motion: reduce) {
+  .sel-pop { animation: none; }
+}
+
+/* 消息工具栏图标（复制/编辑/重新生成/继续/回溯/分支/侧边提问/朗读） */
+.turn-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border-soft);
+}
+.turn-actions .tb {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--void-radius-sm);
+  color: var(--void-fg-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.turn-actions .tb:hover { background: var(--void-bg-3); color: var(--void-fg-0); }
+.turn-actions .tb.side { color: var(--void-accent); }
+.turn-actions .tb.new { box-shadow: inset 0 0 0 1px var(--void-accent); }
+.suggest {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: var(--void-radius-sm);
+  border: 1px solid var(--void-border-soft);
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+}
+
+/* 输入框 */
+.composer {
+  margin: 0 12px 12px;
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-lg);
+  background: var(--void-bg-1);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.composer .ph { color: var(--void-fg-3); }
+.composer-row { display: flex; align-items: center; gap: 8px; font-size: var(--void-font-size-sm); font-weight: 500; color: var(--void-fg-2); }
+.composer-row .mode { color: var(--void-accent); }
+.composer-row .spacer { flex: 1; }
+.send {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--void-radius-sm);
+  background: var(--void-accent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+
+/* 空态 */
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 16px;
+}
+.empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--void-radius-md);
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--void-fg-2);
+  font-size: 18px;
+}
+.empty-title { font-size: var(--void-font-size-lg); font-weight: 600; color: var(--void-fg-1); }
+.empty-desc { font-size: var(--void-font-size-sm); color: var(--void-fg-3); max-width: 280px; line-height: 1.6; }
+
+/* 关闭确认弹窗 */
+.modal-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+  z-index: 5;
+}
+.modal-mask.open { opacity: 1; pointer-events: auto; }
+.modal {
+  width: 320px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transform: translateY(6px) scale(0.98);
+  transition: transform 180ms var(--void-ease-out-expo);
+}
+.modal-mask.open .modal { transform: none; }
+.modal-title { display: flex; align-items: center; font-size: var(--void-font-size-lg); font-weight: 600; color: var(--void-fg-0); }
+.modal-title .icon-btn { margin-left: auto; }
+.modal-desc { font-size: var(--void-font-size-lg); color: var(--void-fg-1); }
+.modal-check { display: flex; align-items: center; gap: 8px; font-size: var(--void-font-size-lg); color: var(--void-fg-1); }
+.modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.btn {
+  border: 1px solid var(--void-border);
+  background: var(--void-bg-3);
+  color: var(--void-fg-0);
+  padding: 4px 12px;
+  border-radius: var(--void-radius-sm);
+  font: 500 12px var(--void-ui-font-family);
+  cursor: pointer;
+}
+.btn.danger { background: var(--void-status-danger); border-color: var(--void-status-danger); color: #fff; }
+
+/* ===== editor 页布局：活动栏 | 资源管理器 | 编辑器 | 右侧已有 AI 对话面板（主对话）；侧边对话为覆盖层 ===== */
+.editor-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 44px 180px minmax(0, 1fr) 380px;
+  position: relative;
+}
+
+/* 侧边对话覆盖层：覆盖编辑器 / 终端 / 资源管理器区域，主对话面板保持可见 */
+.side-overlay {
+  position: absolute;
+  top: 0;
+  right: 380px;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--void-bg-0);
+  border-right: 1px solid var(--void-border);
+  box-shadow: 24px 0 48px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+  animation: overlayIn 300ms var(--void-ease-out-expo) both;
+}
+:root[data-color-scheme="light"] .side-overlay { box-shadow: 24px 0 48px rgba(0, 0, 0, 0.12); }
+@keyframes overlayIn {
+  from { opacity: 0; transform: translateX(48px); }
+  to { opacity: 1; transform: none; }
+}
+.side-overlay.is-closing {
+  animation: overlayOut 225ms var(--void-ease-out-expo) both;
+}
+@keyframes overlayOut {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(48px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-overlay, .side-overlay.is-closing { animation: none; }
+}
+.activity {
+  background: var(--void-bg-1);
+  border-right: 1px solid var(--void-border-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  color: var(--void-fg-3);
+}
+.activity .act {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--void-radius-sm);
+  font-size: 16px;
+  position: relative;
+}
+.activity .act.active { color: var(--void-fg-0); }
+.activity .act.active::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--void-accent);
+}
+.explorer {
+  background: var(--void-bg-1);
+  border-right: 1px solid var(--void-border-soft);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--void-font-size-sm);
+}
+.explorer-head {
+  padding: 8px 12px;
+  font-weight: 500;
+  color: var(--void-fg-1);
+  display: flex;
+  gap: 12px;
+  border-bottom: 1px solid transparent;
+}
+.explorer-head span.active { color: var(--void-fg-0); }
+.tree { padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; }
+.tree .row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: var(--void-radius-sm); color: var(--void-fg-1); white-space: nowrap; }
+.tree .row .chev { color: var(--void-fg-3); width: 10px; }
+.tree .row .file { color: var(--void-fg-2); }
+.tree .row .name { font-family: var(--void-code-font-family); font-size: 12px; }
+.tree .row.open { background: var(--void-bg-3); color: var(--void-fg-0); }
+.tree .row .modified { color: var(--void-status-warning, #fbbf24); margin-left: auto; }
+
+.editor-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--void-border-soft);
+}
+.editor-tabs {
+  display: flex;
+  align-items: center;
+  background: var(--void-bg-1);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+}
+.editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-right: 1px solid var(--void-border-soft);
+  white-space: nowrap;
+}
+.editor-tab.active { background: var(--void-bg-0); color: var(--void-fg-0); border-top: 1px solid var(--void-accent); }
+.editor-tab .x { color: var(--void-fg-3); }
+.breadcrumb { display: flex; gap: 6px; padding: 6px 12px; font-size: var(--void-font-size-xs); color: var(--void-fg-3); }
+.code-lines {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 0;
+  font-family: var(--void-code-font-family);
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--void-fg-1);
+  overflow: hidden;
+}
+.code-line { display: flex; gap: 16px; padding: 0 12px; white-space: pre; }
+.code-line .ln { width: 28px; text-align: right; color: var(--void-fg-3); user-select: none; }
+.code-line .kw { color: var(--void-accent); }
+.code-line .str { color: var(--void-status-success); }
+.code-line .cm { color: var(--void-fg-3); }
+.code-line.sel { background: color-mix(in srgb, var(--void-accent) 18%, transparent); }
+.sel-toolbar {
+  position: absolute;
+  left: 56px;
+  top: 96px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--void-bg-2);
+  border: 1px solid var(--void-border);
+  border-radius: var(--void-radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: var(--void-font-size-sm);
+  z-index: 3;
+}
+.sel-toolbar .act {
+  padding: 3px 8px;
+  border-radius: var(--void-radius-sm);
+  color: var(--void-fg-1);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sel-toolbar .act.side { color: var(--void-accent); }
+.sel-toolbar .act:hover { background: var(--void-bg-3); }
+.statusbar {
+  display: flex;
+  gap: 16px;
+  padding: 4px 12px;
+  background: var(--void-bg-1);
+  border-top: 1px solid var(--void-border-soft);
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-2);
+}
+
+/* ===== editor 右侧：已有 AI 对话面板（主对话，沿用 ref-editor-chat-tab-rail 风格） ===== */
+.ai-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--void-bg-1);
+  border-left: 1px solid var(--void-border-soft);
+  position: relative;
+}
+.ai-rail.with-side { border-right: 0; }
+.rail-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--void-border-soft);
+}
+.rail-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--void-radius-sm);
+  font-size: var(--void-font-size-sm);
+  color: var(--void-fg-2);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+}
+.rail-tab.is-active { background: var(--void-bg-3); color: var(--void-fg-0); }
+.rail-tab .x { color: var(--void-fg-3); }
+.rail-tabs .spacer { flex: 1; }
+.ai-rail .scroll { padding: 12px; }
+.ai-msg-sel .sel-text { cursor: text; }
+
+/* 侧边对话（覆盖层内部）：Tab 条 + 消息流 + composer */
+.side-rail {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--void-bg-0);
+}
+.side-rail .side-tabs { padding: 6px 8px; }
+.side-rail .scroll { padding: 12px; }
+.side-rail .composer { margin: 0 10px 10px; }
+.side-rail .msg-user { max-width: 80%; }
+
+/* 带入侧边对话的引用块（选中文案 / 主会话最近进展） */
+.quote-block {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--void-border-soft);
+  border-left: 2px solid var(--void-accent);
+  border-radius: var(--void-radius-sm);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-sm);
+  line-height: 1.6;
+  margin-bottom: 12px;
+}
+.quote-block .qb-label { color: var(--void-fg-3); white-space: nowrap; }
+.quote-block .qb-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="proto-toolbar">
+  <span class="proto-title">侧边对话原型</span>
+  <div class="proto-seg" id="pageSeg">
+    <button data-page="agent" aria-pressed="true">agent 页</button>
+    <button data-page="editor" aria-pressed="false">editor 页</button>
+  </div>
+  <div class="proto-seg" id="stateSeg">
+    <button data-state="empty" aria-pressed="true">空态</button>
+    <button data-state="selecting" aria-pressed="false">选中文本</button>
+    <button data-state="active" aria-pressed="false">对话进行中</button>
+    <button data-state="multi" aria-pressed="false">多个侧边对话</button>
+    <button data-state="delete" aria-pressed="false">关闭确认</button>
+  </div>
+  <div class="proto-seg" id="themeSeg">
+    <button data-theme="dark" aria-pressed="true">深色</button>
+    <button data-theme="light" aria-pressed="false">浅色</button>
+  </div>
+  <span class="proto-note">颜色全部取自 --void-* 令牌</span>
+</div>
+<div class="stage">
+  <div id="agentStage">
+    <div class="window" style="position:relative;">
+      <div class="titlebar"><span>▢</span><span>项目定位分析</span><span class="win"><span>—</span><span>▢</span><span>×</span></span></div>
+      <div class="menubar"><span>文件</span><span>编辑</span><span>查看</span><span>终端</span><span>帮助</span></div>
+      <div class="agent-grid">
+        <div class="nav">
+          <div class="nav-item">⊕ 新建任务</div>
+          <div class="nav-item">◈ 插件市场</div>
+          <div class="nav-item">◎ 自动化</div>
+          <div class="nav-item">▣ 模板库</div>
+          <div class="nav-item">✎ 我的作品</div>
+          <div class="nav-group">项目 ▾</div>
+          <div class="nav-item">newchiwan-design, chiwan-web5</div>
+          <div class="nav-item active">项目定位分析</div>
+          <div class="nav-item">antd v5 升级 v6 前置扫描</div>
+          <div class="nav-item">Fix Module Declaration Error</div>
+        </div>
+        <div class="pane" style="position:relative;">
+          <div class="pane-head"><span>▣ 项目定位分析</span><span class="dots">···</span></div>
+          <div class="scroll" id="agentMainScroll">
+            <div class="msg-ai">
+              <div class="ai-label">TRAE</div>
+              <div>核心内容：</div>
+              <ul>
+                <li><b>定位</b>：<span id="agentSelText">内部统一 UI 组件库，提供组件实现 + 主题令牌 + 统一导入 + dumi 文档站</span></li>
+                <li><b>技术栈</b>：React 18 + TypeScript 5 + styled-components 6 + antd 6.x</li>
+                <li><b>主要包</b>：<code>packages/ui</code> — 组件实现；<code>packages/theme</code> — 主题令牌</li>
+              </ul>
+            </div>
+            <div class="actions">
+              <span class="turn-actions"><span class="tb">⧉</span><span class="tb">✎</span><span class="tb">↻</span><span class="tb">▶</span><span class="tb">⎇</span><span class="tb">⤶</span><span class="tb side new" data-action="open-side" title="在侧边对话中提问">◎</span><span class="tb">🔊</span></span>
+            </div>
+            <div class="suggest">好的，启动文档站 →</div>
+            <div class="suggest">帮我检查组件是否都带了 index.md</div>
+          </div>
+          <div class="sel-pop" id="agentSelPop" hidden>
+            <span class="act" data-action="add-to-composer">⎘ 添加到对话</span><span class="act side" data-action="open-side">◎ 在侧边对话中提问</span>
+          </div>
+          <div class="composer">
+            <div class="ph" id="agentMainPh">◎ 添加上下文 / 使用命令和技能</div>
+            <div class="composer-row"><span>＋</span><span class="mode">⚡ 完全访问</span><span class="spacer"></span><span>glm-5.3-flash ⌄</span><span class="send">↑</span></div>
+          </div>
+        </div>
+        <div class="pane" id="agentSidePane">
+          <div class="side-tabs" id="agentSideTabs"></div>
+          <div class="scroll" id="agentSideScroll"></div>
+          <div class="composer">
+            <div class="ph">输入上下文 / 使用 @ 引用</div>
+            <div class="composer-row"><span>＋</span><span class="mode">⚡ 完全访问</span><span class="spacer"></span><span>glm-5.3-flash ⌄</span><span class="send">↑</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-mask" id="agentModal">
+        <div class="modal">
+          <div class="modal-title">关闭并删除侧边对话？<button class="icon-btn" data-action="close-modal" aria-label="关闭">×</button></div>
+          <div class="modal-desc">该对话的聊天记录将被删除，且无法恢复。</div>
+          <label class="modal-check"><input type="checkbox" id="agentNoRemind" /> 不再提示</label>
+          <div class="modal-btns"><button class="btn" data-action="close-modal">取消</button><button class="btn danger" data-action="confirm-delete">关闭并删除</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="editorStage" hidden>
+    <div class="window" style="position:relative;">
+      <div class="titlebar"><span>▢</span><span>yuan-platform — Visual Studio Code 风格</span><span class="win"><span>—</span><span>▢</span><span>×</span></span></div>
+      <div class="editor-grid" id="editorGrid">
+        <div class="activity">
+          <div class="act active">▤</div><div class="act">⌕</div><div class="act">⎇</div><div class="act">▷</div><div class="act">◈</div><div class="act">⬡</div>
+        </div>
+        <div class="explorer">
+          <div class="explorer-head"><span class="active">资源管理器</span><span>大纲</span></div>
+          <div class="tree">
+            <div class="row"><span class="chev">▾</span><span>▸ src</span></div>
+            <div class="row"><span class="chev"></span><span class="chev">▾</span><span>▸ renderer</span></div>
+            <div class="row open"><span class="chev"></span><span class="chev"></span><span class="chev">▾</span><span class="file">⬡</span><span class="name">ShellWorkspaceGrid.tsx</span></div>
+            <div class="row"><span class="chev"></span><span class="chev"></span><span class="chev">▾</span><span class="file">TS</span><span class="name">AppMainWorkspace.tsx</span><span class="modified">M</span></div>
+            <div class="row"><span class="chev"></span><span class="chev"></span><span class="chev">▾</span><span class="file">TS</span><span class="name">useThreads.ts</span></div>
+            <div class="row"><span class="chev"></span><span class="chev"></span><span class="chev">▾</span><span class="file">TS</span><span class="name">useStreamingChat.ts</span></div>
+            <div class="row"><span class="chev"></span><span class="chev"></span><span class="chev">▾</span><span class="file">◈</span><span class="name">ide</span></div>
+          </div>
+          <div class="tree" style="margin-top:auto;border-top:1px solid var(--void-border-soft);">
+            <div class="row"><span class="chev">▾</span><span>大纲</span></div>
+          </div>
+        </div>
+        <div class="editor-area">
+          <div class="editor-tabs">
+            <div class="editor-tab active"><span>⬡</span>ShellWorkspaceGrid.tsx<span class="x">×</span></div>
+            <div class="editor-tab"><span>TS</span>AppMainWorkspace.tsx</div>
+          </div>
+          <div class="breadcrumb">src › renderer › packages › ide › src › components › shell</div>
+          <div class="code-lines" id="editorCode"></div>
+          <div class="statusbar"><span>⎇ vite</span><span>⊗ 0 ⚠ 0</span><span class="spacer" style="flex:1;"></span><span>Ln 12, Col 24</span><span>UTF-8</span><span>TypeScript</span></div>
+        </div>
+        <div class="ai-rail" id="editorAiRail">
+          <div class="rail-tabs">
+            <span class="rail-tab is-active"><span>⬡</span>修复侧栏布局<span class="x">×</span></span>
+            <span class="rail-tab">梳理登录流程</span>
+            <span class="spacer"></span><span class="icon-btn" aria-label="新建对话">＋</span><span class="icon-btn" aria-label="历史">◷</span><span class="icon-btn" aria-label="更多">···</span>
+          </div>
+          <div class="scroll" id="editorMainChat">
+            <div class="msg-user">帮我检查 ShellWorkspaceGrid 右列宽度限制</div>
+            <div class="msg-ai">
+              <div class="ai-label">TRAE</div>
+              <div class="ai-msg-sel" id="editorAiMsg">右列宽度由 <code>clampSidebarLayout</code> 统一夹紧，取值范围 260–1280px，拖拽分隔条时先读取 <code>rightWidth</code> 再夹紧。</div>
+              <div class="actions">
+                <span class="turn-actions"><span class="tb">⧉</span><span class="tb">✎</span><span class="tb">↻</span><span class="tb">▶</span><span class="tb">⎇</span><span class="tb">⤶</span><span class="tb side new" data-action="open-side" title="在侧边对话中提问">◎</span><span class="tb">🔊</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="ph" id="editorMainPh">询问关于当前文件或选区的问题…</div>
+            <div class="composer-row"><span>＋</span><span class="mode">⚡ 完全访问</span><span class="spacer"></span><span>glm-5.3-flash ⌄</span><span class="send">↑</span></div>
+          </div>
+          <div class="sel-pop" id="editorSelPop" hidden>
+            <span class="act" data-action="add-to-composer">⎘ 添加到对话</span><span class="act side" data-action="open-side">◎ 在侧边对话中提问</span>
+          </div>
+        </div>
+        <div class="side-overlay" id="editorSideOverlay" hidden>
+          <div class="side-rail">
+            <div class="side-tabs" id="editorSideTabs"></div>
+            <div class="scroll" id="editorSideChat"></div>
+            <div class="composer">
+              <div class="ph">输入上下文 / 使用 @ 引用</div>
+              <div class="composer-row"><span>＋</span><span class="mode">⚡ 完全访问</span><span class="spacer"></span><span>glm-5.3-flash ⌄</span><span class="send">↑</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-mask" id="editorModal">
+        <div class="modal">
+          <div class="modal-title">关闭并删除侧边对话？<button class="icon-btn" data-action="close-modal" aria-label="关闭">×</button></div>
+          <div class="modal-desc">该对话的聊天记录将被删除，且无法恢复。</div>
+          <label class="modal-check"><input type="checkbox" id="editorNoRemind" /> 不再提示</label>
+          <div class="modal-btns"><button class="btn" data-action="close-modal">取消</button><button class="btn danger" data-action="confirm-delete">关闭并删除</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  // 当前选中的页面 / 状态 / 主题
+  var page = "agent", state = "empty";
+
+  // ---------- 工具：切换分段按钮的选中态 ----------
+  function setSeg(segEl, attr, value) {
+    Array.prototype.forEach.call(segEl.querySelectorAll("button"), function (b) {
+      b.setAttribute("aria-pressed", String(b.dataset[attr] === value));
+    });
+  }
+
+  // ---------- 工具：高亮正文选区并显示选区浮层 ----------
+  function showSelection(popEl, selEl) {
+    selEl.classList.add("sel-text");
+    var r = selEl.getBoundingClientRect();
+    var pr = popEl.offsetParent.getBoundingClientRect();
+    popEl.hidden = false;
+    popEl.style.top = (r.bottom - pr.top + 6) + "px";
+    popEl.style.left = Math.max(8, r.left - pr.left) + "px";
+  }
+  function hideSelection(popEl, selEl) {
+    popEl.hidden = true;
+    if (selEl) selEl.classList.remove("sel-text");
+  }
+
+  // ---------- agent 页 ----------
+  var agentTabs = document.getElementById("agentSideTabs");
+  var agentScroll = document.getElementById("agentSideScroll");
+  var agentModal = document.getElementById("agentModal");
+  var agentSelPop = document.getElementById("agentSelPop");
+  var agentSelText = document.getElementById("agentSelText");
+
+  var AGENT_ACTIVE_HTML =
+    '<div class="quote-block"><span class="qb-label">来自主对话</span><span class="qb-text">内部统一 UI 组件库，提供组件实现 + 主题令牌 + 统一导入 + dumi 文档站</span></div>' +
+    '<div class="msg-user">梳理 @newchiwan-ui 的组件目录结构</div>' +
+    '<div class="msg-ai"><div class="ai-label">TRAE</div>' +
+    '<div>newchiwan 共包含 7 个一级目录（packages/ui）：</div>' +
+    '<div class="code-block">component/     组件实现目录\nconfig/        构建与样式配置\ndocs/          站点文档（dumi）\npublic/        静态资源\nscripts/       生成脚本\ntheme/         主题令牌\nutils/         工具函数</div>' +
+    '<div class="actions"><span class="turn-actions"><span class="tb">⧉</span><span class="tb">↻</span></span>' +
+    '<span class="pill side" data-action="back-to-main">⊕ 生成摘要带回主对话</span></div></div>';
+
+  function agentTabHTML(title, selected) {
+    return '<span class="side-tab" role="tab" aria-selected="' + selected + '" data-action="switch-tab">' +
+      '<span>◎</span><span class="title">' + title + '</span><span class="x" data-action="close-side">×</span></span>';
+  }
+
+  function renderAgent() {
+    hideSelection(agentSelPop, null);
+    if (state === "empty" || state === "selecting") {
+      agentTabs.innerHTML = agentTabHTML("侧边对话 1", "true") +
+        '<button class="icon-btn" data-action="new-side" aria-label="新建侧边对话">＋</button><span class="side-expand dots">⤢</span>';
+      agentScroll.innerHTML = '<div class="empty"><div class="empty-icon">◎</div><div class="empty-title">侧边对话</div>' +
+        '<div class="empty-desc">侧边对话已带入主会话上下文，可在此继续交流，不打扰当前任务。</div></div>';
+      if (state === "selecting") {
+        // 选中文本态：主对话正文高亮，浮层显示两个动作
+        requestAnimationFrame(function () { showSelection(agentSelPop, agentSelText); });
+      }
+    } else if (state === "active") {
+      agentTabs.innerHTML = agentTabHTML("侧边对话 1", "true") +
+        '<button class="icon-btn" data-action="new-side" aria-label="新建侧边对话">＋</button><span class="side-expand dots">⤢</span>';
+      agentScroll.innerHTML = AGENT_ACTIVE_HTML;
+    } else if (state === "multi") {
+      agentTabs.innerHTML = agentTabHTML("测一下新的对话风格", "false") + agentTabHTML("侧边对话 2", "true") +
+        '<button class="icon-btn" data-action="new-side" aria-label="新建侧边对话">＋</button><span class="side-expand dots">⤢</span>';
+      agentScroll.innerHTML = AGENT_ACTIVE_HTML;
+    }
+  }
+
+  // ---------- editor 页 ----------
+  var editorOverlay = document.getElementById("editorSideOverlay");
+  var editorGrid = document.getElementById("editorGrid");
+  var editorTabs = document.getElementById("editorSideTabs");
+  var editorChat = document.getElementById("editorSideChat");
+  var editorModal = document.getElementById("editorModal");
+  var editorSelPop = document.getElementById("editorSelPop");
+  var editorAiMsg = document.getElementById("editorAiMsg");
+
+  var EDITOR_ACTIVE_HTML =
+    '<div class="quote-block"><span class="qb-label">来自主对话</span><span class="qb-text">右列宽度由 clampSidebarLayout 统一夹紧，取值范围 260–1280px，拖拽分隔条时先读取 rightWidth 再夹紧。</span></div>' +
+    '<div class="msg-user">那最小值能改到 200 吗？<span class="ref-chip">@ShellWorkspaceGrid.tsx</span></div>' +
+    '<div class="msg-ai"><div class="ai-label">TRAE</div>' +
+    '<div>可以，但需要同步调整 <code>clampSidebarLayout</code> 的下限常量，并注意两个关联点：</div>' +
+    '<ul><li><code>sidebarLayout</code> 持久化字段需做兼容，旧值 260 会自动夹紧到 200</li><li><AgentChatPanel /> 的最小内容宽度为 180px，留出 20px 余量</li></ul>' +
+    '<div class="actions"><span class="turn-actions"><span class="tb">⧉</span><span class="tb">↻</span></span>' +
+    '<span class="pill side" data-action="back-to-main">⊕ 生成摘要带回主对话</span></div></div>';
+
+  // 覆盖层开关：带切换动效（展开：覆盖层从右滑入并覆盖左侧编辑器/终端/资源管理器；收起：反向）
+  var overlayOpen = false;
+  function setEditorOverlay(open) {
+    if (open === overlayOpen) return;
+    overlayOpen = open;
+    if (open) {
+      hideSelection(editorSelPop, editorAiMsg);
+      editorOverlay.hidden = false;
+      editorOverlay.classList.remove("is-closing");
+      editorGrid.classList.add("has-side");
+    } else {
+      editorOverlay.classList.add("is-closing");
+      editorGrid.classList.remove("has-side");
+      setTimeout(function () { if (!overlayOpen) editorOverlay.hidden = true; }, 240);
+    }
+  }
+
+  function renderEditor() {
+    var show = state === "active" || state === "multi";
+    if (state === "selecting") {
+      // 选中文本态：主对话正文高亮，浮层显示两个动作
+      requestAnimationFrame(function () { showSelection(editorSelPop, editorAiMsg); });
+    } else if (!show) {
+      hideSelection(editorSelPop, null);
+    }
+    if (show !== overlayOpen) setEditorOverlay(show);
+    if (state === "active") {
+      editorTabs.innerHTML = agentTabHTML("侧边对话 1", "true") +
+        '<button class="icon-btn" data-action="new-side" aria-label="新建侧边对话">＋</button><span class="side-expand dots">⤢</span>';
+      editorChat.innerHTML = EDITOR_ACTIVE_HTML;
+    } else if (state === "multi") {
+      editorTabs.innerHTML = agentTabHTML("测一下新的对话风格", "false") + agentTabHTML("侧边对话 2", "true") +
+        '<button class="icon-btn" data-action="new-side" aria-label="新建侧边对话">＋</button><span class="side-expand dots">⤢</span>';
+      editorChat.innerHTML = EDITOR_ACTIVE_HTML;
+    }
+  }
+
+  // ---------- 编辑器示例代码（带选区高亮） ----------
+  var codeLines = [
+    ["import { ShellWorkspaceColumns } from './ShellWorkspaceColumns';", false],
+    ["import { useResizeRails } from '../hooks/useResizeRails';", false],
+    ["", false],
+    ["// 五列网格布局：左导航 | 主内容 | 右侧栏", false],
+    ["export const ShellWorkspaceGrid: React.FC<GridProps> = ({ layoutMode }) => {", false],
+    ["  const layout = useMemo(() => clampSidebarLayout(state.rightWidth), [state.rightWidth]);", true],
+    ["  const columns = useMemo(() => buildColumns(layoutMode, layout), [layoutMode, layout]);", true],
+    ["  return (", false],
+    ["    <div className='shell-grid' style={{ gridTemplateColumns: columns }}>", false],
+    ["      <LeftSidebar />", false],
+    ["      <MainContent />", false],
+    ["      <RightSidebar layoutMode={layoutMode} />", false],
+    ["    </div>", false],
+    ["  );", false],
+    ["};", false]
+  ];
+  document.getElementById("editorCode").innerHTML = codeLines.map(function (l, i) {
+    return '<div class="code-line' + (l[1] ? " sel" : "") + '"><span class="ln">' + (i + 1) + '</span><span>' + l[0] + '</span></div>';
+  }).join("");
+
+  // ---------- 渲染调度 ----------
+  function render() {
+    document.getElementById("agentStage").hidden = page !== "agent";
+    document.getElementById("editorStage").hidden = page !== "editor";
+    if (page === "agent") renderAgent(); else renderEditor();
+  }
+
+  // ---------- 事件绑定 ----------
+  document.getElementById("pageSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-page]"); if (!b) return;
+    page = b.dataset.page; setSeg(this, "page", page); render();
+  });
+  document.getElementById("stateSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-state]"); if (!b) return;
+    if (b.dataset.state === "delete") { (page === "agent" ? agentModal : editorModal).classList.add("open"); return; }
+    state = b.dataset.state; setSeg(this, "state", state); render();
+    agentModal.classList.remove("open"); editorModal.classList.remove("open");
+  });
+  document.getElementById("themeSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-theme]"); if (!b) return;
+    document.documentElement.setAttribute("data-color-scheme", b.dataset.theme);
+    setSeg(this, "theme", b.dataset.theme);
+  });
+
+  // ---------- 工具：统一切换状态并同步分段按钮 ----------
+  function setState(next) {
+    state = next; setSeg(document.getElementById("stateSeg"), "state", state); render();
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest("[data-action]"); if (!t) return;
+    var act = t.dataset.action;
+    if (act === "open-side") {
+      // 选区浮层 / 工具栏按钮：打开侧边对话并带入选中内容
+      if (page === "editor") { var m = document.getElementById("editorMainPh"); if (m) m.textContent = "询问关于当前文件或选区的问题…"; }
+      setState("active");
+    }
+    else if (act === "add-to-composer") {
+      // 添加到对话：把选中内容作为引用填入主对话 composer，不打开侧边对话
+      var ph = page === "agent" ? document.getElementById("agentMainPh") : document.getElementById("editorMainPh");
+      if (ph) ph.innerHTML = '<span class="ref-chip">「' + (page === "agent" ? "内部统一 UI 组件库…" : "右列宽度由 clampSidebarLayout…") + '」</span> 请解释这段内容';
+      setState(page === "agent" ? "empty" : "empty");
+    }
+    else if (act === "new-side") { setState("multi"); }
+    else if (act === "close-side") { (page === "agent" ? agentModal : editorModal).classList.add("open"); }
+    else if (act === "close-modal") { agentModal.classList.remove("open"); editorModal.classList.remove("open"); }
+    else if (act === "confirm-delete") {
+      agentModal.classList.remove("open"); editorModal.classList.remove("open");
+      setState("empty");
+    }
+    else if (act === "back-to-main") {
+      // 生成摘要带回主对话：侧边对话收起，主对话 composer 出现摘要引用
+      var main = page === "agent" ? document.getElementById("agentMainPh") : document.getElementById("editorMainPh");
+      if (main) main.innerHTML = '<span class="ref-chip">摘要 · 来自侧边对话</span> 请基于这份摘要继续';
+      setState("empty");
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

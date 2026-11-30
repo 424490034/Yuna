@@ -11,6 +11,7 @@ import {
   normalizeVoiceSttSettings,
   type VoiceSttSettings,
 } from '../../../../../shared/ide/voiceSttSettings';
+import type { VoiceProfile } from '../../../../../shared/ide/voiceTtsSettings';
 import {
   normalizeVoiceTtsSettings,
   resolveTtsProfile,
@@ -50,6 +51,10 @@ export {
   normalizeTtsCacheEnabled,
   normalizeTtsCacheLimitMb,
   resolveTtsProfile,
+  resolveTtsProfileWithVoiceProfile,
+  mergeVoiceProfile,
+  normalizeVoiceProfiles,
+  normalizeVoiceBindings,
   hasTtsOverride,
   isTtsEntryId,
   normalizeTtsOverride,
@@ -66,9 +71,25 @@ export {
   type TtsOverride,
   type TtsOverrides,
   type TtsVoiceParams,
+  type VoiceProfile,
+  type VoiceProfileEngine,
   type VoiceTtsEngine,
   type VoiceTtsSettings,
 } from '../../../../../shared/ide/voiceTtsSettings';
+
+/** 解析入口生效的音色档案：explicitProfileId 优先于入口绑定；悬空（档案已删）返回 null */
+export function resolveVoiceProfileForEntry(
+  entry?: TtsEntryId,
+  explicitProfileId?: string,
+  input?: ResolveVoiceSettingsInput,
+): VoiceProfile | null {
+  const settings = resolveVoiceTtsSettings(input);
+  const profileId = explicitProfileId || (entry ? settings.voiceBindings[entry] : undefined);
+  if (!profileId) {
+    return null;
+  }
+  return settings.voiceProfiles.find((profile) => profile.id === profileId) ?? null;
+}
 
 /** 解析输入（注入设置快照，测试可覆盖） */
 export interface ResolveVoiceSettingsInput {

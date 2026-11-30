@@ -430,10 +430,16 @@ class DaemonRunner {
 		removeDaemonPid(this.#dir);
 		const [command, ...rest] = hello.client.exe;
 		const child = spawn(command, [...rest, DAEMON_WORKER_ARG], {
+			// 换届后的守护进程同样以运行时目录为工作目录，不继承项目目录。
+			cwd: this.#dir,
 			detached: true,
 			windowsHide: true,
 			stdio: 'ignore',
 			env: { ...process.env, [DAEMON_RESUME_ENV]: '1' },
+		});
+		// 换届进程拉起失败只记录诊断，本进程仍按规划退出，由后续连接重新拉起。
+		child.once('error', (error) => {
+			this.#log(`failed to restart daemon: ${error.message}`);
 		});
 		child.unref();
 		this.#finish();

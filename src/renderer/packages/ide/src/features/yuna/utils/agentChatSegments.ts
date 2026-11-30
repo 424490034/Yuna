@@ -17,6 +17,7 @@ import {
 import { classifyUnifiedDiffLines } from './unifiedDiffLines';
 import { DYNAMIC_UI_FENCE_LANGUAGE } from '../components/panel/widgetBlockUtils';
 import { summarizeTerminalArgs } from './terminalToolSummary';
+import { readMediaAttachmentSource, type MediaAttachmentSource } from './mediaAttachmentCore';
 
 /**
  * 将助手消息拆成 Markdown / 活动行 / 内联文件编辑卡片（Cursor 风格）。
@@ -88,6 +89,10 @@ export type ActivitySegment = {
 	resultLines?: ActivityResultLine[];
 	/** resultLines 对应的工具名，用于选择渲染样式 */
 	resultKind?: 'search' | 'read' | 'dir' | 'plain';
+	/** 图片实际来源文件绝对路径（工具结果字段存在时透传，供媒体展示） */
+	mediaPath?: string;
+	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
+	displayTargets?: string[];
 };
 
 export type ToolCallSegment = {
@@ -96,6 +101,10 @@ export type ToolCallSegment = {
 	args: Record<string, unknown>;
 	result?: string;
 	success?: boolean;
+	/** 图片实际来源文件绝对路径（工具结果字段存在时透传，供媒体展示） */
+	mediaPath?: string;
+	/** 结果对应的展示目标列表（工具结果字段存在时透传，供媒体展示） */
+	displayTargets?: string[];
 };
 
 /** 内部 URL 模式（scheme://；xd:// / skill:// / local:// 等协议设备调用判定） */
@@ -2204,6 +2213,17 @@ export function classifyToolRenderClass(
 	return 'tool_call';
 }
 
+/** 把媒体字段附加到工具产出的活动行上（无字段原样返回，不引入空块） */
+function attachMediaToActivitySegments(
+	segments: AssistantSegment[],
+	media: MediaAttachmentSource | undefined,
+): AssistantSegment[] {
+	if (!media) {
+		return segments;
+	}
+	return segments.map((seg) => (seg.type === 'activity' ? { ...seg, ...media } : seg));
+}
+
 export function segmentAssistantContentUnified(content: string, options?: SegmentAssistantOptions): AssistantSegment[] {
 	const t = options?.t ?? defaultT;
 	const dbg = agentSegmentDebugEnabled();
@@ -2232,7 +2252,11 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 			if (renderClass === 'activity') {
 				// info 探索类工具保留 legacy activity 行（groupActivities 折叠为「探索组」，与上游一致观感）
 				const mini = structuredToLegacyAgentXml({ _asyncAssistant: 1, v: 1, parts: [part] });
-				merged.push(...extractToolSegments(mini, t).segments);
+				const activitySegments = extractToolSegments(mini, t).segments;
+				// info 媒体字段（图片读取等产物）附加到活动行，供渲染层展示
+				merged.push(
+					...attachMediaToActivitySegments(activitySegments, readMediaAttachmentSource(part)),
+				);
 				continue;
 			}
 			if (renderClass === 'file_edit') {
@@ -2243,12 +2267,14 @@ export function segmentAssistantContentUnified(content: string, options?: Segmen
 				continue;
 			}
 			// info 结果型工具直接产出 tool_call 卡片段（AgentToolCard 渲染：参数摘要+状态徽标，可展开详情）
+			const media = readMediaAttachmentSource(part);
 			merged.push({
 				type: 'tool_call',
 				name: part.name,
 				args: part.args,
 				result: part.result,
 				success: part.success,
+				...(media ?? {}),
 			});
 		}
 		/** `parts: []` 或仅有空 text 时落盘 JSON 无可见内容，避免把原始协议串显示给用户 */

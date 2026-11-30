@@ -1,6 +1,7 @@
 /**
  * ask 工具契约：模型用一段 HTML `<form>` 向用户提问，等待提交后返回表单数据。
  */
+import { parseHTML } from 'linkedom';
 import { z } from 'zod';
 import type { HtmlFormData, OptionNote } from '../../../../../shared/ide/askForm/types';
 
@@ -33,9 +34,62 @@ export const ASK_TOOL_DESCRIPTION =
 	'</instruction>';
 
 /** ask 工具输入：单个 HTML 表单 */
-export const askInputSchema = z.object({
-	html: z.string().min(1).describe('one HTML <form>'),
-});
+export const ASK_SPLIT_RADIO_ERROR =
+	'Error: one <fieldset> must use a single radio name. Split the questions into separate fieldsets or give every radio in the fieldset the same `name`.';
+
+/** 同一 fieldset 内出现的多个 radio name */
+export interface SplitRadioFieldset {
+	/** fieldset 标题（legend 文本，缺省为空） */
+	legend: string;
+	/** 该 fieldset 直属的 radio name */
+	names: string[];
+}
+
+/**
+ * 找出同一 fieldset 内使用不同 radio name 的分组。
+ * 嵌套 fieldset 只统计各自直属的 radio，不把子分组算进父分组。
+ * @param html 模型提交的 HTML 表单
+ */
+export function findSplitRadioFieldsets(html: string): SplitRadioFieldset[] {
+	const { document } = parseHTML(html);
+	const split: SplitRadioFieldset[] = [];
+	for (const fieldset of document.querySelectorAll('fieldset')) {
+		const names = new Set<string>();
+		for (const radio of fieldset.querySelectorAll('input[type="radio"]')) {
+			if (radio.closest('fieldset') !== fieldset) {
+				continue;
+			}
+			const name = (radio.getAttribute('name') ?? '').trim();
+			if (name !== '') {
+				names.add(name);
+			}
+		}
+		if (names.size > 1) {
+			const legend = (fieldset.querySelector('legend')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+			split.push({ legend, names: [...names] });
+		}
+	}
+	return split;
+}
+
+/** ask 输入：单个 HTML 表单；同 fieldset 多 radio name 在进入用户等待前直接拒绝 */
+export const askInputSchema = z
+	.object({
+		html: z.string().min(1).describe('one HTML <form>'),
+	})
+	.superRefine((value, ctx) => {
+		const split = findSplitRadioFieldsets(value.html);
+		if (split.length === 0) {
+			return;
+		}
+		const detail = split
+			.map((group) => `${group.legend === '' ? '(untitled fieldset)' : group.legend}: ${group.names.join(', ')}`)
+			.join('; ');
+		ctx.addIssue({
+			code: 'custom',
+			message: `${ASK_SPLIT_RADIO_ERROR} Offending fieldset(s): ${detail}`,
+		});
+	});
 
 /** ask 工具输入类型 */
 export type AskToolInput = z.infer<typeof askInputSchema>;

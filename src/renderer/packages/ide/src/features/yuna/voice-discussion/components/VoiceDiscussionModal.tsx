@@ -13,6 +13,7 @@ import { BriefCard } from './BriefCard';
 import { DepthMenu } from './DepthMenu';
 import { GuideScreen } from './GuideScreen';
 import { MiniPill } from './MiniPill';
+import { ModeratorRosterBar } from './ModeratorRosterBar';
 import { RailBar } from './RailBar';
 import { SubtitleFlow } from './SubtitleFlow';
 import { VoiceControls } from './VoiceControls';
@@ -248,6 +249,11 @@ export function VoiceDiscussionModal({
     setSubtitleOn((v) => !v);
   }, []);
 
+  /** 主持人模式切换：讨论中随时切换（brief 收敛视图不提供） */
+  const handleToggleModerator = useCallback((): void => {
+    void client.setModerator(!client.moderatorOn);
+  }, [client]);
+
   /** 深度菜单开合 */
   const handleToggleDepthMenu = useCallback((): void => {
     setDepthMenuOpen((v) => !v);
@@ -292,6 +298,8 @@ export function VoiceDiscussionModal({
             elapsedSec={client.elapsedSec}
             subtitleOn={subtitleOn}
             onToggleSubtitle={handleToggleSubtitle}
+            moderatorOn={client.moderatorOn}
+            onToggleModerator={handleToggleModerator}
             onToggleDepthMenu={handleToggleDepthMenu}
             onMinimize={client.minimize}
             onClose={onClose}
@@ -306,6 +314,8 @@ export function VoiceDiscussionModal({
             elapsedSec={client.elapsedSec}
             subtitleOn={subtitleOn}
             onToggleSubtitle={handleToggleSubtitle}
+            moderatorOn={client.moderatorOn}
+            onToggleModerator={handleToggleModerator}
             onToggleDepthMenu={handleToggleDepthMenu}
             onMinimize={client.minimize}
             onClose={onClose}
@@ -322,6 +332,9 @@ export function VoiceDiscussionModal({
             pending={client.pending}
             onConfirmPending={client.confirmPending}
           />
+          {client.moderatorOn && client.moderatorRoster ? (
+            <ModeratorRosterBar participants={client.moderatorRoster} />
+          ) : null}
           {subtitleOn ? (
             <SubtitleFlow
               messages={client.messages}
@@ -329,6 +342,7 @@ export function VoiceDiscussionModal({
               phase={client.phase}
               speaking={client.speaking}
               agentWorking={client.agentWorking}
+              agentWorkingSpeaker={client.agentWorkingSpeaker}
               progressSentenceId={client.progressSentenceId}
               pending={client.pending}
               scrollPendingTick={scrollPendingTick}

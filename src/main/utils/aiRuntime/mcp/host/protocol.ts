@@ -10,6 +10,35 @@ export const MCP_PROTOCOL_VERSION = '2026-07-28';
 // info legacy adapter 与握手时代 server 协商的最高版本
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-11-25';
 
+// info JSON-RPC 与 MCP 版本协商错误码
+export const MCPErrorCode = {
+  // info 方法不存在
+  MethodNotFound: -32601,
+  // info 参数非法（现代协议缺 `_meta` 版本/能力时使用）
+  InvalidParams: -32602,
+  // info 头部版本不匹配
+  HeaderMismatch: -32020,
+  // info 缺少必需的客户端能力
+  MissingRequiredClientCapability: -32021,
+  // info 不支持的协议版本；data.supported 列出可用版本
+  UnsupportedProtocolVersion: -32022,
+} as const;
+
+// info 现代协议专属错误码（-32020 / -32021 / -32022）
+export function isModernErrorCode(code: number): boolean {
+  return (
+    code === MCPErrorCode.HeaderMismatch ||
+    code === MCPErrorCode.MissingRequiredClientCapability ||
+    code === MCPErrorCode.UnsupportedProtocolVersion
+  );
+}
+
+// info 从错误 data 读取 server 声明的可用协议版本（非数组返回空）
+export function supportedVersionsOf(data: unknown): string[] {
+  if (!isRecord(data) || !Array.isArray(data.supported)) return [];
+  return data.supported.filter((version): version is string => typeof version === 'string');
+}
+
 // info 保留的 `_meta` 键
 export const MCPMeta = {
   protocolVersion: 'io.modelcontextprotocol/protocolVersion',
@@ -66,6 +95,17 @@ export function resultTypeOf(result: unknown): McpResultType {
   if (type === undefined || type === 'complete') return 'complete';
   if (type === 'input_required') return 'input_required';
   throw new Error(`Unsupported MCP result type: ${String(type)}`);
+}
+
+// info 判断结果是否为 MRTR 的 input_required（需回传 inputResponses 后重试）
+export function isInputRequiredResult(result: unknown): boolean {
+  return isRecord(result) && result.resultType === 'input_required';
+}
+
+// info 从 input_required 结果读取 requestState；无则返回 undefined
+export function requestStateOf(result: unknown): string | undefined {
+  if (!isRecord(result)) return undefined;
+  return typeof result.requestState === 'string' ? result.requestState : undefined;
 }
 
 // info 订阅过滤器

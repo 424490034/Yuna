@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { SettingsDiagnosticsPerfSection } from './SettingsDiagnosticsPerfSection';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
 
@@ -132,6 +133,16 @@ export function SettingsDiagnosticsPanel({ shell }: Props) {
 		}
 	}, [shell, loadStatus]);
 
+	/** 清空记录前二次确认：破坏性操作走统一确认框 */
+	const confirmClearRecords = useCallback(() => {
+		settingsOverlayConfirm({
+			title: t('settings.diagnostics.clear'),
+			okText: t('settings.diagnostics.clear'),
+			danger: true,
+			onOk: clearRecords,
+		});
+	}, [clearRecords, t]);
+
 	return (
 		<div className="ref-settings-panel ref-settings-diagnostics" data-testid="settings-diagnostics-panel">
 			<p className="ref-settings-lead">{t('settings.diagnostics.lead')}</p>
@@ -179,7 +190,7 @@ export function SettingsDiagnosticsPanel({ shell }: Props) {
 						<button type="button" className="ref-settings-usage-refresh" onClick={() => void loadStatus()} disabled={busy}>
 							{t('settings.diagnostics.reload')}
 						</button>
-						<button type="button" className="ref-settings-usage-pick-dir" onClick={() => void clearRecords()} disabled={busy}>
+						<button type="button" className="ref-settings-usage-pick-dir" onClick={confirmClearRecords} disabled={busy}>
 							{t('settings.diagnostics.clear')}
 						</button>
 					</div>

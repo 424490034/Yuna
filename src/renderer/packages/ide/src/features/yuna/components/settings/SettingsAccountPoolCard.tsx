@@ -26,6 +26,7 @@ import {
 	Card,
 	Desc,
 	EmptyNote,
+	EntryItem,
 	EntryList,
 	ErrorNote,
 	FieldCol,
@@ -37,6 +38,7 @@ import {
 	SectionTitle,
 	Title,
 } from './SettingsAgentRuntimeCards.styles';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type Props = {
 	/** 当前智能体设置（已合并缺省值） */
@@ -72,6 +74,8 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 	const [validationError, setValidationError] = useState<string | null>(null);
 	/** 保存反馈 */
 	const [saving, setSaving] = useState(false);
+	/** 单个账户池编辑抽屉状态 */
+	const [poolEditor, setPoolEditor] = useState<{ mode: 'create' | 'edit'; row: PoolRow } | null>(null);
 	const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	// 卸载清理保存反馈计时器
@@ -137,10 +141,53 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 		[rows],
 	);
 
-	/** 新增账户池行 */
-	const handleAddRow = useCallback(() => {
-		setRows((prev) => [...prev, createEmptyPoolRow()]);
+	/** 打开新增账户池抽屉 */
+	const openCreatePool = useCallback(() => {
+		setPoolEditor({ mode: 'create', row: createEmptyPoolRow() });
 	}, []);
+
+	/** 打开编辑账户池抽屉（草稿复制账户数组，取消不污染原行） */
+	const openEditPool = useCallback((row: PoolRow) => {
+		setPoolEditor({ mode: 'edit', row: { ...row, accounts: [...row.accounts] } });
+	}, []);
+
+	/** 账户池抽屉草稿变更 */
+	const handlePoolEditorChange = useCallback((patch: Partial<PoolRow>) => {
+		setPoolEditor((prev) => (prev ? { ...prev, row: { ...prev.row, ...patch } } : prev));
+	}, []);
+
+	/** 账户池抽屉保存：新增追加，编辑写回（id 改名同步引用） */
+	const handlePoolEditorSave = useCallback(() => {
+		if (!poolEditor) {
+			return;
+		}
+		if (poolEditor.mode === 'create') {
+			setRows((prev) => [...prev, poolEditor.row]);
+		} else {
+			handleRowChange(poolEditor.row.key, poolEditor.row);
+		}
+		setPoolEditor(null);
+	}, [poolEditor, handleRowChange]);
+
+	/** 关闭账户池抽屉（草稿丢弃） */
+	const handlePoolEditorCancel = useCallback(() => {
+		setPoolEditor(null);
+	}, []);
+
+	/** 删除账户池前确认 */
+	const requestRemovePool = useCallback(
+		(row: PoolRow) => {
+			settingsOverlayConfirm({
+				title: t('agentSettings.accountPoolRemove'),
+				content: row.id || row.label,
+				danger: true,
+				okText: t('common.delete'),
+				cancelText: t('common.cancel'),
+				onOk: () => handleRemoveRow(row.key),
+			});
+		},
+		[handleRemoveRow, t],
+	);
 
 	/** 映射行变更 */
 	const handleMappingChange = useCallback((key: string, patch: Partial<MappingRow>) => {
@@ -152,9 +199,9 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 		setMappingRows((prev) => prev.filter((row) => row.key !== key));
 	}, []);
 
-	/** 新增映射行（默认继承主会话） */
-	const handleMappingAdd = useCallback(() => {
-		setMappingRows((prev) => [...prev, { key: newMappingRowKey(), name: '', poolId: 'inherit' }]);
+	/** 新增映射行（抽屉确认后追加） */
+	const handleMappingAdd = useCallback((row: { name: string; poolId: string }) => {
+		setMappingRows((prev) => [...prev, { key: newMappingRowKey(), name: row.name, poolId: row.poolId }]);
 	}, []);
 
 	/** 保存：前端严格校验后整体提交，loading 覆盖落盘反馈窗口 */
@@ -188,7 +235,7 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 					<Title>{t('agentSettings.accountPoolTitle')}</Title>
 					<Desc>{t('agentSettings.accountPoolDesc')}</Desc>
 				</div>
-				<AddButton type="button" onClick={handleAddRow}>
+				<AddButton type="button" onClick={openCreatePool}>
 					{t('agentSettings.accountPoolAdd')}
 				</AddButton>
 			</HeadRow>
@@ -200,13 +247,38 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 			) : (
 				<EntryList>
 					{rows.map((row) => (
-						<SettingsAccountPoolEditor
-							key={row.key}
-							row={row}
-							accountOptions={accountOptions}
-							onChange={(patch) => handleRowChange(row.key, patch)}
-							onRemove={() => handleRemoveRow(row.key)}
-						/>
+						<EntryItem key={row.key} data-testid={`account-pool-row-${row.key}`}>
+							<div className="ref-settings-agent-item-head">
+								<input
+									className="ref-settings-agent-item-name"
+									value={row.id || row.label || '—'}
+									aria-label={t('agentSettings.accountPoolIdLabel')}
+									readOnly
+								/>
+								<span className="ref-settings-agent-origin-badge ref-settings-agent-origin-badge--user">
+									{row.label || row.id || '—'}
+								</span>
+								<button
+									type="button"
+									className="ref-settings-agent-new-btn"
+									onClick={() => openEditPool(row)}
+								>
+									{t('common.edit')}
+								</button>
+								<button
+									type="button"
+									className="ref-settings-tool-perm-rule-delete"
+									onClick={() => requestRemovePool(row)}
+								>
+									{t('agentSettings.accountPoolRemove')}
+								</button>
+							</div>
+							<Hint>
+								{`${t('agentSettings.accountPoolAccountsLabel')} ${row.accounts.length} · ${t(
+									'agentSettings.accountPoolConcurrentLabel',
+								)} ${row.maxConcurrent || '0'}`}
+							</Hint>
+						</EntryItem>
 					))}
 				</EntryList>
 			)}
@@ -245,6 +317,16 @@ export function SettingsAccountPoolCard({ value, onChange }: Props) {
 					{saving ? t('agentSettings.accountPoolSaving') : t('agentSettings.accountPoolSave')}
 				</SaveButton>
 			</SaveRow>
+
+			<SettingsAccountPoolEditor
+				open={poolEditor !== null}
+				mode={poolEditor?.mode ?? 'create'}
+				row={poolEditor?.row ?? null}
+				accountOptions={accountOptions}
+				onChangeRow={handlePoolEditorChange}
+				onSave={handlePoolEditorSave}
+				onCancel={handlePoolEditorCancel}
+			/>
 		</Card>
 	);
 }

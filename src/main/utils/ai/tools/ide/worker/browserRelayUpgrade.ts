@@ -8,8 +8,21 @@ export { MIN_RELAY_EXTENSION_PROTOCOL } from './browserRelayState';
 /** 扩展自更新能力的最低版本（该版本起可响应重载请求） */
 export const RELAY_EXTENSION_RELOAD_MIN_VERSION = '18.13.0';
 
-/** 匹配脚本顶部的版本戳声明 */
-const SCRIPT_VERSION_PATTERN = /^\s*const\s+OMP_INSTALL_VERSION\s*=\s*("(?:[^"\\]|\\.)*")\s*;?\s*$/m;
+/** 匹配脚本顶部的版本与构建戳声明 */
+const SCRIPT_STAMP_PATTERN =
+  /^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*(?:\r?\n[ \t]*const[ \t]+OMP_INSTALL_BUILD[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*)?/m;
+
+/** 仅匹配版本戳行（未提供构建标识时保留脚本原有构建行） */
+const SCRIPT_VERSION_LINE_PATTERN =
+  /^[ \t]*const[ \t]+OMP_INSTALL_VERSION[ \t]*=[ \t]*("(?:[^"\\]|\\.)*")[ \t]*;?[ \t]*/m;
+
+/** 扩展脚本盖章信息 */
+export interface RelayExtensionStamp {
+  /** 引擎版本 */
+  version: string;
+  /** 应用构建标识（旧脚本缺失） */
+  build?: string;
+}
 
 /** 升级动作 */
 export type RelayExtensionUpgradeAction = 'none' | 'upgrade' | 'reload' | 'reinstall';
@@ -18,10 +31,16 @@ export type RelayExtensionUpgradeAction = 'none' | 'upgrade' | 'reload' | 'reins
 export interface RelayExtensionUpgradeInput {
   /** 当前引擎版本 */
   engineVersion: string;
+  /** 当前应用构建标识（与版本共同驱动重写/重载） */
+  engineBuild?: string;
   /** 安装目录中的版本（脚本戳优先，缺省取清单） */
   installedVersion?: string;
+  /** 安装目录中的构建标识（旧脚本缺失） */
+  installedBuild?: string;
   /** 正在运行的扩展版本（relay 探活上报） */
   runningVersion?: string;
+  /** 正在运行的扩展构建标识（relay 探活可上报时） */
+  runningBuild?: string;
   /** 扩展是否已连接 */
   connected: boolean;
   /** relay 上报的发现协议版本 */
@@ -38,8 +57,12 @@ export interface RelayExtensionUpgradePlan {
   reason: string;
   /** 安装文件是否落后于引擎 */
   installedOutdated: boolean;
+  /** 安装文件构建是否落后于引擎 */
+  installedBuildOutdated: boolean;
   /** 运行中的扩展是否落后于引擎 */
   runningOutdated: boolean;
+  /** 运行中的扩展构建是否落后于引擎 */
+  runningBuildOutdated: boolean;
   /** 扩展是否支持自更新重载 */
   reloadCapable: boolean;
   /** 扩展发现协议是否兼容 */
@@ -48,27 +71,55 @@ export interface RelayExtensionUpgradePlan {
   autoReload: boolean;
 }
 
-/** 解析脚本顶部的引擎版本戳 */
-export function parseRelayExtensionScriptVersion(script: string): string | undefined {
-  const match = SCRIPT_VERSION_PATTERN.exec(script);
+/** 解析脚本顶部的版本与构建戳 */
+export function parseRelayExtensionScriptStamp(
+  script: string,
+): RelayExtensionStamp | undefined {
+  const match = SCRIPT_STAMP_PATTERN.exec(script);
   if (!match) {
     return undefined;
   }
   try {
-    const parsed: unknown = JSON.parse(match[1]);
-    return typeof parsed === 'string' && parsed.trim().length > 0 ? parsed.trim() : undefined;
+    const version: unknown = JSON.parse(match[1]);
+    const build: unknown = match[2] === undefined ? undefined : JSON.parse(match[2]);
+    if (typeof version !== 'string' || version.trim().length === 0) {
+      return undefined;
+    }
+    if (build !== undefined && typeof build !== 'string') {
+      return undefined;
+    }
+    return { version: version.trim(), ...(build ? { build: build.trim() } : {}) };
   } catch {
     return undefined;
   }
 }
 
-/** 为扩展脚本盖章引擎版本（已有版本戳时原位替换） */
-export function stampRelayExtensionScript(script: string, engineVersion: string): string {
-  const line = `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};`;
-  if (SCRIPT_VERSION_PATTERN.test(script)) {
-    return script.replace(SCRIPT_VERSION_PATTERN, line);
+/** 解析脚本顶部的引擎版本戳 */
+export function parseRelayExtensionScriptVersion(script: string): string | undefined {
+  return parseRelayExtensionScriptStamp(script)?.version;
+}
+
+/** 为扩展脚本盖章引擎版本与构建标识（已有版本戳时原位替换） */
+export function stampRelayExtensionScript(
+  script: string,
+  engineVersion: string,
+  engineBuild?: string,
+): string {
+  if (engineBuild) {
+    const line =
+      `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};` +
+      `\nconst OMP_INSTALL_BUILD = ${JSON.stringify(engineBuild)};`;
+    if (SCRIPT_STAMP_PATTERN.test(script)) {
+      return script.replace(SCRIPT_STAMP_PATTERN, line);
+    }
+    return `${line}\n${script}`;
   }
-  return `${line}\n${script}`;
+  // info 未提供构建标识时只改版本行，保留脚本原有构建行（背景脚本依赖 OMP_INSTALL_BUILD）
+  const versionLine = `const OMP_INSTALL_VERSION = ${JSON.stringify(engineVersion)};`;
+  if (SCRIPT_VERSION_LINE_PATTERN.test(script)) {
+    return script.replace(SCRIPT_VERSION_LINE_PATTERN, versionLine);
+  }
+  return `${versionLine}\n${script}`;
 }
 
 /** 解析点分版本号；非纯数字版本返回 null */
@@ -129,12 +180,12 @@ function isReloadCapable(input: RelayExtensionUpgradeInput): boolean {
 }
 
 /**
- * 规划扩展升级动作：
+ * 规划扩展升级动作（版本 + 构建双驱动）：
  * - 未安装或协议不兼容 -> reinstall
- * - 安装文件落后且扩展可自更新 -> upgrade + autoReload（由 relay 原地改写并重载）
+ * - 安装文件版本/构建落后且扩展可自更新 -> upgrade + autoReload
  * - 安装文件落后但扩展不可自更新 -> upgrade（应用侧改写，提示手动重载）
- * - 安装文件已新但运行中仍是旧版 -> reload（提示重载）
- * - 安装文件比引擎更新 -> none（不降级）
+ * - 安装文件已新但运行中仍是旧版本/旧构建 -> reload（提示重载）
+ * - 安装文件版本比引擎更新 -> none（不降级）
  */
 export function planRelayExtensionUpgrade(
   input: RelayExtensionUpgradeInput,
@@ -149,16 +200,29 @@ export function planRelayExtensionUpgrade(
     input.engineVersion,
     input.installedVersion,
   );
+  const engineBuild = input.engineBuild?.trim();
+  const hasEngineBuild = !!engineBuild;
+  // info 安装构建与引擎构建不一致（旧脚本缺失构建也视为需重写一次）
+  const installedBuildOutdated =
+    hasEngineBuild &&
+    (input.installedBuild === undefined || input.installedBuild !== engineBuild);
   const runningOutdated =
     input.connected &&
     input.runningVersion !== undefined &&
     isRelayExtensionVersionOlder(input.runningVersion, input.engineVersion);
+  const runningBuildOutdated =
+    hasEngineBuild &&
+    input.connected &&
+    input.runningBuild !== undefined &&
+    input.runningBuild !== engineBuild;
   const runningUnknown = input.connected && !input.runningVersion;
 
   /** 基础结果 */
   const base = {
     installedOutdated,
+    installedBuildOutdated,
     runningOutdated,
+    runningBuildOutdated,
     reloadCapable,
     protocolCompatible,
     autoReload: false,
@@ -176,9 +240,12 @@ export function planRelayExtensionUpgrade(
   if (installedNewer) {
     return { ...base, action: 'none', reason: 'installed-newer' };
   }
-  if (!installedOutdated) {
+  if (!installedOutdated && !installedBuildOutdated) {
     if (runningOutdated) {
       return { ...base, action: 'reload', reason: 'extension-running-older' };
+    }
+    if (runningBuildOutdated) {
+      return { ...base, action: 'reload', reason: 'extension-running-build-changed' };
     }
     if (runningUnknown) {
       return { ...base, action: 'reload', reason: 'extension-running-unstamped' };
@@ -186,10 +253,17 @@ export function planRelayExtensionUpgrade(
     return { ...base, action: 'none', reason: 'in-sync' };
   }
   const autoReload = input.connected && reloadCapable;
+  const reason = !installedOutdated
+    ? input.installedBuild === undefined
+      ? 'installed-build-missing'
+      : 'installed-build-changed'
+    : autoReload
+      ? 'installed-older-reloadable'
+      : 'installed-older';
   return {
     ...base,
     action: 'upgrade',
-    reason: autoReload ? 'installed-older-reloadable' : 'installed-older',
+    reason,
     autoReload,
   };
 }

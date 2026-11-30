@@ -7,7 +7,9 @@ import path from 'node:path';
 import {
 	ASK_HEADLESS_MESSAGE,
 	ASK_NO_NAMED_CONTROLS_ERROR,
+	ASK_SPLIT_RADIO_ERROR,
 	askInputSchema,
+	findSplitRadioFieldsets,
 	formatAskResult,
 } from '../askToolSchema';
 import { resolveAskFormMedia } from '../askFormMedia';
@@ -46,6 +48,32 @@ describe('askToolSchema', () => {
 	it('无命名字段时给出明确错误文案', () => {
 		expect(ASK_NO_NAMED_CONTROLS_ERROR).toContain('no named controls');
 		expect(ASK_HEADLESS_MESSAGE).toContain('No user can answer here');
+	});
+});
+
+describe('ask split-radio validation', () => {
+	it('same fieldset with different radio names is rejected before waiting', () => {
+		const html =
+			'<form><fieldset><legend>Pick</legend>' +
+			'<label><input type="radio" name="a" value="1"> one</label>' +
+			'<label><input type="radio" name="b" value="2"> two</label>' +
+			'</fieldset></form>';
+		const parsed = askInputSchema.safeParse({ html });
+		expect(parsed.success).toBe(false);
+		if (!parsed.success) {
+			expect(parsed.error.issues.some((issue) => issue.message.includes(ASK_SPLIT_RADIO_ERROR))).toBe(true);
+		}
+		expect(findSplitRadioFieldsets(html)).toEqual([{ legend: 'Pick', names: ['a', 'b'] }]);
+	});
+
+	it('separate fieldsets keep their own radio names', () => {
+		const html =
+			'<form>' +
+			'<fieldset><legend>First</legend><input type="radio" name="a" value="1"><input type="radio" name="a" value="2"></fieldset>' +
+			'<fieldset><legend>Second</legend><input type="radio" name="b" value="1"><input type="radio" name="b" value="2"></fieldset>' +
+			'</form>';
+		expect(askInputSchema.safeParse({ html }).success).toBe(true);
+		expect(findSplitRadioFieldsets(html)).toEqual([]);
 	});
 });
 

@@ -9,12 +9,41 @@
  */
 
 import type { CapabilitySourceOverrides } from '../../../../../shared/ide/capabilitySources';
+import { isCapabilitySourceEnabled, type CapabilitySourceId } from '../../../../../shared/ide/capabilitySources';
 import {
-  isSkillProviderEnabled,
   isSkillProviderId,
-  resolveSkillProviderPriority,
-  type SkillProviderOverrides,
+  resolveSkillProviderPriority as resolveRegisteredSkillProviderPriority,
+  SKILL_PROVIDER_CAPABILITY_SOURCE,
 } from '../../../../../shared/ide/skillProviders';
+
+/**
+ * 扩展 provider 优先级（数值越小越优先）：
+ * 覆盖共享契约未登记但技能发现层会产出的来源名，
+ * 避免其被当作未知来源统一排到最末。
+ */
+const EXTENDED_SKILL_PROVIDER_PRIORITY: Readonly<Record<string, number>> = Object.freeze({
+  native: 0,
+  custom: -1,
+  skillshare: 5,
+  codex: 25,
+  agents: 25,
+  'claude-plugins': 25,
+  github: 45,
+});
+
+/** 扩展 provider 归属能力源（整源启停口径） */
+const EXTENDED_SKILL_PROVIDER_CAPABILITY: Readonly<Record<string, CapabilitySourceId>> = Object.freeze({
+  native: 'workspace',
+  custom: 'user',
+  skillshare: 'plugin',
+  codex: 'legacy',
+  agents: 'legacy',
+  'claude-plugins': 'plugin',
+  github: 'workspace',
+});
+
+/** provider 启停覆盖输入（在共享契约基础上容纳扩展 provider 名） */
+export type SkillProviderOverrideInput = Readonly<Record<string, boolean | undefined>>;
 
 /** 带 provider 标识的技能最小面 */
 export interface ProviderScopedSkill {
@@ -29,7 +58,7 @@ export interface SkillProviderAssemblyInput<T extends ProviderScopedSkill> {
   /** 候选技能（输入顺序作为同优先级决胜） */
   skills: readonly T[];
   /** provider 级启停覆盖 */
-  providerOverrides?: SkillProviderOverrides;
+  providerOverrides?: SkillProviderOverrideInput;
   /** 能力源级启停覆盖 */
   capabilityOverrides?: CapabilitySourceOverrides;
 }
@@ -52,6 +81,41 @@ function buildSkillKey(slug: string, index: number): string {
   return normalized || `__anon__:${index}`;
 }
 
+/** 判定 provider 是否已覆盖（共享契约或扩展表） */
+function isKnownProvider(provider: string | undefined): boolean {
+  if (!provider) return false;
+  return isSkillProviderId(provider) || EXTENDED_SKILL_PROVIDER_PRIORITY[provider] !== undefined;
+}
+
+/** 解析 provider 冲突优先级（扩展表 → 共享契约 → 未登记兜底） */
+function resolveProviderPriority(provider?: string): number {
+  if (!provider) return 90;
+  if (EXTENDED_SKILL_PROVIDER_PRIORITY[provider] !== undefined) {
+    return EXTENDED_SKILL_PROVIDER_PRIORITY[provider];
+  }
+  return isSkillProviderId(provider) ? resolveRegisteredSkillProviderPriority(provider) : 90;
+}
+
+/** 解析 provider 归属能力源（未登记返回 undefined） */
+function resolveProviderCapability(provider: string): CapabilitySourceId | undefined {
+  if (isSkillProviderId(provider)) return SKILL_PROVIDER_CAPABILITY_SOURCE[provider];
+  return EXTENDED_SKILL_PROVIDER_CAPABILITY[provider];
+}
+
+/** 判定 provider 是否启用：显式覆盖优先，能力源整源关闭次之 */
+function isProviderEnabled(input: {
+  provider?: string;
+  overrides?: SkillProviderOverrideInput;
+  capabilityOverrides?: CapabilitySourceOverrides;
+}): boolean {
+  const provider = input.provider;
+  if (!provider) return true;
+  if (input.overrides?.[provider] === false) return false;
+  const capability = resolveProviderCapability(provider);
+  if (!capability) return true;
+  return isCapabilitySourceEnabled(input.capabilityOverrides, capability);
+}
+
 /** 收集未登记 provider 标识（去重保序） */
 function collectUnknownProviders(
   skills: readonly ProviderScopedSkill[],
@@ -60,7 +124,7 @@ function collectUnknownProviders(
   const out: string[] = [];
   for (const skill of skills) {
     const provider = skill.provider?.trim();
-    if (!provider || isSkillProviderId(provider) || seen.has(provider)) {
+    if (!provider || isKnownProvider(provider) || seen.has(provider)) {
       continue;
     }
     seen.add(provider);
@@ -76,7 +140,7 @@ export function assembleSkillsByProvider<T extends ProviderScopedSkill>(
   const disabled: T[] = [];
   const active: Array<{ skill: T; index: number }> = [];
   input.skills.forEach((skill, index) => {
-    const enabled = isSkillProviderEnabled({
+    const enabled = isProviderEnabled({
       provider: skill.provider,
       overrides: input.providerOverrides,
       capabilityOverrides: input.capabilityOverrides,
@@ -90,8 +154,7 @@ export function assembleSkillsByProvider<T extends ProviderScopedSkill>(
 
   active.sort((left, right) => {
     const priorityDelta =
-      resolveSkillProviderPriority(left.skill.provider) -
-      resolveSkillProviderPriority(right.skill.provider);
+      resolveProviderPriority(left.skill.provider) - resolveProviderPriority(right.skill.provider);
     return priorityDelta !== 0 ? priorityDelta : left.index - right.index;
   });
 

@@ -199,6 +199,14 @@ type ChatStreamPayloadCore =
 			result: string;
 			success: boolean;
 			toolCallId: string;
+			/** bash 命令结束目录与起始目录不同（下一条命令仍从自身 cwd 开始） */
+			movedCwd?: boolean;
+			/** bash 命令结束时处于 set -e 状态（下一条命令默认关闭） */
+			errexit?: boolean;
+			/** 媒体源文件绝对路径（工具结果显式提供时透传展示） */
+			mediaPath?: string;
+			/** 媒体应展示的目标列表（工具结果显式提供时透传展示） */
+			displayTargets?: string[];
 			teamRoleScope?: TeamRoleScope;
 	  } & ChatStreamNest)
 	| ({
@@ -390,8 +398,8 @@ type ChatStreamPayloadCore =
 	| {
 			threadId: string;
 			type: 'async_job_update';
-			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 */
-			kind: 'async_result' | 'steer' | 'job_settled';
+			/** 事件类别：async_result=结果投递派发 / steer=续跑轮派发 / job_settled=任务结算通知 / jobs_changed=状态迁移合帧 */
+			kind: 'async_result' | 'steer' | 'job_settled' | 'jobs_changed';
 			/** job_settled 附带的任务标识 */
 			jobId?: string;
 			/** job_settled 附带的结算状态（cancelled=被中止或对话重写作废，非失败） */
@@ -557,6 +565,8 @@ type ChatStreamPayloadCore =
 			queue: IdeChatQueueItem[];
 			/** 会话级暂停标记 */
 			paused: boolean;
+			/** 队首已被 agent 消费（流式引导/下一请求引导）的条数，不可撤回 */
+			liveSteered?: number;
 	  }
 	| {
 			threadId: string;
@@ -808,3 +818,30 @@ export type AutoUpdateStatus =
 	| { state: 'downloading'; progress: { percent: number; bytesPerSecond: number; total: number; transferred: number } }
 	| { state: 'downloaded'; platform: string; isSigned: boolean; downloadPath?: string }
 	| { state: 'error'; message: string };
+
+/** 侧边对话创建请求（threads:createSide） */
+export type SideConversationCreateRequest = {
+	/** 主会话线程 id（父线程） */
+	parentThreadId: string;
+	/** 可选 Tab 标题 */
+	title?: string;
+	/** 可选起始上下文（来自主对话选区/锚点） */
+	initialContext?: {
+		/** 主对话选中的文本片段 */
+		selectedText?: string;
+		/** 发起入口所在的主对话消息 id */
+		anchorMessageId?: string;
+	};
+};
+
+/** 侧边对话列表请求（threads:listSide，按父线程查询，冷恢复用） */
+export type SideConversationListRequest = {
+	/** 主会话线程 id（父线程） */
+	parentThreadId: string;
+};
+
+/** 摘要回传请求（chat:sideSummary，用户手动触发） */
+export type SideSummaryRequest = {
+	/** 侧边对话线程 id */
+	threadId: string;
+};

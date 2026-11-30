@@ -177,6 +177,18 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     [ctx],
   );
 
+  /** 主持人模式开关：POST setModerator（快照回包带 moderatorOn 状态） */
+  const setModerator = useCallback(
+    async (moderatorOn: boolean): Promise<void> => {
+      const sessionId = ctx.sessionIdRef.current;
+      if (!sessionId) {
+        return;
+      }
+      await postSession({ action: 'setModerator', sessionId, moderatorOn });
+    },
+    [ctx, postSession],
+  );
+
   /** 确认根问题变更 */
   const confirmPending = useCallback(
     async (changeId: string, accept: boolean): Promise<void> => {
@@ -219,6 +231,7 @@ export function useDiscussionClientActions(ctx: DiscussionActionsContext): Discu
     close,
     setDepth,
     setMuted,
+    setModerator,
     confirmPending,
     minimize,
     restore,

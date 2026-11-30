@@ -3,7 +3,7 @@
  *
  * 统计 RPC 用 mock 替换，避免组件测试发起真实网络请求。
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../i18n';
 import {
@@ -80,10 +80,22 @@ describe('SettingsBlobBrokerCard', () => {
 				},
 			},
 		});
-		const tokenInput = screen.getByLabelText('自托管令牌');
+		// info 自托管凭据编辑已收敛到抽屉：打开抽屉后再断言令牌占位
+		const endpoint = screen.getByLabelText('自托管上传端点');
+		const row = endpoint.closest('.ref-settings-agent-card-row') as HTMLElement;
+		fireEvent.click(within(row).getByRole('button', { name: '编辑' }));
+		const body = await waitFor(() => {
+			const el = document.querySelector('.ant-drawer-body');
+			if (!el) {
+				throw new Error('self-hosted drawer not open');
+			}
+			return el as HTMLElement;
+		});
+		const drawer = within(body);
+		const tokenInput = drawer.getByLabelText('自托管令牌');
 		expect(tokenInput).toHaveValue('');
 		expect(tokenInput).toHaveAttribute('placeholder', '已保存（留空保持不变）');
-		expect(screen.getByText('清除已保存令牌')).toBeInTheDocument();
+		expect(drawer.getByText('清除已保存令牌')).toBeInTheDocument();
 	});
 
 	it('开启后渲染优先级、provider 文件、自托管、缓存与统计字段', async () => {
@@ -101,9 +113,20 @@ describe('SettingsBlobBrokerCard', () => {
 			screen.getByRole('switch', { name: 'Anthropic Files' }),
 		).toHaveAttribute('aria-checked', 'true');
 		expect(screen.getByLabelText('自托管上传端点')).toBeInTheDocument();
-		expect(screen.getByLabelText('自托管令牌')).toBeInTheDocument();
 		expect(screen.getByLabelText('缓存容量（MB）')).toHaveValue(256);
 		expect(screen.getByLabelText('缓存保留窗口（小时）')).toHaveValue(168);
 		expect(await screen.findByTestId('blob-broker-stats')).toBeInTheDocument();
+		// info 自托管令牌位于编辑抽屉内，打开后断言
+		const endpoint = screen.getByLabelText('自托管上传端点');
+		const row = endpoint.closest('.ref-settings-agent-card-row') as HTMLElement;
+		fireEvent.click(within(row).getByRole('button', { name: '编辑' }));
+		const body = await waitFor(() => {
+			const el = document.querySelector('.ant-drawer-body');
+			if (!el) {
+				throw new Error('self-hosted drawer not open');
+			}
+			return el as HTMLElement;
+		});
+		expect(within(body).getByLabelText('自托管令牌')).toBeInTheDocument();
 	});
 });

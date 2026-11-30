@@ -8,6 +8,8 @@ import path from 'node:path';
 import { getMinGitCmdDirIfExists } from '../../../binary/binaryEnv';
 import { classifyGitErrorCode, formatGitCommand, type GitErrorCode } from './gitCore';
 import { appendGitLogEntry, type GitLogEntry } from './gitLogBuffer';
+import { invalidateGitProbeCache } from './gitProbeCache';
+import { isMutatingGitCommand } from './gitMutatingCommands';
 
 /** 进行中的 git 进程（rootKey → child）：供 abortGitRun 中止（用户主动取消提交等） */
 const runningByRoot = new Map<string, ChildProcess>();
@@ -200,6 +202,10 @@ export async function runGit(
 				!opts.silent,
 			);
 		}
+		// info 写命令成功后仓库状态可能已变化：失效探测缓存，下一次读取重新探测
+		if (isMutatingGitCommand(args)) {
+			invalidateGitProbeCache(cwd);
+		}
 		return result;
 	} catch (err) {
 		const e = err as { stderr?: string; stdout?: string; message?: string; code?: number | string };
@@ -232,6 +238,10 @@ export async function runGit(
 				},
 				!opts.silent,
 			);
+		}
+		// info 写命令即便失败也可能留下部分状态变化：同样失效探测缓存
+		if (isMutatingGitCommand(args)) {
+			invalidateGitProbeCache(cwd);
 		}
 		return result;
 	} finally {

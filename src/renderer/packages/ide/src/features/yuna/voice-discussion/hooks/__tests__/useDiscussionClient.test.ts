@@ -79,6 +79,7 @@ const recorderApi = {
   stop: jest.fn(),
   setMuted: jest.fn(),
   setInterruptMode: jest.fn(),
+  flushInterruptPending: jest.fn(),
 };
 
 /** 播放 hook 替身返回 */
@@ -115,6 +116,7 @@ function makeSnapshot(overrides: Partial<DiscussionSnapshot> = {}): DiscussionSn
     epoch: 0,
     brief: null,
     muted: false,
+    moderatorOn: false,
     modelLabel: 'test-model',
     ...overrides,
   };

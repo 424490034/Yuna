@@ -8,6 +8,7 @@ import type {
   DiscussionPhase,
   DiscussionRail,
   DiscussionSnapshot,
+  ModeratorParticipant,
   PendingFrameChange,
 } from '../../../../../../../../shared/ide/discussionSettings';
 
@@ -25,6 +26,12 @@ export interface DiscussionClientState {
   streamingText: string;
   /** 主对话 agent 工具调用中（agent-working 事件置位，正文到达/阶段切换回落） */
   agentWorking: boolean;
+  /** 进行中工具调用的角色（主持人编排路径 agent-working 事件携带；null 表示单助手路径） */
+  agentWorkingSpeaker: DiscussionMessage['speaker'] | null;
+  /** 本轮主持人与专家状态（主持人模式；null 表示隐藏状态条） */
+  moderatorRoster: ModeratorParticipant[] | null;
+  /** 主持人模式开关（快照 moderatorOn；驱动顶栏按钮态） */
+  moderatorOn: boolean;
   /** Rail 状态 */
   rail: DiscussionRail | null;
   /** Pending 变更 */
@@ -63,6 +70,8 @@ export interface DiscussionClientActions {
   setDepth: (depth: DiscussionDepth) => Promise<void>;
   /** 麦克风静音切换：本地置位 + 采音镜像 + audio mute 上行 */
   setMuted: (muted: boolean) => Promise<void>;
+  /** 主持人模式开关（讨论中随时切换；下一轮起生效） */
+  setModerator: (moderatorOn: boolean) => Promise<void>;
   /** 确认根问题变更 */
   confirmPending: (changeId: string, accept: boolean) => Promise<void>;
   /** 最小化为 MiniPill */
@@ -85,7 +94,7 @@ export type DiscussionClientApi = DiscussionClientState & DiscussionClientAction
 /** 会话指令请求体（与主进程 session 端点契约一致） */
 export interface DiscussionSessionBody {
   /** 指令 */
-  action: 'start' | 'end' | 'depth' | 'setMuted' | 'confirmPending' | 'resume' | 'attach';
+  action: 'start' | 'end' | 'depth' | 'setMuted' | 'setModerator' | 'confirmPending' | 'resume' | 'attach';
   /** 发起窗口 id（start/resume 必填：主进程据此派发主对话线程 chat:send 与事件归属） */
   yunaWinId?: string;
   /** 会话 id（end/depth/setMuted/confirmPending/attach 必填） */
@@ -94,6 +103,8 @@ export interface DiscussionSessionBody {
   depth?: DiscussionDepth;
   /** 静音（setMuted 必填） */
   muted?: boolean;
+  /** 主持人模式开关（setModerator 必填） */
+  moderatorOn?: boolean;
   /** 变更 id（confirmPending 必填） */
   changeId?: string;
   /** 接受与否（confirmPending 必填） */

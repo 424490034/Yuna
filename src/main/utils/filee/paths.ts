@@ -42,6 +42,8 @@ export function getFileeVersionFile(): string {
 
 // info 引擎目录（由 Filee 内核统一管理，固定于系统数据目录，不随运行时目录变化）
 export function getFileeEngineDir(): string {
+  const override = process.env.FILEE_DATA_DIR?.trim();
+  if (override) return path.join(override, 'engines');
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local')
     return path.join(localAppData, 'Filee', 'engines')

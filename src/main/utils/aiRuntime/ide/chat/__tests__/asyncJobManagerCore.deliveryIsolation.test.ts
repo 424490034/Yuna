@@ -82,6 +82,6 @@ describe('IdeAsyncJobManagerCore 投递线程隔离', () => {
     expect(delivered.indexOf(j1!.id)).toBeLessThan(delivered.indexOf(j3!.id));
     expect(manager.getDeliveryQueueStats().total).toBe(0);
 
-    manager.dispose();
+    void manager.dispose();
   });
 });

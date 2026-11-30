@@ -87,7 +87,12 @@ function resolveCwd(spec: ShellProcessSpec, options: ShellProcessOptions): strin
 function resolveEnv(options: ShellProcessOptions): Record<string, string> {
 	const base = options.env ?? process.env;
 	if (options.agentEnv) {
-		return buildNonInteractiveEnv({ baseEnv: base, overrides: options.agentEnv, platform: process.platform });
+		return buildNonInteractiveEnv({
+			baseEnv: base,
+			overrides: options.agentEnv,
+			platform: process.platform,
+			engineMarker: true,
+		});
 	}
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(base)) {

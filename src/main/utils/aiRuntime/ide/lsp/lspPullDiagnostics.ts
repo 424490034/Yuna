@@ -7,6 +7,22 @@
  */
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 
+/** 单文件一次返回的诊断条数硬上限（多服务器合并后仍生效） */
+export const LSP_DIAGNOSTIC_MESSAGE_LIMIT = 50;
+
+/**
+ * 截断诊断列表到硬上限，保留原始顺序。
+ * @param diagnostics 诊断列表
+ * @param limit 上限（缺省 50）
+ * @returns 截断后的列表
+ */
+export function limitDiagnosticMessages(
+	diagnostics: readonly Diagnostic[],
+	limit = LSP_DIAGNOSTIC_MESSAGE_LIMIT,
+): Diagnostic[] {
+	return diagnostics.length <= limit ? [...diagnostics] : diagnostics.slice(0, Math.max(0, limit));
+}
+
 /** 单服务器诊断来源 */
 export interface LspDiagnosticSource {
 	/** server 标识 */
@@ -183,5 +199,10 @@ export function collectPullOutcomes(outcomes: readonly LspPullOutcome[]): LspPul
 /** 合并拉取结果（供测试与服务层共用） */
 export function mergePullOutcomes(outcomes: readonly LspPullOutcome[]): LspMergedPullResult {
 	const { sources, unreported, unchanged, failed } = collectPullOutcomes(outcomes);
-	return { diagnostics: mergeDiagnosticSources(sources), unreported, unchanged, failed };
+	return {
+		diagnostics: limitDiagnosticMessages(mergeDiagnosticSources(sources)),
+		unreported,
+		unchanged,
+		failed,
+	};
 }

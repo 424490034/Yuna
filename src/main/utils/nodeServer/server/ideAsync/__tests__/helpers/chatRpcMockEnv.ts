@@ -40,6 +40,8 @@ jest.mock('../../../../../aiRuntime/ide/chat/ideChatService', () => ({
   snapshotSubAgentRegistry: jest.fn(() => []),
   restoreSubAgentRegistry: jest.fn(),
   generateIdeThreadTitle: jest.fn(),
+  // info 侧边对话摘要单次请求桩（chat:sideSummary 用）
+  generateIdeSideSummaryText: jest.fn(),
   hasRunningIdeTurn: jest.fn(() => false),
   resumeIdeTurnFromGate: jest.fn(),
   setAbortReconcileSink: jest.fn(),

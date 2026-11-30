@@ -56,6 +56,48 @@ const assistantWithWrongTypeJson = {
 const opts = (prompt: LanguageModelV3Prompt): LanguageModelV3CallOptions =>
   ({ prompt }) as LanguageModelV3CallOptions;
 
+describe('工具结果新字段透传', () => {
+  it('JSON 工具结果中的 shell/fetch 新字段原样进入 function_call_output', () => {
+    const prompt = [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call_1', toolName: 'read', input: '{}' }],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_1',
+            toolName: 'read',
+            output: {
+              type: 'json',
+              value: {
+                movedCwd: true,
+                errexit: false,
+                nextSkip: 100,
+                strategy: 'local',
+                verdict: 'wall',
+                wall: true,
+              },
+            },
+          },
+        ],
+      },
+    ] as unknown as LanguageModelV3Prompt;
+    const { input } = toResponsesInput(prompt, { replayReasoningItems: false });
+    const toolOutput = input.find((item) => item.type === 'function_call_output') as
+      | { output?: string }
+      | undefined;
+    expect(toolOutput?.output).toContain('"movedCwd":true');
+    expect(toolOutput?.output).toContain('"errexit":false');
+    expect(toolOutput?.output).toContain('"nextSkip":100');
+    expect(toolOutput?.output).toContain('"strategy":"local"');
+    expect(toolOutput?.output).toContain('"verdict":"wall"');
+    expect(toolOutput?.output).toContain('"wall":true');
+  });
+});
+
 describe('toResponsesInput（思考项回放）', () => {
   it('整项 JSON 签名 → 重建 reasoning 输入项并置于响应消息之前', () => {
     const { input } = toResponsesInput([assistantWithReplay], { replayReasoningItems: true });
@@ -388,7 +430,7 @@ describe('buildResponsesBody（上游参数兼容）', () => {
     expect(branches[1].items).toHaveProperty('additionalProperties', false);
   });
 
-  it('显式 additionalProperties=true 的节点 → strict 规范强制统一为 false', () => {
+  it('显式 additionalProperties=true 的节点 → 整工具回退非 strict，保留开放对象', () => {
     const body = buildResponsesBody(
       'gpt-6-luna',
       {
@@ -411,9 +453,43 @@ describe('buildResponsesBody（上游参数兼容）', () => {
     );
     const tools = body.tools as Array<Record<string, unknown>>;
     const params = tools[0].parameters as Record<string, unknown>;
-    // info strict:true 与 additionalProperties:true 是上游不允许的组合，统一加固为 false
-    expect(params).toHaveProperty('additionalProperties', false);
-    expect(params).toHaveProperty('required', ['a']);
+    // info 自由对象无法用 strict 表达：不闭成空对象，整工具回退 strict:false
+    expect(tools[0]).toHaveProperty('strict', false);
+    expect(params).toHaveProperty('additionalProperties', true);
+    expect(params).not.toHaveProperty('required');
+  });
+
+  it('patternProperties 自由键集合 → 整工具回退非 strict', () => {
+    const body = buildResponsesBody(
+      'gpt-6-luna',
+      {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        tools: [
+          {
+            type: 'function',
+            name: 'Map',
+            description: '键值映射',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                labels: {
+                  type: 'object',
+                  patternProperties: { '^[a-z]+$': { type: 'string' } },
+                },
+              },
+            },
+          },
+        ],
+      } as unknown as LanguageModelV3CallOptions,
+      false,
+      'openai'
+    );
+    const tools = body.tools as Array<Record<string, unknown>>;
+    expect(tools[0]).toHaveProperty('strict', false);
+    const params = tools[0].parameters as Record<string, unknown>;
+    const labels = (params.properties as Record<string, unknown>).labels as Record<string, unknown>;
+    expect(labels).toHaveProperty('additionalProperties', true);
+    expect(labels).not.toHaveProperty('patternProperties');
   });
 
   it('strict 不支持的关键字（propertyNames 等）→ 递归剥离', () => {
@@ -484,7 +560,7 @@ describe('buildResponsesBody（上游参数兼容）', () => {
     expect(valueNode).toHaveProperty('type', 'string');
   });
 
-  it('无属性 object 节点 → 补空 properties + 空 required（上游 strict 要求字段齐全）', () => {
+  it('无属性 object 节点 → 保持开放语义并回退非 strict（上游拒绝空对象闭合）', () => {
     const body = buildResponsesBody(
       'gpt-6-luna',
       {
@@ -507,11 +583,12 @@ describe('buildResponsesBody（上游参数兼容）', () => {
       'openai'
     );
     const tools = body.tools as Array<Record<string, unknown>>;
+    expect(tools[0]).toHaveProperty('strict', false);
     const params = tools[0].parameters as Record<string, unknown>;
     const metaNode = (params.properties as Record<string, unknown>).meta as Record<string, unknown>;
     expect(metaNode).toHaveProperty('type', 'object');
     expect(metaNode).toHaveProperty('properties', {});
-    expect(metaNode).toHaveProperty('required', []);
-    expect(metaNode).toHaveProperty('additionalProperties', false);
+    expect(metaNode).toHaveProperty('additionalProperties', true);
+    expect(metaNode).not.toHaveProperty('required');
   });
 });

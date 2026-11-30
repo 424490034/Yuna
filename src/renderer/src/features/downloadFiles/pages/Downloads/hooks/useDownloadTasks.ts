@@ -46,6 +46,7 @@ const fromTaskInfo = (task: TaskInfo): Aria2MonitorTask => {
 
   return {
     gid: task.gid,
+    ...(task.source ? { source: task.source } : {}),
     name,
     status: (task.status as Aria2MonitorTask['status']) ?? 'waiting',
     totalLength: Number(task.totalLength ?? 0),

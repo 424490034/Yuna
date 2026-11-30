@@ -98,7 +98,12 @@ export async function readMediaTarget(
       return buildImageToolResultContent(
         `${target.filePath}:page-${target.page}`,
         rendered.png.toString('base64'),
-        { sourceMediaType: 'application/pdf', displayMediaType: 'image/png' },
+        {
+          sourceMediaType: 'application/pdf',
+          displayMediaType: 'image/png',
+          mediaPath: filePath,
+          displayTargets: [`${target.filePath}:page-${target.page}`],
+        },
       );
     }
     if (target.kind === 'pdf') {

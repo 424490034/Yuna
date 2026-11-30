@@ -1,7 +1,8 @@
 // info 内置工具配置编辑抽屉（antd Drawer + Form，提交 loading 态）
 import { useCallback, useMemo } from 'react';
-import { Button, Drawer, Form, Input, InputNumber, Switch } from 'antd';
+import { Button, Form, Input, InputNumber, Switch } from 'antd';
 import { useI18n } from '../../../i18n';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import type { BuiltinConfigField } from './builtinTools.types';
 
 // info 表单值形态（key → 可序列化值）
@@ -19,7 +20,7 @@ export interface BuiltinToolEditDrawerProps {
   values: FormValues;
   // info 提交中（loading 态）
   saving: boolean;
-  // info 弹窗挂载容器（当前窗口浮层根，为空时内联渲染在调用方组件树内）
+  // info 弹窗挂载容器（当前窗口浮层根，缺省时回落窗口根容器）
   containerEl: HTMLElement | null;
   // info 提交回调（表单值）
   onSubmit: (values: FormValues) => void;
@@ -94,15 +95,12 @@ export function BuiltinToolEditDrawer(props: BuiltinToolEditDrawerProps) {
   );
 
   return (
-    <Drawer
+    <SettingsOverlayDrawer
       open={open}
       title={title}
-      destroyOnHidden
       onClose={onClose}
-      // info 抽屉主题化根类（仅用 --void-* 令牌）
-      rootClassName="ref-builtin-drawer"
       // info 抽屉挂载到当前窗口设置浮层根，避免祖先 transform 限制 fixed 层级
-      getContainer={containerEl ?? false}
+      getContainer={containerEl ?? undefined}
     >
       <Form form={form} layout="vertical" initialValues={initialValues} onFinish={handleFinish}>
         {fields.map(renderField)}
@@ -113,6 +111,6 @@ export function BuiltinToolEditDrawer(props: BuiltinToolEditDrawerProps) {
           </Button>
         </div>
       </Form>
-    </Drawer>
+    </SettingsOverlayDrawer>
   );
 }

@@ -24,6 +24,8 @@ interface SubtitleFlowProps {
   speaking: boolean;
   /** 主对话 agent 工具调用中（底部状态条显示「正在查询…」） */
   agentWorking?: boolean;
+  /** 进行中工具调用的角色（带角色时状态条显示「{角色名} 正在查询…」） */
+  agentWorkingSpeaker?: DiscussionMessage['speaker'] | null;
   /** 播放进度句 id（≥0 时对最后一条 AI 消息高亮） */
   progressSentenceId: number;
   /** Pending 变更 */
@@ -77,12 +79,15 @@ function MessageBubble({
       </div>
     );
   }
-  // info 用户/AI 气泡（AI 气泡播放中高亮）
+  // info 用户/AI 气泡（AI 气泡播放中高亮；AI 气泡带 speaker 时渲染角色名 chip）
   const isUser = message.role === 'user';
   return (
     <div
       className={`ref-vc-bub ${isUser ? 'ref-vc-bub--user' : 'ref-vc-bub--ai'}${!isUser && speaking && highlight ? ' is-speaking' : ''}`}
     >
+      {!isUser && message.speaker && (
+        <span className={`ref-vc-chip ref-vc-chip--${message.speaker.roleType}`}>{message.speaker.name}</span>
+      )}
       {message.text}
     </div>
   );
@@ -95,6 +100,7 @@ export function SubtitleFlow({
   phase,
   speaking,
   agentWorking,
+  agentWorkingSpeaker,
   progressSentenceId,
   pending,
   scrollPendingTick,
@@ -132,9 +138,11 @@ export function SubtitleFlow({
     return undefined;
   }, [messages]);
 
-  /** 状态条文案：工具调用中 / 收音中 / 可打断 / 播放中（无适用项则不渲染） */
+  /** 状态条文案：带角色查询中 / 通用查询中 / 收音中 / 可打断 / 播放中（无适用项则不渲染） */
   const statusText = agentWorking
-    ? t('vc.agentWorking')
+    ? agentWorkingSpeaker
+      ? t('vc.agentWorkingRole').replace('{name}', agentWorkingSpeaker.name)
+      : t('vc.agentWorking')
     : phase === 'finalizing'
       ? t('vc.hearing')
       : phase === 'agent-speaking'

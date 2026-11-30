@@ -1,11 +1,12 @@
 /**
  * SettingsRestrictedFoldersCard — 受限目录列表编辑器（AA4）。
- * 增删行式路径输入；写入 AgentCustomization.restrictedFolders（项目级配置经
- * .yuna/agent.json 或设置域 agent.restrictedFolders 生效），空数组零行为变化。
+ * 卡片仅展示已配置路径摘要，编辑收敛到抽屉：支持逐行增删与多行批量添加，
+ * 保存时统一 trim、去空、去重后写入 AgentCustomization.restrictedFolders（空数组零行为变化）。
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization } from '../../types/agentSettingsTypes';
+import { SettingsOverlayDrawer } from './SettingsOverlayShells';
 
 type Props = {
 	/** 当前智能体配置（已合并缺省） */
@@ -13,6 +14,14 @@ type Props = {
 	/** 配置变更回调 */
 	onChange: (next: AgentCustomization) => void;
 };
+
+/** 本地行态 */
+interface FolderRow {
+	/** 稳定行 id */
+	id: string;
+	/** 路径输入半态 */
+	path: string;
+}
 
 /** 新行 id（优先 UUID，与 toolPermissionRules 同范式） */
 function newFolderRowId(): string {
@@ -33,53 +42,73 @@ function IconTrash({ className }: { className?: string }) {
 export function SettingsRestrictedFoldersCard({ value, onChange }: Props) {
 	const { t } = useI18n();
 
-	// info 本地行状态：路径输入过程不落盘（避免半输路径触发审批误判），blur 提交
-	const [rows, setRows] = useState<Array<{ id: string; path: string }>>(() =>
-		(value.restrictedFolders ?? []).map((p: string, i: number) => ({ id: `rf-init-${i}`, path: p })),
-	);
+	/** 抽屉开关 */
+	const [open, setOpen] = useState(false);
+	/** 抽屉内本地行状态 */
+	const [rows, setRows] = useState<FolderRow[]>([]);
+	/** 批量添加输入草稿 */
+	const [batchText, setBatchText] = useState('');
 
-	/** 当前目录列表（去空 trim） */
-	const folders = useMemo(
-		() => rows.map((r) => r.path.trim()).filter((p) => p !== ''),
-		[rows],
-	);
+	/** 当前已配置目录（随设置值引用稳定） */
+	const folders = useMemo(() => value.restrictedFolders ?? [], [value.restrictedFolders]);
 
-	/** 提交当前列表到配置（空数组 = 不改变现状） */
-	const commit = useCallback(
-		(next: Array<{ id: string; path: string }>) => {
-			const paths = next.map((r) => r.path.trim()).filter((p) => p !== '');
-			onChange({ ...value, restrictedFolders: paths });
-		},
-		[value, onChange],
-	);
+	/** 打开抽屉并按当前值快照初始化 */
+	const openEditor = useCallback(() => {
+		setRows(folders.map((path, index) => ({ id: `rf-init-${index}`, path })));
+		setBatchText('');
+		setOpen(true);
+	}, [folders]);
 
-	/** 新增一行 */
+	/** 关闭抽屉并清空批量输入 */
+	const closeEditor = useCallback(() => {
+		setOpen(false);
+		setBatchText('');
+	}, []);
+
+	/** 新增空行 */
 	const handleAdd = useCallback(() => {
-		setRows((prev) => {
-			const next = [...prev, { id: newFolderRowId(), path: '' }];
-			return next;
-		});
+		setRows((prev) => [...prev, { id: newFolderRowId(), path: '' }]);
 	}, []);
 
 	/** 行路径变更（仅本地态） */
 	const handleRowChange = useCallback((id: string, path: string) => {
-		setRows((prev) => prev.map((r) => (r.id === id ? { ...r, path } : r)));
+		setRows((prev) => prev.map((row) => (row.id === id ? { ...row, path } : row)));
 	}, []);
 
-	/** 行 blur 提交整表 */
-	const handleRowBlur = useCallback(() => {
-		commit(rows);
-	}, [commit, rows]);
+	/** 删除行（仅本地态，随保存统一落盘） */
+	const handleRemove = useCallback((id: string) => {
+		setRows((prev) => prev.filter((row) => row.id !== id));
+	}, []);
 
-	/** 删除行并提交（在事件回调内基于当前行表计算，副作用不进 setState updater） */
-	const handleRemove = useCallback(
-		(id: string) => {
-			const next = rows.filter((r) => r.id !== id);
-			setRows(next);
-			commit(next);
-		},
-		[rows, commit],
-	);
+	/** 批量添加：按行拆分、trim、去空、去重后追加 */
+	const applyBatch = useCallback(() => {
+		const parts = batchText
+			.split(/\r?\n/)
+			.map((part) => part.trim())
+			.filter((part) => part !== '');
+		if (parts.length === 0) {
+			return;
+		}
+		setRows((prev) => {
+			const existing = new Set(prev.map((row) => row.path.trim()).filter((part) => part !== ''));
+			const next = [...prev];
+			for (const part of parts) {
+				if (!existing.has(part)) {
+					existing.add(part);
+					next.push({ id: newFolderRowId(), path: part });
+				}
+			}
+			return next;
+		});
+		setBatchText('');
+	}, [batchText]);
+
+	/** 保存：trim、去空、去重后整表提交 */
+	const handleSave = useCallback(() => {
+		const paths = [...new Set(rows.map((row) => row.path.trim()).filter((path) => path !== ''))];
+		onChange({ ...value, restrictedFolders: paths });
+		closeEditor();
+	}, [rows, value, onChange, closeEditor]);
 
 	return (
 		<div className="ref-settings-agent-card" data-testid="settings-restricted-folders-card">
@@ -89,36 +118,89 @@ export function SettingsRestrictedFoldersCard({ value, onChange }: Props) {
 				<p className="ref-settings-agent-empty ref-settings-agent-empty-block" data-testid="restricted-folders-empty">
 					{t('agentSettings.restrictedFoldersEmpty')}
 				</p>
-			) : null}
-			<ul className="ref-settings-agent-list">
-				{rows.map((row) => (
-					<li key={row.id} className="ref-settings-agent-item" data-testid={`restricted-folder-row-${row.id}`}>
-						{/* info 行容器复用工具权限规则字段排布（flex wrap，gap 8px 12px） */}
-						<div className="ref-settings-tool-perm-rule-fields">
-							<input
-								type="text"
-								className="ref-settings-restricted-folder-input"
-								aria-label={t('agentSettings.restrictedFoldersRowLabel')}
-								placeholder={t('agentSettings.restrictedFoldersPlaceholder')}
-								value={row.path}
-								onChange={(e) => handleRowChange(row.id, e.target.value)}
-								onBlur={handleRowBlur}
-							/>
-							<button
-								type="button"
-								className="ref-settings-tool-perm-rule-delete"
-								aria-label={t('agentSettings.restrictedFoldersRemove')}
-								onClick={() => handleRemove(row.id)}
-							>
-								<IconTrash className="ref-settings-tool-perm-rule-delete-ico" />
-							</button>
-						</div>
-					</li>
-				))}
-			</ul>
-			<button type="button" className="ref-settings-agent-new-btn" onClick={handleAdd}>
-				{t('agentSettings.restrictedFoldersAdd')}
+			) : (
+				<ul className="ref-settings-agent-list">
+					{folders.map((path, index) => (
+						<li key={`${path}-${index}`} className="ref-settings-agent-item">
+							<div className="ref-settings-agent-item-head">
+								<input
+									className="ref-settings-agent-item-name"
+									value={path}
+									aria-label={t('agentSettings.restrictedFoldersRowLabel')}
+									readOnly
+								/>
+							</div>
+						</li>
+					))}
+				</ul>
+			)}
+			<button type="button" className="ref-settings-agent-new-btn" onClick={openEditor}>
+				{t('common.edit')}
 			</button>
+
+			<SettingsOverlayDrawer
+				open={open}
+				title={`${t('agentSettings.restrictedFoldersTitle')} · ${t('common.edit')}`}
+				width={560}
+				onClose={closeEditor}
+			>
+				<ul className="ref-settings-agent-list">
+					{rows.map((row) => (
+						<li key={row.id} className="ref-settings-agent-item" data-testid={`restricted-folder-row-${row.id}`}>
+							{/* info 行容器复用工具权限规则字段排布（flex wrap，gap 8px 12px） */}
+							<div className="ref-settings-tool-perm-rule-fields">
+								<input
+									type="text"
+									className="ref-settings-restricted-folder-input"
+									aria-label={t('agentSettings.restrictedFoldersRowLabel')}
+									placeholder={t('agentSettings.restrictedFoldersPlaceholder')}
+									value={row.path}
+									onChange={(event) => handleRowChange(row.id, event.target.value)}
+								/>
+								<button
+									type="button"
+									className="ref-settings-tool-perm-rule-delete"
+									aria-label={t('agentSettings.restrictedFoldersRemove')}
+									onClick={() => handleRemove(row.id)}
+								>
+									<IconTrash className="ref-settings-tool-perm-rule-delete-ico" />
+								</button>
+							</div>
+						</li>
+					))}
+				</ul>
+				<button type="button" className="ref-settings-agent-new-btn" onClick={handleAdd}>
+					{t('agentSettings.restrictedFoldersAdd')}
+				</button>
+
+				<label className="ref-settings-field ref-settings-field--compact">
+					<span>{t('agentSettings.restrictedFoldersRowLabel')}</span>
+					<textarea
+						rows={4}
+						value={batchText}
+						placeholder={t('agentSettings.restrictedFoldersPlaceholder')}
+						onChange={(event) => setBatchText(event.target.value)}
+					/>
+				</label>
+				<div className="ref-settings-agent-head-actions">
+					<button type="button" className="ref-settings-agent-new-btn" onClick={applyBatch}>
+						{t('common.add')}
+					</button>
+				</div>
+
+				<div className="ref-settings-agent-head-actions">
+					<button type="button" className="ref-settings-agent-new-btn" onClick={closeEditor}>
+						{t('common.cancel')}
+					</button>
+					<button
+						type="button"
+						className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+						onClick={handleSave}
+					>
+						{t('common.save')}
+					</button>
+				</div>
+			</SettingsOverlayDrawer>
 		</div>
 	);
 }

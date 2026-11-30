@@ -8,13 +8,30 @@
  *   本文件只负责解析与归一，不再自带合并实现。
  */
 
+import { parseCodexToml, stripJsonComments } from './mcpConfigFormats';
+
 /** 工作区 MCP 配置文件候选路径（按优先级从高到低） */
 export const WORKSPACE_MCP_CONFIG_PATHS: readonly string[] = [
   '.mcp.json',
   '.vscode/mcp.json',
   '.claude/mcp.json',
+  '.claude.json',
   '.cursor/mcp.json',
   '.opencode/mcp.json',
+  '.opencode/opencode.json',
+  '.opencode/opencode.jsonc',
+  'opencode.json',
+  'opencode.jsonc',
+  // info 无点前缀回退：低于所有具名来源
+  'mcp.json',
+];
+
+/** 用户级 MCP 配置候选路径（相对用户主目录，按优先级从高到低） */
+export const USER_MCP_CONFIG_PATHS: readonly string[] = [
+  '.claude.json',
+  '.config/opencode/opencode.json',
+  '.config/opencode/opencode.jsonc',
+  '.codex/config.toml',
 ];
 
 /** 发现到的 MCP server 条目（尚未落库） */
@@ -86,16 +103,36 @@ export function extractMcpServerMap(raw: unknown): Record<string, unknown> {
   return {};
 }
 
+/** 读取命令：支持字符串与数组（数组首项为命令，其余并入参数） */
+function commandParts(value: unknown): { command: string; args: string[] } {
+  if (Array.isArray(value)) {
+    const items: unknown[] = value;
+    const [head, ...tail] = items;
+    if (typeof head === 'string' && head.trim().length > 0) {
+      return { command: head.trim(), args: toStringArray(tail) };
+    }
+    return { command: '', args: [] };
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    // info 字符串命令不自动分词，剩余参数要求显式声明 args
+    return { command: value.trim(), args: [] };
+  }
+  return { command: '', args: [] };
+}
+
 /** 按声明类型与字段推断传输类型 */
 function resolveTransport(entry: Record<string, unknown>): 'stdio' | 'sse' | 'streamableHttp' {
   const declared = typeof entry.type === 'string' ? entry.type.toLowerCase() : '';
   if (declared.includes('sse')) {
     return 'sse';
   }
-  if (declared.includes('http') || declared.includes('streamable')) {
+  if (declared.includes('http') || declared.includes('streamable') || declared === 'remote') {
     return 'streamableHttp';
   }
-  if (typeof entry.command === 'string' && entry.command.trim().length > 0) {
+  if (declared === 'local' || declared === 'stdio') {
+    return 'stdio';
+  }
+  if (commandParts(entry.command).command.length > 0) {
     return 'stdio';
   }
   return 'streamableHttp';
@@ -111,9 +148,11 @@ export function normalizeMcpServerEntry(params: {
   if (!name || !isRecord(params.entry)) {
     return null;
   }
-  const transport = resolveTransport(params.entry);
-  const command = typeof params.entry.command === 'string' ? params.entry.command.trim() : '';
-  const rawUrl = params.entry.url ?? params.entry.serverUrl ?? params.entry.baseUrl;
+  const entry = params.entry;
+  const transport = resolveTransport(entry);
+  const commandPart = commandParts(entry.command);
+  const command = commandPart.command;
+  const rawUrl = entry.url ?? entry.serverUrl ?? entry.baseUrl ?? entry.httpUrl;
   const baseUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (transport === 'stdio' && !command) {
     return null;
@@ -125,26 +164,32 @@ export function normalizeMcpServerEntry(params: {
     name,
     transport,
     ...(command ? { command } : {}),
-    args: toStringArray(params.entry.args),
-    env: toStringMap(params.entry.env),
+    args: [...commandPart.args, ...toStringArray(entry.args)],
+    env: { ...toStringMap(entry.env), ...toStringMap(entry.environment), ...toStringMap(entry.envs) },
     ...(baseUrl ? { baseUrl } : {}),
-    headers: toStringMap(params.entry.headers),
+    headers: { ...toStringMap(entry.headers), ...toStringMap(entry.http_headers) },
     configPath: params.configPath,
   };
 }
 
-/** 解析单个配置文件文本（JSON 非法或结构不符返回空数组） */
+/** 解析单个配置文件文本：JSON/JSONC 与 Codex TOML 分别处理 */
 export function parseWorkspaceMcpConfig(params: {
   raw: string;
   configPath: string;
 }): DiscoveredMcpServer[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(params.raw);
-  } catch {
-    return [];
+  const lower = params.configPath.toLowerCase();
+  let map: Record<string, unknown>;
+  if (lower.endsWith('.toml')) {
+    map = parseCodexToml(params.raw);
+  } else {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stripJsonComments(params.raw));
+    } catch {
+      return [];
+    }
+    map = extractMcpServerMap(parsed);
   }
-  const map = extractMcpServerMap(parsed);
   const out: DiscoveredMcpServer[] = [];
   for (const [name, entry] of Object.entries(map)) {
     const normalized = normalizeMcpServerEntry({ name, entry, configPath: params.configPath });

@@ -1,6 +1,7 @@
 import { LogicFuncProps } from '../../../router';
 import { Aria2Application } from '../../../../aria2/Aria2Application';
 import { aria2Logger } from '../../../../logger';
+import { decorateTaskSources } from '../../../../aria2/taskSourceRegistry';
 import { TaskInfo } from '../types/TaskInfo';
 
 /**
@@ -57,7 +58,7 @@ export default async function getWaitingTaskList({
 
     aria2Logger.info('[Aria2-Server] 获取等待任务列表成功');
 
-    return Array.isArray(result) ? (result as TaskInfo[]) : [];
+    return Array.isArray(result) ? decorateTaskSources(result as TaskInfo[]) : [];
   } catch (err: unknown) {
     if (isAria2UnavailableError(err)) {
       aria2Logger.warn('[Aria2-Server] Aria2不可用，返回空列表:', err);

@@ -15,7 +15,9 @@ export const IDE_MAX_SHARED_TOOL_CONCURRENCY = 10;
  * shared 类工具白名单：可安全并行的只读/观察类工具（名称与 buildIdeToolSet 的注册名一致）
  * 写类/副作用类/交互类工具（write_file/edit_file/run_command/terminal/browser 系/TodoWrite/
  * TaskStop/close_agent/resume_agent/send_input/ask/ask_plan_question/
- * plan_submit_draft 等）不进白名单，走默认 exclusive 串行屏障
+ * plan_submit_draft 等）不进白名单，走默认 exclusive 串行屏障。
+ * wait/wait_agent 消费等待语义要求同批前置调用先结算，因此同样走 exclusive：
+ * 同批 [TaskCreate, wait] 时 wait 必须能等到本批新注册任务，不能与其并行。
  */
 const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   // info 工作区只读
@@ -30,13 +32,12 @@ const IDE_SHARED_CONCURRENCY_TOOLS = new Set([
   // info IDE 原生主读工具
   'read',
   // info 后台作业观察与后台子任务派发（TaskCreate 立即返回 taskId，子代理后台运行）
+  // info wait/wait_agent 不在共享白名单：等待者必须等到同批注册的任务结算
   'job_status',
-  'wait',
   'TaskList',
   'TaskGet',
   'TaskOutput',
   'TaskCreate',
-  'wait_agent',
   // info MCP 资源与工具发现
   'list_mcp_resources',
   'read_mcp_resource',

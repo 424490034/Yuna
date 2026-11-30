@@ -53,7 +53,14 @@
     }
     var mode = status.mode === 'native' ? '原生消息' : status.mode === 'legacy' ? '旧版中继' : '未连接';
     var version = status.extensionVersion ? ' · 版本 ' + status.extensionVersion : '';
-    label.textContent = (status.connected ? '已连接' : '未连接') + ' · ' + mode + version;
+    // info 浏览器拒绝原生主机端口时把原因直接展示在连接状态行
+    var hostError =
+      !status.connected && status.hostError ? ' · 主机拒绝：' + status.hostError : '';
+    label.textContent =
+      (status.connected ? '已连接' : '未连接') + ' · ' + mode + version + hostError;
+    if (label.title !== undefined) {
+      label.title = status.hostError || '';
+    }
   }
 
   /** 渲染会话下拉 */

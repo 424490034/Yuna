@@ -2,10 +2,11 @@
  * 技能设置区：技能模板、来源分组与编辑入口。
  *
  * 与「规则」「子代理」「命令」区解耦，供智能体设置页与生态页技能 Tab 共用。
- * 市场与本地导入入口已收拢至设置 → 市场页（本组件仅保留管理职责）。
+ * 可写技能以摘要列表展示，新建/模板/编辑统一进入设置页抽屉；市场与本地导入入口在设置 → 市场页。
  */
 
 import { useCallback, useMemo, useState } from 'react';
+import { Button } from 'antd';
 import { useI18n } from '../../i18n';
 import type { AgentCustomization, AgentItemOrigin, AgentSkill } from '../../types/agentSettingsTypes';
 import {
@@ -16,9 +17,9 @@ import {
 	isWorkspaceDiskImportedSkill,
 } from '../../types/agentSettingsTypes';
 import { VoidSelect } from '../common/VoidSelect';
+import { settingsOverlayConfirm, SettingsOverlayDrawer } from './SettingsOverlayShells';
 import {
 	BadgeLike,
-	IconChevDown,
 	IconDrag,
 	IconInfo,
 	IconTrash,
@@ -41,6 +42,12 @@ export type SkillTemplate = {
 	/** 正文 */
 	content: string;
 };
+
+/** 技能编辑器状态：create=新建（含模板预填），edit=编辑既有可写技能 */
+type SkillEditorState =
+	| { mode: 'create'; draft: AgentSkill }
+	| { mode: 'edit'; id: string; draft: AgentSkill }
+	| null;
 
 /** 内置技能模板 */
 export const SKILL_TEMPLATES: SkillTemplate[] = [
@@ -159,7 +166,7 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		libraryFilter,
 		canAddProjectItem,
 		originForNewItem,
-		onOpenSkillCreator,
+		onOpenSkillCreator: _onOpenSkillCreator,
 		onOpenWorkspaceSkillFile,
 		onDeleteWorkspaceSkillDisk,
 		onRefreshDiskSkills,
@@ -168,7 +175,7 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 	const { t } = useI18n();
 	const v = useMemo(() => value, [value]);
 	const skills = useMemo(() => v.skills ?? [], [v]);
-	const [collapsedSkills, setCollapsedSkills] = useState<Set<string>>(new Set());
+	const [skillEditor, setSkillEditor] = useState<SkillEditorState>(null);
 	const [diskSkillDeletingId, setDiskSkillDeletingId] = useState<string | null>(null);
 	const reorderEnabled = libraryFilter === 'all';
 
@@ -190,16 +197,64 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] }),
 	);
 
-	/** 折叠切换 */
-	const toggleCollapse = (id: string) => {
-		const next = new Set(collapsedSkills);
-		if (next.has(id)) {
-			next.delete(id);
+	/** 打开新建技能抽屉（可携带模板预填） */
+	const openCreateSkill = useCallback(
+		(template?: SkillTemplate) => {
+			if (!canAddProjectItem) return;
+			setSkillEditor({
+				mode: 'create',
+				draft: {
+					id: newId(),
+					name: template?.name ?? '',
+					slug: template?.slug ?? '',
+					description: template?.description ?? '',
+					content: template?.content ?? '',
+					enabled: true,
+					origin: originForNewItem(),
+				},
+			});
+		},
+		[canAddProjectItem, originForNewItem],
+	);
+
+	/** 打开编辑抽屉（仅可写技能） */
+	const openEditSkill = useCallback((s: AgentSkill) => {
+		setSkillEditor({ mode: 'edit', id: s.id, draft: { ...s } });
+	}, []);
+
+	/** 更新编辑草稿 */
+	const updateSkillDraft = useCallback((patchSkill: Partial<AgentSkill>) => {
+		setSkillEditor((current) => {
+			if (!current) return current;
+			if (current.mode === 'create') {
+				return { ...current, draft: { ...current.draft, ...patchSkill } };
+			}
+			return { ...current, draft: { ...current.draft, ...patchSkill } };
+		});
+	}, []);
+
+	/** 关闭技能抽屉 */
+	const closeSkillEditor = useCallback(() => setSkillEditor(null), []);
+
+	/** 保存草稿：新建追加，编辑原位覆盖并落盘 */
+	const saveSkillEditor = useCallback(() => {
+		if (!skillEditor) return;
+		const draft: AgentSkill = {
+			...skillEditor.draft,
+			name: skillEditor.draft.name.trim(),
+			slug: skillEditor.draft.slug.trim().replace(/^\.\//, ''),
+		};
+		if (!draft.name || !draft.slug) return;
+		if (skillEditor.mode === 'create') {
+			patch({ skills: [...skills, draft] });
 		} else {
-			next.add(id);
+			const nextEditable = editableSkills.map((item) =>
+				item.id === skillEditor.id ? { ...item, ...draft } : item,
+			);
+			patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] });
 		}
-		setCollapsedSkills(next);
-	};
+		setSkillEditor(null);
+	}, [diskSkillsAll, editableSkills, inheritedSkillsAll, patch, pluginSkills, skillEditor, skills]);
 
 	/** 编辑可写技能 */
 	const updateSkill = (id: string, p: Partial<AgentSkill>) => {
@@ -209,11 +264,23 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...nextEditable] });
 	};
 
-	/** 删除可写技能 */
+	/** 删除可写技能（内部执行，确认由调用方完成） */
 	const removeSkill = (id: string) => {
 		const cur = skills.find((x) => x.id === id);
 		if (cur && (isWorkspaceDiskImportedSkill(cur) || isPluginImportedSkill(cur) || isPlatformInheritedSkill(cur))) return;
 		patch({ skills: [...inheritedSkillsAll, ...pluginSkills, ...diskSkillsAll, ...editableSkills.filter((x) => x.id !== id)] });
+	};
+
+	/** 删除可写技能：先统一确认再落盘 */
+	const requestRemoveSkill = (s: AgentSkill) => {
+		settingsOverlayConfirm({
+			title: `${t('settings.removeModel')} · ${s.name}`,
+			content: s.slug ? `./${s.slug}` : undefined,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => removeSkill(s.id),
+		});
 	};
 
 	/** 磁盘技能启停覆盖 */
@@ -232,34 +299,38 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 		patch({ inheritedSkillOverrides: overrides });
 	};
 
-	/** 从模板新建技能 */
+	/** 从模板新建技能：预填同一抽屉，确认后再落盘 */
 	const addSkillFromTemplate = (template: SkillTemplate) => {
-		if (!canAddProjectItem) return;
-		const skill: AgentSkill = {
-			id: newId(),
-			name: template.name,
-			slug: template.slug,
-			description: template.description,
-			content: template.content,
-			enabled: true,
-			origin: originForNewItem(),
-		};
-		patch({ skills: [...skills, skill] });
+		openCreateSkill(template);
 	};
 
-	/** 删除磁盘技能目录 */
-	const deleteDiskSkill = async (s: AgentSkill) => {
+	/** 删除磁盘技能目录：统一确认框，确认后执行删除并回显失败 */
+	const deleteDiskSkill = (s: AgentSkill) => {
 		const rel = s.skillSourceRelPath;
 		if (!rel || !onDeleteWorkspaceSkillDisk) return;
-		if (!window.confirm(t('agentSettings.skillDiskDeleteConfirm', { path: rel }))) return;
-		setDiskSkillDeletingId(s.id);
-		try {
-			const origin: AgentItemOrigin = s.id.startsWith('global-skill-') ? 'user' : 'project';
-			const ok = await onDeleteWorkspaceSkillDisk(rel, origin);
-			if (!ok) window.alert(t('agentSettings.skillDiskDeleteFailed'));
-		} finally {
-			setDiskSkillDeletingId(null);
-		}
+		settingsOverlayConfirm({
+			title: t('agentSettings.skillDiskDeleteTitle'),
+			content: t('agentSettings.skillDiskDeleteConfirm', { path: rel }),
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: async () => {
+				setDiskSkillDeletingId(s.id);
+				try {
+					const origin: AgentItemOrigin = s.id.startsWith('global-skill-') ? 'user' : 'project';
+					const ok = await onDeleteWorkspaceSkillDisk(rel, origin);
+					if (!ok) {
+						settingsOverlayConfirm({
+							title: t('agentSettings.skillDiskDeleteFailed'),
+							okText: t('common.confirm'),
+							cancelText: t('common.cancel'),
+						});
+					}
+				} finally {
+					setDiskSkillDeletingId(null);
+				}
+			},
+		});
 	};
 
 	/** 打开磁盘技能文件 */
@@ -324,11 +395,14 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 							{t('agentSettings.skillsRefresh')}
 						</button>
 					) : null}
-					{onOpenSkillCreator ? (
-						<button type="button" className="ref-settings-agent-new-btn" onClick={() => void onOpenSkillCreator()}>
-							{t('agentSettings.skillsNew')}
-						</button>
-					) : null}
+					<button
+						type="button"
+						className="ref-settings-agent-new-btn"
+						onClick={() => openCreateSkill()}
+						disabled={!canAddProjectItem}
+					>
+						{t('agentSettings.skillsNew')}
+					</button>
 				</div>
 			</div>
 			<p className="ref-settings-agent-section-desc">{t('agentSettings.skillsDesc')}</p>
@@ -462,7 +536,6 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 			{editableFiltered.length > 0 ? (
 				<ul className="ref-settings-agent-list">
 					{editableFiltered.map((s) => {
-						const collapsed = collapsedSkills.has(s.id);
 						const rowDraggable = reorderEnabled;
 						return (
 							<li
@@ -488,65 +561,29 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 									>
 										<span className="ref-settings-toggle-knob" />
 									</button>
-									{renderOriginBadge(s.origin)}
-									<input
-										className="ref-settings-agent-item-name"
-										value={s.name}
-										onChange={(e) => updateSkill(s.id, { name: e.target.value })}
-										aria-label={t('agentSettings.skillNameAria')}
-									/>
+									<div className="ref-settings-plugins-root-copy">
+										<div className="ref-settings-agent-skill-disk-title">
+											{s.name}
+											{renderOriginBadge(s.origin)}
+										</div>
+										<div className="ref-settings-agent-skill-disk-desc">{s.description}</div>
+										<div className="ref-settings-agent-skill-disk-path">./{s.slug}</div>
+									</div>
 									<button
 										type="button"
-										className={`ref-settings-agent-collapse ${collapsed ? 'is-collapsed' : ''}`}
-										onClick={() => toggleCollapse(s.id)}
-										aria-label={collapsed ? 'Expand' : 'Collapse'}
+										className="ref-settings-agent-new-btn ref-settings-agent-new-btn--secondary"
+										onClick={() => openEditSkill(s)}
 									>
-										<IconChevDown />
+										{t('common.edit')}
 									</button>
-									<button type="button" className="ref-settings-agent-remove" onClick={() => removeSkill(s.id)}>
+									<button
+										type="button"
+										className="ref-settings-agent-remove"
+										onClick={() => requestRemoveSkill(s)}
+									>
 										{t('settings.removeModel')}
 									</button>
 								</div>
-								{!collapsed && (
-									<>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.itemScopeStorage')}</span>
-											<VoidSelect
-												value={s.origin ?? 'user'}
-												onChange={(next) => updateSkill(s.id, { origin: next as AgentItemOrigin })}
-												options={[
-													{ value: 'user', label: t('agentSettings.originUser') },
-													{ value: 'project', label: t('agentSettings.originProject'), disabled: !workspaceOpen },
-												]}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.slugLabel')}</span>
-											<input
-												value={s.slug}
-												onChange={(e) => updateSkill(s.id, { slug: e.target.value.replace(/^\.\//, '') })}
-												placeholder="review"
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.skillIntro')}</span>
-											<input
-												value={s.description}
-												onChange={(e) => updateSkill(s.id, { description: e.target.value })}
-												placeholder={t('agentSettings.skillIntroPh')}
-											/>
-										</label>
-										<label className="ref-settings-field ref-settings-field--compact">
-											<span>{t('agentSettings.skillBody')}</span>
-											<textarea
-												rows={5}
-												value={s.content}
-												onChange={(e) => updateSkill(s.id, { content: e.target.value })}
-												placeholder={t('agentSettings.skillBodyPh')}
-											/>
-										</label>
-									</>
-								)}
 							</li>
 						);
 					})}
@@ -558,26 +595,105 @@ export function SettingsSkillsSection(props: SettingsSkillsSectionProps) {
 			{skills.length === 0 ? (
 				<div className="ref-settings-agent-empty-block">
 					<p>{t('agentSettings.skillsEmpty')}</p>
-					{onOpenSkillCreator ? (
-						<div className="ref-settings-agent-empty-actions">
-							<button type="button" className="ref-settings-agent-empty-cta" onClick={() => void onOpenSkillCreator()}>
-								{t('agentSettings.skillsNew')}
-							</button>
-						</div>
-					) : null}
+					<div className="ref-settings-agent-empty-actions">
+						<button
+							type="button"
+							className="ref-settings-agent-empty-cta"
+							onClick={() => openCreateSkill()}
+							disabled={!canAddProjectItem}
+						>
+							{t('agentSettings.skillsNew')}
+						</button>
+					</div>
 				</div>
 			) : skills.filter((s) => itemMatchesLibraryFilter(s, libraryFilter)).length === 0 ? (
 				<div className="ref-settings-agent-empty-block">
 					<p>{t('agentSettings.skillsEmptyFiltered')}</p>
-					{onOpenSkillCreator ? (
-						<div className="ref-settings-agent-empty-actions">
-							<button type="button" className="ref-settings-agent-empty-cta" onClick={() => void onOpenSkillCreator()}>
-								{t('agentSettings.skillsNew')}
-							</button>
-						</div>
-					) : null}
+					<div className="ref-settings-agent-empty-actions">
+						<button
+							type="button"
+							className="ref-settings-agent-empty-cta"
+							onClick={() => openCreateSkill()}
+							disabled={!canAddProjectItem}
+						>
+							{t('agentSettings.skillsNew')}
+						</button>
+					</div>
 				</div>
 			) : null}
+			<SettingsOverlayDrawer
+				open={skillEditor != null}
+				title={
+					skillEditor && skillEditor.mode === 'edit'
+						? `${t('common.edit')} · ${skillEditor.draft.name}`
+						: t('agentSettings.newSkill')
+				}
+				width={560}
+				onClose={closeSkillEditor}
+				footer={
+					<div className="ref-settings-agent-head-actions">
+						<Button onClick={closeSkillEditor}>{t('common.cancel')}</Button>
+						<Button
+							type="primary"
+							onClick={saveSkillEditor}
+							disabled={!skillEditor?.draft.name.trim() || !skillEditor?.draft.slug.trim()}
+						>
+							{t('common.save')}
+						</Button>
+					</div>
+				}
+			>
+				{skillEditor ? (
+					<>
+						<label className="ref-settings-field">
+							<span>{t('agentSettings.skillNameAria')}</span>
+							<input
+								value={skillEditor.draft.name}
+								onChange={(event) => updateSkillDraft({ name: event.target.value })}
+								placeholder={t('agentSettings.skillNameAria')}
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('agentSettings.slugLabel')}</span>
+							<input
+								value={skillEditor.draft.slug}
+								onChange={(event) =>
+									updateSkillDraft({ slug: event.target.value.replace(/^\.\//, '') })
+								}
+								placeholder="review"
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('agentSettings.itemScopeStorage')}</span>
+							<VoidSelect
+								value={skillEditor.draft.origin ?? 'user'}
+								onChange={(next) => updateSkillDraft({ origin: next as AgentItemOrigin })}
+								options={[
+									{ value: 'user', label: t('agentSettings.originUser') },
+									{ value: 'project', label: t('agentSettings.originProject'), disabled: !workspaceOpen },
+								]}
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('agentSettings.skillIntro')}</span>
+							<input
+								value={skillEditor.draft.description}
+								onChange={(event) => updateSkillDraft({ description: event.target.value })}
+								placeholder={t('agentSettings.skillIntroPh')}
+							/>
+						</label>
+						<label className="ref-settings-field">
+							<span>{t('agentSettings.skillBody')}</span>
+							<textarea
+								rows={8}
+								value={skillEditor.draft.content}
+								onChange={(event) => updateSkillDraft({ content: event.target.value })}
+								placeholder={t('agentSettings.skillBodyPh')}
+							/>
+						</label>
+					</>
+				) : null}
+			</SettingsOverlayDrawer>
 		</section>
 	);
 }

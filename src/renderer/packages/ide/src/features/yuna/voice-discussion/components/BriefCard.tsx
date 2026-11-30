@@ -127,33 +127,38 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
     (sectionIndex: number, body: string) => {
       const lines = parseBodyLines(body);
       return (
-        <div className="ref-vb-body">
-          {lines.map((line) =>
-            line.kind === 'checkbox' ? (
-              <Checkbox
-                key={line.line}
-                checked={checkedMap[line.line] ?? line.checked}
-                onChange={(e) => toggleCheckbox(line.line, e.target.checked)}
-              >
-                <span className="ref-vb-body-text">{line.label}</span>
-              </Checkbox>
-            ) : (
-              <div key={line.text} className="ref-vb-body-text">
-                {line.text}
-              </div>
-            ),
-          )}
-          {sectionIndex === NEXT_STEP_SECTION_INDEX && lines.length === 0 ? (
-            <div className="ref-vb-body-text">{t('vc.briefSectionEmpty')}</div>
-          ) : null}
+        <div className={`ref-vb-section-body${expandedMap[sectionIndex] ?? sectionIndex === NEXT_STEP_SECTION_INDEX ? ' is-open' : ''}`}>
+          <div className="ref-vb-section-body-inner">
+            <div className="ref-vb-body">
+              {lines.map((line) =>
+                line.kind === 'checkbox' ? (
+                  <Checkbox
+                    key={line.line}
+                    checked={checkedMap[line.line] ?? line.checked}
+                    onChange={(e) => toggleCheckbox(line.line, e.target.checked)}
+                  >
+                    <span className="ref-vb-body-text">{line.label}</span>
+                  </Checkbox>
+                ) : (
+                  <div key={line.text} className="ref-vb-body-text">
+                    {line.text}
+                  </div>
+                ),
+              )}
+              {sectionIndex === NEXT_STEP_SECTION_INDEX && lines.length === 0 ? (
+                <div className="ref-vb-body-text">{t('vc.briefSectionEmpty')}</div>
+              ) : null}
+            </div>
+          </div>
         </div>
       );
     },
-    [checkedMap, t, toggleCheckbox],
+    [checkedMap, expandedMap, t, toggleCheckbox],
   );
 
   return (
     <div className="ref-vb-card">
+      <span className="ref-vb-card-topline" aria-hidden="true" />
       {duration ? (
         <div className="ref-vb-ended-pill" data-role="brief-ended-pill">
           <span className="ref-vb-ended-text">{t('vc.briefEnded')}</span>
@@ -196,16 +201,22 @@ export function BriefCard({ brief, onSendText, onContinue }: BriefCardProps) {
                   ›
                 </span>
               </button>
-              {expanded ? renderSectionBody(section.index, section.body) : null}
+              {renderSectionBody(section.index, section.body)}
             </section>
           );
         })}
       </div>
       {metaEntries.length > 0 ? (
         <div className="ref-vb-meta">
-          {metaEntries.map((entry) => (
+          {metaEntries.map((entry, i) => (
             <span key={entry.key} className="ref-vb-meta-row">
-              {entry.key}：{entry.value}
+              {i > 0 ? (
+                <span className="ref-vb-meta-dot" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
+              <span className="ref-vb-meta-key">{entry.key}</span>
+              <span className="ref-vb-meta-value">{entry.value}</span>
             </span>
           ))}
         </div>

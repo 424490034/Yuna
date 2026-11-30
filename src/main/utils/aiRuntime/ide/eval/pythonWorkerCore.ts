@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
+import {
+  ENGINE_RUNTIME_PYTHON,
+  applyEngineProcessEnv,
+} from '../../securityCore/processEnvContract';
 import { EVAL_PRELUDE_BRIDGE_NAME } from './evalPreludeHostCore';
 import type { PythonCellFrame } from './pythonResultCore';
 import { createPythonPreludeFrameHandler, createPythonToolFrameHandler } from './pythonToolBridgeCore';
@@ -54,10 +58,13 @@ interface PendingRequest {
 // 启动单个解释器并等待 spawn 成功
 function spawnInterpreter(command: string, options: PythonKernelOptions): Promise<PythonChild> {
   return new Promise<PythonChild>((resolve, reject) => {
-    // 以无 shell 的方式启动解释器，避免命令注入
+    // 以无 shell 的方式启动解释器，避免命令注入；环境补写引擎进程标记
     const child = spawn(command, ['-u', '-c', PYTHON_WORKER_SOURCE], {
       cwd: options.cwd,
-      env: { ...process.env, ...options.env, PYTHONIOENCODING: 'utf-8' },
+      env: applyEngineProcessEnv(
+        { ...process.env, ...options.env, PYTHONIOENCODING: 'utf-8' },
+        { runtime: ENGINE_RUNTIME_PYTHON },
+      ),
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

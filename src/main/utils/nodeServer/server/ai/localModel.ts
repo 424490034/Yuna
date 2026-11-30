@@ -176,7 +176,12 @@ export async function status(requestData: LocalModelRequest): Promise<LocalModel
   if (kind === 'ffmpeg' && snap.status !== 'downloading' && snap.status !== 'ready') {
     const runtime = resolveFfmpegRuntime()
     if (runtime.available) {
-      return { ...snap, status: 'ready', progress: 100, source: runtime.source }
+      return {
+        ...snap,
+        status: 'ready',
+        progress: 100,
+        source: snap.pack ? 'pack' : runtime.source,
+      }
     }
   }
   // info GPT-SoVITS 引擎就绪但缺少可用音色时提示待配置

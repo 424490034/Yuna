@@ -51,8 +51,8 @@ interface ModelsProviderListProps {
 	onDiscover: (provider: UserLlmProvider) => void;
 	onEditPlatformProvider: (accountKey: string) => void;
 	onSetPlatformDefault: (accountKey: string) => void;
-	onDeletePlatformProvider: (accountKey: string) => void;
-	onAddModelToProvider: (providerId: string) => void;
+	onDeletePlatformProvider: (accountKey: string) => Promise<void>;
+	onAddModelToProvider: (providerId: string, initial?: Partial<UserModelEntry>) => void;
 	onRemoveProvider: (pid: string) => void;
 	onPatchProvider: (id: string, patch: Partial<UserLlmProvider>) => void;
 	onPatchEntry: (id: string, patch: Partial<UserModelEntry>) => void;

@@ -7,6 +7,9 @@ import path from 'node:path'
 /** 语音模型就绪标记文件名 */
 const READY_MARKER = '.ready.json'
 
+/** 按模型就绪标记目录 */
+const MODEL_READY_DIR = '.ready'
+
 /**
  * 递归查找指定文件名
  * @param root 根目录
@@ -93,8 +96,40 @@ export async function writeVoiceMarker(
   repo: string,
 ): Promise<void> {
   await fs.promises.mkdir(markerDir, { recursive: true })
+  await fs.promises.mkdir(path.join(markerDir, MODEL_READY_DIR), { recursive: true })
   const marker = { modelId, repo, downloadedAt: new Date().toISOString(), bytes: 0 }
-  await fs.promises.writeFile(path.join(markerDir, READY_MARKER), JSON.stringify(marker), 'utf8')
+  const text = JSON.stringify(marker)
+  await fs.promises.writeFile(path.join(markerDir, READY_MARKER), text, 'utf8')
+  await fs.promises.writeFile(path.join(markerDir, MODEL_READY_DIR, `${modelId}.json`), text, 'utf8')
+}
+
+/** 读取按模型就绪标记 */
+export async function readVoiceModelMarker(
+  markerDir: string,
+  modelId: string,
+): Promise<{ modelId: string; repo?: string } | null> {
+  try {
+    const raw = await fs.promises.readFile(
+      path.join(markerDir, MODEL_READY_DIR, `${modelId}.json`),
+      'utf8',
+    )
+    const parsed = JSON.parse(raw) as { modelId?: unknown; repo?: unknown }
+    if (typeof parsed.modelId !== 'string') return null
+    return {
+      modelId: parsed.modelId,
+      ...(typeof parsed.repo === 'string' ? { repo: parsed.repo } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 删除按模型就绪标记 */
+export async function removeVoiceModelMarker(
+  markerDir: string,
+  modelId: string,
+): Promise<void> {
+  await fs.promises.rm(path.join(markerDir, MODEL_READY_DIR, `${modelId}.json`), { force: true })
 }
 
 /**

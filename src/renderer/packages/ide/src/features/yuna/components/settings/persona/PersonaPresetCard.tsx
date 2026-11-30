@@ -26,12 +26,14 @@ type Props = {
 	personaId: string;
 	/** 名称保存成功后通知外层刷新列表与切换器 */
 	onChanged?: () => void;
+	/** 是否只读（只读时全部字段禁用，编辑统一走抽屉） */
+	readOnly?: boolean;
 };
 
 /**
  * 人设配置卡：主进程磁盘快照为唯一数据源，字段失焦即保存
  */
-export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
+export function PersonaPresetCard({ shell, personaId, onChanged, readOnly = false }: Props) {
 	const { t } = useI18n();
 	const [behavior, setBehavior] = useState<PersonaConfigShape | null>(null);
 	const [name, setName] = useState('');
@@ -106,7 +108,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 	/** 写入人设配置（失败回落旧行为档位） */
 	const patchBehavior = useCallback(
 		async (patchPart: Partial<PersonaConfigShape>) => {
-			if (!shell || !behavior || saving) {
+			if (!shell || !behavior || saving || readOnly) {
 				return;
 			}
 			const next = { ...behavior, ...patchPart };
@@ -126,12 +128,12 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 				setSaving(false);
 			}
 		},
-		[shell, behavior, saving, personaId, normalizeConfig],
+		[shell, behavior, saving, personaId, normalizeConfig, readOnly],
 	);
 
 	/** 保存人设名称 */
 	const saveName = useCallback(async () => {
-		if (!shell || !personaId || saving) {
+		if (!shell || !personaId || saving || readOnly) {
 			return;
 		}
 		const next = name.trim();
@@ -145,7 +147,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 		} finally {
 			setSaving(false);
 		}
-	}, [shell, personaId, saving, name, onChanged]);
+	}, [shell, personaId, saving, name, onChanged, readOnly]);
 
 	/** 语气档位选项（default=零注入；非默认档位注入结构化人设卡） */
 	const personaOptions = useMemo(
@@ -198,7 +200,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					value={name}
 					maxLength={80}
 					placeholder={t('persona.namePlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setName(e.target.value)}
 					onBlur={() => void saveName()}
 				/>
@@ -210,7 +212,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					value={behavior.agentName}
 					maxLength={30}
 					placeholder={t('agentBehavior.agentNamePlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setBehavior({ ...behavior, agentName: e.target.value })}
 					onBlur={() => void patchBehavior({ agentName: behavior.agentName.trim() })}
 				/>
@@ -222,7 +224,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					value={behavior.userNickname}
 					maxLength={30}
 					placeholder={t('agentBehavior.userNicknamePlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setBehavior({ ...behavior, userNickname: e.target.value })}
 					onBlur={() => void patchBehavior({ userNickname: behavior.userNickname.trim() })}
 				/>
@@ -234,7 +236,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					value={behavior.customIdentity}
 					maxLength={200}
 					placeholder={t('agentBehavior.customIdentityPlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setBehavior({ ...behavior, customIdentity: e.target.value })}
 					onBlur={() => void patchBehavior({ customIdentity: behavior.customIdentity.trim() })}
 				/>
@@ -244,7 +246,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 				<VoidSelect
 					ariaLabel={t('agentBehavior.personaLabel')}
 					value={behavior.personality}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(next) => void patchBehavior({ personality: next })}
 					options={personaOptions}
 				/>
@@ -255,7 +257,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					value={behavior.customPersona}
 					rows={6}
 					placeholder={t('agentBehavior.customPersonaPlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setBehavior({ ...behavior, customPersona: e.target.value })}
 					onBlur={() => void patchBehavior({ customPersona: behavior.customPersona.trim() })}
 				/>
@@ -274,7 +276,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 					rows={3}
 					maxLength={500}
 					placeholder={t('agentBehavior.personalityNotePlaceholder')}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(e) => setBehavior({ ...behavior, personalityNote: e.target.value })}
 					onBlur={() => void patchBehavior({ personalityNote: behavior.personalityNote.trim() })}
 				/>
@@ -284,7 +286,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 				<VoidSelect
 					ariaLabel={t('agentBehavior.delegationLabel')}
 					value={behavior.delegationBias}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(next) => void patchBehavior({ delegationBias: next })}
 					options={delegationOptions}
 				/>
@@ -294,7 +296,7 @@ export function PersonaPresetCard({ shell, personaId, onChanged }: Props) {
 				<VoidSelect
 					ariaLabel={t('persona.injectionMode')}
 					value={behavior.injectionMode ?? 'append'}
-					disabled={saving}
+					disabled={saving || readOnly}
 					onChange={(next) =>
 						void patchBehavior({ injectionMode: next === 'replace' ? 'replace' : 'append' })
 					}

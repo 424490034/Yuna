@@ -29,12 +29,18 @@
     var websocket = null;
     var mode = 'none';
     var linked = false;
+    // info 浏览器拒绝原生主机端口时的原因（宿主未安装/策略阻止），供面板展示
+    var hostError;
     var reconnectTimer = null;
     var disposed = false;
 
     /** 上报状态 */
     function reportStatus() {
-      onStatus({ connected: linked, mode: mode, extensionVersion: readInstallVersion() });
+      var status = { connected: linked, mode: mode, extensionVersion: readInstallVersion() };
+      if (typeof hostError === 'string' && hostError.length > 0) {
+        status.hostError = hostError;
+      }
+      onStatus(status);
     }
 
     /** 读取版本戳 */
@@ -157,6 +163,7 @@
       if (message.t === 'linked') {
         linked = true;
         mode = 'native';
+        hostError = undefined;
         dropWebSocket();
         reportStatus();
         void sendHello();
@@ -235,7 +242,9 @@
         var lastError = chrome.runtime.lastError;
         linked = false;
         mode = 'none';
-        calls.failAll(lastError && lastError.message ? lastError.message : '原生消息主机已断开');
+        // info 记录浏览器给出的拒绝原因（宿主未安装/被策略阻止），供面板/状态展示
+        hostError = lastError && lastError.message ? lastError.message : undefined;
+        calls.failAll(hostError || '原生消息主机已断开');
         reportStatus();
         if (websocket === null) {
           startLegacy();
@@ -243,7 +252,9 @@
         scheduleReconnect();
       });
       port.postMessage({ t: 'link', extensionId: chrome.runtime.id });
-      chrome.runtime.sendMessage({ omp: 'relay-status', status: { connected: false, mode: 'native' } }).catch(function () {});
+      chrome.runtime
+        .sendMessage({ omp: 'relay-status', status: { connected: false, mode: 'native' } })
+        .catch(function () {});
     }
 
     /** 回退旧版 WebSocket 中继 */
@@ -319,7 +330,11 @@
 
     /** 读取状态 */
     function getStatus() {
-      return { connected: linked, mode: mode, extensionVersion: readInstallVersion() };
+      var status = { connected: linked, mode: mode, extensionVersion: readInstallVersion() };
+      if (typeof hostError === 'string' && hostError.length > 0) {
+        status.hostError = hostError;
+      }
+      return status;
     }
 
     return {

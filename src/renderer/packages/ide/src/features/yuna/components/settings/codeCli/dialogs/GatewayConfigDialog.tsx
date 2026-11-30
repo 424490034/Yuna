@@ -10,7 +10,8 @@ import { CLI_MAX_CONTEXT_TOKENS } from '../../../../../../../../../../shared/typ
 import type { CliProviderConfig } from '../../../../../../../../../../shared/types/codeCli';
 import { isSafeLaunchParameters } from '../../../../../../../../../../shared/utils/launchParameters';
 import type { ProviderAccount } from '../../../../types/codeCli';
-import { FieldLabel, FormSection, ThemeModal } from './configEdit.styles';
+import { SettingsOverlayModal } from '../../SettingsOverlayShells';
+import { FieldLabel, FormSection } from './configEdit.styles';
 import { getPopupContainerOfTrigger } from './configEdit.utils';
 import { ModelCapabilitiesFields } from './ModelCapabilitiesFields';
 import type { ConfigEditModelMeta } from './configEdit.types';
@@ -201,20 +202,23 @@ export function GatewayConfigDialog({
   };
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
-      onCancel={onClose}
+      onClose={onClose}
       title={t('settings.codeCli.dialog.gateway.title', { tool: toolName })}
+      width={560}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="cancel" onClick={onClose} disabled={submitting}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button key="save" type="primary" onClick={handleSubmit} loading={submitting}>
-          {t('settings.codeCli.dialog.save')}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button onClick={onClose} disabled={submitting}>
+            {t('settings.codeCli.panel.cancelText')}
+          </Button>
+          <Button type="primary" onClick={handleSubmit} loading={submitting}>
+            {t('settings.codeCli.dialog.save')}
+          </Button>
+        </div>
+      }
     >
       <Hint>{t('settings.codeCli.dialog.gateway.hint')}</Hint>
       <FormSection>
@@ -280,6 +284,6 @@ export function GatewayConfigDialog({
         }}
       />
       {configError && <Alert type="error" showIcon message={configError} />}
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

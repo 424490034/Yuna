@@ -23,11 +23,14 @@ import {
 } from './ideProviderProxyStore';
 import {
   isTokenExpiring,
+  mergeRefreshExpiresAt,
   refreshAntigravityToken,
   refreshClaudeToken,
   refreshCodexToken,
+  ProviderTokenRefreshError,
   type ProviderTokenRefreshResult,
 } from './providerTokenRefreshCore';
+import { resolveOAuthRefreshBlock } from '../../compat/providerCompatRegistry';
 import { registerAccessTokenRefreshHandler } from '../../core/providerTokenRefreshHook';
 import { assertProviderEnabled } from '../../core/providerPolicyCore';
 import { fetchAntigravityProjectId } from '../../../nodeServer/server/ideAsync/antigravityOauth';
@@ -47,6 +50,16 @@ interface OauthAuthLike {
   accessToken?: unknown;
   refreshToken?: unknown;
   expiresAt?: unknown;
+  /** 登录绑定的组织标识（刷新时透传 organization_id） */
+  activeOrganizationId?: unknown;
+  /** 刷新令牌自身到期时间（只允许缩短） */
+  refreshExpiresAtMs?: unknown;
+  /** dead-grant 软禁用标记 */
+  disabled?: unknown;
+  /** 瞬时失败退避截止时间 */
+  refreshBackoffUntil?: unknown;
+  /** 组织策略隔离截止时间（7 天） */
+  orgPolicyBlockUntil?: unknown;
   [key: string]: unknown;
 }
 
@@ -77,10 +90,10 @@ interface ModelEntryRecord {
 /** OAuth 通道类型 */
 type OauthKind = 'codex' | 'claude' | 'antigravity';
 
-/** 过期判定提前量分级（codex 5 天 / claude 4 小时 / antigravity 5 分钟） */
+/** 过期判定提前量分级（codex 5 天 / claude 与 antigravity 5 分钟续期窗口） */
 const TOKEN_REFRESH_LEAD_MS: Record<OauthKind, number> = {
   codex: 5 * 24 * 60 * 60 * 1000,
-  claude: 4 * 60 * 60 * 1000,
+  claude: 300_000,
   antigravity: 300_000,
 };
 
@@ -150,6 +163,15 @@ function resolveRefreshLeaseDir(): string {
 /** in-flight 刷新去重（providerId → 进行中 Promise；并发轮次共享同一次刷新） */
 const inflight = new Map<string, Promise<void>>();
 
+/** 瞬时失败退避内存态（providerId → 可再次刷新的时间；持久态同步写回设置） */
+const transientBackoff = new Map<string, number>();
+
+/** 清空进程内瞬时退避与在飞去重状态，供用例隔离模块级可变状态 */
+export function resetProviderTokenRefreshStateForTests(): void {
+  transientBackoff.clear();
+  inflight.clear();
+}
+
 /** 读取设置快照 */
 function readSnapshot(): SettingsSnapshot {
   return (store.get(StoreStorageKey.IdeYunaSettingsStore) as SettingsSnapshot | undefined) ?? {};
@@ -182,10 +204,19 @@ function resolveTargetProvider(
   return providers.find((p) => p.id === entry.providerId) ?? null;
 }
 
+/** 待刷新凭证 */
+interface RefreshTarget {
+  kind: OauthKind;
+  refreshToken: string;
+  expiresAt: unknown;
+  /** claude 组织标识 */
+  organizationId?: string;
+  /** 刷新令牌自身到期时间 */
+  refreshExpiresAtMs?: number;
+}
+
 /** 提取待刷新凭证（无 OAuth 凭证/无 refresh token 返回 null） */
-function extractRefreshTarget(
-  provider: ProviderRecord,
-): { kind: OauthKind; refreshToken: string; expiresAt: unknown } | null {
+function extractRefreshTarget(provider: ProviderRecord): RefreshTarget | null {
   const codex = provider.codexAuth;
   if (
     codex &&
@@ -204,24 +235,58 @@ function extractRefreshTarget(
     typeof (oauth as OauthAuthLike).refreshToken === 'string'
   ) {
     const auth = oauth as OauthAuthLike;
-    return { kind: kind as 'claude' | 'antigravity', refreshToken: auth.refreshToken as string, expiresAt: auth.expiresAt };
+    return {
+      kind: kind as 'claude' | 'antigravity',
+      refreshToken: auth.refreshToken as string,
+      expiresAt: auth.expiresAt,
+      ...(typeof auth.activeOrganizationId === 'string' && auth.activeOrganizationId.trim()
+        ? { organizationId: auth.activeOrganizationId.trim() }
+        : {}),
+      ...(typeof auth.refreshExpiresAtMs === 'number' && Number.isFinite(auth.refreshExpiresAtMs)
+        ? { refreshExpiresAtMs: auth.refreshExpiresAtMs }
+        : {}),
+    };
   }
   return null;
+}
+
+/** 判定 OAuth 凭据是否被隔离（disabled / 组织隔离 / 退化退避） */
+function isOAuthCredentialBlocked(
+  provider: ProviderRecord,
+  options: { ignoreBackoff?: boolean } = {},
+): boolean {
+  const oauth = provider.oauthAuth;
+  if (!oauth || typeof oauth !== 'object') return false;
+  const auth = oauth as OauthAuthLike;
+  if (auth.disabled === true) return true;
+  const now = Date.now();
+  if (typeof auth.orgPolicyBlockUntil === 'number' && auth.orgPolicyBlockUntil > now) {
+    return true;
+  }
+  return (
+    options.ignoreBackoff !== true &&
+    typeof auth.refreshBackoffUntil === 'number' &&
+    auth.refreshBackoffUntil > now
+  );
 }
 
 /** 按通道分发刷新调用（fetchImpl 由调用方注入：默认 customFetch 走 Chromium 网络栈
  * 继承系统代理；启用提供商代理时代理 fetch 优先生效 —— 流式与刷新同走代理，
  * 避免区域封锁时刷新 403 导致凭证死亡） */
-async function dispatchRefresh(
-  kind: OauthKind,
-  refreshToken: string,
-  fetchImpl: typeof globalThis.fetch,
-): Promise<ProviderTokenRefreshResult> {
+async function dispatchRefresh(input: {
+  kind: OauthKind;
+  refreshToken: string;
+  fetchImpl: typeof globalThis.fetch;
+  organizationId?: string;
+}): Promise<ProviderTokenRefreshResult> {
+  const { kind, refreshToken, fetchImpl, organizationId } = input;
   if (kind === 'codex') {
     return refreshCodexToken(refreshToken, fetchImpl);
   }
   if (kind === 'claude') {
-    return refreshClaudeToken(refreshToken, fetchImpl);
+    return refreshClaudeToken(refreshToken, fetchImpl, {
+      ...(organizationId ? { organizationId } : {}),
+    });
   }
   return refreshAntigravityToken(refreshToken, fetchImpl);
 }
@@ -236,6 +301,10 @@ interface RefreshRequest {
   refreshToken: string;
   /** 凭据失效强制刷新（401 原地刷新路径） */
   force?: boolean;
+  /** claude 组织标识 */
+  organizationId?: string;
+  /** 刷新令牌自身到期时间（仅缩短） */
+  refreshExpiresAtMs?: number;
 }
 
 /** 持租约执行的刷新并写回（RMW；同 provider 单点更新；派生字段随刷新重解析回写） */
@@ -256,6 +325,13 @@ async function refreshAndPersistLocked(
   if (
     !force &&
     !isTokenExpiring(latestTarget.expiresAt, Date.now(), TOKEN_REFRESH_LEAD_MS[kind])
+  ) {
+    return;
+  }
+  // info 已禁用/组织隔离/退避中的凭据不再发起刷新（强制刷新仅跳过退化退避）
+  if (
+    currentProvider &&
+    isOAuthCredentialBlocked(currentProvider, { ignoreBackoff: force === true })
   ) {
     return;
   }
@@ -283,7 +359,24 @@ async function refreshAndPersistLocked(
     customFetch,
     providerKey,
   );
-  const result = await dispatchRefresh(kind, refreshToken, refreshFetch);
+  let result: ProviderTokenRefreshResult;
+  try {
+    result = await dispatchRefresh({
+      kind,
+      refreshToken,
+      fetchImpl: refreshFetch,
+      ...(latestTarget.organizationId ? { organizationId: latestTarget.organizationId } : {}),
+    });
+  } catch (error) {
+    await handleRefreshFailure({
+      providerId,
+      kind,
+      refreshToken,
+      error,
+      lease,
+    });
+    return;
+  }
   const now = Date.now();
   // info 派生字段重解析（刷新后重取语义）：codex 从新 id_token/access_token claims 取账户/档位；
   // info antigravity 重取 projectId（project 漂移/缺失时自愈）
@@ -320,6 +413,7 @@ async function refreshAndPersistLocked(
       refreshToken: result.refreshToken ?? refreshToken,
       expiresAt: result.expiresAtMs,
       lastRefreshAt: now,
+      disabled: false,
       ...(result.idToken ? { idToken: result.idToken } : {}),
       // info 派生字段仅在有值时覆盖（claims 缺失时保留旧值）
       ...(codexDerived.accountId ? { accountId: codexDerived.accountId } : {}),
@@ -327,15 +421,31 @@ async function refreshAndPersistLocked(
       ...(codexDerived.email ? { email: codexDerived.email } : {}),
     };
   } else if (kind !== 'codex' && latestProvider.oauthAuth && typeof latestProvider.oauthAuth === 'object') {
+    const previousAuth = latestProvider.oauthAuth as OauthAuthLike;
+    // info refreshExpires 只允许缩短：登录未声明到期时不新造
+    const mergedRefreshExpires = mergeRefreshExpiresAt(
+      typeof previousAuth.refreshExpiresAtMs === 'number'
+        ? previousAuth.refreshExpiresAtMs
+        : latestTarget.refreshExpiresAtMs,
+      result.refreshExpiresAtMs,
+    );
     latestProvider.oauthAuth = {
-      ...latestProvider.oauthAuth,
+      ...previousAuth,
       accessToken: result.accessToken,
       refreshToken: result.refreshToken ?? refreshToken,
       expiresAt: result.expiresAtMs,
       lastRefreshAt: now,
+      disabled: false,
+      refreshBackoffUntil: 0,
+      orgPolicyBlockUntil: 0,
+      ...(mergedRefreshExpires !== undefined
+        ? { refreshExpiresAtMs: mergedRefreshExpires }
+        : {}),
       ...(antigravityProjectId ? { projectId: antigravityProjectId } : {}),
     };
   }
+  // info 成功交换即清退退化退避内存态
+  transientBackoff.delete(providerId);
   // info 租约已被他进程接管时放弃写回：避免用旧刷新结果覆盖新凭证
   if (!lease.isHeld()) {
     aiLogger.warn(`[ide-token] 刷新租约已失效，放弃写回: providerId=${providerId} kind=${kind}`);
@@ -371,6 +481,87 @@ async function refreshAndPersist(request: RefreshRequest): Promise<void> {
 }
 
 /**
+ * 刷新失败落 block 生命周期（CAS 于刷新的 refresh token）：
+ * dead-grant 禁用、组织策略 7 天隔离、revoked 清 access、瞬时 5 分钟退避。
+ */
+async function handleRefreshFailure(input: {
+  providerId: string;
+  kind: OauthKind;
+  refreshToken: string;
+  error: unknown;
+  lease: OAuthRefreshLeaseContext;
+}): Promise<void> {
+  const { providerId, kind, refreshToken, error, lease } = input;
+  const structured = error instanceof ProviderTokenRefreshError ? error : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  const decision = resolveOAuthRefreshBlock({
+    status: structured?.status,
+    code: structured?.code,
+    description: structured?.description,
+    message,
+    deadGrant: structured?.definitive === true,
+    revoked: structured?.revoked === true,
+    orgPolicy: structured?.orgPolicyBlocked === true,
+  });
+  const reason = `providerId=${providerId} kind=${kind} scope=${decision.scope}`;
+  if (decision.scope === 'none') {
+    aiLogger.warn(`[ide-token] 凭证刷新失败（不阻断）: ${reason}`);
+    return;
+  }
+  // info 租约失效时不覆盖他进程写入的凭证
+  if (!lease.isHeld()) {
+    aiLogger.warn(`[ide-token] 刷新租约已失效，放弃失败落盘: ${reason}`);
+    return;
+  }
+  const snapshot = readSnapshot();
+  const providers = Array.isArray(snapshot.models?.providers)
+    ? (snapshot.models.providers as ProviderRecord[])
+    : [];
+  const latest = providers.find((entry) => entry.id === providerId);
+  if (!latest) return;
+  const now = Date.now();
+  if (kind === 'codex') {
+    const auth = latest.codexAuth;
+    // info 仅当 refresh token 未被对端轮换时执行 CAS 失败处置
+    if (!auth || typeof auth !== 'object' || auth.refreshToken !== refreshToken) return;
+    if (decision.disableCredential) {
+      latest.apiKey = '';
+      latest.codexAuth = { ...auth, accessToken: '', refreshToken: '', expiresAt: 0, disabled: true };
+    }
+  } else {
+    const auth = latest.oauthAuth;
+    if (!auth || typeof auth !== 'object' || auth.refreshToken !== refreshToken) return;
+    if (decision.disableCredential) {
+      latest.apiKey = '';
+      latest.oauthAuth = {
+        ...auth,
+        accessToken: '',
+        refreshToken: '',
+        expiresAt: 0,
+        disabled: true,
+        disabledAt: now,
+        disabledReason: message.slice(0, 200),
+      };
+    } else if (decision.scope === 'oauth-org-policy') {
+      latest.oauthAuth = { ...auth, orgPolicyBlockUntil: now + (decision.blockMs ?? 0) };
+    } else {
+      latest.oauthAuth = {
+        ...auth,
+        refreshBackoffUntil: now + (decision.blockMs ?? 0),
+        lastRefreshFailureAt: now,
+        // info 被拒 access 过期置为过去，下一轮入口主动 auth-recovery（不使用被拒 token）
+        ...(decision.dropAccessToken ? { accessToken: '', expiresAt: now - 1 } : {}),
+      };
+      if (decision.dropAccessToken) latest.apiKey = '';
+    }
+  }
+  transientBackoff.set(providerId, now + (decision.blockMs ?? 0));
+  const { next: sanitized } = stripLeakedMockModels(snapshot as unknown as Record<string, unknown>);
+  store.set(StoreStorageKey.IdeYunaSettingsStore, sanitized);
+  aiLogger.warn(`[ide-token] 凭证刷新失败已落盘: ${reason}`);
+}
+
+/**
  * 确保目标 provider 的 OAuth 凭证新鲜（轮次入口挂点）
  * @param modelId 模型 id（缺省回落默认模型/首个条目）
  */
@@ -379,6 +570,13 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
     const snapshot = readSnapshot();
     const provider = resolveTargetProvider(snapshot, modelId);
     if (!provider || typeof provider.id !== 'string') {
+      return;
+    }
+    // info 禁用/隔离/退避中的凭据不发起刷新
+    if (
+      isOAuthCredentialBlocked(provider) ||
+      (transientBackoff.get(provider.id) ?? 0) > Date.now()
+    ) {
       return;
     }
     const target = extractRefreshTarget(provider);
@@ -399,6 +597,10 @@ export async function ensureFreshIdeProviderToken(modelId?: string): Promise<voi
       providerId: provider.id as string,
       kind: target.kind,
       refreshToken: target.refreshToken,
+      ...(target.organizationId ? { organizationId: target.organizationId } : {}),
+      ...(target.refreshExpiresAtMs !== undefined
+        ? { refreshExpiresAtMs: target.refreshExpiresAtMs }
+        : {}),
     })
       .catch((err) => {
         // info 刷新失败沿用旧 token，由请求侧既有错误路径兜底
@@ -438,6 +640,10 @@ export async function refreshIdeProviderTokenNow(
   assertProviderEnabled(providerId, [
     typeof provider.paradigm === 'string' ? provider.paradigm : '',
   ]);
+  // info 已禁用/组织隔离的凭据不再强制刷新（auth-recovery 不得绕过隔离）
+  if (isOAuthCredentialBlocked(provider, { ignoreBackoff: true })) {
+    return null;
+  }
   const target = extractRefreshTarget(provider);
   if (!target) {
     return null;
@@ -451,6 +657,10 @@ export async function refreshIdeProviderTokenNow(
       kind: target.kind,
       refreshToken: target.refreshToken,
       force: true,
+      ...(target.organizationId ? { organizationId: target.organizationId } : {}),
+      ...(target.refreshExpiresAtMs !== undefined
+        ? { refreshExpiresAtMs: target.refreshExpiresAtMs }
+        : {}),
     }).finally(() => {
       inflight.delete(providerId);
     });

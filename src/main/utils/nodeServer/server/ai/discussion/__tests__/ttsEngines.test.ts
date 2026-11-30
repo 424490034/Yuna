@@ -17,7 +17,9 @@ import path from 'node:path';
 const { join } = path;
 import type { DiscussionTtsSettings } from '../../../../../../../shared/ide/discussionVoiceSettings';
 import type { TtsVoiceParams } from '../../../../../../../shared/ide/voiceTtsSettings';
+import type { DiscussionSpeaker } from '../../../../../../../shared/ide/discussionSettings';
 import { synthesizeSentence } from '../ttsEngines';
+import { MODERATOR_VOICE_MAP } from '../moderatorVoices';
 
 // info mock 通用语音设置解析：固定 profile 供 system/local 分支注入断言
 const mockProfile: TtsVoiceParams = {
@@ -181,5 +183,34 @@ describe('synthesizeSentence', () => {
     expect(failedDir).toContain('discussion-tts-');
     await expect(stat(failedDir)).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('主持人模式：带 speaker 时在线请求 voice 解析为角色音色', async () => {
+    fetchMock.mockResolvedValue(makeAudioResponse([1, 2, 3]));
+
+    const speaker: DiscussionSpeaker = { id: 'e1', name: '前端专家', roleType: 'frontend' };
+    await synthesizeSentence('你好', makeTts({}), speaker);
+
+    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as { voice: string };
+    expect(body.voice).toBe(MODERATOR_VOICE_MAP.frontend);
+  });
+
+  it('主持人模式：speaker 音色映射缺失时回退配置默认音色', async () => {
+    fetchMock.mockResolvedValue(makeAudioResponse([1, 2, 3]));
+
+    const speaker: DiscussionSpeaker = { id: 'e1', name: '写手', roleType: 'custom' };
+    await synthesizeSentence('你好', makeTts({}), speaker);
+
+    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as { voice: string };
+    expect(body.voice).toBe('alloy');
+  });
+
+  it('单助手路径：不传 speaker 时 voice 使用配置原值', async () => {
+    fetchMock.mockResolvedValue(makeAudioResponse([1, 2, 3]));
+
+    await synthesizeSentence('你好', makeTts({ voice: 'user-default' }));
+
+    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as { voice: string };
+    expect(body.voice).toBe('user-default');
   });
 });

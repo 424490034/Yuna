@@ -1,8 +1,8 @@
-// info 技能包导入弹窗（ThemeModal 范式，沿用 codeCli 弹窗结构）
+// info 技能包导入弹窗（统一弹窗壳，沿用 codeCli 弹窗结构）
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Modal, Radio } from 'antd';
+import { Button, Checkbox, Radio } from 'antd';
 import { useI18n } from '../../i18n';
-import { ThemeModal } from './codeCli/dialogs/configEdit.styles';
+import { settingsOverlayConfirm, SettingsOverlayModal } from './SettingsOverlayShells';
 import styled from 'styled-components';
 import { FontSize } from '../../../../styles/FontSize';
 
@@ -171,6 +171,13 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
   const selectedList = useMemo(() => skills.filter((s) => selected[s.slug]), [skills, selected]);
   const canInstall = selectedList.length > 0 && !installing && !inspecting;
 
+  /** 弹窗关闭：安装进行中禁止 Esc/遮罩中途关闭 */
+  const handleClose = useCallback(() => {
+    if (!installing) {
+      onClose();
+    }
+  }, [installing, onClose]);
+
   const doInstall = useCallback(async (overwrite = false) => {
     if (!shell || !source || !path || selectedList.length === 0) return;
     setInstalling(true);
@@ -190,15 +197,12 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
       }
       if (Array.isArray(res?.conflicts) && res.conflicts.length > 0 && !overwrite) {
         const conflictsList = res.conflicts as string[];
-        Modal.confirm({
+        settingsOverlayConfirm({
           title: t('agentSettings.skillsImportConflictTitle') || 'Skill already exists',
-          getContainer: resolveModalContainer(containerEl),
           content: t('agentSettings.skillsImportConflictContent', { list: conflictsList.join(', ') }) || `Overwrite these skills: ${conflictsList.join(', ')}?`,
           okText: t('common.confirm'),
           cancelText: t('common.cancel'),
-          onOk: () => {
-            void doInstall(true);
-          },
+          onOk: () => doInstall(true),
         });
         setInstalling(false);
         return;
@@ -209,14 +213,16 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
     } finally {
       setInstalling(false);
     }
-  }, [shell, source, path, selectedList, scope, onImported, onClose, t, containerEl]);
+  }, [shell, source, path, selectedList, scope, onImported, onClose, t]);
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={open}
       title={t('agentSettings.skillsImportDialogTitle') || 'Import Skill'}
-      onCancel={onClose}
+      onClose={handleClose}
+      keyboard={!installing}
       maskClosable={!installing}
+      closable={!installing}
       getContainer={resolveModalContainer(containerEl)}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={installing}>
@@ -258,6 +264,6 @@ export function SkillImportDialog(props: SkillImportDialogProps) {
         ) : null}
         {error ? <div className="ref-settings-b1a-import-error">{error}</div> : null}
       </div>
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

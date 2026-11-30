@@ -31,6 +31,8 @@ export interface BrowserRelayExtensionInfo {
   scriptVersion?: string;
   /** 扩展清单 version_name */
   manifestVersion?: string;
+  /** 扩展脚本内的应用构建戳 */
+  build?: string;
   /** 扩展目录 */
   dir: string;
   /** 是否需要随应用更新重装 */

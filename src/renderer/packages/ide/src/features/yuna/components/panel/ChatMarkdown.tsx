@@ -25,6 +25,8 @@ import { AgentPreflightShell } from './AgentPreflightShell';
 import { PreflightThinkingItem } from './PreflightThinkingItem';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
 import { AgentCommandCard } from './AgentCommandCard';
+// info 错误气泡正文：超过 8 行折叠并支持展开
+import { AgentErrorBubble } from './AgentErrorBubble';
 // info 设备调用投影卡（details.xdev 存在或参数投影命中时接管通用工具卡渲染）
 import { XdevToolCallCard } from './XdevToolCallCard';
 import { extractXdevDispatch, deriveXdevFromCall } from '../../../../types/xdevDispatch';
@@ -36,6 +38,7 @@ import { isDynamicUiFenceLanguage, DYNAMIC_UI_FENCE_LANGUAGE } from './widgetBlo
 import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
+import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
@@ -67,6 +70,13 @@ import { isDevEnv } from './devEnv';
 import { splitCodeTextByUrlParts } from '../../utils/codeBlockLinks';
 import { useDomColorScheme } from '../../utils/useDomColorScheme';
 import { highlightCodeInWorker } from '../../utils/agentRenderWorkerClient';
+import {
+	advanceMarkdownBlocks,
+	createMarkdownBlocksState,
+	getMarkdownBlocks,
+	resolveMarkdownFrame,
+	type MarkdownBlocksState,
+} from '../../utils/markdownBlockCache';
 
 type ThinkingSegment = Extract<AssistantSegment, { type: 'thinking' }>;
 type RenderUnit =
@@ -617,6 +627,12 @@ function ActivityLine({
 					</>
 				)}
 			</div>
+			{/* info 媒体产物（图片读取等）：字段存在时展示，缺失时不渲染 */}
+			<AgentMediaAttachments
+				mediaPath={seg.mediaPath}
+				displayTargets={seg.displayTargets}
+				onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+			/>
 			{hasExpandableBody ? (
 				<AnimatedHeightReveal open={expandedBody}>
 					{seg.detail ? (
@@ -656,15 +672,58 @@ function LiveThinkingStatus() {
 const TypewriterMd = memo(function TypewriterMd({
 	text,
 	enabled,
+	agentStreaming = false,
 }: {
 	text: string;
 	enabled: boolean;
+	/** 回合仍在流式产出：尾块每次变化，仅增量解析不入块缓存 */
+	agentStreaming?: boolean;
 }) {
 	const display = useTypewriter(text, enabled);
+	const colorScheme = useDomColorScheme();
+	// info 块拆分状态跨 tick 延续，追加文本只扫描增量，避免每个 delta 全量重解析
+	const blocksStateRef = useRef<MarkdownBlocksState>(createMarkdownBlocksState());
+	const blocks = useMemo(() => {
+		const next = advanceMarkdownBlocks(blocksStateRef.current, display);
+		blocksStateRef.current = next;
+		return getMarkdownBlocks(next);
+	}, [display]);
+	// info 已定稿块按「源文本 + 明暗主题」复用已解析节点，主题切换自然失效
+	const renderFrame = useCallback(
+		(source: string, sourceHash?: string) =>
+			resolveMarkdownFrame({
+				source,
+				colorScheme,
+				sourceHash,
+				render: () => (
+					<ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+						{source}
+					</ReactMarkdown>
+				),
+			}),
+		[colorScheme]
+	);
+	// info 打字机/流式期间尾块持续变化，只做增量解析；定稿后尾块也进入缓存
+	const tail =
+		!enabled && !agentStreaming ? (
+			renderFrame(blocks.liveTail)
+		) : (
+			<ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+				{blocks.liveTail}
+			</ReactMarkdown>
+		);
+	if (blocks.stableBlocks.length === 0) {
+		return <>{tail}</>;
+	}
 	return (
-		<ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-			{display}
-		</ReactMarkdown>
+		<>
+			{blocks.stableBlocks.map((block, index) => (
+				<Fragment key={`md-block-${index}`}>
+					{renderFrame(block, blocks.stableHashes[index])}
+				</Fragment>
+			))}
+			{tail}
+		</>
 	);
 });
 
@@ -867,10 +926,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					style={rootTurnFocusFillStyle}
 				>
 					{historyThoughtNode}
-					<TypewriterMd
-						text={envelopeText || t('agent.emptyStructuredReply')}
-						enabled={false}
-					/>
+					{assistantBubbleVariant === 'error' ? (
+						<AgentErrorBubble content={envelopeText || t('agent.emptyStructuredReply')} />
+					) : (
+						<TypewriterMd
+							text={envelopeText || t('agent.emptyStructuredReply')}
+							enabled={false}
+							agentStreaming={showAgentWorking}
+						/>
+					)}
 				</div>
 			);
 		}
@@ -886,7 +950,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					style={rootTurnFocusFillStyle}
 				>
 					{historyThoughtNode}
-					<TypewriterMd text={content} enabled={typewriter} />
+					{assistantBubbleVariant === 'error' ? (
+						<AgentErrorBubble content={content} />
+					) : (
+						<TypewriterMd text={content} enabled={typewriter} agentStreaming={showAgentWorking} />
+					)}
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);
@@ -898,7 +966,14 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		const insideShell = opts?.insideShell === true;
 		switch (seg.type) {
 			case 'markdown':
-				return <TypewriterMd key={`u-${i}`} text={seg.text} enabled={typewriter} />;
+				return (
+					<TypewriterMd
+						key={`u-${i}`}
+						text={seg.text}
+						enabled={typewriter}
+						agentStreaming={showAgentWorking}
+					/>
+				);
 			case 'thinking_group': {
 				if (showLiveThinkingTail) {
 					return null;
@@ -1053,7 +1128,13 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					}
 				}
 				// info 工具调用卡片：图标+参数摘要+状态徽标，可展开参数/结果详情
-				return <AgentToolCard key={`u-${i}`} segment={seg} />;
+				return (
+					<AgentToolCard
+						key={`u-${i}`}
+						segment={seg}
+						onOpenFile={onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined}
+					/>
+				);
 			case 'plan_todo':
 				if (skipPlanTodo) return null;
 				return (
@@ -1193,7 +1274,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 						data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 						style={rootTurnFocusFillStyle}
 					>
-						<TypewriterMd text={outcome[0]!.text} enabled={typewriter} />
+						<TypewriterMd
+							text={outcome[0]!.text}
+							enabled={typewriter}
+							agentStreaming={showAgentWorking}
+						/>
 						{showLiveThinkingTailInOutcome ? <LiveThinkingStatus key="live-thinking-tail" /> : null}
 					</div>
 				</DynamicUiFenceModeContext.Provider>
@@ -1227,6 +1312,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 						<TypewriterMd
 							text={envelopeText || t('agent.emptyStructuredReply')}
 							enabled={false}
+							agentStreaming={showAgentWorking}
 						/>
 					</div>
 				);
@@ -1238,7 +1324,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 						data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 						style={rootTurnFocusFillStyle}
 					>
-						<TypewriterMd text={content} enabled={typewriter} />
+						<TypewriterMd
+							text={content}
+							enabled={typewriter}
+							agentStreaming={showAgentWorking}
+						/>
 					</div>
 				</DynamicUiFenceModeContext.Provider>
 			);
@@ -1260,7 +1350,11 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					data-turn-focus-fill-px={rootTurnFocusFillPxAttr}
 					style={rootTurnFocusFillStyle}
 				>
-					<TypewriterMd text={renderUnits[0]!.text} enabled={typewriter} />
+					<TypewriterMd
+						text={renderUnits[0]!.text}
+						enabled={typewriter}
+						agentStreaming={showAgentWorking}
+					/>
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);

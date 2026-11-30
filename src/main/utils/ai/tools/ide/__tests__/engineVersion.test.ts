@@ -28,11 +28,11 @@ describe('readBundledEngineVersion', () => {
   it('读取 worker 同目录的引擎版本清单', async () => {
     await writeFile(
       path.join(root, 'engine-version.json'),
-      `${JSON.stringify({ version: '18.20.2' }, null, 2)}\n`,
+      `${JSON.stringify({ version: '19.2.1' }, null, 2)}\n`,
       'utf8',
     );
 
-    await expect(readBundledEngineVersion(workerEntry(root))).resolves.toBe('18.20.2');
+    await expect(readBundledEngineVersion(workerEntry(root))).resolves.toBe('19.2.1');
   });
 
   it('清单缺失时返回空串', async () => {

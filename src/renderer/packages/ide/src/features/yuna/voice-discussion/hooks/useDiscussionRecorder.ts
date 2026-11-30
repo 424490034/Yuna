@@ -33,6 +33,8 @@ export interface DiscussionRecorderState {
   setMuted: (muted: boolean) => void;
   /** 打断模式切换 */
   setInterruptMode: (on: boolean) => void;
+  /** 冲出打断模式期间挂起的完整段（收到 interrupted 事件时调用；打断语续采上行） */
+  flushInterruptPending: () => void;
 }
 
 /** hook 入参 */
@@ -198,6 +200,11 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
     vadRef.current?.setInterruptMode(on);
   }, []);
 
+  /** 冲出打断模式期间挂起的完整段（interrupted 事件后调用；挂起段经 onSegment 正常上行转写） */
+  const flushInterruptPending = useCallback((): void => {
+    vadRef.current?.flushInterruptPending();
+  }, []);
+
   /** 卸载清理：stop + 资源释放 + 中止未完成的 start */
   useEffect(() => {
     return () => {
@@ -216,5 +223,5 @@ export function useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFram
     };
   }, []);
 
-  return { recording, error, muted, start, setMuted, setInterruptMode, stop };
+  return { recording, error, muted, start, setMuted, setInterruptMode, flushInterruptPending, stop };
 }

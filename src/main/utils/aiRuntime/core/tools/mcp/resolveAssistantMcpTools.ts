@@ -3,6 +3,7 @@
 // info 使非 ClaudeCode agent 也能调用 MCP 工具
 
 import { McpClientRuntime } from '../../../mcp/McpClientRuntime';
+import { mcpDataPlane } from '../../../mcp/dataPlane';
 import { McpServerStore } from '../../../../nodeServer/store/ai/mcp';
 import {
   isMcpToolDisabledBySource,
@@ -193,14 +194,14 @@ export async function resolveAssistantMcpTools(
     return { servers: [], tools: [] };
   }
 
-  // info 并发读取各 server 的工具列表
+  // info 并发读取各 server 的工具列表（经统一数据面：合格 server 走 host）
   const perServerResults = await Promise.allSettled(
     servers.map(async (server) => {
-      const raw = McpClientRuntime.getTools(server.id);
+      const raw = await mcpDataPlane.listTools(server);
       // info 源级策略过滤: 移除被禁用的工具
       const tools = raw.filter((tool) => !isToolDisabled(server, tool));
-      // info 零工具缺口分级上报(转换去重),并按档位触发按需连接
-      if (tools.length === 0) {
+      // info host 栈已尝试读取；零工具只对 legacy 栈做缺口分级（避免 legacy 运行时误判）
+      if (tools.length === 0 && mcpDataPlane.resolve(server).target === 'legacy') {
         reportToolGap(server, raw.length);
       }
       return tools;

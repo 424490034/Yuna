@@ -14,6 +14,8 @@
  *   逐消息计量不可见的请求级框架 token。
  */
 
+import { estimateTextTokens as estimateSharedTextTokens } from '../../../../shared/ai/tokenCore';
+
 /** 目录已知 tokenizer 族 → 编码标识映射（蓝本 NATIVE_ENCODING 族的键集） */
 export const TOKENIZER_FAMILY_ENCODINGS: Record<string, string> = {
   'claude-v3': 'claude-v3',
@@ -68,22 +70,14 @@ export function resolveTokenCountMode(params: {
   return params.bytes;
 }
 
-/** CJK 字符匹配（中日韩统一表意 + 扩展 A/兼容 + 假名 + 谚文；与项目 estimateTextTokens 同口径） */
-const CJK_CHAR_PATTERN = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g;
-
 /**
- * 近似 token 计数：CJK 字符按 1 token/字，其余字符 chars/4 折算。
- * 与 chatContextCore 的 estimateTextTokens 同口径（纯字符统计，无运行时依赖）。
+ * 近似 token 计数：委托共享 token 核心（CJK 1 token/字，其余 chars/4）。
+ * 与渲染层计量条、chatContextCore 的 estimateTextTokens 同一实现，消除两端口径分叉。
  * @param text 待计文本
  * @returns 近似 token 数
  */
 export function countTextTokensApprox(text: string): number {
-  if (!text) {
-    return 0;
-  }
-  const cjk = text.match(CJK_CHAR_PATTERN)?.length ?? 0;
-  const rest = text.length - cjk;
-  return cjk + Math.ceil(rest / 4);
+  return estimateSharedTextTokens(text);
 }
 
 /** 最小输出收敛下限（窗口近满时轮次以 length 停而非 400 拒绝） */

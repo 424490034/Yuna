@@ -4,9 +4,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
 import { SettingsTabBody, SettingsTabGroup, type SettingsTabDefinition } from '../settingsTabGroup';
+import { PersonaEditDrawer } from './PersonaEditDrawer';
 import { PersonaGlobalTab } from './PersonaGlobalTab';
 import { PersonaPresetCard } from './PersonaPresetCard';
-import { PersonaTargetsCard } from './PersonaTargetsCard';
 
 /** 主 Tab 内部子页 */
 type OriginalSubTab = 'global' | 'preset';
@@ -27,6 +27,7 @@ export function OriginalPersonaTab({ shell, refreshToken, onChanged }: Props) {
 	const { t } = useI18n();
 	const [tab, setTab] = useState<OriginalSubTab>('global');
 	const [selectedId, setSelectedId] = useState('');
+	const [editOpen, setEditOpen] = useState(false);
 
 	/** 子页定义 */
 	const tabs = useMemo<SettingsTabDefinition<OriginalSubTab>[]>(
@@ -46,10 +47,15 @@ export function OriginalPersonaTab({ shell, refreshToken, onChanged }: Props) {
 		[onChanged],
 	);
 
-	/** 编辑人设 */
+	/** 编辑人设：选中并打开编辑抽屉 */
 	const handleEdit = useCallback((id: string) => {
 		setSelectedId(id);
-		setTab('preset');
+		setEditOpen(true);
+	}, []);
+
+	/** 关闭编辑抽屉 */
+	const handleEditClose = useCallback(() => {
+		setEditOpen(false);
 	}, []);
 
 	return (
@@ -69,14 +75,34 @@ export function OriginalPersonaTab({ shell, refreshToken, onChanged }: Props) {
 				<div className="ref-settings-panel ref-settings-panel--agent">
 					{selectedId ? (
 						<>
-							<PersonaPresetCard shell={shell} personaId={selectedId} onChanged={onChanged} />
-							<PersonaTargetsCard shell={shell} personaId={selectedId} />
+							<div className="ref-persona-toolbar">
+								<button
+									type="button"
+									className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+									onClick={() => handleEdit(selectedId)}
+								>
+									{t('persona.edit')}
+								</button>
+							</div>
+							<PersonaPresetCard
+								shell={shell}
+								personaId={selectedId}
+								onChanged={onChanged}
+								readOnly
+							/>
 						</>
 					) : (
 						<p className="ref-settings-agent-card-desc">{t('persona.selectHint')}</p>
 					)}
 				</div>
 			</SettingsTabBody>
+			<PersonaEditDrawer
+				open={editOpen && selectedId !== ''}
+				onClose={handleEditClose}
+				shell={shell}
+				personaId={selectedId}
+				onChanged={onChanged}
+			/>
 		</>
 	);
 }

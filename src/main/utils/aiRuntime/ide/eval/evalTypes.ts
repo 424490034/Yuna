@@ -20,7 +20,7 @@ export type EvalValueKind =
   | 'unknown';
 
 // Eval 输出截断原因
-export type EvalTruncationReason = 'lines' | 'bytes' | 'items' | 'depth';
+export type EvalTruncationReason = 'lines' | 'bytes' | 'items' | 'depth' | 'views';
 
 // Eval 输出截断标记
 export interface EvalTruncationMarker {
@@ -28,6 +28,27 @@ export interface EvalTruncationMarker {
   omittedLines: number;
   omittedBytes: number;
   omittedItems: number;
+  // 继续读取的起始行号，视图截断时省略
+  nextOffset?: number;
+}
+
+// Eval 结构化视图类别
+export type EvalViewKind = 'json';
+
+// Eval 结构化视图
+export interface EvalView {
+  // 视图类别
+  kind: EvalViewKind;
+  // 视图承载的 JSON 值
+  value: unknown;
+}
+
+// Eval 视图条目：text 为输出文本中对应的片段
+export interface EvalViewEntry {
+  // 对应输出片段
+  text: string;
+  // 结构化视图
+  view: EvalView;
 }
 
 // Eval 带截断信息的文本
@@ -37,11 +58,15 @@ export interface EvalCappedText {
   markers: EvalTruncationMarker[];
   originalBytes: number;
   originalLines: number;
+  // 截断后可继续读取的起始行号
+  nextOffset?: number;
 }
 
 // Eval 单元格输出
 export interface EvalCellOutput extends EvalCappedText {
   kind: EvalValueKind;
+  // 输出文本对应的结构化视图（仅数组/对象）
+  views?: EvalViewEntry[];
 }
 
 // Eval 单元格错误
@@ -78,6 +103,10 @@ export interface EvalOutputLimits {
   maxDepth: number;
   maxArrayItems: number;
   maxObjectKeys: number;
+  // 单次输出保留的视图数量上限
+  maxViews: number;
+  // 单个视图 JSON 的字节上限
+  maxViewBytes: number;
 }
 
 // Eval 内核启动选项

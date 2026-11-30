@@ -1,5 +1,5 @@
 /**
- * 语音讨论顶栏：计时器居中 + 右侧 icon 组（字幕开关 / 深度菜单触发 / 最小化 / 关闭）。
+ * 语音讨论顶栏：计时器居中 + 右侧 icon 组（主持人模式 / 字幕开关 / 深度菜单触发 / 最小化 / 关闭）。
  * 全部 icon 按钮（内联 SVG + title + aria-label），不承载文字。
  */
 
@@ -15,6 +15,10 @@ interface VoiceTopBarProps {
   subtitleOn: boolean;
   /** 字幕开关点击 */
   onToggleSubtitle: () => void;
+  /** 主持人模式开关状态（驱动按钮 title 与高亮态） */
+  moderatorOn: boolean;
+  /** 主持人模式切换点击 */
+  onToggleModerator: () => void;
   /** 深度菜单开合点击 */
   onToggleDepthMenu: () => void;
   /** 最小化点击 */
@@ -29,6 +33,17 @@ function SubtitleIcon(): ReactElement {
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
       <rect x="1.5" y="3" width="13" height="10" rx="2" />
       <path d="M4 10.5h8M4.5 7.5h2M8 7.5h3.5" />
+    </svg>
+  );
+}
+
+/** 主持人图标（话筒前带星标的主持人形象） */
+function ModeratorIcon(): ReactElement {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+      <rect x="5" y="1.5" width="6" height="8.5" rx="3" />
+      <path d="M3 6.5a5 5 0 0 0 10 0M8 11.5V14M5.5 14h5" />
+      <path d="M13 2l.7 1.3 1.3.7-1.3.7L13 6l-.7-1.3L11 4l1.3-.7z" strokeWidth="1" />
     </svg>
   );
 }
@@ -62,16 +77,27 @@ function CloseIcon(): ReactElement {
 }
 
 /** 顶栏组件 */
-export function VoiceTopBar({ elapsedSec, subtitleOn, onToggleSubtitle, onToggleDepthMenu, onMinimize, onClose }: VoiceTopBarProps) {
+export function VoiceTopBar({ elapsedSec, subtitleOn, onToggleSubtitle, moderatorOn, onToggleModerator, onToggleDepthMenu, onMinimize, onClose }: VoiceTopBarProps) {
   const { t } = useI18n();
   /** 字幕按钮文案（随开关状态切换） */
   const subtitleTitle = subtitleOn ? t('vc.subtitleOff') : t('vc.subtitleOn');
+  /** 主持人按钮文案（随开关状态切换） */
+  const moderatorTitle = moderatorOn ? t('vc.moderatorOn') : t('vc.moderatorOff');
   return (
     <div className="ref-vc-topbar">
       <span className="ref-vc-topbar-spacer" />
       <span className="ref-vc-timer">{formatDuration(elapsedSec)}</span>
       <span className="ref-vc-topbar-spacer" />
       <div className="ref-vc-topbar-actions">
+        <button
+          type="button"
+          className={`ref-vc-ibtn${moderatorOn ? ' is-on' : ''}`}
+          title={moderatorTitle}
+          aria-label={moderatorTitle}
+          onClick={onToggleModerator}
+        >
+          <ModeratorIcon />
+        </button>
         <button
           type="button"
           className={`ref-vc-ibtn${subtitleOn ? ' is-on' : ''}`}

@@ -75,10 +75,14 @@ export function SettingsExtensionsCard() {
 	}, [saved]);
 
 	return (
-		<S.Card data-testid="settings-extensions-card">
+		<S.Card data-testid="settings-extensions-card" aria-busy={busy}>
 			<S.CardHead>
 				<S.Title>{t('extensions.title')}</S.Title>
-				{saved ? <S.Muted>{t('extensions.host.saved')}</S.Muted> : null}
+				{busy ? (
+					<S.Muted>{t('extensions.host.saving')}</S.Muted>
+				) : saved ? (
+					<S.Muted>{t('extensions.host.saved')}</S.Muted>
+				) : null}
 			</S.CardHead>
 			{error ? <S.ErrorText>{error}</S.ErrorText> : null}
 			{loading && !settings ? (

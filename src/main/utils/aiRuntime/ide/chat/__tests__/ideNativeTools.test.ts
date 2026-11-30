@@ -14,6 +14,7 @@ import * as forgeInvalidationModule from '../ideForgeCacheInvalidationCore';
 import { IdeBuiltinDocsUrlHandler } from '../ideBuiltinDocsUrlCore';
 import { IdeConflictUrlHandler } from '../ideConflictUrlCore';
 import { readConflictsSelector } from '../ideConflictUriCore';
+import { resetToolInventoryCache } from '../tools/toolInventoryCore';
 import { IdeUrlRouter } from '../ideUrlRouterCore';
 import { IdeLocalUrlHandler } from '../ideLocalUrlCore';
 import { IdeHistoryUrlHandler } from '../ideHistoryUrlCore';
@@ -54,6 +55,10 @@ function buildOptions(overrides?: Record<string, unknown>) {
   };
   return { options, touches };
 }
+
+beforeEach(() => {
+  resetToolInventoryCache();
+});
 
 describe('ideNativeTools', () => {
   it('构建五件套工具（IDE 原名）且描述含工作区提示', async () => {

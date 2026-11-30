@@ -76,6 +76,7 @@ import PetApiMenuRpcFunc from '../../server/ai/petDesktop/petApiMenuRpc';
 import PetApiLockRpcFunc from '../../server/ai/petDesktop/petApiLockRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
+import * as LocalModelPackFunc from '../../server/ai/localModelPack';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
 import * as FileeFunc from '../../server/filee';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
@@ -188,6 +189,9 @@ export default {
   [NodeIPCServerUrl.LocalModelReset]: LocalModelFunc.reset,
   [NodeIPCServerUrl.LocalModelImport]: LocalModelFunc.importModel,
   [NodeIPCServerUrl.LocalModelClearExternal]: LocalModelFunc.clearExternalModelStatus,
+  [NodeIPCServerUrl.LocalModelPackStatus]: LocalModelPackFunc.packStatus,
+  [NodeIPCServerUrl.LocalModelPackImport]: LocalModelPackFunc.packImport,
+  [NodeIPCServerUrl.LocalModelPackClear]: LocalModelPackFunc.packClear,
   [NodeIPCServerUrl.GptSovitsAction]: GptSovitsAction,
 
   // Filee 文件转换管理
