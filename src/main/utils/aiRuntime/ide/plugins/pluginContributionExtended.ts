@@ -78,6 +78,8 @@ export interface PluginHookItem {
   timeoutMs: number;
   /** 是否启用 */
   enabled: boolean;
+  /** 归属工作流 id（设置后仅该工作流已初始化时才参与合并） */
+  workflowId?: string;
 }
 
 /** 插件设置贡献 */
@@ -244,6 +246,10 @@ function parseHook(raw: unknown, pluginKey: string): PluginHookItem | string {
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
       ? Math.max(500, Math.min(30_000, Math.floor(record.timeoutMs)))
       : DEFAULT_HOOK_TIMEOUT_MS;
+  const workflowId =
+    typeof record.workflowId === 'string' && record.workflowId.trim()
+      ? record.workflowId.trim()
+      : undefined;
   return {
     id: `plugin-hook:${pluginKey}:${name}`,
     name,
@@ -252,6 +258,7 @@ function parseHook(raw: unknown, pluginKey: string): PluginHookItem | string {
     command,
     timeoutMs,
     enabled: record.enabled !== false,
+    ...(workflowId ? { workflowId } : {}),
   };
 }
 
