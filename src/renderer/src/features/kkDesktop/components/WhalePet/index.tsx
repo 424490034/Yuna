@@ -284,8 +284,17 @@ export const WhalePet: React.FC = () => {
   const weather = usePetWeather({
     petId: primaryPetId,
     playSpecial: useCallback((name: string) => animation.playSpecial(name), [animation]),
-    // info 主实例气泡由编排状态承载，定向播报统一走路由队列
-    say: bubbleRouter.say,
+    // info 主实例气泡由编排状态承载（路由 map 渲染时会被编排文本覆盖），定向播报按实例分流
+    say: useCallback(
+      (petId: string, text: string) => {
+        if (petId === primaryPetId) {
+          animation.showMessage(text);
+          return;
+        }
+        bubbleRouter.say(petId, text);
+      },
+      [primaryPetId, animation, bubbleRouter],
+    ),
     phaseRef,
   });
 
@@ -1078,7 +1087,17 @@ export const WhalePet: React.FC = () => {
     settings,
     settingsRef,
     playSpecial,
-    say: bubbleRouter.say,
+    // info 主实例气泡由编排状态承载（路由 map 渲染时会被编排文本覆盖），定向播报按实例分流
+    say: useCallback(
+      (petId: string, text: string) => {
+        if (petId === primaryPetId) {
+          animation.showMessage(text);
+          return;
+        }
+        bubbleRouter.say(petId, text);
+      },
+      [primaryPetId, animation, bubbleRouter],
+    ),
     phaseRef,
     // info 第三方占用锁期间让路（联动演出独占实例）
     isLocked: useCallback(() => apiLock.isLocked(primaryPetId), [apiLock, primaryPetId]),
