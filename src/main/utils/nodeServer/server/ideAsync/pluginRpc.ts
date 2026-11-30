@@ -55,6 +55,7 @@ import {
   DSH_SERVICE_KEYS,
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
+import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
 import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
@@ -613,6 +614,22 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       const manifestPath =
         resolvePluginManifestPathSync(resolvedDir.dir) ?? path.join(resolvedDir.dir, 'async.plugin.json');
       return { ok: true, report: runPluginPreflightForManifest(manifestPath) };
+    }
+
+    // info 插件诊断（workspace:pluginDoctor 等价面）：四类证据 + 一句话结论
+    case 'plugins:doctor': {
+      const rawDir = String(payloadField(payload, 'installDir') ?? '');
+      if (!rawDir) {
+        return { ok: false, error: 'invalid-install-dir' };
+      }
+      const resolvedDir = await resolveUninstallDir(
+        rawDir,
+        typeof body.yunaWinId === 'string' ? body.yunaWinId : '',
+      );
+      if (!resolvedDir.ok) {
+        return { ok: false, error: resolvedDir.error };
+      }
+      return { ok: true, report: diagnosePluginDirectory(resolvedDir.dir) };
     }
 
     default:

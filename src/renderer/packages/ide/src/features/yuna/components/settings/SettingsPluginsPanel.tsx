@@ -8,6 +8,7 @@ import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './Plugi
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
 import { PluginConfigModal } from './plugins/PluginConfigModal';
+import { PluginDoctorModal } from './plugins/PluginDoctorModal';
 import { usePluginInstallJob } from './plugins/usePluginInstallJob';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -75,8 +76,17 @@ function IconSettings({ className }: { className?: string }) {
 	);
 }
 
-function IconChevron({ open, className }: { open: boolean; className?: string }) {
+function IconStethoscope({ className }: { className?: string }) {
 	return (
+		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+			<path d="M6 3v6a4 4 0 0 0 8 0V3" strokeLinecap="round" />
+			<path d="M10 13v4a4 4 0 0 0 8 0v-2" strokeLinecap="round" />
+			<circle cx="18" cy="11" r="2" />
+		</svg>
+	);
+}
+
+function IconChevron({ open, className }: { open: boolean; className?: string }) {	return (
 		<svg className={className} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 			<path
 				d={open ? 'M6 9l6 6 6-6' : 'M9 18l6-6-6-6'}
@@ -116,6 +126,8 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const [upgradeBusy, setUpgradeBusy] = useState(false);
 	// info 插件配置弹窗目标（null 表示关闭）
 	const [configTarget, setConfigTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
+	// info 插件诊断弹窗目标（null 表示关闭）
+	const [doctorTarget, setDoctorTarget] = useState<{ installDir: string; pluginName: string } | null>(null);
 	const toastTimerRef = useRef<number | null>(null);
 	const toastExitTimerRef = useRef<number | null>(null);
 
@@ -996,6 +1008,15 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 										<IconSettings />
 										<span>{t('settings.plugins.config.open')}</span>
 									</button>
+									<button
+										type="button"
+										className="ref-settings-plugins-marketplace-action-btn"
+										onClick={() => setDoctorTarget({ installDir: plugin.installDir, pluginName: plugin.displayName })}
+										title={t('settings.plugins.doctor.open')}
+									>
+										<IconStethoscope />
+										<span>{t('settings.plugins.doctor.open')}</span>
+									</button>
 									{plugin.marketplaceName ? (
 										<button
 											type="button"
@@ -1068,6 +1089,14 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				pluginName={configTarget?.pluginName ?? ''}
 				onSaved={() => void loadState()}
 				onClose={() => setConfigTarget(null)}
+			/>
+
+			{/* 插件诊断弹窗：四类证据（清单/依赖服务/环境前置/激活态）只读展示 */}
+			<PluginDoctorModal
+				shell={shell}
+				installDir={doctorTarget?.installDir ?? null}
+				pluginName={doctorTarget?.pluginName ?? ''}
+				onClose={() => setDoctorTarget(null)}
 			/>
 
 			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}
