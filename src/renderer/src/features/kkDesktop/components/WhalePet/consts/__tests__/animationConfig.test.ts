@@ -136,14 +136,15 @@ describe('内置 pack 清单', () => {
     expect(work?.items).toEqual(expect.arrayContaining(['认真工作', '工作摸鱼']));
     // 事件池
     expect(main.events.balance.length).toBeGreaterThan(0);
-    expect(main.events.whisper.length).toBe(3);
+    expect(main.events.whisper.length).toBeGreaterThanOrEqual(3);
     expect(main.events.workStatus).toHaveLength(6);
-    // 睡觉套
+    // 睡觉套（多套睡姿，首套保留既有三段名）
     expect(main.sleep?.[0]).toEqual({
       start: ['睡觉第一段'],
       loop: ['睡觉第二段'],
       end: ['睡觉第三段'],
     });
+    expect((main.sleep?.length ?? 0)).toBeGreaterThan(1);
   });
 
   it('whale/orb 空缺池给空数组，sleep 缺省 undefined', () => {

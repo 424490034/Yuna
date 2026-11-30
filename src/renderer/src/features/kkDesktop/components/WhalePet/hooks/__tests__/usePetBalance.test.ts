@@ -25,6 +25,7 @@ import type {
   PetSettings,
 } from '../../../../../../../../main/utils/petDesktop/petSettings';
 import { PET_BALANCE_REFRESH_EVENT } from '../../petMenuModel';
+import { DEFAULT_ANIMATIONS } from '../../consts/animationConfig';
 import { usePetBalance, type UsePetBalanceOptions } from '../usePetBalance';
 import type { UsageReportPayload } from '../useIdeWorkEvents';
 
@@ -162,7 +163,11 @@ describe('usePetBalance 余额播报', () => {
 
     await dispatchRefresh('main');
 
-    expect(options.playSpecial).toHaveBeenCalledWith('翻钱包');
+    expect(options.playSpecial).toHaveBeenCalledTimes(1);
+    // info 余额素材已扩充为六档，断言命中的素材来自余额池而非固定名
+    expect(DEFAULT_ANIMATIONS.events.balance).toContain(
+      (options.playSpecial as jest.Mock).mock.calls[0][0] as string,
+    );
     expect(firstBubble(options)).toContain('已用 $1.50 / 预算 $3.00');
     expect(firstBubble(options)).toContain('还没登记服务商额度');
   });
