@@ -20,6 +20,7 @@ jest.mock('../../../../../../apis/ai/ideVoice', () => ({
 import { act, renderHook } from '@testing-library/react';
 import { makeTestPetSettings } from '../../../../../../../../main/utils/petDesktop/petSettings';
 import { PET_PHRASES } from '../../consts/phrases';
+import { DEFAULT_ANIMATIONS } from '../../consts/animationConfig';
 import {
   buildWhisperInstruction,
   isWhisperSkipScene,
@@ -115,7 +116,8 @@ describe('usePetWhisper 触发链路', () => {
 
     expect(onSay).toHaveBeenCalledWith('今天也要慢慢写代码呀');
     expect(playAnimation).toHaveBeenCalledTimes(1);
-    expect(['看天气', '看表叹气', '翻钱包']).toContain(playAnimation.mock.calls[0][0] as string);
+    // info 断言点播动画来自 events.whisper 演出池（池随资产扩容自适应，不硬编码名单）
+    expect(DEFAULT_ANIMATIONS.events.whisper).toContain(playAnimation.mock.calls[0][0] as string);
   });
 
   it('manual=true 才念出；周期自动不念', async () => {
