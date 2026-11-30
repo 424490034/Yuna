@@ -18,6 +18,7 @@ import {
   stripSimpleFrontmatter,
 } from './pluginMarkdown';
 import type { PluginHookItem, PluginSettingItem, PluginToolItem } from './pluginContributionExtended';
+import type { WorkflowContribution } from './workflow/workflowContributionCore';
 
 /** 插件贡献的 skill 项（形状与渲染层 AgentSkill 契约一致） */
 export interface PluginSkillItem {
@@ -157,6 +158,8 @@ export interface PluginContributionView {
   hooks?: PluginHookItem[];
   /** 设置贡献（设置注册表条目） */
   settings?: PluginSettingItem[];
+  /** 工作流贡献（contribution.workflow，单插件最多一个） */
+  workflow?: WorkflowContribution;
   /** 贡献声明错误（fail-loud，隔离到单插件） */
   contributionErrors?: string[];
 }

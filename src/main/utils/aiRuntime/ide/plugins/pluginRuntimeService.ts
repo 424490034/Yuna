@@ -59,6 +59,7 @@ import {
 } from './cordis/aggregateBridge';
 import type { McpServerConfig } from '../../mcp/types';
 import { aiLogger } from '../../../logger';
+import { parseWorkflowContribution } from './workflow/workflowContributionCore';
 
 /** 插件 MCP override（按 server id 覆盖启停/自启） */
 export interface PluginMcpOverride {
@@ -253,6 +254,12 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
       pluginKey: parsed.pluginId,
       origin: scope,
     });
+    // info 工作流声明归一（id 与 phases 必填，非法只记录错误不阻断其他贡献）
+    const workflowParsed = parseWorkflowContribution({
+      raw: extended.workflow,
+      pluginId: contributionKey,
+      installDir: pluginDir,
+    });
     return {
       pluginId: contributionKey,
       pluginName: parsed.name,
@@ -265,7 +272,8 @@ export function readContributionForPluginDir(pluginDir: string, scope: 'user' | 
       tools: extended.tools,
       hooks: extended.hooks,
       settings: extended.settings,
-      contributionErrors: extended.errors,
+      ...(workflowParsed.workflow ? { workflow: workflowParsed.workflow } : {}),
+      contributionErrors: [...extended.errors, ...workflowParsed.errors],
     };
   }
 

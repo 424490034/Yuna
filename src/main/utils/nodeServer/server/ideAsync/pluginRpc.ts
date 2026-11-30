@@ -56,6 +56,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
+import { listInitializedWorkflowViews, listWorkflowViews } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
@@ -616,7 +617,19 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       return { ok: true, report: runPluginPreflightForManifest(manifestPath) };
     }
 
-    // info 插件诊断（workspace:pluginDoctor 等价面）：四类证据 + 一句话结论
+    // info 工作流列表（# 菜单消费）：已激活插件声明的 workflow + 工作区初始化状态
+    case 'workspace:listWorkflows': {
+      const workspaceRoot = (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null;
+      return {
+        ok: true,
+        workspaceRoot,
+        workflows: listWorkflowViews(workspaceRoot),
+        // info # 菜单只列已初始化工作流（未初始化需先在生态页初始化）
+        activatable: listInitializedWorkflowViews(workspaceRoot),
+      };
+    }
+
+    // info 诊断插件（workspace:pluginDoctor 等价面）
     case 'plugins:doctor': {
       const rawDir = String(payloadField(payload, 'installDir') ?? '');
       if (!rawDir) {

@@ -104,6 +104,8 @@ export interface ParsedPluginContributions {
   hooks: PluginHookItem[];
   /** 设置 */
   settings: PluginSettingItem[];
+  /** 工作流声明（原始段，由工作流解析器归一） */
+  workflow?: unknown;
   /** 逐条错误（fail-loud） */
   errors: string[];
 }
@@ -115,6 +117,7 @@ export const KNOWN_CONTRIBUTION_FIELDS: ReadonlySet<string> = new Set([
   'tools',
   'hooks',
   'settings',
+  'workflow',
 ]);
 
 /** 合法钩子事件 */
@@ -329,6 +332,10 @@ export function parsePluginExtendedContributions(params: {
   collect('tools', contribution.tools, (raw) => parseTool(raw, pluginKey, params.origin), out.tools);
   collect('hooks', contribution.hooks, (raw) => parseHook(raw, pluginKey), out.hooks);
   collect('settings', contribution.settings, (raw) => parseSetting(raw, pluginKey), out.settings);
+  // info 工作流声明原样透传：归一由 workflowContributionCore 统一负责（含 id/phases 校验）
+  if (contribution.workflow !== undefined) {
+    out.workflow = contribution.workflow;
+  }
   return out;
 }
 
