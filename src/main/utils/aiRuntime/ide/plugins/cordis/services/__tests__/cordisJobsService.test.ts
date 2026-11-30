@@ -106,6 +106,58 @@ describe('cordisJobsService', () => {
     expect(seen).toEqual([id]);
   });
 
+  it('可见集变化监听器：订阅即通知，登记/终止/结算各触发一次', async () => {
+    const jobs = createCordisJobsRegistry();
+    const owners: Array<string | undefined> = [];
+    jobs.onJobsChanged((owner) => {
+      owners.push(owner);
+    });
+    // info 订阅即时通知一次
+    expect(owners).toEqual([undefined]);
+    const id = jobs.start({
+      kind: 'bash',
+      label: 'observed',
+      ownerSession: 'thread-a',
+      run: () => ({ cancel: () => undefined, done: new Promise(() => undefined) }),
+    });
+    expect(owners).toEqual([undefined, 'thread-a']);
+    jobs.kill(id);
+    expect(owners).toEqual([undefined, 'thread-a', 'thread-a']);
+  });
+
+  it('可见集变化观察者抛错不影响其他观察者', () => {
+    const jobs = createCordisJobsRegistry();
+    const seen: number[] = [];
+    jobs.onJobsChanged(() => {
+      throw new Error('boom');
+    });
+    jobs.onJobsChanged(() => {
+      seen.push(1);
+    });
+    jobs.start({
+      kind: 'bash',
+      label: 'x',
+      run: () => ({ cancel: () => undefined, done: new Promise(() => undefined) }),
+    });
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it('取消订阅后不再收到可见集变化', () => {
+    const jobs = createCordisJobsRegistry();
+    let count = 0;
+    const off = jobs.onJobsChanged(() => {
+      count += 1;
+    });
+    off();
+    const before = count;
+    jobs.start({
+      kind: 'bash',
+      label: 'x',
+      run: () => ({ cancel: () => undefined, done: new Promise(() => undefined) }),
+    });
+    expect(count).toBe(before);
+  });
+
   it('归属隔离：有归属任务只对归属方可见，无归属任务对任意可见', () => {
     const jobs = createCordisJobsRegistry();
     jobs.start({

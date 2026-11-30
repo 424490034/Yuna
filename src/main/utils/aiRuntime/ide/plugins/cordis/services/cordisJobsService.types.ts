@@ -61,6 +61,14 @@ export interface IdeCordisJobStart {
 /** 完成监听器 */
 export type IdeCordisJobDoneListener = (snapshot: IdeCordisJobSnapshot) => void | PromiseLike<void>;
 
+/**
+ * 任务可见集变化监听器
+ *
+ * 语义：登记、进入 stopping、结算、归属清理都会触发；观察者据此重新读取列表，
+ * 不累积增量。
+ */
+export type IdeCordisJobsChangedListener = (ownerSession?: string) => void;
+
 /** 任务注册表接口（cordis `ctx.jobs` 的结构面） */
 export interface IdeCordisJobRegistry {
   /**
@@ -114,6 +122,13 @@ export interface IdeCordisJobRegistry {
    * @returns 取消订阅函数
    */
   onJobDone(listener: IdeCordisJobDoneListener): () => void;
+  /**
+   * 注册可见集变化监听器（变更后重新读取 list，不承载增量）
+   *
+   * @param listener 监听器（收到归属会话 id；无归属变化传 undefined）
+   * @returns 取消订阅函数
+   */
+  onJobsChanged(listener: IdeCordisJobsChangedListener): () => void;
   /**
    * 注册控制器（本实现无需额外资源，仅返回析构器）
    *

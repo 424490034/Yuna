@@ -16,6 +16,7 @@ import type {
   IdeCordisJobSnapshot,
   IdeCordisJobStart,
   IdeCordisJobStatus,
+  IdeCordisJobsChangedListener,
 } from './cordisJobsService.types';
 
 /** 任务 id 序号（`<kind>-N`） */
@@ -58,6 +59,23 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
   const jobs = new Map<string, JobRecord>();
   /** 完成监听器 */
   const listeners = new Set<IdeCordisJobDoneListener>();
+  /** 可见集变化监听器 */
+  const changedListeners = new Set<IdeCordisJobsChangedListener>();
+
+  /**
+   * 通知可见集发生变化（登记 / stopping / 结算 / 清理）
+   *
+   * @param ownerSession 归属会话 id（无归属任务变化传 undefined）
+   */
+  const notifyChanged = (ownerSession?: string): void => {
+    for (const listener of changedListeners) {
+      try {
+        listener(ownerSession);
+      } catch {
+        // info 单个观察者抛错不影响其余
+      }
+    }
+  };
 
   /**
    * 读取任务记录（未知任务 fail-loud）
@@ -108,6 +126,8 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
         // info 单个监听器抛错不影响其余
       }
     }
+    // info 结算同样改变可见集（状态由 running/stopping 变为终态）
+    notifyChanged(record.snapshot.ownerSession);
   };
 
   const registry: IdeCordisJobRegistry = {
@@ -134,6 +154,8 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
       };
       // info 先登记再 run：run 抛错时按 failed 结算，不留下悬挂记录
       jobs.set(id, record);
+      // info 登记即改变可见集
+      notifyChanged(record.snapshot.ownerSession);
       try {
         const hooks = spec.run();
         record.hooks = hooks;
@@ -193,6 +215,8 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
       }
       record.snapshot.status = 'stopping';
       record.snapshot.reported = true;
+      // info 进入 stopping 同样改变可见集（观察者需重读状态）
+      notifyChanged(record.snapshot.ownerSession);
       try {
         record.hooks.cancel(reason);
       } catch {
@@ -221,6 +245,19 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+
+    onJobsChanged(listener: IdeCordisJobsChangedListener): () => void {
+      changedListeners.add(listener);
+      // info 订阅即通知一次：观察者按「重读而非累积增量」的语义初始化
+      try {
+        listener(undefined);
+      } catch {
+        // info 初始通知失败不影响订阅本身
+      }
+      return () => {
+        changedListeners.delete(listener);
       };
     },
 
