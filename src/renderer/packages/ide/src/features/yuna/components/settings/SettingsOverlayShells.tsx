@@ -101,6 +101,8 @@ export interface SettingsOverlayConfirmOptions {
 	danger?: boolean;
 	/** 确认回调 */
 	onOk?: () => void | Promise<void>;
+	/** 取消/关闭回调（Esc、点取消、点遮罩均触发） */
+	onCancel?: () => void;
 }
 
 /**
@@ -115,6 +117,7 @@ export function settingsOverlayConfirm(options: SettingsOverlayConfirmOptions) {
 		cancelText: options.cancelText,
 		okButtonProps: options.danger ? { danger: true } : undefined,
 		onOk: options.onOk,
+		onCancel: options.onCancel,
 		centered: true,
 		getContainer: resolveSettingsOverlayContainer,
 	});
