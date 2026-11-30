@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Input, Popconfirm, Switch, Tooltip } from 'antd';
+import { Button, Input, Tooltip } from 'antd';
 import { useI18n } from '../../i18n';
+import { SettingsPromptEditorDrawer } from './SettingsPromptEditorDrawer';
 
 /**
  * SettingsPromptPanel — 设置页「提示词」面板
- * 两栏主从：左分类列表（内置提示词条目 + 覆盖状态点），右详情（编辑器/操作行）。
- * 数据源：/ide/settings-actions/rpc 的 promptCatalog:list|setOverride|clearOverride。
+ * 两栏主从：左分类列表（内置提示词条目 + 覆盖状态点），右详情（只读预览 + 编辑入口）。
+ * 正文编辑收敛到抽屉；数据源：/ide/settings-actions/rpc 的 promptCatalog:list|setOverride|clearOverride。
  */
 export type PromptCatalogItem = {
 	key: string;
@@ -29,9 +30,6 @@ type Props = {
 	/** 同步 IDE 工具提示词（IDE catalog → 动态注册进目录） */
 	onSyncToolPrompts: () => Promise<{ ok: boolean; total?: number; error?: string }>;
 };
-
-/** 覆盖文本单条上限（与主进程 PROMPT_OVERRIDE_MAX_CHARS 一致） */
-const PROMPT_OVERRIDE_MAX_CHARS = 32 * 1024;
 
 /** 分类显示名（i18n key 缺失时回退分类原文） */
 const CATEGORY_I18N_KEYS: Record<string, string> = {
@@ -67,8 +65,9 @@ function itemClass(item: PromptCatalogItem, selectedKey: string | null): string 
 export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOverride, onClearOverride, onSyncToolPrompts }: Props) {
 	const { t } = useI18n();
 	const [selectedKey, setSelectedKey] = useState<string | null>(null);
-	const [draftText, setDraftText] = useState<string | null>(null);
-	const [draftDirty, setDraftDirty] = useState(false);
+	/** 编辑抽屉开关 */
+	const [editorOpen, setEditorOpen] = useState(false);
+	/** 覆盖保存中 */
 	const [saving, setSaving] = useState(false);
 	// IDE 提示词同步进行中（按钮 loading 强制，防重复点击）
 	const [syncingToolPrompts, setSyncingToolPrompts] = useState(false);
@@ -99,53 +98,45 @@ export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOve
 	/** 生效文本（覆盖优先，否则内置默认） */
 	const effectiveText = selected ? selected.override?.text ?? selected.defaultText : '';
 
-	/** 选中条目（切换时重置编辑草稿为当前覆盖文本） */
-	const selectItem = useCallback(
-		(item: PromptCatalogItem) => {
-			setSelectedKey(item.key);
-			setDraftText(item.override?.text ?? null);
-			setDraftDirty(false);
-		},
-		[],
-	);
-
-	const canSave =
-		!!selected &&
-		!selected.readonly &&
-		draftDirty &&
-		!!draftText &&
-		draftText.trim().length > 0 &&
-		draftText.length <= PROMPT_OVERRIDE_MAX_CHARS;
+	/** 选中条目（切换时关闭已打开的编辑抽屉） */
+	const selectItem = useCallback((item: PromptCatalogItem) => {
+		setSelectedKey(item.key);
+		setEditorOpen(false);
+	}, []);
 
 	/** 保存覆盖（loading 强制；成功后由 onReload 拉取合并视图刷新） */
-	const save = useCallback(async () => {
-		if (!selected || !draftText || !canSave) {
-			return;
-		}
-		setSaving(true);
-		try {
-			const result = await onSaveOverride(selected.key, draftText);
-			if (result.ok) {
-				setDraftDirty(false);
-				onReload();
+	const save = useCallback(
+		async (key: string, text: string): Promise<boolean> => {
+			setSaving(true);
+			try {
+				const result = await onSaveOverride(key, text);
+				if (result.ok) {
+					onReload();
+					return true;
+				}
+				return false;
+			} finally {
+				setSaving(false);
 			}
-		} finally {
-			setSaving(false);
-		}
-	}, [selected, draftText, canSave, onSaveOverride, onReload]);
+		},
+		[onSaveOverride, onReload],
+	);
 
-	/** 恢复默认（清除覆盖；Popconfirm 二次确认后调用） */
-	const clearOverride = useCallback(async () => {
-		if (!selected) {
-			return;
-		}
-		const result = await onClearOverride(selected.key);
-		if (result.ok) {
-			setDraftText(null);
-			setDraftDirty(false);
-			onReload();
-		}
-	}, [selected, onClearOverride, onReload]);
+	/** 清除覆盖（恢复默认） */
+	const clearOverride = useCallback(
+		async (key: string): Promise<void> => {
+			setSaving(true);
+			try {
+				const result = await onClearOverride(key);
+				if (result.ok) {
+					onReload();
+				}
+			} finally {
+				setSaving(false);
+			}
+		},
+		[onClearOverride, onReload],
+	);
 
 	/** 分类分组（保持目录顺序） */
 	const groups = useMemo(() => {
@@ -244,62 +235,29 @@ export function SettingsPromptPanel({ items, loading, error, onReload, onSaveOve
 									</div>
 								</Tooltip>
 							) : (
-								<Input.TextArea
-									className="ref-prompt-editor"
-									value={draftText ?? effectiveText}
-									onChange={(e) => {
-										setDraftText(e.target.value);
-										setDraftDirty(e.target.value !== (selected.override?.text ?? selected.defaultText));
-									}}
-									rows={16}
-								/>
+								<>
+									<Input.TextArea className="ref-prompt-editor" value={effectiveText} disabled rows={16} />
+									<div className="ref-prompt-actions">
+										<span className="ref-prompt-actions-spacer" aria-hidden />
+										<Button className="ref-prompt-btn" onClick={() => setEditorOpen(true)}>
+											{t('common.edit')}
+										</Button>
+									</div>
+								</>
 							)}
-							{draftText && draftText.length > PROMPT_OVERRIDE_MAX_CHARS ? (
-								<div className="ref-prompt-limit" role="alert">
-									{t('settings.prompt.tooLarge', { max: PROMPT_OVERRIDE_MAX_CHARS })}
-								</div>
-							) : null}
-							<div className="ref-prompt-actions">
-								{selected.readonly ? null : (
-									<>
-										<span className="ref-prompt-switch-label">{t('settings.prompt.overrideSwitch')}</span>
-										<Switch
-											checked={draftDirty || !!selected.override}
-											disabled={saving}
-											onChange={(on) => {
-												if (!on) {
-													void clearOverride();
-												} else {
-													setDraftText(effectiveText || selected.defaultText);
-													setDraftDirty(true);
-												}
-											}}
-										/>
-										<Popconfirm
-											title={t('settings.prompt.clearConfirmTitle')}
-											description={t('settings.prompt.clearConfirmDesc', { version: selected.version })}
-											onConfirm={() => void clearOverride()}
-										>
-											<Button className="ref-prompt-btn" disabled={saving || !selected.override}>
-												{t('settings.prompt.restoreDefault')}
-											</Button>
-										</Popconfirm>
-									</>
-								)}
-								<span className="ref-prompt-actions-spacer" aria-hidden />
-								<Button
-									type="primary"
-									disabled={!canSave}
-									loading={saving}
-									onClick={() => void save()}
-								>
-									{t('settings.prompt.save')}
-								</Button>
-							</div>
 						</div>
 					) : null}
 				</div>
 			)}
+
+			<SettingsPromptEditorDrawer
+				open={editorOpen}
+				item={selected}
+				saving={saving}
+				onSave={save}
+				onClear={clearOverride}
+				onClose={() => setEditorOpen(false)}
+			/>
 		</PanelRoot>
 	);
 }

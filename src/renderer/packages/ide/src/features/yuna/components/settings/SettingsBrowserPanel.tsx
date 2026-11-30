@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { BrowserFingerprintEditorFields } from './SettingsBrowserFingerprintEditor';
-import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
-import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { SettingsOverlayDrawer } from './SettingsOverlayShells';
 import {
 	applyBrowserFingerprintPatch,
 	BROWSER_SIDEBAR_CONFIG_SYNC_EVENT,
@@ -16,8 +14,6 @@ import {
 } from '../../utils/browserSidebarConfig';
 
 type ShellApi = NonNullable<Window['yunaShell']>;
-
-const FINGERPRINT_MODAL_TRANSITION_MS = 300;
 
 function serializeBrowserConfig(c: BrowserSidebarSettingsConfig): string {
 	return JSON.stringify(normalizeBrowserSidebarConfig(c));
@@ -33,8 +29,8 @@ export function SettingsBrowserPanel({ shell }: Props) {
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [fingerprintModalMounted, setFingerprintModalMounted] = useState(false);
-	const [fingerprintModalVisible, setFingerprintModalVisible] = useState(false);
+	// info 指纹编辑抽屉开关（关闭即丢弃未保存草稿）
+	const [fingerprintOpen, setFingerprintOpen] = useState(false);
 	const [modalFingerprint, setModalFingerprint] = useState<BrowserFingerprintSpoofSettings>({});
 
 	const draftRef = useRef(draft);
@@ -49,45 +45,22 @@ export function SettingsBrowserPanel({ shell }: Props) {
 
 	const openFingerprintModal = useCallback(() => {
 		setModalFingerprint(normalizeBrowserFingerprintSpoof(draftRef.current.fingerprint));
-		setFingerprintModalMounted(true);
-		setFingerprintModalVisible(false);
-		requestAnimationFrame(() => {
-			requestAnimationFrame(() => {
-				setFingerprintModalVisible(true);
-			});
-		});
+		setFingerprintOpen(true);
 	}, []);
 
-	const beginCloseFingerprintModal = useCallback(() => {
-		setFingerprintModalVisible(false);
-		window.setTimeout(() => {
-			setFingerprintModalMounted(false);
-		}, FINGERPRINT_MODAL_TRANSITION_MS);
+	const closeFingerprintModal = useCallback(() => {
+		setFingerprintOpen(false);
 	}, []);
 
 	const saveFingerprintModal = useCallback(() => {
 		const next = normalizeBrowserFingerprintSpoof(modalFingerprint);
 		setDraft((prev) => ({ ...prev, fingerprint: next }));
-		beginCloseFingerprintModal();
-	}, [modalFingerprint, beginCloseFingerprintModal]);
+		setFingerprintOpen(false);
+	}, [modalFingerprint]);
 
 	const resetFingerprintModalDefaults = useCallback(() => {
 		setModalFingerprint({});
 	}, []);
-
-	// info Esc 经设置页弹层栈统一关闭（只关最上层）
-	useSettingsOverlayEscape(fingerprintModalMounted, beginCloseFingerprintModal);
-
-	useEffect(() => {
-		if (!fingerprintModalMounted) {
-			return;
-		}
-		const prev = document.body.style.overflow;
-		document.body.style.overflow = 'hidden';
-		return () => {
-			document.body.style.overflow = prev;
-		};
-	}, [fingerprintModalMounted]);
 
 	const fingerprintOverrideCount = useMemo(
 		() => Object.keys(normalizeBrowserFingerprintSpoof(draft.fingerprint)).length,
@@ -391,65 +364,37 @@ export function SettingsBrowserPanel({ shell }: Props) {
 				</div>
 			</div>
 
-			{fingerprintModalMounted
-				? createPortal(
-						<div
-							className={`ref-browser-fp-modal-root${fingerprintModalVisible ? ' is-visible' : ''}`}
-							role="presentation"
+			{/* info 指纹编辑抽屉：复用指纹字段组件，保存后写回浏览器配置 */}
+			<SettingsOverlayDrawer
+				open={fingerprintOpen}
+				width={560}
+				title={t('settings.browser.fingerprintModalTitle')}
+				onClose={closeFingerprintModal}
+				footer={
+					<div className="ref-browser-fp-modal-footer">
+						<button
+							type="button"
+							className="ref-settings-agent-new-btn"
+							onClick={resetFingerprintModalDefaults}
 						>
-							<div
-								className="ref-browser-fp-modal-backdrop"
-								aria-hidden="true"
-								onClick={beginCloseFingerprintModal}
-							/>
-							<div
-								className="ref-browser-fp-modal-dialog"
-								role="dialog"
-								aria-modal="true"
-								aria-labelledby="ref-browser-fp-modal-title"
-								onClick={(event) => event.stopPropagation()}
-							>
-								<div className="ref-browser-fp-modal-header">
-									<h2 id="ref-browser-fp-modal-title" className="ref-browser-fp-modal-title">
-										{t('settings.browser.fingerprintModalTitle')}
-									</h2>
-									<button
-										type="button"
-										className="ref-browser-fp-modal-close"
-										onClick={beginCloseFingerprintModal}
-										aria-label={t('common.close')}
-									>
-										×
-									</button>
-								</div>
-								<div className="ref-browser-fp-modal-scroll">
-									<BrowserFingerprintEditorFields
-										fp={modalFingerprint}
-										onPatch={patchModalFingerprint}
-										t={t}
-									/>
-								</div>
-								<div className="ref-browser-fp-modal-footer">
-									<button
-										type="button"
-										className="ref-settings-agent-new-btn"
-										onClick={resetFingerprintModalDefaults}
-									>
-										{t('settings.browser.fingerprintModalResetDefault')}
-									</button>
-									<button
-										type="button"
-										className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
-										onClick={saveFingerprintModal}
-									>
-										{t('settings.browser.fingerprintModalSave')}
-									</button>
-								</div>
-							</div>
-						</div>,
-						getYunaRootPopupContainer()
-					)
-				: null}
+							{t('settings.browser.fingerprintModalResetDefault')}
+						</button>
+						<button
+							type="button"
+							className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+							onClick={saveFingerprintModal}
+						>
+							{t('settings.browser.fingerprintModalSave')}
+						</button>
+					</div>
+				}
+			>
+				<BrowserFingerprintEditorFields
+					fp={modalFingerprint}
+					onPatch={patchModalFingerprint}
+					t={t}
+				/>
+			</SettingsOverlayDrawer>
 
 			{error ? (
 				<div className="ref-settings-plugins-inline-error" role="alert">

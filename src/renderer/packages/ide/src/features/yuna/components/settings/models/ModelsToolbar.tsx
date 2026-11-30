@@ -6,6 +6,7 @@ import type { OAuthProviderKind } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
 import { useI18n } from '../../../i18n';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { OpenClawProviderForm } from '../OpenClawProviderForm';
 import { OAUTH_LOGIN_PROVIDERS, type ProviderOAuthLoginState } from './useProviderDiscover';
 import { OAuthProviderMark, IconSearch } from './modelsPanel.icons';
@@ -110,7 +111,17 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 				</p>
 			) : null}
 
-			{openclawBridge.openclawFormOpen ? (
+			<SettingsOverlayDrawer
+				open={openclawBridge.openclawFormOpen}
+				onClose={openclawBridge.closeOpenclawForm}
+				title={
+					openclawBridge.editingOpenclawAccount
+						? t('settings.openclawFormEdit')
+						: t('settings.openclawFormAdd')
+				}
+				width={560}
+				rootClassName="ref-openclaw-provider-drawer"
+			>
 				<OpenClawProviderForm
 					vendors={openclawBridge.openclawVendors}
 					editing={openclawBridge.editingOpenclawAccount}
@@ -128,7 +139,7 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 					}
 					onCancel={openclawBridge.closeOpenclawForm}
 				/>
-			) : null}
+			</SettingsOverlayDrawer>
 		</>
 	);
 }

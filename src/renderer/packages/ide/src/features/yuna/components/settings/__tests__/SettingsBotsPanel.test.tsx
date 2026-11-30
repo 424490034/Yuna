@@ -36,6 +36,16 @@ jest.mock('../bots/OneBotRiskGateModal', () => ({
     ) : null,
 }));
 jest.mock('../../common/VoidSelect', () => ({ VoidSelect: () => null }));
+// info 删除渠道改为统一确认框：mock 为直接执行 onOk，保留「点击即移除」原断言
+jest.mock('../SettingsOverlayShells', () => {
+  const actual = jest.requireActual('../SettingsOverlayShells');
+  return {
+    ...actual,
+    settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {
+      options.onOk?.();
+    }),
+  };
+});
 
 /** 构造 shell mock */
 function makeShell(invoke: jest.Mock): NonNullable<Window['yunaShell']> {

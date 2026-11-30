@@ -9,6 +9,7 @@ import {
   useKnowledgeItemList,
 } from '../../../apis/knowledgeItem';
 import type { KnowledgeItem, KnowledgeJobProgress } from '../../../apis/knowledgeTypes';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { KnowledgeItemRow } from './KnowledgeItemRow';
 import { KnowledgeChunkList } from './KnowledgeChunkList';
 
@@ -68,36 +69,50 @@ export function KnowledgeItemList(props: KnowledgeItemListProps) {
     void load(1);
   }, [baseId, load, refreshKey]);
 
-  /** 删除单个知识项 */
+  /** 删除单个知识项（二次确认后执行） */
   const removeItem = useCallback(
-    async (itemId: string): Promise<void> => {
-      try {
-        await deleteItem({ data: { id: itemId, baseId } });
-        message.success('知识项已删除');
-        await load(page);
-      } catch {
-        message.error('知识项删除失败');
-      }
+    (itemId: string): void => {
+      settingsOverlayConfirm({
+        title: '删除知识项',
+        content: '确定删除该知识项？删除后不可恢复。',
+        danger: true,
+        onOk: async () => {
+          try {
+            await deleteItem({ data: { id: itemId, baseId } });
+            message.success('知识项已删除');
+            await load(page);
+          } catch {
+            message.error('知识项删除失败');
+          }
+        },
+      });
     },
     [baseId, deleteItem, load, page],
   );
 
-  /** 批量删除 */
-  const removeSelected = useCallback(async (): Promise<void> => {
+  /** 批量删除（二次确认后执行） */
+  const removeSelected = useCallback((): void => {
     if (selectedIds.length === 0) return;
-    setBatchBusy(true);
-    try {
-      const result = await batchDelete({ data: { baseId, itemIds: selectedIds } });
-      const data = result?.data;
-      message.success(`已删除 ${data?.successCount ?? 0} 个知识项`);
-      if (data && data.failedCount > 0) message.warning(`${data.failedCount} 个知识项删除失败`);
-      setSelectedIds([]);
-      await load(page);
-    } catch {
-      message.error('批量删除失败');
-    } finally {
-      setBatchBusy(false);
-    }
+    settingsOverlayConfirm({
+      title: '批量删除知识项',
+      content: `确定删除选中的 ${selectedIds.length} 个知识项？删除后不可恢复。`,
+      danger: true,
+      onOk: async () => {
+        setBatchBusy(true);
+        try {
+          const result = await batchDelete({ data: { baseId, itemIds: selectedIds } });
+          const data = result?.data;
+          message.success(`已删除 ${data?.successCount ?? 0} 个知识项`);
+          if (data && data.failedCount > 0) message.warning(`${data.failedCount} 个知识项删除失败`);
+          setSelectedIds([]);
+          await load(page);
+        } catch {
+          message.error('批量删除失败');
+        } finally {
+          setBatchBusy(false);
+        }
+      },
+    });
   }, [baseId, batchDelete, load, page, selectedIds]);
 
   /** 批量重建索引 */

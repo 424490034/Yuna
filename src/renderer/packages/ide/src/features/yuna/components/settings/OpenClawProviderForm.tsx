@@ -358,13 +358,7 @@ export function OpenClawProviderForm({
 
 	return (
 		<div className="ref-settings-ocp-form">
-			<div className="ref-settings-provider-group-title-wrap">
-				<h3 className="ref-settings-provider-group-title">
-					{editing
-						? t('settings.openclawFormEdit')
-						: t('settings.openclawFormAdd')}
-				</h3>
-			</div>
+			{/* info 标题由外层设置抽屉承载，避免与抽屉标题重复 */}
 			{!selectedVendor ? (
 				<>
 					<p className="ref-settings-field-hint">

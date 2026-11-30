@@ -1,12 +1,11 @@
 /**
  * 人设页「全局」Tab：人设库、启停、全局生效、工作区命中与总开关。
  */
-import { Modal } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PersonaSummary } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 
 /** 默认人设标识（与主进程一致） */
 const DEFAULT_PERSONA_ID = 'default';
@@ -212,13 +211,12 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 												className="ref-settings-agent-new-btn"
 												disabled={rowBusy || isDefault}
 												onClick={() => {
-													// info 删除确认走 antd 弹窗并挂当前窗口容器，避免阻塞式 window.confirm 冻结渲染进程
-													Modal.confirm({
+													// info 删除确认走设置页统一确认框，避免阻塞式 window.confirm 冻结渲染进程
+													settingsOverlayConfirm({
 														title: t('persona.deleteConfirm'),
 														okText: t('persona.delete'),
 														cancelText: t('common.cancel'),
-														okButtonProps: { danger: true },
-														getContainer: getYunaRootPopupContainer,
+														danger: true,
 														onOk: () =>
 															runRowAction(persona.id, () =>
 																personas.deletePersona(persona.id),

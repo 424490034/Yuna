@@ -1,6 +1,6 @@
 // info 知识库详情抽屉（基本信息 / 健康 / 统计 / 进度 / 知识项 / 召回测试）
-import { useMemo, useState } from 'react';
-import { Alert, Button, Drawer, Progress, Space, Spin, Tag, Tooltip } from 'antd';
+import { useCallback, useMemo, useState } from 'react';
+import { Alert, Button, Progress, Space, Spin, Tag, Tooltip } from 'antd';
 import {
   CloseOutlined,
   FolderOpenOutlined,
@@ -8,8 +8,8 @@ import {
   ScanOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { useKnowledgeProgress } from '../../../apis/knowledgeProgress';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import type { KnowledgeItem } from '../../../apis/knowledgeTypes';
 import { KnowledgeItemList } from './KnowledgeItemList';
 import { KnowledgeRecallTest } from './KnowledgeRecallTest';
@@ -42,6 +42,14 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
   const [ragOpen, setRagOpen] = useState(false);
   const [previewItem, setPreviewItem] = useState<KnowledgeItem | null>(null);
 
+  /** 关闭详情：同时清空内嵌子弹层状态，避免关闭后残留孤儿弹窗 */
+  const handleClose = useCallback(() => {
+    setAddOpen(false);
+    setRagOpen(false);
+    setPreviewItem(null);
+    onClose();
+  }, [onClose]);
+
   /** 当前活跃进度 */
   const currentProgress = useMemo(
     () =>
@@ -52,13 +60,12 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
   );
 
   return (
-    <Drawer
+    <SettingsOverlayDrawer
       title={`知识库详情：${detail?.name ?? ''}`}
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       size={720}
       closeIcon={<CloseOutlined />}
-      getContainer={getYunaRootPopupContainer}
       rootClassName="ref-kb-drawer"
       extra={
         <Space size={4}>
@@ -219,8 +226,7 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
             onChanged();
           }}
           onRestoreNeeded={() => {
-            setRagOpen(false);
-            onClose();
+            handleClose();
             onChanged();
           }}
         />
@@ -234,6 +240,6 @@ export function KnowledgeDetailDrawer(props: KnowledgeDetailDrawerProps) {
           onClose={() => setPreviewItem(null)}
         />
       ) : null}
-    </Drawer>
+    </SettingsOverlayDrawer>
   );
 }

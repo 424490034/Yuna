@@ -10,6 +10,7 @@ import {
   StopOutlined,
 } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { LaunchBtnWrap } from './versionCard.styles';
 
 // info 升级按钮入参
@@ -53,7 +54,7 @@ export function LaunchHintButton({ hint }: LaunchHintButtonProps) {
   const { t } = useI18n();
 
   return (
-    <Tooltip title={hint}>
+    <Tooltip title={hint} getPopupContainer={getYunaRootPopupContainer}>
       <Button
         type="text"
         size="small"
@@ -84,7 +85,7 @@ export function RemoveButton({ toolName, blockReason, onRemove, busy }: RemoveBu
   const uninstallLabel = t('settings.codeCli.version.uninstallWithName', { tool: toolName });
 
   return (
-    <Tooltip title={blockReason}>
+    <Tooltip title={blockReason} getPopupContainer={getYunaRootPopupContainer}>
       <Button
         type="text"
         size="small"

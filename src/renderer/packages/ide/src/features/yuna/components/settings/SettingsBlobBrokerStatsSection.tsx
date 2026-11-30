@@ -1,13 +1,12 @@
 /** SettingsBlobBrokerStatsSection — 图像外链托管的节省统计展示、缓存清理与刷新。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal } from 'antd';
 import { useI18n } from '../../i18n';
 import {
 	useBlobBrokerRpc,
 	type BlobBrokerConfigPayload,
 	type BlobBrokerStatsPayload,
 } from '../../apis/blobBroker';
-import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 /** 字节数格式化（支持负值：引用可能比原 base64 更长） */
 function formatBytes(bytes: number): string {
@@ -114,14 +113,14 @@ export function SettingsBlobBrokerStatsSection() {
 		}
 	}, [clearingCache, t]);
 
-	/** 确认后清理缓存（对话框挂载到当前 yuna 根容器） */
+	/** 确认后清理缓存（统一确认框挂载当前窗口根，Esc 不误关设置页） */
 	const confirmClearCache = useCallback(() => {
-		Modal.confirm({
+		settingsOverlayConfirm({
 			title: t('agentSettings.blobBrokerCacheClearTitle'),
 			content: t('agentSettings.blobBrokerCacheClearConfirm'),
 			okText: t('common.confirm'),
 			cancelText: t('common.cancel'),
-			getContainer: getYunaRootPopupContainer,
+			danger: true,
 			onOk: async () => {
 				await clearCache();
 			},

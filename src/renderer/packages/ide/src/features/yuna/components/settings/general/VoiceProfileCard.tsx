@@ -1,4 +1,4 @@
-/** 音色档案管理卡（列表 + 新增/编辑/删除/试听；行内展开编辑表单） */
+/** 音色档案管理卡（列表 + 新增/编辑/删除/试听；编辑表单在独立抽屉中展开） */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
@@ -8,6 +8,7 @@ import {
 } from '../../../../../../../../../shared/ide/voiceTtsSettings';
 import { useGptSovitsAction } from '../../../apis/gptsovits';
 import { useI18n } from '../../../i18n';
+import { settingsOverlayConfirm, SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
 	CardDesc,
 	EngineBadge,
@@ -146,6 +147,19 @@ export function VoiceProfileCard({ profiles, bindings, onProfilesChange, onBindi
 		[bindings, editingId, entryIds, onBindingChange, onProfilesChange, profiles],
 	);
 
+	/** 删除前二次确认（删除会联动剔除该档案的入口绑定） */
+	const handleRemoveRequest = useCallback(
+		(profile: VoiceProfile) => {
+			settingsOverlayConfirm({
+				title: t('settings.general.voiceProfileRemove'),
+				content: profile.label,
+				danger: true,
+				onOk: () => handleRemove(profile.id),
+			});
+		},
+		[handleRemove, t],
+	);
+
 	/** 试听（请求期锁定全部试听按钮，防并发播放） */
 	const handlePreview = useCallback(
 		(profile: VoiceProfile) => {
@@ -222,27 +236,34 @@ export function VoiceProfileCard({ profiles, bindings, onProfilesChange, onBindi
 							<ResetButton type="button" onClick={() => setEditingId(editingId === profile.id ? null : profile.id)}>
 								{t('settings.general.voiceProfileEdit')}
 							</ResetButton>
-							<ResetButton type="button" onClick={() => handleRemove(profile.id)}>
+							<ResetButton type="button" onClick={() => handleRemoveRequest(profile)}>
 								{t('settings.general.voiceProfileRemove')}
 							</ResetButton>
 						</ProfileRowActions>
 					</ProfileRow>
 				))}
-				{editingId !== null ? (
+				<div>
+					<ResetButton type="button" onClick={() => setEditingId('new')}>
+						{t('settings.general.voiceProfileAdd')}
+					</ResetButton>
+				</div>
+			</OverrideList>
+
+			{editingId !== null ? (
+				<SettingsOverlayDrawer
+					open
+					title={editingId === 'new' ? t('settings.general.voiceProfileAdd') : t('settings.general.voiceProfileEdit')}
+					width={480}
+					onClose={() => setEditingId(null)}
+				>
 					<VoiceProfileForm
 						profile={editingProfile}
 						sovitsOptions={sovitsOptions}
 						onSave={handleSave}
 						onCancel={() => setEditingId(null)}
 					/>
-				) : (
-					<div>
-						<ResetButton type="button" onClick={() => setEditingId('new')}>
-							{t('settings.general.voiceProfileAdd')}
-						</ResetButton>
-					</div>
-				)}
-			</OverrideList>
+				</SettingsOverlayDrawer>
+			) : null}
 		</Section>
 	);
 }

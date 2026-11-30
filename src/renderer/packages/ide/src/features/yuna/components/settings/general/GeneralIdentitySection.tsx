@@ -2,7 +2,7 @@
  * 通用面板「身份预设」区块：预设选择 + 自定义字段 + 请求头预览。
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ProviderIdentityExtraHeader, ProviderIdentityPreset, ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import {
 	applyProviderIdentityPreset,
@@ -11,6 +11,7 @@ import {
 } from '../../../utils/providerIdentitySettings';
 import { useI18n } from '../../../i18n';
 import { VoidSelect } from '../../common/VoidSelect';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { GeneralIdentityCustomFields } from './GeneralIdentityCustomFields';
 
 interface GeneralIdentitySectionProps {
@@ -25,9 +26,18 @@ interface GeneralIdentitySectionProps {
  */
 export function GeneralIdentitySection({ providerIdentity, onChange }: GeneralIdentitySectionProps) {
 	const { t } = useI18n();
+	/** 自定义身份抽屉是否打开 */
+	const [customEditorOpen, setCustomEditorOpen] = useState(false);
 
 	// info 解析后的身份设置（预设缺省字段回填）
 	const resolved = useMemo(() => resolveProviderIdentitySettings(providerIdentity), [providerIdentity]);
+
+	// info 切离自定义预设时自动收起自定义身份抽屉
+	useEffect(() => {
+		if (resolved.preset !== 'custom') {
+			setCustomEditorOpen(false);
+		}
+	}, [resolved.preset]);
 	// info 请求头预览
 	const preview = useMemo(() => buildProviderIdentityPreview(providerIdentity), [providerIdentity]);
 
@@ -125,13 +135,25 @@ export function GeneralIdentitySection({ providerIdentity, onChange }: GeneralId
 				) : null}
 
 				{resolved.preset === 'custom' ? (
-					<GeneralIdentityCustomFields
-						providerIdentity={providerIdentity}
-						onPatch={patchIdentity}
-						onAddExtraHeader={addExtraHeader}
-						onRemoveExtraHeader={removeExtraHeader}
-						onPatchExtraHeader={patchExtraHeader}
-					/>
+					<div className="ref-settings-field">
+						<span>{t('settings.general.identityPreset.custom')}</span>
+						<p className="ref-settings-field-hint">
+							{`${t('settings.general.identityUserAgentProduct')}: ${resolved.userAgentProduct}`}
+						</p>
+						<p className="ref-settings-field-hint">
+							{`${t('settings.general.identityEntrypoint')}: ${resolved.entrypoint}`}
+						</p>
+						<p className="ref-settings-field-hint">
+							{`${t('settings.general.identityExtraHeaders')}: ${(resolved.extraHeaders ?? []).length}`}
+						</p>
+						<button
+							type="button"
+							className="ref-settings-add-model"
+							onClick={() => setCustomEditorOpen(true)}
+						>
+							{t('common.edit')}
+						</button>
+					</div>
 				) : (
 					<p className="ref-settings-field-hint ref-settings-a-hint-top4">
 						{presetHint}
@@ -163,6 +185,21 @@ export function GeneralIdentitySection({ providerIdentity, onChange }: GeneralId
 					</div>
 				</div>
 			</div>
+
+			<SettingsOverlayDrawer
+				open={customEditorOpen}
+				title={t('settings.general.identityPreset.custom')}
+				width={520}
+				onClose={() => setCustomEditorOpen(false)}
+			>
+				<GeneralIdentityCustomFields
+					providerIdentity={providerIdentity}
+					onPatch={patchIdentity}
+					onAddExtraHeader={addExtraHeader}
+					onRemoveExtraHeader={removeExtraHeader}
+					onPatchExtraHeader={patchExtraHeader}
+				/>
+			</SettingsOverlayDrawer>
 		</section>
 	);
 }

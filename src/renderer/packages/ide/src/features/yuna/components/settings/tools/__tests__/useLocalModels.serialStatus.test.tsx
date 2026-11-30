@@ -37,6 +37,10 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelClearExternal: () => [{}, jest.fn()],
   useLocalModelSettingsGet: () => [{}, jest.fn().mockResolvedValue({ data: { hfMirror: '' } })],
   useLocalModelSettingsSave: () => [{}, jest.fn()],
+  // info 整合包状态查询/导入/清除替身（避免测试访问后端）
+  useLocalModelPackStatus: () => [{}, jest.fn().mockResolvedValue({ data: null })],
+  useLocalModelPackImport: () => [{}, jest.fn()],
+  useLocalModelPackClear: () => [{}, jest.fn()],
 }));
 
 // info 目录选择替身（外部登记入口不触发原生对话框）

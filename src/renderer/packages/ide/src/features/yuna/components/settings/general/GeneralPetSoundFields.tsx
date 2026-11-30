@@ -6,6 +6,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import { useI18n } from '../../../i18n';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { PetVoiceAnnounceSwitches } from './PetVoiceAnnounceSwitches';
 import {
 	PetBlock,
@@ -115,11 +116,17 @@ export function GeneralPetSoundFields({
 		[persistField, t],
 	);
 
-	/** 清空自定义音频（恢复内置合成音） */
+	/** 清空自定义音频（恢复内置合成音）：会丢失已上传音频，先二次确认 */
 	const handleResetSound = useCallback(() => {
-		setSoundError('');
-		persistField({ soundDataUrl: '' }, 'soundDataUrl');
-	}, [persistField]);
+		settingsOverlayConfirm({
+			title: t('settings.general.petSoundReset'),
+			danger: true,
+			onOk: () => {
+				setSoundError('');
+				persistField({ soundDataUrl: '' }, 'soundDataUrl');
+			},
+		});
+	}, [persistField, t]);
 
 	/** 音频按钮文案（保存中显示进度提示；有自定义音频时为恢复默认音） */
 	const soundActionText = useMemo(() => {

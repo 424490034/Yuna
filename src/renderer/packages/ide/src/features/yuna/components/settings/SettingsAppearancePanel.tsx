@@ -18,8 +18,10 @@ import {
 	type UiFontPresetId,
 } from '../../utils/appearanceSettings';
 import { useI18n } from '../../i18n';
+import { getYunaRootPopupContainer } from '../../utils/yunaPopupContainer';
 import { VoidSelect } from '../common/VoidSelect';
 import { useSettingsOverlayEscape } from './settingsOverlayStack';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import {
 	readBootAnimPreference,
 	writeBootAnimPreference,
@@ -519,7 +521,7 @@ function ThemePresetPicker({
 								);
 							})}
 						</div>,
-						document.body
+						getYunaRootPopupContainer()
 					)
 				: null}
 		</>
@@ -591,8 +593,16 @@ export function SettingsAppearancePanel({ value, onChange, effectiveColorScheme,
 		patchChrome({ [key]: normalizeHexInput(next, appearance[key]) } as Partial<AppAppearanceSettings>);
 	};
 
+	/** 恢复默认外观：先二次确认，确认后再重置 */
 	const handleResetFactoryDefaults = () => {
-		void onChangeAppearance(defaultAppearanceSettingsForScheme(effectiveColorScheme));
+		settingsOverlayConfirm({
+			title: t('settings.appearance.resetDefaults'),
+			content: t('settings.appearance.resetDefaultsTitle'),
+			danger: true,
+			onOk: () => {
+				void onChangeAppearance(defaultAppearanceSettingsForScheme(effectiveColorScheme));
+			},
+		});
 	};
 
 	return (

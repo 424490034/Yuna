@@ -1,7 +1,6 @@
-// info 渠道日志弹窗（ThemeModal 范式）：复用后端 ChannelsLogs 路由按渠道拉取运行日志
+// info 渠道日志弹窗（设置页统一弹层壳）：复用后端 ChannelsLogs 路由按渠道拉取运行日志
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ThemeModal } from '../codeCli/dialogs/configEdit.styles';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SettingsOverlayModal } from '../SettingsOverlayShells';
 import { useRequest } from '../../../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import type { TFunction } from '../../../i18n';
@@ -140,13 +139,12 @@ export function BotChannelLogDialog({ open, channelType, accountId, t, onClose }
 	const formatTime = useCallback((ts: number): string => new Date(ts).toLocaleTimeString(), []);
 
 	return (
-		<ThemeModal
+		<SettingsOverlayModal
 			open={open}
 			title={t('bots.log.title')}
-			onCancel={onClose}
+			onClose={onClose}
 			footer={null}
 			width={700}
-			getContainer={getYunaRootPopupContainer}
 		>
 			<div className="ref-bots-log-dialog">
 				<div className="ref-bots-log-toolbar">
@@ -181,6 +179,6 @@ export function BotChannelLogDialog({ open, channelType, accountId, t, onClose }
 					)}
 				</div>
 			</div>
-		</ThemeModal>
+		</SettingsOverlayModal>
 	);
 }

@@ -17,6 +17,7 @@ import {
   normalizeDiscussionVoiceSettings,
 } from '../../../../../../../../../shared/ide/discussionVoiceSettings';
 import { useI18n } from '../../../i18n';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { DiscussionVoiceOnlineForm } from './DiscussionVoiceOnlineForm';
 
 /** settings:get 响应中与本区块相关的形状 */
@@ -43,6 +44,10 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
   // info 整域状态：stt/tts 双侧持有，先以默认值渲染，settings:get 回读后覆盖回显
   const [stt, setStt] = useState<DiscussionSttSettings>(DEFAULT_DISCUSSION_STT_SETTINGS);
   const [tts, setTts] = useState<DiscussionTtsSettings>(DEFAULT_DISCUSSION_TTS_SETTINGS);
+  // info 在线配置抽屉是否打开（由「在线模型」入口触发）
+  const [onlineOpen, setOnlineOpen] = useState(false);
+  // info 抽屉挂载容器（上溯设置浮层根，避免弹层被裁剪）
+  const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
   // info 落盘定时器句柄（卸载时清理）
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // info 落盘快照引用：debounce 触发时读取最新整域值
@@ -88,6 +93,11 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
   // info 每次渲染同步最新状态到 ref，供 debounce 回调读取
   latestRef.current = { stt, tts };
 
+  /** 抽屉挂载容器回调：优先设置浮层根，测试环境回落当前节点 */
+  const attachRoot = useCallback((node: HTMLElement | null) => {
+    setContainerEl(node?.closest<HTMLElement>('.ref-settings-backdrop') ?? node);
+  }, []);
+
   /** 单域落盘（debounce 400ms；只写本区块 kind 域，settingsRpc 二级合并保留另一域，防 stt/tts 双区块交叉覆盖；shell 缺省时跳过） */
   const schedulePersist = useCallback(() => {
     if (!shell) {
@@ -106,7 +116,7 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
     }, PERSIST_DEBOUNCE_MS);
   }, [shell, kind]);
 
-  /** stt 模式切换 */
+  /** stt 模式切换（切到在线时打开配置抽屉，切走时收起） */
   const handleSttMode = useCallback(
     (mode: DiscussionSttMode) => {
       setStt((prev) => {
@@ -114,11 +124,12 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
         schedulePersist();
         return next;
       });
+      setOnlineOpen(mode === 'online');
     },
     [schedulePersist],
   );
 
-  /** tts 模式切换 */
+  /** tts 模式切换（切到在线时打开配置抽屉，切走时收起） */
   const handleTtsMode = useCallback(
     (mode: DiscussionTtsMode) => {
       setTts((prev) => {
@@ -126,6 +137,7 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
         schedulePersist();
         return next;
       });
+      setOnlineOpen(mode === 'online');
     },
     [schedulePersist],
   );
@@ -172,15 +184,22 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
         ? t('settings.externalCalls.discussionVoiceSystemHintTts')
         : t('settings.externalCalls.discussionVoiceLocalHintTts');
 
+  /** 区块标题（同时用于抽屉标题） */
+  const blockTitle =
+    kind === 'stt'
+      ? t('settings.externalCalls.discussionVoiceTitleStt')
+      : t('settings.externalCalls.discussionVoiceTitleTts');
+
+  /** 在线模式摘要（Base URL，空值以占位符呈现） */
+  const onlineSummary = `${t('settings.externalCalls.discussionVoiceBaseUrl')}: ${
+    (kind === 'stt' ? stt.baseUrl : tts.baseUrl) || '-'
+  }`;
+
   return (
-    <section className="ref-discussion-voice-block">
-      <h3 className="ref-discussion-voice-title">
-        {kind === 'stt'
-          ? t('settings.externalCalls.discussionVoiceTitleStt')
-          : t('settings.externalCalls.discussionVoiceTitleTts')}
-      </h3>
+    <section className="ref-discussion-voice-block" ref={attachRoot}>
+      <h3 className="ref-discussion-voice-title">{blockTitle}</h3>
       <p className="ref-discussion-voice-desc">{t('settings.externalCalls.discussionVoiceHint')}</p>
-      <div className="ref-discussion-voice-modes" role="radiogroup" aria-label={t('settings.externalCalls.discussionVoiceTitleStt')}>
+      <div className="ref-discussion-voice-modes" role="radiogroup" aria-label={blockTitle}>
         {modeOptions.map((option) => (
           <button
             key={option.value}
@@ -201,6 +220,28 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
         ))}
       </div>
       {activeMode === 'online' ? (
+        <div className="ref-discussion-voice-actions">
+          <span className="ref-discussion-voice-hint">{onlineSummary}</span>
+          <button
+            type="button"
+            className="ref-discussion-voice-test-btn"
+            onClick={() => setOnlineOpen(true)}
+          >
+            {t('common.edit')}
+          </button>
+        </div>
+      ) : (
+        <p className="ref-discussion-voice-hint">{idleHint}</p>
+      )}
+      {/* info 在线配置抽屉：沿用同一 onChange，保持即时落盘语义 */}
+      <SettingsOverlayDrawer
+        open={onlineOpen && activeMode === 'online'}
+        title={`${blockTitle} · ${t('common.edit')}`}
+        width={520}
+        onClose={() => setOnlineOpen(false)}
+        rootClassName="ref-discussion-voice-drawer"
+        getContainer={containerEl ?? false}
+      >
         <DiscussionVoiceOnlineForm
           kind={kind}
           stt={stt}
@@ -208,9 +249,7 @@ export function DiscussionVoiceSection({ kind, shell }: Props) {
           onSttChange={handleSttChange}
           onTtsChange={handleTtsChange}
         />
-      ) : (
-        <p className="ref-discussion-voice-hint">{idleHint}</p>
-      )}
+      </SettingsOverlayDrawer>
     </section>
   );
 }

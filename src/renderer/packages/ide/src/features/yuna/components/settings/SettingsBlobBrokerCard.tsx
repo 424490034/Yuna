@@ -5,7 +5,7 @@
  * 具体字段拆到 Provider / SelfHosted / Cache / Stats 四个子组件，
  * 全部复用 yuna 共享设置类，统计 RPC 不返回任何令牌。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type {
 	AgentBlobBrokerSettings,
@@ -16,6 +16,7 @@ import { SettingsBlobBrokerProviderSection } from './SettingsBlobBrokerProviderS
 import { SettingsBlobBrokerSelfHostedSection } from './SettingsBlobBrokerSelfHostedSection';
 import { SettingsBlobBrokerCacheSection } from './SettingsBlobBrokerCacheSection';
 import { SettingsBlobBrokerStatsSection } from './SettingsBlobBrokerStatsSection';
+import { SettingsOverlayDrawer } from './SettingsOverlayShells';
 
 type Props = {
 	/** 当前智能体设置（已合并缺省值） */
@@ -52,21 +53,6 @@ function parsePriority(raw: string): AgentBlobBrokerUploaderId[] {
 	return unique.length > 0 ? unique : [...DEFAULT_PRIORITY];
 }
 
-/** 宽松解析输入中的优先级：存在非法 token 时返回 null（保持输入过程不被打断） */
-function tryParsePriority(raw: string): AgentBlobBrokerUploaderId[] | null {
-	const tokens = raw
-		.split(',')
-		.map((item) => item.trim())
-		.filter((item) => item.length > 0);
-	if (tokens.length === 0) {
-		return null;
-	}
-	if (tokens.some((item) => !ALLOWED_UPLOADERS.has(item as AgentBlobBrokerUploaderId))) {
-		return null;
-	}
-	return [...new Set(tokens)] as AgentBlobBrokerUploaderId[];
-}
-
 /** 图像外链托管设置卡 */
 export function SettingsBlobBrokerCard({ value, onChange }: Props) {
 	const { t } = useI18n();
@@ -100,14 +86,10 @@ export function SettingsBlobBrokerCard({ value, onChange }: Props) {
 		[value.blobBroker],
 	);
 
-	/** 优先级展示文本（保留用户输入过程，提交时才归一） */
-	const priorityValue = (broker.priority ?? DEFAULT_PRIORITY).join(',');
-	const [priorityText, setPriorityText] = useState(priorityValue);
-
-	// 设置值被外部/校验归一后同步展示文本
-	useEffect(() => {
-		setPriorityText(priorityValue);
-	}, [priorityValue]);
+	/** 优先级抽屉开关 */
+	const [priorityOpen, setPriorityOpen] = useState(false);
+	/** 当前优先级（已归一，缺省回落内置顺序） */
+	const priority = broker.priority ?? DEFAULT_PRIORITY;
 
 	/** 局部写回 */
 	const patch = useCallback(
@@ -115,6 +97,52 @@ export function SettingsBlobBrokerCard({ value, onChange }: Props) {
 			onChange({ ...value, blobBroker: { ...broker, ...next } });
 		},
 		[value, broker, onChange],
+	);
+
+	/** 上移/下移优先级项（即时落盘） */
+	const movePriority = useCallback(
+		(from: number, to: number) => {
+			if (to < 0 || to >= priority.length) {
+				return;
+			}
+			const list = [...priority];
+			const [item] = list.splice(from, 1);
+			if (!item) {
+				return;
+			}
+			list.splice(to, 0, item);
+			patch({ priority: list });
+		},
+		[priority, patch],
+	);
+
+	/** 移除优先级项（至少保留一项） */
+	const removePriority = useCallback(
+		(id: AgentBlobBrokerUploaderId) => {
+			const list = priority.filter((item) => item !== id);
+			if (list.length === 0) {
+				return;
+			}
+			patch({ priority: list });
+		},
+		[priority, patch],
+	);
+
+	/** 追加未启用的上传器到优先级末尾 */
+	const addPriority = useCallback(
+		(id: AgentBlobBrokerUploaderId) => {
+			if (priority.includes(id)) {
+				return;
+			}
+			patch({ priority: [...priority, id] });
+		},
+		[priority, patch],
+	);
+
+	/** 尚未加入优先级的上传器 */
+	const remainingUploaders = useMemo(
+		() => [...ALLOWED_UPLOADERS].filter((id) => !priority.includes(id)),
+		[priority],
 	);
 
 	return (
@@ -130,7 +158,13 @@ export function SettingsBlobBrokerCard({ value, onChange }: Props) {
 					role="switch"
 					aria-checked={broker.enabled}
 					aria-label={t('agentSettings.blobBrokerToggleLabel')}
-					onClick={() => patch({ enabled: broker.enabled !== true })}
+					onClick={() => {
+						const nextEnabled = broker.enabled !== true;
+						if (!nextEnabled) {
+							setPriorityOpen(false);
+						}
+						patch({ enabled: nextEnabled });
+					}}
 				>
 					<span className="ref-settings-toggle-knob" />
 				</button>
@@ -138,25 +172,92 @@ export function SettingsBlobBrokerCard({ value, onChange }: Props) {
 
 			{broker.enabled ? (
 				<>
-					<label className="ref-settings-field">
+					<div className="ref-settings-field">
 						<span>{t('agentSettings.blobBrokerPriorityLabel')}</span>
-						<input
-							type="text"
-							spellCheck={false}
-							value={priorityText}
-							aria-label={t('agentSettings.blobBrokerPriorityLabel')}
-							onChange={(event) => {
-								const raw = event.target.value;
-								setPriorityText(raw);
-								const parsed = tryParsePriority(raw);
-								if (parsed) {
-									patch({ priority: parsed });
-								}
-							}}
-							onBlur={() => setPriorityText(parsePriority(priorityText).join(','))}
-						/>
+						<div className="ref-settings-agent-card-row">
+							<input
+								type="text"
+								spellCheck={false}
+								value={priority.join(',')}
+								aria-label={t('agentSettings.blobBrokerPriorityLabel')}
+								readOnly
+							/>
+							<button
+								type="button"
+								className="ref-settings-agent-new-btn"
+								onClick={() => setPriorityOpen(true)}
+							>
+								{t('common.edit')}
+							</button>
+						</div>
 						<span className="ref-settings-field-hint">{t('agentSettings.blobBrokerPriorityHint')}</span>
-					</label>
+					</div>
+					<SettingsOverlayDrawer
+						open={priorityOpen}
+						title={`${t('agentSettings.blobBrokerPriorityLabel')} · ${t('common.edit')}`}
+						width={480}
+						onClose={() => setPriorityOpen(false)}
+					>
+						<ul className="ref-settings-agent-list">
+							{priority.map((uploaderId, index) => (
+								<li key={uploaderId} className="ref-settings-agent-item">
+									<div className="ref-settings-agent-item-head">
+										<span className="ref-settings-agent-item-name">{uploaderId}</span>
+										<button
+											type="button"
+											className="ref-settings-agent-new-btn"
+											disabled={index === 0}
+											onClick={() => movePriority(index, index - 1)}
+										>
+											↑
+										</button>
+										<button
+											type="button"
+											className="ref-settings-agent-new-btn"
+											disabled={index === priority.length - 1}
+											onClick={() => movePriority(index, index + 1)}
+										>
+											↓
+										</button>
+										<button
+											type="button"
+											className="ref-settings-tool-perm-rule-delete"
+											disabled={priority.length <= 1}
+											onClick={() => removePriority(uploaderId)}
+										>
+											{t('common.remove')}
+										</button>
+									</div>
+								</li>
+							))}
+						</ul>
+						{remainingUploaders.length > 0 ? (
+							<div className="ref-settings-field">
+								<span>{t('common.add')}</span>
+								<div className="ref-settings-agent-card-row">
+									{remainingUploaders.map((uploaderId) => (
+										<button
+											key={uploaderId}
+											type="button"
+											className="ref-settings-agent-new-btn"
+											onClick={() => addPriority(uploaderId)}
+										>
+											+ {uploaderId}
+										</button>
+									))}
+								</div>
+							</div>
+						) : null}
+						<div className="ref-settings-agent-head-actions">
+							<button
+								type="button"
+								className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
+								onClick={() => setPriorityOpen(false)}
+							>
+								{t('common.close')}
+							</button>
+						</div>
+					</SettingsOverlayDrawer>
 					<SettingsBlobBrokerProviderSection broker={broker} onChange={patch} />
 					<SettingsBlobBrokerSelfHostedSection broker={broker} onChange={patch} />
 					<SettingsBlobBrokerCacheSection broker={broker} onChange={patch} />

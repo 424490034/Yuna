@@ -11,13 +11,13 @@ import { RawConfigEditor } from './RawConfigEditor';
 import { ToolParamsSection } from './ToolParamsSection';
 import { ClaudeRoleModelFields } from './claudeRoleModelFields';
 import { ModelCapabilitiesFields } from './ModelCapabilitiesFields';
+import { SettingsOverlayDrawer } from '../../SettingsOverlayShells';
 import {
   ConfigEditor,
   FieldLabel,
   FormSection,
   ModeHeader,
   StyledSelect,
-  ThemeModal,
 } from './configEdit.styles';
 import { getPopupContainerOfTrigger, parseRawConfig } from './configEdit.utils';
 import type { ClaudeModelMode, ConfigEditDialogProps } from './configEdit.types';
@@ -144,25 +144,23 @@ export function ConfigEditDialog({
   });
 
   return (
-    <ThemeModal
+    <SettingsOverlayDrawer
       open={open}
-      onCancel={onClose}
+      onClose={onClose}
       title={t('settings.codeCli.dialog.title', { tool: toolName })}
+      width={640}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="cancel" onClick={onClose} disabled={submitting}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button
-          key="save"
-          type="primary"
-          onClick={handleSubmit}
-          loading={submitting}
-        >
-          {t('settings.codeCli.dialog.save')}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button onClick={onClose} disabled={submitting}>
+            {t('settings.codeCli.panel.cancelText')}
+          </Button>
+          <Button type="primary" onClick={handleSubmit} loading={submitting}>
+            {t('settings.codeCli.dialog.save')}
+          </Button>
+        </div>
+      }
     >
       <FormSection>
         {/* info Claude 模型模式切换（common 主模型 / detailed 角色模型） */}
@@ -265,7 +263,7 @@ export function ConfigEditDialog({
           containerEl={containerEl}
         />
       )}
-    </ThemeModal>
+    </SettingsOverlayDrawer>
   );
 }
 

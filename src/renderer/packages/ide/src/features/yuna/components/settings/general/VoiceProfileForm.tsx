@@ -1,4 +1,4 @@
-/** 音色档案编辑表单（行内展开：名称/引擎/音色/语速/音量，保存与取消） */
+/** 音色档案编辑表单（抽屉内：名称/引擎/音色/语速/音量，保存与取消） */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {

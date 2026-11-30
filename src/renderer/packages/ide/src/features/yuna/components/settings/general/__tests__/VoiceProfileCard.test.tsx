@@ -20,6 +20,8 @@ jest.mock('../../../../apis/gptsovits', () => ({
 
 jest.mock('antd', () => ({
   message: { error: jest.fn(), success: jest.fn() },
+  // info 删除已改为统一确认框（settingsOverlayConfirm → Modal.confirm）：直接执行 onOk 以保留原「点击即删除」断言
+  Modal: { confirm: (options: { onOk?: () => void | Promise<void> }) => { options.onOk?.(); } },
 }));
 
 /** 最小中文文案表（组件用到的键） */

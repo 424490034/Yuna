@@ -7,7 +7,7 @@ import { FontSize } from '../../../../../../styles/FontSize';
 import { useI18n } from '../../../../i18n';
 import { useAntdStatic } from '../useAntdStatic';
 import { codeCliTheme } from '../codeCliTheme';
-import { ThemeModal } from './configEdit.styles';
+import { SettingsOverlayModal } from '../../SettingsOverlayShells';
 
 // info 二进制操作错误信息
 export interface BinaryOperationError {
@@ -98,22 +98,20 @@ export function BinaryInstallErrorDialog({
   const isRemove = lastErrorRef.current.action === 'remove';
 
   return (
-    <ThemeModal
+    <SettingsOverlayModal
       open={!!error}
-      onCancel={() => onOpenChange(false)}
+      onClose={() => onOpenChange(false)}
       title={t(
         isRemove
           ? 'settings.codeCli.dialog.errorDialog.removeTitle'
           : 'settings.codeCli.dialog.errorDialog.installTitle',
         { name: lastErrorRef.current.name },
       )}
+      width={640}
       getContainer={containerEl ?? undefined}
       footer={
-        <>
-          <Button
-            icon={copied ? <CheckOutlined /> : <CopyOutlined />}
-            onClick={handleCopy}
-          >
+        <div className="ref-builtin-tool-actions">
+          <Button icon={copied ? <CheckOutlined /> : <CopyOutlined />} onClick={handleCopy}>
             {copied
               ? t('settings.codeCli.dialog.errorDialog.copied')
               : t('settings.codeCli.dialog.errorDialog.copy')}
@@ -121,7 +119,7 @@ export function BinaryInstallErrorDialog({
           <Button type="primary" onClick={() => onOpenChange(false)}>
             {t('settings.codeCli.dialog.errorDialog.close')}
           </Button>
-        </>
+        </div>
       }
     >
       <ErrorHint type="secondary">
@@ -132,6 +130,6 @@ export function BinaryInstallErrorDialog({
         )}
       </ErrorHint>
       <ErrorPre>{lastErrorRef.current.message}</ErrorPre>
-    </ThemeModal>
+    </SettingsOverlayModal>
   );
 }

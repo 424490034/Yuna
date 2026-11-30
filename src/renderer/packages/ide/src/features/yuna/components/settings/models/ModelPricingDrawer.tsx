@@ -1,6 +1,6 @@
 /** 模型计价配置抽屉：provider + 模型、加价、单模型峰谷统一编辑 */
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Button, Drawer, Form, InputNumber, Select, Switch } from 'antd';
+import { Button, Form, InputNumber, Select, Switch } from 'antd';
 import type { PetModelPrice } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import type { UserLlmProvider, UserModelEntry } from '../../../utils/modelCatalog';
 import {
@@ -9,7 +9,7 @@ import {
 	type PriceCurrency,
 } from '../../../../../../../../../shared/ide/petPricing';
 import { useI18n } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import {
 	CUSTOM_MODEL_VALUE_PREFIX,
 	buildFormValues,
@@ -131,13 +131,11 @@ export function ModelPricingDrawer({
 	const markupModeValue = markupMode ?? 'none';
 
 	return (
-		<Drawer
+		<SettingsOverlayDrawer
 			open={open}
 			title={initial ? t('settings.models.pricing.editTitle') : t('settings.models.pricing.createTitle')}
 			width={560}
-			destroyOnHidden
-			rootClassName="ref-builtin-drawer ref-price-drawer"
-			getContainer={getYunaRootPopupContainer}
+			rootClassName="ref-price-drawer"
 			onClose={onCancel}
 			footer={
 				<div className="ref-price-drawer-footer">
@@ -235,6 +233,6 @@ export function ModelPricingDrawer({
 				) : null}
 				<ModelPricingPeakFields peakMode={peakMode} currency={currency} />
 			</Form>
-		</Drawer>
+		</SettingsOverlayDrawer>
 	);
 }

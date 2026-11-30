@@ -52,7 +52,7 @@ export interface UseOpenClawBridgeResult {
 	/** 平台表单提交 */
 	handleOpenclawFormSubmit: (payload: OpenClawFormSubmit) => Promise<void>;
 	/** 删除平台提供商（确认后执行；默认模型指向其模型时一并清空） */
-	handleDeletePlatformProvider: (accountKey: string) => void;
+	handleDeletePlatformProvider: (accountKey: string) => Promise<void>;
 	/** 设为平台默认账户 */
 	handleSetPlatformDefault: (accountKey: string) => void;
 	/** 刷新平台只读分组 */
@@ -63,7 +63,7 @@ export interface UseOpenClawBridgeResult {
  * 平台（openclaw）模型目录桥与账户表单状态
  */
 export function useOpenClawBridge(props: UseOpenClawBridgeProps): UseOpenClawBridgeResult {
-	const { onChangeProviderIdentityOverride, onChangeProviderProxyOverride, defaultModel, onPickDefaultModel, t } = props;
+	const { onChangeProviderIdentityOverride, onChangeProviderProxyOverride, defaultModel, onPickDefaultModel } = props;
 
 	// info 平台（openclaw）已配置提供商/模型目录：只读展示分组，不参与本地持久化
 	const [openclawBridge, setOpenclawBridge] = useState<OpenClawModelBridgeData | null>(null);
@@ -176,19 +176,17 @@ export function useOpenClawBridge(props: UseOpenClawBridgeProps): UseOpenClawBri
 		setOpenclawFormOpen(true);
 	}, []);
 
-	/** 删除平台提供商（确认后执行并刷新分组；默认模型指向其模型时一并清空） */
+	/** 删除平台提供商并刷新分组（确认框 onOk 等待本流程以展示 loading） */
 	const handleDeletePlatformProvider = useCallback(
-		(accountKey: string) => {
-			if (!window.confirm(t('settings.openclawDeleteConfirm'))) {
-				return;
-			}
+		async (accountKey: string) => {
 			// info 平台模型 id 形如 ocm-<账户id>-<请求名>，账户删除后默认模型不可再用
 			if (defaultModel.startsWith(`ocm-${accountKey}-`)) {
 				onPickDefaultModel('');
 			}
-			void openclawDeleteAccount(accountKey).then(() => refreshOpenclawBridge());
+			await openclawDeleteAccount(accountKey);
+			await refreshOpenclawBridge();
 		},
-		[openclawDeleteAccount, refreshOpenclawBridge, t, defaultModel, onPickDefaultModel],
+		[openclawDeleteAccount, refreshOpenclawBridge, defaultModel, onPickDefaultModel],
 	);
 
 	/** 设为平台默认账户 */

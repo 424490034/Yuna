@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { getServePort } from '../../../../config/setupAxios';
 import * as S from './SettingsExtensionConfigurationCard.styles';
-import { ThemeModal } from './codeCli/dialogs/configEdit.styles';
+import { SettingsOverlayModal } from './SettingsOverlayShells';
 import { ExtensionConfigObjectEditor } from './ExtensionConfigObjectEditor';
 import {
 	getExtensionConfiguration,
@@ -116,6 +116,12 @@ export function SettingsExtensionConfigurationCard() {
 		setOpenId(null);
 		setDraft({});
 	}, []);
+
+	/** 保存进行中屏蔽关闭（Esc / 遮罩 / 关闭按钮），避免提交中途被打断 */
+	const requestCloseEditor = useCallback(() => {
+		if (saving) return;
+		closeEditor();
+	}, [closeEditor, saving]);
 
 	/** 保存：逐键提交该扩展草稿 → 回读全量 → 投影到宿主用户配置 */
 	const saveDraft = useCallback(async () => {
@@ -250,16 +256,20 @@ export function SettingsExtensionConfigurationCard() {
 				</S.ExtList>
 			)}
 			{/* info 扩展配置弹框：统一保存按钮；挂载到设置浮层根避免被裁剪 */}
-			<ThemeModal
+			<SettingsOverlayModal
 				open={openId !== null}
 				title={activeContribution ? (activeContribution.displayName ?? activeContribution.title) : null}
-				onCancel={closeEditor}
+				onClose={requestCloseEditor}
+				width={720}
 				getContainer={containerEl ?? false}
+				closable={!saving}
+				maskClosable={!saving}
+				keyboard={!saving}
 				footer={
 					<S.ModalFooter>
 						<S.Muted>{activeContribution?.extensionId}</S.Muted>
 						<S.FooterActions>
-							<S.ActionButton onClick={closeEditor} disabled={saving}>
+							<S.ActionButton onClick={requestCloseEditor} disabled={saving}>
 								{t('extensions.cancel')}
 							</S.ActionButton>
 							<S.ActionButton $variant="primary" onClick={() => void saveDraft()} disabled={saving}>
@@ -300,7 +310,7 @@ export function SettingsExtensionConfigurationCard() {
 							})
 						: null}
 				</S.ConfigList>
-			</ThemeModal>
+			</SettingsOverlayModal>
 		</S.Card>
 	);
 }
