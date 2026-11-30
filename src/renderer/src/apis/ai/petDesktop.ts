@@ -101,6 +101,39 @@ export const usePetDesktopUsageReport = () =>
     { manual: true },
   );
 
+/** 环境天气请求体（fresh 为真时跳过主进程 30 分钟缓存） */
+export interface PetEnvironmentBody {
+  /** 是否强刷缓存 */
+  fresh?: boolean;
+}
+
+/** 环境天气响应体（成功含实况数值；失败为 { city: '', error: 'unavailable' }） */
+export interface PetEnvironmentResponse {
+  /** 城市名（失败为空串） */
+  city: string;
+  /** 实时气温（摄氏度；失败缺省） */
+  tempC?: number;
+  /** 体感温度（摄氏度；失败缺省） */
+  feelsLikeC?: number;
+  /** 相对湿度（百分比；失败缺省） */
+  humidity?: number;
+  /** 风速（km/h；失败缺省） */
+  windSpeed?: number;
+  /** WMO 天气代码（失败缺省） */
+  code?: number;
+  /** 拉取时间戳（毫秒；失败缺省） */
+  fetchedAt?: number;
+  /** 失败标记 */
+  error?: 'unavailable';
+}
+
+/** 城市与实况天气（主进程 IP 粗定位 / 设置页城市 + Open-Meteo，30 分钟缓存） */
+export const usePetEnvironment = () =>
+  useRequest<PetEnvironmentResponse, PetEnvironmentBody>(
+    { url: NodeIPCServerUrl.PetApiEnvironment, method: 'post' },
+    { manual: true },
+  );
+
 /** 语音转写请求体（audioBase64 不含 data: 前缀） */
 export interface PetSttTranscribeBody {
   /** 音频 base64 数据 */

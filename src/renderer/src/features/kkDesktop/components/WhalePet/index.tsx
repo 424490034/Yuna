@@ -53,6 +53,7 @@ import { usePetApiEventBridge } from './hooks/usePetApiEventBridge';
 import { usePetApiActionBridge } from './hooks/usePetApiActionBridge';
 import { publishPetApiFacade } from './hooks/usePetApi';
 import { usePetBalance } from './hooks/usePetBalance';
+import { usePetWeather } from './hooks/usePetWeather';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
@@ -266,6 +267,15 @@ export const WhalePet: React.FC = () => {
   /** 主实例 id（编排实例 = 可见列表首只） */
   const primaryPetId = petInstances[0]?.id ?? 'main';
 
+  /** 天气与环境行（右键查询 + 启动静默预热；环境行注入对话与碎碎念提示词） */
+  const weather = usePetWeather({
+    petId: primaryPetId,
+    playSpecial: useCallback((name: string) => animation.playSpecial(name), [animation]),
+    // info 主实例气泡由编排状态承载，定向播报统一走路由队列
+    say: bubbleRouter.say,
+    phaseRef,
+  });
+
   /** 贴边偷看状态（本体隐藏、动画暂停；与拖动互斥） */
   const [peekSide, setPeekSide] = useState<PeekSide | null>(null);
 
@@ -331,6 +341,8 @@ export const WhalePet: React.FC = () => {
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
     // info 菜单/快捷键动作桥：字段在 interaction/driver 声明后写入（回调延迟执行无 TDZ）
     menuActionHooks: menuActionHooksBridgeRef.current,
+    // info 对话背景行（城市/天气）随天气查询结果注入，未查到时为空串
+    chatEnvLine: weather.envLine,
   });
 
   /** 位置记忆写入（形态/开关等设置写入，fire-and-forget） */
@@ -746,6 +758,8 @@ export const WhalePet: React.FC = () => {
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
     onSay: animation.showMessage,
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
+    // info 环境行（城市/天气）随查询结果注入提示词，未查到时为空串不污染人设
+    envLine: weather.envLine,
     phaseRef,
   });
 
@@ -1262,8 +1276,8 @@ export const WhalePet: React.FC = () => {
       ...(isOrb
         ? []
         : [{ id: 'feed' as const, label: '喂食' }]),
-      { id: 'weather' as const, label: '明日天气（即将上线）', disabled: true },
-      { id: 'balance' as const, label: '余额查询（即将上线）', disabled: true },
+      { id: 'weather' as const, label: '查询天气' },
+      { id: 'balance' as const, label: '查看余额' },
       { id: 'settings' as const, label: '桌宠设置', separatedBefore: true },
       { id: 'skin' as const, label: isOrb ? '切换为鲸鱼娘' : '切换为精灵球' },
       { id: 'hide' as const, label: '隐藏桌宠' },
