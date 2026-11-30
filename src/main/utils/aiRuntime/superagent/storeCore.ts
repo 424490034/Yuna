@@ -86,6 +86,8 @@ export interface HandbackRow {
 
 /** Super-agent 存储句柄 */
 export interface SuperAgentStore {
+  /** 底层数据库连接（供队列等独立存储复用同一连接与事务） */
+  readonly db: DatabaseSync;
   /** 读 PRAGMA journal_mode（小写） */
   journalMode(): string;
   /** 列出某表列名 */
@@ -148,6 +150,8 @@ export function openSuperAgentStore(stateDir: string): SuperAgentStore {
   let closed = false;
 
   return {
+    db,
+
     journalMode(): string {
       const row = db.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined;
       return String(row?.journal_mode ?? '').toLowerCase();

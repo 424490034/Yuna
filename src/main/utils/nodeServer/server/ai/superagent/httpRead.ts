@@ -72,9 +72,9 @@ function hostOf(): { host: ViewHost; runtime: ReturnType<typeof getSuperAgentRun
  */
 export async function readState(): Promise<StateDto> {
   const { host, runtime } = hostOf();
-  void runtime;
   return stateView(host, {
-    health: host.store.listHealth(),
+    // info 健康项来自数据库记录与内存注册表的合并，副作用队列的失败会立刻反映为问题项
+    health: runtime.allHealth(),
     watchdog: { state: 'ready', lastCheckAt: host.now, quiet: false, level: 'L1' },
   });
 }
@@ -85,9 +85,9 @@ export async function readState(): Promise<StateDto> {
  */
 export async function readOverview(): Promise<OverviewDto> {
   const { host, runtime } = hostOf();
-  // info Trigger 计数在阶段 4 接入来源轮询后才有真实值；当前按 0 统计（不伪造数字）
+  // info Trigger 计数在来源轮询接入后才有真实值；当前按 0 统计（不伪造数字）
   return overviewView(host, {
-    health: host.store.listHealth(),
+    health: runtime.allHealth(),
     counts: { received: 0, filtered: 0, dropped: 0 },
     pendingOf: runtime.pendingOf,
     subscriptionsOf: runtime.subscriptionsOf,
@@ -275,7 +275,7 @@ export async function readPrompts(): Promise<PromptsDto> {
 export async function readProblems(props: LogicFuncProps<unknown, unknown>) {
   const { host, runtime } = hostOf();
   void props;
-  return problemList(host, host.store.listHealth(), runtime.pendingOf);
+  return problemList(host, runtime.allHealth(), runtime.pendingOf);
 }
 
 /**

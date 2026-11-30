@@ -118,6 +118,7 @@ interface TicketRowShape {
   delivery_json: string | null;
   attention_json: string | null;
   follows_json: string | null;
+  answered_json: string | null;
   ended_json: string | null;
   created_at: string;
   updated_at: number;
@@ -191,6 +192,7 @@ function toTicket(row: TicketRowShape): Ticket {
   const delivery = parseJson<Ticket['delivery']>(row.delivery_json);
   const attention = parseJson<Ticket['attention']>(row.attention_json);
   const follows = parseJson<Ticket['follows']>(row.follows_json);
+  const answered = parseJson<string[]>(row.answered_json);
   const ended = parseJson<Ticket['ended']>(row.ended_json);
   return {
     id: row.id,
@@ -206,6 +208,7 @@ function toTicket(row: TicketRowShape): Ticket {
     ...(delivery ? { delivery } : {}),
     ...(attention ? { attention } : {}),
     ...(follows?.length ? { follows } : {}),
+    ...(answered?.length ? { answered } : {}),
     ...(ended ? { ended } : {}),
   };
 }
@@ -286,8 +289,8 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     upsertTicket: db.prepare(
       `INSERT INTO ticket
        (id, title, decision_id, origin_json, mandate_json, execution_json, inputs_json, assignments_json,
-        undelivered_json, delivery_json, attention_json, follows_json, ended_json, created_at, updated_at, node_id)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
+        undelivered_json, delivery_json, attention_json, follows_json, answered_json, ended_json, created_at, updated_at, node_id)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local')
        ON CONFLICT(id) DO UPDATE SET
          title = excluded.title,
          origin_json = excluded.origin_json,
@@ -298,6 +301,7 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
          delivery_json = excluded.delivery_json,
          attention_json = excluded.attention_json,
          follows_json = excluded.follows_json,
+         answered_json = excluded.answered_json,
          ended_json = excluded.ended_json,
          updated_at = excluded.updated_at`,
     ),
@@ -394,6 +398,7 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
         ticket.delivery ? JSON.stringify(ticket.delivery) : null,
         ticket.attention ? JSON.stringify(ticket.attention) : null,
         ticket.follows?.length ? JSON.stringify(ticket.follows) : null,
+        ticket.answered?.length ? JSON.stringify(ticket.answered) : null,
         ticket.ended ? JSON.stringify(ticket.ended) : null,
         ticket.createdAt,
         Date.parse(ticket.updatedAt) || Date.now(),

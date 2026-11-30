@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS ticket (
   delivery_json TEXT,
   attention_json TEXT,
   follows_json TEXT,
+  answered_json TEXT,
   ended_json TEXT,
   created_at TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -142,6 +143,20 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS effect (
+  kind TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  due INTEGER NOT NULL,
+  since TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT 'local',
+  PRIMARY KEY (kind, key)
+);
+CREATE INDEX IF NOT EXISTS idx_effect_due ON effect(kind, due, seq);
 `;
 
 /** 需要补列的旧表（列名 → 列定义），用于已存在的库向后兼容 */
@@ -150,6 +165,7 @@ const COLUMN_ADDITIONS: ReadonlyArray<{ table: string; column: string; definitio
   { table: 'reply_receipt', column: 'seq', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'reply_receipt', column: 'discarded', definition: 'TEXT' },
   { table: 'ticket', column: 'follows_json', definition: 'TEXT' },
+  { table: 'ticket', column: 'answered_json', definition: 'TEXT' },
 ];
 
 /**

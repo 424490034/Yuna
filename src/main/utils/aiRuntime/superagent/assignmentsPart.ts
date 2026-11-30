@@ -194,6 +194,12 @@ export function createAssignmentsPart(deps: AssignmentsDeps): AssignmentsPart {
       }
 
       assignment.report = { state: report.state, summary: report.summary, at };
+      // info 本次报告回答过的人消息记为已答，主会话据此可发答复而非重复提问
+      if (report.answers) {
+        const answers = new Set(ticket.answered ?? []);
+        answers.add(report.answers);
+        ticket.answered = [...answers];
+      }
       ticket.updatedAt = at;
       store.upsertTicket(ticket);
 

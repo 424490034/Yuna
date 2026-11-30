@@ -119,6 +119,8 @@ export interface Ticket {
   attention?: Attention;
   /** 派工历史（按时间升序） */
   assignments: Assignment[];
+  /** 已被 worker 报告回答过的人消息 id（同一问题不重复回答） */
+  answered?: string[];
   /** 跟随的 Thread（有值时 ready 不直接结束，等其全部关闭） */
   follows?: Follow[];
   /** 输入 */
