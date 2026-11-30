@@ -56,7 +56,9 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
-import { listInitializedWorkflowViews, listWorkflowViews, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
+import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
+import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
+import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
 import {
   activateWorkflow,
   deactivateWorkflow,
@@ -691,6 +693,57 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
           : {}),
       });
       return { ok: true, updated };
+    }
+
+    // info 工作流初始化：执行 setup 步骤（probe 幂等），成功后写工作区启用清单
+    case 'workspace:initWorkflow': {
+      const workflowId = String(payloadField(payload, 'workflowId') ?? '').trim();
+      if (!workflowId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const workspaceRoot = await resolveWindowWorkspaceRoot(yunaWinId);
+      if (!workspaceRoot) {
+        return { ok: false, error: 'project-scope-requires-workspace' };
+      }
+      const workflow = readActivatedWorkflowContribution(workflowId);
+      if (!workflow) {
+        return { ok: false, error: 'workflow-contribution-missing' };
+      }
+      const runtimeResult = await executeWorkflowSetup({
+        setup: workflow.setup,
+        workflowId,
+      });
+      // info required 且失败：不写启用清单（该工作流在本工作区保持未初始化）
+      if (runtimeResult.blocksActivation) {
+        return {
+          ok: false,
+          error: 'workflow-setup-failed',
+          detail: runtimeResult.error ?? runtimeResult.failedStepId ?? '',
+          steps: runtimeResult.steps,
+        };
+      }
+      const marked = markWorkflowInitialized(workspaceRoot, {
+        id: workflowId,
+        initializedAt: new Date().toISOString(),
+      });
+      if (!marked) {
+        return { ok: false, error: 'workflow-state-write-failed', steps: runtimeResult.steps };
+      }
+      // info git 保存开关（可选）：stage / exclude / none
+      const gitModeRaw = String(payloadField(payload, 'gitMode') ?? 'none');
+      const gitMode =
+        gitModeRaw === 'stage' || gitModeRaw === 'exclude' ? gitModeRaw : 'none';
+      const gitResult = await applyWorkflowGitToggle({
+        mode: gitMode,
+        workspaceRoot,
+        paths: ['.yuna/workflows.json'],
+      });
+      return {
+        ok: true,
+        steps: runtimeResult.steps,
+        probeHit: runtimeResult.probeHit,
+        git: gitResult.plan,
+      };
     }
 
     // info 诊断插件（workspace:pluginDoctor 等价面）
