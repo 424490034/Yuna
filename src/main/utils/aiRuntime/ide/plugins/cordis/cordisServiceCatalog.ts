@@ -1,4 +1,4 @@
-/**
+﻿/**
  * cordisServiceCatalog — 服务面覆盖目录（诊断与插件面板用）。
  *
  * 作用：把「生态插件需要哪些服务」与「宿主已提供哪些服务」汇总成一张可查询的表，
@@ -8,6 +8,7 @@
  *   - 服务清单是静态事实表，不持运行时状态；已提供集合由运行时挂载方注入
  *   - 分级口径与设计文档一致：L1 等价实现 / L2 只读桥接 / L3 显式缺失
  */
+import { EXTRA_SERVICE_CATALOG } from './cordisServiceCatalogExtra';
 
 /** 服务覆盖级别 */
 export type CordisServiceLevel = 'L1' | 'L2' | 'L3';
@@ -24,7 +25,7 @@ export interface CordisServiceCatalogEntry {
   summary: string;
 }
 
-/** 服务目录（宿主实现事实表） */
+/** 服务目录（宿主实现事实表：已落地 L1 + 关键缺口，其余见 cordisServiceCatalogExtra） */
 const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'tools', level: 'L1', providedBy: '本仓 cordisToolsAdapter', summary: '工具注册与执行' },
   { key: 'commands', level: 'L1', providedBy: '本仓 cordisCommandsAdapter', summary: '斜杠命令注册与执行' },
@@ -121,6 +122,12 @@ const SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'sandboxPolicy', level: 'L3', providedBy: '(未提供)', summary: '沙箱策略（需配置注入）' },
 ];
 
+/** 合并后的完整目录（主表 + 补充分级表） */
+const MERGED_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
+  ...SERVICE_CATALOG,
+  ...EXTRA_SERVICE_CATALOG,
+];
+
 /** 已由运行时实际提供的服务键（由挂载方写入） */
 let providedServiceKeys: ReadonlySet<string> = new Set();
 
@@ -161,7 +168,7 @@ export function readProvidedServiceKeys(): string[] {
  * @returns 服务键数组
  */
 export function listDeclaredProvidedServiceKeys(): string[] {
-  return SERVICE_CATALOG.filter((entry) => entry.level === 'L1').map((entry) => entry.key);
+  return MERGED_SERVICE_CATALOG.filter((entry) => entry.level === 'L1').map((entry) => entry.key);
 }
 
 /**
@@ -237,7 +244,7 @@ export function isClientUiServiceKey(key: string): boolean {
  * @returns 目录条目数组
  */
 export function listServiceCatalog(): Array<CordisServiceCatalogEntry & { provided: boolean }> {
-  return SERVICE_CATALOG.map((entry) => ({ ...entry, provided: isServiceProvided(entry.key) }));
+  return MERGED_SERVICE_CATALOG.map((entry) => ({ ...entry, provided: isServiceProvided(entry.key) }));
 }
 
 /** 单个插件缺口的诊断结论 */
@@ -324,7 +331,7 @@ export function summarizeApiCoverage(
   dshServiceKeys: readonly string[],
   dshEventCount: number,
 ): CordisApiCoverageSummary {
-  const catalogKeys = new Set(SERVICE_CATALOG.map((entry) => entry.key));
+  const catalogKeys = new Set(MERGED_SERVICE_CATALOG.map((entry) => entry.key));
   const dshKeys = new Set(dshServiceKeys);
   const provided = dshServiceKeys.filter((key) => isServiceProvided(key));
   return {
@@ -346,7 +353,7 @@ export function summarizeApiCoverage(
  * @returns 显式缺失的服务键
  */
 export function listExplicitlyMissingServices(dshServiceKeys: readonly string[]): string[] {
-  const levelByKey = new Map(SERVICE_CATALOG.map((entry) => [entry.key, entry.level]));
+  const levelByKey = new Map(MERGED_SERVICE_CATALOG.map((entry) => [entry.key, entry.level]));
   return dshServiceKeys.filter(
     (key) => levelByKey.get(key) === 'L3' && !isServiceProvided(key),
   );

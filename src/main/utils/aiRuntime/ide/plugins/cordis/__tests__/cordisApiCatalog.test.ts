@@ -11,6 +11,7 @@ import {
 } from '../cordisApiCatalog';
 import {
   listExplicitlyMissingServices,
+  listServiceCatalog,
   resetServiceCatalog,
   setProvidedServiceKeys,
   summarizeApiCoverage,
@@ -55,6 +56,26 @@ describe('cordisApiCatalog', () => {
   });
 });
 
+describe('服务目录全量分级', () => {
+  it('DSH 权威服务键全部已在目录中分级（无遗漏）', () => {
+    const catalogKeys = new Set(listServiceCatalog().map((entry) => entry.key));
+    const ungraded = DSH_SERVICE_KEYS.filter((key) => !catalogKeys.has(key));
+    expect(ungraded).toEqual([]);
+  });
+
+  it('L3 目录项全部未提供，L1 目录项构成宿主声明能力集', () => {
+    const catalog = listServiceCatalog();
+    const l3 = catalog.filter((entry) => entry.level === 'L3').map((entry) => entry.key);
+    const l1 = catalog.filter((entry) => entry.level === 'L1').map((entry) => entry.key);
+    expect(l3.length).toBeGreaterThan(0);
+    expect(l1.length).toBeGreaterThan(0);
+    // info 声明能力集（用于安装期判定）应覆盖本仓实际挂载的核心服务
+    for (const key of ['tools', 'fs', 'shell', 'subagents', 'workingDirectory']) {
+      expect(l1).toContain(key);
+    }
+  });
+});
+
 describe('summarizeApiCoverage', () => {
   it('未登记任何服务时覆盖率为 0 且缺口为全集', () => {
     const summary = summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length);
@@ -65,11 +86,13 @@ describe('summarizeApiCoverage', () => {
   });
 
   it('已提供但目录未分级时列入 serviceUncatalogued', () => {
-    setProvidedServiceKeys(['tools', 'agentTeams']);
-    const summary = summarizeApiCoverage(DSH_SERVICE_KEYS, DSH_EVENTS.length);
+    // info 目录已覆盖 DSH 全集，未分级场景用目录外的自定义键验证（本仓扩展挂载）
+    const keys = [...DSH_SERVICE_KEYS, 'customRuntimeKey'];
+    setProvidedServiceKeys(['tools', 'customRuntimeKey']);
+    const summary = summarizeApiCoverage(keys, DSH_EVENTS.length);
     expect(summary.serviceProvided).toBe(2);
-    expect(summary.serviceUncatalogued).toEqual(['agentTeams']);
-    expect(summary.serviceCoverage).toBeCloseTo(2 / 120);
+    expect(summary.serviceUncatalogued).toEqual(['customRuntimeKey']);
+    expect(summary.serviceCoverage).toBeCloseTo(2 / keys.length);
   });
 
   it('本仓扩展键（不在权威目录）列入 serviceExtra', () => {

@@ -37,10 +37,15 @@ describe('cordisServiceCatalog', () => {
     const l1 = catalog.filter((entry) => entry.level === 'L1');
     expect(l1.length).toBeGreaterThan(0);
     expect(l1.every((entry) => entry.providedBy.length > 0)).toBe(true);
-    // info L3 显式缺失项标注未提供
+    // info L3 为显式缺失：不得出现在已提供集合中
     const l3 = catalog.filter((entry) => entry.level === 'L3');
     expect(l3.length).toBeGreaterThan(0);
-    expect(l3.every((entry) => entry.providedBy === '(未提供)')).toBe(true);
+    expect(l3.every((entry) => entry.provided === false)).toBe(true);
+    // info L3 需标注官方提供包，便于诊断「缺的是哪个实现」
+    expect(l3.every((entry) => entry.providedBy.length > 0)).toBe(true);
+    // info 目录键全局唯一（主表与补充表不得重复）
+    const keys = catalog.map((entry) => entry.key);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it('官方工具插件依赖的七个服务键均在目录中且为 L1', () => {
