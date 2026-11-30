@@ -7,6 +7,7 @@ import React, {
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
+import { StoreStorageKey } from '../../../../consts/storage';
 
 /** N 实例编排再导出（PetStageGroup 实现拆分至 components/ 保持单文件 ≤250 行） */
 export { PetStageGroup };
@@ -96,7 +97,7 @@ const PET_ASSET_PATH_PREFIX = '/pet-asset/';
 /** 读取 nodeServer 端口（优先 store 动态值，缺省按环境回退 dev/prod 约定端口） */
 const resolveServePort = (): number => {
   /** store 动态端口 */
-  const portUnknown = window.electron?.store?.get('LOCAL_SERVE_PORT');
+  const portUnknown = window.electron?.store?.get(StoreStorageKey.LocalServePort);
   const portNum = typeof portUnknown === 'number' ? portUnknown : NaN;
   if (!Number.isNaN(portNum) && portNum > 0) {
     return portNum;
