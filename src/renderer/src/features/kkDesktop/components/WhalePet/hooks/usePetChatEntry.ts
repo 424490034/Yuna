@@ -65,8 +65,8 @@ export interface PetChatEntryOptions {
   /**
    * pack 条目级人设（三层人设第二层）。
    *
-   * 来源：调用方按 `settingsRef.current.pets[].packRoot` 读取 pack 配置中的条目级 `whisperPrompt` 后传入；
-   * 当前仓库尚无 pack 配置读入渲染层的通道，故此处只留可选入参，不伪造数据源。
+   * 来源：宿主传入设置页的 pack 级默认提示词 `ai.whisperPromptDefault`；
+   * 实例级 `pets[].whisperPrompt` 在 activePersona 内优先取用。
    */
   packPersona?: string;
   /** 当下环境行（城市/天气；可空） */

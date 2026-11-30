@@ -13,12 +13,19 @@ import {
   type PetLockAcquireResult,
 } from '../../../../petDesktop/petApiLock';
 import {
+  PET_LOCK_STATE_CHANNEL,
   requestPetApiReply,
+  sendPetApiChannel,
 } from '../../../../petDesktop/petApiEventBridge';
 import { pushPetApiPetLeaf } from '../../../../petDesktop/petApiState';
 
 /** 叫醒等待上限（纯渲染执行） */
 const WAKE_TIMEOUT_MS = 3_000;
+
+/** 推送锁状态到渲染层（自动事件让路判定用；锁释放/过期后由渲染层按回执自适应） */
+const pushLockState = (petId: string, locked: boolean, expiresAt?: number): void => {
+  sendPetApiChannel(PET_LOCK_STATE_CHANNEL, { petId, locked, ...(expiresAt ? { expiresAt } : {}) });
+};
 
 /** 请求体 */
 interface PetApiLockBody {
@@ -88,6 +95,7 @@ export default async (requestData: PetApiLockProps): Promise<PetApiLockResponse>
     }
     // info 释放后恢复自动事件：锁叶置空并同步状态缓存
     pushPetApiPetLeaf(petId, 'lock', null);
+    pushLockState(petId, false);
     return { ok: true, released: result.released === true };
   }
 
@@ -109,5 +117,6 @@ export default async (requestData: PetApiLockProps): Promise<PetApiLockResponse>
   await wakeAfterLock(petId);
   // info 锁叶写入占用信息（外部驱动可经 state 长轮询感知）
   pushPetApiPetLeaf(petId, 'lock', { lockId: result.lockId, expiresAt: result.expiresAt });
+  pushLockState(petId, true, result.expiresAt);
   return { ok: true, lockId: result.lockId, expiresAt: result.expiresAt };
 };

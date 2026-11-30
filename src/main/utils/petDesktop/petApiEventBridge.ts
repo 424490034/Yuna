@@ -51,6 +51,9 @@ export const PET_API_ACTION_CHANNEL = 'pet-api:action';
 /** 渲染层 → 主进程回执通道 */
 export const PET_API_REPLY_CHANNEL = 'pet-api:reply';
 
+/** 主进程 → 渲染层占用锁状态通道（锁占用期间渲染层自动事件让路） */
+export const PET_LOCK_STATE_CHANNEL = 'pet-api:lock';
+
 /** 走动作通道的事件类型（其余走说话通道） */
 const ACTION_TYPES: ReadonlySet<string> = new Set([
   'anim',

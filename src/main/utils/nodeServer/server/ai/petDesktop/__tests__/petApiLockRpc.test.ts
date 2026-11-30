@@ -9,6 +9,8 @@
 jest.mock('../../../../../petDesktop/petApiEventBridge', () => ({
   requestPetApiReply: jest.fn(async () => ({ requestId: 'r', ok: true })),
   emitPetApiEvent: jest.fn(() => true),
+  sendPetApiChannel: jest.fn(() => true),
+  PET_LOCK_STATE_CHANNEL: 'pet-api:lock',
 }));
 
 import { requestPetApiReply } from '../../../../../petDesktop/petApiEventBridge';

@@ -54,6 +54,7 @@ import { usePetApiActionBridge } from './hooks/usePetApiActionBridge';
 import { publishPetApiFacade } from './hooks/usePetApi';
 import { usePetBalance } from './hooks/usePetBalance';
 import { usePetWeather } from './hooks/usePetWeather';
+import { usePetApiLockState } from './hooks/usePetApiLockState';
 import { PEEK_VISIBLE_PX } from './hooks/petDriverInstance';
 
 /** 宠物显示尺寸夹取区间（px，与设置存储/RPC 白名单一致），实际值取设置快照 */
@@ -267,6 +268,9 @@ export const WhalePet: React.FC = () => {
   /** 主实例 id（编排实例 = 可见列表首只） */
   const primaryPetId = petInstances[0]?.id ?? 'main';
 
+  /** 第三方占用锁状态（锁占用期间余额播报与周期碎碎念让路） */
+  const apiLock = usePetApiLockState();
+
   /** 天气与环境行（右键查询 + 启动静默预热；环境行注入对话与碎碎念提示词） */
   const weather = usePetWeather({
     petId: primaryPetId,
@@ -343,6 +347,8 @@ export const WhalePet: React.FC = () => {
     menuActionHooks: menuActionHooksBridgeRef.current,
     // info 对话背景行（城市/天气）随天气查询结果注入，未查到时为空串
     chatEnvLine: weather.envLine,
+    // info 三层人设第二层：pack 级默认提示词（实例级 whisperPrompt 在入口内优先）
+    chatPackPersona: settings?.ai?.whisperPromptDefault ?? '',
   });
 
   /** 位置记忆写入（形态/开关等设置写入，fire-and-forget） */
@@ -758,9 +764,13 @@ export const WhalePet: React.FC = () => {
     voiceVolume: voiceInput.voiceStatus?.tts.volume ?? 0,
     onSay: animation.showMessage,
     playAnimation: useCallback((name: string) => animation.playSpecial(name), [animation]),
+    // info 三层人设第二层（pack 级默认提示词；实例级 whisperPrompt 在 hook 内优先）
+    persona: settings?.ai?.whisperPromptDefault ?? '',
     // info 环境行（城市/天气）随查询结果注入提示词，未查到时为空串不污染人设
     envLine: weather.envLine,
     phaseRef,
+    // info 第三方占用锁期间自动事件让路（用户手动入口不受锁限）
+    isLocked: useCallback(() => apiLock.isLocked(primaryPetId), [apiLock, primaryPetId]),
   });
 
   /** 对外 API 事件消费（主进程 pet-api:event → 气泡/动画/对话执行 → 回执） */
@@ -1030,6 +1040,8 @@ export const WhalePet: React.FC = () => {
     playSpecial,
     say: bubbleRouter.say,
     phaseRef,
+    // info 第三方占用锁期间让路（联动演出独占实例）
+    isLocked: useCallback(() => apiLock.isLocked(primaryPetId), [apiLock, primaryPetId]),
   });
 
   /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
