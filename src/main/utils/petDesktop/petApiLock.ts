@@ -67,6 +67,9 @@ export interface PetLockReleaseResult {
 /** 默认锁有效期（毫秒） */
 const DEFAULT_LOCK_TTL_MS = 60 * 1000;
 
+/** 实例 id 合法形状（与设置存储口径一致：字母数字下划线连字符，1-64 位） */
+const PET_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
 /** 实例 id → 锁记录 */
 const locks = new Map<string, PetLockRecord>();
 
@@ -74,9 +77,15 @@ const locks = new Map<string, PetLockRecord>();
 const createLockId = (): string =>
   `petlock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-/** 归一实例 id（空白返回空串） */
-const normalizePetId = (petId: unknown): string =>
-  typeof petId === 'string' ? petId.trim() : '';
+/** 归一实例 id（空白或形状非法返回空串，防任意键撑爆锁表） */
+const normalizePetId = (petId: unknown): string => {
+  if (typeof petId !== 'string') {
+    return '';
+  }
+  /** 去空白后的实例 id */
+  const trimmed = petId.trim();
+  return PET_ID_PATTERN.test(trimmed) ? trimmed : '';
+};
 
 /** 读取有效锁（过期即惰性删除并返回 null） */
 const readValidLock = (petId: string, now: number): PetLockRecord | null => {

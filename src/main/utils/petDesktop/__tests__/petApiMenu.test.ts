@@ -54,6 +54,26 @@ describe('petApiMenu 注册表', () => {
     registerPetApiMenu('   ', ['甲']);
     expect(getPetApiMenuItems()).toEqual([]);
   });
+
+  it('单 owner 条数超限丢弃多余（上限 20）', () => {
+    registerPetApiMenu(
+      'a',
+      Array.from({ length: 25 }, (_, i) => `项${i}`),
+    );
+    /** 该 owner 菜单项 */
+    const items = getPetApiMenuItems().filter((item) => item.owner === 'a');
+    expect(items).toHaveLength(20);
+    expect(items[0].label).toBe('项0');
+    expect(items[19].label).toBe('项19');
+  });
+
+  it('单条文案超长截断（上限 32 字符）', () => {
+    registerPetApiMenu('a', ['x'.repeat(40)]);
+    /** 该 owner 菜单项 */
+    const items = getPetApiMenuItems().filter((item) => item.owner === 'a');
+    expect(items).toHaveLength(1);
+    expect(items[0].label).toBe('x'.repeat(32));
+  });
 });
 
 describe('petApiMenu 点击事件队列', () => {

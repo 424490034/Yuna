@@ -4,7 +4,7 @@
  * 一轮对话由既有事件监听方统一执行（气泡/动作/念出），本 hook 只负责历史与清理，
  * 不直接调用对话内核，避免同一句被发送两次。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePetChatMemoryRpc } from '../../../../../apis/ai/petDesktop';
 import type { PetChatMessage } from '../../WhalePet/hooks/petChatModel';
 import { PET_CHAT_REPLY_EVENT, type PetChatReplyDetail } from '../../WhalePet/petMenuModel';
@@ -54,12 +54,17 @@ export const useChatMemoryWindow = (
   const [error, setError] = useState('');
   /** 已删宠物残留实例 id */
   const [residualIds, setResidualIds] = useState<string[]>([]);
+  /** 请求序号（切换实例时旧响应晚到不再回写，仅最新序号可 setState） */
+  const seqRef = useRef(0);
 
   /** 拉取历史与残留清单（失败只提示不抛；同 hook 串行请求，并发会互相取消） */
   const refresh = useCallback(() => {
     if (!active) {
       return;
     }
+    // info 序号递增后快照本轮序号：晚到的旧响应比对失败即丢弃
+    seqRef.current += 1;
+    const seq = seqRef.current;
     setLoading(true);
     memoryFetch({ data: { action: 'memory:list', petId } })
       .then((listResponse) => {
@@ -69,6 +74,9 @@ export const useChatMemoryWindow = (
         );
       })
       .then(({ listResponse, residualResponse }) => {
+        if (seq !== seqRef.current) {
+          return;
+        }
         const list = listResponse?.data;
         if (list?.ok) {
           setHistory(list.messages ?? []);
@@ -81,10 +89,15 @@ export const useChatMemoryWindow = (
         setResidualIds(residual?.ok ? residual.petIds ?? [] : []);
       })
       .catch((err) => {
+        if (seq !== seqRef.current) {
+          return;
+        }
         setError(err instanceof Error ? err.message : '记忆加载失败');
       })
       .finally(() => {
-        setLoading(false);
+        if (seq === seqRef.current) {
+          setLoading(false);
+        }
       });
   }, [active, memoryFetch, petId, alivePetIds]);
 

@@ -83,19 +83,21 @@ export default async (requestData: PetApiLockProps): Promise<PetApiLockResponse>
   }
 
   if (op === 'release') {
-    /** 锁 id 缺省时按当前有效锁释放 */
-    const current = getPetLock(petId);
+    // info 锁 id 必填：缺省不允许按当前锁释放，防止误清他人语义（幂等由 released 回执承载）
+    const lockId = asText(body.lockId);
+    if (!lockId) {
+      return { ok: false, error: 'invalid-request' };
+    }
     /** 释放结果 */
-    const result = releasePetLock({
-      petId,
-      lockId: asText(body.lockId) || current?.lockId || '',
-    });
+    const result = releasePetLock({ petId, lockId });
     if (!result.ok) {
       return { ok: false, error: result.error ?? 'invalid-pet-id' };
     }
-    // info 释放后恢复自动事件：锁叶置空并同步状态缓存
-    pushPetApiPetLeaf(petId, 'lock', null);
-    pushLockState(petId, false);
+    // info 仅真释放才清状态：幂等回执（released=false）不重复推送释放态
+    if (result.released === true) {
+      pushPetApiPetLeaf(petId, 'lock', null);
+      pushLockState(petId, false);
+    }
     return { ok: true, released: result.released === true };
   }
 

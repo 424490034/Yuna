@@ -147,4 +147,18 @@ describe('petApiLock 占用锁', () => {
       error: 'invalid-pet-id',
     });
   });
+
+  it('实例 id 形状非法（超长/特殊字符）时拒绝，防锁表无界增长', () => {
+    /** 超过 64 位的合法字符 id */
+    const tooLong = 'a'.repeat(65);
+    /** 含非法字符的 id */
+    const weird = 'bad/id with space';
+    expect(acquirePetLock({ petId: tooLong })).toEqual({ ok: false, error: 'invalid-pet-id' });
+    expect(acquirePetLock({ petId: weird })).toEqual({ ok: false, error: 'invalid-pet-id' });
+    expect(releasePetLock({ petId: weird, lockId: 'x' })).toEqual({
+      ok: false,
+      error: 'invalid-pet-id',
+    });
+    expect(getPetLock(weird)).toBeNull();
+  });
 });

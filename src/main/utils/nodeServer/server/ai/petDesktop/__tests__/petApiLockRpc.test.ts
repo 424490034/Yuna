@@ -94,17 +94,29 @@ describe('release 释放', () => {
     expect(result).toEqual({ ok: true, released: true });
   });
 
-  it('未传 lockId 时按当前有效锁释放', async () => {
+  it('未传 lockId 时拒绝释放（不允许按当前锁缺省释放）', async () => {
     await petApiLockRpc(makeRequest({ op: 'acquire' }));
     const result = await petApiLockRpc(makeRequest({ op: 'release' }));
-    expect(result).toEqual({ ok: true, released: true });
+    expect(result).toEqual({ ok: false, error: 'invalid-request' });
   });
 
-  it('重复释放幂等（第二次 released=false）', async () => {
+  it('重复释放幂等（第二次 released=false 且不再推送释放态）', async () => {
+    /** 事件桥通道推送替身 */
+    const { sendPetApiChannel } = jest.requireMock('../../../../../petDesktop/petApiEventBridge') as {
+      sendPetApiChannel: jest.Mock;
+    };
+    /** 状态推送模块替身 */
+    const stateMock = jest.requireMock('../../../../../petDesktop/petApiState') as {
+      pushPetApiPetLeaf: jest.Mock;
+    };
     const acquired = await petApiLockRpc(makeRequest({ op: 'acquire' }));
     await petApiLockRpc(makeRequest({ op: 'release', lockId: acquired.lockId }));
+    stateMock.pushPetApiPetLeaf.mockClear();
+    sendPetApiChannel.mockClear();
     const again = await petApiLockRpc(makeRequest({ op: 'release', lockId: acquired.lockId }));
     expect(again).toEqual({ ok: true, released: false });
+    expect(stateMock.pushPetApiPetLeaf).not.toHaveBeenCalled();
+    expect(sendPetApiChannel).not.toHaveBeenCalled();
   });
 });
 

@@ -30,6 +30,9 @@ export interface PetChatMemoryEntry {
 /** 单只宠物消息上限（防无限增长；超出丢弃最旧） */
 const MAX_MESSAGES_PER_PET = 400;
 
+/** 单条正文上限（字符；防超长文本写爆 electron-store） */
+const MAX_MESSAGE_TEXT_LENGTH = 4000;
+
 /** 渠道记忆命名空间分隔符（如 `<petId>#whisper`；同一实例的派生记忆不参与残留判定） */
 const MEMORY_NAMESPACE_SEPARATOR = '#';
 
@@ -78,7 +81,8 @@ const normalizeMessage = (raw: unknown): PetChatMemoryMessage | null => {
   const rec = raw as Record<string, unknown>;
   const ts = typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? rec.ts : 0;
   const role = rec.role === 'assistant' ? 'assistant' : rec.role === 'user' ? 'user' : null;
-  const text = typeof rec.text === 'string' ? rec.text : '';
+  // info 正文超长截断：记忆仅作对话上下文，超长条目按上限裁剪防存储膨胀
+  const text = typeof rec.text === 'string' ? rec.text.slice(0, MAX_MESSAGE_TEXT_LENGTH) : '';
   if (!role || ts <= 0) {
     return null;
   }

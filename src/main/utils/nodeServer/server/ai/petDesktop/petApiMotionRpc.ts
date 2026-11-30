@@ -91,6 +91,10 @@ export const handleAnim = async (
   if (!name && !url) {
     return { ok: false, error: 'invalid-anim' };
   }
+  // info url 仅放行本机素材静态路由（/pet-asset/ 前缀），拒绝任意远程/内网地址下发渲染层加载
+  if (url && !url.startsWith('/pet-asset/')) {
+    return { ok: false, error: 'invalid-anim' };
+  }
   const reply = await requestPetApiReply(
     {
       petId,

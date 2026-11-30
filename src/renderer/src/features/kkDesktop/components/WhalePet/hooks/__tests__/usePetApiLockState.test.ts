@@ -66,6 +66,12 @@ describe('usePetApiLockState', () => {
     expect(result.current.isLocked('main')).toBe(false);
   });
 
+  it('占用推送缺 expiresAt 时按无期限记录（不立即过期）', () => {
+    const { result } = renderHook(() => usePetApiLockState());
+    pushLock({ petId: 'main', locked: true });
+    expect(result.current.isLocked('main')).toBe(true);
+  });
+
   it('实例之间互不影响', () => {
     const { result } = renderHook(() => usePetApiLockState());
     pushLock({ petId: 'sub', locked: true, expiresAt: Date.now() + 60_000 });

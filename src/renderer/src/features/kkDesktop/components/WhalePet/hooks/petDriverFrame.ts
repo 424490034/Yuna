@@ -38,10 +38,14 @@ export type FrameWritebackInput = {
   onLocomotion: (speed: number) => void;
 };
 
+/** 减弱动态媒体查询（模块级缓存 MediaQueryList，matches 为实时值；动画热路径每帧读，禁止重复查询） */
+const REDUCED_MOTION_QUERY =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+
 /** 是否系统减弱动态（挤压演出跳过） */
-const prefersReducedMotion = (): boolean => {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-};
+const prefersReducedMotion = (): boolean => REDUCED_MOTION_QUERY?.matches ?? false;
 
 /** 朝向翻转水平速度阈值（px/s，低于该值保持当前朝向） */
 const FACING_VX_THRESHOLD = 30;

@@ -28,6 +28,31 @@ const ALLOWED_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
 /** 附件 id 形状（防目录穿越：仅 16 位小写十六进制 + 扩展名） */
 const ATTACHMENT_ID_PATTERN = /^[a-z0-9]{16}\.[a-z0-9]+$/;
 
+/**
+ * sourcePath 白名单目录（惰性解析；nodeServer 对外 HTTP 通道只接受这些目录内的源文件）。
+ *
+ * 对外 API 的 save 走 base64 通道是主路径；sourcePath 仅服务本机拾取场景，
+ * 限定系统临时目录与用户图片/下载目录，防止把任意本机文件复制进附件库。
+ */
+const SOURCE_PATH_ROOTS: ReadonlyArray<() => string> = [
+  () => app.getPath('temp'),
+  () => app.getPath('downloads'),
+  () => app.getPath('pictures'),
+];
+
+/** 校验源路径是否在白名单目录内（防任意路径读取） */
+export const isSourcePathAllowed = (sourcePath: string): boolean => {
+  /** 归一化绝对路径 */
+  const resolved = path.resolve(sourcePath.trim());
+  return SOURCE_PATH_ROOTS.some((getRoot) => {
+    /** 白名单根目录 */
+    const root = path.resolve(getRoot());
+    const rel = path.relative(root, resolved);
+    // info 不越出根目录（rel 非空且不以 .. 开头）才放行
+    return rel.length > 0 && !rel.startsWith('..') && !path.isAbsolute(rel);
+  });
+};
+
 /** 保存成功结果 */
 export interface PetAttachmentSaved {
   /** 是否成功 */
@@ -122,11 +147,15 @@ export const savePetAttachment = async (
   let ext: string;
   if ('sourcePath' in input) {
     const sourcePath = input.sourcePath.trim();
-    ext = sourcePath ? extensionFromPath(sourcePath) : '';
+    // info 对外通道只接受白名单目录内的源文件（temp/downloads/pictures），防任意路径读取
+    if (!sourcePath || !isSourcePathAllowed(sourcePath)) {
+      return { ok: false, error: 'invalid-extension' };
+    }
+    ext = extensionFromPath(sourcePath);
     if (!ext) {
       return { ok: false, error: 'invalid-extension' };
     }
-    const read = sourcePath ? await readSourceFile(sourcePath) : null;
+    const read = await readSourceFile(sourcePath);
     if (!read) {
       return { ok: false, error: 'source-unavailable' };
     }

@@ -40,7 +40,8 @@ export const usePetApiLockState = (): PetApiLockStateController => {
           return;
         }
         if (payload.locked) {
-          locksRef.current.set(payload.petId, payload.expiresAt ?? Date.now());
+          // info 无到期时间按无期限记录（Infinity），避免立即被惰性判定为已过期
+          locksRef.current.set(payload.petId, payload.expiresAt ?? Number.POSITIVE_INFINITY);
         } else {
           locksRef.current.delete(payload.petId);
         }

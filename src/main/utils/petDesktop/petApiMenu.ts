@@ -32,6 +32,12 @@ export const PET_MENU_ITEMS_CHANNEL = 'pet:menu-items';
 /** 单 owner 待消费事件上限（防注册方不消费导致无界增长） */
 const MAX_QUEUE_PER_OWNER = 100;
 
+/** 单 owner 菜单项条数上限（防注册表无界增长撑爆「更多」菜单） */
+const MAX_ITEMS_PER_OWNER = 20;
+
+/** 单条菜单文案长度上限（字符；超长截断防渲染异常） */
+const MAX_LABEL_LENGTH = 32;
+
 /** owner → 菜单项清单 */
 const registry = new Map<string, PetApiMenuItem[]>();
 
@@ -67,8 +73,14 @@ export function registerPetApiMenu(owner: string, labels: string[]): void {
   if (!key) {
     return;
   }
-  /** 去重后的文案（保持声明顺序） */
-  const unique = Array.from(new Set(labels.map((label) => label.trim()).filter(Boolean)));
+  // info 去重截断：单条超长截断、条数超限丢弃多余（保持声明顺序）
+  const unique = Array.from(
+    new Set(
+      labels
+        .map((label) => label.trim().slice(0, MAX_LABEL_LENGTH))
+        .filter(Boolean),
+    ),
+  ).slice(0, MAX_ITEMS_PER_OWNER);
   if (unique.length === 0) {
     registry.delete(key);
   } else {

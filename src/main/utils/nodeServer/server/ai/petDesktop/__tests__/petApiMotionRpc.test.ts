@@ -54,6 +54,30 @@ describe('anim 通道', () => {
     expect(result).toEqual({ ok: false, error: 'invalid-anim' });
   });
 
+  it('url 非本机素材路由时拒绝（远程/内网地址不下发渲染层）', async () => {
+    const lockId = takeLock();
+    /** 任意远程地址（https/明文 http/协议相对） */
+    const cases = ['https://example.com/a.webm', 'http://127.0.0.1:8080/x.webm', '//example.com/a.webm'];
+    for (const url of cases) {
+      const result = await petApiMotionRpc(makeRequest({ action: 'anim', lockId, url }));
+      expect(result).toEqual({ ok: false, error: 'invalid-anim' });
+    }
+    expect(replyMock).not.toHaveBeenCalled();
+  });
+
+  it('url 为本机素材路由时放行并透传', async () => {
+    const lockId = takeLock();
+    replyMock.mockResolvedValue({ requestId: 'r', ok: true, playbackId: 'main:pack' });
+    const result = await petApiMotionRpc(
+      makeRequest({ action: 'anim', lockId, name: 'wave', url: '/pet-asset/pig/idle.webm' }),
+    );
+    expect(result).toEqual({ ok: true, playbackId: 'main:pack' });
+    expect(replyMock).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'anim', name: 'wave', url: '/pet-asset/pig/idle.webm' }),
+      expect.any(Number),
+    );
+  });
+
   it('持锁播放动画并回传 playbackId', async () => {
     const lockId = takeLock();
     replyMock.mockResolvedValue({ requestId: 'r', ok: true, playbackId: 'main:wave' });

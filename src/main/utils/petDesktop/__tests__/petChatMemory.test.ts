@@ -51,6 +51,15 @@ describe('petChatMemory 记忆持久化', () => {
     expect(mem.listPetMemory('ghost')).toEqual([]);
   });
 
+  test('超长正文按上限截断（4000 字符）', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemory('main', { ts: 1, role: 'user', text: 'x'.repeat(5000) });
+    /** 读回的消息列表 */
+    const list = mem.listPetMemory('main');
+    expect(list).toHaveLength(1);
+    expect(list[0].text).toBe('x'.repeat(4000));
+  });
+
   test('成对追加一轮记忆：一次写入 user+assistant（含非法条目剔除）', async () => {
     const mem = await loadMemory();
     mem.appendPetMemoryTurn('main', [

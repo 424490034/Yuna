@@ -327,10 +327,28 @@ export const usePetPhysicsDriver = (options: PetPhysicsDriverOptions) => {
     lastFrameRef.current = now0;
     startedRef.current = false;
     lastSizeRef.current = null;
-    /** 快照发布器（refs 同步 + setState） */
+    /** 快照发布器（refs 同步 + setState；静止时浅比较跳过，防整树 60fps 重渲） */
     const publish = (next: PetDriverSnapshot[]): void => {
+      /** 上一帧快照 */
+      const prev = snapshotsRef.current;
+      // info 全部字段逐一比对：无变化则仅刷 refs 不 setState（数组引用恒新，浅比较需逐实例逐字段）
+      const unchanged =
+        prev.length === next.length &&
+        prev.every((item, index) => {
+          const other = next[index];
+          return (
+            item.id === other.id &&
+            item.x === other.x &&
+            item.y === other.y &&
+            item.facing === other.facing &&
+            item.scaleY === other.scaleY &&
+            item.peeked === other.peeked
+          );
+        });
       snapshotsRef.current = next;
-      setSnapshots(next);
+      if (!unchanged) {
+        setSnapshots(next);
+      }
     };
     /** 单帧推进闭包 */
     const tickFrame = createDriverTickFrame(refs, optionsRef as MutableRefObject<DriverLoopOptions>, publish);

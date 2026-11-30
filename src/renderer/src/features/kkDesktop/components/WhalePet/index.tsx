@@ -221,6 +221,15 @@ export const WhalePet: React.FC = () => {
 
   /** 语音能力提醒已展示标记（每次会话仅提醒一次） */
   const voiceNoticeShownRef = useRef(false);
+  /** 组件挂载标记（异步轮询回调内判活，卸载即停止空转） */
+  const mountedRef = useRef(true);
+  /** 挂载标记维护（卸载置假；回调内不再触碰已卸载实例） */
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   /** 最近一次转写文本引用（气泡点击复制源） */
   const lastTranscriptRef = useRef('');
   /** STT 自检结果变化：不可用时气泡提醒一次（内置语音播报不依赖 TTS 引擎） */
@@ -631,11 +640,15 @@ export const WhalePet: React.FC = () => {
     return out;
   }, [animation, petInstances, primaryPetId, driver, petEdge, petLayout, workOutput, bubbleMessage, bubbleRouter.messages]);
 
-  /** 多实例快照上报（500ms 周期推送 instances[]；与穿透守卫上报同节奏） */
+  /** 快照组装器引用（定时器闭包读取最新实现，避免 interval 随依赖重建） */
+  const getPetStatesRef = useRef(getPetStates);
+  getPetStatesRef.current = getPetStates;
+
+  /** 多实例快照上报（500ms 周期推送 instances[]；仅挂载建一次 interval 防每帧清理） */
   useEffect(() => {
-    /** 周期上报闭包 */
+    /** 周期上报闭包（读 ref 拿最新组装器） */
     const report = (): void => {
-      window.electron?.pet?.reportState?.({ instances: getPetStates() });
+      window.electron?.pet?.reportState?.({ instances: getPetStatesRef.current() });
     };
     report();
     /** 定时器句柄 */
@@ -643,7 +656,7 @@ export const WhalePet: React.FC = () => {
     return () => {
       clearInterval(timer);
     };
-  }, [getPetStates]);
+  }, []);
 
   /**
    * 穿透守卫命中区上报（pet:hit-area 数据源恢复）：
@@ -851,6 +864,12 @@ export const WhalePet: React.FC = () => {
         return new Promise<NonNullable<ReturnType<typeof read>>>((resolve) => {
           /** 轮询定时器 */
           const timer = setInterval(() => {
+            // info 卸载后停止轮询并收口，避免空转定时器调用已卸载实例
+            if (!mountedRef.current) {
+              clearInterval(timer);
+              resolve(latest);
+              return;
+            }
             /** 最新状态 */
             const state = read();
             if (state) {
@@ -918,108 +937,8 @@ export const WhalePet: React.FC = () => {
     ),
   });
 
-  /** 进程内能力登记（其他 feature 经 usePetApi 零网络驱动；卸载注销） */
-  useEffect(() => {
-    publishPetApiFacade({
-      say: (options) => {
-        /** 配图名追加到气泡尾部标示 */
-        const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
-        animation.showMessage(text);
-        if (options.anim) {
-          animation.playSpecial(options.anim);
-        }
-        if (options.speak) {
-          handlePetInteractSpeech(options.text);
-        }
-        if (typeof options.durationMs === 'number' && options.durationMs > 0) {
-          setTimeout(() => animation.showMessage(''), options.durationMs);
-        }
-      },
-      sayAt: (petId, options) => {
-        if (petId === primaryPetId) {
-          const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
-          animation.showMessage(text);
-          return;
-        }
-        bubbleRouter.say(petId, options.image ? `${options.text}\n（配图：${options.image}）` : options.text);
-      },
-      clearBubble: (petId) => {
-        if (petId === primaryPetId) {
-          workOutput.stop();
-          animation.showMessage('');
-          return;
-        }
-        bubbleRouter.clear(petId);
-      },
-      anim: (petId, name, url) => {
-        /** 目标舞台控制器（主实例编排 / 次实例注册表） */
-        const stage = petId === primaryPetId ? stageRef.current : localStageRegistry.get(petId);
-        if (!stage) {
-          return false;
-        }
-        if (petId === primaryPetId && !url) {
-          animation.playSpecial(name);
-          return true;
-        }
-        stage.play(name, url ? { url } : undefined);
-        return true;
-      },
-      playback: (petId) => {
-        const stage = petId === primaryPetId ? stageRef.current : localStageRegistry.get(petId);
-        return stage?.getPlayback() ?? null;
-      },
-      position: (petId, x, y, mode) => {
-        /** 归一化坐标换算为窗口内像素 */
-        return driver.moveToApi({
-          petId,
-          x: Math.min(1, Math.max(0, x)) * window.innerWidth,
-          y: Math.min(1, Math.max(0, y)) * window.innerHeight,
-          mode,
-        });
-      },
-      throw: (petId, angle, power) => driver.throwApi({ petId, angle, power }),
-      sleep: (petId) => {
-        if (petId !== primaryPetId) {
-          /** 次实例本地阶段与切换入口 */
-          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
-          const localToggle = localSleepToggles.get(petId);
-          if (localPhase !== 'idle') {
-            return true;
-          }
-          localToggle?.();
-          return Boolean(localToggle);
-        }
-        const phase = phaseRef.current;
-        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
-          return true;
-        }
-        interaction.toggleSleep();
-        return true;
-      },
-      wake: (petId) => {
-        if (petId !== primaryPetId) {
-          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
-          if (localPhase !== 'idle') {
-            localSleepToggles.get(petId)?.();
-          }
-          return;
-        }
-        const phase = phaseRef.current;
-        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
-          interaction.toggleSleep();
-        }
-      },
-      readState: () => getPetStates(),
-      refreshBalance: (petId) => {
-        window.dispatchEvent(
-          new CustomEvent<PetRefreshDetail>(PET_BALANCE_REFRESH_EVENT, { detail: { petId } }),
-        );
-      },
-    });
-    return () => {
-      publishPetApiFacade(null);
-    };
-  }, [
+  /** 进程内能力登记依赖桥（effect 仅挂载登记一次，闭包经 ref 读最新值防每帧重复注销/登记） */
+  const facadeDepsRef = useRef({
     primaryPetId,
     animation,
     stageRef,
@@ -1030,7 +949,128 @@ export const WhalePet: React.FC = () => {
     workOutput,
     handlePetInteractSpeech,
     getPetStates,
-  ]);
+  });
+  facadeDepsRef.current = {
+    primaryPetId,
+    animation,
+    stageRef,
+    phaseRef,
+    driver,
+    interaction,
+    bubbleRouter,
+    workOutput,
+    handlePetInteractSpeech,
+    getPetStates,
+  };
+
+  /** 进程内能力登记（其他 feature 经 usePetApi 零网络驱动；卸载注销；仅挂载执行一次） */
+  useEffect(() => {
+    /** 当前依赖快照引用（回调内实时读取） */
+    const deps = () => facadeDepsRef.current;
+    publishPetApiFacade({
+      say: (options) => {
+        /** 配图名追加到气泡尾部标示 */
+        const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
+        deps().animation.showMessage(text);
+        if (options.anim) {
+          deps().animation.playSpecial(options.anim);
+        }
+        if (options.speak) {
+          deps().handlePetInteractSpeech(options.text);
+        }
+        if (typeof options.durationMs === 'number' && options.durationMs > 0) {
+          setTimeout(() => deps().animation.showMessage(''), options.durationMs);
+        }
+      },
+      sayAt: (petId, options) => {
+        if (petId === deps().primaryPetId) {
+          const text = options.image ? `${options.text}\n（配图：${options.image}）` : options.text;
+          deps().animation.showMessage(text);
+          return;
+        }
+        deps().bubbleRouter.say(petId, options.image ? `${options.text}\n（配图：${options.image}）` : options.text);
+      },
+      clearBubble: (petId) => {
+        if (petId === deps().primaryPetId) {
+          deps().workOutput.stop();
+          deps().animation.showMessage('');
+          return;
+        }
+        deps().bubbleRouter.clear(petId);
+      },
+      anim: (petId, name, url) => {
+        /** 目标舞台控制器（主实例编排 / 次实例注册表） */
+        const stage =
+          petId === deps().primaryPetId ? deps().stageRef.current : localStageRegistry.get(petId);
+        if (!stage) {
+          return false;
+        }
+        if (petId === deps().primaryPetId && !url) {
+          deps().animation.playSpecial(name);
+          return true;
+        }
+        stage.play(name, url ? { url } : undefined);
+        return true;
+      },
+      playback: (petId) => {
+        const stage =
+          petId === deps().primaryPetId ? deps().stageRef.current : localStageRegistry.get(petId);
+        return stage?.getPlayback() ?? null;
+      },
+      position: (petId, x, y, mode) => {
+        /** 归一化坐标换算为窗口内像素 */
+        return deps().driver.moveToApi({
+          petId,
+          x: Math.min(1, Math.max(0, x)) * window.innerWidth,
+          y: Math.min(1, Math.max(0, y)) * window.innerHeight,
+          mode,
+        });
+      },
+      throw: (petId, angle, power) => deps().driver.throwApi({ petId, angle, power }),
+      sleep: (petId) => {
+        if (petId !== deps().primaryPetId) {
+          /** 次实例本地阶段与切换入口 */
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          const localToggle = localSleepToggles.get(petId);
+          if (localPhase !== 'idle') {
+            return true;
+          }
+          localToggle?.();
+          return Boolean(localToggle);
+        }
+        const phase = deps().phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          return true;
+        }
+        deps().interaction.toggleSleep();
+        return true;
+      },
+      wake: (petId) => {
+        if (petId !== deps().primaryPetId) {
+          const localPhase = localPhaseRegistry.get(petId)?.current ?? 'idle';
+          if (localPhase !== 'idle') {
+            localSleepToggles.get(petId)?.();
+          }
+          return;
+        }
+        const phase = deps().phaseRef.current;
+        if (phase === 'sleep-enter' || phase === 'sleep-loop') {
+          deps().interaction.toggleSleep();
+        }
+      },
+      readState: () => deps().getPetStates(),
+      refreshBalance: (petId) => {
+        window.dispatchEvent(
+          new CustomEvent<PetRefreshDetail>(PET_BALANCE_REFRESH_EVENT, { detail: { petId } }),
+        );
+      },
+    });
+    return () => {
+      publishPetApiFacade(null);
+    };
+    // info 仅挂载登记一次：全部动态依赖经 facadeDepsRef 实时读取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** 右键「查看余额」六档播报（本地用量优先 + 外部服务商额度可选；睡觉/锁占用跳过） */
   usePetBalance({
