@@ -87,7 +87,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
   const deliver = async (receiptId: string): Promise<SettleOutcome> => {
     const receipt = store.getReceipt(receiptId);
-    // info 已被处理过（已发送、已丢弃、已撤回）的不再重发
+    // info 已结算（已发送、已丢弃、已撤回）的不再发送
     if (!receipt || receipt.status !== 'waiting' || receipt.discarded) {
       return 'sent';
     }

@@ -31,8 +31,8 @@ export interface ReplyReceipt {
   text: string;
   /** 队列序号（同工单同会话按此严格有序） */
   seq: number;
-  /** 状态 */
-  status: 'waiting' | 'sent' | 'failed';
+  /** 状态（withdrawn 表示被撤回，永不再发） */
+  status: 'waiting' | 'sent' | 'failed' | 'withdrawn';
   /** 尝试次数 */
   attempts: number;
   /** 最近错误 */

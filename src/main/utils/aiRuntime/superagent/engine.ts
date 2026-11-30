@@ -44,6 +44,17 @@ export interface EngineDeps {
   settings(): GateSettings & AssessmentSettings;
   /** 当前时刻 */
   now(): string;
+  /** 回复端口（由运行时注入以共用一个实例；缺省时新建） */
+  replies?: ReplyPort;
+  /**
+   * 派工启动回调（接单/重试/恢复后调用）。
+   * info 缺省时不启动派工：工单会停在 queued，调用方须显式注入真实执行器
+   */
+  startAssignment?: (ticket: Ticket, assignmentId: string) => void;
+  /** 停止 worker 回调（人 stop 工单时调用） */
+  stopAssignment?: (ticket: Ticket, reason: string) => void;
+  /** 入队一条 reply effect（回执写入后调用） */
+  queueReply?: (receiptId: string) => void;
 }
 
 /** 候选上下文（orchestrator_eval 的返回体） */
@@ -118,7 +129,7 @@ const STATUS_REQUEST =
  */
 export function createEngine(deps: EngineDeps): SuperAgentEngine {
   const { store, domain, registry, now } = deps;
-  const replies = createReplyPort(domain);
+  const replies = deps.replies ?? createReplyPort(domain);
 
   /** 判断某 Trigger 是否人发 */
   const isHumanTrigger = (triggerId: string): boolean => store.getTrigger(triggerId)?.human === true;
@@ -150,7 +161,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
 
   /** 接单落库并回执 */
   const acceptOf = (evaluation: Evaluation, input: AcceptInput): Ticket => {
-    const { ticket } = createTicket(domain, registry, input);
+    const { ticket, assignment } = createTicket(domain, registry, input);
     // info 接单自带确认回复：只入队，发送由 effect 层承接
     if (input.acknowledgement) {
       replies.send({
@@ -161,6 +172,8 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         conversation: input.threadKey,
       });
     }
+    // info 派工必须真正启动：否则工单永远停在 queued，派工→执行→报告链条第一步就断
+    deps.startAssignment?.(ticket, assignment.id);
     return ticket;
   };
 
@@ -294,6 +307,11 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
       if (!assignment) {
         throw new EngineRefusal('notRetryable');
       }
+      // info 重试后的新派工同样必须真正启动
+      const updated = domain.getTicket(ticketId);
+      if (updated) {
+        deps.startAssignment?.(updated, assignment.id);
+      }
       return assignment;
     },
 
@@ -306,6 +324,8 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
       if (!result.stopped) {
         throw new EngineRefusal('ticketEnded');
       }
+      // info 人 stop 后要停掉 worker，否则它可能继续在后台改文件
+      deps.stopAssignment?.(ticket, 'Human asked to stop');
     },
 
     note(ticketId: string, text: string): void {

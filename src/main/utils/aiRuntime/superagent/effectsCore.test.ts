@@ -25,12 +25,13 @@ describe('Effects 持久副作用队列', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  /** 造一个可注入时钟的队列 */
+  /** 造一个可注入时钟的队列（关掉心跳，避免真实计时器干扰注入时钟） */
   const effectsOf = (clock: { t: number }, batchSize?: number): Effects =>
     createEffects({
       store: createEffectsStore(store.db),
       claimHealth: (kind) => board.claim(kind),
       now: () => clock.t,
+      tickMs: 0,
       ...(batchSize ? { batchSize } : {}),
     });
 
@@ -243,6 +244,7 @@ describe('Effects 持久副作用队列', () => {
       store: store2,
       claimHealth: (kind) => board.claim(`second:${kind}`),
       now: () => clock.t,
+      tickMs: 0,
     });
     effects.handle('assessment', async (payload) => {
       seen.push(payload.triggerId);

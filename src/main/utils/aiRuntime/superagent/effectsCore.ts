@@ -63,6 +63,8 @@ export interface EffectsDeps {
   now?: () => number;
   /** 单轮最多取多少行（无序 kind） */
   batchSize?: number;
+  /** 心跳间隔（毫秒）：驱动退避到期与延后行的自动重试，0 表示不启动心跳 */
+  tickMs?: number;
 }
 
 /** Effects 对外接口 */
@@ -105,6 +107,10 @@ export function createEffects(deps: EffectsDeps): Effects {
   const { store } = deps;
   const now = deps.now ?? (() => Date.now());
   const batchSize = deps.batchSize ?? 16;
+  /** 心跳间隔（0 表示不启动，测试可关掉以免干扰时钟注入） */
+  const tickMs = deps.tickMs ?? 2_000;
+  /** 心跳计时器 */
+  let timer: ReturnType<typeof setInterval> | null = null;
 
   /** kind → handler */
   const handlers = new Map<EffectKind, EffectHandler<EffectKind>>();
@@ -317,6 +323,14 @@ export function createEffects(deps: EffectsDeps): Effects {
     start(): void {
       started = true;
       kick();
+      // info 心跳驱动退避到期与延后行的自动重试；没有它，失败行的 due 设在未来后再无时机被唤醒
+      if (!timer && tickMs > 0) {
+        timer = setInterval(() => kick(), tickMs);
+        // info 计时器不阻止进程退出
+        if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+          (timer as unknown as { unref: () => void }).unref();
+        }
+      }
     },
 
     kick,
@@ -337,6 +351,10 @@ export function createEffects(deps: EffectsDeps): Effects {
 
     async drain(): Promise<void> {
       stopped = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
       await Promise.allSettled([...tasks].map((task) => task.done));
     },
   };

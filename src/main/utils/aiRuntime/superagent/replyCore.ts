@@ -52,6 +52,8 @@ export interface ReplyPort {
   withdraw(id: string): void;
   /** 读回执状态 */
   status(id: string): ReplyReceipt['status'] | undefined;
+  /** 设置回执入队后的通知（供上层把它排成 reply effect） */
+  onEnqueued(listener: (receiptId: string) => void): void;
 }
 
 /**
@@ -76,6 +78,9 @@ export function createReplyPort(store: SuperAgentDomainStore): ReplyPort {
   // info 序号从库内最大值续起：进程重启后新回执不会与仍在等待的旧回执撞号，
   // info 否则同工单同会话的「更早一条」判定会失效，导致后发的消息插队先发
   let counter = store.maxReceiptSeq();
+
+  /** 入队监听器（上层据此把回执排成 reply effect） */
+  let enqueuedListener: ((receiptId: string) => void) | undefined;
 
   /** 取下一个队列序号 */
   const nextSeq = (): number => {
@@ -105,6 +110,8 @@ export function createReplyPort(store: SuperAgentDomainStore): ReplyPort {
       at: Date.now(),
     };
     store.upsertReceipt(receipt);
+    // info 新回执必须排出 reply effect，否则消息永远停在库里发不出去
+    enqueuedListener?.(receipt.id);
     return { id: receipt.id, status: receipt.status, reused: false };
   };
 
@@ -150,15 +157,19 @@ export function createReplyPort(store: SuperAgentDomainStore): ReplyPort {
 
     withdraw(id: string): void {
       const receipt = store.getReceipt(id);
-      // info 已发出的不可撤回；只撤未发出的
+      // info 已发出的不撤回；只把未发出的标记为 withdrawn（不能标成 sent，否则回执谎称已送达）
       if (!receipt || receipt.status !== 'waiting') {
         return;
       }
-      store.upsertReceipt({ ...receipt, status: 'sent', at: Date.now() });
+      store.upsertReceipt({ ...receipt, status: 'withdrawn', at: Date.now() });
     },
 
     status(id: string): ReplyReceipt['status'] | undefined {
       return store.getReceipt(id)?.status;
+    },
+
+    onEnqueued(listener: (receiptId: string) => void): void {
+      enqueuedListener = listener;
     },
   };
 }

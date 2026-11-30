@@ -200,6 +200,127 @@ describe('Engine 接单链路', () => {
   });
 });
 
+describe('接单后真正启动派工', () => {
+  let stateDir: string;
+  let store: SuperAgentStore;
+  let registry: SubscriptionRegistry;
+  /** 启动记录：ticketId:assignmentId */
+  let started: string[];
+  /** 停止记录：ticketId:reason */
+  let stopped: string[];
+
+  beforeEach(() => {
+    stateDir = mkdtempSync(join(tmpdir(), 'sa-engine-start-'));
+    store = openSuperAgentStore(stateDir);
+    registry = openSubscriptionRegistry(store);
+    started = [];
+    stopped = [];
+    store.insertTrigger({
+      id: 'trg-1',
+      source: 'im',
+      sourceId: 'feishu:acc1',
+      actor: 'alice',
+      human: true,
+      objectId: 'msg-1',
+      threadKey: THREAD,
+      preview: '请修复登录按钮间距',
+      at: NOW,
+      payload: '{}',
+      disposition: 'pending',
+      nodeId: 'local',
+    });
+    store.domain.upsertEval(
+      createEvaluation({
+        threadKey: THREAD,
+        batch: {
+          triggerIds: ['trg-1'],
+          strength: 'explicit',
+          primaryTriggerId: 'trg-1',
+          actor: { source: 'im', id: 'alice' },
+          basis: { source: 'im', via: 'addressed', addressed: 'mention', sender: 'Alice' },
+        },
+        policyVersion: 'mandate-v1',
+        timeoutMs: 120_000,
+        now: NOW,
+        actor: { source: 'im', id: 'alice' },
+      }),
+    );
+  });
+
+  afterEach(() => {
+    store.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  /** 带派工回调的 Engine */
+  const engineWithCallbacks = (): SuperAgentEngine =>
+    createEngine({
+      store,
+      domain: store.domain,
+      registry,
+      settings: settingsOf,
+      now: () => NOW,
+      startAssignment: (ticket, assignmentId) => {
+        started.push(`${ticket.id}:${assignmentId}`);
+      },
+      stopAssignment: (ticket, reason) => {
+        stopped.push(`${ticket.id}:${reason}`);
+      },
+    });
+
+  it('接单后启动首个派工（否则工单永远停在排队中）', () => {
+    const engine = engineWithCallbacks();
+    const ticket = engine.acceptExplicit({
+      triggerId: 'trg-1',
+      title: '修复登录按钮间距',
+      scope: '登录页提交按钮',
+    });
+    expect(started).toEqual([`${ticket.id}:${ticket.assignments[0].id}`]);
+  });
+
+  it('重试后启动新派工', () => {
+    const engine = engineWithCallbacks();
+    const ticket = engine.acceptExplicit({
+      triggerId: 'trg-1',
+      title: '任务',
+      scope: '范围',
+    });
+    started = [];
+    // info 制造可重试状态：投递失败
+    const current = store.domain.getTicket(ticket.id)!;
+    store.domain.upsertTicket({ ...current, delivery: { error: 'boom', at: NOW } });
+    const assignment = engine.retry(ticket.id);
+    expect(started).toEqual([`${ticket.id}:${assignment.id}`]);
+  });
+
+  it('人 stop 时停掉 worker', () => {
+    const engine = engineWithCallbacks();
+    const ticket = engine.acceptExplicit({
+      triggerId: 'trg-1',
+      title: '任务',
+      scope: '范围',
+    });
+    engine.stop(ticket.id);
+    expect(stopped).toEqual([`${ticket.id}:Human asked to stop`]);
+  });
+
+  it('未注入回调时接单仍可完成（仅不启动派工）', () => {
+    const engine = createEngine({
+      store,
+      domain: store.domain,
+      registry,
+      settings: settingsOf,
+      now: () => NOW,
+    });
+    const ticket = engine.acceptExplicit({
+      triggerId: 'trg-1',
+      title: '任务',
+      scope: '范围',
+    });
+    expect(store.domain.getTicket(ticket.id)).toBeDefined();
+  });
+});
+
 describe('回复端口', () => {
   let stateDir: string;
   let store: SuperAgentStore;

@@ -4,8 +4,12 @@
  * 纯函数模块，无 Node/Electron 依赖，可直接单测。
  */
 
-/** 前台等待默认阈值：超过该时长仍未完成则自动转后台 */
-export const DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS = 60_000;
+/**
+ * 前台等待默认阈值：超过该时长仍未完成则自动转后台。
+ * info 5 秒：前台阻塞会延迟一切后续消息处理（Super-agent 派工与路由尤甚），
+ * info 超过 5 秒的工具调用交给后台作业，模型拿到 job id 继续往下走。
+ */
+export const DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS = 5_000;
 
 /** 手工 withResolvers 垫片（目标运行时未启用 ES2024 Promise.withResolvers） */
 interface Deferred<T> {

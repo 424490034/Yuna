@@ -15,8 +15,10 @@ import { createOutbox, replyEffectHandler, type Outbox } from './outboxCore';
 import { createChannelSender } from './channelSender';
 import { createWorkerSlots, type WorkerSlots } from './executorSlots';
 import { createExecutor, type Executor, type ExecutorProvider } from './executorCore';
+import { createWorkerProvider, workerThreadOf } from './workerProvider';
 import { createAssignmentsPart } from './assignmentsPart';
 import { createReplyPort } from './replyCore';
+import { buildExecutorTools, type ExecutorToolsHost } from './tools/executorTools';
 import type { GateSettings } from './gateCore';
 import type { AssessmentSettings } from './assessmentCore';
 import type { ViewHost } from './views';
@@ -169,14 +171,8 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     };
   };
 
-  /** Engine：领域状态唯一写入者 */
-  const engine = createEngine({
-    store,
-    domain: store.domain,
-    registry,
-    settings: settingsOf,
-    now: () => new Date().toISOString(),
-  });
+  /** 回复端口：整个运行时共用一份，回执入队后立刻排成 reply effect */
+  const replies = createReplyPort(store.domain);
 
   /** 健康项注册表（HTTP 与各模块共用，单写者） */
   const healthBoard = createHealthBoard();
@@ -194,6 +190,11 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   });
   effects.handle('reply', replyEffectHandler(outbox), { limit: () => 1, retry: [5_000, 300_000] });
 
+  // info 回执一旦入队就排出 reply effect，否则消息永远停在库里发不出去
+  replies.onEnqueued((receiptId) => {
+    effects.enqueue('reply', receiptId, {});
+  });
+
   /** worker 槽位 */
   const slots = createWorkerSlots({
     running: () => countRunning(store.domain.listOpenTickets()) > 0
@@ -205,31 +206,37 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     max: maxWorkers,
   });
 
-  /** 派工与报告 part（执行器依赖它写状态） */
+  /** 派工与报告 part（执行器依赖它写状态；共用同一回复端口） */
   const assignments = createAssignmentsPart({
     store: store.domain,
-    replies: createReplyPort(store.domain),
+    replies,
     now: () => new Date().toISOString(),
     reaches: (ticket, triggerId) =>
       ticket.inputs.some((input) => input.kind === 'trigger' && input.triggerId === triggerId),
     isHumanTrigger: (triggerId) => store.getTrigger(triggerId)?.human === true,
   });
 
-  /** 执行体：具体 worker 由 IDE 对话轮次承接，此处只登记端口；不可用时降级为拒绝 */
-  const provider: ExecutorProvider = {
-    async prepare(): Promise<void> {
-      // info 目录准备由 worker 侧的工作区机制承担
+  /** 工单工作目录 */
+  const directoryOf = (ticket: Ticket): string =>
+    `${resolved}/tickets/${ticket.id.slice(0, 12)}`;
+
+  /** 执行体：每张工单一个 IDE 无头线程，工具集限定为 Executor 那六个 */
+  const provider: ExecutorProvider = createWorkerProvider({
+    threadOf: workerThreadOf,
+    directoryOf,
+    onError: (detail) =>
+      healthBoard.claim('worker').set({ state: 'error', detail, at: new Date().toISOString() }),
+    // info 派发由聊天层实现：以无头策略注入工具与提示，等一轮结束
+    dispatchTurn: async (input) => {
+      const { dispatchHeadlessWorkerTurn } = await import('./workerTurnBridge');
+      return dispatchHeadlessWorkerTurn(input);
     },
-    async launch(): Promise<void> {
-      throw new Error('No executor provider is installed; the worker session cannot be started');
+    stopThread: async (threadId) => {
+      const { stopHeadlessWorkerThread } = await import('./workerTurnBridge');
+      await stopHeadlessWorkerThread(threadId);
     },
-    async deliver(): Promise<void> {
-      throw new Error('No executor provider is installed; inputs cannot be delivered');
-    },
-    async stop(): Promise<void> {
-      // info 无 worker 会话时无需停止
-    },
-  };
+    toolsOf: (ticket) => buildExecutorTools(executorToolsHostOf(ticket)),
+  });
 
   /** 执行器 */
   const executor = createExecutor({
@@ -246,7 +253,18 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     }),
     paused: isPaused,
     closing: () => false,
-    directoryOf: (ticket) => `${resolved}/tickets/${ticket.id.slice(0, 12)}`,
+    directoryOf,
+  });
+
+  /** 构造某工单的 Executor 工具集宿主 */
+  const executorToolsHostOf = (ticket: Ticket): ExecutorToolsHost => ({
+    ticket,
+    store,
+    domain: store.domain,
+    registry,
+    replies,
+    assignments,
+    requestPass: () => effects.kick(),
   });
 
   /** 构造视图输入 */
@@ -266,6 +284,18 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
       now: nowIso,
     };
   };
+
+  /** Engine：领域状态唯一写入者（接单/重试后真正启动派工，stop 时停 worker） */
+  const engine = createEngine({
+    store,
+    domain: store.domain,
+    registry,
+    settings: settingsOf,
+    now: () => new Date().toISOString(),
+    replies,
+    startAssignment: (ticket, assignmentId) => executor.start(ticket, assignmentId),
+    stopAssignment: (ticket, reason) => executor.stop(ticket, reason),
+  });
 
   cached = {
     store,
