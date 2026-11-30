@@ -55,17 +55,20 @@ export const useChatMemoryWindow = (
   /** 已删宠物残留实例 id */
   const [residualIds, setResidualIds] = useState<string[]>([]);
 
-  /** 拉取历史与残留清单（失败只提示不抛） */
+  /** 拉取历史与残留清单（失败只提示不抛；同 hook 串行请求，并发会互相取消） */
   const refresh = useCallback(() => {
     if (!active) {
       return;
     }
     setLoading(true);
-    void Promise.all([
-      memoryFetch({ data: { action: 'memory:list', petId } }),
-      memoryFetch({ data: { action: 'memory:residual', alivePetIds } }),
-    ])
-      .then(([listResponse, residualResponse]) => {
+    memoryFetch({ data: { action: 'memory:list', petId } })
+      .then((listResponse) => {
+        /** 残留清单（串行派发，避免同 hook 并发请求互相取消） */
+        return memoryFetch({ data: { action: 'memory:residual', alivePetIds } }).then(
+          (residualResponse) => ({ listResponse, residualResponse }),
+        );
+      })
+      .then(({ listResponse, residualResponse }) => {
         const list = listResponse?.data;
         if (list?.ok) {
           setHistory(list.messages ?? []);
