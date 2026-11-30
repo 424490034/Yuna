@@ -36,9 +36,9 @@
 
 ## Wave 6 · 对外接口（依赖 T7/T9）
 
-- [ ] T17 petApi 路由组全量：state（叶子化 sections+pets每叶{counter,data}/长轮询 since+timeout≤10s 成对必填/首拉基线）、whisper、broadcast（需锁）、bubble/clear（需锁）、chat POST/GET/DELETE+chat/memory、anim（需锁→playbackId）+playback/{id}（wait 挂起查 currentTime/duration/paused/buffering）、position（归一化+direct/spring/line）、throw、sleep/wake（锁期间拒绝睡下）、focus-session、work-status 外部槽、balance 手动刷新、environment、todos、menu/item+menu/events（owner 覆盖/读取即消费）、lock/lock-release（取锁叫醒/锁期间全事件让路/用户抢锁）、reload；渲染层事件桥执行
-- [ ] T18 usePetApi 渲染层 hook（IDE 其他 feature 等价驱动：say/anim/sleep/读状态）
-- [ ] T19 api-tester 调试页 tools/pet-api-tester.html（state/whisper/broadcast/anim/sleep/todos/lock 直观试用）
+- [x] T17 petApi 路由组全量：state（叶子化 sections+pets每叶{counter,data}/长轮询 since+timeout≤10s 成对必填/首拉基线）、whisper、broadcast（需锁）、bubble/clear（需锁）、chat POST/GET/DELETE+chat/memory、anim（需锁→playbackId）+playback/{id}（wait 挂起查 currentTime/duration/paused/buffering）、position（归一化+direct/spring/line）、throw、sleep/wake（锁期间拒绝睡下）、focus-session、work-status 外部槽、balance 手动刷新、environment、todos、menu/item+menu/events（owner 覆盖/读取即消费）、lock/lock-release（取锁叫醒/锁期间全事件让路/用户抢锁）、reload；渲染层事件桥执行
+- [x] T18 usePetApi 渲染层 hook（IDE 其他 feature 等价驱动：say/anim/sleep/读状态）
+- [x] T19 api-tester 调试页 tools/pet-api-tester.html（state/whisper/broadcast/anim/sleep/todos/lock 直观试用）
 
 ## Wave 7 · 设置页与收尾（依赖前述）
 
