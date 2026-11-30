@@ -196,13 +196,16 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         const shadow = host.attachShadow({ mode: 'closed' });
         const style = document.createElement('style');
         style.textContent = `
-        :host { display: block; width: 100%; height: 100%; }
+        :host { display: block; width: 100%; height: 100%; overflow: hidden; }
         video {
           position: absolute;
-          inset: 0;
-          width: 100%;
+          top: 0;
+          left: 50%;
           height: 100%;
-          object-fit: contain;
+          width: auto;
+          min-width: 100%;
+          translate: -50% 0;
+          object-fit: cover;
           opacity: 0;
           transition: opacity 0.35s ease;
           pointer-events: none;
