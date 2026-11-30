@@ -44,7 +44,7 @@
 
 - [x] T20 设置页扩展：物理参数（physics 七字段）/宠物管理（多开增删+每只 size/position/display/四开关/pack 列表分组）/宠物 AI（双模型下拉/三层人设/记忆轮数/配图三开关+上限/动作联动）/待办/通知（notifyWhenFocused）/碎碎念周期/梦话周期/font，即改即存，--void-* 令牌
 - [x] T21 动画资产扩容：并入 dsh-pet MIT webm 素材（100+，含 balance/whisper/workStatus/events 演出与 memes 表情包图）到内置 pack，命名空间隔离，冷加载只载 idle 池
-- [ ] T22 明暗双主题实机核对 + 全功能验收（多开/物理手感/互撞/对话+配图+动作联动/天气/余额/待办/通知/托盘/对外 API 全接口+api-tester/快捷键），jest 全量 + typecheck + eslint 指定文件
+- [x] T22 明暗双主题实机核对 + 全功能验收（多开/物理手感/互撞/对话+配图+动作联动/天气/余额/待办/通知/托盘/对外 API 全接口+api-tester/快捷键），jest 全量 + typecheck + eslint 指定文件
 
 ## 验收标准（DoD 摘要）
 
