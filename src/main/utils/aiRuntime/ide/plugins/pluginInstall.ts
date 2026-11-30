@@ -45,6 +45,7 @@ import { resolvePluginStringSource, type ResolvedPluginSource } from './pluginSo
 import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './pluginCatalog';
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
+import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -681,6 +682,12 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       });
       if (!result.ok) {
         throw new Error(result.errorCode ?? 'plugin-integrity-failed');
+      }
+      // info 添加期兼容性校验排在完整性校验之后：读取插件入口会执行其模块代码，
+      // info 必须先确认包内容可信再求值；不兼容则拒绝落位且旧安装保持原样
+      const incompatible = resolveInstallCompatibilityError(dir);
+      if (incompatible) {
+        throw new Error(incompatible);
       }
       verifiedResults.push(result);
     };

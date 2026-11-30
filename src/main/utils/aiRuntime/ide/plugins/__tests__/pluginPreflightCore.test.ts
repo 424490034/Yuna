@@ -109,6 +109,53 @@ describe('pluginPreflightCore', () => {
 
   it('空声明视为通过', () => {
     const report = runPluginPreflight([], makeDetectors());
-    expect(report).toEqual({ blocked: false, results: [], blockingReasons: [] });
+    expect(report).toEqual({ blocked: false, results: [], blockingReasons: [], notApplicableReasons: [] });
+  });
+
+  it('客户端 UI 服务缺失标为不适用且不阻断', () => {
+    const report = runPluginPreflight(
+      [
+        { kind: 'service', target: 'slots' },
+        { kind: 'service', target: 'theme' },
+      ],
+      makeDetectors({
+        hasService: () => false,
+        isClientOnlyService: (service) => service === 'slots' || service === 'theme',
+      }),
+    );
+    expect(report.blocked).toBe(false);
+    expect(report.blockingReasons).toEqual([]);
+    expect(report.results.every((item) => item.notApplicable === true)).toBe(true);
+    expect(report.notApplicableReasons).toHaveLength(2);
+    expect(report.notApplicableReasons[0]).toContain('slots');
+  });
+
+  it('客户端键与真实缺失并存时只阻断真实缺口', () => {
+    const report = runPluginPreflight(
+      [
+        { kind: 'service', target: 'slots' },
+        { kind: 'service', target: 'mcpManager' },
+      ],
+      makeDetectors({
+        hasService: () => false,
+        isClientOnlyService: (service) => service === 'slots',
+      }),
+    );
+    expect(report.blocked).toBe(true);
+    expect(report.blockingReasons).toEqual(['IDE 未提供该插件所需的服务：mcpManager']);
+    expect(report.notApplicableReasons).toHaveLength(1);
+  });
+
+  it('探测器提供已提供服务时客户端键判定不生效', () => {
+    const report = runPluginPreflight(
+      [{ kind: 'service', target: 'slots' }],
+      makeDetectors({
+        hasService: () => true,
+        isClientOnlyService: () => true,
+      }),
+    );
+    expect(report.blocked).toBe(false);
+    expect(report.results[0].notApplicable).toBeUndefined();
+    expect(report.notApplicableReasons).toEqual([]);
   });
 });

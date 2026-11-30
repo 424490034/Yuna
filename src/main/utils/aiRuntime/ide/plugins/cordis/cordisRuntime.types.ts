@@ -63,6 +63,15 @@ export interface DshHostServiceModules {
   llm?: { default: DshServiceConstructor };
   /** 子代理注册表（提供 ctx.subagents；官方实现可直接实例化） */
   subagents?: { default: DshServiceConstructor };
+  /**
+   * 子代理传输提供者（插件形态：向 ctx.subagents 注册 spawn / fork 传输）。
+   *
+   * 官方导出为 `{ apply, Config, inject, name }`，其 `apply` 的配置参数被限定为
+   * 包内具体 Config 类型，与宿主通用配置面不同型，故按 unknown 接收并在挂载处断言。
+   */
+  subagentSpawn?: unknown;
+  /** 子代理上下文继承提供者（插件形态；同 subagentSpawn 口径） */
+  subagentFork?: unknown;
   /** 附件本地后端（提供 ctx.attachments；官方 AttachmentStore 为抽象类不可直接构造） */
   attachmentLocal?: { default: DshServiceConstructor };
   /**
@@ -95,6 +104,38 @@ export interface DshServiceConstructor {
   new (ctx: Context, config: never): unknown;
   /** Schemastery 配置 schema（可调用即解析默认值） */
   Config?: DshConfigSchema;
+}
+
+/** cordis 函数式插件模块（apply + Config + inject 形态） */
+export interface DshPluginFunctionModule {
+  /**
+   * 插件入口
+   *
+   * @param ctx cordis Context
+   * @param config 已补齐默认值的配置
+   */
+  apply: (ctx: Context, config: never) => void | Promise<void>;
+  /** Schemastery 配置 schema */
+  Config?: DshConfigSchema;
+  /** 依赖服务声明 */
+  inject?: readonly string[];
+}
+
+/**
+ * 把模块导出断言为函数式插件面
+ *
+ * @param value 模块导出
+ * @returns 函数式插件面；不符合形态时 null
+ */
+export function asPluginFunctionModule(value: unknown): DshPluginFunctionModule | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const apply = (value as { apply?: unknown }).apply;
+  if (typeof apply !== 'function') {
+    return null;
+  }
+  return value as DshPluginFunctionModule;
 }
 
 /**

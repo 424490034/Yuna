@@ -2705,6 +2705,8 @@ export const messagesZhCN: Record<string, string> = {
   'settings.plugins.error.jobNotRunning': '该安装任务已结束，无法取消。',
   'settings.plugins.error.jobUnavailable': '安装任务服务未就绪，请重启后重试。',
   'settings.plugins.error.network': '网络请求失败：{{detail}}',
+  'settings.plugins.error.incompatibleServices':
+    '该插件依赖 IDE 未提供的服务（{{detail}}），已拒绝添加。',
   'settings.plugins.autoUpdateTitle': '市场自动更新',
   'settings.plugins.autoUpdateDesc': '启动时检查插件市场更新，并决定是否自动升级。',
   'settings.plugins.autoUpdateModeLabel': '更新策略',

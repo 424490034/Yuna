@@ -22,7 +22,7 @@ import {
 import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
-import { runPluginPreflightForManifest } from './pluginPreflightRuntime';
+import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { isPathInsidePluginRoot } from './pluginProjectScopeCore';
 import { aiLogger } from '../../../logger';
@@ -205,6 +205,10 @@ function assertPreflightPassed(installDir: string): string | null {
   let report;
   try {
     report = runPluginPreflightForManifest(manifestPath);
+    // info 能力插件没有 preflight 声明时，按其 inject 依赖兜底判定（启用前二次防线）
+    if (report.results.length === 0) {
+      report = runPluginInjectedServicesPreflight(installDir);
+    }
   } catch (error) {
     aiLogger.warn(
       `[ide-plugin] 前置检查执行失败 ${installDir}: ${

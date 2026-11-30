@@ -45,6 +45,7 @@ import {
 } from './pluginInstall';
 import { aiLogger } from '../../../logger';
 import { materializeLocalPluginInstall } from './pluginInstallReplaceCore';
+import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
 import { resolveUninstallDeletion, type PluginRegistrySnapshot } from './pluginRegistryReferenceCore';
 import { resolvePluginScopeForInstallDir } from './pluginProjectScopeCore';
 import { computePluginDigestSync, type PluginTrustedKey } from './pluginIntegrityCore';
@@ -703,6 +704,12 @@ export async function installPluginFromDirectoryWithTrust(
     });
     if (!result.ok) {
       throw new Error(result.errorCode ?? 'plugin-integrity-failed');
+    }
+    // info 添加期兼容性校验放在完整性校验之后：读取插件入口会执行其模块代码，
+    // info 必须先确认包内容可信再求值，否则等于让未校验代码在宿主进程内运行
+    const incompatible = resolveInstallCompatibilityError(dir);
+    if (incompatible) {
+      throw new Error(incompatible);
     }
     verifiedResults.push(result);
   };

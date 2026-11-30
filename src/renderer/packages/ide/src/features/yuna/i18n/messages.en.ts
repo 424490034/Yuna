@@ -2741,6 +2741,8 @@ export const messagesEn: Record<string, string> = {
   'settings.plugins.error.jobNotRunning': 'This install task already finished and cannot be cancelled.',
   'settings.plugins.error.jobUnavailable': 'The install task service is not ready. Restart and retry.',
   'settings.plugins.error.network': 'Network request failed: {{detail}}',
+  'settings.plugins.error.incompatibleServices':
+    'This plugin requires services the IDE does not provide ({{detail}}); install was rejected.',
   'settings.plugins.autoUpdateTitle': 'Marketplace auto-update',
   'settings.plugins.autoUpdateDesc': 'Check marketplace updates on startup and decide whether to upgrade automatically.',
   'settings.plugins.autoUpdateModeLabel': 'Update policy',

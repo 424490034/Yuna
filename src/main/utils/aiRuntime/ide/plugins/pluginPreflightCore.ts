@@ -38,6 +38,8 @@ export interface PluginPreflightCheckResult {
   severity: PluginPreflightSeverity;
   /** 是否通过 */
   ok: boolean;
+  /** 是否属宿主不适用范畴（客户端 UI 能力等，不计为缺失） */
+  notApplicable?: boolean;
   /** 失败说明（通过时缺省） */
   message?: string;
 }
@@ -50,6 +52,8 @@ export interface PluginPreflightReport {
   results: PluginPreflightCheckResult[];
   /** 阻断级失败摘要（给用户看，可直接展示） */
   blockingReasons: string[];
+  /** 不适用项摘要（宿主不提供但属客户端范畴，不计为缺失） */
+  notApplicableReasons: string[];
 }
 
 /** 探测器集合（调用方注入真实实现） */
@@ -75,6 +79,13 @@ export interface PluginPreflightDetectors {
    * @returns 是否提供
    */
   hasService(service: string): boolean;
+  /**
+   * 判定服务键是否属客户端 UI 范畴（宿主不提供但按不适用处理）
+   *
+   * @param service 服务键
+   * @returns 是否客户端 UI 键
+   */
+  isClientOnlyService?(service: string): boolean;
 }
 
 /** 各类型缺省失败说明 */
@@ -83,6 +94,10 @@ const DEFAULT_FAILURE_MESSAGES: Record<PluginPreflightCheckKind, (target: string
   executable: (target) => `缺少必需的可执行文件：${target}`,
   service: (target) => `IDE 未提供该插件所需的服务：${target}`,
 };
+
+/** 客户端能力缺省说明（宿主进程不提供，属不适用而非缺失） */
+const CLIENT_NOT_APPLICABLE_MESSAGE = (target: string): string =>
+  `该插件依赖客户端界面能力：${target}（宿主进程不提供，按不适用处理）`;
 
 /**
  * 归一检查声明（过滤空目标，补缺省严重级别）
@@ -129,6 +144,7 @@ export function runPluginPreflight(
 ): PluginPreflightReport {
   const results: PluginPreflightCheckResult[] = [];
   const blockingReasons: string[] = [];
+  const notApplicableReasons: string[] = [];
   for (const spec of normalizePreflightSpecs(specs)) {
     let ok = false;
     try {
@@ -144,16 +160,25 @@ export function runPluginPreflight(
       ok = false;
     }
     const severity = spec.severity ?? 'blocking';
+    // info 客户端 UI 能力：宿主进程不提供但属客户端插件范畴，标为不适用且不计入阻断
+    const notApplicable =
+      !ok && spec.kind === 'service' && Boolean(detectors.isClientOnlyService?.(spec.target));
     const result: PluginPreflightCheckResult = {
       kind: spec.kind,
       target: spec.target,
       severity,
       ok,
+      ...(notApplicable ? { notApplicable: true } : {}),
     };
     if (!ok) {
-      result.message = spec.message ?? DEFAULT_FAILURE_MESSAGES[spec.kind](spec.target);
-      if (severity === 'blocking') {
-        blockingReasons.push(result.message);
+      if (notApplicable) {
+        result.message = spec.message ?? CLIENT_NOT_APPLICABLE_MESSAGE(spec.target);
+        notApplicableReasons.push(result.message);
+      } else {
+        result.message = spec.message ?? DEFAULT_FAILURE_MESSAGES[spec.kind](spec.target);
+        if (severity === 'blocking') {
+          blockingReasons.push(result.message);
+        }
       }
     }
     results.push(result);
@@ -162,6 +187,7 @@ export function runPluginPreflight(
     blocked: blockingReasons.length > 0,
     results,
     blockingReasons,
+    notApplicableReasons,
   };
 }
 

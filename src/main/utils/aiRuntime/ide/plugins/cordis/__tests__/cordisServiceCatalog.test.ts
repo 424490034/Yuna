@@ -68,17 +68,35 @@ describe('cordisServiceCatalog', () => {
     expect(diagnosePluginServices('p1', ['tools', 'skills', 'agents'])).toEqual({
       pluginId: 'p1',
       missingServices: ['agents'],
+      notApplicableServices: [],
     });
-    expect(diagnosePluginServices('p2', ['tools'])).toEqual({ pluginId: 'p2', missingServices: [] });
+    expect(diagnosePluginServices('p2', ['tools'])).toEqual({
+      pluginId: 'p2',
+      missingServices: [],
+      notApplicableServices: [],
+    });
   });
 
-  it('批量诊断只返回有缺口的插件', () => {
+  it('客户端 UI 键单独归入不适用，不进缺失', () => {
+    setProvidedServiceKeys(['tools']);
+    expect(diagnosePluginServices('p3', ['tools', 'slots', 'theme', 'mcpManager'])).toEqual({
+      pluginId: 'p3',
+      missingServices: ['mcpManager'],
+      notApplicableServices: ['slots', 'theme'],
+    });
+  });
+
+  it('批量诊断只返回有真实缺口的插件', () => {
     setProvidedServiceKeys(['tools', 'sessionProjections']);
     const gaps = diagnosePluginServiceGaps([
       { pluginId: 'ok', inject: ['tools', 'sessionProjections'] },
       { pluginId: 'need-llm', inject: ['tools', 'llm'] },
+      // info 仅缺客户端键：属不适用，不算缺口
+      { pluginId: 'client-only', inject: ['tools', 'slots'] },
     ]);
-    expect(gaps).toEqual([{ pluginId: 'need-llm', missingServices: ['llm'] }]);
+    expect(gaps).toEqual([
+      { pluginId: 'need-llm', missingServices: ['llm'], notApplicableServices: [] },
+    ]);
   });
 
   it('复位后恢复为全部未提供', () => {

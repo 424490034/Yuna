@@ -172,7 +172,8 @@
     "prepare": "husky",
     "check:gates": "node scripts/check-gates.mjs",
     "check:gates:phase6": "node scripts/check-gates.mjs --jest src/main/utils/aiRuntime,scripts/omp-baseline",
-    "verify:cordis-real-plugin": "electron scripts/cordis-real-plugin-runner.cjs"
+    "verify:cordis-real-plugin": "electron scripts/cordis-real-plugin-runner.cjs",
+    "verify:cordis-activation-matrix": "electron scripts/cordis-activation-matrix-runner.cjs"
   },
   "lint-staged": {
     "*": "pnpm run rules:check",

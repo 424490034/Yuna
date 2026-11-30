@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis';
 
 import { aiLogger } from '../../../../../logger';
 import type { DshHostServiceImporter, DshHostServiceModules } from '../cordisRuntime.types';
-import { asServiceConstructor } from '../cordisRuntime.types';
+import { asPluginFunctionModule, asServiceConstructor } from '../cordisRuntime.types';
 import { createCordisJobsRegistry } from './cordisJobsService';
 import {
   createCordisApprovalService,
@@ -80,6 +80,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     sessions,
     llm,
     subagents,
+    subagentSpawn,
+    subagentFork,
     attachmentLocal,
     credentials,
     settings,
@@ -106,6 +108,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     import('@deepseek-ai/dsh-session'),
     import('@deepseek-ai/dsh-llm'),
     import('@deepseek-ai/dsh-subagent'),
+    import('@deepseek-ai/dsh-subagent-spawn-in-process'),
+    import('@deepseek-ai/dsh-subagent-fork-in-process'),
     import('@deepseek-ai/dsh-attachment-local'),
     import('@deepseek-ai/dsh-credentials'),
     import('@deepseek-ai/dsh-settings'),
@@ -133,6 +137,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     sessions,
     llm,
     subagents,
+    subagentSpawn,
+    subagentFork,
     attachmentLocal,
     credentials,
     settings,
@@ -279,6 +285,15 @@ export async function mountDshHostServices(
       continue;
     }
     new (asServiceConstructor(module.default))(ctx, undefined as never);
+  }
+  // info 子代理传输提供者：官方以插件形态向 ctx.subagents 注册（缺省 fork 继承上下文）
+  // info 缺它时 tool-subagent 的 `provider` 配置永远解析不到，工具不会注册
+  for (const rawProvider of [modules.subagentSpawn, modules.subagentFork]) {
+    const providerModule = asPluginFunctionModule(rawProvider);
+    if (!providerModule) {
+      continue;
+    }
+    providerModule.apply(ctx, resolveServiceConfig(providerModule, {}) as never);
   }
   // info agent 注册表与目标服务：官方实现类可直接实例化（goals 依赖 agents 与投影就绪）
   if (modules.agents) {

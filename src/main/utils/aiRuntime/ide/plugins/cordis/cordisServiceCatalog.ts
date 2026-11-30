@@ -144,6 +144,94 @@ export function isServiceProvided(key: string): boolean {
 }
 
 /**
+ * 读取运行时实际已提供的服务键
+ *
+ * @returns 服务键数组
+ */
+export function readProvidedServiceKeys(): string[] {
+  return [...providedServiceKeys];
+}
+
+/**
+ * 读取宿主声明的可提供能力集（L1 分级项）。
+ *
+ * 运行时尚未启动时（如安装入口）以本集合作为「将会提供」的判定依据：
+ * L1 条目对应的是无条件挂载的宿主实现，与启动后的实际集合一致。
+ *
+ * @returns 服务键数组
+ */
+export function listDeclaredProvidedServiceKeys(): string[] {
+  return SERVICE_CATALOG.filter((entry) => entry.level === 'L1').map((entry) => entry.key);
+}
+
+/**
+ * 客户端 UI 服务键（宿主进程不提供，命中时不计为「缺失」）。
+ *
+ * 口径：这些键由渲染层模块注册（槽位/主题/多语言/客户端会话视图等），
+ * 宿主主进程无法提供；插件声明它们时属于「客户端插件」范畴，
+ * 需要渲染层 slots 体系（M5）才能承接，因此在本仓按「不适用」处理而非「缺失」。
+ */
+export const CORDIS_CLIENT_UI_SERVICE_KEYS: readonly string[] = [
+  'accountUi',
+  'chatFileMentions',
+  'clientModules',
+  'commandUi',
+  'config',
+  'configForms',
+  'connectorAccounts',
+  'contextMenus',
+  'conversation',
+  'documentPreviews',
+  'feedbackUi',
+  'fileActions',
+  'fileDrag',
+  'fileUploads',
+  'inputTriggers',
+  'layout',
+  'locale',
+  'modelDirectories',
+  'modules',
+  'pluginChanges',
+  'pluginEvents',
+  'pluginNavigation',
+  'pluginRegistryProbe',
+  'productAnalytics',
+  'remoteConnection',
+  'resources',
+  'scriptRealms',
+  'sessionStatus',
+  'sessionToolResults',
+  'settingsSchema',
+  'shortcuts',
+  'sidebarRight',
+  'sidebarRightTabs',
+  'slots',
+  'theme',
+  'uiConversation',
+  'uiRenderer',
+  'uiSession',
+  'uiSession.sessionStatus',
+  'uiWorkspace',
+  'userQuestionPanels',
+];
+
+/** 客户端 UI 服务键前缀（客户端远程代理服务统一以 remote. 开头） */
+const CLIENT_UI_SERVICE_KEY_PREFIX = 'remote.';
+
+/** 客户端 UI 服务键集合（查表用） */
+const clientUiServiceKeySet = new Set(CORDIS_CLIENT_UI_SERVICE_KEYS);
+
+/**
+ * 判断服务键是否属客户端 UI 范畴（宿主不提供且不计为缺失）
+ *
+ * @param key 服务键
+ * @returns 是否客户端 UI 键
+ */
+export function isClientUiServiceKey(key: string): boolean {
+  return clientUiServiceKeySet.has(key) || key.startsWith(CLIENT_UI_SERVICE_KEY_PREFIX);
+}
+
+/**
  * 读取完整服务目录（附带当前是否已提供）
  *
  * @returns 目录条目数组
@@ -158,6 +246,8 @@ export interface PluginServiceGap {
   pluginId: string;
   /** 插件声明依赖但宿主未提供的服务键 */
   missingServices: string[];
+  /** 属客户端 UI 范畴的服务键（宿主不提供，按不适用处理） */
+  notApplicableServices: string[];
 }
 
 /**
@@ -171,8 +261,19 @@ export function diagnosePluginServices(
   pluginId: string,
   inject: readonly string[],
 ): PluginServiceGap {
-  const missing = inject.filter((key) => !isServiceProvided(key));
-  return { pluginId, missingServices: missing };
+  const missing: string[] = [];
+  const notApplicable: string[] = [];
+  for (const key of inject) {
+    if (isServiceProvided(key)) {
+      continue;
+    }
+    if (isClientUiServiceKey(key)) {
+      notApplicable.push(key);
+      continue;
+    }
+    missing.push(key);
+  }
+  return { pluginId, missingServices: missing, notApplicableServices: notApplicable };
 }
 
 /**

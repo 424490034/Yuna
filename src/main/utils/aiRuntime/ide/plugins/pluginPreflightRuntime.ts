@@ -13,7 +13,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { aiLogger } from '../../../logger';import { isServiceProvided } from './cordis/cordisServiceCatalog';
+import { aiLogger } from '../../../logger';
+import { isClientUiServiceKey, listDeclaredProvidedServiceKeys, isServiceProvided } from './cordis/cordisServiceCatalog';
+import { readPluginInjectSync } from './pluginCompatibilityRuntime';
 import {
   parsePreflightSpecs,
   runPluginPreflight,
@@ -72,7 +74,10 @@ function hasExecutable(executable: string): boolean {
 const runtimeDetectors: PluginPreflightDetectors = {
   hasCommand,
   hasExecutable,
-  hasService: (service) => isServiceProvided(service),
+  // info 运行时未启动时以目录声明集合兜底（安装/启用入口先于插件加载）
+  hasService: (service) =>
+    isServiceProvided(service) || listDeclaredProvidedServiceKeys().includes(service),
+  isClientOnlyService: (service) => isClientUiServiceKey(service),
 };
 
 /**
@@ -109,6 +114,24 @@ export function readPluginPreflightSpecs(manifestPath: string): PluginPreflightC
  */
 export function runPluginPreflightForManifest(manifestPath: string): PluginPreflightReport {
   return runPluginPreflight(readPluginPreflightSpecs(manifestPath), runtimeDetectors);
+}
+
+/**
+ * 对插件目录执行「依赖服务」前置检查（无清单 preflight 声明时的兜底）。
+ *
+ * 用于能力插件（cordis 包形态）：其依赖以 `inject` 声明，没有 preflight 段，
+ * 因此运行时按依赖键逐一判定，客户端 UI 键按不适用处理。
+ *
+ * @param pluginDir 插件目录
+ * @returns 汇总报告；无依赖声明时为空报告
+ */
+export function runPluginInjectedServicesPreflight(pluginDir: string): PluginPreflightReport {
+  const inject = readPluginInjectSync(pluginDir);
+  const specs: PluginPreflightCheckSpec[] = (inject ?? []).map((service) => ({
+    kind: 'service',
+    target: service,
+  }));
+  return runPluginPreflight(specs, runtimeDetectors);
 }
 
 /**
