@@ -2,6 +2,7 @@
 
 import type { PetSettings, PetSettingsSnapshot } from '../../../../../../../main/utils/petDesktop/petSettings';
 import type { PetVoiceStatus } from '../../../../../../../main/utils/routerWin/kkDesktop/types';
+import type { PetPackEntry } from '../../../../../../../main/utils/petDesktop/petPackScanner';
 import { useRequest } from '../../../hooks/useRequest';
 import { NodeIPCServerUrl } from '../../../consts/request';
 
@@ -13,10 +14,12 @@ export interface PetSettingsRpcBody {
   patch?: Partial<PetSettings>;
 }
 
-/** 桌宠设置 RPC 响应（ok + 最新快照；失败附 error） */
+/** 桌宠设置 RPC 响应（ok + 最新快照 + 皮肤包列表；失败附 error） */
 export interface PetSettingsRpcResponse {
   ok: boolean;
   settings?: PetSettingsSnapshot;
+  /** 已扫描的皮肤包（内置 + userData 双轨；多实例 packRoot 选项数据源） */
+  packs?: PetPackEntry[];
   error?: string;
 }
 
