@@ -56,7 +56,12 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
-import { listInitializedWorkflowViews, listWorkflowViews } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
+import { listInitializedWorkflowViews, listWorkflowViews, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
+import {
+  activateWorkflow,
+  deactivateWorkflow,
+  updateWorkflowState,
+} from '../../../aiRuntime/ide/plugins/workflow/workflowActivationRegistry';
 import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
@@ -627,6 +632,65 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
         // info # 菜单只列已初始化工作流（未初始化需先在生态页初始化）
         activatable: listInitializedWorkflowViews(workspaceRoot),
       };
+    }
+
+    // info 激活工作流（会话级单激活）：只允许已初始化工作流，切换时覆盖旧记录
+    case 'workspace:activateWorkflow': {
+      const workflowId = String(payloadField(payload, 'workflowId') ?? '').trim();
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!workflowId || !threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const workspaceRoot = (await resolveWindowWorkspaceRoot(yunaWinId)) ?? null;
+      const target = listWorkflowViews(workspaceRoot).find((view) => view.id === workflowId);
+      if (!target) {
+        return { ok: false, error: 'workflow-not-found' };
+      }
+      if (!target.initialized) {
+        return { ok: false, error: 'workflow-not-initialized' };
+      }
+      const workflow = readActivatedWorkflowContribution(workflowId);
+      if (!workflow) {
+        return { ok: false, error: 'workflow-contribution-missing' };
+      }
+      const replaced = activateWorkflow({
+        threadId,
+        workflow,
+        ...(typeof payloadField(payload, 'phase') === 'string'
+          ? { phase: String(payloadField(payload, 'phase')) }
+          : {}),
+        ...(typeof payloadField(payload, 'change') === 'string'
+          ? { change: String(payloadField(payload, 'change')) }
+          : {}),
+      });
+      return { ok: true, replaced: replaced.replaced };
+    }
+
+    // info 退出工作流（清空会话激活记录）
+    case 'workspace:deactivateWorkflow': {
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      return { ok: true, deactivated: deactivateWorkflow(threadId) };
+    }
+
+    // info 更新工作流阶段/变更（状态行源数据）
+    case 'workspace:updateWorkflowState': {
+      const threadId = String(payloadField(payload, 'threadId') ?? '').trim();
+      if (!threadId) {
+        return { ok: false, error: 'invalid-workflow-payload' };
+      }
+      const updated = updateWorkflowState({
+        threadId,
+        ...(typeof payloadField(payload, 'phase') === 'string'
+          ? { phase: String(payloadField(payload, 'phase')) }
+          : {}),
+        ...(typeof payloadField(payload, 'change') === 'string'
+          ? { change: String(payloadField(payload, 'change')) }
+          : {}),
+      });
+      return { ok: true, updated };
     }
 
     // info 诊断插件（workspace:pluginDoctor 等价面）

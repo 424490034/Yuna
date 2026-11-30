@@ -423,6 +423,7 @@ import { executePluginTool } from '../plugins/pluginToolRuntime';
 import { configureDshSessionScopeResolver, configureDshSessionCwdResolver } from '../plugins/cordis/services/dshSessionCompat';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
+import { readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
 // info 插件工具执行 around 层（RD10：tools/execute 瀑布短路回放）
 import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
 // info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
@@ -18218,6 +18219,16 @@ async function buildIdeSystemPrompt(
     }
   } catch {
     // info 插件段装配失败静默：不阻断系统提示构建
+  }
+  // info 工作流激活段：首轮注入完整提示词，后续轮只保留字节稳定的状态行；
+  // info 未激活工作流时零注入（不改变既有提示词字节）
+  try {
+    const workflowBlock = readWorkflowPromptBlock(threadId);
+    if (workflowBlock) {
+      pushProject(workflowBlock.name, workflowBlock.text);
+    }
+  } catch {
+    // info 工作流段装配失败静默：不阻断系统提示构建
   }
   // info 端到端总断路器（各段独立护栏之外的最终防线）：超预算裁剪尾部段并附提示，
   // info 防任何未来新增注入块无声膨胀（本次 2MB 事故根源即缺这道闸）

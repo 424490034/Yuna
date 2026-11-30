@@ -139,6 +139,16 @@ export function collectActivatedWorkflows(): WorkflowContribution[] {
 }
 
 /**
+ * 读取指定工作流 id 的贡献声明（激活入口用）
+ *
+ * @param workflowId 工作流 id
+ * @returns 工作流声明；未激活或不存在时 null
+ */
+export function readActivatedWorkflowContribution(workflowId: string): WorkflowContribution | null {
+  return collectActivatedWorkflows().find((workflow) => workflow.id === workflowId) ?? null;
+}
+
+/**
  * 列出工作流视图（含初始化状态）
  *
  * @param workspaceRoot 工作区根目录（null 表示无工作区）
