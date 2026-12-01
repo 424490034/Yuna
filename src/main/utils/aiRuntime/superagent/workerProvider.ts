@@ -4,6 +4,7 @@
 import type { ExecutorProvider, LaunchInput, DeliverInput, PrepareInput } from './executorCore';
 import type { Ticket } from './ticketCore';
 import type { ExecutorToolsHost } from './tools/executorTools';
+import type { ToolDefinition } from './tools/mainTools';
 
 /** 派发一轮对话的函数（由 IDE 聊天层提供） */
 export type DispatchWorkerTurn = (input: {
@@ -16,7 +17,7 @@ export type DispatchWorkerTurn = (input: {
   /** 工作目录 */
   directory: string;
   /** 本轮可用工具集 */
-  tools: unknown[];
+  tools: ToolDefinition[];
 }) => Promise<{ ok: boolean; finalText?: string }>;
 
 /** 停止某工单线程 */
@@ -31,7 +32,7 @@ export interface WorkerProviderDeps {
   /** 停止线程 */
   stopThread: StopWorkerThread;
   /** 构造某工单的 Executor 工具集 */
-  toolsOf: (ticket: Ticket) => unknown[];
+  toolsOf: (ticket: Ticket) => ToolDefinition[];
   /** 工单工作目录 */
   directoryOf: (ticket: Ticket) => string;
   /** 记录健康项 */
@@ -88,8 +89,17 @@ export function createWorkerProvider(deps: WorkerProviderDeps): ExecutorProvider
 
   return {
     async prepare(input: PrepareInput): Promise<void> {
-      // info 工作目录由 IDE 工作区机制按目录路径创建；此处只保证路径存在无需在此重复
-      void input;
+      // info 工作目录由执行器按是否配置 prepare 命令解析（见 executorCore 的 resolveTicketDirectory）；
+      // info 此处只校验目录真实可用，绝不自行创建空目录——空目录会把 worker 关进无源码沙箱
+      const { stat } = await import('node:fs/promises');
+      try {
+        const info = await stat(input.directory);
+        if (!info.isDirectory()) {
+          throw new Error(`The workspace is not a directory: ${input.directory}`);
+        }
+      } catch {
+        throw new Error(`The workspace is not available: ${input.directory}`);
+      }
     },
 
     async launch(input: LaunchInput): Promise<void> {
@@ -112,7 +122,7 @@ export function createWorkerProvider(deps: WorkerProviderDeps): ExecutorProvider
       const result = await deps.dispatchTurn({
         threadId,
         ticketId: input.ticket.id,
-        directory: deps.directoryOf(input.ticket),
+        directory: input.directory,
         text: `新到达的输入：${input.inputIds.join(', ')}。请处理后在需要时用 orchestrator_report 汇报。`,
         tools: deps.toolsOf(input.ticket),
       });

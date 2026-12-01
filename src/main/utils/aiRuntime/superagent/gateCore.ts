@@ -171,7 +171,7 @@ export function anyoneAllowed(settings: GateSettings): boolean {
  */
 export function admissionCell(allowed: boolean, addressed: boolean): AdmissionCell {
   if (allowed) {
-    return addressed ? 'unlistedAddressed' : 'listedUnaddressed';
+    return addressed ? 'listedAddressed' : 'listedUnaddressed';
   }
   return addressed ? 'unlistedAddressed' : 'unlistedUnassigned';
 }

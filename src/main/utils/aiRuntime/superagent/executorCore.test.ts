@@ -258,7 +258,7 @@ describe('Executor 编排', () => {
     expect(board.all.delivery?.state).toBe('ready');
   });
 
-  it('启动后自动排一次投递，输入送达后清空等待列表', async () => {
+  it('首批输入随 launch 一并交付，不会被投递两遍', async () => {
     const ticket = acceptOf('4');
     // info 先给工单一条未投递输入
     store.domain.upsertTicket({
@@ -279,7 +279,8 @@ describe('Executor 编排', () => {
     await effects.idle('launch');
     await effects.idle('delivery');
 
-    expect(calls).toContain('deliver:in-1');
+    // info 首批输入由 launch 提示承载，不再额外排一次投递（否则会并发派发到同一线程）
+    expect(calls).not.toContain('deliver:in-1');
     expect(store.domain.getTicket(ticket.id)?.undelivered).toEqual([]);
   });
 

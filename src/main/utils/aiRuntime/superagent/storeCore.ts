@@ -97,6 +97,10 @@ export interface SuperAgentStore {
   getTrigger(id: string): TriggerRecord | undefined;
   /** 按 Thread 列出 Trigger（最新优先） */
   listTriggersByThread(threadKey: string): TriggerRecord[];
+  /** 列出全部 Trigger（评估驱动拾取用，最旧优先） */
+  listAllTriggers(): TriggerRecord[];
+  /** 更新 Trigger 处置去向（评估驱动用：pending → evaluating/filtered） */
+  markDisposition(id: string, disposition: TriggerDisposition, filterCode?: string): void;
   /** 写入（或覆盖）一条订阅关系 */
   upsertSubscription(record: SubscriptionRecord): void;
   /** 删除某工单在某 Thread 上的订阅 */
@@ -205,6 +209,15 @@ export function openSuperAgentStore(
     listTriggersByThread(threadKey: string): TriggerRecord[] {
       const rows = stmts.byThread.all(threadKey) as unknown as TriggerRowShape[];
       return rows.map(toTrigger);
+    },
+
+    listAllTriggers(): TriggerRecord[] {
+      const rows = stmts.all.all() as unknown as TriggerRowShape[];
+      return rows.map(toTrigger);
+    },
+
+    markDisposition(id: string, disposition: TriggerDisposition, filterCode?: string): void {
+      stmts.markDisposition.run(disposition, filterCode ?? null, id);
     },
 
     upsertSubscription(record: SubscriptionRecord): void {

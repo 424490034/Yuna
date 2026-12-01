@@ -69,6 +69,11 @@ export interface SuperAgentApi {
   'POST executor/pause': { body: { paused: boolean }; response: { paused: boolean } };
 
   // ===== Trigger / Thread 动作 =====
+  /** 人工从面板发起一条任务请求（建 Thread 并入评估） */
+  'POST triggers/human': {
+    body: { text: string; threadId?: string };
+    response: { stored: boolean; threadKey: string; triggerId: string; fanout: string[] };
+  };
   /** 重新评估触发 */
   'POST triggers/:id/requeue': { response: { queued: boolean } };
   /** 取消整条 Thread 的订阅 */

@@ -1486,6 +1486,7 @@ export enum NodeIPCServerUrl {
   SuperAgentTicketStop = '/ai/superagent/tickets/:id/stop',
   SuperAgentExecutorPause = '/ai/superagent/executor/pause',
   // info Super-agent 管理面板：Trigger / Thread 动作
+  SuperAgentTriggerHuman = '/ai/superagent/triggers/human',
   SuperAgentTriggerRequeue = '/ai/superagent/triggers/:id/requeue',
   SuperAgentThreadUnsubscribe = '/ai/superagent/threads/:key/unsubscribe',
   SuperAgentDecisionDismiss = '/ai/superagent/decisions/:id/dismiss',

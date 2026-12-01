@@ -26,6 +26,11 @@ import {
   type HeadlessEventBus,
 } from './eventsCore';
 import { createSourcesFeed, type SourceChannel, type SourcesFeed } from './sourcesFeed';
+import { createEvalDriver } from './evalDriver';
+import { createPasses } from './passesCore';
+import { createAssessmentEffectHandler } from './assessmentEffect';
+import { runOrchestratorTurn } from './assessmentRunner';
+import { buildOrchestratorTools } from './tools/mainTools';
 import { buildExecutorTools, type ExecutorToolsHost } from './tools/executorTools';
 import type { GateSettings } from './gateCore';
 import type { AssessmentSettings } from './assessmentCore';
@@ -111,6 +116,9 @@ const MAX_WORKERS_KEY = 'executor.maxWorkers';
 /** 默认并发上限 */
 const DEFAULT_MAX_WORKERS = 3;
 
+/** 评估批次超时时长（毫秒）：批次建立到 orchestrator 判定的窗口 */
+const EVAL_TIMEOUT_MS = 10 * 60_000;
+
 /**
  * 取（必要时初始化）Super-agent 运行时。
  * @param stateDir 状态目录（缺省用用户数据目录）
@@ -136,6 +144,47 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     },
   });
   const registry = openSubscriptionRegistry(store);
+
+  /** worker 默认工作根缓存（异步解析一次，避免每轮重复读快照） */
+  const workerRoot: { value?: string } = {};
+
+  /**
+   * 取 worker 默认工作根：IDE 当前工作区根优先，其次已注册窗口根。
+   * info 必须在真实项目根上工作；解析不到时不缓存、不退回状态目录，交由调用方按失败处理
+   * @returns 工作根绝对路径；解析不到返回 undefined
+   */
+  const readWorkerRoot = async (): Promise<string | undefined> => {
+    if (workerRoot.value) {
+      return workerRoot.value;
+    }
+    // info 优先工作区快照根
+    try {
+      const { readIdeWorkspaceRoot } = await import(
+        '../../nodeServer/server/ideAsync/workspaceSnapshotStore'
+      );
+      const root = readIdeWorkspaceRoot();
+      if (typeof root === 'string' && root.trim()) {
+        workerRoot.value = root;
+        return root;
+      }
+    } catch {
+      // info 读取失败继续尝试窗口根
+    }
+    // info 快照无根时退回已注册的窗口根（IDE 主窗口持有项目）
+    try {
+      const { listRegisteredWindowRoots } = await import(
+        '../../nodeServer/server/ideAsync/workspaceWindowRootRegistry'
+      );
+      const first = listRegisteredWindowRoots()[0];
+      if (first && first.root.trim()) {
+        workerRoot.value = first.root;
+        return first.root;
+      }
+    } catch {
+      // info 读取失败按未解析处理
+    }
+    return undefined;
+  };
 
   /** 本次运行实例：换实例 id 并递增重启次数，供界面判定宿主已重启 */
   const instance = beginRunInstance(store.domain);
@@ -203,6 +252,8 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   const settingsOf = (): GateSettings & AssessmentSettings => {
     const evalBlock = readSettingsBlockOf(store.domain, 'eval');
     const acceptMode = evalBlock.acceptMode;
+    /** 面板策略分片 */
+    const sources = (readSettingsBlockOf(store.domain, 'source').policy ?? {}) as GateSettings['sources'];
     return {
       acceptMode: acceptMode === 'off' || acceptMode === 'auto' ? acceptMode : 'observe',
       enabledRules: Array.isArray(evalBlock.rules)
@@ -210,7 +261,14 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
             typeof rule?.id === 'string' ? [{ id: rule.id }] : [],
           )
         : [],
-      sources: (readSettingsBlockOf(store.domain, 'source').policy ?? {}) as GateSettings['sources'],
+      sources: {
+        ...sources,
+        // info 首页/面板发送者视为本机用户：ide 来源白名单缺省含 local-user（面板可改）
+        ide: {
+          ...sources.ide,
+          allowed: [{ id: 'local-user', name: '本机用户' }],
+        },
+      },
     };
   };
 
@@ -297,11 +355,13 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     provider,
     health: healthBoard.claim('worker'),
     settings: () => ({
-      directoryRoot: resolved,
+      // info 无 prepare 命令时 worker 必须落在真实项目根，不能落在 super-agent 状态目录
+      directoryRoot: workerRoot.value ?? resolved,
       prepareCommand: String(readSettingsBlockOf(store.domain, 'execution').prepareCommand ?? ''),
       blockedCommands: [],
     }),
-    paused: isPaused,
+    // info 真实工作根异步解析后供每轮使用（IDE 工作区根优先）
+    resolveWorkspaceRoot: readWorkerRoot,    paused: isPaused,
     closing: () => compromise.reason !== undefined,
     directoryOf,
     delivery,
@@ -352,6 +412,73 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     },
   });
 
+  /** 评估驱动：pending Trigger → gate → 合批建评估（assessment handler 负责 orchestrator 轮） */
+  const evalDriver = createEvalDriver({
+    base: store,
+    store: store.domain,
+    settings: settingsOf,
+    policyVersion: () => store.domain.getValue('policy.version') ?? 'mandate-v1',
+    evalTimeoutMs: () => EVAL_TIMEOUT_MS,
+    now: () => new Date().toISOString(),
+    onEvaluation: (evaluation) => {
+      // info 评估一旦建立即入队 assessment effect：explicit 与 inferred 都走 orchestrator 轮
+      effects.enqueue('assessment', evaluation.id, { triggerId: evaluation.id });
+    },
+  });
+
+  // info assessment effect：读评估批次 → orchestrator 无头轮（真实模型）→ 工具决定落库
+  effects.handle(
+    'assessment',
+    createAssessmentEffectHandler({
+      engine,
+      findEvaluation: (evaluationId) => store.domain.listEvals().find((item) => item.id === evaluationId),
+      tools: () =>
+        buildOrchestratorTools({
+          engine,
+          store,
+          domain: store.domain,
+          registry,
+          requestPass: () => effects.kick(),
+          now: () => new Date().toISOString(),
+          paused: isPaused,
+        }),
+      dispatchTurn: (input) => runOrchestratorTurn(input, buildOrchestratorTools({
+        engine,
+        store,
+        domain: store.domain,
+        registry,
+        requestPass: () => effects.kick(),
+        now: () => new Date().toISOString(),
+        paused: isPaused,
+      })),
+      now: () => new Date().toISOString(),
+    }),
+    {
+      // info 锁丢失后不再发起模型轮，待执行行留库等下一个持有者处理
+      limit: () => (compromise.reason ? 0 : 1),
+      retry: [5_000, 300_000],
+    },
+  );
+
+  /** passes 心跳：推进副作用 + 评估驱动（同一节拍，先 effect 后 eval） */
+  const passes = createPasses({
+    configured: () => true,
+    closing: () => compromise.reason !== undefined,
+    kickEffects: () => effects.kick(),
+    evaluateDue: () => {
+      if (isPaused()) {
+        return;
+      }
+      evalDriver.pass();
+    },
+    reportHealth: (state) =>
+      healthBoard.claim('passes').set({
+        state: state.state,
+        detail: state.detail,
+        at: new Date(state.at).toISOString(),
+      }),
+  });
+
   cached = {
     store,
     domain: store.domain,
@@ -380,8 +507,10 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
       delivery.settleOnRestart();
       effects.start();
       executor.resume();
+      passes.start();
     },
     async stop(): Promise<void> {
+      passes.stop();
       await effects.drain();
     },
     compromised(): boolean {
@@ -396,6 +525,7 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
       detail: compromise.reason ?? '状态目录锁已丢失',
       at: new Date().toISOString(),
     });
+    passes.stop();
     void effects.drain();
   };
   // info 极早丢失（装配完成前）时补一次收尾，避免漏掉停止动作

@@ -167,7 +167,14 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
 
   /** 接单落库并回执 */
   const acceptOf = (evaluation: Evaluation, input: AcceptInput): Ticket => {
-    const { ticket, assignment } = createTicket(domain, registry, input);
+    /** 新工单与首个派工 */
+    const created = createTicket(domain, registry, input);
+    // info 工单必须带上承载原始请求的触发输入：否则 worker 拿不到要做什么，只能报 blocked
+    const withInputs = evaluation.triggerIds.reduce(
+      (ticket, triggerId) => addTicketInput(domain, ticket, triggerId, evaluation.startedAt, false),
+      created.ticket,
+    );
+    const { ticket, assignment } = { ticket: withInputs, assignment: created.assignment };
     // info 接单自带确认回复：只入队，发送由 effect 层承接
     if (input.acknowledgement) {
       replies.send({

@@ -10,6 +10,10 @@ export interface SuperAgentStatements {
   get: ReturnType<DatabaseSync['prepare']>;
   /** 按 Thread 取 Trigger */
   byThread: ReturnType<DatabaseSync['prepare']>;
+  /** 列出全部 Trigger（评估驱动拾取用） */
+  all: ReturnType<DatabaseSync['prepare']>;
+  /** 更新 Trigger 处置去向 */
+  markDisposition: ReturnType<DatabaseSync['prepare']>;
   /** 写入或覆盖订阅 */
   upsertSub: ReturnType<DatabaseSync['prepare']>;
   /** 删除订阅 */
@@ -45,6 +49,8 @@ export function createStatements(db: DatabaseSync): SuperAgentStatements {
     ),
     get: db.prepare('SELECT * FROM trigger_row WHERE id = ?'),
     byThread: db.prepare('SELECT * FROM trigger_row WHERE thread_key = ? ORDER BY at DESC'),
+    all: db.prepare('SELECT * FROM trigger_row ORDER BY at ASC'),
+    markDisposition: db.prepare('UPDATE trigger_row SET disposition = ?, filter_code = ? WHERE id = ?'),
     upsertSub: db.prepare(
       `INSERT INTO subscription (thread_key, ticket_id, own, context, at, node_id)
        VALUES (?, ?, ?, ?, ?, ?)

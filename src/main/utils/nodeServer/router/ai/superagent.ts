@@ -26,6 +26,7 @@ export default {
   [NodeIPCServerUrl.SuperAgentExecutorPause]: Write.setExecutorPaused,
 
   // ===== Trigger / Thread 动作 =====
+  [NodeIPCServerUrl.SuperAgentTriggerHuman]: Write.createHumanTrigger,
   [NodeIPCServerUrl.SuperAgentTriggerRequeue]: Write.requeueTriggerAction,
   [NodeIPCServerUrl.SuperAgentThreadUnsubscribe]: Write.unsubscribeThreadAction,
   [NodeIPCServerUrl.SuperAgentDecisionDismiss]: Write.dismissDecisionAction,

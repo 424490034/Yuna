@@ -52,6 +52,8 @@ export interface DeliverInput {
   assignmentId: string;
   /** 本次要投递的输入 id */
   inputIds: readonly string[];
+  /** 工作目录绝对路径（与 launch 同一解析结果，保证同一工单始终同一根） */
+  directory: string;
 }
 
 /** 执行环境配置 */
@@ -86,6 +88,8 @@ export interface ExecutorDeps {
   closing: () => boolean;
   /** 工单工作目录 */
   directoryOf: (ticket: Ticket) => string;
+  /** 未配置 prepare 命令时使用的真实工作根（异步：宿主按当前 IDE 工作区解析；解析不到返回 undefined） */
+  resolveWorkspaceRoot?: () => Promise<string | undefined>;
   /** 投递幂等端口（缺省时不做去重，用于纯逻辑测试） */
   delivery?: DeliveryPort;
 }
@@ -141,6 +145,30 @@ export class PrepareFailed extends Error {
  */
 export function createExecutor(deps: ExecutorDeps): Executor {
   const { store, effects, slots, assignments, provider } = deps;
+
+  /**
+   * 解析本工单的工作目录。
+   * info 配置了 prepare 命令时用独立工单目录（由其产出代码检出）；
+   * info 未配置时用宿主提供的真实工作根；两者都没有则抛错，绝不落到缓存目录上工作。
+   * @param ticket 工单
+   * @returns 工作目录绝对路径
+   */
+  const resolveTicketDirectory = async (ticket: Ticket): Promise<string> => {
+    const settings = deps.settings();
+    if (settings.prepareCommand.trim()) {
+      return deps.directoryOf(ticket);
+    }
+    const root = deps.resolveWorkspaceRoot
+      ? await deps.resolveWorkspaceRoot()
+      : settings.directoryRoot;
+    if (!root || !root.trim()) {
+      // info 无工作区时立即失败并说明原因，而不是在缓存目录里空转
+      throw new PrepareFailed(
+        'No workspace is open in the IDE and no prepare command is configured, so the worker has nowhere to work',
+      );
+    }
+    return root;
+  };
 
   /** 瞬态失败计数（key: assignment id 或 launch:<assignment id>） */
   const transient = new Map<string, number>();
@@ -219,7 +247,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (!current()) {
       return;
     }
-    const directory = deps.directoryOf(ticket);
+    const directory = await resolveTicketDirectory(ticket);
     // info 目录先准备好（存在即视为已准备），prepare 失败直接抛 PrepareFailed
     await provider.prepare({ ticket, directory });
     if (!current()) {
@@ -238,6 +266,8 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (launchRequest.inputIds.length) {
       deps.delivery?.begin(launchRequest);
     }
+    // info 先标记 running 再派发：整轮派发是长任务，否则工单会整轮都显示 queued
+    assignments.started(ticket.id, assignmentId);
     await provider.launch({
       ticket: stored,
       assignmentId,
@@ -247,11 +277,15 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (launchRequest.inputIds.length) {
       deps.delivery?.confirm(launchRequest);
     }
+    // info 首批输入已随 launch 提示一并交给 worker，这里要显式标记送达，
+    // info 否则 delivery 会把同一批输入再投一遍，形成对同一线程的并发派发
+    if (launchRequest.inputIds.length) {
+      assignments.delivered(ticket.id, assignmentId, launchRequest.inputIds);
+    }
     if (!current()) {
       return;
     }
-    // info 派工开始后标记 running，并立刻排一次投递
-    assignments.started(ticket.id, assignmentId);
+    // info 派工开始后立刻排一次投递（只针对 launch 之后新到的输入）
     effects.enqueue('delivery', ticket.id, { ticketId: ticket.id });
   };
 
@@ -273,7 +307,12 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     }
     deps.delivery?.begin(request);
     try {
-      await provider.deliver({ ticket, assignmentId: target.id, inputIds });
+      await provider.deliver({
+        ticket,
+        assignmentId: target.id,
+        inputIds,
+        directory: await resolveTicketDirectory(ticket),
+      });
     } catch (error) {
       // info 失败即撤销在飞记账，允许该批输入重试
       deps.delivery?.fail(request);

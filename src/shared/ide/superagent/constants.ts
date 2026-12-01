@@ -65,8 +65,9 @@ export const ACCEPT_MODES = ['off', 'observe', 'auto'] as const;
 /** 接受模式类型 */
 export type AcceptMode = (typeof ACCEPT_MODES)[number];
 
-/** 准入表单元格键（三行，未寻址永不可 explicit） */
+/** 准入表单元格键（四行，未寻址永不可 explicit） */
 export const ADMISSION_CELLS = [
+  'listedAddressed',
   'listedUnaddressed',
   'unlistedAddressed',
   'unlistedUnassigned',
@@ -75,6 +76,7 @@ export const ADMISSION_CELLS = [
 
 /** 准入表单元格可选值 */
 export const ADMISSION_OPTIONS = {
+  listedAddressed: ['explicit', 'inferred', 'ignore'],
   listedUnaddressed: ['inferred', 'ignore'],
   unlistedAddressed: ['explicit', 'inferred', 'ignore'],
   unlistedUnassigned: ['inferred', 'ignore'],
@@ -83,6 +85,7 @@ export const ADMISSION_OPTIONS = {
 
 /** 准入表缺省值（与设计文档默认一致） */
 export const ADMISSION_DEFAULTS = {
+  listedAddressed: 'explicit',
   listedUnaddressed: 'inferred',
   unlistedAddressed: 'ignore',
   unlistedUnassigned: 'ignore',

@@ -4,6 +4,10 @@
 import type { LogicFuncProps } from '../../../router';
 import { getSuperAgentRuntime } from '../../../../aiRuntime/superagent/runtime';
 import { EngineRefusal } from '../../../../aiRuntime/superagent/engine';
+import { createTriggerId } from '../../../../aiRuntime/superagent/idsCore';
+import { receiveTrigger } from '../../../../aiRuntime/superagent/intakeCore';
+import { createIntakeDeps } from '../../../../aiRuntime/superagent/intakeWiring';
+import { addTicketInput } from '../../../../aiRuntime/superagent/ticketEngine';
 import { createNotFound, createSuperAgentError } from './httpErrors';
 import { readSettingsBlock } from './httpReadHelpers';
 import { savePromptsOf, saveSettingsBlockOf } from '../../../../aiRuntime/superagent/settingsStore';
@@ -213,6 +217,115 @@ export async function savePrompts(
 export async function recheckSetup(): Promise<{ restarting: true }> {
   // info 启动检查由 setup 流程承接；此处只回答「已受理」，实际重算在下次启动完成
   return { restarting: true };
+}
+
+/**
+ * POST /ai/superagent/triggers/human
+ * 面板人工发起一条任务请求：走摄入扇出——该 Thread 已有工单则作为新输入投递并唤醒它，
+ * 无主时才入队评估。这样同 Thread 的跟进与 blocked 回答都会回到原工单，而不是各建一张新单。
+ * @param props 请求
+ * @returns 受理结果
+ */
+export async function createHumanTrigger(
+  props: LogicFuncProps<unknown, unknown>,
+): Promise<{ stored: boolean; threadKey: string; triggerId: string; fanout: string[] }> {
+  const payload = body<{ text?: string; threadId?: string }>(props);
+  const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
+  if (!text) {
+    throw createSuperAgentError('emptyRequest', 'Request text is required');
+  }
+  const runtime = getSuperAgentRuntime();
+  // info 用户自选 Thread（追问既有工单）时沿用其键；新请求按 ide 线程推导
+  const threadKey =
+    typeof payload?.threadId === 'string' && payload.threadId
+      ? payload.threadId
+      : `ide:thread:harness-console`;
+  /** 消息 id：毫秒级时间戳保证同文本多次发送各自成条 */
+  const objectId = `human-${Date.now()}`;
+  const at = new Date().toISOString();
+  const triggerId = createTriggerId({ source: 'ide', sourceId: 'harness-console', objectId, at });
+  /** 摄入扇出依赖：订阅表 + 工单状态 + 输入落库 + 唤醒 */
+  const deps = createIntakeDeps({
+    registry: runtime.registry,
+    readTicketState: (ticketId) => {
+      const ticket = runtime.domain.getTicket(ticketId);
+      return ticket
+        ? {
+            id: ticket.id,
+            open: !ticket.ended,
+            endedByHuman: ticket.ended?.by === 'human',
+          }
+        : undefined;
+    },
+    hasTrigger: (id) => Boolean(runtime.store.getTrigger(id)),
+    saveTrigger: (trigger) => {
+      // info 面板发送者视为本机用户（ide 来源白名单默认含本机用户，见设置）
+      const outcome = runtime.store.insertTrigger({
+        id: trigger.id,
+        source: 'ide',
+        sourceId: 'harness-console',
+        actor: 'local-user',
+        human: trigger.human,
+        objectId,
+        threadKey: trigger.threadKey,
+        preview: text.slice(0, 500),
+        at: trigger.at,
+        payload: JSON.stringify({ replyToAgent: true, surface: 'harness' }),
+        disposition: trigger.listened ? 'pending' : 'filtered',
+        nodeId: 'local',
+      });
+      if (outcome === 'duplicate') {
+        throw createSuperAgentError('notAdmissible', 'Duplicate request');
+      }
+    },
+    saveDisposition: (id, disposition) => {
+      // info 被过滤才记 filtered
+      if (disposition.filtered) {
+        runtime.store.markDisposition(id, 'filtered', disposition.filtered);
+        return;
+      }
+      // info 仅当扇出对象中存在「拥有者」（活跃且非 context-only 订阅）时才算已被工单接手；
+      // info 无拥有者必须保持 pending，否则评估驱动不会拾取这条无主候选
+      const owners = disposition.fanout.filter((ticketId) => {
+        const ticket = runtime.domain.getTicket(ticketId);
+        if (!ticket || ticket.ended) {
+          return false;
+        }
+        const sub = runtime.registry.followsOf(ticketId).find((item) => item.threadKey === threadKey);
+        return !sub?.context;
+      });
+      if (owners.length > 0) {
+        runtime.store.markDisposition(id, 'fanned-out');
+      }
+    },
+    addInput: (ticketId, incomingTriggerId, contextOnly) => {
+      const ticket = runtime.domain.getTicket(ticketId);
+      if (!ticket) {
+        return;
+      }
+      addTicketInput(runtime.domain, ticket, incomingTriggerId, at, contextOnly);
+    },
+    queueForEval: () => {
+      // info 无主候选由评估驱动在下一轮心跳拾取，此处只需唤醒一次心跳
+      runtime.effects.kick();
+    },
+    wake: (ticketId) => {
+      const ticket = runtime.domain.getTicket(ticketId);
+      if (ticket) {
+        runtime.executor.deliver(ticket);
+      }
+    },
+  });
+  const outcome = receiveTrigger(deps, {
+    id: triggerId,
+    threadKey,
+    human: true,
+    listened: true,
+    at,
+  });
+  // info 落库成功立即请跑一轮评估驱动（不等 2s 心跳）
+  runtime.effects.kick();
+  return { stored: outcome.result === 'stored', threadKey, triggerId, fanout: outcome.fanout };
 }
 
 /**

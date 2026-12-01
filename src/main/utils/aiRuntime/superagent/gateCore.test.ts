@@ -111,8 +111,8 @@ describe('gate 白名单与寻址', () => {
 });
 
 describe('gate 三行三列单元格选择', () => {
-	it('名单内寻址走 addressed 直通，名单内未寻址=listedUnaddressed', () => {
-		expect(admissionCell(true, true)).toBe('unlistedAddressed');
+	it('名单内寻址走 addressed 直通，单元格=listedAddressed（默认 explicit 与直通一致）', () => {
+		expect(admissionCell(true, true)).toBe('listedAddressed');
 		expect(admissionCell(true, false)).toBe('listedUnaddressed');
 	});
 
