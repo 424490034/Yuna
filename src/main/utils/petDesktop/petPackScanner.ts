@@ -74,6 +74,8 @@ export interface PetPackEntry {
   root: string;
   config: PackConfig;
   animUrlBase: string;
+  /** 表情贴纸 URL 基址（/pet-meme/<root>；无 memes 目录时仍给出约定基址，取图 404） */
+  memeUrlBase: string;
 }
 
 /** 扫描失败条目（root + 失败原因码） */
@@ -93,6 +95,9 @@ const RESERVED_INSTANCE_IDS = ['main'];
 
 /** root → 动画目录绝对路径 注册表（每次扫描刷新，素材解析消费） */
 const animDirRegistry = new Map<string, string>();
+
+/** root → 表情贴纸目录绝对路径 注册表（存在 `<root>-memes/` 才登记；贴纸静态路由消费） */
+const memeDirRegistry = new Map<string, string>();
 
 /** 校验配置是否满足 PackConfig 最低结构（关键字段存在且类型正确） */
 function isValidPackConfig(value: unknown): value is PackConfig {
@@ -116,7 +121,13 @@ function isValidPackConfig(value: unknown): value is PackConfig {
     return false;
   }
   const events = rec.events as Record<string, unknown>;
-  return isStrArr(events.balance) && isStrArr(events.whisper) && isStrArr(events.workStatus)
+  // info workStatus 兼容一维（社区原始）与二维（适配后六档）两种形状
+  const isWorkStatusOk =
+    Array.isArray(events.workStatus) &&
+    events.workStatus.every(
+      (tier) => typeof tier === 'string' || (Array.isArray(tier) && tier.every((name) => typeof name === 'string')),
+    );
+  return isStrArr(events.balance) && isStrArr(events.whisper) && isWorkStatusOk
     && Array.isArray(rec.pets) && rec.pets.every((item) => typeof item === 'string' && item.length > 0);
 }
 
@@ -169,7 +180,12 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
       takenIds.add(id);
     }
     animDirRegistry.set(root, animDir);
-    result.packs.push({ root, config: parsed, animUrlBase: `/pet-asset/${root}` });
+    // info 表情贴纸目录可选：存在才登记（贴纸静态路由与渲染层取图消费）
+    const memeDir = path.join(baseDir, `${root}-memes`);
+    if (fs.existsSync(memeDir) && fs.statSync(memeDir).isDirectory()) {
+      memeDirRegistry.set(root, memeDir);
+    }
+    result.packs.push({ root, config: parsed, animUrlBase: `/pet-asset/${root}`, memeUrlBase: `/pet-meme/${root}` });
   }
   // info 第二遍：孤立 config 文件（缺 -animation/ 目录）显式报错
   for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
@@ -187,6 +203,7 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
 /** 扫描双轨 pack：内置目录优先（其实例 id / root 占位优先），随后 userData */
 export function scanPetPacks(userDataRoot: string, builtinRoot: string): PetPackScanResult {
   animDirRegistry.clear();
+  memeDirRegistry.clear();
   const result: PetPackScanResult = { packs: [], errors: [] };
   const takenIds = new Set<string>();
   scanBaseDir(builtinRoot, takenIds, result);
@@ -216,4 +233,27 @@ export function resolveAssetFilePath(root: string, file: string): string | null 
 export function resolveAssetUrl(root: string, file: string): string | null {
   const filePath = resolveAssetFilePath(root, file);
   return filePath === null ? null : `/pet-asset/${root}/${file}`;
+}
+
+/** 表情贴纸目录是否已登记（贴纸静态路由放行判定） */
+export function hasMemeDir(root: string): boolean {
+  return memeDirRegistry.has(root);
+}
+
+/** root 已登记且文件名合法时，返回贴纸目录内目标文件的绝对路径（不存在返回 null） */
+export function resolveMemeFilePath(root: string, file: string): string | null {
+  const memeDir = memeDirRegistry.get(root);
+  if (!memeDir || !isSafeFileName(file)) {
+    return null;
+  }
+  const filePath = path.join(memeDir, file);
+  // info 存在性校验兜底穿越防护，非普通文件一律拒绝
+  try {
+    if (!fs.statSync(filePath).isFile()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return filePath;
 }

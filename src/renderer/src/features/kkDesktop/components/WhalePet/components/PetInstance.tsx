@@ -118,6 +118,7 @@ export const PetInstance = memo(
             placement={bubblePlacement}
             petSize={instance.size}
             font={font}
+            packRoot={instance.packRoot}
             onClick={onBubbleClick}
           />
           <PetStage

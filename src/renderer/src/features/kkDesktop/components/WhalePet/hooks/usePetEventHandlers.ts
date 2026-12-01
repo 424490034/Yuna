@@ -14,6 +14,7 @@ import { formatDuration } from './useIdeWorkEvents';
 import type { WorkOutputBubbleState } from './useWorkOutputBubble';
 import { useIdeVoiceSpeak } from '../../../../../apis/ai/ideVoice';
 import { ANIMATION_GROUPS } from '../consts/animations';
+import type { PetAnimations } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playSuccess, playFail } from '../utils/sound';
@@ -65,6 +66,8 @@ export type PetEventHandlersOptions = {
     playSpecial: (name: string, bubble?: string) => void;
     startWorkLoop: () => void;
     stopWorkLoop: () => void;
+    /** 结束整段工作（停轮播 + 重置工作状态台词计时与档位） */
+    endWork: () => void;
     playWorkSpecial: (name: string) => void;
   };
   /** 设置订阅结果（含 ref） */
@@ -85,6 +88,10 @@ export type PetEventHandlersOptions = {
   chatPersona?: string;
   /** 对话 pack 条目级人设（三层第二层；来源见 usePetChatEntry 的 packPersona 说明） */
   chatPackPersona?: string;
+  /** 对话 pack 内表情贴纸索引（名称 → 用途描述；非空优先于内置静态表） */
+  chatPackMemes?: Record<string, string>;
+  /** 对话 pack 内动画清单（动作标签随包；缺省用内置动作清单） */
+  chatPackAnimations?: PetAnimations;
   /** 对话当下环境行（城市/天气；可空） */
   chatEnvLine?: string;
 };
@@ -174,6 +181,8 @@ export const usePetEventHandlers = ({
   chatPetId = 'main',
   chatPersona = '',
   chatPackPersona,
+  chatPackMemes,
+  chatPackAnimations,
   chatEnvLine = '',
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
@@ -234,6 +243,8 @@ export const usePetEventHandlers = ({
     petId: chatPetId,
     persona: chatPersona,
     packPersona: chatPackPersona,
+    packMemes: chatPackMemes,
+    packAnimations: chatPackAnimations,
     envLine: chatEnvLine,
     // info 对话回复念出：沿用交互分类门禁与音源优先级，总开关关闭时静默
     onSpeak: useCallback(
@@ -341,7 +352,8 @@ export const usePetEventHandlers = ({
   const handleWorkEnd = useCallback(
     (result: WorkEndResult) => {
       animation.isWorkingRef.current = false;
-      animation.stopWorkLoop();
+      // info 收工：结束整段工作（停轮播并重置工作状态台词计时/档位）
+      animation.endWork();
       workOutput.stop();
       animation.phaseRef.current = 'special';
       /** 提示音设置切片 */

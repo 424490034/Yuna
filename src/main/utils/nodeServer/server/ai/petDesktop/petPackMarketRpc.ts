@@ -58,6 +58,8 @@ export interface PetPackMarketResponse {
   installing?: boolean;
   /** 最近进度（status） */
   progress?: PetPackInstallProgress;
+  /** 卸载移除的实例 id 列表（uninstall） */
+  removedPets?: string[];
 }
 
 type Props = LogicFuncProps<PetPackMarketBody, PetPackMarketResponse>;

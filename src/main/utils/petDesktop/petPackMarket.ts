@@ -415,6 +415,7 @@ const PRESERVED_USER_KEYS = [
  * 社区 config → 我们 PackConfig 契约适配：
  * - categories: {id,weight,actions} → {key,items}（weight 丢弃）
  * - moves.actions: [{name}] → string[]
+ * - events.workStatus: string[] → string[][]（社区一维逐项升为单元素组，保持档位数）
  * - 台词/贴纸字段透传为 persona/memes 扩展
  */
 export function normalizeCommunityConfig(raw: unknown, petId: string): Record<string, unknown> {
@@ -439,9 +440,16 @@ export function normalizeCommunityConfig(raw: unknown, petId: string): Record<st
   /** moves.actions 形状转换 */
   const moves = (animations.moves ?? {}) as Record<string, unknown>;
   const rawMoveActions = Array.isArray(moves.actions) ? moves.actions : [];
-  const moveActions = rawMoveActions.map((item) =>
-    typeof item === 'string' ? item : typeof (item as Record<string, unknown>)?.name === 'string' ? (item as Record<string, unknown>).name : '',
-  ).filter((name) => name.length > 0);
+  const moveActions = rawMoveActions
+    .map((item) => {
+      if (typeof item === 'string') {
+        return item;
+      }
+      /** 对象形态动作名 */
+      const name = (item as Record<string, unknown> | null)?.name;
+      return typeof name === 'string' ? name : '';
+    })
+    .filter((name) => name.length > 0);
   /** pets[] 取首个默认实例（id 归一为传入 petId，size 缺省 462） */
   const rawPets = Array.isArray(rec.pets) ? rec.pets : [];
   const firstPet = (rawPets[0] ?? {}) as Record<string, unknown>;
@@ -450,6 +458,24 @@ export function normalizeCommunityConfig(raw: unknown, petId: string): Record<st
     id: petId,
     ...(typeof firstPet.size !== 'number' ? { size: 462 } : {}),
   };
+  /** 事件池（社区形状归一：workStatus 一维逐项升为单元素组，二维保持原样） */
+  const rawEvents = (animations.events ?? {}) as Record<string, unknown>;
+  const balancePool = Array.isArray(rawEvents.balance)
+    ? rawEvents.balance.filter((name): name is string => typeof name === 'string')
+    : [];
+  const whisperPool = Array.isArray(rawEvents.whisper)
+    ? rawEvents.whisper.filter((name): name is string => typeof name === 'string')
+    : [];
+  const rawWorkStatus = Array.isArray(rawEvents.workStatus) ? rawEvents.workStatus : [];
+  /** 工作状态档位池（一维字符串 → 单元素组；已是数组则仅收字符串成员） */
+  const workStatusPool: string[][] = rawWorkStatus
+    .map((tier) => {
+      if (Array.isArray(tier)) {
+        return tier.filter((name): name is string => typeof name === 'string');
+      }
+      return typeof tier === 'string' ? [tier] : [];
+    })
+    .filter((tier) => tier.length > 0);
   /** 输出契约形状 */
   return {
     idle: animations.idle ?? [],
@@ -458,10 +484,10 @@ export function normalizeCommunityConfig(raw: unknown, petId: string): Record<st
     clicks: animations.clicks ?? [],
     moves: { ...(moves as Record<string, unknown>), actions: moveActions },
     categories,
-    events: animations.events ?? { balance: [], whisper: [], workStatus: [] },
+    events: { balance: balancePool, whisper: whisperPool, workStatus: workStatusPool },
     sleep: animations.sleep,
     pets: [petInstance],
-    // info 扩展字段：人设台词与贴纸索引（扫描器透传，渲染层后续消费）
+    // info 扩展字段：人设台词与贴纸索引（扫描器透传，渲染层按实例 packRoot 消费）
     persona: {
       ...(typeof rec.whisperPrompt === 'string' ? { whisperPrompt: rec.whisperPrompt } : {}),
       ...(Array.isArray(rec.sleepRefuseTexts) ? { sleepRefuseTexts: rec.sleepRefuseTexts } : {}),

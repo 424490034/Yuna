@@ -7,8 +7,8 @@ import React, {
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
 import { resolveInstanceAnimUrl } from './hooks/packRegistry';
+import { resolvePetAssetUrl } from './utils/assetUrl';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
-import { StoreStorageKey } from '../../../../consts/storage';
 
 /** N 实例编排再导出（PetStageGroup 实现拆分至 components/ 保持单文件 ≤250 行） */
 export { PetStageGroup };
@@ -94,28 +94,8 @@ const WATCHDOG_TICK_MS = 500;
 /** 起播失败后的重试间隔（ms） */
 const PLAY_RETRY_INTERVAL_MS = 1000;
 
-/** 素材静态路由前缀（主进程 petApi 下发的相对路径约定） */
-const PET_ASSET_PATH_PREFIX = '/pet-asset/';
-
-/** 读取 nodeServer 端口（优先 store 动态值，缺省按环境回退 dev/prod 约定端口） */
-const resolveServePort = (): number => {
-  /** store 动态端口 */
-  const portUnknown = window.electron?.store?.get(StoreStorageKey.LocalServePort);
-  const portNum = typeof portUnknown === 'number' ? portUnknown : NaN;
-  if (!Number.isNaN(portNum) && portNum > 0) {
-    return portNum;
-  }
-  const env = (process.env.NODE_ENV ?? 'production').toLowerCase();
-  return env === 'development' ? 13114 : 14520;
-};
-
-/** 把主进程下发的 /pet-asset/ 相对路径改写为 nodeServer 绝对地址（桌宠窗页面 origin 非 nodeServer，直赋相对路径必 404） */
-export const resolvePetAssetUrl = (url: string): string => {
-  if (!url.startsWith(PET_ASSET_PATH_PREFIX)) {
-    return url;
-  }
-  return `http://127.0.0.1:${resolveServePort()}/api${url}`;
-};
+/** 素材相对路径改写工具再导出（气泡贴纸与舞台动画共用同一端口与前缀规则） */
+export { resolvePetAssetUrl } from './utils/assetUrl';
 
 /** 缓冲状态（按宿主元素持有，兼容 StrictMode 双挂载） */
 type BufferState = {

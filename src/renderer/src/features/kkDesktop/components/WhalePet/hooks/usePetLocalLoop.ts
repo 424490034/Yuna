@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
-import type { SleepAnimationSet } from '../consts/animationConfig';
+import type { SleepAnimationSet, SleepPhrasePools } from '../consts/animationConfig';
 import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
@@ -34,6 +34,8 @@ export type PetLocalLoopOptions = {
   packRoot?: string;
   /** 睡姿套数组（多套随机挑整套；缺省按 packRoot 解析） */
   sleepSets?: readonly SleepAnimationSet[];
+  /** 包级睡觉台词（随包接管：入睡/醒来覆盖；缺省回落内置文案） */
+  packSleepPhrases?: SleepPhrasePools | null;
   /** 梦话周期毫秒（缺省 60s；<=0 关闭） */
   sleepTalkMs?: number;
 };
@@ -115,7 +117,11 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     }
     phaseRef.current = 'sleep-enter';
     clearIdleTimer();
-    optionsRef.current.onSay(pickPhrase(PET_PHRASES.sleep));
+    /** 包层入睡台词（无覆盖回落内置文案） */
+    const enterPool = optionsRef.current.packSleepPhrases?.sleepEnter;
+    optionsRef.current.onSay(
+      enterPool && enterPool.length > 0 ? pickPhrase(enterPool) : pickPhrase(PET_PHRASES.sleep),
+    );
     /** 挑中的一整套睡姿（记录供唤醒段取 end） */
     const picked = pickSleepSet(sleepSets);
     pickedSetRef.current = picked;
@@ -148,6 +154,11 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
       sleepMarkRef.current.awake();
       phaseRef.current = 'idle';
       clearIdleTimer();
+      /** 包层醒来台词（无覆盖回落内置文案） */
+      const wakePool = optionsRef.current.packSleepPhrases?.sleepWake;
+      if (wakePool && wakePool.length > 0) {
+        optionsRef.current.onSay(pickPhrase(wakePool));
+      }
       /** 唤醒段（与入睡同套的 end 段；未挑中睡姿套时直接回待机） */
       const end = pickedSetRef.current?.end;
       pickedSetRef.current = null;

@@ -152,6 +152,24 @@ describe('normalizeCommunityConfig 社区 config 适配', () => {
     expect(out.persona).toMatchObject({ whisperPrompt: '你是测试宠', sleepStartTexts: ['晚安'] });
     expect(out.memes).toEqual({ 开心: '开心时发' });
   });
+
+  it('events.workStatus 一维逐项升为单元素组，二维原样保留', () => {
+    /** 社区原始 config（workStatus 为一维字符串数组） */
+    const raw = buildConfig(['gemini']);
+    (raw.events as { workStatus: unknown }).workStatus = ['第一档', '第二档', '第三档'];
+    /** 一维适配产物 */
+    const flat = market.normalizeCommunityConfig(raw, 'gemini') as {
+      events: { workStatus: string[][] };
+    };
+    expect(flat.events.workStatus).toEqual([['第一档'], ['第二档'], ['第三档']]);
+
+    /** 已是二维（每组多词条）时仅收字符串成员 */
+    (raw.events as { workStatus: unknown }).workStatus = [['开工'], ['埋头', 42], []];
+    const nested = market.normalizeCommunityConfig(raw, 'gemini') as {
+      events: { workStatus: string[][] };
+    };
+    expect(nested.events.workStatus).toEqual([['开工'], ['埋头']]);
+  });
 });
 
 describe('installPack / uninstallPack 安装卸载', () => {

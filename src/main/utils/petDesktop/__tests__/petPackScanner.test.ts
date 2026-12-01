@@ -6,6 +6,8 @@ import {
   scanPetPacks,
   resolveAssetUrl,
   resolveAssetFilePath,
+  hasMemeDir,
+  resolveMemeFilePath,
 } from '../petPackScanner';
 
 /** 生成一份合法 pack 配置（最小合法结构 + 指定实例 id） */
@@ -172,5 +174,46 @@ describe('resolveAssetUrl / resolveAssetFilePath 素材隔离', () => {
     const filePath = resolveAssetFilePath('pig', 'idle.webm');
     expect(filePath).not.toBeNull();
     expect(fs.existsSync(filePath as string)).toBe(true);
+  });
+});
+
+describe('表情贴纸目录登记与取图', () => {
+  it('存在 <root>-memes/ 时登记并给出 memeUrlBase', () => {
+    writePack(userDataRoot, 'pig', buildConfig(['pig']), ['idle.webm']);
+    fs.mkdirSync(path.join(userDataRoot, 'pig-memes'));
+    fs.writeFileSync(path.join(userDataRoot, 'pig-memes', '开心.png'), 'png', 'utf-8');
+    const result = scanPetPacks(userDataRoot, builtinRoot);
+    expect(result.packs[0].memeUrlBase).toBe('/pet-meme/pig');
+    expect(hasMemeDir('pig')).toBe(true);
+    const memePath = resolveMemeFilePath('pig', '开心.png');
+    expect(memePath).not.toBeNull();
+    expect(fs.existsSync(memePath as string)).toBe(true);
+  });
+
+  it('无 memes 目录时不登记（贴纸路由 404）', () => {
+    writePack(userDataRoot, 'pig', buildConfig(['pig']), ['idle.webm']);
+    scanPetPacks(userDataRoot, builtinRoot);
+    expect(hasMemeDir('pig')).toBe(false);
+    expect(resolveMemeFilePath('pig', '开心.png')).toBeNull();
+  });
+
+  it('贴纸取图同样拒绝穿越与非存在文件', () => {
+    writePack(userDataRoot, 'pig', buildConfig(['pig']), ['idle.webm']);
+    fs.mkdirSync(path.join(userDataRoot, 'pig-memes'));
+    fs.writeFileSync(path.join(userDataRoot, 'pig-memes', '开心.png'), 'png', 'utf-8');
+    scanPetPacks(userDataRoot, builtinRoot);
+    expect(resolveMemeFilePath('pig', '../pig-config.json')).toBeNull();
+    expect(resolveMemeFilePath('pig', 'missing.png')).toBeNull();
+    expect(resolveMemeFilePath('unknown', '开心.png')).toBeNull();
+  });
+
+  it('workStatus 一维形状（社区原始）仍视为合法配置', () => {
+    /** 社区一维 workStatus 配置 */
+    const raw = buildConfig(['pig']);
+    (raw.events as { workStatus: unknown }).workStatus = ['a', 'b'];
+    writePack(userDataRoot, 'pig', raw, ['idle.webm']);
+    const result = scanPetPacks(userDataRoot, builtinRoot);
+    expect(result.packs.map((entry) => entry.root)).toEqual(['pig']);
+    expect(result.errors).toEqual([]);
   });
 });
