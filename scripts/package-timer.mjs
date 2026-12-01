@@ -5,7 +5,7 @@
  *
  * 打包计时脚本：
  *   阶段 1：清理构建目录（串行）
- *   阶段 2：Vite 构建 + OpenClaw 打包 + 预装技能打包 + OMP Worker 打包（并行）
+ *   阶段 2：预装技能打包（串行）→ Vite 构建 + OpenClaw 打包 + OMP Worker 打包（并行）
  *   阶段 3：预打包处理（串行）
  *   阶段 4：Electron Builder 打包（串行）
  *
@@ -170,6 +170,7 @@ async function runParallel(tasks) {
         cwd: ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: true,
+        env: task.env ? { ...process.env, ...task.env } : process.env,
       });
 
       // 前缀标识，用于区分并行任务的输出
@@ -268,8 +269,20 @@ try {
 
   records.push(runSerial('清理构建目录', cleanCmd));
 
+  // 预装技能打包改为串行、先于并行构建执行：
+  // Vite 构建配置加载时会按输入指纹同步同一产物目录（build/preinstalled-skills），
+  // 与独立的技能打包任务并行运行会互相清除/复制产物，触发瞬时 ENOENT 中断打包。
+  // 此处先串行产出完整产物，随后 Vite 构建以 SKIP_PREINSTALLED_SKILLS=1 仅按指纹复用，
+  // 避免重复构建与并发写冲突。
+  if (!isTestMode) {
+    records.push(runSerial('打包预装技能', 'node scripts/bundle-preinstalled-skills.mjs'));
+  }
+
   // 阶段 2：构建任务并行执行
-  const parallelTasks = [{ name: 'Vite 构建', cmd: 'pnpm run build' }];
+  const parallelTasks = [
+    // SKIP 预装技能：产物已在上方串行生成，Vite 加载配置时仅做指纹校验并复用，避免二次构建与并发写冲突
+    { name: 'Vite 构建', cmd: 'pnpm run build', env: { SKIP_PREINSTALLED_SKILLS: '1' } },
+  ];
 
   // 国产四族 tokenizer 词表检查与安装（下载 + SHA-256 校验，已就位时仅校验秒级完成）
   // afterPack 阶段从本地缓存复制词表进产物；缺失仅出警告且运行期降级近似计数，故失败不阻断打包
@@ -303,7 +316,6 @@ try {
 
     parallelTasks.push(
       { name: '打包 OpenClaw', cmd: openclawCmd },
-      { name: '打包预装技能', cmd: 'node scripts/bundle-preinstalled-skills.mjs' },
       { name: '打包 OMP Worker', cmd: 'node scripts/bundle-ide-tool.mjs' },
     );
   }
