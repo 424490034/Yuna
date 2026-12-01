@@ -216,4 +216,21 @@ describe('表情贴纸目录登记与取图', () => {
     expect(result.packs.map((entry) => entry.root)).toEqual(['pig']);
     expect(result.errors).toEqual([]);
   });
+
+  it('pets 为对象形态（社区包 { id, name, ... }）时仍合法且按 id 判重', () => {
+    /** 社区对象形态 pets */
+    const raw = buildConfig([]);
+    raw.pets = [{ id: 'pig', name: '猪猪', size: 462 }];
+    writePack(userDataRoot, 'pig', raw, ['idle.webm']);
+    const objResult = scanPetPacks(userDataRoot, builtinRoot);
+    expect(objResult.packs.map((entry) => entry.root)).toEqual(['pig']);
+    expect(objResult.errors).toEqual([]);
+
+    // info 对象形态仍参与 id 唯一性校验：撞保留 id 应跳过
+    const dupRaw = buildConfig([]);
+    dupRaw.pets = [{ id: 'main', name: '主宠' }];
+    writePack(userDataRoot, 'dup', dupRaw, ['idle.webm']);
+    const dupResult = scanPetPacks(userDataRoot, builtinRoot);
+    expect(dupResult.errors).toEqual([{ root: 'dup', error: 'id-conflict' }]);
+  });
 });
