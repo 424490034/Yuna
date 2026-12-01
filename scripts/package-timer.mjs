@@ -36,6 +36,11 @@ const { readBuildConfig, validateExtraResources, formatValidationReport } = pack
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 
+// 打包子进程统一剔除 NODE_PATH：外部环境若把 NODE_PATH 指向其它已安装应用，
+// 会污染打包期依赖解析（例如误解析到别的 app.asar.unpacked 下的原生包）
+const buildEnv = { ...process.env };
+delete buildEnv.NODE_PATH;
+
 // 是否为测试模式（跳过 OpenClaw、预装技能与 OMP Worker 打包）
 const isTestMode = process.argv.includes('--test');
 
@@ -138,6 +143,7 @@ function runSerial(name, cmd) {
     cwd: ROOT,
     stdio: 'inherit',
     shell: true,
+    env: buildEnv,
   });
   const cost = Date.now() - start;
 
@@ -170,7 +176,7 @@ async function runParallel(tasks) {
         cwd: ROOT,
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: true,
-        env: task.env ? { ...process.env, ...task.env } : process.env,
+        env: task.env ? { ...buildEnv, ...task.env } : buildEnv,
       });
 
       // 前缀标识，用于区分并行任务的输出
