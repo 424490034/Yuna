@@ -14,8 +14,9 @@ import path from 'node:path';
 import {
   makeTempDir,
   cloneRepo,
+  readRepositoryHeadCommit,
 } from './marketplaceSources';
-import { copyPathReplacingWithValidation } from './marketplaceReplace';
+import { copyPathReplacingWithAsyncValidation } from './marketplaceReplace';
 import { loadTrustedPluginKeys } from '../../../downloadPlugins/external/signature';
 import {
   computePluginDigestSync,
@@ -46,6 +47,8 @@ import { parseMarketplaceCatalogPlugins, validatePluginManifest } from './plugin
 import { resolveCatalogVersionForEntry } from './pluginCatalogVersion';
 import { invalidatePluginDirSnapshot } from './pluginDirSnapshot';
 import { resolveInstallCompatibilityError } from './pluginCompatibilityRuntime';
+import { runPluginBuildGate, type PluginBuildApprovalAsker } from './pluginBuildApprovalRuntime';
+import { buildPluginOriginMetadata } from './pluginBuildApprovalCore';
 
 /** 已安装插件记录（与 PluginManagerService 的持久化记录同形，type-only 引用避免运行时循环） */
 export interface InstalledRecordLike {
@@ -296,6 +299,8 @@ export interface InstallMarketplacePluginParams {
   onStage?: (stage: PluginInstallStage) => void;
   /** 取消信号（阶段边界生效；提交前取消不触碰旧安装） */
   signal?: AbortSignal;
+  /** 构建放行询问通道（缺失时含构建脚本的插件按拒绝处理） */
+  askBuildApproval?: PluginBuildApprovalAsker;
 }
 
 /** 市场插件源物化入参 */
@@ -666,12 +671,14 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       entry: pluginEntry,
       stagedDir: staged.stageDir,
     }).version;
+    // info 锁定源提交（远程 git 源才有；本地目录/直链源返回 null），便于复现安装内容
+    const sourceCommit = await readRepositoryHeadCommit(staged.stageDir);
     // info 完整性校验在提交前执行：失败只丢弃新副本，旧安装保持原样
     reportStage(params, 'verifying');
     const expectedDigest = resolveEntryIntegrity(pluginEntry);
     const trustedKeys = params.trustedKeys ?? loadTrustedPluginKeys();
     const verifiedResults: PluginIntegrityResult[] = [];
-    const validateStaged = (dir: string): void => {
+    const validateStaged = async (dir: string): Promise<void> => {
       const result = verifyPluginDirectoryForInstall({
         pluginDir: dir,
         entry: pluginEntry,
@@ -689,14 +696,21 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
       if (incompatible) {
         throw new Error(incompatible);
       }
+      // info 构建门控同样排在完整性校验之后：脚本来自包内容，必须先可信再执行
+      await runPluginBuildGate({
+        pluginDir: dir,
+        pluginName: params.pluginName,
+        marketplaceName: params.marketplaceName,
+        ...(params.askBuildApproval ? { askBuildApproval: params.askBuildApproval } : {}),
+      });
       verifiedResults.push(result);
     };
     if (path.resolve(staged.stageDir) !== path.resolve(targetDir)) {
       // info 落位提交前最后检查：已取消则丢弃新副本，旧安装保持不变
       reportStage(params, 'writing');
-      copyPathReplacingWithValidation(staged.stageDir, targetDir, validateStaged);
+      await copyPathReplacingWithAsyncValidation(staged.stageDir, targetDir, validateStaged);
     } else {
-      validateStaged(targetDir);
+      await validateStaged(targetDir);
     }
     ensurePluginMetadataForInstall(targetDir, params.pluginName, pluginEntry);
     if (!isRecognizedPluginDirectorySync(targetDir)) {
@@ -706,13 +720,22 @@ export async function installMarketplacePlugin(params: InstallMarketplacePluginP
     const verified = verifiedResults[0];
     const finalDigest =
       !metadataSynthesized && verified ? verified.digest : computePluginDigestSync(targetDir);
+    // info origin 统一构造后落盘：version/sourceCommit 为空时写 undefined，避免 null 污染元数据类型
+    const origin = buildPluginOriginMetadata({
+      sourceKind: normalizePluginSourceKind(pluginEntry.source),
+      sourceRef: params.marketplaceName,
+      version: installedVersion ?? undefined,
+      sourceCommit,
+    });
     writeInstallMeta(targetDir, {
       pluginId: `${params.pluginName}@${params.marketplaceName}`,
       pluginName: params.pluginName,
       marketplaceName: params.marketplaceName,
-      version: installedVersion ?? undefined,
-      installedAt: new Date().toISOString(),
-      sourceKind: normalizePluginSourceKind(pluginEntry.source),
+      sourceKind: origin.sourceKind,
+      sourceRef: origin.sourceRef,
+      installedAt: origin.installedAt,
+      version: origin.version ?? undefined,
+      sourceCommit: origin.sourceCommit ?? undefined,
       disabled,
       digest: finalDigest,
       ...(verified ? { signatureStatus: verified.signatureStatus } : {}),

@@ -342,6 +342,8 @@ export enum StoreStorageKey {
   IdeYunaPluginConfig = 'IDE_YUNA_PLUGIN_CONFIG',
   // info IDE Yuna 插件市场自动更新模式（off/notify/auto）
   IdeYunaPluginAutoUpdate = 'IDE_YUNA_PLUGIN_AUTO_UPDATE',
+  // info IDE Yuna 插件构建放行选择（市场:插件名 → allow/deny）
+  IdeYunaPluginBuildApprovals = 'IDE_YUNA_PLUGIN_BUILD_APPROVALS',
   // info IDE Yuna 工作区级设置覆盖层（按工作区身份键覆盖全局设置）
   IdeYunaSettingsWorkspaceStore = 'IDE_YUNA_SETTINGS_WORKSPACE_STORE',
   IdeYunaTeamStore = 'IDE_YUNA_TEAM_STORE',

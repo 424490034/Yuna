@@ -23629,6 +23629,61 @@ button.ref-scm-section-head--toggle:hover {
   margin: 0;
 }
 
+.ref-settings-plugins-build-scripts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-settings-plugins-build-scripts-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--void-fg-2);
+}
+
+.ref-settings-plugins-build-script-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ref-settings-plugins-build-script-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--void-radius-sm, 8px);
+  border: 1px solid var(--void-border-soft);
+  background: var(--void-bg-1);
+}
+
+.ref-settings-plugins-build-script-name {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--void-fg-1);
+}
+
+.ref-settings-plugins-build-script-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--void-fg-3);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+.ref-settings-plugins-build-remember {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
 .ref-settings-plugins-update-list {
   display: flex;
   flex-direction: column;

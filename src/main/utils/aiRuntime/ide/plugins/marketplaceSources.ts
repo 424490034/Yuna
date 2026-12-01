@@ -177,8 +177,30 @@ export async function cloneRepo(source: { kind: 'github' | 'git'; repo?: string;
   }
 }
 
-/** 下载远程清单文件（非 2xx 抛错；落盘前确保父目录存在） */
-export async function downloadFile(url: string, targetFile: string): Promise<void> {
+/**
+ * 读取工作目录当前提交号（未初始化 git 或读取失败返回 null）
+ *
+ * 安装时可锁定源提交，便于复现安装内容与升级比对。
+ * 先做 `.git` 存在性判断：普通目录不启动 git 子进程，避免无谓开销。
+ *
+ * @param workDir 仓库工作目录
+ * @returns 提交号；不可用为 null
+ */
+export async function readRepositoryHeadCommit(workDir: string): Promise<string | null> {
+  try {
+    // info `.git` 可能是目录（普通仓库）或文件（worktree/submodule），两者都视为 git 仓库
+    if (!fs.existsSync(path.join(workDir, '.git'))) {
+      return null;
+    }
+    const commit = await simpleGit(workDir).revparse(['HEAD']);
+    const trimmed = commit.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 下载远程清单文件（非 2xx 抛错；落盘前确保父目录存在） */export async function downloadFile(url: string, targetFile: string): Promise<void> {
   const fetchImpl = await resolveDownloadProxyFetch(globalThis.fetch);
   const response = await fetchImpl(url);
   if (!response.ok) {

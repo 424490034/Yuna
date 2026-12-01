@@ -17,12 +17,19 @@ export type PluginInstallJobPhase =
 	| 'resolving'
 	| 'materializing'
 	| 'verifying'
+	| 'awaiting-build-approval'
 	| 'writing'
 	| 'activating'
 	| 'done';
 
 /** 安装任务状态 */
 export type PluginInstallJobStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+/** 等待放行的构建脚本 */
+export type PluginBuildApprovalAsk = {
+	pluginName: string;
+	scripts: Array<{ name: string; command: string }>;
+};
 
 /** 安装任务视图（后端字段子集） */
 export type PluginInstallJobView = {
@@ -35,6 +42,7 @@ export type PluginInstallJobView = {
 	error?: string;
 	rollback?: 'old-version-kept';
 	cancelRequested: boolean;
+	buildApproval?: PluginBuildApprovalAsk;
 	startedAt: number;
 	finishedAt?: number;
 };
@@ -74,6 +82,8 @@ export interface UsePluginInstallJobResult {
 	start: (params: PluginInstallStartParams) => Promise<void>;
 	/** 取消当前任务 */
 	cancel: () => Promise<void>;
+	/** 回应构建放行确认 */
+	answerBuildApproval: (decision: 'allow' | 'deny', remember: boolean) => Promise<void>;
 	/** 以相同入参重试 */
 	retry: () => Promise<void>;
 }
@@ -229,6 +239,17 @@ export function usePluginInstallJob(options: UsePluginInstallJobOptions): UsePlu
 		await start(params);
 	}, [start]);
 
+	/** 回应构建放行确认：唤醒挂起任务，轮询继续 */
+	const answerBuildApproval = useCallback(
+		async (decision: 'allow' | 'deny', remember: boolean) => {
+			if (!shell || !job || job.phase !== 'awaiting-build-approval') {
+				return;
+			}
+			await shell.invoke('plugins:answerBuildApproval', { jobId: job.id, decision, remember });
+		},
+		[job, shell],
+	);
+
 	// info 卸载时清理轮询并标记已卸载
 	useEffect(() => {
 		mountedRef.current = true;
@@ -242,5 +263,5 @@ export function usePluginInstallJob(options: UsePluginInstallJobOptions): UsePlu
 	}, []);
 
 	const running = starting || job?.status === 'running';
-	return { job, activeParams, starting, cancelling, running, start, cancel, retry };
+	return { job, activeParams, starting, cancelling, running, start, cancel, answerBuildApproval, retry };
 }

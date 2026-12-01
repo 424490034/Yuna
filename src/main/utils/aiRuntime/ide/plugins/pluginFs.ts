@@ -44,6 +44,10 @@ export interface YunaPluginInstallMeta {
   installedAt?: string;
   /** 来源类型（relative/github/git/url 等） */
   sourceKind?: string;
+  /** 来源标识（市场名 / 原目录 / 仓库地址；用于溯源与重装复核） */
+  sourceRef?: string | null;
+  /** 源提交号（git 类远程源可解析时记录，便于复现安装内容） */
+  sourceCommit?: string | null;
   /** 是否停用 */
   disabled?: boolean;
   /** 安装时锁定的内容摘要（sha256） */

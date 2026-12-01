@@ -9,12 +9,21 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import {
+	abortPluginBuildApproval,
+	requestPluginBuildApproval,
+	resolvePluginBuildApproval,
+	type PluginBuildApprovalAnswer,
+	type PluginBuildApprovalAsk,
+} from './pluginBuildApprovalGate';
+
 /** 安装阶段（供 UI 展示进度） */
 export type PluginInstallJobPhase =
 	| 'queued'
 	| 'resolving'
 	| 'materializing'
 	| 'verifying'
+	| 'awaiting-build-approval'
 	| 'writing'
 	| 'activating'
 	| 'done';
@@ -60,6 +69,8 @@ export interface PluginInstallJob {
 	cancelRequested: boolean;
 	/** 安装前是否已有旧版本（失败回滚提示依据） */
 	hadPreviousInstall: boolean;
+	/** 等待用户放行的构建脚本（仅 awaiting-build-approval 阶段有值） */
+	buildApproval?: PluginBuildApprovalAsk;
 	/** 开始时间 */
 	startedAt: number;
 	/** 结束时间 */
@@ -72,6 +83,13 @@ export interface PluginInstallJobRunnerContext {
 	signal: AbortSignal;
 	/** 上报阶段 */
 	onPhase: (phase: PluginInstallJobPhase) => void;
+	/**
+	 * 请求构建放行（挂起任务直到用户决策）
+	 *
+	 * @param ask 待执行脚本证据
+	 * @returns 用户选择（任务被取消时回落为拒绝）
+	 */
+	requestBuildApproval: (ask: PluginBuildApprovalAsk) => Promise<PluginBuildApprovalAnswer>;
 }
 
 /** 服务层注入能力 */
@@ -180,6 +198,16 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 						job.phase = phase;
 					}
 				},
+				requestBuildApproval: async (ask) => {
+					// info 挂起前先切到确认阶段：UI 据此渲染确认卡
+					if (!controller.signal.aborted) {
+						job.phase = 'awaiting-build-approval';
+						job.buildApproval = { pluginName: ask.pluginName, scripts: [...ask.scripts] };
+					}
+					const answer = await requestPluginBuildApproval(id, ask);
+					delete job.buildApproval;
+					return answer;
+				},
 			});
 			job.status = 'succeeded';
 			job.phase = 'done';
@@ -196,6 +224,9 @@ export function startPluginInstallJob(params: PluginInstallJobParams): PluginIns
 				job.rollback = 'old-version-kept';
 			}
 		} finally {
+			// info 任务结束必定回收挂起项，避免确认卡残留悬挂 Promise
+			abortPluginBuildApproval(id);
+			delete job.buildApproval;
 			controllers.delete(id);
 			runningKeys.delete(key);
 			try {
@@ -232,8 +263,25 @@ export function cancelPluginInstallJob(id: string): boolean {
 		return false;
 	}
 	job.cancelRequested = true;
+	// info 处于构建确认阶段时按拒绝唤醒，让任务走取消分支而不是永久挂起
+	abortPluginBuildApproval(id);
 	controller.abort();
 	return true;
+}
+
+/**
+ * 回应用户的构建放行决策（供 RPC 调用）
+ * @param id 任务 id
+ * @param decision 用户选择
+ * @param remember 是否记住选择
+ * @returns 是否存在等待中的确认
+ */
+export function answerPluginBuildApproval(
+	id: string,
+	decision: 'allow' | 'deny',
+	remember: boolean,
+): boolean {
+	return resolvePluginBuildApproval(id, decision, remember);
 }
 
 /** 测试用：清空任务表与控制器 */

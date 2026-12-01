@@ -655,6 +655,7 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:installJob',
   'plugins:listInstallJobs',
   'plugins:cancelInstall',
+  'plugins:answerBuildApproval',
   'plugins:previewUpgrade',
   'plugins:upgrade',
   'plugins:setEnabled',
@@ -2169,6 +2170,9 @@ const invokeHandler = async (
       return { ok: true, jobs: [] };
     case channel === 'plugins:cancelInstall':
       return { ok: false, error: 'install-job-not-running' };
+    case channel === 'plugins:answerBuildApproval':
+      // info 浏览器演示态无挂起任务：返回未等待中
+      return { ok: false, error: 'build-approval-not-pending' };
 
     // info 主题
     case channel === 'theme:applyChrome':

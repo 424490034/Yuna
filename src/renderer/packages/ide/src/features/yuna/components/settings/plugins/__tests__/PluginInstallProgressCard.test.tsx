@@ -1,7 +1,7 @@
 /**
- * 安装进度卡片用例：运行中取消、失败原因、回滚提示、空态不渲染
+ * 安装进度卡片用例：运行中取消、失败原因、回滚提示、空态不渲染、构建放行确认
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { I18nProvider } from '../../../../i18n';
 import { PluginInstallProgressCard } from '../PluginInstallProgressCard';
@@ -32,6 +32,7 @@ function renderCard(job: PluginInstallJobView | null, starting = false) {
 				cancelling={false}
 				onCancel={jest.fn()}
 				onRetry={jest.fn()}
+				onAnswerBuildApproval={jest.fn().mockResolvedValue(undefined)}
 			/>
 		</I18nProvider>,
 	);
@@ -53,6 +54,7 @@ describe('PluginInstallProgressCard', () => {
 					cancelling={false}
 					onCancel={onCancel}
 					onRetry={jest.fn()}
+					onAnswerBuildApproval={jest.fn().mockResolvedValue(undefined)}
 				/>
 			</I18nProvider>,
 		);
@@ -78,6 +80,7 @@ describe('PluginInstallProgressCard', () => {
 					cancelling={false}
 					onCancel={jest.fn()}
 					onRetry={onRetry}
+					onAnswerBuildApproval={jest.fn().mockResolvedValue(undefined)}
 				/>
 			</I18nProvider>,
 		);
@@ -96,10 +99,60 @@ describe('PluginInstallProgressCard', () => {
 					cancelling={false}
 					onCancel={jest.fn()}
 					onRetry={jest.fn()}
+					onAnswerBuildApproval={jest.fn().mockResolvedValue(undefined)}
 				/>
 			</I18nProvider>,
 		);
 		expect(screen.getByText('安装已取消。')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /重试安装/ })).toBeInTheDocument();
+	});
+
+	it('构建确认阶段展示脚本并回传放行决策', async () => {
+		const onAnswer = jest.fn().mockResolvedValue(undefined);
+		render(
+			<I18nProvider>
+				<PluginInstallProgressCard
+					job={makeJob({
+						phase: 'awaiting-build-approval',
+						buildApproval: {
+							pluginName: 'demo',
+							scripts: [{ name: 'postinstall', command: 'node setup.js' }],
+						},
+					})}
+					starting={false}
+					cancelling={false}
+					onCancel={jest.fn()}
+					onRetry={jest.fn()}
+					onAnswerBuildApproval={onAnswer}
+				/>
+			</I18nProvider>,
+		);
+		expect(screen.getByText(/该插件包含构建脚本/)).toBeInTheDocument();
+		expect(screen.getByText('postinstall')).toBeInTheDocument();
+		expect(screen.getByText('node setup.js')).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('checkbox'));
+		fireEvent.click(screen.getByRole('button', { name: /允许执行/ }));
+		await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('allow', true));
+	});
+
+	it('拒绝构建时回传 deny 且不记住', async () => {
+		const onAnswer = jest.fn().mockResolvedValue(undefined);
+		render(
+			<I18nProvider>
+				<PluginInstallProgressCard
+					job={makeJob({
+						phase: 'awaiting-build-approval',
+						buildApproval: { pluginName: 'demo', scripts: [] },
+					})}
+					starting={false}
+					cancelling={false}
+					onCancel={jest.fn()}
+					onRetry={jest.fn()}
+					onAnswerBuildApproval={onAnswer}
+				/>
+			</I18nProvider>,
+		);
+		fireEvent.click(screen.getByRole('button', { name: /拒绝并继续安装/ }));
+		await waitFor(() => expect(onAnswer).toHaveBeenCalledWith('deny', false));
 	});
 });

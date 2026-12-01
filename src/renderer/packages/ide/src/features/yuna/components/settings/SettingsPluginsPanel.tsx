@@ -630,6 +630,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				cancelling={installJob.cancelling}
 				onCancel={() => void installJob.cancel()}
 				onRetry={() => void installJob.retry()}
+				onAnswerBuildApproval={installJob.answerBuildApproval}
 			/>
 
 			<section className="ref-settings-agent-section">

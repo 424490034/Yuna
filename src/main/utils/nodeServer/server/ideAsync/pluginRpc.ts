@@ -36,6 +36,7 @@ import {
   upgradeMarketplacePlugin,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import {
+  answerPluginBuildApproval,
   cancelPluginInstallJob,
   getPluginInstallJob,
   listPluginInstallJobs,
@@ -361,6 +362,18 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
       }
       const accepted = cancelPluginInstallJob(jobId);
       return accepted ? { ok: true } : { ok: false, error: 'install-job-not-running' };
+    }
+
+    // info 回应构建放行确认（allow/deny + 是否记住），唤醒挂起的安装任务
+    case 'plugins:answerBuildApproval': {
+      const jobId = String(payloadField(payload, 'jobId') ?? '');
+      if (!jobId) {
+        return { ok: false, error: 'invalid-job-id' };
+      }
+      const decision = payloadField(payload, 'decision') === 'allow' ? 'allow' : 'deny';
+      const remember = payloadField(payload, 'remember') === true;
+      const accepted = answerPluginBuildApproval(jobId, decision, remember);
+      return accepted ? { ok: true } : { ok: false, error: 'build-approval-not-pending' };
     }
 
     // info 升级预览（dry-run：作用域解析 + 版本变更分类，不落盘）

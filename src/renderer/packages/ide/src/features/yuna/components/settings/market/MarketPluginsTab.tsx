@@ -329,6 +329,7 @@ export function MarketPluginsTab({ shell, workspaceOpen, dropDir, onClearDropDir
 				cancelling={installJob.cancelling}
 				onCancel={() => void installJob.cancel()}
 				onRetry={() => void installJob.retry()}
+				onAnswerBuildApproval={installJob.answerBuildApproval}
 			/>
 			<MarketFeaturedSection tab="plugins" shell={shell} />
 			{loading && !state ? (
