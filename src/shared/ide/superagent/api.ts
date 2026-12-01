@@ -51,6 +51,8 @@ export interface SuperAgentApi {
   };
   /** 工单详情 */
   'GET tickets/:id': { response: TicketDetailDto };
+  /** 按执行器会话反查所属工单（未绑定返回 ticketId 为空） */
+  'GET tickets/by-session/:sessionId': { response: { ticketId?: string } };
   /** 设置 */
   'GET settings': { response: SettingsDto };
   /** 模型目录 */

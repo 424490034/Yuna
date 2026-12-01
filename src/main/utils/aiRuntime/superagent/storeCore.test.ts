@@ -127,8 +127,41 @@ describe('storeCore Trigger 读写', () => {
   });
 });
 
-describe('storeCore 交回记录', () => {
-  it('同一工单对同一 Trigger 只能交回一次（重启后仍成立）', () => {
+describe('storeCore Trigger 计数', () => {
+  it('按窗口统计收到、被过滤与丢弃', () => {
+    withTempDir((dir) => {
+      const store = openSuperAgentStore(dir);
+      store.insertTrigger(makeTrigger({ id: 'ok-1', at: '2026-11-29T10:00:00Z' }));
+      store.insertTrigger(
+        makeTrigger({ id: 'ok-2', at: '2026-11-29T11:00:00Z', disposition: 'pending' }),
+      );
+      store.insertTrigger(
+        makeTrigger({
+          id: 'flt-1',
+          at: '2026-11-29T12:00:00Z',
+          disposition: 'filtered',
+          filterCode: 'senderNotMember',
+        }),
+      );
+      store.insertTrigger(makeTrigger({ id: 'old', at: '2026-11-01T00:00:00Z' }));
+
+      expect(store.countTriggersSince('2026-11-29T00:00:00Z')).toEqual({
+        received: 3,
+        filtered: 1,
+        dropped: 0,
+      });
+      // info 窗口之外的事件不计入
+      expect(store.countTriggersSince('2026-11-30T00:00:00Z')).toEqual({
+        received: 0,
+        filtered: 0,
+        dropped: 0,
+      });
+      store.close();
+    });
+  });
+});
+
+describe('storeCore 交回记录', () => {  it('同一工单对同一 Trigger 只能交回一次（重启后仍成立）', () => {
     withTempDir((dir) => {
       const s1 = openSuperAgentStore(dir);
       expect(

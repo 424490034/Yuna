@@ -9,6 +9,7 @@ import {
 	type RouteCallOptions,
 } from '../apis/superAgentClient';
 import type { SuperAgentRouteKey, SuperAgentRouteResponse } from '../../../../../../../shared/ide/superagent/api';
+import { readSuperAgentEpoch, subscribeSuperAgentEpoch } from './refreshEpoch';
 
 /** 默认轮询间隔（毫秒） */
 export const DEFAULT_POLL_MS = 5_000;
@@ -64,6 +65,9 @@ export function useSuperAgentPoll<K extends SuperAgentRouteKey>(
 	callRef.current = call;
 	/** 请求序号（丢弃过期响应） */
 	const seqRef = useRef(0);
+	/** 轮询间隔的最新引用（load 内读取超时计算，避免把 intervalMs 放进依赖） */
+	const intervalRef = useRef(intervalMs);
+	intervalRef.current = intervalMs;
 
 	/**
 	 * 拉取一次数据。
@@ -79,10 +83,12 @@ export function useSuperAgentPoll<K extends SuperAgentRouteKey>(
 				setRefreshing(true);
 			}
 			try {
-				const result = await callSuperAgent(
-					route,
-					(callRef.current ?? {}) as RouteCallOptions<K>,
-				);
+				const result = await callSuperAgent(route, {
+					...((callRef.current ?? {}) as RouteCallOptions<K>),
+					// info 轮询用短超时（略大于一个周期）：断连时请求在下一个周期前失败且 seq 未过期，
+					// 避免 30s 长超时下错误被更新的 seq 丢弃、断连状态永远无法暴露给界面
+					timeout: Math.max(intervalRef.current + 3_000, 8_000),
+				});
 				if (!mountedRef.current || seq !== seqRef.current) {
 					return;
 				}
@@ -90,7 +96,10 @@ export function useSuperAgentPoll<K extends SuperAgentRouteKey>(
 				hasDataRef.current = true;
 				setError(null);
 			} catch (err) {
-				if (!mountedRef.current || seq !== seqRef.current) {
+				// info 失败不受 seq 过期限制：断连期间每个周期都会发出新请求，
+				// 旧请求的超时失败总是「过期」，若按 seq 丢弃则断连状态永远无法置上。
+				// 仅在组件已卸载时忽略，其余失败一律记录最新错误。
+				if (!mountedRef.current) {
 					return;
 				}
 				setError(err instanceof SuperAgentError ? err : new SuperAgentError('issues', String(err)));
@@ -137,6 +146,22 @@ export function useSuperAgentPoll<K extends SuperAgentRouteKey>(
 			clearInterval(timer);
 		};
 	}, [enabled, intervalMs, callKey, route]);
+
+	// info 宿主重启或连接恢复后立刻重拉，不等下一个轮询周期
+	useEffect(() => {
+		if (!enabled) {
+			return;
+		}
+		let seen = readSuperAgentEpoch();
+		return subscribeSuperAgentEpoch(() => {
+			const next = readSuperAgentEpoch();
+			if (next === seen) {
+				return;
+			}
+			seen = next;
+			void loadRef.current(true);
+		});
+	}, [enabled]);
 
 	return { data, loading, refreshing, error, refresh };
 }

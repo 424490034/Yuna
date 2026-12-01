@@ -1477,6 +1477,7 @@ export enum NodeIPCServerUrl {
   SuperAgentDecisions = '/ai/superagent/decisions',
   SuperAgentTickets = '/ai/superagent/tickets',
   SuperAgentTicketDetail = '/ai/superagent/tickets/:id',
+  SuperAgentTicketBySession = '/ai/superagent/tickets/by-session/:sessionId',
   SuperAgentSettings = '/ai/superagent/settings',
   SuperAgentModels = '/ai/superagent/models',
   SuperAgentPrompts = '/ai/superagent/prompts',

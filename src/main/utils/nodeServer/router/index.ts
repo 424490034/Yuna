@@ -505,6 +505,10 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
     RequestRequestEnum.Get,
     RequestRequestEnum.Post,
   ],
+  [NodeIPCServerUrl.SuperAgentTicketBySession]: [
+    RequestRequestEnum.Get,
+    RequestRequestEnum.Post,
+  ],
   [NodeIPCServerUrl.SuperAgentSettings]: [
     RequestRequestEnum.Get,
     RequestRequestEnum.Post,

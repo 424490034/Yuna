@@ -22,6 +22,7 @@ import { assessmentOutcome, type Assessment, type AssessmentSettings } from './a
 import { dropSubscriptions } from './subscriptionCore';
 import { keyOf } from './idsCore';
 import { readPolicyVersionOf } from './settingsStore';
+import type { HeadlessEventKind } from './eventsCore';
 import { SA_USER_ERRORS, type SaUserErrorCode } from '../../../../shared/ide/superagent/codes';
 
 /** Engine 拒绝（码与共享契约一致，HTTP/工具层按码转文案） */
@@ -55,6 +56,11 @@ export interface EngineDeps {
   stopAssignment?: (ticket: Ticket, reason: string) => void;
   /** 入队一条 reply effect（回执写入后调用） */
   queueReply?: (receiptId: string) => void;
+  /**
+   * 领域事件外发（可选）。
+   * info 事件先落库再分发，窗口是否打开都不影响投递；缺省时不外发
+   */
+  emit?: (input: { kind: HeadlessEventKind; subject: string; payload?: Record<string, unknown> }) => void;
 }
 
 /** 候选上下文（orchestrator_eval 的返回体） */
@@ -174,6 +180,12 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
     }
     // info 派工必须真正启动：否则工单永远停在 queued，派工→执行→报告链条第一步就断
     deps.startAssignment?.(ticket, assignment.id);
+    // info 建单是领域事实：先落事件，界面开不开都能补齐
+    deps.emit?.({
+      kind: 'ticket-created',
+      subject: ticket.id,
+      payload: { title: ticket.title, strength: ticket.mandate.strength },
+    });
     return ticket;
   };
 
@@ -326,6 +338,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
       }
       // info 人 stop 后要停掉 worker，否则它可能继续在后台改文件
       deps.stopAssignment?.(ticket, 'Human asked to stop');
+      deps.emit?.({ kind: 'ticket-ended', subject: ticketId, payload: { by: 'human', outcome: 'stopped' } });
     },
 
     note(ticketId: string, text: string): void {
@@ -411,7 +424,18 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
     },
 
     report(ticketId: string, report: WorkerReport): Ticket {
-      return assignments.report(ticketId, report);
+      const ticket = assignments.report(ticketId, report);
+      // info 报告改变工单阶段：事件外发让界面无需轮询也能感知
+      deps.emit?.({
+        kind: ticket.ended ? 'ticket-ended' : 'ticket-updated',
+        subject: ticketId,
+        payload: {
+          state: report.state,
+          summary: report.summary.slice(0, 200),
+          ...(ticket.ended ? { outcome: ticket.ended.outcome } : {}),
+        },
+      });
+      return ticket;
     },
 
     policyVersion(): string {

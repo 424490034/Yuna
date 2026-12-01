@@ -4,6 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Decision, Evaluation, ThreadEvalState } from './evalCore';
 import type { Ticket } from './ticketCore';
+import type { DeliveryRecord } from './deliveryCore';
 
 /** 健康项记录 */
 export interface HealthRecord {
@@ -57,6 +58,8 @@ export interface SuperAgentDomainStore {
   setTicketSession(ticketId: string, sessionId: string | null): void;
   /** 读取工单绑定的执行器会话 id */
   getTicketSession(ticketId: string): string | undefined;
+  /** 按执行器会话 id 反查所属工单 id（未绑定返回 undefined） */
+  ticketIdBySession(sessionId: string): string | undefined;
 
   /** 写入决定 */
   insertDecision(decision: Decision): void;
@@ -98,6 +101,17 @@ export interface SuperAgentDomainStore {
   maxReceiptSeq(): number;
   /** 列出连续失败的外发回执 */
   listFailingReceipts(limit?: number): ReplyReceipt[];
+
+  /** 写入（或覆盖）一条投递记录 */
+  upsertDelivery(record: DeliveryRecord): void;
+  /** 读取单条投递记录 */
+  getDelivery(id: string): DeliveryRecord | undefined;
+  /** 列出全部投递记录（重启后重建幂等集合） */
+  listDeliveries(): DeliveryRecord[];
+  /** 按状态列出投递记录 */
+  listDeliveriesByStatus(status: DeliveryRecord['status']): DeliveryRecord[];
+  /** 删除一条投递记录（投递失败撤销记账） */
+  deleteDelivery(id: string): void;
 
   /** 读 KV */
   getValue(key: string): string | undefined;
@@ -169,6 +183,15 @@ interface EvalRowShape {
   deadline: string;
   delivered_at: string | null;
   expired_count: number;
+}
+
+/** 投递记录行形状 */
+interface DeliveryRowShape {
+  id: string;
+  ticket_id: string;
+  producer: string;
+  status: string;
+  at: number;
 }
 
 /** 解析 JSON 字段（损坏时返回 undefined） */
@@ -280,6 +303,21 @@ function toEval(row: EvalRowShape): Evaluation {
 }
 
 /**
+ * 行 → 投递记录。
+ * @param row 行数据
+ * @returns 投递记录
+ */
+function toDelivery(row: DeliveryRowShape): DeliveryRecord {
+  return {
+    id: row.id,
+    ticketId: row.ticket_id,
+    producer: row.producer as DeliveryRecord['producer'],
+    status: row.status as DeliveryRecord['status'],
+    at: row.at,
+  };
+}
+
+/**
  * 创建领域层存储（复用同一个数据库连接）。
  * @param db 已打开的数据库
  * @returns 领域层句柄
@@ -313,6 +351,9 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
        ON CONFLICT(ticket_id) DO UPDATE SET worker_session_id = excluded.worker_session_id`,
     ),
     getSession: db.prepare('SELECT worker_session_id AS sid FROM ticket_session WHERE ticket_id = ?'),
+    getTicketBySession: db.prepare(
+      'SELECT ticket_id FROM ticket_session WHERE worker_session_id = ? ORDER BY ticket_id LIMIT 1',
+    ),
 
     insertDecision: db.prepare(
       `INSERT INTO decision
@@ -378,6 +419,16 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
       "SELECT * FROM reply_receipt WHERE status = 'failed' AND discarded IS NULL ORDER BY at DESC LIMIT ?",
     ),
 
+    upsertDelivery: db.prepare(
+      `INSERT INTO delivery_row (id, ticket_id, producer, status, at, node_id)
+       VALUES (?, ?, ?, ?, ?, 'local')
+       ON CONFLICT(id) DO UPDATE SET status = excluded.status, at = excluded.at`,
+    ),
+    getDelivery: db.prepare('SELECT * FROM delivery_row WHERE id = ?'),
+    listDeliveries: db.prepare('SELECT * FROM delivery_row ORDER BY at ASC'),
+    deliveriesByStatus: db.prepare('SELECT * FROM delivery_row WHERE status = ? ORDER BY at ASC'),
+    deleteDelivery: db.prepare('DELETE FROM delivery_row WHERE id = ?'),
+
     getValue: db.prepare('SELECT value FROM kv WHERE key = ?'),
     setValue: db.prepare(
       'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -427,6 +478,11 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     getTicketSession(ticketId: string): string | undefined {
       const row = stmts.getSession.get(ticketId) as { sid?: string | null } | undefined;
       return row?.sid ?? undefined;
+    },
+
+    ticketIdBySession(sessionId: string): string | undefined {
+      const row = stmts.getTicketBySession.get(sessionId) as { ticket_id?: string } | undefined;
+      return row?.ticket_id ?? undefined;
     },
 
     insertDecision(decision: Decision): void {
@@ -574,6 +630,29 @@ export function createDomainStore(db: DatabaseSync): SuperAgentDomainStore {
     listFailingReceipts(limit?: number): ReplyReceipt[] {
       const rows = stmts.failingReceipts.all(limit ?? 20) as unknown as ReceiptRowShape[];
       return rows.map(toReceipt);
+    },
+
+    upsertDelivery(record: DeliveryRecord): void {
+      stmts.upsertDelivery.run(record.id, record.ticketId, record.producer, record.status, record.at);
+    },
+
+    getDelivery(id: string): DeliveryRecord | undefined {
+      const row = stmts.getDelivery.get(id) as DeliveryRowShape | undefined;
+      return row ? toDelivery(row) : undefined;
+    },
+
+    listDeliveries(): DeliveryRecord[] {
+      const rows = stmts.listDeliveries.all() as unknown as DeliveryRowShape[];
+      return rows.map(toDelivery);
+    },
+
+    listDeliveriesByStatus(status: DeliveryRecord['status']): DeliveryRecord[] {
+      const rows = stmts.deliveriesByStatus.all(status) as unknown as DeliveryRowShape[];
+      return rows.map(toDelivery);
+    },
+
+    deleteDelivery(id: string): void {
+      stmts.deleteDelivery.run(id);
     },
 
     getValue(key: string): string | undefined {

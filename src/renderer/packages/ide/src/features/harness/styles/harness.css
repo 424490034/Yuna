@@ -142,6 +142,40 @@
   min-width: 0;
 }
 
+/* ---------- 连接状态横幅：断连与恢复提示 ---------- */
+
+.harness-banner {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--void-border-soft);
+  background: var(--void-bg-2);
+  color: var(--void-fg-2);
+  font-size: var(--void-font-size-xs);
+}
+
+.harness-banner-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--void-status-warning);
+}
+
+.harness-banner.is-offline {
+  color: var(--void-status-danger);
+}
+
+.harness-banner.is-offline .harness-banner-dot {
+  background: var(--void-status-danger);
+}
+
+.harness-banner.is-recovered .harness-banner-dot {
+  background: var(--void-status-success);
+}
+
 .harness-rail {
   display: flex;
   flex: 0 0 188px;

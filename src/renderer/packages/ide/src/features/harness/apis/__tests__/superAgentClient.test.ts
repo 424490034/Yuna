@@ -118,4 +118,20 @@ describe('Super-agent 客户端', () => {
 			expect((err as SuperAgentError).kind).toBe('issues');
 		}
 	});
+
+	it('timeout 选项透传给 axios 且默认不带（继承实例超时）', async () => {
+		requestMock.mockResolvedValue({ data: {} });
+
+		// info 显式超时：透传
+		await callSuperAgent('GET state', { timeout: 8_000 });
+		expect(requestMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({ timeout: 8_000 }),
+		);
+
+		// info 不传时不设置（axios 走实例默认 30s）
+		await callSuperAgent('GET state');
+		expect(requestMock).toHaveBeenLastCalledWith(
+			expect.not.objectContaining({ timeout: expect.anything() }),
+		);
+	});
 });

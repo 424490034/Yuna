@@ -1,4 +1,4 @@
-// info Super-agent 管理面板 HTTP 处理器：读取类（11 条）
+﻿// info Super-agent 管理面板 HTTP 处理器：读取类（11 条）
 // info 三步模式：解析参数 → 视图投影 → 最小响应；不含业务规则
 
 import type { LogicFuncProps } from '../../../router';
@@ -60,9 +60,10 @@ export function queryNumber(
   return Math.min(parsed, max);
 }
 
-/** 取视图输入与运行时 */
-function hostOf(): { host: ViewHost; runtime: ReturnType<typeof getSuperAgentRuntime> } {
+/** 取视图输入与运行时（先从渠道服务刷新来源摘要，视图只读缓存） */
+async function hostOf(): Promise<{ host: ViewHost; runtime: ReturnType<typeof getSuperAgentRuntime> }> {
   const runtime = getSuperAgentRuntime();
+  await runtime.sources.refresh();
   return { host: runtime.viewHost(), runtime };
 }
 
@@ -71,11 +72,13 @@ function hostOf(): { host: ViewHost; runtime: ReturnType<typeof getSuperAgentRun
  * @returns 全局状态摘要
  */
 export async function readState(): Promise<StateDto> {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   return stateView(host, {
     // info 健康项来自数据库记录与内存注册表的合并，副作用队列的失败会立刻反映为问题项
     health: runtime.allHealth(),
     watchdog: { state: 'ready', lastCheckAt: host.now, quiet: false, level: 'L1' },
+    masterId: runtime.instance.masterId,
+    restarts: runtime.instance.restarts,
   });
 }
 
@@ -84,11 +87,11 @@ export async function readState(): Promise<StateDto> {
  * @returns 概览
  */
 export async function readOverview(): Promise<OverviewDto> {
-  const { host, runtime } = hostOf();
-  // info Trigger 计数在来源轮询接入后才有真实值；当前按 0 统计（不伪造数字）
+  const { host, runtime } = await hostOf();
   return overviewView(host, {
     health: runtime.allHealth(),
-    counts: { received: 0, filtered: 0, dropped: 0 },
+    // info 漏斗计数直接查 Trigger 表，避免面板显示伪造的 0
+    counts: runtime.store.countTriggersSince(host.since),
     pendingOf: runtime.pendingOf,
     subscriptionsOf: runtime.subscriptionsOf,
   });
@@ -110,7 +113,7 @@ export async function readSources(): Promise<SourceDto[]> {
 export async function readThreads(
   props: LogicFuncProps<unknown, unknown>,
 ): Promise<ThreadListDto> {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   const filter = queryString(props, 'filter');
   const allowed = filter && (THREAD_FILTERS as readonly string[]).includes(filter) ? filter : 'all';
   const offset = queryNumber(props, 'offset', 0, 10_000);
@@ -153,7 +156,7 @@ export async function readThreads(
 export async function readThreadDetail(
   props: LogicFuncProps<unknown, unknown>,
 ): Promise<ThreadDetailDto> {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   const key = (props.requestBody.params as { key?: string } | undefined)?.key;
   if (!key) {
     throw createNotFound('unknownTrigger', 'Thread key is required');
@@ -195,7 +198,7 @@ export async function readThreadDetail(
  * @returns 决定列表
  */
 export async function readDecisions(props: LogicFuncProps<unknown, unknown>) {
-  const { host } = hostOf();
+  const { host } = await hostOf();
   const kind = queryString(props, 'kind') as DecisionKind | undefined;
   return decisionList(host, {
     ...(kind ? { kind } : {}),
@@ -211,7 +214,7 @@ export async function readDecisions(props: LogicFuncProps<unknown, unknown>) {
  * @returns 工单列表
  */
 export async function readTickets(props: LogicFuncProps<unknown, unknown>): Promise<TicketListDto> {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   const stage = queryString(props, 'stage');
   const allowed = stage && (TICKET_FILTERS as readonly string[]).includes(stage) ? stage : 'open';
   return ticketList(
@@ -233,13 +236,29 @@ export async function readTickets(props: LogicFuncProps<unknown, unknown>): Prom
 export async function readTicketDetail(
   props: LogicFuncProps<unknown, unknown>,
 ): Promise<TicketDetailDto> {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   const id = (props.requestBody.params as { id?: string } | undefined)?.id;
   const ticket = id ? host.store.getTicket(id) : undefined;
   if (!id || !ticket) {
     throw createNotFound('unknownTicket', 'Unknown ticket');
   }
   return ticketDetail(host, ticket, runtime.subscriptionsOf(id));
+}
+
+/**
+ * GET /ai/superagent/tickets/by-session/:sessionId
+ * @param props 请求（路径参数 sessionId）
+ * @returns 所属工单 id（未绑定时为空）
+ */
+export async function readTicketBySession(
+  props: LogicFuncProps<unknown, unknown>,
+): Promise<{ ticketId?: string }> {
+  const { host } = await hostOf();
+  const sessionId = (props.requestBody.params as { sessionId?: string } | undefined)?.sessionId;
+  if (!sessionId) {
+    return { ticketId: undefined };
+  }
+  return { ticketId: host.store.ticketIdBySession(sessionId) };
 }
 
 /**
@@ -273,17 +292,17 @@ export async function readPrompts(): Promise<PromptsDto> {
  * @returns 问题清单（用于诊断）
  */
 export async function readProblems(props: LogicFuncProps<unknown, unknown>) {
-  const { host, runtime } = hostOf();
+  const { host, runtime } = await hostOf();
   void props;
   return problemList(host, runtime.allHealth(), runtime.pendingOf);
 }
 
 /**
- * 按阶段统计工单数（供内部复用）。
+ * 按阶段统计工单数（供内部复用；只读存储，不刷新来源）。
  * @returns 各阶段计数
  */
 export function countByStage(): Record<string, number> {
-  const { host } = hostOf();
+  const host = getSuperAgentRuntime().viewHost();
   const counts: Record<string, number> = {};
   for (const ticket of host.store.listOpenTickets()) {
     const stage = ticketStage(ticket).stage;

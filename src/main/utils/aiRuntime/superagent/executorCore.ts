@@ -9,6 +9,7 @@ import { latestAssignment, liveTicket, type Ticket } from './ticketCore';
 import { runningAssignment } from './ticketEngine';
 import type { AssignmentsPart } from './assignmentsPart';
 import type { HealthEntry } from './healthBoard';
+import type { DeliveryPort } from './deliveryPort';
 import { SA_USER_ERRORS, type SaUserErrorCode } from '../../../../shared/ide/superagent/codes';
 
 /** 派工执行体端口（由具体 Worker 实现） */
@@ -85,6 +86,8 @@ export interface ExecutorDeps {
   closing: () => boolean;
   /** 工单工作目录 */
   directoryOf: (ticket: Ticket) => string;
+  /** 投递幂等端口（缺省时不做去重，用于纯逻辑测试） */
+  delivery?: DeliveryPort;
 }
 
 /** 执行器对外接口 */
@@ -226,12 +229,24 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (!stored) {
       return;
     }
+    /** 首次派发同样是一次输入投递，纳入幂等记账 */
+    const launchRequest = {
+      ticketId: stored.id,
+      assignmentId,
+      inputIds: [...stored.undelivered],
+    };
+    if (launchRequest.inputIds.length) {
+      deps.delivery?.begin(launchRequest);
+    }
     await provider.launch({
       ticket: stored,
       assignmentId,
       directory,
       undelivered: stored.undelivered,
     });
+    if (launchRequest.inputIds.length) {
+      deps.delivery?.confirm(launchRequest);
+    }
     if (!current()) {
       return;
     }
@@ -249,9 +264,19 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     }
     /** 本次要投递的输入 id */
     const inputIds = [...ticket.undelivered];
+    /** 投递请求（幂等键组成） */
+    const request = { ticketId, assignmentId: target.id, inputIds };
+    // info 已送达过同一批输入时直接记为已送，避免重试/重启把同一批内容投递两遍
+    if (deps.delivery?.alreadyDelivered(request)) {
+      assignments.delivered(ticketId, target.id, inputIds);
+      return;
+    }
+    deps.delivery?.begin(request);
     try {
       await provider.deliver({ ticket, assignmentId: target.id, inputIds });
     } catch (error) {
+      // info 失败即撤销在飞记账，允许该批输入重试
+      deps.delivery?.fail(request);
       if (deps.closing() || error instanceof Later) {
         throw error;
       }
@@ -262,6 +287,7 @@ export function createExecutor(deps: ExecutorDeps): Executor {
       }
       throw error;
     }
+    deps.delivery?.confirm(request);
     const after = store.getTicket(ticketId);
     if (!after || !liveTicket(after) || runningAssignment(after)?.id !== target.id) {
       return;

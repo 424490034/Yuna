@@ -3,6 +3,7 @@
 
 import type { SettingsDto, SourceDto } from '../../../../../../shared/ide/superagent/dto';
 import { getSuperAgentRuntime } from '../../../../aiRuntime/superagent/runtime';
+import { sourceDtoOf, type SourceChannelShape } from './sourceProjection';
 import {
 	PROMPTS_CONFIG_KEY,
 	PROMPTS_REVISION_KEY,
@@ -56,15 +57,24 @@ export async function readSourcesDto(): Promise<SourceDto[]> {
 		// info 惰性导入：渠道服务依赖数据层，避免启动期拉入
 		const { agentChannelService } = await import('../../../../../data/services/AgentChannelService');
 		const channels = await agentChannelService.listChannels();
-		return channels.map((channel) => ({
-			id: channel.id,
-			kind: channel.type,
-			title: channel.name || channel.id,
-			enabled: channel.isActive,
-			health: { state: channel.isActive ? 'ready' : 'starting' },
-			facts: [],
-			fields: [],
-		}));
+		const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+		const runtime = getSuperAgentRuntime();
+		const totals = runtime.store.countTriggersSince(since);
+		return (channels as unknown as SourceChannelShape[]).map((channel) => {
+			const dto = sourceDtoOf(channel);
+			// info 24 小时计数按来源整体统计（单实例下不分区），三项非零才带上
+			return totals.received > 0
+				? {
+						...dto,
+						counts: {
+							received: totals.received,
+							filtered: totals.filtered,
+							delivered: totals.received - totals.filtered - totals.dropped,
+							dropped: totals.dropped,
+						},
+					}
+				: dto;
+		});
 	} catch {
 		// info 数据层未就绪时返回空列表：页面据此显示「没有启用的来源」，不伪造数据
 		return [];

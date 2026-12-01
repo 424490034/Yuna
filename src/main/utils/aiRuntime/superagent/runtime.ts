@@ -1,4 +1,4 @@
-// info Super-agent 运行时装配：惰性打开领域库 + 订阅注册表 + 视图输入
+﻿// info Super-agent 运行时装配：惰性打开领域库 + 订阅注册表 + 视图输入
 // info 供 HTTP 路由层复用；单例，首个请求时初始化
 
 import { openSuperAgentStore, type SuperAgentStore } from './storeCore';
@@ -18,6 +18,14 @@ import { createExecutor, type Executor, type ExecutorProvider } from './executor
 import { createWorkerProvider, workerThreadOf } from './workerProvider';
 import { createAssignmentsPart } from './assignmentsPart';
 import { createReplyPort } from './replyCore';
+import { createDeliveryPort, type DeliveryPort } from './deliveryPort';
+import { beginRunInstance, type RunInstance } from './runInstance';
+import {
+  createHeadlessEventBus,
+  createHeadlessEventLog,
+  type HeadlessEventBus,
+} from './eventsCore';
+import { createSourcesFeed, type SourceChannel, type SourcesFeed } from './sourcesFeed';
 import { buildExecutorTools, type ExecutorToolsHost } from './tools/executorTools';
 import type { GateSettings } from './gateCore';
 import type { AssessmentSettings } from './assessmentCore';
@@ -44,6 +52,14 @@ export interface SuperAgentRuntime {
   slots: WorkerSlots;
   /** 执行器 */
   executor: Executor;
+  /** 投递幂等端口 */
+  delivery: DeliveryPort;
+  /** 本次运行实例（界面据 masterId 变化判定重启） */
+  instance: RunInstance;
+  /** 无头事件总线（事件先落库，窗口是否打开都能回放） */
+  events: HeadlessEventBus;
+  /** 来源摘要订阅源（视图同步读缓存，HTTP 读取路由触发刷新） */
+  sources: SourcesFeed;
   /** 是否暂停（内存开关，落 KV） */
   isPaused(): boolean;
   /** 设置暂停状态 */
@@ -66,6 +82,8 @@ export interface SuperAgentRuntime {
   start(): void;
   /** 优雅关停（停止派发并等在跑任务） */
   stop(): Promise<void>;
+  /** 状态目录锁是否已丢失（丢失后本实例不再接管新工作） */
+  compromised(): boolean;
 }
 
 /** 单例缓存 */
@@ -106,8 +124,33 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   if (!resolved) {
     throw new Error('Super-agent 状态目录不可用：无法解析用户数据目录');
   }
-  const store = openSuperAgentStore(resolved);
+
+  /** 锁丢失状态：原因有值即表示本实例已让出状态目录；stop 在装配完成后挂上 */
+  const compromise: { reason?: string; stop?: () => void } = {};
+
+  const store = openSuperAgentStore(resolved, {
+    onLockCompromised: (error) => {
+      // info 锁被其他实例接管时立即停止接管新工作，避免两个进程同时写库
+      compromise.reason = error.message;
+      compromise.stop?.();
+    },
+  });
   const registry = openSubscriptionRegistry(store);
+
+  /** 本次运行实例：换实例 id 并递增重启次数，供界面判定宿主已重启 */
+  const instance = beginRunInstance(store.domain);
+
+  /** 无头事件总线：领域事实先落库，再分发给当前订阅者 */
+  const events = createHeadlessEventBus({ log: createHeadlessEventLog(store.db) });
+
+  /** 来源摘要：同步路径只读缓存，刷新时惰性加载渠道服务（避免启动期拉入数据层） */
+  const sources = createSourcesFeed({
+    load: async () => {
+      const { agentChannelService } = await import('../../../data/services/AgentChannelService');
+      const rows = await agentChannelService.listChannels();
+      return rows as unknown as SourceChannel[];
+    },
+  });
 
   /** 是否暂停 */
   const isPaused = (): boolean => store.domain.getValue(PAUSED_KEY) === '1';
@@ -188,7 +231,11 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     store: store.domain,
     sender: createChannelSender((type, account) => channelAdapterOf?.(`${type}:${account}`)),
   });
-  effects.handle('reply', replyEffectHandler(outbox), { limit: () => 1, retry: [5_000, 300_000] });
+  effects.handle('reply', replyEffectHandler(outbox), {
+    // info 锁丢失后不再派发任何外发，待执行行留库等下一个持有者处理
+    limit: () => (compromise.reason ? 0 : 1),
+    retry: [5_000, 300_000],
+  });
 
   // info 回执一旦入队就排出 reply effect，否则消息永远停在库里发不出去
   replies.onEnqueued((receiptId) => {
@@ -219,6 +266,9 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   /** 工单工作目录 */
   const directoryOf = (ticket: Ticket): string =>
     `${resolved}/tickets/${ticket.id.slice(0, 12)}`;
+
+  /** 投递幂等端口：跨重启按库内记账去重，本进程内按在飞与已确认集合去重 */
+  const delivery = createDeliveryPort({ store: store.domain });
 
   /** 执行体：每张工单一个 IDE 无头线程，工具集限定为 Executor 那六个 */
   const provider: ExecutorProvider = createWorkerProvider({
@@ -252,8 +302,9 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
       blockedCommands: [],
     }),
     paused: isPaused,
-    closing: () => false,
+    closing: () => compromise.reason !== undefined,
     directoryOf,
+    delivery,
   });
 
   /** 构造某工单的 Executor 工具集宿主 */
@@ -270,15 +321,16 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
   /** 构造视图输入 */
   const viewHost = (now = new Date()): ViewHost => {
     const nowIso = now.toISOString();
+    // info 来源摘要来自缓存（HTTP 读取路由会先刷新），同步路径不阻塞
+    const feed = sources.current();
     return {
       store: store.domain,
       running: countRunning(store.domain.listOpenTickets()),
       maxWorkers: maxWorkers(),
       paused: isPaused(),
       configured: true,
-      // info Source 注册表在阶段 5 接入；当前无来源时页面显示「没有启用的来源」引导
-      sources: [],
-      anyoneAllowed: false,
+      sources: feed.sources,
+      anyoneAllowed: feed.anyoneAllowed,
       policyVersion: store.domain.getValue('policy.version') ?? 'mandate-v1',
       since: new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString(),
       now: nowIso,
@@ -295,6 +347,9 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     replies,
     startAssignment: (ticket, assignmentId) => executor.start(ticket, assignmentId),
     stopAssignment: (ticket, reason) => executor.stop(ticket, reason),
+    emit: (input) => {
+      events.publish(input);
+    },
   });
 
   cached = {
@@ -307,6 +362,10 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     outbox,
     slots,
     executor,
+    delivery,
+    instance,
+    events,
+    sources,
     isPaused,
     setPaused,
     maxWorkers,
@@ -317,13 +376,32 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     ticketSession: (ticketId: string) => store.domain.getTicketSession(ticketId),
     allHealth,
     start(): void {
+      // info 上次进程在派发与确认之间退出时无法证明未送达，按已送达收敛后再恢复派工
+      delivery.settleOnRestart();
       effects.start();
       executor.resume();
     },
     async stop(): Promise<void> {
       await effects.drain();
     },
+    compromised(): boolean {
+      return compromise.reason !== undefined;
+    },
   };
+
+  // info 锁丢失后主动停派发：待执行行留库，等重新取得目录锁的实例接着处理
+  compromise.stop = () => {
+    healthBoard.claim('runtime').set({
+      state: 'error',
+      detail: compromise.reason ?? '状态目录锁已丢失',
+      at: new Date().toISOString(),
+    });
+    void effects.drain();
+  };
+  // info 极早丢失（装配完成前）时补一次收尾，避免漏掉停止动作
+  if (compromise.reason !== undefined) {
+    compromise.stop();
+  }
   return cached;
 }
 

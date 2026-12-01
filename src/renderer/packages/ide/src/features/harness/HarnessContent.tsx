@@ -4,11 +4,13 @@
 import React, { useCallback } from 'react';
 import { HarnessTitleBar } from './components/HarnessTitleBar';
 import { HarnessRail } from './components/HarnessRail';
+import { HarnessLinkBanner } from './components/HarnessLinkBanner';
 import { ConsoleView } from './pages/ConsoleView';
 import { HomeView } from './pages/HomeView';
 import { SETTINGS_PAGE, type HarnessPage } from './pages/route';
 import type { HarnessRouteController } from './hooks/useHarnessRoute';
 import { isConsolePage } from './hooks/useHarnessRoute';
+import { useHarnessRestartWatch } from './hooks/useHarnessRestartWatch';
 
 /** 内容容器 Props */
 export interface HarnessContentProps {
@@ -19,6 +21,9 @@ export interface HarnessContentProps {
 /** Harness 内容容器 */
 export const HarnessContent: React.FC<HarnessContentProps> = ({ route }) => {
 	const { route: current, jumpIntent, goHome, goConsole, selectPage } = route;
+
+	/** 宿主重启与连接状态（masterId 变化触发全局重拉） */
+	const { link } = useHarnessRestartWatch();
 
 	/** 顶栏控制台按钮：已在控制台诊断区则保持，否则回落到概览 */
 	const handleGoConsole = useCallback(() => {
@@ -69,6 +74,7 @@ export const HarnessContent: React.FC<HarnessContentProps> = ({ route }) => {
 				onGoConsole={handleGoConsole}
 				onGoSettings={handleGoSettings}
 			/>
+			<HarnessLinkBanner link={link} />
 			<div className="harness-body">
 				{consoleActive ? <HarnessRail activePage={current.page} onSelect={handleSelect} /> : null}
 				{consoleActive ? (

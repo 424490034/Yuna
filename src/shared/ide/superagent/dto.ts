@@ -416,4 +416,8 @@ export interface StateDto {
   sources: Array<{ id: string; title: string; state: HealthState }>;
   /** 值守状态 */
   watchdog: { state: HealthState; lastCheckAt: string; quiet: boolean; level: WatchdogLevel };
+  /** 本次运行实例标识：变化说明宿主已重启，界面据此重拉全部数据 */
+  masterId: string;
+  /** 累计重启次数（同一状态目录内递增） */
+  restarts: number;
 }

@@ -39,6 +39,8 @@ export interface RouteCallOptions<K extends SuperAgentRouteKey> {
 	query?: SuperAgentRouteQuery<K>;
 	/** 请求体 */
 	body?: SuperAgentRouteBody<K>;
+	/** 单次请求超时（毫秒）；不传走实例默认（30s）。轮询类调用应传短超时，保证断连在相邻周期内暴露 */
+	timeout?: number;
 }
 
 /**
@@ -149,6 +151,8 @@ export async function callSuperAgent<K extends SuperAgentRouteKey>(
 			method,
 			...(options.query ? { params: options.query } : {}),
 			...(options.body !== undefined ? { data: options.body } : {}),
+			// info 轮询传短超时：断连必须在相邻轮询周期内暴露，否则过期 seq 会吞掉错误
+			...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
 		});
 		return response.data;
 	} catch (error) {

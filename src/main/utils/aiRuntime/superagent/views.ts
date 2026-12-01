@@ -527,6 +527,10 @@ export function stateView(
       quiet: boolean;
       level: 'L1' | 'L2' | 'L3' | 'L4';
     };
+    /** 本次运行实例标识 */
+    masterId: string;
+    /** 同一状态目录内的累计启动次数 */
+    restarts: number;
   },
 ): StateDto {
   const personCount = host.store
@@ -539,6 +543,8 @@ export function stateView(
     executor: executorLoad(host),
     sources: host.sources.map((source) => ({ id: source.id, title: source.title, state: source.state })),
     watchdog: input.watchdog,
+    masterId: input.masterId,
+    restarts: input.restarts,
   };
 }
 

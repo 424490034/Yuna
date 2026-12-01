@@ -15,6 +15,7 @@ export default {
   [NodeIPCServerUrl.SuperAgentDecisions]: Read.readDecisions,
   [NodeIPCServerUrl.SuperAgentTickets]: Read.readTickets,
   [NodeIPCServerUrl.SuperAgentTicketDetail]: Read.readTicketDetail,
+  [NodeIPCServerUrl.SuperAgentTicketBySession]: Read.readTicketBySession,
   [NodeIPCServerUrl.SuperAgentSettings]: Read.readSettings,
   [NodeIPCServerUrl.SuperAgentModels]: Read.readModels,
   [NodeIPCServerUrl.SuperAgentPrompts]: Read.readPrompts,

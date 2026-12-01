@@ -7,9 +7,8 @@ import { join } from 'node:path';
 import { acquireStateDirLock } from './storeLock';
 import { createStatements } from './storeStatements';
 import { createDomainStore, type SuperAgentDomainStore } from './domainStore';
+import { openSchema, type SchemaOutcome } from './migrationCore';
 import {
-  BASE_DDL,
-  migrateColumns,
   toHandback,
   toSubscription,
   toTrigger,
@@ -114,6 +113,10 @@ export interface SuperAgentStore {
   hasHandback(ticketId: string, triggerId: string): boolean;
   /** 列出某 Trigger 的全部交回记录 */
   listHandbacksByTrigger(triggerId: string): HandbackRow[];
+  /** 统计某时刻之后的 Trigger 计数（收到 / 被过滤 / 丢弃） */
+  countTriggersSince(since: string): { received: number; filtered: number; dropped: number };
+  /** 本次打开时发生的 schema 版本变化 */
+  readonly schema: SchemaOutcome;
   /** 领域层读写（工单 / 决定 / 评估 / 健康 / 回执 / KV） */
   readonly domain: SuperAgentDomainStore;
   /** 关闭数据库并释放目录锁 */
@@ -123,19 +126,31 @@ export interface SuperAgentStore {
 /** 数据库文件名 */
 const DB_FILE = 'orchestrator.sqlite';
 
+/** 打开存储的选项 */
+export interface OpenStoreOptions {
+  /** 本进程持有期间状态目录锁丢失时的回调（锁被其他实例接管） */
+  onLockCompromised?: (error: Error) => void;
+}
+
 /**
  * 打开（或创建）Super-agent 存储。
  * @param stateDir 状态目录（不存在时自动创建）
+ * @param options 选项
  * @returns 存储句柄
  */
-export function openSuperAgentStore(stateDir: string): SuperAgentStore {
+export function openSuperAgentStore(
+  stateDir: string,
+  options: OpenStoreOptions = {},
+): SuperAgentStore {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const releaseLock = acquireStateDirLock(stateDir);
+  const releaseLock = acquireStateDirLock(stateDir, {
+    ...(options.onLockCompromised ? { onCompromised: options.onLockCompromised } : {}),
+  });
   const db = new DatabaseSync(join(stateDir, DB_FILE));
+  let schema: SchemaOutcome;
   try {
-    db.exec(BASE_DDL);
-    // info 旧库补列：新字段只在既有表上追加，不重建表
-    migrateColumns(db);
+    // info 建表与版本迁移合为一步：老库先在单事务里迁到当前版本，再交给各组件使用
+    schema = openSchema(db);
   } catch (err) {
     db.close();
     releaseLock();
@@ -242,6 +257,28 @@ export function openSuperAgentStore(stateDir: string): SuperAgentStore {
     listHandbacksByTrigger(triggerId: string): HandbackRow[] {
       const rows = stmts.handbacksByTrigger.all(triggerId) as unknown as HandbackRowShape[];
       return rows.map(toHandback);
+    },
+
+    schema,
+
+    countTriggersSince(since: string): { received: number; filtered: number; dropped: number } {
+      const rows = stmts.countByDispositionSince.all(since) as unknown as Array<{
+        disposition: string;
+        total: number;
+      }>;
+      let received = 0;
+      let filtered = 0;
+      let dropped = 0;
+      for (const row of rows) {
+        const total = Number(row.total) || 0;
+        received += total;
+        if (row.disposition === 'filtered') {
+          filtered += total;
+        } else if (row.disposition === 'dropped') {
+          dropped += total;
+        }
+      }
+      return { received, filtered, dropped };
     },
 
     domain,

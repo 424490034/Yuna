@@ -3,11 +3,15 @@
 
 import type { HandbackRow, SubscriptionRecord, TriggerDisposition, TriggerRecord } from './storeCore';
 
-/** 基础 DDL：WAL + Trigger / Thread / 订阅 / 交回表（含 node_id 预留列） */
-export const BASE_DDL = `
+/** 连接级 PRAGMA（不能放在事务内，打开库时先执行） */
+export const PRAGMA_DDL = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
+`;
+
+/** 基础 DDL：Trigger / Thread / 订阅 / 交回 / 工单 / 决定 / 评估 / 回执 / 派发记录（含 node_id 预留列） */
+export const BASE_DDL = `
 CREATE TABLE IF NOT EXISTS trigger_row (
   id TEXT PRIMARY KEY,
   source TEXT NOT NULL,
@@ -157,6 +161,16 @@ CREATE TABLE IF NOT EXISTS effect (
   PRIMARY KEY (kind, key)
 );
 CREATE INDEX IF NOT EXISTS idx_effect_due ON effect(kind, due, seq);
+CREATE TABLE IF NOT EXISTS delivery_row (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  producer TEXT NOT NULL,
+  status TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  node_id TEXT NOT NULL DEFAULT 'local'
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_ticket ON delivery_row(ticket_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_delivery_status ON delivery_row(status);
 `;
 
 /** 需要补列的旧表（列名 → 列定义），用于已存在的库向后兼容 */

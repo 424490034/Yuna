@@ -26,6 +26,8 @@ export interface SuperAgentStatements {
   hasHandback: ReturnType<DatabaseSync['prepare']>;
   /** 按 Trigger 列交回记录 */
   handbacksByTrigger: ReturnType<DatabaseSync['prepare']>;
+  /** 统计某时刻之后按处置去向的数量 */
+  countByDispositionSince: ReturnType<DatabaseSync['prepare']>;
 }
 
 /**
@@ -63,5 +65,8 @@ export function createStatements(db: DatabaseSync): SuperAgentStatements {
     ),
     hasHandback: db.prepare('SELECT 1 AS hit FROM handback WHERE ticket_id = ? AND trigger_id = ?'),
     handbacksByTrigger: db.prepare('SELECT * FROM handback WHERE trigger_id = ? ORDER BY at ASC'),
+    countByDispositionSince: db.prepare(
+      'SELECT disposition AS disposition, COUNT(*) AS total FROM trigger_row WHERE at >= ? GROUP BY disposition',
+    ),
   };
 }
