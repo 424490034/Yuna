@@ -60,7 +60,7 @@ import {
   quarantineLegacyUpdateCheckState,
 } from '../utils/openclaw-upgrade-snapshot';
 import { stripSystemdSupervisorEnv } from './config-sync-env';
-import { getMiseNodeBinDir, getMiseShimsDir, getRuntimeBinDir } from '../../binary/binaryEnv';
+import { getMiseNodeBinDir, getMiseShimsDir, getRuntimeBinDir, getBinaryExecutionEnv } from '../../binary/binaryEnv';
 
 function fsPath(filePath: string): string {
   if (process.platform !== 'win32') return filePath;
@@ -986,6 +986,12 @@ export async function prepareGatewayLaunchContext(
   if (miseNodeBinDir && existsSync(miseNodeBinDir)) {
     pathPrefixes.push(miseNodeBinDir);
   }
+  // info 追加运行时二进制目录（mise.exe 宿主所在）：codex 等经 mise 安装的工具 shim
+  // info 执行时需在 PATH 上找到 mise.exe 才能分发到真实安装版本
+  const runtimeBinDir = getRuntimeBinDir();
+  if (existsSync(join(runtimeBinDir, process.platform === 'win32' ? 'mise.exe' : 'mise'))) {
+    pathPrefixes.push(runtimeBinDir);
+  }
   let baseEnvPatched = baseEnvRecord;
   for (const dir of pathPrefixes) {
     baseEnvPatched = prependPathEntry(baseEnvPatched, dir).env;
@@ -995,6 +1001,8 @@ export async function prepareGatewayLaunchContext(
     ...providerEnv,
     ...uvEnv,
     ...proxyEnv,
+    // info mise 隔离环境：使网关内 codex 等 mise 工具 shim 能定位到应用私有安装目录
+    ...getBinaryExecutionEnv(),
     OPENCLAW_GATEWAY_TOKEN: appSettings.gatewayToken,
     OPENCLAW_SKIP_CHANNELS: skipChannels ? '1' : '',
     OPENCLAW_NO_RESPAWN: '1',
