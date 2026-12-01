@@ -17,6 +17,12 @@ jest.mock('../../../../../../apis/ai/ideVoice', () => ({
   useIdeVoiceSpeak: () => [{}, jest.fn().mockResolvedValue({ data: { ok: true } })],
 }));
 
+// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（packRegistry 依赖链）
+jest.mock('../../consts/animations', () => ({
+  getAnimationUrl: jest.fn(() => ''),
+  shouldMirror: jest.fn(() => false),
+}));
+
 import { act, renderHook } from '@testing-library/react';
 import { makeTestPetSettings } from '../../../../../../../../main/utils/petDesktop/petSettings';
 import { PET_PHRASES } from '../../consts/phrases';

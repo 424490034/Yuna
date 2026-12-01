@@ -40,6 +40,10 @@ export interface SleepPhrasePools {
   disturbed?: string[];
   /** 愤怒唤醒台词池 */
   angryWake?: string[];
+  /** 入睡台词池（开始睡觉时一句；缺省回落内置文案） */
+  sleepEnter?: string[];
+  /** 醒来台词池（被叫醒时一句；缺省回落内置文案） */
+  sleepWake?: string[];
 }
 
 /** 桌宠动画清单结构（默认池与用户覆盖池同构） */

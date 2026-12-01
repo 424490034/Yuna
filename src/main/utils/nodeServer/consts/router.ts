@@ -113,6 +113,8 @@ export enum NodeIPCServerUrl {
   PetApiMenu = '/ai/petApi/menu',
   // info 桌宠对外 API 占用锁（acquire / release / status）
   PetApiLock = '/ai/petApi/lock',
+  // info 桌宠素材包市场（list / install / uninstall / cancel / status）
+  PetPackMarket = '/ai/petDesktop/pack-market',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
@@ -1478,6 +1480,8 @@ export enum NodeIPCServerUrl {
   IdePetSettingsRpc = '/ide/pet-settings/rpc',
   // info 桌宠皮肤素材静态路由（GET /pet-asset/:root/:file，仅放行扫描登记的 root）
   PetAssetFile = '/pet-asset/:root/:file',
+  // info 桌宠表情贴纸静态路由（GET /pet-meme/:root/:file，仅放行扫描登记的 memes 目录）
+  PetMemeFile = '/pet-meme/:root/:file',
   // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
   IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）

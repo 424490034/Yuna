@@ -1,7 +1,10 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Color } from '../../../../styles/Color';
 import { FontWeight } from '../../../../styles/FontWeight';
+import { resolvePetAssetUrl } from './utils/assetUrl';
+import { resolvePackMemeUrl } from './hooks/packRegistry';
+import { splitMemeMarker } from './utils/memeMarker';
 
 /** 气泡显示时长（毫秒） */
 const BUBBLE_DURATION_MS = 3200;
@@ -60,6 +63,23 @@ const BubbleShell = styled.div<{
   z-index: 20;
 `;
 
+/** 气泡内容列（正文在上、贴纸在下） */
+const BubbleContent = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+`;
+
+/** 贴纸图片（限宽防撑破气泡；保持比例） */
+const BubbleMemeImage = styled.img`
+  display: block;
+  max-width: 180px;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: contain;
+`;
+
 /** 气泡组件入参（message 改为 FIFO 队列消费语义） */
 type PetBubbleProps = {
   /** 展示文案（空串隐藏）；连续写入按 FIFO 逐条展示，后写不覆盖 */
@@ -72,6 +92,8 @@ type PetBubbleProps = {
   petSize: number;
   /** 全局界面字号（font 字段，字号随 petSize 缩放） */
   font: number;
+  /** 素材包根目录名（配图标记按该包取贴纸图；缺省仅展示文字标识） */
+  packRoot?: string;
   /** 点击回调（提供后气泡可点击；用于跳转 ide 会话） */
   onClick?: (item: PetBubbleItem) => void;
 };
@@ -83,6 +105,7 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
   placement,
   petSize,
   font,
+  packRoot,
   onClick,
 }) => {
   /** FIFO 队列（head 为当前展示项；写侧后写追加不覆盖） */
@@ -105,8 +128,19 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
     return head;
   }, [override, head]);
 
-  /** 展示文案内容 */
+  /** 气泡文案（正文 + 贴纸标记） */
   const displayMessage = displayItem?.message ?? '';
+
+  /** 拆分配图标记后的气泡内容（正文 + 贴纸名） */
+  const split = useMemo(() => splitMemeMarker(displayMessage), [displayMessage]);
+  /** 正文内容 */
+  const displayText = split.text;
+  // info 贴纸地址每次渲染现算：注册表随快照异步刷新，memo 会锁住首帧的空结果
+  const relativeMemeUrl = split.memeName
+    ? resolvePackMemeUrl(packRoot ?? 'main', split.memeName)
+    : null;
+  /** 改写为 nodeServer 绝对地址（取不到贴纸图时为空串，走文字标识兜底） */
+  const memeUrl = relativeMemeUrl ? resolvePetAssetUrl(relativeMemeUrl) : '';
 
   /** 新文案入队（连写去重按最近入队文案判定；message 变化才是入队信号，依赖完整无需关闭校验） */
   useEffect(() => {
@@ -144,14 +178,23 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
     return () => clearTimeout(timer);
   }, [displayItem, onClick]);
 
-  /** 文案/方位变化时测量气泡实际尺寸 */
+  /** 文案/方位/配图变化时测量气泡实际尺寸 */
   useLayoutEffect(() => {
     const el = shellRef.current;
     if (!el || !displayMessage) {
       return;
     }
     setBubbleSize({ width: el.offsetWidth, height: el.offsetHeight });
-  }, [displayMessage, placement]);
+  }, [displayMessage, placement, memeUrl]);
+
+  /** 贴纸加载完成后重测尺寸（图片撑高会改变气泡定位，避免与本体重叠） */
+  const handleMemeLoad = useCallback(() => {
+    const el = shellRef.current;
+    if (!el) {
+      return;
+    }
+    setBubbleSize({ width: el.offsetWidth, height: el.offsetHeight });
+  }, []);
 
   /**
    * 按方位计算气泡左上角（PetLayer 局部坐标；宠物占 (0,0)-(petSize,petSize)）。
@@ -213,7 +256,20 @@ export const PetBubble: React.FC<PetBubbleProps> = ({
       onClick={handleClick}
       data-pet-hit
     >
-      {displayMessage}
+      <BubbleContent>
+        {displayText}
+        {/* 贴纸真实渲染（包内无该图时退回文字标识，不出现空白行） */}
+        {memeUrl ? (
+          <BubbleMemeImage
+            src={memeUrl}
+            alt={split.memeName}
+            draggable={false}
+            onLoad={handleMemeLoad}
+          />
+        ) : (
+          split.memeName && <span>{`（配图：${split.memeName}）`}</span>
+        )}
+      </BubbleContent>
     </BubbleShell>
   );
 };

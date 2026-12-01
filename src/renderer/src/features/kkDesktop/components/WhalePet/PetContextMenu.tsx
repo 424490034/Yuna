@@ -16,6 +16,14 @@ import { PetThirdMenuGroup } from './components/PetThirdMenuGroup';
 // info 菜单项类型自契约模型再导出（既有消费方从本文件导入不受影响）
 export type { PetMenuItem, PetMenuItemId };
 
+/** 素材包切换选项（「切换皮肤」子菜单数据源） */
+export type PetPackOption = {
+  /** 包根目录名（实例 packRoot 写入值） */
+  root: string;
+  /** 展示名 */
+  label: string;
+};
+
 /** 组件入参 */
 export type PetContextMenuProps = {
   /** 屏幕坐标（窗口内视口坐标） */
@@ -33,6 +41,12 @@ export type PetContextMenuProps = {
   petId?: string;
   /** 宿主是否睡觉中（「睡觉/起来」文案切换；缺省醒着） */
   sleeping?: boolean;
+  /** 可选素材包列表（非空时渲染「切换皮肤」子菜单；选中回调 onSelectPack） */
+  packOptions?: PetPackOption[];
+  /** 当前实例已选素材包 root（子菜单选中态标记） */
+  activePackRoot?: string;
+  /** 素材包选中回调（root；内置 main 亦经此回调） */
+  onSelectPack?: (packRoot: string) => void;
 };
 
 /** 菜单浮层（覆盖窗口接收外部点击关闭；no-drag 覆盖根容器 drag 继承） */
@@ -98,11 +112,16 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   thirdPartyItems = [],
   petId = 'main',
   sleeping = false,
+  packOptions = [],
+  activePackRoot = '',
+  onSelectPack,
 }) => {
   /** 面板引用（视口越界翻转） */
   const panelRef = useRef<HTMLDivElement>(null);
   /** 「更多」子菜单展开态（菜单关闭由父级卸载复位） */
   const [moreOpen, setMoreOpen] = useState(false);
+  /** 「切换皮肤」子菜单展开态 */
+  const [packOpen, setPackOpen] = useState(false);
 
   /** 菜单合并视图（占位天气/余额解除置灰 + 扩展区块注入 + 更多占位，纯函数输出） */
   const mergedItems = useMemo(
@@ -184,6 +203,48 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
     setMoreOpen(true);
   }, []);
 
+  /** 「切换皮肤」入口点击（展开素材包子菜单；互斥收起「更多」） */
+  const handlePackClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setPackOpen((prev) => !prev);
+    setMoreOpen(false);
+  }, []);
+
+  /** 素材包选项点击（写入实例 packRoot 后关闭菜单） */
+  const handlePackSelect = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>, packRoot: string) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onSelectPack?.(packRoot);
+      onClose();
+    },
+    [onSelectPack, onClose],
+  );
+
+  /** 素材包子菜单视图（非空才渲染入口；主菜单行内插入） */
+  const packBlock = packOptions.length > 0 && onSelectPack ? (
+    <>
+      <MenuItemRow type="button" onClick={handlePackClick}>
+        切换皮肤{packOpen ? ' ▾' : ' ▸'}
+      </MenuItemRow>
+      {packOpen && (
+        <>
+          {packOptions.map((option) => (
+            <MenuItemRow
+              key={option.root}
+              type="button"
+              onClick={(e) => handlePackSelect(e, option.root)}
+              style={{ paddingLeft: 22, opacity: option.root === activePackRoot ? 1 : 0.72 }}
+            >
+              {option.root === activePackRoot ? `✓ ${option.label}` : option.label}
+            </MenuItemRow>
+          ))}
+        </>
+      )}
+    </>
+  ) : null;
+
   return (
     <MenuOverlay onPointerDown={onClose}>
       <MenuPanel
@@ -215,6 +276,8 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
                 {item.label}
               </MenuItemRow>
             )}
+            {/* 「切换皮肤」子菜单：紧跟形态切换项之后原位插入 */}
+            {item.id === 'skin' && packBlock}
           </React.Fragment>
         ))}
       </MenuPanel>

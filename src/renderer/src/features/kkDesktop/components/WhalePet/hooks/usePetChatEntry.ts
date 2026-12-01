@@ -9,7 +9,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetSettings } from '../../../../../../../main/utils/petDesktop/petSettings';
 import { usePetChatMemoryRpc, usePetChatRpc } from '../../../../../apis/ai/petDesktop';
-import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
+import { DEFAULT_ANIMATIONS, type PetAnimations } from '../consts/animationConfig';
 import {
   parseMemeManifest,
   resolvePetPersona,
@@ -62,6 +62,10 @@ export interface PetChatEntryOptions {
   petId?: string;
   /** 显式传入的人设（pack 级来源由调用方提供时使用） */
   persona?: string;
+  /** 主进程已扫出的包内贴纸索引（名称 → 描述；非空优先于静态表） */
+  packMemes?: Record<string, string>;
+  /** 包内动画清单（随皮肤接管动作池；缺省用内置动作清单） */
+  packAnimations?: PetAnimations;
   /**
    * pack 条目级人设（三层人设第二层）。
    *
@@ -83,6 +87,8 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
     chat,
     petId = 'main',
     persona = '',
+    packMemes,
+    packAnimations,
     packPersona,
     envLine = '',
     onSpeak,
@@ -91,19 +97,26 @@ export const usePetChatEntry = (options: PetChatEntryOptions) => {
   const [, memoryFetch] = usePetChatMemoryRpc();
   /** 对话 RPC（线程派发/历史读取复用 ide 对话路由） */
   const [, chatFetch] = usePetChatRpc();
-  /** 表情包清单（memes.json 名称→描述映射；目录空回落无图） */
-  const memes = useMemo<PetMemeManifest>(() => parseMemeManifest(memeManifestRaw), []);
+  /** 表情包清单（包内有 memes 索引时优先按包取；否则回落静态 memes.json） */
+  const memes = useMemo<PetMemeManifest>(() => {
+    /** 包内贴纸索引（名称 → 描述） */
+    const packIndex = packMemes ?? {};
+    return Object.keys(packIndex).length > 0
+      ? parseMemeManifest(packIndex)
+      : parseMemeManifest(memeManifestRaw);
+  }, [packMemes]);
   /** 动作清单（categories 语义池去重；chatAnimationEnabled 时交给模型并解析回复标签） */
   const actions = useMemo<string[]>(() => {
     /** 动作名去重集合（保留声明顺序） */
     const merged = new Set<string>();
-    for (const category of DEFAULT_ANIMATIONS.categories) {
+    // info 动作池随皮肤包接管：包内 categories 优先，缺省用内置清单
+    for (const category of (packAnimations ?? DEFAULT_ANIMATIONS).categories) {
       for (const item of category.items) {
         merged.add(item);
       }
     }
     return [...merged];
-  }, []);
+  }, [packAnimations]);
   /** 实例运行态映射（petId → 互斥标记与专属线程缓存） */
   const runtimesRef = useRef<Map<string, PetChatRuntime>>(new Map());
 

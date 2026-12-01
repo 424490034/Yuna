@@ -33,6 +33,7 @@ function buildPackEntry(root: string, pets: string[]): PetPackEntry {
   return {
     root,
     animUrlBase: `/pet-asset/${root}`,
+    memeUrlBase: `/pet-meme/${root}`,
     config: {
       idle: ['idle-a'],
       turn: [],

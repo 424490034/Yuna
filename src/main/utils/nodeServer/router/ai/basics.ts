@@ -62,6 +62,7 @@ import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
+import petMemeFile from '../../server/ai/petDesktop/petMemes';
 import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
 import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
 import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
@@ -74,6 +75,7 @@ import PetApiMotionRpcFunc from '../../server/ai/petDesktop/petApiMotionRpc';
 import PetApiState2RpcFunc from '../../server/ai/petDesktop/petApiState2Rpc';
 import PetApiMenuRpcFunc from '../../server/ai/petDesktop/petApiMenuRpc';
 import PetApiLockRpcFunc from '../../server/ai/petDesktop/petApiLockRpc';
+import PetPackMarketRpcFunc from '../../server/ai/petDesktop/petPackMarketRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as LocalModelPackFunc from '../../server/ai/localModelPack';
@@ -176,8 +178,11 @@ export default {
   [NodeIPCServerUrl.PetApiMenu]: PetApiMenuRpcFunc,
   // info 桌宠对外 API 占用锁（acquire / release / status）
   [NodeIPCServerUrl.PetApiLock]: PetApiLockRpcFunc,
+  [NodeIPCServerUrl.PetPackMarket]: PetPackMarketRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
+  // info 桌宠表情贴纸静态路由（GET）
+  [NodeIPCServerUrl.PetMemeFile]: petMemeFile,
 
   // 本地模型管理
   [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,

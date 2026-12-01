@@ -8,6 +8,12 @@ jest.mock('../../../../../../apis/ai/petDesktop', () => ({
   usePetChatRpc: jest.fn(),
 }));
 
+// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（packRegistry 依赖链）
+jest.mock('../../consts/animations', () => ({
+  getAnimationUrl: jest.fn(() => ''),
+  shouldMirror: jest.fn(() => false),
+}));
+
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   buildHistoryDigest,

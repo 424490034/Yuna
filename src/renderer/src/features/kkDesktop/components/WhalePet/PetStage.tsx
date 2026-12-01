@@ -6,8 +6,9 @@ import React, {
 } from 'react';
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
+import { resolveInstanceAnimUrl } from './hooks/packRegistry';
+import { resolvePetAssetUrl } from './utils/assetUrl';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
-import { StoreStorageKey } from '../../../../consts/storage';
 
 /** N 实例编排再导出（PetStageGroup 实现拆分至 components/ 保持单文件 ≤250 行） */
 export { PetStageGroup };
@@ -55,6 +56,8 @@ export type PetStageController = {
 type PetStageProps = {
   /** 舞台边长（正方形，等于宠物显示尺寸） */
   size: number;
+  /** 素材包根目录名（已登记 pack 实例的动画按 /pet-asset/<packRoot>/ 名取源；缺省走内置表） */
+  packRoot?: string;
   /** 是否朝右（配合走路动画镜像） */
   facingRight?: boolean;
   /** 挤压 scaleY（落地挤压演出；1=无挤压） */
@@ -91,28 +94,8 @@ const WATCHDOG_TICK_MS = 500;
 /** 起播失败后的重试间隔（ms） */
 const PLAY_RETRY_INTERVAL_MS = 1000;
 
-/** 素材静态路由前缀（主进程 petApi 下发的相对路径约定） */
-const PET_ASSET_PATH_PREFIX = '/pet-asset/';
-
-/** 读取 nodeServer 端口（优先 store 动态值，缺省按环境回退 dev/prod 约定端口） */
-const resolveServePort = (): number => {
-  /** store 动态端口 */
-  const portUnknown = window.electron?.store?.get(StoreStorageKey.LocalServePort);
-  const portNum = typeof portUnknown === 'number' ? portUnknown : NaN;
-  if (!Number.isNaN(portNum) && portNum > 0) {
-    return portNum;
-  }
-  const env = (process.env.NODE_ENV ?? 'production').toLowerCase();
-  return env === 'development' ? 13114 : 14520;
-};
-
-/** 把主进程下发的 /pet-asset/ 相对路径改写为 nodeServer 绝对地址（桌宠窗页面 origin 非 nodeServer，直赋相对路径必 404） */
-export const resolvePetAssetUrl = (url: string): string => {
-  if (!url.startsWith(PET_ASSET_PATH_PREFIX)) {
-    return url;
-  }
-  return `http://127.0.0.1:${resolveServePort()}/api${url}`;
-};
+/** 素材相对路径改写工具再导出（气泡贴纸与舞台动画共用同一端口与前缀规则） */
+export { resolvePetAssetUrl } from './utils/assetUrl';
 
 /** 缓冲状态（按宿主元素持有，兼容 StrictMode 双挂载） */
 type BufferState = {
@@ -144,6 +127,7 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
   (props, ref) => {
     const {
       size,
+      packRoot,
       facingRight = false,
       squashScaleY = 1,
       onPointerDown,
@@ -158,6 +142,9 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
     } = props;
     /** 宿主元素引用 */
     const hostRef = useRef<HTMLDivElement>(null);
+    /** 素材包根目录引用（play 闭包读取免重挂） */
+    const packRootRef = useRef(packRoot);
+    packRootRef.current = packRoot;
     /** 当前朝向引用（播放时读取） */
     const facingRightRef = useRef(facingRight);
     facingRightRef.current = facingRight;
@@ -246,8 +233,11 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        // info 外部资源地址优先（对外 API 可指定任意地址播放），无则按名称查表；素材相对路径改写为 nodeServer 绝对地址
-        const url = resolvePetAssetUrl(options?.url ?? getAnimationUrl(name) ?? '');
+        // info 外部资源地址优先（对外 API 可指定任意地址播放）；
+        // info 其次按实例 packRoot 解析 /pet-asset 静态路由（市场素材包热切换，清单不含该名自动回落内置表）；
+        // info 均无则按名称查内置表；素材相对路径统一改写为 nodeServer 绝对地址
+        const packUrl = packRootRef.current ? resolveInstanceAnimUrl(packRootRef.current, name) : null;
+        const url = resolvePetAssetUrl(options?.url ?? packUrl ?? getAnimationUrl(name) ?? '');
         if (!url) {
           options?.onEnded?.();
           return;

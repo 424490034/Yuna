@@ -4,7 +4,16 @@
  * 同文案不重复入队、workOutput 打字机 override 优先显示且不入队、字号缩放公式。
  */
 import { act, render } from '@testing-library/react';
+
+// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（贴纸取图链路依赖）
+jest.mock('../consts/animations', () => ({
+  getAnimationUrl: jest.fn(() => ''),
+  shouldMirror: jest.fn(() => false),
+}));
+
 import { PetBubble, bubbleFontSize } from '../PetBubble';
+import { syncPetPacks } from '../hooks/packRegistry';
+import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
 
 /** 组装默认入参（clickable 由 onClick 决定） */
 const baseProps = { font: 13, petSize: 260, placement: 'top' as const };
@@ -123,5 +132,45 @@ describe('bubbleFontSize 字号缩放', () => {
 
   it('大字号大尺寸按公式放大（20×400/462≈17）', () => {
     expect(bubbleFontSize(20, 400)).toBe(17);
+  });
+});
+
+describe('PetBubble 配图渲染', () => {
+  afterEach(() => {
+    syncPetPacks(undefined);
+  });
+
+  it('包内收录的贴纸渲染为图片并剥离文字标记', () => {
+    jest.useFakeTimers();
+    syncPetPacks([
+      {
+        root: 'sister',
+        animUrlBase: '/pet-asset/sister',
+        config: { ...DEFAULT_ANIMATIONS, memes: { 开心: '开心时发' } },
+      },
+    ]);
+    const view = render(<PetBubble message={'嘿嘿\n（配图：开心）'} packRoot="sister" {...baseProps} />);
+    /** 贴纸图片元素 */
+    const image = view.getByAltText('开心') as HTMLImageElement;
+    expect(image.getAttribute('src')).toContain('/api/pet-meme/sister/');
+    // info 正文与标记共存
+    expect(view.getByText('嘿嘿')).toBeTruthy();
+    expect(view.queryByText('（配图：开心）')).toBeNull();
+    jest.useRealTimers();
+  });
+
+  it('包内未收录该贴纸时退回文字标识（不渲染空图）', () => {
+    jest.useFakeTimers();
+    syncPetPacks([
+      {
+        root: 'sister',
+        animUrlBase: '/pet-asset/sister',
+        config: { ...DEFAULT_ANIMATIONS, memes: { 开心: '开心时发' } },
+      },
+    ]);
+    const view = render(<PetBubble message={'嘿嘿\n（配图：挠头）'} packRoot="sister" {...baseProps} />);
+    expect(view.queryByRole('img')).toBeNull();
+    expect(view.getByText('（配图：挠头）')).toBeTruthy();
+    jest.useRealTimers();
   });
 });

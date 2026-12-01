@@ -25219,6 +25219,54 @@ select.ref-settings-native-select:focus {
   gap: 16px;
 }
 
+/* 素材包市场卡片：标题行 / 描述 / 宠物标签 / 操作行（复用 --void-* 令牌） */
+.ref-pet-pack-list {
+  display: grid;
+  gap: 12px;
+}
+
+.ref-pet-pack-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ref-pet-pack-card-badge {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--void-border-soft);
+  color: var(--void-fg-2);
+}
+
+.ref-pet-pack-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ref-pet-pack-card-tag {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--void-bg-1);
+  border: 1px solid var(--void-border-soft);
+  color: var(--void-fg-2);
+}
+
+.ref-pet-pack-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ref-pet-pack-progress {
+  font-size: 12px;
+  color: var(--void-fg-2);
+}
+
 .ref-settings-agent-card-title {
   font-size: 14px;
   font-weight: 600;

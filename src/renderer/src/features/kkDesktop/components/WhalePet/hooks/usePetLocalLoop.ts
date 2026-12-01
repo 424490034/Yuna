@@ -7,12 +7,13 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { PetStageController } from '../PetStage';
-import type { SleepAnimationSet } from '../consts/animationConfig';
+import type { SleepAnimationSet, SleepPhrasePools } from '../consts/animationConfig';
 import { DEFAULT_ANIMATIONS } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 import { nextSleepTalkLine, pickSleepSet, type PickedSleepSet } from './useSleepEnhance';
 import { useSleepSystem } from './useSleepSystem';
+import { resolveInstanceAnimations } from './packRegistry';
 
 /** 待机轮换间隔（毫秒；与全局编排口径一致） */
 const IDLE_GAP_MIN_MS = 600;
@@ -29,8 +30,12 @@ export type PetLocalLoopOptions = {
   getStage: () => PetStageController | null;
   /** 说话出口（梦话/入睡文案路由到该实例气泡队列） */
   onSay: (text: string) => void;
-  /** 睡姿套数组（多套随机挑整套） */
+  /** 实例素材包根目录（已登记 pack 时待机/睡姿池换包；缺省内置清单） */
+  packRoot?: string;
+  /** 睡姿套数组（多套随机挑整套；缺省按 packRoot 解析） */
   sleepSets?: readonly SleepAnimationSet[];
+  /** 包级睡觉台词（随包接管：入睡/醒来覆盖；缺省回落内置文案） */
+  packSleepPhrases?: SleepPhrasePools | null;
   /** 梦话周期毫秒（缺省 60s；<=0 关闭） */
   sleepTalkMs?: number;
 };
@@ -64,10 +69,16 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     awake: () => undefined,
   });
 
-  /** 睡姿套（缺省内置 main 包清单；只读消费） */
+  /** 实例动画清单（pack 实例用包配置，内置实例回落 main 清单；pool 派生的 memo 依赖） */
+  const animations = useMemo(
+    () => resolveInstanceAnimations(options.packRoot ?? 'main', DEFAULT_ANIMATIONS),
+    [options.packRoot],
+  );
+
+  /** 睡姿套（入参优先，缺省按实例清单 sleep；只读消费） */
   const sleepSets = useMemo(
-    () => options.sleepSets ?? DEFAULT_ANIMATIONS.sleep ?? [],
-    [options.sleepSets],
+    () => options.sleepSets ?? animations.sleep ?? [],
+    [options.sleepSets, animations],
   );
 
   /** 清除待机轮换定时器 */
@@ -85,8 +96,8 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     }
     phaseRef.current = 'idle';
     clearIdleTimer();
-    /** 待机池（内置清单，只读） */
-    const pool = DEFAULT_ANIMATIONS.idle;
+    /** 待机池（实例清单，pack 实例换包） */
+    const pool = animations.idle;
     const next = pickRandomAvoidRepeat(pool, lastIdleRef.current);
     lastIdleRef.current = next;
     optionsRef.current.getStage()?.play(next, {
@@ -97,7 +108,7 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
         );
       },
     });
-  }, [clearIdleTimer]);
+  }, [clearIdleTimer, animations]);
 
   /** 立即入睡（空闲定时触发；多套挑整套 + 入睡文案） */
   const enterSleep = useCallback(() => {
@@ -106,7 +117,11 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     }
     phaseRef.current = 'sleep-enter';
     clearIdleTimer();
-    optionsRef.current.onSay(pickPhrase(PET_PHRASES.sleep));
+    /** 包层入睡台词（无覆盖回落内置文案） */
+    const enterPool = optionsRef.current.packSleepPhrases?.sleepEnter;
+    optionsRef.current.onSay(
+      enterPool && enterPool.length > 0 ? pickPhrase(enterPool) : pickPhrase(PET_PHRASES.sleep),
+    );
     /** 挑中的一整套睡姿（记录供唤醒段取 end） */
     const picked = pickSleepSet(sleepSets);
     pickedSetRef.current = picked;
@@ -139,6 +154,11 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
       sleepMarkRef.current.awake();
       phaseRef.current = 'idle';
       clearIdleTimer();
+      /** 包层醒来台词（无覆盖回落内置文案） */
+      const wakePool = optionsRef.current.packSleepPhrases?.sleepWake;
+      if (wakePool && wakePool.length > 0) {
+        optionsRef.current.onSay(pickPhrase(wakePool));
+      }
       /** 唤醒段（与入睡同套的 end 段；未挑中睡姿套时直接回待机） */
       const end = pickedSetRef.current?.end;
       pickedSetRef.current = null;

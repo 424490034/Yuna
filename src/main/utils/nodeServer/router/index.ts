@@ -458,6 +458,8 @@ export const NeedCustomPostRequestUrl: NeedCustomPostRequestUrlType = {
 
   // info 桌宠皮肤素材静态路由（GET，webm/web 资源直接取）
   [NodeIPCServerUrl.PetAssetFile]: RequestRequestEnum.Get,
+  // info 桌宠表情贴纸静态路由（GET，png 贴纸直接取）
+  [NodeIPCServerUrl.PetMemeFile]: RequestRequestEnum.Get,
 
   // info MCP 连接状态 SSE 事件流：仅 GET（EventSource 只支持 GET），首帧全量快照 + 后续增量
   [NodeIPCServerUrl.McpStatusEvents]: RequestRequestEnum.Get,
