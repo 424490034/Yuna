@@ -91,6 +91,18 @@ export interface DshHostServiceModules {
   authorization?: { default: unknown };
   codeRuntime?: { default: unknown };
   deepseekLlmApiExtensions?: { default: unknown };
+  /**
+   * CLI 账户服务（提供 ctx.cliAccounts；官方包不在默认依赖树，主仓安装后自动挂载）
+   *
+   * 官方实现为 `Service` 子类，构造需给出配置（命令超时上限）且依赖 subprocess / systemPrompt。
+   */
+  cliAccounts?: { default: unknown };
+  /**
+   * 上游技能服务（提供 ctx.upstreamSkills；官方包不在默认依赖树，主仓安装后自动挂载）
+   *
+   * 官方实现为 `Service` 子类，构造需给出配置（下载前缀与超时）且依赖 skills。
+   */
+  upstreamSkills?: { default: unknown };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */

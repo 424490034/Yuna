@@ -66,6 +66,14 @@ const SYSTEM_PROMPT_CONFIG = {
 
 /** 缺省导入器：原生动态 import（纯 ESM 官方包） */
 const defaultImporter: DshHostServiceImporter = async () => {
+  // info connector 家族包不在默认依赖树：按可选导入，缺失时回落 undefined 而不阻断其余服务
+  const optionalImport = async (specifier: string): Promise<{ default: unknown } | undefined> => {
+    try {
+      return (await import(/* @vite-ignore */ specifier)) as { default: unknown };
+    } catch {
+      return undefined;
+    }
+  };
   const [
     invariants,
     sessionProjection,
@@ -94,6 +102,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     authorization,
     codeRuntime,
     deepseekLlmApiExtensions,
+    cliAccounts,
+    upstreamSkills,
   ] = await Promise.all([
     import('@deepseek-ai/dsh-invariants'),
     import('@deepseek-ai/dsh-session-projection'),
@@ -122,6 +132,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     import('@deepseek-ai/dsh-authorization'),
     import('@deepseek-ai/dsh-code-runtime'),
     import('@deepseek-ai/dsh-deepseek-llm-api-extensions'),
+    optionalImport('@deepseek-ai/dsh-cli-account'),
+    optionalImport('@deepseek-ai/dsh-upstream-skills'),
   ]);
   return {
     invariants,
@@ -151,6 +163,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     authorization,
     codeRuntime,
     deepseekLlmApiExtensions,
+    ...(cliAccounts ? { cliAccounts } : {}),
+    ...(upstreamSkills ? { upstreamSkills } : {}),
   };
 };
 
@@ -286,6 +300,15 @@ export async function mountDshHostServices(
     }
     new (asServiceConstructor(module.default))(ctx, undefined as never);
   }
+  // info connector 家族：CLI 账户与上游技能（官方包不在默认依赖树，装入后才挂载）
+  // info 两者构造都需要按 schema 补齐配置默认值（cliAccounts 依赖 subprocess / systemPrompt 已就绪）
+  for (const connectorModule of [modules.cliAccounts, modules.upstreamSkills]) {
+    if (!connectorModule) {
+      continue;
+    }
+    const ctor = asServiceConstructor(connectorModule.default);
+    new ctor(ctx, resolveServiceConfig(ctor, {}) as never);
+  }
   // info 子代理传输提供者：官方以插件形态向 ctx.subagents 注册（缺省 fork 继承上下文）
   // info 缺它时 tool-subagent 的 `provider` 配置永远解析不到，工具不会注册
   for (const rawProvider of [modules.subagentSpawn, modules.subagentFork]) {
@@ -367,6 +390,8 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     ['authorization', 'authorization'],
     ['codeRuntime', 'codeRuntime'],
     ['deepseekLlmApiExtensions', 'deepseekLlmApiExtensions'],
+    ['cliAccounts', 'cliAccounts'],
+    ['upstreamSkills', 'upstreamSkills'],
   ];
   for (const [moduleKey, serviceKey] of optionalKeys) {
     if (modules[moduleKey]) {

@@ -59,10 +59,10 @@ export const EXTRA_SERVICE_CATALOG: readonly CordisServiceCatalogEntry[] = [
   { key: 'liveshareShares', level: 'L3', providedBy: 'experimental/liveshare', summary: '实时共享' },
   { key: 'typert', level: 'L3', providedBy: 'typert/registry', summary: '远端类型化服务注册表' },
   { key: 'typertGateway', level: 'L3', providedBy: 'api/gateway', summary: '类型化服务网关' },
-  // info 账号与连接器
-  { key: 'cliAccounts', level: 'L3', providedBy: 'connector/cli-account', summary: 'CLI 账户（官方包不在依赖树）' },
+  // info 账号与连接器（cliAccounts / upstreamSkills 已有可选挂载，装包即生效；此处保留 L3 表示默认未安装）
+  { key: 'cliAccounts', level: 'L3', providedBy: 'connector/cli-account', summary: 'CLI 账户（官方包可选安装，装入后自动挂载）' },
   { key: 'connectorAccounts', level: 'L3', providedBy: 'connector/connector-account', summary: '连接器账户（官方包不在依赖树）' },
-  { key: 'upstreamSkills', level: 'L3', providedBy: 'connector/upstream-skills', summary: '上游技能源（官方包不在依赖树）' },
+  { key: 'upstreamSkills', level: 'L3', providedBy: 'connector/upstream-skills', summary: '上游技能源（官方包可选安装，装入后自动挂载）' },
   { key: 'deepseekAccount', level: 'L2', providedBy: 'account/deepseek-account', summary: '账户信息（宿主账户体系可桥接）' },
   { key: 'deepseekAuth', level: 'L2', providedBy: 'account/deepseek-auth', summary: '账户鉴权（宿主鉴权体系可桥接）' },
   { key: 'credentialsController', level: 'L2', providedBy: 'api/settings-controller', summary: '凭据管理控制面' },
