@@ -314,6 +314,36 @@ function cleanupNativePlatformPackages(nodeModulesDir, platform, arch) {
   }
   return removed;
 }
+
+// ── Bundled Codex runtime removal ─────────────────────────────────────────────
+// Codex 二进制（@openai/codex 及其平台包，约 390MB）改为运行时按需安装：
+// 用户经「编码 CLI 工具/下载中心」安装后，网关启动时以 OPENCLAW_CODEX_APP_SERVER_BIN
+// 指向 mise 托管的 codex。此处从内置 OpenClaw 运行时移除该包，避免随安装包分发。
+// 同时移除 @openclaw/codex 内指向 @openai/codex 的 .bin shim，避免残留无效转发。
+function cleanupBundledCodexRuntime(nodeModulesDir) {
+  let removed = 0;
+  const openaiDir = join(nodeModulesDir, '@openai');
+  if (existsSync(openaiDir)) {
+    for (const entry of readdirSync(openaiDir)) {
+      if (entry !== 'codex' && !entry.startsWith('codex-')) continue;
+      try {
+        rmSync(join(openaiDir, entry), { recursive: true, force: true });
+        removed++;
+      } catch { /* */ }
+    }
+  }
+  const oclawCodexBin = join(nodeModulesDir, '@openclaw', 'codex', 'node_modules', '.bin');
+  if (existsSync(oclawCodexBin)) {
+    for (const entry of readdirSync(oclawCodexBin)) {
+      if (entry !== 'codex' && !entry.startsWith('codex.')) continue;
+      try {
+        rmSync(join(oclawCodexBin, entry), { force: true });
+        removed++;
+      } catch { /* */ }
+    }
+  }
+  return removed;
+}
 // ── Broken module patcher ─────────────────────────────────────────────────────
 // Some bundled packages have transpiled CJS that sets `module.exports = exports.default`
 // without ever assigning `exports.default`, leaving module.exports === undefined.
@@ -780,6 +810,11 @@ module.exports = async function afterPack(context) {
   if (nativeRemoved > 0) {
     console.log(`[after-pack] ✅ Removed ${nativeRemoved} non-target native platform packages.`);
   }
+  // 4.1 移除内置 Codex 二进制（改运行时按需安装），约省 390MB
+  const codexRemoved = cleanupBundledCodexRuntime(dest);
+  if (codexRemoved > 0) {
+    console.log(`[after-pack] ✅ Removed bundled Codex runtime (${codexRemoved} packages); installed on demand at runtime.`);
+  }
 
   // 5. Patch lru-cache in app.asar.unpacked
   // Production dependencies (electron-updater → semver → lru-cache@6,
@@ -912,4 +947,5 @@ module.exports = async function afterPack(context) {
 module.exports.__test__ = {
   cleanupNodeModulesRuntimeJunk,
   cleanupNativePlatformPackages,
+  cleanupBundledCodexRuntime,
 };

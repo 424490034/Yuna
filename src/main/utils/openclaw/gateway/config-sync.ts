@@ -60,7 +60,7 @@ import {
   quarantineLegacyUpdateCheckState,
 } from '../utils/openclaw-upgrade-snapshot';
 import { stripSystemdSupervisorEnv } from './config-sync-env';
-import { getMiseNodeBinDir } from '../../binary/binaryEnv';
+import { getMiseNodeBinDir, getMiseShimsDir, getRuntimeBinDir } from '../../binary/binaryEnv';
 
 function fsPath(filePath: string): string {
   if (process.platform !== 'win32') return filePath;
@@ -871,6 +871,22 @@ async function resolveChannelStartupPolicy(): Promise<{
   }
 }
 
+/**
+ * 解析运行时可用的外部 codex 可执行文件。
+ * info codex 不再随安装包内置，由「编码 CLI 工具/下载中心」经 mise 安装到 shim 目录；
+ * info 找到后供网关以 OPENCLAW_CODEX_APP_SERVER_BIN 注入，OpenClaw Codex 扩展据此启动 app-server。
+ */
+function resolveExternalCodexBinary(): string | null {
+  const names = process.platform === 'win32' ? ['codex.exe', 'codex.cmd'] : ['codex'];
+  for (const dir of [getMiseShimsDir(), getRuntimeBinDir()]) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 export async function prepareGatewayLaunchContext(
   port: number,
 ): Promise<GatewayLaunchContext> {
@@ -989,6 +1005,13 @@ export async function prepareGatewayLaunchContext(
     // 关闭快照可避免该 broken spawn，exec 工具回退到 Gateway launch env。
     OPENCLAW_EXEC_SHELL_SNAPSHOT: '0',
   };
+
+  // info codex 改运行时按需安装：若已通过下载中心安装（mise shim 存在），
+  // info 注入外部 codex 路径，使 OpenClaw Codex 扩展绕过内置 managed 解析、直接使用它
+  const externalCodex = resolveExternalCodexBinary();
+  if (externalCodex) {
+    forkEnv.OPENCLAW_CODEX_APP_SERVER_BIN = externalCodex;
+  }
 
   // info 确保扩展特定的包（如 telegram 扩展的 grammy）可以通过
   // openclaw/node_modules/ 中的符号链接被共享 dist/ chunk 解析。
