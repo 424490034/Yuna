@@ -39,8 +39,9 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({ activePage, onSelect }
 	);
 
 	return (
-		<nav className="harness-rail" aria-label="控制台导航">
-			<div className="harness-rail-section">诊断</div>
+		// info rail 是 IDE 共享侧栏类（半透明填充 + 毛玻璃 + 内阴影）；harness-rail 仅保留宽度与布局定位
+		<nav className="rail harness-rail" aria-label="控制台导航">
+			<div className="rail-title harness-rail-section">诊断</div>
 			{CONSOLE_PAGES.map((page) => (
 				<button
 					key={page}
@@ -53,7 +54,7 @@ export const HarnessRail: React.FC<HarnessRailProps> = ({ activePage, onSelect }
 					<span className="lb">{HARNESS_PAGE_META[page].title}</span>
 				</button>
 			))}
-			<div className="harness-rail-section">配置</div>
+			<div className="rail-title harness-rail-section">配置</div>
 			<button
 				type="button"
 				className={activePage === SETTINGS_PAGE ? 'harness-navitem is-active' : 'harness-navitem'}

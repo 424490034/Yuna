@@ -12,21 +12,15 @@
   font-size: var(--void-ui-font-size-px);
 }
 
-/* ---------- 顶栏 ---------- */
+/* ---------- 顶栏（复用 IDE 共享类 .ref-menubar，此处仅补品牌区布局） ---------- */
 
-.harness-titlebar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--void-border-soft);
-  background: var(--void-bg-1);
-  -webkit-app-region: drag;
+/* info ref-menubar 整条是 drag 区；本窗口顶栏内的按钮需显式 no-drag 才可点击 */
+
+.ref-menubar .harness-brand {
+  -webkit-app-region: no-drag;
 }
 
-.harness-titlebar > * {
+.ref-menubar button {
   -webkit-app-region: no-drag;
 }
 
@@ -62,10 +56,18 @@
   white-space: nowrap;
 }
 
-.harness-titlebar-spacer {
-  flex: 1;
-  min-width: 8px;
+/* info 窗控三键复用 IDE 浏览器窗口同款 ref-window-ctl-btn；此处仅补分隔线与贴近右侧的排布 */
+
+.harness-winctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--void-border-soft);
 }
+
+/* 内容区页头的小图标按钮（如控制台页返回首页） */
 
 .harness-iconbtn {
   display: inline-flex;
@@ -87,50 +89,6 @@
 .harness-iconbtn:hover {
   background: var(--void-bg-3);
   color: var(--void-fg-0);
-}
-
-.harness-iconbtn.is-active {
-  border-color: var(--void-border);
-  background: var(--void-bg-3);
-  color: var(--void-fg-0);
-}
-
-/* ---------- 窗框控制（无边框窗口） ---------- */
-
-.harness-winctl {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 6px;
-  padding-left: 8px;
-  border-left: 1px solid var(--void-border-soft);
-}
-
-.harness-winctl-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--void-radius-sm);
-  background: transparent;
-  color: var(--void-fg-2);
-  font-size: var(--void-font-size-sm);
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.harness-winctl-btn:hover {
-  background: var(--void-bg-3);
-  color: var(--void-fg-0);
-}
-
-.harness-winctl-btn.is-danger:hover {
-  background: var(--void-status-danger);
-  color: var(--void-accent-contrast);
 }
 
 /* ---------- 主体：左侧诊断栏 + 内容 ---------- */
@@ -176,6 +134,8 @@
   background: var(--void-status-success);
 }
 
+/* info 侧栏复用 IDE 共享类 .rail（半透明填充 + 毛玻璃 + --void-border）；此处仅补宽度与内部排布 */
+
 .harness-rail {
   display: flex;
   flex: 0 0 188px;
@@ -183,8 +143,6 @@
   gap: 2px;
   min-height: 0;
   padding: 12px 8px;
-  border-right: 1px solid var(--void-border-soft);
-  background: var(--void-bg-1);
   overflow: auto;
 }
 
