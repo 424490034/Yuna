@@ -1031,29 +1031,33 @@ Harness 界面是**纯客户端**：
 
 ## 13. 验收标准（DoD）
 
-- [ ] 全部既有入口收敛为 Trigger，幂等语义成立（同一 Trigger 接受两次只创建一张 Ticket）。
-- [ ] threadKey 推导规则确定性可复算，单测覆盖全部来源。
-- [ ] Main Session 工具集中无任何执行类工具，且无面向人的工具（结构化断言，非提示词约束）。
-- [ ] gate 为确定性代码，不发起模型调用；推断类在 `observe` 模式下只记录不执行。
-- [ ] Subscription 只做 fan-out，不授予任何权限（Mandate 独立承担授权）。
-- [ ] 订阅支持多对多，且支持 Executor 对自己 Ticket 的无关 Thread 退订；索引落在独立 SQLite 库。
-- [ ] 阶段 2 的临时订阅判定逻辑在阶段 3 已完全移除，无残留分支。
-- [ ] Effects 在事务内入队、提交后执行；进程重启后待执行项不丢。
-- [ ] Outbox 同 Ticket 同会话消息严格有序；丢弃消息保留原因与所属 Ticket。
-- [ ] 全双工工具有 start/stop 语义，异步结果可回投且"恰好一次"；Executor 后台阈值 5 秒、30 分钟上限。
-- [ ] Watchdog 能对停滞 Ticket 产出可解释的介入记录。
-- [ ] 存算分离后，IDE 关闭不影响渠道/cron 工单推进。
-- [ ] `stateDir` 目录锁生效：第二个实例启动即失败并给出明确提示，不损坏既有状态。
-- [ ] 数据模型预留 `nodeId` 入参（Ticket id / threadKey / 订阅表列），首期恒为单值，为多主机扩展留钩。
-- [ ] daemon 三类能力（command/fileSystem/lsp）按能力开关独立声明，可单独关闭。
-- [ ] 模型档位默认为共用，启用后可逐角色覆盖。
-- [ ] Harness 界面为独立 surface + 独立入口，不加载 monaco/xterm/antd-x 重依赖。
-- [ ] Harness 界面不暴露任何 worker threadId，交互全部经 Router 层。
-- [ ] Harness 界面视觉零硬编码颜色，全部消费 `--void-*` 令牌；明暗切换与 IDE 同步。
-- [ ] Harness 入口在 Dock 中与 IDE 入口并列，点击行为为单例复用（已开则聚焦）。
-- [ ] 双向互跳复用 `IdeWindowOpenParams` 通道，不新增 IPC 常量；目标窗口未就绪时意图可补推；单跳不递归。
-- [ ] Harness → IDE 跳转不携带 worker 内部 id，无人类可读会话的 Worker 不提供跳转入口；定位粒度为会话级（不携带 `entryId`）。
-- [ ] 新增核心逻辑配套 jest 单测，`pnpm run typecheck` 与 `pnpm run rules:check` 全绿。
+> 核对状态（2026-12-01，阶段 6 收口）：
+> ✅ 已达成并验证；🔸 部分达成（有缺口，缺口已登记 tech-debt.md）；⏸ 本期延后（登记 tech-debt.md）。
+> 判定证据 = 阶段 1-4 jest 单测（40 套件 491 用例）+ 阶段 5 实机验证 + 阶段 6 视觉/走查核对。
+
+- [x] ✅ 全部既有入口收敛为 Trigger，幂等语义成立（同一 Trigger 接受两次只创建一张 Ticket）。证据：`intakeCore` triggerId 派生 + `storeStatements` 唯一约束单测；TC-S-17 表结构与装配实机核验（端到端需真实 IM 渠道，见 tech-debt）。
+- [x] ✅ threadKey 推导规则确定性可复算，单测覆盖全部来源。证据：[idsCore.test.ts](../../src/main/utils/aiRuntime/superagent/idsCore.test.ts) 覆盖 human / channel / cron / worker 等来源。
+- [x] ✅ Main Session 工具集中无任何执行类工具，且无面向人的工具（结构化断言，非提示词约束）。证据：[mainTools.test.ts](../../src/main/utils/aiRuntime/superagent/tools/mainTools.test.ts) 断言工具名集合；实机 grep 全部为 `orchestrator_*`。
+- [x] ✅ gate 为确定性代码，不发起模型调用；推断类在 `observe` 模式下只记录不执行。证据：`gateCore` 单测 + S1 走查 problems 引擎实机验证（禁用渠道+暂停 → `no-source/no-allowed/executor-paused`）。
+- [x] ✅ Subscription 只做 fan-out，不授予任何权限（Mandate 独立承担授权）。证据：`subscriptionCore` 单测断言扇出不改 Mandate。
+- [x] ✅ 订阅支持多对多，且支持 Executor 对自己 Ticket 的无关 Thread 退订；索引落在独立 SQLite 库。证据：`subscriptionRegistry`/`subscriptionCore` 单测 + 实机 `orchestrator_thread_unsubscribe` 路由。
+- [x] ✅ 阶段 2 的临时订阅判定逻辑在阶段 3 已完全移除，无残留分支。证据：grep 无临时判定分支；engine 走 gate + assessment 双路径（`engine.ts` L242-246）。
+- [x] ✅ Effects 在事务内入队、提交后执行；进程重启后待执行项不丢。证据：`effectsCore` 单测 + TC-S-09/10 迁移实机（重启后 effects 表保留）。
+- [x] ✅ Outbox 同 Ticket 同会话消息严格有序；丢弃消息保留原因与所属 Ticket。证据：`outboxCore` 单测（五场景）+ 实机 outbox 表。
+- [x] ✅ 全双工工具有 start/stop 语义，异步结果可回投且"恰好一次"；Executor 后台阈值 5 秒、30 分钟上限。证据：`backgroundCore`/`deliveryCore` 单测。
+- [ ] ⏸ Watchdog 能对停滞 Ticket 产出可解释的介入记录。**未实现**：仅常量占位（[httpRead.ts L79](../../src/main/utils/nodeServer/server/ai/superagent/httpRead.ts) 固定 `state:'ready'/level:'L1'`），无停滞识别逻辑；UI 级别枚举与 DTO 已预留（`WATCHDOG_LEVELS`）。已登记 tech-debt.md。
+- [x] ✅ 存算分离后，IDE 关闭不影响渠道/cron 工单推进。证据：I1-β 实机（主窗口关闭后 nodeServer 进程驻留、轮询持续、restarts 不增长）。
+- [x] ✅ `stateDir` 目录锁生效：第二个实例启动即失败并给出明确提示，不损坏既有状态。证据：`storeLock` 单测 + I3 实机（第二实例拒绝 + TC-S-13 stale 30s 锁丢失）。
+- [x] ✅ 数据模型预留 `nodeId` 入参（Ticket id / threadKey / 订阅表列），首期恒为单值，为多主机扩展留钩。证据：[idsCore.ts](../../src/main/utils/aiRuntime/superagent/idsCore.ts) `deriveThreadKey(src, nodeId?)`。
+- [ ] ⏸ daemon 三类能力（command/fileSystem/lsp）按能力开关独立声明，可单独关闭。**未实现**：无 daemon 进程拆分，设置分组为动态 KV 无能力开关字段。首期单实例内嵌执行（I1-β 已满足关窗推进），独立 daemon + RPC 归入 B5.3 延后项。已登记 tech-debt.md。
+- [x] 🔸 模型档位默认为共用，启用后可逐角色覆盖。**默认共用已达成**（worker 经 `workerProvider` 走 IDE 会话模型，orchestrator 同源），逐角色覆盖无 UI 与设置字段。已登记 tech-debt.md。
+- [x] ✅ Harness 界面为独立 surface + 独立入口，不加载 monaco/xterm/antd-x 重依赖。证据：harness 入口独立 HTML；依赖清单核验。
+- [x] ✅ Harness 界面不暴露任何 worker threadId，交互全部经 Router 层。证据：契约层只下发 ticketId；`tickets/by-session` 以会话键反查。
+- [x] ✅ Harness 界面视觉零硬编码颜色，全部消费 `--void-*` 令牌；明暗切换与 IDE 同步。证据：WP-C2 grep 硬编码 0 + 33 令牌明暗双主题定义 + 双窗口切换实机同步 PASS。
+- [x] ✅ Harness 入口在 Dock 中与 IDE 入口并列，点击行为为单例复用（已开则聚焦）。证据：`harness.openWindow` 单例逻辑 + 实机。
+- [x] 🔸 双向互跳复用 `IdeWindowOpenParams` 通道，不新增 IPC 常量；目标窗口未就绪时意图可补推；单跳不递归。**Harness→IDE 方向已验证**（I4-a 实机 `yuna-shell:focusThread` 事件到达）；IDE→Harness 入口未实装（需共享组件改造）。已登记 tech-debt.md。
+- [x] 🔸 Harness → IDE 跳转不携带 worker 内部 id，无人类可读会话的 Worker 不提供跳转入口；定位粒度为会话级（不携带 `entryId`）。**协议已满足**（`tickets/by-session` 会话级定位、无 entryId/workerId 字段）；入口侧依赖上一条的 IDE→Harness 未实装项。
+- [x] ✅ 新增核心逻辑配套 jest 单测，`pnpm run typecheck` 与 `pnpm run rules:check` 全绿。证据：40 套件 491 用例全绿；typecheck 41 文件零错误；rules:check 5 项全过。
 
 ## 14. 已确认事项（第二轮决策）
 

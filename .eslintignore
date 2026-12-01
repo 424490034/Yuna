@@ -50,6 +50,9 @@ public/react-pwa.js
 resources/download-extension/src/relay/**
 resources/browser-relay/**
 src/renderer/src/components/audioPlayer/lib/**
+# 随包技能内置的前端运行库（压缩产物）
+src/skills/html-deck/assets/**
+src/skills/html-report/assets/**
 
 # eslint ignores hidden directories by default:
 # https://github.com/eslint/eslint/issues/8429
