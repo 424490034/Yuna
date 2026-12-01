@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../../i18n';
 import { EditorThemeModal } from '../../common/editorThemeModal.styles';
 import { VoidSelect } from '../../common/VoidSelect';
+import { PluginSlotOutlet } from '../../../extensions/PluginSlotOutlet';
 
 /** 平台 shell 类型 */
 type ShellApi = NonNullable<Window['yunaShell']>;
@@ -281,6 +282,12 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 		[updateValue, values]
 	);
 
+	// info 槽位上下文：详情槽位不绑定具体会话，工作区与工作流由插件自行按需取用
+	const slotContext = useMemo(
+		() => ({ threadId: null, workspaceRoot: null, activeWorkflowId: null, t }),
+		[t],
+	);
+
 	const body = useMemo(() => {
 		if (loading) {
 			return <p className="ref-settings-proxy-hint">{t('common.loading')}</p>;
@@ -315,6 +322,8 @@ export function PluginConfigModal({ shell, installDir, pluginName, onSaved, onCl
 				</div>
 			) : null}
 			{body}
+			{/* info 插件详情槽位：插件可在此渲染自身补充面板（诊断结果/使用说明等） */}
+			<PluginSlotOutlet slotId="settings.plugins.detail" context={slotContext} />
 		</EditorThemeModal>
 	);
 }

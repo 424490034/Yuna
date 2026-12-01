@@ -198,4 +198,56 @@ filterByGate(items, activeWorkflowId)
 - 清单转换器**不改写** `package.json` 的任何字段。
 - 插件入口必须是插件目录内的文件（`file://` 或绝对路径越界一律拒绝）；入口文件缺失时跳过运行时接入，仅保留磁盘贡献。
 - cordis 插件包（无清单的 `package.json` 形态）要求 `main` 非空；无 `main` 时按纯资源包处理。
+
+## 7. 插件 UI（client 声明）
+
+插件可在清单里声明客户端入口，把 UI 挂到宿主固定扩展点（槽位），无需改动宿主页面代码：
+
+```json
+{
+  "name": "my-panel-plugin",
+  "version": "0.1.0",
+  "client": {
+    "entry": "dist/client.js",
+    "slots": ["settings.plugins.detail"]
+  }
+}
+```
+
+**加载链**：宿主 `plugins:getClientEntries` 返回入口地址 →
+渲染层 `GET /ide/plugin/file` 取源码 → `Blob` → 动态 `import` → 模块 `slots` 注册。
+
+`entry` 约束：
+- 必须是插件目录内的相对路径（POSIX 风格；绝对路径与 `../` 越级一律拒绝）
+- 只分发 `.js` / `.mjs` / `.cjs`；其它扩展名返回拒绝
+- 端点仅接受本机回环 Host，且安装目录必须位于已登记插件根内（用户根或项目根）
+
+**模块导出形状**：
+
+```js
+// dist/client.js —— 与宿主共享 React（宿主模块表提供，禁止重复打包 React）
+export const slots = {
+  'settings.plugins.detail': (ctx) => {
+    // ctx: { threadId, workspaceRoot, activeWorkflowId, t }
+    return null
+  },
+}
+```
+
+**宿主内置槽位**（`HOST_SLOT_IDS`）：
+
+| 槽位 | 位置 |
+|---|---|
+| `chat.composer.above` | 输入框上方 |
+| `chat.composer.actions` | 输入框操作区 |
+| `chat.message.after` | 消息之后 |
+| `chat.header.right` | 会话头右侧 |
+| `sidebar.right.tab` | 右栏 Tab |
+| `settings.plugins.detail` | 插件配置弹窗详情区 |
+
+**契约要点**：
+- 插件 bundle 必须是**自包含产物**：Blob 模块内的相对导入无法解析，构建期须把依赖 bundle 进产物
+- 声明了 `slots` 时只允许挂载声明内的槽位（越界注册被过滤）
+- 单个插件渲染抛错只跳过自身（错误边界隔离），不影响宿主与其他插件
+- 停用/卸载插件时按插件 id 回收其全部槽位贡献
 - 运行时插件 id 由安装目录派生（`cordis-<sha1 前 12 位>`）；同一目录在不同进程重启后 id 保持一致，面板据此把运行时贡献归并回磁盘插件视图。

@@ -33,6 +33,14 @@ const inflight = new Map<string, Promise<PluginClientLoadResult>>();
 /** 可注入的源码获取器（测试替换；缺省用 fetch） */
 export type PluginClientSourceFetcher = (url: string) => Promise<string>;
 
+/**
+ * 可注入的模块求值器（测试替换；缺省走 Blob + 动态 import）
+ *
+ * 生产路径必须用 Blob 求值（CSP 只放行 blob:）；测试环境无 Blob URL 能力，
+ * 通过替换求值器注入受控模块导出，保持生产实现不被测试妥协。
+ */
+export type PluginClientModuleEvaluator = (source: string, url: string) => Promise<PluginClientModule>;
+
 /** 缺省获取器：走宿主 HTTP 端点取源码文本 */
 const defaultFetcher: PluginClientSourceFetcher = async (url) => {
   const response = await fetch(url);
@@ -42,8 +50,23 @@ const defaultFetcher: PluginClientSourceFetcher = async (url) => {
   return response.text();
 };
 
+/** 缺省求值器：Blob URL + 动态 import（插件代码不进入宿主打包产物） */
+const defaultEvaluator: PluginClientModuleEvaluator = async (source) => {
+  const blob = new Blob([source], { type: 'text/javascript' });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const loaded: unknown = await import(/* @vite-ignore */ blobUrl);
+    return (loaded ?? {}) as PluginClientModule;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+};
+
 /** 当前获取器（测试可替换） */
 let sourceFetcher: PluginClientSourceFetcher = defaultFetcher;
+
+/** 当前求值器（测试可替换） */
+let moduleEvaluator: PluginClientModuleEvaluator = defaultEvaluator;
 
 /**
  * 替换源码获取器（测试用）
@@ -54,6 +77,17 @@ export function configurePluginClientSourceFetcher(
   fetcher: PluginClientSourceFetcher | null,
 ): void {
   sourceFetcher = fetcher ?? defaultFetcher;
+}
+
+/**
+ * 替换模块求值器（测试用）
+ *
+ * @param evaluator 求值器；null 恢复缺省
+ */
+export function configurePluginClientModuleEvaluator(
+  evaluator: PluginClientModuleEvaluator | null,
+): void {
+  moduleEvaluator = evaluator ?? defaultEvaluator;
 }
 
 /**
@@ -91,14 +125,10 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
     return pending;
   }
   const task = (async (): Promise<PluginClientLoadResult> => {
-    let blobUrl: string | null = null;
     try {
       const source = await sourceFetcher(key);
-      const blob = new Blob([source], { type: 'text/javascript' });
-      blobUrl = URL.createObjectURL(blob);
-      // info 动态 import 走 Blob URL：插件代码不进入宿主打包产物
-      const loaded: unknown = await import(/* @vite-ignore */ blobUrl);
-      const module = (loaded ?? {}) as PluginClientModule;
+      // info 求值策略可注入：生产走 Blob + 动态 import（插件代码不进入宿主打包产物）
+      const module = await moduleEvaluator(source, key);
       moduleCache.set(key, module);
       return { ok: true, module, cached: false };
     } catch (error) {
@@ -108,9 +138,6 @@ export async function loadPluginClientModule(url: string): Promise<PluginClientL
         cached: false,
       };
     } finally {
-      if (blobUrl) {
-        URL.revokeObjectURL(blobUrl);
-      }
       inflight.delete(key);
     }
   })();

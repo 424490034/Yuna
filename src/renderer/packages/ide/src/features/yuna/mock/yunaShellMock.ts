@@ -656,6 +656,7 @@ const IDE_PLUGIN_RPC_CHANNELS = new Set<string>([
   'plugins:listInstallJobs',
   'plugins:cancelInstall',
   'plugins:answerBuildApproval',
+  'plugins:getClientEntries',
   'plugins:previewUpgrade',
   'plugins:upgrade',
   'plugins:setEnabled',
@@ -2173,6 +2174,9 @@ const invokeHandler = async (
     case channel === 'plugins:answerBuildApproval':
       // info 浏览器演示态无挂起任务：返回未等待中
       return { ok: false, error: 'build-approval-not-pending' };
+    case channel === 'plugins:getClientEntries':
+      // info 浏览器演示态无真实插件：返回空清单
+      return { ok: true, entries: [] };
 
     // info 主题
     case channel === 'theme:applyChrome':

@@ -1,0 +1,100 @@
+/**
+ * usePluginClientSlots — 启动时装配插件 UI 槽位（渲染层）。
+ *
+ * 链路：调用 plugins:getClientEntries 取已启用插件的客户端入口 →
+ * 逐个激活槽位贡献 → 组件卸载时按插件回收。
+ *
+ * 口径：
+ *   - 只有平台环境（有 yunaShell 且能取到 nodeServer 基址）才执行
+ *   - 单个插件激活失败只告警，不影响其他插件与宿主
+ *   - 基址取 window.location.origin（nodeServer 同源）
+ */
+import { useEffect, useMemo } from 'react';
+
+import {
+  activatePluginClientSlots,
+  deactivatePluginClientSlots,
+} from '../extensions/pluginSlotActivator';
+
+/** 平台 shell 类型 */
+type ShellApi = NonNullable<Window['yunaShell']>;
+
+/** 客户端入口视图（与主进程 PluginClientEntryView 同形） */
+export interface PluginClientEntryPayload {
+  /** 插件 id（贡献键） */
+  pluginId: string;
+  /** 插件展示名 */
+  pluginName: string;
+  /** 安装目录 */
+  installDir: string;
+  /** 客户端入口源码地址 */
+  entryUrl: string;
+  /** 声明槽位 */
+  declaredSlots: string[];
+}
+
+/** hook 入参 */
+export interface UsePluginClientSlotsOptions {
+  /** 平台 shell（null 表示非平台环境，不执行） */
+  shell: ShellApi | null;
+  /** 插件变更版本号（变化时重新装配） */
+  revision: number;
+}
+
+/**
+ * 装配插件客户端槽位
+ *
+ * @param options shell 与刷新版本
+ */
+export function usePluginClientSlots(options: UsePluginClientSlotsOptions): void {
+  const { shell, revision } = options;
+  // info 基址只在运行时读取一次（同源 nodeServer）
+  const baseUrl = useMemo(
+    () => (typeof window !== 'undefined' ? window.location.origin : ''),
+    [],
+  );
+
+  useEffect(() => {
+    if (!shell || !baseUrl) {
+      return;
+    }
+    let cancelled = false;
+    const activated: string[] = [];
+
+    const run = async () => {
+      let entries: PluginClientEntryPayload[] = [];
+      try {
+        const result = (await shell.invoke('plugins:getClientEntries', { baseUrl })) as {
+          ok?: boolean;
+          entries?: PluginClientEntryPayload[];
+        };
+        entries = result?.ok && Array.isArray(result.entries) ? result.entries : [];
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (cancelled) {
+          return;
+        }
+        const activation = await activatePluginClientSlots({
+          pluginId: entry.pluginId,
+          entryUrl: entry.entryUrl,
+          declaredSlots: entry.declaredSlots,
+        });
+        if (activation.ok) {
+          activated.push(entry.pluginId);
+        }
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+      // info 卸载时按插件回收全部槽位贡献，避免残留指向已卸载插件
+      for (const pluginId of activated) {
+        deactivatePluginClientSlots(pluginId);
+      }
+    };
+  }, [shell, baseUrl, revision]);
+}

@@ -1,0 +1,123 @@
+/**
+ * pluginSlotActivator 用例：模块槽位注册、声明过滤、幂等与回收。
+ * 通过替换源码获取器注入受控模块源码，避免真实网络。
+ */
+import {
+  activatePluginClientSlots,
+  deactivatePluginClientSlots,
+  resetPluginClientSlotActivationsForTest,
+} from '../pluginSlotActivator';
+import {
+  clearPluginClientCache,
+  configurePluginClientModuleEvaluator,
+  configurePluginClientSourceFetcher,
+  type PluginClientModule,
+} from '../pluginClientLoader';
+import { pluginSlotRegistry } from '../pluginSlotsCore';
+
+/** 构造返回指定槽位组件的模块源码 */
+function moduleSource(slotIds: string[]): string {
+  const slots = slotIds
+    .map((slotId) => `  ${JSON.stringify(slotId)}: (ctx) => ({ slot: ${JSON.stringify(slotId)}, ctx })`)
+    .join(',\n');
+  return `export const slots = {\n${slots}\n};`;
+}
+
+/**
+ * 测试求值器：把源码里的 `slots` 映射解析为真实对象
+ *
+ * 沙箱无 Blob URL / 动态 import 能力，用受控求值器替代，
+ * 生产路径仍走 Blob + import（见 pluginClientLoader 缺省实现）。
+ */
+async function stubEvaluator(source: string): Promise<PluginClientModule> {
+  const names = [...source.matchAll(/"([a-z][\w.-]*)":\s*\(ctx\)/g)].map((match) => match[1]);
+  if (source.includes('export const slots') && names.length > 0) {
+    const slots: Record<string, (ctx: unknown) => unknown> = {};
+    for (const name of names) {
+      slots[name] = (ctx) => ({ slot: name, ctx });
+    }
+    return { slots };
+  }
+  return { other: 1 };
+}
+
+beforeEach(() => {
+  resetPluginClientSlotActivationsForTest();
+  clearPluginClientCache();
+  configurePluginClientModuleEvaluator(stubEvaluator);
+});
+
+afterEach(() => {
+  configurePluginClientSourceFetcher(null);
+  configurePluginClientModuleEvaluator(null);
+  clearPluginClientCache();
+});
+
+describe('activatePluginClientSlots', () => {
+  it('按模块导出注册槽位组件', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:1/client.js',
+    });
+    expect(result.ok).toBe(true);
+    expect(result.registeredSlots).toEqual(['chat.composer.above']);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('声明槽位集时只放行声明内的槽位', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above', 'sidebar.right.tab']));
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:2/client.js',
+      declaredSlots: ['chat.composer.above'],
+    });
+    expect(result.registeredSlots).toEqual(['chat.composer.above']);
+    expect(pluginSlotRegistry.list('sidebar.right.tab')).toHaveLength(0);
+  });
+
+  it('重复激活幂等：先回收旧贡献再注册', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    const descriptor = { pluginId: 'user:demo', entryUrl: 'http://127.0.0.1:3/client.js' };
+    await activatePluginClientSlots(descriptor);
+    await activatePluginClientSlots(descriptor);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(1);
+  });
+
+  it('模块未导出 slots 时失败且不注册', async () => {
+    configurePluginClientSourceFetcher(async () => 'export const other = 1;');
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:4/client.js',
+    });
+    expect(result).toMatchObject({ ok: false, error: 'plugin-client-no-slots' });
+  });
+
+  it('声明槽位与导出槽位不匹配时失败', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:5/client.js',
+      declaredSlots: ['sidebar.right.tab'],
+    });
+    expect(result).toMatchObject({ ok: false, error: 'plugin-client-slots-not-declared' });
+  });
+
+  it('非法入口地址返回加载失败', async () => {
+    const result = await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'file:///tmp/client.js',
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('回收后槽位清空', async () => {
+    configurePluginClientSourceFetcher(async () => moduleSource(['chat.composer.above']));
+    await activatePluginClientSlots({
+      pluginId: 'user:demo',
+      entryUrl: 'http://127.0.0.1:6/client.js',
+    });
+    expect(deactivatePluginClientSlots('user:demo')).toBe(true);
+    expect(pluginSlotRegistry.list('chat.composer.above')).toHaveLength(0);
+  });
+});

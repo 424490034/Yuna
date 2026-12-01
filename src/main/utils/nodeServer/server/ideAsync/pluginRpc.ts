@@ -28,6 +28,7 @@ import {
   removeMarketplace,
   reloadPluginRuntime,
   runMarketplaceUpdates,
+  scanInstalledPlugins,
   setMarketplaceAutoUpdateMode,
   setPluginEnabled,
   setPluginMcpOverride,
@@ -57,6 +58,7 @@ import {
 } from '../../../aiRuntime/ide/plugins/cordis/cordisApiCatalog';
 import { runPluginPreflightForManifest } from '../../../aiRuntime/ide/plugins/pluginPreflightRuntime';
 import { diagnosePluginDirectory } from '../../../aiRuntime/ide/plugins/pluginDoctorRuntime';
+import { buildPluginClientEntryView } from '../../../aiRuntime/ide/plugins/pluginClientRuntime';
 import { listInitializedWorkflowViews, listWorkflowViews, markWorkflowInitialized, readActivatedWorkflowContribution } from '../../../aiRuntime/ide/plugins/workflow/workflowRuntimeList';
 import { executeWorkflowSetup } from '../../../aiRuntime/ide/plugins/workflow/workflowSetupRuntime';
 import { applyWorkflowGitToggle } from '../../../aiRuntime/ide/plugins/workflow/workflowGitToggle';
@@ -170,6 +172,28 @@ export default async function (props: Props): Promise<IdePluginRpcResp> {
     case 'plugins:getRuntimeState': {
       const runtime = await buildPluginRuntimeState(await resolveWindowWorkspaceRoot(yunaWinId));
       return { ok: true, ...runtime };
+    }
+
+    // info 已启用插件的客户端入口清单（渲染层据此加载 UI 并挂槽位）
+    case 'plugins:getClientEntries': {
+      const baseUrl = String(payloadField(payload, 'baseUrl') ?? '').trim();
+      if (!baseUrl) {
+        return { ok: false, error: 'invalid-base-url' };
+      }
+      const installed = await scanInstalledPlugins(yunaWinId || undefined);
+      const entries = installed
+        .filter((record) => record.enabled)
+        .map((record) =>
+          buildPluginClientEntryView({
+            installDir: record.installDir,
+            pluginName: record.displayName || record.pluginName,
+            scope: record.scope,
+            baseUrl,
+            ...(yunaWinId ? { yunaWinId } : {}),
+          }),
+        )
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+      return { ok: true, entries };
     }
 
     // info 添加市场（github/git/url/file/directory 五种源）
