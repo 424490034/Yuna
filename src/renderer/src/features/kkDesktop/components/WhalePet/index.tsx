@@ -69,6 +69,8 @@ type PetInstanceConfigLike = {
   id: string;
   /** 实例尺寸（px；缺省回退全局 size） */
   size?: number;
+  /** 素材包根目录名（已登记 pack 实例动画走静态路由；缺省内置表） */
+  packRoot?: string;
   /** 展示面（desktop/both 渲染） */
   display?: 'web' | 'desktop' | 'both' | 'none';
   /** 睡觉台词覆盖池（实例级三层文案来源；缺省回落 pack 层/默认层） */
@@ -165,6 +167,8 @@ const MicToggle = styled.button`
 type LocalLoopBinderProps = {
   /** 实例 id */
   petId: string;
+  /** 实例素材包根目录（pack 实例待机/睡姿池换包；内置实例传 'main'） */
+  packRoot: string;
   /** 说话路由（梦话/入睡文案入实例气泡队列） */
   onSay: (petId: string, text: string) => void;
   /** 梦话周期毫秒 */
@@ -172,15 +176,16 @@ type LocalLoopBinderProps = {
 };
 
 /** 次实例本地循环绑定组件（渲染 null 不产出 DOM；睡觉切换/阶段写入模块级注册表） */
-const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({ petId, onSay, sleepTalkMs }) => {
+const LocalLoopBinder: React.FC<LocalLoopBinderProps> = ({ petId, packRoot, onSay, sleepTalkMs }) => {
   /** 说话路由引用（闭包读取最新值防依赖抖动） */
   const onSayRef = useRef(onSay);
   onSayRef.current = onSay;
-  /** 本地循环（待机+睡觉+梦话） */
+  /** 本地循环（待机+睡觉+梦话；packRoot 变化即换包重建池） */
   const loop = usePetLocalLoop({
     enabled: true,
     getStage: useCallback(() => localStageRegistry.get(petId) ?? null, [petId]),
     onSay: useCallback((text: string) => onSayRef.current(petId, text), [petId]),
+    packRoot,
     sleepTalkMs,
   });
   /** 注册表登记（挂载写入、卸载注销：睡觉切换 + 阶段引用实时值） */
@@ -211,7 +216,7 @@ export const WhalePet: React.FC = () => {
 
   /** 设置快照订阅（'settings' 事件维护；含 ref 供回调读最新值） */
   const petSettingsState = usePetSettings();
-  const { settings, settingsRef, pets } = petSettingsState;
+  const { settings, settingsRef, pets, packs } = petSettingsState;
 
   /** 每实例气泡路由（次实例/梦话文案 map；主实例走编排 bubbleMessage） */
   const bubbleRouter = usePetBubbleRouter();
@@ -277,6 +282,13 @@ export const WhalePet: React.FC = () => {
   /** 主实例 id（编排实例 = 可见列表首只） */
   const primaryPetId = petInstances[0]?.id ?? 'main';
 
+  // info 主实例素材包切换（右键/设置页写入 packRoot 后）：编排池整表换包，热生效
+  useEffect(() => {
+    /** 主实例实例配置（从设置列表按 id 取） */
+    const primary = pets.find((pet) => pet.id === primaryPetId);
+    animation.syncPrimaryPackRoot(primary?.packRoot ?? 'main');
+  }, [pets, primaryPetId, animation]);
+
   /** 第三方占用锁状态（锁占用期间余额播报与周期碎碎念让路） */
   const apiLock = usePetApiLockState();
 
@@ -317,8 +329,8 @@ export const WhalePet: React.FC = () => {
   /** ✅ 待办面板开关（与看板/任务列表互斥） */
   const [todosOpen, setTodosOpen] = useState(false);
 
-  /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标） */
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  /** 右键菜单状态（null=关闭；坐标为窗口内视口坐标；petId 为右键目标实例） */
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; petId: string } | null>(null);
 
   /** 菜单/快捷键动作桥引用（字段在 interaction/driver 声明后写入；hook 内 ref 转发读取） */
   const menuActionHooksBridgeRef = useRef<PetMenuActionHooks>({});
@@ -583,6 +595,8 @@ export const WhalePet: React.FC = () => {
         const edge = pet.size ?? petEdge;
         /** 该实例驱动器快照 */
         const snap = driver.getSnapshot(pet.id);
+        // info packRoot 为 main 等内置种类时不传（走内置资源表），非内置且已登记 pack 时透传
+        const packRoot = pet.packRoot && pet.packRoot !== 'main' ? pet.packRoot : undefined;
         return {
           id: pet.id,
           x: snap ? Math.round(snap.x - edge / 2) : petLayout.x,
@@ -590,6 +604,7 @@ export const WhalePet: React.FC = () => {
           size: edge,
           facing: (snap?.facing ?? 'left') as 'left' | 'right',
           scaleY: snap?.scaleY ?? 1,
+          packRoot,
         };
       }),
     [petInstances, driver, petLayout, petEdge],
@@ -1103,10 +1118,10 @@ export const WhalePet: React.FC = () => {
     isLocked: useCallback(() => apiLock.isLocked(primaryPetId), [apiLock, primaryPetId]),
   });
 
-  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标） */
+  /** 右键事件（宠物区原生 contextmenu；记录窗口内视口坐标 + 右键目标实例 id） */
   const handleStageContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
-    setContextMenu({ x: event.clientX, y: event.clientY });
+    setContextMenu({ x: event.clientX, y: event.clientY, petId: hotkeyHoverId || 'main' });
   }, []);
 
   /** 逐实例透传的舞台事件绑定（指针/单击/双击/右键菜单；全部实例共用同一组回调） */
@@ -1261,6 +1276,36 @@ export const WhalePet: React.FC = () => {
   const handleSkinToggle = useCallback(() => {
     void updatePetSettings({ data: { skin: isOrb ? 'whale' : 'orb' } }).catch(() => undefined);
   }, [isOrb, updatePetSettings]);
+
+  /** 「切换皮肤」子菜单选项（内置默认 + 已扫描市场素材包；packs 随快照推送刷新） */
+  const packOptions = useMemo(
+    () => [
+      { root: 'main', label: '默认鲸鱼娘' },
+      ...packs
+        .filter((pack) => pack.root !== 'main')
+        .map((pack) => ({ root: pack.root, label: pack.root })),
+    ],
+    [packs],
+  );
+
+  /** 右键切换皮肤（写目标实例 packRoot 即推送热生效；settingsRef 读最新实例数组免闭包过期） */
+  const handlePackSelect = useCallback(
+    (packRoot: string) => {
+      /** 右键目标实例 id（菜单打开时记录） */
+      const targetId = contextMenu?.petId ?? 'main';
+      /** 最新实例列表（ref 读避免 settings 闭包过期） */
+      const current = settingsRef.current.pets;
+      if (current.length === 0) {
+        return;
+      }
+      /** 仅替换目标实例 packRoot */
+      const next = current.map((pet) =>
+        pet.id === targetId ? { ...pet, packRoot } : pet,
+      );
+      void updatePetSettings({ data: { pets: next } }).catch(() => undefined);
+    },
+    [contextMenu, settingsRef, updatePetSettings],
+  );
 
   /** 菜单项动作分发（形态无关部分；feed 在 orb 形态由 KKOrb 自身点击回应兜底） */
   const handleMenuSelect = useCallback(
@@ -1476,6 +1521,7 @@ export const WhalePet: React.FC = () => {
             <LocalLoopBinder
               key={`loop-${pet.id}`}
               petId={pet.id}
+              packRoot={pet.packRoot ?? 'main'}
               onSay={bubbleRouter.say}
               sleepTalkMs={(settings?.eventsRefreshSec.sleepTalk ?? 60) * 1000}
             />
@@ -1515,8 +1561,11 @@ export const WhalePet: React.FC = () => {
           onSelect={handleMenuSelect}
           onClose={handleMenuClose}
           thirdPartyItems={thirdPartyMenuItems}
-          petId={primaryPetId}
+          petId={contextMenu.petId}
           sleeping={phaseRef.current === 'sleep-enter' || phaseRef.current === 'sleep-loop'}
+          packOptions={packOptions}
+          activePackRoot={pets.find((pet) => pet.id === contextMenu.petId)?.packRoot ?? 'main'}
+          onSelectPack={handlePackSelect}
         />
       )}
     </PetRoot>

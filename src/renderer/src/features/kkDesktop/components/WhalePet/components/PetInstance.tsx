@@ -23,6 +23,8 @@ export interface PetInstanceSnapshotView {
   facing: 'left' | 'right';
   /** 挤压 scaleY（1=无挤压） */
   scaleY: number;
+  /** 素材包根目录名（已登记 pack 实例动画走 /pet-asset 静态路由；缺省内置表） */
+  packRoot?: string;
 }
 
 /** PetInstance 入参 */
@@ -119,6 +121,7 @@ export const PetInstance = memo(
             onClick={onBubbleClick}
           />
           <PetStage
+            packRoot={instance.packRoot}
             facingRight={instance.facing === 'right'}
             squashScaleY={instance.scaleY}
             ref={handleStageRef}

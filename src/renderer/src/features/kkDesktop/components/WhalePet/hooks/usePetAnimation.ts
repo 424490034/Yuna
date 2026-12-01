@@ -4,6 +4,7 @@ import type { PetStageController } from '../PetStage';
 import { BUILTIN_PACKS, mergeAnimations, type PetAnimations } from '../consts/animationConfig';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 import { usePetLocomotion } from './usePetLocomotion';
+import { resolveInstanceAnimations } from './packRegistry';
 
 /** 桌宠阶段 */
 export type PetPhase =
@@ -57,6 +58,8 @@ export type PetAnimationController = {
   setFacingRight: (right: boolean) => void;
   /** 是否朝右（物理 vx 显著右移时镜像清单动画水平翻转） */
   facingRight: boolean;
+  /** 同步主实例素材包根目录（pack 切换后编排池整表换包；同值幂等） */
+  syncPrimaryPackRoot: (packRoot: string) => void;
 };
 
 /** 按分类 key 从动画清单取语义池（无该分类时给空数组） */
@@ -86,9 +89,19 @@ export const usePetAnimation = (): PetAnimationController => {
   const bubbleActionRef = useRef('');
   /** 是否朝右（镜像清单动画水平翻转） */
   const [facingRight, setFacingRightState] = useState(false);
+  /** 主实例素材包根目录（外部 syncPrimaryPackRoot 写入；驱动编排池 useMemo 重建） */
+  const [primaryPackRoot, setPrimaryPackRoot] = useState('main');
 
-  /** 当前生效动画清单（用户覆盖整段合并后产物；本期无用户覆盖时即默认清单） */
-  const animations = useMemo<PetAnimations>(() => mergeAnimations(BUILTIN_PACKS.main), []);
+  /** 当前生效动画清单：主实例已登记 pack 时用包清单，否则内置 main 清单 */
+  const animations = useMemo<PetAnimations>(
+    () => resolveInstanceAnimations(primaryPackRoot, mergeAnimations(BUILTIN_PACKS.main)),
+    [primaryPackRoot],
+  );
+
+  /** 外部写入主实例 packRoot（同值幂等；切换后编排池整表换包） */
+  const syncPrimaryPackRoot = useCallback((packRoot: string): void => {
+    setPrimaryPackRoot((prev) => (prev === packRoot ? prev : packRoot));
+  }, []);
 
   /** 加权待机池（清单 idle 已含基底 ×3，保持原有权重构成） */
   const idleWeightedPool = useMemo(() => animations.idle, [animations]);
@@ -232,5 +245,6 @@ export const usePetAnimation = (): PetAnimationController => {
     setLocomotionSpeed: locomotion.setLocomotionSpeed,
     setFacingRight,
     facingRight,
+    syncPrimaryPackRoot,
   };
 };

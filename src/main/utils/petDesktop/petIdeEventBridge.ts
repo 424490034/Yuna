@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { aiLogger } from '../logger';
 import {
   getIdeRunningTurnSummaries,
@@ -18,6 +18,7 @@ import {
   type DayBucket,
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
+import { scanPetPacks } from './petPackScanner';
 import { initPetDeepBridge } from './petDeepBridge';
 import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
@@ -683,10 +684,21 @@ export function destroyPetIdeEventBridge(): void {
   settledSubTasks.clear();
 }
 
-/** 推送最新设置快照到桌宠窗口（设置页更新后即时生效） */
+/** 推送最新设置快照到桌宠窗口（设置页更新后即时生效；携带已扫描素材包供实例消费） */
 export function pushPetSettingsSnapshot(): void {
   try {
-    pushEvent(getPetSettingsStore().buildSnapshot());
+    /** 快照负载（附加 packs：渲染层按实例 packRoot 消费动画清单与素材 URL） */
+    const snapshot = getPetSettingsStore().buildSnapshot();
+    try {
+      // info 双轨扫描（内置 + userData）；失败仅降级为不携带 packs，不阻断设置推送
+      snapshot.packs = scanPetPacks(
+        `${app.getPath('userData')}/pet`,
+        `${app.getAppPath()}/assets/pet`,
+      ).packs;
+    } catch {
+      // 扫描失败时快照缺省 packs 字段，渲染层回落内置动画表
+    }
+    pushEvent(snapshot);
   } catch (err) {
     aiLogger.warn(
       `[petIdeEventBridge] 设置快照推送失败: ${err instanceof Error ? err.message : String(err)}`,

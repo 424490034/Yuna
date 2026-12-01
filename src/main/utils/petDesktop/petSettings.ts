@@ -1,4 +1,5 @@
 import type { PriceCurrency, PriceMarkupMode } from '../../../shared/ide/petPricing';
+import type { PetPackEntry } from './petPackScanner';
 import type {
   PetAiConfig,
   PetEventsRefreshConfig,
@@ -225,4 +226,6 @@ export type PetSettingsSnapshot = {
   pets: PetInstanceConfig[];
   /** 已执行的一次性迁移标记 */
   migrations: Record<string, boolean>;
+  /** 已扫描素材包（内置 + userData 双轨；渲染层按实例 packRoot 消费动画清单与素材 URL） */
+  packs?: PetPackEntry[];
 };

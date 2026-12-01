@@ -74,6 +74,7 @@ import PetApiMotionRpcFunc from '../../server/ai/petDesktop/petApiMotionRpc';
 import PetApiState2RpcFunc from '../../server/ai/petDesktop/petApiState2Rpc';
 import PetApiMenuRpcFunc from '../../server/ai/petDesktop/petApiMenuRpc';
 import PetApiLockRpcFunc from '../../server/ai/petDesktop/petApiLockRpc';
+import PetPackMarketRpcFunc from '../../server/ai/petDesktop/petPackMarketRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
 import * as LocalModelPackFunc from '../../server/ai/localModelPack';
@@ -176,6 +177,7 @@ export default {
   [NodeIPCServerUrl.PetApiMenu]: PetApiMenuRpcFunc,
   // info 桌宠对外 API 占用锁（acquire / release / status）
   [NodeIPCServerUrl.PetApiLock]: PetApiLockRpcFunc,
+  [NodeIPCServerUrl.PetPackMarket]: PetPackMarketRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
 

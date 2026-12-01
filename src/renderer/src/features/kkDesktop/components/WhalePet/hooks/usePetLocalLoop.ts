@@ -13,6 +13,7 @@ import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 import { nextSleepTalkLine, pickSleepSet, type PickedSleepSet } from './useSleepEnhance';
 import { useSleepSystem } from './useSleepSystem';
+import { resolveInstanceAnimations } from './packRegistry';
 
 /** 待机轮换间隔（毫秒；与全局编排口径一致） */
 const IDLE_GAP_MIN_MS = 600;
@@ -29,7 +30,9 @@ export type PetLocalLoopOptions = {
   getStage: () => PetStageController | null;
   /** 说话出口（梦话/入睡文案路由到该实例气泡队列） */
   onSay: (text: string) => void;
-  /** 睡姿套数组（多套随机挑整套） */
+  /** 实例素材包根目录（已登记 pack 时待机/睡姿池换包；缺省内置清单） */
+  packRoot?: string;
+  /** 睡姿套数组（多套随机挑整套；缺省按 packRoot 解析） */
   sleepSets?: readonly SleepAnimationSet[];
   /** 梦话周期毫秒（缺省 60s；<=0 关闭） */
   sleepTalkMs?: number;
@@ -64,10 +67,16 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     awake: () => undefined,
   });
 
-  /** 睡姿套（缺省内置 main 包清单；只读消费） */
+  /** 实例动画清单（pack 实例用包配置，内置实例回落 main 清单；pool 派生的 memo 依赖） */
+  const animations = useMemo(
+    () => resolveInstanceAnimations(options.packRoot ?? 'main', DEFAULT_ANIMATIONS),
+    [options.packRoot],
+  );
+
+  /** 睡姿套（入参优先，缺省按实例清单 sleep；只读消费） */
   const sleepSets = useMemo(
-    () => options.sleepSets ?? DEFAULT_ANIMATIONS.sleep ?? [],
-    [options.sleepSets],
+    () => options.sleepSets ?? animations.sleep ?? [],
+    [options.sleepSets, animations],
   );
 
   /** 清除待机轮换定时器 */
@@ -85,8 +94,8 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
     }
     phaseRef.current = 'idle';
     clearIdleTimer();
-    /** 待机池（内置清单，只读） */
-    const pool = DEFAULT_ANIMATIONS.idle;
+    /** 待机池（实例清单，pack 实例换包） */
+    const pool = animations.idle;
     const next = pickRandomAvoidRepeat(pool, lastIdleRef.current);
     lastIdleRef.current = next;
     optionsRef.current.getStage()?.play(next, {
@@ -97,7 +106,7 @@ export const usePetLocalLoop = (options: PetLocalLoopOptions): PetLocalLoopContr
         );
       },
     });
-  }, [clearIdleTimer]);
+  }, [clearIdleTimer, animations]);
 
   /** 立即入睡（空闲定时触发；多套挑整套 + 入睡文案） */
   const enterSleep = useCallback(() => {

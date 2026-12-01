@@ -43,10 +43,11 @@ const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
 };
 
 /** 来源徽标文案 */
-const SOURCE_LABEL_KEYS: Record<'local-model' | 'gptsovits' | 'filee', string> = {
+const SOURCE_LABEL_KEYS: Record<'local-model' | 'gptsovits' | 'filee' | 'pet-pack', string> = {
   'local-model': 'Local models',
   gptsovits: 'GPT-SoVITS',
   filee: 'Conversion engine',
+  'pet-pack': 'Pet packs',
 };
 
 /** 行操作 */

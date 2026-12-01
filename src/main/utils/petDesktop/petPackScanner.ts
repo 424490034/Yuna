@@ -38,6 +38,20 @@ export interface PetSleepGroup {
   end: string[];
 }
 
+/** pack 人设扩展（社区包台词层；字段存在即透传，消费方自行容错） */
+export interface PackPersona {
+  /** 碎碎念人设提示词 */
+  whisperPrompt?: string;
+  /** 睡中被扰拒绝台词池 */
+  sleepRefuseTexts?: unknown[];
+  /** 入睡台词池 */
+  sleepStartTexts?: unknown[];
+  /** 醒来台词池 */
+  sleepEndTexts?: unknown[];
+  /** 工作状态 6 档台词 */
+  workStatusTexts?: unknown[];
+}
+
 /** pack 配置：与 renderer consts/animationConfig.ts 的 PetAnimations 契约一致，额外携带 pets[] 实例 id 列表 */
 export interface PackConfig {
   idle: string[];
@@ -49,6 +63,10 @@ export interface PackConfig {
   events: PetEvents;
   sleep?: PetSleepGroup[];
   pets: string[];
+  /** 人设扩展（社区包适配层写入；可选透传） */
+  persona?: PackPersona;
+  /** 表情贴纸索引（名称 → 用途描述；可选透传） */
+  memes?: Record<string, string>;
 }
 
 /** 扫描产物条目 */

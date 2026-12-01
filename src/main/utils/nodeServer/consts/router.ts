@@ -113,6 +113,8 @@ export enum NodeIPCServerUrl {
   PetApiMenu = '/ai/petApi/menu',
   // info 桌宠对外 API 占用锁（acquire / release / status）
   PetApiLock = '/ai/petApi/lock',
+  // info 桌宠素材包市场（list / install / uninstall / cancel / status）
+  PetPackMarket = '/ai/petDesktop/pack-market',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',

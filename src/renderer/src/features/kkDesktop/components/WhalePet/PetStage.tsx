@@ -6,6 +6,7 @@ import React, {
 } from 'react';
 import type { AnimationName } from './consts/animations';
 import { getAnimationUrl, shouldMirror } from './consts/animations';
+import { resolveInstanceAnimUrl } from './hooks/packRegistry';
 import { PetStageGroup, type PetStageGroupHandle, type PetStageGroupProps } from './components/PetStageGroup';
 import { StoreStorageKey } from '../../../../consts/storage';
 
@@ -55,6 +56,8 @@ export type PetStageController = {
 type PetStageProps = {
   /** 舞台边长（正方形，等于宠物显示尺寸） */
   size: number;
+  /** 素材包根目录名（已登记 pack 实例的动画按 /pet-asset/<packRoot>/ 名取源；缺省走内置表） */
+  packRoot?: string;
   /** 是否朝右（配合走路动画镜像） */
   facingRight?: boolean;
   /** 挤压 scaleY（落地挤压演出；1=无挤压） */
@@ -144,6 +147,7 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
   (props, ref) => {
     const {
       size,
+      packRoot,
       facingRight = false,
       squashScaleY = 1,
       onPointerDown,
@@ -158,6 +162,9 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
     } = props;
     /** 宿主元素引用 */
     const hostRef = useRef<HTMLDivElement>(null);
+    /** 素材包根目录引用（play 闭包读取免重挂） */
+    const packRootRef = useRef(packRoot);
+    packRootRef.current = packRoot;
     /** 当前朝向引用（播放时读取） */
     const facingRightRef = useRef(facingRight);
     facingRightRef.current = facingRight;
@@ -246,8 +253,11 @@ export const PetStage = forwardRef<PetStageController, PetStageProps>(
         if (!state) {
           return;
         }
-        // info 外部资源地址优先（对外 API 可指定任意地址播放），无则按名称查表；素材相对路径改写为 nodeServer 绝对地址
-        const url = resolvePetAssetUrl(options?.url ?? getAnimationUrl(name) ?? '');
+        // info 外部资源地址优先（对外 API 可指定任意地址播放）；
+        // info 其次按实例 packRoot 解析 /pet-asset 静态路由（市场素材包热切换，清单不含该名自动回落内置表）；
+        // info 均无则按名称查内置表；素材相对路径统一改写为 nodeServer 绝对地址
+        const packUrl = packRootRef.current ? resolveInstanceAnimUrl(packRootRef.current, name) : null;
+        const url = resolvePetAssetUrl(options?.url ?? packUrl ?? getAnimationUrl(name) ?? '');
         if (!url) {
           options?.onEnded?.();
           return;
