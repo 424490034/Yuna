@@ -85,7 +85,7 @@ describe('getEngineArch', () => {
 
 // 预检项必须覆盖目标平台的关键资源
 describe('getTargetResourceChecks', () => {
-  test('Windows 预检包含引擎、二进制、CLI 与 Filee', () => {
+  test('Windows 预检包含引擎、二进制与 CLI', () => {
     const target = resolveTarget(['--win', '--x64'], 'win32', 'x64');
     const checks = getTargetResourceChecks(target, path.resolve('.'));
 
@@ -100,7 +100,8 @@ describe('getTargetResourceChecks', () => {
     expect(labels).toContain('基础二进制');
     expect(labels).toContain('扩展二进制');
     expect(labels).toContain('CLI 资源');
-    expect(labels).toContain('Filee 资源');
+    // info Filee 改为运行时按需下载，打包预检不再要求内置资源
+    expect(labels).not.toContain('Filee 资源');
     expect(checks.find((item) => item.label === 'Aria2 引擎')?.path).toContain(
       path.join('assets', 'aria2', 'win32', 'x64', 'engine', 'aria2c.exe'),
     );

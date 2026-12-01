@@ -850,14 +850,6 @@
           "to": "bin/"
         },
         {
-          "from": "resources/filee/win32/${arch}/",
-          "to": "filee/win32/${arch}/",
-          "filter": [
-            "!**/*.pdb",
-            "!**/*.xml"
-          ]
-        },
-        {
           "from": "resources/binaries/win32-${arch}/",
           "to": "binaries/"
         },

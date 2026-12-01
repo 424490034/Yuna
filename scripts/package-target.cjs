@@ -216,15 +216,6 @@ function getTargetResourceChecks(target, root) {
     },
   ];
 
-  if (platformId === 'win32') {
-    checks.push({
-      label: 'Filee 资源',
-      path: join(root, 'resources', 'filee', 'win32', arch),
-      type: 'dir',
-      hint: '执行 pnpm run prepare:filee',
-    });
-  }
-
   return checks;
 }
 
