@@ -97,6 +97,53 @@ function cleanupNodeModulesRuntimeJunk(nodeModulesDir, platform, arch) {
     }
   }
 
+  // onnxruntime-node 内置多平台/多架构原生二进制（bin/napi-v{N}/{platform}/{arch}），
+  // 其 binding.js 按 process.platform/arch 动态 require；仅保留目标平台与架构即可，
+  // 剥离其余可单包精简上百 MB。目标平台下缺目标架构目录时（如 darwin 无 x64 绑定）跳过，避免误删。
+  const onnxBinRoot = join(nodeModulesDir, 'onnxruntime-node', 'bin');
+  if (existsSync(onnxBinRoot)) {
+    const keepArchs = arch === 'universal' ? new Set(['x64', 'arm64']) : new Set([arch]);
+    for (const napiEntry of readdirSync(onnxBinRoot, { withFileTypes: true })) {
+      if (!napiEntry.isDirectory()) continue;
+      const napiDir = join(onnxBinRoot, napiEntry.name);
+      const targetPlatformDir = join(napiDir, platform);
+      const hasTargetArch =
+        existsSync(targetPlatformDir) &&
+        readdirSync(targetPlatformDir, { withFileTypes: true }).some(
+          (e) => e.isDirectory() && keepArchs.has(e.name),
+        );
+      if (!hasTargetArch) continue;
+      for (const platEntry of readdirSync(napiDir, { withFileTypes: true })) {
+        if (!platEntry.isDirectory()) continue;
+        const platDir = join(napiDir, platEntry.name);
+        if (platEntry.name !== platform) {
+          try { rmSync(platDir, { recursive: true, force: true }); removed++; } catch { /* */ }
+          continue;
+        }
+        for (const archEntry of readdirSync(platDir, { withFileTypes: true })) {
+          if (!archEntry.isDirectory() || keepArchs.has(archEntry.name)) continue;
+          try { rmSync(join(platDir, archEntry.name), { recursive: true, force: true }); removed++; } catch { /* */ }
+        }
+      }
+    }
+  }
+
+  // node-pty 预编译产物同时带多平台架构（prebuilds/{platform}-{arch}），仅保留目标平台-架构
+  const ptyPrebuilds = join(nodeModulesDir, 'node-pty', 'prebuilds');
+  if (existsSync(ptyPrebuilds)) {
+    const keepPtys = new Set();
+    if (arch === 'universal') {
+      keepPtys.add(`${platform}-x64`);
+      keepPtys.add(`${platform}-arm64`);
+    } else {
+      keepPtys.add(`${platform}-${arch}`);
+    }
+    for (const entry of readdirSync(ptyPrebuilds)) {
+      if (keepPtys.has(entry)) continue;
+      try { rmSync(join(ptyPrebuilds, entry), { recursive: true, force: true }); removed++; } catch { /* */ }
+    }
+  }
+
   return removed;
 }
 
@@ -211,6 +258,7 @@ const PLATFORM_NATIVE_SCOPES = {
   '@mariozechner': /^clipboard-(darwin|linux|win32)-(x64|arm64|universal)/,
   '@snazzah': /^davey-(darwin|linux|android|freebsd|win32|wasm32)-(x64|arm64|arm|ia32|arm64-gnu|arm64-musl|x64-gnu|x64-musl|x64-msvc|arm64-msvc|ia32-msvc|arm-eabi|arm-gnueabihf|wasi)/,
   '@lydell': /^node-pty-(darwin|linux|win32)-(x64|arm64)/,
+  '@koromix': /^koffi-(darwin|linux|win32)-(x64|arm64)/,
   '@reflink': /^reflink-(darwin|linux|win32)-(x64|arm64|x64-gnu|x64-musl|arm64-gnu|arm64-musl|x64-msvc|arm64-msvc)/,
   '@node-llama-cpp': /^(mac|linux|win)-(arm64|x64|armv7l)(-metal|-cuda|-cuda-ext|-vulkan)?$/,
   '@esbuild': /^(darwin|linux|win32|android|freebsd|netbsd|openbsd|sunos|aix|openharmony)-(x64|arm64|arm|ia32|loong64|mips64el|ppc64|riscv64|s390x)/,
@@ -858,4 +906,10 @@ module.exports = async function afterPack(context) {
       console.log(`[after-pack] 🩹 Patched ${asarLruCount} lru-cache instance(s) in app.asar.unpacked`);
     }
   }
+};
+
+// 测试用内部导出：供单元测试直接校验裁剪逻辑，不影响打包主流程
+module.exports.__test__ = {
+  cleanupNodeModulesRuntimeJunk,
+  cleanupNativePlatformPackages,
 };

@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { getFileeAppDir } from './paths'
+
 /** 归档解包超时（毫秒） */
 const EXTRACT_TIMEOUT_MS = 15 * 60_000
 
@@ -26,6 +28,10 @@ export function resolveFilee7zPath(): string {
   const resourcesPath = (process as unknown as { resourcesPath?: string }).resourcesPath ?? process.cwd()
   const packaged = path.join(resourcesPath, relative)
   if (fs.existsSync(packaged)) return packaged
+  // info 未内置 Filee 时（安装包不再附带转换内核），回退到运行时下载的 Portable 包目录；
+  // info 该目录与内置布局同构（<app>/engines/7zip/<name>），引擎安装依赖其中的 7-Zip
+  const downloaded = path.join(getFileeAppDir(), 'engines', '7zip', name)
+  if (fs.existsSync(downloaded)) return downloaded
   const dev = path.join(process.cwd(), 'resources', relative)
   if (!fs.existsSync(dev)) throw new Error('转换内核缺少内置 7-Zip')
   return dev
