@@ -1497,6 +1497,35 @@ export enum NodeIPCServerUrl {
   // info IDE 语音合成缓存占用统计与清理
   IdeVoiceCacheStats = '/ide/voice/cache/stats',
   IdeVoiceCacheClear = '/ide/voice/cache/clear',
+  // info Super-agent 管理面板：读取类
+  SuperAgentState = '/ai/superagent/state',
+  SuperAgentOverview = '/ai/superagent/overview',
+  SuperAgentSources = '/ai/superagent/sources',
+  SuperAgentThreads = '/ai/superagent/threads',
+  SuperAgentThreadDetail = '/ai/superagent/threads/:key',
+  SuperAgentDecisions = '/ai/superagent/decisions',
+  SuperAgentTickets = '/ai/superagent/tickets',
+  SuperAgentTicketDetail = '/ai/superagent/tickets/:id',
+  SuperAgentTicketBySession = '/ai/superagent/tickets/by-session/:sessionId',
+  SuperAgentSettings = '/ai/superagent/settings',
+  SuperAgentModels = '/ai/superagent/models',
+  SuperAgentPrompts = '/ai/superagent/prompts',
+  // info Super-agent 管理面板：工单动作
+  SuperAgentTicketRetry = '/ai/superagent/tickets/:id/retry',
+  SuperAgentTicketStop = '/ai/superagent/tickets/:id/stop',
+  SuperAgentExecutorPause = '/ai/superagent/executor/pause',
+  // info Super-agent 管理面板：Trigger / Thread 动作
+  SuperAgentTriggerHuman = '/ai/superagent/triggers/human',
+  SuperAgentTriggerRequeue = '/ai/superagent/triggers/:id/requeue',
+  SuperAgentThreadUnsubscribe = '/ai/superagent/threads/:key/unsubscribe',
+  SuperAgentDecisionDismiss = '/ai/superagent/decisions/:id/dismiss',
+  // info Super-agent 管理面板：设置写入
+  SuperAgentSettingsBlock = '/ai/superagent/settings/:block',
+  SuperAgentPromptsSave = '/ai/superagent/prompts/save',
+  // info Super-agent 管理面板：运维
+  SuperAgentSetupCheck = '/ai/superagent/setup/check',
+  SuperAgentPolicySync = '/ai/superagent/policy-sync/:id',
+  SuperAgentSourceLabels = '/ai/superagent/sources/:id/labels',
   // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
   IdeVoiceStreamStart = '/ide/voice/stream/start',
   IdeVoiceStreamPush = '/ide/voice/stream/push',

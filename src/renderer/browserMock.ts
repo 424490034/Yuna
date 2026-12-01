@@ -10,10 +10,12 @@ import type { StoreStorageKey } from '../main/consts';
 import type {
   EdgeWindowBounds,
   EdgeWindowApi,
+  HarnessWindowApi,
   IdeWindowApi,
   IdeWindowBounds,
   IdeOpenWindowParams,
   PetInstanceStateSnapshot,
+  SurfaceJumpIntent,
   TerminalIntegrationWindowApi,
   ElectronStore,
 } from './preload';
@@ -256,6 +258,22 @@ export function injectBrowserMock(): void {
         return () => {};
       },
     } satisfies IdeWindowApi,
+    harness: {
+      // info 浏览器 mock 无主进程窗口能力：仅记录调用保持接口形状
+      openWindow: async (_params?: { jump?: SurfaceJumpIntent }) => {
+        warn('harness.openWindow');
+      },
+      minimizeCurrentWindow: async () => {
+        warn('harness.minimizeCurrentWindow');
+      },
+      toggleMaximizeCurrentWindow: async () => {
+        warn('harness.toggleMaximizeCurrentWindow');
+        return false;
+      },
+      closeCurrentWindow: async () => {
+        warn('harness.closeCurrentWindow');
+      },
+    } satisfies HarnessWindowApi,
     desktopApp: {
       openRecycleBin: () => {
         warn('desktopApp.openRecycleBin');

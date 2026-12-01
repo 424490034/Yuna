@@ -45,6 +45,12 @@ export enum IpcMainKey {
   // info 终端集成窗口新增 Pane
   TerminalIntegrationPaneOpen = 'terminal-integration-pane-open',
   IdeWindowOpen = 'ide-window-open',
+  // info Harness 工作台窗口打开（与 IDE 平级的独立应用窗口）
+  HarnessWindowOpen = 'harness-window-open',
+  // info Harness 工作台窗口自身的窗框控制（最小化 / 最大化切换 / 关闭）
+  HarnessWindowMinimize = 'harness-window-minimize',
+  HarnessWindowToggleMaximize = 'harness-window-toggle-maximize',
+  HarnessWindowClose = 'harness-window-close',
   IdeWindowMinimize = 'ide-window-minimize',
   IdeWindowToggleMaximize = 'ide-window-toggle-maximize',
   IdeWindowClose = 'ide-window-close',

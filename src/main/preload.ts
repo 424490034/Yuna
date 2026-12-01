@@ -46,9 +46,21 @@ export interface IdeWindowBounds {
   height: number;
 }
 
+/** 跨界面跳转意图（IDE ↔ Harness 双向互跳共用） */
+export interface SurfaceJumpIntent {
+	/** 目标界面 */
+	target: 'ide' | 'harness';
+	/** 目标会话 id（两方向共用；Harness 侧用于反查所属工单） */
+	threadId?: string;
+	/** 目标工单 id（仅 IDE → Harness） */
+	taskId?: string;
+}
+
 export type IdeOpenWindowParams = {
   projectPath?: string;
   filePath?: string;
+  /** 跨界面跳转意图（可选；缺失时保持原有打开语义） */
+  jump?: SurfaceJumpIntent;
 };
 
 export type TerminalIntegrationOpenWindowParams = {
@@ -293,6 +305,15 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeListener(IpcMainKey.IdeWindowOpenParams, subscription);
       };
     },
+  },
+  // info Harness 工作台窗口：与 IDE 平级的独立应用，主进程全局单例复用
+  harness: {
+    openWindow: (params?: { jump?: { target: 'ide' | 'harness'; threadId?: string; taskId?: string } }) =>
+      ipcRenderer.invoke(IpcMainKey.HarnessWindowOpen, params),
+    minimizeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.HarnessWindowMinimize),
+    toggleMaximizeCurrentWindow: () =>
+      ipcRenderer.invoke(IpcMainKey.HarnessWindowToggleMaximize),
+    closeCurrentWindow: () => ipcRenderer.invoke(IpcMainKey.HarnessWindowClose),
   },
   // info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道（port 由 preload 代持）
   extHostNode: {

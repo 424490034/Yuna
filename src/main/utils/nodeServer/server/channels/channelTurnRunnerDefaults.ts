@@ -103,6 +103,14 @@ export function createChannelTurnRunnerDeps(): ChannelTurnRunnerDeps {
     },
     createBridge: (options) => new ChannelTurnEventBridge(options),
     ingestAttachments: defaultIngestAttachments,
+    // info 入口收口：渠道消息先投放为 Super-agent Trigger（动态加载，失败静默）
+    recordSuperAgentTrigger: (message, accountId) => {
+      void import('../../../aiRuntime/superagent/channelTriggerBridge')
+        .then(({ recordChannelTrigger }) => {
+          recordChannelTrigger(message, accountId);
+        })
+        .catch(() => undefined);
+    },
     sendFallback: async (adapter, chatId, text) => {
       try {
         await adapter.send({

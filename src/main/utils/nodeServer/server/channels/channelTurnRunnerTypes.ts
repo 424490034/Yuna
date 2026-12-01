@@ -95,6 +95,11 @@ export interface ChannelTurnRunnerDeps {
   ) => Promise<void>;
   /** 单轮超时毫秒 */
   timeoutMs?: number;
+  /**
+   * 入口收口：把本轮入站消息投放为 Super-agent Trigger。
+   * 只做旁路记账，返回值与异常均不影响本轮对话继续。
+   */
+  recordSuperAgentTrigger?: (message: InboundMessage, accountId: string) => void;
 }
 
 /** 单轮执行入参 */

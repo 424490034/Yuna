@@ -7,26 +7,16 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { setupIdeAxios } from './src/config/setupAxios';
 import { initMonacoNls } from './src/config/monacoNls';
-import { applyAppearanceSettingsToDom } from './src/features/yuna/utils/appearanceSettings';
-import {
-  APP_UI_STYLE,
-  readPrefersDark,
-  readStoredColorMode,
-  resolveEffectiveScheme,
-} from './src/features/yuna/utils/colorMode';
-import {
-  readInitialWindowThemeSnapshot,
-  readWindowThemeSearchString,
-} from './src/features/yuna/utils/initialWindowTheme';
+import { applyPlatformAttribute, bootstrapWindowTheme } from './src/features/yuna/utils/themeBootstrap';
 import { mountBootAnimation, shouldPlayBootAnimationOnLaunch } from './src/features/yuna/utils/bootAnimRunner';
 import {
   DEFAULT_SHELL_LAYOUT_MODE_KEY,
   readStoredShellLayoutModeFromKey,
 } from './src/features/yuna/components/shell/shellLayoutStorage';
-import { hydrateLocalStore } from './src/features/yuna/utils/localStore';
 import { startExtHostBootstrap } from './src/features/yuna/extensions/extHostBoot';
 import { hideBootSplash } from './src/features/yuna/utils/bootSplash';
 import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
+import { installIdeJumpIntent } from './src/features/yuna/utils/ideJumpIntent';
 
 /**
  * 判定本窗口是否需要在入口引导扩展宿主（只有编辑器窗口需要扩展）。
@@ -67,10 +57,10 @@ import './src/features/yuna/styles/appended.css';
 setupIdeAxios();
 
 // info 平台标识（win32/darwin/linux），CSS 按平台区分标题栏等样式
-const userAgentData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
-const platformRaw = userAgentData?.platform ?? navigator.platform ?? navigator.userAgent;
-const platform = /win/i.test(platformRaw) ? 'win32' : /mac/i.test(platformRaw) ? 'darwin' : 'linux';
-document.documentElement.setAttribute('data-platform', platform);
+applyPlatformAttribute();
+
+// info 消费来自 Harness 的跨界面跳转意图（首帧 URL 与窗口复用推送两条通道）
+installIdeJumpIntent();
 
 /** IDE 根节点 */
 const container = document.getElementById('root') as HTMLElement;
@@ -125,51 +115,9 @@ function raceBootStep<T>(step: Promise<T>, label: string, budgetMs = BOOT_STEP_B
 // 使编辑器右键菜单等内置 UI 与全局语言设置一致；注入完成后渲染应用。
 // info 失败显式落盘：void 吞掉的 rejection 会造成零日志静默白屏，catch 后标记并输出到 DOM 便于取证
 void (async () => {
-  // info 偏好水合非阻塞：URL 已携带主题快照时立即放行首帧，localStore 在后台完成水合并回填；
+  // info 偏好水合 + 首帧主题落定：URL 已携带主题快照时立即放行首帧，localStore 在后台完成水合并回填；
   // info 无快照时仅做有限等待，避免首帧主题回落到系统色
-  const hydration = hydrateLocalStore();
-  const themeSearch = readWindowThemeSearchString();
-  const urlThemeSnapshot = readInitialWindowThemeSnapshot(themeSearch, {
-    prefersDark: readPrefersDark(),
-  });
-  if (urlThemeSnapshot) {
-    // info 后台水合失败不影响首帧，主题快照已由主进程注入
-    void hydration.catch(() => undefined);
-  } else {
-    await raceBootStep(hydration, '偏好存储水合', 1_500);
-  }
-
-  // info 渲染前应用初始主题，避免首帧无 data-ui-style/data-color-scheme 导致欢迎页闪暗色：
-  // 快照（URL 参数或水合后的主进程偏好缓存）优先，回落配色模式 + 系统深浅色
-  const initialThemeSnapshot =
-    urlThemeSnapshot ??
-    readInitialWindowThemeSnapshot(themeSearch, {
-      prefersDark: readPrefersDark(),
-    });
-  const initialScheme =
-    initialThemeSnapshot?.effectiveScheme ??
-    resolveEffectiveScheme(readStoredColorMode(), readPrefersDark());
-  document.documentElement.setAttribute('data-ui-style', APP_UI_STYLE);
-  document.documentElement.setAttribute('data-color-scheme', initialScheme);
-  if (initialThemeSnapshot) {
-    applyAppearanceSettingsToDom(initialThemeSnapshot.appearanceSettings, initialThemeSnapshot.effectiveScheme);
-  }
-
-  // info 后台水合完成后再校正一次主题（无 URL 快照时首帧只能用系统色兜底）
-  if (!urlThemeSnapshot) {
-    void hydration
-      .then(() => {
-        const corrected = readInitialWindowThemeSnapshot(themeSearch, {
-          prefersDark: readPrefersDark(),
-        });
-        if (!corrected) {
-          return;
-        }
-        document.documentElement.setAttribute('data-color-scheme', corrected.effectiveScheme);
-        applyAppearanceSettingsToDom(corrected.appearanceSettings, corrected.effectiveScheme);
-      })
-      .catch(() => undefined);
-  }
+  await bootstrapWindowTheme({ logTag: 'ide-entry' });
 
   // info 开机动画：App 动态导入期间挂载（在 monaco 语言包加载前覆盖白屏），App 渲染后两段式淡出
   // info 仅主进程放行的首个 IDE 窗口播放（agent/editor/全能终端/内置浏览器后开的窗口不再重复播放）

@@ -83,9 +83,21 @@ export type IdeWindowBounds = {
   height: number;
 };
 
+/** 跨界面跳转意图（IDE ↔ Harness 双向互跳） */
+export type SurfaceJumpIntent = {
+  /** 目标界面 */
+  target: 'ide' | 'harness';
+  /** 目标会话 id（两方向共用） */
+  threadId?: string;
+  /** 目标工单 id（仅 IDE → Harness） */
+  taskId?: string;
+};
+
 export type IdeOpenWindowParams = {
   projectPath?: string;
   filePath?: string;
+  /** 跨界面跳转意图（可选） */
+  jump?: SurfaceJumpIntent;
 };
 
 export type TerminalIntegrationOpenWindowParams = {
@@ -177,6 +189,18 @@ export type IdeWindowApi = {
   ) => () => void;
 };
 
+/** Harness 工作台窗口 API（与 IDE 平级的独立应用窗口） */
+export type HarnessWindowApi = {
+  /** 打开或聚焦 Harness 工作台窗口（主进程单例复用；可携带跨界面跳转意图） */
+  openWindow: (params?: { jump?: SurfaceJumpIntent }) => Promise<void>;
+  /** 最小化当前 Harness 窗口 */
+  minimizeCurrentWindow: () => Promise<void>;
+  /** 切换当前 Harness 窗口最大化状态，返回切换后是否最大化 */
+  toggleMaximizeCurrentWindow: () => Promise<boolean>;
+  /** 关闭当前 Harness 窗口 */
+  closeCurrentWindow: () => Promise<void>;
+};
+
 /** 桌宠铺放布局负载（board 为 null 表示宠物模式） */
 export type PetBoardLayoutPayload = {
   /** 看板左上角窗口内坐标（null=宠物模式） */
@@ -261,6 +285,7 @@ declare global {
       edge: EdgeWindowApi;
       terminalIntegration: TerminalIntegrationWindowApi;
       ide: IdeWindowApi;
+      harness: HarnessWindowApi;
       /** info 扩展宿主（Node 进程）：与宿主子进程通信的 MessagePort 通道 */
       extHostNode?: {
         connect: () => void;

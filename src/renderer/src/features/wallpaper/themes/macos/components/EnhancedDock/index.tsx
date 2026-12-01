@@ -604,10 +604,11 @@ export const EnhancedDock = ({ bottom }: EnhancedDockProps) => {
                           : undefined
                       }
                       onOpen={(_filePath, rect) => {
-                        // info Edge浏览器/Yuna IDE使用独立Electron窗口打开
+                        // info Edge浏览器/Yuna IDE/Yuna Harness使用独立Electron窗口打开
                         if (
                           item.id === DockInitMenuNames.EdgeBrowser ||
-                          item.id === DockInitMenuNames.IdeApp
+                          item.id === DockInitMenuNames.IdeApp ||
+                          item.id === DockInitMenuNames.HarnessApp
                         ) {
                           launchApp(item.id);
                           return;

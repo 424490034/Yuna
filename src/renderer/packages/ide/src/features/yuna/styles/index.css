@@ -13,6 +13,11 @@
   --void-font-size-sm: 12px;
   --void-font-size-md: 13px;
   --void-font-size-lg: 14px;
+  /* 字重档位：与字号档位同处结构令牌区，避免各处硬编码数值 */
+  --void-font-weight-regular: 400;
+  --void-font-weight-medium: 500;
+  --void-font-weight-semibold: 600;
+  --void-font-weight-bold: 700;
   /* 遮罩层与品牌商标色（固定值，不随明暗主题切换） */
   --void-overlay-scrim: rgba(0, 0, 0, 0.5);
   --void-bot-brand-telegram: #2aabee;
