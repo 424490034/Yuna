@@ -129,6 +129,20 @@ const STATUS_REQUEST =
   'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.';
 
 /**
+ * 构造判定终结后的 Trigger 终态回写（评估中 → 已扇出）。
+ * info 判定落库即批次消费完毕：基础存储的处置标记必须跟进，否则永远停在 evaluating
+ * @param store 基础存储
+ * @returns 终态回写回调
+ */
+function disposeTriggersOf(store: SuperAgentStore): (triggerIds: readonly string[]) => void {
+  return (triggerIds) => {
+    for (const triggerId of triggerIds) {
+      store.markDisposition(triggerId, 'fanned-out');
+    }
+  };
+}
+
+/**
  * 创建 Engine。
  * @param deps 依赖
  * @returns Engine 门面
@@ -136,6 +150,8 @@ const STATUS_REQUEST =
 export function createEngine(deps: EngineDeps): SuperAgentEngine {
   const { store, domain, registry, now } = deps;
   const replies = deps.replies ?? createReplyPort(domain);
+  /** 判定终结后的 Trigger 终态回写 */
+  const disposeTriggers = disposeTriggersOf(store);
 
   /** 判断某 Trigger 是否人发 */
   const isHumanTrigger = (triggerId: string): boolean => store.getTrigger(triggerId)?.human === true;
@@ -258,6 +274,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
           kind: outcome.kind,
           reason: outcome.reason ? [outcome.reason].flat() : [],
           audit: outcome.audit as unknown as Record<string, unknown>,
+          dispose: disposeTriggers,
           now: at,
         });
       }
@@ -277,6 +294,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         reason: outcome.reason ? [outcome.reason].flat() : [],
         ticketId: ticket.id,
         audit: { ...(outcome.audit as unknown as Record<string, unknown>), actor: `${actor.source}:${actor.id}` },
+        dispose: disposeTriggers,
         now: at,
       });
     },
@@ -306,6 +324,7 @@ export function createEngine(deps: EngineDeps): SuperAgentEngine {
         kind: 'accept',
         reason: [{ code: 'explicitRouted' }],
         ticketId: ticket.id,
+        dispose: disposeTriggers,
         now: at,
       });
       if (input.note) {

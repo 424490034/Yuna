@@ -13,7 +13,7 @@ import {
   threadRow,
   type ViewHost,
 } from '../../../../aiRuntime/superagent/views';
-import { ticketStage } from '../../../../aiRuntime/superagent/ticketCore';
+import { ticketStage, type Ticket } from '../../../../aiRuntime/superagent/ticketCore';
 import { renderSaReasonText } from '../../../../../../shared/ide/superagent/codes';
 import type {
   DecisionKind,
@@ -149,6 +149,25 @@ export async function readThreads(
 }
 
 /**
+ * 反查 Trigger 的真实扇出去向（订阅工单的 inputs 包含该 Trigger 才算送达）。
+ * info 处置枚举只存状态不存工单 id，扇出目标必须从工单输入反推
+ * @param tickets 订阅工单快照（含 context 订阅标记）
+ * @param triggerId Trigger id
+ * @returns 扇出与仅上下文的工单 id
+ */
+function fanoutOf(
+  tickets: ReadonlyArray<{ ticketId: string; context: boolean; ticket: Ticket }>,
+  triggerId: string,
+): { fanout: string[]; context?: string[] } {
+  const reached = tickets.filter((item) =>
+    item.ticket.inputs.some((input) => input.kind === 'trigger' && input.triggerId === triggerId),
+  );
+  const fanout = reached.map((item) => item.ticketId);
+  const context = reached.filter((item) => item.context).map((item) => item.ticketId);
+  return { fanout, ...(context.length > 0 ? { context } : {}) };
+}
+
+/**
  * GET /ai/superagent/threads/:key
  * @param props 请求（路径参数 key / limit）
  * @returns Thread 详情
@@ -171,6 +190,11 @@ export async function readThreadDetail(
   );
   const decisions = host.store.listDecisionsByThread(key).slice(0, limit);
   const triggerRows = runtime.store.listTriggersByThread(key).slice(0, limit);
+  // info 订阅工单快照：反查扇出用（查不到的脏订阅直接丢弃）
+  const subscriberTickets = subscribers.flatMap((sub) => {
+    const ticket = host.store.getTicket(sub.ticketId);
+    return ticket ? [{ ticketId: sub.ticketId, context: sub.context, ticket }] : [];
+  });
   return {
     ...row,
     triggers: triggerRows.map((trigger) => ({
@@ -181,7 +205,7 @@ export async function readThreadDetail(
       at: trigger.at,
       disposition: trigger.filterCode
         ? { fanout: [], filtered: { code: trigger.filterCode } }
-        : { fanout: [] },
+        : fanoutOf(subscriberTickets, trigger.id),
     })),
     decisions: decisions.map((decision) => ({
       id: decision.id,

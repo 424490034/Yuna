@@ -285,6 +285,12 @@ export function createExecutor(deps: ExecutorDeps): Executor {
     if (!current()) {
       return;
     }
+    // info 轮次正常结束但 worker 未交任何报告：按失败收口，
+    // info 否则 assignment 永远 running、工单永远 working，且 canRetry=false 连重试入口都不会出现
+    const settled = store.getTicket(ticket.id);
+    if (settled && !latestAssignment(settled)?.report) {
+      failTicket(ticket.id, 'The worker turn ended without an orchestrator_report');
+    }
     // info 派工开始后立刻排一次投递（只针对 launch 之后新到的输入）
     effects.enqueue('delivery', ticket.id, { ticketId: ticket.id });
   };

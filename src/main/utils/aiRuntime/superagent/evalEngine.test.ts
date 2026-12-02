@@ -143,6 +143,38 @@ describe('Eval 超时升级', () => {
 			expect(store.domain.listDecisionsByThread(evaluation.threadKey)[0].kind).toBe('ignore');
 		});
 
+		it('判定落库后回写批次 Trigger 终态（dispose 回调收到全部批次 id）', () => {
+			const evaluation = evalOf();
+			store.domain.upsertEval(evaluation);
+			/** 收到的回写批次 */
+			const disposed: string[][] = [];
+
+			recordDecision(store.domain, {
+				evaluation,
+				kind: 'accept',
+				reason: [],
+				ticketId: 'T-1',
+				dispose: (triggerIds) => {
+					disposed.push([...triggerIds]);
+				},
+				now: '2026-11-29T10:02:00Z',
+			});
+
+			expect(disposed).toEqual([['trg-1', 'trg-2']]);
+		});
+
+		it('缺省不注入 dispose 时不回写', () => {
+			const evaluation = evalOf();
+			store.domain.upsertEval(evaluation);
+			recordDecision(store.domain, {
+				evaluation,
+				kind: 'ignore',
+				reason: [],
+				now: '2026-11-29T10:02:00Z',
+			});
+			expect(store.domain.listDecisionsByThread(evaluation.threadKey)).toHaveLength(1);
+		});
+
 		it('送达后才计入超时（未送达永不过期）', () => {
 			const evaluation = evalOf();
 			store.domain.upsertEval(evaluation);

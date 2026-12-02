@@ -348,4 +348,52 @@ describe('Executor 编排', () => {
     await effects.idle('launch');
     expect(executor.activeCount()).toBe(1);
   });
+
+  it('worker 轮次结束但未交任何报告时按失败收口（工单进入等人）', async () => {
+    const ticket = acceptOf('11');
+    executor.start(ticket, ticket.assignments[0].id);
+    await effects.idle('launch');
+
+    // info 缺省 provider 的 launch 直接返回且不写报告：必须收口为 failed，否则工单永久停留 working
+    const after = store.domain.getTicket(ticket.id)!;
+    expect(after.assignments[0].report?.state).toBe('failed');
+    expect(ticketStage(after)).toEqual({ stage: 'person', action: 'failed' });
+  });
+
+  it('worker 已交报告时轮次结束不追加失败', async () => {
+    // info 独立 effects 实例：避免同一 DB 队列被主执行器的缺省 provider 抢跑
+    const reportingEffects = createEffects({
+      store: createEffectsStore(store.db),
+      claimHealth: (kind) => board.claim(`reporting:${kind}`),
+    });
+    const reporting = createExecutor({
+      store: store.domain,
+      effects: reportingEffects,
+      slots,
+      assignments,
+      provider: {
+        async prepare(): Promise<void> {},
+        async launch(input): Promise<void> {
+          // info 模拟 worker 在轮次内先报告再结束
+          assignments.report(input.ticket.id, { state: 'waiting', summary: '等待外部接口' });
+        },
+        async deliver(): Promise<void> {},
+        async stop(): Promise<void> {},
+      },
+      health: board.claim('worker3'),
+      settings: () => ({ directoryRoot: stateDir, prepareCommand: '', blockedCommands: [] }),
+      paused: () => false,
+      closing: () => false,
+      directoryOf: (ticket) => join(stateDir, 'tickets', ticket.id),
+    });
+    reportingEffects.start();
+    const ticket = acceptOf('12');
+    reporting.start(ticket, ticket.assignments[0].id);
+    await reportingEffects.idle('launch');
+
+    const after = store.domain.getTicket(ticket.id)!;
+    // info 有 waiting 报告在先，不应被收口逻辑改写为 failed
+    expect(after.assignments[0].report?.state).toBe('waiting');
+    expect(ticketStage(after)).toEqual({ stage: 'idle' });
+  });
 });

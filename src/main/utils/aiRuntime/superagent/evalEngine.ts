@@ -118,6 +118,8 @@ export interface RecordDecisionInput {
   ticketId?: string;
   /** 审计数据 */
   audit?: Record<string, unknown>;
+  /** 判定终结后的 Trigger 终态回写（由调用方注入基础存储写入；缺省不回写） */
+  dispose?: (triggerIds: readonly string[]) => void;
   /** 当前时刻 */
   now: string;
 }
@@ -147,6 +149,8 @@ export function recordDecision(store: SuperAgentDomainStore, input: RecordDecisi
   // info 判定一旦落库，该 Thread 的排队与超时计数即清零
   store.deleteEval(evaluation.id);
   store.upsertThreadEvalState({ threadKey: evaluation.threadKey, pending: [], expired: 0 });
+  // info 批次已终结：回写 Trigger 终态，避免永远停在 evaluating
+  input.dispose?.(evaluation.triggerIds);
   return decision;
 }
 
@@ -161,6 +165,7 @@ export function expireEvaluation(
   store: SuperAgentDomainStore,
   evaluation: Evaluation,
   now: string,
+  dispose?: (triggerIds: readonly string[]) => void,
 ): 'requeued' | 'unavailable' {
   const state = store.getThreadEvalState(evaluation.threadKey);
   const expired = state?.expired ?? 0;
@@ -182,6 +187,7 @@ export function expireEvaluation(
     evaluation,
     kind: 'unavailable',
     reason: [{ code: 'timeout' }],
+    ...(dispose ? { dispose } : {}),
     now,
   });
   return 'unavailable';

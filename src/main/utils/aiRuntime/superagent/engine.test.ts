@@ -109,6 +109,16 @@ describe('Engine 接单链路', () => {
     expect(ticketStage(store.domain.getTicket(ticket.id)!)).toEqual({ stage: 'working', action: 'queued' });
   });
 
+  it('决定落库后回写批次 Trigger 终态为已扇出（不再停在评估中）', () => {
+    seedExplicitEval('trg-1');
+    engine.acceptExplicit({
+      triggerId: 'trg-1',
+      title: '修复登录按钮间距',
+      scope: '登录页提交按钮',
+    });
+    expect(store.getTrigger('trg-1')?.disposition).toBe('fanned-out');
+  });
+
   it('非显式候选不能走确定性接单', () => {
     store.insertTrigger({
       id: 'trg-2',

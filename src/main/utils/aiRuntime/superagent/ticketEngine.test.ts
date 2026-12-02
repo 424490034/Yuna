@@ -185,4 +185,65 @@ describe('工单生命周期', () => {
 		});
 		expect(store.domain.getTicket(ticket.id)?.attention).toBeUndefined();
 	});
+
+	it('结束工单收尾：running 派工置 ended、未投递清空、投递失败清除', () => {
+		// info 复现缺陷场景：worker 尚未 report ready 时工单被合并结束，
+		// 派工停在 running、undelivered 残留、delivery 带失败标记
+		const ticket: Ticket = {
+			...acceptOf(),
+			undelivered: ['input-1'],
+			delivery: { error: 'network', at: '2026-11-29T10:05:00Z' },
+			assignments: [
+				{
+					...acceptOf().assignments[0],
+					state: 'running',
+				},
+			],
+		};
+		store.domain.upsertTicket(ticket);
+
+		endTicket(store.domain, ticket, {
+			by: 'executor',
+			outcome: 'merged',
+			now: '2026-11-29T11:00:00Z',
+		});
+
+		const ended = store.domain.getTicket(ticket.id);
+		expect(ended?.ended?.outcome).toBe('merged');
+		// info 在跑的派工必须随工单一起结束，否则永远停在 running
+		expect(ended?.assignments[0].state).toBe('ended');
+		expect(ended?.assignments[0].endedAt).toBe('2026-11-29T11:00:00Z');
+		expect(ended?.assignments[0].endedReason).toBe('Ticket merged');
+		// info 已结束工单的未投递输入不会再被取走，必须清空
+		expect(ended?.undelivered).toEqual([]);
+		// info 投递失败标记随结束一并清除
+		expect(ended?.delivery).toBeUndefined();
+	});
+
+	it('已 ended 的派工在结束时不被改写', () => {
+		const base = acceptOf();
+		const ticket: Ticket = {
+			...base,
+			assignments: [
+				{
+					...base.assignments[0],
+					state: 'ended',
+					endedAt: '2026-11-29T10:30:00Z',
+					endedReason: 'worker ready',
+				},
+			],
+		};
+		store.domain.upsertTicket(ticket);
+
+		endTicket(store.domain, ticket, {
+			by: 'human',
+			outcome: 'closed',
+			reason: '不需要了',
+			now: '2026-11-29T11:00:00Z',
+		});
+
+		const ended = store.domain.getTicket(ticket.id);
+		expect(ended?.assignments[0].endedAt).toBe('2026-11-29T10:30:00Z');
+		expect(ended?.assignments[0].endedReason).toBe('worker ready');
+	});
 });

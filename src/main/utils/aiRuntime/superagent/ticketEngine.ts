@@ -173,8 +173,24 @@ export function endTicket(
   if (ticket.ended) {
     return undefined;
   }
+  // info 结束即收尾：在跑的派工必须置 ended，否则它会永远停在 running，
+  // info 与 report.state=ready + ended 并存，任何按 assignment.state 读的一方都会误判；
+  // info 未投递输入也要清空——工单已结束，这些输入不会再被任何 worker 取走，
+  // info 留着只会让面板永久显示「未投递 N」的错误提示
+  const assignments = ticket.assignments.map((item) =>
+    item.state === 'ended'
+      ? item
+      : {
+          ...item,
+          state: 'ended' as const,
+          endedAt: input.now,
+          endedReason: `Ticket ${input.outcome}`,
+        },
+  );
   const updated: Ticket = {
     ...ticket,
+    assignments,
+    undelivered: [],
     ended: {
       at: input.now,
       by: input.by,
@@ -183,8 +199,9 @@ export function endTicket(
     },
     updatedAt: input.now,
   };
-  // info 结束的工单不再等人，attention 一并清除
+  // info 结束的工单不再等人，attention 与投递失败标记一并清除
   delete updated.attention;
+  delete updated.delivery;
   store.upsertTicket(updated);
   return updated;
 }
