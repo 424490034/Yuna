@@ -34766,13 +34766,17 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 }
 
 /* Agent session */
+/* info 子代理详情外壳：固定单行标题栏 + 可选 chips + 可滚动消息流 + 底部输入，纵向弹性分配 */
 .ref-agent-session-shell {
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
   min-width: 0;
+  /* 容器查询：右栏窄宽时收起次要信息与按钮文案，保证标题栏始终单行不溢出错位 */
+  container-type: inline-size;
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--void-bg-2) 94%, var(--void-accent) 6%),
@@ -34780,74 +34784,172 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   );
 }
 
-.ref-agent-session-shell--single {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
-}
-
-/* info 详情区改用 flex 纵向布局：nav/header/input 为条件渲染子元素，
-   固定行数的 grid 模板在多任务 nav 出现时会整体错位（header 被压成 0 高并
-   覆盖到正文之上、输入框被推出可视区），flex 弹性分配对任意子元素组合均成立 */
-.ref-agent-session-single-detail {
+/* info 标题栏两行结构：首行标题+关闭，次行状态/用量/操作。
+   为什么：右栏窄至 260px 时单行放不下标题与三个按钮，标题会被压成 0 宽、状态竖排 */
+.ref-agent-session-panel-head {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-}
-
-/* info 条件渲染的导航/头部/输入行不参与压缩，正文区独占剩余高度并内部滚动 */
-.ref-agent-session-agent-select,
-.ref-agent-session-single-head,
-.ref-agent-session-input-row {
-  flex-shrink: 0;
-}
-
-.ref-agent-session-single-head {
-  position: relative;
-  z-index: 1;
-  padding: 18px 48px 14px 18px;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--void-border) 82%, transparent);
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--void-border) 82%, transparent);
   background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
 }
 
-.ref-agent-session-single-title-stack {
-  display: grid;
-  gap: 7px;
+.ref-agent-session-panel-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
-.ref-agent-session-single-title {
-  color: var(--void-fg-0);
-  font-size: 14px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+/* 次行可换行：窄栏下把操作按钮折到下一行，避免挤压状态与用量 */
+.ref-agent-session-panel-head-row--meta {
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
-.ref-agent-session-single-body {
+/* 标题占满首行剩余宽度并单行省略；全文交给 title 悬停查看 */
+.ref-agent-session-panel-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--void-fg-0);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ref-agent-session-status-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.ref-agent-session-status-icon {
+  width: 13px;
+  height: 13px;
+  color: currentColor;
+}
+
+.ref-agent-session-status-icon.is-spin {
+  animation: ref-agent-row-spin 1.2s linear infinite;
+}
+
+/* 次要信息（Token / 耗时 / 只读徽章 / 完成度）：次行横向排列，不换行压缩状态文字 */
+.ref-agent-session-panel-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ref-agent-session-panel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ref-agent-session-panel-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--void-border-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--void-fg-2);
+  cursor: pointer;
+}
+
+.ref-agent-session-panel-close:hover {
+  background: var(--void-bg-2);
+  border-color: var(--void-border);
+  color: var(--void-fg-0);
+}
+
+/* info 消息流：独占剩余高度并内部滚动，上下渐隐提示还有内容 */
+.ref-agent-session-transcript {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   overflow: auto;
   overflow-x: hidden;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 首尾渐隐：滚动边界不再出现「半个字被硬切」的观感 */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
 }
 
-/* 长文本/宽代码块在详情内换行，避免宽抽屉下仍被横向裁切 */
-.ref-agent-session-single-body pre {
+.ref-agent-session-transcript > .ref-msg-slot {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+/* 窄面板正文换行策略：主对话为居中宽布局用 anywhere + break-word（任意字符断行），
+   右栏仅 260px 时会把 description 之类英文单词逐字符拆开；
+   这里改回 word-break: normal 走词边界，超长单词仍由 overflow-wrap 兜底断行 */
+.ref-agent-session-transcript .ref-msg-assistant-body {
+  padding: 0 !important;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* info 内层 markdown 容器同样覆盖：主对话 .ref-md-root 继承了逐字符断行 */
+.ref-agent-session-transcript .ref-md-root,
+.ref-agent-session-transcript .ref-md-root p,
+.ref-agent-session-transcript .ref-md-root li {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* 子代理会话内的用户气泡：只读展示，与主对话气泡同形态 */
+.ref-agent-session-user-msg {
+  cursor: default;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-/* 会话头动作行（等待/恢复/关闭/transcript） */
-.ref-agent-session-actions {
+.ref-agent-session-empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+/* 子任务导航 chips：单行横向滚动，不与标题争高度 */
+.ref-agent-session-agent-list {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 10px;
+  gap: 6px;
+  padding: 8px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid color-mix(in srgb, var(--void-border) 70%, transparent);
 }
 
 .ref-agent-session-action-btn {
@@ -34872,6 +34974,7 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 /* 会话底部后续消息输入行 */
 .ref-agent-session-input-row {
+  flex: 0 0 auto;
   display: grid;
   gap: 6px;
   padding: 10px 16px 14px;
@@ -34932,113 +35035,11 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   cursor: default;
 }
 
-.ref-agent-session-reply-stream {
-  display: grid;
-  gap: 14px;
-  min-height: 0;
-  padding: 16px;
-}
-
-.ref-agent-session-reply-msg {
-  width: 100%;
-}
-
-.ref-agent-session-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 18px 12px;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--void-border) 82%, transparent);
-}
-
-.ref-agent-session-title-stack {
-  display: grid;
-  gap: 4px;
-}
-
-.ref-agent-session-kicker {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--void-fg-2);
-}
-
 /* 子任务详情头 token 用量行（usage 透传配套展示） */
 .ref-agent-session-usage {
   font-size: 11px;
   color: var(--void-fg-3);
   font-variant-numeric: tabular-nums;
-}
-
-.ref-agent-session-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--void-fg-0);
-}
-
-.ref-agent-session-layout {
-  display: grid;
-  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr);
-  flex: 1;
-  min-height: 0;
-}
-
-.ref-agent-session-list {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  padding: 14px;
-  border-right: 1px solid
-    color-mix(in srgb, var(--void-border) 82%, transparent);
-  overflow: auto;
-}
-
-.ref-agent-session-row {
-  display: grid;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--void-border) 80%, transparent);
-  background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.18s ease,
-    transform 0.18s ease,
-    background 0.18s ease;
-}
-
-.ref-agent-session-row:hover,
-.ref-agent-session-row.is-active {
-  border-color: color-mix(in srgb, var(--void-accent) 44%, var(--void-border));
-  background: color-mix(in srgb, var(--void-accent) 10%, var(--void-bg-2));
-  transform: translateY(-1px);
-}
-
-.ref-agent-session-row-title {
-  font-weight: 700;
-  color: var(--void-fg-0);
-}
-
-.ref-agent-session-row-summary {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--void-fg-2);
-}
-
-.ref-agent-session-row-chip,
-.ref-agent-session-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--void-bg-3) 88%, transparent);
-  border: 1px solid color-mix(in srgb, var(--void-border) 78%, transparent);
-  font-size: 11px;
-  color: var(--void-fg-1);
 }
 
 .ref-agent-session-status {
@@ -35071,126 +35072,6 @@ button.ref-settings-inline-btn:not(:disabled):hover {
 
 .ref-agent-session-status--stopped {
   color: var(--void-fg-2, #a1a1a1);
-}
-
-/* ── 子任务面板顶部切换：无边框下拉（多子任务快速切换） ── */
-.ref-agent-session-agent-select {
-  padding: 0 0 10px;
-  border-bottom: 1px solid var(--void-border-soft);
-  margin-bottom: 10px;
-}
-
-/* info 无边框：去掉 VoidSelect 默认描边/底色，仅悬停给淡背景 */
-.ref-agent-session-agent-select .ref-void-select-trigger {
-  border-color: transparent;
-  background: transparent;
-  padding: 4px 6px;
-  min-height: 0;
-  border-radius: 8px;
-  color: var(--void-fg-0);
-}
-
-.ref-agent-session-agent-select .ref-void-select-trigger:hover:not(:disabled) {
-  background: var(--void-bg-2);
-}
-
-/* 触发器/选项内「状态 + 标题」行内排布 */
-.ref-agent-session-agent-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ref-agent-session-agent-option-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ref-agent-session-detail {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  min-height: 0;
-  padding: 14px 16px 16px;
-  gap: 12px;
-}
-
-.ref-agent-session-detail-head,
-.ref-agent-session-detail-meta,
-.ref-agent-session-detail-tags,
-.ref-agent-session-actions,
-.ref-agent-session-input {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.ref-agent-session-detail-head {
-  align-items: center;
-  justify-content: space-between;
-}
-
-.ref-agent-session-transcript {
-  display: grid;
-  gap: 12px;
-  min-height: 0;
-  padding-right: 4px;
-  overflow: auto;
-}
-
-.ref-agent-session-msg {
-  display: grid;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--void-border) 76%, transparent);
-  background: color-mix(in srgb, var(--void-bg-2) 88%, transparent);
-}
-
-.ref-agent-session-msg--user {
-  background: color-mix(in srgb, var(--void-accent) 10%, var(--void-bg-2));
-}
-
-.ref-agent-session-msg--thinking {
-  background: color-mix(in srgb, #7dd3fc 8%, var(--void-bg-2));
-  border-color: color-mix(in srgb, #7dd3fc 24%, var(--void-border));
-}
-
-.ref-agent-session-msg-role {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--void-fg-2);
-}
-
-.ref-agent-session-input {
-  align-items: center;
-}
-
-.ref-agent-session-input .ref-browser-settings-textarea {
-  min-height: 108px;
-  margin-bottom: 0;
-}
-
-.ref-agent-session-user-input {
-  display: grid;
-  gap: 10px;
-}
-
-@media (max-width: 1180px) {
-  .ref-agent-session-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .ref-agent-session-list {
-    max-height: 220px;
-    border-right: 0;
-    border-bottom: 1px solid
-      color-mix(in srgb, var(--void-border) 82%, transparent);
-  }
 }
 
 /* ===== SCM 多文件差异视图 ===== */
