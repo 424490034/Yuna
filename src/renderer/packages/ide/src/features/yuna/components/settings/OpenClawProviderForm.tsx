@@ -16,6 +16,8 @@ import {
 	type ProviderIdentitySettings,
 } from '../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../shared/ide/proxySettings';
+import type { ProviderPolicySetting } from '../../types/providerPolicyTypes';
+import { ModelsProviderPolicyFields } from './models/ModelsProviderPolicyFields';
 import type {
 	OpenClawAccountItem,
 	OpenClawAccountPayload,
@@ -60,6 +62,10 @@ export interface OpenClawProviderFormProps {
 	initialProxyOverride?: ProviderProxyOverride;
 	/** 编辑态初始身份预设覆盖（父组件覆盖层回读） */
 	initialIdentityOverride?: ProviderIdentitySettings;
+	/** 编辑态当前策略（停用原因 / 登录风险，缺省未配置） */
+	policy?: ProviderPolicySetting;
+	/** 策略变更（变更即落盘，与本地抽屉语义一致） */
+	onPolicyChange?: (next: ProviderPolicySetting) => void;
 	onCancel: () => void;
 }
 
@@ -98,6 +104,8 @@ export function OpenClawProviderForm({
 	onValidate,
 	initialProxyOverride,
 	initialIdentityOverride,
+	policy,
+	onPolicyChange,
 	onCancel,
 }: OpenClawProviderFormProps) {
 	const { t } = useI18n();
@@ -668,6 +676,10 @@ export function OpenClawProviderForm({
 							<small>{t('settings.openclawFormVisionHint')}</small>
 						</span>
 					</label>
+					{editing && onPolicyChange ? (
+						// info 编辑态策略区：停用原因 / 登录风险提示，变更即写回策略层
+						<ModelsProviderPolicyFields policy={policy} onChange={onPolicyChange} />
+					) : null}
 					{error ? (
 						<p className="ref-settings-field-hint ref-settings-ocp-error">
 							{error}

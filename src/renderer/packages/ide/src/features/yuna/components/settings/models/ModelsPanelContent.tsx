@@ -182,6 +182,8 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				onRunOAuthLogin={(provider) => void discover.runProviderOAuthLogin(provider)}
 				providerProxyOverrides={providerProxyOverrides}
 				providerIdentityOverrides={providerIdentityOverrides}
+				providerPolicies={providerPolicies}
+				onChangeProviderPolicies={onChangeProviderPolicies}
 				onOpenPlatformProviderForm={openclawBridge.openPlatformProviderForm}
 				openclawBridge={openclawBridge}
 			/>
@@ -200,6 +202,7 @@ export function ModelsPanelContent(props: ModelsPanelContentProps) {
 				onChangeProviderPolicies={onChangeProviderPolicies}
 				openclawDefaultAccountId={openclawBridge.openclawDefaultAccountId ?? ''}
 				openclawAccountTypes={openclawAccountTypes}
+				openclawAccounts={openclawBridge.openclawAccountsList}
 				providerDiscoverStateById={discover.providerDiscoverStateById}
 				shell={shell}
 				locale={locale}

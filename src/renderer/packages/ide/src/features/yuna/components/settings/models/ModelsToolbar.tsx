@@ -5,6 +5,11 @@
 import type { OAuthProviderKind } from '../../../utils/modelCatalog';
 import type { ProviderIdentitySettings } from '../../../utils/providerIdentitySettings';
 import type { ProviderProxyOverride } from '../../../../../../../../../shared/ide/proxySettings';
+import type {
+	ProviderPoliciesSettings,
+	ProviderPolicySetting,
+} from '../../../types/providerPolicyTypes';
+import { useCallback } from 'react';
 import { useI18n } from '../../../i18n';
 import { SettingsOverlayDrawer } from '../SettingsOverlayShells';
 import { OpenClawProviderForm } from '../OpenClawProviderForm';
@@ -39,6 +44,10 @@ interface ModelsToolbarProps {
 	providerProxyOverrides?: Record<string, ProviderProxyOverride>;
 	/** 平台提供商身份覆盖层（表单回显） */
 	providerIdentityOverrides?: Record<string, ProviderIdentitySettings>;
+	/** provider 级策略（编辑表单回显停用原因 / 登录风险） */
+	providerPolicies?: ProviderPoliciesSettings;
+	/** provider 级策略变更 */
+	onChangeProviderPolicies?: (next: ProviderPoliciesSettings) => void;
 	/** 打开平台提供商表单 */
 	onOpenPlatformProviderForm: () => void;
 	/** 平台账户桥状态与动作 */
@@ -57,10 +66,38 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 		onRunOAuthLogin,
 		providerProxyOverrides,
 		providerIdentityOverrides,
+		providerPolicies,
+		onChangeProviderPolicies,
 		onOpenPlatformProviderForm,
 		openclawBridge,
 	} = props;
 	const { t } = useI18n();
+
+	/** 编辑表单策略变更：清洗字段并按账户键合并回策略层 */
+	const handleEditingPolicyChange = useCallback(
+		(next: ProviderPolicySetting) => {
+			const editing = openclawBridge.editingOpenclawAccount;
+			if (!editing?.id || !onChangeProviderPolicies) {
+				return;
+			}
+			const disabledReason = next.disabledReason?.trim() ?? '';
+			const loginWarning = next.loginWarning?.trim() ?? '';
+			const merged: ProviderPoliciesSettings = { ...(providerPolicies ?? {}) };
+			const policyKey = editing.id;
+			if (disabledReason || loginWarning) {
+				merged[policyKey] = { disabledReason, loginWarning };
+			} else {
+				delete merged[policyKey];
+			}
+			onChangeProviderPolicies(merged);
+		},
+		[openclawBridge.editingOpenclawAccount, providerPolicies, onChangeProviderPolicies],
+	);
+
+	/** 编辑态当前账户（策略回显 / 代理身份覆盖回显取键用） */
+	const editingOpenclawAccount = openclawBridge.editingOpenclawAccount;
+	/** 编辑态当前策略值 */
+	const editingPolicy = editingOpenclawAccount?.id ? providerPolicies?.[editingOpenclawAccount.id] : undefined;
 
 	return (
 		<>
@@ -127,16 +164,10 @@ export function ModelsToolbar(props: ModelsToolbarProps) {
 					editing={openclawBridge.editingOpenclawAccount}
 					onSubmit={openclawBridge.handleOpenclawFormSubmit}
 					onValidate={openclawBridge.openclawValidateKey}
-					initialProxyOverride={
-						openclawBridge.editingOpenclawAccount
-							? providerProxyOverrides?.[`ocp-${openclawBridge.editingOpenclawAccount.id}`]
-							: undefined
-					}
-					initialIdentityOverride={
-						openclawBridge.editingOpenclawAccount
-							? providerIdentityOverrides?.[`ocp-${openclawBridge.editingOpenclawAccount.id}`]
-							: undefined
-					}
+					initialProxyOverride={editingOpenclawAccount ? providerProxyOverrides?.[`ocp-${editingOpenclawAccount.id}`] : undefined}
+					initialIdentityOverride={editingOpenclawAccount ? providerIdentityOverrides?.[`ocp-${editingOpenclawAccount.id}`] : undefined}
+					policy={editingPolicy}
+					onPolicyChange={handleEditingPolicyChange}
 					onCancel={openclawBridge.closeOpenclawForm}
 				/>
 			</SettingsOverlayDrawer>

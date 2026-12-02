@@ -24586,9 +24586,9 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-provider-creds {
   padding-top: 14px;
   display: grid;
-  /* info 窄窗口下允许两列收缩到可用宽度，避免表单横向溢出内容区 */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+  /* info 单列布局：每行一个字段，避免左右列错乱 */
+  grid-template-columns: 1fr;
+  gap: 0;
 }
 
 .ref-settings-provider-creds > *,
@@ -24604,8 +24604,9 @@ button.ref-scm-section-head--toggle:hover {
 .ref-settings-provider-identity-custom {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+  /* info 单列布局：与外层字段区保持一致 */
+  grid-template-columns: 1fr;
+  gap: 0;
   padding: 10px 12px 2px;
   margin-top: 2px;
   border-radius: 8px;
@@ -24613,14 +24614,39 @@ button.ref-scm-section-head--toggle:hover {
   background: color-mix(in srgb, var(--void-bg-2) 58%, transparent);
 }
 
-@media (max-width: 640px) {
-  .ref-settings-provider-creds {
-    grid-template-columns: 1fr;
-  }
+/* info 提供商只读信息区：展开卡片后的纯文字配置摘要 */
+.ref-settings-provider-info {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--void-border-soft);
+  background: color-mix(in srgb, var(--void-bg-2) 58%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
-  .ref-settings-provider-identity-custom {
-    grid-template-columns: 1fr;
-  }
+.ref-settings-provider-info-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ref-settings-provider-info-label {
+  flex: 0 0 auto;
+  min-width: 88px;
+  font-size: 12px;
+  color: var(--void-fg-3);
+}
+
+.ref-settings-provider-info-value {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--void-fg-1);
+  word-break: break-all;
 }
 
 .ref-settings-provider-models-head {
