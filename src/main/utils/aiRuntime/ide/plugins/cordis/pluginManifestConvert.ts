@@ -96,6 +96,9 @@ function readJsonObject(filePath: string): Record<string, unknown> {
  * 使用 cordis 的补丁语义（与运行时装载同一套 insert/config 展开规则），
  * 避免自写解析与真实装载行为分叉。
  *
+ * 注意：补丁展开结果的形态随 cordis-plugin-include 版本而变——
+ * 旧版返回条目数组，新版返回 `{ data: 条目数组, index }` 容器，二者都要兼容。
+ *
  * @param patchPath cordis.patch.yml 绝对路径
  * @returns 模块标识符；无法提取时 null
  */
@@ -115,8 +118,14 @@ function firstInsertedModuleName(patchPath: string): string | null {
   const layers = (Array.isArray(parsed) ? parsed : [parsed]).filter(
     (layer): layer is CordisPatchLayer => Boolean(layer) && typeof layer === 'object',
   );
-  const entries = applyEntryPatches([], layers, () => undefined);
-  for (const entry of entries) {
+  const applied: unknown = applyEntryPatches([], layers, () => undefined);
+  // info 归一展开结果：新版为 { data: Entry[] }，旧版直接是 Entry[]
+  const list = Array.isArray(applied)
+    ? applied
+    : Array.isArray((applied as { data?: unknown } | null)?.data)
+      ? ((applied as { data: unknown[] }).data)
+      : [];
+  for (const entry of list) {
     const name = (entry as { name?: unknown } | null)?.name;
     if (typeof name === 'string' && name.trim().length > 0) {
       return name.trim();

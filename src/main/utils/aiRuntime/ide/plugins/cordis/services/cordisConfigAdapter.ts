@@ -184,7 +184,9 @@ export function describePluginConfig(schema: OptionalSchema): PluginConfigField[
     return [];
   }
   const fields: PluginConfigField[] = [];
-  for (const [key, child] of Object.entries(dict)) {
+  for (const [key, rawChild] of Object.entries(dict)) {
+    // info schemastery 3.20 的 dict 值类型放宽为 unknown，这里按 schema 形状收窄
+    const child = rawChild as Schema;
     // info hidden 字段不进入表单
     if ((child.meta as { hidden?: boolean } | undefined)?.hidden) {
       continue;

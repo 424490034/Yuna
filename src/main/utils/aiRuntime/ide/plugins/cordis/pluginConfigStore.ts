@@ -19,7 +19,7 @@ import { aiLogger } from '../../../../logger';
 import { updatePluginConfig } from './cordisRuntime';
 import { cordisPluginIdFor } from './cordisPluginId';
 import { convertPluginManifest } from './pluginManifestConvert';
-import { isPathInsideRoot } from '../pluginFs';
+import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from '../pluginEntryResolve';
 
 /** 本模块文件的 require 构造器（用于按绝对路径加载插件入口模块） */
 const requireFromFile = createRequire(__filename);
@@ -119,8 +119,11 @@ function loadSchemaFromDisk(installDir: string): unknown {
   if (converted.format !== 'dsh-bundle' || !converted.entryModule) {
     return undefined;
   }
-  const entryPath = path.resolve(installDir, converted.entryModule);
-  if (!isPathInsideRoot(entryPath, installDir)) {
+  const entryPath = resolvePluginEntryModulePath(installDir, converted.entryModule);
+  if (!entryPath) {
+    return undefined;
+  }
+  if (!isEntryInsidePluginRoot(installDir, entryPath)) {
     return undefined;
   }
   try {

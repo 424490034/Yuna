@@ -2,7 +2,12 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": ["node", "jest"],
-    "tsBuildInfoFile": "node_modules/.cache/tsc/main.tsbuildinfo.json"
+    "tsBuildInfoFile": "node_modules/.cache/tsc/main.tsbuildinfo.json",
+    "paths": {
+      "*": ["./*"],
+      "@deepseek-ai/dsh-*/types": ["./packages/dsh-bridge/node_modules/@deepseek-ai/dsh-*/lib/types/types.d.ts"],
+      "@deepseek-ai/dsh-*": ["./packages/dsh-bridge/node_modules/@deepseek-ai/dsh-*"]
+    }
   },
   "include": [
     "src/main/**/*.ts",

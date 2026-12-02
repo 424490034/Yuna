@@ -24,7 +24,10 @@ import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisAct
 import { readPluginConfig } from './cordis/pluginConfigStore';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
-import { isPathInsidePluginRoot } from './pluginProjectScopeCore';
+import {
+  isEntryInsidePluginRoot,
+  resolvePluginEntryModulePath,
+} from './pluginEntryResolve';
 import { aiLogger } from '../../../logger';
 /** 插件安装域 */
 export type PluginRuntimeScope = 'user' | 'project';
@@ -101,21 +104,6 @@ function unregisterSettings(settingIds: readonly string[]): void {
   }
 }
 
-/**
- * 判断入口声明是否为本地路径形态（相对/绝对/file URL）
- *
- * @param specifier 入口声明
- * @returns 是否为本地路径
- */
-function isAbsoluteLikeSpecifier(specifier: string): boolean {
-  return (
-    specifier.startsWith('.') ||
-    specifier.startsWith('/') ||
-    specifier.startsWith('file:') ||
-    /^[A-Za-z]:[\\/]/.test(specifier)
-  );
-}
-
 /** cordis 接入任务串行链（启用与停用严格按序，避免卸载晚到清空新贡献） */
 let cordisSyncChain: Promise<unknown> = Promise.resolve();
 
@@ -150,9 +138,16 @@ async function activateCordisIfBundle(installDir: string): Promise<void> {
   if (converted.format !== 'dsh-bundle' || !converted.entryModule) {
     return;
   }
-  const entryModulePath = path.resolve(installDir, converted.entryModule);
-  // info 安全边界：入口模块必须落在插件目录内（裸包名由运行时解析，此处仅校验本地路径形态）
-  if (isAbsoluteLikeSpecifier(converted.entryModule) && !isPathInsidePluginRoot(entryModulePath, installDir)) {
+  // info 裸包名入口（官方 cordis.patch.yml 常见形态）与相对路径入口统一按共享解析器定位
+  const entryModulePath = resolvePluginEntryModulePath(installDir, converted.entryModule);
+  if (!entryModulePath) {
+    aiLogger.warn(
+      `[ide-plugin] 插件入口包未解析到，已跳过运行时接入 ${installDir}: ${converted.entryModule}`,
+    );
+    return;
+  }
+  // info 安全边界：入口模块必须落在插件目录内
+  if (!isEntryInsidePluginRoot(installDir, entryModulePath)) {
     aiLogger.warn(`[ide-plugin] 插件入口越界，已拒绝加载 ${installDir}: ${converted.entryModule}`);
     return;
   }

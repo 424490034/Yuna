@@ -34,6 +34,14 @@ export interface CordisSkillDefinitionLike {
   rank?: number;
 }
 
+/** 技能提供者控制句柄（新版官方契约） */
+export interface CordisSkillProviderControl {
+  /** 让注册表重新收集该提供者 */
+  invalidate: () => void;
+  /** 提供者生命周期信号（卸载时中止） */
+  signal: AbortSignal;
+}
+
 /** 已注册技能（含归属、rank 与声明顺序） */
 interface SkillRecord {
   /** 定义 */
@@ -51,6 +59,28 @@ const skills = new Map<string, SkillRecord[]>();
 
 /** 全局声明序号（裁决同 rank 冲突用） */
 let skillOrder = 0;
+
+/** 技能发现的工作目录来源（宿主挂载后注入；缺省取进程目录） */
+let workspaceDirectoryProvider: () => string = () => process.cwd();
+
+/**
+ * 配置技能发现的工作目录来源
+ *
+ * 新版官方提供者（filesystem 等）的 `list(options)` 依据 `options.cwd` 决定扫描哪些项目根，
+ * 宿主在挂载 workingDirectory 服务后注入当前工作区根。
+ *
+ * @param provider 返回工作目录绝对路径
+ */
+export function configureCordisSkillsWorkspaceDirectory(provider: () => string): void {
+  workspaceDirectoryProvider = provider;
+}
+
+/**
+ * 清空工作目录来源（运行时关闭时调用）
+ */
+export function resetCordisSkillsWorkspaceDirectory(): void {
+  workspaceDirectoryProvider = () => process.cwd();
+}
 
 /**
  * 归一技能 slug（trim + 小写）
@@ -185,34 +215,115 @@ export function createCordisSkillsService(
   }
 
   /**
-   * 注册技能提供者（一次性提供多条技能）
+   * 注册技能提供者
    *
-   * @param provider 返回技能数组的提供者
+   * 兼容两代契约：
+   *   - 旧形态：`provider()` 直接返回技能数组（一次性收集）
+   *   - 新形态：`provider(control)` 接收控制句柄并返回带 `list`/`get` 的提供者对象；
+   *     句柄提供 `invalidate()`（让注册表重新收集该提供者）与 `signal`（卸载时中止其后台工作）
+   *
+   * @param provider 技能提供者
    * @returns 取消注册函数（回收全部）
    */
   const registerProvider = (
-    provider: () => CordisSkillDefinitionLike[] | Promise<CordisSkillDefinitionLike[]>,
+    provider:
+      | (() => CordisSkillDefinitionLike[] | Promise<CordisSkillDefinitionLike[]>)
+      | ((control: CordisSkillProviderControl) => unknown),
   ): (() => void) => {
     let disposed = false;
     const disposers: Array<() => void> = [];
-    void Promise.resolve(provider())
-      .then((items) => {
-        if (disposed) return;
-        for (const item of items) {
-          disposers.push(register(item));
-        }
-      })
-      .catch((error: unknown) => {
+    // info 提供者控制句柄：卸载或重新收集时中止其下载等后台任务
+    const abort = new AbortController();
+    const control: CordisSkillProviderControl = {
+      invalidate: () => {
+        // info 重新收集前先撤销旧条目，避免重复登记
+        clearCollected();
+        collectFromProviderObject();
+      },
+      signal: abort.signal,
+    };
+
+    /** 清空已收集技能（重新收集或卸载前调用） */
+    const clearCollected = (): void => {
+      for (const off of disposers) off();
+      disposers.length = 0;
+    };
+
+    /** 收集并登记一批技能定义 */
+    const collect = (items: CordisSkillDefinitionLike[]): void => {
+      if (disposed) return;
+      for (const item of items) {
+        disposers.push(register(item));
+      }
+    };
+
+    /** 重新收集（新形态：调用 provider(control) 后读取其 list()） */
+    const collectFromProviderObject = (): void => {
+      try {
+        const produced = provider(control);
+        void Promise.resolve(produced)
+          .then((result) => {
+            if (disposed || !result || typeof result !== 'object') return;
+            // info 新形态：提供者对象暴露 list(options) 返回当前全部技能
+            const listFn = (result as { list?: unknown }).list;
+            if (typeof listFn !== 'function') return;
+            // info 新版 filesystem 类提供者按 options.cwd 决定扫描的项目根，必须显式传入
+            const listOptions = {
+              cwd: workspaceDirectoryProvider(),
+              signal: control.signal,
+            };
+            const listFnTyped = listFn as (options: unknown) => unknown;
+            return Promise.resolve(listFnTyped.call(result, listOptions)).then((items) => {
+              // info 提供者可返回候选数组，或带 candidates 的不完整观察对象
+              const candidates = Array.isArray(items)
+                ? items
+                : Array.isArray((items as { candidates?: unknown } | null | undefined)?.candidates)
+                  ? ((items as { candidates: unknown[] }).candidates)
+                  : undefined;
+              if (candidates) {
+                clearCollected();
+                collect(candidates as CordisSkillDefinitionLike[]);
+              }
+            });
+          })
+          .catch((error: unknown) => {
+            onWarn(
+              `cordis skill provider from plugin "${pluginId}" failed: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          });
+      } catch (error) {
         onWarn(
           `cordis skill provider from plugin "${pluginId}" failed: ${
             error instanceof Error ? error.message : String(error)
           }`,
         );
-      });
+      }
+    };
+
+    // info 先按新形态（接收 control 参数）尝试；提供者不接收参数即旧形态
+    if (provider.length >= 1) {
+      collectFromProviderObject();
+    } else {
+      void Promise.resolve((provider as () => CordisSkillDefinitionLike[] | Promise<CordisSkillDefinitionLike[]>)())
+        .then((items) => {
+          if (Array.isArray(items)) collect(items);
+        })
+        .catch((error: unknown) => {
+          onWarn(
+            `cordis skill provider from plugin "${pluginId}" failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        });
+    }
+
     return () => {
       disposed = true;
-      for (const off of disposers) off();
-      disposers.length = 0;
+      // info 卸载即中止提供者的后台任务（下载/轮询等）
+      abort.abort();
+      clearCollected();
     };
   };
 

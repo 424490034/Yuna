@@ -11,12 +11,15 @@
  */
 import type {
   IdeCordisJobDoneListener,
+  IdeCordisJobEvent,
   IdeCordisJobHooks,
   IdeCordisJobRegistry,
   IdeCordisJobSnapshot,
   IdeCordisJobStart,
   IdeCordisJobStatus,
   IdeCordisJobsChangedListener,
+  IdeCordisJobsEvents,
+  IdeCordisJobsSubscribeOptions,
 } from './cordisJobsService.types';
 
 /** 任务 id 序号（`<kind>-N`） */
@@ -61,6 +64,53 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
   const listeners = new Set<IdeCordisJobDoneListener>();
   /** 可见集变化监听器 */
   const changedListeners = new Set<IdeCordisJobsChangedListener>();
+  /** 事件订阅者（含可见范围过滤） */
+  const eventSubscribers = new Set<{
+    options: IdeCordisJobsSubscribeOptions;
+    listener: (event: IdeCordisJobEvent) => void;
+  }>();
+
+  /**
+   * 判断订阅者是否可见该任务
+   *
+   * @param options 订阅选项
+   * @param snapshot 任务快照
+   * @returns 是否应投递
+   */
+  const isVisibleToSubscriber = (
+    options: IdeCordisJobsSubscribeOptions,
+    snapshot: IdeCordisJobSnapshot,
+  ): boolean => {
+    if (options.owners === 'all') {
+      return true;
+    }
+    if (options.owners === 'session') {
+      return snapshot.ownerSession === options.sessionId;
+    }
+    // info 缺省 scope：无归属任务对任意调用方可见，有归属任务仅归属方可见
+    return snapshot.ownerSession === undefined || snapshot.ownerSession === options.sessionId;
+  };
+
+  /**
+   * 向订阅者投递任务事件（单个订阅者抛错不影响其余）
+   *
+   * @param event 事件对象
+   * @param awaited 该结算是否已被 wait 消费
+   */
+  const publishEvent = (event: IdeCordisJobEvent, awaited = false): void => {
+    for (const subscriber of eventSubscribers) {
+      if (!isVisibleToSubscriber(subscriber.options, event.job)) {
+        continue;
+      }
+      try {
+        subscriber.listener(
+          event.type === 'settled' ? { ...event, awaited } : event,
+        );
+      } catch {
+        // info 单个订阅者异常不影响其余
+      }
+    }
+  };
 
   /**
    * 通知可见集发生变化（登记 / stopping / 结算 / 清理）
@@ -126,11 +176,33 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
         // info 单个监听器抛错不影响其余
       }
     }
+    // info 事件面：结算事件（awaited 由 wait 消费时在调用处重新发布）
+    publishEvent({ type: 'settled', job: snapshot, awaited: false });
     // info 结算同样改变可见集（状态由 running/stopping 变为终态）
     notifyChanged(record.snapshot.ownerSession);
   };
 
   const registry: IdeCordisJobRegistry = {
+    events: {
+      /**
+       * 订阅任务事件
+       *
+       * @param options 可见范围选项
+       * @param listener 事件监听器
+       * @returns 取消订阅函数
+       */
+      subscribe(
+        options: IdeCordisJobsSubscribeOptions,
+        listener: (event: IdeCordisJobEvent) => void,
+      ): () => void {
+        const entry = { options, listener };
+        eventSubscribers.add(entry);
+        return () => {
+          eventSubscribers.delete(entry);
+        };
+      },
+    } satisfies IdeCordisJobsEvents,
+
     start(spec: IdeCordisJobStart): string {
       const id = nextJobId(spec.kind);
       let resolveSettled: (snapshot: IdeCordisJobSnapshot) => void = () => undefined;
@@ -229,7 +301,10 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
     async wait(id: string, timeoutMs: number): Promise<IdeCordisJobSnapshot> {
       const record = requireRecord(id);
       if (isTerminal(record.snapshot.status)) {
-        return copySnapshot(record.snapshot);
+        const snapshot = copySnapshot(record.snapshot);
+        // info 已被 wait 消费：以 awaited 语义补发事件，避免订阅方重复投递
+        publishEvent({ type: 'settled', job: snapshot, awaited: true });
+        return snapshot;
       }
       const timeout = new Promise<IdeCordisJobSnapshot>((resolve) => {
         const timer = setTimeout(() => resolve(copySnapshot(record.snapshot)), timeoutMs);
@@ -238,7 +313,10 @@ export function createCordisJobsRegistry(): IdeCordisJobRegistry & Record<string
           timer.unref();
         }
       });
-      return Promise.race([record.settled, timeout]);
+      const settled = await Promise.race([record.settled, timeout]);
+      // info 等待返回即为消费：补发 awaited 事件
+      publishEvent({ type: 'settled', job: settled, awaited: true });
+      return settled;
     },
 
     onJobDone(listener: IdeCordisJobDoneListener): () => void {

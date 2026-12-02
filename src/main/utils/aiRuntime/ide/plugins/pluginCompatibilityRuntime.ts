@@ -6,7 +6,6 @@
  *   2. 判定宿主服务面是否满足（客户端 UI 键按「不适用」处理）
  *   3. 供安装入口在落位前调用，不兼容即拒绝添加
  */
-import path from 'node:path';
 import { createRequire } from 'node:module';
 
 import { aiLogger } from '../../../logger';
@@ -15,12 +14,12 @@ import {
   listDeclaredProvidedServiceKeys,
   readProvidedServiceKeys,
 } from './cordis/cordisServiceCatalog';
-import { isPathInsideRoot } from './pluginFs';
 import {
   evaluatePluginCompatibility,
   formatIncompatibleServicesError,
   type PluginCompatibilityResult,
 } from './pluginCompatibilityCore';
+import { isEntryInsidePluginRoot, resolvePluginEntryModulePath } from './pluginEntryResolve';
 
 /** 本模块的 require 构造器（按绝对路径加载插件入口模块） */
 const requireFromFile = createRequire(__filename);
@@ -57,8 +56,11 @@ export function readPluginInjectSync(pluginDir: string): string[] | null {
   if (converted.format !== 'dsh-bundle' || !converted.entryModule) {
     return null;
   }
-  const entryPath = path.resolve(pluginDir, converted.entryModule);
-  if (!isPathInsideRoot(entryPath, pluginDir)) {
+  const entryPath = resolvePluginEntryModulePath(pluginDir, converted.entryModule);
+  if (!entryPath) {
+    return null;
+  }
+  if (!isEntryInsidePluginRoot(pluginDir, entryPath)) {
     return null;
   }
   try {

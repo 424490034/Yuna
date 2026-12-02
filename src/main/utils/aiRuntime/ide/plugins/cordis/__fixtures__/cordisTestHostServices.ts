@@ -102,6 +102,7 @@ export const testHostServiceImporter: DshHostServiceImporter = async () => ({
   toolResultPruner: { default: makeServiceStub('toolResultPruner') },
   sandbox: { default: makeServiceStub('sandbox') },
   authorization: { default: makeServiceStub('authorization') },
-  codeRuntime: { default: makeServiceStub('codeRuntime') },
+  // info 新版线以 ptcRuntime 取代 codeRuntime，夹具按新版形态提供
+  ptcRuntime: { default: makeServiceStub('ptcRuntime') },
   deepseekLlmApiExtensions: { default: makeServiceStub('deepseekLlmApiExtensions') },
 });

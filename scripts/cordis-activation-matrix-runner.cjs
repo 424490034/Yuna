@@ -37,15 +37,27 @@ esbuild.buildSync({
   logLevel: 'silent',
 });
 
-const { runActivationMatrix } = require(BUNDLE_PATH);
+const { runActivationMatrix, FULL_PLUGIN_MATRIX } = require(BUNDLE_PATH);
 
 app.whenReady().then(async () => {
   let output;
   try {
-    output = await runActivationMatrix(path.resolve(__dirname, '..'), app.getPath('userData'));
+    // info 全量范围可由环境变量或命令行参数触发（后者避开跨进程环境变量丢失）
+    const wantsFull = process.env.MATRIX_SCOPE === 'full' || process.argv.includes('--full');
+    const scope = wantsFull ? FULL_PLUGIN_MATRIX : undefined;
+    output = await runActivationMatrix(
+      path.resolve(__dirname, '..'),
+      path.resolve(__dirname, '../node_modules/.cache/cordis-activation-matrix'),
+      scope,
+    );
   } catch (error) {
     output = { fatal: error instanceof Error ? error.stack : String(error) };
   }
-  console.log('MATRIX_RESULT:', JSON.stringify(output, null, 2));
+  require('node:fs').writeFileSync(
+    path.join(CACHE_DIR, 'result.json'),
+    JSON.stringify(output, null, 2),
+    'utf8',
+  );
+  console.log('MATRIX_RESULT_DONE');
   app.quit();
 });

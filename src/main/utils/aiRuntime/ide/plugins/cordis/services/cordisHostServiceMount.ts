@@ -1,4 +1,4 @@
-/**
+﻿/**
  * cordisHostServiceMount — 把官方能力服务挂到 cordis 根 Context。
  *
  * 背景：DSH 生态插件的 `inject` 高频依赖 invariants / sessionProjections / systemPrompt
@@ -32,6 +32,7 @@ import {
   type CordisWorkingDirectoryService,
 } from './cordisWorkingDirectoryService';
 import { createCordisConnectionService, resetCordisConnection } from './cordisConnectionService';
+import { resetCordisSkillsWorkspaceDirectory, configureCordisSkillsWorkspaceDirectory } from './cordisSkillsAdapter';
 import { resetServiceCatalog, setProvidedServiceKeys } from '../cordisServiceCatalog';
 
 /** 官方服务包名（挂载结果按此记录，便于诊断） */
@@ -64,9 +65,18 @@ const SYSTEM_PROMPT_CONFIG = {
   includeRuntimeContext: false,
 } as const;
 
-/** 缺省导入器：原生动态 import（纯 ESM 官方包） */
+/**
+ * 缺省导入器：原生动态 import（纯 ESM 官方包）
+ *
+ * 说明：所有包都用非字面量说明符导入，模块形状由挂载处按契约收窄，
+ * 因此这里统一按 `DshHostServiceModules` 断言返回（各包导出形态互不相同）。
+ *
+ * @returns 已导入的官方服务模块集合
+ */
 const defaultImporter: DshHostServiceImporter = async () => {
   // info connector 家族包不在默认依赖树：按可选导入，缺失时回落 undefined 而不阻断其余服务
+  // info 断言为服务模块形状：可选包（invariants / connector 家族 / PTC 运行时）结构各异，
+  // info 由挂载处按具体契约再收窄
   const optionalImport = async (specifier: string): Promise<{ default: unknown } | undefined> => {
     try {
       return (await import(/* @vite-ignore */ specifier)) as { default: unknown };
@@ -74,8 +84,12 @@ const defaultImporter: DshHostServiceImporter = async () => {
       return undefined;
     }
   };
+  // info 宿主必需服务：导入失败即抛错（缺失说明安装不完整，静默跳过会退化成「插件莫名不激活」）
+  const requiredImport = async (specifier: string): Promise<{ default: unknown }> => {
+    const loaded = (await import(/* @vite-ignore */ specifier)) as { default: unknown };
+    return loaded;
+  };
   const [
-    invariants,
     sessionProjection,
     systemPrompt,
     fsLocal,
@@ -100,43 +114,55 @@ const defaultImporter: DshHostServiceImporter = async () => {
     toolResultPruner,
     sandbox,
     authorization,
-    codeRuntime,
     deepseekLlmApiExtensions,
     cliAccounts,
     upstreamSkills,
+    mcpManager,
   ] = await Promise.all([
-    import('@deepseek-ai/dsh-invariants'),
-    import('@deepseek-ai/dsh-session-projection'),
-    import('@deepseek-ai/dsh-system-prompt'),
-    import('@deepseek-ai/dsh-fs-local'),
-    import('@deepseek-ai/dsh-subprocess-local'),
-    import('@deepseek-ai/dsh-bash-local'),
-    import('@deepseek-ai/dsh-pwsh-local'),
-    import('@deepseek-ai/dsh-shell-env'),
-    import('@deepseek-ai/dsh-agent'),
-    import('@deepseek-ai/dsh-goal'),
-    import('@deepseek-ai/dsh-session'),
-    import('@deepseek-ai/dsh-llm'),
-    import('@deepseek-ai/dsh-subagent'),
-    import('@deepseek-ai/dsh-subagent-spawn-in-process'),
-    import('@deepseek-ai/dsh-subagent-fork-in-process'),
-    import('@deepseek-ai/dsh-attachment-local'),
-    import('@deepseek-ai/dsh-credentials'),
-    import('@deepseek-ai/dsh-settings'),
-    import('@deepseek-ai/dsh-session-persistence'),
-    import('@deepseek-ai/dsh-session-query'),
-    import('@deepseek-ai/dsh-token-meter'),
-    import('@deepseek-ai/dsh-compaction'),
-    import('@deepseek-ai/dsh-compaction-tool-result-pruner'),
-    import('@deepseek-ai/dsh-sandbox'),
-    import('@deepseek-ai/dsh-authorization'),
-    import('@deepseek-ai/dsh-code-runtime'),
-    import('@deepseek-ai/dsh-deepseek-llm-api-extensions'),
+    // info 统一用非字面量说明符导入：字面量会把官方包的声明文件拉进本仓类型程序，
+    // info 其模块增强（针对新版线 llm/session）会污染 bridge 侧仍在使用的 rc.1 协议类型
+    requiredImport('@deepseek-ai/dsh-session-projection'),
+    requiredImport('@deepseek-ai/dsh-system-prompt'),
+    requiredImport('@deepseek-ai/dsh-fs-local'),
+    requiredImport('@deepseek-ai/dsh-subprocess-local'),
+    requiredImport('@deepseek-ai/dsh-bash-local'),
+    requiredImport('@deepseek-ai/dsh-pwsh-local'),
+    requiredImport('@deepseek-ai/dsh-shell-env'),
+    requiredImport('@deepseek-ai/dsh-agent'),
+    requiredImport('@deepseek-ai/dsh-goal'),
+    requiredImport('@deepseek-ai/dsh-session'),
+    requiredImport('@deepseek-ai/dsh-llm'),
+    requiredImport('@deepseek-ai/dsh-subagent'),
+    requiredImport('@deepseek-ai/dsh-subagent-spawn-in-process'),
+    requiredImport('@deepseek-ai/dsh-subagent-fork-in-process'),
+    requiredImport('@deepseek-ai/dsh-attachment-local'),
+    requiredImport('@deepseek-ai/dsh-credentials'),
+    requiredImport('@deepseek-ai/dsh-settings'),
+    requiredImport('@deepseek-ai/dsh-session-persistence'),
+    requiredImport('@deepseek-ai/dsh-session-query'),
+    requiredImport('@deepseek-ai/dsh-token-meter'),
+    requiredImport('@deepseek-ai/dsh-compaction'),
+    requiredImport('@deepseek-ai/dsh-compaction-tool-result-pruner'),
+    requiredImport('@deepseek-ai/dsh-sandbox'),
+    requiredImport('@deepseek-ai/dsh-authorization'),
+    requiredImport('@deepseek-ai/dsh-deepseek-llm-api-extensions'),
     optionalImport('@deepseek-ai/dsh-cli-account'),
     optionalImport('@deepseek-ai/dsh-upstream-skills'),
+    optionalImport('@deepseek-ai/dsh-mcp-manager'),
   ]);
+
+  // info invariants 仅旧版本线提供：缺失时回落 undefined，不阻断其余服务
+  const invariantsModule = await optionalImport('@deepseek-ai/dsh-invariants');
+  // info PTC 代码运行时：新版线为 dsh-ptc-runtime（服务键 ptcRuntime），旧版为 dsh-code-runtime
+  const ptcRuntimeModule = await optionalImport('@deepseek-ai/dsh-ptc-runtime');
+  const codeModule = ptcRuntimeModule
+    ? { serviceKey: 'ptcRuntime' as const, module: ptcRuntimeModule }
+    : await optionalImport('@deepseek-ai/dsh-code-runtime').then((mod) =>
+        mod ? { serviceKey: 'codeRuntime' as const, module: mod } : undefined,
+      );
+
   return {
-    invariants,
+    invariants: invariantsModule,
     sessionProjection,
     systemPrompt,
     fsLocal,
@@ -161,11 +187,17 @@ const defaultImporter: DshHostServiceImporter = async () => {
     toolResultPruner,
     sandbox,
     authorization,
-    codeRuntime,
+    // info PTC 代码运行时按版本线落到对应服务键：新版为 ptcRuntime，旧版为 codeRuntime
+    ...(codeModule
+      ? codeModule.serviceKey === 'ptcRuntime'
+        ? { ptcRuntime: codeModule.module }
+        : { codeRuntime: codeModule.module }
+      : {}),
     deepseekLlmApiExtensions,
     ...(cliAccounts ? { cliAccounts } : {}),
     ...(upstreamSkills ? { upstreamSkills } : {}),
-  };
+    ...(mcpManager ? { mcpManager } : {}),
+  } as unknown as DshHostServiceModules;
 };
 
 /**
@@ -204,7 +236,10 @@ export async function mountDshHostServices(
 ): Promise<void> {
   const modules: DshHostServiceModules = await importer();
   // info Service 子类在构造时自行 ctx.provide，无需额外交付注册
-  new modules.invariants.default(ctx);
+  // info invariants 仅旧版本线提供：新版线已移除该服务，缺失时不挂载
+  if (modules.invariants) {
+    new (asServiceConstructor(modules.invariants.default))(ctx, undefined as never);
+  }
   mountedProjectionRegistry = new modules.sessionProjection.default(ctx) as unknown as {
     registrations?: Map<string, unknown>;
   };
@@ -234,11 +269,17 @@ export async function mountDshHostServices(
     new modules.bashLocal.default(ctx, resolveServiceConfig(modules.bashLocal.default, {}) as never);
   }
   // info shell 环境变量注册表是插件形态（export apply），经 Loader 挂载以取得 fiber 归属
+  // info 新版 cordis 的类型面不再声明 ctx.loader，运行时仍由 Loader 服务提供，故显式断言
   if (modules.shellEnv?.apply) {
-    await (ctx.loader as unknown as { create: (entry: unknown) => Promise<unknown> }).create({
-      name: '@deepseek-ai/dsh-shell-env',
-      config: resolveServiceConfig(modules.shellEnv, { dshHome: process.cwd() }),
-    });
+    const loaderService = (ctx as unknown as {
+      loader?: { create: (entry: unknown) => Promise<unknown> };
+    }).loader;
+    if (loaderService?.create) {
+      await loaderService.create({
+        name: '@deepseek-ai/dsh-shell-env',
+        config: resolveServiceConfig(modules.shellEnv, { dshHome: process.cwd() }),
+      });
+    }
   }
   // info 后台任务注册表：官方包只提供抽象类，宿主提供进程内实现
   reflectProvide(ctx, 'jobs', createCordisJobsRegistry());
@@ -255,6 +296,8 @@ export async function mountDshHostServices(
     ctx as unknown as CordisWorkingDirectoryContext,
   );
   reflectProvide(ctx, 'workingDirectory', mountedWorkingDirectory);
+  // info 技能发现需要工作目录：新版 filesystem 提供者按 cwd 扫描项目技能根
+  configureCordisSkillsWorkspaceDirectory(() => mountedWorkingDirectory?.defaultDirectory ?? process.cwd());
   // info HTTP 扩展点：插件注册精确路由 + 请求鉴别器（宿主 Express 承载）
   reflectProvide(ctx, 'connection', createCordisConnectionService());
   // info 会话存储：官方事件溯源实现（append-only 日志 + 内存存储），供插件读写会话历史
@@ -290,7 +333,7 @@ export async function mountDshHostServices(
     modules.toolResultPruner,
     modules.sandbox,
     modules.authorization,
-    modules.codeRuntime,
+    modules.codeRuntime ?? modules.ptcRuntime,
     modules.deepseekLlmApiExtensions,
     modules.subagents,
   ];
@@ -300,9 +343,9 @@ export async function mountDshHostServices(
     }
     new (asServiceConstructor(module.default))(ctx, undefined as never);
   }
-  // info connector 家族：CLI 账户与上游技能（官方包不在默认依赖树，装入后才挂载）
-  // info 两者构造都需要按 schema 补齐配置默认值（cliAccounts 依赖 subprocess / systemPrompt 已就绪）
-  for (const connectorModule of [modules.cliAccounts, modules.upstreamSkills]) {
+  // info connector 家族：CLI 账户、上游技能与 MCP 管理器（官方包不在默认依赖树，装入后才挂载）
+  // info 三者构造都需要按 schema 补齐配置默认值（依赖 subprocess / systemPrompt / skills / tools 已就绪）
+  for (const connectorModule of [modules.cliAccounts, modules.upstreamSkills, modules.mcpManager]) {
     if (!connectorModule) {
       continue;
     }
@@ -342,7 +385,6 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     'tools',
     'commands',
     'skills',
-    'invariants',
     'sessionProjections',
     'systemPrompt',
     'jobs',
@@ -388,10 +430,10 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
     ['toolResultPruner', 'toolResultPruner'],
     ['sandbox', 'sandbox'],
     ['authorization', 'authorization'],
-    ['codeRuntime', 'codeRuntime'],
     ['deepseekLlmApiExtensions', 'deepseekLlmApiExtensions'],
     ['cliAccounts', 'cliAccounts'],
     ['upstreamSkills', 'upstreamSkills'],
+    ['mcpManager', 'mcpManager'],
   ];
   for (const [moduleKey, serviceKey] of optionalKeys) {
     if (modules[moduleKey]) {
@@ -400,6 +442,16 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.goals) {
     keys.push('goals');
+  }
+  // info invariants 仅旧版本线提供，缺失时不登记该服务键
+  if (modules.invariants) {
+    keys.push('invariants');
+  }
+  // info PTC 代码运行时：两个版本线服务键不同，按实际装载的模块登记
+  if (modules.ptcRuntime) {
+    keys.push('ptcRuntime');
+  } else if (modules.codeRuntime) {
+    keys.push('codeRuntime');
   }
   return keys;
 }
@@ -467,6 +519,7 @@ export function resetDshHostServices(): void {
   mountedProjectionRegistry = undefined;
   mountedSystemPrompt = undefined;
   mountedWorkingDirectory = undefined;
+  resetCordisSkillsWorkspaceDirectory();
   resetCordisApprovalResolver();
   resetCordisUserQuestionAnswerer();
   resetCordisSessionDirectoryResolver();

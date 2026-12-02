@@ -17,7 +17,12 @@ import { aiLogger } from '../../../../../logger';
 import { disposeCordisContributions } from '../cordisContributionRegistry';
 import { createCordisToolsService, disposeCordisTools, resetCordisTools } from './cordisToolsAdapter';
 import { createCordisCommandsService, disposeCordisCommands, resetCordisCommands } from './cordisCommandsAdapter';
-import { createCordisSkillsService, disposeCordisSkills, resetCordisSkills } from './cordisSkillsAdapter';
+import {
+  createCordisSkillsService,
+  disposeCordisSkills,
+  resetCordisSkills,
+  resetCordisSkillsWorkspaceDirectory,
+} from './cordisSkillsAdapter';
 
 /** 插件作用域存储（值为正在加载/执行的插件 id） */
 const pluginScope = new AsyncLocalStorage<{ pluginId: string }>();
@@ -185,5 +190,7 @@ export function resetCordisServiceHost(): void {
   resetCordisTools();
   resetCordisCommands();
   resetCordisSkills();
+  // info 技能发现目录来源同步复位，避免上一轮工作区根残留
+  resetCordisSkillsWorkspaceDirectory();
   disposeCordisContributions();
 }

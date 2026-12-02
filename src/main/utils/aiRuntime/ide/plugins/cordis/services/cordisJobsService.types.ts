@@ -69,8 +69,59 @@ export type IdeCordisJobDoneListener = (snapshot: IdeCordisJobSnapshot) => void 
  */
 export type IdeCordisJobsChangedListener = (ownerSession?: string) => void;
 
+/** 任务事件类型（新版官方工具插件按此分支处理） */
+export type IdeCordisJobEvent =
+  | {
+      /** 事件类型：任务结算 */
+      type: 'settled';
+      /** 结算时快照 */
+      job: IdeCordisJobSnapshot;
+      /** 该结算是否已被 wait 消费 */
+      awaited: boolean;
+    }
+  | {
+      /** 事件类型：任务被移除 */
+      type: 'removed';
+      /** 移除时快照 */
+      job: IdeCordisJobSnapshot;
+    };
+
+/** 事件订阅选项 */
+export interface IdeCordisJobsSubscribeOptions {
+  /**
+   * 可见范围：
+   * - `scope`：仅订阅调用方作用域内可见的任务
+   * - `session`：仅订阅指定会话归属的任务
+   * - `all`：全部任务
+   */
+  owners?: 'scope' | 'session' | 'all';
+  /** 会话 id（owners 为 session 时使用） */
+  sessionId?: string;
+}
+
+/** 任务事件订阅面 */
+export interface IdeCordisJobsEvents {
+  /**
+   * 订阅任务事件
+   *
+   * @param options 可见范围选项
+   * @param listener 事件监听器
+   * @returns 取消订阅函数
+   */
+  subscribe(
+    options: IdeCordisJobsSubscribeOptions,
+    listener: (event: IdeCordisJobEvent) => void,
+  ): () => void;
+}
+
 /** 任务注册表接口（cordis `ctx.jobs` 的结构面） */
 export interface IdeCordisJobRegistry {
+  /**
+   * 任务事件订阅面（新版官方工具插件依赖）
+   *
+   * 订阅者按事件驱动处理结算与移除，不再轮询 list。
+   */
+  events: IdeCordisJobsEvents;
   /**
    * 启动并注册任务
    *

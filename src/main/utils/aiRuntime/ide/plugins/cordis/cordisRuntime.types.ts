@@ -32,8 +32,14 @@ export interface CordisModuleLoader {
 
 /** 官方能力服务包（invariants / sessionProjections / systemPrompt）的最小构造面 */
 export interface DshHostServiceModules {
-  /** invariants 服务模块（默认导出为 Service 子类） */
-  invariants: { default: new (ctx: Context) => unknown };
+  /**
+   * invariants 服务模块（默认导出为 Service 子类）
+   *
+   * 该包只在旧版本线发布；新版本线（0.2.x）已移除该服务。
+   * 可选：缺失时不挂载，依赖它的插件按 preflight 判定为缺服务。
+   * 按 `unknown` 接收：新旧版本线该包的导出形态不同，挂载处统一用 asServiceConstructor 收窄。
+   */
+  invariants?: { default: unknown };
   /** sessionProjections 服务模块 */
   sessionProjection: { default: new (ctx: Context) => unknown };
   /** systemPrompt 服务模块（构造接收配置） */
@@ -89,7 +95,18 @@ export interface DshHostServiceModules {
   toolResultPruner?: { default: unknown };
   sandbox?: { default: unknown };
   authorization?: { default: unknown };
+  /**
+   * PTC 代码运行时（提供 ctx.codeRuntime / ctx.ptcRuntime）
+   *
+   * 新版本线已将其替换为 ptcRuntime，故按可选处理：缺失时不挂载。
+   */
   codeRuntime?: { default: unknown };
+  /**
+   * PTC 代码运行时（新命名，提供 ctx.ptcRuntime）
+   *
+   * 与 codeRuntime 二选一：装到新版即走此键，旧版走 codeRuntime。
+   */
+  ptcRuntime?: { default: unknown };
   deepseekLlmApiExtensions?: { default: unknown };
   /**
    * CLI 账户服务（提供 ctx.cliAccounts；官方包不在默认依赖树，主仓安装后自动挂载）
@@ -103,6 +120,12 @@ export interface DshHostServiceModules {
    * 官方实现为 `Service` 子类，构造需给出配置（下载前缀与超时）且依赖 skills。
    */
   upstreamSkills?: { default: unknown };
+  /**
+   * MCP 服务器管理器（提供 ctx.mcpManager；官方包不在默认依赖树，主仓安装后自动挂载）
+   *
+   * 官方实现为 `Service` 子类（inject: tools），connector 家族中 notion / linear / tencent-docs 依赖该键。
+   */
+  mcpManager?: { default: unknown };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */
@@ -202,7 +225,9 @@ export interface CordisRuntimeOptions {
   moduleLoader?: CordisModuleLoader;
   /** 官方能力服务导入器（缺省用原生动态 import；jest 沙箱必须注入） */
   hostServiceImporter?: DshHostServiceImporter;
-}/** 插件加载结果 */
+}
+
+/** 插件加载结果 */
 export interface CordisPluginLoadResult {
   /** 插件 id */
   id: string;

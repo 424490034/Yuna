@@ -101,13 +101,41 @@ function readFiberError(entry: unknown): Error | undefined {
 const FIBER_ACTIVE = 2;
 
 /**
+ * cordis Loader 服务面（运行时由 Loader 插件提供，新版类型面不再声明 ctx.loader）
+ */
+interface CordisLoaderService {
+  /** 创建并挂载插件条目 */
+  create(entry: unknown): Promise<string>;
+  /** 等待装载队列收敛 */
+  await(): Promise<void>;
+  /** 解析条目（读取 fiber 状态与错误） */
+  resolve(id: string): unknown;
+  /** 移除条目 */
+  remove(id: string): Promise<void>;
+  /** 更新条目（配置热更） */
+  update(id: string, patch: { config?: unknown }): Promise<void>;
+  /** 内部导入实现（可替换模块加载器） */
+  internal?: CordisModuleLoader;
+}
+
+/**
+ * 读取根 Context 上的 Loader 服务
+ *
+ * @param ctx cordis Context
+ * @returns Loader 服务；未挂载时 undefined
+ */
+function getLoader(ctx: Context): CordisLoaderService | undefined {
+  return (ctx as unknown as { loader?: CordisLoaderService }).loader;
+}
+
+/**
  * 把自定义模块加载器挂到 Loader 上（Loader 内部导入优先走 internal.import）
  *
  * @param ctx 根 Context
  * @param moduleLoader 自定义模块加载器
  */
 function attachModuleLoader(ctx: Context, moduleLoader: CordisModuleLoader): void {
-  const loader = ctx.loader as unknown as { internal?: CordisModuleLoader };
+  const loader = getLoader(ctx);
   if (!loader) {
     throw new Error('cordis loader service not available after plugin mount');
   }
@@ -225,7 +253,7 @@ async function insertPluginUnsafe(entry: CordisPluginEntry): Promise<CordisPlugi
   if (!rootCtx) {
     throw new Error('cordis runtime not started; call startCordisRuntime() first');
   }
-  const loader = rootCtx.loader;
+  const loader = getLoader(rootCtx);
   if (!loader) {
     throw new Error('cordis loader service not available on root context');
   }
@@ -284,7 +312,7 @@ export function readPluginExports(id: string): Record<string, unknown> | undefin
   if (!rootCtx) {
     return undefined;
   }
-  const loader = rootCtx.loader;
+  const loader = getLoader(rootCtx);
   const loaderId = loaderIdByPluginId.get(id);
   if (!loader || !loaderId || !insertedPluginIds.has(id)) {
     return undefined;
@@ -322,7 +350,7 @@ async function removePluginUnsafe(id: string): Promise<void> {
   if (!rootCtx) {
     return;
   }
-  const loader = rootCtx.loader;
+  const loader = getLoader(rootCtx);
   if (!loader) {
     return;
   }
@@ -359,7 +387,7 @@ export async function updatePluginConfig(id: string, config: unknown): Promise<v
     if (!rootCtx) {
       return;
     }
-    const loader = rootCtx.loader;
+    const loader = getLoader(rootCtx);
     if (!loader || !insertedPluginIds.has(id)) {
       return;
     }
