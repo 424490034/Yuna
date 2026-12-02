@@ -174,6 +174,9 @@ export const Badge = styled.span<{ $tone?: 'project' | 'user' | 'plugin' | 'buil
 				? 'var(--void-fg-3)'
 				: 'var(--void-fg-2)'};
 	font-size: 11px;
+	/* 徽标文字不折行且不被卡片压缩（如「项目」两字竖排） */
+	white-space: nowrap;
+	flex-shrink: 0;
 `;
 
 /** 空态 */

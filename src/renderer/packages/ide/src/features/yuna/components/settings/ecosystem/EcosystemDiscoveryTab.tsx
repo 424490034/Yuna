@@ -51,6 +51,13 @@ function sourceTone(source: EcosystemSource): 'project' | 'user' | 'plugin' | 'b
 	return 'builtin';
 }
 
+/** 判断描述是否可展示（过滤仅分隔符的脏数据，如单个竖线） */
+function isDescUsable(desc: string | undefined): boolean {
+	if (!desc) return false;
+	const trimmed = desc.trim();
+	return trimmed.length > 0 && !/^[|·—-]+$/.test(trimmed);
+}
+
 /**
  * 发现清单 Tab
  */
@@ -104,7 +111,7 @@ export function EcosystemDiscoveryTab(props: EcosystemDiscoveryTabProps) {
 								<Card key={`${item.kind}:${item.name}:${item.path}`}>
 									<CardMain>
 										<CardTitle>{item.name}</CardTitle>
-										{item.description ? <CardDesc>{item.description}</CardDesc> : null}
+										{isDescUsable(item.description) ? <CardDesc>{item.description}</CardDesc> : null}
 										<PathText>{item.path}</PathText>
 									</CardMain>
 									<BadgeRow>

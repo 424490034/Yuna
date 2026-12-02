@@ -142,11 +142,7 @@ export function LocalModelGatewayContent() {
         <Empty
           description={t('settings.localModelGateway.empty')}
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-        >
-          <Button type="primary" onClick={openCreate}>
-            {t('settings.localModelGateway.addBtn')}
-          </Button>
-        </Empty>
+        />
       ) : (
         <div className="ref-local-gateway-list">
           {gateways.gateways.map((gateway) => (
