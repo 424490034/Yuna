@@ -420,7 +420,7 @@ import { truncateMemoryBody } from '../memory/relevantMemoryCore';
 import { buildRelevantMemoryContext } from '../memory/findRelevantMemories';
 import { mergeAgentWithPluginRuntime, getPluginRuntimeState, invalidatePluginRuntimeCache } from '../plugins/pluginRuntimeService';
 import { executePluginTool } from '../plugins/pluginToolRuntime';
-import { configureDshSessionScopeResolver, configureDshSessionCwdResolver } from '../plugins/cordis/services/dshSessionCompat';
+import { runWithDshSessionScope } from '../plugins/cordis/services/dshSessionCompat';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
 import { readActivatedWorkflow, readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
@@ -8054,76 +8054,74 @@ export async function buildIdeToolSet(
           const signal = executeOptions.abortSignal ?? new AbortController().signal;
           const callId = executeOptions.toolCallId ?? `${pluginTool.name}:${Date.now()}`;
           // info cordis 插件工具的 agent.session 事件需落到当前会话的附加上下文队列；
-          // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）
-          configureDshSessionScopeResolver(() => threadId ?? null);
-          configureDshSessionCwdResolver(() => workspaceRoot ?? null);
-          try {
-            // info 插件工具的审批/提问须绑定当前轮次：执行期安装交互应答器，退出即复位
-            const runBody = async (): Promise<unknown> => {
-              const outcome = await executePluginTool({
-                tool: pluginTool,
-                args: (args ?? {}) as Record<string, unknown>,
-                signal,
-              });
-              if (!outcome.ok) {
-                throw new Error(outcome.error ?? '插件工具执行失败');
-              }
-              return outcome.output;
-            };
-            // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
-            const dispatched = interaction
-              ? await runWithCordisInteraction(
-                  {
-                    threadId: interaction.threadId,
-                    signal,
-                    workspaceRoot: workspaceRoot ?? null,
-                    ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
-                    ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
-                    emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
-                  },
-                  () =>
-                    runCordisToolExecuteAround({
-                      exec: {
-                        callId,
-                        name: pluginTool.name,
-                        arguments: (args ?? {}) as Record<string, unknown>,
-                        signal,
-                      },
-                      body: runBody,
-                    }),
-                )
-              : await runCordisToolExecuteAround({
-                  exec: {
-                    callId,
-                    name: pluginTool.name,
-                    arguments: (args ?? {}) as Record<string, unknown>,
-                    signal,
-                  },
-                  body: runBody,
-                });
-            if (!dispatched.ok) {
-              // info 工具结果观测：失败也通知（插件可据此记录/告警）
-              emitCordisToolResult({
-                threadId: interaction?.threadId ?? threadId ?? '',
-                toolName: pluginTool.name,
-                callId,
-                isError: true,
-                summary: dispatched.error ?? '',
-              });
-              throw new Error(dispatched.error ?? '插件工具执行失败');
+          // info header.cwd 供插件推断相对路径基准（如 bash 的 workdir）；
+          // info 会话作用域经 ALS 绑定本次工具执行：并行工具调用互不覆盖模块级单例
+          // info 插件工具的审批/提问须绑定当前轮次：执行期安装交互应答器，退出即复位
+          const runBody = async (): Promise<unknown> => {
+            const outcome = await executePluginTool({
+              tool: pluginTool,
+              args: (args ?? {}) as Record<string, unknown>,
+              signal,
+            });
+            if (!outcome.ok) {
+              throw new Error(outcome.error ?? '插件工具执行失败');
             }
-            // info 工具结果观测：成功回放与真实执行一视同仁
+            return outcome.output;
+          };
+          // info RD10：`tools/execute` around 层可在工具本体外短路回放（缓存/改写类插件挂载点）
+          const dispatched = await runWithDshSessionScope(
+            { threadId: threadId ?? null, cwd: workspaceRoot ?? null },
+            async () =>
+              interaction
+                ? await runWithCordisInteraction(
+                    {
+                      threadId: interaction.threadId,
+                      signal,
+                      workspaceRoot: workspaceRoot ?? null,
+                      ...(interaction.agentId ? { agentId: interaction.agentId } : {}),
+                      ...(interaction.agentTitle ? { agentTitle: interaction.agentTitle } : {}),
+                      emit: (payload) => pushIdeChatEvent(interaction.yunaWinId, payload),
+                    },
+                    () =>
+                      runCordisToolExecuteAround({
+                        exec: {
+                          callId,
+                          name: pluginTool.name,
+                          arguments: (args ?? {}) as Record<string, unknown>,
+                          signal,
+                        },
+                        body: runBody,
+                      }),
+                  )
+                : await runCordisToolExecuteAround({
+                    exec: {
+                      callId,
+                      name: pluginTool.name,
+                      arguments: (args ?? {}) as Record<string, unknown>,
+                      signal,
+                    },
+                    body: runBody,
+                  }),
+          );
+          if (!dispatched.ok) {
+            // info 工具结果观测：失败也通知（插件可据此记录/告警）
             emitCordisToolResult({
               threadId: interaction?.threadId ?? threadId ?? '',
               toolName: pluginTool.name,
               callId,
-              isError: false,
+              isError: true,
+              summary: dispatched.error ?? '',
             });
-            return dispatched.value;
-          } finally {
-            configureDshSessionScopeResolver(() => null);
-            configureDshSessionCwdResolver(() => null);
+            throw new Error(dispatched.error ?? '插件工具执行失败');
           }
+          // info 工具结果观测：成功回放与真实执行一视同仁
+          emitCordisToolResult({
+            threadId: interaction?.threadId ?? threadId ?? '',
+            toolName: pluginTool.name,
+            callId,
+            isError: false,
+          });
+          return dispatched.value;
         },
       });
     }

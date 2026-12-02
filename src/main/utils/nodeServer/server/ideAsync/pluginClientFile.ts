@@ -15,11 +15,9 @@ import {
   getProjectPluginsRoot,
 } from '../../../aiRuntime/ide/plugins/PluginManagerService';
 import { isPathInsideRoot } from '../../../aiRuntime/ide/plugins/pluginFs';
+import { isLoopbackHost } from './loopbackHost';
 
 type Props = LogicFuncProps<unknown, unknown>;
-
-/** 本机回环主机名白名单（nodeServer 仅限本机消费） */
-const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** 允许的客户端 bundle 扩展名（只分发脚本，不暴露任意文件） */
 const ALLOWED_CLIENT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs']);
@@ -30,17 +28,6 @@ function queryString(value: unknown): string | null {
     return null;
   }
   return value.trim().length > 0 ? value : null;
-}
-
-/** 校验请求 Host 是否为本机回环（防 DNS rebinding） */
-function isLoopbackHost(host: unknown): boolean {
-  if (typeof host !== 'string' || host.length === 0) {
-    return false;
-  }
-  const hostname = host.startsWith('[')
-    ? host.slice(0, host.indexOf(']') + 1)
-    : (host.split(':')[0] ?? '');
-  return LOOPBACK_HOSTNAMES.has(hostname.toLowerCase());
 }
 
 /**

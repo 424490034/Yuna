@@ -7,6 +7,7 @@ import {
   configureDshSessionScopeResolver,
   createDshSessionCompat,
   createDshToolRunContext,
+  runWithDshSessionScope,
 } from '../dshSessionCompat';
 import {
   buildHookContextScopeKey,
@@ -111,6 +112,35 @@ describe('dshSessionCompat', () => {
       agent?: { session?: { header?: Record<string, unknown> } };
     };
     expect(ctx.agent?.session?.header).toEqual({});
+  });
+
+  it('ALS 执行期作用域：并行工具调用互不覆盖（各自事件落到各自会话）', async () => {
+    // info 模拟两条并行工具执行：交错 await 下 ALS 各自持有作用域，不发生模块级单例覆盖
+    const runTool = (threadId: string, content: string): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          runWithDshSessionScope({ threadId, cwd: null }, () => {
+            const ctx = createDshToolRunContext({}) as {
+              agent?: {
+                session?: { header?: { id?: string }; append?: (type: string, data?: unknown) => void };
+              };
+            };
+            expect(ctx.agent?.session?.header?.id).toBe(threadId);
+            ctx.agent?.session?.append?.('todo/write', {
+              todos: [{ content, status: 'pending' }],
+            });
+            resolve();
+          });
+        }, 5);
+      });
+    await Promise.all([runTool('thread-p1', '并行一'), runTool('thread-p2', '并行二')]);
+
+    const p1 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p1' }));
+    const p2 = takeHookAdditionalContext(buildHookContextScopeKey({ threadId: 'thread-p2' }));
+    expect(p1.join('\n')).toContain('并行一');
+    expect(p1.join('\n')).not.toContain('并行二');
+    expect(p2.join('\n')).toContain('并行二');
+    expect(p2.join('\n')).not.toContain('并行一');
   });
 });
 

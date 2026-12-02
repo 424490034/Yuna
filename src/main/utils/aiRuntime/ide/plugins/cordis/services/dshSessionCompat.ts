@@ -11,6 +11,8 @@
  *   - 未识别事件按通用 JSON 投影（保证插件行为可见，不静默丢弃）
  *   - 会话作用域由调用方传入（IDE 的 threadId），空作用域时只记录不注入
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import {
   buildHookContextScopeKey,
   enqueueHookAdditionalContext,
@@ -52,6 +54,41 @@ let cwdResolver: DshSessionCwdResolver = () => null;
 
 /** 模块级消息投递器（宿主轮次执行期注入） */
 let deliverer: DshAgentMessageDeliverer = () => false;
+
+/** 工具执行期会话作用域（ALS：并行工具调用各自持有，互不覆盖） */
+const execScope = new AsyncLocalStorage<{ threadId: string | null; cwd: string | null }>();
+
+/**
+ * 在指定会话作用域内执行（插件工具执行期包裹调用，替代模块级单例注入）
+ *
+ * @param scope 会话线程 id 与工作区根
+ * @param task 待执行任务
+ * @returns 任务结果
+ */
+export function runWithDshSessionScope<T>(
+  scope: { threadId: string | null; cwd: string | null },
+  task: () => T,
+): T {
+  return execScope.run(scope, task);
+}
+
+/** 读取当前会话线程 id（ALS 优先，全局 resolver 兜底） */
+function currentSessionThreadId(): string | null {
+  const stored = execScope.getStore();
+  if (stored) {
+    return stored.threadId;
+  }
+  return scopeResolver();
+}
+
+/** 读取当前会话工作目录（ALS 优先，全局 resolver 兜底） */
+function currentSessionCwd(): string | null {
+  const stored = execScope.getStore();
+  if (stored) {
+    return stored.cwd;
+  }
+  return cwdResolver();
+}
 
 /**
  * 注册会话作用域解析器（宿主初始化时注入）
@@ -143,7 +180,7 @@ export function createDshSessionCompat(): DshSessionCompat {
       if (!rendered) {
         return;
       }
-      const threadId = scopeResolver();
+      const threadId = currentSessionThreadId();
       // info 无活动会话时只记录投影结果（不注入，避免跨会话串扰）
       if (!threadId) {
         return;
@@ -162,8 +199,8 @@ export function createDshSessionCompat(): DshSessionCompat {
 export function createDshToolRunContext(base: {
   signal?: AbortSignal;
 }): Record<string, unknown> {
-  const threadId = scopeResolver();
-  const cwd = cwdResolver();
+  const threadId = currentSessionThreadId();
+  const cwd = currentSessionCwd();
   return {
     // info DSH 插件普遍直接读 exec.signal，缺失时给一个永不中止的信号避免空引用
     signal: base.signal ?? new AbortController().signal,

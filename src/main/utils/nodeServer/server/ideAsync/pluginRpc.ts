@@ -70,6 +70,7 @@ import {
 import { resolvePluginManifestPathSync } from '../../../aiRuntime/ide/plugins/pluginFs';
 import { isPathInsidePluginRoot } from '../../../aiRuntime/ide/plugins/pluginProjectScopeCore';
 import { getGenericLspService } from './lspRpcCore';
+import { isLoopbackHost } from './loopbackHost';
 
 export type IdePluginRpcReq = {
   action?: string;
@@ -155,6 +156,11 @@ async function resolveUninstallDir(
 
 /** /ide/plugin/rpc 入口 */
 export default async function (props: Props): Promise<IdePluginRpcResp> {
+  // info 加固：仅接受本机回环 Host——全局 CORS 为 *，恶意网页可经 DNS rebinding 同源
+  // info 直达管理端点（安装/构建审批链可达宿主权限执行）
+  if (!isLoopbackHost(props.requestBody.headers?.host)) {
+    return { ok: false, error: 'forbidden-host' };
+  }
   const body = (props?.requestBody?.body ?? {}) as Record<string, unknown>;
   const action = typeof body.action === 'string' ? body.action : '';
   const payload = (body.payload ?? {}) as Record<string, unknown>;

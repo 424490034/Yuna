@@ -34,9 +34,11 @@ async function createTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-/** 构造 RPC 入参 */
+/** 构造 RPC 入参（headers.host 必填：入口回环校验 fail-closed） */
 function makeProps(body: Record<string, unknown>): Parameters<typeof pluginRpcHandler>[0] {
-  return { requestBody: { body } } as unknown as Parameters<typeof pluginRpcHandler>[0];
+  return { requestBody: { body, headers: { host: '127.0.0.1:10197' } } } as unknown as Parameters<
+    typeof pluginRpcHandler
+  >[0];
 }
 
 /** 写插件目录 */
