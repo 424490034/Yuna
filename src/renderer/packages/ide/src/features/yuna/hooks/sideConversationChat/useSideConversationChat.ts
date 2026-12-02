@@ -31,6 +31,18 @@ export interface SideConversationChatDeps {
 	currentThreadModelId?: string;
 }
 
+/** hook 入参（字段超过 3 个统一对象入参） */
+export interface UseSideConversationChatInput {
+	/** 窗口 shell（invoke / subscribeChat） */
+	shell: NonNullable<Window['yunaShell']> | undefined;
+	/** 本 Tab 绑定的侧边线程 id（null = 未挂载） */
+	threadId: string | null;
+	/** 宿主注入依赖 */
+	deps: SideConversationChatDeps;
+	/** 是否处于激活（非激活 Tab 暂停 store 订阅，避免隐藏态逐 token 重渲染） */
+	active?: boolean;
+}
+
 /** 对外暴露的会话控制面 */
 export interface SideConversationChatApi {
 	/** 本线程消息列表（挂载加载 + done 后刷新 + 乐观追加） */
@@ -53,15 +65,11 @@ const asString = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /**
  * useSideConversationChat：单个侧边 Tab 的独立流式会话
- * @param shell 窗口 shell（invoke / subscribeChat）
- * @param threadId 本 Tab 绑定的侧边线程 id（null = 未挂载）
- * @param deps 宿主注入依赖
+ * @param input 入参（shell / threadId / deps / active）
  */
-export function useSideConversationChat(
-	shell: NonNullable<Window['yunaShell']> | undefined,
-	threadId: string | null,
-	deps: SideConversationChatDeps
-): SideConversationChatApi {
+export function useSideConversationChat(input: UseSideConversationChatInput): SideConversationChatApi {
+	/** 解构入参，active 缺省视为激活 */
+	const { shell, threadId, deps, active = true } = input;
 	/** 本 Tab 流式槽（实例级外部存储） */
 	const liveStore = useSideLiveStore();
 	/** 消息列表本地态 */
@@ -79,8 +87,19 @@ export function useSideConversationChat(
 	/** 等待标记镜像（send 守卫用，避免闭包过期） */
 	const awaitingRef = useRef(false);
 
+	/** 订阅器：非激活时返回空订阅，隐藏 Tab 不因逐 token 更新重渲染 */
+	const subscribeLive = useCallback(
+		(cb: () => void): (() => void) => (active ? liveStore.subscribe(cb) : () => undefined),
+		[active, liveStore]
+	);
 	/** 流式快照（useSyncExternalStore 订阅 side store） */
-	const liveStream = useSyncExternalStore(liveStore.subscribe, liveStore.getSnapshot);
+	const liveStream = useSyncExternalStore(subscribeLive, liveStore.getSnapshot);
+	/** 切回可见时立即发布挂起快照，避免恢复后停在旧帧 */
+	useEffect(() => {
+		if (active) {
+			liveStore.flushNow();
+		}
+	}, [active, liveStore]);
 
 	/**
 	 * 拉取线程消息（activeRef 守卫：仅当线程仍是当前 Tab 绑定线程时落盘）

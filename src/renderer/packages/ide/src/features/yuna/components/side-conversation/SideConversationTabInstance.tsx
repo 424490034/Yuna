@@ -50,8 +50,13 @@ export function SideConversationTabInstance({
 		() => ({ ...deps, currentThreadModelId: modelOverride ?? deps.currentThreadModelId }),
 		[deps, modelOverride],
 	);
-	/** 本 Tab 独立流式会话（与其他 Tab / 主对话互不串流） */
-	const chat = useSideConversationChat(shell, tab.threadId, effectiveDeps);
+	/** 本 Tab 独立流式会话（与其他 Tab / 主对话互不串流；非激活暂停订阅渲染） */
+	const chat = useSideConversationChat({
+		shell,
+		threadId: tab.threadId,
+		deps: effectiveDeps,
+		active: isActive,
+	});
 	/** 输入片段作用域：按线程隔离草稿 */
 	const composerScope: ComposerScope = `side:${tab.threadId}`;
 	/** 当前生效模型 id（胶囊展示 + 选择器选中态） */

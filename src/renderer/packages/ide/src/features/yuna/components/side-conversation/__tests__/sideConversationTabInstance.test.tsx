@@ -83,16 +83,26 @@ it('激活时正常渲染 Panel，非激活时保活隐藏', () => {
 	expect(hiddenSlot.style.display).toBe('none');
 });
 
-it('hook 参数透传：shell / threadId / 依赖原样传入', () => {
+it('hook 参数透传：shell / threadId / 依赖 / active 原样传入', () => {
 	mountInstance();
-	const [shell, threadId, deps] = useChatMock.mock.calls.at(-1) as unknown as [
-		undefined,
-		string,
-		SideConversationChatDeps,
+	const [input] = useChatMock.mock.calls.at(-1) as unknown as [
+		{
+			shell: undefined;
+			threadId: string;
+			deps: SideConversationChatDeps;
+			active: boolean;
+		},
 	];
-	expect(shell).toBeUndefined();
-	expect(threadId).toBe('side-t1');
-	expect(deps).toMatchObject({ defaultModel: 'model-a' });
+	expect(input.shell).toBeUndefined();
+	expect(input.threadId).toBe('side-t1');
+	expect(input.deps).toMatchObject({ defaultModel: 'model-a' });
+	expect(input.active).toBe(true);
+});
+
+it('非激活 Tab 向 hook 传 active=false', () => {
+	mountInstance({ isActive: false });
+	const [input] = useChatMock.mock.calls.at(-1) as unknown as [{ active: boolean }];
+	expect(input.active).toBe(false);
 });
 
 it('编辑器变体追加 is-editor 类名', () => {
@@ -112,8 +122,10 @@ it('选择模型后写入覆盖态并透传给 hook 与 Panel', () => {
 	act(() => {
 		panelProps.onSelectModel('model-b');
 	});
-	const hookDeps = useChatMock.mock.calls.at(-1)?.[2] as SideConversationChatDeps;
-	expect(hookDeps.currentThreadModelId).toBe('model-b');
+	const hookInput = useChatMock.mock.calls.at(-1)?.[0] as {
+		deps: SideConversationChatDeps;
+	};
+	expect(hookInput.deps.currentThreadModelId).toBe('model-b');
 	const nextPanelProps = PanelMock.mock.calls.at(-1)?.[0] as { selectedModelId: string };
 	expect(nextPanelProps.selectedModelId).toBe('model-b');
 });
