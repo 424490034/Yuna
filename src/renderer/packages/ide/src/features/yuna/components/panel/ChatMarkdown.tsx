@@ -39,6 +39,7 @@ import { ComposerActionsContext } from '../shell/ComposerActionsContext';
 import { AgentEditCard } from './AgentEditCard';
 import { AgentToolCard } from './AgentToolCard';
 import { AgentMediaAttachments } from './media/AgentMediaAttachments';
+import { extractMediaPathsFromContent } from '../../utils/toolMediaPreviewCore';
 import { AgentDebugCard } from './debugCard/AgentDebugCard';
 import { buildDebugViewBlockFromToolCall } from './debugCard/utils';
 import { ComposerThoughtBlock } from './ComposerThoughtBlock';
@@ -158,6 +159,8 @@ function flattenCodeText(children: ReactNode): string {
 	}
 	return '';
 }
+
+
 
 
 /** 大代码块触发 Shiki 高亮的字符阈值：仅大段代码下沉 worker，小片段保持现有纯文本渲染 */
@@ -338,6 +341,21 @@ const markdownComponents: MarkdownComponents = {
 };
 
 /** dynamic-ui 围栏展示模式：placeholder=分析/流式期间仅渲染占位卡；full=渲染完整沙箱组件 */
+/** Markdown 文本中的绝对音视频路径内联预览（原始文本提取，避免反斜杠转义丢字符） */
+function ChatMediaPathStrip({
+	content,
+	onOpenFile,
+}: {
+	content: string;
+	onOpenFile?: (path: string) => void;
+}) {
+	const paths = useMemo(() => extractMediaPathsFromContent(content), [content]);
+	if (paths.length === 0) {
+		return null;
+	}
+	return <AgentMediaAttachments displayTargets={paths} onOpenFile={onOpenFile} />;
+}
+
 export const DynamicUiFenceModeContext = createContext<'full' | 'placeholder'>('full');
 
 /** dynamic-ui 围栏渲染槽位属性：围栏 body（完整 widget HTML） */
@@ -955,6 +973,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 					) : (
 						<TypewriterMd text={content} enabled={typewriter} agentStreaming={showAgentWorking} />
 					)}
+					<ChatMediaPathStrip
+						content={content}
+						onOpenFile={
+							onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined
+						}
+					/>
 				</div>
 			</DynamicUiFenceModeContext.Provider>
 		);
@@ -967,12 +991,19 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 		switch (seg.type) {
 			case 'markdown':
 				return (
-					<TypewriterMd
-						key={`u-${i}`}
-						text={seg.text}
-						enabled={typewriter}
-						agentStreaming={showAgentWorking}
-					/>
+					<Fragment key={`u-${i}`}>
+						<TypewriterMd
+							text={seg.text}
+							enabled={typewriter}
+							agentStreaming={showAgentWorking}
+						/>
+						<ChatMediaPathStrip
+							content={seg.text}
+							onOpenFile={
+								onOpenAgentFile ? (path) => onOpenAgentFile(path) : undefined
+							}
+						/>
+					</Fragment>
 				);
 			case 'thinking_group': {
 				if (showLiveThinkingTail) {

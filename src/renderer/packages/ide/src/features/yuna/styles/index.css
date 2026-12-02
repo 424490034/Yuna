@@ -45801,3 +45801,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   justify-content: flex-end;
   gap: 8px;
 }
+/* 消息音视频内联预览 */
+.ref-msg-media-audio audio {
+  width: 280px;
+  max-width: 100%;
+}
+
+.ref-msg-media-video video {
+  display: block;
+  max-width: min(420px, 100%);
+  max-height: 260px;
+  border-radius: var(--void-radius-md);
+  background: var(--void-bg-2);
+}
+
+.ref-msg-media-play-label {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--void-fg-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
