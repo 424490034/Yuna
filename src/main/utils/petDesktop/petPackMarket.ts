@@ -241,9 +241,10 @@ export function parsePackTarBuffer(
     if (dataEnd > tarBuf.length) {
       throw new Error('tar 数据截断');
     }
-    // info 长名/PAX 头：真实路径在其 data 区，此处简化跳过（清单分包无长路径）
+    // info 长名/PAX 头：真实路径在其 data 区，本条不收录；
+    // info 数据区按 512 字节向上取整后再推进，否则下一条 header 会错位读出天文数字 size（误报截断）
     if (typeFlag === 'L' || typeFlag === 'x' || typeFlag === 'g') {
-      offset = dataStart + size;
+      offset = Math.ceil(dataEnd / 512) * 512;
       continue;
     }
     /** 常规文件名（NUL 结尾；按字节收集后 UTF-8 解码，中文文件名不乱码） */

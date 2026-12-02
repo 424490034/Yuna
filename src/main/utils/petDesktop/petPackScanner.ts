@@ -52,7 +52,10 @@ export interface PackPersona {
   workStatusTexts?: unknown[];
 }
 
-/** pack 配置：与 renderer consts/animationConfig.ts 的 PetAnimations 契约一致，额外携带 pets[] 实例 id 列表 */
+/** pack 配置中的实例条目：字符串 id 或完整实例对象（社区包为对象形态） */
+export type PackPetItem = string | { id: string };
+
+/** pack 配置：与 renderer consts/animationConfig.ts 的 PetAnimations 契约一致，额外携带 pets[] 实例条目 */
 export interface PackConfig {
   idle: string[];
   turn: string[];
@@ -62,7 +65,8 @@ export interface PackConfig {
   categories: PetCategory[];
   events: PetEvents;
   sleep?: PetSleepGroup[];
-  pets: string[];
+  /** 实例条目（字符串 id 或 `{ id, ... }` 实例对象两种形态均合法） */
+  pets: PackPetItem[];
   /** 人设扩展（社区包适配层写入；可选透传） */
   persona?: PackPersona;
   /** 表情贴纸索引（名称 → 用途描述；可选透传） */
@@ -127,8 +131,16 @@ function isValidPackConfig(value: unknown): value is PackConfig {
     events.workStatus.every(
       (tier) => typeof tier === 'string' || (Array.isArray(tier) && tier.every((name) => typeof name === 'string')),
     );
+  // info pets 兼容字符串 id 与 `{ id }` 实例对象两种形态（社区包为对象形态）
+  const isPetItemOk = (item: unknown): boolean => {
+    if (typeof item === 'string') {
+      return item.length > 0;
+    }
+    return typeof item === 'object' && item !== null && typeof (item as { id?: unknown }).id === 'string'
+      && (item as { id: string }).id.length > 0;
+  };
   return isStrArr(events.balance) && isStrArr(events.whisper) && isWorkStatusOk
-    && Array.isArray(rec.pets) && rec.pets.every((item) => typeof item === 'string' && item.length > 0);
+    && Array.isArray(rec.pets) && rec.pets.every(isPetItemOk);
 }
 
 /** 清洗文件名：仅允许单段文件名（拒绝路径分隔符与穿越） */
@@ -167,8 +179,12 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
       result.errors.push({ root, error: 'invalid-config' });
       continue;
     }
+    // info 提取实例 id 清单（字符串 id 或对象形态取 id 字段）
+    const petIds = parsed.pets
+      .map((item) => (typeof item === 'string' ? item : item.id))
+      .filter((id) => id.length > 0);
     // info 实例 id 全局唯一：撞保留 id / 已登记 id / 同名 root 均跳过
-    const conflict = parsed.pets.some(
+    const conflict = petIds.some(
       (id) => RESERVED_INSTANCE_IDS.includes(id) || takenIds.has(id),
     );
     if (conflict || animDirRegistry.has(root)) {
@@ -176,7 +192,7 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
       continue;
     }
     // info 登记实例 id，供后续 pack 冲突校验
-    for (const id of parsed.pets) {
+    for (const id of petIds) {
       takenIds.add(id);
     }
     animDirRegistry.set(root, animDir);

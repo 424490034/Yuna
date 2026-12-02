@@ -57,7 +57,7 @@ function buildConfig(pets: string[]): Record<string, unknown> {
 }
 
 /** 手工构造 tar 字节（512B 头 + 数据 + 512 补位） */
-function makeTarEntry(name: string, content: Buffer): Buffer {
+function makeTarEntry(name: string, content: Buffer, typeFlag = '0'): Buffer {
   /** 头部（100 路径 + 属性 + 十二位八进制 size@124 + type@156 + magic） */
   const header = Buffer.alloc(512);
   header.write(name.slice(0, 99), 0, 'utf-8');
@@ -65,7 +65,7 @@ function makeTarEntry(name: string, content: Buffer): Buffer {
   header.write('0000000', 108, 'utf-8');
   header.write('0000000', 116, 'utf-8');
   header.write(content.length.toString(8).padStart(11, '0') + ' ', 124, 'utf-8');
-  header.write('0', 156, 'utf-8');
+  header.write(typeFlag, 156, 'utf-8');
   header.write('ustar', 257, 'utf-8');
   /** 校验和：头部 512B 空校验和字段按空格填充后求和 */
   header.write('        ', 148, 'utf-8');
@@ -88,6 +88,26 @@ function makePackTgz(): Buffer {
     makeTarEntry('package/pet/gemini-memes/开心.png', Buffer.from('meme-bytes')),
     makeTarEntry('package/pet/gemini-config.json', Buffer.from('{}')),
     makeTarEntry('../evil.webm', Buffer.from('evil')),
+  ];
+  return gzipSync(Buffer.concat(entries));
+}
+
+/**
+ * 构造含 PAX 扩展头的 tgz（真实分包形态：中文文件名由 npm pack 生成 PaxHeader）。
+ * PAX 头 data 区不足 512 字节，游标未按 512 取整推进时会让后续 header 错位并误判「tar 数据截断」。
+ */
+function makePackTgzWithPax(): Buffer {
+  /** PAX 记录体（真实格式：`<len> path=<路径>\n`） */
+  const paxPath = 'package/pet/gemini-memes/元气问候.png';
+  const record = ` path=${paxPath}\n`;
+  const len = Buffer.byteLength(record) + String(Buffer.byteLength(record)).length;
+  const paxBody = Buffer.from(`${len}${record}`, 'utf-8');
+  /** 条目集合：PAX 头 + 对应文件 + 普通文件 */
+  const entries = [
+    makeTarEntry('PaxHeader/元气问候.png', paxBody, 'x'),
+    makeTarEntry(paxPath, Buffer.from('meme-bytes')),
+    makeTarEntry('package/pet/gemini-animation/招手.webm', Buffer.from('anim-bytes-1')),
+    makeTarEntry('package/pet/gemini-config.json', Buffer.from('{}')),
   ];
   return gzipSync(Buffer.concat(entries));
 }
@@ -132,6 +152,14 @@ describe('parsePackTarBuffer tar 解析', () => {
   it('allowedPets 过滤非本分包宠物', () => {
     const byPet = market.parsePackTarBuffer(gunzipSync(makePackTgz()), new Set(['other']));
     expect(byPet.size).toBe(0);
+  });
+
+  it('PAX 扩展头不打断后续条目解析（中文名分包真实形态）', () => {
+    /** 含 PaxHeader 的解析产物 */
+    const byPet = market.parsePackTarBuffer(gunzipSync(makePackTgzWithPax()), new Set(['gemini']));
+    /** gemini 条目（PAX 跳过，文件与后续常规条目均正确收录） */
+    const names = (byPet.get('gemini') ?? []).map((entry) => entry.name).sort();
+    expect(names).toEqual(['gemini-animation/招手.webm', 'gemini-memes/元气问候.png']);
   });
 });
 
