@@ -17,7 +17,7 @@ jest.mock('electron', () => ({
   },
 }));
 
-import petAssetFile from '../petAssets';
+import petAssetFile, { collectPetPacks } from '../petAssets';
 
 /** 生成一份合法 pack 配置 */
 function buildConfig(pets: string[]): string {
@@ -126,5 +126,25 @@ describe('petAssetFile 静态素材路由', () => {
     const props = buildProps('pig', '../pet/pig-config.json');
     await petAssetFile(props);
     expect(props.responseBody.status).toHaveBeenCalledWith(404);
+  });
+
+  it('打包态从 resources/assets/pet 扫描内置包', () => {
+    /** 打包资源根（extraResources 落位） */
+    const resourcesRoot = path.join(tmpBase, 'resources');
+    /** 打包态内置皮肤目录 */
+    const builtinRoot = path.join(resourcesRoot, 'assets', 'pet');
+    fs.mkdirSync(path.join(builtinRoot, 'builtin-animation'), { recursive: true });
+    fs.writeFileSync(path.join(builtinRoot, 'builtin-config.json'), buildConfig(['builtin']), 'utf-8');
+    fs.writeFileSync(path.join(builtinRoot, 'builtin-animation', 'idle.webm'), 'x', 'utf-8');
+    Object.defineProperty(process, 'resourcesPath', {
+      value: resourcesRoot,
+      configurable: true,
+    });
+    try {
+      expect(collectPetPacks().some((pack) => pack.root === 'builtin')).toBe(true);
+    } finally {
+      Reflect.deleteProperty(process, 'resourcesPath');
+      fs.rmSync(resourcesRoot, { recursive: true, force: true });
+    }
   });
 });

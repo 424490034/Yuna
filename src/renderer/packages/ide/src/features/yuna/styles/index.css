@@ -25320,8 +25320,15 @@ select.ref-settings-native-select:focus {
 }
 
 .ref-pet-pack-progress {
+  margin: 8px 0 0;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--void-fg-2);
+}
+
+/* info 进度与失败原因连续出现时保留行间呼吸，避免文字贴在一起 */
+.ref-pet-pack-progress + .ref-pet-pack-progress {
+  margin-top: 4px;
 }
 
 .ref-settings-agent-card-title {

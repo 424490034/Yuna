@@ -19,6 +19,7 @@ import {
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
 import { scanPetPacks } from './petPackScanner';
+import { resolvePetBuiltinAssetsRoot } from './petAssetPaths';
 import { initPetDeepBridge } from './petDeepBridge';
 import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
@@ -693,7 +694,7 @@ export function pushPetSettingsSnapshot(): void {
       // info 双轨扫描（内置 + userData）；失败仅降级为不携带 packs，不阻断设置推送
       snapshot.packs = scanPetPacks(
         `${app.getPath('userData')}/pet`,
-        `${app.getAppPath()}/assets/pet`,
+        resolvePetBuiltinAssetsRoot(),
       ).packs;
     } catch {
       // 扫描失败时快照缺省 packs 字段，渲染层回落内置动画表
