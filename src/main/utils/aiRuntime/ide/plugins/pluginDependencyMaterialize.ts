@@ -1,0 +1,232 @@
+/**
+ * pluginDependencyMaterialize — 插件依赖物化编排（文件系统 + 包管理器）。
+ *
+ * 在插件激活前确保「插件根共享 node_modules」满足该插件的依赖声明：
+ *   1. dependencies：聚合进插件根 package.json，缺失时用系统包管理器（pnpm → npm）安装
+ *   2. peerDependencies：宿主已有副本以 junction/符号链接接入（生态约定：宿主作用域
+ *      peer 包不走 npm，避免重复副本导致模块身份分裂）
+ *   3. 幂等：依赖齐备时不执行包管理器；并发激活按根目录单飞去重
+ *
+ * 失败不抛出：安装期包管理器失败只记录 installError，激活链路继续
+ * （运行时解析 hook 作为最后防线兜底宿主可提供的包）。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { app } from 'electron';
+
+import { aiLogger } from '../../../logger';
+import {
+  buildPeerLinkPlan,
+  findMissingPackagesSync,
+  mergeDependencyMaps,
+  readPluginDependencyManifestSync,
+} from './pluginDependencyMaterializeCore';
+import {
+  detectPackageManager,
+  installArgsFor,
+  systemPackageManagerRunner,
+  type PackageManagerKind,
+  type PackageManagerRunner,
+} from './pluginPackageManager';
+
+/** 包管理器种类（再导出，保持物化器类型面自洽） */
+export type { PackageManagerKind, PackageManagerRunner } from './pluginPackageManager';
+
+/** 物化入参选项 */
+export interface DependencyMaterializeOptions {
+  /** 宿主基准目录（peer 解析锚点；缺省取应用根） */
+  hostBase?: string;
+  /** 显式包管理器（缺省按 runner 探测 pnpm → npm） */
+  packageManager?: PackageManagerKind;
+  /** 包管理器执行器（缺省系统探测） */
+  runPackageManager?: PackageManagerRunner;
+}
+
+/** 物化结果 */
+export interface DependencyMaterializeResult {
+  /** 流程是否完成（不含包管理器失败；失败见 installError） */
+  ok: boolean;
+  /** 是否因无依赖声明而跳过 */
+  skipped?: boolean;
+  /** 插件根目录 */
+  root: string;
+  /** 是否执行了包管理器安装 */
+  installRan?: boolean;
+  /** 实际使用的包管理器 */
+  packageManager?: PackageManagerKind;
+  /** 包管理器失败信息（不阻断激活） */
+  installError?: string;
+  /** 已链接的宿主 peer 包 */
+  linkedPeers?: string[];
+}
+
+/** 按插件根目录的单飞去重（并发激活共享同一次物化） */
+const inflightByRoot = new Map<string, Promise<DependencyMaterializeResult>>();
+
+/**
+ * 读取宿主基准目录（peer 解析锚点；非 Electron 环境回落进程工作目录）
+ *
+ * @returns 应用根绝对路径
+ */
+function resolveHostBase(): string {
+  try {
+    return app?.getAppPath?.() ?? process.cwd();
+  } catch {
+    return process.cwd();
+  }
+}
+
+/**
+ * 确保插件根 package.json 聚合了插件依赖（存在则合并，缺失则创建骨架）
+ *
+ * @param root 插件根目录
+ * @param deps 插件 dependencies
+ * @returns 合并后的依赖映射
+ */
+function mergeRootPackageJsonSync(root: string, deps: Record<string, string>): Record<string, string> {
+  const pkgPath = path.join(root, 'package.json');
+  let base: Record<string, unknown> = {};
+  try {
+    base = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as Record<string, unknown>;
+  } catch {
+    // info 首次物化或既有文件损坏：以骨架重建
+  }
+  const existing = (base.dependencies ?? {}) as Record<string, string>;
+  const merged = mergeDependencyMaps(existing, [deps]);
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(
+    pkgPath,
+    JSON.stringify(
+      {
+        ...(Object.keys(base).length === 0 ? { name: 'yuna-plugins-root', private: true } : base),
+        dependencies: merged,
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  return merged;
+}
+
+/**
+ * 在插件根 node_modules 建立宿主 peer 链接（Windows junction / POSIX 目录符号链接）
+ *
+ * @param root 插件根目录
+ * @param hostBase 宿主基准目录
+ * @param peers peer 依赖映射
+ * @returns 成功链接的包名列表
+ */
+function linkHostPeersSync(root: string, hostBase: string, peers: Record<string, string>): string[] {
+  const plan = buildPeerLinkPlan(root, peers, hostBase);
+  const linked: string[] = [];
+  for (const item of plan) {
+    const linkPath = path.join(root, 'node_modules', item.name);
+    try {
+      fs.mkdirSync(path.dirname(linkPath), { recursive: true });
+      fs.symlinkSync(item.target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+      linked.push(item.name);
+    } catch (error) {
+      // info 单条链接失败不阻断其余（激活链路继续，hook 兜底）
+      aiLogger.warn(
+        `[ide-plugin] peer 链接失败 ${item.name}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return linked;
+}
+
+/**
+ * 确保插件依赖已物化到插件根（激活前调用；幂等 + 单飞）
+ *
+ * @param installDir 插件安装目录
+ * @param options 物化选项
+ * @returns 物化结果（不抛出）
+ */
+export function ensurePluginDependenciesMaterializedAsync(
+  installDir: string,
+  options: DependencyMaterializeOptions = {},
+): Promise<DependencyMaterializeResult> {
+  const root = path.dirname(path.resolve(installDir));
+  const inflight = inflightByRoot.get(root);
+  if (inflight) {
+    return inflight;
+  }
+  const task = materializeUnsafe(installDir, root, options).finally(() => {
+    inflightByRoot.delete(root);
+  });
+  inflightByRoot.set(root, task);
+  return task;
+}
+
+/**
+ * 物化串行实现（外部请走 ensurePluginDependenciesMaterializedAsync）
+ *
+ * @param installDir 插件安装目录
+ * @param root 插件根目录
+ * @param options 物化选项
+ * @returns 物化结果
+ */
+async function materializeUnsafe(
+  installDir: string,
+  root: string,
+  options: DependencyMaterializeOptions,
+): Promise<DependencyMaterializeResult> {
+  try {
+    return await materializeInner(installDir, root, options);
+  } catch (error) {
+    // info 任何异常都不阻断激活链路：归入 installError 交由调用方告警
+    const message = error instanceof Error ? error.message : String(error);
+    aiLogger.warn(`[ide-plugin] 依赖物化异常 ${installDir}: ${message}`);
+    return { ok: false, root, installError: message };
+  }
+}
+
+/**
+ * 物化实现体（异常由 materializeUnsafe 统一收口）
+ *
+ * @param installDir 插件安装目录
+ * @param root 插件根目录
+ * @param options 物化选项
+ * @returns 物化结果
+ */
+async function materializeInner(
+  installDir: string,
+  root: string,
+  options: DependencyMaterializeOptions,
+): Promise<DependencyMaterializeResult> {
+  aiLogger.info(`[ide-plugin] 依赖物化开始 ${installDir}`);
+  const manifest = readPluginDependencyManifestSync(installDir);
+  if (!manifest || (Object.keys(manifest.dependencies).length === 0 && Object.keys(manifest.peerDependencies).length === 0)) {
+    aiLogger.info(`[ide-plugin] 依赖物化跳过（无声明） ${installDir}`);
+    return { ok: true, skipped: true, root };
+  }
+  const runner = options.runPackageManager ?? systemPackageManagerRunner;
+  const result: DependencyMaterializeResult = { ok: true, root, installRan: false };
+  // info 依赖聚合进根 package.json：包管理器安装与幂等判定的依据
+  mergeRootPackageJsonSync(root, manifest.dependencies);
+  const missing = findMissingPackagesSync(root, manifest.dependencies);
+  aiLogger.info(`[ide-plugin] 依赖缺失检测 ${installDir}: ${missing.length ? missing.join(', ') : '无'}`);
+  if (missing.length > 0) {
+    const kind = options.packageManager ?? (await detectPackageManager(runner));
+    if (!kind) {
+      result.installRan = false;
+      result.installError = 'no package manager available (pnpm/npm not found in PATH)';
+      aiLogger.warn(`[ide-plugin] 插件依赖物化失败 ${installDir}: ${result.installError}`);
+    } else {
+      result.packageManager = kind;
+      result.installRan = true;
+      const run = await runner(root, kind, installArgsFor(kind));
+      if (run.exitCode !== 0) {
+        result.installError = `${kind} install failed: ${(run.stderr ?? '').slice(0, 500)}`;
+        aiLogger.warn(`[ide-plugin] 插件依赖安装失败 ${installDir}: ${result.installError}`);
+      }
+    }
+  }
+  // info peer 链接在安装后执行：包管理器已提供的条目不覆盖
+  result.linkedPeers = linkHostPeersSync(root, options.hostBase ?? resolveHostBase(), manifest.peerDependencies);
+  if (result.linkedPeers.length > 0) {
+    aiLogger.info(`[ide-plugin] 宿主 peer 链接完成 ${installDir}: ${result.linkedPeers.join(', ')}`);
+  }
+  return result;
+}

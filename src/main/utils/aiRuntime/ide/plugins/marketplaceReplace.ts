@@ -26,11 +26,17 @@ export {
   type CleanupReplacementResiduesOptions,
 } from './marketplaceReplaceCore';
 
-/** 复制源目录到 staging（剔除 .git） */
+/**
+ * 复制过程统一剔除的目录名：.git 是版本库元数据；node_modules 内含包管理器
+ * 符号链接/junction，普通权限复制必然 EPERM，依赖一律由安装期物化器接管。
+ */
+const STAGE_EXCLUDED_DIR_NAMES = new Set(['.git', 'node_modules']);
+
+/** 复制源目录到 staging（剔除 .git 与 node_modules） */
 function stageDirectory(sourcePath: string, stagingPath: string): void {
   fs.cpSync(sourcePath, stagingPath, {
     recursive: true,
-    filter: (src) => path.basename(src) !== '.git',
+    filter: (src) => !STAGE_EXCLUDED_DIR_NAMES.has(path.basename(src)),
   });
 }
 

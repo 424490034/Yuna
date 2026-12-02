@@ -13,11 +13,14 @@
  *   - ctx.plugin(Loader) 是异步的，必须 await 后才能取 ctx.loader
  */
 import path from 'node:path';
+import { app } from 'electron';
 import type { Context } from '@deepseek-ai/cordis';
 import Loader from '@deepseek-ai/cordis-plugin-loader';
 
 import { aiLogger } from '../../../../logger';
 import { attachCordisServices, releaseCordisPluginServices, resetCordisServiceHost, runInPluginScope } from './services/cordisServiceHost';
+import { mountCordisLogger } from './cordisLoggerAdapter';
+import { registerCordisResolveHook } from './cordisResolveHook';
 import { mountDshHostServices, resetDshHostServices } from './services/cordisHostServiceMount';
 import { resetFsObservations } from './cordisFsIntentBridge';
 import type {
@@ -145,6 +148,19 @@ function attachModuleLoader(ctx: Context, moduleLoader: CordisModuleLoader): voi
 }
 
 /**
+ * 读取宿主解析锚点（应用根；非 Electron 环境回落进程工作目录）
+ *
+ * @returns 锚点绝对路径
+ */
+function safeAppAnchor(): string {
+  try {
+    return app?.getAppPath?.() ?? process.cwd();
+  } catch {
+    return process.cwd();
+  }
+}
+
+/**
  * 启动 cordis 运行时（幂等单例，并发调用共享同一次初始化）
  *
  * @param options 运行时选项（cordis.yml 路径与模块解析基址）
@@ -162,6 +178,10 @@ export async function startCordisRuntime(options: CordisRuntimeOptions): Promise
     // info 动态导入 cordis 内核（纯 ESM 包，避免 CJS 静态 import 的转译问题）
     const { Context: CordisContext } = await import('@deepseek-ai/cordis');
     const ctx = new CordisContext();
+    // info 内部日志接主日志：插件导入失败等内部错误不再静默丢失
+    mountCordisLogger(ctx);
+    // info 宿主兜底解析 hook（最后防线）：插件图内裸 specifier 缺失时按应用根重试
+    await registerCordisResolveHook({ anchorDir: safeAppAnchor() });
     // info 挂载 Loader 作为 Service（await 后 ctx.loader 才可用）
     // info Loader.Config 只接受 baseUrl：作为相对 specifier 的解析基址
     await ctx.plugin(Loader, { baseUrl: options.baseDir });

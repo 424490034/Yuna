@@ -22,6 +22,7 @@ import {
 import { convertPluginManifest } from './cordis/pluginManifestConvert';
 import { activateCordisPlugin, deactivateCordisPlugin } from './cordis/cordisActivation';
 import { readPluginConfig } from './cordis/pluginConfigStore';
+import { ensurePluginDependenciesMaterializedAsync } from './pluginDependencyMaterialize';
 import { runPluginInjectedServicesPreflight, runPluginPreflightForManifest } from './pluginPreflightRuntime';
 import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import {
@@ -156,6 +157,11 @@ async function activateCordisIfBundle(installDir: string): Promise<void> {
     aiLogger.warn(`[ide-plugin] 插件入口文件缺失，已跳过运行时接入 ${installDir}: ${converted.entryModule}`);
     return;
   }
+  // info 激活前物化依赖（生态约定：插件根共享 node_modules；dependencies 安装 + peer 链接）
+  const materialized = await ensurePluginDependenciesMaterializedAsync(installDir);
+  if (materialized.installError) {
+    aiLogger.warn(`[ide-plugin] 依赖物化未完成（激活继续，hook 兜底） ${installDir}: ${materialized.installError}`);
+  }
   const result = await activateCordisPlugin({
     installDir,
     entryModulePath,
@@ -258,7 +264,14 @@ export function activatePlugin(target: PluginActivationTarget): PluginActivation
     activations.set(key, activation);
     failures.delete(key);
     // info bundle 形态插件接入 cordis 运行时（串行排队，启用与停用不会交错）
-    void enqueueCordisSync(() => activateCordisIfBundle(key));
+    // info 激活任务异常只告警不外抛：串行链已消费 rejection，需在此兜底可见
+    void enqueueCordisSync(() => activateCordisIfBundle(key)).catch((error: unknown) => {
+      aiLogger.warn(
+        `[ide-plugin] cordis 接入任务异常 ${key}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
     return { ok: true, activation };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -355,6 +368,16 @@ export function syncPluginActivations(targets: readonly PluginActivationTarget[]
 /** 读取单个激活记录 */
 export function getPluginActivation(installDir: string): PluginRuntimeActivation | undefined {
   return activations.get(activationKey(installDir));
+}
+
+/**
+ * 等待全部在途 cordis 接入任务收敛（诊断/验收用：激活为异步任务，验收需等其完成）
+ */
+export async function awaitPluginRuntimeSettledAsync(): Promise<void> {
+  await cordisSyncChain.then(
+    () => undefined,
+    () => undefined,
+  );
 }
 
 /** 列出全部激活记录 */

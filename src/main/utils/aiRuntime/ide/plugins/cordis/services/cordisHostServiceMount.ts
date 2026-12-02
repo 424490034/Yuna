@@ -48,6 +48,8 @@ const HOST_SERVICE_PACKAGES = [
   '@deepseek-ai/dsh-agent',
   '@deepseek-ai/dsh-goal',
   '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-host-webserver',
+  '@deepseek-ai/dsh-agent-default-model',
 ] as const;
 
 /** 已挂载的投影注册表实例（诊断读取投影键用） */
@@ -118,6 +120,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     cliAccounts,
     upstreamSkills,
     mcpManager,
+    webServer,
+    agentDefaultModel,
   ] = await Promise.all([
     // info 统一用非字面量说明符导入：字面量会把官方包的声明文件拉进本仓类型程序，
     // info 其模块增强（针对新版线 llm/session）会污染 bridge 侧仍在使用的 rc.1 协议类型
@@ -149,6 +153,9 @@ const defaultImporter: DshHostServiceImporter = async () => {
     optionalImport('@deepseek-ai/dsh-cli-account'),
     optionalImport('@deepseek-ai/dsh-upstream-skills'),
     optionalImport('@deepseek-ai/dsh-mcp-manager'),
+    // info 插件高频依赖：webServer 承载插件 HTTP 面板，agentDefaultModel 提供默认模型选择
+    requiredImport('@deepseek-ai/dsh-host-webserver'),
+    requiredImport('@deepseek-ai/dsh-agent-default-model'),
   ]);
 
   // info invariants 仅旧版本线提供：缺失时回落 undefined，不阻断其余服务
@@ -197,6 +204,8 @@ const defaultImporter: DshHostServiceImporter = async () => {
     ...(cliAccounts ? { cliAccounts } : {}),
     ...(upstreamSkills ? { upstreamSkills } : {}),
     ...(mcpManager ? { mcpManager } : {}),
+    ...(webServer ? { webServer } : {}),
+    ...(agentDefaultModel ? { agentDefaultModel } : {}),
   } as unknown as DshHostServiceModules;
 };
 
@@ -352,6 +361,22 @@ export async function mountDshHostServices(
     const ctor = asServiceConstructor(connectorModule.default);
     new ctor(ctx, resolveServiceConfig(ctor, {}) as never);
   }
+  // info 插件 Web 服务器：host 必须为本机具体 IP，port 0 交由系统分配
+  if (modules.webServer) {
+    const ctor = asServiceConstructor(modules.webServer.default);
+    new ctor(ctx, resolveServiceConfig(ctor, { host: '127.0.0.1', port: 0 }) as never);
+  }
+  // info 代理默认模型：必填项暂给中性默认值（宿主模型体系深度接线为后续技术债）
+  if (modules.agentDefaultModel) {
+    const ctor = asServiceConstructor(modules.agentDefaultModel.default);
+    new ctor(
+      ctx,
+      resolveServiceConfig(ctor, {
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+      }) as never,
+    );
+  }
   // info 子代理传输提供者：官方以插件形态向 ctx.subagents 注册（缺省 fork 继承上下文）
   // info 缺它时 tool-subagent 的 `provider` 配置永远解析不到，工具不会注册
   for (const rawProvider of [modules.subagentSpawn, modules.subagentFork]) {
@@ -442,6 +467,12 @@ function collectProvidedServiceKeys(modules: DshHostServiceModules, isWindows: b
   }
   if (modules.goals) {
     keys.push('goals');
+  }
+  if (modules.webServer) {
+    keys.push('webServer');
+  }
+  if (modules.agentDefaultModel) {
+    keys.push('agentDefaultModel');
   }
   // info invariants 仅旧版本线提供，缺失时不登记该服务键
   if (modules.invariants) {

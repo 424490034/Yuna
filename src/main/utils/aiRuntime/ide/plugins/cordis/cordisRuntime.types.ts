@@ -126,6 +126,18 @@ export interface DshHostServiceModules {
    * 官方实现为 `Service` 子类（inject: tools），connector 家族中 notion / linear / tencent-docs 依赖该键。
    */
   mcpManager?: { default: unknown };
+  /**
+   * 插件 Web 服务器（提供 ctx.webServer；官方包承载插件 HTTP 面板/静态资源路由）
+   *
+   * 官方实现为 `Service` 子类，构造接收配置（监听地址/端口等，按 schema 补齐默认值）。
+   */
+  webServer?: { default: unknown };
+  /**
+   * 代理默认模型服务（提供 ctx.agentDefaultModel；插件按会话取默认模型配置）
+   *
+   * 官方实现为 `Service` 子类，构造接收配置（默认模型标识等）。
+   */
+  agentDefaultModel?: { default: unknown };
 }
 
 /** 服务构造函数（可带 Schemastery 配置 schema） */

@@ -153,6 +153,23 @@ describe('copyPathReplacing 原子切换', () => {
     expect(leftovers).toHaveLength(0);
   });
 
+  test('目录复制剔除 node_modules 与 .git（依赖由物化器接管）', () => {
+    const source = path.join(tmpDir, 'replace-deps-src');
+    const target = path.join(tmpDir, 'replace-deps-target');
+    // info 源目录带 node_modules（pnpm 符号链接形态）：复制期间无法普通权限遍历
+    fs.mkdirSync(path.join(source, 'node_modules', '.pnpm'), { recursive: true });
+    fs.mkdirSync(path.join(source, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'package.json'), '{"name":"dep"}', 'utf8');
+    // info junction 普通权限可建：模拟 pnpm node_modules 内的目录链接形态
+    fs.symlinkSync(path.join(source, 'package.json'), path.join(source, 'node_modules', '.pnpm', 'nested'), 'junction');
+
+    copyPathReplacing(source, target);
+
+    expect(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).toBe('{"name":"dep"}');
+    expect(fs.existsSync(path.join(target, 'node_modules'))).toBe(false);
+    expect(fs.existsSync(path.join(target, '.git'))).toBe(false);
+  });
+
   test('文件替换覆盖已有内容', () => {
     const source = path.join(tmpDir, 'replace-src.json');
     const target = path.join(tmpDir, 'replace-target.json');
