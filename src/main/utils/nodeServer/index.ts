@@ -147,7 +147,7 @@ export async function openServe(mainWindow: BrowserWindow) {
           'x-collab-room',
         ].join(','),
       );
-      res.set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.set('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');
 
       if (req.method === 'OPTIONS') {
         res.sendStatus(204);

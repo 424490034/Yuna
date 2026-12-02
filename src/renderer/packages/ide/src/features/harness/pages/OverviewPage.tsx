@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 概览页：只做汇总与跳转（问题区 / 需要人行动 / 24h 漏斗 / 执行器负载）
  */
 import React, { useCallback } from 'react';
@@ -106,7 +106,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 				<HarnessSection
 					title={error ? '读取异常' : '读取中'}
 					desc={statusLine}
-					source="GET /ai/superagent/overview"
 				/>
 			) : null}
 
@@ -115,7 +114,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 				<HarnessSection
 					title="问题区"
 					desc="每项都可点击去修复它；健康状态不占位置。"
-					source="GET /ai/superagent/overview → problems"
 				>
 					<div className="harness-list">
 						{data.problems.map((problem, index) => {
@@ -148,7 +146,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 			<HarnessSection
 				title="需要你行动"
 				desc="只收需要人介入的工单，行内直接给动作。"
-				source="GET /ai/superagent/overview → person"
 			>
 				{error ? (
 					<div className="harness-empty">{emptyText}</div>
@@ -174,7 +171,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 			<HarnessSection
 				title="24 小时漏斗"
 				desc="收到 → 被过滤 → 进入领域 → 已判定 → 接单；另列评估中与丢弃。"
-				source="GET /ai/superagent/overview → flow"
 			>
 				{data ? (
 					<div className="harness-funnel">
@@ -206,7 +202,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 			<HarnessSection
 				title="执行器负载"
 				desc="正在跑由执行器自报槽位，排队中按工单阶段派生。"
-				source="GET /ai/superagent/overview → executor"
 			>
 				{data ? (
 					<div className="harness-load">

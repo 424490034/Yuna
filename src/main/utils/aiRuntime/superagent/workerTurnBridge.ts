@@ -42,6 +42,23 @@ function workerSystemPrompt(ticketId: string, directory: string): string {
 }
 
 /**
+ * 读取执行组默认模型（设置未就绪/引擎未启动时返回 undefined，回落会话默认模型）。
+ * @returns 默认模型 id
+ */
+async function readWorkerDefaultModel(): Promise<string | undefined> {
+  try {
+    const [{ getSuperAgentRuntime }, { readExecutionDefaultModelOf }] = await Promise.all([
+      import('./runtime'),
+      import('./settingsStore'),
+    ]);
+    const modelId = readExecutionDefaultModelOf(getSuperAgentRuntime().domain);
+    return modelId || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * 派发一轮 worker 对话。
  * @param input 派发入参
  * @returns 是否成功与最终文本
@@ -140,6 +157,8 @@ export const dispatchHeadlessWorkerTurn: DispatchWorkerTurn = async (input) => {
     running.set(threadId, turn);
 
     try {
+      // info 执行组默认模型随轮次下发（chat:send 已支持 per-request modelId）；未设置时回落会话默认
+      const modelId = await readWorkerDefaultModel();
       const response = await runChatRpcAction(
         'chat:send',
         [
@@ -148,6 +167,7 @@ export const dispatchHeadlessWorkerTurn: DispatchWorkerTurn = async (input) => {
             text,
             modelText: text,
             featureType: 'app',
+            ...(modelId ? { modelId } : {}),
             ...(directory ? { workspaceRoot: directory } : {}),
           },
         ],

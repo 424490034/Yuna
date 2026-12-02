@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 值守页：自动介入做了什么、停在什么级别
  */
 import React from 'react';
@@ -32,7 +32,6 @@ export const WatchdogPage: React.FC = () => {
 			<HarnessSection
 				title="巡检结论"
 				desc="两类职责分开列：基础设施（接口报错 / 状态恢复失败）与任务级语义（有无实质进展 / 方向是否偏离）。语义判断必须给依据。"
-				source="GET /ai/superagent/state → watchdog"
 			>
 				{errorText ? (
 					<div className="harness-empty">{errorText}</div>
@@ -51,7 +50,6 @@ export const WatchdogPage: React.FC = () => {
 			<HarnessSection
 				title="介入级别"
 				desc="四级：L1 观察 / L2 软介入（发提示词）/ L3 硬介入（重试、暂停）/ L4 改配置。级别越高越需要可回溯。"
-				source="GET /ai/superagent/state → watchdog.level"
 			>
 				{state ? (
 					<div className="harness-kv">
@@ -66,7 +64,6 @@ export const WatchdogPage: React.FC = () => {
 			<HarnessSection
 				title="介入历史"
 				desc="按时间倒序：级别、目标（来源 / 工单 / 配置块）、理由、结果。用于回答「值守为什么动了这条」。"
-				source="GET /ai/superagent/decisions?kind=stop（含值守介入记录）"
 			>
 				<div className="harness-empty">介入历史随工单与判定记录一并提供，见评估页与执行页。</div>
 			</HarnessSection>

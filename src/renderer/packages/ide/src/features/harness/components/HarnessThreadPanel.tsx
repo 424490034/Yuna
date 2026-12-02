@@ -1,46 +1,25 @@
-﻿/**
- * 首页对话区：Main Session 的对话流与输入区
+/**
+ * 首页对话区：Main Session 的对话流与输入区（HarnessComposer 宿主）
  * 输入经 POST triggers/human 落一条人工 Trigger，评估驱动拉起评估与工单
  */
-import React, { useCallback, useState } from 'react';
-import { useSuperAgentAction } from '../hooks/useSuperAgentAction';
+import React from 'react';
+import { HarnessComposer } from './HarnessComposer';
 
 /** 可用页签（首页对话即「对整体说一句」的入口） */
-export const HarnessThreadPanel: React.FC = () => {
-	/** 输入草稿 */
-	const [draft, setDraft] = useState('');
-	/** 发送动作（busy + error） */
-	const [sendState, send] = useSuperAgentAction('POST triggers/human');
+export const HarnessThreadPanel: React.FC<{
+	/** 打开控制台执行页（透传给 composer 状态条） */
+	onOpenExecution?: () => void;
+}> = ({ onOpenExecution }) => {
 	/** 最近一次受理回执（对话流首条） */
-	const [last, setLast] = useState<{ threadKey: string; triggerId: string; fanout: string[] } | null>(null);
+	const lastRef = React.useRef<HTMLDivElement | null>(null);
 
-	/** 发送输入（成功清空草稿并记录回执） */
-	const handleSend = useCallback(async () => {
-		const text = draft.trim();
-		if (!text) {
-			return;
-		}
-		const result = await send({ body: { text } });
-		if (result) {
-			setDraft('');
-			setLast({
-				threadKey: result.threadKey,
-				triggerId: result.triggerId,
-				fanout: result.fanout ?? [],
-			});
-		}
-	}, [draft, send]);
+	/** 受理回执（由 HarnessComposer 上抛） */
+	const [last, setLast] = React.useState<{ threadKey: string; triggerId: string; fanout: string[] } | null>(null);
 
-	/** 回车发送（Shift+回车换行） */
-	const handleKeyDown = useCallback(
-		(event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-			if (event.key === 'Enter' && !event.shiftKey) {
-				event.preventDefault();
-				void handleSend();
-			}
-		},
-		[handleSend],
-	);
+	// info 新回执到达时把对话流滚动到最新
+	React.useEffect(() => {
+		lastRef.current?.scrollIntoView({ block: 'nearest' });
+	}, [last]);
 
 	return (
 		<div className="harness-thread">
@@ -54,7 +33,7 @@ export const HarnessThreadPanel: React.FC = () => {
 			</div>
 			<div className="harness-thread-body">
 				{last ? (
-					<div className="harness-decisionline">
+					<div className="harness-decisionline" ref={lastRef}>
 						<div className="harness-decisionline-main">
 							<span className="harness-decisionkind is-accept">已受理</span>
 							<span className="harness-decisionline-reason">
@@ -73,32 +52,8 @@ export const HarnessThreadPanel: React.FC = () => {
 						<span>对整体说一句任务请求，会评估并按需开工单；执行进度在控制台执行页可见。</span>
 					</div>
 				)}
-				{sendState.error ? (
-					<div className="harness-note is-error">{sendState.error.message}</div>
-				) : null}
 			</div>
-			<div className="harness-composer">
-				<div className="harness-composer-box">
-					<textarea
-						rows={1}
-						value={draft}
-						placeholder="对整体说一句：「梳理这两个工作区的 README 差异」…"
-						aria-label="对主会话发言"
-						onChange={(event) => setDraft(event.target.value)}
-						onKeyDown={handleKeyDown}
-					/>
-					<button
-						type="button"
-						className="harness-send"
-						disabled={sendState.busy || !draft.trim()}
-						onClick={() => {
-							void handleSend();
-						}}
-					>
-						{sendState.busy ? '发送中' : '发送'}
-					</button>
-				</div>
-			</div>
+			<HarnessComposer onSent={setLast} onOpenExecution={onOpenExecution} />
 		</div>
 	);
 };

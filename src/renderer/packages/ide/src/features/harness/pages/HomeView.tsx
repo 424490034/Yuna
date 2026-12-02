@@ -17,7 +17,7 @@ export interface HomeViewProps {
 /** 首页视图 */
 export const HomeView: React.FC<HomeViewProps> = ({ onOpenOverview, onOpenExecution }) => (
 	<div className="harness-home">
-		<HarnessThreadPanel />
+		<HarnessThreadPanel onOpenExecution={onOpenExecution} />
 		<HarnessSidePanel onOpenOverview={onOpenOverview} onOpenExecution={onOpenExecution} />
 	</div>
 );

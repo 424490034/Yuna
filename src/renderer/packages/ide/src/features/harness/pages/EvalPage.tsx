@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 评估页：系统是怎么判的、为什么
  */
 import React, { useCallback, useMemo, useState } from 'react';
@@ -112,7 +112,6 @@ export const EvalPage: React.FC = () => {
 				<HarnessSection
 					title="处理已暂停"
 					desc="暂停期间评估不会推进，恢复后继续。"
-					source="GET /ai/superagent/state → paused"
 				>
 					<button
 						type="button"
@@ -147,7 +146,6 @@ export const EvalPage: React.FC = () => {
 			<HarnessSection
 				title="Decision 列表"
 				desc="每条给决策标记、理由、命中规则；逐规则审计默认折叠。unavailable 可忽略。"
-				source="GET /ai/superagent/decisions"
 			>
 				{errorText ? (
 					<div className="harness-empty">{errorText}</div>
@@ -169,7 +167,6 @@ export const EvalPage: React.FC = () => {
 			<HarnessSection
 				title="无有效判定的 Trigger"
 				desc="unavailable 是「没判成」，需要人决定重新评估还是忽略；ignore 是正常结论，不在此列。"
-				source="GET /ai/superagent/overview → problems(eval-unavailable)"
 			>
 				{unavailableTriggers.length > 0 ? (
 					<div className="harness-list">

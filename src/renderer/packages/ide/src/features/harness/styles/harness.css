@@ -632,6 +632,74 @@
   color: var(--void-fg-3);
 }
 
+.harness-chip.is-warn {
+  border-color: var(--void-warning, #b8860b);
+  color: var(--void-warning, #b8860b);
+}
+
+/* info composer 宿主：包裹 ChatComposer 与底部状态条；左右/底部留白避免输入卡片贴边 */
+.harness-composer-host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 20px 14px;
+}
+
+/* info composer 底部扩展区：错误提示 + 智能体状态条 */
+.harness-composer-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+/* info 智能体状态条：只读态势展示 */
+.harness-agent-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.harness-agent-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--void-pill);
+  background: var(--void-fg-3);
+  flex: none;
+}
+
+.harness-agent-status-label {
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-2);
+  white-space: nowrap;
+}
+
+.harness-agent-status-error {
+  font-size: var(--void-font-size-xs);
+  color: var(--void-danger, #c0392b);
+  white-space: nowrap;
+}
+
+.harness-agent-status-spacer {
+  flex: 1;
+}
+
+.harness-agent-status-link {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: var(--void-font-size-xs);
+  color: var(--void-fg-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.harness-agent-status-link:hover {
+  color: var(--void-fg-1);
+}
+
 .harness-badge {
   display: inline-flex;
   align-items: center;

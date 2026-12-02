@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 触发页：环境里有什么事件、去了哪里
  */
 import React, { useCallback, useMemo, useState } from 'react';
@@ -101,7 +101,6 @@ export const TriggerPage: React.FC<TriggerPageProps> = ({ initialThreadKey }) =>
 			<HarnessSection
 				title="Thread 列表"
 				desc="每行给状态、标题、触达的工单、轮询错误与时间；点击展开详情。"
-				source="GET /ai/superagent/threads"
 			>
 				{errorText ? (
 					<div className="harness-empty">{errorText}</div>
@@ -120,7 +119,6 @@ export const TriggerPage: React.FC<TriggerPageProps> = ({ initialThreadKey }) =>
 				<HarnessSection
 					title="Thread 详情"
 					desc="Trigger 最新优先，标出去向；下方给关联 Decision。"
-					source="GET /ai/superagent/threads/:key"
 				>
 					{detail ? (
 						<>

@@ -31,6 +31,7 @@ import type {
 import { TICKET_FILTERS, THREAD_FILTERS } from '../../../../../../shared/ide/superagent/constants';
 import { createNotFound } from './httpErrors';
 import { readPromptsDto, readSettingsDto, readSourcesDto } from './httpReadHelpers';
+import { readIdeModelCatalogItems } from '../../../../aiRuntime/superagent/modelCatalogSource';
 
 /** 读取查询参数（字符串） */
 export function queryString(props: LogicFuncProps<unknown, unknown>, name: string): string | undefined {
@@ -298,8 +299,8 @@ export async function readSettings(): Promise<SettingsDto> {
  * @returns 模型目录
  */
 export async function readModels(): Promise<ModelCatalogDto> {
-  // info 模型目录来自现有模型服务；此处返回空目录并明确结构（不伪造条目）
-  return { items: [] };
+  // info 模型目录与 IDE 设置 models 域同源（entries + enabledIds 过滤）；读取失败回落空目录
+  return { items: readIdeModelCatalogItems() };
 }
 
 /**
