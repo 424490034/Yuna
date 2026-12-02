@@ -78,6 +78,13 @@ async function discussionSessionHandler(
       return { ok: true, sessionId, snapshot: { ...discussionSessionCore.getSnapshot(sessionId!), phase } };
     }
 
+    // info 取消讨论（X 右上角关闭）：中止会话不收敛不落盘（逻辑在动作层 cancelSession）；会话已移出表故无快照
+    case 'cancel': {
+      requireParam(sessionId, 'sessionId');
+      discussionSessionCore.handleAction('cancel', { sessionId });
+      return { ok: true, sessionId, snapshot: null };
+    }
+
     // info 切讨论深度
     case 'depth': {
       requireParam(sessionId, 'sessionId');

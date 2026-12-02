@@ -118,9 +118,9 @@ export class DiscussionSessionCore {
     this.broadcastState(state);
     return { sessionId, phase: state.phase };
   }
-  /** 按会话操作（end/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
+  /** 按会话操作（end/cancel/depth/setMuted/setModerator 指令分派，逻辑在动作层） */
   handleAction(
-    action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+    action: 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator',
     payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
   ): SessionActionResult {
     return handleSessionAction(this.actionCtx, action, payload);

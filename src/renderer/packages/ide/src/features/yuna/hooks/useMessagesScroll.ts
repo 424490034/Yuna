@@ -130,7 +130,8 @@ export function measureContentBottomGeometry(
 		[
 			'.ref-msg-row-measure[data-msg-index]',
 			'.ref-msg-row-measure[data-preflight-for]',
-			'.ref-msg-row-measure[data-content-bottom]',
+			// info 尾部非消息内容（语音讨论 Brief 卡等）单独标记：纳入内容底，否则贴底目标偏低会与用户拖拽打架
+			'[data-content-bottom]',
 		].join(', ')
 	);
 	if (contentBottomRows.length === 0) {
@@ -453,6 +454,12 @@ export function useMessagesScroll(params: UseMessagesScrollParams): UseMessagesS
 				getContentBottomGeometry(el, track),
 				{ protectActivePreflight: options.protectActivePreflight ?? awaitingReplyRef.current }
 			);
+			// info 防回拉保险：视口已在内容底之下（尾部存在 Brief 卡等非消息高度）时不再向上拉回，
+			// 否则程序化贴底会与用户拖拽到底的操作反复打架，表现为拖到底就上跳、按住不停闪烁
+			if (el.scrollTop > targetScroll) {
+				syncMessagesScrollState('programmatic');
+				return true;
+			}
 			if (behavior === 'auto') {
 				el.scrollTop = targetScroll;
 			} else {

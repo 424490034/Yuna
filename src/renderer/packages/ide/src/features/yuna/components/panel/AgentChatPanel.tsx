@@ -573,22 +573,38 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 	// info 语音讨论：模态开合 + 收敛产物 Brief（消息流尾部 Brief 卡展示与注入闭环）
 	const [voiceDiscussionOpen, setVoiceDiscussionOpen] = useState(false);
 	const [voiceDiscussionResume, setVoiceDiscussionResume] = useState(false);
-	const [voiceBrief, setVoiceBrief] = useState<DesignBrief | null>(null);
-	/** 打开语音讨论模态（新建会话语义：清 resume 标记） */
+	const [voiceBriefs, setVoiceBriefs] = useState<Map<string, DesignBrief>>(new Map());
+	/** Brief 卡归属线程 ref：brief.sessionId 是讨论会话 id（disc-*），与聊天线程 id 不同源，按发起讨论时的线程 id 存取 */
+	const voiceDiscussionThreadRef = useRef<string | null>(null);
+	/** 当前会话可见的 Brief 卡：仅命中发起讨论的线程，避免一张卡串到所有历史会话 */
+	const currentVoiceBrief = useMemo(
+		() => (currentId != null ? voiceBriefs.get(currentId) ?? null : null),
+		[voiceBriefs, currentId]
+	);
+	/** 打开语音讨论模态（新建会话语义：清 resume 标记；记录发起时线程 id 供 Brief 卡归属） */
 	const openVoiceDiscussion = useCallback(() => {
+		voiceDiscussionThreadRef.current = currentId;
 		setVoiceDiscussionResume(false);
 		setVoiceDiscussionOpen(true);
-	}, []);
+	}, [currentId]);
 	/** 继续讨论：重开模态并直接恢复活跃会话（跳过引导页） */
 	const continueVoiceDiscussion = useCallback(() => {
+		// info 继续讨论始终归属当前线程，避免切会话后沿用旧线程导致 Brief 卡串位
+		voiceDiscussionThreadRef.current = currentId;
 		setVoiceDiscussionResume(true);
 		setVoiceDiscussionOpen(true);
-	}, []);
-	/** Brief 就绪：记录产物并关模态（Brief 卡由消息流尾部展示） */
-	const handleVoiceBriefReady = useCallback((brief: DesignBrief) => {
-		setVoiceBrief(brief);
-		setVoiceDiscussionOpen(false);
-	}, []);
+	}, [currentId]);
+	/** Brief 就绪：按归属线程记录产物并关模态（Brief 卡由消息流尾部展示） */
+	const handleVoiceBriefReady = useCallback(
+		(brief: DesignBrief) => {
+			const ownerId = voiceDiscussionThreadRef.current ?? currentId;
+			if (ownerId != null) {
+				setVoiceBriefs((prev) => new Map(prev).set(ownerId, brief));
+			}
+			setVoiceDiscussionOpen(false);
+		},
+		[currentId]
+	);
 	/** 关闭语音讨论模态 */
 	const closeVoiceDiscussion = useCallback(() => {
 		setVoiceDiscussionOpen(false);
@@ -3318,9 +3334,14 @@ export const AgentChatPanel = memo(function AgentChatPanel({
 				{/* info 编码 CLI ACP 消息队列栏（T27：回合中入队消息编辑/删除/清空，订阅 acpStreamStore，队列为空不渲染） */}
 				<AgentChatAcpQueueBar />
 				{/* info 语音讨论 Brief 卡（收敛产物；注入走 ComposerActionsContext.onSendText 进主对话流；sessionId 作 key 隔离新旧 Brief 内部态） */}
-				{voiceBrief ? (
-					<div className="ref-voice-brief-slot">
-						<BriefCard key={voiceBrief.sessionId} brief={voiceBrief} onSendText={sendTextToModel} onContinue={continueVoiceDiscussion} />
+				{currentVoiceBrief && !voiceDiscussionOpen ? (
+					<div className="ref-voice-brief-slot" data-content-bottom="true">
+						<BriefCard
+							key={currentVoiceBrief.sessionId}
+							brief={currentVoiceBrief}
+							onSendText={sendTextToModel}
+							onContinue={continueVoiceDiscussion}
+						/>
 					</div>
 				) : null}
 			</div>

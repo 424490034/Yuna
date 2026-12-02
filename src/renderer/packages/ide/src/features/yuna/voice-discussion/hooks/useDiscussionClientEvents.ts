@@ -81,6 +81,14 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
 
 /** 归属判定：事件带归属 sessionId 且与当前会话不一致时丢弃（无归属放行，兼容旧广播路径） */
 export function isForeignDiscussionEvent(evt: DiscussionEvent, currentSessionId: string): boolean {
+  // info 快照事件以 state.sessionId 为准（首帧帧可能没有顶层 sessionId）；骨架期允许首帧建立基准
+  if (evt.type === 'snapshot') {
+    const snapshotSessionId = evt.state?.sessionId ?? evt.sessionId ?? '';
+    if (!currentSessionId || !snapshotSessionId) {
+      return false;
+    }
+    return snapshotSessionId !== currentSessionId;
+  }
   return typeof evt.sessionId === 'string' && evt.sessionId !== currentSessionId;
 }
 

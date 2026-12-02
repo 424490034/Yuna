@@ -16,6 +16,8 @@ import { runModeratedTurn } from './moderatorOrchestrator';
 import { generateBrief } from './brief';
 import { writeCheckpoint } from './checkpoint';
 import { YIELD_MS } from './discussionSessionVad';
+import { rm } from 'node:fs/promises';
+import * as path from 'node:path';
 
 /** backchannel 让位窗口（毫秒）：最近转写为短应答且距今小于该值时 VAD 不打断（自核心迁入动作层） */
 export const BACKCHANNEL_WINDOW_MS = 3000;
@@ -43,10 +45,10 @@ export interface SessionActionContext {
 /** 在途收敛表（state → 收敛 promise）：converging 中重复 end 复用首次收敛（M2 幂等） */
 const convergingInflight = new WeakMap<DiscussionSessionState, Promise<DesignBrief>>();
 
-/** 按会话操作（end/depth/setMuted/setModerator 指令分派；未知会话抛错） */
+/** 按会话操作（end/cancel/depth/setMuted/setModerator 指令分派；未知会话抛错） */
 export function handleSessionAction(
   ctx: SessionActionContext,
-  action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+  action: 'end' | 'cancel' | 'depth' | 'setMuted' | 'setModerator',
   payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
 ): SessionActionResult {
   const sessionId = payload.sessionId;
@@ -60,6 +62,10 @@ export function handleSessionAction(
   if (action === 'end') {
     void endSession(ctx, sessionId);
     return { sessionId, phase: ctx.sessions.get(sessionId)?.phase ?? state.phase };
+  }
+  if (action === 'cancel') {
+    cancelSession(ctx, sessionId);
+    return { sessionId, phase: 'closed' };
   }
   if (action === 'depth') {
     if (!payload.depth) {
@@ -127,6 +133,24 @@ export async function endSession(ctx: SessionActionContext, sessionId: string): 
   }
 }
 
+/** 取消会话（X 右上角关闭 = 取消讨论）：中止在途回合与播放、清 VAD 表项、标记 closed 并移出会话表；不收敛不落盘不产卡 */
+export function cancelSession(ctx: SessionActionContext, sessionId: string): void {
+  const state = ctx.sessions.get(sessionId);
+  if (!state) {
+    return;
+  }
+  // info 中止在途回合（线程 chat:abort + TTS 清队；此后不再接收 VAD/段）
+  state.abortController?.abort();
+  void state.bridge?.abort().catch(() => undefined);
+  state.ttsQueue.dispose();
+  state.phase = 'closed';
+  // info 会话终止即清理该会话的 VAD 滑窗与让位冷却表项
+  ctx.onSessionClosed?.(sessionId);
+  ctx.broadcastState(state);
+  // info 移出会话表：取消不可恢复、不占容量；广播先于删除保证 closed 态可达渲染层
+  ctx.sessions.delete(sessionId);
+}
+
 /** 收敛主流程：置 converging → abort 在途回合 → 收敛生成（Brief prompt 独立 LLM 调用，不入线程）→ 检查点落盘 → brief-ready */
 async function runConverging(
   ctx: SessionActionContext,
@@ -154,6 +178,10 @@ async function runConverging(
     rail: state.rail,
     changeCount: state.pending?.status === 'accepted' ? 1 : 0,
   });
+  // info 收敛中途被 cancel（会话已移出表）：直接放弃，不落盘不产卡
+  if (ctx.sessions.get(sessionId) !== state) {
+    return brief;
+  }
   // info 检查点落盘：失败仅广播 error（与 tts 无关，code 'checkpoint-error'）记录，不阻塞 brief-ready
   try {
     const checkpoint = await writeCheckpoint({
@@ -165,6 +193,13 @@ async function runConverging(
       elapsedSec,
     });
     brief.checkpointPath = checkpoint.dir;
+    // info 落盘后二次守卫：写入期间被 cancel（会话已移出表）→ 撤销检查点文件并放弃产卡
+    if (ctx.sessions.get(sessionId) !== state) {
+      await rm(path.dirname(checkpoint.briefPath), { recursive: true, force: true }).catch(() => undefined);
+      return brief;
+    }
+    // info 检查点落盘成功：Rail 标记为已落盘，渲染层展示 ✓ 而非默认告警
+    state.rail = { ...state.rail, persisted: true };
   } catch (err) {
     ctx.publish(
       {

@@ -6,7 +6,14 @@ import { discussionEventBus } from './discussionEventBus';
 import { discussionSessionCore } from './discussionSessionCore';
 
 /** 首帧快照帧（会话不存在或未携带 sessionId 时 state 为 null） */
-type SnapshotFrame = { type: 'snapshot'; state: DiscussionSnapshot | null };
+type SnapshotFrame = {
+  /** 事件类型 */
+  type: 'snapshot';
+  /** 会话快照（无会话时 null） */
+  state: DiscussionSnapshot | null;
+  /** 归属会话 id（渲染层据此丢弃旧连接迟到的旧快照） */
+  sessionId: string;
+};
 
 // info SSE 端点 handler：写响应头 → 按 query.sessionId 推首帧快照 → 订阅事件总线 → 断开时退订
 export default async function discussionEventsHandler(requestData: {
@@ -31,7 +38,7 @@ export default async function discussionEventsHandler(requestData: {
       state = null;
     }
   }
-  const snapshotFrame: SnapshotFrame = { type: 'snapshot', state };
+  const snapshotFrame: SnapshotFrame = { type: 'snapshot', state, sessionId: state?.sessionId ?? sessionId };
   res.write(`data: ${JSON.stringify(snapshotFrame)}\n\n`);
 
   // info 订阅会话事件总线逐事件写出；带归属 sessionId 且非本订阅会话的事件丢弃（多窗口按会话过滤），无归属放行兼容旧路径；已断开的连接不再写

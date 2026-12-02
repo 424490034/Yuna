@@ -87,19 +87,29 @@ export function VoiceDiscussionModal({
       autoStartDoneRef.current = false;
       endFlowRef.current = false;
       setBriefResumeView(false);
+      // info 新建会话语义：清掉上一会话可能残留的核心状态/连接/播放，避免旧历史卡片直接进入新会话
+      if (!initialResume) {
+        client.close();
+      }
       return;
     }
-    // info 关闭沿（X）：活跃讨论态走 end 收敛产 Brief（面板已关不弹卡，仅落盘）；其余态直接清理
+    // info 关闭沿（X）= 取消讨论：活跃讨论态（含 converging 收敛在途）走主进程 cancel 中止会话（不收敛不落盘不产卡），本地立即收尾；其余态直接清理
     if (prev === true && open === false) {
-      if (client.phase === 'listening' || client.phase === 'finalizing' || client.phase === 'agent-speaking') {
+      if (
+        client.phase === 'listening' ||
+        client.phase === 'finalizing' ||
+        client.phase === 'agent-speaking' ||
+        client.phase === 'converging'
+      ) {
         suppressBriefNotifyRef.current = true;
         endFlowRef.current = true;
-        void client.end();
+        void client.cancel();
+        client.close();
       } else {
         client.close();
       }
     }
-  }, [open, client]);
+  }, [open, client, initialResume]);
 
   // info 挂载读取引导已读标记：settings:get 读 discussionVoice.guideSeen，读不到默认未读显示引导页
   useEffect(() => {
@@ -186,7 +196,12 @@ export function VoiceDiscussionModal({
   const handleBriefResumeContinue = useCallback((): void => {
     const sessionId = client.snapshot?.sessionId ?? '';
     setBriefResumeView(false);
-    void client.resume(sessionId || undefined);
+    void client.resume(sessionId || undefined).then((resumed) => {
+      // info 恢复失败回退内嵌 Brief 卡，避免落到旧讨论窗展示历史消息
+      if (!resumed) {
+        setBriefResumeView(true);
+      }
+    });
   }, [client]);
 
   // info 卸载清理附件错误定时器
@@ -305,7 +320,12 @@ export function VoiceDiscussionModal({
             onClose={onClose}
           />
           <div className="ref-vc-brief-slot">
-            <BriefCard brief={client.brief} onSendText={onSendText} onContinue={handleBriefResumeContinue} />
+            <BriefCard
+              key={client.brief.sessionId}
+              brief={client.brief}
+              onSendText={onSendText}
+              onContinue={handleBriefResumeContinue}
+            />
           </div>
         </div>
       ) : (
@@ -326,6 +346,7 @@ export function VoiceDiscussionModal({
             </div>
           )}
           <RailBar
+            key={`rail-${client.snapshot?.sessionId ?? 'idle'}`}
             rail={client.rail}
             depth={depth}
             modelLabel={client.snapshot?.modelLabel ?? ''}
@@ -337,6 +358,7 @@ export function VoiceDiscussionModal({
           ) : null}
           {subtitleOn ? (
             <SubtitleFlow
+              key={`subtitle-${client.snapshot?.sessionId ?? 'idle'}`}
               messages={client.messages}
               streamingText={client.streamingText}
               phase={client.phase}

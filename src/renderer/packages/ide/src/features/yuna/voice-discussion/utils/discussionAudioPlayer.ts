@@ -313,6 +313,8 @@ export class DiscussionAudioPlayer {
     this.decodingCount = 0;
     this.prevEnd = 0;
     this.fallback.clear();
+    // info 进度句归零：避免新开/恢复会话时沿用上一会话的 AI 气泡高亮
+    this.callbacks.onProgressSentence(-1);
     this.callbacks.onSpeakingChange(false);
   }
 

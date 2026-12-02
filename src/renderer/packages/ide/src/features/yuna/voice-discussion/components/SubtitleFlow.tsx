@@ -33,7 +33,7 @@ interface SubtitleFlowProps {
   /** pending 定位请求计数（restore 命中 pending 时 +1，触发滚动到 PendingCard） */
   scrollPendingTick: number;
   /** 确认根问题变更 */
-  onConfirmPending: (changeId: string, accept: boolean) => void;
+  onConfirmPending: (changeId: string, accept: boolean) => void | Promise<void>;
   /** 识别失败重试（原 segmentId 重传缓存音频） */
   onRetrySegment: (segmentId: string) => boolean;
 }
@@ -165,7 +165,7 @@ export function SubtitleFlow({
       {streamingText.length > 0 && <div className="ref-vc-bub ref-vc-bub--ai is-streaming">{streamingText}</div>}
       {pending && (
         <div ref={pendingRef}>
-          <PendingCard pending={pending} onConfirm={onConfirmPending} />
+          <PendingCard key={pending.id} pending={pending} onConfirm={onConfirmPending} />
         </div>
       )}
       {statusText.length > 0 && <div className="ref-vc-flow-status">{statusText}</div>}

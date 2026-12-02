@@ -224,12 +224,15 @@ describe('useDiscussionAudio', () => {
     await pushAndFlush(result.current, frame(0, 1));
     await pushAndFlush(result.current, frame(0, 2));
     expect(createdSources).toHaveLength(2);
+    expect(result.current.progressSentenceId).toBe(2);
     act(() => {
       result.current.stopAll();
     });
     expect(createdSources[0].stopped).toBe(true);
     expect(createdSources[1].stopped).toBe(true);
     expect(result.current.speaking).toBe(false);
+    // info 进度句归零：避免新开/恢复会话沿用上一会话高亮
+    expect(result.current.progressSentenceId).toBe(-1);
   });
 
   it('decode 连败 2 次 → 粘滞降级：失败句转 audio 队列，后续帧不再解码', async () => {
