@@ -148,6 +148,32 @@ TC-<阶段>-<序号>   例：TC-P3-07
 | [08-test-stress-recovery.md](08-test-stress-recovery.md) | 并发/重启/断连/幂等（TC-S-01~22） |
 | [09-test-execution-log.md](09-test-execution-log.md) | 执行记录模板与覆盖率核对表 |
 | [10-test-watchdog.md](10-test-watchdog.md) | Watchdog 专项（TC-W-01~09，可选） |
+| **[11-live-stress-test.md](11-live-stress-test.md)** | **可立即执行的压力测试（PS-01~14）+ 能力边界登记** |
+| **[12-live-realistic-scenarios.md](12-live-realistic-scenarios.md)** | **复杂真实使用模拟（LR-01~08，含多实例/多工作区矩阵）** |
+
+### 8.2 两套文档的分工
+
+| 文档组 | 定位 | 何时用 |
+|---|---|---|
+| 02~10（TC-*） | **完整验收清单**，部分项依赖尚未实现的能力（IM/cron/GitHub/worktree/多 stateDir） | 功能验收、DoD 核对 |
+| **11~12（PS-*/LR-\*）** | **只收今天就能跑、跑完有确定断言**的用例，并显式登记不可测项 | 实机压测、交付前回归 |
+
+> **重要**：11 篇 §1「能力边界」是执行任何实机测试前必读的一节。
+> 它列出的限制会直接影响 02~10 中部分用例的可执行性。
+
+### 8.3 已知文档偏差更正
+
+| 位置 | 原文 | 实际 |
+|---|---|---|
+| 本文件 §4.1 | 用 `YUNA_SUPERAGENT_STATE` 隔离 stateDir | **代码零引用，不生效**。正确做法：`YUNA_DEBUG_USER_DATA` |
+| [01-test-infra.md](01-test-infra.md) §5.1 | DB 文件 `superagent.sqlite` | 实际为 **`orchestrator.sqlite`** |
+| [01-test-infra.md](01-test-infra.md) §7.1 | 建议脚本 `sa-test-harness.mjs` 等 | `scripts/` 下**并不存在**，需按 11 篇 §3.3 自建采集器 |
+| [01-test-infra.md](01-test-infra.md) §1.2 | 就绪文件恒为 `ready.json` | `YUNA_DEBUG_STARTUP='ide'` 时实际写 **`ready-ide.json`**（`debugReady.ts:27`） |
+| 07 篇 / 04 篇多处 | 用户正文完整送达 worker | 只有 `preview = text.slice(0,500)` 进入可读范围（`httpWrite.ts:271`），工单输入不存正文 |
+| 11/12 篇旧版 | `workspace:openPath` 传 `yunaWinId='ide'` | 非空 winId 走窗口级分支，**不写全局快照**；worker 因此拿不到工作根。必须传空串 |
+
+> 上述偏差全部经代码核实，详见 [11 篇](11-live-stress-test.md) §1.1 与 §1.5。
+
 
 ## 8.1 用例总数
 
