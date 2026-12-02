@@ -1415,6 +1415,22 @@ const emitChatEvent = (payload: unknown): void => {
   }
 };
 
+/** 平台 chat 事件桥是否已建立（多订阅者共享单一 IPC 监听，避免重复注册） */
+let platformChatBridgeReady = false;
+
+/** 确保平台 chat 事件只注册一份 IPC 监听并广播到 chatListeners */
+const ensurePlatformChatBridge = (): void => {
+  if (platformChatBridgeReady) {
+    return;
+  }
+  // info 平台 IPC 未就绪时不置位，留待后续订阅重试，避免桥永久缺失
+  if (!getPlatformIpc()) {
+    return;
+  }
+  platformChatBridgeReady = true;
+  subscribePlatformChannel(IDE_CHAT_EVENT_CHANNEL, (payload) => emitChatEvent(payload));
+};
+
 /** mock 线程列表 */
 const threadList = [...mockThreads];
 
@@ -2986,14 +3002,10 @@ export const createYunaShellMock = () => ({
   getPathForFile: (file: File) => file.name,
   subscribeChat: (callback: (payload: unknown) => void) => {
     chatListeners.add(callback);
-    // info 平台环境合并主进程 ide-chat:event 推送（IDE 内置 agent 流式回包）
-    const unsubPlatform = subscribePlatformChannel(
-      IDE_CHAT_EVENT_CHANNEL,
-      (payload) => callback(payload),
-    );
+    // info 多订阅者共享单一平台 IPC 监听，避免每个订阅各注册一份 ide-chat:event 监听
+    ensurePlatformChatBridge();
     return () => {
       chatListeners.delete(callback);
-      unsubPlatform();
     };
   },
   // info 主进程窗口 resize/move 广播（浮层重定位消费方）

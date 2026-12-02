@@ -7,8 +7,6 @@ import { AgentStructuredResultCard } from './AgentStructuredResultCard';
 import { IconArchive, IconCheckCircle, IconCloseSmall, IconPause, IconStop, IconSync } from '../common/icons';
 import type { AgentSessionState } from '../../hooks/useAgentSession';
 import type { TurnTokenUsage } from '../../types/ipcTypes';
-import { assistantMessageUsesAgentToolProtocol } from '../../utils/agentChatSegments';
-import { parseAgentAssistantPayload, parseAgentAssistantPayloadRepaired } from '../../utils/agentStructuredMessage';
 import { hasSubAgentContent } from '../../utils/subAgentChatProjection';
 
 type Props = {
@@ -41,6 +39,7 @@ type Props = {
 	onSelectAgent?: (agentId: string) => void;
 };
 
+/** 状态文案 */
 function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 	switch (status) {
 		case 'running':
@@ -60,27 +59,27 @@ function statusLabel(t: TFunction, status: AgentLifecycleStatus): string {
 	}
 }
 
-/** 子任务行状态 lead 图标（对话列表风格） */
+/** 状态图标（标题行 lead 用） */
 function agentStatusIcon(status: AgentLifecycleStatus) {
 	switch (status) {
 		case 'running':
-			return <IconSync className="ref-agent-session-agent-row-lead-svg is-spin" />;
+			return <IconSync className="ref-agent-session-status-icon is-spin" />;
 		case 'waiting_input':
-			return <IconPause className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconPause className="ref-agent-session-status-icon" />;
 		case 'completed':
-			return <IconCheckCircle className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconCheckCircle className="ref-agent-session-status-icon" />;
 		case 'failed':
-			return <IconCloseSmall className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconCloseSmall className="ref-agent-session-status-icon" />;
 		case 'stopped':
-			return <IconStop className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconStop className="ref-agent-session-status-icon" />;
 		case 'closed':
-			return <IconArchive className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconArchive className="ref-agent-session-status-icon" />;
 		default:
-			return <IconCheckCircle className="ref-agent-session-agent-row-lead-svg" />;
+			return <IconCheckCircle className="ref-agent-session-status-icon" />;
 	}
 }
 
-/** 运行耗时文案（秒/分/时；用于子任务行元信息） */
+/** 运行耗时文案（秒/分/时） */
 function formatElapsedMs(ms: number): string {
 	if (!Number.isFinite(ms) || ms <= 0) {
 		return '';
@@ -98,87 +97,13 @@ function formatElapsedMs(ms: number): string {
 	return `${hours}h${minutes % 60}m`;
 }
 
+/** 当前选中的子任务（无显式选中时回落最近更新的条目） */
 function latestAgent(session: AgentSessionState | null): AgentSessionSnapshotAgent | null {
 	const selected = session?.selectedAgentId ? session.agentsById[session.selectedAgentId] : null;
 	if (selected) {
 		return selected;
 	}
 	return Object.values(session?.agentsById ?? {}).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
-}
-
-function hasHistoricalPreflightContent(content: string): boolean {
-	const trimmed = content.trim();
-	if (!trimmed) {
-		return false;
-	}
-	// info 严格 ?? 修复两级解析：脏包络同样识别出工具段（防历史回放少渲染 preflight）
-	const payload =
-		parseAgentAssistantPayload(trimmed) ?? parseAgentAssistantPayloadRepaired(trimmed);
-	if (payload) {
-		return payload.parts.some((part) => part.type === 'tool');
-	}
-	return (
-		trimmed.includes('<tool_call tool="') ||
-		trimmed.includes('<tool_result tool="') ||
-		trimmed.includes('<plan>') ||
-		trimmed.includes('<todo>')
-	);
-}
-
-function renderModeForAssistantContent(content: string): 'all' | 'outcome' {
-	return assistantMessageUsesAgentToolProtocol(content) ? 'outcome' : 'all';
-}
-
-function renderAgentReply(
-	key: string,
-	content: string,
-	options: {
-		workspaceRoot?: string | null;
-		onOpenAgentFile?: Props['onOpenAgentFile'];
-		revertedPaths?: ReadonlySet<string>;
-		revertedChangeKeys?: ReadonlySet<string>;
-		isWorking?: boolean;
-		liveThinking?: string;
-		lastUsage?: TurnTokenUsage | null;
-		typewriter?: boolean;
-		renderMode?: 'all' | 'preflight' | 'outcome';
-		preserveLivePreflight?: boolean;
-	}
-) {
-	const liveThoughtMeta =
-		options.isWorking || options.liveThinking
-			? {
-					phase: (content.trim() ? 'streaming' : 'thinking') as 'thinking' | 'streaming' | 'done',
-					elapsedSeconds: 0,
-					streamingThinking: options.liveThinking ?? '',
-					tokenUsage: options.lastUsage ?? null,
-				}
-			: null;
-	return (
-		<div
-			key={key}
-			className={`ref-msg-slot ref-msg-slot--assistant ref-agent-session-reply-msg${
-				options.renderMode === 'preflight' ? ' ref-agent-session-preflight-msg' : ''
-			}`}
-		>
-			<div className="ref-msg-assistant-body">
-				<ChatMarkdown
-					content={content}
-					agentUi
-					workspaceRoot={options.workspaceRoot ?? null}
-					onOpenAgentFile={options.onOpenAgentFile}
-					showAgentWorking={options.isWorking ?? false}
-					liveThoughtMeta={liveThoughtMeta}
-					revertedPaths={options.revertedPaths}
-					revertedChangeKeys={options.revertedChangeKeys}
-					allowAgentFileActions
-					typewriter={options.typewriter ?? false}
-					renderMode={options.renderMode ?? 'all'}
-					preserveLivePreflight={options.preserveLivePreflight ?? false}
-				/>
-			</div>
-		</div>
-	);
 }
 
 export const AgentSessionPanel = memo(function AgentSessionPanel({
@@ -206,8 +131,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		}
 		void onRefreshAgentSession(threadId);
 	}, [threadId, onRefreshAgentSession]);
+
 	const selectedAgent = latestAgent(session);
-	// info 子任务导航 chips：多个子任务时顶部可快速切换（数据源与卡片投影同源，过滤宿主条目）
+	// info 子任务导航 chips：多个子任务时顶部横向切换（数据源与卡片投影同源，过滤宿主条目）
 	const navAgents = useMemo(() => {
 		const candidates = Object.values(session?.agentsById ?? {})
 			.filter((agent) => agent.parentAgentId === null && hasSubAgentContent(agent))
@@ -225,57 +151,25 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		}
 		return scoped;
 	}, [session, selectedAgent]);
-	const assistantMessages = useMemo(() => {
-		if (!selectedAgent) {
-			return [];
-		}
-		let lastUserIndex = -1;
-		for (let i = selectedAgent.messages.length - 1; i >= 0; i--) {
-			if (selectedAgent.messages[i]?.role === 'user') {
-				lastUserIndex = i;
-				break;
-			}
-		}
-		return selectedAgent.messages
-			.slice(Math.max(0, lastUserIndex + 1))
-			.filter((message) => message.role === 'assistant');
-	}, [selectedAgent]);
-	const liveThinking = selectedAgent?.liveThinking?.trim() ?? '';
-	const liveOutput = selectedAgent?.liveOutput?.trim() ?? '';
-	const liveAssistantContent = selectedAgent?.liveAssistantContent?.trim() ?? '';
-	const lastAssistantFullContent = selectedAgent?.lastAssistantFullContent?.trim() ?? '';
+
 	const isWorking = selectedAgent?.status === 'running' || selectedAgent?.status === 'waiting_input';
-	const latestAssistantProtocolContent = useMemo(() => {
-		for (let i = assistantMessages.length - 1; i >= 0; i--) {
-			const content = assistantMessages[i]?.content ?? '';
-			if (hasHistoricalPreflightContent(content)) {
-				return content.trim();
-			}
-		}
-		return '';
-	}, [assistantMessages]);
-	const historicalPreflightContent = hasHistoricalPreflightContent(lastAssistantFullContent)
-		? lastAssistantFullContent
-		: latestAssistantProtocolContent;
-	const livePreflightContent = liveAssistantContent || liveOutput;
-	// info 后台子任务流可能在主轮 completed 后仍持续输出（TaskCreate 异步收尾），
-	// info 此时按 live 透传窗口渲染 liveOutput，不受主 agent 终态限制
-	const hasLiveSubAgentStream = Boolean(liveOutput);
-	const preflightContent =
-		isWorking || hasLiveSubAgentStream ? livePreflightContent : historicalPreflightContent;
-	const shouldRenderPreflight =
-		Boolean(liveThinking) ||
-		((isWorking || hasLiveSubAgentStream) && Boolean(preflightContent)) ||
-		hasHistoricalPreflightContent(preflightContent);
+	const liveThinking = selectedAgent?.liveThinking?.trim() ?? '';
+	// info 运行中实时轨迹：legacy 工具标记正文优先，回退纯文本输出（与主对话 preflight 同源）
+	const livePreflightContent = selectedAgent?.liveAssistantContent?.trim() || selectedAgent?.liveOutput?.trim() || '';
+	const sessionMessages = selectedAgent?.messages ?? [];
+	// info 终态兜底正文：消息表为空但存档了完整助手内容时仍可回放
 	const fallbackOutcomeContent =
-		!isWorking && assistantMessages.length === 0 && lastAssistantFullContent
-			? lastAssistantFullContent
-			: '';
+		!isWorking && sessionMessages.length === 0 ? (selectedAgent?.lastAssistantFullContent?.trim() ?? '') : '';
+	const hasRenderedAssistant = sessionMessages.some((message) => message.role === 'assistant');
+	const elapsed = selectedAgent ? formatElapsedMs(selectedAgent.updatedAt - selectedAgent.startedAt) : '';
+	const canInteract = Boolean(selectedAgent && threadId);
+
 	const scrollViewportRef = useRef<HTMLDivElement | null>(null);
 	const shouldStickToBottomRef = useRef(true);
 	const lastAgentIdRef = useRef<string | null>(null);
 	const autoScrollFrameRef = useRef<number | null>(null);
 
+	// info 消息流自动置底：切换子任务或用户停留在底部时跟随最新内容
 	useEffect(() => {
 		const viewport = scrollViewportRef.current;
 		if (!viewport || !selectedAgent) {
@@ -299,8 +193,9 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 				autoScrollFrameRef.current = null;
 			}
 		};
-	}, [assistantMessages.length, isWorking, liveAssistantContent, liveOutput, liveThinking, selectedAgent]);
+	}, [sessionMessages.length, isWorking, livePreflightContent, liveThinking, selectedAgent]);
 
+	/** 记录用户是否仍停留在底部（离开后不再强制跟随） */
 	const onTranscriptScroll = () => {
 		const viewport = scrollViewportRef.current;
 		if (!viewport) {
@@ -314,7 +209,6 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 	const [busyAction, setBusyAction] = useState<'' | 'send' | 'wait' | 'resume' | 'close'>('');
 	const [draftText, setDraftText] = useState('');
 	const [interrupt, setInterrupt] = useState(false);
-	const canInteract = Boolean(selectedAgent && threadId);
 
 	/** 发送后续消息（成功后清空输入；失败由 hook toast 反馈并保留文本） */
 	const handleSend = async (): Promise<void> => {
@@ -376,110 +270,65 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 		}
 	};
 
+	// info 复用主对话 ChatMarkdown 的公共参数（workspace / 文件动作 / 回滚标记）
+	const markdownShared = {
+		agentUi: true as const,
+		workspaceRoot,
+		onOpenAgentFile,
+		revertedPaths,
+		revertedChangeKeys,
+		allowAgentFileActions: true,
+		skipPlanTodo: true as const,
+	};
+	const usage: TurnTokenUsage | null = selectedAgent?.usage
+		? {
+				inputTokens: selectedAgent.usage.inputTokens,
+				outputTokens: selectedAgent.usage.outputTokens,
+		  }
+		: null;
+
 	return (
-		<div className="ref-agent-session-shell ref-agent-session-shell--single">
-			<button
-				type="button"
-				className="ref-team-sidebar-close"
-				onClick={onClose}
-				aria-label={t('common.close')}
-				title={t('common.close')}
-			>
-				<IconCloseSmall />
-			</button>
-			{// info 宿主条目（主循环会话）无子任务内容时按空态展示（对齐 Async：主循环不产生子 Agent，
-			// info 侧栏应显示「启动后台 Agent…」引导而非空白详情）
-			!threadId || !session || !selectedAgent || !hasSubAgentContent(selectedAgent) ? (
-				<div className="ref-team-sidebar-empty">
-					<div className="ref-agent-plan-status-main">
-						<div className="ref-agent-plan-status-title">{t('agent.session.emptyTitle')}</div>
-						<p className="ref-agent-plan-status-body">{t('agent.session.emptyBody')}</p>
-					</div>
-				</div>
-			) : (
-				<section className="ref-agent-session-single-detail">
-					{navAgents.length > 1 ? (
-						<div
-							className="ref-agent-session-agent-list"
-							role="listbox"
-							aria-label={t('agent.session.kicker')}
-						>
-							{navAgents.map((agent) => {
-								const rowSelected = agent.id === selectedAgent.id;
-								const elapsed = formatElapsedMs((agent.updatedAt ?? agent.startedAt) - agent.startedAt);
-								const canPick = Boolean(onSelectAgent);
-								return (
-									<button
-										key={agent.id}
-										type="button"
-										role="option"
-										aria-selected={rowSelected}
-										disabled={!canPick}
-										title={agent.title}
-										className={`ref-agent-session-agent-row ${rowSelected ? 'is-active' : ''}`}
-										onClick={() => onSelectAgent?.(agent.id)}
-									>
-										<span
-											className={`ref-agent-session-agent-row-lead ref-agent-session-status--${agent.status}`}
-											aria-hidden
-										>
-											{agentStatusIcon(agent.status)}
-										</span>
-										<span className="ref-agent-session-agent-row-stack">
-											<span className="ref-agent-session-agent-row-title">{agent.title}</span>
-											<span className="ref-agent-session-agent-row-meta">
-												<span
-													className={`ref-agent-session-status ref-agent-session-status--${agent.status}`}
-												>
-													{statusLabel(t, agent.status)}
-												</span>
-												{agent.readOnly ? (
-													<AgentReadOnlyBadge label={t('agent.session.readOnly')} />
-												) : null}
-												{agent.status === 'running' && agent.completionPercent !== undefined ? (
-													<span className="ref-agent-session-agent-row-pct">
-														{t('agent.session.progressLabel', { percent: agent.completionPercent })}
-													</span>
-												) : null}
-												{elapsed ? (
-													<span className="ref-agent-session-agent-row-elapsed">{elapsed}</span>
-												) : null}
-												{agent.usage ? (
-													<span
-														className="ref-agent-session-agent-row-usage"
-														title={t('agent.session.usageTitle')}
-													>
-														{t('agent.session.usageLabel', {
-															input: agent.usage.inputTokens,
-															output: agent.usage.outputTokens,
-														})}
-													</span>
-												) : null}
-											</span>
-										</span>
-									</button>
-								);
-							})}
-						</div>
+		<div className="ref-agent-session-shell">
+			{/* 标题栏两行结构：首行标题与关闭常驻，次行状态/用量/操作，窄栏与宽抽屉均不挤压缩放 */}
+			<header className="ref-agent-session-panel-head">
+				<div className="ref-agent-session-panel-head-row">
+					{selectedAgent ? (
+						<span className={`ref-agent-session-status-icon-wrap ref-agent-session-status--${selectedAgent.status}`} aria-hidden>
+							{agentStatusIcon(selectedAgent.status)}
+						</span>
 					) : null}
-					<header className="ref-agent-session-single-head">
-					<div className="ref-agent-session-single-title-stack">
-						<span className="ref-agent-session-kicker">{t('agent.session.kicker')}</span>
-						<strong className="ref-agent-session-single-title" title={selectedAgent.title}>{selectedAgent.title}</strong>
+					<strong
+						className="ref-agent-session-panel-title"
+						title={selectedAgent?.title ?? t('agent.session.emptyTitle')}
+					>
+						{selectedAgent?.title ?? t('agent.session.emptyTitle')}
+					</strong>
+					<button
+						type="button"
+						className="ref-agent-session-panel-close"
+						onClick={onClose}
+						aria-label={t('common.close')}
+						title={t('common.close')}
+					>
+						<IconCloseSmall />
+					</button>
+				</div>
+				{/* 次行：状态/只读徽章/Token/耗时/完成度 + 会话操作按钮；无内容时不占位 */}
+				{selectedAgent ? (
+					<div className="ref-agent-session-panel-head-row ref-agent-session-panel-head-row--meta">
 						<span className={`ref-agent-session-status ref-agent-session-status--${selectedAgent.status}`}>
 							{statusLabel(t, selectedAgent.status)}
 						</span>
-						{selectedAgent.readOnly ? (
-							<AgentReadOnlyBadge label={t('agent.session.readOnly')} />
-						) : null}
-						{selectedAgent.usage ? (
+						{selectedAgent.readOnly ? <AgentReadOnlyBadge label={t('agent.session.readOnly')} /> : null}
+						{usage ? (
 							<span className="ref-agent-session-usage" title={t('agent.session.usageTitle')}>
 								{t('agent.session.usageLabel', {
-									input: selectedAgent.usage.inputTokens,
-									output: selectedAgent.usage.outputTokens,
+									input: usage.inputTokens,
+									output: usage.outputTokens,
 								})}
 							</span>
 						) : null}
+						{elapsed ? <span className="ref-agent-session-usage">{elapsed}</span> : null}
 						{isWorking && selectedAgent.completionPercent !== undefined ? (
 							<span className="ref-agent-session-progress" title={t('agent.session.progressTitle')}>
 								<progress
@@ -492,9 +341,8 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 								</span>
 							</span>
 						) : null}
-					</div>
-					{canInteract ? (
-							<div className="ref-agent-session-actions">
+						{canInteract ? (
+							<span className="ref-agent-session-panel-actions">
 								{onOpenAgentTranscript && selectedAgent.transcriptPath ? (
 									<button
 										type="button"
@@ -534,104 +382,152 @@ export const AgentSessionPanel = memo(function AgentSessionPanel({
 										{t('agent.session.close')}
 									</button>
 								) : null}
-							</div>
+							</span>
 						) : null}
-					</header>
-					<div
-						className="ref-agent-session-single-body"
-						ref={scrollViewportRef}
-						onScroll={onTranscriptScroll}
-					>
-						<div className="ref-agent-session-reply-stream">
-							{/* info 终态结构化输出卡片：schema 字段渲染，无法解析时仍走下方纯文本回复 */}
-							{!isWorking && selectedAgent?.structuredResult !== undefined ? (
-								<AgentStructuredResultCard
-									result={selectedAgent.structuredResult}
-									schemaMode={selectedAgent.schemaMode}
-									schemaFallback={selectedAgent.schemaFallback}
-								/>
-							) : null}
-							{shouldRenderPreflight
-								? renderAgentReply(`agent-preflight-${selectedAgent.id}`, preflightContent, {
-										workspaceRoot,
-										onOpenAgentFile,
-										revertedPaths,
-										revertedChangeKeys,
-										isWorking,
-										liveThinking,
-										lastUsage: null,
-										typewriter: isWorking,
-										renderMode: 'preflight',
-										// info 后台子任务流存活时保持 live 透传切分，避免主轮结束后
-										// info liveOutput 被切分函数清出 preflight 导致抽屉内容消失
-										preserveLivePreflight: isWorking || hasLiveSubAgentStream,
-									})
-								: null}
-							{assistantMessages.map((message, index) =>
-								renderAgentReply(`agent-reply-${selectedAgent.id}-${index}`, message.content, {
-									workspaceRoot,
-									onOpenAgentFile,
-									revertedPaths,
-									revertedChangeKeys,
-									renderMode: renderModeForAssistantContent(message.content),
-								})
-							)}
-							{fallbackOutcomeContent
-								? renderAgentReply(`agent-outcome-${selectedAgent.id}`, fallbackOutcomeContent, {
-										workspaceRoot,
-										onOpenAgentFile,
-										revertedPaths,
-										revertedChangeKeys,
-										renderMode: renderModeForAssistantContent(fallbackOutcomeContent),
-									})
-								: null}
-							{assistantMessages.length === 0 &&
-							!fallbackOutcomeContent &&
-							!shouldRenderPreflight &&
-							!isWorking &&
-							!liveThinking &&
-							!liveOutput ? (
-								<div className="ref-team-role-empty-state">{t('agent.session.emptyReply')}</div>
-							) : null}
+					</div>
+				) : null}
+			</header>
+
+			{/* 子任务切换：横向 chips（多任务时可切换，单任务不渲染） */}
+			{navAgents.length > 1 ? (
+				<div className="ref-agent-session-agent-list" role="listbox" aria-label={t('agent.session.kicker')}>
+					{navAgents.map((agent) => {
+						const rowSelected = agent.id === selectedAgent?.id;
+						const canPick = Boolean(onSelectAgent);
+						return (
+							<button
+								key={agent.id}
+								type="button"
+								role="option"
+								aria-selected={rowSelected}
+								disabled={!canPick}
+								title={agent.title}
+								className={`ref-agent-session-agent-row ${rowSelected ? 'is-active' : ''}`}
+								onClick={() => onSelectAgent?.(agent.id)}
+							>
+								<span
+									className={`ref-agent-session-agent-row-lead ref-agent-session-status--${agent.status}`}
+									aria-hidden
+								>
+									{agentStatusIcon(agent.status)}
+								</span>
+								<span className="ref-agent-session-agent-row-title">{agent.title}</span>
+								{agent.status === 'running' && agent.completionPercent !== undefined ? (
+									<span className="ref-agent-session-agent-row-pct">
+										{t('agent.session.progressLabel', { percent: agent.completionPercent })}
+									</span>
+								) : null}
+							</button>
+						);
+					})}
+				</div>
+			) : null}
+
+			<div className="ref-agent-session-transcript" ref={scrollViewportRef} onScroll={onTranscriptScroll}>
+				{!threadId || !session || !selectedAgent || !hasSubAgentContent(selectedAgent) ? (
+					<div className="ref-agent-session-empty">
+						<div className="ref-agent-plan-status-main">
+							<div className="ref-agent-plan-status-title">{t('agent.session.emptyTitle')}</div>
+							<p className="ref-agent-plan-status-body">{t('agent.session.emptyBody')}</p>
 						</div>
 					</div>
-					{onSendAgentInput && canInteract ? (
-						<div className="ref-agent-session-input-row">
-							<textarea
-								className="ref-agent-session-input-textarea"
-								value={draftText}
-								placeholder={t('agent.session.messagePlaceholder')}
-								rows={2}
-								onChange={(e) => setDraftText(e.target.value)}
-								onKeyDown={(e) => {
-									if (e.key === 'Enter' && !e.shiftKey) {
-										e.preventDefault();
-										void handleSend();
-									}
-								}}
+				) : (
+					<>
+						{/* 终态结构化输出卡片：schema 字段渲染，无法解析时仍走下方纯文本回复 */}
+						{!isWorking && selectedAgent.structuredResult !== undefined ? (
+							<AgentStructuredResultCard
+								result={selectedAgent.structuredResult}
+								schemaMode={selectedAgent.schemaMode}
+								schemaFallback={selectedAgent.schemaFallback}
 							/>
-							<div className="ref-agent-session-input-tools">
-								<label className="ref-agent-session-input-interrupt">
-									<input
-										type="checkbox"
-										checked={interrupt}
-										onChange={(e) => setInterrupt(e.target.checked)}
+						) : null}
+						{/* 完整会话消息：user 气泡 + assistant 回复，与主对话同一渲染路径 */}
+						{sessionMessages.map((message, index) =>
+							message.role === 'user' ? (
+								<div key={`u-${index}`} className="ref-msg-slot ref-msg-slot--user">
+									<div className="ref-msg-user ref-agent-session-user-msg">{message.content}</div>
+								</div>
+							) : (
+								<div key={`a-${index}`} className="ref-msg-slot ref-msg-slot--assistant">
+									<div className="ref-msg-assistant-body">
+										{/* info 子代理面板无吸顶需求：过程区与结果区一次渲染，避免重复解析 */}
+										<ChatMarkdown {...markdownShared} content={message.content} />
+									</div>
+								</div>
+							)
+						)}
+						{/* 运行中实时轨迹：思考 + 工具活动，打字机跟随输出 */}
+						{isWorking && (liveThinking || livePreflightContent) ? (
+							<div className="ref-msg-slot ref-msg-slot--assistant">
+								<div className="ref-msg-assistant-body">
+									<ChatMarkdown
+										{...markdownShared}
+										content={livePreflightContent}
+										showAgentWorking
+										typewriter
+										renderMode="preflight"
+										preserveLivePreflight
+										liveThoughtMeta={{
+											phase: livePreflightContent ? 'streaming' : 'thinking',
+											elapsedSeconds: 0,
+											streamingThinking: liveThinking,
+											tokenUsage: usage,
+										}}
 									/>
-									<span>{t('agent.session.interrupt')}</span>
-								</label>
-								<button
-									type="button"
-									className="ref-agent-session-send-btn"
-									disabled={!draftText.trim() || busyAction !== ''}
-									onClick={() => void handleSend()}
-								>
-									{t('common.send')}
-								</button>
+								</div>
 							</div>
-						</div>
-					) : null}
-				</section>
-			)}
+						) : null}
+						{/* 终态兜底正文：无消息记录但存在存档时回放 */}
+						{fallbackOutcomeContent ? (
+							<div className="ref-msg-slot ref-msg-slot--assistant">
+								<div className="ref-msg-assistant-body">
+									<ChatMarkdown {...markdownShared} content={fallbackOutcomeContent} />
+								</div>
+							</div>
+						) : null}
+						{/* 空回复提示：非运行中且无任何助手内容时 */}
+						{!isWorking && !hasRenderedAssistant && !fallbackOutcomeContent ? (
+							<div className="ref-team-role-empty-state">{t('agent.session.emptyReply')}</div>
+						) : null}
+					</>
+				)}
+			</div>
+
+			{onSendAgentInput && canInteract ? (
+				<div className="ref-agent-session-input-row">
+					<textarea
+						className="ref-agent-session-input-textarea"
+						value={draftText}
+						placeholder={t('agent.session.messagePlaceholder')}
+						rows={2}
+						onChange={(e) => setDraftText(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' && !e.shiftKey) {
+								e.preventDefault();
+								void handleSend();
+							}
+						}}
+					/>
+					<div className="ref-agent-session-input-tools">
+						<label className="ref-agent-session-input-interrupt">
+							<input
+								type="checkbox"
+								checked={interrupt}
+								onChange={(e) => setInterrupt(e.target.checked)}
+							/>
+							<span>{t('agent.session.interrupt')}</span>
+						</label>
+						<button
+							type="button"
+							className="ref-agent-session-send-btn"
+							disabled={!draftText.trim() || busyAction !== ''}
+							onClick={() => void handleSend()}
+						>
+							{t('common.send')}
+						</button>
+					</div>
+				</div>
+			) : null}
 		</div>
 	);
 });

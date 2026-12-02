@@ -1,7 +1,7 @@
 /**
  * useSideConversationChat 测试
  * 覆盖：挂载加载消息、send 载荷与乐观追加、流式 delta 隔离（写 side store 而非全局 streamingStore）、
- * 他线程事件不串流、done 后 loadMessages 刷新、stop 中止
+ * 他线程事件不串流、done 后 loadMessages 刷新、stop 中止、非激活暂停订阅
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -17,6 +17,12 @@ import type { ChatMessage } from '../../../types/threadTypes';
 
 /** 收集 subscribeChat 回调（测试派发流式事件用） */
 const chatListeners = new Set<(raw: unknown) => void>();
+
+/** 等待一帧：触发 side store 的 rAF 合帧发布 */
+const nextFrame = (): Promise<void> =>
+	new Promise<void>((resolve) => {
+		requestAnimationFrame(() => resolve());
+	});
 
 /** 构造假 shell（invoke + subscribeChat） */
 const makeShell = () => {
@@ -71,7 +77,9 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 		await waitFor(() => {
 			expect(result.current.messages).toEqual(msgs);
@@ -86,7 +94,9 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 
 		await act(async () => {
@@ -112,7 +122,9 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 
 		await act(async () => {
@@ -122,8 +134,9 @@ describe('useSideConversationChat', () => {
 			streamNonce: number;
 		}).streamNonce;
 
-		act(() => {
+		await act(async () => {
 			emit({ type: 'delta', threadId: 't1', text: '你好', streamNonce: nonce });
+			await nextFrame();
 		});
 		expect(result.current.liveStream.text).toBe('你好');
 		// info 隔离断言：全局 store 未被 side 流写入
@@ -138,13 +151,56 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 
-		act(() => {
+		await act(async () => {
 			emit({ type: 'delta', threadId: 'other', text: '别的话', streamNonce: 1 });
+			await nextFrame();
 		});
 		expect(result.current.liveStream.text).toBe('');
+	});
+
+	it('非激活时暂停订阅：流式更新不触发重渲染，切回激活后恢复最新快照', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result, rerender } = renderHook(
+			({ active }: { active: boolean }) =>
+				useSideConversationChat({ shell, threadId: 't1', deps, active }),
+			{ initialProps: { active: true } },
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题');
+		});
+		const nonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+
+		// 切非激活：后续 delta 只累积到 store，不通知订阅
+		await act(async () => {
+			rerender({ active: false });
+		});
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '离线累积', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('');
+
+		// 切回激活：flushNow 立即发布累积正文
+		await act(async () => {
+			rerender({ active: true });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('离线累积');
 	});
 
 	it('done 后清空 side store 并经 loadMessages 刷新消息', async () => {
@@ -159,7 +215,9 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 
 		await act(async () => {
@@ -170,9 +228,10 @@ describe('useSideConversationChat', () => {
 		}).streamNonce;
 		const before = invoke.mock.calls.filter(([action]) => action === 'threads:messages').length;
 
-		act(() => {
+		await act(async () => {
 			emit({ type: 'delta', threadId: 't1', text: '回', streamNonce: nonce });
 			emit({ type: 'done', threadId: 't1', streamNonce: nonce });
+			await nextFrame();
 		});
 		expect(result.current.liveStream.text).toBe('');
 		await waitFor(() => {
@@ -191,7 +250,9 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const { result } = renderHook(() => useSideConversationChat(shell, 't1', deps));
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
 		await waitForLoaded(invoke, 't1');
 
 		await act(async () => {
@@ -210,8 +271,8 @@ describe('useSideConversationChat', () => {
 			}
 			return { ok: true };
 		});
-		const a = renderHook(() => useSideConversationChat(shell, 'ta', deps));
-		const b = renderHook(() => useSideConversationChat(shell, 'tb', deps));
+		const a = renderHook(() => useSideConversationChat({ shell, threadId: 'ta', deps }));
+		const b = renderHook(() => useSideConversationChat({ shell, threadId: 'tb', deps }));
 		await waitForLoaded(invoke, 'ta');
 		await waitForLoaded(invoke, 'tb');
 
@@ -228,10 +289,11 @@ describe('useSideConversationChat', () => {
 			streamNonce: number;
 		}).streamNonce;
 
-		act(() => {
+		await act(async () => {
 			emit({ type: 'delta', threadId: 'ta', text: '答A', streamNonce: nonceA });
 			emit({ type: 'delta', threadId: 'tb', text: '答B', streamNonce: nonceB });
 			emit({ type: 'delta', threadId: 'ta', text: '续', streamNonce: nonceA });
+			await nextFrame();
 		});
 		expect(a.result.current.liveStream.text).toBe('答A续');
 		expect(b.result.current.liveStream.text).toBe('答B');
