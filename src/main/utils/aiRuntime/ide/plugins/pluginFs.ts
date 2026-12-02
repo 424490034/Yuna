@@ -147,10 +147,44 @@ export interface CordisPackageMeta {
 }
 
 /**
+ * 读取 package.json 中的 dsh.bundle 补丁声明并校验补丁文件存在。
+ *
+ * 新版官方 bundle 插件的标准形态：`dsh.bundle.patch` 指向相对路径的 cordis 补丁清单，
+ * 且**不声明** `@deepseek-ai/cordis` 对等依赖（对等依赖改为按具体能力包声明）。
+ * 仅当声明的补丁文件确实存在时才采信，避免把残缺包当插件。
+ *
+ * @param pluginDir 插件目录
+ * @param pkg 已解析的 package.json 对象
+ * @returns 补丁清单绝对路径；不构成合法 bundle 声明时 null
+ */
+function resolveDshBundlePatchSync(pluginDir: string, pkg: Record<string, unknown>): string | null {
+  const dsh = pkg.dsh;
+  if (!dsh || typeof dsh !== 'object' || Array.isArray(dsh)) {
+    return null;
+  }
+  const bundle = (dsh as { bundle?: unknown }).bundle;
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    return null;
+  }
+  const patch = (bundle as { patch?: unknown }).patch;
+  if (typeof patch !== 'string' || !patch.trim()) {
+    return null;
+  }
+  const patchPath = path.resolve(pluginDir, patch.trim());
+  // info 补丁必须落在插件目录内且真实存在
+  if (!isPathInsideRoot(patchPath, pluginDir) || !fs.existsSync(patchPath)) {
+    return null;
+  }
+  return patchPath;
+}
+
+/**
  * 识别 cordis 插件包（无清单文件的标准形态）。
  *
- * 判据为机械特征：package.json 声明 `@deepseek-ai/cordis` 作为对等依赖且有模块入口。
- * 生态里的能力插件（工具/命令/技能）普遍是这种形态，不会自带 plugin.json。
+ * 判据为机械特征，两条任一成立即可：
+ *   1. 旧形态：package.json 声明 `@deepseek-ai/cordis` 作为对等依赖且有模块入口
+ *   2. 新形态：package.json 声明 `dsh.bundle.patch` 且补丁文件存在，并有模块入口
+ * 生态里的能力插件（工具/命令/技能）普遍是这两种形态，不会自带 plugin.json。
  *
  * @param pluginDir 插件目录
  * @returns 包元数据；不符合 cordis 插件包形态时 null
@@ -170,15 +204,18 @@ export function readCordisPackageMetaSync(pluginDir: string): CordisPackageMeta 
     return null;
   }
   const pkg = parsed as Record<string, unknown>;
-  const peer = pkg.peerDependencies;
-  if (!peer || typeof peer !== 'object' || Array.isArray(peer)) {
-    return null;
-  }
-  if (!Object.prototype.hasOwnProperty.call(peer, '@deepseek-ai/cordis')) {
-    return null;
-  }
   const main = typeof pkg.main === 'string' ? pkg.main.trim() : '';
   if (!main) {
+    return null;
+  }
+  const peer = pkg.peerDependencies;
+  const hasCordisPeer =
+    Boolean(peer) &&
+    typeof peer === 'object' &&
+    !Array.isArray(peer) &&
+    Object.prototype.hasOwnProperty.call(peer, '@deepseek-ai/cordis');
+  // info 两条判据任一成立即认定为 cordis 插件包
+  if (!hasCordisPeer && !resolveDshBundlePatchSync(pluginDir, pkg)) {
     return null;
   }
   const name = typeof pkg.name === 'string' && pkg.name.trim() ? pkg.name.trim() : path.basename(pluginDir);

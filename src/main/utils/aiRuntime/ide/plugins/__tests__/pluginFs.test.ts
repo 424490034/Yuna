@@ -106,6 +106,39 @@ describe('清单多形态识别（三位置双生态 + 自有格式兼容）', (
     expect(resolveCordisPackageEntrySync(dir)).toBeNull();
   });
 
+  test('dsh.bundle 声明（新版官方清单形态）算可识别目录', () => {
+    // info 新版官方 bundle 用 package.json 的 dsh.bundle.patch 声明补丁清单，
+    // info 不声明 cordis 对等依赖；这类插件此前会被判为「非插件目录」而无法安装
+    const dir = path.join(tmpRoot, 'p-dsh-bundle');
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonAtomic(path.join(dir, 'package.json'), {
+      name: 'dsh-vendor-bundle',
+      version: '0.7.2',
+      main: 'lib/index.js',
+      peerDependencies: { '@deepseek-ai/dsh-mcp-client': '>=0.2.1-rc.2 <0.3.0' },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    });
+    fs.writeFileSync(
+      path.join(dir, 'cordis.patch.yml'),
+      "- insert:\n    - id: demo\n      name: dsh-vendor-bundle\n",
+      'utf8',
+    );
+    expect(isRecognizedPluginDirectorySync(dir)).toBe(true);
+    expect(resolveCordisPackageEntrySync(dir)).toBe('lib/index.js');
+  });
+
+  test('dsh.bundle 声明但补丁清单缺失时不按 bundle 识别', () => {
+    // info 只有声明没有实际补丁文件时不可信，避免把残缺包当插件
+    const dir = path.join(tmpRoot, 'p-dsh-bundle-broken');
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonAtomic(path.join(dir, 'package.json'), {
+      name: 'dsh-vendor-broken',
+      main: 'lib/index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    });
+    expect(isRecognizedPluginDirectorySync(dir)).toBe(false);
+  });
+
   test('内容根推导：约定目录内清单取父目录', () => {
     const dir = makePluginDir('p6', '.claude-plugin/plugin.json', { name: 'p6' });
     expect(pluginContentRootFromManifestPath(path.join(dir, '.claude-plugin', 'plugin.json'))).toBe(dir);
