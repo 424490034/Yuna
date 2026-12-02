@@ -1073,6 +1073,14 @@ export enum NodeIPCServerUrl {
   GatewayModelAliasDelete = '/ai/gateway/model-alias/delete',
   GatewayUsageQuery = '/ai/gateway/usage/query',
 
+  // info 本地模型网关管理（多网关增删改查与启停）
+  LocalModelGatewayList = '/ai/local-model-gateway/list',
+  LocalModelGatewayCreate = '/ai/local-model-gateway/create',
+  LocalModelGatewayUpdate = '/ai/local-model-gateway/update',
+  LocalModelGatewayRemove = '/ai/local-model-gateway/remove',
+  LocalModelGatewayStart = '/ai/local-model-gateway/start',
+  LocalModelGatewayStop = '/ai/local-model-gateway/stop',
+
   // info Notepad 编辑器 - 文件读写
   NotepadReadFile = '/notepad/read-file',
   NotepadWriteFile = '/notepad/write-file',

@@ -20,9 +20,12 @@ const SettingsUsageStatsPanel = lazy(() =>
 const ModelPricingContent = lazy(() =>
 	import('./ModelPricingContent').then((m) => ({ default: m.ModelPricingContent })),
 );
+const LocalModelGatewayContent = lazy(() =>
+	import('./localGateway/LocalModelGatewayContent').then((m) => ({ default: m.LocalModelGatewayContent })),
+);
 
 /** 模型聚合面板 tab id */
-export type ModelsSettingsTabId = 'models' | 'modelPricing' | 'plan';
+export type ModelsSettingsTabId = 'models' | 'localGateway' | 'modelPricing' | 'plan';
 
 /** 面板入参（自 SettingsPage 透传） */
 export interface ModelsSettingsPanelProps {
@@ -90,6 +93,7 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 	/** Tab 文案定义 */
 	const tabs: SettingsTabDefinition<ModelsSettingsTabId>[] = [
 		{ id: 'models', label: t('settings.tab.models') },
+		{ id: 'localGateway', label: t('settings.tab.localModelGateway') },
 		{ id: 'modelPricing', label: t('settings.tab.modelPricing') },
 		{ id: 'plan', label: t('settings.tab.plan') },
 	];
@@ -116,6 +120,11 @@ export function ModelsSettingsPanel(props: ModelsSettingsPanelProps) {
 					onChangeProviderProxyOverride={props.onChangeProviderProxyOverride}
 					showTransientToast={props.showTransientToast}
 				/> : null}
+			</SettingsTabBody>
+			<SettingsTabBody hidden={tab !== 'localGateway'}>
+				<Suspense fallback={<SettingsPanelSkeleton />}>
+					{visited.has('localGateway') ? <LocalModelGatewayContent /> : null}
+				</Suspense>
 			</SettingsTabBody>
 			<SettingsTabBody hidden={tab !== 'modelPricing'}>
 			<Suspense fallback={<SettingsPanelSkeleton />}>
