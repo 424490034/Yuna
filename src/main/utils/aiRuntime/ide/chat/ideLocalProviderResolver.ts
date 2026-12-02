@@ -11,6 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { AIAssistantRuntimeConfig } from '../../core/types';
+import { resolveProviderApiKey } from '../../core/localBackendUrlCore';
 import type { ProviderIdentitySettings } from './providerIdentityRuntime';
 
 /** IDE 设置快照中模型条目形状（与渲染层 UserModelEntry 一致；编译期引用） */
@@ -88,8 +89,7 @@ export function buildIdeLocalProviderRuntimeConfig(
   if (!provider) {
     return null;
   }
-  const apiKey =
-    typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
+  const apiKey = resolveProviderApiKey(provider.apiKey, provider.baseURL);
   if (!apiKey) {
     return null;
   }

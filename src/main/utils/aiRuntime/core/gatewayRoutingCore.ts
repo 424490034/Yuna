@@ -7,6 +7,8 @@
  * store 检测：本地推理后端（转发上游未知）不发 store 字段。
  */
 
+import { isLocalBackendBaseUrl } from './localBackendUrlCore';
+
 /** service tier 家族（字段位置/取值按家族区分） */
 export type ServiceTierFamily = 'openai' | 'anthropic' | 'google';
 
@@ -68,10 +70,6 @@ export function applyGatewayRoutingParams(
 	}
 }
 
-/** 本地推理后端 host 特征（裸回环/常见本地推理端口/ollama 类路径） */
-const LOCAL_BACKEND_HOST_PATTERN =
-	/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
-
 /**
  * store 字段支持检测（URL 形态判定）：
  * - 本地推理后端（ollama/lmstudio/vllm 等裸回环端口）转发上游能力未知 → 不发 store；
@@ -79,15 +77,7 @@ const LOCAL_BACKEND_HOST_PATTERN =
  * - 无法解析 → 保守支持（不破坏既有请求）。
  */
 export function supportsStoreParam(baseUrl: string | undefined): boolean {
-	if (!baseUrl) {
-		return true;
-	}
-	try {
-		const host = new URL(baseUrl).host;
-		return !LOCAL_BACKEND_HOST_PATTERN.test(host);
-	} catch {
-		return true;
-	}
+	return !isLocalBackendBaseUrl(baseUrl);
 }
 
 /** OpenRouter host 判定（baseUrl host 命中 openrouter.ai） */

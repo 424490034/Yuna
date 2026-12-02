@@ -2301,6 +2301,9 @@ export const messagesEn: Record<string, string> = {
   'settings.builtinTools.edit': 'Edit',
   'settings.builtinTools.saving': 'Saving…',
   'settings.builtinTools.saveFailed': 'Save failed. Please try again later.',
+  'settings.agentCapabilityTools.title': 'Agent capability tools',
+  'settings.agentCapabilityTools.description':
+    'Allow the agent to call configured speech recognition, speech synthesis, local OCR, and workspace semantic search.',
   'settings.builtinTools.enableFailed': 'Failed to enable. Please try again later.',
   'settings.builtinTools.disableFailed': 'Failed to disable. Please try again later.',
   'settings.builtinTools.enableOnDemand': 'Enable this tool',

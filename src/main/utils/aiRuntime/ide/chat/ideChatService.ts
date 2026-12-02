@@ -36,6 +36,14 @@ import { StoreStorageKey } from '../../../../consts';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import { resolveProxyFetch } from '../../core/proxyFetch';
+import { resolveProviderApiKey } from '../../core/localBackendUrlCore';
+import { transcribeVoiceFile } from '../voice/voiceFileTranscription';
+import { synthesizeTtsFile } from '../voice/ttsFileSynthesis';
+import { playWavFile } from '../voice/ttsEngines/playAudio';
+import { ocrModelPaths } from '../../inference/ocrModelPaths';
+import { ocrInferenceService } from '../../inference/OcrInferenceService';
+import { fileProcessingService } from '../../inference/FileProcessingService';
+import { readAgentCapabilityToolsEnabled } from '../settings/agentCapabilityToolSettingsCore';
 // info provider 级停用断言（选 key 前统一拦截）
 import { assertProviderEnabled, ProviderDisabledError } from '../../core/providerPolicyCore';
 // info 账户池选中账户的凭据解析（同厂商切换；跨厂商不切换）
@@ -340,6 +348,16 @@ import {
   browserCapabilityInputSchema,
   computerCapabilityInputSchema,
 } from './capabilityToolSchemas';
+// info Agent 能力工具：总开关 + 就绪判定 + 四项工具装配
+import { collectAgentCapabilityReadiness } from './tools/capabilities/agentCapabilityToolReadiness';
+import { resolveAgentCapabilityToolPlan } from './tools/capabilities/agentCapabilityToolPlan';
+import { buildAgentCapabilityTools } from './tools/capabilities/agentCapabilityTools';
+import { searchWorkspaceSemantics } from './tools/capabilities/workspaceSemanticSearch';
+import { probePdfPageCount } from './tools/readMedia/pdfPageProbe';
+import {
+  PDF_PAGE_MAX_BYTES,
+  renderPdfPageImage,
+} from './tools/readMedia/pdfPageImageService';
 // info 能力调用高风险入参边界校验（可执行文件白名单 / 调试端点回环限制）
 import { checkCapabilityInput } from './capabilityInputGuard';
 // info IDE 接管端点提示：主进程解析真实 CDP 端口后追加到模型可见描述
@@ -8189,6 +8207,24 @@ function isComputerHeadlessSession(): boolean {
     getRequestContextValue<boolean>('headless') === true ||
     getRequestContextValue<boolean>('noInteractiveUI') === true
   );
+}
+
+/** 解析能力工具路径：绝对路径原样，相对路径限制在工作区内 */
+function resolveAgentToolPath(value: string, workspaceRoot?: string): string {
+  const trimmed = value.trim();
+  if (path.isAbsolute(trimmed) || !workspaceRoot) {
+    return trimmed;
+  }
+  const resolved = path.resolve(workspaceRoot, trimmed);
+  const relative = path.relative(workspaceRoot, resolved);
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('path is outside the workspace');
+  }
+  return resolved;
 }
 
 export async function buildIdeToolSet(
@@ -16276,6 +16312,72 @@ export async function buildIdeToolSet(
       });
     }
   }
+  // info Agent 能力工具：总开关开启且对应引擎/模型就绪时才进入工具面
+  const agentReadiness = await collectAgentCapabilityReadiness();
+  const agentPlan = resolveAgentCapabilityToolPlan({
+    enabled: readAgentCapabilityToolsEnabled(),
+    readiness: agentReadiness,
+  });
+  aiLogger.info(`[ide-agent] capability-tool-plan: ${JSON.stringify(agentPlan)}`);
+  if (agentPlan.enabled) {
+    Object.assign(
+      set,
+      buildAgentCapabilityTools({
+        plan: agentPlan,
+        descriptions: {
+          transcribe: catalogPromptText(
+            'tool.transcribe',
+            'Transcribe an audio file. Returns { text, engine }.',
+          ),
+          speak: catalogPromptText(
+            'tool.speak',
+            'Synthesize text to wav and optionally play it.',
+          ),
+          ocr: catalogPromptText(
+            'tool.ocr',
+            'Recognize text from an image or PDF.',
+          ),
+          semanticSearch: catalogPromptText(
+            'tool.semantic_search',
+            'Search the workspace semantically.',
+          ),
+        },
+        deps: {
+          voice: {
+            resolvePath: (value) => resolveAgentToolPath(value, workspaceRoot),
+            transcribe: (input) => transcribeVoiceFile(input),
+            synthesize: (input) => synthesizeTtsFile(input),
+            play: (filePath) => playWavFile(filePath),
+            outDir: path.join(app.getPath('userData'), 'tts-tool-output'),
+          },
+          ocr: {
+            resolvePath: (value) => resolveAgentToolPath(value, workspaceRoot),
+            extname: (value) => path.extname(value),
+            statFile: async (value) => {
+              try {
+                const stat = await fs.stat(value);
+                return { isFile: stat.isFile() };
+              } catch {
+                return null;
+              }
+            },
+            modelPaths: ocrModelPaths,
+            recognize: (paths, filePath, signal) =>
+              ocrInferenceService.recognize(paths, filePath, signal),
+            processPdf: async (filePath) =>
+              fileProcessingService.processPdf(filePath),
+            probePdf: probePdfPageCount,
+            renderPdfPage: renderPdfPageImage,
+            maxPdfPageBytes: PDF_PAGE_MAX_BYTES,
+          },
+          semantic: {
+            workspaceRoot,
+            search: searchWorkspaceSemantics,
+          },
+        },
+      }),
+    );
+  }
   // info 能力工具注册：外置浏览器（引擎互斥替换内置三工具）与电脑操作（开关控制）
   // info 工具集在会话构建期快照：引擎模式或电脑操作开关变更后新会话生效
   // info 注册位置在工作区守卫之外：无工作区会话同样可用桌面与浏览器能力
@@ -19406,8 +19508,7 @@ function resolveIdeEntryRuntimeConfig(
     }
     throw error;
   }
-  const apiKey =
-    typeof provider.apiKey === 'string' ? provider.apiKey.trim() : '';
+  const apiKey = resolveProviderApiKey(provider.apiKey, provider.baseURL);
   if (!apiKey) {
     return {
       ok: false,

@@ -2266,6 +2266,9 @@ export const messagesZhCN: Record<string, string> = {
   'settings.builtinTools.edit': '编辑',
   'settings.builtinTools.saving': '保存中…',
   'settings.builtinTools.saveFailed': '保存失败，请稍后重试',
+  'settings.agentCapabilityTools.title': 'Agent 能力工具',
+  'settings.agentCapabilityTools.description':
+    '允许 Agent 按需调用已配置的语音识别、语音合成、本地 OCR 与工作区语义检索。',
   'settings.builtinTools.enableFailed': '启用失败，请稍后重试',
   'settings.builtinTools.disableFailed': '停用失败，请稍后重试',
   'settings.builtinTools.enableOnDemand': '启用此工具',
