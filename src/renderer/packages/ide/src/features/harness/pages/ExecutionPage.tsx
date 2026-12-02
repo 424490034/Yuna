@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 执行页（核心页）：状态头 + 阶段筛选 + 工单列表 + 工单详情
  */
 import React, { useCallback, useMemo, useState } from 'react';
@@ -119,7 +119,6 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({ onOpenThread, init
 			<HarnessSection
 				title="执行器"
 				desc={`状态：${statusText}。破坏性动作需二次确认，按钮在执行期间保持 loading。`}
-				source="GET /ai/superagent/state、POST /ai/superagent/executor/pause"
 			>
 				<div className="harness-stathead">
 					{state ? (
@@ -170,7 +169,6 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({ onOpenThread, init
 			<HarnessSection
 				title={`工单列表 · ${FILTER_LABEL[filter]}`}
 				desc="每行统一三行高度，动作容器恒在，保证可扫读。"
-				source="GET /ai/superagent/tickets?stage="
 			>
 				{error ? (
 					<div className="harness-empty">
@@ -202,7 +200,6 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({ onOpenThread, init
 				<HarnessSection
 					title="工单详情"
 					desc="顺序固定：立即动作 → 发起 Trigger → Decision → 授权 → Input → 订阅 → 派工历史。"
-					source="GET /ai/superagent/tickets/:id"
 				>
 					{detail ? (
 						<TicketDetail

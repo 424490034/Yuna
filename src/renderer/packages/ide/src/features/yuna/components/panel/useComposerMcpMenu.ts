@@ -5,7 +5,7 @@ import { useI18n } from '../../i18n';
 import { useMcpStatusEvents } from '../../hooks/useMcpStatusEvents';
 import type { ComposerPlusMcpItem } from '../menus/ComposerPlusMenu';
 import type { McpServerConfig, McpServerStatus } from '../../types/mcpTypes';
-import { useAppShellChromeCore } from '../shell/appShellContexts';
+import { useAppShellChromeCoreOptional } from '../shell/appShellContexts';
 
 // info hook 输出：菜单项列表与启停/重试动作
 export interface UseComposerMcpMenuResult {
@@ -49,9 +49,14 @@ interface McpSaveResponse {
  * 嵌入面板 + 菜单 MCP 状态 Hook
  *
  * @param plusMenuOpen + 菜单展开态（展开即拉一次列表与状态，关闭保留已拉数据）
+ * @param chrome 嵌入宿主显式提供的壳（未传时回退 Chrome 上下文；均缺席时 MCP 菜单置空）
  */
-export function useComposerMcpMenu(plusMenuOpen: boolean): UseComposerMcpMenuResult {
-	const { shell } = useAppShellChromeCore();
+export function useComposerMcpMenu(
+	plusMenuOpen: boolean,
+	chrome?: { shell: Window['yunaShell'] },
+): UseComposerMcpMenuResult {
+	const injected = useAppShellChromeCoreOptional();
+	const shell = chrome?.shell ?? injected?.shell;
 	const { t } = useI18n();
 	// info 配置与一次性状态快照（真实 mcp:getServers / mcp:getStatuses）
 	const [configs, setConfigs] = useState<McpServerConfig[]>([]);

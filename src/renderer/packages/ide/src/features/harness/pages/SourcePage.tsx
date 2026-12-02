@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 来源页：每个来源是否在正常工作
  */
 import React, { useCallback } from 'react';
@@ -51,7 +51,6 @@ export const SourcePage: React.FC<SourcePageProps> = ({ onGoTrigger, onGoSetting
 			<HarnessSection
 				title="来源"
 				desc="每个来源一张卡：启用状态、健康、已验证事实、配置字段。开关立即生效，字段走保存条。"
-				source="GET /ai/superagent/sources"
 			>
 				{errorText ? (
 					<div className="harness-empty">{errorText}</div>
@@ -135,7 +134,6 @@ export const SourcePage: React.FC<SourcePageProps> = ({ onGoTrigger, onGoSetting
 			<HarnessSection
 				title="被过滤的 Trigger（24 小时）"
 				desc="未在监听范围而被过滤的事件也留痕并带原因码，点击到触发页查看去向。"
-				source="GET /ai/superagent/overview → problems(filtered)、GET /ai/superagent/threads"
 			>
 				<button type="button" className="harness-textbtn" onClick={onGoTrigger}>
 					去触发页查看
@@ -145,7 +143,6 @@ export const SourcePage: React.FC<SourcePageProps> = ({ onGoTrigger, onGoSetting
 			<HarnessSection
 				title="被丢弃的消息"
 				desc="与上方共用同一 24 小时窗口，用于回答「用户说发了消息但 Agent 没反应」。"
-				source="GET /ai/superagent/overview → flow.dropped"
 			>
 				<span className="harness-muted">丢弃数见概览页 24 小时漏斗。</span>
 			</HarnessSection>

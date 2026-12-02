@@ -8,6 +8,12 @@ import type {
 import type { AtComposerSlot } from '../../hooks/useComposerAtMention';
 import type { ComposerMode } from '../menus/ComposerPlusMenu';
 import type { ComposerSegment } from '../../utils/composerSegments';
+import type { YunaFolder } from '../../utils/workspaceFolders';
+import type { DirEntry } from '../../explorer/types';
+import type { WorkspaceFileSearchItem } from '../../hooks/useWorkspaceManager';
+import type { AgentCustomization } from '../../types/agentSettingsTypes';
+import type { PromptTemplateMenuItem } from '../../utils/composerSlashCommands';
+import type { CapabilitySettings } from '../../../../../../../../shared/ide/capabilitySettings';
 import type { ComposerAnchorSlot } from './ChatComposer';
 import type { ComposerOverlaysConfig } from './ComposerOverlays';
 import type { ComposerKnowledgeBasesControl } from './ComposerOverlays';
@@ -41,6 +47,20 @@ export interface UseComposerOverlaysControllerParams {
 	// info 本轮联网搜索开关（宿主传入时 + 菜单展示切换行）
 	webSearch?: boolean;
 	onToggleWebSearch?: (next: boolean) => void;
+	// info 文件树根列表（嵌入宿主多工作区 @ 浏览；未传时保持既有行为）
+	folders?: readonly YunaFolder[];
+	// info 根列表版本号（变化时校验当前文件树根是否仍存在）
+	foldersVersion?: number;
+	// info 按根读取目录条目（文件树逐级浏览）
+	listDir?: (rootKey: string, rel: string) => Promise<{ entries: DirEntry[]; truncated: boolean; total: number } | null>;
+	// info 项目内文件名搜索（文件树「在整个项目中搜索」行）
+	searchFilesInRoot?: (query: string, rootKey: string, limit?: number) => Promise<WorkspaceFileSearchItem[]>;
+	// info 嵌入宿主设置子集（未传时控制器回退 AppShell 设置上下文，IDE 主面板不传）
+	composerSettings?: {
+		mergedAgentCustomization: AgentCustomization;
+		promptTemplates: PromptTemplateMenuItem[];
+		capabilitySettings?: CapabilitySettings;
+	};
 }
 
 // info 控制器输出：四菜单配置 + 输入区同步/键盘回调

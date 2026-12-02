@@ -11,6 +11,7 @@ import type { SuperAgentDomainStore } from '../domainStore';
 import type { SubscriptionRegistry } from '../subscriptionRegistry';
 import type { SuperAgentStore } from '../storeCore';
 import { readPromptsOf, readSettingsBlockOf, readSettingsDtoOf, savePromptsOf, saveSettingsBlockOf } from '../settingsStore';
+import { readIdeModelCatalogItems } from '../modelCatalogSource';
 import { SETTINGS_GROUPS } from '../../../../../shared/ide/superagent/constants';
 import { ticketStage } from '../ticketCore';
 import { SA_REASONS, type SaReason } from '../../../../../shared/ide/superagent/codes';
@@ -497,8 +498,8 @@ export function buildOrchestratorTools(host: MainToolsHost): ToolDefinition[] {
             return { items: Object.entries(sources).map(([id, value]) => ({ id, value })) };
           }
           case 'models':
-            // info 模型目录来自现有模型服务，当前无条目时返回空列表而非伪造
-            return { items: [] };
+            // info 与面板 GET models 同源（IDE 设置 models 域）；无条目时返回空列表而非伪造
+            return { items: readIdeModelCatalogItems() };
           case 'decisions': {
             const decisions = domain
               .listDecisionsByKinds(['accept', 'ignore', 'stop', 'unavailable'], args.limit)

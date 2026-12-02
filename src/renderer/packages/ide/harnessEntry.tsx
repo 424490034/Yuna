@@ -6,10 +6,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyPlatformAttribute, bootstrapWindowTheme } from './src/features/yuna/utils/themeBootstrap';
+import { installPlatformYunaShell } from './src/features/yuna/shell/platformYunaShell';
 import { AppErrorBoundary } from './src/features/yuna/components/shell/AppErrorBoundary';
 import { HarnessApp } from './src/features/harness/index';
 
-// info 主题字体与令牌清单（与 IDE 入口同一批，去掉 macOS 专属与终端窗口专属样式）
+// info 主题字体与令牌清单（与 IDE 入口同一批，仅去掉终端窗口专属样式）
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
@@ -19,10 +20,16 @@ import './src/features/yuna/styles/tokens.css';
 import './src/features/yuna/styles/theme-dark.css';
 import './src/features/yuna/styles/theme-light.css';
 import './src/features/yuna/styles/motion.css';
+// info mac-codex 皮肤层：composer 控件条/胶囊的 dark 配色全在此文件，缺导会导致暗色下控件保持 light 底
+import './src/features/yuna/styles/mac-codex.css';
+import './src/features/yuna/styles/appended.css';
 import './src/features/harness/styles/harness.css';
 
 // info 平台标识（win32/darwin/linux），CSS 按平台区分标题栏等样式
 applyPlatformAttribute();
+
+// info 平台壳安装（与 IDE 入口同源）：composer 附件/工作区/语音设置等通道依赖 yunaShell
+installPlatformYunaShell();
 
 /** Harness 根节点 */
 const container = document.getElementById('root') as HTMLElement;
