@@ -51,12 +51,13 @@ import { readPluginDirSnapshotSync } from './pluginDirSnapshot';
 import { getCordisContributionVersion } from './cordis/cordisContributionRegistry';
 import { cordisPluginIdFor } from './cordis/cordisPluginId';
 import {
-  getActiveWorkflowGate,
   projectCordisContributions,
   toPluginCommandItems,
   toPluginSkillItems,
   toPluginToolItems,
 } from './cordis/aggregateBridge';
+import { filterByGate } from './cordis/cordisContributionTypes';
+import { readActivatedWorkflow } from './workflow/workflowActivationRegistry';
 import type { McpServerConfig } from '../../mcp/types';
 import { aiLogger } from '../../../logger';
 import { parseWorkflowContribution } from './workflow/workflowContributionCore';
@@ -640,6 +641,8 @@ export interface GetRuntimeStateOptions {
   userPluginsRoot?: string;
   /** overrides 映射（缺省用 Provider） */
   overrides?: PluginMcpOverridesMap;
+  /** 会话（线程）id：提供时按该会话激活的工作流做 RD9 门控过滤 */
+  threadId?: string;
 }
 
 /**
@@ -657,7 +660,9 @@ export async function getPluginRuntimeState(workspaceRoot: string | null, option
     discoveryVersion: getPluginDiscoveryVersion(),
     workspaceRoot,
     userPluginsRoot: userRoot,
-    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}#w${getActiveWorkflowGate() ?? ''}`,
+    // info 聚合口为全量投影（含 gate 标记透传），per-thread 门控过滤由消费点执行，
+    // info 因此缓存键不包含激活工作流状态（激活变化无需重扫盘）
+    overridesKey: `${pluginMcpOverridesCacheKey(overrides)}#c${cordisVersion}`,
   });
   if (runtimeCache && runtimeCache.key === cacheKey) {
     return runtimeCache.state;
@@ -713,11 +718,26 @@ export function mergeAgentWithPluginRuntime<
   options?: GetRuntimeStateOptions,
 ): Promise<T & { skills: Array<S | PluginSkillItem>; commands: Array<C | PluginCommandItem> }> {
   const base = agent ?? ({} as T);
-  return getPluginRuntimeState(workspaceRoot, options).then((runtime) => ({
-    ...base,
-    skills: mergeSkillsBySlug(runtime.skills, base.skills ?? []),
-    commands: [...(base.commands ?? []), ...runtime.commands],
-  }));
+  return getPluginRuntimeState(workspaceRoot, options).then((runtime) => {
+    // info RD9 门控：提供 threadId 时按该会话激活的工作流过滤 workflow 类贡献；
+    // info 无激活工作流时门控条目全部隐藏（非默认注入语义）；
+    // info 未提供 threadId（管理面/无会话上下文）：保持全量不过滤
+    if (options?.threadId) {
+      const activeWorkflowId = readActivatedWorkflow(options.threadId)?.id ?? null;
+      const gatedSkills = filterByGate(runtime.skills, activeWorkflowId);
+      const gatedCommands = filterByGate(runtime.commands, activeWorkflowId);
+      return {
+        ...base,
+        skills: mergeSkillsBySlug(gatedSkills, base.skills ?? []),
+        commands: [...(base.commands ?? []), ...gatedCommands],
+      };
+    }
+    return {
+      ...base,
+      skills: mergeSkillsBySlug(runtime.skills, base.skills ?? []),
+      commands: [...(base.commands ?? []), ...runtime.commands],
+    };
+  });
 }
 
 /**

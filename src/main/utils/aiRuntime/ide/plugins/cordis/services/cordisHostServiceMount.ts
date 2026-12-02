@@ -1,4 +1,4 @@
-﻿/**
+/**
  * cordisHostServiceMount — 把官方能力服务挂到 cordis 根 Context。
  *
  * 背景：DSH 生态插件的 `inject` 高频依赖 invariants / sessionProjections / systemPrompt

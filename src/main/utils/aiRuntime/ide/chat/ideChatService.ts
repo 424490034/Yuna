@@ -423,7 +423,7 @@ import { executePluginTool } from '../plugins/pluginToolRuntime';
 import { configureDshSessionScopeResolver, configureDshSessionCwdResolver } from '../plugins/cordis/services/dshSessionCompat';
 // info 插件贡献的系统提示词段（ctx.systemPrompt 注册结果并入静态段）
 import { readPluginPromptSections } from '../plugins/cordis/services/cordisHostServiceMount';
-import { readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
+import { readActivatedWorkflow, readWorkflowPromptBlock } from '../plugins/workflow/workflowActivationRegistry';
 // info 插件工具执行 around 层（RD10：tools/execute 瀑布短路回放）
 import { runCordisToolExecuteAround } from '../plugins/cordis/cordisToolExecuteWaterfall';
 // info 插件工具执行期的审批/提问应答器（ctx.approval / ctx.userQuestions 落到 IDE 交互卡）
@@ -6272,6 +6272,7 @@ async function recollectAssemblySkills(
   let skills: AgentPrepSkill[] = [...diskSkills, ...userSkills];
   try {
     // info 插件贡献合并（仅技能面；命令面与 skill:// 重发现无关不参与）
+    // info 重发现为管理面全量刷新（无会话上下文）：轮次注入以 prep 主流程清单为准（已按会话门控过滤）
     const merged = await mergeAgentWithPluginRuntime({ skills, commands: [] }, workspaceRoot);
     skills = merged.skills.map((item) => {
       const skill: AgentPrepSkill = item;
@@ -6406,6 +6407,8 @@ async function buildTurnSystemAppend(
           // info 传入合并了设置域补位的完整 skills：仅传 diskSkills 会在插件合并成功路径上静默丢弃 userSkills
           { skills, commands },
           workspaceRoot,
+          // info RD9 门控：按当前会话激活工作流过滤 workflow 类插件贡献（无 threadId 不过滤）
+          threadId ? { threadId } : {},
         );
         // info 插件贡献补齐 provider 标识（宿主候选已带 provider，缺省即插件来源）
         skills = merged.skills.map((item) => {
@@ -8028,7 +8031,12 @@ export async function buildIdeToolSet(
   // info 插件工具装配：JSON Schema 转模型工具，执行走脚本或 MCP；冲突名不覆盖内置工具
   try {
     const pluginState = await getPluginRuntimeState(workspaceRoot ?? null);
+    // info RD9 门控：workflow 类插件贡献仅在该工作流于当前会话激活时进入模型工具面
+    const activeWorkflowId = threadId ? (readActivatedWorkflow(threadId)?.id ?? null) : null;
     for (const pluginTool of pluginState.tools) {
+      if (pluginTool.gate && pluginTool.gate.id !== activeWorkflowId) {
+        continue;
+      }
       if (pluginTool.name in set) {
         continue;
       }

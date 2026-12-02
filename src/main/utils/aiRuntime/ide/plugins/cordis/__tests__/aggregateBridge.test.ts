@@ -1,22 +1,19 @@
 /**
  * @jest-environment node
  */
-// info 聚合桥测试：cordis 贡献注册 → 投影快照 → 门控过滤 → 插件卸载回收。
+// info 聚合桥测试：cordis 贡献注册 → 投影快照（gate 全量透传）→ 插件卸载回收。
+// info 门控过滤语义在消费点（RD9）：聚合口为全局快照，激活状态 per-thread，
+// info 进程级单值过滤会在多会话激活不同工作流时错误投影，故投影恒全量。
 import {
   disposeCordisContributions,
   registerCordisCommand,
   registerCordisSkill,
   registerCordisTool,
 } from '../cordisContributionRegistry';
-import {
-  getActiveWorkflowGate,
-  projectCordisContributions,
-  setActiveWorkflowGate,
-} from '../aggregateBridge';
+import { projectCordisContributions } from '../aggregateBridge';
 
 afterEach(() => {
   disposeCordisContributions();
-  setActiveWorkflowGate(null);
 });
 
 describe('cordis 贡献聚合桥', () => {
@@ -73,7 +70,7 @@ describe('cordis 贡献聚合桥', () => {
     ).toThrow(/already registered/i);
   });
 
-  it('无门控条目在未激活工作流时可见，门控条目被过滤', async () => {
+  it('投影全量透传 gate 标记（过滤由消费点按会话激活执行）', async () => {
     registerCordisTool({
       pluginId: 'plain',
       name: 'plain_tool',
@@ -87,11 +84,6 @@ describe('cordis 贡献聚合桥', () => {
       inputSchema: { type: 'object' },
       gate: { kind: 'workflow', id: 'idea' },
     });
-    const projected = await projectCordisContributions();
-    expect(projected.tools.map((tool) => tool.name)).toEqual(['plain_tool']);
-  });
-
-  it('激活工作流后对应门控条目可见，切换到其他工作流后再次隐藏', async () => {
     registerCordisSkill({
       pluginId: 'flow',
       slug: 'flow-skill',
@@ -100,14 +92,19 @@ describe('cordis 贡献聚合桥', () => {
       content: '# z',
       gate: { kind: 'workflow', id: 'idea' },
     });
-    setActiveWorkflowGate('idea');
-    expect(getActiveWorkflowGate()).toBe('idea');
-    const active = await projectCordisContributions();
-    expect(active.skills.map((skill) => skill.slug)).toEqual(['flow-skill']);
-
-    setActiveWorkflowGate('other');
-    const other = await projectCordisContributions();
-    expect(other.skills.map((skill) => skill.slug)).toEqual([]);
+    const projected = await projectCordisContributions();
+    // info 全量可见：无门控与门控条目都在投影中
+    expect(projected.tools.map((tool) => tool.name)).toEqual(['plain_tool', 'flow_tool']);
+    // info gate 标记随条目透传：消费点据此按激活工作流过滤
+    expect(projected.tools.find((tool) => tool.name === 'flow_tool')?.gate).toEqual({
+      kind: 'workflow',
+      id: 'idea',
+    });
+    expect(projected.tools.find((tool) => tool.name === 'plain_tool')?.gate).toBeUndefined();
+    expect(projected.skills.find((skill) => skill.slug === 'flow-skill')?.gate).toEqual({
+      kind: 'workflow',
+      id: 'idea',
+    });
   });
 
   it('插件整体卸载后其全部贡献被回收', async () => {

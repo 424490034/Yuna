@@ -139,6 +139,9 @@ export async function executeCordisTool(params: {
     if (timer) {
       clearTimeout(timer);
     }
+    // info 超时获胜后 execution 仍在后台运行：挂 no-op catch 消费插件后续 rejection，
+    // info 否则 unhandled rejection 会直接崩溃主进程（与崩溃隔离目标 RD4 相悖）
+    execution.catch(() => undefined);
   }
 }
 

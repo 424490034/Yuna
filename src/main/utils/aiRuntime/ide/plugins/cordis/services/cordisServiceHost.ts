@@ -116,6 +116,13 @@ function createScopedProxy(
   const proxy: Record<string, unknown> = {};
   for (const method of methodNames) {
     proxy[method] = (...args: unknown[]): unknown => {
+      // info 作用域外调用注册类方法会产生归属 (unknown) 的孤儿贡献（插件卸载时无法回收，
+      // 残留贡献在插件停用后仍可被模型调用）；此处先告警可观测，长期应挂到 fiber 归属
+      if (SCOPE_REQUIRED_METHODS.has(method) && pluginScope.getStore() === undefined) {
+        aiLogger.warn(
+          `[cordis] "${method}" called outside plugin scope: contribution will be orphaned (owner "(unknown)", not reclaimed on unload)`,
+        );
+      }
       const service = resolve();
       const fn = service[method];
       if (typeof fn !== 'function') {
@@ -126,6 +133,9 @@ function createScopedProxy(
   }
   return proxy;
 }
+
+/** 作用域外调用会产生孤儿贡献的注册/写入类方法 */
+const SCOPE_REQUIRED_METHODS = new Set(['register', 'registerProvider', 'setExecutor', 'guard']);
 
 /** tools 服务转发的方法名 */
 const TOOLS_METHODS = [

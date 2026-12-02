@@ -10,6 +10,14 @@
 import type { HookKind } from '../../core/hookContractCore';
 import type { SettingType } from '../settings/settingsRegistryCore';
 
+/** 贡献门控标记（RD9：workflow 类插件贡献仅在对应工作流激活的会话放行） */
+export interface PluginContributionGate {
+  /** 门控类型（当前仅 workflow） */
+  kind: 'workflow';
+  /** 工作流标识 */
+  id: string;
+}
+
 /** 工具脚本执行入口 */
 export interface PluginToolScriptExecution {
   /** 执行类型 */
@@ -60,6 +68,8 @@ export interface PluginToolItem {
   execution: PluginToolExecution;
   /** 来源域 */
   origin: 'user' | 'project';
+  /** 门控标记（RD9：workflow 类贡献仅激活会话放行；缺省 = 无门控） */
+  gate?: PluginContributionGate;
 }
 
 /** 插件钩子贡献 */

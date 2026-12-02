@@ -3,51 +3,31 @@
  *
  * 职责：
  *   1. 把 cordis 注册表中的工具/命令/技能投影为宿主聚合口形状（PluginToolItem 等）
- *   2. 施加 gated 投影（RD9）：按当前激活工作流过滤 workflow 类插件贡献
- *   3. 提供 activeWorkflow 门控的读写入口（M1 仅存储，M4 接真实快照）
+ *   2. 透传 gate 标记（RD9）：聚合口不做门控过滤，由带会话上下文的消费点按激活工作流放行
  *
  * 设计约束：本模块不依赖 cordis 运行时，纯读取注册表 + 形状转换。
+ * 门控语义：聚合口是全局快照（跨会话共享），激活状态是 per-thread 的——
+ * 进程级单值过滤会在多会话激活不同工作流时错误投影，因此过滤必须落在消费点。
  */
 import type {
   PluginCommandItem,
   PluginSkillItem,
 } from '../pluginContribution';
 import type { PluginToolItem } from '../pluginContributionExtended';
-import { filterByGate, type CordisContributionSnapshot } from './cordisContributionTypes';
+import type { CordisContributionSnapshot } from './cordisContributionTypes';
 import { listCordisContributions } from './cordisContributionRegistry';
 
-/** 当前激活工作流 id（null 表示无工作流，门控条目全部隐藏） */
-let activeWorkflowId: string | null = null;
-
 /**
- * 设置当前激活工作流门控
- *
- * @param id 工作流 id（null 清除）
- */
-export function setActiveWorkflowGate(id: string | null): void {
-  activeWorkflowId = id;
-}
-
-/**
- * 读取当前激活工作流门控
- *
- * @returns 工作流 id（null 表示无）
- */
-export function getActiveWorkflowGate(): string | null {
-  return activeWorkflowId;
-}
-
-/**
- * 投影 cordis 贡献（应用门控过滤）
+ * 投影 cordis 贡献（全量透传，含 gate 标记；门控过滤由消费点按会话激活执行）
  *
  * @returns 三类贡献快照
  */
 export function projectCordisContributions(): CordisContributionSnapshot {
   const registered = listCordisContributions();
   return {
-    tools: filterByGate(registered.tools, activeWorkflowId),
-    commands: filterByGate(registered.commands, activeWorkflowId),
-    skills: filterByGate(registered.skills, activeWorkflowId),
+    tools: [...registered.tools],
+    commands: [...registered.commands],
+    skills: [...registered.skills],
   };
 }
 
@@ -66,6 +46,7 @@ export function toPluginToolItems(snapshot: CordisContributionSnapshot): PluginT
     // info cordis 工具由运行时进程内执行，不走脚本/MCP 通道
     execution: { kind: 'cordis', pluginId: tool.pluginId },
     origin: 'user',
+    ...(tool.gate ? { gate: tool.gate } : {}),
   }));
 }
 
@@ -85,6 +66,7 @@ export function toPluginCommandItems(snapshot: CordisContributionSnapshot): Plug
     invocation: command.invocation,
     origin: 'user',
     pluginSourceName: command.pluginId,
+    ...(command.gate ? { gate: command.gate } : {}),
   }));
 }
 
@@ -105,5 +87,6 @@ export function toPluginSkillItems(snapshot: CordisContributionSnapshot): Plugin
     origin: 'user',
     pluginSourceName: skill.pluginId,
     pluginSourceKind: 'skill',
+    ...(skill.gate ? { gate: skill.gate } : {}),
   }));
 }
