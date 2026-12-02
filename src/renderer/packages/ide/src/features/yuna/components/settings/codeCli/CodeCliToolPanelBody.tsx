@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { Popover } from 'antd';
 import { PlusOutlined, QuestionCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { useI18n } from '../../../i18n';
-import type { CodeCliCore } from '../../../hooks/codeCli/useCodeCliCore';
 import type { ToolViewModel } from '../../../hooks/codeCli/panel/toolViewModel.types';
 import { CLI_TOOL_PROTOCOL_REQUIREMENT } from './cliTools';
 import { CodeCliPanelDialogs } from './CodeCliPanelDialogs';
@@ -32,8 +31,6 @@ import {
 
 // info 面板展开体组件 Props
 export interface CodeCliToolPanelBodyProps {
-  // info 核心层单例（安装/升级忙态集合数据源）
-  core: CodeCliCore;
   // info 当前工具视图模型
   vm: ToolViewModel;
   // info 弹窗挂载容器（Task 9/10 弹窗与浮层挂载窗口容器内预留）
@@ -41,7 +38,7 @@ export interface CodeCliToolPanelBodyProps {
 }
 
 /** 编码 CLI 面板展开体组件 */
-export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanelBodyProps) {
+export function CodeCliToolPanelBody({ vm, containerEl }: CodeCliToolPanelBodyProps) {
   // info i18n 翻译函数
   const { t } = useI18n();
   // info 上下文化 message 句柄（添加供应商引导提示）
@@ -60,9 +57,9 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
     [containerEl],
   );
   // info 当前工具是否安装中
-  const isInstalling = core.installingTools.has(vm.activeMeta.id);
+  const isInstalling = vm.isInstalling;
   // info 当前工具是否升级中
-  const isUpgrading = core.upgradingTools.has(vm.activeMeta.id);
+  const isUpgrading = vm.isUpgrading;
   // info 启动禁用提示（未选供应商时引导配置）
   const launchDisabledHint = !vm.versionCard.canLaunch
     ? t('settings.codeCli.panel.launchDisabledHint', { tool: vm.activeMeta.label })
@@ -146,11 +143,9 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
 
         {/* info ACP 对话接入开关（preset 有 acp 字段才渲染；写 toolState.acpEnabled 持久化） */}
         <CodeCliAcpSwitch
-          enabled={core.configs[vm.activeMeta.id]?.acpEnabled === true}
+          enabled={vm.acpEnabled}
           acpAvailable={isAcpCapableTool(vm.activeMeta.id)}
-          onToggle={(next) =>
-            core.writeConfig(vm.activeMeta.id, (prev) => ({ ...prev, acpEnabled: next }))
-          }
+          onToggle={vm.onToggleAcp}
         />
 
         {vm.connectionMismatch && (
@@ -233,3 +228,4 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
     </PanelWrapper>
   );
 }
+

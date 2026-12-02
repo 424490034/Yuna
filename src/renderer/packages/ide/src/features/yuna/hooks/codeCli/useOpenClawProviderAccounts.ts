@@ -4,6 +4,7 @@ import { axiosInstance } from '../../../../config/setupAxios';
 import { NodeIPCServerUrl } from '../../../../consts/request';
 import type { OpenClawProviderSnapshotResponse } from '../../types/codeCli';
 import type { ProviderAccount } from '../../types/codeCli';
+import { deepEqualJson } from './store/codeCliStable';
 
 /** 供应商账户快照 hook（挂载即拉取；失败置空不抛出；卸载安全） */
 export function useOpenClawProviderAccounts(): {
@@ -26,10 +27,13 @@ export function useOpenClawProviderAccounts(): {
       const res = await axiosInstance.get<OpenClawProviderSnapshotResponse>(
         NodeIPCServerUrl.OpenClawProviderSnapshot,
       );
-      if (mountedRef.current) setAccounts(res.data?.data?.accounts ?? []);
+      if (mountedRef.current) {
+        const next = res.data?.data?.accounts ?? [];
+        setAccounts((prev) => (deepEqualJson(prev, next) ? prev : next));
+      }
     } catch {
       // info 拉取失败静默置空，不向调用方抛出
-      if (mountedRef.current) setAccounts([]);
+      if (mountedRef.current) setAccounts((prev) => (prev.length === 0 ? prev : []));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
@@ -40,3 +44,4 @@ export function useOpenClawProviderAccounts(): {
 
   return { accounts, loading, refresh };
 }
+

@@ -2,7 +2,7 @@
  * 设置页共享 Tab 切换组件：TabBar 渲染 + 保挂载的 Tab 内容容器。
  */
 
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import {
 	SettingsTabBar,
 	SettingsTabBody as SettingsTabBodyStyled,
@@ -60,9 +60,10 @@ interface SettingsTabBodyProps {
 }
 
 /**
- * Tab 内容容器：首次激活才挂载（惰性），激活后保持挂载仅隐藏，切换不丢表单状态
+ * Tab 内容容器：首次激活才挂载（惰性），激活后保持挂载仅隐藏，切换不丢表单状态。
+ * memo 保证父层仅切换 tab 时，隐藏且内容引用未变的 tab 不重渲染整棵子树。
  */
-export function SettingsTabBody(props: SettingsTabBodyProps) {
+export const SettingsTabBody = memo(function SettingsTabBody(props: SettingsTabBodyProps) {
 	const { hidden, children } = props;
 	// 首次可见前不挂载子内容：打开聚合面板只计算当前 tab 的子树
 	const [mounted, setMounted] = useState(() => !hidden);
@@ -72,4 +73,4 @@ export function SettingsTabBody(props: SettingsTabBodyProps) {
 	}
 
 	return <SettingsTabBodyStyled $hidden={hidden}>{mounted ? children : null}</SettingsTabBodyStyled>;
-}
+});

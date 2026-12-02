@@ -11,6 +11,7 @@ import type {
   BinaryToolChangeEvent,
 } from '../../../../../../../../shared/types/binary';
 import type { VersionStatus } from './types';
+import { deepEqualJson } from './store/codeCliStable';
 
 /** 版本比较：合法 semver 用 gt 判定，非法版本退化为字符串不等 */
 function isNewerVersion(latest: string, current: string): boolean {
@@ -60,11 +61,11 @@ export function useCliVersionStatuses(
           // info 值在 setState 之外计算，避免在 React 渲染阶段读取 res.data 抛错
           const version = res?.data?.data?.version ?? null;
           if (!cancelled) {
-            setLatestMap((prev) => ({ ...prev, [toolId]: version }));
+            setLatestMap((prev) => (prev[toolId] === version ? prev : { ...prev, [toolId]: version }));
           }
         } catch {
           if (!cancelled) {
-            setLatestMap((prev) => ({ ...prev, [toolId]: null }));
+            setLatestMap((prev) => (prev[toolId] === null ? prev : { ...prev, [toolId]: null }));
           }
         }
       }
@@ -87,9 +88,13 @@ export function useCliVersionStatuses(
           const res = await getLatestRef.current({ data: { toolId } });
           // info 版本在 setState 之外计算，避免渲染阶段读取响应体抛错
           if (!cancelled)
-            setLatestMap((prev) => ({ ...prev, [toolId]: res?.data?.data?.version ?? null }));
+            setLatestMap((prev) => (
+              (res?.data?.data?.version ?? null) === prev[toolId]
+                ? prev
+                : { ...prev, [toolId]: res?.data?.data?.version ?? null }
+            ));
         } catch {
-          if (!cancelled) setLatestMap((prev) => ({ ...prev, [toolId]: null }));
+          if (!cancelled) setLatestMap((prev) => (prev[toolId] === null ? prev : { ...prev, [toolId]: null }));
         }
       }
     })();
@@ -112,9 +117,13 @@ export function useCliVersionStatuses(
             try {
               const res = await getLatestRef.current({ data: { toolId: event.toolId } });
               const version = res?.data?.data?.version ?? null;
-              setLatestMap((prev) => ({ ...prev, [event.toolId]: version }));
+              setLatestMap((prev) => (
+                prev[event.toolId] === version ? prev : { ...prev, [event.toolId]: version }
+              ));
             } catch {
-              setLatestMap((prev) => ({ ...prev, [event.toolId]: null }));
+              setLatestMap((prev) => (
+                prev[event.toolId] === null ? prev : { ...prev, [event.toolId]: null }
+              ));
             }
           })();
         } else if (event.action === 'remove') {
@@ -144,10 +153,11 @@ export function useCliVersionStatuses(
       try {
         const res = await getSnapshotsRef.current();
         if (!cancelled) {
-          setSnapshots((res.data?.data ?? {}) as Record<string, { fact: BinaryApplication; latestVersion?: string }>);
+          const next = (res.data?.data ?? {}) as Record<string, { fact: BinaryApplication; latestVersion?: string }>;
+          setSnapshots((prev) => (deepEqualJson(prev, next) ? prev : next));
         }
       } catch {
-        if (!cancelled) setSnapshots({});
+        if (!cancelled) setSnapshots((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       }
     })();
     return () => {
@@ -198,3 +208,4 @@ export function useCliVersionStatuses(
 
   return statuses;
 }
+
