@@ -541,6 +541,8 @@ export enum StoreStorageKey {
   GatewayModelAliasesStore = 'GATEWAY_MODEL_ALIASES_STORE',
   // info API 网关用量存储
   GatewayUsageStore = 'GATEWAY_USAGE_STORE',
+  // info 本地模型网关配置存储（多网关配置 + 启用态 + 展示地址选择）
+  LocalModelGatewayStore = 'LOCAL_MODEL_GATEWAY_STORE',
 
   // info 联网搜索配置存储
   WebSearchConfigStore = 'WEB_SEARCH_CONFIG_STORE',

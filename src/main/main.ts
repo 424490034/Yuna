@@ -1063,6 +1063,17 @@ const createWindow = async () => {
       },
     },
     {
+      // info 应用启动自动拉起已启用的本地模型网关
+      name: 'start-local-model-gateways',
+      phase: 'deferred',
+      run: async () => {
+        const { startAllEnabledLocalModelGateways } = await import(
+          './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
+        );
+        await startAllEnabledLocalModelGateways();
+      },
+    },
+    {
       name: 'sync-download-cli-endpoint',
       phase: 'critical',
       run: syncDownloadCliEndpoint,
@@ -1296,6 +1307,17 @@ const createIdeDebugSession = async () => {
       run: async () => {
         const { openServe } = await mainLazyModules.nodeServer.load();
         closeExpress = await openServe(ideWin);
+      },
+    },
+    {
+      // info IDE 调试会话同样在启动时拉起已启用的本地模型网关
+      name: 'start-local-model-gateways',
+      phase: 'deferred',
+      run: async () => {
+        const { startAllEnabledLocalModelGateways } = await import(
+          './utils/aiRuntime/gateway/localGateway/LocalModelGatewayRegistry'
+        );
+        await startAllEnabledLocalModelGateways();
       },
     },
     {
