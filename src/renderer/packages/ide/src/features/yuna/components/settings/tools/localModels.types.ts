@@ -4,7 +4,6 @@ import type {
   LocalSttTier,
   LocalTtsModelId,
 } from '../../../../../../../../../shared/ide/localVoiceModels';
-import type { TtsModelChoice } from '../../../utils/ttsEngineSettings';
 
 /** 本地模型种类 */
 export type LocalModelKind = 'embedding' | 'ocr' | 'stt' | 'tts' | 'ffmpeg';
@@ -117,12 +116,14 @@ export interface LocalModelsController {
   externalKinds: Record<LocalModelKind, boolean>;
   /** STT 档位 */
   sttTier: LocalSttTier;
-  /** TTS 模型（本地模型或 Edge 在线） */
-  ttsModel: TtsModelChoice;
+  /** 本地 TTS 模型 */
+  ttsModel: LocalTtsModelId;
   /** 下载源输入值 */
   mirrorInput: string;
   /** 下载源保存中 */
   mirrorSaving: boolean;
+  /** STT 档位设置保存中 */
+  sttEngineSaving: boolean;
   /** TTS 引擎设置保存中 */
   ttsEngineSaving: boolean;
   /** 更新下载源输入 */
@@ -133,8 +134,8 @@ export interface LocalModelsController {
   saveMirror: () => Promise<void>;
   /** 切换 STT 档位 */
   changeSttTier: (tier: LocalSttTier) => Promise<void>;
-  /** 切换 TTS 模型（本地模型或 Edge 在线） */
-  changeTtsModel: (model: TtsModelChoice) => Promise<void>;
+  /** 切换本地 TTS 模型 */
+  changeTtsModel: (model: LocalTtsModelId) => Promise<void>;
   /** 下载模型 */
   download: (kind: LocalModelKind) => Promise<void>;
   /** 取消下载 */

@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { DiscussionSttSettings } from '../../../../../../shared/ide/discussionVoiceSettings';
+import type { LocalSttTier } from '../../../../../../shared/ide/localVoiceModels';
 import {
   isLocalSttAvailable,
   transcribeWithLocalStt,
 } from '../../../../aiRuntime/ide/voice/localSttRuntime';
+import { resolveVoiceSttSettings } from '../../../../aiRuntime/ide/voice/voiceSettingsCore';
 import { CACHE_PATH } from '../../../../../config/folderAssets';
 
 /** STT 转写结果 */
@@ -34,19 +36,20 @@ const ONLINE_TIMEOUT_MS = 30_000;
 /** WAV 头固定字节数（funasr 需要去头的原始 PCM16） */
 const WAV_HEADER_BYTES = 44;
 
-/** 本地默认模型档位（沿用通用语音输入的 base 档） */
-const LOCAL_STT_TIER = 'base' as const;
-
 /** 本地模式转写：写临时 wav 文件 → transcribeWithLocalStt → finally 清理 */
-async function transcribeLocal(audioBuffer: Buffer, stt: DiscussionSttSettings): Promise<string> {
+async function transcribeLocal(
+  audioBuffer: Buffer,
+  stt: DiscussionSttSettings,
+  tier: LocalSttTier,
+): Promise<string> {
   // info 本地引擎不可用直接抛错（本地模式失败不回退在线）
-  if (!isLocalSttAvailable(LOCAL_STT_TIER)) {
+  if (!isLocalSttAvailable(tier)) {
     throw new Error('local-stt-unavailable');
   }
   const tempPath = path.join(CACHE_PATH, `disc-stt-${randomUUID()}.wav`);
   try {
     await fs.promises.writeFile(tempPath, audioBuffer);
-    return await transcribeWithLocalStt(tempPath, { tier: LOCAL_STT_TIER, language: stt.language });
+    return await transcribeWithLocalStt(tempPath, { tier, language: stt.language });
   } finally {
     try {
       await fs.promises.unlink(tempPath);
@@ -107,16 +110,21 @@ async function transcribeOnline(audioBuffer: Buffer, stt: DiscussionSttSettings)
  */
 export async function transcribeSegment(params: SttTranscribeParams): Promise<SttTranscribeResult> {
   const { audioBuffer, stt } = params;
+  // info 本地档位统一取「本地模型」页选择的 voice.sttLocalModel
+  const localTier = resolveVoiceSttSettings().sttLocalModel;
   if (stt.mode === 'local') {
-    return { text: await transcribeLocal(audioBuffer, stt), engine: 'local' };
+    return { text: await transcribeLocal(audioBuffer, stt, localTier), engine: 'local' };
   }
   try {
     return { text: await transcribeOnline(audioBuffer, stt), engine: 'online' };
   } catch (err) {
     // info 在线失败：本地可用则兜底转写；不可用则抛原始在线错误
-    if (!isLocalSttAvailable(LOCAL_STT_TIER)) {
+    if (!isLocalSttAvailable(localTier)) {
       throw err;
     }
-    return { text: await transcribeLocal(audioBuffer, stt), engine: 'online-fallback-local' };
+    return {
+      text: await transcribeLocal(audioBuffer, stt, localTier),
+      engine: 'online-fallback-local',
+    };
   }
 }

@@ -6,6 +6,8 @@
 
 import type { DiscussionEvent } from '../../../../../../../../shared/ide/discussionSettings';
 import { DiscussionAudioFallback } from './discussionAudioFallback';
+import { createResamplerState, resampleLinear } from './linearResampler';
+import { ECHO_REF_FRAME_SAMPLES, ECHO_SAMPLE_RATE } from './echoGate';
 
 /** tts-frame 事件形状 */
 type TtsFrameEvent = Extract<DiscussionEvent, { type: 'tts-frame' }>;
@@ -30,8 +32,15 @@ interface SentenceBuffer {
   finalSeq: number;
 }
 
-/** 采音帧长（样本数；与 voice-discussion/audioResampler 聚帧一致，参考帧按此长度切片） */
-const REF_FRAME_SAMPLES = 1024;
+/** 播放参考（含 16k 重采样副本，供回声门控按延迟切片） */
+interface PlaybackRef {
+  /** 起播时刻（AudioContext 时钟） */
+  startAt: number;
+  /** 结束时刻（AudioContext 时钟） */
+  endAt: number;
+  /** 16k 重采样副本（参考帧切片来源） */
+  samples16k: Float32Array;
+}
 
 /** base64 列表按 seq 顺序拼接为单一二进制（多帧整句解码输入） */
 function joinBase64Frames(base64List: string[]): ArrayBuffer {
@@ -71,8 +80,8 @@ export class DiscussionAudioPlayer {
   /** 已调度的 Web Audio 源集合（stopAll 遍历停止） */
   private readonly webSources = new Set<AudioBufferSourceNode>();
 
-  /** 播放参考表（source → AudioBuffer + 起播/结束时刻，getRefFrame 按当前时刻选播放中句切片） */
-  private readonly playRefs = new Map<AudioBufferSourceNode, { buffer: AudioBuffer; startAt: number; endAt: number }>();
+  /** 播放参考表（source → 播放缓冲 + 起播/结束时刻 + 16k 副本，getRefFrame 按延迟切片） */
+  private readonly playRefs = new Map<AudioBufferSourceNode, PlaybackRef>();
   /** decodeAudioData 连败计数 */
   private decodeFailCount = 0;
   /** 粘滞降级标记（降级后不再回到 Web Audio） */
@@ -92,10 +101,32 @@ export class DiscussionAudioPlayer {
     });
   }
 
+  /** 当前是否仍有播放链路（含解码/排队/降级） */
+  isActive(): boolean {
+    return this.webSources.size > 0 || this.fallback.isBusy() || this.decodingCount > 0;
+  }
+
+  /** 当前是否真的在出声（Web Audio 命中播放窗口或降级队列播放中） */
+  isAudible(): boolean {
+    if (this.fallback.isBusy()) {
+      return true;
+    }
+    const ctx = this.ctx;
+    if (!ctx) {
+      return false;
+    }
+    const now = ctx.currentTime;
+    for (const entry of this.playRefs.values()) {
+      if (now >= entry.startAt && now <= entry.endAt) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** 刷新 speaking（任一链路仍 busy 则 true） */
   private refreshSpeaking(): void {
-    const busy = this.webSources.size > 0 || this.fallback.isBusy() || this.decodingCount > 0;
-    this.callbacks.onSpeakingChange(busy);
+    this.callbacks.onSpeakingChange(this.isActive());
   }
 
   /** 句子转投 audio 降级队列（逐帧一条，顺序播放即还原多帧整句） */
@@ -129,26 +160,30 @@ export class DiscussionAudioPlayer {
       this.refreshSpeaking();
     };
     this.webSources.add(source);
-    this.playRefs.set(source, { buffer, startAt, endAt: startAt + buffer.duration });
+    // info 预重采样到 16k：参考帧切片与采音帧同频同长，NLMS 才能有效消除
+    const channel = buffer.getChannelData(0);
+    const ratio = buffer.sampleRate / ECHO_SAMPLE_RATE;
+    const samples16k = ratio === 1 ? channel.slice() : resampleLinear(channel, createResamplerState(), ratio);
+    this.playRefs.set(source, { startAt, endAt: startAt + buffer.duration, samples16k });
     this.callbacks.onProgressSentence(sentenceId);
     this.refreshSpeaking();
     source.start(startAt);
   }
 
   /**
-   * 取当前播放时刻的扬声器参考帧（16k f32 定长切片）；
-   * 无播放/已播完/未初始化回 null（采音链直通不过 NLMS）
+   * 取“当前时刻往前 delayMs、时长 64ms”的扬声器参考帧（16k f32 定长）；
+   * 无播放/该时刻无播放内容回 null（采音链退化为无参考门控）
    */
-  getRefFrame(): Float32Array | null {
+  getRefFrame(delayMs = 0): Float32Array | null {
     const ctx = this.ctx;
     if (!ctx || this.playRefs.size === 0) {
       return null;
     }
-    const now = ctx.currentTime;
-    // info 选此刻正在播放的句（startAt ≤ now < endAt）；多句链式时恰好一条命中，提前调度未起播的跳过
-    let active: { buffer: AudioBuffer; startAt: number; endAt: number } | null = null;
+    // info 参考窗口结束于（当前 - 延迟）；窗口起点再往前一个采音帧长
+    const frameEndAt = ctx.currentTime - Math.max(0, delayMs) / 1000;
+    let active: PlaybackRef | null = null;
     for (const entry of this.playRefs.values()) {
-      if (now >= entry.startAt && now < entry.endAt) {
+      if (frameEndAt >= entry.startAt && frameEndAt <= entry.endAt) {
         active = entry;
         break;
       }
@@ -156,19 +191,16 @@ export class DiscussionAudioPlayer {
     if (!active) {
       return null;
     }
-    // info 播放进度换算样本偏移；偏移非法（sampleRate 缺失等异常环境）回 null 直通
-    const offset = Math.round((now - active.startAt) * ctx.sampleRate);
-    const durationSamples = Math.round((active.endAt - active.startAt) * ctx.sampleRate);
-    if (!Number.isFinite(offset) || offset < 0 || offset >= durationSamples) {
+    const endSample = Math.round((frameEndAt - active.startAt) * ECHO_SAMPLE_RATE);
+    const startSample = endSample - ECHO_REF_FRAME_SAMPLES;
+    const out = new Float32Array(ECHO_REF_FRAME_SAMPLES);
+    const sourceStart = Math.max(0, startSample);
+    const sourceEnd = Math.min(active.samples16k.length, endSample);
+    if (sourceEnd <= sourceStart) {
       return null;
     }
-    const channel = active.buffer.getChannelData(0);
-    const available = Math.min(REF_FRAME_SAMPLES, channel.length - offset);
-    if (available <= 0) {
-      return null;
-    }
-    const out = new Float32Array(REF_FRAME_SAMPLES);
-    out.set(channel.subarray(offset, offset + available));
+    // info 窗口起点早于句首时前补零，句尾不足时后补零，保持定长窗口
+    out.set(active.samples16k.subarray(sourceStart, sourceEnd), sourceStart - startSample);
     return out;
   }
 

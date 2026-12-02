@@ -109,8 +109,17 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     [upload],
   );
 
-  /** TTS 播放器（薄壳，副作用转发；getRefFrame 供采音链 NLMS 取扬声器参考帧） */
-  const { speaking, progressSentenceId, pushFrame, stopAll, setEpoch, getRefFrame } = useDiscussionAudio();
+  /** TTS 播放器（薄壳，副作用转发；参考帧与播放态供采音链回声门控） */
+  const {
+    speaking,
+    progressSentenceId,
+    pushFrame,
+    stopAll,
+    setEpoch,
+    getRefFrame,
+    getPlaybackActive,
+    getPlaybackAudible,
+  } = useDiscussionAudio();
 
   /** 麦克风音量镜像（每帧覆盖写入，UI 经 rAF 读取驱动感应条，避免 setState 重渲染风暴） */
   const volumeRef = useRef(0);
@@ -119,8 +128,15 @@ export function useDiscussionClient(): DiscussionClientState & DiscussionClientA
     volumeRef.current = rms;
   }, []);
 
-  /** 采音 hook（组合，不重复实现其逻辑；注入播放侧参考帧供 NLMS 消回声） */
-  const recorder = useDiscussionRecorder({ onSegment, onLevel, onVolume, getRefFrame });
+  /** 采音 hook（组合，不重复实现其逻辑；注入播放侧参考帧与播放态供回声门控） */
+  const recorder = useDiscussionRecorder({
+    onSegment,
+    onLevel,
+    onVolume,
+    getRefFrame,
+    getPlaybackActive,
+    getPlaybackAudible,
+  });
   /** 采音 hook 最新实例镜像（指令/静音同步读取） */
   const recorderRef = useRef<DiscussionRecorderState>(recorder);
   recorderRef.current = recorder;
