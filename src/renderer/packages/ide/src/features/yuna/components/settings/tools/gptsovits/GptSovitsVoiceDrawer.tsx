@@ -227,6 +227,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
           <label className="ref-gptsovits-field">
             <span className="ref-settings-git-label">{t('settings.gptsovits.gptWeight')}</span>
             <Select
+              showSearch
+              optionFilterProp="label"
               value={gpt || undefined}
               options={gptOptions}
               placeholder={t('settings.gptsovits.gptWeightPlaceholder')}
@@ -237,6 +239,8 @@ export function GptSovitsVoiceDrawer(props: GptSovitsVoiceDrawerProps) {
           <label className="ref-gptsovits-field">
             <span className="ref-settings-git-label">{t('settings.gptsovits.sovitsWeight')}</span>
             <Select
+              showSearch
+              optionFilterProp="label"
               value={sovits || undefined}
               options={sovitsOptions}
               placeholder={t('settings.gptsovits.sovitsWeightPlaceholder')}
