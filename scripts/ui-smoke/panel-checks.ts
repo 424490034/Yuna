@@ -13,8 +13,8 @@ export interface CdpClient {
   close: () => void;
 }
 
-// 面板打开方式
-type PanelKind = 'settings' | 'archive' | 'editor-bottom' | 'editor-preview';
+// 面板打开方式；chat 为对话流内可选面（错误气泡 / 流式尾部）
+type PanelKind = 'settings' | 'archive' | 'editor-bottom' | 'editor-preview' | 'chat';
 
 // 面板采集上下文：编辑器类面板需要的本地夹具
 export interface PanelPrepareContext {
@@ -37,9 +37,23 @@ export interface PanelSpec {
   // 快照根节点选择器
   selectors: string[];
   // 打开后需要的额外展开动作
-  reveal?: 'phase7RuntimeTools';
+  reveal?: 'phase7RuntimeTools' | 'ecosystemMcpTab';
   // 编辑器底部面板需要聚焦的视图 id
   viewId?: string;
+  // 面板不可用时不判失败，仅记为 skipped（对话流内需实机触发的面）
+  optional?: boolean;
+  // 等待选择器可见的超时（可选面用较短超时避免长时间空等）
+  timeoutMs?: number;
+  // 对面板可见文本做敏感值泄漏扫描（MCP/审批脱敏展示）
+  sensitiveScan?: boolean;
+  // 需要保持唯一的文本节点选择器（卡片标题 / 字段标签重复检测）
+  duplicateTextSelectors?: string[];
+  // 采集后触发的刷新方式（settingsEvent：真实设置变更广播）
+  refresh?: 'settingsEvent';
+  // 采集后执行的交互动作（errorExpand：点击错误气泡折叠提示展开全文）
+  interaction?: 'errorExpand';
+  // 覆盖面标签（写入报告，便于定位本轮新增覆盖面）
+  checks?: readonly string[];
 }
 
 // 本次冒烟覆盖的关键面板
@@ -203,6 +217,15 @@ export async function waitForAllSelectors(
   );
 }
 
+// 读取未渲染或不可见的选择器，用于失败定位
+async function findMissingSelectors(cdp: CdpClient, selectors: string[]): Promise<string[]> {
+  const value = await cdp.evalJs(`(() => ${JSON.stringify(selectors)}.filter((selector) => {
+    const el = document.querySelector(selector);
+    return !el || el.getClientRects().length === 0;
+  }))()`);
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
 // 打开设置页指定导航
 export async function openSettingsNav(cdp: CdpClient, nav: string): Promise<void> {
   await cdp.evalJs(`window.dispatchEvent(new CustomEvent('yuna-shell:openSettings', {
@@ -301,7 +324,10 @@ export async function preparePanel(
   spec: PanelSpec,
   context?: PanelPrepareContext,
 ): Promise<void> {
-  if (spec.kind === 'archive') {
+  if (spec.kind === 'chat') {
+    // 对话流内面：关闭设置层后直接轮询目标选择器（是否出现由调用方按 optional 处理）
+    await closeSettings(cdp);
+  } else if (spec.kind === 'archive') {
     await openArchiveSearch(cdp);
   } else if (spec.kind === 'editor-bottom') {
     await openEditorBottomPanel(cdp, spec, context);
@@ -331,9 +357,21 @@ export async function preparePanel(
         throw new Error('七期运行时工具区展开失败');
       }
     }
+    if (spec.reveal === 'ecosystemMcpTab') {
+      // info 生态页 MCP tab 无深链白名单，需在面板内点击 MCP tab
+      if (!(await waitForTabLabel(cdp, '^MCP$', 10000))) {
+        throw new Error('生态页 MCP tab 未渲染');
+      }
+      if (!(await clickSettingsTab(cdp, '^MCP$'))) {
+        throw new Error('生态页 MCP tab 切换失败');
+      }
+    }
   }
-  if (!(await waitForAllSelectors(cdp, spec.selectors, 20000))) {
-    throw new Error(`面板 ${spec.id} 未渲染或不可见`);
+  if (!(await waitForAllSelectors(cdp, spec.selectors, spec.timeoutMs ?? 20000))) {
+    // 缺失选择器定位，便于按面板与选择器排查
+    const missing = await findMissingSelectors(cdp, spec.selectors).catch(() => []);
+    const detail = missing.length > 0 ? `：缺失/隐藏选择器 ${missing.join('、')}` : '';
+    throw new Error(`面板 ${spec.id} 未渲染或不可见${detail}`);
   }
 }
 
@@ -554,13 +592,16 @@ export async function capturePanel(
 ): Promise<PanelSnapshot> {
   const raw = await cdp.evalJs(`(() => {
     const selectors = ${JSON.stringify(spec.selectors)};
+    // 对话流面只取最后一个匹配根，避免多条历史消息互相触发重复标题误判
+    const useLastRoot = ${spec.kind === 'chat'};
     const roots = [...new Set(selectors.flatMap((selector) => [...document.querySelectorAll(selector)]))];
     const visibleRoots = roots.filter((node) => node.getClientRects().length > 0);
     const outerRoots = visibleRoots.filter(
       (root) => !visibleRoots.some((other) => other !== root && other.contains(root)),
     );
+    const scopeRoots = useLastRoot && outerRoots.length > 0 ? [outerRoots[outerRoots.length - 1]] : outerRoots;
     const scopedElements = new Set();
-    for (const root of visibleRoots) {
+    for (const root of scopeRoots) {
       scopedElements.add(root);
       for (const node of root.querySelectorAll('*')) {
         scopedElements.add(node);
@@ -576,11 +617,11 @@ export async function capturePanel(
       .filter((node) => node.hasAttribute('data-testid'))
       .map((node) => node.getAttribute('data-testid') || '')
       .filter(Boolean);
-    const textLength = outerRoots.reduce(
+    const textLength = scopeRoots.reduce(
       (total, root) => total + (root.textContent || '').replace(/\\s+/g, '').length,
       0,
     );
-    const elementCount = outerRoots.reduce(
+    const elementCount = scopeRoots.reduce(
       (total, root) => total + [...root.querySelectorAll('*')]
         .filter((node) => node.getClientRects().length > 0).length,
       0,
@@ -620,12 +661,14 @@ export async function capturePanel(
       }
       return '';
     };
-    const styleRoot = outerRoots[0] ?? visibleRoots[0] ?? roots[0] ?? null;
+    const styleRoot = scopeRoots[0] ?? visibleRoots[0] ?? roots[0] ?? null;
     return {
       id: ${JSON.stringify(spec.id)},
       theme: ${JSON.stringify(theme)},
       scheme: document.documentElement.getAttribute('data-color-scheme') || 'dark',
-      visible: roots.length > 0 && visibleRoots.length === roots.length,
+      visible: useLastRoot
+        ? scopeRoots.length > 0
+        : roots.length > 0 && visibleRoots.length === roots.length,
       textLength,
       elementCount,
       headings,

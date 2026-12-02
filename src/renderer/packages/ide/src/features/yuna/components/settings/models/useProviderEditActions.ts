@@ -42,8 +42,8 @@ export interface UseProviderEditActionsResult {
 	patchProvider: (id: string, patch: Partial<UserLlmProvider>) => void;
 	/** 删除提供商（连带其模型条目与默认选中） */
 	removeProvider: (pid: string) => void;
-	/** 向提供商追加空模型条目 */
-	addModelToProvider: (providerId: string) => void;
+	/** 向提供商追加模型条目（可携带新建抽屉已填字段） */
+	addModelToProvider: (providerId: string, initial?: Partial<UserModelEntry>) => void;
 	/** 补丁单个模型条目 */
 	patchEntry: (id: string, patch: Partial<UserModelEntry>) => void;
 	/** 删除单个模型条目 */
@@ -101,10 +101,12 @@ export function useProviderEditActions(props: UseProviderEditActionsProps): UseP
 		[modelProviders, modelEntries, onChangeModelProviders, onChangeModelEntries, defaultModel, onPickDefaultModel],
 	);
 
-	/** 向提供商追加空模型条目 */
+	/** 向提供商追加模型条目（携带新建抽屉已填字段） */
 	const addModelToProvider = useCallback(
-		(providerId: string) => {
-			onChangeModelEntries([...modelEntries, createEmptyUserModel(providerId)]);
+		(providerId: string, initial?: Partial<UserModelEntry>) => {
+			/** 新建条目：空模板合并抽屉字段，providerId 固定为当前提供商 */
+			const entry: UserModelEntry = { ...createEmptyUserModel(providerId), ...initial, providerId };
+			onChangeModelEntries([...modelEntries, entry]);
 		},
 		[modelEntries, onChangeModelEntries],
 	);

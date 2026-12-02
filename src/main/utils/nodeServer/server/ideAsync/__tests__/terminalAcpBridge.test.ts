@@ -102,6 +102,58 @@ describe('ACP 事件 → chat 流事件映射', () => {
     ]);
   });
 
+  it('工具结果透传 bash movedCwd/errexit 增量字段', () => {
+    const state = makeState();
+    expect(
+      mapTerminalAcpEvent(
+        state,
+        acpPayload({
+          update: {
+            kind: 'tool_call_update',
+            toolCallId: 'c-bash',
+            status: 'completed',
+            content: [{ type: 'content', text: 'ok' }],
+            rawOutput: { movedCwd: true, errexit: true, ignored: 'x' },
+          },
+        }),
+      ),
+    ).toEqual([
+      {
+        type: 'tool_result',
+        threadId: 't1',
+        toolCallId: 'c-bash',
+        name: 'terminal-acp-tool',
+        result: 'ok',
+        success: true,
+        movedCwd: true,
+        errexit: true,
+      },
+    ]);
+    // info 未知布尔形状（字符串）不误透传
+    expect(
+      mapTerminalAcpEvent(
+        state,
+        acpPayload({
+          update: {
+            kind: 'tool_call_update',
+            toolCallId: 'c-bash-2',
+            status: 'completed',
+            rawOutput: { movedCwd: 'true', errexit: false },
+          },
+        }),
+      ),
+    ).toEqual([
+      {
+        type: 'tool_result',
+        threadId: 't1',
+        toolCallId: 'c-bash-2',
+        name: 'terminal-acp-tool',
+        result: '{"movedCwd":"true","errexit":false}',
+        success: true,
+      },
+    ]);
+  });
+
   it('回合终结 / 连接错误 / 回合失败 / 用户取消', () => {
     const state = makeState();
     state.text = '答';

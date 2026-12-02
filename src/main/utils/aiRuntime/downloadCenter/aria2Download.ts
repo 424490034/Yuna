@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
 import {
 	DownloadCenterAbortedError,
 	startAria2Task,
@@ -39,6 +40,7 @@ export async function aria2DownloadToFile(params: {
 	signal?: AbortSignal
 	onProgress?: (progress: Aria2DownloadProgress) => void
 	minBytes?: number
+	source?: DownloadTaskSourceId
 }): Promise<{ url: string; loaded: number; total?: number }> {
 	const dir = path.dirname(params.dest)
 	const out = path.basename(params.dest)
@@ -54,7 +56,13 @@ export async function aria2DownloadToFile(params: {
 		}
 		try {
 			// eslint-disable-next-line no-await-in-loop
-			const { engine, gid } = await startAria2Task({ url, dir, out, headers: params.headers })
+			const { engine, gid } = await startAria2Task({
+				url,
+				dir,
+				out,
+				headers: params.headers,
+				...(params.source ? { source: params.source } : {}),
+			})
 			// eslint-disable-next-line no-await-in-loop
 			const snapshot = await waitForTask({
 				engine,

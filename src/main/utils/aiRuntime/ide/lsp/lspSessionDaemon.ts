@@ -213,7 +213,8 @@ function keyId(key: LspDaemonSessionKey): string {
 
 /**
  * 包装会话能力：真实协议收发时回报活动，其余能力原样委托。
- * 仅上报请求、通知与文件变更通知，保活本身不计入协议活动。
+ * 仅上报主动发起的请求与通知；保活本身与转发的 watched-file 变更
+ * 不代表使用方活动，避免外部改文件把空闲会话永久钉活。
  * @param handle 原始会话
  * @param onActivity 协议活动回调
  * @returns 带活动追踪的会话
@@ -247,10 +248,11 @@ function createActivityAwareHandle(handle: LspSessionHandle, onActivity: () => v
 		wrapped.onUnregistration = (listener) => handle.onUnregistration?.(listener) ?? (() => undefined);
 	}
 	if (handle.notifyWatchedFiles) {
-		wrapped.notifyWatchedFiles = (changes: FileEvent[]) => {
-			onActivity();
-			return handle.notifyWatchedFiles?.(changes) ?? Promise.resolve();
-		};
+		wrapped.notifyWatchedFiles = (changes: FileEvent[]) =>
+			handle.notifyWatchedFiles?.(changes) ?? Promise.resolve();
+	}
+	if (handle.waitForProjectLoaded) {
+		wrapped.waitForProjectLoaded = () => handle.waitForProjectLoaded?.() ?? Promise.resolve();
 	}
 	return wrapped;
 }

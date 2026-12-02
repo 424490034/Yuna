@@ -1,8 +1,8 @@
 /**
  * SettingsRestrictedFoldersCard.test — 受限目录列表编辑器契约测试（AA4）。
- * 覆盖：空态提示 / 增删行 / 行输入 blur 提交 / 空行忽略（空数组零行为变化）/ 行输入全宽形态（B1）。
+ * 覆盖：空态提示 / 摘要渲染 / 抽屉内增删行 / 保存提交 / 空行忽略 / 行输入全宽形态（B1）。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { I18nProvider } from '../../../i18n';
@@ -24,6 +24,19 @@ function renderHost(initial?: Partial<AgentCustomization>) {
 	);
 }
 
+/** 打开编辑抽屉并返回抽屉内容作用域 */
+async function openDrawer(): Promise<ReturnType<typeof within>> {
+	fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+	const body = await waitFor(() => {
+		const el = document.querySelector('.ant-drawer-body');
+		if (!el) {
+			throw new Error('drawer not open');
+		}
+		return el as HTMLElement;
+	});
+	return within(body);
+}
+
 describe('SettingsRestrictedFoldersCard（AA4 受限目录编辑器）', () => {
 	it('空列表展示空态提示且不渲染行', () => {
 		renderHost();
@@ -34,13 +47,17 @@ describe('SettingsRestrictedFoldersCard（AA4 受限目录编辑器）', () => {
 		expect(screen.queryByLabelText(/受限目录路径/)).not.toBeInTheDocument();
 	});
 
-	it('行输入使用全宽路径输入类而非 72px 数字输入类（B1）', () => {
+	it('行输入使用全宽路径输入类而非 72px 数字输入类（B1）', async () => {
 		renderHost({ restrictedFolders: ['~/secrets'] });
-		const input = screen.getByLabelText(/受限目录路径/);
+		await openDrawer();
+		const input = document.querySelector(
+			'.ant-drawer-body .ref-settings-restricted-folder-input',
+		) as HTMLInputElement | null;
+		expect(input).not.toBeNull();
 		expect(input).toHaveClass('ref-settings-restricted-folder-input');
 		expect(input).not.toHaveClass('ref-settings-agent-number');
 		// info 行容器复用工具权限规则字段排布（flex 行容器，B2）
-		expect(input.parentElement).toHaveClass('ref-settings-tool-perm-rule-fields');
+		expect(input?.parentElement).toHaveClass('ref-settings-tool-perm-rule-fields');
 	});
 
 	it('已配置列表按行渲染路径输入', () => {
@@ -52,27 +69,40 @@ describe('SettingsRestrictedFoldersCard（AA4 受限目录编辑器）', () => {
 		expect((inputs[1] as HTMLInputElement).value).toBe('./vendor');
 	});
 
-	it('添加行后 blur 提交回调携带新路径', () => {
+	it('抽屉内添加行后保存提交新路径', async () => {
 		renderHost();
-		fireEvent.click(screen.getByRole('button', { name: /添加受限目录/ }));
-		const input = screen.getByLabelText(/受限目录路径/);
+		const drawer = await openDrawer();
+		fireEvent.click(drawer.getByRole('button', { name: /添加受限目录/ }));
+		const inputs = document.querySelectorAll<HTMLInputElement>(
+			'.ant-drawer-body .ref-settings-restricted-folder-input',
+		);
+		const input = inputs[inputs.length - 1];
+		expect(input).toBeDefined();
 		fireEvent.change(input, { target: { value: ' ~/private ' } });
-		fireEvent.blur(input);
-		// 空态提示消失 = 配置已含条目
-		expect(screen.queryByTestId('restricted-folders-empty')).not.toBeInTheDocument();
+		fireEvent.click(drawer.getByRole('button', { name: /^保存$/ }));
+		// 保存后卡片摘要更新 = 空态提示消失
+		await waitFor(() => {
+			expect(screen.queryByTestId('restricted-folders-empty')).not.toBeInTheDocument();
+		});
 	});
 
-	it('删除行后回调不再包含该路径', () => {
+	it('删除行后回调不再包含该路径', async () => {
 		renderHost({ restrictedFolders: ['~/secrets'] });
-		const removeBtn = screen.getByRole('button', { name: /删除该受限目录/ });
-		fireEvent.click(removeBtn);
-		expect(screen.getByTestId('restricted-folders-empty')).toBeInTheDocument();
+		const drawer = await openDrawer();
+		fireEvent.click(drawer.getByRole('button', { name: /删除该受限目录/ }));
+		fireEvent.click(drawer.getByRole('button', { name: /^保存$/ }));
+		await waitFor(() => {
+			expect(screen.getByTestId('restricted-folders-empty')).toBeInTheDocument();
+		});
 	});
 
-	it('全部行清空后配置回落空数组（空数组不改变现状）', () => {
+	it('全部行清空后配置回落空数组（空数组不改变现状）', async () => {
 		renderHost({ restrictedFolders: ['~/secrets'] });
-		fireEvent.click(screen.getByRole('button', { name: /删除该受限目录/ }));
-		// 唯一路径输入已移除，空态提示回归 = restrictedFolders 为空数组
-		expect(screen.queryByLabelText(/受限目录路径/)).not.toBeInTheDocument();
+		const drawer = await openDrawer();
+		fireEvent.click(drawer.getByRole('button', { name: /删除该受限目录/ }));
+		fireEvent.click(drawer.getByRole('button', { name: /^保存$/ }));
+		await waitFor(() => {
+			expect(screen.queryByLabelText(/受限目录路径/)).not.toBeInTheDocument();
+		});
 	});
 });

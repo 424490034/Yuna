@@ -4,7 +4,7 @@
  * 菜单合并（占位天气/余额启用覆盖 + 扩展区插入 settings 之前 + 更多占位）、
  * IPC 契约常量与事件名。
  */
-import { groupThirdMenuItems, mergePetMenuItems, PET_WEATHER_REFRESH_EVENT, PET_BALANCE_REFRESH_EVENT, PET_TODOS_OPEN_EVENT, PET_MENU_ACTION_EVENT, PET_MENU_ITEMS_EVENT, PET_MENU_CLICK_CHANNEL } from '../petMenuModel';
+import { groupThirdMenuItems, mergePetMenuItems, PET_WEATHER_REFRESH_EVENT, PET_BALANCE_REFRESH_EVENT, PET_TODOS_OPEN_EVENT, PET_CHAT_OPEN_EVENT, PET_MENU_ACTION_EVENT, PET_MENU_ITEMS_EVENT, PET_MENU_CLICK_CHANNEL } from '../petMenuModel';
 import type { PetMenuItem } from '../PetContextMenu';
 
 /** 与 index.tsx 构建一致的既有 11 项基线（天气/余额为 disabled 占位） */
@@ -91,6 +91,8 @@ describe('mergePetMenuItems 菜单合并', () => {
       'feed',
       'weather',
       'balance',
+      'chat',
+      'whisper',
       'todos',
       'sleep',
       'home',
@@ -103,6 +105,52 @@ describe('mergePetMenuItems 菜单合并', () => {
     /** 待办为扩展区块首项，带分隔线 */
     expect(merged.find((item) => item.id === 'todos')?.separatedBefore).toBe(true);
     expect(merged.find((item) => item.id === 'more')).toBeUndefined();
+  });
+
+  it('碎碎念入口紧跟对话项之后且唯一（入口可达）', () => {
+    const merged = mergePetMenuItems(baseItems, false, false);
+    /** 碎碎念项下标 */
+    const whisperIndex = merged.findIndex((item) => item.id === 'whisper');
+    expect(merged[whisperIndex]).toEqual({ id: 'whisper', label: '碎碎念' });
+    expect(whisperIndex).toBe(merged.findIndex((item) => item.id === 'chat') + 1);
+    expect(merged.filter((item) => item.id === 'whisper')).toHaveLength(1);
+  });
+
+  it('入参已含碎碎念项时不重复插入', () => {
+    const merged = mergePetMenuItems(
+      [
+        { id: 'chat', label: '对话' },
+        { id: 'whisper', label: '碎碎念' },
+        { id: 'settings', label: '桌宠设置' },
+      ],
+      false,
+      false,
+    );
+    expect(merged.filter((item) => item.id === 'whisper')).toHaveLength(1);
+  });
+
+  it('对话菜单项紧跟余额之后且唯一（入口可达）', () => {
+    const merged = mergePetMenuItems(baseItems, false, false);
+    /** 对话项下标 */
+    const chatIndex = merged.findIndex((item) => item.id === 'chat');
+    expect(merged[chatIndex]).toEqual({ id: 'chat', label: '对话' });
+    expect(chatIndex).toBe(merged.findIndex((item) => item.id === 'balance') + 1);
+    expect(merged.filter((item) => item.id === 'chat')).toHaveLength(1);
+  });
+
+  it('入参已含对话项时不重复插入且保留原位', () => {
+    const merged = mergePetMenuItems(
+      [
+        { id: 'weather', label: '查询天气' },
+        { id: 'balance', label: '查看余额' },
+        { id: 'chat', label: '对话' },
+        { id: 'settings', label: '桌宠设置' },
+      ],
+      false,
+      false,
+    );
+    expect(merged.filter((item) => item.id === 'chat')).toHaveLength(1);
+    expect(merged.findIndex((item) => item.id === 'chat')).toBe(2);
   });
 
   it('sleeping 时睡觉项文案切换为「起来」', () => {
@@ -125,6 +173,8 @@ describe('mergePetMenuItems 菜单合并', () => {
       'board',
       'weather',
       'balance',
+      'chat',
+      'whisper',
       'todos',
       'sleep',
       'home',
@@ -162,7 +212,7 @@ describe('mergePetMenuItems 菜单合并', () => {
     for (const id of ['todos', 'sleep', 'home', 'manage'] as const) {
       expect(merged.filter((item) => item.id === id)).toHaveLength(1);
     }
-    /** 已有扩展项原位保留（插入点不再追加第二个扩展区块；缺天气/余额仍补插） */
+    /** 已有扩展项原位保留（插入点不再追加第二个扩展区块；缺天气/余额/对话仍补插） */
     expect(merged.map((item) => item.id)).toEqual([
       'board',
       'todos',
@@ -171,6 +221,8 @@ describe('mergePetMenuItems 菜单合并', () => {
       'manage',
       'weather',
       'balance',
+      'chat',
+      'whisper',
       'settings',
     ]);
   });
@@ -203,6 +255,7 @@ describe('菜单契约常量', () => {
     expect(PET_WEATHER_REFRESH_EVENT).toBe('pet-weather:refresh');
     expect(PET_BALANCE_REFRESH_EVENT).toBe('pet-balance:refresh');
     expect(PET_TODOS_OPEN_EVENT).toBe('pet-todos:open');
+    expect(PET_CHAT_OPEN_EVENT).toBe('pet-chat:open');
     expect(PET_MENU_ACTION_EVENT).toBe('pet-menu:action');
     expect(PET_MENU_ITEMS_EVENT).toBe('pet:menu-items');
     expect(PET_MENU_CLICK_CHANNEL).toBe('pet:menu-click');

@@ -24,6 +24,11 @@ import type {
   ForeignSkippedRecord,
 } from '../../../aiRuntime/ide/session/foreignSessionTypes';
 import type { ArchiveSearchHit } from '../../../aiRuntime/ide/session/sessionArchiveSearchCore';
+import type {
+  ArchiveTranscriptView,
+  TranscriptDetailRequest,
+  TranscriptTurns,
+} from '../../../aiRuntime/ide/session/sessionArchiveTranscriptTypes';
 
 /** RPC 依赖 */
 export interface SessionPackRpcDeps {
@@ -45,6 +50,8 @@ export interface SessionPackRpcDeps {
 export interface SessionPackRpcReq {
   /** 动作 */
   action?: string;
+  /** 会话 id（转录查看；缺省取 threadId） */
+  id?: string;
   /** 线程 id */
   threadId?: string;
   /** 工作区键 */
@@ -89,6 +96,12 @@ export interface SessionPackRpcReq {
   limit?: number;
   /** 归档检索每会话消息命中数上限 */
   perSessionMessages?: number;
+  /** 转录展示级别 */
+  detail?: TranscriptDetailRequest;
+  /** 转录字符预算 */
+  budget?: number;
+  /** 转录轮次选择 */
+  turns?: TranscriptTurns;
 }
 
 /** RPC 响应 */
@@ -159,4 +172,6 @@ export interface SessionPackRpcResp {
   text?: string;
   /** 归档索引是否已追平磁盘 */
   caughtUp?: boolean;
+  /** 预算化转录视图 */
+  transcript?: ArchiveTranscriptView;
 }

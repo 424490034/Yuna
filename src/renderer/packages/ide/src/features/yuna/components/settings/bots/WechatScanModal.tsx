@@ -1,11 +1,9 @@
 // info 微信扫码登录弹窗：纯 UI 渲染层，会话逻辑在 useWechatScanSession
-// info 挂载约定：createPortal 到窗口根容器 #root（禁挂 document.body，避免跨窗口遮挡问题）
-import { type CSSProperties, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { useSettingsOverlayEscape } from '../settingsOverlayStack';
+// info 挂载约定：统一走设置页弹窗壳，挂载到窗口根容器 #root（禁挂 document.body，避免跨窗口遮挡问题）
+import { useCallback } from 'react';
+import { SettingsOverlayModal } from '../SettingsOverlayShells';
 import type { BotIntegrationConfig } from '../../../types/botSettingsTypes';
 import type { TFunction } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { WechatVerifyCodeSection } from './WechatVerifyCodeSection';
 import {
 	cancelWechatScanSession,
@@ -26,9 +24,6 @@ type WechatScanModalProps = {
 	/** 扫码成功回调（携带已回填凭据的完整草稿） */
 	onScanned: (next: BotIntegrationConfig) => void;
 };
-
-/** 平台品牌强调色（微信） */
-const WECHAT_ACCENT = 'var(--void-bot-brand-wechat)';
 
 /**
  * 扫码阶段 → 文案键（settings.bots.wechat.stage* 后缀）
@@ -73,83 +68,16 @@ export function WechatScanModal({ t, draft, shell, onClose, onScanned }: WechatS
 		onClose();
 	}, [session.sessionKey, shell, onClose]);
 
-	// info Esc 经设置页弹层栈统一关闭（只关最上层）
-	useSettingsOverlayEscape(true, handleClose);
-
 	// info 当前阶段文案
 	const stageText = t(`settings.bots.wechat.${stageKeySuffix(session.stage)}`);
 
-	const modal = (
-		<div className="ref-settings-bot-modal-backdrop" role="presentation" onClick={handleClose}>
-			<div
-				className="ref-settings-bot-modal"
-				role="dialog"
-				aria-modal="true"
-				aria-label={t('settings.bots.wechat.scanTitle')}
-				onClick={(event) => event.stopPropagation()}
-				style={{ '--bot-accent': WECHAT_ACCENT } as CSSProperties}
-			>
-				<div className="ref-settings-bot-modal-head">
-					<div className="ref-settings-bot-modal-head-main">
-						<div>
-							<div className="ref-settings-bot-modal-kicker">{t('settings.bots.wechat.scanKicker')}</div>
-							<h3 className="ref-settings-bot-modal-title">{t('settings.bots.wechat.scanTitle')}</h3>
-							<p className="ref-settings-bot-modal-subtitle">
-								{t('settings.bots.wechat.scanSubtitle')}
-							</p>
-						</div>
-					</div>
-					<button type="button" className="ref-settings-bot-modal-close" onClick={handleClose}>
-						{t('settings.bots.modal.close')}
-					</button>
-				</div>
-
-				<div className="ref-settings-bot-modal-body">
-					<section className="ref-settings-bot-section">
-						<div className="ref-settings-bots-section-head">
-							<div>
-								<div className="ref-settings-bots-section-kicker">
-									{t('settings.bots.wechat.scanKicker')}
-								</div>
-								<h5 className="ref-settings-bots-section-title">
-									{t('settings.bots.wechat.scanStatusTitle')}
-								</h5>
-							</div>
-						</div>
-						<div className="ref-settings-bot-grid">
-							<div className="ref-settings-field ref-settings-bot-scan">
-								<span className="ref-settings-bot-scan-title">{stageText}</span>
-								{session.qrDataUrl ? (
-									<img
-										className="ref-settings-bot-scan-qr"
-										src={session.qrDataUrl}
-										alt={t('settings.bots.wechat.qrAlt')}
-										width={208}
-										height={208}
-									/>
-								) : null}
-								{/* info 服务端要求配对数字时展示输入框，否则登录无法继续 */}
-								{session.stage === 'need_verifycode' ? (
-									<WechatVerifyCodeSection
-										t={t}
-										verifyCode={session.verifyCode}
-										onVerifyCodeChange={session.setVerifyCode}
-										onSubmit={session.submitVerifyCode}
-										verifyError={session.verifyError}
-									/>
-								) : null}
-								{session.error ? (
-									<p className="ref-settings-field-hint is-error">{session.error}</p>
-								) : null}
-								<p className="ref-settings-field-hint">{t('settings.bots.wechat.scanHint')}</p>
-								<p className="ref-settings-field-hint">
-									{t('settings.bots.wechat.mutexHint')}
-								</p>
-							</div>
-						</div>
-					</section>
-				</div>
-
+	return (
+		<SettingsOverlayModal
+			open
+			title={t('settings.bots.wechat.scanTitle')}
+			onClose={handleClose}
+			width={520}
+			footer={
 				<div className="ref-settings-bot-modal-foot">
 					<button type="button" className="ref-settings-bot-modal-btn is-ghost" onClick={handleClose}>
 						{t('common.cancel')}
@@ -163,9 +91,46 @@ export function WechatScanModal({ t, draft, shell, onClose, onScanned }: WechatS
 						{t('settings.bots.wechat.scanDone')}
 					</button>
 				</div>
-			</div>
-		</div>
+			}
+		>
+			<section className="ref-settings-bot-section">
+				<div className="ref-settings-bots-section-head">
+					<div>
+						<div className="ref-settings-bots-section-kicker">{t('settings.bots.wechat.scanKicker')}</div>
+						<h5 className="ref-settings-bots-section-title">{t('settings.bots.wechat.scanStatusTitle')}</h5>
+					</div>
+				</div>
+				<p className="ref-settings-field-hint">{t('settings.bots.wechat.scanSubtitle')}</p>
+				<div className="ref-settings-bot-grid">
+					<div className="ref-settings-field ref-settings-bot-scan">
+						<span className="ref-settings-bot-scan-title">{stageText}</span>
+						{session.qrDataUrl ? (
+							<img
+								className="ref-settings-bot-scan-qr"
+								src={session.qrDataUrl}
+								alt={t('settings.bots.wechat.qrAlt')}
+								width={208}
+								height={208}
+							/>
+						) : null}
+						{/* info 服务端要求配对数字时展示输入框，否则登录无法继续 */}
+						{session.stage === 'need_verifycode' ? (
+							<WechatVerifyCodeSection
+								t={t}
+								verifyCode={session.verifyCode}
+								onVerifyCodeChange={session.setVerifyCode}
+								onSubmit={session.submitVerifyCode}
+								verifyError={session.verifyError}
+							/>
+						) : null}
+						{session.error ? (
+							<p className="ref-settings-field-hint is-error">{session.error}</p>
+						) : null}
+						<p className="ref-settings-field-hint">{t('settings.bots.wechat.scanHint')}</p>
+						<p className="ref-settings-field-hint">{t('settings.bots.wechat.mutexHint')}</p>
+					</div>
+				</div>
+			</section>
+		</SettingsOverlayModal>
 	);
-
-	return typeof document !== 'undefined' ? createPortal(modal, getYunaRootPopupContainer()) : null;
 }

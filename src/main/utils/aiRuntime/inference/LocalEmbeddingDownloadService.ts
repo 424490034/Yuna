@@ -8,6 +8,7 @@ import { EMBEDDING_MODELS_DIR } from './localModelPaths'
 import { aiLogger } from '../../logger'
 import { clearResumeParts } from './resilientDownload'
 import { modelSourceCandidates } from './modelSource'
+import { prefetchEmbeddingModel } from './embeddingModelPrefetch'
 import { clearExternalModel } from './localModelExternalImport'
 
 // 日志上下文
@@ -22,7 +23,8 @@ const { repo: MODEL_REPO, dtype: MODEL_DTYPE, readyFile: MODEL_FILE } = LOCAL_MO
 const ONNXRUNTIME_PERCENT = 10
 
 // 递归检查 `fileName` 是否存在于 `dir` 下（transformers.js 缓存嵌套多层）
-function containsFile(dir: string, fileName: string): boolean {
+function containsFile(dir: string, fileName: string, depth = 0): boolean {
+  if (depth > 8) return false
   let entries: fs.Dirent[]
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -30,8 +32,18 @@ function containsFile(dir: string, fileName: string): boolean {
     return false
   }
   for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (containsFile(path.join(dir, entry.name), fileName)) return true
+    const full = path.join(dir, entry.name)
+    let isDirectory = entry.isDirectory()
+    // info 整合包以目录链接接入 main/master，需要跟随链接判断目录
+    if (!isDirectory && entry.isSymbolicLink()) {
+      try {
+        isDirectory = fs.statSync(full).isDirectory()
+      } catch {
+        isDirectory = false
+      }
+    }
+    if (isDirectory) {
+      if (containsFile(full, fileName, depth + 1)) return true
     } else if (entry.name === fileName) {
       return true
     }
@@ -128,6 +140,10 @@ class LocalEmbeddingDownloadService extends LocalModelDownloadService {
     let lastError: unknown
     for (const source of candidates) {
       try {
+        // eslint-disable-next-line no-await-in-loop
+        await prefetchEmbeddingModel(source, signal, (percent) => {
+          this.onProgress({ status: 'downloading', percent: Math.round(ONNXRUNTIME_PERCENT + ((100 - ONNXRUNTIME_PERCENT) * percent) / 100) })
+        })
         // eslint-disable-next-line no-await-in-loop
         await embeddingInferenceService.loadEmbedding(
           source,

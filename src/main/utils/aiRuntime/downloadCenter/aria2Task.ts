@@ -6,7 +6,9 @@
  * - 进度字段直接来自 aria2 tellStatus，供 IDE 与下载中心共用。
  */
 
+import type { DownloadTaskSourceId } from '../../../../shared/download/taskSource'
 import type EngineClient from '../../aria2/core/EngineClient'
+import { registerTaskSource } from '../../aria2/taskSourceRegistry'
 
 /** 下载中心进度（与 IDE 侧进度展示同口径） */
 export interface Aria2DownloadProgress {
@@ -83,6 +85,42 @@ export async function resolveEngine(): Promise<EngineClient | null> {
 	}
 }
 
+/** 下载中心就绪等待重试次数 */
+const READY_RETRIES = 3
+
+/** 下载中心就绪等待间隔（毫秒） */
+const READY_RETRY_DELAY_MS = 2000
+
+/**
+ * 确保下载中心已就绪：必要时补充启动引擎并等待 RPC 可用
+ * @returns 可用的 aria2 引擎客户端
+ * @throws DownloadCenterUnavailableError 重试后仍不可用
+ */
+export async function ensureDownloadCenterReady(): Promise<EngineClient> {
+	const existing = await resolveEngine()
+	if (existing) return existing
+	for (let attempt = 1; attempt <= READY_RETRIES; attempt += 1) {
+		try {
+			const { Aria2Application } = await import('../../aria2/Aria2Application')
+			if (!Aria2Application.engineClient) {
+				await Aria2Application.initEngineClientWhenReady()
+			}
+			if (!Aria2Application.engineClient) {
+				await Aria2Application.startEngine()
+				await Aria2Application.initEngineClientWhenReady()
+			}
+		} catch {
+			// info 应用尚未完成初始化时继续等待重试
+		}
+		const ready = await resolveEngine()
+		if (ready) return ready
+		if (attempt < READY_RETRIES) {
+			await new Promise((resolve) => setTimeout(resolve, READY_RETRY_DELAY_MS))
+		}
+	}
+	throw new DownloadCenterUnavailableError('下载中心未就绪，请稍后重试')
+}
+
 /** 数值转字符串再转数字，非法回落 0 */
 function toNumber(value: unknown): number {
 	const num = Number(value)
@@ -150,6 +188,7 @@ export async function startAria2Task(params: {
 	dir: string
 	out: string
 	headers?: HeadersInit
+	source?: DownloadTaskSourceId
 }): Promise<{ engine: EngineClient; gid: string }> {
 	const engine = await resolveEngine()
 	if (!engine) {
@@ -172,6 +211,9 @@ export async function startAria2Task(params: {
 	const gid = gids[0]
 	if (!gid) {
 		throw new DownloadCenterUnavailableError('下载中心未返回任务 ID')
+	}
+	if (params.source) {
+		registerTaskSource(gid, params.source)
 	}
 	return { engine, gid }
 }

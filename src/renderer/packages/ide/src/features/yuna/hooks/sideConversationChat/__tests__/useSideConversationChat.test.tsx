@@ -1,0 +1,301 @@
+/**
+ * useSideConversationChat 测试
+ * 覆盖：挂载加载消息、send 载荷与乐观追加、流式 delta 隔离（写 side store 而非全局 streamingStore）、
+ * 他线程事件不串流、done 后 loadMessages 刷新、stop 中止、非激活暂停订阅
+ */
+
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+jest.mock('../../../utils/streamingStore', () => {
+	const actual = jest.requireActual('../../../utils/streamingStore');
+	return { ...actual, streamingStore: { ...actual.streamingStore } };
+});
+
+import { streamingStore } from '../../../utils/streamingStore';
+import { useSideConversationChat } from '../useSideConversationChat';
+import type { ChatMessage } from '../../../types/threadTypes';
+
+/** 收集 subscribeChat 回调（测试派发流式事件用） */
+const chatListeners = new Set<(raw: unknown) => void>();
+
+/** 等待一帧：触发 side store 的 rAF 合帧发布 */
+const nextFrame = (): Promise<void> =>
+	new Promise<void>((resolve) => {
+		requestAnimationFrame(() => resolve());
+	});
+
+/** 构造假 shell（invoke + subscribeChat） */
+const makeShell = () => {
+	const invoke = jest.fn();
+	const shell = {
+		invoke,
+		subscribeChat: (cb: (raw: unknown) => void) => {
+			chatListeners.add(cb);
+			return () => {
+				chatListeners.delete(cb);
+			};
+		},
+	} as unknown as Window['yunaShell'];
+	return { shell, invoke };
+};
+
+/** 派发一条流式事件 */
+const emit = (payload: unknown): void => {
+	for (const cb of chatListeners) {
+		cb(payload);
+	}
+};
+
+/** hook 依赖（i18n/模型条目测试桩） */
+const deps = {
+	t: (key: string) => key,
+	defaultModel: 'model-a',
+	modelEntries: [],
+};
+
+/** 等待挂载加载完成 */
+async function waitForLoaded(invoke: jest.Mock, threadId: string): Promise<void> {
+	await waitFor(() => {
+		expect(invoke).toHaveBeenCalledWith('threads:messages', threadId);
+	});
+}
+
+beforeEach(() => {
+	chatListeners.clear();
+});
+
+describe('useSideConversationChat', () => {
+	it('挂载即加载指定线程消息', async () => {
+		const { shell, invoke } = makeShell();
+		const msgs: ChatMessage[] = [
+			{ role: 'user', content: '你好' },
+			{ role: 'assistant', content: '在的' },
+		] as unknown as ChatMessage[];
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: msgs };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+		await waitFor(() => {
+			expect(result.current.messages).toEqual(msgs);
+		});
+	});
+
+	it('send 携带正确线程/模式/模型载荷并乐观追加用户消息', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题', { segments: undefined });
+		});
+		const sendCall = invoke.mock.calls.find(([action]) => action === 'chat:send');
+		expect(sendCall).toBeDefined();
+		const payload = sendCall![1] as Record<string, unknown>;
+		expect(payload.threadId).toBe('t1');
+		expect(payload.text).toBe('问题');
+		expect(payload.mode).toBe('agent');
+		expect(payload.modelId).toBe('model-a');
+		expect(typeof payload.streamNonce).toBe('number');
+		expect(result.current.messages).toHaveLength(1);
+		expect(result.current.messages[0].content).toBe('问题');
+	});
+
+	it('流式 delta 写入 side store，不触碰全局 streamingStore', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题');
+		});
+		const nonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '你好', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('你好');
+		// info 隔离断言：全局 store 未被 side 流写入
+		expect(streamingStore.getStreaming()).toBe('');
+	});
+
+	it('他线程 delta 不影响本 hook 的 side store', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			emit({ type: 'delta', threadId: 'other', text: '别的话', streamNonce: 1 });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('');
+	});
+
+	it('非激活时暂停订阅：流式更新不触发重渲染，切回激活后恢复最新快照', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result, rerender } = renderHook(
+			({ active }: { active: boolean }) =>
+				useSideConversationChat({ shell, threadId: 't1', deps, active }),
+			{ initialProps: { active: true } },
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题');
+		});
+		const nonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+
+		// 切非激活：后续 delta 只累积到 store，不通知订阅
+		await act(async () => {
+			rerender({ active: false });
+		});
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '离线累积', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('');
+
+		// 切回激活：flushNow 立即发布累积正文
+		await act(async () => {
+			rerender({ active: true });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('离线累积');
+	});
+
+	it('done 后清空 side store 并经 loadMessages 刷新消息', async () => {
+		const { shell, invoke } = makeShell();
+		const msgs: ChatMessage[] = [
+			{ role: 'user', content: '问题' },
+			{ role: 'assistant', content: '回答' },
+		] as unknown as ChatMessage[];
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: msgs };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('问题');
+		});
+		const nonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+		const before = invoke.mock.calls.filter(([action]) => action === 'threads:messages').length;
+
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '回', streamNonce: nonce });
+			emit({ type: 'done', threadId: 't1', streamNonce: nonce });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('');
+		await waitFor(() => {
+			expect(
+				invoke.mock.calls.filter(([action]) => action === 'threads:messages').length,
+			).toBeGreaterThan(before);
+		});
+		expect(result.current.messages).toEqual(msgs);
+	});
+
+	it('stop 调用 chat:abort 中止当前线程', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.stop();
+		});
+		const abortCall = invoke.mock.calls.find(([action]) => action === 'chat:abort');
+		expect(abortCall).toBeDefined();
+		expect(abortCall![1]).toBe('t1');
+	});
+
+	it('两个 Tab 并行流式互不串流', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const a = renderHook(() => useSideConversationChat({ shell, threadId: 'ta', deps }));
+		const b = renderHook(() => useSideConversationChat({ shell, threadId: 'tb', deps }));
+		await waitForLoaded(invoke, 'ta');
+		await waitForLoaded(invoke, 'tb');
+
+		await act(async () => {
+			await a.result.current.send('问题A');
+		});
+		await act(async () => {
+			await b.result.current.send('问题B');
+		});
+		const nonceA = (invoke.mock.calls.filter(([action]) => action === 'chat:send')[0]![1] as {
+			streamNonce: number;
+		}).streamNonce;
+		const nonceB = (invoke.mock.calls.filter(([action]) => action === 'chat:send')[1]![1] as {
+			streamNonce: number;
+		}).streamNonce;
+
+		await act(async () => {
+			emit({ type: 'delta', threadId: 'ta', text: '答A', streamNonce: nonceA });
+			emit({ type: 'delta', threadId: 'tb', text: '答B', streamNonce: nonceB });
+			emit({ type: 'delta', threadId: 'ta', text: '续', streamNonce: nonceA });
+			await nextFrame();
+		});
+		expect(a.result.current.liveStream.text).toBe('答A续');
+		expect(b.result.current.liveStream.text).toBe('答B');
+	});
+});

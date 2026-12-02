@@ -12,6 +12,7 @@ import {
 import { TTS_RATE_MAX, TTS_RATE_MIN } from '../../../../../../../../../shared/ide/ttsSettings';
 import type { TtsCacheStatsResponse } from '../../../apis/voice';
 import { useI18n } from '../../../i18n';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { GeneralVoiceTtsEngineFields } from './GeneralVoiceTtsEngineFields';
 import {
 	Section,
@@ -285,7 +286,13 @@ export function GlobalVoiceTtsCard({
 					<ResetButton
 						type="button"
 						disabled={!writable || cacheBusy || (cacheStats?.usedBytes ?? 0) <= 0}
-						onClick={onClearCache}
+						onClick={() => {
+							// info 清除缓存为破坏性动作，先二次确认
+							settingsOverlayConfirm({
+								title: t('settings.general.ttsCacheClear'),
+								onOk: onClearCache,
+							});
+						}}
 					>
 						{cacheBusy
 							? t('settings.general.ttsCacheClearing')
@@ -299,7 +306,17 @@ export function GlobalVoiceTtsCard({
 
 			{loadFailed ? <FieldHint>{t('settings.general.voiceLoadFailed')}</FieldHint> : null}
 			<ActionsRow>
-				<ResetButton type="button" onClick={onReset}>
+				<ResetButton
+					type="button"
+					onClick={() => {
+						// info 恢复默认为破坏性动作，先二次确认
+						settingsOverlayConfirm({
+							title: t('settings.general.voiceReset'),
+							danger: true,
+							onOk: onReset,
+						});
+					}}
+				>
 					{t('settings.general.voiceReset')}
 				</ResetButton>
 			</ActionsRow>

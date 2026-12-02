@@ -38,6 +38,12 @@ const mockReset = jest.fn();
 const mockSettingsGet = jest.fn();
 // info 设置保存替身
 const mockSettingsSave = jest.fn();
+// info 整合包状态替身
+const mockPackStatus = jest.fn();
+// info 整合包导入替身
+const mockPackImport = jest.fn();
+// info 整合包清除替身
+const mockPackClear = jest.fn();
 // info GPT-SoVITS 安装状态替身
 let mockGptSovitsInstalled = true;
 
@@ -52,6 +58,9 @@ jest.mock('../localModelsApi', () => ({
   useLocalModelSettingsSave: () => [{}, mockSettingsSave],
   useLocalModelImport: () => [{}, jest.fn()],
   useLocalModelClearExternal: () => [{}, jest.fn()],
+  useLocalModelPackStatus: () => [{}, mockPackStatus],
+  useLocalModelPackImport: () => [{}, mockPackImport],
+  useLocalModelPackClear: () => [{}, mockPackClear],
 }));
 
 // info 目录选择替身（外部登记入口不触发原生对话框）
@@ -109,6 +118,11 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     mockCancel.mockResolvedValue({ data: { status: 'not_downloaded', progress: 0 } });
     mockRemove.mockResolvedValue({ data: { removed: true } });
     mockSettingsGet.mockResolvedValue({ data: { hfMirror: '' } });
+    mockPackStatus.mockResolvedValue({
+      data: { imported: false, rootDir: '', valid: false, manifest: null, covered: [], warnings: [] },
+    });
+    mockPackImport.mockResolvedValue({ data: { ok: false, status: { imported: false, rootDir: '', valid: false, manifest: null, covered: [], warnings: [] } } });
+    mockPackClear.mockResolvedValue({ data: { ok: true, rootDir: '' } });
     mockSettingsSave.mockImplementation((request: { data: { hfMirror: string } }) =>
       Promise.resolve({ data: { hfMirror: request.data.hfMirror } }),
     );
@@ -132,6 +146,30 @@ describe('LocalModelsPanel 本地模型管理面板', () => {
     expect(screen.getByRole('tab', { name: '通用模型' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: '转换内核' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'GPT-SoVITS' })).toBeInTheDocument();
+  });
+
+  it('渲染整合包卡片并展示已接入路径', async () => {
+    mockPackStatus.mockResolvedValue({
+      data: {
+        imported: true,
+        rootDir: 'D:\\localModels',
+        valid: true,
+        packVersion: '1.0.0',
+        manifest: {
+          schemaVersion: 1,
+          packVersion: '1.0.0',
+          resources: { stt: ['base'], tts: ['mms-en'] },
+        },
+        covered: ['stt:base', 'tts:mms-en'],
+        warnings: [],
+      },
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByText('已接入')).toBeInTheDocument());
+    expect(screen.getByText('本地模型整合包')).toBeInTheDocument();
+    expect(screen.getByText('v1.0.0')).toBeInTheDocument();
+    expect(screen.getByText('D:\\localModels')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /清\s*除/ })).toBeInTheDocument();
   });
 
   it('GPT-SoVITS 未安装时 TTS 选项禁用', async () => {
@@ -322,6 +360,8 @@ describe('本地模型面板主题守卫', () => {
   /** 本任务源码文件 */
   const TASK_FILES = [
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsPanel.tsx',
+    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelPackCard.tsx',
+    'src/renderer/packages/ide/src/features/yuna/components/settings/tools/useLocalModelPack.ts',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelsGeneralTab.tsx',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelCard.tsx',
     'src/renderer/packages/ide/src/features/yuna/components/settings/tools/LocalModelMirrorSource.tsx',

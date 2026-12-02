@@ -105,11 +105,15 @@ function countFraming(
 
 // info 全量本地计数（系统提示 + 工具 + 消息）
 function countContextTokens(prompt: OutputBudgetPrompt, counter: TokenCounter): number {
+  return countFramingTokens(prompt, counter) + counter.countMessages(prompt.messages);
+}
+
+// info 仅计数请求前缀（系统提示 + 工具定义）
+function countFramingTokens(prompt: OutputBudgetPrompt, counter: TokenCounter): number {
   return (
     countFraming(prompt.systemPrompt, counter, () => [...(prompt.systemPrompt ?? [])]) +
     countFraming(prompt.tools, counter, () => toolFragments(prompt.tools ?? [])) +
-    countFraming(prompt.inactiveTools, counter, () => toolFragments(prompt.inactiveTools ?? [])) +
-    counter.countMessages(prompt.messages)
+    countFraming(prompt.inactiveTools, counter, () => toolFragments(prompt.inactiveTools ?? []))
   );
 }
 
@@ -151,4 +155,32 @@ export function fitOutputTokensToContextWindow(
     return maxTokens ?? (model.alwaysSendMaxTokens === true ? requested : undefined);
   }
   return Math.max(MIN_FITTED_OUTPUT_TOKENS, room);
+}
+
+/**
+ * 上下文超窗预判：本地计数 prompt，一旦超出「窗口 − 头寸 − 最小输出」即返回该计数，
+ * 否则返回 undefined。不做 tokenizer 误差上浮（调用方据此拒绝/强裁，只认明确超限）。
+ * 计数在越过预算处停止，结果是下界（floor）。
+ * @param contextWindow 模型上下文窗口
+ * @param prompt 提示词计数输入
+ * @param counter token 计数器
+ * @returns 超窗时的 token 计数；未超窗或窗口未知返回 undefined
+ */
+export function countContextOverrun(
+  contextWindow: number,
+  prompt: OutputBudgetPrompt,
+  counter: TokenCounter,
+): number | undefined {
+  if (!contextWindow || contextWindow <= 0) {
+    return undefined;
+  }
+  const budget = contextWindow - OUTPUT_FIT_HEADWAY_TOKENS - MIN_FITTED_OUTPUT_TOKENS;
+  let tokens = countFramingTokens(prompt, counter);
+  for (const message of prompt.messages) {
+    if (tokens > budget) {
+      break;
+    }
+    tokens += counter.countMessage(message);
+  }
+  return tokens > budget ? tokens : undefined;
 }

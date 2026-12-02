@@ -12,6 +12,8 @@
  */
 
 import type { IdeSnapcompactBlock } from '../../../ai/tools/ide/protocol';
+// info 默认文本 token 估算委托共享核心，避免视图账目与压缩侧 CJK 口径分叉
+import { estimateTextTokens } from '../../../../../shared/ai/tokenCore';
 
 /** 读取方视图选择入参 */
 export interface SnapcompactReaderViewInput {
@@ -64,9 +66,9 @@ export interface SnapcompactReaderViewPreflight {
   readable: boolean;
 }
 
-/** 默认文本 token 估算：字符数 / 4 向上取整（视图账目只用于相对比较） */
+/** 默认文本 token 估算：共享 CJK 加权口径（视图账目只用于相对比较） */
 function defaultCountTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  return estimateTextTokens(text);
 }
 
 /** 统计内容块中的文本 token 合计（图片块不计入文本口径） */

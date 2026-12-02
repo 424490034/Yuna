@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal } from 'antd';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import {
 	mergeDiscoveredProviderModels,
 	type DiscoveredProviderModel,
@@ -12,7 +12,6 @@ import {
 	type UserModelEntry,
 } from '../../../utils/modelCatalog';
 import type { TFunction } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 
 /** 提供商模型发现状态 */
 export type ProviderDiscoverState = {
@@ -48,13 +47,11 @@ export const PROVIDER_OAUTH_LOGIN_UI_TIMEOUT_MS = 5 * 60_000;
 /** 登录风险确认弹窗：确认返回 true，取消/关闭返回 false */
 function confirmProviderLoginWarning(t: TFunction, warning: string): Promise<boolean> {
 	return new Promise((resolve) => {
-		Modal.confirm({
+		settingsOverlayConfirm({
 			title: t('settings.oauthLoginWarningTitle'),
 			content: `${t('settings.oauthLoginWarningBody')} ${warning}`,
 			okText: t('settings.oauthLoginWarningOk'),
 			cancelText: t('common.cancel'),
-			centered: true,
-			getContainer: getYunaRootPopupContainer,
 			onOk: () => resolve(true),
 			onCancel: () => resolve(false),
 		});

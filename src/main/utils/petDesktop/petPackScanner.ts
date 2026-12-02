@@ -38,7 +38,24 @@ export interface PetSleepGroup {
   end: string[];
 }
 
-/** pack 配置：与 renderer consts/animationConfig.ts 的 PetAnimations 契约一致，额外携带 pets[] 实例 id 列表 */
+/** pack 人设扩展（社区包台词层；字段存在即透传，消费方自行容错） */
+export interface PackPersona {
+  /** 碎碎念人设提示词 */
+  whisperPrompt?: string;
+  /** 睡中被扰拒绝台词池 */
+  sleepRefuseTexts?: unknown[];
+  /** 入睡台词池 */
+  sleepStartTexts?: unknown[];
+  /** 醒来台词池 */
+  sleepEndTexts?: unknown[];
+  /** 工作状态 6 档台词 */
+  workStatusTexts?: unknown[];
+}
+
+/** pack 配置中的实例条目：字符串 id 或完整实例对象（社区包为对象形态） */
+export type PackPetItem = string | { id: string };
+
+/** pack 配置：与 renderer consts/animationConfig.ts 的 PetAnimations 契约一致，额外携带 pets[] 实例条目 */
 export interface PackConfig {
   idle: string[];
   turn: string[];
@@ -48,7 +65,12 @@ export interface PackConfig {
   categories: PetCategory[];
   events: PetEvents;
   sleep?: PetSleepGroup[];
-  pets: string[];
+  /** 实例条目（字符串 id 或 `{ id, ... }` 实例对象两种形态均合法） */
+  pets: PackPetItem[];
+  /** 人设扩展（社区包适配层写入；可选透传） */
+  persona?: PackPersona;
+  /** 表情贴纸索引（名称 → 用途描述；可选透传） */
+  memes?: Record<string, string>;
 }
 
 /** 扫描产物条目 */
@@ -56,6 +78,8 @@ export interface PetPackEntry {
   root: string;
   config: PackConfig;
   animUrlBase: string;
+  /** 表情贴纸 URL 基址（/pet-meme/<root>；无 memes 目录时仍给出约定基址，取图 404） */
+  memeUrlBase: string;
 }
 
 /** 扫描失败条目（root + 失败原因码） */
@@ -75,6 +99,9 @@ const RESERVED_INSTANCE_IDS = ['main'];
 
 /** root → 动画目录绝对路径 注册表（每次扫描刷新，素材解析消费） */
 const animDirRegistry = new Map<string, string>();
+
+/** root → 表情贴纸目录绝对路径 注册表（存在 `<root>-memes/` 才登记；贴纸静态路由消费） */
+const memeDirRegistry = new Map<string, string>();
 
 /** 校验配置是否满足 PackConfig 最低结构（关键字段存在且类型正确） */
 function isValidPackConfig(value: unknown): value is PackConfig {
@@ -98,8 +125,22 @@ function isValidPackConfig(value: unknown): value is PackConfig {
     return false;
   }
   const events = rec.events as Record<string, unknown>;
-  return isStrArr(events.balance) && isStrArr(events.whisper) && isStrArr(events.workStatus)
-    && Array.isArray(rec.pets) && rec.pets.every((item) => typeof item === 'string' && item.length > 0);
+  // info workStatus 兼容一维（社区原始）与二维（适配后六档）两种形状
+  const isWorkStatusOk =
+    Array.isArray(events.workStatus) &&
+    events.workStatus.every(
+      (tier) => typeof tier === 'string' || (Array.isArray(tier) && tier.every((name) => typeof name === 'string')),
+    );
+  // info pets 兼容字符串 id 与 `{ id }` 实例对象两种形态（社区包为对象形态）
+  const isPetItemOk = (item: unknown): boolean => {
+    if (typeof item === 'string') {
+      return item.length > 0;
+    }
+    return typeof item === 'object' && item !== null && typeof (item as { id?: unknown }).id === 'string'
+      && (item as { id: string }).id.length > 0;
+  };
+  return isStrArr(events.balance) && isStrArr(events.whisper) && isWorkStatusOk
+    && Array.isArray(rec.pets) && rec.pets.every(isPetItemOk);
 }
 
 /** 清洗文件名：仅允许单段文件名（拒绝路径分隔符与穿越） */
@@ -138,8 +179,12 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
       result.errors.push({ root, error: 'invalid-config' });
       continue;
     }
+    // info 提取实例 id 清单（字符串 id 或对象形态取 id 字段）
+    const petIds = parsed.pets
+      .map((item) => (typeof item === 'string' ? item : item.id))
+      .filter((id) => id.length > 0);
     // info 实例 id 全局唯一：撞保留 id / 已登记 id / 同名 root 均跳过
-    const conflict = parsed.pets.some(
+    const conflict = petIds.some(
       (id) => RESERVED_INSTANCE_IDS.includes(id) || takenIds.has(id),
     );
     if (conflict || animDirRegistry.has(root)) {
@@ -147,11 +192,16 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
       continue;
     }
     // info 登记实例 id，供后续 pack 冲突校验
-    for (const id of parsed.pets) {
+    for (const id of petIds) {
       takenIds.add(id);
     }
     animDirRegistry.set(root, animDir);
-    result.packs.push({ root, config: parsed, animUrlBase: `/pet-asset/${root}` });
+    // info 表情贴纸目录可选：存在才登记（贴纸静态路由与渲染层取图消费）
+    const memeDir = path.join(baseDir, `${root}-memes`);
+    if (fs.existsSync(memeDir) && fs.statSync(memeDir).isDirectory()) {
+      memeDirRegistry.set(root, memeDir);
+    }
+    result.packs.push({ root, config: parsed, animUrlBase: `/pet-asset/${root}`, memeUrlBase: `/pet-meme/${root}` });
   }
   // info 第二遍：孤立 config 文件（缺 -animation/ 目录）显式报错
   for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
@@ -169,6 +219,7 @@ function scanBaseDir(baseDir: string, takenIds: Set<string>, result: PetPackScan
 /** 扫描双轨 pack：内置目录优先（其实例 id / root 占位优先），随后 userData */
 export function scanPetPacks(userDataRoot: string, builtinRoot: string): PetPackScanResult {
   animDirRegistry.clear();
+  memeDirRegistry.clear();
   const result: PetPackScanResult = { packs: [], errors: [] };
   const takenIds = new Set<string>();
   scanBaseDir(builtinRoot, takenIds, result);
@@ -198,4 +249,27 @@ export function resolveAssetFilePath(root: string, file: string): string | null 
 export function resolveAssetUrl(root: string, file: string): string | null {
   const filePath = resolveAssetFilePath(root, file);
   return filePath === null ? null : `/pet-asset/${root}/${file}`;
+}
+
+/** 表情贴纸目录是否已登记（贴纸静态路由放行判定） */
+export function hasMemeDir(root: string): boolean {
+  return memeDirRegistry.has(root);
+}
+
+/** root 已登记且文件名合法时，返回贴纸目录内目标文件的绝对路径（不存在返回 null） */
+export function resolveMemeFilePath(root: string, file: string): string | null {
+  const memeDir = memeDirRegistry.get(root);
+  if (!memeDir || !isSafeFileName(file)) {
+    return null;
+  }
+  const filePath = path.join(memeDir, file);
+  // info 存在性校验兜底穿越防护，非普通文件一律拒绝
+  try {
+    if (!fs.statSync(filePath).isFile()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return filePath;
 }

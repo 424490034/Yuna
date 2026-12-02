@@ -209,7 +209,7 @@ export const IDE_BUILTIN_SUBAGENTS: RuntimeSubagentDefinition[] = [
     enabled: true,
     origin: 'builtin',
     model: '',
-    tools: [],
+    // info 缺省 tools = 继承默认工具面（全量工具），与空允许清单语义区分
     thinkingLevel: '',
     spawns: false,
   },

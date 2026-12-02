@@ -4,6 +4,7 @@ import type { PetStageController } from '../PetStage';
 import { BUILTIN_PACKS, mergeAnimations, type PetAnimations } from '../consts/animationConfig';
 import { pickRandomAvoidRepeat, randomDelay } from '../utils/schedule';
 import { usePetLocomotion } from './usePetLocomotion';
+import { resolveInstanceAnimations } from './packRegistry';
 
 /** 桌宠阶段 */
 export type PetPhase =
@@ -24,6 +25,8 @@ const IDLE_GAP_MAX_MS = 2400;
 const WORK_LOOP_INTERVAL_MS = 10500;
 /** 工作轮播插播概率（每次到点以该概率插入生活化动画） */
 const WORK_BREAK_CHANCE = 0.25;
+/** 工作状态台词递进间隔（毫秒；每满该时长升一档，最多到末档） */
+const WORK_STATUS_STEP_MS = 3 * 60 * 1000;
 
 /** 动画控制器（供交互/事件/提醒层调用） */
 export type PetAnimationController = {
@@ -49,6 +52,8 @@ export type PetAnimationController = {
   startWorkLoop: () => void;
   /** 停止工作轮播 */
   stopWorkLoop: () => void;
+  /** 结束整段工作（停轮播 + 重置工作计时与档位；收工/被打断收尾） */
+  endWork: () => void;
   /** 工作中插播一段单次动画 */
   playWorkSpecial: (name: string) => void;
   /** 喂入水平移动速度（>阈值进 moves 池播放移动动画，回落回待机） */
@@ -57,6 +62,10 @@ export type PetAnimationController = {
   setFacingRight: (right: boolean) => void;
   /** 是否朝右（物理 vx 显著右移时镜像清单动画水平翻转） */
   facingRight: boolean;
+  /** 同步主实例素材包根目录（pack 切换后编排池整表换包；同值幂等） */
+  syncPrimaryPackRoot: (packRoot: string) => void;
+  /** 同步包级工作状态台词（6 档；空数组表示无包层覆盖，关闭工作台词冒泡） */
+  syncWorkStatusTexts: (tiers: string[][]) => void;
 };
 
 /** 按分类 key 从动画清单取语义池（无该分类时给空数组） */
@@ -86,9 +95,30 @@ export const usePetAnimation = (): PetAnimationController => {
   const bubbleActionRef = useRef('');
   /** 是否朝右（镜像清单动画水平翻转） */
   const [facingRight, setFacingRightState] = useState(false);
+  /** 主实例素材包根目录（外部 syncPrimaryPackRoot 写入；驱动编排池 useMemo 重建） */
+  const [primaryPackRoot, setPrimaryPackRoot] = useState('main');
+  /** 包级工作状态台词（外部 syncWorkStatusTexts 写入；空数组即不冒泡） */
+  const workStatusTextsRef = useRef<string[][]>([]);
+  /** 当前工作状态档位引用（-1=尚未表态；开工清零，按工作时长递进） */
+  const workStatusTierRef = useRef(-1);
+  /** 本次工作起始时刻引用（0=未计时） */
+  const workStartAtRef = useRef(0);
 
-  /** 当前生效动画清单（用户覆盖整段合并后产物；本期无用户覆盖时即默认清单） */
-  const animations = useMemo<PetAnimations>(() => mergeAnimations(BUILTIN_PACKS.main), []);
+  /** 外部写入包级工作状态台词（同值幂等；换包即换台词池） */
+  const syncWorkStatusTexts = useCallback((tiers: string[][]): void => {
+    workStatusTextsRef.current = tiers;
+  }, []);
+
+  /** 当前生效动画清单：主实例已登记 pack 时用包清单，否则内置 main 清单 */
+  const animations = useMemo<PetAnimations>(
+    () => resolveInstanceAnimations(primaryPackRoot, mergeAnimations(BUILTIN_PACKS.main)),
+    [primaryPackRoot],
+  );
+
+  /** 外部写入主实例 packRoot（同值幂等；切换后编排池整表换包） */
+  const syncPrimaryPackRoot = useCallback((packRoot: string): void => {
+    setPrimaryPackRoot((prev) => (prev === packRoot ? prev : packRoot));
+  }, []);
 
   /** 加权待机池（清单 idle 已含基底 ×3，保持原有权重构成） */
   const idleWeightedPool = useMemo(() => animations.idle, [animations]);
@@ -156,7 +186,7 @@ export const usePetAnimation = (): PetAnimationController => {
     [clearIdleTimer, playIdleCycle, showMessage],
   );
 
-  /** 停止工作轮播定时器 */
+  /** 停止工作轮播定时器（仅停定时器；工作计时与档位保留，供特殊动画插播后继续递进） */
   const stopWorkLoop = useCallback(() => {
     if (workTimerRef.current) {
       clearInterval(workTimerRef.current);
@@ -164,12 +194,24 @@ export const usePetAnimation = (): PetAnimationController => {
     }
   }, []);
 
-  /** 启动工作轮播（每 10.5s 随机切换；约 25% 概率插播生活化动画） */
+  /** 结束整段工作（清定时器 + 重置工作计时与档位；收工/被打断收尾调用） */
+  const endWork = useCallback(() => {
+    stopWorkLoop();
+    workStartAtRef.current = 0;
+    workStatusTierRef.current = -1;
+  }, [stopWorkLoop]);
+
+  /** 启动工作轮播（每 10.5s 随机切换；约 25% 概率插播生活化动画；按工作时长冒包内工作台词） */
   const startWorkLoop = useCallback(() => {
     // info 先清待机定时器，避免开工后旧定时器把画面切回待机
     clearIdleTimer();
     stopWorkLoop();
     phaseRef.current = 'work-loop';
+    // info 仅在尚无计时（真正开工）时初始化计时；插播特殊动画后恢复轮播不重置档位
+    if (workStartAtRef.current <= 0) {
+      workStartAtRef.current = Date.now();
+      workStatusTierRef.current = -1;
+    }
     const playNext = () => {
       const breakRoll = Math.random() < WORK_BREAK_CHANCE;
       const next = breakRoll
@@ -177,6 +219,20 @@ export const usePetAnimation = (): PetAnimationController => {
         : pickRandomAvoidRepeat(workPool, lastWorkRef.current);
       lastWorkRef.current = next;
       stageRef.current?.play(next);
+      // info 包级工作台词：按工作时长递进档位，档位变化时冒一句（同档不重复刷屏）
+      const tiers = workStatusTextsRef.current;
+      if (tiers.length > 0 && workStartAtRef.current > 0) {
+        /** 按工作时长换算的目标档位（夹到末档） */
+        const tier = Math.min(tiers.length - 1, Math.floor((Date.now() - workStartAtRef.current) / WORK_STATUS_STEP_MS));
+        if (tier > workStatusTierRef.current) {
+          workStatusTierRef.current = tier;
+          /** 该档词条池 */
+          const pool = tiers[tier];
+          if (pool.length > 0) {
+            setBubbleMessage(pool[Math.floor(Math.random() * pool.length)]);
+          }
+        }
+      }
     };
     playNext();
     workTimerRef.current = setInterval(playNext, WORK_LOOP_INTERVAL_MS);
@@ -228,9 +284,12 @@ export const usePetAnimation = (): PetAnimationController => {
     playSpecial,
     startWorkLoop,
     stopWorkLoop,
+    endWork,
     playWorkSpecial,
     setLocomotionSpeed: locomotion.setLocomotionSpeed,
     setFacingRight,
     facingRight,
+    syncPrimaryPackRoot,
+    syncWorkStatusTexts,
   };
 };

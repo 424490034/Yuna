@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { TtsEntryId, TtsVoiceParams } from '../../../../../shared/ide/voiceTtsSettings';
-import { resolveTtsProfileForEntry } from './voiceSettingsCore';
+import { resolveTtsProfileForEntry, resolveVoiceProfileForEntry, mergeVoiceProfile } from './voiceSettingsCore';
 import { toErrorMessage } from './ttsEngines/types';
 import {
   synthesizeEdgeWavFile,
@@ -81,7 +81,13 @@ export async function synthesizeTtsFile(
   }
   const tempDir = deps.tempDir ?? (() => os.tmpdir());
   const resolveProfile =
-    deps.resolveProfile ?? ((entry?: TtsEntryId) => resolveTtsProfileForEntry(entry));
+    deps.resolveProfile ??
+    // info 默认解析：既有 overrides 链结果为 base + 音色档案合并（档案 > overrides，onebot 入口档案能力）
+    ((entry?: TtsEntryId) => {
+      const base = resolveTtsProfileForEntry(entry);
+      const profile = resolveVoiceProfileForEntry(entry);
+      return profile ? mergeVoiceProfile(base, profile) : base;
+    });
   const profile = resolveProfile(params.entry);
   /** 各引擎合成实现 */
   const runners: Record<FileEngine, (value: string, p: TtsVoiceParams, out: string) => Promise<void>> = {

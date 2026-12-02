@@ -3,12 +3,13 @@
 /* In editor layout, the center becomes the code editor and top-level grid stays the same */
 
 /* editor 布局子任务详情浮层抽屉（右栏仅在 agent 布局渲染，此处承载同一 AgentSessionPanel） */
+/* info 与窗口四边留出安全间距：此前 top=40px/bottom=12px 贴着窗口边，顶部标题栏与关闭按钮被挤出可视区 */
 .ref-editor-subagent-drawer {
   position: fixed;
-  top: 40px;
-  right: 12px;
-  bottom: 12px;
-  width: min(760px, calc(100vw - 48px));
+  top: 56px;
+  right: 16px;
+  bottom: 16px;
+  width: min(820px, calc(100vw - 64px));
   display: flex;
   flex-direction: column;
   border-radius: 14px;

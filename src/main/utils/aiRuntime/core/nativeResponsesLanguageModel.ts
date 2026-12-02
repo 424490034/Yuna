@@ -73,6 +73,8 @@ import {
 } from './recoveredStreamDedupCore';
 // info trace 偏好判定（WS 无法生成 http.request span 时不启用，避免观测缺口）
 import { isTracePreferenceEnabled } from '../observability';
+// info OpenRouter host 判定（自定义 provider 经 openrouter.ai 域名同样启用诊断探针）
+import { isOpenRouterBaseUrl } from './gatewayRoutingCore';
 
 export interface OpenAIResponsesLanguageModelConfig {
   // info 模型 ID
@@ -199,6 +201,8 @@ interface ResponsesUsage {
   output_tokens_details?: {
     reasoning_tokens?: number;
   };
+  // info xAI 语音计费字段（顶层 seconds）随 usage.raw 原样透传
+  seconds?: number;
 }
 
 interface ResponsesOutputContentItem {
@@ -241,6 +245,206 @@ interface ResponsesGenerateData {
     message?: string;
     code?: string;
   };
+}
+
+/** 汇总非流响应内容是否含可见输出与 reasoning（探针门控用） */
+export function summarizeOpenRouterContent(
+  content: readonly LanguageModelV3Content[],
+): { hasVisibleOutput: boolean; sawReasoning: boolean } {
+  let hasVisibleOutput = false;
+  let sawReasoning = false;
+  for (const block of content) {
+    if (block.type === 'text') {
+      if (/\S/.test(block.text)) {
+        hasVisibleOutput = true;
+      }
+    } else if (block.type === 'reasoning') {
+      sawReasoning = true;
+    } else if (block.type === 'tool-call') {
+      hasVisibleOutput = true;
+    }
+  }
+  return { hasVisibleOutput, sawReasoning };
+}
+
+/** OpenRouter 诊断探针门控（无可见输出且无计费推理时才回查 generation 元数据） */
+export interface OpenRouterGenerationProbeGate {
+  // info 是否为 OpenRouter host（provider 名或域名命中）
+  isOpenRouterHost: boolean;
+  // info 终止原因（unified）
+  finishReason?: string;
+  // info 是否出现可见输出（正文 / 工具调用 / 文件）
+  hasVisibleOutput: boolean;
+  // info 是否出现 reasoning 内容
+  sawReasoning: boolean;
+  // info 响应 id（缺失时无法探针）
+  responseId?: string;
+  // info 计费推理 token 数（有推理项且已计费时不探针）
+  reasoningTokens?: number;
+}
+
+/** 判定是否需要回查 OpenRouter generation 元数据 */
+export function shouldProbeOpenRouterGeneration(
+  gate: OpenRouterGenerationProbeGate,
+): boolean {
+  if (!gate.isOpenRouterHost || gate.finishReason !== 'stop') {
+    return false;
+  }
+  if (gate.hasVisibleOutput || !gate.responseId) {
+    return false;
+  }
+  return !gate.sawReasoning || (gate.reasoningTokens ?? 0) === 0;
+}
+
+/** 识别上游显式失败原因（未知新原因不判错，保留既有空停恢复语义） */
+export function resolveOpenRouterNativeFailure(nativeReason: unknown): string | undefined {
+  if (typeof nativeReason !== 'string') {
+    return undefined;
+  }
+  switch (nativeReason.toUpperCase()) {
+    case 'MALFORMED_RESPONSE':
+    case 'MALFORMED_FUNCTION_CALL':
+    case 'UNEXPECTED_TOOL_CALL':
+    case 'NETWORK_ERROR':
+      return `Provider returned error (native_finish_reason: ${nativeReason})`;
+    default:
+      return undefined;
+  }
+}
+
+/** 元数据滞后 404 且存在非推理输出用量时，推断上游丢弃了可见输出 */
+export function inferOpenRouterDroppedOutputError(input: {
+  responseId: string;
+  outputTokens?: number;
+  reasoningTokens?: number;
+}): string | undefined {
+  const nonReasoningOutputTokens = Math.max(
+    0,
+    (input.outputTokens ?? 0) - (input.reasoningTokens ?? 0),
+  );
+  if (nonReasoningOutputTokens <= 0) {
+    return undefined;
+  }
+  return `Provider returned error (inferred MALFORMED_RESPONSE: empty output with non-reasoning usage; generation metadata not ready); response ID: ${input.responseId}`;
+}
+
+/** OpenRouter generation 探针上下文 */
+export interface OpenRouterGenerationProbeContext {
+  // info 是否为 OpenRouter host
+  isOpenRouterHost: boolean;
+  // info responses 基址（不含 /responses）
+  baseUrl: string;
+  // info 诊断请求头（沿用 provider 鉴权头）
+  headers: Record<string, string>;
+  // info fetch 实现
+  fetchFn: FetchFunction;
+  // info 调用方中止信号
+  signal?: AbortSignal;
+}
+
+/** 回查 OpenRouter `/generation?id=`：识别被翻译成 completed 的上游原生失败 */
+export async function probeOpenRouterGeneration(input: {
+  context: OpenRouterGenerationProbeContext;
+  responseId: string;
+  outputTokens?: number;
+  reasoningTokens?: number;
+}): Promise<string | undefined> {
+  const timeout = AbortSignal.timeout(2_000);
+  const signal = input.context.signal
+    ? AbortSignal.any([input.context.signal, timeout])
+    : timeout;
+  try {
+    const url = new URL(`${input.context.baseUrl.replace(/\/$/, '')}/generation`);
+    url.searchParams.set('id', input.responseId);
+    const response = await input.context.fetchFn(url.toString(), {
+      method: 'GET',
+      headers: input.context.headers,
+      signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return response.status === 404
+        ? inferOpenRouterDroppedOutputError({
+            responseId: input.responseId,
+            outputTokens: input.outputTokens,
+            reasoningTokens: input.reasoningTokens,
+          })
+        : undefined;
+    }
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object' || !('data' in body)) {
+      return undefined;
+    }
+    const data = (body as { data?: unknown }).data;
+    if (!data || typeof data !== 'object') {
+      return undefined;
+    }
+    const record = data as Record<string, unknown>;
+    if (record.id !== input.responseId || !('native_finish_reason' in record)) {
+      return undefined;
+    }
+    const failure = resolveOpenRouterNativeFailure(record.native_finish_reason);
+    return failure ? `${failure}; response ID: ${input.responseId}` : undefined;
+  } catch {
+    // info 诊断不可用不改变既有空停语义；调用方中止由外层信号判定
+    return undefined;
+  }
+}
+
+/**
+ * 流式空停探针：仅在无可见输出且无计费推理时回查 generation；
+ * 命中上游原生失败时以 error part 终止，交上层回退/重试裁决。
+ */
+export async function* withOpenRouterGenerationProbe(
+  stream: AsyncIterable<LanguageModelV3StreamPart>,
+  context: OpenRouterGenerationProbeContext,
+): AsyncGenerator<LanguageModelV3StreamPart> {
+  let responseId = '';
+  let hasVisibleOutput = false;
+  let sawReasoning = false;
+  for await (const part of stream) {
+    if (part.type === 'response-metadata' && typeof part.id === 'string') {
+      responseId = part.id;
+    } else if (part.type === 'text-delta' && /\S/.test(part.delta)) {
+      hasVisibleOutput = true;
+    } else if (part.type === 'tool-call' || part.type === 'tool-input-start' || part.type === 'file') {
+      hasVisibleOutput = true;
+    } else if (part.type === 'reasoning-delta' || part.type === 'reasoning-start') {
+      sawReasoning = true;
+    }
+    if (part.type !== 'finish') {
+      yield part;
+      continue;
+    }
+    const reasoningTokens = part.usage.outputTokens.reasoning ?? 0;
+    if (
+      shouldProbeOpenRouterGeneration({
+        isOpenRouterHost: context.isOpenRouterHost,
+        finishReason: part.finishReason.unified,
+        hasVisibleOutput,
+        sawReasoning,
+        responseId,
+        reasoningTokens,
+      })
+    ) {
+      const failure = await probeOpenRouterGeneration({
+        context,
+        responseId,
+        outputTokens: part.usage.outputTokens.total,
+        reasoningTokens,
+      });
+      if (failure) {
+        yield { type: 'error', error: new Error(failure) };
+        yield {
+          type: 'finish',
+          usage: part.usage,
+          finishReason: { unified: 'error', raw: 'openrouter_generation' },
+        };
+        return;
+      }
+    }
+    yield part;
+  }
 }
 
 // info 流式响应 id 捕获 + 流断恢复：
@@ -495,6 +699,18 @@ export function createOpenAIResponsesLanguageModel(
     ),
     { providerVendorId: config.provider },
   ) as FetchFunction;
+
+  // info OpenRouter 空完成诊断：provider 名或域名命中时启用 /generation 回查
+  const isOpenRouterHost =
+    config.provider.toLowerCase() === 'openrouter' || isOpenRouterBaseUrl(config.baseUrl);
+  const openRouterProbeBase = isOpenRouterHost
+    ? {
+        isOpenRouterHost: true,
+        baseUrl: cleanBaseUrl,
+        headers: buildRequestHeaders(config, false),
+        fetchFn,
+      }
+    : undefined;
 
   // info 出站账户预选（与 fetch 轮转共用账户池）：在构建链式请求体前完成真实
   // info current→selected 切换，保证 previous_response_id 归属选中账号；同账号不发回调
@@ -772,6 +988,34 @@ export function createOpenAIResponsesLanguageModel(
 
       const data = (await response.json()) as ResponsesGenerateData;
       const parsed = parseNonStreamingResponse(data);
+      // info OpenRouter 空完成探针：无可见输出且无计费推理时回查 generation 元数据
+      const probeSummary = summarizeOpenRouterContent(parsed.content);
+      const sawReasoningItem = (data.output ?? []).some(
+        (item) => item.type === 'reasoning' || item.type === 'thinking',
+      );
+      const responseId = data.id;
+      if (
+        openRouterProbeBase &&
+        responseId &&
+        shouldProbeOpenRouterGeneration({
+          isOpenRouterHost: true,
+          finishReason: parsed.finishReason.unified,
+          hasVisibleOutput: probeSummary.hasVisibleOutput,
+          sawReasoning: probeSummary.sawReasoning || sawReasoningItem,
+          responseId,
+          reasoningTokens: parsed.usage.outputTokens.reasoning,
+        })
+      ) {
+        const failure = await probeOpenRouterGeneration({
+          context: { ...openRouterProbeBase, signal: options.abortSignal },
+          responseId,
+          outputTokens: parsed.usage.outputTokens.total,
+          reasoningTokens: parsed.usage.outputTokens.reasoning,
+        });
+        if (failure) {
+          throw new Error(failure);
+        }
+      }
       // info 链头更新：非流响应直接拿到响应 id，供下轮增量续接
       recordChainSuccess(data.id);
 
@@ -889,8 +1133,14 @@ export function createOpenAIResponsesLanguageModel(
             (id) => recordChainSuccess(id),
             recoverPolledResponse,
           );
+          const wsStreamWithProbe = openRouterProbeBase
+            ? withOpenRouterGenerationProbe(wsStreamWithChain, {
+                ...openRouterProbeBase,
+                signal: options.abortSignal,
+              })
+            : wsStreamWithChain;
           return {
-            stream: asyncIterableToStream(wsStreamWithChain),
+            stream: asyncIterableToStream(wsStreamWithProbe),
             request: { body },
             response: { headers: {} },
           };
@@ -981,8 +1231,15 @@ export function createOpenAIResponsesLanguageModel(
           })
         : streamWithChainUpdate;
 
+      const streamWithProbe = openRouterProbeBase
+        ? withOpenRouterGenerationProbe(streamWithEncryptedRetry, {
+            ...openRouterProbeBase,
+            signal: options.abortSignal,
+          })
+        : streamWithEncryptedRetry;
+
       return {
-        stream: asyncIterableToStream(streamWithEncryptedRetry),
+        stream: asyncIterableToStream(streamWithProbe),
         request: { body },
         response: {
           headers: responseHeaders,

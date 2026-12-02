@@ -45,15 +45,17 @@ export function resolveLegacyRelayExtensionDir(): string {
   return path.join(app.getPath('userData'), BROWSER_RELAY_EXTENSION_DIR_NAME);
 }
 
-/** 安装 v2 side panel 扩展 */
+/** 安装 v2 side panel 扩展（build 与应用构建标识共同盖章） */
 export async function installV2BrowserRelayExtension(
   engineVersion: string,
+  engineBuild?: string,
 ): Promise<InstallV2ExtensionResult> {
   const { targetDir, backupRoot } = resolveV2ExtensionPaths(app.getPath('userData'));
   return installV2Extension({
     sourceDir: resolveV2ExtensionSourceDir(),
     targetDir,
     engineVersion,
+    ...(engineBuild ? { build: engineBuild } : {}),
     backupRoot,
   });
 }

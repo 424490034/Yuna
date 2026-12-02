@@ -24,9 +24,28 @@ const SNAPSHOT_STALL_WARN_MS = 120_000;
 // info 全表挂起权限缓存（notify 时重建；保证 useSyncExternalStore getSnapshot 引用稳定）
 let pendingMapCache: ReadonlyMap<string, PendingPermission> = new Map();
 
+/** 比较两版挂起权限映射内容是否一致（条目为不可变对象，按引用判等） */
+function pendingMapsEqual(
+  prev: ReadonlyMap<string, PendingPermission>,
+  next: ReadonlyMap<string, PendingPermission>,
+): boolean {
+  if (prev === next) {
+    return true;
+  }
+  if (prev.size !== next.size) {
+    return false;
+  }
+  for (const [threadId, permission] of next) {
+    if (prev.get(threadId) !== permission) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** 通知订阅者（引用稳定快照靠 draft 不可变更新保证） */
 function notify(): void {
-  // info 全表挂起权限缓存随变更重建（T25 会话列表标记数据源）
+  // info 全表挂起权限缓存随变更重建；内容未变时保留旧引用，避免订阅组件无谓重渲染
   const next = new Map<string, PendingPermission>();
   for (const [threadId, entry] of entriesByThread) {
     const first = entry.draft.pendingPermissions[0];
@@ -34,7 +53,9 @@ function notify(): void {
       next.set(threadId, first);
     }
   }
-  pendingMapCache = next;
+  if (!pendingMapsEqual(pendingMapCache, next)) {
+    pendingMapCache = next;
+  }
   for (const listener of listeners) {
     listener();
   }

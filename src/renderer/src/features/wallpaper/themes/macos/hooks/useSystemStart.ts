@@ -36,6 +36,11 @@ export const useSystemStart = () => {
     void window.electron?.ide.openWindow();
   }, []);
 
+  /** 打开 Yuna Harness 工作台窗口（与 IDE 平级，主进程全局单例复用） */
+  const openHarnessApp = useCallback(() => {
+    void window.electron?.harness.openWindow();
+  }, []);
+
   const handleDockInitAppStart = useCallback(
     (appid: DockInitMenuNames | string) => {
       return {
@@ -48,6 +53,7 @@ export const useSystemStart = () => {
         [DockInitMenuNames.Downloads]: openDownloads,
         [DockInitMenuNames.EdgeBrowser]: openEdgeBrowser,
         [DockInitMenuNames.IdeApp]: openIdeApp,
+        [DockInitMenuNames.HarnessApp]: openHarnessApp,
         [DockInitMenuNames.ScreenSetting]: () =>
           openSystem({
             data: {
@@ -66,6 +72,7 @@ export const useSystemStart = () => {
       openDownloads,
       openEdgeBrowser,
       openIdeApp,
+      openHarnessApp,
     ],
   );
   return [

@@ -23,6 +23,8 @@ export type ShellWorkspaceGridProps = {
 	centerRight: ShellCenterRightGroupProps;
 	/** 辅助侧栏（编辑器布局右缘；挂载后追加一列 auto，隐藏时组件返回 null 列宽归零） */
 	auxBar?: ReactNode;
+	/** editor 布局侧边对话覆盖层（绝对定位停靠，覆盖左栏与中间编辑区，主对话栏保持可见） */
+	sideOverlay?: ReactNode;
 };
 
 /**
@@ -36,6 +38,7 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 	leftRail,
 	centerRight,
 	auxBar,
+	sideOverlay,
 }: ShellWorkspaceGridProps) {
 	const handlePx = layoutMode === 'agent' ? AGENT_RESIZE_HANDLE_PX : RESIZE_HANDLE_PX;
 
@@ -59,7 +62,7 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 		<div
 			className={`ref-body ${
 				layoutMode === 'editor' ? 'ref-body--editor ref-body--editor-shell' : 'ref-body--agent-shell'
-			}`}
+			}${sideOverlay != null ? ' ref-body--side-dock' : ''}`}
 			style={{
 				gridTemplateColumns:
 					layoutMode === 'agent' && !agentRightSidebarOpen
@@ -71,6 +74,21 @@ export const ShellWorkspaceGrid = memo(function ShellWorkspaceGrid({
 		>
 			<ShellLeftRailGroup {...leftRail} />
 			<ShellCenterRightGroup {...centerRight} />
+			{/* editor 侧边对话覆盖层：绝对定位停靠，覆盖资源管理器与编辑器/终端区域，右侧主对话栏保持可见 */}
+			{sideOverlay != null ? (
+				<div
+					className="ref-side-conversation-dock"
+					style={{
+						position: 'absolute',
+						top: 0,
+						bottom: 0,
+						left: 0,
+						right: statusBarInsetRight,
+					}}
+				>
+					{sideOverlay}
+				</div>
+			) : null}
 			{/* 辅助侧栏：新增末列，不改动既有五列布局 */}
 			{auxBar}
 		</div>

@@ -1,4 +1,4 @@
-﻿// info 本地语音模型 pipeline 加载与缓存
+// info 本地语音模型 pipeline 加载与缓存
 // info 下载即加载：首次初始化触发权重下载，成功后实例驻留内存供推理线复用
 // info 下载走可续传 fetch：自动重试、断点续传，边车文件存于缓存目录 .resume
 // info TTS 后端：transformers 原生 pipeline（MMS）、Kokoro 神经语音与 GPT-SoVITS 本地服务
@@ -111,7 +111,7 @@ function resumePartDir(cacheDir: string): string {
 }
 
 // info 配置 transformers 运行环境（缓存目录、下载源与可续传 fetch）
-async function prepareEnv(cacheDir: string, mirror: string): Promise<{
+async function prepareEnv(cacheDir: string, mirror: string, source: 'ide.local-model.stt' | 'ide.local-model.tts'): Promise<{
   pipeline: typeof import('@huggingface/transformers').pipeline
   AutoModel: typeof import('@huggingface/transformers').AutoModel
 }> {
@@ -125,7 +125,7 @@ async function prepareEnv(cacheDir: string, mirror: string): Promise<{
     partDir: resumePartDir(cacheDir),
     mirrorUrls: mirrorUrlCandidates,
     // info 文件下载走下载中心，进度与下载列表一致；不可用时回退直连
-    fetchImpl: createAria2Fetch(downloadFetch),
+    fetchImpl: createAria2Fetch(downloadFetch, { source, requireDownloadCenter: true }),
   })
   return { pipeline: transformers.pipeline, AutoModel: transformers.AutoModel }
 }
@@ -146,7 +146,7 @@ export async function loadSttPipeline(params: {
   if (pending) return (await pending) as AutomaticSpeechRecognitionPipeline
 
   const task = (async () => {
-    const { pipeline } = await prepareEnv(params.cacheDir, host)
+    const { pipeline } = await prepareEnv(params.cacheDir, host, 'ide.local-model.stt')
     const report = createProgressReporter(params.progress)
     const pipe = await pipeline('automatic-speech-recognition', spec.repo, {
       dtype: spec.dtype,
@@ -179,7 +179,7 @@ async function loadTransformersTts(params: {
 }): Promise<TtsPipelineCallable> {
   const spec = LOCAL_TTS_MODELS[params.id]
   const host = currentModelSource().remoteHost
-  const { pipeline } = await prepareEnv(params.cacheDir, host)
+  const { pipeline } = await prepareEnv(params.cacheDir, host, 'ide.local-model.tts')
   const report = createProgressReporter(params.progress)
   const progressCallback = (info: TransformersProgress): void => {
     if (params.signal.aborted) throw new Error('download cancelled')

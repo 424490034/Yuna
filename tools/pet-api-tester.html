@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>桌宠对外 API 调试台</title>
+<style>
+  :root {
+    --bg: #14161c;
+    --bg-1: #1b1e26;
+    --bg-2: #22262f;
+    --border: #2f3540;
+    --fg: #e8eaf0;
+    --fg-2: #a9b0bd;
+    --fg-3: #7a8291;
+    --accent: #5b9cff;
+    --ok: #3ec97a;
+    --fail: #ef5f5f;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--fg);
+    font: 13px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--fg-3); font-size: 12px; margin-bottom: 16px; }
+  .bar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 12px;
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 14px;
+  }
+  .bar label { color: var(--fg-2); }
+  input, select, textarea {
+    background: var(--bg-2);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input[type="number"] { width: 84px; }
+  button {
+    background: var(--bg-2);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #08101f; font-weight: 600; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .card {
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+  }
+  .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+  .row > span { color: var(--fg-3); min-width: 58px; font-size: 12px; }
+  .hint { color: var(--fg-3); font-size: 12px; margin: 4px 0 0; }
+  #log {
+    background: #0e1014;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+    height: 320px;
+    overflow: auto;
+    font: 12px/1.55 Consolas, "Cascadia Mono", monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .ok { color: var(--ok); }
+  .fail { color: var(--fail); }
+  .ts { color: var(--fg-3); }
+</style>
+</head>
+<body>
+  <h1>桌宠对外 API 调试台</h1>
+  <div class="sub">
+    直连本机 nodeServer（默认 127.0.0.1:13114 开发 / 14520 生产）。占用类动作需先取锁，锁 id 会保存在下方输入框。
+  </div>
+
+  <div class="bar">
+    <label>服务端口</label>
+    <input id="port" type="number" value="13114" min="1" max="65535" />
+    <label>实例 id</label>
+    <input id="petId" type="text" value="main" placeholder="main" />
+    <label>锁 id</label>
+    <input id="lockId" type="text" placeholder="acquire 后自动填入" />
+    <button id="btnStatus" type="button">查看占用状态</button>
+    <span id="conn" class="hint">未连接</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>占用锁</h2>
+      <div class="row">
+        <span>有效期</span>
+        <input id="lockTtl" type="number" value="60000" min="1000" max="600000" />
+        <span>ms</span>
+      </div>
+      <div class="row">
+        <button id="btnAcquire" class="primary" type="button">取锁 / 续期</button>
+        <button id="btnRelease" type="button">释放锁</button>
+      </div>
+      <p class="hint">取锁会同时叫醒宠物；占用期间自动事件让路。</p>
+    </div>
+
+    <div class="card">
+      <h2>说话</h2>
+      <textarea id="sayText" rows="2" placeholder="要说的话">你好呀，我是调试台投喂的一句话。</textarea>
+      <div class="row">
+        <span>动画</span>
+        <input id="sayAnim" type="text" placeholder="可空，如 女仆屈膝礼仪" />
+      </div>
+      <div class="row">
+        <span>时长</span>
+        <input id="sayDuration" type="number" value="0" min="0" placeholder="0=不自动收起" />
+        <span>ms</span>
+        <label><input id="saySpeak" type="checkbox" /> 念出</label>
+      </div>
+      <div class="row">
+        <button id="btnWhisper" type="button">whisper（生成）</button>
+        <button id="btnBroadcast" class="primary" type="button">broadcast（需锁）</button>
+        <button id="btnClear" type="button">清气泡（需锁）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>动作与位置</h2>
+      <div class="row">
+        <span>动画名</span>
+        <input id="animName" type="text" placeholder="池内名，如 待机呼吸休闲" />
+      </div>
+      <div class="row">
+        <button id="btnAnim" type="button">播放（需锁）</button>
+        <button id="btnPlayback" type="button">查播放状态</button>
+      </div>
+      <div class="row">
+        <span>位置</span>
+        <input id="posX" type="number" value="0.5" step="0.05" min="0" max="1" />
+        <input id="posY" type="number" value="0.5" step="0.05" min="0" max="1" />
+        <select id="posMode">
+          <option value="direct">direct</option>
+          <option value="spring">spring</option>
+          <option value="line">line</option>
+        </select>
+        <button id="btnPosition" type="button">移动（需锁）</button>
+      </div>
+      <div class="row">
+        <span>抛掷</span>
+        <input id="throwAngle" type="number" value="300" min="0" max="360" />
+        <span>度</span>
+        <input id="throwPower" type="number" value="1" step="0.2" min="0" max="5" />
+        <span>倍</span>
+        <button id="btnThrow" type="button">抛（需锁）</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>睡眠与数据</h2>
+      <div class="row">
+        <button id="btnSleep" type="button">睡下</button>
+        <button id="btnWake" type="button">叫醒</button>
+        <button id="btnBalance" type="button">刷新余额</button>
+      </div>
+      <div class="row">
+        <span>工作态</span>
+        <input id="workState" type="text" value="running" placeholder="state" />
+        <input id="workTask" type="text" value="调试台任务" placeholder="task" />
+        <button id="btnWorkStatus" type="button">写入</button>
+        <button id="btnWorkClear" type="button">清空</button>
+      </div>
+      <div class="row">
+        <button id="btnEnv" type="button">查天气</button>
+        <button id="btnEnvFresh" type="button">强刷天气</button>
+        <button id="btnReload" type="button">重载桌宠窗</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>状态长轮询</h2>
+      <div class="row">
+        <span>等待</span>
+        <input id="stateTimeout" type="number" value="8000" min="0" max="10000" />
+        <span>ms</span>
+      </div>
+      <div class="row">
+        <button id="btnState" class="primary" type="button">拉一次（带 since）</button>
+        <button id="btnStateReset" type="button">清 since</button>
+      </div>
+      <p class="hint">首拉只记基线；之后带 since 计数，有变化立即返回。</p>
+    </div>
+
+    <div class="card">
+      <h2>第三方菜单</h2>
+      <div class="row">
+        <span>owner</span>
+        <input id="menuOwner" type="text" value="tester" />
+      </div>
+      <div class="row">
+        <span>文案</span>
+        <input id="menuLabels" type="text" value="甲,乙" placeholder="逗号分隔" />
+      </div>
+      <div class="row">
+        <button id="btnMenuRegister" type="button">注册 / 覆盖</button>
+        <button id="btnMenuClear" type="button">清除</button>
+        <button id="btnMenuEvents" type="button">读点击事件</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="log"></div>
+
+<script>
+  /** 日志容器 */
+  const logEl = document.getElementById('log');
+  /** 上一次 state 长轮询的 since（首拉后记录） */
+  let lastSince = null;
+
+  /** 读取基础地址 */
+  const baseUrl = () => `http://127.0.0.1:${document.getElementById('port').value.trim()}`;
+  /** 读取目标实例 */
+  const petId = () => document.getElementById('petId').value.trim() || 'main';
+  /** 读取锁 id */
+  const lockId = () => document.getElementById('lockId').value.trim();
+
+  /** 写日志（带时间戳与状态色） */
+  const log = (title, ok, payload) => {
+    const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    const cls = ok ? 'ok' : 'fail';
+    const mark = ok ? '✓' : '✗';
+    const body = typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+    logEl.insertAdjacentHTML(
+      'afterbegin',
+      `<div><span class="ts">[${time}]</span> <span class="${cls}">${mark} ${title}</span>\n${body}\n</div>`,
+    );
+  };
+
+  /** 调用 nodeServer 接口（统一 POST；nodeServer 路由统一挂在 /api 前缀下） */
+  const call = async (title, path, body) => {
+    const url = `${baseUrl()}/api${path}`;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      const data = await res.json();
+      const ok = res.ok && data && data.ok !== false;
+      log(`${title} → ${url}`, ok, data);
+      document.getElementById('conn').textContent = `已连接 ${baseUrl()}`;
+      return data;
+    } catch (err) {
+      log(`${title} → ${url}`, false, String(err));
+      document.getElementById('conn').textContent = '连接失败';
+      return null;
+    }
+  };
+
+  /** 绑定按钮 */
+  const bind = (id, handler) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', async () => {
+      el.disabled = true;
+      try {
+        await handler();
+      } finally {
+        el.disabled = false;
+      }
+    });
+  };
+
+  // —— 占用锁 ——
+  bind('btnAcquire', async () => {
+    const ttlMs = Number(document.getElementById('lockTtl').value) || 60000;
+    const data = await call('取锁', '/ai/petApi/lock', {
+      op: 'acquire',
+      petId: petId(),
+      ttlMs,
+      ...(lockId() ? { lockId: lockId() } : {}),
+    });
+    if (data && data.ok && data.lockId) {
+      document.getElementById('lockId').value = data.lockId;
+    }
+  });
+
+  bind('btnRelease', async () => {
+    await call('释放锁', '/ai/petApi/lock', {
+      op: 'release',
+      petId: petId(),
+      ...(lockId() ? { lockId: lockId() } : {}),
+    });
+    document.getElementById('lockId').value = '';
+  });
+
+  bind('btnStatus', async () => {
+    await call('占用状态', '/ai/petApi/lock', { op: 'status', petId: petId() });
+  });
+
+  // —— 说话 ——
+  bind('btnWhisper', async () => {
+    await call('whisper', '/ai/petApi/say', { action: 'whisper', petId: petId() });
+  });
+
+  bind('btnBroadcast', async () => {
+    const durationMs = Number(document.getElementById('sayDuration').value) || 0;
+    const anim = document.getElementById('sayAnim').value.trim();
+    await call('broadcast', '/ai/petApi/say', {
+      action: 'broadcast',
+      petId: petId(),
+      lockId: lockId(),
+      text: document.getElementById('sayText').value,
+      speak: document.getElementById('saySpeak').checked,
+      ...(anim ? { anim } : {}),
+      ...(durationMs > 0 ? { durationMs } : {}),
+    });
+  });
+
+  bind('btnClear', async () => {
+    await call('清气泡', '/ai/petApi/say', {
+      action: 'bubble-clear',
+      petId: petId(),
+      lockId: lockId(),
+    });
+  });
+
+  // —— 动作与位置 ——
+  bind('btnAnim', async () => {
+    const name = document.getElementById('animName').value.trim();
+    await call('播放动画', '/ai/petApi/motion', {
+      action: 'anim',
+      petId: petId(),
+      lockId: lockId(),
+      name,
+    });
+  });
+
+  bind('btnPlayback', async () => {
+    await call('播放状态', '/ai/petApi/motion', {
+      action: 'playback',
+      petId: petId(),
+      playbackId: `${petId()}:${document.getElementById('animName').value.trim()}`,
+      wait: true,
+      timeoutMs: 10000,
+    });
+  });
+
+  bind('btnPosition', async () => {
+    await call('移动', '/ai/petApi/motion', {
+      action: 'position',
+      petId: petId(),
+      lockId: lockId(),
+      x: Number(document.getElementById('posX').value),
+      y: Number(document.getElementById('posY').value),
+      mode: document.getElementById('posMode').value,
+    });
+  });
+
+  bind('btnThrow', async () => {
+    await call('抛掷', '/ai/petApi/motion', {
+      action: 'throw',
+      petId: petId(),
+      lockId: lockId(),
+      angle: Number(document.getElementById('throwAngle').value),
+      power: Number(document.getElementById('throwPower').value),
+    });
+  });
+
+  // —— 睡眠与数据 ——
+  bind('btnSleep', async () => {
+    await call('睡下', '/ai/petApi/state2', { action: 'sleep', petId: petId() });
+  });
+  bind('btnWake', async () => {
+    await call('叫醒', '/ai/petApi/state2', { action: 'wake', petId: petId() });
+  });
+  bind('btnBalance', async () => {
+    await call('刷新余额', '/ai/petApi/state2', { action: 'balance', petId: petId() });
+  });
+  bind('btnWorkStatus', async () => {
+    await call('写工作态', '/ai/petApi/state2', {
+      action: 'work-status',
+      state: document.getElementById('workState').value,
+      task: document.getElementById('workTask').value,
+    });
+  });
+  bind('btnWorkClear', async () => {
+    await call('清工作态', '/ai/petApi/state2', { action: 'work-status', state: '' });
+  });
+  bind('btnEnv', async () => {
+    await call('查天气', '/ai/petApi/state2', { action: 'environment' });
+  });
+  bind('btnEnvFresh', async () => {
+    await call('强刷天气', '/ai/petApi/state2', { action: 'environment', fresh: true });
+  });
+  bind('btnReload', async () => {
+    await call('重载桌宠窗', '/ai/petApi/state2', { action: 'reload' });
+  });
+
+  // —— 状态长轮询 ——
+  bind('btnState', async () => {
+    const timeoutMs = Number(document.getElementById('stateTimeout').value) || 8000;
+    const data = await call('状态', '/ai/petApi/state', {
+      ...(lastSince ? { sinceCounters: lastSince } : {}),
+      timeoutMs,
+    });
+    if (data && data.state) {
+      lastSince = {
+        sections: Object.fromEntries(
+          Object.entries(data.state.sections || {}).map(([k, v]) => [k, v.counter]),
+        ),
+        pets: Object.fromEntries(
+          Object.entries(data.state.pets || {}).map(([id, leaves]) => [
+            id,
+            Object.fromEntries(Object.entries(leaves).map(([k, v]) => [k, v.counter])),
+          ]),
+        ),
+      };
+    }
+  });
+  bind('btnStateReset', () => {
+    lastSince = null;
+    log('清 since', true, '已重置，下次为首次拉取');
+  });
+
+  // —— 第三方菜单 ——
+  bind('btnMenuRegister', async () => {
+    const labels = document.getElementById('menuLabels').value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    await call('注册菜单', '/ai/petApi/menu', {
+      op: 'item',
+      owner: document.getElementById('menuOwner').value.trim(),
+      labels,
+    });
+  });
+  bind('btnMenuClear', async () => {
+    await call('清除菜单', '/ai/petApi/menu', {
+      op: 'item',
+      owner: document.getElementById('menuOwner').value.trim(),
+      remove: true,
+    });
+  });
+  bind('btnMenuEvents', async () => {
+    await call('读菜单点击', '/ai/petApi/menu', {
+      op: 'events',
+      owner: document.getElementById('menuOwner').value.trim(),
+      wait: true,
+      timeoutMs: 8000,
+    });
+  });
+</script>
+</body>
+</html>

@@ -31,8 +31,8 @@ describe('resolveAutoBackgroundWaitMs', () => {
     expect(resolveAutoBackgroundWaitMs(60_000, 500)).toBe(0);
   });
 
-  it('默认阈值为 60s（对齐 IDE）', () => {
-    expect(DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS).toBe(60_000);
+  it('默认阈值为 5s（前台阻塞会延迟后续所有消息）', () => {
+    expect(DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS).toBe(5_000);
   });
 });
 

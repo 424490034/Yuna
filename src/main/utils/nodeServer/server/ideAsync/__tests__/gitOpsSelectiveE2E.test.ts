@@ -7,6 +7,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { gitOpsSelectiveHandlers } from '../gitOpsSelective';
+import { resetPiNativesForTests, setPiNativesModuleForTests } from '../../../../aiRuntime/ide/chat/commit/piNativesVcs';
+import { createFakePiNativesModule } from '../../../../aiRuntime/ide/chat/commit/__tests__/helpers/fakePiNatives';
 import { journalDirForThread, journalForThread } from '../../../../aiRuntime/ide/chat/commit/changeJournalService';
 import {
 	createSelectiveRepo,
@@ -33,11 +35,13 @@ describe('CM5 选择性提交端到端', () => {
 	let threadId = '';
 
 	beforeEach(() => {
+		setPiNativesModuleForTests(createFakePiNativesModule());
 		repo = createSelectiveRepo('selective-e2e-');
 		threadId = `e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 	});
 
 	afterEach(async () => {
+		resetPiNativesForTests();
 		repo.cleanup();
 		await fs.rm(journalDirForThread(threadId), { recursive: true, force: true });
 	});

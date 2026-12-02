@@ -22,6 +22,8 @@ export enum IpcMainKey {
   PetWorkStateSync = 'pet:work-state-sync',
   // info 桌宠实例状态快照上报（渲染层 500ms 周期 -> 主进程缓存；对外 state 长轮询数据源）
   PetStateReport = 'pet:state-report',
+  // info 桌宠托盘动作下发（主进程 -> 渲染层；渲染层转 pet-menu:action 总线消费）
+  PetTrayAction = 'pet:tray-action',
   // info 后端服务就绪信号（主进程 -> 渲染进程推送）
   BackendReady = 'backend:ready',
   // info 查询后端服务是否就绪（渲染进程 invoke -> 主进程应答）
@@ -43,6 +45,12 @@ export enum IpcMainKey {
   // info 终端集成窗口新增 Pane
   TerminalIntegrationPaneOpen = 'terminal-integration-pane-open',
   IdeWindowOpen = 'ide-window-open',
+  // info Harness 工作台窗口打开（与 IDE 平级的独立应用窗口）
+  HarnessWindowOpen = 'harness-window-open',
+  // info Harness 工作台窗口自身的窗框控制（最小化 / 最大化切换 / 关闭）
+  HarnessWindowMinimize = 'harness-window-minimize',
+  HarnessWindowToggleMaximize = 'harness-window-toggle-maximize',
+  HarnessWindowClose = 'harness-window-close',
   IdeWindowMinimize = 'ide-window-minimize',
   IdeWindowToggleMaximize = 'ide-window-toggle-maximize',
   IdeWindowClose = 'ide-window-close',
@@ -301,6 +309,8 @@ export enum IpcMainKey {
   BinaryToolChanged = 'binary-tool-changed',
   /** 托管进程状态变更推送（DSH / Hermes Dashboard 运行态，替代渲染层轮询） */
   ManagedToolStatusChanged = 'managed-tool-status-changed',
+  /** 知识库索引任务进度推送（状态/进度变化时推送，渲染层合帧刷新，替代 1.5s/2s 轮询） */
+  KnowledgeProgressChanged = 'yuna-shell:knowledgeProgress',
 
   /** 下载引擎监控事件推送（任务/速度/引擎/通知/Tracker/NAT） */
   Aria2MonitorEvent = 'aria2-monitor-event',
@@ -395,6 +405,8 @@ export enum StoreStorageKey {
   FeatureSettingsStore = 'FEATURE_SETTINGS_STORE',
   // info 本地模型设置（下载源等）
   LocalModelsSettingsStore = 'LOCAL_MODELS_SETTINGS_STORE',
+  // info 本地模型整合包配置（根目录、挂载记录与接管资源）
+  LocalModelPackSettingsStore = 'LOCAL_MODEL_PACK_SETTINGS_STORE',
   // info Filee 文件转换设置（运行时安装目录等）
   FileeSettingsStore = 'FILEE_SETTINGS_STORE',
   // info GPT-SoVITS 本地语音合成设置（引擎目录/数据目录/语速等）

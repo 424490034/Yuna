@@ -41,6 +41,7 @@ import {
   transcribeReferenceAudio,
 } from './gptsovitsActionMedia'
 import { runGptSovitsServiceAction } from './gptsovitsActionService'
+import { previewVoiceProfile, type VoiceProfilePreviewRequest } from './voiceProfilePreview'
 
 /** 安装中的 Promise（避免并发重复安装） */
 let installPromise: Promise<void> | null = null
@@ -119,6 +120,11 @@ export async function handleGptSovitsAction(
       case 'voices-list':
         await refreshGptSovitsVoicesCache()
         return { ok: true, data: await listGptSovitsVoices() }
+      case 'voice-profile-preview': {
+        // info 音色档案试听：失败降级为 ok:false（reason 透出），不抛错
+        const result = await previewVoiceProfile(payload as unknown as VoiceProfilePreviewRequest)
+        return result.ok ? { ok: true } : { ok: false, error: result.reason }
+      }
       case 'voice-add': {
         const result = await addGptSovitsVoice({
           label: str(payload, 'label'),

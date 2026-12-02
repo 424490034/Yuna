@@ -338,6 +338,7 @@ export async function openServe(mainWindow: BrowserWindow) {
     warmOpenClawAccountCache,
     runYunaProviderMigration,
     discoverWorkspaceMcpServers,
+    initKnowledgeProgressBroadcast,
   } = await import('./utils/backgroundInit');
 
   Promise.allSettled([
@@ -350,6 +351,7 @@ export async function openServe(mainWindow: BrowserWindow) {
     safeRun(warmOpenClawAccountCache, '[OpenClawCacheWarm]'),
     safeRun(runYunaProviderMigration, '[YunaMigration]'),
     safeRun(discoverWorkspaceMcpServers, '[McpDiscovery]'),
+    safeRun(initKnowledgeProgressBroadcast, '[KnowledgeProgressPush]'),
   ]);
 
   return () => {

@@ -30,6 +30,23 @@ import { sessionFilesFromDisk } from '../registry/registryHelpersCore';
 import { resolveThreadArtifactsDir } from '../registry/sessionAnchorCore';
 // info IRC 投递回执类型（写投递结果四态）
 import type { IrcDeliveryReceipt } from '../irc/ircBusCore';
+// info 跨实例任务消息：远端地址判定、归属标签与名单呈现
+import {
+	formatInstanceOwner,
+	renderCrossInstancePeerSummary,
+	renderCrossInstanceRoster,
+	resolveCrossInstanceUrl,
+	type CrossInstancePeerView,
+} from '../irc/crossInstanceCore';
+import type { PeerAddress } from '../irc/meshProtocolCore';
+import type { SidecarSnapshot } from '../irc/sidecarCore';
+
+/** 跨实例任务消息文档面（task.crossInstance 开启时追加） */
+const CROSS_INSTANCE_PROMPT_DOC = [
+	'agent://peers — 列出本项目其他实例（按 pid）。',
+	'agent://<pid> — 读取该实例主代理状态；agent://<pid>/<id> — 读取该实例子代理最新输出。',
+	'write agent://<pid> — 向该实例主代理投递消息；write agent://<pid>/<id> — 直达其子代理。',
+].join('\n');
 
 /** 未知任务错误的模糊建议上限（候选 id 最多列 5 个） */
 const MAX_ID_SUGGESTIONS = 5;
@@ -87,6 +104,26 @@ export interface IrcSendProvider {
 /** 进程级提供方（装配侧注入） */
 let subAgentProvider: SubAgentRecordProvider | undefined;
 
+/** 进程级跨实例任务消息提供方（装配侧注入；缺省关闭并回退本实例） */
+let crossInstanceProvider: CrossInstanceProvider | undefined;
+
+/**
+ * 跨实例任务消息提供方缝（mesh 名单 + 归属 pid + 远端产物读取）。
+ * 未注入或 isEnabled 为 false 时，数字形态目标按本地任务 id 处理。
+ */
+export interface CrossInstanceProvider {
+	/** 是否启用跨实例任务消息（task.crossInstance 默认 true） */
+	isEnabled(): boolean;
+	/** 本实例 pid（归属标注） */
+	localPid(): number;
+	/** 本项目内其他实例名单 */
+	listPeers(): CrossInstancePeerView[];
+	/** 按 pid 取实例；不可达返回 undefined */
+	getPeer(pid: number): CrossInstancePeerView | undefined;
+	/** 读取远端实例已发布子代理产物 */
+	readPeerOutput(pid: number, agentId: string): Promise<SidecarSnapshot | undefined>;
+}
+
 /** 进程级 IRC 发送提供方（装配侧注入） */
 let ircProvider: IrcSendProvider | undefined;
 
@@ -104,6 +141,14 @@ export function setSubAgentRecordProvider(provider: SubAgentRecordProvider | und
  */
 export function setIrcSendProvider(provider: IrcSendProvider | undefined): void {
 	ircProvider = provider;
+}
+
+/**
+ * 注入跨实例任务消息提供方（undefined 关闭跨实例并回退本实例）。
+ * @param provider 提供方实现
+ */
+export function setCrossInstanceProvider(provider: CrossInstanceProvider | undefined): void {
+	crossInstanceProvider = provider;
 }
 
 /**
@@ -504,8 +549,11 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 		write: { via: 'handler', payload: 'verbatim', scope: 'coordination', tier: () => 'read' },
 	};
 
-	/** 文档面：恒广告（子代理任务索引恒可用） */
+	/** 文档面：恒广告子代理任务索引；跨实例开启时追加远端读取/投递入口 */
 	promptDoc(): string | undefined {
+		if (crossInstanceProvider?.isEnabled()) {
+			return `${AGENT_PROMPT_DOC}\n${CROSS_INSTANCE_PROMPT_DOC}`;
+		}
 		return AGENT_PROMPT_DOC;
 	}
 
@@ -517,11 +565,34 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	 * @returns 资源
 	 */
 	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+		const taskId = url.rawHost || url.hostname;
+		// info 跨实例任务消息：peers 名单与 pid 形目标先于本地任务解析（关闭时整段跳过，回退本实例）
+		const cross = crossInstanceProvider;
+		if (cross?.isEnabled()) {
+			if (taskId === 'peers') {
+				const content = renderCrossInstanceRoster({
+					localPid: cross.localPid(),
+					peers: cross.listPeers(),
+				});
+				return markdownResource(url.href, `${content}\n`, { notes: ['Source: cross-instance peers'] });
+			}
+			const remote = resolveCrossInstanceUrl({
+				host: taskId,
+				segments: parseJsonPathSegments(url),
+			});
+			if (remote && remote.address.pid !== cross.localPid()) {
+				return this.resolveRemotePeer({
+					url,
+					address: remote.address,
+					cross,
+					segments: remote.segments,
+				});
+			}
+		}
 		if (!subAgentProvider) {
 			throw new Error('agent:// 子代理记录提供方未注入（装配侧未接线）。');
 		}
 		const preferredDir = agentPreferredDir(context);
-		const taskId = url.rawHost || url.hostname;
 		// info 裸 agent://：任务索引（内存注册表 + 磁盘产物跨会话合并）
 		if (!taskId) {
 			const tasks = subAgentProvider.listTasks();
@@ -679,6 +750,75 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	}
 
 	/**
+	 * 读取远端实例的主代理状态或子代理已发布输出。
+	 * 实例不可达、子代理不存在或输出缺失均给出明确失败，不做静默回退。
+	 * @param input 读取入参（URL、远端地址、跨实例提供方、JSON 提取段）
+	 * @returns 读取资源（主代理状态或子代理输出）
+	 */
+	private async resolveRemotePeer(input: {
+		url: InternalUrl;
+		address: PeerAddress;
+		cross: CrossInstanceProvider;
+		segments: readonly string[];
+	}): Promise<InternalResource> {
+		const { url, address, cross, segments } = input;
+		const peer = cross.getPeer(address.pid);
+		if (!peer) {
+			throw new Error(`实例 ${address.pid} 不可达（不在本项目活跃名单）。可用 agent://peers 查看实例。`);
+		}
+		const owner = formatInstanceOwner(address);
+		// info 主代理：只给实例状态与子代理名单，不承载 JSON 输出
+		if (!address.id) {
+			if (segments.length > 0) {
+				throw new Error(`agent://${address.pid} 是主代理，不支持 JSON 路径提取。`);
+			}
+			const summary = renderCrossInstancePeerSummary({ localPid: cross.localPid(), peer });
+			return markdownResource(url.href, `${summary}\n`, {
+				notes: [`Source: cross-instance instance ${address.pid}`],
+			});
+		}
+		const agent = peer.agents.find((item) => item.id === address.id);
+		if (!agent) {
+			throw new Error(
+				`实例 ${address.pid} 中不存在子代理 ${address.id}。可用 agent://${address.pid} 查看其子代理。`,
+			);
+		}
+		const output = await cross.readPeerOutput(address.pid, address.id);
+		// info JSON 提取：优先结构化 sidecar，其次解析正文 JSON
+		if (segments.length > 0) {
+			if (!output) {
+				throw new Error(`子代理 ${owner} 暂无已发布输出，无法按路径提取。`);
+			}
+			const jsonValue = output.json ?? parseResultJson(output.md);
+			if (jsonValue === undefined) {
+				throw new Error(`子代理 ${owner} 的输出不是 JSON，无法按路径提取。`);
+			}
+			const extracted = extractJsonValue(jsonValue, segments);
+			if (extracted === undefined) {
+				throw new Error(`agent://${owner} 结果中不存在路径 ${segments.join('/')}。`);
+			}
+			const text = typeof extracted === 'string' ? extracted : safeJsonText(extracted);
+			return {
+				url: url.href,
+				content: text,
+				contentType: typeof extracted === 'string' ? 'text/markdown' : 'application/json',
+				size: Buffer.byteLength(text, 'utf-8'),
+				notes: [`Extracted: /${segments.join('/')}`, `Owner: ${owner}`],
+				shape: 'value',
+				immutable: true,
+			};
+		}
+		if (!output || !output.md.trim()) {
+			throw new Error(`子代理 ${owner} 暂无已发布输出（状态：${agent.status}）。`);
+		}
+		const content = `# ${address.id}（实例 ${address.pid}）\n\n- 归属：${owner}\n- 状态：${agent.status}\n\n${output.md}\n`;
+		return markdownResource(url.href, content, {
+			notes: [`Source: cross-instance instance ${address.pid}`],
+			sourcePath: output.paths.md,
+		});
+	}
+
+	/**
 	 * 定位 `<id>.md` 磁盘产物：`all`/JSON 提取段/被取代任务/缺失 id 返回 null。
 	 * @param url 已解析 URL
 	 * @param context 调用上下文
@@ -688,6 +828,17 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 		const taskId = url.rawHost || url.hostname;
 		if (!taskId) {
 			throw new Error('agent:// URL requires an output ID: agent://<taskId>');
+		}
+		// info 跨实例名单与远端地址为虚拟资源，无本机承载文件
+		const cross = crossInstanceProvider;
+		if (cross?.isEnabled()) {
+			if (taskId === 'peers') {
+				return null;
+			}
+			const remote = resolveCrossInstanceUrl({ host: taskId, segments: [] });
+			if (remote && remote.address.pid !== cross.localPid()) {
+				return null;
+			}
 		}
 		// info 广播与 JSON 提取无本地承载文件（提取由 handler 渲染 value）
 		if (taskId === 'all' || hasPathExtraction(url)) {
@@ -708,12 +859,29 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 	 * @returns 候选列表
 	 */
 	async complete(_query?: string, context?: ResolveContext): Promise<Array<{ value: string; description?: string }>> {
-		if (!subAgentProvider) return [];
-		const options = subAgentProvider.listTasks().map((task) => ({
-			value: task.id,
-			description: `${task.title}（${task.status}）`,
-		}));
-		const known = new Set(options.map((option) => option.value.toLowerCase()));
+		const options: Array<{ value: string; description?: string }> = [];
+		const known = new Set<string>();
+		// info 跨实例开启时补 peers 与远端子代理候选（归属 pid 展示）
+		const cross = crossInstanceProvider;
+		if (cross?.isEnabled()) {
+			options.push({ value: 'peers', description: '项目内其他实例' });
+			for (const peer of cross.listPeers()) {
+				for (const agent of peer.agents) {
+					const value = `${peer.pid}/${agent.id}`;
+					if (!known.has(value.toLowerCase())) {
+						known.add(value.toLowerCase());
+						options.push({ value, description: `实例 ${peer.pid} · ${agent.status}` });
+					}
+				}
+			}
+		}
+		if (!subAgentProvider) return options;
+		for (const task of subAgentProvider.listTasks()) {
+			if (!known.has(task.id.toLowerCase())) {
+				known.add(task.id.toLowerCase());
+				options.push({ value: task.id, description: `${task.title}（${task.status}）` });
+			}
+		}
 		const diskFiles = await listOutputTranscripts(agentPreferredDir(context), context);
 		if (diskFiles) {
 			for (const id of diskFiles.keys()) {
@@ -752,10 +920,6 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 		if (!target) {
 			throw new Error('agent:// URL requires a recipient: agent://<id>');
 		}
-		// info 消息目标不接受 JSON 路径后缀（提取段只属于读路径）
-		if (hasPathExtraction(url)) {
-			throw new Error('agent:// message target cannot have a JSON-path suffix.');
-		}
 		// info ?progress 是单目标进度更新；广播不接受进度标记
 		const progress = url.searchParams.has('progress');
 		if (progress && target === 'all') {
@@ -765,6 +929,47 @@ export class IdeAgentUrlHandler implements ProtocolHandler {
 			throw new Error('agent:// messages require non-empty content.');
 		}
 		const options: IrcSendOptions | undefined = progress ? { progress: true } : undefined;
+		// info 跨实例任务消息：pid 形目标经 mesh 投递并回执归属；不可达明确失败
+		const cross = crossInstanceProvider;
+		if (cross?.isEnabled() && target !== 'all') {
+			if (target === 'peers') {
+				return {
+					content: [{ type: 'text', text: 'agent://peers 只读：用 write agent://<pid> 向具体实例投递。' }],
+					isError: true,
+				};
+			}
+			const crossUrl = resolveCrossInstanceUrl({ host: target, segments: parseJsonPathSegments(url) });
+			if (crossUrl && crossUrl.address.pid !== cross.localPid()) {
+				if (crossUrl.segments.length > 0) {
+					throw new Error('agent:// message target cannot have a JSON-path suffix.');
+				}
+				const peer = cross.getPeer(crossUrl.address.pid);
+				// info 实例不可达：直接失败且零投递，不让模型误判为已送达
+				if (!peer) {
+					return {
+						content: [
+							{
+								type: 'text',
+								text: `实例 ${crossUrl.address.pid} 不可达（不在本项目活跃名单）。可用 agent://peers 查看实例。`,
+							},
+						],
+						isError: true,
+					};
+				}
+				const remoteTarget = formatInstanceOwner(crossUrl.address);
+				const receipt = await provider.send(sender, remoteTarget, content, options);
+				return {
+					content: [
+						{ type: 'text', text: `${formatSingleReceipt(receipt)}（归属：实例 ${crossUrl.address.pid}）` },
+					],
+					isError: receipt.outcome === 'failed',
+				};
+			}
+		}
+		// info 消息目标不接受 JSON 路径后缀（提取段只属于读路径）
+		if (hasPathExtraction(url)) {
+			throw new Error('agent:// message target cannot have a JSON-path suffix.');
+		}
 		// info 广播：仅主代理可发起（子代理/advisor 拒绝并指向显式单目标），再向可见对等方全员投递
 		if (target === 'all') {
 			const broadcastGate = provider.canBroadcast(sender);

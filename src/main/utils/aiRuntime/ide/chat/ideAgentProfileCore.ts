@@ -18,7 +18,7 @@ export interface IdeAgentTurnProfile {
   maxTurns: number | null; // 最大工具步数（null 沿用设置域上限）
   disabledTools: string[]; // 禁用工具名单（按工具名精确匹配）
   mcps: string[]; // MCP 白名单（空=不限制）
-  tools?: string[]; // 工具白名单（空=不限制；与 disabledTools 语义相反）
+  tools?: string[]; // 工具允许清单（缺省=不限制；显式空数组=无工具；与 disabledTools 语义相反）
 }
 // info 归一化字符串数组：去空白、丢弃非字符串与空值、按首次出现去重（兼容逗号串）
 function normalizeStringList(value: unknown): string[] {
@@ -81,7 +81,8 @@ export function normalizeIdeAgentTurnProfile(
     maxTurns: normalizeMaxTurns(record.maxTurns),
     disabledTools: normalizeStringList(record.disabledTools),
     mcps: normalizeStringList(record.mcps),
-    tools: normalizeStringList(record.tools),
+    // info tools 缺省保持 undefined（不限制）；显式空数组按空允许清单保留
+    ...(record.tools === undefined ? {} : { tools: normalizeStringList(record.tools) }),
   };
 }
 // info 按 agentId 读取智能体配置（不存在或读取失败时返回 null，回退 IDE 默认行为）
@@ -131,13 +132,13 @@ export function applyIdeAgentToolPolicy(
   tools: Record<string, unknown>,
   profile: IdeAgentToolPolicy,
 ): void {
-  // info tools 白名单（与 disabledTools 相反）：非空时仅保留白名单工具，含能力别名
+  // info tools 允许清单（与 disabledTools 相反）：已声明即生效（显式空数组=无工具），含能力别名
   const allowed = new Set<string>();
-  for (const name of profile.tools ?? []) {
-    allowed.add(name);
-    for (const alias of IDE_TOOL_ALIASES[name] ?? []) allowed.add(alias);
-  }
-  if (allowed.size > 0) {
+  if (profile.tools !== undefined) {
+    for (const name of profile.tools) {
+      allowed.add(name);
+      for (const alias of IDE_TOOL_ALIASES[name] ?? []) allowed.add(alias);
+    }
     for (const name of Object.keys(tools)) {
       if (!allowed.has(name)) delete tools[name];
     }

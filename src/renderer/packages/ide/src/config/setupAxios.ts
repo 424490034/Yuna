@@ -84,6 +84,8 @@ const createAxiosInstance = (): AxiosInstance => {
     baseURL: getBaseURL(),
     timeout: 30000, // 默认 30 秒超时
     timeoutErrorMessage: '请求超时，请检查网络连接',
+    // info 强制 fetch 通道：该环境 xhr adapter 存在请求挂起兼容问题（fetch/XHR 手写均正常，仅 axios xhr 挂起）
+    adapter: 'fetch',
   });
 
   /** 响应拦截器：统一错误提示 */

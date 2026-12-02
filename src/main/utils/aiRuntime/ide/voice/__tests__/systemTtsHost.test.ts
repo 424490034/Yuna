@@ -14,8 +14,9 @@ jest.mock('../audioSessionGain', () => ({
   setProcessAudioGain: jest.fn(async () => true),
 }));
 
-// info 入口 profile 解析打桩：系统语音参数统一由 profile 注入
+// info 入口 profile 解析打桩：系统语音参数统一由 profile 注入（档案合并走真实实现）
 jest.mock('../voiceSettingsCore', () => ({
+  ...jest.requireActual('../voiceSettingsCore'),
   resolveTtsProfileForEntry: jest.fn(),
 }));
 

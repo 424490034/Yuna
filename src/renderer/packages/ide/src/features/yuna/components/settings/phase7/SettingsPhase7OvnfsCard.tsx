@@ -4,6 +4,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
+import { canUseOverlayConfirm } from './phase7OverlayConfirm';
 
 /** OVNFS 任务摘要 */
 interface OvnfsTaskSummary {
@@ -107,16 +109,6 @@ export function SettingsPhase7OvnfsCard() {
     }
   }, [busy, loadAll]);
 
-  /** 进入单任务释放确认 */
-  const handleRequestRelease = useCallback((taskId: string) => {
-    setCleanupPending(false);
-    setNotice('');
-    setPendingReleaseId(taskId);
-  }, []);
-
-  /** 取消单任务释放确认 */
-  const handleCancelRelease = useCallback(() => setPendingReleaseId(null), []);
-
   /** 确认释放单个任务并刷新 */
   const handleConfirmRelease = useCallback(
     async (taskId: string) => {
@@ -135,15 +127,29 @@ export function SettingsPhase7OvnfsCard() {
     [loadAll, run],
   );
 
-  /** 进入清理全部确认 */
-  const handleRequestCleanup = useCallback(() => {
-    setPendingReleaseId(null);
-    setNotice('');
-    setCleanupPending(true);
-  }, []);
+  /** 进入单任务释放确认：优先统一确认框，缺挂载根时回退内联二次确认 */
+  const handleRequestRelease = useCallback(
+    (taskId: string) => {
+      setCleanupPending(false);
+      setNotice('');
+      if (canUseOverlayConfirm()) {
+        settingsOverlayConfirm({
+          title: '确认释放该任务？',
+          content: taskId,
+          okText: '释放',
+          cancelText: '取消',
+          danger: true,
+          onOk: () => handleConfirmRelease(taskId),
+        });
+        return;
+      }
+      setPendingReleaseId(taskId);
+    },
+    [handleConfirmRelease],
+  );
 
-  /** 取消清理全部确认 */
-  const handleCancelCleanup = useCallback(() => setCleanupPending(false), []);
+  /** 取消单任务释放确认 */
+  const handleCancelRelease = useCallback(() => setPendingReleaseId(null), []);
 
   /** 确认清理全部任务并刷新 */
   const handleConfirmCleanup = useCallback(async () => {
@@ -159,6 +165,26 @@ export function SettingsPhase7OvnfsCard() {
       setBusy(false);
     }
   }, [loadAll, run]);
+
+  /** 进入清理全部确认：优先统一确认框，缺挂载根时回退内联二次确认 */
+  const handleRequestCleanup = useCallback(() => {
+    setPendingReleaseId(null);
+    setNotice('');
+    if (canUseOverlayConfirm()) {
+      settingsOverlayConfirm({
+        title: '确认清理全部任务？',
+        okText: '清理',
+        cancelText: '取消',
+        danger: true,
+        onOk: handleConfirmCleanup,
+      });
+      return;
+    }
+    setCleanupPending(true);
+  }, [handleConfirmCleanup]);
+
+  /** 取消清理全部确认 */
+  const handleCancelCleanup = useCallback(() => setCleanupPending(false), []);
 
   /** 动作是否禁用 */
   const actionsDisabled = loading || busy;

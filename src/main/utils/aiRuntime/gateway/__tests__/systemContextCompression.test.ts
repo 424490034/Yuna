@@ -29,6 +29,12 @@ jest.mock('../../core/contextCompressor', () => ({
   trimMessagesByTokens: (...args: unknown[]) => mockTrimMessagesByTokens(...args),
   compactMessages: (...args: unknown[]) => mockCompactMessages(...args),
   applyCompaction: (...args: unknown[]) => mockApplyCompaction(...args),
+  estimateTokenCounter: {
+    countTokens: () => 0,
+    countMessages: () => 0,
+    countMessage: () => 0,
+  },
+  alignTrimStartToUserBoundary: (messages: unknown[]) => messages,
 }));
 
 // info 摘要模型创建 mock 句柄

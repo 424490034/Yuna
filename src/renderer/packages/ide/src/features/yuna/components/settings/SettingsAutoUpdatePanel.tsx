@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { AutoUpdateStatus } from '../../types/ipcTypes';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 
 type SettingsAutoUpdatePanelProps = {
 	shell: NonNullable<Window['yunaShell']> | null;
@@ -270,7 +271,14 @@ export function SettingsAutoUpdatePanel({ shell }: SettingsAutoUpdatePanelProps)
 									<button
 										type="button"
 										className="ref-settings-add-model"
-										onClick={handleInstallUpdate}
+										onClick={() => {
+											// info 安装更新会重启应用，先二次确认
+											settingsOverlayConfirm({
+												title: t('settings.autoUpdate.restartNow'),
+												danger: true,
+												onOk: handleInstallUpdate,
+											});
+										}}
 									>
 										立即重启
 									</button>

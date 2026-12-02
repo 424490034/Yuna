@@ -3,6 +3,7 @@
 import {
   clearAcpStreamEntry,
   commitAcpStreamEntry,
+  getAcpPendingMap,
   getAcpVisibleDraft,
   getAcpVisibleUsage,
   getOrCreateAcpStreamEntry,
@@ -57,6 +58,43 @@ describe('acpStreamStore（T22）', () => {
     // info 切回恢复
     setAcpVisibleThreadId('t1');
     expect(getAcpVisibleDraft()).toEqual(entry.draft);
+  });
+
+  it('挂起权限无变化时 pendingMap 引用稳定，避免订阅组件无谓重渲染', () => {
+    getOrCreateAcpStreamEntry('t1', 0);
+    commitAcpStreamEntry('t1', {
+      draft: { ...createEmptyAcpChatDraft(), sessionState: 'active' as const },
+      lastSeq: 1,
+    });
+    const first = getAcpPendingMap();
+    commitAcpStreamEntry('t1', {
+      draft: { ...createEmptyAcpChatDraft(), sessionState: 'active' as const },
+      lastSeq: 2,
+    });
+    const second = getAcpPendingMap();
+    expect(second).toBe(first);
+  });
+
+  it('挂起权限对象替换时 pendingMap 产生新引用', () => {
+    restoreAcpStreamSnapshot('t1', {
+      state: 'active',
+      gen: 0,
+      turnActive: true,
+      lastEventAt: Date.now(),
+      queue: [],
+      pendingPermissions: [{ id: 'perm-1' }],
+    });
+    const first = getAcpPendingMap();
+    restoreAcpStreamSnapshot('t1', {
+      state: 'active',
+      gen: 0,
+      turnActive: true,
+      lastEventAt: Date.now(),
+      queue: [],
+      pendingPermissions: [{ id: 'perm-1' }],
+    });
+    const second = getAcpPendingMap();
+    expect(second).not.toBe(first);
   });
 
   it('clearAcpStreamEntry 移除条目并通知', () => {

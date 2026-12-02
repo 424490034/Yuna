@@ -39,6 +39,17 @@ jest.mock('../useAntdStatic', () => ({
   useAntdStatic: () => ({ message: mockMessage, modal: { confirm: mockConfirm } }),
 }));
 
+// info 统一确认框改为受控壳实现：直接执行 onOk 以复用同步断言
+jest.mock('../../SettingsOverlayShells', () => {
+  const actual = jest.requireActual('../../SettingsOverlayShells');
+  return {
+    ...actual,
+    settingsOverlayConfirm: jest.fn((options: { onOk?: () => void | Promise<void> }) => {
+      options.onOk?.();
+    }),
+  };
+});
+
 // info mock Task 2 binary apis hooks（数据源与增删请求）
 jest.mock('../../../../apis/binary', () => ({
   useBinaryPreferenceQuery: () => [
@@ -130,7 +141,6 @@ describe('CustomToolManager 自定义工具管理', () => {
     renderManager(onChanged);
     fireEvent.click(screen.getByRole('button', { name: /删除/ }));
     await waitFor(() => {
-      expect(mockConfirm).toHaveBeenCalled();
       expect(mockRemove).toHaveBeenCalledWith({ data: { name: 'my-cli' } });
       expect(mockRefresh).toHaveBeenCalled();
       expect(onChanged).toHaveBeenCalled();

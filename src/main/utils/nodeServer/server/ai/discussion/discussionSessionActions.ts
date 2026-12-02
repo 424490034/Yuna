@@ -12,6 +12,7 @@ import { isBackchannel } from '../../../../../../shared/ide/discussionBackchanne
 import type { DiscussionSessionState } from './discussionSessionHost';
 import { buildDiscussionContextPrefix } from './discussionThreadBridge';
 import { SentenceSegmenter } from './sentenceSplitter';
+import { runModeratedTurn } from './moderatorOrchestrator';
 import { generateBrief } from './brief';
 import { writeCheckpoint } from './checkpoint';
 import { YIELD_MS } from './discussionSessionVad';
@@ -42,11 +43,11 @@ export interface SessionActionContext {
 /** 在途收敛表（state → 收敛 promise）：converging 中重复 end 复用首次收敛（M2 幂等） */
 const convergingInflight = new WeakMap<DiscussionSessionState, Promise<DesignBrief>>();
 
-/** 按会话操作（end/depth/setMuted 指令分派；未知会话抛错） */
+/** 按会话操作（end/depth/setMuted/setModerator 指令分派；未知会话抛错） */
 export function handleSessionAction(
   ctx: SessionActionContext,
-  action: 'end' | 'depth' | 'setMuted',
-  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean },
+  action: 'end' | 'depth' | 'setMuted' | 'setModerator',
+  payload: { sessionId?: string; depth?: DiscussionDepth; muted?: boolean; moderatorOn?: boolean },
 ): SessionActionResult {
   const sessionId = payload.sessionId;
   if (!sessionId) {
@@ -65,6 +66,14 @@ export function handleSessionAction(
       throw new Error('depth 指令缺少 depth 参数');
     }
     state.depth = payload.depth;
+    return { sessionId, phase: state.phase };
+  }
+  if (action === 'setModerator') {
+    // info 主持人模式开关：只改状态不广播 message 事件；快照轮询/下一次广播自然携带（下一轮起生效，不影响在途回合）
+    if (typeof payload.moderatorOn !== 'boolean') {
+      throw new Error('setModerator 指令缺少 moderatorOn 参数');
+    }
+    state.moderatorOn = payload.moderatorOn;
     return { sessionId, phase: state.phase };
   }
   if (typeof payload.muted !== 'boolean') {
@@ -125,7 +134,10 @@ async function runConverging(
   state: DiscussionSessionState,
 ): Promise<DesignBrief> {
   state.phase = 'converging';
-  // info abort 在途回合（主线程 chat:abort + TTS 清队；converging 不再接受 VAD/段）
+  // info 本轮结束清空角色状态条
+  state.moderatorRoster = [];
+  ctx.publish({ type: 'moderator-roster', participants: [] }, sessionId);
+  // info abort 在途回合（线程 chat:abort + TTS 清空；converging 不再接收 VAD/段）
   state.abortController?.abort();
   if (state.bridge) {
     await state.bridge.abort().catch(() => undefined);
@@ -204,7 +216,10 @@ export function judgeVadInterruption(
 
 /** 打断当前回合：世代递增 + abort + interrupted 广播 + 回 listening（M3：已播残句截断入历史） */
 export function interruptSession(ctx: SessionActionContext, state: DiscussionSessionState): void {
-  // info M3：bumpEpoch 前读已播边界与已播句子文本（bump 会清计数与记录）
+  // info 用户打断后清空本轮角色状态条
+  state.moderatorRoster = [];
+  ctx.publish({ type: 'moderator-roster', participants: [] }, state.sessionId);
+  // info M3：bumpEpoch 前先取已播边界已播句子文本（bump 后队列清空无法回查）
   const spokenCount = state.ttsQueue.getSpokenCount();
   const spokenSentences = state.ttsQueue.getEnqueuedSentences().slice(0, spokenCount);
   state.ttsEpoch = state.ttsQueue.bumpEpoch();
@@ -275,11 +290,27 @@ export async function runSegmentTurn(
   if (!bridge) {
     return;
   }
+  // info 回合所有权序号：本回合启动时快照，收尾仅当序号未变（无新回合接棒）才回写状态，防旧收尾覆盖新回合
+  const ownTurnSeq = state.turnSeq;
   // info 组装本轮文本：附件内容内联（主对话线程历史是纯文本消息流）
   const turnText =
     'attachment' in input
       ? `[附件] ${input.attachment.name}\n${input.attachment.content}`
       : input.text;
+  // info 主持人模式路由：编排接管回合（①分析→②主持人插话→③专家顺序发言→④Rail）；分析失败降级走下方线程桥直答
+  if (state.moderatorOn) {
+    const handled = await runModeratedTurn(ctx, state, { text: turnText, abortSignal: state.abortController?.signal });
+    if (handled) {
+      // info 编排收尾：打断/收敛/结束不覆盖新阶段；所有权守卫——期间已有新回合接棒（turnSeq 变）则本收尾弃权
+      if (state.phase === 'agent-speaking' && state.turnSeq === ownTurnSeq) {
+        state.phase = 'listening';
+        state.abortController = null;
+        ctx.broadcastState(state);
+      }
+      return;
+    }
+    // info 降级：主持人分析失败 → 单助手直答（下方线程桥路径）
+  }
   // info 首轮注入口语化语境前缀（随线程历史进入模型上下文，不污染全局设置）
   const isFirstTurn = !state.messages.some((m) => m.role === 'assistant');
   const text = isFirstTurn ? `${buildDiscussionContextPrefix(state.depth)}\n\n${turnText}` : turnText;
@@ -333,8 +364,8 @@ export async function runSegmentTurn(
   } catch {
     // info sendTurn 异常（chat:send 派发失败）：错误已由 onError 广播，此处兜底不重复
   } finally {
-    // info 打断/结束不覆盖新阶段；endSession 已接管则不回写
-    if (state.phase === 'agent-speaking') {
+    // info 打断/结束不覆盖新阶段；endSession 已接管则不回写；所有权守卫——期间已有新回合接棒则本收尾弃权
+    if (state.phase === 'agent-speaking' && state.turnSeq === ownTurnSeq) {
       state.phase = 'listening';
       state.abortController = null;
       ctx.broadcastState(state);
@@ -370,6 +401,10 @@ export async function handleSessionAttachment(
   ctx.publish({ type: 'message', message }, sessionId);
   // info 置 agent-speaking（回合开始即播报态）并启动回合（复用语音段同款回合运行路径）
   state.phase = 'agent-speaking';
+  // info 发言段边界：残句计数按本回合清零（打断截断归属不跨回合累计）
+  state.ttsQueue.beginSpeech();
+  // info 回合所有权递增：旧回合收尾凭序号比对弃权
+  state.turnSeq += 1;
   state.abortController = new AbortController();
   ctx.broadcastState(state);
   await runSegmentTurn(ctx, state, { attachment: { name, content } });

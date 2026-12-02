@@ -402,8 +402,10 @@ const CORE_SETTINGS: readonly SettingDefinition[] = [
   },
   // info 多代理 IRC 总线开关（缺省启用；flat 键，cfg:// 可写）
   { id: 'irc.enabled', type: 'boolean', default: true, description: '多代理 IRC 总线' },
-  // info 跨实例 agent mesh（缺省关闭；开启后经统一守护进程在同项目实例间路由消息）
-  { id: 'irc.mesh', type: 'boolean', default: false, description: '跨实例 agent mesh' },
+  // info 跨实例 agent mesh（缺省开启；显式 task.crossInstance=false 关闭，无实例通道时回退本实例）
+  { id: 'task.crossInstance', type: 'boolean', default: true, description: '跨实例任务消息（默认开启）' },
+  // info 旧版 mesh 开关键（保留兼容：显式 false 视为退出跨实例）
+  { id: 'irc.mesh', type: 'boolean', default: false, description: '跨实例 agent mesh（旧键）' },
   // info 工具能力（浏览器引擎 + 电脑操作开关）
   { id: 'capabilities.browserEngine', type: 'enum', default: 'builtin', enumValues: ['builtin', 'external'], description: '浏览器引擎' },
   { id: 'capabilities.externalBrowserMode', type: 'enum', default: 'auto', enumValues: ['auto', 'dedicated'], description: '外置浏览器登录态策略' },

@@ -10,7 +10,7 @@ import {
   useReadCodeCliConfigFiles,
   useWriteCodeCliConfigFile,
 } from '../../../../apis/codeCli';
-import { ThemeModal } from './configEdit.styles';
+import { SettingsOverlayDrawer } from '../../SettingsOverlayShells';
 import { CodeEditor } from './CodeEditor';
 
 // info raw 文件草稿（编辑中的内容）
@@ -184,23 +184,24 @@ export function RawConfigEditor({
   const handleReload = fetchFiles;
 
   return (
-    <ThemeModal
+    <SettingsOverlayDrawer
       open={open}
-      onCancel={onClose}
+      onClose={onClose}
       title={t('settings.codeCli.dialog.rawEditor.title', { tool: toolName })}
+      width={720}
       maskClosable={false}
       getContainer={containerEl ?? undefined}
-      footer={[
-        <Button key="reload" icon={<ReloadOutlined />} onClick={handleReload}>
-          {t('settings.codeCli.dialog.rawEditor.reload')}
-        </Button>,
-        <Button key="cancel" onClick={onClose}>
-          {t('settings.codeCli.panel.cancelText')}
-        </Button>,
-        <Button key="save" type="primary" loading={writeRes.loading} onClick={handleSave}>
-          {t('settings.codeCli.dialog.save')}
-        </Button>,
-      ]}
+      footer={
+        <div className="ref-builtin-tool-actions">
+          <Button icon={<ReloadOutlined />} onClick={handleReload}>
+            {t('settings.codeCli.dialog.rawEditor.reload')}
+          </Button>
+          <Button onClick={onClose}>{t('settings.codeCli.panel.cancelText')}</Button>
+          <Button type="primary" loading={writeRes.loading} onClick={handleSave}>
+            {t('settings.codeCli.dialog.save')}
+          </Button>
+        </div>
+      }
     >
       <Toolbar>
         {files.find((file) => file.target === activeTarget)?.language === 'json' && (
@@ -241,6 +242,6 @@ export function RawConfigEditor({
         />
       )}
       {error && <ErrorAlert type="error" showIcon message={error} />}
-    </ThemeModal>
+    </SettingsOverlayDrawer>
   );
 }

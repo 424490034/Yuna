@@ -51,6 +51,33 @@ describe('petChatMemory 记忆持久化', () => {
     expect(mem.listPetMemory('ghost')).toEqual([]);
   });
 
+  test('超长正文按上限截断（4000 字符）', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemory('main', { ts: 1, role: 'user', text: 'x'.repeat(5000) });
+    /** 读回的消息列表 */
+    const list = mem.listPetMemory('main');
+    expect(list).toHaveLength(1);
+    expect(list[0].text).toBe('x'.repeat(4000));
+  });
+
+  test('成对追加一轮记忆：一次写入 user+assistant（含非法条目剔除）', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemoryTurn('main', [
+      { ts: 10, role: 'user', text: '本轮问' },
+      { ts: 10, role: 'assistant', text: '本轮答' },
+    ]);
+    expect(mem.listPetMemory('main')).toEqual([
+      { ts: 10, role: 'user', text: '本轮问' },
+      { ts: 10, role: 'assistant', text: '本轮答' },
+    ]);
+    // info 非法条目（缺角色 / ts 非法）逐条丢弃，不污染本轮
+    mem.appendPetMemoryTurn('main', [
+      { ts: 20, role: 'user', text: '问' },
+      { ts: 0, role: 'assistant', text: '坏时间戳' },
+    ]);
+    expect(mem.listPetMemory('main').map((item) => item.ts)).toEqual([10, 10, 20]);
+  });
+
   test('轮次成对删除：user+assistant 共享 ts 一并删除', async () => {
     const mem = await loadMemory();
     mem.appendPetMemory('main', { ts: 10, role: 'user', text: '第一轮' });
@@ -81,6 +108,23 @@ describe('petChatMemory 记忆持久化', () => {
     mem.clearResidualMemory(['alive']);
     expect(mem.listResidualMemory(['alive'])).toEqual([]);
     expect(mem.listPetMemory('alive')).toHaveLength(1);
+  });
+
+  test('派生命名空间随宿主实例存活，不被残留清理误删', async () => {
+    const mem = await loadMemory();
+    mem.appendPetMemory('main', { ts: 1, role: 'user', text: '闲聊' });
+    mem.appendPetMemory('main#whisper', { ts: 2, role: 'user', text: '碎碎念' });
+    // info 宿主实例存活时，其派生记忆不属于残留
+    expect(mem.listResidualMemory(['main'])).toEqual([]);
+    mem.clearResidualMemory(['main']);
+    expect(mem.listPetMemory('main')).toHaveLength(1);
+    expect(mem.listPetMemory('main#whisper')).toHaveLength(1);
+    // info 宿主实例被删后，派生记忆一并视为残留并清理
+    expect(mem.listResidualMemory([])).toEqual(
+      expect.arrayContaining(['main', 'main#whisper']),
+    );
+    mem.clearResidualMemory([]);
+    expect(mem.listPetMemory('main#whisper')).toEqual([]);
   });
 
   test('专属线程映射读写（重启后仍复用同一线程）', async () => {

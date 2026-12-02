@@ -176,3 +176,31 @@ describe('shouldArmSpeculation', () => {
     ).toBe(false);
   });
 });
+
+describe('不投机超窗预判（speculation 前置 context overrun）', () => {
+  it('本请求已超窗时不触发投机', () => {
+    const threshold = 200_000;
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold,
+        thresholdTokens: threshold,
+        methods: ['soft'],
+        contextWindowTokens: threshold,
+        outputTokens: 8_000,
+      }),
+    ).toBe(false);
+  });
+
+  it('窗口内仍按投机带正常触发', () => {
+    const threshold = 200_000;
+    expect(
+      shouldArmSpeculation({
+        usedTokens: threshold,
+        thresholdTokens: threshold,
+        methods: ['soft'],
+        contextWindowTokens: 400_000,
+        outputTokens: 8_000,
+      }),
+    ).toBe(true);
+  });
+});

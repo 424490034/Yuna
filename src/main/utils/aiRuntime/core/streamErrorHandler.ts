@@ -24,6 +24,9 @@ import {
 } from './networkErrorCopy';
 import { isAbortLikeError } from './llmTransportCore';
 
+/** 兜底错误消息中原始原因的最大字符数 */
+export const ERROR_FALLBACK_REASON_MAX_CHARS = 1000;
+
 /** AI SDK 错误可能携带的 HTTP 结构化字段（类型安全替代 as any） */
 interface HttpErrorFields {
   statusCode?: number;
@@ -590,7 +593,10 @@ function buildClassifiedErrorCore(error: unknown): AiRuntimeError {
 
   // info 确定性残差：有壳透出壳原文（如 ModelProtocolUnsupported）；
   // info 无壳时附带截断的原始错误摘要——通用文案不掩盖真实原因，避免「只看到请重试却无从排查」
-  const rawReason = errorMsg.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const rawReason = errorMsg
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, ERROR_FALLBACK_REASON_MAX_CHARS);
   return new AiRuntimeError(
     'AIRUNTIME_TOOL_CALL_FAILED',
     shellText

@@ -38,8 +38,11 @@ export interface VoiceReadyMarker {
   bytes: number
 }
 
-// info 就绪标记文件名
+// info 就绪标记文件名（兼容旧布局）
 const READY_MARKER = '.ready.json'
+
+// info 按模型就绪标记目录
+const MODEL_READY_DIR = '.ready'
 
 // info 拼接仓库在缓存目录中的候选路径（兼容新旧缓存布局）
 function repoDirCandidates(modelsDir: string, repo: string): string[] {
@@ -128,9 +131,14 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     signal: AbortSignal,
   ): Promise<void>
 
-  // info 就绪标记路径
+  // info 兼容旧布局的根就绪标记路径
   private markerPath(): string {
     return path.join(this.modelsDir, READY_MARKER)
+  }
+
+  // info 按模型就绪标记路径
+  private modelMarkerPath(modelId: string): string {
+    return path.join(this.modelsDir, MODEL_READY_DIR, `${modelId}.json`)
   }
 
   // info 判断目标模型权重是否存在
@@ -148,7 +156,9 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
 
   // info 指定目标是否就绪：标记模型匹配且（可选）该目标权重目录非空
   protected isTargetReady(target: VoiceDownloadTarget, requireWeights = true): boolean {
-    const marker = readMarkerSync(this.markerPath())
+    const marker =
+      readMarkerSync(this.modelMarkerPath(target.modelId)) ??
+      readMarkerSync(this.markerPath())
     if (!marker || marker.modelId !== target.modelId) return false
     // info 仓库升级（同 modelId 不同 repo）时旧标记失效
     if (marker.repo && marker.repo !== target.repo) return false
@@ -194,7 +204,10 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
       downloadedAt: new Date().toISOString(),
       bytes: await directorySize(this.modelsDir),
     }
-    await fs.promises.writeFile(this.markerPath(), JSON.stringify(marker), 'utf8')
+    const text = JSON.stringify(marker)
+    await fs.promises.mkdir(path.dirname(this.modelMarkerPath(target.modelId)), { recursive: true })
+    await fs.promises.writeFile(this.modelMarkerPath(target.modelId), text, 'utf8')
+    await fs.promises.writeFile(this.markerPath(), text, 'utf8')
   }
 
   protected override async cleanupAfterError(): Promise<void> {
@@ -212,12 +225,18 @@ export abstract class LocalVoiceDownloadService extends LocalModelDownloadServic
     if (externalKey && (await clearExternalModel(this.kind, externalKey))) {
       return { removed: true }
     }
+    const modelMarker = readMarkerSync(this.modelMarkerPath(target.modelId))
     const marker = await readVoiceMarker(this.markerPath())
     const removed = await this.removeTargetFiles(target)
+    if (modelMarker) {
+      await fs.promises.rm(this.modelMarkerPath(target.modelId), { force: true })
+    }
     if (marker && marker.modelId === target.modelId) {
       await fs.promises.rm(this.markerPath(), { force: true })
     }
-    return { removed: removed || (marker?.modelId === target.modelId) }
+    return {
+      removed: removed || modelMarker !== null || marker?.modelId === target.modelId,
+    }
   }
 
   // info 清除 transformers 缓存与仓库目录

@@ -1,5 +1,6 @@
-import { isAbsolute, normalize, relative, resolve as resolvePath } from 'node:path';
+import { isAbsolute, normalize, resolve as resolvePath } from 'node:path';
 
+import { isPathWithinRoot } from '../../securityCore/pathContainmentCore';
 import { normalizeEvalSettings } from './evalSettingsCore';
 import type { EvalSettings, EvalSettingsLanguage } from './evalSettingsCore';
 import { validateOverrides } from './evalSettingsValidateCore';
@@ -63,9 +64,8 @@ function resolveAllowedRoot(root: string, baseDir: string): string {
   // 解析后的绝对路径
   const absolute = isAbsolute(text) ? normalize(text) : resolvePath(baseDir, text);
   if (!isAbsolute(text)) {
-    // 相对基准目录的偏移
-    const offset = relative(baseDir, absolute);
-    if (offset.startsWith('..') || isAbsolute(offset)) {
+    // 相对基准目录的包含判定；越界或符号链接逃逸时拒绝，`..name` 子项仍在根内
+    if (!isPathWithinRoot(baseDir, absolute)) {
       throw new EvalSettingsValidationError('unsafe-path', 'allowedRoots', `不安全的路径：${root}`);
     }
   }

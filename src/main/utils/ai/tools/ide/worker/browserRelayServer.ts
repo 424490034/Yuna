@@ -35,11 +35,21 @@ const RELAY_URL = `http://127.0.0.1:${RELAY_PORT}`;
 /** 扩展安装子目录（与共享常量 BROWSER_RELAY_EXTENSION_DIR_NAME 保持一致） */
 const ENGINE_RELAY_STAGING_SUBDIR = path.join('browser-relay', 'engine-staging');
 
+/** 引擎隔离安装注册表文件名（引擎自更新只写该文件，不触碰 Yuna 扩展注册表） */
+const ENGINE_RELAY_REGISTRY_FILE = 'installs.json';
+
 /** 解析引擎 relay 自更新资产目录：与 Yuna 扩展安装目录隔离，避免引擎覆盖 Yuna 扩展 */
 export function resolveEngineRelayStagingDir(
   userDataDir: string | undefined = process.env.YUNA_USER_DATA_DIR,
 ): string {
   return path.join(userDataDir ?? os.tmpdir(), ENGINE_RELAY_STAGING_SUBDIR);
+}
+
+/** 解析引擎隔离安装注册表文件：与 Yuna 扩展安装目录分离，避免自更新误写 Yuna 扩展 */
+export function resolveEngineRelayRegistryFile(
+  userDataDir: string | undefined = process.env.YUNA_USER_DATA_DIR,
+): string {
+  return path.join(resolveEngineRelayStagingDir(userDataDir), ENGINE_RELAY_REGISTRY_FILE);
 }
 
 /** 探活 relay 端点：优先动态发现端点，不可达时回退旧固定端口 */
@@ -63,9 +73,10 @@ async function startUpstreamRelay(port: number): Promise<RelayStartedServer> {
   const server = startRelayServer({
     port,
     group: { title: 'Yuna', color: 'cyan' },
-    // info 引擎自更新只写 omp 原生扩展资产：用隔离目录，绝不指向 Yuna 扩展安装目录
+    // info 引擎自更新只写隔离注册表：绝不指向 Yuna 扩展安装目录
     // info Yuna 扩展写盘与重载由主进程自行负责（browserRelayUpgradeAssembly）
-    extensionDir: resolveEngineRelayStagingDir(),
+    // info 严禁传 chatOnly：主 relay 传 chatOnly 会关闭 /ext 路由，浏览器扩展将无法接入
+    installRegistryFile: resolveEngineRelayRegistryFile(),
   });
   return { port: server.port, stop: () => server.stop() };
 }

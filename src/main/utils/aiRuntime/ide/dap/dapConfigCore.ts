@@ -17,6 +17,13 @@ import {
   resolveExecutable,
   type DapAdapterDefinition,
 } from './dapAdapters';
+import {
+  defaultExecutableNameOf,
+  defaultProbeV8Inspector,
+  runtimeAdapterForPid,
+  type DapExecutableNameResolver,
+  type DapV8InspectorProbe,
+} from './dapTargetProbeCore';
 
 /** 用户数据插件根（由宿主注入；避免配置层依赖 electron） */
 let userPluginsRoot = '';
@@ -312,20 +319,59 @@ export function selectLaunchAdapter(input: {
   return { kind: 'adapter', adapter: best.adapter, commandPath: best.commandPath };
 }
 
+/** 适配器定义 → 选择结论（命令不可用时返回 unavailable） */
+function selectionOf(adapter: DapAdapterDefinition): DapLaunchSelection {
+  const commandPath = resolveExecutable(adapter.command);
+  return commandPath
+    ? { kind: 'adapter', adapter, commandPath }
+    : { kind: 'unavailable', adapter, command: adapter.command };
+}
+
+/** 附加适配器选择输入 */
+export interface DapAttachAdapterInput {
+  /** 工作目录 */
+  cwd: string;
+  /** 显式适配器 id */
+  adapterId?: string;
+  /** 目标端口 */
+  port?: number;
+  /** 目标主机（缺省 127.0.0.1） */
+  host?: string;
+  /** 目标进程 id */
+  pid?: number;
+  /** 适配器配置 */
+  configs: Map<string, DapAdapterDefinition>;
+  /** 进程可执行名解析器（测试注入） */
+  resolveExecutableName?: DapExecutableNameResolver;
+  /** V8 inspector 探测器（测试注入） */
+  probeV8Inspector?: DapV8InspectorProbe;
+}
+
 /**
- * 选择附加适配器
+ * 选择附加适配器：显式 id > pid 运行时推断 > 端口默认值匹配 > V8/debugpy 探测 > 首个可用。
  *
  * @param input 选择输入
  * @returns 选择结论
  */
-export function selectAttachAdapter(input: {
-  cwd: string;
-  adapterId?: string;
-  port?: number;
-  configs: Map<string, DapAdapterDefinition>;
-}): DapLaunchSelection {
+export async function selectAttachAdapter(
+  input: DapAttachAdapterInput,
+): Promise<DapLaunchSelection> {
   const all = [...input.configs.values()];
   const explicit = input.adapterId ? input.configs.get(input.adapterId) : undefined;
+  if (explicit) {
+    return selectionOf(explicit);
+  }
+  const byName = (name: string): DapAdapterDefinition | undefined =>
+    input.configs.get(name);
+  // info pid 可执行名直接决定运行时（node → js-debug，python → debugpy 等）
+  const runtimeId = runtimeAdapterForPid(
+    input.pid,
+    input.resolveExecutableName ?? defaultExecutableNameOf,
+  );
+  const runtimeAdapter = runtimeId ? byName(runtimeId) : undefined;
+  if (runtimeAdapter) {
+    return selectionOf(runtimeAdapter);
+  }
   const portMatches =
     input.port !== undefined
       ? all.filter(
@@ -334,22 +380,44 @@ export function selectAttachAdapter(input: {
             adapter.attachDefaults.port === input.port,
         )
       : [];
-  const candidates = explicit
-    ? [explicit]
-    : portMatches.length > 0
-      ? portMatches
-      : all.filter(
-          (adapter) =>
-            Boolean(adapter.attachDefaults && Object.keys(adapter.attachDefaults).length > 0),
-        );
-  for (const adapter of candidates) {
-    const commandPath = resolveExecutable(adapter.command);
-    if (commandPath) {
-      return { kind: 'adapter', adapter, commandPath };
+  if (portMatches.length > 0) {
+    for (const adapter of portMatches) {
+      const selection = selectionOf(adapter);
+      if (selection.kind === 'adapter') {
+        return selection;
+      }
+    }
+    return selectionOf(portMatches[0]!);
+  }
+  if (input.port !== undefined) {
+    const host = input.host ?? '127.0.0.1';
+    const probe = input.probeV8Inspector ?? defaultProbeV8Inspector;
+    const jsDebug = byName('js-debug-adapter');
+    let v8 = false;
+    if (jsDebug) {
+      try {
+        v8 = await probe(host, input.port);
+      } catch {
+        // info 探测失败按非 V8 目标处理，不影响后续 debugpy 回退
+      }
+    }
+    if (jsDebug && v8) {
+      return selectionOf(jsDebug);
+    }
+    const debugpy = byName('debugpy');
+    if (debugpy) {
+      return selectionOf(debugpy);
     }
   }
-  const first = candidates[0];
-  return first
-    ? { kind: 'unavailable', adapter: first, command: first.command }
-    : { kind: 'none' };
+  const candidates = all.filter(
+    (adapter) =>
+      Boolean(adapter.attachDefaults && Object.keys(adapter.attachDefaults).length > 0),
+  );
+  for (const adapter of candidates) {
+    const selection = selectionOf(adapter);
+    if (selection.kind === 'adapter') {
+      return selection;
+    }
+  }
+  return candidates[0] ? selectionOf(candidates[0]) : { kind: 'none' };
 }

@@ -6,10 +6,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal } from 'antd';
 import { NodeIPCServerUrl } from '../../../../../consts/request';
 import { useI18n } from '../../../i18n';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { SchedulerPanelHeader } from './SchedulerPanelHeader';
 import { SchedulerTaskCard } from './SchedulerTaskCard';
 import { SchedulerTaskEditorModal } from './SchedulerTaskEditorModal';
@@ -132,14 +131,12 @@ export function SchedulerSettingsPanel() {
   /** 删除任务（二次确认） */
   const handleDelete = useCallback(
     (task: SchedulerTaskView) => {
-      Modal.confirm({
+      settingsOverlayConfirm({
         title: t('settings.scheduler.deleteTitle'),
         content: t('settings.scheduler.deleteBody'),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
-        okButtonProps: { danger: true, autoInsertSpace: false },
-        cancelButtonProps: { autoInsertSpace: false },
-        getContainer: getYunaRootPopupContainer,
+        danger: true,
         onOk: async () => {
           try {
             const response = await runDelete({ id: task.id });

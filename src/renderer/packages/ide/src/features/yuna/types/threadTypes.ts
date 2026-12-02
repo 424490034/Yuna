@@ -19,6 +19,38 @@ export type ThreadInfo = {
 	fileStateCount?: number;
 	/** 是否置顶（置顶会话在列表中排在其余会话之前） */
 	pinned?: boolean;
+	/** 侧边对话父线程 id（普通会话无此字段；带此字段的线程不进入主会话列表） */
+	parentThreadId?: string;
+};
+
+/** 侧边对话带入的起始上下文（来自主对话选区/最近进展） */
+export type SideConversationContext = {
+	/** 主对话选中的文本片段（截断后传入） */
+	selectedText?: string;
+	/** 主对话最近进展摘要（创建时快照继承） */
+	recentProgressDigest?: string;
+};
+
+/** 侧边对话 Tab 渲染态（一个主会话最多 5 个） */
+export type SideConversationTab = {
+	/** 侧边对话线程 id */
+	threadId: string;
+	/** Tab 标题 */
+	title: string;
+	/** 创建时间戳（毫秒） */
+	createdAt: number;
+	/** 发起该侧边对话的主对话消息锚点 */
+	anchorMessageId?: string;
+	/** 创建时带入的起始上下文（引用块渲染源） */
+	initialContext?: SideConversationContext;
+};
+
+/** 按 parentThreadId 分组的侧边对话状态（localStorage 持久化结构） */
+export type SideTabStateByParent = {
+	/** 每个主会话线程的侧边 Tab 列表 */
+	tabsByParent: Record<string, SideConversationTab[]>;
+	/** 每个主会话线程上次浏览的 Tab id（切换跟随恢复用） */
+	activeByParent: Record<string, string | null>;
 };
 
 export type ThreadListVersion = {

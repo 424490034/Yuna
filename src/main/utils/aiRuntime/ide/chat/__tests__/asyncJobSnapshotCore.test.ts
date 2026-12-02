@@ -13,6 +13,7 @@ function makeJob(patch: Partial<IdeAsyncJob> & { deliveryPending?: boolean } = {
   return {
     id: 'job-test-1',
     threadId: 'thread-1',
+    ownerId: 'thread-1',
     type: 'bash',
     status: 'running',
     startTime: 1000,

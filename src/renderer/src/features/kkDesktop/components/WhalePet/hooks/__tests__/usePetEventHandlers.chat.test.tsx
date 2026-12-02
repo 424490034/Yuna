@@ -20,18 +20,15 @@ jest.mock('../../consts/animationConfig', () => ({
   },
 }));
 
-// info 对话内核以桩替代（本用例只测接线：send 调用与结果消费）
+// info 对话入口内部 RPC 以桩替代（注入内核路径不发起真实请求）
+jest.mock('../../../../../../apis/ai/petDesktop', () => ({
+  usePetChatMemoryRpc: jest.fn(() => [{}, jest.fn()]),
+  usePetChatRpc: jest.fn(() => [{}, jest.fn()]),
+}));
+
+// info 人设与表情包解析保持真实实现（纯函数），入口内核已由注入内核替代
 jest.mock('../usePetChat', () => ({
   usePetChat: jest.fn(() => ({ send: jest.fn(), history: [], loading: false, error: null })),
-  parseMemeManifest: jest.fn(() => ({ entries: [] })),
-  resolvePetPersona: jest.fn((layers: { instance?: string; pack?: string; default?: string }) => {
-    const instance = layers.instance?.trim() ?? '';
-    if (instance) {
-      return instance;
-    }
-    const pack = layers.pack?.trim() ?? '';
-    return pack || layers.default?.trim() || '内置默认人设';
-  }),
 }));
 
 import { act, renderHook } from '@testing-library/react';
@@ -42,6 +39,8 @@ import {
   type PetEventHandlersOptions,
   type PetChatSendDetail,
 } from '../usePetEventHandlers';
+import { PET_CHAT_REPLY_EVENT, type PetChatReplyDetail } from '../../petMenuModel';
+import { PET_CHAT_BUSY_HINT } from '../usePetChatEntry';
 
 /** 构造最小入参（对话内核可注入） */
 const makeOptions = (
@@ -95,11 +94,11 @@ const makeOptions = (
 };
 
 /** 派发一轮对话总线事件 */
-const fireChatSend = (text: string): void => {
+const fireChatSend = (text: string, petId = 'main'): void => {
   act(() => {
     window.dispatchEvent(
       new CustomEvent<PetChatSendDetail>(PET_CHAT_SEND_EVENT, {
-        detail: { petId: 'main', text },
+        detail: { petId, text },
       }),
     );
   });
@@ -148,6 +147,39 @@ describe('usePetEventHandlers 对话入口接线', () => {
     expect(options.showMessage).toHaveBeenCalledWith('对话出错了…\n模型不可用');
   });
 
+  it('忙态不渲染错误气泡（轻微提示）', async () => {
+    /** 注入内核 send（忙态） */
+    const send = jest.fn().mockResolvedValue({ ok: false, text: '', error: 'busy-or-empty' });
+    /** 入参 */
+    const options = makeOptions({ send });
+    renderHook(() => usePetEventHandlers(options));
+    fireChatSend('你好');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(options.showMessage).toHaveBeenCalledWith(PET_CHAT_BUSY_HINT);
+    expect(options.showMessage).not.toHaveBeenCalledWith(
+      expect.stringContaining('对话出错了'),
+    );
+  });
+
+  it('多实例：detail.petId 透传到注入内核的按实例分派', async () => {
+    /** 注入内核 send（单实例） */
+    const send = jest.fn().mockResolvedValue({ ok: true, text: '不该被调用' });
+    /** 注入内核 sendTurn（按实例） */
+    const sendTurn = jest.fn().mockResolvedValue({ ok: true, text: '二号回你' });
+    /** 入参 */
+    const options = makeOptions({ send, sendTurn });
+    renderHook(() => usePetEventHandlers(options));
+    fireChatSend('在吗', 'second');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(sendTurn).toHaveBeenCalledWith('在吗', 'second');
+    expect(send).not.toHaveBeenCalled();
+    expect(options.showMessage).toHaveBeenCalledWith('二号回你');
+  });
+
   it('空文本不触发发送', async () => {
     /** 注入内核 send */
     const send = jest.fn();
@@ -157,5 +189,45 @@ describe('usePetEventHandlers 对话入口接线', () => {
       await Promise.resolve();
     });
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('附件随本轮派发给内核', async () => {
+    /** 注入内核 send */
+    const send = jest.fn().mockResolvedValue({ ok: true, text: '收到图了' });
+    renderHook(() => usePetEventHandlers(makeOptions({ send })));
+    /** 本轮附件 */
+    const attachment = {
+      attachmentId: 'abcd.png',
+      relPath: 'pet-attachments/abcd.png',
+      kind: 'image_ref' as const,
+      sha256: 'deadbeef',
+    };
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent<PetChatSendDetail>(PET_CHAT_SEND_EVENT, {
+          detail: { petId: 'main', text: '看这张', attachment },
+        }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(send).toHaveBeenCalledWith('看这张', attachment);
+  });
+
+  it('一轮收尾派发 PET_CHAT_REPLY_EVENT（携带成功标记）', async () => {
+    /** 收尾事件收集 */
+    const replies: PetChatReplyDetail[] = [];
+    window.addEventListener(PET_CHAT_REPLY_EVENT, (event) => {
+      replies.push((event as CustomEvent<PetChatReplyDetail>).detail);
+    });
+    /** 注入内核 send */
+    const send = jest.fn().mockResolvedValue({ ok: true, text: '好呀' });
+    renderHook(() => usePetEventHandlers(makeOptions({ send })));
+    fireChatSend('在吗');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(replies).toEqual([{ petId: 'main', ok: true }]);
   });
 });

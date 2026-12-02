@@ -1,5 +1,6 @@
 // info 版本状态卡按钮区编排组件（升级/提示/卸载/启停/WebUI/安装按钮的可见性编排）
 import { Tooltip } from 'antd';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import {
   BackgroundRetryButton,
   InstallButton,
@@ -120,7 +121,10 @@ export function CardActions({
       )}
       {isInstalled && (
         // info 启动/停止按钮（不可启动时置灰；tooltip 由外层 span 承载 hover）
-        <Tooltip title={launchUnavailable && launchDisabledHint ? launchDisabledHint : undefined}>
+        <Tooltip
+          title={launchUnavailable && launchDisabledHint ? launchDisabledHint : undefined}
+          getPopupContainer={getYunaRootPopupContainer}
+        >
           <LaunchStopButton
             running={running}
             launching={launching}

@@ -15,11 +15,11 @@
  * - dispose 在途 abort 不再出帧
  */
 
-import type { DiscussionEvent } from '../../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionSpeaker } from '../../../../../../../shared/ide/discussionSettings';
 import { DiscussionTtsQueue } from '../ttsQueue';
 
 /** 合成函数签名（与 ttsEngines.synthesizeSentence 一致，便于注入） */
-type SynthesizeFn = (text: string) => Promise<{ audio: Buffer; mime: string }>;
+type SynthesizeFn = (text: string, speaker?: DiscussionSpeaker) => Promise<{ audio: Buffer; mime: string }>;
 
 /** 构造带收集器的队列（注入 mock 合成，返回收集到的广播事件） */
 function makeQueue(synthesizeFn: SynthesizeFn): {
@@ -252,6 +252,27 @@ describe('DiscussionTtsQueue', () => {
     expect(queue.getEnqueuedSentences()).toEqual([]);
   });
 
+  it('发言段边界：beginSpeech 清计数与入队记录，正常收尾不跨回合累计', async () => {
+    const { queue } = makeQueue(okSynth());
+
+    // info 回合 1：播 2 句
+    queue.enqueue('回合一句A。', 0);
+    queue.enqueue('回合一句B。', 0);
+    await jest.runAllTimersAsync();
+    expect(queue.getSpokenCount()).toBe(2);
+
+    // info 回合 2 开始（新用户段触发的回合起点）：计数清零，不打断也不需要 bumpEpoch
+    queue.beginSpeech();
+    expect(queue.getSpokenCount()).toBe(0);
+    expect(queue.getEnqueuedSentences()).toEqual([]);
+
+    // info 回合 2：播 1 句后被打断，截断边界只应含本回合句子
+    queue.enqueue('回合二句A。', 0);
+    await jest.runAllTimersAsync();
+    expect(queue.getSpokenCount()).toBe(1);
+    expect(queue.getEnqueuedSentences()).toEqual(['回合二句A。']);
+  });
+
   it('M3 重试耗尽句不计入播报计数（未播的残句不入截断边界）', async () => {
     const { queue } = makeQueue(async () => {
       throw new Error('合成失败');
@@ -262,5 +283,34 @@ describe('DiscussionTtsQueue', () => {
 
     expect(queue.getSpokenCount()).toBe(0);
     expect(queue.getEnqueuedSentences()).toEqual(['必败句。']);
+  });
+
+  it('主持人模式：enqueue 第三参 speaker 透传给合成层', async () => {
+    const speaker: DiscussionSpeaker = { id: 'e1', name: '前端专家', roleType: 'frontend' };
+    const synth = jest.fn<Promise<{ audio: Buffer; mime: string }>, [string, DiscussionSpeaker?]>(async (t) => ({
+      audio: Buffer.from(t, 'utf8'),
+      mime: 'audio/mp3',
+    }));
+    const { queue, events } = makeQueue(synth);
+
+    queue.enqueue('你好。', 0, speaker);
+    await jest.runAllTimersAsync();
+
+    expect(synth).toHaveBeenCalledWith('你好。', speaker);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.type).toBe('tts-frame');
+  });
+
+  it('主持人模式：speaker 缺省时合成层收到 undefined（单助手路径不变）', async () => {
+    const synth = jest.fn<Promise<{ audio: Buffer; mime: string }>, [string, DiscussionSpeaker?]>(async (t) => ({
+      audio: Buffer.from(t, 'utf8'),
+      mime: 'audio/mp3',
+    }));
+    const { queue } = makeQueue(synth);
+
+    queue.enqueue('普通句。', 0);
+    await jest.runAllTimersAsync();
+
+    expect(synth).toHaveBeenCalledWith('普通句。', undefined);
   });
 });

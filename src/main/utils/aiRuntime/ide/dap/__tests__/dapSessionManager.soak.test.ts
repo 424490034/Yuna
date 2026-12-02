@@ -8,6 +8,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DapSessionManager } from '../dapSessionManager';
+import { isProcessAlive } from '../../__tests__/helpers/processProbe';
+import {
+  assertBoundedHeapTrend,
+  createHeapTrendSampler,
+  createTimerLeakProbe,
+  readSoakLimits,
+  runSoakStage,
+  SoakStageTracker,
+} from '../../__tests__/helpers/soakHarness';
 
 /** 确定性适配器：支持多轮 launch/attach、断点、自然结束与崩溃 */
 const SOAK_ADAPTER_SOURCE = String.raw`
@@ -388,4 +397,70 @@ describe('DapSessionManager 长时复用 soak', () => {
     expect(manager.getIdleSessionCount()).toBe(0);
     expect(manager.isIdleCleanupScheduled()).toBe(false);
   }, 30_000);
+
+  it('多轮复用后空闲池、子进程与计时器全部收敛', async () => {
+    const limits = readSoakLimits(3);
+    const tracker = new SoakStageTracker('dap-reuse');
+    const probe = createTimerLeakProbe();
+    const heap = createHeapTrendSampler();
+    manager = new DapSessionManager({ idlePoolOptions: { sweepMs: 50 } });
+    writeConfig('soak-rounds', 'normal', true);
+    let firstPid = 0;
+
+    try {
+      await runSoakStage(tracker, 'bootstrap', async () => {
+        await launch('soak-rounds');
+        firstPid = readPid();
+        expect(isProcessAlive(firstPid)).toBe(true);
+      });
+
+      for (let index = 0; index < limits.rounds; index += 1) {
+        await runSoakStage(tracker, `round-${index + 1}`, async () => {
+          await manager.setBreakpoint('main.py', 5 + index, undefined, undefined, 't1');
+          await finishAndWaitParked();
+          expect(manager.getIdleSessionCount()).toBe(1);
+          await launch('soak-rounds');
+          expect(readPid()).toBe(firstPid);
+          expect(manager.listSessions()).toHaveLength(1);
+          expect(manager.getIdleSessionCount()).toBe(0);
+        });
+
+        // info 结构有界：复用轮次不放大适配器进程与空闲池条目
+        expect(readPid()).toBe(firstPid);
+        expect(manager.getIdleSessionCount()).toBeLessThanOrEqual(1);
+      }
+
+      await finishAndWaitParked();
+      await runSoakStage(tracker, 'assert-reuse', async () => {
+        const snapshot = manager.getReuseSnapshot();
+        expect(snapshot.idleSessions).toBe(1);
+        expect(snapshot.counters.hit).toBe(limits.rounds);
+        expect(snapshot.counters.miss).toBe(1);
+        expect(countMarker(readLog(), 'BOOT')).toBe(1);
+        expect(manager.listPendingBreakpoints('t1')).toHaveLength(limits.rounds);
+      });
+
+      await runSoakStage(tracker, 'terminate-all', async () => {
+        await manager.terminateAll();
+        expect(manager.listSessions()).toHaveLength(0);
+        expect(manager.getIdleSessionCount()).toBe(0);
+        expect(manager.isIdleCleanupScheduled()).toBe(false);
+        await waitFor(() => !isProcessAlive(firstPid), limits.waitTimeoutMs);
+      });
+
+      tracker.mark('assert-timers');
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 25);
+      });
+      expect(probe.active()).toBeLessThanOrEqual(1);
+
+      heap.sample();
+      assertBoundedHeapTrend(limits, tracker, heap);
+    } catch (error) {
+      throw tracker.wrap(error);
+    } finally {
+      await manager.terminateAll().catch(() => undefined);
+      probe.restore();
+    }
+  }, 60_000);
 });

@@ -14,6 +14,7 @@ import { formatDuration } from './useIdeWorkEvents';
 import type { WorkOutputBubbleState } from './useWorkOutputBubble';
 import { useIdeVoiceSpeak } from '../../../../../apis/ai/ideVoice';
 import { ANIMATION_GROUPS } from '../consts/animations';
+import type { PetAnimations } from '../consts/animationConfig';
 import { PET_PHRASES, pickPhrase } from '../consts/phrases';
 import { pickRandomAvoidRepeat } from '../utils/schedule';
 import { playSuccess, playFail } from '../utils/sound';
@@ -26,14 +27,19 @@ import {
 import { formatTokens, formatCost } from '../utils/usageFormat';
 import {
   PET_BALANCE_REFRESH_EVENT,
+  PET_CHAT_OPEN_EVENT,
+  PET_CHAT_SEND_EVENT,
   PET_MENU_ACTION_EVENT,
   PET_TODOS_OPEN_EVENT,
   PET_WEATHER_REFRESH_EVENT,
+  type PetChatOpenDetail,
+  type PetChatSendDetail,
   type PetMenuActionDetail,
   type PetRefreshDetail,
   type PetTodosOpenDetail,
 } from '../petMenuModel';
 import { PET_HOTKEY_CHAT_EVENT, PET_HOTKEY_TODOS_EVENT, type PetHotkeyDetail } from './usePetHotkeys';
+import type { PetChatAttachment, PetChatReply } from './petChatModel';
 import { usePetChatEntry, type PetChatEngine } from './usePetChatEntry';
 
 /** 菜单动作分发注入回调（宿主已有动作入口复用；缺省静默） */
@@ -60,6 +66,8 @@ export type PetEventHandlersOptions = {
     playSpecial: (name: string, bubble?: string) => void;
     startWorkLoop: () => void;
     stopWorkLoop: () => void;
+    /** 结束整段工作（停轮播 + 重置工作状态台词计时与档位） */
+    endWork: () => void;
     playWorkSpecial: (name: string) => void;
   };
   /** 设置订阅结果（含 ref） */
@@ -78,6 +86,12 @@ export type PetEventHandlersOptions = {
   chatPetId?: string;
   /** 对话人设（三层合并结果；空=内置默认） */
   chatPersona?: string;
+  /** 对话 pack 条目级人设（三层第二层；来源见 usePetChatEntry 的 packPersona 说明） */
+  chatPackPersona?: string;
+  /** 对话 pack 内表情贴纸索引（名称 → 用途描述；非空优先于内置静态表） */
+  chatPackMemes?: Record<string, string>;
+  /** 对话 pack 内动画清单（动作标签随包；缺省用内置动作清单） */
+  chatPackAnimations?: PetAnimations;
   /** 对话当下环境行（城市/天气；可空） */
   chatEnvLine?: string;
 };
@@ -124,18 +138,16 @@ export type PetEventHandlers = {
   handlePetInteractSpeech: (text: string) => void;
   /** 右键菜单动作分发（weather/balance/todos 派发类型化事件；sleep/home/manage 调注入回调） */
   handleMenuAction: (action: string, petId: string) => void;
+  /** 执行一轮对话并返回本轮结果（对外 API 取回复正文；气泡/动作/念出与对话窗同链路） */
+  executeChatTurn: (
+    text: string,
+    petId: string,
+    attachment?: PetChatAttachment,
+  ) => Promise<PetChatReply>;
 };
 
-/** 对话发送事件名（对话窗/第三方入口 → 宠物对话内核；负载携带实例 id 与文本） */
-export const PET_CHAT_SEND_EVENT = 'pet-chat:send';
-
-/** 对话发送事件负载 */
-export type PetChatSendDetail = {
-  /** 触发实例 id */
-  petId: string;
-  /** 发送文本 */
-  text: string;
-};
+/** 对话发送事件契约（菜单模型集中定义，此处透传既有导入方） */
+export { PET_CHAT_SEND_EVENT, type PetChatSendDetail } from '../petMenuModel';
 
 /** 提示音设置切片形状 */
 type SoundOptions = { soundEnabled: boolean; soundVolume: number; soundDataUrl: string };
@@ -168,6 +180,9 @@ export const usePetEventHandlers = ({
   chat,
   chatPetId = 'main',
   chatPersona = '',
+  chatPackPersona,
+  chatPackMemes,
+  chatPackAnimations,
   chatEnvLine = '',
 }: PetEventHandlersOptions): PetEventHandlers => {
   /** ide 语音播报（失败静默降级） */
@@ -220,14 +235,24 @@ export const usePetEventHandlers = ({
   const menuHooksRef = useRef(menuActionHooks);
   menuHooksRef.current = menuActionHooks;
 
-  /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播） */
-  const { handleChatTurn } = usePetChatEntry({
+  /** 对话入口接线（内核实例 + 一轮处理：回复进气泡 + 动作点播 + 念出） */
+  const { handleChatTurn, executeTurn } = usePetChatEntry({
     animation,
     settingsRef: settings.settingsRef,
     chat,
     petId: chatPetId,
     persona: chatPersona,
+    packPersona: chatPackPersona,
+    packMemes: chatPackMemes,
+    packAnimations: chatPackAnimations,
     envLine: chatEnvLine,
+    // info 对话回复念出：沿用交互分类门禁与音源优先级，总开关关闭时静默
+    onSpeak: useCallback(
+      (text: string) => {
+        announce({ category: 'interaction', fallbackText: text });
+      },
+      [announce],
+    ),
   });
 
   /** 天气/余额/待办事件负载构建（统一携带触发实例 id） */
@@ -235,7 +260,7 @@ export const usePetEventHandlers = ({
     window.dispatchEvent(new CustomEvent(name, { detail }));
   }, []);
 
-  /** 菜单动作分发（weather/balance/todos 派发类型化事件，消费方 Task 12/13/14） */
+  /** 菜单动作分发（weather/balance/chat/todos 派发类型化事件，消费方 Task 11/12/13/14） */
   const handleMenuAction = useCallback(
     (action: string, petId: string) => {
       if (action === 'weather') {
@@ -244,6 +269,12 @@ export const usePetEventHandlers = ({
       }
       if (action === 'balance') {
         dispatchPetEvent(PET_BALANCE_REFRESH_EVENT, { petId });
+        return;
+      }
+      if (action === 'chat') {
+        /** 对话窗打开负载 */
+        const detail: PetChatOpenDetail = { petId };
+        window.dispatchEvent(new CustomEvent<PetChatOpenDetail>(PET_CHAT_OPEN_EVENT, { detail }));
         return;
       }
       if (action === 'todos') {
@@ -278,10 +309,11 @@ export const usePetEventHandlers = ({
       const detail = (event as CustomEvent<PetMenuActionDetail>).detail;
       handleMenuAction(detail.action, detail.petId);
     };
-    // info 对话入口（对话窗/第三方驱动）：统一走 usePetChat.send，回复进 FIFO 气泡 + 动作点播
+    // info 对话入口（对话窗/第三方驱动）：按触发实例分派，回复进 FIFO 气泡 + 动作点播
     const handleChatSend = (event: Event): void => {
       const detail = (event as CustomEvent<PetChatSendDetail>).detail;
-      void handleChatTurn(detail?.text ?? '');
+      // info 多实例路由：detail.petId 缺失时回落默认归属实例；附件随本轮派发
+      void handleChatTurn(detail?.text ?? '', detail?.petId || chatPetId, detail?.attachment);
     };
     window.addEventListener(PET_HOTKEY_CHAT_EVENT, handleHotkeyChat);
     window.addEventListener(PET_HOTKEY_TODOS_EVENT, handleHotkeyTodos);
@@ -293,7 +325,7 @@ export const usePetEventHandlers = ({
       window.removeEventListener(PET_MENU_ACTION_EVENT, handleMenuActionEvent);
       window.removeEventListener(PET_CHAT_SEND_EVENT, handleChatSend);
     };
-  }, [handleMenuAction, dispatchPetEvent, handleChatTurn]);
+  }, [handleMenuAction, dispatchPetEvent, handleChatTurn, chatPetId]);
 
   /** 工作输出气泡是否展示中（打字中或残留文本未清空） */
   const workOutputActive = workOutput.displayText.length > 0;
@@ -320,7 +352,8 @@ export const usePetEventHandlers = ({
   const handleWorkEnd = useCallback(
     (result: WorkEndResult) => {
       animation.isWorkingRef.current = false;
-      animation.stopWorkLoop();
+      // info 收工：结束整段工作（停轮播并重置工作状态台词计时/档位）
+      animation.endWork();
       workOutput.stop();
       animation.phaseRef.current = 'special';
       /** 提示音设置切片 */
@@ -651,5 +684,6 @@ export const usePetEventHandlers = ({
     handleTurnFailed,
     handlePetInteractSpeech,
     handleMenuAction,
+    executeChatTurn: executeTurn,
   };
 };

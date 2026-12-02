@@ -148,3 +148,45 @@ describe('useCodeCliSettings', () => {
     });
   });
 });
+
+describe('useCodeCliSettings 事件驱动刷新', () => {
+  /** IPC 订阅桩 */
+  const onMock = jest.fn();
+  /** 取消订阅桩 */
+  const unsubscribe = jest.fn();
+  /** 捕获的二进制工具变更回调 */
+  let trigger: ((payload: unknown) => void) | undefined;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    trigger = undefined;
+    unsubscribe.mockReset();
+    mockFetchConfigsLite.mockResolvedValue({ data: undefined });
+    onMock.mockImplementation((_channel: unknown, callback: (payload: unknown) => void) => {
+      trigger = callback;
+      return unsubscribe;
+    });
+    window.electron = {
+      ipcRenderer: { on: onMock },
+    } as unknown as typeof window.electron;
+  });
+
+  afterEach(() => {
+    window.electron = undefined;
+  });
+
+  it('二进制工具变更事件到达后刷新 lite 快照', async () => {
+    const { unmount } = renderHook(() => useCodeCliSettings());
+    await waitFor(() => expect(mockFetchConfigsLite).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      trigger?.({ action: 'install', toolId: 'x' });
+    });
+    await waitFor(() => expect(mockFetchConfigsLite).toHaveBeenCalledTimes(2), {
+      timeout: 2000,
+    });
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

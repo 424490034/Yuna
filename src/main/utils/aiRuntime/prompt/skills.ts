@@ -13,6 +13,7 @@ import { makeRe as minimatchMakeRe } from 'minimatch';
 import { scanSkillsFromDir, compareSkillOrder, type ScannedSkill } from './skillScan';
 import {
   CUSTOM_DIR_PROVIDER_ID,
+  SKILLSHARE_PROVIDER_ID,
   resolveCollision,
   skillNamespace,
   type AdmittedBody,
@@ -65,6 +66,309 @@ export interface SkillSourceDir {
   pluginName?: string;
   /** 插件技能包裹根（资源访问包裹校验根） */
   containRoot?: string;
+  /** 来源 origin（插件来源门控用，如 claude） */
+  origin?: string;
+  /** 根级 SKILL.md 也作为单技能收录（插件 manifest 声明目录形态） */
+  includeSelf?: boolean;
+}
+
+/** 祖先目录遍历深度上限（防异常盘符结构无限上溯） */
+const SKILL_ANCESTOR_MAX_DEPTH = 64;
+
+/** 路径规范化比较形态（Windows 大小写不敏感） */
+function normalizePathForCompare(input: string): string {
+  const resolved = path.resolve(input).replace(/\\/g, '/');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * 收集工作区祖先目录（含工作区根，由近及远）：
+ * 遇到用户主目录或 git 根（含 .git 目录/文件）即停，最多 64 层。
+ * @param root 工作区根
+ * @param home 用户主目录（缺省取 os.homedir）
+ * @returns 祖先目录绝对路径（最近在前）
+ */
+export async function collectSkillAncestorRoots(
+  root: string,
+  home: string = os.homedir(),
+): Promise<string[]> {
+  const homeKey = normalizePathForCompare(home);
+  const out: string[] = [];
+  let current = path.resolve(root);
+  for (let depth = 0; depth < SKILL_ANCESTOR_MAX_DEPTH; depth += 1) {
+    out.push(current);
+    const key = normalizePathForCompare(current);
+    if (key === homeKey) break;
+    // info .git 为目录或文件（worktree）均视为仓库根，祖先发现止步于仓库根
+    try {
+      await fs.stat(path.join(current, '.git'));
+      break;
+    } catch {
+      // info 无 .git：继续上溯
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return out;
+}
+
+/** 技能来源表构建选项 */
+export interface SkillSourceTableOptions {
+  /** 工作区根 */
+  root: string;
+  /** 用户主目录（测试可注入） */
+  home?: string;
+  /** 设置域自定义技能目录（~ 展开由 loadSkills 负责） */
+  customDirectories?: readonly string[];
+  /** 额外来源（宿主运行态根，如预装技能目录） */
+  extraSources?: readonly SkillSourceDir[];
+  /** 是否读取 Claude marketplace 插件注册表 */
+  includeClaudeMarketplace?: boolean;
+  /** 受管技能目录（缺省 <root>/.yuna/managed-skills） */
+  managedSkillsDir?: string;
+  /** skillshare 包存储根（缺省 <home>/.yuna/skillshare） */
+  skillshareStoreDir?: string;
+}
+
+/** 技能来源表构建结论 */
+export interface SkillSourceTable {
+  /** provider 来源目录（数组顺序即入场序） */
+  sources: SkillSourceDir[];
+  /** 自定义目录（恒胜 provider 的独立裁决面） */
+  customDirectories: string[];
+}
+
+/**
+ * 解析 Claude marketplace 注册表来源：
+ * 读取用户级与项目级 installed_plugins.json，按 installPath 展开每个插件的
+ * skills 目录（插件 manifest 声明路径 + 约定 skills/ 回退），包裹根为插件安装根。
+ * @param root 工作区根
+ * @param home 用户主目录
+ * @returns 插件技能来源（含包裹根与插件名）
+ */
+export async function readClaudeMarketplaceSkillSources(
+  root: string,
+  home: string,
+): Promise<SkillSourceDir[]> {
+  const registryFiles: Array<{ file: string; level: 'user' | 'project' }> = [
+    { file: path.join(home, '.claude', 'plugins', 'installed_plugins.json'), level: 'user' },
+    { file: path.join(root, '.claude', 'plugins', 'installed_plugins.json'), level: 'project' },
+  ];
+  const out: SkillSourceDir[] = [];
+  for (const { file, level } of registryFiles) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await fs.readFile(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const plugins = (parsed as { plugins?: unknown }).plugins;
+    if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins)) continue;
+    for (const [pluginId, entries] of Object.entries(plugins as Record<string, unknown>)) {
+      if (!Array.isArray(entries)) continue;
+      const pluginName = pluginId.includes('@') ? pluginId.slice(0, pluginId.lastIndexOf('@')) : pluginId;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const installPath = (entry as { installPath?: unknown }).installPath;
+        if (typeof installPath !== 'string' || !installPath.trim()) continue;
+        const resolvedRoot = path.resolve(installPath);
+        let realRoot: string;
+        try {
+          realRoot = await fs.realpath(resolvedRoot);
+        } catch {
+          continue;
+        }
+        const scope = (entry as { scope?: unknown }).scope;
+        const sourceLevel: 'user' | 'project' =
+          scope === 'project' ? 'project' : level;
+        const skillDirs = await resolvePluginSkillDirs(realRoot);
+        for (const dir of skillDirs) {
+          out.push({
+            dir,
+            provider: 'claude-plugins',
+            level: sourceLevel,
+            pluginName,
+            containRoot: realRoot,
+            origin: 'claude',
+            includeSelf: true,
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** 解析单个插件根下的技能目录（manifest 声明优先，约定 skills/ 回退） */
+async function resolvePluginSkillDirs(pluginRoot: string): Promise<string[]> {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const push = (candidate: string): void => {
+    const resolved = path.resolve(pluginRoot, candidate);
+    const relative = path.relative(pluginRoot, resolved);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) return;
+    const key = normalizePathForCompare(resolved);
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(resolved);
+  };
+  for (const manifestDir of ['.claude-plugin', '.omp-plugin']) {
+    try {
+      const raw = await fs.readFile(path.join(pluginRoot, manifestDir, 'plugin.json'), 'utf8');
+      const manifest = JSON.parse(raw) as { skills?: unknown };
+      if (typeof manifest.skills === 'string') push(manifest.skills);
+      if (Array.isArray(manifest.skills)) {
+        for (const value of manifest.skills) {
+          if (typeof value === 'string') push(value);
+        }
+      }
+      break;
+    } catch {
+      // info manifest 缺失/非法：尝试下一个约定目录
+    }
+  }
+  push('skills');
+  return dirs;
+}
+
+/**
+ * 解析 skillshare 锁文件来源：
+ * 项目祖先与用户级 skills.lock.json 中锁定的 `@scope/name@version`
+ * 从包存储根展开为只读技能目录（包裹根 = 解包目录）。
+ * @param ancestors 项目祖先目录（由近及远）
+ * @param home 用户主目录
+ * @param storeRoot 包存储根
+ * @returns skillshare 技能来源
+ */
+async function readSkillshareSkillSources(
+  ancestors: readonly string[],
+  home: string,
+  storeRoot: string,
+): Promise<SkillSourceDir[]> {
+  const locks: Array<{ file: string; level: 'user' | 'project' }> = ancestors.map((dir) => ({
+    file: path.join(dir, '.yuna', 'skills.lock.json'),
+    level: 'project',
+  }));
+  locks.push({ file: path.join(home, '.yuna', 'skills.lock.json'), level: 'user' });
+  const out: SkillSourceDir[] = [];
+  for (const { file, level } of locks) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await fs.readFile(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const skills = (parsed as { skills?: unknown }).skills;
+    if (!skills || typeof skills !== 'object' || Array.isArray(skills)) continue;
+    for (const [id, entry] of Object.entries(skills as Record<string, unknown>)) {
+      // info 仅接受 @scope/name 包 id 与精确 semver，拒绝路径逃逸
+      const slash = id.indexOf('/');
+      if (!id.startsWith('@') || slash < 2) continue;
+      const scope = id.slice(1, slash);
+      const name = id.slice(slash + 1);
+      const version =
+        entry && typeof entry === 'object' ? (entry as { version?: unknown }).version : undefined;
+      if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+        continue;
+      }
+      const storeDir = path.join(storeRoot, `@${scope}`, name, version);
+      let realStoreDir: string;
+      try {
+        realStoreDir = await fs.realpath(storeDir);
+        await fs.access(path.join(realStoreDir, 'SKILL.md'));
+      } catch {
+        continue;
+      }
+      out.push({
+        dir: realStoreDir,
+        provider: SKILLSHARE_PROVIDER_ID,
+        level,
+        pluginName: name,
+        containRoot: realStoreDir,
+        includeSelf: true,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * 构建标准技能来源表（工作区/用户/兼容生态/插件/自定义目录）：
+ * 祖先 walk-up 覆盖 .yuna/.claude/.agent/.agents；单根目录覆盖
+ * .codex/.opencode/.github；用户级补齐 codex/agents/opencode 新位置；
+ * Claude marketplace 插件按注册表展开；extraSources 由宿主补充。
+ * @param options 构建选项
+ * @returns provider 来源表与自定义目录
+ */
+export async function buildSkillSourceTable(
+  options: SkillSourceTableOptions,
+): Promise<SkillSourceTable> {
+  const root = path.resolve(options.root);
+  const home = path.resolve(options.home ?? os.homedir());
+  const ancestors = await collectSkillAncestorRoots(root, home);
+  const sources: SkillSourceDir[] = [];
+  const push = (source: SkillSourceDir): void => {
+    const key = `${source.provider}\u0000${source.level}\u0000${normalizePathForCompare(source.dir)}`;
+    if (sources.some((item) => `${item.provider}\u0000${item.level}\u0000${normalizePathForCompare(item.dir)}` === key)) {
+      return;
+    }
+    sources.push(source);
+  };
+
+  // info 祖先 walk-up：原生、claude、agents 目录均由近及远入场
+  for (const ancestor of ancestors) {
+    push({ dir: path.join(ancestor, '.yuna', 'skills'), provider: 'workspace', level: 'project' });
+    push({ dir: path.join(ancestor, '.claude', 'skills'), provider: 'claude', level: 'project' });
+    push({ dir: path.join(ancestor, '.agent', 'skills'), provider: 'agents', level: 'project' });
+    push({ dir: path.join(ancestor, '.agents', 'skills'), provider: 'agents', level: 'project' });
+  }
+  // info skillshare 注册表锁定包（项目祖先锁 + 用户锁；authored 技能恒胜）
+  for (const source of await readSkillshareSkillSources(
+    ancestors,
+    home,
+    options.skillshareStoreDir ?? path.join(home, '.yuna', 'skillshare'),
+  )) {
+    push(source);
+  }
+  // info 受管技能独立库（自动生成产物，入场最末由 loadSkills 单独裁决）
+  push({
+    dir: options.managedSkillsDir ?? path.join(root, '.yuna', 'managed-skills'),
+    provider: MANAGED_SKILLS_PROVIDER_ID,
+    level: 'project',
+  });
+  // info 用户级原生/兼容目录
+  push({ dir: path.join(home, '.yuna', 'skills'), provider: 'user', level: 'user' });
+  push({ dir: path.join(home, '.claude', 'skills'), provider: 'claude', level: 'user' });
+  push({ dir: path.join(home, '.cursor', 'skills'), provider: 'cursor', level: 'user' });
+  push({ dir: path.join(home, '.codex', 'skills'), provider: 'codex', level: 'user' });
+  push({ dir: path.join(home, '.agent', 'skills'), provider: 'agents', level: 'user' });
+  push({ dir: path.join(home, '.agents', 'skills'), provider: 'agents', level: 'user' });
+  push({ dir: path.join(home, '.config', 'opencode', 'skills'), provider: 'opencode', level: 'user' });
+  push({ dir: path.join(home, '.opencode', 'skill'), provider: 'opencode', level: 'user' });
+  push({ dir: path.join(home, '.opencode', 'skills'), provider: 'opencode', level: 'user' });
+  // info 单根项目目录（不 walk-up：codex/opencode/github 仅当前根）
+  push({ dir: path.join(root, '.cursor', 'skills'), provider: 'cursor', level: 'project' });
+  push({ dir: path.join(root, '.codex', 'skills'), provider: 'codex', level: 'project' });
+  push({ dir: path.join(root, '.opencode', 'skill'), provider: 'opencode', level: 'project' });
+  push({ dir: path.join(root, '.opencode', 'skills'), provider: 'opencode', level: 'project' });
+  push({ dir: path.join(root, '.github', 'skills'), provider: 'github', level: 'project' });
+  // info Claude marketplace 插件（注册表驱动，包裹根限制资源访问）
+  if (options.includeClaudeMarketplace !== false) {
+    for (const source of await readClaudeMarketplaceSkillSources(root, home)) {
+      push(source);
+    }
+  }
+  for (const source of options.extraSources ?? []) {
+    push(source);
+  }
+  const customDirectories = (options.customDirectories ?? [])
+    .filter((dir): dir is string => typeof dir === 'string')
+    .map((dir) => dir.trim())
+    .filter(Boolean);
+  return { sources, customDirectories };
 }
 
 /** loadSkills 选项（含 provider×level 细分开关与过滤面） */
@@ -200,6 +504,8 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
     const { provider, level } = source;
     // info 托管技能为平台自生能力：第三方来源开关不得静默遮蔽
     if (provider === MANAGED_SKILLS_PROVIDER_ID) return true;
+    // info skillshare 为锁文件声明的已安装能力，不受第三方 user opt-in 影响
+    if (provider === SKILLSHARE_PROVIDER_ID) return true;
     if (provider === 'codex' && level === 'user') return enableCodexUser || isUserSourceEnabled('codex');
     if (provider === 'claude' && level === 'user') return enableClaudeUser || isUserSourceEnabled('claude');
     if (provider === 'claude' && level === 'project') return enableClaudeProject;
@@ -213,7 +519,19 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
       return true;
     }
     // info 非 claude 来源的外来插件根不适用 claude opt-in 门控
-    if (provider === 'claude-plugins' && source.origin !== undefined && source.origin !== 'claude') return true;
+    if (provider === 'claude-plugins') {
+      if (source.origin !== undefined && source.origin !== 'claude') return true;
+      if (level === 'user') {
+        return (
+          enableClaudeUser ||
+          isUserSourceEnabled('claude') ||
+          isUserSourceEnabled('claude-plugins')
+        );
+      }
+      return enableClaudeProject;
+    }
+    // info github 仅项目级来源：跟随 workspace 能力源，无 user 级 opt-in
+    if (provider === 'github') return true;
     if (level === 'user') return isUserSourceEnabled(provider);
     return true;
   }
@@ -319,6 +637,8 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
       level: source.level,
       requireDescription: true,
       ...(source.pluginName !== undefined ? { pluginName: source.pluginName } : {}),
+      ...(source.origin !== undefined ? { origin: source.origin } : {}),
+      ...(source.includeSelf === true ? { includeSelf: true } : {}),
     });
     if (source.containRoot !== undefined) {
       for (const item of result.items) {

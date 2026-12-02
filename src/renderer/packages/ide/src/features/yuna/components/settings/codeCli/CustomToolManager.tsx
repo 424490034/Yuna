@@ -10,6 +10,7 @@ import {
   useCustomToolRemove,
 } from '../../../apis/binary';
 import { useAntdStatic } from './useAntdStatic';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import { CustomToolDialog } from './dialogs/CustomToolDialog';
 import { validateBinaryToolDefinition } from '../../../../../../../../../shared/data/presets/binaryTools';
 import { CODE_CLI_TOOL_PRESETS } from '../../../../../../../../../shared/data/presets/codeCliTools';
@@ -40,8 +41,8 @@ interface CustomToolManagerProps {
 export function CustomToolManager({ onCustomToolsChanged, containerEl }: CustomToolManagerProps) {
   // info i18n 翻译函数
   const { t } = useI18n();
-  // info 上下文化 message/modal 句柄（确认框替代旧自定义 confirm 组件）
-  const { message, modal } = useAntdStatic();
+  // info 上下文化 message 句柄（删除确认统一走设置页确认框）
+  const { message } = useAntdStatic();
   // info 二进制偏好查询（customTools 数据源；manual:false 自动首查）
   const [{ data }, refresh] = useBinaryPreferenceQuery();
   // info 添加/删除自定义工具请求函数
@@ -145,15 +146,12 @@ export function CustomToolManager({ onCustomToolsChanged, containerEl }: CustomT
   // info 删除自定义工具（确认后调用后端 remove 并刷新）
   const handleDelete = useCallback(
     (name: string) => {
-      modal.confirm({
+      settingsOverlayConfirm({
         title: t('settings.codeCli.dialog.customTool.deleteConfirmTitle', { name }),
         content: t('settings.codeCli.dialog.customTool.deleteConfirmDesc'),
         okText: t('settings.codeCli.dialog.customTool.delete'),
-        okType: 'danger',
         cancelText: t('settings.codeCli.panel.cancelText'),
-        // info 挂载到当前窗口容器内，避免被其他窗口遮挡；className 接入设置页主题配色
-        getContainer: containerEl ?? undefined,
-        className: 'codecli-confirm-theme',
+        danger: true,
         onOk: async () => {
           setBusy(true);
           try {
@@ -174,7 +172,7 @@ export function CustomToolManager({ onCustomToolsChanged, containerEl }: CustomT
         },
       });
     },
-    [modal, message, t, removeTool, refresh, containerEl, onCustomToolsChanged],
+    [message, t, removeTool, refresh, onCustomToolsChanged],
   );
 
   // info 对话框标题（编辑回显名称 / 添加）

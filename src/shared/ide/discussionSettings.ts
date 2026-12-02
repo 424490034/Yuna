@@ -14,6 +14,33 @@ export type DiscussionPhase =
   | 'brief-ready'
   | 'closed';
 
+/** 发言者标识（主持人模式下标注该条消息来自哪位专家/主持人） */
+export interface DiscussionSpeaker {
+  /** 发言者 id（builtinTeamCatalog 角色 id，主持人为固定 moderator） */
+  id: string;
+  /** 发言者展示名 */
+  name: string;
+  /** 发言者角色类型（专家角色 type 或 moderator） */
+  roleType: string;
+}
+
+/** 主持人本轮角色状态（状态条逐个角色展示） */
+export type ModeratorParticipantStatus =
+  | 'analyzing'
+  | 'thinking'
+  | 'speaking'
+  | 'done'
+  | 'skipped'
+  | 'failed';
+
+/** 主持人本轮角色状态项（主持人固定第一项，后续为本轮点名专家） */
+export interface ModeratorParticipant {
+  /** 角色 */
+  speaker: DiscussionSpeaker;
+  /** 当前状态 */
+  status: ModeratorParticipantStatus;
+}
+
 /** 讨论会话消息 */
 export interface DiscussionMessage {
   /** 消息 id */
@@ -32,6 +59,8 @@ export interface DiscussionMessage {
   spokenUntilSentence?: number;
   /** 被打断残句标记（不进 LLM 上下文） */
   discarded?: boolean;
+  /** 发言者（主持人模式下的专家/主持人标注；普通模式省略） */
+  speaker?: DiscussionSpeaker;
 }
 
 /** Rail 状态（主进程 LLM 回合末提取） */
@@ -105,6 +134,10 @@ export interface DiscussionSnapshot {
   muted: boolean;
   /** 生效模型名（Rail 芯片只读展示） */
   modelLabel: string;
+  /** 主持人模式开关（主持人模式开启时为 true；旧快照缺省视为 false） */
+  moderatorOn: boolean;
+  /** 本轮主持人/专家状态（旧快照缺省视为无） */
+  moderatorRoster?: ModeratorParticipant[];
 }
 
 /** SSE 单通道事件 union（每个变体交叉可选 sessionId 归属字段，多窗口按会话过滤用） */
@@ -121,7 +154,9 @@ export type DiscussionEvent = (
   | { type: 'pending-change'; change: PendingFrameChange }
   | { type: 'message'; message: DiscussionMessage }
   | { type: 'brief-ready'; brief: DesignBrief }
-  | { type: 'agent-working'; toolName: string }
+  | { type: 'agent-working'; toolName: string; speaker?: DiscussionSpeaker }
+  | { type: 'moderator-roster'; participants: ModeratorParticipant[] }
+  | { type: 'moderator-fallback'; message: string }
   | { type: 'error'; code: string; message: string }
 ) & {
   /** 事件归属会话 id（主进程广播时注入；缺省为无归属，订阅端不过滤） */
@@ -143,6 +178,8 @@ const DISCUSSION_EVENT_TYPES: readonly string[] = [
   'message',
   'brief-ready',
   'agent-working',
+  'moderator-roster',
+  'moderator-fallback',
   'error',
 ];
 

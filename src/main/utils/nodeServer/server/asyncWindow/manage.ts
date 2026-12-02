@@ -41,7 +41,10 @@ export type YunaWindowManageResp = {
 
 type Props = LogicFuncProps<YunaWindowManageReq, YunaWindowManageResp>;
 
-/** 校验 surface 查询参数合法值（仅 agent/editor） */
+/**
+ * 校验 surface 查询参数合法值（仅布局 surface：agent/editor）。
+ * Harness 不是布局窗口（不参与 surfaceStatus 的布局存在性查询），故不放行。
+ */
 const parseLayoutSurface = (surface: unknown): YunaWindowSurface | null =>
   surface === 'agent' || surface === 'editor' ? surface : null;
 

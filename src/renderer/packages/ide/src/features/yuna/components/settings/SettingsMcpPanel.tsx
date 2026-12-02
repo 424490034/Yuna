@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n';
 import { hasPlatformElectron } from '../../mock/yunaShellMock';
 import { formatMcpCommandPreview, serializeMcpArgs, serializeMcpKeyValueEntries } from '../../utils/mcpFormUtils';
 import { SettingsMcpJsonEditor } from './SettingsMcpJsonEditor';
+import { SettingsOverlayDrawer, SettingsOverlayModal, settingsOverlayConfirm } from './SettingsOverlayShells';
 import { McpServerAuthActions } from './McpServerAuthActions';
 import { VoidSelect } from '../common/VoidSelect';
 import type { McpServerConfig, McpServerStatus, McpServerTemplate } from '../../types/mcpTypes';
@@ -553,16 +554,22 @@ function McpServerEditForm({ config, onChange, onSave, onCancel, onDelete, isNew
 			</div>
 			
 			<div className="ref-mcp-edit-actions">
-				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving}>
-					{t('common.save')}
+				<button type="button" className="ref-mcp-edit-save" onClick={onSave} disabled={isSaving} aria-busy={isSaving}>
+					{isSaving ? t('extensions.host.saving') : t('common.save')}
 				</button>
-				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving}>
+				<button type="button" className="ref-mcp-edit-cancel" onClick={onCancel} disabled={isSaving || isDeleting}>
 					{t('common.cancel')}
 				</button>
 				{!isNew && onDelete ? (
-					<button type="button" className="ref-mcp-edit-delete" onClick={onDelete} disabled={isSaving || isDeleting}>
+					<button
+						type="button"
+						className="ref-mcp-edit-delete"
+						onClick={onDelete}
+						disabled={isSaving || isDeleting}
+						aria-busy={isDeleting}
+					>
 						<IconTrash />
-						<span>{t('common.delete')}</span>
+						<span>{isDeleting ? t('mcp.action.pending') : t('common.delete')}</span>
 					</button>
 				) : null}
 			</div>
@@ -706,7 +713,8 @@ function McpServerRow({
 							className="ref-mcp-server-action ref-mcp-server-action--delete"
 							onClick={onDelete}
 							disabled={deleteBusy}
-							title={t('common.delete')}
+							aria-busy={deleteBusy}
+							title={deleteBusy ? t('mcp.action.pending') : t('common.delete')}
 						>
 							<IconTrash />
 						</button>
@@ -820,7 +828,10 @@ export function SettingsMcpPanel({
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editingConfig, setEditingConfig] = useState<McpServerConfig | null>(null);
 	const [showTemplates, setShowTemplates] = useState(false);
-	const [editMode, setEditMode] = useState<'visual' | 'json'>('visual');
+	// info JSON 编辑弹窗开关（可视化列表保持原位）
+	const [jsonOpen, setJsonOpen] = useState(false);
+	// info 弹层挂载容器（上溯设置浮层根，避免弹层被裁剪）
+	const [containerEl, setContainerEl] = useState<HTMLElement | null>(null);
 	const [pluginServers, setPluginServers] = useState<McpServerConfig[]>([]);
 	const [pendingPluginToggleIds, setPendingPluginToggleIds] = useState<string[]>([]);
 	const [pendingActions, setPendingActions] = useState<Record<string, 'start' | 'stop' | 'restart'>>({});
@@ -851,6 +862,8 @@ export function SettingsMcpPanel({
 	const [pendingInheritedToggleIds, setPendingInheritedToggleIds] = useState<string[]>([]);
 
 	const startEdit = useCallback((config: McpServerConfig) => {
+		// info 编辑抽屉与 JSON 弹窗互斥，避免两层弹层叠加
+		setJsonOpen(false);
 		setEditingId(config.id);
 		setEditingConfig(config);
 	}, []);
@@ -868,6 +881,8 @@ export function SettingsMcpPanel({
 			autoStart: true,
 			timeout: 30000,
 		};
+		// info 新建抽屉与 JSON 弹窗互斥，避免两层弹层叠加
+		setJsonOpen(false);
 		setEditingId(newConfig.id);
 		setEditingConfig(newConfig);
 	}, []);
@@ -876,6 +891,15 @@ export function SettingsMcpPanel({
 		setEditingId(null);
 		setEditingConfig(null);
 	}, []);
+
+	// info 编辑抽屉忙碌中（保存/删除进行时）：屏蔽关闭，避免请求中途被打断
+	const editBusy = isSaving || deletingId !== null;
+
+	/** 关闭编辑抽屉（忙碌时无视 Esc / 遮罩 / 关闭按钮） */
+	const requestCancelEdit = useCallback(() => {
+		if (editBusy) return;
+		cancelEdit();
+	}, [cancelEdit, editBusy]);
 	
 	const saveEdit = useCallback(async () => {
 		if (!editingConfig || isSaving) return;
@@ -942,6 +966,26 @@ export function SettingsMcpPanel({
 			cancelEdit();
 		}
 	}, [deletingId, shell, servers, onChangeServers, clearActionError, editingId, cancelEdit]);
+
+	/** 删除前统一确认（确认后执行删除） */
+	const requestDeleteServer = useCallback(
+		(id: string) => {
+			settingsOverlayConfirm({
+				title: t('common.delete'),
+				content: t('mcp.confirmDelete'),
+				okText: t('common.delete'),
+				cancelText: t('common.cancel'),
+				danger: true,
+				onOk: () => deleteServer(id),
+			});
+		},
+		[deleteServer, t],
+	);
+
+	/** 弹层挂载容器回调：优先设置浮层根，测试环境回落当前节点 */
+	const attachRoot = useCallback((node: HTMLDivElement | null) => {
+		setContainerEl(node?.closest<HTMLElement>('.ref-settings-backdrop') ?? node);
+	}, []);
 
 	const handleStartServer = useCallback(
 		async (id: string) => {
@@ -1035,6 +1079,7 @@ export function SettingsMcpPanel({
 			autoStart: true,
 			timeout: 30000,
 		};
+		setJsonOpen(false);
 		setEditingId(newConfig.id);
 		setEditingConfig(newConfig);
 		setShowTemplates(false);
@@ -1107,7 +1152,7 @@ export function SettingsMcpPanel({
 	}, [listPluginServers, shell]);
 	
 	return (
-		<div className="ref-settings-panel ref-settings-panel--mcp">
+		<div className="ref-settings-panel ref-settings-panel--mcp" ref={attachRoot}>
 			<p className="ref-settings-mcp-lead">{t('mcp.lead')}</p>
 
 			{/* MCP 启动窗口设置卡：首轮工具发现的等待窗口；慢 server 调大后可在同轮可用 */}
@@ -1154,22 +1199,25 @@ export function SettingsMcpPanel({
 				<div className="ref-settings-mcp-mode-switch">
 					<button
 						type="button"
-						className={editMode === 'visual' ? 'ref-settings-mcp-mode--active' : ''}
-						onClick={() => setEditMode('visual')}
+						className={!jsonOpen ? 'ref-settings-mcp-mode--active' : ''}
+						onClick={() => setJsonOpen(false)}
 					>
 						{t('mcp.visualMode')}
 					</button>
 					<button
 						type="button"
-						className={editMode === 'json' ? 'ref-settings-mcp-mode--active' : ''}
-						onClick={() => setEditMode('json')}
+						className={jsonOpen ? 'ref-settings-mcp-mode--active' : ''}
+						onClick={() => {
+							cancelEdit();
+							setJsonOpen(true);
+						}}
 					>
 						{t('mcp.jsonMode')}
 					</button>
 				</div>
 			</div>
 			
-			{showTemplates && editMode === 'visual' ? (
+			{showTemplates ? (
 				<div className="ref-settings-mcp-templates-panel">
 					<p className="ref-settings-mcp-templates-hint">{t('mcp.templatesHint')}</p>
 					<ul className="ref-settings-mcp-templates-list">
@@ -1189,79 +1237,98 @@ export function SettingsMcpPanel({
 				</div>
 			) : null}
 
-			{editMode === 'json' ? (
+			{/* info JSON 编辑改为居中弹窗：可视化列表保持在原位 */}
+			<SettingsOverlayModal
+				open={jsonOpen}
+				title={t('mcp.jsonMode')}
+				width={780}
+				onClose={() => setJsonOpen(false)}
+				getContainer={containerEl ?? false}
+				rootClassName="ref-settings-mcp-json-modal"
+				footer={null}
+			>
 				<SettingsMcpJsonEditor
 					servers={servers}
 					onChangeServers={onChangeServers}
 					templates={MCP_SERVER_TEMPLATES}
 				/>
-			) : null}
-			
-			{editingId && editingConfig && editMode === 'visual' ? (
-				<div className="ref-settings-mcp-edit-wrap">
-					<h3 className="ref-settings-mcp-edit-title">
-						{servers.some(s => s.id === editingId) ? t('mcp.editServer') : t('mcp.newServer')}
-					</h3>
-					{actionErrors[editingId] ? (
-						<div className="ref-mcp-server-error">
-							<IconAlert />
-							<span>{actionErrors[editingId]}</span>
-						</div>
-					) : null}
-					<McpServerEditForm
-						config={editingConfig}
-						onChange={setEditingConfig}
-						onSave={saveEdit}
-						onCancel={cancelEdit}
-						onDelete={() => {
-							void deleteServer(editingId);
-						}}
-						isNew={!servers.some(s => s.id === editingId)}
-						isSaving={isSaving}
-						isDeleting={deletingId === editingId}
-					/>
-				</div>
-			) : null}
-			
-			{editMode === 'visual' ? (
-				<section className="ref-settings-mcp-servers">
-					<h2 className="ref-settings-mcp-servers-title">{t('mcp.serversTitle')}</h2>
-					{servers.length === 0 ? (
-						<p className="ref-settings-mcp-empty">{t('mcp.noServers')}</p>
-					) : (
-						<ul className="ref-settings-mcp-servers-list">
-							{servers.map((config) => (
-								<li key={config.id}>
-									<McpServerRow
-										config={config}
-										status={statusMap.get(config.id) ?? null}
-										onEdit={() => startEdit(config)}
-										onStart={() => handleStartServer(config.id)}
-										onStop={() => handleStopServer(config.id)}
-										onRestart={() => handleRestartServer(config.id)}
-										onDelete={() => void deleteServer(config.id)}
-										pendingAction={pendingActions[config.id]}
-										actionError={actionErrors[config.id] ?? null}
-										deleteBusy={deletingId === config.id}
-										authActions={
-											config.transport === 'stdio' ? null : (
-												<McpServerAuthActions
-													serverId={config.id}
-													shell={shell}
-													onDone={() => {
-														void onRefreshStatuses();
-														void onRefreshInheritedStatuses();
-													}}
-												/>
-											)
-										}
-									/>
-								</li>
-							))}
-						</ul>
-					)}
-				</section>
-			) : null}
+			</SettingsOverlayModal>
+
+			{/* info 单 server 编辑改为抽屉：添加 / 编辑 / 模板新建共用 */}
+			<SettingsOverlayDrawer
+				open={editingId !== null && editingConfig !== null}
+				title={
+					editingConfig && servers.some((s) => s.id === editingConfig.id)
+						? t('mcp.editServer')
+						: t('mcp.newServer')
+				}
+				width={600}
+				onClose={requestCancelEdit}
+				rootClassName="ref-settings-mcp-edit-drawer"
+				getContainer={containerEl ?? false}
+				closable={!editBusy}
+				maskClosable={!editBusy}
+				keyboard={!editBusy}
+			>
+				{editingConfig ? (
+					<>
+						{actionErrors[editingConfig.id] ? (
+							<div className="ref-mcp-server-error">
+								<IconAlert />
+								<span>{actionErrors[editingConfig.id]}</span>
+							</div>
+						) : null}
+						<McpServerEditForm
+							config={editingConfig}
+							onChange={setEditingConfig}
+							onSave={saveEdit}
+							onCancel={requestCancelEdit}
+							onDelete={() => requestDeleteServer(editingConfig.id)}
+							isNew={!servers.some((s) => s.id === editingConfig.id)}
+							isSaving={isSaving}
+							isDeleting={deletingId === editingConfig.id}
+						/>
+					</>
+				) : null}
+			</SettingsOverlayDrawer>
+
+			<section className="ref-settings-mcp-servers">
+				<h2 className="ref-settings-mcp-servers-title">{t('mcp.serversTitle')}</h2>
+				{servers.length === 0 ? (
+					<p className="ref-settings-mcp-empty">{t('mcp.noServers')}</p>
+				) : (
+					<ul className="ref-settings-mcp-servers-list">
+						{servers.map((config) => (
+							<li key={config.id}>
+								<McpServerRow
+									config={config}
+									status={statusMap.get(config.id) ?? null}
+									onEdit={() => startEdit(config)}
+									onStart={() => handleStartServer(config.id)}
+									onStop={() => handleStopServer(config.id)}
+									onRestart={() => handleRestartServer(config.id)}
+									onDelete={() => requestDeleteServer(config.id)}
+									pendingAction={pendingActions[config.id]}
+									actionError={actionErrors[config.id] ?? null}
+									deleteBusy={deletingId === config.id}
+									authActions={
+										config.transport === 'stdio' ? null : (
+											<McpServerAuthActions
+												serverId={config.id}
+												shell={shell}
+												onDone={() => {
+													void onRefreshStatuses();
+													void onRefreshInheritedStatuses();
+												}}
+											/>
+										)
+									}
+								/>
+							</li>
+						))}
+					</ul>
+				)}
+			</section>
 
 			{inheritedServers.length > 0 ? (
 				<section className="ref-settings-mcp-servers">

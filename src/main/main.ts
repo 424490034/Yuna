@@ -31,35 +31,10 @@ import { initializeWebViewListener } from './utils/webview';
 import { installGoogleLoginWebviewPolicy } from './utils/routerWin/ide/googleLoginPolicy';
 // info AI 浏览器（Playwright over CDP）启动开关：注入 DevTools 调试端口（app ready 前设置才生效）
 import { applyAiBrowserStartupSwitches } from './utils/aiRuntime/ide/browser/aiBrowserFlag';
-import {
-  disposeBrowserRelayAutoConnect,
-  scheduleBrowserRelayAutoConnect,
-} from './utils/aiRuntime/ide/browser/browserRelayBoot';
-import { bootstrapLanguageSupportAt } from './utils/aiRuntime/ide/lsp/languageSupportBootstrap';
-import { attachLspDiagnosticsPush } from './utils/aiRuntime/ide/lsp/lspDiagnosticsPush';
-// info 启动时即初始化 EdgeIpcBridge 单例，注册 edge:register-session 等控制通道 handler
-// info 否则渲染进程在 AI 工具执行前 invoke('edge:register-session') 会因 handler 未注册而失败
-import { getEdgeIpcBridge } from './utils/aiRuntime/agents/edge/edgeIpcBridge';
-import { getEdgeViewRegistry } from './utils/aiRuntime/agents/edge/edgePlaywright/edgeViewRegistry';
-
 import Store from 'electron-store';
 import log from 'electron-log';
-import MenuBuilder from './menu';
-import { createAppUpdater } from './utils/openclaw/updater';
 import { resolveHtmlPath } from './util';
 import { appPath, isDevelopment, main } from './config/config';
-import { openServe } from './utils/nodeServer';
-import {
-  startDownloadBridge,
-  stopDownloadBridge,
-} from './utils/downloadBridge';
-import {
-  clearDownloadCliEndpointFile,
-  writeDownloadCliEndpointFile,
-} from './utils/aria2/cliEndpoint';
-import { registerDownloadCliIntegrationIpc } from './utils/aria2/downloadCliIntegration';
-import { store } from './utils/nodeServer/store/basicsModel';
-import { migrateLegacyThreadsOnBoot } from './utils/nodeServer/server/ideAsync/legacyThreadMigration';
 import {
   clearDebugReadyFile,
   isDebugMode,
@@ -79,79 +54,23 @@ import {
   setAppSettingsConfigProvider,
 } from './utils/appSettings/runtime';
 import { IpcMainKey, StoreStorageKey } from './consts';
-// info 扩展宿主（Node 进程）：宿主子进程通道桥（渲染层经 MessagePort 与宿主子进程互通，详见该模块注释）
-import { registerExtHostNodeIpc } from './utils/aiRuntime/ide/extensions/extHostNodeProcess';
-import {
-  destroyTray,
-  handleRegisterTray,
-  refreshTrayRegister,
-} from './utils/tray';
-import { FormatControlModel } from './utils/nodeServer/store/video/format/formatControl';
-import { ElectronControlModel } from './utils/nodeServer/store/electron/control';
 import isAbsolute from 'is-absolute';
-import { systemArgvHandout } from './utils/fileType';
 import { WindowRoute } from './config/window';
 import { ElectronControlKey } from './utils/nodeServer/types/electron/control';
-import {
-  closeWallpaper,
-  openDesktopWindow,
-  autoAdjustWindow,
-  initGameModeCheck,
-  stopGameModeCheck,
-  pauseWallpaper,
-  resumeWallpaper,
-  checkExplorerCrash,
-  forceRecovery,
-} from './utils/desktopWindow';
-import { createProgramFolder } from './utils/programData';
-import {
-  cleanCacheFolder,
-  cleanExpiredLogs,
-  deleteFolderRecursive,
-} from './utils/node/utils';
 import { EXE_ICON_CACHE_PATH, LOG_PATH } from './config/folderAssets';
-// info observability — 统一走顶层 barrel 引用（TD-002）
-import {
-  TraceStorageService,
-  LocalTraceWindowSink,
-  observabilitySinks,
-  getNodeTraceService,
-  recordStartupPerfSample,
-  startPerfWatchdog,
-  stopPerfWatchdog,
-} from './utils/aiRuntime/observability';
 import { KnexDatabase } from './utils/sqlite3/knex';
 // info agent/agent_channel 表建表注册（副作用加载：必须在 KnexDatabase.connect 前完成静态加载）
 import './utils/nodeServer/store/ai/agentStore';
-import { DesktopTrayLnk } from './utils/nodeServer/store/desktopLnk/trayLnk';
-import { registerScanProgressIpc } from './utils/nodeServer/utils/desktopLnkScanProgress';
-import { StoreCacheManager } from './utils/nodeServer/utils/cacheStore';
-import { ncmDecode } from './utils/ncmDecode';
-import { VideoInfoCacheModel } from './utils/nodeServer/store/video/info/videoInfoCache';
 import { applyFfmpegRuntimePaths } from './utils/node/ffmpegRuntimeApply';
 import { processErrorListen } from './utils/logger';
 import { createShutdownGate } from './utils/shutdownGateWiring';
 import { isByteStringHeaderError } from './utils/httpHeaderSafety';
-import { Aria2Application } from './utils/aria2/Aria2Application';
 import {
   ProtocolIngressQueue,
   isTorrentFilePath,
   readTorrentFilePayload,
   type ProtocolIngress,
 } from './utils/aria2/core/ProtocolManager';
-import { initShotScreen } from './utils/routerWin/screenshot/win';
-import { openKKDesktopWin } from './utils/routerWin/kkDesktop/win';
-import { getPetSettingsStore } from './utils/petDesktop/petSettingsStore';
-import {
-  openIdeWin,
-  openIdeWinForWorkspaceFileArgv,
-} from './utils/routerWin/ide/win';
-import { registerYunaPlatformWindow } from './utils/routerWin/ide/yunaAppWindow';
-import {
-  clearYunaQuitInProgress,
-  isYunaQuitInProgress,
-} from './utils/routerWin/ide/yunaQuitState';
-import { ClipboardManager } from './utils/clipboard/ClipboardManager';
 import {
   flushQuickStartPending,
   handleQuickStartArgv,
@@ -163,33 +82,19 @@ import {
   handleMcpArgv,
   initMcpProtocolHandler,
 } from './utils/aiRuntime/mcp/mcpProtocolHandler';
-import { getGatewayManager } from './utils/nodeServer/server/openclaw/instance';
-// info 启动时崩溃恢复 — 直接通过 SqliteBackend 清理遗留 pending 消息
-// info 原 F17 用 MemoryBackend 是失效代码（内存实例重启后为空），改用 SqliteBackend 真正持久化层
-import { getSqliteBackend } from './utils/aiRuntime/core/session';
-// info 持久化记忆服务单例（接入 before-quit 关闭 SQLite 连接）
-import { MemoryService } from './utils/aiRuntime/core/memory/MemoryService';
-import { deploySkillsAndStartGateway } from './utils/openclaw/utils/startup';
-// info 知识库启动恢复 — 将中断的索引项标记为失败
-import { KnowledgeStartupRecovery } from './utils/aiRuntime/core/KnowledgeStartupRecovery';
-// info 知识库异步任务队列管理器
-import { jobManager } from './utils/ai/tools/repository/JobManager';
-// info 知识库搜索服务（生命周期管理）
-import { KnowledgeSearchService } from './utils/ai/tools/repository/KnowledgeSearchService';
-// info 知识库存储（生命周期管理）
-import { AIKnowledgeStore } from './utils/nodeServer/store/ai/knowledge';
-// info 后台目标框架启动接线（建表注册 + 恢复扫描；全程容错）
-import { initGoalFrameworkOnBoot } from './utils/aiRuntime/ide/goals/goalBoot';
-// info 二进制文件管理服务
-import { initBinaryManager } from './utils/binary/binaryUnpacker';
-import { warmupNetworkOptimization } from './utils/openclaw/utils/uv-env';
 import {
   createMainWindowFocusState,
   requestSecondInstanceFocus,
   consumeMainWindowReady,
   createSignalQuitHandler,
 } from './utils/openclaw/main';
-import { mainGlobalShortcut } from './utils/mainGlobalShortcut';
+import {
+  ensureAria2ApplicationLoaded,
+  getLoadedAria2Application,
+  loadMainLazyModuleSafely,
+  mainLazyModules,
+  type MainLazyModuleFailure,
+} from './utils/startup/mainLazyModules';
 import {
   createStartupCoordinator,
   resolveStartupDeferralMode,
@@ -200,6 +105,45 @@ import {
 } from './utils/startup/startupCoordinator';
 import { createStartupIdleGate } from './utils/startup/startupIdle';
 import { waitForWindowVisible } from './utils/startup/windowVisibleGate';
+
+/** 就绪阶段延迟模块加载失败日志（失败不阻断主窗口创建） */
+const logReadyStageModuleFailure = (failure: MainLazyModuleFailure): void => {
+  log.warn(`[startup] 就绪阶段延迟模块加载失败: ${failure.id}`, failure.error);
+};
+
+// info 就绪阶段须在页面加载前完成注册的延迟模块：模块求值期即并行预载，失败降级为 null
+const readyStageLazyModulesPromise = Promise.all([
+  loadMainLazyModuleSafely({
+    id: 'observability',
+    load: mainLazyModules.observability.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+  loadMainLazyModuleSafely({
+    id: 'download-cli-integration',
+    load: mainLazyModules.downloadCliIntegration.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+  loadMainLazyModuleSafely({
+    id: 'ext-host-node-process',
+    load: mainLazyModules.extHostNodeProcess.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+  loadMainLazyModuleSafely({
+    id: 'lsp-diagnostics-push',
+    load: mainLazyModules.lspDiagnosticsPush.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+  loadMainLazyModuleSafely({
+    id: 'edge-ipc-bridge',
+    load: mainLazyModules.edgeIpcBridge.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+  loadMainLazyModuleSafely({
+    id: 'edge-view-registry',
+    load: mainLazyModules.edgeViewRegistry.load,
+    onFailure: logReadyStageModuleFailure,
+  }),
+]);
 
 (process as unknown as NodeJS.Process).env.ELECTRON_DISABLE_SECURITY_WARNINGS =
   'true';
@@ -232,7 +176,9 @@ crashReporter.start({
 app.setAppUserModelId(app.isPackaged ? 'org.erb.yuna' : 'org.erb.yuna.dev');
 
 // info 应用设置运行时读取配置管理器，供托盘与退出流程使用
-setAppSettingsConfigProvider(() => Aria2Application.configManager ?? null);
+setAppSettingsConfigProvider(
+  () => getLoadedAria2Application()?.Aria2Application.configManager ?? null,
+);
 
 /**
  * 处理证书错误继续访问确认
@@ -373,7 +319,11 @@ app.on('will-quit', () => {
 });
 
 // 同步 CLI endpoint 文件：端口与 token 取 nodeServer 实际写入 electron-store 的值
-const syncDownloadCliEndpoint = (): void => {
+const syncDownloadCliEndpoint = async (): Promise<void> => {
+  const [{ store }, { writeDownloadCliEndpointFile }] = await Promise.all([
+    mainLazyModules.basicsStore.load(),
+    mainLazyModules.aria2CliEndpoint.load(),
+  ]);
   const port = store.get<unknown>(StoreStorageKey.LocalServePort);
   if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0) {
     return;
@@ -396,26 +346,36 @@ if (!gotTheLock) {
   initQuickStart();
   // info 初始化 MCP 协议安装监听
   initMcpProtocolHandler();
-  // info 注册下载中心 CLI 集成 IPC（CLI 状态、系统协议、扩展目录）
-  registerDownloadCliIntegrationIpc();
   // 创建主窗口
   app.on('ready', async () => {
     processErrorListen();
     // info 网络优化、分词表、语言支持、DAP/ACP 预热等非首屏能力改由启动编排器首帧后延后执行
     // info 启动性能看门狗：立即采样 heap/handles，之后低频 unref 定时器持续采样
-    startPerfWatchdog();
+    const [
+      observability,
+      downloadCli,
+      extHost,
+      lspPush,
+      edgeBridge,
+      edgeViews,
+    ] = await readyStageLazyModulesPromise;
+    observability?.startPerfWatchdog();
     // info 初始化 WebView 监听器，必须在 app ready 之后调用，避免 session.defaultSession 不可用
     initializeWebViewListener();
     // info Google 登录强拦截：内嵌 webview 访问 Google 账号页改走系统浏览器（嵌入式登录被 Google 拒绝）
     installGoogleLoginWebviewPolicy();
+    // info 注册下载中心 CLI 集成 IPC（CLI 状态、系统协议、扩展目录）
+    downloadCli?.registerDownloadCliIntegrationIpc();
+    // info 注册扩展宿主子进程通道 IPC，确保渲染层加载后 invoke 可命中
+    extHost?.registerExtHostNodeIpc();
     // info LSP 诊断推送：语言服务器 publishDiagnostics 实时广播到全部窗口（渲染层落 markers）
-    attachLspDiagnosticsPush();
+    lspPush?.attachLspDiagnosticsPush();
     // info 预初始化 EdgeIpcBridge 单例，触发控制通道 handler 注册（register/unregister/navigation/destroy）
     // info 确保渲染进程 invoke('edge:register-session') 时 handler 已就绪
-    getEdgeIpcBridge();
+    edgeBridge?.getEdgeIpcBridge();
     // info 提前初始化 Edge 视图注册表：web-contents-created 钩子必须先于任何 webview 创建，
     // info 否则首个 agent 会话前创建的 webview 销毁时无法自动注销（视图丢失 → 组内目标失效）
-    getEdgeViewRegistry().initialize();
+    edgeViews?.getEdgeViewRegistry()?.initialize();
     if (isIdeOnlyDebugMode()) {
       // info IDE 专项调试会话：不创建主窗口，走独立调试链路初始化 IDE 窗口；
       // info 且自动拉起桌宠与主窗口管理逻辑（供 pnpm start:debug:ide 使用）
@@ -430,8 +390,12 @@ if (!gotTheLock) {
       .catch(() => undefined);
     // info 文件关联首启：命令行携带 .yuna-workspace 文件时打开 IDE 窗口挂载
     // info（IDE 调试会话窗口已就绪时复用推送；无窗口时新建）
+    const { openIdeWinForWorkspaceFileArgv } =
+      await mainLazyModules.ideWin.load();
     openIdeWinForWorkspaceFileArgv(process.argv);
     // info 常用浏览器自动连接：延迟后台执行，不阻塞主窗口与 IDE 初始化
+    const { scheduleBrowserRelayAutoConnect } =
+      await mainLazyModules.browserRelayBoot.load();
     scheduleBrowserRelayAutoConnect();
   });
 }
@@ -521,9 +485,6 @@ ipcMainHandle(IpcMainKey.DownloadCenterIngressReady, () => {
 // info 注册后端就绪状态查询处理器（主进程加载即注册，确保渲染进程任意时刻 invoke 均可得到结果）
 ipcMainHandle(IpcMainKey.BackendIsReady, () => isBackendReady);
 
-// info 扩展宿主（Node 进程）：注册宿主子进程通道 IPC（主进程加载即注册）
-registerExtHostNodeIpc();
-
 // 主窗口焦点状态，用于处理第二个实例启动时的窗口聚焦
 const mainWindowFocusState = createMainWindowFocusState();
 
@@ -595,6 +556,7 @@ if (isDebug) {
 // info 启动时清理遗留 pending 消息（崩溃/强退后残留的 assistant 占位符）
 // info 直接走 SqliteBackend 持久化层，保持原崩溃恢复语义且不依赖已退役的流式执行链
 const reconcileStalePendingMessages = async (): Promise<void> => {
+  const { getSqliteBackend } = await mainLazyModules.coreSession.load();
   const backend = getSqliteBackend();
   const staleIds = await backend.findPendingMessages();
   if (staleIds.length === 0) return;
@@ -606,6 +568,12 @@ const reconcileStalePendingMessages = async (): Promise<void> => {
 const initializeAppTrace = async (): Promise<void> => {
   try {
     const traceRootDir = path.join(LOG_PATH, 'aiTrace');
+    const {
+      TraceStorageService,
+      LocalTraceWindowSink,
+      observabilitySinks,
+      getNodeTraceService,
+    } = await mainLazyModules.observability.load();
     const traceStorageService = new TraceStorageService(traceRootDir);
     const localTraceWindowSink = new LocalTraceWindowSink(traceStorageService);
     observabilitySinks.register(localTraceWindowSink);
@@ -622,6 +590,7 @@ const initializeAppTrace = async (): Promise<void> => {
 /** 启动本地下载桥（失败仅告警，不阻断启动） */
 const startDownloadBridgeSafely = async (): Promise<void> => {
   try {
+    const { startDownloadBridge } = await mainLazyModules.downloadBridge.load();
     await startDownloadBridge();
   } catch (err) {
     log.warn(
@@ -646,6 +615,8 @@ const reconcileStalePendingMessagesSafely = async (): Promise<void> => {
 /** 知识库启动恢复：将中断的索引项标记为失败（失败仅告警） */
 const runKnowledgeStartupRecovery = async (): Promise<void> => {
   try {
+    const { KnowledgeStartupRecovery } =
+      await mainLazyModules.knowledgeStartupRecovery.load();
     const recoveryResult = await KnowledgeStartupRecovery.run();
     if (recoveryResult.total > 0) {
       log.info(
@@ -663,6 +634,7 @@ const runKnowledgeStartupRecovery = async (): Promise<void> => {
 /** 知识库任务队列恢复：标记中断任务并启动处理循环（失败仅告警） */
 const recoverKnowledgeJobs = async (): Promise<void> => {
   try {
+    const { jobManager } = await mainLazyModules.repositoryJobManager.load();
     await jobManager.recoverJobs();
     jobManager.startProcessing();
   } catch (err) {
@@ -676,6 +648,8 @@ const recoverKnowledgeJobs = async (): Promise<void> => {
 /** 知识库搜索服务生命周期初始化（失败仅告警） */
 const initializeKnowledgeSearchService = async (): Promise<void> => {
   try {
+    const { KnowledgeSearchService } =
+      await mainLazyModules.knowledgeSearchService.load();
     await KnowledgeSearchService.init();
   } catch (err) {
     log.warn(
@@ -688,6 +662,7 @@ const initializeKnowledgeSearchService = async (): Promise<void> => {
 /** 二进制文件管理服务初始化（失败仅告警） */
 const initializeBinaryManager = async (): Promise<void> => {
   try {
+    const { initBinaryManager } = await mainLazyModules.binaryUnpacker.load();
     await initBinaryManager();
   } catch (err) {
     log.warn(
@@ -714,6 +689,7 @@ const startUnifiedDaemonTask = async (): Promise<void> => {
 
 /** 网络优化预热（内部容错，失败不影响后续任务） */
 const warmupNetworkTask = async (): Promise<void> => {
+  const { warmupNetworkOptimization } = await mainLazyModules.uvEnv.load();
   await warmupNetworkOptimization();
 };
 
@@ -727,6 +703,8 @@ const warmupChatTokenizerTask = async (): Promise<void> => {
 
 /** 语言支持启动加载（失败抛出，交由编排器重试） */
 const loadLanguageSupportTask = async (): Promise<void> => {
+  const { bootstrapLanguageSupportAt } =
+    await mainLazyModules.languageSupportBootstrap.load();
   await bootstrapLanguageSupportAt(app.getPath('userData'));
 };
 
@@ -748,6 +726,7 @@ const initCodeCliAcpTask = async (): Promise<void> => {
 
 /** 桌面快捷方式托盘扫描（内部去重与进度上报） */
 const scanDesktopLnkTrayTask = async (): Promise<void> => {
+  const { DesktopTrayLnk } = await mainLazyModules.desktopTrayLnk.load();
   await DesktopTrayLnk.init();
 };
 
@@ -755,6 +734,8 @@ const scanDesktopLnkTrayTask = async (): Promise<void> => {
 const startGatewayTask = async (win: BrowserWindow | null): Promise<void> => {
   // info 延后执行时窗口可能已关闭，仅向存活窗口回传 Gateway 错误
   const target = win && !win.isDestroyed() ? win : null;
+  const { deploySkillsAndStartGateway } =
+    await mainLazyModules.openclawStartup.load();
   await deploySkillsAndStartGateway(target);
 };
 
@@ -841,6 +822,9 @@ const createWindow = async () => {
     }
   }
 
+  // info 并行预载下载引擎模块，窗口创建与页面加载期间完成，不阻塞首窗
+  const aria2ApplicationReady = ensureAria2ApplicationLoaded();
+
   const getAssetResourcePath = (...paths: string[]): string => {
     return path.join(RESOURCES_PATH, ...paths);
   };
@@ -866,6 +850,8 @@ const createWindow = async () => {
 
   // info 主窗口登记为 yuna 平台窗口：终端 AI 抽屉发送 chat:send 后，
   // info ide-chat 流式/审批事件可凭 URL 中的 yunaWinId 定向投递回本窗口
+  const { registerYunaPlatformWindow } =
+    await mainLazyModules.yunaAppWindow.load();
   const mainWindowUrl = registerYunaPlatformWindow(
     mainWindow,
     'host',
@@ -877,6 +863,9 @@ const createWindow = async () => {
     if (!mainWindow) {
       throw new Error('"mainWindow" is not defined');
     }
+
+    // info 等待并行预载完成，确保启动可见性配置可同步读取
+    await aria2ApplicationReady;
 
     // 消费主窗口就绪动作，决定是显示还是聚焦
     const readyAction = consumeMainWindowReady(mainWindowFocusState);
@@ -896,6 +885,7 @@ const createWindow = async () => {
         );
       });
       if (fileFilter.length > 0) {
+        const { systemArgvHandout } = await mainLazyModules.fileType.load();
         const systemFileType = await systemArgvHandout(
           fileFilter[fileFilter.length - 1],
           argv,
@@ -947,13 +937,19 @@ const createWindow = async () => {
       mainWindow.show();
     }
 
-    // info 检查是否默认开启桌面窗口
-    initGameModeCheck(true);
+    // info 检查是否默认开启桌面窗口（延迟模块失败不阻断主窗口）
+    void mainLazyModules.desktopWindow
+      .load()
+      .then(({ initGameModeCheck }) => initGameModeCheck(true))
+      .catch((error) => log.warn('[Wallpaper] 游戏模式检查初始化跳过:', error));
 
     // info 启动 Explorer 崩溃监控
     startExplorerCrashMonitor();
 
-    refreshTrayRegister();
+    void mainLazyModules.tray
+      .load()
+      .then(({ refreshTrayRegister }) => refreshTrayRegister())
+      .catch((error) => log.warn('[Tray] 托盘刷新跳过:', error));
 
     // info 开发环境自动启动 IDE 调试窗口（附带 DevTools），隐藏启动时除外
     // if (
@@ -963,17 +959,30 @@ const createWindow = async () => {
     //   openIdeWinForDebug();
     // }
 
-    if (!isDevelopment) initShotScreen();
+    if (!isDevelopment) {
+      void mainLazyModules.screenshotWin
+        .load()
+        .then(({ initShotScreen }) => initShotScreen())
+        .catch((error) => log.warn('[Screenshot] 截图初始化跳过:', error));
+    }
 
     // info 应用每次启动 清理缓存数据
-    StoreCacheManager.cleanUpExpiredCache();
+    void mainLazyModules.cacheStore
+      .load()
+      .then(({ StoreCacheManager }) => StoreCacheManager.cleanUpExpiredCache())
+      .catch((error) => log.warn('[Cache] 过期缓存清理跳过:', error));
 
     // info 清理7天前日志文件
-    cleanExpiredLogs();
+    void mainLazyModules.nodeUtils
+      .load()
+      .then(({ cleanExpiredLogs }) => cleanExpiredLogs())
+      .catch((error) => log.warn('[Log] 过期日志清理跳过:', error));
   });
 
   // info 确保 yuna-ai 全局工作区目录，并把无法归属抽屉的历史会话归集到 legacy
   try {
+    const { migrateLegacyThreadsOnBoot } =
+      await mainLazyModules.legacyThreadMigration.load();
     const legacyMigration = migrateLegacyThreadsOnBoot();
     if (legacyMigration.updated > 0) {
       log.info(
@@ -994,9 +1003,11 @@ const createWindow = async () => {
   let closeExpress: (() => void) | undefined;
 
   /** 标记后端关键链路就绪并通知渲染层（渲染层收到后关闭开机动画） */
-  const announceBackendReady = (): void => {
+  const announceBackendReady = async (): Promise<void> => {
     isBackendReady = true;
     // info 记录进程启动到后端关键链路就绪的耗时（P95 看门狗只取首次）
+    const { recordStartupPerfSample } =
+      await mainLazyModules.observability.load();
     recordStartupPerfSample(process.uptime() * 1000);
     log.info('[startup] 后端关键链路就绪，渲染层已放行');
     try {
@@ -1014,7 +1025,10 @@ const createWindow = async () => {
     {
       name: 'create-program-folder',
       phase: 'critical',
-      run: createProgramFolder,
+      run: async () => {
+        const { createProgramFolder } = await mainLazyModules.programData.load();
+        await createProgramFolder();
+      },
     },
     {
       name: 'init-trace',
@@ -1024,7 +1038,11 @@ const createWindow = async () => {
     {
       name: 'register-scan-progress-ipc',
       phase: 'critical',
-      run: registerScanProgressIpc,
+      run: async () => {
+        const { registerScanProgressIpc } =
+          await mainLazyModules.desktopLnkScanProgress.load();
+        registerScanProgressIpc();
+      },
     },
     {
       name: 'register-ipc-handlers',
@@ -1040,6 +1058,7 @@ const createWindow = async () => {
       name: 'start-express',
       phase: 'critical',
       run: async () => {
+        const { openServe } = await mainLazyModules.nodeServer.load();
         closeExpress = await openServe(win);
       },
     },
@@ -1066,7 +1085,11 @@ const createWindow = async () => {
     {
       name: 'init-goal-framework',
       phase: 'deferred',
-      run: initGoalFrameworkOnBoot,
+      run: async () => {
+        const { initGoalFrameworkOnBoot } =
+          await mainLazyModules.goalBoot.load();
+        await initGoalFrameworkOnBoot();
+      },
     },
     {
       name: 'recover-knowledge-jobs',
@@ -1099,10 +1122,16 @@ const createWindow = async () => {
   await startup.runCritical();
 
   // info 进行注册快捷键
+  const { mainGlobalShortcut } =
+    await mainLazyModules.mainGlobalShortcut.load();
   mainGlobalShortcut(win);
 
   // info 桌宠联动启动：后端就绪后按配置自动拉起桌宠窗口（配置默认关闭，不改变既有行为）
   try {
+    const [{ getPetSettingsStore }, { openKKDesktopWin }] = await Promise.all([
+      mainLazyModules.petSettingsStore.load(),
+      mainLazyModules.kkDesktopWin.load(),
+    ]);
     const petSettings = getPetSettingsStore().getSettings();
     if (petSettings.launchWithIde) {
       openKKDesktopWin();
@@ -1112,9 +1141,13 @@ const createWindow = async () => {
   }
 
   // 下载引擎在开发与生产环境统一初始化，确保下载中心打开即可用
-  Aria2Application.init();
+  const aria2Module = await ensureAria2ApplicationLoaded();
+  aria2Module?.Aria2Application.init();
+  const { ClipboardManager } =
+    await mainLazyModules.clipboardManager.load();
   ClipboardManager.getInstance();
 
+  const { handleRegisterTray } = await mainLazyModules.tray.load();
   await handleRegisterTray({
     mainWindow: mainWindow as BrowserWindow,
     assetsPath: RESOURCES_PATH,
@@ -1132,21 +1165,36 @@ const createWindow = async () => {
     if (coordinatorIndex >= 0) {
       activeStartupCoordinators.splice(coordinatorIndex, 1);
     }
-    // info 清除指定缓存数据
-    FormatControlModel.clearFormatControl();
+    // info 清除指定缓存数据（延迟模块失败不阻断窗口关闭）
+    void mainLazyModules.formatControl
+      .load()
+      .then(({ FormatControlModel }) => FormatControlModel.clearFormatControl())
+      .catch((error) => log.warn('[FormatControl] 清理跳过:', error));
     if (closeExpress) closeExpress();
     // info 服务停止后清理 endpoint，避免 CLI 读取失效端口
-    clearDownloadCliEndpointFile(app.getPath('userData'));
-    void stopDownloadBridge();
+    void mainLazyModules.aria2CliEndpoint
+      .load()
+      .then(({ clearDownloadCliEndpointFile }) =>
+        clearDownloadCliEndpointFile(app.getPath('userData')),
+      )
+      .catch((error) => log.warn('[CLI] endpoint 清理跳过:', error));
+    void mainLazyModules.downloadBridge
+      .load()
+      .then(({ stopDownloadBridge }) => stopDownloadBridge())
+      .catch((error) => log.warn('[DownloadBridge] 停止跳过:', error));
 
     // info 清理缓存文件夹下的所有文件
-    cleanCacheFolder();
+    void mainLazyModules.nodeUtils
+      .load()
+      .then(({ cleanCacheFolder }) => cleanCacheFolder())
+      .catch((error) => log.warn('[Cache] 缓存目录清理跳过:', error));
 
     // info 窗口关闭后暂停消费，等待新窗口重新通知就绪
     downloadIngressQueue.setConsumer(null);
     mainWindow = null;
   });
 
+  const { default: MenuBuilder } = await mainLazyModules.menuBuilder.load();
   const menuBuilder = new MenuBuilder(mainWindow);
   menuBuilder.buildMenu();
 
@@ -1158,6 +1206,7 @@ const createWindow = async () => {
 
   // Remove this if your app does not use auto updates
   // eslint-disable-next-line
+  const { createAppUpdater } = await mainLazyModules.openclawUpdater.load();
   const updater = createAppUpdater();
   updater.setMainWindow(mainWindow);
 
@@ -1194,14 +1243,17 @@ const createIdeDebugSession = async () => {
   }
 
   // 创建 IDE 窗口（渲染层立即开始加载，与主窗口会话的 loadURL 时序保持一致）
+  const { openIdeWin } = await mainLazyModules.ideWin.load();
   const ideWin = openIdeWin();
   /** Express 关闭函数（IDE 窗口关闭时释放端口） */
   let closeExpress: (() => void) | undefined;
 
   /** 标记后端关键链路就绪并通知 IDE 窗口（未监听该事件时无副作用） */
-  const announceBackendReady = (): void => {
+  const announceBackendReady = async (): Promise<void> => {
     isBackendReady = true;
     // info IDE 窗口同样记录启动耗时（看门狗只取进程内首次样本）
+    const { recordStartupPerfSample } =
+      await mainLazyModules.observability.load();
     recordStartupPerfSample(process.uptime() * 1000);
     log.info('[startup] IDE 后端关键链路就绪，渲染层已放行');
     try {
@@ -1223,7 +1275,10 @@ const createIdeDebugSession = async () => {
     {
       name: 'create-program-folder',
       phase: 'critical',
-      run: createProgramFolder,
+      run: async () => {
+        const { createProgramFolder } = await mainLazyModules.programData.load();
+        await createProgramFolder();
+      },
     },
     {
       name: 'init-trace',
@@ -1239,6 +1294,7 @@ const createIdeDebugSession = async () => {
       name: 'start-express',
       phase: 'critical',
       run: async () => {
+        const { openServe } = await mainLazyModules.nodeServer.load();
         closeExpress = await openServe(ideWin);
       },
     },
@@ -1260,7 +1316,11 @@ const createIdeDebugSession = async () => {
     {
       name: 'init-goal-framework',
       phase: 'deferred',
-      run: initGoalFrameworkOnBoot,
+      run: async () => {
+        const { initGoalFrameworkOnBoot } =
+          await mainLazyModules.goalBoot.load();
+        await initGoalFrameworkOnBoot();
+      },
     },
     // info daemon/Gateway/LSP/依赖扫描与预热统一延后到首帧后执行
     ...createSharedDeferredTasks(null),
@@ -1284,6 +1344,10 @@ const createIdeDebugSession = async () => {
 
   // info 桌宠联动启动：IDE 调试会话后端就绪后按配置自动拉起桌宠窗口（配置默认关闭）
   try {
+    const [{ getPetSettingsStore }, { openKKDesktopWin }] = await Promise.all([
+      mainLazyModules.petSettingsStore.load(),
+      mainLazyModules.kkDesktopWin.load(),
+    ]);
     const petSettings = getPetSettingsStore().getSettings();
     if (petSettings.launchWithIde) {
       openKKDesktopWin();
@@ -1304,9 +1368,17 @@ const createIdeDebugSession = async () => {
       activeStartupCoordinators.splice(coordinatorIndex, 1);
     }
     if (closeExpress) closeExpress();
-    // info IDE 专属会话关闭后同步清理 endpoint
-    clearDownloadCliEndpointFile(app.getPath('userData'));
-    void stopDownloadBridge();
+    // info IDE 专属会话关闭后同步清理 endpoint（延迟模块失败仅告警）
+    void mainLazyModules.aria2CliEndpoint
+      .load()
+      .then(({ clearDownloadCliEndpointFile }) =>
+        clearDownloadCliEndpointFile(app.getPath('userData')),
+      )
+      .catch((error) => log.warn('[CLI] endpoint 清理跳过:', error));
+    void mainLazyModules.downloadBridge
+      .load()
+      .then(({ stopDownloadBridge }) => stopDownloadBridge())
+      .catch((error) => log.warn('[DownloadBridge] 停止跳过:', error));
   });
 
   // info IDE 首帧壳已就绪：后台恢复/扫描在窗口可见后按序执行，失败不影响就绪
@@ -1396,13 +1468,23 @@ function runShutdownCleanupOnce(): Promise<void> {
     }
 
     log.info('[shutdown] 停止性能检查');
-    stopGameModeCheck();
+    try {
+      const { stopGameModeCheck } = await mainLazyModules.desktopWindow.load();
+      stopGameModeCheck();
+    } catch (modeErr) {
+      log.warn(`[shutdown] 停止游戏模式检查跳过: ${modeErr}`);
+    }
 
     log.info('[shutdown] 停止 Explorer 崩溃监控');
     stopExplorerCrashMonitor();
 
     log.info('[shutdown] 清理缓存');
-    deleteFolderRecursive(EXE_ICON_CACHE_PATH);
+    try {
+      const { deleteFolderRecursive } = await mainLazyModules.nodeUtils.load();
+      deleteFolderRecursive(EXE_ICON_CACHE_PATH);
+    } catch (cacheErr) {
+      log.warn(`[shutdown] 清理图标缓存跳过: ${cacheErr}`);
+    }
 
     log.info('[shutdown] 断开数据库连接');
     await KnexDatabase.close();
@@ -1411,6 +1493,7 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 单独 try-catch 避免影响后续关闭流程
     try {
       log.info('[shutdown] 关闭 MemoryService SQLite 连接');
+      const { MemoryService } = await mainLazyModules.coreMemory.load();
       MemoryService.close();
     } catch (memoryErr) {
       log.error(`[shutdown] 关闭 MemoryService 出错: ${memoryErr}`);
@@ -1419,6 +1502,7 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 停止知识库任务队列
     try {
       log.info('[shutdown] 停止知识库任务队列');
+      const { jobManager } = await mainLazyModules.repositoryJobManager.load();
       jobManager.stopProcessing();
     } catch (jobErr) {
       log.error(`[shutdown] 停止知识库任务队列出错: ${jobErr}`);
@@ -1427,6 +1511,8 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 销毁知识库服务资源
     try {
       log.info('[shutdown] 销毁知识库搜索服务');
+      const { KnowledgeSearchService } =
+        await mainLazyModules.knowledgeSearchService.load();
       await KnowledgeSearchService.destroy();
     } catch (ksErr) {
       log.error(`[shutdown] 销毁知识库搜索服务出错: ${ksErr}`);
@@ -1434,6 +1520,7 @@ function runShutdownCleanupOnce(): Promise<void> {
 
     try {
       log.info('[shutdown] 销毁知识库存储');
+      const { AIKnowledgeStore } = await mainLazyModules.aiKnowledgeStore.load();
       await AIKnowledgeStore.destroy();
     } catch (akErr) {
       log.error(`[shutdown] 销毁知识库存储出错: ${akErr}`);
@@ -1451,7 +1538,10 @@ function runShutdownCleanupOnce(): Promise<void> {
     }
 
     log.info('[shutdown] 关闭 Aria2');
-    await Aria2Application.quit();
+    const aria2Module = await ensureAria2ApplicationLoaded();
+    if (aria2Module) {
+      await aria2Module.Aria2Application.quit();
+    }
 
     // info Edge 内核复位：释放仿真器/检查器等 wire 级资源，避免退出时拦截器残留
     try {
@@ -1466,6 +1556,8 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 浏览器控制链路收尾：清空自动连接定时器、待回执命令与 CDP 桥接
     try {
       log.info('[shutdown] 释放浏览器控制链路');
+      const { disposeBrowserRelayAutoConnect } =
+        await mainLazyModules.browserRelayBoot.load();
       disposeBrowserRelayAutoConnect();
       const { disposeBrowserCommandChannel } = await import(
         './utils/aiRuntime/ide/browser/browserControl'
@@ -1482,15 +1574,16 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 停止性能看门狗，清理 heap/handles 采样定时器
     try {
       log.info('[shutdown] 停止性能看门狗');
+      const { stopPerfWatchdog } = await mainLazyModules.observability.load();
       stopPerfWatchdog();
     } catch (perfErr) {
       log.error(`[shutdown] 停止性能看门狗出错: ${perfErr}`);
     }
 
     // info P0-OTel: 停止 OTel tracer（flush 未写入的 span）
-    // info 顶部已静态 import getNodeTraceService，此处直接调用工厂函数返回缓存的实例
     try {
       log.info('[shutdown] 停止 OTel tracer');
+      const { getNodeTraceService } = await mainLazyModules.observability.load();
       await getNodeTraceService().shutdown();
     } catch (traceErr) {
       log.error(`[shutdown] 停止 OTel tracer 出错: ${traceErr}`);
@@ -1522,6 +1615,8 @@ function runShutdownCleanupOnce(): Promise<void> {
     // info 停止 OpenClaw Gateway
     try {
       log.info('[shutdown] 停止 OpenClaw Gateway');
+      const { getGatewayManager } =
+        await mainLazyModules.gatewayInstance.load();
       const gatewayManager = getGatewayManager();
       const status = gatewayManager.getStatus();
       if (status.state !== 'stopped') {
@@ -1533,6 +1628,8 @@ function runShutdownCleanupOnce(): Promise<void> {
 
     try {
       log.info('[shutdown] 停止本地下载桥');
+      const { stopDownloadBridge } =
+        await mainLazyModules.downloadBridge.load();
       await stopDownloadBridge();
     } catch (bridgeErr) {
       log.error(`[shutdown] 停止本地下载桥出错: ${bridgeErr}`);
@@ -1540,6 +1637,8 @@ function runShutdownCleanupOnce(): Promise<void> {
 
     try {
       // info 退出时清理 CLI endpoint，避免残留 token 与失效端口
+      const { clearDownloadCliEndpointFile } =
+        await mainLazyModules.aria2CliEndpoint.load();
       clearDownloadCliEndpointFile(app.getPath('userData'));
     } catch (endpointErr) {
       log.error(`[shutdown] 清理 CLI endpoint 出错: ${endpointErr}`);
@@ -1610,18 +1709,47 @@ app.on('window-all-closed', () => {
   // Respect the OSX convention of having the application in memory even
   // after all windows have been closed
   if ((process as unknown as NodeJS.Process).platform !== 'darwin') {
-    // info IDE 菜单"退出"仅关闭 IDE 体系窗口：平台主窗口已销毁而最后一批窗口为 IDE 窗口时，
-    // 保持应用驻留（托盘常在）而非连带退出整个 Yuna；消费后立即清除避免影响后续自然退出
-    if (isYunaQuitInProgress()) {
-      clearYunaQuitInProgress();
-      // info IDE 专属调试会话无平台托盘，豁免驻留以维持 pnpm start:debug:ide 自动化自然结束
-      if (!isIdeOnlyDebugMode()) {
-        return;
+    void (async () => {
+      // info IDE 菜单"退出"仅关闭 IDE 体系窗口：平台主窗口已销毁而最后一批窗口为 IDE 窗口时，
+      // 保持应用驻留（托盘常在）而非连带退出整个 Yuna；消费后立即清除避免影响后续自然退出
+      const { isYunaQuitInProgress, clearYunaQuitInProgress } =
+        await mainLazyModules.yunaQuitState.load();
+      if (isYunaQuitInProgress()) {
+        clearYunaQuitInProgress();
+        // info IDE 专属调试会话无平台托盘，豁免驻留以维持 pnpm start:debug:ide 自动化自然结束
+        if (!isIdeOnlyDebugMode()) {
+          return;
+        }
       }
-    }
-    destroyTray();
-    VideoInfoCacheModel.clearAllTimeoutData();
-    app.quit();
+      const [{ destroyTray }, { VideoInfoCacheModel }] = await Promise.all([
+        mainLazyModules.tray.load(),
+        mainLazyModules.videoInfoCache.load(),
+      ]);
+      /** 清理托盘与缓存后退出（失败也要退出，避免无界面驻留） */
+      const quitNow = async (): Promise<void> => {
+        await destroyTray();
+        VideoInfoCacheModel.clearAllTimeoutData();
+        app.quit();
+      };
+      // info Super-agent 宿主与窗口解耦：有在推进的工单或启用的来源时保持进程存活，
+      // info 这样关掉 IDE 窗口后渠道消息仍会被处理，执行中的工单也会继续推进
+      if (!isIdeOnlyDebugMode()) {
+        /** 驻留判定所需模块（延迟加载，避免启动期拉入 super-agent 依赖图） */
+        const [{ peekSuperAgentRuntime }, { shouldKeepRunningOnAllWindowsClosed }] = await Promise.all([
+          import('./utils/aiRuntime/superagent/runtime'),
+          import('./utils/aiRuntime/superagent/engineHost'),
+        ]);
+        if (shouldKeepRunningOnAllWindowsClosed(peekSuperAgentRuntime)) {
+          log.info('[shutdown] Super-agent 仍有工作可推进，保持进程驻留');
+          return;
+        }
+      }
+      await quitNow();
+    })().catch((error) => {
+      // info 清理失败也必须退出，避免应用无界面驻留
+      log.error('[shutdown] 窗口全部关闭清理出错:', error);
+      app.quit();
+    });
   }
 });
 
@@ -1651,7 +1779,10 @@ app
 
       // 设置新的定时器，延迟500ms执行，避免频繁触发
       displayChangeTimeout = setTimeout(() => {
-        autoAdjustWindow();
+        void mainLazyModules.desktopWindow
+          .load()
+          .then(({ autoAdjustWindow }) => autoAdjustWindow())
+          .catch((error) => log.warn('[Wallpaper] 窗口适配跳过:', error));
         displayChangeTimeout = null;
       }, 500);
     };
@@ -1710,6 +1841,8 @@ app.on('second-instance', async (_, argv) => {
   await handleMcpArgv(argv, mainWindow);
   // info 文件关联 second-instance：.yuna-workspace 文件双击时已有实例锁定，
   // info argv 携带文件路径，转发到 IDE 窗口挂载并跳过主窗口的通用文件分发
+  const { openIdeWinForWorkspaceFileArgv } =
+    await mainLazyModules.ideWin.load();
   if (openIdeWinForWorkspaceFileArgv(argv)) {
     return;
   }
@@ -1722,6 +1855,7 @@ app.on('second-instance', async (_, argv) => {
         !isTorrentFilePath(item),
     );
     if (fileFilter.length > 0) {
+      const { systemArgvHandout } = await mainLazyModules.fileType.load();
       const systemFileType = await systemArgvHandout(
         fileFilter[fileFilter.length - 1],
         argv,
@@ -1729,6 +1863,7 @@ app.on('second-instance', async (_, argv) => {
 
       if (systemFileType) {
         if (systemFileType && systemFileType.path.indexOf('.ncm') !== -1) {
+          const { ncmDecode } = await mainLazyModules.ncmDecodeModule.load();
           ncmDecode(systemFileType.path);
         } else {
           if (!mainWindow?.isVisible()) {
@@ -1751,31 +1886,43 @@ let lockScreenWallpaper = false;
 
 // info 监听系统会话锁定 (Win + L)
 powerMonitor.on('lock-screen', () => {
-  // info 检查是否默认开启桌面窗口
-  const isOpenVideoWallPaper = ElectronControlModel.query(
-    ElectronControlKey.IsOpenVideoWallPaper,
-  );
-  if (isOpenVideoWallPaper) {
+  void (async () => {
+    // info 检查是否默认开启桌面窗口
+    const { ElectronControlModel } =
+      await mainLazyModules.electronControl.load();
+    const isOpenVideoWallPaper = ElectronControlModel.query(
+      ElectronControlKey.IsOpenVideoWallPaper,
+    );
+    if (!isOpenVideoWallPaper) {
+      return;
+    }
     // info 系统锁屏时默认关闭
     lockScreenWallpaper = true;
     // info 优先使用暂停，保持窗口状态
+    const { pauseWallpaper, closeWallpaper } =
+      await mainLazyModules.desktopWindow.load();
     if (!pauseWallpaper()) {
       closeWallpaper();
     }
     log.info('[Wallpaper] 锁屏：壁纸已暂停');
-  }
+  })().catch((error) => log.warn('[Wallpaper] 锁屏处理跳过:', error));
 });
 
 // info 监听系统会话解锁
 powerMonitor.on('unlock-screen', () => {
-  if (lockScreenWallpaper) {
+  void (async () => {
+    if (!lockScreenWallpaper) {
+      return;
+    }
     lockScreenWallpaper = false;
     // info 优先使用恢复
+    const { resumeWallpaper, openDesktopWindow } =
+      await mainLazyModules.desktopWindow.load();
     if (!resumeWallpaper()) {
       openDesktopWindow();
     }
     log.info('[Wallpaper] 解锁：壁纸已恢复');
-  }
+  })().catch((error) => log.warn('[Wallpaper] 解锁处理跳过:', error));
 });
 
 // info Explorer 崩溃监控
@@ -1786,15 +1933,21 @@ const startExplorerCrashMonitor = () => {
   if (explorerCrashCheckInterval) return;
 
   explorerCrashCheckInterval = setInterval(() => {
-    const isOpenVideoWallPaper = ElectronControlModel.query(
-      ElectronControlKey.IsOpenVideoWallPaper,
-    );
-    if (!isOpenVideoWallPaper) return;
+    void (async () => {
+      const { ElectronControlModel } =
+        await mainLazyModules.electronControl.load();
+      const isOpenVideoWallPaper = ElectronControlModel.query(
+        ElectronControlKey.IsOpenVideoWallPaper,
+      );
+      if (!isOpenVideoWallPaper) return;
 
-    if (checkExplorerCrash()) {
-      log.info('[Wallpaper] 检测到 Explorer 崩溃，正在恢复壁纸...');
-      forceRecovery();
-    }
+      const { checkExplorerCrash, forceRecovery } =
+        await mainLazyModules.desktopWindow.load();
+      if (checkExplorerCrash()) {
+        log.info('[Wallpaper] 检测到 Explorer 崩溃，正在恢复壁纸...');
+        forceRecovery();
+      }
+    })().catch((error) => log.warn('[Wallpaper] Explorer 监控跳过:', error));
   }, 3000); // 3秒检查一次
 
   log.info('[Wallpaper] Explorer 崩溃监控已启动');

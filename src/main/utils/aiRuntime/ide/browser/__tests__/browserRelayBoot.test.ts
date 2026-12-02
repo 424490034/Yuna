@@ -24,6 +24,7 @@ jest.mock('../../settings/capabilitySettingsCore', () => ({
 jest.mock('../browserRelayCore', () => ({
   isBrowserRelayExtensionInstalled: mockInstalled,
   readBrowserRelayStatus: mockStatus,
+  resolveBrowserRelayEngineBuild: () => '2.4.0+test',
 }));
 
 jest.mock('../browserRelayUpgradeAssembly', () => ({
@@ -76,7 +77,7 @@ describe('browserRelayBoot', () => {
     scheduleBrowserRelayAutoConnect();
     await jest.advanceTimersByTimeAsync(12_000);
 
-    expect(mockUpgrade).toHaveBeenCalledWith('18.18.9');
+    expect(mockUpgrade).toHaveBeenCalledWith('18.18.9', '2.4.0+test');
     expect(mockEnsure).toHaveBeenCalledTimes(1);
     expect(getBrowserRelayAutoConnectSnapshot().status).toBe('connected');
   });

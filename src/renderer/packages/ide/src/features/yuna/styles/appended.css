@@ -75,26 +75,19 @@
 	color: var(--void-fg-3);
 }
 
-/* info 子任务导航列表（对话列表风格）：状态 lead 图标 + 标题 + 元信息（状态/完成度/耗时/Token） */
-.ref-agent-session-agent-list {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	max-height: 38%;
-	overflow-y: auto;
-	overflow-x: hidden;
-	margin: 4px 8px 6px;
-}
+/* info 子任务导航 chips（横向单行，超出横向滚动）：状态点 + 标题（单行省略）+ 完成度
+   为什么：多子任务时在面板顶部占一行，不与标题栏争高度，也不再挤压消息流可视区 */
 .ref-agent-session-agent-row {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	width: 100%;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 0 auto;
+	max-width: 220px;
 	min-width: 0;
 	overflow: hidden;
-	padding: 6px 8px;
-	border: 1px solid transparent;
-	border-radius: var(--radius-control, 10px);
+	padding: 4px 10px;
+	border: 1px solid var(--void-border-soft);
+	border-radius: var(--void-pill);
 	background: transparent;
 	color: inherit;
 	text-align: left;
@@ -115,20 +108,13 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 18px;
-	height: 18px;
-	margin-top: 1px;
+	width: 14px;
+	height: 14px;
 }
-.ref-agent-session-agent-row-lead-svg {
-	width: 13px;
-	height: 13px;
-}
-.ref-agent-session-agent-row-stack {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-	flex: 1 1 auto;
+.ref-agent-session-agent-row-lead .ref-agent-session-status-icon,
+.ref-agent-session-agent-row-lead svg {
+	width: 12px;
+	height: 12px;
 }
 .ref-agent-session-agent-row-title {
 	font-size: 12px;
@@ -137,36 +123,17 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-.ref-agent-session-agent-row-meta {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-	font-size: 10.5px;
-	line-height: 1.2;
-	color: var(--void-fg-3);
-	font-variant-numeric: tabular-nums;
+	min-width: 0;
 }
 .ref-agent-session-agent-row-pct {
+	flex: 0 0 auto;
+	font-size: 10.5px;
+	line-height: 1.2;
 	color: var(--void-accent);
-}
-.ref-agent-session-agent-row-elapsed,
-.ref-agent-session-agent-row-usage {
-	color: var(--void-fg-3);
+	font-variant-numeric: tabular-nums;
 }
 @keyframes ref-agent-row-spin {
 	to {
 		transform: rotate(360deg);
 	}
-}
-.ref-agent-session-agent-row-lead-svg.is-spin {
-	animation: ref-agent-row-spin 1.2s linear infinite;
-}
-
-/* info 会话头部大标题：grid 子项默认 min-width:auto 会拒绝收缩，长文本横向溢出面板；限宽并由 overflow-wrap 换行，全文交给 title 悬停查看 */
-.ref-agent-session-single-title {
-	min-width: 0;
-	max-width: 100%;
-	overflow: hidden;
 }

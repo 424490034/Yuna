@@ -9,6 +9,7 @@ import { getIdeToolWorkerClient, type IdeToolWorkerClient } from '../IdeToolWork
 import { IDE_TOOL_NAMES, type IdeToolName } from '../protocol';
 import { getIdeToolCatalogEntry } from './ideToolCatalog';
 import { parseDebugDetails } from './debugDetailsView';
+import { appendIdeToolDetailsSuffix } from './ideToolResultDetails';
 
 /** 代理工具 RPC 超时（毫秒）：大于框架默认，慢盘大文件读取/grep 留余量 */
 const IDE_TOOL_PROXY_RPC_TIMEOUT_MS = 120_000;
@@ -56,25 +57,21 @@ function resolveActiveModel(): string | undefined {
   return typeof modelId === 'string' && modelId !== '' ? modelId : undefined;
 }
 
-/** IDE 结果转模型可见内容：content 块 text 拼接（isError 由 execute 层返回保持 IDE 语义） */
+/** IDE 结果转模型可见内容：content 块 text 拼接 + details 截断/翻页尾注（isError 由 execute 层返回保持 IDE 语义） */
 function ideToolResultToModelOutput(tool: IdeToolName, output: unknown): ToolModelOutput {
   const result = output as
     | {
         content?: IdeToolContentBlock[];
-        details?: { fileCount?: unknown; truncated?: unknown };
+        details?: unknown;
       }
     | null;
   const text = (result?.content ?? [])
     .map((block) => block.text ?? '')
     .filter((part) => part !== '')
     .join('\n');
-  // info glob 结果补文件总数/截断状态，避免模型无法判断目录列举是否完整
-  const fileCount = result?.details?.fileCount;
-  if (tool === 'glob' && typeof fileCount === 'number' && Number.isFinite(fileCount)) {
-    const suffix = `[glob: ${fileCount} files${result?.details?.truncated === true ? ', truncated' : ''}]`;
-    return { type: 'text', value: text ? `${text}\n${suffix}` : suffix };
-  }
-  return { type: 'text', value: text };
+  // info details 全量透传：read 截断/nextOffset、grep 触顶/nextSkip/binaryMatches/missingPaths、
+  // info glob 文件数与截断、bash 超时/退出码；无元数据时原样返回文本
+  return { type: 'text', value: appendIdeToolDetailsSuffix(text, tool, result?.details) };
 }
 
 /** 执行 IDE 代理调用：TOOL_ERROR 转为 isError 结果（对模型即真实结果），其余 RPC 异常上抛 */

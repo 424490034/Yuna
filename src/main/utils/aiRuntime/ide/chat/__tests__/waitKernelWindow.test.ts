@@ -16,7 +16,7 @@ describe('resolveWaitWindowPlan 单目标', () => {
       windowMs: WAIT_MAX_LIMIT_MS,
       nextWindowMs: WAIT_MAX_LIMIT_MS,
     });
-    expect(WAIT_MAX_LIMIT_MS).toBe(300_000);
+    expect(WAIT_MAX_LIMIT_MS).toBe(240_000);
     expect(WAIT_MAX_LIMIT_MS).toBeLessThanOrEqual(5 * 60_000);
   });
 
@@ -49,9 +49,9 @@ describe('resolveWaitWindowPlan 多目标', () => {
       nextWindowMs: WAIT_LADDER_MS[1],
     });
     expect(resolveWaitWindowPlan({ rung: 3, targetCount: 2 })).toEqual({
-      rung: 3,
-      windowMs: 60_000,
-      nextWindowMs: 300_000,
+      rung: WAIT_TOP_RUNG,
+      windowMs: 240_000,
+      nextWindowMs: 240_000,
     });
   });
 
@@ -88,8 +88,8 @@ describe('等待窗口文案一致性', () => {
       rung: plan.rung,
       nextWindowMs: plan.nextWindowMs,
     });
-    expect(text).toContain('after 5m');
-    expect(text).toContain('up to 5m');
+    expect(text).toContain('after 4m');
+    expect(text).toContain('up to 4m');
     expect(text).not.toContain('10.0s');
   });
 
@@ -117,6 +117,6 @@ describe('等待窗口文案一致性', () => {
       pollIntervalMs: 5,
     });
     expect(result.outcome).toBe('timeout');
-    expect(result.text).toContain('up to 5m');
+    expect(result.text).toContain('up to 4m');
   });
 });

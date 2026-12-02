@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { aiLogger } from '../logger';
 import {
   getIdeRunningTurnSummaries,
@@ -18,7 +18,9 @@ import {
   type DayBucket,
 } from './petUsageCost';
 import { getPetSettingsStore } from './petSettingsStore';
+import { scanPetPacks } from './petPackScanner';
 import { initPetDeepBridge } from './petDeepBridge';
+import { notifyPetWaitingInput, notifyPetWorkEnd } from './petNotify';
 import type { PetSettingsSnapshot, PriceCurrency } from './petSettings';
 
 /** 桌宠事件 IPC 频道名（preload 侧同名常量白名单校验） */
@@ -515,14 +517,24 @@ const pollOnce = (): void => {
       const threadUsage = buildThreadUsage(lastThreadId, usageFromMs, now + 1);
       workStartAt = 0;
       longNotifiedThreads.clear();
+      /** 收工标题（系统通知与桌宠气泡共用） */
+      const workEndTitle = readThreadTitle(lastThreadId);
+      /** 收工结果摘要（系统通知与桌宠气泡共用） */
+      const workEndSummary = truncate(lastEntry?.lastResultSummary ?? '', 120);
       pushEvent({
         type: 'work-end',
         threadId: lastThreadId,
-        title: readThreadTitle(lastThreadId),
+        title: workEndTitle,
         durationMs,
         ok: lastEntry ? lastEntry.status === 'completed' : true,
-        resultSummary: truncate(lastEntry?.lastResultSummary ?? '', 120),
+        resultSummary: workEndSummary,
         usage: threadUsage,
+      });
+      // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
+      notifyPetWorkEnd({
+        title: workEndTitle,
+        body: workEndSummary,
+        threadId: lastThreadId,
       });
       // info 用量统计启用时随收工推送报表（看板数据源）
       if (readIdeUsageStatsSetting().enabled) {
@@ -556,11 +568,21 @@ const pollOnce = (): void => {
           continue;
         }
         waitingNotifiedThreads.add(threadId);
+        /** 等待输入标题（系统通知与桌宠气泡共用） */
+        const waitingTitle = readThreadTitle(threadId);
+        /** 等待输入摘要（系统通知与桌宠气泡共用） */
+        const waitingSummary = truncate(entry.lastInputSummary, 80);
         pushEvent({
           type: 'waiting-input',
           threadId,
-          title: readThreadTitle(threadId),
-          inputSummary: truncate(entry.lastInputSummary, 80),
+          title: waitingTitle,
+          inputSummary: waitingSummary,
+        });
+        // info 系统通知（总开关/前台免打扰门禁在通知服务内判定）
+        notifyPetWaitingInput({
+          title: waitingTitle,
+          body: waitingSummary,
+          threadId,
         });
       }
     }
@@ -662,10 +684,21 @@ export function destroyPetIdeEventBridge(): void {
   settledSubTasks.clear();
 }
 
-/** 推送最新设置快照到桌宠窗口（设置页更新后即时生效） */
+/** 推送最新设置快照到桌宠窗口（设置页更新后即时生效；携带已扫描素材包供实例消费） */
 export function pushPetSettingsSnapshot(): void {
   try {
-    pushEvent(getPetSettingsStore().buildSnapshot());
+    /** 快照负载（附加 packs：渲染层按实例 packRoot 消费动画清单与素材 URL） */
+    const snapshot = getPetSettingsStore().buildSnapshot();
+    try {
+      // info 双轨扫描（内置 + userData）；失败仅降级为不携带 packs，不阻断设置推送
+      snapshot.packs = scanPetPacks(
+        `${app.getPath('userData')}/pet`,
+        `${app.getAppPath()}/assets/pet`,
+      ).packs;
+    } catch {
+      // 扫描失败时快照缺省 packs 字段，渲染层回落内置动画表
+    }
+    pushEvent(snapshot);
   } catch (err) {
     aiLogger.warn(
       `[petIdeEventBridge] 设置快照推送失败: ${err instanceof Error ? err.message : String(err)}`,

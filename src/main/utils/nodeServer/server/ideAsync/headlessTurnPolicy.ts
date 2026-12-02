@@ -17,6 +17,8 @@ export interface HeadlessTurnPolicy {
   channelTools?: ToolSet;
   /** 跳过 goal / 通用自动续跑 */
   suppressAutoContinuation?: boolean;
+  /** 历史窗口轮数（仅影响本轮送入模型的历史；0=不带历史轮，缺省不限） */
+  historyRounds?: number;
 }
 
 /** 线程策略表（threadId → 策略快照） */

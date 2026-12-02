@@ -46,6 +46,8 @@ export async function runFileeDownload(signal: AbortSignal, ctx: FileeDownloadCo
     dest: archivePath,
     signal,
     minBytes,
+    source: 'ide.filee.cli',
+    requireDownloadCenter: true,
     onProgress: (p) => {
       ctx.setProgress({
         loaded: p.loaded,
@@ -108,6 +110,8 @@ async function verifyDownloadedArchive(asset: string, archivePath: string, signa
       dest: sumsPath,
       signal,
       minBytes: 64,
+      source: 'ide.filee.metadata',
+      requireDownloadCenter: true,
       policy: { maxAttempts: 2, idleTimeoutMs: 20000 },
     })
   } catch (error: unknown) {

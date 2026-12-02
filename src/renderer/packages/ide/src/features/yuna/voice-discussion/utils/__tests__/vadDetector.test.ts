@@ -157,6 +157,69 @@ describe('createVadDetector', () => {
     expect(mid.segments).toHaveLength(1);
   });
 
+  it('打断续采：interruptMode 下开口缓冲挂起 pending，interrupted 后 flushInterruptPending 产段', () => {
+    const { detector, segments, levels } = setupDetector();
+    // info 进入打断模式（agent-speaking）
+    detector.setInterruptMode(true);
+    for (let i = 0; i < 10; i += 1) {
+      detector.feed(silenceFrame());
+    }
+    for (let i = 0; i < 5; i += 1) {
+      detector.feed(hotFrame());
+    }
+    // info 打断模式期间不产段（用户正在说打断语，挂起 pending）
+    expect(segments).toHaveLength(0);
+    // info 主进程打断裁决完成（interrupted 事件）→ 冲出挂起段：打断语不丢
+    detector.flushInterruptPending();
+    expect(segments).toHaveLength(1);
+    // info 段含 5 帧 hot 语音
+    expect(segments[0].length).toBeGreaterThanOrEqual(5 * FRAME_SAMPLES);
+    expect(detector.isSpeaking()).toBe(false);
+    expect(levels.length).toBeGreaterThan(0);
+  });
+
+  it('打断续采：说完整句自然断句挂起 pending，flushInterruptPending 产出；未裁决离模丢弃', () => {
+    const { detector, segments } = setupDetector();
+    detector.setInterruptMode(true);
+    for (let i = 0; i < 5; i += 1) {
+      detector.feed(silenceFrame());
+    }
+    for (let i = 0; i < 10; i += 1) {
+      detector.feed(hotFrame());
+    }
+    // info 段内静音累计 1500ms 断句：打断模式下挂起 pending
+    for (let i = 0; i < 24; i += 1) {
+      detector.feed(silenceFrame());
+    }
+    expect(segments).toHaveLength(0);
+    // info 收到 interrupted → 冲出 pending 产段
+    detector.flushInterruptPending();
+    expect(segments).toHaveLength(1);
+    // info 再次进入打断模式后自然离模（回合正常收尾）：pending 丢弃不误触发回合
+    detector.setInterruptMode(true);
+    for (let i = 0; i < 10; i += 1) {
+      detector.feed(hotFrame());
+    }
+    for (let i = 0; i < 24; i += 1) {
+      detector.feed(silenceFrame());
+    }
+    expect(segments).toHaveLength(1);
+    detector.setInterruptMode(false);
+    expect(segments).toHaveLength(1);
+  });
+
+  it('打断续采：打断模式下语音不足最短时长，裁决冲出时按最短语音规则丢弃不误触发回合', () => {
+    const { detector, segments } = setupDetector();
+    detector.setInterruptMode(true);
+    for (let i = 0; i < 2; i += 1) {
+      detector.feed(hotFrame());
+    }
+    // info 仅 128ms < 250ms：裁决冲出时按最短语音规则丢弃
+    detector.flushInterruptPending();
+    expect(segments).toHaveLength(0);
+    expect(detector.isSpeaking()).toBe(false);
+  });
+
   it('flush 强制断句且短语音不产段', () => {
     const { detector, segments } = setupDetector();
     for (let i = 0; i < 5; i += 1) {

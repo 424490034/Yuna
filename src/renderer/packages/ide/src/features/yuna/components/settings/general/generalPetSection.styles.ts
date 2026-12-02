@@ -418,3 +418,26 @@ export const DateTagRemove = styled.button`
 	cursor: pointer;
 	padding: 2px 4px;
 `;
+
+/** 设置行内下拉选择（原生 select，随主题令牌） */
+export const SelectInput = styled.select`
+	box-sizing: border-box;
+	min-width: 148px;
+	min-height: 32px;
+	padding: 6px 10px;
+	border: 1px solid var(--void-border);
+	border-radius: 6px;
+	background: var(--void-bg-0);
+	color: var(--void-fg-0);
+	font-size: 13px;
+
+	&:focus {
+		outline: none;
+		border-color: var(--void-accent);
+	}
+
+	&:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+`;

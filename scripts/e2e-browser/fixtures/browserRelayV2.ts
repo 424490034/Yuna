@@ -303,11 +303,11 @@ export async function startChromeProtocolFixture(): Promise<ChromeProtocolFixtur
       response.setHeader('content-type', 'application/json');
       response.end(
         JSON.stringify({
-          ompRelayVersion: '19.1.0',
+          ompRelayVersion: '19.2.1',
           ompRelayInstance: token,
           ...(connected
             ? {
-                ompExtensionVersion: '19.1.0',
+                ompExtensionVersion: '19.2.1',
                 webSocketDebuggerUrl: `ws://127.0.0.1:${relayPort}/cdp`,
               }
             : { error: 'relay extension is not connected' }),

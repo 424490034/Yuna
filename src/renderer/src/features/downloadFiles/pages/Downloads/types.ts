@@ -1,5 +1,6 @@
 import type { Aria2TaskErrorDiagnosis } from '../../../../../../shared/download/taskErrorDiagnosis';
 import type { Aria2MonitorTask } from '../../../../../../main/utils/aria2/types/monitor';
+import type { DownloadTaskSourceId } from '../../../../../../shared/download/taskSource';
 
 /** 任务类型 */
 export type DownloadTaskType = 'http' | 'ftp' | 'bt' | 'magnet' | 'metalink';
@@ -33,6 +34,8 @@ export type DownloadTaskTone =
 export interface DownloadTaskView {
   /** 任务标识 */
   id: string;
+  /** 下载来源（IDE 内部下载徽标） */
+  source?: DownloadTaskSourceId;
   /** 任务名称 */
   name: string;
   /** 任务类型 */

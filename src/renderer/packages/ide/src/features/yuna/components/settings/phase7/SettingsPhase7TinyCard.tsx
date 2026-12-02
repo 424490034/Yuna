@@ -4,6 +4,8 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { usePhase7Runtime } from '../../../hooks/usePhase7Runtime';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
+import { canUseOverlayConfirm } from './phase7OverlayConfirm';
 
 /** Tiny 缓存条目 */
 interface TinyCacheEntry {
@@ -87,17 +89,6 @@ export function SettingsPhase7TinyCard() {
     void run('list');
   }, [run]);
 
-  /** 进入删除二次确认 */
-  const handleRequestDelete = useCallback((entry: TinyCacheEntry) => {
-    setDeleteSucceeded(false);
-    setPendingKey(buildEntryKey(entry));
-  }, []);
-
-  /** 取消删除确认 */
-  const handleCancelDelete = useCallback(() => {
-    setPendingKey(null);
-  }, []);
-
   /** 确认删除并在成功后刷新列表 */
   const handleConfirmDelete = useCallback(
     async (entry: TinyCacheEntry) => {
@@ -115,6 +106,31 @@ export function SettingsPhase7TinyCard() {
     },
     [run],
   );
+
+  /** 进入删除确认：优先统一确认框，缺挂载根时回退内联二次确认 */
+  const handleRequestDelete = useCallback(
+    (entry: TinyCacheEntry) => {
+      setDeleteSucceeded(false);
+      if (canUseOverlayConfirm()) {
+        settingsOverlayConfirm({
+          title: '确认删除该 Tiny 模型？',
+          content: `${entry.modelKey} · v${entry.version}`,
+          okText: '删除',
+          cancelText: '取消',
+          danger: true,
+          onOk: () => handleConfirmDelete(entry),
+        });
+        return;
+      }
+      setPendingKey(buildEntryKey(entry));
+    },
+    [handleConfirmDelete],
+  );
+
+  /** 取消删除确认 */
+  const handleCancelDelete = useCallback(() => {
+    setPendingKey(null);
+  }, []);
 
   return (
     <div className="ref-settings-agent-card">

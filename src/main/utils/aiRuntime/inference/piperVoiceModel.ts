@@ -155,6 +155,8 @@ export async function ensurePiperVoiceFiles(params: {
 			dest: target,
 			signal: params.signal,
 			minBytes: file.minBytes,
+			source: 'ide.local-model.tts',
+			requireDownloadCenter: true,
 			onProgress: ({ loaded, total, percent, bytesPerSecond, etaSeconds }) => {
 				const scaled = baseWeight + (file.weight * percent) / 100
 				params.progress({

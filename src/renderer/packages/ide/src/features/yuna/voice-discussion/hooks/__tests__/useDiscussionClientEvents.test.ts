@@ -24,6 +24,7 @@ function makeSnapshot(sessionId: string): DiscussionSnapshot {
     epoch: 0,
     brief: null,
     muted: false,
+    moderatorOn: false,
     modelLabel: 'test-model',
   };
 }
@@ -81,5 +82,117 @@ describe('reduceDiscussionEvent 归属过滤（I2 多窗口）', () => {
     const own = reduceDiscussionEvent(state, { type: 'asr-final', segmentId: 'seg-1', text: '本会话字幕', sessionId: 'disc-a' });
     expect(own.messages).toHaveLength(1);
     expect(own.messages[0]).toMatchObject({ id: 'seg-1', text: '本会话字幕' });
+  });
+});
+
+describe('主持人编排事件（Task 3.2）', () => {
+  /** 主持人编排事件归属的基准会话状态 */
+  function modState(): ReturnType<typeof buildCoreFromSnapshot> {
+    return buildCoreFromSnapshot(makeSnapshot('disc-a'));
+  }
+
+  it('agent-working 事件记录 speaker', () => {
+    const next = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    expect(next.agentWorking).toBe(true);
+    expect(next.agentWorkingSpeaker?.name).toBe('前端专家');
+  });
+
+  it('agent-working 无 speaker 时清空上次 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, { type: 'agent-working', toolName: 'readFile' });
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('state 事件回落时一并清空 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, makeStateEvent('disc-a'));
+    expect(next.agentWorking).toBe(false);
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('llm-delta 正文到达回落 working 并清空 speaker', () => {
+    const working = reduceDiscussionEvent(modState(), {
+      type: 'agent-working',
+      toolName: 'webSearch',
+      speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' },
+    });
+    const next = reduceDiscussionEvent(working, { type: 'llm-delta', turnId: 't1', delta: '方案如下' });
+    expect(next.agentWorking).toBe(false);
+    expect(next.agentWorkingSpeaker).toBeNull();
+  });
+
+  it('moderator-fallback 不入消息流（提示走通道旁路）', () => {
+    const next = reduceDiscussionEvent(modState(), { type: 'moderator-fallback', message: '主持人分析失败，本轮回退直答' });
+    expect(next.messages).toHaveLength(0);
+    expect(next).toStrictEqual(modState()); // 核心 reducer 不改状态（default 放行），旁路在通道 hook
+  });
+
+  it('moderator-roster 写入本轮角色状态', () => {
+    const next = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [
+        { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'analyzing' },
+        { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+      ],
+    });
+    expect(next.moderatorRoster).toHaveLength(2);
+    expect(next.moderatorRoster?.[0].status).toBe('analyzing');
+    expect(next.moderatorRoster?.[1].speaker.name).toBe('前端专家');
+  });
+
+  it('moderator-roster 空列表隐藏状态条', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' }],
+    });
+    const next = reduceDiscussionEvent(active, { type: 'moderator-roster', participants: [] });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('用户新语音段落到达时清空上一轮角色状态', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' }],
+    });
+    const next = reduceDiscussionEvent(active, {
+      type: 'asr-final',
+      segmentId: 'seg-2',
+      text: '继续讨论',
+      sessionId: 'disc-a',
+    });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('打断事件清空角色状态', () => {
+    const active = reduceDiscussionEvent(modState(), {
+      type: 'moderator-roster',
+      participants: [{ speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'speaking' }],
+    });
+    const next = reduceDiscussionEvent(active, { type: 'interrupted', epoch: 2 });
+    expect(next.moderatorRoster).toBeNull();
+  });
+
+  it('快照恢复时带回本轮角色状态', () => {
+    const snapshot = makeSnapshot('disc-a');
+    const next = buildCoreFromSnapshot({
+      ...snapshot,
+      moderatorRoster: [
+        { speaker: { id: 'moderator', name: '主持人', roleType: 'moderator' }, status: 'done' },
+        { speaker: { id: 'fe1', name: '前端专家', roleType: 'frontend' }, status: 'thinking' },
+      ],
+    });
+    expect(next.moderatorRoster).toHaveLength(2);
   });
 });

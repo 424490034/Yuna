@@ -1,15 +1,19 @@
 /**
- * 提交补丁渲染：文本改动走逐字补丁；整体改动优先原生 git diff，
- * 原生失败且存在文本快照时回退逐字补丁，并可在 HEAD 前移时定位冲突路径。
+ * 提交补丁渲染：文本改动走逐字补丁；整体改动从草稿期冻结的 blob 读取并渲染，
+ * 二进制或超限内容只输出冻结标记；并可在 HEAD 前移时定位冲突路径。
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readBlobCapped, decodeText, type TreeEntry } from './selectiveBlobCore';
 import type { SelectedChange } from './selectiveDraft';
-import { formatTextPatch } from './selectivePatchCore';
+import { formatDiffGitHeader, formatTextPatch, type FileState } from './selectivePatchCore';
 import { runGitText, type GitResult } from './selectiveRepoCore';
 
-/** git 差异执行器（缺省原生 git；测试可注入失败以验证回退） */
+/** 冻结整体文件的选中项 */
+export type WholeSelectedChange = Extract<SelectedChange, { kind: 'whole' }>;
+
+/** git 差异执行器（保留注入点；整体文件已冻结为 blob，不再重算工作区 diff） */
 export type DiffRunner = (root: string, args: readonly string[]) => Promise<GitResult>;
 
 /** 单条选中改动的补丁渲染入参 */
@@ -20,44 +24,33 @@ export interface RenderChangePatchInput {
 	diffRunner?: DiffRunner;
 }
 
-/** 从文本快照回退渲染补丁；无快照时返回空串 */
-function fallbackPatch(change: Extract<SelectedChange, { kind: 'whole' }>): string {
-	if (change.before === undefined && change.after === undefined) {
+/** 读取冻结 blob 的文本；超限、二进制或读取失败返回 undefined */
+async function frozenText(root: string, state: { id: string } | null): Promise<string | undefined> {
+	if (!state) {
 		return '';
 	}
-	return formatTextPatch(change.path, change.before ?? null, change.after ?? null);
+	const bytes = await readBlobCapped(root, state.id);
+	return bytes === null ? undefined : decodeText(bytes);
 }
 
-/**
- * 渲染单条选中改动的补丁。
- * 文本改动直接渲染；整体改动调用原生 git diff，失败或空输出时回退逐字补丁。
- */
+/** 渲染整体文件补丁：文本可读时按冻结 blob 内容渲染，否则输出冻结标记 */
+async function renderWholePatch(root: string, change: Extract<SelectedChange, { kind: 'whole' }>): Promise<string> {
+	const beforeText = await frozenText(root, change.before);
+	const afterText = await frozenText(root, change.after);
+	if (beforeText === undefined || afterText === undefined) {
+		return `${formatDiffGitHeader(change.path, change.path)}\n(whole-file change; content frozen at draft time)\n`;
+	}
+	const before: FileState | null = change.before ? { text: beforeText, mode: change.before.mode } : null;
+	const after: FileState | null = change.after ? { text: afterText, mode: change.after.mode } : null;
+	return formatTextPatch(change.path, before, after);
+}
+
+/** 渲染单条选中改动的补丁 */
 export async function renderChangePatch(input: RenderChangePatchInput): Promise<string> {
-	const { change } = input;
-	if (change.kind === 'text') {
-		return formatTextPatch(change.path, change.before, change.after);
+	if (input.change.kind === 'text') {
+		return formatTextPatch(input.change.path, input.change.before, input.change.after);
 	}
-	const args =
-		change.added || input.head === null
-			? ['diff', '--no-index', '--binary', '--', '/dev/null', change.path]
-			: ['diff', '--binary', input.head, '--', change.path];
-	const run = input.diffRunner ?? runGitText;
-	const result = await run(input.root, args);
-	if (!result.ok && result.exitCode !== 1) {
-		const patched = fallbackPatch(change);
-		if (patched) {
-			return patched;
-		}
-		// info diff --no-index 有差异时退出码为 1，属正常态
-		throw new Error(result.stderr || `git diff failed for ${change.path}`);
-	}
-	if (!result.stdout.trim()) {
-		const patched = fallbackPatch(change);
-		if (patched.trim()) {
-			return patched;
-		}
-	}
-	return result.stdout;
+	return renderWholePatch(input.root, input.change);
 }
 
 /** 在独立索引中逐条检查补丁与当前 HEAD 的冲突，返回冲突路径 */
@@ -94,4 +87,9 @@ export async function findConflictPaths(input: {
 			await fs.rm(file, { force: true });
 		}
 	}
+}
+
+/** 当前 HEAD 是否仍是冻结前状态 */
+export function matchesFrozenEntry(entry: TreeEntry | null, before: WholeSelectedChange['before']): boolean {
+	return before === null ? entry === null : entry !== null && entry.mode === before.mode && entry.id === before.id;
 }

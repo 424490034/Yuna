@@ -1,5 +1,5 @@
 // info 编码 CLI 配置存储 hook（写队列 + 状态派生模式）
-// info 持久层使用 nodeServer 后端 store（per-tool map）；仅保留配置存储与轮询副作用，
+// info 持久层使用 nodeServer 后端 store（per-tool map）；保留配置存储与事件驱动刷新副作用，
 // info 工具选中态/派生视图由上层业务 hook 自行组合
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -8,9 +8,25 @@ import {
   useSaveCodeCliConfigs,
 } from '../../apis/codeCli';
 import type { CodeCliConfigs, CodeCliToolState } from '../../../../../../../../shared/types/codeCli';
+import { IpcMainKey } from '../../../../../../../../main/consts';
+import { useEventDrivenRefresh } from '../useEventDrivenRefresh';
 
-// info 配置轮询间隔（面板活跃期 5s，与 DSH/网关轮询模式一致）
-const CONFIG_POLL_MS = 5000;
+// info 兜底轮询间隔：安装/升级事件到达即时刷新，轮询仅兜底丢事件
+const CONFIG_FALLBACK_MS = 30000;
+
+// info 订阅二进制工具变更与窗口聚焦（配置可能被安装器或其它窗口改写）
+const subscribeConfigSources = (onChange: () => void): (() => void) => {
+  const unsubscribeBinary = window.electron?.ipcRenderer.on(
+    IpcMainKey.BinaryToolChanged,
+    () => onChange(),
+  );
+  const onFocus = (): void => onChange();
+  window.addEventListener('focus', onFocus);
+  return () => {
+    unsubscribeBinary?.();
+    window.removeEventListener('focus', onFocus);
+  };
+};
 
 // info 空工具状态（installStatus 为必填字段，默认未安装）
 const EMPTY_TOOL_STATE: CodeCliToolState = {
@@ -37,7 +53,7 @@ function getToolState(
   return { ...state, providers };
 }
 
-/** 编码 CLI 配置存储 hook（写队列串行化 + 5s lite 轮询） */
+/** 编码 CLI 配置存储 hook（写队列串行化 + 事件驱动 lite 刷新 + 30s 兜底轮询） */
 export function useCodeCliSettings() {
   // info 从后端加载配置（per-tool map）
   const [configsRes, fetchConfigs] = useGetCodeCliConfigs();
@@ -52,8 +68,31 @@ export function useCodeCliSettings() {
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   // info 保存句柄（队列任务内调用，全量落盘）
   const [, saveConfigs] = useSaveCodeCliConfigs();
-  // info 轻量配置快照拉取（面板活跃期轮询用，不走系统探测）
+  // info 轻量配置快照拉取（事件驱动刷新用，不走系统探测）
   const [, fetchConfigsLite] = useGetCodeCliConfigsLite();
+
+  /** 拉取一次轻量配置快照（等待写队列排空，避免旧快照覆盖未落盘写操作） */
+  const refreshLite = useCallback(async (): Promise<void> => {
+    await writeQueueRef.current;
+    try {
+      const res = await fetchConfigsLite();
+      if (res.data?.data) {
+        setConfigs(res.data.data);
+        configsRef.current = res.data.data;
+      }
+    } catch {
+      // info 拉取失败静默，等待下一次事件或兜底轮询
+    }
+  }, [fetchConfigsLite]);
+
+  /** 二进制工具变更 / 窗口聚焦即时刷新 + 30s 兜底轮询 */
+  useEventDrivenRefresh({
+    enabled: true,
+    fallbackMs: CONFIG_FALLBACK_MS,
+    sourceKey: 'codeCli',
+    refresh: refreshLite,
+    subscribe: subscribeConfigSources,
+  });
 
   /** 手动刷新配置（等待写队列排空后拉全量，同步后端最新 per-tool 状态） */
   const refreshConfigs = useCallback(async () => {
@@ -75,31 +114,6 @@ export function useCodeCliSettings() {
       configsRef.current = loaded;
     }
   }, [configsRes.data]);
-
-  // info 面板活跃期轻量轮询：每 5s 同步后端 store 快照（与 DSH/网关轮询模式一致），
-  // info 收敛安装/升级/卸载状态机、外部 mise 变更与其他窗口改动；面板卸载即停止
-  // info 拉取前等待写队列排空，避免未落盘写操作被旧快照覆盖
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      await writeQueueRef.current;
-      try {
-        const res = await fetchConfigsLite();
-        if (!cancelled && res.data?.data) {
-          setConfigs(res.data.data);
-          configsRef.current = res.data.data;
-        }
-      } catch {
-        // info 轮询失败静默，下次轮询重试
-      }
-    };
-    void refresh();
-    const interval = window.setInterval(refresh, CONFIG_POLL_MS);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [fetchConfigsLite]);
 
   /** 写入单工具配置（函数式 patch 入队串行保存，返回任务 Promise 供调用方等待/兜错） */
   const writeConfig = useCallback(

@@ -148,7 +148,12 @@ export const usePetInteractions = ({
     animation.phaseRef.current = 'sleep-enter';
     animation.clearIdleTimer();
     disturbCountRef.current = 0;
-    animation.showMessage(pickPhrase(PET_PHRASES.sleep));
+    // info 入睡台词：pack 层覆盖优先，无覆盖回落内置文案
+    animation.showMessage(
+      sleepPhrasePools.sleepEnter && sleepPhrasePools.sleepEnter.length > 0
+        ? pickPhrase(sleepPhrasePools.sleepEnter)
+        : pickPhrase(PET_PHRASES.sleep),
+    );
     // info 多套睡姿随机挑整套（start/loop/end 同套；未注入时用内置 main 包清单）
     const picked = pickSleepSet(sleepSets ?? BUILTIN_PACKS.main.sleep ?? []);
     if (!picked) {
@@ -162,7 +167,7 @@ export const usePetInteractions = ({
         sleepMarkRef.current.asleep();
       },
     });
-  }, [animation, sleepSets]);
+  }, [animation, sleepSets, sleepPhrasePools]);
 
   /** 睡眠系统（onSleep 闭包经引用调用；梦话周期睡中启动、醒来停止；台词取合并层） */
   const { markInteraction, markAsleep, markAwake } = useSleepSystem({
@@ -184,8 +189,11 @@ export const usePetInteractions = ({
       sleepMarkRef.current.awake();
       animation.phaseRef.current = 'wake';
       animation.clearIdleTimer();
-      /** 唤醒回应文案（气泡与语音同源） */
-      const wakeText = pickPhrase(PET_PHRASES.wake);
+      /** 唤醒回应文案（pack 层覆盖优先；气泡与语音同源） */
+      const wakeText =
+        sleepPhrasePools.sleepWake && sleepPhrasePools.sleepWake.length > 0
+          ? pickPhrase(sleepPhrasePools.sleepWake)
+          : pickPhrase(PET_PHRASES.wake);
       animation.showMessage(wakeText);
       speakThrottled(wakeText);
       animation.stageRef.current?.play(ANIMATION_GROUPS.sleepWake, {
@@ -194,7 +202,7 @@ export const usePetInteractions = ({
       return true;
     }
     return false;
-  }, [animation, speakThrottled]);
+  }, [animation, speakThrottled, sleepPhrasePools]);
 
   /**
    * 睡中被扰拒绝（睡觉阶段单击直接消化）：

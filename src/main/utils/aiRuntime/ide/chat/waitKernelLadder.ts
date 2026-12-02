@@ -2,8 +2,8 @@
  * waitKernelLadder — 空闲等待阶梯、单目标顶层窗口与配置上限归一化（纯逻辑）。
  */
 
-/** 空闲等待阶梯（毫秒）：多目标空闲等待上限逐级放宽，顶层控制在 5 分钟提示缓存寿命内 */
-export const WAIT_LADDER_MS = [5_000, 10_000, 30_000, 60_000, 300_000] as const;
+/** 空闲等待阶梯（毫秒）：多目标空闲等待上限逐级放宽，顶层小于 5 分钟提示缓存寿命 */
+export const WAIT_LADDER_MS = [5_000, 240_000] as const;
 
 /** 阶梯顶层下标 */
 export const WAIT_TOP_RUNG = WAIT_LADDER_MS.length - 1;
@@ -17,8 +17,11 @@ export const WAIT_IDLE_NOTICE_RUNG = 1;
 /** 缺省单次等待上限（阶梯起点） */
 export const WAIT_DEFAULT_LIMIT_MS = WAIT_LADDER_MS[0];
 
-/** 单次等待绝对上限（阶梯顶层；单目标一次取到） */
+/** 单次等待基础上限（阶梯顶层；单目标一次取到） */
 export const WAIT_MAX_LIMIT_MS = WAIT_LADDER_MS[WAIT_TOP_RUNG];
+
+/** 等待相对提示缓存寿命预留的余量（毫秒） */
+export const WAIT_CACHE_MARGIN_MS = 60_000;
 
 /** 定时器可接受的最大延迟（毫秒），超过会立即触发 */
 export const WAIT_TIMER_MAX_MS = 2_147_483_647;
@@ -109,8 +112,35 @@ export function waitLadderNextWindowMs(rung: number): number {
 }
 
 /**
+ * 计算等待顶层窗口：不超过阶梯顶层，且不超过缓存寿命减余量。
+ * 缓存寿命很短时按阶梯起点兜底，避免出现 0 窗口。
+ * @param cacheTtlMs 提示缓存寿命（毫秒；缺省或非法时取基础上限）
+ * @returns 顶层窗口（毫秒）
+ */
+export function resolveAgentWaitTopMs(cacheTtlMs?: number): number {
+	if (typeof cacheTtlMs !== 'number' || !Number.isFinite(cacheTtlMs) || cacheTtlMs <= 0) {
+		return WAIT_MAX_LIMIT_MS;
+	}
+	const cacheBound = Math.max(
+		Math.round(cacheTtlMs) - WAIT_CACHE_MARGIN_MS,
+		WAIT_LADDER_MS[0],
+	);
+	return Math.min(WAIT_MAX_LIMIT_MS, cacheBound);
+}
+
+/**
+ * 读取指定级别窗口；顶层使用缓存寿命派生的上限。
+ * @param rung 阶梯级别
+ * @param topWindowMs 顶层窗口
+ * @returns 窗口时长（毫秒）
+ */
+function windowAtRung(rung: number, topWindowMs: number): number {
+	return clampWaitRung(rung) === WAIT_TOP_RUNG ? topWindowMs : waitLadderWindowMs(rung);
+}
+
+/**
  * 计算本次等待窗口：单目标直接取顶层，多目标按阶梯，再与配置上限、显式 timeout 取最小。
- * @param input 目标数量、阶梯级别、显式 timeout 与配置上限
+ * @param input 目标数量、阶梯级别、显式 timeout、缓存寿命与配置上限
  * @returns 本次窗口与下一次窗口计划
  */
 export function resolveWaitWindowPlan(input: {
@@ -122,14 +152,16 @@ export function resolveWaitWindowPlan(input: {
 	targetCount: number;
 	/** 配置上限（毫秒；0/非法值不设上限） */
 	configuredMs?: number;
+	/** 提示缓存寿命（毫秒；用于推导顶层上限） */
+	cacheTtlMs?: number;
 }): WaitWindowPlan {
 	// info 单目标没有别的可做，直接取顶层窗口；多目标仍按背靠背阶梯
 	const rung = input.targetCount === 1 ? WAIT_TOP_RUNG : clampWaitRung(input.rung);
 	const configuredCap = normalizeWaitWindowRequest(input.configuredMs);
 	const requestedCap = normalizeWaitWindowRequest(input.requestedMs);
-	const baseWindowMs = input.targetCount === 1 ? WAIT_MAX_LIMIT_MS : waitLadderWindowMs(rung);
-	const nextBaseWindowMs =
-		input.targetCount === 1 ? WAIT_MAX_LIMIT_MS : waitLadderNextWindowMs(rung);
+	const topWindowMs = resolveAgentWaitTopMs(input.cacheTtlMs);
+	const baseWindowMs = windowAtRung(rung, topWindowMs);
+	const nextBaseWindowMs = windowAtRung(clampWaitRung(rung) + 1, topWindowMs);
 	// info 有效窗口 = min(单目标最大窗口/多目标阶梯, 配置上限, 显式 timeout)
 	const windowMs = Math.min(
 		baseWindowMs,

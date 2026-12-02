@@ -23,6 +23,8 @@ interface ResponsesUsage {
   output_tokens_details?: {
     reasoning_tokens?: number;
   };
+  // info xAI 语音计费字段（顶层 seconds）随 usage.raw 原样透传
+  seconds?: number;
 }
 
 export interface ResponsesSseEvent {

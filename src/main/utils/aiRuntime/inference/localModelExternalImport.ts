@@ -23,6 +23,7 @@ import {
   readMarkerModelId,
   removeDirLink,
   removeVoiceMarker,
+  removeVoiceModelMarker,
   writeVoiceMarker,
 } from './externalModelFs'
 import { setExternalModelPath, getExternalModelPath } from './localModelSettings'
@@ -248,8 +249,11 @@ export async function clearExternalModel(kind: LocalModelKind, modelKey: string)
       kind === 'stt'
         ? Object.values(LOCAL_STT_MODELS).find((spec) => spec.repo === modelKey)?.tier
         : Object.values(LOCAL_TTS_MODELS).find((spec) => spec.repo === modelKey)?.id
-    if (markerModelId && (await readMarkerModelId(modelsDir)) === markerModelId) {
-      await removeVoiceMarker(modelsDir)
+    if (markerModelId) {
+      await removeVoiceModelMarker(modelsDir, markerModelId)
+      if ((await readMarkerModelId(modelsDir)) === markerModelId) {
+        await removeVoiceMarker(modelsDir)
+      }
     }
   }
   setExternalModelPath(kind, modelKey, null)

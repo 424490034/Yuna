@@ -3,7 +3,7 @@ import type { PluginInstallScope, PluginPanelState } from '../../types/pluginMar
 import type { PluginRuntimeState } from '../../types/pluginRuntimeTypes';
 import { useI18n } from '../../i18n';
 import { VoidSelect } from '../common/VoidSelect';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import { PluginUpgradePreviewModal, type PluginUpgradePreviewRow } from './PluginUpgradePreviewModal';
 import { PluginInstallProgressCard } from './plugins/PluginInstallProgressCard';
 import { PluginAutoUpdateCard } from './plugins/PluginAutoUpdateCard';
@@ -114,9 +114,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	const [toast, setToast] = useState<ToastState>(null);
 	const [expandedByMarketplace, setExpandedByMarketplace] = useState<Record<string, boolean>>({});
 	const [installScope, setInstallScope] = useState<PluginInstallScope>('user');
-	// 危险操作确认弹窗（替代阻塞式 window.confirm）：onConfirm 为用户确认后执行的动作
-	const [pendingConfirm, setPendingConfirm] = useState<{ title: string; content: string; onConfirm: () => boolean | Promise<boolean> | void | Promise<void> } | null>(null);
-	const [confirmBusy, setConfirmBusy] = useState(false);
 	// info 升级 dry-run 预览弹窗（预览确认后才触发真实升级）
 	const [upgradePreview, setUpgradePreview] = useState<{
 		pluginName: string;
@@ -374,6 +371,10 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 	);
 
 	const handleAddMarketplace = useCallback(async () => {
+		// info 请求进行中忽略重复触发（按钮禁用 + 回车提交共用同一守卫）
+		if (busyKey === 'add-marketplace') {
+			return;
+		}
 		const input = sourceInput.trim();
 		if (!input) {
 			setToastText('error', t('settings.plugins.emptySource'));
@@ -388,7 +389,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 		if (ok) {
 			setSourceInput('');
 		}
-	}, [invokePluginAction, setToastText, sourceInput, t]);
+	}, [busyKey, invokePluginAction, setToastText, sourceInput, t]);
 
 	const handleRefreshMarketplace = useCallback(
 		async (name: string) => {
@@ -434,17 +435,21 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 
 	const handleRemoveMarketplace = useCallback(
 		async (name: string) => {
-			// 确认弹窗改 antd Modal（阻塞式 window.confirm 会冻结 renderer）
-			setPendingConfirm({
+			// info 统一确认框（挂窗口根容器），确认后按钮自动进入 loading
+			settingsOverlayConfirm({
 				title: t('settings.plugins.removeMarketplaceTitle'),
 				content: t('settings.plugins.confirmRemoveMarketplace', { name }),
-				onConfirm: () =>
-					invokePluginAction(
+				okText: t('common.confirm'),
+				cancelText: t('common.cancel'),
+				danger: true,
+				onOk: async () => {
+					await invokePluginAction(
 						`remove:${name}`,
 						'plugins:removeMarketplace',
 						{ name },
 						t('settings.plugins.marketplaceRemoved')
-					),
+					);
+				},
 			});
 		},
 		[invokePluginAction, t]
@@ -551,19 +556,23 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				setToastText('error', error instanceof Error ? error.message : t('settings.plugins.operationFailed'));
 				return;
 			}
-			// 确认弹窗统一走 antd Modal（阻塞式 window.confirm 会冻结 renderer）
-			setPendingConfirm({
+			// info 统一确认框（挂窗口根容器），确认后按钮自动进入 loading
+			settingsOverlayConfirm({
 				title: t('settings.plugins.uninstallPluginTitle'),
 				content: wouldDelete
 					? t('settings.plugins.confirmUninstallPlugin', { name: pluginName })
 					: t('settings.plugins.uninstallKeptHint', { name: pluginName }),
-				onConfirm: () =>
-					invokePluginAction(
+				okText: t('common.confirm'),
+				cancelText: t('common.cancel'),
+				danger: true,
+				onOk: async () => {
+					await invokePluginAction(
 						`uninstall:${installDir}`,
 						'plugins:uninstall',
 						{ installDir },
 						t('settings.plugins.pluginUninstalled')
-					),
+					);
+				},
 			});
 		},
 		[invokePluginAction, shell, setToastText, t]
@@ -754,9 +763,14 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 							className="ref-settings-agent-new-btn ref-settings-agent-new-btn--emph"
 							onClick={() => void handleAddMarketplace()}
 							disabled={busyKey === 'add-marketplace'}
+							aria-busy={busyKey === 'add-marketplace'}
 						>
 							<IconPlug />
-							<span>{t('settings.plugins.addMarketplace')}</span>
+							<span>
+								{busyKey === 'add-marketplace'
+									? t('common.loading')
+									: t('settings.plugins.addMarketplace')}
+							</span>
 						</button>
 					</div>
 					<p className="ref-settings-proxy-hint">{t('settings.plugins.examplesLabel')}: {sourceExamples.join('  ·  ')}</p>
@@ -1087,7 +1101,6 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 					}
 				}}
 			/>
-
 			{/* 插件配置弹窗：字段由插件 Config schema 投影，保存后热更 */}
 			<PluginConfigModal
 				shell={shell}
@@ -1105,31 +1118,7 @@ export function SettingsPluginsPanel({ shell, workspaceOpen }: Props) {
 				onClose={() => setDoctorTarget(null)}
 			/>
 
-			{/* 危险操作确认弹窗：替代阻塞式 window.confirm */}
-			<EditorThemeModal
-				open={pendingConfirm != null}
-				title={pendingConfirm?.title ?? null}
-				cancelText={t('common.cancel')}
-				confirmLoading={confirmBusy}
-				okButtonProps={{ danger: true }}
-				zIndex={12000}
-				destroyOnHidden
-				onOk={async () => {
-					if (!pendingConfirm) {
-						return;
-					}
-					setConfirmBusy(true);
-					try {
-						await pendingConfirm.onConfirm();
-					} finally {
-						setConfirmBusy(false);
-						setPendingConfirm(null);
-					}
-				}}
-				onCancel={() => setPendingConfirm(null)}
-			>
-				{pendingConfirm?.content ?? null}
-			</EditorThemeModal>
+			{/* 危险操作确认：vite 侧统一为 settingsOverlayConfirm（挂窗口根容器），不再使用 EditorThemeModal */}
 		</div>
 	);
 }

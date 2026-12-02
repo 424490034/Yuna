@@ -2,9 +2,10 @@
 // info 集中处理确认弹窗、目录选择、转换/监听提交与反馈提示
 
 import { useCallback, useState } from 'react'
-import { Modal, message } from 'antd'
+import { message } from 'antd'
 import type { TFunction } from '../../../../../i18n/types'
 import { useFileeConvert, useFileeReveal, useFileeWatch } from '../../../../../apis/filee'
+import { settingsOverlayConfirm } from '../../../SettingsOverlayShells'
 import { useFileePick } from './useFileePick'
 import type { FileeConvertBody, FileeWatchBody } from '../filee.types'
 import type { FileeSettingsController } from './useFileeSettings'
@@ -29,7 +30,6 @@ export interface FileePanelActions {
   submittingConvert: boolean
   submittingWatch: boolean
   dirPending: boolean
-  attachRoot: (node: HTMLDivElement | null) => void
   changeInstallDir: () => Promise<void>
   resetInstallDir: () => Promise<void>
   removeCli: () => void
@@ -42,15 +42,9 @@ export interface FileePanelActions {
   toggleMcp: (next: boolean) => Promise<void>
 }
 
-// info 解析弹窗挂载容器（挂到当前窗口根，避免被遮挡）
-function resolveModalContainer(containerEl: HTMLElement | null): HTMLElement | false {
-  return containerEl ?? document.getElementById('root') ?? false
-}
-
 // info 转换内核面板操作 Hook
 export function useFileePanelActions(input: UseFileePanelActionsInput): FileePanelActions {
   const { t, cliReady, settings, cli, engines, tasks, mcp } = input
-  const [containerEl, setContainerEl] = useState<HTMLElement | null>(null)
   const [submittingConvert, setSubmittingConvert] = useState(false)
   const [submittingWatch, setSubmittingWatch] = useState(false)
   const [dirPending, setDirPending] = useState(false)
@@ -58,12 +52,6 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
   const [, watchRequest] = useFileeWatch()
   const [, revealRequest] = useFileeReveal()
   const { pickDirectory } = useFileePick()
-
-  // info 根容器回调：定位设置浮层根作为弹窗挂载点
-  const attachRoot = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    setContainerEl(node.closest<HTMLElement>('.ref-settings-root') ?? document.getElementById('root'))
-  }, [])
 
   // info 保存目录并刷新 CLI 快照
   const applyInstallDir = useCallback(
@@ -93,15 +81,14 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
       await applyInstallDir(dir)
       return
     }
-    Modal.confirm({
+    settingsOverlayConfirm({
       title: t('settings.filee.cli.changeDirConfirmTitle'),
       content: t('settings.filee.cli.changeDirConfirmContent'),
       okText: t('settings.filee.cli.changeDirConfirmOk'),
       cancelText: t('settings.filee.cli.cancel'),
-      getContainer: resolveModalContainer(containerEl),
       onOk: () => applyInstallDir(dir),
     })
-  }, [applyInstallDir, cliReady, containerEl, pickDirectory, t])
+  }, [applyInstallDir, cliReady, pickDirectory, t])
 
   // info 恢复默认运行时目录
   const resetInstallDir = useCallback(async (): Promise<void> => {
@@ -110,16 +97,15 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
 
   // info 移除运行时
   const removeCli = useCallback(() => {
-    Modal.confirm({
+    settingsOverlayConfirm({
       title: t('settings.filee.cli.removeConfirmTitle'),
       content: t('settings.filee.cli.removeConfirmContent'),
       okText: t('settings.filee.cli.removeConfirmOk'),
       cancelText: t('settings.filee.cli.cancel'),
-      okButtonProps: { danger: true },
-      getContainer: resolveModalContainer(containerEl),
+      danger: true,
       onOk: () => cli.remove(),
     })
-  }, [cli, containerEl, t])
+  }, [cli, t])
 
   // info 安装引擎（失败提示）
   const installEngine = useCallback(
@@ -136,13 +122,12 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
   // info 移除引擎（确认 + 失败提示）
   const removeEngine = useCallback(
     (engineId: string, engineName: string) => {
-      Modal.confirm({
+      settingsOverlayConfirm({
         title: t('settings.filee.engines.removeConfirmTitle'),
         content: t('settings.filee.engines.removeConfirmContent', { name: engineName }),
         okText: t('settings.filee.engines.removeConfirmOk'),
         cancelText: t('settings.filee.cli.cancel'),
-        okButtonProps: { danger: true },
-        getContainer: resolveModalContainer(containerEl),
+        danger: true,
         onOk: async () => {
           try {
             await engines.remove(engineId)
@@ -152,7 +137,7 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
         },
       })
     },
-    [containerEl, engines, t],
+    [engines, t],
   )
 
   // info 提交转换
@@ -231,7 +216,6 @@ export function useFileePanelActions(input: UseFileePanelActionsInput): FileePan
     submittingConvert,
     submittingWatch,
     dirPending,
-    attachRoot,
     changeInstallDir,
     resetInstallDir,
     removeCli,

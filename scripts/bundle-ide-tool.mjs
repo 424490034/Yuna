@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NATIVE_PLATFORMS, formatMatrixReport, validateNativesMatrix } from './natives-matrix.mjs';
 
 // info 仓库根目录（脚本位于 scripts/ 下）
 const appRoot = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -60,6 +61,9 @@ const bunExe = path.join(
 // info 需随产物分发的外置 natives：主包 + 按当前平台动态探测的 pi-natives-* 子包（跨平台打包不硬编码）
 // info pi-natives optionalDependencies 声明 linux/darwin/win32 × x64/arm64 六个平台包，bun install 只装当前平台
 
+// info win32-arm64 平台子包在引擎目标版本缺失时的暂用版本；其余平台必须与 JS 主包同版本
+const NATIVES_ARM64_FALLBACK_VERSION = '19.2.0';
+
 /** 探测 staging 实际安装的 natives 包名（主包 + 按当前平台动态探测的 pi-natives-* 子包；跨平台打包不硬编码） */
 function listNativePackages() {
   const scopeDir = path.join(staging, 'node_modules', '@oh-my-pi');
@@ -81,6 +85,20 @@ function runBunInstall() {
   }
 }
 
+/** win32-arm64 缺失目标版本时，显式安装暂用版本并返回是否成功 */
+function installArm64NativesFallback() {
+  if (process.platform !== 'win32' || process.arch !== 'arm64') return false;
+  console.warn(
+    `[bundle-ide-tool] 引擎目标版本缺少 pi-natives-win32-arm64，暂用 ${NATIVES_ARM64_FALLBACK_VERSION}`,
+  );
+  const result = spawnSync(
+    bunExe,
+    ['add', `@oh-my-pi/pi-natives-win32-arm64@${NATIVES_ARM64_FALLBACK_VERSION}`],
+    { cwd: staging, stdio: 'inherit' },
+  );
+  return result.status === 0;
+}
+
 /** 探测 natives 包名（平台子包缺失时视为残缺安装，自动 bun install 修复一次，仍缺失则 fail-loud） */
 function detectNativePackages() {
   // info 残缺 node_modules（安装中断/手工清理）会缺平台子包，先补装再复查
@@ -88,6 +106,10 @@ function detectNativePackages() {
   if (!packages.some((name) => name.startsWith('pi-natives-'))) {
     console.log('[bundle-ide-tool] 未检测到 pi-natives 平台子包，执行 bun install 修复...');
     runBunInstall();
+    packages = listNativePackages();
+  }
+  // info win32-arm64 平台上游缺目标版本：按暂用版本补装一次，仍缺失则 fail-loud
+  if (!packages.some((name) => name.startsWith('pi-natives-')) && installArm64NativesFallback()) {
     packages = listNativePackages();
   }
   if (!packages.some((name) => name.startsWith('pi-natives-'))) {
@@ -133,7 +155,15 @@ cpSync(sourceAiDir, stagingAiDir, {
   recursive: true,
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
-cpSync(sourceRelayV2Dir, stagingRelayV2Dir, {
+// info worker 共享安全契约位于 aiRuntime/securityCore，仅含纯环境/路径工具，需要一并镜像
+cpSync(
+  path.join(appRoot, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+  path.join(staging, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+  {
+    recursive: true,
+    filter: (source) => !source.includes(`${path.sep}__tests__`),
+  },
+);cpSync(sourceRelayV2Dir, stagingRelayV2Dir, {
   recursive: true,
   filter: (source) => !source.includes(`${path.sep}__tests__`),
 });
@@ -259,6 +289,23 @@ console.log('[bundle-ide-tool] natives 已拷贝到 staging/vendor');
 const distNodeModules = path.join(distDir, 'node_modules');
 rmSync(distNodeModules, { recursive: true, force: true });
 cpSync(path.join(staging, 'vendor'), distNodeModules, { recursive: true });
+
+// info 5.2 平台原生包矩阵校验：校验主包/平台 leaf 版本一致（arm64 缺失目标版本时允许显式回退并告警）
+const matrixPlatform = `${process.platform}-${process.arch}`;
+if (NATIVE_PLATFORMS.includes(matrixPlatform)) {
+  const matrixReport = validateNativesMatrix({ root: distNodeModules, platforms: [matrixPlatform] });
+  if (!matrixReport.ok) {
+    console.error('[bundle-ide-tool] 平台原生包矩阵校验失败');
+    console.error(formatMatrixReport(matrixReport));
+    process.exit(1);
+  }
+  for (const warning of matrixReport.warnings) {
+    console.warn(`[bundle-ide-tool] 原生包矩阵告警: ${warning}`);
+  }
+  console.log(`[bundle-ide-tool] 原生包矩阵校验通过 (${matrixPlatform})`);
+} else {
+  console.warn(`[bundle-ide-tool] 当前平台 ${matrixPlatform} 不在原生包矩阵内，跳过矩阵校验`);
+}
 
 // info 6. 握手自检：spawn dist 产物，等 ready 帧后 ping，收 ok 即通过
 /** 握手自检：以 dist 为 cwd 启动产物并完成 ready+ping 往返 */

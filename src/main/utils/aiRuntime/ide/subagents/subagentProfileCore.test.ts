@@ -50,9 +50,18 @@ describe('normalizeSubagent', () => {
       enabled: false,
       origin: 'user',
       model: '',
-      tools: [],
       thinkingLevel: '',
     });
+  });
+
+  it('tools 缺省不写入（继承默认），显式空数组保留为空允许清单', () => {
+    expect(normalizeSubagent({ id: 'a', name: 'a' }, 'user')).not.toHaveProperty('tools');
+    expect(normalizeSubagent({ id: 'b', name: 'b', tools: [] }, 'user')?.tools).toEqual([]);
+  });
+
+  it('tools 非法声明按空允许清单收紧（不放宽权限）', () => {
+    const def = normalizeSubagent({ id: 'a', name: 'a', tools: 42 }, 'disk');
+    expect(def?.tools).toEqual([]);
   });
 
   it('model/tools/thinkingLevel frontmatter 归一', () => {

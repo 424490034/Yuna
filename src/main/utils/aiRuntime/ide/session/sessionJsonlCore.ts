@@ -58,6 +58,14 @@ export function resetSessionFullReadCount(): void {
   fullReadInvocationCount = 0;
 }
 
+// info 会话 header 的分叉来源元数据（父会话 id + 分支锚点 entry id）
+export interface SessionHeaderForkOrigin {
+  // info 来源会话 id（父指针）
+  sessionId: string;
+  // info 来源会话中的分支锚点 entry id
+  entryId: string;
+}
+
 // info 会话 header 元数据
 export interface SessionHeaderMeta {
   // info 线程 id
@@ -70,6 +78,8 @@ export interface SessionHeaderMeta {
   createdAt: number;
   // info 续写来源线程 id（本文件续写该会话时为非空；普通会话缺省）
   continuationOf?: string;
+  // info 分叉来源（本会话由来源会话锚点分叉创建；普通会话缺省）
+  forkedFrom?: SessionHeaderForkOrigin;
 }
 
 // info 解析后的 header（含定宽原文与去尾空白标题）
@@ -122,8 +132,24 @@ export function encodeHeaderLine(meta: SessionHeaderMeta): string {
     title: padTitle(meta.title),
     // info 续写关联仅在显式续写时写入，普通会话 header 保持既有字节形状
     ...(meta.continuationOf ? { continuationOf: meta.continuationOf } : {}),
+    // info 分叉来源仅在 fork 创建时写入，普通会话 header 保持既有字节形状
+    ...(meta.forkedFrom ? { forkedFrom: meta.forkedFrom } : {}),
   };
   return `${JSON.stringify(payload)}\n`;
+}
+
+// info 解析分叉来源（非对象/缺字段一律降级为未分叉，不阻断 header 其它字段）
+function parseForkOrigin(value: unknown): SessionHeaderForkOrigin | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as { sessionId?: unknown; entryId?: unknown };
+  const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : '';
+  const entryId = typeof record.entryId === 'string' ? record.entryId.trim() : '';
+  if (!sessionId || !entryId) {
+    return undefined;
+  }
+  return { sessionId, entryId };
 }
 
 // info 构造降级 header（损坏时版本 0、空线程 id，带 damaged 标记）
@@ -158,6 +184,7 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
     createdAt?: unknown;
     title?: unknown;
     continuationOf?: unknown;
+    forkedFrom?: unknown;
   };
   const rawTitle = typeof parsed.title === 'string' ? parsed.title : '';
   const version =
@@ -166,6 +193,7 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
     typeof parsed.continuationOf === 'string' && parsed.continuationOf.length > 0
       ? parsed.continuationOf
       : undefined;
+  const forkedFrom = parseForkOrigin(parsed.forkedFrom);
   return {
     version,
     threadId: typeof parsed.threadId === 'string' ? parsed.threadId : '',
@@ -175,6 +203,7 @@ export function parseHeaderLineSafe(line: string): ParsedSessionHeader {
     rawTitle,
     damaged: false,
     ...(continuationOf ? { continuationOf } : {}),
+    ...(forkedFrom ? { forkedFrom } : {}),
   };
 }
 

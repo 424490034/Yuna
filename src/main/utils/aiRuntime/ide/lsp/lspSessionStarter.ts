@@ -10,6 +10,7 @@ import { aiLogger } from '../../../logger';
 import type { ScopedLspServerConfig } from '../plugins/pluginLspTypes';
 import { buildInitializeParams } from './lspInitialize';
 import { LspJsonRpcClient } from './lspJsonRpcClient';
+import { buildTypescriptInitializationOptions } from './lspTypescriptFallback';
 import type { LspServerSpec } from './lspServerProcess';
 import type { LspSessionHandle, LspSessionStarter } from './lspSessionManager';
 
@@ -98,7 +99,24 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 				onError: (error) => aiLogger.error(`[ide-lsp] ${serverId} 连接异常: ${error.message}`),
 			}
 		);
-		await client.start(buildInitializeParams({ workspaceRoot }));
+		const initializationOptions = buildTypescriptInitializationOptions({
+			workspaceRoot,
+			serverId,
+			...(config.command ? { command: config.command } : {}),
+			...(config.args ? { args: config.args } : {}),
+		});
+		try {
+			await client.start(
+				buildInitializeParams({
+					workspaceRoot,
+					...(initializationOptions ? { initializationOptions } : {}),
+				})
+			);
+		} catch (error: unknown) {
+			// info 握手失败时客户端已整杀进程树；此处兜底同步释放，避免调用方继续持有半开会话
+			client.disposeSync();
+			throw error;
+		}
 		return {
 			isRunning: () => client.isRunning(),
 			request: (type, params, timeoutMs) => client.request(type, params, timeoutMs),
@@ -110,6 +128,7 @@ export function createLspSessionStarter(options: LspSessionStarterOptions = {}):
 			onRegistration: (listener) => client.onRegistration(listener),
 			onUnregistration: (listener) => client.onUnregistration(listener),
 			notifyWatchedFiles: (changes) => client.notifyWatchedFiles(changes),
+			waitForProjectLoaded: () => client.waitForProjectLoaded(),
 		};
 	};
 }

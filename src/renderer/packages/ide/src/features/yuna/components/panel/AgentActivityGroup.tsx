@@ -24,6 +24,7 @@ import {
 } from 'react';
 import type { ActivityGroupSegment, ActivitySegment } from '../../utils/agentChatSegments';
 import { AnimatedHeightReveal } from '../common/AnimatedHeightReveal';
+import { AgentMediaAttachments } from './media/AgentMediaAttachments';
 // info 工具结果卡懒加载（与 ChatMarkdown 同因）：静态导入会把 agentResultMonaco →
 // info extHostBoot → monaco 重包闭包带进轻量窗口的动态导入预取表
 const AgentResultCard = lazy(() =>
@@ -265,6 +266,12 @@ function ActivityRow({
 					)}
 				</div>
 			</div>
+			{/* info 媒体产物（图片读取等）：字段存在时展示，缺失时不渲染 */}
+			<AgentMediaAttachments
+				mediaPath={item.mediaPath}
+				displayTargets={item.displayTargets}
+				onOpenFile={onOpenFile ? (path) => onOpenFile(path) : undefined}
+			/>
 			{hasExpandableBody ? (
 				<AnimatedHeightReveal open={expandedBody}>
 					<div className="ref-activity-group-row-rest">

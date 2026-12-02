@@ -1,8 +1,8 @@
 // info 知识库设置面板（分组导航 + 列表 + 新建/编辑/恢复/向量模型/详情）
 import { useCallback, useState } from 'react';
-import { Button, Input, Modal, Pagination, Select, message } from 'antd';
+import { Button, Input, Pagination, Select, message } from 'antd';
 import { PlusOutlined, SettingOutlined } from '@ant-design/icons';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 import {
   useKnowledgeBaseDelete,
   useKnowledgeBaseEdit,
@@ -51,13 +51,12 @@ export function KnowledgeSettingsPanel() {
   /** 删除知识库 */
   const removeBase = useCallback(
     (base: KnowledgeBaseModel) => {
-      Modal.confirm({
+      settingsOverlayConfirm({
         title: '确认删除知识库？',
         content: `删除后将无法恢复：${base.name}`,
         okText: '删除',
         cancelText: '取消',
-        okButtonProps: { danger: true },
-        getContainer: getYunaRootPopupContainer,
+        danger: true,
         onOk: async () => {
           try {
             await deleteBase({ data: { id: base.id } });

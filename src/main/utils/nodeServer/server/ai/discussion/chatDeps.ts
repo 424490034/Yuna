@@ -9,6 +9,7 @@ import type { AnyAgentTool } from '../../../../ai/tools/_shared/toolTypes';
 import { webSearchTool } from '../../../../ai/tools/openclaw/web/webSearchTool';
 import { webFetchTool } from '../../../../ai/tools/openclaw/webFetch/tool';
 import type { DiscussionTurnDeps } from './chat';
+import { mapTurnStream } from './turnStream';
 
 /** 单轮内最大工具步数（搜索+抓取一般 2~3 步，留余量防跑飞） */
 const DISCUSSION_MAX_TOOL_STEPS = 4;
@@ -37,6 +38,9 @@ function resolveModelConfig() {
   return resolution.config;
 }
 
+/** 单次生成默认输出 token 预算（思考模型思考 token 计入输出预算，512 会把正文挤空） */
+const GENERATE_ONCE_MAX_TOKENS = 2048;
+
 /** 默认依赖：aiRuntime 默认模型解析 + ai 包流式/单次生成（getter 惰性求值，随模型切换刷新） */
 export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
   streamText: (params) => {
@@ -52,8 +56,8 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
       // info 重试由传输层兜底，关闭 SDK 层重试防叠加（与 ideChatService 同口径）
       maxRetries: 0,
     });
-    // info textStream 异步迭代转 text-delta 事件流（讨论回合统一形状）
-    return mapTextStream(result.textStream);
+    // info fullStream 异步迭代转回合事件流（text-delta 正文 + tool-call 状态步）
+    return mapTurnStream(result.fullStream);
   },
   generateOnce: async (params) => {
     const config = resolveModelConfig();
@@ -64,7 +68,7 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
       ...(params.messages && params.messages.length > 0
         ? { messages: [...params.messages, { role: 'user' as const, content: params.prompt }] }
         : { prompt: params.prompt }),
-      maxOutputTokens: 512,
+      maxOutputTokens: params.maxOutputTokens ?? GENERATE_ONCE_MAX_TOKENS,
       abortSignal: params.abortSignal,
     });
     return res.text;
@@ -73,11 +77,6 @@ export const defaultDiscussionTurnDeps: DiscussionTurnDeps = {
   getModelLabel: () => resolveModelConfig().modelId,
 };
 
-/** 将 ai 包 textStream 转为讨论回合的 text-delta 异步迭代 */
-async function* mapTextStream(
-  textStream: AsyncIterable<string>,
-): AsyncIterable<{ type: 'text-delta'; textDelta: string }> {
-  for await (const delta of textStream) {
-    yield { type: 'text-delta', textDelta: delta };
-  }
-}
+/** 回合流块（讨论回合统一形状：文本增量 + 工具调用步）；映射实现见 turnStream.ts */
+export type TurnStreamChunk = { type: 'text-delta'; textDelta: string } | { type: 'tool-call'; toolName: string };
+

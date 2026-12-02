@@ -91,21 +91,27 @@ describe('BriefCard', () => {
     expect(counts[0]?.textContent).toBe('1');
   });
 
-  it('下一步行动默认展开其余节收起；点击切换', () => {
-    renderCard({ brief: makeBrief(), onSendText: jest.fn(), onContinue: jest.fn() });
+  it('下一步行动默认展开其余节收起；点击切换（grid 折叠语义）', () => {
+    const { container } = renderCard({ brief: makeBrief(), onSendText: jest.fn(), onContinue: jest.fn() });
 
     // info 第 7 节（建议与下一步）默认展开：checkbox 可见
     expect(screen.getByText('确认注入')).toBeInTheDocument();
-    // info 第 1 节默认收起：条目文本不可见
-    expect(screen.queryByText('聚焦：语音讨论功能')).not.toBeInTheDocument();
+    // info 第 1 节默认收起：折叠容器无 is-open（grid-template-rows 0fr 视觉隐藏，aria-expanded=false 表可达性）
+    const heads = container.querySelectorAll<HTMLButtonElement>('.ref-vb-section-head');
+    const firstBody = heads[0]?.parentElement?.querySelector('.ref-vb-section-body');
+    expect(heads[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(firstBody?.classList.contains('is-open')).toBe(false);
 
-    // info 点击第 1 节头 → 展开
+    // info 点击第 1 节头 → 展开（折叠容器加 is-open）
     fireEvent.click(screen.getByText('目标与边界（Human Frame）'));
     expect(screen.getByText('聚焦：语音讨论功能')).toBeInTheDocument();
+    expect(heads[0]?.getAttribute('aria-expanded')).toBe('true');
+    expect(firstBody?.classList.contains('is-open')).toBe(true);
 
-    // info 再点击 → 收起
+    // info 再点击 → 收起（折叠容器移除 is-open）
     fireEvent.click(screen.getByText('目标与边界（Human Frame）'));
-    expect(screen.queryByText('聚焦：语音讨论功能')).not.toBeInTheDocument();
+    expect(heads[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(firstBody?.classList.contains('is-open')).toBe(false);
   });
 
   it('checkbox 勾选为本地 state', () => {

@@ -3,26 +3,36 @@ import { ensureAgentMeshWired, isAgentMeshEnabled, resetAgentMeshForTests } from
 describe('meshHost', () => {
   afterEach(() => resetAgentMeshForTests());
 
-  it('isAgentMeshEnabled：缺省关闭，显式开启才启用', () => {
-    expect(isAgentMeshEnabled(undefined)).toBe(false);
-    expect(isAgentMeshEnabled({})).toBe(false);
-    expect(isAgentMeshEnabled({ irc: { enabled: true } })).toBe(false);
+  it('isAgentMeshEnabled：task.crossInstance 缺省开启', () => {
+    expect(isAgentMeshEnabled(undefined)).toBe(true);
+    expect(isAgentMeshEnabled({})).toBe(true);
+    expect(isAgentMeshEnabled({ irc: { enabled: true } })).toBe(true);
+    expect(isAgentMeshEnabled({ 'task.crossInstance': true })).toBe(true);
     expect(isAgentMeshEnabled({ 'irc.mesh': true })).toBe(true);
-    expect(isAgentMeshEnabled({ irc: { mesh: true } })).toBe(true);
   });
 
-  it('isAgentMeshEnabled：IRC 关闭时 mesh 一并关闭', () => {
-    expect(isAgentMeshEnabled({ 'irc.enabled': false, 'irc.mesh': true })).toBe(false);
-    expect(isAgentMeshEnabled({ irc: false, 'irc.mesh': true })).toBe(false);
+  it('isAgentMeshEnabled：显式关闭跨实例或 IRC 时退出', () => {
+    expect(isAgentMeshEnabled({ 'task.crossInstance': false })).toBe(false);
+    expect(isAgentMeshEnabled({ task: { crossInstance: false } })).toBe(false);
+    expect(isAgentMeshEnabled({ 'irc.mesh': false })).toBe(false);
+    expect(isAgentMeshEnabled({ 'irc.enabled': false })).toBe(false);
+    expect(isAgentMeshEnabled({ irc: false })).toBe(false);
     expect(isAgentMeshEnabled({ irc: { enabled: false, mesh: true } })).toBe(false);
   });
 
-  it('ensureAgentMeshWired：缺少绝对项目目录时不接入', () => {
-    expect(() => ensureAgentMeshWired({ projectDir: null, settings: { 'irc.mesh': true } })).not.toThrow();
-    expect(() => ensureAgentMeshWired({ projectDir: 'relative/path', settings: { 'irc.mesh': true } })).not.toThrow();
+  it('isAgentMeshEnabled：task.crossInstance 优先于旧键', () => {
+    expect(isAgentMeshEnabled({ 'task.crossInstance': true, 'irc.mesh': false })).toBe(true);
+    expect(isAgentMeshEnabled({ 'task.crossInstance': false, 'irc.mesh': true })).toBe(false);
   });
 
-  it('ensureAgentMeshWired：未开启 mesh 时不接入', () => {
-    expect(() => ensureAgentMeshWired({ projectDir: '/proj', settings: {} })).not.toThrow();
+  it('ensureAgentMeshWired：缺少绝对项目目录时不接入', () => {
+    expect(() => ensureAgentMeshWired({ projectDir: null, settings: {} })).not.toThrow();
+    expect(() => ensureAgentMeshWired({ projectDir: 'relative/path', settings: {} })).not.toThrow();
+  });
+
+  it('ensureAgentMeshWired：显式关闭跨实例时不接入', () => {
+    expect(() =>
+      ensureAgentMeshWired({ projectDir: '/proj', settings: { 'task.crossInstance': false } }),
+    ).not.toThrow();
   });
 });

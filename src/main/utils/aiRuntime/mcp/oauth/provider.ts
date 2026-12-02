@@ -23,6 +23,8 @@ export interface McpOAuthClientProviderOptions {
   callbackUrl: string;
   // info 静默模式：redirectToAuthorization 抛错替代弹浏览器（自动重连路径不允许用户交互）
   silent?: boolean;
+  // info 授权请求 scope（step-up 时取 granted∪advertised∪challenged 并集）
+  scopes?: string;
 }
 
 // info MCP OAuth 客户端 Provider
@@ -34,11 +36,14 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   private silent: boolean;
   // info OAuth state（防 CSRF：SDK 下发到授权 URL，回调服务器据此强校验）
   private oauthState: string | null = null;
+  // info 本次授权请求的 scope（并集）
+  private scopes: string | undefined;
 
   constructor(options: McpOAuthClientProviderOptions) {
     this.storage = new ElectronOAuthStorage(options.serverUrlHash);
     this.callbackUrl = options.callbackUrl;
     this.silent = options.silent === true;
+    this.scopes = options.scopes?.trim() || undefined;
   }
 
   // info 生成/返回 OAuth state（SDK 构建授权 URL 时调用，同一轮授权复用同一值）
@@ -68,6 +73,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       response_types: ['code'],
       client_name: 'yuna-platform',
       client_uri: 'https://github.com/',
+      ...(this.scopes ? { scope: this.scopes } : {}),
     };
   }
 

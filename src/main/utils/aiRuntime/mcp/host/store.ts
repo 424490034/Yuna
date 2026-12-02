@@ -1,7 +1,7 @@
 // info MCP host 共享 store：记录 server era 与可缓存结果
 // info modern 上游一个进程服务所有会话，store 让“已知 server 无需启动进程即可列工具”
-// info 键是 contract.ts 的身份哈希；不保存配置、请求头或环境值
-// info P0 使用原子写的 JSON 文件，进程内多会话共享；跨进程共享留给 P8-04 daemon 统一存储
+// info era 键已改为 public identity（不含凭据），store 版本升至 2；旧版本迁移保留结果、丢弃旧 era 键
+// info 多进程可同时读写同一 JSON 文件：写操作经文件锁串行，避免并发迁移或丢更新
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,11 +9,17 @@ import { isRecord, stableStringify } from './contract';
 import type { McpEra } from './contract';
 
 // info store 结构版本
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 // info 文件名
 const DB_FILE = 'cache.json';
 // info 未被读取的条目保留时长：30 天
 const UNUSED_ENTRY_MS = 30 * 24 * 60 * 60 * 1000;
+// info 锁文件被认为是陈旧锁的年龄
+const LOCK_STALE_MS = 5000;
+// info 获取锁的最长等待
+const LOCK_WAIT_MS = 2000;
+// info 获取锁的轮询间隔
+const LOCK_POLL_MS = 10;
 
 // info legacy server 的默认新鲜窗口（server 自身不声明 TTL）
 export const MCP_LEGACY_TTL_MS = UNUSED_ENTRY_MS;
@@ -74,6 +80,40 @@ function parseResult(value: unknown): McpCacheEntry | undefined {
   return { result: value.result, receivedAt: value.receivedAt, ttlMs: value.ttlMs };
 }
 
+// info 同步短睡，避免拿锁时阻塞事件循环过久
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// info 纯内存迁移：v1 保留结果、丢弃旧 era 键；未知版本重建
+function normalizeStoreFile(value: unknown): { data: StoreFile; migrated: boolean } {
+  const data = emptyFile();
+  if (!isRecord(value)) return { data, migrated: false };
+  const version = typeof value.version === 'number' ? value.version : 0;
+  // info v1 → v2：era 键语义变化，旧记录不可复用；结果结构未变
+  const migrated = version === 1;
+  if (version !== 1 && version !== SCHEMA_VERSION) return { data, migrated: false };
+  if (version === SCHEMA_VERSION && isRecord(value.eras)) {
+    for (const key of Object.keys(value.eras)) {
+      const record = value.eras[key];
+      if (!isRecord(record)) continue;
+      if (record.era !== 'modern' && record.era !== 'legacy') continue;
+      if (typeof record.probedAt !== 'number') continue;
+      data.eras[key] = { era: record.era, probedAt: record.probedAt };
+    }
+  }
+  if (isRecord(value.results)) {
+    for (const key of Object.keys(value.results)) {
+      const record = value.results[key];
+      const entry = parseResult(record);
+      if (!entry || !isRecord(record)) continue;
+      const usedAt = typeof record.usedAt === 'number' ? record.usedAt : entry.receivedAt;
+      data.results[key] = { ...entry, usedAt };
+    }
+  }
+  return { data, migrated };
+}
+
 // info MCP 共享 store
 export class McpStore {
   readonly #file: string;
@@ -93,46 +133,113 @@ export class McpStore {
     return new McpStore(MEMORY_FILE);
   }
 
-  // info 惰性加载：文件缺失或损坏时重建；损坏文件先备份再重建
+  // info 从磁盘读取并迁移；文件缺失或彻底损坏时返回空
+  #readFromDisk(): { data: StoreFile; migrated: boolean } {
+    try {
+      const raw = fs.readFileSync(this.#file, 'utf8');
+      return normalizeStoreFile(JSON.parse(raw));
+    } catch {
+      return { data: emptyFile(), migrated: false };
+    }
+  }
+
+  // info 原子写：先写临时文件再 rename
+  #writeAtomic(data: StoreFile): void {
+    const tmp = `${this.#file}.${process.pid}.${Date.now()}.tmp`;
+    fs.mkdirSync(path.dirname(this.#file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
+    fs.renameSync(tmp, this.#file);
+  }
+
+  // info 在文件锁内执行写操作；拿不到锁时退化为尽力写（缓存可重建）
+  #withLock<T>(fn: () => T): T {
+    const lock = `${this.#file}.lock`;
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    let fd: number | undefined;
+    while (fd === undefined) {
+      try {
+        fd = fs.openSync(lock, 'wx');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return fn();
+        try {
+          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+            fs.rmSync(lock, { force: true });
+            continue;
+          }
+        } catch {
+          // info 锁在对端释放间隙消失：重试
+        }
+        if (Date.now() > deadline) return fn();
+        sleepSync(LOCK_POLL_MS);
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // info 关闭失败忽略
+      }
+      try {
+        fs.rmSync(lock, { force: true });
+      } catch {
+        // info 清理失败忽略
+      }
+    }
+  }
+
+  // info 写操作：锁内重新读盘，应用变更后原子写，避免并发丢更新
+  #mutate(apply: (data: StoreFile) => void): void {
+    if (this.#file === MEMORY_FILE) {
+      const data = this.#data ?? emptyFile();
+      apply(data);
+      this.#data = data;
+      return;
+    }
+    fs.mkdirSync(path.dirname(this.#file), { recursive: true });
+    this.#withLock(() => {
+      const { data } = this.#readFromDisk();
+      this.#pruneResults(data);
+      apply(data);
+      this.#writeAtomic(data);
+      this.#data = data;
+    });
+  }
+
+  // info 惰性加载：迁移结果一次写回
   #load(): StoreFile {
     if (this.#data) return this.#data;
     if (this.#file === MEMORY_FILE) {
       this.#data = emptyFile();
       return this.#data;
     }
-    try {
-      fs.mkdirSync(path.dirname(this.#file), { recursive: true });
-      const raw = fs.readFileSync(this.#file, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      this.#data = normalizeStoreFile(parsed);
-    } catch {
-      this.#data = emptyFile();
+    const { data, migrated } = this.#readFromDisk();
+    // info 迁移当次不按使用时间清理，保证旧版本缓存完整迁移后再参与后续淘汰
+    if (!migrated) {
+      this.#pruneResults(data);
     }
-    this.#prune();
+    this.#data = data;
+    if (migrated) this.#persistMigrated(data);
     return this.#data;
   }
 
-  // info 清理 30 天未读取的结果
-  #prune(): void {
-    if (!this.#data || this.#file === MEMORY_FILE) return;
-    const now = Date.now();
-    let changed = false;
-    for (const key of Object.keys(this.#data.results)) {
-      if (now - this.#data.results[key].usedAt > UNUSED_ENTRY_MS) {
-        delete this.#data.results[key];
-        changed = true;
-      }
-    }
-    if (changed) this.#persist();
+  // info 迁移写回：锁内确认仍是旧版本再写，避免覆盖其他进程已迁移的数据
+  #persistMigrated(data: StoreFile): void {
+    this.#withLock(() => {
+      const current = this.#readFromDisk();
+      // info 其他进程已完成迁移并写入更新数据：放弃本次写回
+      if (!current.migrated) return;
+      this.#writeAtomic(data);
+    });
   }
 
-  // info 原子落盘：先写临时文件再 rename
-  #persist(): void {
-    if (!this.#data || this.#file === MEMORY_FILE) return;
-    const tmp = `${this.#file}.${process.pid}.${Date.now()}.tmp`;
-    fs.mkdirSync(path.dirname(this.#file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(this.#data), 'utf8');
-    fs.renameSync(tmp, this.#file);
+  // info 清理 30 天未读取的结果
+  #pruneResults(data: StoreFile): void {
+    const now = Date.now();
+    for (const key of Object.keys(data.results)) {
+      if (now - data.results[key].usedAt > UNUSED_ENTRY_MS) delete data.results[key];
+    }
   }
 
   // info 读取 era 记录
@@ -142,59 +249,72 @@ export class McpStore {
 
   // info 写入 era 记录
   setEra(key: string, era: McpEra): void {
-    const data = this.#load();
-    data.eras[key] = { era, probedAt: Date.now() };
-    this.#persist();
+    const probedAt = Date.now();
+    this.#mutate((data) => {
+      data.eras[key] = { era, probedAt };
+    });
   }
 
-  // info 删除错误判定，下次重新探测
-  clearEra(key: string): void {
-    const data = this.#load();
-    delete data.eras[key];
-    this.#persist();
+  // info 仅当记录的 era 与失败判定一致时删除，下次重新探测
+  clearEra(key: string, era: McpEra): void {
+    this.#mutate((data) => {
+      if (data.eras[key]?.era === era) delete data.eras[key];
+    });
   }
 
   // info 读取结果（不论是否新鲜）
   get(key: string, method: string, params: string): McpCacheEntry | undefined {
     const data = this.#load();
-    const record = data.results[resultKey(key, method, params)];
+    const storedKey = resultKey(key, method, params);
+    const record = data.results[storedKey];
     if (!record) return undefined;
     const entry = parseResult(record);
     if (!entry) return undefined;
     if (Date.now() - record.usedAt > 24 * 60 * 60 * 1000) {
-      record.usedAt = Date.now();
-      this.#persist();
+      this.#touch(storedKey);
     }
     return entry;
   }
 
+  // info 刷新使用时间（只改 usedAt，避免整表重载）
+  #touch(storedKey: string): void {
+    if (this.#file === MEMORY_FILE) {
+      const record = this.#data?.results[storedKey];
+      if (record) record.usedAt = Date.now();
+      return;
+    }
+    const usedAt = Date.now();
+    this.#mutate((data) => {
+      const record = data.results[storedKey];
+      if (record) record.usedAt = usedAt;
+    });
+  }
+
   // info 写入结果
   put(key: string, method: string, params: string, result: Record<string, unknown>, ttlMs: number): void {
-    const data = this.#load();
-    const now = Date.now();
-    data.results[resultKey(key, method, params)] = {
-      result,
-      receivedAt: now,
-      ttlMs: Math.max(0, ttlMs),
-      usedAt: now,
-    };
-    this.#persist();
+    const receivedAt = Date.now();
+    this.#mutate((data) => {
+      data.results[resultKey(key, method, params)] = {
+        result,
+        receivedAt,
+        ttlMs: Math.max(0, ttlMs),
+        usedAt: receivedAt,
+      };
+    });
   }
 
   // info 失效指定方法（可限定参数）
   invalidate(key: string, methods: readonly string[], params?: string): void {
-    const data = this.#load();
-    let changed = false;
-    for (const method of methods) {
-      const prefix = `${key}\u0000${method}\u0000`;
-      for (const stored of Object.keys(data.results)) {
-        if (!stored.startsWith(prefix)) continue;
-        if (params !== undefined && stored !== resultKey(key, method, params)) continue;
-        delete data.results[stored];
-        changed = true;
+    this.#mutate((data) => {
+      for (const method of methods) {
+        const prefix = `${key}\u0000${method}\u0000`;
+        for (const stored of Object.keys(data.results)) {
+          if (!stored.startsWith(prefix)) continue;
+          if (params !== undefined && stored !== resultKey(key, method, params)) continue;
+          delete data.results[stored];
+        }
       }
-    }
-    if (changed) this.#persist();
+    });
   }
 
   // info 当前落盘数据快照（只读）
@@ -206,29 +326,4 @@ export class McpStore {
   close(): void {
     this.#data = undefined;
   }
-}
-
-// info 校验并归一化落盘结构，非法项直接丢弃
-function normalizeStoreFile(value: unknown): StoreFile {
-  const data = emptyFile();
-  if (!isRecord(value) || value.version !== SCHEMA_VERSION) return data;
-  if (isRecord(value.eras)) {
-    for (const key of Object.keys(value.eras)) {
-      const record = value.eras[key];
-      if (!isRecord(record)) continue;
-      if (record.era !== 'modern' && record.era !== 'legacy') continue;
-      if (typeof record.probedAt !== 'number') continue;
-      data.eras[key] = { era: record.era, probedAt: record.probedAt };
-    }
-  }
-  if (isRecord(value.results)) {
-    for (const key of Object.keys(value.results)) {
-      const record = value.results[key];
-      const entry = parseResult(record);
-      if (!entry || !isRecord(record)) continue;
-      const usedAt = typeof record.usedAt === 'number' ? record.usedAt : entry.receivedAt;
-      data.results[key] = { ...entry, usedAt };
-    }
-  }
-  return data;
 }

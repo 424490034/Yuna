@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import * as S from './SettingsLanguageServersPanel.styles';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import { SettingsExtensionsCard } from './SettingsExtensionsCard';
 import { SettingsExtensionConfigurationCard } from './SettingsExtensionConfigurationCard';
 import { LANGUAGE_SERVER_STATUS_KEYS } from './languageServersTypes';
@@ -32,7 +33,6 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 	const [workspaceBridge, setWorkspaceBridge] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [busyKey, setBusyKey] = useState<string | null>(null);
-	const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 	const [errorText, setErrorText] = useState<string | null>(null);
 	// info shell 经 ref 读取：注册早于 shell 注入，且避免冻结旧闭包
 	const shellRef = useRef(shell);
@@ -98,6 +98,21 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 			}
 		},
 		[refresh, t]
+	);
+
+	/** 卸载前统一确认（确认后执行卸载动作） */
+	const requestUninstall = useCallback(
+		(item: LanguageServerStatus) => {
+			settingsOverlayConfirm({
+				title: t('settings.languageServers.uninstall'),
+				content: t('settings.languageServers.confirmUninstall'),
+				okText: t('settings.languageServers.confirm'),
+				cancelText: t('settings.languageServers.cancel'),
+				danger: true,
+				onOk: () => runManage({ op: 'uninstall', id: item.id }, item.id),
+			});
+		},
+		[runManage, t]
 	);
 
 	/** 进度百分比（无总长度时为 0，仅显示「下载中」文案） */
@@ -195,34 +210,13 @@ export function SettingsLanguageServersPanel({ shell }: Props) {
 									type="button"
 									$variant="danger"
 									disabled={busyKey === item.id}
-									onClick={() => setPendingRemove(item.id)}
+									onClick={() => requestUninstall(item)}
 								>
 									{t('settings.languageServers.uninstall')}
 								</S.Button>
 							</>
 						) : null}
 					</S.Actions>
-					{pendingRemove === item.id ? (
-						<S.ConfirmBar>
-							<span>{t('settings.languageServers.confirmUninstall')}</span>
-							<S.Actions>
-								<S.Button type="button" onClick={() => setPendingRemove(null)}>
-									{t('settings.languageServers.cancel')}
-								</S.Button>
-								<S.Button
-									type="button"
-									$variant="danger"
-									disabled={busyKey === item.id}
-									onClick={() => {
-										setPendingRemove(null);
-										void runManage({ op: 'uninstall', id: item.id }, item.id);
-									}}
-								>
-									{t('settings.languageServers.confirm')}
-								</S.Button>
-							</S.Actions>
-						</S.ConfirmBar>
-					) : null}
 				</S.Card>
 			))}
 			{/* info 扩展设置归口（P6-1）：总开关 / 启动激活开关 / 市场源 */}

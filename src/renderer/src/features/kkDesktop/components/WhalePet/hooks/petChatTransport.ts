@@ -1,75 +1,18 @@
 /**
- * petChatTransport — 桌宠对话传输编排（专属线程解析 / 人设策略 / 派发与回复收敛）。
+ * petChatTransport — 桌宠对话传输编排（专属线程解析 / 人设策略 / 续跑抑制 / 派发）。
  *
- * 与 React 解耦：入参为 RPC 调用器，便于单测与 hook 复用；hook 只持有状态与编排顺序。
+ * 与 React 解耦：入参为 RPC 调用器，便于单测与 hook 复用；回复收敛见 petChatWait.ts，
+ * 内容扁平化见 petChatFlatten.ts。
  */
-import type { AxiosRequestConfig } from 'axios';
-import type {
-  IdeChatRpcBody,
-  PetChatMemoryBody,
-  PetChatMemoryResponse,
-  PetChatRpcResponse,
-} from '../../../../../apis/ai/petDesktop';
+import type { PetChatMemoryFetcher, PetChatFetcher } from './petChatRpc';
 import { buildSystemPrompt } from './petChatModel';
 
-/** 记忆 RPC 调用器（与 useRequest 返回的 fetcher 同签名，仅消费 data） */
-export type PetChatMemoryFetcher = (
-  config?: AxiosRequestConfig<PetChatMemoryBody>,
-) => Promise<{ data?: PetChatMemoryResponse } | undefined>;
-
-/** 对话 RPC 调用器（与 useRequest 返回的 fetcher 同签名） */
-export type PetChatFetcher = (
-  config?: AxiosRequestConfig<IdeChatRpcBody>,
-) => Promise<{ data?: PetChatRpcResponse } | undefined>;
-
-/** 轮询会话历史的间隔与上限（等待流式轮次落库） */
-export const PET_CHAT_POLL_MS = 400;
-export const PET_CHAT_POLL_ATTEMPTS = 150;
-
-/** 延时工具 */
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-/** 读取会话助手消息数（回复落库判定基线） */
-export const readAssistantCount = async (
-  chatFetch: PetChatFetcher,
-  threadId: string,
-): Promise<number> => {
-  const response = await chatFetch({
-    data: { action: 'threads:messages', args: [threadId], yunaWinId: '' },
-  });
-  /** 历史消息 */
-  const messages = response?.data?.messages ?? [];
-  return messages.filter((item) => item.role === 'assistant').length;
-};
-
-/** 等待助手回复落库（轮询会话历史直至新增助手消息） */
-export const waitAssistantReply = async (
-  chatFetch: PetChatFetcher,
-  threadId: string,
-  baseline: number,
-): Promise<string> => {
-  for (let attempt = 0; attempt < PET_CHAT_POLL_ATTEMPTS; attempt += 1) {
-    if (attempt > 0) {
-      await sleep(PET_CHAT_POLL_MS);
-    }
-    const response = await chatFetch({
-      data: { action: 'threads:messages', args: [threadId], yunaWinId: '' },
-    });
-    /** 历史消息 */
-    const messages = response?.data?.messages ?? [];
-    /** 助手消息列表 */
-    const assistants = messages.filter((item) => item.role === 'assistant');
-    if (assistants.length > baseline) {
-      return assistants[assistants.length - 1]?.content ?? '';
-    }
-  }
-  throw new Error('回复超时');
-};
-
-/** 注册人设策略（每次发送前刷新，环境行/记忆轮数变更即时生效） */
+/**
+ * 注册人设策略（每次发送前刷新，环境行/记忆轮数/历史摘要变更即时生效；返回系统提示词本体）。
+ *
+ * 同一动作同时承载历史窗口与续跑抑制，每轮只下发一次策略；
+ * 续跑抑制避免桌宠专属线程被 goal/通用自动续跑插入的消息误当作本轮回复。
+ */
 export const applyChatPolicy = async (
   memoryFetch: PetChatMemoryFetcher,
   params: {
@@ -78,27 +21,57 @@ export const applyChatPolicy = async (
     persona: string;
     memoryRounds: number;
     envLine: string;
+    /** 裁剪后的历史摘要（按 chatMemoryRounds 截断；空=不带历史） */
+    historyDigest?: string;
     actions?: readonly string[];
     animationEnabled: boolean;
   },
-): Promise<void> => {
+): Promise<string> => {
   /** 动作清单说明（chatAnimationEnabled 时才交给模型） */
   const actionLine =
     params.animationEnabled && params.actions && params.actions.length > 0
       ? `\n\n需要表演动作时，在回复末尾追加 [动作:名称]，可用名称：${params.actions.join('、')}。`
       : '';
-  const systemPrompt = `${buildSystemPrompt(params.persona, params.memoryRounds, params.envLine)}${actionLine}`;
+  const systemPrompt = `${buildSystemPrompt(
+    params.persona,
+    params.memoryRounds,
+    params.envLine,
+    params.historyDigest ?? '',
+  )}${actionLine}`;
   await memoryFetch({
     data: {
       action: 'policy:set',
       petId: params.petId,
       threadId: params.threadId,
       systemPrompt,
+      // info 无头渠道历史窗口：主进程按最近 N 轮裁剪真正送入模型的历史（0=只带本轮）
+      historyRounds: Math.max(0, Math.trunc(params.memoryRounds)),
+      // info 桌宠专属线程显式跳过 goal / 通用自动续跑（主进程透传到轮次策略）
+      suppressAutoContinuation: true,
     },
   });
+  return systemPrompt;
 };
 
-/** 派发一轮对话（指定模型失败时回落当前对话模型重试一次） */
+/** 构造一轮派发载荷（附件 parts 与模型可选） */
+export const buildChatSendPayload = (params: {
+  threadId: string;
+  text: string;
+  modelId?: string;
+  parts?: unknown[];
+}): Record<string, unknown> => {
+  /** 本轮载荷 */
+  const payload: Record<string, unknown> = { threadId: params.threadId, text: params.text };
+  if (params.parts && params.parts.length > 0) {
+    payload.parts = params.parts;
+  }
+  if (params.modelId) {
+    payload.modelId = params.modelId;
+  }
+  return payload;
+};
+
+/** 派发一轮对话（指定模型同步失败时回落当前对话模型重试一次） */
 export const dispatchChatTurn = async (
   chatFetch: PetChatFetcher,
   params: {
@@ -108,29 +81,22 @@ export const dispatchChatTurn = async (
     parts?: unknown[];
   },
 ): Promise<void> => {
-  /** 本轮载荷 */
-  const payload: Record<string, unknown> = { threadId: params.threadId, text: params.text };
-  if (params.parts && params.parts.length > 0) {
-    payload.parts = params.parts;
-  }
-  if (params.modelId) {
-    payload.modelId = params.modelId;
-  }
+  const payload = buildChatSendPayload(params);
   const first = await chatFetch({ data: { action: 'chat:send', args: [payload], yunaWinId: '' } });
   if (first?.data?.ok) {
     return;
   }
   // info 回落：去掉指定模型，跟随当前对话模型重试一次
   if (params.modelId) {
-    const fallbackPayload = { ...payload };
-    delete fallbackPayload.modelId;
+    /** 回落载荷（无指定模型） */
+    const fallbackPayload = buildChatSendPayload({ ...params, modelId: undefined });
     const retry = await chatFetch({
       data: { action: 'chat:send', args: [fallbackPayload], yunaWinId: '' },
     });
-    if (!retry?.data?.ok) {
-      throw new Error(String(retry?.data?.error ?? '对话发送失败'));
+    if (retry?.data?.ok) {
+      return;
     }
-    return;
+    throw new Error(String(retry?.data?.error ?? first?.data?.error ?? '对话发送失败'));
   }
   throw new Error(String(first?.data?.error ?? '对话发送失败'));
 };
@@ -148,3 +114,16 @@ export const ensureChatThread = async (
   }
   return threadId;
 };
+
+export type { PetChatMemoryFetcher, PetChatFetcher } from './petChatRpc';
+export { flattenAssistantContent } from './petChatFlatten';
+export {
+  readAssistantCount,
+  readSessionFailure,
+  waitAssistantReply,
+  PET_CHAT_POLL_START_MS,
+  PET_CHAT_POLL_STEP_MS,
+  PET_CHAT_POLL_MAX_MS,
+  PET_CHAT_POLL_TOTAL_MS,
+  type WaitAssistantReplyOptions,
+} from './petChatWait';

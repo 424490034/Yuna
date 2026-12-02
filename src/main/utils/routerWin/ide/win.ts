@@ -21,12 +21,24 @@ export interface IdeWindowBounds {
   height: number;
 }
 
+/** 跨界面跳转意图（与 preload 的类型保持一致，避免主/渲染两侧漂移） */
+export interface SurfaceJumpIntent {
+  /** 目标界面 */
+  target: 'ide' | 'harness';
+  /** 目标会话 id */
+  threadId?: string;
+  /** 目标工单 id */
+  taskId?: string;
+}
+
 /** IDE 窗口打开参数 */
 export type IdeOpenWindowParams = {
   /** 打开的项目路径 */
   projectPath?: string;
   /** 打开的文件路径 */
   filePath?: string;
+  /** 跨界面跳转意图（可选） */
+  jump?: SurfaceJumpIntent;
 };
 
 const IDE_WIN_MIN_WIDTH = 900;
@@ -76,6 +88,16 @@ const serializeIdeWindowTheme = (
   ui: Record<string, unknown>,
 ): string => JSON.stringify({ colorMode, scheme, ui });
 
+/**
+ * 构造窗口初始主题快照参数（供 IDE 之外的独立窗口复用，保证首帧配色一致）。
+ * @returns 序列化后的 initialWindowTheme 查询值
+ */
+function buildInitialWindowThemeParam(): string {
+  const uiSettings = readIdeUiSettings();
+  const colorMode = readIdeColorMode(uiSettings);
+  return serializeIdeWindowTheme(colorMode, resolveIdeWindowScheme(colorMode), uiSettings);
+}
+
 /** IDE 窗口实例集合 */
 const ideWins = new Set<BrowserWindow>();
 
@@ -98,7 +120,7 @@ const createIdeUrl = (params?: IdeOpenWindowParams): string => {
         'ide.html',
       )}`;
 
-  if (!params?.projectPath && !params?.filePath) {
+  if (!params?.projectPath && !params?.filePath && !params?.jump) {
     return baseUrl;
   }
 
@@ -110,6 +132,11 @@ const createIdeUrl = (params?: IdeOpenWindowParams): string => {
 
   if (params.filePath) {
     url.searchParams.set('filePath', params.filePath);
+  }
+
+  // info 跨界面跳转意图随首帧 URL 传入，渲染层启动即可定位到目标会话
+  if (params.jump) {
+    url.searchParams.set('jump', JSON.stringify(params.jump));
   }
 
   return url.toString();
@@ -141,6 +168,8 @@ function createIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       contextIsolation: true,
       sandbox: false,
       webviewTag: true,
+      // info ide 布局窗口常驻后台被遮挡时仍需保持 RPC/轮询实时性，禁用后台节流
+      backgroundThrottling: false,
       preload: PreloadPath,
     },
   });
@@ -181,8 +210,8 @@ function openIdeWin(params?: IdeOpenWindowParams): BrowserWindow {
       }
       win.show();
       win.focus();
-      // info 复用窗口时 URL 参数无法生效，携带项目路径则推送渲染层切换工作区
-      if (params?.projectPath) {
+      // info 复用窗口时 URL 参数无法生效，携带打开参数或跳转意图则推送渲染层
+      if (params?.projectPath || params?.jump) {
         win.webContents.send(IpcMainKey.IdeWindowOpenParams, params);
       }
       return win;
@@ -308,6 +337,7 @@ function setCurrentIdeWinBounds(
 }
 
 export {
+  buildInitialWindowThemeParam,
   closeCurrentIdeWin,
   getCurrentIdeWinBounds,
   getIdeWin,

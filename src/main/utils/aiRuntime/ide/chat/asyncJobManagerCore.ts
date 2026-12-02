@@ -139,6 +139,8 @@ export interface IdeAsyncJob {
   id: string;
   /** 归属线程（投递路由与批量取消的键；proc:// 归属隔离判据） */
   threadId: string;
+  /** 归属 owner（结算屏障与有界回收的键；缺省等于线程 id） */
+  ownerId: string;
   type: IdeAsyncJobType;
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   startTime: number;
@@ -187,6 +189,28 @@ export type DeliverableJobInfo = IdeAsyncJobDeliveryInfo & {
   status: DeliverableJobStatus;
 };
 
+/** 任务状态迁移事件（仅终态/起跑等状态跨越触发，进度变化不触发） */
+export interface IdeJobStatusChange {
+  /** 任务 id */
+  jobId: string;
+  /** 归属线程 */
+  threadId: string;
+  /** 归属 owner */
+  ownerId: string;
+  /** 迁移后的状态 */
+  status: IdeAsyncJob['status'];
+}
+
+/** owner 级有界回收结果 */
+export interface IdeAsyncJobReapResult {
+  /** 是否在截止时间内全部结算 */
+  settled: boolean;
+  /** 截止时仍未结算的任务 id */
+  pendingJobIds: string[];
+  /** 完成信号（截止后仍继续等待真实结算） */
+  completion: Promise<void>;
+}
+
 /** 投递 sink：线程空闲时被调用；抛错表示本轮投递失败（触发退避重试） */
 export type IdeAsyncJobDeliverySink = (
   info: DeliverableJobInfo,
@@ -227,6 +251,8 @@ export interface IdeAsyncJobManagerOptions {
   onDeliver: IdeAsyncJobDeliverySink;
   /** 结算即时通知（completed/failed/cancelled 均触发；渲染层 live 刷新数据源，可选） */
   onSettle?: (info: IdeAsyncJobDeliveryInfo) => void;
+  /** 状态迁移通知（仅状态跨越触发；宿主负责合帧推送，可选） */
+  onJobsChanged?: (changes: readonly IdeJobStatusChange[]) => void;
   /** 任务日志钩子（可选：落盘与重启恢复的数据源） */
   journal?: IdeAsyncJobJournalHooks;
   /** 心跳间隔（毫秒，缺省 15 秒） */
@@ -259,7 +285,7 @@ export class IdeAsyncJobManagerCore {
   /** 按线程分组的待投递队列：线程内 FIFO，线程间并行，避免单个长线程阻塞其他线程 */
   private readonly pendingDeliveries = new Map<string, PendingDelivery[]>();
   private readonly evictionTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly opts: Required<Omit<IdeAsyncJobManagerOptions, 'retryBaseMs' | 'retryMaxMs' | 'maxRunningJobs' | 'retentionMs' | 'consumedEvictionMs' | 'onSettle' | 'journal' | 'heartbeatMs'>> & {
+  private readonly opts: Required<Omit<IdeAsyncJobManagerOptions, 'retryBaseMs' | 'retryMaxMs' | 'maxRunningJobs' | 'retentionMs' | 'consumedEvictionMs' | 'onSettle' | 'onJobsChanged' | 'journal' | 'heartbeatMs'>> & {
     maxRunningJobs: number;
     retentionMs: number;
     consumedEvictionMs: number;
@@ -267,6 +293,7 @@ export class IdeAsyncJobManagerCore {
     retryMaxMs: number;
     heartbeatMs: number;
     onSettle?: (info: IdeAsyncJobDeliveryInfo) => void;
+    onJobsChanged?: (changes: readonly IdeJobStatusChange[]) => void;
     journal?: IdeAsyncJobJournalHooks;
   };
   private counter = 0;
@@ -283,6 +310,8 @@ export class IdeAsyncJobManagerCore {
   private readonly watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 任务结算 Promise（consumeJobResultWhenSettled 结算挂钩子用） */
   private readonly jobPromises = new Map<string, Promise<void>>();
+  /** 已推送过的任务状态（仅状态跨越时推送，防重复事件） */
+  private readonly notifiedStatuses = new Map<string, IdeAsyncJob['status']>();
   /** 每线程任务变更订阅：结算/取消时即时唤醒等待方，避免轮询延迟 */
   private readonly threadJobListeners = new Map<string, Set<() => void>>();
   /** 心跳定时器（仅注入 journal 时启用） */
@@ -292,6 +321,7 @@ export class IdeAsyncJobManagerCore {
     this.opts = {
       onDeliver: options.onDeliver,
       onSettle: options.onSettle,
+      ...(options.onJobsChanged ? { onJobsChanged: options.onJobsChanged } : {}),
       maxRunningJobs: options.maxRunningJobs ?? MAX_RUNNING_JOBS,
       retentionMs: options.retentionMs ?? RETENTION_MS,
       consumedEvictionMs: options.consumedEvictionMs ?? CONSUMED_EVICTION_MS,
@@ -335,6 +365,8 @@ export class IdeAsyncJobManagerCore {
    */
   register(input: {
     threadId: string;
+    /** 归属 owner（缺省等于线程 id；结算屏障与有界回收的键） */
+    ownerId?: string;
     type?: IdeAsyncJobType;
     label: string;
     /** 任务意图（用户可读的命令目的，后台任务面板展示） */
@@ -358,9 +390,11 @@ export class IdeAsyncJobManagerCore {
     }
     this.counter += 1;
     const startTime = Date.now();
+    const ownerId = input.ownerId?.trim() || input.threadId;
     const job: IdeAsyncJob = {
       id: `job_${startTime.toString(36)}_${this.counter}`,
       threadId: input.threadId,
+      ownerId,
       type: input.type ?? 'bash',
       status: 'running',
       startTime,
@@ -375,6 +409,8 @@ export class IdeAsyncJobManagerCore {
       ...(input.streams ? { streams: input.streams } : {}),
     };
     this.jobs.set(job.id, job);
+    // info 起跑也是一次状态迁移：宿主据此把新任务加入运行中列表
+    this.notifyJobTransition(job);
     // info 落盘记录（宿主注入 journal 时；不落命令正文与输出）
     this.opts.journal?.start({
       id: job.id,
@@ -435,6 +471,8 @@ export class IdeAsyncJobManagerCore {
           : 'failed';
     // info 结算落盘；最后一个运行任务结束时停心跳
     this.opts.journal?.settle(job.id, settledStatus, Date.now());
+    // info 终态迁移推送（cancelled 由 cancel 先推一次，settle 不重复推）
+    this.notifyJobTransition(job);
     if (![...this.jobs.values()].some((item) => item.status === 'running')) {
       this.clearHeartbeatTimer();
     }
@@ -629,6 +667,7 @@ export class IdeAsyncJobManagerCore {
       this.evictionTimers.delete(jobId);
       this.jobs.delete(jobId);
       this.jobPromises.delete(jobId);
+      this.notifiedStatuses.delete(jobId);
       this.acknowledgedJobs.delete(jobId);
       this.supersededDeliveries.delete(jobId);
       this.unwatchJob(jobId);
@@ -659,6 +698,25 @@ export class IdeAsyncJobManagerCore {
         this.threadJobListeners.delete(threadId);
       }
     };
+  }
+
+  /**
+   * 推送一次状态迁移（同状态重复调用不推送）。
+   * @param job 任务行
+   */
+  private notifyJobTransition(job: IdeAsyncJob): void {
+    if (this.notifiedStatuses.get(job.id) === job.status) {
+      return;
+    }
+    this.notifiedStatuses.set(job.id, job.status);
+    this.opts.onJobsChanged?.([
+      {
+        jobId: job.id,
+        threadId: job.threadId,
+        ownerId: job.ownerId,
+        status: job.status,
+      },
+    ]);
   }
 
   /** 通知线程等待方：任务状态已变更（结算/取消） */
@@ -922,7 +980,8 @@ export class IdeAsyncJobManagerCore {
     job.errorText = reason;
     job.abortController.abort();
     this.removeDelivery(jobId);
-    // info 取消是可见状态变更：立即唤醒等待方，避免等待方空等到超时
+    // info 取消是可见状态迁移：推送宿主并把等待方立即唤醒
+    this.notifyJobTransition(job);
     this.notifyThreadJobs(job.threadId);
     return true;
   }
@@ -973,6 +1032,7 @@ export class IdeAsyncJobManagerCore {
     const job: IdeAsyncJob = {
       id: input.id,
       threadId: input.threadId,
+      ownerId: input.threadId,
       type: input.type,
       status: 'failed',
       startTime: input.startTime,
@@ -1000,8 +1060,127 @@ export class IdeAsyncJobManagerCore {
       .map((j) => ({ ...j }));
   }
 
-  /** 释放管理器：终止全部运行任务并清空计时器（应用退出/窗口销毁联动） */
-  dispose(): void {
+  /**
+   * 等待某 owner 的全部任务结算（运行中或取消收尾中）。
+   * @param ownerId 归属 owner
+   * @param options.timeoutMs 等待上限（缺省无上限）
+   * @param options.excludeSuppressed 跳过自动投递已抑制的任务
+   * @returns 是否在截止时间内全部结算
+   */
+  async waitForOwnerJobs(
+    ownerId: string,
+    options?: { timeoutMs?: number; excludeSuppressed?: boolean },
+  ): Promise<boolean> {
+    const deadline =
+      options?.timeoutMs === undefined
+        ? Number.POSITIVE_INFINITY
+        : Date.now() + Math.max(0, options.timeoutMs);
+    const awaited = new Set<string>();
+    for (;;) {
+      const pending = [...this.jobs.values()].filter(
+        (job) =>
+          job.ownerId === ownerId &&
+          !awaited.has(job.id) &&
+          (job.status === 'running' || job.status === 'cancelled') &&
+          (options?.excludeSuppressed !== true || !this.isDeliverySuppressed(job.id)),
+      );
+      if (pending.length === 0) {
+        return true;
+      }
+      for (const job of pending) {
+        awaited.add(job.id);
+      }
+      const promises = pending
+        .map((job) => this.jobPromises.get(job.id))
+        .filter((promise): promise is Promise<void> => promise !== undefined);
+      if (!(await this.waitForPromisesUntil(promises, deadline))) {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * 取消某 owner 的全部任务并有界等待结算；超时仍返回完成信号。
+   * @param ownerId 归属 owner
+   * @param deadlineAt 截止时刻（毫秒）
+   * @returns 有界回收结果
+   */
+  async cancelAndReapOwnerJobs(
+    ownerId: string,
+    deadlineAt: number,
+  ): Promise<IdeAsyncJobReapResult> {
+    this.cancelAllForOwner(ownerId);
+    const timeoutMs = Math.max(0, deadlineAt - Date.now());
+    const settled = await this.waitForOwnerJobs(ownerId, { timeoutMs });
+    if (settled) {
+      return { settled: true, pendingJobIds: [], completion: Promise.resolve() };
+    }
+    const pendingJobIds = [...this.jobs.values()]
+      .filter(
+        (job) =>
+          job.ownerId === ownerId &&
+          (job.status === 'running' || job.status === 'cancelled'),
+      )
+      .map((job) => job.id);
+    const completion = this.waitForOwnerJobs(ownerId).then(() => {});
+    return { settled: false, pendingJobIds, completion };
+  }
+
+  /** 取消某 owner 的全部运行中任务 */
+  cancelAllForOwner(ownerId: string, reason?: string): number {
+    let count = 0;
+    for (const job of this.jobs.values()) {
+      if (job.ownerId === ownerId && job.status === 'running') {
+        this.cancel(job.id, reason);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * 有界等待一组结算 Promise。
+   * @param promises 结算 Promise
+   * @param deadline 截止时刻（毫秒；Infinity 表示不设上限）
+   * @returns 是否在截止前全部结算
+   */
+  private async waitForPromisesUntil(
+    promises: readonly Promise<void>[],
+    deadline: number,
+  ): Promise<boolean> {
+    if (promises.length === 0) {
+      return true;
+    }
+    if (deadline === Number.POSITIVE_INFINITY) {
+      await Promise.all(promises);
+      return true;
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      return false;
+    }
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), remainingMs);
+      (timer as { unref?: () => void }).unref?.();
+      void Promise.all(promises).then(
+        () => {
+          clearTimeout(timer);
+          resolve(true);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve(true);
+        },
+      );
+    });
+  }
+
+  /**
+   * 释放管理器：终止全部运行任务，最多等待 timeoutMs 让 owner 任务结算后清空。
+   * @param options.timeoutMs 等待上限（缺省 3000ms）
+   * @returns 是否在截止前全部结算
+   */
+  async dispose(options?: { timeoutMs?: number }): Promise<boolean> {
     this.disposed = true;
     this.clearHeartbeatTimer();
     for (const timer of this.evictionTimers.values()) {
@@ -1015,8 +1194,14 @@ export class IdeAsyncJobManagerCore {
         job.abortController.abort();
       }
     }
+    const timeoutMs = Math.max(options?.timeoutMs ?? 3_000, 0);
+    const jobsSettled = await this.waitForPromisesUntil(
+      [...this.jobPromises.values()],
+      Date.now() + timeoutMs,
+    );
     this.jobs.clear();
     this.jobPromises.clear();
+    this.notifiedStatuses.clear();
     this.acknowledgedJobs.clear();
     this.supersededDeliveries.clear();
     for (const timer of this.watchTimers.values()) {
@@ -1027,5 +1212,6 @@ export class IdeAsyncJobManagerCore {
     this.pendingDeliveries.clear();
     this.deliveringThreads.clear();
     this.threadJobListeners.clear();
+    return jobsSettled;
   }
 }

@@ -19,11 +19,15 @@ import type {
   McpUpstreams,
 } from './peer';
 import {
+  isModernErrorCode,
   MCP_LEGACY_PROTOCOL_VERSION,
   MCP_NOTIFICATION,
+  MCP_PROTOCOL_VERSION,
   MCP_SUBSCRIPTION_ACKNOWLEDGED,
+  MCPErrorCode,
   requestMeta,
   subscriptionIdOf,
+  supportedVersionsOf,
   type McpSubscriptionFilter,
 } from './protocol';
 import { HttpUpstream } from './remoteHttp';
@@ -107,11 +111,16 @@ function legacyDiscover(session: LegacySession): Record<string, unknown> {
 }
 
 // info 校验 modern discover 结果
-function discoverResultOf(value: unknown): Record<string, unknown> | undefined {
+// info supportedVersions 必须包含本仓会话声明的协议版本，否则该 server 属于握手时代
+export function discoverResultOf(value: unknown): Record<string, unknown> | undefined {
   if (!isRecord(value) || !Array.isArray(value.supportedVersions) || !isRecord(value.capabilities)) {
     return undefined;
   }
-  return value;
+  const supportedVersions = value.supportedVersions.filter(
+    (version): version is string => typeof version === 'string',
+  );
+  if (!supportedVersions.includes(MCP_PROTOCOL_VERSION)) return undefined;
+  return { ...value, supportedVersions };
 }
 
 // info 订阅过滤器归一化
@@ -548,24 +557,38 @@ function deferred<T>(): { promise: Promise<T>; resolve(value: T): void; reject(e
   return { promise, resolve, reject };
 }
 
-// info 请求结果为 outcome，便于 race
-type Outcome = { value: unknown } | { error: unknown };
+// info 请求结果为 outcome，便于并发竞速而不提前抛出
+type Outcome<T = unknown> = { value: T } | { error: unknown };
 
 // info 把请求转为 outcome
-function outcomeOf(request: Promise<unknown>): Promise<Outcome> {
+function outcomeOf<T>(request: Promise<T>): Promise<Outcome<T>> {
   return request.then(
     (value) => ({ value }),
     (error) => ({ error }),
   );
 }
 
-// info modern 专属错误码（-32020/-32021/-32022）
-function isModernError(error: unknown): boolean {
-  return (
-    error instanceof MCPTransportError &&
-    error.rpc !== undefined &&
-    (error.rpc.code === -32020 || error.rpc.code === -32021 || error.rpc.code === -32022)
-  );
+// info 握手时代 server 可接受的协议版本集合
+const LEGACY_PROTOCOL_VERSIONS = new Set([
+  MCP_LEGACY_PROTOCOL_VERSION,
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+]);
+
+// info 从失败的 discover 判定 era：
+// info - 仅现代协议会发出的错误码 → modern；
+// info - 拒绝本版本但 supported 列出握手时代版本 → legacy；
+// info - 其他失败不构成 era 证据，返回 undefined
+export function eraOfDiscoverError(error: unknown): McpEra | undefined {
+  if (!(error instanceof MCPTransportError) || error.rpc === undefined) return undefined;
+  if (error.rpc.code !== MCPErrorCode.UnsupportedProtocolVersion) {
+    return isModernErrorCode(error.rpc.code) ? 'modern' : undefined;
+  }
+  const supported = supportedVersionsOf(error.rpc.data);
+  const handshake =
+    supported.length > 0 && supported.some((version) => LEGACY_PROTOCOL_VERSIONS.has(version));
+  return handshake ? 'legacy' : 'modern';
 }
 
 // info legacy server 允许的请求：ping 与 roots/list
@@ -573,11 +596,15 @@ function legacyRequestHandler(deps: McpPeerDeps) {
   return async (method: string): Promise<unknown> => {
     if (method === 'ping') return {};
     if (method === 'roots/list') return { roots: deps.roots() };
-    throw Object.assign(new Error(`Unsupported server request: ${method}`), { code: -32601 });
+    throw Object.assign(new Error(`Unsupported server request: ${method}`), {
+      code: MCPErrorCode.MethodNotFound,
+    });
   };
 }
 
-// info 探测 stdio 上游
+// info 探测 stdio 上游：先发 initialize
+// info 握手时代 server 要求 initialize 是首个请求（严格 server 收到其他请求会退出），
+// info 所以先完成握手；只有握手后再问 server/discover，回答包含本版本才判 modern
 async function probeStdio(
   upstream: StdioUpstream,
   deps: McpPeerDeps,
@@ -585,25 +612,29 @@ async function probeStdio(
 ): Promise<McpProbeResult> {
   upstream.onRequest = legacyRequestHandler(deps);
   await upstream.connect(deps.spawn, signal);
-  const discover = outcomeOf(upstream.request('server/discover', { _meta: requestMeta() }, { signal }));
-  const initialize = outcomeOf(upstream.request('initialize', { ...MCP_LEGACY_INITIALIZE_PARAMS }, { signal }));
-  const discovered = await Promise.race([
-    discover,
-    initialize.then((outcome) =>
-      'value' in outcome ? Promise.race([discover, sleep(PROBE_DISCOVER_GRACE_MS).then(() => undefined)]) : discover,
-    ),
-  ]);
-  if (discovered) {
+  const initialized = await outcomeOf(openLegacySession(upstream, signal));
+  if ('error' in initialized) {
+    // info server 拒绝握手，可能只支持 2026-07-28：再问一次自己的发现请求
+    const discovered = await outcomeOf(
+      upstream.request('server/discover', { _meta: requestMeta() }, { signal }),
+    );
     if ('error' in discovered) {
-      if (isModernError(discovered.error)) return { era: 'modern' };
+      if (eraOfDiscoverError(discovered.error) === 'modern') return { era: 'modern' };
     } else {
       const result = discoverResultOf(discovered.value);
       if (result) return { era: 'modern', discover: result };
     }
+    throw initialized.error;
   }
-  const initialized = await initialize;
-  if ('error' in initialized) throw initialized.error;
-  return { era: 'legacy', discover: legacyDiscover(parseInitializeResult(initialized.value)) };
+  const discovered = await Promise.race([
+    outcomeOf(upstream.request('server/discover', { _meta: requestMeta() }, { signal })),
+    sleep(PROBE_DISCOVER_GRACE_MS).then(() => undefined),
+  ]);
+  if (discovered && !('error' in discovered)) {
+    const result = discoverResultOf(discovered.value);
+    if (result) return { era: 'modern', discover: result };
+  }
+  return { era: 'legacy', discover: legacyDiscover(initialized.value) };
 }
 
 // info 给启动错误补齐 stderr 尾部（仅 stdio）
@@ -649,12 +680,16 @@ async function probeHttp(
     const result = discoverResultOf(await modern.request('server/discover', { _meta: requestMeta() }, { signal }));
     if (result) return { era: 'modern', discover: result };
   } catch (error) {
-    if (isModernError(error)) return { era: 'modern' };
+    const era = eraOfDiscoverError(error);
+    if (era === 'modern') return { era };
     // info 鉴权挑战、网络故障等属于调用方可见错误，不视为 legacy 证据
     if (!(error instanceof MCPTransportError)) throw error;
-    const status = httpStatusOf(error);
-    const refused = status === undefined ? error.failure === 'json_rpc' : Object.hasOwn(LEGACY_HTTP_STATUS, status);
-    if (!refused) throw error;
+    // info server 若在 supported 中列出握手时代版本，说明它请求走握手，无论状态码为何
+    if (era !== 'legacy') {
+      const status = httpStatusOf(error);
+      const refused = status === undefined ? error.failure === 'json_rpc' : Object.hasOwn(LEGACY_HTTP_STATUS, status);
+      if (!refused) throw error;
+    }
   } finally {
     await modern.close();
   }

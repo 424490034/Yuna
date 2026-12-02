@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   MCP_MODULE_KIND,
   mcpIdentity,
+  mcpPublicIdentity,
   mcpUnitKey,
   type McpAttachment,
   type McpAttachRequest,
@@ -18,7 +19,7 @@ import {
 import { McpEndpoint } from './endpoint';
 import type { McpPeerDeps } from './peer';
 import { mcpUpstreams } from './peers';
-import { McpStore } from './store';
+import { MCP_ERA_RECHECK_MS, McpStore } from './store';
 import { spawnNodeChild } from './stdio';
 
 // info 释放后仍忙碌的 unit 轮询间隔
@@ -138,18 +139,23 @@ export class LocalMcpHost implements McpHostAccess {
     };
   }
 
-  // info 解析 server era，store 命中则直接返回
+  // info 解析 server era：era 记录使用不含凭据的 public identity
+  // info modern 永久命中；legacy 超过 7 天复探，server 升级后能重新变为共享
   async resolve(spec: McpServerSpec, signal?: AbortSignal): Promise<McpResolveResult> {
     if (this.#disposed) throw new Error('MCP host is disposed');
-    const identity = mcpIdentity(spec);
-    const cached = this.#store.era(identity);
-    if (cached) return { era: cached.era };
+    const publicIdentity = mcpPublicIdentity(spec);
+    const cached = this.#store.era(publicIdentity);
+    if (cached && (cached.era === 'modern' || Date.now() - cached.probedAt < MCP_ERA_RECHECK_MS)) {
+      return { era: cached.era };
+    }
     const deps: McpPeerDeps = { spawn: this.#spawn, roots: () => [] };
     const result = await this.#upstreams.probe(spec, deps, signal);
-    this.#store.setEra(identity, result.era);
+    this.#store.setEra(publicIdentity, result.era);
     if (result.discover) {
       const ttl = typeof result.discover.ttlMs === 'number' ? result.discover.ttlMs : 0;
-      this.#store.put(identity, 'server/discover', '{}', result.discover, ttl);
+      // info public 结果可跨凭据复用；private 结果按带凭据身份隔离
+      const cacheKey = result.discover.cacheScope === 'public' ? publicIdentity : mcpIdentity(spec);
+      this.#store.put(cacheKey, 'server/discover', '{}', result.discover, ttl);
     }
     return { era: result.era };
   }

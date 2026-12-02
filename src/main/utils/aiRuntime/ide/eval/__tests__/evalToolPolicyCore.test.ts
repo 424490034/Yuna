@@ -172,4 +172,13 @@ describe('evalToolPolicyCore', () => {
     expect(policy.evaluate({ tool: 'edit', path: 'a.txt', approved: true }).allowed).toBe(true);
     expect(policy.callCount).toBe(1);
   });
+
+  it('以两点开头的子目录名在作用域内，绝对越界路径被拒绝', () => {
+    const policy = createEvalToolPolicy({ enabled: true, rootDir: ROOT });
+
+    expect(policy.evaluate({ tool: 'read', path: '..hidden/note.txt' }).allowed).toBe(true);
+    expect(policy.evaluate({ tool: 'read', path: join(ROOT, '..', 'outside.txt') }).code).toBe(
+      'path-outside-scope',
+    );
+  });
 });

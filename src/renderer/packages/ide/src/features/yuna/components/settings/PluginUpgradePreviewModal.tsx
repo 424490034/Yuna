@@ -3,11 +3,11 @@
  *
  * 展示预览接口返回的安装域与版本变更行；确认识别后才触发真实升级。
  */
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import type { PluginInstallScope } from '../../types/pluginMarketplaceTypes';
 import { useI18n } from '../../i18n';
-import { EditorThemeModal } from '../common/editorThemeModal.styles';
+import { SettingsOverlayModal } from './SettingsOverlayShells';
 
 /** 版本变更类型（与主进程判定同形） */
 export type PluginUpgradeChange = 'upgrade' | 'reinstall' | 'downgrade' | null;
@@ -66,17 +66,26 @@ export function PluginUpgradePreviewModal({
 		[t]
 	);
 
+	/** 取消关闭：升级请求进行中禁止 Esc/遮罩中途关闭 */
+	const handleCancel = useCallback(() => {
+		if (!busy) {
+			onCancel();
+		}
+	}, [busy, onCancel]);
+
 	return (
-		<EditorThemeModal
+		<SettingsOverlayModal
 			open={open}
 			title={`${t('settings.plugins.upgradePreviewTitle')} — ${pluginName}`}
 			okText={t('settings.plugins.upgradeConfirm')}
 			cancelText={t('common.cancel')}
 			confirmLoading={busy}
+			keyboard={!busy}
+			maskClosable={!busy}
+			closable={!busy}
 			zIndex={12000}
-			destroyOnHidden
 			onOk={onConfirm}
-			onCancel={onCancel}
+			onClose={handleCancel}
 		>
 			<p className="ref-settings-agent-card-desc">{t('settings.plugins.upgradePreviewDesc')}</p>
 			{rows.length === 0 ? (
@@ -95,6 +104,6 @@ export function PluginUpgradePreviewModal({
 					))}
 				</div>
 			)}
-		</EditorThemeModal>
+		</SettingsOverlayModal>
 	);
 }

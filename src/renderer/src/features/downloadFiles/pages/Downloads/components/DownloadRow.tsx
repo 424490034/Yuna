@@ -19,6 +19,7 @@ import {
 import { DownloaderTheme } from '../../../styles/tokens';
 import type { DownloadPluginDescriptor } from '../../../../../../../main/utils/downloadPlugins/types';
 import type { DownloadColumn, DownloadTaskView } from '../types';
+import { downloadTaskSourceGroup } from '../../../../../../../shared/download/taskSource';
 import {
   buildGridTemplate,
   formatBytes,
@@ -39,6 +40,14 @@ const TYPE_ICONS: Record<DownloadTaskView['type'], LucideIcon> = {
   bt: FileDown,
   magnet: Magnet,
   metalink: Package,
+};
+
+/** 来源徽标文案 */
+const SOURCE_LABEL_KEYS: Record<'local-model' | 'gptsovits' | 'filee' | 'pet-pack', string> = {
+  'local-model': 'Local models',
+  gptsovits: 'GPT-SoVITS',
+  filee: 'Conversion engine',
+  'pet-pack': 'Pet packs',
 };
 
 /** 行操作 */
@@ -164,6 +173,18 @@ const TypeIcon = styled.span`
     width: 14px;
     height: 14px;
   }
+`;
+
+/** 来源徽标 */
+const SourceBadge = styled.span`
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--dl-border);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--dl-muted-foreground);
+  background: var(--dl-muted);
 `;
 
 /** 名称文本 */
@@ -362,6 +383,9 @@ export const DownloadRow: React.FC<DownloadRowProps> = ({
                     <TypeIcon>
                       <TypeIconComponent />
                     </TypeIcon>
+                    {task.source ? (
+                      <SourceBadge>{t(SOURCE_LABEL_KEYS[downloadTaskSourceGroup(task.source)])}</SourceBadge>
+                    ) : null}
                     <NameText title={task.name}>{task.name}</NameText>
                   </NameCell>
                 );

@@ -91,6 +91,30 @@ export enum NodeIPCServerUrl {
   PetSettingsUpdate = '/ai/petDesktop/settings/update',
   // info 桌宠对话记忆读写删（轮次成对删除/残留清理/专属线程映射）
   PetChatMemory = '/ai/petDesktop/chat-memory',
+  // info 桌宠环境天气（IP 定位 + Open-Meteo 实况，30 分钟缓存）
+  PetApiEnvironment = '/ai/petDesktop/environment',
+  // info 桌宠图片附件保存/删除/解析（sha256 命名的本机落盘引用）
+  PetAttachment = '/ai/petDesktop/attachment',
+  // info 桌宠待办 CRUD（userData/pet-todos 落盘；排序/提醒档位由渲染层轮询消费）
+  PetTodos = '/ai/petDesktop/todos',
+  // info 桌宠对外 API 状态长轮询（叶子化 sections/pets + since 计数器）
+  PetApiState = '/ai/petApi/state',
+  // info 桌宠对外 API 说话通道（whisper / broadcast / bubble-clear）
+  PetApiSay = '/ai/petApi/say',
+  // info 桌宠对外 API 对话通道（send / read / delete / clear）
+  PetApiChat = '/ai/petApi/chat',
+  // info 桌宠对外 API 记忆残留（residual / residual-clear）
+  PetApiChatMemory = '/ai/petApi/chat/memory',
+  // info 桌宠对外 API 动作与位置（anim / playback / position / throw）
+  PetApiMotion = '/ai/petApi/motion',
+  // info 桌宠对外 API 睡眠与外部数据（sleep/wake/work-status/balance/environment/focus-session/reload）
+  PetApiState2 = '/ai/petApi/state2',
+  // info 桌宠对外 API 第三方菜单（item 注册 / events 读取即消费）
+  PetApiMenu = '/ai/petApi/menu',
+  // info 桌宠对外 API 占用锁（acquire / release / status）
+  PetApiLock = '/ai/petApi/lock',
+  // info 桌宠素材包市场（list / install / uninstall / cancel / status）
+  PetPackMarket = '/ai/petDesktop/pack-market',
 
   // info 视频剪辑合成接口
   VideoClipAudioLoopToVideo = '/video/clip/audio/loop/to/video',
@@ -1063,6 +1087,9 @@ export enum NodeIPCServerUrl {
   LocalModelReset = '/ai/local-model/reset',
   LocalModelImport = '/ai/local-model/import',
   LocalModelClearExternal = '/ai/local-model/clear-external',
+  LocalModelPackStatus = '/ai/local-model/pack/status',
+  LocalModelPackImport = '/ai/local-model/pack/import',
+  LocalModelPackClear = '/ai/local-model/pack/clear',
   GptSovitsAction = '/ai/gptsovits/action',
 
   // info Filee 文件转换管理
@@ -1455,6 +1482,8 @@ export enum NodeIPCServerUrl {
   IdePetSettingsRpc = '/ide/pet-settings/rpc',
   // info 桌宠皮肤素材静态路由（GET /pet-asset/:root/:file，仅放行扫描登记的 root）
   PetAssetFile = '/pet-asset/:root/:file',
+  // info 桌宠表情贴纸静态路由（GET /pet-meme/:root/:file，仅放行扫描登记的 memes 目录）
+  PetMemeFile = '/pet-meme/:root/:file',
   // info IDE 辅助模型批量翻译（键值文本 → 目标语言译文映射）
   IdeTranslate = '/ide/translate',
   // info IDE 语音朗读（文本入队）
@@ -1470,6 +1499,35 @@ export enum NodeIPCServerUrl {
   // info IDE 语音合成缓存占用统计与清理
   IdeVoiceCacheStats = '/ide/voice/cache/stats',
   IdeVoiceCacheClear = '/ide/voice/cache/clear',
+  // info Super-agent 管理面板：读取类
+  SuperAgentState = '/ai/superagent/state',
+  SuperAgentOverview = '/ai/superagent/overview',
+  SuperAgentSources = '/ai/superagent/sources',
+  SuperAgentThreads = '/ai/superagent/threads',
+  SuperAgentThreadDetail = '/ai/superagent/threads/:key',
+  SuperAgentDecisions = '/ai/superagent/decisions',
+  SuperAgentTickets = '/ai/superagent/tickets',
+  SuperAgentTicketDetail = '/ai/superagent/tickets/:id',
+  SuperAgentTicketBySession = '/ai/superagent/tickets/by-session/:sessionId',
+  SuperAgentSettings = '/ai/superagent/settings',
+  SuperAgentModels = '/ai/superagent/models',
+  SuperAgentPrompts = '/ai/superagent/prompts',
+  // info Super-agent 管理面板：工单动作
+  SuperAgentTicketRetry = '/ai/superagent/tickets/:id/retry',
+  SuperAgentTicketStop = '/ai/superagent/tickets/:id/stop',
+  SuperAgentExecutorPause = '/ai/superagent/executor/pause',
+  // info Super-agent 管理面板：Trigger / Thread 动作
+  SuperAgentTriggerHuman = '/ai/superagent/triggers/human',
+  SuperAgentTriggerRequeue = '/ai/superagent/triggers/:id/requeue',
+  SuperAgentThreadUnsubscribe = '/ai/superagent/threads/:key/unsubscribe',
+  SuperAgentDecisionDismiss = '/ai/superagent/decisions/:id/dismiss',
+  // info Super-agent 管理面板：设置写入
+  SuperAgentSettingsBlock = '/ai/superagent/settings/:block',
+  SuperAgentPromptsSave = '/ai/superagent/prompts/save',
+  // info Super-agent 管理面板：运维
+  SuperAgentSetupCheck = '/ai/superagent/setup/check',
+  SuperAgentPolicySync = '/ai/superagent/policy-sync/:id',
+  SuperAgentSourceLabels = '/ai/superagent/sources/:id/labels',
   // info IDE 流式语音朗读（开始/增量/结束，首段就绪即播放）
   IdeVoiceStreamStart = '/ide/voice/stream/start',
   IdeVoiceStreamPush = '/ide/voice/stream/push',

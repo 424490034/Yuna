@@ -22,6 +22,7 @@ import {
 } from '../../../apis/voice';
 import { useI18n } from '../../../i18n';
 import { GlobalVoiceTtsCard } from './GlobalVoiceTtsCard';
+import { VoiceProfileCard } from './VoiceProfileCard';
 import { TtsOverrideCard } from './TtsOverrideCard';
 import { TtsOverrideDrawer } from './TtsOverrideDrawer';
 import { TTS_OVERRIDE_META, type TtsOverrideMeta } from './ttsOverrideMeta';
@@ -154,6 +155,8 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 						ttsOverrides: next.overrides,
 						ttsCacheEnabled: next.ttsCacheEnabled,
 						ttsCacheLimitMb: next.ttsCacheLimitMb,
+						voiceProfiles: next.voiceProfiles,
+						voiceBindings: next.voiceBindings,
 					},
 				})
 				.catch(() => undefined);
@@ -193,6 +196,20 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 		[persist, settings.overrides],
 	);
 
+	/** 提交入口音色档案绑定（空串=清除绑定跟随全局） */
+	const persistBinding = useCallback(
+		(entry: TtsEntryId, profileId: string) => {
+			const bindings = { ...settings.voiceBindings };
+			if (profileId) {
+				bindings[entry] = profileId;
+			} else {
+				delete bindings[entry];
+			}
+			persist({ voiceBindings: bindings });
+		},
+		[persist, settings.voiceBindings],
+	);
+
 	/** 恢复默认（引擎/音色/模型/语速/音量/覆盖全部重置） */
 	const handleReset = useCallback(() => {
 		setRateDraft('');
@@ -216,6 +233,13 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 				cacheBusy={cacheBusy}
 				cacheError={cacheError}
 				onClearCache={handleClearCache}
+			/>
+
+			<VoiceProfileCard
+				profiles={settings.voiceProfiles}
+				bindings={settings.voiceBindings}
+				onProfilesChange={(profiles) => persist({ voiceProfiles: profiles })}
+				onBindingChange={persistBinding}
 			/>
 
 			<Section className="ref-voice-section ref-voice-section--tts-overrides">
@@ -244,6 +268,7 @@ export function VoiceSynthesisSection({ shell }: VoiceSynthesisSectionProps) {
 						persistOverride(overrideEntry.id, override);
 					}
 				}}
+				onBindingChange={persistBinding}
 			/>
 		</>
 	);

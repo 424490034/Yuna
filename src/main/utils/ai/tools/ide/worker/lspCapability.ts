@@ -88,14 +88,14 @@ let ompThemeApplied = false;
 
 /**
  * 确保 omp theme 全局就绪（幂等；LspTool 的格式化路径读取 theme.status 等字段，未初始化会抛运行时异常）。
- * 经 omp 主入口取 ensureThemeSync：与 BUILTIN_TOOLS 同一模块图（bundle 内同实例），
+ * 经 omp 主入口取 ensureTheme：与 BUILTIN_TOOLS 同一模块图（bundle 内同实例），
  * 避免运行时 import 解析到 node_modules 独立副本导致初始化作用错位。
  */
 async function ensureOmpTheme(): Promise<void> {
   if (ompThemeApplied) return;
   try {
     const omp = await import('@oh-my-pi/pi-coding-agent');
-    omp.ensureThemeSync?.();
+    omp.ensureTheme?.();
     ompThemeApplied = true;
   } catch {
     // info theme 初始化失败不阻断 LSP 功能本体（仅影响 omp 工具的着色渲染面）

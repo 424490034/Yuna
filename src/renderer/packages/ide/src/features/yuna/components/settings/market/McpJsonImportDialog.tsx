@@ -1,13 +1,12 @@
 /**
- * McpJsonImportDialog — 市场页 MCP JSON 导入弹窗（ThemeModal 范式）。
+ * McpJsonImportDialog — 市场页 MCP JSON 导入弹窗（统一弹窗壳）。
  * 输入：JSON 文本（按钮选文件 or 拖拽预填）→ parseMcpImportJson 多格式解析
  * → 勾选（默认全选，冲突项标红）→ 确认后经 onChangeMcpServers 合并写入（同名覆盖）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Modal } from 'antd';
+import { Button, Checkbox } from 'antd';
 import { useI18n } from '../../../i18n';
-import { ThemeModal } from '../codeCli/dialogs/configEdit.styles';
-import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
+import { settingsOverlayConfirm, SettingsOverlayModal } from '../SettingsOverlayShells';
 import type { McpServerConfig } from '../../../types/mcpTypes';
 import { findImportConflicts, parseMcpImportJson } from './mcpImportParser';
 
@@ -154,7 +153,14 @@ export function McpJsonImportDialog({
 		}
 	}, [selectedServers, importing, existingServers, onImport, onClose]);
 
-	/** 冲突覆盖确认弹窗（antd Modal.confirm 挂当前窗口容器） */
+	/** 弹窗关闭：导入进行中禁止 Esc/遮罩中途关闭 */
+	const handleClose = useCallback(() => {
+		if (!importing) {
+			onClose();
+		}
+	}, [importing, onClose]);
+
+	/** 冲突覆盖确认弹窗（统一确认框，挂窗口根容器） */
 	const confirmOverwrite = useCallback(() => {
 		const conflictNames = selectedServers
 			.filter((server) => conflicts.has(server.name.trim().toLowerCase()))
@@ -163,25 +169,23 @@ export function McpJsonImportDialog({
 			void handleConfirm();
 			return;
 		}
-		Modal.confirm({
+		settingsOverlayConfirm({
 			title: t('market.mcp.conflictBadge'),
-			getContainer: getYunaRootPopupContainer(),
 			content: conflictNames.join(', '),
 			okText: t('common.confirm'),
 			cancelText: t('common.cancel'),
-			onOk: () => {
-				void handleConfirm();
-			},
+			onOk: () => handleConfirm(),
 		});
 	}, [selectedServers, conflicts, handleConfirm, t]);
 
 	return (
-		<ThemeModal
+		<SettingsOverlayModal
 			open={open}
 			title={t('market.mcp.jsonImport')}
-			onCancel={onClose}
+			onClose={handleClose}
+			keyboard={!importing}
 			maskClosable={!importing}
-			getContainer={getYunaRootPopupContainer()}
+			closable={!importing}
 			footer={[
 				<Button key="cancel" onClick={onClose} disabled={importing}>
 					{t('common.cancel')}
@@ -251,6 +255,6 @@ export function McpJsonImportDialog({
 					</>
 				) : null}
 			</div>
-		</ThemeModal>
+		</SettingsOverlayModal>
 	);
 }

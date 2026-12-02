@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PetSettings } from '../../../../../../../../../main/utils/petDesktop/petSettings';
 import { useGetPetSettings, useUpdatePetSettings } from '../../../apis/petSettings';
+import { useModelsSettingsDomain } from '../settingsDomains';
 import { useI18n } from '../../../i18n';
 import {
 	SettingsSection,
@@ -24,6 +25,10 @@ import {
 } from './generalPetSection.styles';
 import { GeneralPetSoundFields } from './GeneralPetSoundFields';
 import { GeneralPetBehaviorFields } from './GeneralPetBehaviorFields';
+import { GeneralPetPhysicsFields } from './GeneralPetPhysicsFields';
+import { GeneralPetAiFields } from './GeneralPetAiFields';
+import { GeneralPetRhythmFields } from './GeneralPetRhythmFields';
+import { GeneralPetInstancesFields } from './GeneralPetInstancesFields';
 
 /** 桌宠设置面板入参 */
 interface GeneralPetSectionProps {
@@ -38,9 +43,13 @@ export function GeneralPetSection(props: GeneralPetSectionProps) {
 	const { t } = useI18n();
 	const [settings, setSettings] = useState<PetSettings | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
+	/** 已扫描素材包根目录名（多实例 packRoot 选项数据源） */
+	const [packRoots, setPackRoots] = useState<string[]>([]);
 	const [savingKey, setSavingKey] = useState('');
 	const [, getPetSettings] = useGetPetSettings();
 	const [updateResult, updatePetSettings] = useUpdatePetSettings();
+	// info 模型域切片：AI 双模型下拉的数据源（与模型设置页同一份目录）
+	const modelsDomain = useModelsSettingsDomain();
 
 	// info 任一 update 请求在途（全局 loading/防重复提交）
 	const saving = updateResult.loading;
@@ -56,6 +65,9 @@ export function GeneralPetSection(props: GeneralPetSectionProps) {
 				const next = response.data?.settings?.settings;
 				if (response.data?.ok && next) {
 					setSettings(next);
+					// info 皮肤包列表随快照回传：取 root 名作为实例素材包选项
+					const packs = response.data.packs ?? [];
+					setPackRoots(packs.map((pack) => pack.root));
 				} else {
 					setLoadFailed(true);
 				}
@@ -153,6 +165,30 @@ export function GeneralPetSection(props: GeneralPetSectionProps) {
 			<GeneralPetSoundFields {...soundProps} />
 
 			<GeneralPetBehaviorFields {...behaviorProps} />
+
+			<GeneralPetAiFields
+				settings={settings}
+				saving={saving}
+				persistField={persistField}
+				modelProviders={modelsDomain.modelProviders}
+				modelEntries={modelsDomain.modelEntries}
+			/>
+
+			<GeneralPetPhysicsFields settings={settings} saving={saving} persistField={persistField} />
+
+			<GeneralPetRhythmFields
+				settings={settings}
+				saving={saving}
+				makeToggleHandler={makeToggleHandler}
+				persistField={persistField}
+			/>
+
+			<GeneralPetInstancesFields
+				settings={settings}
+				saving={saving}
+				persistField={persistField}
+				packRoots={packRoots}
+			/>
 		</SettingsSection>
 	);
 }

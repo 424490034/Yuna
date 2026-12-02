@@ -47,7 +47,7 @@ export const ANGRY_WAKE_PHRASES: string[] = [
   '气鼓鼓！要赔小鱼干才行！',
 ];
 
-/** 睡觉台词三层覆盖结构（梦话/被扰/愤怒唤醒各池独立覆盖；缺省字段回落默认层） */
+/** 睡觉台词三层覆盖结构（梦话/被扰/愤怒唤醒/入睡/醒来各池独立覆盖；缺省字段回落默认层） */
 export interface SleepPhraseOverrides {
   /** 梦话台词池覆盖（非空数组生效） */
   sleepTalk?: string[];
@@ -55,6 +55,10 @@ export interface SleepPhraseOverrides {
   disturbed?: string[];
   /** 愤怒唤醒台词池覆盖（非空数组生效） */
   angryWake?: string[];
+  /** 入睡台词池覆盖（开始睡觉时一句；非空数组生效） */
+  sleepEnter?: string[];
+  /** 醒来台词池覆盖（被叫醒时一句；非空数组生效） */
+  sleepWake?: string[];
 }
 
 /** 合并三层台词覆盖（默认层 → pack 层 → 实例层；后者非空字段逐项顶替前者） */
@@ -80,6 +84,19 @@ export const mergeSleepPhraseOverrides = (
       : pack?.angryWake && pack.angryWake.length > 0
         ? pack.angryWake
         : ANGRY_WAKE_PHRASES,
+  // info 入睡/醒来无内置池时留空（消费方回落 PET_PHRASES.sleep/wake 文案）
+  sleepEnter:
+    instance?.sleepEnter && instance.sleepEnter.length > 0
+      ? instance.sleepEnter
+      : pack?.sleepEnter && pack.sleepEnter.length > 0
+        ? pack.sleepEnter
+        : undefined,
+  sleepWake:
+    instance?.sleepWake && instance.sleepWake.length > 0
+      ? instance.sleepWake
+      : pack?.sleepWake && pack.sleepWake.length > 0
+        ? pack.sleepWake
+        : undefined,
 });
 
 /** 多套睡姿随机挑整套（空套数组回退 null 表示不支持睡觉） */

@@ -62,8 +62,23 @@ import PetDesktopVoiceStatusFunc from '../../server/ai/petDesktop/voiceStatus';
 import PetSettingsUpdateFunc from '../../server/ai/petDesktop/settings';
 import PetChatMemoryRpcFunc from '../../server/ai/petDesktop/petChatMemoryRpc';
 import petAssetFile from '../../server/ai/petDesktop/petAssets';
+import petMemeFile from '../../server/ai/petDesktop/petMemes';
+import PetEnvironmentFunc from '../../server/ai/petDesktop/petEnvironment';
+import PetAttachmentRpcFunc from '../../server/ai/petDesktop/petAttachmentRpc';
+import PetTodosRpcFunc from '../../server/ai/petDesktop/petTodosRpc';
+import PetApiStateRpcFunc from '../../server/ai/petDesktop/petApiStateRpc';
+import PetApiSayRpcFunc from '../../server/ai/petDesktop/petApiSayRpc';
+import PetApiChatRpcFunc, {
+  handleChatMemory as PetApiChatMemoryFunc,
+} from '../../server/ai/petDesktop/petApiChatRpc';
+import PetApiMotionRpcFunc from '../../server/ai/petDesktop/petApiMotionRpc';
+import PetApiState2RpcFunc from '../../server/ai/petDesktop/petApiState2Rpc';
+import PetApiMenuRpcFunc from '../../server/ai/petDesktop/petApiMenuRpc';
+import PetApiLockRpcFunc from '../../server/ai/petDesktop/petApiLockRpc';
+import PetPackMarketRpcFunc from '../../server/ai/petDesktop/petPackMarketRpc';
 
 import * as LocalModelFunc from '../../server/ai/localModel';
+import * as LocalModelPackFunc from '../../server/ai/localModelPack';
 import GptSovitsAction from '../../server/ai/gptsovitsAction';
 import * as FileeFunc from '../../server/filee';
 import * as FileProcessingFunc from '../../server/ai/fileProcessing';
@@ -141,8 +156,33 @@ export default {
   [NodeIPCServerUrl.PetSettingsUpdate]: PetSettingsUpdateFunc,
   // info 桌宠对话记忆读写删（POST；轮次成对删除/残留清理/专属线程映射）
   [NodeIPCServerUrl.PetChatMemory]: PetChatMemoryRpcFunc,
+  // info 桌宠环境天气（城市 + 实况，30 分钟缓存，fresh 强刷）
+  [NodeIPCServerUrl.PetApiEnvironment]: PetEnvironmentFunc,
+  // info 桌宠图片附件保存/删除/解析（sha256 命名的本机落盘引用）
+  [NodeIPCServerUrl.PetAttachment]: PetAttachmentRpcFunc,
+  // info 桌宠待办 CRUD（POST；落盘 userData/pet-todos，渲染层轮询提醒）
+  [NodeIPCServerUrl.PetTodos]: PetTodosRpcFunc,
+  // info 桌宠对外 API 状态长轮询（POST；叶子化状态 + since 计数器）
+  [NodeIPCServerUrl.PetApiState]: PetApiStateRpcFunc,
+  // info 桌宠对外 API 说话通道（whisper / broadcast / bubble-clear）
+  [NodeIPCServerUrl.PetApiSay]: PetApiSayRpcFunc,
+  // info 桌宠对外 API 对话通道（send / read / delete / clear）
+  [NodeIPCServerUrl.PetApiChat]: PetApiChatRpcFunc,
+  // info 桌宠对外 API 记忆残留（residual / residual-clear）
+  [NodeIPCServerUrl.PetApiChatMemory]: PetApiChatMemoryFunc,
+  // info 桌宠对外 API 动作与位置（anim / playback / position / throw）
+  [NodeIPCServerUrl.PetApiMotion]: PetApiMotionRpcFunc,
+  // info 桌宠对外 API 睡眠与外部数据（sleep/wake/work-status/balance/environment/focus-session/reload）
+  [NodeIPCServerUrl.PetApiState2]: PetApiState2RpcFunc,
+  // info 桌宠对外 API 第三方菜单（item 注册 / events 读取即消费）
+  [NodeIPCServerUrl.PetApiMenu]: PetApiMenuRpcFunc,
+  // info 桌宠对外 API 占用锁（acquire / release / status）
+  [NodeIPCServerUrl.PetApiLock]: PetApiLockRpcFunc,
+  [NodeIPCServerUrl.PetPackMarket]: PetPackMarketRpcFunc,
   // info 桌宠皮肤素材静态路由（GET）
   [NodeIPCServerUrl.PetAssetFile]: petAssetFile,
+  // info 桌宠表情贴纸静态路由（GET）
+  [NodeIPCServerUrl.PetMemeFile]: petMemeFile,
 
   // 本地模型管理
   [NodeIPCServerUrl.LocalModelStatus]: LocalModelFunc.status,
@@ -154,6 +194,9 @@ export default {
   [NodeIPCServerUrl.LocalModelReset]: LocalModelFunc.reset,
   [NodeIPCServerUrl.LocalModelImport]: LocalModelFunc.importModel,
   [NodeIPCServerUrl.LocalModelClearExternal]: LocalModelFunc.clearExternalModelStatus,
+  [NodeIPCServerUrl.LocalModelPackStatus]: LocalModelPackFunc.packStatus,
+  [NodeIPCServerUrl.LocalModelPackImport]: LocalModelPackFunc.packImport,
+  [NodeIPCServerUrl.LocalModelPackClear]: LocalModelPackFunc.packClear,
   [NodeIPCServerUrl.GptSovitsAction]: GptSovitsAction,
 
   // Filee 文件转换管理

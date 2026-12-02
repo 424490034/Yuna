@@ -6,7 +6,7 @@
  */
 
 import type { ToolSet } from 'ai';
-import type { InboundMessage } from './types';
+import type { ChannelConfig, InboundMessage } from './types';
 import type { BotRuntimeProfile } from '../../../aiRuntime/ide/chat/botRuntimeCore';
 import {
   buildBotOrchestrationPromptFragment,
@@ -53,6 +53,21 @@ export class ChannelTurnRunner {
 
   constructor(deps: Partial<ChannelTurnRunnerDeps> = {}) {
     this.deps = { ...createChannelTurnRunnerDeps(), ...deps };
+  }
+
+  /**
+   * 旁路收口：把本轮入站消息投放为 Super-agent Trigger。
+   * 失败只记日志，绝不改变本轮对话的既有行为。
+   */
+  private recordTrigger(message: InboundMessage, config: ChannelConfig): void {
+    if (!this.deps.recordSuperAgentTrigger) {
+      return;
+    }
+    try {
+      this.deps.recordSuperAgentTrigger(message, config.accountId);
+    } catch (err) {
+      aiLogger.warn(`[ChannelTurnRunner] Trigger 收口失败: ${String(err)}`);
+    }
   }
 
   /** 解析附件内容：优先注入实现，缺省为空 */
@@ -102,6 +117,8 @@ export class ChannelTurnRunner {
   /** 执行单轮 */
   async run(input: ChannelTurnRunInput): Promise<ChannelTurnRunResult> {
     const { message, config, adapter } = input;
+    // info 入口收口：本轮消息先投放为 Super-agent Trigger（旁路记账，不影响原链路）
+    this.recordTrigger(message, config);
     const attachment = await this.resolveAttachments(message);
     const attachmentText = attachment.text?.trim() ?? '';
     const parts = attachment.parts ?? [];

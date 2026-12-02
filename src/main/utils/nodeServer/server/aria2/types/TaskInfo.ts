@@ -1,9 +1,13 @@
+import type { DownloadTaskSourceId } from '../../../../../../shared/download/taskSource'
+
 /**
  * Aria2任务信息数据结构
- * 统一的TaskInfo接口定义，供所有aria2查询接口使用
+ * 统一用TaskInfo接口定义，供所有aria2查询接口使用
  */
 export interface TaskInfo {
   gid: string;
+  /** 下载来源（IDE 内部下载徽标） */
+  source?: DownloadTaskSourceId;
   status: string;
   totalLength: string;
   completedLength: string;

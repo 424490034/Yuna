@@ -73,6 +73,55 @@ export function resolveSpeculationMethod(
   return undefined;
 }
 
+/** 上下文超限预判入参 */
+export interface ContextOverrunInput {
+  /** 当前上下文用量（token） */
+  usedTokens: number;
+  /** 模型上下文窗口（token；0/非法值不判定） */
+  contextWindowTokens: number;
+  /** 预留输出预算（token；缺省 0） */
+  outputTokens?: number;
+  /** 安全余量（token；缺省 0） */
+  reserveTokens?: number;
+}
+
+/** 上下文超限预判结论 */
+export interface ContextOverrunResult {
+  /** 是否已超窗 */
+  overrun: boolean;
+  /** 本请求占用（用量 + 输出 + 余量） */
+  projectedTokens: number;
+  /** 可用窗口 */
+  limitTokens: number;
+  /** 超出量（未超窗为 0） */
+  overrunTokens: number;
+}
+
+/**
+ * 预判本请求是否超窗。
+ * @param input 用量、窗口、输出预算与安全余量
+ * @returns 超窗结论
+ */
+export function countContextOverrun(input: ContextOverrunInput): ContextOverrunResult {
+  const windowTokens =
+    Number.isFinite(input.contextWindowTokens) && input.contextWindowTokens > 0
+      ? Math.floor(input.contextWindowTokens)
+      : 0;
+  const outputTokens = Math.max(0, Math.round(input.outputTokens ?? 0));
+  const reserveTokens = Math.max(0, Math.round(input.reserveTokens ?? 0));
+  const usedTokens = Math.max(0, Math.round(input.usedTokens));
+  const projectedTokens = usedTokens + outputTokens + reserveTokens;
+  if (windowTokens <= 0) {
+    return { overrun: false, projectedTokens, limitTokens: 0, overrunTokens: 0 };
+  }
+  return {
+    overrun: projectedTokens > windowTokens,
+    projectedTokens,
+    limitTokens: windowTokens,
+    overrunTokens: Math.max(0, projectedTokens - windowTokens),
+  };
+}
+
 /** 投机触发判定入参 */
 export interface SpeculationArmInput {
   /** 当前上下文用量（usage 锚定口径） */
@@ -83,6 +132,12 @@ export interface SpeculationArmInput {
   methods: readonly IdeCompactionMethod[];
   /** 原生压缩是否可用（缺省视为可用） */
   remoteAvailable?: boolean;
+  /** 模型上下文窗口（提供时先做超窗预判） */
+  contextWindowTokens?: number;
+  /** 预留输出预算（token） */
+  outputTokens?: number;
+  /** 安全余量（token） */
+  reserveTokens?: number;
 }
 
 /**
@@ -95,6 +150,18 @@ export interface SpeculationArmInput {
  */
 export function shouldArmSpeculation(input: SpeculationArmInput): boolean {
   if (!isSpeculationArmed(input.usedTokens, input.thresholdTokens)) {
+    return false;
+  }
+  // info 前置超窗预判：本请求已超窗时投机摘要只会加重超窗，直接放弃
+  if (
+    input.contextWindowTokens !== undefined &&
+    countContextOverrun({
+      usedTokens: input.usedTokens,
+      contextWindowTokens: input.contextWindowTokens,
+      ...(input.outputTokens !== undefined ? { outputTokens: input.outputTokens } : {}),
+      ...(input.reserveTokens !== undefined ? { reserveTokens: input.reserveTokens } : {}),
+    }).overrun
+  ) {
     return false;
   }
   return (

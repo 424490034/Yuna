@@ -12,6 +12,7 @@ import { ConfigList } from './ConfigList';
 import { VersionStatusCard } from './VersionStatusCard';
 import { CodeCliAcpSwitch } from './CodeCliAcpSwitch';
 import { useAntdStatic } from './useAntdStatic';
+import { getYunaRootPopupContainer } from '../../../utils/yunaPopupContainer';
 import { CODE_CLI_TOOL_PRESET_MAP } from '../../../../../../../../../shared/data/presets/codeCliTools';
 
 import {
@@ -53,9 +54,9 @@ export function CodeCliToolPanelBody({ core, vm, containerEl }: CodeCliToolPanel
   const handleShowError = useCallback(() => setShowInstallError(true), []);
   // info 关闭错误详情弹窗
   const handleCloseError = useCallback(() => setShowInstallError(false), []);
-  // info 浮层挂载容器获取函数（独立窗口内挂到面板容器，未传时走默认 body）
+  // info 浮层挂载容器获取函数（优先挂面板容器，缺省回退窗口根，避免被设置浮层遮挡）
   const getPopupContainer = useMemo(
-    () => (containerEl ? () => containerEl : undefined),
+    () => () => containerEl ?? getYunaRootPopupContainer(),
     [containerEl],
   );
   // info 当前工具是否安装中

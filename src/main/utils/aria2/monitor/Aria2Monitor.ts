@@ -3,6 +3,7 @@ import { IpcMainKey } from '../../../consts';
 import { broadcastToAllWindows } from '../../nodeServer/utils/ipcBroadcast';
 import WindowClass from '../../nodeServer/mainWindow';
 import { aria2Logger } from '../../logger';
+import { getTaskSourceRegistry } from '../taskSourceRegistry';
 import { tryWinNotification } from '../../ElectronNotification';
 import { showItemInFolder } from '../utils/index';
 import type EngineClient from '../core/EngineClient';
@@ -709,8 +710,11 @@ class Aria2MonitorClass {
     const torrentName = task.bittorrent?.info?.name ?? '';
     const name = torrentName || this.extractName(firstPath) || gid;
 
+    const source = getTaskSourceRegistry().get(gid);
+
     return {
       gid,
+      ...(source ? { source } : {}),
       name,
       status: this.normalizeStatus(task.status),
       totalLength: Number(task.totalLength ?? 0),

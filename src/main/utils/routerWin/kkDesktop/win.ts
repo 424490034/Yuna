@@ -22,8 +22,22 @@ import type { BoardLayoutPlan, WindowRect, WorkAreaRect } from './petWindowGeome
 import type { PetDesktopStatus } from './types';
 import {
   pushPetDesktopInstances,
+  getPetDesktopStateSnapshot,
   type PetInstanceSnapshot,
 } from '../../petDesktop/petDesktopStateCache';
+import {
+  createPetTray,
+  destroyPetTray,
+  refreshPetTrayMenu,
+} from '../../tray/petTray';
+import {
+  handlePetApiReply,
+  PET_API_REPLY_CHANNEL,
+  resolvePetApiChannel,
+  setPetApiChannelSender,
+  setPetApiEventSender,
+} from '../../petDesktop/petApiEventBridge';
+import { pushPetApiMenuClick } from '../../petDesktop/petApiMenu';
 
 /** 桌宠窗口实例 */
 let kkDesktopWin: BrowserWindow | null = null;
@@ -68,6 +82,38 @@ function closeKKDesktopWin(): void {
     kkDesktopWin.close();
   }
   kkDesktopWin = null;
+}
+
+/** 主实例是否睡觉中（读渲染层上报的状态缓存；无上报时视为未睡） */
+function isPetSleeping(): boolean {
+  const { instances } = getPetDesktopStateSnapshot();
+  const main = instances.find((item) => item.id === 'main') ?? instances[0];
+  return main?.sleeping === true;
+}
+
+/** 注册桌宠独立托盘（窗口创建时调用；宿主端口收敛窗口控制与动作下发入口） */
+function registerPetTray(): void {
+  createPetTray({
+    getVisible: () => buildStatus().visible,
+    getSleeping: isPetSleeping,
+    getPetId: () => 'main',
+    show: () => {
+      showKKDesktopWin();
+    },
+    hide: () => {
+      hideKKDesktopWin();
+    },
+    close: () => {
+      closeKKDesktopWin();
+    },
+    // 负载与渲染层 pet-menu:action 同形，由渲染层转既有动作总线消费
+    sendAction: (payload) => {
+      if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+        return;
+      }
+      void kkDesktopWin.webContents.send(IpcMainKey.PetTrayAction, payload);
+    },
+  });
 }
 
 /** 初始布局构建结果 */
@@ -199,8 +245,61 @@ function registerPetWindowIpc(): void {
       // info preload reportState 传单对象；通用 sendMessage 传数组参数，取首元素兜底
       const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
       pushPetDesktopInstances(Array.isArray(payload?.instances) ? payload.instances : []);
+      // info 睡觉状态随上报变化：刷新托盘「睡觉/起来」文案
+      refreshPetTrayMenu();
     },
   );
+
+  // 对外 API 事件下发与回执：主进程说/对话/清理请求经事件桥推给渲染层执行
+  ipcMain.removeAllListeners(PET_API_REPLY_CHANNEL);
+  ipcMain.on(PET_API_REPLY_CHANNEL, (_event, payloadArg: unknown) => {
+    // info preload 传数组参数，取首元素兜底
+    const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    /** 回执负载（requestId 必填，缺失即丢弃） */
+    const reply = payload as { requestId?: unknown; ok?: unknown };
+    if (typeof reply.requestId !== 'string' || !reply.requestId) {
+      return;
+    }
+    handlePetApiReply(payload as { requestId: string; ok: boolean });
+  });
+  setPetApiEventSender((_petId, payload) => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return;
+    }
+    // info 动作类事件走独立通道，渲染层按动作执行（动画/位置/抛掷/睡眠/余额）
+    void kkDesktopWin.webContents.send(resolvePetApiChannel(payload.type), payload);
+  });
+  // 任意通道单向推送（第三方菜单整表等）
+  setPetApiChannelSender((channel, payload) => {
+    if (!kkDesktopWin || kkDesktopWin.isDestroyed()) {
+      return false;
+    }
+    void kkDesktopWin.webContents.send(channel, payload);
+    return true;
+  });
+
+  // 第三方菜单项点击上报（渲染层 → 主进程入队，注册方长轮询消费）
+  ipcMain.removeAllListeners('pet:menu-click');
+  ipcMain.on('pet:menu-click', (_event, payloadArg: unknown) => {
+    /** 点击负载（preload 传数组，取首元素兜底） */
+    const payload = Array.isArray(payloadArg) ? payloadArg[0] : payloadArg;
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    /** 收窄后的点击事件 */
+    const click = payload as { owner?: unknown; label?: unknown; petId?: unknown };
+    if (typeof click.owner !== 'string' || typeof click.label !== 'string') {
+      return;
+    }
+    pushPetApiMenuClick({
+      owner: click.owner,
+      label: click.label,
+      petId: typeof click.petId === 'string' ? click.petId : 'main',
+    });
+  });
 
   // 窗口尺寸同步：宠物尺寸变化 / 看板或任务面板切换（同状态重复请求直接跳过，防渲染层 effect 抖动引发振荡）
   ipcMain.handle(
@@ -361,6 +460,8 @@ function createKKDesktopWin(): BrowserWindow {
   registerPetWindow(kkDesktopWin);
   initPetIdeEventBridge();
   registerPetWindowIpc();
+  // info 创建桌宠独立托盘（与主托盘分离，便于隐藏/遮挡后唤回）
+  registerPetTray();
   // info 初始全穿透（守卫按渲染层上报的交互矩形动态切换；窗口空白区点击落到桌面）
   kkDesktopWin.setIgnoreMouseEvents(true);
   initPetMouseGuard();
@@ -396,14 +497,25 @@ function createKKDesktopWin(): BrowserWindow {
     if (kkDesktopWin && !kkDesktopWin.isDestroyed()) {
       kkDesktopWin.setSkipTaskbar(true);
     }
+    // info 显示状态变化后同步托盘「显示/隐藏桌宠」文案
+    refreshPetTrayMenu();
+  });
+  kkDesktopWin.on('hide', () => {
+    // info 隐藏状态变化后同步托盘「显示/隐藏桌宠」文案
+    refreshPetTrayMenu();
   });
   kkDesktopWin.on('closed', () => {
     registerPetWindow(null);
+    // info 窗口销毁后事件桥不再有接收方，摘除发送器避免请求空等超时
+    setPetApiEventSender(null);
+    setPetApiChannelSender(null);
     kkDesktopWin = null;
     prePeekBounds = null;
     dragBaseBounds = null;
     currentPetBoard = null;
     currentPetPanelKind = null;
+    // info 窗口销毁时一并回收桌宠托盘；再次打开窗口会在创建流程中重新注册托盘
+    destroyPetTray();
   });
 
   return kkDesktopWin;

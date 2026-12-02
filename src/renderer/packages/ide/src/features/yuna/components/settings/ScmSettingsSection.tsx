@@ -13,6 +13,7 @@ import {
 	type ScmViewSortKey,
 } from '../../hooks/useScmViewPrefs';
 import { VoidSelect } from '../common/VoidSelect';
+import { settingsOverlayConfirm } from './SettingsOverlayShells';
 import './scmSettings.css';
 
 /** 下拉字段属性 */
@@ -203,10 +204,16 @@ export function ScmSettingsSection() {
 		[setInputFontSize],
 	);
 
-	/** 恢复默认偏好 */
+	/** 恢复默认偏好（先二次确认，避免误触丢失自定义） */
 	const handleReset = useCallback(() => {
-		reset();
-	}, [reset]);
+		settingsOverlayConfirm({
+			title: t('settings.scm.reset'),
+			okText: t('common.confirm'),
+			cancelText: t('common.cancel'),
+			danger: true,
+			onOk: () => reset(),
+		});
+	}, [reset, t]);
 
 	return (
 		<section className="ref-settings-agent-section ref-scm-settings" data-testid="settings-scm-section">

@@ -4,6 +4,13 @@
  * 未挑中睡姿套（空池）时直接回待机。
  */
 import { act, renderHook } from '@testing-library/react';
+
+// info animations 模块含 import.meta.glob（ts-jest CJS 环境不支持），stub 隔离（packRegistry 依赖链）
+jest.mock('../../consts/animations', () => ({
+  getAnimationUrl: jest.fn(() => ''),
+  shouldMirror: jest.fn(() => false),
+}));
+
 import { usePetLocalLoop } from '../usePetLocalLoop';
 
 /** stage 替身（记录每次播放与结束回调） */
@@ -19,6 +26,7 @@ const createStage = () => {
       stop: () => undefined,
       getAnim: () => plays[plays.length - 1]?.name ?? '',
       getFacing: (): 'left' | 'right' => 'left',
+      getPlayback: () => null,
     },
   };
 };
@@ -84,5 +92,31 @@ describe('usePetLocalLoop 唤醒段来源', () => {
     /** 空池入睡：无入睡段，回待机（挂载首播 + 入睡回退各一次） */
     expect(stage.plays.length).toBe(2);
     expect(stage.plays.some((p) => p.name === '睡觉第三段')).toBe(false);
+  });
+
+  it('包层入睡/醒来台词随包接管（未提供时保持内置文案）', () => {
+    const stage = createStage();
+    /** 说话记录 */
+    const said: string[] = [];
+    const { result } = renderHook(() =>
+      usePetLocalLoop({
+        enabled: true,
+        getStage: () => stage.controller,
+        onSay: (text: string) => said.push(text),
+        sleepSets: SETS,
+        packSleepPhrases: { sleepEnter: ['包内晚安'], sleepWake: ['包内早呀'] },
+        sleepTalkMs: 0,
+      }),
+    );
+    // info 入睡：包层 sleepEnter 优先
+    act(() => {
+      result.current.toggleSleep();
+    });
+    expect(said).toContain('包内晚安');
+    // info 唤醒：包层 sleepWake 优先
+    act(() => {
+      result.current.toggleSleep();
+    });
+    expect(said).toContain('包内早呀');
   });
 });

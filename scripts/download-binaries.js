@@ -20,7 +20,7 @@ const yauzl = require('yauzl');
 // ── 版本定义 ─────────────────────────────────────────────────────────────────
 const RG_VERSION = '14.1.1';
 const UV_VERSION = '0.11.16';
-const BUN_VERSION = '1.4.2';
+const BUN_VERSION = '1.4.5';
 
 // ── URL 构建函数 ─────────────────────────────────────────────────────────────
 function rgUrl(asset, ext) {
@@ -108,42 +108,42 @@ const TOOLS = [
         archive: 'zip',
         binaries: ['bun'],
         strip: 'bun-darwin-aarch64',
-        sha256: '90987a3a16d7db556d886ac3d551e7b6d3edf0a1cf43acaed622e8676be1d12f',
+        sha256: 'b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10',
       },
       'darwin-x64': {
         url: bunUrl('bun-darwin-x64'),
         archive: 'zip',
         binaries: ['bun'],
         strip: 'bun-darwin-x64',
-        sha256: '80520d7e17526308c9185d261679ac6d27798d3803a0e9f7ff9121ab8affb012',
+        sha256: 'a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd',
       },
       'linux-arm64': {
         url: bunUrl('bun-linux-aarch64'),
         archive: 'zip',
         binaries: ['bun'],
         strip: 'bun-linux-aarch64',
-        sha256: '54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7',
+        sha256: '18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84',
       },
       'linux-x64': {
         url: bunUrl('bun-linux-x64'),
         archive: 'zip',
         binaries: ['bun'],
         strip: 'bun-linux-x64',
-        sha256: '36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913',
+        sha256: '94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb',
       },
       'win32-x64': {
         url: bunUrl('bun-windows-x64'),
         archive: 'zip',
         binaries: ['bun.exe'],
         strip: 'bun-windows-x64',
-        sha256: 'ce4c17497b2f29712a99d3d53f028de28cd42e3bacb8589599e7f000e49b6405',
+        sha256: '815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30',
       },
       'win32-arm64': {
         url: bunUrl('bun-windows-aarch64'),
         archive: 'zip',
         binaries: ['bun.exe'],
         strip: 'bun-windows-aarch64',
-        sha256: 'a7a16b876a305fd1029c66dbd27007b4f6112ae896532f675878731a21e50cfd',
+        sha256: '41f57d49c3c6811888d9633c569e40b4eb1f7e92b5e5336e3abd3af03187d77a',
       },
     },
   },

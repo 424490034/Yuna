@@ -516,3 +516,52 @@ export async function fetchUsageSummaryForOAuthKind(
   }
   return fetchAntigravityUsageSummary(accessToken, fetchImpl);
 }
+
+/** fast tier 判定依据（来自账号元数据/用量/实时拒绝） */
+export interface FastTierAccountHint {
+  /** 该凭据在当前模型上是否已被实时拒绝 fast 档 */
+  liveRefusal?: boolean;
+  /** discovery 账号表声明的可用档位（如 priority） */
+  advertisedTiers?: readonly string[];
+  /** Claude fast-mode 用量是否开启 */
+  fastMode?: boolean;
+  /** extra usage 额度是否已耗尽 */
+  extraUsageExhausted?: boolean;
+}
+
+/** fast tier 判定结论 */
+export interface FastTierEligibility {
+  /** 是否可优先选择该凭据 */
+  eligible: boolean;
+  /** 判定依据 */
+  reason: 'live-refusal' | 'account-tier' | 'usage-gate' | 'no-gate';
+}
+
+/**
+ * fast tier 选择算法：实时拒绝一票否决；有账号档位时按档位裁决；
+ * 否则回退 Claude fast-mode 用量门（fastMode 开启且 extra usage 未耗尽）。
+ * 无任何 gate/账号信息时不做区分（eligible=false），避免误把普通档当 fast。
+ */
+export function resolveFastTierEligibility(
+  hint: FastTierAccountHint | undefined,
+): FastTierEligibility {
+  if (hint?.liveRefusal === true) {
+    return { eligible: false, reason: 'live-refusal' };
+  }
+  const advertised = (hint?.advertisedTiers ?? [])
+    .map((tier) => tier.trim().toLowerCase())
+    .filter((tier) => tier !== '');
+  if (advertised.length > 0) {
+    return {
+      eligible: advertised.includes('priority'),
+      reason: 'account-tier',
+    };
+  }
+  if (hint?.fastMode !== undefined) {
+    return {
+      eligible: hint.fastMode === true && hint.extraUsageExhausted !== true,
+      reason: 'usage-gate',
+    };
+  }
+  return { eligible: false, reason: 'no-gate' };
+}

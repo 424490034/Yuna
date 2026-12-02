@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { AIAudioAgent, type STTOptions } from '../../../aiAudio';
+import type { STTOptions } from '../../../aiAudio';
 import { aiLogger } from '../../../logger';
 import { CACHE_PATH } from '../../../../config/folderAssets';
 import {
@@ -24,6 +24,21 @@ import {
   transcribeWithLocalStt,
 } from './localSttRuntime';
 import { voiceTranscriptionScheduler } from './voiceTranscriptionScheduler';
+import { transcribeCloudVoice } from './voiceCloudTranscription';
+import { VoiceCapabilityError } from './xaiVoiceConfig';
+import { XaiVoiceError } from './xaiVoiceErrors';
+import {
+  VoiceTranscriptionError,
+  describeVoiceTranscriptionError,
+  type VoiceTranscriptionErrorCode,
+} from './voiceTranscriptionError';
+import type { VoiceAudioUsage } from './xaiVoiceUsage';
+
+export {
+  VoiceTranscriptionError,
+  describeVoiceTranscriptionError,
+  type VoiceTranscriptionErrorCode,
+};
 
 /** 转写请求 */
 export interface VoiceFileTranscriptionInput {
@@ -47,25 +62,8 @@ export interface VoiceFileTranscriptionResult {
   text: string;
   /** 实际使用的识别引擎 */
   engine: 'local' | 'cloud';
-}
-
-/** 转写失败码 */
-export type VoiceTranscriptionErrorCode =
-  | 'missing-audio'
-  | 'audio-not-found'
-  | 'unsupported-format'
-  | 'audio-write-failed';
-
-/** 可直接展示的转写错误 */
-export class VoiceTranscriptionError extends Error {
-  /** 失败码 */
-  readonly code: VoiceTranscriptionErrorCode;
-
-  constructor(code: VoiceTranscriptionErrorCode, message: string) {
-    super(message);
-    this.name = 'VoiceTranscriptionError';
-    this.code = code;
-  }
+  /** 云端用量（xAI 返回计费秒数） */
+  usage?: VoiceAudioUsage;
 }
 
 /** 允许转写的音频扩展名 */
@@ -174,12 +172,30 @@ async function runTranscription(
   }
 
   aiLogger.info('[voiceTranscription] 使用云端 API 进行语音转写');
-  const cloudOptions: STTOptions = {
-    ...options,
-    ...(language ? { language } : {}),
-  };
-  const text = await AIAudioAgent.getInstance().speechToText(audioPath, cloudOptions);
-  return { text, engine: 'cloud' };
+  try {
+    const result = await transcribeCloudVoice({ audioPath, language, options });
+    return {
+      text: result.text,
+      engine: 'cloud',
+      ...(result.usage ? { usage: result.usage } : {}),
+    };
+  } catch (error) {
+    throw normalizeCloudError(error);
+  }
+}
+
+/** 云端异常归一化：能力禁用/调用失败转为可展示转写错误 */
+function normalizeCloudError(error: unknown): unknown {
+  if (error instanceof VoiceCapabilityError) {
+    return new VoiceTranscriptionError('cloud-disabled', error.message);
+  }
+  if (error instanceof XaiVoiceError) {
+    return new VoiceTranscriptionError(
+      'cloud-failed',
+      `xAI 语音转写失败：${error.message}`,
+    );
+  }
+  return error;
 }
 
 /**
@@ -223,18 +239,4 @@ export async function transcribeVoiceFile(
       }
     }
   }
-}
-
-/**
- * 把转写异常整理成可照做的提示
- *
- * @param error 原始异常
- * @returns 可展示提示
- */
-export function describeVoiceTranscriptionError(error: unknown): string {
-  if (error instanceof VoiceTranscriptionError) {
-    return error.message;
-  }
-  const detail = error instanceof Error ? error.message : String(error);
-  return `语音转写失败：${detail}。请确认音频文件可读；若使用本地模型，请先在设置中完成语音模型下载，或切换云端转写后重试。`;
 }

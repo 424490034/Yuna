@@ -1,7 +1,7 @@
 /**
  * petChatMemoryRpc — 桌宠对话记忆读写删 RPC（POST `/ai/petDesktop/chat-memory`）。
  *
- * 动作：`memory:list` / `memory:append` / `memory:deletePairs` / `memory:clear` /
+ * 动作：`memory:list` / `memory:append` / `memory:appendTurn` / `memory:deletePairs` / `memory:clear` /
  * `memory:residual` / `memory:clearResidual` / `thread:get` / `thread:ensure` / `thread:set` /
  * `policy:set` / `policy:clear`（人设注入走 setHeadlessTurnPolicy，进程内注册表只能主进程写）。
  * 专属线程固定 id `pet-desktop-<instanceId>`：不存在时在主进程会话快照登记，
@@ -11,6 +11,7 @@
 import type { LogicFuncProps } from '../../../router';
 import {
   appendPetMemory,
+  appendPetMemoryTurn,
   clearPetMemory,
   clearResidualMemory,
   deletePetMemoryPairs,
@@ -59,6 +60,8 @@ interface PetChatMemoryBody {
   petId?: string;
   /** 单条消息（append） */
   message?: PetChatMemoryMessage;
+  /** 成对消息（appendTurn；一次原子写入 user+assistant） */
+  messages?: PetChatMemoryMessage[];
   /** 待删 ts 列表（deletePairs） */
   tsList?: number[];
   /** 存活实例清单（residual/clearResidual） */
@@ -67,6 +70,10 @@ interface PetChatMemoryBody {
   threadId?: string;
   /** 系统提示词覆盖（policy:set） */
   systemPrompt?: string;
+  /** 历史窗口轮数（policy:set；0=不带历史轮，缺省不限） */
+  historyRounds?: number;
+  /** 跳过 goal / 通用自动续跑（policy:set） */
+  suppressAutoContinuation?: boolean;
 }
 
 type PetChatMemoryRpcProps = LogicFuncProps<unknown, PetChatMemoryBody>;
@@ -101,6 +108,15 @@ export default async (requestData: PetChatMemoryRpcProps) => {
       appendPetMemory(petId, message);
       return { ok: true };
     }
+    case 'memory:appendTurn': {
+      // info 成对写入：user + assistant 同 ts 一次落盘（半轮记忆不允许残留）
+      const messages = Array.isArray(body.messages) ? body.messages : null;
+      if (!messages || messages.length === 0) {
+        return { ok: false, error: 'invalid-message' };
+      }
+      appendPetMemoryTurn(petId, messages);
+      return { ok: true };
+    }
     case 'memory:deletePairs':
       deletePetMemoryPairs(petId, asNumberList(body.tsList));
       return { ok: true };
@@ -131,7 +147,19 @@ export default async (requestData: PetChatMemoryRpcProps) => {
       if (!threadId || !systemPrompt.trim()) {
         return { ok: false, error: 'invalid-policy' };
       }
-      setHeadlessTurnPolicy(threadId, { systemPromptOverride: systemPrompt });
+      // info 历史窗口随策略下发：主进程按最近 N 轮裁剪本轮送入模型的历史
+      const historyRounds =
+        typeof body.historyRounds === 'number' && Number.isFinite(body.historyRounds)
+          ? Math.max(0, Math.trunc(body.historyRounds))
+          : undefined;
+      // info 续跑抑制随策略下发：桌宠专属线程显式跳过 goal / 通用自动续跑
+      const suppressAutoContinuation =
+        body.suppressAutoContinuation === true ? true : undefined;
+      setHeadlessTurnPolicy(threadId, {
+        systemPromptOverride: systemPrompt,
+        ...(historyRounds !== undefined ? { historyRounds } : {}),
+        ...(suppressAutoContinuation !== undefined ? { suppressAutoContinuation } : {}),
+      });
       return { ok: true };
     }
     case 'policy:clear':

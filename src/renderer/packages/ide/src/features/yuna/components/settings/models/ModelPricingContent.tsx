@@ -16,6 +16,7 @@ import { ModelPricingCurrencyBar } from './ModelPricingCurrencyBar';
 import { CostDashboardPanel } from '../cost/CostDashboardPanel';
 import type { UsagePeriod } from '../../../../../../../../../shared/ide/usagePeriod';
 import { ModelPricingDrawer } from './ModelPricingDrawer';
+import { settingsOverlayConfirm } from '../SettingsOverlayShells';
 
 type Props = {
 	/** 提供商目录（抽屉选择数据源） */
@@ -121,6 +122,12 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 		setDrawerOpen(true);
 	}, []);
 
+	/** 关闭抽屉并清空编辑目标（避免下次新建误带上次编辑项） */
+	const handleCancel = useCallback(() => {
+		setDrawerOpen(false);
+		setEditingIndex(null);
+	}, []);
+
 	/** 提交抽屉：同 provider+模型已存在时覆盖，否则追加 */
 	const handleSubmit = useCallback(
 		(price: PetModelPrice) => {
@@ -147,13 +154,23 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 		[pricing, editingIndex, savePricing]
 	);
 
-	/** 删除当前编辑项 */
+	/** 删除当前编辑项（二次确认后提交） */
 	const handleDelete = useCallback(() => {
 		if (editingIndex == null) {
 			return;
 		}
-		void savePricing(pricing.filter((_, index) => index !== editingIndex));
-	}, [editingIndex, pricing, savePricing]);
+		const target = pricing[editingIndex];
+		settingsOverlayConfirm({
+			title: t('settings.models.pricing.delete'),
+			content: target ? `${target.providerId} / ${target.modelId}` : undefined,
+			danger: true,
+			okText: t('common.delete'),
+			cancelText: t('common.cancel'),
+			onOk: () => {
+				void savePricing(pricing.filter((_, index) => index !== editingIndex));
+			},
+		});
+	}, [editingIndex, pricing, savePricing, t]);
 
 	// info 设置未加载完成前仅渲染骨架区块，避免空值抖动
 	if (!settings) {
@@ -190,7 +207,7 @@ export function ModelPricingContent({ modelProviders, modelEntries }: Props) {
 				entries={modelEntries}
 				saving={saving}
 				rateConfigured={settings.usdToCny > 0}
-				onCancel={() => setDrawerOpen(false)}
+				onCancel={handleCancel}
 				onSubmit={handleSubmit}
 				onDelete={editingIndex != null ? handleDelete : undefined}
 			/>

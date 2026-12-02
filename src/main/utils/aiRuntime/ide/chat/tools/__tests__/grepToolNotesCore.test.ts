@@ -159,7 +159,7 @@ describe('buildGrepNotes 分页', () => {
     const files = [mkGroup('a.ts', 1, 1), mkGroup('b.ts', 1, 1)];
     const selection = mkSelection(files, { totalFiles: 25, truncated: true, nextSkip: 20 });
     const out = buildGrepNotes(mkInput({ selection, hasMatches: true }));
-    expect(out).toBe('\n\nShowing files 1-2 of 25. Use skip=20 for the next page, or narrow paths/pattern.');
+    expect(out).toBe('\n\nShowing files 19-20 of 25. Use skip=20 for the next page, or narrow paths/pattern.');
   });
 
   it('每文件上限截断但无下一页时不提示翻页', () => {

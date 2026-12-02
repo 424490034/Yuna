@@ -9,7 +9,7 @@ import { generateText } from 'ai';
 import { aiLogger } from '../../../logger';
 import { createLanguageModel } from '../../core/modelFactory';
 import { waitBeforeModelCall } from '../../core/pause/pauseBoundary';
-import { getSkillHintStore, type SkillHintStore } from './skillHintStore';
+import { getSkillHintStore, freezeSkillHints, getFrozenSkillHints, type SkillHintStore } from './skillHintStore';
 import {
   buildCompressPrompt,
   buildSkillHintRequest,
@@ -99,6 +99,9 @@ class HintSemaphore {
 /** 后台压缩并发闸（进程级共享） */
 const compressSlots = new HintSemaphore(HINT_COMPRESS_CONCURRENCY);
 
+/** 在途压缩键集合（同 key+模型单飞，避免多轮重复排队） */
+const inflightCompressions = new Set<string>();
+
 /** 单条后台压缩：模型不可用 / 失败记忆命中 / 结果非法均按约定落库或静默 */
 async function compressOne(
   store: SkillHintStore,
@@ -114,25 +117,35 @@ async function compressOne(
     if (store.hasUnusable(request.key, model.entryId)) {
       return;
     }
-    await compressSlots.acquire();
+    // info 单飞：同 key + 同模型已有在途压缩时不重复发起
+    const flightKey = `${request.key}\u0000${model.entryId}`;
+    if (inflightCompressions.has(flightKey)) {
+      return;
+    }
+    inflightCompressions.add(flightKey);
     try {
-      // info 暂停边界透传：全局暂停期间后台压缩同步挂起
-      await waitBeforeModelCall({});
-      const res = await generateText({
-        model: createLanguageModel(model.config),
-        prompt: buildCompressPrompt(request.name, request.description),
-        maxOutputTokens: HINT_COMPRESS_MAX_OUTPUT_TOKENS,
-        temperature: 0,
-        abortSignal: AbortSignal.timeout(HINT_COMPRESS_TIMEOUT_MS),
-      });
-      const text = res.text?.trim() ?? '';
-      if (isValidHint(text)) {
-        store.putHint(request.key, text, model.entryId);
-      } else {
-        store.putUnusable(request.key, model.entryId);
+      await compressSlots.acquire();
+      try {
+        // info 暂停边界透传：全局暂停期间后台压缩同步挂起
+        await waitBeforeModelCall({});
+        const res = await generateText({
+          model: createLanguageModel(model.config),
+          prompt: buildCompressPrompt(request.name, request.description),
+          maxOutputTokens: HINT_COMPRESS_MAX_OUTPUT_TOKENS,
+          temperature: 0,
+          abortSignal: AbortSignal.timeout(HINT_COMPRESS_TIMEOUT_MS),
+        });
+        const text = res.text?.trim() ?? '';
+        if (isValidHint(text)) {
+          store.putHint(request.key, text, model.entryId);
+        } else {
+          store.putUnusable(request.key, model.entryId);
+        }
+      } finally {
+        compressSlots.release();
       }
     } finally {
-      compressSlots.release();
+      inflightCompressions.delete(flightKey);
     }
   } catch (err) {
     // info 后台压缩失败静默：渲染层已用 preview 占位，失败不影响本轮
@@ -144,17 +157,20 @@ async function compressOne(
 
 /**
  * 批量命中缓存并调度后台压缩（同步返回命中 Map，不 await 压缩）：
- * 未命中条目 fire-and-forget 后台压缩；成功答案命中即返回（失败标记落入 misses，
- * 由 compressOne 按 (key, model) 失败记忆拦截，不发起请求）。
+ * 传入 scopeKey 时会话首渲染结果被冻结（命中用压缩结果，未命中用确定性 preview），
+ * 后续轮次即使压缩完成也不再改写已冻结文本，避免索引前缀跨轮漂移。
+ * 未命中条目 fire-and-forget 后台压缩（失败记忆由 compressOne 按 (key, model) 拦截）。
  * @param workspaceRoot 工作区根（缓存定位 .yuna/cache/skill-hints.db）
  * @param requests 待查请求（调用方经 buildHintRequestsFromSkills 过滤短描述后产出）
  * @param resolver 模型解析注入面（缺省 smol 辅助角色链）
- * @returns key → 已缓存 hint 的命中 Map
+ * @param scopeKey 会话作用域键（提供时启用首渲染冻结；缺省保持旧行为）
+ * @returns key → 渲染提示文本的命中 Map
  */
 export function collectCachedHints(
   workspaceRoot: string,
   requests: readonly SkillHintRequest[],
   resolver: HintModelResolver = defaultModelResolver,
+  scopeKey?: string,
 ): Map<string, string> {
   const store = getSkillHintStore(workspaceRoot);
   const hits = new Map<string, string>();
@@ -166,6 +182,34 @@ export function collectCachedHints(
     } else {
       misses.push(request);
     }
+  }
+  // info 会话首渲染冻结：已有冻结文本优先；新 key 以「缓存命中 or preview」入快照
+  if (scopeKey) {
+    const frozen = getFrozenSkillHints(scopeKey);
+    if (frozen) {
+      // info 已冻结：本轮只返回冻结文本，未命中条目的压缩仍后台补热未来会话
+      const merged = new Map(frozen);
+      for (const request of misses) {
+        if (!merged.has(request.key)) {
+          merged.set(request.key, request.placeholder);
+        }
+      }
+      freezeSkillHints(scopeKey, merged);
+      for (const request of misses) {
+        void compressOne(store, request, resolver);
+      }
+      return merged;
+    }
+    const initial = new Map<string, string>();
+    for (const request of requests) {
+      initial.set(request.key, hits.get(request.key) ?? request.placeholder);
+    }
+    freezeSkillHints(scopeKey, initial);
+    // info 首轮未命中仍调度压缩，供后续会话直接使用压缩结果
+    for (const request of misses) {
+      void compressOne(store, request, resolver);
+    }
+    return initial;
   }
   // info 后台压缩 fire-and-forget：不 await、失败静默（渲染同步路径永不等待模型）
   for (const request of misses) {

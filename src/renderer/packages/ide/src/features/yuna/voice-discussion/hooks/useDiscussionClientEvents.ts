@@ -12,6 +12,7 @@ import type {
   DiscussionPhase,
   DiscussionRail,
   DiscussionSnapshot,
+  ModeratorParticipant,
   PendingFrameChange,
 } from '../../../../../../../../shared/ide/discussionSettings';
 import { createDiscussionSseClient } from '../utils/sseClient';
@@ -38,6 +39,10 @@ export interface DiscussionCoreState {
   brief: DesignBrief | null;
   /** 主对话 agent 工具调用中（agent-working 事件置位，done/新阶段回落） */
   agentWorking: boolean;
+  /** 进行中工具调用的角色（主持人编排路径携带；单助手路径为 null） */
+  agentWorkingSpeaker: DiscussionMessage['speaker'] | null;
+  /** 本轮主持人与专家状态（主持人模式；空表示隐藏状态条） */
+  moderatorRoster: ModeratorParticipant[] | null;
 }
 
 /** 核心聚合状态初始值（idle / 全空） */
@@ -52,6 +57,8 @@ export const INITIAL_CORE_STATE: DiscussionCoreState = {
   pending: null,
   brief: null,
   agentWorking: false,
+  agentWorkingSpeaker: null,
+  moderatorRoster: null,
 };
 
 /** 由服务端快照构建核心状态（全量替换基准） */
@@ -67,6 +74,8 @@ export function buildCoreFromSnapshot(snapshot: DiscussionSnapshot): DiscussionC
     pending: snapshot.pending,
     brief: snapshot.brief,
     agentWorking: false,
+    agentWorkingSpeaker: null,
+    moderatorRoster: snapshot.moderatorRoster ?? null,
   };
 }
 
@@ -87,11 +96,15 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return evt.state ? buildCoreFromSnapshot(evt.state) : state;
 
     case 'state':
-      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec, agentWorking: false };
+      return { ...state, phase: evt.phase, elapsedSec: evt.elapsedSec, agentWorking: false, agentWorkingSpeaker: null };
 
-    // info 主对话 agent 工具调用中（toolBeep 等价物）：置 working 态（state/message/llm-delta 事件回落）
+    // info 主对话 agent 工具调用中（toolBeep 等价物）：置 working 态并记录角色（state/message/llm-delta 事件回落）
     case 'agent-working':
-      return { ...state, agentWorking: true };
+      return { ...state, agentWorking: true, agentWorkingSpeaker: evt.speaker ?? null };
+
+    // info 主持人本轮角色状态（空列表表示隐藏状态条）
+    case 'moderator-roster':
+      return { ...state, moderatorRoster: evt.participants.length > 0 ? evt.participants : null };
 
     // info 用户语音段落历史：同 segmentId 去重（重传/重复事件只保留一条）
     case 'asr-final': {
@@ -101,6 +114,7 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return {
         ...state,
         messages: [...state.messages, { id: evt.segmentId, role: 'user', kind: 'text', text: evt.text, createdAt: Date.now() }],
+        moderatorRoster: null,
       };
     }
 
@@ -124,9 +138,9 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
     // info 流式增量：同 turnId 追加，换代直接重起（正文到达即回落 working 态）
     case 'llm-delta':
       if (state.streamTurnId === evt.turnId) {
-        return { ...state, streamingText: state.streamingText + evt.delta, agentWorking: false };
+        return { ...state, streamingText: state.streamingText + evt.delta, agentWorking: false, agentWorkingSpeaker: null };
       }
-      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId, agentWorking: false };
+      return { ...state, streamingText: evt.delta, streamTurnId: evt.turnId, agentWorking: false, agentWorkingSpeaker: null };
 
     // info 最终消息：同 id 替换、否则追加；assistant 消息入历史即清流式文本
     case 'message': {
@@ -140,9 +154,9 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return { ...state, messages };
     }
 
-    // info 打断：流式文本作废（播放器 stopAll/setEpoch 副作用在 hook 层）
+    // info 打断：流式文本作废并清空本轮角色状态条（播放器 stopAll/setEpoch 副作用在 hook 层）
     case 'interrupted':
-      return { ...state, streamingText: '', streamTurnId: null };
+      return { ...state, streamingText: '', streamTurnId: null, moderatorRoster: null };
 
     case 'rail':
       return { ...state, rail: evt.rail };
@@ -151,7 +165,7 @@ export function reduceDiscussionEvent(state: DiscussionCoreState, evt: Discussio
       return { ...state, pending: evt.change };
 
     case 'brief-ready':
-      return { ...state, brief: evt.brief };
+      return { ...state, brief: evt.brief, moderatorRoster: null };
 
     // info tts-frame / tts-skip / error 不改核心状态（副作用在通道 hook）
     default:
@@ -180,6 +194,8 @@ export interface UseDiscussionChannelParams {
   showError: (message: string) => void;
   /** asr-final 旁路（记录最近用户转写文本，backchannel 让位上行用） */
   onAsrFinal?: (evt: DiscussionEvent) => void;
+  /** interrupted 旁路（打断裁决落地：冲出打断模式期间挂起的用户打断语段） */
+  onInterrupted?: () => void;
 }
 
 /** 订阅通道 hook 返回 */
@@ -202,6 +218,7 @@ export function useDiscussionChannel({
   stopAll,
   showError,
   onAsrFinal,
+  onInterrupted,
 }: UseDiscussionChannelParams): DiscussionChannelApi {
   /** SSE 客户端（生命周期内复用，connect 幂等） */
   const sseRef = useRef<ReturnType<typeof createDiscussionSseClient> | null>(null);
@@ -228,14 +245,19 @@ export function useDiscussionChannel({
       } else if (evt.type === 'interrupted') {
         setEpoch(evt.epoch);
         stopAll();
+        // info 打断语续采：打断裁决落地，冲出打断模式期间挂起的用户语音段（先于离模丢弃逻辑）
+        onInterrupted?.();
       } else if (evt.type === 'error') {
+        showError(evt.message);
+      } else if (evt.type === 'moderator-fallback') {
+        // info 主持人编排降级提示：走错误提示旁路（核心状态不改，本轮回退线程桥直答）
         showError(evt.message);
       } else if (evt.type === 'asr-final') {
         onAsrFinal?.(evt);
       }
       setCore((prev) => reduceDiscussionEvent(prev, evt));
     },
-    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef, onAsrFinal],
+    [pushFrame, setEpoch, stopAll, showError, setCore, sessionIdRef, onAsrFinal, onInterrupted],
   );
 
   /** 首次渲染创建 SSE 客户端（事件回调捕获稳定引用） */

@@ -10,6 +10,16 @@ import type { PeekSide } from './usePetWindow';
 /** 贴边收起后保留的可见条宽（px，与 PeekEdge/PeekHit 同宽） */
 export const PEEK_VISIBLE_PX = 40;
 
+/** 对外 API 位置目标（spring=弹簧跟随；line=匀速直线） */
+export interface ApiMoveTarget {
+  /** 目标中心 x（窗口内） */
+  x: number;
+  /** 目标中心 y（窗口内） */
+  y: number;
+  /** 移动模式 */
+  mode: 'spring' | 'line';
+}
+
 /** 驱动器实例内部状态（rAF 直写） */
 export interface DriverInstance {
   /** 实例唯一 id */
@@ -22,6 +32,8 @@ export interface DriverInstance {
   dragging: boolean;
   /** 拖拽弹簧目标（窗口内中心坐标） */
   dragTarget: { x: number; y: number } | null;
+  /** 对外 API 位置目标（非 null 时本帧朝目标移动） */
+  apiTarget: ApiMoveTarget | null;
   /** 拖拽轨迹采样（200ms 窗口甩拽数据源，按时间升序） */
   track: { x: number; y: number; t: number }[];
   /** 落地挤压状态（null=无） */
@@ -48,6 +60,7 @@ export const createDriverInstance = (
   facing: 'left',
   dragging: false,
   dragTarget: null,
+  apiTarget: null,
   track: [],
   squash: null,
   peekSide: null,
@@ -62,6 +75,7 @@ export const enterPeekOnInstance = (
 ): void => {
   inst.peekSide = side;
   inst.dragging = false;
+  inst.apiTarget = null;
   inst.body.vx = 0;
   inst.body.vy = 0;
   inst.body.resting = true;
@@ -77,6 +91,7 @@ export const wakeInstance = (inst: DriverInstance, windowWidth: number): void =>
   // 唤回前贴边方向
   const side = inst.peekSide;
   inst.peekSide = null;
+  inst.apiTarget = null;
   inst.body.resting = false;
   inst.body.vx = 0;
   inst.body.vy = 0;

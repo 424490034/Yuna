@@ -4,6 +4,7 @@
  * inline_body 技能保留全文注入（质量契约型绕过按需读取）、空集/全空正文零输出。
  */
 import { buildSkillsIndexFragment, type BridgeSkill } from '../installedSkillsBridge';
+import { buildHintKey } from '../../ide/chat/skillRoutingHintCore';
 
 /** 构造技能条目 */
 function makeSkill(overrides: Partial<BridgeSkill> & { slug: string; name: string }): BridgeSkill {
@@ -55,5 +56,27 @@ describe('buildSkillsIndexFragment 技能索引桥接', () => {
     ]);
     expect(out.indexOf('<skills>')).toBeGreaterThan(-1);
     expect(out.indexOf('契约正文')).toBeGreaterThan(out.indexOf('</skills>'));
+  });
+});
+
+describe('buildSkillsIndexFragment 路由提示收敛', () => {
+  it('长描述按 preview 预算截断（不再按 200 字符硬截）', () => {
+    const longDesc = Array.from({ length: 80 }, (_, index) => `w${index} `).join('');
+    const out = buildSkillsIndexFragment([
+      makeSkill({ slug: 'long', name: 'long', description: longDesc }),
+    ]);
+    const line = out.split('\n').find((item) => item.startsWith('- long:')) ?? '';
+    expect(line.length).toBeLessThanOrEqual(110);
+    expect(line).not.toContain('w75 ');
+  });
+
+  it('传入路由提示缓存时使用压缩结果（≤160）', () => {
+    const longDesc = 'a'.repeat(300);
+    const hints = new Map([[buildHintKey('demo', longDesc), '压缩后的路由提示']]);
+    const out = buildSkillsIndexFragment(
+      [makeSkill({ slug: 'demo', name: 'demo', description: longDesc })],
+      hints,
+    );
+    expect(out).toContain('- demo: 压缩后的路由提示');
   });
 });

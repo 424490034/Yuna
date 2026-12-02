@@ -2,29 +2,31 @@
  * usePetChat — 桌宠对话内核编排（专属线程 + 人设注入 + 记忆 + 双模型回落）。
  *
  * 通道复用 ide 对话 RPC；人设经主进程 `policy:set`（setHeadlessTurnPolicy.systemPromptOverride）
- * 注入专属线程，记忆落主进程 electron-store（轮次 user+assistant 共享 ts 成对）。
- * 纯函数见 petChatModel.ts，传输编排见 petChatTransport.ts。
+ * 注入专属线程，记忆落主进程 electron-store（轮次 user+assistant 同 ts 成对原子写入）。
+ * 纯函数见 petChatModel.ts，单轮执行链路见 petChatSession.ts。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePetChatMemoryRpc, usePetChatRpc } from '../../../../../apis/ai/petDesktop';
 import { usePetSettings } from './usePetSettings';
 import {
-  parseActionTag,
-  pickMeme,
   type PetChatAttachment,
   type PetChatMessage,
   type PetChatReply,
   type PetMemeManifest,
 } from './petChatModel';
-import {
-  applyChatPolicy,
-  dispatchChatTurn,
-  ensureChatThread,
-  readAssistantCount,
-  waitAssistantReply,
-} from './petChatTransport';
+import { runPetChatTurn } from './petChatSession';
+
+/** 本地记忆快照上限（与主进程单实例消息上限同值，防长期运行无界增长） */
+export const PET_CHAT_LOCAL_HISTORY_MAX = 400;
+
+/** 追加本轮消息并按上限裁剪（只保留最近 N 条） */
+export const trimLocalHistory = (messages: PetChatMessage[]): PetChatMessage[] =>
+  messages.length > PET_CHAT_LOCAL_HISTORY_MAX
+    ? messages.slice(-PET_CHAT_LOCAL_HISTORY_MAX)
+    : messages;
 
 export {
+  buildHistoryDigest,
   buildSystemPrompt,
   parseActionTag,
   parseMemeManifest,
@@ -88,6 +90,9 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
   const [, chatFetch] = usePetChatRpc();
   /** 记忆快照 */
   const [history, setHistory] = useState<PetChatMessage[]>([]);
+  /** 记忆引用（发送时按最新快照裁剪，避免闭包过期） */
+  const historyRef = useRef<PetChatMessage[]>([]);
+  historyRef.current = history;
   /** 发送中标记 */
   const [loading, setLoading] = useState(false);
   /** 最近错误 */
@@ -96,12 +101,22 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
   const threadIdRef = useRef('');
   /** 发送互斥（防重复提交） */
   const sendingRef = useRef(false);
+  /** 挂载标记（卸载后不再 setState / 触发回调，防 in-flight 轮次回写已卸载组件） */
+  const mountedRef = useRef(true);
   /** 记忆轮数（显式入参优先） */
   const memoryRounds = options.memoryRounds ?? settingsRef.current?.ai?.chatMemoryRounds ?? 10;
   /** 是否允许配图 */
   const imageEnabled = options.imageEnabled ?? settingsRef.current?.ai?.chatImageEnabled === true;
   /** 单轮配图上限 */
   const imageLimit = options.imageLimit ?? settingsRef.current?.ai?.chatImageLimit ?? 20;
+
+  /** 挂载生命周期标记（严格模式下卸载后置 false，禁止异步分支回写状态） */
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /** 挂载拉取记忆（切换实例重取） */
   useEffect(() => {
@@ -110,7 +125,7 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
     void memoryFetch({ data: { action: 'memory:list', petId } })
       .then((response) => {
         const payload = response?.data;
-        if (active && payload?.ok) {
+        if (active && mountedRef.current && payload?.ok) {
           setHistory(payload.messages ?? []);
         }
       })
@@ -131,76 +146,54 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
       sendingRef.current = true;
       setLoading(true);
       setError(null);
-      /** 本轮时间戳（user+assistant 共享，成对删除依据） */
-      const ts = Date.now();
       try {
-        if (!threadIdRef.current) {
-          threadIdRef.current = await ensureChatThread(memoryFetch, petId);
+        /** 发送前记忆快照（取主进程最新，避免本地状态滞后） */
+        const memoryResponse = await memoryFetch({ data: { action: 'memory:list', petId } });
+        if (!mountedRef.current) {
+          return { ok: false, text: '', error: 'unmounted' };
         }
-        const threadId = threadIdRef.current;
-        // info 发送前注册人设策略（进程内注册表须主进程写）
-        await applyChatPolicy(memoryFetch, {
+        const storedHistory = memoryResponse?.data?.ok
+          ? (memoryResponse.data.messages ?? [])
+          : historyRef.current;
+        /** 本轮执行（线程解析/策略/派发/收敛/成对记忆写入） */
+        const { reply, messages } = await runPetChatTurn({
           petId,
-          threadId,
+          text: content,
+          attachment,
           persona,
-          memoryRounds,
           envLine,
+          memoryRounds,
           actions,
           animationEnabled: settingsRef.current?.ai?.chatAnimationEnabled !== false,
-        });
-        /** 派发前助手消息基线 */
-        const baseline = await readAssistantCount(chatFetch, threadId);
-        await dispatchChatTurn(chatFetch, {
-          threadId,
-          text: content,
           modelId,
-          ...(attachment
-            ? {
-                parts: [
-                  {
-                    kind: attachment.kind,
-                    relPath: attachment.relPath,
-                    attachmentId: attachment.attachmentId,
-                  },
-                ],
-              }
-            : {}),
+          imageEnabled,
+          imageLimit,
+          memes,
+          storedHistory,
+          threadIdRef,
+          memoryFetch,
+          chatFetch,
         });
-        /** 助手回复正文 */
-        const rawReply = await waitAssistantReply(chatFetch, threadId, baseline);
-        /** 动作解析（未给动作清单时标签原样保留） */
-        const parsed = parseActionTag(rawReply, actions ?? []);
-        /** 表情包配图 */
-        const image = imageEnabled && memes ? pickMeme(memes, parsed.text, imageLimit) : null;
-        /** 本轮两条记忆 */
-        const userMessage: PetChatMessage = {
-          ts,
-          role: 'user',
-          text: content,
-          ...(attachment ? { attachmentId: attachment.attachmentId } : {}),
-        };
-        const assistantMessage: PetChatMessage = { ts, role: 'assistant', text: rawReply };
-        await memoryFetch({ data: { action: 'memory:append', petId, message: userMessage } });
-        await memoryFetch({ data: { action: 'memory:append', petId, message: assistantMessage } });
-        setHistory((prev) => [...prev, userMessage, assistantMessage]);
-        /** 本轮结果 */
-        const reply: PetChatReply = {
-          ok: true,
-          text: parsed.text,
-          ...(parsed.action ? { action: parsed.action } : {}),
-          ...(image ? { image } : {}),
-        };
+        if (!mountedRef.current) {
+          return reply;
+        }
+        setHistory((prev) => trimLocalHistory([...prev, ...messages]));
         onReply?.(reply);
         return reply;
       } catch (err) {
         /** 失败文案 */
         const message = err instanceof Error ? err.message : String(err);
+        if (!mountedRef.current) {
+          return { ok: false, text: '', error: message };
+        }
         setError(message);
         onError?.(message);
         return { ok: false, text: '', error: message };
       } finally {
         sendingRef.current = false;
-        setLoading(false);
+        if (mountedRef.current) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -217,6 +210,7 @@ export const usePetChat = (options: UsePetChatOptions): PetChatController => {
       imageLimit,
       onReply,
       onError,
+      settingsRef,
     ],
   );
 

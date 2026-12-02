@@ -137,3 +137,30 @@ export const announcePetVoice = (
 	// info 预录优先但该分类无预录：直接使用 TTS
 	void speak();
 };
+
+/** 碎碎念播报入参 */
+export interface PetWhisperAnnounceInput {
+	/** 碎碎念正文（与气泡同源） */
+	text: string;
+	/** 是否手动触发（周期自动为 false，不念出） */
+	manual: boolean;
+}
+
+/**
+ * 碎碎念播报：仅手动触发时念出（周期自动静默）。
+ *
+ * 碎碎念暂未独立设置分类，门禁沿用既有交互播报分类（voiceAnnounceInteraction）
+ * 与总开关（enabled / voiceAnnounceEnabled / 解析后音量）；独立分类字段留给设置页任务扩展。
+ */
+export const announceWhisperVoice = (
+	input: PetWhisperAnnounceInput,
+	settings: PetSettings | null | undefined,
+	deps: PetVoiceAnnounceDeps,
+): void => {
+	/** 正文（空则不念） */
+	const text = input.text.trim();
+	if (!input.manual || !text) {
+		return;
+	}
+	announcePetVoice({ category: 'interaction', fallbackText: text }, settings, deps);
+};

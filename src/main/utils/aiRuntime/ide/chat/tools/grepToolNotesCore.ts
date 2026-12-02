@@ -139,8 +139,9 @@ export function buildGrepNotes(input: GrepNotesInput): string {
 
   // 分页：仍有未展示文件时提示翻页方式（每文件上限截断不代表还有下一页）
   if (input.selection.nextSkip < input.selection.totalFiles) {
+    const first = input.selection.nextSkip - input.selection.files.length + 1;
     notes.push(
-      `\n\nShowing files 1-${input.selection.files.length} of ${input.selection.totalFiles}. Use skip=${input.selection.nextSkip} for the next page, or narrow paths/pattern.`,
+      `\n\nShowing files ${first}-${input.selection.nextSkip} of ${input.selection.totalFiles}. Use skip=${input.selection.nextSkip} for the next page, or narrow paths/pattern.`,
     );
   }
 

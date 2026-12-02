@@ -1,13 +1,13 @@
 // info 语音讨论句级 TTS 队列：串行合成 + epoch 世代打断 + 重试降级
 // info 合成函数与广播器均构造注入（不直接依赖 eventBus），保持可测性与调用方接线自由
-import type { DiscussionEvent } from '../../../../../../shared/ide/discussionSettings';
+import type { DiscussionEvent, DiscussionSpeaker } from '../../../../../../shared/ide/discussionSettings';
 import type { TtsSynthesisResult } from './ttsEngines';
 
 /** 帧广播回调（由会话核心接 discussionEventBus） */
 export type TtsFrameBroadcaster = (evt: DiscussionEvent) => void;
 
-/** 单句合成函数签名（只关心文本；生效配置由调用方在注入时绑定） */
-type SynthesizeFn = (text: string) => Promise<TtsSynthesisResult>;
+/** 单句合成函数签名（文本 + 可选发言人音色；生效配置由调用方在注入时绑定） */
+type SynthesizeFn = (text: string, speaker?: DiscussionSpeaker) => Promise<TtsSynthesisResult>;
 
 /** 退避延时函数签名（默认 setTimeout 实现，测试注入 fake timers 驱动） */
 type DelayFn = (ms: number) => Promise<void>;
@@ -16,7 +16,7 @@ type DelayFn = (ms: number) => Promise<void>;
 const MAX_ATTEMPTS = 3;
 
 /** 未注入合成函数时的占位实现：抛错走重试/跳过路径（生产接线必须注入配置绑定的合成函数） */
-async function unboundSynthesize(_text: string): Promise<TtsSynthesisResult> {
+async function unboundSynthesize(_text: string, _speaker?: DiscussionSpeaker): Promise<TtsSynthesisResult> {
   throw new Error('tts-synthesize-not-configured');
 }
 
@@ -34,6 +34,8 @@ interface PendingSentence {
   epoch: number;
   /** 分配到的句 id（入队即分配保持单调） */
   sentenceId: number;
+  /** 发言人音色信息（主持人模式传入；缺省即单助手路径） */
+  speaker?: DiscussionSpeaker;
 }
 
 /**
@@ -93,7 +95,7 @@ export class DiscussionTtsQueue {
   }
 
   /** 入队一句（epoch 不匹配当前世代直接丢弃）；异步串行合成并广播帧 */
-  enqueue(sentence: string, epoch: number): void {
+  enqueue(sentence: string, epoch: number, speaker?: DiscussionSpeaker): void {
     // info 销毁后不再接受任何入队
     if (this.disposed) {
       return;
@@ -110,7 +112,7 @@ export class DiscussionTtsQueue {
     // info 入队即分配句 id，保持全队列单调
     const sentenceId = this.nextSentenceId;
     this.nextSentenceId += 1;
-    this.pending.push({ text: sentence, epoch, sentenceId });
+    this.pending.push({ text: sentence, epoch, sentenceId, speaker });
     // info 本世代入队句记录（M3 打断截断裁决数据源）
     this.enqueuedSentences.push(sentence);
     // info 无在途任务时启动串行排空（有在途则由其接力消费）
@@ -123,6 +125,12 @@ export class DiscussionTtsQueue {
   cancel(): void {
     // info 清空待队；在途结果广播前有 epoch 校验兜底
     this.pending = [];
+  }
+
+  /** 发言段边界（新回合起点）：清本世代播报计数与入队记录，残句归属只按本回合截断（不递增世代不打断在途播报） */
+  beginSpeech(): void {
+    this.enqueuedSentences = [];
+    this.spokenCount = 0;
   }
 
   /** 当前世代 */
@@ -184,7 +192,7 @@ export class DiscussionTtsQueue {
       }
       try {
         this.inflightAbort = new AbortController();
-        const result = await this.synthesizeFn(item.text);
+        const result = await this.synthesizeFn(item.text, item.speaker);
         this.inflightAbort = null;
         // info 合成完成到广播前的竞态窗口：世代已变或已销毁则丢弃
         if (item.epoch !== this.epoch || this.disposed) {
