@@ -79,6 +79,11 @@ export class FakePythonChild extends EventEmitter {
     this.emit('exit', code, signal);
   }
 
+  // 模拟启动错误
+  emitError(error: Error): void {
+    this.emit('error', error);
+  }
+
   // 模拟首个就绪帧
   emitReady(): void {
     this.stdout.write(`${JSON.stringify({ type: 'ready' })}\n`);

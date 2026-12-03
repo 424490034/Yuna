@@ -52,7 +52,7 @@ describe('normalizeCommitBody', () => {
 
   it('已有句末标点不重复追加', () => {
     expect(normalizeCommitBody('补齐校验。')).toBe('补齐校验。');
-    expect(normalizeCommitBody('add validation.')).toBe('add validation.');
+    expect(normalizeCommitBody('add validation.')).toBe('Add validation.');
   });
 });
 

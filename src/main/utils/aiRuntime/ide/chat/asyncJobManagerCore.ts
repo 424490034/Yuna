@@ -176,6 +176,8 @@ export interface IdeEvictedJob {
   type: IdeAsyncJobType;
   /** 任务标签 */
   label: string;
+  /** 归属线程 */
+  threadId: string;
   /** 归属 owner（跨 owner 查询的隔离键） */
   ownerId?: string;
   /** 回收前的结算状态 */

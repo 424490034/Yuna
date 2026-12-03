@@ -108,6 +108,7 @@ describe('后台任务驱逐墓碑', () => {
     id: 'job_gone',
     type: 'bash',
     label: 'build',
+    threadId: 'thread-a',
     ownerId: 'owner-a',
     status: 'completed',
     endTime: 200,
