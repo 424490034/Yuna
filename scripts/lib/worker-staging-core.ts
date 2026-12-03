@@ -2,9 +2,9 @@
 // 只承载无副作用逻辑，进程、网络与文件操作全部留在 verify-worker-staging.ts
 
 /** 默认验证目标版本（当前生产升级基线） */
-export const DEFAULT_TARGET_VERSION = '19.2.1';
+export const DEFAULT_TARGET_VERSION = '19.4.0';
 
-/** 默认阻断探测版本（null 表示跳过；19.1.0 发布缺陷已由 19.2.1 覆盖） */
+/** 默认阻断探测版本（null 表示跳过；19.1.0 发布缺陷已由后续稳定版覆盖） */
 export const DEFAULT_PROBE_VERSION: string | null = null;
 
 /** 默认回退验证版本（生产 pin） */

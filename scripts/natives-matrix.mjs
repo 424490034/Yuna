@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // info 平台原生包矩阵校验脚本：只读检查 pi-natives JS 主包与六个平台 leaf 的存在性、版本一致性
 // info 用法：node scripts/natives-matrix.mjs [--root <dir>] [--platform <tag|all|current>] [--check] [--json]
-// info 退出码：0 通过（可含 arm64 回退告警）/ 1 校验失败 / 2 参数错误
+// info 退出码：0 通过 / 1 校验失败 / 2 参数错误
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,10 +22,7 @@ export const NATIVE_PLATFORMS = Object.freeze([
   'linux-arm64',
 ]);
 
-/** arm64 平台允许的显式回退版本（目标版本平台 leaf 缺失时使用） */
-export const ARM64_FALLBACK_VERSION = '19.2.0';
-/** 触发 arm64 回退的 JS 目标版本 */
-const ARM64_FALLBACK_JS_VERSION = '19.2.1';
+// 平台 leaf 必须与 JS 主包同版本；版本不一致一律 fail-loud，不允许跨版本回退
 /** 默认探测根（相对仓库根，按优先级排列） */
 const DEFAULT_ROOT_CANDIDATES = Object.freeze([
   path.join('build', 'ide', 'vendor'),
@@ -250,15 +247,9 @@ function validatePlatform({ scopeDir, platform, jsVersion, expectedVersion }) {
   } else if (!leafVersion) {
     fail(`${leafName}/package.json version 无效`);
   } else if (jsVersion && leafVersion !== jsVersion) {
-    const fallbackAllowed =
-      platform.endsWith('-arm64') &&
-      leafVersion === ARM64_FALLBACK_VERSION &&
-      jsVersion === ARM64_FALLBACK_JS_VERSION;
-    if (fallbackAllowed) {
-      warn(`arm64 显式回退: leaf ${leafVersion} != JS ${jsVersion}（允许暂用，运行时仍受 loader 版本戳约束）`);
-    } else {
-      fail(`leaf 版本 ${leafVersion} 与 JS 版本 ${jsVersion} 不一致`);
-    }
+    fail(
+      `leaf 版本 ${leafVersion} 与 JS 版本 ${jsVersion} 不一致（leaf 必须与 JS 主包同版本；请升级平台 leaf 或等待上游发布）`,
+    );
   }
 
   if (leafManifest && typeof leafManifest.main === 'string') {

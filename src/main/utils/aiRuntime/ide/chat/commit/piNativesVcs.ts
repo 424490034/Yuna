@@ -42,7 +42,7 @@ interface NativeVcsErrorShape { name?: unknown; code?: unknown; message?: unknow
 type DynamicImporter = (specifier: string) => Promise<unknown>;
 const ENTRY_SUFFIX = path.join('@oh-my-pi', 'pi-natives', 'native', 'index.js');
 /** 原生引擎能力缺失时统一给出的修复提示 */
-const REPAIR_HINT = '请运行 node scripts/bundle-ide-tool.mjs，并检查 worker 引擎版本是否为 19.2.1';
+const REPAIR_HINT = '请运行 node scripts/bundle-ide-tool.mjs，并检查 worker 引擎版本是否为 19.4.0';
 /** 动态导入执行器：绕过打包器/测试转译，确保加载真实 ESM */
 const dynamicImport = new Function('specifier', 'return import(specifier)') as DynamicImporter;
 let cachedModule: Promise<PiNativesModule> | null = null;

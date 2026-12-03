@@ -110,9 +110,9 @@ afterEach(() => {
 describe('natives-matrix', () => {
   it('正常平台包通过校验', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
-      ...enginePackageFiles('19.2.1'),
-      ...leafFiles('win32-x64', '19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFiles('win32-x64', '19.4.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -120,14 +120,14 @@ describe('natives-matrix', () => {
     expect(run.report?.ok).toBe(true);
     expect(run.report?.platforms).toHaveLength(1);
     expect(run.report?.platforms[0]?.status).toBe('pass');
-    expect(run.report?.jsVersion).toBe('19.2.1');
-    expect(run.report?.expectedVersion).toBe('19.2.1');
+    expect(run.report?.jsVersion).toBe('19.4.0');
+    expect(run.report?.expectedVersion).toBe('19.4.0');
   });
 
   it('平台 leaf 缺失时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
-      ...enginePackageFiles('19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -138,8 +138,8 @@ describe('natives-matrix', () => {
 
   it('leaf 版本与 JS 不一致时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
-      ...enginePackageFiles('19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
       ...leafFiles('win32-x64', '19.2.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
@@ -149,31 +149,30 @@ describe('natives-matrix', () => {
     expect(run.report?.failures.join(' ')).toContain('不一致');
   });
 
-  it('arm64 允许 19.2.1 到 19.2.0 的显式回退并告警', () => {
+  it('arm64 版本不一致时同样返回非零（无回退）', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
-      ...enginePackageFiles('19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
       ...leafFiles('win32-arm64', '19.2.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-arm64']);
 
-    expect(run.status).toBe(0);
-    expect(run.report?.ok).toBe(true);
-    expect(run.report?.platforms[0]?.status).toBe('warn');
-    expect(run.report?.warnings).toHaveLength(1);
-    expect(run.report?.warnings.join(' ')).toContain('回退');
+    expect(run.status).toBe(1);
+    expect(run.report?.ok).toBe(false);
+    expect(run.report?.platforms[0]?.status).toBe('fail');
+    expect(run.report?.failures.join(' ')).toContain('不一致');
   });
 
   it('--check 未指定平台时校验全部六个平台', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
-      ...enginePackageFiles('19.2.1'),
-      ...leafFiles('win32-x64', '19.2.1'),
-      ...leafFiles('win32-arm64', '19.2.1'),
-      ...leafFiles('darwin-x64', '19.2.1'),
-      ...leafFiles('darwin-arm64', '19.2.1'),
-      ...leafFiles('linux-x64', '19.2.1'),
-      ...leafFiles('linux-arm64', '19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
+      ...enginePackageFiles('19.4.0'),
+      ...leafFiles('win32-x64', '19.4.0'),
+      ...leafFiles('win32-arm64', '19.4.0'),
+      ...leafFiles('darwin-x64', '19.4.0'),
+      ...leafFiles('darwin-arm64', '19.4.0'),
+      ...leafFiles('linux-x64', '19.4.0'),
+      ...leafFiles('linux-arm64', '19.4.0'),
     });
     const run = runMatrix(['--root', root, '--check']);
 
@@ -184,9 +183,9 @@ describe('natives-matrix', () => {
 
   it('JS 版本与引擎期望版本不一致时返回非零', () => {
     const root = createFixture({
-      ...nativesPackageFiles('19.2.1'),
+      ...nativesPackageFiles('19.4.0'),
       ...enginePackageFiles('19.2.0'),
-      ...leafFiles('win32-x64', '19.2.1'),
+      ...leafFiles('win32-x64', '19.4.0'),
     });
     const run = runMatrix(['--root', root, '--platform', 'win32-x64']);
 
@@ -196,7 +195,7 @@ describe('natives-matrix', () => {
   });
 
   it('未知平台参数返回退出码 2', () => {
-    const root = createFixture({ ...nativesPackageFiles('19.2.1') });
+    const root = createFixture({ ...nativesPackageFiles('19.4.0') });
     const run = runMatrix(['--root', root, '--platform', 'freebsd-x64']);
 
     expect(run.status).toBe(2);

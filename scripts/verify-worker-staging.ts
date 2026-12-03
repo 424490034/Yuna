@@ -50,6 +50,16 @@ const sourceRelayV2Dir = path.join(
 /** 共享类型源码目录 */
 const sourceSharedDir = path.join(appRoot, 'shared');
 
+/** aiRuntime 安全契约源码目录（worker 依赖 securityCore） */
+const sourceSecurityCoreDir = path.join(
+  appRoot,
+  'src',
+  'main',
+  'utils',
+  'aiRuntime',
+  'securityCore',
+);
+
 /** staging 内 worker 入口相对路径 */
 const WORKER_ENTRY = path.join(
   'src',
@@ -86,7 +96,7 @@ function printHelp(): void {
     [
       '用法: pnpm verify:worker-staging -- [选项]',
       '',
-      '  --version <x.y.z>   主验证版本（默认 19.2.1）',
+      '  --version <x.y.z>   主验证版本（默认 19.4.0）',
       '  --probe <x.y.z>     阻断探测版本（默认关闭，--probe 指定启用）',
       '  --fallback <x.y.z>  回退验证版本（默认 18.20.2，--no-fallback 关闭）',
       '  --staging <dir>     staging 根目录（默认系统临时目录）',
@@ -117,7 +127,7 @@ function resolveBun(explicit: string | null): string {
     if (!candidate) continue;
     if (candidate !== 'bun' && !existsSync(candidate)) continue;
     const result = spawnSync(candidate, ['--version'], { encoding: 'utf-8' });
-    if (result.status === 0) return candidate;
+    if (result.status === 0) return candidate === 'bun' ? candidate : path.resolve(candidate);
   }
   throw new Error('未找到 Bun；请用 --bun 指定 1.4.5+ 可执行文件');
 }
@@ -165,6 +175,14 @@ function copySources(stagingDir: string): void {
     path.join(stagingDir, 'src', 'main', 'utils', 'aiRuntime', 'ide', 'browser', 'v2'),
     { recursive: true },
   );
+  cpSync(
+    sourceSecurityCoreDir,
+    path.join(stagingDir, 'src', 'main', 'utils', 'aiRuntime', 'securityCore'),
+    {
+      recursive: true,
+      filter: (source) => !source.includes(`${path.sep}__tests__`),
+    },
+  );
   cpSync(sourceSharedDir, path.join(stagingDir, 'shared'), {
     recursive: true,
     filter: (source) => !source.includes(`${path.sep}__tests__`),
@@ -188,15 +206,15 @@ function writeManifest(stagingDir: string, version: string): void {
 
 /** 运行 Bun 安装 */
 function runBunInstall(bunPath: string, cwd: string): void {
-  const result = spawnSync(bunPath, ['install'], { cwd, encoding: 'utf-8' });
+  const result = spawnSync(bunPath, ['install', '--ignore-scripts'], { cwd, encoding: 'utf-8' });
   if (result.status !== 0) {
     throw new Error(`bun install 失败: ${tail(result.stderr || result.stdout)}`);
   }
 }
 
 /** 截取命令输出尾部 */
-function tail(text: string): string {
-  return text.trim().split(/\r?\n/).slice(-8).join(' | ').slice(0, 600);
+function tail(text: string | null | undefined): string {
+  return (text ?? '').trim().split(/\r?\n/).slice(-8).join(' | ').slice(0, 600);
 }
 
 /** 脱敏本机路径（证据不得携带 staging 与仓库绝对路径） */
