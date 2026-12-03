@@ -27,7 +27,7 @@ export function useSuperAgentAction<K extends SuperAgentRouteKey>(
 ): [ActionState, (options?: RouteCallOptions<K>) => Promise<SuperAgentRouteResponse<K> | undefined>] {
 	const [state, setState] = useState<ActionState>({ busy: false, error: null });
 
-	/** 执行动作（失败返回 undefined 并记录错误，不抛出打断 UI） */
+	/** 执行动作（失败返回 undefined 并记录错误，不抛出打断 UI；主动取消按静默收尾不报错） */
 	const run = useCallback(
 		async (options: RouteCallOptions<K> = {}): Promise<SuperAgentRouteResponse<K> | undefined> => {
 			setState({ busy: true, error: null });
@@ -36,6 +36,13 @@ export function useSuperAgentAction<K extends SuperAgentRouteKey>(
 				setState({ busy: false, error: null });
 				return result;
 			} catch (err) {
+				// info 主动中止（停止按钮取消在途请求）：静默收尾，不作为错误展示
+				const code = (err as { code?: unknown })?.code;
+				const aborted = code === 'ERR_CANCELED' || code === 'ECONNABORTED';
+				if (aborted) {
+					setState({ busy: false, error: null });
+					return undefined;
+				}
 				const error = err instanceof SuperAgentError ? err : new SuperAgentError('issues', String(err));
 				setState({ busy: false, error });
 				return undefined;

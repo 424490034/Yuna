@@ -346,6 +346,69 @@ describe('ChannelTurnEventBridge 自动拒绝交互门', () => {
       'channel-win:telegram:acc-1',
     );
   });
+
+  it('hold 门策略：门事件既不转发也不拒绝，保持挂起', async () => {
+    const relayInteraction = jest.fn(async () => false);
+    const adapter = new FakeAdapter();
+    const runChatRpcAction = jest.fn(async () => ({ ok: true }));
+    const unsubscribe = jest.fn();
+    let sink: ((payload: unknown) => void) | null = null;
+    const deps: ChannelTurnBridgeDeps = {
+      subscribe: (_threadId, handler) => {
+        sink = handler;
+        return unsubscribe;
+      },
+      collectAndSend: jest.fn(async () => undefined),
+      runChatRpcAction,
+      scheduleTick: (fn) => {
+        setTimeout(fn, 0);
+      },
+      scheduleTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (handle) => {
+        clearTimeout(handle as ReturnType<typeof setTimeout>);
+      },
+      relayInteraction,
+    };
+    const bridge = new ChannelTurnEventBridge({
+      threadId: 'thread-1',
+      yunaWinId: 'superagent-worker',
+      externalChatId: 'ticket-1',
+      adapter,
+      timeoutMs: 1000,
+      gatePolicy: 'hold',
+      deps,
+    });
+    const emit = (payload: unknown) => {
+      if (sink) {
+        sink(payload);
+      }
+    };
+    emit({
+      type: 'tool_approval_request',
+      threadId: 'thread-1',
+      approvalId: 'ap-1',
+      toolName: 'bash',
+      detail: 'rm -rf build',
+    });
+    emit({
+      type: 'user_input_request',
+      threadId: 'thread-1',
+      request: { requestId: 'ui-1' },
+    });
+    emit({
+      type: 'plan_question_request',
+      threadId: 'thread-1',
+      requestId: 'pq-1',
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(relayInteraction).not.toHaveBeenCalled();
+    expect(runChatRpcAction).not.toHaveBeenCalled();
+    // info 门挂起不结算本轮：桥仍能按 done 正常收敛
+    emit({ type: 'done', threadId: 'thread-1' });
+    const result = await bridge.completion;
+    expect(result.ok).toBe(true);
+  });
 });
 
 describe('交互载荷提取与默认 relay', () => {

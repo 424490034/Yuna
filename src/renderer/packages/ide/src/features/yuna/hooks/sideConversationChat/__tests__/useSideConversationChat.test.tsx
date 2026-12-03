@@ -263,6 +263,74 @@ describe('useSideConversationChat', () => {
 		expect(abortCall![1]).toBe('t1');
 	});
 
+	it('continueTurn 调用 chat:continue 并携带递增 nonce', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		await act(async () => {
+			await result.current.send('第一问');
+		});
+		const firstNonce = (invoke.mock.calls.find(([action]) => action === 'chat:send')![1] as {
+			streamNonce: number;
+		}).streamNonce;
+		// info send 回合先收敛（awaiting 复位）再续跑
+		await act(async () => {
+			emit({ type: 'done', threadId: 't1', streamNonce: firstNonce });
+			await nextFrame();
+		});
+		await act(async () => {
+			await result.current.continueTurn();
+		});
+		const continueCall = invoke.mock.calls.find(([action]) => action === 'chat:continue');
+		expect(continueCall).toBeDefined();
+		expect((continueCall![1] as { threadId: string }).threadId).toBe('t1');
+		expect((continueCall![1] as { streamNonce: number }).streamNonce).toBe(firstNonce + 1);
+		expect(result.current.isStreaming).toBe(true);
+	});
+
+	it('外部轮（未登记 nonce）自动进入等待态并采纳其序列，done 后收敛', async () => {
+		const { shell, invoke } = makeShell();
+		invoke.mockImplementation(async (action: string) => {
+			if (action === 'threads:messages') {
+				return { ok: true, messages: [] };
+			}
+			return { ok: true };
+		});
+		const { result } = renderHook(() =>
+			useSideConversationChat({ shell, threadId: 't1', deps }),
+		);
+		await waitForLoaded(invoke, 't1');
+
+		// info 外部轮事件：本 hook 未发起 send，delta 到达应置 isStreaming 并采纳 nonce
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '外部轮输出', streamNonce: 7 });
+			await nextFrame();
+		});
+		expect(result.current.isStreaming).toBe(true);
+		expect(result.current.liveStream.text).toBe('外部轮输出');
+		// info 后续同序列事件正常消费
+		await act(async () => {
+			emit({ type: 'delta', threadId: 't1', text: '续', streamNonce: 7 });
+			await nextFrame();
+		});
+		expect(result.current.liveStream.text).toBe('外部轮输出续');
+		// info done 收敛：等待态复位、消息刷新
+		await act(async () => {
+			emit({ type: 'done', threadId: 't1', streamNonce: 7 });
+			await nextFrame();
+		});
+		expect(result.current.isStreaming).toBe(false);
+	});
+
 	it('两个 Tab 并行流式互不串流', async () => {
 		const { shell, invoke } = makeShell();
 		invoke.mockImplementation(async (action: string) => {

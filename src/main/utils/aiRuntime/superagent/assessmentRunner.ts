@@ -90,8 +90,10 @@ export async function runOrchestratorTurn(
     }
 
     // info 工具集以渠道专属工具集注入，无头策略保证只有 orchestrator 工具可用
+    // info 适用范围勾选 Harness 时在静态提示后追加当前生效人设（orchestrator 无工作区，走全局生效人设）
     setHeadlessTurnPolicy(sendThreadId, {
-      systemPromptOverride: orchestratorSystemPrompt(),
+      systemPromptOverride:
+        orchestratorSystemPrompt() + (await (await import('./personaSection')).buildHarnessPersonaSection('')),
       channelTools: toAiToolSet(tools as ToolDefinition[]),
       suppressAutoContinuation: true,
     });
@@ -135,6 +137,8 @@ export async function runOrchestratorTurn(
         },
       } as never,
       timeoutMs: 10 * 60_000,
+      // info 门策略 hold：orchestrator 轮若触发审批/提问门，同样挂起等待 harness 呈现，不自动拒绝
+      gatePolicy: 'hold',
     });
 
     running.set(input.threadId, () => bridge.fail('The orchestrator turn was stopped'));

@@ -81,6 +81,8 @@ export interface SuperAgentRuntime {
   pendingOf(threadKey: string): readonly string[];
   /** 取某工单的会话 id */
   ticketSession(ticketId: string): string | undefined;
+  /** 取某工单的工作目录（与执行器同一推导规则，只读展示用） */
+  ticketDirectoryOf(ticket: Ticket): string;
   /** 取合并后的全部健康项（数据库记录 + 内存注册表） */
   allHealth(): Array<{ name: string; state: 'ready' | 'error' | 'starting'; detail?: string; at: number }>;
   /** 启动队列与执行器（进程启动后调用一次） */
@@ -311,7 +313,7 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     max: maxWorkers,
   });
 
-  /** 派工与报告 part（执行器依赖它写状态；共用同一回复端口） */
+  /** 派工与报告 part（执行器依赖它写状态；共用同一回复端口与事件总线） */
   const assignments = createAssignmentsPart({
     store: store.domain,
     replies,
@@ -319,6 +321,8 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     reaches: (ticket, triggerId) =>
       ticket.inputs.some((input) => input.kind === 'trigger' && input.triggerId === triggerId),
     isHumanTrigger: (triggerId) => store.getTrigger(triggerId)?.human === true,
+    // info worker 工具与执行器兜底都走这个 part 报告：事件必须在此发出，否则对话流看不到进展
+    emit: (input) => events.publish(input),
   });
 
   /** 工单工作目录 */
@@ -501,6 +505,7 @@ export function getSuperAgentRuntime(stateDir?: string): SuperAgentRuntime {
     subscriptionsOf,
     pendingOf,
     ticketSession: (ticketId: string) => store.domain.getTicketSession(ticketId),
+    ticketDirectoryOf: directoryOf,
     allHealth,
     start(): void {
       // info 上次进程在派发与确认之间退出时无法证明未送达，按已送达收敛后再恢复派工

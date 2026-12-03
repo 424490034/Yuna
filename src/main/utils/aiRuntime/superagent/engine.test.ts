@@ -119,6 +119,99 @@ describe('Engine 接单链路', () => {
     expect(store.getTrigger('trg-1')?.disposition).toBe('fanned-out');
   });
 
+  it('接单与判定决策都外发 decision-recorded 事件（界面无需轮询即可感知）', () => {
+    const events: Array<{ kind: string; subject: string; payload?: Record<string, unknown> }> = [];
+    const emitting = createEngine({
+      store,
+      domain: store.domain,
+      registry,
+      settings: settingsOf,
+      now: () => NOW,
+      emit: (event) => events.push(event),
+    });
+    // 显式接单路径
+    seedExplicitEval('trg-1');
+    const ticket = emitting.acceptExplicit({ triggerId: 'trg-1', title: '任务', scope: '范围' });
+    // 推断判定路径（ignore 分支同样外发）
+    store.insertTrigger({
+      id: 'trg-2',
+      source: 'im',
+      sourceId: 'feishu:acc1',
+      actor: 'deploy[bot]',
+      human: false,
+      objectId: 'msg-2',
+      threadKey: THREAD,
+      preview: '构建完成',
+      at: NOW,
+      payload: '{}',
+      disposition: 'pending',
+      nodeId: 'local',
+    });
+    store.domain.upsertEval(
+      createEvaluation({
+        threadKey: THREAD,
+        batch: {
+          triggerIds: ['trg-2'],
+          strength: 'inferred',
+          primaryTriggerId: 'trg-2',
+          actor: { source: 'im', id: 'deploy[bot]' },
+          basis: { source: 'im', via: 'bot' },
+        },
+        policyVersion: 'mandate-v1',
+        timeoutMs: 120_000,
+        now: NOW,
+        actor: { source: 'im', id: 'deploy[bot]' },
+      }),
+    );
+    emitting.decide(
+      'trg-2',
+      {
+        decision: 'ignore',
+        ruleAssessments: [{ rule_id: 'implementation', matched: false, reason: '无需实现' }],
+        direction: { implementation_requested: false, target_basis: 'undetermined', requires_design_decision: false, evidence: 'no implementation intent' },
+        title: '构建通知',
+        scope: '',
+        reason: '无需实现的构建通知',
+      },
+      { source: 'panel', id: 'orchestrator' },
+    );
+    const decisions = events.filter((event) => event.kind === 'decision-recorded');
+    expect(decisions).toHaveLength(2);
+    // accept 事件载荷带工单 id，ignore 事件带判定种类（事件主体为决定 id）
+    expect(decisions[0]?.payload?.ticketId).toBe(ticket.id);
+    expect(decisions[0]?.payload?.kind).toBe('accept');
+    expect(decisions[1]?.payload?.kind).toBe('ignore');
+  });
+
+  it('报告事件外发问题字段（澄清卡据问题渲染；无问题不带该键）', () => {
+    const events: Array<{ kind: string; subject: string; payload?: Record<string, unknown> }> = [];
+    const emitting = createEngine({
+      store,
+      domain: store.domain,
+      registry,
+      settings: settingsOf,
+      now: () => NOW,
+      emit: (event) => events.push(event),
+    });
+    seedExplicitEval('trg-1');
+    const ticket = emitting.acceptExplicit({ triggerId: 'trg-1', title: '任务', scope: '范围' });
+    // 带提问的报告：事件载荷带问题
+    emitting.report(ticket.id, {
+      state: 'waiting',
+      summary: '需要确认样式',
+      question: '按钮间距用 8px 还是 12px',
+    });
+    const updated = events.filter((event) => event.kind === 'ticket-updated');
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.subject).toBe(ticket.id);
+    expect(updated[0]?.payload?.state).toBe('waiting');
+    expect(updated[0]?.payload?.question).toBe('按钮间距用 8px 还是 12px');
+    // 普通进度报告：事件载荷不带问题键
+    emitting.report(ticket.id, { state: 'progress', summary: '做了一半' });
+    const second = events.filter((event) => event.kind === 'ticket-updated')[1];
+    expect(second?.payload?.question).toBeUndefined();
+  });
+
   it('非显式候选不能走确定性接单', () => {
     store.insertTrigger({
       id: 'trg-2',

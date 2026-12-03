@@ -151,8 +151,21 @@ export function AskFormBody({ form, state, disabled }: AskFormBodyProps) {
 	const fieldIndex = useMemo(() => {
 		const map = new Map<FormField, number>();
 		form.fields.forEach((field, index) => map.set(field, index));
+		// info 快照经 JSON 序列化后 block.field 与 fields 数组失去对象身份：
+		// info 字段块在文档中的出现顺序与 fields 数组一致，按位置兜底补索引
+		let cursor = 0;
+		for (const section of form.sections) {
+			for (const block of section.blocks) {
+				if (block.kind === 'field') {
+					if (!map.has(block.field)) {
+						map.set(block.field, cursor);
+					}
+					cursor += 1;
+				}
+			}
+		}
 		return map;
-	}, [form.fields]);
+	}, [form.sections, form.fields]);
 
 	return (
 		<div className="ref-ask-body">

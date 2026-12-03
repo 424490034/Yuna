@@ -2,7 +2,7 @@
  * 人设页「全局」Tab：人设库、启停、全局生效、工作区命中与总开关。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { PersonaSummary } from '../../../../../../../../../shared/ide/personaSettings';
+import type { PersonaApplyScopes, PersonaSummary } from '../../../../../../../../../shared/ide/personaSettings';
 import { useI18n } from '../../../i18n';
 import { useAgentPersonas } from '../../../hooks/useAgentPersonas';
 import { settingsOverlayConfirm } from '../SettingsOverlayShells';
@@ -103,23 +103,39 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 
 	/** 切换总开关 */
 	const handleToggle = useCallback(
-		async (key: 'followOtherRuntimes' | 'stCompatEnabled', next: boolean): Promise<void> => {
+		async (key: 'stCompatEnabled', next: boolean): Promise<void> => {
 			if (switching || !registry) {
 				return;
 			}
 			setSwitching(key);
 			try {
-				if (key === 'followOtherRuntimes') {
-					await personas.setFollowOtherRuntimes(next);
-				} else {
-					await personas.setStCompat(next);
-				}
+				await personas.setStCompat(next);
 				onChanged?.();
 			} finally {
 				setSwitching('');
 			}
 		},
 		[personas, registry, switching, onChanged],
+	);
+
+	/** 切换人设适用范围（任一勾选变化即落库） */
+	const handleScopeToggle = useCallback(
+		async (key: keyof PersonaApplyScopes, next: boolean): Promise<void> => {
+			if (!registry) {
+				return;
+			}
+			setSwitching(`scope-${key}`);
+			try {
+				await personas.setApplyScopes({
+					...(registry.applyScopes ?? { ide: true, harness: true, runtimes: false }),
+					[key]: next,
+				});
+				onChanged?.();
+			} finally {
+				setSwitching('');
+			}
+		},
+		[personas, registry, onChanged],
 	);
 
 	return (
@@ -249,19 +265,29 @@ export function PersonaGlobalTab({ shell, selectedId, onSelect, onEdit, refreshT
 					<p className="ref-settings-field-hint">{t('persona.stCompatHint')}</p>
 				</div>
 
+				{/* 适用范围：勾选哪些会话/运行时读取当前生效人设（默认 IDE 与 Harness 都适用） */}
 				<div className="ref-settings-field ref-settings-field--toggle">
-					<span>{t('persona.followOtherRuntimes')}</span>
-					<button
-						type="button"
-						className={`ref-settings-toggle ${registry?.followOtherRuntimes ? 'is-on' : ''}`}
-						role="switch"
-						aria-checked={registry?.followOtherRuntimes === true}
-						disabled={switching === 'followOtherRuntimes'}
-						onClick={() => void handleToggle('followOtherRuntimes', !registry?.followOtherRuntimes)}
-					>
-						<span className="ref-settings-toggle-knob" />
-					</button>
-					<p className="ref-settings-field-hint">{t('persona.followOtherRuntimesHint')}</p>
+					<span>{t('persona.applyScopes')}</span>
+					<div className="ref-persona-scope-row" role="group" aria-label={t('persona.applyScopes')}>
+						{(
+							[
+								['ide', 'persona.applyScopeIde'],
+								['harness', 'persona.applyScopeHarness'],
+								['runtimes', 'persona.applyScopeRuntimes'],
+							] as Array<[keyof PersonaApplyScopes, string]>
+						).map(([key, labelKey]) => (
+							<label key={key} className="ref-persona-scope-item">
+								<input
+									type="checkbox"
+									checked={registry?.applyScopes?.[key] === true}
+									disabled={switching === `scope-${key}`}
+									onChange={(e) => void handleScopeToggle(key, e.target.checked)}
+								/>
+								<span>{t(labelKey)}</span>
+							</label>
+						))}
+					</div>
+					<p className="ref-settings-field-hint">{t('persona.applyScopesHint')}</p>
 				</div>
 			</div>
 		</div>

@@ -15,7 +15,7 @@ function makeShell() {
 				registry: {
 					version: 1,
 					activePersonaId: 'p1',
-					followOtherRuntimes: false,
+					applyScopes: { ide: true, harness: true, runtimes: false },
 					stCompatEnabled: false,
 					revision: 1,
 					personas: [

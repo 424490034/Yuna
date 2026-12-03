@@ -1,6 +1,6 @@
 /**
  * Harness composer 环境装配：从 settings:get 读取 composer 所需的设置子集
- * （agentCustomization / capabilitySettings / 模型多模态开关），随设置变更广播刷新
+ * （agentCustomization / capabilitySettings / 模型条目与多模态/思考/更大上下文开关），随设置变更广播刷新
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -12,6 +12,7 @@ import {
 	defaultAgentCustomization,
 	type AgentCustomization,
 } from '../../yuna/types/agentSettingsTypes';
+import { coerceThinkingByModelId, type ThinkingLevel } from '../../yuna/types/ipcTypes';
 import type { UserModelEntry } from '../../yuna/utils/modelCatalog';
 
 /** settings:get 快照中 composer 关心的最小形状 */
@@ -20,10 +21,12 @@ interface SettingsSnapshot {
 	agent?: Record<string, unknown> | undefined;
 	/** capabilities 域（电脑操作/浏览器引擎开关） */
 	capabilities?: Record<string, unknown> | undefined;
-	/** models 域（模型条目 + 多模态开关） */
+	/** models 域（模型条目 + 多模态/思考/更大上下文开关） */
 	models?: {
 		entries?: unknown;
 		multimodalByModelId?: unknown;
+		thinkingByModelId?: unknown;
+		maxContextByModelId?: unknown;
 	} | undefined;
 }
 
@@ -39,6 +42,10 @@ export interface HarnessComposerEnv {
 	modelEntries: UserModelEntry[];
 	/** 模型 id → 多模态开关 */
 	multimodalByModelId: Record<string, boolean>;
+	/** 模型 id → 思考档位 */
+	thinkingByModelId: Record<string, ThinkingLevel>;
+	/** 模型 id → 更大上下文开关 */
+	maxContextByModelId: Record<string, boolean>;
 }
 
 /** 把 models.entries 宽松归一为 UserModelEntry 列表 */
@@ -81,6 +88,11 @@ function normalizeMultimodal(raw: unknown): Record<string, boolean> {
 		}
 	}
 	return out;
+}
+
+/** 把 maxContextByModelId 宽松归一为布尔表（非法键丢弃，语义与多模态一致） */
+function normalizeMaxContext(raw: unknown): Record<string, boolean> {
+	return normalizeMultimodal(raw);
 }
 
 /** Harness composer 环境装配 hook */
@@ -133,15 +145,23 @@ export function useHarnessComposerEnv(): HarnessComposerEnv {
 		};
 	}, [snapshot]);
 
-	/** 模型条目与多模态开关 */
+	/** 模型条目与多模态/思考/更大上下文开关 */
 	const modelEntries = useMemo(() => normalizeModelEntries(snapshot?.models?.entries), [snapshot]);
 	const multimodalByModelId = useMemo(
 		() => normalizeMultimodal(snapshot?.models?.multimodalByModelId),
 		[snapshot],
 	);
+	const thinkingByModelId = useMemo(
+		() => coerceThinkingByModelId(snapshot?.models?.thinkingByModelId),
+		[snapshot],
+	);
+	const maxContextByModelId = useMemo(
+		() => normalizeMaxContext(snapshot?.models?.maxContextByModelId),
+		[snapshot],
+	);
 
 	return useMemo(
-		() => ({ composerSettings, modelEntries, multimodalByModelId }),
-		[composerSettings, modelEntries, multimodalByModelId],
+		() => ({ composerSettings, modelEntries, multimodalByModelId, thinkingByModelId, maxContextByModelId }),
+		[composerSettings, modelEntries, multimodalByModelId, thinkingByModelId, maxContextByModelId],
 	);
 }

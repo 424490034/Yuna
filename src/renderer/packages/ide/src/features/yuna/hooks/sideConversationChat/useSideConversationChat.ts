@@ -162,6 +162,8 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 
 	/**
 	 * 流式事件处理器：线程过滤 + nonce 核对后写本地槽（绝不触全局 streamingStore）
+	 * info 外部发起的轮次（宿主/其他进程直发线程）没有本 hook 的 send 前置：
+	 * info 首个内容事件到达时自动进入等待态，done/error 统一收敛
 	 */
 	const handleChatEvent = useCallback(
 		(raw: unknown): void => {
@@ -171,9 +173,22 @@ export function useSideConversationChat(input: UseSideConversationChatInput): Si
 			if (!threadId || evThreadId !== threadId) {
 				return;
 			}
-			// info 携带 nonce 的事件必须与本地 nonce 一致，丢弃过期/他线程序列
-			if (ev.streamNonce != null && nonceRef.current.get(evThreadId) !== Number(ev.streamNonce)) {
-				return;
+			// info nonce 核对：在途回合丢弃过期/他线程序列；
+			// info 外部轮（宿主/其他进程直发）未在本 hook 登记 nonce，非在途时采纳其序列后接受
+			if (ev.streamNonce != null) {
+				const local = nonceRef.current.get(evThreadId);
+				if (local !== Number(ev.streamNonce)) {
+					if (awaitingRef.current) {
+						return;
+					}
+					nonceRef.current.set(evThreadId, Number(ev.streamNonce));
+				}
+			}
+
+			// info 外部轮自动进入等待态（本 hook 未发起 send/continue 时）
+			if (!awaitingRef.current && type !== 'done' && type !== 'error') {
+				awaitingRef.current = true;
+				setIsStreaming(true);
 			}
 
 			if (type === 'delta') {

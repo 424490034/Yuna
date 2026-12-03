@@ -8,6 +8,7 @@ import {
   type AgentBehavior,
 } from '../prompts/agentBehaviorCore';
 import type {
+  PersonaApplyScopes,
   PersonaCardMode,
   PersonaConfig,
   PersonaInjectionMode,
@@ -220,6 +221,28 @@ export function buildDefaultPersonaSummary(now = Date.now()): PersonaSummary {
 }
 
 /**
+ * 归一适用范围（含旧布尔开关迁移）。
+ * info 存量数据 `followOtherRuntimes===true` 视为三项全开；其余回落默认（IDE+Harness 开）。
+ * @param raw 落库范围
+ * @param legacyFollow 旧「其他运行时跟随」布尔值
+ * @returns 归一后的范围
+ */
+export function normalizeApplyScopes(
+  raw: unknown,
+  legacyFollow: boolean,
+): PersonaApplyScopes {
+  if (legacyFollow === true) {
+    return { ide: true, harness: true, runtimes: true };
+  }
+  const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  return {
+    ide: record.ide === undefined ? true : record.ide === true,
+    harness: record.harness === undefined ? true : record.harness === true,
+    runtimes: record.runtimes === true,
+  };
+}
+
+/**
  * 构造默认注册表
  * @param now 当前时间
  * @returns 默认注册表
@@ -228,7 +251,7 @@ export function buildDefaultRegistry(now = Date.now()): PersonaRegistry {
   return {
     version: 1,
     activePersonaId: DEFAULT_PERSONA_ID,
-    followOtherRuntimes: false,
+    applyScopes: { ide: true, harness: true, runtimes: false },
     stCompatEnabled: false,
     revision: 0,
     personas: [buildDefaultPersonaSummary(now)],
@@ -323,7 +346,7 @@ export function normalizeRegistry(raw: unknown, now = Date.now()): PersonaRegist
   return {
     version: 1,
     activePersonaId: active ? active.id : DEFAULT_PERSONA_ID,
-    followOtherRuntimes: record.followOtherRuntimes === true,
+    applyScopes: normalizeApplyScopes(record.applyScopes, record.followOtherRuntimes === true),
     stCompatEnabled: record.stCompatEnabled === true,
     revision,
     personas,

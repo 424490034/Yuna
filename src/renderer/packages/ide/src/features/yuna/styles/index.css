@@ -38077,6 +38077,26 @@ button.ref-settings-inline-btn:not(:disabled):hover {
   gap: 8px;
 }
 
+/* 人设适用范围：横向勾选项 */
+.ref-persona-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.ref-persona-scope-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--void-fg-1);
+  font-size: var(--void-font-size-sm);
+  cursor: pointer;
+}
+
+.ref-persona-scope-item input {
+  accent-color: var(--void-accent);
+}
+
 .ref-persona-badge {
   display: inline-flex;
   align-items: center;

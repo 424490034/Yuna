@@ -1520,6 +1520,10 @@ export enum NodeIPCServerUrl {
   SuperAgentTicketBySession = '/ai/superagent/tickets/by-session/:sessionId',
   SuperAgentSettings = '/ai/superagent/settings',
   SuperAgentModels = '/ai/superagent/models',
+  // info 引擎事件流（对话视图增量驱动源，seq 游标）
+  SuperAgentEvents = '/ai/superagent/events',
+  // info 会话绑定（调度助理/worker 逻辑键 → 真实会话线程）
+  SuperAgentSessions = '/ai/superagent/sessions',
   SuperAgentPrompts = '/ai/superagent/prompts',
   // info Super-agent 管理面板：工单动作
   SuperAgentTicketRetry = '/ai/superagent/tickets/:id/retry',
