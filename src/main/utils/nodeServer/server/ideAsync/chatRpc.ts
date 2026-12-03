@@ -11703,10 +11703,10 @@ async function dispatchChatRpcAction(
       abortTeamSessionIfRunning(threadId);
       // info 终端域 ACP 回合联动取消（中止后终态映射为 done，不弹错误气泡）
       stopTerminalAcpChat(threadId);
-      // info 仅剩驻留后台任务的「等待态」没有在途回合，onSettled 不会再触发：
-      // info 此处立即回填队列，避免用户中止后更正消息永久卡在消息队列；并清除未被消费的中止策略，
-      // info 防其残留污染下一次真实回合的终态处理
-      if (threadId && !isIdeChatRunning(threadId)) {
+      // info 用户中止即「停下并把待发消息还给我」：立即回填队列，不等 onSettled。
+      // info 仅剩后台任务的等待态没有在途回合、onSettled 不会再触发；在途回合时出队看门狗
+      // info 也可能先于终态把队首当空闲派发出去，故统一在 abort 当下回填并清除中止策略。
+      if (threadId) {
         queueAbortPolicyByThread.delete(threadId);
         flushQueueToComposer(threadId);
       }
